@@ -119,8 +119,9 @@ impl<'a> Battle<'a> {
                     pos: g.track[0],
                 },
             );
+            self.scheduler.admit(s.spawned, &g.admission);
         }
-        s.enemies.retain(|_, e| {
+        s.enemies.retain(|&id, e| {
             if s.life == 0 {
                 return true;
             }
@@ -128,6 +129,7 @@ impl<'a> Battle<'a> {
             let track = &group.track;
             let age = frame - e.born;
             if age >= track.len() - 1 {
+                self.scheduler.remove(id);
                 if let Some(damage) = group.exit_damage {
                     s.life = s.life.saturating_sub(damage).max(0);
                     s.leaked += 1;
@@ -141,8 +143,10 @@ impl<'a> Battle<'a> {
         s.result = if s.life == 0 {
             Outcome::Loss
         } else {
-            attack::resolve(s, self.stage, &self.input.squad, &mut self.rng);
-            if self.scheduler.settle(self.stage, s) {
+            attack::resolve(s, self.stage, &self.input.squad, &mut self.rng, |id| {
+                self.scheduler.remove(id)
+            });
+            if self.scheduler.settle(self.stage, frame) {
                 Outcome::Win
             } else {
                 Outcome::Running

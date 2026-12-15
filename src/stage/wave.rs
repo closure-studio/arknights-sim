@@ -1,15 +1,17 @@
-use super::{Gate, Group, Scenario};
+use super::{Admission, Gate, Group, Scenario};
 use crate::{
     FPS, Result,
     data::{
         database::Stats,
         schema::{Action, Stage},
     },
+    simulation::scheduler::{FINAL_SCHEDULE, FIRST_POLL, SPAWN_YIELD},
 };
 
 pub(crate) struct WaveDef {
     pub pre_delay: usize,
     pub post_delay: usize,
+    pub timeout: Option<usize>,
     pub fragments: Vec<Vec<QueuedAction>>,
 }
 
@@ -29,6 +31,9 @@ fn fixed_wait(seconds: f64) -> usize {
     ((seconds as f32 * FPS as f32).round_ties_even() as usize).max(1)
 }
 
+const MAX_SCHEDULE: usize = 1_000_000;
+const MAX_SPAWNS: usize = 100_000;
+
 // Bound scheduled waits, excluding time spent waiting for live enemies.
 struct Budget {
     frames: usize,
@@ -40,7 +45,7 @@ impl Budget {
         self.frames = self
             .frames
             .checked_sub(frames)
-            .ok_or("waves schedule too long: maximum 1000000 frames")?;
+            .ok_or_else(|| format!("waves schedule too long: maximum {MAX_SCHEDULE} frames"))?;
         Ok(())
     }
 }
@@ -48,6 +53,9 @@ impl Budget {
 impl Group {
     fn compile(stage: &Stage, stats: &Stats, a: &Action) -> Result<Self> {
         let enemy = stats.get(&a.key).ok_or("missing stats")?;
+        if enemy.hp <= 0 {
+            return Err(format!("enemy {} maxHp must be positive at spawn", a.key).into());
+        }
         let route = stage.routes.get(a.route_index).ok_or("missing route")?;
         let track = stage
             .map_data
@@ -58,12 +66,18 @@ impl Group {
             .tile(end.row as usize, end.col as usize)
             .filter(|t| t.gate() == Some(Gate::Blue))
             .map(|_| enemy.life_point_reduce);
-        let blocks_finish = a.managed_by_scheduler.unwrap_or(true)
-            && !a.not_count_in_total
-            && !enemy.not_count_in_total;
+        let admission = if !a.managed_by_scheduler.unwrap_or(true)
+            || a.not_count_in_total
+            || enemy.not_count_in_total
+        {
+            Admission::Unmanaged
+        } else if a.dont_block_wave {
+            Admission::FinalOnly
+        } else {
+            Admission::WaveAndFinal
+        };
         Ok(Self {
-            blocks_finish,
-            blocks_wave: blocks_finish && !a.dont_block_wave,
+            admission,
             exit_damage,
             key: a.key.clone(),
             route: a.route_index,
@@ -74,23 +88,35 @@ impl Group {
     }
 }
 
-impl Scenario {
-    pub(crate) fn compile(stage: Stage, stats: &Stats) -> Result<Self> {
-        let mut budget = Budget {
-            frames: 1_000_000,
-            spawns: 100_000,
-        };
-        let mut groups = vec![];
-        let wave = &stage.waves[0];
+impl WaveDef {
+    fn compile(
+        stage: &Stage,
+        index: usize,
+        stats: &Stats,
+        groups: &mut Vec<Group>,
+        budget: &mut Budget,
+    ) -> Result<Self> {
+        let wave = &stage.waves[index];
         delay(wave.pre_delay, "waves[].preDelay")?;
         delay(wave.post_delay, "waves[].postDelay")?;
         let pre_delay = fixed_wait(wave.pre_delay);
         let post_delay = fixed_wait(wave.post_delay);
         budget.spend(pre_delay)?;
         budget.spend(post_delay)?;
+        let timeout = if index + 1 == stage.waves.len() {
+            None
+        } else {
+            let seconds = wave.max_time_waiting_for_next_wave.ok_or_else(|| {
+                format!("waves[{index}].maxTimeWaitingForNextWave is required before the last wave (seconds, below -0.00001 for no limit)")
+            })?;
+            // MathUtil.GE(value, 0) compares in float32 at 0x950DAF8.
+            (seconds >= -1e-5_f32).then(|| fixed_wait(seconds.into()))
+        };
+        budget.spend(timeout.unwrap_or(FIRST_POLL))?;
         let mut fragments = Vec::with_capacity(wave.fragments.len());
         for fragment in &wave.fragments {
             delay(fragment.pre_delay, "waves[].fragments[].preDelay")?;
+            budget.spend(FIRST_POLL)?;
             let mut queue = vec![];
             for a in &fragment.actions {
                 delay(a.interval, "waves[].fragments[].actions[].interval")?;
@@ -98,13 +124,15 @@ impl Scenario {
                 let offset = fragment.pre_delay + a.pre_delay;
                 match a.action_type {
                     2 | 5 => queue.push((offset, None)),
+                    0 if a.count == 0 => continue,
                     0 => {
                         budget.spawns = budget
                             .spawns
                             .checked_sub(a.count)
-                            .ok_or("waves spawn count exceeds 100000")?;
+                            .ok_or_else(|| format!("waves spawn count exceeds {MAX_SPAWNS}"))?;
+                        budget.spend(a.count * SPAWN_YIELD)?;
                         let group = groups.len();
-                        groups.push(Group::compile(&stage, stats, a)?);
+                        groups.push(Group::compile(stage, stats, a)?);
                         for i in 0..a.count {
                             queue.push((offset + i as f64 * a.interval, Some(group)));
                         }
@@ -132,11 +160,40 @@ impl Scenario {
             fragments.push(actions);
         }
         Ok(Self {
-            wave: WaveDef {
-                pre_delay,
-                post_delay,
-                fragments,
-            },
+            pre_delay,
+            post_delay,
+            timeout,
+            fragments,
+        })
+    }
+}
+
+impl Scenario {
+    pub(crate) fn compile(stage: Stage, stats: &Stats) -> Result<Self> {
+        let mut budget = Budget {
+            frames: MAX_SCHEDULE,
+            spawns: MAX_SPAWNS,
+        };
+        budget.spend(FINAL_SCHEDULE + FIRST_POLL)?;
+        let mut groups = vec![];
+        let mut waves = Vec::with_capacity(stage.waves.len());
+        for index in 0..stage.waves.len() {
+            waves.push(WaveDef::compile(
+                &stage,
+                index,
+                stats,
+                &mut groups,
+                &mut budget,
+            )?);
+        }
+        // After the last spawn of a group, all its members leave within one
+        // track length. Reserve that upper bound for dynamic frame deadlines.
+        groups.iter().try_fold(MAX_SCHEDULE, |end, group| {
+            end.checked_add(group.track.len())
+                .ok_or("waves and routes exceed the platform frame range")
+        })?;
+        Ok(Self {
+            waves,
             options: stage.options,
             board: stage.map_data,
             groups,

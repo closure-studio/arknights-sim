@@ -57,6 +57,7 @@ pub(crate) struct Wave {
     #[serde(default)]
     pub(crate) post_delay: f64,
     pub(crate) pre_delay: f64,
+    pub(crate) max_time_waiting_for_next_wave: Option<f32>,
     pub(crate) fragments: Vec<Fragment>,
 }
 #[derive(Deserialize)]

@@ -1,19 +1,70 @@
-# 普通单波结算
+# 普通多波结算
 
-依据本地 dump/libil2cpp.so 的 ARM64 指令及 dump.cs 类型布局。文件 SHA-256 为 3df85c36080ba2456bdfb68cd9d1c8dcb998cbcf7f96618d5e925bde1fa92337。下列地址均为该版本 RVA。
+依据本地 dump/libil2cpp.so 的 ARM64 指令及 dump.cs 类型布局。文件 SHA-256 为 3df85c36080ba2456bdfb68cd9d1c8dcb998cbcf7f96618d5e925bde1fa92337。下列地址均为该版本 RVA。模拟器覆盖默认模式、单个主调度器的普通波次，尚未用客户端运行记录校准帧差。
 
-| 入口 | 静态观察 |
+## 主波次与片段
+
+| 阶段 | 规则与依据 |
 |---|---|
-| BattleController.SetLifePoint 0x2598874 | 0x25989F8 比较生命与零。非正时写入零，默认模式调用 OnPlayerLifeToZero。 |
-| DefaultGameMode.OnPlayerLifeToZero 0x2BBF0AC | 0x2BBF13C 设置结果 2，跳转至 FinishGame。 |
-| Scheduler._DoSpawn.MoveNext 0x28CE478 | 0x28CE6E8 检查 managedByScheduler，随后检查 _NotCountInTotal 和敌人虚方法。通过检查后，普通主波动作按 dontBlockWave 决定是否加入波次列表 +0xC0，均加入最终列表 +0xC8。 |
-| Scheduler._NotCountInTotal 0x28965DC | 有效敌人键下，合并敌人数据 +0x40 与动作 +0x5F 的 notCountInTotal。 |
-| Scheduler._CheckWaveNotFinish 0x289DDD0 | 检查波次列表大小和模式钩子。_DealWave 在 0x28CCF94 检查是否有下一波，末波走无超时等待。 |
-| DefaultWaveHandler.WaitForPostDelay.MoveNext 0x28CB3E4 | 读取波次 +0x14 的 postDelay 并调用 WaitForFixedSeconds。 |
-| Scheduler._CheckFinalNotFinish 0x289E034 | 检查最终列表、模式条件和 m_dictGameFinishBlocker。 |
-| SchedulerDriver.OnSchedulerFinish 0x28CC61C | _IsAllFinished 成立后在 0x28CC718 设置结果 1，调用 FinishGame。 |
-| BattleController.FinishGame 0x259D970 | 检查 isPlaying 和 alwaysWinWhenFinish。默认结果 1 表示胜利，2 表示失败。 |
+| 进入波次 | _DoSchedule 顺序传入当前波和下一波，末波的下一波为空（0x28CBB3C、0x28CBF90）。_DealWave 先等 preDelay，再逐个让出给片段迭代器（0x28CB354、0x28CCF68、0x28CD094）。无片段时直接进入波次等待。 |
+| 片段队列 | 每个片段单独起算（0x28CD9E0）。出怪偏移为 fragment.preDelay + action.preDelay + i × interval，i 从 0 开始（0x2899928、0x28999B0、0x2899A6C）。按偏移排序，只等待相邻偏移的正差，首项与零比较，再让出给执行器（0x28CDB98、0x28CB64C、0x28CB700）。 |
+| 动作执行 | 类型 0 重复 count 次，零次不排队。类型 2、5 走单项路径（0x2899948、0x2899C30），模拟器仅保留一次计时。blockFragment 对重复动作按次数计入，对单项加一，在动作执行回调中扣回（0x2899A84、0x2899C30、0x289DDA8）。出怪在回调后让出一次（0x28CE858、0x28CE87C），无需等待敌人死亡。 |
+| 片段完成 | 队列耗尽和空队列均进入完成轮询（0x28CDB08、0x28CDBA8、0x28CDC2C、0x289F600）。受支持的动作在执行时已释放阻塞，首次轮询即可进入下一片段。空队列没有独立的片段延迟。 |
+| 波次等待 | 默认检查波次名单 +0xC0，模式可通过 TryHookCheckWaveNotFinish 改写，默认不接管（0x289DDD0、0x2BBEA84）。仅当有下一波且 float32 的 maxTimeWaitingForNextWave ≥ −0.00001 时限时（0x28CCF88–0x28CD040、0x950DAF8）。非末波要求显式提供该字段，末波可省略且始终不限时。 |
+| 放行 | 从进入波次等待开始计时。首次轮询前先让出一次，名单清空即提前放行，否则限时到期也放行，零秒仍等一帧（0x25BB17C、0x25BB280–0x25BB338）。放行清空波次名单，保留最终名单，然后等 postDelay（0x28CCC48、0x28CCCC4、0x28CB410）。末波后还要经过默认 FinalSchedule 和最终轮询（0x28CBE68、0x2BBFB90、0x28CBAE0）。 |
 
-## 模拟器边界
+模拟器拒绝空 waves、负的波次前后延迟、片段或动作延迟和负间隔。全关合计最多 100,000 次出怪，计划时长最多 1,000,000 帧。时长计入固定等待、限时上界、执行器让出和首次轮询，另行检查路线可能带来的帧号上界。回费和路线检查点继续使用原有换算。
 
-仅覆盖普通单波、单调度器、无额外阻塞器的场景。缺少 managedByScheduler 的旧输入默认受管理。未模拟敌人虚方法的特殊拒绝条件、额外分支、特殊模式或强制胜利。动作 2 和 5 仅计入计划时刻，不执行脚本。等待按模拟器 30 FPS 换算。敌人从状态移除即视为离场，不额外计入回收动画或协程切换。致命漏怪后停止当帧剩余战斗处理。实际客户端的同帧顺序和帧差尚未用运行记录校准。
+## 敌人名单与胜负
+
+主调度器在出怪时检查 managedByScheduler（缺省为真，0x42E1898）、动作和继承覆盖后的敌人 notCountInTotal、敌人存活状态（0x28965DC、0x28CE6E8–0x28CE7FC）。
+
+| 条件 | 波次名单 +0xC0 | 最终名单 +0xC8 |
+|---|---|---|
+| 不受管理或任一 notCountInTotal 为真 | 否 | 否 |
+| 通过检查且 dontBlockWave 为真 | 否 | 是 |
+| 通过检查的其他普通出怪 | 是 | 是 |
+
+名单按出生编号维护。超时存活的敌人继续移动、受击和扣生命，之后离场只移除自己的编号。未入名单的敌人也照常参与战斗。普通死亡和到达路线终点均通知调度器，非蓝门终点不扣生命。原生事件 6 移除波次成员（0x289E440），最终成员的移除时点见下文。
+
+生命归零时默认模式请求结果 2（0x25989F8、0x2BBF13C）。模拟器立即停止当帧剩余战斗并判负。否则在攻击后轮询结算，主调度器完成才判胜。原生驱动在联合条件成立时请求结果 1（0x28CC718）。FinishGame 还检查 isPlaying 和 alwaysWinWhenFinish（0x259D970），模拟器未实现强制胜利。
+
+## 仅记录的原生机制
+
+### 多调度器与分支
+
+SchedulerDriver 要求主调度器已完成，并且每个 necessary 子调度器均已完成。状态 2 表示完成，必要但未启动的子调度器也会阻止结算（0x28D29A8、0x28CC61C、0x28D42C4）。默认模式不提供子关卡（0x2BBF510）。已知额外输入来自运行时，SandboxV3 提供组合场景数据（0x2BEF388），AutoChess 另有驱动初始化入口（0x2B7CF30）。不从普通关卡 JSON 推断子调度器。
+
+分支是所属调度器内的阶段队列（0x2895D28、0x28976F8、0x28CDF54）。符合条件的分支敌人进入最终名单，仅当 forceBlockWaveInBranch 为真且 dontBlockWave 为假时进入波次名单（0x28CE50C）。模拟器接受含 branches 的关卡，但不执行分支，结果不覆盖分支引起的出怪和阻塞。
+
+### 最终阻塞键
+
+_CheckFinalNotFinish（0x289E034）按顺序短路检查最终名单非空、模式 GameNotFinishCondition() 为真、m_dictGameFinishBlocker 非空。任一成立即继续等待。每个调度器独立按字符串键计数，同键每加一次须对应移除一次，减至零删除。空键和移除不存在的键无效，Reset 清空（0x2897460、0x28975AC、0x2896BD0）。已知三类直接调用方如下。
+
+- 分支阶段启用 blockGameFinish 时以分支 ID 加键，队列结束就移除，敌人可继续存活（0x28CDE7C、0x28CE108）。
+- AddGameFinishBlockerByKey 和 RemoveGameFinishBlockerByKey 节点操作主调度器上的指定键，例如 trap_bldore_block_game 的 Buff 开始和结束（0x3132594、0x31399E4）。
+- Act1VaseManager 开局添加 vase_win_condition_blocker，在无存活花瓶且无待召唤项时移除（0x26CDBD4、0x26D2A40）。
+
+### 模式最终条件
+
+模式来自运行时 GameModeMeta（0x259C110、0x2B63D88）。默认模式返回假（0x2BBDE64）。下表列出十个覆盖实现，条件成立时继续等待。恒真的模式需要其他结束入口。
+
+| ID | 模式 | 继续等待的条件 | RVA |
+|---:|---|---|---|
+| 7 | Sandbox | 计时模式且 maxPlayTime 大于零，或关卡无限时 | 0x2BEBA98 |
+| 12 | Racing | 处于结束倒计时界面或 PLAYING 状态 | 0x2BDDD7C |
+| 15 | AutoChess | 处于步进模式 | 0x2B77EB4 |
+| 17 | Act6Fun | 主敌人尚未完成 | 0x2B691CC |
+| 19 | HalfIdle | 尚未到达时间上限 | 0x2BC46F0 |
+| 21 | Act7Fun | 陷阱数未达上限，且场上仍有敌人或预设卡剩余次数大于零 | 0x2B6BBD8 |
+| 22 | SandboxV3 | 游戏未结束，且不计时或仍有剩余时间 | 0x2BF0010、0x2D96D68 |
+| 23 | SandboxV3Build | 恒真 | 0x2BED598 |
+| 25 | ArkDex | 恒真 | 0x2B70DBC |
+| 26 | ArkDexCapture | 未回退至普通模式，回退后沿用默认条件 | 0x2B6D8D4 |
+
+## 待校准（calibration pending）
+
+- **时钟与启动**。暂按 30 FPS、确定性执行器、第 0 帧进入首波等待、每帧推进一次。固定等待逐次按 float32 秒数乘 30、取最近偶数、至少一帧计算，含零秒前后延迟。原生使用 seconds / deltaPlayTime（0x25BAF74），实际步长、浮点边界及 Unity 后端待测。
+- **协程交接**。子迭代器恢复后结束，父迭代器可同帧继续。仅对已确认首次调用立即结束的 Default.FinalSchedule 计一帧（0x25BC384、0x2BBFB90）。WaitWhileFixed 首次检查前让出一次（0x25BB800）。除已知让出外不补帧，嵌套队列和空片段的累计帧差待测。各阶段成本集中在 src/simulation/scheduler.rs。
+- **动作与预处理**。相同偏移按输入顺序执行。类型 2、5 在分派时完成，不等待剧情或展示。未计入自动预览、自动敌情、delayToBorn 修正（0x2899984、0x2899B04），也未还原隐藏组、随机组和导出 isValid 的运行时预处理。
+- **移除与帧内顺序**。以正 maxHp 近似出生存活，未模拟特殊存活判定、复活和动画。暂按 useRecycleToFinishScheduler 为假，在死亡或离场当帧同时移除两份名单，随后轮询。若为真则最终名单等事件 8 回收（0x289E518、0x289EF74），具体延迟取决于动画。当前模型在末波等待期间清空两份名单后还需 N(postDelay) + 2 帧，已在最终轮询时可当帧结束。实际移除与轮询先后、回收配置和插件工作待测。

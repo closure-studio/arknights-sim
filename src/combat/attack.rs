@@ -1,6 +1,12 @@
 use super::{damage::physical, targeting::in_range};
 use crate::{Operator, Scenario, State};
-pub(crate) fn resolve(s: &mut State, stage: &Scenario, squad: &[Operator], rng: &mut u64) {
+pub(crate) fn resolve(
+    s: &mut State,
+    stage: &Scenario,
+    squad: &[Operator],
+    rng: &mut u64,
+    mut on_remove: impl FnMut(usize),
+) {
     let frame = s.frame;
     for ([r, c, ready], &slot) in s.towers.iter_mut().zip(&s.slots) {
         if *ready > frame {
@@ -18,6 +24,7 @@ pub(crate) fn resolve(s: &mut State, stage: &Scenario, squad: &[Operator], rng: 
             *ready = frame.saturating_add(op.interval);
             if e.hp <= 0 {
                 s.enemies.remove(&id);
+                on_remove(id);
                 s.killed += 1;
             }
         }
