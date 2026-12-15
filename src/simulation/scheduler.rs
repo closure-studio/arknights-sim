@@ -24,8 +24,8 @@ pub(crate) fn fixed_wait(seconds: f32) -> usize {
     ((seconds / DELTA_PLAY_TIME).round_ties_even() as usize).max(1)
 }
 
-// Combat precedes the coroutine snapshot here. Recycle at N−1 (410/593),
-// visible to the final poll at N (12/12). We cannot identify the 183 late finishes.
+// 12/12 final polls observed clearance at recycle+1. The simulator uses finish+30
+// for the early-finish case. Late finishes in the client give finish+31.
 pub(crate) fn recycle_visibility_delay() -> usize {
     fixed_wait(1.0)
 }

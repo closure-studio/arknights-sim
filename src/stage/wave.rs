@@ -30,6 +30,7 @@ fn delay(seconds: f64, field: &str) -> Result<f32> {
 }
 
 // LegacySort (RVA 0x6496FCC) swaps ties, including timing items. j−1 is the inclusive right cursor.
+// Keep the native partition for its permutation. Worst-case O(n²) is acceptable for trusted local level JSON within the schedule budget.
 fn legacy_sort(mut queue: &mut [(f32, Option<usize>)]) {
     while queue.len() > 1 {
         let pivot = queue[(queue.len() - 1) / 2].0;
