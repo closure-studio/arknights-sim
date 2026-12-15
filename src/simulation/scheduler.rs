@@ -4,17 +4,31 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
-// Deterministic passes (RVA). Resumed children return to their parent in the
-// same pass (25BC384–418). No implicit tick between phases.
+// Deterministic passes (2.7.81 RVAs). Resumed children return to their parent
+// in the same pass (25BC384–418). R3A/R3A-2 on 2.8.01 support 810 dispatches:
+// 242/242 indexed spawns and 16/16 fragment ends match (free non-spawns: 8/242).
 // Wave pre/post, positive queue gap   N >= 1   28CB354/410, 28CB64C, 25BAF74
 // Timed gate, early exit on false    1..N     28CCFE4, 25BB280–338
-// Spawn callback then yield          1        28CE858–88C
-// Timing-only dispatch, equal gap    0        scripts omitted
+// Spawn / preview dispatch           1 each   28CE858–88C / 28D0D30–DDC
+// Story / enemy info dispatch        1 each   28D0F80–1054 / 28D1AB8–BB4
 // Fragment/wave/final first poll     1        28CDC2C, 28CD034, 28CBAE0, 25BB800
 // Default.FinalSchedule first touch  1        28CBE68, 2BBFB90, 25BC384–388
 pub(crate) const FIRST_POLL: usize = 1;
 pub(crate) const FINAL_SCHEDULE: usize = 1;
-pub(crate) const SPAWN_YIELD: usize = 1;
+pub(crate) const EXECUTOR_YIELD: usize = 1;
+
+// R3A measured deltaPlayTime = 0.03333330154418945 s.
+const DELTA_PLAY_TIME: f32 = 0.0333333;
+
+pub(crate) fn fixed_wait(seconds: f32) -> usize {
+    ((seconds / DELTA_PLAY_TIME).round_ties_even() as usize).max(1)
+}
+
+// Combat precedes the coroutine snapshot here. Recycle at N−1 (410/593),
+// visible to the final poll at N (12/12). We cannot identify the 183 late finishes.
+pub(crate) fn recycle_visibility_delay() -> usize {
+    fixed_wait(1.0)
+}
 
 #[derive(Clone, Copy)]
 enum Phase {
@@ -70,7 +84,8 @@ pub(super) struct Scheduler {
     wave: usize,
     phase: Phase,
     wave_members: BTreeSet<usize>,
-    final_members: BTreeSet<usize>,
+    final_alive: BTreeSet<usize>,
+    final_clear_at: usize,
 }
 
 impl Scheduler {
@@ -81,7 +96,8 @@ impl Scheduler {
                 resume: stage.waves[0].pre_delay,
             },
             wave_members: BTreeSet::new(),
-            final_members: BTreeSet::new(),
+            final_alive: BTreeSet::new(),
+            final_clear_at: 0,
         }
     }
 
@@ -98,11 +114,8 @@ impl Scheduler {
                     cursor,
                     resume,
                 } if frame >= resume => {
-                    if let Some(group) = wave.fragments[fragment][cursor].group {
-                        self.phase = Phase::queue(wave, fragment, cursor + 1, frame + SPAWN_YIELD);
-                        return Some(group);
-                    }
-                    Phase::queue(wave, fragment, cursor + 1, frame)
+                    self.phase = Phase::queue(wave, fragment, cursor + 1, frame + EXECUTOR_YIELD);
+                    return wave.fragments[fragment][cursor].group;
                 }
                 Phase::PostWait { resume } if frame >= resume => {
                     if let Some(next) = stage.waves.get(self.wave + 1) {
@@ -129,12 +142,15 @@ impl Scheduler {
             }
             Admission::FinalOnly => {}
         }
-        self.final_members.insert(id);
+        self.final_alive.insert(id);
     }
 
-    pub(super) fn remove(&mut self, id: usize) {
+    pub(super) fn remove(&mut self, id: usize, frame: usize) {
         self.wave_members.remove(&id);
-        self.final_members.remove(&id);
+        // Equal delays make the latest managed finish the only pending deadline needed.
+        if self.final_alive.remove(&id) {
+            self.final_clear_at = frame + recycle_visibility_delay();
+        }
     }
 
     pub(super) fn settle(&mut self, stage: &Scenario, frame: usize) -> bool {
@@ -149,7 +165,9 @@ impl Scheduler {
                     resume: frame + stage.waves[self.wave].post_delay,
                 };
             }
-            Phase::FinalGate { poll } if frame >= poll && self.final_members.is_empty() => {
+            Phase::FinalGate { poll }
+                if frame >= poll && self.final_alive.is_empty() && frame >= self.final_clear_at =>
+            {
                 self.phase = Phase::Finished;
             }
             _ => {}

@@ -5,7 +5,9 @@ use crate::{
         database::Stats,
         schema::{Action, Stage},
     },
-    simulation::scheduler::{FINAL_SCHEDULE, FIRST_POLL, SPAWN_YIELD},
+    simulation::scheduler::{
+        EXECUTOR_YIELD, FINAL_SCHEDULE, FIRST_POLL, fixed_wait, recycle_visibility_delay,
+    },
 };
 
 pub(crate) struct WaveDef {
@@ -24,15 +26,36 @@ fn delay(seconds: f64, field: &str) -> Result<f32> {
     if seconds < 0.0 {
         return Err(format!("{field} must be nonnegative").into());
     }
-    // Canonicalize signed zero so total_cmp keeps equal offsets in source order.
-    Ok((seconds as f32).abs())
+    Ok(seconds as f32)
 }
 
-// R3A measured deltaPlayTime = 0.03333330154418945 s at all six StartGame events.
-const DELTA_PLAY_TIME: f32 = 0.0333333;
-
-fn fixed_wait(seconds: f32) -> usize {
-    ((seconds / DELTA_PLAY_TIME).round_ties_even() as usize).max(1)
+// LegacySort (RVA 0x6496FCC) swaps ties, including timing items. j−1 is the inclusive right cursor.
+fn legacy_sort(mut queue: &mut [(f32, Option<usize>)]) {
+    while queue.len() > 1 {
+        let pivot = queue[(queue.len() - 1) / 2].0;
+        let (mut i, mut j) = (0, queue.len());
+        while i < j {
+            while queue[i].0 < pivot {
+                i += 1;
+            }
+            while queue[j - 1].0 > pivot {
+                j -= 1;
+            }
+            if i < j {
+                j -= 1;
+                queue.swap(i, j);
+                i += 1;
+            }
+        }
+        // Recurse only into the smaller partition to bound stack depth.
+        if j < queue.len() - i {
+            legacy_sort(&mut queue[..j]);
+            queue = &mut queue[i..];
+        } else {
+            legacy_sort(&mut queue[i..]);
+            queue = &mut queue[..j];
+        }
+    }
 }
 
 const MAX_SCHEDULE: usize = 1_000_000;
@@ -122,39 +145,54 @@ impl WaveDef {
             let mut queue = vec![];
             for a in &fragment.actions {
                 let interval = delay(a.interval, "waves[].fragments[].actions[].interval")?;
+                // The shared data lacks the prefab's delayToBorn, so its adjustment is zero.
                 let offset =
                     fragment_delay + delay(a.pre_delay, "waves[].fragments[].actions[].preDelay")?;
-                match a.action_type {
-                    2 | 5 => queue.push((offset, None)),
-                    0 if a.count == 0 => continue,
-                    0 => {
-                        budget.spawns = budget
-                            .spawns
-                            .checked_sub(a.count)
-                            .ok_or_else(|| format!("waves spawn count exceeds {MAX_SPAWNS}"))?;
-                        budget.spend(a.count * SPAWN_YIELD)?;
-                        let group = groups.len();
-                        let compiled = Group::compile(stage, stats, a)?;
-                        // All members leave within one track length of the group's last spawn.
-                        budget.route_frames = budget
-                            .route_frames
-                            .checked_sub(compiled.track.len())
-                            .ok_or("waves and routes exceed the platform frame range")?;
-                        groups.push(compiled);
-                        // Avoid 0 × infinity if an unused interval exceeds f32 range.
-                        queue.push((offset, Some(group)));
-                        for i in 1..a.count {
-                            queue.push((offset + i as f32 * interval, Some(group)));
-                        }
-                    }
+                let (count, preview, single) = match a.action_type {
+                    0 => (
+                        a.count,
+                        a.auto_preview_route.then_some(offset - 3.0),
+                        a.auto_display_enemy_info,
+                    ),
+                    1 => (0, Some(offset), false),
+                    2 | 5 => (0, None, true),
                     kind => {
-                        return Err(
-                            format!("unsupported actionType {kind}: expected 0, 2 or 5").into()
-                        );
+                        return Err(format!(
+                            "unsupported actionType {kind}: expected 0, 1, 2 or 5"
+                        )
+                        .into());
+                    }
+                };
+                if count > 0 {
+                    budget.spawns = budget
+                        .spawns
+                        .checked_sub(count)
+                        .ok_or_else(|| format!("waves spawn count exceeds {MAX_SPAWNS}"))?;
+                    budget.spend(count * EXECUTOR_YIELD)?;
+                    let group = groups.len();
+                    let compiled = Group::compile(stage, stats, a)?;
+                    // All members leave within one track length of the group's last spawn.
+                    budget.route_frames = budget
+                        .route_frames
+                        .checked_sub(compiled.track.len())
+                        .ok_or("waves and routes exceed the platform frame range")?;
+                    groups.push(compiled);
+                    // Avoid 0 × infinity if an unused interval exceeds f32 range.
+                    queue.push((offset, Some(group)));
+                    for i in 1..count {
+                        queue.push((offset + i as f32 * interval, Some(group)));
                     }
                 }
+                if let Some(preview) = preview {
+                    budget.spend(2 * EXECUTOR_YIELD)?;
+                    queue.extend([(preview, None), (preview + 0.3, None)]);
+                }
+                if single {
+                    budget.spend(EXECUTOR_YIELD)?;
+                    queue.push((offset, None));
+                }
             }
-            queue.sort_by(|a, b| a.0.total_cmp(&b.0));
+            legacy_sort(&mut queue);
             let mut previous = 0.0;
             let mut actions = Vec::with_capacity(queue.len());
             for (offset, group) in queue {
@@ -182,7 +220,7 @@ impl Scenario {
     pub(crate) fn compile(stage: Stage, stats: &Stats) -> Result<Self> {
         let mut budget = Budget {
             frames: MAX_SCHEDULE,
-            route_frames: usize::MAX - MAX_SCHEDULE,
+            route_frames: usize::MAX - MAX_SCHEDULE - recycle_visibility_delay(),
             spawns: MAX_SPAWNS,
         };
         budget.spend(FINAL_SCHEDULE + FIRST_POLL)?;

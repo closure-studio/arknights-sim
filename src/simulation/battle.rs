@@ -129,7 +129,7 @@ impl<'a> Battle<'a> {
             let track = &group.track;
             let age = frame - e.born;
             if age >= track.len() - 1 {
-                self.scheduler.remove(id);
+                self.scheduler.remove(id, frame);
                 if let Some(damage) = group.exit_damage {
                     s.life = s.life.saturating_sub(damage).max(0);
                     s.leaked += 1;
@@ -144,7 +144,7 @@ impl<'a> Battle<'a> {
             Outcome::Loss
         } else {
             attack::resolve(s, self.stage, &self.input.squad, &mut self.rng, |id| {
-                self.scheduler.remove(id)
+                self.scheduler.remove(id, frame)
             });
             if self.scheduler.settle(self.stage, frame) {
                 Outcome::Win

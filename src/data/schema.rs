@@ -88,6 +88,10 @@ pub(crate) struct Action {
     pub(crate) pre_delay: f64,
     pub(crate) interval: f64,
     pub(crate) route_index: usize,
+    #[serde(default)]
+    pub(crate) auto_preview_route: bool,
+    #[serde(default)]
+    pub(crate) auto_display_enemy_info: bool,
     // Supported executors release blockFragment at dispatch (0x289DDA8).
     #[serde(rename = "blockFragment")]
     _block_fragment: bool,
