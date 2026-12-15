@@ -33,25 +33,20 @@ fn legacy(rows: Vec<[usize; 3]>) -> Replay {
 }
 
 #[derive(Debug)]
-struct ScenarioLoadError {
-    stage_table: PathBuf,
-    source: Box<dyn Error + Send + Sync>,
+struct StageTableReadError {
+    path: PathBuf,
+    source: io::Error,
 }
 
-impl fmt::Display for ScenarioLoadError {
+impl fmt::Display for StageTableReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "loading scenario with {}: {}",
-            self.stage_table.display(),
-            self.source
-        )
+        write!(f, "{}: {}", self.path.display(), self.source)
     }
 }
 
-impl Error for ScenarioLoadError {
+impl Error for StageTableReadError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
-        Some(self.source.as_ref())
+        Some(&self.source)
     }
 }
 
@@ -69,18 +64,13 @@ fn load_scenario(path: &Path, db: &Path) -> Result<Scenario> {
             let level_id = path.strip_prefix(levels)?.to_string_lossy();
             Scenario::from_stage_json(&level, &enemies, &table, &level_id)
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Scenario::from_json(&level, &enemies);
-        }
-        Err(e) => Err(e.into()),
-    }
-    .map_err(|source| {
-        ScenarioLoadError {
-            stage_table,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Scenario::from_json(&level, &enemies),
+        Err(source) => Err(StageTableReadError {
+            path: stage_table,
             source,
         }
-        .into()
-    })
+        .into()),
+    }
 }
 
 fn main() -> Result<()> {

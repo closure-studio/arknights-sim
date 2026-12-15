@@ -1,5 +1,26 @@
 use super::schema::{Database, Stage, StageTable};
 use crate::{Result, Scenario, simulation::clock::ticks};
+use std::{error::Error, fmt};
+
+struct StageTableError(Box<dyn Error + Send + Sync>);
+
+impl fmt::Display for StageTableError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "stage_table.json: {}", self.0)
+    }
+}
+
+impl fmt::Debug for StageTableError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+impl Error for StageTableError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(self.0.as_ref())
+    }
+}
 
 fn asset_key(id: &str) -> String {
     let mut key = id.replace('\\', "/");
@@ -11,9 +32,10 @@ fn asset_key(id: &str) -> String {
 }
 
 impl StageTable {
-    fn resolve_campaign(self, level_id: &str) -> Result<bool> {
+    fn resolve_campaign(stage_table: &[u8], level_id: &str) -> Result<bool> {
+        let table: Self = serde_json::from_slice(stage_table)?;
         let key = asset_key(level_id);
-        let mut types = self
+        let mut types = table
             .stages
             .into_values()
             .filter_map(|row| (asset_key(&row.level_id?) == key).then_some(row.stage_type));
@@ -38,8 +60,8 @@ impl Scenario {
         stage_table: &[u8],
         level_id: &str,
     ) -> Result<Self> {
-        let table: StageTable = serde_json::from_slice(stage_table)?;
-        let is_campaign = table.resolve_campaign(level_id)?;
+        let is_campaign =
+            StageTable::resolve_campaign(stage_table, level_id).map_err(StageTableError)?;
         let mut scenario = Self::from_json(level, enemies)?;
         scenario.is_campaign = is_campaign;
         Ok(scenario)
