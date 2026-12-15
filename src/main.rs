@@ -1,8 +1,9 @@
 use arknights_sim::{Battle, Deploy, Operator, Order, Outcome, Replay, Result, Scenario, batch};
 use std::{
-    fs,
+    error::Error,
+    fmt, fs,
     io::{self, Write},
-    path::{self, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 const USAGE: &str =
@@ -31,25 +32,55 @@ fn legacy(rows: Vec<[usize; 3]>) -> Replay {
     }
 }
 
+#[derive(Debug)]
+struct ScenarioLoadError {
+    stage_table: PathBuf,
+    source: Box<dyn Error + Send + Sync>,
+}
+
+impl fmt::Display for ScenarioLoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "loading scenario with {}: {}",
+            self.stage_table.display(),
+            self.source
+        )
+    }
+}
+
+impl Error for ScenarioLoadError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
 fn load_scenario(path: &Path, db: &Path) -> Result<Scenario> {
     let level = fs::read(path)?;
     let enemies = fs::read(db)?;
-    let path = path::absolute(path)?;
+    let path = fs::canonicalize(path)?;
     let Some(levels) = path.ancestors().skip(1).find(|p| p.ends_with("levels")) else {
         return Scenario::from_json(&level, &enemies);
     };
-    let table = match fs::read(levels.with_file_name("excel/stage_table.json")) {
-        Ok(bytes) => bytes,
+    let stage_table = levels.with_file_name("excel/stage_table.json");
+    match fs::read(&stage_table) {
+        Ok(table) => {
+            // Stage table IDs are ASCII, so a lossy key can only miss (ordinary settlement).
+            let level_id = path.strip_prefix(levels)?.to_string_lossy();
+            Scenario::from_stage_json(&level, &enemies, &table, &level_id)
+        }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             return Scenario::from_json(&level, &enemies);
         }
-        Err(e) => return Err(e.into()),
-    };
-    let level_id = path
-        .strip_prefix(levels)?
-        .to_str()
-        .ok_or("level path under levels must be valid UTF-8")?;
-    Scenario::from_stage_json(&level, &enemies, &table, level_id)
+        Err(e) => Err(e.into()),
+    }
+    .map_err(|source| {
+        ScenarioLoadError {
+            stage_table,
+            source,
+        }
+        .into()
+    })
 }
 
 fn main() -> Result<()> {
