@@ -1,4 +1,4 @@
-use super::{Deploy, Enemy, Outcome, Replay, State, clock::ticks};
+use super::{Deploy, Enemy, Outcome, Replay, State, clock::ticks, scheduler::Scheduler};
 use crate::{Result, Scenario, combat::attack, content::registry};
 use std::collections::BTreeMap;
 /// An in-memory checkpoint borrows immutable stage data, including trajectories.
@@ -8,7 +8,7 @@ pub struct Battle<'a> {
     input: std::sync::Arc<Replay>,
     cursor: usize,
     next: usize,
-    post_delay_end: Option<usize>,
+    scheduler: Scheduler,
     rng: u64,
     state: State<'a>,
 }
@@ -43,7 +43,7 @@ impl<'a> Battle<'a> {
             input: input.into(),
             cursor: 0,
             next: 0,
-            post_delay_end: None,
+            scheduler: Scheduler::new(stage),
             state,
         })
     }
@@ -105,11 +105,7 @@ impl<'a> Battle<'a> {
         self.cursor += count;
         s.frame = frame;
         s.cost = cost;
-        while let Some(spawn) = self.stage.spawns.get(s.spawned) {
-            let group = spawn.group;
-            if spawn.frame != frame {
-                break;
-            }
+        if let Some(group) = self.scheduler.spawn(self.stage, frame) {
             let g = &self.stage.groups[group];
             s.spawned += 1;
             s.enemies.insert(
@@ -142,22 +138,16 @@ impl<'a> Battle<'a> {
                 true
             }
         });
-        if s.life == 0 {
-            s.result = Outcome::Loss;
+        s.result = if s.life == 0 {
+            Outcome::Loss
         } else {
             attack::resolve(s, self.stage, &self.input.squad, &mut self.rng);
-            if frame >= self.stage.actions_end {
-                let mut active = s.enemies.values().map(|e| &self.stage.groups[e.group]);
-                if !active.clone().any(|g| g.blocks_wave) {
-                    let end = self
-                        .post_delay_end
-                        .get_or_insert(frame + self.stage.post_delay);
-                    if frame >= *end && !active.any(|g| g.blocks_finish) {
-                        s.result = Outcome::Win;
-                    }
-                }
+            if self.scheduler.settle(self.stage, s) {
+                Outcome::Win
+            } else {
+                Outcome::Running
             }
-        }
+        };
         self.next += 1;
         Ok(s)
     }

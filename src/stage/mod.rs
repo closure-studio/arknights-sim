@@ -3,6 +3,7 @@ pub use map::Gate;
 mod route;
 mod wave;
 use crate::data::schema::{Board, Options};
+pub(crate) use wave::WaveDef;
 pub(crate) struct Group {
     pub key: String,
     pub route: usize,
@@ -16,8 +17,6 @@ pub(crate) struct Group {
 pub struct Scenario {
     pub(crate) options: Options,
     board: Board,
-    pub(crate) actions_end: usize,
-    pub(crate) post_delay: usize,
+    pub(crate) wave: WaveDef,
     pub(crate) groups: Vec<Group>,
-    pub(crate) spawns: Vec<crate::simulation::event::Spawn>,
 }

@@ -74,7 +74,9 @@ pub(crate) struct Action {
     pub(crate) pre_delay: f64,
     pub(crate) interval: f64,
     pub(crate) route_index: usize,
-    pub(crate) block_fragment: bool,
+    // Supported executors release blockFragment at dispatch (0x289DDA8).
+    #[serde(rename = "blockFragment")]
+    _block_fragment: bool,
     pub(crate) managed_by_scheduler: Option<bool>,
     #[serde(default)]
     pub(crate) dont_block_wave: bool,
