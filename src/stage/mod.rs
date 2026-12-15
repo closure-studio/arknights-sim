@@ -20,6 +20,7 @@ pub(crate) struct Group {
     pub track: Vec<[f64; 2]>,
 }
 pub struct Scenario {
+    pub(crate) is_campaign: bool,
     pub(crate) options: Options,
     board: Board,
     pub(crate) waves: Vec<WaveDef>,

@@ -2,7 +2,7 @@ use arknights_sim::{Battle, Deploy, Operator, Order, Outcome, Replay, Result, Sc
 use std::{
     fs,
     io::{self, Write},
-    path::PathBuf,
+    path::{self, Path, PathBuf},
 };
 
 const USAGE: &str =
@@ -30,6 +30,28 @@ fn legacy(rows: Vec<[usize; 3]>) -> Replay {
         timeline,
     }
 }
+
+fn load_scenario(path: &Path, db: &Path) -> Result<Scenario> {
+    let level = fs::read(path)?;
+    let enemies = fs::read(db)?;
+    let path = path::absolute(path)?;
+    let Some(levels) = path.ancestors().skip(1).find(|p| p.ends_with("levels")) else {
+        return Scenario::from_json(&level, &enemies);
+    };
+    let table = match fs::read(levels.with_file_name("excel/stage_table.json")) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Scenario::from_json(&level, &enemies);
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let level_id = path
+        .strip_prefix(levels)?
+        .to_str()
+        .ok_or("level path under levels must be valid UTF-8")?;
+    Scenario::from_stage_json(&level, &enemies, &table, level_id)
+}
+
 fn main() -> Result<()> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/levels");
     let mut level = root.join("obt/main/level_main_00-01.json");
@@ -57,7 +79,7 @@ fn main() -> Result<()> {
         Some(path) => fs::read(path)?,
         None => b"[]".to_vec(),
     };
-    let stage = Scenario::from_json(&fs::read(level)?, &fs::read(db)?)?;
+    let stage = load_scenario(&level, &db)?;
     let mut out = io::BufWriter::new(io::stdout().lock());
     if many {
         let jobs: Vec<Replay> = serde_json::from_slice(&input)?;

@@ -8,6 +8,8 @@
 
 默认关卡是 `data/levels/obt/main/level_main_00-01.json`，敌人数据库是 `data/levels/enemydata/enemy_database.json`。CLI 从构建时的项目根目录定位链接，可用 `--level` 和 `--enemies` 覆盖。支持普通单波和多波关卡的主调度流程。
 
+CLI 从关卡文件向上查找最近的 `levels` 目录，用相对该目录的路径作为 `levelId`（去掉 `.json`，分隔符统一为 `/`），读取与该目录同级的 `excel/stage_table.json`。路径不在 `levels` 下或表文件缺失时，沿用 `Scenario::from_json` 的普通结算。表文件存在但无法读取或解析时会报错。
+
 使用 Rust 1.85+。离线构建需要 Cargo 缓存中已有锁定依赖。
 
 ```sh
@@ -24,6 +26,7 @@ cargo run --locked --offline -- orders.json --trace > trace.jsonl
 - `timeline` 元素为 `{"frame":0,"deploy":{"slot":0,"row":1,"col":0}}`。槽位和帧从 0 开始，坐标原点为左下角。按帧稳定排序，同帧先执行文件顺序的指令，再执行交互动作。每个槽位只可部署一次。终局后剩余指令不再执行。
 - 保留旧格式 `[[帧,行,列], ...]`。每条指令使用独立测试塔，费用 10，攻击 400，半径 2.5，间隔 30 帧。
 - 默认输出终局 JSON。`--trace` 输出每帧结束后的状态，含终局帧。`towers` 每项为 `[行,列,下次可攻击帧]`，按部署顺序排列。`enemies` 按出生编号排序。`result` 为 `running`、`win` 或 `loss`。
+- `Scenario::from_json(level, enemies)` 按普通关卡结算。`Scenario::from_stage_json(level, enemies, stage_table, level_id)` 从关卡表 `stages` 按完整 `levelId` 匹配，忽略大小写。至少匹配一行且所有行的 `stageType` 均为 `CAMPAIGN` 时按剿灭结算。无匹配时按普通关卡结算，匹配行类型冲突时报错。
 
 ## 嵌入 Rust
 
@@ -51,11 +54,11 @@ assert_eq!(battle.run()?, result);
 
 `high_ground` 表示物理高度。部署请调用地块的 `can_deploy_ranged()` 或 `can_deploy_melee()`。当前测试塔使用远程部署权限，支持两用格，门上不可部署。步行和飞行分别检查通行掩码的第 0 位和第 1 位，均沿四方向网格移动。
 
-## 普通多波结算
+## 多波结算与剿灭胜负
 
 每波先等待 `preDelay`，再依次执行片段。前一片段的动作执行完并通过完成轮询，下一片段才开始计时。波次名单清空或等待超时后，经过 `postDelay` 进入下一波。非末波须指定 `maxTimeWaitingForNextWave`，常用值 `-1` 表示不限时，`0` 表示首次轮询即到期。末波始终不限时。
 
-生命降到 0 时立即判负。末波结束后还要等最终名单清空才能获胜。超时后存活的受管理敌人和仅设置 `dontBlockWave` 的敌人仍能阻止胜利。关卡可含分支，模拟器只执行主波次。时序假设和未覆盖机制见[结算静态分析](docs/BATTLE_FINISH.md)。
+生命降到 0 时立即停止当帧剩余战斗，普通关卡判负，剿灭关卡判胜。终局帧保留 0 生命和本次漏怪。生命仍为正时，两类关卡都要等末波结束且最终名单清空才能获胜。超时后存活的受管理敌人和仅设置 `dontBlockWave` 的敌人仍能阻止胜利。关卡可含分支，模拟器只执行主波次。时序假设和未覆盖机制见[结算静态分析](docs/BATTLE_FINISH.md)。
 
 ## 当前规则
 

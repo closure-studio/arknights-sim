@@ -140,7 +140,7 @@ impl<'a> Battle<'a> {
                 true
             }
         });
-        s.result = if s.life == 0 {
+        let requested = if s.life == 0 {
             Outcome::Loss
         } else {
             attack::resolve(s, self.stage, &self.input.squad, &mut self.rng, |id| {
@@ -151,6 +151,11 @@ impl<'a> Battle<'a> {
             } else {
                 Outcome::Running
             }
+        };
+        s.result = if requested != Outcome::Running && self.stage.is_campaign {
+            Outcome::Win
+        } else {
+            requested
         };
         self.next += 1;
         Ok(s)

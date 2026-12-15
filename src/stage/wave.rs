@@ -199,6 +199,7 @@ impl Scenario {
         }
         Ok(Self {
             waves,
+            is_campaign: false,
             options: stage.options,
             board: stage.map_data,
             groups,

@@ -1,4 +1,17 @@
 use serde::Deserialize;
+use std::collections::BTreeMap;
+
+#[derive(Deserialize)]
+pub(super) struct StageTable {
+    pub(super) stages: BTreeMap<String, StageRow>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct StageRow {
+    pub(super) level_id: Option<String>,
+    pub(super) stage_type: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Options {
