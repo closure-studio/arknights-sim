@@ -37,9 +37,77 @@ fn battle(stage: &Scenario) -> Battle<'_> {
     .unwrap()
 }
 
+#[test]
+fn pro_b_1_matches_client_spawn_frames() {
+    let mut level: Value = serde_json::from_slice(
+        &std::fs::read("data/levels/obt/promote/level_promote_b_1.json").unwrap(),
+    )
+    .unwrap();
+    level["options"]["maxLifePoint"] = json!(1000);
+    let stage = Scenario::from_json(
+        &serde_json::to_vec(&level).unwrap(),
+        &std::fs::read("data/levels/enemydata/enemy_database.json").unwrap(),
+    )
+    .unwrap();
+    let mut battle = battle(&stage);
+    // R3A-2 pro_b_1 CreateEnemy frames across both wave-0 fragments.
+    let wave_zero = [
+        183, 214, 397, 428, 520, 552, 613, 644, 735, 768, 829, 830, 862, 863, 925, 956, 957, 1138,
+        1169, 1717, 1718, 1719, 1750, 1933, 1994, 2025, 2026, 2087, 2118, 2299, 2330, 2331, 2362,
+        2453, 2484, 2665, 2726,
+    ];
+    let mut births = Vec::new();
+    while battle.observe().leaked < wave_zero.len() {
+        let state = battle.step(&[]).unwrap();
+        if state.spawned > births.len() {
+            births.push(state.enemies[&state.spawned].born);
+        }
+    }
+    assert_eq!(births, wave_zero);
+
+    // Align to client fragment start 2996 via the last exit and two minimum waits.
+    let start = battle.observe().frame + 2;
+    let mut next = Vec::new();
+    while next.len() < 13 {
+        let state = battle.step(&[]).unwrap();
+        if state.spawned > wave_zero.len() + next.len() {
+            let enemy = &state.enemies[&state.spawned];
+            next.push((2996 + (enemy.born - start), enemy.route));
+        }
+    }
+    assert_eq!(&next[..3], &[(3154, 18), (3155, 17), (3156, 16)]);
+    // Two preview dispatches separate the tied spawns at 19 seconds.
+    assert_eq!(&next[11..], &[(3587, 20), (3590, 26)]);
+}
+
 fn fragment(route: usize, delay: usize) -> Value {
     json!({"preDelay":0,"actions":[{"actionType":0,"key":"e","count":1,"preDelay":delay,
         "interval":0,"routeIndex":route,"blockFragment":false}]})
+}
+
+#[test]
+fn explicit_preview_and_auto_info_charge_each_dispatch() {
+    for (preview, info, born) in [
+        (false, false, 32),
+        (true, false, 34),
+        (false, true, 33),
+        (true, true, 35),
+    ] {
+        let mut f = fragment(0, 0);
+        f["actions"][0]["autoDisplayEnemyInfo"] = json!(info);
+        let actions = f["actions"].as_array_mut().unwrap();
+        if preview {
+            actions.push(json!({"actionType":1,"key":"","routeIndex":0,"preDelay":0,"count":1,"interval":0,"blockFragment":false}));
+        }
+        actions.push(fragment(1, 1)["actions"][0].take());
+        let stage = stage(json!([{"preDelay":0,"fragments":[f]}]));
+        let mut run = battle(&stage);
+        while run.observe().spawned < 2 {
+            run.step(&[]).unwrap();
+        }
+        // A single preview action dispatches twice, auto info once.
+        assert_eq!(run.observe().enemies[&2].born, born);
+    }
 }
 
 #[test]
@@ -103,12 +171,37 @@ fn timeout_or_early_clearance_starts_the_next_wave() {
 }
 
 #[test]
+fn wave_gate_releases_on_removal_and_unmanaged_exit_does_not_extend_retention() {
+    let mut second = wave(1, -1.0);
+    second["fragments"][0]["actions"][0]["managedByScheduler"] = json!(false);
+    let stage = stage(json!([wave(0, -1.0), second]));
+    let mut run = battle(&stage);
+    while run.observe().leaked == 0 {
+        run.step(&[]).unwrap();
+    }
+    let finish = run.observe().frame;
+    assert_eq!(finish, 31);
+    assert!(run.observe().enemies.is_empty());
+    while run.observe().spawned < 2 {
+        run.step(&[]).unwrap();
+    }
+    // Only the two minimum wave waits separate removal from the next spawn.
+    assert_eq!(run.observe().enemies[&2].born, finish + 2);
+    let state = run.run().unwrap();
+    assert_eq!(
+        (state.result, state.frame, state.leaked),
+        (Outcome::Win, finish + 30, 2)
+    );
+}
+
+#[test]
 fn timed_out_enemy_still_blocks_victory_and_can_be_killed() {
     let stage = stage(json!([wave(0,0.0),{"preDelay":0,"fragments":[]}]));
     let state = battle(&stage).run().unwrap();
     assert_eq!(
         (state.result, state.frame, state.leaked),
-        (Outcome::Win, 31, 1)
+        // The final gate is already polling when the survivor leaks at 31.
+        (Outcome::Win, 61, 1)
     );
 
     let replay = serde_json::from_value(json!({"seed":0,
@@ -118,7 +211,7 @@ fn timed_out_enemy_still_blocks_victory_and_can_be_killed() {
     let state = Battle::new(&stage, replay).unwrap().run().unwrap();
     assert_eq!(
         (state.result, state.frame, state.killed, state.leaked),
-        (Outcome::Win, 12, 1, 0)
+        (Outcome::Win, 42, 1, 0)
     );
 }
 
@@ -136,13 +229,17 @@ fn old_survivor_leaving_does_not_release_the_second_wave() {
 
 #[test]
 fn last_wave_ignores_timeout() {
-    let stage = stage(json!([wave(0, 0.1)]));
-    let state = battle(&stage).run().unwrap();
-    // Post-wait and final polls must still follow the leak at 31.
-    assert_eq!(
-        (state.result, state.frame, state.leaked),
-        (Outcome::Win, 34, 1)
-    );
+    // A long post-wait makes premature timeout observable even with retention until 61.
+    for (post, win) in [(0, 61), (2, 93)] {
+        let mut last = wave(0, 0.1);
+        last["postDelay"] = json!(post);
+        let stage = stage(json!([last]));
+        let state = battle(&stage).run().unwrap();
+        assert_eq!(
+            (state.result, state.frame, state.leaked),
+            (Outcome::Win, win, 1)
+        );
+    }
 }
 
 #[test]
@@ -165,14 +262,15 @@ fn empty_and_timing_only_waves_observe_waits_without_spawning() {
         let state = battle(&only).run().unwrap();
         assert_eq!(
             (state.result, state.frame, state.spawned),
-            (Outcome::Win, 36, 0)
+            // Story and info each yield once regardless of count.
+            (Outcome::Win, 37, 0)
         );
         let followed = stage(json!([{"preDelay":0,"fragments":[timing,fragment(1,0)]}]));
         let mut run = battle(&followed);
         while run.observe().spawned == 0 {
             run.step(&[]).unwrap();
         }
-        assert_eq!(run.observe().enemies[&1].born, 32);
+        assert_eq!(run.observe().enemies[&1].born, 33);
     }
 }
 

@@ -131,10 +131,10 @@ fn camp_r_17_wins_at_zero_life_in_library_and_cli() {
     )
     .unwrap();
     let state = battle(&stage).run().unwrap();
-    // Frame 2711 is the simulator's current rule output, not a client measurement.
+    // Four preview pairs precede the fatal leak, which ends campaign play immediately.
     assert_eq!(
         (state.result, state.life, state.frame),
-        (Outcome::Win, 0, 2711)
+        (Outcome::Win, 0, 2719)
     );
     let output: serde_json::Value = serde_json::from_str(&cli(path)).unwrap();
     assert_eq!(output["result"], "win");

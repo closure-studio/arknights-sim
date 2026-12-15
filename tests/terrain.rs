@@ -87,8 +87,8 @@ fn loss_preempts_final_enemy_clear_and_post_delay() {
 }
 
 #[test]
-fn fatal_leak_wins_priority_on_the_first_final_poll() {
-    for (damage, outcome, life) in [(1, Outcome::Win, 4), (5, Outcome::Loss, 0)] {
+fn fatal_leak_ends_immediately_while_survival_waits_for_recycle() {
+    for (damage, outcome, frame, life) in [(1, Outcome::Win, 37, 4), (5, Outcome::Loss, 7, 0)] {
         let stage = configured_lane(1, 3, damage, |level| {
             // Six travel frames after spawn put the leak on the first final poll.
             level["enemyDbRefs"][0]["overwrittenData"]["attributes"]["moveSpeed"]["m_value"] =
@@ -103,7 +103,7 @@ fn fatal_leak_wins_priority_on_the_first_final_poll() {
         let state = battle.observe();
         assert_eq!(
             (state.result, state.frame, state.life, state.leaked),
-            (outcome, 7, life, 1)
+            (outcome, frame, life, 1)
         );
         assert!(battle.step(&[]).is_err());
     }
@@ -112,14 +112,14 @@ fn fatal_leak_wins_priority_on_the_first_final_poll() {
 #[test]
 fn wave_and_final_enemy_checks_are_independent() {
     for (speed, flags, end_frame, remaining) in [
-        // The fast lane clears at the first wave poll (4), before post-wait + final polls.
-        (30, json!({}), 8, 0),
-        (30, json!({"dontBlockWave":true}), 8, 0),
+        // Managed exits remain visible for 30 frames, even when they do not block the wave.
+        (30, json!({}), 34, 0),
+        (30, json!({"dontBlockWave":true}), 34, 0),
         (30, json!({"managedByScheduler":false}), 8, 0),
         (30, json!({"notCountInTotal":true}), 8, 0),
         // The slow lane exits at 31, separating wave, final-only and unmanaged admission.
-        (3, json!({}), 35, 0),
-        (3, json!({"dontBlockWave":true}), 31, 0),
+        (3, json!({}), 61, 0),
+        (3, json!({"dontBlockWave":true}), 61, 0),
         (3, json!({"managedByScheduler":false}), 8, 1),
         (3, json!({"notCountInTotal":true}), 8, 1),
     ] {
@@ -195,8 +195,8 @@ fn flying_lane_respects_masks_and_only_charges_at_selected_exit() {
         let mut battle = empty_battle(&stage);
         assert_eq!(battle.step(&[]).unwrap().spawned, 0);
         assert_eq!(battle.step(&[]).unwrap().enemies[&1].pos, [0., 0.]);
-        // Wave poll starts at 4 and waits for exit, then post-wait and final gates take three frames.
-        let end_frame = 4.max(1 + end) + 3;
+        // Final membership clears 30 frames after removal, even on a non-charging exit.
+        let end_frame = 1 + end + 30;
         let state = battle.run().unwrap();
         assert_eq!(
             (state.frame, state.life, state.leaked),

@@ -53,16 +53,16 @@ fn offline_batch() {
 #[test]
 fn empty() {
     let frames = replay(&["--trace"]);
-    // D1 serializes fragments, including spawn yields and completion polls.
-    assert_eq!(frames.len(), 2626);
-    // Zero wave pre-wait and first fragment poll each take one frame.
-    assert_eq!(frames[151]["spawned"], 0);
+    // Five preview pairs, two info items and a story shift the last leak to 2635, then retention adds 30.
+    assert_eq!(frames.len(), 2666);
+    // Story, two previews and info each yield before the first spawn.
+    assert_eq!(frames[155]["spawned"], 0);
     assert_eq!(
-        frames[152]["enemies"]["1"]["pos"],
+        frames[156]["enemies"]["1"]["pos"],
         serde_json::json!([2.0, 8.0])
     );
-    assert_eq!(frames[2625]["leaked"], 11);
-    assert_eq!(frames[2625]["life"], 9);
+    assert_eq!(frames[2665]["leaked"], 11);
+    assert_eq!(frames[2665]["life"], 9);
 }
 #[test]
 fn main_00_02_empty_replay() {
@@ -70,8 +70,8 @@ fn main_00_02_empty_replay() {
     let [state] = rows.as_slice() else {
         panic!("expected one terminal state")
     };
-    // Frame 4256 follows simulator wait and gate rules. Client timing remains uncalibrated.
-    assert_eq!(state["frame"], 4256);
+    // Six preview pairs and a story shift the last leak to 4266, visible to the final gate at +30.
+    assert_eq!(state["frame"], 4296);
     assert_eq!(state["result"], "win");
     assert_eq!(state["life"], 1);
     assert_eq!(state["spawned"], 14);
@@ -82,14 +82,14 @@ fn main_00_02_empty_replay() {
 fn two_towers() {
     let args = ["orders.json", "--trace"];
     let frames = replay(&args);
-    // D1 shifts the last kill, then the wave post-wait and final gate run.
-    assert_eq!(frames.len(), 2090);
+    // The expanded queue shifts the last kill to 2099, visible to the final gate at +30.
+    assert_eq!(frames.len(), 2130);
     assert!(frames == replay(&args));
     assert_eq!(frames[299]["cost"], 9);
     assert_eq!(frames[300]["cost"], 0);
-    assert_eq!(frames[2089]["killed"], 11);
-    assert_eq!(frames[2089]["life"], 20);
-    assert_eq!(replay(&["orders.json"]), frames[2089..]);
+    assert_eq!(frames[2129]["killed"], 11);
+    assert_eq!(frames[2129]["life"], 20);
+    assert_eq!(replay(&["orders.json"]), frames[2129..]);
     for (i, f) in frames.iter().enumerate() {
         assert_eq!(f["frame"], i);
         assert_eq!(
