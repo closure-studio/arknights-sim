@@ -79,6 +79,33 @@ fn main_00_02_empty_replay() {
 }
 
 #[test]
+fn unsupported_checkpoint_reports_only_the_level_error() {
+    let output = run(&["--level", "data/levels/obt/main/level_main_00-03.json"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(stderr, "Error: \"unsupported checkpoint\"\n");
+}
+
+#[test]
+fn malformed_stage_table_reports_the_filename() {
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!("arknights-sim-stage-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(root.join("levels")).unwrap();
+    fs::create_dir(root.join("excel")).unwrap();
+    let level = root.join("levels/x.json");
+    fs::copy("data/levels/obt/main/level_main_00-02.json", &level).unwrap();
+    fs::write(root.join("excel/stage_table.json"), "{").unwrap();
+
+    let output = run(&["--level", level.to_str().unwrap()]);
+    fs::remove_dir_all(root).unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("stage_table.json"), "{stderr}");
+}
+
+#[test]
 fn two_towers() {
     let args = ["orders.json", "--trace"];
     let frames = replay(&args);
