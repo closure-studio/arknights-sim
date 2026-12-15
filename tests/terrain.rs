@@ -80,20 +80,52 @@ fn loss_preempts_final_enemy_clear_and_post_delay() {
         let state = empty_battle(&stage).run().unwrap();
         assert_eq!(
             (state.result, state.frame, state.life, state.leaked),
-            (Outcome::Loss, 2, 0, 1)
+            // Even a zero wave pre-wait consumes frame 0.
+            (Outcome::Loss, 3, 0, 1)
         );
     }
 }
 
 #[test]
+fn fatal_leak_wins_priority_on_the_first_final_poll() {
+    for (damage, outcome, life) in [(1, Outcome::Win, 4), (5, Outcome::Loss, 0)] {
+        let stage = configured_lane(1, 3, damage, |level| {
+            // Six travel frames after spawn put the leak on the first final poll.
+            level["enemyDbRefs"][0]["overwrittenData"]["attributes"]["moveSpeed"]["m_value"] =
+                json!(15);
+            level["waves"][0]["fragments"][0]["actions"][0]["dontBlockWave"] = json!(true);
+        })
+        .unwrap();
+        let mut battle = empty_battle(&stage);
+        while battle.observe().result == Outcome::Running {
+            battle.step(&[]).unwrap();
+        }
+        let state = battle.observe();
+        assert_eq!(
+            (state.result, state.frame, state.life, state.leaked),
+            (outcome, 7, life, 1)
+        );
+        assert!(battle.step(&[]).is_err());
+    }
+}
+
+#[test]
 fn wave_and_final_enemy_checks_are_independent() {
-    for (flags, end_frame, remaining) in [
-        (json!({}), 5, 0),
-        (json!({"dontBlockWave":true}), 3, 0),
-        (json!({"managedByScheduler":false}), 2, 1),
-        (json!({"notCountInTotal":true}), 2, 1),
+    for (speed, flags, end_frame, remaining) in [
+        // The fast lane clears at the first wave poll (4), before post-wait + final polls.
+        (30, json!({}), 8, 0),
+        (30, json!({"dontBlockWave":true}), 8, 0),
+        (30, json!({"managedByScheduler":false}), 8, 0),
+        (30, json!({"notCountInTotal":true}), 8, 0),
+        // The slow lane exits at 31, separating wave, final-only and unmanaged admission.
+        (3, json!({}), 35, 0),
+        (3, json!({"dontBlockWave":true}), 31, 0),
+        (3, json!({"managedByScheduler":false}), 8, 1),
+        (3, json!({"notCountInTotal":true}), 8, 1),
     ] {
         let stage = configured_lane(1, 3, 1, |level| {
+            level["enemyDbRefs"][0]["overwrittenData"]["attributes"]["moveSpeed"]["m_value"] =
+                json!(speed);
             let wave = &mut level["waves"][0];
             wave["postDelay"] = json!(2.0 / 30.0);
             wave["fragments"][0]["actions"][0]
@@ -116,27 +148,32 @@ fn wave_and_final_enemy_checks_are_independent() {
 
 #[test]
 fn uncounted_enemy_does_not_skip_pending_actions_or_empty_fragments() {
-    let stage = configured_lane(1, 3, 1, |level| {
-        level["enemyDbRefs"][0]["overwrittenData"]["notCountInTotal"] =
-            json!({"m_defined":true,"m_value":true});
-        let fragments = &mut level["waves"][0]["fragments"];
-        fragments[0]["actions"][0]["preDelay"] = json!(1);
-        fragments
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"preDelay":1.03333333,"actions":[]}));
-    })
-    .unwrap();
-    let state = empty_battle(&stage).run().unwrap();
-    assert_eq!(
-        (
-            state.result,
-            state.frame,
-            state.spawned,
-            state.enemies.len()
-        ),
-        (Outcome::Win, 31, 1, 1)
-    );
+    for (speed, remaining) in [(30, 0), (3, 1)] {
+        let stage = configured_lane(1, 3, 1, |level| {
+            level["enemyDbRefs"][0]["overwrittenData"]["attributes"]["moveSpeed"]["m_value"] =
+                json!(speed);
+            level["enemyDbRefs"][0]["overwrittenData"]["notCountInTotal"] =
+                json!({"m_defined":true,"m_value":true});
+            let fragments = &mut level["waves"][0]["fragments"];
+            fragments[0]["actions"][0]["preDelay"] = json!(1);
+            fragments
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"preDelay":1.03333333,"actions":[]}));
+        })
+        .unwrap();
+        let state = empty_battle(&stage).run().unwrap();
+        assert_eq!(
+            (
+                state.result,
+                state.frame,
+                state.spawned,
+                state.enemies.len()
+            ),
+            // D1 polls the empty fragment once, ignoring its preDelay. Only the fast enemy exits by 38.
+            (Outcome::Win, 38, 1, remaining)
+        );
+    }
 }
 
 #[test]
@@ -156,8 +193,14 @@ fn flying_lane_respects_masks_and_only_charges_at_selected_exit() {
         let road = stage.tile(0, 4).unwrap();
         assert!(road.can_deploy_ranged() && road.can_deploy_melee());
         let mut battle = empty_battle(&stage);
+        assert_eq!(battle.step(&[]).unwrap().spawned, 0);
         assert_eq!(battle.step(&[]).unwrap().enemies[&1].pos, [0., 0.]);
+        // Wave poll starts at 4 and waits for exit, then post-wait and final gates take three frames.
+        let end_frame = 4.max(1 + end) + 3;
         let state = battle.run().unwrap();
-        assert_eq!((state.frame, state.life, state.leaked), (end, life, leaked));
+        assert_eq!(
+            (state.frame, state.life, state.leaked),
+            (end_frame, life, leaked)
+        );
     }
 }
