@@ -16,7 +16,7 @@ fn stage(waves: Value) -> Scenario {
             {"tileKey":"tile_wall","heightType":1,"passableMask":2,"buildableType":2},
             {"tileKey":"tile_end","heightType":0,"passableMask":3,"buildableType":0}
         ]},
-        "routes":[route(3),route(2)],"enemyDbRefs":[{"id":"e","level":0}],"waves":waves
+        "routes":[route(3),route(2),route(3),route(2)],"enemyDbRefs":[{"id":"e","level":0}],"waves":waves
     });
     Scenario::from_json(
         &serde_json::to_vec(&level).unwrap(),
@@ -83,6 +83,31 @@ fn pro_b_1_matches_client_spawn_frames() {
 fn fragment(route: usize, delay: usize) -> Value {
     json!({"preDelay":0,"actions":[{"actionType":0,"key":"e","count":1,"preDelay":delay,
         "interval":0,"routeIndex":route,"blockFragment":false}]})
+}
+
+#[test]
+fn mixed_preview_and_spawn_ties_follow_native_quicksort() {
+    let mut first = fragment(0, 1)["actions"][0].take();
+    first["autoPreviewRoute"] = json!(true);
+    first["autoDisplayEnemyInfo"] = json!(true);
+    let mut zero = first.clone();
+    zero["count"] = json!(0);
+    let mut preview = fragment(0, 1)["actions"][0].take();
+    preview["actionType"] = json!(1);
+    let stage = stage(json!([{"preDelay":0,"fragments":[{"preDelay":0,"actions":[
+        first, fragment(1,1)["actions"][0], fragment(2,1)["actions"][0],
+        fragment(3,1)["actions"][0], preview, zero
+    ]}]}]));
+    let mut run = battle(&stage);
+    while run.next_frame() <= 101 {
+        run.step(&[]).unwrap();
+    }
+    // queue_model.py predict(), fragment start 1. Both auto previews start at -2 s.
+    let enemies = &run.observe().enemies;
+    let births = [1, 2, 3, 4].map(|id| (enemies[&id].born, enemies[&id].route));
+    assert_ne!(births.map(|(_, route)| route), [0, 1, 2, 3]);
+    assert_eq!(births, [(97, 3), (99, 0), (100, 1), (101, 2)]);
+    assert_eq!(run.run().unwrap().spawned, 4);
 }
 
 #[test]
@@ -272,6 +297,34 @@ fn empty_and_timing_only_waves_observe_waits_without_spawning() {
         }
         assert_eq!(run.observe().enemies[&1].born, 33);
     }
+}
+
+#[test]
+fn snapshot_preserves_pending_recycle_while_final_gate_polls() {
+    let mut managed = fragment(1, 0);
+    managed["actions"][0]["count"] = json!(2);
+    let mut unmanaged = fragment(0, 0);
+    unmanaged["actions"][0]["managedByScheduler"] = json!(false);
+    // Time out into an empty last wave so final polling starts before either managed exit.
+    let stage = stage(json!([
+        {"preDelay":0,"maxTimeWaitingForNextWave":0,"fragments":[managed, unmanaged]},
+        {"preDelay":0,"fragments":[]}
+    ]));
+    let mut run = battle(&stage);
+    while run.next_frame() < 21 {
+        run.step(&[]).unwrap();
+    }
+    assert_eq!(run.step(&[]).unwrap().leaked, 1);
+    assert_eq!(run.step(&[]).unwrap().leaked, 2);
+    let mut restored = battle(&stage);
+    restored.restore(&run.snapshot());
+    for frame in 23..=52 {
+        let state = run.step(&[]).unwrap();
+        assert_eq!(restored.step(&[]).unwrap(), state, "frame {frame}");
+        assert_eq!(state.leaked, if frame < 34 { 2 } else { 3 });
+    }
+    // The second managed exit at 22 sets the deadline. The unmanaged exit cannot extend it.
+    assert_eq!(run.observe().result, Outcome::Win);
 }
 
 #[test]
