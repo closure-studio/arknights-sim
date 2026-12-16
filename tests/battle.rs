@@ -1,0 +1,177 @@
+use arknights_sim::engine::{BattleController, Fp, Phase};
+
+const STEP_RAW: i64 = 143_165_440;
+const STEP_BITS: u32 = 0x3D08_8880;
+const FIRST: i32 = 1_976_681_210;
+const SECOND: i32 = 551_155_468;
+const THIRD: i32 = 2_145_952_487;
+
+fn clock(controller: &BattleController) -> (u32, i64, u32) {
+    (
+        controller.fixed_frame_cnt(),
+        controller.fixed_play_time().raw_value(),
+        controller.fixed_play_time_float().to_bits(),
+    )
+}
+
+#[test]
+fn on_tick_accumulates_fixed_and_float_time_independently() {
+    // RestoreDeltaTimeScale 0x26E4610, OnTick 0x26D9368–0x26D93D0.
+    let mut controller = BattleController::new(0);
+    let mut completed = 0;
+    for (frame, raw, bits) in [
+        (0, 0, 0),
+        (1, STEP_RAW, STEP_BITS),
+        (30, 4_294_963_200, 0x3F7F_FFF0),
+        (31, 4_438_128_640, 0x3F84_443C),
+        (300, 42_949_632_000, 0x411F_FFD8),
+        (7447, 1_066_153_031_680, 0x4378_41D6),
+    ] {
+        for _ in completed..frame {
+            controller.on_tick(|_, _| {});
+        }
+        completed = frame;
+        assert_eq!(clock(&controller), (frame, raw, bits));
+        assert_eq!(
+            controller.delta_play_time_fp().raw_value(),
+            STEP_RAW,
+            "frame {frame}"
+        );
+        assert_eq!(
+            controller.delta_play_time().to_bits(),
+            STEP_BITS,
+            "frame {frame}"
+        );
+        if frame == 300 {
+            let fixed = controller.fixed_play_time().raw_value() as f64 / 4_294_967_296.0;
+            assert_eq!(fixed, 9.999990463256836);
+            assert_eq!(
+                f64::from(controller.fixed_play_time_float()),
+                9.999961853027344
+            );
+        }
+    }
+}
+
+#[test]
+fn fixed_play_time_first_reaches_one_second_on_frame_31() {
+    // Deterministic getter 0x26C88E8.
+    let mut controller = BattleController::new(0);
+    for frame in 0..=31 {
+        if frame > 0 {
+            controller.on_tick(|_, _| {});
+        }
+        assert_eq!(
+            controller.fixed_play_time() >= Fp::from(1),
+            frame == 31,
+            "frame {frame}"
+        );
+    }
+    assert_eq!(controller.fixed_frame_cnt(), 31);
+}
+
+#[test]
+fn on_tick_advances_the_clock_before_all_nine_phases_in_order() {
+    // OnTick 0x26D9368–0x26D9810.
+    let mut controller = BattleController::new(0);
+    for frame in 1..=2 {
+        let mut phases = Vec::new();
+        controller.on_tick(|phase, state| {
+            phases.push(phase);
+            if frame == 1 {
+                assert_eq!(clock(state), (1, STEP_RAW, STEP_BITS), "{phase:?}");
+            }
+        });
+        assert_eq!(
+            phases,
+            [
+                Phase::Clock,
+                Phase::ActivePlayers,
+                Phase::ObjectFixedUpdate,
+                Phase::BattleSystems,
+                Phase::PlayerOrReplayInput,
+                Phase::PhysicsAndDialog,
+                Phase::CoroutineSimulateTick,
+                Phase::GlobalBuffAndEnv,
+                Phase::ObjectLateFixedUpdate,
+            ]
+        );
+    }
+}
+
+#[test]
+fn reset_seed_starts_two_independent_sequences_from_the_same_seed() {
+    // ResetSeed(int) 0x26D8468, Next 0x98167C4.
+    let mut controller = BattleController::new(0);
+    assert_eq!(controller.random_imp().next(), FIRST);
+    assert_eq!(controller.random_imp().next(), SECOND);
+    assert_eq!(controller.random_trivial().next(), FIRST);
+    assert_eq!(controller.random_imp().next(), THIRD);
+    assert_eq!(controller.random_trivial().next(), SECOND);
+}
+
+#[test]
+fn tracing_on_tick_preserves_clock_values_and_consumes_neither_stream() {
+    let mut traced = BattleController::new(0);
+    let mut silent = BattleController::new(0);
+    let mut trace = Vec::new();
+    for _ in 0..300 {
+        traced.on_tick(|phase, state| trace.push((phase, clock(state))));
+        silent.on_tick(|_, _| {});
+        assert_eq!(clock(&traced), clock(&silent));
+    }
+    assert_eq!(trace.len(), 300 * 9);
+    for controller in [&mut traced, &mut silent] {
+        assert_eq!(controller.random_imp().next(), FIRST);
+        assert_eq!(controller.random_trivial().next(), FIRST);
+    }
+}
+
+#[test]
+fn restoring_frame_30_replays_phases_clocks_and_unequal_stream_positions() {
+    let mut controller = BattleController::new(0);
+    for _ in 0..30 {
+        controller.on_tick(|_, _| {});
+    }
+    assert_eq!(controller.random_imp().next(), FIRST);
+    assert_eq!(controller.random_imp().next(), SECOND);
+    assert_eq!(controller.random_trivial().next(), FIRST);
+    let saved = controller.clone();
+
+    let replay = |controller: &mut BattleController| {
+        let mut trace = Vec::new();
+        let mut draws = Vec::new();
+        for _ in 31..=300 {
+            controller.on_tick(|phase, state| trace.push((phase, clock(state))));
+            draws.push((
+                controller.random_imp().next(),
+                controller.random_trivial().next(),
+            ));
+        }
+        assert_eq!(controller.fixed_frame_cnt(), 300);
+        (trace, draws)
+    };
+    let expected = replay(&mut controller);
+    controller = saved;
+    assert_eq!(controller.fixed_frame_cnt(), 30);
+    assert_eq!(replay(&mut controller), expected);
+}
+
+#[test]
+fn interleaved_battles_keep_their_own_clocks_and_stream_positions() {
+    let mut a = BattleController::new(0);
+    let mut b = BattleController::new(0);
+    a.on_tick(|_, _| {});
+    assert_eq!(a.random_imp().next(), FIRST);
+    assert_eq!(clock(&b), (0, 0, 0));
+    assert_eq!(b.random_imp().next(), FIRST);
+    b.on_tick(|_, _| {});
+    b.on_tick(|_, _| {});
+    assert_eq!(b.random_trivial().next(), FIRST);
+    assert_eq!(clock(&a), (1, STEP_RAW, STEP_BITS));
+    assert_eq!(a.random_trivial().next(), FIRST);
+    assert_eq!(a.random_imp().next(), SECOND);
+    assert_eq!(b.fixed_frame_cnt(), 2);
+    assert_eq!(b.random_imp().next(), SECOND);
+    assert_eq!(b.random_trivial().next(), SECOND);
+}

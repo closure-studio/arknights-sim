@@ -63,6 +63,7 @@ fn as_float_rounds_to_nearest_even() {
         (1, 0x2F80_0000),
         (ONE + 256, 0x3F80_0000),
         (ONE + 257, 0x3F80_0001),
+        (ONE + 768, 0x3F80_0002),
     ] {
         assert_eq!(Fp::from_raw(raw).as_float().to_bits(), bits, "raw={raw}");
     }
@@ -107,6 +108,11 @@ fn division_rounds_to_nearest_with_ties_away_from_zero() {
     assert_eq!((two / three).raw_value(), 2_863_311_531);
     assert_eq!((Fp::from_raw(1) / two).raw_value(), 1);
     assert_eq!((Fp::from_raw(-1) / two).raw_value(), -1);
+
+    // Both signs contribute at RVAs 0x99EE1A8–0x99EE1B0.
+    let negative_two = Fp::from_raw(-2 * ONE);
+    assert_eq!((Fp::from_raw(1) / negative_two).raw_value(), -1);
+    assert_eq!((Fp::from_raw(-1) / negative_two).raw_value(), 1);
 }
 
 #[test]
