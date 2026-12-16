@@ -33,11 +33,26 @@ fn next_preserves_the_sequence_across_both_index_wraps() {
     }
 }
 
+fn assert_rejected_without_draw(call: impl FnOnce(&mut LegacyRandom) -> i32, expected: &str) {
+    let mut rng = LegacyRandom::new(0);
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(&mut rng)))
+        .expect_err("invalid bounds must panic");
+    let message = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .expect("expected a panic message");
+    assert!(
+        message.contains(expected),
+        "expected {expected:?} in {message:?}"
+    );
+    assert_eq!(rng.next(), FIRST);
+}
+
 #[test]
-#[should_panic(expected = "max_value must be >= 0")]
 fn next_max_rejects_negative_bounds() {
-    // RVA 0x98168B8
-    LegacyRandom::new(0).next_max(-1);
+    // RVAs 0x9816828, 0x98168B8
+    assert_rejected_without_draw(|rng| rng.next_max(-1), "max_value must be >= 0");
 }
 
 #[test]
@@ -51,10 +66,9 @@ fn next_max_consumes_one_draw_even_for_zero_and_one() {
 }
 
 #[test]
-#[should_panic(expected = "max must be >= min")]
 fn range_int_rejects_reversed_bounds() {
-    // RVA 0x9816978
-    LegacyRandom::new(0).range_int(5, 4);
+    // RVAs 0x98168DC–0x98168EC, 0x9816978
+    assert_rejected_without_draw(|rng| rng.range_int(5, 4), "max must be >= min");
 }
 
 #[test]
@@ -63,6 +77,7 @@ fn range_int_skips_draws_only_for_unsigned_widths_below_two() {
     for (min, max, expected, following) in [
         (5, 5, 5, FIRST),
         (5, 6, 5, FIRST),
+        (5, 7, 6, SECOND),
         (-5, 5, 4, SECOND),
         (i32::MIN, i32::MAX, 1_805_878_772, SECOND),
     ] {
