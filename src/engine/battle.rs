@@ -1,6 +1,6 @@
 use super::{Fp, LegacyRandom};
 
-// Unity's Time.fixedDeltaTime is runtime-configured. FRAME_ORDER.md records this value in 12 sessions.
+// GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (RVA 0x99DD50C–0x99DD53C). See docs/BATTLE_FINISH.md:81 for measured deltaPlayTime.
 const FIXED_DELTA_TIME_FP: Fp = Fp::from_float(f32::from_bits(0x3D08_8880));
 
 /// BattleController clock and random streams used by OnTick (RVA 0x26D921C) and ResetSeed (RVA 0x26D8468).
