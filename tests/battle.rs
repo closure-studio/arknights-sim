@@ -74,13 +74,11 @@ fn fixed_play_time_first_reaches_one_second_on_frame_31() {
 fn on_tick_advances_the_clock_before_all_nine_phases_in_order() {
     // OnTick 0x26D9368–0x26D9810.
     let mut controller = BattleController::new(0);
-    for frame in 1..=2 {
+    for expected in [(1, STEP_RAW, STEP_BITS), (2, 286_330_880, 0x3D88_8880)] {
         let mut phases = Vec::new();
         controller.on_tick(|phase, state| {
             phases.push(phase);
-            if frame == 1 {
-                assert_eq!(clock(state), (1, STEP_RAW, STEP_BITS), "{phase:?}");
-            }
+            assert_eq!(clock(state), expected, "{phase:?}");
         });
         assert_eq!(
             phases,
@@ -108,6 +106,11 @@ fn reset_seed_starts_two_independent_sequences_from_the_same_seed() {
     assert_eq!(controller.random_trivial().next(), FIRST);
     assert_eq!(controller.random_imp().next(), THIRD);
     assert_eq!(controller.random_trivial().next(), SECOND);
+
+    let mut controller = BattleController::new(1);
+    let first = 787_814_235;
+    assert_eq!(controller.random_imp().next(), first);
+    assert_eq!(controller.random_trivial().next(), first);
 }
 
 #[test]
