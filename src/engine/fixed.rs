@@ -26,11 +26,12 @@ impl Fp {
 
     /// Torappu.FP.FromFloat (RVA 0x99EFD24) and op_Implicit(float) (RVA 0x99EDD40).
     pub const fn from_float(value: f32) -> Self {
-        // Native FMUL checks for +infinity separately from the exact FCVTZS #32 scaling.
-        if value * ONE as f32 == f32::INFINITY {
+        // Scaling by 2^32 is exact for finite results. Native +infinity maps to i64::MIN.
+        let scaled = value * ONE as f32;
+        if scaled == f32::INFINITY {
             return Self::from_raw(i64::MIN);
         }
-        Self::from_raw((value as f64 * ONE as f64) as i64)
+        Self::from_raw(scaled as i64)
     }
 
     /// Torappu.FP.AsFloat (RVA 0x99EDB6C).
