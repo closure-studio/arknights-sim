@@ -54,6 +54,32 @@ fn on_tick_accumulates_fixed_and_float_time_independently() {
 }
 
 #[test]
+fn on_tick_reproduces_runtime_measured_battle_clocks() {
+    // Client 2.8.01 final clocks at BattleController.OnTick return (docs/CLOCK.md).
+    let mut controller = BattleController::new(0);
+    let mut completed = 0;
+    for (frame, raw, bits) in [
+        (3978, 569_512_120_320, 0x4304_9961),
+        (4226, 605_017_149_440, 0x430C_DE19),
+        (4303, 616_040_888_320, 0x430F_6F4E),
+        (5834, 835_227_176_960, 0x4342_7AA1),
+        (6060, 867_582_566_400, 0x434A_0393),
+        (6843, 979_681_105_920, 0x4364_1E9A),
+    ] {
+        for _ in completed..frame {
+            controller.on_tick(|_, _| {});
+        }
+        completed = frame;
+        assert_eq!(clock(&controller), (frame, raw, bits));
+        assert_eq!(
+            controller.delta_play_time_fp().raw_value(),
+            STEP_RAW,
+            "frame {frame}"
+        );
+    }
+}
+
+#[test]
 fn fixed_play_time_first_reaches_one_second_on_frame_31() {
     // Deterministic getter 0x26C88E8.
     let mut controller = BattleController::new(0);
