@@ -1,13 +1,15 @@
 # 明日方舟离线战斗引擎
 
-`arknights-sim` 是用 Rust 编写的明日方舟离线战斗引擎。本次提交已移除旧原型的关卡加载、回放、命令行工具和战斗逻辑。当前库仅保留文档注释。
+P0 在 `arknights_sim::engine` 中提供 Q32.32 定点数 `Fp`、随机数生成器 `LegacyRandom`、战斗控制器 `BattleController` 和帧阶段 `Phase`。每个控制器持有两条同种子、状态独立的随机流。
 
-引擎将依据原生客户端的逆向分析证据从零重写。P0 从定点数、时钟、随机数和帧调度开始，详见 `BATTLE_ENGINE_OVERVIEW.md` 第十一节。
+`on_tick` 先推进时钟，再依次回调九个阶段。首次回调看到的是第 1 帧。步长取自 12 局实测的 Unity `Time.fixedDeltaTime`，每帧 0.03333330154418945 秒（FP 原始值 143165440）。定点时间和浮点时间分别累加。
+
+当前只追踪阶段边界，尚未实现对象、协程、事件、等待和数据加载。
 
 原生结算时序的实测记录见 [docs/BATTLE_FINISH.md](docs/BATTLE_FINISH.md)，SO 静态分析资料位于 `/root/closure-hook/dump`。
 
 ## 离线验证
 
 ```sh
-cargo fmt --check && cargo clippy --locked --offline --lib -- -D warnings && cargo build --locked --offline --lib
+cargo fmt --check && cargo clippy --locked --offline --all-targets -- -D warnings && cargo test --locked --offline
 ```
