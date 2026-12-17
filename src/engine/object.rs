@@ -18,33 +18,32 @@ pub enum PlayerSide {
     SideD = 4,
 }
 
-/// ObjectPtr captures one allocation of a reusable instance (RVA 0x7F99164) and is valid only in the issuing controller and its clones.
+/// ObjectPtr (RVA 0x7F99164) is null or captures one allocation valid only in the issuing controller and its clones.
 #[derive(Clone, Copy, Debug)]
-pub struct ObjectPtr {
-    obj: InstanceId,
-    cached_uid: NonZeroU32,
-}
+pub struct ObjectPtr(Option<(InstanceId, NonZeroU32)>);
 
 impl ObjectPtr {
-    /// ObjectPtr.ctor (RVA 0x7F99164).
+    /// ObjectPtr.ctor (RVA 0x7F99164) stores a null pointer for UID 0.
     pub fn new(battle: &BattleController, id: InstanceId) -> Self {
-        let cached_uid = NonZeroU32::new(battle.instance_uid(id))
-            .expect("instance_uid must be nonzero for ObjectPtr");
-        Self {
-            obj: id,
-            cached_uid,
-        }
+        Self(NonZeroU32::new(battle.instance_uid(id)).map(|uid| (id, uid)))
     }
 
-    /// ObjectPtr.Lock (RVA 0x7F99558).
+    /// ObjectPtr.isValid (RVA 0x7F98F4C) rejects null pointers and stale allocations.
+    fn valid_allocation(self, battle: &BattleController) -> Option<(InstanceId, NonZeroU32)> {
+        let (id, uid) = self.0?;
+        let object = battle.object_manager.instances.get(id.0)?;
+        (object.instance_uid == Some(uid.get())).then_some((id, uid))
+    }
+
+    /// ObjectPtr.Lock (RVA 0x7F99558) returns None for null or stale pointers.
     pub fn lock(self, battle: &BattleController) -> Option<InstanceId> {
-        let object = battle.object_manager.instances.get(self.obj.0)?;
-        (object.instance_uid == Some(self.cached_uid.get())).then_some(self.obj)
+        self.valid_allocation(battle).map(|(id, _)| id)
     }
 
-    /// ObjectPtr.instanceUid (RVA 0x7F99594).
+    /// ObjectPtr.instanceUid (RVA 0x7F99594) returns 0 for null or stale pointers.
     pub fn instance_uid(self, battle: &BattleController) -> u32 {
-        self.lock(battle).map_or(0, |_| self.cached_uid.get())
+        self.valid_allocation(battle)
+            .map_or(0, |(_, uid)| uid.get())
     }
 }
 
