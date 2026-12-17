@@ -32,7 +32,7 @@ pub enum TickEvent {
 }
 
 impl BattleController {
-    /// BattleController.OnTick (RVA 0x26D921C) must not be re-entered: both rounds share one snapshot buffer.
+    /// BattleController.OnTick (RVA 0x26D921C) callbacks must not re-enter `on_tick`, replace the controller, or swap it out: both rounds share its snapshot buffer.
     pub fn on_tick(&mut self, mut callback: impl FnMut(&mut Self, TickEvent)) {
         self.advance_clock();
         callback(self, TickEvent::Phase(Phase::Clock));

@@ -2,7 +2,7 @@ use std::num::NonZeroU32;
 
 use super::BattleController;
 
-/// Stable BObject instance within a controller and its clones, independent of allocation UID.
+/// Stable BObject handle independent of allocation UID, valid only in the issuing controller and its clones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InstanceId(usize);
 
@@ -18,7 +18,7 @@ pub enum PlayerSide {
     SideD = 4,
 }
 
-/// ObjectPtr captures one allocation of a reusable instance (RVA 0x7F99164).
+/// ObjectPtr captures one allocation of a reusable instance (RVA 0x7F99164) and is valid only in the issuing controller and its clones.
 #[derive(Clone, Copy, Debug)]
 pub struct ObjectPtr {
     obj: InstanceId,
