@@ -1,0 +1,160 @@
+use std::num::NonZeroU32;
+
+use super::BattleController;
+
+/// Stable BObject instance within a controller and its clones, independent of allocation UID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct InstanceId(usize);
+
+/// BObject.playerSide used by ObjectManager.OnFixedUpdate (RVA 0x29D62B0).
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PlayerSide {
+    Invalid = -1,
+    Default = 0,
+    SideA = 1,
+    SideB = 2,
+    SideC = 3,
+    SideD = 4,
+}
+
+/// ObjectPtr captures one allocation of a reusable instance (RVA 0x7F99164).
+#[derive(Clone, Copy, Debug)]
+pub struct ObjectPtr {
+    obj: InstanceId,
+    cached_uid: NonZeroU32,
+}
+
+impl ObjectPtr {
+    /// ObjectPtr.ctor (RVA 0x7F99164).
+    pub fn new(battle: &BattleController, id: InstanceId) -> Self {
+        let cached_uid = NonZeroU32::new(battle.instance_uid(id))
+            .expect("instance_uid must be nonzero for ObjectPtr");
+        Self {
+            obj: id,
+            cached_uid,
+        }
+    }
+
+    /// ObjectPtr.Lock (RVA 0x7F99558).
+    pub fn lock(self, battle: &BattleController) -> Option<InstanceId> {
+        let object = battle.object_manager.instances.get(self.obj.0)?;
+        (object.instance_uid == Some(self.cached_uid.get())).then_some(self.obj)
+    }
+
+    /// ObjectPtr.instanceUid (RVA 0x7F99594).
+    pub fn instance_uid(self, battle: &BattleController) -> u32 {
+        self.lock(battle).map_or(0, |_| self.cached_uid.get())
+    }
+}
+
+#[derive(Clone)]
+struct BObject {
+    // Only None is reusable: a counter wrap allocates Some(0).
+    instance_uid: Option<u32>,
+    borned: bool,
+    #[expect(dead_code, reason = "only snapshot builds read player_side")]
+    player_side: PlayerSide,
+}
+
+#[derive(Clone)]
+pub(super) struct ObjectManager {
+    global_counter: u32,
+    instances: Vec<BObject>,
+    objects: Vec<InstanceId>,
+}
+
+impl ObjectManager {
+    /// ObjectManager.ctor (RVA 0x29D5E18).
+    pub(super) fn new(global_counter: u32) -> Self {
+        Self {
+            global_counter,
+            instances: Vec::new(),
+            objects: Vec::new(),
+        }
+    }
+}
+
+impl BattleController {
+    /// BObject.s_globalCounter last written by OnAllocate (RVA 0x273C228).
+    pub fn global_counter(&self) -> u32 {
+        self.object_manager.global_counter
+    }
+
+    /// BObject.OnAllocate (RVA 0x273C1C8) and Reset (RVA 0x273BDD8).
+    pub fn allocate(&mut self, player_side: PlayerSide, reuse: Option<InstanceId>) -> InstanceId {
+        let manager = &mut self.object_manager;
+        // shortcut: the caller selects reuse, switch to prefab pools when pool policy is known.
+        if let Some(id) = reuse {
+            assert!(
+                manager.instances[id.0].instance_uid.is_none(),
+                "reuse must be None or a recycled instance, got allocated {id:?}"
+            );
+        }
+
+        manager.global_counter = manager.global_counter.wrapping_add(1);
+        let object = BObject {
+            instance_uid: Some(manager.global_counter),
+            borned: false,
+            // shortcut: supply playerSide at allocation, move it to PreInit when initialization is modeled.
+            player_side,
+        };
+        let id = match reuse {
+            Some(id) => {
+                manager.instances[id.0] = object;
+                id
+            }
+            None => {
+                let id = InstanceId(manager.instances.len());
+                manager.instances.push(object);
+                id
+            }
+        };
+        self.register_b_object(id);
+        id
+    }
+
+    /// BattleController.RegisterBObject (RVA 0x26D9EA0) → ObjectManager.Register (RVA 0x29D5F58) → PriorityQueue.Add (RVA 0x800DCF0).
+    pub fn register_b_object(&mut self, id: InstanceId) {
+        // shortcut: always forward registry changes, restore the state gate with battle loading.
+        let uid = self.instance_uid(id);
+        let objects = &self.object_manager.objects;
+        let index = objects
+            .iter()
+            .position(|&other| self.instance_uid(other) >= uid)
+            .unwrap_or(objects.len());
+        self.object_manager.objects.insert(index, id);
+    }
+
+    /// BattleController.UnregisterBObject (RVA 0x26D9F58) → ObjectManager.Unregister (RVA 0x29D6088).
+    pub fn unregister_b_object(&mut self, id: InstanceId) {
+        let objects = &mut self.object_manager.objects;
+        if let Some(index) = objects.iter().position(|&other| other == id) {
+            objects.remove(index);
+        }
+    }
+
+    /// BObject.Born (RVA 0x273BB64) completes only after OnBorn returns.
+    pub fn born(&mut self, id: InstanceId, on_born: impl FnOnce(&mut Self, InstanceId)) {
+        on_born(self, id);
+        self.object_manager.instances[id.0].borned = true;
+    }
+
+    /// BObject.OnRecycle (RVA 0x273C25C) leaves the birth flag intact.
+    pub fn recycle(&mut self, id: InstanceId) {
+        self.unregister_b_object(id);
+        self.object_manager.instances[id.0].instance_uid = None;
+    }
+
+    /// BObject.instanceUid as read by CompareTo (RVA 0x273B9A0).
+    pub fn instance_uid(&self, id: InstanceId) -> u32 {
+        self.object_manager.instances[id.0]
+            .instance_uid
+            .unwrap_or(0)
+    }
+
+    /// BObject.borned as set by Born (RVA 0x273BB64).
+    pub fn borned(&self, id: InstanceId) -> bool {
+        self.object_manager.instances[id.0].borned
+    }
+}

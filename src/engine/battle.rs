@@ -1,4 +1,7 @@
-use super::{Fp, LegacyRandom};
+use std::collections::HashSet;
+
+use super::object::ObjectManager;
+use super::{Fp, LegacyRandom, PlayerSide};
 
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.
 const FIXED_DELTA_TIME_FP: Fp = Fp::from_float(f32::from_bits(0x3D08_8880));
@@ -12,11 +15,18 @@ pub struct BattleController {
     delta_play_time_fp: Fp,
     random_imp: LegacyRandom,
     random_trivial: LegacyRandom,
+    pub(super) object_manager: ObjectManager,
+    pub(super) inactive_players: HashSet<PlayerSide>,
 }
 
 impl BattleController {
     /// BattleController.ResetAll (0x26D0B68), RestoreDeltaTimeScale (0x26E4560) and ResetSeed(int) (0x26D8468).
     pub fn new(random_seed: i32) -> Self {
+        Self::with_global_counter(random_seed, 0)
+    }
+
+    /// BObject.OnAllocate (RVA 0x273C1C8) continues from the last assigned UID.
+    pub fn with_global_counter(random_seed: i32, global_counter: u32) -> Self {
         Self {
             fixed_frame_cnt: 0,
             fixed_play_time: Fp::from(0),
@@ -24,6 +34,17 @@ impl BattleController {
             delta_play_time_fp: FIXED_DELTA_TIME_FP,
             random_imp: LegacyRandom::new(random_seed),
             random_trivial: LegacyRandom::new(random_seed),
+            object_manager: ObjectManager::new(global_counter),
+            inactive_players: HashSet::new(),
+        }
+    }
+
+    /// BattleController.MarkPlayerActive (RVA 0x26CCB9C).
+    pub fn mark_player_active(&mut self, side: PlayerSide, active: bool) {
+        if active {
+            self.inactive_players.remove(&side);
+        } else {
+            self.inactive_players.insert(side);
         }
     }
 
