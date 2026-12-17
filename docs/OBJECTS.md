@@ -48,6 +48,14 @@ P1 由调用方指定复用哪个已回收实例，不模拟预制体对象池�
 
 重建时，用 Python 运行 `docs/evidence/objects/extract.py`，以探针的 `.agent-tools/probe/objects/raw/fast/events.jsonl` 为唯一输入，生成 `docs/evidence/objects/fast.txt`，与仓库版本逐字节比对。分配、出生和回收来自生命周期记录；预期顺序和调用时 UID 独立取自原生快照与调用记录。主更新内的 `BornOut` 不带调用序号，本批按连续的注册至出生记录归入同一回调。
 
+原始探针日志仅保存在本地，不纳入版本控制。在仓库根目录运行：
+
+```sh
+python3 docs/evidence/objects/extract.py .agent-tools/probe/objects/raw/fast/events.jsonl /tmp/objects-fast.txt
+cmp docs/evidence/objects/fast.txt /tmp/objects-fast.txt
+cargo test --locked --offline --test object_replay
+```
+
 验收测试 `tests/object_replay.rs` 只读提取后的数据，离线运行 `cargo test --locked --offline --test object_replay`。每帧调用一次 `BattleController::on_tick`，逐次核对帧号、更新阶段、位置、实例、当前 UID 和出生标志，逐轮核对调用数（含空轮），逐局确认记录全部用完、计数器终值相符。验收范围为 4 局、19,948 帧、39,896 轮、519,695 次调用。
 
 ## 观测边界
