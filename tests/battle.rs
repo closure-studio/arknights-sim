@@ -1,4 +1,4 @@
-use arknights_sim::engine::{BattleController, Fp, Phase};
+use arknights_sim::engine::{BattleController, Fp, Phase, TickEvent};
 
 const STEP_RAW: i64 = 143_165_440;
 const STEP_BITS: u32 = 0x3D08_8880;
@@ -101,13 +101,13 @@ fn on_tick_advances_the_clock_before_all_nine_phases_in_order() {
     // OnTick 0x26D9368–0x26D9810.
     let mut controller = BattleController::new(0);
     for expected in [(1, STEP_RAW, STEP_BITS), (2, 286_330_880, 0x3D88_8880)] {
-        let mut phases = Vec::new();
-        controller.on_tick(|phase, state| {
-            phases.push(phase);
-            assert_eq!(clock(state), expected, "{phase:?}");
+        let mut events = Vec::new();
+        controller.on_tick(|state, event| {
+            events.push(event);
+            assert_eq!(clock(state), expected, "{event:?}");
         });
         assert_eq!(
-            phases,
+            events,
             [
                 Phase::Clock,
                 Phase::ActivePlayers,
@@ -119,6 +119,7 @@ fn on_tick_advances_the_clock_before_all_nine_phases_in_order() {
                 Phase::GlobalBuffAndEnv,
                 Phase::ObjectLateFixedUpdate,
             ]
+            .map(TickEvent::Phase)
         );
     }
 }
@@ -145,7 +146,7 @@ fn tracing_on_tick_preserves_clock_values_and_consumes_neither_stream() {
     let mut silent = BattleController::new(0);
     let mut trace = Vec::new();
     for _ in 0..300 {
-        traced.on_tick(|phase, state| trace.push((phase, clock(state))));
+        traced.on_tick(|state, event| trace.push((event, clock(state))));
         silent.on_tick(|_, _| {});
         assert_eq!(clock(&traced), clock(&silent));
     }
@@ -171,7 +172,7 @@ fn restoring_frame_30_replays_phases_clocks_and_unequal_stream_positions() {
         let mut trace = Vec::new();
         let mut draws = Vec::new();
         for _ in 31..=300 {
-            controller.on_tick(|phase, state| trace.push((phase, clock(state))));
+            controller.on_tick(|state, event| trace.push((event, clock(state))));
             draws.push((
                 controller.random_imp().next(),
                 controller.random_trivial().next(),
