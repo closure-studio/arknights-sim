@@ -97,7 +97,11 @@ fn value_rounds_one_sample_to_f32() {
 #[test]
 fn range_float_rounds_before_addition_and_draws_for_equal_bounds() {
     // RVA 0x3B389F8–0x3B38A0C
-    for (min, max, bits) in [(-3.0, 0.0, 0xBE74_55C0), (5.0, 5.0, 5.0_f32.to_bits())] {
+    for (min, max, bits) in [
+        (-3.0, 0.0, 0xBE74_55C0),
+        (0.0, -3.0, 0xC030_BAA4),
+        (5.0, 5.0, 5.0_f32.to_bits()),
+    ] {
         let mut rng = LegacyRandom::new(0);
         assert_eq!(rng.range_float(min, max).to_bits(), bits, "{min}..{max}");
         assert_eq!(rng.next(), SECOND);
@@ -109,6 +113,7 @@ fn range_fp_interpolates_in_fp_using_one_f32_draw() {
     // RVA 0x3B38AE4–0x3B38B34
     for (min, max, raw) in [
         (0, ONE, 3_953_362_432),
+        (ONE, 0, 341_604_864),
         (1, ONE + 2, 3_953_362_433),
         (7, 7, 7),
     ] {

@@ -94,8 +94,11 @@ fn multiplication_floors_negative_products_and_wraps_overflow() {
 }
 
 #[test]
-fn negating_raw_minimum_returns_finite_maximum() {
-    // RVAs 0x99EEC2C–0x99EEC60
+fn negation_flips_sign_except_at_raw_minimum() {
+    // RVA 0x99EEC00–0x99EEC70
+    assert_eq!((-Fp::from_raw(1)).raw_value(), -1);
+    assert_eq!((-Fp::from_raw(-1)).raw_value(), 1);
+    assert_eq!((-Fp::from_raw(0)).raw_value(), 0);
     assert_eq!((-Fp::from_raw(i64::MIN)).raw_value(), MAX_FINITE);
 }
 
