@@ -444,20 +444,38 @@ fn object_phase_callbacks_precede_builds_and_share_the_advanced_clock() {
 }
 
 #[test]
-#[should_panic(expected = "instance_uid must be nonzero")]
-fn pointer_rejects_recycled_instance() {
+fn pointer_from_recycled_instance_stays_null_after_reuse() {
     let mut battle = BattleController::new(0);
     let id = spawn(&mut battle, Default);
     battle.recycle(id);
-    ObjectPtr::new(&battle, id);
+    let ptr = ObjectPtr::new(&battle, id);
+    assert_eq!(ptr.lock(&battle), None);
+    assert_eq!(ptr.instance_uid(&battle), 0);
+
+    assert_eq!(battle.allocate(Default, Some(id)), id);
+    let uid = battle.instance_uid(id);
+    assert_ne!(uid, 0);
+    assert_eq!(ptr.lock(&battle), None);
+    assert_eq!(ptr.instance_uid(&battle), 0);
+    let fresh = ObjectPtr::new(&battle, id);
+    assert_eq!(fresh.lock(&battle), Some(id));
+    assert_eq!(fresh.instance_uid(&battle), uid);
 }
 
 #[test]
-#[should_panic(expected = "instance_uid must be nonzero")]
-fn pointer_rejects_wrapped_zero() {
+fn pointer_from_wrapped_zero_stays_null_after_birth() {
     let mut battle = BattleController::with_global_counter(0, u32::MAX);
-    let id = spawn(&mut battle, Default);
-    ObjectPtr::new(&battle, id);
+    let id = battle.allocate(Default, None);
+    assert_eq!(battle.instance_uid(id), 0);
+    let ptr = ObjectPtr::new(&battle, id);
+    assert_eq!(ptr.lock(&battle), None);
+    assert_eq!(ptr.instance_uid(&battle), 0);
+
+    battle.born(id, |_, _| {});
+    for pointer in [ptr, ObjectPtr::new(&battle, id)] {
+        assert_eq!(pointer.lock(&battle), None);
+        assert_eq!(pointer.instance_uid(&battle), 0);
+    }
 }
 
 fn attempt_occupied_reuse(counter: u32, uid: u32) {
