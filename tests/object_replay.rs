@@ -175,14 +175,7 @@ fn number<T: std::str::FromStr<Err = std::num::ParseIntError>>(
     })
 }
 
-fn replay<'a>(
-    lines: &mut std::iter::Peekable<impl Iterator<Item = (usize, &'a str)>>,
-    stage: &str,
-    totals: &mut Totals,
-) {
-    let (n, header) = lines
-        .next()
-        .unwrap_or_else(|| (TRACE.lines().count() + 1, ""));
+fn parse_header((n, header): (usize, &str), stage: &str) -> (u32, u32, u32, u32) {
     let fields: Vec<_> = header.split_ascii_whitespace().collect();
     let ["H", name, ticks, reset, preloads, final_counter] = fields.as_slice() else {
         panic!(
@@ -197,6 +190,19 @@ fn replay<'a>(
     let reset = number::<u32>(n, stage, "reset", reset);
     let preloads = number(n, stage, "preloads", preloads);
     let final_counter = number::<u32>(n, stage, "final_counter", final_counter);
+    (ticks, reset, preloads, final_counter)
+}
+
+fn replay<'a>(
+    lines: &mut std::iter::Peekable<impl Iterator<Item = (usize, &'a str)>>,
+    stage: &str,
+    next_stage: Option<&str>,
+    totals: &mut Totals,
+) {
+    let header = lines
+        .next()
+        .unwrap_or_else(|| (TRACE.lines().count() + 1, ""));
+    let (ticks, reset, preloads, final_counter) = parse_header(header, stage);
     let mut replay = Replay::default();
     let mut oracle = Oracle::default();
     while let Some((n, line)) =
@@ -237,6 +243,12 @@ fn replay<'a>(
                 "fixture line {n} {stage}: invalid kind or field count {line:?}; expected A frame phase index uid slot, B/R frame phase index uid, +/- round position uid, or X round position uid borned"
             ),
         }
+    }
+    if let Some(&(n, line)) = lines.peek() {
+        let Some(next) = next_stage else {
+            panic!("fixture line {n}: unexpected header {line:?}, expected EOF after {stage}");
+        };
+        parse_header((n, line), next);
     }
 
     let mut battle = BattleController::with_global_counter(0, reset.wrapping_add(preloads));
@@ -306,11 +318,11 @@ fn native_object_replay() {
         "fixture line 1: invalid version, expected V 1"
     );
     let mut totals = Totals::default();
-    for stage in ["main_01-07", "act46side_06", "act55side_01", "wk_fly_5"] {
-        replay(&mut lines, stage, &mut totals);
-    }
-    if let Some((n, line)) = lines.next() {
-        panic!("fixture line {n}: unexpected header {line:?}, expected EOF after wk_fly_5");
+    let mut stages = ["main_01-07", "act46side_06", "act55side_01", "wk_fly_5"]
+        .into_iter()
+        .peekable();
+    while let Some(stage) = stages.next() {
+        replay(&mut lines, stage, stages.peek().copied(), &mut totals);
     }
     assert_eq!(
         totals,

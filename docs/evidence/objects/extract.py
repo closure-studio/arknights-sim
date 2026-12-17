@@ -48,6 +48,12 @@ def observe(row, number, snapshot, identities, output):
     require(row, not identities, 'no unmatched identity rows')
 
 
+# 类元数据、子类出生包装和结束通知不改变对象注册关系。
+def ignored(kind):
+    return (kind in ('type', 'Enemy.Born', 'Enemy.BornOut', 'Character.Born', 'Character.BornOut')
+            or kind.endswith(('.FinishMe', '.OnFinish', '.OnHpZero')))
+
+
 def battle(rows, stage, ticks, reset, preloads, final):
     inputs = [f'H {stage} {ticks} {reset} {preloads} {final}']
     output = []
@@ -95,7 +101,7 @@ def battle(rows, stage, ticks, reset, preloads, final):
     row = take('resetOut')
     require(row, row[1:3] == [0, 'pre'] and row[4:6] == [reset, 0], f'reset counter {reset}, frame 0')
     while True:
-        expected = 'phases' if number == ticks * 2 else 'round'
+        expected = 'StartGame' if not started else 'round' if number < ticks * 2 else 'phases'
         row = rows.read(expected)
         _, frame, label, kind = row[:4]
         if kind == 'StartGame':
@@ -111,10 +117,7 @@ def battle(rows, stage, ticks, reset, preloads, final):
             require(end, end[1:3] == [ticks, 'outside'] and end[4:6] == [final, ticks]
                     and counter == final, f'final frame {ticks}, counter {final}')
             return inputs + output
-        # 类元数据、子类出生包装和结束通知不改变对象注册关系。
-        if kind in ('type', 'Enemy.Born', 'Enemy.BornOut', 'Character.Born', 'Character.BornOut'):
-            continue
-        if kind.endswith(('.FinishMe', '.OnFinish', '.OnHpZero')):
+        if ignored(kind):
             continue
         require(row, label in ('pre', '3', '5', '7', '9'), 'pre or supported phase 3/5/7/9')
         phase = 0 if label == 'pre' else int(label)
@@ -184,11 +187,11 @@ def battle(rows, stage, ticks, reset, preloads, final):
 
 
 MIN_FIELDS = {
-    'round': 9, 'identity': 12, 'Register': 12, 'Unregister': 12,
+    'identity': 12, 'Register': 12, 'Unregister': 12,
     'OnAllocate': 9, 'ResetOut': 10, 'OnAllocateOut': 10, 'OnRecycleOut': 10,
     'Born': 9, 'OnBorn': 9, 'BornOut': 9, 'OnRecycle': 9, 'Reset': 9, 'wrapper': 9,
     'RegisterOut': 9, 'UnregisterOut': 9,
-    'resetOut': 6, 'StartGame': 6, 'first': 6, 'FinishGame': 6, 'final': 6,
+    'phases': 4, 'resetOut': 6, 'StartGame': 6, 'first': 6, 'FinishGame': 6, 'final': 6,
 }
 
 
@@ -206,9 +209,14 @@ class Events:
             row = json.loads(line)
             if not isinstance(row, list) or len(row) < 4 or not isinstance(row[3], str):
                 raise ValueError('not an event array with a string event name')
-            minimum = MIN_FIELDS.get(row[3], 4)
+            kind = row[3]
+            if kind == 'round' and len(row) != 9:
+                raise ValueError(f'round needs exactly 9 fields, got {len(row)}')
+            minimum = MIN_FIELDS.get(kind)
+            if minimum is None:
+                minimum = 4 if kind == expected or ignored(kind) else 6
             if len(row) < minimum:
-                raise ValueError(f'{row[3]} needs at least {minimum} fields, got {len(row)}')
+                raise ValueError(f'{kind} needs at least {minimum} fields, got {len(row)}')
         except ValueError as err:
             raise ValueError(f'line {self.number}: expected JSON array '
                              f'[sequence, frame, phase, event name, ...]: {err}') from err
