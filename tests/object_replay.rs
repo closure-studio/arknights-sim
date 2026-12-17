@@ -119,6 +119,10 @@ impl Oracle {
             let Change::Override(i, uid, borned) = self.changes.pop_front().unwrap().1 else {
                 panic!("delta after override")
             };
+            assert_eq!(
+                self.dispatch[i].0, self.snapshot[i],
+                "{stage} round {round} position {i}: duplicate X, expected at most one override"
+            );
             assert_ne!(self.snapshot[i], uid);
             self.dispatch[i] = (uid, borned);
         }
@@ -157,42 +161,81 @@ impl Oracle {
     }
 }
 
-fn replay(trace: &str, totals: &mut Totals) {
-    let mut lines = trace.lines();
-    let mut header = lines.next().unwrap().split_ascii_whitespace();
-    let stage = header.next().unwrap();
-    let [ticks, reset, preloads, final_counter]: [u32; 4] = header
-        .map(|s| s.parse().unwrap())
-        .collect::<Vec<_>>()
-        .try_into()
-        .unwrap();
+fn number<T: std::str::FromStr<Err = std::num::ParseIntError>>(
+    line: usize,
+    stage: &str,
+    field: &str,
+    value: &str,
+) -> T {
+    value.parse().unwrap_or_else(|err| {
+        panic!(
+            "fixture line {line} {stage}: {field} {value:?}: {err}; expected decimal {}",
+            std::any::type_name::<T>()
+        )
+    })
+}
+
+fn replay<'a>(
+    lines: &mut std::iter::Peekable<impl Iterator<Item = (usize, &'a str)>>,
+    stage: &str,
+    totals: &mut Totals,
+) {
+    let (n, header) = lines
+        .next()
+        .unwrap_or_else(|| (TRACE.lines().count() + 1, ""));
+    let fields: Vec<_> = header.split_ascii_whitespace().collect();
+    let ["H", name, ticks, reset, preloads, final_counter] = fields.as_slice() else {
+        panic!(
+            "fixture line {n} {stage}: invalid header fields {header:?}; expected H {stage} ticks reset preloads final_counter (5 fields after H)"
+        );
+    };
+    assert_eq!(
+        *name, stage,
+        "fixture line {n}: invalid stage {name}, expected {stage}"
+    );
+    let ticks = number::<u32>(n, stage, "ticks", ticks);
+    let reset = number::<u32>(n, stage, "reset", reset);
+    let preloads = number(n, stage, "preloads", preloads);
+    let final_counter = number::<u32>(n, stage, "final_counter", final_counter);
     let mut replay = Replay::default();
     let mut oracle = Oracle::default();
-    for line in lines {
+    while let Some((n, line)) =
+        lines.next_if(|(_, line)| line.split_ascii_whitespace().next() != Some("H"))
+    {
         let fields: Vec<_> = line.split_ascii_whitespace().collect();
+        let input = |f, p, i, uid, action| {
+            let at = (
+                number(n, stage, "frame", f),
+                number(n, stage, "phase", p),
+                number(n, stage, "index", i),
+            );
+            (at, number(n, stage, "uid", uid), action)
+        };
+        let mut change = |r, i, uid, make: fn(usize, u32) -> Change| {
+            let round = number(n, stage, "round", r);
+            let i = number(n, stage, "position", i);
+            let uid = number(n, stage, "uid", uid);
+            oracle.changes.push_back((round, make(i, uid)));
+        };
         match fields.as_slice() {
-            [kind @ ("A" | "B" | "R"), f, p, i, uid, rest @ ..] => {
-                let at = (f.parse().unwrap(), p.parse().unwrap(), i.parse().unwrap());
-                let input = match (*kind, rest) {
-                    ("A", [slot]) => Input::Allocate(slot.parse().unwrap()),
-                    ("B", []) => Input::Born,
-                    ("R", []) => Input::Recycle,
-                    _ => panic!("invalid input: {line}"),
-                };
-                replay.inputs.push_back((at, uid.parse().unwrap(), input));
+            ["A", f, p, i, uid, slot] => {
+                let slot = number(n, stage, "slot", slot);
+                replay
+                    .inputs
+                    .push_back(input(f, p, i, uid, Input::Allocate(slot)));
             }
-            [kind, r, i, uid, rest @ ..] => {
-                let i = i.parse().unwrap();
-                let uid = uid.parse().unwrap();
-                let change = match (*kind, rest) {
-                    ("+", []) => Change::Insert(i, uid),
-                    ("-", []) => Change::Remove(i, uid),
-                    ("X", [flag @ ("0" | "1")]) => Change::Override(i, uid, *flag == "1"),
-                    _ => panic!("invalid change: {line}"),
-                };
-                oracle.changes.push_back((r.parse().unwrap(), change));
+            ["B", f, p, i, uid] => replay.inputs.push_back(input(f, p, i, uid, Input::Born)),
+            ["R", f, p, i, uid] => replay.inputs.push_back(input(f, p, i, uid, Input::Recycle)),
+            ["+", r, i, uid] => change(r, i, uid, Change::Insert),
+            ["-", r, i, uid] => change(r, i, uid, Change::Remove),
+            ["X", r, i, uid, "0"] => change(r, i, uid, |i, uid| Change::Override(i, uid, false)),
+            ["X", r, i, uid, "1"] => change(r, i, uid, |i, uid| Change::Override(i, uid, true)),
+            ["X", _, _, _, flag] => {
+                panic!("fixture line {n} {stage}: invalid borned {flag:?}; expected 0 or 1")
             }
-            _ => panic!("invalid fixture row: {line}"),
+            _ => panic!(
+                "fixture line {n} {stage}: invalid kind or field count {line:?}; expected A frame phase index uid slot, B/R frame phase index uid, +/- round position uid, or X round position uid borned"
+            ),
         }
     }
 
@@ -256,15 +299,19 @@ fn replay(trace: &str, totals: &mut Totals) {
 
 #[test]
 fn native_object_replay() {
-    let mut battles = TRACE.split("\nH ");
-    assert_eq!(battles.next(), Some("V 1"));
+    let mut lines = (1..).zip(TRACE.lines()).peekable();
+    assert_eq!(
+        lines.next(),
+        Some((1, "V 1")),
+        "fixture line 1: invalid version, expected V 1"
+    );
     let mut totals = Totals::default();
     for stage in ["main_01-07", "act46side_06", "act55side_01", "wk_fly_5"] {
-        let battle = battles.next().expect("missing battle");
-        assert_eq!(battle.split_ascii_whitespace().next(), Some(stage));
-        replay(battle, &mut totals);
+        replay(&mut lines, stage, &mut totals);
     }
-    assert!(battles.next().is_none());
+    if let Some((n, line)) = lines.next() {
+        panic!("fixture line {n}: unexpected header {line:?}, expected EOF after wk_fly_5");
+    }
     assert_eq!(
         totals,
         Totals {

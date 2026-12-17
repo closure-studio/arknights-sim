@@ -58,10 +58,7 @@ def battle(rows, stage, ticks, reset, preloads, final):
     started = finished = False
     last = (0, 0)
 
-    def take(kind):
-        row = next(rows)
-        require(row, row[3] == kind, kind)
-        return row
+    take = rows.take
 
     def matching(other, uid):
         require(other, other[1:3] == row[1:3] and other[4:6] == [ptr, uid]
@@ -73,11 +70,11 @@ def battle(rows, stage, ticks, reset, preloads, final):
 
     def birth(index, uid):
         same('OnBorn', uid)
-        out = next(rows)
+        out = rows.read('BornOut')
         # BornOut[9] 是分配计数；仅连续六行 Register…BornOut 可继承同一派发下标。
         while index == -1 and out[3].endswith('.OnBorn'):
             matching(out, uid)
-            out = next(rows)
+            out = rows.read('BornOut')
         matching(out, uid)
         require(out, out[3] == 'BornOut' and out[6] == 1, 'matching base BornOut')
         inputs.append(f'B {frame} {phase} {index} {uid}')
@@ -97,7 +94,9 @@ def battle(rows, stage, ticks, reset, preloads, final):
     take('Clear')
     row = take('resetOut')
     require(row, row[1:3] == [0, 'pre'] and row[4:6] == [reset, 0], f'reset counter {reset}, frame 0')
-    for row in rows:
+    while True:
+        expected = 'phases' if number == ticks * 2 else 'round'
+        row = rows.read(expected)
         _, frame, label, kind = row[:4]
         if kind == 'StartGame':
             require(row, not started and counter >= reset + preloads and frame == 0
@@ -182,26 +181,57 @@ def battle(rows, stage, ticks, reset, preloads, final):
             birth(-1, uid)
         else:
             raise ValueError(f'unexpected event: {row}')
-    raise ValueError(f'{stage}: missing final')
 
 
-def events(stream):
-    for n, line in enumerate(stream, 1):
-        row = json.loads(line)
-        require(row, row[0] == n, f'sequence {n}')
-        yield row
+MIN_FIELDS = {
+    'round': 9, 'identity': 12, 'Register': 12, 'Unregister': 12,
+    'OnAllocate': 9, 'ResetOut': 10, 'OnAllocateOut': 10, 'OnRecycleOut': 10,
+    'Born': 9, 'OnBorn': 9, 'BornOut': 9, 'OnRecycle': 9, 'Reset': 9, 'wrapper': 9,
+    'RegisterOut': 9, 'UnregisterOut': 9,
+    'resetOut': 6, 'StartGame': 6, 'first': 6, 'FinishGame': 6, 'final': 6,
+}
+
+
+class Events:
+    def __init__(self, stream):
+        self.lines = iter(stream)
+        self.number = 0
+
+    def read(self, expected):
+        line = next(self.lines, None)
+        if line is None:
+            raise ValueError(f'unexpected EOF after line {self.number}: expected {expected}')
+        self.number += 1
+        try:
+            row = json.loads(line)
+            if not isinstance(row, list) or len(row) < 4 or not isinstance(row[3], str):
+                raise ValueError('not an event array with a string event name')
+            minimum = MIN_FIELDS.get(row[3], 4)
+            if len(row) < minimum:
+                raise ValueError(f'{row[3]} needs at least {minimum} fields, got {len(row)}')
+        except ValueError as err:
+            raise ValueError(f'line {self.number}: expected JSON array '
+                             f'[sequence, frame, phase, event name, ...]: {err}') from err
+        if row[0] != self.number:
+            raise ValueError(f'line {self.number}: expected sequence {self.number}, got {row[0]}')
+        return row
+
+    def take(self, kind):
+        row = self.read(kind)
+        require(row, row[3] == kind, kind)
+        return row
 
 
 def extract(stream):
-    rows = events(stream)
+    rows = Events(stream)
     lines = ['V 1']
     for kind in ('meta', 'attach'):
-        row = next(rows)
-        require(row, row[3] == kind, kind)
+        rows.take(kind)
     for spec in BATTLES:
         lines.extend(battle(rows, *spec))
-    done = next(rows)
-    require(done, done[3] == 'Done' and next(rows, None) is None, 'terminal Done')
+    rows.take('Done')
+    if next(rows.lines, None) is not None:
+        raise ValueError(f'line {rows.number + 1}: expected EOF after Done')
     return ('\n'.join(lines) + '\n').encode('ascii')
 
 
