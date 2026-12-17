@@ -53,8 +53,13 @@ struct BObject {
     // Only None is reusable: a counter wrap allocates Some(0).
     instance_uid: Option<u32>,
     borned: bool,
-    #[expect(dead_code, reason = "only snapshot builds read player_side")]
     player_side: PlayerSide,
+}
+
+impl BObject {
+    fn instance_uid(&self) -> u32 {
+        self.instance_uid.unwrap_or(0)
+    }
 }
 
 #[derive(Clone)]
@@ -62,6 +67,7 @@ pub(super) struct ObjectManager {
     global_counter: u32,
     instances: Vec<BObject>,
     objects: Vec<InstanceId>,
+    cached_list: Vec<InstanceId>,
 }
 
 impl ObjectManager {
@@ -71,6 +77,7 @@ impl ObjectManager {
             global_counter,
             instances: Vec::new(),
             objects: Vec::new(),
+            cached_list: Vec::new(),
         }
     }
 }
@@ -148,13 +155,32 @@ impl BattleController {
 
     /// BObject.instanceUid as read by CompareTo (RVA 0x273B9A0).
     pub fn instance_uid(&self, id: InstanceId) -> u32 {
-        self.object_manager.instances[id.0]
-            .instance_uid
-            .unwrap_or(0)
+        self.object_manager.instances[id.0].instance_uid()
     }
 
     /// BObject.borned as set by Born (RVA 0x273BB64).
     pub fn borned(&self, id: InstanceId) -> bool {
         self.object_manager.instances[id.0].borned
+    }
+
+    /// ObjectManager.OnFixedUpdate (RVA 0x29D62B0) and OnLateFixedUpdate (RVA 0x29D6538).
+    pub(super) fn dispatch_objects(&mut self, mut dispatch: impl FnMut(&mut Self, InstanceId)) {
+        let manager = &mut self.object_manager;
+        manager.cached_list.clear();
+        for &id in &manager.objects {
+            let object = &manager.instances[id.0];
+            // BObject.validAndBorned (RVA 0x273B964) is checked only when building the snapshot.
+            if object.borned
+                && object.instance_uid() != 0
+                && !self.inactive_players.contains(&object.player_side)
+            {
+                manager.cached_list.push(id);
+            }
+        }
+
+        for index in 0..manager.cached_list.len() {
+            let id = self.object_manager.cached_list[index];
+            dispatch(self, id);
+        }
     }
 }

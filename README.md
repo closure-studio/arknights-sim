@@ -4,7 +4,7 @@ P0 在 `arknights_sim::engine` 中提供 Q32.32 定点数 `Fp`、随机数生成
 
 `on_tick` 先推进时钟，再依次回调九个阶段。首次回调看到的是第 1 帧。[客户端 2.8.01 运行时实测](docs/CLOCK.md)的固定步长为 0.03333330154418945 秒（FP 原始值 143165440）。定点时间和浮点时间分别累加。
 
-当前只追踪阶段边界，尚未实现对象、协程、事件、等待和数据加载。
+P1 在 `BattleController` 中提供对象分配、注册、出生、注销和回收接口。`InstanceId` 标识可复用的实例，`ObjectPtr` 用 UID 核对身份。`on_tick` 通过 `TickEvent` 回调报告阶段和对象更新。主更新和晚更新分别在阶段回调后建立快照，按快照顺序调用 `Tick` 或 `LateTick`。本轮名单不再变化，回调读取的是实例的当前状态。
 
 原生结算时序的实测记录见 [docs/BATTLE_FINISH.md](docs/BATTLE_FINISH.md)，SO 静态分析资料位于 `/root/closure-hook/dump`。
 

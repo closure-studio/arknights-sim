@@ -1,4 +1,4 @@
-use super::BattleController;
+use super::{BattleController, InstanceId};
 
 /// Trace boundaries in BattleController.OnTick (RVA 0x26D921C).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,18 +23,28 @@ pub enum Phase {
     ObjectLateFixedUpdate,
 }
 
+/// BattleController.OnTick (RVA 0x26D921C) phase boundaries and object calls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TickEvent {
+    Phase(Phase),
+    Tick(InstanceId),
+    LateTick(InstanceId),
+}
+
 impl BattleController {
-    /// BattleController.OnTick (RVA 0x26D921C) advances the clock once, then traces all nine phases.
-    pub fn on_tick(&mut self, mut trace: impl FnMut(Phase, &Self)) {
+    /// BattleController.OnTick (RVA 0x26D921C) must not be re-entered: both rounds share one snapshot buffer.
+    pub fn on_tick(&mut self, mut callback: impl FnMut(&mut Self, TickEvent)) {
         self.advance_clock();
-        trace(Phase::Clock, self);
-        trace(Phase::ActivePlayers, self);
-        trace(Phase::ObjectFixedUpdate, self);
-        trace(Phase::BattleSystems, self);
-        trace(Phase::PlayerOrReplayInput, self);
-        trace(Phase::PhysicsAndDialog, self);
-        trace(Phase::CoroutineSimulateTick, self);
-        trace(Phase::GlobalBuffAndEnv, self);
-        trace(Phase::ObjectLateFixedUpdate, self);
+        callback(self, TickEvent::Phase(Phase::Clock));
+        callback(self, TickEvent::Phase(Phase::ActivePlayers));
+        callback(self, TickEvent::Phase(Phase::ObjectFixedUpdate));
+        self.dispatch_objects(|battle, id| callback(battle, TickEvent::Tick(id)));
+        callback(self, TickEvent::Phase(Phase::BattleSystems));
+        callback(self, TickEvent::Phase(Phase::PlayerOrReplayInput));
+        callback(self, TickEvent::Phase(Phase::PhysicsAndDialog));
+        callback(self, TickEvent::Phase(Phase::CoroutineSimulateTick));
+        callback(self, TickEvent::Phase(Phase::GlobalBuffAndEnv));
+        callback(self, TickEvent::Phase(Phase::ObjectLateFixedUpdate));
+        self.dispatch_objects(|battle, id| callback(battle, TickEvent::LateTick(id)));
     }
 }
