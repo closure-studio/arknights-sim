@@ -146,9 +146,9 @@ impl PrefabTable {
                     check_enemy(row).map_err(|expected| shape(i, expected))?;
                     last_enemy = row[0];
                     let result = admit(row).map(|prefab| {
-                        let mut digest = Digest::new();
+                        let digest = Digest::new();
                         digest.feed(line.as_bytes());
-                        (prefab, digest.0)
+                        (prefab, digest.0.get())
                     });
                     table.enemies.insert(row[0].to_owned(), result);
                 }

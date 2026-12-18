@@ -1,4 +1,13 @@
+mod level;
 mod prefab;
+
+pub use level::{GameData, Stage};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct GridPosition {
+    pub row: i32,
+    pub col: i32,
+}
 
 pub use prefab::PrefabTable;
 
@@ -57,16 +66,18 @@ impl Error for LoadError {
     }
 }
 
-struct Digest(u64);
+struct Digest(std::cell::Cell<u64>);
 
 impl Digest {
     fn new() -> Self {
-        Self(0xcbf29ce484222325)
+        Self(std::cell::Cell::new(0xcbf29ce484222325))
     }
 
-    fn feed(&mut self, bytes: &[u8]) {
+    fn feed(&self, bytes: &[u8]) {
+        let mut state = self.0.get();
         for &byte in bytes {
-            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+            state = (state ^ u64::from(byte)).wrapping_mul(0x100000001b3);
         }
+        self.0.set(state);
     }
 }
