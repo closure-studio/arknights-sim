@@ -2,3 +2,4 @@
 
 pub mod engine;
 mod math;
+pub mod stage;
