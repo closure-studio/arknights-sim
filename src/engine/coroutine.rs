@@ -1,0 +1,237 @@
+use std::collections::{HashMap, hash_map::Entry};
+use std::mem;
+use std::panic::{RefUnwindSafe, UnwindSafe};
+
+use super::BattleController;
+
+/// CoroutineId.simulatorId (RVA 0x26FA8BC) identifies a start, not necessarily a live handler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CoroutineId(u64);
+
+impl CoroutineId {
+    /// CoroutineId.NULL (RVA 0x26FA918).
+    pub const NULL: Self = Self(0);
+
+    pub fn simulator_id(self) -> u64 {
+        self.0
+    }
+}
+
+/// RuntimeHandler.fakeHost (RVA 0x26FB0D8), scoped to the issuing controller and its clones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CoroutineHost(usize);
+
+pub(super) trait Stored: Send + Sync + UnwindSafe + RefUnwindSafe + 'static {}
+impl<T: Send + Sync + UnwindSafe + RefUnwindSafe + 'static> Stored for T {}
+
+trait Advance: FnMut(&mut BattleController) -> Step + Stored {
+    fn clone_box(&self) -> Box<dyn Advance>;
+}
+
+impl<F: FnMut(&mut BattleController) -> Step + Clone + Stored> Advance for F {
+    fn clone_box(&self) -> Box<dyn Advance> {
+        Box::new(self.clone())
+    }
+}
+
+impl Clone for Box<dyn Advance> {
+    fn clone(&self) -> Self {
+        (**self).clone_box()
+    }
+}
+
+/// One iterator and its suspended local state, cloned by value.
+#[derive(Clone)]
+pub struct Routine(Box<dyn Advance>);
+
+impl Routine {
+    pub fn new(
+        advance: impl FnMut(&mut BattleController) -> Step
+        + Clone
+        + Send
+        + Sync
+        + UnwindSafe
+        + RefUnwindSafe
+        + 'static,
+    ) -> Self {
+        Self(Box::new(advance))
+    }
+}
+
+/// RuntimeHandler.MoveNext (RVA 0x26FAACC) distinguishes suspension, immediate descent and completion.
+pub enum Step {
+    Yield,
+    Child(Routine),
+    Done,
+}
+
+#[derive(Clone)]
+struct RoutineFrame {
+    routine: Routine,
+    first_touch: bool,
+}
+
+impl RoutineFrame {
+    fn new(routine: Routine) -> Self {
+        Self {
+            routine,
+            first_touch: true,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct RuntimeHandler {
+    host: Option<CoroutineHost>,
+    routines: Vec<RoutineFrame>,
+}
+
+impl RuntimeHandler {
+    /// RuntimeHandler.IsFinished (RVA 0x26FB530) checks activity only at handler entry.
+    fn is_finished(&self, battle: &BattleController) -> bool {
+        self.routines.is_empty()
+            || self
+                .host
+                .is_some_and(|host| !battle.coroutine_simulator.host_active[host.0])
+    }
+
+    /// RuntimeHandler.MoveNext (RVA 0x26FAACC) defers the parent only on first-touch completion.
+    fn move_next(
+        &mut self,
+        battle: &mut BattleController,
+        registered: Option<CoroutineId>,
+    ) -> bool {
+        if self.is_finished(battle) {
+            return false;
+        }
+
+        let mut cancelled = false;
+        while let Some(mut frame) = self.routines.pop() {
+            let step = (frame.routine.0)(battle);
+            if !cancelled
+                && registered
+                    .is_some_and(|id| !battle.coroutine_simulator.handlers.contains_key(&id))
+            {
+                // Stop clears existing ancestors once, not children yielded by the popped iterator.
+                self.routines.clear();
+                cancelled = true;
+            }
+            match step {
+                Step::Done if frame.first_touch => break,
+                Step::Done => continue,
+                Step::Yield => {
+                    frame.first_touch = false;
+                    self.routines.push(frame);
+                    break;
+                }
+                Step::Child(child) => {
+                    frame.first_touch = false;
+                    self.routines.push(frame);
+                    self.routines.push(RoutineFrame::new(child));
+                }
+            }
+        }
+        !cancelled && !self.routines.is_empty()
+    }
+}
+
+// shortcut: no simulator reset, preserve cached handlers independently when reset during traversal is modeled.
+#[derive(Clone, Default)]
+pub(super) struct CoroutineSimulator {
+    uid_counter: u64,
+    host_active: Vec<bool>,
+    pending: Vec<CoroutineId>,
+    handlers: HashMap<CoroutineId, RuntimeHandler>,
+    cached: Vec<CoroutineId>,
+}
+
+impl CoroutineSimulator {
+    fn remove(&mut self, id: CoroutineId) -> bool {
+        if self.handlers.remove(&id).is_none() {
+            return false;
+        }
+        let index = self.pending.iter().position(|&other| other == id).unwrap();
+        self.pending.remove(index);
+        true
+    }
+}
+
+impl BattleController {
+    /// GameObject.activeInHierarchy (RVA 0x26FB5C8) is independent of allocation identity.
+    pub fn create_coroutine_host(&mut self, active_in_hierarchy: bool) -> CoroutineHost {
+        // shortcut: caller supplies effective activity, derive it when GameObject hierarchies are modeled.
+        let hosts = &mut self.coroutine_simulator.host_active;
+        let host = CoroutineHost(hosts.len());
+        hosts.push(active_in_hierarchy);
+        host
+    }
+
+    pub fn set_coroutine_host_active(&mut self, host: CoroutineHost, active_in_hierarchy: bool) {
+        self.coroutine_simulator.host_active[host.0] = active_in_hierarchy;
+    }
+
+    /// CoroutineSimulator.StartCoroutine (RVA 0x26FAECC) registers after synchronous work. None denotes the global host.
+    pub fn start_battle_coroutine(
+        &mut self,
+        host: Option<CoroutineHost>,
+        routine: Routine,
+    ) -> CoroutineId {
+        let counter = &mut self.coroutine_simulator.uid_counter;
+        *counter = counter.wrapping_add(1);
+        let id = CoroutineId(*counter);
+        let mut handler = RuntimeHandler {
+            host,
+            routines: vec![RoutineFrame::new(routine)],
+        };
+        if handler.move_next(self, None) {
+            let simulator = &mut self.coroutine_simulator;
+            let Entry::Vacant(slot) = simulator.handlers.entry(id) else {
+                panic!("coroutine ID must be unique among live handlers, got {id:?}");
+            };
+            simulator.pending.push(id);
+            slot.insert(handler);
+        }
+        id
+    }
+
+    /// CoroutineSimulator.StopCoroutine (RVA 0x26FB16C).
+    pub fn stop_battle_coroutine(&mut self, id: CoroutineId) -> bool {
+        id != CoroutineId::NULL && self.coroutine_simulator.remove(id)
+    }
+
+    /// CoroutineSimulator.StopAllCoroutines (RVA 0x26FB274).
+    pub fn stop_all_battle_coroutines(&mut self, host: CoroutineHost) {
+        let simulator = &mut self.coroutine_simulator;
+        for index in (0..simulator.pending.len()).rev() {
+            let id = simulator.pending[index];
+            if simulator.handlers[&id].host == Some(host) {
+                simulator.pending.remove(index);
+                simulator.handlers.remove(&id);
+            }
+        }
+    }
+
+    /// CoroutineSimulator.SimulateTick (RVA 0x26FA970) snapshots registration order, not creation order.
+    pub(super) fn simulate_tick(&mut self) {
+        let simulator = &mut self.coroutine_simulator;
+        simulator.cached.clone_from(&simulator.pending);
+        for index in 0..simulator.cached.len() {
+            let simulator = &mut self.coroutine_simulator;
+            let id = simulator.cached[index];
+            let Some(slot) = simulator.handlers.get_mut(&id) else {
+                // A stopped cached handler has no iterator work.
+                continue;
+            };
+            // Leave membership visible to stop operations and the empty stack visible to clones.
+            let mut handler = RuntimeHandler {
+                host: slot.host,
+                routines: mem::take(&mut slot.routines),
+            };
+            if handler.move_next(self, Some(id)) {
+                *self.coroutine_simulator.handlers.get_mut(&id).unwrap() = handler;
+            } else {
+                self.coroutine_simulator.remove(id);
+            }
+        }
+    }
+}

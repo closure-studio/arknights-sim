@@ -32,7 +32,9 @@ pub enum TickEvent {
 }
 
 impl BattleController {
-    /// BattleController.OnTick (RVA 0x26D921C) callbacks must not re-enter `on_tick`, replace the controller, or swap it out: both rounds share its snapshot buffer.
+    /// BattleController.OnTick (RVA 0x26D921C) uses controller-owned snapshot buffers.
+    /// Tick and birth callbacks, routine steps, predicates, invokes and event callbacks must not
+    /// re-enter `on_tick`, replace the controller or swap it out. A panicking tick cannot be resumed.
     pub fn on_tick(&mut self, mut callback: impl FnMut(&mut Self, TickEvent)) {
         self.advance_clock();
         callback(self, TickEvent::Phase(Phase::Clock));
@@ -43,6 +45,7 @@ impl BattleController {
         callback(self, TickEvent::Phase(Phase::PlayerOrReplayInput));
         callback(self, TickEvent::Phase(Phase::PhysicsAndDialog));
         callback(self, TickEvent::Phase(Phase::CoroutineSimulateTick));
+        self.simulate_tick();
         callback(self, TickEvent::Phase(Phase::GlobalBuffAndEnv));
         callback(self, TickEvent::Phase(Phase::ObjectLateFixedUpdate));
         self.dispatch_objects(|battle, id| callback(battle, TickEvent::LateTick(id)));

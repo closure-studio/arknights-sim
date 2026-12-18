@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use super::coroutine::CoroutineSimulator;
 use super::object::ObjectManager;
 use super::{Fp, LegacyRandom, PlayerSide};
 
@@ -16,6 +17,7 @@ pub struct BattleController {
     random_imp: LegacyRandom,
     random_trivial: LegacyRandom,
     pub(super) object_manager: ObjectManager,
+    pub(super) coroutine_simulator: CoroutineSimulator,
     pub(super) inactive_players: HashSet<PlayerSide>,
 }
 
@@ -35,6 +37,7 @@ impl BattleController {
             random_imp: LegacyRandom::new(random_seed),
             random_trivial: LegacyRandom::new(random_seed),
             object_manager: ObjectManager::new(global_counter),
+            coroutine_simulator: CoroutineSimulator::default(),
             inactive_players: HashSet::new(),
         }
     }
