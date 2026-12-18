@@ -1,7 +1,10 @@
 mod level;
+mod map;
 mod prefab;
+mod route;
 
 pub use level::{GameData, Stage};
+pub use prefab::PrefabTable;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GridPosition {
@@ -9,7 +12,17 @@ pub struct GridPosition {
     pub col: i32,
 }
 
-pub use prefab::PrefabTable;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouteMap {
+    Target,
+    Checkpoint(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RouteNode {
+    pub next: Option<GridPosition>,
+    pub distance: i32,
+}
 
 use std::error::Error;
 use std::fmt;

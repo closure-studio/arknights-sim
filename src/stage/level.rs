@@ -1,4 +1,6 @@
+use super::map::TileMap;
 use super::prefab::Prefab;
+use super::route::{self, Checkpoint, Route, Tables};
 use super::{Digest, GridPosition, LoadError, PrefabTable};
 use crate::engine::{BattleController, Fp};
 use serde_json::{Map, Value};
@@ -557,6 +559,7 @@ pub struct Stage {
     pub(crate) map: TileMap,
     pub(crate) waves: Vec<Vec<Fragment>>,
     pub(crate) routes: Vec<Option<Route>>,
+    pub(super) tables: Tables,
     pub(crate) enemies: BTreeMap<String, (EnemyData, Prefab)>,
 }
 
@@ -587,24 +590,6 @@ pub(crate) struct EnemyData {
     pub(crate) move_speed: f32,
 }
 
-pub(crate) struct TileMap {
-    pub(crate) width: usize,
-    pub(crate) masks: Vec<u8>,
-}
-
-pub(crate) struct Route {
-    pub(crate) mode: i32,
-    pub(crate) start: GridPosition,
-    pub(crate) end: GridPosition,
-    pub(crate) spawn_random_range: (f32, f32),
-    pub(crate) checkpoints: Vec<Checkpoint>,
-}
-
-pub(crate) enum Checkpoint {
-    Move { target: GridPosition },
-    WaitForSeconds { time: Fp },
-}
-
 impl Stage {
     pub fn stage_id(&self) -> &str {
         &self.stage_id
@@ -632,6 +617,7 @@ impl Stage {
             map,
             waves,
             routes: Vec::new(),
+            tables: Tables::new(),
             enemies: BTreeMap::new(),
         };
         if stage.max_life_point < 1 {
@@ -667,13 +653,15 @@ impl Stage {
                 .push(read_route(route, &stage.map, used.contains(&index))?);
         }
         for i in used {
-            if !matches!(stage.routes.get(i), Some(Some(_))) {
+            let Some(Some(route)) = stage.routes.get(i) else {
                 return Err(unsupported(
                     &file,
                     "waves[].fragments[].actions[].routeIndex",
                     "SPAWN requires an existing WALK or FLY route",
                 ));
-            }
+            };
+            route::build(&stage.map, route, &mut stage.tables)
+                .map_err(|path| unsupported(&file, path, "require a reachable route leg"))?;
         }
         let refs = level.get("enemyDbRefs")?;
         let dt = BattleController::new(stage.random_seed).delta_play_time();
@@ -913,7 +901,7 @@ fn tile_map(field: Field<'_>, prefabs: &PrefabTable) -> Result<TileMap> {
         Neutral::Empty,
     )?;
     o.close()?;
-    Ok(TileMap { width, masks })
+    Ok(TileMap::new(width, height, masks))
 }
 
 fn waves(f: Field<'_>, data: &GameData, stage_id: &str) -> Result<Vec<Vec<Fragment>>> {
@@ -1130,12 +1118,6 @@ fn vector(f: Field<'_>) -> Result<(f32, f32)> {
     let p = (o.get("x")?.float()?, o.get("y")?.float()?);
     o.close()?;
     Ok(p)
-}
-
-impl TileMap {
-    fn contains(&self, p: GridPosition) -> bool {
-        (p.row as usize) < self.masks.len() / self.width && (p.col as usize) < self.width
-    }
 }
 
 fn read_route(f: Field<'_>, map: &TileMap, used: bool) -> Result<Option<Route>> {
