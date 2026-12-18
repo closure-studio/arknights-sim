@@ -267,8 +267,15 @@ fn newly_registered_d_and_creator_cancel_independently() {
         let log = Log::default();
         let l = log.clone();
         let host = b.create_coroutine_host(true);
-        b.invoke_next_fixed_frame(Some(host), move |b| {
-            l.record(b, "A");
+        let a = Routine::new(move |b| {
+            match b.fixed_frame_cnt() {
+                0 => return Step::Yield,
+                1 => l.record(b, "A"),
+                _ => {
+                    l.record(b, "A2");
+                    return Step::Done;
+                }
+            }
             let d = b.start_battle_coroutine(None, l.sequence(&["D0", "D1"]));
             assert_eq!(d.simulator_id(), 2);
             if stop_d {
@@ -276,12 +283,12 @@ fn newly_registered_d_and_creator_cancel_independently() {
             } else {
                 b.stop_all_battle_coroutines(host);
             }
+            Step::Yield
         });
+        b.start_battle_coroutine(Some(host), a);
         log.through(&mut b, 3);
         let mut expected = vec![(1, P7, "A"), (1, P7, "D0")];
-        if !stop_d {
-            expected.push((2, P7, "D1"));
-        }
+        expected.push((2, P7, if stop_d { "A2" } else { "D1" }));
         log.check(&expected);
     }
 }

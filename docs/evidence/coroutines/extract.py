@@ -68,8 +68,9 @@ battle uid finishFrame creationPhase firstResumeFrame recycleFrame. Preserve
 file order. Fresh controller and active pool host per battle. At finishFrame,
 3 = P3 phase callback before copy, 7 = inside an already registered P7 driver
 AFTER copy (not phase callback). invoke_async_fixed_seconds(Some(pool),cb,1.0);
-compare ordered (battle,uid,frame,P7) against recycleFrame. In a separate pass
-use invoke_next_fixed_frame at identical sites to verify firstResumeFrame.
+compare ordered (battle,uid,frame,P7) against recycleFrame. In the same run,
+schedule a companion invoke_next_fixed_frame at each site just before the
+corresponding delayed call to verify firstResumeFrame.
 """
 
 import hashlib
