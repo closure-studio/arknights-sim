@@ -2,7 +2,7 @@ use std::collections::{HashMap, hash_map::Entry};
 use std::mem;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 
-use super::BattleController;
+use super::{BattleController, Fp};
 
 /// CoroutineId.simulatorId (RVA 0x26FA8BC) identifies a start, not necessarily a live handler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -211,6 +211,37 @@ impl BattleController {
         }
     }
 
+    /// AsyncUtil.InvokeNextFixedFrame (RVA 0x784FAEC) resumes at the next eligible snapshot.
+    pub fn invoke_next_fixed_frame(
+        &mut self,
+        host: Option<CoroutineHost>,
+        callback: impl FnOnce(&mut BattleController)
+        + Clone
+        + Send
+        + Sync
+        + UnwindSafe
+        + RefUnwindSafe
+        + 'static,
+    ) -> CoroutineId {
+        self.start_battle_coroutine(host, invoke_after(None, callback))
+    }
+
+    /// AsyncUtil.InvokeAsyncFixedSeconds (RVA 0x784F628) yields a float wait as a child.
+    pub fn invoke_async_fixed_seconds(
+        &mut self,
+        host: Option<CoroutineHost>,
+        callback: impl FnOnce(&mut BattleController)
+        + Clone
+        + Send
+        + Sync
+        + UnwindSafe
+        + RefUnwindSafe
+        + 'static,
+        delay: f32,
+    ) -> CoroutineId {
+        self.start_battle_coroutine(host, invoke_after(Some(delay), callback))
+    }
+
     /// CoroutineSimulator.SimulateTick (RVA 0x26FA970) snapshots registration order, not creation order.
     pub(super) fn simulate_tick(&mut self) {
         let simulator = &mut self.coroutine_simulator;
@@ -234,4 +265,107 @@ impl BattleController {
             }
         }
     }
+}
+
+fn invoke_after(
+    delay: Option<f32>,
+    callback: impl FnOnce(&mut BattleController) + Clone + Stored,
+) -> Routine {
+    let mut first = true;
+    let mut callback = Some(callback);
+    Routine::new(move |battle| {
+        if mem::take(&mut first) {
+            return match delay {
+                None => Step::Yield,
+                Some(time) => Step::Child(wait_for_fixed_seconds(time)),
+            };
+        }
+        callback.take().unwrap()(battle);
+        Step::Done
+    })
+}
+
+/// AsyncUtil.WaitForFixedSeconds(float) (RVA 0x26F9884).
+pub fn wait_for_fixed_seconds(time: f32) -> Routine {
+    wait_while_for_fixed_seconds(|_| true, time)
+}
+
+/// AsyncUtil.WaitForFixedSeconds(FP) (RVA 0x26FA220).
+pub fn wait_for_fixed_seconds_fp(time: Fp) -> Routine {
+    wait_while_for_fixed_seconds_fp(|_| true, time)
+}
+
+/// AsyncUtil.WaitWhileForFixedSeconds(float) (RVA 0x26F9A8C).
+pub fn wait_while_for_fixed_seconds(
+    predicate: impl FnMut(&mut BattleController) -> bool
+    + Clone
+    + Send
+    + Sync
+    + UnwindSafe
+    + RefUnwindSafe
+    + 'static,
+    time: f32,
+) -> Routine {
+    timed_wait(predicate, move |delta| {
+        let quotient = time / delta;
+        // Native signed conversion maps positive infinity to MIN before clamping (0x26F99D4).
+        if quotient == f32::INFINITY {
+            return i32::MIN;
+        }
+        f64::from(quotient).round_ties_even() as i32
+    })
+}
+
+/// AsyncUtil.WaitWhileForFixedSeconds(FP) (RVA 0x26FA3EC).
+pub fn wait_while_for_fixed_seconds_fp(
+    predicate: impl FnMut(&mut BattleController) -> bool
+    + Clone
+    + Send
+    + Sync
+    + UnwindSafe
+    + RefUnwindSafe
+    + 'static,
+    time: Fp,
+) -> Routine {
+    timed_wait(predicate, move |delta| {
+        (time / Fp::from_float(delta)).round().as_int()
+    })
+}
+
+fn timed_wait(
+    mut predicate: impl FnMut(&mut BattleController) -> bool + Clone + Stored,
+    count: impl Fn(f32) -> i32 + Clone + Stored,
+) -> Routine {
+    let mut remaining = None;
+    Routine::new(move |battle| {
+        let Some(n) = &mut remaining else {
+            remaining = Some(count(battle.delta_play_time()).max(1));
+            return Step::Yield;
+        };
+        if !predicate(battle) {
+            return Step::Done;
+        }
+        *n -= 1;
+        if *n == 0 { Step::Done } else { Step::Yield }
+    })
+}
+
+/// AsyncUtil.WaitWhileFixed (RVA 0x26FA110) yields before the first predicate check.
+pub fn wait_while_fixed(
+    mut predicate: impl FnMut(&mut BattleController) -> bool
+    + Clone
+    + Send
+    + Sync
+    + UnwindSafe
+    + RefUnwindSafe
+    + 'static,
+) -> Routine {
+    let mut first = true;
+    Routine::new(move |battle| {
+        if mem::take(&mut first) || predicate(battle) {
+            Step::Yield
+        } else {
+            Step::Done
+        }
+    })
 }

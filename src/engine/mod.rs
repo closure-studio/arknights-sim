@@ -6,7 +6,10 @@ mod object;
 mod random;
 
 pub use battle::BattleController;
-pub use coroutine::{CoroutineHost, CoroutineId, Routine, Step};
+pub use coroutine::{
+    CoroutineHost, CoroutineId, Routine, Step, wait_for_fixed_seconds, wait_for_fixed_seconds_fp,
+    wait_while_fixed, wait_while_for_fixed_seconds, wait_while_for_fixed_seconds_fp,
+};
 pub use fixed::Fp;
 pub use frame::{Phase, TickEvent};
 pub use object::{InstanceId, ObjectPtr, PlayerSide};

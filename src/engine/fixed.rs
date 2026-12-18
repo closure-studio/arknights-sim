@@ -39,6 +39,17 @@ impl Fp {
         self.raw_value() as f32 / ONE as f32
     }
 
+    /// Torappu.FP.Round (RVA 0x99EE8AC) rounds halfway values to the even integer.
+    pub(crate) fn round(self) -> Self {
+        let fraction = self.raw_value() & (ONE - 1);
+        let floor = Self::from(self.as_int());
+        if fraction > ONE / 2 || (fraction == ONE / 2 && floor.raw_value() & ONE != 0) {
+            floor + Self::from(1)
+        } else {
+            floor
+        }
+    }
+
     /// Torappu.FP.AsInt (RVA 0x99EDC40).
     pub fn as_int(self) -> i32 {
         (self.raw_value() >> FRACTIONAL_PLACES) as i32
