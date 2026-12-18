@@ -6,6 +6,8 @@ P0 在 `arknights_sim::engine` 中提供 Q32.32 定点数 `Fp`、随机数生成
 
 P1 在 `BattleController` 中提供对象分配、注册、出生、注销和回收接口。`InstanceId` 标识可复用的实例，`ObjectPtr` 用 UID 核对身份。`on_tick` 通过 `TickEvent` 回调报告阶段和对象更新。主更新和晚更新分别在阶段回调后建立快照，按快照顺序调用 `Tick` 或 `LateTick`。本轮名单不再变化，回调读取的是实例的当前状态。P1 以 ArkHook Manual 为校准基准；符合条件的对象在两轮建表之间出生时先收到 `LateTick`，在两次 `on_tick` 之间出生时则先收到 `Tick`。
 
+P2 在 `BattleController` 中提供协程调度、浮点与定点等待、延迟调用和固定事件派发。协程创建时同步推进，阶段 7 按登记顺序恢复。ArkHook Manual 下，Entity 事件立即回调，Ptr 事件按批排序派发。原生证据与回放验收见 [docs/COROUTINES.md](docs/COROUTINES.md)。
+
 原生结算时序的实测记录见 [docs/BATTLE_FINISH.md](docs/BATTLE_FINISH.md)，SO 静态分析资料位于 `/root/closure-hook/dump`。
 
 ## 离线验证
