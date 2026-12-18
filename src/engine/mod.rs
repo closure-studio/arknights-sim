@@ -6,7 +6,7 @@ mod frame;
 mod object;
 mod random;
 
-pub use battle::BattleController;
+pub use battle::{BattleController, SchedulerCounts};
 pub use coroutine::{
     CoroutineHost, CoroutineId, Routine, Step, wait_for_fixed_seconds, wait_for_fixed_seconds_fp,
     wait_while_fixed, wait_while_for_fixed_seconds, wait_while_for_fixed_seconds_fp,
