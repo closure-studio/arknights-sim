@@ -8,7 +8,7 @@ use super::{Fp, LegacyRandom, PlayerSide};
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.
 const FIXED_DELTA_TIME_FP: Fp = Fp::from_float(f32::from_bits(0x3D08_8880));
 
-/// BattleController owns the clock and random streams (ResetSeed, RVA 0x26D8468), plus ObjectManager (+0x78) and the inactive player set for object scheduling in OnTick (RVA 0x26D921C).
+/// BattleController owns the simulation state for one battle and advances it in OnTick (RVA 0x26D921C).
 #[derive(Clone)]
 pub struct BattleController {
     fixed_frame_cnt: u32,

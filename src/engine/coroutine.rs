@@ -5,6 +5,7 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 use super::{BattleController, Fp};
 
 /// CoroutineId.simulatorId (RVA 0x26FA8BC) identifies a start, not necessarily a live handler.
+/// Use it only in the issuing controller and clones that inherited that start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CoroutineId(u64);
 
@@ -17,7 +18,7 @@ impl CoroutineId {
     }
 }
 
-/// RuntimeHandler.fakeHost (RVA 0x26FB0D8), scoped to the issuing controller and its clones.
+/// RuntimeHandler.fakeHost (RVA 0x26FB0D8) is valid only in the issuing controller and clones that inherited the same host allocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CoroutineHost(usize);
 
@@ -194,7 +195,7 @@ impl BattleController {
         id
     }
 
-    /// CoroutineSimulator.StopCoroutine (RVA 0x26FB16C).
+    /// CoroutineSimulator.StopCoroutine (RVA 0x26FB16C). An ID issued on another fork can stop unrelated work, including the fixed-event dispatcher.
     pub fn stop_battle_coroutine(&mut self, id: CoroutineId) -> bool {
         id != CoroutineId::NULL && self.coroutine_simulator.remove(id)
     }
