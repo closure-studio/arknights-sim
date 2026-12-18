@@ -1,5 +1,6 @@
 mod battle;
 mod coroutine;
+mod event;
 mod fixed;
 mod frame;
 mod object;
