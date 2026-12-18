@@ -42,6 +42,51 @@ impl fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeaderMismatch {
+    pub field: String,
+    pub reference: String,
+    pub simulated: String,
+}
+
+impl fmt::Display for HeaderMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "header mismatch at {}: reference {}, simulated {}",
+            self.field, self.reference, self.simulated
+        )
+    }
+}
+
+impl std::error::Error for HeaderMismatch {}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Difference {
+    /// One-based position in the sequence covered by the reference.
+    pub ordinal: usize,
+    pub frame: u32,
+    pub phase: Option<Phase>,
+    pub kind: Kind,
+    pub uid: Option<u32>,
+    pub field: &'static str,
+    pub reference: String,
+    pub simulated: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Comparison {
+    /// Pairs examined, including a differing pair but not an unpaired record.
+    pub compared: usize,
+    pub difference: Option<Difference>,
+    pub unverified: Vec<(Kind, usize)>,
+}
+
+const ABSENT: &str = "absent";
+const FIXED_INPUTS: [(&str, &str); 2] = [
+    ("row", "input row <16 lower-case hex digits>"),
+    ("level", "input level <16 lower-case hex digits>"),
+];
 const VERSION: &str = "arknights-sim-trace 1";
 const CONDITIONS: &str = "conditions driver=manual deterministic=1 autoReplay=1 recycleFinish=1 delayTile=1 mode=DefaultGameMode";
 const PHASES: &[(Option<Phase>, &str)] = &[
@@ -92,10 +137,20 @@ macro_rules! counts {
             values.next().is_none().then_some(counts)
         }
 
-        fn write_counts(f: &mut fmt::Formatter<'_>, counts: &SchedulerCounts) -> fmt::Result {
+        fn write_counts(f: &mut impl fmt::Write, counts: &SchedulerCounts) -> fmt::Result {
             write!(f, "{}", counts.$first)?;
             $(write!(f, ",{}", counts.$rest)?;)+
             Ok(())
+        }
+
+        counts!(@compare $first, $($rest),+);
+    };
+    (@compare $($field:ident),+) => {
+        fn count_change(a: &SchedulerCounts, b: &SchedulerCounts) -> Change {
+            $(if a.$field != b.$field {
+                return (concat!("counts.", stringify!($field)), a.$field.to_string(), b.$field.to_string());
+            })+
+            unreachable!("only differing counts are expanded")
         }
     };
 }
@@ -167,6 +222,42 @@ macro_rules! write_field {
     };
 }
 
+type Change = (&'static str, String, String);
+
+macro_rules! changed_field {
+    ($a:ident, $b:ident: (u32, u32)) => {{
+        let (field, reference, simulated) = if $a.0 != $b.0 {
+            (concat!(stringify!($a), ".x"), $a.0, $b.0)
+        } else {
+            (concat!(stringify!($a), ".y"), $a.1, $b.1)
+        };
+        (
+            field,
+            format!("{reference:08x}"),
+            format!("{simulated:08x}"),
+        )
+    }};
+    ($a:ident, $b:ident: SchedulerCounts) => {
+        count_change($a, $b)
+    };
+    ($a:ident, $b:ident: bool = $yes:literal | $no:literal) => {{
+        let name = |value: &bool| if *value { $yes } else { $no };
+        (stringify!($a), name($a).into(), name($b).into())
+    }};
+    ($a:ident, $b:ident: $ty:ident) => {
+        (stringify!($a), $a.to_string(), $b.to_string())
+    };
+}
+
+macro_rules! event_uid {
+    ($event:ident, $kind:ident, uid) => {
+        if let Event::$kind { uid, .. } = $event {
+            return Some(*uid);
+        }
+    };
+    ($event:ident, $kind:ident, $field:ident) => {};
+}
+
 // The declaration order is also the wire order, both for kinds and within an event.
 macro_rules! events {
     ($($kind:ident $name:literal { $($field:ident: $ty:tt $(= $yes:literal | $no:literal)?),+ })+) => {
@@ -177,6 +268,7 @@ macro_rules! events {
         pub enum Event { $($kind { $($field: $ty,)+ },)+ }
 
         impl Kind {
+            const ALL: &[Self] = &[$(Self::$kind,)+];
             const EXPECTED: &'static str = concat!("kinds in order:", $(" ", $name,)+);
 
             fn name(self) -> &'static str {
@@ -207,7 +299,26 @@ macro_rules! events {
                 }
             }
 
-            fn write(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            fn uid(&self) -> Option<u32> {
+                $($(event_uid!(self, $kind, $field);)+)+
+                None
+            }
+
+            fn change(&self, other: &Self) -> Option<Change> {
+                match self {
+                    $(Self::$kind { $($field),+ } => {
+                        $(let Self::$kind { $field: rhs, .. } = other else {
+                            return Some(("kind", $name.into(), other.kind().name().into()));
+                        };
+                        if $field != rhs {
+                            return Some(changed_field!($field, rhs: $ty $(= $yes | $no)?));
+                        })+
+                    })+
+                }
+                None
+            }
+
+            fn write(&self, f: &mut impl fmt::Write) -> fmt::Result {
                 f.write_str(self.kind().name())?;
                 match self {
                     $(Self::$kind { $($field),+ } => {
@@ -233,6 +344,47 @@ events! {
     FinishGame "finish_game" { win: bool = "win" | "lose", life: i32, counts: SchedulerCounts }
 }
 
+impl Record {
+    fn write(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        write!(f, "{} ", phase_text(self.phase))?;
+        self.event.write(f)
+    }
+
+    fn change(&self, other: &Self) -> Option<Change> {
+        if self.frame != other.frame {
+            return Some(("frame", self.frame.to_string(), other.frame.to_string()));
+        }
+        if self.phase != other.phase {
+            return Some((
+                "phase",
+                phase_text(self.phase).into(),
+                phase_text(other.phase).into(),
+            ));
+        }
+        self.event.change(&other.event)
+    }
+
+    fn difference(&self, ordinal: usize, (field, reference, simulated): Change) -> Difference {
+        Difference {
+            ordinal,
+            frame: self.frame,
+            phase: self.phase,
+            kind: self.event.kind(),
+            uid: self.event.uid(),
+            field,
+            reference,
+            simulated,
+        }
+    }
+
+    fn text(&self) -> String {
+        let mut line = String::new();
+        self.write(&mut line)
+            .expect("writing to a String cannot fail");
+        line
+    }
+}
+
 impl fmt::Display for Trace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let h = &self.header;
@@ -254,8 +406,7 @@ impl fmt::Display for Trace {
                 writeln!(f, "F {}", record.frame)?;
                 frame = Some(record.frame);
             }
-            write!(f, "{} ", phase_text(record.phase))?;
-            record.event.write(f)?;
+            record.write(f)?;
             writeln!(f)?;
         }
         Ok(())
@@ -289,10 +440,7 @@ impl<'a> Lines<'a> {
         self.take(VERSION, |s| (s == VERSION).then_some(()))?;
         let stage_id = self.take("stage <stageId>", |s| token(s.strip_prefix("stage ")?))?;
         let mut inputs = Vec::new();
-        for (name, expected) in [
-            ("row", "input row <16 lower-case hex digits>"),
-            ("level", "input level <16 lower-case hex digits>"),
-        ] {
+        for (name, expected) in FIXED_INPUTS {
             let value = self.take(expected, |s| {
                 let (label, value) = input(s)?;
                 (name == label).then_some(value)
@@ -392,4 +540,120 @@ fn parse_record(line: &str) -> Result<(Option<Phase>, Event), &'static str> {
         .ok_or("phase: - or 3 or 7")?;
     let kind = words.next().and_then(Kind::parse).ok_or(Kind::EXPECTED)?;
     Ok((phase, Event::parse(kind, words)?))
+}
+
+impl HeaderMismatch {
+    fn new(
+        field: impl Into<String>,
+        reference: impl Into<String>,
+        simulated: impl Into<String>,
+    ) -> Self {
+        Self {
+            field: field.into(),
+            reference: reference.into(),
+            simulated: simulated.into(),
+        }
+    }
+}
+
+fn compare_headers(a: &Header, b: &Header) -> Result<(), HeaderMismatch> {
+    if a.stage_id != b.stage_id {
+        return Err(HeaderMismatch::new("stage", &a.stage_id, &b.stage_id));
+    }
+    for i in 0..a.inputs.len().max(b.inputs.len()) {
+        let left = a.inputs.get(i);
+        let right = b.inputs.get(i);
+        if left == right {
+            continue;
+        }
+        // The earlier name is absent on the other side, not a changed value of its neighbor.
+        let (name, _) = [left, right]
+            .into_iter()
+            .flatten()
+            .min_by_key(|(name, _)| {
+                let rank = FIXED_INPUTS
+                    .iter()
+                    .position(|(key, _)| key == name)
+                    .unwrap_or(FIXED_INPUTS.len());
+                (rank, name)
+            })
+            .expect("at least one input exists at this index");
+        let value = |entry: Option<&(String, u64)>| match entry {
+            Some((key, value)) if key == name => format!("{value:016x}"),
+            _ => ABSENT.to_owned(),
+        };
+        return Err(HeaderMismatch::new(
+            format!("input {name}"),
+            value(left),
+            value(right),
+        ));
+    }
+    if (a.seed, a.counter) != (b.seed, b.counter) {
+        let run = |h: &Header| format!("seed={} counter={}", h.seed, h.counter);
+        return Err(HeaderMismatch::new("run", run(a), run(b)));
+    }
+    if a.conditions != b.conditions {
+        return Err(HeaderMismatch::new(
+            "conditions",
+            &a.conditions,
+            &b.conditions,
+        ));
+    }
+    Ok(())
+}
+
+pub fn compare(reference: &Trace, simulated: &Trace) -> Result<Comparison, HeaderMismatch> {
+    compare_headers(&reference.header, &simulated.header)?;
+    let mut covered = [false; Kind::ALL.len()];
+    let mut skipped = [0; Kind::ALL.len()];
+    for &kind in &reference.header.kinds {
+        covered[kind as usize] = true;
+    }
+    let full_coverage = covered.iter().all(|&listed| listed);
+    // A reference can withdraw coverage in its header without rewriting the body.
+    let mut records = reference
+        .records
+        .iter()
+        .filter(|r| covered[r.event.kind() as usize]);
+    let mut compared = 0;
+    let mut difference = None;
+    for actual in &simulated.records {
+        let index = actual.event.kind() as usize;
+        if !covered[index] {
+            skipped[index] += 1;
+            continue;
+        }
+        if difference.is_some() {
+            continue;
+        }
+        difference = match records.next() {
+            Some(expected) => {
+                compared += 1;
+                expected
+                    .change(actual)
+                    .map(|change| expected.difference(compared, change))
+            }
+            None => Some(actual.difference(compared + 1, ("record", ABSENT.into(), actual.text()))),
+        };
+        // With partial coverage, finish counting skipped kinds even after the first difference.
+        if difference.is_some() && full_coverage {
+            break;
+        }
+    }
+    if difference.is_none() {
+        difference = records
+            .next()
+            .map(|r| r.difference(compared + 1, ("record", r.text(), ABSENT.into())));
+    }
+    let unverified = Kind::ALL
+        .iter()
+        .copied()
+        .zip(skipped)
+        .filter(|&(_, count)| count != 0)
+        .collect();
+    Ok(Comparison {
+        compared,
+        difference,
+        unverified,
+    })
 }
