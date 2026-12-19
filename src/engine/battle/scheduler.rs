@@ -50,6 +50,7 @@ pub(super) fn do_schedule() -> Routine {
         }
         State::FinalPoll => {
             state = State::Finish;
+            // The default game mode hook returns false and no blockers are registered.
             Step::Child(wait_while_fixed(|battle| {
                 !battle.running_game().scheduler.final_enemies.is_empty()
             }))
@@ -120,6 +121,7 @@ fn deal_fragment(wave: usize, fragment: usize) -> Routine {
             let stage = &battle.running_game().stage;
             let queue = action_queue(stage, &stage.waves[wave][fragment]);
             state = State::Poll;
+            // The loader requires non-empty actions and SPAWN count >= 1, so Count >= 1.
             Step::Child(execute_action_queue(wave, fragment, queue))
         }
         State::Poll => {
@@ -202,6 +204,7 @@ fn legacy_qsort(queue: &mut [Entry], mut left: isize, right: isize) {
         let (mut i, mut j) = (left, right);
         let pivot = queue[(left + ((right - left) >> 1)) as usize];
         loop {
+            // The loader's float() rejects non-finite inputs, so < agrees with Single.CompareTo.
             while i < right && queue[i as usize].time < pivot.time {
                 i += 1;
             }
