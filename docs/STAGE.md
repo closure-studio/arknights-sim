@@ -43,7 +43,7 @@ Android **2.8.01**（220），ArkHook FastLoad + Manual，自动回放，不部�
 
 **只按常量准入。** 129 个准入敌人预制体中，16 个在参考局中生成过，113 个没有。后者在表中用于准入的各项常量与回放见过的预制体相符，所带的类都出现过；没有比这些类的参数和实例数。其中 9 个的某个类比任一回放见过的预制体都多，均不在可加载行中。若 `main_04-02` 不能再加载或回放，按剩余见证重算，准入会降到 127 个预制体、17 关：只有该关见过 `Abilities.NoPreOneshotAnimation`（勘误一:158–169；R5 复核:47–49）。
 
-**先预测，后录制。** 终稿:1495–1583 事先冻结 89 行，含行末 LF，SHA-256 为 `55f32ccb23cf737271e8c75582d2f6ffbd4980c472dfd98097af1856a373f1c8`。RX 的 8 局中，重录的 `main_00-02`、`main_00-04`、`main_00-05`、`main_01-01` 按相对 UID 比较两代的出怪、更新、回收、终局，均为 EQUAL。另 4 局检验按常量准入的预测，比较 4 行终局和 53 行出怪；其余 32 行属不加载的关，未检验。`main_01-09`、`main_02-01`、`main_06-01`、`wk_armor_2` **各为 PASS**。E0 不直接比复用标记，只比脚点位型；RX 另按对象历史核对。新见的 6 个键中，`zomsbr_2` 只更新了 2 次（E0:61–88；RX:7–15、50–60、120–127）。
+**先预测，后录制。** 终稿:1495–1583 事先冻结 89 行，含行末 LF，SHA-256 为 `55f32ccb23cf737271e8c75582d2f6ffbd4980c472dfd98097af1856a373f1c8`。RX 的 8 局中，重录的 `main_00-02`、`main_00-04`、`main_00-05`、`main_01-01` 按相对 UID 比较两代的出怪、更新、回收、终局，均为 EQUAL。另 4 局检验按常量准入的预测，比较 4 行终局和 53 行出怪；其余 32 行属不加载的关，未检验。`main_01-09`、`main_02-01`、`main_06-01`、`wk_armor_2` **各为 PASS**。E0 不直接比复用标记，只比脚点位型；RX 另按对象历史核对。新见的 6 个键中，`zomsbr_2` 只更新了 2 次（E0:61–88；RX:7–15、50–60、120–127）；shield、lunmag 各只生成 1 只（RX:226）。
 
 **不是 Rust 回归测试的实测证据。** 早期校准批和另四批普通运行共 14 局、87,917 次敌人更新，另见 16 个敌人键、`HoleTile`、到达偏移、敌人等级 1 和地图内部出口。逐位复现的是评审和仲裁的 Python 模型。另一组 14 局、114,569 次更新由 Python 模型仅用关卡、预制体表和池规则复现。表还核对过 13 个预制体的 221 个实测字段值和 97 次脚点偏移。这些数不计入上表，不能据此扩展 Rust 的支持范围（补遗:414；终稿:1235、1401、1418）。
 
@@ -107,6 +107,7 @@ cargo run --release --locked --offline --example support_census -- data docs/evi
 | 剧情行（1104–1113） | id、needCommit、videoResource、trigger、setProgress、setFlags、completedRewards |
 | `EnemyData`（1381–1390） | name、description、applyWay、enemyTags、levelType、rangeRadius、numOfExtraDrops、viewRadius |
 | `attributes`（1345–1379） | maxHp、atk、def、magicResistance、cost、blockCnt、attackSpeed、baseAttackTime、respawnTime、hpRecoveryPerSec、spRecoveryPerSec、maxDeployCount、massLevel、baseForceLevel、tauntLevel、epDamageResistance、epResistance、damageHitratePhysical、damageHitrateMagical、epBreakRecoverSpeed、blockVolume、stunImmune、silenceImmune、sleepImmune、frozenImmune、levitateImmune、disarmedCombatImmune、fearedImmune、palsyImmune、attractImmune、teleportImmune、groundBoundImmune、isolateImmune |
+| enemy_database 非 0 级条目（1423） | enemyData |
 
 **关卡行的可选成员。** 63 个成员名中已分类 51 个，其中 38 个按名忽略（经济 18、解锁与导航 9、展示 11）。`sixStarStageId` 用于导航（RVA `0x4C64E8C`），`sixStarDisplayRewardList` 用于奖励展示（`0x4C650A4`）。加载器按名忽略两者，加入任一成员都不改变输入摘要（勘误一:108–121；[tests/stage_load.rs](../tests/stage_load.rs):999–1023）。原先报 `Shape` 的 45 行现均报 `Unsupported`：`runes[].difficultyMask` 43 行、`options.maxPlayTime` 和 `optionalRunes` 各 1 行，支持集不变（R1b 复核:36–46）。
 
@@ -255,7 +256,8 @@ cargo run --release --locked --offline --example support_census -- data docs/evi
 | 证据等级 | 规则 |
 |---|---|
 | 指令证明 | 原生池后进先出（RVA `0x49FD008`、`0x49FC54C`）。回收时先查确定性开关，再舍入图形挂点局部位置（`0x2BD2878–0x2BD28E0`）。回收过的对象在未回收过的对象上方，所以只需计数（终稿 B1:67–69）。 |
-| 初值实测 | 加载时每个模板有一个临时实例回池，25 个临时实例、16 次首次生成均符合。`Game` 给每个模板的计数置 1。出怪前若大于 0 就复用并减 1，否则取未回收过的实例。阶段 7 记 `recycle` 时加 1，不在漏怪时加。计数不含 UID 或 InstanceId，关卡创建的对象不复用实例槽（终稿:51–70；设计:38–40、98）。 |
+| 初值实测 | 加载时每个模板有一个临时实例回池，25 个临时实例、16 次首次生成均符合。`Game` 给每个模板的计数置 1。计数不含 UID 或 InstanceId，关卡创建的对象不复用实例槽（终稿:51–70；设计:38–40、98）。 |
+| 裁决规则 | 出怪前若大于 0 就复用并减 1，否则取未回收过的实例；218 次脚点与此相符。阶段 7 记 `recycle` 时加 1，不在漏怪时加；参考局区分不了这两个加一时点，只有静态场景 P1 能检出（终稿 B1 第 3、4 项；勘误二 §3 第 20 项 (f)）。 |
 | 地图往返拟合 | 挂点 d 取表中原始 holderPosition，复用时两轴先 `round4`。令地图锚点 `o=((1-W)/2,(1-H)/2)`。从已存出生位置 p 算脚点偏移，每轴严格为 `f32(f32(f32(f32(p+d)+o)-o)-p)`。不能把加减约掉。218 次脚点中 117 次复用、101 次未复用，拟合无例外（终稿:55、81、1418；E0:28、231）。 |
 | 位型实测 | 复用会改变挂点值的有 2 个出过场的预制体、3 次出怪。`main_04-02` 的 demon，UID 39 复用，脚点 y 为 `be4e7040`；41 未复用，为 `be4e6450`。`main_02-01` 的 shield，UID 90 复用，**挂点** y 由 `be4e6450` 舍入到 `be4e703b`。分支本身不入轨迹（终稿:72；E0:217、227、231；RX:184）。 |
 
