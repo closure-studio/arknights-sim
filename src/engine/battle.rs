@@ -9,6 +9,12 @@ use super::{Fp, LegacyRandom, PlayerSide};
 const FIXED_DELTA_TIME_FP: Fp = Fp::from_float(f32::from_bits(0x3D08_8880));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameResult {
+    Win,
+    Lose,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SchedulerCounts {
     pub wave_enemies: usize,
     pub final_enemies: usize,

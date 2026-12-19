@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::engine::{Phase, SchedulerCounts};
+use crate::engine::{GameResult, Phase, SchedulerCounts};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trace {
@@ -164,10 +164,10 @@ counts!(
 );
 
 macro_rules! read_field {
-    ($words:ident, $field:ident: bool = $yes:literal | $no:literal) => {
+    ($words:ident, $field:ident: $ty:ident = { $a:expr => $yes:literal, $b:expr => $no:literal }) => {
         match $words.next() {
-            Some($yes) => Ok(true),
-            Some($no) => Ok(false),
+            Some($yes) => Ok($a),
+            Some($no) => Ok($b),
             _ => Err(concat!(stringify!($field), ": ", $yes, " or ", $no)),
         }
     };
@@ -208,8 +208,8 @@ macro_rules! read_field {
 }
 
 macro_rules! write_field {
-    ($f:ident, $field:ident: bool = $yes:literal | $no:literal) => {
-        $f.write_str(if *$field { $yes } else { $no })
+    ($f:ident, $field:ident: $ty:ident = { $($value:pat => $name:literal),+ }) => {
+        $f.write_str(match $field { $($value => $name,)+ })
     };
     ($f:ident, $field:ident: (u32, u32)) => {
         write!($f, "{:08x} {:08x}", $field.0, $field.1)
@@ -240,8 +240,8 @@ macro_rules! changed_field {
     ($a:ident, $b:ident: SchedulerCounts) => {
         count_change($a, $b)
     };
-    ($a:ident, $b:ident: bool = $yes:literal | $no:literal) => {{
-        let name = |value: &bool| if *value { $yes } else { $no };
+    ($a:ident, $b:ident: $ty:ident = { $($value:pat => $name:literal),+ }) => {{
+        let name = |value: &$ty| match value { $($value => $name,)+ };
         (stringify!($a), name($a).into(), name($b).into())
     }};
     ($a:ident, $b:ident: $ty:ident) => {
@@ -260,7 +260,7 @@ macro_rules! event_uid {
 
 // The declaration order is also the wire order, both for kinds and within an event.
 macro_rules! events {
-    ($($kind:ident $name:literal { $($field:ident: $ty:tt $(= $yes:literal | $no:literal)?),+ })+) => {
+    ($($kind:ident $name:literal { $($field:ident: $ty:tt $(= $choices:tt)?),+ })+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Kind { $($kind,)+ }
 
@@ -289,7 +289,7 @@ macro_rules! events {
                 match kind {
                     $(Kind::$kind => {
                         let event = Self::$kind {
-                            $($field: read_field!(words, $field: $ty $(= $yes | $no)?)?,)+
+                            $($field: read_field!(words, $field: $ty $(= $choices)?)?,)+
                         };
                         if words.next().is_some() {
                             return Err(concat!($name, $(" ", stringify!($field),)+ " (no extra fields)"));
@@ -311,7 +311,7 @@ macro_rules! events {
                             return Some(("kind", $name.into(), other.kind().name().into()));
                         };
                         if $field != rhs {
-                            return Some(changed_field!($field, rhs: $ty $(= $yes | $no)?));
+                            return Some(changed_field!($field, rhs: $ty $(= $choices)?));
                         })+
                     })+
                 }
@@ -323,7 +323,7 @@ macro_rules! events {
                 match self {
                     $(Self::$kind { $($field),+ } => {
                         $(f.write_str(" ")?;
-                        write_field!(f, $field: $ty $(= $yes | $no)?)?;)+
+                        write_field!(f, $field: $ty $(= $choices)?)?;)+
                     })+
                 }
                 Ok(())
@@ -333,7 +333,7 @@ macro_rules! events {
 }
 
 events! {
-    Wave "wave" { index: usize, start: bool = "start" | "release" }
+    Wave "wave" { index: usize, start: bool = { true => "start", false => "release" } }
     Action "action" { wave: usize, fragment: usize, queue_index: usize, action_type: u32 }
     Allocate "allocate" { uid: u32 }
     Foot "foot" { uid: u32, offset: (u32, u32) }
@@ -341,7 +341,7 @@ events! {
     Tick "tick" { uid: u32, state: i32, cursor_index: i32, position: (u32, u32), velocity: (u32, u32) }
     Finish "finish" { uid: u32, position: (u32, u32), counts: SchedulerCounts, life: i32 }
     Recycle "recycle" { uid: u32, counts: SchedulerCounts }
-    FinishGame "finish_game" { win: bool = "win" | "lose", life: i32, counts: SchedulerCounts }
+    FinishGame "finish_game" { result: GameResult = { GameResult::Win => "win", GameResult::Lose => "lose" }, life: i32, counts: SchedulerCounts }
 }
 
 impl Record {
