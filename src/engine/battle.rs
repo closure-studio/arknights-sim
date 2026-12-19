@@ -6,7 +6,11 @@ use crate::stage::Stage;
 use super::coroutine::CoroutineSimulator;
 use super::event::FixedEventHandler;
 use super::object::ObjectManager;
-use super::{Fp, LegacyRandom, PlayerSide};
+use super::{CoroutineHost, Fp, LegacyRandom, PlayerSide};
+
+// Keep the scheduler inside the controller's privacy boundary.
+#[path = "../stage/scheduler.rs"]
+mod scheduler;
 
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.
 pub(crate) const FIXED_DELTA_TIME_FP: Fp = Fp::from_float(f32::from_bits(0x3D08_8880));
@@ -31,6 +35,10 @@ pub struct Game {
     stage: Arc<Stage>,
     life_point: i32,
     result: Option<GameResult>,
+    scheduler: scheduler::Scheduler,
+    scheduler_host: CoroutineHost,
+    // Recycle waits outlive the scheduler host stopped by finish_game.
+    _pool_host: CoroutineHost,
 }
 
 impl Game {
@@ -89,15 +97,32 @@ impl BattleController {
     pub fn start_game(&mut self, stage: Arc<Stage>) {
         assert!(self.game.is_none(), "start_game called twice");
         assert_eq!(self.fixed_frame_cnt, 0, "start_game called after a tick");
+        let scheduler_host = self.create_coroutine_host(true);
         self.game = Some(Game {
             life_point: stage.max_life_point,
             stage,
             result: None,
+            scheduler: scheduler::Scheduler::default(),
+            scheduler_host,
+            _pool_host: self.create_coroutine_host(true),
         });
+        self.start_battle_coroutine(Some(scheduler_host), scheduler::do_schedule());
     }
 
     pub fn game(&self) -> Option<&Game> {
         self.game.as_ref()
+    }
+
+    fn running_game(&mut self) -> &mut Game {
+        self.game
+            .as_mut()
+            .expect("game routines run only after start_game")
+    }
+
+    fn finish_game(&mut self, result: GameResult) {
+        let host = self.running_game().scheduler_host;
+        self.stop_all_battle_coroutines(host);
+        self.running_game().result = Some(result);
     }
 
     /// BattleController.MarkPlayerActive (RVA 0x26CCB9C).
