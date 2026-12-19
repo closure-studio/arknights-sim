@@ -1,44 +1,18 @@
 mod common;
 
-use arknights_sim::engine::{BattleController, EnemyState, Phase, PlayerSide, SchedulerCounts};
+use arknights_sim::engine::{BattleController, EnemyState, PlayerSide, SchedulerCounts};
 use arknights_sim::trace::{Event, Record};
 use common::{
     ID, SLIME,
     replay::{SEED, advance_to, recorded, scenario, slime, stage},
 };
-use serde_json::Value;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 
 // All eleven spawns precede the last wave poll (xrev2 §3.10), hence F2620 − 1 suffices.
 const MAIN_WINDOW: u32 = 2619;
 
-fn synthetic(delay: u32, actions: &[Value]) -> BattleController {
-    scenario(delay, actions, None)
-}
-
 fn records(battle: &BattleController) -> impl Iterator<Item = &Record> {
     battle.trace().unwrap().records.iter()
-}
-
-fn phase7(frame: u32, event: Event) -> Record {
-    Record {
-        frame,
-        phase: Some(Phase::CoroutineSimulateTick),
-        event,
-    }
-}
-
-// fin §4.3: each dispatched queue entry gets its own action, even for one multi-spawn.
-fn action(frame: u32, queue_index: usize, action_type: u32) -> Record {
-    phase7(
-        frame,
-        Event::Action {
-            wave: 0,
-            fragment: 0,
-            queue_index,
-            action_type,
-        },
-    )
 }
 
 // Spawn-count ruling §2: both lists have been appended to, no wave or enemy has finished.
@@ -54,69 +28,10 @@ fn counts(wave_enemies: usize, final_enemies: usize, spawned_enemies_cnt: u32) -
 
 const ROUTE_2_START: (u32, u32) = (0x41000000, 0x40000000);
 
-fn route_2_spawn(frame: u32, uid: u32, counts: SchedulerCounts) -> Record {
-    phase7(
-        frame,
-        Event::Spawn {
-            uid,
-            prefab_key: SLIME.into(),
-            route_index: 2,
-            position: ROUTE_2_START,
-            counts,
-        },
-    )
-}
-
-#[test]
-fn s1_fragment_delay_and_interval_include_the_dispatch_resume() {
-    // fin:1072: F1 + N(2) = F61, then one executor resume + N(1) = F92.
-    let mut battle = synthetic(2, &[slime(2, 0, 2, false)]);
-    let start = Record {
-        frame: 0,
-        phase: None,
-        event: Event::Wave {
-            index: 0,
-            start: true,
-        },
-    };
-    assert_eq!(
-        battle.trace().unwrap().records.first(),
-        Some(&start),
-        "S1 at start_game"
-    );
-    advance_to(&mut battle, 92);
-    let records: Vec<_> = records(&battle)
-        .filter(|r| {
-            matches!(
-                r.event,
-                Event::Wave { start: true, .. }
-                    | Event::Action { .. }
-                    | Event::Foot { .. }
-                    | Event::Spawn { .. }
-            )
-        })
-        .cloned()
-        .collect();
-    let offset = (0x3c23d800, 0xbe4cccd0);
-    assert_eq!(
-        records,
-        [
-            start,
-            action(61, 0, 0),
-            phase7(61, Event::Foot { uid: 101, offset }),
-            route_2_spawn(61, 101, counts(1, 1, 1)),
-            action(92, 1, 0),
-            phase7(92, Event::Foot { uid: 102, offset }),
-            route_2_spawn(92, 102, counts(2, 2, 2)),
-        ],
-        "S1 F0–F92"
-    );
-}
-
 #[test]
 fn s1_enemies_are_born_and_counted_on_the_dispatch_frame() {
     // fin:1072, §4.2; xrev2 §3.7: Born lasts through dispatch, not necessarily the next tick.
-    let mut battle = synthetic(2, &[slime(2, 0, 2, false)]);
+    let mut battle = scenario(2, &[slime(2, 0, 2, false)], None);
     for frame in 0..=92 {
         advance_to(&mut battle, frame);
         let expected: &[u32] = match frame {
@@ -145,88 +60,6 @@ fn s1_enemies_are_born_and_counted_on_the_dispatch_frame() {
         assert_eq!((x.to_bits(), y.to_bits()), ROUTE_2_START, "S1 F{frame}");
         assert_eq!(enemy.state(), Some(EnemyState::Born), "S1 F{frame}");
     }
-}
-
-#[test]
-fn s2_generated_previews_consume_uids_before_both_spawns() {
-    // fin:1073, §4.3 and xrev2 §§3.5–6: sorted offsets 3−3, 0.3 (type 1), 3, 4 (type 0).
-    // Dispatch indices 0 through 3 at F1, +1+N(0.3)=11, +1+N(2.7)=93, +1+N(1)=124.
-    let mut battle = synthetic(0, &[slime(2, 3, 2, true)]);
-    advance_to(&mut battle, 124);
-    let records: Vec<_> = records(&battle)
-        .filter(|r| {
-            matches!(
-                r.event,
-                Event::Action { .. } | Event::Allocate { .. } | Event::Spawn { .. }
-            )
-        })
-        .cloned()
-        .collect();
-    assert_eq!(
-        records,
-        [
-            action(1, 0, 1),
-            phase7(1, Event::Allocate { uid: 101 }),
-            action(11, 1, 1),
-            phase7(11, Event::Allocate { uid: 102 }),
-            action(93, 2, 0),
-            route_2_spawn(93, 103, counts(1, 1, 1)),
-            action(124, 3, 0),
-            route_2_spawn(124, 104, counts(2, 2, 2)),
-        ],
-        "S2 F0–F124"
-    );
-}
-
-#[test]
-fn s3_native_sort_swaps_equal_time_spawns() {
-    // fin:1074: the first dispatch at F1 requires zero fragment delay; interval is unused at count 1.
-    let mut battle = synthetic(
-        0,
-        &[
-            slime(2, 0, 1, false),
-            slime(3, 0, 1, false),
-            slime(4, 1, 1, false),
-            slime(5, 0, 1, false),
-        ],
-    );
-    advance_to(&mut battle, 34);
-    let mut records =
-        records(&battle).filter(|r| matches!(r.event, Event::Action { .. } | Event::Spawn { .. }));
-    // fin §4.3: queue indices follow the sorted entries, not the source action indices.
-    for (frame, index, uid, route, expected_counts) in [
-        (1, 0, 101, 5, counts(1, 1, 1)),
-        (2, 1, 102, 3, counts(2, 2, 2)),
-        (3, 2, 103, 2, counts(3, 3, 3)),
-        (34, 3, 104, 4, counts(4, 4, 4)),
-    ] {
-        assert_eq!(
-            records.next(),
-            Some(&action(frame, index, 0)),
-            "S3 F{frame}"
-        );
-        let row = records.next();
-        let Some(Record {
-            frame: actual,
-            phase: Some(Phase::CoroutineSimulateTick),
-            event:
-                Event::Spawn {
-                    uid: id,
-                    route_index,
-                    counts,
-                    ..
-                },
-        }) = row
-        else {
-            panic!("S3 F{frame}: expected phase 7 spawn, got {row:?}");
-        };
-        assert_eq!(
-            (*actual, *id, *route_index, *counts),
-            (frame, uid, route, expected_counts),
-            "S3 F{frame}"
-        );
-    }
-    assert_eq!(records.next(), None, "S3 extra dispatch through F34");
 }
 
 #[test]

@@ -7,7 +7,7 @@ use arknights_sim::engine::{
 };
 use arknights_sim::trace::{Comparison, Difference, Event, Kind, Record, Trace, compare};
 use common::replay::{E2, advance_to, demon, pool_battle, recorded, scenario, slime, stage};
-use common::{STORY, TABLE, TEXT};
+use common::{STORY, TABLE, TEXT, fnv1a64};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -66,11 +66,7 @@ fn e1_native_battles_match_through_the_last_record() {
             .find("\nF ")
             .unwrap_or_else(|| panic!("{id} missing F"))
             + 1;
-        let hash = text[start..]
-            .bytes()
-            .fold(0xcbf29ce484222325_u64, |h, byte| {
-                (h ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-            });
+        let hash = fnv1a64(&text.as_bytes()[start..]);
         assert_eq!(hash, pin, "{id} record text {hash:016x} != {pin:016x}");
         let parsed = Trace::parse(&text).unwrap_or_else(|e| panic!("{id}: {e}"));
         assert!(&parsed == trace, "{id} parsed trace");
@@ -252,6 +248,19 @@ F 92
 fn s1_wave_release_precedes_final_recycle_and_win() {
     // fin:1072,1077. The wave count changes one resume after release.
     let mut battle = scenario(2, &[slime(2, 0, 2, false)], None);
+    let start = Record {
+        frame: 0,
+        phase: None,
+        event: Event::Wave {
+            index: 0,
+            start: true,
+        },
+    };
+    assert_eq!(
+        battle.trace().unwrap().records.first(),
+        Some(&start),
+        "S1 at start_game"
+    );
     advance_to(&mut battle, 703);
     assert_eq!(
         battle.game().unwrap().counts().spawned_waves_cnt,
@@ -528,7 +537,9 @@ F 1508
 
 #[test]
 fn sb9_second_leak_after_defeat_counts_but_cannot_reduce_life() {
-    // arb:422; xrev2:76,174. Static P1 demon F1+716 and S1 slime F106+611.
+    // static-only: no recording has two leaks in a lethal frame.
+    // P3 arbiter report §3.7 (arb:420-426); P3 errata 2 §2 item 4 (SB9).
+    // P1 demon F1+716 and S1 slime F106+611 (xrev2:76,174).
     let mut second = slime(2, 0, 1, false);
     second["preDelay"] = json!(104.0 / 30.0);
     let mut battle = scenario(0, &[demon(0.0), second], Some(1));
@@ -554,7 +565,10 @@ fn sb9_second_leak_after_defeat_counts_but_cannot_reduce_life() {
 
 #[test]
 fn defeat_does_not_cancel_an_earlier_recycle_due_that_frame() {
-    // arb:422; fin:1060. Static coincidence: F1+640 = F30+611. Only the scheduler stops.
+    // static-only: no recording has a recycle maturing after LOSE.
+    // P3 arbiter report §3.7 (arb:420-426); P3 errata 2 §2 item 2 (SB12).
+    // F1+640 = F30+611 (fin:1060). Only the scheduler stops, so phase 7 records
+    // the recycle after finish_game.
     let mut pair = slime(2, 0, 2, false);
     pair["interval"] = json!(28.0 / 30.0);
     let mut battle = scenario(0, &[pair], Some(2));

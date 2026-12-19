@@ -27,6 +27,13 @@ pub(super) const DEMON: &str = "enemy_1010_demon";
 pub(super) static MIRROR: LazyLock<GameData> =
     LazyLock::new(|| GameData::open(Path::new(DATA)).unwrap());
 
+#[allow(dead_code)] // Not all integration binaries check digests.
+pub(super) fn fnv1a64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325, |state, &byte| {
+        (state ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    })
+}
+
 pub(super) struct Root(pub(super) PathBuf);
 
 impl Drop for Root {
@@ -87,7 +94,7 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
     })
 });
 
-// Integration binaries compile this module separately; stage_load needs only the data fixtures.
+// Integration binaries compile this module separately; not all need replay fixtures.
 #[allow(dead_code)]
 pub(super) mod replay {
     use super::*;

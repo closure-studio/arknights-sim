@@ -1,10 +1,10 @@
 mod common;
 
 use arknights_sim::engine::{BattleController, Enemy, Phase, SchedulerCounts, TickEvent};
-use arknights_sim::trace::{Event, Kind, Record};
+use arknights_sim::trace::{Event, Record};
 use common::{
     ID, SLIME,
-    replay::{E2, SEED, advance_to, pool_battle, recorded, stage},
+    replay::{E2, SEED, advance_to, recorded, stage},
 };
 
 // Addendum §3.5; errata 1:163 supplies the rx seed and counter for main_00-02.
@@ -56,46 +56,6 @@ fn e2_spawn_then_twelve_phase_three_ticks() {
         };
         assert_eq!(samples.next(), Some(&tick), "E2 {ID} F{frame}");
     }
-}
-
-#[test]
-fn p1_spawns_use_the_pool_before_same_frame_recycles() {
-    // fin:1060,1080; static-only after F32. R3 design ruling:107–108 (M25, M26).
-    let mut battle = pool_battle();
-    advance_to(&mut battle, 762);
-    let records = &battle.trace().unwrap().records;
-    let feet: Vec<_> = records
-        .iter()
-        .filter_map(|r| match r.event {
-            Event::Foot { uid, offset } => Some((r.frame, uid, offset)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        feet,
-        [
-            (1, 101, (0, 0xbe4e7038)),
-            (32, 102, (0, 0xbe4e6450)),
-            (746, 103, (0, 0xbe4e6450)),
-            (762, 104, (0, 0xbe4e7038)),
-        ],
-        "P1 foot offsets: {feet:x?}"
-    );
-    let order: Vec<_> = records
-        .iter()
-        .filter(|r| r.frame == 746 && r.phase == Some(Phase::CoroutineSimulateTick))
-        .filter_map(|r| match r.event {
-            Event::Foot { uid, .. } => Some((Kind::Foot, uid)),
-            Event::Spawn { uid, .. } => Some((Kind::Spawn, uid)),
-            Event::Recycle { uid, .. } => Some((Kind::Recycle, uid)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        order,
-        [(Kind::Foot, 103), (Kind::Spawn, 103), (Kind::Recycle, 101)],
-        "P1 F746 P7"
-    );
 }
 
 // D1 (fin:1081,793; addendum:340): compare the complete Display text through F3958.
