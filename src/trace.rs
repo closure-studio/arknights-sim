@@ -287,7 +287,8 @@ macro_rules! events {
 
         impl Kind {
             const ALL: &[Self] = &[$(Self::$kind,)+];
-            const EXPECTED: &'static str = concat!("kinds in order:", $(" ", $name,)+);
+            const EXPECTED_LIST: &'static str = concat!("kinds in order:", $(" ", $name,)+);
+            const EXPECTED: &'static str = concat!("kind: one of", $(" ", $name,)+);
 
             fn name(self) -> &'static str {
                 match self { $(Self::$kind => $name,)+ }
@@ -437,16 +438,20 @@ struct Lines<'a> {
 }
 
 impl<'a> Lines<'a> {
+    fn error(&self, expected: &'static str) -> ParseError {
+        ParseError {
+            line: self.line,
+            expected,
+        }
+    }
+
     fn take<T>(
         &mut self,
         expected: &'static str,
         parse: impl FnOnce(&'a str) -> Option<T>,
     ) -> Result<T, ParseError> {
         self.line += 1;
-        let error = ParseError {
-            line: self.line,
-            expected,
-        };
+        let error = self.error(expected);
         let Some((line, rest)) = self.rest.split_once('\n') else {
             return Err(error);
         };
@@ -481,13 +486,17 @@ impl<'a> Lines<'a> {
             previous = name;
             inputs.push((name.to_owned(), value));
         }
-        let (seed, counter) = self.take("run seed=<i32> counter=<u32>", |s| {
-            let (seed, counter) = s.strip_prefix("run seed=")?.split_once(" counter=")?;
-            Some((decimal(seed)?, decimal(counter)?))
+        let (seed, mut fields) = self.take("run: seed=<i32>", |s| {
+            let mut fields = s.strip_prefix("run seed=")?.splitn(2, ' ');
+            Some((decimal(fields.next()?)?, fields))
         })?;
+        let counter = fields
+            .next()
+            .and_then(|s| decimal(s.strip_prefix("counter=")?))
+            .ok_or_else(|| self.error("run: counter=<u32>"))?;
         self.take(CONDITIONS, |s| (s == CONDITIONS).then_some(()))?;
         let mut header = Header::for_simulator(stage_id.to_owned(), inputs, seed, counter);
-        self.take(Kind::EXPECTED, |s| {
+        self.take(Kind::EXPECTED_LIST, |s| {
             let mut names = s.strip_prefix("kinds ")?.split(' ').peekable();
             // Only a subsequence of the simulator's kind table can consume every name.
             header
@@ -507,27 +516,26 @@ impl Trace {
         let header = lines.header()?;
         let mut records = Vec::new();
         while !lines.rest.is_empty() {
-            let frame = lines.take("F <strictly increasing u32 frame>", |s| {
+            let frame = lines.take("F <strictly increasing u32 frame>, LF, record", |s| {
                 let frame = decimal(s.strip_prefix("F ")?)?;
                 if records.last().is_some_and(|r: &Record| r.frame >= frame) {
                     return None;
                 }
                 Some(frame)
             })?;
-            loop {
+            let start = records.len();
+            while !lines.rest.is_empty() && !lines.rest.starts_with('F') {
                 let line = lines.take("<phase> <kind> <fields> followed by LF", Some)?;
-                let (phase, event) = parse_record(line).map_err(|expected| ParseError {
-                    line: lines.line,
-                    expected,
-                })?;
+                let (phase, event) =
+                    parse_record(line).map_err(|expected| lines.error(expected))?;
                 records.push(Record {
                     frame,
                     phase,
                     event,
                 });
-                if lines.rest.is_empty() || lines.rest.starts_with('F') {
-                    break;
-                }
+            }
+            if records.len() == start {
+                return Err(lines.error("record after F: <phase> <kind> <fields>"));
             }
         }
         Ok(Self { header, records })
