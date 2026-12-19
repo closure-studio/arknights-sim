@@ -124,7 +124,9 @@ fn generate(map: &TileMap, target: GridPosition, mode: i32) -> Vec<RouteNode> {
 }
 
 fn ray(map: &TileMap, nodes: &[RouteNode], a: GridPosition, b: GridPosition) -> bool {
-    // On base tiles a valid node is passable in all four directions and never obstacle-like.
+    // A valid node is passable in all directions and never obstacle-like because level.rs
+    // requires empty mapData.blockEdges, base Tile (no HoleTile) at mapData.tiles[].tileKey,
+    // and no applicable rune at runes[].difficultyMask. Revisit go() if any rule changes.
     let bad = |p| nodes[map.index(p)].distance < 0;
     let steep = (b.row - a.row).abs() > (b.col - a.col).abs();
     let axes = |p: GridPosition| {

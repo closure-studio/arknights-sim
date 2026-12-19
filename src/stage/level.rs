@@ -28,6 +28,14 @@ fn json(path: &Path) -> Result<Value> {
     })
 }
 
+fn shape(file: &Path, path: String, expected: &'static str) -> LoadError {
+    LoadError::Shape {
+        file: file.into(),
+        path,
+        expected,
+    }
+}
+
 fn unsupported(file: &Path, path: &str, rule: &'static str) -> LoadError {
     LoadError::Unsupported {
         file: file.into(),
@@ -62,11 +70,7 @@ impl<'a> Field<'a> {
     }
 
     fn shape(&self, expected: &'static str) -> LoadError {
-        LoadError::Shape {
-            file: self.file.into(),
-            path: self.path.clone(),
-            expected,
-        }
+        shape(self.file, self.path.clone(), expected)
     }
 
     fn reject(&self, rule: &'static str) -> LoadError {
@@ -186,11 +190,8 @@ impl<'a> Object<'a> {
     }
 
     fn get(&mut self, name: &'static str) -> Result<Field<'a>> {
-        self.optional(name).ok_or_else(|| LoadError::Shape {
-            file: self.field.file.into(),
-            path: self.path(name),
-            expected: "required member",
-        })
+        self.optional(name)
+            .ok_or_else(|| shape(self.field.file, self.path(name), "required member"))
     }
 
     fn ignore(&mut self, names: &[&str]) {
@@ -216,11 +217,7 @@ impl<'a> Object<'a> {
 
     fn close(self) -> Result<()> {
         if let Some(k) = self.remaining.iter().min() {
-            return Err(LoadError::Shape {
-                file: self.field.file.into(),
-                path: self.path(k),
-                expected: "known field",
-            });
+            return Err(shape(self.field.file, self.path(k), "known field"));
         }
         self.end_object();
         Ok(())
@@ -381,11 +378,7 @@ impl GameData {
         }
         let file = data_root.join(STORIES);
         let Value::Object(stories) = json(&file)? else {
-            return Err(LoadError::Shape {
-                file,
-                path: String::new(),
-                expected: "story dictionary",
-            });
+            return Err(shape(&file, String::new(), "story dictionary"));
         };
 
         let file = data_root.join(MISC);
@@ -670,8 +663,36 @@ impl Stage {
             route::build(&stage.map, route, &mut stage.tables)
                 .map_err(|path| unsupported(&file, path, "require a reachable route leg"))?;
         }
-        let refs = level.get("enemyDbRefs")?;
-        let dt = BattleController::new(stage.random_seed).delta_play_time();
+        let templates = stage.enemy_refs(level.get("enemyDbRefs")?, data, &spawns, multiplier)?;
+        level.close()?;
+        if spawns.keys().any(|key| !templates.contains_key(*key)) {
+            return Err(unsupported(
+                &file,
+                "waves[].fragments[].actions[].key",
+                "SPAWN requires a referenced enemy id",
+            ));
+        }
+        stage.inputs.push(("level".into(), pin.0.get()));
+        for (key, (_, digest)) in &templates {
+            stage.inputs.push((format!("enemy {key}"), *digest));
+        }
+        // Admission is last: every table rejection is a structurally supported stage.
+        for (key, (enemy, _)) in templates {
+            let (prefab, digest) = prefabs.enemy(&key)?;
+            stage.inputs.push((format!("prefab {key}"), digest));
+            stage.enemies.insert(key, (enemy, prefab));
+        }
+        Ok(stage)
+    }
+
+    fn enemy_refs(
+        &self,
+        refs: Field<'_>,
+        data: &GameData,
+        spawns: &BTreeMap<&str, Vec<usize>>,
+        multiplier: f32,
+    ) -> Result<BTreeMap<String, (EnemyData, u64)>> {
+        let dt = BattleController::new(self.random_seed).delta_play_time();
         let mut resolved = BTreeSet::new();
         let mut templates = BTreeMap::new();
         for entry in refs.items()? {
@@ -695,7 +716,7 @@ impl Stage {
             let (prefab_key, enemy) = data.resolve(id, override_key, using)?;
             if !resolved.insert(prefab_key.clone()) {
                 return Err(unsupported(
-                    &file,
+                    refs.file,
                     "enemyDbRefs[]",
                     "require distinct resolved prefab keys",
                 ));
@@ -707,50 +728,31 @@ impl Stage {
                     "require enemy id and prefab key without scripts",
                 ));
             }
-            if let Some(indices) = indices {
-                let (mut enemy, digest) =
-                    enemy.ok_or_else(|| level.reject("require database entry at level 0"))?;
-                enemy.move_speed =
-                    (Fp::from_float(enemy.move_speed) * Fp::from_float(multiplier)).as_float();
-                let step = enemy.move_speed * dt;
-                if !(step > 0.0 && step <= 0.05) {
+            let Some(indices) = indices else { continue };
+            let (mut enemy, digest) =
+                enemy.ok_or_else(|| level.reject("require database entry at level 0"))?;
+            enemy.move_speed =
+                (Fp::from_float(enemy.move_speed) * Fp::from_float(multiplier)).as_float();
+            let step = enemy.move_speed * dt;
+            if !(step > 0.0 && step <= 0.05) {
+                return Err(unsupported(
+                    &data.root.join(ENEMIES),
+                    "enemies[].value[].enemyData.attributes.moveSpeed",
+                    "require movement per tick in (0, 0.05]",
+                ));
+            }
+            for &index in indices {
+                if enemy.motion != self.routes[index].as_ref().expect("resolved route").mode {
                     return Err(unsupported(
                         &data.root.join(ENEMIES),
-                        "enemies[].value[].enemyData.attributes.moveSpeed",
-                        "require movement per tick in (0, 0.05]",
+                        "enemies[].value[].enemyData.motion",
+                        "require motion matching every SPAWN route",
                     ));
                 }
-                for &index in indices {
-                    if enemy.motion != stage.routes[index].as_ref().expect("resolved route").mode {
-                        return Err(unsupported(
-                            &data.root.join(ENEMIES),
-                            "enemies[].value[].enemyData.motion",
-                            "require motion matching every SPAWN route",
-                        ));
-                    }
-                }
-                templates.insert(prefab_key, (enemy, digest));
             }
+            templates.insert(prefab_key, (enemy, digest));
         }
-        level.close()?;
-        if spawns.keys().any(|key| !templates.contains_key(*key)) {
-            return Err(unsupported(
-                &file,
-                "waves[].fragments[].actions[].key",
-                "SPAWN requires a referenced enemy id",
-            ));
-        }
-        stage.inputs.push(("level".into(), pin.0.get()));
-        for (key, (_, digest)) in &templates {
-            stage.inputs.push((format!("enemy {key}"), *digest));
-        }
-        // Admission is last: every table rejection is a structurally supported stage.
-        for (key, (enemy, _)) in templates {
-            let (prefab, digest) = prefabs.enemy(&key)?;
-            stage.inputs.push((format!("prefab {key}"), digest));
-            stage.enemies.insert(key, (enemy, prefab));
-        }
-        Ok(stage)
+        Ok(templates)
     }
 }
 
