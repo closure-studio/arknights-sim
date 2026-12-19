@@ -44,9 +44,9 @@ pub(super) fn unsupported(file: &Path, path: &str, rule: &'static str) -> LoadEr
     }
 }
 
-pub(super) struct Field<'a> {
+pub(super) struct Field<'a, P = String> {
     pub(super) file: &'a Path,
-    pub(super) path: String,
+    pub(super) path: P,
     pub(super) name: &'static str,
     pub(super) value: &'a Value,
     pub(super) pin: Option<&'a Digest>,
@@ -69,10 +69,6 @@ impl<'a> Field<'a> {
         }
     }
 
-    pub(super) fn shape(&self, expected: &'static str) -> LoadError {
-        shape(self.file, self.path.clone(), expected)
-    }
-
     pub(super) fn reject(&self, rule: &'static str) -> LoadError {
         unsupported(self.file, &self.path, rule)
     }
@@ -84,6 +80,19 @@ impl<'a> Field<'a> {
     pub(super) fn unpinned(mut self) -> Self {
         self.pin = None;
         self
+    }
+}
+
+impl<'a, P: std::fmt::Display> Field<'a, P> {
+    pub(super) fn shape(&self, expected: &'static str) -> LoadError {
+        shape(self.file, self.path.to_string(), expected)
+    }
+
+    pub(super) fn array(&self) -> Result<&'a [Value]> {
+        let a = self.value.as_array().ok_or_else(|| self.shape("array"))?;
+        let len = u32::try_from(a.len()).map_err(|_| self.shape("array with u32 length"))?;
+        self.feed(b'a', &len.to_le_bytes());
+        Ok(a)
     }
 
     // Only typed reads add to a pin, in schema order, never JSON member order.
@@ -155,7 +164,9 @@ impl<'a> Field<'a> {
     pub(super) fn dict(&self) -> Result<&'a Dict> {
         self.value.as_object().ok_or_else(|| self.shape("object"))
     }
+}
 
+impl<'a> Field<'a> {
     pub(super) fn object(self) -> Result<Object<'a>> {
         let fields = self.dict()?;
         self.feed(b'o', &[1]);
@@ -167,9 +178,7 @@ impl<'a> Field<'a> {
     }
 
     pub(super) fn items(&self) -> Result<impl ExactSizeIterator<Item = Field<'a>> + use<'a>> {
-        let a = self.value.as_array().ok_or_else(|| self.shape("array"))?;
-        let len = u32::try_from(a.len()).map_err(|_| self.shape("array with u32 length"))?;
-        self.feed(b'a', &len.to_le_bytes());
+        let a = self.array()?;
         let path = format!("{}[]", self.path);
         let (file, pin) = (self.file, self.pin);
         Ok(a.iter().map(move |value| Field {

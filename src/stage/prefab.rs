@@ -179,48 +179,72 @@ fn schema(root: Field<'_>) -> Result<BTreeMap<&str, Type<'_>>> {
     Ok(types)
 }
 
-struct Slot<'a> {
-    field: Field<'a>,
+enum ObjectPath<'p> {
+    Root(usize, &'p str),
+    Member(&'p Self, &'static str),
+    Element(&'p Self),
+}
+
+impl std::fmt::Display for ObjectPath<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Root(i, name) => write!(f, "objects[{i}].{name}"),
+            Self::Member(parent, name) => write!(f, "{parent}.{name}"),
+            Self::Element(parent) => write!(f, "{parent}[]"),
+        }
+    }
+}
+
+struct Slot<'a, 'p> {
+    field: Field<'a, ObjectPath<'p>>,
     node: &'a Value,
 }
 
-impl<'a> Slot<'a> {
-    fn get(&self, name: &'static str) -> Result<Self> {
-        let path = format!("{}.{name}", self.field.path);
+impl<'a, 'p> Slot<'a, 'p> {
+    fn get(&self, name: &'static str) -> Result<Slot<'a, '_>> {
+        let path = ObjectPath::Member(&self.field.path, name);
         let file = self.field.file;
         let (i, node) = self.node[3]
             .as_array()
             .and_then(|fields| fields.iter().enumerate().find(|(_, n)| n[1] == name))
-            .ok_or_else(|| shape(file, path.clone(), "named schema field"))?;
+            .ok_or_else(|| shape(file, path.to_string(), "named schema field"))?;
         let value = self
             .field
             .value
             .get(i)
-            .ok_or_else(|| shape(file, path.clone(), "positional field"))?;
-        Ok(Self {
+            .ok_or_else(|| shape(file, path.to_string(), "positional field"))?;
+        Ok(Slot {
             field: Field {
                 path,
                 name,
-                ..Field::root(file, value, None)
+                value,
+                ..self.field
             },
             node,
         })
     }
 
-    fn typed(&self, ty: &'static str) -> Result<&Field<'a>> {
+    fn typed(&self, ty: &'static str) -> Result<&Field<'a, ObjectPath<'p>>> {
         if self.node[0] != ty {
             return Err(self.field.shape(ty));
         }
         Ok(&self.field)
     }
 
-    fn elements(&self) -> Result<impl Iterator<Item = Slot<'a>> + use<'a>> {
+    fn elements(&self) -> Result<impl Iterator<Item = Slot<'a, '_>>> {
         let array = &self.node[3][0];
         if array[0] != "Array" {
             return Err(self.field.shape("schema array"));
         }
         let node = &array[3][1];
-        Ok(self.field.items()?.map(move |field| Slot { field, node }))
+        Ok(self.field.array()?.iter().map(move |value| Slot {
+            field: Field {
+                path: ObjectPath::Element(&self.field.path),
+                value,
+                ..self.field
+            },
+            node,
+        }))
     }
 
     fn bits(&self, name: &'static str) -> Result<u32> {
@@ -244,7 +268,7 @@ impl<'a> Slot<'a> {
         if !self.node[0]
             .as_str()
             .is_some_and(|t| t.starts_with("PPtr<"))
-            || self.field.items()?.len() != 2
+            || self.field.array()?.len() != 2
         {
             return Err(self.field.shape("PPtr [m_FileID,m_PathID]"));
         }
@@ -331,7 +355,7 @@ pub(super) struct Hierarchy<'a> {
 struct PrefabObject<'a> {
     name: &'a str,
     mono: bool,
-    data: Slot<'a>,
+    data: Slot<'a, 'a>,
 }
 
 impl<'a> PrefabObject<'a> {
@@ -390,38 +414,31 @@ struct Objects<'a> {
 
 impl<'a> Objects<'a> {
     fn read(root: &Field<'a>, schema: &BTreeMap<&str, Type<'a>>) -> Result<Self> {
-        let items = root.items()?;
+        let items = root.array()?;
         let mut ids = HashMap::with_capacity(items.len());
         let mut list = Vec::with_capacity(items.len());
-        for (i, mut item) in items.enumerate() {
-            item.path = format!("objects[{i}]");
-            let Some([id, key, value]) = item.value.as_array().map(Vec::as_slice) else {
-                return Err(item.shape("[pathID,type,value]"));
+        for (i, item) in items.iter().enumerate() {
+            let error = |expected| shape(root.file, format!("objects[{i}]"), expected);
+            let Some([id, key, value]) = item.as_array().map(Vec::as_slice) else {
+                return Err(error("[pathID,type,value]"));
             };
-            let id = Field {
-                value: id,
-                path: format!("{}.pathID", item.path),
-                ..item
-            }
-            .i64()?;
+            let field = |name, value| Field {
+                path: ObjectPath::Root(i, name),
+                value,
+                file: root.file,
+                name: "",
+                pin: None,
+            };
+            let id = field("pathID", id).i64()?;
             if id == 0 || ids.insert(id, i).is_some() {
-                return Err(item.shape("unique nonzero pathID"));
+                return Err(error("unique nonzero pathID"));
             }
-            let name = Field {
-                value: key,
-                path: format!("{}.type", item.path),
-                ..item
-            }
-            .string()?;
+            let name = field("type", key).string()?;
             let ty = schema
                 .get(name)
-                .ok_or_else(|| item.shape("type declared in schema"))?;
+                .ok_or_else(|| error("type declared in schema"))?;
             let data = Slot {
-                field: Field {
-                    value,
-                    path: format!("{}.{name}", item.path),
-                    ..item
-                },
+                field: field(name, value),
                 node: ty.tree,
             };
             list.push(PrefabObject {
