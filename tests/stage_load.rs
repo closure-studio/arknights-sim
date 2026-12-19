@@ -1,4 +1,4 @@
-use arknights_sim::stage::{GameData, LoadError, PrefabTable, Stage};
+use arknights_sim::stage::{GameData, GridPosition, LoadError, PrefabTable, RouteMap, Stage};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,14 +22,15 @@ const SLIME: &str = "enemy_1007_slime";
 const SABER: &str = "enemy_1002_nsabr";
 const LURKER: &str = "enemy_1009_lurker";
 
+static MIRROR: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new(DATA)).unwrap());
+
 #[test]
 fn exactly_eighteen_stages_load() {
-    let data = GameData::open(Path::new(DATA)).unwrap();
     let mut ids = Vec::new();
     let mut count = 0;
-    for id in data.stage_ids() {
+    for id in MIRROR.stage_ids() {
         count += 1;
-        if let Ok(stage) = Stage::load(&data, id, &TABLE) {
+        if let Ok(stage) = Stage::load(&MIRROR, id, &TABLE) {
             assert_eq!(stage.stage_id(), id);
             ids.push(id);
         }
@@ -98,18 +99,21 @@ impl Root {
 
 #[test]
 fn missing_root_or_table_reports_the_unreadable_path() {
-    let root = Root::new();
-    for (dir, expected) in [
-        (root.0.join("absent"), root.0.join("absent")),
-        (root.0.clone(), root.0.join(STAGES)),
-    ] {
-        match GameData::open(&dir) {
-            Err(LoadError::Read { path, source }) => {
-                assert_eq!(path, expected);
-                assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
-            }
-            other => panic!("{expected:?}: expected Read, got {:?}", other.err()),
+    let check = |dir: &Path, expected: &Path| match GameData::open(dir) {
+        Err(LoadError::Read { path, source }) => {
+            assert_eq!(path, expected);
+            assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
         }
+        other => panic!("{expected:?}: expected Read, got {:?}", other.err()),
+    };
+    let root = Root::new();
+    let absent = root.0.join("absent");
+    check(&absent, &absent);
+    for file in [STAGES, DB, STORIES, MISC, SCRIPTS] {
+        let root = Root::write(&CUT);
+        let path = root.0.join(file);
+        fs::remove_file(&path).unwrap();
+        check(&root.0, &path);
     }
 }
 
@@ -139,21 +143,27 @@ static CUT: LazyLock<Value> = LazyLock::new(|| {
 });
 
 #[track_caller]
-fn reject(cut: &Value, table: &PrefabTable, file: &str, path: &str) {
+fn reject(cut: &Value, table: &PrefabTable, file: &str, path: &str) -> &'static str {
     let root = Root::write(cut);
+    let case = cut[file]
+        .get(path)
+        .map_or_else(|| path.to_owned(), |v| format!("{path}={v}"));
     let expected = if file == "<prefab table>" {
         PathBuf::from(file)
     } else {
         root.0.join(file)
     };
-    match root.load(table) {
+    match root.load(table).map(|_| ()) {
         Err(LoadError::Unsupported {
-            file, path: actual, ..
+            file,
+            path: actual,
+            rule,
         }) => {
-            assert_eq!(file, expected, "{path}");
-            assert_eq!(actual, path, "{path}");
+            assert_eq!(file, expected, "{case}");
+            assert_eq!(actual, path, "{case}");
+            rule
         }
-        other => panic!("{file}:{path}: expected Unsupported, got {:?}", other.err()),
+        other => panic!("{file}:{case}: expected Unsupported, got {other:?}"),
     }
 }
 
@@ -219,6 +229,15 @@ fn rejects_stage_overrides_and_scripts() {
             ("levelScriptDataCharacterDict", json!({"char": {}})),
         ],
     );
+    // Only an unspawned reference can resolve to a prefab other than its id.
+    let mut cut = with_extra_ref(LURKER);
+    let prefab = "unused_prefab";
+    cut[DB]["enemies"][2]["value"][0]["enemyData"]["prefabKey"]["m_value"] = json!(prefab);
+    Root::write(&cut).load(&TABLE).unwrap();
+    for key in [LURKER, prefab] {
+        cut[SCRIPTS]["levelScriptDataEnemyDict"] = json!({key: {}});
+        reject(&cut, &TABLE, SCRIPTS, "levelScriptDataEnemyDict");
+    }
 }
 
 #[test]
@@ -266,8 +285,44 @@ fn rejects_unsupported_options_and_level_mechanics() {
         LEVEL,
         "/predefines",
         "predefines.",
-        &[("characterInsts", json!([{}]))],
+        &[("characterInsts", json!([{}])), ("tokenCards", json!([{}]))],
     );
+}
+
+#[test]
+fn neutral_members_accept_only_null_or_their_own_empty_type() {
+    let before = inputs(&CUT, &TABLE);
+    for (member, empty, wrong) in [
+        ("globalBuffs", json!([]), [json!(""), json!({})]),
+        ("branches", json!({}), [json!([]), json!("")]),
+        ("cameraPlugin", json!(""), [json!([]), json!({})]),
+        ("mapId", json!(""), [json!([]), json!({})]),
+    ] {
+        let mut cut = CUT.clone();
+        for value in [Value::Null, empty] {
+            cut[LEVEL][member] = value;
+            assert_eq!(inputs(&cut, &TABLE), before, "{member}");
+        }
+        for value in wrong {
+            cut[LEVEL][member] = value;
+            reject(&cut, &TABLE, LEVEL, member);
+        }
+    }
+    let mut cut = CUT.clone();
+    cut[LEVEL]["operaConfig"] = Value::Null;
+    assert_eq!(inputs(&cut, &TABLE), before, "operaConfig=null");
+    let level = cut[LEVEL].as_object_mut().unwrap();
+    level.remove("operaConfig").unwrap();
+    assert_eq!(inputs(&cut, &TABLE), before, "operaConfig absent");
+    for value in [json!(""), json!([]), json!({})] {
+        cut[LEVEL]["operaConfig"] = value;
+        assert_eq!(
+            reject(&cut, &TABLE, LEVEL, "operaConfig"),
+            "require null",
+            "operaConfig={}",
+            cut[LEVEL]["operaConfig"]
+        );
+    }
 }
 
 #[test]
@@ -420,6 +475,16 @@ fn rejects_unsupported_routes_and_unreachable_legs() {
 }
 
 #[test]
+fn null_checkpoints_leave_only_the_target_map() {
+    let mut cut = CUT.clone();
+    cut[LEVEL]["routes"][2]["checkpoints"] = Value::Null;
+    let stage = Root::write(&cut).load(&TABLE).unwrap();
+    let start = GridPosition { row: 2, col: 8 };
+    assert!(stage.route_node(2, RouteMap::Target, start).is_some());
+    assert_eq!(stage.route_node(2, RouteMap::Checkpoint(0), start), None);
+}
+
+#[test]
 fn wait_requires_positive_time_and_a_preceding_move() {
     reject_fields(
         LEVEL,
@@ -489,6 +554,7 @@ fn rejects_unsupported_enemy_data_and_speed_regimes() {
             ("lifePointReduce", json!({"m_defined":true,"m_value":2})),
             ("notCountInTotal", json!({"m_defined":true,"m_value":true})),
             ("motion", json!({"m_defined":true,"m_value":1})),
+            ("motion", json!({"m_defined":false,"m_value":0})),
         ],
     );
     reject_fields(
@@ -569,14 +635,21 @@ fn plain_tile_row_requires_matching_key_single_node_class_and_zero_heights() {
 }
 
 fn unknown(file: &str, pointer: &str, parent: &str) {
-    let mut cut = CUT.clone();
-    cut[file].pointer_mut(pointer).unwrap()["future"] = json!({"m_defined":true,"m_value":1});
-    let root = Root::write(&cut);
     let name = if parent.is_empty() {
         "future".into()
     } else {
         format!("{parent}.future")
     };
+    for value in [Value::Null, json!({"m_defined":true,"m_value":1})] {
+        let mut cut = CUT.clone();
+        cut[file].pointer_mut(pointer).unwrap()["future"] = value;
+        shape(&cut, file, &name, "known field");
+    }
+}
+
+#[track_caller]
+fn shape(cut: &Value, file: &str, name: &str, form: &str) {
+    let root = Root::write(cut);
     match root.load(&TABLE) {
         Err(LoadError::Shape {
             file: actual,
@@ -584,19 +657,68 @@ fn unknown(file: &str, pointer: &str, parent: &str) {
             expected,
         }) => {
             assert_eq!(actual, root.0.join(file), "{name}");
-            assert_eq!(path, name, "{pointer}");
-            assert_eq!(expected, "known field", "{name}");
+            assert_eq!(path, name);
+            assert_eq!(expected, form, "{name}");
         }
         other => panic!("{file}:{name}: expected Shape, got {:?}", other.err()),
     }
 }
 
 #[test]
-fn unknown_table_and_story_members_are_shape_errors() {
+fn pinned_free_strings_reject_embedded_nul() {
+    shape(
+        &with_extra_ref("unused\0id"),
+        LEVEL,
+        "enemyDbRefs[].id",
+        "string without NUL",
+    );
+
+    let mut cut = CUT.clone();
+    let key = "story\0key";
+    cut[LEVEL]["waves"][0]["fragments"][0]["actions"][0]["key"] = json!(key);
+    cut[STORIES] = json!({key: CUT[STORIES][STORY]});
+    shape(
+        &cut,
+        LEVEL,
+        "waves[].fragments[].actions[].key",
+        "string without NUL",
+    );
+}
+
+#[test]
+fn unknown_global_table_members_fail_at_open() {
     for file in [STAGES, MISC, SCRIPTS, DB] {
-        unknown(file, "", "");
+        for value in [Value::Null, json!({"m_defined":true,"m_value":1})] {
+            let mut cut = CUT.clone();
+            cut[file]["future"] = value;
+            let root = Root::write(&cut);
+            match GameData::open(&root.0) {
+                Err(LoadError::Shape {
+                    file: actual,
+                    path,
+                    expected,
+                }) => {
+                    assert_eq!(actual, root.0.join(file));
+                    assert_eq!(path, "future");
+                    assert_eq!(expected, "known field");
+                }
+                other => panic!("{file}: expected Shape at open, got {:?}", other.err()),
+            }
+        }
     }
+}
+
+#[test]
+fn unknown_table_and_story_members_are_shape_errors() {
     unknown(STAGES, "/stages/main_00-01", "stages[main_00-01]");
+    let mut cut = CUT.clone();
+    cut[STAGES]["stages"][ID]["sixStarDisplayRewardList"] = json!([]);
+    shape(
+        &cut,
+        STAGES,
+        "stages[main_00-01].sixStarDisplayRewardList",
+        "known field",
+    );
     for (pointer, path) in [
         ("", ""),
         ("/condition", ".condition"),
@@ -633,6 +755,24 @@ fn unknown_level_members_are_shape_errors_even_on_unused_routes() {
 }
 
 #[test]
+fn unknown_enemy_row_and_wrapper_members_are_shape_errors_even_when_null() {
+    for (pointer, path) in [
+        ("/enemies/0", "enemies[]"),
+        ("/enemies/0/value/0", "enemies[].value[]"),
+        (
+            "/enemies/0/value/0/enemyData/motion",
+            "enemies[].value[].enemyData.motion",
+        ),
+        (
+            "/enemies/0/value/0/enemyData/prefabKey",
+            "enemies[].value[].enemyData.prefabKey",
+        ),
+    ] {
+        unknown(DB, pointer, path);
+    }
+}
+
+#[test]
 fn valued_unknown_enemy_members_are_shape_errors() {
     for (file, pointer, path) in [
         (LEVEL, OVERRIDE, "enemyDbRefs[].overwrittenData"),
@@ -641,21 +781,22 @@ fn valued_unknown_enemy_members_are_shape_errors() {
             "/enemyDbRefs/1/overwrittenData/attributes",
             "enemyDbRefs[].overwrittenData.attributes",
         ),
-        (DB, "/enemies/0", "enemies[]"),
-        (DB, "/enemies/0/value/0", "enemies[].value[]"),
         (DB, ENEMY, "enemies[].value[].enemyData"),
         (
             DB,
             "/enemies/0/value/0/enemyData/attributes",
             "enemies[].value[].enemyData.attributes",
         ),
-        (
-            DB,
-            "/enemies/0/value/0/enemyData/motion",
-            "enemies[].value[].enemyData.motion",
-        ),
     ] {
-        unknown(file, pointer, path);
+        for value in [
+            json!({"m_defined":true,"m_value":1}),
+            json!(0),
+            json!(false),
+        ] {
+            let mut cut = CUT.clone();
+            cut[file].pointer_mut(pointer).unwrap()["future"] = value;
+            shape(&cut, file, &format!("{path}.future"), "known field");
+        }
     }
 }
 
@@ -699,6 +840,45 @@ fn required_members_reject_absence_and_wrong_types() {
 }
 
 #[test]
+fn unknown_stage_is_unsupported_at_the_stage_key() {
+    let mut cut = CUT.clone();
+    cut[STAGES]["stages"] = json!({});
+    reject(&cut, &TABLE, STAGES, "stages[main_00-01]");
+}
+
+#[test]
+fn missing_level_is_unsupported_at_the_stage_level_id() {
+    let root = Root::write(&CUT);
+    fs::remove_file(root.0.join(LEVEL)).unwrap();
+    match root.load(&TABLE) {
+        Err(LoadError::Unsupported { file, path, rule }) => {
+            assert_eq!(file, root.0.join(STAGES));
+            assert_eq!(path, "stages[main_00-01].levelId");
+            assert_eq!(
+                rule,
+                "require an existing level file at levels/<levelId in lower case>.json"
+            );
+        }
+        other => panic!("expected Unsupported, got {:?}", other.err()),
+    }
+}
+
+#[test]
+fn level_io_errors_other_than_not_found_remain_read_errors() {
+    let root = Root::write(&CUT);
+    let level = root.0.join(LEVEL);
+    fs::remove_file(&level).unwrap();
+    fs::create_dir(&level).unwrap();
+    match root.load(&TABLE) {
+        Err(LoadError::Read { path, source }) => {
+            assert_eq!(path, level);
+            assert_eq!(source.kind(), std::io::ErrorKind::IsADirectory);
+        }
+        other => panic!("expected Read, got {:?}", other.err()),
+    }
+}
+
+#[test]
 fn malformed_level_preserves_syntax_error_and_path() {
     let root = Root::write(&CUT);
     fs::write(root.0.join(LEVEL), "{").unwrap();
@@ -711,6 +891,7 @@ fn malformed_level_preserves_syntax_error_and_path() {
     }
 }
 
+#[track_caller]
 fn inputs(cut: &Value, table: &PrefabTable) -> Vec<(String, u64)> {
     Root::write(cut).load(table).unwrap().inputs().to_vec()
 }
@@ -762,6 +943,21 @@ fn consumed_edits_change_only_the_owning_input() {
             "enemy enemy_1007_slime",
         ),
         (STAGES, "/stages/main_00-01/stageType", json!("SUB"), "row"),
+        (
+            LEVEL,
+            "/waves/0/fragments/1/actions/1/interval",
+            json!(1.5),
+            "level",
+        ),
+        (
+            LEVEL,
+            "/waves/0/maxTimeWaitingForNextWave",
+            json!(5),
+            "level",
+        ),
+        (LEVEL, "/randomSeed", json!(42), "level"),
+        (LEVEL, "/routes/2/spawnRandomRange/x", json!(0.1), "level"),
+        (LEVEL, "/routes/9/checkpoints/1/time", json!(4), "level"),
     ] {
         let mut cut = base.clone();
         *cut[file].pointer_mut(pointer).unwrap() = value;
@@ -772,6 +968,15 @@ fn consumed_edits_change_only_the_owning_input() {
 #[test]
 fn prefab_input_covers_the_whole_spawned_row_only() {
     let before = inputs(&CUT, &TABLE);
+    // FNV-1a64 of each evidence row without the terminating LF.
+    for (index, key) in [(4, SABER), (5, SLIME)] {
+        let prefix = format!("enemy {key} ");
+        let row = TEXT.lines().find(|s| s.starts_with(&prefix)).unwrap();
+        let hash = row.bytes().fold(0xcbf29ce484222325_u64, |state, b| {
+            (state ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        });
+        assert_eq!(before[index], (format!("prefab {key}"), hash), "{key}");
+    }
     for (prefix, token, replacement, expected) in [
         (
             "enemy enemy_1007_slime ",
@@ -803,6 +1008,24 @@ fn ignored_fields_do_not_change_inputs() {
     for (file, pointer, value) in [
         (LEVEL, "/bgmEvent", json!("other")),
         (STAGES, "/stages/main_00-01/apCost", json!(7)),
+        (STAGES, "/stages/main_00-01/name", json!("editor")),
+        (
+            STORIES,
+            "/obt~1tutorial~1level~1main_00-01/videoResource",
+            json!(true),
+        ),
+        (DB, "/enemies/1/value/0/enemyData/name", json!("editor")),
+        (
+            DB,
+            "/enemies/1/value/0/enemyData/attributes/maxHp/m_value",
+            json!(12345),
+        ),
+        (LEVEL, "/routes/2/checkpoints/0/time", json!(7)),
+        (
+            LEVEL,
+            "/enemyDbRefs/1/overwrittenData/motion/m_value",
+            json!(1),
+        ),
         (
             LEVEL,
             "/enemyDbRefs/1/overwrittenData/attributes/def/m_value",
@@ -814,6 +1037,7 @@ fn ignored_fields_do_not_change_inputs() {
         (LEVEL, "/waves/0/fragments/0/actions/0/count", json!(0)),
         (LEVEL, "/waves/0/fragments/1/actions/0/key", json!("other")),
         (LEVEL, "/routes/0/allowDiagonalMove", json!(false)),
+        (LEVEL, "/routes/0/startPosition/row", json!(1)),
     ] {
         let mut cut = CUT.clone();
         let field = cut[file].pointer_mut(pointer).unwrap();
@@ -821,9 +1045,11 @@ fn ignored_fields_do_not_change_inputs() {
         *field = value;
         changed(pointer, &before, &inputs(&cut, &TABLE), &[]);
     }
-    let mut cut = CUT.clone();
-    cut[LEVEL]["waves"][0]["name"] = json!("editor");
-    changed("wave name", &before, &inputs(&cut, &TABLE), &[]);
+    for pointer in ["/waves/0", "/waves/0/fragments/0"] {
+        let mut cut = CUT.clone();
+        cut[LEVEL].pointer_mut(pointer).unwrap()["name"] = json!("editor");
+        changed(pointer, &before, &inputs(&cut, &TABLE), &[]);
+    }
 }
 
 #[test]
@@ -831,7 +1057,11 @@ fn valueless_unknown_enemy_members_are_accepted_and_unpinned() {
     let before = inputs(&CUT, &TABLE);
     for (file, pointer) in [(LEVEL, OVERRIDE), (DB, ENEMY)] {
         for suffix in ["", "/attributes"] {
-            for value in [Value::Null, json!({"m_defined":false})] {
+            for value in [
+                Value::Null,
+                json!({"m_defined":false}),
+                json!({"m_defined":false,"m_value":3}),
+            ] {
                 let mut cut = CUT.clone();
                 let path = format!("{pointer}{suffix}");
                 cut[file].pointer_mut(&path).unwrap()["future"] = value;
@@ -842,21 +1072,47 @@ fn valueless_unknown_enemy_members_are_accepted_and_unpinned() {
 }
 
 #[test]
-fn options_member_order_does_not_change_inputs() {
+fn reserialized_cut_has_the_same_inputs_as_the_mirror() {
+    let stage = Stage::load(&MIRROR, ID, &TABLE).unwrap();
+    assert_eq!(stage.inputs(), inputs(&CUT, &TABLE));
+}
+
+#[test]
+fn unused_enemy_overrides_do_not_change_inputs() {
+    let mut cut = with_extra_ref("unused");
+    let before = inputs(&cut, &TABLE);
+    let mut overrides = CUT[LEVEL]["enemyDbRefs"][1]["overwrittenData"].clone();
+    overrides["motion"] = json!({"m_defined":true,"m_value":1});
+    cut[LEVEL]["enemyDbRefs"][2]["overwrittenData"] = overrides;
+    assert_eq!(inputs(&cut, &TABLE), before);
+}
+
+#[test]
+fn json_member_order_does_not_change_inputs() {
+    // Rebuilding a Value would sort the keys again before writing.
+    fn reversed(value: &Value) -> String {
+        match value {
+            Value::Object(fields) => {
+                let pairs = fields
+                    .iter()
+                    .rev()
+                    .map(|(k, v)| format!("{}:{}", json!(k), reversed(v)))
+                    .collect::<Vec<_>>();
+                format!("{{{}}}", pairs.join(","))
+            }
+            Value::Array(items) => format!(
+                "[{}]",
+                items.iter().map(reversed).collect::<Vec<_>>().join(",")
+            ),
+            _ => value.to_string(),
+        }
+    }
     let root = Root::write(&CUT);
     let before = root.load(&TABLE).unwrap();
-    let options = &CUT[LEVEL]["options"];
-    let fields = options
-        .as_object()
-        .unwrap()
-        .iter()
-        .rev()
-        .map(|(k, v)| format!("\"{k}\":{v}"))
-        .collect::<Vec<_>>();
-    let reordered = format!("{{{}}}", fields.join(","));
-    let text = CUT[LEVEL].to_string();
-    let edited = text.replacen(&options.to_string(), &reordered, 1);
-    assert_ne!(text, edited);
-    fs::write(root.0.join(LEVEL), edited).unwrap();
+    for file in [STAGES, LEVEL, DB, STORIES] {
+        let text = reversed(&CUT[file]);
+        assert_ne!(text, CUT[file].to_string(), "{file}");
+        fs::write(root.0.join(file), text).unwrap();
+    }
     assert_eq!(before.inputs(), root.load(&TABLE).unwrap().inputs());
 }

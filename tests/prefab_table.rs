@@ -37,13 +37,13 @@ fn admitted_keys_match_the_129_prefab_census() {
     );
 }
 
-fn unsupported(table: &PrefabTable, key: &str, expected: &str) {
+fn unsupported(table: &PrefabTable, key: &str, expected: &str, case: &str) {
     match table.admit_enemy(key) {
         Err(LoadError::Unsupported { file, path, .. }) => {
-            assert_eq!(file, Path::new("<prefab table>"), "{expected}");
-            assert_eq!(path, expected, "{key}");
+            assert_eq!(file, Path::new("<prefab table>"), "{case}");
+            assert_eq!(path, expected, "{case}");
         }
-        other => panic!("{expected}: expected Unsupported, got {other:?}"),
+        other => panic!("{case}: expected Unsupported at {expected}, got {other:?}"),
     }
 }
 
@@ -59,9 +59,10 @@ fn real_rejections_name_the_first_failing_column_or_missing_row() {
         ),
         ("enemy_1018_aoemag", "components BoxCollider2D"),
     ] {
-        unsupported(&TABLE, key, &format!("enemy {key} {reason}"));
+        unsupported(&TABLE, key, &format!("enemy {key} {reason}"), key);
     }
-    unsupported(&TABLE, "enemy_missing", "enemy enemy_missing");
+    let missing = "enemy_missing";
+    unsupported(&TABLE, missing, "enemy enemy_missing", missing);
 }
 
 fn row(prefix: &str) -> &'static str {
@@ -142,6 +143,7 @@ fn each_admission_rule_rejects_an_isolated_column_edit() {
         ("belowHolder", "-", "belowHolder"),
         ("steeringFactor", "40000000", "signature"),
         ("holderPosition", "00000000,be4cccd0", "signature"),
+        ("holderPosition", "-,-", "signature"),
         ("collider", "none:-:-", "signature"),
         ("collider", "BoxCollider2D:-:-", "signature"),
         (
@@ -150,9 +152,10 @@ fn each_admission_rule_rejects_an_isolated_column_edit() {
             "components Torappu.Battle.Talent",
         ),
     ] {
-        let table = PrefabTable::parse(&edited(column, bad))
-            .unwrap_or_else(|e| panic!("{column}={bad}: {e}"));
-        unsupported(&table, KEY, &format!("enemy {KEY} {reason}"));
+        let case = format!("{column}={bad}");
+        let table =
+            PrefabTable::parse(&edited(column, bad)).unwrap_or_else(|e| panic!("{case}: {e}"));
+        unsupported(&table, KEY, &format!("enemy {KEY} {reason}"), &case);
     }
 }
 
@@ -171,11 +174,42 @@ fn signed_zero_is_identity_in_rotations_and_links() {
     }
 }
 
-fn shape(case: &str, text: &str, line: usize) {
+#[test]
+fn below_holder_accepts_parentheses_without_a_special_suffix() {
+    for name in ["Spine(Left)", "(Clone)", "left-arm.1"] {
+        let link = format!("{name}=00000000,00000000,00000000");
+        PrefabTable::parse(&edited("belowHolder", &link))
+            .and_then(|table| table.admit_enemy(KEY))
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+}
+
+#[test]
+fn malformed_below_holder_names_report_the_row_and_broken_form() {
+    for (name, form) in [
+        ("", "belowHolder"),
+        ("a,b", "belowHolder"),
+        ("a:b", "belowHolder"),
+        ("a b", "28 enemy columns"),
+        ("a=b", "belowHolder"),
+        ("a;b", "belowHolder"),
+    ] {
+        let link = format!("{name}=00000000,00000000,00000000");
+        let expected = shape(&link, &edited("belowHolder", &link), 5);
+        assert!(expected.contains(form), "{link}: {expected}");
+    }
+}
+
+fn shape(case: &str, text: &str, line: usize) -> &'static str {
     match PrefabTable::parse(text) {
-        Err(LoadError::Shape { file, path, .. }) => {
+        Err(LoadError::Shape {
+            file,
+            path,
+            expected,
+        }) => {
             assert_eq!(file, Path::new("<prefab table>"), "{case}");
             assert_eq!(path, format!("line {line}"), "{case}");
+            expected
         }
         other => panic!(
             "{case}: expected Shape at line {line}, got {:?}",
