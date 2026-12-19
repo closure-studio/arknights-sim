@@ -1,3 +1,33 @@
+pub(crate) type Vec2 = (f32, f32);
+pub(crate) const EPS: f32 = f32::from_bits(0x3727_c5ac);
+
+pub(crate) fn norm((x, y): Vec2) -> Vec2 {
+    let length = (x * x + y * y).sqrt();
+    if length > EPS {
+        (x / length, y / length)
+    } else {
+        (0.0, 0.0)
+    }
+}
+
+pub(crate) fn nds(v: Vec2) -> Vec2 {
+    if v.0.abs() > EPS || v.1.abs() > EPS {
+        norm(v)
+    } else {
+        (0.0, 0.0)
+    }
+}
+
+pub(crate) fn is_zero((x, y): Vec2) -> bool {
+    x.abs() <= EPS && y.abs() <= EPS
+}
+
+pub(crate) fn within(a: Vec2, b: Vec2, radius: f32) -> bool {
+    let x = a.0 - b.0;
+    let y = a.1 - b.1;
+    x * x + y * y <= radius * radius
+}
+
 pub(crate) fn nearest(value: f64) -> f64 {
     if value.fract().abs() == 0.5 {
         value.round_ties_even()

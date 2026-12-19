@@ -1,8 +1,8 @@
 use super::cursor::DirectionCursor;
 use super::move_controller::MoveController;
 use crate::engine::{Fp, LegacyRandom};
-use crate::math::store;
-use crate::stage::Stage;
+use crate::math::{Vec2, is_zero, norm, store};
+use crate::stage::{GridPosition, Stage};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnemyState {
@@ -12,21 +12,33 @@ pub enum EnemyState {
 
 #[derive(Clone)]
 enum State {
-    Born { _remaining: Fp },
+    Born { remaining: Fp },
+    Move,
+    Finished { cont_dir: Vec2 },
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct TickOutcome {
+    pub(crate) reached_exit: bool,
+    pub(crate) state: Option<EnemyState>,
+    pub(crate) cursor_index: i32,
+    pub(crate) position: Vec2,
+    pub(crate) velocity: Vec2,
 }
 
 #[derive(Clone)]
 pub struct Enemy {
     prefab_key: String,
-    _template: usize,
-    position: (f32, f32),
-    _pos_in_last_frame: (f32, f32),
+    template: usize,
+    position: Vec2,
     state: State,
     cursor: DirectionCursor,
     controller: MoveController,
 }
 
 impl Enemy {
+    pub(crate) const DELAY_TO_RECYCLE: f32 = 1.0;
+
     /// Enemy.Init and OnBorn (0x2B866CC, 0x2B87424).
     pub(crate) fn spawn(
         stage: &Stage,
@@ -38,7 +50,7 @@ impl Enemy {
         let Some(route) = &stage.routes[route_index] else {
             unreachable!("Stage::load requires an existing WALK or FLY route for SPAWN")
         };
-        let Some((key, (_, prefab))) = stage.enemies.iter().nth(template) else {
+        let Some((key, (data, prefab))) = stage.enemies.iter().nth(template) else {
             unreachable!("Stage::load requires a resolved template for each SPAWN")
         };
         let holder = if pooled {
@@ -48,27 +60,119 @@ impl Enemy {
         };
         let (x, y) = route.spawn_random_range;
         let offset = (random.range_float(-x, x), random.range_float(-y, y));
-        let position = store((
-            route.start.col as f32 + offset.0,
-            route.start.row as f32 + offset.1,
-        ));
+        let start = route.start.center();
+        let position = store((start.0 + offset.0, start.1 + offset.1));
         Self {
             prefab_key: key.clone(),
-            _template: template,
+            template,
             position,
-            _pos_in_last_frame: position,
-            cursor: DirectionCursor::new(
-                stage,
-                route_index,
-                position,
-                offset,
-                route.checkpoints.is_empty(),
-            ),
+            cursor: DirectionCursor::new(stage, route_index, position, offset, route),
             state: State::Born {
-                _remaining: Fp::from(0),
+                remaining: Fp::from(0),
             },
-            controller: MoveController::start(position, holder, stage.map.anchor()),
+            controller: MoveController::start(
+                position,
+                holder,
+                stage.map.anchor(),
+                data.move_speed,
+                prefab,
+            ),
         }
+    }
+
+    /// Enemy.OnTick (0x2B8D4C0). Only the state at entry runs its tick.
+    pub(crate) fn on_tick(&mut self, stage: &Stage, dt: Fp) -> TickOutcome {
+        match &mut self.state {
+            State::Born { remaining } => {
+                *remaining = *remaining - dt;
+                if *remaining <= Fp::from(0) {
+                    self.state = State::Move;
+                }
+            }
+            State::Move => self.move_by_cursor(stage, dt.as_float()),
+            State::Finished { .. } => {}
+        }
+        self.position = store(self.position);
+        let reached_exit = match self.state {
+            State::Finished { cont_dir } => {
+                if !is_zero(cont_dir) {
+                    let locator = self.cursor.locator(self.position);
+                    let (dx, dy) = self.move_delta(stage, locator, cont_dir, dt.as_float());
+                    self.position = store((dx + self.position.0, dy + self.position.1));
+                }
+                false
+            }
+            State::Born { .. } | State::Move => {
+                let locator = self.cursor.locator(self.position);
+                self.cursor.tick(stage, locator, dt);
+                self.cursor.at_exit(stage, locator)
+            }
+        };
+        if reached_exit {
+            self.state = State::Finished {
+                cont_dir: self.cursor.direction_after_exit(stage),
+            };
+        }
+        TickOutcome {
+            reached_exit,
+            state: self.state(),
+            cursor_index: self.cursor_index(),
+            position: self.position,
+            velocity: self.controller.velocity,
+        }
+    }
+
+    fn move_by_cursor(&mut self, stage: &Stage, dt: f32) {
+        let (x, y) = self.position;
+        let grid = GridPosition::from_vector_position(x, y);
+        if !stage.map.contains(grid) {
+            // SB3: an invalid position returns directly, without changing velocity.
+            let (dx, dy) = stage.map.go_back(grid);
+            let speed = self.controller.speed;
+            self.position = store((x + (dx * speed) * dt, y + (dy * speed) * dt));
+            return;
+        }
+        let locator = self.cursor.locator(self.position);
+        let step = self.controller.speed * dt;
+        if let Some(target) = self.cursor.predict_reached(stage, locator, step) {
+            // SB1: snapping preserves both the last velocity and the obstacle ticker.
+            self.position = store(target);
+            return;
+        }
+        let direction = self.cursor.next_direction(stage, locator);
+        let (mut dx, mut dy) = self.move_delta(stage, locator, direction, dt);
+        let next = GridPosition::from_vector_position(dx + x, dy + y);
+        if next != grid && !stage.map.passable(next, self.cursor.route(stage).mode) {
+            // SB2: reflect the displacement, not the controller's velocity.
+            let center = next.center();
+            let n = norm((center.0 - x, center.1 - y));
+            let t = dy * n.1 + dx * n.0;
+            let t = t + t;
+            dx -= n.0 * t;
+            dy -= n.1 * t;
+        }
+        self.position = store((dx + x, dy + y));
+    }
+
+    fn move_delta(&mut self, stage: &Stage, locator: Vec2, direction: Vec2, dt: f32) -> Vec2 {
+        self.controller.delta(
+            &stage.map,
+            self.cursor.route(stage).mode,
+            self.position,
+            locator,
+            direction,
+            dt,
+        )
+    }
+
+    pub(crate) fn template(&self) -> usize {
+        self.template
+    }
+
+    pub(crate) fn write_back_position(&mut self, anchor: Vec2) {
+        // The next MOVE reads this world-space round trip before any deterministic truncation.
+        let (x, y) = self.position;
+        self.position = ((x + anchor.0) - anchor.0, (y + anchor.1) - anchor.1);
     }
 
     pub(crate) fn foot_offset(&self) -> (f32, f32) {
@@ -86,10 +190,12 @@ impl Enemy {
     pub fn state(&self) -> Option<EnemyState> {
         match self.state {
             State::Born { .. } => Some(EnemyState::Born),
+            State::Move => Some(EnemyState::Move),
+            State::Finished { .. } => None,
         }
     }
 
     pub fn cursor_index(&self) -> i32 {
-        self.cursor.index
+        self.cursor.index as i32
     }
 }

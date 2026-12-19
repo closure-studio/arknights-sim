@@ -22,6 +22,7 @@ pub(super) const STORY: &str = "obt/tutorial/level/main_00-01";
 pub(super) const SLIME: &str = "enemy_1007_slime";
 pub(super) const SABER: &str = "enemy_1002_nsabr";
 pub(super) const LURKER: &str = "enemy_1009_lurker";
+pub(super) const DEMON: &str = "enemy_1010_demon";
 
 pub(super) static MIRROR: LazyLock<GameData> =
     LazyLock::new(|| GameData::open(Path::new(DATA)).unwrap());
@@ -69,7 +70,7 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
     let mut enemies = read(DB);
     let stories = read(STORIES);
     let mut rows = Vec::new();
-    for key in [SLIME, SABER, LURKER] {
+    for key in [SLIME, SABER, LURKER, DEMON] {
         let row = enemies["enemies"]
             .as_array_mut()
             .unwrap()
