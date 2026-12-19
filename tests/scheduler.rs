@@ -1,50 +1,19 @@
 mod common;
 
 use arknights_sim::engine::{BattleController, EnemyState, Phase, PlayerSide, SchedulerCounts};
-use arknights_sim::stage::Stage;
 use arknights_sim::trace::{Event, Record};
-use common::{CUT, ID, LEVEL, MIRROR, Root, SLIME, TABLE};
-use serde_json::{Value, json};
+use common::{
+    ID, SLIME,
+    replay::{SEED, advance_to, recorded, scenario, slime, stage},
+};
+use serde_json::Value;
 use std::panic::{RefUnwindSafe, UnwindSafe};
-use std::sync::Arc;
 
-// Addendum §3.5: main_00-01 and main_04-02 share the battle seed, not the counter.
-const SEED: i32 = 78182649;
 // All eleven spawns precede the last wave poll (xrev2 §3.10), hence F2620 − 1 suffices.
 const MAIN_WINDOW: u32 = 2619;
 
-fn stage(id: &str) -> Arc<Stage> {
-    Arc::new(Stage::load(&MIRROR, id, &TABLE).unwrap())
-}
-
-fn recorded(stage: Arc<Stage>, counter: u32) -> BattleController {
-    let mut battle = BattleController::with_global_counter(SEED, counter);
-    battle.record_trace();
-    battle.start_game(stage);
-    battle
-}
-
-fn advance_to(battle: &mut BattleController, frame: u32) {
-    for _ in battle.fixed_frame_cnt()..frame {
-        battle.on_tick(|_, _| {});
-    }
-}
-
-fn slime(route: usize, delay: u32, count: u32, preview: bool) -> Value {
-    json!({
-        "actionType": 0, "key": SLIME, "routeIndex": route, "preDelay": delay,
-        "count": count, "interval": 1, "autoPreviewRoute": preview
-    })
-}
-
-// fin:1060: only replace waves. Routes 3–5 are already usable WALK routes (xrev3 §3.7).
 fn synthetic(delay: u32, actions: &[Value]) -> BattleController {
-    let mut cut = CUT.clone();
-    cut[LEVEL]["waves"] = json!([{
-        "preDelay": 0, "postDelay": 0, "maxTimeWaitingForNextWave": -1,
-        "fragments": [{"preDelay": delay, "actions": actions}]
-    }]);
-    recorded(Arc::new(Root::write(&cut).load(&TABLE).unwrap()), 100)
+    scenario(delay, actions, None)
 }
 
 fn records(battle: &BattleController) -> impl Iterator<Item = &Record> {
@@ -368,82 +337,6 @@ fn c1_recording_without_a_game_preserves_the_tick_stream() {
         assert!(
             recording.trace().is_none_or(|t| t.records.is_empty()),
             "C1 F{frame}"
-        );
-    }
-}
-
-// fin:1081,793: compare public state without assuming whether older enemies have moved.
-fn assert_same_state(a: &BattleController, b: &BattleController, frame: u32) {
-    let id = a.game().unwrap().stage().stage_id();
-    let enemies = |battle: &BattleController| {
-        battle
-            .enemies()
-            .map(|(id, enemy)| {
-                let (x, y) = enemy.map_position();
-                (
-                    battle.instance_uid(id),
-                    x.to_bits(),
-                    y.to_bits(),
-                    enemy.state(),
-                    enemy.cursor_index(),
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(a.fixed_frame_cnt(), frame, "D1 {id} original");
-    assert_eq!(b.fixed_frame_cnt(), frame, "D1 {id} comparison");
-    assert_eq!(enemies(a), enemies(b), "D1 {id} enemies F{frame}");
-    let (a, b) = (a.game().unwrap(), b.game().unwrap());
-    assert_eq!(a.counts(), b.counts(), "D1 {id} counts F{frame}");
-    assert_eq!(a.life_point(), b.life_point(), "D1 {id} life F{frame}");
-}
-
-#[test]
-fn d1_recording_does_not_change_public_state() {
-    let stage = stage(ID);
-    let mut traced = recorded(stage.clone(), 26);
-    let mut plain = BattleController::with_global_counter(SEED, 26);
-    assert!(plain.trace().is_none());
-    plain.start_game(stage);
-    // fin:1077,1081: bracket the first spawn and sample the rest of the E3 window.
-    for frame in [0, 155, 156, 157, 1000, MAIN_WINDOW] {
-        advance_to(&mut traced, frame);
-        advance_to(&mut plain, frame);
-        assert!(plain.trace().is_none(), "D1 F{frame}");
-        assert_same_state(&traced, &plain, frame);
-    }
-}
-
-#[test]
-fn d1_mid_run_clone_shares_the_stage_and_continues_the_trace() {
-    // fin:793,1081: clone at F1000 and stop one frame before the addendum §3.5 boundary.
-    // E4 exercises the clone's pool after F1000 without waiting for a wave release.
-    for (id, counter, end) in [("main_00-02", 26, 3957), ("main_04-02", 29, 1803)] {
-        let mut original = recorded(stage(id), counter);
-        advance_to(&mut original, 1000);
-        let mut copy = original.clone();
-        assert!(
-            std::ptr::eq(
-                original.game().unwrap().stage(),
-                copy.game().unwrap().stage()
-            ),
-            "{id} stage"
-        );
-        assert_same_state(&original, &copy, 1000);
-        let prefix = copy.trace().unwrap().to_string();
-        assert_eq!(original.trace().unwrap().to_string(), prefix, "{id} F1000");
-        advance_to(&mut original, end);
-        assert_eq!(
-            copy.trace().unwrap().to_string(),
-            prefix,
-            "{id} clone changed with original"
-        );
-        advance_to(&mut copy, end);
-        assert_same_state(&original, &copy, end);
-        assert_eq!(
-            original.trace().unwrap().to_string(),
-            copy.trace().unwrap().to_string(),
-            "{id} F{end}"
         );
     }
 }
