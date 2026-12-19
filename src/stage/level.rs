@@ -93,6 +93,9 @@ impl<'a> Field<'a> {
 
     fn string(&self) -> Result<&'a str> {
         let s = self.value.as_str().ok_or_else(|| self.shape("string"))?;
+        if self.pin.is_some() && s.contains('\0') {
+            return Err(self.shape("string without NUL"));
+        }
         self.feed(b's', s.as_bytes());
         if let Some(pin) = self.pin {
             pin.feed(&[0]);
@@ -233,7 +236,9 @@ impl<'a> Object<'a> {
 #[derive(Clone, Copy)]
 enum Neutral {
     Null,
-    Empty,
+    EmptyArray,
+    EmptyObject,
+    EmptyString,
     Zero,
     False,
     True,
@@ -244,13 +249,15 @@ impl Neutral {
         let v = f.value;
         match self {
             Self::Null => f.require(v.is_null(), "require null"),
-            Self::Empty => f.require(
-                v.is_null()
-                    || v.as_array().is_some_and(Vec::is_empty)
-                    || v.as_object().is_some_and(Map::is_empty)
-                    || v == "",
-                "require null or empty",
+            Self::EmptyArray => f.require(
+                v.is_null() || v.as_array().is_some_and(Vec::is_empty),
+                "require null or empty array",
             ),
+            Self::EmptyObject => f.require(
+                v.is_null() || v.as_object().is_some_and(Map::is_empty),
+                "require null or empty object",
+            ),
+            Self::EmptyString => f.require(v.is_null() || v == "", "require null or empty string"),
             Self::Zero => f.require(
                 v.as_f64().ok_or_else(|| f.shape("number"))? as f32 == 0.0,
                 "require zero",
@@ -802,25 +809,20 @@ fn level_rules(level: &mut Object<'_>) -> Result<()> {
     }
     level.allow(
         &[
-            "optionalRunes",
             "globalBuffs",
-            "branches",
             "extraRoutes",
             "enemies",
-            "operaConfig",
-            "runtimeData",
             "excludeCharIdList",
-            "mapId",
             "tilesDisallowToLocate",
         ],
-        Neutral::Empty,
+        Neutral::EmptyArray,
     )?;
-    if let Some(f) = level.optional("cameraPlugin") {
-        f.require(
-            f.value.is_null() || f.value == "",
-            "require null or empty string",
-        )?;
-    }
+    level.allow(
+        &["optionalRunes", "branches", "runtimeData"],
+        Neutral::EmptyObject,
+    )?;
+    level.allow(&["operaConfig"], Neutral::Null)?;
+    level.allow(&["mapId", "cameraPlugin"], Neutral::EmptyString)?;
     for key in ["predefines", "hardPredefines"] {
         if let Some(f) = level.optional(key) {
             if f.value.is_null() {
@@ -898,7 +900,7 @@ fn tile_map(field: Field<'_>, prefabs: &PrefabTable) -> Result<TileMap> {
     }
     o.allow(
         &["blockEdges", "tags", "effects", "layerRects"],
-        Neutral::Empty,
+        Neutral::EmptyArray,
     )?;
     o.close()?;
     Ok(TileMap::new(width, height, masks))
