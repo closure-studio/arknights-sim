@@ -41,7 +41,15 @@ impl BattleController {
             "on_tick called after the game finished at frame {}",
             self.fixed_frame_cnt()
         );
-        self.advance_clock();
+        let mut callback = |battle: &mut Self, event| {
+            if let TickEvent::Phase(phase) = event {
+                battle.phase = Some(phase);
+                if phase == Phase::Clock {
+                    battle.advance_clock();
+                }
+            }
+            callback(battle, event);
+        };
         callback(self, TickEvent::Phase(Phase::Clock));
         callback(self, TickEvent::Phase(Phase::ActivePlayers));
         callback(self, TickEvent::Phase(Phase::ObjectFixedUpdate));
@@ -54,5 +62,6 @@ impl BattleController {
         callback(self, TickEvent::Phase(Phase::GlobalBuffAndEnv));
         callback(self, TickEvent::Phase(Phase::ObjectLateFixedUpdate));
         self.dispatch_objects(|battle, id| callback(battle, TickEvent::LateTick(id)));
+        self.phase = None;
     }
 }

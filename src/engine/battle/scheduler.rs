@@ -1,7 +1,5 @@
 use super::{BattleController, Game, GameResult, PlayerSide, SchedulerCounts};
-use crate::engine::{
-    Enemy, InstanceId, Phase, Routine, Step, wait_for_fixed_seconds, wait_while_fixed,
-};
+use crate::engine::{Enemy, InstanceId, Routine, Step, wait_for_fixed_seconds, wait_while_fixed};
 use crate::stage::Stage;
 use crate::stage::level::{ActionKind, Fragment};
 use crate::trace::Event;
@@ -57,7 +55,7 @@ pub(super) fn do_schedule() -> Routine {
             }))
         }
         State::Finish => {
-            battle.finish_game(GameResult::Win, Phase::CoroutineSimulateTick);
+            battle.finish_game(GameResult::Win);
             Step::Done
         }
     })
@@ -75,15 +73,10 @@ fn deal_wave(wave: usize) -> Routine {
     let mut state = State::Start;
     Routine::new(move |battle| match state {
         State::Start => {
-            // Only the first wave starts synchronously inside start_game.
-            let phase = (wave != 0).then_some(Phase::CoroutineSimulateTick);
-            battle.record(
-                phase,
-                Event::Wave {
-                    index: wave,
-                    start: true,
-                },
-            );
+            battle.record(Event::Wave {
+                index: wave,
+                start: true,
+            });
             state = State::Fragment(0);
             Step::Child(wait_for_fixed_seconds(0.0))
         }
@@ -99,13 +92,10 @@ fn deal_wave(wave: usize) -> Routine {
         }
         State::Release => {
             battle.running_game().scheduler.wave_enemies.clear();
-            battle.record(
-                Some(Phase::CoroutineSimulateTick),
-                Event::Wave {
-                    index: wave,
-                    start: false,
-                },
-            );
+            battle.record(Event::Wave {
+                index: wave,
+                start: false,
+            });
             state = State::Done;
             Step::Child(wait_for_fixed_seconds(0.0))
         }
@@ -260,15 +250,12 @@ fn execute_action_queue(wave: usize, fragment: usize, queue: Vec<Entry>) -> Rout
             Item::Story => 2,
             Item::DisplayEnemyInfo => 5,
         };
-        battle.record(
-            Some(Phase::CoroutineSimulateTick),
-            Event::Action {
-                wave,
-                fragment,
-                queue_index,
-                action_type,
-            },
-        );
+        battle.record(Event::Action {
+            wave,
+            fragment,
+            queue_index,
+            action_type,
+        });
         previous = entry.time;
         Step::Child(executor(entry.item))
     })
@@ -288,12 +275,9 @@ fn executor(item: Item) -> Routine {
             Item::PreviewCursor => {
                 // Only its allocation is observable: the preview never blocks a fragment.
                 let id = battle.allocate(PlayerSide::Default, None);
-                battle.record(
-                    Some(Phase::CoroutineSimulateTick),
-                    Event::Allocate {
-                        uid: battle.instance_uid(id),
-                    },
-                );
+                battle.record(Event::Allocate {
+                    uid: battle.instance_uid(id),
+                });
                 battle.recycle(id);
             }
             Item::Story | Item::DisplayEnemyInfo => {}
@@ -322,15 +306,12 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
     scheduler.final_enemies.push(id);
     if let Some(prefab_key) = prefab_key {
         let counts = battle.running_game().counts();
-        battle.record(
-            Some(Phase::CoroutineSimulateTick),
-            Event::Spawn {
-                uid: battle.instance_uid(id),
-                prefab_key,
-                route_index,
-                position: (x.to_bits(), y.to_bits()),
-                counts,
-            },
-        );
+        battle.record(Event::Spawn {
+            uid: battle.instance_uid(id),
+            prefab_key,
+            route_index,
+            position: (x.to_bits(), y.to_bits()),
+            counts,
+        });
     }
 }

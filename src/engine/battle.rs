@@ -69,6 +69,7 @@ pub struct BattleController {
     game: Option<Game>,
     random_seed: i32,
     recording: Recording,
+    pub(super) phase: Option<Phase>,
     fixed_frame_cnt: u32,
     fixed_play_time: Fp,
     fixed_play_time_float: f32,
@@ -93,6 +94,7 @@ impl BattleController {
             game: None,
             random_seed,
             recording: Recording::Disabled,
+            phase: None,
             fixed_frame_cnt: 0,
             fixed_play_time: Fp::from(0),
             fixed_play_time_float: 0.0,
@@ -118,11 +120,11 @@ impl BattleController {
         }
     }
 
-    pub(super) fn record(&mut self, phase: Option<Phase>, event: Event) {
+    pub(super) fn record(&mut self, event: Event) {
         if let Recording::Enabled(Some(trace)) = &mut self.recording {
             trace.records.push(Record {
                 frame: self.fixed_frame_cnt,
-                phase,
+                phase: self.phase,
                 event,
             });
         }
@@ -168,7 +170,7 @@ impl BattleController {
             .expect("game routines run only after start_game")
     }
 
-    fn finish_game(&mut self, result: GameResult, phase: Phase) {
+    fn finish_game(&mut self, result: GameResult) {
         let host = self.running_game().scheduler_host;
         self.stop_all_battle_coroutines(host);
         let game = self.running_game();
@@ -178,7 +180,7 @@ impl BattleController {
             life: game.life_point,
             counts: game.counts(),
         };
-        self.record(Some(phase), event);
+        self.record(event);
     }
 
     /// BattleController.MarkPlayerActive (RVA 0x26CCB9C).
