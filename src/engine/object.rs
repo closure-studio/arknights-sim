@@ -206,6 +206,18 @@ impl BattleController {
             Payload::Plain => return,
             Payload::Enemy(enemy) => enemy.on_tick(stage, dt),
         };
+        let position = (sample.position.0.to_bits(), sample.position.1.to_bits());
+        if sample.reached_exit {
+            let Some(game) = self.game() else {
+                unreachable!("enemy ticks require a started game")
+            };
+            self.record(Event::Finish {
+                uid,
+                position,
+                counts: game.counts(),
+                life: game.life_point(),
+            });
+        }
         self.record(Event::Tick {
             uid,
             state: match sample.state {
@@ -216,7 +228,7 @@ impl BattleController {
                 }
             },
             cursor_index: sample.cursor_index,
-            position: (sample.position.0.to_bits(), sample.position.1.to_bits()),
+            position,
             velocity: (sample.velocity.0.to_bits(), sample.velocity.1.to_bits()),
         });
     }

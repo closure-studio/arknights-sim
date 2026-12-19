@@ -14,10 +14,12 @@ pub enum EnemyState {
 enum State {
     Born { remaining: Fp },
     Move,
+    Finished,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct TickOutcome {
+    pub(crate) reached_exit: bool,
     pub(crate) state: Option<EnemyState>,
     pub(crate) cursor_index: i32,
     pub(crate) position: Vec2,
@@ -56,21 +58,13 @@ impl Enemy {
         };
         let (x, y) = route.spawn_random_range;
         let offset = (random.range_float(-x, x), random.range_float(-y, y));
-        let position = store((
-            route.start.col as f32 + offset.0,
-            route.start.row as f32 + offset.1,
-        ));
+        let start = route.start.center();
+        let position = store((start.0 + offset.0, start.1 + offset.1));
         Self {
             prefab_key: key.clone(),
             _template: template,
             position,
-            cursor: DirectionCursor::new(
-                stage,
-                route_index,
-                position,
-                offset,
-                route.checkpoints.is_empty(),
-            ),
+            cursor: DirectionCursor::new(stage, route_index, position, offset, route),
             state: State::Born {
                 remaining: Fp::from(0),
             },
@@ -94,9 +88,22 @@ impl Enemy {
                 }
             }
             State::Move => self.move_by_cursor(stage, dt.as_float()),
+            State::Finished => {}
         }
         self.position = store(self.position);
+        let reached_exit = match self.state {
+            State::Finished => false,
+            State::Born { .. } | State::Move => {
+                let locator = self.cursor.locator(self.position);
+                self.cursor.tick(stage, locator, dt);
+                self.cursor.at_exit(stage, locator)
+            }
+        };
+        if reached_exit {
+            self.state = State::Finished;
+        }
         TickOutcome {
+            reached_exit,
             state: self.state(),
             cursor_index: self.cursor_index(),
             position: self.position,
@@ -115,6 +122,12 @@ impl Enemy {
             return;
         }
         let locator = self.cursor.locator(self.position);
+        let step = self.controller.speed * dt;
+        if let Some(target) = self.cursor.predict_reached(stage, locator, step) {
+            // SB1: snapping preserves both the last velocity and the obstacle ticker.
+            self.position = store(target);
+            return;
+        }
         let direction = self.cursor.next_direction(stage, locator);
         let mode = self.cursor.route(stage).mode;
         let (mut dx, mut dy) =
@@ -149,6 +162,7 @@ impl Enemy {
         match self.state {
             State::Born { .. } => Some(EnemyState::Born),
             State::Move => Some(EnemyState::Move),
+            State::Finished => None,
         }
     }
 
