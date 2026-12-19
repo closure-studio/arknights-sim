@@ -40,6 +40,13 @@ impl TileMap {
         }
     }
 
+    pub(crate) fn anchor(&self) -> (f32, f32) {
+        (
+            -((self.width - 1) as f32) / 2.0,
+            -((self.height - 1) as f32) / 2.0,
+        )
+    }
+
     pub(super) fn contains(&self, p: GridPosition) -> bool {
         (p.row as usize) < self.height && (p.col as usize) < self.width
     }

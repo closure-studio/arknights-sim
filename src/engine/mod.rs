@@ -6,6 +6,7 @@ mod frame;
 mod object;
 mod random;
 
+pub use crate::entity::{Enemy, EnemyState};
 pub use crate::math::round4;
 pub(crate) use battle::FIXED_DELTA_TIME_FP;
 pub use battle::{BattleController, Game, GameResult, SchedulerCounts};

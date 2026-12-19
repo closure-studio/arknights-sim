@@ -1,5 +1,6 @@
 use super::{BattleController, Game, GameResult, PlayerSide, SchedulerCounts};
-use crate::engine::{InstanceId, Routine, Step, wait_for_fixed_seconds, wait_while_fixed};
+use crate::engine::{Enemy, InstanceId, Routine, Step, wait_for_fixed_seconds, wait_while_fixed};
+use crate::stage::Stage;
 use crate::stage::level::{ActionKind, Fragment};
 
 const PREVIEW_LEAD: f32 = -3.0;
@@ -107,7 +108,8 @@ fn deal_fragment(wave: usize, fragment: usize) -> Routine {
     let mut state = State::Build;
     Routine::new(move |battle| match state {
         State::Build => {
-            let queue = action_queue(&battle.running_game().stage.waves[wave][fragment]);
+            let stage = &battle.running_game().stage;
+            let queue = action_queue(stage, &stage.waves[wave][fragment]);
             state = State::Poll;
             Step::Child(execute_action_queue(queue))
         }
@@ -122,7 +124,7 @@ fn deal_fragment(wave: usize, fragment: usize) -> Routine {
 
 #[derive(Clone, Copy)]
 enum Item {
-    Spawn,
+    Spawn { template: usize, route_index: usize },
     PreviewCursor,
     Story,
     DisplayEnemyInfo,
@@ -135,7 +137,7 @@ struct Entry {
 }
 
 /// Scheduler._DealAction (0x2A31558). SPAWN delayToBorn is +0 for every admitted prefab.
-fn action_queue(fragment: &Fragment) -> Vec<Entry> {
+fn action_queue(stage: &Stage, fragment: &Fragment) -> Vec<Entry> {
     let mut queue = Vec::new();
     for action in &fragment.actions {
         let base = action.pre_delay + fragment.pre_delay;
@@ -144,12 +146,19 @@ fn action_queue(fragment: &Fragment) -> Vec<Entry> {
                 count,
                 interval,
                 auto_preview_route,
-                ..
+                key,
+                route_index,
             } => {
+                let Some(template) = stage.enemies.keys().position(|k| k == key) else {
+                    unreachable!("Stage::load requires a resolved template for each SPAWN")
+                };
                 for i in 0..*count {
                     queue.push(Entry {
                         time: base + interval * i as f32,
-                        item: Item::Spawn,
+                        item: Item::Spawn {
+                            template,
+                            route_index: *route_index,
+                        },
                     });
                 }
                 if *auto_preview_route {
@@ -238,7 +247,10 @@ fn executor(item: Item) -> Routine {
             return Step::Done;
         };
         match item {
-            Item::Spawn => spawn(battle),
+            Item::Spawn {
+                template,
+                route_index,
+            } => spawn(battle, template, route_index),
             Item::PreviewCursor => {
                 // Only its allocation is observable: the preview never blocks a fragment.
                 let id = battle.allocate(PlayerSide::Default, None);
@@ -251,10 +263,18 @@ fn executor(item: Item) -> Routine {
 }
 
 /// Scheduler._DoSpawn (0x2A3C8AC). Every admitted SPAWN blocks the wave and counts in the total.
-fn spawn(battle: &mut BattleController) {
+fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
     battle.running_game().scheduler.spawned_enemies_cnt += 1;
     let id = battle.allocate(PlayerSide::Default, None);
-    battle.born(id, |_, _| {});
+    let game = battle.running_game();
+    let enemy = Enemy::spawn(
+        &game.stage,
+        template,
+        route_index,
+        &mut game.map_random,
+        &mut game.recycled,
+    );
+    battle.born_enemy(id, enemy);
     let scheduler = &mut battle.running_game().scheduler;
     scheduler.wave_enemies.push(id);
     scheduler.final_enemies.push(id);

@@ -35,6 +35,8 @@ pub struct Game {
     stage: Arc<Stage>,
     life_point: i32,
     result: Option<GameResult>,
+    map_random: LegacyRandom,
+    recycled: Vec<u32>,
     scheduler: scheduler::Scheduler,
     scheduler_host: CoroutineHost,
     // Recycle waits outlive the scheduler host stopped by finish_game.
@@ -100,6 +102,9 @@ impl BattleController {
         let scheduler_host = self.create_coroutine_host(true);
         self.game = Some(Game {
             life_point: stage.max_life_point,
+            map_random: LegacyRandom::new(stage.random_seed),
+            // One temporary per template has already been recycled during loading.
+            recycled: vec![1; stage.enemies.len()],
             stage,
             result: None,
             scheduler: scheduler::Scheduler::default(),

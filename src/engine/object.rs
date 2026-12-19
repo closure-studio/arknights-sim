@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-use super::BattleController;
+use super::{BattleController, Enemy};
 
 /// Stable BObject handle independent of allocation UID, valid only in the issuing controller and its clones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -48,7 +48,14 @@ impl ObjectPtr {
 }
 
 #[derive(Clone)]
+enum Payload {
+    Plain,
+    Enemy(Enemy),
+}
+
+#[derive(Clone)]
 struct BObject {
+    payload: Payload,
     // Only None is reusable: a counter wrap allocates Some(0).
     instance_uid: Option<u32>,
     borned: bool,
@@ -90,7 +97,7 @@ impl BattleController {
     /// BObject.OnAllocate (RVA 0x273C1C8) and Reset (RVA 0x273BDD8).
     pub fn allocate(&mut self, player_side: PlayerSide, reuse: Option<InstanceId>) -> InstanceId {
         let manager = &mut self.object_manager;
-        // shortcut: the caller selects reuse, switch to prefab pools when pool policy is known.
+        // shortcut: the caller selects reuse; stage-created objects never reuse a slot, upgrade when a consumer of object identity across reuse appears.
         if let Some(id) = reuse {
             assert!(
                 manager.instances[id.0].instance_uid.is_none(),
@@ -100,6 +107,7 @@ impl BattleController {
 
         manager.global_counter = manager.global_counter.wrapping_add(1);
         let object = BObject {
+            payload: Payload::Plain,
             instance_uid: Some(manager.global_counter),
             borned: false,
             // shortcut: supply playerSide at allocation, move it to PreInit when initialization is modeled.
@@ -146,10 +154,29 @@ impl BattleController {
         self.object_manager.instances[id.0].borned = true;
     }
 
+    pub(crate) fn born_enemy(&mut self, id: InstanceId, enemy: Enemy) {
+        self.born(id, |battle, id| {
+            battle.object_manager.instances[id.0].payload = Payload::Enemy(enemy);
+        });
+    }
+
+    pub fn enemies(&self) -> impl Iterator<Item = (InstanceId, &Enemy)> + '_ {
+        let manager = &self.object_manager;
+        manager
+            .objects
+            .iter()
+            .filter_map(|&id| match &manager.instances[id.0].payload {
+                Payload::Plain => None,
+                Payload::Enemy(enemy) => Some((id, enemy)),
+            })
+    }
+
     /// BObject.OnRecycle (RVA 0x273C25C) leaves the birth flag intact.
     pub fn recycle(&mut self, id: InstanceId) {
         self.unregister_b_object(id);
-        self.object_manager.instances[id.0].instance_uid = None;
+        let object = &mut self.object_manager.instances[id.0];
+        object.instance_uid = None;
+        object.payload = Payload::Plain;
     }
 
     /// BObject.instanceUid as read by CompareTo (RVA 0x273B9A0).
