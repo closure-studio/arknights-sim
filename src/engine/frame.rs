@@ -53,7 +53,10 @@ impl BattleController {
         callback(self, TickEvent::Phase(Phase::Clock));
         callback(self, TickEvent::Phase(Phase::ActivePlayers));
         callback(self, TickEvent::Phase(Phase::ObjectFixedUpdate));
-        self.dispatch_objects(|battle, id| callback(battle, TickEvent::Tick(id)));
+        self.dispatch_objects(|battle, id| {
+            battle.tick_payload(id);
+            callback(battle, TickEvent::Tick(id));
+        });
         callback(self, TickEvent::Phase(Phase::BattleSystems));
         callback(self, TickEvent::Phase(Phase::PlayerOrReplayInput));
         callback(self, TickEvent::Phase(Phase::PhysicsAndDialog));

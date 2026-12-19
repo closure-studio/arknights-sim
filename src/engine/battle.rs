@@ -174,6 +174,10 @@ impl BattleController {
         self.game.as_ref()
     }
 
+    pub(super) fn stage_and_objects(&mut self) -> Option<(&Stage, &mut ObjectManager)> {
+        Some((self.game.as_ref()?.stage(), &mut self.object_manager))
+    }
+
     fn running_game(&mut self) -> &mut Game {
         self.game
             .as_mut()

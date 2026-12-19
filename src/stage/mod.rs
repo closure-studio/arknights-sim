@@ -1,7 +1,7 @@
 pub(crate) mod level;
-mod map;
-mod prefab;
-mod route;
+pub(crate) mod map;
+pub(crate) mod prefab;
+pub(crate) mod route;
 
 pub use level::{GameData, Stage};
 pub use prefab::PrefabTable;

@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-use super::{BattleController, Enemy};
+use super::{BattleController, Enemy, EnemyState};
 use crate::trace::Event;
 
 /// Stable BObject handle independent of allocation UID, valid only in the issuing controller and its clones.
@@ -193,6 +193,32 @@ impl BattleController {
     /// BObject.borned as set by Born (RVA 0x273BB64).
     pub fn borned(&self, id: InstanceId) -> bool {
         self.object_manager.instances[id.0].borned
+    }
+
+    pub(super) fn tick_payload(&mut self, id: InstanceId) {
+        let dt = self.delta_play_time_fp();
+        let Some((stage, objects)) = self.stage_and_objects() else {
+            return;
+        };
+        let object = &mut objects.instances[id.0];
+        let uid = object.instance_uid();
+        let sample = match &mut object.payload {
+            Payload::Plain => return,
+            Payload::Enemy(enemy) => enemy.on_tick(stage, dt),
+        };
+        self.record(Event::Tick {
+            uid,
+            state: match sample.state {
+                Some(EnemyState::Move) => true,
+                None => false,
+                Some(EnemyState::Born) => {
+                    unreachable!("caller bug: sampled BORN before its tick completed")
+                }
+            },
+            cursor_index: sample.cursor_index,
+            position: (sample.position.0.to_bits(), sample.position.1.to_bits()),
+            velocity: (sample.velocity.0.to_bits(), sample.velocity.1.to_bits()),
+        });
     }
 
     /// ObjectManager.OnFixedUpdate (RVA 0x29D62B0) and OnLateFixedUpdate (RVA 0x29D6538).

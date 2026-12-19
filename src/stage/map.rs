@@ -1,9 +1,24 @@
 use super::GridPosition;
-use crate::math::nearest;
+use crate::math::{Vec2, nds, nearest};
 
 pub(super) const FOUR: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 
+pub(crate) const EIGHT: [(i32, i32); 8] = [
+    FOUR[0],
+    (1, 1),
+    FOUR[1],
+    (-1, 1),
+    FOUR[2],
+    (-1, -1),
+    FOUR[3],
+    (1, -1),
+];
+
 impl GridPosition {
+    pub(crate) fn center(self) -> Vec2 {
+        (self.col as f32, self.row as f32)
+    }
+
     /// GridPosition.FromVectorPosition (RVA 0x4155E14).
     pub fn from_vector_position(x: f32, y: f32) -> Self {
         fn cell(a: f32) -> i32 {
@@ -47,7 +62,21 @@ impl TileMap {
         )
     }
 
-    pub(super) fn contains(&self, p: GridPosition) -> bool {
+    // SB3: the native invalid-cell correction also normalizes diagonal returns (0x2971B04).
+    pub(crate) fn go_back(&self, p: GridPosition) -> Vec2 {
+        let axis = |i: i32, size: usize| {
+            if i < 0 {
+                1.0
+            } else if i as usize >= size {
+                -1.0
+            } else {
+                0.0
+            }
+        };
+        nds((axis(p.col, self.width), axis(p.row, self.height)))
+    }
+
+    pub(crate) fn contains(&self, p: GridPosition) -> bool {
         (p.row as usize) < self.height && (p.col as usize) < self.width
     }
 

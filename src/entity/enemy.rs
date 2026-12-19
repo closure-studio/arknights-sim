@@ -1,8 +1,8 @@
 use super::cursor::DirectionCursor;
 use super::move_controller::MoveController;
 use crate::engine::{Fp, LegacyRandom};
-use crate::math::store;
-use crate::stage::Stage;
+use crate::math::{Vec2, norm, store};
+use crate::stage::{GridPosition, Stage};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnemyState {
@@ -12,15 +12,23 @@ pub enum EnemyState {
 
 #[derive(Clone)]
 enum State {
-    Born { _remaining: Fp },
+    Born { remaining: Fp },
+    Move,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct TickOutcome {
+    pub(crate) state: Option<EnemyState>,
+    pub(crate) cursor_index: i32,
+    pub(crate) position: Vec2,
+    pub(crate) velocity: Vec2,
 }
 
 #[derive(Clone)]
 pub struct Enemy {
     prefab_key: String,
     _template: usize,
-    position: (f32, f32),
-    _pos_in_last_frame: (f32, f32),
+    position: Vec2,
     state: State,
     cursor: DirectionCursor,
     controller: MoveController,
@@ -38,7 +46,7 @@ impl Enemy {
         let Some(route) = &stage.routes[route_index] else {
             unreachable!("Stage::load requires an existing WALK or FLY route for SPAWN")
         };
-        let Some((key, (_, prefab))) = stage.enemies.iter().nth(template) else {
+        let Some((key, (data, prefab))) = stage.enemies.iter().nth(template) else {
             unreachable!("Stage::load requires a resolved template for each SPAWN")
         };
         let holder = if pooled {
@@ -56,7 +64,6 @@ impl Enemy {
             prefab_key: key.clone(),
             _template: template,
             position,
-            _pos_in_last_frame: position,
             cursor: DirectionCursor::new(
                 stage,
                 route_index,
@@ -65,10 +72,65 @@ impl Enemy {
                 route.checkpoints.is_empty(),
             ),
             state: State::Born {
-                _remaining: Fp::from(0),
+                remaining: Fp::from(0),
             },
-            controller: MoveController::start(position, holder, stage.map.anchor()),
+            controller: MoveController::start(
+                position,
+                holder,
+                stage.map.anchor(),
+                data.move_speed,
+                prefab,
+            ),
         }
+    }
+
+    /// Enemy.OnTick (0x2B8D4C0). Only the state at entry runs its tick.
+    pub(crate) fn on_tick(&mut self, stage: &Stage, dt: Fp) -> TickOutcome {
+        match &mut self.state {
+            State::Born { remaining } => {
+                *remaining = *remaining - dt;
+                if *remaining <= Fp::from(0) {
+                    self.state = State::Move;
+                }
+            }
+            State::Move => self.move_by_cursor(stage, dt.as_float()),
+        }
+        self.position = store(self.position);
+        TickOutcome {
+            state: self.state(),
+            cursor_index: self.cursor_index(),
+            position: self.position,
+            velocity: self.controller.velocity,
+        }
+    }
+
+    fn move_by_cursor(&mut self, stage: &Stage, dt: f32) {
+        let (x, y) = self.position;
+        let grid = GridPosition::from_vector_position(x, y);
+        if !stage.map.contains(grid) {
+            // SB3: an invalid position returns directly, without changing velocity.
+            let (dx, dy) = stage.map.go_back(grid);
+            let speed = self.controller.speed;
+            self.position = store((x + (dx * speed) * dt, y + (dy * speed) * dt));
+            return;
+        }
+        let locator = self.cursor.locator(self.position);
+        let direction = self.cursor.next_direction(stage, locator);
+        let mode = self.cursor.route(stage).mode;
+        let (mut dx, mut dy) =
+            self.controller
+                .delta(&stage.map, mode, self.position, locator, direction, dt);
+        let next = GridPosition::from_vector_position(dx + x, dy + y);
+        if next != grid && !stage.map.passable(next, mode) {
+            // SB2: reflect the displacement, not the controller's velocity.
+            let center = next.center();
+            let n = norm((center.0 - x, center.1 - y));
+            let t = dy * n.1 + dx * n.0;
+            let t = t + t;
+            dx -= n.0 * t;
+            dy -= n.1 * t;
+        }
+        self.position = store((dx + x, dy + y));
     }
 
     pub(crate) fn foot_offset(&self) -> (f32, f32) {
@@ -86,10 +148,11 @@ impl Enemy {
     pub fn state(&self) -> Option<EnemyState> {
         match self.state {
             State::Born { .. } => Some(EnemyState::Born),
+            State::Move => Some(EnemyState::Move),
         }
     }
 
     pub fn cursor_index(&self) -> i32 {
-        self.cursor.index
+        self.cursor.index as i32
     }
 }
