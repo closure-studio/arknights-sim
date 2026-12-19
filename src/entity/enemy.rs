@@ -146,6 +146,12 @@ impl Enemy {
         self.position = store((dx + x, dy + y));
     }
 
+    pub(crate) fn write_back_position(&mut self, anchor: Vec2) {
+        // The next MOVE reads this world-space round trip before any deterministic truncation.
+        let (x, y) = self.position;
+        self.position = ((x + anchor.0) - anchor.0, (y + anchor.1) - anchor.1);
+    }
+
     pub(crate) fn foot_offset(&self) -> (f32, f32) {
         self.controller.foot_offset
     }

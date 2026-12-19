@@ -78,6 +78,15 @@ pub(super) struct ObjectManager {
 }
 
 impl ObjectManager {
+    pub(super) fn write_back_positions(&mut self, anchor: (f32, f32)) {
+        // Physics visits each allocation once, independent of registration and tick eligibility.
+        for object in &mut self.instances {
+            if let Payload::Enemy(enemy) = &mut object.payload {
+                enemy.write_back_position(anchor);
+            }
+        }
+    }
+
     /// ObjectManager.ctor (RVA 0x29D5E18).
     pub(super) fn new(global_counter: u32) -> Self {
         Self {

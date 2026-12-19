@@ -60,6 +60,9 @@ impl BattleController {
         callback(self, TickEvent::Phase(Phase::BattleSystems));
         callback(self, TickEvent::Phase(Phase::PlayerOrReplayInput));
         callback(self, TickEvent::Phase(Phase::PhysicsAndDialog));
+        if let Some((stage, objects)) = self.stage_and_objects() {
+            objects.write_back_positions(stage.map.anchor());
+        }
         callback(self, TickEvent::Phase(Phase::CoroutineSimulateTick));
         self.simulate_tick();
         callback(self, TickEvent::Phase(Phase::GlobalBuffAndEnv));
