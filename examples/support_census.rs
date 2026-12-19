@@ -67,8 +67,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Err(error) => return Err(error.into()),
         }
     }
-    // The census lists weekly melee before weekly armor, unlike lexical order.
-    stages.sort_by_key(|s| s.stage_id().starts_with("wk_armor_"));
+    stages.sort_unstable_by(|a, b| a.stage_id().cmp(b.stage_id()));
     let ids: Vec<_> = stages.iter().map(Stage::stage_id).collect();
     println!("stage rows {rows}");
     println!("shape rejections {shape}");
