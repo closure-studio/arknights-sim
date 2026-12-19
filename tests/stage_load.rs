@@ -124,6 +124,10 @@ fn rejects_unsupported_stage_rows() {
             ("canBattleReplay", json!(false)),
         ],
     );
+    match Stage::load(&MIRROR, "main_15-03", &TABLE) {
+        Err(LoadError::Unsupported { path, .. }) => assert_eq!(path, "runes[].difficultyMask"),
+        other => panic!("main_15-03: expected Unsupported, got {:?}", other.err()),
+    }
 }
 
 #[test]
@@ -661,11 +665,11 @@ fn unknown_global_table_members_fail_at_open() {
 fn unknown_table_and_story_members_are_shape_errors() {
     unknown(STAGES, "/stages/main_00-01", "stages[main_00-01]");
     let mut cut = CUT.clone();
-    cut[STAGES]["stages"][ID]["sixStarDisplayRewardList"] = json!([]);
+    cut[STAGES]["stages"][ID]["futureRewardList"] = json!([]);
     shape(
         &cut,
         STAGES,
-        "stages[main_00-01].sixStarDisplayRewardList",
+        "stages[main_00-01].futureRewardList",
         "known field",
     );
     for (pointer, path) in [
@@ -992,10 +996,30 @@ fn ignored_fields_do_not_change_inputs() {
         *field = value;
         changed(pointer, &before, &inputs(&cut, &TABLE), &[]);
     }
-    for pointer in ["/waves/0", "/waves/0/fragments/0"] {
+    for (file, pointer, member, value) in [
+        (LEVEL, "/waves/0", "name", json!("editor")),
+        (LEVEL, "/waves/0/fragments/0", "name", json!("editor")),
+        (
+            STAGES,
+            "/stages/main_00-01",
+            "sixStarStageId",
+            json!("main_15-03#s"),
+        ),
+        (
+            STAGES,
+            "/stages/main_00-01",
+            "sixStarDisplayRewardList",
+            json!([{"id": "4002", "count": 1, "type": "DIAMOND"}]),
+        ),
+    ] {
         let mut cut = CUT.clone();
-        cut[LEVEL].pointer_mut(pointer).unwrap()["name"] = json!("editor");
-        changed(pointer, &before, &inputs(&cut, &TABLE), &[]);
+        cut[file].pointer_mut(pointer).unwrap()[member] = value;
+        changed(
+            &format!("{pointer}/{member}"),
+            &before,
+            &inputs(&cut, &TABLE),
+            &[],
+        );
     }
 }
 

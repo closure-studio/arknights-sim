@@ -506,6 +506,7 @@ impl GameData {
             "name",
             "description",
             "hardStagedId",
+            "sixStarStageId",
             "dangerLevel",
             "dangerPoint",
             "loadingPicId",
@@ -536,6 +537,7 @@ impl GameData {
             "canMultipleBattle",
             "startButtonOverrideId",
             "mainStageId",
+            "sixStarDisplayRewardList",
         ]);
         row.close()?;
         if self
