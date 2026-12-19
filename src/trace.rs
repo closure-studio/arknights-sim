@@ -26,7 +26,7 @@ pub struct Header {
     pub counter: u32,
     /// The fixed conditions body accepted by [Trace::parse], without the `conditions ` prefix.
     pub conditions: String,
-    /// Coverage is a nonempty, strictly ascending subset in [Kind] declaration order.
+    /// A nonempty subset in strict [Kind] order. The simulator declares all nine kinds.
     pub kinds: Vec<Kind>,
 }
 
@@ -618,6 +618,9 @@ fn compare_headers(a: &Header, b: &Header) -> Result<(), HeaderMismatch> {
     Ok(())
 }
 
+/// The reference declares coverage. Unlisted records are legal and skipped on both sides.
+/// [Comparison::unverified] counts skipped simulated records even after the first difference.
+///
 /// # Panics
 /// Reporting a difference panics if it needs to format an unsupported [Record::phase].
 pub fn compare(reference: &Trace, simulated: &Trace) -> Result<Comparison, HeaderMismatch> {
@@ -627,8 +630,6 @@ pub fn compare(reference: &Trace, simulated: &Trace) -> Result<Comparison, Heade
     for &kind in &reference.header.kinds {
         covered[kind as usize] = true;
     }
-    let full_coverage = covered.iter().all(|&listed| listed);
-    // A reference can withdraw coverage in its header without rewriting the body.
     let mut records = reference
         .records
         .iter()
@@ -653,10 +654,6 @@ pub fn compare(reference: &Trace, simulated: &Trace) -> Result<Comparison, Heade
             }
             None => Some(actual.difference(compared + 1, ("record", ABSENT.into(), actual.text()))),
         };
-        // With partial coverage, finish counting skipped kinds even after the first difference.
-        if difference.is_some() && full_coverage {
-            break;
-        }
     }
     if difference.is_none() {
         difference = records
