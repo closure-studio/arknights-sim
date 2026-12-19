@@ -33,7 +33,7 @@ impl Enemy {
         template: usize,
         route_index: usize,
         random: &mut LegacyRandom,
-        recycled: &mut [u32],
+        pooled: bool,
     ) -> Self {
         let Some(route) = &stage.routes[route_index] else {
             unreachable!("Stage::load requires an existing WALK or FLY route for SPAWN")
@@ -41,10 +41,7 @@ impl Enemy {
         let Some((key, (_, prefab))) = stage.enemies.iter().nth(template) else {
             unreachable!("Stage::load requires a resolved template for each SPAWN")
         };
-        // The recycled holders are always on top of the native LIFO pool.
-        let pooled = recycled[template] > 0;
         let holder = if pooled {
-            recycled[template] -= 1;
             store(prefab.holder)
         } else {
             prefab.holder

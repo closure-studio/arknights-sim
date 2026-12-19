@@ -291,12 +291,13 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
     battle.running_game().scheduler.spawned_enemies_cnt += 1;
     let id = battle.allocate(PlayerSide::Default, None);
     let game = battle.running_game();
+    let pooled = game.take_recycled(template);
     let enemy = Enemy::spawn(
         &game.stage,
         template,
         route_index,
         &mut game.map_random,
-        &mut game.recycled,
+        pooled,
     );
     let (x, y) = enemy.map_position();
     let prefab_key = battle.trace().map(|_| enemy.prefab_key().to_owned());

@@ -54,6 +54,16 @@ impl Game {
     pub fn life_point(&self) -> i32 {
         self.life_point
     }
+
+    // The recycled holders are always on top of the native LIFO pool.
+    fn take_recycled(&mut self, template: usize) -> bool {
+        let count = &mut self.recycled[template];
+        let pooled = *count > 0;
+        if pooled {
+            *count -= 1;
+        }
+        pooled
+    }
 }
 
 // The header needs both the loaded stage and the counter at StartGame.
