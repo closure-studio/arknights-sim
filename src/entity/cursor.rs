@@ -24,7 +24,9 @@ impl DirectionCursor {
             let grid =
                 GridPosition::from_vector_position(position.0 + offset.0, position.1 + offset.1);
             let Some(node) = stage.route_node(route_index, RouteMap::Target, grid) else {
-                unreachable!("Stage::load requires an in-map start and a target map for each SPAWN")
+                unreachable!(
+                    "Stage::load requires an in-map start, a target map and spawnRandomRange x and y in [0, 0.5] for each SPAWN"
+                )
             };
             // GetSafeNextGrid (0x2983930) returns the node's own cell at the target.
             match node.next {

@@ -1173,6 +1173,13 @@ fn read_route(f: Field<'_>, map: &TileMap, used: bool) -> Result<Option<Route>> 
             "require non-negative x and y",
         ));
     }
+    if used && (route.spawn_random_range.0 > 0.5 || route.spawn_random_range.1 > 0.5) {
+        return Err(unsupported(
+            o.field.file,
+            &o.path("spawnRandomRange"),
+            "require x and y at most 0.5",
+        ));
+    }
     if used && matches!(mode, 0 | 1) {
         for (name, pos) in [("startPosition", route.start), ("endPosition", route.end)] {
             if !map.contains(pos) {
