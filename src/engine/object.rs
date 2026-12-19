@@ -186,6 +186,11 @@ impl BattleController {
             })
     }
 
+    /// BObject.OnRecycle (RVA 0x273C25C) leaves the birth flag intact.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `id` names a slot holding an engine-owned enemy. Only the engine recycles enemies.
     pub fn recycle(&mut self, id: InstanceId) {
         assert!(
             matches!(self.object_manager.instances[id.0].payload, Payload::Plain),
@@ -206,7 +211,7 @@ impl BattleController {
         self.record(Event::Recycle { uid, counts });
     }
 
-    /// BObject.OnRecycle (RVA 0x273C25C) leaves the birth flag intact.
+    /// Leaves enemy pool accounting and tracing to `recycle_enemy`.
     fn recycle_slot(&mut self, id: InstanceId) {
         self.unregister_b_object(id);
         let object = &mut self.object_manager.instances[id.0];
