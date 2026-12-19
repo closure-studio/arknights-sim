@@ -1,10 +1,9 @@
 mod common;
-#[path = "common/export.rs"]
-mod export;
 
 use arknights_sim::stage::{LoadError, PrefabData};
+use common::export::{duplicate_root_component, export, replace, save};
 use common::{CUT, DB, LEVEL, PREFABS, Root, SABER, SLIME};
-use export::{census, export, replace, save};
+use common::{PREFAB_DIR, census};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
@@ -69,6 +68,24 @@ fn every_spawned_prefab_input_matches_its_historical_digest() {
 }
 
 #[test]
+fn every_manifest_tile_has_a_record() {
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(format!("{PREFAB_DIR}/manifest.json")).unwrap()).unwrap();
+    let mut count = 0;
+    for entry in manifest["prefabs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "tile")
+    {
+        let key = entry["key"].as_str().unwrap();
+        assert!(PREFABS.tile_record(key).is_some(), "{key}");
+        count += 1;
+    }
+    assert_eq!(count, 124);
+}
+
+#[test]
 fn records_preserve_exact_bytes_even_when_rejected() {
     for (kind, key, text) in [
         ("enemy", SABER, PREFABS.enemy_record(SABER)),
@@ -80,7 +97,7 @@ fn records_preserve_exact_bytes_even_when_rejected() {
         ("tile", "tile_acempty", PREFABS.tile_record("tile_acempty")),
         ("tile", "edge", PREFABS.tile_record("edge")),
     ] {
-        let bytes = fs::read(format!("prefab_data/{kind}/{key}.json")).unwrap();
+        let bytes = fs::read(format!("{PREFAB_DIR}/{kind}/{key}.json")).unwrap();
         assert_eq!(text.unwrap().as_bytes(), bytes, "{key}");
     }
     assert!(PREFABS.admit_enemy("enemy_1334_ristar").is_err());
@@ -100,6 +117,11 @@ fn rejected(data: &PrefabData, dir: &Path, key: &str, column: &str, expected: &s
     }
 }
 
+const SCRIPTS: &str = "1: require Enemy and MoveController only";
+const ANIMATOR: &str = "14: require SingleSpineAnimator";
+const HOLDER: &str = "16: require Graphic";
+const BELOW: &str =
+    "17: require at least one link, all positions zero and no rotation or scale suffix";
 const CLASSES: &str = "19: require replayed component classes only";
 const SIGNATURE: &str = "18: require a replayed constants signature";
 const DELAY: &str = "6: birth delay must be +0";
@@ -108,11 +130,7 @@ const MOUNT: &str = "15: require Graphic/FaceSwitcher/Spine";
 #[test]
 fn real_rejections_name_the_first_failing_column_and_class() {
     for (key, column, rule) in [
-        (
-            "enemy_1334_ristar",
-            "rootScripts",
-            "1: require Enemy and MoveController only",
-        ),
+        ("enemy_1334_ristar", "rootScripts", SCRIPTS),
         (
             "enemy_10072_mpprhd",
             "rootComponents",
@@ -127,7 +145,7 @@ fn real_rejections_name_the_first_failing_column_and_class() {
         ),
         ("enemy_1018_aoemag", "components BoxCollider2D", CLASSES),
     ] {
-        rejected(&PREFABS, Path::new("prefab_data"), key, column, rule);
+        rejected(&PREFABS, Path::new(PREFAB_DIR), key, column, rule);
     }
 }
 
@@ -177,6 +195,12 @@ fn birth_and_link_edits_report_exact_rules() {
             "onlyDelayToBornOnTileStart",
             "7: require 0",
         ),
+        (
+            "/2/2/37",
+            json!(2),
+            "onlyDelayToBornOnTileStart",
+            "7: require 0",
+        ),
         ("/2/2/44", json!(1), "idleWhenBorn", "8: require 0"),
         ("/2/2/45", json!(1), "canNotExit", "9: require 0"),
         (
@@ -198,12 +222,7 @@ fn birth_and_link_edits_report_exact_rules() {
             "useSpineLikeHeightUpdate",
             "13: require 0",
         ),
-        (
-            "/13/2/3/0",
-            json!("40000000"),
-            "belowHolder",
-            "17: require at least one link, all positions zero and no rotation or scale suffix",
-        ),
+        ("/13/2/3/0", json!("40000000"), "belowHolder", BELOW),
     ] {
         let mut record = saber();
         *record.pointer_mut(pointer).unwrap() = value;
@@ -213,15 +232,100 @@ fn birth_and_link_edits_report_exact_rules() {
 
 #[test]
 fn animator_and_skeleton_must_resolve_locally() {
-    for (object, field, column, rule) in [
-        (2, 4, "animator", "14: require SingleSpineAnimator"),
-        (8, 11, "mount", MOUNT),
-    ] {
+    let mut wrong = saber();
+    wrong[2][2][4] = json!([0, wrong[7][0]]);
+    rejects_edit(&wrong, "animator", ANIMATOR);
+    for (object, field, column, rule) in [(2, 4, "animator", ANIMATOR), (8, 11, "mount", MOUNT)] {
         let mut record = saber();
         record[object][2][field][0] = json!(1);
         rejects_edit(&record, column, rule);
         record[object][2][field] = json!([0, 0]);
         rejects_edit(&record, column, rule);
+    }
+}
+
+#[test]
+fn duplicate_enemy_and_unknown_script_are_not_admitted() {
+    let mut duplicate = saber();
+    duplicate_root_component(&mut duplicate, 2);
+    rejects_edit(&duplicate, "rootScripts", SCRIPTS);
+
+    let mut record = saber();
+    // Use the complete unknown script from an exported record, on a non-root node.
+    let source: Vec<Value> =
+        serde_json::from_str(PREFABS.enemy_record("enemy_1579_nstmom").unwrap()).unwrap();
+    let class = "md4:00000000000000000000000000000000";
+    let mut script = source.into_iter().find(|o| o[1] == class).unwrap();
+    script[2][0] = json!([0, record[38][0]]);
+    record[38][2][0]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([[0, script[0]]]));
+    record.as_array_mut().unwrap().push(script);
+    rejects_edit(&record, &format!("components {class}"), CLASSES);
+}
+
+#[test]
+fn mount_requires_exactly_three_nodes_below_root() {
+    let mut shallow = saber();
+    // Remove FaceSwitcher and connect Graphic directly to Spine.
+    shallow[7][2][4] = json!([[0, shallow[13][0]]]);
+    shallow[13][2][5] = json!([0, shallow[7][0]]);
+    shallow[8][2][12] = json!([0, 0]);
+    shallow.as_array_mut().unwrap().drain(9..12);
+    rejects_edit(&shallow, "mount", MOUNT);
+
+    let mut deep = saber();
+    // Reparent Graphic under the otherwise empty Effects sibling, retaining preorder.
+    assert_eq!(deep[36][2][2], "Effects");
+    let effects = deep[1][2][4].as_array_mut().unwrap().remove(3);
+    deep[7][2][5] = effects.clone();
+    deep[37][2][4] = json!([deep[1][2][4][0]]);
+    deep[1][2][4][0] = effects;
+    deep.as_array_mut().unwrap()[6..38].rotate_right(2);
+    rejects_edit(&deep, "mount", MOUNT);
+}
+
+#[test]
+fn nonzero_spine_offset_distinguishes_exact_and_inexact_mounts() {
+    let mut record = saber();
+    // Graphic otherwise rotates/scales the offset before rule 17 can see it.
+    record[7][2][1] = record[10][2][1].clone();
+    record[7][2][3] = record[10][2][3].clone();
+    open_saber(&record).1.unwrap().admit_enemy(SABER).unwrap();
+    record[13][2][2][0] = json!("3dcccccd");
+    rejects_edit(&record, "belowHolder", BELOW);
+    record[10][2][3][0] = json!("40000000");
+    rejects_edit(&record, "mount", MOUNT);
+}
+
+#[test]
+fn animator_holder_must_be_the_same_graphic_not_a_namesake() {
+    let mut record = saber();
+    assert_eq!(record[21][2][2], "Default");
+    record[21][2][2] = json!("Graphic");
+    let link = record[6][2][0].as_array_mut().unwrap().remove(1);
+    record[21][2][0].as_array_mut().unwrap().push(link);
+    record[8][2][0] = json!([0, record[21][0]]);
+    record.as_array_mut().unwrap()[8..24].rotate_left(1);
+    rejects_edit(&record, "holder", HOLDER);
+}
+
+#[test]
+fn signature_requires_each_shared_constant_and_a_witnessed_tuple() {
+    for (object, slot, bad) in [
+        (3, 6, json!("3f000000")), // _halfBodyWidth
+        (2, 41, json!(2)),         // _blockVolume
+        (4, 5, json!("40000000")), // m_Mass
+        (5, 8, json!("3f000000")), // m_Radius
+        (5, 4, json!(false)),      // m_IsTrigger
+        (4, 1, json!(2)),
+        (4, 1, json!(-1)),         // m_BodyType
+        (3, 4, json!("40000000")), // _steeringFactor
+    ] {
+        let mut record = saber();
+        record[object][2][slot] = bad;
+        rejects_edit(&record, "signature", SIGNATURE);
     }
 }
 
@@ -233,7 +337,7 @@ fn mount_failure_precedes_wrong_holder() {
     record[9][2][0].as_array_mut().unwrap().push(link);
     record[8][2][0] = json!([0, record[9][0]]);
     record.as_array_mut().unwrap()[8..12].rotate_left(1);
-    rejects_edit(&record, "holder", "16: require Graphic");
+    rejects_edit(&record, "holder", HOLDER);
     record[12][2][2] = json!("WrongSpine");
     rejects_edit(&record, "mount", MOUNT);
 }
@@ -242,8 +346,12 @@ fn mount_failure_precedes_wrong_holder() {
 fn signed_zero_is_numeric_for_rotation_and_links_but_bitwise_for_delay_and_holder() {
     let mut record = saber();
     for x in ["00000000", "80000000"] {
-        record[1][2][1][0] = json!(x);
-        for i in [10, 13] {
+        record[1][2][1] = json!([x, x, x, "3f800000"]);
+        for (i, name) in [(10usize, "FaceSwitcher"), (13, "Spine")] {
+            assert_eq!(record[i][1], "Transform");
+            assert_eq!(record[i - 1][1], "GameObject");
+            assert_eq!(record[i - 1][2][2], name);
+            assert_eq!(record[i][2][0], json!([0, record[i - 1][0]]));
             record[i][2][2] = json!([x, x, x]);
         }
         open_saber(&record).1.unwrap().admit_enemy(SABER).unwrap();
@@ -267,19 +375,32 @@ fn shape(result: Result<PrefabData, LoadError>, expected: &Path, field: &str) {
     }
 }
 
+fn missing(root: &Root, file: &Path) {
+    fs::remove_file(file).unwrap();
+    match PrefabData::open(&root.0).err() {
+        Some(LoadError::Read { path, source }) => {
+            assert_eq!(path, file);
+            assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+        }
+        other => panic!("expected Read, got {other:?}"),
+    }
+}
+
+#[test]
+fn missing_manifest_and_schema_report_the_unreadable_file() {
+    for file in ["manifest.json", "schema.json"] {
+        let (root, manifest) = export(&[SABER], &[]);
+        save(&root, &manifest);
+        missing(&root, &root.0.join(file));
+    }
+}
+
 #[test]
 fn missing_corrupt_and_rehashed_invalid_json_are_distinct() {
     let (root, mut manifest) = export(&[SABER], &[]);
     save(&root, &manifest);
     let record = root.0.join(format!("enemy/{SABER}.json"));
-    fs::remove_file(&record).unwrap();
-    match PrefabData::open(&root.0).err() {
-        Some(LoadError::Read { path, source }) => {
-            assert_eq!(path, record);
-            assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
-        }
-        other => panic!("expected Read, got {other:?}"),
-    }
+    missing(&root, &record);
     replace(&root, &mut manifest["prefabs"][0], "[");
     shape(
         PrefabData::open(&root.0),
@@ -295,7 +416,7 @@ fn missing_corrupt_and_rehashed_invalid_json_are_distinct() {
 
 #[test]
 fn manifest_shape_names_the_bad_field() {
-    let (root, original) = export(&[SABER, SLIME], &[]);
+    let (root, original) = export(&[SABER, SLIME], &["edge"]);
     let check = |m: &Value, path: &str| {
         save(&root, m);
         shape(
@@ -313,25 +434,83 @@ fn manifest_shape_names_the_bad_field() {
         *m.pointer_mut(pointer).unwrap() = json!("invalid");
         check(&m, path);
     }
-    let mut reversed = original;
-    reversed["prefabs"].as_array_mut().unwrap().reverse();
-    check(&reversed, "prefabs[1].key");
+    for key in ["a/b", "a b", ""] {
+        let mut m = original.clone();
+        m["prefabs"][0]["key"] = json!(key);
+        check(&m, "prefabs[0].key");
+    }
+    let mut extra = original.clone();
+    extra["future"] = Value::Null;
+    check(&extra, "future");
+    let mut missing = original.clone();
+    missing.as_object_mut().unwrap().remove("prefabs").unwrap();
+    check(&missing, "prefabs");
+    let mut duplicate = original.clone();
+    duplicate["prefabs"][1] = duplicate["prefabs"][0].clone();
+    check(&duplicate, "prefabs[1].key");
+    for i in [1, 2] {
+        let mut reversed = original.clone();
+        reversed["prefabs"].as_array_mut().unwrap().swap(0, i);
+        check(&reversed, "prefabs[1].key");
+    }
+}
+
+#[track_caller]
+fn record_shape(record: &Value, path: &str) {
+    let (root, result) = open_saber(record);
+    shape(result, &root.0.join(format!("enemy/{SABER}.json")), path);
+}
+
+#[test]
+fn hierarchy_requires_ordered_links_one_transform_and_connected_objects() {
+    let mut components = saber();
+    components[0][2][0].as_array_mut().unwrap().swap(0, 1);
+    record_shape(&components, "objects[0].GameObject.m_Component[]");
+    let mut children = saber();
+    children[1][2][4].as_array_mut().unwrap().swap(0, 1);
+    record_shape(&children, "objects[6].GameObject");
+    let mut duplicate = saber();
+    duplicate_root_component(&mut duplicate, 1);
+    record_shape(&duplicate, "objects[0].GameObject.m_Component");
+    let mut disconnected = saber();
+    let extra: Vec<Value> =
+        serde_json::from_str(PREFABS.tile_record("tile_floor").unwrap()).unwrap();
+    disconnected.as_array_mut().unwrap().extend(extra);
+    record_shape(&disconnected, "");
 }
 
 #[test]
 fn rehashed_bad_fields_and_parent_are_record_shape_errors() {
+    let source = saber();
     for (pointer, bad, path) in [
         (
             "/2/2/36",
             json!("3F800000"),
             "objects[2].Torappu.Battle.Enemy._delayToBorn",
         ),
+        (
+            "/2/2/36",
+            json!("0000000"),
+            "objects[2].Torappu.Battle.Enemy._delayToBorn",
+        ),
+        ("/2/1", json!("Undeclared"), "objects[2]"),
+        ("/2/0", json!(0), "objects[2]"),
+        ("/2/0", source[1][0].clone(), "objects[2]"),
+        (
+            "/2/2/4",
+            json!([0, source[8][0], 0]),
+            "objects[2].Torappu.Battle.Enemy._animator",
+        ),
+        (
+            "/7/2/5",
+            json!([0, source[22][0]]),
+            "objects[7].Transform.m_Father",
+        ),
         ("/4/2/1", json!("0"), "objects[4].Rigidbody2D.m_BodyType"),
         ("/7/2/5", json!([0, 0]), "objects[7].Transform.m_Father"),
     ] {
         let mut record = saber();
         *record.pointer_mut(pointer).unwrap() = bad;
-        let (root, result) = open_saber(&record);
-        shape(result, &root.0.join(format!("enemy/{SABER}.json")), path);
+        record_shape(&record, path);
     }
 }

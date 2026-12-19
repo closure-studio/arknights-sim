@@ -113,8 +113,10 @@ fn k1_admitted_signatures_and_components_are_witnessed_by_spawns() {
             .unwrap_or_else(|e| panic!("K1(a) {key}: {e}"));
     }
     // fin:876–887,913–914: read the signature directly from schema slots, not the loader's rendered input.
-    let schema: Vec<Value> =
-        serde_json::from_slice(&std::fs::read("prefab_data/schema.json").unwrap()).unwrap();
+    let schema: Vec<Value> = serde_json::from_slice(
+        &std::fs::read(format!("{}/schema.json", common::PREFAB_DIR)).unwrap(),
+    )
+    .unwrap();
     let mut admitted = BTreeMap::new();
     for key in PREFABS
         .enemy_keys()

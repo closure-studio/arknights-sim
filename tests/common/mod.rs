@@ -8,8 +8,23 @@ use std::sync::{
 };
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data");
+pub(super) const PREFAB_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/prefab_data");
 pub(super) static PREFABS: LazyLock<PrefabData> =
-    LazyLock::new(|| PrefabData::open(Path::new("prefab_data")).unwrap());
+    LazyLock::new(|| PrefabData::open(Path::new(PREFAB_DIR)).unwrap());
+
+#[allow(dead_code)]
+pub(super) mod export;
+
+// ac6ae7b:docs/evidence/stage/prefab_table.txt, old admitted census; common::fnv1a64
+// over each complete `enemy <key> ...` line without LF. No dependency on that file at test time.
+#[allow(dead_code)]
+pub(super) fn census() -> impl Iterator<Item = (&'static str, u64)> {
+    include_str!("admitted.txt").lines().map(|line| {
+        let (key, hash) = line.split_once(' ').unwrap();
+        (key, u64::from_str_radix(hash, 16).unwrap())
+    })
+}
+
 pub(super) const STAGES: &str = "excel/stage_table.json";
 pub(super) const DB: &str = "levels/enemydata/enemy_database.json";
 pub(super) const STORIES: &str = "excel/story_table.json";

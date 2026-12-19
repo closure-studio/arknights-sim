@@ -1,7 +1,5 @@
 mod common;
-#[path = "common/export.rs"]
-mod export;
-use export::{export, replace, save};
+use common::export::{duplicate_root_component, export, replace, save};
 
 use arknights_sim::stage::{GameData, GridPosition, LoadError, PrefabData, RouteMap, Stage};
 use common::{
@@ -10,7 +8,7 @@ use common::{
 };
 use serde_json::{Value, json};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[test]
 fn exactly_eighteen_stages_load() {
@@ -76,11 +74,7 @@ fn reject(cut: &Value, prefabs: &PrefabData, file: &str, path: &str) -> &'static
     let case = cut[file]
         .get(path)
         .map_or_else(|| path.to_owned(), |v| format!("{path}={v}"));
-    let expected = if file.starts_with("prefab_data/") {
-        PathBuf::from(file)
-    } else {
-        root.0.join(file)
-    };
+    let expected = root.0.join(file);
     match root.load(prefabs).map(|_| ()) {
         Err(LoadError::Unsupported {
             file,
@@ -289,6 +283,7 @@ fn tiles_require_both_a_plain_prefab_and_a_runtime_witness() {
     let mut cut = CUT.clone();
     for (key, rule) in [
         ("tile_hole", PLAIN),
+        ("edge", PLAIN),
         ("tile_telin", "require a tile key witnessed at runtime"),
         ("tile_missing", "require a tile prefab"),
     ] {
@@ -554,7 +549,7 @@ fn spawn_requires_an_admitted_prefab() {
     reject(
         &cut,
         &PREFABS,
-        "prefab_data/enemy/enemy_1009_lurker.json",
+        &format!("{}/enemy/{LURKER}.json", common::PREFAB_DIR),
         "enemy enemy_1009_lurker components Torappu.Battle.Abilities.AdvancedCompoundToggleChecker",
     );
     let missing: Value =
@@ -563,7 +558,7 @@ fn spawn_requires_an_admitted_prefab() {
         reject(
             &missing,
             &PREFABS,
-            "prefab_data/manifest.json",
+            &format!("{}/manifest.json", common::PREFAB_DIR),
             "enemy enemy_missing"
         ),
         "SPAWN requires an enemy prefab"
@@ -594,8 +589,11 @@ fn edited(key: &str, edit: impl FnOnce(&mut Value)) -> PrefabData {
         .or_else(|| PREFABS.tile_record(key))
         .unwrap();
     let mut record: Value = serde_json::from_str(text).unwrap();
+    let before = record.to_string();
     edit(&mut record);
-    replace(&root, entry, &record.to_string());
+    let changed = record.to_string();
+    assert_ne!(before, changed, "{key}");
+    replace(&root, entry, &changed);
     save(&root, &manifest);
     PrefabData::open(&root.0).unwrap()
 }
@@ -603,10 +601,20 @@ fn edited(key: &str, edit: impl FnOnce(&mut Value)) -> PrefabData {
 #[test]
 fn plain_tile_requires_matching_key_single_node_class_and_zero_heights() {
     // Tile._tileKey, _height, _locateHeightOffset in schema order.
-    for (slot, bad) in [(4, "tile_floor"), (5, "3f800000"), (6, "3f800000")] {
+    for (slot, bad) in [
+        (4, "tile_floor"),
+        (5, "3f800000"),
+        (5, "80000000"),
+        (6, "3f800000"),
+    ] {
         let data = edited("tile_forbidden", |r| r[2][2][slot] = json!(bad));
         assert_eq!(reject(&CUT, &data, LEVEL, "mapData.tiles[].tileKey"), PLAIN);
     }
+    let extra = edited("tile_forbidden", |r| duplicate_root_component(r, 2));
+    assert_eq!(
+        reject(&CUT, &extra, LEVEL, "mapData.tiles[].tileKey"),
+        PLAIN
+    );
     let data = edited("tile_forbidden", |r| {
         let mut child: Value =
             serde_json::from_str(PREFABS.tile_record("tile_floor").unwrap()).unwrap();
@@ -955,8 +963,22 @@ fn consumed_edits_change_only_the_owning_input() {
 fn prefab_input_covers_the_whole_spawned_row_only() {
     let before = inputs(&CUT, &PREFABS);
     for (index, key) in [(4, SABER), (5, SLIME)] {
-        let (_, hash) = export::census().find(|(k, _)| *k == key).unwrap();
+        let (_, hash) = common::census().find(|(k, _)| *k == key).unwrap();
         assert_eq!(before[index], (format!("prefab {key}"), hash));
+    }
+    for (pointer, bits) in [
+        ("/1/2/1/1", "00000000"),
+        ("/1/2/1/2", "00000000"),
+        ("/10/2/2/0", "80000000"),
+        ("/13/2/2/0", "80000000"),
+    ] {
+        let data = edited(SABER, |r| *r.pointer_mut(pointer).unwrap() = json!(bits));
+        changed(
+            pointer,
+            &before,
+            &inputs(&CUT, &data),
+            &["prefab enemy_1002_nsabr"],
+        );
     }
     for key in [SLIME, common::DEMON] {
         let data = edited(key, |r| r[1][2][1][0] = json!("00000000"));

@@ -1,20 +1,11 @@
-use crate::common::{PREFABS, Root, fnv1a64};
+use super::{PREFAB_DIR, PREFABS, Root, fnv1a64};
 use serde_json::{Value, json};
 use std::fs;
-
-// ac6ae7b:docs/evidence/stage/prefab_table.txt, old admitted census; common::fnv1a64
-// over each complete `enemy <key> ...` line without LF. No dependency on that file at test time.
-pub fn census() -> impl Iterator<Item = (&'static str, u64)> {
-    include_str!("admitted.txt").lines().map(|line| {
-        let (key, hash) = line.split_once(' ').unwrap();
-        (key, u64::from_str_radix(hash, 16).unwrap())
-    })
-}
 
 // Keep only the real records used by the case, so an unrelated file cannot fail first.
 pub fn export(enemies: &[&str], tiles: &[&str]) -> (Root, Value) {
     let root = Root::new();
-    let schema = fs::read("prefab_data/schema.json").unwrap();
+    let schema = fs::read(format!("{PREFAB_DIR}/schema.json")).unwrap();
     fs::write(root.0.join("schema.json"), &schema).unwrap();
     let mut entries = Vec::new();
     for (kind, keys) in [("enemy", enemies), ("tile", tiles)] {
@@ -37,6 +28,15 @@ pub fn export(enemies: &[&str], tiles: &[&str]) -> (Root, Value) {
         "prefabs": entries,
     });
     (root, manifest)
+}
+
+pub fn duplicate_root_component(record: &mut Value, index: usize) {
+    let mut component = record[index].clone();
+    component[0] = json!(1);
+    let links = record[0][2][0].as_array_mut().unwrap();
+    links.push(json!([[0, 1]]));
+    let position = links.len();
+    record.as_array_mut().unwrap().insert(position, component);
 }
 
 pub fn replace(root: &Root, entry: &mut Value, text: &str) {
