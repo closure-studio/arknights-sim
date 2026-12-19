@@ -8,6 +8,21 @@ use super::{Fp, LegacyRandom, PlayerSide};
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.
 pub(crate) const FIXED_DELTA_TIME_FP: Fp = Fp::from_float(f32::from_bits(0x3D08_8880));
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameResult {
+    Win,
+    Lose,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SchedulerCounts {
+    pub wave_enemies: usize,
+    pub final_enemies: usize,
+    pub spawned_enemies_cnt: u32,
+    pub spawned_waves_cnt: u32,
+    pub finished_enemies_cnt: u32,
+}
+
 /// BattleController owns the simulation state for one battle and advances it in OnTick (RVA 0x26D921C).
 #[derive(Clone)]
 pub struct BattleController {
