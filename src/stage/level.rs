@@ -2,7 +2,7 @@ use super::map::TileMap;
 use super::prefab::Prefab;
 use super::read::{Dict, Field, Object, Result, json, shape, unsupported};
 use super::route::{self, Checkpoint, Route, Tables};
-use super::{Digest, GridPosition, LoadError, PrefabTable};
+use super::{Digest, GridPosition, LoadError, PrefabData};
 use crate::engine::{FIXED_DELTA_TIME_FP, Fp};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -187,7 +187,7 @@ impl GameData {
             .keys()
             .map(|k| k.to_lowercase())
             .collect();
-        // Rendering only; tile classes come from the prefab table.
+        // Rendering only; tile classes come from prefab data.
         table.ignore(&[
             "effectBlacklist",
             "miscConfig",
@@ -403,7 +403,7 @@ impl Stage {
         &self.inputs
     }
 
-    pub fn load(data: &GameData, stage_id: &str, prefabs: &PrefabTable) -> Result<Stage> {
+    pub fn load(data: &GameData, stage_id: &str, prefabs: &PrefabData) -> Result<Stage> {
         let row_pin = Digest::new();
         let (file, value) = data.read_level(stage_id, &row_pin)?;
         let pin = Digest::new();
@@ -480,7 +480,7 @@ impl Stage {
         for (key, (_, digest)) in &templates {
             stage.inputs.push((format!("enemy {key}"), *digest));
         }
-        // Admission is last: every table rejection is a structurally supported stage.
+        // Admission is last: every prefab rejection is a structurally supported stage.
         for (key, (enemy, _)) in templates {
             let (prefab, digest) = prefabs.enemy(&key)?;
             stage.inputs.push((format!("prefab {key}"), digest));
@@ -652,16 +652,15 @@ fn level_rules(level: &mut Object<'_>) -> Result<()> {
     Ok(())
 }
 
-fn tile_map(field: Field<'_>, prefabs: &PrefabTable) -> Result<TileMap> {
+fn tile_map(field: Field<'_>, prefabs: &PrefabData) -> Result<TileMap> {
     let mut o = field.object()?;
     let mut tiles = Vec::new();
     for t in o.get("tiles")?.items()? {
         let mut tile = t.object()?;
         let key = tile.get("tileKey")?;
         let admitted = prefabs
-            .tiles
-            .get(key.string()?)
-            .ok_or_else(|| key.reject("require a tile prefab row"))?;
+            .tile(key.string()?)
+            .ok_or_else(|| key.reject("require a tile prefab"))?;
         admitted.map_err(|rule| key.reject(rule))?;
         for name in ["blackboard", "effects"] {
             Neutral::Null.check(&tile.get(name)?)?;

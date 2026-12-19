@@ -1,12 +1,12 @@
 use arknights_sim::engine::BattleController;
-use arknights_sim::stage::{GameData, LoadError, PrefabTable, Stage};
+use arknights_sim::stage::{GameData, PrefabData, Stage};
 use arknights_sim::trace::{Trace, compare};
 use std::error::Error;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-fn replay(path: &Path, data: &GameData, prefabs: &PrefabTable) -> Result<bool, Box<dyn Error>> {
+fn replay(path: &Path, data: &GameData, prefabs: &PrefabData) -> Result<bool, Box<dyn Error>> {
     let reference = Trace::parse(&fs::read_to_string(path)?)?;
     let header = &reference.header;
     let id = &header.stage_id;
@@ -41,15 +41,13 @@ fn replay(path: &Path, data: &GameData, prefabs: &PrefabTable) -> Result<bool, B
 
 fn main() -> Result<ExitCode, Box<dyn Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let [root, table, _, ..] = args.as_slice() else {
-        return Err("usage: stage_replay <data root> <prefab table> <reference.trace>...".into());
+    let [root, dir, _, ..] = args.as_slice() else {
+        return Err(
+            "usage: stage_replay <data root> <prefab data dir> <reference.trace>...".into(),
+        );
     };
     let data = GameData::open(Path::new(root))?;
-    let text = fs::read_to_string(table).map_err(|source| LoadError::Read {
-        path: table.into(),
-        source,
-    })?;
-    let prefabs = PrefabTable::parse(&text)?;
+    let prefabs = PrefabData::open(Path::new(dir))?;
     let mut status = ExitCode::SUCCESS;
     for path in &args[2..] {
         let path = Path::new(path);

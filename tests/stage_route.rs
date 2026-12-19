@@ -1,7 +1,7 @@
 mod common;
 
 use arknights_sim::stage::{GridPosition, RouteMap, RouteNode, Stage};
-use common::{ID, MIRROR, TABLE, fnv1a64};
+use common::{ID, MIRROR, PREFABS, fnv1a64};
 use std::fmt::Write;
 
 fn pos(row: i32, col: i32) -> GridPosition {
@@ -10,7 +10,7 @@ fn pos(row: i32, col: i32) -> GridPosition {
 
 #[test]
 fn route_two_preserves_fifo_ties_and_in_place_smoothing() {
-    let stage = Stage::load(&MIRROR, ID, &TABLE).unwrap();
+    let stage = Stage::load(&MIRROR, ID, &PREFABS).unwrap();
     for (at, next, distance) in [
         (pos(2, 8), Some(pos(2, 7)), 11),
         (pos(2, 7), Some(pos(3, 5)), 10),
@@ -43,7 +43,7 @@ fn route_two_preserves_fifo_ties_and_in_place_smoothing() {
 
 #[test]
 fn placeholder_routes_have_no_maps() {
-    let stage = Stage::load(&MIRROR, ID, &TABLE).unwrap();
+    let stage = Stage::load(&MIRROR, ID, &PREFABS).unwrap();
     for route in [0, 1, 8] {
         for map in maps() {
             for row in 0..6 {
@@ -121,7 +121,7 @@ fn native_route_text_matches_all_fourteen_recordings() {
         ("main_06-01", 11, 7, 51, 3927, 0x117229af7664e19b),
         ("wk_armor_2", 9, 8, 58, 4176, 0xdc9a5f6596127efb),
     ] {
-        let stage = Stage::load(&MIRROR, id, &TABLE).unwrap_or_else(|e| panic!("{id}: {e}"));
+        let stage = Stage::load(&MIRROR, id, &PREFABS).unwrap_or_else(|e| panic!("{id}: {e}"));
         let (text, blocks, nodes) = render(&stage, w, h);
         assert_eq!((blocks, nodes), (maps, count), "{id}");
         let hash = fnv1a64(text.as_bytes());

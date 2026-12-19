@@ -7,11 +7,22 @@ pub(super) type Result<T> = std::result::Result<T, LoadError>;
 pub(super) type Dict = Map<String, Value>;
 
 pub(super) fn json(path: &Path) -> Result<Value> {
+    parse(path, text(path)?.as_bytes())
+}
+
+pub(super) fn text(path: &Path) -> Result<String> {
     let bytes = fs::read(path).map_err(|source| LoadError::Read {
         path: path.into(),
         source,
     })?;
-    serde_json::from_slice(&bytes).map_err(|source| LoadError::Syntax {
+    String::from_utf8(bytes).map_err(|source| LoadError::Syntax {
+        path: path.into(),
+        source: Box::new(source),
+    })
+}
+
+pub(super) fn parse(path: &Path, bytes: &[u8]) -> Result<Value> {
+    serde_json::from_slice(bytes).map_err(|source| LoadError::Syntax {
         path: path.into(),
         source: Box::new(source),
     })
@@ -33,9 +44,9 @@ pub(super) fn unsupported(file: &Path, path: &str, rule: &'static str) -> LoadEr
     }
 }
 
-pub(super) struct Field<'a> {
+pub(super) struct Field<'a, P = String> {
     pub(super) file: &'a Path,
-    pub(super) path: String,
+    pub(super) path: P,
     pub(super) name: &'static str,
     pub(super) value: &'a Value,
     pub(super) pin: Option<&'a Digest>,
@@ -58,10 +69,6 @@ impl<'a> Field<'a> {
         }
     }
 
-    pub(super) fn shape(&self, expected: &'static str) -> LoadError {
-        shape(self.file, self.path.clone(), expected)
-    }
-
     pub(super) fn reject(&self, rule: &'static str) -> LoadError {
         unsupported(self.file, &self.path, rule)
     }
@@ -73,6 +80,19 @@ impl<'a> Field<'a> {
     pub(super) fn unpinned(mut self) -> Self {
         self.pin = None;
         self
+    }
+}
+
+impl<'a, P: std::fmt::Display> Field<'a, P> {
+    pub(super) fn shape(&self, expected: &'static str) -> LoadError {
+        shape(self.file, self.path.to_string(), expected)
+    }
+
+    pub(super) fn array(&self) -> Result<&'a [Value]> {
+        let a = self.value.as_array().ok_or_else(|| self.shape("array"))?;
+        let len = u32::try_from(a.len()).map_err(|_| self.shape("array with u32 length"))?;
+        self.feed(b'a', &len.to_le_bytes());
+        Ok(a)
     }
 
     // Only typed reads add to a pin, in schema order, never JSON member order.
@@ -106,6 +126,26 @@ impl<'a> Field<'a> {
         Ok(n)
     }
 
+    pub(super) fn i64(&self) -> Result<i64> {
+        let n = self
+            .value
+            .as_i64()
+            .ok_or_else(|| self.shape("64-bit integer"))?;
+        self.feed(b'I', &n.to_le_bytes());
+        Ok(n)
+    }
+
+    pub(super) fn bits(&self) -> Result<u32> {
+        let error = || self.shape("binary32 as eight lowercase hex digits");
+        let s = self.value.as_str().ok_or_else(error)?;
+        if s.len() != 8 || !s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err(error());
+        }
+        let n = u32::from_str_radix(s, 16).map_err(|_| error())?;
+        self.feed(b'F', &n.to_le_bytes());
+        Ok(n)
+    }
+
     pub(super) fn float(&self) -> Result<f32> {
         let n = self.value.as_f64().ok_or_else(|| self.shape("number"))? as f32;
         if !n.is_finite() {
@@ -124,7 +164,9 @@ impl<'a> Field<'a> {
     pub(super) fn dict(&self) -> Result<&'a Dict> {
         self.value.as_object().ok_or_else(|| self.shape("object"))
     }
+}
 
+impl<'a> Field<'a> {
     pub(super) fn object(self) -> Result<Object<'a>> {
         let fields = self.dict()?;
         self.feed(b'o', &[1]);
@@ -136,9 +178,7 @@ impl<'a> Field<'a> {
     }
 
     pub(super) fn items(&self) -> Result<impl ExactSizeIterator<Item = Field<'a>> + use<'a>> {
-        let a = self.value.as_array().ok_or_else(|| self.shape("array"))?;
-        let len = u32::try_from(a.len()).map_err(|_| self.shape("array with u32 length"))?;
-        self.feed(b'a', &len.to_le_bytes());
+        let a = self.array()?;
         let path = format!("{}[]", self.path);
         let (file, pin) = (self.file, self.pin);
         Ok(a.iter().map(move |value| Field {
