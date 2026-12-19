@@ -400,6 +400,24 @@ fn rejects_unsupported_routes_and_unreachable_legs() {
 }
 
 #[test]
+fn used_route_spawn_jitter_is_at_most_half_a_cell_per_axis() {
+    // L2, R3 design ruling §2.5: the upper bound is inclusive on both axes.
+    for axis in ["x", "y"] {
+        let mut cut = CUT.clone();
+        eprintln!("L2 routes[2].spawnRandomRange.{axis}=0.6");
+        cut[LEVEL]["routes"][2]["spawnRandomRange"][axis] = json!(0.6);
+        assert_eq!(
+            reject(&cut, &TABLE, LEVEL, "routes[].spawnRandomRange"),
+            "require x and y at most 0.5",
+            "L2 {axis}=0.6"
+        );
+    }
+    let mut cut = CUT.clone();
+    cut[LEVEL]["routes"][2]["spawnRandomRange"] = json!({"x":0.5,"y":0.5});
+    Root::write(&cut).load(&TABLE).expect("L2 x=y=0.5");
+}
+
+#[test]
 fn null_checkpoints_leave_only_the_target_map() {
     let mut cut = CUT.clone();
     cut[LEVEL]["routes"][2]["checkpoints"] = Value::Null;
