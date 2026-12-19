@@ -1,83 +1,9 @@
-use super::{Digest, LoadError};
-use std::collections::BTreeMap;
-
-const FILE: &str = "<prefab table>";
-const COLUMNS: [&str; 28] = [
-    "prefabKey",
-    "rootScripts",
-    "rootComponents",
-    "rootActive",
-    "rootRotation",
-    "rootScale",
-    "delayToBorn",
-    "onlyDelayToBornOnTileStart",
-    "idleWhenBorn",
-    "canNotExit",
-    "useSpecificReachExitAnim",
-    "useSpecificDeadAnim",
-    "alwaysCheckCurrentPoint",
-    "useSpineLikeHeightUpdate",
-    "steeringFactor",
-    "maxSteeringForce",
-    "halfBodyWidth",
-    "height",
-    "blockVolume",
-    "bodyType",
-    "mass",
-    "collider",
-    "animator",
-    "mount",
-    "holder",
-    "holderPosition",
-    "belowHolder",
-    "components",
-];
-
-// Signed zeros distinguish signatures, unlike the identity checks on transforms.
-// steering, force, holder x/y, height, body type; shared fields are checked alongside.
-const REPLAYED_SIGNATURES: [[u32; 6]; 4] = [
-    [0x41000000, 0x41200000, 0, 0xbe4ccccd, 0, 0],
-    [0x41000000, 0x41200000, 0, 0xbe4e6450, 0, 0],
-    [0x41000000, 0x41200000, 0x3c23d70a, 0xbe4ccccd, 0, 0],
-    [0x41a00000, 0x42c80000, 0, 0, 0x3f99999a, 1],
-];
-const REPLAYED_CLASSES: [&str; 23] = [
-    "CapsuleCollider2D",
-    "CircleCollider2D",
-    "MeshFilter",
-    "MeshRenderer",
-    "Rigidbody2D",
-    "Spine.Unity.BoneFollower",
-    "Spine.Unity.SkeletonAnimation",
-    "SpriteRenderer",
-    "Torappu.Battle.Abilities.EmptyAnimatedAbility",
-    "Torappu.Battle.Abilities.MeleeAttack",
-    "Torappu.Battle.Abilities.NoPreOneshotAnimation",
-    "Torappu.Battle.Abilities.RangedAttack",
-    "Torappu.Battle.Abilities.UberEffectEmitter",
-    "Torappu.Battle.AdvancedSelector",
-    "Torappu.Battle.CircleRange",
-    "Torappu.Battle.Enemy",
-    "Torappu.Battle.FaceSwitcher",
-    "Torappu.Battle.MoveController",
-    "Torappu.Battle.SelectorTrigger",
-    "Torappu.Battle.ShadowController",
-    "Torappu.Battle.SingleSpineAnimator",
-    "Torappu.Battle.UnitMode",
-    "Transform",
-];
-
-const WITNESSED_TILES: [&str; 9] = [
-    "tile_road",
-    "tile_floor",
-    "tile_wall",
-    "tile_forbidden",
-    "tile_start",
-    "tile_end",
-    "tile_flystart",
-    "tile_fence",
-    "tile_empty",
-];
+use super::Digest;
+use super::admission::{self, Rejection};
+use super::read::{self, Field, Result, shape, unsupported};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Prefab {
@@ -87,355 +13,513 @@ pub(crate) struct Prefab {
     pub(crate) holder: (f32, f32),
 }
 
-struct Rejection {
-    column: String,
-    rule: &'static str,
+struct Record<T> {
+    text: String,
+    verdict: T,
 }
 
-pub struct PrefabTable {
-    enemies: BTreeMap<String, Result<(Prefab, u64), Rejection>>,
-    pub(super) tiles: BTreeMap<String, Result<(), &'static str>>,
+type EnemyVerdict = std::result::Result<(Prefab, u64), Rejection>;
+type TileVerdict = std::result::Result<(), &'static str>;
+
+pub struct PrefabData {
+    dir: PathBuf,
+    enemies: BTreeMap<String, Record<EnemyVerdict>>,
+    tiles: BTreeMap<String, Record<TileVerdict>>,
 }
 
-impl PrefabTable {
-    pub fn parse(text: &str) -> Result<Self, LoadError> {
-        let mut table = Self {
+fn checked(file: &Path, digest: Field<'_>) -> Result<(String, Value)> {
+    let bytes = read::bytes(file)?;
+    let hash = Digest::new();
+    hash.feed(&bytes);
+    if digest.string()? != format!("{:016x}", hash.0.get()) {
+        return Err(digest.shape("matching FNV-1a64 as 16 lowercase hex digits"));
+    }
+    let value = read::parse(file, &bytes)?;
+    let text = String::from_utf8(bytes).map_err(|source| super::LoadError::Syntax {
+        path: file.into(),
+        source: Box::new(source),
+    })?;
+    Ok((text, value))
+}
+
+fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Result<(&'a str, &'a str, Field<'a>)> {
+    let mut item = item.object()?;
+    let field = item.get("kind")?;
+    let kind = field.string()?;
+    if !matches!(kind, "enemy" | "tile") {
+        return Err(field.shape("enemy or tile"));
+    }
+
+    let name = item.get("key")?;
+    let key = name.string()?;
+    if key.is_empty()
+        || key.contains(['/', '\\', ':'])
+        || key.contains(char::is_whitespace)
+        || key.contains(char::is_control)
+    {
+        return Err(name.shape("nonempty prefab key without separators, controls or whitespace"));
+    }
+    if (kind, key) <= last {
+        return Err(name.shape("strictly increasing (kind, key)"));
+    }
+
+    let digest = item.get("fnv1a64")?;
+    item.ignore(&["bundle"]);
+    item.close()?;
+    Ok((kind, key, digest))
+}
+
+impl PrefabData {
+    pub fn open(dir: &Path) -> Result<Self> {
+        let manifest = dir.join("manifest.json");
+        let value = read::json(&manifest)?;
+        let mut m = Field::root(&manifest, &value, None).object()?;
+        let format = m.get("format")?;
+        if format.string()? != "arknights-sim-prefab-data 1" {
+            return Err(format.shape("arknights-sim-prefab-data 1"));
+        }
+        let schema_file = dir.join("schema.json");
+        let (_, types) = checked(&schema_file, m.get("schema")?)?;
+        let schema = schema(Field::root(&schema_file, &types, None))?;
+        let entries = m.get("prefabs")?.items()?;
+        m.ignore(&["resource", "source", "bundles", "unread"]);
+        m.close()?;
+        let mut data = Self {
+            dir: dir.into(),
             enemies: BTreeMap::new(),
             tiles: BTreeMap::new(),
         };
-        let mut lines = text.split_inclusive('\n').enumerate();
-        let headers = [
-            "arknights-sim-prefab-table 1",
-            "resource <version>",
-            "columns enemy <28 enemy columns>",
-            "columns tile prefab tileKey nodes components height locateHeightOffset",
-        ];
-        for (i, expected) in headers.into_iter().enumerate() {
-            let line = lines
-                .next()
-                .and_then(|(_, s)| s.strip_suffix('\n'))
-                .ok_or_else(|| shape(i, expected))?;
-            let valid = match i {
-                1 => line
-                    .strip_prefix("resource ")
-                    .is_some_and(|s| !s.is_empty() && !s.contains(char::is_whitespace)),
-                2 => line
-                    .strip_prefix("columns enemy ")
-                    .is_some_and(|s| s.split(' ').eq(COLUMNS)),
-                _ => line == expected,
-            };
-            if !valid {
-                return Err(shape(i, expected));
+        let mut last = ("", "");
+        for (i, mut item) in entries.enumerate() {
+            item.path = format!("prefabs[{i}]");
+            let (kind, key, digest) = entry(item, last)?;
+            last = (kind, key);
+            let file = dir.join(kind).join(format!("{key}.json"));
+            let (text, value) = checked(&file, digest)?;
+            let hierarchy = hierarchy(Field::root(&file, &value, None), &schema)?;
+            if kind == "enemy" {
+                data.enemies.insert(
+                    key.into(),
+                    Record {
+                        text,
+                        verdict: admission::enemy(key, &hierarchy),
+                    },
+                );
+            } else {
+                data.tiles.insert(
+                    key.into(),
+                    Record {
+                        text,
+                        verdict: admission::tile(key, &hierarchy),
+                    },
+                );
             }
         }
-        let mut last_enemy = "";
-        let mut last_tile = "";
-        for (i, line) in lines {
-            let line = line
-                .strip_suffix('\n')
-                .ok_or_else(|| shape(i, "LF line ending"))?;
-            let tokens: Vec<_> = line.split(' ').collect();
-            match tokens.as_slice() {
-                ["enemy", fields @ ..] if last_tile.is_empty() => {
-                    let row: &[&str; 28] = fields
-                        .try_into()
-                        .map_err(|_| shape(i, "28 enemy columns"))?;
-                    if row[0] <= last_enemy {
-                        return Err(shape(i, "strictly increasing enemy key"));
-                    }
-                    check_enemy(row).map_err(|expected| shape(i, expected))?;
-                    last_enemy = row[0];
-                    let result = admit(row).map(|prefab| {
-                        let digest = Digest::new();
-                        digest.feed(line.as_bytes());
-                        (prefab, digest.0.get())
-                    });
-                    table.enemies.insert(row[0].to_owned(), result);
-                }
-                ["tile", key, tile, nodes, classes, height, offset] => {
-                    if *key <= last_tile {
-                        return Err(shape(i, "strictly increasing tile key"));
-                    }
-                    last_tile = key;
-                    let absent = (*tile, *height, *offset) == ("-", "-", "-");
-                    if !name(key)
-                        || !decimal(nodes)
-                        || !components(classes)
-                        || !(absent || name(tile) && bits(height) && bits(offset))
-                    {
-                        return Err(shape(
-                            i,
-                            "tile key, serialized key, node count, components and two binary32 values (missing tile fields: -)",
-                        ));
-                    }
-                    let base = key == tile
-                        && *nodes == "1"
-                        && *classes == "Torappu.Battle.Tile,Transform"
-                        && *height == "00000000"
-                        && *offset == "00000000";
-                    let result = if !base {
-                        Err("require a single base Tile with matching key and zero heights")
-                    } else if !WITNESSED_TILES.contains(key) {
-                        Err("require a tile key witnessed at runtime")
-                    } else {
-                        Ok(())
-                    };
-                    table.tiles.insert((*key).to_owned(), result);
-                }
-                _ => {
-                    return Err(shape(
-                        i,
-                        "enemy rows followed by tile rows, one space between columns",
-                    ));
-                }
-            }
-        }
-        Ok(table)
+        Ok(data)
     }
 
     pub fn enemy_keys(&self) -> impl Iterator<Item = &str> {
         self.enemies.keys().map(String::as_str)
     }
 
-    pub fn admit_enemy(&self, prefab_key: &str) -> Result<(), LoadError> {
+    pub fn admit_enemy(&self, prefab_key: &str) -> Result<()> {
         self.enemy(prefab_key).map(|_| ())
     }
 
-    pub(super) fn enemy(&self, key: &str) -> Result<(Prefab, u64), LoadError> {
-        match self.enemies.get(key) {
-            Some(Ok(row)) => Ok(*row),
-            Some(Err(e)) => Err(LoadError::Unsupported {
-                file: FILE.into(),
-                path: format!("enemy {key} {}", e.column),
-                rule: e.rule,
-            }),
-            None => Err(LoadError::Unsupported {
-                file: FILE.into(),
-                path: format!("enemy {key}"),
-                rule: "SPAWN requires an enemy row",
-            }),
-        }
+    pub fn enemy_record(&self, key: &str) -> Option<&str> {
+        self.enemies.get(key).map(|r| r.text.as_str())
+    }
+
+    pub fn tile_record(&self, key: &str) -> Option<&str> {
+        self.tiles.get(key).map(|r| r.text.as_str())
+    }
+
+    pub(super) fn tile(&self, key: &str) -> Option<TileVerdict> {
+        self.tiles.get(key).map(|r| r.verdict)
+    }
+
+    pub(super) fn enemy(&self, key: &str) -> Result<(Prefab, u64)> {
+        let record = self.enemies.get(key).ok_or_else(|| {
+            unsupported(
+                &self.dir.join("manifest.json"),
+                &format!("enemy {key}"),
+                "SPAWN requires an enemy prefab",
+            )
+        })?;
+        record.verdict.as_ref().copied().map_err(|e| {
+            unsupported(
+                &self.dir.join("enemy").join(format!("{key}.json")),
+                &format!("enemy {key} {}", e.column),
+                e.rule,
+            )
+        })
     }
 }
 
-fn shape(index: usize, expected: &'static str) -> LoadError {
-    LoadError::Shape {
-        file: FILE.into(),
-        path: format!("line {}", index + 1),
-        expected,
-    }
+struct Type<'a> {
+    mono: bool,
+    tree: &'a Value,
 }
 
-fn name(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-}
-
-fn decimal(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())
-}
-
-fn hex(s: &str, size: usize) -> bool {
-    s.len() == size && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-fn bits(s: &str) -> bool {
-    hex(s, 8)
-}
-fn flag(s: &str) -> bool {
-    matches!(s, "0" | "1")
-}
-fn zero(s: &str) -> bool {
-    matches!(s, "00000000" | "80000000")
-}
-
-fn vector(s: &str, size: usize) -> bool {
-    let mut parts = s.split(',');
-    (0..size).all(|_| parts.next().is_some_and(bits)) && parts.next().is_none()
-}
-
-fn components(s: &str) -> bool {
-    let mut last = "";
-    for class in s.split(',') {
-        if class <= last
-            || !(class.split('.').all(name)
-                || class.strip_prefix("md4:").is_some_and(|id| hex(id, 32)))
+fn schema(root: Field<'_>) -> Result<BTreeMap<&str, Type<'_>>> {
+    let mut types = BTreeMap::new();
+    for item in root.items()? {
+        let mut o = item.object()?;
+        let key = o.get("type")?;
+        let name = key.string()?;
+        if name.is_empty()
+            || types
+                .last_key_value()
+                .is_some_and(|(&prev, _)| prev >= name)
         {
-            return false;
+            return Err(key.shape("strictly increasing nonempty type key"));
         }
-        last = class;
+        let mono = o.get("class")?.string()? == "MonoBehaviour";
+        let tree = o.get("tree")?.value;
+        o.ignore(&["script", "assembly"]);
+        o.close()?;
+        types.insert(name, Type { mono, tree });
     }
-    true
+    Ok(types)
 }
 
-fn collider(s: &str) -> bool {
-    let mut parts = s.split(':');
-    let (Some(kinds), Some(radius), Some(trigger), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return false;
-    };
-    if kinds != "none"
-        && !kinds
-            .split('+')
-            .all(|k| name(k) && k.ends_with("Collider2D"))
-    {
-        return false;
+// Borrow only the schema node for the current positional field.
+struct Slot<'a> {
+    field: Field<'a>,
+    node: &'a Value,
+}
+
+impl<'a> Slot<'a> {
+    fn get(&self, name: &'static str) -> Result<Self> {
+        let path = format!("{}.{name}", self.field.path);
+        let file = self.field.file;
+        let (i, node) = self.node[3]
+            .as_array()
+            .and_then(|fields| fields.iter().enumerate().find(|(_, n)| n[1] == name))
+            .ok_or_else(|| shape(file, path.clone(), "named schema field"))?;
+        let value = self
+            .field
+            .value
+            .get(i)
+            .ok_or_else(|| shape(file, path.clone(), "positional field"))?;
+        Ok(Self {
+            field: Field {
+                path,
+                name,
+                ..Field::root(file, value, None)
+            },
+            node,
+        })
     }
-    if kinds.split('+').any(|k| k == "CircleCollider2D") {
-        bits(radius) && flag(trigger)
-    } else {
-        radius == "-" && trigger == "-"
+
+    fn typed(&self, ty: &'static str) -> Result<&Field<'a>> {
+        if self.node[0] != ty {
+            return Err(self.field.shape(ty));
+        }
+        Ok(&self.field)
+    }
+
+    fn elements(&self) -> Result<impl Iterator<Item = Slot<'a>> + use<'a>> {
+        let array = &self.node[3][0];
+        if array[0] != "Array" {
+            return Err(self.field.shape("schema array"));
+        }
+        let node = &array[3][1];
+        Ok(self.field.items()?.map(move |field| Slot { field, node }))
+    }
+
+    fn bits(&self, name: &'static str) -> Result<u32> {
+        self.get(name)?.typed("float")?.bits()
+    }
+
+    fn vector<const N: usize>(&self, axes: [&'static str; N]) -> Result<[u32; N]> {
+        let mut bits = [0; N];
+        for (dst, axis) in bits.iter_mut().zip(axes) {
+            *dst = self.bits(axis)?;
+        }
+        Ok(bits)
+    }
+
+    fn flag(&self, name: &'static str) -> Result<u8> {
+        let slot = self.get(name)?;
+        u8::try_from(slot.typed("UInt8")?.int()?).map_err(|_| slot.field.shape("UInt8 integer"))
+    }
+
+    fn pointer(&self) -> Result<(i32, i64)> {
+        if !self.node[0]
+            .as_str()
+            .is_some_and(|t| t.starts_with("PPtr<"))
+            || self.field.items()?.len() != 2
+        {
+            return Err(self.field.shape("PPtr [m_FileID,m_PathID]"));
+        }
+        Ok((
+            self.get("m_FileID")?.typed("int")?.int()?,
+            self.get("m_PathID")?.typed("SInt64")?.i64()?,
+        ))
+    }
+
+    fn local(&self, ids: &HashMap<i64, usize>) -> Result<Option<usize>> {
+        Ok(match self.pointer()? {
+            (0, id) => ids.get(&id).copied(),
+            _ => None,
+        })
+    }
+
+    fn required(&self, ids: &HashMap<i64, usize>) -> Result<usize> {
+        self.local(ids)?
+            .ok_or_else(|| self.field.shape("local hierarchy reference"))
     }
 }
 
-fn link(s: &str) -> bool {
-    let Some((key, transform)) = s.split_once('=') else {
-        return false;
-    };
-    // The row, link and assignment splits already exclude space, ';' and '='.
-    if key.is_empty() || key.contains([',', ':']) {
-        return false;
-    }
-    let Some((pos, rest)) = transform.split_once(":R") else {
-        return vector(transform, 3);
-    };
-    vector(pos, 3)
-        && rest
-            .split_once(":S")
-            .is_some_and(|(r, s)| vector(r, 4) && vector(s, 3))
+pub(super) struct Enemy {
+    pub animator: Option<usize>,
+    pub delay: u32,
+    pub only_delay_on_tile_start: u8,
+    pub idle_when_born: u8,
+    pub cannot_exit: u8,
+    pub specific_exit: u8,
+    pub specific_dead: u8,
+    pub always_check: u8,
+    pub spine_height: u8,
+    pub height: u32,
+    pub block: i32,
 }
 
-fn check_enemy(r: &[&str; 28]) -> Result<(), &'static str> {
-    if !name(r[0]) || !components(r[1]) || !components(r[2]) || !components(r[27]) {
-        return Err("prefab key and ASCII-sorted, comma-separated component names");
-    }
-    if !flag(r[3]) || !r[7..14].iter().all(|s| flag(s)) {
-        return Err("flags 0 or 1");
-    }
-    if !vector(r[4], 4)
-        || !vector(r[5], 3)
-        || !bits(r[6])
-        || !r[14..18].iter().all(|s| bits(s))
-        || !bits(r[20])
-        || !(r[25] == "-,-" || vector(r[25], 2))
-    {
-        return Err("binary32 scalars and vectors in eight lowercase hex digits per component");
-    }
-    if !decimal(r[18]) || !decimal(r[19]) {
-        return Err("decimal blockVolume and bodyType");
-    }
-    if !collider(r[21]) {
-        return Err("collider types:radius:trigger (-:- without a circle)");
-    }
-    if !(r[22] == "-" || name(r[22]))
-        || !(r[23] == "-" || r[23].split('/').all(name))
-        || !name(r[24])
-    {
-        return Err("animator, mount path and holder name");
-    }
-    if r[26] != "-" && !r[26].split(';').all(link) {
-        return Err("belowHolder links name=x,y,z with optional :Rx,y,z,w:Sx,y,z, or -");
-    }
-    Ok(())
+pub(super) enum Kind<'a> {
+    Enemy(Enemy),
+    MoveController {
+        steering: u32,
+        force: u32,
+        width: u32,
+    },
+    Rigidbody2D {
+        body: i32,
+        mass: u32,
+    },
+    CircleCollider2D {
+        radius: u32,
+        trigger: bool,
+    },
+    SingleSpineAnimator {
+        skeleton: Option<usize>,
+    },
+    Tile {
+        key: &'a str,
+        height: u32,
+        offset: u32,
+    },
+    Other,
 }
 
-fn number(bits: &str) -> f32 {
-    f32::from_bits(u32::from_str_radix(bits, 16).expect("validated binary32"))
+pub(super) struct Component<'a> {
+    pub name: &'a str,
+    pub mono: bool,
+    pub owner: usize,
+    pub kind: Kind<'a>,
 }
 
-fn admit(r: &[&str; 28]) -> Result<Prefab, Rejection> {
-    let rotation = r[4]
-        .strip_suffix(",3f800000")
-        .is_some_and(|xyz| xyz.split(',').all(zero));
-    let identity = r[26].split(';').all(|s| {
-        s.split_once('=')
-            .is_some_and(|(_, p)| p.split(',').all(zero))
-    });
-    for (col, passes, rule) in [
-        (
-            1,
-            r[1] == "Torappu.Battle.Enemy,Torappu.Battle.MoveController",
-            "1: require Enemy and MoveController only",
-        ),
-        (
-            2,
-            r[2] == "CircleCollider2D,Rigidbody2D",
-            "2: require CircleCollider2D and Rigidbody2D only",
-        ),
-        (3, r[3] == "1", "3: root must be active"),
-        (4, rotation, "4: rotation must be (0,0,0,1)"),
-        (
-            5,
-            r[5] == "3f800000,3f800000,3f800000",
-            "5: scale must be (1,1,1)",
-        ),
-        (6, r[6] == "00000000", "6: birth delay must be +0"),
-        (7, r[7] == "0", "7: require 0"),
-        (8, r[8] == "0", "8: require 0"),
-        (9, r[9] == "0", "9: require 0"),
-        (10, r[10] == "0", "10: require 0"),
-        (11, r[11] == "0", "11: require 0"),
-        (12, r[12] == "0", "12: require 0"),
-        (13, r[13] == "0", "13: require 0"),
-        (
-            22,
-            r[22] == "SingleSpineAnimator",
-            "14: require SingleSpineAnimator",
-        ),
-        (
-            23,
-            r[23] == "Graphic/FaceSwitcher/Spine",
-            "15: require Graphic/FaceSwitcher/Spine",
-        ),
-        (24, r[24] == "Graphic", "16: require Graphic"),
-        (
-            26,
-            identity,
-            "17: require at least one link, all positions zero and no rotation or scale suffix",
-        ),
-    ] {
-        if !passes {
-            return Err(Rejection {
-                column: COLUMNS[col].into(),
-                rule,
+pub(super) struct Node<'a> {
+    pub name: &'a str,
+    pub active: bool,
+    pub parent: Option<usize>,
+    pub position: [u32; 3],
+    pub rotation: [u32; 4],
+    pub scale: [u32; 3],
+}
+
+pub(super) struct Hierarchy<'a> {
+    pub nodes: Vec<Node<'a>>,
+    pub components: BTreeMap<usize, Component<'a>>,
+}
+
+struct Object<'a> {
+    name: &'a str,
+    mono: bool,
+    data: Slot<'a>,
+}
+
+impl<'a> Object<'a> {
+    fn kind(&self, ids: &HashMap<i64, usize>) -> Result<Kind<'a>> {
+        let d = &self.data;
+        Ok(match self.name {
+            "Torappu.Battle.Enemy" => Kind::Enemy(Enemy {
+                animator: d.get("_animator")?.local(ids)?,
+                delay: d.bits("_delayToBorn")?,
+                only_delay_on_tile_start: d.flag("_onlyDelayToBornOnTileStart")?,
+                idle_when_born: d.flag("_idleWhenBorn")?,
+                cannot_exit: d.flag("_canNotExit")?,
+                specific_exit: d.flag("_useSpecificReachExitAnim")?,
+                specific_dead: d.flag("_useSpecificDeadAnim")?,
+                always_check: d.flag("_alwaysCheckCurrentPoint")?,
+                spine_height: d.flag("_useSpineLikeHeightUpdate")?,
+                height: d.bits("_height")?,
+                block: d.get("_blockVolume")?.typed("int")?.int()?,
+            }),
+            "Torappu.Battle.MoveController" => Kind::MoveController {
+                steering: d.bits("_steeringFactor")?,
+                force: d.bits("_maxSteeringForce")?,
+                width: d.bits("_halfBodyWidth")?,
+            },
+            "Rigidbody2D" => Kind::Rigidbody2D {
+                body: d.get("m_BodyType")?.typed("int")?.int()?,
+                mass: d.bits("m_Mass")?,
+            },
+            "CircleCollider2D" => Kind::CircleCollider2D {
+                radius: d.bits("m_Radius")?,
+                trigger: d.get("m_IsTrigger")?.typed("bool")?.bool()?,
+            },
+            "Torappu.Battle.SingleSpineAnimator" => Kind::SingleSpineAnimator {
+                skeleton: d.get("_skeleton")?.local(ids)?,
+            },
+            "Torappu.Battle.Tile" => Kind::Tile {
+                key: d.get("_tileKey")?.typed("string")?.string()?,
+                height: d.bits("_height")?,
+                offset: d.bits("_locateHeightOffset")?,
+            },
+            _ => Kind::Other,
+        })
+    }
+}
+
+struct Objects<'a> {
+    ids: HashMap<i64, usize>,
+    list: Vec<Object<'a>>,
+}
+
+impl<'a> Objects<'a> {
+    fn read(root: &Field<'a>, schema: &BTreeMap<&str, Type<'a>>) -> Result<Self> {
+        let items = root.items()?;
+        let mut ids = HashMap::with_capacity(items.len());
+        let mut list = Vec::with_capacity(items.len());
+        for (i, mut item) in items.enumerate() {
+            item.path = format!("objects[{i}]");
+            let Some([id, key, value]) = item.value.as_array().map(Vec::as_slice) else {
+                return Err(item.shape("[pathID,type,value]"));
+            };
+            let id = Field {
+                value: id,
+                path: format!("{}.pathID", item.path),
+                ..item
+            }
+            .i64()?;
+            if id == 0 || ids.insert(id, i).is_some() {
+                return Err(item.shape("unique nonzero pathID"));
+            }
+            let name = Field {
+                value: key,
+                path: format!("{}.type", item.path),
+                ..item
+            }
+            .string()?;
+            let ty = schema
+                .get(name)
+                .ok_or_else(|| item.shape("type declared in schema"))?;
+            let data = Slot {
+                field: Field {
+                    value,
+                    path: format!("{}.{name}", item.path),
+                    ..item
+                },
+                node: ty.tree,
+            };
+            list.push(Object {
+                name,
+                mono: ty.mono,
+                data,
             });
         }
+        Ok(Self { ids, list })
     }
-    let signature_error = || Rejection {
-        column: "signature".into(),
-        rule: "18: require a replayed constants signature",
+
+    fn components(&self, go: usize, h: &mut Hierarchy<'a>) -> Result<usize> {
+        let pairs = self.list[go].data.get("m_Component")?;
+        let mut transform = None;
+        for (n, pair) in pairs.elements()?.enumerate() {
+            let id = pair.get("component")?.required(&self.ids)?;
+            let c = &self.list[id];
+            if id != go + 1 + n || c.name == "GameObject" {
+                return Err(pair.field.shape("component in record order"));
+            }
+            let owner = c.data.get("m_GameObject")?;
+            if owner.required(&self.ids)? != go {
+                return Err(owner.field.shape("owning GameObject"));
+            }
+            if c.name == "Transform" && transform.replace(id).is_some() {
+                return Err(pairs.field.shape("one Transform"));
+            }
+            h.components.insert(
+                id,
+                Component {
+                    name: c.name,
+                    mono: c.mono,
+                    owner: h.nodes.len(),
+                    kind: c.kind(&self.ids)?,
+                },
+            );
+        }
+        transform.ok_or_else(|| pairs.field.shape("one Transform"))
+    }
+    fn node(
+        &self,
+        obj: &Object<'a>,
+        tid: usize,
+        edge: Option<(usize, usize, usize)>,
+    ) -> Result<Node<'a>> {
+        let t = &self.list[tid].data;
+        let link = t.get("m_Father")?;
+        let parent = match edge {
+            None if link.pointer()? == (0, 0) => None,
+            Some((child, ..)) if child != tid => {
+                return Err(obj.data.field.shape("m_Children target Transform in order"));
+            }
+            Some((_, father, parent)) if link.required(&self.ids)? == father => Some(parent),
+            _ => return Err(link.field.shape("parent Transform or null for root")),
+        };
+
+        Ok(Node {
+            name: obj.data.get("m_Name")?.typed("string")?.string()?,
+            active: obj.data.get("m_IsActive")?.typed("bool")?.bool()?,
+            parent,
+            position: t.get("m_LocalPosition")?.vector(["x", "y", "z"])?,
+            rotation: t.get("m_LocalRotation")?.vector(["x", "y", "z", "w"])?,
+            scale: t.get("m_LocalScale")?.vector(["x", "y", "z"])?,
+        })
+    }
+}
+fn hierarchy<'a>(root: Field<'a>, schema: &BTreeMap<&str, Type<'a>>) -> Result<Hierarchy<'a>> {
+    let objects = Objects::read(&root, schema)?;
+    let mut h = Hierarchy {
+        nodes: Vec::new(),
+        components: BTreeMap::new(),
     };
-    if r[25] == "-,-" {
-        return Err(signature_error());
+    // Consume pre-order once. Each child must be the next subtree, with reciprocal links.
+    let mut pending = vec![None];
+    while let Some(edge) = pending.pop() {
+        let go = h.nodes.len() + h.components.len();
+        let obj = objects
+            .list
+            .get(go)
+            .filter(|o| o.name == "GameObject")
+            .ok_or_else(|| {
+                shape(
+                    root.file,
+                    format!("objects[{go}]"),
+                    "GameObject in hierarchy order",
+                )
+            })?;
+        let tid = objects.components(go, &mut h)?;
+        let t = &objects.list[tid].data;
+        let node = objects.node(obj, tid, edge)?;
+        let start = pending.len();
+        for child in t.get("m_Children")?.elements()? {
+            pending.push(Some((child.required(&objects.ids)?, tid, h.nodes.len())));
+        }
+        pending[start..].reverse();
+        h.nodes.push(node);
     }
-    let (x, y) = r[25].split_once(',').expect("validated position");
-    let prefab = Prefab {
-        steering_factor: number(r[14]),
-        max_steering_force: number(r[15]),
-        half_body_width: number(r[16]),
-        holder: (number(x), number(y)),
-    };
-    let signature = [
-        prefab.steering_factor.to_bits(),
-        prefab.max_steering_force.to_bits(),
-        prefab.holder.0.to_bits(),
-        prefab.holder.1.to_bits(),
-        number(r[17]).to_bits(),
-        r[19].parse().map_err(|_| signature_error())?,
-    ];
-    if prefab.half_body_width.to_bits() != 0x3e4ccccd
-        || r[18] != "1"
-        || r[20] != "3f800000"
-        || r[21] != "CircleCollider2D:3dcccccd:1"
-        || !REPLAYED_SIGNATURES.contains(&signature)
-    {
-        return Err(signature_error());
+    if h.nodes.len() + h.components.len() != objects.list.len() {
+        return Err(root.shape("one connected GameObject hierarchy"));
     }
-    if let Some(class) = r[27].split(',').find(|c| !REPLAYED_CLASSES.contains(c)) {
-        return Err(Rejection {
-            column: format!("components {class}"),
-            rule: "19: require replayed component classes only",
-        });
-    }
-    Ok(prefab)
+    Ok(h)
 }

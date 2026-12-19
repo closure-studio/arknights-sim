@@ -7,11 +7,18 @@ pub(super) type Result<T> = std::result::Result<T, LoadError>;
 pub(super) type Dict = Map<String, Value>;
 
 pub(super) fn json(path: &Path) -> Result<Value> {
-    let bytes = fs::read(path).map_err(|source| LoadError::Read {
+    parse(path, &bytes(path)?)
+}
+
+pub(super) fn bytes(path: &Path) -> Result<Vec<u8>> {
+    fs::read(path).map_err(|source| LoadError::Read {
         path: path.into(),
         source,
-    })?;
-    serde_json::from_slice(&bytes).map_err(|source| LoadError::Syntax {
+    })
+}
+
+pub(super) fn parse(path: &Path, bytes: &[u8]) -> Result<Value> {
+    serde_json::from_slice(bytes).map_err(|source| LoadError::Syntax {
         path: path.into(),
         source: Box::new(source),
     })
@@ -104,6 +111,21 @@ impl<'a> Field<'a> {
             .ok_or_else(|| self.shape("32-bit integer"))?;
         self.feed(b'i', &i64::from(n).to_le_bytes());
         Ok(n)
+    }
+
+    pub(super) fn i64(&self) -> Result<i64> {
+        self.value
+            .as_i64()
+            .ok_or_else(|| self.shape("64-bit integer"))
+    }
+
+    pub(super) fn bits(&self) -> Result<u32> {
+        let error = || self.shape("binary32 as eight lowercase hex digits");
+        let s = self.value.as_str().ok_or_else(error)?;
+        if s.len() != 8 || !s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err(error());
+        }
+        u32::from_str_radix(s, 16).map_err(|_| error())
     }
 
     pub(super) fn float(&self) -> Result<f32> {

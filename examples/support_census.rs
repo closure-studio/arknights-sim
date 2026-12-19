@@ -1,4 +1,4 @@
-use arknights_sim::stage::{GameData, LoadError, PrefabTable, Stage};
+use arknights_sim::stage::{GameData, LoadError, PrefabData, Stage};
 use std::error::Error;
 use std::io::Write;
 use std::path::Path;
@@ -28,15 +28,11 @@ fn sha256(keys: &[&str]) -> Result<String, Box<dyn Error>> {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let [root, table] = args.as_slice() else {
-        return Err("usage: support_census <data root> <prefab table>".into());
+    let [root, dir] = args.as_slice() else {
+        return Err("usage: support_census <data root> <prefab data dir>".into());
     };
     let data = GameData::open(Path::new(root))?;
-    let text = std::fs::read_to_string(table).map_err(|source| LoadError::Read {
-        path: table.into(),
-        source,
-    })?;
-    let prefabs = PrefabTable::parse(&text)?;
+    let prefabs = PrefabData::open(Path::new(dir))?;
     let mut first = [0usize; 19];
     let mut admitted = Vec::new();
     for key in prefabs.enemy_keys() {
@@ -59,9 +55,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         rows += 1;
         match Stage::load(&data, id, &prefabs) {
             Ok(stage) => stages.push(stage),
-            Err(LoadError::Unsupported { file, .. }) if file == Path::new("<prefab table>") => {
-                rejected.push(id)
-            }
+            Err(LoadError::Unsupported { file, .. }) if file.starts_with(dir) => rejected.push(id),
             Err(LoadError::Shape { .. }) => shape += 1,
             Err(LoadError::Unsupported { .. }) => {} // Outside the structural support matrix.
             Err(error) => return Err(error.into()),
