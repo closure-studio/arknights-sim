@@ -7,8 +7,8 @@ use arknights_sim::engine::{
 };
 use arknights_sim::trace::{Comparison, Difference, Event, Kind, Record, Trace, compare};
 use common::replay::{E2, advance_to, demon, pool_battle, recorded, scenario, slime, stage};
-use common::{STORY, TABLE, TEXT, fnv1a64};
-use serde_json::json;
+use common::{PREFABS, STORY, fnv1a64};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
@@ -108,30 +108,68 @@ fn k1_admitted_signatures_and_components_are_witnessed_by_spawns() {
         })
         .collect();
     for key in &replayed {
-        TABLE
+        PREFABS
             .admit_enemy(key)
             .unwrap_or_else(|e| panic!("K1(a) {key}: {e}"));
     }
-    // fin:876–887,913–914: after the row tag, 15..22 and 26 form the signature;
-    // components (28) are a set, not a count of instances.
+    // fin:876–887,913–914: read the signature directly from schema slots, not the loader's rendered input.
+    let schema: Vec<Value> =
+        serde_json::from_slice(&std::fs::read("prefab_data/schema.json").unwrap()).unwrap();
     let mut admitted = BTreeMap::new();
-    for row in TEXT.lines().filter(|s| s.starts_with("enemy ")) {
-        let c: Vec<_> = row.split_ascii_whitespace().collect();
-        if TABLE.admit_enemy(c[1]).is_ok() {
-            let signature = [15, 16, 17, 26, 18, 19, 20, 21, 22].map(|i| c[i]);
-            admitted.insert(c[1], (signature, c[28]));
-        }
+    for key in PREFABS
+        .enemy_keys()
+        .filter(|k| PREFABS.admit_enemy(k).is_ok())
+    {
+        let objects: Vec<Value> = serde_json::from_str(PREFABS.enemy_record(key).unwrap()).unwrap();
+        let object = |ty: &str| objects.iter().find(|o| o[1] == ty).unwrap();
+        let field = |ty: &str, name: &str| {
+            let fields = schema.iter().find(|t| t["type"] == ty).unwrap()["tree"][3]
+                .as_array()
+                .unwrap();
+            object(ty)[2][fields.iter().position(|f| f[1] == name).unwrap()].clone()
+        };
+        let graphic = objects
+            .iter()
+            .find(|o| o[1] == "GameObject" && o[2][2] == "Graphic")
+            .unwrap();
+        let transform = objects
+            .iter()
+            .find(|o| o[1] == "Transform" && o[2][0][1] == graphic[0])
+            .unwrap();
+        let position = &transform[2][2];
+        let movement = "Torappu.Battle.MoveController";
+        let signature = json!([
+            field(movement, "_steeringFactor"),
+            field(movement, "_maxSteeringForce"),
+            field(movement, "_halfBodyWidth"),
+            position[0],
+            position[1],
+            field("Torappu.Battle.Enemy", "_height"),
+            field("Torappu.Battle.Enemy", "_blockVolume"),
+            field("Rigidbody2D", "m_BodyType"),
+            field("Rigidbody2D", "m_Mass"),
+            field("CircleCollider2D", "m_Radius"),
+            field("CircleCollider2D", "m_IsTrigger")
+        ])
+        .to_string();
+        let components: BTreeSet<_> = objects
+            .iter()
+            .map(|o| o[1].as_str().unwrap())
+            .filter(|&t| t != "GameObject")
+            .map(str::to_owned)
+            .collect();
+        admitted.insert(key, (signature, components));
     }
     let mut signatures = BTreeSet::new();
-    let mut classes = BTreeSet::new();
+    let mut classes = BTreeSet::<&String>::new();
     for key in &replayed {
-        let (signature, components) = admitted[key];
+        let (signature, components) = &admitted[key];
         signatures.insert(signature);
-        classes.extend(components.split(','));
+        classes.extend(components);
     }
     for (key, (signature, components)) in &admitted {
         assert!(signatures.contains(signature), "K1(b) {key} {signature:?}");
-        for class in components.split(',') {
+        for class in components {
             assert!(classes.contains(class), "K1(b) {key} {class}");
         }
     }

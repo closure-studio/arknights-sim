@@ -1,4 +1,4 @@
-use arknights_sim::stage::{GameData, LoadError, PrefabTable, Stage};
+use arknights_sim::stage::{GameData, LoadError, PrefabData, Stage};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,9 +8,8 @@ use std::sync::{
 };
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data");
-pub(super) const TEXT: &str = include_str!("../../docs/evidence/stage/prefab_table.txt");
-pub(super) static TABLE: LazyLock<PrefabTable> =
-    LazyLock::new(|| PrefabTable::parse(TEXT).unwrap());
+pub(super) static PREFABS: LazyLock<PrefabData> =
+    LazyLock::new(|| PrefabData::open(Path::new("prefab_data")).unwrap());
 pub(super) const STAGES: &str = "excel/stage_table.json";
 pub(super) const DB: &str = "levels/enemydata/enemy_database.json";
 pub(super) const STORIES: &str = "excel/story_table.json";
@@ -64,8 +63,8 @@ impl Root {
         root
     }
 
-    pub(super) fn load(&self, table: &PrefabTable) -> Result<Stage, LoadError> {
-        Stage::load(&GameData::open(&self.0)?, ID, table)
+    pub(super) fn load(&self, prefabs: &PrefabData) -> Result<Stage, LoadError> {
+        Stage::load(&GameData::open(&self.0)?, ID, prefabs)
     }
 }
 
@@ -105,7 +104,7 @@ pub(super) mod replay {
     pub const SEED: i32 = 78182649;
 
     pub fn stage(id: &str) -> Arc<Stage> {
-        Arc::new(Stage::load(&MIRROR, id, &TABLE).unwrap_or_else(|e| panic!("{id}: {e}")))
+        Arc::new(Stage::load(&MIRROR, id, &PREFABS).unwrap_or_else(|e| panic!("{id}: {e}")))
     }
 
     pub fn recorded(stage: Arc<Stage>, counter: u32) -> BattleController {
@@ -146,7 +145,7 @@ pub(super) mod replay {
             "preDelay": 0, "postDelay": 0, "maxTimeWaitingForNextWave": -1,
             "fragments": [{"preDelay": delay, "actions": actions}]
         }]);
-        recorded(Arc::new(Root::write(&cut).load(&TABLE).unwrap()), 100)
+        recorded(Arc::new(Root::write(&cut).load(&PREFABS).unwrap()), 100)
     }
 
     pub fn demon(delay: f32) -> Value {
