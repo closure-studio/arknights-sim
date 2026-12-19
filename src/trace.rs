@@ -5,6 +5,12 @@ use std::str::FromStr;
 
 use crate::engine::{GameResult, Phase, SchedulerCounts};
 
+/// Hand-built traces must follow the [Header] constraints and use nondecreasing
+/// frames. Stage IDs and prefab keys must be nonempty, with no whitespace or controls.
+///
+/// # Panics
+/// Formatting (including `to_string()`) panics on an empty [Header::kinds] or a
+/// phase outside the set allowed by [Record::phase].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trace {
     pub header: Header,
@@ -14,10 +20,13 @@ pub struct Trace {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Header {
     pub stage_id: String,
+    /// `row`, `level`, then `enemy <key>` and `prefab <key>`, strictly ascending within each group.
     pub inputs: Vec<(String, u64)>,
     pub seed: i32,
     pub counter: u32,
+    /// The fixed conditions body accepted by [Trace::parse], without the `conditions ` prefix.
     pub conditions: String,
+    /// Coverage is a nonempty, strictly ascending subset in [Kind] declaration order.
     pub kinds: Vec<Kind>,
 }
 
@@ -42,6 +51,7 @@ impl Header {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
     pub frame: u32,
+    /// Only `None`, [Phase::ObjectFixedUpdate] and [Phase::CoroutineSimulateTick] have wire tokens.
     pub phase: Option<Phase>,
     pub event: Event,
 }
@@ -117,7 +127,7 @@ fn phase_text(phase: Option<Phase>) -> &'static str {
     PHASES
         .iter()
         .find(|(p, _)| *p == phase)
-        .expect("trace records occur only outside a tick or in phase 3 or 7")
+        .expect("caller bug: trace record emitted in a phase other than None, 3 or 7")
         .1
 }
 
@@ -187,13 +197,6 @@ macro_rules! read_field {
             Some($yes) => Ok($a),
             Some($no) => Ok($b),
             _ => Err(concat!(stringify!($field), ": ", $yes, " or ", $no)),
-        }
-    };
-    ($words:ident, state: i32) => {
-        match $words.next() {
-            Some("1") => Ok(1),
-            Some("-1") => Ok(-1),
-            _ => Err("state: 1 or -1"),
         }
     };
     ($words:ident, $field:ident: (u32, u32)) => {{
@@ -282,6 +285,7 @@ macro_rules! events {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Kind { $($kind,)+ }
 
+        /// In [Event::Tick], `state` is true for MOVE (`1`) and false for stopped (`-1`).
         #[derive(Clone, Debug, PartialEq)]
         pub enum Event { $($kind { $($field: $ty,)+ },)+ }
 
@@ -357,7 +361,7 @@ events! {
     Allocate "allocate" { uid: u32 }
     Foot "foot" { uid: u32, offset: (u32, u32) }
     Spawn "spawn" { uid: u32, prefab_key: String, route_index: usize, position: (u32, u32), counts: SchedulerCounts }
-    Tick "tick" { uid: u32, state: i32, cursor_index: i32, position: (u32, u32), velocity: (u32, u32) }
+    Tick "tick" { uid: u32, state: bool = { true => "1", false => "-1" }, cursor_index: i32, position: (u32, u32), velocity: (u32, u32) }
     Finish "finish" { uid: u32, position: (u32, u32), counts: SchedulerCounts, life: i32 }
     Recycle "recycle" { uid: u32, counts: SchedulerCounts }
     FinishGame "finish_game" { result: GameResult = { GameResult::Win => "win", GameResult::Lose => "lose" }, life: i32, counts: SchedulerCounts }
@@ -407,6 +411,7 @@ impl Record {
 impl fmt::Display for Trace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let h = &self.header;
+        assert!(!h.kinds.is_empty(), "caller bug: empty trace kinds");
         writeln!(f, "{VERSION}")?;
         writeln!(f, "stage {}", h.stage_id)?;
         for (name, value) in &h.inputs {
@@ -613,6 +618,8 @@ fn compare_headers(a: &Header, b: &Header) -> Result<(), HeaderMismatch> {
     Ok(())
 }
 
+/// # Panics
+/// Reporting a difference panics if it needs to format an unsupported [Record::phase].
 pub fn compare(reference: &Trace, simulated: &Trace) -> Result<Comparison, HeaderMismatch> {
     compare_headers(&reference.header, &simulated.header)?;
     let mut covered = [false; Kind::ALL.len()];
