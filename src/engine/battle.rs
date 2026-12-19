@@ -1,9 +1,15 @@
 use std::collections::HashSet;
+use std::sync::Arc;
+
+use crate::stage::Stage;
+use crate::trace::{Event, Header, Record, Trace};
 
 use super::coroutine::CoroutineSimulator;
 use super::event::FixedEventHandler;
 use super::object::ObjectManager;
-use super::{Fp, LegacyRandom, PlayerSide};
+use super::{CoroutineHost, Fp, LegacyRandom, Phase, PlayerSide};
+
+mod scheduler;
 
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.
 pub(crate) const FIXED_DELTA_TIME_FP: Fp = Fp::from_float(f32::from_bits(0x3D08_8880));
@@ -23,9 +29,57 @@ pub struct SchedulerCounts {
     pub finished_enemies_cnt: u32,
 }
 
+#[derive(Clone)]
+pub struct Game {
+    stage: Arc<Stage>,
+    life_point: i32,
+    result: Option<GameResult>,
+    map_random: LegacyRandom,
+    recycled: Vec<u32>,
+    scheduler: scheduler::Scheduler,
+    scheduler_host: CoroutineHost,
+    // Recycle waits outlive the scheduler host stopped by finish_game.
+    _pool_host: CoroutineHost,
+}
+
+impl Game {
+    pub fn stage(&self) -> &Stage {
+        &self.stage
+    }
+
+    pub fn result(&self) -> Option<GameResult> {
+        self.result
+    }
+
+    pub fn life_point(&self) -> i32 {
+        self.life_point
+    }
+
+    // The recycled holders are always on top of the native LIFO pool.
+    fn take_recycled(&mut self, template: usize) -> bool {
+        let count = &mut self.recycled[template];
+        let pooled = *count > 0;
+        if pooled {
+            *count -= 1;
+        }
+        pooled
+    }
+}
+
+// The header needs both the loaded stage and the counter at StartGame.
+#[derive(Clone)]
+enum Recording {
+    Disabled,
+    Enabled(Option<Trace>),
+}
+
 /// BattleController owns the simulation state for one battle and advances it in OnTick (RVA 0x26D921C).
 #[derive(Clone)]
 pub struct BattleController {
+    game: Option<Game>,
+    random_seed: i32,
+    recording: Recording,
+    pub(super) phase: Option<Phase>,
     fixed_frame_cnt: u32,
     fixed_play_time: Fp,
     fixed_play_time_float: f32,
@@ -47,6 +101,10 @@ impl BattleController {
     /// BObject.OnAllocate (RVA 0x273C1C8) continues from the last assigned UID.
     pub fn with_global_counter(random_seed: i32, global_counter: u32) -> Self {
         Self {
+            game: None,
+            random_seed,
+            recording: Recording::Disabled,
+            phase: None,
             fixed_frame_cnt: 0,
             fixed_play_time: Fp::from(0),
             fixed_play_time_float: 0.0,
@@ -58,6 +116,81 @@ impl BattleController {
             fixed_event_handler: FixedEventHandler::default(),
             inactive_players: HashSet::new(),
         }
+    }
+
+    pub fn record_trace(&mut self) {
+        assert!(self.game.is_none(), "record_trace called after start_game");
+        self.recording = Recording::Enabled(None);
+    }
+
+    pub fn trace(&self) -> Option<&Trace> {
+        match &self.recording {
+            Recording::Disabled => None,
+            Recording::Enabled(trace) => trace.as_ref(),
+        }
+    }
+
+    pub(super) fn record(&mut self, event: Event) {
+        if let Recording::Enabled(Some(trace)) = &mut self.recording {
+            trace.records.push(Record {
+                frame: self.fixed_frame_cnt,
+                phase: self.phase,
+                event,
+            });
+        }
+    }
+
+    pub fn start_game(&mut self, stage: Arc<Stage>) {
+        assert!(self.game.is_none(), "start_game called twice");
+        assert_eq!(self.fixed_frame_cnt, 0, "start_game called after a tick");
+        let counter = self.global_counter();
+        if let Recording::Enabled(trace) = &mut self.recording {
+            *trace = Some(Trace {
+                header: Header::for_simulator(
+                    stage.stage_id().to_owned(),
+                    stage.inputs().to_vec(),
+                    self.random_seed,
+                    counter,
+                ),
+                records: Vec::new(),
+            });
+        }
+        let scheduler_host = self.create_coroutine_host(true);
+        self.game = Some(Game {
+            life_point: stage.max_life_point,
+            map_random: LegacyRandom::new(stage.random_seed),
+            // One temporary per template has already been recycled during loading.
+            recycled: vec![1; stage.enemies.len()],
+            stage,
+            result: None,
+            scheduler: scheduler::Scheduler::default(),
+            scheduler_host,
+            _pool_host: self.create_coroutine_host(true),
+        });
+        self.start_battle_coroutine(Some(scheduler_host), scheduler::do_schedule());
+    }
+
+    pub fn game(&self) -> Option<&Game> {
+        self.game.as_ref()
+    }
+
+    fn running_game(&mut self) -> &mut Game {
+        self.game
+            .as_mut()
+            .expect("game routines run only after start_game")
+    }
+
+    fn finish_game(&mut self, result: GameResult) {
+        let host = self.running_game().scheduler_host;
+        self.stop_all_battle_coroutines(host);
+        let game = self.running_game();
+        game.result = Some(result);
+        let event = Event::FinishGame {
+            result,
+            life: game.life_point,
+            counts: game.counts(),
+        };
+        self.record(event);
     }
 
     /// BattleController.MarkPlayerActive (RVA 0x26CCB9C).

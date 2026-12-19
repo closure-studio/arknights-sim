@@ -9,6 +9,10 @@ pub(crate) fn nearest(value: f64) -> f64 {
     }
 }
 
+pub(crate) fn store((x, y): (f32, f32)) -> (f32, f32) {
+    (round4(x), round4(y))
+}
+
 /// Deterministic position rounding (Math.Round(double, 4, ToEven), RVA 0x9227424).
 pub fn round4(value: f32) -> f32 {
     let v = f64::from(value);

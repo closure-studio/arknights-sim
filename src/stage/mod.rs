@@ -1,4 +1,4 @@
-mod level;
+pub(crate) mod level;
 mod map;
 mod prefab;
 mod route;

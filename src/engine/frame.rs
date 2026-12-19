@@ -36,7 +36,20 @@ impl BattleController {
     /// Tick and birth callbacks, routine steps, predicates, invokes and event callbacks must not
     /// re-enter `on_tick`, replace the controller or swap it out. A panicking tick cannot be resumed.
     pub fn on_tick(&mut self, mut callback: impl FnMut(&mut Self, TickEvent)) {
-        self.advance_clock();
+        assert!(
+            self.game().and_then(|game| game.result()).is_none(),
+            "on_tick called after the game finished at frame {}",
+            self.fixed_frame_cnt()
+        );
+        let mut callback = |battle: &mut Self, event| {
+            if let TickEvent::Phase(phase) = event {
+                battle.phase = Some(phase);
+                if phase == Phase::Clock {
+                    battle.advance_clock();
+                }
+            }
+            callback(battle, event);
+        };
         callback(self, TickEvent::Phase(Phase::Clock));
         callback(self, TickEvent::Phase(Phase::ActivePlayers));
         callback(self, TickEvent::Phase(Phase::ObjectFixedUpdate));
@@ -49,5 +62,6 @@ impl BattleController {
         callback(self, TickEvent::Phase(Phase::GlobalBuffAndEnv));
         callback(self, TickEvent::Phase(Phase::ObjectLateFixedUpdate));
         self.dispatch_objects(|battle, id| callback(battle, TickEvent::LateTick(id)));
+        self.phase = None;
     }
 }
