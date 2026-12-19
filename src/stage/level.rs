@@ -2,7 +2,7 @@ use super::map::TileMap;
 use super::prefab::Prefab;
 use super::route::{self, Checkpoint, Route, Tables};
 use super::{Digest, GridPosition, LoadError, PrefabTable};
-use crate::engine::{BattleController, Fp};
+use crate::engine::{FIXED_DELTA_TIME_FP, Fp};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -692,7 +692,7 @@ impl Stage {
         spawns: &BTreeMap<&str, Vec<usize>>,
         multiplier: f32,
     ) -> Result<BTreeMap<String, (EnemyData, u64)>> {
-        let dt = BattleController::new(self.random_seed).delta_play_time();
+        let dt = FIXED_DELTA_TIME_FP.as_float();
         let mut resolved = BTreeSet::new();
         let mut templates = BTreeMap::new();
         for entry in refs.items()? {
