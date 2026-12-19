@@ -1,18 +1,8 @@
-use arknights_sim::stage::{GameData, GridPosition, PrefabTable, RouteMap, RouteNode, Stage};
-use std::fmt::Write;
-use std::path::Path;
-use std::sync::LazyLock;
+mod common;
 
-static DATA: LazyLock<GameData> = LazyLock::new(|| {
-    GameData::open(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/data"))).unwrap()
-});
-static TABLE: LazyLock<PrefabTable> = LazyLock::new(|| {
-    PrefabTable::parse(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/docs/evidence/stage/prefab_table.txt"
-    )))
-    .unwrap()
-});
+use arknights_sim::stage::{GridPosition, RouteMap, RouteNode, Stage};
+use common::{ID, MIRROR, TABLE, fnv1a64};
+use std::fmt::Write;
 
 fn pos(row: i32, col: i32) -> GridPosition {
     GridPosition { row, col }
@@ -20,7 +10,7 @@ fn pos(row: i32, col: i32) -> GridPosition {
 
 #[test]
 fn route_two_preserves_fifo_ties_and_in_place_smoothing() {
-    let stage = Stage::load(&DATA, "main_00-01", &TABLE).unwrap();
+    let stage = Stage::load(&MIRROR, ID, &TABLE).unwrap();
     for (at, next, distance) in [
         (pos(2, 8), Some(pos(2, 7)), 11),
         (pos(2, 7), Some(pos(3, 5)), 10),
@@ -53,7 +43,7 @@ fn route_two_preserves_fifo_ties_and_in_place_smoothing() {
 
 #[test]
 fn placeholder_routes_have_no_maps() {
-    let stage = Stage::load(&DATA, "main_00-01", &TABLE).unwrap();
+    let stage = Stage::load(&MIRROR, ID, &TABLE).unwrap();
     for route in [0, 1, 8] {
         for map in maps() {
             for row in 0..6 {
@@ -69,10 +59,10 @@ fn placeholder_routes_have_no_maps() {
     }
 }
 
-// Maximum array lengths in these ten levels. Null routes and WAIT slots leave gaps.
-const ROUTES: usize = 24;
+// Local E0 route maps reach route 29 and checkpoint 7; null routes and WAIT slots leave gaps.
+const ROUTES: usize = 30;
 fn maps() -> impl Iterator<Item = RouteMap> {
-    std::iter::once(RouteMap::Target).chain((0..6).map(RouteMap::Checkpoint))
+    std::iter::once(RouteMap::Target).chain((0..8).map(RouteMap::Checkpoint))
 }
 
 fn render(stage: &Stage, width: i32, height: i32) -> (String, usize, usize) {
@@ -112,7 +102,7 @@ fn render(stage: &Stage, width: i32, height: i32) -> (String, usize, usize) {
 }
 
 #[test]
-fn native_route_text_matches_all_ten_recordings() {
+fn native_route_text_matches_all_fourteen_recordings() {
     let mut total = (0, 0);
     for (id, w, h, maps, count, pin) in [
         ("main_00-01", 9, 6, 36, 1944, 0x56b0e99aeb370931),
@@ -125,16 +115,19 @@ fn native_route_text_matches_all_ten_recordings() {
         ("main_00-09", 8, 7, 66, 3696, 0xa0076f3e21eb642e),
         ("main_00-10", 13, 9, 81, 9477, 0x9e330f5610dbafcc),
         ("wk_armor_1", 8, 7, 45, 2520, 0x92558a546a60ca22),
+        // Addendum:369; local E0 digests and route inventory (width, height, maps).
+        ("main_01-09", 10, 8, 111, 8880, 0x7bd1e69a85d5911d),
+        ("main_02-01", 11, 7, 101, 7777, 0x3e66c4c42177d6a6),
+        ("main_06-01", 11, 7, 51, 3927, 0x117229af7664e19b),
+        ("wk_armor_2", 9, 8, 58, 4176, 0xdc9a5f6596127efb),
     ] {
-        let stage = Stage::load(&DATA, id, &TABLE).unwrap_or_else(|e| panic!("{id}: {e}"));
+        let stage = Stage::load(&MIRROR, id, &TABLE).unwrap_or_else(|e| panic!("{id}: {e}"));
         let (text, blocks, nodes) = render(&stage, w, h);
         assert_eq!((blocks, nodes), (maps, count), "{id}");
-        let hash = text.bytes().fold(0xcbf29ce484222325_u64, |state, b| {
-            (state ^ u64::from(b)).wrapping_mul(0x100000001b3)
-        });
+        let hash = fnv1a64(text.as_bytes());
         assert_eq!(hash, pin, "{id}: {hash:016x} != {pin:016x}");
         total.0 += blocks;
         total.1 += nodes;
     }
-    assert_eq!(total, (529, 37526));
+    assert_eq!(total, (850, 62286));
 }

@@ -3,7 +3,7 @@ mod common;
 use arknights_sim::stage::{GameData, GridPosition, LoadError, PrefabTable, RouteMap, Stage};
 use common::{
     CUT, DB, ID, LEVEL, LURKER, MIRROR, MISC, Root, SABER, SCRIPTS, SLIME, STAGES, STORIES, STORY,
-    TABLE, TEXT,
+    TABLE, TEXT, fnv1a64,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -921,9 +921,7 @@ fn prefab_input_covers_the_whole_spawned_row_only() {
     for (index, key) in [(4, SABER), (5, SLIME)] {
         let prefix = format!("enemy {key} ");
         let row = TEXT.lines().find(|s| s.starts_with(&prefix)).unwrap();
-        let hash = row.bytes().fold(0xcbf29ce484222325_u64, |state, b| {
-            (state ^ u64::from(b)).wrapping_mul(0x100000001b3)
-        });
+        let hash = fnv1a64(row.as_bytes());
         assert_eq!(before[index], (format!("prefab {key}"), hash), "{key}");
     }
     for (prefix, token, replacement, expected) in [

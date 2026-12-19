@@ -202,8 +202,23 @@ impl BattleController {
             .expect("game routines run only after start_game")
     }
 
+    // Stage::load requires lifePointReduce = 1 and excludes life modifiers.
+    pub(super) fn reduce_life_point(&mut self) {
+        let game = self.running_game();
+        // SB9: later leaks in the lethal frame change the wave list and count, not life.
+        if game.result.is_some() {
+            return;
+        }
+        game.life_point -= 1;
+        if game.life_point == 0 {
+            self.finish_game(GameResult::Lose);
+        }
+    }
+
     fn finish_game(&mut self, result: GameResult) {
-        let host = self.running_game().scheduler_host;
+        let game = self.running_game();
+        assert!(game.result.is_none(), "game already finished");
+        let host = game.scheduler_host;
         self.stop_all_battle_coroutines(host);
         let game = self.running_game();
         game.result = Some(result);

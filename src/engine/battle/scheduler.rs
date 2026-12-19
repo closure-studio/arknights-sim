@@ -29,6 +29,21 @@ impl Game {
     }
 }
 
+impl BattleController {
+    /// Scheduler._OnUnitDestroyed (0x2A36038). Every admitted enemy counts as finished.
+    pub(in crate::engine) fn on_unit_destroyed(&mut self, id: InstanceId) {
+        let scheduler = &mut self.running_game().scheduler;
+        scheduler.wave_enemies.retain(|&enemy| enemy != id);
+        scheduler.finished_enemies_cnt += 1;
+    }
+
+    /// Scheduler._OnEnemyRecycled (0x2A36DDC).
+    pub(in crate::engine) fn on_enemy_recycled(&mut self, id: InstanceId) {
+        let scheduler = &mut self.running_game().scheduler;
+        scheduler.final_enemies.retain(|&enemy| enemy != id);
+    }
+}
+
 /// Scheduler._DoSchedule (0x2A39AB8). Both lists start empty in the new game.
 pub(super) fn do_schedule() -> Routine {
     #[derive(Clone, Copy)]
@@ -51,6 +66,7 @@ pub(super) fn do_schedule() -> Routine {
         State::FinalPoll => {
             state = State::Finish;
             // The default game mode hook returns false and no blockers are registered.
+            // SB8: an already empty final list wins at the first poll, two resumes after post-delay.
             Step::Child(wait_while_fixed(|battle| {
                 !battle.running_game().scheduler.final_enemies.is_empty()
             }))
@@ -86,6 +102,7 @@ fn deal_wave(wave: usize) -> Routine {
             Step::Child(deal_fragment(wave, i))
         }
         State::Fragment(_) => {
+            // SB7: even an empty list waits for the first wave poll, three resumes after the last dispatch.
             state = State::Release;
             Step::Child(wait_while_fixed(|battle| {
                 !battle.running_game().scheduler.wave_enemies.is_empty()
@@ -294,6 +311,7 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
     battle.running_game().scheduler.spawned_enemies_cnt += 1;
     let id = battle.allocate(PlayerSide::Default, None);
     let game = battle.running_game();
+    // SB11: the scheduler runs before the pool, so this frame's recycles are not available yet.
     let pooled = game.take_recycled(template);
     let enemy = Enemy::spawn(
         &game.stage,

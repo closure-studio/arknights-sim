@@ -27,6 +27,13 @@ pub(super) const DEMON: &str = "enemy_1010_demon";
 pub(super) static MIRROR: LazyLock<GameData> =
     LazyLock::new(|| GameData::open(Path::new(DATA)).unwrap());
 
+#[allow(dead_code)] // Not all integration binaries check digests.
+pub(super) fn fnv1a64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325, |state, &byte| {
+        (state ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    })
+}
+
 pub(super) struct Root(pub(super) PathBuf);
 
 impl Drop for Root {
@@ -86,3 +93,86 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
         MISC: {"levelScenePairs": {}}, SCRIPTS: read(SCRIPTS),
     })
 });
+
+// Integration binaries compile this module separately; not all need replay fixtures.
+#[allow(dead_code)]
+pub(super) mod replay {
+    use super::*;
+    use arknights_sim::engine::BattleController;
+    use std::sync::Arc;
+
+    // Addendum §3.5; errata 1:163.
+    pub const SEED: i32 = 78182649;
+
+    pub fn stage(id: &str) -> Arc<Stage> {
+        Arc::new(Stage::load(&MIRROR, id, &TABLE).unwrap_or_else(|e| panic!("{id}: {e}")))
+    }
+
+    pub fn recorded(stage: Arc<Stage>, counter: u32) -> BattleController {
+        let mut battle = BattleController::with_global_counter(SEED, counter);
+        battle.record_trace();
+        battle.start_game(stage);
+        battle
+    }
+
+    pub fn advance_to(battle: &mut BattleController, frame: u32) {
+        for _ in battle.fixed_frame_cnt()..frame {
+            battle.on_tick(|_, _| {});
+        }
+    }
+
+    pub fn slime(route: usize, delay: u32, count: u32, preview: bool) -> Value {
+        json!({
+            "actionType": 0, "key": SLIME, "routeIndex": route, "preDelay": delay,
+            "count": count, "interval": 1, "autoPreviewRoute": preview
+        })
+    }
+
+    // fin:1060,1080: the cut already includes the demon database row, not its level reference.
+    pub fn scenario(delay: u32, actions: &[Value], life: Option<i32>) -> BattleController {
+        let mut cut = CUT.clone();
+        if let Some(life) = life {
+            cut[LEVEL]["options"]["maxLifePoint"] = json!(life);
+        }
+        if actions.iter().any(|a| a["key"] == DEMON) {
+            cut[LEVEL]["enemyDbRefs"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "useDb": true, "id": DEMON, "level": 0, "overwrittenData": null
+                }));
+        }
+        cut[LEVEL]["waves"] = json!([{
+            "preDelay": 0, "postDelay": 0, "maxTimeWaitingForNextWave": -1,
+            "fragments": [{"preDelay": delay, "actions": actions}]
+        }]);
+        recorded(Arc::new(Root::write(&cut).load(&TABLE).unwrap()), 100)
+    }
+
+    pub fn demon(delay: f32) -> Value {
+        json!({
+            "actionType": 0, "key": DEMON, "routeIndex": 2, "preDelay": delay,
+            "count": 1, "interval": 0, "autoPreviewRoute": false
+        })
+    }
+
+    pub fn pool_battle() -> BattleController {
+        scenario(0, &[0.0, 1.0, 24.75, 25.25].map(demon), None)
+    }
+
+    // fin:1077: uid 29 at F157..168; S1 shifts the same trajectory by -95 (fin:1072).
+    pub const E2: [(u32, u32, u32); 12] = [
+        (157, 0x41000000, 0x00000000),
+        (158, 0x40ffdbf5, 0xbe088880),
+        (159, 0x40ff9ce0, 0xbe6ca858),
+        (160, 0x40ff4a23, 0xbe9b0a84),
+        (161, 0x40fee979, 0xbeb5f6a3),
+        (162, 0x40fe7e28, 0xbec9b4dd),
+        (163, 0x40fe0aa6, 0xbed82f4c),
+        (164, 0x40fd9168, 0xbee2cd59),
+        (165, 0x40fd1412, 0xbeea9696),
+        (166, 0x40fc9446, 0xbef04c4c),
+        (167, 0x40fc1206, 0xbef47c37),
+        (168, 0x40fb8e22, 0xbef78e4a),
+    ];
+}
