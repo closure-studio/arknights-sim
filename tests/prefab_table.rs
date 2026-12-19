@@ -37,13 +37,13 @@ fn admitted_keys_match_the_129_prefab_census() {
     );
 }
 
-fn unsupported(table: &PrefabTable, key: &str, expected: &str) {
+fn unsupported(table: &PrefabTable, key: &str, expected: &str, case: &str) {
     match table.admit_enemy(key) {
         Err(LoadError::Unsupported { file, path, .. }) => {
-            assert_eq!(file, Path::new("<prefab table>"), "{expected}");
-            assert_eq!(path, expected, "{key}");
+            assert_eq!(file, Path::new("<prefab table>"), "{case}");
+            assert_eq!(path, expected, "{case}");
         }
-        other => panic!("{expected}: expected Unsupported, got {other:?}"),
+        other => panic!("{case}: expected Unsupported at {expected}, got {other:?}"),
     }
 }
 
@@ -59,9 +59,10 @@ fn real_rejections_name_the_first_failing_column_or_missing_row() {
         ),
         ("enemy_1018_aoemag", "components BoxCollider2D"),
     ] {
-        unsupported(&TABLE, key, &format!("enemy {key} {reason}"));
+        unsupported(&TABLE, key, &format!("enemy {key} {reason}"), key);
     }
-    unsupported(&TABLE, "enemy_missing", "enemy enemy_missing");
+    let missing = "enemy_missing";
+    unsupported(&TABLE, missing, "enemy enemy_missing", missing);
 }
 
 fn row(prefix: &str) -> &'static str {
@@ -142,6 +143,7 @@ fn each_admission_rule_rejects_an_isolated_column_edit() {
         ("belowHolder", "-", "belowHolder"),
         ("steeringFactor", "40000000", "signature"),
         ("holderPosition", "00000000,be4cccd0", "signature"),
+        ("holderPosition", "-,-", "signature"),
         ("collider", "none:-:-", "signature"),
         ("collider", "BoxCollider2D:-:-", "signature"),
         (
@@ -150,9 +152,10 @@ fn each_admission_rule_rejects_an_isolated_column_edit() {
             "components Torappu.Battle.Talent",
         ),
     ] {
-        let table = PrefabTable::parse(&edited(column, bad))
-            .unwrap_or_else(|e| panic!("{column}={bad}: {e}"));
-        unsupported(&table, KEY, &format!("enemy {KEY} {reason}"));
+        let case = format!("{column}={bad}");
+        let table =
+            PrefabTable::parse(&edited(column, bad)).unwrap_or_else(|e| panic!("{case}: {e}"));
+        unsupported(&table, KEY, &format!("enemy {KEY} {reason}"), &case);
     }
 }
 

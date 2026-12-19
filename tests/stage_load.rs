@@ -143,21 +143,27 @@ static CUT: LazyLock<Value> = LazyLock::new(|| {
 });
 
 #[track_caller]
-fn reject(cut: &Value, table: &PrefabTable, file: &str, path: &str) {
+fn reject(cut: &Value, table: &PrefabTable, file: &str, path: &str) -> &'static str {
     let root = Root::write(cut);
+    let case = cut[file]
+        .get(path)
+        .map_or_else(|| path.to_owned(), |v| format!("{path}={v}"));
     let expected = if file == "<prefab table>" {
         PathBuf::from(file)
     } else {
         root.0.join(file)
     };
-    match root.load(table) {
+    match root.load(table).map(|_| ()) {
         Err(LoadError::Unsupported {
-            file, path: actual, ..
+            file,
+            path: actual,
+            rule,
         }) => {
-            assert_eq!(file, expected, "{path}");
-            assert_eq!(actual, path, "{path}");
+            assert_eq!(file, expected, "{case}");
+            assert_eq!(actual, path, "{case}");
+            rule
         }
-        other => panic!("{file}:{path}: expected Unsupported, got {:?}", other.err()),
+        other => panic!("{file}:{case}: expected Unsupported, got {other:?}"),
     }
 }
 
@@ -223,6 +229,15 @@ fn rejects_stage_overrides_and_scripts() {
             ("levelScriptDataCharacterDict", json!({"char": {}})),
         ],
     );
+    // Only an unspawned reference can resolve to a prefab other than its id.
+    let mut cut = with_extra_ref(LURKER);
+    let prefab = "unused_prefab";
+    cut[DB]["enemies"][2]["value"][0]["enemyData"]["prefabKey"]["m_value"] = json!(prefab);
+    Root::write(&cut).load(&TABLE).unwrap();
+    for key in [LURKER, prefab] {
+        cut[SCRIPTS]["levelScriptDataEnemyDict"] = json!({key: {}});
+        reject(&cut, &TABLE, SCRIPTS, "levelScriptDataEnemyDict");
+    }
 }
 
 #[test]
@@ -292,6 +307,21 @@ fn neutral_members_accept_only_null_or_their_own_empty_type() {
             cut[LEVEL][member] = value;
             reject(&cut, &TABLE, LEVEL, member);
         }
+    }
+    let mut cut = CUT.clone();
+    cut[LEVEL]["operaConfig"] = Value::Null;
+    assert_eq!(inputs(&cut, &TABLE), before, "operaConfig=null");
+    let level = cut[LEVEL].as_object_mut().unwrap();
+    level.remove("operaConfig").unwrap();
+    assert_eq!(inputs(&cut, &TABLE), before, "operaConfig absent");
+    for value in [json!(""), json!([]), json!({})] {
+        cut[LEVEL]["operaConfig"] = value;
+        assert_eq!(
+            reject(&cut, &TABLE, LEVEL, "operaConfig"),
+            "require null",
+            "operaConfig={}",
+            cut[LEVEL]["operaConfig"]
+        );
     }
 }
 
@@ -861,6 +891,7 @@ fn malformed_level_preserves_syntax_error_and_path() {
     }
 }
 
+#[track_caller]
 fn inputs(cut: &Value, table: &PrefabTable) -> Vec<(String, u64)> {
     Root::write(cut).load(table).unwrap().inputs().to_vec()
 }
@@ -924,7 +955,9 @@ fn consumed_edits_change_only_the_owning_input() {
             json!(5),
             "level",
         ),
+        (LEVEL, "/randomSeed", json!(42), "level"),
         (LEVEL, "/routes/2/spawnRandomRange/x", json!(0.1), "level"),
+        (LEVEL, "/routes/9/checkpoints/1/time", json!(4), "level"),
     ] {
         let mut cut = base.clone();
         *cut[file].pointer_mut(pointer).unwrap() = value;
@@ -936,14 +969,14 @@ fn consumed_edits_change_only_the_owning_input() {
 fn prefab_input_covers_the_whole_spawned_row_only() {
     let before = inputs(&CUT, &TABLE);
     // FNV-1a64 of each evidence row without the terminating LF.
-    assert_eq!(
-        before[4],
-        ("prefab enemy_1002_nsabr".into(), 0xdadbfc558e0c348d)
-    );
-    assert_eq!(
-        before[5],
-        ("prefab enemy_1007_slime".into(), 0x63290d334a5dd08d)
-    );
+    for (index, key) in [(4, SABER), (5, SLIME)] {
+        let prefix = format!("enemy {key} ");
+        let row = TEXT.lines().find(|s| s.starts_with(&prefix)).unwrap();
+        let hash = row.bytes().fold(0xcbf29ce484222325_u64, |state, b| {
+            (state ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        });
+        assert_eq!(before[index], (format!("prefab {key}"), hash), "{key}");
+    }
     for (prefix, token, replacement, expected) in [
         (
             "enemy enemy_1007_slime ",
