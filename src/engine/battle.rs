@@ -202,6 +202,12 @@ impl BattleController {
             .expect("game routines run only after start_game")
     }
 
+    // Stage::load requires lifePointReduce = 1 and excludes life modifiers.
+    pub(super) fn reduce_life_point(&mut self) {
+        let game = self.running_game();
+        game.life_point = (game.life_point - 1).max(0);
+    }
+
     fn finish_game(&mut self, result: GameResult) {
         let host = self.running_game().scheduler_host;
         self.stop_all_battle_coroutines(host);

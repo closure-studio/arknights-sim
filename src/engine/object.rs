@@ -242,6 +242,8 @@ impl BattleController {
         };
         let position = (sample.position.0.to_bits(), sample.position.1.to_bits());
         if sample.reached_exit {
+            self.on_unit_destroyed(id);
+            self.reduce_life_point();
             let Some(game) = self.game() else {
                 unreachable!("enemy ticks require a started game")
             };

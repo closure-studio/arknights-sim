@@ -29,6 +29,15 @@ impl Game {
     }
 }
 
+impl BattleController {
+    /// Scheduler._OnUnitDestroyed (0x2A36038). Every admitted enemy counts as finished.
+    pub(in crate::engine) fn on_unit_destroyed(&mut self, id: InstanceId) {
+        let scheduler = &mut self.running_game().scheduler;
+        scheduler.wave_enemies.retain(|&enemy| enemy != id);
+        scheduler.finished_enemies_cnt += 1;
+    }
+}
+
 /// Scheduler._DoSchedule (0x2A39AB8). Both lists start empty in the new game.
 pub(super) fn do_schedule() -> Routine {
     #[derive(Clone, Copy)]
