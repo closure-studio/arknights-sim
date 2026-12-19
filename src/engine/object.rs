@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-use super::{BattleController, Enemy, EnemyState};
+use super::{BattleController, Enemy, EnemyState, Game};
 use crate::trace::Event;
 
 /// Stable BObject handle independent of allocation UID, valid only in the issuing controller and its clones.
@@ -186,8 +186,28 @@ impl BattleController {
             })
     }
 
-    /// BObject.OnRecycle (RVA 0x273C25C) leaves the birth flag intact.
     pub fn recycle(&mut self, id: InstanceId) {
+        assert!(
+            matches!(self.object_manager.instances[id.0].payload, Payload::Plain),
+            "caller bug: recycle({id:?}) cannot recycle an engine-owned enemy"
+        );
+        self.recycle_slot(id);
+    }
+
+    pub(super) fn recycle_enemy(&mut self, id: InstanceId) {
+        let object = &self.object_manager.instances[id.0];
+        let Payload::Enemy(enemy) = &object.payload else {
+            unreachable!("only an enemy awaiting delayed recycle can reach the pool callback")
+        };
+        let uid = object.instance_uid();
+        let template = enemy.template();
+        self.recycle_slot(id);
+        let counts = Game::return_recycled(self, template);
+        self.record(Event::Recycle { uid, counts });
+    }
+
+    /// BObject.OnRecycle (RVA 0x273C25C) leaves the birth flag intact.
+    fn recycle_slot(&mut self, id: InstanceId) {
         self.unregister_b_object(id);
         let object = &mut self.object_manager.instances[id.0];
         object.instance_uid = None;
@@ -226,6 +246,7 @@ impl BattleController {
                 counts: game.counts(),
                 life: game.life_point(),
             });
+            self.delay_recycle(id);
         }
         self.record(Event::Tick {
             uid,

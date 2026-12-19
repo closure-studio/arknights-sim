@@ -1,7 +1,7 @@
 use super::cursor::DirectionCursor;
 use super::move_controller::MoveController;
 use crate::engine::{Fp, LegacyRandom};
-use crate::math::{Vec2, norm, store};
+use crate::math::{Vec2, is_zero, norm, store};
 use crate::stage::{GridPosition, Stage};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,7 +14,7 @@ pub enum EnemyState {
 enum State {
     Born { remaining: Fp },
     Move,
-    Finished,
+    Finished { cont_dir: Vec2 },
 }
 
 #[derive(Clone, Copy)]
@@ -29,7 +29,7 @@ pub(crate) struct TickOutcome {
 #[derive(Clone)]
 pub struct Enemy {
     prefab_key: String,
-    _template: usize,
+    template: usize,
     position: Vec2,
     state: State,
     cursor: DirectionCursor,
@@ -37,6 +37,8 @@ pub struct Enemy {
 }
 
 impl Enemy {
+    pub(crate) const DELAY_TO_RECYCLE: f32 = 1.0;
+
     /// Enemy.Init and OnBorn (0x2B866CC, 0x2B87424).
     pub(crate) fn spawn(
         stage: &Stage,
@@ -62,7 +64,7 @@ impl Enemy {
         let position = store((start.0 + offset.0, start.1 + offset.1));
         Self {
             prefab_key: key.clone(),
-            _template: template,
+            template,
             position,
             cursor: DirectionCursor::new(stage, route_index, position, offset, route),
             state: State::Born {
@@ -88,11 +90,18 @@ impl Enemy {
                 }
             }
             State::Move => self.move_by_cursor(stage, dt.as_float()),
-            State::Finished => {}
+            State::Finished { .. } => {}
         }
         self.position = store(self.position);
         let reached_exit = match self.state {
-            State::Finished => false,
+            State::Finished { cont_dir } => {
+                if !is_zero(cont_dir) {
+                    let locator = self.cursor.locator(self.position);
+                    let (dx, dy) = self.move_delta(stage, locator, cont_dir, dt.as_float());
+                    self.position = store((dx + self.position.0, dy + self.position.1));
+                }
+                false
+            }
             State::Born { .. } | State::Move => {
                 let locator = self.cursor.locator(self.position);
                 self.cursor.tick(stage, locator, dt);
@@ -100,7 +109,9 @@ impl Enemy {
             }
         };
         if reached_exit {
-            self.state = State::Finished;
+            self.state = State::Finished {
+                cont_dir: self.cursor.direction_after_exit(stage),
+            };
         }
         TickOutcome {
             reached_exit,
@@ -129,12 +140,9 @@ impl Enemy {
             return;
         }
         let direction = self.cursor.next_direction(stage, locator);
-        let mode = self.cursor.route(stage).mode;
-        let (mut dx, mut dy) =
-            self.controller
-                .delta(&stage.map, mode, self.position, locator, direction, dt);
+        let (mut dx, mut dy) = self.move_delta(stage, locator, direction, dt);
         let next = GridPosition::from_vector_position(dx + x, dy + y);
-        if next != grid && !stage.map.passable(next, mode) {
+        if next != grid && !stage.map.passable(next, self.cursor.route(stage).mode) {
             // SB2: reflect the displacement, not the controller's velocity.
             let center = next.center();
             let n = norm((center.0 - x, center.1 - y));
@@ -144,6 +152,21 @@ impl Enemy {
             dy -= n.1 * t;
         }
         self.position = store((dx + x, dy + y));
+    }
+
+    fn move_delta(&mut self, stage: &Stage, locator: Vec2, direction: Vec2, dt: f32) -> Vec2 {
+        self.controller.delta(
+            &stage.map,
+            self.cursor.route(stage).mode,
+            self.position,
+            locator,
+            direction,
+            dt,
+        )
+    }
+
+    pub(crate) fn template(&self) -> usize {
+        self.template
     }
 
     pub(crate) fn write_back_position(&mut self, anchor: Vec2) {
@@ -168,7 +191,7 @@ impl Enemy {
         match self.state {
             State::Born { .. } => Some(EnemyState::Born),
             State::Move => Some(EnemyState::Move),
-            State::Finished => None,
+            State::Finished { .. } => None,
         }
     }
 

@@ -120,6 +120,23 @@ impl DirectionCursor {
             && within(end.center(), locator, REACH)
     }
 
+    /// GetContDirectionAfterEnd (0x2982B0C) gives columns priority at corners.
+    pub(super) fn direction_after_exit(&self, stage: &Stage) -> Vec2 {
+        let end = self.route(stage).end;
+        if end.col <= 0 {
+            (-1.0, 0.0)
+        } else if end.col as usize + 1 >= stage.map.width {
+            (1.0, 0.0)
+        } else if end.row <= 0 {
+            (0.0, -1.0)
+        } else if end.row as usize + 1 >= stage.map.height {
+            (0.0, 1.0)
+        } else {
+            // SB10: an interior exit has no continuation, even with residual velocity.
+            (0.0, 0.0)
+        }
+    }
+
     fn node(&self, stage: &Stage, map: RouteMap, grid: GridPosition) -> RouteNode {
         let Some(node) = stage.route_node(self.route_index, map, grid) else {
             unreachable!(

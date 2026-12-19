@@ -39,7 +39,7 @@ pub struct Game {
     scheduler: scheduler::Scheduler,
     scheduler_host: CoroutineHost,
     // Recycle waits outlive the scheduler host stopped by finish_game.
-    _pool_host: CoroutineHost,
+    pool_host: CoroutineHost,
 }
 
 impl Game {
@@ -63,6 +63,15 @@ impl Game {
             *count -= 1;
         }
         pooled
+    }
+
+    pub(super) fn return_recycled(
+        battle: &mut BattleController,
+        template: usize,
+    ) -> SchedulerCounts {
+        let game = battle.running_game();
+        game.recycled[template] += 1;
+        game.counts()
     }
 }
 
@@ -165,7 +174,7 @@ impl BattleController {
             result: None,
             scheduler: scheduler::Scheduler::default(),
             scheduler_host,
-            _pool_host: self.create_coroutine_host(true),
+            pool_host: self.create_coroutine_host(true),
         });
         self.start_battle_coroutine(Some(scheduler_host), scheduler::do_schedule());
     }
@@ -176,6 +185,15 @@ impl BattleController {
 
     pub(super) fn stage_and_objects(&mut self) -> Option<(&Stage, &mut ObjectManager)> {
         Some((self.game.as_ref()?.stage(), &mut self.object_manager))
+    }
+
+    pub(super) fn delay_recycle(&mut self, id: super::InstanceId) {
+        let host = self.running_game().pool_host;
+        self.invoke_async_fixed_seconds(
+            Some(host),
+            move |battle| battle.recycle_enemy(id),
+            super::Enemy::DELAY_TO_RECYCLE,
+        );
     }
 
     fn running_game(&mut self) -> &mut Game {

@@ -18,6 +18,10 @@ pub(crate) fn nds(v: Vec2) -> Vec2 {
     }
 }
 
+pub(crate) fn is_zero((x, y): Vec2) -> bool {
+    x.abs() <= EPS && y.abs() <= EPS
+}
+
 pub(crate) fn within(a: Vec2, b: Vec2, radius: f32) -> bool {
     let x = a.0 - b.0;
     let y = a.1 - b.1;
