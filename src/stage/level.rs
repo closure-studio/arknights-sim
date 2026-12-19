@@ -1,5 +1,6 @@
 use super::map::TileMap;
 use super::prefab::Prefab;
+use super::read::{Dict, Field, Object, Result, json, shape, unsupported};
 use super::route::{self, Checkpoint, Route, Tables};
 use super::{Digest, GridPosition, LoadError, PrefabTable};
 use crate::engine::{FIXED_DELTA_TIME_FP, Fp};
@@ -9,227 +10,11 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-type Result<T> = std::result::Result<T, LoadError>;
-type Dict = Map<String, Value>;
-
 const STAGES: &str = "excel/stage_table.json";
 const ENEMIES: &str = "levels/enemydata/enemy_database.json";
 const STORIES: &str = "excel/story_table.json";
 const MISC: &str = "battle/battle_misc_table.json";
 const SCRIPTS: &str = "battle/level_script_table.json";
-
-fn json(path: &Path) -> Result<Value> {
-    let bytes = fs::read(path).map_err(|source| LoadError::Read {
-        path: path.into(),
-        source,
-    })?;
-    serde_json::from_slice(&bytes).map_err(|source| LoadError::Syntax {
-        path: path.into(),
-        source: Box::new(source),
-    })
-}
-
-fn shape(file: &Path, path: String, expected: &'static str) -> LoadError {
-    LoadError::Shape {
-        file: file.into(),
-        path,
-        expected,
-    }
-}
-
-fn unsupported(file: &Path, path: &str, rule: &'static str) -> LoadError {
-    LoadError::Unsupported {
-        file: file.into(),
-        path: path.into(),
-        rule,
-    }
-}
-
-struct Field<'a> {
-    file: &'a Path,
-    path: String,
-    name: &'static str,
-    value: &'a Value,
-    pin: Option<&'a Digest>,
-}
-
-struct Object<'a> {
-    field: Field<'a>,
-    fields: &'a Dict,
-    remaining: Vec<&'a str>,
-}
-
-impl<'a> Field<'a> {
-    fn root(file: &'a Path, value: &'a Value, pin: Option<&'a Digest>) -> Self {
-        Self {
-            file,
-            path: String::new(),
-            value,
-            name: "",
-            pin,
-        }
-    }
-
-    fn shape(&self, expected: &'static str) -> LoadError {
-        shape(self.file, self.path.clone(), expected)
-    }
-
-    fn reject(&self, rule: &'static str) -> LoadError {
-        unsupported(self.file, &self.path, rule)
-    }
-
-    fn require(&self, ok: bool, rule: &'static str) -> Result<()> {
-        if ok { Ok(()) } else { Err(self.reject(rule)) }
-    }
-
-    fn unpinned(mut self) -> Self {
-        self.pin = None;
-        self
-    }
-
-    // Only typed reads add to a pin, in schema order, never JSON member order.
-    fn feed(&self, kind: u8, payload: &[u8]) {
-        if let Some(pin) = self.pin {
-            pin.feed(self.name.as_bytes());
-            pin.feed(&[0, kind]);
-            pin.feed(payload);
-        }
-    }
-
-    fn string(&self) -> Result<&'a str> {
-        let s = self.value.as_str().ok_or_else(|| self.shape("string"))?;
-        if self.pin.is_some() && s.contains('\0') {
-            return Err(self.shape("string without NUL"));
-        }
-        self.feed(b's', s.as_bytes());
-        if let Some(pin) = self.pin {
-            pin.feed(&[0]);
-        }
-        Ok(s)
-    }
-
-    fn int(&self) -> Result<i32> {
-        let n = self
-            .value
-            .as_i64()
-            .and_then(|v| i32::try_from(v).ok())
-            .ok_or_else(|| self.shape("32-bit integer"))?;
-        self.feed(b'i', &i64::from(n).to_le_bytes());
-        Ok(n)
-    }
-
-    fn float(&self) -> Result<f32> {
-        let n = self.value.as_f64().ok_or_else(|| self.shape("number"))? as f32;
-        if !n.is_finite() {
-            return Err(self.shape("finite binary32 number"));
-        }
-        self.feed(b'f', &n.to_le_bytes());
-        Ok(n)
-    }
-
-    fn bool(&self) -> Result<bool> {
-        let b = self.value.as_bool().ok_or_else(|| self.shape("boolean"))?;
-        self.feed(b'b', &[u8::from(b)]);
-        Ok(b)
-    }
-
-    fn dict(&self) -> Result<&'a Dict> {
-        self.value.as_object().ok_or_else(|| self.shape("object"))
-    }
-
-    fn object(self) -> Result<Object<'a>> {
-        let fields = self.dict()?;
-        self.feed(b'o', &[1]);
-        Ok(Object {
-            field: self,
-            fields,
-            remaining: fields.keys().map(String::as_str).collect(),
-        })
-    }
-
-    fn items(&self) -> Result<impl ExactSizeIterator<Item = Field<'a>> + use<'a>> {
-        let a = self.value.as_array().ok_or_else(|| self.shape("array"))?;
-        let len = u32::try_from(a.len()).map_err(|_| self.shape("array with u32 length"))?;
-        self.feed(b'a', &len.to_le_bytes());
-        let path = format!("{}[]", self.path);
-        let (file, pin) = (self.file, self.pin);
-        Ok(a.iter().map(move |value| Field {
-            file,
-            path: path.clone(),
-            name: "",
-            value,
-            pin,
-        }))
-    }
-
-    fn nonempty(&self) -> Result<impl ExactSizeIterator<Item = Field<'a>> + use<'a>> {
-        let items = self.items()?;
-        self.require(items.len() > 0, "require a non-empty array")?;
-        Ok(items)
-    }
-}
-
-impl<'a> Object<'a> {
-    fn path(&self, key: &str) -> String {
-        if self.field.path.is_empty() {
-            key.into()
-        } else {
-            format!("{}.{key}", self.field.path)
-        }
-    }
-
-    fn optional(&mut self, name: &'static str) -> Option<Field<'a>> {
-        let index = self.remaining.iter().position(|k| *k == name)?;
-        self.remaining.swap_remove(index);
-        Some(Field {
-            file: self.field.file,
-            path: self.path(name),
-            name,
-            value: &self.fields[name],
-            pin: self.field.pin,
-        })
-    }
-
-    fn get(&mut self, name: &'static str) -> Result<Field<'a>> {
-        self.optional(name)
-            .ok_or_else(|| shape(self.field.file, self.path(name), "required member"))
-    }
-
-    fn ignore(&mut self, names: &[&str]) {
-        self.remaining.retain(|name| !names.contains(name));
-    }
-
-    fn allow(&mut self, names: &[&'static str], form: Neutral) -> Result<()> {
-        for name in names {
-            if let Some(field) = self.optional(name) {
-                form.check(&field)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn close_enemy(mut self) -> Result<()> {
-        self.remaining.retain(|k| {
-            let v = &self.fields[*k];
-            !v.is_null() && v.get("m_defined") != Some(&Value::Bool(false))
-        });
-        self.close()
-    }
-
-    fn close(self) -> Result<()> {
-        if let Some(k) = self.remaining.iter().min() {
-            return Err(shape(self.field.file, self.path(k), "known field"));
-        }
-        self.end_object();
-        Ok(())
-    }
-
-    fn end_object(self) {
-        if let Some(pin) = self.field.pin {
-            pin.feed(&[2]);
-        }
-    }
-}
 
 #[derive(Clone, Copy)]
 enum Neutral {
@@ -272,6 +57,17 @@ impl Neutral {
                 )
             }
         }
+    }
+}
+
+impl Object<'_> {
+    fn allow(&mut self, names: &[&'static str], form: Neutral) -> Result<()> {
+        for name in names {
+            if let Some(field) = self.optional(name) {
+                form.check(&field)?;
+            }
+        }
+        Ok(())
     }
 }
 
