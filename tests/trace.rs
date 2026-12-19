@@ -339,6 +339,7 @@ fn parse_requires_one_nonempty_ordered_kinds_line() {
         (kinds, "", 11, "kinds order:"),
         (kinds, "kinds\n", 11, "kinds order:"),
         (kinds, "kinds \n", 11, "kinds order:"),
+        ("kinds wave", "kinds  wave", 11, "kinds order:"),
         ("F 0", "kinds wave\nF 0", 12, "frame"),
         ("spawn tick", "spawn jump", 11, "kinds order: tick"),
         ("spawn tick", "tick spawn", 11, "kinds order: spawn tick"),
@@ -525,6 +526,25 @@ fn compare_sets_ticks_aside_when_only_the_kinds_line_drops_tick() {
             unverified: vec![(Kind::Tick, 4)]
         }
     );
+}
+
+#[test]
+fn compare_counts_unverified_ticks_after_the_first_difference() {
+    let reference = FULL
+        .replace("spawn tick finish", "spawn finish")
+        .replace("7 allocate 40", "7 allocate 39");
+    let result = against_full(&reference).unwrap();
+    let d = result.difference.unwrap();
+    assert_eq!(
+        (
+            d.ordinal,
+            d.field,
+            d.reference.as_str(),
+            d.simulated.as_str()
+        ),
+        (3, "uid", "39", "40")
+    );
+    assert_eq!(result.unverified, vec![(Kind::Tick, 4)]);
 }
 
 #[test]
