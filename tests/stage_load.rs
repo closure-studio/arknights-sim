@@ -98,18 +98,21 @@ impl Root {
 
 #[test]
 fn missing_root_or_table_reports_the_unreadable_path() {
-    let root = Root::new();
-    for (dir, expected) in [
-        (root.0.join("absent"), root.0.join("absent")),
-        (root.0.clone(), root.0.join(STAGES)),
-    ] {
-        match GameData::open(&dir) {
-            Err(LoadError::Read { path, source }) => {
-                assert_eq!(path, expected);
-                assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
-            }
-            other => panic!("{expected:?}: expected Read, got {:?}", other.err()),
+    let check = |dir: &Path, expected: &Path| match GameData::open(dir) {
+        Err(LoadError::Read { path, source }) => {
+            assert_eq!(path, expected);
+            assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
         }
+        other => panic!("{expected:?}: expected Read, got {:?}", other.err()),
+    };
+    let root = Root::new();
+    let absent = root.0.join("absent");
+    check(&absent, &absent);
+    for file in [STAGES, DB, STORIES, MISC, SCRIPTS] {
+        let root = Root::write(&CUT);
+        let path = root.0.join(file);
+        fs::remove_file(&path).unwrap();
+        check(&root.0, &path);
     }
 }
 
@@ -268,6 +271,27 @@ fn rejects_unsupported_options_and_level_mechanics() {
         "predefines.",
         &[("characterInsts", json!([{}]))],
     );
+}
+
+#[test]
+fn neutral_members_accept_only_null_or_their_own_empty_type() {
+    let before = inputs(&CUT, &TABLE);
+    for (member, empty, wrong) in [
+        ("globalBuffs", json!([]), [json!(""), json!({})]),
+        ("branches", json!({}), [json!([]), json!("")]),
+        ("cameraPlugin", json!(""), [json!([]), json!({})]),
+        ("mapId", json!(""), [json!([]), json!({})]),
+    ] {
+        let mut cut = CUT.clone();
+        for value in [Value::Null, empty] {
+            cut[LEVEL][member] = value;
+            assert_eq!(inputs(&cut, &TABLE), before, "{member}");
+        }
+        for value in wrong {
+            cut[LEVEL][member] = value;
+            reject(&cut, &TABLE, LEVEL, member);
+        }
+    }
 }
 
 #[test]
@@ -571,12 +595,17 @@ fn plain_tile_row_requires_matching_key_single_node_class_and_zero_heights() {
 fn unknown(file: &str, pointer: &str, parent: &str) {
     let mut cut = CUT.clone();
     cut[file].pointer_mut(pointer).unwrap()["future"] = json!({"m_defined":true,"m_value":1});
-    let root = Root::write(&cut);
     let name = if parent.is_empty() {
         "future".into()
     } else {
         format!("{parent}.future")
     };
+    shape(&cut, file, &name, "known field");
+}
+
+#[track_caller]
+fn shape(cut: &Value, file: &str, name: &str, form: &str) {
+    let root = Root::write(cut);
     match root.load(&TABLE) {
         Err(LoadError::Shape {
             file: actual,
@@ -584,11 +613,32 @@ fn unknown(file: &str, pointer: &str, parent: &str) {
             expected,
         }) => {
             assert_eq!(actual, root.0.join(file), "{name}");
-            assert_eq!(path, name, "{pointer}");
-            assert_eq!(expected, "known field", "{name}");
+            assert_eq!(path, name);
+            assert_eq!(expected, form, "{name}");
         }
         other => panic!("{file}:{name}: expected Shape, got {:?}", other.err()),
     }
+}
+
+#[test]
+fn pinned_free_strings_reject_embedded_nul() {
+    shape(
+        &with_extra_ref("unused\0id"),
+        LEVEL,
+        "enemyDbRefs[].id",
+        "string without NUL",
+    );
+
+    let mut cut = CUT.clone();
+    let key = "story\0key";
+    cut[LEVEL]["waves"][0]["fragments"][0]["actions"][0]["key"] = json!(key);
+    cut[STORIES] = json!({key: CUT[STORIES][STORY]});
+    shape(
+        &cut,
+        LEVEL,
+        "waves[].fragments[].actions[].key",
+        "string without NUL",
+    );
 }
 
 #[test]
@@ -695,6 +745,45 @@ fn required_members_reject_absence_and_wrong_types() {
             }
             other => panic!("{expected}: expected Shape, got {:?}", other.err()),
         }
+    }
+}
+
+#[test]
+fn unknown_stage_is_unsupported_at_the_stage_key() {
+    let mut cut = CUT.clone();
+    cut[STAGES]["stages"] = json!({});
+    reject(&cut, &TABLE, STAGES, "stages[main_00-01]");
+}
+
+#[test]
+fn missing_level_is_unsupported_at_the_stage_level_id() {
+    let root = Root::write(&CUT);
+    fs::remove_file(root.0.join(LEVEL)).unwrap();
+    match root.load(&TABLE) {
+        Err(LoadError::Unsupported { file, path, rule }) => {
+            assert_eq!(file, root.0.join(STAGES));
+            assert_eq!(path, "stages[main_00-01].levelId");
+            assert_eq!(
+                rule,
+                "require an existing level file at levels/<levelId in lower case>.json"
+            );
+        }
+        other => panic!("expected Unsupported, got {:?}", other.err()),
+    }
+}
+
+#[test]
+fn level_io_errors_other_than_not_found_remain_read_errors() {
+    let root = Root::write(&CUT);
+    let level = root.0.join(LEVEL);
+    fs::remove_file(&level).unwrap();
+    fs::create_dir(&level).unwrap();
+    match root.load(&TABLE) {
+        Err(LoadError::Read { path, source }) => {
+            assert_eq!(path, level);
+            assert_eq!(source.kind(), std::io::ErrorKind::IsADirectory);
+        }
+        other => panic!("expected Read, got {:?}", other.err()),
     }
 }
 
