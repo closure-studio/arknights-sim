@@ -171,11 +171,42 @@ fn signed_zero_is_identity_in_rotations_and_links() {
     }
 }
 
-fn shape(case: &str, text: &str, line: usize) {
+#[test]
+fn below_holder_accepts_parentheses_without_a_special_suffix() {
+    for name in ["Spine(Left)", "(Clone)", "left-arm.1"] {
+        let link = format!("{name}=00000000,00000000,00000000");
+        PrefabTable::parse(&edited("belowHolder", &link))
+            .and_then(|table| table.admit_enemy(KEY))
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+}
+
+#[test]
+fn malformed_below_holder_names_report_the_row_and_broken_form() {
+    for (name, form) in [
+        ("", "belowHolder"),
+        ("a,b", "belowHolder"),
+        ("a:b", "belowHolder"),
+        ("a b", "28 enemy columns"),
+        ("a=b", "belowHolder"),
+        ("a;b", "belowHolder"),
+    ] {
+        let link = format!("{name}=00000000,00000000,00000000");
+        let expected = shape(&link, &edited("belowHolder", &link), 5);
+        assert!(expected.contains(form), "{link}: {expected}");
+    }
+}
+
+fn shape(case: &str, text: &str, line: usize) -> &'static str {
     match PrefabTable::parse(text) {
-        Err(LoadError::Shape { file, path, .. }) => {
+        Err(LoadError::Shape {
+            file,
+            path,
+            expected,
+        }) => {
             assert_eq!(file, Path::new("<prefab table>"), "{case}");
             assert_eq!(path, format!("line {line}"), "{case}");
+            expected
         }
         other => panic!(
             "{case}: expected Shape at line {line}, got {:?}",
