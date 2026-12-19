@@ -415,6 +415,12 @@ fn used_route_spawn_jitter_is_at_most_half_a_cell_per_axis() {
     let mut cut = CUT.clone();
     cut[LEVEL]["routes"][2]["spawnRandomRange"] = json!({"x":0.5,"y":0.5});
     Root::write(&cut).load(&TABLE).expect("L2 x=y=0.5");
+
+    let mut cut = CUT.clone();
+    cut[LEVEL]["routes"][0]["spawnRandomRange"]["x"] = json!(0.6);
+    Root::write(&cut)
+        .load(&TABLE)
+        .expect("L2 unused route 0 x=0.6");
 }
 
 #[test]
