@@ -61,6 +61,7 @@ impl Enemy {
             position,
             _pos_in_last_frame: position,
             cursor: DirectionCursor::new(
+                stage,
                 route_index,
                 position,
                 offset,
