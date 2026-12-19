@@ -1,12 +1,12 @@
 # 无干员部署的关卡运行与验收
 
-Android **2.8.01**（220），ArkHook FastLoad + Manual，自动回放，不部署干员。游戏数据（镜像 `eac2158d`）、预制体表和设备使用同一资源版本 `Res:26-12-16-16-43-14-34448931`。**18 个关卡行能加载并跑到胜负，其中 14 关各有一局原生记录。逐帧校准只指这些条件下这 14 局的下列记录。**（[资源包清单](evidence/stage/bundles.txt)第 1–3 行；补遗 G5、§3.8–3.9；E0:22–38、90–123。）
+Android **2.8.01**（220），ArkHook FastLoad + Manual，自动回放，不部署干员。游戏数据（镜像 `eac2158d`）、预制体数据和设备使用同一资源版本 `Res:26-12-16-16-43-14-34448931`。**18 个关卡行能加载并跑到胜负，其中 14 关各有一局原生记录。逐帧校准只指这些条件下这 14 局的下列记录。**（[资源包清单](evidence/stage/bundles.txt)第 1–3 行；补遗 G5、§3.8–3.9；E0:22–38、90–123。）
 
 ## 构建与证据
 
 [docs/evidence/stage/bundles.txt](evidence/stage/bundles.txt) 记的是设备文件 `libil2cpp.so`，SHA-256 为 `5fc9093352c4d1aa83c8183a374360cdad7a38270ec4ab8455e4abbf72789c34`。本文 RVA 来自静态分析用的内存映像，SHA-256 为 `57bac22255056069fb67279d04bc59cd4bce8223f08699f59f8bdf02a238c671`。探针在进程中核对代码位置，未逐字节比较两个文件（[docs/COROUTINES.md](COROUTINES.md)「构建与方法」、终稿:1429）。
 
-下列证据留在校准机的 `.agent-tools/`，冒号后为行号。关卡证据中只提交预制体表和资源包清单。
+下列证据留在校准机的 `.agent-tools/`，冒号后为行号。关卡证据中只提交预制体数据 `prefab_data/` 和资源包清单。
 
 | 简称 | 本地文件 |
 |---|---|
@@ -15,6 +15,8 @@ Android **2.8.01**（220），ArkHook FastLoad + Manual，自动回放，不部�
 | 总表、增补、设计、出怪 | `scan/p3-arb-report.md`、`scan/p3-arb-addendum.md`、`scan/p3-arb-ruling-r3-design.md`、`scan/p3-arb-ruling-spawn-counts.md` |
 | 移动、调度、地图 | `scan/p3-xrev-report.md`、`scan/p3-xrev2-report.md`、`scan/p3-xrev3-report.md` |
 | RX、R1b、R4、R5 复核 | `scan/p3-rx-verdict.md`、`scan/p3-r1b-review.md`、`scan/p3-r4-review.md`、`scan/p3-r5-review2.md` |
+| P3.1 裁决、导出说明、验证报告 | `p31/arb-ruling.md`、`p31/export/README.md`、`p31/verify/report.md` |
+| P3.1 重跑与基线 | `p31/replay-0b063f4.out`、`p31/census-0b063f4.out`；切换前基线 `p31/replay-ac6ae7b.out`、`p31/census-ac6ae7b.out` |
 
 ## 哪些结果经过回放
 
@@ -41,11 +43,11 @@ Android **2.8.01**（220），ArkHook FastLoad + Manual，自动回放，不部�
 
 **可加载，未回放。** `main_00-08`、`main_01-04`、`main_01-10`、`wk_armor_3`。按静态模型预测，每关在终局前实际生成的预制体都在参考局中出过场。这不是这四关的原生结果（补遗:245–249、409；勘误一:178）。
 
-**只按常量准入。** 129 个准入敌人预制体中，16 个在参考局中生成过，113 个没有。后者在表中用于准入的各项常量与回放见过的预制体相符，所带的类都出现过；没有比这些类的参数和实例数。其中 9 个的某个类比任一回放见过的预制体都多，均不在可加载行中。若 `main_04-02` 不能再加载或回放，按剩余见证重算，准入会降到 127 个预制体、17 关：只有该关见过 `Abilities.NoPreOneshotAnimation`（勘误一:158–169；R5 复核:47–49）。
+**只按常量准入。** 129 个准入敌人预制体中，16 个在参考局中生成过，113 个没有。后者用于准入的各项常量与回放见过的预制体相符，所带的类都出现过；没有比这些类的参数和实例数。其中 9 个的某个类比任一回放见过的预制体都多，均不在可加载行中。若 `main_04-02` 不能再加载或回放，按剩余见证重算，准入会降到 127 个预制体、17 关：只有该关见过 `Abilities.NoPreOneshotAnimation`（勘误一:158–169；R5 复核:47–49）。
 
 **先预测，后录制。** 终稿:1495–1583 事先冻结 89 行，含行末 LF，SHA-256 为 `55f32ccb23cf737271e8c75582d2f6ffbd4980c472dfd98097af1856a373f1c8`。RX 的 8 局中，重录的 `main_00-02`、`main_00-04`、`main_00-05`、`main_01-01` 按相对 UID 比较两代的出怪、更新、回收、终局，均为 EQUAL。另 4 局检验按常量准入的预测，比较 4 行终局和 53 行出怪；其余 32 行属不加载的关，未检验。`main_01-09`、`main_02-01`、`main_06-01`、`wk_armor_2` **各为 PASS**。E0 不直接比复用标记，只比脚点位型；RX 另按对象历史核对。新见的 6 个键中，`zomsbr_2` 只更新了 2 次（E0:61–88；RX:7–15、50–60、120–127）；shield、lunmag 各只生成 1 只（RX:226）。
 
-**不是 Rust 回归测试的实测证据。** 早期校准批和另四批普通运行共 14 局、87,917 次敌人更新，另见 16 个敌人键、`HoleTile`、到达偏移、敌人等级 1 和地图内部出口。逐位复现的是评审和仲裁的 Python 模型。另一组 14 局、114,569 次更新由 Python 模型仅用关卡、预制体表和池规则复现。表还核对过 13 个预制体的 221 个实测字段值和 97 次脚点偏移。这些数不计入上表，不能据此扩展 Rust 的支持范围（补遗:414；终稿:1235、1401、1418）。
+**不是 Rust 回归测试的实测证据。** 早期校准批和另四批普通运行共 14 局、87,917 次敌人更新，另见 16 个敌人键、`HoleTile`、到达偏移、敌人等级 1 和地图内部出口。逐位复现的是评审和仲裁的 Python 模型。另一组 14 局、114,569 次更新由 Python 模型仅用关卡、P3 预制体表和池规则复现。该表还核对过 13 个预制体的 221 个实测字段值和 97 次脚点偏移。这些数不计入上表，不能据此扩展 Rust 的支持范围（补遗:414；终稿:1235、1401、1418）。
 
 ## 如何开局
 
@@ -53,7 +55,7 @@ Android **2.8.01**（220），ArkHook FastLoad + Manual，自动回放，不部�
 
 | 接口 | 约定（终稿 §4.2，补遗 §3.2，设计:26–32、80–81） |
 |---|---|
-| `arknights_sim::stage` | `GameData::open` 读取数据根，`PrefabTable::parse` 接受表文本。`Stage::load(&data, stage_id, &prefabs)` 返回只读关卡或 `LoadError`。`stage_ids`、`enemy_keys`、`admit_enemy` 供普查，`Stage::inputs` 保留加载时算出的输入摘要。 |
+| `arknights_sim::stage` | `GameData::open` 读取数据根，`PrefabData::open` 读取预制体数据目录。`Stage::load(&data, stage_id, &prefabs)` 返回只读关卡或 `LoadError`。`stage_ids`、`enemy_keys`、`admit_enemy` 供普查，`enemy_record`、`tile_record` 返回记录原文，`Stage::inputs` 保留加载时算出的输入摘要。 |
 | `arknights_sim::engine` | `BattleController::with_global_counter(seed, counter)` 创建控制器。需要轨迹时先 `record_trace()`。第 0 帧在 `on_tick` 外 `start_game(Arc<Stage>)`，然后逐帧 `on_tick`，直至 `game().unwrap().result()` 从 `None` 变为 `Some(GameResult::Win)` 或 `Some(GameResult::Lose)`。 |
 | 查询和复制 | `Game` 提供 `stage`、`life_point`、`counts` 和 `result`。`enemies()` 按登记表 UID 顺序给出实例和敌人，可查 `prefab_key`、`map_position`、`cursor_index`、`state`（Born、Move，停机后为 `None`）。克隆共享关卡，局内状态、回收计数、敌人和已有轨迹各自复制。 |
 | 调用错误 | 重复开局、跑过帧才开局、开局后才请求记录、手动 `recycle(id)` 回收敌人槽、终局帧后再 `on_tick` 均 panic。`trace()` 返回可选的 `arknights_sim::trace::Trace`。 |
@@ -68,12 +70,12 @@ Android **2.8.01**（220），ArkHook FastLoad + Manual，自动回放，不部�
 
 ## 支持集和加载失败
 
-**严格加载。** 在上述运行条件下，加载成功就运行到胜或负。不等出怪才决定支持与否，也不接受只跑一段的关卡。即使某个 SPAWN 在预计败北之后，它用的路线、敌人数据和预制体也须通过加载检查（总表:157；补遗:472；[src/stage/level.rs](../src/stage/level.rs):645–692）。
+**严格加载。** 在上述运行条件下，加载成功就运行到胜或负。不等出怪才决定支持与否，也不接受只跑一段的关卡。即使某个 SPAWN 在预计败北之后，它用的路线、敌人数据和预制体也须通过加载检查（总表:157；补遗:472；[src/stage/level.rs](../src/stage/level.rs):441–488）。
 
-普查使用同级数据仓库 `ArkHost/ArknightsGamedataPure`（由 `data` 链接），并要求 `PATH` 上有 `sha256sum`。下列数量只对 `eac2158d` 和本版表成立（[examples/support_census.rs](../examples/support_census.rs)；终稿 §4.9；补遗 §3.8；勘误一第 5、7、11 项）。
+普查使用同级数据仓库 `ArkHost/ArknightsGamedataPure`（由 `data` 链接），并要求 `PATH` 上有 `sha256sum`。下列数量只对 `eac2158d` 和本版 `prefab_data/` 成立（[examples/support_census.rs](../examples/support_census.rs)；终稿 §4.9；补遗 §3.8；勘误一第 5、7、11 项）。
 
 ```sh
-cargo run --release --locked --offline --example support_census -- data docs/evidence/stage/prefab_table.txt
+cargo run --release --locked --offline --example support_census -- data prefab_data
 ```
 
 | 范围 | 结果与依据 |
@@ -88,34 +90,34 @@ cargo run --release --locked --offline --example support_census -- data docs/evi
 
 `GameData::open` 一次读取 `excel/stage_table.json`、`levels/enemydata/enemy_database.json`、`excel/story_table.json`、`battle/battle_misc_table.json`、`battle/level_script_table.json`。它们提供关卡身份、等级条目、剧情条件、场景重定向和脚本索引。按需读的关卡文件提供选项、地图、路线、波次、动作、敌人引用和 Map 种子。镜像是第三方提取结果，不含预制体的控制器常量、挂点和地块类，也不给出局内分配前的 UID 计数器。早期提取曾错置动作槽和 `options`；`013b5ee1`（2024-05-01）以前的数据描述的是不同的战斗（补遗 G1；增补:342；总表:139；终稿 §4.4）。
 
-按读取顺序报首错：先查关卡行和关卡侧表，不读关卡文件；再读文件；最后处理文件内容和引用。各步内部不约定检查先后。必需数据根或公共表缺失、不可读以及其他 I/O 失败为 `LoadError::Read`，JSON 语法错误为 `Syntax`，均保留原因，不跳过也不回退。例外是关卡行的 `levelId` 指向不存在的文件：报关卡表 `stages[<id>].levelId` 的 `Unsupported`。违反支持条件报 `Unsupported { file, path, rule }`；缺必需成员、类型错或关闭对象时仍有未分类成员，报 `Shape { file, path, expected }`。路径的 `[]` 代表任一下标（勘误一:85–92；终稿:732–738；`src/stage/level.rs:219–225、553–559`）。
+按读取顺序报首错：先查关卡行和关卡侧表，不读关卡文件；再读文件；最后处理文件内容和引用。各步内部不约定检查先后。必需数据根或公共表缺失、不可读以及其他 I/O 失败为 `LoadError::Read`，JSON 语法错误为 `Syntax`，均保留原因，不跳过也不回退。例外是关卡行的 `levelId` 指向不存在的文件：报关卡表 `stages[<id>].levelId` 的 `Unsupported`。违反支持条件报 `Unsupported { file, path, rule }`；缺必需成员、类型错或关闭对象时仍有未分类成员，报 `Shape { file, path, expected }`。路径的 `[]` 代表任一下标（勘误一:85–92；终稿:732–738；`src/stage/read.rs:238–244`；`src/stage/level.rs:349–355`）。
 
 ### 成员分类
 
-打开一个对象，就逐名处理其成员。**读取**把有类型的值交给加载器；**限定**要求中性值或指定常量；**按名忽略**不看成员的值。限定和忽略操作不贡献输入摘要。读取后再检查取值的字段仍参与摘要，例如关卡行的 stageId、levelId、stageType、difficulty、diffGroup，剧情行的 disabled、repeatable 和 condition，以及下文列出的敌人数据库读取项。未选择的字典行、未生效符文的正文不展开。只有 `EnemyData`（数据库 `enemyData`、关卡 `overwrittenData`）及其 `attributes` 放行无值的未知成员：`null` 或含 `m_defined: false` 的对象。已识别的定义包装读 `m_defined`，为真才读 `m_value`，否则忽略后者（增补 A6；`src/stage/level.rs:181–231、1264–1291`）。
+打开一个对象，就逐名处理其成员。**读取**把有类型的值交给加载器；**限定**要求中性值或指定常量；**按名忽略**不看成员的值。限定和忽略操作不贡献输入摘要。读取后再检查取值的字段仍参与摘要，例如关卡行的 stageId、levelId、stageType、difficulty、diffGroup，剧情行的 disabled、repeatable 和 condition，以及下文列出的敌人数据库读取项。未选择的字典行、未生效符文的正文不展开。只有 `EnemyData`（数据库 `enemyData`、关卡 `overwrittenData`）及其 `attributes` 放行无值的未知成员：`null` 或含 `m_defined: false` 的对象。已识别的定义包装读 `m_defined`，为真才读 `m_value`，否则忽略后者（增补 A6；`src/stage/read.rs:209–250`；`src/stage/level.rs:63–72、1059–1086`）。
 
 下表列出按名忽略项。分类依据是字段用途和取值调查，不是对所有原生读取者的穷举证明（增补:225–233；终稿:1435；行号均指 `src/stage/level.rs`）。
 
 | 对象 | 按名忽略 |
 |---|---|
-| 关卡表顶层（318–345） | mapThemes、tileInfo、forceOpenTable、timelyStageDropInfo、overrideDropInfo、overrideUnlockInfo、timelyTable、stageValidInfo、stageFogInfo、diffGroupTable、storyStageShowGroup、specialBattleFinishStageData、recordRewardData、apProtectZoneInfo、antiSpoilerDict、storylines、storylineStorySets、storylineTags、storylineConst、cgGalleryDisplays、cgGalleryGroups、cgGalleryCgs、sixStarRuneData、sixStarMilestoneInfo、sixStarCompatibleInfo、conditionalDropInfo |
-| 关卡行（501–541） | unlockCondition、zoneId、code、name、description、hardStagedId、sixStarStageId、dangerLevel、dangerPoint、loadingPicId、canPractice、apCost、apFailReturn、etItemId、etCost、etFailReturn、etButtonStyle、apProtectTimes、diamondOnceDrop、practiceTicketCost、dailyStageDifficulty、expGain、goldGain、loseExpGain、loseGoldGain、passFavor、completeFavor、slProgress、displayMainItem、hilightMark、bossMark、appearanceStyle、stageDropInfo、levelMapId、canMultipleBattle、startButtonOverrideId、mainStageId、sixStarDisplayRewardList |
-| `battle_misc_table`（394–400） | effectBlacklist、miscConfig、particleEffectManagerConfigs、tileTypeDict |
-| 关卡根、`options`（798–804、854–855） | 根的 levelId、bgmEvent、environmentSe；选项的 characterLimit、initialCost、maxCost、costIncreaseTime |
-| 地块、波次和片段（878–879、934、947） | 地块的 heightType、buildableType、advancedBuildableMask；波次和片段的 name |
-| 动作（984–986、1019–1028、1052） | isValid；非 SPAWN 的 count、interval、routeIndex、autoPreviewRoute、autoDisplayEnemyInfo；类型 5 的 key |
-| 剧情行（1104–1113） | id、needCommit、videoResource、trigger、setProgress、setFlags、completedRewards |
-| `EnemyData`（1381–1390） | name、description、applyWay、enemyTags、levelType、rangeRadius、numOfExtraDrops、viewRadius |
-| `attributes`（1345–1379） | maxHp、atk、def、magicResistance、cost、blockCnt、attackSpeed、baseAttackTime、respawnTime、hpRecoveryPerSec、spRecoveryPerSec、maxDeployCount、massLevel、baseForceLevel、tauntLevel、epDamageResistance、epResistance、damageHitratePhysical、damageHitrateMagical、epBreakRecoverSpeed、blockVolume、stunImmune、silenceImmune、sleepImmune、frozenImmune、levitateImmune、disarmedCombatImmune、fearedImmune、palsyImmune、attractImmune、teleportImmune、groundBoundImmune、isolateImmune |
-| enemy_database 非 0 级条目（1423） | enemyData |
+| 关卡表顶层（114–141） | mapThemes、tileInfo、forceOpenTable、timelyStageDropInfo、overrideDropInfo、overrideUnlockInfo、timelyTable、stageValidInfo、stageFogInfo、diffGroupTable、storyStageShowGroup、specialBattleFinishStageData、recordRewardData、apProtectZoneInfo、antiSpoilerDict、storylines、storylineStorySets、storylineTags、storylineConst、cgGalleryDisplays、cgGalleryGroups、cgGalleryCgs、sixStarRuneData、sixStarMilestoneInfo、sixStarCompatibleInfo、conditionalDropInfo |
+| 关卡行（297–337） | unlockCondition、zoneId、code、name、description、hardStagedId、sixStarStageId、dangerLevel、dangerPoint、loadingPicId、canPractice、apCost、apFailReturn、etItemId、etCost、etFailReturn、etButtonStyle、apProtectTimes、diamondOnceDrop、practiceTicketCost、dailyStageDifficulty、expGain、goldGain、loseExpGain、loseGoldGain、passFavor、completeFavor、slProgress、displayMainItem、hilightMark、bossMark、appearanceStyle、stageDropInfo、levelMapId、canMultipleBattle、startButtonOverrideId、mainStageId、sixStarDisplayRewardList |
+| `battle_misc_table`（190–196） | effectBlacklist、miscConfig、particleEffectManagerConfigs、tileTypeDict |
+| 关卡根、`options`（594–600、650–651） | 根的 levelId、bgmEvent、environmentSe；选项的 characterLimit、initialCost、maxCost、costIncreaseTime |
+| 地块、波次和片段（673–674、729、742） | 地块的 heightType、buildableType、advancedBuildableMask；波次和片段的 name |
+| 动作（779–781、814–823、847） | isValid；非 SPAWN 的 count、interval、routeIndex、autoPreviewRoute、autoDisplayEnemyInfo；类型 5 的 key |
+| 剧情行（899–908） | id、needCommit、videoResource、trigger、setProgress、setFlags、completedRewards |
+| `EnemyData`（1176–1185） | name、description、applyWay、enemyTags、levelType、rangeRadius、numOfExtraDrops、viewRadius |
+| `attributes`（1140–1174） | maxHp、atk、def、magicResistance、cost、blockCnt、attackSpeed、baseAttackTime、respawnTime、hpRecoveryPerSec、spRecoveryPerSec、maxDeployCount、massLevel、baseForceLevel、tauntLevel、epDamageResistance、epResistance、damageHitratePhysical、damageHitrateMagical、epBreakRecoverSpeed、blockVolume、stunImmune、silenceImmune、sleepImmune、frozenImmune、levitateImmune、disarmedCombatImmune、fearedImmune、palsyImmune、attractImmune、teleportImmune、groundBoundImmune、isolateImmune |
+| enemy_database 非 0 级条目（1218） | enemyData |
 
-**关卡行的可选成员。** 63 个成员名中已分类 51 个，其中 38 个按名忽略（经济 18、解锁与导航 9、展示 11）。`sixStarStageId` 用于导航（RVA `0x4C64E8C`），`sixStarDisplayRewardList` 用于奖励展示（`0x4C650A4`）。加载器按名忽略两者，加入任一成员都不改变输入摘要（勘误一:108–121；[tests/stage_load.rs](../tests/stage_load.rs):999–1023）。原先报 `Shape` 的 45 行现均报 `Unsupported`：`runes[].difficultyMask` 43 行、`options.maxPlayTime` 和 `optionalRunes` 各 1 行，支持集不变（R1b 复核:36–46）。
+**关卡行的可选成员。** 63 个成员名中已分类 51 个，其中 38 个按名忽略（经济 18、解锁与导航 9、展示 11）。`sixStarStageId` 用于导航（RVA `0x4C64E8C`），`sixStarDisplayRewardList` 用于奖励展示（`0x4C650A4`）。加载器按名忽略两者，加入任一成员都不改变输入摘要（勘误一:108–121；[tests/stage_load.rs](../tests/stage_load.rs):1048–1072）。原先报 `Shape` 的 45 行现均报 `Unsupported`：`runes[].difficultyMask` 43 行、`options.maxPlayTime` 和 `optionalRunes` 各 1 行，支持集不变（R1b 复核:36–46）。
 
 其余 12 个可选成员只出现在已因 `stageType`、`difficulty` 或 `levelId` 被拒的 273 行中：sixStarBaseDesc、advancedRuneIdList1、advancedRuneIdList2、canUseCharm、canUseFirework、canUseTech、canUseTrapTool、canUseBattlePerformance、useSpecialSizeMapPreview、battleFinishLoadingPicId、extraCondition、extraInfo（勘误一:110–120；R1b 复核:63）。
 
 ### 逐项加载条件
 
-以下合并同类字段列出支持条件（终稿:597–681，删去热更新行，按补遗 §3.1、勘误一:150–152、设计:99 修订）。除标为可缺省或按名忽略的成员外，必须能按给定类型读取。整数读为 `i32`，浮点从 JSON 数经 `f64` 收窄到有限 `f32`。格坐标为 `row,col`，向量为 `x,y`。表中的“空”不把不同类型的空值混用（`src/stage/level.rs:99–134、245–275、1118–1133`）。
+以下合并同类字段列出支持条件（终稿:597–681，删去热更新行，按补遗 §3.1、勘误一:150–152、设计:99 修订）。除标为可缺省或按名忽略的成员外，必须能按给定类型读取。整数读为 `i32`，浮点从 JSON 数经 `f64` 收窄到有限 `f32`。格坐标为 `row,col`，向量为 `x,y`。表中的“空”不把不同类型的空值混用（`src/stage/read.rs:107–127、149–162`；`src/stage/level.rs:30–61、913–928`）。
 
 | 关卡侧字段（终稿:597–612；增补:184–195） | 通过条件 |
 |---|---|
@@ -125,7 +127,7 @@ cargo run --release --locked --offline --example support_census -- data docs/evi
 | 关卡表其余索引 | `spNormalStageIdFor4StarList`、`actCustomStageDatas`、`stageStartConds` 均不含本 ID；`runeStageGroups` 为空字典。 |
 | 脚本表 | `levelScriptDataLevelDict` 不含小写 `levelId` 最后一段；`levelScriptDataEnemyDict` 不含任何敌人引用的 ID 或解析出的预制体键。`levelScriptDataGameModeDict`、`levelScriptDataCharacterDict` 为空字典，`levelScriptDataMiscList` 为空数组。 |
 
-| 关卡文件（终稿:614–635；勘误一:151；`src/stage/level.rs:767–917`） | 通过条件 |
+| 关卡文件（终稿:614–635；勘误一:151；`src/stage/level.rs:563–712`） | 通过条件 |
 |---|---|
 | `options` | `maxLifePoint` 为整数且 ≥ 1，`moveMultiplier=0.5`，`steeringEnabled=true`。`maxPlayTime` 可缺省或 ≤ 0，`configBlackBoard` 可缺省或为 `null`。 |
 | `options` 可缺省的数值和开关 | functionDisableMask、enemyTauntLevelPow、deployCostPostDelta、deployCostPostDeltaMinCost 为 0；isTrainingLevel、isHardTrainingLevel、isPredefinedCardsSelectable、displayRestTime、reachableCheckIgnoreStartTile 为假。 |
@@ -135,7 +137,7 @@ cargo run --release --locked --offline --example support_census -- data docs/evi
 | `mapData` | `map` 是非空矩形，元素为合法地块下标。width、height 若给出须与矩形相符。blockEdges、tags、effects、layerRects 可缺省、为 `null` 或 `[]`。 |
 | `mapData.tiles[]` | `tileKey` 同时通过下述地块表和见证检查；blackboard、effects 为 `null`，playerSideMask 为 0 或缺省，passableMask 为 0 至 3。 |
 
-| 波次与动作（终稿:636–658、681；补遗 G2；`src/stage/level.rs:919–1115`） | 通过条件 |
+| 波次与动作（终稿:636–658、681；补遗 G2；`src/stage/level.rs:714–910`） | 通过条件 |
 |---|---|
 | `waves[]` | waves、每波 fragments、每片段 actions 均非空。波的 preDelay、postDelay 均为 0。非末波 `maxTimeWaitingForNextWave < -1e-5`，末波不限值。advancedWaveTag 可缺省或为 `null`。 |
 | 片段和动作 | 两级 `preDelay` 均非负。数据中的 `actionType` 只接受 SPAWN（0）、STORY（2）、DISPLAY_ENEMY_INFO（5）；不接受显式 PREVIEW_CURSOR（1）。 |
@@ -143,49 +145,69 @@ cargo run --release --locked --offline --example support_census -- data docs/evi
 | SPAWN | `count ≥ 1`，`interval ≥ 0`。key 对应 `enemyDbRefs[].id`。routeIndex 指向非空 WALK（0）或 FLY（1）路线，不得是占位（2）。autoDisplayEnemyInfo 为假或缺省；autoPreviewRoute 是布尔量，为真须 `f32(f32(preDelay + fragment.preDelay) - 3) ≥ 0`。 |
 | STORY | key 必须命中剧情行，disabled 为假，repeatable 为真。condition 的 minProgress、maxProgress、minPlayerLevel 依次为 0、−1、1；requiredFlags、excludedFlags 为空数组；requiredStages 只有本 stageId 一项，minState 为 0，maxState 为 1。 |
 
-| 路线和敌人（终稿:659–679；设计 §2.5；`src/stage/level.rs:696–765、1135–1443`） | 通过条件 |
+| 路线和敌人（终稿:659–679；设计 §2.5；`src/stage/level.rs:492–561、930–1238`） | 通过条件 |
 |---|---|
 | SPAWN 所用 `routes[]` | allowDiagonalMove 为真，visitEveryTileCenter、visitEveryNodeCenter、visitEveryCheckPoint 为假或缺省。spawnOffset 为 (0,0)，spawnRandomRange 两轴均在 [0,0.5]。startPosition、endPosition 和 MOVE 的 position 均在图内。起点在首段表可达，每个 MOVE 目标在下一段表可达。 |
 | `checkpoints[]` | 可无检查点。只接受 MOVE（0）和 WAIT_FOR_SECONDS（1）；后者不能是第一项，time 转 `Fp` 后须为正。分别用 position 和 time，另一个只查类型。reachOffset 为 (0,0)，reachDistance 为 0，randomizeReachOffset 为假。 |
 | 全部 `enemyDbRefs[]` | 解析出的预制体键两两不同。依次取已定义的 overwrittenData.prefabKey、该 ID 的数据库等级 0 的 prefabKey、ID 自身。未使用的引用仍查键冲突和脚本；其余仅查结构，未用路线也只查结构。 |
 | SPAWN 所用引用 | useDb 为真，level 为 0，数据库有该等级。overwrittenData 为 `null` 或 prefabKey、motion、lifePointReduce、notCountInTotal、attributes.moveSpeed 均未定义。覆盖和数据库中的 skills、talentBlackboard、spData 都须为 `null`。 |
 | `enemy_database.enemies[]` | key 唯一，读 value 中等级 0 的 enemyData。prefabKey 已定义且等于 ID，lifePointReduce 为 1，notCountInTotal 为假或未定义，motion 等于该键每次 SPAWN 所用的 motionMode。设 `v=attributes.moveSpeed`，须 `0 < (Fp(v) × Fp(0.5)).as_float() × dt ≤ 0.05`。 |
-| 每个 SPAWN 预制体 | 表中有对应 enemy 行，且依次通过下节所有规则。 |
+| 每个 SPAWN 预制体 | `prefab_data/` 中有对应敌人记录，且依次通过下节所有规则。 |
 
-## 预制体表
+## 预制体数据
 
-**来源与复核。** [docs/evidence/stage/prefab_table.txt](evidence/stage/prefab_table.txt) 来自 [docs/evidence/stage/bundles.txt](evidence/stage/bundles.txt) 列出的资源包，不是从敌人数据库推算的默认值。清单先列资源版本、客户端和设备库 SHA-256，再列 40 个包的名称、字节数和 MD5。独立评审在提交前按清单验包，两次重新生成的表逐字节相同。按项目决定，资源包、读取工具、类名字典和依赖锁定文件均不提交，**不能只用本仓库重建此表**。换资源版本时由持有工具的人重新生成，表和清单同一次提交。清单和表的 `resource` 行用于追溯，运行时不做版本匹配（补遗 G3；终稿:857–860）。
+**来源与复核。** [prefab_data/](../prefab_data) 由离线导出器从 [docs/evidence/stage/bundles.txt](evidence/stage/bundles.txt) 列出的资源包导出，不是从敌人数据库推算的默认值。清单先列资源版本、客户端和设备库 SHA-256，再列 40 个包的名称、字节数和 MD5。导出器按清单验包，并核对已安装依赖与锁定文件的版本；两次导出逐字节相同。JSON 只记资源事实，不写准入结论。按项目决定，资源包、导出器、读取工具、类名字典、依赖锁定文件和验证器均不提交，**不能只用本仓库重新导出**。换资源版本时由持有工具的人重新导出，`prefab_data/` 和清单同一次提交。清单和 `manifest.json` 的 `resource` 用于追溯，运行时不做版本匹配（补遗 G3；终稿:857–860；P3.1 裁决 D11、§4）。
 
-文件身份以 R0 提交 `1ac5c53` 的正文为准。后三个文件在校准机的 `probe/p3-ab/final/`。补遗:124 的 `dce7f51d…01d6` 是早期工具摘要，不是 R0 所记版本。
+**交叉验证。** 验证器不用导出器代码。它只读 JSON 重建 P3 预制体表（敌人 2,245 行 × 28 列、地块 124 行 × 6 列），SHA-256 为 `980e5576ed07c0871cb6eee1ef10233d777c2b2602d3cf40bf7c49c0c7b0f44d`，与 `ac6ae7b` 提交的表相同；该表已从工作树移除，留在 git 历史中。它还按包内类型树把 177,202 个对象逐个重新序列化，与原始字节相同；556,709 个引用一致；按种子抽查的 300 个表外字段值一致（验证报告）。
+
+**文件身份。** `manifest.json` 的 `source` 记录 `bundles.txt` 和导出所用五个文件的 SHA-256，与下表相同；`schema.json` 和每个记录的 FNV-1a64 也记在 manifest 中，`open` 时逐个核对。`export.py` 在校准机的 `p31/export/`，`census.py` 在 `p31/probe/`，两个验证器在 `p31/verify/`。`unpack.py`、`classes.txt`、`requirements.lock.txt` 在 `probe/p3-ab/final/`，与 R0 提交 `1ac5c53` 所记相同；补遗:124 的 `dce7f51d…01d6` 是早期工具摘要，不是 R0 所记版本。
 
 | 文件 | SHA-256 |
 |---|---|
-| `prefab_table.txt` | `980e5576ed07c0871cb6eee1ef10233d777c2b2602d3cf40bf7c49c0c7b0f44d` |
+| `prefab_data/manifest.json` | `4dc67d0b7b091a361106e29f290169950722b31b606944f8993b1746abf53554` |
 | `bundles.txt` | `d7003863414899295058c2e3d5f38a570f407cfa45409c770d832ba106cfef74` |
+| `export.py` | `1a670ebe756116d3036c1674e990bb2d15ffe5861604749b799b0c7aff84990e` |
+| `census.py`（由导出器导入） | `7ede43209f66251a3184529ecc97012cbe77e70e25c315d88f2a008fafa426ff` |
 | `unpack.py` | `843ae23deabdb80409ca4e8bf9628166e0c4193fd31c68f9bcaee6d37889c3cc` |
 | `classes.txt` | `026836874417c6bb3ab066d236181dcd98b963f80a6048b0d7411a881df9cafd` |
 | `requirements.lock.txt` | `15a69f841a4fba21e01a41654dad9beb7d93b6e5a97c6c01419e0269af30bc88` |
+| `verify_table.py` | `67f084df69e332d8ea25b5624b536aefea16d499ed3b68dae7ac39a4f87aa13b` |
+| `verify_bundles.py` | `205433b0bb751752b2b433623d620b98b27cba940965415297b52b657d38cdfd` |
 
-### 表的读法
+### 数据格式
 
-格式由 [src/stage/prefab.rs](../src/stage/prefab.rs) 定义。UTF-8、LF、单空格分隔，无注释或空行。表头依次为 `arknights-sim-prefab-table 1`、`resource` 和两行 `columns`。随后是按键升序的 `enemy` 行（28 列）和 `tile` 行（6 列）。共 2,390,434 字节，表头 4 行占 526，敌人行占 2,377,364，地块行占 12,544；zlib −6 压缩后 64,230 字节。标志为 0 或 1，浮点为二进制单精度的 8 位小写十六进制，向量以逗号分隔。表头、列、次序或词法错误报 `Shape`，文件名为 `<prefab table>`，路径 `line N`（终稿:842–887；勘误一:61–72）。
+格式见 P3.1 裁决 §4 和导出说明，Rust 读取方为 [src/stage/prefab.rs](../src/stage/prefab.rs)。三类文件均为 UTF-8、LF、末尾 LF，每行一个元素，紧凑分隔，非 ASCII 不转义。
 
-| 敌人列 | 含义（终稿 §4.4；勘误一第 4、9 项） |
+| 文件 | 内容 |
 |---|---|
-| 1–7 | prefabKey 是资源名。rootScripts 列根脚本全名；rootComponents 列除 Transform、脚本外的根组件。列表按 ASCII 排序，逗号连接。其后是根开关、旋转、缩放和出生延迟。旋转是包中序列化的位型，零的符号不代表运行时的符号。 |
-| 8–21 | 依次为下表规则 7–13 的开关、转向系数、最大转向力、半身宽、高度、阻挡体积、刚体类型和质量。阻挡体积和刚体类型是十进制整数。 |
-| 22 `collider` | `根碰撞体类型:圆半径位型:isTrigger`，类型用 `+` 连接。无 `*Collider2D` 时类型为 `none`（3 行）；无 CircleCollider2D 时后两项为 `-:-`（31 行）。 |
-| 23 `animator` | `Unit._animator` 指向的短类名。序列化空引用写 `-`（5 行），此时从层级中唯一的动画器取 holder、mount。 |
-| 24 `mount` | 根到脚点的路径。要求 `_useSpineLikeHeightUpdate=0`，动画器为 SingleSpineAnimator、EmptyAnimator 或启用 `_useGraphicFootAsFootTransform` 的 MeshAnimator，且旋转或缩放非单位的节点下方没有非零平移；否则写 `-`（33 行）。 |
-| 25–26 | holder 是图形挂点名。它既是根的直接子节点又是路径第一段时，holderPosition 是局部 x,y 位型，否则为 `-,-`。 |
-| 27 `belowHolder` | 下方各段用 `;` 连接，写 `名称=x,y,z`。旋转或缩放只要一项非单位，**两项都写** `:Rx,y,z,w:Sx,y,z`（16 段，其中 8 段有一项为单位）。脚点就是挂点时为 `-`（68 行）。名称非空且不含空格、`=`、`;`、`,`、`:`。4,351 段中只有 `enemy_7085_xb2trn_2` 的 `enemy_7085_xb2trn(Clone)` 不匹配 `[A-Za-z0-9_]+`。 |
-| 28 `components` | 整个层级的脚本全名和组件类型去重、排序、逗号连接。字典未收录的脚本写 `md4:<32 位十六进制>`。 |
+| `manifest.json` | `format` 为 `arknights-sim-prefab-data 1`；`resource`、`source`；`schema.json` 的 FNV-1a64；各包的 `externals`；`unread`；按 (kind, key) 严格递增的 `prefabs`，每项给 kind、key、bundle 和记录文件的 FNV-1a64。Rust 只读 format、schema、prefabs，其余按名忽略。 |
+| `schema.json` | 355 个类型，每类一行，`tree` 是包内类型树原样。类型键：原生类为类名，脚本为类名字典中的 `命名空间.类名`，未收录的写 `md4:<32 位十六进制>`。 |
+| `enemy/<键>.json`、`tile/<键>.json` | 分别 2,245 个和 124 个，共 177,202 个对象。每行 `[pathID,类型键,值]`：首个是根 GameObject，其后先序列出 GameObject、其 `m_Component` 所指组件、按 `m_Children` 顺序的子树。值按类型树逐位置编码，不带字段名。浮点为 binary32 位型的 8 位小写十六进制，其中 92,794 个为 `80000000`。PPtr 保留为 `[m_FileID,m_PathID]`，`m_FileID` 为 k（≥1）时指该包 `externals` 第 k 项；为 0 时指空引用或包内对象。 |
 
-**地块要过两道检查。** `tile <prefab> <tileKey> <nodes> <components> <height> <locateHeightOffset>` 的前两列都得是所查的键，节点数为 1，组件恰为 `Torappu.Battle.Tile,Transform`，两高度均为 `00000000`（124 行中 38 行）。键还必须在运行时见过：tile_road、tile_floor、tile_wall、tile_forbidden、tile_start、tile_end、tile_flystart、tile_fence、tile_empty。两项任一失败均报关卡的 `mapData.tiles[].tileKey`；例如 tile_hole 的类是 HoleTile，tile_telin 则缺见证。参考局覆盖这九个键中的八个，未用 tile_fence（终稿:629、938–948；补遗:368；E0:237–240）。
+**未读内容。** `unread` 共 57 项：40 个 AssetBundle 索引对象、9 个不在任何预制体层级中的包内资源、2 个 `.resS` 文件、6 个 `m_Script` 为空的 MonoBehaviour，后 6 个仍保留在所在记录中。807 个 `SerializedState` 字符串按原文保存，是游戏自身带 `$type` 的 JSON，不展开。
+
+**加载。** `PrefabData::open(dir)` 读 manifest，解析前先核对 schema 和每个记录的 FNV-1a64；每个文件只解析一次，解出层级后立即准入，只保留记录原文和判定。`enemy_record`、`tile_record` 返回记录文件原文，准入与否都可查。文件缺失或不可读报 `Read`，JSON 语法错报 `Syntax`；摘要或 format 不符、层级链接不成立、所读字段不合类型树（如浮点不是 8 位小写十六进制）报 `Shape`；未读字段只经 FNV-1a64 核对，不按类型树校验。文件为所涉 manifest、`schema.json` 或记录的路径，均在 `open` 时报出（`src/stage/prefab.rs:31–117`；[tests/prefab_data.rs](../tests/prefab_data.rs)）。
+
+**列名与 JSON 字段。** 下节规则表的「列」沿用 P3 表的列名，也是拒绝路径中的列名。根指记录首个 GameObject 及其 Transform；`Enemy`、`MoveController` 指根上的 `Torappu.Battle.` 同名脚本。
+
+| 列 | JSON 来源（`src/stage/prefab.rs:362–401、481–503`；`src/stage/admission.rs:89–297`） |
+|---|---|
+| rootScripts、rootComponents | 根上组件的类型键。前者取 schema 中 class 为 MonoBehaviour 的组件，排序且保留重复；后者取其余组件，去掉 Transform 后排序。 |
+| rootActive | 根 GameObject 的 `m_IsActive`。 |
+| rootRotation、rootScale | 根 Transform 的 `m_LocalRotation`、`m_LocalScale`。 |
+| delayToBorn 至 useSpineLikeHeightUpdate | `Enemy` 中列名加前缀 `_` 的字段；delayToBorn 是浮点，其余为 UInt8。 |
+| animator | `Enemy._animator` 所指的本记录组件。空引用或指向记录外都不通过，不另找动画器。 |
+| mount | 该动画器 `_skeleton` 所指组件所在节点及其父、祖父，`m_Name` 依次为 Spine、FaceSwitcher、Graphic，Graphic 是根的直接子节点；旋转或缩放非单位的节点下方不得有非零平移。 |
+| holder | 动画器组件所在节点须是上述 Graphic。 |
+| belowHolder | FaceSwitcher、Spine 的 `m_LocalPosition`、`m_LocalRotation`、`m_LocalScale`。 |
+| signature | `MoveController` 的 `_steeringFactor`、`_maxSteeringForce`、`_halfBodyWidth`；Graphic 的 `m_LocalPosition` x、y，即 holderPosition；`Enemy` 的 `_height`、`_blockVolume`；`Rigidbody2D` 的 `m_BodyType`、`m_Mass`；`CircleCollider2D` 的 `m_Radius`、`m_IsTrigger`。 |
+| components | 记录中全部组件的类型键，去重排序，含 `md4:` 键。 |
+
+**地块要过两道检查。** `tile/<键>.json` 只有一个节点，除 Transform 外恰有一个 `Torappu.Battle.Tile` 组件，其 `_tileKey` 等于所查的键，`_height`、`_locateHeightOffset` 均为 `00000000`（124 个记录中 38 个）。键还必须在运行时见过：tile_road、tile_floor、tile_wall、tile_forbidden、tile_start、tile_end、tile_flystart、tile_fence、tile_empty。缺记录报 `require a tile prefab`；两项任一失败均报关卡的 `mapData.tiles[].tileKey`；例如 tile_hole 的类是 HoleTile，tile_telin 则缺见证。参考局覆盖这九个键中的八个，未用 tile_fence（`src/stage/admission.rs:63–76`；终稿:629、938–948；补遗:368；E0:237–240）。
 
 ### 敌人的 19 项准入规则
 
-`PrefabTable::admit_enemy` 按下表顺序取首个失败项。末列是普查的**首错**行数，不是各项违规总数（`src/stage/prefab.rs:350–440`；终稿:898–914、1181–1204；勘误一:72、142、153）。
+`PrefabData::open` 对每个敌人记录按下表顺序取首个失败项，`admit_enemy` 和 `Stage::load` 报出该项。末列是普查的**首错**行数，不是各项违规总数（`src/stage/admission.rs:89–297`；终稿:898–914、1181–1204；勘误一:72、142、153）。
 
 | 规则 | 列 | 通过条件 | 首错 |
 |---:|---|---|---:|
@@ -205,13 +227,13 @@ cargo run --release --locked --offline --example support_census -- data docs/evi
 | 14 | animator | `SingleSpineAnimator` | 41 |
 | 15 | mount | `Graphic/FaceSwitcher/Spine` | 11 |
 | 16 | holder | `Graphic` | 0 |
-| 17 | belowHolder | 至少一段，每段三轴为正零或负零，无 `:R`、`:S`。`-` 不通过，写 `-` 的 68 行也都不符合规则 15 | 1 |
+| 17 | belowHolder | FaceSwitcher、Spine 的位置三轴为正零或负零，旋转按值为 (0,0,0,1)，缩放为 `3f800000`。P3 表中脚点就是挂点的 68 行也都不符合规则 15 | 1 |
 | 18 | signature | 常量组合是 `REPLAYED_SIGNATURES` 中的一项 | 189 |
 | 19 | components | 类集合为 `REPLAYED_CLASSES` 的子集 | 1,187 |
 
-缺行报 `Unsupported`，路径 `enemy <prefabKey>`。规则 1–17 追加列名，18 追加 `signature`，19 追加 `components <按 ASCII 排序首个未见的类>`（终稿:789）。
+缺记录报 `Unsupported`，文件为 `<dir>/manifest.json`，路径 `enemy <prefabKey>`，规则为 `SPAWN requires an enemy prefab`。其余拒绝的文件为 `<dir>/enemy/<prefabKey>.json`，规则 1–17 在路径后追加列名，18 追加 `signature`，19 追加 `components <按 ASCII 排序首个未见的类>`（终稿:789；`src/stage/prefab.rs:139–153`）。
 
-**两个常量取自实际出怪，不是预制体键白名单。** `src/stage/prefab.rs:36–68、418–439` 定义它们；[tests/stage_replay.rs](../tests/stage_replay.rs) 的 K1 从整局轨迹的 `spawn` 取键，核对准入和见证。扩大常量集合要有新参考局，在同次改动更新测试。`REPLAYED_SIGNATURES` 的共同列为 halfBodyWidth `3e4ccccd`、blockVolume 1、mass `3f800000`、collider `CircleCollider2D:3dcccccd:1`。其余列如下（终稿:916–936；补遗:239–246、373；R5 复核:47–49）。
+**两个常量取自实际出怪，不是预制体键白名单。** `src/stage/admission.rs:7–37、257–291` 定义并使用它们；[tests/stage_replay.rs](../tests/stage_replay.rs) 的 K1 从整局轨迹的 `spawn` 取键，核对准入和见证。扩大常量集合要有新参考局，在同次改动更新测试。`REPLAYED_SIGNATURES` 的共同列为 halfBodyWidth `3e4ccccd`、blockVolume 1、mass `3f800000`、collider `CircleCollider2D:3dcccccd:1`。其余列如下（终稿:916–936；补遗:239–246、373；R5 复核:47–49）。
 
 | steeringFactor | maxSteeringForce | holderPosition | height | bodyType | 准入数 |
 |---|---|---|---|---:|---:|
@@ -229,7 +251,7 @@ cargo run --release --locked --offline --example support_census -- data docs/evi
 | `Torappu.Battle.Abilities.` | EmptyAnimatedAbility、MeleeAttack、NoPreOneshotAnimation、RangedAttack、UberEffectEmitter |
 | `Torappu.Battle.` | AdvancedSelector、CircleRange、Enemy、FaceSwitcher、MoveController、SelectorTrigger、ShadowController、SingleSpineAnimator、UnitMode |
 
-**零的符号。** RX 实测 4 个键的 13 个根旋转样本、9 个 FaceSwitcher 局部 x 样本与表只差零的符号。规则 4、17 按值比较，不把这些符号当作运行时输入；整行摘要仍区别两种零。通过准入后，引擎只使用 steeringFactor、maxSteeringForce、halfBodyWidth 和 holderPosition（RX:103–109；勘误一:135–144；终稿:936）。
+**零的符号。** RX 实测 4 个键的 13 个根旋转样本、9 个 FaceSwitcher 局部 x 样本与 P3 表只差零的符号。规则 4、17 按值比较，不把这些符号当作运行时输入；`prefab <键>` 输入摘要仍区别两种零。通过准入后，引擎只使用 steeringFactor、maxSteeringForce、halfBodyWidth 和 holderPosition（RX:103–109；勘误一:135–144；终稿:936）。
 
 ## 从开局到终局
 
@@ -258,7 +280,7 @@ cargo run --release --locked --offline --example support_census -- data docs/evi
 | 指令证明 | 原生池后进先出（RVA `0x49FD008`、`0x49FC54C`）。回收时先查确定性开关，再舍入图形挂点局部位置（`0x2BD2878–0x2BD28E0`）。回收过的对象在未回收过的对象上方，所以只需计数（终稿 B1:67–69）。 |
 | 初值实测 | 加载时每个模板有一个临时实例回池，25 个临时实例、16 次首次生成均符合。`Game` 给每个模板的计数置 1。计数不含 UID 或 InstanceId，关卡创建的对象不复用实例槽（终稿:51–70；设计:38–40、98）。 |
 | 裁决规则 | 出怪前若大于 0 就复用并减 1，否则取未回收过的实例；218 次脚点与此相符。阶段 7 记 `recycle` 时加 1，不在漏怪时加；参考局区分不了这两个加一时点，只有静态场景 P1 能检出（终稿 B1 第 3、4 项；勘误二 §3 第 20 项 (f)）。 |
-| 地图往返拟合 | 挂点 d 取表中原始 holderPosition，复用时两轴先 `round4`。令地图锚点 `o=((1-W)/2,(1-H)/2)`。从已存出生位置 p 算脚点偏移，每轴严格为 `f32(f32(f32(f32(p+d)+o)-o)-p)`。不能把加减约掉。218 次脚点中 117 次复用、101 次未复用，拟合无例外（终稿:55、81、1418；E0:28、231）。 |
+| 地图往返拟合 | 挂点 d 取预制体中 Graphic 的原始 holderPosition（`m_LocalPosition` x、y），复用时两轴先 `round4`。令地图锚点 `o=((1-W)/2,(1-H)/2)`。从已存出生位置 p 算脚点偏移，每轴严格为 `f32(f32(f32(f32(p+d)+o)-o)-p)`。不能把加减约掉。218 次脚点中 117 次复用、101 次未复用，拟合无例外（终稿:55、81、1418；E0:28、231）。 |
 | 位型实测 | 复用会改变挂点值的有 2 个出过场的预制体、3 次出怪。`main_04-02` 的 demon，UID 39 复用，脚点 y 为 `be4e7040`；41 未复用，为 `be4e6450`。`main_02-01` 的 shield，UID 90 复用，**挂点** y 由 `be4e6450` 舍入到 `be4e703b`。分支本身不入轨迹（终稿:72；E0:217、227、231；RX:184）。 |
 
 ### 移动和更新时点
@@ -282,7 +304,7 @@ cargo run --release --locked --offline --example support_census -- data docs/evi
 
 ## 静态规格与未建模项
 
-**以下分支只按静态规格实现，14 局原生参考都没有走到。** 场景测试固定的是模型预期，不是客户端验证。SB1–SB6 和 SB10 连场景测试也没有（终稿:685–699；勘误二:45、61–63；[tests/stage_replay.rs](../tests/stage_replay.rs):436–586；R5 复核:61–76）。
+**以下分支只按静态规格实现，14 局原生参考都没有走到。** 场景测试固定的是模型预期，不是客户端验证。SB1–SB6 和 SB10 连场景测试也没有（终稿:685–699；勘误二:45、61–63；[tests/stage_replay.rs](../tests/stage_replay.rs):476–626；R5 复核:61–76）。
 
 | 分支 | 行为 | 模型场景 |
 |---|---|---|
@@ -357,25 +379,25 @@ state cursor_index velocity.x velocity.y life result
 
 ### 输入摘要和正文摘要不是一回事
 
-**输入摘要是持久格式，保存在本地参考的头中。** `Stage::inputs` 依次列出关卡行 `row`、关卡文件及每次合法 STORY 所读剧情行 `level`、按键升序的各 SPAWN 预制体等级 0 数据库条目 `enemy <键>`、同序的 `prefab <键>`。末一种取表中该行从 `enemy` 到末列的原始字节，不含换行。不是整张表的摘要（终稿:832–834；勘误一:150；`src/stage/level.rs:683–691、1058–1067`）。
+**输入摘要是持久格式，保存在本地参考的头中。** `Stage::inputs` 依次列出关卡行 `row`、关卡文件及每次合法 STORY 所读剧情行 `level`、按键升序的各 SPAWN 预制体等级 0 数据库条目 `enemy <键>`、同序的 `prefab <键>`。末一种按 P3 预制体表的 28 列行格式，由 JSON 事实渲染该预制体从 `enemy` 到末列的一行，不含换行，取其 FNV-1a64；只对准入的预制体计算。值与 P3 相同，参考头不重写。不是整个数据目录的摘要。[tests/prefab_data.rs](../tests/prefab_data.rs) 经 `Stage::load` 逐个核对 129 个准入预制体，期望值是 `tests/common/admitted.txt` 中从 `ac6ae7b` 的表复制的行摘要（终稿:832–834；勘误一:150；`src/stage/level.rs:479–487、853–862`；`src/stage/admission.rs:279–341`）。
 
-其余摘要由读取器按读取顺序输入成员名字节、`00`、一个 ASCII 类型字节和负载。`b` 为一字节布尔值，`i` 为小端 `i64`，`f` 为收窄后 `f32` 的小端位型，`s` 为 UTF-8 加 `00`。参与摘要的字符串含 U+0000 报 `Shape`。`a` 写小端 `u32` 长度后逐个写元素，元素是空名字的成员；`o` 写 `01`、成员、`02`。每个字节流独立算 FNV-1a64，从 `cbf29ce484222325` 开始，每字节先异或再乘 `100000001b3`，按 64 位回绕，写 16 位小写十六进制（增补:64–77；勘误一:150；`src/stage/level.rs:91–159、227–230`；E0:296）。
+其余摘要由读取器按读取顺序输入成员名字节、`00`、一个 ASCII 类型字节和负载。`b` 为一字节布尔值，`i` 为小端 `i64`，`f` 为收窄后 `f32` 的小端位型，`s` 为 UTF-8 加 `00`。参与摘要的字符串含 U+0000 报 `Shape`。`a` 写小端 `u32` 长度后逐个写元素，元素是空名字的成员；`o` 写 `01`、成员、`02`。每个字节流独立算 FNV-1a64，从 `cbf29ce484222325` 开始，每字节先异或再乘 `100000001b3`，按 64 位回绕，写 16 位小写十六进制（增补:64–77；勘误一:150；`src/stage/read.rs:91–191、246–250`；E0:296）。
 
 参考头中的 `input` 来自上述普查输出，由提取器的 `PINS` 写入，本批为 14 组、148 行。读取范围扩大时须重写本地参考头。`cargo test` 不固定这些值，只测其对输入变化的敏感性；逐行核对在本地验收中做（E0:31、171；补遗 G4 第 8 条；[tests/stage_load.rs](../tests/stage_load.rs)）。
 
 ### 每次回归与本地验收
 
-**每次回归。** `cargo test --locked --offline` 用实际 `data` 和提交的表模拟每局。[tests/stage_replay.rs](../tests/stage_replay.rs) 的 E1 依次检查结果、生命、最后记录的帧和阶段、条数、正文 FNV-1a64，还检查轨迹解析和输出往返。正文从首行 `F` 的 F 到文件末尾，含分帧行和最后的 LF，条数只计事件行。记录条数和摘要是测试源码中的常量，**只取自本地提取器按原生参考生成的 `digests.txt`，不取模拟器输出**。新增或改变时由评审从本地文件独立重算。摘要相同仍有 64 位碰撞可能，失败只指出哪一局，不代替字段比对（补遗 G4；E0:294–302；R5 复核:26–45）。
+**每次回归。** `cargo test --locked --offline` 用实际 `data` 和提交的 `prefab_data/` 模拟每局。[tests/stage_replay.rs](../tests/stage_replay.rs) 的 E1 依次检查结果、生命、最后记录的帧和阶段、条数、正文 FNV-1a64，还检查轨迹解析和输出往返。正文从首行 `F` 的 F 到文件末尾，含分帧行和最后的 LF，条数只计事件行。记录条数和摘要是测试源码中的常量，**只取自本地提取器按原生参考生成的 `digests.txt`，不取模拟器输出**。新增或改变时由评审从本地文件独立重算。摘要相同仍有 64 位碰撞可能，失败只指出哪一局，不代替字段比对（补遗 G4；E0:294–302；R5 复核:26–45）。
 
 [tests/stage_route.rs](../tests/stage_route.rs) 另按关卡固定路线节点数和整份路线文本的 FNV-1a64。路线按原下标升序，每条先终点后 MOVE 检查点，各表自左下角起按行写 next 和 distance。摘要含 `map` 行和末尾 LF，节点数不含表头。共 850 张表、62,286 个节点。摘要文件另有 `ticks` 行，按 `帧号 空格 原始 tick 行` 拼接，过渡期的独立 tick 测试已由整局测试取代（E0:125–161、300–302；摘要:15–42；R5 复核:78–94）。
 
 **本地验收。** 参考轨迹、路线表、原始日志和提取器按项目决定都不入库。校准机在主检出目录运行下列命令，其他工作树将最后一个参数指向同一批文件。变更测试常量时也要重跑。若本地证据丢失，现有回归仍能跑，不能仅凭仓库恢复逐字段比对（补遗:145–156、495–496）。
 
 ```sh
-cargo run --locked --offline --example stage_replay -- data docs/evidence/stage/prefab_table.txt .agent-tools/evidence/stage/references/*.trace
+cargo run --locked --offline --example stage_replay -- data prefab_data .agent-tools/evidence/stage/references/*.trace
 ```
 
-[examples/stage_replay.rs](../examples/stage_replay.rs) 按参考头开局，为每份文件报告首个 `Difference` 或 `HeaderMismatch`，出现差异时退出码为 1。**退出码 0 还不够。** 例如 `main_04-02` 从 `kinds` 去掉 `foot` 仍合法，此时 `compared=6410 unverified=[(Foot, 8)]`。验收要求退出码 0，且 14 份参考逐份 `compared` 等于摘要文件对应 `reference` 行的条数（即首张回放表的「条数」列），`unverified=[]`。合入的实现比过 14 份参考、117,832 条记录、116,628 次敌人更新，无差异（勘误二:65–72、88；R5 复核:51–52、141–162）。
+[examples/stage_replay.rs](../examples/stage_replay.rs) 按参考头开局，为每份文件报告首个 `Difference` 或 `HeaderMismatch`，出现差异时退出码为 1。**退出码 0 还不够。** 例如 `main_04-02` 从 `kinds` 去掉 `foot` 仍合法，此时 `compared=6410 unverified=[(Foot, 8)]`。验收要求退出码 0，且 14 份参考逐份 `compared` 等于摘要文件对应 `reference` 行的条数（即首张回放表的「条数」列），`unverified=[]`。合入的实现比过 14 份参考、117,832 条记录、116,628 次敌人更新，无差异（勘误二:65–72、88；R5 复核:51–52、141–162）。P3.1 改用 `prefab_data/` 后，校准机在含全部 P3.1 代码的 `0b063f4` 上按上述命令重跑 14 份参考：退出码 0，逐份 `compared` 等于「条数」列，均为 `unverified=[]`，结果行与 `ac6ae7b` 的输出相同；普查输出与 `ac6ae7b` 逐字节相同（`p31/replay-0b063f4.out`、`p31/census-0b063f4.out`）。
 
 **数据更新可能使回归失败。** `data` 是外部仓库，链接不锁定提交。遇到以下情况先核对 `eac2158d`，新增成员要明确分类，不能用模拟结果重写期望（补遗:180、504）。
 
@@ -383,4 +405,4 @@ cargo run --locked --offline --example stage_replay -- data docs/evidence/stage/
 |---|---|
 | 参考关卡读取的内容改变了战局 | 该局正文摘要测试失败；本地验收指出首个不符的 `input` 行。 |
 | 打开的对象增加未分类成员 | `Shape` 指出成员路径；无值的 EnemyData 扩展按前述例外处理。 |
-| 重新生成的表改变回放所用行的有效值并影响记录 | 该局正文摘要测试失败。若 SPAWN 缺行或不再准入，加载测试 L1 先失败。 |
+| 重新导出的 `prefab_data/` 改变回放所用预制体的有效值并影响记录 | 该局正文摘要测试失败。若 SPAWN 缺记录或不再准入，加载测试 L1 先失败；准入预制体的输入摘要变化由 [tests/prefab_data.rs](../tests/prefab_data.rs) 报出。 |

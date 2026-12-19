@@ -8,7 +8,7 @@ P1 在 `BattleController` 中提供对象分配、注册、出生、注销和回
 
 P2 在 `BattleController` 中提供协程调度、浮点与定点等待、延迟调用和固定事件派发。协程创建时同步推进，阶段 7 按登记顺序恢复。ArkHook Manual 下，Entity 事件立即回调，Ptr 事件按批排序派发。原生证据与回放验收见 [docs/COROUTINES.md](docs/COROUTINES.md)。
 
-P3 在 `arknights_sim::stage` 中读取关卡和预制体表、构建地图与路线，`arknights_sim::engine` 按波次出怪，推进敌人移动、漏怪、回收和胜负结算，`arknights_sim::trace` 记录轨迹并报告首个差异。离线测试需要 `data` 指向同级游戏数据仓库。测试按局核对原生记录的条数和摘要，校准机另用 `stage_replay` 逐字段比对 Android 2.8.01 同一资源版本下 ArkHook FastLoad + Manual 自动回放、不部署干员的 14 局记录。支持范围与验收方法见 [docs/STAGE.md](docs/STAGE.md)。
+P3 在 `arknights_sim::stage` 中读取关卡和预制体数据（`prefab_data/` JSON）、构建地图与路线，`arknights_sim::engine` 按波次出怪，推进敌人移动、漏怪、回收和胜负结算，`arknights_sim::trace` 记录轨迹并报告首个差异。离线测试需要 `data` 指向同级游戏数据仓库。测试按局核对原生记录的条数和摘要，校准机另用 `stage_replay` 逐字段比对 Android 2.8.01 同一资源版本下 ArkHook FastLoad + Manual 自动回放、不部署干员的 14 局记录。支持范围与验收方法见 [docs/STAGE.md](docs/STAGE.md)。
 
 原生结算时序的实测记录见 [docs/BATTLE_FINISH.md](docs/BATTLE_FINISH.md)，SO 静态分析资料位于 `/root/closure-hook/dump`。
 
