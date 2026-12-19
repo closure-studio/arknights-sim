@@ -480,7 +480,7 @@ impl Stage {
         for (key, (_, digest)) in &templates {
             stage.inputs.push((format!("enemy {key}"), *digest));
         }
-        // Admission is last: every table rejection is a structurally supported stage.
+        // Admission is last: every prefab rejection is a structurally supported stage.
         for (key, (enemy, _)) in templates {
             let (prefab, digest) = prefabs.enemy(&key)?;
             stage.inputs.push((format!("prefab {key}"), digest));

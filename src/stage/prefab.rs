@@ -14,6 +14,7 @@ pub(crate) struct Prefab {
 }
 
 struct Record<T> {
+    file: PathBuf,
     text: String,
     verdict: T,
 }
@@ -22,23 +23,19 @@ type EnemyVerdict = std::result::Result<(Prefab, u64), Rejection>;
 type TileVerdict = std::result::Result<(), &'static str>;
 
 pub struct PrefabData {
-    dir: PathBuf,
+    manifest: PathBuf,
     enemies: BTreeMap<String, Record<EnemyVerdict>>,
     tiles: BTreeMap<String, Record<TileVerdict>>,
 }
 
 fn checked(file: &Path, digest: Field<'_>) -> Result<(String, Value)> {
-    let bytes = read::bytes(file)?;
+    let text = read::text(file)?;
     let hash = Digest::new();
-    hash.feed(&bytes);
+    hash.feed(text.as_bytes());
     if digest.string()? != format!("{:016x}", hash.0.get()) {
         return Err(digest.shape("matching FNV-1a64 as 16 lowercase hex digits"));
     }
-    let value = read::parse(file, &bytes)?;
-    let text = String::from_utf8(bytes).map_err(|source| super::LoadError::Syntax {
-        path: file.into(),
-        source: Box::new(source),
-    })?;
+    let value = read::parse(file, text.as_bytes())?;
     Ok((text, value))
 }
 
@@ -71,9 +68,13 @@ fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Result<(&'a str, &'a str, F
 
 impl PrefabData {
     pub fn open(dir: &Path) -> Result<Self> {
-        let manifest = dir.join("manifest.json");
-        let value = read::json(&manifest)?;
-        let mut m = Field::root(&manifest, &value, None).object()?;
+        let mut data = Self {
+            manifest: dir.join("manifest.json"),
+            enemies: BTreeMap::new(),
+            tiles: BTreeMap::new(),
+        };
+        let value = read::json(&data.manifest)?;
+        let mut m = Field::root(&data.manifest, &value, None).object()?;
         let format = m.get("format")?;
         if format.string()? != "arknights-sim-prefab-data 1" {
             return Err(format.shape("arknights-sim-prefab-data 1"));
@@ -84,11 +85,6 @@ impl PrefabData {
         let entries = m.get("prefabs")?.items()?;
         m.ignore(&["resource", "source", "bundles", "unread"]);
         m.close()?;
-        let mut data = Self {
-            dir: dir.into(),
-            enemies: BTreeMap::new(),
-            tiles: BTreeMap::new(),
-        };
         let mut last = ("", "");
         for (i, mut item) in entries.enumerate() {
             item.path = format!("prefabs[{i}]");
@@ -103,6 +99,7 @@ impl PrefabData {
                     Record {
                         text,
                         verdict: admission::enemy(key, &hierarchy),
+                        file,
                     },
                 );
             } else {
@@ -111,6 +108,7 @@ impl PrefabData {
                     Record {
                         text,
                         verdict: admission::tile(key, &hierarchy),
+                        file,
                     },
                 );
             }
@@ -141,18 +139,16 @@ impl PrefabData {
     pub(super) fn enemy(&self, key: &str) -> Result<(Prefab, u64)> {
         let record = self.enemies.get(key).ok_or_else(|| {
             unsupported(
-                &self.dir.join("manifest.json"),
+                &self.manifest,
                 &format!("enemy {key}"),
                 "SPAWN requires an enemy prefab",
             )
         })?;
-        record.verdict.as_ref().copied().map_err(|e| {
-            unsupported(
-                &self.dir.join("enemy").join(format!("{key}.json")),
-                &format!("enemy {key} {}", e.column),
-                e.rule,
-            )
-        })
+        record
+            .verdict
+            .as_ref()
+            .copied()
+            .map_err(|e| unsupported(&record.file, &format!("enemy {key} {}", e.column), e.rule))
     }
 }
 
@@ -183,7 +179,6 @@ fn schema(root: Field<'_>) -> Result<BTreeMap<&str, Type<'_>>> {
     Ok(types)
 }
 
-// Borrow only the schema node for the current positional field.
 struct Slot<'a> {
     field: Field<'a>,
     node: &'a Value,
@@ -333,13 +328,13 @@ pub(super) struct Hierarchy<'a> {
     pub components: BTreeMap<usize, Component<'a>>,
 }
 
-struct Object<'a> {
+struct PrefabObject<'a> {
     name: &'a str,
     mono: bool,
     data: Slot<'a>,
 }
 
-impl<'a> Object<'a> {
+impl<'a> PrefabObject<'a> {
     fn kind(&self, ids: &HashMap<i64, usize>) -> Result<Kind<'a>> {
         let d = &self.data;
         Ok(match self.name {
@@ -382,9 +377,15 @@ impl<'a> Object<'a> {
     }
 }
 
+struct Edge {
+    child_transform: usize,
+    parent_transform: usize,
+    parent_node: usize,
+}
+
 struct Objects<'a> {
     ids: HashMap<i64, usize>,
-    list: Vec<Object<'a>>,
+    list: Vec<PrefabObject<'a>>,
 }
 
 impl<'a> Objects<'a> {
@@ -423,7 +424,7 @@ impl<'a> Objects<'a> {
                 },
                 node: ty.tree,
             };
-            list.push(Object {
+            list.push(PrefabObject {
                 name,
                 mono: ty.mono,
                 data,
@@ -460,33 +461,31 @@ impl<'a> Objects<'a> {
         }
         transform.ok_or_else(|| pairs.field.shape("one Transform"))
     }
-    fn node(
-        &self,
-        obj: &Object<'a>,
-        tid: usize,
-        edge: Option<(usize, usize, usize)>,
-    ) -> Result<Node<'a>> {
+    fn node(&self, obj: &PrefabObject<'a>, tid: usize, edge: Option<Edge>) -> Result<Node<'a>> {
         let t = &self.list[tid].data;
         let link = t.get("m_Father")?;
-        let parent = match edge {
-            None if link.pointer()? == (0, 0) => None,
-            Some((child, ..)) if child != tid => {
+        let valid = match &edge {
+            Some(edge) if edge.child_transform != tid => {
                 return Err(obj.data.field.shape("m_Children target Transform in order"));
             }
-            Some((_, father, parent)) if link.required(&self.ids)? == father => Some(parent),
-            _ => return Err(link.field.shape("parent Transform or null for root")),
+            Some(edge) => link.required(&self.ids)? == edge.parent_transform,
+            None => link.pointer()? == (0, 0),
         };
+        if !valid {
+            return Err(link.field.shape("parent Transform or null for root"));
+        }
 
         Ok(Node {
             name: obj.data.get("m_Name")?.typed("string")?.string()?,
             active: obj.data.get("m_IsActive")?.typed("bool")?.bool()?,
-            parent,
+            parent: edge.map(|e| e.parent_node),
             position: t.get("m_LocalPosition")?.vector(["x", "y", "z"])?,
             rotation: t.get("m_LocalRotation")?.vector(["x", "y", "z", "w"])?,
             scale: t.get("m_LocalScale")?.vector(["x", "y", "z"])?,
         })
     }
 }
+
 fn hierarchy<'a>(root: Field<'a>, schema: &BTreeMap<&str, Type<'a>>) -> Result<Hierarchy<'a>> {
     let objects = Objects::read(&root, schema)?;
     let mut h = Hierarchy {
@@ -513,7 +512,11 @@ fn hierarchy<'a>(root: Field<'a>, schema: &BTreeMap<&str, Type<'a>>) -> Result<H
         let node = objects.node(obj, tid, edge)?;
         let start = pending.len();
         for child in t.get("m_Children")?.elements()? {
-            pending.push(Some((child.required(&objects.ids)?, tid, h.nodes.len())));
+            pending.push(Some(Edge {
+                child_transform: child.required(&objects.ids)?,
+                parent_transform: tid,
+                parent_node: h.nodes.len(),
+            }));
         }
         pending[start..].reverse();
         h.nodes.push(node);
