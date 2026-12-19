@@ -6,6 +6,7 @@ use crate::engine::{FIXED_DELTA_TIME_FP, Fp};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, LoadError>;
@@ -432,7 +433,7 @@ impl GameData {
         self.stages.keys().map(String::as_str)
     }
 
-    fn level_path(&self, id: &str, pin: &Digest) -> Result<PathBuf> {
+    fn read_level(&self, id: &str, pin: &Digest) -> Result<(PathBuf, Value)> {
         let file = self.root.join(STAGES);
         let path = format!("stages[{id}]");
         let value = self
@@ -547,7 +548,13 @@ impl GameData {
                 "require a level without scripts",
             ));
         }
-        Ok(self.root.join("levels").join(format!("{level_id}.json")))
+        let level_path = self.root.join("levels").join(format!("{level_id}.json"));
+        let value = json(&level_path).map_err(|error| match error {
+            LoadError::Read { source, .. } if source.kind() == ErrorKind::NotFound => level
+                .reject("require an existing level file at levels/<levelId in lower case>.json"),
+            other => other,
+        })?;
+        Ok((level_path, value))
     }
 }
 
@@ -600,8 +607,7 @@ impl Stage {
 
     pub fn load(data: &GameData, stage_id: &str, prefabs: &PrefabTable) -> Result<Stage> {
         let row_pin = Digest::new();
-        let file = data.level_path(stage_id, &row_pin)?;
-        let value = json(&file)?;
+        let (file, value) = data.read_level(stage_id, &row_pin)?;
         let pin = Digest::new();
         let mut level = Field::root(&file, &value, Some(&pin)).object()?;
         let (max_life_point, multiplier) = options(level.get("options")?)?;
