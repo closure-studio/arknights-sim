@@ -1,0 +1,54 @@
+use super::GridPosition;
+use crate::math::nearest;
+
+pub(super) const FOUR: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+
+impl GridPosition {
+    /// GridPosition.FromVectorPosition (RVA 0x4155E14).
+    pub fn from_vector_position(x: f32, y: f32) -> Self {
+        fn cell(a: f32) -> i32 {
+            if a == f32::INFINITY {
+                i32::MIN
+            } else {
+                nearest(f64::from(a)) as i32
+            }
+        }
+        Self {
+            row: cell(y),
+            col: cell(x),
+        }
+    }
+}
+
+pub(crate) struct TileMap {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    masks: Vec<u8>,
+}
+
+impl TileMap {
+    pub(super) fn new(width: usize, height: usize, mut masks: Vec<u8>) -> Self {
+        // JSON starts at the top; native grid row zero is at the bottom (0x44374E4).
+        for row in 0..height / 2 {
+            let (top, bottom) = masks.split_at_mut((height - 1 - row) * width);
+            top[row * width..(row + 1) * width].swap_with_slice(&mut bottom[..width]);
+        }
+        Self {
+            width,
+            height,
+            masks,
+        }
+    }
+
+    pub(super) fn contains(&self, p: GridPosition) -> bool {
+        (p.row as usize) < self.height && (p.col as usize) < self.width
+    }
+
+    pub(super) fn index(&self, p: GridPosition) -> usize {
+        p.row as usize * self.width + p.col as usize
+    }
+
+    pub(crate) fn passable(&self, p: GridPosition, mode: i32) -> bool {
+        self.contains(p) && self.masks[self.index(p)] & (1 << mode) != 0
+    }
+}
