@@ -1,28 +1,13 @@
+mod common;
+
 use arknights_sim::stage::{GameData, GridPosition, LoadError, PrefabTable, RouteMap, Stage};
+use common::{
+    CUT, DB, ID, LEVEL, LURKER, MIRROR, MISC, Root, SABER, SCRIPTS, SLIME, STAGES, STORIES, STORY,
+    TABLE, TEXT,
+};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{
-    LazyLock,
-    atomic::{AtomicUsize, Ordering},
-};
-
-const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data");
-const TEXT: &str = include_str!("../docs/evidence/stage/prefab_table.txt");
-static TABLE: LazyLock<PrefabTable> = LazyLock::new(|| PrefabTable::parse(TEXT).unwrap());
-const STAGES: &str = "excel/stage_table.json";
-const DB: &str = "levels/enemydata/enemy_database.json";
-const STORIES: &str = "excel/story_table.json";
-const MISC: &str = "battle/battle_misc_table.json";
-const SCRIPTS: &str = "battle/level_script_table.json";
-const LEVEL: &str = "levels/obt/main/level_main_00-01.json";
-const ID: &str = "main_00-01";
-const STORY: &str = "obt/tutorial/level/main_00-01";
-const SLIME: &str = "enemy_1007_slime";
-const SABER: &str = "enemy_1002_nsabr";
-const LURKER: &str = "enemy_1009_lurker";
-
-static MIRROR: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new(DATA)).unwrap());
 
 #[test]
 fn exactly_eighteen_stages_load() {
@@ -62,41 +47,6 @@ fn exactly_eighteen_stages_load() {
     );
 }
 
-struct Root(PathBuf);
-
-impl Drop for Root {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
-    }
-}
-
-impl Root {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "stage-load-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(cut: &Value) -> Self {
-        let root = Self::new();
-        for (file, value) in cut.as_object().unwrap() {
-            let path = root.0.join(file);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, value.to_string()).unwrap();
-        }
-        root
-    }
-
-    fn load(&self, table: &PrefabTable) -> Result<Stage, LoadError> {
-        Stage::load(&GameData::open(&self.0)?, ID, table)
-    }
-}
-
 #[test]
 fn missing_root_or_table_reports_the_unreadable_path() {
     let check = |dir: &Path, expected: &Path| match GameData::open(dir) {
@@ -116,31 +66,6 @@ fn missing_root_or_table_reports_the_unreadable_path() {
         check(&root.0, &path);
     }
 }
-
-static CUT: LazyLock<Value> = LazyLock::new(|| {
-    let read = |file: &str| {
-        serde_json::from_slice::<Value>(&fs::read(Path::new(DATA).join(file)).unwrap()).unwrap()
-    };
-    let mut stages = read(STAGES);
-    let mut enemies = read(DB);
-    let stories = read(STORIES);
-    let mut rows = Vec::new();
-    for key in [SLIME, SABER, LURKER] {
-        let row = enemies["enemies"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|r| r["key"] == key)
-            .unwrap();
-        rows.push(row.take());
-    }
-    json!({
-        STAGES: {"stages": {ID: stages["stages"][ID].take()}, "spNormalStageIdFor4StarList": [],
-                 "actCustomStageDatas": {}, "stageStartConds": {}, "runeStageGroups": {}},
-        LEVEL: read(LEVEL), DB: {"enemies": rows}, STORIES: {STORY: stories[STORY]},
-        MISC: {"levelScenePairs": {}}, SCRIPTS: read(SCRIPTS),
-    })
-});
 
 #[track_caller]
 fn reject(cut: &Value, table: &PrefabTable, file: &str, path: &str) -> &'static str {
@@ -472,6 +397,24 @@ fn rejects_unsupported_routes_and_unreachable_legs() {
             ("randomizeReachOffset", json!(true)),
         ],
     );
+}
+
+#[test]
+fn used_route_spawn_jitter_is_at_most_half_a_cell_per_axis() {
+    // L2, R3 design ruling §2.5: the upper bound is inclusive on both axes.
+    for axis in ["x", "y"] {
+        let mut cut = CUT.clone();
+        eprintln!("L2 routes[2].spawnRandomRange.{axis}=0.6");
+        cut[LEVEL]["routes"][2]["spawnRandomRange"][axis] = json!(0.6);
+        assert_eq!(
+            reject(&cut, &TABLE, LEVEL, "routes[].spawnRandomRange"),
+            "require x and y at most 0.5",
+            "L2 {axis}=0.6"
+        );
+    }
+    let mut cut = CUT.clone();
+    cut[LEVEL]["routes"][2]["spawnRandomRange"] = json!({"x":0.5,"y":0.5});
+    Root::write(&cut).load(&TABLE).expect("L2 x=y=0.5");
 }
 
 #[test]
