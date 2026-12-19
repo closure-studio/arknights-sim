@@ -1,4 +1,7 @@
 use std::collections::HashSet;
+use std::sync::Arc;
+
+use crate::stage::Stage;
 
 use super::coroutine::CoroutineSimulator;
 use super::event::FixedEventHandler;
@@ -23,9 +26,31 @@ pub struct SchedulerCounts {
     pub finished_enemies_cnt: u32,
 }
 
+#[derive(Clone)]
+pub struct Game {
+    stage: Arc<Stage>,
+    life_point: i32,
+    result: Option<GameResult>,
+}
+
+impl Game {
+    pub fn stage(&self) -> &Stage {
+        &self.stage
+    }
+
+    pub fn result(&self) -> Option<GameResult> {
+        self.result
+    }
+
+    pub fn life_point(&self) -> i32 {
+        self.life_point
+    }
+}
+
 /// BattleController owns the simulation state for one battle and advances it in OnTick (RVA 0x26D921C).
 #[derive(Clone)]
 pub struct BattleController {
+    game: Option<Game>,
     fixed_frame_cnt: u32,
     fixed_play_time: Fp,
     fixed_play_time_float: f32,
@@ -47,6 +72,7 @@ impl BattleController {
     /// BObject.OnAllocate (RVA 0x273C1C8) continues from the last assigned UID.
     pub fn with_global_counter(random_seed: i32, global_counter: u32) -> Self {
         Self {
+            game: None,
             fixed_frame_cnt: 0,
             fixed_play_time: Fp::from(0),
             fixed_play_time_float: 0.0,
@@ -58,6 +84,20 @@ impl BattleController {
             fixed_event_handler: FixedEventHandler::default(),
             inactive_players: HashSet::new(),
         }
+    }
+
+    pub fn start_game(&mut self, stage: Arc<Stage>) {
+        assert!(self.game.is_none(), "start_game called twice");
+        assert_eq!(self.fixed_frame_cnt, 0, "start_game called after a tick");
+        self.game = Some(Game {
+            life_point: stage.max_life_point,
+            stage,
+            result: None,
+        });
+    }
+
+    pub fn game(&self) -> Option<&Game> {
+        self.game.as_ref()
     }
 
     /// BattleController.MarkPlayerActive (RVA 0x26CCB9C).

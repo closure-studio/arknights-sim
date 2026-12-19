@@ -8,7 +8,7 @@ mod random;
 
 pub use crate::math::round4;
 pub(crate) use battle::FIXED_DELTA_TIME_FP;
-pub use battle::{BattleController, GameResult, SchedulerCounts};
+pub use battle::{BattleController, Game, GameResult, SchedulerCounts};
 pub use coroutine::{
     CoroutineHost, CoroutineId, Routine, Step, wait_for_fixed_seconds, wait_for_fixed_seconds_fp,
     wait_while_fixed, wait_while_for_fixed_seconds, wait_while_for_fixed_seconds_fp,
