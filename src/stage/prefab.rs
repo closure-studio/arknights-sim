@@ -292,7 +292,8 @@ fn link(s: &str) -> bool {
     let Some((key, transform)) = s.split_once('=') else {
         return false;
     };
-    if !name(key.trim_end_matches("(Clone)")) {
+    // The row, link and assignment splits already exclude space, ';' and '='.
+    if key.is_empty() || key.contains([',', ':']) {
         return false;
     }
     let Some((pos, rest)) = transform.split_once(":R") else {
