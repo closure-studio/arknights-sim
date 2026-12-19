@@ -61,9 +61,12 @@ fn reject(column: &str, rule: &'static str) -> Rejection {
 }
 
 pub(super) fn tile(key: &str, h: &Hierarchy<'_>) -> Result<(), &'static str> {
-    let mut scripts = h.components.values().filter(|c| c.name != "Transform");
-    let base = matches!(scripts.next().map(|c| &c.kind), Some(Kind::Tile {key: k, height: 0, offset: 0}) if *k == key);
-    if h.nodes.len() != 1 || !base || scripts.next().is_some() {
+    let mut others = h.components.values().filter(|c| c.name != "Transform");
+    let base = matches!(
+        others.next().map(|c| &c.kind),
+        Some(Kind::Tile { key: k, height: 0, offset: 0 }) if *k == key
+    );
+    if h.nodes.len() != 1 || !base || others.next().is_some() {
         return Err("require a single base Tile with matching key and zero heights");
     }
     if !WITNESSED_TILES.contains(&key) {
@@ -197,7 +200,7 @@ fn birth(node: &Node<'_>, unit: &Enemy) -> Result<(), Rejection> {
 }
 
 fn identity(n: &Node<'_>) -> bool {
-    rotation(n.rotation) && n.scale.map(f32::from_bits) == [1.; 3]
+    rotation(n.rotation) && n.scale == [ONE; 3]
 }
 
 fn exact(chain: &[&Node<'_>]) -> bool {
@@ -304,20 +307,31 @@ fn render(
     let [x, y, _] = holder.position;
     format!(
         concat!(
-            "enemy {} Torappu.Battle.Enemy,Torappu.Battle.MoveController CircleCollider2D,Rigidbody2D 1 {} {} ",
-            "00000000 0 0 0 0 0 0 0 {:08x} {:08x} {:08x} {:08x} 1 {} {:08x} CircleCollider2D:{:08x}:1 ",
+            "enemy {} Torappu.Battle.Enemy,Torappu.Battle.MoveController CircleCollider2D,Rigidbody2D {} {} {} ",
+            "{:08x} {} {} {} {} {} {} {} {:08x} {:08x} {:08x} {:08x} {} {} {:08x} CircleCollider2D:{:08x}:{} ",
             "SingleSpineAnimator Graphic/FaceSwitcher/Spine Graphic {:08x},{:08x} FaceSwitcher={};Spine={} {}"
         ),
         key,
+        u8::from(node.active),
         node.rotation.map(|v| format!("{v:08x}")).join(","),
         vector(node.scale),
+        r.unit.delay,
+        r.unit.only_delay_on_tile_start,
+        r.unit.idle_when_born,
+        r.unit.cannot_exit,
+        r.unit.specific_exit,
+        r.unit.specific_dead,
+        r.unit.always_check,
+        r.unit.spine_height,
         r.steering,
         r.force,
         r.width,
         r.unit.height,
+        r.unit.block,
         r.body,
         r.mass,
         r.radius,
+        u8::from(r.trigger),
         x,
         y,
         vector(face.position),

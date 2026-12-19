@@ -7,13 +7,17 @@ pub(super) type Result<T> = std::result::Result<T, LoadError>;
 pub(super) type Dict = Map<String, Value>;
 
 pub(super) fn json(path: &Path) -> Result<Value> {
-    parse(path, &bytes(path)?)
+    parse(path, text(path)?.as_bytes())
 }
 
-pub(super) fn bytes(path: &Path) -> Result<Vec<u8>> {
-    fs::read(path).map_err(|source| LoadError::Read {
+pub(super) fn text(path: &Path) -> Result<String> {
+    let bytes = fs::read(path).map_err(|source| LoadError::Read {
         path: path.into(),
         source,
+    })?;
+    String::from_utf8(bytes).map_err(|source| LoadError::Syntax {
+        path: path.into(),
+        source: Box::new(source),
     })
 }
 
@@ -114,9 +118,12 @@ impl<'a> Field<'a> {
     }
 
     pub(super) fn i64(&self) -> Result<i64> {
-        self.value
+        let n = self
+            .value
             .as_i64()
-            .ok_or_else(|| self.shape("64-bit integer"))
+            .ok_or_else(|| self.shape("64-bit integer"))?;
+        self.feed(b'I', &n.to_le_bytes());
+        Ok(n)
     }
 
     pub(super) fn bits(&self) -> Result<u32> {
@@ -125,7 +132,9 @@ impl<'a> Field<'a> {
         if s.len() != 8 || !s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
             return Err(error());
         }
-        u32::from_str_radix(s, 16).map_err(|_| error())
+        let n = u32::from_str_radix(s, 16).map_err(|_| error())?;
+        self.feed(b'F', &n.to_le_bytes());
+        Ok(n)
     }
 
     pub(super) fn float(&self) -> Result<f32> {
