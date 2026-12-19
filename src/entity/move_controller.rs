@@ -3,7 +3,7 @@ pub(super) struct MoveController {
     _velocity: (f32, f32),
     _obstacle: (f32, f32),
     _obstacle_tick: u32,
-    _foot_offset: (f32, f32),
+    pub(super) foot_offset: (f32, f32),
 }
 
 impl MoveController {
@@ -14,7 +14,7 @@ impl MoveController {
             _velocity: (0.0, 0.0),
             _obstacle: (0.0, 0.0),
             _obstacle_tick: 0,
-            _foot_offset: (offset(p.0, d.0, o.0), offset(p.1, d.1, o.1)),
+            foot_offset: (offset(p.0, d.0, o.0), offset(p.1, d.1, o.1)),
         }
     }
 }

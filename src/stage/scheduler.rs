@@ -1,7 +1,10 @@
 use super::{BattleController, Game, GameResult, PlayerSide, SchedulerCounts};
-use crate::engine::{Enemy, InstanceId, Routine, Step, wait_for_fixed_seconds, wait_while_fixed};
+use crate::engine::{
+    Enemy, InstanceId, Phase, Routine, Step, wait_for_fixed_seconds, wait_while_fixed,
+};
 use crate::stage::Stage;
 use crate::stage::level::{ActionKind, Fragment};
+use crate::trace::Event;
 
 const PREVIEW_LEAD: f32 = -3.0;
 const PREVIEW_INTERVAL: f32 = f32::from_bits(0x3e99_999a);
@@ -54,7 +57,7 @@ pub(super) fn do_schedule() -> Routine {
             }))
         }
         State::Finish => {
-            battle.finish_game(GameResult::Win);
+            battle.finish_game(GameResult::Win, Phase::CoroutineSimulateTick);
             Step::Done
         }
     })
@@ -72,6 +75,15 @@ fn deal_wave(wave: usize) -> Routine {
     let mut state = State::Start;
     Routine::new(move |battle| match state {
         State::Start => {
+            // Only the first wave starts synchronously inside start_game.
+            let phase = (wave != 0).then_some(Phase::CoroutineSimulateTick);
+            battle.record(
+                phase,
+                Event::Wave {
+                    index: wave,
+                    start: true,
+                },
+            );
             state = State::Fragment(0);
             Step::Child(wait_for_fixed_seconds(0.0))
         }
@@ -87,6 +99,13 @@ fn deal_wave(wave: usize) -> Routine {
         }
         State::Release => {
             battle.running_game().scheduler.wave_enemies.clear();
+            battle.record(
+                Some(Phase::CoroutineSimulateTick),
+                Event::Wave {
+                    index: wave,
+                    start: false,
+                },
+            );
             state = State::Done;
             Step::Child(wait_for_fixed_seconds(0.0))
         }
@@ -111,7 +130,7 @@ fn deal_fragment(wave: usize, fragment: usize) -> Routine {
             let stage = &battle.running_game().stage;
             let queue = action_queue(stage, &stage.waves[wave][fragment]);
             state = State::Poll;
-            Step::Child(execute_action_queue(queue))
+            Step::Child(execute_action_queue(wave, fragment, queue))
         }
         State::Poll => {
             state = State::Done;
@@ -217,24 +236,39 @@ fn legacy_qsort(queue: &mut [Entry], mut left: isize, right: isize) {
 }
 
 /// ExecuteActionQueue (0x2A39768). A wait is relative to the preceding item's offset.
-fn execute_action_queue(queue: Vec<Entry>) -> Routine {
-    let mut queue = queue.into_iter();
+fn execute_action_queue(wave: usize, fragment: usize, queue: Vec<Entry>) -> Routine {
+    let mut queue = queue.into_iter().enumerate();
     let mut previous = 0.0;
     let mut waiting = None;
-    Routine::new(move |_| {
-        let entry = match waiting.take() {
-            Some(entry) => entry,
+    Routine::new(move |battle| {
+        let (queue_index, entry) = match waiting.take() {
+            Some(pair) => pair,
             None => {
-                let Some(entry) = queue.next() else {
+                let Some((index, entry)) = queue.next() else {
                     return Step::Done;
                 };
                 if entry.time > previous {
-                    waiting = Some(entry);
+                    waiting = Some((index, entry));
                     return Step::Child(wait_for_fixed_seconds(entry.time - previous));
                 }
-                entry
+                (index, entry)
             }
         };
+        let action_type = match entry.item {
+            Item::Spawn { .. } => 0,
+            Item::PreviewCursor => 1,
+            Item::Story => 2,
+            Item::DisplayEnemyInfo => 5,
+        };
+        battle.record(
+            Some(Phase::CoroutineSimulateTick),
+            Event::Action {
+                wave,
+                fragment,
+                queue_index,
+                action_type,
+            },
+        );
         previous = entry.time;
         Step::Child(executor(entry.item))
     })
@@ -254,6 +288,12 @@ fn executor(item: Item) -> Routine {
             Item::PreviewCursor => {
                 // Only its allocation is observable: the preview never blocks a fragment.
                 let id = battle.allocate(PlayerSide::Default, None);
+                battle.record(
+                    Some(Phase::CoroutineSimulateTick),
+                    Event::Allocate {
+                        uid: battle.instance_uid(id),
+                    },
+                );
                 battle.recycle(id);
             }
             Item::Story | Item::DisplayEnemyInfo => {}
@@ -274,8 +314,23 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
         &mut game.map_random,
         &mut game.recycled,
     );
+    let (x, y) = enemy.map_position();
+    let prefab_key = battle.trace().map(|_| enemy.prefab_key().to_owned());
     battle.born_enemy(id, enemy);
     let scheduler = &mut battle.running_game().scheduler;
     scheduler.wave_enemies.push(id);
     scheduler.final_enemies.push(id);
+    if let Some(prefab_key) = prefab_key {
+        let counts = battle.running_game().counts();
+        battle.record(
+            Some(Phase::CoroutineSimulateTick),
+            Event::Spawn {
+                uid: battle.instance_uid(id),
+                prefab_key,
+                route_index,
+                position: (x.to_bits(), y.to_bits()),
+                counts,
+            },
+        );
+    }
 }

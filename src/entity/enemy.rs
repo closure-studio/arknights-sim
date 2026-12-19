@@ -23,7 +23,7 @@ pub struct Enemy {
     _pos_in_last_frame: (f32, f32),
     state: State,
     cursor: DirectionCursor,
-    _controller: MoveController,
+    controller: MoveController,
 }
 
 impl Enemy {
@@ -69,8 +69,12 @@ impl Enemy {
             state: State::Born {
                 _remaining: Fp::from(0),
             },
-            _controller: MoveController::start(position, holder, stage.map.anchor()),
+            controller: MoveController::start(position, holder, stage.map.anchor()),
         }
+    }
+
+    pub(crate) fn foot_offset(&self) -> (f32, f32) {
+        self.controller.foot_offset
     }
 
     pub fn prefab_key(&self) -> &str {

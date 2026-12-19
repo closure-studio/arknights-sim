@@ -1,6 +1,7 @@
 use std::num::NonZeroU32;
 
-use super::{BattleController, Enemy};
+use super::{BattleController, Enemy, Phase};
+use crate::trace::Event;
 
 /// Stable BObject handle independent of allocation UID, valid only in the issuing controller and its clones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -156,6 +157,14 @@ impl BattleController {
 
     pub(crate) fn born_enemy(&mut self, id: InstanceId, enemy: Enemy) {
         self.born(id, |battle, id| {
+            let (x, y) = enemy.foot_offset();
+            battle.record(
+                Some(Phase::CoroutineSimulateTick),
+                Event::Foot {
+                    uid: battle.instance_uid(id),
+                    offset: (x.to_bits(), y.to_bits()),
+                },
+            );
             battle.object_manager.instances[id.0].payload = Payload::Enemy(enemy);
         });
     }
