@@ -21,6 +21,24 @@ pub struct Header {
     pub kinds: Vec<Kind>,
 }
 
+impl Header {
+    pub(crate) fn for_simulator(
+        stage_id: String,
+        inputs: Vec<(String, u64)>,
+        seed: i32,
+        counter: u32,
+    ) -> Self {
+        Self {
+            stage_id,
+            inputs,
+            seed,
+            counter,
+            conditions: CONDITIONS["conditions ".len()..].to_owned(),
+            kinds: Kind::ALL.to_vec(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
     pub frame: u32,
@@ -467,30 +485,15 @@ impl<'a> Lines<'a> {
             let (seed, counter) = s.strip_prefix("run seed=")?.split_once(" counter=")?;
             Some((decimal(seed)?, decimal(counter)?))
         })?;
-        let conditions = self.take(CONDITIONS, |s| {
-            s.strip_prefix("conditions ").filter(|_| s == CONDITIONS)
-        })?;
-        let kinds = self.take(Kind::EXPECTED, |s| {
-            let mut kinds = Vec::new();
-            for name in s.strip_prefix("kinds ")?.split(' ') {
-                let kind = Kind::parse(name)?;
-                if kinds
-                    .last()
-                    .is_some_and(|&last| last as usize >= kind as usize)
-                {
-                    return None;
-                }
-                kinds.push(kind);
-            }
-            Some(kinds)
-        })?;
-        Ok(Header {
-            stage_id: stage_id.to_owned(),
-            inputs,
-            seed,
-            counter,
-            conditions: conditions.to_owned(),
-            kinds,
+        self.take(CONDITIONS, |s| (s == CONDITIONS).then_some(()))?;
+        let mut header = Header::for_simulator(stage_id.to_owned(), inputs, seed, counter);
+        self.take(Kind::EXPECTED, |s| {
+            let mut names = s.strip_prefix("kinds ")?.split(' ').peekable();
+            // Only a subsequence of the simulator's kind table can consume every name.
+            header
+                .kinds
+                .retain(|kind| names.next_if_eq(&kind.name()).is_some());
+            names.next().is_none().then_some(header)
         })
     }
 }
