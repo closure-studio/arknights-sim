@@ -55,7 +55,7 @@ Android **2.8.01**（220），ArkHook FastLoad + Manual，自动回放，不部�
 
 | 接口 | 约定（终稿 §4.2，补遗 §3.2，设计:26–32、80–81） |
 |---|---|
-| `arknights_sim::stage` | `GameData::open` 读取数据根，`PrefabData::open` 读取预制体数据目录。`Stage::load(&data, stage_id, &prefabs)` 返回只读关卡或 `LoadError`。`stage_ids`、`enemy_keys`、`admit_enemy` 供普查，`enemy_record`、`tile_record` 返回记录原文，`Stage::inputs` 保留加载时算出的输入摘要。 |
+| `arknights_sim::stage` | `GameData::open` 读取数据根，`PrefabData::open` 读取预制体数据目录。`Stage::load(&data, stage_id, &prefabs)` 返回只读关卡或 `LoadError`。`stage_ids`、`enemy_keys`、`admit_enemy` 供普查，`enemy_record`、`tile_record` 和 `asset_record(AssetKind, key)` 返回记录原文，`Stage::inputs` 保留加载时算出的输入摘要。 |
 | `arknights_sim::engine` | `BattleController::with_global_counter(seed, counter)` 创建控制器。需要轨迹时先 `record_trace()`。第 0 帧在 `on_tick` 外 `start_game(Arc<Stage>)`，然后逐帧 `on_tick`，直至 `game().unwrap().result()` 从 `None` 变为 `Some(GameResult::Win)` 或 `Some(GameResult::Lose)`。 |
 | 查询和复制 | `Game` 提供 `stage`、`life_point`、`counts` 和 `result`。`enemies()` 按登记表 UID 顺序给出实例和敌人，可查 `prefab_key`、`map_position`、`cursor_index`、`state`（Born、Move，停机后为 `None`）。克隆共享关卡，局内状态、回收计数、敌人和已有轨迹各自复制。 |
 | 调用错误 | 重复开局、跑过帧才开局、开局后才请求记录、手动 `recycle(id)` 回收敌人槽、终局帧后再 `on_tick` 均 panic。`trace()` 返回可选的 `arknights_sim::trace::Trace`。 |
@@ -156,41 +156,47 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 ## 预制体数据
 
-**来源与复核。** [prefab_data/](../prefab_data) 由离线导出器从 [docs/evidence/stage/bundles.txt](evidence/stage/bundles.txt) 列出的资源包导出，不是从敌人数据库推算的默认值。清单先列资源版本、客户端和设备库 SHA-256，再列 40 个包的名称、字节数和 MD5。导出器按清单验包，并核对已安装依赖与锁定文件的版本；两次导出逐字节相同。JSON 只记资源事实，不写准入结论。按项目决定，资源包、导出器、读取工具、类名字典、依赖锁定文件和验证器均不提交，**不能只用本仓库重新导出**。换资源版本时由持有工具的人重新导出，`prefab_data/` 和清单同一次提交。清单和 `manifest.json` 的 `resource` 用于追溯，运行时不做版本匹配（补遗 G3；终稿:857–860；P3.1 裁决 D11、§4）。
+**来源与复核。** [prefab_data/](../prefab_data) 由离线导出器从 [docs/evidence/stage/bundles.txt](evidence/stage/bundles.txt) 列出的资源包导出，不是从敌人数据库推算的默认值。清单先列资源版本、客户端和设备库 SHA-256，再列 58 个包的名称、字节数和摘要：P3 的 40 个敌人和地块包，以及 P4 的 18 个干员、投射物、敌人 Spine 和烘焙包。`anon/*.bin` 在 `hot_update_list.json` 中标为 `meta:1`（IGNORE_MD5），其 md5 字段只有 4 位，故记 SHA-256；其余记 MD5。P4 包中 12 个从测试设备只读拉取，6 个（4 个 charpack、`chararts/char_503_rang.ab`、`refs/arts/enm_art_base_0.d1bf1d.ab`）设备上没有散文件，取自所有者提供的官方安装包 `arknights-hg-2801.apk`；每个包的字节数和 MD5 都与设备的 `hot_update_list.json` 相同。导出器按清单验包，并核对已安装依赖与锁定文件的版本；两次导出逐字节相同。JSON 只记资源事实，不写准入结论。按项目决定，资源包、导出器、读取工具、类名字典、依赖锁定文件和验证器均不提交，**不能只用本仓库重新导出**。换资源版本时由持有工具的人重新导出，`prefab_data/` 和清单同一次提交。清单和 `manifest.json` 的 `resource` 用于追溯，运行时不做版本匹配（补遗 G3；终稿:857–860；P3.1 裁决 D11、§4）。
 
-**交叉验证。** 验证器不用导出器代码。它只读 JSON 重建 P3 预制体表（敌人 2,245 行 × 28 列、地块 124 行 × 6 列），SHA-256 为 `980e5576ed07c0871cb6eee1ef10233d777c2b2602d3cf40bf7c49c0c7b0f44d`，与 `ac6ae7b` 提交的表相同；该表已从工作树移除，留在 git 历史中。它还按包内类型树把 177,202 个对象逐个重新序列化，与原始字节相同；556,709 个引用一致；按种子抽查的 300 个表外字段值一致（验证报告）。
+**交叉验证。** 验证器不用导出器代码。它只读 JSON 重建 P3 预制体表（敌人 2,245 行 × 28 列、地块 124 行 × 6 列），SHA-256 为 `980e5576ed07c0871cb6eee1ef10233d777c2b2602d3cf40bf7c49c0c7b0f44d`，与 `ac6ae7b` 提交的表相同；该表已从工作树移除，留在 git 历史中。它还按包内类型树把 177,202 个对象逐个重新序列化，与原始字节相同；556,709 个引用一致；按种子抽查的 300 个表外字段值一致（验证报告）。这两个验证器只覆盖敌人和地块记录；P4 新增的记录由导出目录中的 `selfcheck.py`（只读 JSON，敌人和地块仍须得出上述 P3.1 数值）、`crosscheck.py`（烘焙事件与 `.skel` 事件键逐位比较）和 `parsecheck.py`（两种读取器解析固定包中全部 649 个烘焙和 55 个 `.skel` 资源，`.skel` 须恰好读到末字节）检查。
 
-**文件身份。** `manifest.json` 的 `source` 记录 `bundles.txt` 和导出所用五个文件的 SHA-256，与下表相同；`schema.json` 和每个记录的 FNV-1a64 也记在 manifest 中，`open` 时逐个核对。`export.py` 在校准机的 `p31/export/`，`census.py` 在 `p31/probe/`，两个验证器在 `p31/verify/`。`unpack.py`、`classes.txt`、`requirements.lock.txt` 在 `probe/p3-ab/final/`，与 R0 提交 `1ac5c53` 所记相同；补遗:124 的 `dce7f51d…01d6` 是早期工具摘要，不是 R0 所记版本。
+**文件身份。** `manifest.json` 的 `source` 记录 `bundles.txt`、`enemies.txt` 和导出所用七个文件的 SHA-256，与下表相同；`schema.json` 和每个记录的 FNV-1a64 也记在 manifest 中，`open` 时逐个核对。P4 导出器及其输入都在校准机的 `p4/export/`：`export.py`、`bake.py`、`skel.py` 是新写的，`census.py`、`unpack.py` 复制自 P3.1 后只改了包目录和包名规则，`classes.txt` 由同一 `make_classes` 在 58 个包上重新生成（原 345 行全部保留，新增 140 行，原有类型键不变），`requirements.lock.txt` 与 P3 相同；`enemies.txt` 是 `support_census` 输出中 23 个 `input prefab` 键，即 18 个可加载关卡所用的敌人。P3.1 的工具留在 `p31/` 和 `probe/p3-ab/final/` 原处不动，两个验证器在 `p31/verify/`。
 
 | 文件 | SHA-256 |
 |---|---|
-| `prefab_data/manifest.json` | `4dc67d0b7b091a361106e29f290169950722b31b606944f8993b1746abf53554` |
-| `bundles.txt` | `d7003863414899295058c2e3d5f38a570f407cfa45409c770d832ba106cfef74` |
-| `export.py` | `1a670ebe756116d3036c1674e990bb2d15ffe5861604749b799b0c7aff84990e` |
-| `census.py`（由导出器导入） | `7ede43209f66251a3184529ecc97012cbe77e70e25c315d88f2a008fafa426ff` |
-| `unpack.py` | `843ae23deabdb80409ca4e8bf9628166e0c4193fd31c68f9bcaee6d37889c3cc` |
-| `classes.txt` | `026836874417c6bb3ab066d236181dcd98b963f80a6048b0d7411a881df9cafd` |
+| `prefab_data/manifest.json` | `281278a4be203af3dc16077c9e07d97e2d22b456012bcc6d8fd725db0c2eb8c4` |
+| `bundles.txt` | `868c225a311f8c5c09876f19abbf8c6eb00c11ad45f7b1c7312761534c953d1b` |
+| `enemies.txt` | `e8192e586d6ffb8228e09a9dbdd98ae399d4889c0ec32e91c8c3dc2d32d10b40` |
+| `export.py` | `69e6b8d80e0cf53dd382e685a57427b2b9348fec744c4a904027ec2350cc2148` |
+| `bake.py` | `025fdf3a07f19ed04e5ea8910cb4bbeee8576c08e68a2253fb30aad1afecea9a` |
+| `skel.py` | `4e7c5336330608886130b2893ec269f40fdafebe6abeec2be834b78ac97ef89c` |
+| `census.py`（由导出器导入） | `642301c159029fd024840ccde19382861655ee8bd332a66ddca54247150b1826` |
+| `unpack.py` | `fa57650301a2c9772dafdfb91280a3787b0e49053df062513465d9100556d5c6` |
+| `classes.txt` | `bd3f7c18b3287daace4c2d7b80e40b255197d86d797cda581d62b3d076326744` |
 | `requirements.lock.txt` | `15a69f841a4fba21e01a41654dad9beb7d93b6e5a97c6c01419e0269af30bc88` |
 | `verify_table.py` | `67f084df69e332d8ea25b5624b536aefea16d499ed3b68dae7ac39a4f87aa13b` |
 | `verify_bundles.py` | `205433b0bb751752b2b433623d620b98b27cba940965415297b52b657d38cdfd` |
 
 ### 数据格式
 
-格式见 P3.1 裁决 §4 和导出说明，Rust 读取方为 [src/stage/prefab.rs](../src/stage/prefab.rs)。三类文件均为 UTF-8、LF、末尾 LF，每行一个元素，紧凑分隔，非 ASCII 不转义。
+格式见 P3.1 裁决 §4 和导出说明，P4 只增加 kind 和 manifest 成员，已有文件的排布和敌人、地块记录逐字节不变。Rust 读取方为 [src/stage/prefab.rs](../src/stage/prefab.rs)。各类文件均为 UTF-8、LF、末尾 LF，每行一个元素，紧凑分隔，非 ASCII 不转义。
 
 | 文件 | 内容 |
 |---|---|
-| `manifest.json` | `format` 为 `arknights-sim-prefab-data 1`；`resource`、`source`；`schema.json` 的 FNV-1a64；各包的 `externals`；`unread`；按 (kind, key) 严格递增的 `prefabs`，每项给 kind、key、bundle 和记录文件的 FNV-1a64。Rust 只读 format、schema、prefabs，其余按名忽略。 |
-| `schema.json` | 355 个类型，每类一行，`tree` 是包内类型树原样。类型键：原生类为类名，脚本为类名字典中的 `命名空间.类名`，未收录的写 `md4:<32 位十六进制>`。 |
+| `manifest.json` | `format` 为 `arknights-sim-prefab-data 1`；`resource`、`source`；`schema.json` 的 FNV-1a64；各包的 `externals`；`unread`；`absent`；按 (kind, key) 严格递增的 `prefabs`，每项给 kind、key、bundle 和记录文件的 FNV-1a64。kind 为 enemy、tile、character、skin、projectile、bake、spine 之一。`absent` 每行一个被所选记录引用、但所在包不在清单中的资源（cab、pathID、type、referencedBy）。Rust 只读 format、schema、prefabs，其余按名忽略。 |
+| `schema.json` | 361 个类型（P3 的 355 个不变，另加 6 个），每类一行，`tree` 是包内类型树原样。类型键：原生类为类名，脚本为类名字典中的 `命名空间.类名`，未收录的写 `md4:<32 位十六进制>`。 |
 | `enemy/<键>.json`、`tile/<键>.json` | 分别 2,245 个和 124 个，共 177,202 个对象。每行 `[pathID,类型键,值]`：首个是根 GameObject，其后先序列出 GameObject、其 `m_Component` 所指组件、按 `m_Children` 顺序的子树。值按类型树逐位置编码，不带字段名。浮点为 binary32 位型的 8 位小写十六进制，其中 92,794 个为 `80000000`。PPtr 保留为 `[m_FileID,m_PathID]`，`m_FileID` 为 k（≥1）时指该包 `externals` 第 k 项；为 0 时指空引用或包内对象。 |
+| `character/<干员>.json`、`skin/<干员>_<皮肤>.json`、`projectile/<键>.json` | 分别 4、4、7 个，共 382 个对象，编码同敌人记录。干员为 charpack 包 `dyn/battle/prefabs/characters/` 的全部预制体（char_284_spot、char_381_bubble、char_501_durin、char_503_rang）。皮肤为 chararts 包中 `dyn/battle/prefabs/skins/character/<干员>/<皮肤>.prefab`，键用 `_` 连接两段，与烘焙资源名一致；同包的立绘、基建预制体不导出。投射物只导出被所选记录中字段名形如 `*ProjectileKey(s)` 的字符串引用的键，并传递到已选投射物自己的引用；所选记录为干员、皮肤和 `enemies.txt` 的 23 个敌人，共引用 7 个投射物。 |
+| `bake/<键>.json` | 27 个：4 名干员默认皮肤和 23 个敌人的 `GameData/BakeMuzzleData` 资源（`BakedSpineData` FlatBuffer，签名 `c02f39`，键为资源名去掉 `character/`、`enemy/` 和 `.bytes`）。成员依次为 `asset`（TextAsset 名和 pathID）、`signature`、`faces`（每行 face、md5、skipZeroFrameUpdate）、`events`（每行 `[face,动画名,eventTime[],events[]]`）、`mountPoints`（每行 `[face,动画名,挂点类型,bakedStepInterval,frameCount,trsData[]]`）。字典按键排序，重复键、缺省字段或 eventTime 短于 events 时导出失败，不补默认值。时间和 trsData 为 binary32 位型。 |
+| `spine/<CAB>_<pathID>.json` | 21 个 SkeletonDataAsset：干员正反两面各一个（8 个），敌人 13 个。键为该资源所在序列化文件的 CAB 名和 pathID，记录中 SkeletonAnimation 的 `skeletonDataAsset` 经本包 `externals`（fileID 0 时为本包）即可找到。成员依次为 `skeletonDataAsset`、`skeletonJSON`（`.skel` TextAsset 的名称和 pathID）、`hash`、`version`（均为 3.8.99）、`animations`（按文件顺序每行 `[动画名,时长,[[时间,事件名],…]]`）。时长按 Spine 3.8 `ReadAnimation` 取各时间轴末帧时间的最大值，与文件中的帧时间逐位相同；`skeletonDataModifiers` 非空时导出失败。`AnimationData.speed` 已序列化在皮肤或敌人记录动画器的 `_animations` 中，不重复记录。 |
 
-**未读内容。** `unread` 共 57 项：40 个 AssetBundle 索引对象、9 个不在任何预制体层级中的包内资源、2 个 `.resS` 文件、6 个 `m_Script` 为空的 MonoBehaviour，后 6 个仍保留在所在记录中。807 个 `SerializedState` 字符串按原文保存，是游戏自身带 `$type` 的 JSON，不展开。
+**未读内容。** `unread` 共 4,369 项：58 个 AssetBundle 索引对象、1,057 个不在任何预制体层级中的包内资源（其中 P3 包 9 个；烘焙 TextAsset、SkeletonDataAsset 和 `.skel` 也在此，bake、spine 记录是从它们解出的数值）、8 个 `.resS` 文件、6 个 `m_Script` 为空的 MonoBehaviour（仍保留在所在记录中）、10 个非战斗容器预制体（`non-battle-container`，立绘和基建）、3,230 个未被引用的投射物预制体（`unselected-prefab`）。后两类只列根 GameObject，层级经同样的链接检查。`absent` 共 10 项：enemy_1010_demon、enemy_1011_wizard_2、enemy_1029_shdsbr_2、enemy_1035_haxe、enemy_1037_lunsbr、enemy_1038_lunmag 的 SkeletonDataAsset 在 `refs/arts/enm_art_3.ef56cc.ab`，enemy_1043_zomsbr、enemy_1043_zomsbr_2、enemy_1044_zomstr、enemy_1061_zomshd 的在 `refs/arts/enm_art_4.06afa1.ab`（按 P3 包的 externals 与设备索引 `allDependencies` 求交得出，唯一解；已得的 `enm_art_base_0` 用同法求出并经包内 CAB 名证实）。这两个包设备上没有散文件，安装包中也没有，故这 10 个敌人只有烘焙记录、没有 Spine 时长。敌人和地块记录中 807 个 `SerializedState` 字符串按原文保存，是游戏自身带 `$type` 的 JSON，不展开。
 
-**加载。** `PrefabData::open(dir)` 读 manifest，解析前先核对 schema 和每个记录的 FNV-1a64；每个文件只解析一次，解出层级后立即准入，只保留记录原文和判定。`enemy_record`、`tile_record` 返回记录文件原文，准入与否都可查。文件缺失或不可读报 `Read`，JSON 语法错报 `Syntax`；摘要或 format 不符、层级链接不成立、所读字段不合类型树（如浮点不是 8 位小写十六进制）报 `Shape`；未读字段只经 FNV-1a64 核对，不按类型树校验。文件为所涉 manifest、`schema.json` 或记录的路径，均在 `open` 时报出（`src/stage/prefab.rs:31–117`；[tests/prefab_data.rs](../tests/prefab_data.rs)）。
+**加载。** `PrefabData::open(dir)` 读 manifest，解析前先核对 schema 和每个记录的 FNV-1a64；每个文件只解析一次，解出层级后立即准入，只保留记录原文和判定。`enemy_record`、`tile_record` 返回记录文件原文，准入与否都可查。character、skin、projectile 记录同样解出层级并按类型树核对所读字段，但不做准入；bake、spine 记录只核对 FNV-1a64 和 JSON 语法。五类都由 `asset_record(AssetKind, key)` 返回原文，不参与关卡加载。kind 不在上述七种之内报 `Shape`。文件缺失或不可读报 `Read`，JSON 语法错报 `Syntax`；摘要或 format 不符、层级链接不成立、所读字段不合类型树（如浮点不是 8 位小写十六进制）报 `Shape`；未读字段只经 FNV-1a64 核对，不按类型树校验。文件为所涉 manifest、`schema.json` 或记录的路径，均在 `open` 时报出（`src/stage/prefab.rs:25–163`；[tests/prefab_data.rs](../tests/prefab_data.rs)）。
 
 **列名与 JSON 字段。** 下节规则表的「列」沿用 P3 表的列名，也是拒绝路径中的列名。根指记录首个 GameObject 及其 Transform；`Enemy`、`MoveController` 指根上的 `Torappu.Battle.` 同名脚本。
 
-| 列 | JSON 来源（`src/stage/prefab.rs:362–401、481–503`；`src/stage/admission.rs:89–297`） |
+| 列 | JSON 来源（`src/stage/prefab.rs:413–452、532–554`；`src/stage/admission.rs:89–297`） |
 |---|---|
 | rootScripts、rootComponents | 根上组件的类型键。前者取 schema 中 class 为 MonoBehaviour 的组件，排序且保留重复；后者取其余组件，去掉 Transform 后排序。 |
 | rootActive | 根 GameObject 的 `m_IsActive`。 |
@@ -231,7 +237,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 18 | signature | 常量组合是 `REPLAYED_SIGNATURES` 中的一项 | 189 |
 | 19 | components | 类集合为 `REPLAYED_CLASSES` 的子集 | 1,187 |
 
-缺记录报 `Unsupported`，文件为 `<dir>/manifest.json`，路径 `enemy <prefabKey>`，规则为 `SPAWN requires an enemy prefab`。其余拒绝的文件为 `<dir>/enemy/<prefabKey>.json`，规则 1–17 在路径后追加列名，18 追加 `signature`，19 追加 `components <按 ASCII 排序首个未见的类>`（终稿:789；`src/stage/prefab.rs:139–153`）。
+缺记录报 `Unsupported`，文件为 `<dir>/manifest.json`，路径 `enemy <prefabKey>`，规则为 `SPAWN requires an enemy prefab`。其余拒绝的文件为 `<dir>/enemy/<prefabKey>.json`，规则 1–17 在路径后追加列名，18 追加 `signature`，19 追加 `components <按 ASCII 排序首个未见的类>`（终稿:789；`src/stage/prefab.rs:190–204`）。
 
 **两个常量取自实际出怪，不是预制体键白名单。** `src/stage/admission.rs:7–37、257–291` 定义并使用它们；[tests/stage_replay.rs](../tests/stage_replay.rs) 的 K1 从整局轨迹的 `spawn` 取键，核对准入和见证。扩大常量集合要有新参考局，在同次改动更新测试。`REPLAYED_SIGNATURES` 的共同列为 halfBodyWidth `3e4ccccd`、blockVolume 1、mass `3f800000`、collider `CircleCollider2D:3dcccccd:1`。其余列如下（终稿:916–936；补遗:239–246、373；R5 复核:47–49）。
 

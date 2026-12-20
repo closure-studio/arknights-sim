@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_503_rang_SkeletonData","pathID":-8240740269301042936},
+"skeletonJSON":{"name":"char_503_rang.skel","pathID":6898482788764577161},
+"hash":"phgdsoQcS7EIHqDA8XtGtfI42YM",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

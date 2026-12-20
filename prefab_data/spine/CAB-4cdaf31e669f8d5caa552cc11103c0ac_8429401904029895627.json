@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1027_mob_SkeletonData","pathID":8429401904029895627},
+"skeletonJSON":{"name":"enemy_1027_mob.skel","pathID":-7841521359102268995},
+"hash":"QmM3g2jMgtl50Yxrc+72tYTEd/k",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f777777",[]],
+["Idle","3f800000",[]],
+["Move","3f6eeeef",[]]
+]
+}

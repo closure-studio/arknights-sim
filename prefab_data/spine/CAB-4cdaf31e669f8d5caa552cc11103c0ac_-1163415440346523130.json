@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1030_wteeth_SkeletonData","pathID":-1163415440346523130},
+"skeletonJSON":{"name":"enemy_1030_wteeth.skel","pathID":-4240114321689134986},
+"hash":"IvMjUWCfAFwyxd0xWInS3y5NY2I",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","3f888889",[]]
+]
+}

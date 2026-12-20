@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_501_durin_SkeletonData","pathID":6114476241383902682},
+"skeletonJSON":{"name":"char_501_durin.skel","pathID":4462542206434928968},
+"hash":"9z8nTp/xy1+Qo1o2GBQt+pQY4xc",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc00000",[["3f444444","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

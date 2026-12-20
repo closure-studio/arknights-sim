@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_1005_yokai_SkeletonData","pathID":370550144395535749},
+"skeletonJSON":{"name":"enemy_1005_yokai.skel","pathID":3714432385813370864},
+"hash":"2D0dXAe/C+oD/KcR98vfce/RdDQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3e888889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move_Begin","3eaaaaab",[]],
+["Move_End","3eaaaaab",[]],
+["Move_Loop","40000000",[]]
+]
+}

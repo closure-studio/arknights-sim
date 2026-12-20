@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_284_spot_SkeletonData","pathID":3673513631199585619},
+"skeletonJSON":{"name":"char_284_spot.skel","pathID":-5994372790395467424},
+"hash":"wSgUqXsNUyXqFzEDP8ZbhQVsQzc",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Skill","3f800000",[["3f111111","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

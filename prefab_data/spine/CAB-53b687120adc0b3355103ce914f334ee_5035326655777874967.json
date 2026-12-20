@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_381_bubble_SkeletonData","pathID":5035326655777874967},
+"skeletonJSON":{"name":"char_381_bubble.skel","pathID":9000523784854167227},
+"hash":"t+kNedsOclpThemPmg1WrN8LW6A",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40555555",[]],
+["Skill_End","3e99999a",[]],
+["Skill_Loop","3faaaaab",[]],
+["Skill_Start","3f3bbbbc",[["3eeeeeef","OnAttack"]]],
+["Start","3f555555",[["3ebbbbbc","OnStart"]]]
+]
+}
