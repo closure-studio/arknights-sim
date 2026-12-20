@@ -248,7 +248,7 @@ fn mount<'a>(h: &'a Hierarchy<'a>, unit: &Enemy) -> Result<Mount<'a>, Rejection>
     {
         return Err(reject(
             "belowHolder",
-            "17: require at least one link, all positions zero and no rotation or scale suffix",
+            "17: require all positions zero and identity rotation and scale",
         ));
     }
     Ok(chain)

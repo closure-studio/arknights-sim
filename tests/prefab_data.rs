@@ -120,8 +120,7 @@ fn rejected(data: &PrefabData, dir: &Path, key: &str, column: &str, expected: &s
 const SCRIPTS: &str = "1: require Enemy and MoveController only";
 const ANIMATOR: &str = "14: require SingleSpineAnimator";
 const HOLDER: &str = "16: require Graphic";
-const BELOW: &str =
-    "17: require at least one link, all positions zero and no rotation or scale suffix";
+const BELOW: &str = "17: require all positions zero and identity rotation and scale";
 const CLASSES: &str = "19: require replayed component classes only";
 const SIGNATURE: &str = "18: require a replayed constants signature";
 const DELAY: &str = "6: birth delay must be +0";
