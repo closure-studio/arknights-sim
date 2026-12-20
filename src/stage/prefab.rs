@@ -22,10 +22,38 @@ struct Record<T> {
 type EnemyVerdict = std::result::Result<(Prefab, u64), Rejection>;
 type TileVerdict = std::result::Result<(), &'static str>;
 
+/// Record kinds that `open` verifies (digest, JSON, and for prefab kinds the hierarchy) but does not admit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AssetKind {
+    Bake,
+    Character,
+    Projectile,
+    Skin,
+    Spine,
+}
+
+#[derive(Clone, Copy)]
+enum RecordKind {
+    Enemy,
+    Tile,
+    Asset(AssetKind),
+}
+
+const KINDS: [(&str, RecordKind); 7] = [
+    ("bake", RecordKind::Asset(AssetKind::Bake)),
+    ("character", RecordKind::Asset(AssetKind::Character)),
+    ("enemy", RecordKind::Enemy),
+    ("projectile", RecordKind::Asset(AssetKind::Projectile)),
+    ("skin", RecordKind::Asset(AssetKind::Skin)),
+    ("spine", RecordKind::Asset(AssetKind::Spine)),
+    ("tile", RecordKind::Tile),
+];
+
 pub struct PrefabData {
     manifest: PathBuf,
     enemies: BTreeMap<String, Record<EnemyVerdict>>,
     tiles: BTreeMap<String, Record<TileVerdict>>,
+    assets: BTreeMap<(AssetKind, String), String>,
 }
 
 fn checked(file: &Path, digest: Field<'_>) -> Result<(String, Value)> {
@@ -39,13 +67,17 @@ fn checked(file: &Path, digest: Field<'_>) -> Result<(String, Value)> {
     Ok((text, value))
 }
 
-fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Result<(&'a str, &'a str, Field<'a>)> {
+type Entry<'a> = (&'a str, RecordKind, &'a str, Field<'a>);
+
+fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Result<Entry<'a>> {
     let mut item = item.object()?;
     let field = item.get("kind")?;
     let kind = field.string()?;
-    if !matches!(kind, "enemy" | "tile") {
-        return Err(field.shape("enemy or tile"));
-    }
+    let parsed = KINDS
+        .iter()
+        .find(|(name, _)| *name == kind)
+        .map(|&(_, k)| k)
+        .ok_or_else(|| field.shape("bake, character, enemy, projectile, skin, spine or tile"))?;
 
     let name = item.get("key")?;
     let key = name.string()?;
@@ -63,7 +95,7 @@ fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Result<(&'a str, &'a str, F
     let digest = item.get("fnv1a64")?;
     item.ignore(&["bundle"]);
     item.close()?;
-    Ok((kind, key, digest))
+    Ok((kind, parsed, key, digest))
 }
 
 impl PrefabData {
@@ -72,6 +104,7 @@ impl PrefabData {
             manifest: dir.join("manifest.json"),
             enemies: BTreeMap::new(),
             tiles: BTreeMap::new(),
+            assets: BTreeMap::new(),
         };
         let value = read::json(&data.manifest)?;
         let mut m = Field::root(&data.manifest, &value, None).object()?;
@@ -83,34 +116,48 @@ impl PrefabData {
         let (_, types) = checked(&schema_file, m.get("schema")?)?;
         let schema = schema(Field::root(&schema_file, &types, None))?;
         let entries = m.get("prefabs")?.items()?;
-        m.ignore(&["resource", "source", "bundles", "unread"]);
+        m.ignore(&["resource", "source", "bundles", "unread", "absent"]);
         m.close()?;
         let mut last = ("", "");
         for (i, mut item) in entries.enumerate() {
             item.path = format!("prefabs[{i}]");
-            let (kind, key, digest) = entry(item, last)?;
-            last = (kind, key);
-            let file = dir.join(kind).join(format!("{key}.json"));
+            let (name, kind, key, digest) = entry(item, last)?;
+            last = (name, key);
+            let file = dir.join(name).join(format!("{key}.json"));
             let (text, value) = checked(&file, digest)?;
-            let hierarchy = hierarchy(Field::root(&file, &value, None), &schema)?;
-            if kind == "enemy" {
-                data.enemies.insert(
-                    key.into(),
-                    Record {
-                        text,
-                        verdict: admission::enemy(key, &hierarchy),
-                        file,
-                    },
-                );
-            } else {
-                data.tiles.insert(
-                    key.into(),
-                    Record {
-                        text,
-                        verdict: admission::tile(key, &hierarchy),
-                        file,
-                    },
-                );
+            let root = Field::root(&file, &value, None);
+            match kind {
+                RecordKind::Enemy => {
+                    let verdict = admission::enemy(key, &hierarchy(root, &schema)?);
+                    data.enemies.insert(
+                        key.into(),
+                        Record {
+                            text,
+                            verdict,
+                            file,
+                        },
+                    );
+                }
+                RecordKind::Tile => {
+                    let verdict = admission::tile(key, &hierarchy(root, &schema)?);
+                    data.tiles.insert(
+                        key.into(),
+                        Record {
+                            text,
+                            verdict,
+                            file,
+                        },
+                    );
+                }
+                RecordKind::Asset(asset) => {
+                    if matches!(
+                        asset,
+                        AssetKind::Character | AssetKind::Projectile | AssetKind::Skin
+                    ) {
+                        hierarchy(root, &schema)?;
+                    }
+                    data.assets.insert((asset, key.into()), text);
+                }
             }
         }
         Ok(data)
@@ -130,6 +177,10 @@ impl PrefabData {
 
     pub fn tile_record(&self, key: &str) -> Option<&str> {
         self.tiles.get(key).map(|r| r.text.as_str())
+    }
+
+    pub fn asset_record(&self, kind: AssetKind, key: &str) -> Option<&str> {
+        self.assets.get(&(kind, key.into())).map(String::as_str)
     }
 
     pub(super) fn tile(&self, key: &str) -> Option<TileVerdict> {

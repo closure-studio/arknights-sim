@@ -6,7 +6,7 @@ mod read;
 pub(crate) mod route;
 
 pub use level::{GameData, Stage};
-pub use prefab::PrefabData;
+pub use prefab::{AssetKind, PrefabData};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GridPosition {
