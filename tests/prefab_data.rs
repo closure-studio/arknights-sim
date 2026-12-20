@@ -3,7 +3,7 @@ mod common;
 use arknights_sim::stage::{AssetKind, LoadError, PrefabData};
 use common::export::{duplicate_root_component, export, replace, save};
 use common::{CUT, DB, LEVEL, PREFABS, Root, SABER, SLIME};
-use common::{PREFAB_DIR, census};
+use common::{PREFAB_DIR, census, fnv1a64};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
@@ -83,6 +83,15 @@ fn every_manifest_tile_has_a_record() {
         count += 1;
     }
     assert_eq!(count, 124);
+}
+
+#[test]
+fn real_directory_with_unread_json_opens_and_manifest_names_its_digest() {
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(format!("{PREFAB_DIR}/manifest.json")).unwrap()).unwrap();
+    let unread = fs::read(format!("{PREFAB_DIR}/unread.json")).unwrap();
+    assert_eq!(manifest["unread"], format!("{:016x}", fnv1a64(&unread)));
+    PrefabData::open(Path::new(PREFAB_DIR)).unwrap();
 }
 
 #[test]
@@ -364,11 +373,16 @@ fn signed_zero_is_numeric_for_rotation_and_links_but_bitwise_for_delay_and_holde
 }
 
 #[track_caller]
-fn shape(result: Result<PrefabData, LoadError>, expected: &Path, field: &str) {
+fn shape(result: Result<PrefabData, LoadError>, expected: &Path, field: &str) -> &'static str {
     match result.err() {
-        Some(LoadError::Shape { file, path, .. }) => {
+        Some(LoadError::Shape {
+            file,
+            path,
+            expected: forms,
+        }) => {
             assert_eq!(file, expected);
             assert_eq!(path, field);
+            forms
         }
         other => panic!("{expected:?}:{field}: expected Shape, got {other:?}"),
     }
@@ -422,7 +436,7 @@ fn manifest_shape_names_the_bad_field() {
             PrefabData::open(&root.0),
             &root.0.join("manifest.json"),
             path,
-        );
+        )
     };
     for (pointer, path) in [
         ("/format", "format"),
@@ -433,20 +447,31 @@ fn manifest_shape_names_the_bad_field() {
         *m.pointer_mut(pointer).unwrap() = json!("invalid");
         check(&m, path);
     }
+    const KIND_FORMS: &str = "bake, character, enemy, projectile, skin, spine or tile";
     for key in ["a/b", "a b", ""] {
         let mut m = original.clone();
         m["prefabs"][0]["key"] = json!(key);
         check(&m, "prefabs[0].key");
     }
-    for kind in ["Enemy", "spines", "absent", ""] {
+    for kind in ["Enemy", "spines", "absent", "unread", ""] {
         let mut m = original.clone();
         m["prefabs"][0]["kind"] = json!(kind);
-        check(&m, "prefabs[0].kind");
+        assert_eq!(check(&m, "prefabs[0].kind"), KIND_FORMS, "{kind}");
     }
     let mut extra = original.clone();
     extra["absent"] = json!([{"cab": "CAB-0", "pathID": 1}]);
-    save(&root, &extra);
-    PrefabData::open(&root.0).unwrap();
+    for unread in [
+        json!("0000000000000000"),
+        json!("not a digest"),
+        json!(null),
+        json!(-1),
+        json!([{"bundle": "anon/x.bin", "pathID": 1}]),
+        json!({"unread.json": 1}),
+    ] {
+        extra["unread"] = unread;
+        save(&root, &extra);
+        PrefabData::open(&root.0).unwrap();
+    }
     extra["future"] = Value::Null;
     check(&extra, "future");
     let mut missing = original.clone();
@@ -608,7 +633,7 @@ fn bake_and_spine_records_check_digest_and_json_syntax_only() {
 }
 
 #[test]
-fn prefab_asset_records_require_hierarchy_links_like_enemies() {
+fn broken_hierarchy_links_fail_prefab_kinds_but_not_bake_or_spine() {
     let floor: Vec<Value> =
         serde_json::from_str(PREFABS.tile_record("tile_floor").unwrap()).unwrap();
     for (kind, name, key, _) in ASSETS.into_iter().filter(|a| {
@@ -620,19 +645,31 @@ fn prefab_asset_records_require_hierarchy_links_like_enemies() {
         let source: Value = serde_json::from_str(PREFABS.asset_record(kind, key).unwrap()).unwrap();
         let mut components = source.clone();
         components[0][2][0].as_array_mut().unwrap().swap(0, 1);
+        let mut owner = source.clone();
+        // Root Transform's m_GameObject points at no object.
+        owner[1][2][0] = json!([0, 0]);
         let mut disconnected = source.clone();
         disconnected.as_array_mut().unwrap().extend(floor.clone());
         for (record, path) in [
             (components, "objects[0].GameObject.m_Component[]"),
+            (owner, "objects[1].Transform.m_GameObject"),
             (disconnected, ""),
         ] {
-            let (root, manifest) = export_asset(name, key, &record.to_string());
+            let text = record.to_string();
+            let (root, manifest) = export_asset(name, key, &text);
             save(&root, &manifest);
             shape(
                 PrefabData::open(&root.0),
                 &root.0.join(format!("{name}/{key}.json")),
                 path,
             );
+            for (data, data_name) in [(AssetKind::Bake, "bake"), (AssetKind::Spine, "spine")] {
+                let (root, manifest) = export_asset(data_name, key, &text);
+                save(&root, &manifest);
+                let opened = PrefabData::open(&root.0)
+                    .unwrap_or_else(|e| panic!("{data_name} {name} {path}: {e}"));
+                assert_eq!(opened.asset_record(data, key), Some(&text[..]));
+            }
         }
     }
 }
