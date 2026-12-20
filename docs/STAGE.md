@@ -193,11 +193,11 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **未读内容。** `unread.json` 共 1,070 项，超过 P3.1 裁决 D12 的约 1k 项，故单独成文件，格式同原 manifest 成员：58 个 AssetBundle 索引对象、988 个不在任何预制体层级中的包内资源（其中 P3 包 9 个）、8 个 `.resS` 文件、6 个 `m_Script` 为空的 MonoBehaviour（仍保留在所在记录中）、10 个非战斗容器预制体（`non-battle-container`，立绘和基建，只列根 GameObject，层级经同样的链接检查）。已解成 bake、spine 记录的烘焙 TextAsset、SkeletonDataAsset 和 `.skel` 不列入；未被选中的预制体（3,230 个投射物）由固定的包和选取规则即可确定，也不列入。同一 (kind, key) 出现在两个包中时导出失败。`absent` 共 10 项：enemy_1010_demon、enemy_1011_wizard_2、enemy_1029_shdsbr_2、enemy_1035_haxe、enemy_1037_lunsbr、enemy_1038_lunmag 的 SkeletonDataAsset 在 `refs/arts/enm_art_3.ef56cc.ab`，enemy_1043_zomsbr、enemy_1043_zomsbr_2、enemy_1044_zomstr、enemy_1061_zomshd 的在 `refs/arts/enm_art_4.06afa1.ab`（按 P3 包的 externals 与设备索引 `allDependencies` 求交得出，唯一解；已得的 `enm_art_base_0` 用同法求出并经包内 CAB 名证实）。这两个包设备上没有散文件，安装包中也没有，故这 10 个敌人只有烘焙记录、没有 Spine 时长。敌人和地块记录中 807 个 `SerializedState` 字符串按原文保存，是游戏自身带 `$type` 的 JSON，不展开。
 
-**加载。** `PrefabData::open(dir)` 读 manifest，解析前先核对 schema 和每个记录的 FNV-1a64；每个文件只解析一次，解出层级后立即准入，只保留记录原文和判定。`enemy_record`、`tile_record` 返回记录文件原文，准入与否都可查。character、skin、projectile 记录同样解出层级并按类型树核对所读字段，但不做准入；bake、spine 记录只核对 FNV-1a64 和 JSON 语法。五类都由 `asset_record(AssetKind, key)` 返回原文，不参与关卡加载。kind 不在上述七种之内报 `Shape`。文件缺失或不可读报 `Read`，JSON 语法错报 `Syntax`；摘要或 format 不符、层级链接不成立、所读字段不合类型树（如浮点不是 8 位小写十六进制）报 `Shape`；未读字段只经 FNV-1a64 核对，不按类型树校验。文件为所涉 manifest、`schema.json` 或记录的路径，均在 `open` 时报出（`src/stage/prefab.rs:25–163`；[tests/prefab_data.rs](../tests/prefab_data.rs)）。
+**加载。** `PrefabData::open(dir)` 读 manifest，解析前先核对 schema 和每个记录的 FNV-1a64；每个文件只解析一次，解出层级后立即准入，只保留记录原文和判定。`enemy_record`、`tile_record` 返回记录文件原文，准入与否都可查。character、skin、projectile 记录同样解出层级并按类型树核对所读字段，但不做准入；bake、spine 记录只核对 FNV-1a64 和 JSON 语法。五类都由 `asset_record(AssetKind, key)` 返回原文，不参与关卡加载。kind 不在上述七种之内报 `Shape`。文件缺失或不可读报 `Read`，JSON 语法错报 `Syntax`；摘要或 format 不符、层级链接不成立、所读字段不合类型树（如浮点不是 8 位小写十六进制）报 `Shape`；未读字段只经 FNV-1a64 核对，不按类型树校验。文件为所涉 manifest、`schema.json` 或记录的路径，均在 `open` 时报出（`src/stage/prefab.rs:25–164`；[tests/prefab_data.rs](../tests/prefab_data.rs)）。
 
 **列名与 JSON 字段。** 下节规则表的「列」沿用 P3 表的列名，也是拒绝路径中的列名。根指记录首个 GameObject 及其 Transform；`Enemy`、`MoveController` 指根上的 `Torappu.Battle.` 同名脚本。
 
-| 列 | JSON 来源（`src/stage/prefab.rs:413–452、532–554`；`src/stage/admission.rs:89–297`） |
+| 列 | JSON 来源（`src/stage/prefab.rs:414–453、533–555`；`src/stage/admission.rs:89–297`） |
 |---|---|
 | rootScripts、rootComponents | 根上组件的类型键。前者取 schema 中 class 为 MonoBehaviour 的组件，排序且保留重复；后者取其余组件，去掉 Transform 后排序。 |
 | rootActive | 根 GameObject 的 `m_IsActive`。 |
@@ -238,7 +238,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 18 | signature | 常量组合是 `REPLAYED_SIGNATURES` 中的一项 | 189 |
 | 19 | components | 类集合为 `REPLAYED_CLASSES` 的子集 | 1,187 |
 
-缺记录报 `Unsupported`，文件为 `<dir>/manifest.json`，路径 `enemy <prefabKey>`，规则为 `SPAWN requires an enemy prefab`。其余拒绝的文件为 `<dir>/enemy/<prefabKey>.json`，规则 1–17 在路径后追加列名，18 追加 `signature`，19 追加 `components <按 ASCII 排序首个未见的类>`（终稿:789；`src/stage/prefab.rs:190–204`）。
+缺记录报 `Unsupported`，文件为 `<dir>/manifest.json`，路径 `enemy <prefabKey>`，规则为 `SPAWN requires an enemy prefab`。其余拒绝的文件为 `<dir>/enemy/<prefabKey>.json`，规则 1–17 在路径后追加列名，18 追加 `signature`，19 追加 `components <按 ASCII 排序首个未见的类>`（终稿:789；`src/stage/prefab.rs:191–205`）。
 
 **两个常量取自实际出怪，不是预制体键白名单。** `src/stage/admission.rs:7–37、257–291` 定义并使用它们；[tests/stage_replay.rs](../tests/stage_replay.rs) 的 K1 从整局轨迹的 `spawn` 取键，核对准入和见证。扩大常量集合要有新参考局，在同次改动更新测试。`REPLAYED_SIGNATURES` 的共同列为 halfBodyWidth `3e4ccccd`、blockVolume 1、mass `3f800000`、collider `CircleCollider2D:3dcccccd:1`。其余列如下（终稿:916–936；补遗:239–246、373；R5 复核:47–49）。
 

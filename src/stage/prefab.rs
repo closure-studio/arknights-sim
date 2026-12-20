@@ -32,22 +32,25 @@ pub enum AssetKind {
     Spine,
 }
 
+/// `Prefab` records carry a GameObject hierarchy checked against the schema; `Data` records are decoded values.
 #[derive(Clone, Copy)]
 enum RecordKind {
     Enemy,
     Tile,
-    Asset(AssetKind),
+    Prefab(AssetKind),
+    Data(AssetKind),
 }
 
 const KINDS: [(&str, RecordKind); 7] = [
-    ("bake", RecordKind::Asset(AssetKind::Bake)),
-    ("character", RecordKind::Asset(AssetKind::Character)),
+    ("bake", RecordKind::Data(AssetKind::Bake)),
+    ("character", RecordKind::Prefab(AssetKind::Character)),
     ("enemy", RecordKind::Enemy),
-    ("projectile", RecordKind::Asset(AssetKind::Projectile)),
-    ("skin", RecordKind::Asset(AssetKind::Skin)),
-    ("spine", RecordKind::Asset(AssetKind::Spine)),
+    ("projectile", RecordKind::Prefab(AssetKind::Projectile)),
+    ("skin", RecordKind::Prefab(AssetKind::Skin)),
+    ("spine", RecordKind::Data(AssetKind::Spine)),
     ("tile", RecordKind::Tile),
 ];
+const KIND_NAMES: &str = "bake, character, enemy, projectile, skin, spine or tile";
 
 pub struct PrefabData {
     manifest: PathBuf,
@@ -77,7 +80,7 @@ fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Result<Entry<'a>> {
         .iter()
         .find(|(name, _)| *name == kind)
         .map(|&(_, k)| k)
-        .ok_or_else(|| field.shape("bake, character, enemy, projectile, skin, spine or tile"))?;
+        .ok_or_else(|| field.shape(KIND_NAMES))?;
 
     let name = item.get("key")?;
     let key = name.string()?;
@@ -149,13 +152,11 @@ impl PrefabData {
                         },
                     );
                 }
-                RecordKind::Asset(asset) => {
-                    if matches!(
-                        asset,
-                        AssetKind::Character | AssetKind::Projectile | AssetKind::Skin
-                    ) {
-                        hierarchy(root, &schema)?;
-                    }
+                RecordKind::Prefab(asset) => {
+                    hierarchy(root, &schema)?;
+                    data.assets.insert((asset, key.into()), text);
+                }
+                RecordKind::Data(asset) => {
                     data.assets.insert((asset, key.into()), text);
                 }
             }
