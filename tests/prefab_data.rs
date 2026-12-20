@@ -1,6 +1,6 @@
 mod common;
 
-use arknights_sim::stage::{LoadError, PrefabData};
+use arknights_sim::stage::{AssetKind, LoadError, PrefabData};
 use common::export::{duplicate_root_component, export, replace, save};
 use common::{CUT, DB, LEVEL, PREFABS, Root, SABER, SLIME};
 use common::{PREFAB_DIR, census};
@@ -438,7 +438,15 @@ fn manifest_shape_names_the_bad_field() {
         m["prefabs"][0]["key"] = json!(key);
         check(&m, "prefabs[0].key");
     }
+    for kind in ["Enemy", "spines", "absent", ""] {
+        let mut m = original.clone();
+        m["prefabs"][0]["kind"] = json!(kind);
+        check(&m, "prefabs[0].kind");
+    }
     let mut extra = original.clone();
+    extra["absent"] = json!([{"cab": "CAB-0", "pathID": 1}]);
+    save(&root, &extra);
+    PrefabData::open(&root.0).unwrap();
     extra["future"] = Value::Null;
     check(&extra, "future");
     let mut missing = original.clone();
@@ -512,4 +520,161 @@ fn rehashed_bad_fields_and_parent_are_record_shape_errors() {
         *record.pointer_mut(pointer).unwrap() = bad;
         record_shape(&record, path);
     }
+}
+
+const SPOT_SPINE: &str = "CAB-88ad28d9383f50aaf95efce53df93810_1587796680129077197";
+const SLIME_SPINE: &str = "CAB-4cdaf31e669f8d5caa552cc11103c0ac_-2961175166194588350";
+
+// (kind, manifest kind and directory, one real key, manifest count)
+const ASSETS: [(AssetKind, &str, &str, usize); 5] = [
+    (AssetKind::Bake, "bake", "char_284_spot_defaultskin", 27),
+    (AssetKind::Character, "character", "char_284_spot", 4),
+    (AssetKind::Projectile, "projectile", "projectile_spot", 7),
+    (AssetKind::Skin, "skin", "char_284_spot_defaultskin", 4),
+    (AssetKind::Spine, "spine", SPOT_SPINE, 21),
+];
+
+#[test]
+fn asset_records_preserve_exact_bytes_by_kind_and_key() {
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(format!("{PREFAB_DIR}/manifest.json")).unwrap()).unwrap();
+    for (kind, name, sample, count) in ASSETS {
+        let keys: Vec<_> = manifest["prefabs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == name)
+            .map(|e| e["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(keys.len(), count, "{name}");
+        assert!(keys.contains(&sample), "{name} {sample}");
+        for key in keys {
+            let bytes = fs::read(format!("{PREFAB_DIR}/{name}/{key}.json")).unwrap();
+            assert_eq!(
+                PREFABS.asset_record(kind, key).map(str::as_bytes),
+                Some(&bytes[..]),
+                "{name} {key}"
+            );
+        }
+        assert_eq!(PREFABS.asset_record(kind, "missing"), None, "{name}");
+    }
+    for (kind, key) in [
+        (AssetKind::Character, "char_284_spot_defaultskin"),
+        (AssetKind::Bake, "char_284_spot"),
+        (AssetKind::Skin, SPOT_SPINE),
+        (AssetKind::Spine, "projectile_spot"),
+        (AssetKind::Projectile, SLIME),
+        (AssetKind::Bake, "edge"),
+    ] {
+        assert_eq!(PREFABS.asset_record(kind, key), None, "{kind:?} {key}");
+    }
+}
+
+fn export_asset(name: &str, key: &str, text: &str) -> (Root, Value) {
+    let (root, mut manifest) = export(&[], &[]);
+    fs::create_dir(root.0.join(name)).unwrap();
+    let mut entry = json!({"kind": name, "key": key});
+    replace(&root, &mut entry, text);
+    manifest["prefabs"] = json!([entry]);
+    (root, manifest)
+}
+
+#[test]
+fn bake_and_spine_records_check_digest_and_json_syntax_only() {
+    for (kind, name, key, _) in ASSETS
+        .into_iter()
+        .filter(|a| matches!(a.0, AssetKind::Bake | AssetKind::Spine))
+    {
+        let (root, mut manifest) =
+            export_asset(name, key, PREFABS.asset_record(kind, key).unwrap());
+        save(&root, &manifest);
+        let record = root.0.join(format!("{name}/{key}.json"));
+        replace(&root, &mut manifest["prefabs"][0], "[");
+        shape(
+            PrefabData::open(&root.0),
+            &root.0.join("manifest.json"),
+            "prefabs[0].fnv1a64",
+        );
+        save(&root, &manifest);
+        match PrefabData::open(&root.0).err() {
+            Some(LoadError::Syntax { path, .. }) => assert_eq!(path, record, "{name}"),
+            other => panic!("{name}: expected Syntax, got {other:?}"),
+        }
+        replace(&root, &mut manifest["prefabs"][0], "{}");
+        save(&root, &manifest);
+        let data = PrefabData::open(&root.0).unwrap();
+        assert_eq!(data.asset_record(kind, key), Some("{}"), "{name}");
+    }
+}
+
+#[test]
+fn prefab_asset_records_require_hierarchy_links_like_enemies() {
+    let floor: Vec<Value> =
+        serde_json::from_str(PREFABS.tile_record("tile_floor").unwrap()).unwrap();
+    for (kind, name, key, _) in ASSETS.into_iter().filter(|a| {
+        matches!(
+            a.0,
+            AssetKind::Character | AssetKind::Projectile | AssetKind::Skin
+        )
+    }) {
+        let source: Value = serde_json::from_str(PREFABS.asset_record(kind, key).unwrap()).unwrap();
+        let mut components = source.clone();
+        components[0][2][0].as_array_mut().unwrap().swap(0, 1);
+        let mut disconnected = source.clone();
+        disconnected.as_array_mut().unwrap().extend(floor.clone());
+        for (record, path) in [
+            (components, "objects[0].GameObject.m_Component[]"),
+            (disconnected, ""),
+        ] {
+            let (root, manifest) = export_asset(name, key, &record.to_string());
+            save(&root, &manifest);
+            shape(
+                PrefabData::open(&root.0),
+                &root.0.join(format!("{name}/{key}.json")),
+                path,
+            );
+        }
+    }
+}
+
+fn asset(kind: AssetKind, key: &str) -> Value {
+    serde_json::from_str(PREFABS.asset_record(kind, key).unwrap()).unwrap()
+}
+
+#[track_caller]
+fn bake_event(key: &str, face: &str, animation: &str) -> Value {
+    let bake = asset(AssetKind::Bake, key);
+    let row = bake["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e[0] == face && e[1] == animation)
+        .unwrap();
+    json!([row[2], row[3]])
+}
+
+#[track_caller]
+fn spine_duration(key: &str, animation: &str) -> Value {
+    let spine = asset(AssetKind::Spine, key);
+    let row = spine["animations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a[0] == animation)
+        .unwrap();
+    row[1].clone()
+}
+
+#[test]
+fn real_bake_events_and_spine_durations_are_pinned() {
+    assert_eq!(
+        bake_event("char_284_spot_defaultskin", "Front", "Attack"),
+        json!([["3f000000"], ["OnAttack"]])
+    );
+    assert_eq!(spine_duration(SPOT_SPINE, "Attack"), "3f800000");
+    assert_eq!(
+        bake_event(SLIME, "Default", "Attack"),
+        json!([["3eaaaaab"], ["OnAttack"]])
+    );
+    assert_eq!(spine_duration(SLIME_SPINE, "Attack"), "3f444444");
 }
