@@ -28,6 +28,9 @@ static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     cut[ranges] = read(ranges);
     let favor = "excel/favor_table.json";
     cut[favor] = read(favor);
+    let summary = "map_camera_views/summary.json";
+    let level = "obt/main/level_main_00-01";
+    cut[summary][level] = read(summary)[level].clone();
     cut[LEVEL]["options"]["initialCost"] = json!(98);
     cut
 });
@@ -369,8 +372,7 @@ fn unblocked_attack_stops_movement_until_the_cast_finishes() {
     assert_eq!(ticks[first + duration].0, 1);
 }
 
-#[test]
-fn a_missing_spine_only_rejects_the_affected_run() {
+fn combat_export() -> (Root, Value) {
     use arknights_sim::stage::AssetKind;
     use common::{SABER, SLIME, export};
     let (root, mut manifest) = export::export(
@@ -385,6 +387,8 @@ fn a_missing_spine_only_rejects_the_affected_run() {
     );
     for (name, kind, key) in [
         ("character", AssetKind::Character, RANG),
+        ("projectile", AssetKind::Projectile, "projectile_arrow"),
+        ("bake", AssetKind::Bake, SABER),
         ("skin", AssetKind::Skin, "char_503_rang_defaultskin"),
     ] {
         std::fs::create_dir(root.0.join(name)).unwrap();
@@ -396,11 +400,111 @@ fn a_missing_spine_only_rejects_the_affected_run() {
         .as_array_mut()
         .unwrap()
         .sort_by_key(|e| (e["kind"].to_string(), e["key"].to_string()));
-    export::save(&root, &manifest);
+    (root, manifest)
+}
+
+#[test]
+fn a_missing_spine_only_rejects_the_affected_run() {
+    let (root, manifest) = combat_export();
+    common::export::save(&root, &manifest);
     let p = PrefabData::open(&root.0).unwrap();
     run(&FIXTURE, &Input::default(), &p).unwrap();
     let err = run(&FIXTURE, &input(&[RANG], &[(1, 0, 1)]), &p)
         .err()
         .unwrap();
     assert!(err.contains("spine"), "{err}");
+}
+
+#[test]
+fn invalid_attack_data_is_local_to_its_users() {
+    use common::{SABER, export};
+    let (root, mut manifest) = combat_export();
+    let schema: Value =
+        serde_json::from_slice(&std::fs::read(root.0.join("schema.json")).unwrap()).unwrap();
+    for (key, class, field, bad) in [
+        (SABER, "MeleeAttack", "_faceToTarget", json!(0)),
+        (SABER, "MeleeAttack", "_timeMode", json!(1)),
+        (SABER, "MeleeAttack", "_activeBuffs", json!([1])),
+        (SABER, "MeleeAttack", "_resetCdStrategy", json!(0)),
+        (SABER, "SkeletonAnimation", "timeScale", json!("40000000")),
+        (RANG, "Character", "_clearProjectileWhenDead", json!(1)),
+        (RANG, "RangedAttack", "_atkScale", json!("40000000")),
+        (RANG, "SelectorTrigger", "_keepTarget", json!(1)),
+        (
+            "projectile_arrow",
+            "SimpleProjectile",
+            "_randomDelayToBorn",
+            json!("3f800000"),
+        ),
+    ] {
+        let entry = manifest["prefabs"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["key"] == key && r["kind"] != "bake")
+            .unwrap();
+        let file = root
+            .0
+            .join(format!("{}/{key}.json", entry["kind"].as_str().unwrap()));
+        let original = std::fs::read_to_string(file).unwrap();
+        let mut v: Value = serde_json::from_str(&original).unwrap();
+        let c = v
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|c| c[1].as_str().unwrap().ends_with(class))
+            .unwrap();
+        let ty = schema
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["type"] == c[1])
+            .unwrap();
+        let slot = ty["tree"][3]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|f| f[1] == field)
+            .unwrap();
+        c[2][slot] = bad;
+        export::replace(&root, entry, &v.to_string());
+        export::save(&root, &manifest);
+        let p = PrefabData::open(&root.0).unwrap();
+        let empty = run(&FIXTURE, &Input::default(), &p);
+        let error = if key != SABER {
+            empty.unwrap();
+            run(&FIXTURE, &input(&[RANG], &[(1, 0, 1)]), &p)
+        } else {
+            empty
+        };
+        let message = error
+            .err()
+            .unwrap_or_else(|| panic!("accepted {key}.{field}"));
+        assert!(message.contains(field), "{message}");
+        let entry = manifest["prefabs"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["key"] == key && r["kind"] != "bake")
+            .unwrap();
+        export::replace(&root, entry, &original);
+    }
+    let entry = &mut manifest["prefabs"][0];
+    let mut bake: Value = serde_json::from_str(
+        PREFABS
+            .asset_record(arknights_sim::stage::AssetKind::Bake, SABER)
+            .unwrap(),
+    )
+    .unwrap();
+    let duplicate = bake["events"][0].clone();
+    bake["events"].as_array_mut().unwrap().push(duplicate);
+    export::replace(&root, entry, &bake.to_string());
+    export::save(&root, &manifest);
+    let p = PrefabData::open(&root.0).unwrap();
+    assert!(
+        run(&FIXTURE, &Input::default(), &p)
+            .err()
+            .unwrap()
+            .contains("Attack.events")
+    );
 }

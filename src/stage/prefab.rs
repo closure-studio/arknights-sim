@@ -54,6 +54,7 @@ const KINDS: [(&str, RecordKind); 7] = [
 const KIND_NAMES: &str = "bake, character, enemy, projectile, skin, spine or tile";
 
 pub struct PrefabData {
+    shots: BTreeMap<String, combat::Flight>,
     attacks: BTreeMap<String, AttackData>,
     manifest: PathBuf,
     enemies: BTreeMap<String, Record<EnemyVerdict>>,
@@ -107,52 +108,9 @@ fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Result<Entry<'a>> {
     Ok((kind, parsed, key, digest))
 }
 
-#[derive(Default)]
-struct AttackData {
-    cap: Option<(f32, bool)>,
-    clip: Option<f32>,
-    event: Option<f32>,
-}
-
+mod combat;
+use combat::AttackData;
 impl PrefabData {
-    fn attack_cap(h: &Hierarchy<'_>) -> Option<(f32, bool)> {
-        let mut caps = h.components.values().filter_map(|c| match c.kind {
-            Kind::Attack(cap, ranged) => Some((cap, ranged)),
-            _ => None,
-        });
-        match (caps.next(), caps.next()) {
-            (cap, None) => cap,
-            _ => None,
-        }
-    }
-    pub(super) fn attack(&self, key: &str) -> Result<crate::entity::Attack> {
-        let Some(AttackData {
-            cap: Some((cap, ranged)),
-            clip: Some(clip),
-            event: Some(event),
-        }) = self.attacks.get(key)
-        else {
-            return Err(unsupported(
-                &self.manifest,
-                key,
-                "require one Attack ability, Spine duration and baked OnAttack",
-            ));
-        };
-        if !(cap.is_finite() && *cap != 0. && *event > 0. && event <= clip && clip.is_finite()) {
-            return Err(unsupported(
-                &self.manifest,
-                key,
-                "require finite nonzero scale cap and 0 < OnAttack <= finite Attack duration",
-            ));
-        }
-        Ok(crate::entity::Attack {
-            cap: *cap,
-            clip: *clip,
-            event: *event,
-            ranged: *ranged,
-        })
-    }
-
     pub fn open(dir: &Path) -> Result<Self> {
         let mut data = Self {
             manifest: dir.join("manifest.json"),
@@ -162,6 +120,7 @@ impl PrefabData {
             basic_characters: BTreeSet::new(),
             skins: BTreeMap::new(),
             starts: BTreeMap::new(),
+            shots: BTreeMap::new(),
             attacks: BTreeMap::new(),
         };
         let value = read::json(&data.manifest)?;
@@ -187,9 +146,7 @@ impl PrefabData {
             match kind {
                 RecordKind::Enemy => {
                     let h = hierarchy(root, &schema)?;
-                    if let Some(cap) = Self::attack_cap(&h) {
-                        data.attacks.entry(key.into()).or_default().cap = Some(cap);
-                    }
+                    data.attacks.entry(key.into()).or_default().unit(&h, false);
                     let verdict = admission::enemy(&h);
                     data.enemies.insert(
                         key.into(),
@@ -218,10 +175,19 @@ impl PrefabData {
                             .values()
                             .any(|c| c.owner == 0 && matches!(c.kind, Kind::BasicCharacter))
                     {
-                        data.attacks.entry(key.into()).or_default().cap = Self::attack_cap(&h);
+                        data.attacks.entry(key.into()).or_default().unit(&h, true);
                         data.basic_characters.insert(key.into());
                     }
+                    if asset == AssetKind::Projectile {
+                        data.shots.insert(key.into(), combat::flight(&h));
+                    }
                     if asset == AssetKind::Skin {
+                        if let Some(key) = key.strip_suffix("_defaultskin") {
+                            data.attacks
+                                .entry(key.into())
+                                .or_default()
+                                .graphic(&h, true);
+                        }
                         let ids = h
                             .components
                             .values()
@@ -237,29 +203,10 @@ impl PrefabData {
                 RecordKind::Data(asset) => {
                     if asset == AssetKind::Bake {
                         let key = key.strip_suffix("_defaultskin").unwrap_or(key);
-                        for event in value["events"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter(|e| {
-                                e[1] == "Attack"
-                                    && matches!(e[0].as_str(), Some("Front" | "Default"))
-                            })
-                        {
-                            if event[3][0] == "OnAttack" {
-                                let time = f32::from_bits(Field::root(&file, &event[2][0]).bits()?);
-                                if data
-                                    .attacks
-                                    .entry(key.into())
-                                    .or_default()
-                                    .event
-                                    .replace(time)
-                                    .is_some()
-                                {
-                                    return Err(root.shape("unique Attack event"));
-                                }
-                            }
-                        }
+                        data.attacks
+                            .entry(key.into())
+                            .or_default()
+                            .bake(&file, &value);
                     }
                     if let (AssetKind::Spine, Some(id)) =
                         (asset, value["skeletonDataAsset"]["pathID"].as_i64())
@@ -268,24 +215,10 @@ impl PrefabData {
                             .as_str()
                             .and_then(|n| n.strip_suffix("_SkeletonData"))
                         {
-                            for clip in value["animations"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter(|c| c[0] == "Attack")
-                            {
-                                let duration = f32::from_bits(Field::root(&file, &clip[1]).bits()?);
-                                if data
-                                    .attacks
-                                    .entry(key.into())
-                                    .or_default()
-                                    .clip
-                                    .replace(duration)
-                                    .is_some_and(|v| v != duration)
-                                {
-                                    return Err(root.shape("consistent Attack durations"));
-                                }
-                            }
+                            data.attacks
+                                .entry(key.into())
+                                .or_default()
+                                .spine(&file, &value);
                         }
                         let mut clips = value["animations"]
                             .as_array()
@@ -320,6 +253,7 @@ impl PrefabData {
                 "require basic character prefab with normalized birth, half refund and default skin",
             ));
         }
+        self.check_combat(id)?;
         match self.skins[&skin].as_slice() {
             [a, b] if a != b && [a, b].iter().all(|id| self.starts.get(id) == Some(&true)) => {
                 Ok(())
@@ -403,6 +337,7 @@ fn schema(root: Field<'_>) -> Result<BTreeMap<&str, Type<'_>>> {
     Ok(types)
 }
 
+#[derive(Clone)]
 enum ObjectPath<'p> {
     Root(usize, &'p str),
     Member(&'p Self, &'static str),
@@ -419,6 +354,7 @@ impl std::fmt::Display for ObjectPath<'_> {
     }
 }
 
+#[derive(Clone)]
 struct Slot<'a, 'p> {
     field: Field<'a, ObjectPath<'p>>,
     node: &'a Value,
@@ -527,7 +463,7 @@ pub(super) struct Enemy {
 pub(super) enum Kind<'a> {
     Enemy(Enemy),
     BasicCharacter,
-    Attack(f32, bool),
+
     Skeleton(i32, i64),
     MoveController {
         steering: u32,
@@ -554,6 +490,7 @@ pub(super) enum Kind<'a> {
 }
 
 pub(super) struct Component<'a> {
+    data: Slot<'a, 'a>,
     pub name: &'a str,
     pub mono: bool,
     pub owner: usize,
@@ -584,14 +521,6 @@ impl<'a> PrefabObject<'a> {
     fn kind(&self, ids: &HashMap<i64, usize>) -> Result<Kind<'a>> {
         let d = &self.data;
         Ok(match self.name {
-            "Torappu.Battle.Abilities.MeleeAttack" | "Torappu.Battle.Abilities.RangedAttack"
-                if d.get("_animKey")?.typed("string")?.string()? == "Attack" =>
-            {
-                Kind::Attack(
-                    f32::from_bits(d.bits("_maxAnimScale")?),
-                    self.name.ends_with(".RangedAttack"),
-                )
-            }
             "Torappu.Battle.Character"
                 if d.flag("_useRealBornTimeFromAnim")? == 0
                     && f32::from_bits(d.bits("m_overrideBornTime")?) <= 0.
@@ -712,6 +641,7 @@ impl<'a> Objects<'a> {
                     name: c.name,
                     mono: c.mono,
                     owner: h.nodes.len(),
+                    data: c.data.clone(),
                     kind: c.kind(&self.ids)?,
                 },
             );

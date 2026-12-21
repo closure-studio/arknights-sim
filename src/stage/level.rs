@@ -229,7 +229,7 @@ impl GameData {
         self.stages.keys().map(String::as_str)
     }
 
-    pub(super) fn read_level(&self, id: &str) -> Result<(PathBuf, Value)> {
+    pub(super) fn read_level(&self, id: &str) -> Result<(PathBuf, Value, String)> {
         let file = self.root.join(STAGES);
         let path = format!("stages[{id}]");
         let value = self
@@ -352,7 +352,7 @@ impl GameData {
                 .reject("require an existing level file at levels/<levelId in lower case>.json"),
             other => other,
         })?;
-        Ok((level_path, value))
+        Ok((level_path, value, level_id))
     }
 }
 
@@ -400,7 +400,7 @@ impl Stage {
     }
 
     pub fn load(data: &GameData, stage_id: &str, prefabs: &PrefabData) -> Result<Stage> {
-        let (file, value) = data.read_level(stage_id)?;
+        let (file, value, _) = data.read_level(stage_id)?;
         Self::parse(data, stage_id, prefabs, &file, &value)
     }
 
@@ -460,7 +460,7 @@ impl Stage {
                 .push(read_route(route, &stage.map, used.contains(&index))?);
         }
         for i in used {
-            let Some(Some(route)) = stage.routes.get(i) else {
+            let Some(Some(route)) = stage.routes.get_mut(i) else {
                 return Err(unsupported(
                     file,
                     "waves[].fragments[].actions[].routeIndex",
@@ -482,6 +482,7 @@ impl Stage {
         // Admission is last: every prefab rejection is a structurally supported stage.
         for (key, enemy) in templates {
             let prefab = prefabs.enemy(&key)?;
+            prefabs.check_combat(&key)?;
             stage.enemies.insert(key, (enemy, prefab));
         }
         Ok(stage)
@@ -1012,7 +1013,10 @@ fn read_route(f: Field<'_>, map: &TileMap, used: bool) -> Result<Option<Route>> 
                 }
                 (true, 0) => {
                     time.float()?;
-                    Checkpoint::Move { target: grid(pos)? }
+                    Checkpoint::Move {
+                        target: grid(pos)?,
+                        remaining: 0,
+                    }
                 }
                 (true, 1) => {
                     grid(pos)?;
@@ -1024,7 +1028,7 @@ fn read_route(f: Field<'_>, map: &TileMap, used: bool) -> Result<Option<Route>> 
                 (true, _) => return Err(ty.reject("require MOVE (0) or WAIT_FOR_SECONDS (1)")),
             };
             match point {
-                Checkpoint::Move { target } if !map.contains(target) => {
+                Checkpoint::Move { target, .. } if !map.contains(target) => {
                     return Err(unsupported(
                         cp.field.file,
                         &cp.path("position"),

@@ -135,6 +135,14 @@ fn d2_counter_changes_only_the_header_counter_and_uids() {
             | Event::Unblock { .. }
             | Event::UnblockAll { .. }
             | Event::Cast { .. }
+            | Event::Launch { .. }
+            | Event::Fly { .. }
+            | Event::FlyEnd { .. }
+            | Event::ProjReached { .. }
+            | Event::ProjRecycle { .. }
+            | Event::ProjStop { .. }
+            | Event::Impact { .. }
+            | Event::Die { .. }
             | Event::Effect { .. }
             | Event::CastEnd { .. }
             | Event::AnimEvent { .. }

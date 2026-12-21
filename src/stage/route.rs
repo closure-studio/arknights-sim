@@ -12,8 +12,13 @@ pub(crate) struct Route {
 }
 
 pub(crate) enum Checkpoint {
-    Move { target: GridPosition },
-    WaitForSeconds { time: Fp },
+    Move {
+        target: GridPosition,
+        remaining: i32,
+    },
+    WaitForSeconds {
+        time: Fp,
+    },
 }
 
 // Diagonal movement and profile 0 are fixed. Routes sharing a target can share immutable nodes.
@@ -30,7 +35,7 @@ impl Stage {
         let target = match map {
             RouteMap::Target => route.end,
             RouteMap::Checkpoint(i) => match route.checkpoints.get(i)? {
-                Checkpoint::Move { target } => *target,
+                Checkpoint::Move { target, .. } => *target,
                 Checkpoint::WaitForSeconds { .. } => return None,
             },
         };
@@ -40,18 +45,27 @@ impl Stage {
     }
 }
 
-pub(super) fn build(map: &TileMap, route: &Route, tables: &mut Tables) -> Result<(), &'static str> {
+pub(super) fn build(
+    map: &TileMap,
+    route: &mut Route,
+    tables: &mut Tables,
+) -> Result<(), &'static str> {
     let mut later = route.end;
     tables
         .entry((later, route.mode))
         .or_insert_with(|| generate(map, later, route.mode));
-    for checkpoint in route.checkpoints.iter().rev() {
-        let Checkpoint::Move { target } = *checkpoint else {
+    let mut tail = 0;
+    for checkpoint in route.checkpoints.iter_mut().rev() {
+        let Checkpoint::Move { target, remaining } = checkpoint else {
             continue;
         };
-        if tables[&(later, route.mode)][map.index(target)].distance < 0 {
+        let target = *target;
+        let distance = tables[&(later, route.mode)][map.index(target)].distance;
+        if distance < 0 {
             return Err("routes[].checkpoints[].position");
         }
+        tail += distance;
+        *remaining = tail;
         tables
             .entry((target, route.mode))
             .or_insert_with(|| generate(map, target, route.mode));

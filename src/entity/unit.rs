@@ -20,11 +20,26 @@ impl Panel {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) struct Shot {
+    pub key: &'static str,
+    pub speed: f32,
+    pub arts: bool,
+    pub tracks_height: bool,
+    pub muzzle: [[f32; 3]; 2],
+}
+#[derive(Clone, Copy)]
+pub(crate) struct Combat {
+    pub radius: f32,
+    pub hit: [f32; 3],
+    pub aerial: bool,
+    pub shot: Option<Shot>,
+}
+#[derive(Clone, Copy)]
 pub(crate) struct Attack {
     pub cap: f32,
     pub clip: f32,
     pub event: f32,
-    pub ranged: bool,
+    pub combat: Combat,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Playback {
@@ -32,7 +47,7 @@ pub(crate) struct Playback {
     pub duration: Fp,
     pub speed: f32,
     pub event: f32,
-    pub ranged: bool,
+    pub combat: Combat,
 }
 impl Attack {
     // AbstractAnimatedAbility 306C30C–5D8, Unit attackTime 2735DA4–5E1C.
@@ -48,7 +63,7 @@ impl Attack {
             duration: Fp::from_float(self.clip * scale),
             speed: 1. / scale,
             event: self.event,
-            ranged: self.ranged,
+            combat: self.combat,
         }
     }
 }
@@ -67,11 +82,18 @@ pub(crate) struct Unit {
     pub cast: Option<Cast>,
     pub cooldown: Fp,
     pub next_search: u32,
+    pub left: bool,
+    pub back: bool,
 }
 
 impl Unit {
-    pub fn physical_damage(&mut self, atk: Fp) -> (Fp, Fp) {
-        let amount = (atk - Fp::from_raw(self.panel.0[2])).max(atk * Fp::from_float(0.05));
+    pub fn damage(&mut self, atk: Fp, arts: bool) -> (Fp, Fp) {
+        let reduced = if arts {
+            atk * (Fp::from(100) - Fp::from_raw(self.panel.0[3])) * Fp::from_float(0.01)
+        } else {
+            atk - Fp::from_raw(self.panel.0[2])
+        };
+        let amount = reduced.max(atk * Fp::from_float(0.05));
         let before = self.hp;
         // SetHpInternal 27BDA70: MathUtil.LE(hp,0), a strict epsilon comparison.
         self.hp = before - amount;
@@ -89,6 +111,8 @@ impl Unit {
             cast: None,
             cooldown: Fp::from(0),
             next_search: 0,
+            left: false,
+            back: false,
         }
     }
 }
@@ -103,6 +127,7 @@ pub(crate) struct Character {
     pub blocked: Vec<InstanceId>,
     pub search_in: u8,
     pub can_block: bool,
+    pub height: f32,
     pub attacking: bool,
 }
 
@@ -134,9 +159,18 @@ mod tests {
         let mut u = Unit::new(Panel([0; Panel::LEN]), PlayerSide::Default, None);
         for (residue, expected) in [(42_949, 0), (42_950, 42_950)] {
             u.hp = Fp::from(1) + Fp::from_raw(residue);
-            u.physical_damage(Fp::from(1));
+            u.damage(Fp::from(1), false);
             assert_eq!(u.hp, Fp::from_raw(expected));
         }
+    }
+    #[test]
+    fn arts_applies_resistance_before_the_binary32_percent_factor() {
+        let mut panel = Panel([0; Panel::LEN]);
+        panel.0[0] = Fp::from(1200).raw_value();
+        panel.0[3] = Fp::from(30).raw_value();
+        let mut unit = Unit::new(panel, PlayerSide::Default, None);
+        unit.damage(Fp::from(500), true);
+        assert_eq!(unit.hp.raw_value(), 3_650_722_235_200);
     }
     #[test]
     fn minimum_damage_and_overkill() {
@@ -145,10 +179,10 @@ mod tests {
         panel.0[2] = Fp::from(227).raw_value();
         let mut unit = Unit::new(panel, PlayerSide::Default, None);
         let floor = Fp::from_raw(27_917_287_840);
-        assert_eq!(unit.physical_damage(Fp::from(130)), (floor, -floor));
+        assert_eq!(unit.damage(Fp::from(130), false), (floor, -floor));
         let remaining = unit.hp;
         assert_eq!(
-            unit.physical_damage(Fp::from(400)),
+            unit.damage(Fp::from(400), false),
             (Fp::from(173), -remaining)
         );
         assert_eq!(unit.hp, Fp::from(0));

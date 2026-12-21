@@ -24,6 +24,9 @@ fn due(in_frames: &mut u8) -> bool {
 }
 impl BattleController {
     pub(in crate::engine) fn tick_character(&mut self, id: InstanceId) {
+        if self.unit(id).hp == Fp::from(0) {
+            return;
+        }
         let dt = self.delta_play_time_fp();
         let uid = self.instance_uid(id);
         let c = self.character_mut(id);
@@ -72,46 +75,70 @@ impl BattleController {
         if !self.selector_due(id) {
             return None;
         }
-        // CircleRange against the default character collider. No ranged priority model.
-        self.game().unwrap().deployed().find(|&target| {
-            let (a, b) = self.character(target).tile.center();
-            (a - x) * (a - x) + (b - y) * (b - y) <= (radius + 0.25) * (radius + 0.25)
-        })
+        self.game()
+            .unwrap()
+            .deployed()
+            .filter(|&target| {
+                let c = self.character(target);
+                crate::math::within(
+                    c.tile.center(),
+                    (x, y),
+                    radius + c.unit.playback.unwrap().combat.radius,
+                )
+            })
+            .max_by_key(|&id| (self.unit(id).panel.0[20], self.instance_uid(id)))
     }
     fn target(&self, id: InstanceId) -> Option<InstanceId> {
         if self.is_enemy(id) {
             return self.enemy(id).blocker;
         }
         let c = self.character(id);
-        let ranged = c.unit.playback.unwrap().ranged;
+        let combat = c.unit.playback.unwrap().combat;
+        let ranged = combat.shot.is_some();
         if let Some(&enemy) = c.blocked.first().filter(|_| !ranged) {
             return Some(enemy);
         }
         let range = &self.game().unwrap().run.squad[c.card].range;
         let (x, y) = c.tile.center();
-        // shortcut: first overlap outside the block list; add priority weights with ranged attacks.
-        self.enemies().find_map(|(id, e)| {
-            if e.state().is_none() || (!ranged && !e.ground) {
-                return None;
-            }
-            let (a, b) = e.map_position();
-            let (dx, dy) = (a - x, b - y);
-            let (col, row) = match c.direction {
-                0 => (dy, -dx),
-                1 => (dx, dy),
-                2 => (-dy, dx),
-                3 => (-dx, -dy),
-                _ => unreachable!(),
-            };
-            range
-                .iter()
-                .any(|&(i, j)| {
-                    let a = ((i - col).abs() - 0.5).max(0.);
-                    let b = ((j - row).abs() - 0.5).max(0.);
-                    a * a + b * b <= 0.01
-                })
-                .then_some(id)
-        })
+        let stage = self.game().unwrap().stage();
+        self.enemies()
+            .filter_map(|(id, e)| {
+                if e.state().is_none() || (!ranged && !e.ground) {
+                    return None;
+                }
+                let (a, b) = e.map_position();
+                let (dx, dy) = (a - x, b - y);
+                let (col, row) = match c.direction {
+                    0 => (dy, -dx),
+                    1 => (dx, dy),
+                    2 => (-dy, dx),
+                    3 => (-dx, -dy),
+                    _ => unreachable!(),
+                };
+                range
+                    .iter()
+                    .any(|&(i, j)| {
+                        let a = ((i - col).abs() - 0.5).max(0.);
+                        let b = ((j - row).abs() - 0.5).max(0.);
+                        // Box2D polygon skin expands each box by twice linearSlop.
+                        let r = e.unit.playback.unwrap().combat.radius + 0.01;
+                        a * a + b * b <= r * r
+                    })
+                    .then(|| {
+                        (
+                            (
+                                combat.aerial && e.ground,
+                                std::cmp::Reverse(e.unit.panel.0[20]),
+                                (Fp::from_float(e.distance_to_exit(stage)) / Fp::from_float(0.1))
+                                    .as_int(),
+                                self.instance_uid(id),
+                            ),
+                            id,
+                        )
+                    })
+            })
+            .min_by_key(|&(key, _)| key)
+            .map(|(_, id)| id)
     }
     fn next_attack(&mut self, id: InstanceId) -> bool {
         let uid = self.instance_uid(id);
@@ -128,6 +155,9 @@ impl BattleController {
             let c = self.character_mut(id);
             let from = c.state();
             c.attacking = target.is_some();
+            if !c.attacking {
+                c.unit.back = c.direction == 0;
+            }
             let to = c.state();
             if from != to {
                 self.record(Event::CharState { uid, from, to });
@@ -144,6 +174,9 @@ impl BattleController {
         let u = self.unit_mut(id);
         let p = u.playback.unwrap();
         u.cooldown = p.period;
+        if p.combat.shot.is_some() {
+            self.face_target(id, target);
+        }
         let start = self.fixed_play_time();
         let ptr = ObjectPtr::new(self, target);
         #[derive(Clone, Copy)]
@@ -164,10 +197,7 @@ impl BattleController {
                     ))
                 }
                 Phase::Spell => {
-                    let Some(target) = ptr.lock(battle).filter(|&t| {
-                        battle.unit(t).hp > Fp::EN5
-                            && (!battle.is_enemy(t) || battle.enemy(t).state().is_some())
-                    }) else {
+                    let Some(target) = ptr.lock(battle).filter(|&t| battle.valid_target(t)) else {
                         battle.end_cast(id, End::Lost);
                         return Step::Done;
                     };
@@ -175,8 +205,10 @@ impl BattleController {
                         uid,
                         target: battle.instance_uid(target),
                     });
-                    if !p.ranged {
-                        battle.damage(id, target);
+                    if let Some(shot) = p.combat.shot {
+                        battle.launch(id, target, shot);
+                    } else {
+                        battle.damage(uid, target, Fp::from_raw(battle.unit(id).panel.0[1]), false);
                     }
                     phase = Phase::Finish;
                     Step::Child(wait_for_fixed_seconds_fp(
@@ -212,7 +244,12 @@ impl BattleController {
             self.stop_battle_coroutine(cast.routine),
             "active cast must own a live routine"
         );
-        if reason == End::Lost {
+        // EasyToStartAbility 306E2D8: HALF_FRAME applies only to uncapped playback.
+        let p = self.unit(id).playback.unwrap();
+        if reason == End::Lost
+            || ((p.duration - p.period).raw_value().abs() < Fp::EN5.raw_value()
+                && before < self.delta_play_time_fp().raw_value() / 2)
+        {
             self.unit_mut(id).cooldown = Fp::from(0);
         }
         // ATTACK.OnTick exits next P3; only COMBAT chains on enemy finish (2B92CCC, 2B9F600).
@@ -228,21 +265,24 @@ impl BattleController {
             after: self.unit(id).cooldown.raw_value(),
         });
     }
-    fn damage(&mut self, source: InstanceId, target: InstanceId) {
+    pub(in crate::engine) fn damage(
+        &mut self,
+        source: u32,
+        target: InstanceId,
+        atk: Fp,
+        arts: bool,
+    ) {
         let uid = self.instance_uid(target);
         let before = self.unit(target).hp.raw_value();
-        let atk = Fp::from_raw(self.unit(source).panel.0[1]);
-        let (amount, delta) = self.unit_mut(target).physical_damage(atk);
+        let (amount, delta) = self.unit_mut(target).damage(atk, arts);
         let after = self.unit(target).hp.raw_value();
         if after == 0 {
             self.record(Event::HpZero { uid });
-            if self.is_enemy(target) {
-                self.finish_me(target, Reason::Death);
-            }
+            self.finish_me(target, Reason::Death);
         }
         self.record(Event::Damage {
             uid,
-            source: self.instance_uid(source),
+            source,
             before,
             amount: amount.raw_value(),
             delta: delta.raw_value(),

@@ -15,7 +15,7 @@ enum Checkpoint {
 impl Checkpoint {
     fn begin(route: &Route, index: usize) -> Option<Self> {
         Some(match *route.checkpoints.get(index)? {
-            RouteCheckpoint::Move { target } => Self::Move {
+            RouteCheckpoint::Move { target, .. } => Self::Move {
                 target: target.center(),
                 next_map: RouteMap::Checkpoint(index),
             },
@@ -146,6 +146,35 @@ impl DirectionCursor {
         node
     }
 
+    pub(super) fn estimate(&self, stage: &Stage, position: Vec2) -> f32 {
+        let route = self.route(stage);
+        let (map, target, tail) = route
+            .checkpoints
+            .iter()
+            .enumerate()
+            .skip(self.index)
+            .find_map(|(i, c)| match c {
+                RouteCheckpoint::Move { target, remaining } => {
+                    Some((RouteMap::Checkpoint(i), *target, *remaining))
+                }
+                _ => None,
+            })
+            .unwrap_or((RouteMap::Target, route.end, 0));
+        let (x, y) = self.locator(position);
+        let cell = GridPosition::from_vector_position(x, y);
+        let Some(node) = stage
+            .route_node(self.route_index, map, cell)
+            .filter(|n| n.distance >= 0)
+        else {
+            let (a, b) = target.center();
+            return ((a - x) * (a - x) + (b - y) * (b - y)).sqrt();
+        };
+        let (a, b) = cell.center();
+        let (u, v) = safe_next(node, cell).center();
+        let (dx, dy) = norm((u - a, v - b));
+        (a - x) * dx + (b - y) * dy + (node.distance + tail) as f32
+    }
+
     fn target_next(&self, stage: &Stage, grid: GridPosition) -> GridPosition {
         // Only routes without checkpoints visit every node stably.
         safe_next(self.node(stage, RouteMap::Target, grid), grid)
@@ -193,7 +222,7 @@ impl DirectionCursor {
         }
         let route = self.route(stage);
         for checkpoint in &route.checkpoints[self.index..] {
-            if let RouteCheckpoint::Move { target } = checkpoint {
+            if let RouteCheckpoint::Move { target, .. } = checkpoint {
                 return target.center();
             }
         }

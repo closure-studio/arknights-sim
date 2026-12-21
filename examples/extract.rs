@@ -24,6 +24,8 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 /// Accepted battles of the E4 campaign (probe agent 1ad371a1): raw run and the
 /// stage of each battle in order. A reference is named `<run>.<battle>.<stage>.trace`.
 const RUNS: &[(&str, &[&str])] = &[
+    ("08-g", &["wk_melee_1"]),
+    ("19-sB", &["main_00-02", "main_00-05", "main_01-09"]),
     ("17-sA", &["main_00-01", "main_00-01", "main_00-09"]),
     ("09-r0-rtA", &["main_00-01"]),
     ("10-r0-rtB", &["main_04-02"]),
@@ -41,6 +43,13 @@ const RUNS: &[(&str, &[&str])] = &[
 
 /// Native row kinds the projection reads.
 const UNIT_ROWS: &[&str] = &[
+    "anim",
+    "launch",
+    "fly",
+    "projReached",
+    "impact",
+    "projStop",
+    "projRecycle",
     "search",
     "block",
     "unblock",
@@ -89,7 +98,13 @@ const KINDS: &[&str] = &[
 
 /// Kinds whose first payload field is the object's uid. A row sampled after the object was
 /// recycled reads uid 0 and observes nothing.
-const UID_KINDS: [&str; 8] = [
+const UID_KINDS: &[&str] = &[
+    "anim",
+    "fly",
+    "projReached",
+    "impact",
+    "projStop",
+    "projRecycle",
     "allocate",
     "CreateEnemy",
     "foot",
@@ -536,6 +551,52 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
     for &kind in UNIT_ROWS {
         for row in b.rows(kind).iter().filter(|r| in_battle(r)) {
             let event = match kind {
+                "anim" => {
+                    if row.str(6)? != "Die" {
+                        continue;
+                    }
+                    Event::Die { uid: row.num(5)? }
+                }
+                "launch" => {
+                    row.check(
+                        row.str(7)? == "-"
+                            && row.str(10)? == "SimpleProjectile"
+                            && row.num::<u32>(11)? == 0,
+                        "expected a mount-targeted simple projectile without graphic UID",
+                    )?;
+                    Event::Launch {
+                        uid: row.num(9)?,
+                        source: row.num(6)?,
+                        key: row.str(5)?.into(),
+                    }
+                }
+                "fly" => {
+                    let uid = row.num(5)?;
+                    let time = row.str(9)?.parse()?;
+                    match (row.num::<u8>(7)?, row.num::<u8>(8)?) {
+                        (0, 0) => Event::Fly {
+                            uid,
+                            time,
+                            position: row.words(6)?,
+                        },
+                        // OnTick returns after recycling: the transform is no longer a map position.
+                        (1, 1) => Event::FlyEnd { uid, time },
+                        _ => {
+                            return Err(
+                                row.error("expected live or stopped and reached projectile")
+                            );
+                        }
+                    }
+                }
+                "projReached" => Event::ProjReached { uid: row.num(5)? },
+                "projRecycle" => Event::ProjRecycle { uid: row.num(5)? },
+                "projStop" => Event::ProjStop { uid: row.num(5)? },
+                "impact" => Event::Impact {
+                    uid: row.num(5)?,
+                    target: row.num(6)?,
+                    force: row.num(7)?,
+                    result: row.num(8)?,
+                },
                 "search" => Event::Search {
                     uid: row.num(5)?,
                     volume: row.num(8)?,

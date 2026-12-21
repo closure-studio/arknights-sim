@@ -1,4 +1,5 @@
 use std::num::NonZeroU32;
+mod projectile;
 
 use super::battle::Reason;
 use super::{BattleController, Enemy, Game};
@@ -53,6 +54,7 @@ impl ObjectPtr {
 #[derive(Clone)]
 enum Payload {
     Plain(PlayerSide),
+    Projectile(projectile::Projectile),
     Enemy(Enemy),
     Character(Character),
 }
@@ -69,6 +71,7 @@ impl BObject {
     fn side(&self) -> PlayerSide {
         match &self.payload {
             Payload::Plain(s) => *s,
+            Payload::Projectile(_) => PlayerSide::Default,
             Payload::Character(c) => c.unit.side,
             Payload::Enemy(e) => e.unit.side,
         }
@@ -197,8 +200,12 @@ impl BattleController {
         match &mut self.object_manager.instances[id.0].payload {
             Payload::Character(c) => &mut c.unit,
             Payload::Enemy(e) => &mut e.unit,
-            Payload::Plain(_) => unreachable!("expected unit"),
+            Payload::Plain(_) | Payload::Projectile(_) => unreachable!("expected unit"),
         }
+    }
+    pub(super) fn valid_target(&self, id: InstanceId) -> bool {
+        self.unit(id).hp >= super::Fp::EN5
+            && (!self.is_enemy(id) || self.enemy(id).state().is_some())
     }
     pub(super) fn is_enemy(&self, id: InstanceId) -> bool {
         matches!(
@@ -222,7 +229,7 @@ impl BattleController {
         match &self.object_manager.instances[id.0].payload {
             Payload::Character(c) => &c.unit,
             Payload::Enemy(e) => &e.unit,
-            Payload::Plain(_) => unreachable!("expected a unit"),
+            Payload::Plain(_) | Payload::Projectile(_) => unreachable!("expected a unit"),
         }
     }
     pub(super) fn born_character(&mut self, id: InstanceId, c: Character) {
@@ -249,7 +256,7 @@ impl BattleController {
             .objects
             .iter()
             .filter_map(|&id| match &manager.instances[id.0].payload {
-                Payload::Plain(_) | Payload::Character(_) => None,
+                Payload::Plain(_) | Payload::Projectile(_) | Payload::Character(_) => None,
                 Payload::Enemy(enemy) => Some((id, enemy)),
             })
     }
@@ -317,7 +324,7 @@ impl BattleController {
     pub(super) fn late_tick(&mut self, id: InstanceId) {
         if matches!(
             self.object_manager.instances[id.0].payload,
-            Payload::Plain(_)
+            Payload::Plain(_) | Payload::Projectile(_)
         ) {
             return;
         }
@@ -347,6 +354,11 @@ impl BattleController {
         let uid = object.instance_uid();
         let sample = match &mut object.payload {
             Payload::Plain(_) => return,
+            Payload::Projectile(p) => {
+                let p = *p;
+                self.fly(id, p);
+                return;
+            }
             Payload::Character(_) => {
                 self.tick_character(id);
                 return;

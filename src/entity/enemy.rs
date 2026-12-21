@@ -261,6 +261,9 @@ impl Enemy {
         &self.prefab_key
     }
 
+    pub(crate) fn distance_to_exit(&self, stage: &Stage) -> f32 {
+        self.cursor.estimate(stage, self.position)
+    }
     pub fn map_position(&self) -> (f32, f32) {
         self.position
     }

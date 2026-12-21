@@ -44,6 +44,7 @@ pub(super) fn unsupported(file: &Path, path: &str, rule: &'static str) -> LoadEr
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Field<'a, P = String> {
     pub(super) file: &'a Path,
     pub(super) path: P,

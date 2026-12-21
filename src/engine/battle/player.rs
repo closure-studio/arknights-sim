@@ -221,13 +221,16 @@ impl BattleController {
                     return false;
                 }
                 panel.0[crate::engine::Panel::COST] = Fp::from(cost).raw_value();
+                let height = if can_block { 0. } else { g.run.highland };
                 let born_remaining = op.born;
                 let attack = op.attack;
                 let card = op.member.card;
                 let id = self.allocate(PlayerSide::Default, None);
                 let uid = self.instance_uid(id);
                 self.record(Event::Allocate { uid });
-                let unit = self.new_unit(id, panel, Some(attack));
+                let mut unit = self.new_unit(id, panel, Some(attack));
+                unit.back = direction == 0;
+                unit.left = direction == 3;
                 self.record_panels(uid, &unit, Some(i));
                 self.born_character(
                     id,
@@ -240,6 +243,7 @@ impl BattleController {
                         blocked: Vec::new(),
                         search_in: 0,
                         can_block,
+                        height,
                         attacking: false,
                     },
                 );

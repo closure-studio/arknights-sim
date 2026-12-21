@@ -372,6 +372,14 @@ events! {
     UnblockAll "unblock_all" {uid:u32, enemies:Uids}
     Cast "cast" {uid:u32, target:u32, cooldown:i64}
     AnimEvent "anim_event" {uid:u32}
+    Launch "launch" {uid:u32,source:u32,key:String}
+    Fly "fly" {uid:u32,position:(u32,u32),time:i64}
+    FlyEnd "fly_end" {uid:u32,time:i64}
+    ProjReached "proj_reached" {uid:u32}
+    Impact "impact" {uid:u32,target:u32,force:u8,result:u8}
+    ProjStop "proj_stop" {uid:u32}
+    ProjRecycle "proj_recycle" {uid:u32}
+    Die "die" {uid:u32}
     Effect "effect" {uid:u32,target:u32}
     CastEnd "cast_end" {uid:u32, reason:i32, before:i64, after:i64}
     Damage "damage" {uid:u32,source:u32,before:i64,amount:i64,delta:i64,after:i64}

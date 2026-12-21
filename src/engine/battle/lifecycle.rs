@@ -34,6 +34,7 @@ impl BattleController {
                 let [dead, stop] = self.enemy_mut(id).die(uid);
                 self.record(dead);
                 self.release(id);
+                self.record(Event::Die { uid });
                 self.record(stop);
             } else {
                 self.release(id);
@@ -54,8 +55,19 @@ impl BattleController {
         } else {
             let c = self.character(id);
             let (i, from) = (c.card, c.state());
-            self.record(Event::CharState { uid, from, to: -1 });
-            self.release_all(id);
+            if matches!(reason, Reason::Death) {
+                self.record(Event::CharState { uid, from, to: 6 });
+                self.release_all(id);
+                self.record(Event::Die { uid });
+                self.record(Event::CharState {
+                    uid,
+                    from: 6,
+                    to: -1,
+                });
+            } else {
+                self.record(Event::CharState { uid, from, to: -1 });
+                self.release_all(id);
+            }
             self.return_card(i);
         }
         self.destroy_entity(id, reason);

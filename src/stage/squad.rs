@@ -60,6 +60,7 @@ pub(crate) struct Request {
 
 pub struct Run {
     pub(crate) stage: Stage,
+    pub(crate) highland: f32,
     pub(crate) initial: i32,
     pub(crate) cap: i32,
     pub(crate) period: Fp,
@@ -334,7 +335,7 @@ fn operator(
 
 impl Run {
     pub fn load(data: &GameData, id: &str, prefabs: &PrefabData, input: &Input) -> Result<Self> {
-        let (file, value) = data.read_level(id)?;
+        let (file, value, level_id) = data.read_level(id)?;
         let stage = Stage::parse(data, id, prefabs, &file, &value)?;
         let options = &value["options"];
         let int = |name: &str| integer(&options[name], &file, name);
@@ -473,7 +474,29 @@ impl Run {
                 "unreferenced member: require at least one operation per supplied card",
             ));
         }
+        let highland = if operations.iter().any(|r| {
+            matches!(
+                r.command,
+                Command::Spawn {
+                    can_block: false,
+                    ..
+                }
+            )
+        }) {
+            let path = data.root.join("map_camera_views/summary.json");
+            let highland = Field {
+                file: &path,
+                path: format!("{level_id}._debug.highlandHeight"),
+                value: &json(&path)?[&level_id]["_debug"]["highlandHeight"],
+            };
+            let height = highland.float()?;
+            highland.require(height >= 0., "require nonnegative highland height")?;
+            height
+        } else {
+            0.
+        };
         Ok(Self {
+            highland,
             stage,
             initial,
             cap,
