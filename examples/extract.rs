@@ -285,7 +285,14 @@ fn spawn_return(before: &Row, row: &Row) -> Result<()> {
         ),
     )?;
     let (after, before) = (row.nine(row.0.len() - 1)?, before.nine(before.0.len() - 1)?);
-    let delta: Vec<_> = after.iter().zip(before).map(|(a, b)| a - b).collect();
+    let mut delta = [0; 9];
+    for (i, slot) in delta.iter_mut().enumerate() {
+        *slot = after[i].checked_sub(before[i]).ok_or_else(|| {
+            row.error(format_args!(
+                "counts slot {i}: delta overflow, expected an i64"
+            ))
+        })?;
+    }
     row.check(
         delta == SPAWN_DELTA,
         format_args!("counts - spawnOut counts = {delta:?}, expected {SPAWN_DELTA:?}"),
@@ -747,13 +754,19 @@ fn spawn_records(
     spawns: &mut HashMap<u32, Spawn>,
 ) -> Result<Records> {
     let mut records = Vec::new();
-    let mut enemies = 0;
+    let mut enemies = HashSet::new();
     for row in b.rows("allocate") {
         if !in_battle(row) {
             continue;
         }
         match row.str(6)? {
-            "Enemy" => enemies += 1,
+            "Enemy" => {
+                let uid: u32 = row.num(5)?;
+                row.check(
+                    enemies.insert(uid),
+                    format_args!("duplicate Enemy allocation for uid {uid}"),
+                )?;
+            }
             "Character" | "SimpleProjectile" | "PreviewCursor" => {
                 records.push(row.record(Event::Allocate { uid: row.num(5)? })?)
             }
@@ -794,6 +807,10 @@ fn spawn_records(
                     .get(&route)
                     .ok_or_else(|| row.error(format_args!("unmapped route {route}")))?;
                 row.check(!spawns.contains_key(&uid), "duplicate uid")?;
+                row.check(
+                    enemies.contains(&uid),
+                    format_args!("expected Enemy allocation for uid {uid}"),
+                )?;
                 order.push(uid);
                 spawns.insert(
                     uid,
@@ -825,11 +842,12 @@ fn spawn_records(
             n => return Err(row.error(format_args!("arity {n}"))),
         }
     }
-    if outer.len() != spawns.len() || spawns.len() != enemies {
+    if outer.len() != spawns.len() || spawns.len() != enemies.len() {
         return Err(format!(
-            "{} CreateEnemy pairs for {} of {enemies} Enemy allocations",
+            "{} CreateEnemy pairs for {} of {} Enemy allocations",
             outer.len(),
-            spawns.len()
+            spawns.len(),
+            enemies.len()
         )
         .into());
     }
@@ -1115,4 +1133,82 @@ fn main() -> Result<()> {
         }
     }
     rewrite(Path::new(out), &files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(value: Value) -> Row {
+        Row(serde_json::from_value(value).unwrap())
+    }
+
+    fn resume(seq: u64, counts: [i64; 9]) -> Row {
+        row(json!([
+            seq,
+            0,
+            1,
+            1,
+            "iterOut",
+            0,
+            0,
+            "_DoSpawn",
+            0,
+            2,
+            1,
+            "WaitForFixedUpdate",
+            counts
+        ]))
+    }
+
+    #[test]
+    fn spawn_delta_rejects_overflow_with_row_context() {
+        let counts = [i64::MAX, 0, 0, 0, 0, 0, 0, 0, 0];
+        let before = row(json!([1, 0, 1, 1, "spawnOut", 7, counts]));
+        let after = resume(2, [i64::MIN, 1, 0, 0, 0, 0, 0, 0, 0]);
+        let error = spawn_return(&before, &after).unwrap_err().to_string();
+        assert!(
+            error.contains("seq 2 iterOut") && error.contains("overflow"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn enemy_allocation_must_match_created_uid_not_just_count() {
+        let battle = Battle {
+            stage: "test",
+            rows: HashMap::from([
+                (
+                    "routeIndex",
+                    vec![row(json!([1, 0, 1, 1, "routeIndex", 9, false, 0]))],
+                ),
+                (
+                    "allocate",
+                    vec![row(json!([2, 0, 1, 1, "allocate", 8, "Enemy"]))],
+                ),
+                (
+                    "foot",
+                    vec![row(json!([3, 0, 1, 1, "foot", 7, 0, 0, [0, 0]]))],
+                ),
+                (
+                    "CreateEnemy",
+                    vec![
+                        row(json!([4, 0, 1, 1, "CreateEnemy", 7, "enemy", 5, 9, [0, 0]])),
+                        row(json!([5, 0, 1, 1, "CreateEnemy", 7, "enemy", 6, 0, [0, 0]])),
+                    ],
+                ),
+                ("spawnOut", vec![row(json!([6, 0, 1, 1, "spawnOut", 7]))]),
+            ]),
+            spawn_returns: vec![resume(7, SPAWN_DELTA)],
+            ticks: 0,
+            result: None,
+        };
+        let error = spawn_records(&battle, |_| true, &mut HashMap::new())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("Enemy allocation") && error.contains("uid 7"),
+            "{error}"
+        );
+    }
 }

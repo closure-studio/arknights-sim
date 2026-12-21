@@ -75,7 +75,7 @@ impl Slot<'_, '_> {
                         3 => "require 3",
                         4 => "require hatred filter (4)",
                         -1 => "require default (-1)",
-                        _ => unreachable!(),
+                        _ => "require the exact integer flag value specified for this field",
                     },
                 ));
             }
@@ -503,27 +503,35 @@ impl AttackData {
     }
 }
 impl PrefabData {
-    pub(in crate::stage) fn check_combat(&self, key: &str) -> Result<()> {
+    pub(in crate::stage) fn check_combat(
+        &self,
+        key: &str,
+    ) -> Result<Option<(&'static str, f32, bool)>> {
         let a = &self.attacks[key];
         let fail =
             |(field, rule): Problem| unsupported(&self.manifest, &format!("{key}.{field}"), rule);
         if let Some(e) = a.invalid {
             return Err(fail(e));
         }
-        if let Some(k) = a.projectile {
-            self.shots
+        let shot = if let Some(k) = a.projectile {
+            let (speed, tracks_height) = self
+                .shots
                 .get(k)
                 .ok_or_else(|| fail(("_projectileKey", "require a projectile record")))?
                 .map_err(fail)?;
-        }
+            Some((k, speed, tracks_height))
+        } else {
+            None
+        };
         if let (Some(event), Some(clip)) = (a.event, a.clip) {
             if event > clip {
                 return Err(fail(("OnAttack", "require event within clip")));
             }
         }
-        Ok(())
+        Ok(shot)
     }
     pub(in crate::stage) fn attack(&self, key: &str) -> Result<Attack> {
+        let projectile = self.check_combat(key)?;
         let a = &self.attacks[key];
         let error = || {
             unsupported(
@@ -540,9 +548,8 @@ impl PrefabData {
             ));
         }
         let g = a.graphic.as_ref().ok_or_else(error)?;
-        let shot = if let Some(k) = a.projectile {
+        let shot = if let Some((k, speed, tracks_height)) = projectile {
             let front = a.muzzle[0].ok_or_else(error)?;
-            let (speed, tracks_height) = self.shots[k].unwrap();
             Some(Shot {
                 key: k,
                 speed,

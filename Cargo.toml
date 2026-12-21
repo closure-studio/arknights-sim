@@ -3,5 +3,9 @@ name = "arknights-sim"
 version = "0.1.0"
 edition = "2024"
 
+[[example]]
+name = "extract"
+test = true
+
 [dependencies]
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
