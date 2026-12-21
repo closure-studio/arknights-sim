@@ -41,34 +41,42 @@ const RUNS: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// Native row kinds the projection reads.
-const UNIT_ROWS: &[&str] = &[
-    "anim",
-    "launch",
-    "fly",
-    "projReached",
-    "impact",
-    "projStop",
-    "projRecycle",
-    "search",
-    "block",
-    "unblock",
-    "unblockAll",
-    "cast",
-    "castEnd",
-    "animEvent",
-    "effect",
-    "damage",
-    "hpZero",
-    "init",
-    "bornPanel",
-    "cost",
-    "costMod",
-    "preset",
-    "state",
-    "charFinish",
-    "charRecycle",
-];
+// The declaration order is also the validation order.
+macro_rules! unit_kinds {
+    ($($kind:ident => $name:literal),+ $(,)?) => {
+        #[derive(Clone, Copy)]
+        enum UnitKind { $($kind),+ }
+        const UNIT_ROWS: &[(&str, UnitKind)] = &[$(($name, UnitKind::$kind)),+];
+    };
+}
+unit_kinds! {
+    Anim => "anim",
+    Launch => "launch",
+    Fly => "fly",
+    ProjReached => "projReached",
+    Impact => "impact",
+    ProjStop => "projStop",
+    ProjRecycle => "projRecycle",
+    Search => "search",
+    Block => "block",
+    Unblock => "unblock",
+    UnblockAll => "unblockAll",
+    Cast => "cast",
+    CastEnd => "castEnd",
+    AnimEvent => "animEvent",
+    Effect => "effect",
+    Damage => "damage",
+    HpZero => "hpZero",
+    Init => "init",
+    BornPanel => "bornPanel",
+    Cost => "cost",
+    CostMod => "costMod",
+    Preset => "preset",
+    State => "state",
+    CharFinish => "charFinish",
+    CharRecycle => "charRecycle",
+}
+
 const KINDS: &[&str] = &[
     "card",
     "deploy",
@@ -266,6 +274,31 @@ impl Battle {
     }
 }
 
+fn spawn_return(before: &Row, row: &Row) -> Result<()> {
+    row.check(
+        is_spawn_return(row)
+            && row.0[1..4] == before.0[1..4]
+            && row.slice(9..12)? == json!([2, 1, "WaitForFixedUpdate"]),
+        format_args!(
+            "expected the _DoSpawn resume 0 -> 2, return 1, WaitForFixedUpdate right after spawnOut seq {} in its battle, frame and phase",
+            before.seq()
+        ),
+    )?;
+    let (after, before) = (row.nine(row.0.len() - 1)?, before.nine(before.0.len() - 1)?);
+    let delta: Vec<_> = after.iter().zip(before).map(|(a, b)| a - b).collect();
+    row.check(
+        delta == SPAWN_DELTA,
+        format_args!("counts - spawnOut counts = {delta:?}, expected {SPAWN_DELTA:?}"),
+    )?;
+    Ok(())
+}
+
+fn is_spawn_return(row: &Row) -> bool {
+    row.kind() == "iterOut"
+        && row.0.get(7) == Some(&json!("_DoSpawn"))
+        && row.0.get(8) == Some(&json!(0))
+}
+
 fn read_run(path: &Path, stages: &'static [&'static str]) -> Result<Vec<Battle>> {
     let mut battles: Vec<_> = stages
         .iter()
@@ -311,37 +344,20 @@ fn read_run(path: &Path, stages: &'static [&'static str]) -> Result<Vec<Battle>>
             .into());
         }
         let row = Row(fields);
-        if row.num::<usize>(1)? >= stages.len() {
+        let i = row.num::<usize>(1)?;
+        if i >= stages.len() {
             continue;
         }
-        let battle = row
-            .num::<usize>(1)
-            .ok()
-            .and_then(|i| battles.get_mut(i))
-            .ok_or_else(|| row.error("unlisted battle"))?;
-        let dispatch = row.kind() == "iterOut"
-            && row.0.get(7) == Some(&json!("_DoSpawn"))
-            && row.0.get(8) == Some(&json!(0));
+        let battle = &mut battles[i];
         if let Some(before) = spawn_out.take() {
-            row.check(
-                dispatch
-                    && row.0[1..4] == before.0[1..4]
-                    && row.slice(9..12)? == json!([2, 1, "WaitForFixedUpdate"]),
-                format_args!(
-                    "expected the _DoSpawn resume 0 -> 2, return 1, WaitForFixedUpdate right after spawnOut seq {} in its battle, frame and phase",
-                    before.seq()
-                ),
-            )?;
-            let (after, before) = (row.nine(row.0.len() - 1)?, before.nine(before.0.len() - 1)?);
-            let delta: Vec<_> = after.iter().zip(before).map(|(a, b)| a - b).collect();
-            row.check(
-                delta == SPAWN_DELTA,
-                format_args!("counts - spawnOut counts = {delta:?}, expected {SPAWN_DELTA:?}"),
-            )?;
-            battle.spawn_returns.push(Row(row.0.clone()));
-        } else {
-            row.check(!dispatch, "_DoSpawn resume without a preceding spawnOut")?;
+            spawn_return(&before, &row)?;
+            battle.spawn_returns.push(row);
+            continue;
         }
+        row.check(
+            !is_spawn_return(&row),
+            "_DoSpawn resume without a preceding spawnOut",
+        )?;
         let kind = row.kind();
         if kind == "tick" {
             row.check(
@@ -353,7 +369,12 @@ fn read_run(path: &Path, stages: &'static [&'static str]) -> Result<Vec<Battle>>
         if kind == "spawnOut" {
             spawn_out = Some(Row(row.0.clone()));
         }
-        let Some(&kind) = KINDS.iter().chain(UNIT_ROWS).find(|&&k| k == kind) else {
+        let Some(kind) = KINDS
+            .iter()
+            .copied()
+            .chain(UNIT_ROWS.iter().map(|&(name, _)| name))
+            .find(|&k| k == kind)
+        else {
             continue;
         };
         if UID_KINDS.contains(&kind) && row.0.get(5) == Some(&json!(0)) {
@@ -444,7 +465,9 @@ fn slots(row: &Row, index: usize) -> Result<Box<Panel>> {
     Ok(Box::new(panel))
 }
 
-fn project(b: &Battle, input: Input) -> Result<Trace> {
+type Records = Vec<(u64, Record)>;
+
+fn header(b: &Battle, input: Input) -> Result<(Header, &Row, &Row, GameResult)> {
     let result = b.result.as_ref().ok_or("missing result row")?;
     let frames = result.get(6).and_then(Value::as_u64);
     let manual = result.get(2..4) == Some(&[json!(b.stage), json!("manual")][..])
@@ -506,8 +529,168 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
             && result.get(4) == Some(&json!(outcome.1)),
         "FinishGame frame or result differs from the manual result",
     )?;
-    let in_battle = |row: &Row| start.seq() < row.seq() && row.seq() < end.seq();
+    Ok((
+        Header {
+            stage_id: b.stage.into(),
+            seed,
+            counter,
+            input,
+        },
+        start,
+        end,
+        outcome.0,
+    ))
+}
 
+fn unit_event(row: &Row, kind: UnitKind, characters: &HashSet<u32>) -> Result<Option<Event>> {
+    Ok(Some(match kind {
+        UnitKind::Anim => {
+            if row.str(6)? != "Die" {
+                return Ok(None);
+            }
+            Event::Die { uid: row.num(5)? }
+        }
+        UnitKind::Launch => {
+            row.check(
+                row.str(7)? == "-"
+                    && row.str(10)? == "SimpleProjectile"
+                    && row.num::<u32>(11)? == 0,
+                "expected a mount-targeted simple projectile without graphic UID",
+            )?;
+            Event::Launch {
+                uid: row.num(9)?,
+                source: row.num(6)?,
+                key: row.str(5)?.into(),
+            }
+        }
+        UnitKind::Fly => {
+            let uid = row.num(5)?;
+            let time = row.str(9)?.parse()?;
+            match (row.num::<u8>(7)?, row.num::<u8>(8)?) {
+                (0, 0) => Event::Fly {
+                    uid,
+                    time,
+                    position: row.words(6)?,
+                },
+                // OnTick returns after recycling: the transform is no longer a map position.
+                (1, 1) => Event::FlyEnd { uid, time },
+                _ => {
+                    return Err(row.error("expected live or stopped and reached projectile"));
+                }
+            }
+        }
+        UnitKind::ProjReached => Event::ProjReached { uid: row.num(5)? },
+        UnitKind::ProjRecycle => Event::ProjRecycle { uid: row.num(5)? },
+        UnitKind::ProjStop => Event::ProjStop { uid: row.num(5)? },
+        UnitKind::Impact => Event::Impact {
+            uid: row.num(5)?,
+            target: row.num(6)?,
+            force: row.num(7)?,
+            result: row.num(8)?,
+        },
+        UnitKind::Search => Event::Search {
+            uid: row.num(5)?,
+            volume: row.num(8)?,
+            count: row.num(9)?,
+        },
+        UnitKind::Block => Event::Block {
+            uid: row.num(5)?,
+            enemy: row.num(6)?,
+            volume: row.num(7)?,
+            count: row.num(8)?,
+        },
+        UnitKind::Unblock => Event::Unblock {
+            uid: row.num(5)?,
+            enemy: row.num(6)?,
+            volume: row.num(7)?,
+        },
+        UnitKind::UnblockAll => Event::UnblockAll {
+            uid: row.num(5)?,
+            enemies: serde_json::from_value(row.get(6)?.clone())?,
+        },
+        UnitKind::Cast => {
+            row.check(
+                row.num::<u8>(10)? == 1 && row.num::<u32>(11)? == row.frame(),
+                "expected a successful cast in the current frame",
+            )?;
+            Event::Cast {
+                uid: row.num(7)?,
+                target: row.num(8)?,
+                cooldown: row.str(12)?.parse()?,
+            }
+        }
+        UnitKind::CastEnd => Event::CastEnd {
+            uid: row.num(6)?,
+            reason: row.num(7)?,
+            before: row.str(9)?.parse()?,
+            after: row.str(11)?.parse()?,
+        },
+        UnitKind::AnimEvent => Event::AnimEvent { uid: row.num(6)? },
+        UnitKind::Effect => Event::Effect {
+            uid: row.num(6)?,
+            target: row.num(7)?,
+        },
+        UnitKind::HpZero => Event::HpZero { uid: row.num(5)? },
+        UnitKind::Damage => Event::Damage {
+            uid: row.num(5)?,
+            source: row.num(8)?,
+            before: row.str(6)?.parse()?,
+            amount: row.str(9)?.parse()?,
+            delta: row.str(17)?.parse()?,
+            after: row.str(19)?.parse()?,
+        },
+        UnitKind::Cost => Event::Cost { cost: row.num(8)? },
+        UnitKind::CostMod => Event::CostMod {
+            uid: row.num(6)?,
+            delta: row.num(5)?,
+        },
+        UnitKind::Init => Event::Init {
+            uid: row.num(5)?,
+            slots: slots(row, 10)?,
+        },
+        UnitKind::BornPanel => Event::Panel {
+            uid: row.num(5)?,
+            hp: row.str(6)?.parse()?,
+            slots: slots(row, 8)?,
+        },
+        UnitKind::Preset => Event::Preset {
+            uid: row.num(5)?,
+            character: row.str(7)?.into(),
+        },
+        UnitKind::State => {
+            let uid = row.num(5)?;
+            // The probe registers a character machine at deploy leave, after entry into BORN.
+            if !characters.contains(&uid) {
+                let (from, to) = (row.num(6)?, row.num(7)?);
+                if matches!(from, 2 | 3 | 5) || matches!(to, 2 | 3 | 5) {
+                    return Ok(Some(Event::EnemyState { uid, from, to }));
+                }
+                return Ok(None);
+            }
+            if row.num::<i32>(6)? == -1 {
+                return Ok(None);
+            }
+            Event::CharState {
+                uid,
+                from: row.num(6)?,
+                to: row.num(7)?,
+            }
+        }
+        UnitKind::CharFinish => Event::CharFinish {
+            uid: row.num(5)?,
+            reason: row.num(6)?,
+            hp: row.str(7)?.parse()?,
+        },
+        UnitKind::CharRecycle => Event::CharRecycle { uid: row.num(5)? },
+    }))
+}
+
+fn unit_records(
+    b: &Battle,
+    input: &Input,
+    start: &Row,
+    in_battle: impl Fn(&Row) -> bool,
+) -> Result<Records> {
     let options = start.get(13)?;
     let mut records = vec![start.record(Event::Start {
         cost: serde_json::from_value(options["initialCost"].clone())?,
@@ -548,154 +731,22 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
             col: serde_json::from_value(tile[1].clone())?,
         })?);
     }
-    for &kind in UNIT_ROWS {
-        for row in b.rows(kind).iter().filter(|r| in_battle(r)) {
-            let event = match kind {
-                "anim" => {
-                    if row.str(6)? != "Die" {
-                        continue;
-                    }
-                    Event::Die { uid: row.num(5)? }
-                }
-                "launch" => {
-                    row.check(
-                        row.str(7)? == "-"
-                            && row.str(10)? == "SimpleProjectile"
-                            && row.num::<u32>(11)? == 0,
-                        "expected a mount-targeted simple projectile without graphic UID",
-                    )?;
-                    Event::Launch {
-                        uid: row.num(9)?,
-                        source: row.num(6)?,
-                        key: row.str(5)?.into(),
-                    }
-                }
-                "fly" => {
-                    let uid = row.num(5)?;
-                    let time = row.str(9)?.parse()?;
-                    match (row.num::<u8>(7)?, row.num::<u8>(8)?) {
-                        (0, 0) => Event::Fly {
-                            uid,
-                            time,
-                            position: row.words(6)?,
-                        },
-                        // OnTick returns after recycling: the transform is no longer a map position.
-                        (1, 1) => Event::FlyEnd { uid, time },
-                        _ => {
-                            return Err(
-                                row.error("expected live or stopped and reached projectile")
-                            );
-                        }
-                    }
-                }
-                "projReached" => Event::ProjReached { uid: row.num(5)? },
-                "projRecycle" => Event::ProjRecycle { uid: row.num(5)? },
-                "projStop" => Event::ProjStop { uid: row.num(5)? },
-                "impact" => Event::Impact {
-                    uid: row.num(5)?,
-                    target: row.num(6)?,
-                    force: row.num(7)?,
-                    result: row.num(8)?,
-                },
-                "search" => Event::Search {
-                    uid: row.num(5)?,
-                    volume: row.num(8)?,
-                    count: row.num(9)?,
-                },
-                "block" => Event::Block {
-                    uid: row.num(5)?,
-                    enemy: row.num(6)?,
-                    volume: row.num(7)?,
-                    count: row.num(8)?,
-                },
-                "unblock" => Event::Unblock {
-                    uid: row.num(5)?,
-                    enemy: row.num(6)?,
-                    volume: row.num(7)?,
-                },
-                "unblockAll" => Event::UnblockAll {
-                    uid: row.num(5)?,
-                    enemies: serde_json::from_value(row.get(6)?.clone())?,
-                },
-                "cast" => {
-                    row.check(
-                        row.num::<u8>(10)? == 1 && row.num::<u32>(11)? == row.frame(),
-                        "expected a successful cast in the current frame",
-                    )?;
-                    Event::Cast {
-                        uid: row.num(7)?,
-                        target: row.num(8)?,
-                        cooldown: row.str(12)?.parse()?,
-                    }
-                }
-                "castEnd" => Event::CastEnd {
-                    uid: row.num(6)?,
-                    reason: row.num(7)?,
-                    before: row.str(9)?.parse()?,
-                    after: row.str(11)?.parse()?,
-                },
-                "animEvent" => Event::AnimEvent { uid: row.num(6)? },
-                "effect" => Event::Effect {
-                    uid: row.num(6)?,
-                    target: row.num(7)?,
-                },
-                "hpZero" => Event::HpZero { uid: row.num(5)? },
-                "damage" => Event::Damage {
-                    uid: row.num(5)?,
-                    source: row.num(8)?,
-                    before: row.str(6)?.parse()?,
-                    amount: row.str(9)?.parse()?,
-                    delta: row.str(17)?.parse()?,
-                    after: row.str(19)?.parse()?,
-                },
-                "cost" => Event::Cost { cost: row.num(8)? },
-                "costMod" => Event::CostMod {
-                    uid: row.num(6)?,
-                    delta: row.num(5)?,
-                },
-                "init" => Event::Init {
-                    uid: row.num(5)?,
-                    slots: slots(row, 10)?,
-                },
-                "bornPanel" => Event::Panel {
-                    uid: row.num(5)?,
-                    hp: row.str(6)?.parse()?,
-                    slots: slots(row, 8)?,
-                },
-                "preset" => Event::Preset {
-                    uid: row.num(5)?,
-                    character: row.str(7)?.into(),
-                },
-                "state" => {
-                    let uid = row.num(5)?;
-                    // The probe registers a character machine at deploy leave, after entry into BORN.
-                    if !characters.contains(&uid) {
-                        let (from, to) = (row.num(6)?, row.num(7)?);
-                        if matches!(from, 2 | 3 | 5) || matches!(to, 2 | 3 | 5) {
-                            records.push(row.record(Event::EnemyState { uid, from, to })?);
-                        }
-                        continue;
-                    }
-                    if row.num::<i32>(6)? == -1 {
-                        continue;
-                    }
-                    Event::CharState {
-                        uid,
-                        from: row.num(6)?,
-                        to: row.num(7)?,
-                    }
-                }
-                "charFinish" => Event::CharFinish {
-                    uid: row.num(5)?,
-                    reason: row.num(6)?,
-                    hp: row.str(7)?.parse()?,
-                },
-                "charRecycle" => Event::CharRecycle { uid: row.num(5)? },
-                _ => unreachable!(),
-            };
-            records.push(row.record(event)?);
+    for &(name, kind) in UNIT_ROWS {
+        for row in b.rows(name).iter().filter(|r| in_battle(r)) {
+            if let Some(event) = unit_event(row, kind, &characters)? {
+                records.push(row.record(event)?);
+            }
         }
     }
+    Ok(records)
+}
+
+fn spawn_records(
+    b: &Battle,
+    in_battle: impl Fn(&Row) -> bool,
+    spawns: &mut HashMap<u32, Spawn>,
+) -> Result<Records> {
+    let mut records = Vec::new();
     let mut enemies = 0;
     for row in b.rows("allocate") {
         if !in_battle(row) {
@@ -732,7 +783,6 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
     }
 
     let mut order = Vec::new();
-    let mut spawns = HashMap::new();
     let mut inner = HashMap::new();
     let mut outer = HashMap::new();
     for row in b.rows("CreateEnemy") {
@@ -843,7 +893,11 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
             velocity: row.words(9)?,
         })?);
     }
+    Ok(records)
+}
 
+fn finish_records(b: &Battle, spawns: &HashMap<u32, Spawn>) -> Result<Records> {
+    let mut records = Vec::new();
     let mut changes = b.rows("SetLifePoint").iter();
     let mut outs = b.rows("lifeOut").iter();
     let mut finished = HashSet::new();
@@ -898,7 +952,11 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
     if changes.next().is_some() || outs.next().is_some() {
         return Err("unmatched life change".into());
     }
+    Ok(records)
+}
 
+fn recycle_records(b: &Battle, start: &Row, spawns: &HashMap<u32, Spawn>) -> Result<Records> {
+    let mut records = Vec::new();
     let recycles = (b.rows("OnRecycle"), b.rows("_OnEnemyRecycled"));
     if recycles.0.len() != recycles.1.len() {
         return Err("unequal OnRecycle and _OnEnemyRecycled counts".into());
@@ -935,7 +993,11 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
             counts: after.counts()?,
         })?);
     }
+    Ok(records)
+}
 
+fn wave_records(b: &Battle) -> Result<Records> {
+    let mut records = Vec::new();
     for row in b.rows("wave") {
         records.push(row.record(Event::Wave {
             index: row.num(5)?,
@@ -966,23 +1028,36 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
             action_type,
         })?);
     }
+    Ok(records)
+}
+
+fn project(b: &Battle, input: Input) -> Result<Trace> {
+    let (header, start, end, result) = header(b, input)?;
+    let in_battle = |row: &Row| start.seq() < row.seq() && row.seq() < end.seq();
+    let mut records = unit_records(b, &header.input, start, in_battle)?;
+    let mut spawns = HashMap::new();
+    records.extend(spawn_records(b, in_battle, &mut spawns)?);
+    records.extend(finish_records(b, &spawns)?);
+    records.extend(recycle_records(b, start, &spawns)?);
+    records.extend(wave_records(b)?);
     records.push(end.record(Event::FinishGame {
-        result: outcome.0,
+        result,
         life: end.life(7)?,
         counts: end.counts()?,
     })?);
 
     records.sort_unstable_by_key(|&(seq, _)| seq);
-    if let Some(pair) = records.windows(2).find(|w| w[0].1.frame > w[1].1.frame) {
+    if let Some(pair) = records
+        .windows(2)
+        .find(|w| w[0].0 >= w[1].0 || w[0].1.frame > w[1].1.frame)
+    {
+        if pair[0].0 == pair[1].0 {
+            return Err(format!("duplicate seq {}", pair[1].0).into());
+        }
         return Err(format!("frame decreases at seq {}", pair[1].0).into());
     }
     Ok(Trace {
-        header: Header {
-            stage_id: b.stage.into(),
-            seed,
-            counter,
-            input,
-        },
+        header,
         records: records.into_iter().map(|(_, record)| record).collect(),
     })
 }
