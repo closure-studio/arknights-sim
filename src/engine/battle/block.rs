@@ -12,12 +12,7 @@ struct Candidate {
 
 // WeightedTarget 2B010A8: bucket by FP.EN3, then allocation UID.
 fn select(candidates: &mut [Candidate], mut free: i32) -> impl Iterator<Item = InstanceId> + '_ {
-    candidates.sort_unstable_by_key(|c| {
-        (
-            (Fp::from_float(c.distance) / Fp::from_raw(4_294_967)).as_int(),
-            c.uid,
-        )
-    });
+    candidates.sort_unstable_by_key(|c| ((Fp::from_float(c.distance) / Fp::EN3).as_int(), c.uid));
     candidates.iter().filter_map(move |c| {
         if free < c.volume {
             return None;

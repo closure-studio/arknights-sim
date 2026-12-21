@@ -1,5 +1,5 @@
 use super::*;
-use crate::engine::Fp;
+use crate::engine::{Fp, Panel};
 use crate::entity::Shot;
 use crate::math::round4;
 
@@ -45,7 +45,7 @@ impl BattleController {
     }
     pub(in crate::engine) fn launch(&mut self, owner: InstanceId, target: InstanceId, shot: Shot) {
         let source = self.instance_uid(owner);
-        let atk = Fp::from_raw(self.unit(owner).panel.0[1]);
+        let atk = Fp::from_raw(self.unit(owner).panel.0[Panel::ATK]);
         let [x, y, z] = self.root_position(owner);
         let unit = self.unit(owner);
         let [dx, dy, dz] = shot.muzzle[usize::from(unit.back)];

@@ -130,7 +130,10 @@ impl Enemy {
     fn transition(&mut self, next: State) -> (i32, i32) {
         let from = self.state().unwrap() as i32;
         self.state = next;
-        (from, self.state().map_or(-1, |s| s as i32))
+        (
+            from,
+            self.state().map_or(super::Unit::FINISHED, |s| s as i32),
+        )
     }
     pub(crate) fn die(&mut self) -> [(i32, i32); 2] {
         self.tween = None;

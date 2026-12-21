@@ -72,38 +72,52 @@ pub struct Run {
 
 // AttributesData constructor (434EC74), before database leaves or character keyframes.
 const FIELDS: &[(usize, &str)] = &[
-    (0, "maxHp"),
-    (1, "atk"),
-    (2, "def"),
-    (3, "magicResistance"),
+    (Panel::HP, "maxHp"),
+    (Panel::ATK, "atk"),
+    (Panel::DEF, "def"),
+    (Panel::RES, "magicResistance"),
     (Panel::COST, "cost"),
-    (5, "blockCnt"),
-    (6, "moveSpeed"),
-    (7, "attackSpeed"),
-    (8, "baseAttackTime"),
-    (13, "hpRecoveryPerSec"),
-    // Entity.Init (27BCC18) replaces slot 14 with the default SpData increment.
-    (16, "maxDeployCount"),
-    (20, "tauntLevel"),
+    (Panel::BLOCK, "blockCnt"),
+    (Panel::MOVE_SPEED, "moveSpeed"),
+    (Panel::ATTACK_SPEED, "attackSpeed"),
+    (Panel::BASE_ATTACK_TIME, "baseAttackTime"),
+    (Panel::HP_RECOVERY_PER_SEC, "hpRecoveryPerSec"),
+    // Entity.Init (27BCC18) replaces SP_RECOVERY_PER_SEC with the default SpData increment.
+    (Panel::MAX_DEPLOY_COUNT, "maxDeployCount"),
+    (Panel::TAUNT, "tauntLevel"),
     (Panel::RESPAWN, "respawnTime"),
-    (23, "massLevel"),
-    (24, "baseForceLevel"),
-    (31, "epDamageResistance"),
-    (32, "epResistance"),
-    (33, "damageHitratePhysical"),
-    (34, "damageHitrateMagical"),
-    (35, "epBreakRecoverSpeed"),
+    (Panel::MASS_LEVEL, "massLevel"),
+    (Panel::BASE_FORCE_LEVEL, "baseForceLevel"),
+    (Panel::EP_DAMAGE_RESISTANCE, "epDamageResistance"),
+    (Panel::EP_RESISTANCE, "epResistance"),
+    (Panel::DAMAGE_HITRATE_PHYSICAL, "damageHitratePhysical"),
+    (Panel::DAMAGE_HITRATE_MAGICAL, "damageHitrateMagical"),
+    (Panel::EP_BREAK_RECOVER_SPEED, "epBreakRecoverSpeed"),
 ];
 
 fn attributes() -> [f32; Panel::LEN] {
     let mut a = [0.; Panel::LEN];
-    for i in [4, 5, 6, 8, 14, 16, 26, 30, 33, 34, 35, 36, 37] {
+    for i in [
+        Panel::COST,
+        Panel::BLOCK,
+        Panel::MOVE_SPEED,
+        Panel::BASE_ATTACK_TIME,
+        Panel::SP_RECOVERY_PER_SEC,
+        Panel::MAX_DEPLOY_COUNT,
+        Panel::ONE_MINUS_STATUS_RESISTANCE,
+        Panel::SP_RECOVER_RATIO,
+        Panel::DAMAGE_HITRATE_PHYSICAL,
+        Panel::DAMAGE_HITRATE_MAGICAL,
+        Panel::EP_BREAK_RECOVER_SPEED,
+        Panel::SLOW_DOWN,
+        Panel::BLOCK_RADIUS_SCALE,
+    ] {
         a[i] = 1.;
     }
-    a[0] = 100.;
-    a[7] = 100.;
+    a[Panel::HP] = 100.;
+    a[Panel::ATTACK_SPEED] = 100.;
     a[Panel::RESPAWN] = 60.;
-    a[28] = 1000.;
+    a[Panel::MAX_EP] = 1000.;
     a
 }
 
@@ -133,7 +147,16 @@ fn integer(v: &Value, file: &Path, name: &str) -> Result<i32> {
 }
 fn write(slot: usize, v: f32) -> f32 {
     match slot {
-        0..=2 | 4 | 5 | 16 | 20 | 21 | 23 | 24 => round_int(v) as f32,
+        Panel::HP
+        | Panel::ATK
+        | Panel::DEF
+        | Panel::COST
+        | Panel::BLOCK
+        | Panel::MAX_DEPLOY_COUNT
+        | Panel::TAUNT
+        | Panel::RESPAWN
+        | Panel::MASS_LEVEL
+        | Panel::BASE_FORCE_LEVEL => round_int(v) as f32,
         _ => v,
     }
 }
@@ -309,7 +332,7 @@ fn attributes_at(
         }
         let (lo, hi, t) = bracket(frames, level, file, "attributesKeyFrames")?;
         for &(i, name) in FIELDS {
-            if i >= 31 && lo.get(name).is_none() {
+            if i >= Panel::EP_DAMAGE_RESISTANCE && lo.get(name).is_none() {
                 continue;
             }
             let x = number(&lo[name], file, name)?;

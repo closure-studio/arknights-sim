@@ -1,6 +1,6 @@
 use super::{BattleController, Reason};
 use crate::engine::{
-    EnemyState, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
+    EnemyState, Fp, InstanceId, ObjectPtr, Panel, Routine, Step, wait_for_fixed_seconds_fp,
     wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::Cast;
@@ -112,7 +112,7 @@ impl BattleController {
                     radius + c.unit.playback.unwrap().combat.radius,
                 )
             })
-            .max_by_key(|&id| (self.unit(id).panel.0[20], self.instance_uid(id)))
+            .max_by_key(|&id| (self.unit(id).panel.0[Panel::TAUNT], self.instance_uid(id)))
     }
     fn target(&self, id: InstanceId) -> Option<InstanceId> {
         if self.is_enemy(id) {
@@ -154,7 +154,7 @@ impl BattleController {
                         (
                             (
                                 combat.aerial && e.ground,
-                                std::cmp::Reverse(e.unit.panel.0[20]),
+                                std::cmp::Reverse(e.unit.panel.0[Panel::TAUNT]),
                                 (Fp::from_float(e.distance_to_exit(stage)) / Fp::from_float(0.1))
                                     .as_int(),
                                 self.instance_uid(id),
@@ -224,7 +224,12 @@ impl BattleController {
                     if let Some(shot) = p.combat.shot {
                         battle.launch(id, target, shot);
                     } else {
-                        battle.damage(uid, target, Fp::from_raw(battle.unit(id).panel.0[1]), false);
+                        battle.damage(
+                            uid,
+                            target,
+                            Fp::from_raw(battle.unit(id).panel.0[Panel::ATK]),
+                            false,
+                        );
                     }
                     phase = Phase::Finish;
                     Step::Child(wait_for_fixed_seconds_fp(

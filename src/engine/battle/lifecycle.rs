@@ -1,6 +1,7 @@
 use super::BattleController;
 use super::attack::End;
 use crate::engine::{InstanceId, ObjectPtr};
+use crate::entity::{Character, Unit};
 use crate::trace::Event;
 
 #[derive(Clone, Copy)]
@@ -70,13 +71,13 @@ impl BattleController {
         let (card, from) = (c.card, c.state());
         match reason {
             Reason::Death => {
-                self.record_state(id, (from, 6));
+                self.record_state(id, (from, Character::DEAD));
                 self.release_all(id);
                 self.record(Event::Die { uid });
-                self.record_state(id, (6, -1));
+                self.record_state(id, (Character::DEAD, Unit::FINISHED));
             }
             Reason::Withdraw => {
-                self.record_state(id, (from, -1));
+                self.record_state(id, (from, Unit::FINISHED));
                 self.release_all(id);
             }
             Reason::ReachExit => unreachable!("only enemies reach the exit"),

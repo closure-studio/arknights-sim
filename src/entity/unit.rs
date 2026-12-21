@@ -5,11 +5,36 @@ pub struct Panel(pub [i64; Panel::LEN]);
 
 impl Panel {
     pub const LEN: usize = 38;
+    pub(crate) const HP: usize = 0;
+    pub(crate) const ATK: usize = 1;
+    pub(crate) const DEF: usize = 2;
+    pub(crate) const RES: usize = 3;
     pub(crate) const COST: usize = 4;
+    pub(crate) const BLOCK: usize = 5;
+    pub(crate) const MOVE_SPEED: usize = 6;
+    pub(crate) const ATTACK_SPEED: usize = 7;
+    pub(crate) const BASE_ATTACK_TIME: usize = 8;
+    pub(crate) const HP_RECOVERY_PER_SEC: usize = 13;
+    pub(crate) const SP_RECOVERY_PER_SEC: usize = 14;
+    pub(crate) const MAX_DEPLOY_COUNT: usize = 16;
+    pub(crate) const TAUNT: usize = 20;
     pub(crate) const RESPAWN: usize = 21;
 
+    pub(crate) const MASS_LEVEL: usize = 23;
+    pub(crate) const BASE_FORCE_LEVEL: usize = 24;
+    pub(crate) const ONE_MINUS_STATUS_RESISTANCE: usize = 26;
+    pub(crate) const MAX_EP: usize = 28;
+    pub(crate) const SP_RECOVER_RATIO: usize = 30;
+    pub(crate) const EP_DAMAGE_RESISTANCE: usize = 31;
+    pub(crate) const EP_RESISTANCE: usize = 32;
+    pub(crate) const DAMAGE_HITRATE_PHYSICAL: usize = 33;
+    pub(crate) const DAMAGE_HITRATE_MAGICAL: usize = 34;
+    pub(crate) const EP_BREAK_RECOVER_SPEED: usize = 35;
+    pub(crate) const SLOW_DOWN: usize = 36;
+    pub(crate) const BLOCK_RADIUS_SCALE: usize = 37;
+
     pub(crate) fn block(self) -> i32 {
-        Fp::from_raw(self.0[5]).as_int()
+        Fp::from_raw(self.0[Self::BLOCK]).as_int()
     }
     pub(crate) fn cost(&self) -> i32 {
         Fp::from_raw(self.0[Self::COST]).as_int()
@@ -52,8 +77,9 @@ pub(crate) struct Playback {
 impl Attack {
     // AbstractAnimatedAbility 306C30C–5D8, Unit attackTime 2735DA4–5E1C.
     fn playback(self, panel: Panel) -> Playback {
-        let rate = Fp::from_raw(panel.0[7]).clamp(Fp::from(10), Fp::from(600)) / Fp::from(100);
-        let period = Fp::from_raw(panel.0[8]) / rate;
+        let rate = Fp::from_raw(panel.0[Panel::ATTACK_SPEED]).clamp(Fp::from(10), Fp::from(600))
+            / Fp::from(100);
+        let period = Fp::from_raw(panel.0[Panel::BASE_ATTACK_TIME]) / rate;
         let mut scale = (period.as_float() / self.clip).max(0.1);
         if self.cap >= 0. {
             scale = scale.min(self.cap);
@@ -87,11 +113,13 @@ pub(crate) struct Unit {
 }
 
 impl Unit {
+    pub(crate) const FINISHED: i32 = -1;
+
     pub fn damage(&mut self, atk: Fp, arts: bool) -> (Fp, Fp) {
         let reduced = if arts {
-            atk * (Fp::from(100) - Fp::from_raw(self.panel.0[3])) * Fp::from_float(0.01)
+            atk * (Fp::from(100) - Fp::from_raw(self.panel.0[Panel::RES])) * Fp::from_float(0.01)
         } else {
-            atk - Fp::from_raw(self.panel.0[2])
+            atk - Fp::from_raw(self.panel.0[Panel::DEF])
         };
         let amount = reduced.max(atk * Fp::from_float(0.05));
         let before = self.hp;
@@ -104,7 +132,7 @@ impl Unit {
     }
     pub fn new(panel: Panel, side: PlayerSide, attack: Option<Attack>) -> Self {
         Self {
-            hp: Fp::from_raw(panel.0[0]),
+            hp: Fp::from_raw(panel.0[Panel::HP]),
             panel,
             side,
             playback: attack.map(|a| a.playback(panel)),
@@ -132,6 +160,8 @@ pub(crate) struct Character {
 }
 
 impl Character {
+    pub(crate) const DEAD: i32 = 6;
+
     pub fn tick(&mut self, dt: Fp) -> Option<(i32, i32)> {
         let from = self.state();
         if self.born_remaining > Fp::from(0) {
@@ -176,8 +206,8 @@ mod tests {
     #[test]
     fn arts_applies_resistance_before_the_binary32_percent_factor() {
         let mut panel = Panel([0; Panel::LEN]);
-        panel.0[0] = Fp::from(1200).raw_value();
-        panel.0[3] = Fp::from(30).raw_value();
+        panel.0[Panel::HP] = Fp::from(1200).raw_value();
+        panel.0[Panel::RES] = Fp::from(30).raw_value();
         let mut unit = Unit::new(panel, PlayerSide::Default, None);
         unit.damage(Fp::from(500), true);
         assert_eq!(unit.hp.raw_value(), 3_650_722_235_200);
@@ -185,8 +215,8 @@ mod tests {
     #[test]
     fn minimum_damage_and_overkill() {
         let mut panel = Panel([0; Panel::LEN]);
-        panel.0[0] = Fp::from(10).raw_value();
-        panel.0[2] = Fp::from(227).raw_value();
+        panel.0[Panel::HP] = Fp::from(10).raw_value();
+        panel.0[Panel::DEF] = Fp::from(227).raw_value();
         let mut unit = Unit::new(panel, PlayerSide::Default, None);
         let floor = Fp::from_raw(27_917_287_840);
         assert_eq!(unit.damage(Fp::from(130), false), (floor, -floor));
