@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-use super::{BattleController, Enemy, EnemyState, Game};
+use super::{BattleController, Enemy, Game};
 use crate::trace::Event;
 
 /// Stable BObject handle independent of allocation UID, valid only in the issuing controller and its clones.
@@ -258,13 +258,8 @@ impl BattleController {
         }
         self.record(Event::Tick {
             uid,
-            state: match sample.state {
-                Some(EnemyState::Move) => true,
-                None => false,
-                Some(EnemyState::Born) => {
-                    unreachable!("caller bug: sampled BORN before its tick completed")
-                }
-            },
+            // FinishMe stops the native state machine, which then reads -1.
+            state: sample.state.map_or(-1, |state| state as i32),
             cursor_index: sample.cursor_index,
             position,
             velocity: (sample.velocity.0.to_bits(), sample.velocity.1.to_bits()),

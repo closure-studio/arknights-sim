@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::stage::Stage;
-use crate::trace::{Event, Header, Record, Trace};
+use crate::trace::{Event, Record};
 
 use super::coroutine::CoroutineSimulator;
 use super::event::FixedEventHandler;
@@ -75,19 +75,11 @@ impl Game {
     }
 }
 
-// The header needs both the loaded stage and the counter at StartGame.
-#[derive(Clone)]
-enum Recording {
-    Disabled,
-    Enabled(Option<Trace>),
-}
-
 /// BattleController owns the simulation state for one battle and advances it in OnTick (RVA 0x26D921C).
 #[derive(Clone)]
 pub struct BattleController {
     game: Option<Game>,
-    random_seed: i32,
-    recording: Recording,
+    records: Option<Vec<Record>>,
     pub(super) phase: Option<Phase>,
     fixed_frame_cnt: u32,
     fixed_play_time: Fp,
@@ -111,8 +103,7 @@ impl BattleController {
     pub fn with_global_counter(random_seed: i32, global_counter: u32) -> Self {
         Self {
             game: None,
-            random_seed,
-            recording: Recording::Disabled,
+            records: None,
             phase: None,
             fixed_frame_cnt: 0,
             fixed_play_time: Fp::from(0),
@@ -127,21 +118,19 @@ impl BattleController {
         }
     }
 
+    /// A trace starts at StartGame, so it must be requested before.
     pub fn record_trace(&mut self) {
         assert!(self.game.is_none(), "record_trace called after start_game");
-        self.recording = Recording::Enabled(None);
+        self.records = Some(Vec::new());
     }
 
-    pub fn trace(&self) -> Option<&Trace> {
-        match &self.recording {
-            Recording::Disabled => None,
-            Recording::Enabled(trace) => trace.as_ref(),
-        }
+    pub fn trace(&self) -> Option<&[Record]> {
+        self.records.as_deref()
     }
 
     pub(super) fn record(&mut self, event: Event) {
-        if let Recording::Enabled(Some(trace)) = &mut self.recording {
-            trace.records.push(Record {
+        if let Some(records) = &mut self.records {
+            records.push(Record {
                 frame: self.fixed_frame_cnt,
                 phase: self.phase,
                 event,
@@ -152,18 +141,6 @@ impl BattleController {
     pub fn start_game(&mut self, stage: Arc<Stage>) {
         assert!(self.game.is_none(), "start_game called twice");
         assert_eq!(self.fixed_frame_cnt, 0, "start_game called after a tick");
-        let counter = self.global_counter();
-        if let Recording::Enabled(trace) = &mut self.recording {
-            *trace = Some(Trace {
-                header: Header::for_simulator(
-                    stage.stage_id().to_owned(),
-                    stage.inputs().to_vec(),
-                    self.random_seed,
-                    counter,
-                ),
-                records: Vec::new(),
-            });
-        }
         let scheduler_host = self.create_coroutine_host(true);
         self.game = Some(Game {
             life_point: stage.max_life_point,

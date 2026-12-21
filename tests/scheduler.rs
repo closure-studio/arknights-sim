@@ -12,7 +12,7 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 const MAIN_WINDOW: u32 = 2619;
 
 fn records(battle: &BattleController) -> impl Iterator<Item = &Record> {
-    battle.trace().unwrap().records.iter()
+    battle.trace().unwrap().iter()
 }
 
 // Spawn-count ruling §2: both lists have been appended to, no wave or enemy has finished.
@@ -127,10 +127,8 @@ fn d2_counter_changes_only_the_header_counter_and_uids() {
     let mut shifted = recorded(stage, 73);
     advance_to(&mut base, MAIN_WINDOW);
     advance_to(&mut shifted, MAIN_WINDOW);
-    let mut expected = base.trace().unwrap().clone();
-    assert_eq!(expected.header.counter, 26);
-    expected.header.counter = 73;
-    for record in &mut expected.records {
+    let mut expected = base.trace().unwrap().to_vec();
+    for record in &mut expected {
         match &mut record.event {
             Event::Allocate { uid }
             | Event::Foot { uid, .. }
@@ -142,12 +140,10 @@ fn d2_counter_changes_only_the_header_counter_and_uids() {
         }
     }
     let actual = shifted.trace().unwrap();
-    assert_eq!(actual.header, expected.header, "D2 header");
-    assert_eq!(actual.records.len(), expected.records.len(), "D2 length");
-    for (i, (a, b)) in actual.records.iter().zip(&expected.records).enumerate() {
+    assert_eq!(actual.len(), expected.len(), "D2 length");
+    for (i, (a, b)) in actual.iter().zip(&expected).enumerate() {
         assert_eq!(a, b, "D2 record #{i} at F{}", b.frame);
     }
-    assert_eq!(actual.to_string(), expected.to_string(), "D2 text");
 }
 
 #[test]
@@ -167,22 +163,8 @@ fn c1_recording_without_a_game_preserves_the_tick_stream() {
         recording.on_tick(|_, event| actual.push(event));
         assert_eq!(actual, expected, "C1 F{frame}");
         assert!(recording.game().is_none(), "C1 F{frame}");
-        assert!(
-            recording.trace().is_none_or(|t| t.records.is_empty()),
-            "C1 F{frame}"
-        );
+        assert!(recording.trace().is_none_or(<[_]>::is_empty), "C1 F{frame}");
     }
-}
-
-#[test]
-fn trace_header_uses_start_inputs_in_stage_order() {
-    // fin:791,818–823: compare the loaded inputs, never pin the digests (addendum G4).
-    let stage = stage(ID);
-    let battle = recorded(stage.clone(), 26);
-    let header = &battle.trace().unwrap().header;
-    assert_eq!(header.stage_id, ID);
-    assert_eq!((header.seed, header.counter), (SEED, 26));
-    assert_eq!(header.inputs, stage.inputs());
 }
 
 // fin:792: caller errors before the first tick and after start_game.

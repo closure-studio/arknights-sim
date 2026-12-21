@@ -1,57 +1,34 @@
-//! The simulator and the reference recordings use the same line-oriented trace.
+//! The simulator and the reference recordings use the same line-oriented trace: the battle
+//! inputs, then `F <frame>` groups of `<phase> <kind> <fields>` records in execution order.
 
 use std::fmt;
 use std::str::FromStr;
+use std::sync::Arc;
 
-use crate::engine::{GameResult, Phase, SchedulerCounts};
+use crate::engine::{BattleController, Game, GameResult, Phase, SchedulerCounts};
+use crate::stage::{GameData, LoadError, PrefabData, Stage};
 
-/// Hand-built traces must follow the [Header] constraints and use nondecreasing
-/// frames. Stage IDs and prefab keys must be nonempty, with no whitespace or controls.
-///
-/// # Panics
-/// Formatting (including `to_string()`) panics on an empty [Header::kinds] or a
-/// phase outside the set allowed by [Record::phase].
+/// Hand-built traces must use nondecreasing frames. Stage IDs and prefab keys must be
+/// nonempty, with no whitespace or controls.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trace {
     pub header: Header,
     pub records: Vec<Record>,
 }
 
+/// The battle inputs of a reference.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Header {
     pub stage_id: String,
-    /// `row`, `level`, then `enemy <key>` and `prefab <key>`, strictly ascending within each group.
-    pub inputs: Vec<(String, u64)>,
     pub seed: i32,
+    /// The global UID counter at StartGame.
     pub counter: u32,
-    /// The fixed conditions body accepted by [Trace::parse], without the `conditions ` prefix.
-    pub conditions: String,
-    /// A nonempty subset in strict [Kind] order. The simulator declares all nine kinds.
-    pub kinds: Vec<Kind>,
-}
-
-impl Header {
-    pub(crate) fn for_simulator(
-        stage_id: String,
-        inputs: Vec<(String, u64)>,
-        seed: i32,
-        counter: u32,
-    ) -> Self {
-        Self {
-            stage_id,
-            inputs,
-            seed,
-            counter,
-            conditions: CONDITIONS["conditions ".len()..].to_owned(),
-            kinds: Kind::ALL.to_vec(),
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
     pub frame: u32,
-    /// Only `None`, [Phase::ObjectFixedUpdate] and [Phase::CoroutineSimulateTick] have wire tokens.
+    /// `None` outside [BattleController::on_tick]; written `-`, a phase as its ordinal + 1.
     pub phase: Option<Phase>,
     pub event: Event,
 }
@@ -70,65 +47,62 @@ impl fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct HeaderMismatch {
-    pub field: String,
-    pub reference: String,
-    pub simulated: String,
-}
-
-impl fmt::Display for HeaderMismatch {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "header mismatch at {}: reference {}, simulated {}",
-            self.field, self.reference, self.simulated
-        )
-    }
-}
-
-impl std::error::Error for HeaderMismatch {}
-
+/// The first expected and actual records that differ, or an unpaired record.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Difference {
-    /// One-based position in the sequence covered by the reference.
+    /// One-based position in both record sequences.
     pub ordinal: usize,
+    /// Frame, phase, kind and uid of the expected record, or of the actual one when only it exists.
     pub frame: u32,
     pub phase: Option<Phase>,
     pub kind: Kind,
     pub uid: Option<u32>,
+    /// `record` for an unpaired record, whose missing side is `absent`.
     pub field: &'static str,
-    pub reference: String,
-    pub simulated: String,
+    pub expected: String,
+    pub actual: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Comparison {
-    /// Pairs examined, including a differing pair but not an unpaired record.
-    pub compared: usize,
-    pub difference: Option<Difference>,
-    pub unverified: Vec<(Kind, usize)>,
+impl fmt::Display for Difference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "record {} F{} phase {} {}",
+            self.ordinal,
+            self.frame,
+            PhaseToken(self.phase),
+            self.kind.name()
+        )?;
+        if let Some(uid) = self.uid {
+            write!(f, " uid {uid}")?;
+        }
+        write!(
+            f,
+            ": {} expected {}, actual {}",
+            self.field, self.expected, self.actual
+        )
+    }
 }
 
 const ABSENT: &str = "absent";
-const FIXED_INPUTS: [(&str, &str); 2] = [
-    ("row", "input row <16 lower-case hex digits>"),
-    ("level", "input level <16 lower-case hex digits>"),
-];
-const VERSION: &str = "arknights-sim-trace 1";
-const CONDITIONS: &str = "conditions driver=manual deterministic=1 autoReplay=1 recycleFinish=1 delayTile=1 mode=DefaultGameMode";
-const PHASES: &[(Option<Phase>, &str)] = &[
-    (None, "-"),
-    (Some(Phase::ObjectFixedUpdate), "3"),
-    (Some(Phase::CoroutineSimulateTick), "7"),
-];
 
-fn phase_text(phase: Option<Phase>) -> &'static str {
-    PHASES
-        .iter()
-        .find(|(p, _)| *p == phase)
-        .expect("caller bug: trace record emitted in a phase other than None, 3 or 7")
-        .1
+struct PhaseToken(Option<Phase>);
+
+impl fmt::Display for PhaseToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            None => f.write_str("-"),
+            Some(phase) => write!(f, "{}", phase as u8 + 1),
+        }
+    }
+}
+
+fn parse_phase(s: &str) -> Option<Option<Phase>> {
+    if s == "-" {
+        return Some(None);
+    }
+    let ordinal = decimal::<usize>(s)?.checked_sub(1)?;
+    Phase::ALL.get(ordinal).copied().map(Some)
 }
 
 fn token(s: &str) -> Option<&str> {
@@ -147,11 +121,6 @@ fn hex(s: &str, width: usize) -> Option<u64> {
         return None;
     }
     u64::from_str_radix(s, 16).ok()
-}
-
-fn input(s: &str) -> Option<(&str, u64)> {
-    let (name, value) = s.strip_prefix("input ")?.rsplit_once(' ')?;
-    Some((name, hex(value, 16)?))
 }
 
 macro_rules! counts {
@@ -247,15 +216,15 @@ type Change = (&'static str, String, String);
 
 macro_rules! changed_field {
     ($a:ident, $b:ident: (u32, u32)) => {{
-        let (field, reference, simulated) = if $a.0 != $b.0 {
+        let (field, expected, actual) = if $a.0 != $b.0 {
             (concat!(stringify!($a), ".x"), $a.0, $b.0)
         } else {
             (concat!(stringify!($a), ".y"), $a.1, $b.1)
         };
         (
             field,
-            format!("{reference:08x}"),
-            format!("{simulated:08x}"),
+            format!("{expected:08x}"),
+            format!("{actual:08x}"),
         )
     }};
     ($a:ident, $b:ident: SchedulerCounts) => {
@@ -285,13 +254,11 @@ macro_rules! events {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Kind { $($kind,)+ }
 
-        /// In [Event::Tick], `state` is true for MOVE (`1`) and false for stopped (`-1`).
+        /// In [Event::Tick], `state` is the native enemy state, `-1` once FinishMe stopped it.
         #[derive(Clone, Debug, PartialEq)]
         pub enum Event { $($kind { $($field: $ty,)+ },)+ }
 
         impl Kind {
-            const ALL: &[Self] = &[$(Self::$kind,)+];
-            const EXPECTED_LIST: &'static str = concat!("kinds in order:", $(" ", $name,)+);
             const EXPECTED: &'static str = concat!("kind: one of", $(" ", $name,)+);
 
             fn name(self) -> &'static str {
@@ -361,7 +328,7 @@ events! {
     Allocate "allocate" { uid: u32 }
     Foot "foot" { uid: u32, offset: (u32, u32) }
     Spawn "spawn" { uid: u32, prefab_key: String, route_index: usize, position: (u32, u32), counts: SchedulerCounts }
-    Tick "tick" { uid: u32, state: bool = { true => "1", false => "-1" }, cursor_index: i32, position: (u32, u32), velocity: (u32, u32) }
+    Tick "tick" { uid: u32, state: i32, cursor_index: i32, position: (u32, u32), velocity: (u32, u32) }
     Finish "finish" { uid: u32, position: (u32, u32), counts: SchedulerCounts, life: i32 }
     Recycle "recycle" { uid: u32, counts: SchedulerCounts }
     FinishGame "finish_game" { result: GameResult = { GameResult::Win => "win", GameResult::Lose => "lose" }, life: i32, counts: SchedulerCounts }
@@ -369,7 +336,7 @@ events! {
 
 impl Record {
     fn write(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, "{} ", phase_text(self.phase))?;
+        write!(f, "{} ", PhaseToken(self.phase))?;
         self.event.write(f)
     }
 
@@ -380,14 +347,14 @@ impl Record {
         if self.phase != other.phase {
             return Some((
                 "phase",
-                phase_text(self.phase).into(),
-                phase_text(other.phase).into(),
+                PhaseToken(self.phase).to_string(),
+                PhaseToken(other.phase).to_string(),
             ));
         }
         self.event.change(&other.event)
     }
 
-    fn difference(&self, ordinal: usize, (field, reference, simulated): Change) -> Difference {
+    fn difference(&self, ordinal: usize, (field, expected, actual): Change) -> Difference {
         Difference {
             ordinal,
             frame: self.frame,
@@ -395,8 +362,8 @@ impl Record {
             kind: self.event.kind(),
             uid: self.event.uid(),
             field,
-            reference,
-            simulated,
+            expected,
+            actual,
         }
     }
 
@@ -410,20 +377,13 @@ impl Record {
 
 impl fmt::Display for Trace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let h = &self.header;
-        assert!(!h.kinds.is_empty(), "caller bug: empty trace kinds");
-        writeln!(f, "{VERSION}")?;
-        writeln!(f, "stage {}", h.stage_id)?;
-        for (name, value) in &h.inputs {
-            writeln!(f, "input {name} {value:016x}")?;
-        }
-        writeln!(f, "run seed={} counter={}", h.seed, h.counter)?;
-        writeln!(f, "conditions {}", h.conditions)?;
-        f.write_str("kinds")?;
-        for kind in &h.kinds {
-            write!(f, " {}", kind.name())?;
-        }
-        writeln!(f)?;
+        let Header {
+            stage_id,
+            seed,
+            counter,
+        } = &self.header;
+        writeln!(f, "stage {stage_id}")?;
+        writeln!(f, "run seed={seed} counter={counter}")?;
         let mut frame = None;
         for record in &self.records {
             if frame != Some(record.frame) {
@@ -465,32 +425,7 @@ impl<'a> Lines<'a> {
     }
 
     fn header(&mut self) -> Result<Header, ParseError> {
-        self.take(VERSION, |s| (s == VERSION).then_some(()))?;
         let stage_id = self.take("stage <stageId>", |s| token(s.strip_prefix("stage ")?))?;
-        let mut inputs = Vec::new();
-        for (name, expected) in FIXED_INPUTS {
-            let value = self.take(expected, |s| {
-                let (label, value) = input(s)?;
-                (name == label).then_some(value)
-            })?;
-            inputs.push((name.to_owned(), value));
-        }
-        // Missing lines must survive parsing so compare can identify the absent input.
-        let mut previous = "";
-        while self.rest.starts_with("input ") {
-            let (name, value) = self.take(
-                "input enemy|prefab <prefabKey> <16 lower-case hex digits> in ascending order",
-                |s| {
-                    let (name, value) = input(s)?;
-                    let (group, key) = name.split_once(' ')?;
-                    token(key)?;
-                    (matches!(group, "enemy" | "prefab") && name > previous)
-                        .then_some((name, value))
-                },
-            )?;
-            previous = name;
-            inputs.push((name.to_owned(), value));
-        }
         let (seed, mut fields) = self.take("run: seed=<i32>", |s| {
             let mut fields = s.strip_prefix("run seed=")?.splitn(2, ' ');
             Some((decimal(fields.next()?)?, fields))
@@ -499,15 +434,10 @@ impl<'a> Lines<'a> {
             .next()
             .and_then(|s| decimal(s.strip_prefix("counter=")?))
             .ok_or_else(|| self.error("run: counter=<u32>"))?;
-        self.take(CONDITIONS, |s| (s == CONDITIONS).then_some(()))?;
-        let mut header = Header::for_simulator(stage_id.to_owned(), inputs, seed, counter);
-        self.take(Kind::EXPECTED_LIST, |s| {
-            let mut names = s.strip_prefix("kinds ")?.split(' ').peekable();
-            // Only a subsequence of the simulator's kind table can consume every name.
-            header
-                .kinds
-                .retain(|kind| names.next_if_eq(&kind.name()).is_some());
-            names.next().is_none().then_some(header)
+        Ok(Header {
+            stage_id: stage_id.to_owned(),
+            seed,
+            counter,
         })
     }
 }
@@ -549,126 +479,80 @@ impl Trace {
 
 fn parse_record(line: &str) -> Result<(Option<Phase>, Event), &'static str> {
     let mut words = line.split(' ');
-    let phase = words.next();
-    let &(phase, _) = PHASES
-        .iter()
-        .find(|(_, s)| Some(*s) == phase)
-        .ok_or("phase: - or 3 or 7")?;
+    let phase = words
+        .next()
+        .and_then(parse_phase)
+        .ok_or("phase: - or decimal 1 to 9")?;
     let kind = words.next().and_then(Kind::parse).ok_or(Kind::EXPECTED)?;
     Ok((phase, Event::parse(kind, words)?))
 }
 
-impl HeaderMismatch {
-    fn new(
-        field: impl Into<String>,
-        reference: impl Into<String>,
-        simulated: impl Into<String>,
-    ) -> Self {
-        Self {
-            field: field.into(),
-            reference: reference.into(),
-            simulated: simulated.into(),
+/// Compares the records pairwise in order. A kind the simulator does not emit yet is an
+/// ordinary difference.
+pub fn compare(expected: &[Record], actual: &[Record]) -> Option<Difference> {
+    (0..expected.len().max(actual.len())).find_map(|i| {
+        let ordinal = i + 1;
+        match (expected.get(i), actual.get(i)) {
+            (Some(e), Some(a)) => e.change(a).map(|change| e.difference(ordinal, change)),
+            (Some(e), None) => Some(e.difference(ordinal, ("record", e.text(), ABSENT.into()))),
+            (None, Some(a)) => Some(a.difference(ordinal, ("record", ABSENT.into(), a.text()))),
+            (None, None) => unreachable!("i is below the longer length"),
+        }
+    })
+}
+
+#[derive(Debug)]
+pub enum ReplayError {
+    Load(LoadError),
+    Difference(Difference),
+    /// The game had no result after the reference's last frame.
+    Unfinished {
+        frame: u32,
+    },
+}
+
+impl fmt::Display for ReplayError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Load(error) => write!(f, "stage load failed: {error}"),
+            Self::Difference(difference) => write!(f, "{difference}"),
+            Self::Unfinished { frame } => write!(f, "no game result after the last frame F{frame}"),
         }
     }
 }
 
-fn compare_headers(a: &Header, b: &Header) -> Result<(), HeaderMismatch> {
-    if a.stage_id != b.stage_id {
-        return Err(HeaderMismatch::new("stage", &a.stage_id, &b.stage_id));
-    }
-    for i in 0..a.inputs.len().max(b.inputs.len()) {
-        let left = a.inputs.get(i);
-        let right = b.inputs.get(i);
-        if left == right {
-            continue;
+impl std::error::Error for ReplayError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Load(error) => Some(error),
+            Self::Difference(_) | Self::Unfinished { .. } => None,
         }
-        // The earlier name is absent on the other side, not a changed value of its neighbor.
-        let (name, _) = [left, right]
-            .into_iter()
-            .flatten()
-            .min_by_key(|(name, _)| {
-                let rank = FIXED_INPUTS
-                    .iter()
-                    .position(|(key, _)| key == name)
-                    .unwrap_or(FIXED_INPUTS.len());
-                (rank, name)
-            })
-            .expect("at least one input exists at this index");
-        let value = |entry: Option<&(String, u64)>| match entry {
-            Some((key, value)) if key == name => format!("{value:016x}"),
-            _ => ABSENT.to_owned(),
-        };
-        return Err(HeaderMismatch::new(
-            format!("input {name}"),
-            value(left),
-            value(right),
-        ));
     }
-    if (a.seed, a.counter) != (b.seed, b.counter) {
-        let run = |h: &Header| format!("seed={} counter={}", h.seed, h.counter);
-        return Err(HeaderMismatch::new("run", run(a), run(b)));
+}
+
+/// Plays the reference's battle until the game finishes or the reference's last frame has run,
+/// then compares every record.
+pub fn replay(reference: &Trace, data: &GameData, prefabs: &PrefabData) -> Result<(), ReplayError> {
+    let Header {
+        stage_id,
+        seed,
+        counter,
+    } = &reference.header;
+    let stage = Stage::load(data, stage_id, prefabs).map_err(ReplayError::Load)?;
+    let end = reference.records.last().map_or(0, |r| r.frame);
+    let mut battle = BattleController::with_global_counter(*seed, *counter);
+    battle.record_trace();
+    battle.start_game(Arc::new(stage));
+    let finished = |battle: &BattleController| battle.game().and_then(Game::result).is_some();
+    while !finished(&battle) && battle.fixed_frame_cnt() < end {
+        battle.on_tick(|_, _| {});
     }
-    if a.conditions != b.conditions {
-        return Err(HeaderMismatch::new(
-            "conditions",
-            &a.conditions,
-            &b.conditions,
-        ));
+    let actual = battle.trace().expect("recording starts before start_game");
+    if let Some(difference) = compare(&reference.records, actual) {
+        return Err(ReplayError::Difference(difference));
+    }
+    if !finished(&battle) {
+        return Err(ReplayError::Unfinished { frame: end });
     }
     Ok(())
-}
-
-/// The reference declares coverage. Unlisted records are legal and skipped on both sides.
-/// [Comparison::unverified] counts skipped simulated records even after the first difference.
-///
-/// # Panics
-/// Reporting a difference panics if it needs to format an unsupported [Record::phase].
-pub fn compare(reference: &Trace, simulated: &Trace) -> Result<Comparison, HeaderMismatch> {
-    compare_headers(&reference.header, &simulated.header)?;
-    let mut covered = [false; Kind::ALL.len()];
-    let mut skipped = [0; Kind::ALL.len()];
-    for &kind in &reference.header.kinds {
-        covered[kind as usize] = true;
-    }
-    let mut records = reference
-        .records
-        .iter()
-        .filter(|r| covered[r.event.kind() as usize]);
-    let mut compared = 0;
-    let mut difference = None;
-    for actual in &simulated.records {
-        let index = actual.event.kind() as usize;
-        if !covered[index] {
-            skipped[index] += 1;
-            continue;
-        }
-        if difference.is_some() {
-            continue;
-        }
-        difference = match records.next() {
-            Some(expected) => {
-                compared += 1;
-                expected
-                    .change(actual)
-                    .map(|change| expected.difference(compared, change))
-            }
-            None => Some(actual.difference(compared + 1, ("record", ABSENT.into(), actual.text()))),
-        };
-    }
-    if difference.is_none() {
-        difference = records
-            .next()
-            .map(|r| r.difference(compared + 1, ("record", r.text(), ABSENT.into())));
-    }
-    let unverified = Kind::ALL
-        .iter()
-        .copied()
-        .zip(skipped)
-        .filter(|&(_, count)| count != 0)
-        .collect();
-    Ok(Comparison {
-        compared,
-        difference,
-        unverified,
-    })
 }

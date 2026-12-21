@@ -5,8 +5,8 @@ use arknights_sim::engine::{
     GameResult::{Lose, Win},
     Phase, SchedulerCounts, TickEvent,
 };
-use arknights_sim::trace::{Comparison, Difference, Event, Kind, Record, Trace, compare};
-use common::replay::{E2, advance_to, demon, pool_battle, recorded, scenario, slime, stage};
+use arknights_sim::trace::{Difference, Event, Header, Kind, Record, Trace, compare};
+use common::replay::{E2, SEED, advance_to, demon, pool_battle, recorded, scenario, slime, stage};
 use common::{PREFABS, STORY, fnv1a64};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,19 +47,24 @@ static RUNS: LazyLock<BTreeMap<&str, BattleController>> = LazyLock::new(|| {
 
 #[test]
 fn e1_native_battles_match_through_the_last_record() {
-    for (id, _, result, life, end, phase, count, pin) in PINS {
+    for (id, counter, result, life, end, phase, count, pin) in PINS {
         let battle = &RUNS[id];
         let game = battle.game().unwrap();
         assert_eq!(game.result(), Some(result), "{id} expected finish F{end}");
         assert_eq!(game.life_point(), life, "{id} life");
-        let trace = battle.trace().unwrap();
-        let last = trace
-            .records
-            .last()
-            .unwrap_or_else(|| panic!("{id} empty trace"));
+        let records = battle.trace().unwrap();
+        let trace = Trace {
+            header: Header {
+                stage_id: id.into(),
+                seed: SEED,
+                counter,
+            },
+            records: records.to_vec(),
+        };
+        let last = records.last().unwrap_or_else(|| panic!("{id} empty trace"));
         assert_eq!(last.frame, end, "{id} last frame");
         assert_eq!(last.phase, Some(phase), "{id} F{end}");
-        assert_eq!(trace.records.len(), count, "{id} records");
+        assert_eq!(records.len(), count, "{id} records");
         let text = trace.to_string();
         // Addendum G4: include the first F and the final LF, never the input header.
         let start = text
@@ -69,7 +74,7 @@ fn e1_native_battles_match_through_the_last_record() {
         let hash = fnv1a64(&text.as_bytes()[start..]);
         assert_eq!(hash, pin, "{id} record text {hash:016x} != {pin:016x}");
         let parsed = Trace::parse(&text).unwrap_or_else(|e| panic!("{id}: {e}"));
-        assert!(&parsed == trace, "{id} parsed trace");
+        assert!(parsed == trace, "{id} parsed trace");
         assert!(parsed.to_string() == text, "{id} Display round trip");
         assert_eq!(battle.fixed_frame_cnt(), end, "{id} finish frame");
     }
@@ -101,7 +106,7 @@ fn k1_admitted_signatures_and_components_are_witnessed_by_spawns() {
     // Addendum:373(a). Never infer the replayed set from the loader or the level files.
     let replayed: BTreeSet<_> = RUNS
         .values()
-        .flat_map(|b| &b.trace().unwrap().records)
+        .flat_map(|b| b.trace().unwrap())
         .filter_map(|r| match &r.event {
             Event::Spawn { prefab_key, .. } => Some(prefab_key.as_str()),
             _ => None,
@@ -183,46 +188,25 @@ fn k1_admitted_signatures_and_components_are_witnessed_by_spawns() {
 }
 
 #[test]
-fn t1_f_undeclared_feet_are_unverified() {
-    // Addendum:372(f); errata 1:33,54. All eight body records stay in place.
-    let trace = RUNS["main_04-02"].trace().unwrap();
-    let text = trace
-        .to_string()
-        .replacen("allocate foot spawn", "allocate spawn", 1);
-    assert_eq!(
-        compare(&Trace::parse(&text).unwrap(), trace),
-        Ok(Comparison {
-            compared: 6410,
-            difference: None,
-            unverified: vec![(Kind::Foot, 8)],
-        }),
-        "main_04-02 without foot coverage"
-    );
-}
-
-#[test]
 fn t1_g_one_foot_bit_reports_the_first_difference() {
     // Addendum:372(g), fin:1079. Local reference: record 6197 (errata 1:53–56).
-    let trace = RUNS["main_04-02"].trace().unwrap();
-    let text =
-        trace
-            .to_string()
-            .replacen("foot 41 00000000 be4e6450", "foot 41 00000000 be4e6451", 1);
+    let actual = RUNS["main_04-02"].trace().unwrap();
+    let mut expected = actual.to_vec();
+    let Event::Foot { offset, .. } = &mut expected[6196].event else {
+        panic!("main_04-02 record 6197 is not a foot")
+    };
+    offset.1 ^= 1;
     assert_eq!(
-        compare(&Trace::parse(&text).unwrap(), trace),
-        Ok(Comparison {
-            compared: 6197,
-            unverified: vec![],
-            difference: Some(Difference {
-                ordinal: 6197,
-                frame: 1753,
-                phase: Some(P7),
-                kind: Kind::Foot,
-                uid: Some(41),
-                field: "offset.y",
-                reference: "be4e6451".into(),
-                simulated: "be4e6450".into(),
-            }),
+        compare(&expected, actual),
+        Some(Difference {
+            ordinal: 6197,
+            frame: 1753,
+            phase: Some(P7),
+            kind: Kind::Foot,
+            uid: Some(41),
+            field: "offset.y",
+            expected: "be4e6451".into(),
+            actual: "be4e6450".into(),
         }),
         "main_04-02 F1753 foot 41"
     );
@@ -253,14 +237,9 @@ fn check_records(
     body: &str,
 ) {
     // Use the public grammar to construct typed literals. Only the body is under test.
-    let trace = battle.trace().unwrap();
-    let header = Trace {
-        header: trace.header.clone(),
-        records: vec![],
-    };
-    let expected = Trace::parse(&format!("{header}{body}\n"))
+    let expected = Trace::parse(&format!("stage scenario\nrun seed=0 counter=0\n{body}\n"))
         .unwrap_or_else(|e| panic!("{name} expected records: {e}"));
-    let mut actual = trace.records.iter().filter(|r| keep(r));
+    let mut actual = battle.trace().unwrap().iter().filter(|r| keep(r));
     for r in &expected.records {
         assert_eq!(actual.next(), Some(r), "{name} F{}", r.frame);
     }
@@ -297,7 +276,7 @@ fn s1_wave_release_precedes_final_recycle_and_win() {
         },
     };
     assert_eq!(
-        battle.trace().unwrap().records.first(),
+        battle.trace().unwrap().first(),
         Some(&start),
         "S1 at start_game"
     );
@@ -334,7 +313,7 @@ F 733
         ),
     );
     // The first twelve ticks follow the first spawn without any intervening record.
-    for (r, (frame, x, vx)) in battle.trace().unwrap().records[4..16].iter().zip(E2) {
+    for (r, (frame, x, vx)) in battle.trace().unwrap()[4..16].iter().zip(E2) {
         let frame = frame - 95;
         assert_eq!(
             *r,
@@ -343,7 +322,7 @@ F 733
                 phase: Some(P3),
                 event: Event::Tick {
                     uid: 101,
-                    state: true,
+                    state: 1,
                     cursor_index: 0,
                     position: (x, 0x40000000),
                     velocity: (vx, 0),
@@ -361,7 +340,7 @@ fn s2_previews_shift_both_leaks_and_the_final_poll() {
     // fin:1060,1073: two T-611 leaks. Foot values intentionally unpinned by S2.
     let mut battle = scenario(0, &[slime(2, 3, 2, true)], None);
     finish(&mut battle, 765);
-    let records = &battle.trace().unwrap().records;
+    let records = battle.trace().unwrap();
     assert_eq!(
         records
             .iter()
@@ -413,7 +392,6 @@ fn s3_dispatch_order_uses_sorted_queue_indices() {
     let mut records = battle
         .trace()
         .unwrap()
-        .records
         .iter()
         .filter(|r| matches!(r.event, Event::Action { .. } | Event::Spawn { .. }));
     for (frame, queue_index, uid, route, n) in [

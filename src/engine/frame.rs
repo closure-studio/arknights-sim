@@ -23,6 +23,21 @@ pub enum Phase {
     ObjectLateFixedUpdate,
 }
 
+impl Phase {
+    /// In OnTick order, so `ALL[phase as usize] == phase`.
+    pub const ALL: [Self; 9] = [
+        Self::Clock,
+        Self::ActivePlayers,
+        Self::ObjectFixedUpdate,
+        Self::BattleSystems,
+        Self::PlayerOrReplayInput,
+        Self::PhysicsAndDialog,
+        Self::CoroutineSimulateTick,
+        Self::GlobalBuffAndEnv,
+        Self::ObjectLateFixedUpdate,
+    ];
+}
+
 /// BattleController.OnTick (RVA 0x26D921C) phase boundaries and object calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TickEvent {

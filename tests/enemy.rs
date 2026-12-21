@@ -17,7 +17,7 @@ fn e2_spawn_then_twelve_phase_three_ticks() {
     // fin:1077, 808–809; spawn-count ruling:52 (A:0 uid 29), errata 1:57 (MOVE).
     let mut battle = recorded(stage(ID), MAIN_COUNTER);
     advance_to(&mut battle, 168);
-    let mut samples = battle.trace().unwrap().records.iter().filter(|r| {
+    let mut samples = battle.trace().unwrap().iter().filter(|r| {
         matches!(
             r.event,
             Event::Spawn { uid: 29, .. } | Event::Tick { uid: 29, .. }
@@ -48,7 +48,7 @@ fn e2_spawn_then_twelve_phase_three_ticks() {
             phase: Some(Phase::ObjectFixedUpdate),
             event: Event::Tick {
                 uid: 29,
-                state: true,
+                state: 1,
                 cursor_index: 0,
                 position: (x, 0x40000000),
                 velocity: (vx, 0),
@@ -67,8 +67,8 @@ fn d1_repeated_battles_have_identical_trace_text() {
     advance_to(&mut a, D1_END);
     advance_to(&mut b, D1_END);
     assert!(
-        a.trace().unwrap().to_string() == b.trace().unwrap().to_string(),
-        "D1 {D1_STAGE} trace text differs through F{D1_END}"
+        a.trace() == b.trace(),
+        "D1 {D1_STAGE} records differ through F{D1_END}"
     );
 }
 
@@ -112,12 +112,11 @@ fn d1_clone_at_frame_1000_preserves_trace_and_continuation() {
             "{id} stage"
         );
         assert_same_state(&original, &copy, 1000);
-        let prefix = copy.trace().unwrap().to_string();
-        assert_eq!(original.trace().unwrap().to_string(), prefix, "{id} F1000");
+        let prefix = copy.trace().unwrap().to_vec();
+        assert!(original.trace() == Some(&prefix[..]), "{id} F1000");
         advance_to(&mut original, end - 1);
-        assert_eq!(
-            copy.trace().unwrap().to_string(),
-            prefix,
+        assert!(
+            copy.trace() == Some(&prefix[..]),
             "{id} clone changed with original"
         );
         for frame in [end - 1, end] {
@@ -125,10 +124,6 @@ fn d1_clone_at_frame_1000_preserves_trace_and_continuation() {
             advance_to(&mut copy, frame);
             assert_same_state(&original, &copy, frame);
             assert!(original.trace() == copy.trace(), "{id} trace F{frame}");
-            assert!(
-                original.trace().unwrap().to_string() == copy.trace().unwrap().to_string(),
-                "{id} text F{frame}"
-            );
         }
     }
 }
@@ -178,7 +173,6 @@ fn phase_three_callback_sees_the_completed_enemy_tick() {
     let tick = battle
         .trace()
         .unwrap()
-        .records
         .iter()
         .find_map(|r| match r {
             Record {
