@@ -7,6 +7,8 @@ use crate::stage::{GridPosition, Stage};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnemyState {
     Move = 1,
+    Attack = 2,
+    Combat = 3,
     Born = 6,
 }
 
@@ -14,6 +16,8 @@ pub enum EnemyState {
 enum State {
     Born { remaining: Fp },
     Move,
+    Attack,
+    Combat,
     Finished { cont_dir: Vec2 },
 }
 
@@ -35,18 +39,24 @@ pub struct Enemy {
     state: State,
     cursor: DirectionCursor,
     controller: MoveController,
+    pub(crate) blocker: Option<crate::engine::InstanceId>,
+    pub(crate) ground: bool,
+    pub(crate) volume: i32,
+    pub(crate) radius: Option<f32>,
+    tween: Option<(Vec2, Vec2, Fp)>,
 }
 
 impl Enemy {
     /// Enemy.Init and OnBorn (0x2B866CC, 0x2B87424).
     pub(crate) fn spawn(
-        stage: &Stage,
+        run: &crate::stage::Run,
         template: usize,
         route_index: usize,
         random: &mut LegacyRandom,
         pooled: bool,
         unit: super::Unit,
     ) -> Self {
+        let stage = &run.stage;
         let Some(route) = &stage.routes[route_index] else {
             unreachable!("Stage::load requires an existing WALK or FLY route for SPAWN")
         };
@@ -64,6 +74,11 @@ impl Enemy {
         let position = store((start.0 + offset.0, start.1 + offset.1));
         Self {
             unit,
+            blocker: None,
+            volume: run.enemies[template].volume,
+            radius: run.enemies[template].radius,
+            ground: route.mode == 0,
+            tween: None,
             prefab_key: key.clone(),
             template,
             position,
@@ -81,13 +96,57 @@ impl Enemy {
         }
     }
 
+    pub(crate) fn block(&mut self, owner: crate::engine::InstanceId, target: Vec2) {
+        self.blocker = Some(owner);
+        self.tween = Some((self.position, target, Fp::from(0)));
+    }
+    pub(crate) fn stable_position(&self) -> Vec2 {
+        self.tween.map_or(self.position, |(_, end, _)| end)
+    }
+    // Enemy._MoveToBlockPosition 2B8097C; Tween.Tick 3A51F58.
+    pub(crate) fn tween(&mut self, dt: Fp) {
+        let Some((start, end, t)) = &mut self.tween else {
+            return;
+        };
+        *t = *t + dt;
+        let duration = Fp::from_float(0.2);
+        if *t >= duration {
+            self.position = store(*end);
+            self.tween = None;
+            return;
+        }
+        let f = (*t / duration).as_float();
+        self.position = store((
+            start.0 + (end.0 - start.0) * f,
+            start.1 + (end.1 - start.1) * f,
+        ));
+    }
+    pub(crate) fn die(&mut self) {
+        self.state = State::Finished { cont_dir: (0., 0.) };
+        self.tween = None;
+    }
+    pub(crate) fn resume_move(&mut self) {
+        self.state = State::Move;
+    }
     /// Enemy.OnTick (0x2B8D4C0). Only the state at entry runs its tick.
-    pub(crate) fn on_tick(&mut self, stage: &Stage, dt: Fp) -> TickOutcome {
+    pub(crate) fn on_tick(&mut self, stage: &Stage, dt: Fp, attack: bool) -> TickOutcome {
         match &mut self.state {
             State::Born { remaining } => {
                 *remaining = *remaining - dt;
                 if *remaining <= Fp::from(0) {
                     self.state = State::Move;
+                }
+            }
+            State::Move if self.blocker.is_some() => self.state = State::Combat,
+            State::Move if attack => self.state = State::Attack,
+            State::Attack => {
+                if self.unit.cast.is_none() {
+                    self.resume_move();
+                }
+            }
+            State::Combat => {
+                if self.blocker.is_none() && self.unit.cast.is_none() {
+                    self.resume_move();
                 }
             }
             State::Move => self.move_by_cursor(stage, dt.as_float()),
@@ -103,7 +162,7 @@ impl Enemy {
                 }
                 false
             }
-            State::Born { .. } | State::Move => {
+            State::Born { .. } | State::Move | State::Attack | State::Combat => {
                 let locator = self.cursor.locator(self.position);
                 self.cursor.tick(stage, locator, dt);
                 self.cursor.at_exit(stage, locator)
@@ -191,6 +250,8 @@ impl Enemy {
     pub fn state(&self) -> Option<EnemyState> {
         match self.state {
             State::Born { .. } => Some(EnemyState::Born),
+            State::Attack => Some(EnemyState::Attack),
+            State::Combat => Some(EnemyState::Combat),
             State::Move => Some(EnemyState::Move),
             State::Finished { .. } => None,
         }

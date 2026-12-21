@@ -1,0 +1,178 @@
+use super::BattleController;
+use crate::engine::{Fp, InstanceId};
+use crate::math::{Vec2, norm};
+use crate::trace::Event;
+
+struct Candidate {
+    uid: u32,
+    distance: f32,
+    volume: i32,
+    id: InstanceId,
+}
+
+// WeightedTarget 2B010A8: bucket by FP.EN3, then allocation UID.
+fn select(candidates: &mut [Candidate], mut free: i32) -> impl Iterator<Item = InstanceId> + '_ {
+    candidates.sort_unstable_by_key(|c| {
+        (
+            (Fp::from_float(c.distance) / Fp::from_raw(4_294_967)).as_int(),
+            c.uid,
+        )
+    });
+    candidates.iter().filter_map(move |c| {
+        if free < c.volume {
+            return None;
+        }
+        free -= c.volume;
+        Some(c.id)
+    })
+}
+fn sub(a: Vec2, b: Vec2) -> Vec2 {
+    (a.0 - b.0, a.1 - b.1)
+}
+fn add(a: Vec2, b: Vec2) -> Vec2 {
+    (a.0 + b.0, a.1 + b.1)
+}
+fn mul(a: Vec2, f: f32) -> Vec2 {
+    (a.0 * f, a.1 * f)
+}
+fn sq(a: Vec2) -> f32 {
+    a.0 * a.0 + a.1 * a.1
+}
+
+// CalculateBlockOffset 2BFB348: push away from other slots only on collision.
+fn slot(origin: Vec2, target: Vec2, others: impl Iterator<Item = Vec2> + Clone) -> Vec2 {
+    let mut base = sub(target, origin);
+    if sq(base) < 0.25 {
+        base = mul(norm(base), 0.5);
+    }
+    let p = add(origin, base);
+    if !others.clone().any(|q| sq(sub(p, q)) < 0.01) {
+        return p;
+    }
+    let mut push = (0., 0.);
+    for q in others {
+        let d = sub(p, q);
+        let d2 = sq(d);
+        if d2 < 0.01 {
+            let (x, y) = sub(q, origin);
+            push = add(push, norm((y, -x)));
+        } else if d2 < 0.16 {
+            push = add(push, mul(mul(norm(d), 0.4 - d2.sqrt()), 50.));
+        }
+    }
+    add(
+        origin,
+        mul(norm(add(base, mul(norm(push), 0.2))), sq(base).sqrt()),
+    )
+}
+impl BattleController {
+    fn used(&self, id: InstanceId) -> i32 {
+        self.character(id)
+            .blocked
+            .iter()
+            .map(|&e| self.enemy(e).volume)
+            .sum()
+    }
+    pub(super) fn search(&mut self, id: InstanceId) {
+        let c = self.character(id);
+        let origin = c.tile.center();
+        let uid = self.instance_uid(id);
+        let mut volume = self.used(id);
+        let free = c.unit.panel.block() - volume;
+        if c.can_block && free > 0 {
+            let mut candidates: Vec<_> = self
+                .enemies()
+                .filter_map(|(enemy, e)| {
+                    if !e.ground || e.blocker.is_some() || e.state().is_none() {
+                        return None;
+                    }
+                    let distance = sq(sub(e.map_position(), origin));
+                    (distance <= f32::from_bits(0x3eff_febd)).then(|| Candidate {
+                        uid: self.instance_uid(enemy),
+                        id: enemy,
+                        distance,
+                        volume: e.volume,
+                    })
+                })
+                .collect();
+            for enemy in select(&mut candidates, free) {
+                let pos = slot(
+                    origin,
+                    self.enemy(enemy).map_position(),
+                    self.character(id)
+                        .blocked
+                        .iter()
+                        .map(|&other| self.enemy(other).stable_position()),
+                );
+                volume += self.enemy(enemy).volume;
+                self.enemy_mut(enemy).block(id, pos);
+                self.character_mut(id).blocked.push(enemy);
+                self.record(Event::Block {
+                    uid,
+                    enemy: self.instance_uid(enemy),
+                    volume,
+                    count: self.character(id).blocked.len(),
+                });
+            }
+        }
+        self.record(Event::Search {
+            uid,
+            volume,
+            count: self.character(id).blocked.len(),
+        });
+    }
+    pub(super) fn release(&mut self, enemy: InstanceId) {
+        if let Some(id) = self.enemy_mut(enemy).blocker.take() {
+            self.character_mut(id).blocked.retain(|&e| e != enemy);
+            self.record(Event::Unblock {
+                uid: self.instance_uid(id),
+                enemy: self.instance_uid(enemy),
+                volume: self.used(id),
+            });
+        }
+    }
+    pub(super) fn release_all(&mut self, id: InstanceId) {
+        let blocked = std::mem::take(&mut self.character_mut(id).blocked);
+        if !blocked.is_empty() && self.trace().is_some() {
+            let enemies = blocked.iter().map(|&e| self.instance_uid(e)).collect();
+            self.record(Event::UnblockAll {
+                uid: self.instance_uid(id),
+                enemies,
+            });
+        }
+        for e in blocked {
+            self.enemy_mut(e).blocker = None;
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn volume_skips_oversize_and_equal_buckets_use_uid() {
+        let mut battle = BattleController::new(0);
+        let ids: [InstanceId; 4] =
+            std::array::from_fn(|_| battle.allocate(crate::engine::PlayerSide::Default, None));
+        let candidate = |index: usize, distance, volume| {
+            let id = ids[index - 1];
+            Candidate {
+                id,
+                uid: battle.instance_uid(id),
+                distance,
+                volume,
+            }
+        };
+        let mut targets = [
+            candidate(3, 0.2501, 1),
+            candidate(2, 0.2508, 2),
+            candidate(4, 0.3, 1),
+            candidate(1, 0.1, 4),
+        ];
+        assert_eq!(select(&mut targets, 2).collect::<Vec<_>>(), [ids[1]]);
+        assert_eq!(select(&mut targets, 1).collect::<Vec<_>>(), [ids[2]]);
+        assert_eq!(
+            select(&mut targets, 3).collect::<Vec<_>>(),
+            [ids[1], ids[2]]
+        );
+    }
+}

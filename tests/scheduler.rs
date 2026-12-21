@@ -130,6 +130,18 @@ fn d2_counter_changes_only_the_header_counter_and_uids() {
     let mut expected = base.trace().unwrap().to_vec();
     for record in &mut expected {
         match &mut record.event {
+            Event::Search { .. }
+            | Event::Block { .. }
+            | Event::Unblock { .. }
+            | Event::UnblockAll { .. }
+            | Event::Cast { .. }
+            | Event::Effect { .. }
+            | Event::CastEnd { .. }
+            | Event::AnimEvent { .. }
+            | Event::HpZero { .. }
+            | Event::Damage { .. }
+            | Event::Death { .. }
+            | Event::EnemyState { .. } => panic!("combat in an empty-squad run"),
             Event::Init { uid, .. }
             | Event::Panel { uid, .. }
             | Event::CostMod { uid, .. }

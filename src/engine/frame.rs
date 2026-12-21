@@ -66,6 +66,7 @@ impl BattleController {
             callback(battle, event);
         };
         callback(self, TickEvent::Phase(Phase::Clock));
+        self.tick_tweens();
         callback(self, TickEvent::Phase(Phase::ActivePlayers));
         if self.game().is_some() {
             self.update_player();
@@ -88,7 +89,10 @@ impl BattleController {
         self.simulate_tick();
         callback(self, TickEvent::Phase(Phase::GlobalBuffAndEnv));
         callback(self, TickEvent::Phase(Phase::ObjectLateFixedUpdate));
-        self.dispatch_objects(|battle, id| callback(battle, TickEvent::LateTick(id)));
+        self.dispatch_objects(|battle, id| {
+            battle.late_tick(id);
+            callback(battle, TickEvent::LateTick(id));
+        });
         self.phase = None;
     }
 }

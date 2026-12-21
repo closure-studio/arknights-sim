@@ -171,11 +171,41 @@ impl BattleController {
         self.object_manager.instances[id.0].borned = true;
     }
 
-    pub(super) fn new_unit(&mut self, id: InstanceId, panel: super::Panel) -> Unit {
+    pub(super) fn new_unit(
+        &mut self,
+        id: InstanceId,
+        panel: super::Panel,
+        attack: Option<crate::entity::Attack>,
+    ) -> Unit {
         let side = self.object_manager.instances[id.0].side();
-        Unit::new(panel, side, self.create_coroutine_host(true))
+        Unit::new(panel, side, self.create_coroutine_host(true), attack)
     }
 
+    pub(super) fn enemy_mut(&mut self, id: InstanceId) -> &mut Enemy {
+        let Payload::Enemy(e) = &mut self.object_manager.instances[id.0].payload else {
+            unreachable!("expected enemy")
+        };
+        e
+    }
+    pub(super) fn character_mut(&mut self, id: InstanceId) -> &mut Character {
+        let Payload::Character(c) = &mut self.object_manager.instances[id.0].payload else {
+            unreachable!("expected character")
+        };
+        c
+    }
+    pub(super) fn unit_mut(&mut self, id: InstanceId) -> &mut Unit {
+        match &mut self.object_manager.instances[id.0].payload {
+            Payload::Character(c) => &mut c.unit,
+            Payload::Enemy(e) => &mut e.unit,
+            Payload::Plain(_) => unreachable!("expected unit"),
+        }
+    }
+    pub(super) fn is_enemy(&self, id: InstanceId) -> bool {
+        matches!(
+            self.object_manager.instances[id.0].payload,
+            Payload::Enemy(_)
+        )
+    }
     pub(super) fn enemy(&self, id: InstanceId) -> &Enemy {
         let Payload::Enemy(e) = &self.object_manager.instances[id.0].payload else {
             unreachable!("exit requires an enemy")
@@ -275,23 +305,69 @@ impl BattleController {
         self.object_manager.instances[id.0].borned
     }
 
+    pub(super) fn tick_tweens(&mut self) {
+        let dt = self.delta_play_time_fp();
+        let manager = &mut self.object_manager;
+        for id in &manager.objects {
+            if let Payload::Enemy(e) = &mut manager.instances[id.0].payload {
+                e.tween(dt);
+            }
+        }
+    }
+    pub(super) fn late_tick(&mut self, id: InstanceId) {
+        if matches!(
+            self.object_manager.instances[id.0].payload,
+            Payload::Plain(_)
+        ) {
+            return;
+        }
+        let dt = self.delta_play_time();
+        let u = self.unit_mut(id);
+        if let (Some(cast), Some(p)) = (u.cast.as_mut().filter(|c| !c.fired), u.playback) {
+            cast.elapsed += dt * p.speed;
+            if cast.elapsed >= p.event {
+                cast.fired = true;
+                self.record(Event::AnimEvent {
+                    uid: self.instance_uid(id),
+                });
+            }
+        }
+    }
     pub(super) fn tick_payload(&mut self, id: InstanceId) {
         let dt = self.delta_play_time_fp();
+        let target = if self.is_enemy(id) {
+            self.attack_from_move(id)
+        } else {
+            None
+        };
         let Some((stage, objects)) = self.stage_and_objects() else {
             return;
         };
         let object = &mut objects.instances[id.0];
         let uid = object.instance_uid();
-        let sample = match &mut object.payload {
+        let (from, sample) = match &mut object.payload {
             Payload::Plain(_) => return,
-            Payload::Character(c) => {
-                if let Some((from, to)) = c.tick(dt) {
-                    self.record(Event::CharState { uid, from, to });
-                }
+            Payload::Character(_) => {
+                self.tick_character(id);
                 return;
             }
-            Payload::Enemy(enemy) => enemy.on_tick(stage, dt),
+            Payload::Enemy(enemy) => (enemy.state(), enemy.on_tick(stage, dt, target.is_some())),
         };
+        use super::EnemyState::{Attack, Combat, Move};
+        if let (Some(a @ Move), Some(b @ (Combat | Attack)))
+        | (Some(a @ (Combat | Attack)), Some(b @ Move)) = (from, sample.state)
+        {
+            self.record(Event::EnemyState {
+                uid,
+                from: a as i32,
+                to: b as i32,
+            });
+        }
+        if let Some(target) = target {
+            self.cast(id, target);
+        } else if sample.state.is_some() {
+            self.tick_attack(id, sample.state == Some(super::EnemyState::Combat));
+        }
         let position = (sample.position.0.to_bits(), sample.position.1.to_bits());
         if sample.reached_exit {
             self.finish_me(id, Reason::ReachExit);

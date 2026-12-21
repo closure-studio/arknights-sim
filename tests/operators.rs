@@ -24,6 +24,8 @@ static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     for id in [RANG, BUBBLE, SPOT, "char_501_durin", "char_120_hibisc"] {
         cut[CHARS][id] = table[id].clone();
     }
+    let ranges = "excel/range_table.json";
+    cut[ranges] = read(ranges);
     let favor = "excel/favor_table.json";
     cut[favor] = read(favor);
     cut[LEVEL]["options"]["initialCost"] = json!(98);
@@ -295,6 +297,76 @@ fn database_overrides_use_defined_leaves_and_reject_malformed_flags_at_run_entry
     Root::write(&cut).load(&PREFABS).unwrap();
     let err = run(&cut, &Input::default(), &PREFABS).err().unwrap();
     assert!(err.contains("def.m_defined"), "{err}");
+}
+
+#[test]
+fn level_block_volume_controls_admission() {
+    let mut cut = FIXTURE.clone();
+    let mut squad = input(&[SPOT], &[(160, 0, 1)]);
+    squad.operations[0].tile = GridPosition { row: 2, col: 2 };
+    let slime = cut[LEVEL]["enemyDbRefs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|v| v["id"] == common::SLIME)
+        .unwrap();
+    cut[LEVEL]["enemyDbRefs"][slime]["overwrittenData"] =
+        cut[LEVEL]["enemyDbRefs"][1]["overwrittenData"].clone();
+    for (volume, expected) in [(2, Some(2)), (3, None)] {
+        cut[LEVEL]["enemyDbRefs"][slime]["overwrittenData"]["attributes"]["blockVolume"] =
+            json!({"m_defined":true,"m_value":volume});
+        let b = play(&cut, squad.clone(), 600);
+        assert_eq!(
+            b.trace().unwrap().iter().find_map(|r| match r.event {
+                Event::Block { volume, .. } => Some(volume),
+                _ => None,
+            }),
+            expected
+        );
+    }
+}
+
+#[test]
+fn unblocked_attack_stops_movement_until_the_cast_finishes() {
+    let mut i = input(&[RANG], &[(210, 0, 1)]);
+    i.operations[0].tile = GridPosition { row: 2, col: 5 };
+    let run = Run::load(&common::MIRROR, "main_01-09", &PREFABS, &i).unwrap();
+    let mut b = recorded(Arc::new(run), 0);
+    advance_to(&mut b, 1500);
+    let events = b.trace().unwrap();
+    let uid = events
+        .iter()
+        .find_map(|r| match &r.event {
+            Event::Spawn {
+                uid, prefab_key, ..
+            } if prefab_key == "enemy_1028_mocock" => Some(*uid),
+            _ => None,
+        })
+        .unwrap();
+    let ticks = events
+        .iter()
+        .filter_map(|r| match r.event {
+            Event::Tick {
+                uid: id,
+                state,
+                position,
+                ..
+            } if id == uid => Some((state, position)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let first = ticks
+        .iter()
+        .position(|t| t.0 == 2)
+        .expect("must enter ATTACK");
+    let duration = ticks[first..].iter().take_while(|t| t.0 == 2).count();
+    assert!(duration > 1);
+    assert!(
+        ticks[first..first + duration]
+            .iter()
+            .all(|t| t.1 == ticks[first - 1].1)
+    );
+    assert_eq!(ticks[first + duration].0, 1);
 }
 
 #[test]

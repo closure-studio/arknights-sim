@@ -162,8 +162,15 @@ counts!(
 );
 
 type Slots = Box<Panel>;
+type Uids = Vec<u32>;
 
 macro_rules! read_field {
+    ($words:ident, $field:ident: Uids) => {
+        $words
+            .next()
+            .and_then(|s| s.split(',').map(decimal).collect::<Option<Uids>>())
+            .ok_or("enemies: comma-separated unsigned UIDs")
+    };
     ($words:ident, $field:ident: Slots) => {{
         let mut a = [0; Panel::LEN];
         for v in &mut a {
@@ -211,6 +218,7 @@ macro_rules! read_field {
 }
 
 macro_rules! write_field {
+    ($f:ident,$field:ident: Uids)=>{{for (i,uid) in $field.iter().enumerate(){if i>0{$f.write_str(",")?;}write!($f,"{uid}")?;}Ok::<_,fmt::Error>(())}};
     ($f:ident, $field:ident: Slots) => {{
         for (i, v) in $field.0.iter().enumerate() {
             if i != 0 { $f.write_str(" ")?; }
@@ -235,6 +243,7 @@ macro_rules! write_field {
 type Change = (&'static str, String, String);
 
 macro_rules! changed_field {
+    ($a:ident, $b:ident: Uids) => { (stringify!($a),format!("{:?}",$a),format!("{:?}",$b)) };
     ($a:ident, $b:ident: Slots) => {{
         let i = $a.0.iter().zip(&$b.0).position(|(a, b)| a != b).unwrap();
         ("slots", format!("[{i}]={}", $a.0[i]), format!("[{i}]={}", $b.0[i]))
@@ -357,6 +366,18 @@ events! {
     Deploy "deploy" { uid:u32, card:u32, row:i32, col:i32, direction:u8 }
     CharState "char_state" { uid:u32, from:i32, to:i32 }
     CharFinish "char_finish" { uid:u32, reason:i32, hp:i64 }
+    Search "search" {uid:u32, volume:i32, count:usize}
+    Block "block" {uid:u32, enemy:u32, volume:i32, count:usize}
+    Unblock "unblock" {uid:u32, enemy:u32, volume:i32}
+    UnblockAll "unblock_all" {uid:u32, enemies:Uids}
+    Cast "cast" {uid:u32, target:u32, cooldown:i64}
+    AnimEvent "anim_event" {uid:u32}
+    Effect "effect" {uid:u32,target:u32}
+    CastEnd "cast_end" {uid:u32, reason:i32, before:i64, after:i64}
+    Damage "damage" {uid:u32,source:u32,before:i64,amount:i64,delta:i64,after:i64}
+    HpZero "hp_zero" {uid:u32}
+    Death "death" {uid:u32,position:(u32,u32), counts:SchedulerCounts}
+    EnemyState "enemy_state" {uid:u32,from:i32,to:i32}
     CharRecycle "char_recycle" { uid:u32 }
     Wave "wave" { index: usize, start: bool = { true => "start", false => "release" } }
     Action "action" { wave: usize, fragment: usize, queue_index: usize, action_type: u32 }

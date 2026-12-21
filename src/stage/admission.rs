@@ -255,6 +255,7 @@ fn signature(r: &Root<'_>, [x, y, _]: [u32; 3]) -> Result<Prefab, Rejection> {
         return Err(reject("signature", 18));
     }
     Ok(Prefab {
+        volume: r.unit.block,
         steering_factor: f32::from_bits(r.steering),
         max_steering_force: f32::from_bits(r.force),
         half_body_width: f32::from_bits(r.width),

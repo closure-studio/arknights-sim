@@ -12,6 +12,7 @@ pub struct Fp {
 }
 
 impl Fp {
+    pub(crate) const EN5: Self = Self::from_raw(42_950);
     /// Torappu.FP.FromRaw (RVA 0x99EDAF8).
     pub const fn from_raw(raw_value: i64) -> Self {
         Self {

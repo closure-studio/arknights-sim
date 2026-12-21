@@ -24,7 +24,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 /// Accepted battles of the E4 campaign (probe agent 1ad371a1): raw run and the
 /// stage of each battle in order. A reference is named `<run>.<battle>.<stage>.trace`.
 const RUNS: &[(&str, &[&str])] = &[
-    ("17-sA", &["main_00-01"]),
+    ("17-sA", &["main_00-01", "main_00-01", "main_00-09"]),
     ("09-r0-rtA", &["main_00-01"]),
     ("10-r0-rtB", &["main_04-02"]),
     (
@@ -40,17 +40,29 @@ const RUNS: &[(&str, &[&str])] = &[
 ];
 
 /// Native row kinds the projection reads.
-const KINDS: &[&str] = &[
-    "card",
+const UNIT_ROWS: &[&str] = &[
+    "search",
+    "block",
+    "unblock",
+    "unblockAll",
+    "cast",
+    "castEnd",
+    "animEvent",
+    "effect",
+    "damage",
+    "hpZero",
     "init",
     "bornPanel",
     "cost",
     "costMod",
     "preset",
-    "deploy",
     "state",
     "charFinish",
     "charRecycle",
+];
+const KINDS: &[&str] = &[
+    "card",
+    "deploy",
     "begin",
     "end",
     "StartGame",
@@ -155,12 +167,11 @@ impl Row {
     }
 
     /// The native nine-slot scheduler counts in the last field, projected to indices 0,1,3,4,5.
-    /// Without kills, block and killed are 0 and validMissed equals finished.
     fn counts(&self) -> Result<SchedulerCounts> {
         let c = self.nine(self.0.len() - 1)?;
         self.check(
-            c[2] == 0 && c[6] == 0 && c[7] == c[5],
-            format_args!("counts {c:?}: expected block = killed = 0 and validMissed = finished"),
+            c[2] == 0 && c[6].checked_add(c[7]) == Some(c[5]),
+            format_args!("counts {c:?}: expected block = 0 and killed + validMissed = finished"),
         )?;
         let slot = |i: usize| {
             u32::try_from(c[i]).map_err(|_| self.error(format_args!("counts {c:?}: slot {i}")))
@@ -327,7 +338,7 @@ fn read_run(path: &Path, stages: &'static [&'static str]) -> Result<Vec<Battle>>
         if kind == "spawnOut" {
             spawn_out = Some(Row(row.0.clone()));
         }
-        let Some(&kind) = KINDS.iter().find(|&&k| k == kind) else {
+        let Some(&kind) = KINDS.iter().chain(UNIT_ROWS).find(|&&k| k == kind) else {
             continue;
         };
         if UID_KINDS.contains(&kind) && row.0.get(5) == Some(&json!(0)) {
@@ -522,18 +533,60 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
             col: serde_json::from_value(tile[1].clone())?,
         })?);
     }
-    for kind in [
-        "init",
-        "bornPanel",
-        "cost",
-        "costMod",
-        "preset",
-        "state",
-        "charFinish",
-        "charRecycle",
-    ] {
+    for &kind in UNIT_ROWS {
         for row in b.rows(kind).iter().filter(|r| in_battle(r)) {
             let event = match kind {
+                "search" => Event::Search {
+                    uid: row.num(5)?,
+                    volume: row.num(8)?,
+                    count: row.num(9)?,
+                },
+                "block" => Event::Block {
+                    uid: row.num(5)?,
+                    enemy: row.num(6)?,
+                    volume: row.num(7)?,
+                    count: row.num(8)?,
+                },
+                "unblock" => Event::Unblock {
+                    uid: row.num(5)?,
+                    enemy: row.num(6)?,
+                    volume: row.num(7)?,
+                },
+                "unblockAll" => Event::UnblockAll {
+                    uid: row.num(5)?,
+                    enemies: serde_json::from_value(row.get(6)?.clone())?,
+                },
+                "cast" => {
+                    row.check(
+                        row.num::<u8>(10)? == 1 && row.num::<u32>(11)? == row.frame(),
+                        "expected a successful cast in the current frame",
+                    )?;
+                    Event::Cast {
+                        uid: row.num(7)?,
+                        target: row.num(8)?,
+                        cooldown: row.str(12)?.parse()?,
+                    }
+                }
+                "castEnd" => Event::CastEnd {
+                    uid: row.num(6)?,
+                    reason: row.num(7)?,
+                    before: row.str(9)?.parse()?,
+                    after: row.str(11)?.parse()?,
+                },
+                "animEvent" => Event::AnimEvent { uid: row.num(6)? },
+                "effect" => Event::Effect {
+                    uid: row.num(6)?,
+                    target: row.num(7)?,
+                },
+                "hpZero" => Event::HpZero { uid: row.num(5)? },
+                "damage" => Event::Damage {
+                    uid: row.num(5)?,
+                    source: row.num(8)?,
+                    before: row.str(6)?.parse()?,
+                    amount: row.str(9)?.parse()?,
+                    delta: row.str(17)?.parse()?,
+                    after: row.str(19)?.parse()?,
+                },
                 "cost" => Event::Cost { cost: row.num(8)? },
                 "costMod" => Event::CostMod {
                     uid: row.num(6)?,
@@ -555,7 +608,14 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
                 "state" => {
                     let uid = row.num(5)?;
                     // The probe registers a character machine at deploy leave, after entry into BORN.
-                    if !characters.contains(&uid) || row.num::<i32>(6)? == -1 {
+                    if !characters.contains(&uid) {
+                        let (from, to) = (row.num(6)?, row.num(7)?);
+                        if matches!(from, 2 | 3 | 5) || matches!(to, 2 | 3 | 5) {
+                            records.push(row.record(Event::EnemyState { uid, from, to })?);
+                        }
+                        continue;
+                    }
+                    if row.num::<i32>(6)? == -1 {
                         continue;
                     }
                     Event::CharState {
@@ -723,40 +783,59 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
         })?);
     }
 
-    let leaks = (
-        b.rows("FinishMe"),
-        b.rows("OnFinish"),
-        b.rows("SetLifePoint"),
-        b.rows("lifeOut"),
-    );
-    if [leaks.1.len(), leaks.2.len(), leaks.3.len()] != [leaks.0.len(); 3] {
-        return Err("unequal FinishMe, OnFinish, SetLifePoint and lifeOut counts".into());
-    }
-    let mut last = 0;
+    let mut changes = b.rows("SetLifePoint").iter();
+    let mut outs = b.rows("lifeOut").iter();
     let mut finished = HashSet::new();
-    for (((leak, enter), change), after) in leaks.0.iter().zip(leaks.1).zip(leaks.2).zip(leaks.3) {
-        let uid: u32 = leak.num(5)?;
-        let life = after.life(5)?;
-        after.check(
+    let mut last = 0;
+    if b.rows("FinishMe").len() != b.rows("OnFinish").len() {
+        return Err("unequal FinishMe and OnFinish counts".into());
+    }
+    for (finish, enter) in b.rows("FinishMe").iter().zip(b.rows("OnFinish")) {
+        let uid = finish.num(5)?;
+        let reason = finish.num::<i32>(6)?;
+        let position = finish.words(9)?;
+        finish.check(
             spawns.contains_key(&uid)
                 && finished.insert(uid)
-                && leak.num::<i64>(6)? == 1
-                && enter.slice(5..7)? == json!([uid, 1])
-                && change.slice(5..7)? == json!([life, 0])
-                && last < leak.seq()
-                && leak.seq() < enter.seq()
-                && enter.seq() < change.seq()
+                && matches!(reason, 1 | 2)
+                && enter.slice(5..7)? == json!([uid, reason])
+                && last < finish.seq()
+                && finish.seq() < enter.seq()
+                && finish.at() == enter.at(),
+            "expected FinishMe(1 or 2) -> OnFinish for one spawned UID",
+        )?;
+        last = enter.seq();
+        if reason == 2 {
+            records.push(finish.record(Event::Death {
+                uid,
+                position,
+                counts: finish.counts()?,
+            })?);
+            continue;
+        }
+        let change = changes
+            .next()
+            .ok_or_else(|| finish.error("missing SetLifePoint"))?;
+        let after = outs.next().ok_or_else(|| finish.error("missing lifeOut"))?;
+        let life = after.life(5)?;
+        after.check(
+            change.slice(5..7)? == json!([life, 0])
+                && last < change.seq()
                 && change.seq() < after.seq()
-                && [leak, enter, change].iter().all(|r| r.at() == after.at()),
-            format_args!("expected FinishMe(reason 1) -> OnFinish -> SetLifePoint({life}, 0) -> lifeOut of one spawned uid {uid}"),
+                && change.at() == after.at()
+                && finish.at() == after.at(),
+            "expected OnFinish -> SetLifePoint -> lifeOut",
         )?;
         last = after.seq();
         records.push(after.record(Event::Finish {
             uid,
-            position: leak.words(9)?,
+            position,
             counts: after.counts()?,
             life,
         })?);
+    }
+    if changes.next().is_some() || outs.next().is_some() {
+        return Err("unmatched life change".into());
     }
 
     let recycles = (b.rows("OnRecycle"), b.rows("_OnEnemyRecycled"));

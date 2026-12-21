@@ -34,14 +34,20 @@ pub struct Operation {
 
 pub(crate) struct Operator {
     pub member: Member,
+    pub range: Vec<(f32, f32)>,
     pub panel: Panel,
     pub born: Fp,
+    pub attack: crate::entity::Attack,
     placement: i32,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum Command {
-    Spawn { tile: GridPosition, direction: u8 },
+    Spawn {
+        tile: GridPosition,
+        direction: u8,
+        can_block: bool,
+    },
     Withdraw,
 }
 
@@ -58,7 +64,7 @@ pub struct Run {
     pub(crate) cap: i32,
     pub(crate) period: Fp,
     pub(crate) limit: usize,
-    pub(crate) enemies: Vec<Panel>,
+    pub(crate) enemies: Vec<EnemySpec>,
     pub(crate) squad: Vec<Operator>,
     pub(crate) operations: Vec<Request>,
 }
@@ -131,7 +137,20 @@ fn write(slot: usize, v: f32) -> f32 {
     }
 }
 
-fn enemy_panel(data: &GameData, level: &Value, key: &str, file: &Path) -> Result<Panel> {
+pub(crate) struct EnemySpec {
+    pub panel: Panel,
+    pub attack: Option<crate::entity::Attack>,
+    pub volume: i32,
+    pub radius: Option<f32>,
+}
+fn enemy_spec(
+    data: &GameData,
+    level: &Value,
+    key: &str,
+    file: &Path,
+    volume: i32,
+    attack: Option<crate::entity::Attack>,
+) -> Result<EnemySpec> {
     // Stage admission establishes an exact key and level zero for every used template.
     let base = &data.enemies[key]
         .as_array()
@@ -146,8 +165,32 @@ fn enemy_panel(data: &GameData, level: &Value, key: &str, file: &Path) -> Result
         .find(|r| r["id"] == key)
         .unwrap()["overwrittenData"];
     let mut a = attributes();
+    let mut block = None;
+    let mut radius = None;
     let db = data.root.join(ENEMIES);
     for (file, source) in [(db.as_path(), base), (file, local)] {
+        if let Some(value) = source.get("rangeRadius") {
+            radius = defined(
+                Field {
+                    file,
+                    path: format!("{key}.rangeRadius"),
+                    value,
+                },
+                fp_value,
+            )?
+            .or(radius);
+        }
+        if let Some(value) = source["attributes"].get("blockVolume") {
+            block = defined(
+                Field {
+                    file,
+                    path: format!("{key}.attributes.blockVolume"),
+                    value,
+                },
+                Field::int,
+            )?
+            .or(block);
+        }
         for &(i, name) in FIELDS {
             let Some(value) = source["attributes"].get(name) else {
                 continue;
@@ -162,7 +205,12 @@ fn enemy_panel(data: &GameData, level: &Value, key: &str, file: &Path) -> Result
             }
         }
     }
-    Ok(panel(a))
+    Ok(EnemySpec {
+        panel: panel(a),
+        attack,
+        radius: radius.filter(|&v| v > 0.),
+        volume: block.filter(|&v| v >= 0).unwrap_or(volume),
+    })
 }
 
 // FavorDB uses a step lookup. Both attribute interpolations round integer writes before addition.
@@ -207,6 +255,7 @@ fn operator(
     m: &Member,
     table: &Value,
     favor: &Value,
+    ranges: &Value,
     p: &PrefabData,
     file: &Path,
 ) -> Result<Operator> {
@@ -261,7 +310,22 @@ fn operator(
     p.check_operator(&m.character)?;
     Ok(Operator {
         member: m.clone(),
+        range: ranges[phase["rangeId"]
+            .as_str()
+            .ok_or_else(|| fail("rangeId", "require a range key"))?]["grids"]
+            .as_array()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| fail("rangeId", "require nonempty grids"))?
+            .iter()
+            .map(|g| {
+                Ok((
+                    integer(&g["col"], file, "range.col")? as f32,
+                    integer(&g["row"], file, "range.row")? as f32,
+                ))
+            })
+            .collect::<Result<_>>()?,
         panel: panel(a),
+        attack: p.attack(&m.character)?,
         // BornState normalizes clip length by its own speed.
         born: Fp::from(1),
         placement,
@@ -289,15 +353,11 @@ impl Run {
                 "require nonnegative cost cap",
             ));
         }
-        let enemies = stage
-            .enemies
-            .keys()
-            .map(|k| enemy_panel(data, &value, k, &file))
-            .collect::<Result<_>>()?;
         let mut squad: Vec<Operator> = Vec::new();
         if !input.squad.is_empty() {
             let table = json(&data.root.join("excel/character_table.json"))?;
             let favor = json(&data.root.join("excel/favor_table.json"))?;
+            let ranges = json(&data.root.join("excel/range_table.json"))?;
             for m in &input.squad {
                 if m.card == 0
                     || squad.len() >= 12
@@ -311,9 +371,19 @@ impl Run {
                         "require at most 12 distinct operators with unique nonzero cards",
                     ));
                 }
-                squad.push(operator(m, &table, &favor, prefabs, &file)?);
+                squad.push(operator(m, &table, &favor, &ranges, prefabs, &file)?);
             }
         }
+        let enemies = stage
+            .enemies
+            .iter()
+            .map(|(key, (_, prefab))| {
+                let attack = (!squad.is_empty())
+                    .then(|| prefabs.attack(key))
+                    .transpose()?;
+                enemy_spec(data, &value, key, &file, prefab.volume, attack)
+            })
+            .collect::<Result<_>>()?;
         let mut operations = Vec::new();
         let mut previous = Fp::from(0);
         let map = &value["mapData"];
@@ -357,7 +427,23 @@ impl Run {
                             "require a buildable tile matching operator placement",
                         ));
                     }
+                    let can_block = match integer(
+                        &map["tiles"][t as usize]["heightType"],
+                        &file,
+                        "heightType",
+                    )? {
+                        0 => true,
+                        1 => false,
+                        _ => {
+                            return Err(unsupported(
+                                &file,
+                                "heightType",
+                                "require ground (0) or highland (1)",
+                            ));
+                        }
+                    };
                     Command::Spawn {
+                        can_block,
                         tile,
                         direction: op.direction,
                     }

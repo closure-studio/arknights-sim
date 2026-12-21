@@ -7,8 +7,6 @@ use crate::stage::{
 };
 use crate::trace::Event;
 
-const EPS: Fp = Fp::from_raw(42_950);
-
 #[derive(Clone, Copy)]
 enum State {
     Ready,
@@ -30,6 +28,7 @@ impl State {
 struct Card {
     state: State,
     finishes: u32,
+    period: Fp,
 }
 
 #[derive(Clone)]
@@ -46,13 +45,15 @@ impl Player {
         Self {
             cost: run.initial.clamp(0, run.cap),
             remaining: run.period,
-            cards: vec![
-                Card {
+            cards: run
+                .squad
+                .iter()
+                .map(|op| Card {
                     state: State::Ready,
-                    finishes: 0
-                };
-                run.squad.len()
-            ],
+                    finishes: 0,
+                    period: op.panel.respawn(),
+                })
+                .collect(),
             next: 0,
             retry: Vec::new(),
         }
@@ -60,6 +61,12 @@ impl Player {
 }
 
 impl Game {
+    pub(super) fn deployed(&self) -> impl Iterator<Item = InstanceId> + '_ {
+        self.player.cards.iter().filter_map(|c| match c.state {
+            State::Using(id) => Some(id),
+            _ => None,
+        })
+    }
     pub fn cost(&self) -> i32 {
         self.player.cost
     }
@@ -71,7 +78,7 @@ impl Game {
             card: op.member.card,
             from,
             to: card.state.code(),
-            period: op.panel.respawn().raw_value(),
+            period: card.period.raw_value(),
             finishes: card.finishes,
         }
     }
@@ -115,9 +122,9 @@ impl BattleController {
     pub(in crate::engine) fn update_player(&mut self) {
         let dt = self.delta_play_time_fp();
         let g = self.running_game();
-        if g.player.cost < g.run.cap && g.run.period > EPS {
+        if g.player.cost < g.run.cap && g.run.period > Fp::EN5 {
             g.player.remaining = g.player.remaining - dt;
-            while self.running_game().player.remaining < EPS {
+            while self.running_game().player.remaining < Fp::EN5 {
                 let g = self.running_game();
                 g.player.remaining = g.player.remaining + g.run.period;
                 self.add_cost(1);
@@ -135,8 +142,9 @@ impl BattleController {
     }
 
     pub(in crate::engine) fn replay_operations(&mut self) {
-        let now =
-            self.fixed_play_time() + Fp::from_raw(super::FIXED_DELTA_TIME_FP.raw_value() / 2) + EPS;
+        let now = self.fixed_play_time()
+            + Fp::from_raw(super::FIXED_DELTA_TIME_FP.raw_value() / 2)
+            + Fp::EN5;
         let mut pending = std::mem::take(&mut self.running_game().player.retry);
 
         loop {
@@ -177,11 +185,11 @@ impl BattleController {
     fn execute(&mut self, req: Request) -> bool {
         // Replay withdraws an incompatible occupant before checking affordability.
         if let Command::Spawn { tile, .. } = req.command {
-            let cards = &self.game().expect("replay requires a game").player.cards;
-            let occupant = cards.iter().find_map(|card| match card.state {
-                State::Using(id) if self.character(id).tile == tile => Some(id),
-                _ => None,
-            });
+            let occupant = self
+                .game()
+                .unwrap()
+                .deployed()
+                .find(|&id| self.character(id).tile == tile);
             if let Some(id) = occupant {
                 self.withdraw(id);
             }
@@ -193,7 +201,14 @@ impl BattleController {
             (Command::Withdraw, State::Using(id)) => {
                 self.withdraw(id);
             }
-            (Command::Spawn { tile, direction }, State::Ready) => {
+            (
+                Command::Spawn {
+                    tile,
+                    direction,
+                    can_block,
+                },
+                State::Ready,
+            ) => {
                 let op = &g.run.squad[i];
                 let mut panel = op.panel;
                 let price = i64::from(panel.cost()) * (2 + i64::from(card.finishes.min(2))) / 2;
@@ -201,22 +216,18 @@ impl BattleController {
                 if g.player.cost < cost {
                     return false;
                 }
-                let occupied = g
-                    .player
-                    .cards
-                    .iter()
-                    .filter(|c| matches!(c.state, State::Using(..)))
-                    .count();
+                let occupied = g.deployed().count();
                 if occupied >= g.run.limit {
                     return false;
                 }
                 panel.0[crate::engine::Panel::COST] = Fp::from(cost).raw_value();
                 let born_remaining = op.born;
+                let attack = op.attack;
                 let card = op.member.card;
                 let id = self.allocate(PlayerSide::Default, None);
                 let uid = self.instance_uid(id);
                 self.record(Event::Allocate { uid });
-                let unit = self.new_unit(id, panel);
+                let unit = self.new_unit(id, panel, Some(attack));
                 self.record_panels(uid, &unit, Some(i));
                 self.born_character(
                     id,
@@ -226,6 +237,10 @@ impl BattleController {
                         tile,
                         direction,
                         born_remaining,
+                        blocked: Vec::new(),
+                        search_in: 0,
+                        can_block,
+                        attacking: false,
                     },
                 );
                 let c = self.character(id);
@@ -278,7 +293,7 @@ impl BattleController {
     }
 
     pub(super) fn return_card(&mut self, i: usize) {
-        let period = self.running_game().run.squad[i].panel.respawn();
+        let period = self.running_game().player.cards[i].period;
         self.set_card(i, State::Respawning(period));
         self.running_game().player.cards[i].finishes += 1;
     }
