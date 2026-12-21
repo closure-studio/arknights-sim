@@ -325,7 +325,7 @@ impl BattleController {
         let u = self.unit_mut(id);
         if let (Some(cast), Some(p)) = (u.cast.as_mut().filter(|c| !c.fired), u.playback) {
             cast.elapsed += dt * p.speed;
-            if cast.elapsed >= p.event {
+            if cast.elapsed > p.event {
                 cast.fired = true;
                 self.record(Event::AnimEvent {
                     uid: self.instance_uid(id),
@@ -345,23 +345,16 @@ impl BattleController {
         };
         let object = &mut objects.instances[id.0];
         let uid = object.instance_uid();
-        let (from, sample) = match &mut object.payload {
+        let sample = match &mut object.payload {
             Payload::Plain(_) => return,
             Payload::Character(_) => {
                 self.tick_character(id);
                 return;
             }
-            Payload::Enemy(enemy) => (enemy.state(), enemy.on_tick(stage, dt, target.is_some())),
+            Payload::Enemy(enemy) => enemy.on_tick(uid, stage, dt, target.is_some()),
         };
-        use super::EnemyState::{Attack, Combat, Move};
-        if let (Some(a @ Move), Some(b @ (Combat | Attack)))
-        | (Some(a @ (Combat | Attack)), Some(b @ Move)) = (from, sample.state)
-        {
-            self.record(Event::EnemyState {
-                uid,
-                from: a as i32,
-                to: b as i32,
-            });
+        if let Some(event) = sample.transition {
+            self.record(event);
         }
         if let Some(target) = target {
             self.cast(id, target);

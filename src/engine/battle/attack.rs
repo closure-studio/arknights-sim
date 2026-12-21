@@ -121,12 +121,8 @@ impl BattleController {
         let target = self.target(id);
         if self.is_enemy(id) {
             if target.is_none() {
-                self.enemy_mut(id).resume_move();
-                self.record(Event::EnemyState {
-                    uid,
-                    from: 3,
-                    to: 1,
-                });
+                let change = self.enemy_mut(id).resume_move(uid);
+                self.record(change);
             }
         } else {
             let c = self.character_mut(id);
