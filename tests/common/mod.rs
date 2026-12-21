@@ -15,16 +15,6 @@ pub(super) static PREFABS: LazyLock<PrefabData> =
 #[allow(dead_code)]
 pub(super) mod export;
 
-// ac6ae7b:docs/evidence/stage/prefab_table.txt, old admitted census; common::fnv1a64
-// over each complete `enemy <key> ...` line without LF. No dependency on that file at test time.
-#[allow(dead_code)]
-pub(super) fn census() -> impl Iterator<Item = (&'static str, u64)> {
-    include_str!("admitted.txt").lines().map(|line| {
-        let (key, hash) = line.split_once(' ').unwrap();
-        (key, u64::from_str_radix(hash, 16).unwrap())
-    })
-}
-
 pub(super) const STAGES: &str = "excel/stage_table.json";
 pub(super) const DB: &str = "levels/enemydata/enemy_database.json";
 pub(super) const STORIES: &str = "excel/story_table.json";
@@ -115,7 +105,7 @@ pub(super) mod replay {
     use arknights_sim::engine::BattleController;
     use std::sync::Arc;
 
-    // Addendum §3.5; errata 1:163.
+    // The battle seed of every reference.
     pub const SEED: i32 = 78182649;
 
     pub fn stage(id: &str) -> Arc<Stage> {
@@ -142,7 +132,7 @@ pub(super) mod replay {
         })
     }
 
-    // fin:1060,1080: the cut already includes the demon database row, not its level reference.
+    // The cut already includes the demon database row, not its level reference.
     pub fn scenario(delay: u32, actions: &[Value], life: Option<i32>) -> BattleController {
         let mut cut = CUT.clone();
         if let Some(life) = life {
@@ -174,7 +164,7 @@ pub(super) mod replay {
         scenario(0, &[0.0, 1.0, 24.75, 25.25].map(demon), None)
     }
 
-    // fin:1077: uid 29 at F157..168; S1 shifts the same trajectory by -95 (fin:1072).
+    // main_00-01 uid 29 at F157..168; S1 shifts the same trajectory by -95.
     pub const E2: [(u32, u32, u32); 12] = [
         (157, 0x41000000, 0x00000000),
         (158, 0x40ffdbf5, 0xbe088880),

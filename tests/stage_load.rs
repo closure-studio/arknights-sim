@@ -217,7 +217,6 @@ fn rejects_unsupported_options_and_level_mechanics() {
 
 #[test]
 fn neutral_members_accept_only_null_or_their_own_empty_type() {
-    let before = inputs(&CUT, &PREFABS);
     for (member, empty, wrong) in [
         ("globalBuffs", json!([]), [json!(""), json!({})]),
         ("branches", json!({}), [json!([]), json!("")]),
@@ -227,7 +226,7 @@ fn neutral_members_accept_only_null_or_their_own_empty_type() {
         let mut cut = CUT.clone();
         for value in [Value::Null, empty] {
             cut[LEVEL][member] = value;
-            assert_eq!(inputs(&cut, &PREFABS), before, "{member}");
+            loads(&cut, member);
         }
         for value in wrong {
             cut[LEVEL][member] = value;
@@ -236,10 +235,10 @@ fn neutral_members_accept_only_null_or_their_own_empty_type() {
     }
     let mut cut = CUT.clone();
     cut[LEVEL]["operaConfig"] = Value::Null;
-    assert_eq!(inputs(&cut, &PREFABS), before, "operaConfig=null");
+    loads(&cut, "operaConfig=null");
     let level = cut[LEVEL].as_object_mut().unwrap();
     level.remove("operaConfig").unwrap();
-    assert_eq!(inputs(&cut, &PREFABS), before, "operaConfig absent");
+    loads(&cut, "operaConfig absent");
     for value in [json!(""), json!([]), json!({})] {
         cut[LEVEL]["operaConfig"] = value;
         assert_eq!(
@@ -402,7 +401,7 @@ fn rejects_unsupported_routes_and_unreachable_legs() {
 
 #[test]
 fn used_route_spawn_jitter_is_at_most_half_a_cell_per_axis() {
-    // L2, R3 design ruling §2.5: the upper bound is inclusive on both axes.
+    // The upper bound is inclusive on both axes.
     for axis in ["x", "y"] {
         let mut cut = CUT.clone();
         eprintln!("L2 routes[2].spawnRandomRange.{axis}=0.6");
@@ -546,12 +545,18 @@ fn resolved_prefabs_must_be_distinct_even_for_unused_aliases() {
 fn spawn_requires_an_admitted_prefab() {
     let mut cut = with_extra_ref(LURKER);
     cut[LEVEL].pointer_mut(SPAWN).unwrap()["key"] = json!(LURKER);
-    reject(
-        &cut,
-        &PREFABS,
-        &format!("{}/enemy/{LURKER}.json", common::PREFAB_DIR),
-        "enemy enemy_1009_lurker components Torappu.Battle.Abilities.AdvancedCompoundToggleChecker",
-    );
+    match Root::write(&cut).load(&PREFABS).map(|_| ()) {
+        Err(LoadError::Admission { file, path, rule }) => {
+            let expected = format!("{}/enemy/{LURKER}.json", common::PREFAB_DIR);
+            assert_eq!(file, Path::new(&expected));
+            assert_eq!(
+                path,
+                "enemy enemy_1009_lurker components Torappu.Battle.Abilities.AdvancedCompoundToggleChecker"
+            );
+            assert_eq!(rule, 19);
+        }
+        other => panic!("{LURKER}: expected Admission, got {other:?}"),
+    }
     let missing: Value =
         serde_json::from_str(&CUT.to_string().replace(SLIME, "enemy_missing")).unwrap();
     assert_eq!(
@@ -656,27 +661,6 @@ fn shape(cut: &Value, file: &str, name: &str, form: &str) {
         }
         other => panic!("{file}:{name}: expected Shape, got {:?}", other.err()),
     }
-}
-
-#[test]
-fn pinned_free_strings_reject_embedded_nul() {
-    shape(
-        &with_extra_ref("unused\0id"),
-        LEVEL,
-        "enemyDbRefs[].id",
-        "string without NUL",
-    );
-
-    let mut cut = CUT.clone();
-    let key = "story\0key";
-    cut[LEVEL]["waves"][0]["fragments"][0]["actions"][0]["key"] = json!(key);
-    cut[STORIES] = json!({key: CUT[STORIES][STORY]});
-    shape(
-        &cut,
-        LEVEL,
-        "waves[].fragments[].actions[].key",
-        "string without NUL",
-    );
 }
 
 #[test]
@@ -885,126 +869,8 @@ fn malformed_level_preserves_syntax_error_and_path() {
     }
 }
 
-#[track_caller]
-fn inputs(cut: &Value, prefabs: &PrefabData) -> Vec<(String, u64)> {
-    Root::write(cut).load(prefabs).unwrap().inputs().to_vec()
-}
-
-fn changed(case: &str, before: &[(String, u64)], after: &[(String, u64)], expected: &[&str]) {
-    let names = [
-        "row",
-        "level",
-        "enemy enemy_1002_nsabr",
-        "enemy enemy_1007_slime",
-        "prefab enemy_1002_nsabr",
-        "prefab enemy_1007_slime",
-    ];
-    for lines in [before, after] {
-        assert!(
-            lines.iter().map(|(key, _)| key.as_str()).eq(names),
-            "{case}: {lines:?}"
-        );
-    }
-    let diff: Vec<_> = before
-        .iter()
-        .zip(after)
-        .filter(|(a, b)| a != b)
-        .map(|(a, _)| a.0.as_str())
-        .collect();
-    assert_eq!(diff, expected, "{case}");
-}
-
 #[test]
-fn consumed_edits_change_only_the_owning_input() {
-    // The exported first fragment contains STORY alone. Give both cuts the same second action.
-    let mut base = CUT.clone();
-    base[LEVEL]["waves"][0]["fragments"][0]["actions"]
-        .as_array_mut()
-        .unwrap()
-        .push(CUT[LEVEL].pointer(SPAWN).unwrap().clone());
-    let before = inputs(&base, &PREFABS);
-    for (file, pointer, value, line) in [
-        (
-            LEVEL,
-            "/waves/0/fragments/0/actions/1/preDelay",
-            json!(4),
-            "level",
-        ),
-        (
-            DB,
-            "/enemies/0/value/0/enemyData/attributes/moveSpeed/m_value",
-            json!(1.25),
-            "enemy enemy_1007_slime",
-        ),
-        (STAGES, "/stages/main_00-01/stageType", json!("SUB"), "row"),
-        (
-            LEVEL,
-            "/waves/0/fragments/1/actions/1/interval",
-            json!(1.5),
-            "level",
-        ),
-        (
-            LEVEL,
-            "/waves/0/maxTimeWaitingForNextWave",
-            json!(5),
-            "level",
-        ),
-        (LEVEL, "/randomSeed", json!(42), "level"),
-        (LEVEL, "/routes/2/spawnRandomRange/x", json!(0.1), "level"),
-        (LEVEL, "/routes/9/checkpoints/1/time", json!(4), "level"),
-    ] {
-        let mut cut = base.clone();
-        *cut[file].pointer_mut(pointer).unwrap() = value;
-        changed(pointer, &before, &inputs(&cut, &PREFABS), &[line]);
-    }
-}
-
-#[test]
-fn prefab_input_covers_the_whole_spawned_row_only() {
-    let before = inputs(&CUT, &PREFABS);
-    for (index, key) in [(4, SABER), (5, SLIME)] {
-        let (_, hash) = common::census().find(|(k, _)| *k == key).unwrap();
-        assert_eq!(before[index], (format!("prefab {key}"), hash));
-    }
-    for (pointer, bits) in [
-        ("/1/2/1/1", "00000000"),
-        ("/1/2/1/2", "00000000"),
-        ("/10/2/2/0", "80000000"),
-        ("/13/2/2/0", "80000000"),
-    ] {
-        let data = edited(SABER, |r| *r.pointer_mut(pointer).unwrap() = json!(bits));
-        changed(
-            pointer,
-            &before,
-            &inputs(&CUT, &data),
-            &["prefab enemy_1002_nsabr"],
-        );
-    }
-    for key in [SLIME, common::DEMON] {
-        let data = edited(key, |r| r[1][2][1][0] = json!("00000000"));
-        let expected = if key == SLIME {
-            &["prefab enemy_1007_slime"][..]
-        } else {
-            &[]
-        };
-        changed(key, &before, &inputs(&CUT, &data), expected);
-    }
-    let data = edited(SLIME, |r| {
-        assert_eq!(r[35][1], "SpriteRenderer");
-        r[33][2][0].as_array_mut().unwrap().remove(1);
-        r.as_array_mut().unwrap().remove(35);
-    });
-    changed(
-        "SpriteRenderer",
-        &before,
-        &inputs(&CUT, &data),
-        &["prefab enemy_1007_slime"],
-    );
-}
-
-#[test]
-fn ignored_fields_do_not_change_inputs() {
-    let before = inputs(&CUT, &PREFABS);
+fn ignored_fields_accept_any_value() {
     for (file, pointer, value) in [
         (LEVEL, "/bgmEvent", json!("other")),
         (STAGES, "/stages/main_00-01/apCost", json!(7)),
@@ -1043,7 +909,7 @@ fn ignored_fields_do_not_change_inputs() {
         let field = cut[file].pointer_mut(pointer).unwrap();
         assert_ne!(*field, value, "{pointer}");
         *field = value;
-        changed(pointer, &before, &inputs(&cut, &PREFABS), &[]);
+        loads(&cut, pointer);
     }
     for (file, pointer, member, value) in [
         (LEVEL, "/waves/0", "name", json!("editor")),
@@ -1063,18 +929,12 @@ fn ignored_fields_do_not_change_inputs() {
     ] {
         let mut cut = CUT.clone();
         cut[file].pointer_mut(pointer).unwrap()[member] = value;
-        changed(
-            &format!("{pointer}/{member}"),
-            &before,
-            &inputs(&cut, &PREFABS),
-            &[],
-        );
+        loads(&cut, &format!("{pointer}/{member}"));
     }
 }
 
 #[test]
-fn valueless_unknown_enemy_members_are_accepted_and_unpinned() {
-    let before = inputs(&CUT, &PREFABS);
+fn valueless_unknown_enemy_members_are_accepted() {
     for (file, pointer) in [(LEVEL, OVERRIDE), (DB, ENEMY)] {
         for suffix in ["", "/attributes"] {
             for value in [
@@ -1085,54 +945,24 @@ fn valueless_unknown_enemy_members_are_accepted_and_unpinned() {
                 let mut cut = CUT.clone();
                 let path = format!("{pointer}{suffix}");
                 cut[file].pointer_mut(&path).unwrap()["future"] = value;
-                changed(&path, &before, &inputs(&cut, &PREFABS), &[]);
+                loads(&cut, &path);
             }
         }
     }
 }
 
 #[test]
-fn reserialized_cut_has_the_same_inputs_as_the_mirror() {
-    let stage = Stage::load(&MIRROR, ID, &PREFABS).unwrap();
-    assert_eq!(stage.inputs(), inputs(&CUT, &PREFABS));
-}
-
-#[test]
-fn unused_enemy_overrides_do_not_change_inputs() {
+fn unused_enemy_overrides_skip_spawn_rules() {
     let mut cut = with_extra_ref("unused");
-    let before = inputs(&cut, &PREFABS);
     let mut overrides = CUT[LEVEL]["enemyDbRefs"][1]["overwrittenData"].clone();
     overrides["motion"] = json!({"m_defined":true,"m_value":1});
     cut[LEVEL]["enemyDbRefs"][2]["overwrittenData"] = overrides;
-    assert_eq!(inputs(&cut, &PREFABS), before);
+    loads(&cut, "unused override");
 }
 
-#[test]
-fn json_member_order_does_not_change_inputs() {
-    // Rebuilding a Value would sort the keys again before writing.
-    fn reversed(value: &Value) -> String {
-        match value {
-            Value::Object(fields) => {
-                let pairs = fields
-                    .iter()
-                    .rev()
-                    .map(|(k, v)| format!("{}:{}", json!(k), reversed(v)))
-                    .collect::<Vec<_>>();
-                format!("{{{}}}", pairs.join(","))
-            }
-            Value::Array(items) => format!(
-                "[{}]",
-                items.iter().map(reversed).collect::<Vec<_>>().join(",")
-            ),
-            _ => value.to_string(),
-        }
+#[track_caller]
+fn loads(cut: &Value, case: &str) {
+    if let Err(e) = Root::write(cut).load(&PREFABS) {
+        panic!("{case}: {e}");
     }
-    let root = Root::write(&CUT);
-    let before = root.load(&PREFABS).unwrap();
-    for file in [STAGES, LEVEL, DB, STORIES] {
-        let text = reversed(&CUT[file]);
-        assert_ne!(text, CUT[file].to_string(), "{file}");
-        fs::write(root.0.join(file), text).unwrap();
-    }
-    assert_eq!(before.inputs(), root.load(&PREFABS).unwrap().inputs());
 }

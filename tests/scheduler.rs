@@ -15,7 +15,7 @@ fn records(battle: &BattleController) -> impl Iterator<Item = &Record> {
     battle.trace().unwrap().iter()
 }
 
-// Spawn-count ruling §2: both lists have been appended to, no wave or enemy has finished.
+// Both lists have been appended to, no wave or enemy has finished.
 fn counts(wave_enemies: usize, final_enemies: usize, spawned_enemies_cnt: u32) -> SchedulerCounts {
     SchedulerCounts {
         wave_enemies,
@@ -30,7 +30,7 @@ const ROUTE_2_START: (u32, u32) = (0x41000000, 0x40000000);
 
 #[test]
 fn s1_enemies_are_born_and_counted_on_the_dispatch_frame() {
-    // fin:1072, §4.2; xrev2 §3.7: Born lasts through dispatch, not necessarily the next tick.
+    // xrev2 §3.7: Born lasts through dispatch, not necessarily the next tick.
     let mut battle = scenario(2, &[slime(2, 0, 2, false)], None);
     for frame in 0..=92 {
         advance_to(&mut battle, frame);
@@ -64,7 +64,7 @@ fn s1_enemies_are_born_and_counted_on_the_dispatch_frame() {
 
 #[test]
 fn e3_map_draws_both_axes_even_for_zero_jitter() {
-    // fin:1078, xrev3 §3.6: route 2 consumes the first pair even with zero range.
+    // xrev3 §3.6: route 2 consumes the first pair even with zero range.
     let mut battle = recorded(stage(ID), 26);
     advance_to(&mut battle, MAIN_WINDOW);
     let positions: Vec<_> = records(&battle)
@@ -94,7 +94,7 @@ fn e3_map_draws_both_axes_even_for_zero_jitter() {
 
 #[test]
 fn e4_foot_offsets_distinguish_pooled_and_fresh_holders() {
-    // fin:1079, B1: demon 39 uses the rounded load temporary; 41 still needs a fresh holder.
+    // Demon 39 uses the rounded load temporary; 41 still needs a fresh holder.
     let mut battle = recorded(stage("main_04-02"), 29);
     advance_to(&mut battle, 1753);
     let feet: Vec<_> = records(&battle)
@@ -121,7 +121,7 @@ fn e4_foot_offsets_distinguish_pooled_and_fresh_holders() {
 
 #[test]
 fn d2_counter_changes_only_the_header_counter_and_uids() {
-    // fin:1082: 73 − 26 = 47, including preview allocations.
+    // 73 − 26 = 47, including preview allocations.
     let stage = stage(ID);
     let mut base = recorded(stage.clone(), 26);
     let mut shifted = recorded(stage, 73);
@@ -148,7 +148,7 @@ fn d2_counter_changes_only_the_header_counter_and_uids() {
 
 #[test]
 fn c1_recording_without_a_game_preserves_the_tick_stream() {
-    // fin:703,1084: include object callbacks as well as phase boundaries.
+    // Include object callbacks as well as phase boundaries.
     fn bounds<T: Clone + Send + Sync + UnwindSafe + RefUnwindSafe>() {}
     bounds::<BattleController>();
     let mut plain = BattleController::new(SEED);
@@ -167,7 +167,7 @@ fn c1_recording_without_a_game_preserves_the_tick_stream() {
     }
 }
 
-// fin:792: caller errors before the first tick and after start_game.
+// Caller errors before the first tick and after start_game.
 #[test]
 #[should_panic(expected = "record_trace")]
 fn recording_cannot_start_after_the_game() {

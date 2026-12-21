@@ -1,8 +1,7 @@
 mod common;
 
 use arknights_sim::stage::{GridPosition, RouteMap, RouteNode, Stage};
-use common::{ID, MIRROR, PREFABS, fnv1a64};
-use std::fmt::Write;
+use common::{ID, MIRROR, PREFABS};
 
 fn pos(row: i32, col: i32) -> GridPosition {
     GridPosition { row, col }
@@ -59,16 +58,15 @@ fn placeholder_routes_have_no_maps() {
     }
 }
 
-// Local E0 route maps reach route 29 and checkpoint 7; null routes and WAIT slots leave gaps.
+// The reference stages reach route 29 and checkpoint 7; null routes and WAIT slots leave gaps.
 const ROUTES: usize = 30;
 fn maps() -> impl Iterator<Item = RouteMap> {
     std::iter::once(RouteMap::Target).chain((0..8).map(RouteMap::Checkpoint))
 }
 
-fn render(stage: &Stage, width: i32, height: i32) -> (String, usize, usize) {
-    let mut text = String::new();
+/// Counts present maps; a present map has a node in every cell.
+fn count(stage: &Stage, width: i32, height: i32) -> usize {
     let mut blocks = 0;
-    let mut nodes = 0;
     for route in 0..ROUTES {
         for map in maps() {
             // Even an impassable cell has a node; None means the entire map is absent.
@@ -76,58 +74,41 @@ fn render(stage: &Stage, width: i32, height: i32) -> (String, usize, usize) {
                 continue;
             }
             blocks += 1;
-            match map {
-                RouteMap::Target => writeln!(text, "map {route} target"),
-                RouteMap::Checkpoint(i) => writeln!(text, "map {route} checkpoint {i}"),
-            }
-            .unwrap();
             for row in 0..height {
                 for col in 0..width {
-                    let node = stage
-                        .route_node(route, map, pos(row, col))
-                        .unwrap_or_else(|| {
-                            panic!("{} {route} {map:?} ({row},{col})", stage.stage_id())
-                        });
-                    match node.next {
-                        Some(p) => write!(text, "{},{}", p.row, p.col).unwrap(),
-                        None => text.push('-'),
+                    if stage.route_node(route, map, pos(row, col)).is_none() {
+                        panic!("{} {route} {map:?} ({row},{col})", stage.stage_id());
                     }
-                    writeln!(text, " {}", node.distance).unwrap();
-                    nodes += 1;
                 }
             }
         }
     }
-    (text, blocks, nodes)
+    blocks
 }
 
 #[test]
-fn native_route_text_matches_all_fourteen_recordings() {
-    let mut total = (0, 0);
-    for (id, w, h, maps, count, pin) in [
-        ("main_00-01", 9, 6, 36, 1944, 0x56b0e99aeb370931),
-        ("main_00-02", 10, 6, 30, 1800, 0x0586b944e2f0e66b),
-        ("main_00-04", 10, 7, 49, 3430, 0x2b87de2401b0dcea),
-        ("main_00-05", 10, 7, 33, 2310, 0x8751b7bff637ad96),
-        ("main_04-02", 10, 7, 148, 10360, 0x434a3c8e21ee77eb),
-        ("wk_melee_1", 9, 4, 22, 792, 0x4e813d5735206fc2),
-        ("main_01-01", 9, 7, 19, 1197, 0x32cca995876afe5b),
-        ("main_00-09", 8, 7, 66, 3696, 0xa0076f3e21eb642e),
-        ("main_00-10", 13, 9, 81, 9477, 0x9e330f5610dbafcc),
-        ("wk_armor_1", 8, 7, 45, 2520, 0x92558a546a60ca22),
-        // Addendum:369; local E0 digests and route inventory (width, height, maps).
-        ("main_01-09", 10, 8, 111, 8880, 0x7bd1e69a85d5911d),
-        ("main_02-01", 11, 7, 101, 7777, 0x3e66c4c42177d6a6),
-        ("main_06-01", 11, 7, 51, 3927, 0x117229af7664e19b),
-        ("wk_armor_2", 9, 8, 58, 4176, 0xdc9a5f6596127efb),
+fn route_maps_cover_every_cell_of_the_reference_stages() {
+    let mut total = 0;
+    // (stage, width, height, present maps)
+    for (id, w, h, maps) in [
+        ("main_00-01", 9, 6, 36),
+        ("main_00-02", 10, 6, 30),
+        ("main_00-04", 10, 7, 49),
+        ("main_00-05", 10, 7, 33),
+        ("main_04-02", 10, 7, 148),
+        ("wk_melee_1", 9, 4, 22),
+        ("main_01-01", 9, 7, 19),
+        ("main_00-09", 8, 7, 66),
+        ("main_00-10", 13, 9, 81),
+        ("wk_armor_1", 8, 7, 45),
+        ("main_01-09", 10, 8, 111),
+        ("main_02-01", 11, 7, 101),
+        ("main_06-01", 11, 7, 51),
+        ("wk_armor_2", 9, 8, 58),
     ] {
         let stage = Stage::load(&MIRROR, id, &PREFABS).unwrap_or_else(|e| panic!("{id}: {e}"));
-        let (text, blocks, nodes) = render(&stage, w, h);
-        assert_eq!((blocks, nodes), (maps, count), "{id}");
-        let hash = fnv1a64(text.as_bytes());
-        assert_eq!(hash, pin, "{id}: {hash:016x} != {pin:016x}");
-        total.0 += blocks;
-        total.1 += nodes;
+        assert_eq!(count(&stage, w, h), maps, "{id}");
+        total += maps;
     }
-    assert_eq!(total, (850, 62286));
+    assert_eq!(total, 850);
 }

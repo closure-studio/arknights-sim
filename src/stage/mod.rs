@@ -5,6 +5,7 @@ pub(crate) mod prefab;
 mod read;
 pub(crate) mod route;
 
+pub use admission::ADMISSION_RULES;
 pub use level::{GameData, Stage};
 pub use prefab::{AssetKind, PrefabData};
 
@@ -50,6 +51,12 @@ pub enum LoadError {
         path: String,
         rule: &'static str,
     },
+    /// An enemy prefab fails `ADMISSION_RULES[rule - 1]`.
+    Admission {
+        file: PathBuf,
+        path: String,
+        rule: usize,
+    },
 }
 
 impl fmt::Display for LoadError {
@@ -67,6 +74,10 @@ impl fmt::Display for LoadError {
             Self::Unsupported { file, path, rule } => {
                 write!(f, "{}: {path}: {rule}", file.display())
             }
+            Self::Admission { file, path, rule } => {
+                let text = ADMISSION_RULES[rule - 1];
+                write!(f, "{}: {path}: rule {rule}: {text}", file.display())
+            }
         }
     }
 }
@@ -76,23 +87,7 @@ impl Error for LoadError {
         match self {
             Self::Read { source, .. } => Some(source),
             Self::Syntax { source, .. } => Some(source.as_ref()),
-            Self::Shape { .. } | Self::Unsupported { .. } => None,
+            Self::Shape { .. } | Self::Unsupported { .. } | Self::Admission { .. } => None,
         }
-    }
-}
-
-struct Digest(std::cell::Cell<u64>);
-
-impl Digest {
-    fn new() -> Self {
-        Self(std::cell::Cell::new(0xcbf29ce484222325))
-    }
-
-    fn feed(&self, bytes: &[u8]) {
-        let mut state = self.0.get();
-        for &byte in bytes {
-            state = (state ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-        }
-        self.0.set(state);
     }
 }

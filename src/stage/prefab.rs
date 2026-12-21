@@ -1,4 +1,4 @@
-use super::Digest;
+use super::LoadError;
 use super::admission::{self, Rejection};
 use super::read::{self, Field, Result, shape, unsupported};
 use serde_json::Value;
@@ -19,7 +19,7 @@ struct Record<T> {
     verdict: T,
 }
 
-type EnemyVerdict = std::result::Result<(Prefab, u64), Rejection>;
+type EnemyVerdict = std::result::Result<Prefab, Rejection>;
 type TileVerdict = std::result::Result<(), &'static str>;
 
 /// Record kinds that `open` verifies (digest, JSON, and for prefab kinds the hierarchy) but does not admit.
@@ -61,9 +61,10 @@ pub struct PrefabData {
 
 fn checked(file: &Path, digest: Field<'_>) -> Result<(String, Value)> {
     let text = read::text(file)?;
-    let hash = Digest::new();
-    hash.feed(text.as_bytes());
-    if digest.string()? != format!("{:016x}", hash.0.get()) {
+    let hash = text.bytes().fold(0xcbf29ce484222325, |state, byte| {
+        (state ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    });
+    if digest.string()? != format!("{hash:016x}") {
         return Err(digest.shape("matching FNV-1a64 as 16 lowercase hex digits"));
     }
     let value = read::parse(file, text.as_bytes())?;
@@ -110,14 +111,14 @@ impl PrefabData {
             assets: BTreeMap::new(),
         };
         let value = read::json(&data.manifest)?;
-        let mut m = Field::root(&data.manifest, &value, None).object()?;
+        let mut m = Field::root(&data.manifest, &value).object()?;
         let format = m.get("format")?;
         if format.string()? != "arknights-sim-prefab-data 1" {
             return Err(format.shape("arknights-sim-prefab-data 1"));
         }
         let schema_file = dir.join("schema.json");
         let (_, types) = checked(&schema_file, m.get("schema")?)?;
-        let schema = schema(Field::root(&schema_file, &types, None))?;
+        let schema = schema(Field::root(&schema_file, &types))?;
         let entries = m.get("prefabs")?.items()?;
         m.ignore(&["resource", "source", "bundles", "unread", "absent"]);
         m.close()?;
@@ -128,10 +129,10 @@ impl PrefabData {
             last = (name, key);
             let file = dir.join(name).join(format!("{key}.json"));
             let (text, value) = checked(&file, digest)?;
-            let root = Field::root(&file, &value, None);
+            let root = Field::root(&file, &value);
             match kind {
                 RecordKind::Enemy => {
-                    let verdict = admission::enemy(key, &hierarchy(root, &schema)?);
+                    let verdict = admission::enemy(&hierarchy(root, &schema)?);
                     data.enemies.insert(
                         key.into(),
                         Record {
@@ -188,7 +189,7 @@ impl PrefabData {
         self.tiles.get(key).map(|r| r.verdict)
     }
 
-    pub(super) fn enemy(&self, key: &str) -> Result<(Prefab, u64)> {
+    pub(super) fn enemy(&self, key: &str) -> Result<Prefab> {
         let record = self.enemies.get(key).ok_or_else(|| {
             unsupported(
                 &self.manifest,
@@ -200,7 +201,11 @@ impl PrefabData {
             .verdict
             .as_ref()
             .copied()
-            .map_err(|e| unsupported(&record.file, &format!("enemy {key} {}", e.column), e.rule))
+            .map_err(|e| LoadError::Admission {
+                file: record.file.clone(),
+                path: format!("enemy {key} {}", e.column),
+                rule: e.rule,
+            })
     }
 }
 
@@ -266,12 +271,7 @@ impl<'a, 'p> Slot<'a, 'p> {
             .get(i)
             .ok_or_else(|| shape(file, path.to_string(), "positional field"))?;
         Ok(Slot {
-            field: Field {
-                path,
-                name,
-                value,
-                ..self.field
-            },
+            field: Field { path, value, file },
             node,
         })
     }
@@ -478,8 +478,6 @@ impl<'a> Objects<'a> {
                 path: ObjectPath::Root(i, name),
                 value,
                 file: root.file,
-                name: "",
-                pin: None,
             };
             let id = field("pathID", id).i64()?;
             if id == 0 || ids.insert(id, i).is_some() {

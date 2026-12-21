@@ -2,7 +2,7 @@ use super::map::TileMap;
 use super::prefab::Prefab;
 use super::read::{Dict, Field, Object, Result, json, shape, unsupported};
 use super::route::{self, Checkpoint, Route, Tables};
-use super::{Digest, GridPosition, LoadError, PrefabData};
+use super::{GridPosition, LoadError, PrefabData};
 use crate::engine::{FIXED_DELTA_TIME_FP, Fp};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -96,7 +96,7 @@ impl GameData {
         })?;
         let file = data_root.join(STAGES);
         let mut data = json(&file)?;
-        let mut table = Field::root(&file, &data, None).object()?;
+        let mut table = Field::root(&file, &data).object()?;
         table.get("stages")?.dict()?;
         let four_star = table
             .get("spNormalStageIdFor4StarList")?
@@ -146,7 +146,7 @@ impl GameData {
 
         let file = data_root.join(ENEMIES);
         let mut data = json(&file)?;
-        let mut table = Field::root(&file, &data, None).object()?;
+        let mut table = Field::root(&file, &data).object()?;
         let entries = table.get("enemies")?;
         if !entries.value.is_array() {
             return Err(entries.shape("array"));
@@ -159,7 +159,7 @@ impl GameData {
         for mut row in rows {
             let mut entry = Field {
                 path: "enemies[]".into(),
-                ..Field::root(&file, &row, None)
+                ..Field::root(&file, &row)
             }
             .object()?;
             let key = entry.get("key")?.string()?.to_owned();
@@ -180,7 +180,7 @@ impl GameData {
 
         let file = data_root.join(MISC);
         let data = json(&file)?;
-        let mut table = Field::root(&file, &data, None).object()?;
+        let mut table = Field::root(&file, &data).object()?;
         let scenes = table
             .get("levelScenePairs")?
             .dict()?
@@ -198,7 +198,7 @@ impl GameData {
 
         let file = data_root.join(SCRIPTS);
         let data = json(&file)?;
-        let mut table = Field::root(&file, &data, None).object()?;
+        let mut table = Field::root(&file, &data).object()?;
         let level_scripts = keys(table.get("levelScriptDataLevelDict")?)?;
         let enemy_scripts = keys(table.get("levelScriptDataEnemyDict")?)?;
         for key in [
@@ -229,7 +229,7 @@ impl GameData {
         self.stages.keys().map(String::as_str)
     }
 
-    fn read_level(&self, id: &str, pin: &Digest) -> Result<(PathBuf, Value)> {
+    fn read_level(&self, id: &str) -> Result<(PathBuf, Value)> {
         let file = self.root.join(STAGES);
         let path = format!("stages[{id}]");
         let value = self
@@ -238,7 +238,7 @@ impl GameData {
             .ok_or_else(|| unsupported(&file, &path, "require a known stage id"))?;
         let mut row = Field {
             path,
-            ..Field::root(&file, value, Some(pin))
+            ..Field::root(&file, value)
         }
         .object()?;
         let stage = row.get("stageId")?;
@@ -289,9 +289,9 @@ impl GameData {
         ] {
             Neutral::False.check(&row.get(name)?)?;
         }
-        let flag = row.get("performanceStageFlag")?.unpinned();
+        let flag = row.get("performanceStageFlag")?;
         flag.require(flag.string()? == "NORMAL_STAGE", "require NORMAL_STAGE")?;
-        let slot = row.get("maxSlot")?.unpinned();
+        let slot = row.get("maxSlot")?;
         slot.require(slot.int()? == -1, "require maxSlot -1")?;
         Neutral::True.check(&row.get("canBattleReplay")?)?;
         // Economy, navigation and presentation do not affect a replay.
@@ -358,7 +358,6 @@ impl GameData {
 
 pub struct Stage {
     stage_id: String,
-    inputs: Vec<(String, u64)>,
     pub(crate) max_life_point: i32,
     pub(crate) random_seed: i32,
     pub(crate) map: TileMap,
@@ -399,15 +398,10 @@ impl Stage {
     pub fn stage_id(&self) -> &str {
         &self.stage_id
     }
-    pub fn inputs(&self) -> &[(String, u64)] {
-        &self.inputs
-    }
 
     pub fn load(data: &GameData, stage_id: &str, prefabs: &PrefabData) -> Result<Stage> {
-        let row_pin = Digest::new();
-        let (file, value) = data.read_level(stage_id, &row_pin)?;
-        let pin = Digest::new();
-        let mut level = Field::root(&file, &value, Some(&pin)).object()?;
+        let (file, value) = data.read_level(stage_id)?;
+        let mut level = Field::root(&file, &value).object()?;
         let (max_life_point, multiplier) = options(level.get("options")?)?;
         let random_seed = level.get("randomSeed")?.int()?;
         level_rules(&mut level)?;
@@ -415,7 +409,6 @@ impl Stage {
         let waves = waves(level.get("waves")?, data, stage_id)?;
         let mut stage = Self {
             stage_id: stage_id.into(),
-            inputs: vec![("row".into(), row_pin.0.get())],
             max_life_point,
             random_seed,
             map,
@@ -476,14 +469,9 @@ impl Stage {
                 "SPAWN requires a referenced enemy id",
             ));
         }
-        stage.inputs.push(("level".into(), pin.0.get()));
-        for (key, (_, digest)) in &templates {
-            stage.inputs.push((format!("enemy {key}"), *digest));
-        }
         // Admission is last: every prefab rejection is a structurally supported stage.
-        for (key, (enemy, _)) in templates {
-            let (prefab, digest) = prefabs.enemy(&key)?;
-            stage.inputs.push((format!("prefab {key}"), digest));
+        for (key, enemy) in templates {
+            let prefab = prefabs.enemy(&key)?;
             stage.enemies.insert(key, (enemy, prefab));
         }
         Ok(stage)
@@ -495,7 +483,7 @@ impl Stage {
         data: &GameData,
         spawns: &BTreeMap<&str, Vec<usize>>,
         multiplier: f32,
-    ) -> Result<BTreeMap<String, (EnemyData, u64)>> {
+    ) -> Result<BTreeMap<String, EnemyData>> {
         let dt = FIXED_DELTA_TIME_FP.as_float();
         let mut resolved = BTreeSet::new();
         let mut templates = BTreeMap::new();
@@ -510,7 +498,7 @@ impl Stage {
             let level = reference.get("level")?;
             let n = level.int()?;
             level.require(!using || n == 0, "SPAWN requires database level 0")?;
-            let overrides = reference.get("overwrittenData")?.unpinned();
+            let overrides = reference.get("overwrittenData")?;
             let override_key = if overrides.value.is_null() {
                 None
             } else {
@@ -533,7 +521,7 @@ impl Stage {
                 ));
             }
             let Some(indices) = indices else { continue };
-            let (mut enemy, digest) =
+            let mut enemy =
                 enemy.ok_or_else(|| level.reject("require database entry at level 0"))?;
             enemy.move_speed =
                 (Fp::from_float(enemy.move_speed) * Fp::from_float(multiplier)).as_float();
@@ -554,7 +542,7 @@ impl Stage {
                     ));
                 }
             }
-            templates.insert(prefab_key, (enemy, digest));
+            templates.insert(prefab_key, enemy);
         }
         Ok(templates)
     }
@@ -568,7 +556,6 @@ fn options(f: Field<'_>) -> Result<(i32, f32)> {
     m.require(multiplier == 0.5, "require moveMultiplier 0.5")?;
     Neutral::True.check(&o.get("steeringEnabled")?)?;
     if let Some(limit) = o.optional("maxPlayTime") {
-        let limit = limit.unpinned();
         limit.require(limit.float()? <= 0.0, "require a non-positive time limit")?;
     }
     o.allow(&["configBlackBoard"], Neutral::Null)?;
@@ -610,7 +597,6 @@ fn level_rules(level: &mut Object<'_>) -> Result<()> {
             let mut rune = rune.object()?;
             let mask = rune.get("difficultyMask")?;
             mask.require(mask.int()? & 1 == 0, "require NORMAL bit clear")?;
-            rune.end_object();
         }
     }
     level.allow(
@@ -634,7 +620,7 @@ fn level_rules(level: &mut Object<'_>) -> Result<()> {
             if f.value.is_null() {
                 continue;
             }
-            let mut lists = f.unpinned().object()?;
+            let mut lists = f.object()?;
             for name in [
                 "characterInsts",
                 "tokenInsts",
@@ -696,7 +682,6 @@ fn tile_map(field: Field<'_>, prefabs: &PrefabData) -> Result<TileMap> {
     }
     for (name, expected) in [("width", width), ("height", height)] {
         if let Some(f) = o.optional(name) {
-            let f = f.unpinned();
             f.require(
                 f.int()? as usize == expected,
                 "require matching map dimension",
@@ -858,7 +843,7 @@ impl GameData {
         let file = self.root.join(STORIES);
         let mut row = Field {
             path: format!("[{name}]"),
-            ..Field::root(&file, value, key.pin)
+            ..Field::root(&file, value)
         }
         .object()?;
         let disabled = row.get("disabled")?;
@@ -931,7 +916,6 @@ fn read_route(f: Field<'_>, map: &TileMap, used: bool) -> Result<Option<Route>> 
     if f.value.is_null() {
         return Ok(None);
     }
-    let f = if used { f } else { f.unpinned() };
     let mut o = f.object()?;
     let mode = o.get("motionMode")?.int()?;
     let diagonal = o.get("allowDiagonalMove")?;
@@ -943,12 +927,11 @@ fn read_route(f: Field<'_>, map: &TileMap, used: bool) -> Result<Option<Route>> 
         "visitEveryCheckPoint",
     ] {
         if let Some(flag) = o.optional(name) {
-            let value = flag.unpinned();
-            let enabled = value.bool()?;
-            value.require(!used || !enabled, "require false or absent")?;
+            let enabled = flag.bool()?;
+            flag.require(!used || !enabled, "require false or absent")?;
         }
     }
-    let offset = vector(o.get("spawnOffset")?.unpinned())?;
+    let offset = vector(o.get("spawnOffset")?)?;
     if used && offset != (0.0, 0.0) {
         return Err(unsupported(
             o.field.file,
@@ -996,7 +979,7 @@ fn read_route(f: Field<'_>, map: &TileMap, used: bool) -> Result<Option<Route>> 
             let kind = ty.int()?;
             let pos = cp.get("position")?;
             let time = cp.get("time")?;
-            let offset = vector(cp.get("reachOffset")?.unpinned())?;
+            let offset = vector(cp.get("reachOffset")?)?;
             if used && offset != (0.0, 0.0) {
                 return Err(unsupported(
                     cp.field.file,
@@ -1004,10 +987,10 @@ fn read_route(f: Field<'_>, map: &TileMap, used: bool) -> Result<Option<Route>> 
                     "require zero reach offset",
                 ));
             }
-            let distance = cp.get("reachDistance")?.unpinned();
+            let distance = cp.get("reachDistance")?;
             let reach = distance.float()?;
             distance.require(!used || reach == 0.0, "require zero reach distance")?;
-            let random = cp.get("randomizeReachOffset")?.unpinned();
+            let random = cp.get("randomizeReachOffset")?;
             let randomize = random.bool()?;
             random.require(!used || !randomize, "require false")?;
             let point = match (used, kind) {
@@ -1018,11 +1001,11 @@ fn read_route(f: Field<'_>, map: &TileMap, used: bool) -> Result<Option<Route>> 
                     continue;
                 }
                 (true, 0) => {
-                    time.unpinned().float()?;
+                    time.float()?;
                     Checkpoint::Move { target: grid(pos)? }
                 }
                 (true, 1) => {
-                    grid(pos.unpinned())?;
+                    grid(pos)?;
                     ty.require(index != 0, "WAIT cannot be the first checkpoint")?;
                     Checkpoint::WaitForSeconds {
                         time: Fp::from_float(time.float()?),
@@ -1193,7 +1176,7 @@ impl GameData {
         id: &str,
         override_key: Option<&str>,
         used: bool,
-    ) -> Result<(String, Option<(EnemyData, u64)>)> {
+    ) -> Result<(String, Option<EnemyData>)> {
         // Even unused templates participate in the pairwise distinctness rule.
         if let Some(key) = override_key {
             return Ok((key.into(), None));
@@ -1204,17 +1187,11 @@ impl GameData {
         let file = self.root.join(ENEMIES);
         let rows = Field {
             path: "enemies[].value".into(),
-            ..Field::root(&file, levels, None)
+            ..Field::root(&file, levels)
         };
         for entry in rows.items()? {
-            let pin = Digest::new();
-            let mut row = Field {
-                pin: used.then_some(&pin),
-                ..entry
-            }
-            .object()?;
+            let mut row = entry.object()?;
             if row.get("level")?.int()? != 0 {
-                // Other levels do not contribute to the selected entry's pin.
                 row.ignore(&["enemyData"]);
                 row.close()?;
                 continue;
@@ -1229,7 +1206,7 @@ impl GameData {
             }
             row.close()?;
             return match prefab {
-                Some(key) => Ok((key.into(), enemy.map(|e| (e, pin.0.get())))),
+                Some(key) => Ok((key.into(), enemy)),
                 None => Ok((id.into(), None)),
             };
         }

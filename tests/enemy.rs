@@ -7,14 +7,14 @@ use common::{
     replay::{E2, SEED, advance_to, recorded, stage},
 };
 
-// Addendum §3.5; errata 1:163 supplies the rx seed and counter for main_00-02.
+// The main_00-01 and main_00-02 references both start at counter 26.
 const MAIN_COUNTER: u32 = 26;
 const D1_STAGE: &str = "main_00-02";
 const D1_END: u32 = 3958;
 
 #[test]
 fn e2_spawn_then_twelve_phase_three_ticks() {
-    // fin:1077, 808–809; spawn-count ruling:52 (A:0 uid 29), errata 1:57 (MOVE).
+    // main_00-01 uid 29: spawned at F156, then MOVE (state 1) from its first tick.
     let mut battle = recorded(stage(ID), MAIN_COUNTER);
     advance_to(&mut battle, 168);
     let mut samples = battle.trace().unwrap().iter().filter(|r| {
@@ -58,7 +58,7 @@ fn e2_spawn_then_twelve_phase_three_ticks() {
     }
 }
 
-// D1 (fin:1081,793; addendum:340): compare the complete Display text through F3958.
+// Compare the complete Display text through F3958.
 #[test]
 fn d1_repeated_battles_have_identical_trace_text() {
     let stage = stage(D1_STAGE);
@@ -72,7 +72,7 @@ fn d1_repeated_battles_have_identical_trace_text() {
     );
 }
 
-// fin:1081,793: compare public state without assuming whether older enemies have moved.
+// Compare public state without assuming whether older enemies have moved.
 fn assert_same_state(a: &BattleController, b: &BattleController, frame: u32) {
     let id = a.game().unwrap().stage().stage_id();
     let enemies = |battle: &BattleController| {
@@ -99,7 +99,7 @@ fn assert_same_state(a: &BattleController, b: &BattleController, frame: u32) {
 
 #[test]
 fn d1_clone_at_frame_1000_preserves_trace_and_continuation() {
-    // fin:793,1081; addendum:340,343. Check the R3 prefix and the full finish frame.
+    // Check the prefix and the full finish frame.
     for (id, counter, end) in [(D1_STAGE, MAIN_COUNTER, D1_END), ("main_04-02", 29, 1804)] {
         let mut original = recorded(stage(id), counter);
         advance_to(&mut original, 1000);
@@ -135,7 +135,7 @@ fn position_bits(enemy: &Enemy) -> (u32, u32) {
 
 #[test]
 fn d1_recording_preserves_enemy_state_each_frame() {
-    // Addendum:339–340; fin:766,1081: registry order is UID order, including finished enemies until recycle.
+    // Registry order is UID order, including finished enemies until recycle.
     for (id, end) in [(ID, 2620), (D1_STAGE, D1_END)] {
         let stage = stage(id);
         let mut traced = recorded(stage.clone(), MAIN_COUNTER);
@@ -158,7 +158,7 @@ fn d1_recording_preserves_enemy_state_each_frame() {
 
 #[test]
 fn phase_three_callback_sees_the_completed_enemy_tick() {
-    // R3 design ruling:69; fin:809,1077. F158 is uid 29's first nonzero displacement.
+    // F158 is uid 29's first nonzero displacement.
     let mut battle = recorded(stage(ID), MAIN_COUNTER);
     advance_to(&mut battle, 157);
     let mut observed = None;
@@ -191,7 +191,6 @@ fn phase_three_callback_sees_the_completed_enemy_tick() {
 #[test]
 #[should_panic(expected = "caller bug: recycle")]
 fn public_recycle_rejects_an_enemy_slot() {
-    // fin:792,1077 as amended by R3 design ruling:81,103 (F13).
     let mut battle = recorded(stage(ID), MAIN_COUNTER);
     advance_to(&mut battle, 156);
     let (id, _) = battle

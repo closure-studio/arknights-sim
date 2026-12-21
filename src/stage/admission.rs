@@ -1,4 +1,3 @@
-use super::Digest;
 use super::prefab::{Component, Enemy, Hierarchy, Kind, Node, Prefab};
 use std::collections::BTreeSet;
 
@@ -48,12 +47,35 @@ const WITNESSED_TILES: [&str; 9] = [
     "tile_empty",
 ];
 
+/// Enemy admission rules in check order. A rejection names its first failing rule by 1-based id.
+pub const ADMISSION_RULES: [&str; 19] = [
+    "require Enemy and MoveController only",
+    "require CircleCollider2D and Rigidbody2D only",
+    "root must be active",
+    "rotation must be (0,0,0,1)",
+    "scale must be (1,1,1)",
+    "birth delay must be +0",
+    "onlyDelayToBornOnTileStart must be 0",
+    "idleWhenBorn must be 0",
+    "canNotExit must be 0",
+    "useSpecificReachExitAnim must be 0",
+    "useSpecificDeadAnim must be 0",
+    "alwaysCheckCurrentPoint must be 0",
+    "useSpineLikeHeightUpdate must be 0",
+    "require SingleSpineAnimator",
+    "require Graphic/FaceSwitcher/Spine",
+    "require Graphic",
+    "require all positions zero and identity rotation and scale",
+    "require a replayed constants signature",
+    "require replayed component classes only",
+];
+
 pub(super) struct Rejection {
     pub column: String,
-    pub rule: &'static str,
+    pub rule: usize,
 }
 
-fn reject(column: &str, rule: &'static str) -> Rejection {
+fn reject(column: &str, rule: usize) -> Rejection {
     Rejection {
         column: column.into(),
         rule,
@@ -110,10 +132,7 @@ fn root<'a>(h: &'a Hierarchy<'_>) -> Result<Root<'a>, Rejection> {
         },
     ] = scripts.as_slice()
     else {
-        return Err(reject(
-            "rootScripts",
-            "1: require Enemy and MoveController only",
-        ));
+        return Err(reject("rootScripts", 1));
     };
     native.sort_unstable_by_key(|c| c.name);
     let [
@@ -127,10 +146,7 @@ fn root<'a>(h: &'a Hierarchy<'_>) -> Result<Root<'a>, Rejection> {
         },
     ] = native.as_slice()
     else {
-        return Err(reject(
-            "rootComponents",
-            "2: require CircleCollider2D and Rigidbody2D only",
-        ));
+        return Err(reject("rootComponents", 2));
     };
     Ok(Root {
         unit,
@@ -152,45 +168,21 @@ fn rotation([x, y, z, w]: [u32; 4]) -> bool {
 
 fn birth(node: &Node<'_>, unit: &Enemy) -> Result<(), Rejection> {
     for (passes, column, rule) in [
-        (node.active, "rootActive", "3: root must be active"),
-        (
-            rotation(node.rotation),
-            "rootRotation",
-            "4: rotation must be (0,0,0,1)",
-        ),
-        (
-            node.scale == [ONE; 3],
-            "rootScale",
-            "5: scale must be (1,1,1)",
-        ),
-        (unit.delay == 0, "delayToBorn", "6: birth delay must be +0"),
+        (node.active, "rootActive", 3),
+        (rotation(node.rotation), "rootRotation", 4),
+        (node.scale == [ONE; 3], "rootScale", 5),
+        (unit.delay == 0, "delayToBorn", 6),
         (
             unit.only_delay_on_tile_start == 0,
             "onlyDelayToBornOnTileStart",
-            "7: require 0",
+            7,
         ),
-        (unit.idle_when_born == 0, "idleWhenBorn", "8: require 0"),
-        (unit.cannot_exit == 0, "canNotExit", "9: require 0"),
-        (
-            unit.specific_exit == 0,
-            "useSpecificReachExitAnim",
-            "10: require 0",
-        ),
-        (
-            unit.specific_dead == 0,
-            "useSpecificDeadAnim",
-            "11: require 0",
-        ),
-        (
-            unit.always_check == 0,
-            "alwaysCheckCurrentPoint",
-            "12: require 0",
-        ),
-        (
-            unit.spine_height == 0,
-            "useSpineLikeHeightUpdate",
-            "13: require 0",
-        ),
+        (unit.idle_when_born == 0, "idleWhenBorn", 8),
+        (unit.cannot_exit == 0, "canNotExit", 9),
+        (unit.specific_exit == 0, "useSpecificReachExitAnim", 10),
+        (unit.specific_dead == 0, "useSpecificDeadAnim", 11),
+        (unit.always_check == 0, "alwaysCheckCurrentPoint", 12),
+        (unit.spine_height == 0, "useSpineLikeHeightUpdate", 13),
     ] {
         if !passes {
             return Err(reject(column, rule));
@@ -226,9 +218,9 @@ fn mount<'a>(h: &'a Hierarchy<'a>, unit: &Enemy) -> Result<Mount<'a>, Rejection>
         ..
     }) = component(unit.animator)
     else {
-        return Err(reject("animator", "14: require SingleSpineAnimator"));
+        return Err(reject("animator", 14));
     };
-    let missing = || reject("mount", "15: require Graphic/FaceSwitcher/Spine");
+    let missing = || reject("mount", 15);
     let spine = component(*skeleton).ok_or_else(missing)?.owner;
     let face = h.nodes[spine].parent.ok_or_else(missing)?;
     let graphic = h.nodes[face].parent.ok_or_else(missing)?;
@@ -240,16 +232,13 @@ fn mount<'a>(h: &'a Hierarchy<'a>, unit: &Enemy) -> Result<Mount<'a>, Rejection>
         return Err(missing());
     }
     if *owner != graphic {
-        return Err(reject("holder", "16: require Graphic"));
+        return Err(reject("holder", 16));
     }
     if chain[1..]
         .iter()
         .any(|n| n.position.map(f32::from_bits) != [0.; 3] || !identity(n))
     {
-        return Err(reject(
-            "belowHolder",
-            "17: require all positions zero and identity rotation and scale",
-        ));
+        return Err(reject("belowHolder", 17));
     }
     Ok(chain)
 }
@@ -263,10 +252,7 @@ fn signature(r: &Root<'_>, [x, y, _]: [u32; 3]) -> Result<Prefab, Rejection> {
         || !r.trigger
         || !REPLAYED_SIGNATURES.contains(&signature)
     {
-        return Err(reject(
-            "signature",
-            "18: require a replayed constants signature",
-        ));
+        return Err(reject("signature", 18));
     }
     Ok(Prefab {
         steering_factor: f32::from_bits(r.steering),
@@ -276,66 +262,14 @@ fn signature(r: &Root<'_>, [x, y, _]: [u32; 3]) -> Result<Prefab, Rejection> {
     })
 }
 
-pub(super) fn enemy(key: &str, h: &Hierarchy<'_>) -> Result<(Prefab, u64), Rejection> {
+pub(super) fn enemy(h: &Hierarchy<'_>) -> Result<Prefab, Rejection> {
     let r = root(h)?;
-    let node = &h.nodes[0];
-    birth(node, r.unit)?;
+    birth(&h.nodes[0], r.unit)?;
     let chain = mount(h, r.unit)?;
     let prefab = signature(&r, chain[0].position)?;
     let classes: BTreeSet<_> = h.components.values().map(|c| c.name).collect();
     if let Some(class) = classes.iter().find(|c| !REPLAYED_CLASSES.contains(c)) {
-        return Err(reject(
-            &format!("components {class}"),
-            "19: require replayed component classes only",
-        ));
+        return Err(reject(&format!("components {class}"), 19));
     }
-    let components = classes.into_iter().collect::<Vec<_>>().join(",");
-    let row = render(key, node, &r, chain, &components);
-    let digest = Digest::new();
-    digest.feed(row.as_bytes());
-    Ok((prefab, digest.0.get()))
-}
-
-fn render(
-    key: &str,
-    node: &Node<'_>,
-    r: &Root<'_>,
-    [holder, face, spine]: Mount<'_>,
-    classes: &str,
-) -> String {
-    let vector = |xyz: [u32; 3]| xyz.map(|v| format!("{v:08x}")).join(",");
-    let [x, y, _] = holder.position;
-    format!(
-        concat!(
-            "enemy {} Torappu.Battle.Enemy,Torappu.Battle.MoveController CircleCollider2D,Rigidbody2D {} {} {} ",
-            "{:08x} {} {} {} {} {} {} {} {:08x} {:08x} {:08x} {:08x} {} {} {:08x} CircleCollider2D:{:08x}:{} ",
-            "SingleSpineAnimator Graphic/FaceSwitcher/Spine Graphic {:08x},{:08x} FaceSwitcher={};Spine={} {}"
-        ),
-        key,
-        u8::from(node.active),
-        node.rotation.map(|v| format!("{v:08x}")).join(","),
-        vector(node.scale),
-        r.unit.delay,
-        r.unit.only_delay_on_tile_start,
-        r.unit.idle_when_born,
-        r.unit.cannot_exit,
-        r.unit.specific_exit,
-        r.unit.specific_dead,
-        r.unit.always_check,
-        r.unit.spine_height,
-        r.steering,
-        r.force,
-        r.width,
-        r.unit.height,
-        r.unit.block,
-        r.body,
-        r.mass,
-        r.radius,
-        u8::from(r.trigger),
-        x,
-        y,
-        vector(face.position),
-        vector(spine.position),
-        classes
-    )
+    Ok(prefab)
 }

@@ -218,8 +218,8 @@ fn outcome(name: &str, battle: &BattleController, result: GameResult, life: i32,
     assert_eq!(battle.fixed_frame_cnt(), end, "{name} finish");
 }
 
-// fin:800–814: each sorted queue entry emits action before the executor, even S1's
-// second slime. Previews are type 1, SPAWN 0 and STORY 2. Counts: spawn ruling §2.
+// Each sorted queue entry emits action before the executor, even S1's second slime.
+// Previews are type 1, SPAWN 0 and STORY 2.
 fn check_records(
     name: &str,
     battle: &BattleController,
@@ -240,7 +240,7 @@ fn non_tick(r: &Record) -> bool {
     !matches!(r.event, Event::Tick { .. })
 }
 
-// fin:1072,1076: S1 and S5 differ only in starting life.
+// S1 and S5 differ only in starting life.
 const TWO_SLIMES: &str = "F 0
 - wave 0 start
 F 61
@@ -255,7 +255,7 @@ F 92
 #[test]
 #[should_panic(expected = "on_tick called after the game finished at frame 733")]
 fn s1_wave_release_precedes_final_recycle_and_win() {
-    // fin:1072,1077. The wave count changes one resume after release.
+    // The wave count changes one resume after release.
     let mut battle = scenario(2, &[slime(2, 0, 2, false)], None);
     let start = Record {
         frame: 0,
@@ -327,7 +327,7 @@ F 733
 
 #[test]
 fn s2_previews_shift_both_leaks_and_the_final_poll() {
-    // fin:1060,1073: two T-611 leaks. Foot values intentionally unpinned by S2.
+    // Two T-611 leaks. S2 does not fix foot values.
     let mut battle = scenario(0, &[slime(2, 3, 2, true)], None);
     finish(&mut battle, 765);
     let records = battle.trace().unwrap();
@@ -374,7 +374,7 @@ F 765
 
 #[test]
 fn s3_dispatch_order_uses_sorted_queue_indices() {
-    // fin:1074 specifies only the four dispatches, explicitly excluding positions.
+    // Only the four dispatches are specified, not positions.
     let actions =
         [(2, 0), (3, 0), (4, 1), (5, 0)].map(|(route, delay)| slime(route, delay, 1, false));
     let mut battle = scenario(0, &actions, None);
@@ -442,7 +442,7 @@ fn s3_dispatch_order_uses_sorted_queue_indices() {
 
 #[test]
 fn s4_empty_lists_still_wait_for_both_polls() {
-    // fin:1075, addendum G2. SB7 and SB8: STORY + 3 to release, another 3 to WIN.
+    // SB7 and SB8: STORY + 3 to release, another 3 to WIN.
     let story = json!({"actionType": 2, "key": STORY, "preDelay": 30});
     let mut battle = scenario(0, &[slime(2, 0, 1, false), story], None);
     finish(&mut battle, 908);
@@ -473,7 +473,7 @@ F 908
 #[test]
 #[should_panic(expected = "on_tick called after the game finished at frame 672")]
 fn s5_lethal_leak_finishes_before_both_ticks() {
-    // fin:1076,814. UID 102 is 580 ticks old: local reference main_00-01 F736, uid 29.
+    // UID 102 is 580 ticks old, like main_00-01 uid 29 at F736.
     let mut battle = scenario(2, &[slime(2, 0, 2, false)], Some(1));
     finish(&mut battle, 672);
     check_records(
@@ -495,8 +495,8 @@ F 672
 
 #[test]
 fn p1_same_frame_spawn_precedes_recycle_through_win() {
-    // fin:1080; spawn-count ruling:36. Static-only after F32. Exit bits derived
-    // with fin §8.1 r4's route-2 equations (fin:921, speed 0.425, either foot, C+716).
+    // Static-only after F32. Exit bits follow the route-2 movement equations
+    // (speed 0.425, either foot, C+716).
     let mut battle = pool_battle();
     finish(&mut battle, 1508);
     check_records(
@@ -546,8 +546,7 @@ F 1508
 #[test]
 fn sb9_second_leak_after_defeat_counts_but_cannot_reduce_life() {
     // static-only: no recording has two leaks in a lethal frame.
-    // P3 arbiter report §3.7 (arb:420-426); P3 errata 2 §2 item 4 (SB9).
-    // P1 demon F1+716 and S1 slime F106+611 (xrev2:76,174).
+    // SB9. P1 demon F1+716 and S1 slime F106+611 (xrev2:76,174).
     let mut second = slime(2, 0, 1, false);
     second["preDelay"] = json!(104.0 / 30.0);
     let mut battle = scenario(0, &[demon(0.0), second], Some(1));
@@ -574,8 +573,7 @@ fn sb9_second_leak_after_defeat_counts_but_cannot_reduce_life() {
 #[test]
 fn defeat_does_not_cancel_an_earlier_recycle_due_that_frame() {
     // static-only: no recording has a recycle maturing after LOSE.
-    // P3 arbiter report §3.7 (arb:420-426); P3 errata 2 §2 item 2 (SB12).
-    // F1+640 = F30+611 (fin:1060). Only the scheduler stops, so phase 7 records
+    // SB12. F1+640 = F30+611. Only the scheduler stops, so phase 7 records
     // the recycle after finish_game.
     let mut pair = slime(2, 0, 2, false);
     pair["interval"] = json!(28.0 / 30.0);

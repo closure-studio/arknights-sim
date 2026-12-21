@@ -1,4 +1,4 @@
-use super::{Digest, LoadError};
+use super::LoadError;
 use serde_json::{Map, Value};
 use std::fs;
 use std::path::Path;
@@ -47,9 +47,7 @@ pub(super) fn unsupported(file: &Path, path: &str, rule: &'static str) -> LoadEr
 pub(super) struct Field<'a, P = String> {
     pub(super) file: &'a Path,
     pub(super) path: P,
-    pub(super) name: &'static str,
     pub(super) value: &'a Value,
-    pub(super) pin: Option<&'a Digest>,
 }
 
 pub(super) struct Object<'a> {
@@ -59,13 +57,11 @@ pub(super) struct Object<'a> {
 }
 
 impl<'a> Field<'a> {
-    pub(super) fn root(file: &'a Path, value: &'a Value, pin: Option<&'a Digest>) -> Self {
+    pub(super) fn root(file: &'a Path, value: &'a Value) -> Self {
         Self {
             file,
             path: String::new(),
             value,
-            name: "",
-            pin,
         }
     }
 
@@ -76,11 +72,6 @@ impl<'a> Field<'a> {
     pub(super) fn require(&self, ok: bool, rule: &'static str) -> Result<()> {
         if ok { Ok(()) } else { Err(self.reject(rule)) }
     }
-
-    pub(super) fn unpinned(mut self) -> Self {
-        self.pin = None;
-        self
-    }
 }
 
 impl<'a, P: std::fmt::Display> Field<'a, P> {
@@ -89,50 +80,27 @@ impl<'a, P: std::fmt::Display> Field<'a, P> {
     }
 
     pub(super) fn array(&self) -> Result<&'a [Value]> {
-        let a = self.value.as_array().ok_or_else(|| self.shape("array"))?;
-        let len = u32::try_from(a.len()).map_err(|_| self.shape("array with u32 length"))?;
-        self.feed(b'a', &len.to_le_bytes());
-        Ok(a)
-    }
-
-    // Only typed reads add to a pin, in schema order, never JSON member order.
-    fn feed(&self, kind: u8, payload: &[u8]) {
-        if let Some(pin) = self.pin {
-            pin.feed(self.name.as_bytes());
-            pin.feed(&[0, kind]);
-            pin.feed(payload);
-        }
+        self.value
+            .as_array()
+            .map(Vec::as_slice)
+            .ok_or_else(|| self.shape("array"))
     }
 
     pub(super) fn string(&self) -> Result<&'a str> {
-        let s = self.value.as_str().ok_or_else(|| self.shape("string"))?;
-        if self.pin.is_some() && s.contains('\0') {
-            return Err(self.shape("string without NUL"));
-        }
-        self.feed(b's', s.as_bytes());
-        if let Some(pin) = self.pin {
-            pin.feed(&[0]);
-        }
-        Ok(s)
+        self.value.as_str().ok_or_else(|| self.shape("string"))
     }
 
     pub(super) fn int(&self) -> Result<i32> {
-        let n = self
-            .value
+        self.value
             .as_i64()
             .and_then(|v| i32::try_from(v).ok())
-            .ok_or_else(|| self.shape("32-bit integer"))?;
-        self.feed(b'i', &i64::from(n).to_le_bytes());
-        Ok(n)
+            .ok_or_else(|| self.shape("32-bit integer"))
     }
 
     pub(super) fn i64(&self) -> Result<i64> {
-        let n = self
-            .value
+        self.value
             .as_i64()
-            .ok_or_else(|| self.shape("64-bit integer"))?;
-        self.feed(b'I', &n.to_le_bytes());
-        Ok(n)
+            .ok_or_else(|| self.shape("64-bit integer"))
     }
 
     pub(super) fn bits(&self) -> Result<u32> {
@@ -141,9 +109,7 @@ impl<'a, P: std::fmt::Display> Field<'a, P> {
         if s.len() != 8 || !s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
             return Err(error());
         }
-        let n = u32::from_str_radix(s, 16).map_err(|_| error())?;
-        self.feed(b'F', &n.to_le_bytes());
-        Ok(n)
+        u32::from_str_radix(s, 16).map_err(|_| error())
     }
 
     pub(super) fn float(&self) -> Result<f32> {
@@ -151,14 +117,11 @@ impl<'a, P: std::fmt::Display> Field<'a, P> {
         if !n.is_finite() {
             return Err(self.shape("finite binary32 number"));
         }
-        self.feed(b'f', &n.to_le_bytes());
         Ok(n)
     }
 
     pub(super) fn bool(&self) -> Result<bool> {
-        let b = self.value.as_bool().ok_or_else(|| self.shape("boolean"))?;
-        self.feed(b'b', &[u8::from(b)]);
-        Ok(b)
+        self.value.as_bool().ok_or_else(|| self.shape("boolean"))
     }
 
     pub(super) fn dict(&self) -> Result<&'a Dict> {
@@ -169,7 +132,6 @@ impl<'a, P: std::fmt::Display> Field<'a, P> {
 impl<'a> Field<'a> {
     pub(super) fn object(self) -> Result<Object<'a>> {
         let fields = self.dict()?;
-        self.feed(b'o', &[1]);
         Ok(Object {
             field: self,
             fields,
@@ -180,13 +142,11 @@ impl<'a> Field<'a> {
     pub(super) fn items(&self) -> Result<impl ExactSizeIterator<Item = Field<'a>> + use<'a>> {
         let a = self.array()?;
         let path = format!("{}[]", self.path);
-        let (file, pin) = (self.file, self.pin);
+        let file = self.file;
         Ok(a.iter().map(move |value| Field {
             file,
             path: path.clone(),
-            name: "",
             value,
-            pin,
         }))
     }
 
@@ -212,9 +172,7 @@ impl<'a> Object<'a> {
         Some(Field {
             file: self.field.file,
             path: self.path(name),
-            name,
             value: &self.fields[name],
-            pin: self.field.pin,
         })
     }
 
@@ -239,13 +197,6 @@ impl<'a> Object<'a> {
         if let Some(k) = self.remaining.iter().min() {
             return Err(shape(self.field.file, self.path(k), "known field"));
         }
-        self.end_object();
         Ok(())
-    }
-
-    pub(super) fn end_object(self) {
-        if let Some(pin) = self.field.pin {
-            pin.feed(&[2]);
-        }
     }
 }
