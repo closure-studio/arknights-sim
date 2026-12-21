@@ -1,6 +1,6 @@
 use super::{BattleController, Reason};
 use crate::engine::{
-    Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
+    EnemyState, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
     wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::Cast;
@@ -28,19 +28,45 @@ impl BattleController {
             return;
         }
         let dt = self.delta_play_time_fp();
-        let uid = self.instance_uid(id);
         let c = self.character_mut(id);
         let poll = c.born_remaining <= Fp::from(0);
-        if let Some((from, to)) = c.tick(dt) {
-            self.record(Event::CharState { uid, from, to });
+        if let Some(change) = c.tick(dt) {
+            self.record_state(id, change);
         }
         self.tick_attack(id, poll);
         if due(&mut self.character_mut(id).search_in) {
             self.search(id);
         }
     }
+    pub(in crate::engine) fn tick_enemy(&mut self, id: InstanceId) {
+        let uid = self.instance_uid(id);
+        let target = self.attack_from_move(id);
+        let dt = self.delta_play_time_fp();
+        let (stage, enemy) = self.stage_and_enemy(id);
+        let sample = enemy.on_tick(stage, dt, target.is_some());
+        if let Some(change) = sample.transition {
+            self.record_state(id, change);
+        }
+        if let Some(target) = target {
+            self.cast(id, target);
+        } else if sample.state.is_some() {
+            self.tick_attack(id, sample.state == Some(EnemyState::Combat));
+        }
+        if sample.reached_exit {
+            self.finish_me(id, Reason::ReachExit);
+        }
+        let (position, velocity) = (sample.position, sample.velocity);
+        self.record(Event::Tick {
+            uid,
+            // FinishMe stops the native state machine, which then reads -1.
+            state: sample.state.map_or(-1, |state| state as i32),
+            cursor_index: sample.cursor_index,
+            position: (position.0.to_bits(), position.1.to_bits()),
+            velocity: (velocity.0.to_bits(), velocity.1.to_bits()),
+        });
+    }
     // Entity 27C36B0–3738: state first, then cooldown except on the cast frame.
-    pub(in crate::engine) fn tick_attack(&mut self, id: InstanceId, poll: bool) {
+    fn tick_attack(&mut self, id: InstanceId, poll: bool) {
         let unit = self.unit(id);
         if unit.playback.is_none() {
             return;
@@ -61,10 +87,10 @@ impl BattleController {
         *next = now.wrapping_add(3);
         true
     }
-    pub(in crate::engine) fn attack_from_move(&mut self, id: InstanceId) -> Option<InstanceId> {
+    fn attack_from_move(&mut self, id: InstanceId) -> Option<InstanceId> {
         let e = self.enemy(id);
         let radius = e.radius?;
-        if e.state() != Some(crate::engine::EnemyState::Move)
+        if e.state() != Some(EnemyState::Move)
             || e.blocker.is_some()
             || e.unit.cooldown >= Fp::EN5
             || e.unit.playback.is_none()
@@ -141,27 +167,17 @@ impl BattleController {
             .map(|(_, id)| id)
     }
     fn next_attack(&mut self, id: InstanceId) -> bool {
-        let uid = self.instance_uid(id);
         if !self.is_enemy(id) && !self.selector_due(id) {
             return false;
         }
         let target = self.target(id);
-        if self.is_enemy(id) {
-            if target.is_none() {
-                let change = self.enemy_mut(id).resume_move(uid);
-                self.record(change);
-            }
+        let change = if self.is_enemy(id) {
+            target.is_none().then(|| self.enemy_mut(id).resume_move())
         } else {
-            let c = self.character_mut(id);
-            let from = c.state();
-            c.attacking = target.is_some();
-            if !c.attacking {
-                c.unit.back = c.direction == 0;
-            }
-            let to = c.state();
-            if from != to {
-                self.record(Event::CharState { uid, from, to });
-            }
+            self.character_mut(id).engage(target.is_some())
+        };
+        if let Some(change) = change {
+            self.record_state(id, change);
         }
         let Some(target) = target else {
             return false;
@@ -169,7 +185,7 @@ impl BattleController {
         self.cast(id, target);
         true
     }
-    pub(in crate::engine) fn cast(&mut self, id: InstanceId, target: InstanceId) {
+    fn cast(&mut self, id: InstanceId, target: InstanceId) {
         let uid = self.instance_uid(id);
         let u = self.unit_mut(id);
         let p = u.playback.unwrap();
@@ -253,8 +269,7 @@ impl BattleController {
             self.unit_mut(id).cooldown = Fp::from(0);
         }
         // ATTACK.OnTick exits next P3; only COMBAT chains on enemy finish (2B92CCC, 2B9F600).
-        let chains =
-            !self.is_enemy(id) || self.enemy(id).state() == Some(crate::engine::EnemyState::Combat);
+        let chains = !self.is_enemy(id) || self.enemy(id).state() == Some(EnemyState::Combat);
         if chains && reason != End::Owner && self.unit(id).cooldown < Fp::EN5 {
             self.next_attack(id);
         }

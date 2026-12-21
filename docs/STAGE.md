@@ -65,7 +65,7 @@ Android **2.8.01**（220），ArkHook FastLoad + Manual，自动回放。游戏�
 | 查询和复制 | `Game` 提供 `stage`、`cost`、`life_point`、`counts` 和 `result`。`enemies()` 按登记表 UID 顺序给出实例和敌人，可查 `prefab_key`、`map_position`、`cursor_index`、`state`（Born、Move，停机后为 `None`）。克隆共享关卡，局内状态、回收计数、敌人和已有轨迹各自复制。 |
 | 调用错误 | 重复开局、跑过帧才开局、开局后才请求记录、手动 `recycle(id)` 回收单位槽、终局帧后再 `on_tick` 均 panic。`trace()` 返回已记录的 `arknights_sim::trace::Record` 切片，未请求记录时为 `None`。`trace::replay(&reference, &data, &prefabs)` 按参考头开局并比到首差。 |
 
-[调度器](../src/engine/battle/scheduler.rs)是 `engine::battle` 的子模块。`math` 不依赖库内模块；`stage`、`entity`、`trace` 从 `engine` 只取值类型和常量。`stage` 不依赖 `entity` 或 `trace`；`entity` 读 `stage`，不依赖 `trace`。敌人只改自身，返回结果；引擎改 `Game`、登记表和轨迹，启动协程。阶段 3 先执行敌人更新再回调 `TickEvent::Tick`（设计 §2.1、§2.7）。
+[调度器](../src/engine/battle/scheduler.rs)是 `engine::battle` 的子模块。`math` 不依赖库内模块。`stage`、`entity` 从 `engine` 只取值类型和常量，都不依赖 `trace`；`stage` 从 `entity` 只取 `Attack`、`Combat`、`Shot` 值类型，`entity` 读 `stage`。`trace` 的事件只用值类型，`replay` 经 `stage` 开局并驱动 `BattleController`。敌人和干员只改自身，状态变化以 `(from, to)` 值返回；引擎改 `Game`、登记表和轨迹，启动协程，单位状态行只由 `record_state` 写入。阶段 3 先执行敌人更新再回调 `TickEvent::Tick`（设计 §2.1、§2.7）。
 
 **只实现确定性模式。** Manual 驱动置 `BattleController.isDeterministic = true`。位置存储和回收时的图形挂点按四位小数舍入；没有非确定性选项。阶段 6 的物理回写不是一次位置存储。干员、敌人和预览游标的原生阵营均为 `PlayerSide.DEFAULT`；标为不活跃会把敌人从主、晚两轮更新名单中排除。此过滤分支只有静态依据，参考局不这样运行（终稿:790；总表:171；设计:53–60；RVA `0x2B8667C`、`0x2C04954`、`0x29D63F4`、`0x29D667C`）。
 

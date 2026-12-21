@@ -140,6 +140,16 @@ impl Character {
         let to = self.state();
         (from != to).then_some((from, to))
     }
+    /// The state change after a target search found `attacking`.
+    pub fn engage(&mut self, attacking: bool) -> Option<(i32, i32)> {
+        let from = self.state();
+        self.attacking = attacking;
+        if !attacking {
+            self.unit.back = self.direction == 0;
+        }
+        let to = self.state();
+        (from != to).then_some((from, to))
+    }
 
     pub fn state(&self) -> i32 {
         if self.born_remaining > Fp::from(0) {

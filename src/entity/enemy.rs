@@ -24,7 +24,7 @@ enum State {
 }
 
 pub(crate) struct TickOutcome {
-    pub(crate) transition: Option<crate::trace::Event>,
+    pub(crate) transition: Option<(i32, i32)>,
     pub(crate) reached_exit: bool,
     pub(crate) state: Option<EnemyState>,
     pub(crate) cursor_index: i32,
@@ -123,48 +123,46 @@ impl Enemy {
             start.1 + (end.1 - start.1) * f,
         ));
     }
-    fn transition(&mut self, uid: u32, next: State) -> crate::trace::Event {
+    /// A traced change as `(from, to)`, `to` = -1 once finished. Born→Move and the exit's
+    /// →Finished assign `state` directly: enemy_state rows keep only changes touching ATTACK,
+    /// COMBAT or DEAD (docs/STAGE.md). shortcut: an exit from ATTACK or COMBAT stays untraced;
+    /// no reference exits from them, trace it once one does.
+    fn transition(&mut self, next: State) -> (i32, i32) {
         let from = self.state().unwrap() as i32;
         self.state = next;
-        crate::trace::Event::EnemyState {
-            uid,
-            from,
-            to: self.state().map_or(-1, |s| s as i32),
-        }
+        (from, self.state().map_or(-1, |s| s as i32))
     }
-    pub(crate) fn die(&mut self, uid: u32) -> [crate::trace::Event; 2] {
+    pub(crate) fn die(&mut self) -> [(i32, i32); 2] {
         self.tween = None;
         [
-            self.transition(uid, State::Dead),
-            self.transition(uid, State::Finished { cont_dir: (0., 0.) }),
+            self.transition(State::Dead),
+            self.transition(State::Finished { cont_dir: (0., 0.) }),
         ]
     }
-    pub(crate) fn resume_move(&mut self, uid: u32) -> crate::trace::Event {
-        self.transition(uid, State::Move)
+    pub(crate) fn resume_move(&mut self) -> (i32, i32) {
+        self.transition(State::Move)
     }
     /// Enemy.OnTick (0x2B8D4C0). Only the state at entry runs its tick.
-    pub(crate) fn on_tick(&mut self, uid: u32, stage: &Stage, dt: Fp, attack: bool) -> TickOutcome {
+    pub(crate) fn on_tick(&mut self, stage: &Stage, dt: Fp, attack: bool) -> TickOutcome {
         let transition = match &mut self.state {
             State::Born { remaining } => {
                 *remaining = *remaining - dt;
                 if *remaining <= Fp::from(0) {
-                    self.resume_move(uid);
+                    self.state = State::Move;
                 }
                 None
             }
-            State::Move if self.blocker.is_some() => Some(self.transition(uid, State::Combat)),
-            State::Move if attack => Some(self.transition(uid, State::Attack)),
-            state @ (State::Attack | State::Combat)
-                if self.unit.cast.is_none()
-                    && (matches!(state, State::Attack) || self.blocker.is_none()) =>
-            {
-                Some(self.resume_move(uid))
-            }
+            State::Move if self.blocker.is_some() => Some(self.transition(State::Combat)),
+            State::Move if attack => Some(self.transition(State::Attack)),
             State::Move => {
                 self.move_by_cursor(stage, dt.as_float());
                 None
             }
-            _ => None,
+            State::Attack if self.unit.cast.is_none() => Some(self.resume_move()),
+            State::Combat if self.unit.cast.is_none() && self.blocker.is_none() => {
+                Some(self.resume_move())
+            }
+            State::Attack | State::Combat | State::Dead | State::Finished { .. } => None,
         };
         self.position = store(self.position);
         let reached_exit = match self.state {
@@ -183,12 +181,9 @@ impl Enemy {
             }
         };
         if reached_exit {
-            self.transition(
-                uid,
-                State::Finished {
-                    cont_dir: self.cursor.direction_after_exit(stage),
-                },
-            );
+            self.state = State::Finished {
+                cont_dir: self.cursor.direction_after_exit(stage),
+            };
         }
         TickOutcome {
             transition,

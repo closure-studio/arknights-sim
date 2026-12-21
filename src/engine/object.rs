@@ -1,9 +1,9 @@
 use std::num::NonZeroU32;
 mod projectile;
 
-use super::battle::Reason;
 use super::{BattleController, Enemy, Game};
 use crate::entity::{Character, Unit};
+use crate::stage::Stage;
 use crate::trace::Event;
 
 /// Stable BObject handle independent of allocation UID, valid only in the issuing controller and its clones.
@@ -190,6 +190,15 @@ impl BattleController {
         };
         e
     }
+    pub(super) fn stage_and_enemy(&mut self, id: InstanceId) -> (&Stage, &mut Enemy) {
+        let (stage, objects) = self
+            .stage_and_objects()
+            .expect("enemies exist only in a game");
+        let Payload::Enemy(e) = &mut objects.instances[id.0].payload else {
+            unreachable!("expected enemy")
+        };
+        (stage, e)
+    }
     pub(super) fn character_mut(&mut self, id: InstanceId) -> &mut Character {
         let Payload::Character(c) = &mut self.object_manager.instances[id.0].payload else {
             unreachable!("expected character")
@@ -341,50 +350,12 @@ impl BattleController {
         }
     }
     pub(super) fn tick_payload(&mut self, id: InstanceId) {
-        let dt = self.delta_play_time_fp();
-        let target = if self.is_enemy(id) {
-            self.attack_from_move(id)
-        } else {
-            None
-        };
-        let Some((stage, objects)) = self.stage_and_objects() else {
-            return;
-        };
-        let object = &mut objects.instances[id.0];
-        let uid = object.instance_uid();
-        let sample = match &mut object.payload {
-            Payload::Plain(_) => return,
-            Payload::Projectile(p) => {
-                let p = *p;
-                self.fly(id, p);
-                return;
-            }
-            Payload::Character(_) => {
-                self.tick_character(id);
-                return;
-            }
-            Payload::Enemy(enemy) => enemy.on_tick(uid, stage, dt, target.is_some()),
-        };
-        if let Some(event) = sample.transition {
-            self.record(event);
+        match self.object_manager.instances[id.0].payload {
+            Payload::Plain(_) => (),
+            Payload::Projectile(p) => self.fly(id, p),
+            Payload::Character(_) => self.tick_character(id),
+            Payload::Enemy(_) => self.tick_enemy(id),
         }
-        if let Some(target) = target {
-            self.cast(id, target);
-        } else if sample.state.is_some() {
-            self.tick_attack(id, sample.state == Some(super::EnemyState::Combat));
-        }
-        let position = (sample.position.0.to_bits(), sample.position.1.to_bits());
-        if sample.reached_exit {
-            self.finish_me(id, Reason::ReachExit);
-        }
-        self.record(Event::Tick {
-            uid,
-            // FinishMe stops the native state machine, which then reads -1.
-            state: sample.state.map_or(-1, |state| state as i32),
-            cursor_index: sample.cursor_index,
-            position,
-            velocity: (sample.velocity.0.to_bits(), sample.velocity.1.to_bits()),
-        });
     }
 
     /// ObjectManager.OnFixedUpdate (RVA 0x29D62B0) and OnLateFixedUpdate (RVA 0x29D6538).
