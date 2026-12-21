@@ -147,12 +147,7 @@ impl BattleController {
         let uid = self.instance_uid(id);
         let u = self.unit_mut(id);
         let p = u.playback.unwrap();
-        let host = u.host;
         u.cooldown = p.period;
-        u.cast = Some(Cast {
-            elapsed: 0.,
-            fired: false,
-        });
         let start = self.fixed_play_time();
         let ptr = ObjectPtr::new(self, target);
         #[derive(Clone, Copy)]
@@ -162,8 +157,8 @@ impl BattleController {
             Finish,
         }
         let mut phase = Phase::Start;
-        self.start_battle_coroutine(
-            Some(host),
+        let routine = self.start_battle_coroutine(
+            None,
             Routine::new(move |battle| match phase {
                 Phase::Start => {
                     phase = Phase::Spell;
@@ -198,6 +193,12 @@ impl BattleController {
                 }
             }),
         );
+        // The event waiter yields before its first predicate check.
+        self.unit_mut(id).cast = Some(Cast {
+            routine,
+            elapsed: 0.,
+            fired: false,
+        });
         self.record(Event::Cast {
             uid,
             target: self.instance_uid(target),
@@ -206,13 +207,15 @@ impl BattleController {
     }
     pub(super) fn end_cast(&mut self, id: InstanceId, reason: End) {
         let u = self.unit_mut(id);
-        if u.cast.take().is_none() {
+        let Some(cast) = u.cast.take() else {
             return;
-        }
+        };
         let before = u.cooldown.raw_value();
-        let host = u.host;
-        // FinishIfNot → CleanupForNextCast 268B8A0, 268AF70, before the one-shot callback.
-        self.stop_all_battle_coroutines(host);
+        // CleanupForNextCast (268B8A0 → 268AF70) stops this ability's sole routine, not the unit.
+        assert!(
+            self.stop_battle_coroutine(cast.routine),
+            "active cast must own a live routine"
+        );
         if reason == End::Lost {
             self.unit_mut(id).cooldown = Fp::from(0);
         }

@@ -1,4 +1,4 @@
-use crate::engine::{CoroutineHost, Fp, InstanceId, PlayerSide};
+use crate::engine::{CoroutineId, Fp, InstanceId, PlayerSide};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Panel(pub [i64; Panel::LEN]);
@@ -54,6 +54,7 @@ impl Attack {
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Cast {
+    pub routine: CoroutineId,
     pub elapsed: f32,
     pub fired: bool,
 }
@@ -62,7 +63,6 @@ pub(crate) struct Unit {
     pub panel: Panel,
     pub hp: Fp,
     pub side: PlayerSide,
-    pub host: CoroutineHost,
     pub playback: Option<Playback>,
     pub cast: Option<Cast>,
     pub cooldown: Fp,
@@ -80,17 +80,11 @@ impl Unit {
         }
         (amount, self.hp - before)
     }
-    pub fn new(
-        panel: Panel,
-        side: PlayerSide,
-        host: CoroutineHost,
-        attack: Option<Attack>,
-    ) -> Self {
+    pub fn new(panel: Panel, side: PlayerSide, attack: Option<Attack>) -> Self {
         Self {
             hp: Fp::from_raw(panel.0[0]),
             panel,
             side,
-            host,
             playback: attack.map(|a| a.playback(panel)),
             cast: None,
             cooldown: Fp::from(0),
@@ -137,13 +131,7 @@ mod tests {
     use super::*;
     #[test]
     fn hp_zero_uses_strict_epsilon() {
-        let mut b = crate::engine::BattleController::new(0);
-        let mut u = Unit::new(
-            Panel([0; Panel::LEN]),
-            PlayerSide::Default,
-            b.create_coroutine_host(true),
-            None,
-        );
+        let mut u = Unit::new(Panel([0; Panel::LEN]), PlayerSide::Default, None);
         for (residue, expected) in [(42_949, 0), (42_950, 42_950)] {
             u.hp = Fp::from(1) + Fp::from_raw(residue);
             u.physical_damage(Fp::from(1));
@@ -155,13 +143,7 @@ mod tests {
         let mut panel = Panel([0; Panel::LEN]);
         panel.0[0] = Fp::from(10).raw_value();
         panel.0[2] = Fp::from(227).raw_value();
-        let mut battle = crate::engine::BattleController::new(0);
-        let mut unit = Unit::new(
-            panel,
-            PlayerSide::Default,
-            battle.create_coroutine_host(true),
-            None,
-        );
+        let mut unit = Unit::new(panel, PlayerSide::Default, None);
         let floor = Fp::from_raw(27_917_287_840);
         assert_eq!(unit.physical_damage(Fp::from(130)), (floor, -floor));
         let remaining = unit.hp;

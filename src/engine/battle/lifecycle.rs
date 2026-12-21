@@ -13,7 +13,6 @@ impl BattleController {
     pub(in crate::engine) fn finish_me(&mut self, id: InstanceId, reason: Reason) {
         let allocation = ObjectPtr::new(self, id);
         let uid = self.instance_uid(id);
-        let host = self.unit(id).host;
 
         match reason {
             Reason::Death => {
@@ -37,6 +36,7 @@ impl BattleController {
                 self.on_unit_destroyed(id);
             }
             Reason::ReachExit => {
+                self.end_cast(id, super::attack::End::Owner);
                 let (x, y) = self.enemy(id).map_position();
                 self.on_unit_destroyed(id);
                 self.reduce_life_point();
@@ -66,7 +66,6 @@ impl BattleController {
                 self.return_card(i);
             }
         }
-        self.set_coroutine_host_active(host, false);
         self.destroy_entity(id, reason);
     }
 
