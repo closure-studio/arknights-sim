@@ -167,12 +167,8 @@ impl BattleController {
 
     /// BObject.Born (RVA 0x273BB64) completes only after OnBorn returns.
     pub fn born(&mut self, id: InstanceId, on_born: impl FnOnce(&mut Self, InstanceId)) {
-        let uid = self.object_manager.instances[id.0].instance_uid;
         on_born(self, id);
-        let object = &mut self.object_manager.instances[id.0];
-        if uid.is_some() && object.instance_uid == uid {
-            object.borned = true;
-        }
+        self.object_manager.instances[id.0].borned = true;
     }
 
     pub(super) fn new_unit(&mut self, id: InstanceId, panel: super::Panel) -> Unit {
@@ -244,10 +240,14 @@ impl BattleController {
         self.recycle_slot(id);
     }
 
-    pub(super) fn recycle_enemy(&mut self, id: InstanceId) {
+    pub(super) fn recycle_unit(&mut self, id: InstanceId) {
         let object = &self.object_manager.instances[id.0];
         let Payload::Enemy(enemy) = &object.payload else {
-            unreachable!("only an enemy awaiting delayed recycle can reach the pool callback")
+            self.record(Event::CharRecycle {
+                uid: object.instance_uid(),
+            });
+            self.recycle_slot(id);
+            return;
         };
         let uid = object.instance_uid();
         let template = enemy.template();
@@ -257,8 +257,7 @@ impl BattleController {
         self.record(Event::Recycle { uid, counts });
     }
 
-    /// Leaves enemy pool accounting and tracing to `recycle_enemy`.
-    pub(super) fn recycle_slot(&mut self, id: InstanceId) {
+    fn recycle_slot(&mut self, id: InstanceId) {
         self.unregister_b_object(id);
         let object = &mut self.object_manager.instances[id.0];
         object.instance_uid = None;

@@ -1,5 +1,5 @@
-use super::{BattleController, Fp, Game, PlayerSide};
-use crate::engine::{InstanceId, ObjectPtr};
+use super::{BattleController, Fp, Game, PlayerSide, Reason};
+use crate::engine::InstanceId;
 use crate::entity::{Character, Unit};
 use crate::stage::{
     Run,
@@ -8,11 +8,6 @@ use crate::stage::{
 use crate::trace::Event;
 
 const EPS: Fp = Fp::from_raw(42_950);
-
-pub(in crate::engine) enum Reason {
-    ReachExit = 1,
-    Withdraw = 4,
-}
 
 #[derive(Clone, Copy)]
 enum State {
@@ -282,60 +277,9 @@ impl BattleController {
         });
     }
 
-    pub(in crate::engine) fn finish_me(&mut self, id: InstanceId, reason: Reason) {
-        let allocation = ObjectPtr::new(self, id);
-        let uid = self.instance_uid(id);
-        let host = self.unit(id).host;
-        self.stop_all_battle_coroutines(host);
-        self.set_coroutine_host_active(host, false);
-        match reason {
-            Reason::ReachExit => {
-                let (x, y) = self.enemy(id).map_position();
-                // _OnUnitDestroyed casts to Enemy before _VerifyEnemy (2A36148–2A361B0).
-                self.on_unit_destroyed(id);
-                self.reduce_life_point();
-                if allocation.lock(self).is_none() {
-                    return;
-                }
-                let g = self.running_game();
-                let event = Event::Finish {
-                    uid,
-                    position: (x.to_bits(), y.to_bits()),
-                    counts: g.counts(),
-                    life: g.life_point(),
-                };
-                let pool = g.pool_host;
-                self.record(event);
-                // Enemy.OnReset (2B87378) writes 1 s; specific exit animations are not admitted.
-                self.invoke_async_fixed_seconds(
-                    Some(pool),
-                    move |battle| {
-                        if let Some(id) = allocation.lock(battle) {
-                            battle.recycle_enemy(id);
-                        }
-                    },
-                    1.0,
-                );
-            }
-            Reason::Withdraw => {
-                let c = self.character(id);
-                let (i, from, hp, period) = (
-                    c.card,
-                    c.state(),
-                    c.unit.hp.raw_value(),
-                    c.unit.panel.respawn(),
-                );
-                self.record(Event::CharFinish {
-                    uid,
-                    reason: reason as i32,
-                    hp,
-                });
-                self.record(Event::CharState { uid, from, to: -1 });
-                self.set_card(i, State::Respawning(period));
-                self.running_game().player.cards[i].finishes += 1;
-                self.record(Event::CharRecycle { uid });
-                self.recycle_slot(id);
-            }
-        }
+    pub(super) fn return_card(&mut self, i: usize) {
+        let period = self.running_game().run.squad[i].panel.respawn();
+        self.set_card(i, State::Respawning(period));
+        self.running_game().player.cards[i].finishes += 1;
     }
 }
