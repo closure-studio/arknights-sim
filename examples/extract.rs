@@ -1,0 +1,712 @@
+//! Rewrites the reference directory from the accepted native probe runs.
+//!
+//! usage: extract <raw root> <reference dir>
+//!
+//! `<raw root>/<run>/probe/events.jsonl` holds one JSON array per line. Control rows start
+//! with a string tag; numbered rows are `[seq, battle, frame, phase, kind, payload...]`, with
+//! phase `"pre"` before the first tick. Every record takes the frame and phase of the native
+//! row it is sampled at, and records follow the row sequence.
+
+use arknights_sim::engine::{GameResult, Phase, SchedulerCounts};
+use arknights_sim::trace::{Event, Header, Record, Trace};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+use std::error::Error;
+use std::fmt::Display;
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::ops::Range;
+use std::path::Path;
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+/// Accepted operator-free battles of the E4 campaign (probe agent 1ad371a1): raw run and the
+/// stage of each battle in order. A reference is named `<run>.<battle>.<stage>.trace`.
+const RUNS: [(&str, &[&str]); 6] = [
+    ("09-r0-rtA", &["main_00-01"]),
+    ("10-r0-rtB", &["main_04-02"]),
+    (
+        "11-r0-rtC",
+        &["main_00-10", "main_00-09", "wk_armor_1", "wk_melee_1"],
+    ),
+    ("13-r0-rxA", &["main_00-02"]),
+    ("14-r0-rxB", &["main_00-04", "main_00-05", "main_01-01"]),
+    (
+        "15-r0-rxC",
+        &["main_01-09", "main_02-01", "main_06-01", "wk_armor_2"],
+    ),
+];
+
+/// Native row kinds the projection reads.
+const KINDS: [&str; 22] = [
+    "begin",
+    "end",
+    "StartGame",
+    "conditions",
+    "dialogWave",
+    "switches",
+    "FinishGame",
+    "allocate",
+    "routeIndex",
+    "CreateEnemy",
+    "foot",
+    "spawnOut",
+    "sample",
+    "FinishMe",
+    "OnFinish",
+    "SetLifePoint",
+    "lifeOut",
+    "OnRecycle",
+    "_OnEnemyRecycled",
+    "wave",
+    "post",
+    "dispatchAction",
+];
+
+/// Kinds whose first payload field is the object's uid. A row sampled after the object was
+/// recycled reads uid 0 and observes nothing.
+const UID_KINDS: [&str; 8] = [
+    "allocate",
+    "CreateEnemy",
+    "foot",
+    "spawnOut",
+    "sample",
+    "FinishMe",
+    "OnFinish",
+    "OnRecycle",
+];
+
+/// The `_DoSpawn` resume right after `spawnOut` has appended the enemy to both lists.
+const SPAWN_DELTA: [i64; 9] = [1, 1, 0, 0, 0, 0, 0, 0, 0];
+
+struct Row(Vec<Value>);
+
+impl Row {
+    fn seq(&self) -> u64 {
+        self.0[0]
+            .as_u64()
+            .expect("read_run checked the sequence number")
+    }
+
+    fn frame(&self) -> u32 {
+        self.num(2).expect("read_run checked the frame")
+    }
+
+    fn kind(&self) -> &str {
+        self.0[4].as_str().expect("read_run checked the kind")
+    }
+
+    fn error(&self, message: impl Display) -> Box<dyn Error> {
+        format!("seq {} {}: {message}", self.seq(), self.kind()).into()
+    }
+
+    fn check(&self, ok: bool, message: impl Display) -> Result<()> {
+        if ok { Ok(()) } else { Err(self.error(message)) }
+    }
+
+    fn get(&self, i: usize) -> Result<&Value> {
+        self.0
+            .get(i)
+            .ok_or_else(|| self.error(format_args!("missing field {i}")))
+    }
+
+    fn slice(&self, range: Range<usize>) -> Result<Value> {
+        let fields = self
+            .0
+            .get(range.clone())
+            .ok_or_else(|| self.error(format_args!("missing fields {range:?}")))?;
+        Ok(Value::Array(fields.to_vec()))
+    }
+
+    fn num<T: TryFrom<i64>>(&self, i: usize) -> Result<T> {
+        self.get(i)?
+            .as_i64()
+            .and_then(|n| T::try_from(n).ok())
+            .ok_or_else(|| self.error(format_args!("field {i}: expected an integer in range")))
+    }
+
+    fn str(&self, i: usize) -> Result<&str> {
+        self.get(i)?
+            .as_str()
+            .ok_or_else(|| self.error(format_args!("field {i}: expected a string")))
+    }
+
+    /// Two binary32 words, x then y.
+    fn words(&self, i: usize) -> Result<(u32, u32)> {
+        let pair = self.get(i)?.as_array().map(Vec::as_slice);
+        let word = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
+        match pair {
+            Some([x, y]) => word(x).zip(word(y)),
+            _ => None,
+        }
+        .ok_or_else(|| self.error(format_args!("field {i}: expected two u32 words")))
+    }
+
+    /// The native nine-slot scheduler counts in the last field, projected to indices 0,1,3,4,5.
+    /// Without kills, block and killed are 0 and validMissed equals finished.
+    fn counts(&self) -> Result<SchedulerCounts> {
+        let c = self.nine(self.0.len() - 1)?;
+        self.check(
+            c[2] == 0 && c[6] == 0 && c[7] == c[5],
+            format_args!("counts {c:?}: expected block = killed = 0 and validMissed = finished"),
+        )?;
+        let slot = |i: usize| {
+            u32::try_from(c[i]).map_err(|_| self.error(format_args!("counts {c:?}: slot {i}")))
+        };
+        Ok(SchedulerCounts {
+            wave_enemies: slot(0)? as usize,
+            final_enemies: slot(1)? as usize,
+            spawned_enemies_cnt: slot(3)?,
+            spawned_waves_cnt: slot(4)?,
+            finished_enemies_cnt: slot(5)?,
+        })
+    }
+
+    fn nine(&self, i: usize) -> Result<[i64; 9]> {
+        let values = self.get(i)?.as_array();
+        let ints = values.and_then(|v| v.iter().map(Value::as_i64).collect::<Option<Vec<_>>>());
+        ints.and_then(|v| v.try_into().ok())
+            .ok_or_else(|| self.error(format_args!("field {i}: expected nine integers")))
+    }
+
+    /// The life point of side 0, the only side, from `[_, [[side, value]]]`.
+    fn life(&self, i: usize) -> Result<i32> {
+        let sides = self.get(i)?.get(1).and_then(Value::as_array);
+        match sides.map(Vec::as_slice) {
+            Some([pair]) if pair[0] == 0 => pair[1].as_i64().and_then(|n| i32::try_from(n).ok()),
+            _ => None,
+        }
+        .ok_or_else(|| self.error(format_args!("field {i}: expected the life of side 0 only")))
+    }
+
+    /// `"pre"` exists only before the first tick; tick phases are numbered like the trace.
+    fn phase(&self) -> Result<Option<Phase>> {
+        match &self.0[3] {
+            Value::String(s) if s == "pre" && self.frame() == 0 => Ok(None),
+            phase => phase
+                .as_u64()
+                .and_then(|n| Phase::ALL.get(usize::try_from(n).ok()?.checked_sub(1)?))
+                .map(|&phase| Some(phase))
+                .ok_or_else(|| self.error(format_args!("phase {phase} at F{}", self.frame()))),
+        }
+    }
+
+    fn at(&self) -> (u32, &Value) {
+        (self.frame(), &self.0[3])
+    }
+
+    fn record(&self, event: Event) -> Result<(u64, Record)> {
+        Ok((
+            self.seq(),
+            Record {
+                frame: self.frame(),
+                phase: self.phase()?,
+                event,
+            },
+        ))
+    }
+}
+
+struct Battle {
+    stage: &'static str,
+    rows: HashMap<&'static str, Vec<Row>>,
+    spawn_returns: Vec<Row>,
+    ticks: usize,
+    result: Option<Vec<Value>>,
+}
+
+impl Battle {
+    fn rows(&self, kind: &str) -> &[Row] {
+        self.rows.get(kind).map_or(&[], Vec::as_slice)
+    }
+
+    fn one(&self, kind: &str) -> Result<&Row> {
+        match self.rows(kind) {
+            [row] => Ok(row),
+            rows => Err(format!("expected one {kind} row, got {}", rows.len()).into()),
+        }
+    }
+}
+
+fn read_run(path: &Path, stages: &'static [&'static str]) -> Result<Vec<Battle>> {
+    let mut battles: Vec<_> = stages
+        .iter()
+        .map(|&stage| Battle {
+            stage,
+            rows: HashMap::new(),
+            spawn_returns: Vec::new(),
+            ticks: 0,
+            result: None,
+        })
+        .collect();
+    let mut seq = 0;
+    let mut spawn_out: Option<Row> = None;
+    let file = fs::File::open(path)?;
+    for (n, line) in BufReader::new(file).lines().enumerate() {
+        let fields: Vec<Value> = serde_json::from_str(&line?)
+            .map_err(|e| format!("line {}: expected a JSON array: {e}", n + 1))?;
+        if let Some(Value::String(tag)) = fields.first() {
+            if tag == "result" {
+                let battle = fields.get(1).and_then(Value::as_u64);
+                let slot = battle
+                    .and_then(|i| battles.get_mut(usize::try_from(i).ok()?))
+                    .ok_or_else(|| format!("line {}: result of an unlisted battle", n + 1))?;
+                if slot.result.replace(fields).is_some() {
+                    return Err(format!("line {}: second result of one battle", n + 1).into());
+                }
+            }
+            continue;
+        }
+        seq += 1;
+        let valid = fields.len() > 4
+            && fields[0].as_u64() == Some(seq)
+            && fields[2].as_u64().is_some_and(|f| u32::try_from(f).is_ok())
+            && fields[4].is_string();
+        if !valid {
+            return Err(format!(
+                "line {}: expected [{seq}, battle, u32 frame, phase, kind, ...]",
+                n + 1
+            )
+            .into());
+        }
+        let row = Row(fields);
+        let battle = row
+            .num::<usize>(1)
+            .ok()
+            .and_then(|i| battles.get_mut(i))
+            .ok_or_else(|| row.error("unlisted battle"))?;
+        let dispatch = row.kind() == "iterOut"
+            && row.0.get(7) == Some(&json!("_DoSpawn"))
+            && row.0.get(8) == Some(&json!(0));
+        if let Some(before) = spawn_out.take() {
+            row.check(
+                dispatch
+                    && row.0[1..4] == before.0[1..4]
+                    && row.slice(9..12)? == json!([2, 1, "WaitForFixedUpdate"]),
+                format_args!(
+                    "expected the _DoSpawn resume 0 -> 2, return 1, WaitForFixedUpdate right after spawnOut seq {} in its battle, frame and phase",
+                    before.seq()
+                ),
+            )?;
+            let (after, before) = (row.nine(row.0.len() - 1)?, before.nine(before.0.len() - 1)?);
+            let delta: Vec<_> = after.iter().zip(before).map(|(a, b)| a - b).collect();
+            row.check(
+                delta == SPAWN_DELTA,
+                format_args!("counts - spawnOut counts = {delta:?}, expected {SPAWN_DELTA:?}"),
+            )?;
+            battle.spawn_returns.push(Row(row.0.clone()));
+        } else {
+            row.check(!dispatch, "_DoSpawn resume without a preceding spawnOut")?;
+        }
+        let kind = row.kind();
+        if kind == "tick" {
+            row.check(
+                row.slice(5..7)? == json!([1, 1]),
+                "manual depth and deterministic must both be 1",
+            )?;
+            battle.ticks += 1;
+        }
+        if kind == "spawnOut" {
+            spawn_out = Some(Row(row.0.clone()));
+        }
+        let Some(&kind) = KINDS.iter().find(|&&k| k == kind) else {
+            continue;
+        };
+        if UID_KINDS.contains(&kind) && row.0.get(5) == Some(&json!(0)) {
+            continue;
+        }
+        battle.rows.entry(kind).or_default().push(row);
+    }
+    if let Some(before) = spawn_out {
+        return Err(before.error("spawnOut is the last row"));
+    }
+    Ok(battles)
+}
+
+struct Spawn {
+    frame: u32,
+    key: String,
+    route_index: usize,
+    position: (u32, u32),
+}
+
+fn project(b: &Battle) -> Result<Trace> {
+    let result = b.result.as_ref().ok_or("missing result row")?;
+    let frames = result.get(6).and_then(Value::as_u64);
+    let manual = result.get(2..4) == Some(&[json!(b.stage), json!("manual")][..])
+        && result.last() == Some(&json!(false))
+        && b.ticks > 0
+        && frames == u64::try_from(b.ticks).ok();
+    if !manual {
+        return Err(format!(
+            "expected a successful manual result over {} ticks: {result:?}",
+            b.ticks
+        )
+        .into());
+    }
+    let begin = b.one("begin")?;
+    begin.check(begin.str(5)? == b.stage, "begun stage differs")?;
+    b.one("end")?;
+    let start = b.one("StartGame")?;
+    let counter: u32 = start.num(9)?;
+    let seed: i32 = start.num(12)?;
+    start.check(
+        start.num::<i64>(6)? == 1 && start.slice(15..18)? == json!([1, 1, 1]),
+        "expected deterministic with autoReplay, recycleFinish and delayTile switches on",
+    )?;
+    let conditions = b.one("conditions")?;
+    let map_seed = start.get(11)?;
+    conditions.check(
+        conditions.slice(5..14)?
+            == json!([
+                "DefaultGameMode",
+                1,
+                seed,
+                seed,
+                map_seed,
+                map_seed,
+                1,
+                1,
+                1
+            ]),
+        "expected DefaultGameMode, difficulty 1, the run and map seeds and switches 1, 1, 1",
+    )?;
+    let dialog = b.one("dialogWave")?;
+    dialog.check(
+        dialog.slice(5..7)? == json!([-1, 0]),
+        "expected dialogWave(-1) = 0",
+    )?;
+    let switches = b.one("switches")?;
+    switches.check(
+        switches.slice(5..8)? == json!([1, 1, 1]),
+        "expected final switches 1, 1, 1",
+    )?;
+    let end = b.one("FinishGame")?;
+    let outcome = match end.num::<i64>(5)? {
+        1 => (GameResult::Win, "Completed"),
+        2 => (GameResult::Lose, "Defeated"),
+        n => return Err(end.error(format_args!("result {n}"))),
+    };
+    end.check(
+        u64::from(end.frame()) == frames.unwrap_or_default()
+            && result.get(4) == Some(&json!(outcome.1)),
+        "FinishGame frame or result differs from the manual result",
+    )?;
+    let in_battle = |row: &Row| start.seq() < row.seq() && row.seq() < end.seq();
+
+    let mut records = Vec::new();
+    let mut enemies = 0;
+    for row in b.rows("allocate") {
+        if !in_battle(row) {
+            continue;
+        }
+        match row.str(6)? {
+            "Enemy" => enemies += 1,
+            "PreviewCursor" => records.push(row.record(Event::Allocate { uid: row.num(5)? })?),
+            class => {
+                return Err(row.error(format_args!(
+                    "class {class}, expected Enemy or PreviewCursor"
+                )));
+            }
+        }
+    }
+    for row in b.rows("allocate").iter().filter(|r| !in_battle(r)) {
+        row.check(
+            row.str(6)? != "PreviewCursor",
+            "preview allocation outside the battle",
+        )?;
+    }
+
+    let mut routes = HashMap::new();
+    let mut levels = HashSet::new();
+    for row in b.rows("routeIndex") {
+        let (id, index): (i64, usize) = (row.num(5)?, row.num(7)?);
+        row.check(
+            row.get(6)? == &json!(false) && !routes.contains_key(&id) && levels.insert(index),
+            "routeIndex must map a unique route to a unique non-extra level index",
+        )?;
+        routes.insert(id, index);
+    }
+
+    let mut order = Vec::new();
+    let mut spawns = HashMap::new();
+    let mut inner = HashMap::new();
+    let mut outer = HashMap::new();
+    for row in b.rows("CreateEnemy") {
+        let uid: u32 = row.num(5)?;
+        let (key, route, position) = (row.str(6)?, row.num::<i64>(8)?, row.words(9)?);
+        match row.num::<i64>(7)? {
+            5 => {
+                let route_index = *routes
+                    .get(&route)
+                    .ok_or_else(|| row.error(format_args!("unmapped route {route}")))?;
+                row.check(!spawns.contains_key(&uid), "duplicate uid")?;
+                order.push(uid);
+                spawns.insert(
+                    uid,
+                    Spawn {
+                        frame: row.frame(),
+                        key: key.into(),
+                        route_index,
+                        position,
+                    },
+                );
+                inner.insert(uid, row);
+            }
+            6 => {
+                let spawn = spawns
+                    .get(&uid)
+                    .ok_or_else(|| row.error("no matching 5-argument CreateEnemy"))?;
+                row.check(
+                    (
+                        spawn.frame,
+                        spawn.key.as_str(),
+                        spawn.route_index as i64,
+                        spawn.position,
+                    ) == (row.frame(), key, route, position)
+                        && inner[&uid].at() == row.at()
+                        && outer.insert(uid, row).is_none(),
+                    "expected one matching 6-argument CreateEnemy",
+                )?;
+            }
+            n => return Err(row.error(format_args!("arity {n}"))),
+        }
+    }
+    if outer.len() != spawns.len() || spawns.len() != enemies {
+        return Err(format!(
+            "{} CreateEnemy pairs for {} of {enemies} Enemy allocations",
+            outer.len(),
+            spawns.len()
+        )
+        .into());
+    }
+
+    let mut feet = HashSet::new();
+    for row in b.rows("foot") {
+        let uid: u32 = row.num(5)?;
+        let create = inner
+            .get(&uid)
+            .ok_or_else(|| row.error("foot without CreateEnemy"))?;
+        row.check(
+            feet.insert(uid) && row.at() == create.at() && row.seq() < create.seq(),
+            "expected one foot before its CreateEnemy, same frame and phase",
+        )?;
+        records.push(row.record(Event::Foot {
+            uid,
+            offset: row.words(8)?,
+        })?);
+    }
+    if feet.len() != spawns.len() {
+        return Err(format!("{} feet for {} spawns", feet.len(), spawns.len()).into());
+    }
+
+    let spawn_outs = b.rows("spawnOut");
+    if spawn_outs.len() != order.len() || b.spawn_returns.len() != order.len() {
+        return Err(format!(
+            "{} spawnOut and {} _DoSpawn resumes for {} CreateEnemy pairs",
+            spawn_outs.len(),
+            b.spawn_returns.len(),
+            order.len()
+        )
+        .into());
+    }
+    for ((row, after), uid) in spawn_outs.iter().zip(&b.spawn_returns).zip(&order) {
+        let create = outer[uid];
+        row.check(
+            row.num::<u32>(5)? == *uid && create.at() == row.at() && create.seq() < row.seq(),
+            format_args!(
+                "spawnOut must follow CreateEnemy seq {} with its uid, frame and phase",
+                create.seq()
+            ),
+        )?;
+        let spawn = &spawns[uid];
+        records.push(after.record(Event::Spawn {
+            uid: *uid,
+            prefab_key: spawn.key.clone(),
+            route_index: spawn.route_index,
+            position: spawn.position,
+            counts: after.counts()?,
+        })?);
+    }
+
+    for row in b.rows("sample") {
+        let uid = row.num(5)?;
+        row.check(spawns.contains_key(&uid), "sample of an unspawned uid")?;
+        records.push(row.record(Event::Tick {
+            uid,
+            state: row.num(6)?,
+            cursor_index: row.num(7)?,
+            position: row.words(8)?,
+            velocity: row.words(9)?,
+        })?);
+    }
+
+    let leaks = (
+        b.rows("FinishMe"),
+        b.rows("OnFinish"),
+        b.rows("SetLifePoint"),
+        b.rows("lifeOut"),
+    );
+    if [leaks.1.len(), leaks.2.len(), leaks.3.len()] != [leaks.0.len(); 3] {
+        return Err("unequal FinishMe, OnFinish, SetLifePoint and lifeOut counts".into());
+    }
+    let mut last = 0;
+    let mut finished = HashSet::new();
+    for (((leak, enter), change), after) in leaks.0.iter().zip(leaks.1).zip(leaks.2).zip(leaks.3) {
+        let uid: u32 = leak.num(5)?;
+        let life = after.life(5)?;
+        after.check(
+            spawns.contains_key(&uid)
+                && finished.insert(uid)
+                && leak.num::<i64>(6)? == 1
+                && enter.slice(5..7)? == json!([uid, 1])
+                && change.slice(5..7)? == json!([life, 0])
+                && last < leak.seq()
+                && leak.seq() < enter.seq()
+                && enter.seq() < change.seq()
+                && change.seq() < after.seq()
+                && [leak, enter, change].iter().all(|r| r.at() == after.at()),
+            format_args!("expected FinishMe(reason 1) -> OnFinish -> SetLifePoint({life}, 0) -> lifeOut of one spawned uid {uid}"),
+        )?;
+        last = after.seq();
+        records.push(after.record(Event::Finish {
+            uid,
+            position: leak.words(9)?,
+            counts: after.counts()?,
+            life,
+        })?);
+    }
+
+    let recycles = (b.rows("OnRecycle"), b.rows("_OnEnemyRecycled"));
+    if recycles.0.len() != recycles.1.len() {
+        return Err("unequal OnRecycle and _OnEnemyRecycled counts".into());
+    }
+    let mut last = 0;
+    let mut recycled = HashSet::new();
+    for (row, after) in recycles.0.iter().zip(recycles.1) {
+        after.check(
+            last < row.seq()
+                && row.seq() < after.seq()
+                && row.at() == after.at()
+                && after.str(7)? == "Enemy",
+            format_args!(
+                "expected OnRecycle seq {} then _OnEnemyRecycled for an Enemy",
+                row.seq()
+            ),
+        )?;
+        last = after.seq();
+        // Loading recycles one temporary instance per template before StartGame.
+        if row.seq() < start.seq() {
+            row.check(
+                row.phase()?.is_none(),
+                "expected a temporary recycle before the first tick",
+            )?;
+            continue;
+        }
+        let uid = row.num(5)?;
+        row.check(
+            spawns.contains_key(&uid) && recycled.insert(uid),
+            "expected one recycle of a spawned uid",
+        )?;
+        records.push(after.record(Event::Recycle {
+            uid,
+            counts: after.counts()?,
+        })?);
+    }
+
+    for row in b.rows("wave") {
+        records.push(row.record(Event::Wave {
+            index: row.num(5)?,
+            start: true,
+        })?);
+    }
+    for row in b.rows("post") {
+        match row.num::<i64>(6)? {
+            0 => {}
+            1 => records.push(row.record(Event::Wave {
+                index: row.num(5)?,
+                start: false,
+            })?),
+            n => return Err(row.error(format_args!("post entering {n}, expected 0 or 1"))),
+        }
+    }
+    for row in b.rows("dispatchAction") {
+        let item = row.get(8)?;
+        let action_type = item
+            .get(0)
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| row.error("field 8: expected the action type first"))?;
+        records.push(row.record(Event::Action {
+            wave: row.num(5)?,
+            fragment: row.num(6)?,
+            queue_index: row.num(7)?,
+            action_type,
+        })?);
+    }
+    records.push(end.record(Event::FinishGame {
+        result: outcome.0,
+        life: end.life(7)?,
+        counts: end.counts()?,
+    })?);
+
+    records.sort_unstable_by_key(|&(seq, _)| seq);
+    if let Some(pair) = records.windows(2).find(|w| w[0].1.frame > w[1].1.frame) {
+        return Err(format!("frame decreases at seq {}", pair[1].0).into());
+    }
+    Ok(Trace {
+        header: Header {
+            stage_id: b.stage.into(),
+            seed,
+            counter,
+        },
+        records: records.into_iter().map(|(_, record)| record).collect(),
+    })
+}
+
+/// Validates every input before replacing the `.trace` files of `dir`, which holds nothing else.
+fn rewrite(dir: &Path, files: &[(String, String)]) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    let mut stale = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if !path.is_file() || path.extension() != Some("trace".as_ref()) {
+            return Err(format!(
+                "{}: the reference directory holds only .trace files",
+                path.display()
+            )
+            .into());
+        }
+        stale.push(path);
+    }
+    for path in stale {
+        fs::remove_file(path)?;
+    }
+    for (name, text) in files {
+        fs::write(dir.join(name), text)?;
+    }
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let [root, out] = args.as_slice() else {
+        return Err("usage: extract <raw root> <reference dir>".into());
+    };
+    let mut files = Vec::new();
+    for (run, stages) in RUNS {
+        let path = Path::new(root).join(run).join("probe/events.jsonl");
+        let battles = read_run(&path, stages).map_err(|e| format!("{}: {e}", path.display()))?;
+        for (i, battle) in battles.iter().enumerate() {
+            let context = |e: Box<dyn Error>| format!("{run} battle {i} {}: {e}", battle.stage);
+            let trace = project(battle).map_err(context)?;
+            let text = trace.to_string();
+            // The grammar owner must read back exactly what it wrote.
+            if Trace::parse(&text).map_err(|e| context(e.into()))? != trace {
+                return Err(context("the written trace parses differently".into()).into());
+            }
+            files.push((format!("{run}.{i}.{}.trace", battle.stage), text));
+        }
+    }
+    rewrite(Path::new(out), &files)
+}

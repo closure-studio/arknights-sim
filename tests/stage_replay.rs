@@ -5,91 +5,107 @@ use arknights_sim::engine::{
     GameResult::{Lose, Win},
     Phase, SchedulerCounts, TickEvent,
 };
-use arknights_sim::trace::{Difference, Event, Header, Kind, Record, Trace, compare};
-use common::replay::{E2, SEED, advance_to, demon, pool_battle, recorded, scenario, slime, stage};
-use common::{PREFABS, STORY, fnv1a64};
+use arknights_sim::trace::{Difference, Event, Kind, Record, ReplayError, Trace, replay};
+use common::replay::{E2, advance_to, demon, pool_battle, recorded, scenario, slime, stage};
+use common::{MIRROR, PREFABS, STORY};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use Phase::{CoroutineSimulateTick as P7, ObjectFixedUpdate as P3};
 
-// Addendum:339–352,370; errata 1:163 (common SEED). Last F and phase: local reference.
-// Local E0 digests: stage, counter, outcome, remaining life, frame, phase, records, record FNV.
-type Pin = (&'static str, u32, GameResult, i32, u32, Phase, usize, u64);
-#[rustfmt::skip] // Keep the fourteen local E0 rows directly comparable.
-const PINS: [Pin; 14] = [
-    ("main_00-01", 26, Win, 9, 2620, P7, 7187, 0x36378a58268edee5),
-    ("main_00-02", 26, Win, 1, 3958, P7, 8422, 0x3476ad8c7b484f81),
-    ("main_00-04", 27, Lose, 0, 3689, P3, 11243, 0x838ecc2f200e54fd),
-    ("main_00-05", 85, Lose, 0, 2839, P3, 9678, 0x3da5abbb5f766d86),
-    ("main_00-09", 75, Lose, 0, 1387, P3, 11349, 0x22df1b06b0eefd18),
-    ("main_00-10", 29, Lose, 0, 1457, P3, 5241, 0xf11cda1f7425d79a),
-    ("main_01-01", 146, Lose, 0, 1940, P3, 4829, 0x115511952a3efd12),
-    ("main_01-09", 28, Lose, 0, 2335, P3, 7894, 0x6dba01918acd3a6f),
-    ("main_02-01", 87, Lose, 0, 1662, P3, 8241, 0xfabf48bc20b0bd86),
-    ("main_04-02", 29, Lose, 0, 1804, P3, 6418, 0x0f2529f926014968),
-    ("main_06-01", 136, Lose, 0, 1820, P3, 4414, 0x0ee89281a0c94162),
-    ("wk_armor_1", 139, Lose, 0, 2213, P3, 15380, 0xf33d396470e69fef),
-    ("wk_armor_2", 179, Lose, 0, 2175, P3, 10114, 0xc59f8505d7669aa8),
-    ("wk_melee_1", 189, Lose, 0, 2299, P3, 7422, 0xe19f3db7bd4472dc),
-];
+const REFERENCES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/references");
 
-// E1, K1 and T1 share the same immutable simulated battles, not a second set of fixtures.
-static RUNS: LazyLock<BTreeMap<&str, BattleController>> = LazyLock::new(|| {
-    PINS.map(|(id, counter, _, _, end, ..)| {
-        let mut battle = recorded(stage(id), counter);
-        finish(&mut battle, end);
-        (id, battle)
-    })
-    .into()
+/// Every committed reference, in file name order.
+static CASES: LazyLock<Vec<(PathBuf, Trace)>> = LazyLock::new(|| {
+    let mut paths: Vec<_> = fs::read_dir(REFERENCES)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    paths.sort_unstable();
+    assert!(!paths.is_empty(), "no references in {REFERENCES}");
+    paths
+        .into_iter()
+        .map(|path| {
+            let text = fs::read_to_string(&path).unwrap();
+            let trace = Trace::parse(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            (path, trace)
+        })
+        .collect()
 });
 
 #[test]
-fn e1_native_battles_match_through_the_last_record() {
-    for (id, counter, result, life, end, phase, count, pin) in PINS {
-        let battle = &RUNS[id];
-        let game = battle.game().unwrap();
-        assert_eq!(game.result(), Some(result), "{id} expected finish F{end}");
-        assert_eq!(game.life_point(), life, "{id} life");
-        let records = battle.trace().unwrap();
-        let trace = Trace {
-            header: Header {
-                stage_id: id.into(),
-                seed: SEED,
-                counter,
-            },
-            records: records.to_vec(),
-        };
-        let last = records.last().unwrap_or_else(|| panic!("{id} empty trace"));
-        assert_eq!(last.frame, end, "{id} last frame");
-        assert_eq!(last.phase, Some(phase), "{id} F{end}");
-        assert_eq!(records.len(), count, "{id} records");
-        let text = trace.to_string();
-        // Addendum G4: include the first F and the final LF, never the input header.
-        let start = text
-            .find("\nF ")
-            .unwrap_or_else(|| panic!("{id} missing F"))
-            + 1;
-        let hash = fnv1a64(&text.as_bytes()[start..]);
-        assert_eq!(hash, pin, "{id} record text {hash:016x} != {pin:016x}");
-        let parsed = Trace::parse(&text).unwrap_or_else(|e| panic!("{id}: {e}"));
-        assert!(parsed == trace, "{id} parsed trace");
-        assert!(parsed.to_string() == text, "{id} Display round trip");
-        assert_eq!(battle.fixed_frame_cnt(), end, "{id} finish frame");
+fn every_reference_replays_to_its_last_record_without_difference() {
+    for (path, reference) in CASES.iter() {
+        if let Err(error) = replay(reference, &MIRROR, &PREFABS) {
+            panic!("{}: {error}", path.display());
+        }
+    }
+}
+
+#[test]
+fn a_changed_reference_bit_is_the_first_replay_difference() {
+    let (path, reference) = &CASES[0];
+    let mut changed = reference.clone();
+    let (index, record) = changed
+        .records
+        .iter_mut()
+        .enumerate()
+        .find(|(_, r)| matches!(r.event, Event::Foot { .. }))
+        .unwrap_or_else(|| panic!("{}: no foot record", path.display()));
+    let Event::Foot { uid, offset } = &mut record.event else {
+        unreachable!()
+    };
+    let native = offset.1;
+    offset.1 ^= 1;
+    let expected = Difference {
+        ordinal: index + 1,
+        frame: record.frame,
+        phase: record.phase,
+        kind: Kind::Foot,
+        uid: Some(*uid),
+        field: "offset.y",
+        expected: format!("{:08x}", offset.1),
+        actual: format!("{native:08x}"),
+    };
+    match replay(&changed, &MIRROR, &PREFABS) {
+        Err(ReplayError::Difference(difference)) => assert_eq!(difference, expected),
+        other => panic!(
+            "{}: expected a foot difference, got {other:?}",
+            path.display()
+        ),
+    }
+}
+
+#[test]
+fn a_battle_without_a_result_by_the_last_reference_frame_is_unfinished() {
+    let (path, reference) = &CASES[0];
+    let mut prefix = reference.clone();
+    // Whole frames only: the simulator also records the rest of the last frame.
+    prefix.records.retain(|r| r.frame <= 100);
+    let end = prefix.records.last().unwrap().frame;
+    match replay(&prefix, &MIRROR, &PREFABS) {
+        Err(ReplayError::Unfinished { frame }) if frame == end => {}
+        other => panic!(
+            "{}: expected unfinished at F{end}, got {other:?}",
+            path.display()
+        ),
     }
 }
 
 #[test]
 #[should_panic(expected = "on_tick called after the game finished at frame 2620")]
-fn e1_cannot_tick_after_the_winning_frame() {
-    // fin:792, arb:426, addendum:339.
-    RUNS["main_00-01"].clone().on_tick(|_, _| {});
+fn cannot_tick_after_the_winning_frame() {
+    let mut battle = recorded(stage("main_00-01"), 26);
+    finish(&mut battle, 2620);
+    battle.on_tick(|_, _| {});
 }
 
 #[test]
-fn e1_lethal_frame_still_reaches_late_update() {
-    // arb:422; addendum:341. The last enemy leaks, so the trace alone cannot see phase 9.
+fn lethal_frame_still_reaches_late_update() {
+    // The last enemy leaks, so its trace alone cannot show that phase 9 still runs.
     let mut battle = recorded(stage("main_00-04"), 27);
     advance_to(&mut battle, 3688);
     let mut late = None;
@@ -102,11 +118,11 @@ fn e1_lethal_frame_still_reaches_late_update() {
 }
 
 #[test]
-fn k1_admitted_signatures_and_components_are_witnessed_by_spawns() {
-    // Addendum:373(a). Never infer the replayed set from the loader or the level files.
-    let replayed: BTreeSet<_> = RUNS
-        .values()
-        .flat_map(|b| b.trace().unwrap())
+fn admitted_signatures_and_components_are_witnessed_by_native_spawns() {
+    // The witnessed set comes from the native references, never from the loader or the levels.
+    let replayed: BTreeSet<_> = CASES
+        .iter()
+        .flat_map(|(_, reference)| &reference.records)
         .filter_map(|r| match &r.event {
             Event::Spawn { prefab_key, .. } => Some(prefab_key.as_str()),
             _ => None,
@@ -115,9 +131,9 @@ fn k1_admitted_signatures_and_components_are_witnessed_by_spawns() {
     for key in &replayed {
         PREFABS
             .admit_enemy(key)
-            .unwrap_or_else(|e| panic!("K1(a) {key}: {e}"));
+            .unwrap_or_else(|e| panic!("{key}: {e}"));
     }
-    // fin:876–887,913–914: read the signature directly from schema slots, not the loader's rendered input.
+    // Read the signature directly from schema slots, not through the loader.
     let schema: Vec<Value> = serde_json::from_slice(
         &std::fs::read(format!("{}/schema.json", common::PREFAB_DIR)).unwrap(),
     )
@@ -175,41 +191,15 @@ fn k1_admitted_signatures_and_components_are_witnessed_by_spawns() {
         classes.extend(components);
     }
     for (key, (signature, components)) in &admitted {
-        assert!(signatures.contains(signature), "K1(b) {key} {signature:?}");
+        assert!(signatures.contains(signature), "{key} {signature:?}");
         for class in components {
-            assert!(classes.contains(class), "K1(b) {key} {class}");
+            assert!(classes.contains(class), "{key} {class}");
         }
     }
-    // Addendum:357,373(c); errata 1:158–163.
-    assert_eq!(replayed.len(), 16, "K1(c) replayed");
-    assert_eq!(signatures.len(), 4, "K1(c) signatures");
-    assert_eq!(classes.len(), 23, "K1(c) classes");
-    assert_eq!(admitted.len() - replayed.len(), 113, "K1(c) constants only");
-}
-
-#[test]
-fn t1_g_one_foot_bit_reports_the_first_difference() {
-    // Addendum:372(g), fin:1079. Local reference: record 6197 (errata 1:53–56).
-    let actual = RUNS["main_04-02"].trace().unwrap();
-    let mut expected = actual.to_vec();
-    let Event::Foot { offset, .. } = &mut expected[6196].event else {
-        panic!("main_04-02 record 6197 is not a foot")
-    };
-    offset.1 ^= 1;
-    assert_eq!(
-        compare(&expected, actual),
-        Some(Difference {
-            ordinal: 6197,
-            frame: 1753,
-            phase: Some(P7),
-            kind: Kind::Foot,
-            uid: Some(41),
-            field: "offset.y",
-            expected: "be4e6451".into(),
-            actual: "be4e6450".into(),
-        }),
-        "main_04-02 F1753 foot 41"
-    );
+    assert_eq!(replayed.len(), 16, "replayed");
+    assert_eq!(signatures.len(), 4, "signatures");
+    assert_eq!(classes.len(), 23, "classes");
+    assert_eq!(admitted.len() - replayed.len(), 113, "constants only");
 }
 
 fn finish(battle: &mut BattleController, end: u32) {
