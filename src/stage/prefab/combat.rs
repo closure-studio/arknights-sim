@@ -2,6 +2,16 @@ use super::*;
 use crate::entity::{Attack, Combat, Shot};
 
 type Problem = (&'static str, &'static str);
+
+// Projectile key, operator-owned, arts damage.
+const PROJECTILES: &[(&str, bool, bool)] = &[
+    ("projectile_arrow", true, false),
+    ("projectile_magic_ball", true, true),
+    ("projectile_crossbow", false, false),
+    ("projectile_mocock", false, false),
+    ("projectile_enemy_magic_ball", false, true),
+    ("projectile_lunmag", false, true),
+];
 pub(super) type Flight = std::result::Result<(f32, bool), Problem>;
 #[derive(Default)]
 pub(super) struct AttackData {
@@ -139,6 +149,30 @@ pub(super) fn flight(h: &Hierarchy<'_>) -> Flight {
         .map(|speed| (speed, tracks_height))
         .ok_or(("_speed", "require finite positive speed"))
 }
+fn clips<'a>(
+    file: &'a Path,
+    v: &'a Value,
+    name: &'static str,
+) -> impl Iterator<Item = Option<f32>> + 'a {
+    v["animations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(move |c| c[0] == name)
+        .map(|clip| {
+            Field::root(file, &clip[1])
+                .bits()
+                .map(f32::from_bits)
+                .ok()
+                .filter(|t| t.is_finite() && *t > 0.)
+        })
+}
+
+pub(super) fn valid_start(file: &Path, v: &Value) -> bool {
+    let mut starts = clips(file, v, "Start");
+    matches!((starts.next(), starts.next()), (Some(Some(_)), None))
+}
+
 impl AttackData {
     pub(super) fn unit(&mut self, h: &Hierarchy<'_>, character: bool) {
         if let Err(e) = self.ability(h, character) {
@@ -169,6 +203,24 @@ impl AttackData {
             })
             .filter(|v| v.is_finite() && *v > 0.)
             .ok_or(("m_Radius", "require a positive root trigger radius"))?;
+        let a = self.attack_component(h, character)?;
+        let ranged = a.name.ends_with(".RangedAttack");
+        if ranged {
+            self.projectile(&a.data, character)?;
+        }
+        a.data
+            .flags(&[("_damageType", if self.arts { 2 } else { 1 })])?;
+        if !character && !ranged {
+            return Ok(());
+        }
+        self.selector(h, a.owner, ranged, character)
+    }
+
+    fn attack_component<'h, 'a>(
+        &mut self,
+        h: &'h Hierarchy<'a>,
+        character: bool,
+    ) -> std::result::Result<&'h Component<'a>, Problem> {
         let mut attacks = h.components.values().filter(|c| {
             matches!(
                 c.name,
@@ -225,52 +277,50 @@ impl AttackData {
             .map(f32::from_bits)
             .filter(|v| v.is_finite() && *v != 0.)
             .ok_or(("_maxAnimScale", "require finite nonzero cap"))?;
-        let ranged = a.name.ends_with(".RangedAttack");
-        if ranged {
-            d.flags(&[
-                ("_mountPointType", 2),
-                ("_waitForProjectileInvalid", 0),
-                ("_projectileDestination", 0),
-                ("_useMountGroup", 0),
-                ("_useCachedAtkOnly", 0),
-                ("_transferSource", 0),
-                ("_fireAttackFinishWhenProjectileInvalid", 0),
-            ])?;
-            let keys: &[&'static str] = if character {
-                &["projectile_arrow", "projectile_magic_ball"]
-            } else {
-                &[
-                    "projectile_crossbow",
-                    "projectile_mocock",
-                    "projectile_enemy_magic_ball",
-                    "projectile_lunmag",
-                ]
-            };
-            let key = d.value("_projectileKey").and_then(Value::as_str);
-            let rule = if character {
-                "require projectile_arrow or projectile_magic_ball"
-            } else {
-                "require projectile_crossbow, projectile_mocock, projectile_enemy_magic_ball or projectile_lunmag"
-            };
-            self.projectile = Some(
-                keys.iter()
-                    .copied()
-                    .find(|&k| Some(k) == key)
-                    .ok_or(("_projectileKey", rule))?,
-            );
-        }
-        self.arts = matches!(
-            self.projectile,
-            Some("projectile_magic_ball" | "projectile_enemy_magic_ball" | "projectile_lunmag")
-        );
-        d.flags(&[("_damageType", if self.arts { 2 } else { 1 })])?;
-        if !character && !ranged {
-            return Ok(());
-        }
+        Ok(a)
+    }
+
+    fn projectile(
+        &mut self,
+        d: &Slot<'_, '_>,
+        character: bool,
+    ) -> std::result::Result<(), Problem> {
+        d.flags(&[
+            ("_mountPointType", 2),
+            ("_waitForProjectileInvalid", 0),
+            ("_projectileDestination", 0),
+            ("_useMountGroup", 0),
+            ("_useCachedAtkOnly", 0),
+            ("_transferSource", 0),
+            ("_fireAttackFinishWhenProjectileInvalid", 0),
+        ])?;
+        let key = d.value("_projectileKey").and_then(Value::as_str);
+        let rule = if character {
+            "require projectile_arrow or projectile_magic_ball"
+        } else {
+            "require projectile_crossbow, projectile_mocock, projectile_enemy_magic_ball or projectile_lunmag"
+        };
+        let &(key, operator, arts) = PROJECTILES
+            .iter()
+            .find(|&&(k, operator, _)| Some(k) == key && operator == character)
+            .ok_or(("_projectileKey", rule))?;
+        self.projectile = Some(key);
+        self.arts = arts;
+        self.aerial = operator && !arts;
+        Ok(())
+    }
+
+    fn selector(
+        &self,
+        h: &Hierarchy<'_>,
+        owner: usize,
+        ranged: bool,
+        character: bool,
+    ) -> std::result::Result<(), Problem> {
         let children = h
             .components
             .values()
-            .filter(|c| h.nodes[c.owner].parent == Some(a.owner));
+            .filter(|c| h.nodes[c.owner].parent == Some(owner));
         let mut triggers = children
             .clone()
             .filter(|c| c.name.ends_with(".SelectorTrigger"));
@@ -282,7 +332,6 @@ impl AttackData {
             ("_minTargetNum", 1),
             ("_overrideSearchTargetTick", -1),
         ])?;
-        self.aerial = self.projectile == Some("projectile_arrow");
         let class = if !ranged {
             "BlockedOrAdvancedSelector"
         } else if self.aerial {
@@ -360,17 +409,9 @@ impl AttackData {
     }
     pub(super) fn spine(&mut self, file: &Path, v: &Value) {
         let mut seen = false;
-        for clip in v["animations"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|c| c[0] == "Attack")
-        {
-            let time = Field::root(file, &clip[1]).bits().map(f32::from_bits);
+        for time in clips(file, v, "Attack") {
             if std::mem::replace(&mut seen, true)
-                || !time.is_ok_and(|t| {
-                    t > 0. && t.is_finite() && self.clip.replace(t).is_none_or(|old| old == t)
-                })
+                || !time.is_some_and(|t| self.clip.replace(t).is_none_or(|old| old == t))
             {
                 self.invalid.get_or_insert((
                     "Attack.duration",
@@ -380,6 +421,11 @@ impl AttackData {
         }
     }
     pub(super) fn bake(&mut self, file: &Path, v: &Value) {
+        self.events(file, v);
+        self.mount_points(file, v);
+    }
+
+    fn events(&mut self, file: &Path, v: &Value) {
         let mut faces = BTreeSet::new();
         for event in v["events"]
             .as_array()
@@ -414,6 +460,9 @@ impl AttackData {
                 "require Default or both Front and Back OnAttack",
             ));
         }
+    }
+
+    fn mount_points(&mut self, file: &Path, v: &Value) {
         for m in v["mountPoints"]
             .as_array()
             .into_iter()

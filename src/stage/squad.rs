@@ -252,6 +252,75 @@ fn bracket<'a>(
     Ok((&rows[lo]["data"], &rows[hi]["data"], t))
 }
 
+fn locked_talents(
+    m: &Member,
+    c: &Value,
+    fail: impl Fn(&str, &'static str) -> super::LoadError,
+) -> Result<()> {
+    let talents = c["talents"]
+        .as_array()
+        .ok_or_else(|| fail("talents", "require a talent array"))?;
+    for (i, talent) in talents.iter().enumerate() {
+        let candidates = talent["candidates"].as_array().ok_or_else(|| {
+            fail(
+                &format!("talents[{i}].candidates"),
+                "require a candidate array",
+            )
+        })?;
+        for (j, candidate) in candidates.iter().enumerate() {
+            let path = format!("talents[{i}].candidates[{j}]");
+            let unlock = &candidate["unlockCondition"];
+            let threshold = |value: &Value, field: &str| {
+                value.as_u64().ok_or_else(|| {
+                    fail(&format!("{path}.{field}"), "require a nonnegative integer")
+                })
+            };
+            let phase = threshold(&unlock["phase"], "unlockCondition.phase")?;
+            let level = threshold(&unlock["level"], "unlockCondition.level")?;
+            let rank = threshold(&candidate["requiredPotentialRank"], "requiredPotentialRank")?;
+            if (m.phase as u64, m.level as u64) >= (phase, level) && u64::from(m.potential) >= rank
+            {
+                return Err(fail(
+                    &path,
+                    "unlocked talent unsupported; require phase/level below unlockCondition or potential below requiredPotentialRank",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn attributes_at(
+    m: &Member,
+    c: &Value,
+    phase: &Value,
+    favor: &Value,
+    file: &Path,
+) -> Result<[f32; Panel::LEN]> {
+    let (step, _, _) = bracket(&favor["favorFrames"], m.favor, file, "favorFrames")?;
+    let trust = integer(&step["battlePhase"], file, "battlePhase")?;
+    let mut a = attributes();
+    for (frames, level, delta) in [
+        (&phase["attributesKeyFrames"], m.level, false),
+        (&c["favorKeyFrames"], trust, true),
+    ] {
+        if delta && frames.is_null() {
+            continue;
+        }
+        let (lo, hi, t) = bracket(frames, level, file, "attributesKeyFrames")?;
+        for &(i, name) in FIELDS {
+            if i >= 31 && lo.get(name).is_none() {
+                continue;
+            }
+            let x = number(&lo[name], file, name)?;
+            let y = number(&hi[name], file, name)?;
+            let v = write(i, x + (y - x) * t);
+            a[i] = if delta { write(i, a[i] + v) } else { v };
+        }
+    }
+    Ok(a)
+}
+
 fn operator(
     m: &Member,
     table: &Value,
@@ -284,60 +353,11 @@ fn operator(
     if !(1..=integer(&phase["maxLevel"], file, "maxLevel")?).contains(&m.level) {
         return Err(fail("level", "require 1 through phase maxLevel"));
     }
-    let talents = c["talents"]
-        .as_array()
-        .ok_or_else(|| fail("talents", "require a talent array"))?;
-    for (i, talent) in talents.iter().enumerate() {
-        let candidates = talent["candidates"].as_array().ok_or_else(|| {
-            fail(
-                &format!("talents[{i}].candidates"),
-                "require a candidate array",
-            )
-        })?;
-        for (j, candidate) in candidates.iter().enumerate() {
-            let path = format!("talents[{i}].candidates[{j}]");
-            let unlock = &candidate["unlockCondition"];
-            let threshold = |value: &Value, field: &str| {
-                value.as_u64().ok_or_else(|| {
-                    fail(&format!("{path}.{field}"), "require a nonnegative integer")
-                })
-            };
-            let phase = threshold(&unlock["phase"], "unlockCondition.phase")?;
-            let level = threshold(&unlock["level"], "unlockCondition.level")?;
-            let rank = threshold(&candidate["requiredPotentialRank"], "requiredPotentialRank")?;
-            if (m.phase as u64, m.level as u64) >= (phase, level) && u64::from(m.potential) >= rank
-            {
-                return Err(fail(
-                    &path,
-                    "unlocked talent unsupported; require phase/level below unlockCondition or potential below requiredPotentialRank",
-                ));
-            }
-        }
-    }
+    locked_talents(m, c, fail)?;
     if m.favor < 0 {
         return Err(fail("favor", "require nonnegative trust points"));
     }
-    let (step, _, _) = bracket(&favor["favorFrames"], m.favor, file, "favorFrames")?;
-    let trust = integer(&step["battlePhase"], file, "battlePhase")?;
-    let mut a = attributes();
-    for (frames, level, delta) in [
-        (&phase["attributesKeyFrames"], m.level, false),
-        (&c["favorKeyFrames"], trust, true),
-    ] {
-        if delta && frames.is_null() {
-            continue;
-        }
-        let (lo, hi, t) = bracket(frames, level, file, "attributesKeyFrames")?;
-        for &(i, name) in FIELDS {
-            if i >= 31 && lo.get(name).is_none() {
-                continue;
-            }
-            let x = number(&lo[name], file, name)?;
-            let y = number(&hi[name], file, name)?;
-            let v = write(i, x + (y - x) * t);
-            a[i] = if delta { write(i, a[i] + v) } else { v };
-        }
-    }
+    let a = attributes_at(m, c, phase, favor, file)?;
     p.check_operator(&m.character)?;
     Ok(Operator {
         member: m.clone(),
@@ -361,6 +381,110 @@ fn operator(
         born: Fp::from(1),
         placement,
     })
+}
+
+fn request(
+    op: &Operation,
+    squad: &[Operator],
+    stage: &Stage,
+    map: &Value,
+    file: &Path,
+    previous: Fp,
+) -> Result<Request> {
+    let index = squad
+        .iter()
+        .position(|o| o.member.card == op.card)
+        .ok_or_else(|| unsupported(file, "operation.card", "require a squad card"))?;
+    let seconds = f32::from_bits(op.stamp);
+    let stamp = Fp::from_float(seconds);
+    if !(0.0..2147483648.).contains(&seconds) || stamp <= previous {
+        return Err(unsupported(
+            file,
+            "operation.stamp",
+            "require strictly increasing positive FP-representable f32 times",
+        ));
+    }
+
+    let tile = op.tile;
+    if !stage.map.contains(tile) || op.direction > 3 {
+        return Err(unsupported(
+            file,
+            "operation.tile/direction",
+            "require a map tile and direction 0..3",
+        ));
+    }
+    let command = match op.op {
+        0 => {
+            let t = map["map"][stage.map.height - 1 - tile.row as usize][tile.col as usize]
+                .as_u64()
+                .unwrap();
+            let build = integer(
+                &map["tiles"][t as usize]["buildableType"],
+                file,
+                "buildableType",
+            )?;
+            if build & squad[index].placement == 0 {
+                return Err(unsupported(
+                    file,
+                    "operation.tile",
+                    "require a buildable tile matching operator placement",
+                ));
+            }
+            let can_block =
+                match integer(&map["tiles"][t as usize]["heightType"], file, "heightType")? {
+                    0 => true,
+                    1 => false,
+                    _ => {
+                        return Err(unsupported(
+                            file,
+                            "heightType",
+                            "require ground (0) or highland (1)",
+                        ));
+                    }
+                };
+            Command::Spawn {
+                can_block,
+                tile,
+                direction: op.direction,
+            }
+        }
+        1 => Command::Withdraw,
+        _ => {
+            return Err(unsupported(
+                file,
+                "operation.op",
+                "require SPAWN (0) or WITHDRAW (1); SKILL is unsupported",
+            ));
+        }
+    };
+    Ok(Request {
+        stamp,
+        index,
+        command,
+    })
+}
+
+fn highland(data: &GameData, level_id: &str, operations: &[Request]) -> Result<f32> {
+    if !operations.iter().any(|r| {
+        matches!(
+            r.command,
+            Command::Spawn {
+                can_block: false,
+                ..
+            }
+        )
+    }) {
+        return Ok(0.);
+    }
+    let path = data.root.join("map_camera_views/summary.json");
+    let highland = Field {
+        file: &path,
+        path: format!("{level_id}._debug.highlandHeight"),
+        value: &json(&path)?[level_id]["_debug"]["highlandHeight"],
+    };
+    let height = highland.float()?;
+    highland.require(height >= 0., "require nonnegative highland height")?;
+    Ok(height)
 }
 
 impl Run {
@@ -419,80 +543,9 @@ impl Run {
         let mut previous = Fp::from(0);
         let map = &value["mapData"];
         for op in &input.operations {
-            let index = squad
-                .iter()
-                .position(|o| o.member.card == op.card)
-                .ok_or_else(|| unsupported(&file, "operation.card", "require a squad card"))?;
-            let seconds = f32::from_bits(op.stamp);
-            let stamp = Fp::from_float(seconds);
-            if !(0.0..2147483648.).contains(&seconds) || stamp <= previous {
-                return Err(unsupported(
-                    &file,
-                    "operation.stamp",
-                    "require strictly increasing positive FP-representable f32 times",
-                ));
-            }
-            previous = stamp;
-            let tile = op.tile;
-            if !stage.map.contains(tile) || op.direction > 3 {
-                return Err(unsupported(
-                    &file,
-                    "operation.tile/direction",
-                    "require a map tile and direction 0..3",
-                ));
-            }
-            let command = match op.op {
-                0 => {
-                    let t = map["map"][stage.map.height - 1 - tile.row as usize][tile.col as usize]
-                        .as_u64()
-                        .unwrap();
-                    let build = integer(
-                        &map["tiles"][t as usize]["buildableType"],
-                        &file,
-                        "buildableType",
-                    )?;
-                    if build & squad[index].placement == 0 {
-                        return Err(unsupported(
-                            &file,
-                            "operation.tile",
-                            "require a buildable tile matching operator placement",
-                        ));
-                    }
-                    let can_block = match integer(
-                        &map["tiles"][t as usize]["heightType"],
-                        &file,
-                        "heightType",
-                    )? {
-                        0 => true,
-                        1 => false,
-                        _ => {
-                            return Err(unsupported(
-                                &file,
-                                "heightType",
-                                "require ground (0) or highland (1)",
-                            ));
-                        }
-                    };
-                    Command::Spawn {
-                        can_block,
-                        tile,
-                        direction: op.direction,
-                    }
-                }
-                1 => Command::Withdraw,
-                _ => {
-                    return Err(unsupported(
-                        &file,
-                        "operation.op",
-                        "require SPAWN (0) or WITHDRAW (1); SKILL is unsupported",
-                    ));
-                }
-            };
-            operations.push(Request {
-                stamp,
-                index,
-                command,
-            });
+            let req = request(op, &squad, &stage, map, &file, previous)?;
+            previous = req.stamp;
+            operations.push(req);
         }
         if squad
             .iter()
@@ -504,27 +557,7 @@ impl Run {
                 "unreferenced member: require at least one operation per supplied card",
             ));
         }
-        let highland = if operations.iter().any(|r| {
-            matches!(
-                r.command,
-                Command::Spawn {
-                    can_block: false,
-                    ..
-                }
-            )
-        }) {
-            let path = data.root.join("map_camera_views/summary.json");
-            let highland = Field {
-                file: &path,
-                path: format!("{level_id}._debug.highlandHeight"),
-                value: &json(&path)?[&level_id]["_debug"]["highlandHeight"],
-            };
-            let height = highland.float()?;
-            highland.require(height >= 0., "require nonnegative highland height")?;
-            height
-        } else {
-            0.
-        };
+        let highland = highland(data, &level_id, &operations)?;
         Ok(Self {
             highland,
             stage,

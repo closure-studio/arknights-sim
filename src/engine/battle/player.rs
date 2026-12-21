@@ -1,8 +1,8 @@
 use super::{BattleController, Fp, Game, PlayerSide, Reason};
 use crate::engine::InstanceId;
-use crate::entity::{Character, Unit};
+use crate::entity::Character;
 use crate::stage::{
-    Run,
+    GridPosition, Run,
     squad::{Command, Request},
 };
 use crate::trace::Event;
@@ -195,11 +195,10 @@ impl BattleController {
             }
         }
         let i = req.index;
-        let g = self.running_game();
-        let card = &g.player.cards[i];
-        match (req.command, card.state) {
+        match (req.command, self.running_game().player.cards[i].state) {
             (Command::Withdraw, State::Using(id)) => {
                 self.withdraw(id);
+                true
             }
             (
                 Command::Spawn {
@@ -208,59 +207,65 @@ impl BattleController {
                     can_block,
                 },
                 State::Ready,
-            ) => {
-                let op = &g.run.squad[i];
-                let mut panel = op.panel;
-                let price = i64::from(panel.cost()) * (2 + i64::from(card.finishes.min(2))) / 2;
-                let cost = price.clamp(0, i64::from(g.run.cap)) as i32;
-                if g.player.cost < cost {
-                    return false;
-                }
-                let occupied = g.deployed().count();
-                if occupied >= g.run.limit {
-                    return false;
-                }
-                panel.0[crate::engine::Panel::COST] = Fp::from(cost).raw_value();
-                let height = if can_block { 0. } else { g.run.highland };
-                let born_remaining = op.born;
-                let attack = op.attack;
-                let card = op.member.card;
-                let id = self.allocate(PlayerSide::Default, None);
-                let uid = self.instance_uid(id);
-                self.record(Event::Allocate { uid });
-                let mut unit = self.new_unit(id, panel, Some(attack));
-                unit.back = direction == 0;
-                unit.left = direction == 3;
-                self.record_panels(uid, &unit, Some(i));
-                self.born_character(
-                    id,
-                    Character {
-                        unit,
-                        card: i,
-                        tile,
-                        direction,
-                        born_remaining,
-                        blocked: Vec::new(),
-                        search_in: 0,
-                        can_block,
-                        height,
-                        attacking: false,
-                    },
-                );
-                let c = self.character(id);
-                self.record(Event::Deploy {
-                    uid,
-                    card,
-                    row: c.tile.row,
-                    col: c.tile.col,
-                    direction: c.direction,
-                });
-                self.add_cost(-cost);
-                self.record(Event::CostMod { uid, delta: -cost });
-                self.set_card(i, State::Using(id));
-            }
-            _ => return false,
+            ) => self.deploy(i, tile, direction, can_block),
+            _ => false,
         }
+    }
+
+    fn deploy(&mut self, i: usize, tile: GridPosition, direction: u8, can_block: bool) -> bool {
+        let tracing = self.trace().is_some();
+        let g = self.running_game();
+        let card = &g.player.cards[i];
+        let op = &g.run.squad[i];
+        let mut panel = op.panel;
+        let price = i64::from(panel.cost()) * (2 + i64::from(card.finishes.min(2))) / 2;
+        let cost = price.clamp(0, i64::from(g.run.cap)) as i32;
+        if g.player.cost < cost {
+            return false;
+        }
+        let occupied = g.deployed().count();
+        if occupied >= g.run.limit {
+            return false;
+        }
+        panel.0[crate::engine::Panel::COST] = Fp::from(cost).raw_value();
+        let height = if can_block { 0. } else { g.run.highland };
+        let born_remaining = op.born;
+        let attack = op.attack;
+        let card = op.member.card;
+        let preset = tracing.then(|| op.member.character.clone());
+        let id = self.allocate(PlayerSide::Default, None);
+        let uid = self.instance_uid(id);
+        self.record(Event::Allocate { uid });
+        let mut unit = self.new_unit(id, panel, Some(attack));
+        unit.back = direction == 0;
+        unit.left = direction == 3;
+        self.record_panels(uid, &unit, preset);
+        self.born_character(
+            id,
+            Character {
+                unit,
+                card: i,
+                tile,
+                direction,
+                born_remaining,
+                blocked: Vec::new(),
+                search_in: 0,
+                can_block,
+                height,
+                attacking: false,
+            },
+        );
+        let c = self.character(id);
+        self.record(Event::Deploy {
+            uid,
+            card,
+            row: c.tile.row,
+            col: c.tile.col,
+            direction: c.direction,
+        });
+        self.add_cost(-cost);
+        self.record(Event::CostMod { uid, delta: -cost });
+        self.set_card(i, State::Using(id));
         true
     }
 
@@ -270,30 +275,6 @@ impl BattleController {
         self.add_cost(delta);
         self.record(Event::CostMod { uid, delta });
         self.finish_me(id, Reason::Withdraw);
-    }
-
-    pub(in crate::engine) fn record_panels(
-        &mut self,
-        uid: u32,
-        unit: &Unit,
-        operator: Option<usize>,
-    ) {
-        if self.trace().is_none() {
-            return;
-        }
-        self.record(Event::Init {
-            uid,
-            slots: Box::new(unit.panel),
-        });
-        if let Some(i) = operator {
-            let character = self.running_game().run.squad[i].member.character.clone();
-            self.record(Event::Preset { uid, character });
-        }
-        self.record(Event::Panel {
-            uid,
-            hp: unit.hp.raw_value(),
-            slots: Box::new(unit.panel),
-        });
     }
 
     pub(super) fn return_card(&mut self, i: usize) {

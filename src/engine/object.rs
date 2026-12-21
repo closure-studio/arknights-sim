@@ -241,6 +241,24 @@ impl BattleController {
             Payload::Plain(_) | Payload::Projectile(_) => unreachable!("expected a unit"),
         }
     }
+    pub(super) fn record_panels(&mut self, uid: u32, unit: &Unit, preset: Option<String>) {
+        if self.trace().is_none() {
+            return;
+        }
+        self.record(Event::Init {
+            uid,
+            slots: Box::new(unit.panel),
+        });
+        if let Some(character) = preset {
+            self.record(Event::Preset { uid, character });
+        }
+        self.record(Event::Panel {
+            uid,
+            hp: unit.hp.raw_value(),
+            slots: Box::new(unit.panel),
+        });
+    }
+
     pub(super) fn born_character(&mut self, id: InstanceId, c: Character) {
         self.born(id, |battle, id| {
             battle.object_manager.instances[id.0].payload = Payload::Character(c)

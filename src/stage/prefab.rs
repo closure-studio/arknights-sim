@@ -123,8 +123,9 @@ impl PrefabData {
             shots: BTreeMap::new(),
             attacks: BTreeMap::new(),
         };
-        let value = read::json(&data.manifest)?;
-        let mut m = Field::root(&data.manifest, &value).object()?;
+        let manifest = data.manifest.clone();
+        let value = read::json(&manifest)?;
+        let mut m = Field::root(&manifest, &value).object()?;
         let format = m.get("format")?;
         if format.string()? != "arknights-sim-prefab-data 1" {
             return Err(format.shape("arknights-sim-prefab-data 1"));
@@ -141,107 +142,112 @@ impl PrefabData {
             let (name, kind, key, digest) = entry(item, last)?;
             last = (name, key);
             let file = dir.join(name).join(format!("{key}.json"));
-            let (text, value) = checked(&file, digest)?;
-            let root = Field::root(&file, &value);
-            match kind {
-                RecordKind::Enemy => {
-                    let h = hierarchy(root, &schema)?;
-                    data.attacks.entry(key.into()).or_default().unit(&h, false);
-                    let verdict = admission::enemy(&h);
-                    data.enemies.insert(
-                        key.into(),
-                        Record {
-                            text,
-                            verdict,
-                            file,
-                        },
-                    );
-                }
-                RecordKind::Tile => {
-                    let verdict = admission::tile(key, &hierarchy(root, &schema)?);
-                    data.tiles.insert(
-                        key.into(),
-                        Record {
-                            text,
-                            verdict,
-                            file,
-                        },
-                    );
-                }
-                RecordKind::Prefab(asset) => {
-                    let h = hierarchy(root, &schema)?;
-                    if asset == AssetKind::Character
-                        && h.components
-                            .values()
-                            .any(|c| c.owner == 0 && matches!(c.kind, Kind::BasicCharacter))
-                    {
-                        data.attacks.entry(key.into()).or_default().unit(&h, true);
-                        data.basic_characters.insert(key.into());
-                    }
-                    if asset == AssetKind::Projectile {
-                        data.shots.insert(key.into(), combat::flight(&h));
-                    }
-                    if asset == AssetKind::Skin {
-                        if let Some(key) = key.strip_suffix("_defaultskin") {
-                            data.attacks
-                                .entry(key.into())
-                                .or_default()
-                                .graphic(&h, true);
-                        }
-                        let ids = h
-                            .components
-                            .values()
-                            .filter_map(|c| match c.kind {
-                                Kind::Skeleton(0, id) => Some(id),
-                                _ => None,
-                            })
-                            .collect();
-                        data.skins.insert(key.into(), ids);
-                    }
-                    data.assets.insert((asset, key.into()), text);
-                }
-                RecordKind::Data(asset) => {
-                    if asset == AssetKind::Bake {
-                        let key = key.strip_suffix("_defaultskin").unwrap_or(key);
-                        data.attacks
-                            .entry(key.into())
-                            .or_default()
-                            .bake(&file, &value);
-                    }
-                    if let (AssetKind::Spine, Some(id)) =
-                        (asset, value["skeletonDataAsset"]["pathID"].as_i64())
-                    {
-                        if let Some(key) = value["skeletonDataAsset"]["name"]
-                            .as_str()
-                            .and_then(|n| n.strip_suffix("_SkeletonData"))
-                        {
-                            data.attacks
-                                .entry(key.into())
-                                .or_default()
-                                .spine(&file, &value);
-                        }
-                        let mut clips = value["animations"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter(|c| c[0] == "Start");
-                        let valid = match (clips.next(), clips.next()) {
-                            (Some(clip), None) => Field::root(&file, &clip[1])
-                                .bits()
-                                .map(f32::from_bits)
-                                .is_ok_and(|v| v.is_finite() && v > 0.),
-                            _ => false,
-                        };
-                        data.starts
-                            .entry(id)
-                            .and_modify(|v| *v = false)
-                            .or_insert(valid);
-                    }
-                    data.assets.insert((asset, key.into()), text);
-                }
-            }
+            data.record(kind, key, file, digest, &schema)?;
         }
         Ok(data)
+    }
+
+    fn record(
+        &mut self,
+        kind: RecordKind,
+        key: &str,
+        file: PathBuf,
+        digest: Field<'_>,
+        schema: &BTreeMap<&str, Type<'_>>,
+    ) -> Result<()> {
+        let (text, value) = checked(&file, digest)?;
+        let root = Field::root(&file, &value);
+        match kind {
+            RecordKind::Enemy => {
+                let h = hierarchy(root, schema)?;
+                self.attacks.entry(key.into()).or_default().unit(&h, false);
+                let verdict = admission::enemy(&h);
+                self.enemies.insert(
+                    key.into(),
+                    Record {
+                        text,
+                        verdict,
+                        file,
+                    },
+                );
+            }
+            RecordKind::Tile => {
+                let verdict = admission::tile(key, &hierarchy(root, schema)?);
+                self.tiles.insert(
+                    key.into(),
+                    Record {
+                        text,
+                        verdict,
+                        file,
+                    },
+                );
+            }
+            RecordKind::Prefab(asset) => {
+                let h = hierarchy(root, schema)?;
+                self.record_prefab(asset, key, &h);
+                self.assets.insert((asset, key.into()), text);
+            }
+            RecordKind::Data(asset) => {
+                self.record_data(asset, key, &file, &value);
+                self.assets.insert((asset, key.into()), text);
+            }
+        }
+        Ok(())
+    }
+
+    fn record_prefab(&mut self, asset: AssetKind, key: &str, h: &Hierarchy<'_>) {
+        if asset == AssetKind::Character
+            && h.components
+                .values()
+                .any(|c| c.owner == 0 && matches!(c.kind, Kind::BasicCharacter))
+        {
+            self.attacks.entry(key.into()).or_default().unit(h, true);
+            self.basic_characters.insert(key.into());
+        }
+        if asset == AssetKind::Projectile {
+            self.shots.insert(key.into(), combat::flight(h));
+        }
+        if asset == AssetKind::Skin {
+            if let Some(key) = key.strip_suffix("_defaultskin") {
+                self.attacks.entry(key.into()).or_default().graphic(h, true);
+            }
+            let ids = h
+                .components
+                .values()
+                .filter_map(|c| match c.kind {
+                    Kind::Skeleton(0, id) => Some(id),
+                    _ => None,
+                })
+                .collect();
+            self.skins.insert(key.into(), ids);
+        }
+    }
+
+    fn record_data(&mut self, asset: AssetKind, key: &str, file: &Path, value: &Value) {
+        if asset == AssetKind::Bake {
+            let key = key.strip_suffix("_defaultskin").unwrap_or(key);
+            self.attacks
+                .entry(key.into())
+                .or_default()
+                .bake(file, value);
+        }
+        if let (AssetKind::Spine, Some(id)) = (asset, value["skeletonDataAsset"]["pathID"].as_i64())
+        {
+            if let Some(key) = value["skeletonDataAsset"]["name"]
+                .as_str()
+                .and_then(|n| n.strip_suffix("_SkeletonData"))
+            {
+                self.attacks
+                    .entry(key.into())
+                    .or_default()
+                    .spine(file, value);
+            }
+            let valid = combat::valid_start(file, value);
+            self.starts
+                .entry(id)
+                .and_modify(|v| *v = false)
+                .or_insert(valid);
+        }
     }
 
     pub(super) fn check_operator(&self, id: &str) -> Result<()> {
