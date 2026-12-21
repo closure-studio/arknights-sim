@@ -1,5 +1,5 @@
 use super::GridPosition;
-use crate::math::{Vec2, nds, nearest};
+use crate::math::{Vec2, nds, round_int};
 
 pub(super) const FOUR: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 
@@ -21,16 +21,9 @@ impl GridPosition {
 
     /// GridPosition.FromVectorPosition (RVA 0x4155E14).
     pub fn from_vector_position(x: f32, y: f32) -> Self {
-        fn cell(a: f32) -> i32 {
-            if a == f32::INFINITY {
-                i32::MIN
-            } else {
-                nearest(f64::from(a)) as i32
-            }
-        }
         Self {
-            row: cell(y),
-            col: cell(x),
+            row: round_int(y),
+            col: round_int(x),
         }
     }
 }

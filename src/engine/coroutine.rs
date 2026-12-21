@@ -307,14 +307,7 @@ pub fn wait_while_for_fixed_seconds(
     + 'static,
     time: f32,
 ) -> Routine {
-    timed_wait(predicate, move |delta| {
-        let quotient = time / delta;
-        // Native signed conversion maps positive infinity to MIN before clamping (0x26F99D4).
-        if quotient == f32::INFINITY {
-            return i32::MIN;
-        }
-        f64::from(quotient).round_ties_even() as i32
-    })
+    timed_wait(predicate, move |delta| crate::math::round_int(time / delta))
 }
 
 /// AsyncUtil.WaitWhileForFixedSeconds(FP) (RVA 0x26FA3EC).

@@ -28,7 +28,16 @@ pub(crate) fn within(a: Vec2, b: Vec2, radius: f32) -> bool {
     x * x + y * y <= radius * radius
 }
 
-pub(crate) fn nearest(value: f64) -> f64 {
+pub(crate) fn round_int(value: f32) -> i32 {
+    // Native signed conversion maps positive infinity to MIN (0x26F99D4).
+    if value == f32::INFINITY {
+        i32::MIN
+    } else {
+        nearest(f64::from(value)) as i32
+    }
+}
+
+fn nearest(value: f64) -> f64 {
     if value.fract().abs() == 0.5 {
         value.round_ties_even()
     } else if value >= 0.0 {
