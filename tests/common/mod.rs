@@ -68,6 +68,7 @@ impl Root {
         root
     }
 
+    #[allow(dead_code)] // Only stage admission tests load without a run.
     pub(super) fn load(&self, prefabs: &PrefabData) -> Result<Stage, LoadError> {
         Stage::load(&GameData::open(&self.0)?, ID, prefabs)
     }
@@ -103,16 +104,20 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
 pub(super) mod replay {
     use super::*;
     use arknights_sim::engine::BattleController;
+    use arknights_sim::stage::{Input, Run};
     use std::sync::Arc;
 
     // The battle seed of every reference.
     pub const SEED: i32 = 78182649;
 
-    pub fn stage(id: &str) -> Arc<Stage> {
-        Arc::new(Stage::load(&MIRROR, id, &PREFABS).unwrap_or_else(|e| panic!("{id}: {e}")))
+    pub fn stage(id: &str) -> Arc<Run> {
+        Arc::new(
+            Run::load(&MIRROR, id, &PREFABS, &Input::default())
+                .unwrap_or_else(|e| panic!("{id}: {e}")),
+        )
     }
 
-    pub fn recorded(stage: Arc<Stage>, counter: u32) -> BattleController {
+    pub fn recorded(stage: Arc<Run>, counter: u32) -> BattleController {
         let mut battle = BattleController::with_global_counter(SEED, counter);
         battle.record_trace();
         battle.start_game(stage);
@@ -150,7 +155,19 @@ pub(super) mod replay {
             "preDelay": 0, "postDelay": 0, "maxTimeWaitingForNextWave": -1,
             "fragments": [{"preDelay": delay, "actions": actions}]
         }]);
-        recorded(Arc::new(Root::write(&cut).load(&PREFABS).unwrap()), 100)
+        let root = Root::write(&cut);
+        recorded(
+            Arc::new(
+                Run::load(
+                    &GameData::open(&root.0).unwrap(),
+                    ID,
+                    &PREFABS,
+                    &Input::default(),
+                )
+                .unwrap(),
+            ),
+            100,
+        )
     }
 
     pub fn demon(delay: f32) -> Value {

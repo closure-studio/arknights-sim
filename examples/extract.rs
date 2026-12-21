@@ -7,7 +7,8 @@
 //! phase `"pre"` before the first tick. Every record takes the frame and phase of the native
 //! row it is sampled at, and records follow the row sequence.
 
-use arknights_sim::engine::{GameResult, Phase, SchedulerCounts};
+use arknights_sim::engine::{GameResult, Panel, Phase, SchedulerCounts};
+use arknights_sim::stage::{GridPosition, Input, Member, Operation};
 use arknights_sim::trace::{Event, Header, Record, Trace};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -20,9 +21,10 @@ use std::path::Path;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-/// Accepted operator-free battles of the E4 campaign (probe agent 1ad371a1): raw run and the
+/// Accepted battles of the E4 campaign (probe agent 1ad371a1): raw run and the
 /// stage of each battle in order. A reference is named `<run>.<battle>.<stage>.trace`.
-const RUNS: [(&str, &[&str]); 6] = [
+const RUNS: &[(&str, &[&str])] = &[
+    ("17-sA", &["main_00-01"]),
     ("09-r0-rtA", &["main_00-01"]),
     ("10-r0-rtB", &["main_04-02"]),
     (
@@ -38,7 +40,17 @@ const RUNS: [(&str, &[&str]); 6] = [
 ];
 
 /// Native row kinds the projection reads.
-const KINDS: [&str; 22] = [
+const KINDS: &[&str] = &[
+    "card",
+    "init",
+    "bornPanel",
+    "cost",
+    "costMod",
+    "preset",
+    "deploy",
+    "state",
+    "charFinish",
+    "charRecycle",
     "begin",
     "end",
     "StartGame",
@@ -248,6 +260,9 @@ fn read_run(path: &Path, stages: &'static [&'static str]) -> Result<Vec<Battle>>
         if let Some(Value::String(tag)) = fields.first() {
             if tag == "result" {
                 let battle = fields.get(1).and_then(Value::as_u64);
+                if battle.is_some_and(|i| i >= stages.len() as u64) {
+                    continue;
+                }
                 let slot = battle
                     .and_then(|i| battles.get_mut(usize::try_from(i).ok()?))
                     .ok_or_else(|| format!("line {}: result of an unlisted battle", n + 1))?;
@@ -270,6 +285,9 @@ fn read_run(path: &Path, stages: &'static [&'static str]) -> Result<Vec<Battle>>
             .into());
         }
         let row = Row(fields);
+        if row.num::<usize>(1)? >= stages.len() {
+            continue;
+        }
         let battle = row
             .num::<usize>(1)
             .ok()
@@ -330,7 +348,77 @@ struct Spawn {
     position: (u32, u32),
 }
 
-fn project(b: &Battle) -> Result<Trace> {
+// Only operated members (native squad order) participate in basic battle. The same set
+// selects pre-game card transitions; temporary loading bodies are not live units.
+fn inputs(case: &Value, task: &Value) -> Result<Input> {
+    let mut input = Input::default();
+    let troop: Value =
+        serde_json::from_str(task["task_data"]["troop"].as_str().ok_or("missing troop")?)?;
+    for o in case["operations"].as_array().ok_or("missing operations")? {
+        input.operations.push(Operation {
+            stamp: serde_json::from_value(o["word"].clone())?,
+            op: serde_json::from_value(o["op"].clone())?,
+            card: serde_json::from_value(o["uniqueId"].clone())?,
+            tile: GridPosition {
+                row: serde_json::from_value(o["row"].clone())?,
+                col: serde_json::from_value(o["col"].clone())?,
+            },
+            direction: serde_json::from_value(o["direction"].clone())?,
+        });
+    }
+    for m in case["squad"].as_array().ok_or("missing squad")? {
+        let id: u32 = serde_json::from_value(m["charInstId"].clone())?;
+        let card = id | 0x80000000;
+        if !input.operations.iter().any(|o| o.card == card) {
+            continue;
+        }
+        let ch = &troop["chars"][id.to_string()];
+        if ch["instId"] != id
+            || ch["level"] != m["level"]
+            || ch["potentialRank"] != m["potentialRank"]
+            || ch["evolvePhase"] != m["phase"]
+        {
+            return Err(format!("member {id} differs between squad and troop").into());
+        }
+        input.squad.push(Member {
+            card,
+            character: serde_json::from_value(ch["charId"].clone())?,
+            level: serde_json::from_value(m["level"].clone())?,
+            phase: serde_json::from_value(m["phase"].clone())?,
+            potential: serde_json::from_value(m["potentialRank"].clone())?,
+            skill: serde_json::from_value(m["skillIndex"].clone())?,
+            favor: serde_json::from_value(ch["favorPoint"].clone())?,
+        });
+    }
+    for op in case["operations"].as_array().unwrap() {
+        if !input
+            .squad
+            .iter()
+            .any(|m| op["uniqueId"] == m.card && op["charId"] == m.character)
+        {
+            return Err("operation signature not in squad".into());
+        }
+    }
+    Ok(input)
+}
+
+fn slots(row: &Row, index: usize) -> Result<Box<Panel>> {
+    let values = row
+        .get(index)?
+        .as_array()
+        .filter(|v| v.len() == Panel::LEN)
+        .ok_or_else(|| row.error("expected 38 panel slots"))?;
+    let mut panel = Panel([0; Panel::LEN]);
+    for (out, v) in panel.0.iter_mut().zip(values) {
+        *out = v
+            .as_str()
+            .ok_or_else(|| row.error("expected raw slot"))?
+            .parse()?;
+    }
+    Ok(Box::new(panel))
+}
+
+fn project(b: &Battle, input: Input) -> Result<Trace> {
     let result = b.result.as_ref().ok_or("missing result row")?;
     let frames = result.get(6).and_then(Value::as_u64);
     let manual = result.get(2..4) == Some(&[json!(b.stage), json!("manual")][..])
@@ -394,7 +482,99 @@ fn project(b: &Battle) -> Result<Trace> {
     )?;
     let in_battle = |row: &Row| start.seq() < row.seq() && row.seq() < end.seq();
 
-    let mut records = Vec::new();
+    let options = start.get(13)?;
+    let mut records = vec![start.record(Event::Start {
+        cost: serde_json::from_value(options["initialCost"].clone())?,
+        cap: serde_json::from_value(options["maxCost"].clone())?,
+        limit: serde_json::from_value(options["characterLimit"].clone())?,
+    })?];
+    for row in b.rows("card") {
+        let card = row.num(5)?;
+        if !input.squad.iter().any(|m| m.card == card) {
+            row.check(
+                row.seq() < start.seq(),
+                "unoperated card changed during battle",
+            )?;
+            continue;
+        }
+        let period = row.get(8)?[0]
+            .as_str()
+            .ok_or_else(|| row.error("expected respawn period"))?
+            .parse()?;
+        records.push(row.record(Event::Card {
+            card,
+            from: row.num(6)?,
+            to: row.num(7)?,
+            period,
+            finishes: row.num(9)?,
+        })?);
+    }
+    let mut characters = HashSet::new();
+    for row in b.rows("deploy") {
+        let uid = row.num(10)?;
+        characters.insert(uid);
+        let tile = row.get(7)?;
+        records.push(row.record(Event::Deploy {
+            uid,
+            card: row.num(5)?,
+            direction: row.num(6)?,
+            row: serde_json::from_value(tile[0].clone())?,
+            col: serde_json::from_value(tile[1].clone())?,
+        })?);
+    }
+    for kind in [
+        "init",
+        "bornPanel",
+        "cost",
+        "costMod",
+        "preset",
+        "state",
+        "charFinish",
+        "charRecycle",
+    ] {
+        for row in b.rows(kind).iter().filter(|r| in_battle(r)) {
+            let event = match kind {
+                "cost" => Event::Cost { cost: row.num(8)? },
+                "costMod" => Event::CostMod {
+                    uid: row.num(6)?,
+                    delta: row.num(5)?,
+                },
+                "init" => Event::Init {
+                    uid: row.num(5)?,
+                    slots: slots(row, 10)?,
+                },
+                "bornPanel" => Event::Panel {
+                    uid: row.num(5)?,
+                    hp: row.str(6)?.parse()?,
+                    slots: slots(row, 8)?,
+                },
+                "preset" => Event::Preset {
+                    uid: row.num(5)?,
+                    character: row.str(7)?.into(),
+                },
+                "state" => {
+                    let uid = row.num(5)?;
+                    // The probe registers a character machine at deploy leave, after entry into BORN.
+                    if !characters.contains(&uid) || row.num::<i32>(6)? == -1 {
+                        continue;
+                    }
+                    Event::CharState {
+                        uid,
+                        from: row.num(6)?,
+                        to: row.num(7)?,
+                    }
+                }
+                "charFinish" => Event::CharFinish {
+                    uid: row.num(5)?,
+                    reason: row.num(6)?,
+                    hp: row.str(7)?.parse()?,
+                },
+                "charRecycle" => Event::CharRecycle { uid: row.num(5)? },
+                _ => unreachable!(),
+            };
+            records.push(row.record(event)?);
+        }
+    }
     let mut enemies = 0;
     for row in b.rows("allocate") {
         if !in_battle(row) {
@@ -402,10 +582,12 @@ fn project(b: &Battle) -> Result<Trace> {
         }
         match row.str(6)? {
             "Enemy" => enemies += 1,
-            "PreviewCursor" => records.push(row.record(Event::Allocate { uid: row.num(5)? })?),
+            "Character" | "SimpleProjectile" | "PreviewCursor" => {
+                records.push(row.record(Event::Allocate { uid: row.num(5)? })?)
+            }
             class => {
                 return Err(row.error(format_args!(
-                    "class {class}, expected Enemy or PreviewCursor"
+                    "class {class}, expected Character, Enemy, SimpleProjectile or PreviewCursor"
                 )));
             }
         }
@@ -659,6 +841,7 @@ fn project(b: &Battle) -> Result<Trace> {
             stage_id: b.stage.into(),
             seed,
             counter,
+            input,
         },
         records: records.into_iter().map(|(_, record)| record).collect(),
     })
@@ -694,12 +877,20 @@ fn main() -> Result<()> {
         return Err("usage: extract <raw root> <reference dir>".into());
     };
     let mut files = Vec::new();
-    for (run, stages) in RUNS {
+    for &(run, stages) in RUNS {
+        let dir = Path::new(root).join(run);
+        let manifest: Value = serde_json::from_slice(&fs::read(dir.join("manifest.json"))?)?;
+        let queue: Value = serde_json::from_slice(&fs::read(dir.join("queue.json"))?)?;
         let path = Path::new(root).join(run).join("probe/events.jsonl");
         let battles = read_run(&path, stages).map_err(|e| format!("{}: {e}", path.display()))?;
         for (i, battle) in battles.iter().enumerate() {
             let context = |e: Box<dyn Error>| format!("{run} battle {i} {}: {e}", battle.stage);
-            let trace = project(battle).map_err(context)?;
+            let case = &manifest["cases"][i];
+            if case["stageId"] != battle.stage || queue[i]["stage_id"] != battle.stage {
+                return Err(context("input stage mismatch".into()).into());
+            }
+            let input = inputs(case, &queue[i]).map_err(context)?;
+            let trace = project(battle, input).map_err(context)?;
             let text = trace.to_string();
             // The grammar owner must read back exactly what it wrote.
             if Trace::parse(&text).map_err(|e| context(e.into()))? != trace {

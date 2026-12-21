@@ -11,7 +11,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 const STAGES: &str = "excel/stage_table.json";
-const ENEMIES: &str = "levels/enemydata/enemy_database.json";
+pub(super) const ENEMIES: &str = "levels/enemydata/enemy_database.json";
 const STORIES: &str = "excel/story_table.json";
 const MISC: &str = "battle/battle_misc_table.json";
 const SCRIPTS: &str = "battle/level_script_table.json";
@@ -72,7 +72,7 @@ impl Object<'_> {
 }
 
 pub struct GameData {
-    root: PathBuf,
+    pub(super) root: PathBuf,
     stages: Dict,
     four_star: BTreeSet<String>,
     custom: BTreeSet<String>,
@@ -81,7 +81,7 @@ pub struct GameData {
     level_scripts: BTreeSet<String>,
     enemy_scripts: BTreeSet<String>,
     stories: Dict,
-    enemies: BTreeMap<String, Value>,
+    pub(super) enemies: BTreeMap<String, Value>,
 }
 
 fn keys(field: Field<'_>) -> Result<BTreeSet<String>> {
@@ -229,7 +229,7 @@ impl GameData {
         self.stages.keys().map(String::as_str)
     }
 
-    fn read_level(&self, id: &str) -> Result<(PathBuf, Value)> {
+    pub(super) fn read_level(&self, id: &str) -> Result<(PathBuf, Value)> {
         let file = self.root.join(STAGES);
         let path = format!("stages[{id}]");
         let value = self
@@ -401,7 +401,17 @@ impl Stage {
 
     pub fn load(data: &GameData, stage_id: &str, prefabs: &PrefabData) -> Result<Stage> {
         let (file, value) = data.read_level(stage_id)?;
-        let mut level = Field::root(&file, &value).object()?;
+        Self::parse(data, stage_id, prefabs, &file, &value)
+    }
+
+    pub(super) fn parse(
+        data: &GameData,
+        stage_id: &str,
+        prefabs: &PrefabData,
+        file: &Path,
+        value: &Value,
+    ) -> Result<Self> {
+        let mut level = Field::root(file, value).object()?;
         let (max_life_point, multiplier) = options(level.get("options")?)?;
         let random_seed = level.get("randomSeed")?.int()?;
         level_rules(&mut level)?;
@@ -419,14 +429,14 @@ impl Stage {
         };
         if stage.max_life_point < 1 {
             return Err(unsupported(
-                &file,
+                file,
                 "options.maxLifePoint",
                 "require at least one life point",
             ));
         }
         if stage.random_seed < 0 {
             return Err(unsupported(
-                &file,
+                file,
                 "randomSeed",
                 "require non-negative map seed",
             ));
@@ -452,19 +462,19 @@ impl Stage {
         for i in used {
             let Some(Some(route)) = stage.routes.get(i) else {
                 return Err(unsupported(
-                    &file,
+                    file,
                     "waves[].fragments[].actions[].routeIndex",
                     "SPAWN requires an existing WALK or FLY route",
                 ));
             };
             route::build(&stage.map, route, &mut stage.tables)
-                .map_err(|path| unsupported(&file, path, "require a reachable route leg"))?;
+                .map_err(|path| unsupported(file, path, "require a reachable route leg"))?;
         }
         let templates = stage.enemy_refs(level.get("enemyDbRefs")?, data, &spawns, multiplier)?;
         level.close()?;
         if spawns.keys().any(|key| !templates.contains_key(*key)) {
             return Err(unsupported(
-                &file,
+                file,
                 "waves[].fragments[].actions[].key",
                 "SPAWN requires a referenced enemy id",
             ));
@@ -578,7 +588,7 @@ fn options(f: Field<'_>) -> Result<(i32, f32)> {
         ],
         Neutral::False,
     )?;
-    // Deployment and cost have no consumer without operators.
+    // Run admission reads economy separately.
     o.ignore(&[
         "characterLimit",
         "initialCost",
@@ -1040,7 +1050,7 @@ fn read_route(f: Field<'_>, map: &TileMap, used: bool) -> Result<Option<Route>> 
 }
 
 // EnemyData and overwrittenData have the same schema; only defined fields override.
-fn defined<'a, T>(f: Field<'a>, read: fn(&Field<'a>) -> Result<T>) -> Result<Option<T>> {
+pub(super) fn defined<'a, T>(f: Field<'a>, read: fn(&Field<'a>) -> Result<T>) -> Result<Option<T>> {
     let mut o = f.object()?;
     let value = if o.get("m_defined")?.bool()? {
         Some(read(&o.get("m_value")?)?)
@@ -1119,7 +1129,7 @@ fn enemy_fields(
             })
         }
     };
-    // Combat attributes, presentation and rewards are outside no-operator movement.
+    // Run admission reads the combat fields.
     attributes.ignore(&[
         "maxHp",
         "atk",

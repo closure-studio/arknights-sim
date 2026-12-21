@@ -67,6 +67,9 @@ impl BattleController {
         };
         callback(self, TickEvent::Phase(Phase::Clock));
         callback(self, TickEvent::Phase(Phase::ActivePlayers));
+        if self.game().is_some() {
+            self.update_player();
+        }
         callback(self, TickEvent::Phase(Phase::ObjectFixedUpdate));
         self.dispatch_objects(|battle, id| {
             battle.tick_payload(id);
@@ -74,6 +77,9 @@ impl BattleController {
         });
         callback(self, TickEvent::Phase(Phase::BattleSystems));
         callback(self, TickEvent::Phase(Phase::PlayerOrReplayInput));
+        if self.game().is_some() {
+            self.replay_operations();
+        }
         callback(self, TickEvent::Phase(Phase::PhysicsAndDialog));
         if let Some((stage, objects)) = self.stage_and_objects() {
             objects.write_back_positions(stage.map.anchor());

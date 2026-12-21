@@ -55,6 +55,7 @@ fn parse_decodes_the_header() {
             stage_id: "test_01".into(),
             seed: -17,
             counter: 23,
+            input: Default::default(),
         }
     );
 }

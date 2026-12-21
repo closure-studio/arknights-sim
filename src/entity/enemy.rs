@@ -28,6 +28,7 @@ pub(crate) struct TickOutcome {
 
 #[derive(Clone)]
 pub struct Enemy {
+    pub(crate) unit: super::Unit,
     prefab_key: String,
     template: usize,
     position: Vec2,
@@ -37,8 +38,6 @@ pub struct Enemy {
 }
 
 impl Enemy {
-    pub(crate) const DELAY_TO_RECYCLE: f32 = 1.0;
-
     /// Enemy.Init and OnBorn (0x2B866CC, 0x2B87424).
     pub(crate) fn spawn(
         stage: &Stage,
@@ -46,6 +45,7 @@ impl Enemy {
         route_index: usize,
         random: &mut LegacyRandom,
         pooled: bool,
+        unit: super::Unit,
     ) -> Self {
         let Some(route) = &stage.routes[route_index] else {
             unreachable!("Stage::load requires an existing WALK or FLY route for SPAWN")
@@ -63,6 +63,7 @@ impl Enemy {
         let start = route.start.center();
         let position = store((start.0 + offset.0, start.1 + offset.1));
         Self {
+            unit,
             prefab_key: key.clone(),
             template,
             position,

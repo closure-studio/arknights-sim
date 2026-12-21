@@ -2,7 +2,7 @@ use super::LoadError;
 use super::admission::{self, Rejection};
 use super::read::{self, Field, Result, shape, unsupported};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy)]
@@ -57,6 +57,9 @@ pub struct PrefabData {
     enemies: BTreeMap<String, Record<EnemyVerdict>>,
     tiles: BTreeMap<String, Record<TileVerdict>>,
     assets: BTreeMap<(AssetKind, String), String>,
+    basic_characters: BTreeSet<String>,
+    skins: BTreeMap<String, Vec<i64>>,
+    starts: BTreeMap<i64, bool>,
 }
 
 fn checked(file: &Path, digest: Field<'_>) -> Result<(String, Value)> {
@@ -109,6 +112,9 @@ impl PrefabData {
             enemies: BTreeMap::new(),
             tiles: BTreeMap::new(),
             assets: BTreeMap::new(),
+            basic_characters: BTreeSet::new(),
+            skins: BTreeMap::new(),
+            starts: BTreeMap::new(),
         };
         let value = read::json(&data.manifest)?;
         let mut m = Field::root(&data.manifest, &value).object()?;
@@ -154,15 +160,75 @@ impl PrefabData {
                     );
                 }
                 RecordKind::Prefab(asset) => {
-                    hierarchy(root, &schema)?;
+                    let h = hierarchy(root, &schema)?;
+                    if asset == AssetKind::Character
+                        && h.components
+                            .values()
+                            .any(|c| c.owner == 0 && matches!(c.kind, Kind::BasicCharacter))
+                    {
+                        data.basic_characters.insert(key.into());
+                    }
+                    if asset == AssetKind::Skin {
+                        let ids = h
+                            .components
+                            .values()
+                            .filter_map(|c| match c.kind {
+                                Kind::Skeleton(0, id) => Some(id),
+                                _ => None,
+                            })
+                            .collect();
+                        data.skins.insert(key.into(), ids);
+                    }
                     data.assets.insert((asset, key.into()), text);
                 }
                 RecordKind::Data(asset) => {
+                    if let (AssetKind::Spine, Some(id)) =
+                        (asset, value["skeletonDataAsset"]["pathID"].as_i64())
+                    {
+                        // Defer missing or ambiguous clip facts to run admission.
+                        let mut clips = value["animations"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter(|c| c[0] == "Start");
+                        let valid = match (clips.next(), clips.next()) {
+                            (Some(clip), None) => Field::root(&file, &clip[1])
+                                .bits()
+                                .map(f32::from_bits)
+                                .is_ok_and(|v| v.is_finite() && v > 0.),
+                            _ => false,
+                        };
+                        data.starts
+                            .entry(id)
+                            .and_modify(|v| *v = false)
+                            .or_insert(valid);
+                    }
                     data.assets.insert((asset, key.into()), text);
                 }
             }
         }
         Ok(data)
+    }
+
+    pub(super) fn check_operator(&self, id: &str) -> Result<()> {
+        let skin = format!("{id}_defaultskin");
+        if !self.basic_characters.contains(id) || !self.skins.contains_key(&skin) {
+            return Err(unsupported(
+                &self.manifest,
+                id,
+                "require basic character prefab with normalized birth, half refund and default skin",
+            ));
+        }
+        match self.skins[&skin].as_slice() {
+            [a, b] if a != b && [a, b].iter().all(|id| self.starts.get(id) == Some(&true)) => {
+                Ok(())
+            }
+            _ => Err(unsupported(
+                &self.manifest,
+                &skin,
+                "require two distinct local spine faces with unique pathIDs and positive Start clips",
+            )),
+        }
     }
 
     pub fn enemy_keys(&self) -> impl Iterator<Item = &str> {
@@ -359,6 +425,8 @@ pub(super) struct Enemy {
 
 pub(super) enum Kind<'a> {
     Enemy(Enemy),
+    BasicCharacter,
+    Skeleton(i32, i64),
     MoveController {
         steering: u32,
         force: u32,
@@ -414,6 +482,18 @@ impl<'a> PrefabObject<'a> {
     fn kind(&self, ids: &HashMap<i64, usize>) -> Result<Kind<'a>> {
         let d = &self.data;
         Ok(match self.name {
+            "Torappu.Battle.Character"
+                if d.flag("_useRealBornTimeFromAnim")? == 0
+                    && f32::from_bits(d.bits("m_overrideBornTime")?) <= 0.
+                    && d.bits("_withdrawCostRecoverRatio")? == 0.5f32.to_bits()
+                    && d.bits("_maxWithdrawCostRatioOfRawCost")? == 1f32.to_bits() =>
+            {
+                Kind::BasicCharacter
+            }
+            "Spine.Unity.SkeletonAnimation" => {
+                let (file, id) = d.get("skeletonDataAsset")?.pointer()?;
+                Kind::Skeleton(file, id)
+            }
             "Torappu.Battle.Enemy" => Kind::Enemy(Enemy {
                 animator: d.get("_animator")?.local(ids)?,
                 delay: d.bits("_delayToBorn")?,

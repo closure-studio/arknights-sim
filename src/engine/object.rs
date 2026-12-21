@@ -1,6 +1,8 @@
 use std::num::NonZeroU32;
 
+use super::battle::Reason;
 use super::{BattleController, Enemy, Game};
+use crate::entity::{Character, Unit};
 use crate::trace::Event;
 
 /// Stable BObject handle independent of allocation UID, valid only in the issuing controller and its clones.
@@ -50,8 +52,9 @@ impl ObjectPtr {
 
 #[derive(Clone)]
 enum Payload {
-    Plain,
+    Plain(PlayerSide),
     Enemy(Enemy),
+    Character(Character),
 }
 
 #[derive(Clone)]
@@ -60,10 +63,16 @@ struct BObject {
     // Only None is reusable: a counter wrap allocates Some(0).
     instance_uid: Option<u32>,
     borned: bool,
-    player_side: PlayerSide,
 }
 
 impl BObject {
+    fn side(&self) -> PlayerSide {
+        match &self.payload {
+            Payload::Plain(s) => *s,
+            Payload::Character(c) => c.unit.side,
+            Payload::Enemy(e) => e.unit.side,
+        }
+    }
     fn instance_uid(&self) -> u32 {
         self.instance_uid.unwrap_or(0)
     }
@@ -117,11 +126,9 @@ impl BattleController {
 
         manager.global_counter = manager.global_counter.wrapping_add(1);
         let object = BObject {
-            payload: Payload::Plain,
+            payload: Payload::Plain(player_side),
             instance_uid: Some(manager.global_counter),
             borned: false,
-            // shortcut: supply playerSide at allocation, move it to PreInit when initialization is modeled.
-            player_side,
         };
         let id = match reuse {
             Some(id) => {
@@ -160,12 +167,47 @@ impl BattleController {
 
     /// BObject.Born (RVA 0x273BB64) completes only after OnBorn returns.
     pub fn born(&mut self, id: InstanceId, on_born: impl FnOnce(&mut Self, InstanceId)) {
+        let uid = self.object_manager.instances[id.0].instance_uid;
         on_born(self, id);
-        self.object_manager.instances[id.0].borned = true;
+        let object = &mut self.object_manager.instances[id.0];
+        if uid.is_some() && object.instance_uid == uid {
+            object.borned = true;
+        }
     }
 
+    pub(super) fn new_unit(&mut self, id: InstanceId, panel: super::Panel) -> Unit {
+        let side = self.object_manager.instances[id.0].side();
+        Unit::new(panel, side, self.create_coroutine_host(true))
+    }
+
+    pub(super) fn enemy(&self, id: InstanceId) -> &Enemy {
+        let Payload::Enemy(e) = &self.object_manager.instances[id.0].payload else {
+            unreachable!("exit requires an enemy")
+        };
+        e
+    }
+    pub(super) fn character(&self, id: InstanceId) -> &Character {
+        let Payload::Character(c) = &self.object_manager.instances[id.0].payload else {
+            unreachable!("using card owns a character")
+        };
+        c
+    }
+    pub(super) fn unit(&self, id: InstanceId) -> &Unit {
+        match &self.object_manager.instances[id.0].payload {
+            Payload::Character(c) => &c.unit,
+            Payload::Enemy(e) => &e.unit,
+            Payload::Plain(_) => unreachable!("expected a unit"),
+        }
+    }
+    pub(super) fn born_character(&mut self, id: InstanceId, c: Character) {
+        self.born(id, |battle, id| {
+            battle.object_manager.instances[id.0].payload = Payload::Character(c)
+        });
+    }
     pub(crate) fn born_enemy(&mut self, id: InstanceId, enemy: Enemy) {
         self.born(id, |battle, id| {
+            let uid = battle.instance_uid(id);
+            battle.record_panels(uid, &enemy.unit, None);
             let (x, y) = enemy.foot_offset();
             battle.record(Event::Foot {
                 uid: battle.instance_uid(id),
@@ -181,7 +223,7 @@ impl BattleController {
             .objects
             .iter()
             .filter_map(|&id| match &manager.instances[id.0].payload {
-                Payload::Plain => None,
+                Payload::Plain(_) | Payload::Character(_) => None,
                 Payload::Enemy(enemy) => Some((id, enemy)),
             })
     }
@@ -190,11 +232,14 @@ impl BattleController {
     ///
     /// # Panics
     ///
-    /// Panics if `id` names a slot holding an engine-owned enemy. Only the engine recycles enemies.
+    /// Panics if `id` names an engine-owned unit.
     pub fn recycle(&mut self, id: InstanceId) {
         assert!(
-            matches!(self.object_manager.instances[id.0].payload, Payload::Plain),
-            "caller bug: recycle({id:?}) cannot recycle an engine-owned enemy"
+            matches!(
+                self.object_manager.instances[id.0].payload,
+                Payload::Plain(_)
+            ),
+            "caller bug: recycle({id:?}) cannot recycle an engine-owned enemy or character"
         );
         self.recycle_slot(id);
     }
@@ -213,11 +258,12 @@ impl BattleController {
     }
 
     /// Leaves enemy pool accounting and tracing to `recycle_enemy`.
-    fn recycle_slot(&mut self, id: InstanceId) {
+    pub(super) fn recycle_slot(&mut self, id: InstanceId) {
         self.unregister_b_object(id);
         let object = &mut self.object_manager.instances[id.0];
         object.instance_uid = None;
-        object.payload = Payload::Plain;
+        let side = object.side();
+        object.payload = Payload::Plain(side);
     }
 
     /// BObject.instanceUid as read by CompareTo (RVA 0x273B9A0).
@@ -238,23 +284,18 @@ impl BattleController {
         let object = &mut objects.instances[id.0];
         let uid = object.instance_uid();
         let sample = match &mut object.payload {
-            Payload::Plain => return,
+            Payload::Plain(_) => return,
+            Payload::Character(c) => {
+                if let Some((from, to)) = c.tick(dt) {
+                    self.record(Event::CharState { uid, from, to });
+                }
+                return;
+            }
             Payload::Enemy(enemy) => enemy.on_tick(stage, dt),
         };
         let position = (sample.position.0.to_bits(), sample.position.1.to_bits());
         if sample.reached_exit {
-            self.on_unit_destroyed(id);
-            self.reduce_life_point();
-            let Some(game) = self.game() else {
-                unreachable!("enemy ticks require a started game")
-            };
-            self.record(Event::Finish {
-                uid,
-                position,
-                counts: game.counts(),
-                life: game.life_point(),
-            });
-            self.delay_recycle(id);
+            self.finish_me(id, Reason::ReachExit);
         }
         self.record(Event::Tick {
             uid,
@@ -275,7 +316,7 @@ impl BattleController {
             // BObject.validAndBorned (RVA 0x273B964) is checked only when building the snapshot.
             if object.borned
                 && object.instance_uid() != 0
-                && !self.inactive_players.contains(&object.player_side)
+                && !self.inactive_players.contains(&object.side())
             {
                 manager.cached_list.push(id);
             }

@@ -5,8 +5,8 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use crate::engine::{BattleController, Game, GameResult, Phase, SchedulerCounts};
-use crate::stage::{GameData, LoadError, PrefabData, Stage};
+use crate::engine::{BattleController, Game, GameResult, Panel, Phase, SchedulerCounts};
+use crate::stage::{GameData, GridPosition, Input, LoadError, Member, Operation, PrefabData, Run};
 
 /// Hand-built traces must use nondecreasing frames. Stage IDs and prefab keys must be
 /// nonempty, with no whitespace or controls.
@@ -23,6 +23,7 @@ pub struct Header {
     pub seed: i32,
     /// The global UID counter at StartGame.
     pub counter: u32,
+    pub input: Input,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -160,7 +161,19 @@ counts!(
     finished_enemies_cnt
 );
 
+type Slots = Box<Panel>;
+
 macro_rules! read_field {
+    ($words:ident, $field:ident: Slots) => {{
+        let mut a = [0; Panel::LEN];
+        for v in &mut a {
+            *v = $words
+                .next()
+                .and_then(decimal)
+                .ok_or("panel: 38 signed raw slots")?;
+        }
+        Ok::<_, &'static str>(Box::new(Panel(a)))
+    }};
     ($words:ident, $field:ident: $ty:ident = { $a:expr => $yes:literal, $b:expr => $no:literal }) => {
         match $words.next() {
             Some($yes) => Ok($a),
@@ -198,6 +211,13 @@ macro_rules! read_field {
 }
 
 macro_rules! write_field {
+    ($f:ident, $field:ident: Slots) => {{
+        for (i, v) in $field.0.iter().enumerate() {
+            if i != 0 { $f.write_str(" ")?; }
+            write!($f, "{v}")?;
+        }
+        Ok::<_, fmt::Error>(())
+    }};
     ($f:ident, $field:ident: $ty:ident = { $($value:pat => $name:literal),+ }) => {
         $f.write_str(match $field { $($value => $name,)+ })
     };
@@ -215,6 +235,10 @@ macro_rules! write_field {
 type Change = (&'static str, String, String);
 
 macro_rules! changed_field {
+    ($a:ident, $b:ident: Slots) => {{
+        let i = $a.0.iter().zip(&$b.0).position(|(a, b)| a != b).unwrap();
+        ("slots", format!("[{i}]={}", $a.0[i]), format!("[{i}]={}", $b.0[i]))
+    }};
     ($a:ident, $b:ident: (u32, u32)) => {{
         let (field, expected, actual) = if $a.0 != $b.0 {
             (concat!(stringify!($a), ".x"), $a.0, $b.0)
@@ -323,6 +347,17 @@ macro_rules! events {
 }
 
 events! {
+    Start "start" { cost:i32, cap:i32, limit:usize }
+    Cost "cost" { cost: i32 }
+    CostMod "cost_mod" { uid:u32, delta:i32 }
+    Card "card" { card:u32, from:u8, to:u8, period:i64, finishes:u32 }
+    Init "init" { uid:u32, slots:Slots }
+    Panel "panel" { uid:u32, hp:i64, slots:Slots }
+    Preset "preset" { uid:u32, character:String }
+    Deploy "deploy" { uid:u32, card:u32, row:i32, col:i32, direction:u8 }
+    CharState "char_state" { uid:u32, from:i32, to:i32 }
+    CharFinish "char_finish" { uid:u32, reason:i32, hp:i64 }
+    CharRecycle "char_recycle" { uid:u32 }
     Wave "wave" { index: usize, start: bool = { true => "start", false => "release" } }
     Action "action" { wave: usize, fragment: usize, queue_index: usize, action_type: u32 }
     Allocate "allocate" { uid: u32 }
@@ -381,9 +416,24 @@ impl fmt::Display for Trace {
             stage_id,
             seed,
             counter,
+            input,
         } = &self.header;
         writeln!(f, "stage {stage_id}")?;
         writeln!(f, "run seed={seed} counter={counter}")?;
+        for m in &input.squad {
+            writeln!(
+                f,
+                "member {} {} {} {} {} {} {}",
+                m.card, m.character, m.phase, m.level, m.favor, m.potential, m.skill
+            )?;
+        }
+        for o in &input.operations {
+            writeln!(
+                f,
+                "op {:08x} {} {} {} {} {}",
+                o.stamp, o.op, o.card, o.tile.row, o.tile.col, o.direction
+            )?;
+        }
         let mut frame = None;
         for record in &self.records {
             if frame != Some(record.frame) {
@@ -434,7 +484,45 @@ impl<'a> Lines<'a> {
             .next()
             .and_then(|s| decimal(s.strip_prefix("counter=")?))
             .ok_or_else(|| self.error("run: counter=<u32>"))?;
+        let mut input = Input::default();
+        while self.rest.starts_with("member ") {
+            input.squad.push(self.take(
+                "member card character phase level favor potential skill",
+                |s| {
+                    let mut w = s.strip_prefix("member ")?.split(' ');
+                    let m = Member {
+                        card: decimal(w.next()?)?,
+                        character: token(w.next()?)?.into(),
+                        phase: decimal(w.next()?)?,
+                        level: decimal(w.next()?)?,
+                        favor: decimal(w.next()?)?,
+                        potential: decimal(w.next()?)?,
+                        skill: decimal(w.next()?)?,
+                    };
+                    w.next().is_none().then_some(m)
+                },
+            )?);
+        }
+        while self.rest.starts_with("op ") {
+            input
+                .operations
+                .push(self.take("op stamp_word op card row col direction", |s| {
+                    let mut w = s.strip_prefix("op ")?.split(' ');
+                    let o = Operation {
+                        stamp: hex(w.next()?, 8)? as u32,
+                        op: decimal(w.next()?)?,
+                        card: decimal(w.next()?)?,
+                        tile: GridPosition {
+                            row: decimal(w.next()?)?,
+                            col: decimal(w.next()?)?,
+                        },
+                        direction: decimal(w.next()?)?,
+                    };
+                    w.next().is_none().then_some(o)
+                })?);
+        }
         Ok(Header {
+            input,
             stage_id: stage_id.to_owned(),
             seed,
             counter,
@@ -537,8 +625,9 @@ pub fn replay(reference: &Trace, data: &GameData, prefabs: &PrefabData) -> Resul
         stage_id,
         seed,
         counter,
+        input,
     } = &reference.header;
-    let stage = Stage::load(data, stage_id, prefabs).map_err(ReplayError::Load)?;
+    let stage = Run::load(data, stage_id, prefabs, input).map_err(ReplayError::Load)?;
     let end = reference.records.last().map_or(0, |r| r.frame);
     let mut battle = BattleController::with_global_counter(*seed, *counter);
     battle.record_trace();

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::stage::Stage;
+use crate::stage::{Run, Stage};
 use crate::trace::{Event, Record};
 
 use super::coroutine::CoroutineSimulator;
@@ -9,7 +9,9 @@ use super::event::FixedEventHandler;
 use super::object::ObjectManager;
 use super::{CoroutineHost, Fp, LegacyRandom, Phase, PlayerSide};
 
+mod player;
 mod scheduler;
+pub(super) use player::Reason;
 
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.
 pub(crate) const FIXED_DELTA_TIME_FP: Fp = Fp::from_float(f32::from_bits(0x3D08_8880));
@@ -31,7 +33,8 @@ pub struct SchedulerCounts {
 
 #[derive(Clone)]
 pub struct Game {
-    stage: Arc<Stage>,
+    run: Arc<Run>,
+    player: player::Player,
     life_point: i32,
     result: Option<GameResult>,
     map_random: LegacyRandom,
@@ -44,7 +47,7 @@ pub struct Game {
 
 impl Game {
     pub fn stage(&self) -> &Stage {
-        &self.stage
+        &self.run.stage
     }
 
     pub fn result(&self) -> Option<GameResult> {
@@ -138,21 +141,24 @@ impl BattleController {
         }
     }
 
-    pub fn start_game(&mut self, stage: Arc<Stage>) {
+    pub fn start_game(&mut self, run: Arc<Run>) {
         assert!(self.game.is_none(), "start_game called twice");
         assert_eq!(self.fixed_frame_cnt, 0, "start_game called after a tick");
         let scheduler_host = self.create_coroutine_host(true);
+        let stage = &run.stage;
         self.game = Some(Game {
             life_point: stage.max_life_point,
             map_random: LegacyRandom::new(stage.random_seed),
             // One temporary per template has already been recycled during loading.
             recycled: vec![1; stage.enemies.len()],
-            stage,
+            player: player::Player::new(&run),
+            run,
             result: None,
             scheduler: scheduler::Scheduler::default(),
             scheduler_host,
             pool_host: self.create_coroutine_host(true),
         });
+        self.prepare_cards();
         self.start_battle_coroutine(Some(scheduler_host), scheduler::do_schedule());
     }
 
@@ -162,15 +168,6 @@ impl BattleController {
 
     pub(super) fn stage_and_objects(&mut self) -> Option<(&Stage, &mut ObjectManager)> {
         Some((self.game.as_ref()?.stage(), &mut self.object_manager))
-    }
-
-    pub(super) fn delay_recycle(&mut self, id: super::InstanceId) {
-        let host = self.running_game().pool_host;
-        self.invoke_async_fixed_seconds(
-            Some(host),
-            move |battle| battle.recycle_enemy(id),
-            super::Enemy::DELAY_TO_RECYCLE,
-        );
     }
 
     fn running_game(&mut self) -> &mut Game {

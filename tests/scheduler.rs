@@ -130,13 +130,26 @@ fn d2_counter_changes_only_the_header_counter_and_uids() {
     let mut expected = base.trace().unwrap().to_vec();
     for record in &mut expected {
         match &mut record.event {
-            Event::Allocate { uid }
+            Event::Init { uid, .. }
+            | Event::Panel { uid, .. }
+            | Event::CostMod { uid, .. }
+            | Event::CharState { uid, .. }
+            | Event::CharFinish { uid, .. }
+            | Event::CharRecycle { uid }
+            | Event::Deploy { uid, .. }
+            | Event::Preset { uid, .. }
+            | Event::Allocate { uid }
             | Event::Foot { uid, .. }
             | Event::Spawn { uid, .. }
             | Event::Tick { uid, .. }
             | Event::Finish { uid, .. }
             | Event::Recycle { uid, .. } => *uid += 47,
-            Event::Wave { .. } | Event::Action { .. } | Event::FinishGame { .. } => {}
+            Event::Start { .. }
+            | Event::Cost { .. }
+            | Event::Card { .. }
+            | Event::Wave { .. }
+            | Event::Action { .. }
+            | Event::FinishGame { .. } => {}
         }
     }
     let actual = shifted.trace().unwrap();

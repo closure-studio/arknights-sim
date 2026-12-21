@@ -54,7 +54,7 @@ pub(super) fn do_schedule() -> Routine {
     }
     let mut state = State::Wave(0);
     Routine::new(move |battle| match state {
-        State::Wave(i) if i < battle.running_game().stage.waves.len() => {
+        State::Wave(i) if i < battle.running_game().stage().waves.len() => {
             state = State::Wave(i + 1);
             Step::Child(deal_wave(i))
         }
@@ -97,7 +97,7 @@ fn deal_wave(wave: usize) -> Routine {
             state = State::Fragment(0);
             Step::Child(wait_for_fixed_seconds(0.0))
         }
-        State::Fragment(i) if i < battle.running_game().stage.waves[wave].len() => {
+        State::Fragment(i) if i < battle.running_game().stage().waves[wave].len() => {
             state = State::Fragment(i + 1);
             Step::Child(deal_fragment(wave, i))
         }
@@ -135,7 +135,7 @@ fn deal_fragment(wave: usize, fragment: usize) -> Routine {
     let mut state = State::Build;
     Routine::new(move |battle| match state {
         State::Build => {
-            let stage = &battle.running_game().stage;
+            let stage = battle.running_game().stage();
             let queue = action_queue(stage, &stage.waves[wave][fragment]);
             state = State::Poll;
             // The loader requires non-empty actions and SPAWN count >= 1, so Count >= 1.
@@ -310,15 +310,18 @@ fn executor(item: Item) -> Routine {
 fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
     battle.running_game().scheduler.spawned_enemies_cnt += 1;
     let id = battle.allocate(PlayerSide::Default, None);
+    let panel = battle.running_game().run.enemies[template];
+    let unit = battle.new_unit(id, panel);
     let game = battle.running_game();
     // SB11: the scheduler runs before the pool, so this frame's recycles are not available yet.
     let pooled = game.take_recycled(template);
     let enemy = Enemy::spawn(
-        &game.stage,
+        &game.run.stage,
         template,
         route_index,
         &mut game.map_random,
         pooled,
+        unit,
     );
     let (x, y) = enemy.map_position();
     let prefab_key = battle.trace().map(|_| enemy.prefab_key().to_owned());

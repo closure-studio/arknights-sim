@@ -1,0 +1,334 @@
+mod common;
+
+use arknights_sim::engine::BattleController;
+use arknights_sim::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData, Run};
+use arknights_sim::trace::Event;
+use common::{
+    CUT, ID, LEVEL, PREFABS, Root,
+    replay::{advance_to, recorded},
+};
+use serde_json::{Value, json};
+use std::sync::{Arc, LazyLock};
+
+const RANG: &str = "char_503_rang";
+const BUBBLE: &str = "char_381_bubble";
+const SPOT: &str = "char_284_spot";
+const CHARS: &str = "excel/character_table.json";
+
+static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
+    let mut cut = CUT.clone();
+    let read = |file: &str| {
+        serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
+    };
+    let table = read(CHARS);
+    for id in [RANG, BUBBLE, SPOT, "char_501_durin", "char_120_hibisc"] {
+        cut[CHARS][id] = table[id].clone();
+    }
+    let favor = "excel/favor_table.json";
+    cut[favor] = read(favor);
+    cut[LEVEL]["options"]["initialCost"] = json!(98);
+    cut
+});
+
+fn input(chars: &[&str], ops: &[(u32, u8, u32)]) -> Input {
+    Input {
+        squad: chars
+            .iter()
+            .enumerate()
+            .map(|(i, id)| Member {
+                card: i as u32 + 1,
+                character: (*id).into(),
+                level: 1,
+                phase: 0,
+                favor: 0,
+                potential: 0,
+                skill: -1,
+            })
+            .collect(),
+        operations: ops
+            .iter()
+            .map(|&(frame, op, card)| Operation {
+                stamp: (frame as f32 / 30.).to_bits(),
+                op,
+                card,
+                tile: if matches!(chars[card as usize - 1], BUBBLE | SPOT) {
+                    GridPosition { row: 3, col: 5 }
+                } else {
+                    GridPosition { row: 1, col: 7 }
+                },
+                direction: 2,
+            })
+            .collect(),
+    }
+}
+
+fn run(cut: &Value, input: &Input, prefabs: &PrefabData) -> Result<Run, String> {
+    let dir = Root::write(cut);
+    Run::load(&GameData::open(&dir.0).unwrap(), ID, prefabs, input).map_err(|e| e.to_string())
+}
+
+fn play(cut: &Value, input: Input, end: u32) -> BattleController {
+    let mut battle = recorded(Arc::new(run(cut, &input, &PREFABS).unwrap()), 0);
+    advance_to(&mut battle, end);
+    battle
+}
+
+fn changes(b: &BattleController) -> Vec<(u32, i32)> {
+    b.trace()
+        .unwrap()
+        .iter()
+        .filter_map(|r| match r.event {
+            Event::CostMod { delta, .. } => Some((r.frame, delta)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn full_cost_pauses_and_restarts_a_whole_period_after_spending() {
+    let b = play(&FIXTURE, input(&[RANG], &[(74, 0, 1)]), 104);
+    let costs: Vec<_> = b
+        .trace()
+        .unwrap()
+        .iter()
+        .filter_map(|r| match r.event {
+            Event::Cost { cost } => Some((r.frame, cost)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(costs, [(30, 99), (74, 92), (104, 93)]);
+    // Refund reaches the cap partway through a period. No residual credit after spending.
+    let b = play(
+        &FIXTURE,
+        input(&[RANG, SPOT], &[(1, 0, 1), (169, 1, 1), (175, 0, 2)]),
+        205,
+    );
+    let last: Vec<_> = b
+        .trace()
+        .unwrap()
+        .iter()
+        .filter_map(|r| match r.event {
+            Event::Cost { cost } if r.frame >= 169 => Some((r.frame, cost)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(last, [(169, 99), (175, 84), (205, 85)]);
+}
+
+#[test]
+fn initial_cost_is_clamped_and_invalid_period_does_not_tick() {
+    let mut cut = FIXTURE.clone();
+    cut[LEVEL]["options"]["initialCost"] = json!(105);
+    cut[LEVEL]["options"]["costIncreaseTime"] = json!(-1);
+    let b = play(&cut, input(&[RANG], &[(1, 0, 1)]), 60);
+    assert_eq!(b.game().unwrap().cost(), 92);
+}
+
+#[test]
+fn timer_and_stamp_use_distinct_epsilon_comparisons() {
+    // Nearest binary32 periods straddling D + 42950 raw.
+    let mut cut = FIXTURE.clone();
+    for (raw, cost) in [
+        (42_950, 98),
+        (143_165_440 + 42_944, 99),
+        (143_165_440 + 42_960, 98),
+    ] {
+        cut[LEVEL]["options"]["costIncreaseTime"] = json!(raw as f64 / 4294967296.);
+        assert_eq!(
+            play(&cut, Input::default(), 1).game().unwrap().cost(),
+            cost,
+            "period {raw}"
+        );
+    }
+    for (stamp, frame) in [(0x3f82226d, 30), (0x3f82226e, 31)] {
+        let mut i = input(&[RANG], &[(30, 0, 1)]);
+        i.operations[0].stamp = stamp;
+        assert_eq!(changes(&play(&FIXTURE, i, 31)), [(frame, -7)]);
+    }
+}
+
+#[test]
+fn replacement_refunds_the_occupant_and_normalizes_born_duration() {
+    let mut i = input(&[SPOT, BUBBLE], &[(1, 0, 1), (3, 0, 2), (40, 1, 2)]);
+    i.squad[1].favor = 16;
+    let b = play(&FIXTURE, i, 45);
+    assert_eq!(changes(&b), [(1, -15), (3, 7), (3, -17), (40, 8)]);
+    let records = b.trace().unwrap();
+    assert!(
+        records
+            .iter()
+            .any(|r| r.frame == 34 && matches!(r.event, Event::CharState { from: 7, to: 1, .. }))
+    );
+    // Bubble's first trust step gives DEF 232 + round_even(1.5).
+    assert!(
+        records
+            .iter()
+            .any(|r| r.frame == 3
+                && matches!(&r.event,Event::Panel{slots,..} if slots.0[2]==234<<32))
+    );
+}
+
+#[test]
+fn ready_precedes_retries_and_refunds_use_live_redeploy_cost() {
+    let mut cut = FIXTURE.clone();
+    for frame in cut[CHARS][RANG]["phases"][0]["attributesKeyFrames"]
+        .as_array_mut()
+        .unwrap()
+    {
+        frame["data"]["respawnTime"] = json!(1);
+    }
+    let b = play(
+        &cut,
+        input(
+            &[RANG],
+            &[
+                (1, 0, 1),
+                (2, 1, 1),
+                (3, 0, 1),
+                (34, 1, 1),
+                (35, 0, 1),
+                (66, 1, 1),
+                (67, 0, 1),
+            ],
+        ),
+        98,
+    );
+    assert_eq!(
+        changes(&b),
+        [
+            (1, -7),
+            (2, 3),
+            (33, -10),
+            (34, 5),
+            (65, -14),
+            (66, 7),
+            (97, -14)
+        ]
+    );
+}
+
+#[test]
+fn retry_precedes_new_input_and_success_discards_stale_withdraw() {
+    let mut cut = FIXTURE.clone();
+    cut[LEVEL]["options"]["characterLimit"] = json!(1);
+    let b = play(
+        &cut,
+        input(&[RANG, SPOT], &[(1, 0, 1), (2, 0, 2), (3, 1, 1), (4, 1, 2)]),
+        5,
+    );
+    assert_eq!(changes(&b), [(1, -7), (3, 3), (4, -15), (4, 7)]);
+    // Replacement ends the first deployment, so the subsequent withdraw is stale.
+    for frame in cut[CHARS][SPOT]["phases"][0]["attributesKeyFrames"]
+        .as_array_mut()
+        .unwrap()
+    {
+        frame["data"]["respawnTime"] = json!(1);
+    }
+    let b = play(
+        &cut,
+        input(
+            &[SPOT, BUBBLE],
+            &[(1, 0, 1), (2, 0, 2), (3, 1, 1), (4, 0, 1)],
+        ),
+        35,
+    );
+    assert_eq!(changes(&b), [(1, -15), (2, 7), (2, -17), (4, 8), (33, -22)]);
+}
+
+#[test]
+fn level_and_favor_round_independently_before_addition() {
+    let mut i = input(&[BUBBLE], &[(1, 0, 1)]);
+    i.squad[0].level = 23;
+    i.squad[0].favor = 16;
+    let b = play(&FIXTURE, i, 2);
+    // DEF: round_even(289.5) + round_even(1.5), not round_even(291).
+    assert!(
+        b.trace()
+            .unwrap()
+            .iter()
+            .any(|r| matches!(&r.event,Event::Init{slots,..} if slots.0[2]==292<<32))
+    );
+}
+
+#[test]
+fn run_admission_rejects_unsupported_inputs_with_context() {
+    let reject = |i: Input, field: &str| {
+        let error = run(&FIXTURE, &i, &PREFABS)
+            .err()
+            .expect("invalid run accepted");
+        assert!(
+            error.contains(field) && error.contains("require"),
+            "{error}"
+        );
+    };
+    let mut i = input(&[RANG], &[(1, 2, 1)]);
+    reject(i.clone(), "operation.op");
+    i.operations[0].op = 0;
+    i.squad[0].potential = 1;
+    reject(i, "potential");
+    reject(input(&[RANG, BUBBLE], &[(1, 0, 1)]), "unreferenced");
+    let mut invalid = input(&[RANG], &[(1, 0, 1)]);
+    invalid.operations[0].stamp = f32::MAX.to_bits();
+    reject(invalid, "stamp");
+    reject(input(&["char_120_hibisc"], &[(1, 0, 1)]), "profession");
+    let mut cut = FIXTURE.clone();
+    cut[CHARS]["other"] = cut[CHARS][RANG].clone();
+    let error = run(&cut, &input(&["other"], &[(1, 0, 1)]), &PREFABS)
+        .err()
+        .unwrap();
+    assert!(error.contains("prefab"), "{error}");
+}
+
+#[test]
+fn database_overrides_use_defined_leaves_and_reject_malformed_flags_at_run_entry() {
+    let mut cut = FIXTURE.clone();
+    let attr = &mut cut[LEVEL]["enemyDbRefs"][1]["overwrittenData"]["attributes"];
+    attr["def"] = json!({"m_defined":true,"m_value":0});
+    attr["atk"] = json!({"m_defined":false,"m_value":1});
+    let b = play(&cut, Input::default(), 2300);
+    assert!(
+        b.trace().unwrap().iter().any(
+            |r| matches!(&r.event,Event::Init{slots,..} if slots.0[1]==200<<32 && slots.0[2]==0)
+        )
+    );
+    cut[LEVEL]["enemyDbRefs"][1]["overwrittenData"]["attributes"]["def"]["m_defined"] = json!(1);
+    Root::write(&cut).load(&PREFABS).unwrap();
+    let err = run(&cut, &Input::default(), &PREFABS).err().unwrap();
+    assert!(err.contains("def.m_defined"), "{err}");
+}
+
+#[test]
+fn a_missing_spine_only_rejects_the_affected_run() {
+    use arknights_sim::stage::AssetKind;
+    use common::{SABER, SLIME, export};
+    let (root, mut manifest) = export::export(
+        &[SABER, SLIME],
+        &[
+            "tile_end",
+            "tile_forbidden",
+            "tile_road",
+            "tile_start",
+            "tile_wall",
+        ],
+    );
+    for (name, kind, key) in [
+        ("character", AssetKind::Character, RANG),
+        ("skin", AssetKind::Skin, "char_503_rang_defaultskin"),
+    ] {
+        std::fs::create_dir(root.0.join(name)).unwrap();
+        let mut entry = json!({"kind":name,"key":key});
+        export::replace(&root, &mut entry, PREFABS.asset_record(kind, key).unwrap());
+        manifest["prefabs"].as_array_mut().unwrap().push(entry);
+    }
+    manifest["prefabs"]
+        .as_array_mut()
+        .unwrap()
+        .sort_by_key(|e| (e["kind"].to_string(), e["key"].to_string()));
+    export::save(&root, &manifest);
+    let p = PrefabData::open(&root.0).unwrap();
+    run(&FIXTURE, &Input::default(), &p).unwrap();
+    let err = run(&FIXTURE, &input(&[RANG], &[(1, 0, 1)]), &p)
+        .err()
+        .unwrap();
+    assert!(err.contains("spine"), "{err}");
+}

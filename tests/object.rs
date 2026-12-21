@@ -463,6 +463,17 @@ fn pointer_from_recycled_instance_stays_null_after_reuse() {
 }
 
 #[test]
+fn birth_does_not_mark_a_replacement_allocation_born() {
+    let mut battle = BattleController::new(0);
+    let id = battle.allocate(Default, None);
+    battle.born(id, |b, id| {
+        b.recycle(id);
+        b.allocate(Default, Some(id));
+    });
+    assert!(!battle.borned(id));
+}
+
+#[test]
 fn pointer_from_wrapped_zero_stays_null_after_birth() {
     let mut battle = BattleController::with_global_counter(0, u32::MAX);
     let id = battle.allocate(Default, None);

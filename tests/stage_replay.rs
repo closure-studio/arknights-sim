@@ -237,7 +237,14 @@ fn check_records(
 }
 
 fn non_tick(r: &Record) -> bool {
-    !matches!(r.event, Event::Tick { .. })
+    !matches!(
+        r.event,
+        Event::Start { .. }
+            | Event::Tick { .. }
+            | Event::Cost { .. }
+            | Event::Init { .. }
+            | Event::Panel { .. }
+    )
 }
 
 // S1 and S5 differ only in starting life.
@@ -266,7 +273,7 @@ fn s1_wave_release_precedes_final_recycle_and_win() {
         },
     };
     assert_eq!(
-        battle.trace().unwrap().first(),
+        battle.trace().unwrap().iter().find(|r| non_tick(r)),
         Some(&start),
         "S1 at start_game"
     );
@@ -302,8 +309,12 @@ F 733
 7 finish_game win 18 0,0,2,1,2"
         ),
     );
-    // The first twelve ticks follow the first spawn without any intervening record.
-    for (r, (frame, x, vx)) in battle.trace().unwrap()[4..16].iter().zip(E2) {
+    let ticks = battle
+        .trace()
+        .unwrap()
+        .iter()
+        .filter(|r| matches!(r.event, Event::Tick { .. }));
+    for (r, (frame, x, vx)) in ticks.zip(E2) {
         let frame = frame - 95;
         assert_eq!(
             *r,
