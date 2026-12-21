@@ -284,6 +284,36 @@ fn operator(
     if !(1..=integer(&phase["maxLevel"], file, "maxLevel")?).contains(&m.level) {
         return Err(fail("level", "require 1 through phase maxLevel"));
     }
+    let talents = c["talents"]
+        .as_array()
+        .ok_or_else(|| fail("talents", "require a talent array"))?;
+    for (i, talent) in talents.iter().enumerate() {
+        let candidates = talent["candidates"].as_array().ok_or_else(|| {
+            fail(
+                &format!("talents[{i}].candidates"),
+                "require a candidate array",
+            )
+        })?;
+        for (j, candidate) in candidates.iter().enumerate() {
+            let path = format!("talents[{i}].candidates[{j}]");
+            let unlock = &candidate["unlockCondition"];
+            let threshold = |value: &Value, field: &str| {
+                value.as_u64().ok_or_else(|| {
+                    fail(&format!("{path}.{field}"), "require a nonnegative integer")
+                })
+            };
+            let phase = threshold(&unlock["phase"], "unlockCondition.phase")?;
+            let level = threshold(&unlock["level"], "unlockCondition.level")?;
+            let rank = threshold(&candidate["requiredPotentialRank"], "requiredPotentialRank")?;
+            if (m.phase as u64, m.level as u64) >= (phase, level) && u64::from(m.potential) >= rank
+            {
+                return Err(fail(
+                    &path,
+                    "unlocked talent unsupported; require phase/level below unlockCondition or potential below requiredPotentialRank",
+                ));
+            }
+        }
+    }
     if m.favor < 0 {
         return Err(fail("favor", "require nonnegative trust points"));
     }

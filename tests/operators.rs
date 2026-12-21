@@ -256,6 +256,23 @@ fn level_and_favor_round_independently_before_addition() {
 }
 
 #[test]
+fn run_admission_rejects_unlocked_talents() {
+    for id in [RANG, "char_501_durin"] {
+        let mut i = input(&[id], &[(1, 0, 1)]);
+        i.squad[0].level = 29;
+        run(&FIXTURE, &i, &PREFABS).unwrap();
+        i.squad[0].level = 30;
+        let error = run(&FIXTURE, &i, &PREFABS)
+            .err()
+            .unwrap_or_else(|| panic!("accepted {id} with an unlocked talent"));
+        assert!(
+            error.contains("talents[0].candidates[0]") && error.contains("require"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn run_admission_rejects_unsupported_inputs_with_context() {
     let reject = |i: Input, field: &str| {
         let error = run(&FIXTURE, &i, &PREFABS)
