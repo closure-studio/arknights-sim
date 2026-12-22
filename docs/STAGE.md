@@ -291,7 +291,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 ### 出口、生命和终局
 
-**出口在本次移动之后。** 阶段 3 的同一次 `Enemy.OnTick` 内先移动、再更新游标、再检查出口。L 必须落在终点格且到格心距离平方 ≤ `0.05f²`。支持集的 visitEveryCheckPoint 为假，指令不要求游标已走完；但参考局的出口样本都已走完。样本中的出口均为 `tile_end`，但这不是扣命条件。默认模式的有害离场路径没有按地块键判断是否扣命（RVA `0x2B8D17C–0x2B8D1B0`、`0x2D93140`），不能从样本推出任意地块的行为。满足退出条件则进入 REACH_EXIT，`FinishMe(1)` 停止状态机（RVA `0x2B8D6D0–0x2B8D790`、`0x2975ACC`、`0x2982CAC–0x2982DBC`、`0x99EBEA4`）。
+**出口在本次移动之后。** 阶段 3 的同一次 `Enemy.OnTick` 内先移动、再更新游标、再检查出口。L 必须落在终点格且到格心距离平方 ≤ `0.05f²`。支持集的 visitEveryCheckPoint 为假，指令不要求游标已走完；但参考局的出口样本都已走完。样本中的出口均为 `tile_end`，但这不是扣命条件。默认模式的有害离场路径没有按地块键判断是否扣命（RVA `0x2B8D17C–0x2B8D1B0`、`0x2D93140`），不能从样本推出任意地块的行为。满足退出条件则进入 REACH_EXIT，`FinishMe(1)` 停止状态机（RVA `0x2B8D6D0–0x2B8D790`、`0x2975ACC`、`0x2982CAC–0x2982DBC`、`0x99EBEA4`）。状态和冷却先更新，因此 ATTACK、COMBAT 中离场时，先以原因 1 结束施放，再由 2 或 3 到 7，然后解除阻挡（`0x2B92DB4`、`0x2B95448`、`0x2B93BA8`）；STUN 拒绝状态 7，由 FinishMe 强制停机，直接由 4 到 −1（`0x2B95848–88`、`0x27BE424`、`0x462C6D0`）。未走完的阻挡位移就地终止（`0x2B89CD4–D1C`）。这三种离场只有静态依据和场景测试，采集中只有从 MOVE 离场的样本。
 
 **战斗中漏怪按该敌人的 lifePointReduce 扣生命，最低为 0。** 先移出波次名单、增加完成数，再扣生命。扣量为 0 也照常结算，不改变波次等待和总数统计，也不能据此推断死亡惩罚。非 1 扣量只有静态依据（RVA `0x2D93128–0x2D9316C`、`0x26CDD00–0x26CDD60`）和场景测试，尚无原生参考。加载器保证初始生命至少 1、敌人 lifePointReduce 未覆盖、isUnharmfulAndAlwaysCountAsKilled 为假、没有全局增益或含 NORMAL 位的符文。不模拟生命修正和临时生命。`alwaysWinWhenFinish` 不建模，按假处理；已知置位路径 CAMPAIGN、主线 15 的类型 9 动作和 Act7Fun 活动模式都被加载条件排除。参考局未见败北改判（RVA `0x2A361CC`、`0x2D93140`、`0x26D31C4`；[docs/BATTLE_FINISH.md](BATTLE_FINISH.md)）。
 
@@ -397,16 +397,15 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **取消与重施。** 前摇结束时目标已失效，不发射也不伤害。原因 3 在首发前清零冷却（269290C、268AC50、268E3C4），干员结束回调随即搜索；有目标就在同一 P7 重施，否则退出攻击。敌人的 ATTACK 不在结束回调中连发，只有 COMBAT 连发；冷却先检查后扣。ATTACK 施放期间被阻挡不改变任何事，施放照常完成：第 F 帧结束，F+1 回 MOVE，最早 F+2 进入 COMBAT 并施放，只看 `_combat` 自己的冷却。
 
-**晕眩。** `BattleController::set_stunned` 设置单位的晕眩标志（`Unit.stunned`，对应 `get_isStunned`，27B1394），`BattleController::operators` 列出在场干员的 ID 和所属成员。ID 不是在场干员或存活敌人时 panic。标志的来源（增益、时长、免疫）不建模。单位只在自己的 P3 更新中读标志，两帧之间的调用在下一帧生效；同一间隔内设置又清除则没有任何影响。
+**晕眩。** `BattleController::set_stunned` 设置单位的晕眩标志（`Unit.stunned`，对应 `get_isStunned`，27B1394），`BattleController::operators` 列出在场干员的 ID 和所属成员。ID 不是在场干员或存活敌人时 panic。标志的来源（增益、时长、免疫）不建模。两帧之间的调用从下一帧起可见；同一间隔内设置又清除则没有任何影响。标志有三处读取，互不替代：
 
-| 对象 | 规则 |
+| 读取处 | 规则 |
 |---|---|
-| 进入 | 敌人 MOVE、ATTACK、COMBAT 最先检查标志，进入状态 4（2B91CE8、2B92C54、2B9518C、2B954E4）；干员 IDLE、ATTACK 进入状态 5（2B70AF4、2B74A40）。BORN 期间不检查：敌人先到 MOVE，下一帧才晕眩（2B912B8）；干员部署结束时直接由 7 到 5（2B71154）。 |
-| 施放 | 先以原因 1 结束施放，再写状态（2B73D54、2B92DB4、2B95448）。前摇中没有效果，后摇中不再结算，已发射的投射物照常命中。冷却保留余量，从打断当帧起继续扣。 |
-| 敌人 | 晕眩中不移动，速度、避障计数不变；游标和检查点等待继续（2B8D6D0），P1 的阻挡位移走完。已有的阻挡保持，未被阻挡的可以被阻挡（2BB2744）。 |
-| 干员 | 状态和冷却更新后，按标志而非状态解除全部阻挡（2B68DB4–CC）。搜索周期照走，但不阻挡任何敌人（2BB14B0、2BB1654）。被解除的敌人按撤退同样处理：施放结束才移动。 |
-| 恢复 | 清除后的第一次更新只回到 MOVE 或 IDLE（2B957A8、2B74CC4），不移动也不选敌；下一次更新才是首个普通动作。仍被阻挡的敌人此时进入 COMBAT 并可施放。干员的阻挡搜索在恢复当帧即可命中。 |
-| 晚于状态检查的标志 | 当帧 P7 的效果照常；施放正常结束或丢失目标时不连发（27B167C）。干员若冷却已好则回到 IDLE（2B67A04、2B73B94–C20），敌人留在 COMBAT，下一帧才晕眩。 |
+| 状态检查（P3） | 敌人在 MOVE、ATTACK、COMBAT 中先于阻挡、选敌和移动检查，进入状态 4（2B91CE8、2B92C54、2B9518C、2B954E4）；BORN 不检查，出生中的敌人先到 MOVE，下一帧才晕眩（2B912B8）。干员在 IDLE、ATTACK 中检查，进入状态 5（2B70AF4、2B74A40）；BORN 结束时直接由 7 到 5（2B71154）。清除后的第一次检查只回到 MOVE 或 IDLE（2B957A8、2B74CC4），下一次更新才移动、进入 COMBAT 或选敌施放。 |
+| 阻挡资格（P3，状态和冷却之后） | 标志为真的干员解除全部阻挡（2B68DB4–CC），搜索周期照走但不阻挡（2BB14B0、2BB1654），BORN 期间也一样。它看标志，不看状态，因此干员回到 IDLE 的同一次更新就能重新阻挡。被解除的敌人按失去阻挡者处理：施放结束才移动。 |
+| 结束回调（多在 P7） | 标志在状态检查之后才设置时，当帧的效果照常，但施放正常结束或丢失目标时不连发（27B167C）。干员若冷却已好则当帧回到 IDLE，不消耗搜索期限（2B67A04、2B73B94–C20）；敌人留在 COMBAT。下一次状态检查才进入晕眩。 |
+
+进入时先以原因 1 结束施放，再写状态（2B73D54、2B92DB4、2B95448）：前摇中没有效果，后摇中不再结算，已发射的投射物照常命中；冷却保留余量，从打断当帧起继续扣。晕眩的敌人不移动，速度和避障计数不变；游标和检查点等待继续（2B8D6D0），P1 的阻挡位移走完。已有的阻挡保持，未被阻挡的可以被阻挡（2BB2744）。
 
 原生 30-p50 第 1 局有两次敌人晕眩：UID 49 在 F773 由 1 到 4，位置和速度不变，F804 由 4 到 1，F805 才搜索并迈步；UID 119 在 F2829 先记原因 1 的施放结束（冷却 4151803904 不变），再由 3 到 4，F2860 由 4 到 1。该局不能由模拟器回放，比较的是同一顺序的场景（[tests/stage_cases/stun.rs](../tests/stage_cases/stun.rs)）。干员晕眩只有静态依据。
 
@@ -447,7 +446,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `block` | uid enemy volume count | AddBlockee 返回，双方 UID 取入口，计数取返回。 |
 | `unblock` | uid enemy volume | RemoveBlockee 返回，记录剩余体积。 |
 | `unblock_all` | uid enemies | ClearAllBlockees 入口，非空列表按原顺序用逗号分隔。 |
-| `enemy_state` | uid from to | 敌人状态写入，涉及 ATTACK 2、COMBAT 3、STUN 4 或 DEAD 5。 |
+| `enemy_state` | uid from to | 敌人状态写入，只保留涉及 ATTACK 2、COMBAT 3、STUN 4 或 DEAD 5 的变化（`Event::enemy_state`，模拟器和提取器共用）；其余变化见 `tick` 的 state。 |
 | `cast` | uid target cooldown | CastToTarget 成功返回；施放者和目标取入口，冷却取返回 raw。 |
 | `anim_event` | uid | _OnReceiveEvent 入口，UID 为施放者。 |
 | `effect` | uid target | OnCastOnTarget 入口。 |

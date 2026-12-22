@@ -41,6 +41,9 @@ impl BattleController {
             }
             Reason::ReachExit => {
                 self.interrupt(id);
+                let (stage, enemy) = self.stage_and_enemy(id);
+                let exit = enemy.exit(stage);
+                self.record_state(id, exit);
                 self.release(id);
                 self.on_unit_destroyed(id);
                 let enemy = self.enemy(id);
@@ -88,11 +91,14 @@ impl BattleController {
     /// The one writer of unit state rows; `to` = -1 once finished.
     pub(super) fn record_state(&mut self, id: InstanceId, (from, to): (i32, i32)) {
         let uid = self.instance_uid(id);
-        self.record(if self.is_enemy(id) {
-            Event::EnemyState { uid, from, to }
+        let event = if self.is_enemy(id) {
+            Event::enemy_state(uid, from, to)
         } else {
-            Event::CharState { uid, from, to }
-        });
+            Some(Event::CharState { uid, from, to })
+        };
+        if let Some(event) = event {
+            self.record(event);
+        }
     }
 
     // DestroyEntity 2D8DFFC–2D8E034; Enemy.OnReset 2B87378 sets the delay.

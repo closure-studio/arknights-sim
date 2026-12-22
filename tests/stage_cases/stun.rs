@@ -387,3 +387,131 @@ fn a_flag_never_seen_changes_nothing_and_clones_keep_their_own() {
         [Some(EnemyState::Combat), Some(EnemyState::Stun)]
     );
 }
+
+#[test]
+fn an_exit_ends_the_cast_and_the_move_to_the_block_position() {
+    // The spawn offset makes the block position of the operator lie within reach of the exit.
+    let slime = [(SPOT, 56, (1, 1), 2)];
+    let shooter = [BAIT, (SPOT, 107, (1, 1), 2)];
+    let end = |key, squad: &[Deploy<'_>], stunned: bool, from, end: u32, expected: &[_]| {
+        let (_root, data) = stage(key, |level, enemy| {
+            level["randomSeed"] = json!(36);
+            let route = &mut level["routes"][0];
+            route["checkpoints"] = json!([]);
+            route["endPosition"] = json!({ "row": 1, "col": 1 });
+            route["spawnRandomRange"]["x"] = json!(0.5);
+            if key == NCBOW {
+                enemy["attributes"]["moveSpeed"]["m_value"] = json!(0.9);
+            }
+        });
+        let mut b = begin(&data, squad, None);
+        replay::advance_to(&mut b, 55);
+        let (id, _) = b.enemies().next().unwrap();
+        b.set_stunned(id, stunned);
+        replay::advance_to(&mut b, end);
+        let uid = b.instance_uid(id);
+        assert_log(&b, uid, from, expected);
+        assert_eq!(b.enemies().next().unwrap().1.state(), None);
+        // The displacement stops where it is; the exit direction of an inner tile is zero.
+        let position = b.enemies().next().unwrap().1.map_position();
+        replay::advance_to(&mut b, end + 10);
+        assert_eq!(b.enemies().next().unwrap().1.map_position(), position);
+        assert_log(&b, uid, end + 1, &[]);
+        b
+    };
+    // REACH_EXIT 7 is refused in STUN, which FinishMe leaves for -1.
+    let expected = [(56, "1>4"), (57, "block"), (61, "4>-1"), (61, "free")];
+    end(SLIME, &slime, true, 1, 61, &expected);
+    let combat = [
+        (57, "block"),
+        (58, "1>3"),
+        (58, "cast"),
+        (61, "end 1"),
+        (61, "3>7"),
+        (61, "free"),
+    ];
+    let attack = [
+        (106, "1>2"),
+        (106, "cast"),
+        (108, "block"),
+        (114, "end 1"),
+        (114, "2>7"),
+        (114, "free"),
+    ];
+    for (b, frames) in [
+        (end(SLIME, &slime, false, 1, 61, &combat), 3),
+        (end(NCBOW, &shooter, false, 106, 114, &attack), 8),
+    ] {
+        // The cooldown also falls in the tick of the exit, before the cast ends.
+        let mut full = None;
+        let mut left = None;
+        for r in b.trace().unwrap() {
+            match r.event {
+                Event::Cast { uid, cooldown, .. } if uid != OPERATOR || frames == 3 => {
+                    full = Some(cooldown);
+                }
+                Event::CastEnd {
+                    reason: 1, before, ..
+                } => left = Some(before),
+                _ => {}
+            }
+        }
+        let step = b.delta_play_time_fp().raw_value();
+        assert_eq!(left.unwrap(), full.unwrap() - frames * step);
+    }
+}
+
+#[test]
+fn an_enemy_stunned_at_birth_leaves_born_first() {
+    let (_root, data) = arena(SLIME, |_| {});
+    let mut b = begin(&data, &[], None);
+    replay::advance_to(&mut b, 1);
+    let (id, enemy) = b.enemies().next().unwrap();
+    assert_eq!(enemy.state(), Some(EnemyState::Born));
+    b.set_stunned(id, true);
+    let states = (2..=4).map(|_| {
+        b.on_tick(|_, _| {});
+        b.enemies().next().unwrap().1.state().unwrap()
+    });
+    let expected = [EnemyState::Move, EnemyState::Stun, EnemyState::Stun];
+    assert!(states.eq(expected));
+}
+
+#[test]
+fn a_stunned_operator_lets_every_enemy_it_holds_walk_on() {
+    let (_root, data) = stage(SLIME, |level, _| {
+        level["waves"][0]["fragments"][0]["actions"][0]["count"] = json!(2);
+    });
+    let mut b = begin(&data, &[BLOCKER], None);
+    let states = |b: &BattleController| -> Vec<_> { b.enemies().map(|(_, e)| e.state()).collect() };
+    while states(&b) != [Some(EnemyState::Combat); 2] {
+        b.on_tick(|_, _| {});
+    }
+    let id = find(&b, OPERATOR);
+    b.set_stunned(id, true);
+    b.on_tick(|_, _| {});
+    let frame = b.fixed_frame_cnt();
+    for (id, _) in b.enemies() {
+        let words = log(&b, b.instance_uid(id), frame);
+        assert_eq!(words[0], (frame, "free all".into()));
+    }
+    // Both casts have ended by then.
+    replay::advance_to(&mut b, frame + 60);
+    assert_eq!(states(&b), [Some(EnemyState::Move); 2]);
+}
+
+#[test]
+fn a_flag_set_after_the_state_poll_leaves_the_hit_of_that_tick() {
+    let (_root, data) = arena(NCBOW, |_| {});
+    let mut b = begin(&data, &[BLOCKER], None);
+    replay::advance_to(&mut b, 104);
+    let id = find(&b, ENEMY);
+    b.on_tick(|b, event| {
+        if event == TickEvent::Phase(Phase::CoroutineSimulateTick) {
+            b.set_stunned(id, true);
+        }
+    });
+    b.on_tick(|_, _| {});
+    let expected = [(105, "damage"), (106, "end 1"), (106, "3>4")];
+    assert_log(&b, ENEMY, 105, &expected);
+}

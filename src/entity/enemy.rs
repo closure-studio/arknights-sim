@@ -29,7 +29,6 @@ enum State {
 pub(crate) struct TickOutcome {
     pub(crate) transition: Option<(i32, i32)>,
     pub(crate) reached_exit: bool,
-    pub(crate) state: Option<EnemyState>,
     pub(crate) cursor_index: i32,
     pub(crate) position: Vec2,
     pub(crate) velocity: Vec2,
@@ -55,6 +54,8 @@ pub struct Enemy {
 }
 
 impl Enemy {
+    const REACH_EXIT: i32 = 7;
+
     /// Enemy.Init and OnBorn (0x2B866CC, 0x2B87424).
     pub(crate) fn spawn(
         run: &crate::stage::Run,
@@ -136,10 +137,7 @@ impl Enemy {
             start.1 + (end.1 - start.1) * f,
         ));
     }
-    /// A traced change as `(from, to)`, `to` = -1 once finished. Born→Move and the exit's
-    /// →Finished assign `state` directly: enemy_state rows keep only changes touching ATTACK,
-    /// COMBAT, STUN or DEAD (docs/STAGE.md). shortcut: an exit from ATTACK, COMBAT or STUN stays untraced;
-    /// no reference exits from them, trace it once one does.
+    /// The change as `(from, to)`, `to` = -1 once finished.
     fn transition(&mut self, next: State) -> (i32, i32) {
         let from = self.state().unwrap() as i32;
         self.state = next;
@@ -155,6 +153,16 @@ impl Enemy {
             self.transition(State::Finished { cont_dir: (0., 0.) }),
         ]
     }
+    /// REACH_EXIT, then the end. STUN refuses REACH_EXIT (2B95848–88), so FinishMe stops the
+    /// machine in STUN (27BE424, 462C6D0). Either way the block displacement is killed where it is
+    /// (2B89CD4–D1C).
+    pub(crate) fn exit(&mut self, stage: &Stage) -> (i32, i32) {
+        self.tween = None;
+        let cont_dir = self.cursor.direction_after_exit(stage);
+        let (from, finished) = self.transition(State::Finished { cont_dir });
+        let stunned = from == EnemyState::Stun as i32;
+        (from, if stunned { finished } else { Self::REACH_EXIT })
+    }
     pub(crate) fn resume_move(&mut self) -> (i32, i32) {
         self.transition(State::Move)
     }
@@ -165,10 +173,7 @@ impl Enemy {
         let transition = match &mut self.state {
             State::Born { remaining } => {
                 *remaining = *remaining - dt;
-                if *remaining <= Fp::from(0) {
-                    self.state = State::Move;
-                }
-                None
+                (*remaining <= Fp::from(0)).then(|| self.resume_move())
             }
             // Each of the three polls the flag first (2B91CE8, 2B92C54, 2B9518C); BORN does not.
             State::Move | State::Attack | State::Combat if self.unit.stunned => {
@@ -212,15 +217,9 @@ impl Enemy {
                 self.cursor.at_exit(stage, locator)
             }
         };
-        if reached_exit {
-            self.state = State::Finished {
-                cont_dir: self.cursor.direction_after_exit(stage),
-            };
-        }
         TickOutcome {
             transition,
             reached_exit,
-            state: self.state(),
             cursor_index: self.cursor_index(),
             position: self.position,
             velocity: self.controller.velocity,

@@ -398,6 +398,15 @@ events! {
     FinishGame "finish_game" { result: GameResult = { GameResult::Win => "win", GameResult::Lose => "lose" }, life: i32, counts: SchedulerCounts }
 }
 
+impl Event {
+    /// The row of an enemy's state change. References hold only changes that touch ATTACK 2,
+    /// COMBAT 3, STUN 4 or DEAD 5; the `state` of the `tick` rows shows the others.
+    pub fn enemy_state(uid: u32, from: i32, to: i32) -> Option<Self> {
+        let kept = |state| (2..=5).contains(&state);
+        (kept(from) || kept(to)).then_some(Self::EnemyState { uid, from, to })
+    }
+}
+
 impl Record {
     fn write(&self, f: &mut impl fmt::Write) -> fmt::Result {
         write!(f, "{} ", PhaseToken(self.phase))?;

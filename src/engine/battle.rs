@@ -222,10 +222,16 @@ impl BattleController {
     /// Sets or clears the stunned flag of a deployed operator or a living enemy. The flag is a
     /// plain value: setting it to what it already is changes nothing.
     ///
-    /// The unit reads it in its own update in [`Phase::ObjectFixedUpdate`], so a call between ticks
-    /// takes effect in the next tick. That update interrupts the unit's cast and enters STUN, and an
-    /// operator releases every enemy it holds. The first update that finds the flag cleared only
-    /// returns to the default state; the one after it moves, blocks or attacks as usual.
+    /// A call between ticks is seen from the next tick on, in three places:
+    /// - The state poll of the unit's update in [`Phase::ObjectFixedUpdate`] ends its cast and enters
+    ///   STUN. A unit in BORN is not polled: an enemy goes to MOVE first and is stunned one tick
+    ///   later, an operator goes from BORN straight to STUN. The first poll that finds the flag
+    ///   cleared only returns to MOVE or IDLE; moving and attacking start with the next one.
+    /// - Blocking, later in an operator's update, asks for the flag and not the state. While it is
+    ///   set the operator releases every enemy it holds and blocks none; the update that finds it
+    ///   cleared can block again. A stunned enemy stays blocked and can be blocked.
+    /// - The end of a cast, mostly in [`Phase::CoroutineSimulateTick`], does not start another one
+    ///   while the flag is set. A flag set after the state poll leaves the hit of that tick alone.
     ///
     /// # Panics
     ///

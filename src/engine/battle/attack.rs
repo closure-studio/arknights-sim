@@ -67,17 +67,18 @@ impl BattleController {
             let entered = sample.transition.map(|(_, to)| to) == Some(EnemyState::Combat as i32);
             self.act(id, entered);
         }
-        if sample.state.is_some() {
+        if self.enemy(id).state().is_some() {
             self.tick_abilities(id);
         }
         if sample.reached_exit {
             self.finish_me(id, Reason::ReachExit);
         }
         let (position, velocity) = (sample.position, sample.velocity);
+        let state = self.enemy(id).state();
         self.record(Event::Tick {
             uid,
             // FinishMe stops the native state machine, which then reads -1.
-            state: sample.state.map_or(-1, |state| state as i32),
+            state: state.map_or(-1, |state| state as i32),
             cursor_index: sample.cursor_index,
             position: (position.0.to_bits(), position.1.to_bits()),
             velocity: (velocity.0.to_bits(), velocity.1.to_bits()),
