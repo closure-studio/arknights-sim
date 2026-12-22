@@ -1,5 +1,6 @@
 use super::ability::{Ability, AbilityId, Attack, Mode, Search};
 use crate::engine::{Fp, InstanceId, PlayerSide};
+use crate::math::Vec2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Panel(pub [i64; Panel::LEN]);
@@ -58,6 +59,8 @@ pub(crate) struct Combat {
     /// One per distinct path ID; `mode` refers to them by index.
     pub abilities: Vec<Attack>,
     pub mode: Mode,
+    /// The side its graphic faces until it is turned.
+    pub left: bool,
 }
 /// BObject.sideType: one side, never a selector or block mask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,8 +116,8 @@ impl Unit {
         side: BattleSide,
         combat: Option<Combat>,
     ) -> Self {
-        let (body, abilities, mode) = match combat {
-            Some(c) => (Some(c.body), c.abilities, c.mode),
+        let (body, abilities, mode, left) = match combat {
+            Some(c) => (Some(c.body), c.abilities, c.mode, c.left),
             None => Default::default(),
         };
         let abilities = abilities.into_iter();
@@ -126,8 +129,15 @@ impl Unit {
             body,
             abilities: abilities.map(|a| Ability::new(a, panel)).collect(),
             mode,
-            left: false,
+            left,
             back: false,
+        }
+    }
+    /// SingleSpineAnimator.OnFaceChanged (26B4C28, 26F2E00) compares the direction as given. Every
+    /// caller passes a unit vector or one longer than 0.2, so a mostly horizontal one always turns.
+    pub fn face(&mut self, (x, _): Vec2) {
+        if x.abs() > 0.05 {
+            self.left = x < 0.;
         }
     }
     /// The Attack slot, if its ability is ready and its trigger is due to search.

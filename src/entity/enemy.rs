@@ -2,7 +2,7 @@ use super::ability::AbilityId;
 use super::cursor::DirectionCursor;
 use super::move_controller::MoveController;
 use crate::engine::{Fp, LegacyRandom};
-use crate::math::{Vec2, is_zero, norm, store};
+use crate::math::{Vec2, is_zero, norm, store, within};
 use crate::stage::{GridPosition, Stage};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,7 +77,7 @@ impl Enemy {
         let offset = (random.range_float(-x, x), random.range_float(-y, y));
         let start = route.start.center();
         let position = store((start.0 + offset.0, start.1 + offset.1));
-        Self {
+        let mut enemy = Self {
             unit,
             blocker: None,
             volume: run.enemies[template].volume,
@@ -88,7 +88,7 @@ impl Enemy {
             prefab_key: key.clone(),
             template,
             position,
-            cursor: DirectionCursor::new(stage, route_index, position, offset, route),
+            cursor: DirectionCursor::new(route_index, position, offset, route),
             state: State::Born {
                 remaining: Fp::from(0),
             },
@@ -99,7 +99,12 @@ impl Enemy {
                 data.move_speed,
                 prefab,
             ),
-        }
+        };
+        // InitFaceTo (0x2B87800) asks the cursor, which may already pass its first node.
+        let locator = enemy.cursor.locator(position);
+        let direction = enemy.cursor.next_direction(stage, locator);
+        enemy.unit.face(direction);
+        enemy
     }
 
     pub(crate) fn block(&mut self, owner: crate::engine::InstanceId, target: Vec2) {
@@ -214,11 +219,13 @@ impl Enemy {
             let (dx, dy) = stage.map.go_back(grid);
             let speed = self.controller.speed;
             self.position = store((x + (dx * speed) * dt, y + (dy * speed) * dt));
+            self.face_route(stage, (dx, dy));
             return;
         }
         let locator = self.cursor.locator(self.position);
         let step = self.controller.speed * dt;
-        if let Some(target) = self.cursor.predict_reached(stage, locator, step) {
+        let (target, reached) = self.cursor.predict_reached(stage, locator, step);
+        if reached {
             // SB1: snapping preserves both the last velocity and the obstacle ticker.
             self.position = store(target);
             return;
@@ -236,6 +243,23 @@ impl Enemy {
             dy -= n.1 * t;
         }
         self.position = store((dx + x, dy + y));
+        // 2B897BC–D8: no turn in the last quarter tile, which covers every snap above.
+        if !within(target, (x, y), 0.25) {
+            self.face_route(stage, direction);
+        }
+    }
+
+    /// `_CalculateFaceDirection` (0x2B88094): an almost vertical move faces the next turn.
+    fn face_route(&mut self, stage: &Stage, direction: Vec2) {
+        let mut facing = direction;
+        if direction.1.abs() > 0.992 {
+            let locator = self.cursor.locator(self.position);
+            let turn = self.cursor.next_turn(stage, locator, direction);
+            if !is_zero(turn) {
+                facing = turn;
+            }
+        }
+        self.unit.face(facing);
     }
 
     fn move_delta(&mut self, stage: &Stage, locator: Vec2, direction: Vec2, dt: f32) -> Vec2 {

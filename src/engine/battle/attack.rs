@@ -34,7 +34,7 @@ impl BattleController {
             self.record_state(id, change);
         }
         if poll {
-            self.act(id);
+            self.act(id, false);
         }
         self.tick_abilities(id);
         if due(&mut self.character_mut(id).search_in) {
@@ -51,9 +51,10 @@ impl BattleController {
             self.record_state(id, change);
         }
         if let Some((ability, target)) = attack {
-            self.cast(id, ability, target);
+            self.cast(id, ability, target, true);
         } else {
-            self.act(id);
+            let entered = sample.transition.map(|(_, to)| to) == Some(EnemyState::Combat as i32);
+            self.act(id, entered);
         }
         if sample.state.is_some() {
             self.tick_abilities(id);
@@ -158,8 +159,10 @@ impl BattleController {
             .map(|(_, id)| id)
     }
     /// The state picks a ready ability and its target: an enemy in COMBAT the Combat slot and its
-    /// blocker, an operator the Attack slot and the search of its trigger.
-    fn act(&mut self, id: InstanceId) {
+    /// blocker, an operator the Attack slot and the search of its trigger. `entered` marks the tick
+    /// that enters COMBAT: only OnEnter passes `firstAttack` (2B94CF8), OnTick and the finish
+    /// callback do not (2B95380, 2B9F600).
+    fn act(&mut self, id: InstanceId, entered: bool) {
         let (ability, target, change) = if self.is_enemy(id) {
             let e = self.enemy_mut(id);
             if e.state() != Some(EnemyState::Combat) {
@@ -184,17 +187,16 @@ impl BattleController {
             self.record_state(id, change);
         }
         if let Some(target) = target {
-            self.cast(id, ability, target);
+            self.cast(id, ability, target, entered);
         }
     }
-    fn cast(&mut self, id: InstanceId, ability: AbilityId, target: InstanceId) {
+    fn cast(&mut self, id: InstanceId, ability: AbilityId, target: InstanceId, first: bool) {
         let uid = self.instance_uid(id);
         let a = &mut self.unit_mut(id).abilities[ability.0];
         let p = a.playback;
         a.cooldown = p.period;
-        if p.shot.is_some() {
-            self.face_target(id, target);
-        }
+        let motion = if first { p.first } else { p.next };
+        self.face_target(id, target);
         let start = self.fixed_play_time();
         let ptr = ObjectPtr::new(self, target);
         #[derive(Clone, Copy)]
@@ -223,7 +225,7 @@ impl BattleController {
                         uid,
                         target: battle.instance_uid(target),
                     });
-                    if let Some(shot) = p.shot {
+                    if let Some(shot) = motion.shot {
                         battle.launch(id, target, shot);
                     } else {
                         battle.damage(
@@ -248,6 +250,7 @@ impl BattleController {
         let frame = self.fixed_frame_cnt();
         self.unit_mut(id).abilities[ability.0].cast = Some(Cast {
             routine,
+            motion,
             frame,
             elapsed: 0.,
             fired: false,
@@ -287,7 +290,7 @@ impl BattleController {
         );
         // ATTACK.OnTick exits next P3; only COMBAT chains on enemy finish (2B92CCC, 2B9F600).
         if reason != End::Owner {
-            self.act(id);
+            self.act(id, false);
         }
         self.record(Event::CastEnd {
             uid: self.instance_uid(id),

@@ -9,11 +9,26 @@ pub(crate) struct Shot {
     pub tracks_height: bool,
     pub muzzle: [[f32; 3]; 2],
 }
+/// One animation and what its OnAttack event starts.
+#[derive(Clone, Copy)]
+pub(crate) struct Clip {
+    pub duration: f32,
+    pub event: f32,
+    pub shot: Option<Shot>,
+}
 /// One ability as the prefab configures it.
 #[derive(Clone, Copy)]
-pub(crate) struct Attack {
-    pub cap: f32,
-    pub clip: f32,
+pub(crate) enum Attack {
+    /// The ability plays its `_animKey`, and a cast lasts as long as the scaled clip.
+    Own { clip: Clip, cap: f32 },
+    /// NoPreOneshotAnimation plays `first` or `next` for an ability without `_animKey`, whose
+    /// cast then lasts the whole period.
+    NoPre { first: Clip, next: Clip, cap: f32 },
+}
+/// A clip at the speed the ability plays it.
+#[derive(Clone, Copy)]
+pub(crate) struct Motion {
+    pub speed: f32,
     pub event: f32,
     pub shot: Option<Shot>,
 }
@@ -21,26 +36,52 @@ pub(crate) struct Attack {
 pub(crate) struct Playback {
     pub period: Fp,
     pub duration: Fp,
-    pub speed: f32,
-    pub event: f32,
-    pub shot: Option<Shot>,
+    /// Played by a cast made on entering ATTACK or COMBAT (`firstAttack`), and by any other.
+    pub first: Motion,
+    pub next: Motion,
+}
+impl Clip {
+    fn at(self, scale: f32) -> Motion {
+        Motion {
+            speed: 1. / scale,
+            event: self.event,
+            shot: self.shot,
+        }
+    }
+}
+/// A negative cap is no cap.
+fn capped(scale: f32, cap: f32) -> f32 {
+    if cap >= 0. { scale.min(cap) } else { scale }
 }
 impl Attack {
-    // AbstractAnimatedAbility 306C30C–5D8, Unit attackTime 2735DA4–5E1C.
+    // Unit attackTime 2735DA4–5E1C.
     fn playback(self, panel: Panel) -> Playback {
         let rate = Fp::from_raw(panel.0[Panel::ATTACK_SPEED]).clamp(Fp::from(10), Fp::from(600))
             / Fp::from(100);
         let period = Fp::from_raw(panel.0[Panel::BASE_ATTACK_TIME]) / rate;
-        let mut scale = (period.as_float() / self.clip).max(0.1);
-        if self.cap >= 0. {
-            scale = scale.min(self.cap);
-        }
-        Playback {
-            period,
-            duration: Fp::from_float(self.clip * scale),
-            speed: 1. / scale,
-            event: self.event,
-            shot: self.shot,
+        match self {
+            // AbstractAnimatedAbility 306C30C–5D8.
+            Self::Own { clip, cap } => {
+                let scale = capped((period.as_float() / clip.duration).max(0.1), cap);
+                let motion = clip.at(scale);
+                Playback {
+                    period,
+                    duration: Fp::from_float(clip.duration * scale),
+                    first: motion,
+                    next: motion,
+                }
+            }
+            // No clip answers to the empty key, so 306C37C leaves m_attackTime at the period; the
+            // behaviour scales its own clip without the 0.1 floor (31126A8–3112738).
+            Self::NoPre { first, next, cap } => {
+                let play = |clip: Clip| clip.at(capped(period.as_float() / clip.duration, cap));
+                Playback {
+                    period,
+                    duration: period,
+                    first: play(first),
+                    next: play(next),
+                }
+            }
         }
     }
 }
@@ -61,6 +102,7 @@ pub(crate) struct Ability {
 #[derive(Clone, Copy)]
 pub(crate) struct Cast {
     pub routine: CoroutineId,
+    pub motion: Motion,
     /// Native m_castStartFrameCnt +64.
     pub frame: u32,
     pub elapsed: f32,

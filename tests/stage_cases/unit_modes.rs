@@ -23,7 +23,7 @@ const HIGHLAND: GridPosition = GridPosition { row: 5, col: 7 };
 const GROUND: GridPosition = GridPosition { row: 3, col: 5 };
 const MODE: &str = "Torappu.Battle.UnitMode";
 
-fn read(path: &str) -> Value {
+pub(super) fn read(path: &str) -> Value {
     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
 }
 
@@ -38,7 +38,7 @@ static FIELDS: LazyLock<BTreeMap<String, Vec<String>>> = LazyLock::new(|| {
     types.map(|t| (text(&t["type"]), names(t))).collect()
 });
 
-fn field<'a>(object: &'a mut Value, name: &str) -> &'a mut Value {
+pub(super) fn field<'a>(object: &'a mut Value, name: &str) -> &'a mut Value {
     let fields = &FIELDS[object[1].as_str().unwrap()];
     let index = fields.iter().position(|f| f == name).unwrap();
     &mut object[2][index]
@@ -50,7 +50,7 @@ fn index(record: &Value, id: &Value) -> usize {
 }
 
 /// The UnitMode object of mode 0.
-fn mode0(record: &mut Value) -> &mut Value {
+pub(super) fn mode0(record: &mut Value) -> &mut Value {
     let objects = record.as_array_mut().unwrap();
     let unit = objects
         .iter_mut()
@@ -60,12 +60,12 @@ fn mode0(record: &mut Value) -> &mut Value {
     objects.iter_mut().find(|o| o[0] == id).unwrap()
 }
 
-fn record(kind: &str, key: &str) -> Value {
+pub(super) fn record(kind: &str, key: &str) -> Value {
     read(&format!("{PREFAB_DIR}/{kind}/{key}.json"))
 }
 
 /// The real export, limited to some enemies, with the records that `edit` returns replaced.
-fn exported(enemies: &[&str], edit: impl Fn(&str, &str) -> Option<Value>) -> Root {
+pub(super) fn exported(enemies: &[&str], edit: impl Fn(&str, &str) -> Option<Value>) -> Root {
     let root = Root::new();
     let mut manifest = read(&format!("{PREFAB_DIR}/manifest.json"));
     std::fs::copy(
@@ -91,7 +91,12 @@ fn exported(enemies: &[&str], edit: impl Fn(&str, &str) -> Option<Value>) -> Roo
     root
 }
 
-fn edited(enemies: &[&str], kind: &str, key: &str, record: &Value) -> (Root, PrefabData) {
+pub(super) fn edited(
+    enemies: &[&str],
+    kind: &str,
+    key: &str,
+    record: &Value,
+) -> (Root, PrefabData) {
     let root = exported(enemies, |k, name| {
         ((k, name) == (kind, key)).then(|| record.clone())
     });
@@ -573,30 +578,6 @@ fn a_unit_that_never_attacks_needs_no_attack_clip() {
 }
 
 #[test]
-fn different_slots_load_without_a_squad_and_are_rejected_with_one() {
-    let load = |input: &Input| Run::load(&MIRROR, "main_04-02", &PREFABS, input);
-    load(&Input::default()).unwrap();
-    let error = load(&squad(RANG, HIGHLAND, 30))
-        .err()
-        .expect("a squad cannot meet two different abilities yet")
-        .to_string();
-    for part in [
-        NCBOW,
-        "_combat [0,2792975598212785165]",
-        "_attack [0,6484061600346907661]",
-    ] {
-        assert!(error.contains(part), "{error}");
-    }
-    let unit = UnitRef::Enemy {
-        key: NCBOW,
-        level: 0,
-    };
-    let unit = MIRROR.assemble(&PREFABS, unit).unwrap();
-    let unsupported = unit.modes[0].unsupported.as_ref().unwrap();
-    assert_eq!(unsupported.to_string(), error);
-}
-
-#[test]
 fn a_talent_reports_what_its_ability_receives() {
     // No real talent's ability has a prefix, so this one gets it.
     let key = "enemy_10028_vtswd";
@@ -661,24 +642,29 @@ fn an_operator_with_two_different_slots_is_rejected() {
     load(&r).unwrap();
     *field(mode0(&mut r), "_combat") = combat.clone();
     let error = load(&r).err().unwrap();
-    let expected = format!("{BUBBLE}._combat {combat} and _attack {attack}: require one ability");
+    let expected =
+        format!("{BUBBLE}._combat {combat} and _attack {attack}: require an empty _combat");
     assert!(error.contains(&expected), "{error}");
+}
+
+/// The cut of [`ID`] with the tables a squad needs and enough cost.
+pub(super) fn squad_cut() -> Value {
+    let mut cut = CUT.clone();
+    for file in [
+        "excel/character_table.json",
+        "excel/range_table.json",
+        "excel/favor_table.json",
+        "map_camera_views/summary.json",
+    ] {
+        cut[file] = read(&format!("data/{file}"));
+    }
+    cut[LEVEL]["options"]["initialCost"] = json!(98);
+    cut
 }
 
 #[test]
 fn an_enemy_without_an_attack_slot_never_attacks_from_move() {
-    let mut cut = CUT.clone();
-    for (file, key) in [
-        ("excel/character_table.json", Some(RANG)),
-        ("excel/range_table.json", None),
-        ("excel/favor_table.json", None),
-    ] {
-        let table = read(&format!("data/{file}"));
-        cut[file] = key.map_or(table.clone(), |k| json!({ k: table[k] }));
-    }
-    let summary = "map_camera_views/summary.json";
-    cut[summary] = read(&format!("data/{summary}"));
-    cut[LEVEL]["options"]["initialCost"] = json!(98);
+    let mut cut = squad_cut();
     for enemy in cut[DB]["enemies"].as_array_mut().unwrap() {
         enemy["value"][0]["enemyData"]["rangeRadius"] = json!({"m_defined": true, "m_value": 9.0});
     }

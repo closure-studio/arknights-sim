@@ -41,28 +41,28 @@ fn safe_next(node: RouteNode, grid: GridPosition) -> GridPosition {
     }
 }
 
+/// GetSafeNextDirection (0x2982340).
+fn heading(node: RouteNode, grid: GridPosition) -> Vec2 {
+    let (a, b) = grid.center();
+    let (u, v) = safe_next(node, grid).center();
+    norm((u - a, v - b))
+}
+
 impl DirectionCursor {
     pub(super) fn new(
-        stage: &Stage,
         route_index: usize,
         position: Vec2,
         spawn_offset: Vec2,
         route: &Route,
     ) -> Self {
-        let mut cursor = Self {
+        Self {
             index: 0,
             current: Checkpoint::begin(route, 0),
             route_index,
             // Cancel the original jitter, not the rounded displacement.
             offset: (-spawn_offset.0, -spawn_offset.1),
             next_grid: GridPosition::from_vector_position(position.0, position.1),
-        };
-        if route.checkpoints.is_empty() {
-            // With no checkpoints, the cursor has already followed the target map once at birth.
-            let (x, y) = cursor.locator(position);
-            cursor.next_grid = cursor.target_next(stage, GridPosition::from_vector_position(x, y));
         }
-        cursor
     }
 
     pub(super) fn route<'a>(&self, stage: &'a Stage) -> &'a Route {
@@ -170,8 +170,7 @@ impl DirectionCursor {
             return ((a - x) * (a - x) + (b - y) * (b - y)).sqrt();
         };
         let (a, b) = cell.center();
-        let (u, v) = safe_next(node, cell).center();
-        let (dx, dy) = norm((u - a, v - b));
+        let (dx, dy) = heading(node, cell);
         (a - x) * dx + (b - y) * dy + (node.distance + tail) as f32
     }
 
@@ -198,16 +197,73 @@ impl DirectionCursor {
         None
     }
 
-    /// PredictReached (0x297A36C) looks past waits without advancing the cursor.
+    /// PredictReached (0x297A36C) looks past waits without advancing the cursor. It returns the
+    /// position of the next target and whether `step` reaches it.
     pub(super) fn predict_reached(
         &mut self,
         stage: &Stage,
         locator: Vec2,
         step: f32,
-    ) -> Option<Vec2> {
+    ) -> (Vec2, bool) {
         let target = self.next_target(stage, locator);
         let position = (target.0 - self.offset.0, target.1 - self.offset.1);
-        within(target, locator, step).then_some(position)
+        (position, within(target, locator, step))
+    }
+
+    /// GetNextTurn (0x297AF50): where the route heads after `direction`, or (0, 0) at its end.
+    pub(super) fn next_turn(&self, stage: &Stage, locator: Vec2, (x, y): Vec2) -> Vec2 {
+        let grid = GridPosition::from_vector_position(locator.0, locator.1);
+        if !stage.map.contains(grid) {
+            return (0.0, 0.0);
+        }
+        let ahead = self.route(stage).checkpoints.iter().enumerate();
+        let next = ahead
+            .skip(self.index)
+            .find(|(_, c)| matches!(c, RouteCheckpoint::Move { target, .. } if *target != grid));
+        let (map, direction) = match next {
+            Some((i, _)) => {
+                let map = RouteMap::Checkpoint(i);
+                (map, self.direction(stage, map, grid, locator))
+            }
+            None => {
+                let map = RouteMap::Target;
+                (map, heading(self.node(stage, map, grid), grid))
+            }
+        };
+        // SimilarDirection (0x2BFF590).
+        if x * direction.0 + y * direction.1 > 0.9 {
+            self.turn_after(stage, map, grid)
+        } else {
+            direction
+        }
+    }
+
+    /// `_GetNextTurn` (0x2983600). The target of a MOVE map continues on the next one, as
+    /// `_ReconstructNextMapInto` (0x29817FC) links them.
+    fn turn_after(&self, stage: &Stage, mut map: RouteMap, mut grid: GridPosition) -> Vec2 {
+        let checkpoints = &self.route(stage).checkpoints;
+        loop {
+            let node = self.node(stage, map, grid);
+            let Some(next) = node.next else {
+                return (0.0, 0.0);
+            };
+            if let RouteMap::Checkpoint(i) = map {
+                if matches!(checkpoints[i], RouteCheckpoint::Move { target, .. } if target == next)
+                {
+                    let later = checkpoints[i + 1..]
+                        .iter()
+                        .position(|c| matches!(c, RouteCheckpoint::Move { .. }));
+                    map = later.map_or(RouteMap::Target, |n| RouteMap::Checkpoint(i + 1 + n));
+                }
+            }
+            let (x, y) = heading(node, grid);
+            let turn = heading(self.node(stage, map, next), next);
+            let (dx, dy) = (turn.0 - x, turn.1 - y);
+            if dx * dx + dy * dy >= 1e-10 {
+                return turn;
+            }
+            grid = next;
+        }
     }
 
     fn next_target(&mut self, stage: &Stage, locator: Vec2) -> Vec2 {

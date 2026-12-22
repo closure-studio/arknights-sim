@@ -1,7 +1,7 @@
 use super::*;
 use crate::engine::{Fp, Panel};
 use crate::entity::Shot;
-use crate::math::round4;
+use crate::math::{norm, round4, within};
 
 #[derive(Clone, Copy)]
 pub(super) struct Projectile {
@@ -32,13 +32,21 @@ impl BattleController {
     pub(in crate::engine) fn face_target(&mut self, owner: InstanceId, target: InstanceId) {
         let [x, y, _] = self.root_position(owner);
         let [a, b, _] = self.root_position(target);
-        // CharacterAnimator 26A5E8C, 26A60F0: facing changes at cast, not launch.
+        // Facing changes at cast, not launch, and never within 0.2 (Entity.FaceToTarget 27B67C4).
+        if within((x, y), (a, b), 0.2) {
+            return;
+        }
         let (dx, dy) = (a - x, b - y);
+        let enemy = self.is_enemy(owner);
         let u = self.unit_mut(owner);
+        if enemy {
+            return u.face((dx, dy));
+        }
+        // CharacterAnimator 26A5E8C, 26A60F0.
         if dx.abs() > 0.2 {
             u.left = dx < 0.;
         }
-        let (x, y) = crate::math::norm((dx, dy));
+        let (x, y) = norm((dx, dy));
         if y.abs() > x.abs() + 0.25 {
             u.back = y > 0.;
         }
