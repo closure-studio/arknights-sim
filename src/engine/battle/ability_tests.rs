@@ -54,15 +54,17 @@ fn slots_of_one_component_share_an_ability_and_the_selector_sets_the_rules() {
     let enemy = |run: &Run, key| run.enemies[template(run, key)].combat.clone().unwrap();
     let slime = enemy(&load("main_00-01", &[(SPOT, 160, (2, 2), 1)]), SLIME);
     assert_eq!(slime.abilities.len(), 1);
-    assert!(slime.mode.combat.is_some() && slime.mode.attack.is_none());
+    let mode = |combat: &crate::entity::Combat| *combat.modes[0].as_ref().unwrap();
+    assert!(mode(&slime).combat.is_some() && mode(&slime).attack.is_none());
     let mocock = enemy(&run, MOCOCK);
     assert_eq!(mocock.abilities.len(), 1);
-    let (attack, _) = mocock.mode.attack.as_ref().unwrap();
-    assert_eq!(mocock.mode.combat, Some(*attack));
+    let (attack, _) = mode(&mocock).attack.unwrap();
+    assert_eq!(mode(&mocock).combat, Some(attack));
 
     let rules = |i: usize| {
-        let (_, trigger) = run.squad[i].combat.mode.attack.as_ref().unwrap();
-        let s = trigger.search;
+        let combat = &run.squad[i].combat;
+        let (_, trigger) = mode(combat).attack.unwrap();
+        let s = combat.triggers[trigger.0];
         (s.blocked_first, s.ground_only, s.air_first)
     };
     assert_eq!(
@@ -259,4 +261,78 @@ fn a_stunned_operator_that_loses_its_target_goes_idle_and_leaves_its_trigger_alo
     assert_eq!(play(false), [(0, "cast"), (0, "end")]);
     let expected = [(0, "IDLE"), (0, "end"), (1, "ATTACK"), (1, "cast")];
     assert_eq!(play(true), expected);
+}
+
+#[test]
+fn only_the_abilities_of_the_current_mode_count_down() {
+    let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 1)]);
+    let slime = template(&run, SLIME);
+    let modes = &mut run.enemies[slime].combat.as_mut().unwrap().modes;
+    // The second mode has nothing, the third the same ability as the first.
+    modes.extend([Ok(Default::default()), modes[0].clone()]);
+    let mut battle = start(run);
+    let casting = |b: &BattleController| {
+        let mut ids = b.enemies().map(|(id, _)| id);
+        ids.find(|&id| b.unit(id).abilities[0].cast.is_some())
+    };
+    advance_until(&mut battle, |b| casting(b).is_some());
+    let id = casting(&battle).unwrap();
+    battle.on_tick(|_, _| {});
+    let left = |b: &BattleController| b.unit(id).abilities[0].cooldown;
+
+    let mut idle = battle.clone();
+    assert!(idle.switch_mode(id, 1));
+    let before = left(&idle);
+    assert!(before > Fp::EN5);
+    for _ in 0..10 {
+        idle.on_tick(|_, _| {});
+        assert_eq!(left(&idle), before);
+    }
+    assert!(idle.switch_mode(id, 0));
+    assert_eq!(left(&idle), Fp::from(0));
+
+    // Also one that both modes have: its cast is gone and it strikes again.
+    assert!(battle.switch_mode(id, 2));
+    assert!(casting(&battle) != Some(id) && battle.unit(id).abilities[0].ready());
+    battle.on_tick(|_, _| {});
+    let ability = &battle.unit(id).abilities[0];
+    let frame = battle.fixed_frame_cnt();
+    assert_eq!(
+        ability.cast.map(|c| (c.frame, c.first)),
+        Some((frame, false))
+    );
+    let period = ability.playback.period;
+    battle.on_tick(|_, _| {});
+    assert_eq!(left(&battle), period - FIXED_DELTA_TIME_FP);
+}
+
+#[test]
+fn a_switch_shows_the_front_of_an_operator_that_last_looked_sideways() {
+    let mut run = load("main_04-02", &[(RANG, 400, (2, 2), 0)]);
+    let modes = &mut run.squad[0].combat.modes;
+    modes.push(modes[0].clone());
+    let mut battle = start(run);
+    let operator = |b: &BattleController| b.operators().next().map(|(id, _)| id);
+    advance_until(&mut battle, |b| operator(b).is_some());
+    let id = operator(&battle).unwrap();
+    let back = |b: &BattleController| b.unit(id).back;
+    // Deployed upwards, it shows its back, and a switch leaves that.
+    assert!(back(&battle) && battle.switch_mode(id, 1) && back(&battle));
+
+    // A cast at a target beside it turns it left or right only.
+    let sideways = |b: &BattleController| {
+        let (x, y) = b.character(id).face_to;
+        b.unit(id).abilities[0].cast.is_some() && y.abs() < x.abs()
+    };
+    advance_until(&mut battle, sideways);
+    assert!(back(&battle));
+    let left = battle.unit(id).left;
+    assert!(battle.switch_mode(id, 0));
+    assert!(!back(&battle) && battle.unit(id).left == left);
+
+    // IDLE turns it back up.
+    advance_until(&mut battle, |b| {
+        b.character(id).action == crate::entity::Action::Idle
+    });
+    assert!(back(&battle));
 }

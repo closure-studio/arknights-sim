@@ -13,14 +13,14 @@ pub(super) const SPOT: &str = "char_284_spot";
 pub(super) const RANG: &str = "char_503_rang";
 const BUBBLE: &str = "char_381_bubble";
 pub(super) const NCBOW: &str = "enemy_1003_ncbow_2";
-const DEMON: &str = "enemy_1010_demon";
+pub(super) const DEMON: &str = "enemy_1010_demon";
 const WIZARD: &str = "enemy_1011_wizard_2";
 const MOCOCK: &str = "enemy_1028_mocock";
-const MELEE: &str = "Torappu.Battle.Abilities.MeleeAttack";
+pub(super) const MELEE: &str = "Torappu.Battle.Abilities.MeleeAttack";
 const RANGED: &str = "Torappu.Battle.Abilities.RangedAttack";
 const DEMON_SKELETON: &str = "enemy_1010_demon_SkeletonData";
 const ANIMATOR: &str = "Torappu.Battle.SingleSpineAnimator";
-const NO_PRE: &str = "Torappu.Battle.Abilities.NoPreOneshotAnimation";
+pub(super) const NO_PRE: &str = "Torappu.Battle.Abilities.NoPreOneshotAnimation";
 
 /// `(character, frame, (row, col), direction)`; the operators stay deployed.
 pub(super) type Deploy<'a> = (&'a str, u32, (i32, i32), u8);

@@ -1,7 +1,7 @@
 use super::*;
 use crate::engine::{Fp, Panel};
 use crate::entity::Shot;
-use crate::math::{EPS, norm, round4, within};
+use crate::math::{EPS, round4, within};
 
 #[derive(Clone, Copy)]
 pub(super) struct Projectile {
@@ -131,18 +131,10 @@ impl BattleController {
             return;
         }
         let (dx, dy) = (a - x, b - y);
-        let enemy = self.is_enemy(owner);
-        let u = self.unit_mut(owner);
-        if enemy {
-            return u.face((dx, dy));
-        }
-        // CharacterAnimator 26A5E8C, 26A60F0.
-        if dx.abs() > 0.2 {
-            u.left = dx < 0.;
-        }
-        let (x, y) = norm((dx, dy));
-        if y.abs() > x.abs() + 0.25 {
-            u.back = y > 0.;
+        if self.is_enemy(owner) {
+            self.unit_mut(owner).face((dx, dy));
+        } else {
+            self.character_mut(owner).face((dx, dy), false);
         }
     }
     /// `time` is how far the owner's animation has run.

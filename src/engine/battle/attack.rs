@@ -85,10 +85,12 @@ impl BattleController {
         });
     }
     /// The abilities of the current mode, once each, after the state (Entity 27C35FC, 27C36B0).
+    /// Any other one is detached, so its timer stands still.
     fn tick_abilities(&mut self, id: InstanceId) {
         let (frame, dt) = (self.fixed_frame_cnt(), self.delta_play_time_fp());
-        for ability in &mut self.unit_mut(id).abilities {
-            ability.tick(frame, dt);
+        let unit = self.unit_mut(id);
+        for ability in unit.slots().abilities() {
+            unit.abilities[ability.0].tick(frame, dt);
         }
     }
     /// MOVE uses the Attack slot, if there is one: AttackWrapper.get_isValid 2B9DF58.
@@ -178,7 +180,7 @@ impl BattleController {
                 return;
             }
             let ready = |a: &AbilityId| e.unit.abilities[a.0].ready();
-            let Some(ability) = e.unit.mode.combat.filter(ready) else {
+            let Some(ability) = e.unit.slots().combat.filter(ready) else {
                 return;
             };
             let target = e.blocker;
@@ -282,11 +284,40 @@ impl BattleController {
             }
         }
     }
+    /// Unit.SwitchMode 2BC7690 without `force`, `isInit` and `restartFSM`, for an executable mode.
+    pub(super) fn change_mode(&mut self, id: InstanceId, mode: usize) {
+        // InactiveMode 2BCB9F4, Ability.DoDetach 268A328-50 and 268A40C.
+        for ability in self.unit(id).slots().abilities() {
+            let a = &self.unit(id).abilities[ability.0];
+            match (a.cast.is_some(), a.interrupt_on_detach) {
+                (true, true) => self.end_cast(id, ability, End::Owner),
+                (true, false) => self.cleanup(id, ability),
+                (false, _) => {}
+            }
+        }
+        self.unit_mut(id).attach(mode);
+        // The forced FaceTo of the last direction (2BC78BC) changes no enemy: its animator knows
+        // only left and right (26B4C28), which that direction has already set.
+        if !self.is_enemy(id) {
+            let c = self.character_mut(id);
+            c.face(c.face_to, true);
+        }
+    }
+    /// CleanupForNextCast (268AEE8) stops this ability's sole routine and forgets the cast.
+    fn cleanup(&mut self, id: InstanceId, ability: AbilityId) {
+        let cast = self.unit_mut(id).abilities[ability.0].cast.take();
+        let routine = cast.expect("only a running cast ends").routine;
+        assert!(
+            self.stop_battle_coroutine(routine),
+            "active cast must own a live routine"
+        );
+    }
     /// Ends the running cast of `ability`, then lets the unit's state act on it.
     fn end_cast(&mut self, id: InstanceId, ability: AbilityId, reason: End) {
+        // FinishIfNot 268B8A8.
+        self.cleanup(id, ability);
         let half_frame = self.delta_play_time_fp().raw_value() / 2;
         let a = &mut self.unit_mut(id).abilities[ability.0];
-        let cast = a.cast.take().expect("only a running cast ends");
         let before = a.cooldown.raw_value();
         // EasyToStartAbility 306E2D8: HALF_FRAME applies only to uncapped playback.
         let p = &a.playback;
@@ -296,11 +327,6 @@ impl BattleController {
         {
             a.cooldown = Fp::from(0);
         }
-        // CleanupForNextCast (268B8A0 → 268AF70) stops this ability's sole routine, not the unit.
-        assert!(
-            self.stop_battle_coroutine(cast.routine),
-            "active cast must own a live routine"
-        );
         // ATTACK.OnTick exits next P3; only COMBAT chains on enemy finish (2B92CCC, 2B9F600).
         if reason != End::Owner {
             self.act(id, false);

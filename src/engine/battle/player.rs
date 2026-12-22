@@ -245,25 +245,23 @@ impl BattleController {
         let id = self.allocate(PlayerSide::Default, None);
         let uid = self.instance_uid(id);
         self.record(Event::Allocate { uid });
-        let mut unit = self.new_unit(id, panel, BattleSide::Ally, Some(combat));
-        unit.back = direction == 0;
-        unit.left = direction == 3;
+        let unit = self.new_unit(id, panel, BattleSide::Ally, Some(combat));
         self.record_panels(uid, &unit, preset);
-        self.born_character(
-            id,
-            Character {
-                unit,
-                card: i,
-                tile,
-                direction,
-                born_remaining,
-                blocked: Vec::new(),
-                search_in: 0,
-                can_block,
-                height,
-                action: Action::Idle,
-            },
-        );
+        let mut character = Character {
+            unit,
+            card: i,
+            tile,
+            direction,
+            face_to: Default::default(),
+            born_remaining,
+            blocked: Vec::new(),
+            search_in: 0,
+            can_block,
+            height,
+            action: Action::Idle,
+        };
+        character.face_deployment();
+        self.born_character(id, character);
         let c = self.character(id);
         self.record(Event::Deploy {
             uid,

@@ -245,6 +245,46 @@ impl BattleController {
         self.unit_mut(id).stunned = stunned;
     }
 
+    /// Makes `mode`, an index into the unit's modes, its current one. Returns whether it changed.
+    /// The current mode and an index the unit does not have change nothing, as in the client.
+    ///
+    /// The switch itself is complete on return:
+    /// - The abilities of the old mode are detached. A running cast is gone with everything it
+    ///   still had to do; it is recorded as a cast end only if the ability's
+    ///   `_interruptAbilityOnDetach` is set. A projectile that has been launched flies on.
+    /// - The abilities of the new mode are attached with their cooldown at zero, also one that
+    ///   belongs to both modes. Only they count down from now on. Each trigger keeps the time of
+    ///   its next search.
+    /// - An operator that still shows its back although its last cast looked sideways turns to the
+    ///   front. Everything else the unit has stays: HP, block, movement, state and stun.
+    ///
+    /// The state acts on it with the next state poll in [`Phase::ObjectFixedUpdate`]. An enemy in
+    /// ATTACK returns to MOVE. One in COMBAT strikes at once with the new mode if it is still held,
+    /// otherwise it returns to MOVE. An operator in ATTACK searches with the new mode and attacks at
+    /// once if it finds a target, otherwise it returns to IDLE.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `id` does not name a unit, or names one that has died, withdrawn or left through
+    /// the exit. Panics with the reason if the simulator cannot execute the mode, where the client
+    /// would switch. In a run without a squad enemies have only mode 0.
+    pub fn switch_mode(&mut self, id: InstanceId, mode: usize) -> bool {
+        assert!(
+            self.on_field(id),
+            "caller bug: switch_mode({id:?}, {mode}) requires a deployed operator or a living enemy"
+        );
+        let unit = self.unit(id);
+        // Unit.SwitchMode(int) returns for any index outside `_modes` (2BC7A1C-30).
+        if mode == unit.mode || mode >= unit.modes.len() {
+            return false;
+        }
+        if let Err(reason) = &unit.modes[mode] {
+            panic!("caller bug: switch_mode({id:?}, {mode}) requires an executable mode: {reason}");
+        }
+        self.change_mode(id, mode);
+        true
+    }
+
     /// BattleController.get_fixedFrameCnt (RVA 0x26C8738).
     pub fn fixed_frame_cnt(&self) -> u32 {
         self.fixed_frame_cnt

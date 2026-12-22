@@ -1,6 +1,7 @@
 mod assembly;
 mod common;
 mod enemy;
+mod modes;
 mod operators;
 mod parameters;
 mod prefab_data;

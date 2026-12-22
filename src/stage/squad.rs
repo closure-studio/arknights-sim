@@ -1,4 +1,4 @@
-use super::assembly::Assembly;
+use super::assembly::{AssembledMode, Assembly};
 use super::parameters::{
     Attributes, CharacterRow, KeyFrames, MemberTables, SkillType, Source, fp_value, keyframes,
     write,
@@ -140,28 +140,25 @@ fn interpolate(frames: &KeyFrames<Attributes>, level: i32) -> Attributes {
     std::array::from_fn(|slot| write(slot, lo[slot] + (hi[slot] - lo[slot]) * t))
 }
 
-/// A run executes mode 0, whose slots must receive nothing.
+/// A run executes only a mode whose slots receive nothing.
 ///
 /// The duration that a skill may copy to its attack entries changes nothing: the attack classes and
 /// what they start read `duration` only as `_cooldownKey` under `_timeMode` 3 (306B25C), and `Slots`
 /// requires 0.
-fn check_slots(m: &Member, unit: Assembly<'_>, file: &Path) -> Result<()> {
-    if let Some(mode) = unit.modes.first() {
-        for (slot, parameters) in [("_combat", &mode.combat), ("_attack", &mode.attack)] {
-            let mut entries = parameters
-                .iter()
-                .flat_map(|p| p.received.iter().chain(&p.undecided))
-                .filter(|p| !matches!(p.source, Source::SkillDuration { .. }));
-            if let Some(p) = entries.next() {
-                let field = format!(
-                    "{}._modes[0].{slot}[{}] from {}",
-                    m.character, p.key, p.source
-                );
-                return Err(m.reject(file, &field, "require an empty blackboard"));
-            }
+fn check_slots(m: &Member, modes: &[AssembledMode<'_>], index: usize, file: &Path) -> Result<()> {
+    let mode = &modes[index];
+    for (slot, parameters) in [("_combat", &mode.combat), ("_attack", &mode.attack)] {
+        let mut entries = parameters
+            .iter()
+            .flat_map(|p| p.received.iter().chain(&p.undecided))
+            .filter(|p| !matches!(p.source, Source::SkillDuration { .. }));
+        if let Some(p) = entries.next() {
+            let (unit, key, source) = (&m.character, &p.key, &p.source);
+            let field = format!("{unit}._modes[{index}].{slot}[{key}] from {source}");
+            return Err(m.reject(file, &field, "require an empty blackboard"));
         }
     }
-    unit.unresolved.into_iter().next().map_or(Ok(()), Err)
+    Ok(())
 }
 
 // Both interpolations round integer attributes before the addition.
@@ -212,12 +209,17 @@ fn operator(
         s.skill_type != SkillType::Manual || !s.board.blackboard.attack().entries().is_empty()
     });
     let gap = gap.map(|s| s.missing_prefab(p, &m.character));
-    check_slots(m, Assembly::member(p, m, row.parameters), file)?;
-    gap.map_or(Ok(()), Err)?;
+    let unit = Assembly::member(p, m, row.parameters);
+    // Without a usable prefab there is no mode, and `unresolved` says why.
+    if !unit.modes.is_empty() {
+        check_slots(m, &unit.modes, 0, file)?;
+    }
+    unit.unresolved.into_iter().chain(gap).try_for_each(Err)?;
     if m.favor < 0 {
         return Err(fail("favor", "require nonnegative trust points"));
     }
-    let combat = p.combat(&m.character, 0, true)?;
+    let slots = |mode, _, _: &_| check_slots(m, &unit.modes, mode, file);
+    let combat = p.combat(&m.character, true, slots)?;
     Ok(Operator {
         member: m.clone(),
         range: ranges[range]["grids"]
@@ -404,11 +406,12 @@ impl Run {
             .map(|(key, (enemy, prefab))| {
                 let panel = panel(enemy.attributes);
                 let combat = (!squad.is_empty())
-                    .then(|| prefabs.combat(key, 0, false))
+                    .then(|| {
+                        prefabs.combat(key, false, |_, mode, abilities| {
+                            prefabs.check_end(key, mode, abilities, panel)
+                        })
+                    })
                     .transpose()?;
-                if let Some(combat) = &combat {
-                    prefabs.check_end(key, combat, panel)?;
-                }
                 Ok(EnemySpec {
                     side: prefab.side,
                     panel,

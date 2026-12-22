@@ -4,7 +4,7 @@ mod enemy;
 mod muzzle;
 mod unit;
 pub(crate) use ability::{
-    AbilityId, Attack, Cast, Clip, Mode, Parabola, Playback, Search, Shot, Trigger,
+    AbilityData, AbilityId, Attack, Cast, Clip, Mode, Parabola, Playback, Search, Shot, TriggerId,
 };
 pub(crate) use muzzle::{Graphic, Muzzle, Track};
 pub use unit::Panel;

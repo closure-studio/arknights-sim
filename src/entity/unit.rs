@@ -1,6 +1,7 @@
-use super::ability::{Ability, AbilityId, Attack, Mode, Search};
+use super::ability::{Ability, AbilityData, AbilityId, Mode, Search, Trigger};
 use crate::engine::{Fp, InstanceId, PlayerSide};
-use crate::math::Vec2;
+use crate::math::{Vec2, norm};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Panel(pub [i64; Panel::LEN]);
@@ -56,12 +57,17 @@ pub(crate) struct Body {
 #[derive(Clone)]
 pub(crate) struct Combat {
     pub body: Body,
-    /// One per distinct path ID; `mode` refers to them by index.
-    pub abilities: Vec<Attack>,
-    pub mode: Mode,
+    /// One per distinct path ID over all modes, which refer to them by index. A rejected mode may
+    /// leave some that nothing refers to.
+    pub abilities: Vec<AbilityData>,
+    pub triggers: Vec<Search>,
+    pub modes: Modes,
     /// The side its graphic faces until it is turned.
     pub left: bool,
 }
+/// In `_modes` order; `Err` says why a run cannot execute the mode. Mode 0 always is executable.
+pub(crate) type Modes = Vec<Result<Mode, Arc<str>>>;
+
 /// BObject.sideType: one side, never a selector or block mask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BattleSide {
@@ -87,7 +93,11 @@ pub(crate) struct Unit {
     /// `None` without a squad.
     pub body: Option<Body>,
     pub abilities: Vec<Ability>,
-    pub mode: Mode,
+    pub triggers: Vec<Trigger>,
+    /// Without a squad, only an empty mode 0.
+    pub modes: Modes,
+    /// Index of the current mode, the only one whose abilities are attached.
+    pub mode: usize,
     /// Entity.isStunned (27B1394), polled by the state machine and by blocking.
     pub stunned: bool,
     pub left: bool,
@@ -118,11 +128,15 @@ impl Unit {
         side: BattleSide,
         combat: Option<Combat>,
     ) -> Self {
-        let (body, abilities, mode, left) = match combat {
-            Some(c) => (Some(c.body), c.abilities, c.mode, c.left),
-            None => Default::default(),
+        let (body, abilities, triggers, modes, left) = match combat {
+            Some(c) => (Some(c.body), c.abilities, c.triggers, c.modes, c.left),
+            None => (None, vec![], vec![], vec![Ok(Mode::default())], false),
         };
         let abilities = abilities.into_iter();
+        let trigger = |search| Trigger {
+            search,
+            next_search: 0,
+        };
         Self {
             hp: Fp::from_raw(panel.0[Panel::HP]),
             panel,
@@ -130,7 +144,9 @@ impl Unit {
             side,
             body,
             abilities: abilities.map(|a| Ability::new(a, panel)).collect(),
-            mode,
+            triggers: triggers.into_iter().map(trigger).collect(),
+            modes,
+            mode: 0,
             stunned: false,
             left,
             back: false,
@@ -143,19 +159,32 @@ impl Unit {
             self.left = x < 0.;
         }
     }
-    /// The Attack slot, if its ability is ready and its trigger is due to search. A stunned unit
-    /// finds nothing and leaves the trigger alone (2B67A04, 2B9DF58).
+    /// The slots of the current mode.
+    pub fn slots(&self) -> Mode {
+        *self.modes[self.mode]
+            .as_ref()
+            .expect("only an executable mode becomes current")
+    }
+    /// ActivateMode 2BCBB8C attaches the abilities of the next mode, none of which is casting.
+    /// Ability.Reset sets each timer to zero, whatever was left (268AEE0), and with an unchanged
+    /// period ResetButKeepPastTime keeps it there (3E6ED6C-DB4). The triggers are not reset.
+    pub fn attach(&mut self, mode: usize) {
+        self.mode = mode;
+        for ability in self.slots().abilities() {
+            self.abilities[ability.0].cooldown = Fp::from(0);
+        }
+    }
+    /// The Attack slot, if its ability is ready, with its search. There is none while the trigger
+    /// is not due (2B47110-18), nor for a stunned unit, which leaves the trigger alone (2B67A04,
+    /// 2B9DF58).
     pub fn poll_attack(&mut self, frame: u32) -> Option<(AbilityId, Option<Search>)> {
-        let (ability, trigger) = self.mode.attack.as_mut()?;
+        let (ability, trigger) = self.slots().attack?;
         if !self.abilities[ability.0].ready() {
             return None;
         }
-        if self.stunned {
-            return Some((*ability, None));
-        }
-        trigger
-            .due(frame)
-            .then_some((*ability, Some(trigger.search)))
+        let trigger = &mut self.triggers[trigger.0];
+        let searches = !self.stunned && trigger.due(frame);
+        Some((ability, searches.then_some(trigger.search)))
     }
 }
 
@@ -165,6 +194,8 @@ pub(crate) struct Character {
     pub card: usize,
     pub tile: crate::stage::GridPosition,
     pub direction: u8,
+    /// Entity.faceTo +8C, where it was last told to look.
+    pub face_to: Vec2,
     pub born_remaining: Fp,
     pub blocked: Vec<InstanceId>,
     pub search_in: u8,
@@ -203,7 +234,7 @@ impl Character {
         let from = self.state();
         if attacking {
             self.action = Action::Attack;
-        } else {
+        } else if self.action != Action::Idle {
             self.idle();
         }
         let to = self.state();
@@ -213,9 +244,29 @@ impl Character {
     pub fn acts(&self) -> bool {
         self.located() && self.action != Action::Stun
     }
+    /// IDLE turns to the deployment direction unless it blocks (2B71340, 2B67C44).
     fn idle(&mut self) {
         self.action = Action::Idle;
-        self.unit.back = self.direction == 0;
+        if self.blocked.is_empty() {
+            self.face_deployment();
+        }
+    }
+    pub fn face_deployment(&mut self) {
+        let directions = [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)];
+        self.face(directions[usize::from(self.direction)], true);
+    }
+    /// CharacterAnimator.OnFaceChanged (26A5E8C, 26A60F0). A cast that looks sideways keeps the
+    /// front or back that shows (26A84B4); a `full` turn, idle or forced, shows the back only for
+    /// up (26A8564-74, 26A6188-98).
+    pub fn face(&mut self, to: Vec2, full: bool) {
+        self.face_to = to;
+        if to.0.abs() > 0.2 {
+            self.unit.left = to.0 < 0.;
+        }
+        let (x, y) = norm(to);
+        if full || y.abs() > x.abs() + 0.25 {
+            self.unit.back = y > x.abs() + 0.25;
+        }
     }
 
     /// Set for good when the BORN state ends (2B70F14).

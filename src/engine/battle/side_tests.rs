@@ -1,6 +1,6 @@
 use super::*;
 use crate::engine::{InstanceId, Panel};
-use crate::entity::{BattleSide, Search, Trigger};
+use crate::entity::{BattleSide, Search, TriggerId};
 use crate::stage::level::{Action, ActionKind, Fragment};
 use crate::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData};
 use std::path::Path;
@@ -196,9 +196,10 @@ fn operators_ignore_non_enemy_decoys_and_block_and_attack_the_enemy() {
         let combat = run.enemies[decoy_index].combat.as_mut().unwrap();
         if !armed {
             combat.abilities.clear();
-            combat.mode = Default::default();
+            combat.modes = vec![Ok(Default::default())];
         }
-        assert_eq!(combat.mode.combat.is_some(), armed);
+        let mode = combat.modes[0].as_ref().unwrap();
+        assert_eq!(mode.combat.is_some(), armed);
         let mut battle = start(run);
         let ([decoy, enemy], operators) = uids(&mut battle);
         advance_until(&mut battle, |b| {
@@ -222,17 +223,14 @@ fn moving_unit_attacks_operators_only_from_the_opposite_side() {
         let mut run = load(&[(RANGED, RANGED_TILE)], &[(1, 0, 1)], side);
         for spec in &mut run.enemies {
             // Both only have a Combat slot; put its ability in the Attack slot too.
-            let mode = &mut spec.combat.as_mut().unwrap().mode;
-            let search = Search {
+            let combat = spec.combat.as_mut().unwrap();
+            combat.triggers.push(Search {
                 blocked_first: false,
                 ground_only: true,
                 air_first: false,
-            };
-            let trigger = Trigger {
-                search,
-                next_search: 0,
-            };
-            mode.attack = mode.combat.map(|ability| (ability, trigger));
+            });
+            let mode = combat.modes[0].as_mut().unwrap();
+            mode.attack = mode.combat.map(|ability| (ability, TriggerId(0)));
             spec.radius = Some(1.5);
             spec.panel.0[Panel::HP] = Fp::from(100_000).raw_value();
         }

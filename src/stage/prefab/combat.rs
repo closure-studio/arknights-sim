@@ -1,8 +1,8 @@
 use super::*;
 use crate::engine::Panel;
 use crate::entity::{
-    AbilityId, Attack, Body, Clip, Combat, Graphic, Mode, Muzzle, Parabola, Search, Shot, Track,
-    Trigger,
+    AbilityData, AbilityId, Attack, Body, Clip, Combat, Graphic, Mode, Muzzle, Parabola, Search,
+    Shot, Track, TriggerId,
 };
 use std::sync::Arc;
 
@@ -64,8 +64,39 @@ struct ClipData {
 pub(in crate::stage) struct Slots {
     combat: Option<Slotted>,
     attack: Option<Slotted>,
-    /// How the Attack slot finds its target.
-    search: Option<Search>,
+    /// The path ID of the trigger, and how it finds a target for the Attack slot.
+    search: Option<(i64, Search)>,
+    /// Whether the mode has an `_animatorHooker`, which replaces the animation keys the unit plays
+    /// while the mode is current (2BC4B08).
+    hooked: bool,
+}
+/// The components of one kind that the modes of a unit refer to, each once.
+struct Interned<T> {
+    paths: Vec<i64>,
+    values: Vec<T>,
+}
+impl<T> Default for Interned<T> {
+    fn default() -> Self {
+        let (paths, values) = Default::default();
+        Self { paths, values }
+    }
+}
+impl<T> Interned<T> {
+    /// The index of the component `path`, which `read` adds if it is a new one.
+    fn index(&mut self, path: i64, read: impl FnOnce() -> Result<T>) -> Result<usize> {
+        if let Some(index) = self.paths.iter().position(|&p| p == path) {
+            return Ok(index);
+        }
+        self.values.push(read()?);
+        self.paths.push(path);
+        Ok(self.paths.len() - 1)
+    }
+}
+/// What the modes read so far refer to.
+#[derive(Default)]
+struct Known {
+    abilities: Interned<AbilityData>,
+    triggers: Interned<Search>,
 }
 struct Slotted {
     path_id: i64,
@@ -74,6 +105,7 @@ struct Slotted {
 }
 struct Basic {
     play: std::result::Result<Play, Problem>,
+    interrupt_on_detach: bool,
     projectile: Option<&'static str>,
     arts: bool,
 }
@@ -326,8 +358,10 @@ impl Basic {
             return Err(("_atkScale", "require 1"));
         }
         no_active_buffs(d)?;
+        let detach = "_interruptAbilityOnDetach";
         let mut basic = Self {
             play: Play::read(h, c, character, cap(d)?),
+            interrupt_on_detach: d.flag(detach).map_err(|_| (detach, "require a flag"))? != 0,
             projectile: None,
             arts: false,
         };
@@ -375,13 +409,13 @@ const EMPTY: &str = "Torappu.Battle.Abilities.EmptyAnimatedAbility";
 const BLOCKED_OR_ADVANCED: &str = "Torappu.Battle.BlockedOrAdvancedSelector";
 const SECONDARY_FILTER: &str = "Torappu.Battle.SecondaryFilterAdvancedSelector";
 
-/// The rules of the trigger's selector.
+/// The trigger and the rules of its selector.
 fn search(
     h: &Hierarchy<'_>,
     mode: &UnitMode,
     basic: &Basic,
     character: bool,
-) -> std::result::Result<Search, Problem> {
+) -> std::result::Result<(i64, Search), Problem> {
     let trigger = mode
         .trigger
         .as_ref()
@@ -439,11 +473,12 @@ fn search(
             ("_filterBuffSource", 0),
         ])?;
     }
-    Ok(Search {
+    let search = Search {
         blocked_first: selector.class == BLOCKED_OR_ADVANCED,
         ground_only: rules.value("_targetMotion").is_some_and(|m| *m == 1),
         air_first,
-    })
+    };
+    Ok((trigger.path_id, search))
 }
 
 const IDLE: &str = "require no ability outside _combat and _attack; a run would not execute it";
@@ -493,10 +528,13 @@ impl Slots {
         if let Some(ability) = mode.general.first() {
             return Err((idle("_generalAbilities", ability), IDLE));
         }
+        let mode = &h.components[&h.ids[&mode.path_id]].data;
+        let hooker = mode.value("_animatorHooker");
         Ok(Self {
             combat,
             attack,
             search,
+            hooked: hooker.is_none_or(|hooker| hooker[1] != 0),
         })
     }
 
@@ -747,7 +785,7 @@ impl FighterData {
     }
 }
 impl PrefabData {
-    /// The abilities of one mode, if a run can execute them. Only mode 0 is ever active.
+    /// The abilities of one mode, if a run can execute them.
     fn slots(&self, key: &str, mode: usize) -> Result<&Slots> {
         self.graph(key)?;
         let f = &self.fighters[key];
@@ -812,13 +850,70 @@ impl PrefabData {
             .map_err(|(field, rule)| self.reject(key, field, rule))
     }
 
-    /// A mode as a run with a squad executes it, or the first component or resource it lacks.
+    /// All modes as a run with a squad executes them. A run starts in mode 0 and rejects the unit
+    /// if it lacks something for it; for a later mode it keeps the reason. `admit` judges what
+    /// depends on the unit's own settings.
     pub(in crate::stage) fn combat(
+        &self,
+        key: &str,
+        character: bool,
+        admit: impl Fn(usize, Mode, &[AbilityData]) -> Result<()>,
+    ) -> Result<Combat> {
+        let mut known = Known::default();
+        let mut load = |index| {
+            let mode = self.mode(key, index, character, &mut known)?;
+            admit(index, mode, &known.abilities.values)?;
+            Ok(mode)
+        };
+        let mut modes = vec![Ok(load(0)?)];
+        for index in 1..self.fighters[key].modes.len() {
+            modes.push(load(index).map_err(|e: LoadError| e.to_string().into()));
+        }
+        let (_, body, left) = self.stand(key)?;
+        Ok(Combat {
+            body,
+            abilities: known.abilities.values,
+            triggers: known.triggers.values,
+            modes,
+            left,
+        })
+    }
+
+    /// The first component or resource that `mode` lacks for a run with a squad.
+    pub(in crate::stage) fn check_mode(
         &self,
         key: &str,
         mode: usize,
         character: bool,
-    ) -> Result<Combat> {
+    ) -> Result<()> {
+        self.mode(key, mode, character, &mut Known::default())?;
+        Ok(())
+    }
+
+    /// The node the unit draws under, how it can be hit, and whether it starts facing left.
+    fn stand(&self, key: &str) -> Result<(&Graphic, Body, bool)> {
+        let f = &self.fighters[key];
+        let graphic = f.graphic.as_ref().ok_or_else(|| {
+            self.reject(
+                key,
+                "Graphic",
+                "require this node, or FaceSwitcher in the skin",
+            )
+        })?;
+        let hit = f.hit.ok_or_else(|| {
+            let rule = "require one constant hit mount point in the bake record";
+            self.bake_error(key, "mountPoints", rule)
+        })?;
+        let left = f.left.transpose();
+        let left = left.map_err(|(field, rule)| self.reject(key, field, rule))?;
+        let body = Body {
+            radius: f.radius,
+            hit: graphic.point(hit, false),
+        };
+        Ok((graphic, body, left.unwrap_or(false)))
+    }
+
+    fn mode(&self, key: &str, mode: usize, character: bool, known: &mut Known) -> Result<Mode> {
         let slots = if character {
             self.check_operator(key, mode)?
         } else {
@@ -840,63 +935,49 @@ impl PrefabData {
             }
             _ => (),
         }
-        let graphic = f.graphic.as_ref().ok_or_else(|| {
-            self.reject(
-                key,
-                "Graphic",
-                "require this node, or FaceSwitcher in the skin",
-            )
-        })?;
-        let hit = f.hit.ok_or_else(|| {
-            let rule = "require one constant hit mount point in the bake record";
-            self.bake_error(key, "mountPoints", rule)
-        })?;
-        // Slots that name one component share one ability.
-        let (mut paths, mut abilities) = (Vec::new(), Vec::new());
-        let mut intern = |slot: &str, used: &Option<Slotted>| -> Result<Option<AbilityId>> {
+        let (graphic, ..) = self.stand(key)?;
+        let mut ability = |slot: &str, used: &Option<Slotted>| -> Result<Option<AbilityId>> {
             let used = used.as_ref();
             let Some((path, basic)) = used.and_then(|s| Some((s.path_id, s.basic.as_ref()?)))
             else {
                 return Ok(None);
             };
-            if let Some(known) = paths.iter().position(|&p| p == path) {
-                return Ok(Some(AbilityId(known)));
-            }
-            abilities.push(self.attack(key, slot, f, graphic, basic)?);
-            paths.push(path);
-            Ok(Some(AbilityId(paths.len() - 1)))
+            let read = || {
+                Ok(AbilityData {
+                    attack: self.attack(key, slot, f, graphic, basic)?,
+                    interrupt_on_detach: basic.interrupt_on_detach,
+                })
+            };
+            Ok(Some(AbilityId(known.abilities.index(path, read)?)))
         };
-        let attack = intern("_attack", &slots.attack)?;
-        let combat = intern("_combat", &slots.combat)?;
-        let left = f.left.transpose();
-        let left = left.map_err(|(field, rule)| self.reject(key, field, rule))?;
-        Ok(Combat {
-            left: left.unwrap_or(false),
-            body: Body {
-                radius: f.radius,
-                hit: graphic.point(hit, false),
-            },
-            abilities,
-            mode: Mode {
-                combat,
-                attack: attack.zip(slots.search.map(|search| Trigger {
-                    search,
-                    next_search: 0,
-                })),
-            },
+        let attack = ability("_attack", &slots.attack)?;
+        let combat = ability("_combat", &slots.combat)?;
+        let trigger = slots.search.map(|(path, search)| {
+            let index = known.triggers.index(path, || Ok(search))?;
+            Ok(TriggerId(index))
+        });
+        let trigger = trigger.transpose()?;
+        if slots.hooked {
+            let field = format!("_modes[{mode}]._animatorHooker");
+            return Err(self.reject(key, &field, "require null, which keeps the animation keys"));
+        }
+        Ok(Mode {
+            combat,
+            attack: attack.zip(trigger),
         })
     }
 
-    /// Whether `combat` plays each event before its end animation at the attack time of `panel`.
+    /// Whether `mode` plays each event before its end animation at the attack time of `panel`.
     pub(in crate::stage) fn check_end(
         &self,
         key: &str,
-        combat: &Combat,
+        mode: Mode,
+        abilities: &[AbilityData],
         panel: Panel,
     ) -> Result<()> {
-        let attack = combat.mode.attack.as_ref().map(|(id, _)| *id);
-        for (slot, id) in [("_attack", attack), ("_combat", combat.mode.combat)] {
-            if id.is_some_and(|id| combat.abilities[id.0].ends_before_event(panel)) {
+        let attack = mode.attack.map(|(id, _)| id);
+        for (slot, id) in [("_attack", attack), ("_combat", mode.combat)] {
+            if id.is_some_and(|id| abilities[id.0].attack.ends_before_event(panel)) {
                 let rule = "require OnAttack before the end animation starts at this attack time";
                 return Err(self.reject(key, &format!("{slot}._endAnim"), rule));
             }

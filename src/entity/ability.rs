@@ -27,6 +27,13 @@ pub(crate) struct Clip {
 }
 /// One ability as the prefab configures it.
 #[derive(Clone)]
+pub(crate) struct AbilityData {
+    pub attack: Attack,
+    /// `_interruptAbilityOnDetach`: a mode switch ends its cast instead of dropping it.
+    pub interrupt_on_detach: bool,
+}
+/// What a cast plays and starts.
+#[derive(Clone)]
 pub(crate) enum Attack {
     /// The ability plays its `_animKey`, and a cast lasts as long as the scaled clip.
     Own { clip: Clip, cap: f32 },
@@ -145,6 +152,7 @@ pub(crate) struct AbilityId(pub usize);
 #[derive(Clone)]
 pub(crate) struct Ability {
     pub playback: Playback,
+    pub interrupt_on_detach: bool,
     pub cooldown: Fp,
     pub cast: Option<Cast>,
 }
@@ -161,9 +169,10 @@ pub(crate) struct Cast {
     pub fired: bool,
 }
 impl Ability {
-    pub fn new(attack: Attack, panel: Panel) -> Self {
+    pub fn new(data: AbilityData, panel: Panel) -> Self {
         Self {
-            playback: attack.playback(panel),
+            playback: data.attack.playback(panel),
+            interrupt_on_detach: data.interrupt_on_detach,
             cooldown: Fp::from(0),
             cast: None,
         }
@@ -189,7 +198,11 @@ pub(crate) struct Search {
     /// SecondaryFilterAdvancedSelector prefers aerial targets.
     pub air_first: bool,
 }
-/// The Attack slot's SelectorTrigger, which owns its search ticker (+48).
+/// Index into [`super::Unit::triggers`], as [`AbilityId`] is into the abilities.
+#[derive(Clone, Copy)]
+pub(crate) struct TriggerId(pub usize);
+
+/// An Attack slot's SelectorTrigger, which owns its search ticker (+48).
 #[derive(Clone)]
 pub(crate) struct Trigger {
     pub search: Search,
@@ -207,8 +220,16 @@ impl Trigger {
 }
 
 /// The slots of a unit mode. `None` is an empty slot or an ability that does nothing.
-#[derive(Clone, Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Mode {
     pub combat: Option<AbilityId>,
-    pub attack: Option<(AbilityId, Trigger)>,
+    pub attack: Option<(AbilityId, TriggerId)>,
+}
+impl Mode {
+    /// Each ability once: Attach and Detach skip the second of two equal slots (2689EA4, 2689F54).
+    pub fn abilities(self) -> impl Iterator<Item = AbilityId> {
+        let attack = self.attack.map(|(ability, _)| ability);
+        let combat = self.combat.filter(|_| self.combat != attack);
+        combat.into_iter().chain(attack)
+    }
 }

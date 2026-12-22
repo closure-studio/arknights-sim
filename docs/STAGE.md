@@ -353,7 +353,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 槽位黑板 | `_combat`、`_attack` 收到同一张模式黑板（`0x2BCA558`），各按能力的 `blackboardPrefix` 取子集，前缀为空则全取，没有黑板等于空黑板（`0x2689814`）。`_generalAbilities` 也收到这张模式黑板（`0x2BCAADC`）。 |
 | 技能门槛 | `prefab_data` 没有技能预制体，因此凡选了技能，`unresolved` 都给出技能 id、`skillType` 和预制体键（`overridePrefabKey`，空则 `prefabId`，`0x452CCE8`）。技能的 `_attackBlackboardModeIndex` 在其中，攻击条目因此列为 `undecided`。`_writeDurationToAttackBlackboard` 为真时，还把技能黑板的 `duration` 写成 `attack@duration`：条件是转为 FP 后大于 0，且没有不分大小写的同名键（`0x2A516CC`）；满足条件的时长以 `SkillDuration` 来源列为 `undecided`。 |
 
-运行入口对干员使用同一装配：模式 0 的槽位有任何参数、`unresolved` 非空或有已解锁天赋都拒绝，前者报出单位、模式、槽位、键和来源。唯一例外是没有攻击条目的手动技能缺少预制体。`Torappu.SkillType` 为 PASSIVE = 0、MANUAL = 1、AUTO = 2：`BasicSkill.IsTriggerable`（`0x2A541AC`）要求 1，`CastSkill`（`0x2A53534`）和 `NextAttackOrCombatSkill`（`0x2A6F26C`）只在 2 时自行施放。运行没有施放操作，因此只放行 1，其余类型报出技能 id、类型和预制体键。限制：手动技能的组件若不经施放也起作用（非零的 `_defaultModeIndex`，或 `OnBorn`、`OnTick` 中的逻辑），没有技能预制体就无法发现。其中未定的时长也不影响运行：普攻类及其启动的内容只在 `_timeMode` 为 3 时以 `_cooldownKey` 读取 `duration`（`0x306B25C`），而准入要求 `_timeMode` 为 0。敌人由关卡准入要求 `talentBlackboard` 和 `skills` 为 `null`，槽位必为空黑板。
+运行入口对干员使用同一装配：模式 0 的槽位有任何参数、`unresolved` 非空或有已解锁天赋都拒绝，前者报出单位、模式、槽位、键和来源。其他模式的槽位有参数时，只有该模式不能执行，见「模式切换」。唯一例外是没有攻击条目的手动技能缺少预制体。`Torappu.SkillType` 为 PASSIVE = 0、MANUAL = 1、AUTO = 2：`BasicSkill.IsTriggerable`（`0x2A541AC`）要求 1，`CastSkill`（`0x2A53534`）和 `NextAttackOrCombatSkill`（`0x2A6F26C`）只在 2 时自行施放。运行没有施放操作，因此只放行 1，其余类型报出技能 id、类型和预制体键。限制：手动技能的组件若不经施放也起作用（非零的 `_defaultModeIndex`，或 `OnBorn`、`OnTick` 中的逻辑），没有技能预制体就无法发现。其中未定的时长也不影响运行：普攻类及其启动的内容只在 `_timeMode` 为 3 时以 `_cooldownKey` 读取 `duration`（`0x306B25C`），而准入要求 `_timeMode` 为 0。敌人由关卡准入要求 `talentBlackboard` 和 `skills` 为 `null`，槽位必为空黑板。
 
 **槽位以外的能力。** 运行不执行 `_generalAbilities`，也不执行根单位的 `_commonAbilities`、`_traitAbility` 和四个 `_search*`、`_closeToBall*` 能力。装配在 `general` 和 `abilities` 中列出它们，并把所在模式（根单位的则为全部模式）标为 `unsupported`，报出字段、类和组件；运行入口因此拒绝。空引用按客户端跳过（`0x2BCAA20`、`0x2BCADEC`）。目前准入的敌人和已有预制体的四名干员都没有这类能力。
 
@@ -377,9 +377,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 ## 阻挡与普攻
 
-**输入。** [combat.rs](../src/stage/prefab/combat.rs) 只用模式 0 的引用，在关卡准入时检查出怪模板，在运行入口检查干员；其他模式可读，不执行。已用槽位只接纳 MeleeAttack 和 RangedAttack：单目标普攻、事件驱动前摇、默认搜索与半帧冷却重置、无主动增益、零随机出生延迟，其他类按类名拒绝。唯一例外是 `_combat` 为 EmptyAnimatedAbility 且 `_attack` 为空：它的动作列表为空（`0x3015C98`、`0x3015D18`），单位不攻击但仍可被选中和命中，不需要 Attack 动画。空阵容不执行攻击，可缺少 Spine 动画或使用未支持的动画设置。非空阵容中，敌人的 `_combat` 不得为空，两个槽可引用不同能力，例如 `enemy_1003_ncbow_2` 移动时射击、被阻挡时近战。干员只从 `_attack` 施放，`_combat` 须为空或与 `_attack` 相同，否则另一个能力永远不会执行。
+**输入。** [combat.rs](../src/stage/prefab/combat.rs) 在关卡准入时检查出怪模板的模式 0，在带阵容的运行入口检查敌人和干员的全部模式。单位从模式 0 开始，它不能执行就拒绝该单位；其他模式不能执行时照常加载，只保留原因。模式有 `_animatorHooker` 时会替换动画键（`0x2BC4B08`），一律不能执行。已用槽位只接纳 MeleeAttack 和 RangedAttack：单目标普攻、事件驱动前摇、默认搜索与半帧冷却重置、无主动增益、零随机出生延迟，其他类按类名拒绝。唯一例外是 `_combat` 为 EmptyAnimatedAbility 且 `_attack` 为空：它的动作列表为空（`0x3015C98`、`0x3015D18`），单位不攻击但仍可被选中和命中，不需要 Attack 动画。空阵容不执行攻击，可缺少 Spine 动画或使用未支持的动画设置。非空阵容中，敌人的 `_combat` 不得为空，两个槽可引用不同能力，例如 `enemy_1003_ncbow_2` 移动时射击、被阻挡时近战。干员只从 `_attack` 施放，`_combat` 须为空或与 `_attack` 相同，否则另一个能力永远不会执行。
 
-**动画键。** 片长、OnAttack 时刻和枪口按动画键取，只检查能力实际播放的键，报错写明该键（如 `Combat.events`）。每个键须在 `_animations` 中恰有一行，不循环，速度为 1；`animName` 为空时取键名。片段须同长，每面一次 OnAttack 且不晚于片尾，发射投射物的还要枪口。能力播放自己的 `_animKey`，上下方向键须为空。空 `_animKey` 不播放动画（`0x306C66C`、`0x306B3BC`），只在同一对象挂有 NoPreOneshotAnimation 的敌人上准入，它播放 `_animWithPre` 或 `_animNoPre`（`0x31121F8`–`0x31129A4`）；`enemy_1010_demon` 属于这种。损坏的 `_animations` 行只在能力播放该键时拒绝。事件和枪口的面须为敌人的 Default，或干员的 Front 与 Back，其他面不算。受击挂点在该单位的所有动画和朝向中须是同一个点。装配按路径 ID 去重：两个槽引用同一组件时只有一个能力，槽位只存能力下标（[ability.rs](../src/entity/ability.rs) 的 `AbilityId`、`Mode`）。部署高台另读 map_camera_views/summary.json 中小写 levelId 对应的 _debug.highlandHeight。
+**动画键。** 片长、OnAttack 时刻和枪口按动画键取，只检查能力实际播放的键，报错写明该键（如 `Combat.events`）。每个键须在 `_animations` 中恰有一行，不循环，速度为 1；`animName` 为空时取键名。片段须同长，每面一次 OnAttack 且不晚于片尾，发射投射物的还要枪口。能力播放自己的 `_animKey`，上下方向键须为空。空 `_animKey` 不播放动画（`0x306C66C`、`0x306B3BC`），只在同一对象挂有 NoPreOneshotAnimation 的敌人上准入，它播放 `_animWithPre` 或 `_animNoPre`（`0x31121F8`–`0x31129A4`）；`enemy_1010_demon` 属于这种。损坏的 `_animations` 行只在能力播放该键时拒绝。事件和枪口的面须为敌人的 Default，或干员的 Front 与 Back，其他面不算。受击挂点在该单位的所有动画和朝向中须是同一个点。装配在一个单位的全部模式内按路径 ID 去重：两个槽或两个模式引用同一组件时只有一个能力或触发器，槽位只存下标（[ability.rs](../src/entity/ability.rs) 的 `AbilityId`、`TriggerId`、`Mode`）。部署高台另读 map_camera_views/summary.json 中小写 levelId 对应的 _debug.highlandHeight。
 
 **选敌。** 阶段范围格按部署方向旋转，与预制体圆形碰撞体测试重叠。三条规则取自导出的选择器：BlockedOrAdvancedSelector 先看阻挡列表，`_targetMotion` 为 1 时只选地面目标，SecondaryFilterAdvancedSelector 优先飞行目标。因此近战先打阻挡者且只打地面，远程不强取阻挡者；巡林者优先飞行目标，杜林的 AdvancedSelector 无此优先级。规则和搜索期限都归 `_attack` 的触发器（`Trigger`）。再按嘲讽、距出口估值桶、UID 比较。沿游标找下一移动检查点，按格子路径距离加后续路段和格内方向投影（2975568、2981F34）。先除以 FP(0.1f) 再向下取整；整数距离在桶边界处不能改成乘 10。未被阻挡的敌人只有 `_attack` 非空才按圆形范围选干员（`0x2B9DF58`），同嘲讽优先后部署者。
 
@@ -389,7 +389,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **时序。** [block.rs](../src/engine/battle/block.rs) 在干员自己的 P3 状态和冷却更新后搜索，部署次帧起每三次更新一次，含 BORN。地面距离平方 ≤ f32 位型 3efffebd，按 floor(FP(d²)/FP.EN3) 再按 UID 升序，跳过装不下的候选。体积来自非负 blockVolume，否则用预制体值。等桶及混合体积只有静态依据和测试（2B010A8、2B8690C）。注册后按最小间距 0.5 和碰撞偏移确定落点，P1 在 FP(0.2f) 内插值。敌人 MOVE 在自己的 P3 进入 COMBAT，保留速度、继续更新游标。撤退在 P5 清列表；已施放的敌人等结束才恢复移动。
 
-**普攻。** 播放参数、冷却、当前施放和施放帧都归能力（`Ability`），单位不另存。[attack.rs](../src/engine/battle/attack.rs) 由状态选槽位：敌人在 COMBAT 用 `_combat`，在 MOVE 搜索和 ATTACK 用 `_attack`，干员用 `_attack`。施放和结束只处理给定的能力，协程和动画事件也带着该能力。先看所选能力的冷却余量是否严格小于 42950 raw，再给当前模式的每个能力各扣一次步长，只跳过施放帧为当前帧的能力（27C36B0、268AD10、3E6E984）；清理时施放帧随施放一起清除（268AEE8）。周期为基础时间除以 clamp(攻速,10,600)/100。动画时长倍率为周期秒数除以片长，下限 0.1、非负上限由预制体给出；时长为片长乘倍率，播放速度为倍率的倒数（306C4B4–5D8）。NoPreOneshotAnimation 的能力没有自己的片段，施放时长等于周期（306C37C）；所播片段另按该组件的 `_maxAnimScale` 缩放，没有 0.1 下限（31126A8–3112738），速度再限制在 [0.01, 100]（2692C24–44，经 26958E0 读取）；播放自己 `_animKey` 的能力在 306B3D8–3F0 直接用倍率的倒数，不受此限。进入 COMBAT 当帧的施放和从 MOVE 进入 ATTACK 的施放是首次攻击，播放 `_animWithPre`；在 COMBAT 中等冷却后的施放和连发播放 `_animNoPre`（2B94CF8、2B95380、2B9F600）。
+**普攻。** 播放参数、冷却、当前施放和施放帧都归能力（`Ability`），单位不另存。[attack.rs](../src/engine/battle/attack.rs) 由状态选槽位：敌人在 COMBAT 用 `_combat`，在 MOVE 搜索和 ATTACK 用 `_attack`，干员用 `_attack`。施放和结束只处理给定的能力，协程和动画事件也带着该能力。先看所选能力的冷却余量是否严格小于 42950 raw，再给当前模式的每个能力各扣一次步长，只跳过施放帧为当前帧的能力（27C36B0、268AD10、3E6E984），其他模式的能力不计时；清理时施放帧随施放一起清除（268AEE8）。周期为基础时间除以 clamp(攻速,10,600)/100。动画时长倍率为周期秒数除以片长，下限 0.1、非负上限由预制体给出；时长为片长乘倍率，播放速度为倍率的倒数（306C4B4–5D8）。NoPreOneshotAnimation 的能力没有自己的片段，施放时长等于周期（306C37C）；所播片段另按该组件的 `_maxAnimScale` 缩放，没有 0.1 下限（31126A8–3112738），速度再限制在 [0.01, 100]（2692C24–44，经 26958E0 读取）；播放自己 `_animKey` 的能力在 306B3D8–3F0 直接用倍率的倒数，不受此限。进入 COMBAT 当帧的施放和从 MOVE 进入 ATTACK 的施放是首次攻击，播放 `_animWithPre`；在 COMBAT 中等冷却后的施放和连发播放 `_animNoPre`（2B94CF8、2B95380、2B9F600）。
 
 **收尾动画。** `_endAnim` 不影响时长、状态和伤害。原生播放片段后等待其缩放后的时长（31128CC–D4），到期的 P7 若 `_endAnim` 非空就以同一速度播放它（31128F8–2980）；施放结束或能力卸下时取消该协程（311258C–A0、3112270–8C）。能力只等一次 OnAttack，收到后即注销监听（306EB98），施放时长在开始时已定，因此模型不播放它。不满足以下条件的输入按 `_endAnim` 拒绝。预制体上，它须为空，或在 `_animations` 中恰有一行，片段存在且无事件，能力也不发射投射物（换动画会重置枪口，270267C）。带阵容的运行还按该敌人的攻击时间检查 OnAttack 先于收尾动画：等待 n = max(1, 就近取整(缩放时长 ÷ 帧长)) 次 P7（26F9884），施放帧的 P7 计入，此前动画只走了 n−1 步，事件须已触发。该协程先于施放协程注册（OnCastStart 在 26961C4 首段内，26FAECC 执行首段后才注册），即使与生效同在一个 P7 且先执行，事件也已收到，伤害帧不变。例如 demon 基础攻击时间 0.6 秒、攻速 600 时周期为三帧，F29 施放，F30 事件，F31 生效，F32 结束；0.4 秒时拒绝。P9 从施放帧开始推进动画，累计时间严格大于事件时间才触发（27044B8），P7 协程等待事件或超时，效果后按剩余时长就近取整等待。结束先停该能力的施放协程（268B8A0、268AF70），再由单位当时的状态执行回调；P7 新注册的协程不在当次快照内。结束时若冷却余量已低于阈值，回调可直接重施，先记新 `cast` 再记旧 `cast_end`。
 
@@ -408,6 +408,27 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 进入时先以原因 1 结束施放，再写状态（2B73D54、2B92DB4、2B95448）：前摇中没有效果，后摇中不再结算，已发射的投射物照常命中；冷却保留余量，从打断当帧起继续扣。晕眩的敌人不移动，速度和避障计数不变；游标和检查点等待继续（2B8D6D0），P1 的阻挡位移走完。已有的阻挡保持，未被阻挡的可以被阻挡（2BB2744）。
 
 原生 30-p50 第 1 局有两次敌人晕眩：UID 49 在 F773 由 1 到 4，位置和速度不变，F804 由 4 到 1，F805 才搜索并迈步；UID 119 在 F2829 先记原因 1 的施放结束（冷却 4151803904 不变），再由 3 到 4，F2860 由 4 到 1。该局不能由模拟器回放，比较的是同一顺序的场景（[tests/stage_cases/stun.rs](../tests/stage_cases/stun.rs)）。干员晕眩只有静态依据。
+
+**模式切换。** `BattleController::switch_mode(id, mode)` 把单位的当前模式改为 `_modes` 中下标为 `mode` 的一个，返回是否改变（2BC7690）。谁在何时切换（技能、天赋）不建模，`restartFSM` 按假处理，即状态机不重启。调用返回时切换已完成：
+
+| 对象 | 规则 |
+|---|---|
+| 旧模式的能力 | 逐个卸下（2BCB9F4）。施放中的能力先停协程、清施放：`_interruptAbilityOnDetach` 为 1 时以原因 1 结束并记 `cast_end`，为 0 时不记录（268A328–50、268A40C、268AEE8）。之后不再有事件、效果和结束回调；已发射的投射物照常命中。 |
+| 新模式的能力 | 逐个装上（2BCBB8C），冷却归零即就绪（268A108、268AEE0）；周期不变时，随后的 `ResetButKeepPastTime` 仍得零（3E6ED6C–DB4）。两个模式共有的能力也先卸后装，施放同样中断，同样就绪。不在当前模式的能力冷却停住。 |
+| 触发器 | 选择器随模式更换。搜索期限归触发器，切换不重置（`Reset` 只在初始化时调用，2BCABF0）；两个模式引用同一触发器时共用期限，如 `enemy_1511_mdrock`。 |
+| 朝向 | 按最后一次朝向强制再转一次（2BC78BC）。敌人不变。干员若露出背面而最后一次施放朝向侧面，则转为正面（26A6188–98）；普通转向时侧面保持原来的正反面（26A84B4）。 |
+| 其他 | 生命、阻挡、阻挡位移、状态、游标、位置、速度和晕眩标志都不变。 |
+
+状态在下一次状态检查（P3）才反应。敌人在 ATTACK 中先回 MOVE，再下一次更新才搜索（2B92CD8–CF4）；在 COMBAT 中仍有阻挡者就当次用新模式施放，不算首次攻击，否则回 MOVE（2B95298–388）。干员在 ATTACK 中当次用新触发器搜索，有目标就留在 ATTACK 施放，没有目标或搜索期限未到就回 IDLE（2B73988–C20、2B47110–18）。晕眩中可以切换，清除后按新模式重新选择。在一次更新中间调用时规则相同：阶段 7 之前切换，当帧到期的效果不再发生；之后切换，效果已经发生。
+
+| 输入 | 结果 |
+|---|---|
+| 当前模式 | 返回 `false`，不改变施放（2BC7748–78）。 |
+| 不存在的下标 | 返回 `false`，与客户端一样不做任何事（2BC7A1C–30）。 |
+| 存在但不能执行的模式 | panic 并给出原因。客户端会照常切换，忽略它就会得到错误的战局。例如 `char_284_spot` 的模式 1 是 RangedHeal，`char_381_bubble` 的模式 1 的 `_animKey` 为空。 |
+| 不在场的单位 | panic，与 `set_stunned` 相同。 |
+
+无阵容的运行中敌人只有模式 0。以上只有静态依据：准入的单位都没有两个可执行的模式，测试用真实记录改出第二个模式（[tests/stage_cases/modes.rs](../tests/stage_cases/modes.rs)）。限制：客户端不停止旧动画，`_interruptAbilityOnDetach` 也不注销旧能力的事件监听，因此在阶段 3 之后切换且旧动画的 OnAttack 恰在当帧 P9 时，客户端可能多一次 `_OnReceiveEvent`。它不产生效果，模型不记这条 `anim_event`。
 
 **敌人朝向。** 朝向决定枪口在哪一侧。出生时按游标的下一方向（InitFaceTo 2B87800），之后每次移动按移动方向（2B897E4），进入目标前最后 0.25 格不转（2B897BC–D8）；近乎竖直的移动（|y| > 0.992）改看路线的下一个转向（2B88094、297AF50）。施放时面向目标，距离不超过 0.2 不转（27B67C4）；阻挡本身不转向。SingleSpineAnimator 直接比较传入的向量，不归一化，|x| ≤ 0.05 保持原侧（26B4C28、26F2E00）。在此之前朝向是 FaceSwitcher 的 `_defaultLOrR`：1 为右，其余为左（26A5B90、26A4BFC）。`_dontSetEnemyFaceByCursorWhenBorn`、`_useMoveDirAsFaceDir`、`_isFixedRotation` 非零的敌人不能带阵容运行。以上只有静态依据和场景测试，参考局没有录到向左射击的敌人。
 

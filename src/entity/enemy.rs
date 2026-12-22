@@ -168,7 +168,7 @@ impl Enemy {
     }
     /// Enemy.OnTick (0x2B8D4C0). Only the state at entry runs its tick.
     pub(crate) fn on_tick(&mut self, stage: &Stage, dt: Fp, attack: bool) -> TickOutcome {
-        let abilities = &self.unit.abilities;
+        let (abilities, slots) = (&self.unit.abilities, self.unit.slots());
         let casting = |slot: Option<AbilityId>| slot.is_some_and(|a| abilities[a.0].cast.is_some());
         let transition = match &mut self.state {
             State::Born { remaining } => {
@@ -186,10 +186,10 @@ impl Enemy {
                 self.move_by_cursor(stage, dt.as_float());
                 None
             }
-            State::Attack if !casting(self.unit.mode.attack.as_ref().map(|(a, _)| *a)) => {
+            State::Attack if !casting(slots.attack.map(|(ability, _)| ability)) => {
                 Some(self.resume_move())
             }
-            State::Combat if !casting(self.unit.mode.combat) && self.blocker.is_none() => {
+            State::Combat if !casting(slots.combat) && self.blocker.is_none() => {
                 Some(self.resume_move())
             }
             State::Attack | State::Combat | State::Stun | State::Dead | State::Finished { .. } => {

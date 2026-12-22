@@ -288,10 +288,10 @@ impl<'a> Assembly<'a> {
             .collect();
         // A run rejects an enemy that its stage does not admit, whatever the mode.
         let unsupported = |mode| match &parameters {
-            Parameters::Member(_) => prefabs.combat(key, mode, true).err(),
+            Parameters::Member(_) => prefabs.check_mode(key, mode, true).err(),
             Parameters::Enemy(_) => {
-                let combat = prefabs.combat(key, mode, false);
-                combat.and_then(|_| prefabs.admit_enemy(key)).err()
+                let combat = prefabs.check_mode(key, mode, false);
+                combat.and_then(|()| prefabs.admit_enemy(key)).err()
             }
         };
         // Character.GetAttackBlackboard (2B676E0), Enemy.GetAttackBlackboard (2B8C164).

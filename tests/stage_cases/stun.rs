@@ -11,10 +11,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 /// On (1,1), facing the way the enemy walks.
-const BLOCKER: Deploy<'static> = (SPOT, 1, (1, 1), 1);
+pub(super) const BLOCKER: Deploy<'static> = (SPOT, 1, (1, 1), 1);
 /// UID of the operator deployed at F1, before the enemy, and of the enemy.
-const OPERATOR: u32 = 1;
-const ENEMY: u32 = 2;
+pub(super) const OPERATOR: u32 = 1;
+pub(super) const ENEMY: u32 = 2;
 
 fn begin(data: &GameData, squad: &[Deploy<'_>], withdraw: Option<u32>) -> BattleController {
     let mut input = input(squad);
@@ -29,7 +29,7 @@ fn begin(data: &GameData, squad: &[Deploy<'_>], withdraw: Option<u32>) -> Battle
     replay::recorded(Arc::new(run), 0)
 }
 
-fn find(b: &BattleController, uid: u32) -> InstanceId {
+pub(super) fn find(b: &BattleController, uid: u32) -> InstanceId {
     let mut ids = b.enemies().map(|(id, _)| id);
     let mut operators = b.operators().map(|(id, _)| id);
     let is = |id: &InstanceId| b.instance_uid(*id) == uid;
@@ -73,7 +73,8 @@ fn log(b: &BattleController, unit: u32, from: u32) -> Vec<(u32, String)> {
         .collect()
 }
 
-fn assert_log(b: &BattleController, unit: u32, from: u32, expected: &[(u32, &str)]) {
+#[track_caller]
+pub(super) fn assert_log(b: &BattleController, unit: u32, from: u32, expected: &[(u32, &str)]) {
     let actual = log(b, unit, from);
     let actual: Vec<_> = actual.iter().map(|(f, w)| (*f, w.as_str())).collect();
     assert_eq!(actual, expected);
