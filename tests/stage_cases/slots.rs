@@ -374,6 +374,8 @@ fn slow_demon(cap: f32) -> (Root, PrefabData) {
                 let mut objects = record.as_array_mut().unwrap().iter_mut();
                 let behaviour = objects.find(|o| o[1] == NO_PRE).unwrap();
                 *field(behaviour, "_maxAnimScale") = json!(format!("{:08x}", cap.to_bits()));
+                // At speed 100 it would replace `Attack_NoPre` before its event.
+                *field(behaviour, "_endAnim") = json!("");
             }
             ("bake", DEMON) => record["events"][0][2] = json!(["41100000"]),
             ("spine", _) if record["skeletonDataAsset"]["name"] == DEMON_SKELETON => {
@@ -492,6 +494,74 @@ fn a_missing_clip_or_event_names_the_key_that_an_ability_plays() {
         .unwrap()
         .push(json!(["Default", "Die", ["40000000"], []]));
     assert_eq!(error("bake", NCBOW, &r), None);
+}
+
+#[test]
+fn an_end_animation_needs_a_clip_and_an_ability_that_does_not_launch() {
+    let root = exported(&[DEMON], |kind, name| {
+        let mut record = record(kind, name);
+        if kind != "spine" || record["skeletonDataAsset"]["name"] != DEMON_SKELETON {
+            return None;
+        }
+        let clips = record["animations"].as_array_mut().unwrap();
+        clips.retain(|clip| clip[0] != "Attack_Idle");
+        Some(record)
+    });
+    let error = rejection(&PrefabData::open(&root.0).unwrap(), DEMON).unwrap();
+    assert!(
+        error.contains(&format!("{DEMON}._combat._endAnim: ")),
+        "{error}"
+    );
+
+    let mut shooter = shooting_no_pre();
+    let mut objects = shooter.as_array_mut().unwrap().iter_mut();
+    *field(objects.find(|o| o[1] == NO_PRE).unwrap(), "_endAnim") = json!("Idle");
+    let (_export, data) = edited(&[NCBOW], "enemy", NCBOW, &shooter);
+    let error = rejection(&data, NCBOW).unwrap();
+    assert!(
+        error.contains(&format!("{NCBOW}._attack._endAnim: ")),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_end_animation_starts_after_the_event_or_the_attack_time_is_rejected() {
+    let at = |base: f32| {
+        arena(DEMON, move |enemy| {
+            attack_time(base)(enemy);
+            for (name, value) in [("baseAttackTime", base), ("attackSpeed", 600.)] {
+                enemy["attributes"][name] = json!({ "m_defined": true, "m_value": value });
+            }
+        })
+    };
+    let squad = [(SPOT, 1, (1, 1), 2)];
+    // Three frames: the second animation step passes both events.
+    let (_root, data) = at(0.6);
+    let records = fight(&data, &PREFABS, &squad, 32);
+    let mut story = story(&records, uid(&records, DEMON));
+    story.retain(|(_, word)| matches!(*word, "event" | "damage" | "end"));
+    assert_eq!(story, [(30, "event"), (31, "damage"), (32, "end")]);
+    // Two frames: the only step before the end animation is too short.
+    let (_root, data) = at(0.4);
+    let error = Run::load(&data, ID, &PREFABS, &input(&squad))
+        .err()
+        .unwrap();
+    let expected = format!("{DEMON}._combat._endAnim: require OnAttack before");
+    assert!(error.to_string().contains(&expected), "{error}");
+}
+
+#[test]
+fn every_track_needs_a_positive_step_interval() {
+    // Column 2 is the mount point type: 1 for the hit point, 2 for the muzzle.
+    for (kind, reason) in [(1, "mountPoints: "), (2, "Attack.mountPoints: ")] {
+        let mut r = record("bake", NCBOW);
+        let mut tracks = r["mountPoints"].as_array_mut().unwrap().iter_mut();
+        let track = tracks.find(|m| m[1] == "Attack" && m[2] == kind).unwrap();
+        track[3] = json!(0);
+        let (_export, data) = edited(&[NCBOW], "bake", NCBOW, &r);
+        let error = rejection(&data, NCBOW).unwrap();
+        assert!(error.contains(&format!("{NCBOW}.{reason}")), "{error}");
+    }
 }
 
 #[test]
