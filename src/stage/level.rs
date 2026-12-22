@@ -1,9 +1,10 @@
 use super::map::TileMap;
+use super::parameters::{Attributes, EnemyLayer, EnemyLayers, EnemyRow};
 use super::prefab::Prefab;
 use super::read::{Dict, Field, Object, Result, json, shape, unsupported};
 use super::route::{self, Checkpoint, Route, Tables};
 use super::{GridPosition, LoadError, PrefabData};
-use crate::engine::{FIXED_DELTA_TIME_FP, Fp};
+use crate::engine::{FIXED_DELTA_TIME_FP, Fp, Panel};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -11,7 +12,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 const STAGES: &str = "excel/stage_table.json";
-pub(super) const ENEMIES: &str = "levels/enemydata/enemy_database.json";
+const ENEMIES: &str = "levels/enemydata/enemy_database.json";
 const STORIES: &str = "excel/story_table.json";
 const MISC: &str = "battle/battle_misc_table.json";
 const SCRIPTS: &str = "battle/level_script_table.json";
@@ -81,6 +82,7 @@ pub struct GameData {
     level_scripts: BTreeSet<String>,
     enemy_scripts: BTreeSet<String>,
     stories: Dict,
+    pub(super) enemy_file: PathBuf,
     pub(super) enemies: BTreeMap<String, Value>,
 }
 
@@ -144,9 +146,9 @@ impl GameData {
             unreachable!()
         };
 
-        let file = data_root.join(ENEMIES);
-        let mut data = json(&file)?;
-        let mut table = Field::root(&file, &data).object()?;
+        let enemy_file = data_root.join(ENEMIES);
+        let mut data = json(&enemy_file)?;
+        let mut table = Field::root(&enemy_file, &data).object()?;
         let entries = table.get("enemies")?;
         if !entries.value.is_array() {
             return Err(entries.shape("array"));
@@ -159,7 +161,7 @@ impl GameData {
         for mut row in rows {
             let mut entry = Field {
                 path: "enemies[]".into(),
-                ..Field::root(&file, &row)
+                ..Field::root(&enemy_file, &row)
             }
             .object()?;
             let key = entry.get("key")?.string()?.to_owned();
@@ -167,7 +169,7 @@ impl GameData {
             entry.close()?;
             if enemies.insert(key, row["value"].take()).is_some() {
                 return Err(unsupported(
-                    &file,
+                    &enemy_file,
                     "enemies[].key",
                     "require unique enemy ids",
                 ));
@@ -221,6 +223,7 @@ impl GameData {
             level_scripts,
             enemy_scripts,
             stories,
+            enemy_file,
             enemies,
         })
     }
@@ -393,6 +396,9 @@ pub(crate) struct EnemyData {
     pub(crate) motion: i32,
     pub(crate) move_speed: f32,
     pub(crate) life_reduction: i32,
+    pub(super) attributes: Attributes,
+    pub(super) range_radius: Option<f32>,
+    pub(super) block_volume: Option<i32>,
 }
 
 impl Stage {
@@ -499,7 +505,7 @@ impl Stage {
         let dt = FIXED_DELTA_TIME_FP.as_float();
         let mut resolved = BTreeSet::new();
         let mut templates = BTreeMap::new();
-        for entry in refs.items()? {
+        for entry in refs.indexed()? {
             let mut reference = entry.object()?;
             let id = reference.get("id")?.string()?;
             let indices = spawns.get(id);
@@ -511,13 +517,11 @@ impl Stage {
             let n = level.int()?;
             level.require(!using || n == 0, "SPAWN requires database level 0")?;
             let overrides = reference.get("overwrittenData")?;
-            let override_key = if overrides.value.is_null() {
-                None
-            } else {
-                enemy_fields(overrides, using, false)?.0
-            };
             reference.close()?;
-            let (prefab_key, enemy) = data.resolve(id, override_key, using)?;
+            // Even unused templates participate in the pairwise distinctness rule.
+            let mut layers = data.enemy_layers(id, 0)?;
+            layers.overwrite(overrides)?;
+            let prefab_key = layers.prefab_key(id);
             if !resolved.insert(prefab_key.clone()) {
                 return Err(unsupported(
                     refs.file,
@@ -533,25 +537,22 @@ impl Stage {
                 ));
             }
             let Some(indices) = indices else { continue };
-            let mut enemy =
-                enemy.ok_or_else(|| level.reject("require database entry at level 0"))?;
+            let row = layers
+                .database(0)
+                .ok_or_else(|| level.reject("require database entry at level 0"))?;
+            let mut enemy = admit(id, row, &layers)?;
             enemy.move_speed =
                 (Fp::from_float(enemy.move_speed) * Fp::from_float(multiplier)).as_float();
             let step = enemy.move_speed * dt;
             if !(step > 0.0 && step <= 0.05) {
-                return Err(unsupported(
-                    &data.root.join(ENEMIES),
-                    "enemies[].value[].enemyData.attributes.moveSpeed",
+                return Err(row.reject(
+                    "attributes.moveSpeed",
                     "require movement per tick in (0, 0.05]",
                 ));
             }
             for &index in indices {
                 if enemy.motion != self.routes[index].as_ref().expect("resolved route").mode {
-                    return Err(unsupported(
-                        &data.root.join(ENEMIES),
-                        "enemies[].value[].enemyData.motion",
-                        "require motion matching every SPAWN route",
-                    ));
+                    return Err(row.reject("motion", "require motion matching every SPAWN route"));
                 }
             }
             templates.insert(prefab_key, enemy);
@@ -1054,178 +1055,54 @@ fn read_route(f: Field<'_>, map: &TileMap, used: bool) -> Result<Option<Route>> 
     Ok((used && matches!(mode, 0 | 1)).then_some(route))
 }
 
-// EnemyData and overwrittenData have the same schema; only defined fields override.
-pub(super) fn defined<'a, T>(f: Field<'a>, read: fn(&Field<'a>) -> Result<T>) -> Result<Option<T>> {
-    let mut o = f.object()?;
-    let value = if o.get("m_defined")?.bool()? {
-        Some(read(&o.get("m_value")?)?)
-    } else {
-        o.ignore(&["m_value"]); // Serialized storage is inactive.
-        None
-    };
-    o.close()?;
-    Ok(value)
-}
-
-fn enemy_fields(
-    f: Field<'_>,
-    used: bool,
-    database: bool,
-) -> Result<(Option<&str>, Option<EnemyData>)> {
-    let mut o = f.object()?;
-    let key = defined(o.get("prefabKey")?, Field::string)?;
-    let motion = defined(o.get("motion")?, Field::int)?;
-    let life = defined(o.get("lifePointReduce")?, Field::int)?;
-    let hidden = defined(o.get("notCountInTotal")?, Field::bool)?;
-    let mut attributes = o.get("attributes")?.object()?;
-    let speed = defined(attributes.get("moveSpeed")?, Field::float)?;
-    for name in ["skills", "talentBlackboard", "spData"] {
-        let f = o.get(name)?;
-        if used {
-            Neutral::Null.check(&f)?;
+/// A spawned enemy is its database entry `row`; the stage may only change what a run reads into
+/// the panel, the block volume and the search radius.
+fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<EnemyData> {
+    for layer in layers.0.iter().rev() {
+        for f in [&layer.skills, &layer.talent, &layer.sp_data] {
+            Neutral::Null.check(f)?;
+        }
+        if layer.layer != EnemyLayer::Stage {
+            continue;
+        }
+        for (name, defined) in [
+            ("prefabKey", layer.prefab_key.is_some()),
+            ("motion", layer.motion.is_some()),
+            ("lifePointReduce", layer.life_reduction.is_some()),
+            ("notCountInTotal", layer.not_count_in_total.is_some()),
+            (
+                "attributes.moveSpeed",
+                layer.attributes[Panel::MOVE_SPEED].is_some(),
+            ),
+        ] {
+            if defined {
+                return Err(layer.reject(name, "require undefined override"));
+            }
         }
     }
-    let enemy = match (used, database) {
-        (false, _) => None,
-        (true, false) => {
-            for (name, present) in [
-                ("prefabKey", key.is_some()),
-                ("motion", motion.is_some()),
-                ("lifePointReduce", life.is_some()),
-                ("notCountInTotal", hidden.is_some()),
-                ("attributes.moveSpeed", speed.is_some()),
-            ] {
-                if present {
-                    return Err(unsupported(
-                        o.field.file,
-                        &o.path(name),
-                        "require undefined override",
-                    ));
-                }
-            }
-            None
-        }
-        (true, true) => {
-            let life_reduction = life.filter(|&value| value >= 0).ok_or_else(|| {
-                unsupported(
-                    o.field.file,
-                    &o.path("lifePointReduce"),
-                    "require defined non-negative integer life reduction",
-                )
-            })?;
-            if hidden == Some(true) {
-                return Err(unsupported(
-                    o.field.file,
-                    &o.path("notCountInTotal"),
-                    "require false or undefined",
-                ));
-            }
-            Some(EnemyData {
-                life_reduction,
-                motion: motion.ok_or_else(|| {
-                    unsupported(o.field.file, &o.path("motion"), "require defined motion")
-                })?,
-                move_speed: speed.ok_or_else(|| {
-                    unsupported(
-                        o.field.file,
-                        &attributes.path("moveSpeed"),
-                        "require defined speed",
-                    )
-                })?,
-            })
-        }
-    };
-    // Run admission reads the combat fields.
-    attributes.ignore(&[
-        "maxHp",
-        "atk",
-        "def",
-        "magicResistance",
-        "cost",
-        "blockCnt",
-        "attackSpeed",
-        "baseAttackTime",
-        "respawnTime",
-        "hpRecoveryPerSec",
-        "spRecoveryPerSec",
-        "maxDeployCount",
-        "massLevel",
-        "baseForceLevel",
-        "tauntLevel",
-        "epDamageResistance",
-        "epResistance",
-        "damageHitratePhysical",
-        "damageHitrateMagical",
-        "epBreakRecoverSpeed",
-        "blockVolume",
-        "stunImmune",
-        "silenceImmune",
-        "sleepImmune",
-        "frozenImmune",
-        "levitateImmune",
-        "disarmedCombatImmune",
-        "fearedImmune",
-        "palsyImmune",
-        "attractImmune",
-        "teleportImmune",
-        "groundBoundImmune",
-        "isolateImmune",
-    ]);
-    attributes.close_enemy()?;
-    o.ignore(&[
-        "name",
-        "description",
-        "applyWay",
-        "enemyTags",
-        "levelType",
-        "rangeRadius",
-        "numOfExtraDrops",
-        "viewRadius",
-    ]);
-    o.close_enemy()?;
-    Ok((key, enemy))
-}
-
-impl GameData {
-    fn resolve(
-        &self,
-        id: &str,
-        override_key: Option<&str>,
-        used: bool,
-    ) -> Result<(String, Option<EnemyData>)> {
-        // Even unused templates participate in the pairwise distinctness rule.
-        if let Some(key) = override_key {
-            return Ok((key.into(), None));
-        }
-        let Some(levels) = self.enemies.get(id) else {
-            return Ok((id.into(), None));
-        };
-        let file = self.root.join(ENEMIES);
-        let rows = Field {
-            path: "enemies[].value".into(),
-            ..Field::root(&file, levels)
-        };
-        for entry in rows.items()? {
-            let mut row = entry.object()?;
-            if row.get("level")?.int()? != 0 {
-                row.ignore(&["enemyData"]);
-                row.close()?;
-                continue;
-            }
-            let (prefab, enemy) = enemy_fields(row.get("enemyData")?, used, true)?;
-            if used && prefab != Some(id) {
-                return Err(unsupported(
-                    &file,
-                    &row.path("enemyData.prefabKey"),
-                    "require defined prefab key equal to enemy id",
-                ));
-            }
-            row.close()?;
-            return match prefab {
-                Some(key) => Ok((key.into(), enemy)),
-                None => Ok((id.into(), None)),
-            };
-        }
-        Ok((id.into(), None))
+    let life_reduction = row.life_reduction.filter(|&n| n >= 0).ok_or_else(|| {
+        row.reject(
+            "lifePointReduce",
+            "require defined non-negative integer life reduction",
+        )
+    })?;
+    if row.not_count_in_total == Some(true) {
+        return Err(row.reject("notCountInTotal", "require false or undefined"));
     }
+    let motion = row
+        .motion
+        .ok_or_else(|| row.reject("motion", "require defined motion"))?;
+    let move_speed = row.attributes[Panel::MOVE_SPEED]
+        .ok_or_else(|| row.reject("attributes.moveSpeed", "require defined speed"))?;
+    if row.prefab_key != Some(id) {
+        return Err(row.reject("prefabKey", "require defined prefab key equal to enemy id"));
+    }
+    Ok(EnemyData {
+        motion,
+        move_speed,
+        life_reduction,
+        attributes: layers.attributes(),
+        range_radius: layers.last(|layer| layer.range_radius),
+        block_volume: layers.last(|layer| layer.block_volume),
+    })
 }

@@ -1,10 +1,10 @@
 use super::assembly::{Assembly, Parameters, Unresolved};
-use super::level::{ENEMIES, defined};
-use super::parameters::{Source, Tables};
-use super::read::{Field, Result, json, shape, unsupported};
+use super::parameters::{
+    Attributes, CharacterRow, KeyFrames, Source, Tables, fp_value, keyframes, write,
+};
+use super::read::{Field, Result, json, unsupported};
 use super::{GameData, GridPosition, PrefabData, Stage};
 use crate::engine::{Fp, Panel};
-use crate::math::round_int;
 use serde_json::Value;
 use std::path::Path;
 
@@ -89,58 +89,7 @@ pub struct Run {
     pub(crate) operations: Vec<Request>,
 }
 
-// AttributesData constructor (434EC74), before database leaves or character keyframes.
-const FIELDS: &[(usize, &str)] = &[
-    (Panel::HP, "maxHp"),
-    (Panel::ATK, "atk"),
-    (Panel::DEF, "def"),
-    (Panel::RES, "magicResistance"),
-    (Panel::COST, "cost"),
-    (Panel::BLOCK, "blockCnt"),
-    (Panel::MOVE_SPEED, "moveSpeed"),
-    (Panel::ATTACK_SPEED, "attackSpeed"),
-    (Panel::BASE_ATTACK_TIME, "baseAttackTime"),
-    (Panel::HP_RECOVERY_PER_SEC, "hpRecoveryPerSec"),
-    // Entity.Init (27BCC18) replaces SP_RECOVERY_PER_SEC with the default SpData increment.
-    (Panel::MAX_DEPLOY_COUNT, "maxDeployCount"),
-    (Panel::TAUNT, "tauntLevel"),
-    (Panel::RESPAWN, "respawnTime"),
-    (Panel::MASS_LEVEL, "massLevel"),
-    (Panel::BASE_FORCE_LEVEL, "baseForceLevel"),
-    (Panel::EP_DAMAGE_RESISTANCE, "epDamageResistance"),
-    (Panel::EP_RESISTANCE, "epResistance"),
-    (Panel::DAMAGE_HITRATE_PHYSICAL, "damageHitratePhysical"),
-    (Panel::DAMAGE_HITRATE_MAGICAL, "damageHitrateMagical"),
-    (Panel::EP_BREAK_RECOVER_SPEED, "epBreakRecoverSpeed"),
-];
-
-fn attributes() -> [f32; Panel::LEN] {
-    let mut a = [0.; Panel::LEN];
-    for i in [
-        Panel::COST,
-        Panel::BLOCK,
-        Panel::MOVE_SPEED,
-        Panel::BASE_ATTACK_TIME,
-        Panel::SP_RECOVERY_PER_SEC,
-        Panel::MAX_DEPLOY_COUNT,
-        Panel::ONE_MINUS_STATUS_RESISTANCE,
-        Panel::SP_RECOVER_RATIO,
-        Panel::DAMAGE_HITRATE_PHYSICAL,
-        Panel::DAMAGE_HITRATE_MAGICAL,
-        Panel::EP_BREAK_RECOVER_SPEED,
-        Panel::SLOW_DOWN,
-        Panel::BLOCK_RADIUS_SCALE,
-    ] {
-        a[i] = 1.;
-    }
-    a[Panel::HP] = 100.;
-    a[Panel::ATTACK_SPEED] = 100.;
-    a[Panel::RESPAWN] = 60.;
-    a[Panel::MAX_EP] = 1000.;
-    a
-}
-
-fn panel(a: [f32; Panel::LEN]) -> Panel {
+fn panel(a: Attributes) -> Panel {
     Panel(a.map(|v| Fp::from_float(v).raw_value()))
 }
 
@@ -151,11 +100,6 @@ fn number(v: &Value, file: &Path, name: &str) -> Result<f32> {
         value: v,
     })
 }
-fn fp_value(f: &Field<'_>) -> Result<f32> {
-    let n = f.float()?;
-    f.require(n.abs() < 2147483648., "require binary32 within FP range")?;
-    Ok(n)
-}
 fn integer(v: &Value, file: &Path, name: &str) -> Result<i32> {
     Field {
         file,
@@ -163,21 +107,6 @@ fn integer(v: &Value, file: &Path, name: &str) -> Result<i32> {
         value: v,
     }
     .int()
-}
-fn write(slot: usize, v: f32) -> f32 {
-    match slot {
-        Panel::HP
-        | Panel::ATK
-        | Panel::DEF
-        | Panel::COST
-        | Panel::BLOCK
-        | Panel::MAX_DEPLOY_COUNT
-        | Panel::TAUNT
-        | Panel::RESPAWN
-        | Panel::MASS_LEVEL
-        | Panel::BASE_FORCE_LEVEL => round_int(v) as f32,
-        _ => v,
-    }
 }
 
 pub(crate) struct EnemySpec {
@@ -189,113 +118,25 @@ pub(crate) struct EnemySpec {
     /// Search radius from MOVE.
     pub radius: Option<f32>,
 }
-fn enemy_spec(
-    data: &GameData,
-    level: &Value,
-    key: &str,
-    file: &Path,
-    prefab: &super::prefab::Prefab,
-    combat: Option<crate::entity::Combat>,
-) -> Result<EnemySpec> {
-    // Stage admission establishes an exact key and level zero for every used template.
-    let base = &data.enemies[key]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["level"] == 0)
-        .unwrap()["enemyData"];
-    let local = &level["enemyDbRefs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["id"] == key)
-        .unwrap()["overwrittenData"];
-    let mut a = attributes();
-    let mut block = None;
-    let mut radius = None;
-    let db = data.root.join(ENEMIES);
-    for (file, source) in [(db.as_path(), base), (file, local)] {
-        if let Some(value) = source.get("rangeRadius") {
-            radius = defined(
-                Field {
-                    file,
-                    path: format!("{key}.rangeRadius"),
-                    value,
-                },
-                fp_value,
-            )?
-            .or(radius);
-        }
-        if let Some(value) = source["attributes"].get("blockVolume") {
-            block = defined(
-                Field {
-                    file,
-                    path: format!("{key}.attributes.blockVolume"),
-                    value,
-                },
-                Field::int,
-            )?
-            .or(block);
-        }
-        for &(i, name) in FIELDS {
-            let Some(value) = source["attributes"].get(name) else {
-                continue;
-            };
-            let field = Field {
-                file,
-                path: format!("{key}.attributes.{name}"),
-                value,
-            };
-            if let Some(v) = defined(field, fp_value)? {
-                a[i] = write(i, v);
-            }
-        }
-    }
-    Ok(EnemySpec {
-        side: prefab.side,
-        panel: panel(a),
-        combat,
-        radius: radius.filter(|&v| v > 0. && combat.is_some_and(|c| c.searches)),
-        volume: block.filter(|&v| v >= 0).unwrap_or(prefab.volume),
-    })
-}
-
-// FavorDB uses a step lookup. Both attribute interpolations round integer writes before addition.
-fn bracket<'a>(
-    frames: &'a Value,
-    level: i32,
-    file: &Path,
-    name: &str,
-) -> Result<(&'a Value, &'a Value, f32)> {
-    let rows = frames
-        .as_array()
-        .filter(|v| !v.is_empty())
-        .ok_or_else(|| shape(file, name.into(), "nonempty keyframes"))?;
-    let mut lo = 0;
-    let mut previous = None;
-    for (i, row) in rows.iter().enumerate() {
-        let n = integer(&row["level"], file, name)?;
-        if previous.is_some_and(|p| p >= n) {
-            return Err(unsupported(
-                file,
-                name,
-                "require strictly increasing keyframe levels",
-            ));
-        }
-        if n <= level {
-            lo = i;
-        }
-        previous = Some(n);
-    }
-    let hi = (lo + 1).min(rows.len() - 1);
-    let l = rows[lo]["level"].as_i64().unwrap();
-    let h = rows[hi]["level"].as_i64().unwrap();
+// FavorDB uses a step lookup.
+fn bracket<T>(frames: &KeyFrames<T>, level: i32) -> (&T, &T, f32) {
+    let i = frames
+        .partition_point(|&(n, _)| n <= level)
+        .saturating_sub(1);
+    let (l, lo) = &frames[i];
+    let (h, hi) = &frames[(i + 1).min(frames.len() - 1)];
     let t = if l == h {
         0.
     } else {
-        ((i64::from(level) - l) as f32 / (h - l) as f32).clamp(0., 1.)
+        let [level, l, h] = [level, *l, *h].map(i64::from);
+        ((level - l) as f32 / (h - l) as f32).clamp(0., 1.)
     };
-    Ok((&rows[lo]["data"], &rows[hi]["data"], t))
+    (lo, hi, t)
+}
+
+fn interpolate(frames: &KeyFrames<Attributes>, level: i32) -> Attributes {
+    let (lo, hi, t) = bracket(frames, level);
+    std::array::from_fn(|slot| write(slot, lo[slot] + (hi[slot] - lo[slot]) * t))
 }
 
 /// A run executes mode 0, whose slots must receive nothing.
@@ -331,41 +172,19 @@ fn check_slots(m: &Member, unit: Assembly<'_>, file: &Path) -> Result<()> {
     Ok(())
 }
 
-fn attributes_at(
-    m: &Member,
-    c: &Value,
-    phase: &Value,
-    favor: &Value,
-    file: &Path,
-) -> Result<[f32; Panel::LEN]> {
-    let (step, _, _) = bracket(&favor["favorFrames"], m.favor, file, "favorFrames")?;
-    let trust = integer(&step["battlePhase"], file, "battlePhase")?;
-    let mut a = attributes();
-    for (frames, level, delta) in [
-        (&phase["attributesKeyFrames"], m.level, false),
-        (&c["favorKeyFrames"], trust, true),
-    ] {
-        if delta && frames.is_null() {
-            continue;
-        }
-        let (lo, hi, t) = bracket(frames, level, file, "attributesKeyFrames")?;
-        for &(i, name) in FIELDS {
-            if i >= Panel::EP_DAMAGE_RESISTANCE && lo.get(name).is_none() {
-                continue;
-            }
-            let x = number(&lo[name], file, name)?;
-            let y = number(&hi[name], file, name)?;
-            let v = write(i, x + (y - x) * t);
-            a[i] = if delta { write(i, a[i] + v) } else { v };
-        }
-    }
-    Ok(a)
+// Both interpolations round integer attributes before the addition.
+fn attributes_at(m: &Member, row: &CharacterRow<'_>, battle_phases: &KeyFrames<i32>) -> Attributes {
+    let a = interpolate(&row.attributes, m.level);
+    let Some(favor) = &row.favor else { return a };
+    let (&trust, _, _) = bracket(battle_phases, m.favor);
+    let delta = interpolate(favor, trust);
+    std::array::from_fn(|slot| write(slot, a[slot] + delta[slot]))
 }
 
 fn operator(
     m: &Member,
     tables: &Tables,
-    favor: &Value,
+    battle_phases: &KeyFrames<i32>,
     ranges: &Value,
     p: &PrefabData,
     file: &Path,
@@ -374,10 +193,10 @@ fn operator(
     if m.potential != 0 {
         return Err(fail("potential", "require rank 0"));
     }
-    let c = &tables.characters[&m.character];
-    let placement = match (c["profession"].as_str(), c["subProfessionId"].as_str()) {
-        (Some("CASTER"), Some("corecaster")) | (Some("SNIPER"), Some("fastshot")) => 2,
-        (Some("TANK"), Some("guardian" | "protector")) => 1,
+    let row = tables.member(m, file)?;
+    let placement = match (row.profession, row.sub_profession) {
+        ("CASTER", "corecaster") | ("SNIPER", "fastshot") => 2,
+        ("TANK", "guardian" | "protector") => 1,
         _ => {
             return Err(fail(
                 "profession",
@@ -385,25 +204,24 @@ fn operator(
             ));
         }
     };
-    let parameters = tables.member(m, file)?;
-    let phase = &c["phases"][m.phase];
-    if let Some(talent) = parameters.talents.first() {
+    if let Some(talent) = row.parameters.talents.first() {
         return Err(fail(
             &talent.board.source.to_string(),
             "unlocked talent unsupported; require phase/level below unlockCondition or potential below requiredPotentialRank",
         ));
     }
-    check_slots(m, Assembly::member(p, m, parameters), file)?;
+    let a = attributes_at(m, &row, battle_phases);
+    let range = row
+        .range_id
+        .ok_or_else(|| fail("rangeId", "require a range key"))?;
+    check_slots(m, Assembly::member(p, m, row.parameters), file)?;
     if m.favor < 0 {
         return Err(fail("favor", "require nonnegative trust points"));
     }
-    let a = attributes_at(m, c, phase, favor, file)?;
     let combat = p.combat(&m.character, 0, true)?;
     Ok(Operator {
         member: m.clone(),
-        range: ranges[phase["rangeId"]
-            .as_str()
-            .ok_or_else(|| fail("rangeId", "require a range key"))?]["grids"]
+        range: ranges[range]["grids"]
             .as_array()
             .filter(|v| !v.is_empty())
             .ok_or_else(|| fail("rangeId", "require nonempty grids"))?
@@ -551,7 +369,13 @@ impl Run {
         let mut squad: Vec<Operator> = Vec::new();
         if !input.squad.is_empty() {
             let tables = Tables::open(data, &input.squad)?;
-            let favor = json(&data.root.join("excel/favor_table.json"))?;
+            let favor_file = data.root.join("excel/favor_table.json");
+            let favor = json(&favor_file)?;
+            let frames = Field::root(&favor_file, &favor)
+                .object()?
+                .get("favorFrames")?;
+            let battle_phases =
+                keyframes(&frames, |data| data.object()?.get("battlePhase")?.int())?;
             let ranges = json(&data.root.join("excel/range_table.json"))?;
             for m in &input.squad {
                 if m.card == 0
@@ -566,17 +390,35 @@ impl Run {
                         "require at most 12 distinct operators with unique nonzero cards",
                     ));
                 }
-                squad.push(operator(m, &tables, &favor, &ranges, prefabs, &file)?);
+                squad.push(operator(
+                    m,
+                    &tables,
+                    &battle_phases,
+                    &ranges,
+                    prefabs,
+                    &file,
+                )?);
             }
         }
         let enemies = stage
             .enemies
             .iter()
-            .map(|(key, (_, prefab))| {
+            .map(|(key, (enemy, prefab))| {
                 let combat = (!squad.is_empty())
                     .then(|| prefabs.combat(key, 0, false))
                     .transpose()?;
-                enemy_spec(data, &value, key, &file, prefab, combat)
+                Ok(EnemySpec {
+                    side: prefab.side,
+                    panel: panel(enemy.attributes),
+                    radius: enemy
+                        .range_radius
+                        .filter(|&v| v > 0. && combat.is_some_and(|c| c.searches)),
+                    volume: enemy
+                        .block_volume
+                        .filter(|&v| v >= 0)
+                        .unwrap_or(prefab.volume),
+                    combat,
+                })
             })
             .collect::<Result<_>>()?;
         let mut operations = Vec::new();

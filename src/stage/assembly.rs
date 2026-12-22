@@ -329,7 +329,11 @@ impl GameData {
         Ok(match unit {
             UnitRef::Member(m) => {
                 let tables = Tables::open(self, std::slice::from_ref(m))?;
-                Assembly::member(prefabs, m, tables.member(m, &tables.character_file)?)
+                Assembly::member(
+                    prefabs,
+                    m,
+                    tables.member(m, &tables.character_file)?.parameters,
+                )
             }
             UnitRef::Enemy { key, level } => {
                 Assembly::enemy(prefabs, self.enemy_parameters(key, level)?)

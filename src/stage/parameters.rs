@@ -1,7 +1,8 @@
 use super::blackboard::{Blackboard, BlackboardValue};
-use super::level::{ENEMIES, defined};
 use super::read::{Field, Object, Result, json, unsupported};
-use super::{GameData, Member};
+use super::{GameData, LoadError, Member};
+use crate::engine::Panel;
+use crate::math::round_int;
 use serde_json::Value;
 use std::cmp::Reverse;
 use std::fmt;
@@ -133,10 +134,131 @@ pub struct EnemySkill {
     pub board: Option<Board>,
 }
 
+/// AttributesData by Panel slot.
+pub(super) type Attributes = [f32; Panel::LEN];
+
+const FIELDS: &[(usize, &str)] = &[
+    (Panel::HP, "maxHp"),
+    (Panel::ATK, "atk"),
+    (Panel::DEF, "def"),
+    (Panel::RES, "magicResistance"),
+    (Panel::COST, "cost"),
+    (Panel::BLOCK, "blockCnt"),
+    (Panel::MOVE_SPEED, "moveSpeed"),
+    (Panel::ATTACK_SPEED, "attackSpeed"),
+    (Panel::BASE_ATTACK_TIME, "baseAttackTime"),
+    (Panel::HP_RECOVERY_PER_SEC, "hpRecoveryPerSec"),
+    // Entity.Init (27BCC18) replaces SP_RECOVERY_PER_SEC with the default SpData increment.
+    (Panel::MAX_DEPLOY_COUNT, "maxDeployCount"),
+    (Panel::TAUNT, "tauntLevel"),
+    (Panel::RESPAWN, "respawnTime"),
+    (Panel::MASS_LEVEL, "massLevel"),
+    (Panel::BASE_FORCE_LEVEL, "baseForceLevel"),
+    (Panel::EP_DAMAGE_RESISTANCE, "epDamageResistance"),
+    (Panel::EP_RESISTANCE, "epResistance"),
+    (Panel::DAMAGE_HITRATE_PHYSICAL, "damageHitratePhysical"),
+    (Panel::DAMAGE_HITRATE_MAGICAL, "damageHitrateMagical"),
+    (Panel::EP_BREAK_RECOVER_SPEED, "epBreakRecoverSpeed"),
+];
+
+/// AttributesData constructor (434EC74).
+fn constructed() -> Attributes {
+    let mut a = [0.; Panel::LEN];
+    for i in [
+        Panel::COST,
+        Panel::BLOCK,
+        Panel::MOVE_SPEED,
+        Panel::BASE_ATTACK_TIME,
+        Panel::SP_RECOVERY_PER_SEC,
+        Panel::MAX_DEPLOY_COUNT,
+        Panel::ONE_MINUS_STATUS_RESISTANCE,
+        Panel::SP_RECOVER_RATIO,
+        Panel::DAMAGE_HITRATE_PHYSICAL,
+        Panel::DAMAGE_HITRATE_MAGICAL,
+        Panel::EP_BREAK_RECOVER_SPEED,
+        Panel::SLOW_DOWN,
+        Panel::BLOCK_RADIUS_SCALE,
+    ] {
+        a[i] = 1.;
+    }
+    a[Panel::HP] = 100.;
+    a[Panel::ATTACK_SPEED] = 100.;
+    a[Panel::RESPAWN] = 60.;
+    a[Panel::MAX_EP] = 1000.;
+    a
+}
+
+/// The value an attribute stores; integer attributes round.
+pub(super) fn write(slot: usize, v: f32) -> f32 {
+    match slot {
+        Panel::HP
+        | Panel::ATK
+        | Panel::DEF
+        | Panel::COST
+        | Panel::BLOCK
+        | Panel::MAX_DEPLOY_COUNT
+        | Panel::TAUNT
+        | Panel::RESPAWN
+        | Panel::MASS_LEVEL
+        | Panel::BASE_FORCE_LEVEL => round_int(v) as f32,
+        _ => v,
+    }
+}
+
+pub(super) fn fp_value(f: &Field<'_>) -> Result<f32> {
+    let n = f.float()?;
+    f.require(n.abs() < 2147483648., "require binary32 within FP range")?;
+    Ok(n)
+}
+
+/// Keyframes by level: nonempty, levels strictly increasing.
+pub(super) type KeyFrames<T> = Vec<(i32, T)>;
+
+pub(super) fn keyframes<'a, T>(
+    f: &Field<'a>,
+    read: impl Fn(Field<'a>) -> Result<T>,
+) -> Result<KeyFrames<T>> {
+    let mut frames = KeyFrames::new();
+    for row in f.indexed()? {
+        let mut row = row.object()?;
+        let level = row.get("level")?;
+        let n = level.int()?;
+        level.require(
+            frames.last().is_none_or(|&(previous, _)| previous < n),
+            "require strictly increasing keyframe levels",
+        )?;
+        frames.push((n, read(row.get("data")?)?));
+    }
+    f.require(!frames.is_empty(), "require nonempty keyframes")?;
+    Ok(frames)
+}
+
+/// `absent` stands for the members from epDamageResistance on, which no character row lists.
+fn frame_attributes(data: Field<'_>, absent: Attributes) -> Result<Attributes> {
+    let mut data = data.object()?;
+    let mut a = absent;
+    for &(slot, name) in FIELDS {
+        if let Some(value) = data.member(name, slot < Panel::EP_DAMAGE_RESISTANCE)? {
+            a[slot] = fp_value(&value)?;
+        }
+    }
+    Ok(a)
+}
+
+/// The row of a member's character at the member's phase.
+pub(super) struct CharacterRow<'a> {
+    pub(super) profession: &'a str,
+    pub(super) sub_profession: &'a str,
+    pub(super) range_id: Option<&'a str>,
+    pub(super) attributes: KeyFrames<Attributes>,
+    pub(super) favor: Option<KeyFrames<Attributes>>,
+    pub(super) parameters: MemberParameters,
+}
+
 /// The tables that describe squad members.
 pub(super) struct Tables {
     pub(super) character_file: PathBuf,
-    pub(super) characters: Value,
+    characters: Value,
     skill_file: PathBuf,
     skills: Value,
 }
@@ -158,7 +280,7 @@ impl Tables {
     }
 
     /// `file` names the input that lists the member.
-    pub(super) fn member(&self, m: &Member, file: &Path) -> Result<MemberParameters> {
+    pub(super) fn member(&self, m: &Member, file: &Path) -> Result<CharacterRow<'_>> {
         let mut row = self.characters.get(&m.character).map_or_else(
             || Err(m.reject(file, "character", "require a character_table id")),
             |value| {
@@ -170,6 +292,16 @@ impl Tables {
         let max = row.get("maxPotentialLevel")?.int()?;
         if i64::from(m.potential) > i64::from(max) {
             return Err(m.reject(file, "potential", "require 0 through maxPotentialLevel"));
+        }
+        let mut phase = row
+            .get("phases")?
+            .indexed()?
+            .nth(m.phase)
+            .ok_or_else(|| m.reject(file, "phase", "require an existing evolution phase"))?
+            .object()?;
+        let max = phase.get("maxLevel")?.int()?;
+        if !(1..=max).contains(&m.level) {
+            return Err(m.reject(file, "level", "require 1 through phase maxLevel"));
         }
         let skill = self.select(m, &mut row, file)?;
         let mut talents = Vec::new();
@@ -207,27 +339,35 @@ impl Tables {
                 })
                 .transpose()?
         };
-        Ok(MemberParameters {
-            skill,
-            talents,
-            trait_candidate,
+        let favor = row.get("favorKeyFrames")?;
+        Ok(CharacterRow {
+            profession: row.get("profession")?.string()?,
+            sub_profession: row.get("subProfessionId")?.string()?,
+            range_id: phase.get("rangeId")?.nullable_string()?,
+            attributes: keyframes(&phase.get("attributesKeyFrames")?, |data| {
+                frame_attributes(data, constructed())
+            })?,
+            favor: if favor.value.is_null() {
+                None
+            } else {
+                Some(keyframes(&favor, |data| {
+                    frame_attributes(data, [0.; Panel::LEN])
+                })?)
+            },
+            parameters: MemberParameters {
+                skill,
+                talents,
+                trait_candidate,
+            },
         })
     }
 
-    /// The skill of a member whose phase and level exist.
     fn select(
         &self,
         m: &Member,
         c: &mut Object<'_>,
         file: &Path,
     ) -> Result<Option<SkillParameters>> {
-        let phase = c.get("phases")?.indexed()?.nth(m.phase);
-        let phase =
-            phase.ok_or_else(|| m.reject(file, "phase", "require an existing evolution phase"))?;
-        let max = phase.object()?.get("maxLevel")?.int()?;
-        if !(1..=max).contains(&m.level) {
-            return Err(m.reject(file, "level", "require 1 through phase maxLevel"));
-        }
         if m.skill == -1 {
             if !m.pairs_skill_level() {
                 return Err(m.reject(file, "skill_level", "require 0 when skill is -1"));
@@ -380,82 +520,152 @@ fn is_empty(list: &Field<'_>) -> Result<bool> {
     Ok(list.value.is_null() || list.array()?.is_empty())
 }
 
-/// EnemyDatabase.ApplyDefinedData (442FA2C). The lists have no `m_defined`: an empty one leaves
-/// the earlier layer as it is.
-#[derive(Default)]
-struct EnemyLayers {
-    prefab_key: Option<String>,
-    talent: Merged,
-    skills: Vec<(EnemySkill, Option<Merged>)>,
+/// One database entry or `overwrittenData`. A member that is present but undefined is `None`.
+pub(super) struct EnemyRow<'a> {
+    data: Field<'a>,
+    pub(super) layer: EnemyLayer,
+    pub(super) prefab_key: Option<&'a str>,
+    pub(super) motion: Option<i32>,
+    pub(super) life_reduction: Option<i32>,
+    pub(super) not_count_in_total: Option<bool>,
+    pub(super) range_radius: Option<f32>,
+    pub(super) block_volume: Option<i32>,
+    pub(super) attributes: [Option<f32>; Panel::LEN],
+    // These have no `m_defined`: an empty one leaves the earlier layer as it is.
+    pub(super) talent: Field<'a>,
+    pub(super) skills: Field<'a>,
+    pub(super) sp_data: Field<'a>,
 }
 
-impl EnemyLayers {
-    fn apply(&mut self, data: Field<'_>, layer: EnemyLayer) -> Result<()> {
-        let mut data = data.object()?;
-        if let Some(key) = defined(data.get("prefabKey")?, Field::string)? {
-            self.prefab_key = Some(key.into());
+impl<'a> EnemyRow<'a> {
+    /// Every database entry lists every member. Some `overwrittenData` omit motion,
+    /// notCountInTotal, blockVolume, tauntLevel and the members from epDamageResistance on;
+    /// those stay undefined, as in a default Undefinable.
+    fn read(data: Field<'a>, layer: EnemyLayer) -> Result<Self> {
+        let database = layer != EnemyLayer::Stage;
+        let mut o = data.clone().object()?;
+        let mut a = o.get("attributes")?.object()?;
+        let mut attributes = [None; Panel::LEN];
+        for &(slot, name) in FIELDS {
+            let listed = slot != Panel::TAUNT && slot < Panel::EP_DAMAGE_RESISTANCE;
+            let value = defined(a.member(name, database || listed)?, fp_value)?;
+            attributes[slot] = value.map(|v| write(slot, v));
         }
-        let talent = data.get("talentBlackboard")?;
-        if !is_empty(&talent)? {
-            overlay(&mut self.talent, &talent, layer)?;
-        }
-        let skills = data.get("skills")?;
-        if !skills.value.is_null() {
-            for row in skills.indexed()? {
-                self.skill(row, layer)?;
-            }
-        }
-        Ok(())
-    }
-
-    // _ApplySkillData (4430BD8): a listed skill replaces the one with its exact key and moves to
-    // the end; two nonempty boards merge. A key repeated inside one list follows the same rule.
-    fn skill(&mut self, row: Field<'_>, layer: EnemyLayer) -> Result<()> {
-        let mut row = row.object()?;
-        let key = row.get("prefabKey")?;
-        let skill = EnemySkill {
-            prefab_key: key.string()?.into(),
+        let row = Self {
+            data,
             layer,
-            priority: row.get("priority")?.int()?,
-            cooldown: row.get("cooldown")?.float()?,
-            init_cooldown: row.get("initCooldown")?.float()?,
-            sp_cost: row.get("spCost")?.int()?,
-            board: None,
+            prefab_key: defined(Some(o.get("prefabKey")?), Field::string)?,
+            motion: defined(o.member("motion", database)?, Field::int)?,
+            life_reduction: defined(Some(o.get("lifePointReduce")?), Field::int)?,
+            not_count_in_total: defined(o.member("notCountInTotal", database)?, Field::bool)?,
+            range_radius: defined(Some(o.get("rangeRadius")?), fp_value)?,
+            block_volume: defined(a.member("blockVolume", database)?, Field::int)?,
+            attributes,
+            talent: o.get("talentBlackboard")?,
+            skills: o.get("skills")?,
+            sp_data: o.get("spData")?,
         };
-        let delta = row.get("blackboard")?;
-        row.close()?;
-        let earlier = self
-            .skills
-            .iter()
-            .position(|(s, _)| s.prefab_key == skill.prefab_key)
-            .map(|i| self.skills.remove(i).1);
-        let board = match earlier {
-            Some(board) if !is_empty(&delta)? => {
-                let mut board = board
-                    .filter(|(_, b)| !b.entries().is_empty())
-                    .unwrap_or_default();
-                overlay(&mut board, &delta, layer)?;
-                Some(board)
-            }
-            _ if delta.value.is_null() => None,
-            _ => Some((vec![layer], Blackboard::read(&delta)?)),
-        };
-        // Enemy._AssignSkill (2B8B54C) lowers keys; its result for case variants is not decoded.
-        key.require(
-            !self
-                .skills
-                .iter()
-                .any(|(s, _)| s.prefab_key.eq_ignore_ascii_case(&skill.prefab_key)),
-            "require skill keys that differ in more than case",
-        )?;
-        self.skills.push((skill, board));
+        a.ignore(&[
+            "spRecoveryPerSec",
+            "stunImmune",
+            "silenceImmune",
+            "sleepImmune",
+            "frozenImmune",
+            "levitateImmune",
+            "disarmedCombatImmune",
+            "fearedImmune",
+            "palsyImmune",
+            "attractImmune",
+            "teleportImmune",
+            "groundBoundImmune",
+            "isolateImmune",
+        ]);
+        a.close_enemy()?;
+        o.ignore(&[
+            "name",
+            "description",
+            "applyWay",
+            "enemyTags",
+            "levelType",
+            "numOfExtraDrops",
+            "viewRadius",
+        ]);
+        o.close_enemy()?;
+        Ok(row)
+    }
+
+    pub(super) fn reject(&self, member: &str, rule: &'static str) -> LoadError {
+        unsupported(
+            self.data.file,
+            &format!("{}.{member}", self.data.path),
+            rule,
+        )
+    }
+}
+
+fn defined<'a, T>(f: Option<Field<'a>>, read: fn(&Field<'a>) -> Result<T>) -> Result<Option<T>> {
+    let Some(f) = f else { return Ok(None) };
+    let mut o = f.object()?;
+    let value = if o.get("m_defined")?.bool()? {
+        Some(read(&o.get("m_value")?)?)
+    } else {
+        o.ignore(&["m_value"]); // Serialized storage is inactive.
+        None
+    };
+    o.close()?;
+    Ok(value)
+}
+
+/// EnemyDatabase.GetComputedEnemyData (442F718): the database entries up to a level, then the
+/// `overwrittenData` of a stage reference.
+pub(super) struct EnemyLayers<'a>(pub(super) Vec<EnemyRow<'a>>);
+
+impl<'a> EnemyLayers<'a> {
+    pub(super) fn overwrite(&mut self, data: Field<'a>) -> Result<()> {
+        if !data.value.is_null() {
+            self.0.push(EnemyRow::read(data, EnemyLayer::Stage)?);
+        }
         Ok(())
     }
 
-    fn finish(self, enemy: &str) -> EnemyParameters {
-        let (layers, blackboard) = self.talent;
-        EnemyParameters {
-            prefab_key: self.prefab_key.unwrap_or_else(|| enemy.into()),
+    pub(super) fn database(&self, level: i32) -> Option<&EnemyRow<'a>> {
+        let layer = EnemyLayer::Database(level);
+        self.0.iter().find(|row| row.layer == layer)
+    }
+
+    /// EnemyDatabase.ApplyDefinedData (442FA2C): the last layer that defines a member sets it.
+    pub(super) fn last<T>(&self, read: impl Fn(&EnemyRow<'a>) -> Option<T>) -> Option<T> {
+        self.0.iter().rev().find_map(read)
+    }
+
+    pub(super) fn prefab_key(&self, enemy: &str) -> String {
+        self.last(|row| row.prefab_key).unwrap_or(enemy).into()
+    }
+
+    pub(super) fn attributes(&self) -> Attributes {
+        let mut a = constructed();
+        for (slot, value) in a.iter_mut().enumerate() {
+            *value = self.last(|row| row.attributes[slot]).unwrap_or(*value);
+        }
+        a
+    }
+
+    fn parameters(&self, enemy: &str) -> Result<EnemyParameters> {
+        let mut talent = Merged::default();
+        let mut skills = Vec::new();
+        for row in &self.0 {
+            if !is_empty(&row.talent)? {
+                overlay(&mut talent, &row.talent, row.layer)?;
+            }
+            if !row.skills.value.is_null() {
+                for skill in row.skills.indexed()? {
+                    apply_skill(&mut skills, skill, row.layer)?;
+                }
+            }
+        }
+        let (layers, blackboard) = talent;
+        Ok(EnemyParameters {
+            prefab_key: self.prefab_key(enemy),
             talent: Board {
                 source: Source::EnemyTalent {
                     enemy: enemy.into(),
@@ -463,8 +673,7 @@ impl EnemyLayers {
                 },
                 blackboard,
             },
-            skills: self
-                .skills
+            skills: skills
                 .into_iter()
                 .map(|(skill, board)| EnemySkill {
                     board: board.map(|(layers, blackboard)| Board {
@@ -478,16 +687,60 @@ impl EnemyLayers {
                     ..skill
                 })
                 .collect(),
-        }
+        })
     }
 }
 
+// _ApplySkillData (4430BD8): a listed skill replaces the one with its exact key and moves to
+// the end; two nonempty boards merge. A key repeated inside one list follows the same rule.
+fn apply_skill(
+    skills: &mut Vec<(EnemySkill, Option<Merged>)>,
+    row: Field<'_>,
+    layer: EnemyLayer,
+) -> Result<()> {
+    let mut row = row.object()?;
+    let key = row.get("prefabKey")?;
+    let skill = EnemySkill {
+        prefab_key: key.string()?.into(),
+        layer,
+        priority: row.get("priority")?.int()?,
+        cooldown: row.get("cooldown")?.float()?,
+        init_cooldown: row.get("initCooldown")?.float()?,
+        sp_cost: row.get("spCost")?.int()?,
+        board: None,
+    };
+    let delta = row.get("blackboard")?;
+    row.close()?;
+    let earlier = skills
+        .iter()
+        .position(|(s, _)| s.prefab_key == skill.prefab_key)
+        .map(|i| skills.remove(i).1);
+    let board = match earlier {
+        Some(board) if !is_empty(&delta)? => {
+            let mut board = board
+                .filter(|(_, b)| !b.entries().is_empty())
+                .unwrap_or_default();
+            overlay(&mut board, &delta, layer)?;
+            Some(board)
+        }
+        _ if delta.value.is_null() => None,
+        _ => Some((vec![layer], Blackboard::read(&delta)?)),
+    };
+    // Enemy._AssignSkill (2B8B54C) lowers keys; its result for case variants is not decoded.
+    key.require(
+        !skills
+            .iter()
+            .any(|(s, _)| s.prefab_key.eq_ignore_ascii_case(&skill.prefab_key)),
+        "require skill keys that differ in more than case",
+    )?;
+    skills.push((skill, board));
+    Ok(())
+}
+
 impl GameData {
-    /// The parameters of an enemy database entry: every level up to `level` applies in order.
+    /// The parameters of an enemy database entry.
     pub(super) fn enemy_parameters(&self, enemy: &str, level: i32) -> Result<EnemyParameters> {
-        let mut layers = EnemyLayers::default();
-        self.database_layers(enemy, level, &mut layers)?;
-        Ok(layers.finish(enemy))
+        self.existing_layers(enemy, level)?.parameters(enemy)
     }
 
     /// The parameters of `enemyDbRefs[]` entry `id`, including its `overwrittenData`.
@@ -507,46 +760,55 @@ impl GameData {
             return Err(refs.reject("require exactly one reference with the enemy id"));
         };
         let mut reference = reference.object()?;
-        let mut layers = EnemyLayers::default();
         let overrides = reference.get("overwrittenData")?;
-        if reference.get("useDb")?.bool()? {
-            self.database_layers(id, reference.get("level")?.int()?, &mut layers)?;
+        let mut layers = if reference.get("useDb")?.bool()? {
+            self.existing_layers(id, reference.get("level")?.int()?)?
         } else {
             overrides.require(
                 !overrides.value.is_null(),
                 "require overwrittenData when useDb is false",
             )?;
-        }
-        if !overrides.value.is_null() {
-            layers.apply(overrides, EnemyLayer::Stage)?;
-        }
-        Ok(layers.finish(id))
+            EnemyLayers(Vec::new())
+        };
+        layers.overwrite(overrides)?;
+        layers.parameters(id)
     }
 
-    // EnemyDatabase.GetComputedEnemyData (442F718).
-    fn database_layers(&self, enemy: &str, level: i32, layers: &mut EnemyLayers) -> Result<()> {
-        let file = self.root.join(ENEMIES);
-        let value = self
-            .enemies
-            .get(enemy)
-            .ok_or_else(|| unsupported(&file, enemy, "require an enemy database id"))?;
+    fn existing_layers(&self, enemy: &str, level: i32) -> Result<EnemyLayers<'_>> {
+        let layers = self.enemy_layers(enemy, level)?;
+        if layers.database(level).is_none() {
+            return Err(unsupported(
+                &self.enemy_file,
+                enemy,
+                "require an enemy database id with an entry at the requested level",
+            ));
+        }
+        Ok(layers)
+    }
+
+    /// The database entries of `enemy` up to `level`; none for an unknown id.
+    pub(super) fn enemy_layers(&self, enemy: &str, level: i32) -> Result<EnemyLayers<'_>> {
+        let mut layers = EnemyLayers(Vec::new());
+        let Some(value) = self.enemies.get(enemy) else {
+            return Ok(layers);
+        };
         let rows = Field {
-            file: &file,
+            file: &self.enemy_file,
             path: format!("{enemy}.value"),
             value,
         };
-        rows.require(
-            rows.array()?.iter().any(|r| r["level"] == level),
-            "require a database entry at the requested level",
-        )?;
         for row in rows.indexed()? {
             let mut row = row.object()?;
             let n = row.get("level")?.int()?;
             if n > level {
                 break;
             }
-            layers.apply(row.get("enemyData")?, EnemyLayer::Database(n))?;
+            let data = row.get("enemyData")?;
+            row.close()?;
+            layers
+                .0
+                .push(EnemyRow::read(data, EnemyLayer::Database(n))?);
         }
-        Ok(())
+        Ok(layers)
     }
 }

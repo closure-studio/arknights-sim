@@ -632,8 +632,9 @@ fn later_talents_replace_equal_keys_in_place() {
         {"key": "Aura.x", "value": 3},
     ]);
     let mut cut = CUT.clone();
-    let data = json!({"prefabKey": {"m_defined": true, "m_value": key},
-                      "talentBlackboard": entries, "skills": null});
+    let mut data = cut[DB]["enemies"][0]["value"][0]["enemyData"].clone();
+    data["prefabKey"] = json!({"m_defined": true, "m_value": key});
+    data["talentBlackboard"] = entries;
     let row = json!({"key": key, "value": [{"level": 0, "enemyData": data}]});
     cut[DB]["enemies"].as_array_mut().unwrap().push(row);
     with_data(&cut, |data| {

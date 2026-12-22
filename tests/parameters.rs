@@ -333,6 +333,22 @@ fn a_missing_table_member_is_a_located_error() {
         (CHARS, "", "talents", ".talents"),
         (CHARS, "/talents/0", "candidates", ".talents[0].candidates"),
         (CHARS, "", "trait", ".trait"),
+        (CHARS, "", "profession", ".profession"),
+        (CHARS, "", "subProfessionId", ".subProfessionId"),
+        (CHARS, "", "favorKeyFrames", ".favorKeyFrames"),
+        (
+            CHARS,
+            "/favorKeyFrames/1/data",
+            "def",
+            ".favorKeyFrames[1].data.def",
+        ),
+        (CHARS, "/phases/1", "rangeId", ".phases[1].rangeId"),
+        (
+            CHARS,
+            "/phases/1/attributesKeyFrames/0/data",
+            "atk",
+            ".phases[1].attributesKeyFrames[0].data.atk",
+        ),
         (SKILLS, "", "levels", ".levels"),
         (SKILLS, "/levels/0", "prefabId", ".levels[0].prefabId"),
     ] {
@@ -359,8 +375,11 @@ fn enemy_layers_append_changed_keys_and_merge_skill_boards() {
                "spCost": 3, "blackboard": board})
     };
     let layer = |level: i32, talent: Value, skills: Value| {
-        json!({"level": level, "enemyData": {
-        "prefabKey": {"m_defined": false, "m_value": null}, "talentBlackboard": talent, "skills": skills}})
+        let mut data = CUT[DB]["enemies"][0]["value"][0]["enemyData"].clone();
+        data["prefabKey"] = json!({"m_defined": false, "m_value": null});
+        data["talentBlackboard"] = talent;
+        data["skills"] = skills;
+        json!({"level": level, "enemyData": data})
     };
     let p = enemy(json!([
         layer(

@@ -73,9 +73,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 ### 成员分类
 
-打开一个对象，就逐名处理其成员。**读取**把有类型的值交给加载器；**限定**要求中性值或指定常量；**按名忽略**不看成员的值。未选择的字典行、未生效符文的正文不展开。只有 `EnemyData`（数据库 `enemyData`、关卡 `overwrittenData`）及其 `attributes` 放行无值的未知成员：`null` 或含 `m_defined: false` 的对象。已识别的定义包装读 `m_defined`，为真才读 `m_value`，否则忽略后者（`src/stage/read.rs` 的 `Object::close_enemy`；`src/stage/level.rs` 的 `defined`）。
+打开一个对象，就逐名处理其成员。**读取**把有类型的值交给加载器；**限定**要求中性值或指定常量；**按名忽略**不看成员的值。未选择的字典行、未生效符文的正文不展开。只有 `EnemyData`（数据库 `enemyData`、关卡 `overwrittenData`）及其 `attributes` 放行无值的未知成员：`null` 或含 `m_defined: false` 的对象。已识别的定义包装读 `m_defined`，为真才读 `m_value`，否则忽略后者（`src/stage/read.rs` 的 `Object::close_enemy`；`src/stage/parameters.rs` 的 `defined`）。
 
-下表只列 Stage 加载时按名忽略项。Run 另读面板、blockVolume、rangeRadius、部署地块的 heightType 与 buildableType。分类依据是字段用途和取值调查，不是对所有原生读取者的穷举证明（函数均见 `src/stage/level.rs`）。
+下表只列 Stage 加载时按名忽略项。Run 另读部署地块的 heightType 与 buildableType。分类依据是字段用途和取值调查，不是对所有原生读取者的穷举证明（函数除 `EnemyRow::read` 在 `src/stage/parameters.rs` 外，均见 `src/stage/level.rs`）。
 
 | 对象 | 按名忽略 |
 |---|---|
@@ -86,9 +86,12 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 地块、波次和片段（`tile_map`、`waves`） | 地块的 heightType、buildableType、advancedBuildableMask；波次和片段的 name |
 | 动作（`action`） | isValid；非 SPAWN 的 count、interval、routeIndex、autoPreviewRoute、autoDisplayEnemyInfo；类型 5 的 key |
 | 剧情行（`GameData::story`） | id、needCommit、videoResource、trigger、setProgress、setFlags、completedRewards |
-| `EnemyData`（`enemy_fields`） | name、description、applyWay、enemyTags、levelType、rangeRadius、numOfExtraDrops、viewRadius |
-| `attributes`（`enemy_fields`） | maxHp、atk、def、magicResistance、cost、blockCnt、attackSpeed、baseAttackTime、respawnTime、hpRecoveryPerSec、spRecoveryPerSec、maxDeployCount、massLevel、baseForceLevel、tauntLevel、epDamageResistance、epResistance、damageHitratePhysical、damageHitrateMagical、epBreakRecoverSpeed、blockVolume、stunImmune、silenceImmune、sleepImmune、frozenImmune、levitateImmune、disarmedCombatImmune、fearedImmune、palsyImmune、attractImmune、teleportImmune、groundBoundImmune、isolateImmune |
-| enemy_database 非 0 级条目（`GameData::resolve`） | enemyData |
+| `EnemyData`（`EnemyRow::read`） | name、description、applyWay、enemyTags、levelType、numOfExtraDrops、viewRadius |
+| `attributes`（`EnemyRow::read`） | spRecoveryPerSec、stunImmune、silenceImmune、sleepImmune、frozenImmune、levitateImmune、disarmedCombatImmune、fearedImmune、palsyImmune、attractImmune、teleportImmune、groundBoundImmune、isolateImmune |
+
+**敌人数据的读取。** 每个数据库条目和 `overwrittenData` 只由 `EnemyRow::read` 读一次，`Stage::load`、`Run::load` 和 `GameData::assemble` 共用；`EnemyLayers` 是唯一的叠加规则：每个成员取最后一个已定义它的层，都未定义则保留 AttributesData 构造默认值。读取的成员缺失报 `Shape`，路径为 `<敌人 id>.value[i].enemyData.…` 或 `enemyDbRefs[i].overwrittenData.…`。数据库 2,522 个条目的成员全部齐全，故一律必需。5,725 份 `overwrittenData` 中，下列所读成员有缺省，缺省视为未定义：motion、notCountInTotal（各 103 份）、tauntLevel（8）、epDamageResistance、epResistance（各 103）、damageHitratePhysical、damageHitrateMagical（各 214）、epBreakRecoverSpeed（608）、blockVolume（1,388）；其余必需。
+
+**干员行的读取。** 运行和装配共用 `Tables::member`（`src/stage/parameters.rs`）的结果，所读成员缺失报 `Shape`。属性帧中从 epDamageResistance 起的五个成员在 character_table 的 6,013 帧中全部缺省：阶段帧保留构造默认值，信赖帧按增量 0 处理。
 
 **关卡行的可选成员。** 63 个成员名中已分类 51 个，其中 38 个按名忽略（经济 18、解锁与导航 9、展示 11）。`sixStarStageId` 用于导航（RVA `0x4C64E8C`），`sixStarDisplayRewardList` 用于奖励展示（`0x4C650A4`）。加载器按名忽略两者，加入任一成员都照常加载（[tests/stage_load.rs](../tests/stage_load.rs) 的 `ignored_fields_accept_any_value`）。成员齐全但取值不支持的 45 行报 `Unsupported`：`runes[].difficultyMask` 43 行、`options.maxPlayTime` 和 `optionalRunes` 各 1 行。
 
@@ -124,7 +127,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | SPAWN | `count ≥ 1`，`interval ≥ 0`。key 对应 `enemyDbRefs[].id`。routeIndex 指向非空 WALK（0）或 FLY（1）路线，不得是占位（2）。autoDisplayEnemyInfo 为假或缺省；autoPreviewRoute 是布尔量，为真须 `f32(f32(preDelay + fragment.preDelay) - 3) ≥ 0`。 |
 | STORY | key 必须命中剧情行，disabled 为假，repeatable 为真。condition 的 minProgress、maxProgress、minPlayerLevel 依次为 0、−1、1；requiredFlags、excludedFlags 为空数组；requiredStages 只有本 stageId 一项，minState 为 0，maxState 为 1。 |
 
-| 路线和敌人（`src/stage/level.rs` 的 `Stage::enemy_refs`、`read_route`、`enemy_fields`、`GameData::resolve`） | 通过条件 |
+| 路线和敌人（`src/stage/level.rs` 的 `Stage::enemy_refs`、`read_route`、`admit`） | 通过条件 |
 |---|---|
 | SPAWN 所用 `routes[]` | allowDiagonalMove 为真，visitEveryTileCenter、visitEveryNodeCenter、visitEveryCheckPoint 为假或缺省。spawnOffset 为 (0,0)，spawnRandomRange 两轴均在 [0,0.5]。startPosition、endPosition 和 MOVE 的 position 均在图内。起点在首段表可达，每个 MOVE 目标在下一段表可达。 |
 | `checkpoints[]` | 可无检查点。只接受 MOVE（0）和 WAIT_FOR_SECONDS（1）；后者不能是第一项，time 转 `Fp` 后须为正。分别用 position 和 time，另一个只查类型。reachOffset 为 (0,0)，reachDistance 为 0，randomizeReachOffset 为假。 |

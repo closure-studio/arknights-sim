@@ -457,7 +457,7 @@ fn spawns_require_unmodified_database_level_zero() {
     reject_fields(
         LEVEL,
         "/enemyDbRefs/0",
-        "enemyDbRefs[].",
+        "enemyDbRefs[0].",
         &[("useDb", json!(false)), ("level", json!(1))],
     );
     let mut cut = CUT.clone();
@@ -465,11 +465,11 @@ fn spawns_require_unmodified_database_level_zero() {
         .as_array_mut()
         .unwrap()
         .remove(0);
-    reject(&cut, &PREFABS, LEVEL, "enemyDbRefs[].level");
+    reject(&cut, &PREFABS, LEVEL, "enemyDbRefs[0].level");
     reject_fields(
         LEVEL,
         OVERRIDE,
-        "enemyDbRefs[].overwrittenData.",
+        "enemyDbRefs[1].overwrittenData.",
         &[
             ("prefabKey", json!({"m_defined":true,"m_value":SABER})),
             ("lifePointReduce", json!({"m_defined":true,"m_value":1})),
@@ -483,7 +483,7 @@ fn spawns_require_unmodified_database_level_zero() {
     reject_fields(
         LEVEL,
         "/enemyDbRefs/1/overwrittenData/attributes",
-        "enemyDbRefs[].overwrittenData.attributes.",
+        "enemyDbRefs[1].overwrittenData.attributes.",
         &[("moveSpeed", json!({"m_defined":true,"m_value":1.0}))],
     );
 }
@@ -493,7 +493,7 @@ fn rejects_unsupported_enemy_data_and_speed_regimes() {
     reject_fields(
         DB,
         ENEMY,
-        "enemies[].value[].enemyData.",
+        "enemy_1007_slime.value[0].enemyData.",
         &[
             ("prefabKey", json!({"m_defined":true,"m_value":"other"})),
             ("prefabKey", json!({"m_defined":false})),
@@ -510,7 +510,7 @@ fn rejects_unsupported_enemy_data_and_speed_regimes() {
     reject_fields(
         DB,
         "/enemies/0/value/0/enemyData/attributes",
-        "enemies[].value[].enemyData.attributes.",
+        "enemy_1007_slime.value[0].enemyData.attributes.",
         &[
             ("moveSpeed", json!({"m_defined":true,"m_value":0})),
             ("moveSpeed", json!({"m_defined":true,"m_value":4})),
@@ -727,7 +727,7 @@ fn unknown_level_members_are_shape_errors_even_on_unused_routes() {
         ("/routes/2/startPosition", "routes[].startPosition"),
         ("/routes/2/spawnOffset", "routes[].spawnOffset"),
         ("/routes/2/checkpoints/0", "routes[].checkpoints[]"),
-        ("/enemyDbRefs/0", "enemyDbRefs[]"),
+        ("/enemyDbRefs/0", "enemyDbRefs[0]"),
     ] {
         unknown(LEVEL, pointer, path);
     }
@@ -737,14 +737,14 @@ fn unknown_level_members_are_shape_errors_even_on_unused_routes() {
 fn unknown_enemy_row_and_wrapper_members_are_shape_errors_even_when_null() {
     for (pointer, path) in [
         ("/enemies/0", "enemies[]"),
-        ("/enemies/0/value/0", "enemies[].value[]"),
+        ("/enemies/0/value/0", "enemy_1007_slime.value[0]"),
         (
             "/enemies/0/value/0/enemyData/motion",
-            "enemies[].value[].enemyData.motion",
+            "enemy_1007_slime.value[0].enemyData.motion",
         ),
         (
             "/enemies/0/value/0/enemyData/prefabKey",
-            "enemies[].value[].enemyData.prefabKey",
+            "enemy_1007_slime.value[0].enemyData.prefabKey",
         ),
     ] {
         unknown(DB, pointer, path);
@@ -754,17 +754,17 @@ fn unknown_enemy_row_and_wrapper_members_are_shape_errors_even_when_null() {
 #[test]
 fn valued_unknown_enemy_members_are_shape_errors() {
     for (file, pointer, path) in [
-        (LEVEL, OVERRIDE, "enemyDbRefs[].overwrittenData"),
+        (LEVEL, OVERRIDE, "enemyDbRefs[1].overwrittenData"),
         (
             LEVEL,
             "/enemyDbRefs/1/overwrittenData/attributes",
-            "enemyDbRefs[].overwrittenData.attributes",
+            "enemyDbRefs[1].overwrittenData.attributes",
         ),
-        (DB, ENEMY, "enemies[].value[].enemyData"),
+        (DB, ENEMY, "enemy_1007_slime.value[0].enemyData"),
         (
             DB,
             "/enemies/0/value/0/enemyData/attributes",
-            "enemies[].value[].enemyData.attributes",
+            "enemy_1007_slime.value[0].enemyData.attributes",
         ),
     ] {
         for value in [
@@ -931,6 +931,42 @@ fn ignored_fields_accept_any_value() {
         let mut cut = CUT.clone();
         cut[file].pointer_mut(pointer).unwrap()[member] = value;
         loads(&cut, &format!("{pointer}/{member}"));
+    }
+}
+
+#[test]
+fn enemy_members_are_required_unless_real_overrides_omit_them() {
+    let without = |file: &str, pointer: &str, member: &str| {
+        let mut cut = CUT.clone();
+        let (parent, name) = member.rsplit_once('.').unwrap_or(("", member));
+        let mut object = cut[file].pointer_mut(pointer).unwrap();
+        if !parent.is_empty() {
+            object = &mut object[parent];
+        }
+        object.as_object_mut().unwrap().remove(name).unwrap();
+        cut
+    };
+    let row = "enemy_1007_slime.value[0].enemyData";
+    let omitted = [
+        "motion",
+        "notCountInTotal",
+        "attributes.tauntLevel",
+        "attributes.epDamageResistance",
+        "attributes.damageHitratePhysical",
+        "attributes.epBreakRecoverSpeed",
+        "attributes.blockVolume",
+    ];
+    for member in ["attributes.maxHp", "rangeRadius"] {
+        let path = format!("{row}.{member}");
+        shape(&without(DB, ENEMY, member), DB, &path, "required member");
+        let path = format!("enemyDbRefs[1].overwrittenData.{member}");
+        let cut = without(LEVEL, OVERRIDE, member);
+        shape(&cut, LEVEL, &path, "required member");
+    }
+    for member in omitted {
+        let path = format!("{row}.{member}");
+        shape(&without(DB, ENEMY, member), DB, &path, "required member");
+        loads(&without(LEVEL, OVERRIDE, member), member);
     }
 }
 

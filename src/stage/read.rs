@@ -203,6 +203,19 @@ impl<'a> Object<'a> {
             .ok_or_else(|| shape(self.field.file, self.path(name), "required member"))
     }
 
+    /// `None` only for an absent member that is not `required`.
+    pub(super) fn member(
+        &mut self,
+        name: &'static str,
+        required: bool,
+    ) -> Result<Option<Field<'a>>> {
+        if required {
+            self.get(name).map(Some)
+        } else {
+            Ok(self.optional(name))
+        }
+    }
+
     pub(super) fn ignore(&mut self, names: &[&str]) {
         self.remaining.retain(|name| !names.contains(name));
     }

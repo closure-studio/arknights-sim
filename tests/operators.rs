@@ -4,7 +4,7 @@ use arknights_sim::engine::BattleController;
 use arknights_sim::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData, Run};
 use arknights_sim::trace::Event;
 use common::{
-    CUT, ID, LEVEL, PREFABS, Root,
+    CUT, DB, ID, LEVEL, PREFABS, Root,
     replay::{advance_to, recorded},
 };
 use serde_json::{Value, json};
@@ -303,7 +303,7 @@ fn run_admission_rejects_unsupported_inputs_with_context() {
 }
 
 #[test]
-fn database_overrides_use_defined_leaves_and_reject_malformed_flags_at_run_entry() {
+fn defined_leaves_override_and_undefined_ones_keep_the_earlier_value() {
     let mut cut = FIXTURE.clone();
     let attr = &mut cut[LEVEL]["enemyDbRefs"][1]["overwrittenData"]["attributes"];
     attr["def"] = json!({"m_defined":true,"m_value":0});
@@ -314,10 +314,22 @@ fn database_overrides_use_defined_leaves_and_reject_malformed_flags_at_run_entry
             |r| matches!(&r.event,Event::Init{slots,..} if slots.0[1]==200<<32 && slots.0[2]==0)
         )
     );
+    // A member that no layer defines keeps the AttributesData constructor's value.
+    let enemies = cut[DB]["enemies"].as_array_mut().unwrap();
+    for row in enemies {
+        row["value"][0]["enemyData"]["attributes"]["maxHp"]["m_defined"] = json!(false);
+    }
+    let b = play(&cut, Input::default(), 2300);
+    assert!(
+        b.trace()
+            .unwrap()
+            .iter()
+            .any(|r| matches!(&r.event,Event::Init{slots,..} if slots.0[0]==100<<32))
+    );
     cut[LEVEL]["enemyDbRefs"][1]["overwrittenData"]["attributes"]["def"]["m_defined"] = json!(1);
-    Root::write(&cut).load(&PREFABS).unwrap();
     let err = run(&cut, &Input::default(), &PREFABS).err().unwrap();
-    assert!(err.contains("def.m_defined"), "{err}");
+    let path = "enemyDbRefs[1].overwrittenData.attributes.def.m_defined";
+    assert!(err.contains(path), "{err}");
 }
 
 #[test]
