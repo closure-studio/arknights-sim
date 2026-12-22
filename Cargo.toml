@@ -9,3 +9,7 @@ test = true
 
 [dependencies]
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+
+# Applies to dependencies too. Overflow checks and debug assertions stay on, as inherited from dev.
+[profile.test]
+opt-level = 3
