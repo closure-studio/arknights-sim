@@ -22,6 +22,9 @@ pub(super) struct FighterData {
     graphic: Option<Graphic>,
     hit: Option<[f32; 2]>,
     clip: AttackClip,
+    /// The path of each `skeletonDataAsset` reference, and the asset it names.
+    skeletons: Vec<(String, i64)>,
+    baked: bool,
 }
 /// The `Attack` animation resources, needed only by a unit that attacks.
 #[derive(Default)]
@@ -464,6 +467,14 @@ impl FighterData {
 
     pub(super) fn graphic(&mut self, h: &Hierarchy<'_>, skin: bool) {
         for c in h.components.values() {
+            if let Kind::Skeleton(file, asset) = c.kind {
+                let record = if skin { "defaultskin " } else { "" };
+                let path = format!(
+                    "{record}SkeletonAnimation [0,{}].skeletonDataAsset [{file},{asset}]",
+                    c.id
+                );
+                self.skeletons.push((path, asset));
+            }
             if matches!(
                 c.name,
                 "Torappu.Battle.SingleSpineAnimator" | "Torappu.Battle.CharacterAnimator"
@@ -507,6 +518,7 @@ impl FighterData {
         }
     }
     pub(super) fn bake(&mut self, file: &Path, v: &Value) {
+        self.baked = true;
         self.events(file, v);
         self.mount_points(file, v);
     }
@@ -663,23 +675,64 @@ impl PrefabData {
             }
             _ => return Err(self.reject(key, "_combat", "require a Combat ability with a squad")),
         };
-        let error = |rule| unsupported(&self.manifest, key, rule);
-        let hit = || Some(f.graphic.as_ref()?.point(f.hit?));
+        let graphic = f.graphic.as_ref().ok_or_else(|| {
+            self.reject(
+                key,
+                "Graphic",
+                "require this node, or FaceSwitcher in the skin",
+            )
+        })?;
+        let hit = f.hit.ok_or_else(|| {
+            let rule = "require one constant hit mount point in the bake record";
+            self.bake_error(key, "mountPoints", rule)
+        })?;
         Ok(Combat {
             body: Body {
                 radius: f.radius,
-                hit: hit()
-                    .ok_or_else(|| error("require graphic and one constant hit mount point"))?,
+                hit: graphic.point(hit),
             },
             attack: used
                 .basic
-                .map(|b| self.attack(key, slot, f, b))
+                .map(|b| self.attack(key, slot, f, graphic, b))
                 .transpose()?,
             searches: slots.attack.is_some(),
         })
     }
 
-    fn attack(&self, key: &str, slot: &str, f: &FighterData, basic: Basic) -> Result<Attack> {
+    fn missing_bake(&self, key: &str) -> Option<LoadError> {
+        let error = || self.reject(key, "BakeMuzzleData", "require this bake record");
+        (!self.fighters[key].baked).then(error)
+    }
+
+    /// Names the bake record if it is missing, else the `field` it fails to provide.
+    fn bake_error(&self, key: &str, field: &str, rule: &'static str) -> LoadError {
+        self.missing_bake(key)
+            .unwrap_or_else(|| self.reject(key, field, rule))
+    }
+
+    /// The SkeletonDataAssets that the unit or its default skin refers to without a record.
+    pub(super) fn missing_skeletons(&self, key: &str) -> impl Iterator<Item = LoadError> {
+        let rule = "require this SkeletonDataAsset";
+        let skeletons = self.fighters[key].skeletons.iter();
+        skeletons
+            .filter(|(_, asset)| !self.starts.contains_key(asset))
+            .map(move |(path, _)| self.reject(key, path, rule))
+    }
+
+    /// Every animation resource the unit refers to that has no record.
+    pub(in crate::stage) fn missing_animation(&self, key: &str) -> Vec<LoadError> {
+        let skeletons = self.missing_skeletons(key);
+        skeletons.chain(self.missing_bake(key)).collect()
+    }
+
+    fn attack(
+        &self,
+        key: &str,
+        slot: &str,
+        f: &FighterData,
+        g: &Graphic,
+        basic: Basic,
+    ) -> Result<Attack> {
         if !basic.fixed {
             return Err(self.reject(
                 key,
@@ -687,36 +740,38 @@ impl PrefabData {
                 "require fixed Attack for combat",
             ));
         }
-        let error = || {
-            unsupported(
-                &self.manifest,
-                key,
-                "require Spine Attack duration, OnAttack, graphic and muzzle",
-            )
+        let muzzle = |face: usize| {
+            let rule = "require an Attack muzzle mount point per face in the bake record";
+            f.clip.muzzle[face]
+                .map(|p| g.point(p))
+                .ok_or_else(|| self.bake_error(key, "mountPoints", rule))
         };
         let shot = if let Some(projectile) = basic.projectile {
             let (speed, tracks_height) = self.flight(key, projectile)?;
-            let g = f.graphic.as_ref().ok_or_else(error)?;
-            let front = f.clip.muzzle[0].ok_or_else(error)?;
-            let back = if g.skin {
-                f.clip.muzzle[1].ok_or_else(error)?
-            } else {
-                front
-            };
+            let front = muzzle(0)?;
+            let back = if g.skin { muzzle(1)? } else { front };
             Some(Shot {
                 key: projectile,
                 speed,
                 tracks_height,
                 arts: basic.arts,
-                muzzle: [g.point(front), g.point(back)],
+                muzzle: [front, back],
             })
         } else {
             None
         };
         Ok(Attack {
             cap: basic.cap,
-            clip: f.clip.duration.ok_or_else(error)?,
-            event: f.clip.event.ok_or_else(error)?,
+            clip: f.clip.duration.ok_or_else(|| {
+                let own = || {
+                    let rule = "require an Attack clip in the unit's own SkeletonDataAsset";
+                    self.reject(key, "Attack.duration", rule)
+                };
+                self.missing_skeletons(key).next().unwrap_or_else(own)
+            })?,
+            event: f.clip.event.ok_or_else(|| {
+                self.bake_error(key, "Attack.events", "require one OnAttack per face")
+            })?,
             aerial: basic.aerial,
             shot,
         })

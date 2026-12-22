@@ -13,13 +13,12 @@ pub(crate) mod route;
 pub use admission::ADMISSION_RULES;
 pub use assembly::{
     AssembledMode, AssembledTalent, Assembly, Parameter, Parameters, SlotParameters, UnitRef,
-    Unresolved,
 };
 pub use blackboard::{Blackboard, BlackboardValue};
 pub use level::{GameData, Stage};
 pub use parameters::{
     Board, CandidateParameters, EnemyLayer, EnemyParameters, EnemySkill, MemberParameters,
-    SkillParameters, Source,
+    SkillParameters, SkillType, Source,
 };
 pub use prefab::{
     Ability, AssetKind, PrefabData, Selector, Talent, Trigger, UnitAbility, UnitMode,

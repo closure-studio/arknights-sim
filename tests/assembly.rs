@@ -2,7 +2,7 @@ mod common;
 
 use arknights_sim::stage::{
     Assembly, BlackboardValue as V, EnemyLayer, GameData, GridPosition, Input, LoadError, Member,
-    Operation, Parameter, Parameters, Run, SlotParameters, Source, UnitRef, Unresolved,
+    Operation, Parameter, Parameters, Run, SkillType, SlotParameters, Source, UnitRef,
 };
 use common::{CHARS, CUT, DB, ID, MIRROR, PREFABS, Root, SKILLS, SLIME};
 use serde_json::{Value, json};
@@ -55,12 +55,15 @@ fn enemy(key: &str) -> Assembly<'static> {
     let Parameters::Enemy(p) = &unit.parameters else {
         panic!("{key} is an enemy");
     };
-    // The components of its skills are the only thing the reader leaves open.
+    // Besides animation resources, only the components of its skills stay open.
     let skills = p.skills.iter().map(|s| &s.prefab_key);
     let names: Vec<_> = skills
         .map(|k| format!("{}.skills[{k}]: require", p.prefab_key))
         .collect();
-    let errors: Vec<_> = unit.unresolved.iter().map(|e| e.to_string()).collect();
+    let gaps = unit.unresolved.iter().map(|e| e.to_string());
+    let errors: Vec<_> = gaps
+        .filter(|e| !e.contains("skeletonDataAsset [") && !e.contains("BakeMuzzleData"))
+        .collect();
     assert_eq!(names.len(), errors.len(), "{errors:?}");
     assert!(
         names.iter().zip(&errors).all(|(n, e)| e.contains(n)),
@@ -127,9 +130,10 @@ fn spot_assembles_into_the_diagram_of_the_requirements() {
     let mut m = spot(1, 55, 7);
     m.potential = 4;
     let unit = assemble(&MIRROR, &m);
-    let [Unresolved::SkillPrefab(_)] = &unit.unresolved[..] else {
+    let [gap] = &unit.unresolved[..] else {
         panic!("{:?}", unit.unresolved);
     };
+    assert!(gap.to_string().contains("skill prefab"), "{gap}");
     assert!(unit.abilities.is_empty() && unit.modes.iter().all(|m| m.general.is_empty()));
     assert_eq!(
         diagram(&unit),
@@ -157,6 +161,7 @@ fn spot_assembles_into_the_diagram_of_the_requirements() {
         (25., Some("x-4"))
     );
     assert_eq!(skill.prefab_key.as_deref(), Some(SKILL));
+    assert_eq!(skill.skill_type, SkillType::Manual);
     assert_eq!(
         skill.board.blackboard.entries(),
         [
@@ -254,7 +259,9 @@ fn silverash_names_both_missing_prefabs() {
     let (unit, skill) = (unit.to_string(), skill.to_string());
     assert!(unit.contains("char_172_svrash: require") && unit.contains("prefab"));
     assert!(
-        skill.contains("skchr_svrash_3 level 10 prefab skchr_svrash_3: require the skill prefab"),
+        skill.contains(
+            "skchr_svrash_3 level 10 type Manual prefab skchr_svrash_3: require the skill prefab"
+        ),
         "{skill}"
     );
 }
@@ -329,11 +336,11 @@ fn a_duration_the_skill_may_copy_is_undecided_but_does_not_stop_a_run() {
                 assert!(slot.undecided.iter().all(|p| p.source == source));
             }
             // The skill's component is missing whatever its board holds.
-            let [Unresolved::SkillPrefab(e)] = &unit.unresolved[..] else {
+            let [e] = &unit.unresolved[..] else {
                 panic!("{:?}", unit.unresolved);
             };
             let error = e.to_string();
-            let field = format!("{SPOT}.{SKILL} level 1 prefab {SKILL}: require");
+            let field = format!("{SPOT}.{SKILL} level 1 type Manual prefab {SKILL}: require");
             assert!(error.contains(&field), "{error}");
             load(data, &spot(0, 1, 1)).unwrap();
         });
@@ -409,11 +416,14 @@ fn abilities_outside_the_slots_are_listed_and_keep_the_mode_unsupported() {
         assert!(error.contains(&expected), "{error}");
     }
 
-    // A null entry is no ability: this enemy stays admitted, and only lacks its mount point.
+    // A null entry is no ability: this enemy stays admitted, and only lacks its resources.
     let unit = enemy("enemy_1032_katar");
     assert!(unit.modes[0].general.is_empty() && unit.abilities.is_empty());
     let error = unit.modes[0].unsupported.as_ref().unwrap().to_string();
-    assert!(error.contains("hit mount point"), "{error}");
+    assert!(
+        error.contains("BakeMuzzleData: require this bake record"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -427,7 +437,7 @@ fn a_mode_a_squad_run_cannot_execute_says_why() {
         ("enemy_1031_mrogue", "_combat._damageType: require 1"),
         (
             "enemy_1011_wizard_2",
-            "require Spine Attack duration, OnAttack",
+            "SkeletonAnimation [0,-6930402759523612177].skeletonDataAsset [3,1700491906045066948]: require",
         ),
     ] {
         let unit = enemy(key);
@@ -435,6 +445,71 @@ fn a_mode_a_squad_run_cannot_execute_says_why() {
         assert!(error.contains(key) && error.contains(reason), "{error}");
     }
     assert!(enemy(SLIME).modes[0].unsupported.is_none());
+}
+
+#[test]
+fn missing_animation_resources_are_named_where_they_are_referred_to() {
+    let skeleton = "SkeletonAnimation [0,7290594940227027724].skeletonDataAsset \
+                    [3,-2186287270104982945]: require this SkeletonDataAsset";
+    let bake = "BakeMuzzleData: require this bake record";
+    for (key, expected) in [
+        (SLIME, vec![]),
+        ("enemy_1010_demon", vec![skeleton]),
+        // Refers to the skeleton of enemy_1006_shield, which has a record.
+        ("enemy_5034_dqield", vec![bake]),
+        ("enemy_1032_katar", vec!["skeletonDataAsset [", bake]),
+    ] {
+        let gaps = enemy(key).unresolved;
+        assert_eq!(gaps.len(), expected.len(), "{gaps:?}");
+        for (gap, expected) in gaps.iter().zip(expected) {
+            let gap = gap.to_string();
+            assert!(gap.contains(key) && gap.contains(expected), "{gap}");
+        }
+    }
+}
+
+#[test]
+fn an_enemy_talent_entry_without_a_receiver_is_unresolved() {
+    let unit = |key, level| MIRROR.assemble(&PREFABS, UnitRef::Enemy { key, level });
+    let gaps = |key, level| -> Vec<String> {
+        let gaps = unit(key, level).unwrap().unresolved;
+        let gaps = gaps.iter().map(|e| e.to_string());
+        gaps.filter(|e| e.contains("talentBlackboard")).collect()
+    };
+    let [gap] = &gaps("enemy_15035_dqbone", 0)[..] else {
+        panic!("one entry has no talent key");
+    };
+    let expected = "talentBlackboard [Database(0)] key rarity: require a talent component";
+    assert!(gap.contains(expected), "{gap}");
+    // A key without a component of that name.
+    let gap = gaps("enemy_1042_frostd", 0).join("\n");
+    assert!(gap.contains("key defup.range_radius: require"), "{gap}");
+    // Matching ignores case, and a disabled component still is the receiver.
+    for key in ["enemy_1515_bsnake", "enemy_8018_etouch_1"] {
+        assert_eq!(gaps(key, 0), [""; 0]);
+    }
+}
+
+#[test]
+fn a_run_accepts_a_missing_skill_prefab_only_for_a_manual_skill() {
+    for (ty, name) in [(0, "Passive"), (1, "Manual"), (2, "Auto")] {
+        let mut cut = FIXTURE.clone();
+        cut[SKILLS][SKILL]["levels"][0]["skillType"] = json!(ty);
+        with_data(&cut, |data| {
+            let expected = format!("{SKILL} level 1 type {name} prefab {SKILL}: require the skill");
+            match load(data, &spot(0, 1, 1)) {
+                Ok(_) => assert_eq!(name, "Manual"),
+                Err(e) => assert!(name != "Manual" && e.contains(&expected), "{e}"),
+            }
+            let gap = assemble(data, &spot(0, 1, 1)).unresolved.remove(0);
+            assert!(gap.to_string().contains(&expected), "{gap}");
+        });
+    }
+    let mut cut = FIXTURE.clone();
+    cut[SKILLS][SKILL]["levels"][0]["skillType"] = json!(3);
+    let error = with_data(&cut, |data| load(data, &spot(0, 1, 1)).err().unwrap());
+    let expected = format!("{SKILL}.levels[0].skillType: expected PASSIVE (0)");
+    assert!(error.contains(&expected), "{error}");
 }
 
 #[test]

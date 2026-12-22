@@ -303,11 +303,13 @@ impl PrefabData {
             [a, b] if a != b && [a, b].iter().all(|id| self.starts.get(id) == Some(&true)) => {
                 Ok(())
             }
-            _ => Err(unsupported(
-                &self.manifest,
-                &skin,
-                "require two distinct local spine faces with unique pathIDs and positive Start clips",
-            )),
+            _ => Err(self.missing_skeletons(id).next().unwrap_or_else(|| {
+                unsupported(
+                    &self.manifest,
+                    &skin,
+                    "require two distinct local spine faces with unique pathIDs and positive Start clips",
+                )
+            })),
         }
     }
 

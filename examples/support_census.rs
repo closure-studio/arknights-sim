@@ -11,10 +11,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let prefabs = PrefabData::open(Path::new(dir))?;
     let mut first = [0usize; ADMISSION_RULES.len()];
     let mut admitted = Vec::new();
+    let mut broken = Vec::new();
     for key in prefabs.enemy_keys() {
         match prefabs.admit_enemy(key) {
             Ok(()) => admitted.push(key),
             Err(LoadError::Admission { rule, .. }) => first[rule - 1] += 1,
+            Err(LoadError::Reference(_)) => broken.push(key),
             Err(error) => return Err(error.into()),
         }
     }
@@ -40,6 +42,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("loadable rows {}", loadable.len());
     println!("admitted prefabs {}", admitted.len());
     println!("enemy prefabs {}", prefabs.enemy_keys().count());
+    if !broken.is_empty() {
+        println!("broken references {}", broken.join(" "));
+    }
     println!("rule first text");
     for (i, (count, text)) in first.iter().zip(ADMISSION_RULES).enumerate() {
         println!("{} {count} {text}", i + 1);

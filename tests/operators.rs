@@ -401,6 +401,11 @@ fn unblocked_attack_stops_movement_until_the_cast_finishes() {
     assert_eq!(ticks[first + duration].0, 1);
 }
 
+const SPINES: [&str; 2] = [
+    "CAB-101e7b2637ef94dc805cfeb0f017b91a_-8240740269301042936",
+    "CAB-101e7b2637ef94dc805cfeb0f017b91a_1189542449334074591",
+];
+
 fn combat_export() -> (Root, Value) {
     use arknights_sim::stage::AssetKind;
     use common::{SABER, SLIME, export};
@@ -418,9 +423,12 @@ fn combat_export() -> (Root, Value) {
         ("character", AssetKind::Character, RANG),
         ("projectile", AssetKind::Projectile, "projectile_arrow"),
         ("bake", AssetKind::Bake, SABER),
+        ("bake", AssetKind::Bake, "char_503_rang_defaultskin"),
+        ("spine", AssetKind::Spine, SPINES[0]),
+        ("spine", AssetKind::Spine, SPINES[1]),
         ("skin", AssetKind::Skin, "char_503_rang_defaultskin"),
     ] {
-        std::fs::create_dir(root.0.join(name)).unwrap();
+        std::fs::create_dir_all(root.0.join(name)).unwrap();
         let mut entry = json!({"kind":name,"key":key});
         export::replace(&root, &mut entry, PREFABS.asset_record(kind, key).unwrap());
         manifest["prefabs"].as_array_mut().unwrap().push(entry);
@@ -434,14 +442,18 @@ fn combat_export() -> (Root, Value) {
 
 #[test]
 fn a_missing_spine_only_rejects_the_affected_run() {
-    let (root, manifest) = combat_export();
+    let (root, mut manifest) = combat_export();
+    let entries = manifest["prefabs"].as_array_mut().unwrap();
+    entries.retain(|e| e["key"] != SPINES[1]);
     common::export::save(&root, &manifest);
     let p = PrefabData::open(&root.0).unwrap();
     run(&FIXTURE, &Input::default(), &p).unwrap();
     let err = run(&FIXTURE, &input(&[RANG], &[(1, 0, 1)]), &p)
         .err()
         .unwrap();
-    assert!(err.contains("spine"), "{err}");
+    let expected = "char_503_rang.defaultskin SkeletonAnimation [0,-6056659362557684637].\
+                    skeletonDataAsset [0,1189542449334074591]: require";
+    assert!(err.contains(expected), "{err}");
 }
 
 #[test]
@@ -518,7 +530,12 @@ fn invalid_attack_data_is_local_to_its_users() {
             .unwrap();
         export::replace(&root, entry, &original);
     }
-    let entry = &mut manifest["prefabs"][0];
+    let entry = manifest["prefabs"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|r| r["key"] == SABER && r["kind"] == "bake")
+        .unwrap();
     let mut bake: Value = serde_json::from_str(
         PREFABS
             .asset_record(arknights_sim::stage::AssetKind::Bake, SABER)

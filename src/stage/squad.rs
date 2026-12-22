@@ -1,6 +1,7 @@
-use super::assembly::{Assembly, Parameters, Unresolved};
+use super::assembly::Assembly;
 use super::parameters::{
-    Attributes, CharacterRow, KeyFrames, MemberTables, Source, fp_value, keyframes, write,
+    Attributes, CharacterRow, KeyFrames, MemberTables, SkillType, Source, fp_value, keyframes,
+    write,
 };
 use super::read::{Field, Result, json, unsupported};
 use super::{GameData, GridPosition, PrefabData, Stage};
@@ -141,10 +142,9 @@ fn interpolate(frames: &KeyFrames<Attributes>, level: i32) -> Attributes {
 
 /// A run executes mode 0, whose slots must receive nothing.
 ///
-/// The missing prefab of a selected skill is accepted unless the skill has attack entries: a run
-/// has no operation that casts, so only the attack board could carry the skill into the battle.
-/// The duration it may copy there changes nothing. The attack classes and what they start read
-/// `duration` only as `_cooldownKey` under `_timeMode` 3 (306B25C), and `Slots` requires 0.
+/// The duration that a skill may copy to its attack entries changes nothing: the attack classes and
+/// what they start read `duration` only as `_cooldownKey` under `_timeMode` 3 (306B25C), and `Slots`
+/// requires 0.
 fn check_slots(m: &Member, unit: Assembly<'_>, file: &Path) -> Result<()> {
     if let Some(mode) = unit.modes.first() {
         for (slot, parameters) in [("_combat", &mode.combat), ("_attack", &mode.attack)] {
@@ -161,15 +161,7 @@ fn check_slots(m: &Member, unit: Assembly<'_>, file: &Path) -> Result<()> {
             }
         }
     }
-    let attacks = matches!(&unit.parameters, Parameters::Member(p)
-        if p.skill.iter().any(|s| !s.board.blackboard.attack().entries().is_empty()));
-    for unresolved in unit.unresolved {
-        match unresolved {
-            Unresolved::SkillPrefab(_) if !attacks => {}
-            Unresolved::SkillPrefab(error) | Unresolved::Component(error) => return Err(error),
-        }
-    }
-    Ok(())
+    unit.unresolved.into_iter().next().map_or(Ok(()), Err)
 }
 
 // Both interpolations round integer attributes before the addition.
@@ -214,7 +206,14 @@ fn operator(
     let range = row
         .range_id
         .ok_or_else(|| fail("rangeId", "require a range key"))?;
+    // A run has no operation that casts, so without its prefab a manual skill can only act through
+    // its attack entries.
+    let gap = row.parameters.skill.as_ref().filter(|s| {
+        s.skill_type != SkillType::Manual || !s.board.blackboard.attack().entries().is_empty()
+    });
+    let gap = gap.map(|s| s.missing_prefab(p, &m.character));
     check_slots(m, Assembly::member(p, m, row.parameters), file)?;
+    gap.map_or(Ok(()), Err)?;
     if m.favor < 0 {
         return Err(fail("favor", "require nonnegative trust points"));
     }

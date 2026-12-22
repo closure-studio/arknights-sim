@@ -94,10 +94,21 @@ pub struct MemberParameters {
     pub trait_candidate: Option<CandidateParameters>,
 }
 
+/// What starts a skill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkillType {
+    Passive,
+    /// Cast by an operation: BasicSkill.IsTriggerable (2A541AC) requires it, while CastSkill
+    /// (2A53534) and NextAttackOrCombatSkill (2A6F26C) cast themselves only under `Auto`.
+    Manual,
+    Auto,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkillParameters {
     /// Position in the character's skills.
     pub index: i32,
+    pub skill_type: SkillType,
     /// The skill's own prefab: `overridePrefabKey`, else the level's `prefabId` (452CCE8).
     pub prefab_key: Option<String>,
     pub duration: f32,
@@ -412,6 +423,7 @@ impl MemberTables {
                 )
             })??;
         let mut row = row.object()?;
+        let ty = row.get("skillType")?;
         let own = row.get("prefabId")?.nullable_string()?;
         let duration = row.get("duration")?.float()?;
         let mut blackboard = Blackboard::read(&row.get("blackboard")?)?;
@@ -422,6 +434,12 @@ impl MemberTables {
         }
         let parameters = SkillParameters {
             index: m.skill,
+            skill_type: match ty.int()? {
+                0 => SkillType::Passive,
+                1 => SkillType::Manual,
+                2 => SkillType::Auto,
+                _ => return Err(ty.shape("PASSIVE (0), MANUAL (1) or AUTO (2)")),
+            },
             prefab_key: prefab.filter(|k| !k.is_empty()).or(own).map(Into::into),
             duration,
             range_id: row.get("rangeId")?.nullable_string()?.map(Into::into),
@@ -433,7 +451,7 @@ impl MemberTables {
                 blackboard,
             },
         };
-        row.ignore(&["name", "description", "skillType", "durationType", "spData"]);
+        row.ignore(&["name", "description", "durationType", "spData"]);
         row.close()?;
         Ok(parameters)
     }

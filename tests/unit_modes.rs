@@ -804,7 +804,7 @@ fn a_run_rejects_a_missing_skill_prefab_even_if_the_slot_prefix_drops_its_entrie
     (m.squad[0].skill, m.squad[0].skill_level) = (0, 1);
     let game = GameData::open(&root.0).unwrap();
     let error = Run::load(&game, ID, &data, &m).err().unwrap().to_string();
-    let expected = format!("{SPOT}.skchr_spot_1 level 1 prefab skchr_spot_1: require");
+    let expected = format!("{SPOT}.skchr_spot_1 level 1 type Manual prefab skchr_spot_1: require");
     assert!(error.contains(&expected), "{error}");
 }
 

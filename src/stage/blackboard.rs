@@ -44,11 +44,7 @@ impl Blackboard {
     /// The entries of one enemy talent. AssignByPrefix and AssignValueStrByPrefix (43530B8,
     /// 4353410) ignore the case of the prefix.
     pub(super) fn talent(&self, talent: &str) -> Self {
-        self.strip(|key| {
-            let (head, rest) = key.split_at_checked(talent.len())?;
-            let rest = rest.strip_prefix('.')?;
-            head.eq_ignore_ascii_case(talent).then_some(rest)
-        })
+        self.strip(|key| addressed(key, talent))
     }
 
     // The typed Assign overloads (4350E5C, 435129C) store lower-case keys.
@@ -102,6 +98,13 @@ impl Blackboard {
         }
         Ok(())
     }
+}
+
+/// The key an entry has for `talent`, or `None` if it is not addressed to it.
+pub(super) fn addressed<'a>(key: &'a str, talent: &str) -> Option<&'a str> {
+    let (head, rest) = key.split_at_checked(talent.len())?;
+    let rest = rest.strip_prefix('.')?;
+    head.eq_ignore_ascii_case(talent).then_some(rest)
 }
 
 fn entries(field: &Field<'_>) -> Result<Vec<(String, BlackboardValue)>> {

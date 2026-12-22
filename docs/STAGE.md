@@ -51,7 +51,7 @@ awk '
 
 **严格加载。** 在上述运行条件下，加载成功就运行到胜或负。不等出怪才决定支持与否，也不接受只跑一段的关卡。即使某个 SPAWN 在预计败北之后，它用的路线、敌人数据和预制体也须通过加载检查（[src/stage/level.rs](../src/stage/level.rs) 的 `Stage::parse`）。
 
-普查使用同级数据仓库 `ArkHost/ArknightsGamedataPure`（由 `data` 链接），逐行输出可加载关卡和准入的敌人预制体键，以及每项准入规则的首错数。下列数量只对 `eac2158d` 和本版 `prefab_data/` 成立（[examples/support_census.rs](../examples/support_census.rs)）。
+普查使用同级数据仓库 `ArkHost/ArknightsGamedataPure`（由 `data` 链接），逐行输出可加载关卡和准入的敌人预制体键，以及每项准入规则的首错数。记录中有断开引用的敌人不中断普查，另列一行 `broken references`；引用它的关卡计入 `rejected by prefab`。下列数量只对 `eac2158d` 和本版 `prefab_data/` 成立（[examples/support_census.rs](../examples/support_census.rs)）。
 
 ```sh
 cargo run --release --locked --offline --example support_census -- data prefab_data
@@ -343,7 +343,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 仅大小写不同的重复键、空键和非可打印 ASCII 键均拒绝。阵容输入没有模组字段，因此没有模组增量（`UnitDataFlowConfig`）。
 
-**单位装配。** `GameData::assemble`（[assembly.rs](../src/stage/assembly.rs)）是唯一入口，接受阵容成员、敌人键加等级，或关卡中的敌人引用，返回参数、按序的模式、启用的天赋组件和 `unresolved`。每个参数带来源；`unresolved` 列出缺失的资源及位置，非空即装配不完整。各模式的 `unsupported` 与带阵容的运行用同一检查，给出首个不能执行的组件或缺少的资源；无阵容的运行要求较少，可以加载其中一部分。敌人的预制体键取最后定义的 `prefabKey`，未定义时为敌人 id。敌人技能的黑板交给同键 EnemySkill 组件的能力（`0x27AB648`），该组件不解析，逐个列入 `unresolved`。没有 `prefabKey` 的特性，其黑板经根天赋的 `ProcessTraitBlackboard` 改写后只交给 `_traitAbility`（`0x2B6D520`）；该引用为空则无接收者，不为空则列在 `abilities` 中。
+**单位装配。** `GameData::assemble`（[assembly.rs](../src/stage/assembly.rs)）是唯一入口，接受阵容成员、敌人键加等级，或关卡中的敌人引用，返回参数、按序的模式、启用的天赋组件和 `unresolved`。每个参数带来源；`unresolved` 列出缺失的资源、不支持的设置和没有接收者的参数，各带位置，非空即装配不完整。单位或其默认皮肤引用的 SkeletonDataAsset 没有记录时，按引用它的 SkeletonAnimation 组件逐个列出；单位没有烘焙记录时列出 `BakeMuzzleData`。各模式的 `unsupported` 与带阵容的运行用同一检查，给出首个不能执行的组件或缺少的资源；无阵容的运行要求较少，可以加载其中一部分。`unsupported` 只涉及组件和资源，成员的潜能、已解锁天赋和槽位黑板由 `Run::load` 判断。敌人的预制体键取最后定义的 `prefabKey`，未定义时为敌人 id。敌人技能的黑板交给同键 EnemySkill 组件的能力（`0x27AB648`），该组件不解析，逐个列入 `unresolved`。敌人 `talentBlackboard` 的条目若没有以任何天赋组件的键加点开头（不分大小写），也列入 `unresolved`。没有 `prefabKey` 的特性，其黑板经根天赋的 `ProcessTraitBlackboard` 改写后只交给 `_traitAbility`（`0x2B6D520`）；该引用为空则无接收者，不为空则列在 `abilities` 中。
 
 | 步骤 | 规则 |
 |---|---|
@@ -351,9 +351,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 模式黑板 | 依次合并根天赋和本模式天赋的 `attack@` 条目，后者覆盖同名键（`0x2B676E0`、`0x2B8C164`、`0x2A78964`）；干员最后合并技能的 `attack@` 条目（`0x2A57D78`）。 |
 | 技能黑板 | 等级行的 `duration` 不小于 −1e-5 时写入同名键，覆盖原值；否则保留表中条目（`0x452C530`、`0x99EA770`）。 |
 | 槽位黑板 | `_combat`、`_attack` 收到同一张模式黑板（`0x2BCA558`），各按能力的 `blackboardPrefix` 取子集，前缀为空则全取，没有黑板等于空黑板（`0x2689814`）。`_generalAbilities` 也收到这张模式黑板（`0x2BCAADC`）。 |
-| 技能门槛 | `prefab_data` 没有技能预制体，因此凡选了技能，`unresolved` 都给出其键（`overridePrefabKey`，空则 `prefabId`，`0x452CCE8`）。技能的 `_attackBlackboardModeIndex` 在其中，攻击条目因此列为 `undecided`。`_writeDurationToAttackBlackboard` 为真时，还把技能黑板的 `duration` 写成 `attack@duration`：条件是转为 FP 后大于 0，且没有不分大小写的同名键（`0x2A516CC`）；满足条件的时长以 `SkillDuration` 来源列为 `undecided`。 |
+| 技能门槛 | `prefab_data` 没有技能预制体，因此凡选了技能，`unresolved` 都给出技能 id、`skillType` 和预制体键（`overridePrefabKey`，空则 `prefabId`，`0x452CCE8`）。技能的 `_attackBlackboardModeIndex` 在其中，攻击条目因此列为 `undecided`。`_writeDurationToAttackBlackboard` 为真时，还把技能黑板的 `duration` 写成 `attack@duration`：条件是转为 FP 后大于 0，且没有不分大小写的同名键（`0x2A516CC`）；满足条件的时长以 `SkillDuration` 来源列为 `undecided`。 |
 
-运行入口对干员使用同一装配：模式 0 的槽位有任何参数、`unresolved` 非空或有已解锁天赋都拒绝，前者报出单位、模式、槽位、键和来源。唯一例外是没有攻击条目的技能缺少预制体：运行没有施放操作，技能只能经攻击黑板影响战斗。其中未定的时长也不影响运行：普攻类及其启动的内容只在 `_timeMode` 为 3 时以 `_cooldownKey` 读取 `duration`（`0x306B25C`），而准入要求 `_timeMode` 为 0。敌人由关卡准入要求 `talentBlackboard` 和 `skills` 为 `null`，槽位必为空黑板。
+运行入口对干员使用同一装配：模式 0 的槽位有任何参数、`unresolved` 非空或有已解锁天赋都拒绝，前者报出单位、模式、槽位、键和来源。唯一例外是没有攻击条目的手动技能缺少预制体。`Torappu.SkillType` 为 PASSIVE = 0、MANUAL = 1、AUTO = 2：`BasicSkill.IsTriggerable`（`0x2A541AC`）要求 1，`CastSkill`（`0x2A53534`）和 `NextAttackOrCombatSkill`（`0x2A6F26C`）只在 2 时自行施放。运行没有施放操作，因此只放行 1，其余类型报出技能 id、类型和预制体键。限制：手动技能的组件若不经施放也起作用（非零的 `_defaultModeIndex`，或 `OnBorn`、`OnTick` 中的逻辑），没有技能预制体就无法发现。其中未定的时长也不影响运行：普攻类及其启动的内容只在 `_timeMode` 为 3 时以 `_cooldownKey` 读取 `duration`（`0x306B25C`），而准入要求 `_timeMode` 为 0。敌人由关卡准入要求 `talentBlackboard` 和 `skills` 为 `null`，槽位必为空黑板。
 
 **槽位以外的能力。** 运行不执行 `_generalAbilities`，也不执行根单位的 `_commonAbilities`、`_traitAbility` 和四个 `_search*`、`_closeToBall*` 能力。装配在 `general` 和 `abilities` 中列出它们，并把所在模式（根单位的则为全部模式）标为 `unsupported`，报出字段、类和组件；运行入口因此拒绝。空引用按客户端跳过（`0x2BCAA20`、`0x2BCADEC`）。目前准入的敌人和已有预制体的四名干员都没有这类能力。
 
