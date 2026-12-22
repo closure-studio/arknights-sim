@@ -111,6 +111,37 @@ fn arrow_tracks_the_recycled_graphic_holder() {
 }
 
 #[test]
+fn a_shooter_selects_an_operator_only_once_located() {
+    // 50-refs.1: UID 305 is born in range at F2580 and located at F2611, after UID 298 has ticked.
+    let mut battle = captured_battle(
+        "stage main_04-02
+run seed=78182649 counter=261
+member 2147483695 char_284_spot 0 1 152 0 0 1
+member 2147483784 char_381_bubble 0 40 380 0 0 1
+member 2147483652 char_503_rang 0 1 6 0 -1 0
+member 2147483667 char_501_durin 0 1 1788 0 -1 0
+op 411ffff6 0 2147483784 4 7 3
+op 4192aaa2 0 2147483667 4 5 1
+op 42abfff5 0 2147483652 2 8 0
+op 42acaaa0 0 2147483695 1 8 0
+",
+    );
+    advance_until(&mut battle, |b| b.fixed_frame_cnt() == 2612);
+    let casts: Vec<_> = battle
+        .trace()
+        .unwrap()
+        .iter()
+        .filter_map(|r| match r.event {
+            Event::Cast {
+                uid, target: 305, ..
+            } => Some((r.frame, uid)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(casts, [(2612, 298)]);
+}
+
+#[test]
 fn a_shared_ability_counts_down_once_per_frame() {
     let mut run = load("main_01-01", &[(RANG, 30, (2, 6), 3)]);
     run.stage.max_life_point = 1000;

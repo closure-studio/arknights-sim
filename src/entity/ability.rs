@@ -1,6 +1,7 @@
 use super::Muzzle;
 use super::Panel;
-use crate::engine::{CoroutineId, Fp};
+use crate::engine::{CoroutineId, FIXED_DELTA_TIME_FP, Fp};
+use crate::math::round_int;
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -31,7 +32,13 @@ pub(crate) enum Attack {
     Own { clip: Clip, cap: f32 },
     /// NoPreOneshotAnimation plays `first` or `next` for an ability without `_animKey`, whose
     /// cast then lasts the whole period.
-    NoPre { first: Clip, next: Clip, cap: f32 },
+    /// `ends` if an end animation follows the clip.
+    NoPre {
+        first: Clip,
+        next: Clip,
+        cap: f32,
+        ends: bool,
+    },
 }
 /// A clip at the speed the ability plays it.
 #[derive(Clone)]
@@ -67,6 +74,29 @@ fn capped(scale: f32, cap: f32) -> f32 {
     if cap >= 0. { scale.min(cap) } else { scale }
 }
 impl Attack {
+    /// Whether the end animation would replace a clip whose event has not fired. It starts in the
+    /// P7 where a float wait of the scaled clip runs out (31128CC–D4, 26F9884); that wait counts
+    /// the P7 of the cast frame, so the animation has made one step less.
+    pub fn ends_before_event(&self, panel: Panel) -> bool {
+        let Self::NoPre {
+            first,
+            next,
+            ends: true,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        let playback = self.playback(panel);
+        let dt = FIXED_DELTA_TIME_FP.as_float();
+        [(first, &playback.first), (next, &playback.next)]
+            .iter()
+            .any(|(clip, motion)| {
+                let ticks = round_int(clip.duration / motion.speed / dt).max(1);
+                let elapsed = (1..ticks).fold(0., |t, _| t + dt * motion.speed);
+                elapsed <= motion.event
+            })
+    }
     // Unit attackTime 2735DA4–5E1C.
     fn playback(&self, panel: Panel) -> Playback {
         let rate = Fp::from_raw(panel.0[Panel::ATTACK_SPEED]).clamp(Fp::from(10), Fp::from(600))
@@ -88,7 +118,9 @@ impl Attack {
             // No clip answers to the empty key, so 306C37C leaves m_attackTime at the period; the
             // behaviour scales its own clip without the 0.1 floor (31126A8–3112738). It plays the
             // speed that DoUpdatePlaybackSpeed clamps (2692C24–44).
-            Self::NoPre { first, next, cap } => {
+            Self::NoPre {
+                first, next, cap, ..
+            } => {
                 let play = |clip: &Clip| {
                     let scale = capped(period.as_float() / clip.duration, *cap);
                     clip.at((1. / scale).clamp(0.01, 100.))

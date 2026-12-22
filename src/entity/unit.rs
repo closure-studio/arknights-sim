@@ -187,7 +187,7 @@ impl Character {
     /// The state poll. BORN ends in STUN when the flag is set (2B71154); clearing leads to IDLE.
     pub fn tick(&mut self, dt: Fp) -> Option<(i32, i32)> {
         let from = self.state();
-        if self.born_remaining > Fp::from(0) {
+        if !self.located() {
             self.born_remaining = self.born_remaining - dt;
         }
         if self.unit.stunned {
@@ -211,15 +211,19 @@ impl Character {
     }
     /// Whether the state is IDLE or ATTACK, which choose attacks.
     pub fn acts(&self) -> bool {
-        self.born_remaining <= Fp::from(0) && self.action != Action::Stun
+        self.located() && self.action != Action::Stun
     }
     fn idle(&mut self) {
         self.action = Action::Idle;
         self.unit.back = self.direction == 0;
     }
 
+    /// Set for good when the BORN state ends (2B70F14).
+    pub fn located(&self) -> bool {
+        self.born_remaining <= Fp::from(0)
+    }
     pub fn state(&self) -> i32 {
-        if self.born_remaining > Fp::from(0) {
+        if !self.located() {
             7
         } else {
             self.action as i32

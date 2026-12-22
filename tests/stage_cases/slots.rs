@@ -49,7 +49,8 @@ pub(super) fn input(squad: &[Deploy<'_>]) -> Input {
     }
 }
 
-/// main_04-02 with one enemy at F2 on route 0: from (1,0) right to (1,3), then up to (3,3).
+/// main_04-02 with one enemy on route 0: from (1,0) right to (1,3), then up to (3,3). It comes at
+/// F2, a shooter at F32: an operator of F1 is only then located, and can be shot.
 pub(super) fn stage(key: &str, edit: impl Fn(&mut Value, &mut Value)) -> (Root, GameData) {
     let mut cut = squad_cut();
     let mut level = read("data/levels/obt/main/level_main_04-02.json");
@@ -57,7 +58,7 @@ pub(super) fn stage(key: &str, edit: impl Fn(&mut Value, &mut Value)) -> (Root, 
     level["enemyDbRefs"] =
         json!([{ "useDb": true, "id": key, "level": 0, "overwrittenData": null }]);
     let action = json!({
-        "actionType": 0, "key": key, "routeIndex": 0, "preDelay": 0,
+        "actionType": 0, "key": key, "routeIndex": 0, "preDelay": i32::from(key == NCBOW),
         "count": 1, "interval": 1, "autoPreviewRoute": false
     });
     level["waves"] = json!([{
@@ -136,7 +137,7 @@ fn story(records: &[Record], unit: u32) -> Vec<(u32, &'static str)> {
     words.collect()
 }
 
-/// Beside (1,1) to (1,3), in range of the enemy from its spawn.
+/// Beside (1,1) to (1,3), in range of the enemy from its spawn and located by then.
 pub(super) const BAIT: Deploy<'static> = (RANG, 1, (2, 1), 2);
 
 #[test]
@@ -154,36 +155,36 @@ fn slots_of_one_ability_share_it_and_different_ones_keep_both() {
 #[test]
 fn a_block_never_cancels_the_shot_and_the_strike_has_its_own_timer() {
     let (_root, data) = arena(NCBOW, |_| {});
-    // The second shot, from F76 on. Without a block the third comes at F149.
+    // The second shot, from F106 on. Without a block the third comes at F179.
     let shot = [
-        (76, "ATTACK"),
-        (76, "cast"),
-        (92, "event"),
-        (93, "launch"),
-        (96, "damage"),
-        (106, "end"),
-        (107, "MOVE"),
+        (106, "ATTACK"),
+        (106, "cast"),
+        (122, "event"),
+        (123, "launch"),
+        (126, "damage"),
+        (136, "end"),
+        (137, "MOVE"),
     ];
-    let next_shot = [(149, "ATTACK"), (149, "cast")];
+    let next_shot = [(179, "ATTACK"), (179, "cast")];
     let strikes = [
-        (108, "COMBAT"),
-        (108, "cast"),
-        (123, "event"),
-        (124, "damage"),
-        (138, "end"),
-        (181, "cast"),
+        (138, "COMBAT"),
+        (138, "cast"),
+        (153, "event"),
+        (154, "damage"),
+        (168, "end"),
+        (211, "cast"),
     ];
     let expect = |squad: &[Deploy<'_>], end, rest: &[(u32, &'static str)]| {
         let records = fight(&data, &PREFABS, squad, end);
         let mut story = story(&records, uid(&records, NCBOW));
-        story.retain(|&(frame, word)| frame >= 76 && word != "block");
+        story.retain(|&(frame, word)| frame >= 106 && word != "block");
         assert_eq!(story, [&shot, rest].concat());
         records
     };
-    expect(&[BAIT], 149, &next_shot);
+    expect(&[BAIT], 179, &next_shot);
     // In the wind-up, after the launch and in the recovery.
-    for (deployed, blocked) in [(78, 79), (93, 94), (98, 99)] {
-        let records = expect(&[BAIT, (SPOT, deployed, (1, 1), 2)], 181, &strikes);
+    for (deployed, blocked) in [(108, 109), (123, 124), (128, 129)] {
+        let records = expect(&[BAIT, (SPOT, deployed, (1, 1), 2)], 211, &strikes);
         let mut blocks = records.iter();
         let block = blocks.find(|r| matches!(r.event, Event::Block { .. }));
         assert_eq!(block.unwrap().frame, blocked);
@@ -199,23 +200,23 @@ fn the_state_picks_the_slot_whatever_it_launches() {
     *field(mode, "_attack") = combat;
     let (_export, prefabs) = edited(&[NCBOW], "enemy", NCBOW, &record);
     let (_root, data) = arena(NCBOW, |_| {});
-    let records = fight(&data, &prefabs, &[BAIT, (SPOT, 45, (1, 1), 2)], 89);
+    let records = fight(&data, &prefabs, &[BAIT, (SPOT, 75, (1, 1), 2)], 119);
     let expected = [
         // The strike in ATTACK, with the event of `Combat`.
-        (3, "ATTACK"),
-        (3, "cast"),
-        (18, "event"),
-        (19, "damage"),
-        (33, "end"),
-        (34, "MOVE"),
+        (33, "ATTACK"),
+        (33, "cast"),
+        (48, "event"),
+        (49, "damage"),
+        (63, "end"),
+        (64, "MOVE"),
         // The shot in COMBAT, with the event of `Attack`.
-        (58, "block"),
-        (59, "COMBAT"),
-        (59, "cast"),
-        (75, "event"),
-        (76, "launch"),
-        (77, "damage"),
-        (89, "end"),
+        (88, "block"),
+        (89, "COMBAT"),
+        (89, "cast"),
+        (105, "event"),
+        (106, "launch"),
+        (107, "damage"),
+        (119, "end"),
     ];
     assert_eq!(story(&records, uid(&records, NCBOW)), expected);
 }
@@ -227,27 +228,27 @@ pub(super) fn attack_time(seconds: f32) -> impl Fn(&mut Value) {
 #[test]
 fn only_combat_casts_again_when_a_cast_ends_ready() {
     let (_root, data) = arena(NCBOW, attack_time(0.9));
-    let squad = [(RANG, 40, (2, 1), 2), (SPOT, 70, (1, 1), 2)];
-    let records = fight(&data, &PREFABS, &squad, 154);
+    let squad = [(RANG, 39, (2, 1), 2), (SPOT, 100, (1, 1), 2)];
+    let records = fight(&data, &PREFABS, &squad, 184);
     let mut story = story(&records, uid(&records, NCBOW));
     story.retain(|(_, word)| !matches!(*word, "event" | "launch" | "damage"));
     let expected = [
-        (42, "ATTACK"),
-        (42, "cast"),
-        (69, "end"),
-        (70, "MOVE"),
-        (71, "ATTACK"),
-        (71, "cast"),
-        (71, "block"),
-        (98, "end"),
-        (99, "MOVE"),
-        (100, "COMBAT"),
-        (100, "cast"),
+        (72, "ATTACK"),
+        (72, "cast"),
+        (99, "end"),
+        (100, "MOVE"),
+        (101, "ATTACK"),
+        (101, "cast"),
+        (101, "block"),
+        (128, "end"),
+        (129, "MOVE"),
+        (130, "COMBAT"),
+        (130, "cast"),
         // The finish callback casts before the finish is recorded.
-        (127, "cast"),
-        (127, "end"),
-        (154, "cast"),
-        (154, "end"),
+        (157, "cast"),
+        (157, "end"),
+        (184, "cast"),
+        (184, "end"),
     ];
     assert_eq!(story, expected);
 }
@@ -300,15 +301,15 @@ fn shooting_no_pre() -> Value {
 fn every_cast_from_move_is_a_first_one() {
     let (_export, prefabs) = edited(&[NCBOW], "enemy", NCBOW, &shooting_no_pre());
     let (_root, data) = arena(NCBOW, |_| {});
-    let records = fight(&data, &prefabs, &[BAIT], 170);
+    let records = fight(&data, &prefabs, &[BAIT], 200);
     let story = story(&records, uid(&records, NCBOW));
     let frames = |word| -> Vec<_> {
         let found = story.iter().filter(|(_, w)| *w == word);
         found.map(|&(frame, _)| frame).collect()
     };
     // 16 frames to the event of `Attack`; `Combat`, the later clip, has it after 15.
-    assert_eq!(frames("cast"), [3, 77, 151]);
-    assert_eq!(frames("event"), [19, 93, 167]);
+    assert_eq!(frames("cast"), [33, 107, 181]);
+    assert_eq!(frames("event"), [49, 123, 197]);
 }
 
 /// Where the first projectile of `unit` is after its first step.
@@ -327,7 +328,7 @@ fn launched_from(records: &[Record], unit: u32) -> f32 {
 
 #[test]
 fn an_enemy_faces_its_route_until_a_cast_turns_it() {
-    // The target is within 0.05 of the enemy's column, so the cast does not turn it: at F3 on the
+    // The target is within 0.05 of the enemy's column, so the cast does not turn it: at F33 on the
     // spawn tile, and later 0.02 behind an enemy that has turned round and passed it.
     let across = (1, 2);
     // `_defaultLOrR` 3 is left, and a route that starts upwards does not turn it before the
@@ -336,17 +337,17 @@ fn an_enemy_faces_its_route_until_a_cast_turns_it() {
     for (start, points, deployed, from) in [
         (across, vec![(1, 3)], 1, 2.3709),
         (across, vec![(1, 1)], 1, 1.6291),
-        (across, vec![(1, 3), (1, 1)], 140, 1.6146),
-        (across, vec![(1, 1), (1, 3)], 140, 2.3854),
+        (across, vec![(1, 3), (1, 1)], 139, 1.6146),
+        (across, vec![(1, 1), (1, 3)], 139, 2.3854),
         // 0.13 behind it, the target does turn it.
-        (across, vec![(1, 3), (1, 1)], 148, 2.2568),
+        (across, vec![(1, 3), (1, 1)], 147, 2.2568),
         (up, vec![(5, 1), (5, 3)], 1, 0.6073),
-        (up, vec![(5, 1), (5, 3)], 40, 1.4358),
+        (up, vec![(5, 1), (5, 3)], 39, 1.4358),
     ] {
         let (_root, data) = routed(NCBOW, start, &points);
         let bait = (2, start.1);
         let squad = [(RANG, deployed, bait, 2)];
-        let records = fight(&data, &PREFABS, &squad, deployed + 30);
+        let records = fight(&data, &PREFABS, &squad, deployed + 61);
         let x = launched_from(&records, uid(&records, NCBOW));
         assert_eq!(x, from, "{points:?} {deployed}");
     }
@@ -355,7 +356,7 @@ fn an_enemy_faces_its_route_until_a_cast_turns_it() {
 #[test]
 fn a_shooter_walking_left_launches_from_its_left() {
     let mut squad = input(&[(RANG, 0, (5, 7), 0)]);
-    squad.operations[0].stamp = 70.8f32.to_bits();
+    squad.operations[0].stamp = (2093f32 / 30.).to_bits();
     let run = Run::load(&MIRROR, "main_01-09", &PREFABS, &squad).unwrap();
     let mut battle = arknights_sim::engine::BattleController::new(1);
     battle.record_trace();
@@ -374,6 +375,8 @@ fn slow_demon(cap: f32) -> (Root, PrefabData) {
                 let mut objects = record.as_array_mut().unwrap().iter_mut();
                 let behaviour = objects.find(|o| o[1] == NO_PRE).unwrap();
                 *field(behaviour, "_maxAnimScale") = json!(format!("{:08x}", cap.to_bits()));
+                // At speed 100 it would replace `Attack_NoPre` before its event.
+                *field(behaviour, "_endAnim") = json!("");
             }
             ("bake", DEMON) => record["events"][0][2] = json!(["41100000"]),
             ("spine", _) if record["skeletonDataAsset"]["name"] == DEMON_SKELETON => {
@@ -428,7 +431,7 @@ fn a_shot_leaves_the_muzzle_of_its_clip_at_the_time_it_has_played() {
         (&combat.1, 2.4, 0.1337),
     ] {
         let (_root, data) = arena(NCBOW, attack_time(period));
-        let records = fight(&data, prefabs, &[BAIT], 40);
+        let records = fight(&data, prefabs, &[BAIT], 70);
         let from = launched_from(&records, uid(&records, NCBOW));
         assert_eq!(from, x, "{period}");
     }
@@ -492,6 +495,74 @@ fn a_missing_clip_or_event_names_the_key_that_an_ability_plays() {
         .unwrap()
         .push(json!(["Default", "Die", ["40000000"], []]));
     assert_eq!(error("bake", NCBOW, &r), None);
+}
+
+#[test]
+fn an_end_animation_needs_a_clip_and_an_ability_that_does_not_launch() {
+    let root = exported(&[DEMON], |kind, name| {
+        let mut record = record(kind, name);
+        if kind != "spine" || record["skeletonDataAsset"]["name"] != DEMON_SKELETON {
+            return None;
+        }
+        let clips = record["animations"].as_array_mut().unwrap();
+        clips.retain(|clip| clip[0] != "Attack_Idle");
+        Some(record)
+    });
+    let error = rejection(&PrefabData::open(&root.0).unwrap(), DEMON).unwrap();
+    assert!(
+        error.contains(&format!("{DEMON}._combat._endAnim: ")),
+        "{error}"
+    );
+
+    let mut shooter = shooting_no_pre();
+    let mut objects = shooter.as_array_mut().unwrap().iter_mut();
+    *field(objects.find(|o| o[1] == NO_PRE).unwrap(), "_endAnim") = json!("Idle");
+    let (_export, data) = edited(&[NCBOW], "enemy", NCBOW, &shooter);
+    let error = rejection(&data, NCBOW).unwrap();
+    assert!(
+        error.contains(&format!("{NCBOW}._attack._endAnim: ")),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_end_animation_starts_after_the_event_or_the_attack_time_is_rejected() {
+    let at = |base: f32| {
+        arena(DEMON, move |enemy| {
+            attack_time(base)(enemy);
+            for (name, value) in [("baseAttackTime", base), ("attackSpeed", 600.)] {
+                enemy["attributes"][name] = json!({ "m_defined": true, "m_value": value });
+            }
+        })
+    };
+    let squad = [(SPOT, 1, (1, 1), 2)];
+    // Three frames: the second animation step passes both events.
+    let (_root, data) = at(0.6);
+    let records = fight(&data, &PREFABS, &squad, 32);
+    let mut story = story(&records, uid(&records, DEMON));
+    story.retain(|(_, word)| matches!(*word, "event" | "damage" | "end"));
+    assert_eq!(story, [(30, "event"), (31, "damage"), (32, "end")]);
+    // Two frames: the only step before the end animation is too short.
+    let (_root, data) = at(0.4);
+    let error = Run::load(&data, ID, &PREFABS, &input(&squad))
+        .err()
+        .unwrap();
+    let expected = format!("{DEMON}._combat._endAnim: require OnAttack before");
+    assert!(error.to_string().contains(&expected), "{error}");
+}
+
+#[test]
+fn every_track_needs_a_positive_step_interval() {
+    // Column 2 is the mount point type: 1 for the hit point, 2 for the muzzle.
+    for (kind, reason) in [(1, "mountPoints: "), (2, "Attack.mountPoints: ")] {
+        let mut r = record("bake", NCBOW);
+        let mut tracks = r["mountPoints"].as_array_mut().unwrap().iter_mut();
+        let track = tracks.find(|m| m[1] == "Attack" && m[2] == kind).unwrap();
+        track[3] = json!(0);
+        let (_export, data) = edited(&[NCBOW], "bake", NCBOW, &r);
+        let error = rejection(&data, NCBOW).unwrap();
+        assert!(error.contains(&format!("{NCBOW}.{reason}")), "{error}");
+    }
 }
 
 #[test]
@@ -621,7 +692,7 @@ fn main_04_02_runs_with_a_squad_until_it_is_lost() {
     let squad = [
         (BUBBLE, 300, (4, 8), 2),
         ("char_501_durin", 900, (5, 8), 2),
-        (RANG, 2545, (2, 8), 0),
+        (RANG, 2514, (2, 8), 0),
         (SPOT, 2700, (1, 7), 0),
     ];
     let mut input = input(&squad);

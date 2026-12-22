@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::Panel;
 use crate::entity::{
     AbilityId, Attack, Body, Clip, Combat, Graphic, Mode, Muzzle, Parabola, Search, Shot, Track,
     Trigger,
@@ -662,11 +663,14 @@ impl FighterData {
             }
         }
     }
-    /// Whether one readable row answers to `key` and its animation has no baked events.
+    /// Whether one readable row answers to `key` and its clip exists without baked events.
     fn eventless(&self, key: &str) -> bool {
         let rows = self.animations.iter().filter(|a| a.key == key);
         match rows.map(|a| &a.plays).collect::<Vec<_>>()[..] {
-            [Some(row)] => self.clips.get(&row.name).is_none_or(|c| c.faces.is_empty()),
+            [Some(row)] => {
+                let clip = self.clips.get(&row.name);
+                clip.is_some_and(|c| c.duration.is_some() && c.faces.is_empty())
+            }
             _ => false,
         }
     }
@@ -705,8 +709,9 @@ impl FighterData {
     }
 
     fn mount_points(&mut self, file: &Path, v: &Value) {
-        // Baked x then y samples: one constant, or `frameCount` of each.
-        let samples = |m: &Value| -> Option<Vec<[f32; 2]>> {
+        // The step interval, then baked x and y samples: one constant, or `frameCount` of each.
+        let track = |m: &Value| -> Option<(i32, Vec<[f32; 2]>)> {
+            let interval = i32::try_from(m[3].as_i64()?).ok().filter(|&v| v > 0)?;
             let read = |i: usize| {
                 let value = Field::root(file, &m[5][i]).bits().map(f32::from_bits);
                 value.ok().filter(|v| v.is_finite())
@@ -721,15 +726,11 @@ impl FighterData {
                 return None;
             }
             let sample = |i| Some([read(4 + i)?, read(4 + len + i)?]);
-            (0..len).map(sample).collect()
-        };
-        let track = |m: &Value| {
-            let interval = i32::try_from(m[3].as_i64()?).ok().filter(|&v| v > 0)?;
-            Some(Arc::new(Track::new(interval, samples(m)?)))
+            Some((interval, (0..len).map(sample).collect::<Option<_>>()?))
         };
         let rows = || v["mountPoints"].as_array().into_iter().flatten();
         // Being hit must not depend on an animation: every track holds the same single point.
-        let mut hits = rows().filter(|m| m[2] == 1).map(|m| match samples(m)?[..] {
+        let mut hits = rows().filter(|m| m[2] == 1).map(|m| match track(m)?.1[..] {
             [point] => Some(point),
             _ => None,
         });
@@ -740,7 +741,8 @@ impl FighterData {
         for m in rows().filter(|m| m[2] == 2) {
             let [face, name] = [0, 1].map(|i| m[i].as_str().unwrap_or_default());
             let muzzle = &mut self.clip_mut(name).muzzle;
-            muzzle.insert(face.into(), track(m));
+            let track = track(m).map(|(interval, samples)| Arc::new(Track::new(interval, samples)));
+            muzzle.insert(face.into(), track);
         }
     }
 }
@@ -885,6 +887,23 @@ impl PrefabData {
         })
     }
 
+    /// Whether `combat` plays each event before its end animation at the attack time of `panel`.
+    pub(in crate::stage) fn check_end(
+        &self,
+        key: &str,
+        combat: &Combat,
+        panel: Panel,
+    ) -> Result<()> {
+        let attack = combat.mode.attack.as_ref().map(|(id, _)| *id);
+        for (slot, id) in [("_attack", attack), ("_combat", combat.mode.combat)] {
+            if id.is_some_and(|id| combat.abilities[id.0].ends_before_event(panel)) {
+                let rule = "require OnAttack before the end animation starts at this attack time";
+                return Err(self.reject(key, &format!("{slot}._endAnim"), rule));
+            }
+        }
+        Ok(())
+    }
+
     fn missing_bake(&self, key: &str) -> Option<LoadError> {
         let error = || self.reject(key, "BakeMuzzleData", "require this bake record");
         self.fighters[key].faces.is_none().then(error)
@@ -931,14 +950,23 @@ impl PrefabData {
                 end,
                 cap,
             }) => {
-                if !end.is_empty() && !f.eventless(end) {
+                let rule = if end.is_empty() {
+                    None
+                } else if basic.projectile.is_some() {
+                    // Starting it replaces the muzzle points of the clip that launches (270267C).
+                    Some("require empty on an ability that launches a projectile")
+                } else {
                     let rule = "require empty or one _animations row whose clip has no events";
+                    (!f.eventless(end)).then_some(rule)
+                };
+                if let Some(rule) = rule {
                     return Err(self.reject(key, &format!("{slot}._endAnim"), rule));
                 }
                 Attack::NoPre {
                     first: clip(first)?,
                     next: clip(next)?,
                     cap: *cap,
+                    ends: !end.is_empty(),
                 }
             }
             Err((field, rule)) => {

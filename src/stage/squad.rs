@@ -402,12 +402,16 @@ impl Run {
             .enemies
             .iter()
             .map(|(key, (enemy, prefab))| {
+                let panel = panel(enemy.attributes);
                 let combat = (!squad.is_empty())
                     .then(|| prefabs.combat(key, 0, false))
                     .transpose()?;
+                if let Some(combat) = &combat {
+                    prefabs.check_end(key, combat, panel)?;
+                }
                 Ok(EnemySpec {
                     side: prefab.side,
-                    panel: panel(enemy.attributes),
+                    panel,
                     radius: enemy.range_radius.filter(|&v| v > 0.),
                     volume: enemy
                         .block_volume

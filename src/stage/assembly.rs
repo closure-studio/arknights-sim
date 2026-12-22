@@ -60,8 +60,8 @@ pub struct AssembledMode<'a> {
     pub general: Vec<SlotParameters>,
     /// The first component or resource that keeps a run with a squad from executing the mode.
     /// `Run::load` admits the same modes but checks in another order, so it may name another one.
-    /// It covers only the prefab: `Run::load` judges the member's own settings, such as its
-    /// potential, unlocked talents and slot boards.
+    /// It covers only the prefab: `Run::load` judges the unit's own settings, such as a member's
+    /// potential, unlocked talents and slot boards, or an enemy's attack time.
     pub unsupported: Option<LoadError>,
 }
 

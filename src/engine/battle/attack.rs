@@ -107,14 +107,12 @@ impl BattleController {
             .deployed()
             .filter(|&target| {
                 let c = self.character(target);
-                if !side.opposes(c.unit.side) {
-                    return false;
-                }
-                crate::math::within(
-                    c.tile.center(),
-                    (x, y),
-                    radius + c.unit.body.unwrap().radius,
-                )
+                self.selectable(side, target)
+                    && crate::math::within(
+                        c.tile.center(),
+                        (x, y),
+                        radius + c.unit.body.unwrap().radius,
+                    )
             })
             .max_by_key(|&id| (self.unit(id).panel.0[Panel::TAUNT], self.instance_uid(id)))
             .map(|target| (ability, target))
@@ -130,10 +128,7 @@ impl BattleController {
         let stage = self.game().unwrap().stage();
         self.enemies()
             .filter_map(|(id, e)| {
-                if !c.unit.side.opposes(e.unit.side)
-                    || e.state().is_none()
-                    || (search.ground_only && !e.ground)
-                {
+                if !self.selectable(c.unit.side, id) || (search.ground_only && !e.ground) {
                     return None;
                 }
                 let (a, b) = e.map_position();

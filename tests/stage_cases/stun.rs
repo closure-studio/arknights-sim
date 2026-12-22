@@ -82,20 +82,20 @@ fn assert_log(b: &BattleController, unit: u32, from: u32, expected: &[(u32, &str
 #[test]
 fn a_stun_cuts_an_enemy_shot_at_any_point_and_its_cooldown_runs_on() {
     let (_root, data) = arena(NCBOW, |_| {});
-    // The shot of F76; the next is due at F149 with or without a stun.
+    // The shot of F106; the next is due at F179 with or without a stun.
     let shot = [
-        (76, "1>2"),
-        (76, "cast"),
-        (92, "event"),
-        (93, "launch"),
-        (96, "damage"),
+        (106, "1>2"),
+        (106, "cast"),
+        (122, "event"),
+        (123, "launch"),
+        (126, "damage"),
     ];
-    let next = [(149, "1>2"), (149, "cast")];
+    let next = [(179, "1>2"), (179, "cast")];
     // In the wind-up, with the arrow in the air and in the recovery.
-    for (on, before, after) in [(84, 2, 2), (93, 4, 5), (98, 5, 5)] {
+    for (on, before, after) in [(114, 2, 2), (123, 4, 5), (128, 5, 5)] {
         let mut b = begin(&data, &[BAIT], None);
         stun(&mut b, ENEMY, on, on + 4);
-        replay::advance_to(&mut b, 149);
+        replay::advance_to(&mut b, 179);
         let cut = [(on + 1, "end 1"), (on + 1, "2>4")];
         let expected = [
             &shot[..before],
@@ -105,14 +105,14 @@ fn a_stun_cuts_an_enemy_shot_at_any_point_and_its_cooldown_runs_on() {
             &next,
         ]
         .concat();
-        assert_log(&b, ENEMY, 76, &expected);
+        assert_log(&b, ENEMY, 106, &expected);
     }
     // Ready long before the end: the tick that sees the flag cleared only returns to MOVE.
     let mut b = begin(&data, &[BAIT], None);
-    stun(&mut b, ENEMY, 84, 159);
-    replay::advance_to(&mut b, 161);
-    let expected = [(160, "4>1"), (161, "1>2"), (161, "cast")];
-    assert_log(&b, ENEMY, 86, &expected);
+    stun(&mut b, ENEMY, 114, 189);
+    replay::advance_to(&mut b, 191);
+    let expected = [(190, "4>1"), (191, "1>2"), (191, "cast")];
+    assert_log(&b, ENEMY, 116, &expected);
 }
 
 #[test]
@@ -194,13 +194,13 @@ fn a_stunned_enemy_stays_held_and_strikes_two_ticks_after_the_flag_is_cleared() 
     let (_root, data) = arena(NCBOW, |_| {});
     // F59 plus the period of 73 ticks is F132. As native 30-p50 battle 1, UID 119: end 1, then
     // 3>4 in the same tick, then 4>1.
-    for (off, back) in [(100, 132), (139, 141)] {
+    for (off, back) in [(130, 162), (169, 171)] {
         let mut b = begin(&data, &[BLOCKER], None);
-        stun(&mut b, ENEMY, 69, off);
+        stun(&mut b, ENEMY, 99, off);
         replay::advance_to(&mut b, back);
-        let mut expected = vec![(70, "end 1"), (70, "3>4"), (off + 1, "4>1")];
+        let mut expected = vec![(100, "end 1"), (100, "3>4"), (off + 1, "4>1")];
         expected.extend([(off + 2, "1>3"), (back, "cast")]);
-        assert_log(&b, ENEMY, 60, &expected);
+        assert_log(&b, ENEMY, 90, &expected);
     }
 }
 
@@ -208,30 +208,30 @@ fn a_stunned_enemy_stays_held_and_strikes_two_ticks_after_the_flag_is_cleared() 
 fn a_stunned_operator_releases_all_and_blocks_none_until_it_is_back() {
     let (_root, data) = arena(NCBOW, |_| {});
     let mut b = begin(&data, &[BLOCKER], None);
-    stun(&mut b, OPERATOR, 69, 79);
-    replay::advance_to(&mut b, 97);
+    stun(&mut b, OPERATOR, 99, 109);
+    replay::advance_to(&mut b, 127);
     let expected = [
-        (60, "1>2"),
-        (60, "cast"),
-        (70, "end 1"),
-        (70, "2>5"),
-        (70, "free all"),
-        (80, "5>1"),
-        (80, "block"),
-        // F60 plus the period of 37 ticks: the cooldown ran on.
-        (97, "1>2"),
-        (97, "cast"),
+        (90, "1>2"),
+        (90, "cast"),
+        (100, "end 1"),
+        (100, "2>5"),
+        (100, "free all"),
+        (110, "5>1"),
+        (110, "block"),
+        // F90 plus the period of 37 ticks: the cooldown ran on.
+        (127, "1>2"),
+        (127, "cast"),
     ];
-    assert_log(&b, OPERATOR, 60, &expected);
-    // The enemy goes on with its cast of F59.
+    assert_log(&b, OPERATOR, 90, &expected);
+    // The enemy goes on with its cast of F89.
     let expected = [
-        (70, "free all"),
-        (74, "event"),
-        (75, "damage"),
-        (80, "block"),
-        (89, "end 0"),
+        (100, "free all"),
+        (104, "event"),
+        (105, "damage"),
+        (110, "block"),
+        (119, "end 0"),
     ];
-    assert_log(&b, ENEMY, 60, &expected);
+    assert_log(&b, ENEMY, 90, &expected);
 }
 
 #[test]
@@ -239,38 +239,43 @@ fn a_ready_operator_attacks_one_tick_after_it_returns_to_idle() {
     let (_root, data) = arena(NCBOW, |_| {});
     // The enemy is stunned too, which keeps it on the tile. It can still be blocked.
     let mut b = begin(&data, &[BLOCKER], None);
-    replay::advance_to(&mut b, 69);
+    replay::advance_to(&mut b, 99);
     let ids = [OPERATOR, ENEMY].map(|uid| find(&b, uid));
     ids.map(|id| b.set_stunned(id, true));
-    // The search period of the blocker ran on from F59, so F122 searches again.
-    replay::advance_to(&mut b, 121);
+    // The search period of the blocker ran on from F89, so F152 searches again.
+    replay::advance_to(&mut b, 151);
     b.set_stunned(ids[0], false);
-    replay::advance_to(&mut b, 123);
+    replay::advance_to(&mut b, 153);
     let expected = [
-        (70, "end 1"),
-        (70, "2>5"),
-        (70, "free all"),
-        (122, "5>1"),
-        (122, "block"),
-        (123, "1>2"),
-        (123, "cast"),
+        (100, "end 1"),
+        (100, "2>5"),
+        (100, "free all"),
+        (152, "5>1"),
+        (152, "block"),
+        (153, "1>2"),
+        (153, "cast"),
     ];
-    assert_log(&b, OPERATOR, 61, &expected);
-    let expected = [(70, "free all"), (70, "end 1"), (70, "3>4"), (122, "block")];
-    assert_log(&b, ENEMY, 61, &expected);
+    assert_log(&b, OPERATOR, 91, &expected);
+    let expected = [
+        (100, "free all"),
+        (100, "end 1"),
+        (100, "3>4"),
+        (152, "block"),
+    ];
+    assert_log(&b, ENEMY, 91, &expected);
 }
 
 #[test]
 fn a_cast_that_ends_after_the_state_poll_does_not_chain_into_a_stun() {
-    // A period as long as the cast: in COMBAT since F100, it chains from the finish at F127.
+    // A period as long as the cast: in COMBAT since F130, it chains from the finish at F157.
     let (_root, data) = arena(NCBOW, attack_time(0.9));
-    let squad = [(RANG, 40, (2, 1), 2), (SPOT, 70, (1, 1), 2)];
+    let squad = [(RANG, 39, (2, 1), 2), (SPOT, 100, (1, 1), 2)];
     let mut b = begin(&data, &squad, None);
-    replay::advance_to(&mut b, 126);
+    replay::advance_to(&mut b, 156);
     let (id, _) = b.enemies().next().unwrap();
     for (stunned, expected) in [
-        (false, [(127, "cast"), (127, "end 0")]),
-        (true, [(127, "end 0"), (128, "3>4")]),
+        (false, [(157, "cast"), (157, "end 0")]),
+        (true, [(157, "end 0"), (158, "3>4")]),
     ] {
         let mut b = b.clone();
         b.on_tick(|b, event| {
@@ -279,7 +284,7 @@ fn a_cast_that_ends_after_the_state_poll_does_not_chain_into_a_stun() {
             }
         });
         b.on_tick(|_, _| {});
-        assert_log(&b, b.instance_uid(id), 127, &expected);
+        assert_log(&b, b.instance_uid(id), 157, &expected);
     }
 }
 
@@ -305,14 +310,14 @@ fn deployment_ends_in_a_stun_and_a_stunned_operator_can_withdraw() {
 
 #[test]
 fn a_stunned_unit_dies_as_usual_and_the_wave_is_accounted_for() {
-    // Spot strikes at F60, F97, ... for 15; the third strike kills.
+    // Spot strikes at F90, F127, ... for 15; the third strike kills.
     let (_root, data) = arena(NCBOW, |enemy| {
         enemy["attributes"]["maxHp"]["m_value"] = json!(40);
     });
     let finish = |stunned: bool| {
         let mut b = begin(&data, &[BLOCKER], None);
         if stunned {
-            replay::advance_to(&mut b, 119);
+            replay::advance_to(&mut b, 149);
             let id = find(&b, ENEMY);
             b.set_stunned(id, true);
         }
@@ -325,29 +330,29 @@ fn a_stunned_unit_dies_as_usual_and_the_wave_is_accounted_for() {
     let end = |b: &BattleController| (b.fixed_frame_cnt(), b.game().unwrap().counts());
     assert_eq!(b.game().unwrap().result(), Some(GameResult::Win));
     assert_eq!(end(&b), end(&free));
-    let words = log(&b, ENEMY, 119);
+    let words = log(&b, ENEMY, 149);
     let words: Vec<_> = words.iter().map(|(_, w)| w.as_str()).collect();
     assert_eq!(words, ["3>4", "4>5", "free", "5>-1"]);
 
-    // The hits of F22 and F75 kill Spot, the second one while it is stunned.
+    // The hits of F52 and F105 kill Spot, the second one while it is stunned.
     let (_root, data) = arena(NCBOW, |enemy| {
         enemy["attributes"]["atk"]["m_value"] = json!(900);
     });
     let mut b = begin(&data, &[BLOCKER], None);
-    replay::advance_to(&mut b, 69);
+    replay::advance_to(&mut b, 99);
     let operator = find(&b, OPERATOR);
     b.set_stunned(operator, true);
-    replay::advance_to(&mut b, 75);
+    replay::advance_to(&mut b, 105);
     let expected = [
-        (70, "end 1"),
-        (70, "2>5"),
-        (70, "free all"),
-        (75, "5>6"),
-        (75, "6>-1"),
+        (100, "end 1"),
+        (100, "2>5"),
+        (100, "free all"),
+        (105, "5>6"),
+        (105, "6>-1"),
     ];
-    assert_log(&b, OPERATOR, 61, &expected);
+    assert_log(&b, OPERATOR, 91, &expected);
     // The body is still there, but the call is refused; so is one after its recycling.
-    for frame in [75, 110] {
+    for frame in [105, 140] {
         replay::advance_to(&mut b, frame);
         let call = AssertUnwindSafe(|| b.set_stunned(operator, false));
         let message = catch_unwind(call).unwrap_err();
@@ -360,7 +365,7 @@ fn a_stunned_unit_dies_as_usual_and_the_wave_is_accounted_for() {
 fn a_flag_never_seen_changes_nothing_and_clones_keep_their_own() {
     let (_root, data) = arena(NCBOW, |_| {});
     let mut b = begin(&data, &[BLOCKER], None);
-    replay::advance_to(&mut b, 69);
+    replay::advance_to(&mut b, 99);
     let mut plain = b.clone();
     let mut other = b.clone();
     for uid in [OPERATOR, ENEMY] {
@@ -372,7 +377,7 @@ fn a_flag_never_seen_changes_nothing_and_clones_keep_their_own() {
     }
     let mut stunned = other.clone();
     for battle in [&mut b, &mut plain, &mut other, &mut stunned] {
-        replay::advance_to(battle, 140);
+        replay::advance_to(battle, 170);
     }
     assert_eq!(b.trace(), plain.trace());
     assert_eq!(other.trace(), stunned.trace());
