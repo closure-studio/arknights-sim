@@ -398,7 +398,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
   | 状态改变 | 播放的键 |
   |---|---|
   | 进入 IDLE（干员）、COMBAT（敌人） | Idle（2B713A8、2B94CA8）。 |
-  | 进入 MOVE，离场 | Move，没有时 Idle（2B82258、2B93F64–70）。`_useSpecificReachExitAnim` 已由准入规则 10 排除。 |
+  | 进入 MOVE，离场 | Move，没有时 Idle（2B82258、2B93F64–70）；离场时速度为零也播 Idle（2B93F04–64）。`_useSpecificReachExitAnim` 已由准入规则 10 排除。 |
   | 进入晕眩 | Stun；没有时敌人停止动画（2B955AC–650、26B8368），干员播 Die（2B74B28–54）。 |
   | 死亡 | Die（2B930C4、2B7209C）。 |
   | 进入 ATTACK | 不播放，由随后的施放播放。 |
