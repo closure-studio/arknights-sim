@@ -1,6 +1,6 @@
 use super::*;
 use crate::engine::{InstanceId, Panel};
-use crate::entity::BattleSide;
+use crate::entity::{BattleSide, Search, Trigger};
 use crate::stage::level::{Action, ActionKind, Fragment};
 use crate::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData};
 use std::path::Path;
@@ -14,7 +14,7 @@ const RANGED: &str = "char_503_rang";
 const MELEE_TILE: GridPosition = GridPosition { row: 3, col: 5 };
 const RANGED_TILE: GridPosition = GridPosition { row: 4, col: 5 };
 
-static DATA: LazyLock<(GameData, PrefabData)> = LazyLock::new(|| {
+pub(super) static DATA: LazyLock<(GameData, PrefabData)> = LazyLock::new(|| {
     (
         GameData::open(Path::new("data")).unwrap(),
         PrefabData::open(Path::new("prefab_data")).unwrap(),
@@ -75,32 +75,35 @@ fn load(squad: &[(&str, GridPosition)], ops: &[(u32, u8, u32)], decoy: BattleSid
     run
 }
 
-fn template(run: &Run, key: &str) -> usize {
+pub(super) fn template(run: &Run, key: &str) -> usize {
     run.stage.enemies.keys().position(|k| k == key).unwrap()
 }
 
-fn start(run: Run) -> BattleController {
+pub(super) fn start(run: Run) -> BattleController {
     let mut battle = BattleController::new(0);
     battle.record_trace();
     battle.start_game(Arc::new(run));
     battle
 }
 
-fn advance_until(battle: &mut BattleController, done: impl Fn(&BattleController) -> bool) {
+pub(super) fn advance_until(
+    battle: &mut BattleController,
+    done: impl Fn(&BattleController) -> bool,
+) {
     while !done(battle) {
         assert!(battle.fixed_frame_cnt() < 6000, "condition never held");
         battle.on_tick(|_, _| {});
     }
 }
 
-fn find(battle: &BattleController, key: &str) -> Option<InstanceId> {
+pub(super) fn find(battle: &BattleController, key: &str) -> Option<InstanceId> {
     battle
         .enemies()
         .find(|(_, e)| e.prefab_key() == key)
         .map(|(id, _)| id)
 }
 
-fn events(battle: &BattleController) -> impl Iterator<Item = &Event> {
+pub(super) fn events(battle: &BattleController) -> impl Iterator<Item = &Event> {
     battle.trace().unwrap().iter().map(|r| &r.event)
 }
 
@@ -190,11 +193,12 @@ fn operators_ignore_non_enemy_decoys_and_block_and_attack_the_enemy() {
     ] {
         let mut run = mixed(side);
         let decoy_index = template(&run, DECOY);
-        let attack = &mut run.enemies[decoy_index].combat.as_mut().unwrap().attack;
+        let combat = run.enemies[decoy_index].combat.as_mut().unwrap();
         if !armed {
-            *attack = None;
+            combat.abilities.clear();
+            combat.mode = Default::default();
         }
-        assert_eq!(attack.is_some(), armed);
+        assert_eq!(combat.mode.combat.is_some(), armed);
         let mut battle = start(run);
         let ([decoy, enemy], operators) = uids(&mut battle);
         advance_until(&mut battle, |b| {
@@ -217,6 +221,18 @@ fn moving_unit_attacks_operators_only_from_the_opposite_side() {
     for (side, attacks) in [(BattleSide::Enemy, true), (BattleSide::Neutral, false)] {
         let mut run = load(&[(RANGED, RANGED_TILE)], &[(1, 0, 1)], side);
         for spec in &mut run.enemies {
+            // Both only have a Combat slot; put its ability in the Attack slot too.
+            let mode = &mut spec.combat.as_mut().unwrap().mode;
+            let search = Search {
+                blocked_first: false,
+                ground_only: true,
+                air_first: false,
+            };
+            let trigger = Trigger {
+                search,
+                next_search: 0,
+            };
+            mode.attack = mode.combat.map(|ability| (ability, trigger));
             spec.radius = Some(1.5);
             spec.panel.0[Panel::HP] = Fp::from(100_000).raw_value();
         }

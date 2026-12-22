@@ -1,8 +1,10 @@
+mod ability;
 mod cursor;
 mod enemy;
 mod unit;
+pub(crate) use ability::{AbilityId, Attack, Cast, Mode, Search, Shot, Trigger};
 pub use unit::Panel;
-pub(crate) use unit::{Attack, BattleSide, Body, Cast, Character, Combat, Shot, Unit};
+pub(crate) use unit::{BattleSide, Body, Character, Combat, Unit};
 mod move_controller;
 
 pub use enemy::{Enemy, EnemyState};

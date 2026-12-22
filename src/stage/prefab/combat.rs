@@ -1,5 +1,5 @@
 use super::*;
-use crate::entity::{Attack, Body, Combat, Shot};
+use crate::entity::{AbilityId, Attack, Body, Combat, Mode, Search, Shot, Trigger};
 use std::sync::Arc;
 
 type Problem = (&'static str, &'static str);
@@ -41,6 +41,8 @@ struct AttackClip {
 pub(in crate::stage) struct Slots {
     combat: Option<Slotted>,
     attack: Option<Slotted>,
+    /// How the Attack slot finds its target.
+    search: Option<Search>,
 }
 #[derive(Clone, Copy)]
 struct Slotted {
@@ -55,7 +57,6 @@ struct Basic {
     cap: f32,
     projectile: Option<&'static str>,
     arts: bool,
-    aerial: bool,
 }
 struct Graphic {
     skin: bool,
@@ -250,7 +251,6 @@ impl Basic {
                 .ok_or(("_maxAnimScale", "require finite nonzero cap"))?,
             projectile: None,
             arts: false,
-            aerial: false,
         };
         if c.name == RANGED {
             basic.projectile(d, character)?;
@@ -279,13 +279,12 @@ impl Basic {
         } else {
             "require projectile_crossbow, projectile_mocock, projectile_enemy_magic_ball or projectile_lunmag"
         };
-        let &(key, operator, arts) = PROJECTILES
+        let &(key, _, arts) = PROJECTILES
             .iter()
             .find(|&&(k, operator, _)| Some(k) == key && operator == character)
             .ok_or(("_projectileKey", rule))?;
         self.projectile = Some(key);
         self.arts = arts;
-        self.aerial = operator && !arts;
         Ok(())
     }
 }
@@ -294,13 +293,16 @@ const MELEE: &str = "Torappu.Battle.Abilities.MeleeAttack";
 const RANGED: &str = "Torappu.Battle.Abilities.RangedAttack";
 const EMPTY: &str = "Torappu.Battle.Abilities.EmptyAnimatedAbility";
 
-/// How the Attack slot finds its target from the trigger's selector.
+const BLOCKED_OR_ADVANCED: &str = "Torappu.Battle.BlockedOrAdvancedSelector";
+const SECONDARY_FILTER: &str = "Torappu.Battle.SecondaryFilterAdvancedSelector";
+
+/// The rules of the trigger's selector.
 fn search(
     h: &Hierarchy<'_>,
     mode: &UnitMode,
     basic: &Basic,
     character: bool,
-) -> std::result::Result<(), Problem> {
+) -> std::result::Result<Search, Problem> {
     let trigger = mode
         .trigger
         .as_ref()
@@ -313,9 +315,9 @@ fn search(
         ("_overrideSearchTargetTick", -1),
     ])?;
     let class = if character && basic.projectile.is_none() {
-        "Torappu.Battle.BlockedOrAdvancedSelector"
-    } else if basic.aerial {
-        "Torappu.Battle.SecondaryFilterAdvancedSelector"
+        BLOCKED_OR_ADVANCED
+    } else if character && !basic.arts {
+        SECONDARY_FILTER
     } else {
         "Torappu.Battle.AdvancedSelector"
     };
@@ -324,8 +326,8 @@ fn search(
         .as_ref()
         .filter(|s| s.class == class)
         .ok_or(("selector", class))?;
-    let selector = data(selector.path_id);
-    selector.flags(&[
+    let rules = data(selector.path_id);
+    rules.flags(&[
         ("_targetSide", 2),
         (
             "_targetMotion",
@@ -350,14 +352,19 @@ fn search(
         ("_checkUnitType", 0),
         ("_abilityInputTargetAsSortSource", 0),
     ])?;
-    if basic.aerial {
-        selector.flags(&[
+    let air_first = selector.class == SECONDARY_FILTER;
+    if air_first {
+        rules.flags(&[
             ("_secondaryFilter", 0),
             ("_withoutThisBuff", 0),
             ("_filterBuffSource", 0),
         ])?;
     }
-    Ok(())
+    Ok(Search {
+        blocked_first: selector.class == BLOCKED_OR_ADVANCED,
+        ground_only: rules.value("_targetMotion").is_some_and(|m| *m == 1),
+        air_first,
+    })
 }
 
 const IDLE: &str = "require no ability outside _combat and _attack; a run would not execute it";
@@ -396,18 +403,21 @@ impl Slots {
                 basic,
             }))
         };
-        let slots = Self {
-            combat: read("_combat", &mode.combat)?,
-            attack: read("_attack", &mode.attack)?,
-        };
-        if let Some(basic) = slots.attack.and_then(|a| a.basic) {
-            search(h, mode, &basic, character)
-                .map_err(|(field, rule)| (format!("_attackTrigger.{field}"), rule))?;
-        }
+        let combat = read("_combat", &mode.combat)?;
+        let attack = read("_attack", &mode.attack)?;
+        let search = attack
+            .and_then(|a| a.basic)
+            .map(|basic| search(h, mode, &basic, character))
+            .transpose()
+            .map_err(|(field, rule)| (format!("_attackTrigger.{field}"), rule))?;
         if let Some(ability) = mode.general.first() {
             return Err((idle("_generalAbilities", ability), IDLE));
         }
-        Ok(slots)
+        Ok(Self {
+            combat,
+            attack,
+            search,
+        })
     }
 
     fn basics(self) -> impl Iterator<Item = Basic> {
@@ -658,7 +668,7 @@ impl PrefabData {
         }
         let slots = self.check_combat(key, mode)?;
         let f = &self.fighters[key];
-        let (slot, used) = match (slots.combat, slots.attack) {
+        match (slots.combat, slots.attack) {
             (Some(c), Some(a)) if c.path_id != a.path_id => {
                 let field = format!("_combat [0,{}] and _attack [0,{}]", c.path_id, a.path_id);
                 return Err(self.reject(
@@ -667,13 +677,14 @@ impl PrefabData {
                     "require one ability in both slots; different abilities are unsupported with a squad",
                 ));
             }
-            (_, Some(a)) if character || slots.combat.is_some() => ("_attack", a),
-            (Some(c), None) if !character => ("_combat", c),
-            _ if character => {
+            (_, None) if character => {
                 return Err(self.reject(key, "_attack", "require an Attack ability"));
             }
-            _ => return Err(self.reject(key, "_combat", "require a Combat ability with a squad")),
-        };
+            (None, _) if !character => {
+                return Err(self.reject(key, "_combat", "require a Combat ability with a squad"));
+            }
+            _ => (),
+        }
         let graphic = f.graphic.as_ref().ok_or_else(|| {
             self.reject(
                 key,
@@ -685,16 +696,34 @@ impl PrefabData {
             let rule = "require one constant hit mount point in the bake record";
             self.bake_error(key, "mountPoints", rule)
         })?;
+        // Slots that name one component share one ability.
+        let (mut paths, mut abilities) = (Vec::new(), Vec::new());
+        let mut intern = |slot: &str, used: Option<Slotted>| -> Result<Option<AbilityId>> {
+            let Some((path, basic)) = used.and_then(|s| Some((s.path_id, s.basic?))) else {
+                return Ok(None);
+            };
+            if let Some(known) = paths.iter().position(|&p| p == path) {
+                return Ok(Some(AbilityId(known)));
+            }
+            abilities.push(self.attack(key, slot, f, graphic, basic)?);
+            paths.push(path);
+            Ok(Some(AbilityId(paths.len() - 1)))
+        };
+        let attack = intern("_attack", slots.attack)?;
+        let combat = intern("_combat", slots.combat)?;
         Ok(Combat {
             body: Body {
                 radius: f.radius,
                 hit: graphic.point(hit),
             },
-            attack: used
-                .basic
-                .map(|b| self.attack(key, slot, f, graphic, b))
-                .transpose()?,
-            searches: slots.attack.is_some(),
+            abilities,
+            mode: Mode {
+                combat,
+                attack: attack.zip(slots.search.map(|search| Trigger {
+                    search,
+                    next_search: 0,
+                })),
+            },
         })
     }
 
@@ -771,7 +800,6 @@ impl PrefabData {
             event: f.clip.event.ok_or_else(|| {
                 self.bake_error(key, "Attack.events", "require one OnAttack per face")
             })?,
-            aerial: basic.aerial,
             shot,
         })
     }

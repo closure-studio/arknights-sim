@@ -1,4 +1,5 @@
-use crate::engine::{CoroutineId, Fp, InstanceId, PlayerSide};
+use super::ability::{Ability, AbilityId, Attack, Mode, Search};
+use crate::engine::{Fp, InstanceId, PlayerSide};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Panel(pub [i64; Panel::LEN]);
@@ -44,70 +45,19 @@ impl Panel {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Shot {
-    pub key: &'static str,
-    pub speed: f32,
-    pub arts: bool,
-    pub tracks_height: bool,
-    pub muzzle: [[f32; 3]; 2],
-}
 /// What a unit needs to be found and hit.
 #[derive(Clone, Copy)]
 pub(crate) struct Body {
     pub radius: f32,
     pub hit: [f32; 3],
 }
-#[derive(Clone, Copy)]
+/// What the prefab configures for combat.
+#[derive(Clone)]
 pub(crate) struct Combat {
     pub body: Body,
-    /// `None` for a unit whose ability does nothing.
-    pub attack: Option<Attack>,
-    /// Enemies search from MOVE only with an Attack slot: AttackWrapper.get_isValid 2B9DF58.
-    pub searches: bool,
-}
-#[derive(Clone, Copy)]
-pub(crate) struct Attack {
-    pub cap: f32,
-    pub clip: f32,
-    pub event: f32,
-    pub aerial: bool,
-    pub shot: Option<Shot>,
-}
-#[derive(Clone, Copy)]
-pub(crate) struct Playback {
-    pub period: Fp,
-    pub duration: Fp,
-    pub speed: f32,
-    pub event: f32,
-    pub aerial: bool,
-    pub shot: Option<Shot>,
-}
-impl Attack {
-    // AbstractAnimatedAbility 306C30C–5D8, Unit attackTime 2735DA4–5E1C.
-    fn playback(self, panel: Panel) -> Playback {
-        let rate = Fp::from_raw(panel.0[Panel::ATTACK_SPEED]).clamp(Fp::from(10), Fp::from(600))
-            / Fp::from(100);
-        let period = Fp::from_raw(panel.0[Panel::BASE_ATTACK_TIME]) / rate;
-        let mut scale = (period.as_float() / self.clip).max(0.1);
-        if self.cap >= 0. {
-            scale = scale.min(self.cap);
-        }
-        Playback {
-            period,
-            duration: Fp::from_float(self.clip * scale),
-            speed: 1. / scale,
-            event: self.event,
-            aerial: self.aerial,
-            shot: self.shot,
-        }
-    }
-}
-#[derive(Clone, Copy)]
-pub(crate) struct Cast {
-    pub routine: CoroutineId,
-    pub elapsed: f32,
-    pub fired: bool,
+    /// One per distinct path ID; `mode` refers to them by index.
+    pub abilities: Vec<Attack>,
+    pub mode: Mode,
 }
 /// BObject.sideType: one side, never a selector or block mask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,10 +83,8 @@ pub(crate) struct Unit {
     pub side: BattleSide,
     /// `None` without a squad.
     pub body: Option<Body>,
-    pub playback: Option<Playback>,
-    pub cast: Option<Cast>,
-    pub cooldown: Fp,
-    pub next_search: u32,
+    pub abilities: Vec<Ability>,
+    pub mode: Mode,
     pub left: bool,
     pub back: bool,
 }
@@ -165,19 +113,28 @@ impl Unit {
         side: BattleSide,
         combat: Option<Combat>,
     ) -> Self {
+        let (body, abilities, mode) = match combat {
+            Some(c) => (Some(c.body), c.abilities, c.mode),
+            None => Default::default(),
+        };
+        let abilities = abilities.into_iter();
         Self {
             hp: Fp::from_raw(panel.0[Panel::HP]),
             panel,
             player_side,
             side,
-            body: combat.map(|c| c.body),
-            playback: combat.and_then(|c| c.attack).map(|a| a.playback(panel)),
-            cast: None,
-            cooldown: Fp::from(0),
-            next_search: 0,
+            body,
+            abilities: abilities.map(|a| Ability::new(a, panel)).collect(),
+            mode,
             left: false,
             back: false,
         }
+    }
+    /// The Attack slot, if its ability is ready and its trigger is due to search.
+    pub fn poll_attack(&mut self, frame: u32) -> Option<(AbilityId, Search)> {
+        let (ability, trigger) = self.mode.attack.as_mut()?;
+        (self.abilities[ability.0].ready() && trigger.due(frame))
+            .then_some((*ability, trigger.search))
     }
 }
 

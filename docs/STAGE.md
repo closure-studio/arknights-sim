@@ -39,7 +39,7 @@ awk '
 | 查询和复制 | `Game` 提供 `stage`、`cost`、`life_point`、`counts` 和 `result`。`enemies()` 按登记表 UID 顺序给出实例和敌人，可查 `prefab_key`、`map_position`、`cursor_index`、`state`（见 `src/entity/enemy.rs` 的 `EnemyState`，停机后为 `None`）。克隆共享关卡，局内状态、回收计数、敌人和已有轨迹各自复制。 |
 | 调用错误 | 重复开局、跑过帧才开局、开局后才请求记录、手动 `recycle(id)` 回收单位槽、终局帧后再 `on_tick` 均 panic。`trace()` 返回已记录的 `arknights_sim::trace::Record` 切片，未请求记录时为 `None`。`trace::replay(&reference, &data, &prefabs)` 按参考头开局并比到首差。 |
 
-[调度器](../src/engine/battle/scheduler.rs)是 `engine::battle` 的子模块。`math` 不依赖库内模块。`stage` 使用 `engine` 的定点数与时间步长，并用 `entity` 的 `Attack`、`Combat`、`Shot` 和经 `engine` 重导出的 `Panel` 构造战斗数据；`entity` 读取 `stage` 的地图与路线，并使用 `engine` 的定点数、随机数和对象标识。两者都不依赖 `trace`。`trace` 的事件只用值类型，`replay` 经 `stage` 开局并驱动 `BattleController`。敌人和干员只改自身，状态变化以 `(from, to)` 值返回；引擎改 `Game`、登记表和轨迹，启动协程，单位状态行只由 `record_state` 写入。阶段 3 先执行敌人更新再回调 `TickEvent::Tick`。
+[调度器](../src/engine/battle/scheduler.rs)是 `engine::battle` 的子模块。`math` 不依赖库内模块。`stage` 使用 `engine` 的定点数与时间步长，并用 `entity` 的战斗模板（`Combat`、`Mode`、`Attack` 等）和经 `engine` 重导出的 `Panel` 构造战斗数据；`entity` 读取 `stage` 的地图与路线，并使用 `engine` 的定点数、随机数和对象标识。两者都不依赖 `trace`。`trace` 的事件只用值类型，`replay` 经 `stage` 开局并驱动 `BattleController`。敌人和干员只改自身，状态变化以 `(from, to)` 值返回；引擎改 `Game`、登记表和轨迹，启动协程，单位状态行只由 `record_state` 写入。阶段 3 先执行敌人更新再回调 `TickEvent::Tick`。
 
 **只实现确定性模式。** Manual 驱动置 `BattleController.isDeterministic = true`。位置存储和回收时的图形挂点按四位小数舍入；没有非确定性选项。阶段 6 的物理回写不是一次位置存储。干员、敌人和预览游标的玩家归属均为 `PlayerSide.DEFAULT`；标为不活跃会把敌人从主、晚两轮更新名单中排除。此过滤分支只有静态依据，参考局不这样运行（RVA `0x2B8667C`、`0x2C04954`、`0x29D63F4`、`0x29D667C`）。
 
@@ -377,19 +377,19 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 ## 阻挡与普攻
 
-**输入。** [combat.rs](../src/stage/prefab/combat.rs) 只用模式 0 的引用，在关卡准入时检查出怪模板，在运行入口检查干员；其他模式可读，不执行。已用槽位只接纳 MeleeAttack 和 RangedAttack：单目标普攻、事件驱动前摇、默认搜索与半帧冷却重置、无主动增益、零随机出生延迟，其他类按类名拒绝。唯一例外是 `_combat` 为 EmptyAnimatedAbility 且 `_attack` 为空：它的动作列表为空（`0x3015C98`、`0x3015D18`），单位不攻击但仍可被选中和命中，不需要 Attack 动画。空阵容不执行攻击，可缺少 Spine 动画或使用动态动画键，两个槽也可引用不同能力。非空阵容中，敌人的 `_combat` 不得为空，两个槽都有引用时须指向同一对象，否则拒绝（P5.2 之前不支持在两个能力间切换）；要攻击的单位须有固定 Attack（`_animKey` 为 `Attack`，上下方向键为空）、同长片段、每面一次 OnAttack 和所需枪口。空 `_animKey` 原样返回，施放时不播放动画（`0x306C66C`、`0x306B3BC`），时长未确认，故拒绝。受击挂点在该单位的所有动画和朝向中须是同一个点。部署高台另读 map_camera_views/summary.json 中小写 levelId 对应的 _debug.highlandHeight。
+**输入。** [combat.rs](../src/stage/prefab/combat.rs) 只用模式 0 的引用，在关卡准入时检查出怪模板，在运行入口检查干员；其他模式可读，不执行。已用槽位只接纳 MeleeAttack 和 RangedAttack：单目标普攻、事件驱动前摇、默认搜索与半帧冷却重置、无主动增益、零随机出生延迟，其他类按类名拒绝。唯一例外是 `_combat` 为 EmptyAnimatedAbility 且 `_attack` 为空：它的动作列表为空（`0x3015C98`、`0x3015D18`），单位不攻击但仍可被选中和命中，不需要 Attack 动画。空阵容不执行攻击，可缺少 Spine 动画或使用动态动画键，两个槽也可引用不同能力。非空阵容中，敌人的 `_combat` 不得为空，两个槽都有引用时须指向同一对象，否则拒绝（P5.2 之前不支持在两个能力间切换）；要攻击的单位须有固定 Attack（`_animKey` 为 `Attack`，上下方向键为空）、同长片段、每面一次 OnAttack 和所需枪口。空 `_animKey` 原样返回，施放时不播放动画（`0x306C66C`、`0x306B3BC`），时长未确认，故拒绝。受击挂点在该单位的所有动画和朝向中须是同一个点。装配按路径 ID 去重：两个槽引用同一组件时只有一个能力，槽位只存能力下标（[ability.rs](../src/entity/ability.rs) 的 `AbilityId`、`Mode`）。部署高台另读 map_camera_views/summary.json 中小写 levelId 对应的 _debug.highlandHeight。
 
-**选敌。** 阶段范围格按部署方向旋转，与预制体圆形碰撞体测试重叠。近战先看阻挡列表，范围搜索只选地面目标。远程不强取阻挡者；巡林者的 SecondaryFilterAdvancedSelector 优先飞行目标，杜林的 AdvancedSelector 无此优先级。再按嘲讽、距出口估值桶、UID 比较。沿游标找下一移动检查点，按格子路径距离加后续路段和格内方向投影（2975568、2981F34）。先除以 FP(0.1f) 再向下取整；整数距离在桶边界处不能改成乘 10。未被阻挡的敌人只有 `_attack` 非空才按圆形范围选干员（`0x2B9DF58`），同嘲讽优先后部署者。
+**选敌。** 阶段范围格按部署方向旋转，与预制体圆形碰撞体测试重叠。三条规则取自导出的选择器：BlockedOrAdvancedSelector 先看阻挡列表，`_targetMotion` 为 1 时只选地面目标，SecondaryFilterAdvancedSelector 优先飞行目标。因此近战先打阻挡者且只打地面，远程不强取阻挡者；巡林者优先飞行目标，杜林的 AdvancedSelector 无此优先级。规则和搜索期限都归 `_attack` 的触发器（`Trigger`）。再按嘲讽、距出口估值桶、UID 比较。沿游标找下一移动检查点，按格子路径距离加后续路段和格内方向投影（2975568、2981F34）。先除以 FP(0.1f) 再向下取整；整数距离在桶边界处不能改成乘 10。未被阻挡的敌人只有 `_attack` 非空才按圆形范围选干员（`0x2B9DF58`），同嘲讽优先后部署者。
 
 **阵营资格。** 实际阵营与对象类型、`PlayerSide` 相互独立。范围选敌和移动中敌人的搜索按 `_targetSide = 2` 取施放者的对立阵营：友方选敌方，敌方选友方或中立，中立选敌方（ConvertSideType 2BF7634，表 9ED6DB0）；近战取阻挡列表时原生不复查此项（2AC5EC0、2B2608C）。阻挡资格另由阻挡者的 `blockSideMask` 决定，普通干员只含敌方（2B5C934），先于距离和容量检查（2BB29B8）。中立单位尚不准入。客户端 2.8.01 的 R8-2 原生录制确认了换算表、运行时阵营，以及平民在阻挡范围内被掩码拒绝、不进入干员的索敌候选；近战取阻挡列表不复查阵营只有静态依据。录制中远程敌人会攻击平民，而移动中敌人的搜索只枚举已部署干员，准入中立单位前须补上这类候选。
 
 **时序。** [block.rs](../src/engine/battle/block.rs) 在干员自己的 P3 状态和冷却更新后搜索，部署次帧起每三次更新一次，含 BORN。地面距离平方 ≤ f32 位型 3efffebd，按 floor(FP(d²)/FP.EN3) 再按 UID 升序，跳过装不下的候选。体积来自非负 blockVolume，否则用预制体值。等桶及混合体积只有静态依据和测试（2B010A8、2B8690C）。注册后按最小间距 0.5 和碰撞偏移确定落点，P1 在 FP(0.2f) 内插值。敌人 MOVE 在自己的 P3 进入 COMBAT，保留速度、继续更新游标。撤退在 P5 清列表；已施放的敌人等结束才恢复移动。
 
-**普攻。** [attack.rs](../src/engine/battle/attack.rs) 先看冷却余量是否严格小于 42950 raw，再扣步长，施放帧不扣（27C36B0、3E6E984）。周期为基础时间除以 clamp(攻速,10,600)/100。动画时长倍率为周期秒数除以片长，下限 0.1、非负上限由预制体给出；时长为片长乘倍率，播放速度为倍率的倒数（306C4B4–5D8）。P9 从施放帧开始推进动画，累计时间严格大于事件时间才触发（27044B8），P7 协程等待事件或超时，效果后按剩余时长就近取整等待。结束先停该单位的施放协程（268B8A0、268AF70），再执行回调；P7 新注册的协程不在当次快照内。结束时若冷却余量已低于阈值，回调可直接重施，先记新 `cast` 再记旧 `cast_end`。
+**普攻。** 播放参数、冷却、当前施放和施放帧都归能力（`Ability`），单位不另存。[attack.rs](../src/engine/battle/attack.rs) 由状态选槽位：敌人在 COMBAT 用 `_combat`，在 MOVE 搜索和 ATTACK 用 `_attack`，干员用 `_attack`。施放和结束只处理给定的能力，协程和动画事件也带着该能力。先看所选能力的冷却余量是否严格小于 42950 raw，再给当前模式的每个能力各扣一次步长，只跳过施放帧为当前帧的能力（27C36B0、268AD10、3E6E984）；清理时施放帧随施放一起清除（268AEE8）。周期为基础时间除以 clamp(攻速,10,600)/100。动画时长倍率为周期秒数除以片长，下限 0.1、非负上限由预制体给出；时长为片长乘倍率，播放速度为倍率的倒数（306C4B4–5D8）。P9 从施放帧开始推进动画，累计时间严格大于事件时间才触发（27044B8），P7 协程等待事件或超时，效果后按剩余时长就近取整等待。结束先停该能力的施放协程（268B8A0、268AF70），再由单位当时的状态执行回调；P7 新注册的协程不在当次快照内。结束时若冷却余量已低于阈值，回调可直接重施，先记新 `cast` 再记旧 `cast_end`。
 
 **结算。** P7 近战物理伤害为 Q32.32 的 max(攻击−防御, 攻击×FP(0.05f))，不取整。剩余 HP 小于 42950 raw 则置零，真实变化按写回后减写回前。HP 写入内同步进入死亡、打断自身施放、释放阻挡、停机、移出波次名单，不扣生命。DestroyEntity（2D8DFFC–2D8E034）对死亡和漏怪延迟 1 秒回收，撤退立即回收。回收前仍有状态 −1 的更新。
 
-**取消与重施。** 前摇结束时目标已失效，不发射也不伤害。原因 3 在首发前清零冷却（269290C、268AC50、268E3C4），干员结束回调随即搜索；有目标就在同一 P7 重施，否则退出攻击。敌人的 ATTACK 不在结束回调中连发，冷却先检查后扣。
+**取消与重施。** 前摇结束时目标已失效，不发射也不伤害。原因 3 在首发前清零冷却（269290C、268AC50、268E3C4），干员结束回调随即搜索；有目标就在同一 P7 重施，否则退出攻击。敌人的 ATTACK 不在结束回调中连发，只有 COMBAT 连发；冷却先检查后扣。
 
 **投射物。** [projectile.rs](../src/engine/object/projectile.rs) 在施放时定朝向，P7 效果内取烘焙枪口偏移，分配全局 UID。下一 P3 开始追踪受击挂点，每步写回四位小数。抛物线按 XY、直线追踪按 XYZ 计算距离和到达（2EEF070、2ED0768），只比较地图 XY。到达时仍存活才结算。法术减伤按 Q32.32 顺序先乘 (100−法抗)，再乘 FP(0.01f)，与物理共用下限（2735404）。
 

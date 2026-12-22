@@ -1,3 +1,4 @@
+use super::ability::AbilityId;
 use super::cursor::DirectionCursor;
 use super::move_controller::MoveController;
 use crate::engine::{Fp, LegacyRandom};
@@ -45,6 +46,7 @@ pub struct Enemy {
     pub(crate) ground: bool,
     pub(crate) volume: i32,
     pub(crate) life_reduction: i32,
+    /// Search radius from MOVE.
     pub(crate) radius: Option<f32>,
     tween: Option<(Vec2, Vec2, Fp)>,
 }
@@ -149,6 +151,8 @@ impl Enemy {
     }
     /// Enemy.OnTick (0x2B8D4C0). Only the state at entry runs its tick.
     pub(crate) fn on_tick(&mut self, stage: &Stage, dt: Fp, attack: bool) -> TickOutcome {
+        let abilities = &self.unit.abilities;
+        let casting = |slot: Option<AbilityId>| slot.is_some_and(|a| abilities[a.0].cast.is_some());
         let transition = match &mut self.state {
             State::Born { remaining } => {
                 *remaining = *remaining - dt;
@@ -163,8 +167,10 @@ impl Enemy {
                 self.move_by_cursor(stage, dt.as_float());
                 None
             }
-            State::Attack if self.unit.cast.is_none() => Some(self.resume_move()),
-            State::Combat if self.unit.cast.is_none() && self.blocker.is_none() => {
+            State::Attack if !casting(self.unit.mode.attack.as_ref().map(|(a, _)| *a)) => {
+                Some(self.resume_move())
+            }
+            State::Combat if !casting(self.unit.mode.combat) && self.blocker.is_none() => {
                 Some(self.resume_move())
             }
             State::Attack | State::Combat | State::Dead | State::Finished { .. } => None,

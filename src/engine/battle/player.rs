@@ -230,7 +230,7 @@ impl BattleController {
         panel.0[crate::engine::Panel::COST] = Fp::from(cost).raw_value();
         let height = if can_block { 0. } else { g.run.highland };
         let born_remaining = op.born;
-        let combat = op.combat;
+        let combat = op.combat.clone();
         let card = op.member.card;
         let preset = tracing.then(|| op.member.character.clone());
         let id = self.allocate(PlayerSide::Default, None);

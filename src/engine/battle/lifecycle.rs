@@ -1,5 +1,4 @@
 use super::BattleController;
-use super::attack::End;
 use crate::engine::{InstanceId, ObjectPtr};
 use crate::entity::{Character, Unit};
 use crate::trace::Event;
@@ -32,7 +31,7 @@ impl BattleController {
                     position: (x.to_bits(), y.to_bits()),
                     counts,
                 });
-                self.end_cast(id, End::Owner);
+                self.interrupt(id);
                 let [dead, finished] = self.enemy_mut(id).die();
                 self.record_state(id, dead);
                 self.release(id);
@@ -41,7 +40,7 @@ impl BattleController {
                 self.on_unit_destroyed(id);
             }
             Reason::ReachExit => {
-                self.end_cast(id, End::Owner);
+                self.interrupt(id);
                 self.release(id);
                 self.on_unit_destroyed(id);
                 let enemy = self.enemy(id);
@@ -67,7 +66,7 @@ impl BattleController {
             reason: reason as i32,
             hp: self.unit(id).hp.raw_value(),
         });
-        self.end_cast(id, End::Owner);
+        self.interrupt(id);
         let c = self.character(id);
         let (card, from) = (c.card, c.state());
         match reason {

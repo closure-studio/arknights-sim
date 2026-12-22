@@ -9,6 +9,8 @@ use super::event::FixedEventHandler;
 use super::object::ObjectManager;
 use super::{CoroutineHost, Fp, LegacyRandom, Phase, PlayerSide};
 
+#[cfg(test)]
+mod ability_tests;
 mod attack;
 mod block;
 mod lifecycle;

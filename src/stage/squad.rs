@@ -408,9 +408,7 @@ impl Run {
                 Ok(EnemySpec {
                     side: prefab.side,
                     panel: panel(enemy.attributes),
-                    radius: enemy
-                        .range_radius
-                        .filter(|&v| v > 0. && combat.is_some_and(|c| c.searches)),
+                    radius: enemy.range_radius.filter(|&v| v > 0.),
                     volume: enemy
                         .block_volume
                         .filter(|&v| v >= 0)
