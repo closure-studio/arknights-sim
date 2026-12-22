@@ -247,6 +247,29 @@ fn parse_names_the_invalid_run_field() {
 }
 
 #[test]
+fn member_lines_carry_a_skill_level_that_matches_the_skill() {
+    let text = |member: &str| {
+        let line = format!("counter=23\nmember 7 ant 1 55 0 0 {member}\n");
+        FULL.replacen("counter=23\n", &line, 1)
+    };
+    for (member, skill, level) in [("-1 0", -1, 0), ("0 1", 0, 1), ("2 10", 2, 10)] {
+        let mut trace = Trace::parse(&text(member)).unwrap();
+        assert_eq!(trace.to_string(), text(member));
+        let m = &mut trace.header.input.squad[0];
+        assert_eq!((m.skill, m.skill_level), (skill, level));
+        m.skill_level = if skill == -1 { 1 } else { 0 };
+        let mut out = String::new();
+        assert!(std::fmt::write(&mut out, format_args!("{trace}")).is_err());
+    }
+    // The seven-column header, extra or malformed columns, and levels without a match.
+    for member in [
+        "-1", "0", "-1 1", "0 0", "0 -1", "-2 0", "-2 1", "0 01", "0 1 1",
+    ] {
+        assert_rejected(member, &text(member), 3, "member skill_level");
+    }
+}
+
+#[test]
 fn parse_requires_increasing_decimal_frames_before_records() {
     reject_edits(&[
         ("F 0\n", "", 3, "frame"),

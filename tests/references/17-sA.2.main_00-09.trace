@@ -1,7 +1,7 @@
 stage main_00-09
 run seed=78182649 counter=77
-member 2147483695 char_284_spot 0 1 152 0 0
-member 2147483784 char_381_bubble 0 1 380 0 0
+member 2147483695 char_284_spot 0 1 152 0 0 1
+member 2147483784 char_381_bubble 0 1 380 0 0 1
 op 40aaaaa0 0 2147483695 3 5 3
 op 41effff1 1 2147483695 3 5 0
 op 41f04435 0 2147483784 3 5 3

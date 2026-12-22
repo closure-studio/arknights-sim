@@ -1,9 +1,10 @@
-use super::blackboard::Blackboard;
-use super::level::ENEMIES;
+use super::blackboard::{Blackboard, BlackboardValue};
+use super::level::{ENEMIES, defined};
 use super::read::{Dict, Field, Result, json, unsupported};
 use super::{GameData, Member};
 use serde_json::Value;
 use std::cmp::Reverse;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 const CHARACTERS: &str = "excel/character_table.json";
@@ -45,6 +46,31 @@ pub enum Source {
     },
 }
 
+impl fmt::Display for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Skill { id, level } => write!(f, "{id} level {level}"),
+            Self::Talent {
+                character,
+                talent,
+                candidate,
+            } => write!(f, "{character}.talents[{talent}].candidates[{candidate}]"),
+            Self::Trait {
+                character,
+                candidate,
+            } => write!(f, "{character}.trait.candidates[{candidate}]"),
+            Self::EnemyTalent { enemy, layers } => {
+                write!(f, "{enemy}.talentBlackboard {layers:?}")
+            }
+            Self::EnemySkill {
+                enemy,
+                skill,
+                layers,
+            } => write!(f, "{enemy}.skills[{skill}] {layers:?}"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Board {
     pub source: Source,
@@ -61,6 +87,10 @@ pub struct MemberParameters {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkillParameters {
+    /// Position in the character's skills.
+    pub index: i32,
+    /// The skill's own prefab: `overridePrefabKey`, else the level's `prefabId` (452CCE8).
+    pub prefab_key: Option<String>,
     pub duration: f32,
     /// `None` keeps the owner's range.
     pub range_id: Option<String>,
@@ -76,7 +106,10 @@ pub struct CandidateParameters {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct EnemyParameters {
-    pub talent: Option<Board>,
+    /// The last defined `prefabKey`, else the enemy id.
+    pub prefab_key: String,
+    /// Its layers are empty when no layer has entries.
+    pub talent: Board,
     pub skills: Vec<EnemySkill>,
 }
 
@@ -94,16 +127,10 @@ pub struct EnemySkill {
 
 /// The tables that describe squad members.
 pub(super) struct Tables {
-    character_file: PathBuf,
+    pub(super) character_file: PathBuf,
     pub(super) characters: Value,
     skill_file: PathBuf,
     skills: Value,
-}
-
-/// A member's rows after its phase, level and skill are checked.
-pub(super) struct Selection<'a> {
-    pub(super) phase: &'a Value,
-    pub(super) skill: Option<SkillParameters>,
 }
 
 impl Tables {
@@ -123,8 +150,66 @@ impl Tables {
     }
 
     /// `file` names the input that lists the member.
-    pub(super) fn select(&self, m: &Member, file: &Path) -> Result<Selection<'_>> {
-        let c = &self.characters[&m.character];
+    pub(super) fn member(&self, m: &Member, file: &Path) -> Result<MemberParameters> {
+        let row: &Dict = self
+            .characters
+            .get(&m.character)
+            .and_then(Value::as_object)
+            .ok_or_else(|| m.reject(file, "character", "require a character_table id"))?;
+        let field = |name: &str, value| Field {
+            file: &self.character_file,
+            path: format!("{}.{name}", m.character),
+            value,
+        };
+        let max = field("maxPotentialLevel", &row["maxPotentialLevel"]).int()?;
+        if i64::from(m.potential) > i64::from(max) {
+            return Err(m.reject(file, "potential", "require 0 through maxPotentialLevel"));
+        }
+        let skill = self.select(m, row, file)?;
+        let mut talents = Vec::new();
+        let list = field("talents", &row["talents"]);
+        if !list.value.is_null() {
+            for (talent, bundle) in list.indexed()?.enumerate() {
+                let list = bundle.object()?.get("candidates")?;
+                if let Some((candidate, row)) = selected(&list, m)? {
+                    let character = m.character.clone();
+                    talents.push(CandidateParameters::read(
+                        row,
+                        Source::Talent {
+                            character,
+                            talent,
+                            candidate,
+                        },
+                    )?);
+                }
+            }
+        }
+        let bundle = field("trait", &row["trait"]);
+        let trait_candidate = if bundle.value.is_null() {
+            None
+        } else {
+            selected(&bundle.object()?.get("candidates")?, m)?
+                .map(|(candidate, row)| {
+                    let character = m.character.clone();
+                    CandidateParameters::read(
+                        row,
+                        Source::Trait {
+                            character,
+                            candidate,
+                        },
+                    )
+                })
+                .transpose()?
+        };
+        Ok(MemberParameters {
+            skill,
+            talents,
+            trait_candidate,
+        })
+    }
+
+    /// The skill of a member whose phase and level exist.
+    fn select(&self, m: &Member, c: &Dict, file: &Path) -> Result<Option<SkillParameters>> {
         let phase = c["phases"]
             .get(m.phase)
             .ok_or_else(|| m.reject(file, "phase", "require an existing evolution phase"))?;
@@ -136,27 +221,32 @@ impl Tables {
         if !(1..=max.int()?).contains(&m.level) {
             return Err(m.reject(file, "level", "require 1 through phase maxLevel"));
         }
-        let skill = if m.skill == -1 {
-            if m.skill_level != 0 {
+        if m.skill == -1 {
+            if !m.pairs_skill_level() {
                 return Err(m.reject(file, "skill_level", "require 0 when skill is -1"));
             }
-            None
-        } else {
-            let slot = usize::try_from(m.skill)
-                .ok()
-                .and_then(|i| c["skills"].get(i))
-                .ok_or_else(|| m.reject(file, "skill", "require -1 or a valid skill index"))?;
-            let id = slot["skillId"]
-                .as_str()
-                .ok_or_else(|| m.reject(file, "skill", "require a skill slot with a skillId"))?;
-            Some(self.skill(m, id, file)?)
-        };
-        Ok(Selection { phase, skill })
+            return Ok(None);
+        }
+        let slot = usize::try_from(m.skill)
+            .ok()
+            .and_then(|i| c["skills"].get(i))
+            .ok_or_else(|| m.reject(file, "skill", "require -1 or a valid skill index"))?;
+        let id = slot["skillId"]
+            .as_str()
+            .ok_or_else(|| m.reject(file, "skill", "require a skill slot with a skillId"))?;
+        self.skill(m, id, slot["overridePrefabKey"].as_str(), file)
+            .map(Some)
     }
 
     // The client adds specializeLevel to mainSkillLvl (4238150) and reads levels[sum - 1]
     // (452CC1C). It clamps a larger sum; that input is an error here.
-    fn skill(&self, m: &Member, id: &str, file: &Path) -> Result<SkillParameters> {
+    fn skill(
+        &self,
+        m: &Member,
+        id: &str,
+        prefab: Option<&str>,
+        file: &Path,
+    ) -> Result<SkillParameters> {
         let levels = Field {
             file: &self.skill_file,
             path: format!("{id}.levels"),
@@ -174,90 +264,76 @@ impl Tables {
                 )
             })??;
         let mut row = row.object()?;
+        let own = row.get("prefabId")?.nullable_string()?;
+        let duration = row.get("duration")?.float()?;
+        let mut blackboard = Blackboard::read(&row.get("blackboard")?)?;
+        // SkillData.InitIfNot (452C530) with the tolerance of MathUtil.GE (99EA770); a negative
+        // duration keeps the table's own entry.
+        if duration >= -1e-5 {
+            blackboard.put("duration".into(), BlackboardValue::Number(duration));
+        }
         let parameters = SkillParameters {
-            duration: row.get("duration")?.float()?,
+            index: m.skill,
+            prefab_key: prefab.filter(|k| !k.is_empty()).or(own).map(Into::into),
+            duration,
             range_id: row.get("rangeId")?.nullable_string()?.map(Into::into),
             board: Board {
                 source: Source::Skill {
                     id: id.into(),
                     level: m.skill_level,
                 },
-                blackboard: Blackboard::read(&row.get("blackboard")?)?,
+                blackboard,
             },
         };
-        row.ignore(&[
-            "name",
-            "description",
-            "skillType",
-            "durationType",
-            "spData",
-            "prefabId",
-        ]);
+        row.ignore(&["name", "description", "skillType", "durationType", "spData"]);
         row.close()?;
         Ok(parameters)
     }
 }
 
-pub(super) struct Candidate<'a> {
-    index: usize,
-    order: (i64, i64, i64),
-    pub(super) unlocked: bool,
-    pub(super) row: Field<'a>,
-}
-
-/// The unlock rule of talents and traits (4428AB4, 4642704): phase and level compare in order,
-/// and the potential rank is an independent minimum.
-pub(super) fn candidates<'a>(list: &Field<'a>, m: &Member) -> Result<Vec<Candidate<'a>>> {
-    list.indexed()?
-        .enumerate()
-        .map(|(index, row)| {
-            let threshold = |value: &'a Value, name: &str| {
-                let field = Field {
-                    path: format!("{}.{name}", row.path),
-                    value,
-                    file: row.file,
-                };
-                let n = field.i64()?;
-                field.require(n >= 0, "require a nonnegative integer")?;
-                Ok(n)
-            };
-            let unlock = &row.value["unlockCondition"];
-            let phase = threshold(&unlock["phase"], "unlockCondition.phase")?;
-            let level = threshold(&unlock["level"], "unlockCondition.level")?;
-            let rank = threshold(&row.value["requiredPotentialRank"], "requiredPotentialRank")?;
-            Ok(Candidate {
-                index,
-                order: (phase, level, rank),
-                unlocked: (m.phase as i64, i64::from(m.level)) >= (phase, level)
-                    && i64::from(m.potential) >= rank,
-                row,
-            })
-        })
-        .collect()
-}
-
-// The client sorts by descending (phase, level, rank) and takes the first unlocked candidate.
-// Its sort is unstable, so equal conditions have no defined winner.
-fn selected<'a>(list: &Field<'a>, m: &Member) -> Result<Option<Candidate<'a>>> {
+/// The index and row of the candidate a member uses, for talents (4428AB4) and traits (4642704).
+/// Phase and level compare in order, and the potential rank is an independent minimum. The client
+/// sorts by descending (phase, level, rank) and takes the first unlocked candidate. Its sort is
+/// unstable, so equal conditions have no defined winner.
+fn selected<'a>(list: &Field<'a>, m: &Member) -> Result<Option<(usize, Field<'a>)>> {
     if list.value.is_null() {
         return Ok(None);
     }
-    let mut unlocked = candidates(list, m)?;
-    unlocked.retain(|c| c.unlocked);
-    unlocked.sort_by_key(|c| Reverse(c.order));
-    if let [first, second, ..] = &unlocked[..] {
-        second.row.require(
-            first.order != second.order,
-            "require distinct unlock conditions",
-        )?;
+    let mut unlocked = Vec::new();
+    for (index, row) in list.indexed()?.enumerate() {
+        let threshold = |value: &'a Value, name: &str| {
+            let field = Field {
+                path: format!("{}.{name}", row.path),
+                value,
+                file: row.file,
+            };
+            let n = field.i64()?;
+            field.require(n >= 0, "require a nonnegative integer")?;
+            Ok(n)
+        };
+        let unlock = &row.value["unlockCondition"];
+        let phase = threshold(&unlock["phase"], "unlockCondition.phase")?;
+        let level = threshold(&unlock["level"], "unlockCondition.level")?;
+        let rank = threshold(&row.value["requiredPotentialRank"], "requiredPotentialRank")?;
+        if (m.phase as i64, i64::from(m.level)) >= (phase, level) && i64::from(m.potential) >= rank
+        {
+            unlocked.push(((phase, level, rank), index, row));
+        }
     }
-    Ok(unlocked.into_iter().next())
+    unlocked.sort_by_key(|(order, ..)| Reverse(*order));
+    if let [(first, ..), (second, _, row), ..] = &unlocked[..] {
+        row.require(first != second, "require distinct unlock conditions")?;
+    }
+    Ok(unlocked
+        .into_iter()
+        .next()
+        .map(|(_, index, row)| (index, row)))
 }
 
-impl Candidate<'_> {
-    fn read(self, source: Source) -> Result<CandidateParameters> {
-        let mut row = self.row.object()?;
-        let parameters = CandidateParameters {
+impl CandidateParameters {
+    fn read(row: Field<'_>, source: Source) -> Result<Self> {
+        let mut row = row.object()?;
+        let parameters = Self {
             prefab_key: row.get("prefabKey")?.nullable_string()?.map(Into::into),
             range_id: row.get("rangeId")?.nullable_string()?.map(Into::into),
             board: Board {
@@ -281,8 +357,8 @@ impl Candidate<'_> {
 
 type Merged = (Vec<EnemyLayer>, Blackboard);
 
-fn overlay(board: &mut Option<Merged>, delta: &Field<'_>, layer: EnemyLayer) -> Result<()> {
-    let (layers, blackboard) = board.get_or_insert_default();
+fn overlay(board: &mut Merged, delta: &Field<'_>, layer: EnemyLayer) -> Result<()> {
+    let (layers, blackboard) = board;
     blackboard.overlay(delta)?;
     layers.push(layer);
     Ok(())
@@ -292,17 +368,21 @@ fn is_empty(list: &Field<'_>) -> Result<bool> {
     Ok(list.value.is_null() || list.array()?.is_empty())
 }
 
-/// EnemyDatabase.ApplyDefinedData (442FA2C). These members have no `m_defined`: an empty list
-/// leaves the earlier layer as it is.
+/// EnemyDatabase.ApplyDefinedData (442FA2C). The lists have no `m_defined`: an empty one leaves
+/// the earlier layer as it is.
 #[derive(Default)]
 struct EnemyLayers {
-    talent: Option<Merged>,
+    prefab_key: Option<String>,
+    talent: Merged,
     skills: Vec<(EnemySkill, Option<Merged>)>,
 }
 
 impl EnemyLayers {
     fn apply(&mut self, data: Field<'_>, layer: EnemyLayer) -> Result<()> {
         let mut data = data.object()?;
+        if let Some(key) = defined(data.get("prefabKey")?, Field::string)? {
+            self.prefab_key = Some(key.into());
+        }
         let talent = data.get("talentBlackboard")?;
         if !is_empty(&talent)? {
             overlay(&mut self.talent, &talent, layer)?;
@@ -339,9 +419,11 @@ impl EnemyLayers {
             .map(|i| self.skills.remove(i).1);
         let board = match earlier {
             Some(board) if !is_empty(&delta)? => {
-                let mut board = board.filter(|(_, b)| !b.entries().is_empty());
+                let mut board = board
+                    .filter(|(_, b)| !b.entries().is_empty())
+                    .unwrap_or_default();
                 overlay(&mut board, &delta, layer)?;
-                board
+                Some(board)
             }
             _ if delta.value.is_null() => None,
             _ => Some((vec![layer], Blackboard::read(&delta)?)),
@@ -359,14 +441,16 @@ impl EnemyLayers {
     }
 
     fn finish(self, enemy: &str) -> EnemyParameters {
+        let (layers, blackboard) = self.talent;
         EnemyParameters {
-            talent: self.talent.map(|(layers, blackboard)| Board {
+            prefab_key: self.prefab_key.unwrap_or_else(|| enemy.into()),
+            talent: Board {
                 source: Source::EnemyTalent {
                     enemy: enemy.into(),
                     layers,
                 },
                 blackboard,
-            }),
+            },
             skills: self
                 .skills
                 .into_iter()
@@ -387,70 +471,19 @@ impl EnemyLayers {
 }
 
 impl GameData {
-    /// The table parameters of a member. This does not say that a run supports the member.
-    pub fn member_parameters(&self, m: &Member) -> Result<MemberParameters> {
-        let tables = Tables::open(self, std::slice::from_ref(m))?;
-        let file = &tables.character_file;
-        let row: &Dict = tables
-            .characters
-            .get(&m.character)
-            .and_then(Value::as_object)
-            .ok_or_else(|| m.reject(file, "character", "require a character_table id"))?;
-        let field = |name: &str, value| Field {
-            file,
-            path: format!("{}.{name}", m.character),
-            value,
-        };
-        let max = field("maxPotentialLevel", &row["maxPotentialLevel"]).int()?;
-        if i64::from(m.potential) > i64::from(max) {
-            return Err(m.reject(file, "potential", "require 0 through maxPotentialLevel"));
-        }
-        let skill = tables.select(m, file)?.skill;
-        let mut talents = Vec::new();
-        let list = field("talents", &row["talents"]);
-        if !list.value.is_null() {
-            for (talent, bundle) in list.indexed()?.enumerate() {
-                let list = bundle.object()?.get("candidates")?;
-                if let Some(c) = selected(&list, m)? {
-                    let source = Source::Talent {
-                        character: m.character.clone(),
-                        talent,
-                        candidate: c.index,
-                    };
-                    talents.push(c.read(source)?);
-                }
-            }
-        }
-        let bundle = field("trait", &row["trait"]);
-        let trait_candidate = if bundle.value.is_null() {
-            None
-        } else {
-            selected(&bundle.object()?.get("candidates")?, m)?
-                .map(|c| {
-                    let source = Source::Trait {
-                        character: m.character.clone(),
-                        candidate: c.index,
-                    };
-                    c.read(source)
-                })
-                .transpose()?
-        };
-        Ok(MemberParameters {
-            skill,
-            talents,
-            trait_candidate,
-        })
-    }
-
     /// The parameters of an enemy database entry: every level up to `level` applies in order.
-    pub fn enemy_parameters(&self, enemy: &str, level: i32) -> Result<EnemyParameters> {
+    pub(super) fn enemy_parameters(&self, enemy: &str, level: i32) -> Result<EnemyParameters> {
         let mut layers = EnemyLayers::default();
         self.database_layers(enemy, level, &mut layers)?;
         Ok(layers.finish(enemy))
     }
 
     /// The parameters of `enemyDbRefs[]` entry `id`, including its `overwrittenData`.
-    pub fn stage_enemy_parameters(&self, stage_id: &str, id: &str) -> Result<EnemyParameters> {
+    pub(super) fn stage_enemy_parameters(
+        &self,
+        stage_id: &str,
+        id: &str,
+    ) -> Result<EnemyParameters> {
         let (file, value, _) = self.read_level(stage_id)?;
         let refs = Field {
             file: &file,

@@ -1,6 +1,6 @@
 stage wk_melee_1
 run seed=78182649 counter=14
-member 2147483667 char_501_durin 0 1 1788 0 -1
+member 2147483667 char_501_durin 0 1 1788 0 -1 0
 op 3f2aaaa0 0 2147483667 2 4 3
 F 0
 - card 2147483667 0 1 300647710720 0

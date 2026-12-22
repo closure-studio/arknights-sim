@@ -57,7 +57,7 @@ const KIND_NAMES: &str = "bake, character, enemy, projectile, skin, spine or til
 
 pub struct PrefabData {
     shots: BTreeMap<String, combat::Flight>,
-    modes: BTreeMap<String, std::result::Result<Vec<UnitMode>, ReferenceError>>,
+    units: BTreeMap<String, std::result::Result<Graph, ReferenceError>>,
     fighters: BTreeMap<String, FighterData>,
     manifest: PathBuf,
     enemies: BTreeMap<String, Record<EnemyVerdict>>,
@@ -114,7 +114,8 @@ fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Result<Entry<'a>> {
 mod combat;
 mod modes;
 use combat::FighterData;
-pub use modes::{Ability, Selector, Trigger, UnitMode};
+pub(in crate::stage) use modes::Graph;
+pub use modes::{Ability, Selector, Talent, Trigger, UnitMode};
 impl PrefabData {
     pub fn open(dir: &Path) -> Result<Self> {
         let mut data = Self {
@@ -126,7 +127,7 @@ impl PrefabData {
             skins: BTreeMap::new(),
             starts: BTreeMap::new(),
             shots: BTreeMap::new(),
-            modes: BTreeMap::new(),
+            units: BTreeMap::new(),
             fighters: BTreeMap::new(),
         };
         let manifest = data.manifest.clone();
@@ -166,8 +167,7 @@ impl PrefabData {
         match kind {
             RecordKind::Enemy => {
                 let h = hierarchy(root, schema)?;
-                self.record_modes(key, &file, &h)?;
-                self.record_fighter(key, &h, false);
+                self.record_unit(key, &file, &h, false)?;
                 let verdict = admission::enemy(&h);
                 self.enemies.insert(
                     key.into(),
@@ -192,7 +192,7 @@ impl PrefabData {
             RecordKind::Prefab(asset) => {
                 let h = hierarchy(root, schema)?;
                 if asset == AssetKind::Character {
-                    self.record_modes(key, &file, &h)?;
+                    self.record_unit(key, &file, &h, true)?;
                 }
                 self.record_prefab(asset, key, &h);
                 self.assets.insert((asset, key.into()), text);
@@ -206,21 +206,24 @@ impl PrefabData {
     }
 
     /// A broken reference stays with its unit; malformed fields fail the record.
-    fn record_modes(&mut self, key: &str, file: &Path, h: &Hierarchy<'_>) -> Result<()> {
-        let modes = match modes::resolve(file, h) {
-            Ok(modes) => Ok(modes),
+    fn record_unit(
+        &mut self,
+        key: &str,
+        file: &Path,
+        h: &Hierarchy<'_>,
+        character: bool,
+    ) -> Result<()> {
+        let unit = match modes::resolve(file, h) {
+            Ok(graph) => {
+                let fighter = self.fighters.entry(key.into()).or_default();
+                fighter.unit(h, &graph.modes, character);
+                Ok(graph)
+            }
             Err(LoadError::Reference(e)) => Err(e),
             Err(e) => return Err(e),
         };
-        self.modes.insert(key.into(), modes);
+        self.units.insert(key.into(), unit);
         Ok(())
-    }
-
-    fn record_fighter(&mut self, key: &str, h: &Hierarchy<'_>, character: bool) {
-        if let Ok(modes) = &self.modes[key] {
-            let fighter = self.fighters.entry(key.into()).or_default();
-            fighter.unit(h, modes.first(), character);
-        }
     }
 
     fn record_prefab(&mut self, asset: AssetKind, key: &str, h: &Hierarchy<'_>) {
@@ -229,7 +232,6 @@ impl PrefabData {
                 .values()
                 .any(|c| c.owner == 0 && matches!(c.kind, Kind::BasicCharacter))
         {
-            self.record_fighter(key, h, true);
             self.basic_characters.insert(key.into());
         }
         if asset == AssetKind::Projectile {
@@ -313,8 +315,12 @@ impl PrefabData {
 
     /// The modes of an enemy or character prefab, in `_modes` order.
     pub fn modes(&self, key: &str) -> Result<&[UnitMode]> {
-        match self.modes.get(key) {
-            Some(Ok(modes)) => Ok(modes),
+        self.graph(key).map(|g| &*g.modes)
+    }
+
+    pub(super) fn graph(&self, key: &str) -> Result<&Graph> {
+        match self.units.get(key) {
+            Some(Ok(graph)) => Ok(graph),
             Some(Err(e)) => Err(LoadError::Reference(e.clone())),
             None => Err(unsupported(
                 &self.manifest,

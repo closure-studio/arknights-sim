@@ -176,6 +176,8 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **模式引用。** `PrefabData::modes(key)` 按 `_modes` 顺序返回敌人或干员的各模式，每个模式给出 `_combat`、`_attack`、`_attackTrigger` 及触发器的选择器（[src/stage/prefab/modes.rs](../src/stage/prefab/modes.rs)）。身份只看有符号 64 位 pathID，同一 ID 共用一个能力定义，定义含类名和 `_metadata.blackboardPrefix`。`[0,0]` 是空槽。其余解析失败报 `LoadError::Reference`，给出记录文件、字段路径、fileID 和 pathID，并区分本地无此对象、外部引用和类型不符（给出期望和实际类型），不找替代组件。当前 2,245 个敌人和 4 名干员的全部模式中没有这三种情况；错误只影响所属单位，`open` 不因此失败。SelectorTrigger 及其子类取自身节点上的选择器（RVA `0x2B49758`），GroupTrigger 只在 `_isOverrideSelector` 时取 `_overrideSelector`（`0x2B45BA8`），其余触发器没有选择器。
 
+**天赋组件。** 同一次解析按层级顺序读出全部 BasicTalent 子类组件：键（`_overwriteTalentKey`，空则取节点名，`0x2A777EC`）、所在模式（位于某模式节点之下，`0x2BD5C44`；否则为根天赋）和接收其攻击参数的模式。只有 Talent 及其子类提供攻击参数，`_attackBlackboardModeIndex` 为负时不限模式，否则只限该下标和 `_extraAttackBlackboardModeIndices`（`0x2A87044`）。收集顺序按 `GetComponentsInChildren` 推断，被调函数没有符号。
+
 **列名与 JSON 字段。** 下节规则表的「列」沿用 P3 表的列名，也是拒绝路径中的列名。根指记录首个 GameObject 及其 Transform；`Enemy`、`MoveController` 指根上的 `Torappu.Battle.` 同名脚本。
 
 | 列 | JSON 来源（`src/stage/prefab.rs` 的 `PrefabObject::kind`、`Objects::node`；`src/stage/admission.rs` 的 `root`、`mount`、`signature`） |
@@ -325,7 +327,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **运行准入。** [squad.rs](../src/stage/squad.rs) 在关卡准入之外核对最多 12 张不同卡、职业分支（corecaster、fastshot、guardian、protector）、阶段、等级、零潜能、无已解锁天赋（逐项检查 `talents[].candidates[]`，阶段和等级按先后顺序比较，达到 `unlockCondition` 且潜能达到 `requiredPotentialRank` 即拒绝）、默认皮肤和正反两面的本地骨架与 Start 动画。只接受严格递增的正时间戳、地图内坐标、方向 0–3、与位置类型相符的可部署地块。只执行 SPAWN 与 WITHDRAW，不触发技能。技能下标是阵容信息，不表示支持技能效果。`skill_level` 是主技能等级与专精等级之和（`0x4238150`），须在 1 至该技能的等级数之间；`skill` 为 −1 时须为 0。
 
-**参数来源。** [parameters.rs](../src/stage/parameters.rs) 读取技能等级行、天赋和特性候选、敌人天赋与技能参数，每张黑板各带来源，不需要预制体，也不表示该单位可以运行。能解析的单位仍可被上述准入拒绝。规则均取自指令：
+**参数来源。** [parameters.rs](../src/stage/parameters.rs) 读取技能等级行、天赋和特性候选、敌人天赋与技能参数，每张黑板各带来源。规则均取自指令：
 
 | 对象 | 规则 |
 |---|---|
@@ -334,7 +336,23 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 敌人 | 从等级 0 起依次叠加到所求等级，再叠加关卡 `overwrittenData`（`0x442F718`、`0x442FA2C`）。`talentBlackboard`、`skills` 没有 `m_defined`，空值沿用前一层。黑板按原键删除后追加（`0x4430784`）；同键技能用后者的字段，两张非空黑板合并，移到末尾（`0x4430BD8`）。 |
 | 黑板 | [blackboard.rs](../src/stage/blackboard.rs)。`valueStr` 为空即数值。查找和 `assign` 不分大小写，`assign` 就地替换并采用新键（`0x4350C4C`）。取前缀区分大小写，去掉前缀后键转小写（`0x4352CAC`、`0x4350E5C`）。`attack@` 投影是派生视图，原黑板不变。 |
 
-仅大小写不同的重复键、空键和非可打印 ASCII 键均拒绝。模组增量（`UnitDataFlowConfig`）取决于预制体，不在此合并。
+仅大小写不同的重复键、空键和非可打印 ASCII 键均拒绝。阵容输入没有模组字段，因此没有模组增量（`UnitDataFlowConfig`）。
+
+**单位装配。** `GameData::assemble`（[assembly.rs](../src/stage/assembly.rs)）是唯一入口，接受阵容成员、敌人键加等级，或关卡中的敌人引用，返回参数、按序的模式、启用的天赋组件和 `unresolved`。每个参数带来源；`unresolved` 列出缺失的资源及位置，非空即装配不完整。各模式的 `unsupported` 给出运行不能执行它的首个组件。敌人的预制体键取最后定义的 `prefabKey`，未定义时为敌人 id。敌人技能只给出参数和 `prefabKey`，不解析对应组件。
+
+| 步骤 | 规则 |
+|---|---|
+| 启用天赋 | 干员：键等于已选候选的 `prefabKey`，且 `_checkValidBySkillIndex` 为空或含技能下标（`0x2B6D19C`、`0x2A78734`）；有 `prefabKey` 的特性按天赋处理（`0x2B6C2C8`）。敌人：每个组件取 `<键>.` 前缀的条目，前缀不分大小写（`0x2B8BB24`、`0x43530B8`、`0x4353410`），没有条目也启用；`enemy_talent_disabled` 为真则停用。 |
+| 模式黑板 | 依次合并根天赋和本模式天赋的 `attack@` 条目，后者覆盖同名键（`0x2B676E0`、`0x2B8C164`、`0x2A78964`）；干员最后合并技能的 `attack@` 条目（`0x2A57D78`）。 |
+| 技能黑板 | 等级行的 `duration` 不小于 −1e-5 时写入同名键，覆盖原值；否则保留表中条目（`0x452C530`、`0x99EA770`）。 |
+| 槽位黑板 | `_combat`、`_attack` 收到同一张模式黑板（`0x2BCA558`），各按能力的 `blackboardPrefix` 取子集，前缀为空则全取，没有黑板等于空黑板（`0x2689814`）。`_generalAbilities` 也收到这张模式黑板（`0x2BCAADC`），装配不列出。 |
+| 技能门槛 | 技能的 `_attackBlackboardModeIndex` 在技能预制体中，`prefab_data` 没有。攻击条目列为 `undecided`，并在 `unresolved` 中给出技能预制体键（`overridePrefabKey`，空则 `prefabId`，`0x452CCE8`）。该预制体的 `_writeDurationToAttackBlackboard` 还能把正的 `duration` 写入攻击条目（`0x2A516CC`），装配读不到这个开关，也不报告；采集到的技能都没有写入。 |
+
+运行入口对干员使用同一装配：模式 0 的槽位有任何参数、`unresolved` 非空或有已解锁天赋都拒绝，前者报出单位、模式、槽位、键和来源。敌人由关卡准入要求 `talentBlackboard` 和 `skills` 为 `null`，槽位必为空黑板。
+
+天赋组件若设有 `_applyTalentScale`、`_applyBlackboardBySkill`、`_applyStrBlackboardBySkill`（`0x2A77F20`），或根天赋设有 `_influenceSkillBlackboard`（`0x2B6C2C8`），其黑板与技能黑板互相影响；带技能时列入 `unresolved`，不计算。
+
+运行时采集（2.8.01，8 场固定对局）已证实：`attack@`、`.`、`duration` 三个字面量，槽位黑板的内容，SetData 的顺序（模式升序，先 `_combat` 后 `_attack`），技能模式门槛，以及同键敌人不共享能力对象。只有静态依据的是：前缀不分大小写、`enemy_talent_disabled` 为真的效果（只见到查询该键）、`_extraAttackBlackboardModeIndices`、非空的 `blackboardPrefix`，以及技能与天赋黑板的互相影响。
 
 **面板。** 数值取 AttributesData 构造默认值（0x434EC74），敌人逐字段应用数据库等级 0 和关卡中 m_defined 的覆盖；面板移速不乘移动控制器倍率。干员从 character_table 取阶段等级帧，按 favor_table 的最大不超过信赖点的阈值取 battlePhase，再查信赖属性帧。两次线性插值分别用 binary32 减、乘、加，整数属性分别中点取偶再相加（0x44287CC、0x434E990、0x434E7C4）。槽位见 [src/entity/unit.rs](../src/entity/unit.rs) 的 `Panel`。无技能效果时 `SP_RECOVERY_PER_SEC` 取默认 SpData 增量，与 `SP_RECOVER_RATIO` 均为 1。各槽转 Q32.32 时截断。初始 HP 取 `HP`，实付费用写 `COST`。
 
@@ -344,7 +362,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 ## 阻挡与普攻
 
-**输入。** [combat.rs](../src/stage/prefab/combat.rs) 只用模式 0 的引用，在关卡准入时检查出怪模板，在运行入口检查干员；其他模式可读，不执行。已用槽位只接纳 MeleeAttack 和 RangedAttack：单目标普攻、事件驱动前摇、默认搜索与半帧冷却重置、无主动增益、零随机出生延迟，其他类按类名拒绝。唯一例外是 `_combat` 为 EmptyAnimatedAbility 且 `_attack` 为空：它的动作列表为空（`0x3015C98`、`0x3015D18`），单位不攻击但仍可被选中和命中，不需要 Attack 动画。空阵容不执行攻击，可缺少 Spine 动画或使用动态动画键，两个槽也可引用不同能力。非空阵容中，敌人的 `_combat` 不得为空，两个槽都有引用时须指向同一对象，否则拒绝；要攻击的单位须有固定 Attack（`_animKey` 为 `Attack`，上下方向键为空）、同长片段、每面一次 OnAttack 和所需枪口。空 `_animKey` 原样返回，施放时不播放动画（`0x306C66C`、`0x306B3BC`），时长未确认，故拒绝。受击挂点在该单位的所有动画和朝向中须是同一个点。部署高台另读 map_camera_views/summary.json 中小写 levelId 对应的 _debug.highlandHeight。
+**输入。** [combat.rs](../src/stage/prefab/combat.rs) 只用模式 0 的引用，在关卡准入时检查出怪模板，在运行入口检查干员；其他模式可读，不执行。已用槽位只接纳 MeleeAttack 和 RangedAttack：单目标普攻、事件驱动前摇、默认搜索与半帧冷却重置、无主动增益、零随机出生延迟，其他类按类名拒绝。唯一例外是 `_combat` 为 EmptyAnimatedAbility 且 `_attack` 为空：它的动作列表为空（`0x3015C98`、`0x3015D18`），单位不攻击但仍可被选中和命中，不需要 Attack 动画。空阵容不执行攻击，可缺少 Spine 动画或使用动态动画键，两个槽也可引用不同能力。非空阵容中，敌人的 `_combat` 不得为空，两个槽都有引用时须指向同一对象，否则拒绝（P5.2 之前不支持在两个能力间切换）；要攻击的单位须有固定 Attack（`_animKey` 为 `Attack`，上下方向键为空）、同长片段、每面一次 OnAttack 和所需枪口。空 `_animKey` 原样返回，施放时不播放动画（`0x306C66C`、`0x306B3BC`），时长未确认，故拒绝。受击挂点在该单位的所有动画和朝向中须是同一个点。部署高台另读 map_camera_views/summary.json 中小写 levelId 对应的 _debug.highlandHeight。
 
 **选敌。** 阶段范围格按部署方向旋转，与预制体圆形碰撞体测试重叠。近战先看阻挡列表，范围搜索只选地面目标。远程不强取阻挡者；巡林者的 SecondaryFilterAdvancedSelector 优先飞行目标，杜林的 AdvancedSelector 无此优先级。再按嘲讽、距出口估值桶、UID 比较。沿游标找下一移动检查点，按格子路径距离加后续路段和格内方向投影（2975568、2981F34）。先除以 FP(0.1f) 再向下取整；整数距离在桶边界处不能改成乘 10。未被阻挡的敌人只有 `_attack` 非空才按圆形范围选干员（`0x2B9DF58`），同嘲讽优先后部署者。
 
@@ -368,7 +386,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 [src/trace.rs](../src/trace.rs) 是轨迹语法的唯一定义，模拟器输出和参考文件共用。查看参考头和开局记录可运行 `head tests/references/*.trace`。
 
-头为 `stage <stageId>`、`run seed=<i32> counter=<u32>`，随后是零或多行 `member card character phase level favor potential skill`，再是零或多行 `op stamp_word op card row col direction`。stamp_word 为原始 f32 位型（8 位小写十六进制）；操作码 0 部署、1 撤退，方向依次为上右下左，行从下向上计。战斗种子不是 Map 种子。其余运行条件（默认模式、难度 1、确定性、自动回放、延迟更新地块、以回收为最终移除时点、无战前对话波）由提取器逐局核对，不写进头。
+头为 `stage <stageId>`、`run seed=<i32> counter=<u32>`，随后是零或多行 `member card character phase level favor potential skill skill_level`，再是零或多行 `op stamp_word op card row col direction`。`skill` 为 −1 时 `skill_level` 须为 0，否则须为正，读写都核对。stamp_word 为原始 f32 位型（8 位小写十六进制）；操作码 0 部署、1 撤退，方向依次为上右下左，行从下向上计。战斗种子不是 Map 种子。其余运行条件（默认模式、难度 1、确定性、自动回放、延迟更新地块、以回收为最终移除时点、无战前对话波）由提取器逐局核对，不写进头。
 
 有记录的帧才写 `F <frame>`，帧号严格递增。逐行写 `阶段 类型 字段…`，单空格分隔、LF 结尾；帧内按执行顺序，不重排。阶段记号是控制器正在执行的 `Phase` 的序号加一（1–9），`on_tick` 外写 `-`。向量逐轴写 8 位小写十六进制位型。`Trace::parse` 失败给行号和期望格式，`Display` 按同一语法还原（`src/trace.rs` 的 `events!`、`Trace::parse`、`Display for Trace`）。
 

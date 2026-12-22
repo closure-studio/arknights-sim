@@ -1,7 +1,7 @@
 stage main_00-01
 run seed=78182649 counter=10
-member 2147483652 char_503_rang 0 1 6 0 -1
-member 2147483667 char_501_durin 0 1 1788 0 -1
+member 2147483652 char_503_rang 0 1 6 0 -1 0
+member 2147483667 char_501_durin 0 1 1788 0 -1 0
 op 3eaaaaa0 0 2147483652 1 7 2
 op 3ffffff0 1 2147483652 1 7 0
 op 403ffff4 0 2147483652 1 7 2

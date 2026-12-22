@@ -25,23 +25,37 @@ impl Blackboard {
     }
 
     /// Blackboard.Assign(IList) (4350A1C): later entries win in place and keep their own key case.
-    pub fn assign(&mut self, other: &Self) {
+    pub(super) fn assign(&mut self, other: &Self) {
         for (key, value) in &other.0 {
             self.put(key.clone(), value.clone());
         }
     }
 
     /// The entries addressed to the attack ability, without their prefix.
-    pub fn attack(&self) -> Self {
+    pub(super) fn attack(&self) -> Self {
         self.project(ATTACK)
     }
 
-    /// GenerateBlackboardWithPrefix (4352CAC, 4352F00): the prefix is case-sensitive, and the
-    /// typed Assign overloads (4350E5C, 435129C) store lower-case keys.
-    pub fn project(&self, prefix: &str) -> Self {
+    /// GenerateBlackboardWithPrefix (4352CAC, 4352F00), whose prefix is case-sensitive.
+    pub(super) fn project(&self, prefix: &str) -> Self {
+        self.strip(|key| key.strip_prefix(prefix))
+    }
+
+    /// The entries of one enemy talent. AssignByPrefix and AssignValueStrByPrefix (43530B8,
+    /// 4353410) ignore the case of the prefix.
+    pub(super) fn talent(&self, talent: &str) -> Self {
+        self.strip(|key| {
+            let (head, rest) = key.split_at_checked(talent.len())?;
+            let rest = rest.strip_prefix('.')?;
+            head.eq_ignore_ascii_case(talent).then_some(rest)
+        })
+    }
+
+    // The typed Assign overloads (4350E5C, 435129C) store lower-case keys.
+    fn strip(&self, strip: impl Fn(&str) -> Option<&str>) -> Self {
         let mut subset = Self::default();
         for (key, value) in &self.0 {
-            if let Some(key) = key.strip_prefix(prefix) {
+            if let Some(key) = strip(key) {
                 subset.put(key.to_ascii_lowercase(), value.clone());
             }
         }
@@ -68,7 +82,7 @@ impl Blackboard {
         self.0.iter().position(|(k, _)| k.eq_ignore_ascii_case(key))
     }
 
-    fn put(&mut self, key: String, value: BlackboardValue) {
+    pub(super) fn put(&mut self, key: String, value: BlackboardValue) {
         match self.position(&key) {
             Some(i) => self.0[i] = (key, value),
             None => self.0.push((key, value)),

@@ -32,6 +32,33 @@ pub struct UnitMode {
     pub trigger: Option<Trigger>,
 }
 
+/// One BasicTalent component below the root unit.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Talent {
+    pub path_id: i64,
+    pub class: String,
+    /// `_overwriteTalentKey`, else the name of its object (2A777EC). Tables address it by this key.
+    pub key: String,
+    /// The index of the mode it lies below; `None` for a root talent.
+    pub mode: Option<usize>,
+    /// The ability on its own object, which receives the whole talent board (2A78E54, 2A77B60).
+    pub ability: Option<Arc<Ability>>,
+    /// The indices of the modes whose slots receive its attack entries, in order: a root talent or
+    /// one of that mode (2A78964), subject to `_attackBlackboardModeIndex` (2A87044).
+    pub attack_modes: Vec<usize>,
+    /// The skill indices it is limited to; empty for no limit (2A78734).
+    pub(in crate::stage) skills: Vec<i32>,
+    /// The first set switch that joins its board with the selected skill's.
+    pub(in crate::stage) skill_switch: Option<&'static str>,
+}
+
+/// What a unit prefab configures by reference.
+pub(in crate::stage) struct Graph {
+    pub modes: Vec<UnitMode>,
+    /// In hierarchy order, which is the order of assignment.
+    pub talents: Vec<Talent>,
+}
+
 enum SelectorSource {
     None,
     /// SelectorTrigger.Awake (2B49758) takes the selector on its own GameObject.
@@ -136,21 +163,79 @@ impl<'a> Slot<'a, '_> {
     }
 }
 
-/// The root unit's modes in list order.
-pub(super) fn resolve(file: &Path, h: &Hierarchy<'_>) -> Result<Vec<UnitMode>> {
+fn integers(slot: &Slot<'_, '_>) -> Result<Vec<i32>> {
+    slot.elements()?.map(|n| n.typed("int")?.int()).collect()
+}
+
+fn talent(
+    h: &Hierarchy<'_>,
+    c: &Component<'_>,
+    owners: &[usize],
+    ability: Option<Arc<Ability>>,
+) -> Result<Talent> {
+    let d = &c.data;
+    let name = d.get("_overwriteTalentKey")?.typed("string")?.string()?;
+    // UnitMode._InitTalents (2BD5C44) claims every talent below the mode's object.
+    let mode = std::iter::successors(Some(c.owner), |&n| h.nodes[n].parent)
+        .find_map(|node| owners.iter().position(|&owner| owner == node));
+    let mut attack_modes = Vec::new();
+    let mut skill_switch = None;
+    // Exactly the Talent subclasses override GenerateAttackBlackboard; the base returns null.
+    if d.declares("_attackBlackboardModeIndex") {
+        let index = d.get("_attackBlackboardModeIndex")?.typed("int")?.int()?;
+        let extra = integers(&d.get("_extraAttackBlackboardModeIndices")?)?;
+        let admits = |i: usize| {
+            index < 0
+                || std::iter::once(&index)
+                    .chain(&extra)
+                    .any(|&n| n as usize == i)
+        };
+        attack_modes = (0..owners.len())
+            .filter(|&i| mode.is_none_or(|m| m == i) && admits(i))
+            .collect();
+        for (name, applies) in [
+            // BasicTalent._CreateBlackboard (2A77F20) reads the skill's board.
+            ("_applyTalentScale", true),
+            ("_applyBlackboardBySkill", true),
+            ("_applyStrBlackboardBySkill", true),
+            // Character._PreprocessTalents (2B6C2C8) adds root talents to it.
+            ("_influenceSkillBlackboard", mode.is_none()),
+        ] {
+            if d.flag(name)? != 0 && applies {
+                skill_switch.get_or_insert(name);
+            }
+        }
+    }
+    Ok(Talent {
+        path_id: c.id,
+        class: c.name.into(),
+        key: if name.is_empty() {
+            h.nodes[c.owner].name
+        } else {
+            name
+        }
+        .into(),
+        mode,
+        ability,
+        attack_modes,
+        skills: integers(&d.get("_checkValidBySkillIndex")?)?,
+        skill_switch,
+    })
+}
+
+/// The root unit's modes in list order, and its talents.
+pub(super) fn resolve(file: &Path, h: &Hierarchy<'_>) -> Result<Graph> {
     let unit = h
         .components
         .values()
         .find(|c| c.owner == 0 && c.data.declares("_modes"))
         .ok_or_else(|| shape(file, "objects[0]".into(), "root unit with _modes"))?;
     let mut abilities = BTreeMap::new();
-    let mut ability = |slot: Slot<'_, '_>| -> Result<Option<Arc<Ability>>> {
-        // Exactly the 89 Ability subclasses in schema.json serialize `_metadata`.
-        let Some(c) = slot.component(h, "Ability", |c| c.data.declares("_metadata"))? else {
-            return Ok(None);
-        };
+    // Exactly the 89 Ability subclasses in schema.json serialize `_metadata`.
+    let is_ability = |c: &Component<'_>| c.data.declares("_metadata");
+    let mut define = |c: &Component<'_>| -> Result<Arc<Ability>> {
         if let Some(known) = abilities.get(&c.id) {
-            return Ok(Some(Arc::clone(known)));
+            return Ok(Arc::clone(known));
         }
         let metadata = c.data.get("_metadata")?;
         let definition = Arc::new(Ability {
@@ -163,14 +248,21 @@ pub(super) fn resolve(file: &Path, h: &Hierarchy<'_>) -> Result<Vec<UnitMode>> {
                 .into(),
         });
         abilities.insert(c.id, Arc::clone(&definition));
-        Ok(Some(definition))
+        Ok(definition)
+    };
+    let mut ability = |slot: Slot<'_, '_>| {
+        let c = slot.component(h, "Ability", is_ability)?;
+        c.map(&mut define).transpose()
     };
     let list = unit.data.get("_modes")?;
-    list.elements()?
+    let mut owners = Vec::new();
+    let modes = list
+        .elements()?
         .map(|slot| {
             let mode = slot
                 .component(h, "UnitMode", |c| c.name == "Torappu.Battle.UnitMode")?
                 .ok_or_else(|| slot.broken((0, 0), ReferenceProblem::Missing))?;
+            owners.push(mode.owner);
             let trigger = mode
                 .data
                 .get("_attackTrigger")?
@@ -193,7 +285,18 @@ pub(super) fn resolve(file: &Path, h: &Hierarchy<'_>) -> Result<Vec<UnitMode>> {
                     .transpose()?,
             })
         })
-        .collect()
+        .collect::<Result<_>>()?;
+    let talents = h
+        .components
+        .values()
+        .filter(|c| c.data.declares("_overwriteTalentKey"))
+        .map(|c| {
+            let mut own = h.components.values().filter(|a| a.owner == c.owner);
+            let ability = own.find(|a| is_ability(a)).map(&mut define).transpose()?;
+            talent(h, c, &owners, ability)
+        })
+        .collect::<Result<_>>()?;
+    Ok(Graph { modes, talents })
 }
 
 #[test]

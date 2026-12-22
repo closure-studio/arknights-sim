@@ -1,5 +1,6 @@
+use super::assembly::Assembly;
 use super::level::{ENEMIES, defined};
-use super::parameters::{Tables, candidates};
+use super::parameters::Tables;
 use super::read::{Field, Result, json, shape, unsupported};
 use super::{GameData, GridPosition, PrefabData, Stage};
 use crate::engine::{Fp, Panel};
@@ -28,6 +29,14 @@ pub struct Member {
 }
 
 impl Member {
+    /// Whether `skill_level` is 0 without a skill and positive with one.
+    pub(crate) fn pairs_skill_level(&self) -> bool {
+        match self.skill {
+            -1 => self.skill_level == 0,
+            skill => skill >= 0 && self.skill_level > 0,
+        }
+    }
+
     pub(super) fn reject(&self, file: &Path, field: &str, rule: &'static str) -> super::LoadError {
         unsupported(file, &format!("squad[{}].{field}", self.card), rule)
     }
@@ -289,21 +298,23 @@ fn bracket<'a>(
     Ok((&rows[lo]["data"], &rows[hi]["data"], t))
 }
 
-fn locked_talents(m: &Member, talents: &Field<'_>) -> Result<()> {
-    for bundle in talents.indexed()? {
-        let list = Field {
-            path: format!("{}.candidates", bundle.path),
-            value: &bundle.value["candidates"],
-            ..bundle
-        };
-        for candidate in candidates(&list, m)? {
-            candidate.row.require(
-                !candidate.unlocked,
-                "unlocked talent unsupported; require phase/level below unlockCondition or potential below requiredPotentialRank",
-            )?;
+/// A run executes mode 0, whose basic attacks read no parameters.
+fn check_slots(m: &Member, unit: Assembly<'_>, file: &Path) -> Result<()> {
+    if let Some(mode) = unit.modes.first() {
+        for (slot, parameters) in [("_combat", &mode.combat), ("_attack", &mode.attack)] {
+            let mut entries = parameters
+                .iter()
+                .flat_map(|p| p.received.iter().chain(&p.undecided));
+            if let Some(p) = entries.next() {
+                let field = format!(
+                    "{}._modes[0].{slot}[{}] from {}",
+                    m.character, p.key, p.source
+                );
+                return Err(m.reject(file, &field, "require an empty blackboard"));
+            }
         }
     }
-    Ok(())
+    unit.unresolved.into_iter().next().map_or(Ok(()), Err)
 }
 
 fn attributes_at(
@@ -360,15 +371,15 @@ fn operator(
             ));
         }
     };
-    let phase = tables.select(m, file)?.phase;
-    locked_talents(
-        m,
-        &Field {
-            file,
-            path: format!("squad[{}].talents", m.card),
-            value: &c["talents"],
-        },
-    )?;
+    let parameters = tables.member(m, file)?;
+    let phase = &c["phases"][m.phase];
+    if let Some(talent) = parameters.talents.first() {
+        return Err(fail(
+            &talent.board.source.to_string(),
+            "unlocked talent unsupported; require phase/level below unlockCondition or potential below requiredPotentialRank",
+        ));
+    }
+    check_slots(m, Assembly::member(p, m, parameters), file)?;
     if m.favor < 0 {
         return Err(fail("favor", "require nonnegative trust points"));
     }

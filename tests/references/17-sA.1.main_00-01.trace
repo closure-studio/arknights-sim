@@ -1,6 +1,6 @@
 stage main_00-01
 run seed=78182649 counter=44
-member 2147483695 char_284_spot 0 1 152 0 0
+member 2147483695 char_284_spot 0 1 152 0 0 1
 op 40aaaaa0 0 2147483695 2 2 1
 F 0
 - card 2147483695 0 1 300647710720 0

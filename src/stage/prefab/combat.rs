@@ -16,11 +16,9 @@ const PROJECTILES: &[(&str, bool, bool)] = &[
 pub(super) type Flight = std::result::Result<(f32, bool), Problem>;
 #[derive(Default)]
 pub(super) struct FighterData {
-    invalid: Option<(String, &'static str)>,
+    invalid: Option<Problem>,
     radius: f32,
-    // `None` is an empty slot.
-    combat: Option<Slotted>,
-    attack: Option<Slotted>,
+    modes: Vec<std::result::Result<Slots, (String, &'static str)>>,
     graphic: Option<Graphic>,
     hit: Option<[f32; 2]>,
     clip: AttackClip,
@@ -32,6 +30,12 @@ struct AttackClip {
     duration: Option<f32>,
     event: Option<f32>,
     muzzle: [Option<[f32; 2]>; 2],
+}
+/// The slots of one mode; `None` is an empty slot.
+#[derive(Clone, Copy)]
+pub(in crate::stage) struct Slots {
+    combat: Option<Slotted>,
+    attack: Option<Slotted>,
 }
 #[derive(Clone, Copy)]
 struct Slotted {
@@ -351,25 +355,73 @@ fn search(
     Ok(())
 }
 
-impl FighterData {
-    pub(super) fn unit(&mut self, h: &Hierarchy<'_>, mode: Option<&UnitMode>, character: bool) {
-        if let Err((field, rule)) = self.body(h, character) {
-            self.reject(field.into(), rule);
-        }
-        match mode {
-            Some(mode) => {
-                if let Err((field, rule)) = self.abilities(h, mode, character) {
-                    self.reject(field, rule);
+impl Slots {
+    fn read(
+        h: &Hierarchy<'_>,
+        mode: &UnitMode,
+        character: bool,
+    ) -> std::result::Result<Self, (String, &'static str)> {
+        let read = |slot: &str, ability: &Option<Arc<Ability>>| {
+            let Some(a) = ability else {
+                return Ok(None);
+            };
+            let c = &h.components[&h.ids[&a.path_id]];
+            let at = |(field, rule): Problem| (format!("{slot}.{field}"), rule);
+            let basic = match c.name {
+                MELEE | RANGED => Some(Basic::read(c, character).map_err(at)?),
+                EMPTY if slot == "_combat" && mode.attack.is_none() => {
+                    no_active_buffs(&c.data).map_err(at)?;
+                    None
                 }
-            }
-            None => self.reject("_modes".into(), "require at least one mode"),
+                class => {
+                    return Err((
+                        format!("{slot} {class}"),
+                        "require MeleeAttack, RangedAttack, or EmptyAnimatedAbility as Combat without Attack",
+                    ));
+                }
+            };
+            Ok(Some(Slotted {
+                path_id: a.path_id,
+                basic,
+            }))
+        };
+        let slots = Self {
+            combat: read("_combat", &mode.combat)?,
+            attack: read("_attack", &mode.attack)?,
+        };
+        if let Some(basic) = slots.attack.and_then(|a| a.basic) {
+            search(h, mode, &basic, character)
+                .map_err(|(field, rule)| (format!("_attackTrigger.{field}"), rule))?;
         }
+        Ok(slots)
+    }
+
+    fn basics(self) -> impl Iterator<Item = Basic> {
+        [self.combat, self.attack]
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.basic)
+    }
+}
+
+impl FighterData {
+    pub(super) fn unit(&mut self, h: &Hierarchy<'_>, modes: &[UnitMode], character: bool) {
+        if let Err((field, rule)) = self.body(h, character) {
+            self.reject(field, rule);
+        }
+        if modes.is_empty() {
+            self.reject("_modes", "require at least one mode");
+        }
+        self.modes = modes
+            .iter()
+            .map(|mode| Slots::read(h, mode, character))
+            .collect();
         if !character {
             self.graphic(h, false);
         }
     }
 
-    fn reject(&mut self, field: String, rule: &'static str) {
+    fn reject(&mut self, field: &'static str, rule: &'static str) {
         self.invalid.get_or_insert((field, rule));
     }
 
@@ -397,45 +449,6 @@ impl FighterData {
         Ok(())
     }
 
-    fn abilities(
-        &mut self,
-        h: &Hierarchy<'_>,
-        mode: &UnitMode,
-        character: bool,
-    ) -> std::result::Result<(), (String, &'static str)> {
-        let read = |slot: &str, ability: &Option<Arc<Ability>>| {
-            let Some(a) = ability else {
-                return Ok(None);
-            };
-            let c = &h.components[&h.ids[&a.path_id]];
-            let at = |(field, rule): Problem| (format!("{slot}.{field}"), rule);
-            let basic = match c.name {
-                MELEE | RANGED => Some(Basic::read(c, character).map_err(at)?),
-                EMPTY if slot == "_combat" && mode.attack.is_none() => {
-                    no_active_buffs(&c.data).map_err(at)?;
-                    None
-                }
-                class => {
-                    return Err((
-                        format!("{slot} {class}"),
-                        "require MeleeAttack, RangedAttack, or EmptyAnimatedAbility as Combat without Attack",
-                    ));
-                }
-            };
-            Ok(Some(Slotted {
-                path_id: a.path_id,
-                basic,
-            }))
-        };
-        self.combat = read("_combat", &mode.combat)?;
-        self.attack = read("_attack", &mode.attack)?;
-        if let Some(basic) = self.attack.and_then(|a| a.basic) {
-            search(h, mode, &basic, character)
-                .map_err(|(field, rule)| (format!("_attackTrigger.{field}"), rule))?;
-        }
-        Ok(())
-    }
-
     pub(super) fn graphic(&mut self, h: &Hierarchy<'_>, skin: bool) {
         for c in h.components.values() {
             if matches!(
@@ -443,12 +456,12 @@ impl FighterData {
                 "Torappu.Battle.SingleSpineAnimator" | "Torappu.Battle.CharacterAnimator"
             ) && c.data.bits("_spineScale").ok() != Some(1f32.to_bits())
             {
-                self.reject("_spineScale".into(), "require scale 1");
+                self.reject("_spineScale", "require scale 1");
             }
             if c.name == "Spine.Unity.SkeletonAnimation"
                 && c.data.bits("timeScale").ok() != Some(1f32.to_bits())
             {
-                self.reject("timeScale".into(), "require spine speed 1");
+                self.reject("timeScale", "require spine speed 1");
             }
         }
         let name = if skin { "FaceSwitcher" } else { "Graphic" };
@@ -564,19 +577,27 @@ impl FighterData {
     }
 }
 impl PrefabData {
-    /// Mode 0 as far as a run without a squad needs it.
-    pub(in crate::stage) fn check_combat(&self, key: &str) -> Result<()> {
-        self.modes(key)?;
+    /// The abilities of one mode, if a run can execute them. Only mode 0 is ever active.
+    pub(in crate::stage) fn slots(&self, key: &str, mode: usize) -> Result<Slots> {
+        self.graph(key)?;
         let f = &self.fighters[key];
-        if let Some((field, rule)) = &f.invalid {
+        if let Some((field, rule)) = f.invalid {
             return Err(self.reject(key, field, rule));
         }
-        let mut basics = [f.combat, f.attack]
-            .into_iter()
-            .flatten()
-            .filter_map(|s| s.basic)
-            .peekable();
-        if basics.peek().is_some() {
+        let slots = f.modes[mode]
+            .as_ref()
+            .map_err(|(field, rule)| self.reject(key, &format!("_modes[{mode}].{field}"), rule))?;
+        for projectile in slots.basics().filter_map(|b| b.projectile) {
+            self.flight(key, projectile)?;
+        }
+        Ok(*slots)
+    }
+
+    /// Mode 0 as far as a run without a squad needs it.
+    pub(in crate::stage) fn check_combat(&self, key: &str) -> Result<Slots> {
+        let slots = self.slots(key, 0)?;
+        let f = &self.fighters[key];
+        if slots.basics().next().is_some() {
             if let Some((field, rule)) = f.clip.invalid {
                 return Err(self.reject(key, field, rule));
             }
@@ -586,13 +607,10 @@ impl PrefabData {
                 }
             }
         }
-        for projectile in basics.filter_map(|b| b.projectile) {
-            self.flight(key, projectile)?;
-        }
-        Ok(())
+        Ok(slots)
     }
 
-    fn reject(&self, key: &str, field: &str, rule: &'static str) -> LoadError {
+    pub(in crate::stage) fn reject(&self, key: &str, field: &str, rule: &'static str) -> LoadError {
         unsupported(&self.manifest, &format!("{key}.{field}"), rule)
     }
 
@@ -606,18 +624,18 @@ impl PrefabData {
 
     /// Mode 0 for a run with a squad.
     pub(in crate::stage) fn combat(&self, key: &str, character: bool) -> Result<Combat> {
-        self.check_combat(key)?;
+        let slots = self.check_combat(key)?;
         let f = &self.fighters[key];
-        let (slot, used) = match (f.combat, f.attack) {
+        let (slot, used) = match (slots.combat, slots.attack) {
             (Some(c), Some(a)) if c.path_id != a.path_id => {
-                let slots = format!("_combat [0,{}] and _attack [0,{}]", c.path_id, a.path_id);
+                let field = format!("_combat [0,{}] and _attack [0,{}]", c.path_id, a.path_id);
                 return Err(self.reject(
                     key,
-                    &slots,
+                    &field,
                     "require one ability in both slots; different abilities are unsupported with a squad",
                 ));
             }
-            (_, Some(a)) if character || f.combat.is_some() => ("_attack", a),
+            (_, Some(a)) if character || slots.combat.is_some() => ("_attack", a),
             (Some(c), None) if !character => ("_combat", c),
             _ if character => {
                 return Err(self.reject(key, "_attack", "require an Attack ability"));
@@ -636,7 +654,7 @@ impl PrefabData {
                 .basic
                 .map(|b| self.attack(key, slot, f, b))
                 .transpose()?,
-            searches: f.attack.is_some(),
+            searches: slots.attack.is_some(),
         })
     }
 

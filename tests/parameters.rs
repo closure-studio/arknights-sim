@@ -2,7 +2,7 @@ mod common;
 
 use arknights_sim::stage::{
     Blackboard, BlackboardValue as V, EnemyLayer, EnemyParameters, GameData, GridPosition, Input,
-    Member, MemberParameters, Operation, Run, Source,
+    Member, MemberParameters, Operation, Parameters, Run, Source, UnitRef,
 };
 use common::{CUT, DB, ID, LEVEL, MIRROR, PREFABS, Root, SLIME};
 use serde_json::{Value, json};
@@ -51,12 +51,25 @@ fn silverash(skill: i32) -> Member {
     member(SILVERASH, 2, 90, skill, 10)
 }
 
+fn parameters(data: &GameData, m: &Member) -> Result<MemberParameters, String> {
+    let unit = data.assemble(&PREFABS, UnitRef::Member(m));
+    match unit.map_err(|e| e.to_string())?.parameters {
+        Parameters::Member(p) => Ok(p),
+        other => panic!("{other:?}"),
+    }
+}
+
 fn read(cut: &Value, m: &Member) -> Result<MemberParameters, String> {
     let root = Root::write(cut);
-    GameData::open(&root.0)
-        .unwrap()
-        .member_parameters(m)
-        .map_err(|e| e.to_string())
+    parameters(&GameData::open(&root.0).unwrap(), m)
+}
+
+fn enemy_parameters(data: &GameData, unit: UnitRef<'_>) -> Result<EnemyParameters, String> {
+    let unit = data.assemble(&PREFABS, unit);
+    match unit.map_err(|e| e.to_string())?.parameters {
+        Parameters::Enemy(p) => Ok(p),
+        other => panic!("{other:?}"),
+    }
 }
 
 fn enemy(value: Value) -> Result<EnemyParameters, String> {
@@ -66,10 +79,11 @@ fn enemy(value: Value) -> Result<EnemyParameters, String> {
     let mut cut = CUT.clone();
     cut[DB]["enemies"][0]["value"] = value;
     let root = Root::write(&cut);
-    GameData::open(&root.0)
-        .unwrap()
-        .enemy_parameters(SLIME, level as i32)
-        .map_err(|e| e.to_string())
+    let level = level as i32;
+    enemy_parameters(
+        &GameData::open(&root.0).unwrap(),
+        UnitRef::Enemy { key: SLIME, level },
+    )
 }
 
 fn board(entries: &[(&str, V)]) -> Vec<(String, V)> {
@@ -96,7 +110,7 @@ fn load(m: Member) -> Result<Run, String> {
 
 #[test]
 fn silverash_reports_parameters_but_does_not_load() {
-    let p = MIRROR.member_parameters(&silverash(2)).unwrap();
+    let p = parameters(&MIRROR, &silverash(2)).unwrap();
     let skill = p.skill.unwrap();
     assert_eq!(skill.duration, 30.);
     assert_eq!(skill.range_id.as_deref(), Some("3-7"));
@@ -114,13 +128,10 @@ fn silverash_reports_parameters_but_does_not_load() {
             ("def", V::Number(-0.7)),
             ("atk", V::Number(2.)),
             ("attack@max_target", V::Number(6.)),
+            ("duration", V::Number(30.)),
         ])
     );
     assert_eq!(all.get("max_target"), None);
-    assert_eq!(
-        all.attack().entries(),
-        board(&[("max_target", V::Number(6.))])
-    );
     // The second talent has an empty board, which is not a missing talent.
     assert_eq!(p.talents.len(), 2);
     assert_eq!(p.talents[1].board.blackboard, Blackboard::default());
@@ -152,10 +163,21 @@ fn skill_levels_count_from_one_and_keep_a_null_range() {
 }
 
 #[test]
+fn a_skill_duration_replaces_its_entry_unless_negative() {
+    for (duration, expected) in [(-1., 4.), (-2e-5, 4.), (-1e-5, -1e-5), (0., 0.), (9., 9.)] {
+        let mut cut = FIXTURE.clone();
+        let level = &mut cut[SKILLS]["skchr_spot_1"]["levels"][0];
+        level["duration"] = json!(duration);
+        level["blackboard"] = json!([{"key": "duration", "value": 4}]);
+        let skill = read(&cut, &member(SPOT, 0, 1, 0, 1)).unwrap().skill;
+        let board = skill.unwrap().board.blackboard;
+        assert_eq!(board.entries(), [("duration".into(), V::Number(expected))]);
+    }
+}
+
+#[test]
 fn equal_keys_of_different_sources_stay_apart() {
-    let p = MIRROR
-        .member_parameters(&member(SPOT, 1, 55, 0, 7))
-        .unwrap();
+    let p = parameters(&MIRROR, &member(SPOT, 1, 55, 0, 7)).unwrap();
     assert_eq!(p.skill.unwrap().duration, 25.);
     assert_eq!(
         p.talents[0].board.blackboard.get("duration"),
@@ -234,11 +256,6 @@ fn missing_zero_and_string_values_are_distinct() {
     assert_eq!(b.get("missing"), None);
     assert_eq!(b.get("ZERO"), Some(&V::Number(0.)));
     assert_eq!(b.get("empty"), Some(&V::Number(2.)));
-    // The prefix is case-sensitive; stripped keys are stored in lower case.
-    assert_eq!(
-        b.attack().entries(),
-        board(&[("name", V::String("x".into()))])
-    );
     for (entry, text) in [
         (json!({"key": "a"}), "blackboard[0].value: expected"),
         (
@@ -261,25 +278,11 @@ fn missing_zero_and_string_values_are_distinct() {
 }
 
 #[test]
-fn mixed_case_keys_replace_on_assign_and_are_ambiguous_in_one_table_row() {
+fn keys_that_differ_only_in_case_are_ambiguous_in_one_table_row() {
     let mut cut = FIXTURE.clone();
-    let m = member(SPOT, 1, 1, 0, 1);
-    cut[SKILLS]["skchr_spot_1"]["levels"][0]["blackboard"] =
-        json!([{"key": "new", "value": 1}, {"key": "PROB", "valueStr": "x"}]);
-    let p = read(&cut, &m).unwrap();
-    let mut slot = p.talents[0].board.blackboard.clone();
-    slot.assign(&p.skill.unwrap().board.blackboard);
-    assert_eq!(
-        slot.entries(),
-        board(&[
-            ("PROB", V::String("x".into())),
-            ("duration", V::Number(3.)),
-            ("new", V::Number(1.)),
-        ])
-    );
     cut[SKILLS]["skchr_spot_1"]["levels"][0]["blackboard"] =
         json!([{"key": "atk", "value": 1}, {"key": "ATK", "value": 2}]);
-    let error = read(&cut, &m).unwrap_err();
+    let error = read(&cut, &member(SPOT, 1, 1, 0, 1)).unwrap_err();
     assert!(
         error.contains("skchr_spot_1.levels[0].blackboard[ATK]: require"),
         "{error}"
@@ -319,7 +322,10 @@ fn enemy_layers_append_changed_keys_and_merge_skill_boards() {
         json!({"prefabKey": key, "priority": priority, "cooldown": 2.5, "initCooldown": 1,
                "spCost": 3, "blackboard": board})
     };
-    let layer = |level: i32, talent: Value, skills: Value| json!({"level": level, "enemyData": {"talentBlackboard": talent, "skills": skills}});
+    let layer = |level: i32, talent: Value, skills: Value| {
+        json!({"level": level, "enemyData": {
+        "prefabKey": {"m_defined": false, "m_value": null}, "talentBlackboard": talent, "skills": skills}})
+    };
     let p = enemy(json!([
         layer(
             0,
@@ -339,7 +345,8 @@ fn enemy_layers_append_changed_keys_and_merge_skill_boards() {
         ),
     ]))
     .unwrap();
-    let talent = p.talent.unwrap();
+    assert_eq!(p.prefab_key, SLIME);
+    let talent = p.talent;
     assert_eq!(
         talent.source,
         Source::EnemyTalent {
@@ -394,7 +401,8 @@ fn enemy_layers_append_changed_keys_and_merge_skill_boards() {
 #[test]
 fn enemy_levels_apply_up_to_an_existing_level() {
     for (level, cooldown, max) in [(0, 30., 2.), (1, 21., 3.)] {
-        let p = MIRROR.enemy_parameters("enemy_1505_frstar", level).unwrap();
+        let key = "enemy_1505_frstar";
+        let p = enemy_parameters(&MIRROR, UnitRef::Enemy { key, level }).unwrap();
         let shield = p
             .skills
             .iter()
@@ -409,7 +417,7 @@ fn enemy_levels_apply_up_to_an_existing_level() {
         ("enemy_1505_frstar", -1),
         ("other", 0),
     ] {
-        let error = MIRROR.enemy_parameters(key, level).unwrap_err().to_string();
+        let error = enemy_parameters(&MIRROR, UnitRef::Enemy { key, level }).unwrap_err();
         assert!(error.contains(DB) && error.contains("require"), "{error}");
     }
 }
@@ -432,11 +440,12 @@ fn stage_overrides_are_their_own_layer_and_stay_inadmissible() {
     let layers = |cut: &Value| {
         let root = Root::write(cut);
         assert!(root.load(&PREFABS).is_err());
-        let p = GameData::open(&root.0)
-            .unwrap()
-            .stage_enemy_parameters(ID, SLIME)
-            .unwrap();
-        match p.talent.unwrap().source {
+        let unit = UnitRef::StageEnemy {
+            stage_id: ID,
+            key: SLIME,
+        };
+        let p = enemy_parameters(&GameData::open(&root.0).unwrap(), unit).unwrap();
+        match p.talent.source {
             Source::EnemyTalent { layers, .. } => layers,
             other => panic!("{other:?}"),
         }

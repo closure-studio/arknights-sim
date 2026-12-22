@@ -2,7 +2,7 @@ mod common;
 
 use arknights_sim::stage::{
     Ability, GameData, GridPosition, Input, LoadError, Member, Operation, PrefabData,
-    ReferenceError, ReferenceProblem, Run, UnitMode,
+    ReferenceError, ReferenceProblem, Run, UnitMode, UnitRef,
 };
 use arknights_sim::trace::Event;
 use common::{CUT, DB, ID, LEVEL, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SLIME, export, replay};
@@ -100,6 +100,7 @@ fn squad(character: &str, tile: GridPosition, frame: u32) -> Input {
             favor: 0,
             potential: 0,
             skill: -1,
+            skill_level: 0,
         }],
         operations: vec![Operation {
             stamp: (frame as f32 / 30.).to_bits(),
@@ -506,4 +507,81 @@ fn an_enemy_without_an_attack_slot_never_attacks_from_move() {
     assert!(events().any(|e| matches!(e, Event::Spawn { .. })));
     // ATTACK is state 2; only a move search enters it.
     assert!(!events().any(|e| matches!(e, Event::EnemyState { to: 2, .. })));
+}
+
+#[test]
+fn talent_switches_in_the_prefab_decide_who_takes_part() {
+    let mut r = record("character", SPOT);
+    let mut objects = r.as_array().unwrap().iter();
+    let at = objects
+        .position(|o| o[1] == "Torappu.Battle.Talent")
+        .unwrap();
+    *field(&mut r[at], "_checkValidBySkillIndex") = json!([0]);
+    *field(&mut r[at], "_overwriteTalentKey") = json!("1");
+    *field(&mut r[at], "_attackBlackboardModeIndex") = json!(1);
+    let mut m = squad(SPOT, GROUND, 30).squad.remove(0);
+    (m.phase, m.level) = (1, 1);
+    // Each switch joins the talent's board with the skill's.
+    for switch in [
+        "_influenceSkillBlackboard",
+        "_applyTalentScale",
+        "_applyBlackboardBySkill",
+        "_applyStrBlackboardBySkill",
+    ] {
+        let mut r = r.clone();
+        *field(&mut r[at], switch) = json!(1);
+        let (_root, data) = edited(&[SLIME], "character", SPOT, &r);
+        (m.skill, m.skill_level) = (-1, 0);
+        let unit = MIRROR.assemble(&data, UnitRef::Member(&m)).unwrap();
+        assert!(unit.talents.is_empty() && unit.unresolved.is_empty());
+
+        (m.skill, m.skill_level) = (0, 1);
+        let unit = MIRROR.assemble(&data, UnitRef::Member(&m)).unwrap();
+        assert_eq!(unit.talents[0].definition.attack_modes, [1]);
+        let errors: Vec<_> = unit.unresolved.iter().map(|e| e.to_string()).collect();
+        let expected = format!("{switch}: require 0 beside a skill");
+        assert!(errors.iter().any(|e| e.contains(&expected)), "{errors:?}");
+    }
+}
+
+#[test]
+fn units_of_one_key_share_configuration_but_not_battle_state() {
+    let modes = |_| {
+        let unit = UnitRef::Enemy {
+            key: SLIME,
+            level: 0,
+        };
+        let unit = MIRROR.assemble(&PREFABS, unit).unwrap();
+        Arc::clone(unit.modes[0].definition.combat.as_ref().unwrap())
+    };
+    let [a, b] = [0, 1].map(modes);
+    assert!(Arc::ptr_eq(&a, &b));
+
+    let input = squad(SPOT, GridPosition { row: 2, col: 2 }, 160);
+    let run = Run::load(&MIRROR, ID, &PREFABS, &input).unwrap();
+    let mut battle = replay::recorded(Arc::new(run), 0);
+    replay::advance_to(&mut battle, 2300);
+    let mut slimes = BTreeMap::<u32, Vec<i64>>::new();
+    for r in battle.trace().unwrap() {
+        match &r.event {
+            Event::Spawn {
+                uid, prefab_key, ..
+            } if prefab_key == SLIME => {
+                slimes.insert(*uid, Vec::new());
+            }
+            Event::Damage { uid, before, .. } => {
+                if let Some(hits) = slimes.get_mut(uid) {
+                    hits.push(*before);
+                }
+            }
+            _ => {}
+        }
+    }
+    let hit: Vec<_> = slimes.values().filter(|h| h.len() > 1).collect();
+    assert!(hit.len() > 1, "{slimes:?}");
+    // Each starts at full HP although an earlier one was already damaged.
+    assert!(
+        hit.iter().all(|h| h[0] == hit[0][0] && h[1] < h[0]),
+        "{slimes:?}"
+    );
 }
