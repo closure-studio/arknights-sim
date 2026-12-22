@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_1010_demon_SkeletonData","pathID":-2186287270104982945},
+"skeletonJSON":{"name":"enemy_1010_demon.skel","pathID":5202887428704756268},
+"hash":"G5XGL0zuEbXxcek0lX1jrk5EsGM",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc00000",[["3f666666","OnAttack"]]],
+["Attack_End","3f000000",[]],
+["Attack_Idle","3f800000",[]],
+["Attack_NoPre","3f8ccccd",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move_Loop","3fd55555",[]]
+]
+}

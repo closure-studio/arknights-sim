@@ -433,8 +433,8 @@ fn a_mode_a_squad_run_cannot_execute_says_why() {
         ),
         ("enemy_1031_mrogue", "_combat._damageType: require 1"),
         (
-            "enemy_1011_wizard_2",
-            "SkeletonAnimation [0,-6930402759523612177].skeletonDataAsset [3,1700491906045066948]: require",
+            "enemy_1043_zomsbr_2",
+            "SkeletonAnimation [0,-7520472027467777466].skeletonDataAsset [4,5324220112008395432]: require",
         ),
     ] {
         let unit = enemy(key);
@@ -448,12 +448,12 @@ fn a_mode_a_squad_run_cannot_execute_says_why() {
 
 #[test]
 fn missing_animation_resources_are_named_where_they_are_referred_to() {
-    let skeleton = "SkeletonAnimation [0,7290594940227027724].skeletonDataAsset \
-                    [3,-2186287270104982945]: require this SkeletonDataAsset";
+    let skeleton = "SkeletonAnimation [0,-7520472027467777466].skeletonDataAsset \
+                    [4,5324220112008395432]: require this SkeletonDataAsset";
     let bake = "BakeMuzzleData: require this bake record";
     for (key, expected) in [
         (SLIME, vec![]),
-        ("enemy_1010_demon", vec![skeleton]),
+        ("enemy_1043_zomsbr_2", vec![skeleton]),
         // Refers to the skeleton of enemy_1006_shield, which has a record.
         ("enemy_5034_dqield", vec![bake]),
         ("enemy_1032_katar", vec!["skeletonDataAsset [", bake]),

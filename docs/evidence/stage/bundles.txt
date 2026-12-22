@@ -58,4 +58,5 @@ charpack/char_284_spot.7f1d62.ab 21288 c6fcd3a425e5028a13e3cd2b0bb0d698
 charpack/char_381_bubble.35f26b.ab 21434 bfdc0845de9e278bbe755c6e152a970b
 charpack/char_501_durin.e27064.ab 19215 979df7c84a8f95e72bc35cb1792f0a09
 charpack/char_503_rang.140436.ab 19714 3b4894214a0f853f9a337080e3d1c83c
+refs/arts/enm_art_3.ef56cc.ab 1853191 5f390dd1b024e90395aad212579bfec7
 refs/arts/enm_art_base_0.d1bf1d.ab 2042091 589c25c936bfa44931ec36f8267ff8ea

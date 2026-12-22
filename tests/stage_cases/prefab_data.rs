@@ -607,7 +607,7 @@ const ASSETS: [(AssetKind, &str, &str, usize); 5] = [
     (AssetKind::Character, "character", "char_284_spot", 4),
     (AssetKind::Projectile, "projectile", "projectile_spot", 7),
     (AssetKind::Skin, "skin", "char_284_spot_defaultskin", 4),
-    (AssetKind::Spine, "spine", SPOT_SPINE, 21),
+    (AssetKind::Spine, "spine", SPOT_SPINE, 27),
 ];
 
 #[test]
