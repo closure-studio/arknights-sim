@@ -1,4 +1,4 @@
-use super::prefab::{Component, Enemy, Hierarchy, Kind, Node, Prefab};
+use super::prefab::{BattleSide, Component, Enemy, Hierarchy, Kind, Node, Prefab};
 use std::collections::BTreeSet;
 
 // Signed zeros distinguish signatures, unlike the identity checks on transforms.
@@ -48,7 +48,7 @@ const WITNESSED_TILES: [&str; 9] = [
 ];
 
 /// Enemy admission rules in check order. A rejection names its first failing rule by 1-based id.
-pub const ADMISSION_RULES: [&str; 19] = [
+pub const ADMISSION_RULES: [&str; 20] = [
     "require Enemy and MoveController only",
     "require CircleCollider2D and Rigidbody2D only",
     "root must be active",
@@ -68,6 +68,7 @@ pub const ADMISSION_RULES: [&str; 19] = [
     "require all positions zero and identity rotation and scale",
     "require a replayed constants signature",
     "require replayed component classes only",
+    "initial battle side must be enemy",
 ];
 
 pub(super) struct Rejection {
@@ -255,6 +256,7 @@ fn signature(r: &Root<'_>, [x, y, _]: [u32; 3]) -> Result<Prefab, Rejection> {
         return Err(reject("signature", 18));
     }
     Ok(Prefab {
+        side: r.unit.side,
         volume: r.unit.block,
         steering_factor: f32::from_bits(r.steering),
         max_steering_force: f32::from_bits(r.force),
@@ -271,6 +273,9 @@ pub(super) fn enemy(h: &Hierarchy<'_>) -> Result<Prefab, Rejection> {
     let classes: BTreeSet<_> = h.components.values().map(|c| c.name).collect();
     if let Some(class) = classes.iter().find(|c| !REPLAYED_CLASSES.contains(c)) {
         return Err(reject(&format!("components {class}"), 19));
+    }
+    if prefab.side != BattleSide::Enemy {
+        return Err(reject("_sideTypeIndex", 20));
     }
     Ok(prefab)
 }

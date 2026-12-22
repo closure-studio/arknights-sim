@@ -5,8 +5,16 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BattleSide {
+    Ally,
+    Enemy,
+    Neutral,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Prefab {
+    pub(crate) side: BattleSide,
     pub(crate) volume: i32,
     pub(crate) steering_factor: f32,
     pub(crate) max_steering_force: f32,
@@ -453,6 +461,7 @@ impl<'a, 'p> Slot<'a, 'p> {
 }
 
 pub(super) struct Enemy {
+    pub side: BattleSide,
     pub animator: Option<usize>,
     pub delay: u32,
     pub only_delay_on_tile_start: u8,
@@ -540,6 +549,16 @@ impl<'a> PrefabObject<'a> {
                 Kind::Skeleton(file, id)
             }
             "Torappu.Battle.Enemy" => Kind::Enemy(Enemy {
+                // Prefab indices 0/1/2 map to native masks 1/2/4: index 2 is neutral, mask 2 is enemy.
+                side: {
+                    let side = d.get("_sideTypeIndex")?;
+                    match side.typed("int")?.int()? {
+                        0 => BattleSide::Ally,
+                        1 => BattleSide::Enemy,
+                        2 => BattleSide::Neutral,
+                        _ => return Err(side.field.shape("side index 0, 1 or 2")),
+                    }
+                },
                 animator: d.get("_animator")?.local(ids)?,
                 delay: d.bits("_delayToBorn")?,
                 only_delay_on_tile_start: d.flag("_onlyDelayToBornOnTileStart")?,
@@ -718,4 +737,27 @@ fn hierarchy<'a>(root: Field<'a>, schema: &BTreeMap<&str, Type<'a>>) -> Result<H
         return Err(root.shape("one connected GameObject hierarchy"));
     }
     Ok(h)
+}
+
+#[test]
+fn real_enemy_prefabs_decode_initial_side() {
+    let dir = Path::new("prefab_data");
+    let file = dir.join("schema.json");
+    let types = read::json(&file).unwrap();
+    let schema = schema(Field::root(&file, &types)).unwrap();
+    for (key, expected) in [
+        ("enemy_1007_slime", BattleSide::Enemy),
+        ("enemy_3001_upeopl", BattleSide::Neutral),
+        ("enemy_3004_speople", BattleSide::Neutral),
+        ("enemy_1313_wdfmr", BattleSide::Enemy),
+    ] {
+        let file = dir.join(format!("enemy/{key}.json"));
+        let record = read::json(&file).unwrap();
+        let h = hierarchy(Field::root(&file, &record), &schema).unwrap();
+        let side = h.components.values().find_map(|c| match &c.kind {
+            Kind::Enemy(unit) if c.owner == 0 => Some(unit.side),
+            _ => None,
+        });
+        assert_eq!(side, Some(expected), "{key}");
+    }
 }

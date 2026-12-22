@@ -1,6 +1,6 @@
 mod common;
 
-use arknights_sim::stage::{AssetKind, LoadError, PrefabData};
+use arknights_sim::stage::{ADMISSION_RULES, AssetKind, LoadError, PrefabData};
 use common::export::{duplicate_root_component, export, replace, save};
 use common::{PREFAB_DIR, fnv1a64};
 use common::{PREFABS, Root, SABER, SLIME};
@@ -12,7 +12,7 @@ fn admitted_keys_and_first_failures_match_the_census() {
     let keys: Vec<_> = PREFABS.enemy_keys().collect();
     assert_eq!(keys.len(), 2245);
     assert!(keys.windows(2).all(|w| w[0] < w[1]));
-    let mut failures = [0; 19];
+    let mut failures = [0; ADMISSION_RULES.len()];
     let mut admitted = Vec::new();
     for key in keys {
         match PREFABS.admit_enemy(key) {
@@ -25,7 +25,7 @@ fn admitted_keys_and_first_failures_match_the_census() {
     assert_eq!(
         failures,
         [
-            317, 7, 7, 3, 0, 145, 0, 4, 40, 9, 135, 3, 17, 41, 11, 0, 1, 189, 1187
+            317, 7, 7, 3, 0, 145, 0, 4, 40, 9, 135, 3, 17, 41, 11, 0, 1, 189, 1187, 0
         ]
     );
 }
@@ -97,6 +97,45 @@ const CLASSES: usize = 19;
 const SIGNATURE: usize = 18;
 const DELAY: usize = 6;
 const MOUNT: usize = 15;
+
+fn side_index() -> usize {
+    let schema: Value =
+        serde_json::from_slice(&fs::read(format!("{PREFAB_DIR}/schema.json")).unwrap()).unwrap();
+    let enemy = schema
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|ty| ty["type"] == "Torappu.Battle.Enemy")
+        .unwrap();
+    enemy["tree"][3]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|field| field[1] == "_sideTypeIndex")
+        .unwrap()
+}
+
+#[test]
+fn invalid_side_is_a_record_error() {
+    let index = side_index();
+    let mut record = saber();
+    for value in [json!(-1), json!(3), json!(4), json!("1")] {
+        record[2][2][index] = value;
+        record_shape(&record, "objects[2].Torappu.Battle.Enemy._sideTypeIndex");
+    }
+    record[2][2].as_array_mut().unwrap().truncate(index);
+    record_shape(&record, "objects[2].Torappu.Battle.Enemy._sideTypeIndex");
+}
+
+#[test]
+fn unsupported_side_fails_rule_20() {
+    let index = side_index();
+    let mut record = saber();
+    for side in [0, 2] {
+        record[2][2][index] = json!(side);
+        rejects_edit(&record, "_sideTypeIndex", 20);
+    }
+}
 
 #[test]
 fn real_rejections_name_the_first_failing_column_and_class() {
