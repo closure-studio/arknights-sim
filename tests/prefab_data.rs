@@ -25,7 +25,7 @@ fn admitted_keys_and_first_failures_match_the_census() {
     assert_eq!(
         failures,
         [
-            317, 7, 7, 3, 0, 145, 0, 4, 40, 9, 135, 3, 17, 41, 11, 0, 1, 189, 1187, 0
+            317, 7, 7, 3, 0, 145, 0, 4, 40, 9, 135, 3, 17, 41, 11, 0, 1, 189, 1187, 0, 0
         ]
     );
 }
@@ -98,7 +98,7 @@ const SIGNATURE: usize = 18;
 const DELAY: usize = 6;
 const MOUNT: usize = 15;
 
-fn side_index() -> usize {
+fn enemy_field(name: &str) -> usize {
     let schema: Value =
         serde_json::from_slice(&fs::read(format!("{PREFAB_DIR}/schema.json")).unwrap()).unwrap();
     let enemy = schema
@@ -111,13 +111,13 @@ fn side_index() -> usize {
         .as_array()
         .unwrap()
         .iter()
-        .position(|field| field[1] == "_sideTypeIndex")
+        .position(|field| field[1] == name)
         .unwrap()
 }
 
 #[test]
 fn invalid_side_is_a_record_error() {
-    let index = side_index();
+    let index = enemy_field("_sideTypeIndex");
     let mut record = saber();
     for value in [json!(-1), json!(3), json!(4), json!("1")] {
         record[2][2][index] = value;
@@ -129,11 +129,61 @@ fn invalid_side_is_a_record_error() {
 
 #[test]
 fn unsupported_side_fails_rule_20() {
-    let index = side_index();
+    let index = enemy_field("_sideTypeIndex");
     let mut record = saber();
     for side in [0, 2] {
         record[2][2][index] = json!(side);
         rejects_edit(&record, "_sideTypeIndex", 20);
+    }
+}
+
+#[test]
+fn special_block_configuration_fails_rule_21() {
+    let yin_yang = json!([["buff_yin", "buff_yin"], ["buff_yang", "buff_yang"]]);
+    for (field, value) in [
+        ("_specificBlockMask", json!(2)),
+        ("_ignoreBlockMode", json!(1)),
+        ("_specialBlockCondition", json!([1, yin_yang, []])),
+        (
+            "_specialBlockCondition",
+            json!([3, [], ["SANDBOX_FACTORY"]]),
+        ),
+        ("_specialBlockCondition", json!([1, [], []])),
+        ("_specialBlockCondition", json!([0, yin_yang, []])),
+        (
+            "_specialBlockCondition",
+            json!([0, [], ["SANDBOX_FACTORY"]]),
+        ),
+    ] {
+        let mut record = saber();
+        record[2][2][enemy_field(field)] = value;
+        rejects_edit(&record, field, 21);
+    }
+}
+
+#[test]
+fn malformed_block_configuration_is_a_record_error() {
+    for (field, value, member) in [
+        ("_specificBlockMask", json!("0"), ""),
+        ("_ignoreBlockMode", json!(256), ""),
+        ("_specialBlockCondition", json!(["0", [], []]), "._type"),
+        (
+            "_specialBlockCondition",
+            json!([0, 0, []]),
+            "._buffKeyPairs",
+        ),
+        ("_specialBlockCondition", json!([0, []]), "._filterTags"),
+    ] {
+        let mut record = saber();
+        record[2][2][enemy_field(field)] = value;
+        let path = format!("objects[2].Torappu.Battle.Enemy.{field}");
+        record_shape(&record, &format!("{path}{member}"));
+        record[2][2]
+            .as_array_mut()
+            .unwrap()
+            .truncate(enemy_field(field));
+        // A shorter record also lacks later fields; the first one read is reported.
+        record_shape(&record, &path);
     }
 }
 

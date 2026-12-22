@@ -438,6 +438,15 @@ impl<'a, 'p> Slot<'a, 'p> {
         }
     }
 
+    // Leftover lists count as configured, even with `_type` 0.
+    fn default_block_condition(&self) -> Result<bool> {
+        let condition = self.get("_specialBlockCondition")?;
+        let default_type = condition.get("_type")?.typed("int")?.int()? == 0;
+        let pairs = condition.get("_buffKeyPairs")?.elements()?.count();
+        let tags = condition.get("_filterTags")?.elements()?.count();
+        Ok(default_type && pairs == 0 && tags == 0)
+    }
+
     fn pointer(&self) -> Result<(i32, i64)> {
         if !self.node[0]
             .as_str()
@@ -467,6 +476,9 @@ impl<'a, 'p> Slot<'a, 'p> {
 
 pub(super) struct Enemy {
     pub side: BattleSide,
+    pub default_block_condition: bool,
+    pub ignore_block_mode: u8,
+    pub specific_block_mask: i32,
     pub animator: Option<usize>,
     pub delay: u32,
     pub only_delay_on_tile_start: u8,
@@ -555,6 +567,9 @@ impl<'a> PrefabObject<'a> {
             }
             "Torappu.Battle.Enemy" => Kind::Enemy(Enemy {
                 side: d.side()?,
+                default_block_condition: d.default_block_condition()?,
+                ignore_block_mode: d.flag("_ignoreBlockMode")?,
+                specific_block_mask: d.get("_specificBlockMask")?.typed("int")?.int()?,
                 animator: d.get("_animator")?.local(ids)?,
                 delay: d.bits("_delayToBorn")?,
                 only_delay_on_tile_start: d.flag("_onlyDelayToBornOnTileStart")?,

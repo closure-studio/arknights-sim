@@ -49,7 +49,7 @@ const WITNESSED_TILES: [&str; 9] = [
 ];
 
 /// Enemy admission rules in check order. A rejection names its first failing rule by 1-based id.
-pub const ADMISSION_RULES: [&str; 20] = [
+pub const ADMISSION_RULES: [&str; 21] = [
     "require Enemy and MoveController only",
     "require CircleCollider2D and Rigidbody2D only",
     "root must be active",
@@ -70,6 +70,7 @@ pub const ADMISSION_RULES: [&str; 20] = [
     "require a replayed constants signature",
     "require replayed component classes only",
     "initial battle side must be enemy",
+    "require default block mask, ignoreBlockMode and block condition",
 ];
 
 pub(super) struct Rejection {
@@ -277,6 +278,15 @@ pub(super) fn enemy(h: &Hierarchy<'_>) -> Result<Prefab, Rejection> {
     }
     if prefab.side != BattleSide::Enemy {
         return Err(reject("_sideTypeIndex", 20));
+    }
+    for (passes, column) in [
+        (r.unit.default_block_condition, "_specialBlockCondition"),
+        (r.unit.ignore_block_mode == 0, "_ignoreBlockMode"),
+        (r.unit.specific_block_mask == 0, "_specificBlockMask"),
+    ] {
+        if !passes {
+            return Err(reject(column, 21));
+        }
     }
     Ok(prefab)
 }

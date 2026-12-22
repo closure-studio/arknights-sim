@@ -191,7 +191,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **地块要过两道检查。** `tile/<键>.json` 只有一个节点，除 Transform 外恰有一个 `Torappu.Battle.Tile` 组件，其 `_tileKey` 等于所查的键，`_height`、`_locateHeightOffset` 均为 `00000000`（124 个记录中 38 个）。键还必须在运行时见过：tile_road、tile_floor、tile_wall、tile_forbidden、tile_start、tile_end、tile_flystart、tile_fence、tile_empty。缺记录报 `require a tile prefab`；两项任一失败均报关卡的 `mapData.tiles[].tileKey`；例如 tile_hole 的类是 HoleTile，tile_telin 则缺见证。参考局未用 tile_fence（`src/stage/admission.rs` 的 `tile`）。
 
-### 敌人的 20 项准入规则
+### 敌人的 21 项准入规则
 
 `PrefabData::open` 对每个敌人记录按下表顺序取首个失败项，`admit_enemy` 和 `Stage::load` 报出该项。末列是普查的**首错**行数，不是各项违规总数（`src/stage/admission.rs` 的 `enemy`）。
 
@@ -217,10 +217,11 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 18 | signature | 常量组合是 `REPLAYED_SIGNATURES` 中的一项 | 189 |
 | 19 | components | 类集合为 `REPLAYED_CLASSES` 的子集 | 1,187 |
 | 20 | _sideTypeIndex | 初始战斗阵营为敌方（索引 1） | 0 |
+| 21 | _specialBlockCondition、_ignoreBlockMode、_specificBlockMask | 特殊阻挡配置均为默认值：`[0, [], []]`、0、0；类型 0 带残留列表也不通过 | 0 |
 
-按 schema 字段名读取 `Torappu.Battle.Enemy._sideTypeIndex`，整数索引 0、1、2 分别表示友方、敌方、中立。缺字段、类型错误或索引越界在导入时报 `Shape`；友方和中立可解析，但不准入。
+按 schema 字段名读取 `Torappu.Battle.Enemy._sideTypeIndex`，整数索引 0、1、2 分别表示友方、敌方、中立。缺字段、类型错误或索引越界在导入时报 `Shape`；友方和中立可解析，但不准入。规则 21 的三个字段同样按名读取，缺失或类型错误报 `Shape`；不模拟其阻挡条件。
 
-缺记录报 `Unsupported`，文件为 `<dir>/manifest.json`，路径 `enemy <prefabKey>`，规则为 `SPAWN requires an enemy prefab`。其余拒绝报 `LoadError::Admission { file, path, rule }`：文件为 `<dir>/enemy/<prefabKey>.json`，`rule` 是上表的规则号，文字取自 `stage::ADMISSION_RULES`；规则 1–17 在路径后追加列名，18 追加 `signature`，19 追加 `components <按 ASCII 排序首个未见的类>`，20 追加 `_sideTypeIndex`（`src/stage/admission.rs` 的 `ADMISSION_RULES`；`src/stage/prefab.rs` 的 `PrefabData::enemy`）。
+缺记录报 `Unsupported`，文件为 `<dir>/manifest.json`，路径 `enemy <prefabKey>`，规则为 `SPAWN requires an enemy prefab`。其余拒绝报 `LoadError::Admission { file, path, rule }`：文件为 `<dir>/enemy/<prefabKey>.json`，`rule` 是上表的规则号，文字取自 `stage::ADMISSION_RULES`；规则 1–17 在路径后追加列名，18 追加 `signature`，19 追加 `components <按 ASCII 排序首个未见的类>`，20 追加 `_sideTypeIndex`，21 追加上表所列三个字段中首个非默认的字段名（`src/stage/admission.rs` 的 `ADMISSION_RULES`；`src/stage/prefab.rs` 的 `PrefabData::enemy`）。
 
 **两个常量取自实际出怪，不是预制体键白名单。** `src/stage/admission.rs` 的 `signature`、`enemy` 使用它们；[tests/stage_replay.rs](../tests/stage_replay.rs) 的 `admitted_signatures_and_components_are_witnessed_by_native_spawns` 从提交参考的 `spawn` 取键，核对准入和见证。扩大常量集合要有新参考局，在同次改动更新测试。`REPLAYED_SIGNATURES` 的共同列为 halfBodyWidth `3e4ccccd`、blockVolume 1、mass `3f800000`、collider `CircleCollider2D:3dcccccd:1`。其余列如下。
 
