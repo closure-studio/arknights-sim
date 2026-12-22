@@ -519,7 +519,7 @@ impl<'a> Lines<'a> {
                 "member card character phase level favor potential skill",
                 |s| {
                     let mut w = s.strip_prefix("member ")?.split(' ');
-                    let m = Member {
+                    let mut m = Member {
                         card: decimal(w.next()?)?,
                         character: token(w.next()?)?.into(),
                         phase: decimal(w.next()?)?,
@@ -527,7 +527,10 @@ impl<'a> Lines<'a> {
                         favor: decimal(w.next()?)?,
                         potential: decimal(w.next()?)?,
                         skill: decimal(w.next()?)?,
+                        skill_level: 0,
                     };
+                    // The header has no level column; every recorded skill is at level 1.
+                    m.skill_level = i32::from(m.skill >= 0);
                     w.next().is_none().then_some(m)
                 },
             )?);

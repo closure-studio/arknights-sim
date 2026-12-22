@@ -1,4 +1,5 @@
 use super::level::{ENEMIES, defined};
+use super::parameters::{Tables, candidates};
 use super::read::{Field, Result, json, shape, unsupported};
 use super::{GameData, GridPosition, PrefabData, Stage};
 use crate::engine::{Fp, Panel};
@@ -20,7 +21,16 @@ pub struct Member {
     pub level: i32,
     pub favor: i32,
     pub potential: u32,
+    /// Index into the character's skills, or -1 for none.
     pub skill: i32,
+    /// mainSkillLvl + specializeLevel, counted from 1; 0 when `skill` is -1.
+    pub skill_level: i32,
+}
+
+impl Member {
+    pub(super) fn reject(&self, file: &Path, field: &str, rule: &'static str) -> super::LoadError {
+        unsupported(file, &format!("squad[{}].{field}", self.card), rule)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -279,39 +289,18 @@ fn bracket<'a>(
     Ok((&rows[lo]["data"], &rows[hi]["data"], t))
 }
 
-fn locked_talents(
-    m: &Member,
-    c: &Value,
-    fail: impl Fn(&str, &'static str) -> super::LoadError,
-) -> Result<()> {
-    let talents = c["talents"]
-        .as_array()
-        .ok_or_else(|| fail("talents", "require a talent array"))?;
-    for (i, talent) in talents.iter().enumerate() {
-        let candidates = talent["candidates"].as_array().ok_or_else(|| {
-            fail(
-                &format!("talents[{i}].candidates"),
-                "require a candidate array",
-            )
-        })?;
-        for (j, candidate) in candidates.iter().enumerate() {
-            let path = format!("talents[{i}].candidates[{j}]");
-            let unlock = &candidate["unlockCondition"];
-            let threshold = |value: &Value, field: &str| {
-                value.as_u64().ok_or_else(|| {
-                    fail(&format!("{path}.{field}"), "require a nonnegative integer")
-                })
-            };
-            let phase = threshold(&unlock["phase"], "unlockCondition.phase")?;
-            let level = threshold(&unlock["level"], "unlockCondition.level")?;
-            let rank = threshold(&candidate["requiredPotentialRank"], "requiredPotentialRank")?;
-            if (m.phase as u64, m.level as u64) >= (phase, level) && u64::from(m.potential) >= rank
-            {
-                return Err(fail(
-                    &path,
-                    "unlocked talent unsupported; require phase/level below unlockCondition or potential below requiredPotentialRank",
-                ));
-            }
+fn locked_talents(m: &Member, talents: &Field<'_>) -> Result<()> {
+    for bundle in talents.indexed()? {
+        let list = Field {
+            path: format!("{}.candidates", bundle.path),
+            value: &bundle.value["candidates"],
+            ..bundle
+        };
+        for candidate in candidates(&list, m)? {
+            candidate.row.require(
+                !candidate.unlocked,
+                "unlocked talent unsupported; require phase/level below unlockCondition or potential below requiredPotentialRank",
+            )?;
         }
     }
     Ok(())
@@ -350,17 +339,17 @@ fn attributes_at(
 
 fn operator(
     m: &Member,
-    table: &Value,
+    tables: &Tables,
     favor: &Value,
     ranges: &Value,
     p: &PrefabData,
     file: &Path,
 ) -> Result<Operator> {
-    let fail = |field: &str, rule| unsupported(file, &format!("squad[{}].{field}", m.card), rule);
+    let fail = |field: &str, rule| m.reject(file, field, rule);
     if m.potential != 0 {
         return Err(fail("potential", "require rank 0"));
     }
-    let c = &table[&m.character];
+    let c = &tables.characters[&m.character];
     let placement = match (c["profession"].as_str(), c["subProfessionId"].as_str()) {
         (Some("CASTER"), Some("corecaster")) | (Some("SNIPER"), Some("fastshot")) => 2,
         (Some("TANK"), Some("guardian" | "protector")) => 1,
@@ -371,16 +360,15 @@ fn operator(
             ));
         }
     };
-    if m.skill != -1 && (m.skill < 0 || c["skills"].get(m.skill as usize).is_none()) {
-        return Err(fail("skill", "require -1 or a valid skill index"));
-    }
-    let phase = c["phases"]
-        .get(m.phase)
-        .ok_or_else(|| fail("phase", "require an existing evolution phase"))?;
-    if !(1..=integer(&phase["maxLevel"], file, "maxLevel")?).contains(&m.level) {
-        return Err(fail("level", "require 1 through phase maxLevel"));
-    }
-    locked_talents(m, c, fail)?;
+    let phase = tables.select(m, file)?.phase;
+    locked_talents(
+        m,
+        &Field {
+            file,
+            path: format!("squad[{}].talents", m.card),
+            value: &c["talents"],
+        },
+    )?;
     if m.favor < 0 {
         return Err(fail("favor", "require nonnegative trust points"));
     }
@@ -537,7 +525,7 @@ impl Run {
         }
         let mut squad: Vec<Operator> = Vec::new();
         if !input.squad.is_empty() {
-            let table = json(&data.root.join("excel/character_table.json"))?;
+            let tables = Tables::open(data, &input.squad)?;
             let favor = json(&data.root.join("excel/favor_table.json"))?;
             let ranges = json(&data.root.join("excel/range_table.json"))?;
             for m in &input.squad {
@@ -553,7 +541,7 @@ impl Run {
                         "require at most 12 distinct operators with unique nonzero cards",
                     ));
                 }
-                squad.push(operator(m, &table, &favor, &ranges, prefabs, &file)?);
+                squad.push(operator(m, &tables, &favor, &ranges, prefabs, &file)?);
             }
         }
         let enemies = stage

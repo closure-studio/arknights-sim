@@ -34,7 +34,7 @@ awk '
 
 | 接口 | 约定 |
 |---|---|
-| `arknights_sim::stage` | `GameData::open` 读取数据根，`PrefabData::open` 读取预制体数据目录。`Stage::load(&data, stage_id, &prefabs)` 返回只读关卡或 `LoadError`。`Run::load(&data, stage_id, &prefabs, &input)` 另解析运行条件。`stage_ids`、`enemy_keys`、`admit_enemy` 供普查，`enemy_record`、`tile_record` 和 `asset_record(AssetKind, key)` 返回记录原文。 |
+| `arknights_sim::stage` | `GameData::open` 读取数据根，`PrefabData::open` 读取预制体数据目录。`Stage::load(&data, stage_id, &prefabs)` 返回只读关卡或 `LoadError`。`Run::load(&data, stage_id, &prefabs, &input)` 另解析运行条件。`stage_ids`、`enemy_keys`、`admit_enemy` 供普查，`member_parameters`、`enemy_parameters` 和 `stage_enemy_parameters` 只解析参数，见「参数来源」，`enemy_record`、`tile_record` 和 `asset_record(AssetKind, key)` 返回记录原文。 |
 | `arknights_sim::engine` | `BattleController::with_global_counter(seed, counter)` 创建控制器。需要轨迹时先 `record_trace()`。第 0 帧在 `on_tick` 外 `start_game(Arc<Run>)`，然后逐帧 `on_tick`，直至 `game().unwrap().result()` 从 `None` 变为 `Some(GameResult::Win)` 或 `Some(GameResult::Lose)`。 |
 | 查询和复制 | `Game` 提供 `stage`、`cost`、`life_point`、`counts` 和 `result`。`enemies()` 按登记表 UID 顺序给出实例和敌人，可查 `prefab_key`、`map_position`、`cursor_index`、`state`（见 `src/entity/enemy.rs` 的 `EnemyState`，停机后为 `None`）。克隆共享关卡，局内状态、回收计数、敌人和已有轨迹各自复制。 |
 | 调用错误 | 重复开局、跑过帧才开局、开局后才请求记录、手动 `recycle(id)` 回收单位槽、终局帧后再 `on_tick` 均 panic。`trace()` 返回已记录的 `arknights_sim::trace::Record` 切片，未请求记录时为 `None`。`trace::replay(&reference, &data, &prefabs)` 按参考头开局并比到首差。 |
@@ -323,7 +323,18 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **输入投影。** 提取器取 manifest 中被至少一条日志操作引用的成员，保持原阵容顺序；未操作的卡不写头，也不写卡牌行。若其状态在 StartGame 后改变则提取失败。未操作任何卡的对局因此为空阵容。原始信赖点由 queue 的 troop 取，时间来自 manifest 的 word，不能用记录末尾的已执行列表替代。预加载临时单位不投影，已有的开局计数器包含加载时消耗的 UID。
 
-**运行准入。** [squad.rs](../src/stage/squad.rs) 在关卡准入之外核对最多 12 张不同卡、职业分支（corecaster、fastshot、guardian、protector）、阶段、等级、零潜能、无已解锁天赋（逐项检查 `talents[].candidates[]`，阶段和等级按先后顺序比较，达到 `unlockCondition` 且潜能达到 `requiredPotentialRank` 即拒绝）、默认皮肤和正反两面的本地骨架与 Start 动画。只接受严格递增的正时间戳、地图内坐标、方向 0–3、与位置类型相符的可部署地块。只执行 SPAWN 与 WITHDRAW，不触发技能。技能下标是阵容信息，不表示支持技能效果。
+**运行准入。** [squad.rs](../src/stage/squad.rs) 在关卡准入之外核对最多 12 张不同卡、职业分支（corecaster、fastshot、guardian、protector）、阶段、等级、零潜能、无已解锁天赋（逐项检查 `talents[].candidates[]`，阶段和等级按先后顺序比较，达到 `unlockCondition` 且潜能达到 `requiredPotentialRank` 即拒绝）、默认皮肤和正反两面的本地骨架与 Start 动画。只接受严格递增的正时间戳、地图内坐标、方向 0–3、与位置类型相符的可部署地块。只执行 SPAWN 与 WITHDRAW，不触发技能。技能下标是阵容信息，不表示支持技能效果。`skill_level` 是主技能等级与专精等级之和（`0x4238150`），须在 1 至该技能的等级数之间；`skill` 为 −1 时须为 0。
+
+**参数来源。** [parameters.rs](../src/stage/parameters.rs) 读取技能等级行、天赋和特性候选、敌人天赋与技能参数，每张黑板各带来源，不需要预制体，也不表示该单位可以运行。能解析的单位仍可被上述准入拒绝。规则均取自指令：
+
+| 对象 | 规则 |
+|---|---|
+| 技能 | 取 `levels[skill_level - 1]`（`0x452CC1C`）。客户端把过大的等级截到末档，这里拒绝。`rangeId` 为 `null` 时沿用干员范围。 |
+| 天赋、特性 | 每项按（阶段，等级，潜能）降序取首个已解锁的候选（`0x4428AB4`、`0x4642704`），与表内顺序无关。客户端排序不稳定，条件相同则拒绝。 |
+| 敌人 | 从等级 0 起依次叠加到所求等级，再叠加关卡 `overwrittenData`（`0x442F718`、`0x442FA2C`）。`talentBlackboard`、`skills` 没有 `m_defined`，空值沿用前一层。黑板按原键删除后追加（`0x4430784`）；同键技能用后者的字段，两张非空黑板合并，移到末尾（`0x4430BD8`）。 |
+| 黑板 | [blackboard.rs](../src/stage/blackboard.rs)。`valueStr` 为空即数值。查找和 `assign` 不分大小写，`assign` 就地替换并采用新键（`0x4350C4C`）。取前缀区分大小写，去掉前缀后键转小写（`0x4352CAC`、`0x4350E5C`）。`attack@` 投影是派生视图，原黑板不变。 |
+
+仅大小写不同的重复键、空键和非可打印 ASCII 键均拒绝。模组增量（`UnitDataFlowConfig`）取决于预制体，不在此合并。
 
 **面板。** 数值取 AttributesData 构造默认值（0x434EC74），敌人逐字段应用数据库等级 0 和关卡中 m_defined 的覆盖；面板移速不乘移动控制器倍率。干员从 character_table 取阶段等级帧，按 favor_table 的最大不超过信赖点的阈值取 battlePhase，再查信赖属性帧。两次线性插值分别用 binary32 减、乘、加，整数属性分别中点取偶再相加（0x44287CC、0x434E990、0x434E7C4）。槽位见 [src/entity/unit.rs](../src/entity/unit.rs) 的 `Panel`。无技能效果时 `SP_RECOVERY_PER_SEC` 取默认 SpData 增量，与 `SP_RECOVER_RATIO` 均为 1。各槽转 Q32.32 时截断。初始 HP 取 `HP`，实付费用写 `COST`。
 

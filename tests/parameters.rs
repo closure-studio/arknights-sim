@@ -1,0 +1,448 @@
+mod common;
+
+use arknights_sim::stage::{
+    Blackboard, BlackboardValue as V, EnemyLayer, EnemyParameters, GameData, GridPosition, Input,
+    Member, MemberParameters, Operation, Run, Source,
+};
+use common::{CUT, DB, ID, LEVEL, MIRROR, PREFABS, Root, SLIME};
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::LazyLock;
+
+const SILVERASH: &str = "char_172_svrash";
+const SPOT: &str = "char_284_spot";
+const CHARS: &str = "excel/character_table.json";
+const SKILLS: &str = "excel/skill_table.json";
+
+static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
+    let read = |file: &str| {
+        serde_json::from_slice::<Value>(&std::fs::read(Path::new("data").join(file)).unwrap())
+            .unwrap()
+    };
+    let mut cut = CUT.clone();
+    let (characters, skills) = (read(CHARS), read(SKILLS));
+    for id in [SILVERASH, SPOT] {
+        cut[CHARS][id] = characters[id].clone();
+        for slot in characters[id]["skills"].as_array().unwrap() {
+            let id = slot["skillId"].as_str().unwrap();
+            cut[SKILLS][id] = skills[id].clone();
+        }
+    }
+    for table in ["excel/favor_table.json", "excel/range_table.json"] {
+        cut[table] = read(table);
+    }
+    cut
+});
+
+fn member(character: &str, phase: usize, level: i32, skill: i32, skill_level: i32) -> Member {
+    Member {
+        card: 1,
+        character: character.into(),
+        phase,
+        level,
+        favor: 0,
+        potential: 0,
+        skill,
+        skill_level,
+    }
+}
+
+fn silverash(skill: i32) -> Member {
+    member(SILVERASH, 2, 90, skill, 10)
+}
+
+fn read(cut: &Value, m: &Member) -> Result<MemberParameters, String> {
+    let root = Root::write(cut);
+    GameData::open(&root.0)
+        .unwrap()
+        .member_parameters(m)
+        .map_err(|e| e.to_string())
+}
+
+fn enemy(value: Value) -> Result<EnemyParameters, String> {
+    let level = value.as_array().unwrap().last().unwrap()["level"]
+        .as_i64()
+        .unwrap();
+    let mut cut = CUT.clone();
+    cut[DB]["enemies"][0]["value"] = value;
+    let root = Root::write(&cut);
+    GameData::open(&root.0)
+        .unwrap()
+        .enemy_parameters(SLIME, level as i32)
+        .map_err(|e| e.to_string())
+}
+
+fn board(entries: &[(&str, V)]) -> Vec<(String, V)> {
+    entries
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), v.clone()))
+        .collect()
+}
+
+fn load(m: Member) -> Result<Run, String> {
+    let root = Root::write(&FIXTURE);
+    let input = Input {
+        squad: vec![m],
+        operations: vec![Operation {
+            stamp: 1f32.to_bits(),
+            op: 0,
+            card: 1,
+            tile: GridPosition { row: 3, col: 5 },
+            direction: 0,
+        }],
+    };
+    Run::load(&GameData::open(&root.0).unwrap(), ID, &PREFABS, &input).map_err(|e| e.to_string())
+}
+
+#[test]
+fn silverash_reports_parameters_but_does_not_load() {
+    let p = MIRROR.member_parameters(&silverash(2)).unwrap();
+    let skill = p.skill.unwrap();
+    assert_eq!(skill.duration, 30.);
+    assert_eq!(skill.range_id.as_deref(), Some("3-7"));
+    assert_eq!(
+        skill.board.source,
+        Source::Skill {
+            id: "skchr_svrash_3".into(),
+            level: 10
+        }
+    );
+    let all = &skill.board.blackboard;
+    assert_eq!(
+        all.entries(),
+        board(&[
+            ("def", V::Number(-0.7)),
+            ("atk", V::Number(2.)),
+            ("attack@max_target", V::Number(6.)),
+        ])
+    );
+    assert_eq!(all.get("max_target"), None);
+    assert_eq!(
+        all.attack().entries(),
+        board(&[("max_target", V::Number(6.))])
+    );
+    // The second talent has an empty board, which is not a missing talent.
+    assert_eq!(p.talents.len(), 2);
+    assert_eq!(p.talents[1].board.blackboard, Blackboard::default());
+    let bonus = p.trait_candidate.unwrap().board;
+    assert_eq!(bonus.blackboard.get("atk_scale"), Some(&V::Number(0.8)));
+    assert_eq!(
+        bonus.source,
+        Source::Trait {
+            character: SILVERASH.into(),
+            candidate: 0
+        }
+    );
+    let error = load(silverash(2)).err().unwrap();
+    assert!(error.contains("squad[1].profession"), "{error}");
+}
+
+#[test]
+fn skill_levels_count_from_one_and_keep_a_null_range() {
+    for (level, atk) in [(1, 0.15), (7, 0.45)] {
+        let skill = read(&FIXTURE, &member(SPOT, 0, 1, 0, level))
+            .unwrap()
+            .skill
+            .unwrap();
+        assert_eq!(skill.board.blackboard.get("atk"), Some(&V::Number(atk)));
+    }
+    let skill = |i| read(&FIXTURE, &silverash(i)).unwrap().skill.unwrap();
+    assert_eq!(skill(0).range_id, None);
+    assert_eq!(skill(1).range_id.as_deref(), Some("1-2"));
+}
+
+#[test]
+fn equal_keys_of_different_sources_stay_apart() {
+    let p = MIRROR
+        .member_parameters(&member(SPOT, 1, 55, 0, 7))
+        .unwrap();
+    assert_eq!(p.skill.unwrap().duration, 25.);
+    assert_eq!(
+        p.talents[0].board.blackboard.get("duration"),
+        Some(&V::Number(3.))
+    );
+
+    let def = |skill| {
+        read(&FIXTURE, &silverash(skill))
+            .unwrap()
+            .skill
+            .unwrap()
+            .board
+            .blackboard
+            .get("def")
+            .cloned()
+    };
+    assert_eq!(def(1), Some(V::Number(1.)));
+    assert_eq!(def(2), Some(V::Number(-0.7)));
+}
+
+#[test]
+fn the_highest_unlocked_candidate_is_selected_whatever_the_table_order() {
+    let mut reversed = FIXTURE.clone();
+    reversed[CHARS][SPOT]["talents"][0]["candidates"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    for (level, potential, candidate, prob) in [
+        (1, 0, 0, 0.1),
+        (1, 4, 1, 0.15),
+        (54, 4, 1, 0.15),
+        (55, 0, 2, 0.2),
+        (55, 4, 3, 0.25),
+    ] {
+        let mut m = member(SPOT, 1, level, -1, 0);
+        m.potential = potential;
+        for (cut, index) in [(&*FIXTURE, candidate), (&reversed, 3 - candidate)] {
+            let p = read(cut, &m).unwrap();
+            assert_eq!(p.skill, None);
+            assert_eq!(p.talents.len(), 1);
+            let board = &p.talents[0].board;
+            assert_eq!(board.blackboard.get("prob"), Some(&V::Number(prob)));
+            assert_eq!(
+                board.source,
+                Source::Talent {
+                    character: SPOT.into(),
+                    talent: 0,
+                    candidate: index
+                }
+            );
+        }
+    }
+    let mut m = member(SPOT, 0, 40, -1, 0);
+    m.potential = 5;
+    assert_eq!(read(&FIXTURE, &m).unwrap().talents, []);
+
+    let mut tied = FIXTURE.clone();
+    let list = &mut tied[CHARS][SPOT]["talents"][0]["candidates"];
+    list[1] = list[0].clone();
+    let error = read(&tied, &member(SPOT, 1, 1, -1, 0)).unwrap_err();
+    assert!(
+        error.contains("talents[0].candidates[1]: require distinct"),
+        "{error}"
+    );
+}
+
+#[test]
+fn missing_zero_and_string_values_are_distinct() {
+    let mut cut = FIXTURE.clone();
+    cut[SKILLS]["skchr_spot_1"]["levels"][0]["blackboard"] = json!([
+        {"key": "zero", "value": 0}, {"key": "empty", "value": 2, "valueStr": ""},
+        {"key": "Attack@A", "value": 1}, {"key": "attack@Name", "valueStr": "x"},
+    ]);
+    let m = member(SPOT, 0, 1, 0, 1);
+    let b = read(&cut, &m).unwrap().skill.unwrap().board.blackboard;
+    assert_eq!(b.get("missing"), None);
+    assert_eq!(b.get("ZERO"), Some(&V::Number(0.)));
+    assert_eq!(b.get("empty"), Some(&V::Number(2.)));
+    // The prefix is case-sensitive; stripped keys are stored in lower case.
+    assert_eq!(
+        b.attack().entries(),
+        board(&[("name", V::String("x".into()))])
+    );
+    for (entry, text) in [
+        (json!({"key": "a"}), "blackboard[0].value: expected"),
+        (
+            json!({"key": null, "value": 1}),
+            "blackboard[0].key: expected",
+        ),
+        (
+            json!({"key": "a\n", "value": 1}),
+            "blackboard[0].key: require",
+        ),
+        (
+            json!({"key": "a", "value": 1, "valueStr": "x"}),
+            "blackboard[0].value: require",
+        ),
+    ] {
+        cut[SKILLS]["skchr_spot_1"]["levels"][0]["blackboard"] = json!([entry]);
+        let error = read(&cut, &m).unwrap_err();
+        assert!(error.contains(SKILLS) && error.contains(text), "{error}");
+    }
+}
+
+#[test]
+fn mixed_case_keys_replace_on_assign_and_are_ambiguous_in_one_table_row() {
+    let mut cut = FIXTURE.clone();
+    let m = member(SPOT, 1, 1, 0, 1);
+    cut[SKILLS]["skchr_spot_1"]["levels"][0]["blackboard"] =
+        json!([{"key": "new", "value": 1}, {"key": "PROB", "valueStr": "x"}]);
+    let p = read(&cut, &m).unwrap();
+    let mut slot = p.talents[0].board.blackboard.clone();
+    slot.assign(&p.skill.unwrap().board.blackboard);
+    assert_eq!(
+        slot.entries(),
+        board(&[
+            ("PROB", V::String("x".into())),
+            ("duration", V::Number(3.)),
+            ("new", V::Number(1.)),
+        ])
+    );
+    cut[SKILLS]["skchr_spot_1"]["levels"][0]["blackboard"] =
+        json!([{"key": "atk", "value": 1}, {"key": "ATK", "value": 2}]);
+    let error = read(&cut, &m).unwrap_err();
+    assert!(
+        error.contains("skchr_spot_1.levels[0].blackboard[ATK]: require"),
+        "{error}"
+    );
+}
+
+#[test]
+fn member_errors_name_the_field() {
+    for (m, field) in [
+        (member(SPOT, 0, 1, 0, 0), "skill_level"),
+        (member(SPOT, 0, 1, 0, 8), "skill_level"),
+        (member(SPOT, 0, 1, 0, -1), "skill_level"),
+        (member(SPOT, 0, 1, -1, 1), "skill_level"),
+        (member(SPOT, 0, 1, 1, 1), "skill"),
+        (member(SPOT, 0, 41, -1, 0), "level"),
+        (member(SPOT, 2, 1, -1, 0), "phase"),
+    ] {
+        let expected = format!("squad[1].{field}: require");
+        for error in [
+            read(&FIXTURE, &m).unwrap_err(),
+            load(m.clone()).err().unwrap(),
+        ] {
+            assert!(error.contains(&expected), "{error}");
+        }
+    }
+    let error = read(&FIXTURE, &member("other", 0, 1, -1, 0)).unwrap_err();
+    assert!(error.contains("squad[1].character: require"), "{error}");
+    let mut m = member(SPOT, 0, 1, -1, 0);
+    m.potential = 6;
+    let error = read(&FIXTURE, &m).unwrap_err();
+    assert!(error.contains("squad[1].potential: require"), "{error}");
+}
+
+#[test]
+fn enemy_layers_append_changed_keys_and_merge_skill_boards() {
+    let skill = |key: &str, priority: i32, board: Value| {
+        json!({"prefabKey": key, "priority": priority, "cooldown": 2.5, "initCooldown": 1,
+               "spCost": 3, "blackboard": board})
+    };
+    let layer = |level: i32, talent: Value, skills: Value| json!({"level": level, "enemyData": {"talentBlackboard": talent, "skills": skills}});
+    let p = enemy(json!([
+        layer(
+            0,
+            json!([{"key": "T.a", "value": 1}, {"key": "T.b", "value": 2}, {"key": "T.a", "value": 3}]),
+            json!([
+                skill("S", 1, json!([{"key": "x", "value": 1}, {"key": "y", "value": 1}])),
+                skill("Null", 2, Value::Null),
+                skill("S", 4, json!([{"key": "x", "valueStr": "twice"}])),
+                skill("Cleared", 5, json!([{"key": "x", "value": 1}])),
+            ])
+        ),
+        layer(1, json!([]), Value::Null),
+        layer(
+            2,
+            json!([{"key": "T.b", "value": 0}]),
+            json!([skill("S", 6, json!([{"key": "y", "value": 0}])), skill("Cleared", 7, json!([]))])
+        ),
+    ]))
+    .unwrap();
+    let talent = p.talent.unwrap();
+    assert_eq!(
+        talent.source,
+        Source::EnemyTalent {
+            enemy: SLIME.into(),
+            layers: vec![EnemyLayer::Database(0), EnemyLayer::Database(2)]
+        }
+    );
+    assert_eq!(
+        talent.blackboard.entries(),
+        board(&[("T.a", V::Number(3.)), ("T.b", V::Number(0.))])
+    );
+    let keys: Vec<_> = p
+        .skills
+        .iter()
+        .map(|s| (&*s.prefab_key, s.priority, s.layer))
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            ("Null", 2, EnemyLayer::Database(0)),
+            ("S", 6, EnemyLayer::Database(2)),
+            ("Cleared", 7, EnemyLayer::Database(2)),
+        ]
+    );
+    assert_eq!(p.skills[0].board, None);
+    let s = &p.skills[1];
+    assert_eq!((s.cooldown, s.init_cooldown, s.sp_cost), (2.5, 1., 3));
+    assert_eq!(
+        s.board.as_ref().unwrap().blackboard.entries(),
+        board(&[("x", V::String("twice".into())), ("y", V::Number(0.))])
+    );
+    let cleared = p.skills[2].board.as_ref().unwrap();
+    assert_eq!(cleared.blackboard, Blackboard::default());
+
+    for (talent, skills, path) in [
+        (
+            json!([{"key": "a", "value": 1}, {"key": "A", "value": 1}]),
+            Value::Null,
+            "enemyData.talentBlackboard[A]",
+        ),
+        (
+            Value::Null,
+            json!([skill("S", 0, Value::Null), skill("s", 0, Value::Null)]),
+            "enemyData.skills[1].prefabKey",
+        ),
+    ] {
+        let error = enemy(json!([layer(0, talent, skills)])).unwrap_err();
+        assert!(error.contains(path) && error.contains("require"), "{error}");
+    }
+}
+
+#[test]
+fn enemy_levels_apply_up_to_an_existing_level() {
+    for (level, cooldown, max) in [(0, 30., 2.), (1, 21., 3.)] {
+        let p = MIRROR.enemy_parameters("enemy_1505_frstar", level).unwrap();
+        let shield = p
+            .skills
+            .iter()
+            .find(|s| s.prefab_key == "IceShield")
+            .unwrap();
+        assert_eq!((shield.priority, shield.cooldown), (2, cooldown));
+        let count = shield.board.as_ref().unwrap().blackboard.get("max_cnt");
+        assert_eq!(count, Some(&V::Number(max)));
+    }
+    for (key, level) in [
+        ("enemy_1505_frstar", 9),
+        ("enemy_1505_frstar", -1),
+        ("other", 0),
+    ] {
+        let error = MIRROR.enemy_parameters(key, level).unwrap_err().to_string();
+        assert!(error.contains(DB) && error.contains("require"), "{error}");
+    }
+}
+
+#[test]
+fn stage_overrides_are_their_own_layer_and_stay_inadmissible() {
+    let mut cut = CUT.clone();
+    let row = cut[DB]["enemies"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|r| r["key"] == SLIME)
+        .unwrap();
+    row["value"][0]["enemyData"]["talentBlackboard"] = json!([{"key": "T.a", "value": 1}]);
+    let mut data = row["value"][0]["enemyData"].clone();
+    data["talentBlackboard"] = json!([{"key": "T.b", "value": 2}]);
+    let refs = cut[LEVEL]["enemyDbRefs"].as_array_mut().unwrap();
+    let slime = refs.iter_mut().find(|r| r["id"] == SLIME).unwrap();
+    slime["overwrittenData"] = data;
+    let layers = |cut: &Value| {
+        let root = Root::write(cut);
+        assert!(root.load(&PREFABS).is_err());
+        let p = GameData::open(&root.0)
+            .unwrap()
+            .stage_enemy_parameters(ID, SLIME)
+            .unwrap();
+        match p.talent.unwrap().source {
+            Source::EnemyTalent { layers, .. } => layers,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(layers(&cut), [EnemyLayer::Database(0), EnemyLayer::Stage]);
+    let refs = cut[LEVEL]["enemyDbRefs"].as_array_mut().unwrap();
+    refs.iter_mut().find(|r| r["id"] == SLIME).unwrap()["useDb"] = json!(false);
+    assert_eq!(layers(&cut), [EnemyLayer::Stage]);
+}

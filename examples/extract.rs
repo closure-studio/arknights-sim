@@ -441,6 +441,7 @@ fn inputs(case: &Value, task: &Value) -> Result<Input> {
             phase: serde_json::from_value(m["phase"].clone())?,
             potential: serde_json::from_value(m["potentialRank"].clone())?,
             skill: serde_json::from_value(m["skillIndex"].clone())?,
+            skill_level: serde_json::from_value(m["skillLvl"].clone())?,
             favor: serde_json::from_value(ch["favorPoint"].clone())?,
         });
     }

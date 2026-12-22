@@ -48,6 +48,7 @@ fn input(chars: &[&str], ops: &[(u32, u8, u32)]) -> Input {
                 favor: 0,
                 potential: 0,
                 skill: -1,
+                skill_level: 0,
             })
             .collect(),
         operations: ops

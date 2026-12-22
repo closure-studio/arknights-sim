@@ -91,6 +91,13 @@ impl<'a, P: std::fmt::Display> Field<'a, P> {
         self.value.as_str().ok_or_else(|| self.shape("string"))
     }
 
+    pub(super) fn nullable_string(&self) -> Result<Option<&'a str>> {
+        if self.value.is_null() {
+            return Ok(None);
+        }
+        self.string().map(Some)
+    }
+
     pub(super) fn int(&self) -> Result<i32> {
         self.value
             .as_i64()
@@ -149,6 +156,20 @@ impl<'a> Field<'a> {
             path: path.clone(),
             value,
         }))
+    }
+
+    pub(super) fn indexed(&self) -> Result<impl ExactSizeIterator<Item = Field<'a>> + use<'a>> {
+        let path = self.path.clone();
+        let file = self.file;
+        Ok(self
+            .array()?
+            .iter()
+            .enumerate()
+            .map(move |(i, value)| Field {
+                file,
+                path: format!("{path}[{i}]"),
+                value,
+            }))
     }
 
     pub(super) fn nonempty(&self) -> Result<impl ExactSizeIterator<Item = Field<'a>> + use<'a>> {
