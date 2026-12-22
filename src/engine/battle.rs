@@ -254,7 +254,8 @@ impl BattleController {
     ///   still had to do; it is recorded as a cast end only if the ability's
     ///   `_interruptAbilityOnDetach` is set. A projectile that has been launched flies on. If the
     ///   cast still waited for its animation event, the next such event of the unit is recorded
-    ///   for it too, without effect.
+    ///   for it too, without effect. Its own clip can still bring that event, unless the cast end
+    ///   plays the ability's `_endAnimKey` instead.
     /// - The abilities of the new mode are attached with their cooldown at zero, also one that
     ///   belongs to both modes. Only they count down from now on. Each trigger keeps the time of
     ///   its next search.
@@ -262,8 +263,9 @@ impl BattleController {
     ///   front. Everything else the unit has stays: HP, block, movement, state and stun.
     ///
     /// The state acts on it with the next state poll in [`Phase::ObjectFixedUpdate`]. An enemy in
-    /// ATTACK returns to MOVE. One in COMBAT strikes at once with the new mode if it is still held,
-    /// otherwise it returns to MOVE. An operator in ATTACK searches with the new mode and attacks at
+    /// ATTACK returns to MOVE. One in COMBAT returns to MOVE if it is no longer held; otherwise it
+    /// strikes at once with the `_combat` of the new mode, or stays without a strike if that is an
+    /// EmptyAnimatedAbility. An operator in ATTACK searches with the new mode and attacks at
     /// once if it finds a target, otherwise it returns to IDLE.
     ///
     /// In a run without a squad enemies have only mode 0.

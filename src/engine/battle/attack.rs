@@ -307,8 +307,8 @@ impl BattleController {
             c.face(c.face_to, true);
         }
     }
-    /// CleanupForNextCast (268AEE8) stops this ability's sole routine and forgets the cast. Its
-    /// clip plays on and its listener stays.
+    /// CleanupForNextCast (268AEE8) stops this ability's sole routine and forgets the cast. By
+    /// itself it leaves the clip playing, and it never removes the listener.
     fn cleanup(&mut self, id: InstanceId, ability: AbilityId) {
         let cast = self.unit_mut(id).abilities[ability.0].cast.take();
         let routine = cast.expect("only a running cast ends").routine;
@@ -322,14 +322,20 @@ impl BattleController {
         // FinishIfNot 268B8A8.
         self.cleanup(id, ability);
         let half_frame = self.delta_play_time_fp().raw_value() / 2;
-        let a = &mut self.unit_mut(id).abilities[ability.0];
+        let unit = self.unit_mut(id);
+        let a = &mut unit.abilities[ability.0];
         let before = a.cooldown.raw_value();
         // EasyToStartAbility 306E2D8: HALF_FRAME applies only to uncapped playback.
         let p = &a.playback;
-        if reason == End::Lost
-            || ((p.duration - p.period).raw_value().abs() < Fp::EN5.raw_value()
-                && before < half_frame)
-        {
+        if (p.duration - p.period).raw_value().abs() < Fp::EN5.raw_value() && before < half_frame {
+            a.cooldown = Fp::from(0);
+        }
+        // A stunned unit does not play it (get_canUseAbility 27B12D8).
+        if a.plays_end() && !unit.stunned {
+            unit.playing = None;
+        }
+        // UpdateCooldownWhenFinish 268AC50 comes after OnCastEnd (268B8D0-E4).
+        if reason == End::Lost {
             a.cooldown = Fp::from(0);
         }
         // ATTACK.OnTick exits next P3; only COMBAT chains on enemy finish (2B92CCC, 2B9F600).

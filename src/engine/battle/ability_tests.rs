@@ -1,7 +1,7 @@
 use super::side_tests::{DATA, advance_until, events, find, mixed, start, targets, template};
 use super::*;
 use crate::engine::{EnemyState, InstanceId, TickEvent};
-use crate::entity::{Action, Attack, BattleSide, ModeEntry};
+use crate::entity::{Action, Attack, BattleSide, ModeEntry, Panel};
 use crate::stage::{GridPosition, Input, Member, Operation};
 
 const SLIME: &str = "enemy_1007_slime";
@@ -399,4 +399,70 @@ fn a_cast_that_has_waited_in_vain_no_longer_listens() {
         battle.on_tick(|_, _| {});
     }
     assert_eq!(count(&battle), (1, 0));
+}
+
+#[test]
+fn a_cut_cast_plays_its_end_animation_unless_it_could_be_followed_at_once() {
+    // The slime strikes at F with a clip of `duration` ticks, whose event is due in phase 9 of the
+    // tick `cut` later; a switch to an empty mode ends the cast in phase 5 of that tick.
+    let events = |end_anim: bool, stunned: bool, period: f32, duration: f32, cut: u32| {
+        let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 1)]);
+        let slime = template(&run, SLIME);
+        let spec = &mut run.enemies[slime];
+        spec.panel.0[Panel::BASE_ATTACK_TIME] = Fp::from_float(period / 30.).raw_value();
+        spec.panel.0[Panel::ATTACK_SPEED] = Fp::from(100).raw_value();
+        let combat = spec.combat.as_mut().unwrap();
+        let data = &mut combat.abilities[0];
+        (data.interrupt_on_detach, data.end_anim) = (true, end_anim);
+        let Attack::Own { clip, cap } = &mut data.attack else {
+            panic!("the slime plays its own clip");
+        };
+        // The scale is at least 0.1, which makes a cast longer than a very short period.
+        let scale = (period / duration).clamp(0.1, 1.);
+        (clip.duration, *cap) = (duration / 30., 1.);
+        clip.event = (cut as f32 + 0.2) / 30. / scale;
+        combat.modes.push(ModeEntry {
+            path_id: 1,
+            slots: Ok(Default::default()),
+        });
+        let mut battle = start(run);
+        let casting = |b: &BattleController| {
+            let mut ids = b.enemies().map(|(id, _)| id);
+            ids.find(|&id| b.unit(id).abilities[0].cast.is_some())
+        };
+        advance_until(&mut battle, |b| casting(b).is_some());
+        let id = casting(&battle).unwrap();
+        for _ in 1..cut {
+            battle.on_tick(|_, _| {});
+        }
+        battle.on_tick(|b, event| {
+            if event == TickEvent::Phase(Phase::ALL[4]) {
+                b.set_stunned(id, stunned);
+                assert!(b.switch_mode(id, 1).unwrap());
+            }
+        });
+        let uid = battle.instance_uid(id);
+        let received = |e: &&Event| matches!(e, Event::AnimEvent { uid: u } if *u == uid);
+        super::side_tests::events(&battle).filter(received).count()
+    };
+    assert_eq!(events(true, false, 60., 30., 10), 0);
+    // Without the key, and for a unit that cannot use abilities, the clip runs on.
+    assert_eq!(events(false, false, 60., 30., 10), 1);
+    assert_eq!(events(true, true, 60., 30., 10), 1);
+    // The cooldown has run out before a cast that lasts longer.
+    assert_eq!(events(true, false, 1.5, 30., 2), 1);
+}
+
+#[test]
+fn an_enemy_does_not_turn_to_a_target_that_is_almost_where_it_stands() {
+    // The slime walks left through the tile on which Spot appears, and strikes from just behind its
+    // centre. Only from more than 0.2 away does it turn back (Entity.FaceToTarget 27B67C4).
+    for (deployed, x, left) in [(595, 1.8286, true), (600, 1.7590, false)] {
+        let mut battle = start(load("main_00-01", &[(SPOT, deployed, (2, 2), 1)]));
+        advance_until(&mut battle, |b| b.fixed_frame_cnt() == deployed);
+        let id = find(&battle, SLIME).unwrap();
+        advance_until(&mut battle, |b| b.unit(id).abilities[0].cast.is_some());
+        assert!((battle.enemy(id).map_position().0 - x).abs() < 1e-4);
+        assert_eq!(battle.unit(id).left, left, "{deployed}");
+    }
 }

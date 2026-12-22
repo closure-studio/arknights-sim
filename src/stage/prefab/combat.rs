@@ -108,6 +108,8 @@ struct Slotted {
 struct Basic {
     play: std::result::Result<Play, Problem>,
     interrupt_on_detach: bool,
+    /// `_endAnimKey`; empty for none.
+    end: std::result::Result<String, Problem>,
     projectile: Option<&'static str>,
     arts: bool,
 }
@@ -268,6 +270,7 @@ fn no_active_buffs(d: &Slot<'_, '_>) -> std::result::Result<(), Problem> {
 }
 
 const NO_PRE: &str = "Torappu.Battle.Abilities.NoPreOneshotAnimation";
+const EVENTLESS_END: &str = "require empty or one _animations row whose clip has no events";
 
 fn cap(d: &Slot<'_, '_>) -> std::result::Result<f32, Problem> {
     d.bits("_maxAnimScale")
@@ -328,6 +331,19 @@ impl Play {
     }
 }
 
+/// The one key that AbstractAnimatedAbility.OnCastEnd (306B73C) may play.
+fn end_key(d: &Slot<'_, '_>) -> std::result::Result<String, Problem> {
+    d.flags(&[("_onlyPlayEndAnimWhenIsLastAbility", 0)])?;
+    let text = |name| d.value(name).and_then(Value::as_str);
+    for name in ["_downEndAnimKey", "_upEndAnimKey"] {
+        if text(name) != Some("") {
+            return Err((name, "require no other end animation than _endAnimKey"));
+        }
+    }
+    let end = text("_endAnimKey").ok_or(("_endAnimKey", "require a string"))?;
+    Ok(end.to_owned())
+}
+
 impl Basic {
     fn read(
         h: &Hierarchy<'_>,
@@ -364,6 +380,7 @@ impl Basic {
         let mut basic = Self {
             play: Play::read(h, c, character, cap(d)?),
             interrupt_on_detach: d.flag(detach).map_err(|_| (detach, "require a flag"))? != 0,
+            end: end_key(d),
             projectile: None,
             arts: false,
         };
@@ -993,6 +1010,7 @@ impl PrefabData {
             let data = AbilityData {
                 attack: self.attack(key, slot, f, graphic, basic)?,
                 interrupt_on_detach: basic.interrupt_on_detach,
+                end_anim: basic.end.as_ref().is_ok_and(|end| !end.is_empty()),
             };
             Ok(Some((path, data)))
         };
@@ -1005,6 +1023,11 @@ impl PrefabData {
         if attack.is_some() || combat.is_some() {
             let problem = f.check_replacements();
             problem.map_err(|(field, rule)| self.reject(key, field, rule))?;
+        }
+        for (slot, used) in [("_attack", &slots.attack), ("_combat", &slots.combat)] {
+            if let Some(basic) = used.as_ref().and_then(|s| s.basic.as_ref()) {
+                self.check_end_key(key, slot, f, basic)?;
+            }
         }
         Ok(Loaded {
             combat,
@@ -1053,6 +1076,17 @@ impl PrefabData {
         skeletons.chain(self.missing_bake(key)).collect()
     }
 
+    /// The end of a cast must be able to play `_endAnimKey`. A missing row or clip would leave the
+    /// attack clip on (26B89E0), and an event would reach the listener of a cast that was cut.
+    fn check_end_key(&self, key: &str, slot: &str, f: &FighterData, basic: &Basic) -> Result<()> {
+        let (field, rule) = match &basic.end {
+            Ok(end) if end.is_empty() || f.eventless(end) => return Ok(()),
+            Ok(_) => ("_endAnimKey", EVENTLESS_END),
+            Err(problem) => *problem,
+        };
+        Err(self.reject(key, &format!("{slot}.{field}"), rule))
+    }
+
     fn attack(
         &self,
         key: &str,
@@ -1079,8 +1113,7 @@ impl PrefabData {
                     // Starting it replaces the muzzle points of the clip that launches (270267C).
                     Some("require empty on an ability that launches a projectile")
                 } else {
-                    let rule = "require empty or one _animations row whose clip has no events";
-                    (!f.eventless(end)).then_some(rule)
+                    (!f.eventless(end)).then_some(EVENTLESS_END)
                 };
                 if let Some(rule) = rule {
                     return Err(self.reject(key, &format!("{slot}._endAnim"), rule));

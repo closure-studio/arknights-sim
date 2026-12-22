@@ -31,6 +31,8 @@ pub(crate) struct AbilityData {
     pub attack: Attack,
     /// `_interruptAbilityOnDetach`: a mode switch ends its cast instead of dropping it.
     pub interrupt_on_detach: bool,
+    /// Whether it has an `_endAnimKey`, whose clip has no events.
+    pub end_anim: bool,
 }
 /// What a cast plays and starts.
 #[derive(Clone)]
@@ -153,6 +155,7 @@ pub(crate) struct AbilityId(pub usize);
 pub(crate) struct Ability {
     pub playback: Playback,
     pub interrupt_on_detach: bool,
+    pub end_anim: bool,
     pub cooldown: Fp,
     pub cast: Option<Cast>,
     /// Whether its `_OnReceiveEvent` waits in the unit's `onceEventsMap`. A cast registers it
@@ -169,7 +172,8 @@ pub(crate) struct Cast {
     /// Native m_castStartFrameCnt +64.
     pub frame: u32,
 }
-/// The attack clip on a unit's animator. It outlives its cast, until another animation starts.
+/// The attack clip on a unit's animator. It runs until another animation starts, which the end of
+/// its cast need not do ([`Ability::plays_end`]).
 #[derive(Clone, Copy)]
 pub(crate) struct Playing {
     pub speed: f32,
@@ -196,6 +200,7 @@ impl Ability {
         Self {
             playback: data.attack.playback(panel),
             interrupt_on_detach: data.interrupt_on_detach,
+            end_anim: data.end_anim,
             cooldown: Fp::from(0),
             cast: None,
             listening: false,
@@ -203,6 +208,13 @@ impl Ability {
     }
     pub fn ready(&self) -> bool {
         self.cast.is_none() && self.cooldown < Fp::EN5
+    }
+    /// Whether a cast that ends now plays `_endAnimKey` (OnCastEnd 306B900-BA1C): not if the
+    /// cooldown has run out and the cast lasts a period or more, so that the next one can follow.
+    pub fn plays_end(&self) -> bool {
+        let (p, one) = (&self.playback, Fp::from(1));
+        let progress = one - self.cooldown / p.period;
+        self.end_anim && (progress < one - Fp::EN5 || p.duration < p.period - Fp::EN5)
     }
     /// Entity 27C36B0–3738 skips only the ability whose cast frame is the current one (268AD10).
     pub fn tick(&mut self, frame: u32, dt: Fp) {

@@ -5,9 +5,9 @@ use crate::slots::{
     BAIT, DEMON, Deploy, MELEE, NCBOW, NO_PRE, RANG, SPOT, arena, attack_time, input,
 };
 use crate::stun::{BLOCKER, ENEMY, OPERATOR, assert_log, find};
-use crate::unit_modes::{YOKAI, edited, field, mode0, record, squad_cut};
+use crate::unit_modes::{YOKAI, edited, exported, field, mode0, record, squad_cut};
 use arknights_sim::engine::{BattleController, EnemyState, Phase, TickEvent};
-use arknights_sim::stage::{GameData, PrefabData, Run};
+use arknights_sim::stage::{GameData, Operation, PrefabData, Run};
 use arknights_sim::trace::Event;
 use serde_json::{Value, json};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -402,6 +402,11 @@ fn an_ability_of_both_modes_is_detached_and_ready_again() {
     let mut b = begin(&data, &prefabs, &[BAIT, (SPOT, 118, (1, 1), 2)]);
     replay::advance_to(&mut b, 114);
     assert!(switch(&mut b, ENEMY, 1));
+    // It is detached with what is left of its cooldown, before it is attached with none.
+    let end = b.trace().unwrap().last().unwrap();
+    assert!(
+        matches!(end.event, Event::CastEnd { before, after, .. } if before > 0 && after == before)
+    );
     replay::advance_to(&mut b, 167);
     let expected = [
         (106, "1>2"),
@@ -482,13 +487,19 @@ fn a_stunned_unit_decides_again_with_the_mode_it_was_switched_to() {
 }
 
 #[test]
-fn an_old_clip_plays_on_until_the_state_starts_another() {
+fn an_old_clip_plays_on_until_its_cast_end_or_the_state_starts_another() {
     let (_root, data) = arena(NCBOW, |_| {});
-    let (_export, prefabs) = ncbow(1, COPIES);
-    let mut b = begin(&data, &prefabs, &[BAIT]);
-    replay::advance_to(&mut b, 121);
+    for interrupt in [0, 1] {
+        let (_export, prefabs) = ncbow(interrupt, COPIES);
+        let mut b = begin(&data, &prefabs, &[BAIT]);
+        replay::advance_to(&mut b, 121);
+        switch_as_the_event_comes(&b, interrupt == 1);
+    }
+}
+
+fn switch_as_the_event_comes(b: &BattleController, ends: bool) {
     // The event is due at the end of F122.
-    let id = find(&b, ENEMY);
+    let id = find(b, ENEMY);
     let phases = Phase::ALL.map(TickEvent::Phase);
     for at in [&phases[..], &[TickEvent::LateTick(id)]].concat() {
         let mut b = b.clone();
@@ -498,34 +509,82 @@ fn an_old_clip_plays_on_until_the_state_starts_another() {
             }
         });
         replay::advance_to(&mut b, 141);
-        let expected = if phases[..3].contains(&at) {
-            // The poll of F122 goes to MOVE, whose clip has no event.
-            vec![
-                (122, "end 1"),
-                (122, "2>1"),
-                (123, "1>2"),
-                (123, "cast"),
-                (138, "event"),
-                (138, "event"),
-                (139, "launch"),
-            ]
-        } else {
-            let mut expected = vec![(122, "end 1"), (122, "event")];
-            // LateTick follows the animation of its unit.
-            if at == TickEvent::LateTick(id) {
-                expected.reverse();
-            }
-            expected.extend([
-                (123, "2>1"),
-                (124, "1>2"),
-                (124, "cast"),
-                (139, "event"),
-                (140, "launch"),
-            ]);
-            expected
-        };
+        // The poll of F122 goes to MOVE, whose clip has no event.
+        let moves = if phases[..3].contains(&at) { 122 } else { 123 };
+        // Otherwise the clip runs on, unless the cast end plays Idle (306BB34). LateTick follows
+        // the animation of its unit.
+        let late = at == TickEvent::LateTick(id);
+        let comes = late || (moves == 123 && !ends);
+        let mut expected = vec![(122, "end 1"); usize::from(ends)];
+        expected.insert(0, (122, "event"));
+        expected.retain(|&(_, word)| word != "event" || comes);
+        expected.extend([
+            (moves, "2>1"),
+            (moves + 1, "1>2"),
+            (moves + 1, "cast"),
+            (moves + 16, "event"),
+        ]);
+        expected.extend((!comes).then_some((moves + 16, "event")));
+        expected.push((moves + 17, "launch"));
         assert_log(&b, ENEMY, 122, &expected);
     }
+}
+
+/// ncbow_2 with a second mode, whose shot plays the 30 ticks of `Combat` scaled up to `cap` and
+/// gets its event at `event`.
+fn late_event(event: f32, cap: f32) -> (Root, PrefabData) {
+    let bits = |value: f32| format!("{:08x}", value.to_bits());
+    let mut unit = record("enemy", NCBOW);
+    copy(&mut unit, SHOOT, COPIES[1]);
+    let shot = object(&mut unit, COPIES[1]);
+    *field(shot, "_animKey") = json!("Combat");
+    *field(shot, "_maxAnimScale") = json!(bits(cap));
+    add_mode(&mut unit, [STRIKE, COPIES[1], TRIGGER]);
+    let mut bake = record("bake", NCBOW);
+    let mut events = bake["events"].as_array_mut().unwrap().iter_mut();
+    events.find(|e| e[1] == "Combat").unwrap()[2] = json!([bits(event)]);
+    let root = exported(&[NCBOW], |kind, name| match (kind, name) {
+        ("enemy", NCBOW) => Some(unit.clone()),
+        ("bake", NCBOW) => Some(bake.clone()),
+        _ => None,
+    });
+    let data = PrefabData::open(&root.0).unwrap();
+    (root, data)
+}
+
+#[test]
+fn a_cast_end_cuts_a_late_event_only_if_it_plays_the_end_animation() {
+    let play = |data: &GameData, prefabs: &PrefabData, withdraw: bool| {
+        let mut input = input(&[BAIT]);
+        if withdraw {
+            input.operations.push(Operation {
+                stamp: (57f32 / 30.).to_bits(),
+                op: 1,
+                ..input.operations[0]
+            });
+        }
+        let run = Run::load(data, ID, prefabs, &input).unwrap_or_else(|e| panic!("{e}"));
+        let mut b = replay::recorded(Arc::new(run), 0);
+        // The shot of F33 never gets its event and still listens; that of the second mode is cast at
+        // F43, and its wait of 30 ticks runs out in phase 7 of F72.
+        replay::advance_to(&mut b, 41);
+        assert!(switch(&mut b, ENEMY, 1));
+        replay::advance_to(&mut b, 74);
+        b
+    };
+    // A cast lasts as long as its period, 30.4 ticks. The event comes in phase 9 of F72, unless
+    // the loss of the target has ended the cast, which clears the cooldown only afterwards.
+    let (_root, data) = arena(NCBOW, attack_time(30.4 / 30.));
+    let (_export, prefabs) = late_event(0.97, 2.);
+    let kept = [(72, "launch"), (72, "event"), (73, "end 0"), (74, "2>1")];
+    assert_log(&play(&data, &prefabs, false), ENEMY, 44, &kept);
+    let lost = [(72, "end 3"), (73, "2>1")];
+    assert_log(&play(&data, &prefabs, true), ENEMY, 44, &lost);
+    // The finish at F73 finds less than half a tick left, clears it first and plays nothing
+    // (306BBB0-BBDC before 306B934), so the clip runs on to an event still later.
+    let (_export, prefabs) = late_event(1., 2.);
+    let ready = [(72, "launch"), (73, "end 0"), (73, "event"), (74, "2>1")];
+    assert_log(&play(&data, &prefabs, false), ENEMY, 44, &ready);
 }
 
 #[test]

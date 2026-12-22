@@ -720,6 +720,33 @@ fn a_clip_that_replaces_an_attack_must_not_have_events() {
         assert_eq!(error.is_some_and(|e| e.contains(&expected)), rejected);
     }
 
+    // Nor may the clip that the end of a cast plays.
+    for (class, slot) in [(MELEE, "_combat"), (RANGED, "_attack")] {
+        let error = |name: &str, value: Value| {
+            let mut r = record("enemy", NCBOW);
+            let mut objects = r.as_array_mut().unwrap().iter_mut();
+            *field(objects.find(|o| o[1] == class).unwrap(), name) = value;
+            let (_export, data) = edited(&[NCBOW], "enemy", NCBOW, &r);
+            rejection(&data, NCBOW)
+        };
+        let end = "require empty or one _animations row whose clip has no events";
+        let other = "require no other end animation than _endAnimKey";
+        for (name, value, rule) in [
+            ("_endAnimKey", json!("MissingEnd"), end),
+            ("_endAnimKey", json!("Combat"), end),
+            ("_downEndAnimKey", json!("Idle"), other),
+            ("_upEndAnimKey", json!("Idle"), other),
+            ("_onlyPlayEndAnimWhenIsLastAbility", json!(1), "require 0"),
+        ] {
+            let error = error(name, value).unwrap();
+            assert!(
+                error.contains(&format!("{NCBOW}.{slot}.{name}: {rule}")),
+                "{error}"
+            );
+        }
+        assert_eq!(error("_endAnimKey", json!("")), None);
+    }
+
     // A clip of `_mixSettings` plays before the one of the new state.
     let mut r = record("enemy", NCBOW);
     let mut objects = r.as_array_mut().unwrap().iter_mut();
