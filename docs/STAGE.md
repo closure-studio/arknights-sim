@@ -345,10 +345,20 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 启用天赋 | 干员：键等于已选候选的 `prefabKey`，且 `_checkValidBySkillIndex` 为空或含技能下标（`0x2B6D19C`、`0x2A78734`）；有 `prefabKey` 的特性按天赋处理（`0x2B6C2C8`）。敌人：每个组件取 `<键>.` 前缀的条目，前缀不分大小写（`0x2B8BB24`、`0x43530B8`、`0x4353410`），没有条目也启用；`enemy_talent_disabled` 为真则停用。 |
 | 模式黑板 | 依次合并根天赋和本模式天赋的 `attack@` 条目，后者覆盖同名键（`0x2B676E0`、`0x2B8C164`、`0x2A78964`）；干员最后合并技能的 `attack@` 条目（`0x2A57D78`）。 |
 | 技能黑板 | 等级行的 `duration` 不小于 −1e-5 时写入同名键，覆盖原值；否则保留表中条目（`0x452C530`、`0x99EA770`）。 |
-| 槽位黑板 | `_combat`、`_attack` 收到同一张模式黑板（`0x2BCA558`），各按能力的 `blackboardPrefix` 取子集，前缀为空则全取，没有黑板等于空黑板（`0x2689814`）。`_generalAbilities` 也收到这张模式黑板（`0x2BCAADC`），装配不列出。 |
-| 技能门槛 | 技能的 `_attackBlackboardModeIndex` 在技能预制体中，`prefab_data` 没有。攻击条目列为 `undecided`，并在 `unresolved` 中给出技能预制体键（`overridePrefabKey`，空则 `prefabId`，`0x452CCE8`）。该预制体的 `_writeDurationToAttackBlackboard` 还能把正的 `duration` 写入攻击条目（`0x2A516CC`），装配读不到这个开关，也不报告；采集到的技能都没有写入。 |
+| 槽位黑板 | `_combat`、`_attack` 收到同一张模式黑板（`0x2BCA558`），各按能力的 `blackboardPrefix` 取子集，前缀为空则全取，没有黑板等于空黑板（`0x2689814`）。`_generalAbilities` 也收到这张模式黑板（`0x2BCAADC`）。 |
+| 技能门槛 | 技能的 `_attackBlackboardModeIndex` 在技能预制体中，`prefab_data` 没有。攻击条目列为 `undecided`，并在 `unresolved` 中给出技能预制体键（`overridePrefabKey`，空则 `prefabId`，`0x452CCE8`）。该预制体的 `_writeDurationToAttackBlackboard` 为真时，还把技能黑板的 `duration` 写成 `attack@duration`：条件是转为 FP 后大于 0，且没有不分大小写的同名键（`0x2A516CC`）。满足条件的时长以 `SkillDuration` 来源列为 `undecided`，`unresolved` 同样给出技能预制体键。 |
 
-运行入口对干员使用同一装配：模式 0 的槽位有任何参数、`unresolved` 非空或有已解锁天赋都拒绝，前者报出单位、模式、槽位、键和来源。敌人由关卡准入要求 `talentBlackboard` 和 `skills` 为 `null`，槽位必为空黑板。
+运行入口对干员使用同一装配：模式 0 的槽位有任何参数、`unresolved` 非空或有已解锁天赋都拒绝，前者报出单位、模式、槽位、键和来源。唯一例外是未定的技能时长：普攻类及其启动的内容只在 `_timeMode` 为 3 时以 `_cooldownKey` 读取 `duration`（`0x306B25C`），而准入要求 `_timeMode` 为 0，所以是否写入都不影响运行。敌人由关卡准入要求 `talentBlackboard` 和 `skills` 为 `null`，槽位必为空黑板。
+
+**槽位以外的能力。** 运行不执行 `_generalAbilities`，也不执行根单位的 `_commonAbilities`、`_traitAbility` 和四个 `_search*`、`_closeToBall*` 能力。装配在 `general` 和 `abilities` 中列出它们，并把所在模式（根单位的则为全部模式）标为 `unsupported`，报出字段、类和组件；运行入口因此拒绝。空引用按客户端跳过（`0x2BCAA20`、`0x2BCADEC`）。目前准入的敌人和已有预制体的四名干员都没有这类能力。
+
+**无法读取的键。** 数据库中四条敌人记录带有不可用的黑板键，装配按位置报错：
+
+| 敌人 | 键 | 客户端 |
+|---|---|---|
+| `enemy_10101_crgun`、`enemy_10101_crgun_2` | 技能 `biu` 的键为 `null` | 原样保留，按键查找不会命中（`0x4351508`）；一旦按前缀投影就会空引用（`0x4352DB4`、`0x435339C`），其能力没有前缀 |
+| `enemy_2130_dyswrd` | `"\nBoom.attack@atk_scale"` | 前缀按 OrdinalIgnoreCase 比较（`0x43533B0`），不匹配天赋 `Boom`，条目无效 |
+| `enemy_2123_dyjsww` | `"ActiveRgcssm.bgm\n"` | 前缀匹配，得到键 `"bgm\n"`；之后按区域性比较能否查到 `bgm` 尚未确定 |
 
 天赋组件若设有 `_applyTalentScale`、`_applyBlackboardBySkill`、`_applyStrBlackboardBySkill`（`0x2A77F20`），或根天赋设有 `_influenceSkillBlackboard`（`0x2B6C2C8`），其黑板与技能黑板互相影响；带技能时列入 `unresolved`，不计算。
 

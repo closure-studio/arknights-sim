@@ -115,7 +115,7 @@ mod combat;
 mod modes;
 use combat::FighterData;
 pub(in crate::stage) use modes::Graph;
-pub use modes::{Ability, Selector, Talent, Trigger, UnitMode};
+pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
 impl PrefabData {
     pub fn open(dir: &Path) -> Result<Self> {
         let mut data = Self {
@@ -216,7 +216,7 @@ impl PrefabData {
         let unit = match modes::resolve(file, h) {
             Ok(graph) => {
                 let fighter = self.fighters.entry(key.into()).or_default();
-                fighter.unit(h, &graph.modes, character);
+                fighter.unit(h, &graph, character);
                 Ok(graph)
             }
             Err(LoadError::Reference(e)) => Err(e),

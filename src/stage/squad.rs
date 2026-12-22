@@ -1,6 +1,6 @@
-use super::assembly::Assembly;
+use super::assembly::{Assembly, Unresolved};
 use super::level::{ENEMIES, defined};
-use super::parameters::Tables;
+use super::parameters::{Source, Tables};
 use super::read::{Field, Result, json, shape, unsupported};
 use super::{GameData, GridPosition, PrefabData, Stage};
 use crate::engine::{Fp, Panel};
@@ -298,13 +298,16 @@ fn bracket<'a>(
     Ok((&rows[lo]["data"], &rows[hi]["data"], t))
 }
 
-/// A run executes mode 0, whose basic attacks read no parameters.
+/// A run executes mode 0, whose slots must receive nothing. A skill's copied duration is the one
+/// exception: the attack classes and what they start read `duration` only as `_cooldownKey`, under
+/// `_timeMode` 3 (306B25C), and `Slots` requires `_timeMode` 0.
 fn check_slots(m: &Member, unit: Assembly<'_>, file: &Path) -> Result<()> {
     if let Some(mode) = unit.modes.first() {
         for (slot, parameters) in [("_combat", &mode.combat), ("_attack", &mode.attack)] {
             let mut entries = parameters
                 .iter()
-                .flat_map(|p| p.received.iter().chain(&p.undecided));
+                .flat_map(|p| p.received.iter().chain(&p.undecided))
+                .filter(|p| !matches!(p.source, Source::SkillDuration { .. }));
             if let Some(p) = entries.next() {
                 let field = format!(
                     "{}._modes[0].{slot}[{}] from {}",
@@ -314,7 +317,13 @@ fn check_slots(m: &Member, unit: Assembly<'_>, file: &Path) -> Result<()> {
             }
         }
     }
-    unit.unresolved.into_iter().next().map_or(Ok(()), Err)
+    for unresolved in unit.unresolved {
+        match unresolved {
+            Unresolved::Component(error) => return Err(error),
+            Unresolved::SkillDuration(_) => {}
+        }
+    }
+    Ok(())
 }
 
 fn attributes_at(

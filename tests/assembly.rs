@@ -2,7 +2,7 @@ mod common;
 
 use arknights_sim::stage::{
     Assembly, BlackboardValue as V, EnemyLayer, GameData, GridPosition, Input, LoadError, Member,
-    Operation, Parameter, Parameters, Run, SlotParameters, Source, UnitRef,
+    Operation, Parameter, Parameters, Run, SlotParameters, Source, UnitRef, Unresolved,
 };
 use common::{CUT, DB, ID, MIRROR, PREFABS, Root, SLIME};
 use serde_json::{Value, json};
@@ -103,8 +103,10 @@ fn diagram<'a>(unit: &Assembly<'a>) -> Vec<[Option<&'a str>; 4]> {
     unit.modes.iter().map(mode).collect()
 }
 
+/// Spot's first skill level with other entries and no duration of its own.
 fn skill_board(entries: Value) -> Value {
     let mut cut = FIXTURE.clone();
+    cut[SKILLS][SKILL]["levels"][0]["duration"] = json!(-1);
     cut[SKILLS][SKILL]["levels"][0]["blackboard"] = entries;
     cut
 }
@@ -114,7 +116,10 @@ fn spot_assembles_into_the_diagram_of_the_requirements() {
     let mut m = spot(1, 55, 7);
     m.potential = 4;
     let unit = assemble(&MIRROR, &m);
-    assert!(unit.unresolved.is_empty());
+    let [Unresolved::SkillDuration(_)] = &unit.unresolved[..] else {
+        panic!("{:?}", unit.unresolved);
+    };
+    assert!(unit.abilities.is_empty() && unit.modes.iter().all(|m| m.general.is_empty()));
     assert_eq!(
         diagram(&unit),
         [
@@ -172,7 +177,9 @@ fn spot_assembles_into_the_diagram_of_the_requirements() {
     // Neither board addresses the attack ability.
     for mode in &unit.modes {
         assert!(mode.combat.is_none());
-        assert_eq!(received(&mode.attack), []);
+        let slot = mode.attack.as_ref().unwrap();
+        assert_eq!(slot.received, []);
+        assert_eq!(pairs(&slot.undecided), [("duration", V::Number(25.))]);
     }
     assert!(unit.modes[0].unsupported.is_none());
     let error = unit.modes[1].unsupported.as_ref().unwrap().to_string();
@@ -274,6 +281,181 @@ fn skill_attack_entries_stay_undecided_without_the_skill_prefab() {
             assert!(error.contains(&field), "{error}");
         });
     }
+}
+
+#[test]
+fn a_duration_the_skill_may_copy_is_undecided_but_does_not_stop_a_run() {
+    let duration = |key: &str, value: f64| json!([{"key": key, "value": value}]);
+    let copy = |value| vec![("duration", V::Number(value))];
+    for (level, entries, copied) in [
+        (15., json!([]), copy(15.)),
+        // The level's duration replaces the entry; a negative one keeps it.
+        (15., duration("Duration", 4.), copy(15.)),
+        (-1., duration("duration", 4.), copy(4.)),
+        (-1., json!([]), vec![]),
+        (0., json!([]), vec![]),
+        // Positive as f32, zero as FP.
+        (1e-10, json!([]), vec![]),
+        // ContainsKey ignores case, the projection of attack entries does not.
+        (15., duration("Attack@Duration", 2.), vec![]),
+    ] {
+        let mut cut = skill_board(entries);
+        cut[SKILLS][SKILL]["levels"][0]["duration"] = json!(level);
+        with_data(&cut, |data| {
+            let unit = assemble(data, &spot(0, 1, 1));
+            let source = Source::SkillDuration {
+                id: SKILL.into(),
+                level: 1,
+            };
+            for mode in &unit.modes {
+                let slot = mode.attack.as_ref().unwrap();
+                assert_eq!(slot.received, []);
+                assert_eq!(pairs(&slot.undecided), copied);
+                assert!(slot.undecided.iter().all(|p| p.source == source));
+            }
+            match &unit.unresolved[..] {
+                [] => assert!(copied.is_empty()),
+                [Unresolved::SkillDuration(e)] => {
+                    let error = e.to_string();
+                    let field = format!("{SPOT}.{SKILL} level 1 prefab {SKILL}: require");
+                    assert!(!copied.is_empty() && error.contains(&field), "{error}");
+                }
+                other => panic!("{other:?}"),
+            }
+            load(data, &spot(0, 1, 1)).unwrap();
+        });
+    }
+}
+
+#[test]
+fn a_duration_beside_attack_entries_stays_undecided_and_is_rejected_with_them() {
+    let mut cut = skill_board(json!([{"key": "attack@x", "value": 1}]));
+    cut[SKILLS][SKILL]["levels"][0]["duration"] = json!(15);
+    with_data(&cut, |data| {
+        let unit = assemble(data, &spot(0, 1, 1));
+        let slot = unit.modes[0].attack.as_ref().unwrap();
+        let expected = [("x", V::Number(1.)), ("duration", V::Number(15.))];
+        assert_eq!(pairs(&slot.undecided), expected);
+        assert!(matches!(unit.unresolved[..], [Unresolved::Component(_)]));
+        let error = load(data, &spot(0, 1, 1)).err().unwrap();
+        assert!(error.contains("_attack[x] from"), "{error}");
+    });
+}
+
+/// The reason a run accepts a copied duration: no component of a playable character or projectile
+/// names the key except the attack's `_cooldownKey`, which `_timeMode` 0 leaves unread.
+#[test]
+fn only_the_unread_cooldown_key_names_duration() {
+    let read =
+        |path: &Path| serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap();
+    let schema = read(Path::new("prefab_data/schema.json"));
+    let mut found = 0;
+    for kind in ["character", "projectile"] {
+        for file in std::fs::read_dir(Path::new("prefab_data").join(kind)).unwrap() {
+            for object in read(&file.unwrap().path()).as_array().unwrap() {
+                if !object[2].to_string().to_lowercase().contains("duration") {
+                    continue;
+                }
+                let mut types = schema.as_array().unwrap().iter();
+                let tree = &types.find(|t| t["type"] == object[1]).unwrap()["tree"][3];
+                let fields = tree
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| f[1].as_str().unwrap());
+                for (name, value) in fields.zip(object[2].as_array().unwrap()) {
+                    if value.to_string().to_lowercase().contains("duration") {
+                        assert_eq!((name, value), ("_cooldownKey", &json!("duration")));
+                        found += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(found > 0);
+}
+
+#[test]
+fn abilities_outside_the_slots_are_listed_and_keep_the_mode_unsupported() {
+    // A general ability in its mode, which receives the mode's board.
+    let unit = enemy("enemy_1515_bsnake");
+    let mode = unit.modes.iter().find(|m| !m.general.is_empty()).unwrap();
+    assert_eq!(mode.general.len(), mode.definition.general.len());
+    assert!(unit.modes.iter().all(|m| m.unsupported.is_some()));
+
+    // Common abilities of the unit.
+    let unit = enemy("enemy_10193_ubhh");
+    let fields: Vec<_> = unit.abilities.iter().map(|a| &*a.field).collect();
+    assert!(fields.contains(&"_commonAbilities[0]"), "{fields:?}");
+    let first = &unit.abilities[0];
+    let expected = format!(
+        "{} {} [0,{}]",
+        first.field, first.ability.class, first.ability.path_id
+    );
+    for mode in &unit.modes {
+        let error = mode.unsupported.as_ref().unwrap().to_string();
+        assert!(error.contains(&expected), "{error}");
+    }
+
+    // A null entry is no ability: this enemy stays admitted.
+    let unit = enemy("enemy_1032_katar");
+    assert!(unit.modes[0].general.is_empty() && unit.abilities.is_empty());
+    assert!(unit.modes[0].unsupported.is_none());
+}
+
+#[test]
+fn boards_equal_the_native_capture() {
+    // main_10-06, events 798851 to 798862 and 757285 of run 41-p51-b.
+    let unit = enemy("enemy_1229_darmy");
+    let ratio = V::Number(0.37);
+    let mut talents = unit.talents.iter();
+    let talent = talents.find(|t| t.definition.key.eq_ignore_ascii_case("epdamage"));
+    assert_eq!(
+        pairs(&talent.unwrap().received),
+        [("attack@ep_damage_ratio", ratio.clone())]
+    );
+    assert_eq!(
+        received(&unit.modes[0].combat),
+        [("ep_damage_ratio", ratio)]
+    );
+
+    let unit = enemy("enemy_1223_dmech");
+    let mut talents = unit.talents.iter();
+    let talent = talents.find(|t| t.definition.key.eq_ignore_ascii_case("deathrattle"));
+    let summoned = V::String("enemy_1220_dzoms".into());
+    let mut board = pairs(&talent.unwrap().received);
+    // Native assigns numbers first, then strings; the order has no effect.
+    board.sort_by_key(|(key, _)| key.to_string());
+    assert_eq!(board, [("delay", V::Number(1.)), ("enemy_key", summoned)]);
+    assert_eq!(received(&unit.modes[0].combat), []);
+}
+
+#[test]
+fn every_enemy_entry_assembles_except_four_with_unusable_keys() {
+    let database: Value =
+        serde_json::from_slice(&std::fs::read(Path::new("data").join(DB)).unwrap()).unwrap();
+    let mut errors = Vec::new();
+    for entry in database["enemies"].as_array().unwrap() {
+        let key = entry["key"].as_str().unwrap();
+        for row in entry["value"].as_array().unwrap() {
+            let level = row["level"].as_i64().unwrap() as i32;
+            match MIRROR.assemble(&PREFABS, UnitRef::Enemy { key, level }) {
+                Ok(unit) => assert!(unit.unresolved.is_empty(), "{key}: {:?}", unit.unresolved),
+                Err(e) => errors.push(e.to_string().split_once(": ").unwrap().1.to_owned()),
+            }
+        }
+    }
+    let null = "value[0].enemyData.skills[0].blackboard[0].key: expected string";
+    let line_feed = "key: require a nonempty printable ASCII key";
+    assert_eq!(
+        errors,
+        [
+            format!("enemy_10101_crgun.{null}"),
+            format!("enemy_10101_crgun_2.{null}"),
+            format!("enemy_2123_dyjsww.value[0].enemyData.talentBlackboard[6].{line_feed}"),
+            format!("enemy_2130_dyswrd.value[0].enemyData.talentBlackboard[0].{line_feed}"),
+        ]
+    );
 }
 
 #[test]

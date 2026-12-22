@@ -16,7 +16,7 @@ const PROJECTILES: &[(&str, bool, bool)] = &[
 pub(super) type Flight = std::result::Result<(f32, bool), Problem>;
 #[derive(Default)]
 pub(super) struct FighterData {
-    invalid: Option<Problem>,
+    invalid: Option<(String, &'static str)>,
     radius: f32,
     modes: Vec<std::result::Result<Slots, (String, &'static str)>>,
     graphic: Option<Graphic>,
@@ -355,6 +355,12 @@ fn search(
     Ok(())
 }
 
+const IDLE: &str = "require no ability outside _combat and _attack; a run would not execute it";
+
+fn idle(field: &str, ability: &Ability) -> String {
+    format!("{field} {} [0,{}]", ability.class, ability.path_id)
+}
+
 impl Slots {
     fn read(
         h: &Hierarchy<'_>,
@@ -393,6 +399,9 @@ impl Slots {
             search(h, mode, &basic, character)
                 .map_err(|(field, rule)| (format!("_attackTrigger.{field}"), rule))?;
         }
+        if let Some(ability) = mode.general.first() {
+            return Err((idle("_generalAbilities", ability), IDLE));
+        }
         Ok(slots)
     }
 
@@ -405,14 +414,18 @@ impl Slots {
 }
 
 impl FighterData {
-    pub(super) fn unit(&mut self, h: &Hierarchy<'_>, modes: &[UnitMode], character: bool) {
+    pub(super) fn unit(&mut self, h: &Hierarchy<'_>, graph: &Graph, character: bool) {
         if let Err((field, rule)) = self.body(h, character) {
             self.reject(field, rule);
         }
-        if modes.is_empty() {
+        if graph.modes.is_empty() {
             self.reject("_modes", "require at least one mode");
         }
-        self.modes = modes
+        if let Some(other) = graph.abilities.first() {
+            self.reject(&idle(&other.field, &other.ability), IDLE);
+        }
+        self.modes = graph
+            .modes
             .iter()
             .map(|mode| Slots::read(h, mode, character))
             .collect();
@@ -421,8 +434,8 @@ impl FighterData {
         }
     }
 
-    fn reject(&mut self, field: &'static str, rule: &'static str) {
-        self.invalid.get_or_insert((field, rule));
+    fn reject(&mut self, field: &str, rule: &'static str) {
+        self.invalid.get_or_insert_with(|| (field.into(), rule));
     }
 
     fn body(&mut self, h: &Hierarchy<'_>, character: bool) -> std::result::Result<(), Problem> {
@@ -581,7 +594,7 @@ impl PrefabData {
     pub(in crate::stage) fn slots(&self, key: &str, mode: usize) -> Result<Slots> {
         self.graph(key)?;
         let f = &self.fighters[key];
-        if let Some((field, rule)) = f.invalid {
+        if let Some((field, rule)) = &f.invalid {
             return Err(self.reject(key, field, rule));
         }
         let slots = f.modes[mode]

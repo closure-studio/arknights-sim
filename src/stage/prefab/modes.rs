@@ -30,7 +30,26 @@ pub struct UnitMode {
     pub combat: Option<Arc<Ability>>,
     pub attack: Option<Arc<Ability>>,
     pub trigger: Option<Trigger>,
+    /// `_generalAbilities`, which receive the mode's board too; native skips null (2BCAA20).
+    pub general: Vec<Arc<Ability>>,
 }
+
+/// An ability the root unit refers to outside its modes, such as `_commonAbilities[0]`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct UnitAbility {
+    pub field: String,
+    pub ability: Arc<Ability>,
+}
+
+/// Every ability field of a root unit in schema.json besides `_modes`.
+const UNIT_ABILITIES: [&str; 6] = [
+    "_closeToBallAbility",
+    "_commonAbilities",
+    "_searchBallAbility",
+    "_searchTargetAbility",
+    "_searchTeammateAbility",
+    "_traitAbility",
+];
 
 /// One BasicTalent component below the root unit.
 #[derive(Debug, PartialEq, Eq)]
@@ -55,6 +74,7 @@ pub struct Talent {
 /// What a unit prefab configures by reference.
 pub(in crate::stage) struct Graph {
     pub modes: Vec<UnitMode>,
+    pub abilities: Vec<UnitAbility>,
     /// In hierarchy order, which is the order of assignment.
     pub talents: Vec<Talent>,
 }
@@ -283,9 +303,34 @@ pub(super) fn resolve(file: &Path, h: &Hierarchy<'_>) -> Result<Graph> {
                         })
                     })
                     .transpose()?,
+                general: mode
+                    .data
+                    .get("_generalAbilities")?
+                    .elements()?
+                    .filter_map(|slot| ability(slot).transpose())
+                    .collect::<Result<_>>()?,
             })
         })
         .collect::<Result<_>>()?;
+    let mut others = Vec::new();
+    for name in UNIT_ABILITIES {
+        if !unit.data.declares(name) {
+            continue;
+        }
+        let field = unit.data.get(name)?;
+        let slots = if name == "_commonAbilities" {
+            let named = |(i, slot)| (format!("{name}[{i}]"), slot);
+            field.elements()?.enumerate().map(named).collect()
+        } else {
+            vec![(name.to_owned(), field)]
+        };
+        for (field, slot) in slots {
+            // Unit.InitCommonAbilities skips null too (2BCADEC).
+            if let Some(ability) = ability(slot)? {
+                others.push(UnitAbility { field, ability });
+            }
+        }
+    }
     let talents = h
         .components
         .values()
@@ -296,7 +341,11 @@ pub(super) fn resolve(file: &Path, h: &Hierarchy<'_>) -> Result<Graph> {
             talent(h, c, &owners, ability)
         })
         .collect::<Result<_>>()?;
-    Ok(Graph { modes, talents })
+    Ok(Graph {
+        modes,
+        abilities: others,
+        talents,
+    })
 }
 
 #[test]
@@ -310,4 +359,14 @@ fn class_predicates_cover_every_schema_class_of_their_native_base() {
     };
     assert_eq!(count(&|c| selector_source(c).is_some()), 18);
     assert_eq!(count(&is_selector), 50);
+
+    let mut fields = BTreeSet::new();
+    for class in types.as_array().unwrap() {
+        let own = class["tree"][3].as_array().unwrap();
+        if own.iter().any(|f| f[1] == "_modes") {
+            let refers = |f: &&Value| f.to_string().contains("\"PPtr<$Ability>\"");
+            fields.extend(own.iter().filter(refers).map(|f| f[1].as_str().unwrap()));
+        }
+    }
+    assert!(fields.into_iter().eq(UNIT_ABILITIES));
 }

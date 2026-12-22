@@ -24,6 +24,11 @@ pub enum Source {
         id: String,
         level: i32,
     },
+    /// The duration that a skill's `_writeDurationToAttackBlackboard` copies (2A516CC).
+    SkillDuration {
+        id: String,
+        level: i32,
+    },
     /// Indices into `talents[]` and its `candidates[]`.
     Talent {
         character: String,
@@ -50,6 +55,7 @@ impl fmt::Display for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Skill { id, level } => write!(f, "{id} level {level}"),
+            Self::SkillDuration { id, level } => write!(f, "{id} level {level} duration"),
             Self::Talent {
                 character,
                 talent,

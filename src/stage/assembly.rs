@@ -1,10 +1,12 @@
 use super::blackboard::{Blackboard, BlackboardValue};
 use super::parameters::{
-    Board, CandidateParameters, EnemyParameters, MemberParameters, Source, Tables,
+    Board, CandidateParameters, EnemyParameters, MemberParameters, SkillParameters, Source, Tables,
 };
-use super::prefab::{Ability, PrefabData, Talent, UnitMode};
+use super::prefab::{Ability, PrefabData, Talent, UnitAbility, UnitMode};
 use super::read::Result;
 use super::{GameData, LoadError, Member};
+use crate::engine::Fp;
+use std::fmt;
 use std::sync::Arc;
 
 /// A true value removes an enemy talent (2B8BB24).
@@ -42,9 +44,9 @@ pub struct Parameter {
 #[derive(Debug, PartialEq)]
 pub struct SlotParameters {
     pub received: Vec<Parameter>,
-    /// Assigned after `received` if the skill's `_attackBlackboardModeIndex` admits the mode.
-    /// That gate lies in the skill prefab, which `unresolved` names.
-    /// A duration that `_writeDurationToAttackBlackboard` (2A516CC) would copy is not listed.
+    /// Assigned after `received` if the skill's `_attackBlackboardModeIndex` admits the mode and,
+    /// for [Source::SkillDuration], its `_writeDurationToAttackBlackboard` is set. Both lie in the
+    /// skill prefab, which `unresolved` names.
     pub undecided: Vec<Parameter>,
 }
 
@@ -54,6 +56,8 @@ pub struct AssembledMode<'a> {
     /// `None` is an empty slot.
     pub combat: Option<SlotParameters>,
     pub attack: Option<SlotParameters>,
+    /// What each of `definition.general` receives.
+    pub general: Vec<SlotParameters>,
     /// The component or resource that keeps a run from executing the mode.
     pub unsupported: Option<LoadError>,
 }
@@ -65,6 +69,23 @@ pub struct AssembledTalent<'a> {
     pub received: Vec<Parameter>,
 }
 
+/// What leaves an assembly incomplete, by location.
+#[derive(Debug)]
+pub enum Unresolved {
+    /// A missing resource or an unsupported setting.
+    Component(LoadError),
+    /// The missing skill prefab, where it only decides on entries from [Source::SkillDuration].
+    SkillDuration(LoadError),
+}
+
+impl fmt::Display for Unresolved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Component(e) | Self::SkillDuration(e) => e.fmt(f),
+        }
+    }
+}
+
 /// The configuration of one unit. It holds no battle state, so equal units may share it.
 #[derive(Debug)]
 pub struct Assembly<'a> {
@@ -72,8 +93,10 @@ pub struct Assembly<'a> {
     /// In `_modes` order; empty without a usable unit prefab.
     pub modes: Vec<AssembledMode<'a>>,
     pub talents: Vec<AssembledTalent<'a>>,
-    /// Every resource or setting that leaves the assembly incomplete, by location.
-    pub unresolved: Vec<LoadError>,
+    /// Abilities of the unit outside its modes. While there is one, every mode is unsupported.
+    pub abilities: &'a [UnitAbility],
+    /// Every resource or setting that leaves the assembly incomplete.
+    pub unresolved: Vec<Unresolved>,
 }
 
 /// Merges boards in order. Each entry keeps the source that assigned it last.
@@ -103,6 +126,25 @@ fn attack(board: &Board) -> Board {
         source: board.source.clone(),
         blackboard: board.blackboard.attack(),
     }
+}
+
+/// The duration a skill may copy to its attack entries (2A516CC): positive as FP, unless the board
+/// has an `attack@duration` in any case.
+fn copied_duration(skill: &SkillParameters) -> Option<Board> {
+    let board = &skill.board.blackboard;
+    let value = match (board.get("duration"), board.get("attack@duration")) {
+        (Some(BlackboardValue::Number(n)), None) => Fp::from_float(*n),
+        _ => return None,
+    };
+    let Source::Skill { id, level } = skill.board.source.clone() else {
+        return None;
+    };
+    let mut blackboard = Blackboard::default();
+    blackboard.put("duration".into(), BlackboardValue::Number(value.as_float()));
+    (value > Fp::from(0)).then_some(Board {
+        source: Source::SkillDuration { id, level },
+        blackboard,
+    })
 }
 
 impl MemberParameters {
@@ -139,22 +181,32 @@ impl Parameters {
 
 impl<'a> Assembly<'a> {
     pub(super) fn member(prefabs: &'a PrefabData, m: &Member, p: MemberParameters) -> Self {
-        let offer = p.skill.as_ref().map(|s| attack(&s.board));
-        let offer = offer.filter(|b| !b.blackboard.entries().is_empty());
+        let mut offers = Vec::new();
         let mut unresolved = Vec::new();
-        if let (Some(skill), Some(board)) = (&p.skill, &offer) {
+        if let Some(skill) = &p.skill {
             let prefab = skill.prefab_key.as_deref().unwrap_or("null");
-            unresolved.push(prefabs.reject(
-                &m.character,
-                &format!("{} prefab {prefab}", board.source),
-                "require the skill prefab, whose mode index decides which slots receive the skill's attack entries",
-            ));
+            let field = format!("{} prefab {prefab}", skill.board.source);
+            let missing = |rule| prefabs.reject(&m.character, &field, rule);
+            let duration = copied_duration(skill);
+            let entries = attack(&skill.board);
+            if !entries.blackboard.entries().is_empty() {
+                offers.push(entries);
+                unresolved.push(Unresolved::Component(missing(
+                    "require the skill prefab, whose mode index decides which slots receive the skill's attack entries",
+                )));
+            } else if duration.is_some() {
+                unresolved.push(Unresolved::SkillDuration(missing(
+                    "require the skill prefab, which decides whether and where the skill's duration becomes an attack entry",
+                )));
+            }
+            offers.extend(duration);
         }
         if let Ok(graph) = prefabs.graph(&m.character) {
             for talent in &graph.talents {
                 let mut fail = |field, rule| {
                     let field = format!("talent [0,{}].{field}", talent.path_id);
-                    unresolved.push(prefabs.reject(&m.character, &field, rule));
+                    let error = prefabs.reject(&m.character, &field, rule);
+                    unresolved.push(Unresolved::Component(error));
                 };
                 let keyed = p.keyed(&talent.key).count();
                 if keyed > 1 {
@@ -172,31 +224,32 @@ impl<'a> Assembly<'a> {
             prefabs,
             &m.character,
             Parameters::Member(p),
-            offer,
+            &offers,
             unresolved,
         )
     }
 
     fn enemy(prefabs: &'a PrefabData, p: EnemyParameters) -> Self {
         let key = p.prefab_key.clone();
-        Self::new(prefabs, &key, Parameters::Enemy(p), None, Vec::new())
+        Self::new(prefabs, &key, Parameters::Enemy(p), &[], Vec::new())
     }
 
     fn new(
         prefabs: &'a PrefabData,
         key: &str,
         parameters: Parameters,
-        offer: Option<Board>,
-        mut unresolved: Vec<LoadError>,
+        offers: &[Board],
+        mut unresolved: Vec<Unresolved>,
     ) -> Self {
         let graph = match prefabs.graph(key) {
             Ok(graph) => graph,
             Err(error) => {
-                unresolved.insert(0, error);
+                unresolved.insert(0, Unresolved::Component(error));
                 return Self {
                     parameters,
                     modes: Vec::new(),
                     talents: Vec::new(),
+                    abilities: &[],
                     unresolved,
                 };
             }
@@ -214,7 +267,7 @@ impl<'a> Assembly<'a> {
             let boards: Vec<Board> = feeding.map(|(_, board)| attack(board)).collect();
             SlotParameters {
                 received: receive(&boards, &ability.blackboard_prefix),
-                undecided: receive(offer.as_slice(), &ability.blackboard_prefix),
+                undecided: receive(offers, &ability.blackboard_prefix),
             }
         };
         let modes = graph.modes.iter().enumerate();
@@ -222,6 +275,7 @@ impl<'a> Assembly<'a> {
             definition,
             combat: definition.combat.as_ref().map(|a| slot(a, i)),
             attack: definition.attack.as_ref().map(|a| slot(a, i)),
+            general: definition.general.iter().map(|a| slot(a, i)).collect(),
             unsupported: prefabs.slots(key, i).err(),
         });
         let modes = modes.collect();
@@ -233,6 +287,7 @@ impl<'a> Assembly<'a> {
             parameters,
             modes,
             talents: talents.collect(),
+            abilities: &graph.abilities,
             unresolved,
         }
     }
