@@ -75,7 +75,8 @@ impl BattleController {
         let uid = self.instance_uid(id);
         let mut volume = self.used(id);
         let free = c.unit.panel.block() - volume;
-        if c.can_block && free > 0 {
+        // A stunned blocker takes no one, but its search period runs on (2BB14B0, 2BB1654).
+        if c.can_block && !c.unit.stunned && free > 0 {
             let mut candidates: Vec<_> = self
                 .enemies()
                 .filter_map(|(enemy, e)| {

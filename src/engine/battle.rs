@@ -7,7 +7,7 @@ use crate::trace::{Event, Record};
 use super::coroutine::CoroutineSimulator;
 use super::event::FixedEventHandler;
 use super::object::ObjectManager;
-use super::{CoroutineHost, Fp, LegacyRandom, Phase, PlayerSide};
+use super::{CoroutineHost, Fp, InstanceId, LegacyRandom, Phase, PlayerSide};
 
 #[cfg(test)]
 pub(super) mod ability_tests;
@@ -217,6 +217,26 @@ impl BattleController {
         } else {
             self.inactive_players.insert(side);
         }
+    }
+
+    /// Sets or clears the stunned flag of a deployed operator or a living enemy. The flag is a
+    /// plain value: setting it to what it already is changes nothing.
+    ///
+    /// The unit reads it in its own update in [`Phase::ObjectFixedUpdate`], so a call between ticks
+    /// takes effect in the next tick. That update interrupts the unit's cast and enters STUN, and an
+    /// operator releases every enemy it holds. The first update that finds the flag cleared only
+    /// returns to the default state; the one after it moves, blocks or attacks as usual.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `id` does not name a unit, or names one that has died, withdrawn or left through
+    /// the exit.
+    pub fn set_stunned(&mut self, id: InstanceId, stunned: bool) {
+        assert!(
+            self.on_field(id),
+            "caller bug: set_stunned({id:?}) requires a deployed operator or a living enemy"
+        );
+        self.unit_mut(id).stunned = stunned;
     }
 
     /// BattleController.get_fixedFrameCnt (RVA 0x26C8738).

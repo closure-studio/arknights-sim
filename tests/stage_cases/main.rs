@@ -9,4 +9,5 @@ mod slots;
 mod stage_load;
 mod stage_replay;
 mod stage_route;
+mod stun;
 mod unit_modes;

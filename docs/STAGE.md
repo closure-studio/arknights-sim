@@ -395,6 +395,19 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **取消与重施。** 前摇结束时目标已失效，不发射也不伤害。原因 3 在首发前清零冷却（269290C、268AC50、268E3C4），干员结束回调随即搜索；有目标就在同一 P7 重施，否则退出攻击。敌人的 ATTACK 不在结束回调中连发，只有 COMBAT 连发；冷却先检查后扣。ATTACK 施放期间被阻挡不改变任何事，施放照常完成：第 F 帧结束，F+1 回 MOVE，最早 F+2 进入 COMBAT 并施放，只看 `_combat` 自己的冷却。
 
+**晕眩。** `BattleController::set_stunned` 设置单位的晕眩标志（`Unit.stunned`，对应 `get_isStunned`，27B1394），`BattleController::operators` 列出在场干员的 ID 和所属成员。ID 不是在场干员或存活敌人时 panic。标志的来源（增益、时长、免疫）不建模。单位只在自己的 P3 更新中读标志，两帧之间的调用在下一帧生效；同一间隔内设置又清除则没有任何影响。
+
+| 对象 | 规则 |
+|---|---|
+| 进入 | 敌人 MOVE、ATTACK、COMBAT 最先检查标志，进入状态 4（2B91CE8、2B92C54、2B9518C、2B954E4）；干员 IDLE、ATTACK 进入状态 5（2B70AF4、2B74A40）。BORN 期间不检查：敌人先到 MOVE，下一帧才晕眩（2B912B8）；干员部署结束时直接由 7 到 5（2B71154）。 |
+| 施放 | 先以原因 1 结束施放，再写状态（2B73D54、2B92DB4、2B95448）。前摇中没有效果，后摇中不再结算，已发射的投射物照常命中。冷却保留余量，从打断当帧起继续扣。 |
+| 敌人 | 晕眩中不移动，速度、避障计数不变；游标和检查点等待继续（2B8D6D0），P1 的阻挡位移走完。已有的阻挡保持，未被阻挡的可以被阻挡（2BB2744）。 |
+| 干员 | 状态和冷却更新后，按标志而非状态解除全部阻挡（2B68DB4–CC）。搜索周期照走，但不阻挡任何敌人（2BB14B0、2BB1654）。被解除的敌人按撤退同样处理：施放结束才移动。 |
+| 恢复 | 清除后的第一次更新只回到 MOVE 或 IDLE（2B957A8、2B74CC4），不移动也不选敌；下一次更新才是首个普通动作。仍被阻挡的敌人此时进入 COMBAT 并可施放。干员的阻挡搜索在恢复当帧即可命中。 |
+| 晚于状态检查的标志 | 当帧 P7 的效果照常；施放正常结束或丢失目标时不连发（27B167C）。干员若冷却已好则回到 IDLE（2B67A04、2B73B94–C20），敌人留在 COMBAT，下一帧才晕眩。 |
+
+原生 30-p50 第 1 局有两次敌人晕眩：UID 49 在 F773 由 1 到 4，位置和速度不变，F804 由 4 到 1，F805 才搜索并迈步；UID 119 在 F2829 先记原因 1 的施放结束（冷却 4151803904 不变），再由 3 到 4，F2860 由 4 到 1。该局不能由模拟器回放，比较的是同一顺序的场景（[tests/stage_cases/stun.rs](../tests/stage_cases/stun.rs)）。干员晕眩只有静态依据。
+
 **敌人朝向。** 朝向决定枪口在哪一侧。出生时按游标的下一方向（InitFaceTo 2B87800），之后每次移动按移动方向（2B897E4），进入目标前最后 0.25 格不转（2B897BC–D8）；近乎竖直的移动（|y| > 0.992）改看路线的下一个转向（2B88094、297AF50）。施放时面向目标，距离不超过 0.2 不转（27B67C4）；阻挡本身不转向。SingleSpineAnimator 直接比较传入的向量，不归一化，|x| ≤ 0.05 保持原侧（26B4C28、26F2E00）。在此之前朝向是 FaceSwitcher 的 `_defaultLOrR`：1 为右，其余为左（26A5B90、26A4BFC）。`_dontSetEnemyFaceByCursorWhenBorn`、`_useMoveDirAsFaceDir`、`_isFixedRotation` 非零的敌人不能带阵容运行。以上只有静态依据和场景测试，参考局没有录到向左射击的敌人。
 
 **投射物。** [projectile.rs](../src/engine/object/projectile.rs) 用施放时的朝向，P7 效果内取烘焙枪口偏移，分配全局 UID。枪口属于所播片段，按动画已播放的时间取样，时间在 P9 按播放速度累加（2704848–50），P7 发射用上一次 P9 的值。取样间隔为 `FIXED_DELTA_TIME_FP` 除以 `bakedStepInterval`，序号为 FP(时间) 除以间隔后向下取整（2706944–9C0），再在相邻两点间按 f32 余量插值，到最后一点为止（2706D8C–2F0C）。限制：Spine 混合期内原生另作混合（27062AC），混合时长未导出，模型不处理。枪口和受击挂点经世界坐标转回地图坐标（29D32A8、296F394），不能消去锚点往返。复用敌人用回收时舍入的 Graphic 偏移（2BCFD68、2BD2890）。朝左时骨骼绕 Y 轴转 180°（26B0CA4），单精度下正弦不为零。干员皮肤先按相对旋转、再按父节点旋转计算，不能合并（2B683CC、libunity.so 2D392C–2D3944）。原生把相机 X 角转为正角后设置世界旋转（26AF768、2779150）。
@@ -432,7 +445,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `block` | uid enemy volume count | AddBlockee 返回，双方 UID 取入口，计数取返回。 |
 | `unblock` | uid enemy volume | RemoveBlockee 返回，记录剩余体积。 |
 | `unblock_all` | uid enemies | ClearAllBlockees 入口，非空列表按原顺序用逗号分隔。 |
-| `enemy_state` | uid from to | 敌人状态写入，涉及 ATTACK 2、COMBAT 3 或 DEAD 5。 |
+| `enemy_state` | uid from to | 敌人状态写入，涉及 ATTACK 2、COMBAT 3、STUN 4 或 DEAD 5。 |
 | `cast` | uid target cooldown | CastToTarget 成功返回；施放者和目标取入口，冷却取返回 raw。 |
 | `anim_event` | uid | _OnReceiveEvent 入口，UID 为施放者。 |
 | `effect` | uid target | OnCastOnTarget 入口。 |

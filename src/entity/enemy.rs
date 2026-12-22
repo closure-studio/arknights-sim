@@ -10,6 +10,7 @@ pub enum EnemyState {
     Move = 1,
     Attack = 2,
     Combat = 3,
+    Stun = 4,
     Dead = 5,
     Born = 6,
 }
@@ -20,6 +21,7 @@ enum State {
     Move,
     Attack,
     Combat,
+    Stun,
     Dead,
     Finished { cont_dir: Vec2 },
 }
@@ -136,7 +138,7 @@ impl Enemy {
     }
     /// A traced change as `(from, to)`, `to` = -1 once finished. Born→Move and the exit's
     /// →Finished assign `state` directly: enemy_state rows keep only changes touching ATTACK,
-    /// COMBAT or DEAD (docs/STAGE.md). shortcut: an exit from ATTACK or COMBAT stays untraced;
+    /// COMBAT, STUN or DEAD (docs/STAGE.md). shortcut: an exit from ATTACK, COMBAT or STUN stays untraced;
     /// no reference exits from them, trace it once one does.
     fn transition(&mut self, next: State) -> (i32, i32) {
         let from = self.state().unwrap() as i32;
@@ -168,6 +170,11 @@ impl Enemy {
                 }
                 None
             }
+            // Each of the three polls the flag first (2B91CE8, 2B92C54, 2B9518C); BORN does not.
+            State::Move | State::Attack | State::Combat if self.unit.stunned => {
+                Some(self.transition(State::Stun))
+            }
+            State::Stun if !self.unit.stunned => Some(self.resume_move()),
             State::Move if self.blocker.is_some() => Some(self.transition(State::Combat)),
             State::Move if attack => Some(self.transition(State::Attack)),
             State::Move => {
@@ -180,7 +187,9 @@ impl Enemy {
             State::Combat if !casting(self.unit.mode.combat) && self.blocker.is_none() => {
                 Some(self.resume_move())
             }
-            State::Attack | State::Combat | State::Dead | State::Finished { .. } => None,
+            State::Attack | State::Combat | State::Stun | State::Dead | State::Finished { .. } => {
+                None
+            }
         };
         self.position = store(self.position);
         let reached_exit = match self.state {
@@ -192,7 +201,12 @@ impl Enemy {
                 }
                 false
             }
-            State::Dead | State::Born { .. } | State::Move | State::Attack | State::Combat => {
+            State::Dead
+            | State::Born { .. }
+            | State::Move
+            | State::Attack
+            | State::Combat
+            | State::Stun => {
                 let locator = self.cursor.locator(self.position);
                 self.cursor.tick(stage, locator, dt);
                 self.cursor.at_exit(stage, locator)
@@ -305,6 +319,7 @@ impl Enemy {
             State::Born { .. } => Some(EnemyState::Born),
             State::Attack => Some(EnemyState::Attack),
             State::Combat => Some(EnemyState::Combat),
+            State::Stun => Some(EnemyState::Stun),
             State::Dead => Some(EnemyState::Dead),
             State::Move => Some(EnemyState::Move),
             State::Finished { .. } => None,

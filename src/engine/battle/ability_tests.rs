@@ -1,6 +1,7 @@
-use super::side_tests::{DATA, advance_until, events, find, start, template};
+use super::side_tests::{DATA, advance_until, events, find, mixed, start, targets, template};
 use super::*;
-use crate::engine::{EnemyState, InstanceId};
+use crate::engine::{EnemyState, InstanceId, TickEvent};
+use crate::entity::BattleSide;
 use crate::stage::{GridPosition, Input, Member, Operation};
 
 const SLIME: &str = "enemy_1007_slime";
@@ -180,4 +181,51 @@ fn a_strike_turns_the_enemy_like_a_shot() {
     assert!(battle.enemy(id).map_position().0 < 2. && battle.unit(id).left);
     advance_until(&mut battle, |b| b.unit(id).abilities[0].cast.is_some());
     assert!(!battle.unit(id).left);
+}
+
+#[test]
+fn a_stunned_operator_that_loses_its_target_goes_idle_and_leaves_its_trigger_alone() {
+    let mut battle = start(mixed(BattleSide::Enemy));
+    // At its first cast both enemies are in range of the ranged operator.
+    let casting = |b: &BattleController| {
+        let (id, _) = b.operators().last()?;
+        let cast = b.unit(id).abilities[0].cast?;
+        (cast.frame == b.fixed_frame_cnt()).then_some(id)
+    };
+    advance_until(&mut battle, |b| casting(b).is_some());
+    let id = casting(&battle).unwrap();
+    let uid = battle.instance_uid(id);
+    let target = targets(&battle, uid).pop().unwrap();
+    let is_target = |&id: &InstanceId| battle.instance_uid(id) == target;
+    let target = battle.enemies().map(|(id, _)| id).find(is_target).unwrap();
+    battle.finish_me(target, Reason::Death);
+    advance_until(&mut battle, |b| b.unit(id).abilities[0].cast.unwrap().fired);
+    let lost = battle.fixed_frame_cnt() + 1;
+    // The spell of the next P7 finds no target. The flag is set after the state poll of that tick
+    // and cleared before the next.
+    let play = |stunned| {
+        let mut b = battle.clone();
+        b.on_tick(|b, event| {
+            if event == TickEvent::Phase(Phase::CoroutineSimulateTick) {
+                b.set_stunned(id, stunned);
+            }
+        });
+        b.set_stunned(id, false);
+        b.on_tick(|_, _| {});
+        let records = b.trace().unwrap().iter().filter(|r| r.frame >= lost);
+        let words = records.filter_map(|r| match r.event {
+            Event::Cast { uid: u, .. } if u == uid => Some((r.frame - lost, "cast")),
+            Event::CastEnd {
+                uid: u, reason: 3, ..
+            } if u == uid => Some((r.frame - lost, "end")),
+            Event::CharState { uid: u, to, .. } if u == uid => {
+                Some((r.frame - lost, if to == 1 { "IDLE" } else { "ATTACK" }))
+            }
+            _ => None,
+        });
+        words.collect::<Vec<_>>()
+    };
+    assert_eq!(play(false), [(0, "cast"), (0, "end")]);
+    let expected = [(0, "IDLE"), (0, "end"), (1, "ATTACK"), (1, "cast")];
+    assert_eq!(play(true), expected);
 }

@@ -217,6 +217,12 @@ impl BattleController {
         self.unit(id).hp >= super::Fp::EN5
             && (!self.is_enemy(id) || self.enemy(id).state().is_some())
     }
+    pub(super) fn on_field(&self, id: InstanceId) -> bool {
+        match &self.object_manager.instances[id.0].payload {
+            Payload::Character(_) | Payload::Enemy(_) => self.valid_target(id),
+            Payload::Plain(_) | Payload::Projectile(_) => false,
+        }
+    }
     pub(super) fn is_enemy(&self, id: InstanceId) -> bool {
         matches!(
             self.object_manager.instances[id.0].payload,

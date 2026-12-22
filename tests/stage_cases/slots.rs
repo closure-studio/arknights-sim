@@ -9,10 +9,10 @@ use arknights_sim::trace::{Event, Record};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-const SPOT: &str = "char_284_spot";
-const RANG: &str = "char_503_rang";
+pub(super) const SPOT: &str = "char_284_spot";
+pub(super) const RANG: &str = "char_503_rang";
 const BUBBLE: &str = "char_381_bubble";
-const NCBOW: &str = "enemy_1003_ncbow_2";
+pub(super) const NCBOW: &str = "enemy_1003_ncbow_2";
 const DEMON: &str = "enemy_1010_demon";
 const WIZARD: &str = "enemy_1011_wizard_2";
 const MOCOCK: &str = "enemy_1028_mocock";
@@ -23,9 +23,9 @@ const ANIMATOR: &str = "Torappu.Battle.SingleSpineAnimator";
 const NO_PRE: &str = "Torappu.Battle.Abilities.NoPreOneshotAnimation";
 
 /// `(character, frame, (row, col), direction)`; the operators stay deployed.
-type Deploy<'a> = (&'a str, u32, (i32, i32), u8);
+pub(super) type Deploy<'a> = (&'a str, u32, (i32, i32), u8);
 
-fn input(squad: &[Deploy<'_>]) -> Input {
+pub(super) fn input(squad: &[Deploy<'_>]) -> Input {
     let member = |(card, &(character, ..)): (u32, &Deploy<'_>)| Member {
         card,
         character: character.into(),
@@ -50,7 +50,7 @@ fn input(squad: &[Deploy<'_>]) -> Input {
 }
 
 /// main_04-02 with one enemy at F2 on route 0: from (1,0) right to (1,3), then up to (3,3).
-fn stage(key: &str, edit: impl Fn(&mut Value, &mut Value)) -> (Root, GameData) {
+pub(super) fn stage(key: &str, edit: impl Fn(&mut Value, &mut Value)) -> (Root, GameData) {
     let mut cut = squad_cut();
     let mut level = read("data/levels/obt/main/level_main_04-02.json");
     level["options"] = cut[LEVEL]["options"].clone();
@@ -77,7 +77,7 @@ fn stage(key: &str, edit: impl Fn(&mut Value, &mut Value)) -> (Root, GameData) {
     (root, data)
 }
 
-fn arena(key: &str, edit: impl Fn(&mut Value)) -> (Root, GameData) {
+pub(super) fn arena(key: &str, edit: impl Fn(&mut Value)) -> (Root, GameData) {
     stage(key, |_, enemy| edit(enemy))
 }
 
@@ -137,7 +137,7 @@ fn story(records: &[Record], unit: u32) -> Vec<(u32, &'static str)> {
 }
 
 /// Beside (1,1) to (1,3), in range of the enemy from its spawn.
-const BAIT: Deploy<'static> = (RANG, 1, (2, 1), 2);
+pub(super) const BAIT: Deploy<'static> = (RANG, 1, (2, 1), 2);
 
 #[test]
 fn slots_of_one_ability_share_it_and_different_ones_keep_both() {
@@ -220,7 +220,7 @@ fn the_state_picks_the_slot_whatever_it_launches() {
     assert_eq!(story(&records, uid(&records, NCBOW)), expected);
 }
 
-fn attack_time(seconds: f32) -> impl Fn(&mut Value) {
+pub(super) fn attack_time(seconds: f32) -> impl Fn(&mut Value) {
     move |enemy| enemy["attributes"]["baseAttackTime"]["m_value"] = json!(seconds)
 }
 

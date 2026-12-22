@@ -1,8 +1,8 @@
 use super::{BattleController, Fp, Game, PlayerSide, Reason};
 use crate::engine::InstanceId;
-use crate::entity::{BattleSide, Character};
+use crate::entity::{Action, BattleSide, Character};
 use crate::stage::{
-    GridPosition, Run,
+    GridPosition, Member, Run,
     squad::{Command, Request},
 };
 use crate::trace::Event;
@@ -85,6 +85,15 @@ impl Game {
 }
 
 impl BattleController {
+    /// The deployed operators with the squad member each came from. An operator leaves the list
+    /// when it dies or withdraws, and a redeployed one has a new ID.
+    pub fn operators(&self) -> impl Iterator<Item = (InstanceId, &Member)> + '_ {
+        self.game.iter().flat_map(move |game| {
+            let member = |id| &game.run.squad[self.character(id).card].member;
+            game.deployed().map(move |id| (id, member(id)))
+        })
+    }
+
     pub(super) fn prepare_cards(&mut self) {
         for i in 0..self.running_game().player.cards.len() {
             let event = self.running_game().card_event(i, 0);
@@ -252,7 +261,7 @@ impl BattleController {
                 search_in: 0,
                 can_block,
                 height,
-                attacking: false,
+                action: Action::Idle,
             },
         );
         let c = self.character(id);

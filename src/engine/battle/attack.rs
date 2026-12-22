@@ -3,7 +3,7 @@ use crate::engine::{
     EnemyState, Fp, InstanceId, ObjectPtr, Panel, Routine, Step, wait_for_fixed_seconds_fp,
     wait_while_for_fixed_seconds_fp,
 };
-use crate::entity::{AbilityId, Cast, Playback, Search};
+use crate::entity::{AbilityId, Cast, Character, Playback, Search};
 use crate::trace::Event;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -29,14 +29,21 @@ impl BattleController {
         }
         let dt = self.delta_play_time_fp();
         let c = self.character_mut(id);
-        let poll = c.born_remaining <= Fp::from(0);
-        if let Some(change) = c.tick(dt) {
+        let change = c.tick(dt);
+        if let Some(change) = change {
+            // The exit of ATTACK interrupts the cast (2B73D54–5C), before the state changes.
+            if change.1 == Character::STUN {
+                self.interrupt(id);
+            }
             self.record_state(id, change);
-        }
-        if poll {
+        } else if c.acts() {
             self.act(id, false);
         }
         self.tick_abilities(id);
+        // Character.OnTick 2B68DB4–CC follows the flag, not the state.
+        if self.unit(id).stunned {
+            self.release_all(id);
+        }
         if due(&mut self.character_mut(id).search_in) {
             self.search(id);
         }
@@ -48,6 +55,10 @@ impl BattleController {
         let (stage, enemy) = self.stage_and_enemy(id);
         let sample = enemy.on_tick(stage, dt, attack.is_some());
         if let Some(change) = sample.transition {
+            // As the exits of ATTACK and COMBAT do (2B92DB4–E2C, 2B95448–CC).
+            if change.1 == EnemyState::Stun as i32 {
+                self.interrupt(id);
+            }
             self.record_state(id, change);
         }
         if let Some((ability, target)) = attack {
@@ -89,7 +100,8 @@ impl BattleController {
         }
         let (x, y) = e.map_position();
         let side = e.unit.side;
-        let (ability, _) = e.unit.poll_attack(frame)?;
+        let (ability, search) = e.unit.poll_attack(frame)?;
+        search?;
         self.game()
             .unwrap()
             .deployed()
@@ -165,7 +177,8 @@ impl BattleController {
     fn act(&mut self, id: InstanceId, entered: bool) {
         let (ability, target, change) = if self.is_enemy(id) {
             let e = self.enemy_mut(id);
-            if e.state() != Some(EnemyState::Combat) {
+            // CombatWrapper picks nothing for a stunned enemy (2B9EE04, 27B167C).
+            if e.state() != Some(EnemyState::Combat) || e.unit.stunned {
                 return;
             }
             let ready = |a: &AbilityId| e.unit.abilities[a.0].ready();
@@ -179,7 +192,7 @@ impl BattleController {
             let Some((ability, search)) = self.unit_mut(id).poll_attack(frame) else {
                 return;
             };
-            let target = self.select(id, search);
+            let target = search.and_then(|search| self.select(id, search));
             let change = self.character_mut(id).engage(target.is_some());
             (ability, target, change)
         };

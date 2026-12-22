@@ -117,7 +117,7 @@ fn blocked(battle: &BattleController) -> Vec<u32> {
 }
 
 /// Cast targets of `source`, in order.
-fn targets(battle: &BattleController, source: u32) -> Vec<u32> {
+pub(super) fn targets(battle: &BattleController, source: u32) -> Vec<u32> {
     events(battle)
         .filter_map(|e| match e {
             Event::Cast { uid, target, .. } if *uid == source => Some(*target),
@@ -131,7 +131,7 @@ fn leaked(battle: &BattleController, unit: u32) -> bool {
 }
 
 /// A melee operator with one block slot and a ranged operator, both beside the route.
-fn mixed(decoy: BattleSide) -> Run {
+pub(super) fn mixed(decoy: BattleSide) -> Run {
     let mut run = load(
         &[(MELEE, MELEE_TILE), (RANGED, RANGED_TILE)],
         &[(1, 0, 1), (2, 0, 2)],

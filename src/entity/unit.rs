@@ -88,6 +88,8 @@ pub(crate) struct Unit {
     pub body: Option<Body>,
     pub abilities: Vec<Ability>,
     pub mode: Mode,
+    /// Entity.isStunned (27B1394), polled by the state machine and by blocking.
+    pub stunned: bool,
     pub left: bool,
     pub back: bool,
 }
@@ -129,6 +131,7 @@ impl Unit {
             body,
             abilities: abilities.map(|a| Ability::new(a, panel)).collect(),
             mode,
+            stunned: false,
             left,
             back: false,
         }
@@ -140,11 +143,19 @@ impl Unit {
             self.left = x < 0.;
         }
     }
-    /// The Attack slot, if its ability is ready and its trigger is due to search.
-    pub fn poll_attack(&mut self, frame: u32) -> Option<(AbilityId, Search)> {
+    /// The Attack slot, if its ability is ready and its trigger is due to search. A stunned unit
+    /// finds nothing and leaves the trigger alone (2B67A04, 2B9DF58).
+    pub fn poll_attack(&mut self, frame: u32) -> Option<(AbilityId, Option<Search>)> {
         let (ability, trigger) = self.mode.attack.as_mut()?;
-        (self.abilities[ability.0].ready() && trigger.due(frame))
-            .then_some((*ability, trigger.search))
+        if !self.abilities[ability.0].ready() {
+            return None;
+        }
+        if self.stunned {
+            return Some((*ability, None));
+        }
+        trigger
+            .due(frame)
+            .then_some((*ability, Some(trigger.search)))
     }
 }
 
@@ -159,16 +170,30 @@ pub(crate) struct Character {
     pub search_in: u8,
     pub can_block: bool,
     pub height: f32,
-    pub attacking: bool,
+    pub action: Action,
+}
+/// Character.States.State once deployed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Action {
+    Idle = 1,
+    Attack = 2,
+    Stun = 5,
 }
 
 impl Character {
+    pub(crate) const STUN: i32 = Action::Stun as i32;
     pub(crate) const DEAD: i32 = 6;
 
+    /// The state poll. BORN ends in STUN when the flag is set (2B71154); clearing leads to IDLE.
     pub fn tick(&mut self, dt: Fp) -> Option<(i32, i32)> {
         let from = self.state();
         if self.born_remaining > Fp::from(0) {
             self.born_remaining = self.born_remaining - dt;
+        }
+        if self.unit.stunned {
+            self.action = Action::Stun;
+        } else if self.action == Action::Stun {
+            self.idle();
         }
         let to = self.state();
         (from != to).then_some((from, to))
@@ -176,21 +201,28 @@ impl Character {
     /// The state change after a target search found `attacking`.
     pub fn engage(&mut self, attacking: bool) -> Option<(i32, i32)> {
         let from = self.state();
-        self.attacking = attacking;
-        if !attacking {
-            self.unit.back = self.direction == 0;
+        if attacking {
+            self.action = Action::Attack;
+        } else {
+            self.idle();
         }
         let to = self.state();
         (from != to).then_some((from, to))
+    }
+    /// Whether the state is IDLE or ATTACK, which choose attacks.
+    pub fn acts(&self) -> bool {
+        self.born_remaining <= Fp::from(0) && self.action != Action::Stun
+    }
+    fn idle(&mut self) {
+        self.action = Action::Idle;
+        self.unit.back = self.direction == 0;
     }
 
     pub fn state(&self) -> i32 {
         if self.born_remaining > Fp::from(0) {
             7
-        } else if self.attacking {
-            2
         } else {
-            1
+            self.action as i32
         }
     }
 }

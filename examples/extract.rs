@@ -670,7 +670,7 @@ fn unit_event(row: &Row, kind: UnitKind, characters: &HashSet<u32>) -> Result<Op
             // The probe registers a character machine at deploy leave, after entry into BORN.
             if !characters.contains(&uid) {
                 let (from, to) = (row.num(6)?, row.num(7)?);
-                if matches!(from, 2 | 3 | 5) || matches!(to, 2 | 3 | 5) {
+                if matches!(from, 2..=5) || matches!(to, 2..=5) {
                     return Ok(Some(Event::EnemyState { uid, from, to }));
                 }
                 return Ok(None);
