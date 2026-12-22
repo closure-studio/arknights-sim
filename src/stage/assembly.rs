@@ -1,6 +1,7 @@
 use super::blackboard::{Blackboard, BlackboardValue};
 use super::parameters::{
-    Board, CandidateParameters, EnemyParameters, MemberParameters, SkillParameters, Source, Tables,
+    Board, CandidateParameters, EnemyParameters, EnemySkill, MemberParameters, SkillParameters,
+    Source, Tables,
 };
 use super::prefab::{Ability, PrefabData, Talent, UnitAbility, UnitMode};
 use super::read::Result;
@@ -62,10 +63,12 @@ pub struct AssembledMode<'a> {
     pub unsupported: Option<LoadError>,
 }
 
-/// A talent component the unit's parameters switch on, with the board of its key.
+/// A talent component the unit's parameters switch on.
 #[derive(Debug)]
 pub struct AssembledTalent<'a> {
     pub definition: &'a Talent,
+    /// The board of its key as `definition.ability` receives it, after that ability's own prefix
+    /// (2689814); without an ability, as the component itself does.
     pub received: Vec<Parameter>,
 }
 
@@ -74,14 +77,15 @@ pub struct AssembledTalent<'a> {
 pub enum Unresolved {
     /// A missing resource or an unsupported setting.
     Component(LoadError),
-    /// The missing skill prefab, where it only decides on entries from [Source::SkillDuration].
-    SkillDuration(LoadError),
+    /// The prefab of the selected skill, which `prefab_data` never contains: the skill's class and
+    /// ability, and the switches on [SlotParameters::undecided].
+    SkillPrefab(LoadError),
 }
 
 impl fmt::Display for Unresolved {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Component(e) | Self::SkillDuration(e) => e.fmt(f),
+            Self::Component(e) | Self::SkillPrefab(e) => e.fmt(f),
         }
     }
 }
@@ -186,22 +190,27 @@ impl<'a> Assembly<'a> {
         if let Some(skill) = &p.skill {
             let prefab = skill.prefab_key.as_deref().unwrap_or("null");
             let field = format!("{} prefab {prefab}", skill.board.source);
-            let missing = |rule| prefabs.reject(&m.character, &field, rule);
-            let duration = copied_duration(skill);
-            let entries = attack(&skill.board);
-            if !entries.blackboard.entries().is_empty() {
-                offers.push(entries);
-                unresolved.push(Unresolved::Component(missing(
-                    "require the skill prefab, whose mode index decides which slots receive the skill's attack entries",
-                )));
-            } else if duration.is_some() {
-                unresolved.push(Unresolved::SkillDuration(missing(
-                    "require the skill prefab, which decides whether and where the skill's duration becomes an attack entry",
-                )));
-            }
-            offers.extend(duration);
+            unresolved.push(Unresolved::SkillPrefab(prefabs.reject(
+                &m.character,
+                &field,
+                "require the skill prefab, which holds the skill's component and decides which slots receive its entries",
+            )));
+            offers.push(attack(&skill.board));
+            offers.extend(copied_duration(skill));
         }
         if let Ok(graph) = prefabs.graph(&m.character) {
+            for candidate in p.talents.iter().chain(&p.trait_candidate) {
+                let Some(key) = &candidate.prefab_key else {
+                    continue;
+                };
+                if !graph.talents.iter().any(|t| t.key == *key) {
+                    unresolved.push(Unresolved::Component(prefabs.reject(
+                        &m.character,
+                        &format!("{} prefabKey {key}", candidate.board.source),
+                        "require a talent component with this key",
+                    )));
+                }
+            }
             for talent in &graph.talents {
                 let mut fail = |field, rule| {
                     let field = format!("talent [0,{}].{field}", talent.path_id);
@@ -231,7 +240,15 @@ impl<'a> Assembly<'a> {
 
     fn enemy(prefabs: &'a PrefabData, p: EnemyParameters) -> Self {
         let key = p.prefab_key.clone();
-        Self::new(prefabs, &key, Parameters::Enemy(p), &[], Vec::new())
+        // EnemySkill.AssignData (27AB648) passes the row's board to the ability of the component
+        // with its key.
+        let component = |skill: &EnemySkill| {
+            let field = format!("skills[{}]", skill.prefab_key);
+            let rule = "require its EnemySkill component, which the reader does not resolve";
+            Unresolved::Component(prefabs.reject(&key, &field, rule))
+        };
+        let unresolved = p.skills.iter().map(component).collect();
+        Self::new(prefabs, &key, Parameters::Enemy(p), &[], unresolved)
     }
 
     fn new(
@@ -259,6 +276,14 @@ impl<'a> Assembly<'a> {
             .iter()
             .filter_map(|t| Some((t, parameters.talent(t)?)))
             .collect();
+        // A run rejects an enemy that its stage does not admit, whatever the mode.
+        let unsupported = |mode| match &parameters {
+            Parameters::Member(_) => prefabs.combat(key, mode, true).err(),
+            Parameters::Enemy(_) => {
+                let combat = prefabs.combat(key, mode, false);
+                combat.and_then(|_| prefabs.admit_enemy(key)).err()
+            }
+        };
         // Character.GetAttackBlackboard (2B676E0), Enemy.GetAttackBlackboard (2B8C164).
         let slot = |ability: &Arc<Ability>, mode: usize| {
             let feeding = active
@@ -276,12 +301,16 @@ impl<'a> Assembly<'a> {
             combat: definition.combat.as_ref().map(|a| slot(a, i)),
             attack: definition.attack.as_ref().map(|a| slot(a, i)),
             general: definition.general.iter().map(|a| slot(a, i)).collect(),
-            unsupported: prefabs.slots(key, i).err(),
+            unsupported: unsupported(i),
         });
         let modes = modes.collect();
-        let talents = active.iter().map(|(definition, board)| AssembledTalent {
-            definition,
-            received: receive(std::slice::from_ref(board), ""),
+        let talents = active.iter().map(|(definition, board)| {
+            let ability = definition.ability.as_ref();
+            let prefix = ability.map_or("", |a| &a.blackboard_prefix);
+            AssembledTalent {
+                definition,
+                received: receive(std::slice::from_ref(board), prefix),
+            }
         });
         Self {
             parameters,

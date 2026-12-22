@@ -54,7 +54,20 @@ fn assemble(data: &GameData, m: &Member) -> Assembly<'static> {
 fn enemy(key: &str) -> Assembly<'static> {
     let unit = UnitRef::Enemy { key, level: 0 };
     let unit = MIRROR.assemble(&PREFABS, unit).unwrap();
-    assert!(unit.unresolved.is_empty(), "{:?}", unit.unresolved);
+    let Parameters::Enemy(p) = &unit.parameters else {
+        panic!("{key} is an enemy");
+    };
+    // The components of its skills are the only thing the reader leaves open.
+    let skills = p.skills.iter().map(|s| &s.prefab_key);
+    let names: Vec<_> = skills
+        .map(|k| format!("{}.skills[{k}]: require", p.prefab_key))
+        .collect();
+    let errors: Vec<_> = unit.unresolved.iter().map(|e| e.to_string()).collect();
+    assert_eq!(names.len(), errors.len(), "{errors:?}");
+    assert!(
+        names.iter().zip(&errors).all(|(n, e)| e.contains(n)),
+        "{errors:?}"
+    );
     unit
 }
 
@@ -116,7 +129,7 @@ fn spot_assembles_into_the_diagram_of_the_requirements() {
     let mut m = spot(1, 55, 7);
     m.potential = 4;
     let unit = assemble(&MIRROR, &m);
-    let [Unresolved::SkillDuration(_)] = &unit.unresolved[..] else {
+    let [Unresolved::SkillPrefab(_)] = &unit.unresolved[..] else {
         panic!("{:?}", unit.unresolved);
     };
     assert!(unit.abilities.is_empty() && unit.modes.iter().all(|m| m.general.is_empty()));
@@ -181,7 +194,11 @@ fn spot_assembles_into_the_diagram_of_the_requirements() {
         assert_eq!(slot.received, []);
         assert_eq!(pairs(&slot.undecided), [("duration", V::Number(25.))]);
     }
-    assert!(unit.modes[0].unsupported.is_none());
+    assert!(
+        unit.modes[0].unsupported.is_none(),
+        "{:?}",
+        unit.modes[0].unsupported
+    );
     let error = unit.modes[1].unsupported.as_ref().unwrap().to_string();
     assert!(
         error.contains("char_284_spot._modes[1]._attack Torappu.Battle.Abilities.RangedHeal"),
@@ -313,15 +330,13 @@ fn a_duration_the_skill_may_copy_is_undecided_but_does_not_stop_a_run() {
                 assert_eq!(pairs(&slot.undecided), copied);
                 assert!(slot.undecided.iter().all(|p| p.source == source));
             }
-            match &unit.unresolved[..] {
-                [] => assert!(copied.is_empty()),
-                [Unresolved::SkillDuration(e)] => {
-                    let error = e.to_string();
-                    let field = format!("{SPOT}.{SKILL} level 1 prefab {SKILL}: require");
-                    assert!(!copied.is_empty() && error.contains(&field), "{error}");
-                }
-                other => panic!("{other:?}"),
-            }
+            // The skill's component is missing whatever its board holds.
+            let [Unresolved::SkillPrefab(e)] = &unit.unresolved[..] else {
+                panic!("{:?}", unit.unresolved);
+            };
+            let error = e.to_string();
+            let field = format!("{SPOT}.{SKILL} level 1 prefab {SKILL}: require");
+            assert!(error.contains(&field), "{error}");
             load(data, &spot(0, 1, 1)).unwrap();
         });
     }
@@ -336,7 +351,6 @@ fn a_duration_beside_attack_entries_stays_undecided_and_is_rejected_with_them() 
         let slot = unit.modes[0].attack.as_ref().unwrap();
         let expected = [("x", V::Number(1.)), ("duration", V::Number(15.))];
         assert_eq!(pairs(&slot.undecided), expected);
-        assert!(matches!(unit.unresolved[..], [Unresolved::Component(_)]));
         let error = load(data, &spot(0, 1, 1)).err().unwrap();
         assert!(error.contains("_attack[x] from"), "{error}");
     });
@@ -397,10 +411,62 @@ fn abilities_outside_the_slots_are_listed_and_keep_the_mode_unsupported() {
         assert!(error.contains(&expected), "{error}");
     }
 
-    // A null entry is no ability: this enemy stays admitted.
+    // A null entry is no ability: this enemy stays admitted, and only lacks its mount point.
     let unit = enemy("enemy_1032_katar");
     assert!(unit.modes[0].general.is_empty() && unit.abilities.is_empty());
-    assert!(unit.modes[0].unsupported.is_none());
+    let error = unit.modes[0].unsupported.as_ref().unwrap().to_string();
+    assert!(error.contains("hit mount point"), "{error}");
+}
+
+#[test]
+fn a_mode_a_squad_run_cannot_execute_says_why() {
+    for (key, reason) in [
+        ("enemy_1003_ncbow_2", "require one ability in both slots"),
+        (
+            "enemy_1010_demon",
+            "_animKey: require fixed Attack for combat",
+        ),
+        ("enemy_1031_mrogue", "_combat._damageType: require 1"),
+        (
+            "enemy_1011_wizard_2",
+            "require Spine Attack duration, OnAttack",
+        ),
+    ] {
+        let unit = enemy(key);
+        let error = unit.modes[0].unsupported.as_ref().unwrap().to_string();
+        assert!(error.contains(key) && error.contains(reason), "{error}");
+    }
+    assert!(enemy(SLIME).modes[0].unsupported.is_none());
+}
+
+#[test]
+fn enemy_skills_name_their_unresolved_components() {
+    let unit = enemy("enemy_1223_dmech");
+    let error = unit.unresolved[0].to_string();
+    assert!(
+        error.contains("skills[charge_gunctrl]: require its EnemySkill"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_selected_talent_without_a_component_is_unresolved() {
+    let mut cut = FIXTURE.clone();
+    for c in cut[CHARS][SPOT]["talents"][0]["candidates"]
+        .as_array_mut()
+        .unwrap()
+    {
+        c["prefabKey"] = json!("9");
+    }
+    with_data(&cut, |data| {
+        let unit = assemble(data, &spot(1, 1, 0));
+        assert!(unit.talents.is_empty());
+        let error = unit.unresolved[0].to_string();
+        assert!(
+            error.contains("talents[0].candidates[0] prefabKey 9: require"),
+            "{error}"
+        );
+    });
 }
 
 #[test]
@@ -440,7 +506,7 @@ fn every_enemy_entry_assembles_except_four_with_unusable_keys() {
         for row in entry["value"].as_array().unwrap() {
             let level = row["level"].as_i64().unwrap() as i32;
             match MIRROR.assemble(&PREFABS, UnitRef::Enemy { key, level }) {
-                Ok(unit) => assert!(unit.unresolved.is_empty(), "{key}: {:?}", unit.unresolved),
+                Ok(_) => {}
                 Err(e) => errors.push(e.to_string().split_once(": ").unwrap().1.to_owned()),
             }
         }

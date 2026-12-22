@@ -1,4 +1,4 @@
-use super::assembly::{Assembly, Unresolved};
+use super::assembly::{Assembly, Parameters, Unresolved};
 use super::level::{ENEMIES, defined};
 use super::parameters::{Source, Tables};
 use super::read::{Field, Result, json, shape, unsupported};
@@ -298,9 +298,12 @@ fn bracket<'a>(
     Ok((&rows[lo]["data"], &rows[hi]["data"], t))
 }
 
-/// A run executes mode 0, whose slots must receive nothing. A skill's copied duration is the one
-/// exception: the attack classes and what they start read `duration` only as `_cooldownKey`, under
-/// `_timeMode` 3 (306B25C), and `Slots` requires `_timeMode` 0.
+/// A run executes mode 0, whose slots must receive nothing.
+///
+/// The missing prefab of a selected skill is accepted unless the skill has attack entries: a run
+/// has no operation that casts, so only the attack board could carry the skill into the battle.
+/// The duration it may copy there changes nothing. The attack classes and what they start read
+/// `duration` only as `_cooldownKey` under `_timeMode` 3 (306B25C), and `Slots` requires 0.
 fn check_slots(m: &Member, unit: Assembly<'_>, file: &Path) -> Result<()> {
     if let Some(mode) = unit.modes.first() {
         for (slot, parameters) in [("_combat", &mode.combat), ("_attack", &mode.attack)] {
@@ -317,10 +320,12 @@ fn check_slots(m: &Member, unit: Assembly<'_>, file: &Path) -> Result<()> {
             }
         }
     }
+    let attacks = matches!(&unit.parameters, Parameters::Member(p)
+        if p.skill.iter().any(|s| !s.board.blackboard.attack().entries().is_empty()));
     for unresolved in unit.unresolved {
         match unresolved {
-            Unresolved::Component(error) => return Err(error),
-            Unresolved::SkillDuration(_) => {}
+            Unresolved::SkillPrefab(_) if !attacks => {}
+            Unresolved::SkillPrefab(error) | Unresolved::Component(error) => return Err(error),
         }
     }
     Ok(())
@@ -393,7 +398,7 @@ fn operator(
         return Err(fail("favor", "require nonnegative trust points"));
     }
     let a = attributes_at(m, c, phase, favor, file)?;
-    p.check_operator(&m.character)?;
+    let combat = p.combat(&m.character, 0, true)?;
     Ok(Operator {
         member: m.clone(),
         range: ranges[phase["rangeId"]
@@ -411,7 +416,7 @@ fn operator(
             })
             .collect::<Result<_>>()?,
         panel: panel(a),
-        combat: p.combat(&m.character, true)?,
+        combat,
         // BornState normalizes clip length by its own speed.
         born: Fp::from(1),
         placement,
@@ -569,7 +574,7 @@ impl Run {
             .iter()
             .map(|(key, (_, prefab))| {
                 let combat = (!squad.is_empty())
-                    .then(|| prefabs.combat(key, false))
+                    .then(|| prefabs.combat(key, 0, false))
                     .transpose()?;
                 enemy_spec(data, &value, key, &file, prefab, combat)
             })

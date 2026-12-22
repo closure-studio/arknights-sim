@@ -34,7 +34,7 @@ awk '
 
 | 接口 | 约定 |
 |---|---|
-| `arknights_sim::stage` | `GameData::open` 读取数据根，`PrefabData::open` 读取预制体数据目录。`Stage::load(&data, stage_id, &prefabs)` 返回只读关卡或 `LoadError`。`Run::load(&data, stage_id, &prefabs, &input)` 另解析运行条件。`stage_ids`、`enemy_keys`、`admit_enemy` 供普查，`member_parameters`、`enemy_parameters` 和 `stage_enemy_parameters` 只解析参数，见「参数来源」，`enemy_record`、`tile_record` 和 `asset_record(AssetKind, key)` 返回记录原文。 |
+| `arknights_sim::stage` | `GameData::open` 读取数据根，`PrefabData::open` 读取预制体数据目录。`Stage::load(&data, stage_id, &prefabs)` 返回只读关卡或 `LoadError`。`Run::load(&data, stage_id, &prefabs, &input)` 另解析运行条件。`GameData::assemble(&prefabs, UnitRef)` 返回一个单位的参数、模式和缺失资源，见「单位装配」；`PrefabData::modes(key)` 只返回模式引用。`stage_ids`、`enemy_keys`、`admit_enemy` 供普查，`enemy_record`、`tile_record` 和 `asset_record(AssetKind, key)` 返回记录原文。 |
 | `arknights_sim::engine` | `BattleController::with_global_counter(seed, counter)` 创建控制器。需要轨迹时先 `record_trace()`。第 0 帧在 `on_tick` 外 `start_game(Arc<Run>)`，然后逐帧 `on_tick`，直至 `game().unwrap().result()` 从 `None` 变为 `Some(GameResult::Win)` 或 `Some(GameResult::Lose)`。 |
 | 查询和复制 | `Game` 提供 `stage`、`cost`、`life_point`、`counts` 和 `result`。`enemies()` 按登记表 UID 顺序给出实例和敌人，可查 `prefab_key`、`map_position`、`cursor_index`、`state`（见 `src/entity/enemy.rs` 的 `EnemyState`，停机后为 `None`）。克隆共享关卡，局内状态、回收计数、敌人和已有轨迹各自复制。 |
 | 调用错误 | 重复开局、跑过帧才开局、开局后才请求记录、手动 `recycle(id)` 回收单位槽、终局帧后再 `on_tick` 均 panic。`trace()` 返回已记录的 `arknights_sim::trace::Record` 切片，未请求记录时为 `None`。`trace::replay(&reference, &data, &prefabs)` 按参考头开局并比到首差。 |
@@ -165,14 +165,16 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 |---|---|
 | `manifest.json` | `format` 为 `arknights-sim-prefab-data 1`；`resource`、`source`；`schema.json` 的 FNV-1a64；各包的 `externals`；`unread.json` 的 FNV-1a64（成员名 `unread`）；`absent`；按 (kind, key) 严格递增的 `prefabs`，每项给 kind、key、bundle 和记录文件的 FNV-1a64。kind 为 enemy、tile、character、skin、projectile、bake、spine 之一。`absent` 每行一个被所选记录引用、但所在包不在清单中的资源（cab、pathID、type、referencedBy）。Rust 只读 format、schema、prefabs，其余按名忽略。 |
 | `schema.json` | 361 个类型（P3 的 355 个不变，另加 6 个），每类一行，`tree` 是包内类型树原样。类型键：原生类为类名，脚本为类名字典中的 `命名空间.类名`，未收录的写 `md4:<32 位十六进制>`。 |
-| `enemy/<键>.json`、`tile/<键>.json` | 分别 2,245 个和 124 个，共 177,202 个对象。每行 `[pathID,类型键,值]`：首个是根 GameObject，其后先序列出 GameObject、其 `m_Component` 所指组件、按 `m_Children` 顺序的子树。值按类型树逐位置编码，不带字段名。浮点为 binary32 位型的 8 位小写十六进制，其中 92,794 个为 `80000000`。PPtr 保留为 `[m_FileID,m_PathID]`，`m_FileID` 为 k（≥1）时指该包 `externals` 第 k 项；为 0 时指空引用或包内对象。 |
+| `enemy/<键>.json`、`tile/<键>.json` | 分别 2,245 个和 124 个，共 177,202 个对象。每行 `[pathID,类型键,值]`：导出器写出的首个是根 GameObject，其后先序列出 GameObject、其 `m_Component` 所指组件、按 `m_Children` 顺序的子树；读取器不依赖行的位置。值按类型树逐位置编码，不带字段名。浮点为 binary32 位型的 8 位小写十六进制，其中 92,794 个为 `80000000`。PPtr 保留为 `[m_FileID,m_PathID]`，`m_FileID` 为 k（≥1）时指该包 `externals` 第 k 项；为 0 时指空引用或包内对象。 |
 | `character/<干员>.json`、`skin/<干员>_<皮肤>.json`、`projectile/<键>.json` | 分别 4、4、7 个，共 382 个对象，编码同敌人记录。干员为 charpack 包 `dyn/battle/prefabs/characters/` 的全部预制体（char_284_spot、char_381_bubble、char_501_durin、char_503_rang）。皮肤为 chararts 包中 `dyn/battle/prefabs/skins/character/<干员>/<皮肤>.prefab`，键用 `_` 连接两段，与烘焙资源名一致；同包的立绘、基建预制体不导出。投射物只导出被所选记录中字段名形如 `*ProjectileKey(s)` 的字符串引用的键，并传递到已选投射物自己的引用；导出器另按字符串值与投射物包的键集求交，两种选法结果不同时失败；所选记录为干员、皮肤和 `enemies.txt` 的 23 个敌人，共引用 7 个投射物。 |
 | `bake/<键>.json` | 27 个：4 名干员默认皮肤和 23 个敌人的 `GameData/BakeMuzzleData` 资源（`BakedSpineData` FlatBuffer，签名 `c02f39`，键为资源名去掉 `character/` 或 `enemy/` 和 `.bytes`，其他目录导出失败）。成员依次为 `asset`（TextAsset 名和 pathID）、`signature`、`faces`（每行 face、md5、skipZeroFrameUpdate）、`events`（每行 `[face,动画名,eventTime[],events[]]`）、`mountPoints`（每行 `[face,动画名,挂点类型,bakedStepInterval,frameCount,trsData[]]`）。字典按键排序，重复键、缺省的字符串、向量或表字段、eventTime 短于 events 时导出失败；缺省的标量取 FlatBuffers 默认值（0 或 false），与游戏自身的解包一致（实际数据中 163 个挂点键和 8 个 `skipZeroFrameUpdate` 为缺省）。时间和 trsData 为 binary32 位型。 |
 | `spine/<CAB>_<pathID>.json` | 21 个 SkeletonDataAsset：干员正反两面各一个（8 个），敌人 13 个。键为该资源所在序列化文件的 CAB 名和 pathID，记录中 SkeletonAnimation 的 `skeletonDataAsset` 经本包 `externals`（fileID 0 时为本包）即可找到。成员依次为 `skeletonDataAsset`、`skeletonJSON`（`.skel` TextAsset 的名称和 pathID）、`hash`、`version`（均为 3.8.99）、`animations`（按文件顺序每行 `[动画名,时长,[[时间,事件名],…]]`）。时长按 Spine 3.8 `ReadAnimation` 取各时间轴末帧时间的最大值，与文件中的帧时间逐位相同；`skeletonDataModifiers` 非空时导出失败。`AnimationData.speed` 已序列化在皮肤或敌人记录动画器的 `_animations` 中，不重复记录。 |
 
 **未读内容。** `unread.json` 共 1,070 项：58 个 AssetBundle 索引对象、988 个不在任何预制体层级中的包内资源（其中 P3 包 9 个）、8 个 `.resS` 文件、6 个 `m_Script` 为空的 MonoBehaviour（仍保留在所在记录中）、10 个非战斗容器预制体（`non-battle-container`，立绘和基建，只列根 GameObject，层级经同样的链接检查）。已解成 bake、spine 记录的烘焙 TextAsset、SkeletonDataAsset 和 `.skel` 不列入；未被选中的预制体（3,230 个投射物）由固定的包和选取规则即可确定，也不列入。同一 (kind, key) 出现在两个包中时导出失败。`absent` 共 10 项：enemy_1010_demon、enemy_1011_wizard_2、enemy_1029_shdsbr_2、enemy_1035_haxe、enemy_1037_lunsbr、enemy_1038_lunmag 的 SkeletonDataAsset 在 `refs/arts/enm_art_3.ef56cc.ab`，enemy_1043_zomsbr、enemy_1043_zomsbr_2、enemy_1044_zomstr、enemy_1061_zomshd 的在 `refs/arts/enm_art_4.06afa1.ab`（按 P3 包的 externals 与设备索引 `allDependencies` 求交得出，唯一解；已得的 `enm_art_base_0` 用同法求出并经包内 CAB 名证实）。这两个包设备上没有散文件，安装包中也没有，故这 10 个敌人只有烘焙记录、没有 Spine 时长。敌人和地块记录中 807 个 `SerializedState` 字符串按原文保存，是游戏自身带 `$type` 的 JSON，不展开。
 
-**加载。** `PrefabData::open(dir)` 读 manifest，解析前先核对 schema 和每个记录的 FNV-1a64；每个文件只解析一次，解出层级后立即准入，只保留记录原文和判定。`enemy_record`、`tile_record` 返回记录文件原文，准入与否都可查。character、skin、projectile 记录同样解出层级并按类型树核对所读字段，另提取干员出生、撤退参数及皮肤的骨架引用。spine 按 pathID 索引 Start 动画。模式引用、普攻配置、动画时长、烘焙事件和挂点的语义错误保留到使用该单位时报告；五类都由 `asset_record(AssetKind, key)` 返回原文。kind 不在上述七种之内报 `Shape`。文件缺失或不可读报 `Read`，JSON 语法错报 `Syntax`；摘要或 format 不符、层级链接不成立、所读字段不合类型树（如浮点不是 8 位小写十六进制）报 `Shape`；未读字段只经 FNV-1a64 核对，不按类型树校验。文件为所涉 manifest、`schema.json` 或记录的路径，均在 `open` 时报出（`src/stage/prefab.rs`；[tests/prefab_data.rs](../tests/prefab_data.rs)）。
+**层级。** 读取器只按链接还原层级：根是唯一没有 `m_Father` 的 Transform 所在的 GameObject，节点和组件的顺序取自 `m_Children` 和 `m_Component`。父子、组件与所属对象须互相指向，每行恰好到达一次；重复、成环和孤立的对象报 `Shape` 并给出其位置。指向不存在的对象一律报 `LoadError::Reference`，给出字段、下标和目标 ID。敌人和干员记录中的这种错误（含层级链接）只属于该单位，`open` 不失败，对它的每次查询都报出；皮肤、投射物和地块记录没有所属单位，`open` 直接失败。
+
+**加载。** `PrefabData::open(dir)` 读 manifest，解析前先核对 schema 和每个记录的 FNV-1a64；每个文件只解析一次，解出层级后立即准入，只保留记录原文和判定。`enemy_record`、`tile_record` 返回记录文件原文，准入与否都可查。character、skin、projectile 记录同样解出层级并按类型树核对所读字段，另提取干员出生、撤退参数及皮肤的骨架引用。spine 按 pathID 索引 Start 动画。模式引用、普攻配置、动画时长、烘焙事件和挂点的语义错误保留到使用该单位时报告；五类都由 `asset_record(AssetKind, key)` 返回原文。kind 不在上述七种之内报 `Shape`。文件缺失或不可读报 `Read`，JSON 语法错报 `Syntax`；摘要或 format 不符、层级不成立、所读字段不合类型树（如浮点不是 8 位小写十六进制）报 `Shape`；未读字段只经 FNV-1a64 核对，不按类型树校验。文件为所涉 manifest、`schema.json` 或记录的路径，均在 `open` 时报出（`src/stage/prefab.rs`；[tests/prefab_data.rs](../tests/prefab_data.rs)）。
 
 **模式引用。** `PrefabData::modes(key)` 按 `_modes` 顺序返回敌人或干员的各模式，每个模式给出 `_combat`、`_attack`、`_attackTrigger` 及触发器的选择器（[src/stage/prefab/modes.rs](../src/stage/prefab/modes.rs)）。身份只看有符号 64 位 pathID，同一 ID 共用一个能力定义，定义含类名和 `_metadata.blackboardPrefix`。`[0,0]` 是空槽。其余解析失败报 `LoadError::Reference`，给出记录文件、字段路径、fileID 和 pathID，并区分本地无此对象、外部引用和类型不符（给出期望和实际类型），不找替代组件。当前 2,245 个敌人和 4 名干员的全部模式中没有这三种情况；错误只影响所属单位，`open` 不因此失败。SelectorTrigger 及其子类取自身节点上的选择器（RVA `0x2B49758`），GroupTrigger 只在 `_isOverrideSelector` 时取 `_overrideSelector`（`0x2B45BA8`），其余触发器没有选择器。
 
@@ -186,7 +188,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | rootActive | 根 GameObject 的 `m_IsActive`。 |
 | rootRotation、rootScale | 根 Transform 的 `m_LocalRotation`、`m_LocalScale`。 |
 | delayToBorn 至 useSpineLikeHeightUpdate | `Enemy` 中列名加前缀 `_` 的字段；delayToBorn 是浮点，其余为 UInt8。 |
-| animator | `Enemy._animator` 所指的本记录组件。空引用或指向记录外都不通过，不另找动画器。 |
+| animator | `Enemy._animator` 所指的本记录组件。空引用不通过，不另找动画器；指向记录外或不存在的对象报引用错误。 |
 | mount | 该动画器 `_skeleton` 所指组件所在节点及其父、祖父，`m_Name` 依次为 Spine、FaceSwitcher、Graphic，Graphic 是根的直接子节点；旋转或缩放非单位的节点下方不得有非零平移。 |
 | holder | 动画器组件所在节点须是上述 Graphic。 |
 | belowHolder | FaceSwitcher、Spine 的 `m_LocalPosition`、`m_LocalRotation`、`m_LocalScale`。 |
@@ -338,17 +340,17 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 仅大小写不同的重复键、空键和非可打印 ASCII 键均拒绝。阵容输入没有模组字段，因此没有模组增量（`UnitDataFlowConfig`）。
 
-**单位装配。** `GameData::assemble`（[assembly.rs](../src/stage/assembly.rs)）是唯一入口，接受阵容成员、敌人键加等级，或关卡中的敌人引用，返回参数、按序的模式、启用的天赋组件和 `unresolved`。每个参数带来源；`unresolved` 列出缺失的资源及位置，非空即装配不完整。各模式的 `unsupported` 给出运行不能执行它的首个组件。敌人的预制体键取最后定义的 `prefabKey`，未定义时为敌人 id。敌人技能只给出参数和 `prefabKey`，不解析对应组件。
+**单位装配。** `GameData::assemble`（[assembly.rs](../src/stage/assembly.rs)）是唯一入口，接受阵容成员、敌人键加等级，或关卡中的敌人引用，返回参数、按序的模式、启用的天赋组件和 `unresolved`。每个参数带来源；`unresolved` 列出缺失的资源及位置，非空即装配不完整。各模式的 `unsupported` 与带阵容的运行用同一检查，给出首个不能执行的组件或缺少的资源；无阵容的运行要求较少，可以加载其中一部分。敌人的预制体键取最后定义的 `prefabKey`，未定义时为敌人 id。敌人技能的黑板交给同键 EnemySkill 组件的能力（`0x27AB648`），该组件不解析，逐个列入 `unresolved`。没有 `prefabKey` 的特性，其黑板经根天赋的 `ProcessTraitBlackboard` 改写后只交给 `_traitAbility`（`0x2B6D520`）；该引用为空则无接收者，不为空则列在 `abilities` 中。
 
 | 步骤 | 规则 |
 |---|---|
-| 启用天赋 | 干员：键等于已选候选的 `prefabKey`，且 `_checkValidBySkillIndex` 为空或含技能下标（`0x2B6D19C`、`0x2A78734`）；有 `prefabKey` 的特性按天赋处理（`0x2B6C2C8`）。敌人：每个组件取 `<键>.` 前缀的条目，前缀不分大小写（`0x2B8BB24`、`0x43530B8`、`0x4353410`），没有条目也启用；`enemy_talent_disabled` 为真则停用。 |
+| 启用天赋 | 每个组件的能力按自身 `blackboardPrefix` 收到该键黑板的子集（`0x2689814`）。干员：键等于已选候选的 `prefabKey`，且 `_checkValidBySkillIndex` 为空或含技能下标（`0x2B6D19C`、`0x2A78734`）；有 `prefabKey` 的特性按天赋处理（`0x2B6C2C8`）。敌人：每个组件取 `<键>.` 前缀的条目，前缀不分大小写（`0x2B8BB24`、`0x43530B8`、`0x4353410`），没有条目也启用；`enemy_talent_disabled` 为真则停用。 |
 | 模式黑板 | 依次合并根天赋和本模式天赋的 `attack@` 条目，后者覆盖同名键（`0x2B676E0`、`0x2B8C164`、`0x2A78964`）；干员最后合并技能的 `attack@` 条目（`0x2A57D78`）。 |
 | 技能黑板 | 等级行的 `duration` 不小于 −1e-5 时写入同名键，覆盖原值；否则保留表中条目（`0x452C530`、`0x99EA770`）。 |
 | 槽位黑板 | `_combat`、`_attack` 收到同一张模式黑板（`0x2BCA558`），各按能力的 `blackboardPrefix` 取子集，前缀为空则全取，没有黑板等于空黑板（`0x2689814`）。`_generalAbilities` 也收到这张模式黑板（`0x2BCAADC`）。 |
-| 技能门槛 | 技能的 `_attackBlackboardModeIndex` 在技能预制体中，`prefab_data` 没有。攻击条目列为 `undecided`，并在 `unresolved` 中给出技能预制体键（`overridePrefabKey`，空则 `prefabId`，`0x452CCE8`）。该预制体的 `_writeDurationToAttackBlackboard` 为真时，还把技能黑板的 `duration` 写成 `attack@duration`：条件是转为 FP 后大于 0，且没有不分大小写的同名键（`0x2A516CC`）。满足条件的时长以 `SkillDuration` 来源列为 `undecided`，`unresolved` 同样给出技能预制体键。 |
+| 技能门槛 | `prefab_data` 没有技能预制体，因此凡选了技能，`unresolved` 都给出其键（`overridePrefabKey`，空则 `prefabId`，`0x452CCE8`）。技能的 `_attackBlackboardModeIndex` 在其中，攻击条目因此列为 `undecided`。`_writeDurationToAttackBlackboard` 为真时，还把技能黑板的 `duration` 写成 `attack@duration`：条件是转为 FP 后大于 0，且没有不分大小写的同名键（`0x2A516CC`）；满足条件的时长以 `SkillDuration` 来源列为 `undecided`。 |
 
-运行入口对干员使用同一装配：模式 0 的槽位有任何参数、`unresolved` 非空或有已解锁天赋都拒绝，前者报出单位、模式、槽位、键和来源。唯一例外是未定的技能时长：普攻类及其启动的内容只在 `_timeMode` 为 3 时以 `_cooldownKey` 读取 `duration`（`0x306B25C`），而准入要求 `_timeMode` 为 0，所以是否写入都不影响运行。敌人由关卡准入要求 `talentBlackboard` 和 `skills` 为 `null`，槽位必为空黑板。
+运行入口对干员使用同一装配：模式 0 的槽位有任何参数、`unresolved` 非空或有已解锁天赋都拒绝，前者报出单位、模式、槽位、键和来源。唯一例外是没有攻击条目的技能缺少预制体：运行没有施放操作，技能只能经攻击黑板影响战斗。其中未定的时长也不影响运行：普攻类及其启动的内容只在 `_timeMode` 为 3 时以 `_cooldownKey` 读取 `duration`（`0x306B25C`），而准入要求 `_timeMode` 为 0。敌人由关卡准入要求 `talentBlackboard` 和 `skills` 为 `null`，槽位必为空黑板。
 
 **槽位以外的能力。** 运行不执行 `_generalAbilities`，也不执行根单位的 `_commonAbilities`、`_traitAbility` 和四个 `_search*`、`_closeToBall*` 能力。装配在 `general` 和 `abilities` 中列出它们，并把所在模式（根单位的则为全部模式）标为 `unsupported`，报出字段、类和组件；运行入口因此拒绝。空引用按客户端跳过（`0x2BCAA20`、`0x2BCADEC`）。目前准入的敌人和已有预制体的四名干员都没有这类能力。
 

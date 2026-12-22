@@ -1,6 +1,6 @@
 mod common;
 
-use arknights_sim::stage::{ADMISSION_RULES, AssetKind, LoadError, PrefabData};
+use arknights_sim::stage::{ADMISSION_RULES, AssetKind, LoadError, PrefabData, ReferenceProblem};
 use common::export::{duplicate_root_component, export, replace, save};
 use common::{PREFAB_DIR, fnv1a64};
 use common::{PREFABS, Root, SABER, SLIME};
@@ -254,7 +254,11 @@ fn animator_and_skeleton_must_resolve_locally() {
     for (object, field, column, rule) in [(2, 4, "animator", ANIMATOR), (8, 11, "mount", MOUNT)] {
         let mut record = saber();
         record[object][2][field][0] = json!(1);
-        rejects_edit(&record, column, rule);
+        let (_root, data) = open_saber(&record);
+        match data.unwrap().admit_enemy(SABER) {
+            Err(LoadError::Reference(e)) => assert_eq!(e.problem, ReferenceProblem::External),
+            other => panic!("expected an external reference, got {other:?}"),
+        }
         record[object][2][field] = json!([0, 0]);
         rejects_edit(&record, column, rule);
     }
@@ -502,21 +506,63 @@ fn record_shape(record: &Value, path: &str) {
 }
 
 #[test]
-fn hierarchy_requires_ordered_links_one_transform_and_connected_objects() {
-    let mut components = saber();
-    components[0][2][0].as_array_mut().unwrap().swap(0, 1);
-    record_shape(&components, "objects[0].GameObject.m_Component[]");
-    let mut children = saber();
-    children[1][2][4].as_array_mut().unwrap().swap(0, 1);
-    record_shape(&children, "objects[6].GameObject");
+fn hierarchy_requires_reciprocal_links_that_reach_every_record_once() {
+    let source = saber();
+    let id = |i: usize| source[i][0].clone();
+    // Record 7 is the Transform of the root's first child.
+    assert_eq!(source[1][2][4][0], json!([0, id(7)]));
+    let edit = |edits: &[(&str, Value)], path: &str| {
+        let mut record = saber();
+        for (pointer, value) in edits {
+            *record.pointer_mut(pointer).unwrap() = value.clone();
+        }
+        record_shape(&record, path);
+    };
+    let mut twice = source[1][2][4].clone();
+    twice.as_array_mut().unwrap().push(json!([0, id(7)]));
+    edit(&[("/1/2/4", twice)], "objects[6].GameObject");
+    let mut twice = source[0][2][0].clone();
+    twice.as_array_mut().unwrap().push(json!([[0, id(2)]]));
+    edit(&[("/0/2/0", twice)], "objects[2].Torappu.Battle.Enemy");
+    edit(
+        &[("/2/2/0", json!([0, id(6)]))],
+        "objects[2].Torappu.Battle.Enemy.m_GameObject",
+    );
+    // Its father does not list it, or lists it although it names another.
+    let mut fewer = source[1][2][4].clone();
+    fewer.as_array_mut().unwrap().remove(0);
+    edit(&[("/1/2/4", fewer.clone())], "objects[6].GameObject");
+    edit(
+        &[("/7/2/5", json!([0, id(7)]))],
+        "objects[7].Transform.m_Father",
+    );
+    // A cycle beside the root.
+    edit(
+        &[
+            ("/1/2/4", fewer),
+            ("/7/2/4", json!([[0, id(7)]])),
+            ("/7/2/5", json!([0, id(7)])),
+        ],
+        "objects[6].GameObject",
+    );
+    edit(&[("/1/2/5", json!([0, id(7)]))], "");
+
     let mut duplicate = saber();
     duplicate_root_component(&mut duplicate, 1);
-    record_shape(&duplicate, "objects[0].GameObject.m_Component");
+    let last = source[0][2][0].as_array().unwrap().len();
+    record_shape(
+        &duplicate,
+        &format!("objects[{}].Transform.m_Father", last + 1),
+    );
     let mut disconnected = saber();
     let extra: Vec<Value> =
         serde_json::from_str(PREFABS.tile_record("tile_floor").unwrap()).unwrap();
     disconnected.as_array_mut().unwrap().extend(extra);
-    record_shape(&disconnected, "");
+    let second = source.as_array().unwrap().len() + 1;
+    record_shape(
+        &disconnected,
+        &format!("objects[{second}].Transform.m_Father"),
+    );
 }
 
 #[test]
@@ -642,6 +688,7 @@ fn bake_and_spine_records_check_digest_and_json_syntax_only() {
 
 #[test]
 fn broken_hierarchy_links_fail_prefab_kinds_but_not_bake_or_spine() {
+    const OWNER: &str = "objects[1].Transform.m_GameObject";
     let floor: Vec<Value> =
         serde_json::from_str(PREFABS.tile_record("tile_floor").unwrap()).unwrap();
     for (kind, name, key, _) in ASSETS.into_iter().filter(|a| {
@@ -652,25 +699,39 @@ fn broken_hierarchy_links_fail_prefab_kinds_but_not_bake_or_spine() {
     }) {
         let source: Value = serde_json::from_str(PREFABS.asset_record(kind, key).unwrap()).unwrap();
         let mut components = source.clone();
-        components[0][2][0].as_array_mut().unwrap().swap(0, 1);
+        components[0][2][0].as_array_mut().unwrap().remove(0);
         let mut owner = source.clone();
         // Root Transform's m_GameObject points at no object.
         owner[1][2][0] = json!([0, 0]);
         let mut disconnected = source.clone();
         disconnected.as_array_mut().unwrap().extend(floor.clone());
+        let second = source.as_array().unwrap().len() + 1;
+        let second = format!("objects[{second}].Transform.m_Father");
         for (record, path) in [
-            (components, "objects[0].GameObject.m_Component[]"),
-            (owner, "objects[1].Transform.m_GameObject"),
-            (disconnected, ""),
+            (components, "objects[0].GameObject.m_Component"),
+            (owner, OWNER),
+            (disconnected, &second),
         ] {
             let text = record.to_string();
             let (root, manifest) = export_asset(name, key, &text);
             save(&root, &manifest);
-            shape(
-                PrefabData::open(&root.0),
-                &root.0.join(format!("{name}/{key}.json")),
-                path,
-            );
+            let result = PrefabData::open(&root.0);
+            if path == OWNER {
+                // A character is a unit and keeps the error; the other records fail the open.
+                let error = if kind == AssetKind::Character {
+                    let data = result.unwrap();
+                    assert_eq!(data.asset_record(kind, key), Some(&text[..]));
+                    data.modes(key).err()
+                } else {
+                    result.err()
+                };
+                let Some(LoadError::Reference(e)) = error else {
+                    panic!("{name}: expected a reference error, got {error:?}");
+                };
+                assert_eq!(e.path, path);
+            } else {
+                shape(result, &root.0.join(format!("{name}/{key}.json")), path);
+            }
             for (data, data_name) in [(AssetKind::Bake, "bake"), (AssetKind::Spine, "spine")] {
                 let (root, manifest) = export_asset(data_name, key, &text);
                 save(&root, &manifest);

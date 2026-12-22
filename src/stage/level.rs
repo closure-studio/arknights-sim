@@ -483,7 +483,7 @@ impl Stage {
         // Admission is last: every prefab rejection is a structurally supported stage.
         for (key, enemy) in templates {
             let prefab = prefabs.enemy(&key)?;
-            prefabs.check_combat(&key)?;
+            prefabs.check_combat(&key, 0)?;
             stage.enemies.insert(key, (enemy, prefab));
         }
         Ok(stage)

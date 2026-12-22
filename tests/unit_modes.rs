@@ -13,6 +13,8 @@ use std::sync::{Arc, LazyLock};
 
 const SPOT: &str = "char_284_spot";
 const RANG: &str = "char_503_rang";
+const BUBBLE: &str = "char_381_bubble";
+const DURIN: &str = "char_501_durin";
 const YOKAI: &str = "enemy_1005_yokai";
 const NCBOW: &str = "enemy_1003_ncbow_2";
 const SGSHOT: &str = "enemy_10011_sgshot";
@@ -62,8 +64,8 @@ fn record(kind: &str, key: &str) -> Value {
     read(&format!("{PREFAB_DIR}/{kind}/{key}.json"))
 }
 
-/// The real export, limited to some enemies, with one record replaced.
-fn edited(enemies: &[&str], kind: &str, key: &str, record: &Value) -> (Root, PrefabData) {
+/// The real export, limited to some enemies, with the records that `edit` returns replaced.
+fn exported(enemies: &[&str], edit: impl Fn(&str, &str) -> Option<Value>) -> Root {
     let root = Root::new();
     let mut manifest = read(&format!("{PREFAB_DIR}/manifest.json"));
     std::fs::copy(
@@ -78,7 +80,7 @@ fn edited(enemies: &[&str], kind: &str, key: &str, record: &Value) -> (Root, Pre
         }
         let file = format!("{k}/{name}.json");
         std::fs::create_dir_all(root.0.join(k)).unwrap();
-        if (k, name) == (kind, key) {
+        if let Some(record) = edit(k, name) {
             export::replace(&root, e, &record.to_string());
         } else {
             std::fs::copy(format!("{PREFAB_DIR}/{file}"), root.0.join(file)).unwrap();
@@ -86,6 +88,13 @@ fn edited(enemies: &[&str], kind: &str, key: &str, record: &Value) -> (Root, Pre
         true
     });
     export::save(&root, &manifest);
+    root
+}
+
+fn edited(enemies: &[&str], kind: &str, key: &str, record: &Value) -> (Root, PrefabData) {
+    let root = exported(enemies, |k, name| {
+        ((k, name) == (kind, key)).then(|| record.clone())
+    });
     let data = PrefabData::open(&root.0).unwrap();
     (root, data)
 }
@@ -217,50 +226,89 @@ fn every_real_unit_resolves() {
     }
 }
 
-/// Reverses siblings at every level; the record stays in pre-order.
-fn mirror(record: &Value, go: usize, out: &mut Vec<Value>) {
-    let mut links = record[go][2][0].as_array().unwrap().iter();
-    let start = out.len();
-    out.push(record[go].clone());
-    let ids = links.by_ref().map(|pair| &pair[0][1]);
-    out.extend(ids.map(|id| record[index(record, id)].clone()));
-    let transform = out[start..]
-        .iter()
-        .position(|o| o[1] == "Transform")
-        .unwrap();
-    let children = field(&mut out[start + transform], "m_Children");
-    children.as_array_mut().unwrap().reverse();
-    for child in children.as_array().unwrap().clone() {
-        let mut transform = record[index(record, &child[1])].clone();
-        let owner = field(&mut transform, "m_GameObject")[1].clone();
-        mirror(record, index(record, &owner), out);
+/// Everything the reader makes of the units, and a battle that uses the loaded run.
+fn observed(root: &Root) -> Vec<String> {
+    let data = PrefabData::open(&root.0).unwrap();
+    // Phase 1 unlocks the talents of the first two.
+    let members = [(SPOT, 1), (BUBBLE, 1), (RANG, 0), (DURIN, 0)].map(|(character, phase)| {
+        let mut m = squad(character, GROUND, 160).squad.remove(0);
+        m.phase = phase;
+        m
+    });
+    let enemies = ENEMIES.map(|key| UnitRef::Enemy { key, level: 0 });
+    let units = members.iter().map(UnitRef::Member).chain(enemies);
+    let mut seen: Vec<_> = units
+        .map(|unit| format!("{:?}", MIRROR.assemble(&data, unit).unwrap()))
+        .map(|text| text.replace(root.0.to_str().unwrap(), ""))
+        .collect();
+    for key in ENEMIES {
+        seen_admission(&data, key);
     }
+    let input = squad(SPOT, GridPosition { row: 2, col: 2 }, 160);
+    let run = Run::load(&MIRROR, ID, &data, &input).unwrap();
+    let mut battle = replay::recorded(Arc::new(run), 0);
+    replay::advance_to(&mut battle, 2300);
+    let records = battle.trace().unwrap().iter().map(|r| format!("{r:?}"));
+    seen.extend(records);
+    seen
 }
 
+/// Admission walks components and nodes in order too.
+fn seen_admission(data: &PrefabData, key: &str) {
+    let text = |data: &PrefabData| {
+        data.admit_enemy(key).map_err(|e| {
+            let text = e.to_string();
+            text[text.find(key).unwrap()..].to_owned()
+        })
+    };
+    assert_eq!(text(data), text(&PREFABS), "{key}");
+}
+
+const ENEMIES: [&str; 8] = [
+    SLIME,
+    SABER,
+    NCBOW,
+    SGSHOT,
+    YOKAI,
+    MOCOCK,
+    "enemy_1515_bsnake",
+    "enemy_1528_manfri",
+];
+
 #[test]
-fn record_order_does_not_change_the_modes() {
-    for (kind, key) in [
-        ("character", SPOT),
-        ("enemy", NCBOW),
-        ("enemy", SGSHOT),
-        ("enemy", YOKAI),
+fn record_order_changes_neither_the_assembly_nor_the_run() {
+    let prefab = |kind: &str| !matches!(kind, "bake" | "spine");
+    let permuted = |permute: &dyn Fn(&mut Vec<Value>)| {
+        let root = exported(&ENEMIES, |kind, key| {
+            let mut r = prefab(kind).then(|| record(kind, key))?;
+            permute(r.as_array_mut().unwrap());
+            Some(r)
+        });
+        observed(&root)
+    };
+    let expected = permuted(&|_| {});
+    assert!(expected.len() > 1000);
+    // The last ability of each record, which a slot, a list or a talent refers to.
+    let ability_first = |objects: &mut Vec<Value>| {
+        let is_ability = |o: &Value| FIELDS[o[1].as_str().unwrap()].contains(&"_metadata".into());
+        if let Some(at) = objects.iter().rposition(is_ability) {
+            let ability = objects.remove(at);
+            objects.insert(0, ability);
+        }
+    };
+    let shuffle = |objects: &mut Vec<Value>| {
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        for i in (1..objects.len()).rev() {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            objects.swap(i, (state >> 33) as usize % (i + 1));
+        }
+    };
+    for permute in [
+        &ability_first as &dyn Fn(&mut Vec<Value>),
+        &|o| o.reverse(),
+        &shuffle,
     ] {
-        let source = record(kind, key);
-        let mut objects = Vec::new();
-        mirror(&source, 0, &mut objects);
-        let mirrored = Value::from(objects);
-        let modes = |r: &Value| -> Vec<Value> {
-            let all = r.as_array().unwrap().iter();
-            let of_mode = all.filter(|o| o[1] != "GameObject" && o[1] != "Transform");
-            of_mode.map(|o| o[0].clone()).collect()
-        };
-        assert_ne!(modes(&source), modes(&mirrored), "{key}");
-        let (_root, data) = edited(&[NCBOW, SGSHOT, YOKAI], kind, key, &mirrored);
-        assert_eq!(
-            data.modes(key).unwrap(),
-            PREFABS.modes(key).unwrap(),
-            "{key}"
-        );
+        assert!(permuted(permute) == expected);
     }
 }
 
@@ -285,7 +333,11 @@ fn broken(key: &str, record: &Value, expected: (&str, i32, i64, ReferenceProblem
             problem,
         }
     );
-    // The failure stays with its unit.
+    // Every query about the unit reports it, and it stays with the unit.
+    assert_eq!(data.admit_enemy(key).unwrap_err().to_string(), message);
+    let unit = UnitRef::Enemy { key, level: 0 };
+    let unit = MIRROR.assemble(&data, unit).unwrap();
+    assert!(unit.unresolved.iter().any(|u| u.to_string() == message));
     data.modes(SLIME).unwrap();
     message
 }
@@ -369,9 +421,71 @@ fn broken_references_name_field_and_target_without_a_substitute() {
         } else {
             class("UnitMode", "Torappu.Battle.Abilities.RangedAttack")
         };
-        let field = format!("objects[{unit}].Torappu.Battle.Enemy._modes[]");
+        let field = format!("objects[{unit}].Torappu.Battle.Enemy._modes[0]");
         broken(NCBOW, &r, (&field, 0, id, problem));
     }
+}
+
+/// Only the record goes, so the first link to it is reported.
+#[test]
+fn a_deleted_record_is_reported_by_the_link_that_names_it() {
+    let source = record("enemy", NCBOW);
+    let objects = source.as_array().unwrap();
+    let position = |class: &str, nth: usize| {
+        let mut all = (0..objects.len()).filter(|&i| objects[i][1] == class);
+        all.nth(nth).unwrap()
+    };
+    let melee = position("Torappu.Battle.Abilities.MeleeAttack", 0);
+    let (child, child_transform) = (position("GameObject", 1), position("Transform", 1));
+    let root_transform = position("Transform", 0);
+    let pointer = |i: usize| json!([0, objects[i][0]]);
+    let owner = objects[melee][2][0][1].clone();
+    let owner = index(&source, &owner);
+    let links = objects[owner][2][0].as_array().unwrap();
+    let link = links.iter().position(|l| l[0] == pointer(melee)).unwrap();
+    for (deleted, holder, field) in [
+        (
+            melee,
+            owner,
+            format!("GameObject.m_Component[{link}].component"),
+        ),
+        (child, child_transform, "Transform.m_GameObject".into()),
+        (
+            child_transform,
+            root_transform,
+            "Transform.m_Children[0]".into(),
+        ),
+        (root_transform, child_transform, "Transform.m_Father".into()),
+    ] {
+        let mut r = source.clone();
+        r.as_array_mut().unwrap().remove(deleted);
+        // A child of the deleted Transform may be read before the list that names it.
+        let (holder, field) = if deleted == child_transform {
+            let mut all = (0..objects.len()).filter(|&i| objects[i][1] == "Transform");
+            let named = |i: &usize| objects[*i][2][5] == pointer(deleted);
+            all.find(named)
+                .map_or((holder, field), |i| (i, "Transform.m_Father".into()))
+        } else {
+            (holder, field)
+        };
+        let path = format!(
+            "objects[{}].{field}",
+            holder - usize::from(deleted < holder)
+        );
+        let id = objects[deleted][0].as_i64().unwrap();
+        broken(NCBOW, &r, (&path, 0, id, ReferenceProblem::Missing));
+    }
+
+    // A record without a unit fails the open with the same error.
+    let mut skin = record("skin", "char_284_spot_defaultskin");
+    let last = skin.as_array_mut().unwrap().pop().unwrap();
+    let root = exported(&[SLIME], |kind, key| {
+        ((kind, key) == ("skin", "char_284_spot_defaultskin")).then(|| skin.clone())
+    });
+    let Err(LoadError::Reference(e)) = PrefabData::open(&root.0) else {
+        panic!("expected a reference error");
+    };
+    assert_eq!(json!(e.path_id), last[0]);
 }
 
 #[test]
@@ -473,6 +587,82 @@ fn different_slots_load_without_a_squad_and_are_rejected_with_one() {
     ] {
         assert!(error.contains(part), "{error}");
     }
+    let unit = UnitRef::Enemy {
+        key: NCBOW,
+        level: 0,
+    };
+    let unit = MIRROR.assemble(&PREFABS, unit).unwrap();
+    let unsupported = unit.modes[0].unsupported.as_ref().unwrap();
+    assert_eq!(unsupported.to_string(), error);
+}
+
+#[test]
+fn a_talent_reports_what_its_ability_receives() {
+    // No real talent's ability has a prefix, so this one gets it.
+    let key = "enemy_10028_vtswd";
+    let keys = |data: &PrefabData| {
+        let unit = MIRROR.assemble(data, UnitRef::Enemy { key, level: 0 });
+        let mut talents = unit.unwrap().talents.into_iter();
+        let talent = talents.find(|t| t.definition.key == "2").unwrap();
+        let received = talent
+            .received
+            .into_iter()
+            .map(|p| p.key)
+            .collect::<Vec<_>>();
+        (
+            received,
+            talent.definition.ability.as_ref().unwrap().path_id,
+        )
+    };
+    let (whole, ability) = keys(&PREFABS);
+    assert_eq!(
+        whole,
+        ["atk", "vtswd.atk", "vtswd.dynamic", "vtswd.damage_scale"]
+    );
+    let mut r = record("enemy", key);
+    let at = index(&r, &json!(ability));
+    field(&mut r[at], "_metadata")[1] = json!("vtswd.");
+    let (_root, data) = edited(&[key], "enemy", key, &r);
+    assert_eq!(keys(&data).0, ["atk", "dynamic", "damage_scale"]);
+}
+
+#[test]
+fn an_enemy_no_stage_admits_is_unsupported_in_every_mode() {
+    let unsupported = |data: &PrefabData| {
+        let unit = UnitRef::Enemy {
+            key: SABER,
+            level: 0,
+        };
+        let mut unit = MIRROR.assemble(data, unit).unwrap();
+        unit.modes.remove(0).unsupported.map(|e| e.to_string())
+    };
+    assert_eq!(unsupported(&PREFABS), None);
+    let mut r = record("enemy", SABER);
+    let mut objects = r.as_array_mut().unwrap().iter_mut();
+    let unit = objects.find(|o| o[1] == "Torappu.Battle.Enemy");
+    *field(unit.unwrap(), "_idleWhenBorn") = json!(1);
+    let (_root, data) = edited(&[SABER], "enemy", SABER, &r);
+    let error = data.admit_enemy(SABER).unwrap_err().to_string();
+    assert_eq!(unsupported(&data), Some(error));
+}
+
+#[test]
+fn an_operator_with_two_different_slots_is_rejected() {
+    let mut r = record("character", BUBBLE);
+    let slot = |mode: &UnitMode| json!([0, mode.attack.as_ref().unwrap().path_id]);
+    let [attack, combat] = [0, 1].map(|i| slot(&PREFABS.modes(BUBBLE).unwrap()[i]));
+    assert_ne!(attack, combat);
+    let load = |r: &Value| {
+        let (_root, data) = edited(&[SLIME, SABER], "character", BUBBLE, r);
+        let input = squad(BUBBLE, GROUND, 30);
+        Run::load(&MIRROR, ID, &data, &input).map_err(|e| e.to_string())
+    };
+    *field(mode0(&mut r), "_combat") = attack.clone();
+    load(&r).unwrap();
+    *field(mode0(&mut r), "_combat") = combat.clone();
+    let error = load(&r).err().unwrap();
+    let expected = format!("{BUBBLE}._combat {combat} and _attack {attack}: require one ability");
+    assert!(error.contains(&expected), "{error}");
 }
 
 #[test]
@@ -559,7 +749,12 @@ fn a_run_rejects_an_ability_it_would_not_execute() {
     let mut objects = common.as_array_mut().unwrap().iter_mut();
     let unit = objects.find(|o| o[1] == "Torappu.Battle.Character");
     *field(unit.unwrap(), "_commonAbilities") = json!([[0, 0], heal]);
+    let mut own = original.clone();
+    let mut objects = own.as_array_mut().unwrap().iter_mut();
+    let unit = objects.find(|o| o[1] == "Torappu.Battle.Character");
+    *field(unit.unwrap(), "_traitAbility") = heal.clone();
     for (record, at) in [
+        (&own, name("_traitAbility")),
         (&general, name("_modes[0]._generalAbilities")),
         (&common, name("_commonAbilities[1]")),
     ] {

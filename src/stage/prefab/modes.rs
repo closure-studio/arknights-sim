@@ -60,7 +60,8 @@ pub struct Talent {
     pub key: String,
     /// The index of the mode it lies below; `None` for a root talent.
     pub mode: Option<usize>,
-    /// The ability on its own object, which receives the whole talent board (2A78E54, 2A77B60).
+    /// The ability on its own object, which receives the talent board (2A78E54, 2A77B60) reduced
+    /// by its own prefix.
     pub ability: Option<Arc<Ability>>,
     /// The indices of the modes whose slots receive its attack entries, in order: a root talent or
     /// one of that mode (2A78964), subject to `_attackBlackboardModeIndex` (2A87044).
@@ -127,16 +128,6 @@ impl<'a> Slot<'a, '_> {
             .is_some_and(|fields| fields.iter().any(|f| f[1] == name))
     }
 
-    fn broken(&self, (file_id, path_id): (i32, i64), problem: ReferenceProblem) -> LoadError {
-        LoadError::Reference(ReferenceError {
-            file: self.field.file.into(),
-            path: self.field.path.to_string(),
-            file_id,
-            path_id,
-            problem,
-        })
-    }
-
     /// The component this PPtr names, or `None` for null.
     fn component<'h>(
         &self,
@@ -144,23 +135,15 @@ impl<'a> Slot<'a, '_> {
         expected: &'static str,
         accepts: impl Fn(&Component<'a>) -> bool,
     ) -> Result<Option<&'h Component<'a>>> {
-        let target = self.pointer()?;
-        if target == (0, 0) {
+        let Some(index) = self.target(&h.ids)? else {
             return Ok(None);
-        }
-        if target.0 != 0 {
-            return Err(self.broken(target, ReferenceProblem::External));
-        }
-        let index = h
-            .ids
-            .get(&target.1)
-            .ok_or_else(|| self.broken(target, ReferenceProblem::Missing))?;
-        match h.components.get(index) {
+        };
+        match h.components.get(&index) {
             Some(c) if accepts(c) => Ok(Some(c)),
             // Every local object outside `components` is a GameObject.
             other => {
                 let actual = other.map_or("GameObject", |c| c.name).into();
-                Err(self.broken(target, ReferenceProblem::Class { expected, actual }))
+                Err(self.broken(ReferenceProblem::Class { expected, actual }))
             }
         }
     }
@@ -281,7 +264,7 @@ pub(super) fn resolve(file: &Path, h: &Hierarchy<'_>) -> Result<Graph> {
         .map(|slot| {
             let mode = slot
                 .component(h, "UnitMode", |c| c.name == "Torappu.Battle.UnitMode")?
-                .ok_or_else(|| slot.broken((0, 0), ReferenceProblem::Missing))?;
+                .ok_or_else(|| slot.broken(ReferenceProblem::Missing))?;
             owners.push(mode.owner);
             let trigger = mode
                 .data

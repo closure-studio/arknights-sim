@@ -60,7 +60,8 @@ pub struct PrefabData {
     units: BTreeMap<String, std::result::Result<Graph, ReferenceError>>,
     fighters: BTreeMap<String, FighterData>,
     manifest: PathBuf,
-    enemies: BTreeMap<String, Record<EnemyVerdict>>,
+    /// No verdict for a broken reference, which `units` holds.
+    enemies: BTreeMap<String, Record<Option<EnemyVerdict>>>,
     tiles: BTreeMap<String, Record<TileVerdict>>,
     assets: BTreeMap<(AssetKind, String), String>,
     basic_characters: BTreeSet<String>,
@@ -166,9 +167,8 @@ impl PrefabData {
         let root = Field::root(&file, &value);
         match kind {
             RecordKind::Enemy => {
-                let h = hierarchy(root, schema)?;
-                self.record_unit(key, &file, &h, false)?;
-                let verdict = admission::enemy(&h);
+                let h = self.record_unit(key, &file, hierarchy(root, schema), false)?;
+                let verdict = h.map(|h| admission::enemy(&h));
                 self.enemies.insert(
                     key.into(),
                     Record {
@@ -190,11 +190,15 @@ impl PrefabData {
                 );
             }
             RecordKind::Prefab(asset) => {
-                let h = hierarchy(root, schema)?;
-                if asset == AssetKind::Character {
-                    self.record_unit(key, &file, &h, true)?;
+                let h = hierarchy(root, schema);
+                let h = if asset == AssetKind::Character {
+                    self.record_unit(key, &file, h, true)?
+                } else {
+                    Some(h?)
+                };
+                if let Some(h) = h {
+                    self.record_prefab(asset, key, &h);
                 }
-                self.record_prefab(asset, key, &h);
                 self.assets.insert((asset, key.into()), text);
             }
             RecordKind::Data(asset) => {
@@ -205,25 +209,27 @@ impl PrefabData {
         Ok(())
     }
 
-    /// A broken reference stays with its unit; malformed fields fail the record.
-    fn record_unit(
+    /// A broken reference anywhere in a unit's record, hierarchy links included, stays with the
+    /// unit: every query about it reports the reference, and `None` is returned. Any other error
+    /// fails the open, as does a broken reference in a record without a unit.
+    fn record_unit<'a>(
         &mut self,
         key: &str,
         file: &Path,
-        h: &Hierarchy<'_>,
+        h: Result<Hierarchy<'a>>,
         character: bool,
-    ) -> Result<()> {
-        let unit = match modes::resolve(file, h) {
-            Ok(graph) => {
+    ) -> Result<Option<Hierarchy<'a>>> {
+        let (unit, h) = match h.and_then(|h| Ok((modes::resolve(file, &h)?, h))) {
+            Ok((graph, h)) => {
                 let fighter = self.fighters.entry(key.into()).or_default();
-                fighter.unit(h, &graph, character);
-                Ok(graph)
+                fighter.unit(&h, &graph, character);
+                (Ok(graph), Some(h))
             }
-            Err(LoadError::Reference(e)) => Err(e),
+            Err(LoadError::Reference(e)) => (Err(e), None),
             Err(e) => return Err(e),
         };
         self.units.insert(key.into(), unit);
-        Ok(())
+        Ok(h)
     }
 
     fn record_prefab(&mut self, asset: AssetKind, key: &str, h: &Hierarchy<'_>) {
@@ -283,7 +289,7 @@ impl PrefabData {
         }
     }
 
-    pub(super) fn check_operator(&self, id: &str) -> Result<()> {
+    fn check_operator(&self, id: &str, mode: usize) -> Result<()> {
         let skin = format!("{id}_defaultskin");
         if !self.basic_characters.contains(id) || !self.skins.contains_key(&skin) {
             return Err(unsupported(
@@ -292,7 +298,7 @@ impl PrefabData {
                 "require basic character prefab with normalized birth, half refund and default skin",
             ));
         }
-        self.check_combat(id)?;
+        self.check_combat(id, mode)?;
         match self.skins[&skin].as_slice() {
             [a, b] if a != b && [a, b].iter().all(|id| self.starts.get(id) == Some(&true)) => {
                 Ok(())
@@ -354,15 +360,13 @@ impl PrefabData {
                 "SPAWN requires an enemy prefab",
             )
         })?;
-        record
-            .verdict
-            .as_ref()
-            .copied()
-            .map_err(|e| LoadError::Admission {
-                file: record.file.clone(),
-                path: format!("enemy {key} {}", e.column),
-                rule: e.rule,
-            })
+        self.graph(key)?;
+        let verdict = record.verdict.as_ref().expect("a resolved unit is judged");
+        verdict.as_ref().copied().map_err(|e| LoadError::Admission {
+            file: record.file.clone(),
+            path: format!("enemy {key} {}", e.column),
+            rule: e.rule,
+        })
     }
 }
 
@@ -397,7 +401,7 @@ fn schema(root: Field<'_>) -> Result<BTreeMap<&str, Type<'_>>> {
 enum ObjectPath<'p> {
     Root(usize, &'p str),
     Member(&'p Self, &'static str),
-    Element(&'p Self),
+    Element(&'p Self, usize),
 }
 
 impl std::fmt::Display for ObjectPath<'_> {
@@ -405,7 +409,7 @@ impl std::fmt::Display for ObjectPath<'_> {
         match self {
             Self::Root(i, name) => write!(f, "objects[{i}].{name}"),
             Self::Member(parent, name) => write!(f, "{parent}.{name}"),
-            Self::Element(parent) => write!(f, "{parent}[]"),
+            Self::Element(parent, i) => write!(f, "{parent}[{i}]"),
         }
     }
 }
@@ -448,14 +452,19 @@ impl<'a, 'p> Slot<'a, 'p> {
             return Err(self.field.shape("schema array"));
         }
         let node = &array[3][1];
-        Ok(self.field.array()?.iter().map(move |value| Slot {
-            field: Field {
-                path: ObjectPath::Element(&self.field.path),
-                value,
-                ..self.field
-            },
-            node,
-        }))
+        Ok(self
+            .field
+            .array()?
+            .iter()
+            .enumerate()
+            .map(move |(i, value)| Slot {
+                field: Field {
+                    path: ObjectPath::Element(&self.field.path, i),
+                    value,
+                    ..self.field
+                },
+                node,
+            }))
     }
 
     fn bits(&self, name: &'static str) -> Result<u32> {
@@ -509,16 +518,34 @@ impl<'a, 'p> Slot<'a, 'p> {
         ))
     }
 
-    fn local(&self, ids: &HashMap<i64, usize>) -> Result<Option<usize>> {
-        Ok(match self.pointer()? {
-            (0, id) => ids.get(&id).copied(),
-            _ => None,
-        })
+    fn broken(&self, problem: ReferenceProblem) -> LoadError {
+        match self.pointer() {
+            Ok((file_id, path_id)) => LoadError::Reference(ReferenceError {
+                file: self.field.file.into(),
+                path: self.field.path.to_string(),
+                file_id,
+                path_id,
+                problem,
+            }),
+            Err(e) => e,
+        }
+    }
+
+    /// What `ids` holds for the local object this PPtr names, or `None` for null.
+    fn target(&self, ids: &HashMap<i64, usize>) -> Result<Option<usize>> {
+        match self.pointer()? {
+            (0, 0) => Ok(None),
+            (0, id) => match ids.get(&id) {
+                Some(&index) => Ok(Some(index)),
+                None => Err(self.broken(ReferenceProblem::Missing)),
+            },
+            _ => Err(self.broken(ReferenceProblem::External)),
+        }
     }
 
     fn required(&self, ids: &HashMap<i64, usize>) -> Result<usize> {
-        self.local(ids)?
-            .ok_or_else(|| self.field.shape("local hierarchy reference"))
+        let missing = || self.broken(ReferenceProblem::Missing);
+        self.target(ids)?.ok_or_else(missing)
     }
 }
 
@@ -587,6 +614,8 @@ pub(super) struct Node<'a> {
     pub scale: [u32; 3],
 }
 
+/// Keys follow the links, never the record position: each GameObject in pre-order, its components
+/// right after it.
 pub(super) struct Hierarchy<'a> {
     ids: HashMap<i64, usize>,
     pub nodes: Vec<Node<'a>>,
@@ -621,7 +650,7 @@ impl<'a> PrefabObject<'a> {
                 default_block_condition: d.default_block_condition()?,
                 ignore_block_mode: d.flag("_ignoreBlockMode")?,
                 specific_block_mask: d.get("_specificBlockMask")?.typed("int")?.int()?,
-                animator: d.get("_animator")?.local(ids)?,
+                animator: d.get("_animator")?.target(ids)?,
                 delay: d.bits("_delayToBorn")?,
                 only_delay_on_tile_start: d.flag("_onlyDelayToBornOnTileStart")?,
                 idle_when_born: d.flag("_idleWhenBorn")?,
@@ -647,7 +676,7 @@ impl<'a> PrefabObject<'a> {
                 trigger: d.get("m_IsTrigger")?.typed("bool")?.bool()?,
             },
             "Torappu.Battle.SingleSpineAnimator" => Kind::SingleSpineAnimator {
-                skeleton: d.get("_skeleton")?.local(ids)?,
+                skeleton: d.get("_skeleton")?.target(ids)?,
             },
             "Torappu.Battle.Tile" => Kind::Tile {
                 key: d.get("_tileKey")?.typed("string")?.string()?,
@@ -657,12 +686,6 @@ impl<'a> PrefabObject<'a> {
             _ => Kind::Other,
         })
     }
-}
-
-struct Edge {
-    child_transform: usize,
-    parent_transform: usize,
-    parent_node: usize,
 }
 
 struct Objects<'a> {
@@ -707,102 +730,113 @@ impl<'a> Objects<'a> {
         Ok(Self { ids, list })
     }
 
-    fn components(&self, go: usize, h: &mut Hierarchy<'a>) -> Result<usize> {
-        let pairs = self.list[go].data.get("m_Component")?;
-        let mut transform = None;
-        for (n, pair) in pairs.elements()?.enumerate() {
-            let id = pair.get("component")?.required(&self.ids)?;
-            let c = &self.list[id];
-            if id != go + 1 + n || c.name == "GameObject" {
-                return Err(pair.field.shape("component in record order"));
-            }
-            let owner = c.data.get("m_GameObject")?;
-            if owner.required(&self.ids)? != go {
-                return Err(owner.field.shape("owning GameObject"));
-            }
-            if c.name == "Transform" && transform.replace(id).is_some() {
-                return Err(pairs.field.shape("one Transform"));
-            }
-            h.components.insert(
-                id,
-                Component {
-                    id: c.id,
-                    name: c.name,
-                    mono: c.mono,
-                    owner: h.nodes.len(),
-                    data: c.data.clone(),
-                    kind: c.kind(&self.ids)?,
-                },
-            );
+    /// The index of the object a link names, which must be a Transform or a GameObject.
+    fn linked(&self, link: &Slot<'a, '_>, class: &'static str) -> Result<usize> {
+        let index = link.required(&self.ids)?;
+        let actual = self.list[index].name;
+        if actual != class {
+            return Err(link.broken(ReferenceProblem::Class {
+                expected: class,
+                actual: actual.into(),
+            }));
         }
-        transform.ok_or_else(|| pairs.field.shape("one Transform"))
+        Ok(index)
     }
-    fn node(&self, obj: &PrefabObject<'a>, tid: usize, edge: Option<Edge>) -> Result<Node<'a>> {
-        let t = &self.list[tid].data;
-        let link = t.get("m_Father")?;
-        let valid = match &edge {
-            Some(edge) if edge.child_transform != tid => {
-                return Err(obj.data.field.shape("m_Children target Transform in order"));
-            }
-            Some(edge) => link.required(&self.ids)? == edge.parent_transform,
-            None => link.pointer()? == (0, 0),
-        };
-        if !valid {
-            return Err(link.field.shape("parent Transform or null for root"));
-        }
 
-        Ok(Node {
-            name: obj.data.get("m_Name")?.typed("string")?.string()?,
-            active: obj.data.get("m_IsActive")?.typed("bool")?.bool()?,
-            parent: edge.map(|e| e.parent_node),
-            position: t.get("m_LocalPosition")?.vector(["x", "y", "z"])?,
-            rotation: t.get("m_LocalRotation")?.vector(["x", "y", "z", "w"])?,
-            scale: t.get("m_LocalScale")?.vector(["x", "y", "z"])?,
-        })
+    /// The one Transform without a father.
+    fn root(&self, record: &Field<'a>) -> Result<usize> {
+        let mut root = None;
+        let transforms = self.list.iter().enumerate();
+        for (i, t) in transforms.filter(|(_, o)| o.name == "Transform") {
+            let father = t.data.get("m_Father")?;
+            if father.target(&self.ids)?.is_none() && root.replace(i).is_some() {
+                return Err(father.field.shape("parent Transform; one root is allowed"));
+            }
+        }
+        root.ok_or_else(|| record.shape("one root Transform without m_Father"))
     }
 }
 
 fn hierarchy<'a>(root: Field<'a>, schema: &BTreeMap<&str, Type<'a>>) -> Result<Hierarchy<'a>> {
     let objects = Objects::read(&root, schema)?;
-    let mut h = Hierarchy {
-        ids: HashMap::new(),
-        nodes: Vec::new(),
-        components: BTreeMap::new(),
+    let mut ids = HashMap::with_capacity(objects.list.len());
+    let mut visit = |object: &PrefabObject<'a>| {
+        let key = ids.len();
+        match ids.insert(object.id, key) {
+            None => Ok(key),
+            Some(_) => Err(object.data.field.shape("one link from the hierarchy")),
+        }
     };
-    // Consume pre-order once. Each child must be the next subtree, with reciprocal links.
-    let mut pending = vec![None];
-    while let Some(edge) = pending.pop() {
-        let go = h.nodes.len() + h.components.len();
-        let obj = objects
-            .list
-            .get(go)
-            .filter(|o| o.name == "GameObject")
-            .ok_or_else(|| {
-                shape(
-                    root.file,
-                    format!("objects[{go}]"),
-                    "GameObject in hierarchy order",
-                )
-            })?;
-        let tid = objects.components(go, &mut h)?;
-        let t = &objects.list[tid].data;
-        let node = objects.node(obj, tid, edge)?;
+    let mut nodes = Vec::new();
+    let mut found = Vec::new();
+    let mut pending = vec![(objects.root(&root)?, None)];
+    while let Some((transform, parent)) = pending.pop() {
+        let t = &objects.list[transform].data;
+        let go = objects.linked(&t.get("m_GameObject")?, "GameObject")?;
+        let object = &objects.list[go];
+        visit(object)?;
+        let mut own = false;
+        let pairs = object.data.get("m_Component")?;
+        for pair in pairs.elements()? {
+            let link = pair.get("component")?;
+            let index = link.required(&objects.ids)?;
+            let c = &objects.list[index];
+            // A GameObject has no m_GameObject, so it cannot pass as a component.
+            let owner = c.data.get("m_GameObject")?;
+            if owner.required(&objects.ids)? != go {
+                return Err(owner.field.shape("owning GameObject"));
+            }
+            own |= index == transform;
+            if c.name == "Transform" && index != transform {
+                return Err(link.field.shape("one Transform"));
+            }
+            found.push((visit(c)?, c, nodes.len()));
+        }
+        if !own {
+            return Err(pairs.field.shape("one Transform"));
+        }
         let start = pending.len();
         for child in t.get("m_Children")?.elements()? {
-            pending.push(Some(Edge {
-                child_transform: child.required(&objects.ids)?,
-                parent_transform: tid,
-                parent_node: h.nodes.len(),
-            }));
+            let index = objects.linked(&child, "Transform")?;
+            let father = objects.list[index].data.get("m_Father")?;
+            if father.required(&objects.ids)? != transform {
+                return Err(father.field.shape("Transform that lists it in m_Children"));
+            }
+            pending.push((index, Some(nodes.len())));
         }
         pending[start..].reverse();
-        h.nodes.push(node);
+        nodes.push(Node {
+            name: object.data.get("m_Name")?.typed("string")?.string()?,
+            active: object.data.get("m_IsActive")?.typed("bool")?.bool()?,
+            parent,
+            position: t.get("m_LocalPosition")?.vector(["x", "y", "z"])?,
+            rotation: t.get("m_LocalRotation")?.vector(["x", "y", "z", "w"])?,
+            scale: t.get("m_LocalScale")?.vector(["x", "y", "z"])?,
+        });
     }
-    if h.nodes.len() + h.components.len() != objects.list.len() {
-        return Err(root.shape("one connected GameObject hierarchy"));
+    if let Some(lost) = objects.list.iter().find(|o| !ids.contains_key(&o.id)) {
+        return Err(lost
+            .data
+            .field
+            .shape("object linked from the root GameObject"));
     }
-    h.ids = objects.ids;
-    Ok(h)
+    let mut components = BTreeMap::new();
+    for (key, c, owner) in found {
+        let component = Component {
+            id: c.id,
+            name: c.name,
+            mono: c.mono,
+            owner,
+            data: c.data.clone(),
+            kind: c.kind(&ids)?,
+        };
+        components.insert(key, component);
+    }
+    Ok(Hierarchy {
+        ids,
+        nodes,
+        components,
+    })
 }
 
 #[test]

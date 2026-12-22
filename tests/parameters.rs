@@ -317,6 +317,42 @@ fn member_errors_name_the_field() {
 }
 
 #[test]
+fn a_missing_table_member_is_a_located_error() {
+    for (table, object, name, path) in [
+        (CHARS, "", "maxPotentialLevel", ".maxPotentialLevel"),
+        (CHARS, "", "phases", ".phases"),
+        (CHARS, "/phases/1", "maxLevel", ".phases[1].maxLevel"),
+        (CHARS, "", "skills", ".skills"),
+        (CHARS, "/skills/0", "skillId", ".skills[0].skillId"),
+        (
+            CHARS,
+            "/skills/0",
+            "overridePrefabKey",
+            ".skills[0].overridePrefabKey",
+        ),
+        (CHARS, "", "talents", ".talents"),
+        (CHARS, "/talents/0", "candidates", ".talents[0].candidates"),
+        (CHARS, "", "trait", ".trait"),
+        (SKILLS, "", "levels", ".levels"),
+        (SKILLS, "/levels/0", "prefabId", ".levels[0].prefabId"),
+    ] {
+        let id = if table == CHARS { SPOT } else { "skchr_spot_1" };
+        let mut cut = FIXTURE.clone();
+        let object = cut[table][id].pointer_mut(object).unwrap();
+        object.as_object_mut().unwrap().remove(name).unwrap();
+        let error = read(&cut, &member(SPOT, 1, 1, 0, 1)).unwrap_err();
+        assert!(error.contains(&format!("{table}: {id}{path}: ")), "{error}");
+    }
+    let mut cut = FIXTURE.clone();
+    cut[CHARS][SPOT]["skills"][0]["overridePrefabKey"] = json!(5);
+    let error = read(&cut, &member(SPOT, 1, 1, 0, 1)).unwrap_err();
+    assert!(
+        error.contains("skills[0].overridePrefabKey: expected string"),
+        "{error}"
+    );
+}
+
+#[test]
 fn enemy_layers_append_changed_keys_and_merge_skill_boards() {
     let skill = |key: &str, priority: i32, board: Value| {
         json!({"prefabKey": key, "priority": priority, "cooldown": 2.5, "initCooldown": 1,

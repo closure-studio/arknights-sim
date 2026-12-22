@@ -591,7 +591,7 @@ impl FighterData {
 }
 impl PrefabData {
     /// The abilities of one mode, if a run can execute them. Only mode 0 is ever active.
-    pub(in crate::stage) fn slots(&self, key: &str, mode: usize) -> Result<Slots> {
+    fn slots(&self, key: &str, mode: usize) -> Result<Slots> {
         self.graph(key)?;
         let f = &self.fighters[key];
         if let Some((field, rule)) = &f.invalid {
@@ -606,9 +606,9 @@ impl PrefabData {
         Ok(*slots)
     }
 
-    /// Mode 0 as far as a run without a squad needs it.
-    pub(in crate::stage) fn check_combat(&self, key: &str) -> Result<Slots> {
-        let slots = self.slots(key, 0)?;
+    /// What a run without a squad requires of a mode.
+    pub(in crate::stage) fn check_combat(&self, key: &str, mode: usize) -> Result<Slots> {
+        let slots = self.slots(key, mode)?;
         let f = &self.fighters[key];
         if slots.basics().next().is_some() {
             if let Some((field, rule)) = f.clip.invalid {
@@ -635,9 +635,17 @@ impl PrefabData {
             .map_err(|(field, rule)| self.reject(key, field, rule))
     }
 
-    /// Mode 0 for a run with a squad.
-    pub(in crate::stage) fn combat(&self, key: &str, character: bool) -> Result<Combat> {
-        let slots = self.check_combat(key)?;
+    /// A mode as a run with a squad executes it, or the first component or resource it lacks.
+    pub(in crate::stage) fn combat(
+        &self,
+        key: &str,
+        mode: usize,
+        character: bool,
+    ) -> Result<Combat> {
+        if character {
+            self.check_operator(key, mode)?;
+        }
+        let slots = self.check_combat(key, mode)?;
         let f = &self.fighters[key];
         let (slot, used) = match (slots.combat, slots.attack) {
             (Some(c), Some(a)) if c.path_id != a.path_id => {

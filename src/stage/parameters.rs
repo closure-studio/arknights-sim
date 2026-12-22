@@ -1,6 +1,6 @@
 use super::blackboard::{Blackboard, BlackboardValue};
 use super::level::{ENEMIES, defined};
-use super::read::{Dict, Field, Result, json, unsupported};
+use super::read::{Field, Object, Result, json, unsupported};
 use super::{GameData, Member};
 use serde_json::Value;
 use std::cmp::Reverse;
@@ -88,6 +88,8 @@ pub struct MemberParameters {
     pub skill: Option<SkillParameters>,
     /// The selected candidate of each talent with one unlocked, in table order.
     pub talents: Vec<CandidateParameters>,
+    /// With a prefab key it is a talent. Without one its board only goes to the character's
+    /// `_traitAbility`, and to nothing if that is null (2B6D520).
     pub trait_candidate: Option<CandidateParameters>,
 }
 
@@ -157,23 +159,21 @@ impl Tables {
 
     /// `file` names the input that lists the member.
     pub(super) fn member(&self, m: &Member, file: &Path) -> Result<MemberParameters> {
-        let row: &Dict = self
-            .characters
-            .get(&m.character)
-            .and_then(Value::as_object)
-            .ok_or_else(|| m.reject(file, "character", "require a character_table id"))?;
-        let field = |name: &str, value| Field {
-            file: &self.character_file,
-            path: format!("{}.{name}", m.character),
-            value,
-        };
-        let max = field("maxPotentialLevel", &row["maxPotentialLevel"]).int()?;
+        let mut row = self.characters.get(&m.character).map_or_else(
+            || Err(m.reject(file, "character", "require a character_table id")),
+            |value| {
+                let file = &self.character_file;
+                let path = m.character.clone();
+                Field { file, path, value }.object()
+            },
+        )?;
+        let max = row.get("maxPotentialLevel")?.int()?;
         if i64::from(m.potential) > i64::from(max) {
             return Err(m.reject(file, "potential", "require 0 through maxPotentialLevel"));
         }
-        let skill = self.select(m, row, file)?;
+        let skill = self.select(m, &mut row, file)?;
         let mut talents = Vec::new();
-        let list = field("talents", &row["talents"]);
+        let list = row.get("talents")?;
         if !list.value.is_null() {
             for (talent, bundle) in list.indexed()?.enumerate() {
                 let list = bundle.object()?.get("candidates")?;
@@ -190,7 +190,7 @@ impl Tables {
                 }
             }
         }
-        let bundle = field("trait", &row["trait"]);
+        let bundle = row.get("trait")?;
         let trait_candidate = if bundle.value.is_null() {
             None
         } else {
@@ -215,16 +215,17 @@ impl Tables {
     }
 
     /// The skill of a member whose phase and level exist.
-    fn select(&self, m: &Member, c: &Dict, file: &Path) -> Result<Option<SkillParameters>> {
-        let phase = c["phases"]
-            .get(m.phase)
-            .ok_or_else(|| m.reject(file, "phase", "require an existing evolution phase"))?;
-        let max = Field {
-            file: &self.character_file,
-            path: format!("{}.phases[{}].maxLevel", m.character, m.phase),
-            value: &phase["maxLevel"],
-        };
-        if !(1..=max.int()?).contains(&m.level) {
+    fn select(
+        &self,
+        m: &Member,
+        c: &mut Object<'_>,
+        file: &Path,
+    ) -> Result<Option<SkillParameters>> {
+        let phase = c.get("phases")?.indexed()?.nth(m.phase);
+        let phase =
+            phase.ok_or_else(|| m.reject(file, "phase", "require an existing evolution phase"))?;
+        let max = phase.object()?.get("maxLevel")?.int()?;
+        if !(1..=max).contains(&m.level) {
             return Err(m.reject(file, "level", "require 1 through phase maxLevel"));
         }
         if m.skill == -1 {
@@ -235,13 +236,18 @@ impl Tables {
         }
         let slot = usize::try_from(m.skill)
             .ok()
-            .and_then(|i| c["skills"].get(i))
-            .ok_or_else(|| m.reject(file, "skill", "require -1 or a valid skill index"))?;
-        let id = slot["skillId"]
-            .as_str()
-            .ok_or_else(|| m.reject(file, "skill", "require a skill slot with a skillId"))?;
-        self.skill(m, id, slot["overridePrefabKey"].as_str(), file)
-            .map(Some)
+            .and_then(|i| {
+                c.get("skills")
+                    .and_then(|s| Ok(s.indexed()?.nth(i)))
+                    .transpose()
+            })
+            .ok_or_else(|| m.reject(file, "skill", "require -1 or a valid skill index"))??;
+        let mut slot = slot.object()?;
+        let id = slot.get("skillId")?.nullable_string()?;
+        let id =
+            id.ok_or_else(|| m.reject(file, "skill", "require a skill slot with a skillId"))?;
+        let prefab = slot.get("overridePrefabKey")?.nullable_string()?;
+        self.skill(m, id, prefab, file).map(Some)
     }
 
     // The client adds specializeLevel to mainSkillLvl (4238150) and reads levels[sum - 1]
