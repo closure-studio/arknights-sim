@@ -18,12 +18,18 @@ pub(crate) struct Parabola {
     pub raise: f32,
     pub threshold: f32,
 }
-/// One animation and what its OnAttack event starts.
+/// What a cast does to its target.
+#[derive(Clone)]
+pub(crate) enum Hit {
+    Strike,
+    Shot(Shot),
+}
+/// One animation and what its OnAttack event starts, if anything.
 #[derive(Clone)]
 pub(crate) struct Clip {
     pub duration: f32,
     pub event: f32,
-    pub shot: Option<Shot>,
+    pub hit: Option<Hit>,
 }
 /// One ability as the prefab configures it.
 #[derive(Clone)]
@@ -37,6 +43,8 @@ pub(crate) struct AbilityData {
 /// What a cast plays and starts.
 #[derive(Clone)]
 pub(crate) enum Attack {
+    /// Without a clip a cast lasts the whole period and does nothing to its target.
+    NoClip,
     /// The ability plays its `_animKey`, and a cast lasts as long as the scaled clip.
     Own { clip: Clip, cap: f32 },
     /// NoPreOneshotAnimation plays `first` or `next` for an ability without `_animKey`, whose
@@ -54,28 +62,29 @@ pub(crate) enum Attack {
 pub(crate) struct Motion {
     pub speed: f32,
     pub event: f32,
-    pub shot: Option<Shot>,
+    pub hit: Option<Hit>,
 }
 #[derive(Clone)]
 pub(crate) struct Playback {
     pub period: Fp,
     pub duration: Fp,
     /// Played by a cast made on entering ATTACK or COMBAT (`firstAttack`), and by any other.
-    pub first: Motion,
-    pub next: Motion,
+    /// `None` leaves the running clip alone.
+    pub motions: Option<[Motion; 2]>,
 }
 impl Clip {
     fn at(&self, speed: f32) -> Motion {
         Motion {
             speed,
             event: self.event,
-            shot: self.shot.clone(),
+            hit: self.hit.clone(),
         }
     }
 }
 impl Playback {
-    pub fn motion(&self, first: bool) -> &Motion {
-        if first { &self.first } else { &self.next }
+    pub fn motion(&self, first: bool) -> Option<&Motion> {
+        let [entering, other] = self.motions.as_ref()?;
+        Some(if first { entering } else { other })
     }
 }
 /// A negative cap is no cap.
@@ -98,8 +107,9 @@ impl Attack {
         };
         let playback = self.playback(panel);
         let dt = FIXED_DELTA_TIME_FP.as_float();
-        [(first, &playback.first), (next, &playback.next)]
-            .iter()
+        [first, next]
+            .into_iter()
+            .zip(playback.motions.iter().flatten())
             .any(|(clip, motion)| {
                 let ticks = round_int(clip.duration / motion.speed / dt).max(1);
                 let elapsed = (1..ticks).fold(0., |t, _| t + dt * motion.speed);
@@ -112,6 +122,12 @@ impl Attack {
             / Fp::from(100);
         let period = Fp::from_raw(panel.0[Panel::BASE_ATTACK_TIME]) / rate;
         match self {
+            // The empty key plays nothing (306B2E4, 306B3C0) and leaves the period (306C37C).
+            Self::NoClip => Playback {
+                period,
+                duration: period,
+                motions: None,
+            },
             // AbstractAnimatedAbility 306C30C–5D8. OnCastStart plays 1/scale (306B3D8–3F0), not
             // the clamped speed that behaviours read.
             &Self::Own { ref clip, cap } => {
@@ -120,8 +136,7 @@ impl Attack {
                 Playback {
                     period,
                     duration: Fp::from_float(clip.duration * scale),
-                    first: motion.clone(),
-                    next: motion,
+                    motions: Some([motion.clone(), motion]),
                 }
             }
             // No clip answers to the empty key, so 306C37C leaves m_attackTime at the period; the
@@ -137,8 +152,7 @@ impl Attack {
                 Playback {
                     period,
                     duration: period,
-                    first: play(first),
-                    next: play(next),
+                    motions: Some([play(first), play(next)]),
                 }
             }
         }
@@ -188,11 +202,12 @@ impl Playing {
             elapsed: 0.,
         }
     }
-    /// Whether the event has come (27044B8). Native emits it only once, but it clears all listeners
-    /// and a new one comes with a new clip, so nothing hears a repetition.
+    /// Whether the event comes with this step (27044B8). It comes once: a cast without a clip may
+    /// start to listen after it.
     pub fn step(&mut self, dt: f32) -> bool {
+        let passed = self.elapsed > self.event;
         self.elapsed += dt * self.speed;
-        self.elapsed > self.event
+        !passed && self.elapsed > self.event
     }
 }
 impl Ability {
@@ -255,7 +270,7 @@ impl Trigger {
     }
 }
 
-/// The slots of a unit mode. `None` is an empty slot or an ability that does nothing.
+/// The slots of a unit mode. `None` is an empty slot.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Mode {
     pub combat: Option<AbilityId>,

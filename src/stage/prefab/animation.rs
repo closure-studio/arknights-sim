@@ -95,6 +95,14 @@ impl Animations {
         let bad = played.find(|key| !self.eventless(key));
         bad.map_or(Ok(()), |&key| Err((key, rule)))
     }
+    /// An ability without a clip waits for OnAttack while Idle runs (2B94CA8), which must not have
+    /// it. The unit needs no such row.
+    pub(super) fn check_idle(&self) -> std::result::Result<(), Problem> {
+        let idle = self.plays("Idle");
+        let silent = idle.is_none_or(|(clip, _)| clip.faces.is_empty());
+        let rule = "require no events in its clip on a unit that casts without one";
+        silent.then_some(()).ok_or(("Idle", rule))
+    }
     /// The muzzle of each face, if the bake record has them all.
     pub(super) fn muzzles(&self, clip: &ClipData) -> Option<Vec<Arc<Track>>> {
         let faces = self.faces?.iter();

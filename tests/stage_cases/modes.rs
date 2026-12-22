@@ -2,7 +2,8 @@
 //! a second UnitMode, whose slots name copies of the unit's own components or those of another one.
 use crate::common::{ID, MIRROR, PREFABS, Root, SABER, SLIME, replay};
 use crate::slots::{
-    BAIT, DEMON, Deploy, EMPTY, MELEE, NCBOW, NO_PRE, RANG, SPOT, arena, attack_time, input, stage,
+    BAIT, DEMON, Deploy, EMPTY, MELEE, NCBOW, NO_PRE, RANG, SPOT, arena, assert_timed, attack_time,
+    input, stage, timed,
 };
 use crate::stun::{BLOCKER, ENEMY, OPERATOR, assert_log, find};
 use crate::unit_modes::{YOKAI, edited, exported, field, mode0, record, squad_cut};
@@ -620,33 +621,119 @@ fn a_second_index_of_one_mode_is_that_mode() {
     assert_log(&b, ENEMY, 107, &[(115, "2>1"), (116, "1>2"), (116, "cast")]);
 }
 
-#[test]
-fn an_empty_combat_ability_is_refused_only_on_an_enemy_that_can_be_blocked() {
+/// `key` with the empty ability of yokai added.
+fn with_empty(key: &str, edit: impl Fn(&mut Value)) -> (Root, PrefabData) {
     let yokai = record("enemy", YOKAI);
     let empty = yokai.as_array().unwrap().iter().find(|o| o[1] == EMPTY);
-    let with_empty = |key: &str| {
-        let mut r = record("enemy", key);
-        let owner = field(mode0(&mut r), "m_GameObject")[1].as_i64().unwrap();
-        add(&mut r, empty.unwrap().clone(), COPIES[0], owner);
-        add_mode(&mut r, [COPIES[0], 0, 0]);
-        edited(&[key], "enemy", key, &r)
-    };
-    let (_root, data) = arena(NCBOW, |_| {});
-    let (_export, prefabs) = with_empty(NCBOW);
-    let mut b = begin(&data, &prefabs, &[BLOCKER]);
-    // Held and about to strike.
-    replay::advance_to(&mut b, 95);
-    let reason = refused(&mut b, ENEMY, 1);
-    let expected = format!("{NCBOW}._modes[1]._combat {EMPTY}: require MeleeAttack or");
-    assert!(reason.contains(&expected), "{reason}");
+    let mut r = record("enemy", key);
+    let owner = field(mode0(&mut r), "m_GameObject")[1].as_i64().unwrap();
+    add(&mut r, empty.unwrap().clone(), COPIES[0], owner);
+    edit(&mut r);
+    edited(&[key], "enemy", key, &r)
+}
 
+/// The period of ncbow_2 in ticks.
+const PERIOD: u32 = 72;
+
+#[test]
+fn a_held_enemy_casts_the_empty_ability_of_its_new_mode_at_once() {
+    let (_root, data) = arena(NCBOW, |_| {});
+    // The strike of F89 gets its event at the end of F104, hits in F105 and ends in F119.
+    for (interrupt, on, event) in [
+        // The clip of the strike runs on, and its event ends the wait of the new cast.
+        (0, 95, Some(104)),
+        // It has already had its event, which comes once.
+        (0, 104, None),
+        (0, 110, None),
+        // The cast end replaces the clip.
+        (1, 95, None),
+        // Between two strikes.
+        (0, 125, None),
+    ] {
+        let (_export, prefabs) = with_empty(NCBOW, |r| {
+            *field(object(r, STRIKE), "_interruptAbilityOnDetach") = json!(interrupt);
+            add_mode(r, [COPIES[0], 0, 0]);
+        });
+        let mut b = begin(&data, &prefabs, &[BLOCKER]);
+        replay::advance_to(&mut b, on);
+        assert!(switch(&mut b, ENEMY, 1));
+        let cast = on + 1;
+        replay::advance_to(&mut b, cast + PERIOD);
+        let mut expected = vec![(on, 0, "end 1"); usize::from(interrupt == 1)];
+        expected.push((cast, 3, "cast"));
+        // The strike still listens too.
+        expected.extend(event.iter().flat_map(|&at| [(at, 9, "event"); 2]));
+        let effect = event.map_or(cast + PERIOD - 1, |at| at + 1);
+        expected.extend([
+            (effect, 7, "effect"),
+            (cast + PERIOD, 7, "cast"),
+            (cast + PERIOD, 7, "end 0"),
+        ]);
+        let mut actual = timed(&b, ENEMY, on);
+        // What the strike did in the tick before the switch.
+        actual.retain(|(frame, phase, _)| *frame > on || *phase == 0);
+        let actual: Vec<_> = actual
+            .iter()
+            .map(|(f, p, w)| (*f, *p, w.as_str()))
+            .collect();
+        assert_eq!(actual, expected, "{interrupt} {on}");
+    }
+}
+
+#[test]
+fn an_enemy_attacks_from_move_beside_an_empty_combat_ability() {
+    let (_root, data) = arena(NCBOW, |_| {});
+    let shot = [
+        (106, 3, "1>2"),
+        (106, 3, "cast"),
+        (122, 9, "event"),
+        (123, 7, "effect"),
+        (123, 7, "hit"),
+        (126, 3, "hit"),
+        (136, 7, "end 0"),
+        (137, 3, "2>1"),
+    ];
+    let strike = [
+        (106, 3, "1>2"),
+        (106, 3, "cast"),
+        (121, 9, "event"),
+        (122, 7, "effect"),
+        (122, 7, "hit"),
+        (136, 7, "end 0"),
+        (137, 3, "2>1"),
+    ];
+    for (attack, attacks) in [(SHOOT, &shot[..]), (STRIKE, &strike)] {
+        let (_export, prefabs) = with_empty(NCBOW, |r| {
+            let mode = mode0(r);
+            *field(mode, "_combat") = json!([0, COPIES[0]]);
+            *field(mode, "_attack") = json!([0, attack]);
+        });
+        // Blocked in F109. In F138 the cooldown of the attack still runs, until F179.
+        let mut b = begin(&data, &prefabs, &[BAIT, (SPOT, 108, (1, 1), 2)]);
+        let cast = 138;
+        replay::advance_to(&mut b, cast + PERIOD);
+        let empty = [
+            (cast, 3, "1>3"),
+            (cast, 3, "cast"),
+            (cast + PERIOD - 1, 7, "effect"),
+            (cast + PERIOD, 7, "cast"),
+            (cast + PERIOD, 7, "end 0"),
+        ];
+        assert_timed(&b, ENEMY, 106, &[attacks, &empty].concat());
+    }
+}
+
+#[test]
+fn a_flying_enemy_never_casts_an_empty_ability() {
     let (_root, data) = stage(YOKAI, |level, _| {
         level["routes"][0]["motionMode"] = json!(1)
     });
-    let (_export, prefabs) = with_empty(YOKAI);
+    let (_export, prefabs) = with_empty(YOKAI, |r| add_mode(r, [COPIES[0], 0, 0]));
     let mut b = begin(&data, &prefabs, &[BLOCKER]);
     replay::advance_to(&mut b, 60);
     assert!(switch(&mut b, ENEMY, 1));
+    replay::advance_to(&mut b, 200);
+    assert_timed(&b, ENEMY, 0, &[]);
 }
 
 /// The reason for refusing a mode, which leaves the unit as it was.

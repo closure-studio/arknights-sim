@@ -3,7 +3,7 @@ use crate::engine::{
     EnemyState, Fp, InstanceId, ObjectPtr, Panel, Routine, Step, wait_for_fixed_seconds_fp,
     wait_while_for_fixed_seconds_fp,
 };
-use crate::entity::{Ability, AbilityId, Cast, Character, Playback, Playing, Search};
+use crate::entity::{Ability, AbilityId, Cast, Character, Hit, Playback, Playing, Search};
 use crate::trace::Event;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -240,17 +240,18 @@ impl BattleController {
                     });
                     let unit = battle.unit(id);
                     let Ability { playback, cast, .. } = &unit.abilities[ability.0];
-                    if let Some(shot) = playback.motion(cast.unwrap().first).shot.clone() {
-                        // Its mount points are those of the last P9.
-                        let time = unit.playing.expect("a cast plays its clip").elapsed;
-                        battle.launch(id, target, shot, time);
-                    } else {
-                        battle.damage(
-                            uid,
-                            target,
-                            Fp::from_raw(battle.unit(id).panel.0[Panel::ATK]),
-                            false,
-                        );
+                    let motion = playback.motion(cast.unwrap().first);
+                    match motion.and_then(|motion| motion.hit.clone()) {
+                        Some(Hit::Shot(shot)) => {
+                            // Its mount points are those of the last P9.
+                            let time = unit.playing.expect("a shot plays its clip").elapsed;
+                            battle.launch(id, target, shot, time);
+                        }
+                        Some(Hit::Strike) => {
+                            let atk = Fp::from_raw(unit.panel.0[Panel::ATK]);
+                            battle.damage(uid, target, atk, false);
+                        }
+                        None => {}
                     }
                     phase = Phase::Finish;
                     Step::Child(wait_for_fixed_seconds_fp(
@@ -273,7 +274,9 @@ impl BattleController {
             frame,
         });
         ability.listening = true;
-        unit.playing = Some(Playing::start(ability.playback.motion(first)));
+        if let Some(motion) = ability.playback.motion(first) {
+            unit.playing = Some(Playing::start(motion));
+        }
         self.record(Event::Cast {
             uid,
             target: self.instance_uid(target),

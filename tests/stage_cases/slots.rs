@@ -1,7 +1,8 @@
 //! Enemies whose `_combat` and `_attack` are different abilities, in runs with operators.
 use crate::common::{DB, ID, LEVEL, MIRROR, PREFABS, Root, SLIME, replay};
+use crate::stun::{BLOCKER, ENEMY, OPERATOR, find};
 use crate::unit_modes::{YOKAI, edited, exported, field, mode0, read, record, squad_cut};
-use arknights_sim::engine::GameResult;
+use arknights_sim::engine::{BattleController, GameResult, Phase};
 use arknights_sim::stage::{
     GameData, GridPosition, Input, Member, Operation, PrefabData, Run, UnitRef,
 };
@@ -136,6 +137,44 @@ fn story(records: &[Record], unit: u32) -> Vec<(u32, &'static str)> {
     };
     let words = records.iter().filter_map(|r| Some((r.frame, word(r)?)));
     words.collect()
+}
+
+/// `(frame, phase, word)` of the casts and states of `unit` from tick `from` on. Phase 0 is outside a
+/// tick, and "hit" is a launch or damage.
+pub(super) fn timed(b: &BattleController, unit: u32, from: u32) -> Vec<(u32, usize, String)> {
+    let word = |r: &Record| {
+        Some(match r.event {
+            Event::Cast { uid, .. } if uid == unit => "cast".into(),
+            Event::AnimEvent { uid } if uid == unit => "event".into(),
+            Event::Effect { uid, .. } if uid == unit => "effect".into(),
+            Event::Launch { source, .. } | Event::Damage { source, .. } if source == unit => {
+                "hit".into()
+            }
+            Event::CastEnd { uid, reason, .. } if uid == unit => format!("end {reason}"),
+            Event::EnemyState { uid, from, to } if uid == unit => format!("{from}>{to}"),
+            _ => return None,
+        })
+    };
+    let phase = |p| Phase::ALL.iter().position(|&other| other == p).unwrap() + 1;
+    let records = b.trace().unwrap().iter().filter(|r| r.frame >= from);
+    records
+        .filter_map(|r| Some((r.frame, r.phase.map_or(0, phase), word(r)?)))
+        .collect()
+}
+
+#[track_caller]
+pub(super) fn assert_timed(
+    b: &BattleController,
+    unit: u32,
+    from: u32,
+    expected: &[(u32, usize, &str)],
+) {
+    let actual = timed(b, unit, from);
+    let actual: Vec<_> = actual
+        .iter()
+        .map(|(f, p, w)| (*f, *p, w.as_str()))
+        .collect();
+    assert_eq!(actual, expected);
 }
 
 /// Beside (1,1) to (1,3), in range of the enemy from its spawn and located by then.
@@ -308,27 +347,224 @@ fn only_a_cast_as_long_as_its_period_ends_the_cooldown_within_half_a_tick() {
     assert_eq!(casts(seconds(20_000_000)), waits);
 }
 
+/// Yokai on foot, with an attack that would show, striking every `seconds`.
+fn walking_yokai(seconds: f32) -> (Root, GameData) {
+    stage(YOKAI, move |level, enemy| {
+        level["routes"][0]["motionMode"] = json!(0);
+        enemy["motion"]["m_value"] = json!(0);
+        enemy["attributes"]["atk"]["m_value"] = json!(1000);
+        attack_time(seconds)(enemy);
+    })
+}
+
+/// Advances to the first cast of the walking yokai, which [BLOCKER] holds, and gives its frame.
+fn first_cast(data: &GameData, prefabs: &PrefabData, input: &Input) -> (BattleController, u32) {
+    let run = Run::load(data, ID, prefabs, input).unwrap_or_else(|e| panic!("{e}"));
+    let mut b = replay::recorded(Arc::new(run), 0);
+    while timed(&b, ENEMY, 0).is_empty() {
+        assert!(b.fixed_frame_cnt() < 300, "it is never blocked");
+        b.on_tick(|_, _| {});
+    }
+    let cast = b.fixed_frame_cnt();
+    assert_timed(&b, ENEMY, 0, &[(cast, 3, "1>3"), (cast, 3, "cast")]);
+    (b, cast)
+}
+
+/// The cooldown before and after each cast end of the yokai.
+fn cooldowns(b: &BattleController) -> Vec<(i64, i64)> {
+    let ends = b.trace().unwrap().iter().filter_map(|r| match r.event {
+        Event::CastEnd {
+            uid: ENEMY,
+            before,
+            after,
+            ..
+        } => Some((before, after)),
+        _ => None,
+    });
+    ends.collect()
+}
+
+const TICK: i64 = 143_165_440;
+
 #[test]
-fn an_empty_combat_ability_is_rejected_on_an_enemy_that_can_be_blocked() {
-    // The client casts it like any other (2B94E20, 268D79C).
-    let walks = |motion: i32| {
-        stage(YOKAI, move |level, enemy| {
-            level["routes"][0]["motionMode"] = json!(motion);
-            enemy["motion"] = json!({ "m_defined": true, "m_value": motion });
-        })
+fn a_blocked_enemy_casts_an_empty_ability_that_does_nothing_for_a_whole_period() {
+    // The wait for OnAttack lasts the n ticks of the period and counts the phase 7 of a cast made in
+    // phase 3; one made in phase 7 starts to wait in the next tick. The rest of the period is then
+    // over, but waiting for it takes a tick.
+    for (seconds, n) in [(2.3, 69), (1., 30)] {
+        let (_root, data) = walking_yokai(seconds);
+        let (mut b, c) = first_cast(&data, &PREFABS, &input(&[BLOCKER]));
+        replay::advance_to(&mut b, c + 2 * n + 1);
+        let expected = [
+            (c, 3, "1>3"),
+            (c, 3, "cast"),
+            (c + n - 1, 7, "effect"),
+            // The finish callback casts before the finish is recorded.
+            (c + n, 7, "cast"),
+            (c + n, 7, "end 0"),
+            (c + 2 * n, 7, "effect"),
+            (c + 2 * n + 1, 7, "cast"),
+            (c + 2 * n + 1, 7, "end 0"),
+        ];
+        assert_timed(&b, ENEMY, 0, &expected);
+        let touched = |r: &Record| {
+            matches!(
+                r.event,
+                Event::Damage { uid: OPERATOR, .. } | Event::Launch { .. }
+            )
+        };
+        assert!(!b.trace().unwrap().iter().any(touched));
+    }
+}
+
+#[test]
+fn an_empty_cast_runs_on_without_a_block_but_not_without_its_target_or_into_a_stun() {
+    let n = 69;
+    let (_root, data) = walking_yokai(2.3);
+    let (held, c) = first_cast(&data, &PREFABS, &input(&[BLOCKER]));
+    let start = [(c, 3, "1>3"), (c, 3, "cast")];
+
+    // A stunned operator lets go, but stays.
+    let mut b = held.clone();
+    replay::advance_to(&mut b, c + 10);
+    b.set_stunned(find(&b, OPERATOR), true);
+    replay::advance_to(&mut b, c + n - 1);
+    let freed = |r: &Record| matches!(r.event, Event::UnblockAll { uid: OPERATOR, .. });
+    assert!(b.trace().unwrap().iter().any(freed));
+    replay::advance_to(&mut b, c + n + 5);
+    let rest = [
+        (c + n - 1, 7, "effect"),
+        (c + n, 7, "3>1"),
+        (c + n, 7, "end 0"),
+    ];
+    assert_timed(&b, ENEMY, 0, &[&start[..], &rest].concat());
+
+    // A withdrawn one is gone when the spell comes.
+    let mut withdrawn = input(&[BLOCKER]);
+    withdrawn.operations.push(Operation {
+        stamp: ((c + 10) as f32 / 30.).to_bits(),
+        op: 1,
+        ..withdrawn.operations[0]
+    });
+    let (mut b, _) = first_cast(&data, &PREFABS, &withdrawn);
+    replay::advance_to(&mut b, c + n + 5);
+    let rest = [(c + n - 1, 7, "3>1"), (c + n - 1, 7, "end 3")];
+    assert_timed(&b, ENEMY, 0, &[&start[..], &rest].concat());
+    assert!(matches!(cooldowns(&b)[..], [(before, 0)] if before > 0));
+
+    // A stun keeps the cooldown, which runs on: ready after n ticks, it casts one later.
+    let mut b = held;
+    replay::advance_to(&mut b, c + 10);
+    let id = find(&b, ENEMY);
+    b.set_stunned(id, true);
+    replay::advance_to(&mut b, c + 20);
+    b.set_stunned(id, false);
+    replay::advance_to(&mut b, c + n + 1);
+    let rest = [
+        (c + 11, 3, "end 1"),
+        (c + 11, 3, "3>4"),
+        (c + 21, 3, "4>1"),
+        (c + 22, 3, "1>3"),
+        (c + n + 1, 3, "cast"),
+    ];
+    assert_timed(&b, ENEMY, 0, &[&start[..], &rest].concat());
+    let [(before, after)] = cooldowns(&b)[..] else {
+        panic!("one cast ends");
     };
-    let (_root, data) = walks(0);
-    let run = |data: &GameData, squad| Run::load(data, ID, &PREFABS, &input(squad));
-    let error = run(&data, &[(SPOT, 1, (1, 1), 2)])
-        .err()
-        .unwrap()
-        .to_string();
-    let expected = format!("{YOKAI}._modes[0]._combat {EMPTY}: require MeleeAttack or");
+    let left = (before as f64 / TICK as f64).round();
+    assert_eq!((left, after), (f64::from(n - 10), before));
+}
+
+/// The yokai with `edit` applied to its empty ability.
+fn edited_empty(edit: impl Fn(&mut Value)) -> (Root, PrefabData) {
+    let mut r = record("enemy", YOKAI);
+    let mut objects = r.as_array_mut().unwrap().iter_mut();
+    edit(objects.find(|o| o[1] == EMPTY).unwrap());
+    edited(&[YOKAI], "enemy", YOKAI, &r)
+}
+
+#[test]
+fn an_empty_ability_with_an_animation_key_follows_its_clip() {
+    // The clip lasts 1 s and has its event at 0.267 s. Scaled up to the cap of 1.1 the ninth step
+    // passes the event, and the first is made in the cast frame.
+    let (_export, prefabs) = edited_empty(|ability| {
+        *field(ability, "_animKey") = json!("Attack");
+        *field(ability, "_maxAnimScale") = json!(format!("{:08x}", 1.1f32.to_bits()));
+    });
+    let (_root, data) = walking_yokai(2.3);
+    let (mut b, c) = first_cast(&data, &prefabs, &input(&[BLOCKER]));
+    replay::advance_to(&mut b, c + 70);
+    let expected = [
+        (c, 3, "1>3"),
+        (c, 3, "cast"),
+        (c + 8, 9, "event"),
+        (c + 9, 7, "effect"),
+        (c + 33, 7, "end 0"),
+        (c + 70, 3, "cast"),
+    ];
+    assert_timed(&b, ENEMY, 0, &expected);
+}
+
+#[test]
+fn an_empty_ability_without_a_key_needs_no_animation_but_a_silent_idle() {
+    let animated = |edit: &dyn Fn(&mut Vec<Value>)| {
+        let mut r = record("enemy", YOKAI);
+        let mut objects = r.as_array_mut().unwrap().iter_mut();
+        let animator = objects.find(|o| o[1] == ANIMATOR).unwrap();
+        edit(field(animator, "_animations").as_array_mut().unwrap());
+        edited(&[YOKAI], "enemy", YOKAI, &r)
+    };
+    let (_root, data) = walking_yokai(2.3);
+    let (_export, prefabs) = animated(&|rows| rows.clear());
+    assert_eq!(rejection(&prefabs, YOKAI), None);
+    first_cast(&data, &prefabs, &input(&[BLOCKER]));
+    // It runs in COMBAT and would end the wait.
+    let (_export, prefabs) = animated(&|rows| {
+        let idle = rows.iter_mut().find(|row| row[0] == "Idle").unwrap();
+        idle[1] = json!("Attack");
+    });
+    let error = rejection(&prefabs, YOKAI).unwrap();
+    let expected = format!("{YOKAI}.Idle: require no events");
     assert!(error.contains(&expected), "{error}");
-    // Without a squad nothing blocks it, and nothing blocks one that flies.
-    assert!(run(&data, &[]).is_ok());
-    let (_root, data) = walks(1);
-    assert!(run(&data, &[(SPOT, 1, (1, 1), 2)]).is_ok());
+}
+
+#[test]
+fn an_empty_ability_is_rejected_by_field_unless_it_works_like_an_attack() {
+    let error = |name: &str, value: Value| {
+        let (_export, prefabs) = edited_empty(|ability| *field(ability, name) = value.clone());
+        rejection(&prefabs, YOKAI)
+    };
+    assert_eq!(error("_selectTargetSource", json!(2)), None);
+    for (name, value, rule) in [
+        ("_selectTargetSource", json!(3), "require 1 or 2"),
+        ("_timeMode", json!(2), "require 0"),
+        ("_waitForAttackEvent", json!(0), "require 1"),
+        (
+            "_selector",
+            json!([0, 8646020601647070049i64]),
+            "require null",
+        ),
+        ("_activeBuffs", json!([1]), "require empty buff list"),
+        ("_upAnimKey", json!("Attack"), "require no other animation"),
+    ] {
+        let error = error(name, value).unwrap();
+        let expected = format!("{YOKAI}._modes[0]._combat.{name}: {rule}");
+        let late = format!("{YOKAI}._combat.{name}: {rule}");
+        assert!(
+            error.contains(&expected) || error.contains(&late),
+            "{error}"
+        );
+    }
+    // An attack still needs its key.
+    for (class, slot) in [(MELEE, "_combat"), (RANGED, "_attack")] {
+        let mut r = record("enemy", NCBOW);
+        let mut objects = r.as_array_mut().unwrap().iter_mut();
+        *field(objects.find(|o| o[1] == class).unwrap(), "_animKey") = json!("");
+        let (_export, prefabs) = edited(&[NCBOW], "enemy", NCBOW, &r);
+        let error = rejection(&prefabs, NCBOW).unwrap();
+        let expected = format!("{NCBOW}.{slot}._animKey: require an animation key");
+        assert!(error.contains(&expected), "{error}");
+    }
 }
 
 #[test]
@@ -522,7 +758,7 @@ fn unsupported(data: &PrefabData, unit: UnitRef<'_>, mode: usize) -> Option<Stri
 
 /// Why a run with a squad rejects the enemy; here the assembly gives the same reason.
 fn rejection(data: &PrefabData, key: &str) -> Option<String> {
-    let (_root, game) = arena(key, |_| {});
+    let (_root, game) = arena(key, |enemy| enemy["motion"]["m_value"] = json!(0));
     let run = Run::load(&game, ID, data, &input(&[(SPOT, 1, (1, 1), 2)]));
     let error = run.err().map(|e| e.to_string());
     assert_eq!(

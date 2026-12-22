@@ -2,8 +2,8 @@ use super::animation::Animations;
 use super::*;
 use crate::engine::Panel;
 use crate::entity::{
-    AbilityData, AbilityId, Attack, Body, Clip, Combat, Graphic, Mode, ModeEntry, Muzzle, Parabola,
-    Refusal, Search, Shot, TriggerId,
+    AbilityData, AbilityId, Attack, Body, Clip, Combat, Graphic, Hit, Mode, ModeEntry, Muzzle,
+    Parabola, Refusal, Search, Shot, TriggerId,
 };
 use std::sync::Arc;
 
@@ -75,17 +75,18 @@ pub(in crate::stage) struct Loaded {
 struct Slotted {
     slot: &'static str,
     path_id: i64,
-    /// `None` for EmptyAnimatedAbility, which only an enemy that cannot be blocked may have: it
-    /// never casts it.
-    basic: Option<Basic>,
+    basic: Basic,
 }
 struct Basic {
-    play: std::result::Result<Play, Problem>,
+    /// `None` plays nothing.
+    play: std::result::Result<Option<Play>, Problem>,
     interrupt_on_detach: bool,
     /// `_endAnimKey`; empty for none.
     end: std::result::Result<String, Problem>,
     projectile: Option<&'static str>,
     arts: bool,
+    /// EmptyAnimatedAbility has no actions for its event (3015D18, 3015C98), so it does not hit.
+    hits: bool,
 }
 /// The animation keys an ability plays, and its `_maxAnimScale`.
 struct Play {
@@ -231,7 +232,7 @@ impl Play {
         c: &Component<'_>,
         character: bool,
         own_cap: f32,
-    ) -> std::result::Result<Self, Problem> {
+    ) -> std::result::Result<Option<Self>, Problem> {
         let text =
             |d: &Slot<'_, '_>, name| d.value(name).and_then(Value::as_str).map(str::to_owned);
         let empty = |names: &[&'static str], rule| {
@@ -246,15 +247,18 @@ impl Play {
                 &["_downAnimKey", "_upAnimKey"],
                 "require no other animation than _animKey",
             )?;
-            let key = text(&c.data, "_animKey").filter(|key| !key.is_empty());
+            let key = text(&c.data, "_animKey");
+            if c.name == EMPTY && key.as_deref() == Some("") {
+                return Ok(None);
+            }
             let rule = "require an animation key, or NoPreOneshotAnimation on an enemy";
-            let key = key.ok_or(("_animKey", rule))?;
-            return Ok(Self {
-                first: key,
+            let key = key.filter(|key| !key.is_empty());
+            return Ok(Some(Self {
+                first: key.ok_or(("_animKey", rule))?,
                 next: None,
                 end: String::new(),
                 cap: own_cap,
-            });
+            }));
         };
         if character || behaviours.next().is_some() {
             return Err((
@@ -271,12 +275,12 @@ impl Play {
             let key = text(d, name).filter(|key| !key.is_empty());
             key.ok_or((name, "require an animation key"))
         };
-        Ok(Self {
+        Ok(Some(Self {
             first: key("_animWithPre")?,
             next: Some(key("_animNoPre")?),
             end: text(d, "_endAnim").ok_or(("_endAnim", "require a string"))?,
             cap: cap(d)?,
-        })
+        }))
     }
 }
 
@@ -307,24 +311,39 @@ impl Basic {
             ("_faceToFront", 0),
             ("_forceFaceToDirection", 0),
             ("_faceToFirstCastTarget", 0),
-            ("_attackType", 1),
-            ("_elementDamageType", 0),
             ("_ignoreIfOwnerDead", 0),
             ("_waitForAttackEvent", 1),
             ("_resetCdStrategy", 1),
             ("_selectTargetTiming", 0),
-            ("_selectTargetSource", 2),
             ("_interuptIfTargetDead", 0),
             ("_allowNoTarget", 0),
             ("_alwaysIncludeTarget", 1),
-            ("_extraDamageType", 0),
-            ("_useDynamicAttackType", 0),
         ])?;
-        d.zeroes(&["_escapeTime", "_preDelay", "_cooldown", "_epDamageRatio"])?;
-        if d.bits("_atkScale").ok() != Some(1f32.to_bits()) {
-            return Err(("_atkScale", "require 1"));
-        }
+        d.zeroes(&["_escapeTime", "_preDelay", "_cooldown"])?;
         no_active_buffs(d)?;
+        let hits = c.name != EMPTY;
+        if hits {
+            d.flags(&[
+                ("_attackType", 1),
+                ("_elementDamageType", 0),
+                ("_selectTargetSource", 2),
+                ("_extraDamageType", 0),
+                ("_useDynamicAttackType", 0),
+            ])?;
+            d.zeroes(&["_epDamageRatio"])?;
+            if d.bits("_atkScale").ok() != Some(1f32.to_bits()) {
+                return Err(("_atkScale", "require 1"));
+            }
+        } else {
+            // Without a selector both sources leave only the input target (2694688).
+            if d.value("_selector").is_none_or(|s| s[1] != 0) {
+                return Err(("_selector", "require null"));
+            }
+            let source = d.value("_selectTargetSource");
+            if !source.is_some_and(|s| *s == 1 || *s == 2) {
+                return Err(("_selectTargetSource", "require 1 or 2"));
+            }
+        }
         let detach = "_interruptAbilityOnDetach";
         let mut basic = Self {
             play: Play::read(h, c, character, cap(d)?),
@@ -332,24 +351,29 @@ impl Basic {
             end: end_key(d),
             projectile: None,
             arts: false,
+            hits,
         };
         if c.name == RANGED {
             basic.projectile(d, character)?;
         }
-        d.flags(&[("_damageType", if basic.arts { 2 } else { 1 })])?;
+        if hits {
+            d.flags(&[("_damageType", if basic.arts { 2 } else { 1 })])?;
+        }
         Ok(basic)
     }
 
     /// What a run with a squad plays.
-    fn play(&self, animations: &Animations) -> std::result::Result<&Play, Problem> {
-        let play = self.play.as_ref().map_err(|&problem| problem)?;
+    fn play(&self, animations: &Animations) -> std::result::Result<Option<&Play>, Problem> {
+        let Some(play) = self.play.as_ref().map_err(|&problem| problem)? else {
+            return Ok(None);
+        };
         if !play.end.is_empty() && self.projectile.is_some() {
             // Starting it replaces the muzzle points of the clip that launches (270267C).
             let rule = "require empty on an ability that launches a projectile";
             return Err(("_endAnim", rule));
         }
         animations.check_end("_endAnim", &play.end)?;
-        Ok(play)
+        Ok(Some(play))
     }
 
     fn projectile(
@@ -480,30 +504,26 @@ impl Slots {
             let c = &h.components[&h.ids[&a.path_id]];
             let at = |(field, rule): Problem| (format!("{slot}.{field}"), rule);
             let basic = match c.name {
-                MELEE | RANGED => Some(Basic::read(h, c, character).map_err(at)?),
-                EMPTY if slot == "_combat" && mode.attack.is_none() => {
-                    no_active_buffs(&c.data).map_err(at)?;
-                    None
-                }
+                MELEE | RANGED => Basic::read(h, c, character),
+                EMPTY if slot == "_combat" => Basic::read(h, c, character),
                 class => {
                     return Err((
                         format!("{slot} {class}"),
-                        "require MeleeAttack, RangedAttack, or EmptyAnimatedAbility as Combat without Attack",
+                        "require MeleeAttack, RangedAttack, or EmptyAnimatedAbility as Combat",
                     ));
                 }
             };
             Ok(Some(Slotted {
                 slot,
                 path_id: a.path_id,
-                basic,
+                basic: basic.map_err(at)?,
             }))
         };
         let combat = read("_combat", &mode.combat)?;
         let attack = read("_attack", &mode.attack)?;
         let search = attack
             .as_ref()
-            .and_then(|a| a.basic.as_ref())
-            .map(|basic| search(h, mode, basic, character))
+            .map(|a| search(h, mode, &a.basic, character))
             .transpose()
             .map_err(|(field, rule)| (format!("_attackTrigger.{field}"), rule))?;
         if let Some(ability) = mode.general.first() {
@@ -520,10 +540,8 @@ impl Slots {
     }
 
     fn basics(&self) -> impl Iterator<Item = &Basic> {
-        [&self.combat, &self.attack]
-            .into_iter()
-            .flatten()
-            .filter_map(|s| s.basic.as_ref())
+        let used = [&self.combat, &self.attack].into_iter().flatten();
+        used.map(|s| &s.basic)
     }
 }
 
@@ -661,7 +679,9 @@ impl PrefabData {
         for projectile in slots.basics().filter_map(|b| b.projectile) {
             self.flight(key, projectile)?;
         }
-        let plays = slots.basics().filter_map(|b| b.play.as_ref().ok());
+        let plays = slots
+            .basics()
+            .filter_map(|b| b.play.as_ref().ok()?.as_ref());
         for animation in plays.flat_map(|p| std::iter::once(&p.first).chain(&p.next)) {
             let judged = f.animations.check(animation);
             judged.map_err(|(field, rule)| self.reject(key, &field, rule))?;
@@ -794,16 +814,16 @@ impl PrefabData {
             self.reject(key, &format!("{}.{field}", used.slot), rule)
         };
         let ability = |used: &Option<Slotted>| -> Result<_> {
-            let Some((used, basic)) = used.as_ref().and_then(|s| Some((s, s.basic.as_ref()?)))
-            else {
+            let Some(used) = used else {
                 return Ok(None);
             };
+            let basic = &used.basic;
             let clip = |animation: &str| self.clip(key, graphic, basic, animation);
             let play = basic.play(&f.animations);
             let play = play.map_err(|problem| at(used, problem))?;
-            let (first, cap) = (clip(&play.first)?, play.cap);
-            let data = AbilityData {
-                attack: match &play.next {
+            let attack = if let Some(play) = play {
+                let (first, cap) = (clip(&play.first)?, play.cap);
+                match &play.next {
                     None => Attack::Own { clip: first, cap },
                     Some(next) => Attack::NoPre {
                         first,
@@ -811,7 +831,12 @@ impl PrefabData {
                         cap,
                         ends: !play.end.is_empty(),
                     },
-                },
+                }
+            } else {
+                Attack::NoClip
+            };
+            let data = AbilityData {
+                attack,
                 interrupt_on_detach: basic.interrupt_on_detach,
                 end_anim: basic.end.as_ref().is_ok_and(|end| !end.is_empty()),
             };
@@ -826,33 +851,19 @@ impl PrefabData {
             let field = format!("_modes[{mode}]._animatorHooker");
             return Err(self.reject(key, &field, "require null, which keeps the animation keys"));
         }
-        if slots.basics().next().is_some() {
-            let problem = f.animations.check_replacements(f.basic);
-            problem.map_err(|(field, rule)| self.reject(key, field, rule))?;
-        }
+        let silent = slots.basics().all(|b| matches!(b.play, Ok(None)));
+        let problem = if silent {
+            f.animations.check_idle()
+        } else {
+            f.animations.check_replacements(f.basic)
+        };
+        problem.map_err(|(field, rule)| self.reject(key, field, rule))?;
         for used in [&slots.attack, &slots.combat].into_iter().flatten() {
-            let Some(basic) = &used.basic else { continue };
-            let end = basic.end.as_ref().map_err(|&problem| problem);
+            let end = used.basic.end.as_ref().map_err(|&problem| problem);
             let end = end.and_then(|end| f.animations.check_end("_endAnimKey", end));
             end.map_err(|problem| at(used, problem))?;
         }
         Ok(loaded)
-    }
-
-    /// An enemy that can be blocked casts its `_combat` in COMBAT, whatever its class (2B94E20,
-    /// 268D79C). A run executes no EmptyAnimatedAbility.
-    pub(in crate::stage) fn check_blockable(
-        &self,
-        key: &str,
-        index: usize,
-        mode: &Loaded,
-    ) -> Result<()> {
-        if mode.combat.is_some() {
-            return Ok(());
-        }
-        let field = format!("_modes[{index}]._combat {EMPTY}");
-        let rule = "require MeleeAttack or RangedAttack on an enemy that can be blocked";
-        Err(self.reject(key, &field, rule))
     }
 
     /// Whether `mode` plays each event before its end animation at the attack time of `panel`.
@@ -918,7 +929,10 @@ impl PrefabData {
                 muzzle: Arc::new(Muzzle { graphic, faces }),
             })
         };
-        let shot = basic.projectile.map(shot).transpose()?;
+        let hit = match basic.projectile {
+            Some(projectile) => Some(Hit::Shot(shot(projectile)?)),
+            None => basic.hits.then_some(Hit::Strike),
+        };
         Ok(Clip {
             duration: clip.duration.ok_or_else(|| {
                 let own = || {
@@ -931,7 +945,7 @@ impl PrefabData {
                 let missing = self.missing_bake(key);
                 missing.expect("an admitted clip of a bake record has its event")
             })?,
-            shot,
+            hit,
         })
     }
 }

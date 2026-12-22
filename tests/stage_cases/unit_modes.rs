@@ -518,7 +518,7 @@ fn unsupported_classes_in_a_used_slot_are_rejected_by_name() {
         "{error}"
     );
 
-    // An inert Attack slot would still have to search, so it is not an empty one.
+    // Only `_combat` may hold an empty ability.
     let mut r = record("enemy", YOKAI);
     let mode = mode0(&mut r);
     *field(mode, "_attack") = field(mode, "_combat").clone();
@@ -526,7 +526,7 @@ fn unsupported_classes_in_a_used_slot_are_rejected_by_name() {
     let error = Run::load(&MIRROR, YOKAI_STAGE, &data, &Input::default());
     let error = error.err().unwrap().to_string();
     assert!(
-        error.contains("_combat Torappu.Battle.Abilities.EmptyAnimatedAbility"),
+        error.contains("_attack Torappu.Battle.Abilities.EmptyAnimatedAbility"),
         "{error}"
     );
 }
