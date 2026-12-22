@@ -1,0 +1,246 @@
+//! The animation resources of a unit: what its animators, spine records and bake record hold.
+use super::combat::Problem;
+use super::*;
+use crate::entity::Track;
+use std::sync::Arc;
+
+#[derive(Default)]
+pub(super) struct Animations {
+    /// What each animation key plays: the first row of `_animations` that has it.
+    rows: BTreeMap<String, Row>,
+    /// By animation name: those of the rows and of the bake and spine records.
+    clips: BTreeMap<String, ClipData>,
+    /// Whether an animator has `_mixSettings`, which play another clip between two (26BBA48).
+    mixes: bool,
+    /// The faces whose events the bake record must hold; `None` without a record.
+    pub(super) faces: Option<&'static [&'static str]>,
+    pub(super) hit: Option<[f32; 2]>,
+}
+struct Row {
+    /// The animation, and whether it runs without loop at speed 1. `None` if the row is malformed,
+    /// which matters only to an ability that plays it.
+    plays: Option<(String, bool)>,
+    unique: bool,
+}
+/// The resources of one animation, judged only when an ability plays it.
+#[derive(Default)]
+pub(super) struct ClipData {
+    invalid: Option<Problem>,
+    pub(super) duration: Option<f32>,
+    pub(super) event: Option<f32>,
+    /// The faces with events.
+    faces: BTreeSet<String>,
+    /// By face; `None` is a malformed track.
+    muzzle: BTreeMap<String, Option<Arc<Track>>>,
+}
+
+/// Each animation of a spine record with its duration, if that is valid.
+fn clips<'a>(file: &'a Path, v: &'a Value) -> impl Iterator<Item = (&'a str, Option<f32>)> {
+    let rows = v["animations"].as_array().into_iter().flatten();
+    rows.filter_map(move |clip| {
+        let time = Field::root(file, &clip[1]).bits().map(f32::from_bits);
+        let time = time.ok().filter(|t| t.is_finite() && *t > 0.);
+        Some((clip[0].as_str()?, time))
+    })
+}
+
+pub(super) fn valid_start(file: &Path, v: &Value) -> bool {
+    let starts = clips(file, v).filter(|&(name, _)| name == "Start");
+    let mut starts = starts.map(|(_, time)| time);
+    matches!((starts.next(), starts.next()), (Some(Some(_)), None))
+}
+
+impl Animations {
+    /// The clip that the only row of `key` plays, if it is readable, and whether it does so without
+    /// loop at speed 1.
+    pub(super) fn plays(&self, key: &str) -> Option<(&ClipData, bool)> {
+        let row = self.rows.get(key).filter(|row| row.unique)?;
+        let (name, plain) = row.plays.as_ref()?;
+        Some((&self.clips[name], *plain))
+    }
+    /// Whether one readable row answers to `key` and its clip exists without baked events.
+    fn eventless(&self, key: &str) -> bool {
+        let plays = self.plays(key);
+        plays.is_some_and(|(clip, _)| clip.duration.is_some() && clip.faces.is_empty())
+    }
+    /// An end animation must be able to play. A missing row or clip would leave the attack clip on
+    /// (26B89E0), and an event would reach the listener of a cast that was cut.
+    pub(super) fn check_end(
+        &self,
+        field: &'static str,
+        key: &str,
+    ) -> std::result::Result<(), Problem> {
+        let rule = "require empty or one _animations row whose clip has no events";
+        let able = key.is_empty() || self.eventless(key);
+        able.then_some(()).ok_or((field, rule))
+    }
+    /// What a new state plays instead of the attack clip must have no event, which would reach the
+    /// listener of a cast that was cut:
+    /// - Idle in IDLE and COMBAT (2B713A8, 2B94CA8);
+    /// - Move in MOVE and at the exit, or Idle without that key (2B82258, 2B93F64-70);
+    /// - Stun, without which an enemy stops (2B955AC-650) and an operator plays Die (2B74B28-54);
+    /// - Die at death (2B930C4, 2B7209C).
+    pub(super) fn check_replacements(&self, operator: bool) -> std::result::Result<(), Problem> {
+        if self.mixes {
+            return Err(("_mixSettings", "require none on a unit that attacks"));
+        }
+        let optional: &[_] = if operator {
+            &["Stun"]
+        } else {
+            &["Move", "Stun"]
+        };
+        let has = |key: &&&str| self.rows.contains_key(**key);
+        let mut played = ["Idle", "Die"].iter().chain(optional.iter().filter(has));
+        let rule = "require one _animations row whose clip has no events on a unit that attacks";
+        let bad = played.find(|key| !self.eventless(key));
+        bad.map_or(Ok(()), |&key| Err((key, rule)))
+    }
+    /// The muzzle of each face, if the bake record has them all.
+    pub(super) fn muzzles(&self, clip: &ClipData) -> Option<Vec<Arc<Track>>> {
+        let faces = self.faces?.iter();
+        faces.map(|&face| clip.muzzle.get(face)?.clone()).collect()
+    }
+
+    /// Every run rejects a contradiction in what exists for `key`; only one with a squad needs it
+    /// to exist ([`Self::plays`]). A clip that passes has its event if there is a bake record.
+    pub(super) fn check(&self, key: &str) -> std::result::Result<(), (String, &'static str)> {
+        let Some(row) = self.rows.get(key) else {
+            return Ok(());
+        };
+        let Some((name, _)) = &row.plays else {
+            let rule = "require animName, loop and speed as in the schema";
+            return Err((key.into(), rule));
+        };
+        let clip = &self.clips[name];
+        let incomplete = self.faces.is_some_and(|faces| {
+            clip.faces.len() != faces.len() || !faces.iter().all(|&face| clip.faces.contains(face))
+        });
+        let late = clip.event.zip(clip.duration).is_some_and(|(e, d)| e > d);
+        let (field, rule) = if let Some(problem) = clip.invalid {
+            problem
+        } else if incomplete {
+            ("events", "require Default or both Front and Back OnAttack")
+        } else if late {
+            ("events", "require OnAttack within the clip")
+        } else {
+            return Ok(());
+        };
+        Err((format!("{key}.{field}"), rule))
+    }
+
+    pub(super) fn animator(&mut self, animator: &Slot<'_, '_>) -> Result<()> {
+        let mixes = animator.value("_mixSettings").and_then(Value::as_array);
+        self.mixes |= mixes.is_none_or(|settings| !settings.is_empty());
+        for row in animator.get("_animations")?.elements()? {
+            let text = |name| -> Result<String> {
+                Ok(row.get(name)?.typed("string")?.string()?.to_owned())
+            };
+            // No ability can name a row whose key is malformed.
+            let Ok(key) = text("animKey") else {
+                continue;
+            };
+            let plays = || -> Result<_> {
+                let name = text("animName")?;
+                let (looped, speed) = (row.flag("loop")?, f32::from_bits(row.bits("speed")?));
+                let plain = looped == 0 && speed == 1.;
+                // GetAnimName (26B041C).
+                Ok((if name.is_empty() { key.clone() } else { name }, plain))
+            };
+            let plays = plays().ok();
+            if let Some((name, _)) = &plays {
+                self.clip_mut(name);
+            }
+            let known = self.rows.entry(key).and_modify(|row| row.unique = false);
+            known.or_insert(Row {
+                plays,
+                unique: true,
+            });
+        }
+        Ok(())
+    }
+
+    fn clip_mut(&mut self, name: &str) -> &mut ClipData {
+        self.clips.entry(name.into()).or_default()
+    }
+
+    pub(super) fn spine(&mut self, file: &Path, v: &Value) {
+        let mut seen = BTreeSet::new();
+        for (name, time) in clips(file, v) {
+            let clip = self.clip_mut(name);
+            if !seen.insert(name)
+                || !time.is_some_and(|t| clip.duration.replace(t).is_none_or(|old| old == t))
+            {
+                clip.invalid
+                    .get_or_insert(("duration", "require matching positive finite durations"));
+            }
+        }
+    }
+
+    pub(super) fn bake(&mut self, file: &Path, v: &Value) {
+        let stem = file.file_stem().and_then(|n| n.to_str());
+        let skin = stem.is_some_and(|s| s.ends_with("_defaultskin"));
+        self.faces = Some(if skin {
+            &["Front", "Back"]
+        } else {
+            &["Default"]
+        });
+        self.events(file, v);
+        self.mount_points(file, v);
+    }
+
+    fn events(&mut self, file: &Path, v: &Value) {
+        for event in v["events"].as_array().into_iter().flatten() {
+            let t = Field::root(file, &event[2][0]).bits().map(f32::from_bits);
+            let [face, name] = [0, 1].map(|i| event[i].as_str().unwrap_or_default());
+            let clip = self.clip_mut(name);
+            if !clip.faces.insert(face.into())
+                || event[2].as_array().map(Vec::len) != Some(1)
+                || event[3] != serde_json::json!(["OnAttack"])
+                || !t.is_ok_and(|t| {
+                    t.is_finite() && t > 0. && clip.event.replace(t).is_none_or(|old| old == t)
+                })
+            {
+                clip.invalid
+                    .get_or_insert(("events", "require one matching OnAttack per face"));
+            }
+        }
+    }
+
+    fn mount_points(&mut self, file: &Path, v: &Value) {
+        // The step interval, then baked x and y samples: one constant, or `frameCount` of each.
+        let track = |m: &Value| -> Option<(i32, Vec<[f32; 2]>)> {
+            let interval = i32::try_from(m[3].as_i64()?).ok().filter(|&v| v > 0)?;
+            let read = |i: usize| {
+                let value = Field::root(file, &m[5][i]).bits().map(f32::from_bits);
+                value.ok().filter(|v| v.is_finite())
+            };
+            let size = read(0)? as usize;
+            let len = size.checked_sub(4)? / 2;
+            if size > m[5].as_array()?.len()
+                || size % 2 != 0
+                || len == 0
+                || (len != 1 && m[4].as_u64()? != len as u64)
+            {
+                return None;
+            }
+            let sample = |i| Some([read(4 + i)?, read(4 + len + i)?]);
+            Some((interval, (0..len).map(sample).collect::<Option<_>>()?))
+        };
+        let rows = || v["mountPoints"].as_array().into_iter().flatten();
+        // Being hit must not depend on an animation: every track holds the same single point.
+        let mut hits = rows().filter(|m| m[2] == 1).map(|m| match track(m)?.1[..] {
+            [point] => Some(point),
+            _ => None,
+        });
+        self.hit = hits.next().flatten();
+        if hits.any(|p| p != self.hit) {
+            self.hit = None;
+        }
+        for m in rows().filter(|m| m[2] == 2) {
+            let [face, name] = [0, 1].map(|i| m[i].as_str().unwrap_or_default());
+            let muzzle = &mut self.clip_mut(name).muzzle;
+            let track = track(m).map(|(interval, samples)| Arc::new(Track::new(interval, samples)));
+            muzzle.insert(face.into(), track);
+        }
+    }
+}

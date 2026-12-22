@@ -1,12 +1,13 @@
+use super::animation::Animations;
 use super::*;
 use crate::engine::Panel;
 use crate::entity::{
     AbilityData, AbilityId, Attack, Body, Clip, Combat, Graphic, Mode, ModeEntry, Muzzle, Parabola,
-    Refusal, Search, Shot, Track, TriggerId,
+    Refusal, Search, Shot, TriggerId,
 };
 use std::sync::Arc;
 
-type Problem = (&'static str, &'static str);
+pub(super) type Problem = (&'static str, &'static str);
 
 // Projectile key, operator-owned, arts damage.
 const PROJECTILES: &[(&str, bool, bool)] = &[
@@ -27,40 +28,11 @@ pub(super) struct FighterData {
     modes: Vec<std::result::Result<Slots, (String, &'static str)>>,
     graphic: Option<Graphic>,
     holder_tilt: Option<(f32, f32)>,
-    hit: Option<[f32; 2]>,
     /// Whether an enemy's graphic faces left until it is turned; an operator's deployment decides.
     left: Option<std::result::Result<bool, Problem>>,
-    animations: Vec<Animation>,
-    /// Whether an animator has `_mixSettings`, which play another clip between two (26BBA48).
-    mixes: bool,
-    /// By animation name, from the bake and spine records.
-    clips: BTreeMap<String, ClipData>,
+    pub(super) animations: Animations,
     /// The path of each `skeletonDataAsset` reference, and the asset it names.
     skeletons: Vec<(String, i64)>,
-    /// The faces whose events the bake record must hold; `None` without a record.
-    faces: Option<&'static [&'static str]>,
-}
-/// One row of the animator's `_animations`: what an animation key plays.
-struct Animation {
-    key: String,
-    /// `None` if the row is malformed, which matters only to an ability that plays it.
-    plays: Option<Playing>,
-}
-struct Playing {
-    name: String,
-    looped: bool,
-    speed: f32,
-}
-/// The resources of one animation, judged only when an ability plays it.
-#[derive(Default)]
-struct ClipData {
-    invalid: Option<Problem>,
-    duration: Option<f32>,
-    event: Option<f32>,
-    /// The faces with events.
-    faces: BTreeSet<String>,
-    /// By face; `None` is a malformed track.
-    muzzle: BTreeMap<String, Option<Arc<Track>>>,
 }
 /// The slots of one mode; `None` is an empty slot.
 pub(in crate::stage) struct Slots {
@@ -101,6 +73,7 @@ pub(in crate::stage) struct Loaded {
     search: Option<(i64, Search)>,
 }
 struct Slotted {
+    slot: &'static str,
     path_id: i64,
     /// `None` for EmptyAnimatedAbility, which only an enemy that cannot be blocked may have: it
     /// never casts it.
@@ -115,30 +88,16 @@ struct Basic {
     arts: bool,
 }
 /// The animation keys an ability plays, and its `_maxAnimScale`.
-enum Play {
-    Own {
-        key: String,
-        cap: f32,
-    },
-    /// `end` follows once the clip has run; it is empty for none.
-    NoPre {
-        first: String,
-        next: String,
-        end: String,
-        cap: f32,
-    },
-}
-impl Play {
-    fn keys(&self) -> impl Iterator<Item = &str> {
-        let (first, next) = match self {
-            Self::Own { key, .. } => (key, None),
-            Self::NoPre { first, next, .. } => (first, Some(next)),
-        };
-        std::iter::once(first).chain(next).map(String::as_str)
-    }
+struct Play {
+    first: String,
+    /// `None` without NoPreOneshotAnimation: every cast plays the ability's own key.
+    next: Option<String>,
+    /// Follows once the clip of NoPreOneshotAnimation has run; it is empty for none.
+    end: String,
+    cap: f32,
 }
 impl Slot<'_, '_> {
-    fn value(&self, k: &'static str) -> Option<&Value> {
+    pub(super) fn value(&self, k: &'static str) -> Option<&Value> {
         self.get(k).ok().map(|s| s.field.value)
     }
     fn zeroes(&self, fields: &[&'static str]) -> std::result::Result<(), Problem> {
@@ -246,21 +205,6 @@ pub(super) fn flight(h: &Hierarchy<'_>) -> Flight {
         .map(|speed| (speed, arc))
         .ok_or(("_speed", "require finite positive speed"))
 }
-/// Each animation of a spine record with its duration, if that is valid.
-fn clips<'a>(file: &'a Path, v: &'a Value) -> impl Iterator<Item = (&'a str, Option<f32>)> {
-    let rows = v["animations"].as_array().into_iter().flatten();
-    rows.filter_map(move |clip| {
-        let time = Field::root(file, &clip[1]).bits().map(f32::from_bits);
-        let time = time.ok().filter(|t| t.is_finite() && *t > 0.);
-        Some((clip[0].as_str()?, time))
-    })
-}
-
-pub(super) fn valid_start(file: &Path, v: &Value) -> bool {
-    let starts = clips(file, v).filter(|&(name, _)| name == "Start");
-    let mut starts = starts.map(|(_, time)| time);
-    matches!((starts.next(), starts.next()), (Some(Some(_)), None))
-}
 
 fn no_active_buffs(d: &Slot<'_, '_>) -> std::result::Result<(), Problem> {
     d.value("_activeBuffs")
@@ -271,7 +215,6 @@ fn no_active_buffs(d: &Slot<'_, '_>) -> std::result::Result<(), Problem> {
 }
 
 const NO_PRE: &str = "Torappu.Battle.Abilities.NoPreOneshotAnimation";
-const EVENTLESS_END: &str = "require empty or one _animations row whose clip has no events";
 
 fn cap(d: &Slot<'_, '_>) -> std::result::Result<f32, Problem> {
     d.bits("_maxAnimScale")
@@ -306,7 +249,12 @@ impl Play {
             let key = text(&c.data, "_animKey").filter(|key| !key.is_empty());
             let rule = "require an animation key, or NoPreOneshotAnimation on an enemy";
             let key = key.ok_or(("_animKey", rule))?;
-            return Ok(Self::Own { key, cap: own_cap });
+            return Ok(Self {
+                first: key,
+                next: None,
+                end: String::new(),
+                cap: own_cap,
+            });
         };
         if character || behaviours.next().is_some() {
             return Err((
@@ -323,9 +271,9 @@ impl Play {
             let key = text(d, name).filter(|key| !key.is_empty());
             key.ok_or((name, "require an animation key"))
         };
-        Ok(Self::NoPre {
+        Ok(Self {
             first: key("_animWithPre")?,
-            next: key("_animNoPre")?,
+            next: Some(key("_animNoPre")?),
             end: text(d, "_endAnim").ok_or(("_endAnim", "require a string"))?,
             cap: cap(d)?,
         })
@@ -390,6 +338,18 @@ impl Basic {
         }
         d.flags(&[("_damageType", if basic.arts { 2 } else { 1 })])?;
         Ok(basic)
+    }
+
+    /// What a run with a squad plays.
+    fn play(&self, animations: &Animations) -> std::result::Result<&Play, Problem> {
+        let play = self.play.as_ref().map_err(|&problem| problem)?;
+        if !play.end.is_empty() && self.projectile.is_some() {
+            // Starting it replaces the muzzle points of the clip that launches (270267C).
+            let rule = "require empty on an ability that launches a projectile";
+            return Err(("_endAnim", rule));
+        }
+        animations.check_end("_endAnim", &play.end)?;
+        Ok(play)
     }
 
     fn projectile(
@@ -513,7 +473,7 @@ impl Slots {
         mode: &UnitMode,
         character: bool,
     ) -> std::result::Result<Self, (String, &'static str)> {
-        let read = |slot: &str, ability: &Option<Arc<Ability>>| {
+        let read = |slot, ability: &Option<Arc<Ability>>| {
             let Some(a) = ability else {
                 return Ok(None);
             };
@@ -533,6 +493,7 @@ impl Slots {
                 }
             };
             Ok(Some(Slotted {
+                slot,
                 path_id: a.path_id,
                 basic,
             }))
@@ -583,29 +544,6 @@ fn facing(h: &Hierarchy<'_>) -> std::result::Result<bool, Problem> {
         .and_then(|c| c.data.value("_defaultLOrR"))
         .map(|side| *side != 1)
         .ok_or(("_faceSwitcher", "require a FaceSwitcher"))
-}
-
-fn animations(animator: &Slot<'_, '_>) -> Result<Vec<Animation>> {
-    let text = |row: &Slot<'_, '_>, name| -> Result<String> {
-        Ok(row.get(name)?.typed("string")?.string()?.to_owned())
-    };
-    let playing = |row: &Slot<'_, '_>, key: &str| -> Result<Playing> {
-        let name = text(row, "animName")?;
-        Ok(Playing {
-            // GetAnimName (26B041C).
-            name: if name.is_empty() { key.into() } else { name },
-            looped: row.flag("loop")? != 0,
-            speed: f32::from_bits(row.bits("speed")?),
-        })
-    };
-    // No ability can name a row whose key is malformed.
-    let read = |row: Slot<'_, '_>| {
-        let key = text(&row, "animKey").ok()?;
-        let plays = playing(&row, &key).ok();
-        Some(Animation { key, plays })
-    };
-    let rows = animator.get("_animations")?;
-    Ok(rows.elements()?.filter_map(read).collect())
 }
 
 impl FighterData {
@@ -681,12 +619,9 @@ impl FighterData {
                 if c.data.bits("_spineScale").ok() != Some(1f32.to_bits()) {
                     self.reject("_spineScale", "require scale 1");
                 }
-                match animations(&c.data) {
-                    Ok(rows) => self.animations.extend(rows),
-                    Err(_) => self.reject("_animations", "require an array"),
+                if self.animations.animator(&c.data).is_err() {
+                    self.reject("_animations", "require an array");
                 }
-                let mixes = c.data.value("_mixSettings").and_then(Value::as_array);
-                self.mixes |= mixes.is_none_or(|settings| !settings.is_empty());
             }
             if c.name == "Spine.Unity.SkeletonAnimation"
                 && c.data.bits("timeScale").ok() != Some(1f32.to_bits())
@@ -711,125 +646,10 @@ impl FighterData {
             height,
         });
     }
-    pub(super) fn spine(&mut self, file: &Path, v: &Value) {
-        let mut seen = BTreeSet::new();
-        for (name, time) in clips(file, v) {
-            let clip = self.clip_mut(name);
-            if !seen.insert(name)
-                || !time.is_some_and(|t| clip.duration.replace(t).is_none_or(|old| old == t))
-            {
-                clip.invalid
-                    .get_or_insert(("duration", "require matching positive finite durations"));
-            }
-        }
-    }
-    /// Whether one readable row answers to `key` and its clip exists without baked events.
-    fn eventless(&self, key: &str) -> bool {
-        let rows = self.animations.iter().filter(|a| a.key == key);
-        match rows.map(|a| &a.plays).collect::<Vec<_>>()[..] {
-            [Some(row)] => {
-                let clip = self.clips.get(&row.name);
-                clip.is_some_and(|c| c.duration.is_some() && c.faces.is_empty())
-            }
-            _ => false,
-        }
-    }
-    /// What a new state plays instead of the attack clip must have no event, which would reach the
-    /// listener of a cast that was cut:
-    /// - Idle in IDLE and COMBAT (2B713A8, 2B94CA8);
-    /// - Move in MOVE and at the exit, or Idle without that key (2B82258, 2B93F64-70);
-    /// - Stun, without which an enemy stops (2B955AC-650) and an operator plays Die (2B74B28-54);
-    /// - Die at death (2B930C4, 2B7209C).
-    fn check_replacements(&self) -> std::result::Result<(), Problem> {
-        if self.mixes {
-            return Err(("_mixSettings", "require none on a unit that attacks"));
-        }
-        let optional: &[_] = if self.basic {
-            &["Stun"]
-        } else {
-            &["Move", "Stun"]
-        };
-        let has = |key: &&&str| self.animations.iter().any(|a| a.key == **key);
-        let mut played = ["Idle", "Die"].iter().chain(optional.iter().filter(has));
-        let rule = "require one _animations row whose clip has no events on a unit that attacks";
-        let bad = played.find(|key| !self.eventless(key));
-        bad.map_or(Ok(()), |&key| Err((key, rule)))
-    }
-    fn clip_mut(&mut self, name: &str) -> &mut ClipData {
-        self.clips.entry(name.into()).or_default()
-    }
-
-    pub(super) fn bake(&mut self, file: &Path, v: &Value) {
-        let stem = file.file_stem().and_then(|n| n.to_str());
-        let skin = stem.is_some_and(|s| s.ends_with("_defaultskin"));
-        self.faces = Some(if skin {
-            &["Front", "Back"]
-        } else {
-            &["Default"]
-        });
-        self.events(file, v);
-        self.mount_points(file, v);
-    }
-
-    fn events(&mut self, file: &Path, v: &Value) {
-        for event in v["events"].as_array().into_iter().flatten() {
-            let t = Field::root(file, &event[2][0]).bits().map(f32::from_bits);
-            let [face, name] = [0, 1].map(|i| event[i].as_str().unwrap_or_default());
-            let clip = self.clip_mut(name);
-            if !clip.faces.insert(face.into())
-                || event[2].as_array().map(Vec::len) != Some(1)
-                || event[3] != serde_json::json!(["OnAttack"])
-                || !t.is_ok_and(|t| {
-                    t.is_finite() && t > 0. && clip.event.replace(t).is_none_or(|old| old == t)
-                })
-            {
-                clip.invalid
-                    .get_or_insert(("events", "require one matching OnAttack per face"));
-            }
-        }
-    }
-
-    fn mount_points(&mut self, file: &Path, v: &Value) {
-        // The step interval, then baked x and y samples: one constant, or `frameCount` of each.
-        let track = |m: &Value| -> Option<(i32, Vec<[f32; 2]>)> {
-            let interval = i32::try_from(m[3].as_i64()?).ok().filter(|&v| v > 0)?;
-            let read = |i: usize| {
-                let value = Field::root(file, &m[5][i]).bits().map(f32::from_bits);
-                value.ok().filter(|v| v.is_finite())
-            };
-            let size = read(0)? as usize;
-            let len = size.checked_sub(4)? / 2;
-            if size > m[5].as_array()?.len()
-                || size % 2 != 0
-                || len == 0
-                || (len != 1 && m[4].as_u64()? != len as u64)
-            {
-                return None;
-            }
-            let sample = |i| Some([read(4 + i)?, read(4 + len + i)?]);
-            Some((interval, (0..len).map(sample).collect::<Option<_>>()?))
-        };
-        let rows = || v["mountPoints"].as_array().into_iter().flatten();
-        // Being hit must not depend on an animation: every track holds the same single point.
-        let mut hits = rows().filter(|m| m[2] == 1).map(|m| match track(m)?.1[..] {
-            [point] => Some(point),
-            _ => None,
-        });
-        self.hit = hits.next().flatten();
-        if hits.any(|p| p != self.hit) {
-            self.hit = None;
-        }
-        for m in rows().filter(|m| m[2] == 2) {
-            let [face, name] = [0, 1].map(|i| m[i].as_str().unwrap_or_default());
-            let muzzle = &mut self.clip_mut(name).muzzle;
-            let track = track(m).map(|(interval, samples)| Arc::new(Track::new(interval, samples)));
-            muzzle.insert(face.into(), track);
-        }
-    }
 }
 impl PrefabData {
-    /// The abilities of one mode, if a run can execute them.
-    fn slots(&self, key: &str, mode: usize) -> Result<&Slots> {
+    /// What every run requires of a mode; one without a squad requires no more.
+    pub(in crate::stage) fn check_combat(&self, key: &str, mode: usize) -> Result<&Slots> {
         self.graph(key)?;
         let f = &self.fighters[key];
         if let Some((field, rule)) = &f.invalid {
@@ -841,42 +661,10 @@ impl PrefabData {
         for projectile in slots.basics().filter_map(|b| b.projectile) {
             self.flight(key, projectile)?;
         }
-        Ok(slots)
-    }
-
-    /// What a run without a squad requires of a mode.
-    pub(in crate::stage) fn check_combat(&self, key: &str, mode: usize) -> Result<&Slots> {
-        let slots = self.slots(key, mode)?;
-        let f = &self.fighters[key];
         let plays = slots.basics().filter_map(|b| b.play.as_ref().ok());
-        for animation in plays.flat_map(Play::keys) {
-            let Some(row) = f.animations.iter().find(|a| a.key == animation) else {
-                continue;
-            };
-            let Some(playing) = &row.plays else {
-                let rule = "require animName, loop and speed as in the schema";
-                return Err(self.reject(key, animation, rule));
-            };
-            let clip = f.clips.get(&playing.name);
-            let reject = |(field, rule): Problem| {
-                Err(self.reject(key, &format!("{animation}.{field}"), rule))
-            };
-            if let Some(problem) = clip.and_then(|c| c.invalid) {
-                return reject(problem);
-            }
-            let complete = |faces: &[&str]| {
-                clip.is_some_and(|c| {
-                    c.faces.len() == faces.len() && faces.iter().all(|&face| c.faces.contains(face))
-                })
-            };
-            if f.faces.is_some_and(|faces| !complete(faces)) {
-                return reject(("events", "require Default or both Front and Back OnAttack"));
-            }
-            if let Some((event, duration)) = clip.and_then(|c| c.event.zip(c.duration)) {
-                if event > duration {
-                    return reject(("events", "require OnAttack within the clip"));
-                }
-            }
+        for animation in plays.flat_map(|p| std::iter::once(&p.first).chain(&p.next)) {
+            let judged = f.animations.check(animation);
+            judged.map_err(|(field, rule)| self.reject(key, &field, rule))?;
         }
         Ok(slots)
     }
@@ -961,7 +749,7 @@ impl PrefabData {
                 "require this node, or FaceSwitcher in the skin",
             )
         })?;
-        let hit = f.hit.ok_or_else(|| {
+        let hit = f.animations.hit.ok_or_else(|| {
             let rule = "require one constant hit mount point in the bake record";
             self.bake_error(key, "mountPoints", rule)
         })?;
@@ -1002,39 +790,53 @@ impl PrefabData {
     /// The components that `slots`, those of `mode`, refer to.
     fn read(&self, key: &str, mode: usize, graphic: &Graphic, slots: &Slots) -> Result<Loaded> {
         let f = &self.fighters[key];
-        let ability = |slot: &str, used: &Option<Slotted>| -> Result<_> {
-            let used = used.as_ref();
-            let Some((path, basic)) = used.and_then(|s| Some((s.path_id, s.basic.as_ref()?)))
+        let at = |used: &Slotted, (field, rule): Problem| {
+            self.reject(key, &format!("{}.{field}", used.slot), rule)
+        };
+        let ability = |used: &Option<Slotted>| -> Result<_> {
+            let Some((used, basic)) = used.as_ref().and_then(|s| Some((s, s.basic.as_ref()?)))
             else {
                 return Ok(None);
             };
+            let clip = |animation: &str| self.clip(key, graphic, basic, animation);
+            let play = basic.play(&f.animations);
+            let play = play.map_err(|problem| at(used, problem))?;
+            let (first, cap) = (clip(&play.first)?, play.cap);
             let data = AbilityData {
-                attack: self.attack(key, slot, f, graphic, basic)?,
+                attack: match &play.next {
+                    None => Attack::Own { clip: first, cap },
+                    Some(next) => Attack::NoPre {
+                        first,
+                        next: clip(next)?,
+                        cap,
+                        ends: !play.end.is_empty(),
+                    },
+                },
                 interrupt_on_detach: basic.interrupt_on_detach,
                 end_anim: basic.end.as_ref().is_ok_and(|end| !end.is_empty()),
             };
-            Ok(Some((path, data)))
+            Ok(Some((used.path_id, data)))
         };
-        let attack = ability("_attack", &slots.attack)?;
-        let combat = ability("_combat", &slots.combat)?;
+        let loaded = Loaded {
+            attack: ability(&slots.attack)?,
+            combat: ability(&slots.combat)?,
+            search: slots.search,
+        };
         if slots.hooked {
             let field = format!("_modes[{mode}]._animatorHooker");
             return Err(self.reject(key, &field, "require null, which keeps the animation keys"));
         }
-        if attack.is_some() || combat.is_some() {
-            let problem = f.check_replacements();
+        if slots.basics().next().is_some() {
+            let problem = f.animations.check_replacements(f.basic);
             problem.map_err(|(field, rule)| self.reject(key, field, rule))?;
         }
-        for (slot, used) in [("_attack", &slots.attack), ("_combat", &slots.combat)] {
-            if let Some(basic) = used.as_ref().and_then(|s| s.basic.as_ref()) {
-                self.check_end_key(key, slot, f, basic)?;
-            }
+        for used in [&slots.attack, &slots.combat].into_iter().flatten() {
+            let Some(basic) = &used.basic else { continue };
+            let end = basic.end.as_ref().map_err(|&problem| problem);
+            let end = end.and_then(|end| f.animations.check_end("_endAnimKey", end));
+            end.map_err(|problem| at(used, problem))?;
         }
-        Ok(Loaded {
-            combat,
-            attack,
-            search: slots.search,
-        })
+        Ok(loaded)
     }
 
     /// An enemy that can be blocked casts its `_combat` in COMBAT, whatever its class (2B94E20,
@@ -1069,7 +871,7 @@ impl PrefabData {
 
     fn missing_bake(&self, key: &str) -> Option<LoadError> {
         let error = || self.reject(key, "BakeMuzzleData", "require this bake record");
-        self.fighters[key].faces.is_none().then(error)
+        self.fighters[key].animations.faces.is_none().then(error)
     }
 
     /// Names the bake record if it is missing, else the `field` it fails to provide.
@@ -1093,107 +895,41 @@ impl PrefabData {
         skeletons.chain(self.missing_bake(key)).collect()
     }
 
-    /// The end of a cast must be able to play `_endAnimKey`. A missing row or clip would leave the
-    /// attack clip on (26B89E0), and an event would reach the listener of a cast that was cut.
-    fn check_end_key(&self, key: &str, slot: &str, f: &FighterData, basic: &Basic) -> Result<()> {
-        let (field, rule) = match &basic.end {
-            Ok(end) if end.is_empty() || f.eventless(end) => return Ok(()),
-            Ok(_) => ("_endAnimKey", EVENTLESS_END),
-            Err(problem) => *problem,
-        };
-        Err(self.reject(key, &format!("{slot}.{field}"), rule))
-    }
-
-    fn attack(
-        &self,
-        key: &str,
-        slot: &str,
-        f: &FighterData,
-        g: &Graphic,
-        basic: &Basic,
-    ) -> Result<Attack> {
-        let clip = |animation: &str| self.clip(key, f, g, basic, animation);
-        Ok(match &basic.play {
-            Ok(Play::Own { key, cap }) => Attack::Own {
-                clip: clip(key)?,
-                cap: *cap,
-            },
-            Ok(Play::NoPre {
-                first,
-                next,
-                end,
-                cap,
-            }) => {
-                let rule = if end.is_empty() {
-                    None
-                } else if basic.projectile.is_some() {
-                    // Starting it replaces the muzzle points of the clip that launches (270267C).
-                    Some("require empty on an ability that launches a projectile")
-                } else {
-                    (!f.eventless(end)).then_some(EVENTLESS_END)
-                };
-                if let Some(rule) = rule {
-                    return Err(self.reject(key, &format!("{slot}._endAnim"), rule));
-                }
-                Attack::NoPre {
-                    first: clip(first)?,
-                    next: clip(next)?,
-                    cap: *cap,
-                    ends: !end.is_empty(),
-                }
-            }
-            Err((field, rule)) => {
-                return Err(self.reject(key, &format!("{slot}.{field}"), rule));
-            }
-        })
-    }
-
-    /// What `basic` plays and launches under one animation key.
-    fn clip(
-        &self,
-        key: &str,
-        f: &FighterData,
-        g: &Graphic,
-        basic: &Basic,
-        animation: &str,
-    ) -> Result<Clip> {
-        let rows = f.animations.iter().filter(|a| a.key == animation);
-        let row = match rows.map(|a| &a.plays).collect::<Vec<_>>()[..] {
-            [Some(row)] if !row.looped && row.speed == 1. => row,
-            _ => {
-                let rule = "require one _animations row without loop at speed 1";
-                return Err(self.reject(key, animation, rule));
-            }
-        };
-        let clip = f.clips.get(&row.name);
-        let field = |name: &str| format!("{animation}.{name}");
-        let shot = if let Some(projectile) = basic.projectile {
+    /// What `basic` plays and launches under one animation key, which [`Self::check_combat`] admits.
+    fn clip(&self, key: &str, graphic: &Graphic, basic: &Basic, animation: &str) -> Result<Clip> {
+        let animations = &self.fighters[key].animations;
+        let plays = animations.plays(animation).filter(|&(_, plain)| plain);
+        let (clip, _) = plays.ok_or_else(|| {
+            let rule = "require one _animations row without loop at speed 1";
+            self.reject(key, animation, rule)
+        })?;
+        let shot = |projectile| -> Result<_> {
             let (speed, arc) = self.flight(key, projectile)?;
-            let rule = "require a muzzle mount point per face in the bake record";
-            let error = || self.bake_error(key, &field("mountPoints"), rule);
-            let track = |face: &&str| clip?.muzzle.get(*face)?.clone();
-            let faces = f.faces.ok_or_else(error)?.iter().map(track);
-            let faces = faces.collect::<Option<Vec<_>>>().ok_or_else(error)?;
-            Some(Shot {
+            let faces = animations.muzzles(clip).ok_or_else(|| {
+                let rule = "require a muzzle mount point per face in the bake record";
+                self.bake_error(key, &format!("{animation}.mountPoints"), rule)
+            })?;
+            let graphic = *graphic;
+            Ok(Shot {
                 key: projectile,
                 speed,
                 arc,
                 arts: basic.arts,
-                muzzle: Arc::new(Muzzle { graphic: *g, faces }),
+                muzzle: Arc::new(Muzzle { graphic, faces }),
             })
-        } else {
-            None
         };
+        let shot = basic.projectile.map(shot).transpose()?;
         Ok(Clip {
-            duration: clip.and_then(|c| c.duration).ok_or_else(|| {
+            duration: clip.duration.ok_or_else(|| {
                 let own = || {
                     let rule = "require this clip in the unit's own SkeletonDataAsset";
-                    self.reject(key, &field("duration"), rule)
+                    self.reject(key, &format!("{animation}.duration"), rule)
                 };
                 self.missing_skeletons(key).next().unwrap_or_else(own)
             })?,
-            event: clip.and_then(|c| c.event).ok_or_else(|| {
-                self.bake_error(key, &field("events"), "require one OnAttack per face")
+            event: clip.event.ok_or_else(|| {
+                let missing = self.missing_bake(key);
+                missing.expect("an admitted clip of a bake record has its event")
             })?,
             shot,
         })

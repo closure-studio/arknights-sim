@@ -111,6 +111,7 @@ fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Result<Entry<'a>> {
     Ok((kind, parsed, key, digest))
 }
 
+mod animation;
 mod combat;
 mod modes;
 use combat::FighterData;
@@ -219,7 +220,7 @@ impl PrefabData {
     ) -> Result<Option<Hierarchy<'a>>> {
         let (unit, h) = match h.and_then(|h| Ok((modes::resolve(file, &h)?, h))) {
             Ok((graph, h)) => {
-                let fighter = self.fighters.entry(key.into()).or_default();
+                let fighter = self.fighter(key);
                 fighter.unit(&h, &graph, character);
                 (Ok(graph), Some(h))
             }
@@ -230,16 +231,17 @@ impl PrefabData {
         Ok(h)
     }
 
+    fn fighter(&mut self, key: &str) -> &mut FighterData {
+        self.fighters.entry(key.into()).or_default()
+    }
+
     fn record_prefab(&mut self, asset: AssetKind, key: &str, h: &Hierarchy<'_>) {
         if asset == AssetKind::Projectile {
             self.shots.insert(key.into(), combat::flight(h));
         }
         if asset == AssetKind::Skin {
             if let Some(key) = key.strip_suffix("_defaultskin") {
-                self.fighters
-                    .entry(key.into())
-                    .or_default()
-                    .graphic(h, true);
+                self.fighter(key).graphic(h, true);
             }
             let ids = h
                 .components
@@ -256,10 +258,7 @@ impl PrefabData {
     fn record_data(&mut self, asset: AssetKind, key: &str, file: &Path, value: &Value) {
         if asset == AssetKind::Bake {
             let key = key.strip_suffix("_defaultskin").unwrap_or(key);
-            self.fighters
-                .entry(key.into())
-                .or_default()
-                .bake(file, value);
+            self.fighter(key).animations.bake(file, value);
         }
         if let (AssetKind::Spine, Some(id)) = (asset, value["skeletonDataAsset"]["pathID"].as_i64())
         {
@@ -267,12 +266,9 @@ impl PrefabData {
                 .as_str()
                 .and_then(|n| n.strip_suffix("_SkeletonData"))
             {
-                self.fighters
-                    .entry(key.into())
-                    .or_default()
-                    .spine(file, value);
+                self.fighter(key).animations.spine(file, value);
             }
-            let valid = combat::valid_start(file, value);
+            let valid = animation::valid_start(file, value);
             self.starts
                 .entry(id)
                 .and_modify(|v| *v = false)
