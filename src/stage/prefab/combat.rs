@@ -1,5 +1,5 @@
 use super::*;
-use crate::entity::{AbilityId, Attack, Body, Combat, Mode, Search, Shot, Trigger};
+use crate::entity::{AbilityId, Attack, Body, Combat, Mode, Parabola, Search, Shot, Trigger};
 use std::sync::Arc;
 
 type Problem = (&'static str, &'static str);
@@ -13,7 +13,7 @@ const PROJECTILES: &[(&str, bool, bool)] = &[
     ("projectile_enemy_magic_ball", false, true),
     ("projectile_lunmag", false, true),
 ];
-pub(super) type Flight = std::result::Result<(f32, bool), Problem>;
+pub(super) type Flight = std::result::Result<(f32, Option<Parabola>), Problem>;
 #[derive(Default)]
 pub(super) struct FighterData {
     /// Its root is a [Kind::BasicCharacter], which every operator requires.
@@ -22,6 +22,7 @@ pub(super) struct FighterData {
     radius: f32,
     modes: Vec<std::result::Result<Slots, (String, &'static str)>>,
     graphic: Option<Graphic>,
+    holder_tilt: Option<(f32, f32)>,
     hit: Option<[f32; 2]>,
     clip: AttackClip,
     /// The path of each `skeletonDataAsset` reference, and the asset it names.
@@ -59,26 +60,37 @@ struct Basic {
     arts: bool,
 }
 struct Graphic {
-    skin: bool,
+    holder_tilt: Option<(f32, f32)>,
     offset: [f32; 3],
     scale: f32,
+    roll: f32,
     height: f32,
 }
 impl Graphic {
-    fn point(&self, [x, y]: [f32; 2]) -> [f32; 3] {
-        // Graphic tilts -30 degrees. Skin offsets are children of that rotation.
+    fn point(&self, [x, y]: [f32; 2], left: bool) -> [f32; 3] {
         let [ox, oy, oz] = self.offset;
-        let (y, z) = if self.skin {
-            (y * self.scale + oy, oz)
-        } else {
-            (y * self.scale, 0.)
+        // FlipSkeletonAnimation (26B0CA4): -sin(180° in f32) is not zero.
+        let (x, z) = if left { (-x, 8.742278e-8 * x) } else { (x, 0.) };
+        let (x, y, z) = (x * self.scale, y * self.scale, z * self.scale);
+        // 26AF768 → 2779150: camera X = 330°, sin/cos of the f32 half-angle.
+        let (q, w) = (0.25881913_f32, -0.9659258_f32);
+        // libunity 2D392C–2D3944 adds the quaternion correction before translation.
+        let tilt = |y: f32, z: f32, q: f32, w: f32| {
+            let s = 2. * q * w;
+            let c = -2. * q * q;
+            (y + (c * y - s * z), z + (s * y + c * z))
         };
-        let cos = 0.8660254;
-        [
-            ox + x * self.scale,
-            y * cos + z * 0.5 + if self.skin { 0. } else { oy },
-            z * cos - y * 0.5 + if self.skin { 0. } else { oz } - self.height,
-        ]
+        // SetupSkin (2B683CC): apply inverse(holder) × camera, then holder separately.
+        if let Some((g, h)) = self.holder_tilt {
+            let px = x - self.roll * y + ox;
+            let py = y + self.roll * x + oy;
+            let (y, z) = tilt(py, z + oz, h * q - g * w, h * w + g * q);
+            let (y, z) = tilt(y, z, g, h);
+            [px, y, z]
+        } else {
+            let (y, z) = tilt(y, z, q, w);
+            [x, y, z + oz - self.height]
+        }
     }
 }
 impl Slot<'_, '_> {
@@ -144,7 +156,7 @@ pub(super) fn flight(h: &Hierarchy<'_>) -> Flight {
         ("_flyToPredefinedLocation", 0),
         ("_flyToTargetLocationOnly", 0),
     ])?;
-    let tracks_height = match m.name.rsplit('.').next() {
+    let arc = match m.name.rsplit('.').next() {
         Some("AdvancedMovement") => {
             d.flags(&[
                 ("_moveType", 1),
@@ -159,16 +171,27 @@ pub(super) fn flight(h: &Hierarchy<'_>) -> Flight {
             {
                 return Err(("_randomOffset", "require zero offset"));
             }
-            true
+            None
         }
         Some("ParacurveMovement") => {
             d.flags(&[
                 ("_useRandomHeight", 0),
                 ("_randomInverseParacurve", 0),
+                ("_inverseParacurve", 0),
                 ("_delayAfterReached", 0),
             ])?;
             d.zeroes(&["_delayTime"])?;
-            false
+            let distance = |name| {
+                d.bits(name)
+                    .ok()
+                    .map(f32::from_bits)
+                    .filter(|v| v.is_finite() && *v >= 0.)
+                    .ok_or((name, "require finite nonnegative distance"))
+            };
+            Some(Parabola {
+                raise: distance("_raiseHeight")?,
+                threshold: distance("_noRaiseHeightThreshold")?,
+            })
         }
         _ => return Err(("movement", "require ParacurveMovement or AdvancedMovement")),
     };
@@ -176,7 +199,7 @@ pub(super) fn flight(h: &Hierarchy<'_>) -> Flight {
         .ok()
         .map(f32::from_bits)
         .filter(|v| v.is_finite() && *v > 0.)
-        .map(|speed| (speed, tracks_height))
+        .map(|speed| (speed, arc))
         .ok_or(("_speed", "require finite positive speed"))
 }
 fn clips<'a>(
@@ -444,7 +467,16 @@ impl FighterData {
             .iter()
             .map(|mode| Slots::read(h, mode, character))
             .collect();
-        if !character {
+        if character {
+            self.holder_tilt = h
+                .nodes
+                .iter()
+                .find(|n| n.name == "Graphic")
+                .map(|n| (f32::from_bits(n.rotation[0]), f32::from_bits(n.rotation[3])));
+            if self.holder_tilt.is_none() {
+                self.reject("Graphic", "require a character graphic holder");
+            }
+        } else {
             self.graphic(h, false);
         }
     }
@@ -507,9 +539,10 @@ impl FighterData {
             })
             .unwrap_or(0.);
         self.graphic = h.nodes.iter().find(|n| n.name == name).map(|n| Graphic {
-            skin,
+            holder_tilt: self.holder_tilt.take(),
             offset: n.position.map(f32::from_bits),
             scale: f32::from_bits(n.scale[0]),
+            roll: 2. * f32::from_bits(n.rotation[2]) * f32::from_bits(n.rotation[3]),
             height,
         });
     }
@@ -648,7 +681,7 @@ impl PrefabData {
         unsupported(&self.manifest, &format!("{key}.{field}"), rule)
     }
 
-    fn flight(&self, key: &str, projectile: &str) -> Result<(f32, bool)> {
+    fn flight(&self, key: &str, projectile: &str) -> Result<(f32, Option<Parabola>)> {
         self.shots
             .get(projectile)
             .copied()
@@ -714,7 +747,7 @@ impl PrefabData {
         Ok(Combat {
             body: Body {
                 radius: f.radius,
-                hit: graphic.point(hit),
+                hit: graphic.point(hit, false),
             },
             abilities,
             mode: Mode {
@@ -771,17 +804,21 @@ impl PrefabData {
         let muzzle = |face: usize| {
             let rule = "require an Attack muzzle mount point per face in the bake record";
             f.clip.muzzle[face]
-                .map(|p| g.point(p))
+                .map(|p| [false, true].map(|left| g.point(p, left)))
                 .ok_or_else(|| self.bake_error(key, "mountPoints", rule))
         };
         let shot = if let Some(projectile) = basic.projectile {
-            let (speed, tracks_height) = self.flight(key, projectile)?;
+            let (speed, arc) = self.flight(key, projectile)?;
             let front = muzzle(0)?;
-            let back = if g.skin { muzzle(1)? } else { front };
+            let back = if g.holder_tilt.is_some() {
+                muzzle(1)?
+            } else {
+                front
+            };
             Some(Shot {
                 key: projectile,
                 speed,
-                tracks_height,
+                arc,
                 arts: basic.arts,
                 muzzle: [front, back],
             })

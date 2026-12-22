@@ -75,6 +75,37 @@ fn slots_of_one_component_share_an_ability_and_the_selector_sets_the_rules() {
 }
 
 #[test]
+fn arrow_tracks_the_recycled_graphic_holder() {
+    // 41-p51-b.2: UID 504 tracks the recycled wteeth 485.
+    let h = crate::trace::Trace::parse(
+        "stage main_01-01
+run seed=78182649 counter=274
+member 2147483652 char_503_rang 0 1 6 0 -1 0
+member 2147483784 char_381_bubble 0 1 380 0 0 1
+member 2147483667 char_501_durin 0 1 1788 0 -1 0
+op 3f7ffff0 0 2147483652 2 6 3
+op 4185554d 0 2147483784 3 5 3
+op 41effff1 0 2147483667 4 6 3
+",
+    )
+    .unwrap()
+    .header;
+    let (data, prefabs) = &*DATA;
+    let run = Run::load(data, &h.stage_id, prefabs, &h.input).unwrap();
+    let mut battle = BattleController::with_global_counter(h.seed, h.counter);
+    battle.record_trace();
+    battle.start_game(Arc::new(run));
+    advance_until(&mut battle, |b| b.fixed_frame_cnt() == 4594);
+    let arrow = battle.trace().unwrap().iter().find_map(|r| match r.event {
+        Event::Fly {
+            uid: 504, position, ..
+        } if r.frame == 4594 => Some(position),
+        _ => None,
+    });
+    assert_eq!(arrow, Some((0x40ae6738, 0x4016c3ca)));
+}
+
+#[test]
 fn a_shared_ability_counts_down_once_per_frame() {
     let mut run = load("main_01-01", &[(RANG, 30, (2, 6), 3)]);
     run.stage.max_life_point = 1000;

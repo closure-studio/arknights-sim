@@ -39,6 +39,7 @@ pub struct Enemy {
     prefab_key: String,
     template: usize,
     position: Vec2,
+    pub(crate) holder: Vec2,
     state: State,
     cursor: DirectionCursor,
     controller: MoveController,
@@ -79,6 +80,7 @@ impl Enemy {
         let position = store((start.0 + offset.0, start.1 + offset.1));
         Self {
             unit,
+            holder,
             blocker: None,
             volume: run.enemies[template].volume,
             life_reduction: data.life_reduction,
