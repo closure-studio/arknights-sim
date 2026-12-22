@@ -1,11 +1,9 @@
-mod common;
-use common::export::{duplicate_root_component, export, replace, save};
-
-use arknights_sim::stage::{GameData, GridPosition, LoadError, PrefabData, RouteMap, Stage};
-use common::{
-    CUT, DB, ID, LEVEL, LURKER, MIRROR, MISC, PREFABS, Root, SABER, SCRIPTS, SLIME, STAGES,
+use crate::common::export::{duplicate_root_component, export, replace, save};
+use crate::common::{
+    self, CUT, DB, ID, LEVEL, LURKER, MIRROR, MISC, PREFABS, Root, SABER, SCRIPTS, SLIME, STAGES,
     STORIES, STORY,
 };
+use arknights_sim::stage::{GameData, GridPosition, LoadError, PrefabData, RouteMap, Stage};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;

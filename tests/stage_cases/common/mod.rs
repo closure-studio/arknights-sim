@@ -12,7 +12,6 @@ pub(super) const PREFAB_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/prefab
 pub(super) static PREFABS: LazyLock<PrefabData> =
     LazyLock::new(|| PrefabData::open(Path::new(PREFAB_DIR)).unwrap());
 
-#[allow(dead_code)]
 pub(super) mod export;
 
 pub(super) const STAGES: &str = "excel/stage_table.json";
@@ -33,7 +32,6 @@ pub(super) const DEMON: &str = "enemy_1010_demon";
 pub(super) static MIRROR: LazyLock<GameData> =
     LazyLock::new(|| GameData::open(Path::new(DATA)).unwrap());
 
-#[allow(dead_code)] // Not all integration binaries check digests.
 pub(super) fn fnv1a64(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf29ce484222325, |state, &byte| {
         (state ^ u64::from(byte)).wrapping_mul(0x100000001b3)
@@ -70,7 +68,6 @@ impl Root {
         root
     }
 
-    #[allow(dead_code)] // Only stage admission tests load without a run.
     pub(super) fn load(&self, prefabs: &PrefabData) -> Result<Stage, LoadError> {
         Stage::load(&GameData::open(&self.0)?, ID, prefabs)
     }
@@ -101,8 +98,6 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
     })
 });
 
-// Integration binaries compile this module separately; not all need replay fixtures.
-#[allow(dead_code)]
 pub(super) mod replay {
     use super::*;
     use arknights_sim::engine::BattleController;

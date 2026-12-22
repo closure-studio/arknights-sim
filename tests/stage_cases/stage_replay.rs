@@ -1,13 +1,11 @@
-mod common;
-
+use crate::common::replay::{E2, advance_to, demon, pool_battle, recorded, scenario, slime, stage};
+use crate::common::{self, MIRROR, PREFABS, STORY};
 use arknights_sim::engine::{
     BattleController, GameResult,
     GameResult::{Lose, Win},
     Phase, SchedulerCounts, TickEvent,
 };
 use arknights_sim::trace::{Difference, Event, Kind, Record, ReplayError, Trace, replay};
-use common::replay::{E2, advance_to, demon, pool_battle, recorded, scenario, slime, stage};
-use common::{MIRROR, PREFABS, STORY};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

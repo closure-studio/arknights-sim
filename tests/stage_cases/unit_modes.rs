@@ -1,11 +1,11 @@
-mod common;
-
+use crate::common::{
+    CUT, DB, ID, LEVEL, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SLIME, export, replay,
+};
 use arknights_sim::stage::{
     Ability, GameData, GridPosition, Input, LoadError, Member, Operation, PrefabData,
     ReferenceError, ReferenceProblem, Run, UnitMode, UnitRef,
 };
 use arknights_sim::trace::Event;
-use common::{CUT, DB, ID, LEVEL, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SLIME, export, replay};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;

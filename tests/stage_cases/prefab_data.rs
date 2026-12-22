@@ -1,9 +1,6 @@
-mod common;
-
+use crate::common::export::{duplicate_root_component, export, replace, save};
+use crate::common::{PREFAB_DIR, PREFABS, Root, SABER, SLIME, fnv1a64};
 use arknights_sim::stage::{ADMISSION_RULES, AssetKind, LoadError, PrefabData, ReferenceProblem};
-use common::export::{duplicate_root_component, export, replace, save};
-use common::{PREFAB_DIR, fnv1a64};
-use common::{PREFABS, Root, SABER, SLIME};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 

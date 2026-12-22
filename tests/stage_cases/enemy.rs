@@ -1,11 +1,9 @@
-mod common;
-
-use arknights_sim::engine::{BattleController, Enemy, Phase, SchedulerCounts, TickEvent};
-use arknights_sim::trace::{Event, Record};
-use common::{
+use crate::common::{
     ID, SLIME,
     replay::{E2, SEED, advance_to, recorded, stage},
 };
+use arknights_sim::engine::{BattleController, Enemy, Phase, SchedulerCounts, TickEvent};
+use arknights_sim::trace::{Event, Record};
 
 // The main_00-01 and main_00-02 references both start at counter 26.
 const MAIN_COUNTER: u32 = 26;

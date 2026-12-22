@@ -10,6 +10,7 @@ test = true
 [dependencies]
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 
-# Applies to dependencies too. Overflow checks and debug assertions stay on, as inherited from dev.
+# Keep debug assertions and overflow checks from dev, without the cost of full debug info.
 [profile.test]
-opt-level = 3
+opt-level = 1
+debug = 0

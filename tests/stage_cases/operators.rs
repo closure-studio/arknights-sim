@@ -1,12 +1,10 @@
-mod common;
-
+use crate::common::{
+    self, CHARS, CUT, DB, ID, LEVEL, PREFABS, Root,
+    replay::{advance_to, recorded},
+};
 use arknights_sim::engine::BattleController;
 use arknights_sim::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData, Run};
 use arknights_sim::trace::Event;
-use common::{
-    CHARS, CUT, DB, ID, LEVEL, PREFABS, Root,
-    replay::{advance_to, recorded},
-};
 use serde_json::{Value, json};
 use std::sync::{Arc, LazyLock};
 

@@ -1,7 +1,5 @@
-mod common;
-
+use crate::common::{ID, MIRROR, PREFABS};
 use arknights_sim::stage::{GridPosition, RouteMap, RouteNode, Stage};
-use common::{ID, MIRROR, PREFABS};
 
 fn pos(row: i32, col: i32) -> GridPosition {
     GridPosition { row, col }

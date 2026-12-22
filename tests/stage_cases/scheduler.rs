@@ -1,11 +1,9 @@
-mod common;
-
-use arknights_sim::engine::{BattleController, EnemyState, PlayerSide, SchedulerCounts};
-use arknights_sim::trace::{Event, Record};
-use common::{
+use crate::common::{
     ID, SLIME,
     replay::{SEED, advance_to, recorded, scenario, slime, stage},
 };
+use arknights_sim::engine::{BattleController, EnemyState, PlayerSide, SchedulerCounts};
+use arknights_sim::trace::{Event, Record};
 use std::panic::{RefUnwindSafe, UnwindSafe};
 
 // All eleven spawns precede the last wave poll (xrev2 §3.10), hence F2620 − 1 suffices.

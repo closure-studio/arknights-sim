@@ -35,7 +35,7 @@
 
 生命归零时默认模式立即请求失败（2，0x25989F8、0x2BBF13C–150）。
 
-**P3 失败链（2.8.01）。** 阶段 3 先由 `_OnUnitDestroyed` 移出波次名单、增加完成数，再按该敌人的 lifePointReduce 扣生命，P3 参考局中均为 1。`SetLifePoint` 先把非正生命写为 0，再经 `OnPlayerLifeToZero → FinishGame(LOSE) → _DoFinishGame` 同步结算（0x2A361CC、0x26CDD00–0x26CDDAC、0x2D93088、0x26D3100、0x26D345C）。[14 局参考](STAGE.md)中 12 局败北，致命敌人依次记 `finish_game`、`finish`、`tick`。当帧其余敌人继续更新，物理回写、阶段 7 和晚更新照常执行。只停调度器宿主，不停回收等待（0x2A432E0、0x2A42568）。同帧再漏怪只改名单和完成数、不再扣命（0x26D5444），同帧到期的回收仍执行；这两种情况只有静态依据和[模型场景](../tests/stage_replay.rs)，没有原生参考。
+**P3 失败链（2.8.01）。** 阶段 3 先由 `_OnUnitDestroyed` 移出波次名单、增加完成数，再按该敌人的 lifePointReduce 扣生命，P3 参考局中均为 1。`SetLifePoint` 先把非正生命写为 0，再经 `OnPlayerLifeToZero → FinishGame(LOSE) → _DoFinishGame` 同步结算（0x2A361CC、0x26CDD00–0x26CDDAC、0x2D93088、0x26D3100、0x26D345C）。[14 局参考](STAGE.md)中 12 局败北，致命敌人依次记 `finish_game`、`finish`、`tick`。当帧其余敌人继续更新，物理回写、阶段 7 和晚更新照常执行。只停调度器宿主，不停回收等待（0x2A432E0、0x2A42568）。同帧再漏怪只改名单和完成数、不再扣命（0x26D5444），同帧到期的回收仍执行；这两种情况只有静态依据和[模型场景](../tests/stage_cases/stage_replay.rs)，没有原生参考。
 
 FinishGame（0x259D970）仅在战斗进行中处理请求（0x259DA1C–20）。get_alwaysWinWhenFinish（0x2598644）检查控制器本地位 +0x22D 或 InParams.IsCampaign()（0x254BA60），后者判断输入 +0x60 的 stageType 是否为 CAMPAIGN（6，0x254BAF4–FC）。任一成立即把请求改为胜利，否则保留原结果（0x259DA30–40）。
 

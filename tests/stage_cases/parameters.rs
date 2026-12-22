@@ -1,10 +1,8 @@
-mod common;
-
+use crate::common::{CHARS, CUT, DB, ID, LEVEL, MIRROR, PREFABS, Root, SKILLS, SLIME};
 use arknights_sim::stage::{
     Blackboard, BlackboardValue as V, EnemyLayer, EnemyParameters, GameData, GridPosition, Input,
     Member, MemberParameters, Operation, Parameters, Run, Source, UnitRef,
 };
-use common::{CHARS, CUT, DB, ID, LEVEL, MIRROR, PREFABS, Root, SKILLS, SLIME};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::LazyLock;
