@@ -16,6 +16,8 @@ const PROJECTILES: &[(&str, bool, bool)] = &[
 pub(super) type Flight = std::result::Result<(f32, bool), Problem>;
 #[derive(Default)]
 pub(super) struct FighterData {
+    /// Its root is a [Kind::BasicCharacter], which every operator requires.
+    pub(super) basic: bool,
     invalid: Option<(String, &'static str)>,
     radius: f32,
     modes: Vec<std::result::Result<Slots, (String, &'static str)>>,
@@ -418,7 +420,7 @@ impl Slots {
 
 impl FighterData {
     pub(super) fn unit(&mut self, h: &Hierarchy<'_>, graph: &Graph, character: bool) {
-        if let Err((field, rule)) = self.body(h, character) {
+        if let Err((field, rule)) = self.body(h) {
             self.reject(field, rule);
         }
         if graph.modes.is_empty() {
@@ -441,14 +443,11 @@ impl FighterData {
         self.invalid.get_or_insert_with(|| (field.into(), rule));
     }
 
-    fn body(&mut self, h: &Hierarchy<'_>, character: bool) -> std::result::Result<(), Problem> {
-        if character {
-            h.components
-                .values()
-                .find(|c| matches!(c.kind, Kind::BasicCharacter))
-                .ok_or(("Character", "require basic Character"))?
-                .data
-                .flags(&[("_clearProjectileWhenDead", 0)])?;
+    fn body(&mut self, h: &Hierarchy<'_>) -> std::result::Result<(), Problem> {
+        let mut root = h.components.values().filter(|c| c.owner == 0);
+        if let Some(c) = root.find(|c| matches!(c.kind, Kind::BasicCharacter)) {
+            self.basic = true;
+            c.data.flags(&[("_clearProjectileWhenDead", 0)])?;
         }
         self.radius = h
             .components

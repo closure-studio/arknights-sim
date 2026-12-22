@@ -64,7 +64,6 @@ pub struct PrefabData {
     enemies: BTreeMap<String, Record<Option<EnemyVerdict>>>,
     tiles: BTreeMap<String, Record<TileVerdict>>,
     assets: BTreeMap<(AssetKind, String), String>,
-    basic_characters: BTreeSet<String>,
     skins: BTreeMap<String, Vec<i64>>,
     starts: BTreeMap<i64, bool>,
 }
@@ -124,7 +123,6 @@ impl PrefabData {
             enemies: BTreeMap::new(),
             tiles: BTreeMap::new(),
             assets: BTreeMap::new(),
-            basic_characters: BTreeSet::new(),
             skins: BTreeMap::new(),
             starts: BTreeMap::new(),
             shots: BTreeMap::new(),
@@ -233,13 +231,6 @@ impl PrefabData {
     }
 
     fn record_prefab(&mut self, asset: AssetKind, key: &str, h: &Hierarchy<'_>) {
-        if asset == AssetKind::Character
-            && h.components
-                .values()
-                .any(|c| c.owner == 0 && matches!(c.kind, Kind::BasicCharacter))
-        {
-            self.basic_characters.insert(key.into());
-        }
         if asset == AssetKind::Projectile {
             self.shots.insert(key.into(), combat::flight(h));
         }
@@ -291,7 +282,7 @@ impl PrefabData {
 
     fn check_operator(&self, id: &str, mode: usize) -> Result<()> {
         let skin = format!("{id}_defaultskin");
-        if !self.basic_characters.contains(id) || !self.skins.contains_key(&skin) {
+        if !self.fighters.get(id).is_some_and(|f| f.basic) || !self.skins.contains_key(&skin) {
             return Err(unsupported(
                 &self.manifest,
                 id,
