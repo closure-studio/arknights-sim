@@ -427,6 +427,17 @@ impl<'a, 'p> Slot<'a, 'p> {
         u8::try_from(slot.typed("UInt8")?.int()?).map_err(|_| slot.field.shape("UInt8 integer"))
     }
 
+    // Prefab indices 0/1/2 map to native masks 1/2/4: index 2 is neutral, mask 2 is enemy.
+    fn side(&self) -> Result<BattleSide> {
+        let side = self.get("_sideTypeIndex")?;
+        match side.typed("int")?.int()? {
+            0 => Ok(BattleSide::Ally),
+            1 => Ok(BattleSide::Enemy),
+            2 => Ok(BattleSide::Neutral),
+            _ => Err(side.field.shape("side index 0, 1 or 2")),
+        }
+    }
+
     fn pointer(&self) -> Result<(i32, i64)> {
         if !self.node[0]
             .as_str()
@@ -543,16 +554,7 @@ impl<'a> PrefabObject<'a> {
                 Kind::Skeleton(file, id)
             }
             "Torappu.Battle.Enemy" => Kind::Enemy(Enemy {
-                // Prefab indices 0/1/2 map to native masks 1/2/4: index 2 is neutral, mask 2 is enemy.
-                side: {
-                    let side = d.get("_sideTypeIndex")?;
-                    match side.typed("int")?.int()? {
-                        0 => BattleSide::Ally,
-                        1 => BattleSide::Enemy,
-                        2 => BattleSide::Neutral,
-                        _ => return Err(side.field.shape("side index 0, 1 or 2")),
-                    }
-                },
+                side: d.side()?,
                 animator: d.get("_animator")?.local(ids)?,
                 delay: d.bits("_delayToBorn")?,
                 only_delay_on_tile_start: d.flag("_onlyDelayToBornOnTileStart")?,
