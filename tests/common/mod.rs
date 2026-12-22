@@ -139,7 +139,15 @@ pub(super) mod replay {
 
     // The cut already includes the demon database row, not its level reference.
     pub fn scenario(delay: u32, actions: &[Value], life: Option<i32>) -> BattleController {
-        let mut cut = CUT.clone();
+        scenario_from(CUT.clone(), delay, actions, life)
+    }
+
+    pub fn scenario_from(
+        mut cut: Value,
+        delay: u32,
+        actions: &[Value],
+        life: Option<i32>,
+    ) -> BattleController {
         if let Some(life) = life {
             cut[LEVEL]["options"]["maxLifePoint"] = json!(life);
         }

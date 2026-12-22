@@ -130,7 +130,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `checkpoints[]` | 可无检查点。只接受 MOVE（0）和 WAIT_FOR_SECONDS（1）；后者不能是第一项，time 转 `Fp` 后须为正。分别用 position 和 time，另一个只查类型。reachOffset 为 (0,0)，reachDistance 为 0，randomizeReachOffset 为假。 |
 | 全部 `enemyDbRefs[]` | 解析出的预制体键两两不同。依次取已定义的 overwrittenData.prefabKey、该 ID 的数据库等级 0 的 prefabKey、ID 自身。未使用的引用仍查键冲突和脚本；其余仅查结构，未用路线也只查结构。 |
 | SPAWN 所用引用 | useDb 为真，level 为 0，数据库有该等级。overwrittenData 为 `null` 或 prefabKey、motion、lifePointReduce、notCountInTotal、attributes.moveSpeed 均未定义。覆盖和数据库中的 skills、talentBlackboard、spData 都须为 `null`。 |
-| `enemy_database.enemies[]` | key 唯一，读 value 中等级 0 的 enemyData。prefabKey 已定义且等于 ID，lifePointReduce 为 1，notCountInTotal 为假或未定义，motion 等于该键每次 SPAWN 所用的 motionMode。设 `v=attributes.moveSpeed`，须 `0 < (Fp(v) × Fp(0.5)).as_float() × dt ≤ 0.05`。 |
+| `enemy_database.enemies[]` | key 唯一，读 value 中等级 0 的 enemyData。prefabKey 已定义且等于 ID，lifePointReduce 已定义且为非负整数，notCountInTotal 为假或未定义，motion 等于该键每次 SPAWN 所用的 motionMode。设 `v=attributes.moveSpeed`，须 `0 < (Fp(v) × Fp(0.5)).as_float() × dt ≤ 0.05`。 |
 | 每个 SPAWN 预制体 | `prefab_data/` 中有对应敌人记录，且依次通过下节所有规则。 |
 
 ## 预制体数据
@@ -283,7 +283,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **出口在本次移动之后。** 阶段 3 的同一次 `Enemy.OnTick` 内先移动、再更新游标、再检查出口。L 必须落在终点格且到格心距离平方 ≤ `0.05f²`。支持集的 visitEveryCheckPoint 为假，指令不要求游标已走完；但参考局的出口样本都已走完。样本中的出口均为 `tile_end`，但这不是扣命条件。默认模式的有害离场路径没有按地块键判断是否扣命（RVA `0x2B8D17C–0x2B8D1B0`、`0x2D93140`），不能从样本推出任意地块的行为。满足退出条件则进入 REACH_EXIT，`FinishMe(1)` 停止状态机（RVA `0x2B8D6D0–0x2B8D790`、`0x2975ACC`、`0x2982CAC–0x2982DBC`、`0x99EBEA4`）。
 
-**战斗进行中每漏一只扣一点生命。** 先移出波次名单、增加完成数，再扣生命。加载器保证初始生命至少 1、敌人 lifePointReduce 为 1 且未覆盖、isUnharmfulAndAlwaysCountAsKilled 为假、没有全局增益或含 NORMAL 位的符文。不模拟生命修正和临时生命。`alwaysWinWhenFinish` 不建模，按假处理；已知置位路径 CAMPAIGN、主线 15 的类型 9 动作和 Act7Fun 活动模式都被加载条件排除。参考局未见败北改判（RVA `0x2A361CC`、`0x2D93140`、`0x26D31C4`；[docs/BATTLE_FINISH.md](BATTLE_FINISH.md)）。
+**战斗中漏怪按该敌人的 lifePointReduce 扣生命，最低为 0。** 先移出波次名单、增加完成数，再扣生命。扣量为 0 也照常结算，不改变波次等待和总数统计，也不能据此推断死亡惩罚。非 1 扣量只有静态依据（RVA `0x2D93128–0x2D9316C`、`0x26CDD00–0x26CDD60`）和场景测试，尚无原生参考。加载器保证初始生命至少 1、敌人 lifePointReduce 未覆盖、isUnharmfulAndAlwaysCountAsKilled 为假、没有全局增益或含 NORMAL 位的符文。不模拟生命修正和临时生命。`alwaysWinWhenFinish` 不建模，按假处理；已知置位路径 CAMPAIGN、主线 15 的类型 9 动作和 Act7Fun 活动模式都被加载条件排除。参考局未见败北改判（RVA `0x2A361CC`、`0x2D93140`、`0x26D31C4`；[docs/BATTLE_FINISH.md](BATTLE_FINISH.md)）。
 
 **失败发生在致命敌人自己的阶段 3 更新内。** 生命写为 0，默认模式同步执行 `FinishGame(LOSE) → _DoFinishGame`。记录依次为 `finish_game`、该敌人的 `finish` 和 `tick`。**当帧继续跑完**：后面的敌人照常移动，物理回写、阶段 7 和晚更新照常执行。只停调度器宿主，不停池的回收等待。同帧再漏怪和回收到期的后果只有静态依据，见 SB9、SB12。终局帧后不再推进（RVA `0x26CDD20`、`0x2D93088`、`0x26D345C`、`0x2A42568`）。
 

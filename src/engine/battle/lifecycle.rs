@@ -44,8 +44,9 @@ impl BattleController {
                 self.end_cast(id, End::Owner);
                 self.release(id);
                 self.on_unit_destroyed(id);
-                let (x, y) = self.enemy(id).map_position();
-                self.reduce_life_point();
+                let enemy = self.enemy(id);
+                let (x, y) = enemy.map_position();
+                self.reduce_life_point(enemy.life_reduction);
                 let g = self.running_game();
                 let event = Event::Finish {
                     uid,

@@ -181,14 +181,13 @@ impl BattleController {
             .expect("game routines run only after start_game")
     }
 
-    // Stage::load requires lifePointReduce = 1 and excludes life modifiers.
-    pub(super) fn reduce_life_point(&mut self) {
+    pub(super) fn reduce_life_point(&mut self, amount: i32) {
         let game = self.running_game();
         // SB9: later leaks in the lethal frame change the wave list and count, not life.
         if game.result.is_some() {
             return;
         }
-        game.life_point -= 1;
+        game.life_point = (game.life_point - amount).max(0);
         if game.life_point == 0 {
             self.finish_game(GameResult::Lose);
         }

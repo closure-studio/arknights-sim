@@ -554,6 +554,35 @@ F 1508
     outcome("P1", &battle, Win, 16, 1508);
 }
 
+fn slime_exit(reduction: i32) -> BattleController {
+    let mut cut = common::CUT.clone();
+    cut[common::DB]["enemies"][0]["value"][0]["enemyData"]["lifePointReduce"]["m_value"] =
+        json!(reduction);
+    common::replay::scenario_from(cut, 2, &[slime(2, 0, 2, false)], Some(3))
+}
+
+#[test]
+fn zero_exit_cost_preserves_wave_and_total_counts_through_victory() {
+    let mut free = slime_exit(0);
+    let mut normal = slime_exit(1);
+    for frame in 1..=733 {
+        advance_to(&mut free, frame);
+        advance_to(&mut normal, frame);
+        let game = free.game().unwrap();
+        assert_eq!(game.life_point(), 3, "F{frame}");
+        assert_eq!(game.counts(), normal.game().unwrap().counts(), "F{frame}");
+    }
+    outcome("zero", &free, Win, 3, 733);
+    outcome("one", &normal, Win, 1, 733);
+}
+
+#[test]
+fn overshooting_exit_cost_loses_at_zero() {
+    let mut battle = slime_exit(5);
+    finish(&mut battle, 672);
+    outcome("overkill", &battle, Lose, 0, 672);
+}
+
 #[test]
 fn sb9_second_leak_after_defeat_counts_but_cannot_reduce_life() {
     // static-only: no recording has two leaks in a lethal frame.

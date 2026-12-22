@@ -44,6 +44,7 @@ pub struct Enemy {
     pub(crate) blocker: Option<crate::engine::InstanceId>,
     pub(crate) ground: bool,
     pub(crate) volume: i32,
+    pub(crate) life_reduction: i32,
     pub(crate) radius: Option<f32>,
     tween: Option<(Vec2, Vec2, Fp)>,
 }
@@ -78,6 +79,7 @@ impl Enemy {
             unit,
             blocker: None,
             volume: run.enemies[template].volume,
+            life_reduction: data.life_reduction,
             radius: run.enemies[template].radius,
             ground: route.mode == 0,
             tween: None,

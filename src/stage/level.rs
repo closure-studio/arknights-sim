@@ -392,6 +392,7 @@ pub(crate) enum ActionKind {
 pub(crate) struct EnemyData {
     pub(crate) motion: i32,
     pub(crate) move_speed: f32,
+    pub(crate) life_reduction: i32,
 }
 
 impl Stage {
@@ -1105,13 +1106,13 @@ fn enemy_fields(
             None
         }
         (true, true) => {
-            if life != Some(1) {
-                return Err(unsupported(
+            let life_reduction = life.filter(|&value| value >= 0).ok_or_else(|| {
+                unsupported(
                     o.field.file,
                     &o.path("lifePointReduce"),
-                    "require defined life reduction 1",
-                ));
-            }
+                    "require defined non-negative integer life reduction",
+                )
+            })?;
             if hidden == Some(true) {
                 return Err(unsupported(
                     o.field.file,
@@ -1120,6 +1121,7 @@ fn enemy_fields(
                 ));
             }
             Some(EnemyData {
+                life_reduction,
                 motion: motion.ok_or_else(|| {
                     unsupported(o.field.file, &o.path("motion"), "require defined motion")
                 })?,
