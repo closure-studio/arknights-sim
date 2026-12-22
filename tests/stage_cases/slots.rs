@@ -1,6 +1,6 @@
 //! Enemies whose `_combat` and `_attack` are different abilities, in runs with operators.
 use crate::common::{DB, ID, LEVEL, MIRROR, PREFABS, Root, SLIME, replay};
-use crate::unit_modes::{edited, exported, field, mode0, read, record, squad_cut};
+use crate::unit_modes::{YOKAI, edited, exported, field, mode0, read, record, squad_cut};
 use arknights_sim::engine::GameResult;
 use arknights_sim::stage::{
     GameData, GridPosition, Input, Member, Operation, PrefabData, Run, UnitRef,
@@ -488,13 +488,20 @@ fn a_missing_clip_or_event_names_the_key_that_an_ability_plays() {
     let mut r = skeleton.clone();
     r["animations"].as_array_mut().unwrap().remove(clip);
     rejected("spine", spine, &r, "Combat.duration: require this clip");
-    // No ability plays `Die`.
-    let mut r = bake.clone();
-    r["events"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!(["Default", "Die", ["40000000"], []]));
-    assert_eq!(error("bake", NCBOW, &r), None);
+    // The unit plays `Die` when it dies, and never `Default`.
+    let with_event = |clip: &str| {
+        let mut r = bake.clone();
+        let events = r["events"].as_array_mut().unwrap();
+        events.push(json!(["Default", clip, ["40000000"], []]));
+        r
+    };
+    rejected(
+        "bake",
+        NCBOW,
+        &with_event("Die"),
+        &format!("Die: {EVENTLESS}"),
+    );
+    assert_eq!(error("bake", NCBOW, &with_event("Default")), None);
 }
 
 #[test]
@@ -566,19 +573,27 @@ fn every_track_needs_a_positive_step_interval() {
 }
 
 #[test]
-fn a_malformed_animation_row_matters_only_to_an_ability_that_plays_it() {
+fn a_malformed_animation_row_matters_only_if_the_unit_plays_it() {
     let error = |key: &str, column: usize, value: Value| {
         let mut r = record("enemy", NCBOW);
         let mut objects = r.as_array_mut().unwrap().iter_mut();
         let animator = objects.find(|o| o[1] == ANIMATOR).unwrap();
         let rows = field(animator, "_animations").as_array_mut().unwrap();
+        let mut other = rows[0].clone();
+        other[0] = json!("Other");
+        rows.push(other);
         rows.iter_mut().find(|row| row[0] == key).unwrap()[column] = value;
         let (_export, data) = edited(&[NCBOW], "enemy", NCBOW, &r);
         rejection(&data, NCBOW)
     };
     // `[animKey, animName, loop, speed, ...]`
     for (column, value) in [(1, json!(0)), (2, json!("bad")), (3, json!("bad"))] {
-        assert_eq!(error("Die", column, value.clone()), None);
+        assert_eq!(error("Other", column, value.clone()), None);
+        let reason = error("Die", column, value.clone()).unwrap();
+        assert!(
+            reason.contains(&format!("{NCBOW}.Die: {EVENTLESS}")),
+            "{reason}"
+        );
         let reason = error("Combat", column, value).unwrap();
         let expected = format!("{NCBOW}.Combat: require animName, loop and speed");
         assert!(reason.contains(&expected), "{reason}");
@@ -646,6 +661,76 @@ fn an_undecoded_animation_is_rejected_by_field() {
             "{error}"
         );
     }
+}
+
+const EVENTLESS: &str = "require one _animations row whose clip has no events";
+
+#[test]
+fn a_clip_that_replaces_an_attack_must_not_have_events() {
+    let edit = |kind: &str, name: &str, enemy: &str, change: &dyn Fn(&mut Vec<Value>)| {
+        let mut r = record(kind, name);
+        let mut objects = r.as_array_mut().unwrap().iter_mut();
+        let animators = [ANIMATOR, "Torappu.Battle.CharacterAnimator"].map(Value::from);
+        let animator = objects.find(|o| animators.contains(&o[1])).unwrap();
+        change(field(animator, "_animations").as_array_mut().unwrap());
+        edited(&[enemy], kind, name, &r)
+    };
+    let play = |key: &'static str, clip: &'static str| {
+        move |rows: &mut Vec<Value>| {
+            let mut row = rows[0].clone();
+            rows.retain(|row| row[0] != key);
+            (row[0], row[1]) = (json!(key), json!(clip));
+            rows.push(row);
+        }
+    };
+    let drop = |key: &'static str| move |rows: &mut Vec<Value>| rows.retain(|row| row[0] != key);
+    // An enemy plays Stun if it has the key, and Idle instead of a missing Move.
+    for key in ["Idle", "Move", "Stun", "Die"] {
+        let (_export, data) = edit("enemy", NCBOW, NCBOW, &play(key, "Combat"));
+        let error = rejection(&data, NCBOW).unwrap();
+        assert!(
+            error.contains(&format!("{NCBOW}.{key}: {EVENTLESS}")),
+            "{error}"
+        );
+        let (_export, data) = edit("enemy", NCBOW, NCBOW, &play(key, "Idle"));
+        assert_eq!(rejection(&data, NCBOW), None);
+        let (_export, data) = edit("enemy", NCBOW, NCBOW, &drop(key));
+        assert_eq!(
+            rejection(&data, NCBOW).is_some(),
+            matches!(key, "Idle" | "Die")
+        );
+    }
+    // Yokai never attacks, so nothing listens.
+    let (_export, data) = edit("enemy", YOKAI, YOKAI, &play("Move", "Attack"));
+    let yokai = UnitRef::Enemy {
+        key: YOKAI,
+        level: 0,
+    };
+    assert_eq!(unsupported(&data, yokai, 0), None);
+    // An operator never moves.
+    let squad = input(&[(SPOT, 1, (1, 1), 2)]).squad;
+    let skin = format!("{SPOT}_defaultskin");
+    for (key, rejected) in [("Stun", true), ("Move", false)] {
+        let (_export, data) = edit("skin", &skin, NCBOW, &play(key, "Attack"));
+        let error = unsupported(&data, UnitRef::Member(&squad[0]), 0);
+        let (_root, game) = arena(NCBOW, |_| {});
+        let run = Run::load(&game, ID, &data, &input(&[(SPOT, 1, (1, 1), 2)]));
+        assert_eq!(run.err().map(|e| e.to_string()), error);
+        let expected = format!("{SPOT}.{key}: {EVENTLESS}");
+        assert_eq!(error.is_some_and(|e| e.contains(&expected)), rejected);
+    }
+
+    // A clip of `_mixSettings` plays before the one of the new state.
+    let mut r = record("enemy", NCBOW);
+    let mut objects = r.as_array_mut().unwrap().iter_mut();
+    let animator = objects.find(|o| o[1] == ANIMATOR).unwrap();
+    *field(animator, "_mixSettings") = json!([["Attack", "Move", "Combat", "", "", 0]]);
+    let (_export, data) = edited(&[NCBOW], "enemy", NCBOW, &r);
+    let error = rejection(&data, NCBOW).unwrap();
+    assert!(
+        error.contains(&format!("{NCBOW}._mixSettings: require none")),
+        "{error}"
+    );
 }
 
 #[test]

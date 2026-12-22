@@ -168,8 +168,6 @@ pub(crate) struct Cast {
     pub first: bool,
     /// Native m_castStartFrameCnt +64.
     pub frame: u32,
-    /// The event has been received.
-    pub fired: bool,
 }
 /// The attack clip on a unit's animator. It outlives its cast, until another animation starts.
 #[derive(Clone, Copy)]
@@ -177,7 +175,6 @@ pub(crate) struct Playing {
     pub speed: f32,
     pub event: f32,
     pub elapsed: f32,
-    pub fired: bool,
 }
 impl Playing {
     pub fn start(motion: &Motion) -> Self {
@@ -185,13 +182,13 @@ impl Playing {
             speed: motion.speed,
             event: motion.event,
             elapsed: 0.,
-            fired: false,
         }
     }
-    /// Whether this step passes the event (27044B8).
+    /// Whether the event has come (27044B8). Native emits it only once, but it clears all listeners
+    /// and a new one comes with a new clip, so nothing hears a repetition.
     pub fn step(&mut self, dt: f32) -> bool {
         self.elapsed += dt * self.speed;
-        !std::mem::replace(&mut self.fired, self.elapsed > self.event) && self.fired
+        self.elapsed > self.event
     }
 }
 impl Ability {

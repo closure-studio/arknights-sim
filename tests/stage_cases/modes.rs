@@ -5,7 +5,7 @@ use crate::slots::{
     BAIT, DEMON, Deploy, MELEE, NCBOW, NO_PRE, RANG, SPOT, arena, attack_time, input,
 };
 use crate::stun::{BLOCKER, ENEMY, OPERATOR, assert_log, find};
-use crate::unit_modes::{edited, field, mode0, record, squad_cut};
+use crate::unit_modes::{YOKAI, edited, field, mode0, record, squad_cut};
 use arknights_sim::engine::{BattleController, EnemyState, Phase, TickEvent};
 use arknights_sim::stage::{GameData, PrefabData, Run};
 use arknights_sim::trace::Event;
@@ -17,7 +17,6 @@ use std::sync::Arc;
 const STRIKE: i64 = 2792975598212785165;
 const SHOOT: i64 = 6484061600346907661;
 const TRIGGER: i64 = 29404822512772109;
-const YOKAI: &str = "enemy_1005_yokai";
 /// The second mode, and copies that only it uses.
 const MODE: i64 = 9;
 const COPIES: [i64; 3] = [1, 2, 3];
@@ -490,15 +489,16 @@ fn an_old_clip_plays_on_until_the_state_starts_another() {
     replay::advance_to(&mut b, 121);
     // The event is due at the end of F122.
     let id = find(&b, ENEMY);
-    for (index, phase) in Phase::ALL.into_iter().enumerate() {
+    let phases = Phase::ALL.map(TickEvent::Phase);
+    for at in [&phases[..], &[TickEvent::LateTick(id)]].concat() {
         let mut b = b.clone();
         b.on_tick(|b, event| {
-            if event == TickEvent::Phase(phase) {
+            if event == at {
                 assert!(b.switch_mode(id, 1).unwrap());
             }
         });
         replay::advance_to(&mut b, 141);
-        let expected = if index < 3 {
+        let expected = if phases[..3].contains(&at) {
             // The poll of F122 goes to MOVE, whose clip has no event.
             vec![
                 (122, "end 1"),
@@ -511,8 +511,8 @@ fn an_old_clip_plays_on_until_the_state_starts_another() {
             ]
         } else {
             let mut expected = vec![(122, "end 1"), (122, "event")];
-            // The event comes in phase 9.
-            if index > 9 {
+            // LateTick follows the animation of its unit.
+            if at == TickEvent::LateTick(id) {
                 expected.reverse();
             }
             expected.extend([

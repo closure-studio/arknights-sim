@@ -88,10 +88,9 @@ impl BattleController {
         self.return_card(card);
     }
 
-    /// Every state change passes here; `to` = -1 once finished. The state entered ends the attack
-    /// clip: it plays Idle (2B94CA8, 2B713A8), Move (2B91B10), Stun or no animation at all (2B955E0,
-    /// 2B95650), Die (2B930C4) or leaves through the exit (2B93BC4), all without OnAttack. ATTACK
-    /// plays nothing before its cast.
+    /// Every state change passes here; `to` = -1 once finished. The state entered replaces the
+    /// attack clip by one without events, which loading checks (`FighterData::check_replacements`).
+    /// ATTACK plays nothing before its cast.
     pub(super) fn change_state(&mut self, id: InstanceId, (from, to): (i32, i32)) {
         self.unit_mut(id).playing = None;
         let uid = self.instance_uid(id);

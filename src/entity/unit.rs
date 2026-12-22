@@ -71,8 +71,15 @@ pub(crate) struct ModeEntry {
     /// Entries with the same one are the same mode.
     pub path_id: i64,
     /// Why a run cannot execute the mode, which is never the case for the first entry.
-    pub slots: Result<Mode, Arc<LoadError>>,
+    pub slots: Result<Mode, Refusal>,
 }
+/// Why a run cannot execute a mode.
+#[derive(Clone, Debug)]
+pub(crate) struct Refusal(pub Arc<LoadError>);
+/// It is plain text about the export, without the foreign cause that a [LoadError::Syntax] carries,
+/// and nothing changes it, so a panic cannot leave it half-changed.
+impl std::panic::UnwindSafe for Refusal {}
+impl std::panic::RefUnwindSafe for Refusal {}
 
 /// BObject.sideType: one side, never a selector or block mask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

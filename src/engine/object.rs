@@ -379,9 +379,6 @@ impl BattleController {
         for index in 0..self.unit(id).abilities.len() {
             let ability = &mut self.unit_mut(id).abilities[index];
             if std::mem::take(&mut ability.listening) {
-                if let Some(cast) = &mut ability.cast {
-                    cast.fired = true;
-                }
                 self.record(Event::AnimEvent {
                     uid: self.instance_uid(id),
                 });

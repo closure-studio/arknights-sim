@@ -2,7 +2,7 @@ use super::*;
 use crate::engine::Panel;
 use crate::entity::{
     AbilityData, AbilityId, Attack, Body, Clip, Combat, Graphic, Mode, ModeEntry, Muzzle, Parabola,
-    Search, Shot, Track, TriggerId,
+    Refusal, Search, Shot, Track, TriggerId,
 };
 use std::sync::Arc;
 
@@ -31,6 +31,8 @@ pub(super) struct FighterData {
     /// Whether an enemy's graphic faces left until it is turned; an operator's deployment decides.
     left: Option<std::result::Result<bool, Problem>>,
     animations: Vec<Animation>,
+    /// Whether an animator has `_mixSettings`, which play another clip between two (26BBA48).
+    mixes: bool,
     /// By animation name, from the bake and spine records.
     clips: BTreeMap<String, ClipData>,
     /// The path of each `skeletonDataAsset` reference, and the asset it names.
@@ -665,6 +667,8 @@ impl FighterData {
                     Ok(rows) => self.animations.extend(rows),
                     Err(_) => self.reject("_animations", "require an array"),
                 }
+                let mixes = c.data.value("_mixSettings").and_then(Value::as_array);
+                self.mixes |= mixes.is_none_or(|settings| !settings.is_empty());
             }
             if c.name == "Spine.Unity.SkeletonAnimation"
                 && c.data.bits("timeScale").ok() != Some(1f32.to_bits())
@@ -711,6 +715,27 @@ impl FighterData {
             }
             _ => false,
         }
+    }
+    /// What a new state plays instead of the attack clip must have no event, which would reach the
+    /// listener of a cast that was cut:
+    /// - Idle in IDLE and COMBAT (2B713A8, 2B94CA8);
+    /// - Move in MOVE and at the exit, or Idle without that key (2B82258, 2B93F64-70);
+    /// - Stun, without which an enemy stops (2B955AC-650) and an operator plays Die (2B74B28-54);
+    /// - Die at death (2B930C4, 2B7209C).
+    fn check_replacements(&self) -> std::result::Result<(), Problem> {
+        if self.mixes {
+            return Err(("_mixSettings", "require none on a unit that attacks"));
+        }
+        let optional: &[_] = if self.basic {
+            &["Stun"]
+        } else {
+            &["Move", "Stun"]
+        };
+        let has = |key: &&&str| self.animations.iter().any(|a| a.key == **key);
+        let mut played = ["Idle", "Die"].iter().chain(optional.iter().filter(has));
+        let rule = "require one _animations row whose clip has no events on a unit that attacks";
+        let bad = played.find(|key| !self.eventless(key));
+        bad.map_or(Ok(()), |&key| Err((key, rule)))
     }
     fn clip_mut(&mut self, name: &str) -> &mut ClipData {
         self.clips.entry(name.into()).or_default()
@@ -878,7 +903,7 @@ impl PrefabData {
         for index in 1..self.fighters[key].modes.len() {
             let mode = self.slots_of(key, index, character);
             let mode = mode.and_then(|slots| add(index, graphic, slots));
-            slots.push(mode.map_err(Arc::new));
+            slots.push(mode.map_err(|error| Refusal(Arc::new(error))));
         }
         let modes = self.graph(key)?.modes.iter().zip(slots);
         Ok(Combat {
@@ -976,6 +1001,10 @@ impl PrefabData {
         if slots.hooked {
             let field = format!("_modes[{mode}]._animatorHooker");
             return Err(self.reject(key, &field, "require null, which keeps the animation keys"));
+        }
+        if attack.is_some() || combat.is_some() {
+            let problem = f.check_replacements();
+            problem.map_err(|(field, rule)| self.reject(key, field, rule))?;
         }
         Ok(Loaded {
             combat,

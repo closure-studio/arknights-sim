@@ -224,7 +224,7 @@ impl BattleController {
                 Phase::Start => {
                     phase = Phase::Spell;
                     Step::Child(wait_while_for_fixed_seconds_fp(
-                        move |b| !b.unit(id).abilities[ability.0].cast.unwrap().fired,
+                        move |b| b.unit(id).abilities[ability.0].listening,
                         duration,
                     ))
                 }
@@ -271,7 +271,6 @@ impl BattleController {
             routine,
             first,
             frame,
-            fired: false,
         });
         ability.listening = true;
         unit.playing = Some(Playing::start(ability.playback.motion(first)));

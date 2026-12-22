@@ -291,7 +291,9 @@ impl BattleController {
         if next.path_id == unit.modes[unit.mode].path_id {
             return Ok(false);
         }
-        next.slots.clone()?;
+        if let Err(refusal) = &next.slots {
+            return Err(refusal.0.clone());
+        }
         self.change_mode(id, mode);
         Ok(true)
     }

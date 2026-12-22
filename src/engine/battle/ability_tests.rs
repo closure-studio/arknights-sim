@@ -232,7 +232,7 @@ fn a_stunned_operator_that_loses_its_target_goes_idle_and_leaves_its_trigger_alo
     let is_target = |&id: &InstanceId| battle.instance_uid(id) == target;
     let target = battle.enemies().map(|(id, _)| id).find(is_target).unwrap();
     battle.finish_me(target, Reason::Death);
-    advance_until(&mut battle, |b| b.unit(id).abilities[0].cast.unwrap().fired);
+    advance_until(&mut battle, |b| !b.unit(id).abilities[0].listening);
     let lost = battle.fixed_frame_cnt() + 1;
     // The spell of the next P7 finds no target. The flag is set after the state poll of that tick
     // and cleared before the next.

@@ -268,6 +268,32 @@ fn a_stunned_operator_releases_all_and_blocks_none_until_it_is_back() {
 }
 
 #[test]
+fn a_stunned_operator_follows_the_native_timeline() {
+    // Native 55-a battle 3, UID 123 (Spot), with F1664 as F90: the flag is set for the poll of
+    // F1665 and cleared after that of F1695. The cut cast still listens, but the one of F1701 is
+    // of the same ability, so its event comes once. The period there is 36 ticks: it is ready
+    // before the search period of three ticks lets it search.
+    let (_root, data) = arena(NCBOW, |_| {});
+    let mut b = begin(&data, &[BLOCKER], None);
+    stun(&mut b, OPERATOR, 90, 121);
+    replay::advance_to(&mut b, 144);
+    let expected = [
+        (90, "1>2"),
+        (90, "cast"),
+        (91, "end 1"),
+        (91, "2>5"),
+        (91, "free all"),
+        (122, "5>1"),
+        (122, "block"),
+        (127, "1>2"),
+        (127, "cast"),
+        (143, "event"),
+        (144, "damage"),
+    ];
+    assert_log(&b, OPERATOR, 90, &expected);
+}
+
+#[test]
 fn a_ready_operator_attacks_one_tick_after_it_returns_to_idle() {
     let (_root, data) = arena(NCBOW, |_| {});
     // The enemy is stunned too, which keeps it on the tile. It can still be blocked.
