@@ -272,6 +272,43 @@ fn a_cooldown_counts_as_over_within_half_a_tick_less_the_tolerance() {
 }
 
 #[test]
+fn only_a_cast_as_long_as_its_period_ends_the_cooldown_within_half_a_tick() {
+    // The strike of F62 ends in F89 with 0.28 ticks of its period left. The clip is 1 s long, so
+    // `_maxAnimScale` is the longest cast in seconds: 1 leaves it as long as the period, the other
+    // makes it 0.14 ticks shorter, which MathUtil.Equals tells apart (306E3B8).
+    let seconds = |left: i64| (27 * 143_165_440 + left) as f32 / (1i64 << 32) as f32;
+    let (_root, data) = arena(NCBOW, attack_time(seconds(40_000_000)));
+    let casts = |cap: f32| {
+        let mut r = record("enemy", NCBOW);
+        let mut objects = r.as_array_mut().unwrap().iter_mut();
+        let strike = objects.find(|o| o[1] == MELEE).unwrap();
+        *field(strike, "_maxAnimScale") = json!(format!("{:08x}", cap.to_bits()));
+        let (_export, prefabs) = edited(&[NCBOW], "enemy", NCBOW, &r);
+        let records = fight(&data, &prefabs, &[(SPOT, 60, (1, 1), 2)], 120);
+        let story = story(&records, uid(&records, NCBOW)).into_iter();
+        let shown = story.filter(|(_, word)| ["cast", "end"].contains(word));
+        shown.collect::<Vec<_>>()
+    };
+    // The finish callback casts before the finish is recorded.
+    let at_once = [
+        (62, "cast"),
+        (89, "cast"),
+        (89, "end"),
+        (116, "cast"),
+        (116, "end"),
+    ];
+    assert_eq!(casts(1.), at_once);
+    let waits = [
+        (62, "cast"),
+        (89, "end"),
+        (91, "cast"),
+        (118, "end"),
+        (120, "cast"),
+    ];
+    assert_eq!(casts(seconds(20_000_000)), waits);
+}
+
+#[test]
 fn an_empty_combat_ability_is_rejected_on_an_enemy_that_can_be_blocked() {
     // The client casts it like any other (2B94E20, 268D79C).
     let walks = |motion: i32| {
@@ -638,6 +675,35 @@ fn a_malformed_animation_row_matters_only_if_the_unit_plays_it() {
         let reason = error("Combat", column, value).unwrap();
         let expected = format!("{NCBOW}.Combat: require animName, loop and speed");
         assert!(reason.contains(&expected), "{reason}");
+    }
+}
+
+#[test]
+fn a_looping_animation_row_needs_a_readable_speed_too() {
+    // `[animKey, animName, loop, speed, ...]`; Idle loops in the export.
+    let error = |key: &str, speed: Value| {
+        let mut r = record("enemy", NCBOW);
+        let mut objects = r.as_array_mut().unwrap().iter_mut();
+        let animator = objects.find(|o| o[1] == ANIMATOR).unwrap();
+        let mut rows = field(animator, "_animations")
+            .as_array_mut()
+            .unwrap()
+            .iter_mut();
+        let row = rows.find(|row| row[0] == key).unwrap();
+        (row[2], row[3]) = (json!(1), speed);
+        let (_export, data) = edited(&[NCBOW], "enemy", NCBOW, &r);
+        rejection(&data, NCBOW)
+    };
+    assert_eq!(error("Idle", json!("3f800000")), None);
+    let plain = "require one _animations row without loop at speed 1";
+    let readable = "require animName, loop and speed as in the schema";
+    for (key, speed, rule) in [
+        ("Idle", "bad", EVENTLESS),
+        ("Combat", "bad", readable),
+        ("Combat", "3f800000", plain),
+    ] {
+        let error = error(key, json!(speed)).unwrap();
+        assert!(error.contains(&format!("{NCBOW}.{key}: {rule}")), "{error}");
     }
 }
 
