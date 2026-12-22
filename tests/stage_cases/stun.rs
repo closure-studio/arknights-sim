@@ -117,6 +117,38 @@ fn a_stun_cuts_an_enemy_shot_at_any_point_and_its_cooldown_runs_on() {
 }
 
 #[test]
+fn a_cut_shot_still_listens_for_the_next_event_of_its_unit() {
+    let (_root, data) = arena(NCBOW, |_| {});
+    // Cut in the wind-up. The clip is gone with it, so nothing comes at F122.
+    let cut = [
+        (106, "1>2"),
+        (106, "cast"),
+        (111, "end 1"),
+        (111, "2>4"),
+        (117, "4>1"),
+    ];
+    // Another ability strikes: both receive its event, but only the strike acts on it.
+    let strike = [
+        (119, "block"),
+        (120, "1>3"),
+        (120, "cast"),
+        (135, "event"),
+        (135, "event"),
+        (136, "damage"),
+        (150, "end 0"),
+    ];
+    // The same ability shoots again: it is registered already and listens once.
+    let shot = [(179, "1>2"), (179, "cast"), (195, "event"), (196, "launch")];
+    let blocked = [BAIT, (SPOT, 118, (1, 1), 2)];
+    for (squad, end, then) in [(&blocked[..], 150, &strike[..]), (&[BAIT], 196, &shot)] {
+        let mut b = begin(&data, squad, None);
+        stun(&mut b, ENEMY, 110, 116);
+        replay::advance_to(&mut b, end);
+        assert_log(&b, ENEMY, 106, &[&cut, then].concat());
+    }
+}
+
+#[test]
 fn a_stunned_walker_keeps_its_velocity_and_steps_one_tick_after_the_return() {
     // Native 30-p50 battle 1, UID 49: 1>4 at F773 without a step, 4>1 at F804 still in place,
     // the first step at F805; the velocity never changes in between.

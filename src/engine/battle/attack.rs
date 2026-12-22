@@ -3,7 +3,7 @@ use crate::engine::{
     EnemyState, Fp, InstanceId, ObjectPtr, Panel, Routine, Step, wait_for_fixed_seconds_fp,
     wait_while_for_fixed_seconds_fp,
 };
-use crate::entity::{AbilityId, Cast, Character, Playback, Search};
+use crate::entity::{Ability, AbilityId, Cast, Character, Playback, Playing, Search};
 use crate::trace::Event;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -35,7 +35,7 @@ impl BattleController {
             if change.1 == Character::STUN {
                 self.interrupt(id);
             }
-            self.record_state(id, change);
+            self.change_state(id, change);
         } else if c.acts() {
             self.act(id, false);
         }
@@ -59,7 +59,7 @@ impl BattleController {
             if change.1 == EnemyState::Stun as i32 {
                 self.interrupt(id);
             }
-            self.record_state(id, change);
+            self.change_state(id, change);
         }
         if let Some((ability, target)) = attack {
             self.cast(id, ability, target, true);
@@ -195,7 +195,7 @@ impl BattleController {
             (ability, target, change)
         };
         if let Some(change) = change {
-            self.record_state(id, change);
+            self.change_state(id, change);
         }
         if let Some(target) = target {
             self.cast(id, ability, target, entered);
@@ -229,6 +229,7 @@ impl BattleController {
                     ))
                 }
                 Phase::Spell => {
+                    battle.unit_mut(id).abilities[ability.0].listening = false;
                     let Some(target) = ptr.lock(battle).filter(|&t| battle.valid_target(t)) else {
                         battle.end_cast(id, ability, End::Lost);
                         return Step::Done;
@@ -237,10 +238,11 @@ impl BattleController {
                         uid,
                         target: battle.instance_uid(target),
                     });
-                    let ability = &battle.unit(id).abilities[ability.0];
-                    if let Some(shot) = ability.playback.motion(first).shot.clone() {
+                    let unit = battle.unit(id);
+                    let Ability { playback, cast, .. } = &unit.abilities[ability.0];
+                    if let Some(shot) = playback.motion(cast.unwrap().first).shot.clone() {
                         // Its mount points are those of the last P9.
-                        let time = ability.cast.unwrap().elapsed;
+                        let time = unit.playing.expect("a cast plays its clip").elapsed;
                         battle.launch(id, target, shot, time);
                     } else {
                         battle.damage(
@@ -263,13 +265,16 @@ impl BattleController {
         );
         // The event waiter yields before its first predicate check.
         let frame = self.fixed_frame_cnt();
-        self.unit_mut(id).abilities[ability.0].cast = Some(Cast {
+        let unit = self.unit_mut(id);
+        let ability = &mut unit.abilities[ability.0];
+        ability.cast = Some(Cast {
             routine,
             first,
             frame,
-            elapsed: 0.,
             fired: false,
         });
+        ability.listening = true;
+        unit.playing = Some(Playing::start(ability.playback.motion(first)));
         self.record(Event::Cast {
             uid,
             target: self.instance_uid(target),
@@ -303,7 +308,8 @@ impl BattleController {
             c.face(c.face_to, true);
         }
     }
-    /// CleanupForNextCast (268AEE8) stops this ability's sole routine and forgets the cast.
+    /// CleanupForNextCast (268AEE8) stops this ability's sole routine and forgets the cast. Its
+    /// clip plays on and its listener stays.
     fn cleanup(&mut self, id: InstanceId, ability: AbilityId) {
         let cast = self.unit_mut(id).abilities[ability.0].cast.take();
         let routine = cast.expect("only a running cast ends").routine;

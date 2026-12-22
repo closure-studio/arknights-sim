@@ -114,6 +114,10 @@ pub enum LoadError {
     },
 }
 
+/// Nothing changes an error once it is made, so a panic cannot leave one half-changed. A battle holds
+/// the reasons against the modes it cannot execute.
+impl std::panic::RefUnwindSafe for LoadError {}
+
 impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

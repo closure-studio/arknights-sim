@@ -83,7 +83,7 @@ fn begin(data: &GameData, prefabs: &PrefabData, squad: &[Deploy<'_>]) -> BattleC
 
 fn switch(b: &mut BattleController, uid: u32, mode: usize) -> bool {
     let id = find(b, uid);
-    b.switch_mode(id, mode)
+    b.switch_mode(id, mode).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// `character` with a second mode: the attack, trigger and selector of Spot.
@@ -118,7 +118,8 @@ fn with_melee(character: &str, edit: impl Fn(&mut Value)) -> (Root, PrefabData) 
     edited(&enemies, "character", character, &r)
 }
 
-/// The story of a cast of the old mode, cut after tick `on`, and that of the new mode.
+/// The story of a cast of the old mode, cut after tick `on`, and that of the new mode. If the old
+/// one still waited for its event, it receives the first one of the new mode too.
 fn story<'a>(
     old: &[(u32, &'a str)],
     on: u32,
@@ -130,7 +131,11 @@ fn story<'a>(
     let kept = |&&(frame, word): &&(u32, &str)| frame <= on || (word == "damage" && flies);
     let mut story: Vec<_> = old.iter().filter(kept).copied().collect();
     story.extend((interrupt == 1).then_some((on, "end 1")));
-    story.extend(new.iter().map(|&(after, word)| (on + after, word)));
+    let waits = !story.iter().any(|&(_, word)| word == "event");
+    for &(after, word) in new {
+        let times = if word == "event" && waits { 2 } else { 1 };
+        story.extend(vec![(on + after, word); times]);
+    }
     story.sort_by_key(|&(frame, _)| frame);
     story
 }
@@ -197,7 +202,7 @@ fn a_switch_acts_at_once_in_every_phase_of_a_tick() {
         let mut b = b.clone();
         b.on_tick(|b, event| {
             if event == at {
-                assert!(b.switch_mode(id, 1));
+                assert!(b.switch_mode(id, 1).unwrap());
             }
         });
         replay::advance_to(&mut b, 126);
@@ -242,6 +247,10 @@ fn an_operator_attacks_on_with_the_new_mode_and_keeps_what_it_holds() {
             (on + 18, "damage"),
             (on + 34, "end 0"),
         ]);
+        if old.is_none() {
+            // The first cast still listens.
+            expected.insert(3, (on + 17, "event"));
+        }
         assert_log(&b, OPERATOR, 90, &expected);
     }
 
@@ -388,7 +397,8 @@ fn a_trigger_keeps_its_deadline_across_switches() {
 #[test]
 fn an_ability_of_both_modes_is_detached_and_ready_again() {
     let (_root, data) = arena(NCBOW, |_| {});
-    // The second mode swaps the slots of the first.
+    // The second mode swaps the slots of the first. The shot that never got its event listens too
+    // when the strike gets one, but only once when it is cast again itself.
     let (_export, prefabs) = ncbow(1, [SHOOT, STRIKE, TRIGGER]);
     let mut b = begin(&data, &prefabs, &[BAIT, (SPOT, 118, (1, 1), 2)]);
     replay::advance_to(&mut b, 114);
@@ -403,6 +413,7 @@ fn an_ability_of_both_modes_is_detached_and_ready_again() {
         (116, "1>2"),
         (116, "cast"),
         (119, "block"),
+        (131, "event"),
         (131, "event"),
         (132, "damage"),
         (146, "end 0"),
@@ -449,7 +460,7 @@ fn a_stunned_unit_decides_again_with_the_mode_it_was_switched_to() {
     let id = find(&b, ENEMY);
     b.set_stunned(id, true);
     replay::advance_to(&mut b, 115);
-    assert!(b.switch_mode(id, 1));
+    assert!(b.switch_mode(id, 1).unwrap());
     replay::advance_to(&mut b, 120);
     let (_, enemy) = b.enemies().next().unwrap();
     assert_eq!(enemy.state(), Some(EnemyState::Stun));
@@ -465,16 +476,92 @@ fn a_stunned_unit_decides_again_with_the_mode_it_was_switched_to() {
         (122, "1>2"),
         (122, "cast"),
         (137, "event"),
+        (137, "event"),
         (138, "launch"),
     ];
     assert_log(&b, ENEMY, 106, &expected);
 }
 
-/// The message of the panic.
+#[test]
+fn an_old_clip_plays_on_until_the_state_starts_another() {
+    let (_root, data) = arena(NCBOW, |_| {});
+    let (_export, prefabs) = ncbow(1, COPIES);
+    let mut b = begin(&data, &prefabs, &[BAIT]);
+    replay::advance_to(&mut b, 121);
+    // The event is due at the end of F122.
+    let id = find(&b, ENEMY);
+    for (index, phase) in Phase::ALL.into_iter().enumerate() {
+        let mut b = b.clone();
+        b.on_tick(|b, event| {
+            if event == TickEvent::Phase(phase) {
+                assert!(b.switch_mode(id, 1).unwrap());
+            }
+        });
+        replay::advance_to(&mut b, 141);
+        let expected = if index < 3 {
+            // The poll of F122 goes to MOVE, whose clip has no event.
+            vec![
+                (122, "end 1"),
+                (122, "2>1"),
+                (123, "1>2"),
+                (123, "cast"),
+                (138, "event"),
+                (138, "event"),
+                (139, "launch"),
+            ]
+        } else {
+            let mut expected = vec![(122, "end 1"), (122, "event")];
+            // The event comes in phase 9.
+            if index > 9 {
+                expected.reverse();
+            }
+            expected.extend([
+                (123, "2>1"),
+                (124, "1>2"),
+                (124, "cast"),
+                (139, "event"),
+                (140, "launch"),
+            ]);
+            expected
+        };
+        assert_log(&b, ENEMY, 122, &expected);
+    }
+}
+
+#[test]
+fn a_second_index_of_one_mode_is_that_mode() {
+    let (_root, data) = arena(NCBOW, |_| {});
+    let mut r = record("enemy", NCBOW);
+    let first = mode0(&mut r)[0].as_i64().unwrap();
+    copy(&mut r, first, MODE);
+    let mut objects = r.as_array_mut().unwrap().iter_mut();
+    let unit = objects.find(|o| o[1] == "Torappu.Battle.Enemy").unwrap();
+    *field(unit, "_modes") = json!([[0, first], [0, first], [0, MODE], [0, MODE]]);
+    let (_export, prefabs) = edited(&[NCBOW], "enemy", NCBOW, &r);
+    let mut b = begin(&data, &prefabs, &[BAIT]);
+    replay::advance_to(&mut b, 114);
+    let trace = b.trace().unwrap().to_vec();
+    assert!(!switch(&mut b, ENEMY, 1));
+    // An equal copy is another mode.
+    assert!(switch(&mut b, ENEMY, 2) && !switch(&mut b, ENEMY, 3) && !switch(&mut b, ENEMY, 2));
+    assert!(switch(&mut b, ENEMY, 1) && !switch(&mut b, ENEMY, 0));
+    // Its abilities are those of the first mode, whose flag is clear.
+    assert_eq!(b.trace().unwrap(), trace);
+    replay::advance_to(&mut b, 116);
+    assert_log(&b, ENEMY, 107, &[(115, "2>1"), (116, "1>2"), (116, "cast")]);
+}
+
+/// The reason for refusing a mode, which leaves the unit as it was.
 fn refused(b: &mut BattleController, uid: u32, mode: usize) -> String {
     let id = find(b, uid);
-    let call = AssertUnwindSafe(|| b.switch_mode(id, mode));
-    *catch_unwind(call).unwrap_err().downcast().unwrap()
+    let mut plain = b.clone();
+    let reason = b.switch_mode(id, mode).unwrap_err().to_string();
+    let end = b.fixed_frame_cnt() + 60;
+    for battle in [&mut *b, &mut plain] {
+        replay::advance_to(battle, end);
+    }
+    assert!(b.trace() == plain.trace());
+    reason
 }
 
 #[test]

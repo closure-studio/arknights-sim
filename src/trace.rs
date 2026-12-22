@@ -400,7 +400,8 @@ events! {
 
 impl Event {
     /// The row of an enemy's state change. References hold only changes that touch ATTACK 2,
-    /// COMBAT 3, STUN 4 or DEAD 5; the `state` of the `tick` rows shows the others.
+    /// COMBAT 3, STUN 4 or DEAD 5; the `state` of the `tick` rows shows the others. REACH_EXIT 7
+    /// is never in a `tick` row: the enemy leaves it for -1 before its row is written.
     pub fn enemy_state(uid: u32, from: i32, to: i32) -> Option<Self> {
         let kept = |state| (2..=5).contains(&state);
         (kept(from) || kept(to)).then_some(Self::EnemyState { uid, from, to })

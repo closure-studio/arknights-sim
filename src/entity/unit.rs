@@ -1,6 +1,7 @@
-use super::ability::{Ability, AbilityData, AbilityId, Mode, Search, Trigger};
+use super::ability::{Ability, AbilityData, AbilityId, Mode, Playing, Search, Trigger};
 use crate::engine::{Fp, InstanceId, PlayerSide};
 use crate::math::{Vec2, norm};
+use crate::stage::LoadError;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,16 +58,21 @@ pub(crate) struct Body {
 #[derive(Clone)]
 pub(crate) struct Combat {
     pub body: Body,
-    /// One per distinct path ID over all modes, which refer to them by index. A rejected mode may
-    /// leave some that nothing refers to.
+    /// One per distinct path ID over all modes, which refer to them by index.
     pub abilities: Vec<AbilityData>,
     pub triggers: Vec<Search>,
-    pub modes: Modes,
+    pub modes: Vec<ModeEntry>,
     /// The side its graphic faces until it is turned.
     pub left: bool,
 }
-/// In `_modes` order; `Err` says why a run cannot execute the mode. Mode 0 always is executable.
-pub(crate) type Modes = Vec<Result<Mode, Arc<str>>>;
+/// One entry of `_modes`.
+#[derive(Clone)]
+pub(crate) struct ModeEntry {
+    /// Entries with the same one are the same mode.
+    pub path_id: i64,
+    /// Why a run cannot execute the mode, which is never the case for the first entry.
+    pub slots: Result<Mode, Arc<LoadError>>,
+}
 
 /// BObject.sideType: one side, never a selector or block mask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,11 +101,12 @@ pub(crate) struct Unit {
     pub abilities: Vec<Ability>,
     pub triggers: Vec<Trigger>,
     /// Without a squad, only an empty mode 0.
-    pub modes: Modes,
+    pub modes: Vec<ModeEntry>,
     /// Index of the current mode, the only one whose abilities are attached.
     pub mode: usize,
     /// Entity.isStunned (27B1394), polled by the state machine and by blocking.
     pub stunned: bool,
+    pub playing: Option<Playing>,
     pub left: bool,
     pub back: bool,
 }
@@ -130,7 +137,13 @@ impl Unit {
     ) -> Self {
         let (body, abilities, triggers, modes, left) = match combat {
             Some(c) => (Some(c.body), c.abilities, c.triggers, c.modes, c.left),
-            None => (None, vec![], vec![], vec![Ok(Mode::default())], false),
+            None => {
+                let empty = ModeEntry {
+                    path_id: 0,
+                    slots: Ok(Mode::default()),
+                };
+                (None, vec![], vec![], vec![empty], false)
+            }
         };
         let abilities = abilities.into_iter();
         let trigger = |search| Trigger {
@@ -148,6 +161,7 @@ impl Unit {
             modes,
             mode: 0,
             stunned: false,
+            playing: None,
             left,
             back: false,
         }
@@ -162,6 +176,7 @@ impl Unit {
     /// The slots of the current mode.
     pub fn slots(&self) -> Mode {
         *self.modes[self.mode]
+            .slots
             .as_ref()
             .expect("only an executable mode becomes current")
     }

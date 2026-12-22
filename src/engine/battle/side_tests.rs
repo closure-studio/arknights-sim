@@ -196,9 +196,9 @@ fn operators_ignore_non_enemy_decoys_and_block_and_attack_the_enemy() {
         let combat = run.enemies[decoy_index].combat.as_mut().unwrap();
         if !armed {
             combat.abilities.clear();
-            combat.modes = vec![Ok(Default::default())];
+            combat.modes[0].slots = Ok(Default::default());
         }
-        let mode = combat.modes[0].as_ref().unwrap();
+        let mode = combat.modes[0].slots.as_ref().unwrap();
         assert_eq!(mode.combat.is_some(), armed);
         let mut battle = start(run);
         let ([decoy, enemy], operators) = uids(&mut battle);
@@ -229,7 +229,7 @@ fn moving_unit_attacks_operators_only_from_the_opposite_side() {
                 ground_only: true,
                 air_first: false,
             });
-            let mode = combat.modes[0].as_mut().unwrap();
+            let mode = combat.modes[0].slots.as_mut().unwrap();
             mode.attack = mode.combat.map(|ability| (ability, TriggerId(0)));
             spec.radius = Some(1.5);
             spec.panel.0[Panel::HP] = Fp::from(100_000).raw_value();

@@ -1,8 +1,8 @@
 use super::*;
 use crate::engine::Panel;
 use crate::entity::{
-    AbilityData, AbilityId, Attack, Body, Clip, Combat, Graphic, Mode, Muzzle, Parabola, Search,
-    Shot, Track, TriggerId,
+    AbilityData, AbilityId, Attack, Body, Clip, Combat, Graphic, Mode, ModeEntry, Muzzle, Parabola,
+    Search, Shot, Track, TriggerId,
 };
 use std::sync::Arc;
 
@@ -82,21 +82,21 @@ impl<T> Default for Interned<T> {
     }
 }
 impl<T> Interned<T> {
-    /// The index of the component `path`, which `read` adds if it is a new one.
-    fn index(&mut self, path: i64, read: impl FnOnce() -> Result<T>) -> Result<usize> {
-        if let Some(index) = self.paths.iter().position(|&p| p == path) {
-            return Ok(index);
-        }
-        self.values.push(read()?);
-        self.paths.push(path);
-        Ok(self.paths.len() - 1)
+    /// The index of the component `path`, which is added if it is a new one.
+    fn index(&mut self, (path, value): (i64, T)) -> usize {
+        let known = self.paths.iter().position(|&p| p == path);
+        known.unwrap_or_else(|| {
+            self.values.push(value);
+            self.paths.push(path);
+            self.paths.len() - 1
+        })
     }
 }
-/// What the modes read so far refer to.
-#[derive(Default)]
-struct Known {
-    abilities: Interned<AbilityData>,
-    triggers: Interned<Search>,
+/// The components that the slots of one mode refer to, each with its path ID.
+pub(in crate::stage) struct Loaded {
+    combat: Option<(i64, AbilityData)>,
+    attack: Option<(i64, AbilityData)>,
+    search: Option<(i64, Search)>,
 }
 struct Slotted {
     path_id: i64,
@@ -857,24 +857,40 @@ impl PrefabData {
         &self,
         key: &str,
         character: bool,
-        admit: impl Fn(usize, Mode, &[AbilityData]) -> Result<()>,
+        admit: impl Fn(usize, &Loaded) -> Result<()>,
     ) -> Result<Combat> {
-        let mut known = Known::default();
-        let mut load = |index| {
-            let mode = self.mode(key, index, character, &mut known)?;
-            admit(index, mode, &known.abilities.values)?;
-            Ok(mode)
+        let mut abilities = Interned::default();
+        let mut triggers = Interned::default();
+        let mut add = |index, graphic, slots| -> Result<Mode> {
+            let mode = self.read(key, index, graphic, slots)?;
+            admit(index, &mode)?;
+            let mut ability = |slot| AbilityId(abilities.index(slot));
+            let attack = mode.attack.map(&mut ability);
+            let trigger = mode.search.map(|search| TriggerId(triggers.index(search)));
+            Ok(Mode {
+                combat: mode.combat.map(ability),
+                attack: attack.zip(trigger),
+            })
         };
-        let mut modes = vec![Ok(load(0)?)];
+        let first = self.slots_of(key, 0, character)?;
+        let (graphic, body, left) = self.stand(key)?;
+        let mut slots = vec![Ok(add(0, graphic, first)?)];
         for index in 1..self.fighters[key].modes.len() {
-            modes.push(load(index).map_err(|e: LoadError| e.to_string().into()));
+            let mode = self.slots_of(key, index, character);
+            let mode = mode.and_then(|slots| add(index, graphic, slots));
+            slots.push(mode.map_err(Arc::new));
         }
-        let (_, body, left) = self.stand(key)?;
+        let modes = self.graph(key)?.modes.iter().zip(slots);
         Ok(Combat {
             body,
-            abilities: known.abilities.values,
-            triggers: known.triggers.values,
-            modes,
+            modes: modes
+                .map(|(mode, slots)| ModeEntry {
+                    path_id: mode.path_id,
+                    slots,
+                })
+                .collect(),
+            abilities: abilities.values,
+            triggers: triggers.values,
             left,
         })
     }
@@ -886,7 +902,9 @@ impl PrefabData {
         mode: usize,
         character: bool,
     ) -> Result<()> {
-        self.mode(key, mode, character, &mut Known::default())?;
+        let slots = self.slots_of(key, mode, character)?;
+        let (graphic, ..) = self.stand(key)?;
+        self.read(key, mode, graphic, slots)?;
         Ok(())
     }
 
@@ -913,13 +931,13 @@ impl PrefabData {
         Ok((graphic, body, left.unwrap_or(false)))
     }
 
-    fn mode(&self, key: &str, mode: usize, character: bool, known: &mut Known) -> Result<Mode> {
+    /// The slots of `mode`, if a run with a squad casts from them.
+    fn slots_of(&self, key: &str, mode: usize, character: bool) -> Result<&Slots> {
         let slots = if character {
             self.check_operator(key, mode)?
         } else {
             self.check_combat(key, mode)?
         };
-        let f = &self.fighters[key];
         match (&slots.combat, &slots.attack) {
             // An operator casts from its Attack slot only, so another ability would never run.
             (Some(c), Some(a)) if character && c.path_id != a.path_id => {
@@ -935,49 +953,44 @@ impl PrefabData {
             }
             _ => (),
         }
-        let (graphic, ..) = self.stand(key)?;
-        let mut ability = |slot: &str, used: &Option<Slotted>| -> Result<Option<AbilityId>> {
+        Ok(slots)
+    }
+
+    /// The components that `slots`, those of `mode`, refer to.
+    fn read(&self, key: &str, mode: usize, graphic: &Graphic, slots: &Slots) -> Result<Loaded> {
+        let f = &self.fighters[key];
+        let ability = |slot: &str, used: &Option<Slotted>| -> Result<_> {
             let used = used.as_ref();
             let Some((path, basic)) = used.and_then(|s| Some((s.path_id, s.basic.as_ref()?)))
             else {
                 return Ok(None);
             };
-            let read = || {
-                Ok(AbilityData {
-                    attack: self.attack(key, slot, f, graphic, basic)?,
-                    interrupt_on_detach: basic.interrupt_on_detach,
-                })
+            let data = AbilityData {
+                attack: self.attack(key, slot, f, graphic, basic)?,
+                interrupt_on_detach: basic.interrupt_on_detach,
             };
-            Ok(Some(AbilityId(known.abilities.index(path, read)?)))
+            Ok(Some((path, data)))
         };
         let attack = ability("_attack", &slots.attack)?;
         let combat = ability("_combat", &slots.combat)?;
-        let trigger = slots.search.map(|(path, search)| {
-            let index = known.triggers.index(path, || Ok(search))?;
-            Ok(TriggerId(index))
-        });
-        let trigger = trigger.transpose()?;
         if slots.hooked {
             let field = format!("_modes[{mode}]._animatorHooker");
             return Err(self.reject(key, &field, "require null, which keeps the animation keys"));
         }
-        Ok(Mode {
+        Ok(Loaded {
             combat,
-            attack: attack.zip(trigger),
+            attack,
+            search: slots.search,
         })
     }
 
     /// Whether `mode` plays each event before its end animation at the attack time of `panel`.
-    pub(in crate::stage) fn check_end(
-        &self,
-        key: &str,
-        mode: Mode,
-        abilities: &[AbilityData],
-        panel: Panel,
-    ) -> Result<()> {
-        let attack = mode.attack.map(|(id, _)| id);
-        for (slot, id) in [("_attack", attack), ("_combat", mode.combat)] {
-            if id.is_some_and(|id| abilities[id.0].attack.ends_before_event(panel)) {
+    pub(in crate::stage) fn check_end(&self, key: &str, mode: &Loaded, panel: Panel) -> Result<()> {
+        for (slot, ability) in [("_attack", &mode.attack), ("_combat", &mode.combat)] {
+            if ability
+                .as_ref()
+                .is_some_and(|(_, a)| a.attack.ends_before_event(panel))
+            {
                 let rule = "require OnAttack before the end animation starts at this attack time";
                 return Err(self.reject(key, &format!("{slot}._endAnim"), rule));
             }

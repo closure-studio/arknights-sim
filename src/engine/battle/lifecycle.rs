@@ -33,17 +33,17 @@ impl BattleController {
                 });
                 self.interrupt(id);
                 let [dead, finished] = self.enemy_mut(id).die();
-                self.record_state(id, dead);
+                self.change_state(id, dead);
                 self.release(id);
                 self.record(Event::Die { uid });
-                self.record_state(id, finished);
+                self.change_state(id, finished);
                 self.on_unit_destroyed(id);
             }
             Reason::ReachExit => {
                 self.interrupt(id);
                 let (stage, enemy) = self.stage_and_enemy(id);
                 let exit = enemy.exit(stage);
-                self.record_state(id, exit);
+                self.change_state(id, exit);
                 self.release(id);
                 self.on_unit_destroyed(id);
                 let enemy = self.enemy(id);
@@ -74,13 +74,13 @@ impl BattleController {
         let (card, from) = (c.card, c.state());
         match reason {
             Reason::Death => {
-                self.record_state(id, (from, Character::DEAD));
+                self.change_state(id, (from, Character::DEAD));
                 self.release_all(id);
                 self.record(Event::Die { uid });
-                self.record_state(id, (Character::DEAD, Unit::FINISHED));
+                self.change_state(id, (Character::DEAD, Unit::FINISHED));
             }
             Reason::Withdraw => {
-                self.record_state(id, (from, Unit::FINISHED));
+                self.change_state(id, (from, Unit::FINISHED));
                 self.release_all(id);
             }
             Reason::ReachExit => unreachable!("only enemies reach the exit"),
@@ -88,8 +88,12 @@ impl BattleController {
         self.return_card(card);
     }
 
-    /// The one writer of unit state rows; `to` = -1 once finished.
-    pub(super) fn record_state(&mut self, id: InstanceId, (from, to): (i32, i32)) {
+    /// Every state change passes here; `to` = -1 once finished. The state entered ends the attack
+    /// clip: it plays Idle (2B94CA8, 2B713A8), Move (2B91B10), Stun or no animation at all (2B955E0,
+    /// 2B95650), Die (2B930C4) or leaves through the exit (2B93BC4), all without OnAttack. ATTACK
+    /// plays nothing before its cast.
+    pub(super) fn change_state(&mut self, id: InstanceId, (from, to): (i32, i32)) {
+        self.unit_mut(id).playing = None;
         let uid = self.instance_uid(id);
         let event = if self.is_enemy(id) {
             Event::enemy_state(uid, from, to)

@@ -371,15 +371,17 @@ impl BattleController {
             return;
         }
         let dt = self.delta_play_time();
+        let unit = self.unit_mut(id);
+        if !unit.playing.as_mut().is_some_and(|clip| clip.step(dt)) {
+            return;
+        }
+        // Emit calls every listener once (9A2D70C), also one whose cast is gone.
         for index in 0..self.unit(id).abilities.len() {
             let ability = &mut self.unit_mut(id).abilities[index];
-            let Some(cast) = ability.cast.as_mut() else {
-                continue;
-            };
-            let motion = ability.playback.motion(cast.first);
-            cast.elapsed += dt * motion.speed;
-            if !cast.fired && cast.elapsed > motion.event {
-                cast.fired = true;
+            if std::mem::take(&mut ability.listening) {
+                if let Some(cast) = &mut ability.cast {
+                    cast.fired = true;
+                }
                 self.record(Event::AnimEvent {
                     uid: self.instance_uid(id),
                 });

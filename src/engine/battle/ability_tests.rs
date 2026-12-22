@@ -1,7 +1,7 @@
 use super::side_tests::{DATA, advance_until, events, find, mixed, start, targets, template};
 use super::*;
 use crate::engine::{EnemyState, InstanceId, TickEvent};
-use crate::entity::BattleSide;
+use crate::entity::{Action, Attack, BattleSide, ModeEntry};
 use crate::stage::{GridPosition, Input, Member, Operation};
 
 const SLIME: &str = "enemy_1007_slime";
@@ -54,7 +54,7 @@ fn slots_of_one_component_share_an_ability_and_the_selector_sets_the_rules() {
     let enemy = |run: &Run, key| run.enemies[template(run, key)].combat.clone().unwrap();
     let slime = enemy(&load("main_00-01", &[(SPOT, 160, (2, 2), 1)]), SLIME);
     assert_eq!(slime.abilities.len(), 1);
-    let mode = |combat: &crate::entity::Combat| *combat.modes[0].as_ref().unwrap();
+    let mode = |combat: &crate::entity::Combat| *combat.modes[0].slots.as_ref().unwrap();
     assert!(mode(&slime).combat.is_some() && mode(&slime).attack.is_none());
     let mocock = enemy(&run, MOCOCK);
     assert_eq!(mocock.abilities.len(), 1);
@@ -269,7 +269,9 @@ fn only_the_abilities_of_the_current_mode_count_down() {
     let slime = template(&run, SLIME);
     let modes = &mut run.enemies[slime].combat.as_mut().unwrap().modes;
     // The second mode has nothing, the third the same ability as the first.
-    modes.extend([Ok(Default::default()), modes[0].clone()]);
+    let first = modes[0].slots.clone();
+    let entry = |path_id, slots| ModeEntry { path_id, slots };
+    modes.extend([entry(1, Ok(Default::default())), entry(2, first)]);
     let mut battle = start(run);
     let casting = |b: &BattleController| {
         let mut ids = b.enemies().map(|(id, _)| id);
@@ -281,18 +283,18 @@ fn only_the_abilities_of_the_current_mode_count_down() {
     let left = |b: &BattleController| b.unit(id).abilities[0].cooldown;
 
     let mut idle = battle.clone();
-    assert!(idle.switch_mode(id, 1));
+    assert!(idle.switch_mode(id, 1).unwrap());
     let before = left(&idle);
     assert!(before > Fp::EN5);
     for _ in 0..10 {
         idle.on_tick(|_, _| {});
         assert_eq!(left(&idle), before);
     }
-    assert!(idle.switch_mode(id, 0));
+    assert!(idle.switch_mode(id, 0).unwrap());
     assert_eq!(left(&idle), Fp::from(0));
 
     // Also one that both modes have: its cast is gone and it strikes again.
-    assert!(battle.switch_mode(id, 2));
+    assert!(battle.switch_mode(id, 2).unwrap());
     assert!(casting(&battle) != Some(id) && battle.unit(id).abilities[0].ready());
     battle.on_tick(|_, _| {});
     let ability = &battle.unit(id).abilities[0];
@@ -310,14 +312,17 @@ fn only_the_abilities_of_the_current_mode_count_down() {
 fn a_switch_shows_the_front_of_an_operator_that_last_looked_sideways() {
     let mut run = load("main_04-02", &[(RANG, 400, (2, 2), 0)]);
     let modes = &mut run.squad[0].combat.modes;
-    modes.push(modes[0].clone());
+    modes.push(ModeEntry {
+        path_id: 1,
+        ..modes[0].clone()
+    });
     let mut battle = start(run);
     let operator = |b: &BattleController| b.operators().next().map(|(id, _)| id);
     advance_until(&mut battle, |b| operator(b).is_some());
     let id = operator(&battle).unwrap();
     let back = |b: &BattleController| b.unit(id).back;
     // Deployed upwards, it shows its back, and a switch leaves that.
-    assert!(back(&battle) && battle.switch_mode(id, 1) && back(&battle));
+    assert!(back(&battle) && battle.switch_mode(id, 1).unwrap() && back(&battle));
 
     // A cast at a target beside it turns it left or right only.
     let sideways = |b: &BattleController| {
@@ -327,12 +332,71 @@ fn a_switch_shows_the_front_of_an_operator_that_last_looked_sideways() {
     advance_until(&mut battle, sideways);
     assert!(back(&battle));
     let left = battle.unit(id).left;
-    assert!(battle.switch_mode(id, 0));
+    assert!(battle.switch_mode(id, 0).unwrap());
     assert!(!back(&battle) && battle.unit(id).left == left);
 
     // IDLE turns it back up.
-    advance_until(&mut battle, |b| {
-        b.character(id).action == crate::entity::Action::Idle
-    });
+    advance_until(&mut battle, |b| b.character(id).action == Action::Idle);
     assert!(back(&battle));
+}
+
+#[test]
+fn an_operator_goes_idle_the_way_it_was_deployed_unless_it_blocks() {
+    // Deployed to the left, with the slime held on its right.
+    let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 3)]);
+    let modes = &mut run.squad[0].combat.modes;
+    modes.push(ModeEntry {
+        path_id: 1,
+        ..modes[0].clone()
+    });
+    let mut battle = start(run);
+    let spot = |b: &BattleController| b.operators().next().map(|(id, _)| id);
+    let casting = |b: &BattleController| {
+        let id = spot(b)?;
+        b.unit(id).abilities[0].cast.map(|_| id)
+    };
+    advance_until(&mut battle, |b| casting(b).is_some());
+    let id = casting(&battle).unwrap();
+    assert!(!battle.unit(id).left && !battle.character(id).blocked.is_empty());
+
+    // The trigger is not due after the switch, so it goes idle and looks on at what it holds.
+    let mut held = battle.clone();
+    let first = held.character(id).blocked[0];
+    assert!(held.switch_mode(id, 2).unwrap());
+    held.on_tick(|_, _| {});
+    assert!(held.character(id).action == Action::Idle && !held.unit(id).left);
+    assert_eq!(held.character(id).blocked[0], first);
+
+    // Once its cast ends with nothing left to hold it turns back.
+    for enemy in battle.character(id).blocked.clone() {
+        battle.finish_me(enemy, Reason::Death);
+    }
+    assert!(!battle.unit(id).left);
+    advance_until(&mut battle, |b| b.character(id).action == Action::Idle);
+    assert!(battle.character(id).blocked.is_empty() && battle.unit(id).left);
+}
+
+#[test]
+fn a_cast_that_has_waited_in_vain_no_longer_listens() {
+    let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 1)]);
+    let slime = template(&run, SLIME);
+    let abilities = &mut run.enemies[slime].combat.as_mut().unwrap().abilities;
+    // The event comes with the end of the cast, a tick after the wait for it has run out.
+    let Attack::Own { clip, .. } = &mut abilities[0].attack else {
+        panic!("the slime plays its own clip");
+    };
+    clip.event = clip.duration;
+    let mut battle = start(run);
+    let count = |b: &BattleController| {
+        let slimes =
+            |uid: u32| events(b).any(|e| matches!(e, Event::Spawn { uid: u, .. } if *u == uid));
+        let effects = events(b).filter(|e| matches!(e, Event::Effect { uid, .. } if slimes(*uid)));
+        let received = events(b).filter(|e| matches!(e, Event::AnimEvent { uid } if slimes(*uid)));
+        (effects.count(), received.count())
+    };
+    advance_until(&mut battle, |b| count(b).0 > 0);
+    for _ in 0..5 {
+        battle.on_tick(|_, _| {});
+    }
+    assert_eq!(count(&battle), (1, 0));
 }

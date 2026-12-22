@@ -218,7 +218,11 @@ fn operator(
     if m.favor < 0 {
         return Err(fail("favor", "require nonnegative trust points"));
     }
-    let slots = |mode, _, _: &_| check_slots(m, &unit.modes, mode, file);
+    let slots = |mode, _: &_| match mode {
+        // Checked above, before what is unresolved.
+        0 => Ok(()),
+        _ => check_slots(m, &unit.modes, mode, file),
+    };
     let combat = p.combat(&m.character, true, slots)?;
     Ok(Operator {
         member: m.clone(),
@@ -407,9 +411,8 @@ impl Run {
                 let panel = panel(enemy.attributes);
                 let combat = (!squad.is_empty())
                     .then(|| {
-                        prefabs.combat(key, false, |_, mode, abilities| {
-                            prefabs.check_end(key, mode, abilities, panel)
-                        })
+                        let ends = |_, mode: &_| prefabs.check_end(key, mode, panel);
+                        prefabs.combat(key, false, ends)
                     })
                     .transpose()?;
                 Ok(EnemySpec {

@@ -155,6 +155,10 @@ pub(crate) struct Ability {
     pub interrupt_on_detach: bool,
     pub cooldown: Fp,
     pub cast: Option<Cast>,
+    /// Whether its `_OnReceiveEvent` waits in the unit's `onceEventsMap`. A cast registers it
+    /// (306ED34) and the event or the end of the wait removes it (306ECD8), but nothing that stops
+    /// the routine does (306EB94). The map is a set (9A2D5BC), so it waits once at most.
+    pub listening: bool,
 }
 /// Exists from DoCast to CleanupForNextCast (268AEE8), like native m_isCasting +60.
 #[derive(Clone, Copy)]
@@ -164,9 +168,31 @@ pub(crate) struct Cast {
     pub first: bool,
     /// Native m_castStartFrameCnt +64.
     pub frame: u32,
-    /// How far the animation has run.
+    /// The event has been received.
+    pub fired: bool,
+}
+/// The attack clip on a unit's animator. It outlives its cast, until another animation starts.
+#[derive(Clone, Copy)]
+pub(crate) struct Playing {
+    pub speed: f32,
+    pub event: f32,
     pub elapsed: f32,
     pub fired: bool,
+}
+impl Playing {
+    pub fn start(motion: &Motion) -> Self {
+        Self {
+            speed: motion.speed,
+            event: motion.event,
+            elapsed: 0.,
+            fired: false,
+        }
+    }
+    /// Whether this step passes the event (27044B8).
+    pub fn step(&mut self, dt: f32) -> bool {
+        self.elapsed += dt * self.speed;
+        !std::mem::replace(&mut self.fired, self.elapsed > self.event) && self.fired
+    }
 }
 impl Ability {
     pub fn new(data: AbilityData, panel: Panel) -> Self {
@@ -175,6 +201,7 @@ impl Ability {
             interrupt_on_detach: data.interrupt_on_detach,
             cooldown: Fp::from(0),
             cast: None,
+            listening: false,
         }
     }
     pub fn ready(&self) -> bool {

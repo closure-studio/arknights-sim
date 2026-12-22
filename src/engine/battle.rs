@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::stage::{Run, Stage};
+use crate::stage::{LoadError, Run, Stage};
 use crate::trace::{Event, Record};
 
 use super::coroutine::CoroutineSimulator;
@@ -245,13 +245,16 @@ impl BattleController {
         self.unit_mut(id).stunned = stunned;
     }
 
-    /// Makes `mode`, an index into the unit's modes, its current one. Returns whether it changed.
-    /// The current mode and an index the unit does not have change nothing, as in the client.
+    /// Makes `mode`, an index into the unit's modes, its current one. Returns whether it changed:
+    /// the current mode, also under another index, and an index the unit does not have change
+    /// nothing, as in the client.
     ///
     /// The switch itself is complete on return:
     /// - The abilities of the old mode are detached. A running cast is gone with everything it
     ///   still had to do; it is recorded as a cast end only if the ability's
-    ///   `_interruptAbilityOnDetach` is set. A projectile that has been launched flies on.
+    ///   `_interruptAbilityOnDetach` is set. A projectile that has been launched flies on. If the
+    ///   cast still waited for its animation event, the next such event of the unit is recorded
+    ///   for it too, without effect.
     /// - The abilities of the new mode are attached with their cooldown at zero, also one that
     ///   belongs to both modes. Only they count down from now on. Each trigger keeps the time of
     ///   its next search.
@@ -263,26 +266,34 @@ impl BattleController {
     /// otherwise it returns to MOVE. An operator in ATTACK searches with the new mode and attacks at
     /// once if it finds a target, otherwise it returns to IDLE.
     ///
+    /// In a run without a squad enemies have only mode 0.
+    ///
+    /// # Errors
+    ///
+    /// The reason why the simulator cannot execute the mode, where the client would switch. The
+    /// unit keeps its mode.
+    ///
     /// # Panics
     ///
     /// Panics if `id` does not name a unit, or names one that has died, withdrawn or left through
-    /// the exit. Panics with the reason if the simulator cannot execute the mode, where the client
-    /// would switch. In a run without a squad enemies have only mode 0.
-    pub fn switch_mode(&mut self, id: InstanceId, mode: usize) -> bool {
+    /// the exit.
+    pub fn switch_mode(&mut self, id: InstanceId, mode: usize) -> Result<bool, Arc<LoadError>> {
         assert!(
             self.on_field(id),
             "caller bug: switch_mode({id:?}, {mode}) requires a deployed operator or a living enemy"
         );
         let unit = self.unit(id);
-        // Unit.SwitchMode(int) returns for any index outside `_modes` (2BC7A1C-30).
-        if mode == unit.mode || mode >= unit.modes.len() {
-            return false;
+        // Unit.SwitchMode(int) returns for any index outside `_modes` (2BC7A1C-30), and
+        // SwitchMode(UnitMode) for the object that is current (2BC7750-70).
+        let Some(next) = unit.modes.get(mode) else {
+            return Ok(false);
+        };
+        if next.path_id == unit.modes[unit.mode].path_id {
+            return Ok(false);
         }
-        if let Err(reason) = &unit.modes[mode] {
-            panic!("caller bug: switch_mode({id:?}, {mode}) requires an executable mode: {reason}");
-        }
+        next.slots.clone()?;
         self.change_mode(id, mode);
-        true
+        Ok(true)
     }
 
     /// BattleController.get_fixedFrameCnt (RVA 0x26C8738).
