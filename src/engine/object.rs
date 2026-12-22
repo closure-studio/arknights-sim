@@ -213,9 +213,17 @@ impl BattleController {
             Payload::Plain(_) | Payload::Projectile(_) => unreachable!("expected unit"),
         }
     }
+    /// Entity.alive 27AEE6C: what blocking (2B80204), effects and damage (27AA010) ask of a target.
     pub(super) fn valid_target(&self, id: InstanceId) -> bool {
         self.unit(id).hp >= super::Fp::EN5
             && (!self.is_enemy(id) || self.enemy(id).state().is_some())
+    }
+    /// What a range search asks on top (2B25538): the opposite side and `isTargetFree` 27B5118,
+    /// which hides a unit until OnLocate. Enemies are located at birth (2B87424).
+    pub(super) fn selectable(&self, source: BattleSide, target: InstanceId) -> bool {
+        source.opposes(self.unit(target).side)
+            && self.valid_target(target)
+            && (self.is_enemy(target) || self.character(target).located())
     }
     pub(super) fn is_enemy(&self, id: InstanceId) -> bool {
         matches!(

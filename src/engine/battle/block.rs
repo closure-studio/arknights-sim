@@ -83,7 +83,7 @@ impl BattleController {
                     if e.unit.side != BattleSide::Enemy {
                         return None;
                     }
-                    if !e.ground || e.blocker.is_some() || e.state().is_none() {
+                    if !e.ground || e.blocker.is_some() || !self.valid_target(enemy) {
                         return None;
                     }
                     let distance = sq(sub(e.map_position(), origin));

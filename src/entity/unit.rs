@@ -184,8 +184,12 @@ impl Character {
         (from != to).then_some((from, to))
     }
 
+    /// Set for good when the BORN state ends (2B70F14).
+    pub fn located(&self) -> bool {
+        self.born_remaining <= Fp::from(0)
+    }
     pub fn state(&self) -> i32 {
-        if self.born_remaining > Fp::from(0) {
+        if !self.located() {
             7
         } else if self.attacking {
             2
