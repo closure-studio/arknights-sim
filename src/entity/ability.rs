@@ -6,8 +6,14 @@ pub(crate) struct Shot {
     pub key: &'static str,
     pub speed: f32,
     pub arts: bool,
-    pub tracks_height: bool,
-    pub muzzle: [[f32; 3]; 2],
+    pub arc: Option<Parabola>,
+    /// [front/back][right/left] in graphic-holder space.
+    pub muzzle: [[[f32; 3]; 2]; 2],
+}
+#[derive(Clone, Copy)]
+pub(crate) struct Parabola {
+    pub raise: f32,
+    pub threshold: f32,
 }
 /// One animation and what its OnAttack event starts.
 #[derive(Clone, Copy)]
