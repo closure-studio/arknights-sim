@@ -1,6 +1,6 @@
 use super::ability::{Ability, AbilityData, AbilityId, Mode, Playing, Search, Trigger};
 use crate::engine::{Fp, InstanceId, PlayerSide};
-use crate::math::{Vec2, norm};
+use crate::math::{EPS, Vec2, norm};
 use crate::stage::LoadError;
 use std::sync::Arc;
 
@@ -129,9 +129,9 @@ impl Unit {
         };
         let amount = reduced.max(atk * Fp::from_float(0.05));
         let before = self.hp;
-        // SetHpInternal 27BDA70: MathUtil.LE(hp,0), a strict epsilon comparison.
+        // SetHpInternal 27BDA70.
         self.hp = before - amount;
-        if self.hp < Fp::EN5 {
+        if self.hp.at_most(Fp::from(0)) {
             self.hp = Fp::from(0);
         }
         (amount, self.hp - before)
@@ -233,6 +233,19 @@ pub(crate) enum Action {
     Stun = 5,
 }
 
+/// MapUtil.ParseDirection (2BFEB54): 0 up, 1 right, 2 down or 3 left, the first of the nearest.
+/// `sideways` favours right and left.
+fn parse_direction(to: Vec2, sideways: f32) -> u8 {
+    let (x, y) = norm(to);
+    let mut nearest = (y, 0);
+    for (dot, direction) in [(sideways + x, 1), (-y, 2), (sideways - x, 3)] {
+        if dot > nearest.0 {
+            nearest = (dot, direction);
+        }
+    }
+    nearest.1
+}
+
 impl Character {
     pub(crate) const STUN: i32 = Action::Stun as i32;
     pub(crate) const DEAD: i32 = 6;
@@ -282,12 +295,17 @@ impl Character {
     /// up (26A8564-74, 26A6188-98).
     pub fn face(&mut self, to: Vec2, full: bool) {
         self.face_to = to;
-        if to.0.abs() > 0.2 {
-            self.unit.left = to.0 < 0.;
+        match parse_direction(to, 0.) {
+            1 => self.unit.left = false,
+            3 => self.unit.left = true,
+            // MathUtil.LT and GT of floats (99EA7B8, 99EA740).
+            _ if to.0.abs() > 0.2 + EPS => self.unit.left = to.0 < 0.,
+            _ => (),
         }
-        let (x, y) = norm(to);
-        if full || y.abs() > x.abs() + 0.25 {
-            self.unit.back = y > x.abs() + 0.25;
+        match parse_direction(to, 0.25) {
+            0 => self.unit.back = true,
+            1 | 3 if !full => (),
+            _ => self.unit.back = false,
         }
     }
 

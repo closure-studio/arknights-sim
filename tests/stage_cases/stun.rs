@@ -537,6 +537,28 @@ fn an_enemy_stunned_at_birth_leaves_born_first() {
 }
 
 #[test]
+fn an_operator_stunned_while_it_is_deployed_releases_what_it_holds() {
+    // It searches from the frame after its deployment on, every third one, and asks for the flag,
+    // not the state (2B68DB4-CC).
+    let (_root, data) = arena(NCBOW, |_| {});
+    let mut b = begin(&data, &[(SPOT, 95, (1, 1), 1)], None);
+    replay::advance_to(&mut b, 100);
+    let id = b.operators().next().map(|(id, _)| id).unwrap();
+    let uid = b.instance_uid(id);
+    b.set_stunned(id, true);
+    replay::advance_to(&mut b, 110);
+    b.set_stunned(id, false);
+    replay::advance_to(&mut b, 126);
+    let expected = [
+        (96, "block"),
+        (101, "free all"),
+        (111, "block"),
+        (126, "7>1"),
+    ];
+    assert_log(&b, uid, 95, &expected);
+}
+
+#[test]
 fn a_stunned_operator_lets_every_enemy_it_holds_walk_on() {
     let (_root, data) = stage(SLIME, |level, _| {
         level["waves"][0]["fragments"][0]["actions"][0]["count"] = json!(2);

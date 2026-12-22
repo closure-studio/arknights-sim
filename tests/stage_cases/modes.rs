@@ -2,7 +2,7 @@
 //! a second UnitMode, whose slots name copies of the unit's own components or those of another one.
 use crate::common::{ID, MIRROR, PREFABS, Root, SABER, SLIME, replay};
 use crate::slots::{
-    BAIT, DEMON, Deploy, MELEE, NCBOW, NO_PRE, RANG, SPOT, arena, attack_time, input,
+    BAIT, DEMON, Deploy, EMPTY, MELEE, NCBOW, NO_PRE, RANG, SPOT, arena, attack_time, input, stage,
 };
 use crate::stun::{BLOCKER, ENEMY, OPERATOR, assert_log, find};
 use crate::unit_modes::{YOKAI, edited, exported, field, mode0, record, squad_cut};
@@ -554,7 +554,7 @@ fn late_event(event: f32, cap: f32) -> (Root, PrefabData) {
 
 #[test]
 fn a_cast_end_cuts_a_late_event_only_if_it_plays_the_end_animation() {
-    let play = |data: &GameData, prefabs: &PrefabData, withdraw: bool| {
+    let play = |data: &GameData, prefabs: &PrefabData, withdraw: bool, end: u32| {
         let mut input = input(&[BAIT]);
         if withdraw {
             input.operations.push(Operation {
@@ -569,7 +569,7 @@ fn a_cast_end_cuts_a_late_event_only_if_it_plays_the_end_animation() {
         // F43, and its wait of 30 ticks runs out in phase 7 of F72.
         replay::advance_to(&mut b, 41);
         assert!(switch(&mut b, ENEMY, 1));
-        replay::advance_to(&mut b, 74);
+        replay::advance_to(&mut b, end);
         b
     };
     // A cast lasts as long as its period, 30.4 ticks. The event comes in phase 9 of F72, unless
@@ -577,14 +577,24 @@ fn a_cast_end_cuts_a_late_event_only_if_it_plays_the_end_animation() {
     let (_root, data) = arena(NCBOW, attack_time(30.4 / 30.));
     let (_export, prefabs) = late_event(0.97, 2.);
     let kept = [(72, "launch"), (72, "event"), (73, "end 0"), (74, "2>1")];
-    assert_log(&play(&data, &prefabs, false), ENEMY, 44, &kept);
+    assert_log(&play(&data, &prefabs, false, 74), ENEMY, 44, &kept);
     let lost = [(72, "end 3"), (73, "2>1")];
-    assert_log(&play(&data, &prefabs, true), ENEMY, 44, &lost);
+    assert_log(&play(&data, &prefabs, true, 74), ENEMY, 44, &lost);
     // The finish at F73 finds less than half a tick left, clears it first and plays nothing
     // (306BBB0-BBDC before 306B934), so the clip runs on to an event still later.
     let (_export, prefabs) = late_event(1., 2.);
     let ready = [(72, "launch"), (73, "end 0"), (73, "event"), (74, "2>1")];
-    assert_log(&play(&data, &prefabs, false), ENEMY, 44, &ready);
+    assert_log(&play(&data, &prefabs, false, 74), ENEMY, 44, &ready);
+    // 71,557,888 of half a tick's 71,582,720 left is not less by the tolerance (99E9828).
+    let (_root, data) = arena(NCBOW, attack_time(1.01666));
+    let waits = [(72, "launch"), (73, "end 0"), (74, "2>1")];
+    assert_log(&play(&data, &prefabs, false, 74), ENEMY, 44, &waits);
+    // The finish at F103 finds the cooldown over by the tolerance, 77,000 raw of 2 s, but the cast
+    // is shorter than the period by more than that, so it plays (306B9F0).
+    let (_root, data) = arena(NCBOW, attack_time(2.000016));
+    let (_export, prefabs) = late_event(1., 2.000004);
+    let shorter = [(102, "launch"), (103, "end 0"), (104, "2>1")];
+    assert_log(&play(&data, &prefabs, false, 104), ENEMY, 44, &shorter);
 }
 
 #[test]
@@ -608,6 +618,35 @@ fn a_second_index_of_one_mode_is_that_mode() {
     assert_eq!(b.trace().unwrap(), trace);
     replay::advance_to(&mut b, 116);
     assert_log(&b, ENEMY, 107, &[(115, "2>1"), (116, "1>2"), (116, "cast")]);
+}
+
+#[test]
+fn an_empty_combat_ability_is_refused_only_on_an_enemy_that_can_be_blocked() {
+    let yokai = record("enemy", YOKAI);
+    let empty = yokai.as_array().unwrap().iter().find(|o| o[1] == EMPTY);
+    let with_empty = |key: &str| {
+        let mut r = record("enemy", key);
+        let owner = field(mode0(&mut r), "m_GameObject")[1].as_i64().unwrap();
+        add(&mut r, empty.unwrap().clone(), COPIES[0], owner);
+        add_mode(&mut r, [COPIES[0], 0, 0]);
+        edited(&[key], "enemy", key, &r)
+    };
+    let (_root, data) = arena(NCBOW, |_| {});
+    let (_export, prefabs) = with_empty(NCBOW);
+    let mut b = begin(&data, &prefabs, &[BLOCKER]);
+    // Held and about to strike.
+    replay::advance_to(&mut b, 95);
+    let reason = refused(&mut b, ENEMY, 1);
+    let expected = format!("{NCBOW}._modes[1]._combat {EMPTY}: require MeleeAttack or");
+    assert!(reason.contains(&expected), "{reason}");
+
+    let (_root, data) = stage(YOKAI, |level, _| {
+        level["routes"][0]["motionMode"] = json!(1)
+    });
+    let (_export, prefabs) = with_empty(YOKAI);
+    let mut b = begin(&data, &prefabs, &[BLOCKER]);
+    replay::advance_to(&mut b, 60);
+    assert!(switch(&mut b, ENEMY, 1));
 }
 
 /// The reason for refusing a mode, which leaves the unit as it was.

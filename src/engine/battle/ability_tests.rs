@@ -466,3 +466,52 @@ fn an_enemy_does_not_turn_to_a_target_that_is_almost_where_it_stands() {
         assert_eq!(battle.unit(id).left, left, "{deployed}");
     }
 }
+
+#[test]
+fn an_enemy_does_not_turn_in_the_last_quarter_tile_before_its_target() {
+    // The slime walks left through (3,3). Something turns it round, as a cast does.
+    let turned = |from: u32, x: f32| {
+        let mut battle = start(load("main_00-01", &[(SPOT, 3000, (2, 2), 1)]));
+        advance_until(&mut battle, |b| b.fixed_frame_cnt() == from);
+        let id = find(&battle, SLIME).unwrap();
+        assert!((battle.enemy(id).map_position().0 - x).abs() < 1e-4 && battle.unit(id).left);
+        battle.unit_mut(id).face((1., 0.));
+        advance_until(&mut battle, |b| b.unit(id).left);
+        battle.enemy(id).map_position().0
+    };
+    // Before that its next step turns it back (2B897BC-D8), from there on only the way after it.
+    assert!(turned(454, 3.2524) > 3.23);
+    assert!(turned(455, 3.2357) < 3.05);
+}
+
+#[test]
+fn an_operator_turns_left_or_right_as_the_direction_to_its_target_says() {
+    let mut battle = start(load("main_00-01", &[(SPOT, 160, (2, 2), 1)]));
+    advance_until(&mut battle, |b| b.operators().next().is_some());
+    let (id, _) = battle.operators().next().unwrap();
+    let mut left_after = |to| {
+        let c = battle.character_mut(id);
+        c.unit.left = false;
+        c.face(to, false);
+        c.unit.left
+    };
+    // More sideways than not, it turns however near the target is (MapUtil.ParseDirection 2BFEB54).
+    assert!(left_after((-0.15, 0.14)));
+    // Otherwise it turns beyond 0.2 and the tolerance (26A6100).
+    assert!(!left_after((-0.200005, 0.5)));
+    assert!(left_after((-0.20002, 0.5)));
+    // Straight down to the right is right, and up to the left is up, which turns by the distance.
+    assert!(!left_after((-0.1, 0.1)));
+}
+
+#[test]
+fn a_unit_with_no_more_than_the_tolerance_left_is_no_target() {
+    let mut battle = start(load("main_00-01", &[(SPOT, 160, (2, 2), 1)]));
+    advance_until(&mut battle, |b| find(b, SLIME).is_some());
+    let id = find(&battle, SLIME).unwrap();
+    // Entity.alive asks for GT (27AEF5C, 99E95BC); a hit leaves 42,950 (27BDA70).
+    for (left, alive) in [(42_950, false), (42_951, true)] {
+        battle.unit_mut(id).hp = Fp::from_raw(left);
+        assert_eq!(battle.valid_target(id), alive);
+    }
+}

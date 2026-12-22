@@ -14,6 +14,22 @@ pub struct Fp {
 impl Fp {
     pub(crate) const EN3: Self = Self::from_raw(4_294_967);
     pub(crate) const EN5: Self = Self::from_raw(42_950);
+    /// MathUtil.LT (RVA 0x99E9828).
+    pub(crate) fn below(self, other: Self) -> bool {
+        self < other - Self::EN5
+    }
+    /// MathUtil.LE (RVA 0x99E98D4).
+    pub(crate) fn at_most(self, other: Self) -> bool {
+        self < other + Self::EN5
+    }
+    /// MathUtil.GT (RVA 0x99E95BC).
+    pub(crate) fn above(self, other: Self) -> bool {
+        self > other + Self::EN5
+    }
+    /// MathUtil.Equals (RVA 0x99EA090), and IsZero (RVA 0x99E9F3C) against zero.
+    pub(crate) fn near(self, other: Self) -> bool {
+        (self - other).raw_value().abs() < Self::EN5.raw_value()
+    }
     /// Torappu.FP.FromRaw (RVA 0x99EDAF8).
     pub const fn from_raw(raw_value: i64) -> Self {
         Self {

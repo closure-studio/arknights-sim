@@ -411,8 +411,13 @@ impl Run {
                 let panel = panel(enemy.attributes);
                 let combat = (!squad.is_empty())
                     .then(|| {
-                        let ends = |_, mode: &_| prefabs.check_end(key, mode, panel);
-                        prefabs.combat(key, false, ends)
+                        let admit = |index, mode: &_| {
+                            if enemy.motion == 0 {
+                                prefabs.check_blockable(key, index, mode)?;
+                            }
+                            prefabs.check_end(key, mode, panel)
+                        };
+                        prefabs.combat(key, false, admit)
                     })
                     .transpose()?;
                 Ok(EnemySpec {

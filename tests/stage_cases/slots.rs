@@ -20,6 +20,7 @@ pub(super) const MELEE: &str = "Torappu.Battle.Abilities.MeleeAttack";
 const RANGED: &str = "Torappu.Battle.Abilities.RangedAttack";
 const DEMON_SKELETON: &str = "enemy_1010_demon_SkeletonData";
 const ANIMATOR: &str = "Torappu.Battle.SingleSpineAnimator";
+pub(super) const EMPTY: &str = "Torappu.Battle.Abilities.EmptyAnimatedAbility";
 pub(super) const NO_PRE: &str = "Torappu.Battle.Abilities.NoPreOneshotAnimation";
 
 /// `(character, frame, (row, col), direction)`; the operators stay deployed.
@@ -251,6 +252,46 @@ fn only_combat_casts_again_when_a_cast_ends_ready() {
         (184, "end"),
     ];
     assert_eq!(story, expected);
+}
+
+#[test]
+fn a_cooldown_counts_as_over_within_half_a_tick_less_the_tolerance() {
+    // Raw values: half a tick is 71,582,720 and EN5 is 42,950, so LT (99E9828) wants less than
+    // 71,539,770. A period of 27 ticks and `left` is as long as the cast that ends in F89; what is
+    // left decides whether the next strike follows at once or waits for two more ticks.
+    let casts = |left: i64| {
+        let period = (27 * 143_165_440 + left) as f32 / (1i64 << 32) as f32;
+        let (_root, data) = arena(NCBOW, attack_time(period));
+        let records = fight(&data, &PREFABS, &[(SPOT, 60, (1, 1), 2)], 150);
+        let story = story(&records, uid(&records, NCBOW)).into_iter();
+        let casts = story.filter(|(_, word)| *word == "cast");
+        casts.map(|(frame, _)| frame).collect::<Vec<_>>()
+    };
+    assert_eq!(casts(71_539_712), [62, 89, 116, 143]);
+    assert_eq!(casts(71_539_968), [62, 91, 120, 149]);
+}
+
+#[test]
+fn an_empty_combat_ability_is_rejected_on_an_enemy_that_can_be_blocked() {
+    // The client casts it like any other (2B94E20, 268D79C).
+    let walks = |motion: i32| {
+        stage(YOKAI, move |level, enemy| {
+            level["routes"][0]["motionMode"] = json!(motion);
+            enemy["motion"] = json!({ "m_defined": true, "m_value": motion });
+        })
+    };
+    let (_root, data) = walks(0);
+    let run = |data: &GameData, squad| Run::load(data, ID, &PREFABS, &input(squad));
+    let error = run(&data, &[(SPOT, 1, (1, 1), 2)])
+        .err()
+        .unwrap()
+        .to_string();
+    let expected = format!("{YOKAI}._modes[0]._combat {EMPTY}: require MeleeAttack or");
+    assert!(error.contains(&expected), "{error}");
+    // Without a squad nothing blocks it, and nothing blocks one that flies.
+    assert!(run(&data, &[]).is_ok());
+    let (_root, data) = walks(1);
+    assert!(run(&data, &[(SPOT, 1, (1, 1), 2)]).is_ok());
 }
 
 #[test]

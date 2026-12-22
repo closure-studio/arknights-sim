@@ -207,14 +207,14 @@ impl Ability {
         }
     }
     pub fn ready(&self) -> bool {
-        self.cast.is_none() && self.cooldown < Fp::EN5
+        self.cast.is_none() && self.cooldown.near(Fp::from(0))
     }
     /// Whether a cast that ends now plays `_endAnimKey` (OnCastEnd 306B900-BA1C): not if the
     /// cooldown has run out and the cast lasts a period or more, so that the next one can follow.
     pub fn plays_end(&self) -> bool {
         let (p, one) = (&self.playback, Fp::from(1));
         let progress = one - self.cooldown / p.period;
-        self.end_anim && (progress < one - Fp::EN5 || p.duration < p.period - Fp::EN5)
+        self.end_anim && (progress.below(one) || p.duration.below(p.period))
     }
     /// Entity 27C36B0–3738 skips only the ability whose cast frame is the current one (268AD10).
     pub fn tick(&mut self, frame: u32, dt: Fp) {

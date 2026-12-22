@@ -264,9 +264,8 @@ impl BattleController {
     ///
     /// The state acts on it with the next state poll in [`Phase::ObjectFixedUpdate`]. An enemy in
     /// ATTACK returns to MOVE. One in COMBAT returns to MOVE if it is no longer held; otherwise it
-    /// strikes at once with the `_combat` of the new mode, or stays without a strike if that is an
-    /// EmptyAnimatedAbility. An operator in ATTACK searches with the new mode and attacks at
-    /// once if it finds a target, otherwise it returns to IDLE.
+    /// strikes at once with the `_combat` of the new mode. An operator in ATTACK searches with the
+    /// new mode and attacks at once if it finds a target, otherwise it returns to IDLE.
     ///
     /// In a run without a squad enemies have only mode 0.
     ///

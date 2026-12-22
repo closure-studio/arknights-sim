@@ -321,13 +321,14 @@ impl BattleController {
     fn end_cast(&mut self, id: InstanceId, ability: AbilityId, reason: End) {
         // FinishIfNot 268B8A8.
         self.cleanup(id, ability);
-        let half_frame = self.delta_play_time_fp().raw_value() / 2;
+        let half_frame = Fp::from_raw(self.delta_play_time_fp().raw_value() / 2);
         let unit = self.unit_mut(id);
         let a = &mut unit.abilities[ability.0];
         let before = a.cooldown.raw_value();
-        // EasyToStartAbility 306E2D8: HALF_FRAME applies only to uncapped playback.
+        // EasyToStartAbility 306E2D8: HALF_FRAME, IsInHalfFrame 99EA408, applies only to uncapped
+        // playback.
         let p = &a.playback;
-        if (p.duration - p.period).raw_value().abs() < Fp::EN5.raw_value() && before < half_frame {
+        if p.duration.near(p.period) && a.cooldown.below(half_frame) {
             a.cooldown = Fp::from(0);
         }
         // A stunned unit does not play it (get_canUseAbility 27B12D8).

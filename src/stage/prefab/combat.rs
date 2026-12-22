@@ -102,7 +102,8 @@ pub(in crate::stage) struct Loaded {
 }
 struct Slotted {
     path_id: i64,
-    /// `None` for EmptyAnimatedAbility, whose action lists are null (3015C98, 3015D18).
+    /// `None` for EmptyAnimatedAbility, which only an enemy that cannot be blocked may have: it
+    /// never casts it.
     basic: Option<Basic>,
 }
 struct Basic {
@@ -1034,6 +1035,22 @@ impl PrefabData {
             attack,
             search: slots.search,
         })
+    }
+
+    /// An enemy that can be blocked casts its `_combat` in COMBAT, whatever its class (2B94E20,
+    /// 268D79C). A run executes no EmptyAnimatedAbility.
+    pub(in crate::stage) fn check_blockable(
+        &self,
+        key: &str,
+        index: usize,
+        mode: &Loaded,
+    ) -> Result<()> {
+        if mode.combat.is_some() {
+            return Ok(());
+        }
+        let field = format!("_modes[{index}]._combat {EMPTY}");
+        let rule = "require MeleeAttack or RangedAttack on an enemy that can be blocked";
+        Err(self.reject(key, &field, rule))
     }
 
     /// Whether `mode` plays each event before its end animation at the attack time of `panel`.
