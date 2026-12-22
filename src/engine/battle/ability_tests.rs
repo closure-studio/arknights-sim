@@ -170,3 +170,14 @@ fn a_released_enemy_finishes_its_cast_before_it_moves() {
     battle.on_tick(|_, _| {});
     assert_ne!(battle.enemy(id).map_position(), position);
 }
+
+#[test]
+fn a_strike_turns_the_enemy_like_a_shot() {
+    // The slime has walked left past the tile when Spot appears on it.
+    let mut battle = start(load("main_00-01", &[(SPOT, 605, (2, 2), 1)]));
+    advance_until(&mut battle, |b| b.fixed_frame_cnt() == 605);
+    let id = find(&battle, SLIME).unwrap();
+    assert!(battle.enemy(id).map_position().0 < 2. && battle.unit(id).left);
+    advance_until(&mut battle, |b| b.unit(id).abilities[0].cast.is_some());
+    assert!(!battle.unit(id).left);
+}

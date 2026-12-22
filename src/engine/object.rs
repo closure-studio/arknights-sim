@@ -358,11 +358,12 @@ impl BattleController {
         let dt = self.delta_play_time();
         for index in 0..self.unit(id).abilities.len() {
             let ability = &mut self.unit_mut(id).abilities[index];
-            let Some(cast) = ability.cast.as_mut().filter(|c| !c.fired) else {
+            let Some(cast) = ability.cast.as_mut() else {
                 continue;
             };
-            cast.elapsed += dt * cast.motion.speed;
-            if cast.elapsed > cast.motion.event {
+            let motion = ability.playback.motion(cast.first);
+            cast.elapsed += dt * motion.speed;
+            if !cast.fired && cast.elapsed > motion.event {
                 cast.fired = true;
                 self.record(Event::AnimEvent {
                     uid: self.instance_uid(id),

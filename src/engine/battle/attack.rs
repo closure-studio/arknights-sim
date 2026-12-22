@@ -3,7 +3,7 @@ use crate::engine::{
     EnemyState, Fp, InstanceId, ObjectPtr, Panel, Routine, Step, wait_for_fixed_seconds_fp,
     wait_while_for_fixed_seconds_fp,
 };
-use crate::entity::{AbilityId, Cast, Search};
+use crate::entity::{AbilityId, Cast, Playback, Search};
 use crate::trace::Event;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -193,9 +193,10 @@ impl BattleController {
     fn cast(&mut self, id: InstanceId, ability: AbilityId, target: InstanceId, first: bool) {
         let uid = self.instance_uid(id);
         let a = &mut self.unit_mut(id).abilities[ability.0];
-        let p = a.playback;
-        a.cooldown = p.period;
-        let motion = if first { p.first } else { p.next };
+        let Playback {
+            period, duration, ..
+        } = a.playback;
+        a.cooldown = period;
         self.face_target(id, target);
         let start = self.fixed_play_time();
         let ptr = ObjectPtr::new(self, target);
@@ -213,7 +214,7 @@ impl BattleController {
                     phase = Phase::Spell;
                     Step::Child(wait_while_for_fixed_seconds_fp(
                         move |b| !b.unit(id).abilities[ability.0].cast.unwrap().fired,
-                        p.duration,
+                        duration,
                     ))
                 }
                 Phase::Spell => {
@@ -225,8 +226,11 @@ impl BattleController {
                         uid,
                         target: battle.instance_uid(target),
                     });
-                    if let Some(shot) = motion.shot {
-                        battle.launch(id, target, shot);
+                    let ability = &battle.unit(id).abilities[ability.0];
+                    if let Some(shot) = ability.playback.motion(first).shot.clone() {
+                        // Its mount points are those of the last P9.
+                        let time = ability.cast.unwrap().elapsed;
+                        battle.launch(id, target, shot, time);
                     } else {
                         battle.damage(
                             uid,
@@ -237,7 +241,7 @@ impl BattleController {
                     }
                     phase = Phase::Finish;
                     Step::Child(wait_for_fixed_seconds_fp(
-                        p.duration - (battle.fixed_play_time() - start),
+                        duration - (battle.fixed_play_time() - start),
                     ))
                 }
                 Phase::Finish => {
@@ -250,7 +254,7 @@ impl BattleController {
         let frame = self.fixed_frame_cnt();
         self.unit_mut(id).abilities[ability.0].cast = Some(Cast {
             routine,
-            motion,
+            first,
             frame,
             elapsed: 0.,
             fired: false,
@@ -258,7 +262,7 @@ impl BattleController {
         self.record(Event::Cast {
             uid,
             target: self.instance_uid(target),
-            cooldown: p.period.raw_value(),
+            cooldown: period.raw_value(),
         });
     }
     /// The unit itself ends its running casts.
@@ -276,7 +280,7 @@ impl BattleController {
         let cast = a.cast.take().expect("only a running cast ends");
         let before = a.cooldown.raw_value();
         // EasyToStartAbility 306E2D8: HALF_FRAME applies only to uncapped playback.
-        let p = a.playback;
+        let p = &a.playback;
         if reason == End::Lost
             || ((p.duration - p.period).raw_value().abs() < Fp::EN5.raw_value()
                 && before < half_frame)

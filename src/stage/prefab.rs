@@ -280,7 +280,7 @@ impl PrefabData {
         }
     }
 
-    fn check_operator(&self, id: &str, mode: usize) -> Result<()> {
+    fn check_operator(&self, id: &str, mode: usize) -> Result<&combat::Slots> {
         let skin = format!("{id}_defaultskin");
         if !self.fighters.get(id).is_some_and(|f| f.basic) || !self.skins.contains_key(&skin) {
             return Err(unsupported(
@@ -289,10 +289,10 @@ impl PrefabData {
                 "require basic character prefab with normalized birth, half refund and default skin",
             ));
         }
-        self.check_combat(id, mode)?;
+        let slots = self.check_combat(id, mode)?;
         match self.skins[&skin].as_slice() {
             [a, b] if a != b && [a, b].iter().all(|id| self.starts.get(id) == Some(&true)) => {
-                Ok(())
+                Ok(slots)
             }
             _ => Err(self.missing_skeletons(id).next().unwrap_or_else(|| {
                 unsupported(

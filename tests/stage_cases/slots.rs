@@ -1,6 +1,7 @@
 //! Enemies whose `_combat` and `_attack` are different abilities, in runs with operators.
-use crate::common::{DB, ID, LEVEL, MIRROR, PREFABS, Root, SLIME, export, replay};
+use crate::common::{DB, ID, LEVEL, MIRROR, PREFABS, Root, SLIME, replay};
 use crate::unit_modes::{edited, exported, field, mode0, read, record, squad_cut};
+use arknights_sim::engine::GameResult;
 use arknights_sim::stage::{
     GameData, GridPosition, Input, Member, Operation, PrefabData, Run, UnitRef,
 };
@@ -13,9 +14,12 @@ const RANG: &str = "char_503_rang";
 const BUBBLE: &str = "char_381_bubble";
 const NCBOW: &str = "enemy_1003_ncbow_2";
 const DEMON: &str = "enemy_1010_demon";
+const WIZARD: &str = "enemy_1011_wizard_2";
 const MOCOCK: &str = "enemy_1028_mocock";
 const MELEE: &str = "Torappu.Battle.Abilities.MeleeAttack";
 const RANGED: &str = "Torappu.Battle.Abilities.RangedAttack";
+const DEMON_SKELETON: &str = "enemy_1010_demon_SkeletonData";
+const ANIMATOR: &str = "Torappu.Battle.SingleSpineAnimator";
 const NO_PRE: &str = "Torappu.Battle.Abilities.NoPreOneshotAnimation";
 
 /// `(character, frame, (row, col), direction)`; the operators stay deployed.
@@ -248,40 +252,9 @@ fn only_combat_casts_again_when_a_cast_ends_ready() {
     assert_eq!(story, expected);
 }
 
-/// The enemy record with a SkeletonDataAsset of enemy_1010_demon, which the export lacks.
-fn with_demon_skeleton(record: &Value, clips: &Value) -> (Root, PrefabData) {
-    let root = exported(&[DEMON], |kind, name| {
-        ((kind, name) == ("enemy", DEMON)).then(|| record.clone())
-    });
-    let asset = -2186287270104982945i64;
-    let mut entry = json!({
-        "kind": "spine", "key": format!("CAB-4463197635215184957a37747f2d6d0f_{asset}")
-    });
-    let spine = json!({
-        "skeletonDataAsset": { "name": format!("{DEMON}_SkeletonData"), "pathID": asset },
-        "animations": clips
-    });
-    export::replace(&root, &mut entry, &spine.to_string());
-    let path = root.0.join("manifest.json");
-    let mut manifest = read(path.to_str().unwrap());
-    let entries = manifest["prefabs"].as_array_mut().unwrap();
-    entries.push(entry);
-    entries.sort_by_key(|e| ["kind", "key"].map(|name| e[name].as_str().unwrap().to_owned()));
-    export::save(&root, &manifest);
-    let data = PrefabData::open(&root.0).unwrap();
-    (root, data)
-}
-
-/// 1.5 s, constructed, and 1.1 s, which a native run reported. The bake record has their events
-/// at 0.9 s and 0.5 s.
-fn demon_clips() -> Value {
-    json!([["Attack", "3fc00000", []], ["Attack_NoPre", "3f8ccccd", []]])
-}
-
 #[test]
 fn a_no_pre_animation_plays_its_long_clip_only_on_entering_combat() {
-    let (_export, prefabs) = with_demon_skeleton(&record("enemy", DEMON), &demon_clips());
-    // `end` comes after the cast that the finish callback starts. The first event is 0.9 s into
+    // `end` comes after the cast that the finish callback starts. The end animation starts in between. The first event is 0.9 s into
     // `Attack`, the later ones 0.5 s into `Attack_NoPre`; at 1 s both clips play faster. Without
     // an `_animKey` a cast lasts the whole period.
     let slow = [29, 56, 57, 89, 89, 104, 105, 149, 149, 164, 165];
@@ -293,7 +266,7 @@ fn a_no_pre_animation_plays_its_long_clip_only_on_entering_combat() {
     for (time, frames) in [(2.0, slow), (1.0, fast)] {
         let (_root, data) = arena(DEMON, attack_time(time));
         let squad = [(SPOT, 1, (1, 1), 2)];
-        let records = fight(&data, &prefabs, &squad, frames[10]);
+        let records = fight(&data, &PREFABS, &squad, frames[10]);
         let story = story(&records, uid(&records, DEMON));
         assert_eq!(story[..2], [(29, "block"), (29, "COMBAT")]);
         let expected: Vec<_> = frames.into_iter().zip(words).collect();
@@ -314,6 +287,7 @@ fn shooting_no_pre() -> Value {
     *field(&mut behaviour, "m_GameObject") = owner.clone();
     *field(&mut behaviour, "_animWithPre") = json!("Attack");
     *field(&mut behaviour, "_animNoPre") = json!("Combat");
+    *field(&mut behaviour, "_endAnim") = json!("");
     let link = json!([behaviour[0]]);
     let object = list.iter_mut().find(|o| o[0] == owner[1]).unwrap();
     let links = object[2][0].as_array_mut().unwrap();
@@ -391,12 +365,81 @@ fn a_shooter_walking_left_launches_from_its_left() {
     assert_eq!(launched_from(battle.trace().unwrap(), 26), 6.7523);
 }
 
+/// The demon with one 15 s clip whose event is at 9 s, and `cap` as the behaviour's cap.
+fn slow_demon(cap: f32) -> (Root, PrefabData) {
+    let root = exported(&[DEMON], |kind, name| {
+        let mut record = record(kind, name);
+        match (kind, name) {
+            ("enemy", DEMON) => {
+                let mut objects = record.as_array_mut().unwrap().iter_mut();
+                let behaviour = objects.find(|o| o[1] == NO_PRE).unwrap();
+                *field(behaviour, "_maxAnimScale") = json!(format!("{:08x}", cap.to_bits()));
+            }
+            ("bake", DEMON) => record["events"][0][2] = json!(["41100000"]),
+            ("spine", _) if record["skeletonDataAsset"]["name"] == DEMON_SKELETON => {
+                record["animations"][0][1] = json!("41700000");
+            }
+            _ => return None,
+        }
+        Some(record)
+    });
+    let data = PrefabData::open(&root.0).unwrap();
+    (root, data)
+}
+
+#[test]
+fn a_no_pre_animation_has_its_own_cap_no_floor_and_the_clamped_speed() {
+    // The first cast is at F29; `frames` steps of the animation pass 9 s.
+    for (cap, period, frames) in [
+        // Speed 15, where the ability's floor would give 10.
+        (1., 1., 19),
+        // The behaviour's cap gives speed 20; the ability's cap is 1.
+        (0.05, 2., 14),
+        // 1 / 0.005 is clamped to 100.
+        (0.005, 2., 3),
+    ] {
+        let (_export, prefabs) = slow_demon(cap);
+        let (_root, data) = arena(DEMON, attack_time(period));
+        let squad = [(SPOT, 1, (1, 1), 2)];
+        let records = fight(&data, &prefabs, &squad, 60);
+        let story = story(&records, uid(&records, DEMON));
+        let event = story.iter().find(|(_, word)| *word == "event").unwrap();
+        // The cast frame already plays the first step.
+        assert_eq!(event.0, 29 + frames - 1, "{cap} {period}");
+    }
+}
+
+#[test]
+fn a_shot_leaves_the_muzzle_of_its_clip_at_the_time_it_has_played() {
+    let combat = {
+        let mut r = record("enemy", NCBOW);
+        let mut objects = r.as_array_mut().unwrap().iter_mut();
+        *field(objects.find(|o| o[1] == RANGED).unwrap(), "_animKey") = json!("Combat");
+        edited(&[NCBOW], "enemy", NCBOW, &r)
+    };
+    for (prefabs, period, x) in [
+        // `Attack` sample 17.
+        (&*PREFABS, 2.4, 0.69),
+        // Speed 2, sample 18.
+        (&*PREFABS, 0.5, 0.6929),
+        // Speed 1.25, a quarter past sample 16.
+        (&*PREFABS, 0.8, 0.6929),
+        // `Combat` sample 16.
+        (&combat.1, 2.4, 0.1337),
+    ] {
+        let (_root, data) = arena(NCBOW, attack_time(period));
+        let records = fight(&data, prefabs, &[BAIT], 40);
+        let from = launched_from(&records, uid(&records, NCBOW));
+        assert_eq!(from, x, "{period}");
+    }
+}
+
 fn unsupported(data: &PrefabData, unit: UnitRef<'_>, mode: usize) -> Option<String> {
     let unit = MIRROR.assemble(data, unit).unwrap();
     unit.modes[mode].unsupported.as_ref().map(|e| e.to_string())
 }
 
-/// What a run with a squad says about the enemy, which the assembly must repeat.
+/// Why a run with a squad rejects the enemy; here the assembly gives the same reason.
 fn rejection(data: &PrefabData, key: &str) -> Option<String> {
     let (_root, game) = arena(key, |_| {});
     let run = Run::load(&game, ID, data, &input(&[(SPOT, 1, (1, 1), 2)]));
@@ -452,12 +495,53 @@ fn a_missing_clip_or_event_names_the_key_that_an_ability_plays() {
 }
 
 #[test]
+fn a_malformed_animation_row_matters_only_to_an_ability_that_plays_it() {
+    let error = |key: &str, column: usize, value: Value| {
+        let mut r = record("enemy", NCBOW);
+        let mut objects = r.as_array_mut().unwrap().iter_mut();
+        let animator = objects.find(|o| o[1] == ANIMATOR).unwrap();
+        let rows = field(animator, "_animations").as_array_mut().unwrap();
+        rows.iter_mut().find(|row| row[0] == key).unwrap()[column] = value;
+        let (_export, data) = edited(&[NCBOW], "enemy", NCBOW, &r);
+        rejection(&data, NCBOW)
+    };
+    // `[animKey, animName, loop, speed, ...]`
+    for (column, value) in [(1, json!(0)), (2, json!("bad")), (3, json!("bad"))] {
+        assert_eq!(error("Die", column, value.clone()), None);
+        let reason = error("Combat", column, value).unwrap();
+        let expected = format!("{NCBOW}.Combat: require animName, loop and speed");
+        assert!(reason.contains(&expected), "{reason}");
+    }
+}
+
+#[test]
+fn a_muzzle_or_event_of_another_face_does_not_count() {
+    for (rows, reason) in [
+        ("mountPoints", "Attack.mountPoints: require a muzzle"),
+        ("events", "Attack.events: require Default or both"),
+    ] {
+        for face in ["Front", "Down"] {
+            let mut r = record("bake", NCBOW);
+            for row in r[rows].as_array_mut().unwrap() {
+                // Column 2 is the mount point type, 2 for the muzzle.
+                if row[1] == "Attack" && (rows == "events" || row[2] == 2) {
+                    row[0] = json!(face);
+                }
+            }
+            let (_export, data) = edited(&[NCBOW], "bake", NCBOW, &r);
+            let error = rejection(&data, NCBOW).unwrap();
+            assert!(error.contains(&format!("{NCBOW}.{reason}")), "{error}");
+        }
+    }
+}
+
+#[test]
 fn an_undecoded_animation_is_rejected_by_field() {
     let edit = |class: &str, name: &str, value: Value| {
         let mut r = record("enemy", DEMON);
         let mut objects = r.as_array_mut().unwrap().iter_mut();
         *field(objects.find(|o| o[1] == class).unwrap(), name) = value;
-        let (_export, data) = with_demon_skeleton(&r, &demon_clips());
+        let (_export, data) = edited(&[DEMON], "enemy", DEMON, &r);
         rejection(&data, DEMON)
     };
     let enemy = "Torappu.Battle.Enemy";
@@ -466,10 +550,14 @@ fn an_undecoded_animation_is_rejected_by_field() {
     let own_key = "_combat._animKey: require empty with NoPreOneshotAnimation";
     let up_key = "_combat._upAnimKey: require empty with NoPreOneshotAnimation";
     let cap = "_combat._maxAnimScale: require finite";
+    let end = "_combat._endAnim: require empty or one _animations row whose clip has no events";
     for (class, name, value, reason) in [
         (NO_PRE, "_animWithPre", json!(""), no_key),
         (NO_PRE, "_animNoPre", json!("Attack_Idle"), no_event),
         (NO_PRE, "_maxAnimScale", json!("00000000"), cap),
+        // The end animation would fire a second OnAttack in the same cast.
+        (NO_PRE, "_endAnim", json!("Attack_NoPre"), end),
+        (NO_PRE, "_endAnim", json!("Attack_End"), end),
         (MELEE, "_animKey", json!("Attack"), own_key),
         (MELEE, "_upAnimKey", json!("Attack"), up_key),
     ] {
@@ -502,4 +590,92 @@ fn a_mode_that_cannot_run_reports_why() {
         let error = unsupported(&PREFABS, UnitRef::Member(&squad[0]), 1).unwrap();
         assert!(error.contains(&format!("{key}.{reason}")), "{error}");
     }
+}
+
+/// The casts of each `key` by spawn: frame, state and whether the cast launches.
+fn casts(records: &[Record], key: &str) -> Vec<Vec<(u32, &'static str, bool)>> {
+    let spawns = records.iter().filter_map(|r| match &r.event {
+        Event::Spawn {
+            uid, prefab_key, ..
+        } if prefab_key == key => Some(*uid),
+        _ => None,
+    });
+    let of = |unit| {
+        let mut casts = Vec::new();
+        let mut state = "";
+        for (frame, word) in story(records, unit) {
+            match word {
+                "MOVE" | "ATTACK" | "COMBAT" => state = word,
+                "cast" => casts.push((frame, state, false)),
+                "launch" => casts.last_mut().unwrap().2 = true,
+                _ => (),
+            }
+        }
+        casts
+    };
+    spawns.map(of).collect()
+}
+
+#[test]
+fn main_04_02_runs_with_a_squad_until_it_is_lost() {
+    let squad = [
+        (BUBBLE, 300, (4, 8), 2),
+        ("char_501_durin", 900, (5, 8), 2),
+        (RANG, 2545, (2, 8), 0),
+        (SPOT, 2700, (1, 7), 0),
+    ];
+    let mut input = input(&squad);
+    // The highest levels below their first talent.
+    for (member, (level, skill, skill_level)) in
+        (input.squad.iter_mut()).zip([(45, 0, 4), (29, -1, 0), (29, -1, 0), (40, -1, 0)])
+    {
+        member.level = level;
+        member.favor = 200;
+        member.skill = skill;
+        member.skill_level = skill_level;
+    }
+    let run = Run::load(&MIRROR, "main_04-02", &PREFABS, &input).unwrap();
+    let mut battle = replay::recorded(Arc::new(run), 0);
+    replay::advance_to(&mut battle, 3021);
+    let records = battle.trace().unwrap();
+    assert!(records.iter().any(|r| r.frame == 3021
+        && matches!(
+            r.event,
+            Event::FinishGame {
+                result: GameResult::Lose,
+                ..
+            }
+        )));
+
+    let ncbow = casts(records, NCBOW);
+    let shots =
+        |frames: &[u32]| -> Vec<_> { frames.iter().map(|&f| (f, "ATTACK", true)).collect() };
+    let strikes =
+        |frames: &[u32]| -> Vec<_> { frames.iter().map(|&f| (f, "COMBAT", false)).collect() };
+    let first = [
+        shots(&[2547, 2620]),
+        strikes(&[2702, 2775, 2848, 2921, 2994]),
+    ];
+    let second = [shots(&[2753, 2826, 2899]), strikes(&[2938, 3011])];
+    assert_eq!(ncbow, [first.concat(), second.concat()]);
+    // Its `_attack` is empty.
+    assert_eq!(casts(records, DEMON), [strikes(&[2212]), vec![]]);
+    // One ability in both slots launches in both states.
+    let wizard = casts(records, WIZARD);
+    let states = |casts: &[(u32, &'static str, bool)]| -> Vec<_> {
+        assert!(casts.iter().all(|cast| cast.2));
+        casts.iter().map(|cast| (cast.0, cast.1)).collect()
+    };
+    let expected = [
+        (1441, "ATTACK"),
+        (1562, "ATTACK"),
+        (1683, "ATTACK"),
+        (1804, "COMBAT"),
+        (1925, "COMBAT"),
+        (2046, "COMBAT"),
+        (2167, "COMBAT"),
+        (2288, "ATTACK"),
+    ];
+    assert_eq!(states(&wizard[0]), expected);
+    assert_eq!(states(&wizard[1]), [(2419, "ATTACK"), (2546, "ATTACK")]);
 }

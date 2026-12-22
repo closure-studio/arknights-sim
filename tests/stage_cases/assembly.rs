@@ -427,10 +427,6 @@ fn abilities_outside_the_slots_are_listed_and_keep_the_mode_unsupported() {
 #[test]
 fn a_mode_a_squad_run_cannot_execute_says_why() {
     for (key, reason) in [
-        (
-            "enemy_1010_demon",
-            "SkeletonAnimation [0,7290594940227027724].skeletonDataAsset [3,-2186287270104982945]: require",
-        ),
         ("enemy_1031_mrogue", "_combat._damageType: require 1"),
         (
             "enemy_1043_zomsbr_2",
@@ -441,7 +437,12 @@ fn a_mode_a_squad_run_cannot_execute_says_why() {
         let error = unit.modes[0].unsupported.as_ref().unwrap().to_string();
         assert!(error.contains(key) && error.contains(reason), "{error}");
     }
-    for key in [SLIME, "enemy_1003_ncbow_2"] {
+    for key in [
+        SLIME,
+        "enemy_1003_ncbow_2",
+        "enemy_1010_demon",
+        "enemy_1011_wizard_2",
+    ] {
         assert!(enemy(key).modes[0].unsupported.is_none(), "{key}");
     }
 }

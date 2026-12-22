@@ -1,5 +1,8 @@
 use super::*;
-use crate::entity::{AbilityId, Attack, Body, Clip, Combat, Mode, Parabola, Search, Shot, Trigger};
+use crate::entity::{
+    AbilityId, Attack, Body, Clip, Combat, Graphic, Mode, Muzzle, Parabola, Search, Shot, Track,
+    Trigger,
+};
 use std::sync::Arc;
 
 type Problem = (&'static str, &'static str);
@@ -37,6 +40,10 @@ pub(super) struct FighterData {
 /// One row of the animator's `_animations`: what an animation key plays.
 struct Animation {
     key: String,
+    /// `None` if the row is malformed, which matters only to an ability that plays it.
+    plays: Option<Playing>,
+}
+struct Playing {
     name: String,
     looped: bool,
     speed: f32,
@@ -47,9 +54,10 @@ struct ClipData {
     invalid: Option<Problem>,
     duration: Option<f32>,
     event: Option<f32>,
-    /// The faces with events, in order.
+    /// The faces with events.
     faces: BTreeSet<String>,
-    muzzle: [Option<[f32; 2]>; 2],
+    /// By face; `None` is a malformed track.
+    muzzle: BTreeMap<String, Option<Arc<Track>>>,
 }
 /// The slots of one mode; `None` is an empty slot.
 pub(in crate::stage) struct Slots {
@@ -74,9 +82,11 @@ enum Play {
         key: String,
         cap: f32,
     },
+    /// `end` follows once the clip has run; it is empty for none.
     NoPre {
         first: String,
         next: String,
+        end: String,
         cap: f32,
     },
 }
@@ -87,40 +97,6 @@ impl Play {
             Self::NoPre { first, next, .. } => (first, Some(next)),
         };
         std::iter::once(first).chain(next).map(String::as_str)
-    }
-}
-struct Graphic {
-    holder_tilt: Option<(f32, f32)>,
-    offset: [f32; 3],
-    scale: f32,
-    roll: f32,
-    height: f32,
-}
-impl Graphic {
-    fn point(&self, [x, y]: [f32; 2], left: bool) -> [f32; 3] {
-        let [ox, oy, oz] = self.offset;
-        // FlipSkeletonAnimation (26B0CA4): -sin(180° in f32) is not zero.
-        let (x, z) = if left { (-x, 8.742278e-8 * x) } else { (x, 0.) };
-        let (x, y, z) = (x * self.scale, y * self.scale, z * self.scale);
-        // 26AF768 → 2779150: camera X = 330°, sin/cos of the f32 half-angle.
-        let (q, w) = (0.25881913_f32, -0.9659258_f32);
-        // libunity 2D392C–2D3944 adds the quaternion correction before translation.
-        let tilt = |y: f32, z: f32, q: f32, w: f32| {
-            let s = 2. * q * w;
-            let c = -2. * q * q;
-            (y + (c * y - s * z), z + (s * y + c * z))
-        };
-        // SetupSkin (2B683CC): apply inverse(holder) × camera, then holder separately.
-        if let Some((g, h)) = self.holder_tilt {
-            let px = x - self.roll * y + ox;
-            let py = y + self.roll * x + oy;
-            let (y, z) = tilt(py, z + oz, h * q - g * w, h * w + g * q);
-            let (y, z) = tilt(y, z, g, h);
-            [px, y, z]
-        } else {
-            let (y, z) = tilt(y, z, q, w);
-            [x, y, z + oz - self.height]
-        }
     }
 }
 impl Slot<'_, '_> {
@@ -311,6 +287,7 @@ impl Play {
         Ok(Self::NoPre {
             first: key("_animWithPre")?,
             next: key("_animNoPre")?,
+            end: text(d, "_endAnim").ok_or(("_endAnim", "require a string"))?,
             cap: cap(d)?,
         })
     }
@@ -550,19 +527,26 @@ fn facing(h: &Hierarchy<'_>) -> std::result::Result<bool, Problem> {
 }
 
 fn animations(animator: &Slot<'_, '_>) -> Result<Vec<Animation>> {
-    let read = |row: Slot<'_, '_>| {
-        let text = |name| Ok(row.get(name)?.typed("string")?.string()?.to_owned());
-        let key: String = text("animKey")?;
-        let name: String = text("animName")?;
-        Ok(Animation {
+    let text = |row: &Slot<'_, '_>, name| -> Result<String> {
+        Ok(row.get(name)?.typed("string")?.string()?.to_owned())
+    };
+    let playing = |row: &Slot<'_, '_>, key: &str| -> Result<Playing> {
+        let name = text(row, "animName")?;
+        Ok(Playing {
             // GetAnimName (26B041C).
-            name: if name.is_empty() { key.clone() } else { name },
-            key,
+            name: if name.is_empty() { key.into() } else { name },
             looped: row.flag("loop")? != 0,
             speed: f32::from_bits(row.bits("speed")?),
         })
     };
-    animator.get("_animations")?.elements()?.map(read).collect()
+    // No ability can name a row whose key is malformed.
+    let read = |row: Slot<'_, '_>| {
+        let key = text(&row, "animKey").ok()?;
+        let plays = playing(&row, &key).ok();
+        Some(Animation { key, plays })
+    };
+    let rows = animator.get("_animations")?;
+    Ok(rows.elements()?.filter_map(read).collect())
 }
 
 impl FighterData {
@@ -640,7 +624,7 @@ impl FighterData {
                 }
                 match animations(&c.data) {
                     Ok(rows) => self.animations.extend(rows),
-                    Err(_) => self.reject("_animations", "require rows as in the schema"),
+                    Err(_) => self.reject("_animations", "require an array"),
                 }
             }
             if c.name == "Spine.Unity.SkeletonAnimation"
@@ -678,18 +662,23 @@ impl FighterData {
             }
         }
     }
+    /// Whether one readable row answers to `key` and its animation has no baked events.
+    fn eventless(&self, key: &str) -> bool {
+        let rows = self.animations.iter().filter(|a| a.key == key);
+        match rows.map(|a| &a.plays).collect::<Vec<_>>()[..] {
+            [Some(row)] => self.clips.get(&row.name).is_none_or(|c| c.faces.is_empty()),
+            _ => false,
+        }
+    }
     fn clip_mut(&mut self, name: &str) -> &mut ClipData {
         self.clips.entry(name.into()).or_default()
-    }
-    fn animation(&self, key: &str) -> Option<&Animation> {
-        self.animations.iter().find(|a| a.key == key)
     }
 
     pub(super) fn bake(&mut self, file: &Path, v: &Value) {
         let stem = file.file_stem().and_then(|n| n.to_str());
         let skin = stem.is_some_and(|s| s.ends_with("_defaultskin"));
         self.faces = Some(if skin {
-            &["Back", "Front"]
+            &["Front", "Back"]
         } else {
             &["Default"]
         });
@@ -716,43 +705,42 @@ impl FighterData {
     }
 
     fn mount_points(&mut self, file: &Path, v: &Value) {
-        // One track of baked x then y samples; `index` receives the sample count and step.
-        let sample = |m: &Value, index: &dyn Fn(usize, usize) -> Option<usize>| {
+        // Baked x then y samples: one constant, or `frameCount` of each.
+        let samples = |m: &Value| -> Option<Vec<[f32; 2]>> {
             let read = |i: usize| {
-                Field::root(file, &m[5][i])
-                    .bits()
-                    .map(f32::from_bits)
-                    .ok()
-                    .filter(|v| v.is_finite())
+                let value = Field::root(file, &m[5][i]).bits().map(f32::from_bits);
+                value.ok().filter(|v| v.is_finite())
             };
             let size = read(0)? as usize;
             let len = size.checked_sub(4)? / 2;
-            if size > m[5].as_array()?.len() || size % 2 != 0 {
+            if size > m[5].as_array()?.len()
+                || size % 2 != 0
+                || len == 0
+                || (len != 1 && m[4].as_u64()? != len as u64)
+            {
                 return None;
             }
-            let step = usize::try_from(m[3].as_u64()?).ok().filter(|&v| v > 0)?;
-            let i = index(len, step).filter(|&i| i < len)?;
-            Some([read(4 + i)?, read(4 + len + i)?])
+            let sample = |i| Some([read(4 + i)?, read(4 + len + i)?]);
+            (0..len).map(sample).collect()
+        };
+        let track = |m: &Value| {
+            let interval = i32::try_from(m[3].as_i64()?).ok().filter(|&v| v > 0)?;
+            Some(Arc::new(Track::new(interval, samples(m)?)))
         };
         let rows = || v["mountPoints"].as_array().into_iter().flatten();
         // Being hit must not depend on an animation: every track holds the same single point.
-        let mut hits = rows()
-            .filter(|m| m[2] == 1)
-            .map(|m| sample(m, &|len, _| (len == 1).then_some(0)));
+        let mut hits = rows().filter(|m| m[2] == 1).map(|m| match samples(m)?[..] {
+            [point] => Some(point),
+            _ => None,
+        });
         self.hit = hits.next().flatten();
         if hits.any(|p| p != self.hit) {
             self.hit = None;
         }
         for m in rows().filter(|m| m[2] == 2) {
-            let clip = self.clip_mut(m[1].as_str().unwrap_or_default());
-            let event = clip.event;
-            clip.muzzle[usize::from(m[0] == "Back")] = sample(m, &|len, step| {
-                if len == 1 {
-                    return Some(0);
-                }
-                // The event fires at the first animation step strictly past its timestamp.
-                (((event? * 30.).floor() + 1.) as usize).checked_mul(step)
-            });
+            let [face, name] = [0, 1].map(|i| m[i].as_str().unwrap_or_default());
+            let muzzle = &mut self.clip_mut(name).muzzle;
+            muzzle.insert(face.into(), track(m));
         }
     }
 }
@@ -778,17 +766,27 @@ impl PrefabData {
         let slots = self.slots(key, mode)?;
         let f = &self.fighters[key];
         let plays = slots.basics().filter_map(|b| b.play.as_ref().ok());
-        for animation in plays.flat_map(Play::keys).filter_map(|k| f.animation(k)) {
-            let clip = f.clips.get(&animation.name);
+        for animation in plays.flat_map(Play::keys) {
+            let Some(row) = f.animations.iter().find(|a| a.key == animation) else {
+                continue;
+            };
+            let Some(playing) = &row.plays else {
+                let rule = "require animName, loop and speed as in the schema";
+                return Err(self.reject(key, animation, rule));
+            };
+            let clip = f.clips.get(&playing.name);
             let reject = |(field, rule): Problem| {
-                Err(self.reject(key, &format!("{}.{field}", animation.key), rule))
+                Err(self.reject(key, &format!("{animation}.{field}"), rule))
             };
             if let Some(problem) = clip.and_then(|c| c.invalid) {
                 return reject(problem);
             }
-            if f.faces
-                .is_some_and(|faces| !clip.is_some_and(|c| c.faces.iter().eq(faces)))
-            {
+            let complete = |faces: &[&str]| {
+                clip.is_some_and(|c| {
+                    c.faces.len() == faces.len() && faces.iter().all(|&face| c.faces.contains(face))
+                })
+            };
+            if f.faces.is_some_and(|faces| !complete(faces)) {
                 return reject(("events", "require Default or both Front and Back OnAttack"));
             }
             if let Some((event, duration)) = clip.and_then(|c| c.event.zip(c.duration)) {
@@ -819,10 +817,11 @@ impl PrefabData {
         mode: usize,
         character: bool,
     ) -> Result<Combat> {
-        if character {
-            self.check_operator(key, mode)?;
-        }
-        let slots = self.check_combat(key, mode)?;
+        let slots = if character {
+            self.check_operator(key, mode)?
+        } else {
+            self.check_combat(key, mode)?
+        };
         let f = &self.fighters[key];
         match (&slots.combat, &slots.attack) {
             // An operator casts from its Attack slot only, so another ability would never run.
@@ -926,11 +925,22 @@ impl PrefabData {
                 clip: clip(key)?,
                 cap: *cap,
             },
-            Ok(Play::NoPre { first, next, cap }) => Attack::NoPre {
-                first: clip(first)?,
-                next: clip(next)?,
-                cap: *cap,
-            },
+            Ok(Play::NoPre {
+                first,
+                next,
+                end,
+                cap,
+            }) => {
+                if !end.is_empty() && !f.eventless(end) {
+                    let rule = "require empty or one _animations row whose clip has no events";
+                    return Err(self.reject(key, &format!("{slot}._endAnim"), rule));
+                }
+                Attack::NoPre {
+                    first: clip(first)?,
+                    next: clip(next)?,
+                    cap: *cap,
+                }
+            }
             Err((field, rule)) => {
                 return Err(self.reject(key, &format!("{slot}.{field}"), rule));
             }
@@ -947,8 +957,8 @@ impl PrefabData {
         animation: &str,
     ) -> Result<Clip> {
         let rows = f.animations.iter().filter(|a| a.key == animation);
-        let row = match rows.collect::<Vec<_>>()[..] {
-            [a] if !a.looped && a.speed == 1. => a,
+        let row = match rows.map(|a| &a.plays).collect::<Vec<_>>()[..] {
+            [Some(row)] if !row.looped && row.speed == 1. => row,
             _ => {
                 let rule = "require one _animations row without loop at speed 1";
                 return Err(self.reject(key, animation, rule));
@@ -956,26 +966,19 @@ impl PrefabData {
         };
         let clip = f.clips.get(&row.name);
         let field = |name: &str| format!("{animation}.{name}");
-        let muzzle = |face: usize| {
-            let rule = "require a muzzle mount point per face in the bake record";
-            clip.and_then(|c| c.muzzle[face])
-                .map(|p| [false, true].map(|left| g.point(p, left)))
-                .ok_or_else(|| self.bake_error(key, &field("mountPoints"), rule))
-        };
         let shot = if let Some(projectile) = basic.projectile {
             let (speed, arc) = self.flight(key, projectile)?;
-            let front = muzzle(0)?;
-            let back = if g.holder_tilt.is_some() {
-                muzzle(1)?
-            } else {
-                front
-            };
+            let rule = "require a muzzle mount point per face in the bake record";
+            let error = || self.bake_error(key, &field("mountPoints"), rule);
+            let track = |face: &&str| clip?.muzzle.get(*face)?.clone();
+            let faces = f.faces.ok_or_else(error)?.iter().map(track);
+            let faces = faces.collect::<Option<Vec<_>>>().ok_or_else(error)?;
             Some(Shot {
                 key: projectile,
                 speed,
                 arc,
                 arts: basic.arts,
-                muzzle: [front, back],
+                muzzle: Arc::new(Muzzle { graphic: *g, faces }),
             })
         } else {
             None

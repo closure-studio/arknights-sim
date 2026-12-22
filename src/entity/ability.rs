@@ -1,14 +1,16 @@
+use super::Muzzle;
 use super::Panel;
 use crate::engine::{CoroutineId, Fp};
+use std::sync::Arc;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Shot {
     pub key: &'static str,
     pub speed: f32,
     pub arts: bool,
     pub arc: Option<Parabola>,
     /// [front/back][right/left] in graphic-holder space.
-    pub muzzle: [[[f32; 3]; 2]; 2],
+    pub muzzle: Arc<Muzzle>,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Parabola {
@@ -16,14 +18,14 @@ pub(crate) struct Parabola {
     pub threshold: f32,
 }
 /// One animation and what its OnAttack event starts.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Clip {
     pub duration: f32,
     pub event: f32,
     pub shot: Option<Shot>,
 }
 /// One ability as the prefab configures it.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum Attack {
     /// The ability plays its `_animKey`, and a cast lasts as long as the scaled clip.
     Own { clip: Clip, cap: f32 },
@@ -32,13 +34,13 @@ pub(crate) enum Attack {
     NoPre { first: Clip, next: Clip, cap: f32 },
 }
 /// A clip at the speed the ability plays it.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Motion {
     pub speed: f32,
     pub event: f32,
     pub shot: Option<Shot>,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Playback {
     pub period: Fp,
     pub duration: Fp,
@@ -47,12 +49,17 @@ pub(crate) struct Playback {
     pub next: Motion,
 }
 impl Clip {
-    fn at(self, scale: f32) -> Motion {
+    fn at(&self, speed: f32) -> Motion {
         Motion {
-            speed: 1. / scale,
+            speed,
             event: self.event,
-            shot: self.shot,
+            shot: self.shot.clone(),
         }
+    }
+}
+impl Playback {
+    pub fn motion(&self, first: bool) -> &Motion {
+        if first { &self.first } else { &self.next }
     }
 }
 /// A negative cap is no cap.
@@ -61,26 +68,31 @@ fn capped(scale: f32, cap: f32) -> f32 {
 }
 impl Attack {
     // Unit attackTime 2735DA4–5E1C.
-    fn playback(self, panel: Panel) -> Playback {
+    fn playback(&self, panel: Panel) -> Playback {
         let rate = Fp::from_raw(panel.0[Panel::ATTACK_SPEED]).clamp(Fp::from(10), Fp::from(600))
             / Fp::from(100);
         let period = Fp::from_raw(panel.0[Panel::BASE_ATTACK_TIME]) / rate;
         match self {
-            // AbstractAnimatedAbility 306C30C–5D8.
-            Self::Own { clip, cap } => {
+            // AbstractAnimatedAbility 306C30C–5D8. OnCastStart plays 1/scale (306B3D8–3F0), not
+            // the clamped speed that behaviours read.
+            &Self::Own { ref clip, cap } => {
                 let scale = capped((period.as_float() / clip.duration).max(0.1), cap);
-                let motion = clip.at(scale);
+                let motion = clip.at(1. / scale);
                 Playback {
                     period,
                     duration: Fp::from_float(clip.duration * scale),
-                    first: motion,
+                    first: motion.clone(),
                     next: motion,
                 }
             }
             // No clip answers to the empty key, so 306C37C leaves m_attackTime at the period; the
-            // behaviour scales its own clip without the 0.1 floor (31126A8–3112738).
+            // behaviour scales its own clip without the 0.1 floor (31126A8–3112738). It plays the
+            // speed that DoUpdatePlaybackSpeed clamps (2692C24–44).
             Self::NoPre { first, next, cap } => {
-                let play = |clip: Clip| clip.at(capped(period.as_float() / clip.duration, cap));
+                let play = |clip: &Clip| {
+                    let scale = capped(period.as_float() / clip.duration, *cap);
+                    clip.at((1. / scale).clamp(0.01, 100.))
+                };
                 Playback {
                     period,
                     duration: period,
@@ -108,9 +120,11 @@ pub(crate) struct Ability {
 #[derive(Clone, Copy)]
 pub(crate) struct Cast {
     pub routine: CoroutineId,
-    pub motion: Motion,
+    /// Native firstAttack, which picks the [`Motion`].
+    pub first: bool,
     /// Native m_castStartFrameCnt +64.
     pub frame: u32,
+    /// How far the animation has run.
     pub elapsed: f32,
     pub fired: bool,
 }

@@ -145,14 +145,18 @@ impl BattleController {
             u.back = y > 0.;
         }
     }
-    pub(in crate::engine) fn launch(&mut self, owner: InstanceId, target: InstanceId, shot: Shot) {
+    /// `time` is how far the owner's animation has run.
+    pub(in crate::engine) fn launch(
+        &mut self,
+        owner: InstanceId,
+        target: InstanceId,
+        shot: Shot,
+        time: f32,
+    ) {
         let source = self.instance_uid(owner);
         let atk = Fp::from_raw(self.unit(owner).panel.0[Panel::ATK]);
         let unit = self.unit(owner);
-        let muzzle = self.mount(
-            owner,
-            shot.muzzle[usize::from(unit.back)][usize::from(unit.left)],
-        );
+        let muzzle = self.mount(owner, shot.muzzle.point(time, unit.back, unit.left));
         let position = muzzle.map(round4);
         let destination = self.hit_point(target);
         let p = Projectile {
