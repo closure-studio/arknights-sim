@@ -554,11 +554,41 @@ F 1508
     outcome("P1", &battle, Win, 16, 1508);
 }
 
-fn slime_exit(reduction: i32) -> BattleController {
+fn with_slime_cost(reduction: i32) -> Value {
     let mut cut = common::CUT.clone();
     cut[common::DB]["enemies"][0]["value"][0]["enemyData"]["lifePointReduce"]["m_value"] =
         json!(reduction);
-    common::replay::scenario_from(cut, 2, &[slime(2, 0, 2, false)], Some(3))
+    cut
+}
+
+fn slime_exit(reduction: i32) -> BattleController {
+    common::replay::scenario_from(
+        with_slime_cost(reduction),
+        2,
+        &[slime(2, 0, 2, false)],
+        Some(3),
+    )
+}
+
+#[test]
+fn mixed_exit_costs_follow_each_enemy_template() {
+    let mut battle = common::replay::scenario_from(
+        with_slime_cost(2),
+        0,
+        &[slime(2, 0, 1, false), demon(0.)],
+        Some(4),
+    );
+    finish(&mut battle, 800);
+    let life: Vec<_> = battle
+        .trace()
+        .unwrap()
+        .iter()
+        .filter_map(|r| match r.event {
+            Event::Finish { life, .. } => Some(life),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(life, [2, 1]);
 }
 
 #[test]

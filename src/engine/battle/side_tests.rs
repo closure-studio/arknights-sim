@@ -21,7 +21,7 @@ static DATA: LazyLock<(GameData, PrefabData)> = LazyLock::new(|| {
     )
 });
 
-/// Admission rejects neutral units, so tests change the imported side of a loaded run.
+/// Admission rejects non-enemy units, so tests change the imported side of a loaded run.
 fn load(squad: &[(&str, GridPosition)], ops: &[(u32, u8, u32)], decoy: BattleSide) -> Run {
     let input = Input {
         squad: (1..)
@@ -134,6 +134,9 @@ fn mixed(decoy: BattleSide) -> Run {
         decoy,
     );
     run.squad[0].panel.0[Panel::BLOCK] = Fp::from(1).raw_value();
+    // Even an incorrectly targeted decoy must survive to the exit.
+    let decoy_index = template(&run, DECOY);
+    run.enemies[decoy_index].panel.0[Panel::HP] = Fp::from(100_000).raw_value();
     run
 }
 
@@ -147,7 +150,7 @@ fn uids(battle: &mut BattleController) -> ([u32; 2], [u32; 2]) {
 }
 
 #[test]
-fn neutral_unit_without_attack_passes_while_the_enemy_is_blocked_and_attacked() {
+fn melee_keeps_a_side_changed_target_only_until_release() {
     // Control: as an enemy, the decoy sorts first for blocking and for both searches.
     let mut battle = start(mixed(BattleSide::Enemy));
     let ([decoy, _], operators) = uids(&mut battle);
@@ -159,19 +162,52 @@ fn neutral_unit_without_attack_passes_while_the_enemy_is_blocked_and_attacked() 
         assert_eq!(targets(&battle, operator)[0], decoy);
     }
 
-    let mut run = mixed(BattleSide::Neutral);
-    let decoy_index = template(&run, DECOY);
-    run.enemies[decoy_index].attack = None;
-    let mut battle = start(run);
-    let ([decoy, enemy], operators) = uids(&mut battle);
-    advance_until(&mut battle, |b| {
-        leaked(b, decoy) || blocked(b).contains(&decoy)
-    });
-    assert_eq!(blocked(&battle), [enemy]);
-    for operator in operators {
-        let targets = targets(&battle, operator);
-        assert!(!targets.is_empty());
-        assert!(targets.iter().all(|&target| target == enemy));
+    // The blocker list bypasses side selection (2AC5EC0, 2B2608C).
+    let id = find(&battle, DECOY).unwrap();
+    battle.unit_mut(id).side = BattleSide::Ally;
+    let melee = operators[0];
+    let before = targets(&battle, melee).len();
+    advance_until(&mut battle, |b| targets(b, melee).len() > before);
+    assert_eq!(targets(&battle, melee)[before], decoy);
+
+    battle.release(id);
+    let counts = operators.map(|op| targets(&battle, op).len());
+    advance_until(&mut battle, |b| leaked(b, decoy));
+    for (op, count) in operators.into_iter().zip(counts) {
+        let casts = targets(&battle, op);
+        assert!(casts.len() > count, "{op}: {casts:?}");
+        assert!(!casts[count..].contains(&decoy));
+    }
+}
+
+#[test]
+fn operators_ignore_non_enemy_decoys_and_block_and_attack_the_enemy() {
+    for (side, armed) in [
+        (BattleSide::Neutral, false),
+        (BattleSide::Neutral, true),
+        (BattleSide::Ally, true),
+    ] {
+        let mut run = mixed(side);
+        let decoy_index = template(&run, DECOY);
+        let attack = &mut run.enemies[decoy_index].attack;
+        if !armed {
+            *attack = None;
+        }
+        assert_eq!(attack.is_some(), armed);
+        let mut battle = start(run);
+        let ([decoy, enemy], operators) = uids(&mut battle);
+        advance_until(&mut battle, |b| {
+            leaked(b, decoy) || blocked(b).contains(&decoy)
+        });
+        assert_eq!(blocked(&battle), [enemy], "{side:?} armed={armed}");
+        for operator in operators {
+            let targets = targets(&battle, operator);
+            assert!(!targets.is_empty());
+            assert!(
+                targets.iter().all(|&t| t == enemy),
+                "{side:?} armed={armed}: {targets:?}"
+            );
+        }
     }
 }
 
