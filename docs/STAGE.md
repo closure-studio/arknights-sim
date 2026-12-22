@@ -6,13 +6,13 @@ Android **2.8.01**（220），ArkHook FastLoad + Manual，自动回放。游戏�
 
 [docs/evidence/stage/bundles.txt](evidence/stage/bundles.txt) 记的是设备文件 `libil2cpp.so`，SHA-256 为 `5fc9093352c4d1aa83c8183a374360cdad7a38270ec4ab8455e4abbf72789c34`。本文 RVA 来自静态分析用的内存映像，SHA-256 为 `57bac22255056069fb67279d04bc59cd4bce8223f08699f59f8bdf02a238c671`。探针在进程中核对代码位置，未逐字节比较两个文件（[docs/COROUTINES.md](COROUTINES.md)「构建与方法」）。
 
-关卡证据中提交预制体数据 `prefab_data/`、资源包清单和由原生日志导出的参考轨迹 [tests/references/](../tests/references)。原生日志 `.agent-tools/probe/p4-e4/raw/<run>/probe/events.jsonl` 仅保存在本地，不提交。
+关卡证据中提交预制体数据 `prefab_data/`、资源包清单和由原生日志导出的参考轨迹 [tests/references/](../tests/references)。原生日志 `.agent-tools/probe/p52-native/raw/<run>/probe/events.jsonl` 仅保存在本地，不提交。旧运行目录也从这个根目录通过符号链接读取。
 
 ## 哪些结果经过回放
 
 **整局比对，不设容差。** 按发生顺序比对波次开始和放行、每次动作分派、局内每次分配及 UID、每次出怪的帧、预制体、路线、位置位型、脚点偏移位型和名单计数。从出生到回收或终局帧结束，逐次比较敌人更新的状态、检查点下标、位置和速度位型。漏怪比帧、位置、名单、生命；回收比帧、UID、计数；终局比帧、阶段、结果、生命和计数。另比开局和费用、卡牌、部署与撤退、干员状态以及双方出生面板。普攻比阻挡顺序、目标、冷却、动画事件、效果、投射物生命周期、HP 变化和死亡链。
 
-接受的对局见 [examples/extract.rs](../examples/extract.rs) 的 `RUNS`。关卡、种子、计数器和操作见各文件头；最后一条 `finish_game` 给出胜负和余命。下列命令按文件和总计统计记录与敌人更新，不计文件头和帧标记；把 `tick` 换成其他事件名即可统计该类事件。
+接受的 23 局见 [examples/extract.rs](../examples/extract.rs) 的 `RUNS`。关卡、种子、计数器和操作见各文件头；`finish_game` 给出胜负和余命，不一定是该帧的最后一条记录。下列命令按文件和总计统计记录与敌人更新，不计文件头和帧标记；把 `tick` 换成其他事件名即可统计该类事件。
 
 ```sh
 awk '
@@ -24,7 +24,7 @@ awk '
 
 **可加载不等于已回放。** 将下文 `support_census` 输出的可加载关卡与 `awk '$1 == "stage" {print $2}' tests/references/*.trace | sort -u` 比较，即可找出没有原生参考的关卡。
 
-**只按常量准入。** 用 `awk '$2 == "spawn" {print $4}' tests/references/*.trace | sort -u` 取实际生成的敌人键。其余准入预制体只核对常量和已见类，不比类的参数和实例数。`Abilities.NoPreOneshotAnimation` 的见证仅来自 `main_04-02`。
+**只按常量准入。** 用 `awk '$2 == "spawn" {print $4}' tests/references/*.trace | sort -u` 取实际生成的 19 个敌人键。其余 110 个准入预制体只核对常量和已见类，不比类的参数和实例数。`Abilities.NoPreOneshotAnimation` 的见证仅来自 `main_04-02`。
 
 参考轨迹之外的校准数据和 Python 模型的比对不属于 Rust 回归测试，不能据此扩展支持范围。
 
@@ -320,7 +320,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | SB11 | 同一预制体同帧出怪与回收，出怪先用回收前的计数。 | P1，F746 |
 | SB12 | 致命帧阶段 7 到期的回收仍执行，`recycle` 记在 `finish_game` 后面。 | 致命帧回收，F641 |
 
-**哪些变化靠参考局查不出。** 录到的致命帧没有第二次漏怪、到期的回收或到期的调度步骤。没有参考局在败北帧的 `FinishGame` 之后仍有干员活动或到期输入，这两种情况都缺少原生证据。生命转换的 `isPlaying` 检查（X5）只有 SB9 场景能查出被删；终局停止调度器（X6）由 SB9 和 SB12 两个场景检查；保留池宿主（X7）只有 SB12 场景检查。三者都是静态场景固定到模型，没有录像走到这些区分点。把池计数加一提前到漏怪也只有 P1 能检出。跳过致命帧后半段可由 `main_00-05` 的记录检出，不能靠 `main_00-04` 的记录检出，因为该局致命敌人最后更新。
+**哪些变化靠参考局查不出。** 录到的致命帧没有第二次漏怪、到期的回收或到期的调度步骤。败北帧的 `FinishGame` 之后未见到期输入。`57-refs` 第 1 局此时仍更新干员 316（F3163，seq 691155，状态 2 不变），但轨迹不记这次状态检查。生命转换的 `isPlaying` 检查（X5）只有 SB9 场景能查出被删；终局停止调度器（X6）由 SB9 和 SB12 两个场景检查；保留池宿主（X7）只有 SB12 场景检查。三者都是静态场景固定到模型，没有录像走到这些区分点。把池计数加一提前到漏怪也只有 P1 能检出。跳过致命帧后半段可由 `main_00-05` 和带阵容的 `main_04-02` 的记录检出，不能靠 `main_00-04` 的记录检出，因为该局致命敌人最后更新。
 
 出口、稳定寻路（STABLY）和转向力上限都没有恰好相等的判别样本；本版准入关卡的 WAIT 时间都是整秒，参考局区分不了定点和浮点倒计时。不能把指令中的比较边界或计时表示说成由录像证明。
 
@@ -414,6 +414,16 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **取消与重施。** 前摇结束时目标已失效，不发射也不伤害。原因 3 在首发前清零冷却（269290C、268AC50、268E3C4），干员结束回调随即搜索；有目标就在同一 P7 重施，否则退出攻击。敌人的 ATTACK 不在结束回调中连发，只有 COMBAT 连发；冷却先检查后扣。ATTACK 施放期间被阻挡不改变任何事，施放照常完成：第 F 帧结束，F+1 回 MOVE，最早 F+2 进入 COMBAT 并施放，只看 `_combat` 自己的冷却。
 
+**双槽实测。** `57-refs` 第 1 局（`main_04-02`）带阵容。轨迹记录状态、施放和效果；同局原生日志的 `choice`、`castSlot` 和 `playKey` 分别给出所选槽位、施放的能力和播放键。`10-r0-rtB` 第 0 局虽是同一关，但没有部署干员，不能验证双槽攻击。
+
+| 敌人 | 原生记录 |
+|---|---|
+| `enemy_1003_ncbow_2`（UID 318） | F2685 进入 ATTACK，用 `_attack`（能力 110）射击。F2696 被 UID 321 阻挡，F2701 收到动画事件，F2702 仍向原目标 316 发射弩箭。F2715 正常结束，冷却还剩 6012958720 raw；F2716 回 MOVE，F2717 进入 COMBAT，用 `_combat`（能力 109）近战攻击 321，F2733 生效。 |
+| `enemy_1010_demon`（UID 278） | F2143 进入 COMBAT 时 播放 `Attack`，随后 F2203、F2263 连发都播放 `Attack_NoPre`（seq 539872、544637、550588）。 |
+| `enemy_1011_wizard_2`（UID 279） | F1366、F1487、F1608 从 ATTACK 施放，F1729、F1850、F1971 从 COMBAT 施放。两个槽引用同一能力 38，均发射法术弹。 |
+
+`57-refs` 第 0 局（`main_01-01`）的 `enemy_1028_mocock`（UID 113）也共用能力 173：F2662 从 ATTACK 施放，F2744 从 COMBAT 施放。
+
 **晕眩。** `BattleController::set_stunned` 设置单位的晕眩标志（`Unit.stunned`，对应 `get_isStunned`，27B1394），`BattleController::operators` 列出在场干员的 ID 和所属成员。ID 不是在场干员或存活敌人时 panic。标志的来源（增益、时长、免疫）不建模。两帧之间的调用从下一帧起可见；同一间隔内设置又清除则没有任何影响。标志有三处读取，互不替代：
 
 | 读取处 | 规则 |
@@ -456,11 +466,11 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 两次卸下时能力都不在施放中，`_interruptAbilityOnDetach` 也都为 0，因此施放中卸下、该标志为 1、共用能力、强制转向、敌人的切换和目标模式不变时的返回仍只有静态依据。
 
-**敌人朝向。** 朝向决定枪口在哪一侧。出生时按游标的下一方向（InitFaceTo 2B87800），之后每次移动按移动方向（2B897E4），进入目标前最后 0.25 格不转（2B897BC–D8）；近乎竖直的移动（|y| > 0.992）改看路线的下一个转向（2B88094、297AF50）。施放时面向目标，距离不超过 0.2 不转（27B67C4）；阻挡本身不转向。SingleSpineAnimator 直接比较传入的向量，不归一化，|x| ≤ 0.05 保持原侧（26B4C28、26F2E00）。在此之前朝向是 FaceSwitcher 的 `_defaultLOrR`：1 为右，其余为左（26A5B90、26A4BFC）。`_dontSetEnemyFaceByCursorWhenBorn`、`_useMoveDirAsFaceDir`、`_isFixedRotation` 非零的敌人不能带阵容运行。以上只有静态依据和场景测试，参考局没有录到向左射击的敌人。
+**敌人朝向。** 朝向决定枪口在哪一侧。出生时按游标的下一方向（InitFaceTo 2B87800），之后每次移动按移动方向（2B897E4），进入目标前最后 0.25 格不转（2B897BC–D8）；近乎竖直的移动（|y| > 0.992）改看路线的下一个转向（2B88094、297AF50）。施放时面向目标，距离不超过 0.2 不转（27B67C4）；阻挡本身不转向。SingleSpineAnimator 直接比较传入的向量，不归一化，|x| ≤ 0.05 保持原侧（26B4C28、26F2E00）。在此之前朝向是 FaceSwitcher 的 `_defaultLOrR`：1 为右，其余为左（26A5B90、26A4BFC）。`_dontSetEnemyFaceByCursorWhenBorn`、`_useMoveDirAsFaceDir`、`_isFixedRotation` 非零的敌人不能带阵容运行。`57-refs` 第 1 局录到四次向左射击：两名弩手施放时 `face52` 的新方向 X 均为负，分别在 F2702、F2770、F2843、F2916 发射。
 
 **投射物。** [projectile.rs](../src/engine/object/projectile.rs) 用施放时的朝向，P7 效果内取烘焙枪口偏移，分配全局 UID。枪口属于所播片段，按动画已播放的时间取样，时间在 P9 按播放速度累加（2704848–50），P7 发射用上一次 P9 的值。取样间隔为 `FIXED_DELTA_TIME_FP` 除以 `bakedStepInterval`，序号为 FP(时间) 除以间隔后向下取整（2706944–9C0），再在相邻两点间按 f32 余量插值，到最后一点为止（2706D8C–2F0C）。限制：Spine 混合期内原生另作混合（27062AC），混合时长未导出，模型不处理。枪口和受击挂点经世界坐标转回地图坐标（29D32A8、296F394），不能消去锚点往返。复用敌人用回收时舍入的 Graphic 偏移（2BCFD68、2BD2890）。朝左时骨骼绕 Y 轴转 180°（26B0CA4），单精度下正弦不为零。干员皮肤先按相对旋转、再按父节点旋转计算，不能合并（2B683CC、libunity.so 2D392C–2D3944）。原生把相机 X 角转为正角后设置世界旋转（26AF768、2779150）。
 
-**实测范围。** 采集的 18 关中，敌人重置后 `transform` 行的 Graphic 世界旋转均为 `3e8483f1 80000000 80000000 bf7746ea`（X 轴 330°）。其中 14 关准入；其余准入关 `main_00-08`、`main_01-04`、`main_01-10`、`wk_armor_3` 未覆盖。干员旋转只由挂点位置间接验证。准入投射物中只采到 `projectile_arrow`、`projectile_magic_ball` 和 `projectile_mocock`，三者的枪口和飞行步 XYZ 舍入前位型均与采集一致。
+**实测范围。** 采集的 18 关中，敌人重置后 `transform` 行的 Graphic 世界旋转均为 `3e8483f1 80000000 80000000 bf7746ea`（X 轴 330°）。其中 14 关准入；其余准入关 `main_00-08`、`main_01-04`、`main_01-10`、`wk_armor_3` 未覆盖。干员旋转只由挂点位置间接验证。`projectile_arrow`、`projectile_magic_ball` 和 `projectile_mocock` 的枪口和飞行步 XYZ 舍入前位型均与原先的采集一致。`57-refs` 第 1 局另有 `projectile_crossbow` 和 `projectile_enemy_magic_ball`。`57-refs` 两局共 233 次发射，对应的 `playKey` 播放速度都是 1，不能用来验证其他速度下的枪口取样。
 
 抛物线用未舍入的两挂点初始化重力和竖直速度（2EEDDB0、2EEDFA4），发射位置另按四位小数写回。下一 P3 起追踪受击挂点，抛物线按 XY、直线按 XYZ 归一化，逐轴先乘帧时长再乘速度（2EEF070、2ED0768）。抛物线另算 Z，下降时按本步未舍入的剩余水平距离重算重力，再更新竖直速度（2EEF3A4、2EEF54C）。每步 XYZ 写回四位小数后判到达，轨迹只比较地图 XY。到达时仍存活才结算。法术减伤按 Q32.32 顺序先乘 (100−法抗)，再乘 FP(0.01f)，与物理共用下限（2735404）。
 
@@ -538,10 +548,12 @@ volume count enemy enemies target cooldown before after source amount
 参考是派生文件。[examples/extract.rs](../examples/extract.rs) 只用 `serde_json`，从原生日志重新生成 [tests/references/](../tests/references) 的全部文件：
 
 ```sh
-cargo run --release --locked --offline --example extract -- .agent-tools/probe/p4-e4/raw tests/references
+cargo run --release --locked --offline --example extract -- .agent-tools/probe/p52-native/raw tests/references
 ```
 
 接受的对局只在 `RUNS` 一处列出：运行目录及其各局关卡。文件名为 `<运行>.<局序>.<stageId>.trace`，因为同一关可能在多次运行中出现。投影直接构造 `trace::Record`，写出后用 `Trace::parse` 读回核对，不另有语法。每条记录取其采样行的帧和阶段，按原生行序排列。提取器先核对全部输入，任一局不合即报错退出、不写文件；全部通过后删除目录中的 `.trace` 再写入，目录中有其他文件则报错。同一输入两次运行逐字节相同。
+
+**终局帧。** `FinishGame` 入口只决定 `finish_game` 的记录位置，不截断该帧。单位事件和局内分配取 `StartGame` 之后、终局帧的 `tickEnd` 之前的行。该帧必须依次出现 `FinishGame`、`tickEnd` 和 `end`，缺失或重复就拒绝。例：`57-refs` 第 1 局 F3163 在阶段 3 记败北（seq 691109），阶段 9 仍有 `anim_event 318`（seq 691375），随后才是 `tickEnd`（seq 691396）。
 
 核对内容：行号连续、每局一个 Manual 结果且帧数等于 tick 行数，`StartGame` 的确定性和三个开关、`DefaultGameMode` 与难度 1、无战前对话波；`spawnOut` 紧跟同局同帧同阶段的 `_DoSpawn` 恢复且九槽差为 `(1,1,0,0,0,0,0,0,0)`；CreateEnemy 两个重载一致；`FinishMe(1) → OnFinish → SetLifePoint → lifeOut`、`FinishMe(2) → OnFinish` 与 `OnRecycle → _OnEnemyRecycled` 逐对成链；调度阻塞计数为零，击杀加有效漏怪等于完成数。对象回收后才采到的行 uid 为 0，不投影。P3 `template` 行不读取，其 moveSpeed 是误读。
 

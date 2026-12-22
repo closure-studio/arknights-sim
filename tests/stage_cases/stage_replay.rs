@@ -194,10 +194,10 @@ fn admitted_signatures_and_components_are_witnessed_by_native_spawns() {
             assert!(classes.contains(class), "{key} {class}");
         }
     }
-    assert_eq!(replayed.len(), 16, "replayed");
+    assert_eq!(replayed.len(), 19, "replayed");
     assert_eq!(signatures.len(), 4, "signatures");
     assert_eq!(classes.len(), 23, "classes");
-    assert_eq!(admitted.len() - replayed.len(), 113, "constants only");
+    assert_eq!(admitted.len() - replayed.len(), 110, "constants only");
 }
 
 fn finish(battle: &mut BattleController, end: u32) {

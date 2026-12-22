@@ -21,7 +21,7 @@ use std::path::Path;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-/// Accepted battles of the E4 campaign (probe agent 1ad371a1): raw run and the
+/// Accepted native battles: raw run and the
 /// stage of each battle in order. A reference is named `<run>.<battle>.<stage>.trace`.
 const RUNS: &[(&str, &[&str])] = &[
     ("08-g", &["wk_melee_1"]),
@@ -39,6 +39,7 @@ const RUNS: &[(&str, &[&str])] = &[
         "15-r0-rxC",
         &["main_01-09", "main_02-01", "main_06-01", "wk_armor_2"],
     ),
+    ("57-refs", &["main_01-01", "main_04-02"]),
 ];
 
 // The declaration order is also the validation order.
@@ -82,6 +83,7 @@ const KINDS: &[&str] = &[
     "deploy",
     "begin",
     "end",
+    "tickEnd",
     "StartGame",
     "conditions",
     "dialogWave",
@@ -264,6 +266,23 @@ struct Battle {
 impl Battle {
     fn rows(&self, kind: &str) -> &[Row] {
         self.rows.get(kind).map_or(&[], Vec::as_slice)
+    }
+
+    // FinishGame can run in phase 3, before the final tick's late animation events.
+    fn battle_window(&self, start: &Row, finish: &Row) -> Result<Range<u64>> {
+        let end = self.one("end")?;
+        let mut ticks = self
+            .rows("tickEnd")
+            .iter()
+            .filter(|r| r.frame() == finish.frame());
+        let (Some(last), None) = (ticks.next(), ticks.next()) else {
+            return Err(finish.error("expected one tickEnd on the final frame"));
+        };
+        end.check(
+            end.frame() == finish.frame() && finish.seq() < last.seq() && last.seq() < end.seq(),
+            "expected FinishGame, tickEnd and end in order on the final frame",
+        )?;
+        Ok(start.seq() + 1..last.seq())
     }
 
     fn one(&self, kind: &str) -> Result<&Row> {
@@ -491,7 +510,6 @@ fn header(b: &Battle, input: Input) -> Result<(Header, &Row, &Row, GameResult)> 
     }
     let begin = b.one("begin")?;
     begin.check(begin.str(5)? == b.stage, "begun stage differs")?;
-    b.one("end")?;
     let start = b.one("StartGame")?;
     let counter: u32 = start.num(9)?;
     let seed: i32 = start.num(12)?;
@@ -1049,7 +1067,8 @@ fn wave_records(b: &Battle) -> Result<Records> {
 
 fn project(b: &Battle, input: Input) -> Result<Trace> {
     let (header, start, end, result) = header(b, input)?;
-    let in_battle = |row: &Row| start.seq() < row.seq() && row.seq() < end.seq();
+    let window = b.battle_window(start, end)?;
+    let in_battle = |row: &Row| window.contains(&row.seq());
     let mut records = unit_records(b, &header.input, start, in_battle)?;
     let mut spawns = HashMap::new();
     records.extend(spawn_records(b, in_battle, &mut spawns)?);
@@ -1157,6 +1176,43 @@ mod tests {
             "WaitForFixedUpdate",
             counts
         ]))
+    }
+
+    #[test]
+    fn final_tick_includes_late_events_and_requires_one_boundary() {
+        let start = row(
+            json!([1, 0, 0, "pre", "StartGame", null, null, null, null, null, null, null, null,
+            {"initialCost": 10, "maxCost": 99, "characterLimit": 8}]),
+        );
+        let finish = row(json!([2, 0, 1, 3, "FinishGame"]));
+        let mut battle = Battle {
+            stage: "test",
+            rows: HashMap::from([
+                (
+                    "animEvent",
+                    vec![row(json!([3, 0, 1, 9, "animEvent", 11, 42]))],
+                ),
+                ("tickEnd", vec![row(json!([4, 0, 1, 9, "tickEnd"]))]),
+                ("end", vec![row(json!([6, 0, 1, "outside", "end"]))]),
+            ]),
+            spawn_returns: vec![],
+            ticks: 1,
+            result: None,
+        };
+        let window = battle.battle_window(&start, &finish).unwrap();
+        let records = unit_records(&battle, &Input::default(), &start, |r| {
+            window.contains(&r.seq())
+        })
+        .unwrap();
+        assert!(matches!(records[1].1.event, Event::AnimEvent { uid: 42 }));
+        battle
+            .rows
+            .get_mut("tickEnd")
+            .unwrap()
+            .push(row(json!([5, 0, 1, 9, "tickEnd"])));
+        assert!(battle.battle_window(&start, &finish).is_err());
+        battle.rows.remove("tickEnd");
+        assert!(battle.battle_window(&start, &finish).is_err());
     }
 
     #[test]
