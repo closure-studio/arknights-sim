@@ -343,7 +343,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 仅大小写不同的重复键、空键和非可打印 ASCII 键均拒绝。阵容输入没有模组字段，因此没有模组增量（`UnitDataFlowConfig`）。
 
-**单位装配。** `GameData::assemble`（[assembly.rs](../src/stage/assembly.rs)）是唯一入口，接受阵容成员、敌人键加等级，或关卡中的敌人引用，返回参数、按序的模式、启用的天赋组件和 `unresolved`。每个参数带来源；`unresolved` 列出缺失的资源、不支持的设置和没有接收者的参数，各带位置，非空即装配不完整。单位或其默认皮肤引用的 SkeletonDataAsset 没有记录时，按引用它的 SkeletonAnimation 组件逐个列出；单位没有烘焙记录时列出 `BakeMuzzleData`。各模式的 `unsupported` 给出首个不能执行的组件或缺少的资源，它为空与否同带阵容的运行是否准入该模式一致，但两者检查顺序不同，首个原因可以不同；无阵容的运行要求较少，可以加载其中一部分。`unsupported` 只涉及组件和资源，成员的潜能、已解锁天赋和槽位黑板，以及敌人的攻击时间由 `Run::load` 判断。敌人的预制体键取最后定义的 `prefabKey`，未定义时为敌人 id。敌人技能的黑板交给同键 EnemySkill 组件的能力（`0x27AB648`），该组件不解析，逐个列入 `unresolved`。敌人 `talentBlackboard` 的条目若没有以任何天赋组件的键加点开头（不分大小写），也列入 `unresolved`。没有 `prefabKey` 的特性，其黑板经根天赋的 `ProcessTraitBlackboard` 改写后只交给 `_traitAbility`（`0x2B6D520`）；该引用为空则无接收者，不为空则列在 `abilities` 中。
+**单位装配。** `GameData::assemble`（[assembly.rs](../src/stage/assembly.rs)）是唯一入口，接受阵容成员、敌人键加等级，或关卡中的敌人引用，返回参数、按序的模式、启用的天赋组件和 `unresolved`。每个参数带来源；`unresolved` 列出缺失的资源、不支持的设置和没有接收者的参数，各带位置，非空即装配不完整。单位或其默认皮肤引用的 SkeletonDataAsset 没有记录时，按引用它的 SkeletonAnimation 组件逐个列出；单位没有烘焙记录时列出 `BakeMuzzleData`。各模式的 `unsupported` 给出首个不能执行的组件或缺少的资源，只看组件和资源时，它为空与否同带阵容的运行是否准入该模式一致，但两者检查顺序不同，首个原因可以不同；无阵容的运行要求较少，可以加载其中一部分。`unsupported` 只涉及组件和资源，成员的潜能、已解锁天赋和槽位黑板，以及敌人的攻击时间和移动方式（`motion`）由 `Run::load` 判断，因此它为空时仍可能被拒绝。敌人的预制体键取最后定义的 `prefabKey`，未定义时为敌人 id。敌人技能的黑板交给同键 EnemySkill 组件的能力（`0x27AB648`），该组件不解析，逐个列入 `unresolved`。敌人 `talentBlackboard` 的条目若没有以任何天赋组件的键加点开头（不分大小写），也列入 `unresolved`。没有 `prefabKey` 的特性，其黑板经根天赋的 `ProcessTraitBlackboard` 改写后只交给 `_traitAbility`（`0x2B6D520`）；该引用为空则无接收者，不为空则列在 `abilities` 中。
 
 | 步骤 | 规则 |
 |---|---|
