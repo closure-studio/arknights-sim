@@ -41,7 +41,7 @@ awk '
 
 [调度器](../src/engine/battle/scheduler.rs)是 `engine::battle` 的子模块。`math` 不依赖库内模块。`stage` 使用 `engine` 的定点数与时间步长，并用 `entity` 的 `Attack`、`Combat`、`Shot` 和经 `engine` 重导出的 `Panel` 构造战斗数据；`entity` 读取 `stage` 的地图与路线，并使用 `engine` 的定点数、随机数和对象标识。两者都不依赖 `trace`。`trace` 的事件只用值类型，`replay` 经 `stage` 开局并驱动 `BattleController`。敌人和干员只改自身，状态变化以 `(from, to)` 值返回；引擎改 `Game`、登记表和轨迹，启动协程，单位状态行只由 `record_state` 写入。阶段 3 先执行敌人更新再回调 `TickEvent::Tick`。
 
-**只实现确定性模式。** Manual 驱动置 `BattleController.isDeterministic = true`。位置存储和回收时的图形挂点按四位小数舍入；没有非确定性选项。阶段 6 的物理回写不是一次位置存储。干员、敌人和预览游标的原生阵营均为 `PlayerSide.DEFAULT`；标为不活跃会把敌人从主、晚两轮更新名单中排除。此过滤分支只有静态依据，参考局不这样运行（RVA `0x2B8667C`、`0x2C04954`、`0x29D63F4`、`0x29D667C`）。
+**只实现确定性模式。** Manual 驱动置 `BattleController.isDeterministic = true`。位置存储和回收时的图形挂点按四位小数舍入；没有非确定性选项。阶段 6 的物理回写不是一次位置存储。干员、敌人和预览游标的玩家归属均为 `PlayerSide.DEFAULT`；标为不活跃会把敌人从主、晚两轮更新名单中排除。此过滤分支只有静态依据，参考局不这样运行（RVA `0x2B8667C`、`0x2C04954`、`0x29D63F4`、`0x29D667C`）。
 
 **约定而非录像事实。** 账号已通过所有关卡（PASS 或 COMPLETE）。这不是输入或轨迹头字段。下述合法 STORY 的 `Condition.Check` 因状态超过 1 返回假，不调用 `AVG.StartStory`，动作只占一次恢复。找不到剧情行时，客户端传入 `allowMissing=true`，账号是否通关都要播放，加载时拒绝。两条路径都会让出一次，不能从耗时反推播放与否（RVA `0x46218C8`、`0x2A3F3D0`、`0x414F12C`、`0x2A3F444–0x2A3F4A8`）。
 
