@@ -4,15 +4,13 @@ use arknights_sim::stage::{
     Blackboard, BlackboardValue as V, EnemyLayer, EnemyParameters, GameData, GridPosition, Input,
     Member, MemberParameters, Operation, Parameters, Run, Source, UnitRef,
 };
-use common::{CUT, DB, ID, LEVEL, MIRROR, PREFABS, Root, SLIME};
+use common::{CHARS, CUT, DB, ID, LEVEL, MIRROR, PREFABS, Root, SKILLS, SLIME};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::LazyLock;
 
 const SILVERASH: &str = "char_172_svrash";
 const SPOT: &str = "char_284_spot";
-const CHARS: &str = "excel/character_table.json";
-const SKILLS: &str = "excel/skill_table.json";
 
 static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     let read = |file: &str| {

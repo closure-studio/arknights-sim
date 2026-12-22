@@ -1,7 +1,7 @@
 use super::blackboard::{Blackboard, BlackboardValue};
 use super::parameters::{
     Board, CandidateParameters, EnemyParameters, EnemySkill, MemberParameters, SkillParameters,
-    Source, Tables,
+    Source,
 };
 use super::prefab::{Ability, PrefabData, Talent, UnitAbility, UnitMode};
 use super::read::Result;
@@ -328,12 +328,8 @@ impl GameData {
     pub fn assemble<'a>(&self, prefabs: &'a PrefabData, unit: UnitRef<'_>) -> Result<Assembly<'a>> {
         Ok(match unit {
             UnitRef::Member(m) => {
-                let tables = Tables::open(self, std::slice::from_ref(m))?;
-                Assembly::member(
-                    prefabs,
-                    m,
-                    tables.member(m, &tables.character_file)?.parameters,
-                )
+                let row = self.members.member(m, &self.members.character_file)?;
+                Assembly::member(prefabs, m, row.parameters)
             }
             UnitRef::Enemy { key, level } => {
                 Assembly::enemy(prefabs, self.enemy_parameters(key, level)?)

@@ -4,7 +4,7 @@ use arknights_sim::engine::BattleController;
 use arknights_sim::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData, Run};
 use arknights_sim::trace::Event;
 use common::{
-    CUT, DB, ID, LEVEL, PREFABS, Root,
+    CHARS, CUT, DB, ID, LEVEL, PREFABS, Root,
     replay::{advance_to, recorded},
 };
 use serde_json::{Value, json};
@@ -13,7 +13,6 @@ use std::sync::{Arc, LazyLock};
 const RANG: &str = "char_503_rang";
 const BUBBLE: &str = "char_381_bubble";
 const SPOT: &str = "char_284_spot";
-const CHARS: &str = "excel/character_table.json";
 
 static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     let mut cut = CUT.clone();

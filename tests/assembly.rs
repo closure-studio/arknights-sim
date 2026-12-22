@@ -4,15 +4,13 @@ use arknights_sim::stage::{
     Assembly, BlackboardValue as V, EnemyLayer, GameData, GridPosition, Input, LoadError, Member,
     Operation, Parameter, Parameters, Run, SlotParameters, Source, UnitRef, Unresolved,
 };
-use common::{CUT, DB, ID, MIRROR, PREFABS, Root, SLIME};
+use common::{CHARS, CUT, DB, ID, MIRROR, PREFABS, Root, SKILLS, SLIME};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
 const SPOT: &str = "char_284_spot";
 const SILVERASH: &str = "char_172_svrash";
-const CHARS: &str = "excel/character_table.json";
-const SKILLS: &str = "excel/skill_table.json";
 const SKILL: &str = "skchr_spot_1";
 
 static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
@@ -726,4 +724,16 @@ fn an_enemy_uses_the_prefab_its_entry_names() {
     };
     let error = MIRROR.assemble(&PREFABS, missing).unwrap_err();
     assert!(matches!(error, LoadError::Unsupported { .. }));
+}
+
+#[test]
+fn member_tables_are_read_once_at_open() {
+    let root = Root::write(&FIXTURE);
+    let data = GameData::open(&root.0).unwrap();
+    for table in [CHARS, SKILLS] {
+        std::fs::remove_file(root.0.join(table)).unwrap();
+    }
+    let m = spot(0, 1, 1);
+    assemble(&data, &m);
+    load(&data, &m).unwrap();
 }

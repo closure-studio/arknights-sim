@@ -1,6 +1,6 @@
 use super::assembly::{Assembly, Parameters, Unresolved};
 use super::parameters::{
-    Attributes, CharacterRow, KeyFrames, Source, Tables, fp_value, keyframes, write,
+    Attributes, CharacterRow, KeyFrames, MemberTables, Source, fp_value, keyframes, write,
 };
 use super::read::{Field, Result, json, unsupported};
 use super::{GameData, GridPosition, PrefabData, Stage};
@@ -183,7 +183,7 @@ fn attributes_at(m: &Member, row: &CharacterRow<'_>, battle_phases: &KeyFrames<i
 
 fn operator(
     m: &Member,
-    tables: &Tables,
+    tables: &MemberTables,
     battle_phases: &KeyFrames<i32>,
     ranges: &Value,
     p: &PrefabData,
@@ -368,7 +368,6 @@ impl Run {
         }
         let mut squad: Vec<Operator> = Vec::new();
         if !input.squad.is_empty() {
-            let tables = Tables::open(data, &input.squad)?;
             let favor_file = data.root.join("excel/favor_table.json");
             let favor = json(&favor_file)?;
             let frames = Field::root(&favor_file, &favor)
@@ -392,7 +391,7 @@ impl Run {
                 }
                 squad.push(operator(
                     m,
-                    &tables,
+                    &data.members,
                     &battle_phases,
                     &ranges,
                     prefabs,

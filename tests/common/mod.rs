@@ -20,6 +20,8 @@ pub(super) const DB: &str = "levels/enemydata/enemy_database.json";
 pub(super) const STORIES: &str = "excel/story_table.json";
 pub(super) const MISC: &str = "battle/battle_misc_table.json";
 pub(super) const SCRIPTS: &str = "battle/level_script_table.json";
+pub(super) const CHARS: &str = "excel/character_table.json";
+pub(super) const SKILLS: &str = "excel/skill_table.json";
 pub(super) const LEVEL: &str = "levels/obt/main/level_main_00-01.json";
 pub(super) const ID: &str = "main_00-01";
 pub(super) const STORY: &str = "obt/tutorial/level/main_00-01";
@@ -95,7 +97,7 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
         STAGES: {"stages": {ID: stages["stages"][ID].take()}, "spNormalStageIdFor4StarList": [],
                  "actCustomStageDatas": {}, "stageStartConds": {}, "runeStageGroups": {}},
         LEVEL: read(LEVEL), DB: {"enemies": rows}, STORIES: {STORY: stories[STORY]},
-        MISC: {"levelScenePairs": {}}, SCRIPTS: read(SCRIPTS),
+        MISC: {"levelScenePairs": {}}, SCRIPTS: read(SCRIPTS), CHARS: {}, SKILLS: {},
     })
 });
 

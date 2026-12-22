@@ -1,5 +1,5 @@
 use super::map::TileMap;
-use super::parameters::{Attributes, EnemyLayer, EnemyLayers, EnemyRow};
+use super::parameters::{Attributes, EnemyLayer, EnemyLayers, EnemyRow, MemberTables};
 use super::prefab::Prefab;
 use super::read::{Dict, Field, Object, Result, json, shape, unsupported};
 use super::route::{self, Checkpoint, Route, Tables};
@@ -84,6 +84,7 @@ pub struct GameData {
     stories: Dict,
     pub(super) enemy_file: PathBuf,
     pub(super) enemies: BTreeMap<String, Value>,
+    pub(super) members: MemberTables,
 }
 
 fn keys(field: Field<'_>) -> Result<BTreeSet<String>> {
@@ -225,6 +226,7 @@ impl GameData {
             stories,
             enemy_file,
             enemies,
+            members: MemberTables::open(data_root)?,
         })
     }
 

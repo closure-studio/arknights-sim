@@ -256,24 +256,20 @@ pub(super) struct CharacterRow<'a> {
 }
 
 /// The tables that describe squad members.
-pub(super) struct Tables {
+pub(super) struct MemberTables {
     pub(super) character_file: PathBuf,
     characters: Value,
     skill_file: PathBuf,
     skills: Value,
 }
 
-impl Tables {
-    pub(super) fn open(data: &GameData, members: &[Member]) -> Result<Self> {
-        let character_file = data.root.join(CHARACTERS);
-        let skill_file = data.root.join(SKILLS);
+impl MemberTables {
+    pub(super) fn open(data_root: &Path) -> Result<Self> {
+        let character_file = data_root.join(CHARACTERS);
+        let skill_file = data_root.join(SKILLS);
         Ok(Self {
             characters: json(&character_file)?,
-            skills: if members.iter().any(|m| m.skill != -1) {
-                json(&skill_file)?
-            } else {
-                Value::Null
-            },
+            skills: json(&skill_file)?,
             character_file,
             skill_file,
         })
