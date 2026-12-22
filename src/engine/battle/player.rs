@@ -230,13 +230,13 @@ impl BattleController {
         panel.0[crate::engine::Panel::COST] = Fp::from(cost).raw_value();
         let height = if can_block { 0. } else { g.run.highland };
         let born_remaining = op.born;
-        let attack = op.attack;
+        let combat = op.combat;
         let card = op.member.card;
         let preset = tracing.then(|| op.member.character.clone());
         let id = self.allocate(PlayerSide::Default, None);
         let uid = self.instance_uid(id);
         self.record(Event::Allocate { uid });
-        let mut unit = self.new_unit(id, panel, BattleSide::Ally, Some(attack));
+        let mut unit = self.new_unit(id, panel, BattleSide::Ally, Some(combat));
         unit.back = direction == 0;
         unit.left = direction == 3;
         self.record_panels(uid, &unit, preset);

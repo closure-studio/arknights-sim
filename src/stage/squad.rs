@@ -37,7 +37,7 @@ pub(crate) struct Operator {
     pub range: Vec<(f32, f32)>,
     pub panel: Panel,
     pub born: Fp,
-    pub attack: crate::entity::Attack,
+    pub combat: crate::entity::Combat,
     placement: i32,
 }
 
@@ -164,8 +164,10 @@ fn write(slot: usize, v: f32) -> f32 {
 pub(crate) struct EnemySpec {
     pub side: crate::entity::BattleSide,
     pub panel: Panel,
-    pub attack: Option<crate::entity::Attack>,
+    /// `None` without a squad.
+    pub combat: Option<crate::entity::Combat>,
     pub volume: i32,
+    /// Search radius from MOVE.
     pub radius: Option<f32>,
 }
 fn enemy_spec(
@@ -174,7 +176,7 @@ fn enemy_spec(
     key: &str,
     file: &Path,
     prefab: &super::prefab::Prefab,
-    attack: Option<crate::entity::Attack>,
+    combat: Option<crate::entity::Combat>,
 ) -> Result<EnemySpec> {
     // Stage admission establishes an exact key and level zero for every used template.
     let base = &data.enemies[key]
@@ -233,8 +235,8 @@ fn enemy_spec(
     Ok(EnemySpec {
         side: prefab.side,
         panel: panel(a),
-        attack,
-        radius: radius.filter(|&v| v > 0.),
+        combat,
+        radius: radius.filter(|&v| v > 0. && combat.is_some_and(|c| c.searches)),
         volume: block.filter(|&v| v >= 0).unwrap_or(prefab.volume),
     })
 }
@@ -401,7 +403,7 @@ fn operator(
             })
             .collect::<Result<_>>()?,
         panel: panel(a),
-        attack: p.attack(&m.character)?,
+        combat: p.combat(&m.character, true)?,
         // BornState normalizes clip length by its own speed.
         born: Fp::from(1),
         placement,
@@ -558,10 +560,10 @@ impl Run {
             .enemies
             .iter()
             .map(|(key, (_, prefab))| {
-                let attack = (!squad.is_empty())
-                    .then(|| prefabs.attack(key))
+                let combat = (!squad.is_empty())
+                    .then(|| prefabs.combat(key, false))
                     .transpose()?;
-                enemy_spec(data, &value, key, &file, prefab, attack)
+                enemy_spec(data, &value, key, &file, prefab, combat)
             })
             .collect::<Result<_>>()?;
         let mut operations = Vec::new();

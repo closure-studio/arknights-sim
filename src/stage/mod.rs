@@ -9,7 +9,7 @@ pub(crate) mod route;
 
 pub use admission::ADMISSION_RULES;
 pub use level::{GameData, Stage};
-pub use prefab::{AssetKind, PrefabData};
+pub use prefab::{Ability, AssetKind, PrefabData, Selector, Trigger, UnitMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GridPosition {
@@ -33,6 +33,45 @@ use std::error::Error;
 use std::fmt;
 use std::path::PathBuf;
 
+/// A PPtr field that does not lead to a component of its declared class.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReferenceError {
+    pub file: PathBuf,
+    pub path: String,
+    pub file_id: i32,
+    pub path_id: i64,
+    pub problem: ReferenceProblem,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReferenceProblem {
+    /// Local, but the record has no such object.
+    Missing,
+    /// Points into another serialized file.
+    External,
+    Class {
+        expected: &'static str,
+        actual: String,
+    },
+}
+
+impl fmt::Display for ReferenceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (file, path) = (self.file.display(), &self.path);
+        let (file_id, path_id) = (self.file_id, self.path_id);
+        write!(f, "{file}: {path}: reference [{file_id},{path_id}] ")?;
+        match &self.problem {
+            ReferenceProblem::Missing => write!(f, "names no object in this record"),
+            ReferenceProblem::External => {
+                write!(f, "is external; require a local object (file ID 0)")
+            }
+            ReferenceProblem::Class { expected, actual } => {
+                write!(f, "names {actual}; require {expected}")
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum LoadError {
     Read {
@@ -53,6 +92,7 @@ pub enum LoadError {
         path: String,
         rule: &'static str,
     },
+    Reference(ReferenceError),
     /// An enemy prefab fails `ADMISSION_RULES[rule - 1]`.
     Admission {
         file: PathBuf,
@@ -76,6 +116,7 @@ impl fmt::Display for LoadError {
             Self::Unsupported { file, path, rule } => {
                 write!(f, "{}: {path}: {rule}", file.display())
             }
+            Self::Reference(e) => e.fmt(f),
             Self::Admission { file, path, rule } => {
                 let text = ADMISSION_RULES[rule - 1];
                 write!(f, "{}: {path}: rule {rule}: {text}", file.display())
@@ -89,7 +130,10 @@ impl Error for LoadError {
         match self {
             Self::Read { source, .. } => Some(source),
             Self::Syntax { source, .. } => Some(source.as_ref()),
-            Self::Shape { .. } | Self::Unsupported { .. } | Self::Admission { .. } => None,
+            Self::Shape { .. }
+            | Self::Unsupported { .. }
+            | Self::Reference(_)
+            | Self::Admission { .. } => None,
         }
     }
 }

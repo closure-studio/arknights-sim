@@ -189,7 +189,7 @@ fn operators_ignore_non_enemy_decoys_and_block_and_attack_the_enemy() {
     ] {
         let mut run = mixed(side);
         let decoy_index = template(&run, DECOY);
-        let attack = &mut run.enemies[decoy_index].attack;
+        let attack = &mut run.enemies[decoy_index].combat.as_mut().unwrap().attack;
         if !armed {
             *attack = None;
         }

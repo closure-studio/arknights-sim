@@ -113,7 +113,7 @@ impl BattleController {
                 crate::math::within(
                     c.tile.center(),
                     (x, y),
-                    radius + c.unit.playback.unwrap().combat.radius,
+                    radius + c.unit.body.unwrap().radius,
                 )
             })
             .max_by_key(|&id| (self.unit(id).panel.0[Panel::TAUNT], self.instance_uid(id)))
@@ -123,8 +123,8 @@ impl BattleController {
             return self.enemy(id).blocker;
         }
         let c = self.character(id);
-        let combat = c.unit.playback.unwrap().combat;
-        let ranged = combat.shot.is_some();
+        let playback = c.unit.playback.unwrap();
+        let ranged = playback.shot.is_some();
         // Native takes blocked enemies without re-checking the target side (2AC5EC0, 2B2608C).
         if let Some(&enemy) = c.blocked.first().filter(|_| !ranged) {
             return Some(enemy);
@@ -155,13 +155,13 @@ impl BattleController {
                         let a = ((i - col).abs() - 0.5).max(0.);
                         let b = ((j - row).abs() - 0.5).max(0.);
                         // Box2D polygon skin expands each box by twice linearSlop.
-                        let r = e.unit.playback.unwrap().combat.radius + 0.01;
+                        let r = e.unit.body.unwrap().radius + 0.01;
                         a * a + b * b <= r * r
                     })
                     .then(|| {
                         (
                             (
-                                combat.aerial && e.ground,
+                                playback.aerial && e.ground,
                                 std::cmp::Reverse(e.unit.panel.0[Panel::TAUNT]),
                                 (Fp::from_float(e.distance_to_exit(stage)) / Fp::from_float(0.1))
                                     .as_int(),
@@ -198,7 +198,7 @@ impl BattleController {
         let u = self.unit_mut(id);
         let p = u.playback.unwrap();
         u.cooldown = p.period;
-        if p.combat.shot.is_some() {
+        if p.shot.is_some() {
             self.face_target(id, target);
         }
         let start = self.fixed_play_time();
@@ -229,7 +229,7 @@ impl BattleController {
                         uid,
                         target: battle.instance_uid(target),
                     });
-                    if let Some(shot) = p.combat.shot {
+                    if let Some(shot) = p.shot {
                         battle.launch(id, target, shot);
                     } else {
                         battle.damage(

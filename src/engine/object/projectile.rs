@@ -26,7 +26,7 @@ impl BattleController {
     }
     fn hit_point(&self, id: InstanceId) -> [f32; 3] {
         let origin = self.root_position(id);
-        let offset = self.unit(id).playback.unwrap().combat.hit;
+        let offset = self.unit(id).body.unwrap().hit;
         std::array::from_fn(|i| origin[i] + offset[i])
     }
     pub(in crate::engine) fn face_target(&mut self, owner: InstanceId, target: InstanceId) {

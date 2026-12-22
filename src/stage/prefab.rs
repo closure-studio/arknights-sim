@@ -1,6 +1,6 @@
-use super::LoadError;
 use super::admission::{self, Rejection};
 use super::read::{self, Field, Result, shape, unsupported};
+use super::{LoadError, ReferenceError, ReferenceProblem};
 use crate::entity::BattleSide;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -57,7 +57,8 @@ const KIND_NAMES: &str = "bake, character, enemy, projectile, skin, spine or til
 
 pub struct PrefabData {
     shots: BTreeMap<String, combat::Flight>,
-    attacks: BTreeMap<String, AttackData>,
+    modes: BTreeMap<String, std::result::Result<Vec<UnitMode>, ReferenceError>>,
+    fighters: BTreeMap<String, FighterData>,
     manifest: PathBuf,
     enemies: BTreeMap<String, Record<EnemyVerdict>>,
     tiles: BTreeMap<String, Record<TileVerdict>>,
@@ -111,7 +112,9 @@ fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Result<Entry<'a>> {
 }
 
 mod combat;
-use combat::AttackData;
+mod modes;
+use combat::FighterData;
+pub use modes::{Ability, Selector, Trigger, UnitMode};
 impl PrefabData {
     pub fn open(dir: &Path) -> Result<Self> {
         let mut data = Self {
@@ -123,7 +126,8 @@ impl PrefabData {
             skins: BTreeMap::new(),
             starts: BTreeMap::new(),
             shots: BTreeMap::new(),
-            attacks: BTreeMap::new(),
+            modes: BTreeMap::new(),
+            fighters: BTreeMap::new(),
         };
         let manifest = data.manifest.clone();
         let value = read::json(&manifest)?;
@@ -162,7 +166,8 @@ impl PrefabData {
         match kind {
             RecordKind::Enemy => {
                 let h = hierarchy(root, schema)?;
-                self.attacks.entry(key.into()).or_default().unit(&h, false);
+                self.record_modes(key, &file, &h)?;
+                self.record_fighter(key, &h, false);
                 let verdict = admission::enemy(&h);
                 self.enemies.insert(
                     key.into(),
@@ -186,6 +191,9 @@ impl PrefabData {
             }
             RecordKind::Prefab(asset) => {
                 let h = hierarchy(root, schema)?;
+                if asset == AssetKind::Character {
+                    self.record_modes(key, &file, &h)?;
+                }
                 self.record_prefab(asset, key, &h);
                 self.assets.insert((asset, key.into()), text);
             }
@@ -197,13 +205,31 @@ impl PrefabData {
         Ok(())
     }
 
+    /// A broken reference stays with its unit; malformed fields fail the record.
+    fn record_modes(&mut self, key: &str, file: &Path, h: &Hierarchy<'_>) -> Result<()> {
+        let modes = match modes::resolve(file, h) {
+            Ok(modes) => Ok(modes),
+            Err(LoadError::Reference(e)) => Err(e),
+            Err(e) => return Err(e),
+        };
+        self.modes.insert(key.into(), modes);
+        Ok(())
+    }
+
+    fn record_fighter(&mut self, key: &str, h: &Hierarchy<'_>, character: bool) {
+        if let Ok(modes) = &self.modes[key] {
+            let fighter = self.fighters.entry(key.into()).or_default();
+            fighter.unit(h, modes.first(), character);
+        }
+    }
+
     fn record_prefab(&mut self, asset: AssetKind, key: &str, h: &Hierarchy<'_>) {
         if asset == AssetKind::Character
             && h.components
                 .values()
                 .any(|c| c.owner == 0 && matches!(c.kind, Kind::BasicCharacter))
         {
-            self.attacks.entry(key.into()).or_default().unit(h, true);
+            self.record_fighter(key, h, true);
             self.basic_characters.insert(key.into());
         }
         if asset == AssetKind::Projectile {
@@ -211,7 +237,10 @@ impl PrefabData {
         }
         if asset == AssetKind::Skin {
             if let Some(key) = key.strip_suffix("_defaultskin") {
-                self.attacks.entry(key.into()).or_default().graphic(h, true);
+                self.fighters
+                    .entry(key.into())
+                    .or_default()
+                    .graphic(h, true);
             }
             let ids = h
                 .components
@@ -228,7 +257,7 @@ impl PrefabData {
     fn record_data(&mut self, asset: AssetKind, key: &str, file: &Path, value: &Value) {
         if asset == AssetKind::Bake {
             let key = key.strip_suffix("_defaultskin").unwrap_or(key);
-            self.attacks
+            self.fighters
                 .entry(key.into())
                 .or_default()
                 .bake(file, value);
@@ -239,7 +268,7 @@ impl PrefabData {
                 .as_str()
                 .and_then(|n| n.strip_suffix("_SkeletonData"))
             {
-                self.attacks
+                self.fighters
                     .entry(key.into())
                     .or_default()
                     .spine(file, value);
@@ -280,6 +309,19 @@ impl PrefabData {
 
     pub fn admit_enemy(&self, prefab_key: &str) -> Result<()> {
         self.enemy(prefab_key).map(|_| ())
+    }
+
+    /// The modes of an enemy or character prefab, in `_modes` order.
+    pub fn modes(&self, key: &str) -> Result<&[UnitMode]> {
+        match self.modes.get(key) {
+            Some(Ok(modes)) => Ok(modes),
+            Some(Err(e)) => Err(LoadError::Reference(e.clone())),
+            None => Err(unsupported(
+                &self.manifest,
+                key,
+                "require an enemy or character prefab",
+            )),
+        }
     }
 
     pub fn enemy_record(&self, key: &str) -> Option<&str> {
@@ -522,6 +564,7 @@ pub(super) enum Kind<'a> {
 }
 
 pub(super) struct Component<'a> {
+    id: i64,
     data: Slot<'a, 'a>,
     pub name: &'a str,
     pub mono: bool,
@@ -539,11 +582,13 @@ pub(super) struct Node<'a> {
 }
 
 pub(super) struct Hierarchy<'a> {
+    ids: HashMap<i64, usize>,
     pub nodes: Vec<Node<'a>>,
     pub components: BTreeMap<usize, Component<'a>>,
 }
 
 struct PrefabObject<'a> {
+    id: i64,
     name: &'a str,
     mono: bool,
     data: Slot<'a, 'a>,
@@ -647,6 +692,7 @@ impl<'a> Objects<'a> {
                 node: ty.tree,
             };
             list.push(PrefabObject {
+                id,
                 name,
                 mono: ty.mono,
                 data,
@@ -674,6 +720,7 @@ impl<'a> Objects<'a> {
             h.components.insert(
                 id,
                 Component {
+                    id: c.id,
                     name: c.name,
                     mono: c.mono,
                     owner: h.nodes.len(),
@@ -712,6 +759,7 @@ impl<'a> Objects<'a> {
 fn hierarchy<'a>(root: Field<'a>, schema: &BTreeMap<&str, Type<'a>>) -> Result<Hierarchy<'a>> {
     let objects = Objects::read(&root, schema)?;
     let mut h = Hierarchy {
+        ids: HashMap::new(),
         nodes: Vec::new(),
         components: BTreeMap::new(),
     };
@@ -747,6 +795,7 @@ fn hierarchy<'a>(root: Field<'a>, schema: &BTreeMap<&str, Type<'a>>) -> Result<H
     if h.nodes.len() + h.components.len() != objects.list.len() {
         return Err(root.shape("one connected GameObject hierarchy"));
     }
+    h.ids = objects.ids;
     Ok(h)
 }
 

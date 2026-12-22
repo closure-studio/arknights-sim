@@ -52,19 +52,27 @@ pub(crate) struct Shot {
     pub tracks_height: bool,
     pub muzzle: [[f32; 3]; 2],
 }
+/// What a unit needs to be found and hit.
 #[derive(Clone, Copy)]
-pub(crate) struct Combat {
+pub(crate) struct Body {
     pub radius: f32,
     pub hit: [f32; 3],
-    pub aerial: bool,
-    pub shot: Option<Shot>,
+}
+#[derive(Clone, Copy)]
+pub(crate) struct Combat {
+    pub body: Body,
+    /// `None` for a unit whose ability does nothing.
+    pub attack: Option<Attack>,
+    /// Enemies search from MOVE only with an Attack slot: AttackWrapper.get_isValid 2B9DF58.
+    pub searches: bool,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Attack {
     pub cap: f32,
     pub clip: f32,
     pub event: f32,
-    pub combat: Combat,
+    pub aerial: bool,
+    pub shot: Option<Shot>,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Playback {
@@ -72,7 +80,8 @@ pub(crate) struct Playback {
     pub duration: Fp,
     pub speed: f32,
     pub event: f32,
-    pub combat: Combat,
+    pub aerial: bool,
+    pub shot: Option<Shot>,
 }
 impl Attack {
     // AbstractAnimatedAbility 306C30C–5D8, Unit attackTime 2735DA4–5E1C.
@@ -89,7 +98,8 @@ impl Attack {
             duration: Fp::from_float(self.clip * scale),
             speed: 1. / scale,
             event: self.event,
-            combat: self.combat,
+            aerial: self.aerial,
+            shot: self.shot,
         }
     }
 }
@@ -121,6 +131,8 @@ pub(crate) struct Unit {
     pub hp: Fp,
     pub player_side: PlayerSide,
     pub side: BattleSide,
+    /// `None` without a squad.
+    pub body: Option<Body>,
     pub playback: Option<Playback>,
     pub cast: Option<Cast>,
     pub cooldown: Fp,
@@ -151,14 +163,15 @@ impl Unit {
         panel: Panel,
         player_side: PlayerSide,
         side: BattleSide,
-        attack: Option<Attack>,
+        combat: Option<Combat>,
     ) -> Self {
         Self {
             hp: Fp::from_raw(panel.0[Panel::HP]),
             panel,
             player_side,
             side,
-            playback: attack.map(|a| a.playback(panel)),
+            body: combat.map(|c| c.body),
+            playback: combat.and_then(|c| c.attack).map(|a| a.playback(panel)),
             cast: None,
             cooldown: Fp::from(0),
             next_search: 0,

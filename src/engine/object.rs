@@ -179,10 +179,10 @@ impl BattleController {
         id: InstanceId,
         panel: super::Panel,
         side: BattleSide,
-        attack: Option<crate::entity::Attack>,
+        combat: Option<crate::entity::Combat>,
     ) -> Unit {
         let player_side = self.object_manager.instances[id.0].player_side();
-        Unit::new(panel, player_side, side, attack)
+        Unit::new(panel, player_side, side, combat)
     }
 
     pub(super) fn enemy_mut(&mut self, id: InstanceId) -> &mut Enemy {

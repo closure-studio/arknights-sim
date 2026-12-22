@@ -26,7 +26,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         rows += 1;
         match Stage::load(&data, id, &prefabs) {
             Ok(_) => loadable.push(id),
-            Err(LoadError::Admission { .. }) => rejected.push(id),
+            Err(LoadError::Admission { .. } | LoadError::Reference(_)) => rejected.push(id),
             Err(LoadError::Unsupported { file, .. }) if file.starts_with(dir) => rejected.push(id),
             Err(LoadError::Shape { .. }) => shape += 1,
             Err(LoadError::Unsupported { .. }) => {} // Outside the structural support matrix.

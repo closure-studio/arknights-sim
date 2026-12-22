@@ -1,5 +1,6 @@
 use super::*;
-use crate::entity::{Attack, Combat, Shot};
+use crate::entity::{Attack, Body, Combat, Shot};
+use std::sync::Arc;
 
 type Problem = (&'static str, &'static str);
 
@@ -14,19 +15,38 @@ const PROJECTILES: &[(&str, bool, bool)] = &[
 ];
 pub(super) type Flight = std::result::Result<(f32, bool), Problem>;
 #[derive(Default)]
-pub(super) struct AttackData {
-    invalid: Option<Problem>,
-    dynamic: bool,
-    cap: f32,
-    clip: Option<f32>,
-    event: Option<f32>,
+pub(super) struct FighterData {
+    invalid: Option<(String, &'static str)>,
     radius: f32,
-    arts: bool,
-    aerial: bool,
-    projectile: Option<&'static str>,
+    // `None` is an empty slot.
+    combat: Option<Slotted>,
+    attack: Option<Slotted>,
     graphic: Option<Graphic>,
     hit: Option<[f32; 2]>,
+    clip: AttackClip,
+}
+/// The `Attack` animation resources, needed only by a unit that attacks.
+#[derive(Default)]
+struct AttackClip {
+    invalid: Option<Problem>,
+    duration: Option<f32>,
+    event: Option<f32>,
     muzzle: [Option<[f32; 2]>; 2],
+}
+#[derive(Clone, Copy)]
+struct Slotted {
+    path_id: i64,
+    /// `None` for EmptyAnimatedAbility, whose action lists are null (3015C98, 3015D18).
+    basic: Option<Basic>,
+}
+#[derive(Clone, Copy)]
+struct Basic {
+    /// GetAnimKey (306C66C) always yields `Attack`.
+    fixed: bool,
+    cap: f32,
+    projectile: Option<&'static str>,
+    arts: bool,
+    aerial: bool,
 }
 struct Graphic {
     skin: bool,
@@ -173,73 +193,17 @@ pub(super) fn valid_start(file: &Path, v: &Value) -> bool {
     matches!((starts.next(), starts.next()), (Some(Some(_)), None))
 }
 
-impl AttackData {
-    pub(super) fn unit(&mut self, h: &Hierarchy<'_>, character: bool) {
-        if let Err(e) = self.ability(h, character) {
-            self.invalid.get_or_insert(e);
-        }
-        if !character {
-            self.graphic(h, false);
-        }
-    }
-    fn ability(&mut self, h: &Hierarchy<'_>, character: bool) -> std::result::Result<(), Problem> {
-        if character {
-            h.components
-                .values()
-                .find(|c| matches!(c.kind, Kind::BasicCharacter))
-                .ok_or(("Character", "require basic Character"))?
-                .data
-                .flags(&[("_clearProjectileWhenDead", 0)])?;
-        }
-        self.radius = h
-            .components
-            .values()
-            .find_map(|c| match c.kind {
-                Kind::CircleCollider2D {
-                    radius,
-                    trigger: true,
-                } if c.owner == 0 => Some(f32::from_bits(radius)),
-                _ => None,
-            })
-            .filter(|v| v.is_finite() && *v > 0.)
-            .ok_or(("m_Radius", "require a positive root trigger radius"))?;
-        let a = self.attack_component(h, character)?;
-        let ranged = a.name.ends_with(".RangedAttack");
-        if ranged {
-            self.projectile(&a.data, character)?;
-        }
-        a.data
-            .flags(&[("_damageType", if self.arts { 2 } else { 1 })])?;
-        if !character && !ranged {
-            return Ok(());
-        }
-        self.selector(h, a.owner, ranged, character)
-    }
+fn no_active_buffs(d: &Slot<'_, '_>) -> std::result::Result<(), Problem> {
+    d.value("_activeBuffs")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty)
+        .then_some(())
+        .ok_or(("_activeBuffs", "require empty buff list"))
+}
 
-    fn attack_component<'h, 'a>(
-        &mut self,
-        h: &'h Hierarchy<'a>,
-        character: bool,
-    ) -> std::result::Result<&'h Component<'a>, Problem> {
-        let mut attacks = h.components.values().filter(|c| {
-            matches!(
-                c.name,
-                "Torappu.Battle.Abilities.MeleeAttack" | "Torappu.Battle.Abilities.RangedAttack"
-            ) && h.nodes[c.owner]
-                .parent
-                .and_then(|i| h.nodes[i].parent)
-                .is_some_and(|i| h.nodes[i].name == "Default")
-                && c.data
-                    .value("_animKey")
-                    .is_some_and(|v| v == "Attack" || (!character && v == ""))
-        });
-        let (Some(a), None) = (attacks.next(), attacks.next()) else {
-            return Err(("_animKey", "require one basic Attack"));
-        };
-        let d = &a.data;
-        if d.value("_animKey").unwrap() == "" {
-            self.dynamic = true;
-        }
+impl Basic {
+    fn read(c: &Component<'_>, character: bool) -> std::result::Result<Self, Problem> {
+        let d = &c.data;
         d.flags(&[
             ("_timeMode", 0),
             ("_faceToTarget", 1),
@@ -264,20 +228,26 @@ impl AttackData {
         if d.bits("_atkScale").ok() != Some(1f32.to_bits()) {
             return Err(("_atkScale", "require 1"));
         }
-        if !d
-            .value("_activeBuffs")
-            .and_then(Value::as_array)
-            .is_some_and(Vec::is_empty)
-        {
-            return Err(("_activeBuffs", "require empty buff list"));
+        no_active_buffs(d)?;
+        let key = |name| d.value(name).and_then(Value::as_str);
+        let mut basic = Self {
+            fixed: ["_animKey", "_downAnimKey", "_upAnimKey"].map(key)
+                == [Some("Attack"), Some(""), Some("")],
+            cap: d
+                .bits("_maxAnimScale")
+                .ok()
+                .map(f32::from_bits)
+                .filter(|v| v.is_finite() && *v != 0.)
+                .ok_or(("_maxAnimScale", "require finite nonzero cap"))?,
+            projectile: None,
+            arts: false,
+            aerial: false,
+        };
+        if c.name == RANGED {
+            basic.projectile(d, character)?;
         }
-        self.cap = d
-            .bits("_maxAnimScale")
-            .ok()
-            .map(f32::from_bits)
-            .filter(|v| v.is_finite() && *v != 0.)
-            .ok_or(("_maxAnimScale", "require finite nonzero cap"))?;
-        Ok(a)
+        d.flags(&[("_damageType", if basic.arts { 2 } else { 1 })])?;
+        Ok(basic)
     }
 
     fn projectile(
@@ -309,71 +279,163 @@ impl AttackData {
         self.aerial = operator && !arts;
         Ok(())
     }
+}
 
-    fn selector(
-        &self,
-        h: &Hierarchy<'_>,
-        owner: usize,
-        ranged: bool,
-        character: bool,
-    ) -> std::result::Result<(), Problem> {
-        let children = h
+const MELEE: &str = "Torappu.Battle.Abilities.MeleeAttack";
+const RANGED: &str = "Torappu.Battle.Abilities.RangedAttack";
+const EMPTY: &str = "Torappu.Battle.Abilities.EmptyAnimatedAbility";
+
+/// How the Attack slot finds its target from the trigger's selector.
+fn search(
+    h: &Hierarchy<'_>,
+    mode: &UnitMode,
+    basic: &Basic,
+    character: bool,
+) -> std::result::Result<(), Problem> {
+    let trigger = mode
+        .trigger
+        .as_ref()
+        .filter(|t| t.class == "Torappu.Battle.SelectorTrigger")
+        .ok_or(("class", "require SelectorTrigger"))?;
+    let data = |id: i64| &h.components[&h.ids[&id]].data;
+    data(trigger.path_id).flags(&[
+        ("_keepTarget", 0),
+        ("_minTargetNum", 1),
+        ("_overrideSearchTargetTick", -1),
+    ])?;
+    let class = if character && basic.projectile.is_none() {
+        "Torappu.Battle.BlockedOrAdvancedSelector"
+    } else if basic.aerial {
+        "Torappu.Battle.SecondaryFilterAdvancedSelector"
+    } else {
+        "Torappu.Battle.AdvancedSelector"
+    };
+    let selector = trigger
+        .selector
+        .as_ref()
+        .filter(|s| s.class == class)
+        .ok_or(("selector", class))?;
+    let selector = data(selector.path_id);
+    selector.flags(&[
+        ("_targetSide", 2),
+        (
+            "_targetMotion",
+            if basic.projectile.is_some() && character {
+                3
+            } else {
+                1
+            },
+        ),
+        ("_targetCategory", 1),
+        ("_postFilter", 4),
+        ("_limitTargetNum", 1),
+        ("_maxNum", 1),
+        ("_ignoreTargetFree", 0),
+        ("_ignoreMotionMode", 0),
+        ("_ignoreHitRange", 0),
+        ("_sortByTauntAtLast", 0),
+        ("_ignoreAllyTargetFree", 0),
+        ("_ignoreHealFree", 0),
+        ("_needProfessionMask", 0),
+        ("_excludeSomeAbnormalFlags", 0),
+        ("_checkUnitType", 0),
+        ("_abilityInputTargetAsSortSource", 0),
+    ])?;
+    if basic.aerial {
+        selector.flags(&[
+            ("_secondaryFilter", 0),
+            ("_withoutThisBuff", 0),
+            ("_filterBuffSource", 0),
+        ])?;
+    }
+    Ok(())
+}
+
+impl FighterData {
+    pub(super) fn unit(&mut self, h: &Hierarchy<'_>, mode: Option<&UnitMode>, character: bool) {
+        if let Err((field, rule)) = self.body(h, character) {
+            self.reject(field.into(), rule);
+        }
+        match mode {
+            Some(mode) => {
+                if let Err((field, rule)) = self.abilities(h, mode, character) {
+                    self.reject(field, rule);
+                }
+            }
+            None => self.reject("_modes".into(), "require at least one mode"),
+        }
+        if !character {
+            self.graphic(h, false);
+        }
+    }
+
+    fn reject(&mut self, field: String, rule: &'static str) {
+        self.invalid.get_or_insert((field, rule));
+    }
+
+    fn body(&mut self, h: &Hierarchy<'_>, character: bool) -> std::result::Result<(), Problem> {
+        if character {
+            h.components
+                .values()
+                .find(|c| matches!(c.kind, Kind::BasicCharacter))
+                .ok_or(("Character", "require basic Character"))?
+                .data
+                .flags(&[("_clearProjectileWhenDead", 0)])?;
+        }
+        self.radius = h
             .components
             .values()
-            .filter(|c| h.nodes[c.owner].parent == Some(owner));
-        let mut triggers = children
-            .clone()
-            .filter(|c| c.name.ends_with(".SelectorTrigger"));
-        let (Some(trigger), None) = (triggers.next(), triggers.next()) else {
-            return Err(("trigger", "require exactly one SelectorTrigger"));
+            .find_map(|c| match c.kind {
+                Kind::CircleCollider2D {
+                    radius,
+                    trigger: true,
+                } if c.owner == 0 => Some(f32::from_bits(radius)),
+                _ => None,
+            })
+            .filter(|v| v.is_finite() && *v > 0.)
+            .ok_or(("m_Radius", "require a positive root trigger radius"))?;
+        Ok(())
+    }
+
+    fn abilities(
+        &mut self,
+        h: &Hierarchy<'_>,
+        mode: &UnitMode,
+        character: bool,
+    ) -> std::result::Result<(), (String, &'static str)> {
+        let read = |slot: &str, ability: &Option<Arc<Ability>>| {
+            let Some(a) = ability else {
+                return Ok(None);
+            };
+            let c = &h.components[&h.ids[&a.path_id]];
+            let at = |(field, rule): Problem| (format!("{slot}.{field}"), rule);
+            let basic = match c.name {
+                MELEE | RANGED => Some(Basic::read(c, character).map_err(at)?),
+                EMPTY if slot == "_combat" && mode.attack.is_none() => {
+                    no_active_buffs(&c.data).map_err(at)?;
+                    None
+                }
+                class => {
+                    return Err((
+                        format!("{slot} {class}"),
+                        "require MeleeAttack, RangedAttack, or EmptyAnimatedAbility as Combat without Attack",
+                    ));
+                }
+            };
+            Ok(Some(Slotted {
+                path_id: a.path_id,
+                basic,
+            }))
         };
-        trigger.data.flags(&[
-            ("_keepTarget", 0),
-            ("_minTargetNum", 1),
-            ("_overrideSearchTargetTick", -1),
-        ])?;
-        let class = if !ranged {
-            "BlockedOrAdvancedSelector"
-        } else if self.aerial {
-            "SecondaryFilterAdvancedSelector"
-        } else {
-            "AdvancedSelector"
-        };
-        let mut selectors =
-            children.filter(|c| c.owner == trigger.owner && c.name.ends_with("Selector"));
-        let (Some(s), None) = (selectors.next(), selectors.next()) else {
-            return Err(("selector", "require exactly one target selector"));
-        };
-        if s.name.rsplit('.').next() != Some(class) {
-            return Err(("selector", class));
-        }
-        s.data.flags(&[
-            ("_targetSide", 2),
-            ("_targetMotion", if ranged && character { 3 } else { 1 }),
-            ("_targetCategory", 1),
-            ("_postFilter", 4),
-            ("_limitTargetNum", 1),
-            ("_maxNum", 1),
-            ("_ignoreTargetFree", 0),
-            ("_ignoreMotionMode", 0),
-            ("_ignoreHitRange", 0),
-            ("_sortByTauntAtLast", 0),
-            ("_ignoreAllyTargetFree", 0),
-            ("_ignoreHealFree", 0),
-            ("_needProfessionMask", 0),
-            ("_excludeSomeAbnormalFlags", 0),
-            ("_checkUnitType", 0),
-            ("_abilityInputTargetAsSortSource", 0),
-        ])?;
-        if self.aerial {
-            s.data.flags(&[
-                ("_secondaryFilter", 0),
-                ("_withoutThisBuff", 0),
-                ("_filterBuffSource", 0),
-            ])?;
+        self.combat = read("_combat", &mode.combat)?;
+        self.attack = read("_attack", &mode.attack)?;
+        if let Some(basic) = self.attack.and_then(|a| a.basic) {
+            search(h, mode, &basic, character)
+                .map_err(|(field, rule)| (format!("_attackTrigger.{field}"), rule))?;
         }
         Ok(())
     }
+
     pub(super) fn graphic(&mut self, h: &Hierarchy<'_>, skin: bool) {
         for c in h.components.values() {
             if matches!(
@@ -381,14 +443,12 @@ impl AttackData {
                 "Torappu.Battle.SingleSpineAnimator" | "Torappu.Battle.CharacterAnimator"
             ) && c.data.bits("_spineScale").ok() != Some(1f32.to_bits())
             {
-                self.invalid
-                    .get_or_insert(("_spineScale", "require scale 1"));
+                self.reject("_spineScale".into(), "require scale 1");
             }
             if c.name == "Spine.Unity.SkeletonAnimation"
                 && c.data.bits("timeScale").ok() != Some(1f32.to_bits())
             {
-                self.invalid
-                    .get_or_insert(("timeScale", "require spine speed 1"));
+                self.reject("timeScale".into(), "require spine speed 1");
             }
         }
         let name = if skin { "FaceSwitcher" } else { "Graphic" };
@@ -411,9 +471,9 @@ impl AttackData {
         let mut seen = false;
         for time in clips(file, v, "Attack") {
             if std::mem::replace(&mut seen, true)
-                || !time.is_some_and(|t| self.clip.replace(t).is_none_or(|old| old == t))
+                || !time.is_some_and(|t| self.clip.duration.replace(t).is_none_or(|old| old == t))
             {
-                self.invalid.get_or_insert((
+                self.clip.invalid.get_or_insert((
                     "Attack.duration",
                     "require matching positive finite durations",
                 ));
@@ -438,10 +498,11 @@ impl AttackData {
                 || event[2].as_array().map(Vec::len) != Some(1)
                 || event[3] != serde_json::json!(["OnAttack"])
                 || !t.is_ok_and(|t| {
-                    t.is_finite() && t > 0. && self.event.replace(t).is_none_or(|old| old == t)
+                    t.is_finite() && t > 0. && self.clip.event.replace(t).is_none_or(|old| old == t)
                 })
             {
-                self.invalid
+                self.clip
+                    .invalid
                     .get_or_insert(("Attack.events", "require one matching OnAttack per face"));
             }
         }
@@ -455,7 +516,7 @@ impl AttackData {
             BTreeSet::from([Some("Default")])
         };
         if faces != expected {
-            self.invalid.get_or_insert((
+            self.clip.invalid.get_or_insert((
                 "Attack.events",
                 "require Default or both Front and Back OnAttack",
             ));
@@ -463,12 +524,8 @@ impl AttackData {
     }
 
     fn mount_points(&mut self, file: &Path, v: &Value) {
-        for m in v["mountPoints"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|m| m[1] == "Attack")
-        {
+        // One track of baked x then y samples; `index` receives the sample count and step.
+        let sample = |m: &Value, index: &dyn Fn(usize, usize) -> Option<usize>| {
             let read = |i: usize| {
                 Field::root(file, &m[5][i])
                     .bits()
@@ -476,107 +533,153 @@ impl AttackData {
                     .ok()
                     .filter(|v| v.is_finite())
             };
-            let point = || {
-                let size = read(0)? as usize;
-                let len = size.checked_sub(4)? / 2;
-                if size > m[5].as_array()?.len() || size % 2 != 0 {
-                    return None;
-                }
-                let step = usize::try_from(m[3].as_u64()?).ok().filter(|&v| v > 0)?;
-                // The event fires at the first animation step strictly past its timestamp.
-                let index = if len == 1 {
-                    0
-                } else {
-                    (((self.event? * 30.).floor() + 1.) as usize).checked_mul(step)?
-                };
-                if index >= len {
-                    return None;
-                }
-                Some([read(4 + index)?, read(4 + len + index)?])
-            };
-            match m[2].as_i64() {
-                Some(1) => self.hit = point(),
-                Some(2) => self.muzzle[usize::from(m[0] == "Back")] = point(),
-                _ => (),
+            let size = read(0)? as usize;
+            let len = size.checked_sub(4)? / 2;
+            if size > m[5].as_array()?.len() || size % 2 != 0 {
+                return None;
             }
+            let step = usize::try_from(m[3].as_u64()?).ok().filter(|&v| v > 0)?;
+            let i = index(len, step).filter(|&i| i < len)?;
+            Some([read(4 + i)?, read(4 + len + i)?])
+        };
+        let rows = || v["mountPoints"].as_array().into_iter().flatten();
+        // Being hit must not depend on an animation: every track holds the same single point.
+        let mut hits = rows()
+            .filter(|m| m[2] == 1)
+            .map(|m| sample(m, &|len, _| (len == 1).then_some(0)));
+        self.hit = hits.next().flatten();
+        if hits.any(|p| p != self.hit) {
+            self.hit = None;
+        }
+        let event = self.clip.event;
+        for m in rows().filter(|m| m[1] == "Attack" && m[2] == 2) {
+            self.clip.muzzle[usize::from(m[0] == "Back")] = sample(m, &|len, step| {
+                if len == 1 {
+                    return Some(0);
+                }
+                // The event fires at the first animation step strictly past its timestamp.
+                (((event? * 30.).floor() + 1.) as usize).checked_mul(step)
+            });
         }
     }
 }
 impl PrefabData {
-    pub(in crate::stage) fn check_combat(
-        &self,
-        key: &str,
-    ) -> Result<Option<(&'static str, f32, bool)>> {
-        let a = &self.attacks[key];
-        let fail =
-            |(field, rule): Problem| unsupported(&self.manifest, &format!("{key}.{field}"), rule);
-        if let Some(e) = a.invalid {
-            return Err(fail(e));
+    /// Mode 0 as far as a run without a squad needs it.
+    pub(in crate::stage) fn check_combat(&self, key: &str) -> Result<()> {
+        self.modes(key)?;
+        let f = &self.fighters[key];
+        if let Some((field, rule)) = &f.invalid {
+            return Err(self.reject(key, field, rule));
         }
-        let shot = if let Some(k) = a.projectile {
-            let (speed, tracks_height) = self
-                .shots
-                .get(k)
-                .ok_or_else(|| fail(("_projectileKey", "require a projectile record")))?
-                .map_err(fail)?;
-            Some((k, speed, tracks_height))
-        } else {
-            None
-        };
-        if let (Some(event), Some(clip)) = (a.event, a.clip) {
-            if event > clip {
-                return Err(fail(("OnAttack", "require event within clip")));
+        let mut basics = [f.combat, f.attack]
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.basic)
+            .peekable();
+        if basics.peek().is_some() {
+            if let Some((field, rule)) = f.clip.invalid {
+                return Err(self.reject(key, field, rule));
+            }
+            if let (Some(event), Some(clip)) = (f.clip.event, f.clip.duration) {
+                if event > clip {
+                    return Err(self.reject(key, "OnAttack", "require event within clip"));
+                }
             }
         }
-        Ok(shot)
+        for projectile in basics.filter_map(|b| b.projectile) {
+            self.flight(key, projectile)?;
+        }
+        Ok(())
     }
-    pub(in crate::stage) fn attack(&self, key: &str) -> Result<Attack> {
-        let projectile = self.check_combat(key)?;
-        let a = &self.attacks[key];
+
+    fn reject(&self, key: &str, field: &str, rule: &'static str) -> LoadError {
+        unsupported(&self.manifest, &format!("{key}.{field}"), rule)
+    }
+
+    fn flight(&self, key: &str, projectile: &str) -> Result<(f32, bool)> {
+        self.shots
+            .get(projectile)
+            .copied()
+            .unwrap_or(Err(("_projectileKey", "require a projectile record")))
+            .map_err(|(field, rule)| self.reject(key, field, rule))
+    }
+
+    /// Mode 0 for a run with a squad.
+    pub(in crate::stage) fn combat(&self, key: &str, character: bool) -> Result<Combat> {
+        self.check_combat(key)?;
+        let f = &self.fighters[key];
+        let (slot, used) = match (f.combat, f.attack) {
+            (Some(c), Some(a)) if c.path_id != a.path_id => {
+                let slots = format!("_combat [0,{}] and _attack [0,{}]", c.path_id, a.path_id);
+                return Err(self.reject(
+                    key,
+                    &slots,
+                    "require one ability in both slots; different abilities are unsupported with a squad",
+                ));
+            }
+            (_, Some(a)) if character || f.combat.is_some() => ("_attack", a),
+            (Some(c), None) if !character => ("_combat", c),
+            _ if character => {
+                return Err(self.reject(key, "_attack", "require an Attack ability"));
+            }
+            _ => return Err(self.reject(key, "_combat", "require a Combat ability with a squad")),
+        };
+        let error = |rule| unsupported(&self.manifest, key, rule);
+        let hit = || Some(f.graphic.as_ref()?.point(f.hit?));
+        Ok(Combat {
+            body: Body {
+                radius: f.radius,
+                hit: hit()
+                    .ok_or_else(|| error("require graphic and one constant hit mount point"))?,
+            },
+            attack: used
+                .basic
+                .map(|b| self.attack(key, slot, f, b))
+                .transpose()?,
+            searches: f.attack.is_some(),
+        })
+    }
+
+    fn attack(&self, key: &str, slot: &str, f: &FighterData, basic: Basic) -> Result<Attack> {
+        if !basic.fixed {
+            return Err(self.reject(
+                key,
+                &format!("{slot}._animKey"),
+                "require fixed Attack for combat",
+            ));
+        }
         let error = || {
             unsupported(
                 &self.manifest,
                 key,
-                "require Spine Attack duration, OnAttack, graphic and mount points",
+                "require Spine Attack duration, OnAttack, graphic and muzzle",
             )
         };
-        if a.dynamic {
-            return Err(unsupported(
-                &self.manifest,
-                &format!("{key}._animKey"),
-                "require fixed Attack for combat",
-            ));
-        }
-        let g = a.graphic.as_ref().ok_or_else(error)?;
-        let shot = if let Some((k, speed, tracks_height)) = projectile {
-            let front = a.muzzle[0].ok_or_else(error)?;
+        let shot = if let Some(projectile) = basic.projectile {
+            let (speed, tracks_height) = self.flight(key, projectile)?;
+            let g = f.graphic.as_ref().ok_or_else(error)?;
+            let front = f.clip.muzzle[0].ok_or_else(error)?;
+            let back = if g.skin {
+                f.clip.muzzle[1].ok_or_else(error)?
+            } else {
+                front
+            };
             Some(Shot {
-                key: k,
+                key: projectile,
                 speed,
                 tracks_height,
-                arts: a.arts,
-                muzzle: [
-                    g.point(front),
-                    g.point(if g.skin {
-                        a.muzzle[1].ok_or_else(error)?
-                    } else {
-                        front
-                    }),
-                ],
+                arts: basic.arts,
+                muzzle: [g.point(front), g.point(back)],
             })
         } else {
             None
         };
         Ok(Attack {
-            cap: a.cap,
-            clip: a.clip.ok_or_else(error)?,
-            event: a.event.ok_or_else(error)?,
-            combat: Combat {
-                radius: a.radius,
-                hit: g.point(a.hit.ok_or_else(error)?),
-                aerial: a.aerial,
-                shot,
-            },
+            cap: basic.cap,
+            clip: f.clip.duration.ok_or_else(error)?,
+            event: f.clip.event.ok_or_else(error)?,
+            aerial: basic.aerial,
+            shot,
         })
     }
 }
