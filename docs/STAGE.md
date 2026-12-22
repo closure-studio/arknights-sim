@@ -419,7 +419,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 敌人 | 原生记录 |
 |---|---|
 | `enemy_1003_ncbow_2`（UID 318） | F2685 进入 ATTACK，用 `_attack`（能力 110）射击。F2696 被 UID 321 阻挡，F2701 收到动画事件，F2702 仍向原目标 316 发射弩箭。F2715 正常结束，冷却还剩 6012958720 raw；F2716 回 MOVE，F2717 进入 COMBAT，用 `_combat`（能力 109）近战攻击 321，F2733 生效。 |
-| `enemy_1010_demon`（UID 278） | F2143 进入 COMBAT 时 播放 `Attack`，随后 F2203、F2263 连发都播放 `Attack_NoPre`（seq 539872、544637、550588）。 |
+| `enemy_1010_demon`（UID 278） | F2143 进入 COMBAT 时播放 `Attack`，随后 F2203、F2263 连发都播放 `Attack_NoPre`（seq 539872、544637、550588）。 |
 | `enemy_1011_wizard_2`（UID 279） | F1366、F1487、F1608 从 ATTACK 施放，F1729、F1850、F1971 从 COMBAT 施放。两个槽引用同一能力 38，均发射法术弹。 |
 
 `57-refs` 第 0 局（`main_01-01`）的 `enemy_1028_mocock`（UID 113）也共用能力 173：F2662 从 ATTACK 施放，F2744 从 COMBAT 施放。
