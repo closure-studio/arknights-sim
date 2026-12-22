@@ -127,13 +127,14 @@ impl BattleController {
         self.record(Event::Cost { cost });
     }
 
-    // PrecisePeriodicTimer.Next carries the remainder (3E6F3CC); card waits use exact FP.
+    // The period must be valid (3E6E8EC) and the timer ready (3E6F1D8). PrecisePeriodicTimer.Next
+    // carries the remainder (3E6F3CC); card waits use exact FP.
     pub(in crate::engine) fn update_player(&mut self) {
         let dt = self.delta_play_time_fp();
         let g = self.running_game();
-        if g.player.cost < g.run.cap && g.run.period > Fp::EN5 {
+        if g.player.cost < g.run.cap && g.run.period.above(Fp::from(0)) {
             g.player.remaining = g.player.remaining - dt;
-            while self.running_game().player.remaining < Fp::EN5 {
+            while self.running_game().player.remaining.at_most(Fp::from(0)) {
                 let g = self.running_game();
                 g.player.remaining = g.player.remaining + g.run.period;
                 self.add_cost(1);
@@ -151,9 +152,7 @@ impl BattleController {
     }
 
     pub(in crate::engine) fn replay_operations(&mut self) {
-        let now = self.fixed_play_time()
-            + Fp::from_raw(super::FIXED_DELTA_TIME_FP.raw_value() / 2)
-            + Fp::EN5;
+        let now = self.fixed_play_time() + Fp::from_raw(super::FIXED_DELTA_TIME_FP.raw_value() / 2);
         let mut pending = std::mem::take(&mut self.running_game().player.retry);
 
         loop {
@@ -161,7 +160,8 @@ impl BattleController {
             let Some(&req) = g.run.operations.get(g.player.next) else {
                 break;
             };
-            if req.stamp > now {
+            // ReplayController.Tick 270B948.
+            if req.stamp.above(now) {
                 break;
             }
             g.player.next += 1;
