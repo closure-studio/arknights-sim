@@ -1,6 +1,6 @@
 use super::{BattleController, Fp, Game, PlayerSide, Reason};
 use crate::engine::InstanceId;
-use crate::entity::Character;
+use crate::entity::{BattleSide, Character};
 use crate::stage::{
     GridPosition, Run,
     squad::{Command, Request},
@@ -236,7 +236,7 @@ impl BattleController {
         let id = self.allocate(PlayerSide::Default, None);
         let uid = self.instance_uid(id);
         self.record(Event::Allocate { uid });
-        let mut unit = self.new_unit(id, panel, Some(attack));
+        let mut unit = self.new_unit(id, panel, BattleSide::Ally, Some(attack));
         unit.back = direction == 0;
         unit.left = direction == 3;
         self.record_panels(uid, &unit, preset);

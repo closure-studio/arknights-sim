@@ -311,8 +311,8 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
     battle.running_game().scheduler.spawned_enemies_cnt += 1;
     let id = battle.allocate(PlayerSide::Default, None);
     let spec = &battle.running_game().run.enemies[template];
-    let (panel, attack) = (spec.panel, spec.attack);
-    let unit = battle.new_unit(id, panel, attack);
+    let (panel, side, attack) = (spec.panel, spec.side, spec.attack);
+    let unit = battle.new_unit(id, panel, side, attack);
     let game = battle.running_game();
     // SB11: the scheduler runs before the pool, so this frame's recycles are not available yet.
     let pooled = game.take_recycled(template);

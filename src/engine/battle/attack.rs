@@ -98,6 +98,7 @@ impl BattleController {
             return None;
         }
         let (x, y) = e.map_position();
+        let side = e.unit.side;
         if !self.selector_due(id) {
             return None;
         }
@@ -106,6 +107,9 @@ impl BattleController {
             .deployed()
             .filter(|&target| {
                 let c = self.character(target);
+                if !side.opposes(c.unit.side) {
+                    return false;
+                }
                 crate::math::within(
                     c.tile.center(),
                     (x, y),
@@ -121,6 +125,7 @@ impl BattleController {
         let c = self.character(id);
         let combat = c.unit.playback.unwrap().combat;
         let ranged = combat.shot.is_some();
+        // Native takes blocked enemies without re-checking the target side (2AC5EC0, 2B2608C).
         if let Some(&enemy) = c.blocked.first().filter(|_| !ranged) {
             return Some(enemy);
         }
@@ -129,7 +134,10 @@ impl BattleController {
         let stage = self.game().unwrap().stage();
         self.enemies()
             .filter_map(|(id, e)| {
-                if e.state().is_none() || (!ranged && !e.ground) {
+                if !c.unit.side.opposes(e.unit.side)
+                    || e.state().is_none()
+                    || (!ranged && !e.ground)
+                {
                     return None;
                 }
                 let (a, b) = e.map_position();

@@ -2,7 +2,7 @@ use std::num::NonZeroU32;
 mod projectile;
 
 use super::{BattleController, Enemy, Game};
-use crate::entity::{Character, Unit};
+use crate::entity::{BattleSide, Character, Unit};
 use crate::stage::Stage;
 use crate::trace::Event;
 
@@ -68,12 +68,12 @@ struct BObject {
 }
 
 impl BObject {
-    fn side(&self) -> PlayerSide {
+    fn player_side(&self) -> PlayerSide {
         match &self.payload {
             Payload::Plain(s) => *s,
             Payload::Projectile(_) => PlayerSide::Default,
-            Payload::Character(c) => c.unit.side,
-            Payload::Enemy(e) => e.unit.side,
+            Payload::Character(c) => c.unit.player_side,
+            Payload::Enemy(e) => e.unit.player_side,
         }
     }
     fn instance_uid(&self) -> u32 {
@@ -178,10 +178,11 @@ impl BattleController {
         &self,
         id: InstanceId,
         panel: super::Panel,
+        side: BattleSide,
         attack: Option<crate::entity::Attack>,
     ) -> Unit {
-        let side = self.object_manager.instances[id.0].side();
-        Unit::new(panel, side, attack)
+        let player_side = self.object_manager.instances[id.0].player_side();
+        Unit::new(panel, player_side, side, attack)
     }
 
     pub(super) fn enemy_mut(&mut self, id: InstanceId) -> &mut Enemy {
@@ -325,8 +326,7 @@ impl BattleController {
         self.unregister_b_object(id);
         let object = &mut self.object_manager.instances[id.0];
         object.instance_uid = None;
-        let side = object.side();
-        object.payload = Payload::Plain(side);
+        object.payload = Payload::Plain(object.player_side());
     }
 
     /// BObject.instanceUid as read by CompareTo (RVA 0x273B9A0).
@@ -385,7 +385,7 @@ impl BattleController {
             // BObject.validAndBorned (RVA 0x273B964) is checked only when building the snapshot.
             if object.borned
                 && object.instance_uid() != 0
-                && !self.inactive_players.contains(&object.side())
+                && !self.inactive_players.contains(&object.player_side())
             {
                 manager.cached_list.push(id);
             }

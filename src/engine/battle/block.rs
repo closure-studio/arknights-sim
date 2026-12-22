@@ -1,5 +1,6 @@
 use super::BattleController;
 use crate::engine::{Fp, InstanceId};
+use crate::entity::BattleSide;
 use crate::math::{Vec2, norm};
 use crate::trace::Event;
 
@@ -78,6 +79,10 @@ impl BattleController {
             let mut candidates: Vec<_> = self
                 .enemies()
                 .filter_map(|(enemy, e)| {
+                    // Character.blockSideMask 2B5C934 is ENEMY, a blocker property apart from targeting.
+                    if e.unit.side != BattleSide::Enemy {
+                        return None;
+                    }
                     if !e.ground || e.blocker.is_some() || e.state().is_none() {
                         return None;
                     }

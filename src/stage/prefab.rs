@@ -1,16 +1,10 @@
 use super::LoadError;
 use super::admission::{self, Rejection};
 use super::read::{self, Field, Result, shape, unsupported};
+use crate::entity::BattleSide;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BattleSide {
-    Ally,
-    Enemy,
-    Neutral,
-}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Prefab {

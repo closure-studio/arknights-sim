@@ -1,4 +1,5 @@
-use super::prefab::{BattleSide, Component, Enemy, Hierarchy, Kind, Node, Prefab};
+use super::prefab::{Component, Enemy, Hierarchy, Kind, Node, Prefab};
+use crate::entity::BattleSide;
 use std::collections::BTreeSet;
 
 // Signed zeros distinguish signatures, unlike the identity checks on transforms.

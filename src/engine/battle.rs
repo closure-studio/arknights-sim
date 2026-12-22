@@ -14,6 +14,8 @@ mod block;
 mod lifecycle;
 mod player;
 mod scheduler;
+#[cfg(test)]
+mod side_tests;
 use lifecycle::Reason;
 
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.

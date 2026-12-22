@@ -162,6 +162,7 @@ fn write(slot: usize, v: f32) -> f32 {
 }
 
 pub(crate) struct EnemySpec {
+    pub side: crate::entity::BattleSide,
     pub panel: Panel,
     pub attack: Option<crate::entity::Attack>,
     pub volume: i32,
@@ -172,7 +173,7 @@ fn enemy_spec(
     level: &Value,
     key: &str,
     file: &Path,
-    volume: i32,
+    prefab: &super::prefab::Prefab,
     attack: Option<crate::entity::Attack>,
 ) -> Result<EnemySpec> {
     // Stage admission establishes an exact key and level zero for every used template.
@@ -230,10 +231,11 @@ fn enemy_spec(
         }
     }
     Ok(EnemySpec {
+        side: prefab.side,
         panel: panel(a),
         attack,
         radius: radius.filter(|&v| v > 0.),
-        volume: block.filter(|&v| v >= 0).unwrap_or(volume),
+        volume: block.filter(|&v| v >= 0).unwrap_or(prefab.volume),
     })
 }
 
@@ -559,7 +561,7 @@ impl Run {
                 let attack = (!squad.is_empty())
                     .then(|| prefabs.attack(key))
                     .transpose()?;
-                enemy_spec(data, &value, key, &file, prefab.volume, attack)
+                enemy_spec(data, &value, key, &file, prefab, attack)
             })
             .collect::<Result<_>>()?;
         let mut operations = Vec::new();

@@ -99,11 +99,28 @@ pub(crate) struct Cast {
     pub elapsed: f32,
     pub fired: bool,
 }
+/// BObject.sideType: one side, never a selector or block mask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BattleSide {
+    Ally,
+    Enemy,
+    Neutral,
+}
+impl BattleSide {
+    /// The opposite-side selector `_targetSide = 2`: ConvertSideType 2BF7634, table 9ED6DB0.
+    pub fn opposes(self, target: Self) -> bool {
+        match self {
+            Self::Ally | Self::Neutral => target == Self::Enemy,
+            Self::Enemy => target != Self::Enemy,
+        }
+    }
+}
 #[derive(Clone)]
 pub(crate) struct Unit {
     pub panel: Panel,
     pub hp: Fp,
-    pub side: PlayerSide,
+    pub player_side: PlayerSide,
+    pub side: BattleSide,
     pub playback: Option<Playback>,
     pub cast: Option<Cast>,
     pub cooldown: Fp,
@@ -130,10 +147,16 @@ impl Unit {
         }
         (amount, self.hp - before)
     }
-    pub fn new(panel: Panel, side: PlayerSide, attack: Option<Attack>) -> Self {
+    pub fn new(
+        panel: Panel,
+        player_side: PlayerSide,
+        side: BattleSide,
+        attack: Option<Attack>,
+    ) -> Self {
         Self {
             hp: Fp::from_raw(panel.0[Panel::HP]),
             panel,
+            player_side,
             side,
             playback: attack.map(|a| a.playback(panel)),
             cast: None,
@@ -195,8 +218,28 @@ impl Character {
 mod tests {
     use super::*;
     #[test]
+    fn opposite_side_matches_the_native_table() {
+        use BattleSide::{Ally, Enemy, Neutral};
+        for (source, opposed) in [
+            (Ally, [false, true, false]),
+            (Enemy, [true, false, true]),
+            (Neutral, [false, true, false]),
+        ] {
+            assert_eq!(
+                [Ally, Enemy, Neutral].map(|target| source.opposes(target)),
+                opposed,
+                "{source:?}"
+            );
+        }
+    }
+    #[test]
     fn hp_zero_uses_strict_epsilon() {
-        let mut u = Unit::new(Panel([0; Panel::LEN]), PlayerSide::Default, None);
+        let mut u = Unit::new(
+            Panel([0; Panel::LEN]),
+            PlayerSide::Default,
+            BattleSide::Enemy,
+            None,
+        );
         for (residue, expected) in [(42_949, 0), (42_950, 42_950)] {
             u.hp = Fp::from(1) + Fp::from_raw(residue);
             u.damage(Fp::from(1), false);
@@ -208,7 +251,7 @@ mod tests {
         let mut panel = Panel([0; Panel::LEN]);
         panel.0[Panel::HP] = Fp::from(1200).raw_value();
         panel.0[Panel::RES] = Fp::from(30).raw_value();
-        let mut unit = Unit::new(panel, PlayerSide::Default, None);
+        let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
         unit.damage(Fp::from(500), true);
         assert_eq!(unit.hp.raw_value(), 3_650_722_235_200);
     }
@@ -217,7 +260,7 @@ mod tests {
         let mut panel = Panel([0; Panel::LEN]);
         panel.0[Panel::HP] = Fp::from(10).raw_value();
         panel.0[Panel::DEF] = Fp::from(227).raw_value();
-        let mut unit = Unit::new(panel, PlayerSide::Default, None);
+        let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
         let floor = Fp::from_raw(27_917_287_840);
         assert_eq!(unit.damage(Fp::from(130), false), (floor, -floor));
         let remaining = unit.hp;
