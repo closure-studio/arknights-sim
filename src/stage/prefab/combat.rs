@@ -539,7 +539,7 @@ impl FighterData {
             })
             .unwrap_or(0.);
         self.graphic = h.nodes.iter().find(|n| n.name == name).map(|n| Graphic {
-            holder_tilt: self.holder_tilt.take(),
+            holder_tilt: self.holder_tilt,
             offset: n.position.map(f32::from_bits),
             scale: f32::from_bits(n.scale[0]),
             roll: 2. * f32::from_bits(n.rotation[2]) * f32::from_bits(n.rotation[3]),

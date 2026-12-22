@@ -69,6 +69,35 @@ impl ArcMotion {
         z
     }
 }
+impl Projectile {
+    // ParacurveMovement (2EEF070) advances and checks XY; AdvancedMovement (2ED0768) uses XYZ.
+    fn distance_squared(&self) -> f32 {
+        let d = xy_squared(self.position, self.destination);
+        let dz = self.destination[2] - self.position[2];
+        if self.arc.is_none() { d + dz * dz } else { d }
+    }
+
+    fn next_position(&mut self, h: f32) -> [f32; 3] {
+        let end = self.destination;
+        let length = self.distance_squared().sqrt();
+        let step = |i: usize| {
+            let pos = self.position[i];
+            if length <= h * self.speed {
+                end[i]
+            } else if length > EPS {
+                pos + ((end[i] - pos) / length * h) * self.speed
+            } else {
+                pos
+            }
+        };
+        let (x, y) = (step(0), step(1));
+        let z = match &mut self.arc {
+            Some(arc) => arc.advance([x, y, self.position[2]], end, self.speed, h),
+            None => step(2),
+        };
+        [x, y, z]
+    }
+}
 impl BattleController {
     fn root_position(&self, id: InstanceId) -> [f32; 3] {
         if self.is_enemy(id) {
@@ -152,33 +181,8 @@ impl BattleController {
         if let Some(t) = target {
             p.destination = self.hit_point(t);
         }
-        // ParacurveMovement (2EEF070) advances and checks XY; AdvancedMovement (2ED0768) uses XYZ.
-        let end = p.destination;
-        let straight = p.arc.is_none();
-        let squared = |pos: [f32; 3]| {
-            let d = xy_squared(pos, end);
-            let dz = end[2] - pos[2];
-            if straight { d + dz * dz } else { d }
-        };
-        let length = squared(p.position).sqrt();
-        let h = dt.as_float();
-        let step = |i: usize| {
-            let pos = p.position[i];
-            if length <= h * p.speed {
-                end[i]
-            } else if length > EPS {
-                pos + ((end[i] - pos) / length * h) * p.speed
-            } else {
-                pos
-            }
-        };
-        let (x, y) = (step(0), step(1));
-        let z = match &mut p.arc {
-            Some(arc) => arc.advance([x, y, p.position[2]], end, p.speed, h),
-            None => step(2),
-        };
-        p.position = [x, y, z].map(round4);
-        if squared(p.position) > 0.1 * 0.1 {
+        p.position = p.next_position(dt.as_float()).map(round4);
+        if p.distance_squared() > 0.1 * 0.1 {
             self.object_manager.instances[id.0].payload = Payload::Projectile(p);
             self.record(Event::Fly {
                 uid,
@@ -204,5 +208,77 @@ impl BattleController {
             });
         }
         self.record(Event::FlyEnd { uid, time });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::battle::ability_tests::{MAIN_01_01, captured_battle};
+
+    // Replay the step on a copy with the target sampled by P3, before round4 hides low bits.
+    fn before_rounding(b: &mut BattleController, frame: u32, uid: u32) -> [u32; 3] {
+        let projectile = |battle: &BattleController| {
+            battle
+                .object_manager
+                .instances
+                .iter()
+                .find_map(|o| match o.payload {
+                    Payload::Projectile(p) if o.instance_uid() == uid => Some(p),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        while b.fixed_frame_cnt() < frame - 1 {
+            b.on_tick(|_, _| {});
+        }
+        let mut p = projectile(b);
+        b.on_tick(|_, _| {});
+        p.destination = projectile(b).destination;
+        p.next_position(b.delta_play_time()).map(f32::to_bits)
+    }
+
+    #[test]
+    fn raised_left_arrow() {
+        let mut b = captured_battle(MAIN_01_01);
+        // 41-p51-b battle 2, F4086 and F4088, UID 479: rise and retimed descent.
+        assert_eq!(
+            before_rounding(&mut b, 4086, 479),
+            [1084899907, 1068829025, 3208876400]
+        );
+        assert_eq!(
+            before_rounding(&mut b, 4088, 479),
+            [1084472800, 1065940993, 3205292191]
+        );
+    }
+
+    #[test]
+    fn short_mocock_shot() {
+        // 41-p51-b battle 2, F2687, UID 397: below the raise threshold, targeting a skin.
+        assert_eq!(
+            before_rounding(&mut captured_battle(MAIN_01_01), 2687, 397),
+            [1084025522, 1079030772, 3197237101]
+        );
+    }
+
+    #[test]
+    fn flipped_muzzle() {
+        // 41-p51-b battle 2, F4595, UID 504: back face, left.
+        assert_eq!(
+            before_rounding(&mut captured_battle(MAIN_01_01), 4595, 504),
+            [1084855828, 1075786062, 3208339801]
+        );
+    }
+
+    #[test]
+    fn skin_roll() {
+        // 19-sB battle 2, F387, UID 282: FaceSwitcher roll changes the launch point.
+        let mut b = captured_battle(include_str!(
+            "../../../tests/references/19-sB.2.main_01-09.trace"
+        ));
+        assert_eq!(
+            before_rounding(&mut b, 387, 282),
+            [1085526252, 1076575917, 3209082410]
+        );
     }
 }
