@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_120_hibisc_SkeletonData","pathID":-5620171473399506568},
+"skeletonJSON":{"name":"char_120_hibisc.skel","pathID":2049623576835890590},
+"hash":"KlupMI7Y1ASjgdwIQUCzTXnm8wI",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

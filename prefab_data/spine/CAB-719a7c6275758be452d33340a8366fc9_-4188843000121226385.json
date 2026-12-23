@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_211_adnach_SkeletonData","pathID":-4188843000121226385},
+"skeletonJSON":{"name":"char_211_adnach.skel","pathID":-4781962931910603952},
+"hash":"IZL4tUMRxcr6S1Zs4qZYDLjUSX4",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3e99999a","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e99999a","OnStart"]]]
+]
+}

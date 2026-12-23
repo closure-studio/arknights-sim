@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_289_gyuki_SkeletonData","pathID":5441581937962382140},
+"skeletonJSON":{"name":"char_289_gyuki.skel","pathID":-1360253450330385262},
+"hash":"9v0L6YU3r5zS5JZtAxlD9/9k0vA",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e99999a","OnStart"]]]
+]
+}

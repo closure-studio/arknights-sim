@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_143_ghost_SkeletonData","pathID":4659324516691853146},
+"skeletonJSON":{"name":"char_143_ghost.skel","pathID":-896027838926027420},
+"hash":"s5G2i3c/YHokNa4a4xIoDqvwMBc",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

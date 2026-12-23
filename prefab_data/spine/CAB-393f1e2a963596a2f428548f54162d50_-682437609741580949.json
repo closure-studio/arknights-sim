@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_209_ardign_SkeletonData","pathID":-682437609741580949},
+"skeletonJSON":{"name":"char_209_ardign.skel","pathID":6884441287788790621},
+"hash":"ly6+IiL5mzH0taNDQUuMycZNv+A",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3ebbbbbc","OnStart"]]]
+]
+}

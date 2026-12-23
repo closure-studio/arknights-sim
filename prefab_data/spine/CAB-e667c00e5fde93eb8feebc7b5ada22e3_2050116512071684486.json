@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_500_noirc_SkeletonData","pathID":2050116512071684486},
+"skeletonJSON":{"name":"char_500_noirc.skel","pathID":-1985293412447600944},
+"hash":"+GQkW2oojrNLII3RLIja2B6QZDs",
+"version":"3.8.99",
+"animations":[
+["Attack","3f955555",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}
