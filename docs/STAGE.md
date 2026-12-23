@@ -131,7 +131,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 |---|---|
 | SPAWN 所用 `routes[]` | allowDiagonalMove 为真，visitEveryTileCenter、visitEveryNodeCenter、visitEveryCheckPoint 为假或缺省。spawnOffset 为 (0,0)，spawnRandomRange 两轴均在 [0,0.5]。startPosition、endPosition 和 MOVE 的 position 均在图内。起点在首段表可达，每个 MOVE 目标在下一段表可达。 |
 | `checkpoints[]` | 可无检查点。只接受 MOVE（0）和 WAIT_FOR_SECONDS（1）；后者不能是第一项，time 转 `Fp` 后须为正。分别用 position 和 time，另一个只查类型。reachOffset 为 (0,0)，reachDistance 为 0，randomizeReachOffset 为假。 |
-| 全部 `enemyDbRefs[]` | 解析出的预制体键两两不同。依次取已定义的 overwrittenData.prefabKey、该 ID 的数据库等级 0 的 prefabKey、ID 自身。未使用的引用仍查键冲突和脚本；其余仅查结构，未用路线也只查结构，另留起点列给干员的初始朝向。 |
+| 全部 `enemyDbRefs[]` | 解析出的预制体键两两不同。依次取已定义的 overwrittenData.prefabKey、该 ID 的数据库等级 0 的 prefabKey、ID 自身。未使用的引用仍查键冲突和脚本；其余仅查结构，未用路线也只查结构；占位以外的路线不论是否使用，都留下起点列给干员的初始朝向。 |
 | SPAWN 所用引用 | useDb 为真，level 为 0，数据库有该等级。overwrittenData 为 `null` 或 prefabKey、motion、lifePointReduce、notCountInTotal、attributes.moveSpeed 均未定义。覆盖和数据库中的 skills、talentBlackboard、spData 都须为 `null`。 |
 | `enemy_database.enemies[]` | key 唯一，读 value 中等级 0 的 enemyData。prefabKey 已定义且等于 ID，lifePointReduce 已定义且为非负整数，notCountInTotal 为假或未定义，motion 等于该键每次 SPAWN 所用的 motionMode。设 `v=attributes.moveSpeed`，须 `0 < (Fp(v) × Fp(0.5)).as_float() × dt ≤ 0.05`。 |
 | 每个 SPAWN 预制体 | `prefab_data/` 中有对应敌人记录，且依次通过下节所有规则。 |
@@ -456,7 +456,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 `hasCombat` 只在建立阻挡时和 `CombatWrapper` 选能力时查询（2B802C4、2B9EE2C），切换模式不解除阻挡（2B882B0、2BCEE24）。被阻挡的敌人切换到 `_combat` 为空的模式后留在 COMBAT，不施放；阻挡解除后的下一次状态检查回到 MOVE（2B95298–32C），再下一次更新才移动或选敌。已被阻挡但尚未离开 MOVE 时切换也一样：仍进入 COMBAT 等待（2B91D90–DBC、2B94CE4–D14）。切回有 `_combat` 的模式就在下一次更新施放，不算首次攻击（2B95380）。
 
-阵营掩码有 30-p50 的采集佐证，距离、次序和容量由参考回放覆盖。`hasCombat` 一项（虚表槽 +a90 指向 2B7BA98 是推断）和上述切换只有静态依据和测试。
+阵营掩码有 30-p50 的采集佐证，距离、次序和容量由参考回放覆盖。`hasCombat` 一项见 60-p53 第 1 局（`sub_05-1-1`）：三个 `enemy_1008_ghost`（UID 156、184、192，`_combat` 为空）经过容量为 2、当时没有阻挡敌人的 UID 88，在阻挡距离内且存活时共检查 25 次，`hasCombat`（2B7BA98）都为假，都不能阻挡，也始终没有被阻挡（首次为 seq 522790、543684、556303）。上述切换只有静态依据和测试。
 
 **时序。** [block.rs](../src/engine/battle/block.rs) 在干员自己的 P3 状态和冷却更新后搜索，部署次帧起每三次更新一次，含 BORN。地面距离平方 ≤ f32 位型 3efffebd，按 floor(FP(d²)/FP.EN3) 再按 UID 升序，跳过装不下的候选。体积来自非负 blockVolume，否则用预制体值。等桶及混合体积只有静态依据和测试（2B010A8、2B8690C）。注册后按最小间距 0.5 和碰撞偏移确定落点，P1 在 FP(0.2f) 内插值。敌人 MOVE 在自己的 P3 进入 COMBAT，保留速度、继续更新游标。撤退在 P5 清列表；已施放的敌人等结束才恢复移动。
 
@@ -574,7 +574,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 都在右侧 | 右 |
 | 两侧都有，或一个也没有 | 不加侧向，保持皮肤中 FaceSwitcher 的 `_defaultLOrR`（26A5B90）；现有四名干员都是 3，即左 |
 
-比较的是 `routes` 中每条非空路线，不论是否有敌人使用，也不论 motionMode，占位路线（2）同样计入；`extraRoutes` 不参与（29667D4）。回到 IDLE 时按部署方向再转，上下方向不改变左右（2B71340、2B67C84、26A6008）。因此这一侧保持到第一次与目标横向相距超过 0.2 或方向偏向左右的施放。`_isFixedRotation` 非零的干员在原生中跳过这一步，不能运行。例：`main_00-04` 的路线都从第 0 列开始，在 (5,4) 向下、时间戳 14 部署的 `char_503_rang` 朝左，首箭在 F469 位于 x = 3.8518，F475 造成伤害；若朝右则为 4.2795 和 F474。本规则目前只有静态依据，尚无录像。
+比较的是 `routes` 中每条 WALK 或 FLY 路线，不论是否有敌人使用；`extraRoutes` 不参与（29667D4）。占位路线不计：客户端读取关卡数组时，把 motionMode 为 2 的元素转成空值，不看位置和用途（5C7F748，由 67EF688 调用），比较时跳过空值（2969FD0）。回到 IDLE 时按部署方向再转，上下方向不改变左右（2B71340、2B67C84、26A6008）。因此这一侧保持到第一次与目标横向相距超过 0.2 或方向偏向左右的施放。`_isFixedRotation` 非零的干员在原生中跳过这一步，不能运行。例：`main_00-04` 的路线都从第 0 列开始，在 (5,4) 向下、时间戳 14 部署的 `char_503_rang` 朝左，首箭在 F469 位于 x = 3.8518，F475 造成伤害；若朝右则为 4.2795 和 F474。
+
+原生 60-p53 录到两种结果。第 0 局 `main_00-01` 的敌人都从第 8 列出发，占位路线 0、1、8 在第 0 列，在 (1,3) 向上部署的 `char_501_durin` 得到右，转向向量为 (0.5, 1) 归一化（seq 68281、68283）。第 2 局即上例：得到左（seq 893054、893056），首箭位置和伤害帧都相同（seq 896952、897558）。没有答案时保持默认侧、未使用的非占位路线计入，只有静态依据和测试。
 
 **投射物。** [projectile.rs](../src/engine/object/projectile.rs) 用施放时的朝向，P7 效果内取烘焙枪口偏移，分配全局 UID。枪口属于所播片段，按动画已播放的时间取样，时间在 P9 按播放速度累加（2704848–50），P7 发射用上一次 P9 的值。取样间隔为 `FIXED_DELTA_TIME_FP` 除以 `bakedStepInterval`，序号为 FP(时间) 除以间隔后向下取整（2706944–9C0），再在相邻两点间按 f32 余量插值，到最后一点为止（2706D8C–2F0C）。限制：Spine 混合期内原生另作混合（27062AC），混合时长未导出，模型不处理。枪口和受击挂点经世界坐标转回地图坐标（29D32A8、296F394），不能消去锚点往返。复用敌人用回收时舍入的 Graphic 偏移（2BCFD68、2BD2890）。朝左时骨骼绕 Y 轴转 180°（26B0CA4），单精度下正弦不为零。干员皮肤先按相对旋转、再按父节点旋转计算，不能合并（2B683CC、libunity.so 2D392C–2D3944）。原生把相机 X 角转为正角后设置世界旋转（26AF768、2779150）。
 
@@ -606,10 +608,17 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 *依据。* 55-a 第 3 局 UID 123 有十次治疗，施放帧为 F914 + 76i（seq 697583–765732）。以施放帧为 0，十次都相同：动画事件 +17，生效和发射 +18，命中 +21，结束 +30。回复量 1992864808960 raw（464），真实变化为所缺的 HP，结束后 HP 等于最大值；`projectile_spot` 两次飞行的坐标位型也相同。场景测试按该局技能给出的攻击时间、攻击力和 HP 逐行重现（[heal_tests.rs](../src/engine/battle/heal_tests.rs)）。
 
-这十次的目标都是施放者自己，且都已受伤。下列各项只有静态依据和测试，没有采集过：
+这十次的目标都是施放者自己，且都已受伤。选择目标见 60-p53 第 0 局的 UID 14（斑点），范围内另有 UID 19 和 24：
 
-- 多个友方之间的选择，包括比例、分桶和 UID 次序。
-- 跳过满血的友方，以及全员满血时不施放。
+| 帧 | HP 比例（14、19、24） | 结果 |
+|---|---|---|
+| F977（seq 47004–47018） | 0.9816、0.9807、1 | 两者都受伤，选比例低的 19，跳过满血的 24 |
+| F1053（seq 52842–52855） | 0.9816、1、1 | 选唯一受伤的自己 |
+| F1129（seq 59286–59297） | 1、1、1 | 没有目标，不施放，由 2 回到 1 |
+
+下列各项只有静态依据和测试，没有采集过：
+
+- 比例落在同一桶时按 UID 选择。
 - 治疗 BORN 中的友方。
 - 目标在途中死亡或离场，以及退出时间。
 - 技能范围替换。

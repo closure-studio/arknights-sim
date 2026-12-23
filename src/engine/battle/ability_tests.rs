@@ -341,6 +341,18 @@ fn a_switch_shows_the_front_of_an_operator_that_last_looked_sideways() {
 }
 
 #[test]
+fn placeholder_routes_do_not_turn_an_operator() {
+    // 60-p53 battle 0, F1235, UID 28 (#68281, #68283): the enemies of main_00-01 start in column 8
+    // and its placeholder routes in column 0.
+    let mut battle = start(load("main_00-01", &[(DURIN, 1235, (1, 3), 0)]));
+    advance_until(&mut battle, |b| b.operators().next().is_some());
+    let (id, _) = battle.operators().next().unwrap();
+    let (x, y) = battle.character(id).face_to;
+    assert_eq!([x, y].map(f32::to_bits), [0x3ee4_f92e, 0x3f64_f92e]);
+    assert!(!battle.unit(id).left);
+}
+
+#[test]
 fn an_operator_goes_idle_the_way_it_was_deployed_unless_it_blocks() {
     // Deployed to the left, with the slime held on its right.
     let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 3)]);

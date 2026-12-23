@@ -368,7 +368,7 @@ pub struct Stage {
     pub(crate) map: TileMap,
     pub(crate) waves: Vec<Vec<Fragment>>,
     pub(crate) routes: Vec<Option<Route>>,
-    /// The start column of every route in the level, those that `routes` leaves out included.
+    /// The start column of every route but the placeholders, those no enemy takes included.
     pub(super) starts: Vec<i32>,
     pub(super) tables: Tables,
     pub(crate) enemies: BTreeMap<String, (EnemyData, Prefab)>,
@@ -1059,7 +1059,8 @@ fn read_route(f: Field<'_>, map: &TileMap, used: bool) -> Result<Option<Route>> 
         }
     }
     o.close()?;
-    Ok(Some(route))
+    // A placeholder becomes null as the client reads the level (5C7F748, called at 67EF688).
+    Ok((mode != 2).then_some(route))
 }
 
 /// A spawned enemy is its database entry `row`; the stage may only change what a run reads into

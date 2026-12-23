@@ -794,10 +794,14 @@ fn only_routes_that_agree_turn_an_operator_deployed_up_or_down() {
                 .iter_mut()
                 .enumerate()
             {
-                let col = if i == 0 { 1 } else { starts[i % 2] };
+                // A route that no enemy takes counts, a placeholder (2) does not.
+                let (mode, col) = match i {
+                    0 => (0, 1),
+                    1 => (2, 9 - starts[0]),
+                    _ => (1, starts[i % 2]),
+                };
                 route["startPosition"] = json!({ "row": row, "col": col });
-                // Placeholder routes count too.
-                route["motionMode"] = json!(if i == 0 { 0 } else { 2 });
+                route["motionMode"] = json!(mode);
             }
             level["routes"][0]["checkpoints"] = json!([]);
         });
