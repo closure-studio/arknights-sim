@@ -6,7 +6,7 @@ use super::parameters::{
 use super::read::{Field, Result, json, unsupported};
 use super::{BuffCast, GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
 use crate::engine::{Fp, Panel};
-use crate::entity::{Reach, Replacement};
+use crate::entity::{BuffCasting, Casting, Combat, Reach, Skill};
 use serde_json::Value;
 use std::path::Path;
 
@@ -62,10 +62,9 @@ pub(crate) struct Operator {
     pub member: Member,
     pub panel: Panel,
     pub born: Fp,
-    pub combat: crate::entity::Combat,
-    pub skill: Option<SkillConfig>,
-    /// Among the abilities and triggers of `combat`, for a skill that casts an attack.
-    pub skill_attack: Option<Replacement>,
+    pub combat: Combat,
+    /// As each deployment starts with it. An attack that it casts is among the abilities of `combat`.
+    pub skill: Option<Skill>,
     /// Whether it takes one of the `characterLimit` places and needs a free one.
     pub occupies: bool,
     /// The mask of tiles it can be deployed on.
@@ -130,7 +129,7 @@ pub(crate) struct EnemySpec {
     pub side: crate::entity::BattleSide,
     pub panel: Panel,
     /// `None` without a squad.
-    pub combat: Option<crate::entity::Combat>,
+    pub combat: Option<Combat>,
     pub volume: i32,
 }
 // FavorDB uses a step lookup.
@@ -174,6 +173,47 @@ fn attributes_at(m: &Member, row: &CharacterRow<'_>, battle_phases: &KeyFrames<i
     let (&trust, _, _) = bracket(battle_phases, m.favor);
     let delta = interpolate(favor, trust);
     std::array::from_fn(|slot| write(slot, a[slot] + delta[slot]))
+}
+
+/// `cast` as the member casts it in a battle: its mode is one of `combat`, to which its attack is
+/// added.
+fn casting(
+    m: &Member,
+    cast: SkillCast,
+    p: &PrefabData,
+    reach: impl Fn(&str) -> Result<Reach>,
+    combat: &mut Combat,
+    file: &Path,
+) -> Result<Casting> {
+    match cast {
+        SkillCast::Buff(config) => {
+            if let Some(mode) = config.mode {
+                let refusal = match combat.modes.get(mode).map(|mode| &mode.slots) {
+                    Some(Ok(_)) => None,
+                    Some(Err(refusal)) => Some(refusal.0.to_string()),
+                    None => Some("no such mode".into()),
+                };
+                if let Some(why) = refusal {
+                    let field = format!("skill mode {mode}: {why}");
+                    return Err(m.reject(file, &field, "require a mode that a run executes"));
+                }
+            }
+            Ok(Casting::Buff(BuffCasting {
+                config,
+                effect: Fp::from(0),
+                routine: None,
+            }))
+        }
+        SkillCast::Attack {
+            prefab,
+            scale,
+            range_id,
+        } => {
+            let reach = range_id.as_deref().map(reach).transpose()?;
+            let attack = p.skill_attack(&m.character, &prefab, scale, reach, combat)?;
+            Ok(Casting::Attack(attack))
+        }
+    }
 }
 
 fn operator(
@@ -239,36 +279,13 @@ fn operator(
         |mode, _: &_| check_slots(m, &unit.modes, mode, file),
     )?;
     let mut panel = panel(a);
-    let mut skill_attack = None;
-    if let Some(SkillConfig { sp, cast }) = &unit.skill {
+    let skill = unit.skill.map(|SkillConfig { sp, cast }| {
         let slot = Panel::SP_RECOVERY_PER_SEC;
         panel.0[slot] = Panel::clamp(slot, sp.rate()).raw_value();
-        match cast {
-            SkillCast::Buff(BuffCast { mode: None, .. }) => {}
-            &SkillCast::Buff(BuffCast {
-                mode: Some(mode), ..
-            }) => {
-                let refusal = match combat.modes.get(mode).map(|mode| &mode.slots) {
-                    Some(Ok(_)) => None,
-                    Some(Err(refusal)) => Some(refusal.0.to_string()),
-                    None => Some("no such mode".into()),
-                };
-                if let Some(why) = refusal {
-                    let field = format!("skill mode {mode}: {why}");
-                    return Err(fail(&field, "require a mode that a run executes"));
-                }
-            }
-            SkillCast::Attack {
-                prefab,
-                scale,
-                range_id,
-            } => {
-                let reach = range_id.as_deref().map(reach).transpose()?;
-                let attack = p.skill_attack(&m.character, prefab, *scale, reach, &mut combat)?;
-                skill_attack = Some(attack);
-            }
-        }
-    }
+        let cast = casting(m, cast, p, reach, &mut combat, file)?;
+        Ok(Skill::new(sp, cast, &panel))
+    });
+    let skill = skill.transpose()?;
     let (buildable, occupies) = p.deployment(&m.character);
     Ok(Operator {
         member: m.clone(),
@@ -276,8 +293,7 @@ fn operator(
         combat,
         // BornState normalizes clip length by its own speed.
         born: Fp::from(1),
-        skill: unit.skill,
-        skill_attack,
+        skill,
         occupies,
         buildable,
     })
@@ -351,9 +367,12 @@ fn request(
         1 => Command::Withdraw,
         2 if matches!(
             &squad[index].skill,
-            Some(SkillConfig {
-                cast: SkillCast::Buff(BuffCast {
-                    automatic: false,
+            Some(Skill {
+                cast: Casting::Buff(BuffCasting {
+                    config: BuffCast {
+                        automatic: false,
+                        ..
+                    },
                     ..
                 }),
                 ..

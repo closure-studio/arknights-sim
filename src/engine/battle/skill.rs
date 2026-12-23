@@ -21,14 +21,6 @@ impl BattleController {
         }
     }
 
-    /// The attack that the skill of `id` casts, if it casts one.
-    fn skill_attack(&mut self, id: InstanceId) -> Option<Replacement> {
-        match self.skill(id)?.cast {
-            Casting::Attack(by) => Some(by),
-            Casting::Buff(_) => None,
-        }
-    }
-
     /// Gives the operator `id` the SP for one event, if its skill gets any for that.
     pub(super) fn gain_sp(&mut self, id: InstanceId, source: SpSource) {
         if let Some(skill) = self.skill(id) {
@@ -41,17 +33,20 @@ impl BattleController {
         !self.unit(id).stunned() && self.skill(id).is_some_and(|skill| skill.charged())
     }
 
-    /// The modifier that takes the SP finishes the ended buffs first (27AA09C, 27AA114).
-    fn pay(&mut self, id: InstanceId) {
+    /// Pays for a cast, then puts the attack of a replacement in its place (ReplacementSkill.DoCast
+    /// 2A70078, 2A70188), then stops the SP.
+    fn commit_cast(&mut self, id: InstanceId) {
+        // The modifier that takes the SP finishes the ended buffs first (27AA09C, 27AA114).
         self.finish_buffs(id);
-        let skill = self.skill(id).expect("only a skill is paid for");
+        let c = self.character_mut(id);
+        let skill = c.skill.as_mut().expect("only a skill is paid for");
         let sp = skill.pay().raw_value();
+        if let Casting::Attack(by) = skill.cast {
+            c.unit.replace_attack(by);
+        }
+        skill.stop();
         let uid = self.instance_uid(id);
         self.record(Event::Skill { uid, sp });
-    }
-
-    fn stop_sp(&mut self, id: InstanceId) {
-        self.skill(id).expect("only a skill is cast").stop();
     }
 
     /// BasicSkill.Tick 2A56FA8, which ends the update of an operator, in BORN and in STUN too.
@@ -86,7 +81,7 @@ impl BattleController {
         // A replacement that waits for its attack is not paid for again (2A7014C).
         let waits = self.unit(id).replacement.is_some();
         if found.is_some() && !waits && self.skill_available(id) {
-            self.replace_attack(id, by);
+            self.commit_cast(id);
         }
     }
 
@@ -100,7 +95,11 @@ impl BattleController {
         target: InstanceId,
     ) -> (AbilityId, InstanceId) {
         let kept = (ability, target);
-        let Some(by) = self.skill_attack(id) else {
+        let Some(&mut Skill {
+            cast: Casting::Attack(by),
+            ..
+        }) = self.skill(id)
+        else {
             return kept;
         };
         if ability == by.ability || !self.skill_available(id) {
@@ -117,24 +116,19 @@ impl BattleController {
                 }
             }
         };
-        self.replace_attack(id, by);
+        self.commit_cast(id);
         (by.ability, target)
-    }
-
-    /// ReplacementSkill.DoCast 2A70078: pays, then puts `by` in the place of the attack (2A70188).
-    fn replace_attack(&mut self, id: InstanceId, by: Replacement) {
-        self.pay(id);
-        self.unit_mut(id).replace_attack(by);
-        self.stop_sp(id);
     }
 
     /// The end of a cast of `ability` for the skill of its operator, once its cooldown is settled.
     pub(super) fn after_attack(&mut self, id: InstanceId, ability: AbilityId, reason: End) {
-        let Some(by) = self.skill_attack(id) else {
+        let c = self.character_mut(id);
+        let Some(skill) = &mut c.skill else {
             return;
         };
-        let c = self.character_mut(id);
-        let skill = c.skill.as_mut().expect("it casts an attack");
+        let Casting::Attack(by) = skill.cast else {
+            return;
+        };
         // CancelAfterAttack 2A70370.
         if ability == by.ability {
             // OnCastFinish 2A704C4: only a target that is gone before the spell gives the SP back.
@@ -193,8 +187,7 @@ impl BattleController {
             }),
         );
         self.buff_cast(id).start(routine);
-        self.pay(id);
-        self.stop_sp(id);
+        self.commit_cast(id);
         true
     }
 

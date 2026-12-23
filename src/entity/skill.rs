@@ -1,9 +1,9 @@
 use super::Panel;
 use super::ability::{Ability, Replacement};
 use crate::engine::{CoroutineId, Fp, Timer};
-use crate::stage::{BuffCast, SkillCast, SkillConfig, SpConfig, SpSource};
+use crate::stage::{BuffCast, SpConfig, SpSource};
 
-/// The skill of an operator on the field. Each deployment makes a new one.
+/// The skill of an operator. Each deployment starts with a copy of the one that loading makes.
 #[derive(Clone)]
 pub(crate) struct Skill {
     pub config: SpConfig,
@@ -50,23 +50,12 @@ impl BuffCasting {
 }
 
 impl Skill {
-    /// `attack` is what a [`SkillCast::Attack`] casts.
-    pub fn new(config: SkillConfig, attack: Option<Replacement>, panel: &Panel) -> Self {
-        let cast = match config.cast {
-            SkillCast::Buff(config) => Casting::Buff(BuffCasting {
-                config,
-                effect: Fp::from(0),
-                routine: None,
-            }),
-            SkillCast::Attack { .. } => {
-                Casting::Attack(attack.expect("loading reads the attack of the skill"))
-            }
-        };
+    pub fn new(config: SpConfig, cast: Casting, panel: &Panel) -> Self {
         Self {
-            sp: Fp::from(config.sp.initial),
+            sp: Fp::from(config.initial),
             recovery: Timer::new(panel.sp_period()),
             stopped: false,
-            config: config.sp,
+            config,
             cast,
         }
     }

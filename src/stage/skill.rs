@@ -1,7 +1,6 @@
 use super::blackboard::{Blackboard, BlackboardValue};
 use super::parameters::{SkillParameters, SkillType};
-use super::prefab::{PrefabData, SkillKind};
-use super::read::Result;
+use super::prefab::{AttackSkill, PrefabData, SkillKind, Template};
 use crate::engine::Fp;
 use crate::entity::{Buff, Modifier};
 
@@ -78,154 +77,146 @@ pub struct BuffCast {
 /// Entries that native reads instead of a field of the prefab (2A51D2C, 2A51D58).
 const OVERRIDES: [&str; 2] = ["skill_max_trigger_time", "skill_cost_min_sp"];
 
+/// A field of the skill and the rule it breaks.
+type Broken = (String, &'static str);
+type Result<T> = std::result::Result<T, Broken>;
+
+fn require(passes: bool, field: &str, rule: &'static str) -> Result<()> {
+    passes.then_some(()).ok_or_else(|| (field.into(), rule))
+}
+
 /// The number under `key`, or `absent` without such an entry.
-fn number(board: &Blackboard, key: &str, absent: f32) -> std::result::Result<Fp, &'static str> {
+fn number(board: &Blackboard, key: &str, absent: f32) -> Result<Fp> {
+    let field = format!("blackboard[{key}]");
     let value = match board.get(key) {
         Some(BlackboardValue::Number(n)) => *n,
-        Some(BlackboardValue::String(_)) => return Err("require a number"),
+        Some(BlackboardValue::String(_)) => return Err((field, "require a number")),
         None => absent,
     };
-    if value.abs() < 2147483648. {
-        Ok(Fp::from_float(value))
-    } else {
-        Err("require binary32 within FP range")
-    }
+    let rule = "require binary32 within FP range";
+    require(value.abs() < 2147483648., &field, rule)?;
+    Ok(Fp::from_float(value))
 }
 
 impl SkillConfig {
     /// An error names the first field that a battle does not execute.
-    pub(super) fn read(
-        prefabs: &PrefabData,
-        character: &str,
-        skill: &SkillParameters,
-    ) -> Result<Self> {
-        let refuse = |field: &str, rule| {
-            let field = format!("{} {field}", skill.board.source);
-            prefabs.reject(character, &field, rule)
-        };
-        let (sp, board) = (&skill.sp, &skill.board.blackboard);
-        let kind = format!("skillType {:?}", skill.skill_type);
-        if skill.skill_type == SkillType::Passive {
-            return Err(refuse(&kind, "require Manual or Auto"));
-        }
-        let sources = [SpSource::Time, SpSource::Attack, SpSource::Hit];
-        let source = sources.into_iter().find(|&s| s as i32 == sp.sp_type);
-        let source = source.ok_or_else(|| {
-            let rule = "require time (1), attacks (2) or damage taken (4)";
-            refuse("spData.spType", rule)
-        })?;
-        for (passes, field, rule) in [
-            (skill.duration_type == 0, "durationType", "require NONE (0)"),
-            (
-                sp.max_charge_time == 1,
-                "spData.maxChargeTime",
-                "require one charge",
-            ),
-            (sp.cost > 0, "spData.spCost", "require positive SP"),
-            (sp.initial >= 0, "spData.initSp", "require nonnegative SP"),
-            (
-                sp.increment >= 0.,
-                "spData.increment",
-                "require nonnegative SP",
-            ),
-        ] {
-            if !passes {
-                return Err(refuse(field, rule));
-            }
-        }
+    pub(super) fn read(prefabs: &PrefabData, skill: &SkillParameters) -> Result<Self> {
+        let active = skill.skill_type != SkillType::Passive;
+        require(active, &kind(skill), "require Manual or Auto")?;
+        let source = SpSource::read(skill)?;
+        let board = &skill.board.blackboard;
         if let Some(key) = OVERRIDES.into_iter().find(|key| board.get(key).is_some()) {
-            return Err(refuse(
-                &format!("blackboard[{key}]"),
-                "require no such entry",
-            ));
+            return Err((format!("blackboard[{key}]"), "require no such entry"));
         }
-
         let key = skill.prefab_key.as_deref().unwrap_or("null");
-        let below = |field: &str| format!("prefab {key} {field}");
-        let prefab = prefabs.skill(key);
-        let prefab =
-            prefab.ok_or_else(|| refuse(&format!("prefab {key}"), "require this skill prefab"))?;
+        let path = format!("prefab {key}");
+        let Some(prefab) = prefabs.skill(key) else {
+            return Err((path, "require this skill prefab"));
+        };
         let cast = prefab.cast.as_ref();
-        let cast = cast.map_err(|(field, rule)| refuse(&below(field), rule))?;
-        let entry = |key: &str, absent| {
-            let value = number(board, key, absent);
-            value.map_err(|rule| refuse(&format!("blackboard[{key}]"), rule))
+        let cast = cast.map_err(|(field, rule)| (format!("{path} {field}"), *rule))?;
+        Ok(Self {
+            sp: SpConfig {
+                cost: skill.sp.cost,
+                initial: skill.sp.initial.min(skill.sp.cost),
+                source,
+                increment: Fp::from_float(skill.sp.increment),
+                recovers_during_effect: cast.recovers_sp,
+            },
+            cast: match &cast.kind {
+                SkillKind::Buff { enters_state, buff } => {
+                    SkillCast::Buff(BuffCast::read(skill, *enters_state, buff)?)
+                }
+                SkillKind::Attack(attack) => SkillCast::attack(skill, key, attack)?,
+            },
+        })
+    }
+}
+
+fn kind(skill: &SkillParameters) -> String {
+    format!("skillType {:?}", skill.skill_type)
+}
+
+impl SpSource {
+    /// That of a row which a battle executes.
+    fn read(skill: &SkillParameters) -> Result<Self> {
+        let sp = &skill.sp;
+        let mut sources = [Self::Time, Self::Attack, Self::Hit].into_iter();
+        let source = sources.find(|&s| s as i32 == sp.sp_type);
+        let rule = "require time (1), attacks (2) or damage taken (4)";
+        let source = source.ok_or_else(|| ("spData.spType".into(), rule))?;
+        let (one, positive) = (sp.max_charge_time == 1, sp.cost > 0);
+        let nonnegative = "require nonnegative SP";
+        require(skill.duration_type == 0, "durationType", "require NONE (0)")?;
+        require(one, "spData.maxChargeTime", "require one charge")?;
+        require(positive, "spData.spCost", "require positive SP")?;
+        require(sp.initial >= 0, "spData.initSp", nonnegative)?;
+        require(sp.increment >= 0., "spData.increment", nonnegative)?;
+        Ok(source)
+    }
+}
+
+impl BuffCast {
+    fn read(skill: &SkillParameters, enters_state: bool, buff: &Template) -> Result<Self> {
+        let board = &skill.board.blackboard;
+        let modifiers = buff.modifiers.iter().map(|change| {
+            let value = match change.key {
+                Some(key) => number(board, key, change.value)?,
+                None => Fp::from_float(change.value),
+            };
+            Ok(Modifier {
+                attribute: change.attribute,
+                operation: change.operation,
+                value,
+            })
+        });
+        let mode = buff.mode;
+        let buff = Buff {
+            key: buff.key.clone(),
+            lifetime: Some(number(board, "duration", buff.lifetime)?),
+            modifiers: modifiers.collect::<Result<_>>()?,
+            flags: Vec::new(),
         };
-        let sp = SpConfig {
-            cost: sp.cost,
-            initial: sp.initial.min(sp.cost),
-            source,
-            increment: Fp::from_float(sp.increment),
-            recovers_during_effect: cast.recovers_sp,
-        };
-        let cast = match &cast.kind {
-            SkillKind::Buff { enters_state, buff } => {
-                let modifiers = buff.modifiers.iter().map(|change| {
-                    let value = match change.key {
-                        Some(key) => entry(key, change.value)?,
-                        None => Fp::from_float(change.value),
-                    };
-                    Ok(Modifier {
-                        attribute: change.attribute,
-                        operation: change.operation,
-                        value,
-                    })
-                });
-                let mode = buff.mode;
-                let buff = Buff {
-                    key: buff.key.clone(),
-                    lifetime: Some(entry("duration", buff.lifetime)?),
-                    modifiers: modifiers.collect::<Result<_>>()?,
-                    flags: Vec::new(),
-                };
-                if buff.is_over() {
-                    return Err(refuse("duration", "require at least 42950 raw (10 us)"));
-                }
-                SkillCast::Buff(BuffCast {
-                    automatic: skill.skill_type == SkillType::Auto,
-                    enters_state: *enters_state,
-                    buff,
-                    mode,
-                })
-            }
-            SkillKind::Attack(attack) => {
-                if skill.skill_type != SkillType::Auto {
-                    return Err(refuse(&kind, "require Auto for a ReplacementSkill"));
-                }
-                // It is the cooldown of the ability (`_cooldownKey`), which has that of the attack.
-                if entry("duration", 0.)? != Fp::from(0) {
-                    return Err(refuse("duration", "require 0 for a ReplacementSkill"));
-                }
-                let known = |key: &str| {
-                    [attack.scale, "duration"]
-                        .iter()
-                        .any(|k| k.eq_ignore_ascii_case(key))
-                };
-                let mut keys = board.entries().iter().map(|(key, _)| key);
-                if let Some(key) = keys.find(|key| !known(key)) {
-                    let rule = "require no other entry than the scale of the attack";
-                    return Err(refuse(&format!("blackboard[{key}]"), rule));
-                }
-                let scale = entry(attack.scale, 1.)?;
-                if scale < Fp::from(0) {
-                    let field = format!("blackboard[{}]", attack.scale);
-                    return Err(refuse(&field, "require a nonnegative number"));
-                }
-                let range = skill.range_id.clone().filter(|id| !id.is_empty());
-                let range_id = match &attack.search {
-                    Some(_) => {
-                        let rule = "require a range for the trigger of the skill";
-                        Some(range.ok_or_else(|| refuse("rangeId", rule))?)
-                    }
-                    None => None,
-                };
-                SkillCast::Attack {
-                    prefab: key.into(),
-                    scale,
-                    range_id,
-                }
-            }
-        };
-        Ok(Self { sp, cast })
+        let rule = "require at least 42950 raw (10 us)";
+        require(!buff.is_over(), "duration", rule)?;
+        Ok(Self {
+            automatic: skill.skill_type == SkillType::Auto,
+            enters_state,
+            buff,
+            mode,
+        })
+    }
+}
+
+impl SkillCast {
+    /// That of a ReplacementSkill, whose prefab is `key`.
+    fn attack(skill: &SkillParameters, key: &str, attack: &AttackSkill) -> Result<Self> {
+        let board = &skill.board.blackboard;
+        let automatic = skill.skill_type == SkillType::Auto;
+        let rule = "require Auto for a ReplacementSkill";
+        require(automatic, &kind(skill), rule)?;
+        // It is the cooldown of the ability (`_cooldownKey`), which has that of the attack.
+        let none = number(board, "duration", 0.)? == Fp::from(0);
+        require(none, "duration", "require 0 for a ReplacementSkill")?;
+        let known = [attack.scale, "duration"];
+        for (key, _) in board.entries() {
+            let known = known.iter().any(|k| k.eq_ignore_ascii_case(key));
+            let rule = "require no other entry than the scale of the attack";
+            require(known, &format!("blackboard[{key}]"), rule)?;
+        }
+        let scale = number(board, attack.scale, 1.)?;
+        let field = format!("blackboard[{}]", attack.scale);
+        let rule = "require a nonnegative number";
+        require(scale >= Fp::from(0), &field, rule)?;
+        let searches = attack.search.is_some();
+        let range_id = skill.range_id.clone();
+        let range_id = range_id.filter(|id| searches && !id.is_empty());
+        let rule = "require a range for the trigger of the skill";
+        require(range_id.is_some() == searches, "rangeId", rule)?;
+        Ok(Self::Attack {
+            prefab: key.into(),
+            scale,
+            range_id,
+        })
     }
 }

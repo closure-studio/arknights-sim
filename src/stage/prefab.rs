@@ -122,7 +122,7 @@ mod skill;
 use combat::FighterData;
 pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
-pub(in crate::stage) use skill::{SkillKind, SkillPrefab};
+pub(in crate::stage) use skill::{AttackSkill, SkillKind, SkillPrefab, Template};
 impl PrefabData {
     pub fn open(dir: &Path) -> Result<Self> {
         let mut data = Self {

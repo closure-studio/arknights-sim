@@ -1,6 +1,6 @@
 use super::{BattleController, Fp, Game, PlayerSide, Reason};
 use crate::engine::{InstanceId, Timer};
-use crate::entity::{Action, BattleSide, Character, Skill};
+use crate::entity::{Action, BattleSide, Character};
 use crate::stage::{
     GridPosition, Member, Run,
     squad::{Command, Request},
@@ -256,7 +256,7 @@ impl BattleController {
         let height = if ground { 0. } else { g.run.highland };
         let born_remaining = op.born;
         let combat = op.combat.clone();
-        let (skill, skill_attack) = (op.skill.clone(), op.skill_attack);
+        let skill = op.skill.clone();
         let card = op.member.card;
         g.player.built += 1;
         let count = g.player.built;
@@ -265,7 +265,6 @@ impl BattleController {
         let uid = self.instance_uid(id);
         self.record(Event::Allocate { uid });
         let unit = self.new_unit(id, panel, BattleSide::Ally, Some(combat));
-        let skill = skill.map(|config| Skill::new(config, skill_attack, &unit.panel));
         self.record_panels(uid, &unit, preset);
         let mut character = Character {
             unit,

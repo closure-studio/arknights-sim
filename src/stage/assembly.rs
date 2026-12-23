@@ -202,7 +202,12 @@ impl<'a> Assembly<'a> {
             }
         }
         let config = p.skill.as_ref();
-        let config = config.map(|s| SkillConfig::read(prefabs, &m.character, s));
+        let config = config.map(|s| {
+            SkillConfig::read(prefabs, s).map_err(|(field, rule)| {
+                let field = format!("{} {field}", s.board.source);
+                prefabs.reject(&m.character, &field, rule)
+            })
+        });
         let config = config.transpose().map_err(|e| unresolved.push(e));
         Self {
             skill: config.unwrap_or(None),

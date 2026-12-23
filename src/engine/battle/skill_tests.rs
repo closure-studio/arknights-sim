@@ -382,9 +382,9 @@ fn a_key_that_the_skill_uses_is_refused() {
 #[test]
 fn a_skill_that_still_runs_is_not_cast_again() {
     let mut b = alone(SPOT, &[(50, 2), (51, 2)], |run| {
-        let sp = &mut run.squad[0].skill.as_mut().unwrap().sp;
-        (sp.cost, sp.initial) = (1, 1);
-        sp.recovers_during_effect = true;
+        let skill = run.squad[0].skill.as_mut().unwrap();
+        (skill.config.cost, skill.sp) = (1, Fp::from(1));
+        skill.config.recovers_during_effect = true;
     });
     run_to(&mut b, 49);
     let id = only(&b);
@@ -496,8 +496,8 @@ fn an_attack_that_finds_its_mode_gone_does_nothing() {
 #[test]
 fn an_operator_casts_in_the_frame_of_its_deployment() {
     let mut b = alone(SPOT, &[(1, 2)], |run| {
-        let sp = &mut run.squad[0].skill.as_mut().unwrap().sp;
-        sp.initial = sp.cost;
+        let skill = run.squad[0].skill.as_mut().unwrap();
+        skill.sp = skill.cost();
     });
     let id = only(&b);
     let uid = b.instance_uid(id);
@@ -961,7 +961,7 @@ fn only_a_hit_that_counts_gives_sp() {
 fn a_hit_gives_the_increment_of_the_row() {
     let mut b = alone(HUNG, &[], |run| {
         let skill = run.squad[0].skill.as_mut().unwrap();
-        skill.sp.increment = Fp::from_float(1.5);
+        skill.config.increment = Fp::from_float(1.5);
     });
     run_to(&mut b, 40);
     let id = only(&b);
@@ -1153,8 +1153,8 @@ fn an_automatic_skill_casts_in_the_first_update_that_allows_it() {
 
     // It starts full and does not wait for the end of BORN.
     let mut born = alone(CROISSANT, &[], |run| {
-        let sp = &mut run.squad[0].skill.as_mut().unwrap().sp;
-        sp.initial = sp.cost;
+        let skill = run.squad[0].skill.as_mut().unwrap();
+        skill.sp = skill.cost();
     });
     run_to(&mut born, 3);
     let uid = born.instance_uid(only(&born));
