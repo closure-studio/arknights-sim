@@ -72,6 +72,7 @@ impl BattleController {
         let attack = attack.and_then(|(ability, target)| Some((ability, target?)));
         let (now, dt) = (self.fixed_play_time(), self.delta_play_time_fp());
         let (stage, enemy) = self.stage_and_enemy(id);
+        let beside = enemy.beside_highland(&stage.map);
         let transition = enemy.tick_state(stage, (now, dt), attack.is_some());
         if let Some(change) = transition {
             // OnBeforeExitUnbalancedState 276DBE0.
@@ -83,6 +84,9 @@ impl BattleController {
                 self.interrupt(id);
             }
             self.change_state(id, change);
+        } else if beside {
+            // OnCollideWithHighLand 276D82C, which no buff here listens to.
+            self.finish_buffs(id);
         }
         if let Some((ability, target)) = attack {
             self.cast(id, ability, target, true);

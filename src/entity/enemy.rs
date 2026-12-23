@@ -1,9 +1,10 @@
 use super::ability::AbilityId;
+use super::contact::{Bounds, Capsule, Contacts};
 use super::cursor::DirectionCursor;
 use super::move_controller::MoveController;
 use crate::engine::{Flag, Fp, LegacyRandom};
 use crate::math::{Vec2, is_zero, norm, store, within};
-use crate::stage::map::TileMap;
+use crate::stage::map::{EIGHT, TileMap};
 use crate::stage::{GridPosition, Stage};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,11 +29,12 @@ enum State {
     Attack,
     Combat,
     Stun,
-    /// The velocity of its body, zero in every other state, and until when it keeps the state
-    /// however slow it is.
+    /// The velocity of its body, zero in every other state, until when it keeps the state however
+    /// slow it is, and what its body touches.
     Unbalance {
         velocity: Vec2,
         due: Fp,
+        contacts: Contacts,
     },
     Dead,
     Finished {
@@ -55,8 +57,8 @@ pub struct Enemy {
     pub(crate) volume: i32,
     pub(crate) life_reduction: i32,
     tween: Option<(Vec2, Vec2, Fp)>,
-    /// See `Prefab::centre`.
-    centre: Option<f32>,
+    /// See `Prefab::capsule`.
+    capsule: Option<Capsule>,
 }
 
 impl Enemy {
@@ -99,7 +101,7 @@ impl Enemy {
             life_reduction: data.life_reduction,
             ground: route.mode == 0,
             tween: None,
-            centre: prefab.centre,
+            capsule: prefab.capsule,
             prefab_key: key.clone(),
             template,
             position,
@@ -186,23 +188,23 @@ impl Enemy {
         if !is_zero(direction) {
             self.unit.face((-direction.0, -direction.1));
         }
-        let mut velocity = match self.state {
-            State::Unbalance { velocity, .. } => velocity,
-            _ => (0., 0.),
-        };
         // Rigidbody2D.AddForce with Impulse leaves a kinematic body alone (libunity 57EA30).
-        if self.centre.is_some() {
-            let impulse = |d: f32| d * force * Self::MOVE_MULTIPLIER * 0.02;
-            velocity.0 += impulse(direction.0);
-            velocity.1 += impulse(direction.1);
-        }
-        let due = now + Fp::from_float(0.1);
-        let pushed = State::Unbalance { velocity, due };
-        if let State::Unbalance { .. } = self.state {
-            self.state = pushed;
+        let impulse = |d: f32| match self.capsule {
+            Some(_) => d * force * Self::MOVE_MULTIPLIER * 0.02,
+            None => 0.,
+        };
+        let impulse = (impulse(direction.0), impulse(direction.1));
+        let until = now + Fp::from_float(0.1);
+        if let State::Unbalance { velocity, due, .. } = &mut self.state {
+            *velocity = (velocity.0 + impulse.0, velocity.1 + impulse.1);
+            *due = until;
             return None;
         }
-        Some(self.transition(pushed))
+        Some(self.transition(State::Unbalance {
+            velocity: impulse,
+            due: until,
+            contacts: Contacts::default(),
+        }))
     }
     /// Whether it cannot be blocked: Entity.isBlockFree 27B56C0, whose flag UNBALANCE holds too
     /// (2B97550).
@@ -230,7 +232,7 @@ impl Enemy {
             }
             State::Stun if !self.unit.stunned() => Some(self.resume_move()),
             // _UpdateFriction 2B98500, for a mass and a friction factor of 1.
-            State::Unbalance { velocity, due } => {
+            State::Unbalance { velocity, due, .. } => {
                 let (x, y) = *velocity;
                 let speed = (x * x + y * y).sqrt() + Self::GRAVITY * -0.5 * dt.as_float();
                 let speed = speed.max(0.);
@@ -349,50 +351,51 @@ impl Enemy {
     }
 
     /// The body in Physics2D.Simulate, whose world-space round trip the next MOVE reads before any
-    /// deterministic truncation. A pushed one first moves by its velocity.
-    ///
-    /// # Panics
-    ///
-    /// Panics if it meets a highland tile: what the contact does to it is not known.
+    /// deterministic truncation. A pushed one moves by its velocity until a highland tile stops it.
     pub(crate) fn simulate(&mut self, map: &TileMap, dt: f32) {
         let anchor = map.anchor();
-        let (x, y) = self.position;
-        let mut world = (x + anchor.0, y + anchor.1);
-        if let (State::Unbalance { velocity, .. }, Some(centre)) = (&self.state, self.centre) {
-            // b2Island::Solve moves the centre of mass (libunity 58E0A0-BC, 58E1F0-228).
-            world.0 += dt * velocity.0;
-            world.1 = ((world.1 + centre) + dt * velocity.1) - centre;
+        let mut world = (self.position.0 + anchor.0, self.position.1 + anchor.1);
+        if let (
+            State::Unbalance {
+                velocity, contacts, ..
+            },
+            Some(capsule),
+        ) = (&mut self.state, &self.capsule)
+        {
+            (world, *velocity) = contacts.step(map, capsule, world, *velocity, dt);
             // UnbalanceState.OnAfterPhysicSimulate 2B98950 stores what it reads.
             let end = store((world.0 - anchor.0, world.1 - anchor.1));
-            if let Some(tile) = Self::met(map, (x, y), end) {
-                panic!(
-                    "{} pushed from {:?} to {end:?} meets the highland tile {tile:?}: contacts are not simulated",
-                    self.prefab_key,
-                    (x, y),
-                );
-            }
             world = (end.0 + anchor.0, end.1 + anchor.1);
         }
         self.position = (world.0 - anchor.0, world.1 - anchor.1);
     }
 
-    /// A highland tile that the capsule comes near on its way.
-    fn met(map: &TileMap, start: Vec2, end: Vec2) -> Option<GridPosition> {
-        // Half of the capsule and of a tile, and twice the contact offset, within which Box2D
-        // already stops a body.
-        const REACH: Vec2 = (0.1 + 0.5 + 0.02, 0.2 + 0.5 + 0.02);
-        let near = |a: f32, b: f32, centre: i32, reach: f32| {
-            a.min(b) - reach < centre as f32 && centre as f32 <= a.max(b) + reach
+    /// Whether it slides beside a highland tile: _CheckCollideWithHighLand 2B97D2C at the scope that
+    /// OnTick asks for (2B98348). It compares boxes and does not ask the physics.
+    pub(crate) fn beside_highland(&self, map: &TileMap) -> bool {
+        let (State::Unbalance { .. }, Some(capsule), true) =
+            (&self.state, &self.capsule, self.ground)
+        else {
+            return false;
         };
-        let GridPosition { row, col } = GridPosition::from_vector_position(end.0, end.1 - 0.1);
-        let around = (row - 1..=row + 1).flat_map(|row| (col - 1..=col + 1).map(move |c| (row, c)));
-        around
-            .map(|(row, col)| GridPosition { row, col })
-            .find(|&tile| {
-                near(start.0, end.0, tile.col, REACH.0)
-                    && near(start.1 - 0.1, end.1 - 0.1, tile.row, REACH.1)
-                    && map.highland(tile)
-            })
+        let (x, y) = self.position;
+        let anchor = map.anchor();
+        let Bounds { lower, upper } = capsule.bounds((x + anchor.0, y + anchor.1));
+        let reach = |low: f32, high: f32| (high - low) * 0.5 + 0.005;
+        let reach = (reach(lower.0, upper.0), reach(lower.1, upper.1));
+        let own = GridPosition::from_vector_position(x, y);
+        EIGHT.iter().any(|&(row, col)| {
+            let near = |step: i32, tile: i32, centre: f32, reach: f32| {
+                step == 0 || ((tile as f32 - centre).abs() - reach) - 0.5 < 0.
+            };
+            let tile = GridPosition {
+                row: own.row + row,
+                col: own.col + col,
+            };
+            map.highland(tile)
+                && near(col, tile.col, x, reach.0)
+                && near(row, tile.row, capsule.offset + y, reach.1)
+        })
     }
 
     pub(crate) fn foot_offset(&self) -> (f32, f32) {

@@ -1,7 +1,7 @@
 use super::admission::{self, Rejection};
 use super::read::{self, Field, Result, shape, unsupported};
 use super::{LoadError, ReferenceError, ReferenceProblem};
-use crate::entity::BattleSide;
+use crate::entity::{BattleSide, Capsule};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -14,9 +14,8 @@ pub(crate) struct Prefab {
     pub(crate) max_steering_force: f32,
     pub(crate) half_body_width: f32,
     pub(crate) holder: (f32, f32),
-    /// The y of the centre of mass of a dynamic body while its capsule is enabled; its x is 0. A
-    /// kinematic body has none.
-    pub(crate) centre: Option<f32>,
+    /// The solid collider of a dynamic body. A kinematic body has none here.
+    pub(crate) capsule: Option<Capsule>,
 }
 
 struct Record<T> {

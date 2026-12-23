@@ -1,5 +1,5 @@
 use super::prefab::{Component, Enemy, Hierarchy, Kind, Node, Prefab, Rigidbody};
-use crate::entity::BattleSide;
+use crate::entity::{BattleSide, Capsule};
 use std::collections::BTreeSet;
 
 // Signed zeros distinguish signatures, unlike the identity checks on transforms.
@@ -10,13 +10,14 @@ const REPLAYED_SIGNATURES: [[u32; 6]; 4] = [
     [0x41000000, 0x41200000, 0x3c23d70a, 0xbe4ccccd, 0, 0],
     [0x41a00000, 0x42c80000, 0, 0, 0x3f99999a, 1],
 ];
-/// The y of the offset and of the size of each capsule, then that of the centre of mass it gives its
-/// body: CapsuleCollider2D.Create, b2CapsuleShape::ComputeMass and b2Body::ResetMassData (libunity
-/// 57A598, 58A340, 58C800) at the density 1 of a body without automatic mass (56EB10).
-const CAPSULES: [[u32; 3]; 3] = [
-    [0xbdccccd0, 0x3eccccce, 0xbdccccd0],
-    [0xbdce6450, 0x3ecd988e, 0xbdce6450],
-    [0xbdcccccd, 0x3ecccccd, 0xbdccccce],
+/// The y of the offset and of the size of each capsule, then those of the centres of its caps and of
+/// the centre of mass it gives its body: CapsuleCollider2D.Create, b2CapsuleShape::ComputeMass and
+/// b2Body::ResetMassData (libunity 57A598, 58A340, 58C800) at the density 1 of a body without
+/// automatic mass (56EB10).
+const CAPSULES: [[u32; 5]; 3] = [
+    [0xbdccccd0, 0x3eccccce, 0xbe4cccd0, 0xb2000000, 0xbdccccd0],
+    [0xbdce6450, 0x3ecd988e, 0xbe4e6450, 0xb2000000, 0xbdce6450],
+    [0xbdcccccd, 0x3ecccccd, 0xbe4cccce, 0, 0xbdccccce],
 ];
 const REPLAYED_CLASSES: [&str; 23] = [
     "CapsuleCollider2D",
@@ -256,9 +257,9 @@ fn mount<'a>(h: &'a Hierarchy<'a>, unit: &Enemy) -> Result<Mount<'a>, Rejection>
     Ok(chain)
 }
 
-/// The centre of mass of a dynamic body. Its one solid collider is a capsule of 0.2 by about 0.4 at
-/// the root (Enemy._InitPhysics 2B8CA10-44 takes the first that is no trigger).
-fn centre(h: &Hierarchy<'_>) -> Option<f32> {
+/// The one solid collider of a dynamic body, a capsule of 0.2 by about 0.4 at the root
+/// (Enemy._InitPhysics 2B8CA10-44 takes the first that is no trigger).
+fn capsule(h: &Hierarchy<'_>) -> Option<Capsule> {
     let mut solids = h.components.values().filter(|c| {
         matches!(
             c.kind,
@@ -288,7 +289,12 @@ fn centre(h: &Hierarchy<'_>) -> Option<f32> {
         node.active && at_root && !body(n)
     });
     let known = CAPSULES.iter().find(|c| c[..2] == [y, height])?;
-    placed.then_some(f32::from_bits(known[2]))
+    let [offset, _, low, high, centre] = known.map(f32::from_bits);
+    placed.then_some(Capsule {
+        offset,
+        ends: [low, high],
+        centre,
+    })
 }
 
 fn signature(h: &Hierarchy<'_>, r: &Root<'_>, [x, y, _]: [u32; 3]) -> Result<Prefab, Rejection> {
@@ -310,7 +316,7 @@ fn signature(h: &Hierarchy<'_>, r: &Root<'_>, [x, y, _]: [u32; 3]) -> Result<Pre
         max_steering_force: f32::from_bits(r.force),
         half_body_width: f32::from_bits(r.width),
         holder: (f32::from_bits(x), f32::from_bits(y)),
-        centre: centre(h),
+        capsule: capsule(h),
     })
 }
 
@@ -350,7 +356,7 @@ pub(super) fn enemy(h: &Hierarchy<'_>) -> Result<Prefab, Rejection> {
             return Err(reject(column, 22));
         }
     }
-    if (r.body.kind == DYNAMIC) != prefab.centre.is_some() {
+    if (r.body.kind == DYNAMIC) != prefab.capsule.is_some() {
         return Err(reject("CapsuleCollider2D", 22));
     }
     Ok(prefab)

@@ -627,6 +627,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 撤退返还费用，在费用改变之前 | 撤退的干员 | 275F82C（2B608AC、26D47F4、26ED2F4） |
 | 被推动而进入失衡，在解除阻挡之后；由失衡的免阻挡标志引起，OnEnterUnbalancedState 只在有动作时收尾（276E044） | 自己 | 276CFB8（26FE1F0、26FD7C4） |
 | 离开失衡，在写状态之前 | 自己 | 276CFB8、276DBE0（2B97BEC） |
+| 失衡中贴着高地地块，这次更新没有离开失衡 | 自己 | 276D82C（2B98348） |
 | 开始或解除阻挡 | 双方 | 276D36C（2B8084C、2B80EAC、2B67FBC） |
 | 对局结束 | 每个存活的单位 | 275E214（26D36F4） |
 
@@ -693,9 +694,20 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - *减速。* 每次状态更新先令速率减去 `f32(9.81 × 0.5 × dt)`，下限为 0，方向不变（2B98500）。速率不大于 0.1 且保护已过，就在这次更新离开：晕眩中进入 STUN，否则进入 MOVE，下一次更新才迈步。
 - *位移。* 物理阶段在世界坐标中以 binary32 计算：根位置加胶囊质心，加 `速度 × dt`，再减质心；减去地图锚点后舍入到四位小数，再作一次往返（2B98950；libunity 58E0A0–BC、58E1F0–228）。质心只影响 y 的末位，三种胶囊各有常量（`admission.rs` 的 `CAPSULES`）。
 - *失衡中。* 不能被阻挡，不寻路，不搜索。增益照常计时，所以先被推动再晕眩，离开失衡时只剩余下的时间。游标照常更新：滑过检查点但没有到达，就走回去；某次更新时到达终点就离场，只是越过则不算（2B8D4C0）。敌人之间没有接触（ENEMY_COLLIDER 层不与自身碰撞）。死亡后不再滑动。
-- *高地。* 高地地块有 1×1 的 BoxCollider2D（29993A4），与失衡中的胶囊碰撞。**接触尚未实现**：胶囊将进入高地地块附近 0.02 以内时，`Enemy::simulate` 直接 panic，消息写明敌人、起止位置和地块，不给出错误的位置。
+- *高地。* 高地地块有 1×1 的 BoxCollider2D（29993A4），与失衡中的胶囊碰撞。[contact.rs](../src/entity/contact.rs) 按原生的运算顺序移植 `b2World::Step`（libunity 58FCFC）中不旋转的胶囊对固定方框的部分：摩擦 0.4，无弹性，速度迭代 8 次，位置迭代 3 次，然后按撞击时刻分步。相邻地块各算各的接触，所以沿地块接缝滑动时会被下一块的角推开。接触只改变位置和速度，何时离开失衡仍由减速一条决定。
+- *高地事件。* 在地面的敌人滑动中，胶囊外框与周围八格的高地地块相距不到 0.005 时，这次更新触发 OnCollideWithHighLand，除非它正要离开失衡（2B98348、2B97D2C）。它只收尾已结束的增益，不移动敌人。
 
-推力表、冲量、减速、状态切换和积分顺序读自指令，胶囊、刚体、图层和物理设置读自导出数据，尚无原生录像；测试见 [push_tests.rs](../src/engine/battle/push_tests.rs)。失衡免疫（UNBALANCE_IMMUNE，2B81064）没有来源，不建模。
+*依据。* 规则读自指令，胶囊、刚体、图层和物理设置读自导出数据。抓取 92-p56a 的 34 次推动逐位相同：冲量、635 次减速、601 次物理更新的位置和速度，其中 102 次有接触。
+
+| 接触 | 更新次数 | 测试（[push_tests.rs](../src/engine/battle/push_tests.rs)） |
+|---|---:|---|
+| 正对地块 | 2 | `a_push_straight_into_a_tile_ends_there` |
+| 斜着撞上一条边 | 10 | `a_skewed_push_slides_along_an_edge_to_the_next_tile` |
+| 沿边滑动 | 80 | 同上 |
+| 碰到一个角 | 5 | `a_push_onto_a_corner_is_turned_back` |
+| 同时碰到两块 | 5 | `a_push_between_two_tiles_touches_both` |
+
+抓取没有覆盖的组合（从地块内部开始、三块以上）只与模拟器中运行的同一份 libunity 比较过：1,452 次推动、14,983 次更新，位置、速度和接触顺序全部相同。失衡免疫（UNBALANCE_IMMUNE，2B81064）没有来源，不建模。
 
 **模式切换。** `BattleController::switch_mode(id, mode)` 把单位的当前模式改为 `_modes` 中下标为 `mode` 的一个，返回 `Ok(是否改变)`，模式不能执行时返回 `Err(原因)`（2BC7690）。技能的增益也切换模式，见「技能」；天赋的切换不建模。`restartFSM` 按假处理，即状态机不重启。调用返回时切换已完成：
 

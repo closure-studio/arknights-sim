@@ -3,7 +3,7 @@ use super::buff_tests::stunning;
 use super::side_tests::{advance_until, events, find, start};
 use super::*;
 use crate::engine::{Buff, EnemyState, InstanceId, Panel};
-use crate::math::{Vec2, round4};
+use crate::math::{Vec2, nds, round4};
 
 const HOUND: &str = "enemy_1000_gopro_2";
 const LEVEL_1: f32 = push::FORCES[4];
@@ -21,10 +21,10 @@ fn hound() -> (BattleController, InstanceId) {
 }
 
 /// Puts an enemy at `to`, as the block displacement does, and lets it go.
-fn put(b: &mut BattleController, enemy: InstanceId, to: Vec2) {
+pub(super) fn put(b: &mut BattleController, enemy: InstanceId, to: Vec2) {
     let anyone = b.units().next().unwrap().0;
     b.enemy_mut(enemy).block(anyone, to);
-    while b.enemy(enemy).map_position() != to {
+    while rounded(b.enemy(enemy).map_position()) != to {
         b.on_tick(|_, _| {});
     }
     b.enemy_mut(enemy).unblock();
@@ -306,13 +306,192 @@ fn pushed_enemies_pass_through_each_other() {
     assert_eq!(b.enemy(ids[1]).map_position(), stands);
 }
 
+/// The path of the first `enemy` of `stage`, put at `from` and pushed, in ten-thousandths of a tile.
+fn path_of(
+    (stage, enemy): (&str, &str),
+    from: Vec2,
+    direction: Vec2,
+    force: f32,
+) -> Vec<(i32, i32)> {
+    let mut b = start(load(stage, &[]));
+    advance_until(&mut b, |b| find(b, enemy).is_some());
+    let id = find(&b, enemy).unwrap();
+    put(&mut b, id, from);
+    knock(&mut b, id, nds(direction), force);
+    let whole = |x: f32| (x * 1e4).round() as i32;
+    let (path, next) = slide(&mut b, id);
+    assert_eq!(next, Some(EnemyState::Move));
+    path.into_iter()
+        .map(|(x, y)| (whole(x), whole(y)))
+        .collect()
+}
+
+/// A push by the second skill of Croissant on the tile `source`, from 92-p56a.
+fn captured(at: (&str, &str), from: Vec2, source: Vec2, force: f32) -> Vec<(i32, i32)> {
+    path_of(at, from, (from.0 - source.0, from.1 - source.1), force)
+}
+
 #[test]
-#[should_panic(expected = "meets the highland tile GridPosition { row: 4, col: 1 }")]
-fn a_push_into_a_highland_tile_is_refused() {
-    let (mut b, id) = hound();
-    put(&mut b, id, (1., 3.));
-    knock(&mut b, id, UP, LEVEL_1);
-    slide(&mut b, id);
+fn a_push_straight_into_a_tile_ends_there() {
+    // Battle 0, F1428: it stops within the fourth update, before it enters the tile (7, 3).
+    let enemy = ("wk_armor_2", "enemy_1029_shdsbr_2");
+    assert_eq!(
+        captured(enemy, (3.0083, 6.), (3., 5.), 400.),
+        [
+            (30094, 61279),
+            (30104, 62503),
+            (30114, 63673),
+            (30117, 63952)
+        ]
+    );
+}
+
+#[test]
+fn a_push_onto_a_corner_is_turned_back() {
+    // Battle 3, F1963: at the lower right corner of the tile (4, 3).
+    let enemy = ("main_01-01", "enemy_1007_slime_2");
+    let expected = [
+        (41887, 32475),
+        (40557, 32881),
+        (39279, 33271),
+        (38053, 33645),
+        (36879, 34003),
+        (35757, 34345),
+        (35735, 34305),
+    ];
+    assert_eq!(captured(enemy, (4.327, 3.2053), (5., 3.), 450.), expected);
+}
+
+#[test]
+fn a_push_between_two_tiles_touches_both() {
+    // Battle 5, F1563: into the tiles (2, 9) and (3, 9).
+    let enemy = ("wk_armor_3", "enemy_1029_shdsbr");
+    let expected = [
+        (78089, 27719),
+        (79428, 27341),
+        (80714, 26978),
+        (81948, 26630),
+        (83129, 26297),
+        (83950, 26037),
+    ];
+    assert_eq!(captured(enemy, (7.6698, 2.8111), (7., 3.), 450.), expected);
+}
+
+#[test]
+fn a_skewed_push_slides_along_an_edge_to_the_next_tile() {
+    // Battle 1, F1454: the friction at the tile (4, 3) takes much of its speed, then it slides along
+    // to the corner of (4, 2), which sends it away.
+    let enemy = ("wk_armor_2", "enemy_1029_shdsbr");
+    let expected = [
+        (28578, 48722),
+        (27607, 48048),
+        (26999, 48048),
+        (26446, 48048),
+        (25947, 48048),
+        (25503, 48048),
+        (25113, 48048),
+        (24796, 48082),
+        (24533, 48110),
+        (24324, 48133),
+        (24169, 48150),
+        (24069, 48161),
+        (24023, 48166),
+    ];
+    assert_eq!(captured(enemy, (2.9653, 4.9688), (3., 5.), 450.), expected);
+}
+
+#[test]
+fn a_push_among_tiles_takes_the_native_path() {
+    // What b2World::Step of libunity makes of them, run in an emulator that repeats every update of
+    // 92-p56a. They show what the pushes there leave open; the last six begin inside of a tile.
+    let hound = |from, direction, force, expected: &[(i32, i32)]| {
+        let path = path_of(("main_01-01", HOUND), from, direction, force);
+        assert_eq!(&path[..expected.len()], expected, "{from:?} {direction:?}");
+    };
+    hound(
+        (2.3, 3.1),
+        (1., -2.),
+        580.,
+        &[(23840, 29320), (24525, 28048)],
+    );
+    // Two tiles at once, in the order of their contacts.
+    hound(
+        (4.65, 0.75),
+        (-1., -1.),
+        200.,
+        &[(46067, 7067), (46081, 6845), (46092, 6677)],
+    );
+    hound(
+        (1.3, 3.1),
+        (-1., -2.),
+        450.,
+        &[
+            (12354, 29707),
+            (11732, 28463),
+            (11407, 28044),
+            (11342, 28045),
+        ],
+    );
+    hound((5.4, 0.45), (1., 0.), 450., &[(53982, 4500), (53970, 4500)]);
+    hound(
+        (4.8, 1.3),
+        (3., 1.),
+        580.,
+        &[
+            (49782, 13594),
+            (51513, 14171),
+            (53192, 14731),
+            (53950, 15013),
+        ],
+    );
+    // A corner meets the side of the capsule.
+    hound(
+        (5.4, 1.45),
+        (-3., 1.),
+        450.,
+        &[
+            (52629, 14957),
+            (51309, 15397),
+            (50041, 15820),
+            (48825, 16225),
+            (47660, 16613),
+            (46547, 16984),
+            (46050, 17183),
+        ],
+    );
+    hound(
+        (1.65, -0.25),
+        (2., -1.),
+        200.,
+        &[(15926, -2555), (15926, -2555)],
+    );
+    hound(
+        (0.47, 0.65),
+        (-1., -3.),
+        200.,
+        &[(6042, 5997), (6049, 6134)],
+    );
+    // A tile is met 0.1 ahead of the capsule.
+    hound((2.8, 0.3), (-1., 1.), 580., &[(25926, 3950), (25926, 3950)]);
+    // An update begins with the impulses of the last one, each kept by the features that touch.
+    hound(
+        (0.4, 0.45),
+        (-1., -3.),
+        580.,
+        &[(5926, 2405), (5926, 1390), (5926, 905)],
+    );
+    hound(
+        (3.4, 2.45),
+        (-1., 3.),
+        580.,
+        &[(34074, 26045), (34074, 27535), (34074, 29484)],
+    );
+    hound(
+        (2.47, -0.35),
+        (-1., 1.),
+        580.,
+        &[(24074, -2703), (24074, -2703)],
+    );
 }
 
 #[test]

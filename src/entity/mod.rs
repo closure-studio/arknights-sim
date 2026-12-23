@@ -1,5 +1,6 @@
 mod ability;
 mod buff;
+mod contact;
 mod cursor;
 mod enemy;
 mod muzzle;
@@ -11,6 +12,7 @@ pub(crate) use ability::{
 };
 pub(crate) use buff::Finished;
 pub use buff::{Attribute, Buff, Flag, Modifier, Operation};
+pub(crate) use contact::Capsule;
 pub(crate) use muzzle::{Graphic, Muzzle, Track};
 pub(crate) use skill::{BuffCasting, Casting, Skill};
 pub use unit::Panel;
