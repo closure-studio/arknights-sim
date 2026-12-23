@@ -1,0 +1,16 @@
+char_120_hibisc
+char_126_shotst
+char_143_ghost
+char_192_falco
+char_201_moeshd
+char_209_ardign
+char_210_stward
+char_211_adnach
+char_226_hmau
+char_281_popka
+char_284_spot
+char_289_gyuki
+char_381_bubble
+char_500_noirc
+char_501_durin
+char_503_rang

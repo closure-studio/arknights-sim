@@ -1,0 +1,54 @@
+# 预制体导出器
+
+从明日方舟的资源包导出模拟器读取的 `prefab_data/`：预制体、动画烘焙和 Spine 时间轴。格式见 [docs/STAGE.md](../../docs/STAGE.md)「预制体数据」。
+
+## 输入
+
+| 输入 | 说明 |
+|---|---|
+| 安装包 | 官方 APK。优先从 `assets/AB/Android/` 读资源包；脚本类名取自其中的 MonoScript。 |
+| 拉取目录 | 设备 `Bundles/` 下的文件，保持相对路径。必须有 `hot_update_list.json`；它的 `manifestName` 所指的 `.idx` 是资源索引，APK 中没有时也要拉取。 |
+| `operators.txt`、`enemies.txt` | 要导出的干员 id 和需要动画的敌人 id，每行一个，排序且不重复。全部敌人和地块的预制体总会导出。 |
+| 仓库的 `data` | 干员、技能、模组和敌人表，决定技能、模组部件和烘焙的键。 |
+
+资源包列表由索引推出，不需要手工维护。每个包都按 `hot_update_list.json` 核对字节数和 MD5；`anon/*.bin` 的 MD5 是占位值，只核对字节数。
+
+## 用法
+
+在仓库根目录执行。依赖版本固定在 `requirements.lock.txt`，不符时拒绝运行。
+
+```sh
+python3 -m venv /tmp/prefab-venv
+/tmp/prefab-venv/bin/pip install -r tools/prefab-export/requirements.lock.txt
+/tmp/prefab-venv/bin/python tools/prefab-export/export.py <安装包> <拉取目录> <新目录>
+python3 tools/prefab-export/check.py <新目录>/prefab_data
+```
+
+输出 `<新目录>/prefab_data` 和 `<新目录>/bundles.txt`（所读每个包的字节数和 SHA-256）。核对后替换仓库的 `prefab_data/` 和 `docs/evidence/stage/bundles.txt`，两者同一次提交。
+
+## 补齐缺失的包
+
+安装包和拉取目录都没有正确版本的包，逐行报为 `to pull: <包名> (<字节数> …)`。缺少所选记录的包时不写任何输出。只缺敌人骨架时照常导出，并在 manifest 的 `absent` 中列出。
+
+从设备只读拉取，只用 `adb pull`，不写设备：
+
+```sh
+remote=/sdcard/Android/data/com.hypergryph.arknights/files/Bundles
+mkdir -p "<拉取目录>/$(dirname "<包名>")"
+adb -s <设备> pull "$remote/<包名>" "<拉取目录>/<包名>"
+```
+
+设备上有些包的文件名不带哈希，例如 `enm_art_3.ef56cc.ab` 存为 `enm_art_3.ab`。这时去掉哈希再拉取，保留设备上的文件名即可。
+
+## 检查
+
+- `export.py`：所选的键都须有记录；引用都须落在本包或外部文件；投射物按字段名和按字符串两种选法须一致；所读包内的全部烘焙和 `.skel` 都须能解析，`.skel` 还须恰好读到末字节。
+- `check.py`：不使用导出器代码。核对摘要和文件清单、每个值与类型树、每个引用，并把烘焙事件与 `.skel` 的事件键逐位比较。
+- 确定性：用不同的 `PYTHONHASHSEED` 导出两次，`diff -r` 应无输出。
+
+| 文件 | 内容 |
+|---|---|
+| `export.py` | 选取、层级和记录编码 |
+| `bundles.py` | 资源索引、读包和核对、LZ4 变体、脚本类名 |
+| `bake.py`、`skel.py` | 烘焙 FlatBuffer 和 Spine 3.8 二进制骨架 |
+| `check.py` | 独立检查 |
