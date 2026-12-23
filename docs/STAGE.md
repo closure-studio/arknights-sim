@@ -776,8 +776,8 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `hp_zero` | uid | OnHpZero 入口。 |
 | `death` | uid position.x position.y counts | 敌人 FinishMe(2) 入口，计数尚未更新。 |
 | `damage` | uid source before amount delta after | ApplyModifier 返回；受击者、来源、原 HP 和请求的伤害或回复量取入口，来源是 Modifier 中 ObjectPtr 保存的 UID，来源为空则为 0，真实变化与新 HP 取返回，均为 raw。命中先使目标的增益收尾，其 HP 变化另有一条 `recover` 在前，原 HP 仍是收尾之前的值。 |
-| `cancel` | uid source reason | 模拟器自定：紧跟被取消的 `damage` 行，uid 和 source 与该行相同，reason 为原生 CancelReason：0 为免治疗或为 0 的命中，1 为无敌。提取器不产生这一类。 |
-| `recover` | uid before after | 模拟器自定：一次增益收尾，或单位一次更新的生命恢复，前后的 HP，均为 raw，不变则不写。提取器不产生这一类。 |
+| `cancel` | uid source reason | 模拟器自定：紧跟被取消的 `damage` 行，uid 和 source 与该行相同，reason 为原生 CancelReason：0 为免治疗或为 0 的命中，1 为无敌。提取器对 ApplyModifier 返回 0 的 `damage` 行写出这一类，原因照录，包括模拟器不产生的 2 等值。 |
+| `recover` | uid before after | 模拟器自定：一次增益收尾，或单位一次更新的生命恢复，前后的 HP，均为 raw，不变则不写。提取器只从 `recover54` 行写出单位更新中的生命恢复，不写增益收尾。 |
 | `buff_on` | uid buff source key hp | 模拟器自定：增益加上并更新属性之后。buff 为增益的 UID，source 为来源的 UID，没有则为 0，hp 为目标此时的 HP raw。提取器不产生这一类。 |
 | `buff_off` | uid buff hp | 模拟器自定：增益失效并更新属性之后，不论是到期、被移除还是随单位离场；收尾不另写；字段同上。提取器不产生这一类。 |
 | `wave` | index start（布尔） | 首次进入波次写 `start`，放行清名单写 `release`。 |
@@ -814,11 +814,11 @@ volume count enemy enemies target cooldown before after source amount buff
 cargo run --release --locked --offline --example extract -- .agent-tools/probe/p52-native/raw tests/references
 ```
 
-接受的对局只在 `RUNS` 一处列出：运行目录及其各局关卡。文件名为 `<运行>.<局序>.<stageId>.trace`，因为同一关可能在多次运行中出现。投影直接构造 `trace::Record`，写出后用 `Trace::parse` 读回核对，不另有语法。每条记录取其采样行的帧和阶段，按原生行序排列。提取器先核对全部输入，任一局不合即报错退出、不写文件；全部通过后删除目录中的 `.trace` 再写入，目录中有其他文件则报错。同一输入两次运行逐字节相同。
+接受的对局只在 `RUNS` 一处列出：运行目录及其各局关卡。文件名为 `<运行>.<局序>.<stageId>.trace`，因为同一关可能在多次运行中出现。投影直接构造 `trace::Record`，写出后用 `Trace::parse` 读回核对，不另有语法。每条记录取其采样行的帧和阶段，按原生行序排列；一行只产生一条记录，唯有被取消的 `damage` 行随后多一条 `cancel`，其余行号重复即报错。提取器先核对全部输入，任一局不合即报错退出、不写文件；全部通过后删除目录中的 `.trace` 再写入，目录中有其他文件则报错。同一输入两次运行逐字节相同。
 
 **终局帧。** `FinishGame` 入口只决定 `finish_game` 的记录位置，不截断该帧。单位事件和局内分配取 `StartGame` 之后、终局帧的 `tickEnd` 之前的行。该帧必须依次出现 `FinishGame`、`tickEnd` 和 `end`，缺失或重复就拒绝。例：`57-refs` 第 1 局 F3163 在阶段 3 记败北（seq 691109），阶段 9 仍有 `anim_event 318`（seq 691375），随后才是 `tickEnd`（seq 691396）。
 
-核对内容：行号连续、每局一个 Manual 结果且帧数等于 tick 行数，`StartGame` 的确定性和三个开关、`DefaultGameMode` 与难度 1、无战前对话波；`spawnOut` 紧跟同局同帧同阶段的 `_DoSpawn` 恢复且九槽差为 `(1,1,0,0,0,0,0,0,0)`；CreateEnemy 两个重载一致；`FinishMe(1) → OnFinish → SetLifePoint → lifeOut`、`FinishMe(2) → OnFinish` 与 `OnRecycle → _OnEnemyRecycled` 逐对成链；调度阻塞计数为零，击杀加有效漏怪等于完成数。对象回收后才采到的行 uid 为 0，不投影。P3 `template` 行不读取，其 moveSpeed 是误读。
+核对内容：行号连续、每局一个 Manual 结果且帧数等于 tick 行数，`StartGame` 的确定性和三个开关、`DefaultGameMode` 与难度 1、无战前对话波；`spawnOut` 紧跟同局同帧同阶段的 `_DoSpawn` 恢复且九槽差为 `(1,1,0,0,0,0,0,0,0)`；CreateEnemy 两个重载一致；`FinishMe(1) → OnFinish → SetLifePoint → lifeOut`、`FinishMe(2) → OnFinish` 与 `OnRecycle → _OnEnemyRecycled` 逐对成链；调度阻塞计数为零，击杀加有效漏怪等于完成数。`recover54` 行的 HP 改变时 dt 不为 0，因为 dt 为 0 的恢复来自增益改变属性，投影不描述。对象回收后才采到的行 uid 为 0，不投影。P3 `template` 行不读取，其 moveSpeed 是误读。
 
 ### 每次回归
 

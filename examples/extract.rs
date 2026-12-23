@@ -67,6 +67,7 @@ unit_kinds! {
     AnimEvent => "animEvent",
     Effect => "effect",
     Damage => "damage",
+    Recover => "recover54",
     HpZero => "hpZero",
     Init => "init",
     BornPanel => "bornPanel",
@@ -665,6 +666,22 @@ fn unit_event(row: &Row, kind: UnitKind, characters: &HashSet<u32>) -> Result<Op
             delta: row.str(17)?.parse()?,
             after: row.str(19)?.parse()?,
         },
+        UnitKind::Recover => {
+            let (before, after) = (row.str(9)?.parse()?, row.str(11)?.parse()?);
+            if before == after {
+                return Ok(None);
+            }
+            // A buff that changes an attribute runs the native recovery with dt 0.
+            row.check(
+                row.str(6)? != "0x0",
+                "HP changed with dt 0, expected only the recovery of a unit update",
+            )?;
+            Event::Recover {
+                uid: row.num(5)?,
+                before,
+                after,
+            }
+        }
         UnitKind::Cost => Event::Cost { cost: row.num(8)? },
         UnitKind::CostMod => Event::CostMod {
             uid: row.num(6)?,
@@ -758,6 +775,14 @@ fn unit_records(
         for row in b.rows(name).iter().filter(|r| in_battle(r)) {
             if let Some(event) = unit_event(row, kind, &characters)? {
                 records.push(row.record(event)?);
+            }
+            // ApplyModifier returned false.
+            if matches!(kind, UnitKind::Damage) && row.num::<u8>(16)? == 0 {
+                records.push(row.record(Event::Cancel {
+                    uid: row.num(5)?,
+                    source: row.num(8)?,
+                    reason: row.num(18)?,
+                })?);
             }
         }
     }
@@ -1081,11 +1106,15 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
         counts: end.counts()?,
     })?);
 
-    records.sort_unstable_by_key(|&(seq, _)| seq);
-    if let Some(pair) = records
-        .windows(2)
-        .find(|w| w[0].0 >= w[1].0 || w[0].1.frame > w[1].1.frame)
-    {
+    // Stable: a damage and its cancel share one row.
+    records.sort_by_key(|&(seq, _)| seq);
+    if let Some(pair) = records.windows(2).find(|w| {
+        let cancelled = matches!(
+            (&w[0].1.event, &w[1].1.event),
+            (Event::Damage { .. }, Event::Cancel { .. })
+        );
+        w[0].0 > w[1].0 || w[0].0 == w[1].0 && !cancelled || w[0].1.frame > w[1].1.frame
+    }) {
         if pair[0].0 == pair[1].0 {
             return Err(format!("duplicate seq {}", pair[1].0).into());
         }
@@ -1264,5 +1293,105 @@ mod tests {
             error.contains("Enemy allocation") && error.contains("uid 7"),
             "{error}"
         );
+    }
+
+    /// The trace text between `start` and `finish_game` of a battle that ends on `frame`.
+    fn projected(frame: usize, rows: &[&str]) -> Result<String> {
+        let boundary = format!(
+            r#"[1,0,0,"pre","begin","test"]
+[2,0,0,"pre","StartGame","level",1,0,"0",10,null,7,3,{{"initialCost":10,"maxCost":99,"characterLimit":8}},null,1,1,1]
+[3,0,0,"pre","conditions","DefaultGameMode",1,3,3,7,7,1,1,1]
+[4,0,0,"pre","dialogWave",-1,0]
+[5,0,0,"pre","switches",1,1,1]
+[9000000,0,{frame},9,"FinishGame",1,0,[0,[[0,20]]],[0,0,0,11,1,11,11,0,0]]
+[9000001,0,{frame},9,"tickEnd"]
+[9000002,0,{frame},"outside","end"]"#
+        );
+        let mut battle = Battle {
+            stage: "test",
+            rows: HashMap::new(),
+            spawn_returns: vec![],
+            ticks: frame,
+            result: Some(serde_json::from_str(&format!(
+                r#"["result",0,"test","manual","Completed",3,{frame},false]"#
+            ))?),
+        };
+        for line in boundary.lines().chain(rows.iter().copied()) {
+            let row = Row(serde_json::from_str(line)?);
+            let names = UNIT_ROWS.iter().map(|&(name, _)| name);
+            let mut kinds = KINDS.iter().copied().chain(names);
+            // A kind the extractor does not read is skipped, as in read_run.
+            if let Some(kind) = kinds.find(|&k| k == row.kind()) {
+                battle.rows.entry(kind).or_default().push(row);
+            }
+        }
+        let trace = project(&battle, Input::default())?;
+        let text = trace.to_string();
+        assert_eq!(Trace::parse(&text)?, trace);
+        let (_, body) = text.split_once("start 10 99 8\n").unwrap();
+        Ok(body.split_once("9 finish_game").unwrap().0.into())
+    }
+
+    /// 55-a battle 3: ApplyModifier returned 0 with reason 2.
+    const FAILED_HIT: &str = r#"[709692,3,1064,7,"damage",123,"7816840477888","0",127,"27917287840",0,2,1,1,"558345748480","27917287840",0,"0",2,"7816840477888","0"]"#;
+
+    #[test]
+    fn a_failed_hit_writes_its_native_cancel_reason() {
+        assert_eq!(
+            projected(1064, &[FAILED_HIT]).unwrap(),
+            "F 1064\n\
+             7 damage 123 127 7816840477888 27917287840 0 7816840477888\n\
+             7 cancel 123 127 2\n"
+        );
+    }
+
+    /// 56-b battle 2: an applied hit, then one of amount 0 that returned 0 with reason 0.
+    #[test]
+    fn a_cancel_directly_follows_its_damage_in_row_order() {
+        let rows = [
+            r#"[470936,2,172,3,"projReached",301]"#,
+            r#"[470938,2,172,3,"damage",292,"42949672960000","0",293,"4294967296",1,1,0,0,"4294967296","4294967296",1,"4294967296",0,"42949672960000","0"]"#,
+            r#"[470939,2,172,3,"damage",292,"42949672960000","0",293,"0",0,2,2,4,"0","1288490160000",0,"0",0,"42949672960000","0"]"#,
+            r#"[470940,2,172,3,"impact",301,292,1,1]"#,
+        ];
+        assert_eq!(
+            projected(172, &rows).unwrap(),
+            "F 172\n\
+             3 proj_reached 301\n\
+             3 damage 292 293 42949672960000 4294967296 4294967296 42949672960000\n\
+             3 damage 292 293 42949672960000 0 0 42949672960000\n\
+             3 cancel 292 293 0\n\
+             3 impact 301 292 1 1\n"
+        );
+    }
+
+    #[test]
+    fn two_rows_with_one_seq_are_still_an_error() {
+        let applied = FAILED_HIT.replace(r#""27917287840",0,"0",2"#, r#""27917287840",1,"0",0"#);
+        assert_ne!(applied, FAILED_HIT);
+        for other in [FAILED_HIT, &applied, r#"[709692,3,1064,7,"hpZero",123]"#] {
+            for rows in [[FAILED_HIT, other], [other, FAILED_HIT]] {
+                let error = projected(1064, &rows).unwrap_err().to_string();
+                assert_eq!(error, "duplicate seq 709692");
+            }
+        }
+    }
+
+    /// 70-p54 battle 1.
+    #[test]
+    fn a_recovery_is_written_only_when_the_unit_update_changed_the_hp() {
+        let changed = r#"[233813,1,1848,3,"recover54",95,"0x8888800","28633115","28637030","16431256401040","28637165","16452731237520"]"#;
+        let full = r#"[230541,1,1819,3,"recover54",95,"0x8888800","28633115","28633115","17179869184000","28633250","17179869184000"]"#;
+        assert_eq!(
+            projected(1848, &[changed]).unwrap(),
+            "F 1848\n3 recover 95 16431256401040 16452731237520\n"
+        );
+        assert_eq!(projected(1819, &[full]).unwrap(), "F 1819\n");
+        let refused = changed.replace("0x8888800", "0x0");
+        let error = projected(1848, &[&refused]).unwrap_err().to_string();
+        assert!(error.starts_with("seq 233813 recover54: "), "{error}");
+        // The same call without a change has nothing to describe.
+        let unchanged = full.replace("0x8888800", "0x0");
+        assert_eq!(projected(1819, &[&unchanged]).unwrap(), "F 1819\n");
     }
 }
