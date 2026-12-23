@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_201_moeshd_SkeletonData","pathID":-6707795664741822047},
+"skeletonJSON":{"name":"char_201_moeshd.skel","pathID":-3846992812279301184},
+"hash":"88+SH7475dNyixaaRCpwJBkkAzg",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f4ccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f555555",[["3e4ccccd","OnStart"]]]
+]
+}

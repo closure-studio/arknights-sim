@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_210_stward_SkeletonData","pathID":-5901406748325837171},
+"skeletonJSON":{"name":"char_210_stward.skel","pathID":-3001356255147003232},
+"hash":"T3H6yDrCVexpWtO5FqU0Qt0J7ko",
+"version":"3.8.99",
+"animations":[
+["Attack","3f5dddde",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

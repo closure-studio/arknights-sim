@@ -31,6 +31,7 @@ pub enum AssetKind {
     Bake,
     Character,
     Projectile,
+    Skill,
     Skin,
     Spine,
 }
@@ -44,16 +45,17 @@ enum RecordKind {
     Data(AssetKind),
 }
 
-const KINDS: [(&str, RecordKind); 7] = [
+const KINDS: [(&str, RecordKind); 8] = [
     ("bake", RecordKind::Data(AssetKind::Bake)),
     ("character", RecordKind::Prefab(AssetKind::Character)),
     ("enemy", RecordKind::Enemy),
     ("projectile", RecordKind::Prefab(AssetKind::Projectile)),
+    ("skill", RecordKind::Prefab(AssetKind::Skill)),
     ("skin", RecordKind::Prefab(AssetKind::Skin)),
     ("spine", RecordKind::Data(AssetKind::Spine)),
     ("tile", RecordKind::Tile),
 ];
-const KIND_NAMES: &str = "bake, character, enemy, projectile, skin, spine or tile";
+const KIND_NAMES: &str = "bake, character, enemy, projectile, skill, skin, spine or tile";
 
 pub struct PrefabData {
     shots: BTreeMap<String, combat::Flight>,

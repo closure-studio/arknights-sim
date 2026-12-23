@@ -456,7 +456,7 @@ fn manifest_shape_names_the_bad_field() {
         *m.pointer_mut(pointer).unwrap() = json!("invalid");
         check(&m, path);
     }
-    const KIND_FORMS: &str = "bake, character, enemy, projectile, skin, spine or tile";
+    const KIND_FORMS: &str = "bake, character, enemy, projectile, skill, skin, spine or tile";
     for key in ["a/b", "a b", ""] {
         let mut m = original.clone();
         m["prefabs"][0]["key"] = json!(key);
@@ -602,12 +602,13 @@ const SPOT_SPINE: &str = "CAB-88ad28d9383f50aaf95efce53df93810_15877966801290771
 const SLIME_SPINE: &str = "CAB-4cdaf31e669f8d5caa552cc11103c0ac_-2961175166194588350";
 
 // (kind, manifest kind and directory, one real key, manifest count)
-const ASSETS: [(AssetKind, &str, &str, usize); 5] = [
-    (AssetKind::Bake, "bake", "char_284_spot_defaultskin", 27),
-    (AssetKind::Character, "character", "char_284_spot", 4),
-    (AssetKind::Projectile, "projectile", "projectile_spot", 7),
-    (AssetKind::Skin, "skin", "char_284_spot_defaultskin", 4),
-    (AssetKind::Spine, "spine", SPOT_SPINE, 27),
+const ASSETS: [(AssetKind, &str, &str, usize); 6] = [
+    (AssetKind::Bake, "bake", "char_284_spot_defaultskin", 30),
+    (AssetKind::Character, "character", "char_284_spot", 7),
+    (AssetKind::Projectile, "projectile", "projectile_spot", 10),
+    (AssetKind::Skill, "skill", "skchr_spot_1", 8),
+    (AssetKind::Skin, "skin", "char_284_spot_defaultskin", 7),
+    (AssetKind::Spine, "spine", SPOT_SPINE, 33),
 ];
 
 #[test]
