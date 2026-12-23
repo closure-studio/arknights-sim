@@ -250,6 +250,8 @@ impl Unit {
     }
     /// The UIDs of the buffs that end here, for a unit whose state machine has stopped. Its HP stays
     /// (27BD378), and nothing reads its timers any more, which native updates twice for each buff.
+    /// One that has ended before only finishes now (OnOwnerFinish 275D778), which nothing reads
+    /// either: an operator has none left.
     pub fn clear_buffs(&mut self) -> Vec<u32> {
         self.panel = self.base;
         std::mem::take(&mut self.buffs).uids()

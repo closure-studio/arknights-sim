@@ -12,7 +12,6 @@ pub(super) enum Reason {
 
 impl BattleController {
     pub(super) fn finish_me(&mut self, id: InstanceId, reason: Reason) {
-        self.unit_mut(id).buffs.drop_ended();
         if self.is_enemy(id) {
             self.finish_enemy(id, reason);
         } else {
@@ -72,6 +71,11 @@ impl BattleController {
             reason: reason as i32,
             hp: self.unit(id).hp.raw_value(),
         });
+        // OnOwnerDying 275DE8C, before the state machine leaves for DEAD (2B64B54-C8): a mode that
+        // goes back here drops its cast. A withdrawal has done this with its refund.
+        if let Reason::Death = reason {
+            self.finish_buffs(id);
+        }
         self.interrupt(id);
         let c = self.character(id);
         let (card, from) = (c.card, c.state());

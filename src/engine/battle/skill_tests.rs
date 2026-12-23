@@ -393,7 +393,8 @@ fn a_skill_that_still_runs_is_not_cast_again() {
     assert_eq!(casts.collect::<Vec<_>>(), [&row(50), &row(501)]);
 }
 
-/// Bubble's skill has `_switchToState` 0 (2A630A0-2A63104). 57-refs #2543 has the bits of its DEF.
+/// Bubble's skill has `_switchToState` 0 (2A630A0-2A63104). 57-refs #2543 has the bits of its DEF, and
+/// 80-p55 battle 2 the same rows at F1870 (#942383-942513, #944327).
 #[test]
 fn a_skill_without_its_state_leaves_a_running_attack_alone() {
     let mut control = captured(None);
@@ -554,4 +555,33 @@ fn an_ally_on_the_diagonal_is_healed_only_while_the_skill_lasts() {
     // seventh would come after the 451 of the skill.
     let expected = (0..6).map(|i| (152 + 76 * i, spot, bubble));
     assert_eq!(heals.collect::<Vec<_>>(), expected.collect::<Vec<_>>());
+}
+
+/// Static evidence only: 2B64B54-C8 and 275DE8C. The heal of F52 goes with its mode before DEAD could
+/// interrupt it.
+#[test]
+fn a_death_finishes_an_ended_buff_before_the_state_machine_stops() {
+    let (mut b, id) = charged(SPOT, &[(50, 2)]);
+    let uid = b.instance_uid(id);
+    run_to(&mut b, 51);
+    // Its share of the maximum is less than the tolerance once the maximum is its own again.
+    let more = buff("more", &[(Attribute::MaxHp, Op::Addition, 2e8)]);
+    let more = b.add_buff(id, None, more).unwrap();
+    b.unit_mut(id).hp = Fp::from(1);
+    run_to(&mut b, 52);
+    assert!(b.unit(id).abilities[1].cast.is_some());
+    assert!(b.remove_buff_by_key(id, "spot_s_1"));
+    assert!(b.remove_buff(more) && b.operators().count() == 0);
+    let expected = [
+        format!("52 3 char_state {uid} 1 2"),
+        format!("52 3 cast {uid} {uid} 10737418240"),
+        format!("52 - buff_off {uid} 1"),
+        format!("52 - buff_off {uid} 2"),
+        format!("52 - char_finish {uid} 2 0"),
+        format!("52 - char_state {uid} 2 6"),
+        format!("52 - die {uid}"),
+        format!("52 - char_state {uid} 6 -1"),
+    ];
+    assert_eq!(rows(&b, uid, 52), expected);
+    assert_eq!(b.unit(id).mode, 0);
 }

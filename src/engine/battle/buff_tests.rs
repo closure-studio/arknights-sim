@@ -880,6 +880,9 @@ fn an_enemy_that_its_own_buff_kills_leaves_its_cursor_alone() {
     });
     let (x, y) = ahead.enemy(id).map_position();
     assert_eq!(row.last(), Some((-1, 0, (x.to_bits(), y.to_bits()))));
+    // It has no OnOwnerDying (2B88870), and what is cleared later has ended already.
+    let off = events(&b).filter(|e| matches!(e, Event::BuffOff { .. }));
+    assert_eq!(off.count(), 1);
 }
 
 #[test]
@@ -1226,6 +1229,9 @@ fn a_block_that_begins_or_ends_finishes_the_ended_buffs_of_both() {
     let ends = |b: &BattleController, gone: InstanceId, reason| {
         let mut b = b.clone();
         let from = b.trace().unwrap().len();
+        if let Reason::Death = reason {
+            b.unit_mut(gone).hp = Fp::from(0);
+        }
         b.finish_me(gone, reason);
         paid(&b, from, [spot, slime])
     };

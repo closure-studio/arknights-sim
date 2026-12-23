@@ -509,26 +509,38 @@ fn casts(battle: &BattleController) -> Vec<(u32, Option<Phase>)> {
     records.filter(cast).map(|r| (r.frame, r.phase)).collect()
 }
 
-/// Deployed at F180 it has 40 SP in the update of F931 (71-p54c battle 0 #43724).
+/// Deployed at F180 it has 40 SP in the update of F931 (71-p54c battle 0 #43724), 751 frames later.
+/// 80-p55 battle 1 refuses such a request four times and casts in the frame of the last point
+/// (#541287-541897).
 #[test]
 fn a_request_is_refused_without_a_trace_until_the_sp_are_there() {
     let input = Some(Phase::PlayerOrReplayInput);
-    for (request, cast) in [(170, 931), (900, 931), (930, 931), (931, 931), (940, 940)] {
-        let mut ops = vec![(180, 0), (request, 2)];
+    for (deploy, request, cast) in [
+        // Before the deployment, and with SP to spare.
+        (180, 170, 931),
+        (180, 940, 940),
+        // The first try, retries at both parities and the last frame of one window from F901 on: a
+        // tick that does not ask misses its own case.
+        (150, 901, 901),
+        (164, 901, 915),
+        (179, 901, 930),
+        (180, 901, 931),
+    ] {
+        let mut ops = vec![(deploy, 0), (request, 2)];
         ops.sort_unstable();
-        let (mut b, mut control) = (play(&MIRROR, &ops, 160), play(&MIRROR, &[(180, 0)], 160));
+        let (mut b, mut control) = (play(&MIRROR, &ops, 149), play(&MIRROR, &[(deploy, 0)], 149));
         while b.fixed_frame_cnt() < cast - 1 {
             for battle in [&mut b, &mut control] {
                 battle.on_tick(|_, _| {});
             }
             // Not on the field yet, or short of SP: every tick refuses it and changes nothing.
             let frame = b.fixed_frame_cnt();
-            assert!(b.trace() == control.trace(), "{request} F{frame}");
+            assert!(b.trace() == control.trace(), "{cast} F{frame}");
             let costs = [&b, &control].map(|b| b.game().unwrap().cost());
-            assert_eq!(costs[0], costs[1], "{request} F{frame}");
+            assert_eq!(costs[0], costs[1], "{cast} F{frame}");
         }
         replay::advance_to(&mut b, cast + 60);
-        assert_eq!(casts(&b), [(cast, input)], "{request}");
+        assert_eq!(casts(&b), [(cast, input)]);
     }
 }
 
@@ -558,4 +570,18 @@ fn the_rate_of_the_row_decides_when_the_sp_come() {
             "{increment}"
         );
     }
+}
+
+/// SpController takes all the points of a tick at once (27C686C, 27C6894), and only the first of
+/// them comes by the tolerance. Of 80 a second, 53687091 raw each, the third tick leaves 408 raw to
+/// the eighth, which a loop over single points would grant one frame early.
+#[test]
+fn a_point_that_is_almost_due_waits_for_the_next_tick() {
+    let (_root, data) = row(|level| {
+        (level["spData"]["spCost"], level["spData"]["initSp"]) = (json!(8), json!(0));
+        level["spData"]["increment"] = json!(80);
+    });
+    let b = play(&data, &[(180, 0), (183, 2)], 200);
+    let input = Some(Phase::PlayerOrReplayInput);
+    assert_eq!(casts(&b), [(184, input)]);
 }

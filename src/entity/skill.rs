@@ -7,7 +7,7 @@ use crate::stage::SkillConfig;
 pub(crate) struct Skill {
     pub config: SkillConfig,
     pub sp: Fp,
-    /// SpController +40: one SP each time, whatever the rate (27C67AC).
+    /// SpController +40: one SP for each expiry, whatever the rate (27C67AC).
     recovery: Timer,
     /// What is left of the effect. It is the timer of the ability, which the cast starts with the
     /// lifetime of the buff (268DEDC); the end of the buff does not touch it.
@@ -41,10 +41,8 @@ impl Skill {
         if stopped || self.sp >= self.cost() {
             return;
         }
-        self.recovery.update(dt);
-        while self.recovery.next() {
-            self.sp = (self.sp + Fp::from(1)).min(self.cost());
-        }
+        let points = self.recovery.update_multiple(dt);
+        self.sp = (self.sp + Fp::from(points)).min(self.cost());
     }
     /// Its ability counts down with the others of the operator.
     pub fn tick(&mut self, dt: Fp) {

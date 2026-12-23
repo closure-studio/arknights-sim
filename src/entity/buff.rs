@@ -173,9 +173,10 @@ impl Buffs {
         let active = self.list.iter().filter(|active| !active.ended);
         active.map(|active| &active.buff)
     }
-    /// The UIDs of the list as it is now, which later changes of it leave alone.
+    /// The UIDs of those that have not ended, as the list is now. Later changes leave them alone.
     pub fn uids(&self) -> Vec<u32> {
-        self.list.iter().map(|active| active.uid).collect()
+        let active = self.list.iter().filter(|active| !active.ended);
+        active.map(|active| active.uid).collect()
     }
     #[must_use]
     pub fn add(&mut self, uid: u32, buff: Buff, holds_mode: bool) -> Vec<usize> {
@@ -231,11 +232,6 @@ impl Buffs {
             });
         }
         finished
-    }
-    /// Forgets the buffs that wait for their finish, for a unit that dies or leaves: nothing reads
-    /// what that would still update.
-    pub fn drop_ended(&mut self) {
-        self.list.retain(|active| !active.ended);
     }
     /// Buff.OnTick 2744640: whether the lifetime of this one is over now. One that has ended, or is
     /// gone, does nothing.
