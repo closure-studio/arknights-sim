@@ -4,7 +4,7 @@ use super::*;
 use crate::engine::{InstanceId, Panel};
 
 /// Spot, deployed at F1 with these slots and hurt before its first tick, alone on the field.
-fn hurt(slots: &[(usize, Fp)], hp: i32) -> (BattleController, InstanceId) {
+pub(super) fn hurt(slots: &[(usize, Fp)], hp: i32) -> (BattleController, InstanceId) {
     let mut run = load("main_00-01", &[(SPOT, 1, (2, 2), 1)]);
     run.initial = run.cap;
     run.stage.waves[0][0].pre_delay = 1000.;
@@ -19,7 +19,7 @@ fn hurt(slots: &[(usize, Fp)], hp: i32) -> (BattleController, InstanceId) {
 }
 
 /// The points that `id` gains in each of its next ticks.
-fn gains(battle: &mut BattleController, id: InstanceId, ticks: u32) -> Vec<i32> {
+pub(super) fn gains(battle: &mut BattleController, id: InstanceId, ticks: u32) -> Vec<i32> {
     let mut gain = || {
         let before = battle.unit(id).hp;
         battle.on_tick(|_, _| {});
@@ -64,4 +64,10 @@ fn a_dead_unit_does_not_recover() {
     b.settle(0, id, Fp::from(10_000), crate::entity::DamageType::Physical);
     assert_eq!(gains(&mut b, id, 20), [0; 20]);
     assert_eq!(b.unit(id).hp, Fp::from(0));
+
+    // Entity.alive asks for more than the tolerance (27C3640, 27AEF5C).
+    let (mut b, id) = hurt(&[(Panel::HP_RECOVERY_PER_SEC, Fp::from(150))], 10);
+    b.unit_mut(id).hp = Fp::EN5;
+    b.on_tick(|_, _| {});
+    assert_eq!(b.unit(id).hp, Fp::EN5);
 }

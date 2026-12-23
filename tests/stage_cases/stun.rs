@@ -1,8 +1,8 @@
-//! The stunned flag of enemies and operators, set from outside between ticks.
+//! The stunned flag of enemies and operators, given by buffs from outside between ticks.
 use crate::common::{ID, PREFABS, SLIME, replay};
 use crate::slots::{BAIT, Deploy, NCBOW, RANG, SPOT, arena, attack_time, input, stage};
 use arknights_sim::engine::{
-    BattleController, EnemyState, GameResult, InstanceId, Phase, TickEvent,
+    BattleController, Buff, EnemyState, Flag, Fp, GameResult, InstanceId, Phase, TickEvent,
 };
 use arknights_sim::stage::{GameData, Operation, Run};
 use arknights_sim::trace::Event;
@@ -36,13 +36,36 @@ pub(super) fn find(b: &BattleController, uid: u32) -> InstanceId {
     ids.find(is).or_else(|| operators.find(is)).unwrap()
 }
 
-/// Sets the flag of `uid` after tick `on` and clears it after tick `off`.
+/// A buff that only stuns.
+pub(super) fn stunning(key: &str, lifetime: Option<Fp>) -> Buff {
+    Buff {
+        key: key.into(),
+        lifetime,
+        modifiers: vec![],
+        flags: vec![Flag::Stunned],
+    }
+}
+
+pub(super) trait Stun {
+    fn stun(&mut self, id: InstanceId);
+    fn end_stun(&mut self, id: InstanceId);
+}
+impl Stun for BattleController {
+    fn stun(&mut self, id: InstanceId) {
+        self.add_buff(id, None, stunning("stun", None)).unwrap();
+    }
+    fn end_stun(&mut self, id: InstanceId) {
+        assert!(self.remove_buff_by_key(id, "stun"));
+    }
+}
+
+/// Stuns `uid` after tick `on` until after tick `off`.
 fn stun(b: &mut BattleController, uid: u32, on: u32, off: u32) {
     replay::advance_to(b, on);
     let id = find(b, uid);
-    b.set_stunned(id, true);
+    b.stun(id);
     replay::advance_to(b, off);
-    b.set_stunned(id, false);
+    b.end_stun(id);
 }
 
 /// What happens to `unit` from tick `from` on, in order.
@@ -209,7 +232,9 @@ fn a_wait_and_the_move_to_the_block_position_run_on_during_a_stun() {
         let mut b = begin(&data, &[(SPOT, 68, (1, 1), 1)], None);
         replay::advance_to(&mut b, 70);
         let (id, _) = b.enemies().next().unwrap();
-        b.set_stunned(id, stunned);
+        if stunned {
+            b.stun(id);
+        }
         let positions = (70..80).map(|_| {
             b.on_tick(|_, _| {});
             b.enemies().next().unwrap().1.map_position()
@@ -269,14 +294,22 @@ fn a_stunned_operator_releases_all_and_blocks_none_until_it_is_back() {
 
 #[test]
 fn a_stunned_operator_follows_the_native_timeline() {
-    // Native 55-a battle 3, UID 123 (Spot), with F1664 as F90: the flag is set for the poll of
-    // F1665 and cleared after that of F1695. The cut cast still listens, but the one of F1701 is
+    // Native 55-a battle 3, UID 123 (Spot), with F1664 as F90: a stun of 1 s comes before the poll
+    // of F1665 (#775506-775513), ends after that of F1695 (#780454, 780455), and F1696 returns to
+    // IDLE (#780613). The cut cast still listens, but the one of F1701 is
     // of the same ability, so its event comes once. The period there is 36 ticks: it is ready
     // before the search period of three ticks lets it search.
     let (_root, data) = arena(NCBOW, |_| {});
     let mut b = begin(&data, &[BLOCKER], None);
-    stun(&mut b, OPERATOR, 90, 121);
+    replay::advance_to(&mut b, 90);
+    let id = find(&b, OPERATOR);
+    b.add_buff(id, None, stunning("stun", Some(Fp::from(1))))
+        .unwrap();
     replay::advance_to(&mut b, 144);
+    let off = b.trace().unwrap().iter();
+    let off = off.filter(|r| matches!(r.event, Event::BuffOff { uid: OPERATOR, .. }));
+    let off: Vec<_> = off.map(|r| (r.frame, r.phase)).collect();
+    assert_eq!(off, [(121, Some(Phase::ObjectFixedUpdate))]);
     let expected = [
         (90, "1>2"),
         (90, "cast"),
@@ -300,10 +333,10 @@ fn a_ready_operator_attacks_one_tick_after_it_returns_to_idle() {
     let mut b = begin(&data, &[BLOCKER], None);
     replay::advance_to(&mut b, 99);
     let ids = [OPERATOR, ENEMY].map(|uid| find(&b, uid));
-    ids.map(|id| b.set_stunned(id, true));
+    ids.map(|id| b.stun(id));
     // The search period of the blocker ran on from F89, so F152 searches again.
     replay::advance_to(&mut b, 151);
-    b.set_stunned(ids[0], false);
+    b.end_stun(ids[0]);
     replay::advance_to(&mut b, 153);
     let expected = [
         (100, "end 1"),
@@ -338,8 +371,8 @@ fn a_cast_that_ends_after_the_state_poll_does_not_chain_into_a_stun() {
     ] {
         let mut b = b.clone();
         b.on_tick(|b, event| {
-            if event == TickEvent::Phase(Phase::CoroutineSimulateTick) {
-                b.set_stunned(id, stunned);
+            if event == TickEvent::Phase(Phase::CoroutineSimulateTick) && stunned {
+                b.stun(id);
             }
         });
         b.on_tick(|_, _| {});
@@ -354,7 +387,7 @@ fn deployment_ends_in_a_stun_and_a_stunned_operator_can_withdraw() {
     replay::advance_to(&mut b, 5);
     let (id, member) = b.operators().next().unwrap();
     assert_eq!((member.card, member.character.as_str()), (1, SPOT));
-    b.set_stunned(id, true);
+    b.stun(id);
     replay::advance_to(&mut b, 80);
     assert_log(&b, OPERATOR, 1, &[(32, "7>5"), (80, "5>-1")]);
     assert_eq!(b.operators().count(), 0);
@@ -378,7 +411,7 @@ fn a_stunned_unit_dies_as_usual_and_the_wave_is_accounted_for() {
         if stunned {
             replay::advance_to(&mut b, 149);
             let id = find(&b, ENEMY);
-            b.set_stunned(id, true);
+            b.stun(id);
         }
         while b.game().unwrap().result().is_none() {
             b.on_tick(|_, _| {});
@@ -400,7 +433,7 @@ fn a_stunned_unit_dies_as_usual_and_the_wave_is_accounted_for() {
     let mut b = begin(&data, &[BLOCKER], None);
     replay::advance_to(&mut b, 99);
     let operator = find(&b, OPERATOR);
-    b.set_stunned(operator, true);
+    b.stun(operator);
     replay::advance_to(&mut b, 105);
     let expected = [
         (100, "end 1"),
@@ -413,7 +446,7 @@ fn a_stunned_unit_dies_as_usual_and_the_wave_is_accounted_for() {
     // The body is still there, but the call is refused; so is one after its recycling.
     for frame in [105, 140] {
         replay::advance_to(&mut b, frame);
-        let call = AssertUnwindSafe(|| b.set_stunned(operator, false));
+        let call = AssertUnwindSafe(|| b.remove_buff_by_key(operator, "stun"));
         let message = catch_unwind(call).unwrap_err();
         let message = message.downcast::<String>().unwrap();
         assert!(message.contains("requires a deployed operator or a living enemy"));
@@ -429,16 +462,17 @@ fn a_flag_never_seen_changes_nothing_and_clones_keep_their_own() {
     let mut other = b.clone();
     for uid in [OPERATOR, ENEMY] {
         let id = find(&b, uid);
-        b.set_stunned(id, false);
-        b.set_stunned(id, true);
-        b.set_stunned(id, false);
-        other.set_stunned(id, true);
+        b.stun(id);
+        b.end_stun(id);
+        other.stun(id);
     }
     let mut stunned = other.clone();
     for battle in [&mut b, &mut plain, &mut other, &mut stunned] {
         replay::advance_to(battle, 170);
     }
-    assert_eq!(b.trace(), plain.trace());
+    let calm = b.trace().unwrap().iter();
+    let calm = calm.filter(|r| !matches!(r.event, Event::BuffOn { .. } | Event::BuffOff { .. }));
+    assert!(calm.eq(plain.trace().unwrap()));
     assert_eq!(other.trace(), stunned.trace());
     let states = |b: &BattleController| b.enemies().next().unwrap().1.state();
     assert_eq!(
@@ -466,7 +500,9 @@ fn an_exit_ends_the_cast_and_the_move_to_the_block_position() {
         let mut b = begin(&data, squad, None);
         replay::advance_to(&mut b, 55);
         let (id, _) = b.enemies().next().unwrap();
-        b.set_stunned(id, stunned);
+        if stunned {
+            b.stun(id);
+        }
         replay::advance_to(&mut b, end);
         let uid = b.instance_uid(id);
         assert_log(&b, uid, from, expected);
@@ -527,7 +563,7 @@ fn an_enemy_stunned_at_birth_leaves_born_first() {
     replay::advance_to(&mut b, 1);
     let (id, enemy) = b.enemies().next().unwrap();
     assert_eq!(enemy.state(), Some(EnemyState::Born));
-    b.set_stunned(id, true);
+    b.stun(id);
     let states = (2..=4).map(|_| {
         b.on_tick(|_, _| {});
         b.enemies().next().unwrap().1.state().unwrap()
@@ -545,9 +581,9 @@ fn an_operator_stunned_while_it_is_deployed_releases_what_it_holds() {
     replay::advance_to(&mut b, 100);
     let id = b.operators().next().map(|(id, _)| id).unwrap();
     let uid = b.instance_uid(id);
-    b.set_stunned(id, true);
+    b.stun(id);
     replay::advance_to(&mut b, 110);
-    b.set_stunned(id, false);
+    b.end_stun(id);
     replay::advance_to(&mut b, 126);
     let expected = [
         (96, "block"),
@@ -569,7 +605,7 @@ fn a_stunned_operator_lets_every_enemy_it_holds_walk_on() {
         b.on_tick(|_, _| {});
     }
     let id = find(&b, OPERATOR);
-    b.set_stunned(id, true);
+    b.stun(id);
     b.on_tick(|_, _| {});
     let frame = b.fixed_frame_cnt();
     for (id, _) in b.enemies() {
@@ -589,7 +625,7 @@ fn a_flag_set_after_the_state_poll_leaves_the_hit_of_that_tick() {
     let id = find(&b, ENEMY);
     b.on_tick(|b, event| {
         if event == TickEvent::Phase(Phase::CoroutineSimulateTick) {
-            b.set_stunned(id, true);
+            b.stun(id);
         }
     });
     b.on_tick(|_, _| {});

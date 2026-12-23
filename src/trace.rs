@@ -106,7 +106,7 @@ fn parse_phase(s: &str) -> Option<Option<Phase>> {
     Phase::ALL.get(ordinal).copied().map(Some)
 }
 
-fn token(s: &str) -> Option<&str> {
+pub(crate) fn token(s: &str) -> Option<&str> {
     (!s.is_empty() && !s.contains(|c: char| c.is_whitespace() || c.is_control())).then_some(s)
 }
 
@@ -384,6 +384,8 @@ events! {
     CastEnd "cast_end" {uid:u32, reason:i32, before:i64, after:i64}
     Damage "damage" {uid:u32,source:u32,before:i64,amount:i64,delta:i64,after:i64}
     Recover "recover" {uid:u32,before:i64,after:i64}
+    BuffOn "buff_on" {uid:u32,buff:u32,source:u32,key:String,hp:i64}
+    BuffOff "buff_off" {uid:u32,buff:u32,hp:i64}
     HpZero "hp_zero" {uid:u32}
     Death "death" {uid:u32,position:(u32,u32), counts:SchedulerCounts}
     EnemyState "enemy_state" {uid:u32,from:i32,to:i32}

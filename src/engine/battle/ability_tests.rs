@@ -1,3 +1,4 @@
+use super::buff_tests::stunning;
 use super::side_tests::{DATA, advance_until, events, find, mixed, start, targets, template};
 use super::*;
 use crate::engine::{EnemyState, InstanceId, TickEvent};
@@ -239,11 +240,11 @@ fn a_stunned_operator_that_loses_its_target_goes_idle_and_leaves_its_trigger_alo
     let play = |stunned| {
         let mut b = battle.clone();
         b.on_tick(|b, event| {
-            if event == TickEvent::Phase(Phase::CoroutineSimulateTick) {
-                b.set_stunned(id, stunned);
+            if event == TickEvent::Phase(Phase::CoroutineSimulateTick) && stunned {
+                b.add_buff(id, None, stunning()).unwrap();
             }
         });
-        b.set_stunned(id, false);
+        assert_eq!(b.remove_buff_by_key(id, "stun"), stunned);
         b.on_tick(|_, _| {});
         let records = b.trace().unwrap().iter().filter(|r| r.frame >= lost);
         let words = records.filter_map(|r| match r.event {
@@ -449,7 +450,9 @@ fn a_cut_cast_plays_its_end_animation_unless_it_could_be_followed_at_once() {
         }
         battle.on_tick(|b, event| {
             if event == TickEvent::Phase(Phase::ALL[4]) {
-                b.set_stunned(id, stunned);
+                if stunned {
+                    b.add_buff(id, None, stunning()).unwrap();
+                }
                 assert!(b.switch_mode(id, 1).unwrap());
             }
         });

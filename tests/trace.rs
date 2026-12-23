@@ -193,6 +193,34 @@ fn a_recovery_row_round_trips_and_names_its_fields() {
     }
 }
 
+#[test]
+fn buff_rows_round_trip_and_name_their_fields() {
+    let head = "stage s\nrun seed=0 counter=0\nF 1\n";
+    let text = format!("{head}- buff_on 7 1 0 stun 4294967296\n3 buff_off 7 1 -5\n");
+    let trace = Trace::parse(&text).unwrap();
+    let on = Event::BuffOn {
+        uid: 7,
+        buff: 1,
+        source: 0,
+        key: "stun".into(),
+        hp: 1 << 32,
+    };
+    let off = Event::BuffOff {
+        uid: 7,
+        buff: 1,
+        hp: -5,
+    };
+    assert_eq!(trace.records[0].event, on);
+    assert_eq!(trace.records[1].event, off);
+    assert_eq!(trace.to_string(), text);
+    for (row, tokens) in [
+        ("3 buff_on 7 1 0 stun", "hp: decimal i64"),
+        ("3 buff_off 7 1 2 3", "buff_off uid buff hp extra"),
+    ] {
+        assert_rejected(row, &format!("{head}{row}\n"), 4, tokens);
+    }
+}
+
 fn assert_rejected(case: &str, text: &str, line: usize, tokens: &str) -> &'static str {
     let Err(error) = Trace::parse(text) else {
         panic!("accepted {case}")

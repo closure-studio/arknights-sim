@@ -5,7 +5,7 @@ use crate::slots::{
     BAIT, DEMON, Deploy, EMPTY, MELEE, NCBOW, NO_PRE, RANG, SPOT, arena, assert_timed, attack_time,
     input, stage, timed,
 };
-use crate::stun::{BLOCKER, ENEMY, OPERATOR, assert_log, find};
+use crate::stun::{BLOCKER, ENEMY, OPERATOR, Stun, assert_log, find};
 use crate::unit_modes::{YOKAI, edited, exported, field, mode0, read, record, squad_cut};
 use arknights_sim::engine::{BattleController, EnemyState, Phase, TickEvent};
 use arknights_sim::stage::{GameData, Operation, PrefabData, Run};
@@ -464,13 +464,13 @@ fn a_stunned_unit_decides_again_with_the_mode_it_was_switched_to() {
     let mut b = begin(&data, &prefabs, &[BAIT]);
     replay::advance_to(&mut b, 110);
     let id = find(&b, ENEMY);
-    b.set_stunned(id, true);
+    b.stun(id);
     replay::advance_to(&mut b, 115);
     assert!(b.switch_mode(id, 1).unwrap());
     replay::advance_to(&mut b, 120);
     let (_, enemy) = b.enemies().next().unwrap();
     assert_eq!(enemy.state(), Some(EnemyState::Stun));
-    b.set_stunned(id, false);
+    b.end_stun(id);
     replay::advance_to(&mut b, 138);
     let expected = [
         (106, "1>2"),
@@ -715,7 +715,7 @@ fn a_held_enemy_stays_held_without_a_combat_ability_and_walks_on_when_released()
 
         // Released, it returns to MOVE in its next tick and acts in the one after.
         let operator = find(&b, OPERATOR);
-        b.set_stunned(operator, true);
+        b.stun(operator);
         replay::advance_to(&mut b, 223);
         let free = [(221, 3, "3>1"), (222, 3, "1>2"), (222, 3, "cast")];
         assert_eq!(calm(&b), words(&[cut, &free].concat()), "{on}");
@@ -779,7 +779,7 @@ fn an_enemy_that_loses_its_combat_ability_as_it_is_caught_enters_combat_and_wait
     replay::advance_to(&mut b, frame + 60);
     assert_timed(&b, uid, 0, &[(frame + 1, 3, "1>3")]);
     let operator = b.operators().next().unwrap().0;
-    b.set_stunned(operator, true);
+    b.stun(operator);
     replay::advance_to(&mut b, frame + 63);
     // The operator lets go after the enemy has moved.
     assert_timed(&b, uid, frame + 2, &[(frame + 62, 3, "3>1")]);
@@ -832,10 +832,10 @@ fn an_enemy_attacks_from_move_beside_an_empty_combat_ability() {
         // later and cast in the next one, as without a block (27C35FC, 27C36B0).
         let enemy = find(&freed, ENEMY);
         let blocker = freed.operators().last().unwrap().0;
-        freed.set_stunned(blocker, true);
-        freed.set_stunned(enemy, true);
+        freed.stun(blocker);
+        freed.stun(enemy);
         replay::advance_to(&mut freed, cast + 20);
-        freed.set_stunned(enemy, false);
+        freed.end_stun(enemy);
         replay::advance_to(&mut freed, 200);
         let mut next = timed(&freed, ENEMY, cast + 1);
         next.retain(|(_, _, word)| word == "cast");

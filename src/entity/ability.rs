@@ -101,6 +101,10 @@ fn capped(scale: f32, cap: f32) -> f32 {
     if cap >= 0. { scale.min(cap) } else { scale }
 }
 impl Attack {
+    /// Whether an end animation follows its clips.
+    pub fn ends(&self) -> bool {
+        matches!(self, Self::NoPre { ends: true, .. })
+    }
     /// Whether the end animation would replace a clip whose event has not fired. It starts in the
     /// P7 where a float wait of the scaled clip runs out (31128CC–D4, 26F9884); that wait counts
     /// the P7 of the cast frame, so the animation has made one step less.
@@ -176,6 +180,8 @@ pub(crate) struct AbilityId(pub usize);
 /// What a native ability object owns: PeriodicTimer +70 and its running cast.
 #[derive(Clone)]
 pub(crate) struct Ability {
+    pub attack: Attack,
+    /// What `attack` gives at the attack time of the unit, while the ability is attached.
     pub playback: Playback,
     pub interrupt_on_detach: bool,
     pub end_anim: bool,
@@ -195,6 +201,8 @@ pub(crate) struct Cast {
     pub first: bool,
     /// Native m_castStartFrameCnt +64.
     pub frame: u32,
+    /// m_cachedDuration +140: a change of the attack time leaves the cast as it is (306B4C8).
+    pub duration: Fp,
 }
 /// The attack clip on a unit's animator. It runs until another animation starts, which the end of
 /// its cast need not do ([`Ability::plays_end`]).
@@ -224,6 +232,7 @@ impl Ability {
     pub fn new(data: AbilityData, panel: Panel) -> Self {
         Self {
             playback: data.attack.playback(panel),
+            attack: data.attack,
             interrupt_on_detach: data.interrupt_on_detach,
             end_anim: data.end_anim,
             escape: data.escape,
@@ -232,15 +241,36 @@ impl Ability {
             listening: false,
         }
     }
+    /// DoAttach 306B1A8 resets the timer to zero with the current period (268AEE0), which
+    /// ResetButKeepPastTime then keeps, and OnAttached 2687904 updates the playback.
+    pub fn attach(&mut self, panel: Panel) {
+        self.playback = self.attack.playback(panel);
+        self.cooldown = Fp::from(0);
+    }
+    /// AbstractAnimatedAbility.OnAttackTimeChanged 306ADD0, casting or not, with
+    /// PeriodicTimer.ResetButKeepProgress 3E6EDCC.
+    pub fn retime(&mut self, panel: Panel) {
+        let progress = self.progress();
+        self.playback = self.attack.playback(panel);
+        let period = self.playback.period;
+        self.cooldown = period - progress * period;
+    }
+    /// PeriodicTimer.get_progress 3E6E9F0.
+    fn progress(&self) -> Fp {
+        let (period, one) = (self.playback.period, Fp::from(1));
+        if period == Fp::from(0) {
+            return one;
+        }
+        (one - self.cooldown / period).clamp(Fp::from(0), one)
+    }
     pub fn ready(&self) -> bool {
         self.cast.is_none() && self.cooldown.near(Fp::from(0))
     }
     /// Whether a cast that ends now plays `_endAnimKey` (OnCastEnd 306B900-BA1C): not if the
     /// cooldown has run out and the cast lasts a period or more, so that the next one can follow.
     pub fn plays_end(&self) -> bool {
-        let (p, one) = (&self.playback, Fp::from(1));
-        let progress = one - self.cooldown / p.period;
-        self.end_anim && (progress.below(one) || p.duration.below(p.period))
+        let p = &self.playback;
+        self.end_anim && (self.progress().below(Fp::from(1)) || p.duration.below(p.period))
     }
     /// Entity 27C36B0–3738 skips only the ability whose cast frame is the current one (268AD10).
     pub fn tick(&mut self, frame: u32, dt: Fp) {

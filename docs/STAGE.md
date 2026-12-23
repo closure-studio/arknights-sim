@@ -373,7 +373,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **命中率。** `damageHitratePhysical` 和 `damageHitrateMagical` 小于 1 时原生在施放开始时用 `randomImp` 判定（3019600–30196CC），本版不建模，因此最终值不是 1 就在加载时按字段名拒绝。
 
-**生命恢复。** 每秒恢复量为槽 13 加最大生命乘槽 19（27B0EA0），大于 42950 raw 才恢复。计时器与自然回费同为 PrecisePeriodicTimer（[timer.rs](../src/engine/timer.rs)），周期为 1 除以恢复量，出生时先等满一个周期（27BCFC0–27BD028）。单位存活时，每次更新在状态之后、能力冷却之前推进它（27C3530、27BF374），每次到期加 1 点 HP 并结转余量，一帧可以多次。满血时照样到期，不积攒。入场中和晕眩的单位照常恢复；敌人在离场当帧先恢复再离场；已死亡或离场的单位不恢复。恢复直接写 HP，不经过伤害结算，只在 HP 改变时记一条 `recover`。例如每秒 1 点时第 30 次更新首次恢复，每秒 80 点时各帧依次恢复 2、3、3、2 点。以上只有静态依据和测试：现有抓取里没有受伤后恢复的单位。
+**生命恢复。** 每秒恢复量为槽 13 加最大生命乘槽 19（27B0EA0），大于 42950 raw 才恢复。计时器与自然回费同为 PrecisePeriodicTimer（[timer.rs](../src/engine/timer.rs)），周期为 1 除以恢复量，出生时先等满一个周期（27BCFC0–27BD028）。单位存活时，每次更新在状态之后、能力冷却之前推进它（27C3530、27BF374），每次到期加 1 点 HP 并结转余量，一帧可以多次。满血时照样到期，不积攒。入场中和晕眩的单位照常恢复；敌人在离场当帧先恢复再离场；已死亡或离场的单位不恢复。恢复直接写 HP，不经过伤害结算，只在 HP 改变时记一条 `recover`。增益改变恢复量或最大生命时见「增益」。例如每秒 1 点时第 30 次更新首次恢复，每秒 80 点时各帧依次恢复 2、3、3、2 点。以上只有静态依据和测试：现有抓取里没有受伤后恢复的单位。
 
 **时序。** [player.rs](../src/engine/battle/player.rs) 在阶段 2 先自然回费再更新卡牌。回费用 PrecisePeriodicTimer，周期须大于 42950 raw；减步长后剩余严格小于 42950 才加费并结转余量（0x27343A8、0x3E6F3CC）。到上限重置整周期，满费时不计时。再部署等待精确比较 ≤ 0。阶段 5 先重试再处理新到期操作，时间门为 FP(stamp) ≤ fixedPlayTime + D/2 + 42950 raw（0x270B904–94C）。失败不阻塞后续操作；同格替换先撤退，成功部署清理此前同签名的失败撤退。部署检查费用、卡状态和人数上限，分配新 UID、初始化、出生、扣费、转 USING。准入预制体以动画长度为速度，出生时间归一到 1 秒，次帧起阶段 3 更新，第 31 帧进 IDLE。
 
@@ -526,7 +526,36 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 `57-refs` 第 0 局（`main_01-01`）的 `enemy_1028_mocock`（UID 113）也共用能力 173：F2662 从 ATTACK 施放，F2744 从 COMBAT 施放。
 
-**晕眩。** `BattleController::set_stunned` 设置单位的晕眩标志（`Unit.stunned`，对应 `get_isStunned`，27B1394），`BattleController::operators` 列出在场干员的 ID 和所属成员。ID 不是在场干员或存活敌人时 panic。标志的来源（增益、时长、免疫）不建模。两帧之间的调用从下一帧起可见；同一间隔内设置又清除则没有任何影响。标志有三处读取，互不替代：
+**增益。** `BattleController::add_buff(目标, 来源, Buff)` 给在场干员或存活敌人加一个增益，返回 `BuffId`；`remove_buff` 按 ID 移除一个，`remove_buff_by_key` 按目标和键移除，都返回当时是否存在。`BattleController::operators` 列出在场干员的 ID 和所属成员。实现见 [buff.rs](../src/entity/buff.rs)（类型和公式）、[battle/buff.rs](../src/engine/battle/buff.rs)（增减和计时）。谁在何时加增益（技能、天赋）不建模。
+
+*有效值。* 单位保存出生面板和有效面板，战斗只读后者。某项的有效值为 clamp(((出生值 + ΣADDITION) × max(0, 1 + ΣMULTIPLIER) + ΣFINAL_ADDITION) × ΠFINAL_SCALER)（26FFE48），全程 Q32.32，限制与加载时相同（`Panel::clamp`）。FINAL_SCALER 的值不小于 0 时就是因子，小于 0 时因子为 1 加该值（41559CC）；同一增益的因子先相乘，再乘进总积（274015C）。倍率来自 binary32，因此攻击 1000 加 0.5 和 0.3 得 1800.0000119。
+
+*更新范围。* 增减一个增益只重算它涉及的项，再按槽号从小到大对每项各执行一次依赖更新（26FD140、27C383C），数值没变也执行，因为舍入会显出次数。没有增减时不重算。
+
+| 属性 | 依赖更新 |
+|---|---|
+| 最大生命 | HP 改为 HP ÷ 旧最大值 × 新最大值（27C3B24–78），归零则当场死亡；再按恢复量处理。 |
+| 攻击、防御、法抗 | 无，用到时读取。 |
+| 攻速、基础攻击时间 | 当前模式的能力更新周期和播放速度，剩余冷却按进度换算：进度 p = clamp(1 − 剩余 ÷ 旧周期, 0, 1)，新剩余 = 新周期 − p × 新周期（306ADD0、3E6EDCC）。不论是否正在施放；已就绪的仍就绪。不在当前模式的能力不变，装上时才用新周期（268AEE0、306B2DC）。 |
+| 每秒恢复、按最大生命的恢复 | 先结算已到期的恢复，再保留已过时间换成新周期：新剩余 = max(0, 新周期 − 已过时间)（27C3B7C–C38、3E6ED00）。恢复量不大于 0 时计时器失效，再次为正时等满一个周期。 |
+
+其他属性没有完整的读取处，不在 `Attribute` 中。
+
+*施放中改变攻击时间。* 本次施放的时长在开始时存下（+140，306B4C8）：正在播放的片段、待到的事件和结束帧都不变，下一次施放才用新值。结束时的半帧清零比较的是存下的时长和当前周期（306E368–B8）。
+
+*时长。* 从目标的下一次更新起，在状态检查之后、恢复和冷却之前逐帧减步长，减后不大于 0 即结束，没有容差（27C3614、2744640–2860）。因此 1 秒的增益经过 31 次状态检查：30 步后还剩 4096 raw。同一次更新中逐个计时，结束的立即失效，不影响后面的增益计时。`lifetime` 为空则一直持续。目标死亡、撤退或漏怪时，停机之后、解除阻挡之前清除全部增益（27C03AC–C0），旧 ID 此后不移除任何东西；来源离场不影响增益，来源只写入轨迹。增益的 UID 由控制器按添加顺序从 1 计数。
+
+*拒绝。* 以下输入返回 `BuffError`（键、字段、规则），不改变任何状态；目标不在场则 panic。
+
+| 字段 | 规则 |
+|---|---|
+| `key` | 须为一个不含空白和控制字符的词。目标已有同键增益时拒绝：原生的叠加方式取决于增益的类型，没有抓取可以核对。 |
+| `lifetime` | 须大于 0，或为空。 |
+| `modifiers` | 播放收尾动画的 NoPreOneshotAnimation，在任何可执行的模式中都不能因此在 OnAttack 之前被换掉片段，与加载时的检查相同（见「收尾动画」）。其他增益可能先结束，所以逐一检查它们的每种组合。 |
+
+*依据。* 进度换算有两处抓取，raw 完全一致：周期由 10737418240 变为 5153960960 时，60-p53 第 0 局的剩余冷却由 6442455040 变为 3092378543（seq 81683、81701），55-a 第 3 局由施放后第 64 帧的余量变为 755918469（seq 775207）。时长见下文 55-a 的晕眩。其余只有静态依据和测试（[buff_tests.rs](../src/engine/battle/buff_tests.rs)、[tests/stage_cases/buffs.rs](../tests/stage_cases/buffs.rs)），包括施放中途改变攻速、最大生命的比例和恢复量的改变。
+
+**晕眩。** 单位的任一增益带 `Flag::Stunned` 时，单位处于晕眩（`get_isStunned`，27B1394）；几个这样的增益重叠时，到最后一个结束为止。免疫不建模。两帧之间加上的从下一帧起可见；同一间隔内加上又移除则不影响战局。标志有三处读取，互不替代：
 
 | 读取处 | 规则 |
 |---|---|
@@ -536,17 +565,17 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 进入时先以原因 1 结束施放，再写状态（2B73D54、2B92DB4、2B95448）：前摇中没有效果（监听留下，见「动画事件」），后摇中不再结算，已发射的投射物照常命中；冷却保留余量，从打断当帧起继续扣。晕眩的敌人不移动，速度和避障计数不变；游标和检查点等待继续（2B8D6D0），P1 的阻挡位移走完。已有的阻挡保持，未被阻挡的可以被阻挡（2BB2744）。
 
-原生 30-p50 第 1 局有两次敌人晕眩：UID 49 在 F773 由 1 到 4，位置和速度不变，F804 由 4 到 1，F805 才搜索并迈步；UID 119 在 F2829 先记原因 1 的施放结束（冷却 4151803904 不变），再由 3 到 4，F2860 由 4 到 1。该局不能由模拟器回放，比较的是同一顺序的场景（[tests/stage_cases/stun.rs](../tests/stage_cases/stun.rs)）。干员晕眩见 55-a 第 3 局的 UID 123：F1665 先记原因 1 的施放结束（冷却 5153960960 不变），再由 2 到 5、播放 Die、解除全部阻挡（seq 775508–775513）；F1695 的状态检查之后标志才清除；F1696 由 5 到 1，同一次更新重新阻挡三个敌人（seq 780613–780634）；F1701 冷却就绪，搜索期限仍是晕眩前的 1667，当帧施放（seq 781315–781321）。场景测试逐帧重现这一顺序。BORN 中的晕眩和标志晚于状态检查的情形只有静态依据。
+原生 30-p50 第 1 局有两次敌人晕眩：UID 49 在 F773 由 1 到 4，位置和速度不变，F804 由 4 到 1，F805 才搜索并迈步；UID 119 在 F2829 先记原因 1 的施放结束（冷却 4151803904 不变），再由 3 到 4，F2860 由 4 到 1。该局不能由模拟器回放，比较的是同一顺序的场景（[tests/stage_cases/stun.rs](../tests/stage_cases/stun.rs)）。干员晕眩见 55-a 第 3 局的 UID 123：F1665 先记原因 1 的施放结束（冷却 5153960960 不变），再由 2 到 5、播放 Die、解除全部阻挡（seq 775508–775513）；F1695 的状态检查之后标志才清除（seq 780454、780455），即 1 秒的时长；F1696 由 5 到 1，同一次更新重新阻挡三个敌人（seq 780613–780634）；F1701 冷却就绪，搜索期限仍是晕眩前的 1667，当帧施放（seq 781315–781321）。场景测试逐帧重现这一顺序。BORN 中的晕眩和标志晚于状态检查的情形只有静态依据。
 
 **模式切换。** `BattleController::switch_mode(id, mode)` 把单位的当前模式改为 `_modes` 中下标为 `mode` 的一个，返回 `Ok(是否改变)`，模式不能执行时返回 `Err(原因)`（2BC7690）。谁在何时切换（技能、天赋）不建模，`restartFSM` 按假处理，即状态机不重启。调用返回时切换已完成：
 
 | 对象 | 规则 |
 |---|---|
 | 旧模式的能力 | 逐个卸下（2BCB9F4）。施放中的能力先停协程、清施放：`_interruptAbilityOnDetach` 为 1 时以原因 1 结束并记 `cast_end`，为 0 时不记录（268A328–50、268A40C、268AEE8）。之后不再有效果和结束回调；已发射的投射物照常命中。尚未触发的监听留下，见「动画事件」。标志为 0 时旧片段也继续，状态检查（P3）之后切换且它的事件当帧到期时，当帧仍有一条 `anim_event`；标志为 1 时结束施放会播放 `_endAnimKey`，旧片段的事件不再到来（见「收尾动画」）。没有等到的监听由下一次 OnAttack 触发。 |
-| 新模式的能力 | 逐个装上（2BCBB8C），冷却归零即就绪（268A108、268AEE0）；周期不变时，随后的 `ResetButKeepPastTime` 仍得零（3E6ED6C–DB4）。两个模式共有的能力也先卸后装，施放同样中断，同样就绪。不在当前模式的能力冷却停住。 |
+| 新模式的能力 | 逐个装上（2BCBB8C），周期取当前攻击时间，冷却归零即就绪（268A108、268AEE0），随后同一周期的 `ResetButKeepPastTime` 仍得零（3E6ED6C–DB4）。两个模式共有的能力也先卸后装，施放同样中断，同样就绪。不在当前模式的能力冷却停住。 |
 | 触发器 | 选择器随模式更换。搜索期限归触发器，切换不重置（`Reset` 只在初始化时调用，2BCABF0）；两个模式引用同一触发器时共用期限，如 `enemy_1511_mdrock`。 |
 | 朝向 | 按最后一次朝向强制再转一次（2BC78BC）。敌人不变。干员若露出背面而最后一次施放朝向侧面，则转为正面（26A6188–98）；普通转向时侧面保持原来的正反面（26A84B4）。 |
-| 其他 | 生命、阻挡、阻挡位移、状态、游标、位置、速度和晕眩标志都不变。 |
+| 其他 | 生命、阻挡、阻挡位移、状态、游标、位置、速度和增益都不变。 |
 
 状态在下一次状态检查（P3）才反应。敌人在 ATTACK 中先回 MOVE，再下一次更新才搜索（2B92CD8–CF4）；在 COMBAT 中仍有阻挡者就当次用新模式的 `_combat` 施放，不算首次攻击，`_combat` 为空则留在原地不施放（见「阻挡资格」），没有阻挡者就回 MOVE（2B95298–388）。干员在 ATTACK 中当次用新触发器搜索，有目标就留在 ATTACK 施放，没有目标或搜索期限未到就按退出时间回 IDLE（2B73988–C20、2B47110–18，见「治疗」）。晕眩中可以切换，清除后按新模式重新选择。在一次更新中间调用时规则相同：阶段 7 之前切换，当帧到期的效果不再发生；之后切换，效果已经发生。
 
@@ -555,7 +584,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 当前模式 | 返回 `Ok(false)`，不改变施放。原生比较的是模式对象（2BC7750–70），因此 `_modes` 中指向同一 UnitMode 的另一个下标也算当前模式。 |
 | 不存在的下标 | 返回 `Ok(false)`，与客户端一样不做任何事（2BC7A1C–30）。 |
 | 存在但不能执行的模式 | 返回 `Err`，内容是加载时保留的 `LoadError`，单位不变。客户端会照常切换。例如 `char_381_bubble` 的模式 1 的 `_animKey` 为空，带技能的 `char_284_spot` 的模式 1 范围不明（见「治疗」）。 |
-| 不在场的单位 | panic，与 `set_stunned` 相同。 |
+| 不在场的单位 | panic，与 `add_buff` 相同。 |
 
 无阵容的运行中敌人只有模式 0。准入的单位中只有不带技能的 `char_284_spot` 有两个可执行的模式，其他测试用真实记录改出第二个模式（[tests/stage_cases/modes.rs](../tests/stage_cases/modes.rs)）。
 
@@ -676,6 +705,8 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `death` | uid position.x position.y counts | 敌人 FinishMe(2) 入口，计数尚未更新。 |
 | `damage` | uid source before amount delta after | ApplyModifier 返回；受击者、来源、原 HP 和请求的伤害或回复量取入口，真实变化与新 HP 取返回，均为 raw。 |
 | `recover` | uid before after | 模拟器自定：单位一次更新的生命恢复前后的 HP，均为 raw，不变则不写。提取器不产生这一类。 |
+| `buff_on` | uid buff source key hp | 模拟器自定：增益加上并更新属性之后。buff 为增益的 UID，source 为来源的 UID，没有则为 0，hp 为目标此时的 HP raw。提取器不产生这一类。 |
+| `buff_off` | uid buff hp | 模拟器自定：增益结束、被移除或随单位离场，并更新属性之后；字段同上。提取器不产生这一类。 |
 | `wave` | index start（布尔） | 首次进入波次写 `start`，放行清名单写 `release`。 |
 | `action` | wave fragment queue_index action_type | 分派时，执行器之前。 |
 | `allocate` | uid | 预览游标、干员或投射物分配；敌人的 UID 随出怪记录。 |
@@ -697,7 +728,7 @@ counts.wave_enemies counts.final_enemies counts.spawned_enemies_cnt
 counts.spawned_waves_cnt counts.finished_enemies_cnt
 state cursor_index velocity.x velocity.y life result
 cost cap limit delta card from to period finishes slots character hp row col direction reason
-volume count enemy enemies target cooldown before after source amount
+volume count enemy enemies target cooldown before after source amount buff
 ```
 
 `trace::replay` 按参考头加载关卡、开局，逐帧推进到终局或参考末帧，再比较全部记录；记录一致而仍未终局时报 `Unfinished`。

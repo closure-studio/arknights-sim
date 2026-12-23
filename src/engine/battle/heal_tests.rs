@@ -1,4 +1,5 @@
 use super::ability_tests::{SPOT, load};
+use super::buff_tests::stunning;
 use super::side_tests::{advance_until, start, targets};
 use super::*;
 use crate::engine::{InstanceId, Panel};
@@ -191,7 +192,7 @@ fn the_lowest_share_of_hp_is_healed_first() {
     }
     // A stunned ally is healed like any other (67EC970, 2B03E78).
     set_hp(&mut b, bubble, hp(500), 1000);
-    b.set_stunned(bubble, true);
+    b.add_buff(bubble, None, stunning()).unwrap();
     assert_eq!(heal(&b, spot), Some(bubble));
 }
 
@@ -270,9 +271,9 @@ fn an_operator_waits_out_the_escape_time_of_its_last_cast() {
     // A stun does not wait.
     let (mut b, spot, frame) = lost();
     run_for(&mut b, 30);
-    b.set_stunned(spot, true);
+    b.add_buff(spot, None, stunning()).unwrap();
     run_for(&mut b, 1);
-    b.set_stunned(spot, false);
+    assert!(b.remove_buff_by_key(spot, "stun"));
     run_for(&mut b, 60);
     let expected = [(18, "end 3"), (31, "2>5"), (32, "5>1")];
     assert_eq!(log(&b, spot, frame), words(&expected));

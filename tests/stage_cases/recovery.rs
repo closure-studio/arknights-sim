@@ -1,7 +1,7 @@
 //! HP recovery and the limits of attributes, on edited data through the production loader.
 use crate::common::{CHARS, ID, LEVEL, PREFABS, Root, SLIME, replay};
 use crate::slots::{BAIT, Deploy, RANG, SPOT, arena, input};
-use crate::stun::{BLOCKER, ENEMY, find};
+use crate::stun::{BLOCKER, ENEMY, Stun, find};
 use crate::unit_modes::squad_cut;
 use arknights_sim::engine::{BattleController, Phase};
 use arknights_sim::stage::{GameData, LoadError, Run};
@@ -94,9 +94,9 @@ fn a_hurt_enemy_recovers_by_the_native_timer_also_when_stunned() {
         let (_root, data) = arena(SLIME, set(json!({ "hpRecoveryPerSec": rate })));
         let mut b = begin(&data, &[BLOCKER]);
         replay::advance_to(&mut b, 120);
-        b.set_stunned(find(&b, ENEMY), true);
+        b.stun(find(&b, ENEMY));
         replay::advance_to(&mut b, 200);
-        b.set_stunned(find(&b, ENEMY), false);
+        b.end_stun(find(&b, ENEMY));
         replay::advance_to(&mut b, 300);
         let found = check_recovery(&b, period, 100_000 * ONE);
         assert!(

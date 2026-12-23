@@ -173,10 +173,10 @@ impl Enemy {
                 (*remaining <= Fp::from(0)).then(|| self.resume_move())
             }
             // Each of the three polls the flag first (2B91CE8, 2B92C54, 2B9518C); BORN does not.
-            State::Move | State::Attack | State::Combat if self.unit.stunned => {
+            State::Move | State::Attack | State::Combat if self.unit.stunned() => {
                 Some(self.transition(State::Stun))
             }
-            State::Stun if !self.unit.stunned => Some(self.resume_move()),
+            State::Stun if !self.unit.stunned() => Some(self.resume_move()),
             State::Move if self.blocker.is_some() => Some(self.transition(State::Combat)),
             State::Move if attack => Some(self.transition(State::Attack)),
             State::Move => {

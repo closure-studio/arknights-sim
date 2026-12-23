@@ -145,6 +145,8 @@ fn d2_counter_changes_only_the_header_counter_and_uids() {
             | Event::CastEnd { .. }
             | Event::AnimEvent { .. }
             | Event::Recover { .. }
+            | Event::BuffOn { .. }
+            | Event::BuffOff { .. }
             | Event::HpZero { .. }
             | Event::Damage { .. }
             | Event::Death { .. }

@@ -1,4 +1,5 @@
 mod assembly;
+mod buffs;
 mod common;
 mod enemy;
 mod modes;

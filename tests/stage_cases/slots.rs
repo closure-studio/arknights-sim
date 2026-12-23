@@ -1,6 +1,6 @@
 //! Enemies whose `_combat` and `_attack` are different abilities, in runs with operators.
 use crate::common::{DB, ID, LEVEL, MIRROR, PREFABS, Root, SLIME, replay};
-use crate::stun::{BLOCKER, ENEMY, OPERATOR, find};
+use crate::stun::{BLOCKER, ENEMY, OPERATOR, Stun, find};
 use crate::unit_modes::{YOKAI, edited, exported, field, mode0, read, record, squad_cut};
 use arknights_sim::engine::{BattleController, GameResult, Phase};
 use arknights_sim::stage::{
@@ -436,7 +436,7 @@ fn an_empty_cast_runs_on_without_a_block_but_not_without_its_target_or_into_a_st
     // A stunned operator lets go, but stays.
     let mut b = held.clone();
     replay::advance_to(&mut b, c + 10);
-    b.set_stunned(find(&b, OPERATOR), true);
+    b.stun(find(&b, OPERATOR));
     replay::advance_to(&mut b, c + n - 1);
     let freed = |r: &Record| matches!(r.event, Event::UnblockAll { uid: OPERATOR, .. });
     assert!(b.trace().unwrap().iter().any(freed));
@@ -461,9 +461,9 @@ fn an_empty_cast_runs_on_without_a_block_but_not_without_its_target_or_into_a_st
     let mut b = held;
     replay::advance_to(&mut b, c + 10);
     let id = find(&b, ENEMY);
-    b.set_stunned(id, true);
+    b.stun(id);
     replay::advance_to(&mut b, c + 20);
-    b.set_stunned(id, false);
+    b.end_stun(id);
     replay::advance_to(&mut b, c + n + 1);
     let rest = [
         (c + 11, 3, "end 1"),
@@ -511,7 +511,7 @@ fn a_cast_keeps_its_target_when_another_operator_takes_the_block_over() {
         let (mut b, _) = first_cast(&data, &PREFABS, input);
         replay::advance_to(&mut b, c + 10);
         if stunned {
-            b.set_stunned(find(&b, OPERATOR), true);
+            b.stun(find(&b, OPERATOR));
         }
         replay::advance_to(&mut b, c + n - 2);
         let taken = |r: &Record| matches!(r.event, Event::Block { uid: TAKER, .. });

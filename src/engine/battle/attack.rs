@@ -42,8 +42,12 @@ impl BattleController {
             self.act(id, false);
         }
         self.tick_entity(id);
+        // 2B68C7C.
+        if !self.valid_target(id) {
+            return;
+        }
         // Character.OnTick 2B68DB4–CC follows the flag, not the state.
-        if self.unit(id).stunned {
+        if self.unit(id).stunned() {
             self.release_all(id);
         }
         if due(&mut self.character_mut(id).search_in) {
@@ -72,10 +76,9 @@ impl BattleController {
             let entered = sample.transition.map(|(_, to)| to) == Some(EnemyState::Combat as i32);
             self.act(id, entered);
         }
-        if self.enemy(id).state().is_some() {
-            self.tick_entity(id);
-        }
-        if sample.reached_exit {
+        self.tick_entity(id);
+        // Entity.FinishMe does nothing for a finished one (27BE3FC).
+        if sample.reached_exit && self.enemy(id).state().is_some() {
             self.finish_me(id, Reason::ReachExit);
         }
         let (position, velocity) = (sample.position, sample.velocity);
@@ -89,10 +92,14 @@ impl BattleController {
             velocity: (velocity.0.to_bits(), velocity.1.to_bits()),
         });
     }
-    /// What Entity.OnTick does after the state of a unit that is still alive (27C3640-3738): its HP
-    /// recovers, then the abilities of the current mode count down, once each. Any other one is
-    /// detached, so its timer stands still.
+    /// What Entity.OnTick does after the state (27C3600-3738): the buffs count down, then the HP of
+    /// a unit that is still alive recovers and the abilities of its current mode count down, once
+    /// each. Any other one is detached, so its timer stands still.
     fn tick_entity(&mut self, id: InstanceId) {
+        self.tick_buffs(id);
+        if !self.valid_target(id) {
+            return;
+        }
         let (frame, dt) = (self.fixed_frame_cnt(), self.delta_play_time_fp());
         let unit = self.unit_mut(id);
         let before = unit.hp;
@@ -127,7 +134,7 @@ impl BattleController {
         let (ability, target, change) = if self.is_enemy(id) {
             let e = self.enemy_mut(id);
             // CombatWrapper picks nothing for a stunned enemy (2B9EE04, 27B167C).
-            if e.state() != Some(EnemyState::Combat) || e.unit.stunned {
+            if e.state() != Some(EnemyState::Combat) || e.unit.stunned() {
                 return;
             }
             let ready = |a: &AbilityId| e.unit.abilities[a.0].ready();
@@ -222,6 +229,7 @@ impl BattleController {
             routine,
             first,
             frame,
+            duration,
         });
         ability.listening = true;
         if let Some(motion) = ability.playback.motion(first) {
@@ -248,7 +256,9 @@ impl BattleController {
             let a = &self.unit(id).abilities[ability.0];
             match (a.cast.is_some(), a.interrupt_on_detach) {
                 (true, true) => self.end_cast(id, ability, End::Owner),
-                (true, false) => self.cleanup(id, ability),
+                (true, false) => {
+                    self.cleanup(id, ability);
+                }
                 (false, _) => {}
             }
         }
@@ -262,30 +272,31 @@ impl BattleController {
     }
     /// CleanupForNextCast (268AEE8) stops this ability's sole routine and forgets the cast. By
     /// itself it leaves the clip playing, and it never removes the listener.
-    fn cleanup(&mut self, id: InstanceId, ability: AbilityId) {
+    fn cleanup(&mut self, id: InstanceId, ability: AbilityId) -> Cast {
         let cast = self.unit_mut(id).abilities[ability.0].cast.take();
-        let routine = cast.expect("only a running cast ends").routine;
+        let cast = cast.expect("only a running cast ends");
         assert!(
-            self.stop_battle_coroutine(routine),
+            self.stop_battle_coroutine(cast.routine),
             "active cast must own a live routine"
         );
+        cast
     }
     /// Ends the running cast of `ability`, then lets the unit's state act on it.
     fn end_cast(&mut self, id: InstanceId, ability: AbilityId, reason: End) {
         // FinishIfNot 268B8A8.
-        self.cleanup(id, ability);
+        let Cast { duration, .. } = self.cleanup(id, ability);
         let half_frame = Fp::from_raw(self.delta_play_time_fp().raw_value() / 2);
         let unit = self.unit_mut(id);
+        let stunned = unit.stunned();
         let a = &mut unit.abilities[ability.0];
         let before = a.cooldown.raw_value();
-        // EasyToStartAbility 306E2D8: HALF_FRAME, IsInHalfFrame 99EA408, applies only to uncapped
-        // playback.
-        let p = &a.playback;
-        if p.duration.near(p.period) && a.cooldown.below(half_frame) {
+        // EasyToStartAbility 306E2D8: HALF_FRAME, IsInHalfFrame 99EA408, applies only to a cast as
+        // long as the current period.
+        if duration.near(a.playback.period) && a.cooldown.below(half_frame) {
             a.cooldown = Fp::from(0);
         }
         // A stunned unit does not play it (get_canUseAbility 27B12D8).
-        if a.plays_end() && !unit.stunned {
+        if a.plays_end() && !stunned {
             unit.playing = None;
         }
         // UpdateCooldownWhenFinish 268AC50 comes after OnCastEnd (268B8D0-E4).
@@ -319,10 +330,7 @@ impl BattleController {
         let before = self.unit(target).hp.raw_value();
         let (amount, delta) = self.unit_mut(target).settle(atk, damage);
         let after = self.unit(target).hp.raw_value();
-        if after == 0 {
-            self.record(Event::HpZero { uid });
-            self.finish_me(target, Reason::Death);
-        }
+        self.die_at_zero(target);
         self.record(Event::Damage {
             uid,
             source,
@@ -331,5 +339,14 @@ impl BattleController {
             delta: delta.raw_value(),
             after,
         });
+    }
+    /// SetHpInternal 27BD378 ends a unit whose HP it sets to zero.
+    pub(super) fn die_at_zero(&mut self, id: InstanceId) {
+        if self.unit(id).hp == Fp::from(0) {
+            self.record(Event::HpZero {
+                uid: self.instance_uid(id),
+            });
+            self.finish_me(id, Reason::Death);
+        }
     }
 }

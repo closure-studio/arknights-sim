@@ -37,6 +37,7 @@ impl BattleController {
                 self.release(id);
                 self.record(Event::Die { uid });
                 self.change_state(id, finished);
+                self.clear_buffs(id);
                 self.on_unit_destroyed(id);
             }
             Reason::ReachExit => {
@@ -44,6 +45,7 @@ impl BattleController {
                 let (stage, enemy) = self.stage_and_enemy(id);
                 let exit = enemy.exit(stage);
                 self.change_state(id, exit);
+                self.clear_buffs(id);
                 self.release(id);
                 self.on_unit_destroyed(id);
                 let enemy = self.enemy(id);
@@ -78,9 +80,11 @@ impl BattleController {
                 self.release_all(id);
                 self.record(Event::Die { uid });
                 self.change_state(id, (Character::DEAD, Unit::FINISHED));
+                self.clear_buffs(id);
             }
             Reason::Withdraw => {
                 self.change_state(id, (from, Unit::FINISHED));
+                self.clear_buffs(id);
                 self.release_all(id);
             }
             Reason::ReachExit => unreachable!("only enemies reach the exit"),

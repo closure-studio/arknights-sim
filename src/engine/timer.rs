@@ -19,6 +19,17 @@ impl Timer {
     pub fn restart(&mut self) {
         self.remaining = self.period;
     }
+    /// PeriodicTimer.ResetButKeepPastTime 3E6ED00, or MarkInvalid 3E6EEB8 for a period not above zero.
+    pub fn retime(&mut self, period: Fp) {
+        let zero = Fp::from(0);
+        if period <= zero {
+            *self = Self::new(period);
+            return;
+        }
+        let past = self.period - self.remaining;
+        self.period = period;
+        self.remaining = (period - past).max(zero);
+    }
     /// PeriodicTimer.isValid 3E6E8EC, which every caller asks before the update.
     fn valid(&self) -> bool {
         self.period.above(Fp::from(0))

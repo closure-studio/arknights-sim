@@ -1,6 +1,7 @@
 use super::ability::{
     Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Selector, Trigger, TriggerId,
 };
+use super::buff::{Active, Attribute, Buff, Flag, effective};
 use crate::engine::{Fp, InstanceId, PlayerSide, Timer};
 use crate::math::{EPS, Vec2, norm};
 use crate::stage::LoadError;
@@ -130,6 +131,9 @@ pub(crate) enum BattleSide {
 }
 #[derive(Clone)]
 pub(crate) struct Unit {
+    /// The panel it was made with.
+    base: Panel,
+    /// `base` as its buffs modify it.
     pub panel: Panel,
     pub hp: Fp,
     /// Entity.m_hpRecoverTimer: a point of HP each time.
@@ -144,11 +148,20 @@ pub(crate) struct Unit {
     pub modes: Vec<ModeEntry>,
     /// Index of the current mode, the only one whose abilities are attached.
     pub mode: usize,
-    /// Entity.isStunned (27B1394), polled by the state machine and by blocking.
-    pub stunned: bool,
+    /// In order of addition, which is that of their UIDs.
+    buffs: Vec<Active>,
     pub playing: Option<Playing>,
     pub left: bool,
     pub back: bool,
+}
+
+/// The slots that `buff` modifies, each once and in ascending order.
+fn slots(buff: &Buff) -> Vec<usize> {
+    let slots = buff.modifiers.iter().map(|m| m.attribute.slot());
+    let mut slots: Vec<_> = slots.collect();
+    slots.sort_unstable();
+    slots.dedup();
+    slots
 }
 
 impl Unit {
@@ -187,6 +200,111 @@ impl Unit {
             self.set_hp(self.hp + Fp::from(1));
         }
     }
+    pub fn buffs(&self) -> impl Iterator<Item = &Buff> {
+        self.buffs.iter().map(|active| &active.buff)
+    }
+    pub fn buff_index(&self, is: impl Fn(u32, &Buff) -> bool) -> Option<usize> {
+        self.buffs.iter().position(|b| is(b.uid, &b.buff))
+    }
+    pub fn add_buff(&mut self, uid: u32, buff: Buff) {
+        let slots = slots(&buff);
+        self.buffs.push(Active { uid, buff });
+        self.retouch(slots);
+    }
+    /// The UID of the removed one.
+    pub fn remove_buff(&mut self, index: usize) -> u32 {
+        let Active { uid, buff } = self.buffs.remove(index);
+        self.retouch(slots(&buff));
+        uid
+    }
+    /// The UIDs of all buffs, for a unit whose state machine has stopped: its HP stays (27BD378).
+    pub fn clear_buffs(&mut self) -> Vec<u32> {
+        self.panel = self.base;
+        self.buffs.drain(..).map(|active| active.uid).collect()
+    }
+    /// Buff.OnTick 2744640: whether the lifetime of this one is over. `None` past the last one.
+    pub fn tick_buff(&mut self, index: usize, dt: Fp) -> Option<bool> {
+        let lifetime = &mut self.buffs.get_mut(index)?.buff.lifetime;
+        *lifetime = lifetime.map(|left| left - dt);
+        Some(lifetime.is_some_and(|left| left <= Fp::from(0)))
+    }
+    /// Entity.isStunned 27B1394.
+    pub fn stunned(&self) -> bool {
+        self.buffs().any(|buff| buff.flags.contains(&Flag::Stunned))
+    }
+    /// Updates `slots`, in ascending order, of the panel and what depends on them. Attributes
+    /// marks all of them before it calls Entity.OnAttributeDirty 27C383C for each, even for one
+    /// that keeps its value: rounding shows how often a cooldown is rescaled.
+    fn retouch(&mut self, slots: Vec<usize>) {
+        let max = self.max_hp();
+        for &slot in &slots {
+            self.panel.0[slot] = effective(self.base, slot, self.buffs()).raw_value();
+        }
+        for slot in slots {
+            match slot {
+                Panel::HP => {
+                    self.set_hp(self.hp / max * self.max_hp());
+                    // It dies here, and a dead unit takes no HP (27BD378).
+                    if self.hp == Fp::from(0) {
+                        return;
+                    }
+                    self.retime_recovery();
+                }
+                Panel::HP_RECOVERY_PER_SEC | Panel::HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO => {
+                    self.retime_recovery();
+                }
+                Panel::ATTACK_SPEED | Panel::BASE_ATTACK_TIME => {
+                    for ability in self.slots().abilities() {
+                        self.abilities[ability.0].retime(self.panel);
+                    }
+                }
+                // Read where they are used.
+                _ => {}
+            }
+        }
+    }
+    /// 27C3B7C-C38: what is due at the old rate comes first.
+    fn retime_recovery(&mut self) {
+        self.recover(Fp::from(0));
+        self.recovery.retime(self.panel.recovery_period());
+    }
+    /// Whether with `buff` some attack time would let an end animation replace its clip before the
+    /// event, in any mode that can become current. Each other buff can end first.
+    pub fn ends_before_event(&self, buff: &Buff) -> bool {
+        let times = |buff: &Buff| {
+            let mut modifiers = buff.modifiers.iter();
+            modifiers.any(|m| {
+                matches!(
+                    m.attribute,
+                    Attribute::AttackSpeed | Attribute::BaseAttackTime
+                )
+            })
+        };
+        let modes = self
+            .modes
+            .iter()
+            .filter_map(|mode| mode.slots.as_ref().ok());
+        let attacks = modes.flat_map(|mode| mode.abilities());
+        let attacks = attacks.map(|ability| &self.abilities[ability.0].attack);
+        let attacks: Vec<_> = attacks.filter(|attack| attack.ends()).collect();
+        if attacks.is_empty() || !times(buff) {
+            return false;
+        }
+        let others: Vec<_> = self.buffs().filter(|buff| times(buff)).collect();
+        // shortcut: tries every subset, group equal buffs once a unit can have more than some 20.
+        (0..1_u64 << others.len()).any(|subset| {
+            let left = others.iter().enumerate();
+            let left = left
+                .filter(|(i, _)| (subset >> i) & 1 == 1)
+                .map(|(_, &b)| b);
+            let left = left.chain([buff]);
+            let mut panel = self.base;
+            for slot in [Panel::ATTACK_SPEED, Panel::BASE_ATTACK_TIME] {
+                panel.0[slot] = effective(self.base, slot, left.clone()).raw_value();
+            }
+            attacks.iter().any(|attack| attack.ends_before_event(panel))
+        })
+    }
     pub fn new(
         panel: Panel,
         player_side: PlayerSide,
@@ -211,6 +329,7 @@ impl Unit {
         Self {
             hp: Fp::from_raw(panel.0[Panel::HP]),
             recovery: Timer::new(panel.recovery_period()),
+            base: panel,
             panel,
             player_side,
             side,
@@ -219,7 +338,7 @@ impl Unit {
             triggers: triggers.into_iter().map(trigger).collect(),
             modes,
             mode: 0,
-            stunned: false,
+            buffs: Vec::new(),
             playing: None,
             left,
             back: false,
@@ -240,12 +359,11 @@ impl Unit {
             .expect("only an executable mode becomes current")
     }
     /// ActivateMode 2BCBB8C attaches the abilities of the next mode, none of which is casting.
-    /// Ability.Reset sets each timer to zero, whatever was left (268AEE0), and with an unchanged
-    /// period ResetButKeepPastTime keeps it there (3E6ED6C-DB4). The triggers are not reset.
+    /// Each timer is at zero then, whatever was left. The triggers are not reset.
     pub fn attach(&mut self, mode: usize) {
         self.mode = mode;
         for ability in self.slots().abilities() {
-            self.abilities[ability.0].cooldown = Fp::from(0);
+            self.abilities[ability.0].attach(self.panel);
         }
     }
     /// The Attack slot, if its ability is ready, with its trigger if that searches now. It does not
@@ -256,7 +374,7 @@ impl Unit {
         if !self.abilities[ability.0].ready() {
             return None;
         }
-        let searches = !self.stunned && self.triggers[trigger.0].due(frame);
+        let searches = !self.stunned() && self.triggers[trigger.0].due(frame);
         Some((ability, searches.then_some(trigger)))
     }
     /// Entity.tauntLevel 27B49F0.
@@ -328,7 +446,7 @@ impl Character {
         if !self.located() {
             self.born_remaining = self.born_remaining - dt;
         }
-        if self.unit.stunned {
+        if self.unit.stunned() {
             self.action = Action::Stun;
         } else if self.action == Action::Stun {
             self.idle();

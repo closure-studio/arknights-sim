@@ -13,6 +13,9 @@ use super::{CoroutineHost, Fp, InstanceId, LegacyRandom, Phase, PlayerSide};
 pub(super) mod ability_tests;
 mod attack;
 mod block;
+mod buff;
+#[cfg(test)]
+mod buff_tests;
 #[cfg(test)]
 mod heal_tests;
 mod lifecycle;
@@ -23,6 +26,7 @@ mod scheduler;
 mod select;
 #[cfg(test)]
 mod side_tests;
+pub use buff::{BuffError, BuffId};
 use lifecycle::Reason;
 
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.
@@ -106,6 +110,8 @@ pub struct BattleController {
     pub(super) coroutine_simulator: CoroutineSimulator,
     pub(super) fixed_event_handler: FixedEventHandler,
     pub(super) inactive_players: HashSet<PlayerSide>,
+    /// The UID of the last buff, as Buff.OnAllocate 27440F4 counts them.
+    buff_counter: u32,
 }
 
 impl BattleController {
@@ -130,6 +136,7 @@ impl BattleController {
             coroutine_simulator: CoroutineSimulator::default(),
             fixed_event_handler: FixedEventHandler::default(),
             inactive_players: HashSet::new(),
+            buff_counter: 0,
         }
     }
 
@@ -224,32 +231,6 @@ impl BattleController {
         }
     }
 
-    /// Sets or clears the stunned flag of a deployed operator or a living enemy. The flag is a
-    /// plain value: setting it to what it already is changes nothing.
-    ///
-    /// A call between ticks is seen from the next tick on, in three places:
-    /// - The state poll of the unit's update in [`Phase::ObjectFixedUpdate`] ends its cast and enters
-    ///   STUN. A unit in BORN is not polled: an enemy goes to MOVE first and is stunned one tick
-    ///   later, an operator goes from BORN straight to STUN. The first poll that finds the flag
-    ///   cleared only returns to MOVE or IDLE; moving and attacking start with the next one.
-    /// - Blocking, later in an operator's update, asks for the flag and not the state. While it is
-    ///   set the operator releases every enemy it holds and blocks none; the update that finds it
-    ///   cleared can block again. A stunned enemy stays blocked and can be blocked.
-    /// - The end of a cast, mostly in [`Phase::CoroutineSimulateTick`], does not start another one
-    ///   while the flag is set. A flag set after the state poll leaves the hit of that tick alone.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `id` does not name a unit, or names one that has died, withdrawn or left through
-    /// the exit.
-    pub fn set_stunned(&mut self, id: InstanceId, stunned: bool) {
-        assert!(
-            self.on_field(id),
-            "caller bug: set_stunned({id:?}) requires a deployed operator or a living enemy"
-        );
-        self.unit_mut(id).stunned = stunned;
-    }
-
     /// Makes `mode`, an index into the unit's modes, its current one. Returns whether it changed:
     /// the current mode, also under another index, and an index the unit does not have change
     /// nothing, as in the client.
@@ -265,7 +246,7 @@ impl BattleController {
     ///   belongs to both modes. Only they count down from now on. Each trigger keeps the time of
     ///   its next search.
     /// - An operator that still shows its back although its last cast looked sideways turns to the
-    ///   front. Everything else the unit has stays: HP, block, movement, state and stun.
+    ///   front. Everything else the unit has stays: HP, block, movement, state and buffs.
     ///
     /// The state acts on it with the next state poll in [`Phase::ObjectFixedUpdate`]. An enemy in
     /// ATTACK returns to MOVE. One in COMBAT returns to MOVE if it is no longer held; otherwise it
@@ -287,10 +268,7 @@ impl BattleController {
     /// Panics if `id` does not name a unit, or names one that has died, withdrawn or left through
     /// the exit.
     pub fn switch_mode(&mut self, id: InstanceId, mode: usize) -> Result<bool, Arc<LoadError>> {
-        assert!(
-            self.on_field(id),
-            "caller bug: switch_mode({id:?}, {mode}) requires a deployed operator or a living enemy"
-        );
+        self.require_on_field("switch_mode", id);
         let unit = self.unit(id);
         // Unit.SwitchMode(int) returns for any index outside `_modes` (2BC7A1C-30), and
         // SwitchMode(UnitMode) for the object that is current (2BC7750-70).
@@ -305,6 +283,13 @@ impl BattleController {
         }
         self.change_mode(id, mode);
         Ok(true)
+    }
+
+    fn require_on_field(&self, call: &str, id: InstanceId) {
+        assert!(
+            self.on_field(id),
+            "caller bug: {call}({id:?}) requires a deployed operator or a living enemy"
+        );
     }
 
     /// BattleController.get_fixedFrameCnt (RVA 0x26C8738).
