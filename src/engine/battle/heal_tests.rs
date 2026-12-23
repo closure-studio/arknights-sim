@@ -1,8 +1,8 @@
 use super::ability_tests::{SPOT, load};
-use super::buff_tests::stunning;
+use super::buff_tests::{buff, flagged, stunning};
 use super::side_tests::{advance_until, start, targets};
 use super::*;
-use crate::engine::{InstanceId, Panel};
+use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation, Panel};
 use crate::entity::Reach;
 use crate::trace::Trace;
 
@@ -337,4 +337,124 @@ fn an_operator_turns_from_attack_to_heal_and_back_and_blocks_all_along() {
     assert!(healer.switch_mode(spot, 1).unwrap());
     advance_until(&mut healer, |b| held(b).is_some());
     assert!(targets(&healer, uid).is_empty());
+}
+
+/// The `damage` and `cancel` rows after `from`.
+fn settled(b: &BattleController, from: u32) -> Vec<Event> {
+    let records = b.trace().unwrap().iter().filter(|r| r.frame > from);
+    let rows = records.map(|r| r.event.clone());
+    rows.filter(|e| matches!(e, Event::Damage { .. } | Event::Cancel { .. }))
+        .collect()
+}
+
+#[test]
+fn a_projectile_counts_the_atk_of_its_shooter_at_the_impact() {
+    // Launched 18 ticks after the cast, it arrives after 21. The shooter is older than its
+    // projectile, so its buffs count down first.
+    enum Then {
+        Nothing,
+        Add,
+        Remove,
+        Leave(Reason),
+    }
+    let strong = |ticks: Option<i64>| Buff {
+        lifetime: ticks.map(|n| Fp::from_raw(n * FIXED_DELTA_TIME_FP.raw_value())),
+        ..buff("atk", &[(Attribute::Atk, Operation::Addition, 5.)])
+    };
+    for (at_launch, then, more, known) in [
+        (None, Then::Nothing, 0, true),
+        (None, Then::Add, 5, true),
+        (Some(strong(None)), Then::Nothing, 5, true),
+        (Some(strong(None)), Then::Remove, 0, true),
+        (Some(strong(Some(21))), Then::Nothing, 0, true),
+        (Some(strong(Some(22))), Then::Nothing, 5, true),
+        // Dead, it lies there for a second more, without its buffs (27C03AC-C0). Withdrawn, it is
+        // recycled at once (27BE5C0), and another unit in its slot is not the shooter.
+        (Some(strong(None)), Then::Leave(Reason::Death), 0, true),
+        (Some(strong(None)), Then::Leave(Reason::Withdraw), 5, false),
+        (None, Then::Leave(Reason::Withdraw), 0, false),
+    ] {
+        let (mut b, spot, bubble, frame) = cast_at_bubble();
+        let atk = b.unit(spot).atk().raw_value();
+        let [shooter, uid] = [spot, bubble].map(|id| b.instance_uid(id));
+        if let Some(buff) = at_launch {
+            b.add_buff(spot, None, buff).unwrap();
+        }
+        run_for(&mut b, 19);
+        match then {
+            Then::Nothing => {}
+            Then::Add => drop(b.add_buff(spot, None, strong(None)).unwrap()),
+            Then::Remove => assert!(b.remove_buff_by_key(spot, "atk")),
+            Then::Leave(reason) => {
+                let other = b.character(bubble).clone();
+                b.finish_me(spot, reason);
+                if !known {
+                    assert_eq!(b.allocate(PlayerSide::Default, Some(spot)), spot);
+                    b.born_character(spot, other);
+                }
+            }
+        }
+        run_for(&mut b, 10);
+        let max = b.unit(bubble).max_hp().raw_value();
+        let missing = Fp::from(13).raw_value();
+        let expected = Event::Damage {
+            uid,
+            source: if known { shooter } else { 0 },
+            before: max - missing,
+            amount: atk + Fp::from(more).raw_value(),
+            delta: missing,
+            after: max,
+        };
+        assert_eq!(settled(&b, frame), [expected]);
+    }
+}
+
+#[test]
+fn a_heal_that_reaches_a_heal_free_unit_is_cancelled() {
+    // Before the effect at +18 and in the flight up to +21: nothing asks for the flag before the
+    // settlement (26946F8, 27C1910), and the cast goes on as ever.
+    for after in [5, 17, 20] {
+        for (flag, cancelled) in [(Flag::HealFree, true), (Flag::Invincible, false)] {
+            let (mut b, spot, bubble, frame) = cast_at_bubble();
+            run_for(&mut b, after);
+            b.add_buff(bubble, None, flagged("flag", flag)).unwrap();
+            let [atk, max] = [b.unit(spot).atk(), b.unit(bubble).max_hp()].map(Fp::raw_value);
+            run_for(&mut b, 100 - after);
+            let [uid, source] = [bubble, spot].map(|id| b.instance_uid(id));
+            let missing = Fp::from(13).raw_value();
+            let delta = if cancelled { 0 } else { missing };
+            let mut expected = vec![Event::Damage {
+                uid,
+                source,
+                before: max - missing,
+                amount: atk,
+                delta,
+                after: max - missing + delta,
+            }];
+            if cancelled {
+                let reason = 0;
+                expected.push(Event::Cancel {
+                    uid,
+                    source,
+                    reason,
+                });
+            }
+            assert_eq!(settled(&b, frame), expected);
+            // Still hurt, it is not healed again.
+            let expected = [(18, "effect"), (21, "hp"), (30, "end 0"), (64, "2>1")];
+            assert_eq!(log(&b, spot, frame), words(&expected));
+        }
+    }
+    // Its own recovery is no heal (27BF4D8).
+    let (mut b, _, bubble, _) = cast_at_bubble();
+    let recovery = buff(
+        "rate",
+        &[(Attribute::HpRecovery, Operation::Addition, 150.)],
+    );
+    b.add_buff(bubble, None, recovery).unwrap();
+    let free = flagged("free", Flag::HealFree);
+    b.add_buff(bubble, None, free).unwrap();
+    let hp = b.unit(bubble).hp;
+    run_for(&mut b, 1);
+    assert_eq!(b.unit(bubble).hp, hp + Fp::from(5));
 }

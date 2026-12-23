@@ -87,11 +87,11 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 动作（`action`） | isValid；非 SPAWN 的 count、interval、routeIndex、autoPreviewRoute、autoDisplayEnemyInfo；类型 5 的 key |
 | 剧情行（`GameData::story`） | id、needCommit、videoResource、trigger、setProgress、setFlags、completedRewards |
 | `EnemyData`（`EnemyRow::read`） | name、description、applyWay、enemyTags、levelType、numOfExtraDrops、viewRadius |
-| `attributes`（`EnemyRow::read`） | spRecoveryPerSec、stunImmune、silenceImmune、sleepImmune、frozenImmune、levitateImmune、disarmedCombatImmune、fearedImmune、palsyImmune、attractImmune、teleportImmune、groundBoundImmune、isolateImmune |
+| `attributes`（`EnemyRow::read`） | spRecoveryPerSec、silenceImmune、sleepImmune、frozenImmune、levitateImmune、disarmedCombatImmune、fearedImmune、palsyImmune、attractImmune、teleportImmune、groundBoundImmune、isolateImmune |
 
 **敌人数据的读取。** 每个数据库条目和 `overwrittenData` 只由 `EnemyRow::read` 读一次，`Stage::load`、`Run::load` 和 `GameData::assemble` 共用；`EnemyLayers` 是唯一的叠加规则：每个成员取最后一个已定义它的层，都未定义则保留 AttributesData 构造默认值。读取的成员缺失报 `Shape`，路径为 `<敌人 id>.value[i].enemyData.…` 或 `enemyDbRefs[i].overwrittenData.…`。数据库 2,522 个条目的成员全部齐全，故一律必需。5,725 份 `overwrittenData` 中，下列所读成员有缺省，缺省视为未定义：motion、notCountInTotal（各 103 份）、tauntLevel（8）、epDamageResistance、epResistance（各 103）、damageHitratePhysical、damageHitrateMagical（各 214）、epBreakRecoverSpeed（608）、blockVolume（1,388）；其余必需。
 
-**干员行的读取。** 运行和装配共用 `MemberTables::member`（`src/stage/parameters.rs`）的结果，所读成员缺失报 `Shape`。属性帧中从 epDamageResistance 起的五个成员在 character_table 的 6,013 帧中全部缺省：阶段帧保留构造默认值，信赖帧按增量 0 处理。
+**干员行的读取。** 运行和装配共用 `MemberTables::member`（`src/stage/parameters.rs`）的结果，所读成员缺失报 `Shape`。属性帧中从 epDamageResistance 起的五个成员在 character_table 的 6,013 帧中全部缺省：阶段帧保留构造默认值，信赖帧按增量 0 处理。`stunImmune` 在这些帧中全部为 false，为 true 则按字段名拒绝。
 
 **关卡行的可选成员。** 63 个成员名中已分类 51 个，其中 38 个按名忽略（经济 18、解锁与导航 9、展示 11）。`sixStarStageId` 用于导航（RVA `0x4C64E8C`），`sixStarDisplayRewardList` 用于奖励展示（`0x4C650A4`）。加载器按名忽略两者，加入任一成员都照常加载（[tests/stage_cases/stage_load.rs](../tests/stage_cases/stage_load.rs) 的 `ignored_fields_accept_any_value`）。成员齐全但取值不支持的 45 行报 `Unsupported`：`runes[].difficultyMask` 43 行、`options.maxPlayTime` 和 `optionalRunes` 各 1 行。
 
@@ -371,6 +371,8 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **面板。** 数值取 AttributesData 构造默认值（0x434EC74），敌人逐字段应用数据库等级 0 和关卡中 m_defined 的覆盖；面板移速不乘移动控制器倍率。干员从 character_table 取阶段等级帧，按 favor_table 的最大不超过信赖点的阈值取 battlePhase，再查信赖属性帧。两次线性插值分别用 binary32 减、乘、加，整数属性分别中点取偶再相加（0x44287CC、0x434E990、0x434E7C4）。槽位见 [src/entity/unit.rs](../src/entity/unit.rs) 的 `Panel`。无技能效果时 `SP_RECOVERY_PER_SEC` 取默认 SpData 增量，与 `SP_RECOVER_RATIO` 均为 1。各槽转 Q32.32 时截断，再按字段的 AttributeMeta 限制在原生范围内（26FC2E8，`Panel::clamp`）：最大生命至少 1，移速至少 0.1，攻速至少 20，法抗和两项元素抗性 0–100，嘲讽等级 −2–2，重量和推力等级不限，其余至少 0。敌人的移动用限制后的移速（27B4430）；不大于 0 的原始移速仍在加载时拒绝。初始 HP 取 `HP`，实付费用写 `COST`。
 
+**伤害类型。** 普攻的 `_damageType` 须为 1（物理），发射法术弹时须为 2，`_elementDamageType` 须为 0，否则该模式按字段名拒绝。PURE（3）和 ELEMENT（5）因此没有结算公式（[slots.rs](../tests/stage_cases/slots.rs) 的 `a_kind_of_damage_that_no_formula_covers_is_refused_by_name`）。
+
 **命中率。** `damageHitratePhysical` 和 `damageHitrateMagical` 小于 1 时原生在施放开始时用 `randomImp` 判定（3019600–30196CC），本版不建模，因此最终值不是 1 就在加载时按字段名拒绝。
 
 **生命恢复。** 每秒恢复量为槽 13 加最大生命乘槽 19（27B0EA0），大于 42950 raw 才恢复。计时器与自然回费同为 PrecisePeriodicTimer（[timer.rs](../src/engine/timer.rs)），周期为 1 除以恢复量，出生时先等满一个周期（27BCFC0–27BD028）。单位存活时，每次更新在状态之后、能力冷却之前推进它（27C3530、27BF374），每次到期加 1 点 HP 并结转余量，一帧可以多次。满血时照样到期，不积攒。入场中和晕眩的单位照常恢复；敌人在离场当帧先恢复再离场；已死亡或离场的单位不恢复。恢复直接写 HP，不经过伤害结算，只在 HP 改变时记一条 `recover`。增益改变恢复量或最大生命时见「增益」。例如每秒 1 点时第 30 次更新首次恢复，每秒 80 点时各帧依次恢复 2、3、3、2 点。
@@ -443,7 +445,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 `_useBlackboardRangeId`、`_extendable` 须为 0。这些条件只有静态依据，没有采集过改动后的预制体；准入的单位全部满足。
 
-**目标资格。** 分两层。范围搜索、阻挡、施放效果和伤害都要求目标存活，即状态机在运行且 HP 大于 0（`valid_target`；27AEE6C、2A9A53C、2B802A4、2694700、27AA010）。范围搜索另对异阵营目标查 `isTargetFree`（`located`；2B212A8、2B25648–5C、27B5118），同阵营不查：未落位、已消失，或带 TARGET_FREE、INVINCIBLE、INVISIBLE、TOWER_TARGET_FREE 之一的单位不能选；后两类条件本版不会出现。干员在 BORN 状态结束时才落位（2B70F14、2B711B0），敌人出生即落位（2B87538），因此射手看不到入场中的干员，而阻挡和近战不受此限：入场中的干员照样阻挡敌人、被它攻击和受伤。STUNNED 不在上述标志中，眩晕单位仍可被选中和命中。采集的 2,178 个范围候选中，状态有记录的 1,598 个全部符合：13 个处于状态 7 的干员均被拒，其余 1,585 个均通过，其中一个是眩晕的敌人。另 580 个是未记录状态的召唤物和装置，10 次被拒都在同一召唤物出生后的 30 帧内。
+**目标资格。** 分两层。范围搜索、阻挡、施放效果和伤害都要求目标存活，即状态机在运行且 HP 大于 0（`valid_target`；27AEE6C、2A9A53C、2B802A4、2694700、27AA010）。范围搜索另对异阵营目标查 `isTargetFree`（`located`；2B212A8、2B25648–5C、27B5118），同阵营不查：未落位、已消失，或带 TARGET_FREE、INVINCIBLE、INVISIBLE、TOWER_TARGET_FREE 之一的单位不能选；其中本版只有未落位和 INVINCIBLE 会出现，后者另由触发器对同阵营隐藏，见「免治疗、免阻挡和无敌」。干员在 BORN 状态结束时才落位（2B70F14、2B711B0），敌人出生即落位（2B87538），因此射手看不到入场中的干员，而阻挡和近战不受此限：入场中的干员照样阻挡敌人、被它攻击和受伤。STUNNED 不在上述标志中，眩晕单位仍可被选中和命中。采集的 2,178 个范围候选中，状态有记录的 1,598 个全部符合：13 个处于状态 7 的干员均被拒，其余 1,585 个均通过，其中一个是眩晕的敌人。另 580 个是未记录状态的召唤物和装置，10 次被拒都在同一召唤物出生后的 30 帧内。
 
 **阵营资格。** 实际阵营与对象类型、`PlayerSide` 相互独立。搜索只看阵营，不看目标的实现类型（ConvertSideType 2BF7634，表 9ED6DB0）：`_targetSide` 为 2 时，友方选敌方，敌方选友方或中立，中立选敌方；为 1 时只选与施放者相同的阵营，包括施放者自己；近战取阻挡列表时原生不复查此项（2AC5EC0、2B2608C）。阻挡不用选择器的阵营，见「阻挡资格」。中立单位尚不准入。客户端 2.8.01 的 R8-2 原生录制确认了换算表、运行时阵营，以及平民在阻挡范围内被掩码拒绝、不进入干员的索敌候选；近战取阻挡列表不复查阵营只有静态依据。录制中远程敌人会攻击平民；这里的搜索同样会选中中立阵营的敌人对象。它在 30-p50 中优先平民是因为选择器带增益键，不是普通仇恨顺序。
 
@@ -456,9 +458,10 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 3 | 在阻挡距离内 |
 | 4 | 存活 |
 | 5 | `hasCombat`：当前模式的 `_combat` 非空（2B7BA98、2BC3FF8），且没有异常标志 20 |
-| 6 | 移动方式等于阻挡者的 `blockMode`，干员为地面（2B80320） |
+| 6 | 没有 `Flag::BlockFree`（2B802DC） |
+| 7 | 移动方式等于阻挡者的 `blockMode`，干员为地面（2B80320） |
 
-异常标志 20、免阻挡标志（27B56C0）和特殊阻挡条件（2B8055C）没有来源，不建模。不合格的候选不占阻挡数，仍可被攻击。
+异常标志 20、同样免阻挡的标志 33 和 41（27B56C0）、特殊阻挡条件（2B8055C）没有来源，不建模。不合格的候选不占阻挡数，仍可被攻击。
 
 `hasCombat` 只在建立阻挡时和 `CombatWrapper` 选能力时查询（2B802C4、2B9EE2C），切换模式不解除阻挡（2B882B0、2BCEE24）。被阻挡的敌人切换到 `_combat` 为空的模式后留在 COMBAT，不施放；阻挡解除后的下一次状态检查回到 MOVE（2B95298–32C），再下一次更新才移动或选敌。已被阻挡但尚未离开 MOVE 时切换也一样：仍进入 COMBAT 等待（2B91D90–DBC、2B94CE4–D14）。切回有 `_combat` 的模式就在下一次更新施放，不算首次攻击（2B95380）。
 
@@ -514,7 +517,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 `_endAnim` 不影响时长、状态和伤害。原生播放片段后等待其缩放后的时长（31128CC–D4），到期的 P7 若 `_endAnim` 非空就以同一速度播放它（31128F8–2980）；施放结束或能力卸下时取消该协程（311258C–A0、3112270–8C）。能力只等一次 OnAttack，收到后即注销监听（306EB98），施放时长在开始时已定，因此模型不播放它。不满足以下条件的输入按 `_endAnim` 拒绝。预制体上，它须为空，或在 `_animations` 中恰有一行，片段存在且无事件，能力也不发射投射物（换动画会重置枪口，270267C）。带阵容的运行还按该敌人的攻击时间检查 OnAttack 先于收尾动画：等待 n = max(1, 就近取整(缩放时长 ÷ 帧长)) 次 P7（26F9884），施放帧的 P7 计入，此前动画只走了 n−1 步，事件须已触发。该协程先于施放协程注册（OnCastStart 在 26961C4 首段内，26FAECC 执行首段后才注册），即使与生效同在一个 P7 且先执行，事件也已收到，伤害帧不变。例如 demon 基础攻击时间 0.6 秒、攻速 600 时周期为三帧，F29 施放，F30 事件，F31 生效，F32 结束；0.4 秒时拒绝。P9 从施放帧开始推进动画，累计时间严格大于事件时间才触发（27044B8），P7 协程等待事件或超时，效果后按剩余时长就近取整等待。结束先停该能力的施放协程（268B8A0、268AF70），再由单位当时的状态执行回调；P7 新注册的协程不在当次快照内。结束时若冷却余量已低于阈值，回调可直接重施，先记新 `cast` 再记旧 `cast_end`。
 
-**结算。** P7 近战物理伤害为 Q32.32 的 max(攻击−防御, 攻击×FP(0.05f))，不取整。剩余 HP 小于 42950 raw 则置零，真实变化按写回后减写回前。HP 写入内同步进入死亡、打断自身施放、释放阻挡、停机、移出波次名单，不扣生命。DestroyEntity（2D8DFFC–2D8E034）对死亡和漏怪延迟 1 秒回收，撤退立即回收。回收前仍有状态 −1 的更新。
+**结算。** P7 近战物理伤害为 Q32.32 的 max(攻击−防御, 攻击×FP(0.05f))，不取整。剩余 HP 小于 42950 raw 则置零，真实变化按写回后减写回前。近战、投射物和治疗共用一条结算（`Unit::settle`），结果是公式值、真实变化和取消原因；被取消的命中见「免治疗、免阻挡和无敌」。HP 写入内同步进入死亡、打断自身施放、释放阻挡、停机、移出波次名单，不扣生命。DestroyEntity（2D8DFFC–2D8E034）对死亡和漏怪延迟 1 秒回收，撤退立即回收。回收前仍有状态 −1 的更新。
 
 **取消与重施。** 前摇结束时目标已失效，不发射也不伤害。原因 3 在首发前清零冷却（269290C、268AC50、268E3C4），干员结束回调随即搜索；有目标就在同一 P7 重施，否则退出攻击。敌人的 ATTACK 不在结束回调中连发，只有 COMBAT 连发；冷却先检查后扣。ATTACK 施放期间被阻挡不改变任何事，施放照常完成：第 F 帧结束，F+1 回 MOVE，最早 F+2 进入 COMBAT 并施放，只看 `_combat` 自己的冷却。
 
@@ -562,7 +565,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 其余只有静态依据和测试（[buff_tests.rs](../src/engine/battle/buff_tests.rs)、[tests/stage_cases/buffs.rs](../tests/stage_cases/buffs.rs)）：公式中除单个 MULTIPLIER 或 ADDITION 以外的部分、有效值的限制、FINAL_SCALER 的次序、多项同时改变时的次序、最大生命改变时的 HP、恢复量的改变、卸下的能力、重叠的增益，以及半帧清零比较的时长。
 
-**晕眩。** 单位的任一增益带 `Flag::Stunned` 时，单位处于晕眩（`get_isStunned`，27B1394）；几个这样的增益重叠时，到最后一个结束为止。免疫不建模。两帧之间加上的从下一帧起可见；同一间隔内加上又移除则不影响战局。标志有三处读取，互不替代：
+**晕眩。** 单位的任一增益带 `Flag::Stunned` 时，单位处于晕眩（`get_isStunned`，27B1394）；几个这样的增益重叠时，到最后一个结束为止。敌人数据的 `stunImmune` 为真时标志不起作用，见「免疫」。两帧之间加上的从下一帧起可见；同一间隔内加上又移除则不影响战局。标志有三处读取，互不替代：
 
 | 读取处 | 规则 |
 |---|---|
@@ -573,6 +576,23 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 进入时先以原因 1 结束施放，再写状态（2B73D54、2B92DB4、2B95448）：前摇中没有效果（监听留下，见「动画事件」），后摇中不再结算，已发射的投射物照常命中；冷却保留余量，从打断当帧起继续扣。晕眩的敌人不移动，速度和避障计数不变；游标和检查点等待继续（2B8D6D0），P1 的阻挡位移走完。已有的阻挡保持，未被阻挡的可以被阻挡（2BB2744）。
 
 原生 30-p50 第 1 局有两次敌人晕眩：UID 49 在 F773 由 1 到 4，位置和速度不变，F804 由 4 到 1，F805 才搜索并迈步；UID 119 在 F2829 先记原因 1 的施放结束（冷却 4151803904 不变），再由 3 到 4，F2860 由 4 到 1。该局不能由模拟器回放，比较的是同一顺序的场景（[tests/stage_cases/stun.rs](../tests/stage_cases/stun.rs)）。干员晕眩见 55-a 第 3 局的 UID 123：F1665 先记原因 1 的施放结束（冷却 5153960960 不变），再由 2 到 5、播放 Die、解除全部阻挡（seq 775508–775513）；F1695 的状态检查之后标志才清除（seq 780454、780455），即 1 秒的时长；F1696 由 5 到 1，同一次更新重新阻挡三个敌人（seq 780613–780634）；F1701 冷却就绪，搜索期限仍是晕眩前的 1667，当帧施放（seq 781315–781321）。场景测试逐帧重现这一顺序。BORN 中的晕眩和标志晚于状态检查的情形只有静态依据。
+
+**免治疗、免阻挡和无敌。** 三个标志同样由增益给出，没有免疫。原生逐处直接读取标志，下表是模型内的全部读取处；其余调用者是未准入的能力、选择器、装置或动作。
+
+| 标志 | 选目标 | 阻挡 | 结算 |
+|---|---|---|---|
+| `HealFree`（7，27B5A68） | 用途含 HEAL 的选择器不选它（2B25814–2C），普攻照选 | 不读 | 治疗取消，原因 0（27C1908–34） |
+| `BlockFree`（3，27B56C0） | 不读 | 敌人不能被阻挡（2B802DC），已被阻挡的在自己的更新中释放（2B8D5E4）；干员解除全部阻挡（2B68DA4）且不阻挡（2BB1640），与晕眩相同 | 不读 |
+| `Invincible`（5，27B5934） | 异阵营由 `isTargetFree` 排除（27B5278），同阵营由触发器的 `_IsHiddenToOwner` 排除（2B495CC、27B592C），因此也不被选为治疗目标；阻挡者跳过它，取下一个阻挡中的敌人（2AC7710、2ABDF1C），一个都没有才搜索范围 | 不读 | 伤害取消，原因 1（27C4670–94）；治疗照常 |
+
+- *取消。* 公式值照算，HP 不变，没有 `hp_zero`，`damage` 行的 `delta` 为 0，其后是 `cancel` 行（29D0300，27AA140–144）。投射物的停止、回收和 `impact`（结果仍为 1，29E2490–2504），以及施放的后摇、结束和重施都不变。原因 0 也是取消，不表示成功。
+- *进行中的施放。* 生效时只查目标存活（26946F8–2704），不再查这些标志：前摇或飞行中出现的标志只在结算时起作用，下一次搜索才换目标。敌人在 COMBAT 直接取阻挡者（2B94D1C），因此继续攻击无敌的阻挡者，每次都取消。
+- *释放。* 敌人的释放在状态、增益计时和能力之后，游标之前；增益恰在这次更新结束就不释放。`ReleaseFromBlocker` 同时终止阻挡位移，停在当前位置（2B89CD4–D1C）；施放照常完成，然后回到 MOVE。
+- *生命恢复。* 直接写 HP（27BF4D8），不受 `HealFree` 影响。
+
+*免疫。* 敌人的 `stunImmune` 按层叠加，为真时使 `Stunned` 标志读为假（26FC7C8–84C、2700480–50C）：增益照常加上、计时、结束，只是没有晕眩。其他 `*Immune` 只隐藏各自的一种标志或组合：沉默、睡眠、冻结、浮空、缴械战斗、恐惧、麻痹、吸引、传送、束缚、隔离。增益不能给出其中任何一种，也没有准入的读取者，因此为真也不影响结果，加载时忽略。
+
+*依据。* 以上三个标志、`stunImmune` 和取消都只有静态依据和测试（[tests/stage_cases/flags.rs](../tests/stage_cases/flags.rs)、[heal_tests.rs](../src/engine/battle/heal_tests.rs)、[side_tests.rs](../src/engine/battle/side_tests.rs)）：客户端没有只带其中一个标志的增益，没有抓取可以核对。取消的行形状有旁证：55-a 第 3 局的八次未命中（原因 2，如 seq 709692）保留公式值 27917287840，变化为 0，HP 不变。
 
 **模式切换。** `BattleController::switch_mode(id, mode)` 把单位的当前模式改为 `_modes` 中下标为 `mode` 的一个，返回 `Ok(是否改变)`，模式不能执行时返回 `Err(原因)`（2BC7690）。谁在何时切换（技能、天赋）不建模，`restartFSM` 按假处理，即状态机不重启。调用返回时切换已完成：
 
@@ -622,7 +642,16 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **实测范围。** 采集的 18 关中，敌人重置后 `transform` 行的 Graphic 世界旋转均为 `3e8483f1 80000000 80000000 bf7746ea`（X 轴 330°）。其中 14 关准入；其余准入关 `main_00-08`、`main_01-04`、`main_01-10`、`wk_armor_3` 未覆盖。干员旋转只由挂点位置间接验证。`projectile_arrow`、`projectile_magic_ball` 和 `projectile_mocock` 的枪口和飞行步 XYZ 舍入前位型均与原先的采集一致。`57-refs` 第 1 局另有 `projectile_crossbow` 和 `projectile_enemy_magic_ball`。`57-refs` 两局共 233 次发射，对应的 `playKey` 播放速度都是 1，不能用来验证其他速度下的枪口取样。
 
-抛物线用未舍入的两挂点初始化重力和竖直速度（2EEDDB0、2EEDFA4），发射位置另按四位小数写回。下一 P3 起追踪受击挂点，抛物线按 XY、直线按 XYZ 归一化，逐轴先乘帧时长再乘速度（2EEF070、2ED0768）。抛物线另算 Z，下降时按本步未舍入的剩余水平距离重算重力，再更新竖直速度（2EEF3A4、2EEF54C）。每步 XYZ 写回四位小数后判到达，轨迹只比较地图 XY。到达时仍存活才结算。法术减伤按 Q32.32 顺序先乘 (100−法抗)，再乘 FP(0.01f)，与物理共用下限（2735404）。
+抛物线用未舍入的两挂点初始化重力和竖直速度（2EEDDB0、2EEDFA4），发射位置另按四位小数写回。下一 P3 起追踪受击挂点，抛物线按 XY、直线按 XYZ 归一化，逐轴先乘帧时长再乘速度（2EEF070、2ED0768）。抛物线另算 Z，下降时按本步未舍入的剩余水平距离重算重力，再更新竖直速度（2EEF3A4、2EEF54C）。每步 XYZ 写回四位小数后判到达，轨迹只比较地图 XY。到达时目标仍存活才结算。法术减伤按 Q32.32 顺序先乘 (100−法抗)，再乘 FP(0.01f)，与物理共用下限（2735404）。
+
+**投射物的攻击力。** 投射物保存发射者的 ObjectPtr 和发射时的攻击力（32229FC、325DF44）。命中时：
+
+| 发射者 | 攻击力 | `damage` 的来源 |
+|---|---|---|
+| 仍是同一对象（29E22E0–F0、7F98F4C） | 当前有效值（32226BC–27B8、325DC2C）。途中增减的增益都算数；死亡或漏怪而未回收的也算，增益这时已清除，即出生值 | 它的 UID |
+| 已回收，不论槽位是否已给别的单位 | 发射时的值（32227C0–284C、325DB50–78） | 0 |
+
+普通撤退当场回收，死亡和漏怪在 1 秒后回收（见「结算」）。同一帧内，发射者的 UID 小于投射物，它的增益先计时。以上只有静态依据和测试：70-p54 没有录到飞行中改变攻击力，全部抓取中也没有发射者先离场的命中。来源写 0 由指令推出：来源为空时 Modifier 得到空的 ObjectPtr（2BF89E0、325DB88–BC、7F997A4），其 UID 为 0，而探针的来源列读的就是这个 UID；没有录到来源为 0 的行。
 
 **治疗。** 干员的 `_attack` 为 RangedHeal 时，施放、动画事件、投射物、冷却和收尾动画都与 RangedAttack 相同，不同之处如下：
 
@@ -630,11 +659,11 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 |---|---|
 | 目标 | 与施放者同阵营，存活，在范围内，且 HP 比例小于 1（2B03E78）。比例为 clamp(HP ÷ 最大 HP, 0, 1)（27B2FE4），与 1 相差不超过 42950 raw 算满血，不选。施放者自己也可以选。全员满血时不施放。 |
 | 顺序 | 比例低者优先，按 FP.EN3 分桶比较（2B0C504、85EDA84），相等时 UID 小者优先。损失的 HP 数值和嘲讽都不参与。 |
-| 结算 | 命中时回复量等于攻击力（2735C0C、27350CC），不受目标的防御和法抗影响。HP 不超过最大值（27BD9D8）。目标已死亡或离场则没有任何效果。 |
+| 结算 | 回复量等于命中时的攻击力（2735C0C、27350CC，见「投射物的攻击力」），不受目标的防御和法抗影响。HP 不超过最大值（27BD9D8）。目标已死亡或离场则没有任何效果。 |
 | 退出 | `_escapeTime` 可为非负秒数，见下文。普攻和空能力的须为 0。 |
 | 字段 | `_isCont`、`_isHpRatio`、`_hasNoActionNode`、`_ignoreHealFree`、`_applyEPHeal`、`_applyHealScaleToEPHealScale`、`_useCachedAtkOnly` 须为 0，`_projectileKey` 须为 `projectile_spot`。`_preDelay` 不限：等待动画事件的能力不读它（306EE8C–EEA0）。 |
 
-现有干员中只有 `char_284_spot` 的模式 1 属于这种，经 `switch_mode` 进入。治疗倍率、增益、免治疗标志、元素回复、SP 和技能都不建模。轨迹沿用 `damage` 行，`amount` 为回复量，`delta` 为非负的真实变化；普攻的 `delta` 为负。
+现有干员中只有 `char_284_spot` 的模式 1 属于这种，经 `switch_mode` 进入。治疗倍率、元素回复、SP 和技能都不建模。轨迹沿用 `damage` 行，`amount` 为回复量，`delta` 为非负的真实变化；普攻的 `delta` 为负。
 
 *退出时间。* 干员每次施放结束时，不论原因，都记下当时加上该能力 `_escapeTime` 的时刻（2B74010–80）。在 ATTACK 中搜索没有找到目标，只有到了这个时刻才回 IDLE（2B73AF0）。等待期间：
 
@@ -710,7 +739,8 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `cast_end` | uid reason before after | FinishIfNot 返回，冷却取入口和回调后 raw；0 正常，1 自身结束，3 丢失目标。 |
 | `hp_zero` | uid | OnHpZero 入口。 |
 | `death` | uid position.x position.y counts | 敌人 FinishMe(2) 入口，计数尚未更新。 |
-| `damage` | uid source before amount delta after | ApplyModifier 返回；受击者、来源、原 HP 和请求的伤害或回复量取入口，真实变化与新 HP 取返回，均为 raw。 |
+| `damage` | uid source before amount delta after | ApplyModifier 返回；受击者、来源、原 HP 和请求的伤害或回复量取入口，来源是 Modifier 中 ObjectPtr 保存的 UID，来源为空则为 0，真实变化与新 HP 取返回，均为 raw。 |
+| `cancel` | uid source reason | 模拟器自定：紧跟被取消的 `damage` 行，uid 和 source 与该行相同，reason 为原生 CancelReason：0 为免治疗，1 为无敌。提取器不产生这一类。 |
 | `recover` | uid before after | 模拟器自定：单位一次更新的生命恢复前后的 HP，均为 raw，不变则不写。提取器不产生这一类。 |
 | `buff_on` | uid buff source key hp | 模拟器自定：增益加上并更新属性之后。buff 为增益的 UID，source 为来源的 UID，没有则为 0，hp 为目标此时的 HP raw。提取器不产生这一类。 |
 | `buff_off` | uid buff hp | 模拟器自定：增益结束、被移除或随单位离场，并更新属性之后；字段同上。提取器不产生这一类。 |

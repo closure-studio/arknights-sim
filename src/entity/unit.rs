@@ -123,6 +123,23 @@ pub(crate) struct Refusal(pub Arc<LoadError>);
 impl std::panic::UnwindSafe for Refusal {}
 impl std::panic::RefUnwindSafe for Refusal {}
 
+/// Modifier.CancelReason, of the hits that can be cancelled here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cancel {
+    /// Native gives a heal on a heal-free unit no reason of its own (27C192C).
+    HealFree = 0,
+    Unhurtable = 1,
+}
+/// What a hit did to its target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Settled {
+    /// The amount by the formula, whatever became of it.
+    pub calculated: Fp,
+    /// How much of it changed the HP: positive for a heal.
+    pub change: Fp,
+    pub cancelled: Option<Cancel>,
+}
+
 /// BObject.sideType: one side, never a selector or block mask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BattleSide {
@@ -153,6 +170,8 @@ pub(crate) struct Unit {
     buffs: Vec<Active>,
     /// By slot.
     modifying: BTreeMap<usize, Modifying>,
+    /// `stunImmune` of its data.
+    pub stun_immune: bool,
     pub playing: Option<Playing>,
     pub left: bool,
     pub back: bool,
@@ -173,8 +192,11 @@ impl Unit {
     pub fn max_hp(&self) -> Fp {
         Fp::from_raw(self.panel.0[Panel::HP])
     }
-    /// The amount by the formula, and how much of it changes the HP.
-    pub fn settle(&mut self, atk: Fp, damage: DamageType) -> (Fp, Fp) {
+    pub fn atk(&self) -> Fp {
+        Fp::from_raw(self.panel.0[Panel::ATK])
+    }
+    /// Entity.ApplyModifier 27A9F3C, for a unit that is alive.
+    pub fn settle(&mut self, atk: Fp, damage: DamageType) -> Settled {
         let floor = atk * Fp::from_float(0.05);
         let change = match damage {
             DamageType::Physical => -(atk - Fp::from_raw(self.panel.0[Panel::DEF])).max(floor),
@@ -185,9 +207,22 @@ impl Unit {
             // Nothing of the target reduces it (27350CC).
             DamageType::Heal => atk,
         };
+        // OnTakeHeal 27C1908-34, OnTakeDamage 27C4670-94.
+        let cancelled = match damage {
+            DamageType::Heal => self.has(Flag::HealFree).then_some(Cancel::HealFree),
+            DamageType::Physical | DamageType::Arts => {
+                self.has(Flag::Invincible).then_some(Cancel::Unhurtable)
+            }
+        };
         let before = self.hp;
-        self.set_hp(before + change);
-        (change.max(-change), self.hp - before)
+        if cancelled.is_none() {
+            self.set_hp(before + change);
+        }
+        Settled {
+            calculated: change.max(-change),
+            change: self.hp - before,
+            cancelled,
+        }
     }
     /// The part of Entity.alive that asks for HP (27AEF5C). It is more than what kills: exactly the
     /// tolerance is neither dead nor alive.
@@ -248,9 +283,18 @@ impl Unit {
         *lifetime = lifetime.map(|left| left - dt);
         Some(lifetime.is_some_and(|left| left <= Fp::from(0)))
     }
+    /// Attributes.GetAbnormalFlag 2700480: an immunity hides the flag, and its buff stays.
+    pub fn has(&self, flag: Flag) -> bool {
+        let immune = flag == Flag::Stunned && self.stun_immune;
+        !immune && self.buffs().any(|buff| buff.flags.contains(&flag))
+    }
     /// Entity.isStunned 27B1394.
     pub fn stunned(&self) -> bool {
-        self.buffs().any(|buff| buff.flags.contains(&Flag::Stunned))
+        self.has(Flag::Stunned)
+    }
+    /// Whether it holds no enemy: Character.OnTick 2B68DA4-B8, SearchBlockee 2BB1640-64.
+    pub fn blocks_none(&self) -> bool {
+        self.has(Flag::BlockFree) || self.stunned()
     }
     /// Updates `slots`, in ascending order, once their sets are complete. Attributes.AddModifier
     /// 26FD770-A0 and RemoveModifier 26FF128-58 mark one slot and call Entity.OnAttributeDirty
@@ -336,6 +380,7 @@ impl Unit {
             mode: 0,
             buffs: Vec::new(),
             modifying: BTreeMap::new(),
+            stun_immune: false,
             playing: None,
             left,
             back: false,
@@ -553,7 +598,12 @@ mod tests {
         unit.hp = Fp::from(500);
         let (atk, missing) = (Fp::from(464), Fp::from(36));
         for (change, hp) in [(atk, 964), (missing, 1000), (Fp::from(0), 1000)] {
-            assert_eq!(unit.settle(atk, DamageType::Heal), (atk, change));
+            let expected = Settled {
+                calculated: atk,
+                change,
+                cancelled: None,
+            };
+            assert_eq!(unit.settle(atk, DamageType::Heal), expected);
             assert_eq!(unit.hp, Fp::from(hp));
         }
     }
@@ -564,15 +614,13 @@ mod tests {
         panel.0[Panel::DEF] = Fp::from(227).raw_value();
         let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
         let floor = Fp::from_raw(27_917_287_840);
-        assert_eq!(
-            unit.settle(Fp::from(130), DamageType::Physical),
-            (floor, -floor)
-        );
-        let remaining = unit.hp;
-        assert_eq!(
-            unit.settle(Fp::from(400), DamageType::Physical),
-            (Fp::from(173), -remaining)
-        );
+        let mut hit = |atk| {
+            let settled = unit.settle(Fp::from(atk), DamageType::Physical);
+            assert_eq!(settled.cancelled, None);
+            (settled.calculated, settled.change)
+        };
+        assert_eq!(hit(130), (floor, -floor));
+        assert_eq!(hit(400), (Fp::from(173), floor - Fp::from(10)));
         assert_eq!(unit.hp, Fp::from(0));
     }
 }

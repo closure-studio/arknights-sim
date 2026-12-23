@@ -1,6 +1,6 @@
 use super::BattleController;
-use crate::engine::{Fp, InstanceId};
-use crate::entity::{Order, Reach, Selector};
+use crate::engine::{Flag, Fp, InstanceId};
+use crate::entity::{Order, Reach, Selector, TargetSide};
 use crate::math::within;
 use std::cmp::Ordering;
 
@@ -28,17 +28,26 @@ impl BattleController {
     /// The target that `selector` finds for the unit `id`.
     pub(super) fn select(&self, id: InstanceId, selector: &Selector) -> Option<InstanceId> {
         let rules = selector.rules;
-        // Native takes blocked enemies without re-checking side or range (2AC5EC0, 2B2608C). An
-        // enemy holds no one (admission rule 21).
+        // isTargetFree 27B5278 hides an invincible unit from another side, isHiddenToAlly 27B592C
+        // from its own.
+        let invincible = |target: InstanceId| self.unit(target).has(Flag::Invincible);
+        // Native takes blocked enemies without re-checking side or range (2AC5EC0, 2B2608C), but
+        // skips an invincible one (2ABDF1C). An enemy holds no one (admission rule 21).
         if rules.blocked_first && !self.is_enemy(id) {
-            if let Some(&held) = self.character(id).blocked.first() {
+            let mut blocked = self.character(id).blocked.iter().copied();
+            if let Some(held) = blocked.find(|&held| !invincible(held)) {
                 return Some(held);
             }
         }
         let source = self.unit(id).side;
+        // Only a heal has its own side as the target side.
+        let heals = matches!(rules.side, TargetSide::Same);
         let found = self.units().filter(|&(target, unit)| {
             rules.side.admits(source, unit.side)
                 && self.valid_target(target)
+                && !invincible(target)
+                // 2B25814-2C.
+                && !(heals && unit.has(Flag::HealFree))
                 // 2B25648-5C asks this of another side only.
                 && (unit.side == source || self.located(target))
                 && (!rules.ground_only || self.on_ground(target))

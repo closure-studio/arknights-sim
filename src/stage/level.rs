@@ -405,6 +405,7 @@ pub(crate) struct EnemyData {
     pub(super) attributes: Attributes,
     pub(super) range_radius: Option<f32>,
     pub(super) block_volume: Option<i32>,
+    pub(crate) stun_immune: bool,
 }
 
 impl Stage {
@@ -1067,7 +1068,7 @@ fn read_route(f: Field<'_>, map: &TileMap, used: bool) -> Result<Option<Route>> 
 }
 
 /// A spawned enemy is its database entry `row`; the stage may only change what a run reads into
-/// the panel, the block volume and the search radius.
+/// the panel, the block volume, the search radius and the immunity to stuns.
 fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<EnemyData> {
     for layer in layers.0.iter().rev() {
         for f in [&layer.skills, &layer.talent, &layer.sp_data] {
@@ -1123,5 +1124,6 @@ fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<Enemy
         attributes: layers.attributes(),
         range_radius: layers.last(|layer| layer.range_radius),
         block_volume: layers.last(|layer| layer.block_volume),
+        stun_immune: layers.last(|layer| layer.stun_immune).unwrap_or(false),
     })
 }

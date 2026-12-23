@@ -174,6 +174,25 @@ fn parse_decodes_frame_phase_and_fields_of_every_event_kind() {
 }
 
 #[test]
+fn a_cancel_row_round_trips_and_names_its_fields() {
+    let text = "stage s\nrun seed=0 counter=0\nF 1\n3 damage 7 0 9 5 0 9\n3 cancel 7 0 1\n";
+    let trace = Trace::parse(text).unwrap();
+    let event = Event::Cancel {
+        uid: 7,
+        source: 0,
+        reason: 1,
+    };
+    assert_eq!(trace.records[1].event, event);
+    assert_eq!(trace.to_string(), text);
+    for (row, expected) in [
+        ("cancel 7 0", "reason: decimal i32"),
+        ("cancel 7 0 1 2", "cancel uid source reason extra"),
+    ] {
+        assert_rejected(row, &text.replace("cancel 7 0 1", row), 5, expected);
+    }
+}
+
+#[test]
 fn a_recovery_row_round_trips_and_names_its_fields() {
     let text = "stage s\nrun seed=0 counter=0\nF 1\n3 recover 7 4294967296 12884901888\n";
     let trace = Trace::parse(text).unwrap();

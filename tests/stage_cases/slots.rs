@@ -1170,6 +1170,34 @@ fn an_undecoded_animation_is_rejected_by_field() {
     }
 }
 
+#[test]
+fn a_kind_of_damage_that_no_formula_covers_is_refused_by_name() {
+    // DamageType: 1 PHYSICAL, 2 MAGICAL, 3 PURE, 4 HEAL, 5 ELEMENT. ElementType: 0 NONE.
+    for (key, class, slot, own) in [
+        (NCBOW, MELEE, "_combat", 1),
+        (NCBOW, RANGED, "_attack", 1),
+        (WIZARD, RANGED, "_combat", 2),
+    ] {
+        let edit = |name, value: i32| {
+            let mut r = record("enemy", key);
+            let mut objects = r.as_array_mut().unwrap().iter_mut();
+            *field(objects.find(|o| o[1] == class).unwrap(), name) = json!(value);
+            let (_export, data) = edited(&[key], "enemy", key, &r);
+            rejection(&data, key)
+        };
+        assert_eq!(edit("_damageType", own), None);
+        for (name, value, rule) in [
+            ("_damageType", 3, own),
+            ("_damageType", 5, own),
+            ("_elementDamageType", 1, 0),
+        ] {
+            let error = edit(name, value).unwrap();
+            let rule = format!("{key}._modes[0].{slot}.{name}: require {rule}");
+            assert!(error.contains(&rule), "{error}");
+        }
+    }
+}
+
 const EVENTLESS: &str = "require one _animations row whose clip has no events";
 
 #[test]

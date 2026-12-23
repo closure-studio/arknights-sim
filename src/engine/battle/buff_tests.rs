@@ -7,7 +7,7 @@ use crate::entity::DamageType;
 use Attribute::*;
 use Operation::*;
 
-fn buff(key: &str, modifiers: &[(Attribute, Operation, f32)]) -> Buff {
+pub(super) fn buff(key: &str, modifiers: &[(Attribute, Operation, f32)]) -> Buff {
     let modifiers = modifiers.iter();
     Buff {
         key: key.into(),
@@ -24,9 +24,13 @@ fn buff(key: &str, modifiers: &[(Attribute, Operation, f32)]) -> Buff {
 }
 
 pub(super) fn stunning() -> Buff {
+    flagged("stun", Flag::Stunned)
+}
+
+pub(super) fn flagged(key: &str, flag: Flag) -> Buff {
     Buff {
-        flags: vec![Flag::Stunned],
-        ..buff("stun", &[])
+        flags: vec![flag],
+        ..buff(key, &[])
     }
 }
 
@@ -118,7 +122,7 @@ fn modified_attributes_keep_to_their_native_limits() {
     }
     let hit = |b: &BattleController, damage| {
         let mut unit = b.unit(id).clone();
-        unit.settle(Fp::from(100), damage).0
+        unit.settle(Fp::from(100), damage).calculated
     };
     let floor = Fp::from(100) * Fp::from_float(0.05);
     for (key, change, physical, arts) in [

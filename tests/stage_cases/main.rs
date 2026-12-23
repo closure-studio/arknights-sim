@@ -2,6 +2,7 @@ mod assembly;
 mod buffs;
 mod common;
 mod enemy;
+mod flags;
 mod modes;
 mod operators;
 mod parameters;

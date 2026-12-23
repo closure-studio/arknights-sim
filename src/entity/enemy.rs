@@ -102,6 +102,7 @@ impl Enemy {
                 prefab,
             ),
         };
+        enemy.unit.stun_immune = data.stun_immune;
         // InitFaceTo (0x2B87800) asks the cursor, which may already pass its first node.
         let locator = enemy.cursor.locator(position);
         let direction = enemy.cursor.next_direction(stage, locator);
@@ -112,6 +113,12 @@ impl Enemy {
     pub(crate) fn block(&mut self, owner: crate::engine::InstanceId, target: Vec2) {
         self.blocker = Some(owner);
         self.tween = Some((self.position, target, Fp::from(0)));
+    }
+    /// Enemy.ReleaseFromBlocker 2B89B80: with or without a blocker, the block displacement is killed
+    /// where it is (2B89CD4-D1C).
+    pub(crate) fn unblock(&mut self) -> Option<crate::engine::InstanceId> {
+        self.tween = None;
+        self.blocker.take()
     }
     pub(crate) fn stable_position(&self) -> Vec2 {
         self.tween.map_or(self.position, |(_, end, _)| end)
@@ -144,17 +151,14 @@ impl Enemy {
         )
     }
     pub(crate) fn die(&mut self) -> [(i32, i32); 2] {
-        self.tween = None;
         [
             self.transition(State::Dead),
             self.transition(State::Finished { cont_dir: (0., 0.) }),
         ]
     }
     /// REACH_EXIT, then the end. STUN refuses REACH_EXIT (2B95848–88), so FinishMe stops the
-    /// machine in STUN (27BE424, 462C6D0). Either way the block displacement is killed where it is
-    /// (2B89CD4–D1C).
+    /// machine in STUN (27BE424, 462C6D0).
     pub(crate) fn exit(&mut self, stage: &Stage) -> (i32, i32) {
-        self.tween = None;
         let cont_dir = self.cursor.direction_after_exit(stage);
         let (from, finished) = self.transition(State::Finished { cont_dir });
         let stunned = from == EnemyState::Stun as i32;

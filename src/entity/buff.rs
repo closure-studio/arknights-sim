@@ -67,6 +67,17 @@ pub enum Flag {
     /// - The end of a cast, mostly in `Phase::CoroutineSimulateTick`, does not start another one
     ///   with the flag. A flag that comes after the state poll leaves the hit of that tick alone.
     Stunned,
+    /// Heals leave it alone: none selects it, and one that reaches it all the same is cancelled. Its
+    /// own HP recovery goes on.
+    HealFree,
+    /// An enemy with it is not blocked. The first update that finds it blocked releases it, after
+    /// its state and the end of its buffs; it stops where it is and moves on once its cast has
+    /// ended. An operator with it releases every enemy it holds and blocks none, as with `Stunned`.
+    BlockFree,
+    /// No search selects it, neither for an attack nor for a heal of its own side, not even an
+    /// operator that holds it. Whoever has it as a target already goes on: a cast takes effect, and
+    /// a held enemy keeps striking its blocker. All damage is then cancelled, while a heal counts.
+    Invincible,
 }
 
 /// What `BattleController::add_buff` puts on a unit.

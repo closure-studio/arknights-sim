@@ -1,5 +1,5 @@
 use super::BattleController;
-use crate::engine::{Fp, InstanceId};
+use crate::engine::{Flag, Fp, InstanceId};
 use crate::math::{Vec2, norm};
 use crate::trace::Event;
 
@@ -74,8 +74,8 @@ impl BattleController {
         let uid = self.instance_uid(id);
         let mut volume = self.used(id);
         let free = c.unit.panel.block() - volume;
-        // A stunned blocker takes no one, but its search period runs on (2BB14B0, 2BB1654).
-        if !c.unit.stunned() && free > 0 {
+        // Its search period runs on (2BB14B0).
+        if !c.unit.blocks_none() && free > 0 {
             let blocks = c.blocks;
             let mut candidates: Vec<_> = self
                 .enemies()
@@ -89,6 +89,7 @@ impl BattleController {
                         && self.valid_target(enemy)
                         // Enemy.hasCombat 2B7BA98, of the current mode.
                         && e.unit.slots().combat.is_some()
+                        && !e.unit.has(Flag::BlockFree)
                         && e.ground;
                     blockable.then(|| Candidate {
                         uid: self.instance_uid(enemy),
@@ -125,7 +126,7 @@ impl BattleController {
         });
     }
     pub(super) fn release(&mut self, enemy: InstanceId) {
-        if let Some(id) = self.enemy_mut(enemy).blocker.take() {
+        if let Some(id) = self.enemy_mut(enemy).unblock() {
             self.character_mut(id).blocked.retain(|&e| e != enemy);
             self.record(Event::Unblock {
                 uid: self.instance_uid(id),

@@ -1,6 +1,6 @@
 use super::{BattleController, Reason};
 use crate::engine::{
-    EnemyState, Fp, InstanceId, ObjectPtr, Panel, Routine, Step, wait_for_fixed_seconds_fp,
+    EnemyState, Flag, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
     wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
@@ -46,8 +46,8 @@ impl BattleController {
         if !self.valid_target(id) {
             return;
         }
-        // Character.OnTick 2B68DB4–CC follows the flag, not the state.
-        if self.unit(id).stunned() {
+        // Character.OnTick 2B68DA4–CC follows the flags, not the state.
+        if self.unit(id).blocks_none() {
             self.release_all(id);
         }
         if due(&mut self.character_mut(id).search_in) {
@@ -77,6 +77,10 @@ impl BattleController {
             self.act(id, entered);
         }
         self.tick_entity(id);
+        // 2B8D5D8-F0.
+        if self.valid_target(id) && self.unit(id).has(Flag::BlockFree) {
+            self.release(id);
+        }
         // Entity.FinishMe does nothing for a finished one (27BE3FC).
         if sample.reached_exit && self.enemy(id).state().is_some() {
             self.finish_me(id, Reason::ReachExit);
@@ -205,8 +209,7 @@ impl BattleController {
                             battle.launch(id, target, shot, time);
                         }
                         Some(Hit::Strike) => {
-                            let atk = Fp::from_raw(unit.panel.0[Panel::ATK]);
-                            battle.settle(uid, target, atk, DamageType::Physical);
+                            battle.settle(uid, target, unit.atk(), DamageType::Physical);
                         }
                         None => {}
                     }
@@ -328,17 +331,24 @@ impl BattleController {
     ) {
         let uid = self.instance_uid(target);
         let before = self.unit(target).hp.raw_value();
-        let (amount, delta) = self.unit_mut(target).settle(atk, damage);
+        let settled = self.unit_mut(target).settle(atk, damage);
         let after = self.unit(target).hp.raw_value();
         self.die_at_zero(target);
         self.record(Event::Damage {
             uid,
             source,
             before,
-            amount: amount.raw_value(),
-            delta: delta.raw_value(),
+            amount: settled.calculated.raw_value(),
+            delta: settled.change.raw_value(),
             after,
         });
+        if let Some(reason) = settled.cancelled {
+            self.record(Event::Cancel {
+                uid,
+                source,
+                reason: reason as i32,
+            });
+        }
     }
     /// SetHpInternal 27BD378 ends a unit whose HP it sets to zero.
     pub(super) fn die_at_zero(&mut self, id: InstanceId) {

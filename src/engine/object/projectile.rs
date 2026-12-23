@@ -1,12 +1,13 @@
 use super::*;
-use crate::engine::{Fp, Panel};
+use crate::engine::Fp;
 use crate::entity::{DamageType, Shot};
 use crate::math::{EPS, round4, within};
 
 #[derive(Clone, Copy)]
 pub(super) struct Projectile {
-    source: u32,
+    source: ObjectPtr,
     target: ObjectPtr,
+    /// That of the source at the launch, for a hit after it has been recycled.
     atk: Fp,
     speed: f32,
     damage: DamageType,
@@ -146,15 +147,14 @@ impl BattleController {
         time: f32,
     ) {
         let source = self.instance_uid(owner);
-        let atk = Fp::from_raw(self.unit(owner).panel.0[Panel::ATK]);
         let unit = self.unit(owner);
         let muzzle = self.mount(owner, shot.muzzle.point(time, unit.back, unit.left));
         let position = muzzle.map(round4);
         let destination = self.hit_point(target);
         let p = Projectile {
-            source,
+            source: ObjectPtr::new(self, owner),
             target: ObjectPtr::new(self, target),
-            atk,
+            atk: unit.atk(),
             speed: shot.speed,
             damage: shot.damage,
             arc: ArcMotion::new(&shot, muzzle, destination),
@@ -198,7 +198,11 @@ impl BattleController {
         self.record(Event::ProjReached { uid });
         let hit = target.filter(|&t| self.valid_target(t));
         if let Some(t) = hit {
-            self.settle(p.source, t, p.atk, p.damage);
+            // The current ATK of a source that still is an object, dead or not (3222780-322284C,
+            // 325DB40-DC2C). For one that is not, the modifier has a null source, whose UID is 0.
+            let source = p.source.lock(self);
+            let atk = source.map_or(p.atk, |id| self.unit(id).atk());
+            self.settle(p.source.instance_uid(self), t, atk, p.damage);
         }
         self.record(Event::ProjStop { uid });
         self.record(Event::ProjRecycle { uid });

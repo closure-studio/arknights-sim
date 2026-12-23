@@ -260,6 +260,8 @@ fn frame_attributes(data: Field<'_>, absent: Attributes) -> Result<Attributes> {
             a[slot] = fp_value(&value)?;
         }
     }
+    let immune = data.get("stunImmune")?;
+    immune.require(!immune.bool()?, "require false on a character")?;
     Ok(a)
 }
 
@@ -551,6 +553,7 @@ pub(super) struct EnemyRow<'a> {
     pub(super) not_count_in_total: Option<bool>,
     pub(super) range_radius: Option<f32>,
     pub(super) block_volume: Option<i32>,
+    pub(super) stun_immune: Option<bool>,
     pub(super) attributes: [Option<f32>; Panel::LEN],
     // These have no `m_defined`: an empty one leaves the earlier layer as it is.
     pub(super) talent: Field<'a>,
@@ -581,6 +584,7 @@ impl<'a> EnemyRow<'a> {
             not_count_in_total: defined(o.member("notCountInTotal", database)?, Field::bool)?,
             range_radius: defined(Some(o.get("rangeRadius")?), fp_value)?,
             block_volume: defined(a.member("blockVolume", database)?, Field::int)?,
+            stun_immune: defined(Some(a.get("stunImmune")?), Field::bool)?,
             attributes,
             talent: o.get("talentBlackboard")?,
             skills: o.get("skills")?,
@@ -588,7 +592,7 @@ impl<'a> EnemyRow<'a> {
         };
         a.ignore(&[
             "spRecoveryPerSec",
-            "stunImmune",
+            // Each hides one flag or combination that no buff here can have.
             "silenceImmune",
             "sleepImmune",
             "frozenImmune",

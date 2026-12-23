@@ -1,5 +1,6 @@
+use super::buff_tests::flagged;
 use super::*;
-use crate::engine::{InstanceId, Panel};
+use crate::engine::{Flag, InstanceId, Panel};
 use crate::entity::{BattleSide, Character, Order, Reach, Rules, Selector, TargetSide, TriggerId};
 use crate::stage::level::{Action, ActionKind, Fragment};
 use crate::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData};
@@ -270,6 +271,16 @@ fn whatever_cannot_be_blocked_uses_no_capacity_even_for_one_search() {
             advance_until(&mut battle, |b| targets(b, ranged).contains(&decoy));
         }
     }
+    // Nor does one with the flag, which is shot like any other.
+    let mut battle = start(mixed(BattleSide::Enemy));
+    let ([decoy, enemy], [_, ranged]) = uids(&mut battle);
+    let id = find(&battle, DECOY).unwrap();
+    let free = flagged("free", Flag::BlockFree);
+    battle.add_buff(id, None, free).unwrap();
+    advance_until(&mut battle, |b| !blocked(b).is_empty());
+    assert_eq!(blocked(&battle), [enemy]);
+    assert_eq!(battle.fixed_frame_cnt(), alone.fixed_frame_cnt());
+    advance_until(&mut battle, |b| targets(b, ranged).contains(&decoy));
 }
 
 #[test]
@@ -475,6 +486,54 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
     let mut air = all;
     air.rules.air_first = true;
     assert_eq!(b.select(operator, &air), Some(decoy));
+}
+
+#[test]
+fn a_search_leaves_out_who_is_invincible_and_a_heal_who_is_heal_free() {
+    let (battle, [operator, other], [decoy, enemy]) = four();
+    let everyone = circle(100.);
+    let mut heal = circle(100.);
+    heal.rules.side = TargetSide::Same;
+    heal.rules.order = Order::LowestHpRatio;
+    let with = |flag, on: &[InstanceId]| {
+        let mut b = battle.clone();
+        for id in [operator, other, enemy] {
+            b.unit_mut(id).hp = Fp::from(1);
+        }
+        b.unit_mut(decoy).side = BattleSide::Enemy;
+        for &id in on {
+            b.add_buff(id, None, flagged("flag", flag)).unwrap();
+        }
+        b
+    };
+    // Another side is asked by isTargetFree (27B5278), the own one by isHiddenToAlly (27B592C). The
+    // decoy, at full HP, is no one to heal.
+    let b = with(Flag::Stunned, &[operator, other, enemy]);
+    assert_eq!(b.select(enemy, &everyone), Some(other));
+    assert_eq!(b.select(enemy, &heal), Some(enemy));
+    let b = with(Flag::Invincible, &[other, enemy]);
+    assert_eq!(b.select(enemy, &everyone), Some(operator));
+    assert_eq!(b.select(enemy, &heal), None);
+    // The flag of 2B25820 counts for a heal only, and blocking asks for neither.
+    let b = with(Flag::HealFree, &[other, enemy]);
+    assert_eq!(b.select(enemy, &everyone), Some(other));
+    assert_eq!(b.select(enemy, &heal), None);
+    let b = with(Flag::BlockFree, &[other, enemy]);
+    assert_eq!(b.select(enemy, &everyone), Some(other));
+    assert_eq!(b.select(enemy, &heal), Some(enemy));
+
+    // Of those it holds, an operator takes the first that is not invincible (2AC6464, 2ABDF1C); with
+    // none left it searches its range, which has the same rule.
+    let mut held = circle(0.);
+    held.rules.blocked_first = true;
+    let pick = |flag, on: &[InstanceId]| {
+        let mut b = with(flag, on);
+        b.character_mut(operator).blocked = vec![decoy, enemy];
+        b.select(operator, &held)
+    };
+    assert_eq!(pick(Flag::HealFree, &[decoy]), Some(decoy));
+    assert_eq!(pick(Flag::Invincible, &[decoy]), Some(enemy));
+    assert_eq!(pick(Flag::Invincible, &[decoy, enemy]), None);
 }
 
 #[test]

@@ -12,7 +12,7 @@ fn begin(data: &GameData) -> BattleController {
     replay::recorded(Arc::new(run), 0)
 }
 
-fn adding(key: &str, attribute: Attribute, value: f32) -> Buff {
+pub(super) fn adding(key: &str, attribute: Attribute, value: f32) -> Buff {
     Buff {
         key: key.into(),
         lifetime: None,
