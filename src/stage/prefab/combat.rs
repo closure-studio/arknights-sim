@@ -292,6 +292,8 @@ impl Play {
                 cap: own_cap,
             }));
         };
+        // No operator has an end animation then, so the buff of its skill may change the attack time,
+        // which `add_buff` refuses with one.
         if character || behaviours.next().is_some() {
             return Err((
                 "NoPreOneshotAnimation",
@@ -736,6 +738,8 @@ impl FighterData {
                 ("_blockMode", 0),
                 ("_ignoreBlockMode", 0),
                 ("_useSpecificDeadAnim", 0),
+                // It lets a UnitDataFlowConfig change the skill row (2B5FD20-6C, 2A56E88).
+                ("_preprocessData", 0),
             ]);
             flags.map_err(own)?;
             self.deployment = deployment(&c.data)?;

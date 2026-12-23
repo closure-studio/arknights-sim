@@ -50,6 +50,10 @@ impl BattleController {
         self.record(Event::Skill { uid, sp });
     }
 
+    fn stop_sp(&mut self, id: InstanceId) {
+        self.skill(id).expect("only a skill is cast").stop();
+    }
+
     /// BasicSkill.Tick 2A56FA8, which ends the update of an operator, in BORN and in STUN too.
     pub(super) fn tick_skill(&mut self, id: InstanceId) {
         let c = self.character_mut(id);
@@ -121,6 +125,7 @@ impl BattleController {
     fn replace_attack(&mut self, id: InstanceId, by: Replacement) {
         self.pay(id);
         self.unit_mut(id).replace_attack(by);
+        self.stop_sp(id);
     }
 
     /// The end of a cast of `ability` for the skill of its operator, once its cooldown is settled.
@@ -189,6 +194,7 @@ impl BattleController {
         );
         self.buff_cast(id).start(routine);
         self.pay(id);
+        self.stop_sp(id);
         true
     }
 

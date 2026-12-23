@@ -3,9 +3,10 @@ use super::buff_tests::{buff, flagged, stunning};
 use super::side_tests::{DATA, advance_until, events, start};
 use super::*;
 use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, Panel, TickEvent};
-use crate::entity::DamageType;
-use crate::stage::{Input, Operation};
+use crate::entity::{AbilityId, Casting, DamageType, Replacement};
+use crate::stage::{Input, Operation, SpSource};
 use crate::trace::{Header, Trace};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 const BUBBLE: &str = "char_381_bubble";
 const CROISSANT: &str = "char_201_moeshd";
@@ -925,6 +926,40 @@ fn only_a_hit_that_counts_gives_sp() {
     assert_eq!(hit(DamageType::Physical, 300, Some(Flag::Invincible)), 0);
     assert_eq!(hit(DamageType::Physical, 0, None), 0);
     assert_eq!(hit(DamageType::Heal, 300, None), 0);
+}
+
+/// Hung with an increment that is no whole point, which no exported row has.
+#[test]
+fn a_hit_gives_the_increment_of_the_row() {
+    let mut b = alone(HUNG, &[], |run| {
+        let skill = run.squad[0].skill.as_mut().unwrap();
+        skill.sp.increment = Fp::from_float(1.5);
+    });
+    run_to(&mut b, 40);
+    let id = only(&b);
+    for total in [6_442_450_944, 12_884_901_888, 19_327_352_832, 6 << 32] {
+        b.settle(None, id, Fp::from(300), DamageType::Physical);
+        assert_eq!(sp(&b, id), total);
+    }
+}
+
+/// OnCastSucceed 2A5271C sets the flag, once DoCast has paid and registered the replacement (2A4EECC,
+/// 2A4EEF4). An ability that cannot be registered stops the engine in between.
+#[test]
+fn the_payment_comes_before_the_registration_and_the_stop_after_it() {
+    let mut b = replaced(1502);
+    let id = unit(&b, 607);
+    assert_eq!(sp(&b, id), 5 << 32);
+    skill(&mut b, id).cast = Casting::Attack(Replacement {
+        ability: AbilityId(usize::MAX),
+        trigger: None,
+    });
+    let attack = AssertUnwindSafe(|| b.before_attack(id, AbilityId(0), id));
+    assert!(catch_unwind(attack).is_err());
+    assert!(b.unit(id).replacement.is_none());
+    assert_eq!(sp(&b, id), 0);
+    b.gain_sp(id, SpSource::Attack);
+    assert_eq!(sp(&b, id), 1 << 32);
 }
 
 /// Hung alone since F1. His trigger searches in F2 and every third update from then on.

@@ -662,20 +662,28 @@ fn a_no_pre_animation_plays_its_long_clip_only_on_entering_combat() {
     }
 }
 
-/// `record` with a NoPreOneshotAnimation next to its RangedAttack, over the clips it has.
+/// The shooter with a NoPreOneshotAnimation next to its RangedAttack, over the clips it has.
 fn shooting_no_pre() -> Value {
-    let mut record = record("enemy", NCBOW);
+    no_pre(record("enemy", NCBOW), RANGED, ["Attack", "Combat", ""])
+}
+
+/// `record` with a NoPreOneshotAnimation next to its only ability of `class`. It plays the first two
+/// `keys`, and the last one after them.
+pub(super) fn no_pre(mut record: Value, class: &str, keys: [&str; 3]) -> Value {
     let mut objects = self::record("enemy", DEMON);
     let mut objects = objects.as_array_mut().unwrap().drain(..);
     let mut behaviour = objects.find(|o| o[1] == NO_PRE).unwrap();
     let list = record.as_array_mut().unwrap();
-    let at = list.iter().position(|o| o[1] == RANGED).unwrap();
+    let at = list.iter().position(|o| o[1] == class).unwrap();
     *field(&mut list[at], "_animKey") = json!("");
     let owner = list[at][2][0].clone();
     *field(&mut behaviour, "m_GameObject") = owner.clone();
-    *field(&mut behaviour, "_animWithPre") = json!("Attack");
-    *field(&mut behaviour, "_animNoPre") = json!("Combat");
-    *field(&mut behaviour, "_endAnim") = json!("");
+    for (name, key) in ["_animWithPre", "_animNoPre", "_endAnim"]
+        .into_iter()
+        .zip(keys)
+    {
+        *field(&mut behaviour, name) = json!(key);
+    }
     let link = json!([behaviour[0]]);
     let object = list.iter_mut().find(|o| o[0] == owner[1]).unwrap();
     let links = object[2][0].as_array_mut().unwrap();

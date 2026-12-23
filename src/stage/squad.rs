@@ -242,7 +242,7 @@ fn operator(
     let mut skill_attack = None;
     if let Some(SkillConfig { sp, cast }) = &unit.skill {
         let slot = Panel::SP_RECOVERY_PER_SEC;
-        panel.0[slot] = Panel::clamp(slot, sp.increment).raw_value();
+        panel.0[slot] = Panel::clamp(slot, sp.rate()).raw_value();
         match cast {
             SkillCast::Buff(BuffCast { mode: None, .. }) => {}
             &SkillCast::Buff(BuffCast {

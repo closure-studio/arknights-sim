@@ -254,6 +254,7 @@ fn an_operator_field_that_a_run_does_not_execute_is_refused_by_name() {
         ("_blockMode", json!(1)),
         ("_ignoreBlockMode", json!(1)),
         ("_useSpecificDeadAnim", json!(1)),
+        ("_preprocessData", json!(1)),
         ("_occupiedRemainingCharacterCnt", json!(2)),
         ("_buildCondition.buildableType", json!(0)),
         ("_buildCondition.buildableType", json!(4)),

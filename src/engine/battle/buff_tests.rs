@@ -124,11 +124,7 @@ fn modified_attributes_keep_to_their_native_limits() {
         assert_eq!(playback.period.raw_value(), period);
         assert!(b.remove_buff(slow));
     }
-    let hit = |b: &BattleController, damage| {
-        let mut unit = b.unit(id).clone();
-        unit.settle(unit.calculate(Fp::from(100), damage), damage)
-            .calculated
-    };
+    let hit = |b: &BattleController, damage| -b.unit(id).calculate(Fp::from(100), damage);
     let floor = Fp::from(100) * Fp::from_float(0.05);
     for (key, change, physical, arts) in [
         ("more", 1e6, floor, floor),

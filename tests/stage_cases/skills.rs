@@ -3,7 +3,7 @@
 use crate::common::{
     ID, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SKILLS, SLIME, export, fnv1a64, replay,
 };
-use crate::slots::{RANG, SPOT, input};
+use crate::slots::{MELEE, RANG, SPOT, input, no_pre};
 use crate::unit_modes::{edited, exported, field, mode0, read, record, squad_cut};
 use arknights_sim::engine::{
     Attribute, BattleController, Buff, Fp, Modifier, Operation as Op, Phase,
@@ -470,6 +470,36 @@ fn a_replacement_row_or_prefab_that_no_battle_executes_is_refused_by_its_field()
     }
 }
 
+/// An end animation can start before the event of the attack once a buff changes the attack time, which
+/// `add_buff` refuses. No buff of a skill can do that: an operator with one does not load, whether the
+/// attack is that of a mode or of its skill.
+#[test]
+fn an_end_animation_after_the_attack_of_an_operator_is_refused() {
+    let ends = |record, class| no_pre(record, class, ["Attack", "Attack", "Idle"]);
+    let spot = member(SPOT, 0, 0, 1);
+    let time = |m: &Modifier| m.attribute == Attribute::BaseAttackTime;
+    let SkillCast::Buff(cast) = assemble(&MIRROR, &PREFABS, &spot).skill.unwrap().cast else {
+        panic!("Spot casts a buff");
+    };
+    assert!(cast.mode == Some(1) && cast.buff.modifiers.iter().any(time));
+    let rule = "NoPreOneshotAnimation: require at most one, on an enemy";
+    for class in [MELEE, "Torappu.Battle.Abilities.RangedHeal"] {
+        let r = ends(record("character", SPOT), class);
+        let (_root, prefabs) = edited(&[SLIME, SABER], "character", SPOT, &r);
+        let error = load(&MIRROR, &prefabs, &spot).err().unwrap();
+        let expected = format!("{SPOT}._attack.{rule}");
+        assert!(error.contains(&expected), "{class}\n{error}");
+    }
+    let r = ends(
+        record("skill", SHOT),
+        "Torappu.Battle.Abilities.RangedAttack",
+    );
+    let (_root, prefabs) = edited(&[SLIME, SABER], "skill", SHOT, &r);
+    let field =
+        format!("{SHOT} level 1 prefab {SHOT} Torappu.Battle.Abilities.NoPreOneshotAnimation");
+    refused(&MIRROR, &prefabs, &member(STEWARD, 0, 0, 1), &field);
+}
+
 /// The scale is a factor of each ability, and the entry `duration` of a row, 0, is no cooldown.
 #[test]
 fn the_scale_of_a_replacement_defaults_to_one() {
@@ -585,6 +615,14 @@ fn the_skill_sets_the_sp_rate_of_the_panel() {
         let (_root, data) = row(|level| level["spData"]["increment"] = json!(increment));
         assert_eq!(rate(&data, &member(SPOT, 0, 0, 1)), raw);
         assert_eq!(rate(&data, &member(SPOT, 0, -1, 0)), 1 << 32);
+    }
+    // Static evidence only, 452BB78-BD4 and 27BCC24-84: an increment for an event is no rate.
+    for (character, skill) in [(HUNG, MEND), (STEWARD, SHOT)] {
+        let (_root, data) = row_of(skill, |level| level["spData"]["increment"] = json!(1.5));
+        let m = member(character, 0, 0, 1);
+        let config = assemble(&data, &PREFABS, &m).skill.unwrap();
+        assert_eq!(config.sp.increment.raw_value(), 6_442_450_944);
+        assert_eq!(rate(&data, &m), 1 << 32, "{character}");
     }
 }
 

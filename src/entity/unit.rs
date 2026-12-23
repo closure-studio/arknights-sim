@@ -140,15 +140,6 @@ pub(crate) enum Cancel {
     None = 0,
     Unhurtable = 1,
 }
-/// What a hit did to its target.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Settled {
-    /// The amount by the formula, whatever became of it.
-    pub calculated: Fp,
-    /// How much of it changed the HP: positive for a heal.
-    pub change: Fp,
-    pub cancelled: Option<Cancel>,
-}
 
 /// BObject.sideType: one side, never a selector or block mask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,26 +199,24 @@ impl Unit {
             DamageType::Heal => atk,
         }
     }
-    /// Entity.ApplyModifier 27A9F3C, for a unit that is alive and the `change` that
-    /// [`Self::calculate`] gives.
-    pub fn settle(&mut self, change: Fp, damage: DamageType) -> Settled {
+    /// Why Entity.ApplyModifier 27A9F3C leaves the HP of a unit that is alive alone, if it does, for
+    /// the `change` that [`Self::calculate`] gives.
+    pub fn cancels(&self, change: Fp, damage: DamageType) -> Option<Cancel> {
         // OnTakeHeal 27C1908-34, OnTakeDamage 27C4670-94.
-        let cancelled = match damage {
+        match damage {
             _ if change.near(Fp::from(0)) => Some(Cancel::None),
             DamageType::Heal => self.has(Flag::HealFree).then_some(Cancel::None),
             DamageType::Physical | DamageType::Arts => {
                 self.has(Flag::Invincible).then_some(Cancel::Unhurtable)
             }
-        };
+        }
+    }
+    /// DoApplyModifier 27C2754, for a `change` that nothing cancels. Returns how much of it the HP
+    /// took: positive for a heal.
+    pub fn take(&mut self, change: Fp) -> Fp {
         let before = self.hp;
-        if cancelled.is_none() {
-            self.set_hp(before + change);
-        }
-        Settled {
-            calculated: change.max(-change),
-            change: self.hp - before,
-            cancelled,
-        }
+        self.set_hp(before + change);
+        self.hp - before
     }
     /// The part of Entity.alive that asks for HP (27AEF5C). It is more than what kills: exactly the
     /// tolerance is neither dead nor alive.
@@ -601,10 +590,7 @@ mod tests {
         let mut u = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
         for (residue, expected) in [(42_949, 0), (42_950, 42_950)] {
             u.hp = Fp::from(1) + Fp::from_raw(residue);
-            u.settle(
-                u.calculate(Fp::from(1), DamageType::Physical),
-                DamageType::Physical,
-            );
+            u.take(u.calculate(Fp::from(1), DamageType::Physical));
             assert_eq!(u.hp, Fp::from_raw(expected));
         }
     }
@@ -614,10 +600,7 @@ mod tests {
         panel.0[Panel::HP] = Fp::from(1200).raw_value();
         panel.0[Panel::RES] = Fp::from(30).raw_value();
         let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
-        unit.settle(
-            unit.calculate(Fp::from(500), DamageType::Arts),
-            DamageType::Arts,
-        );
+        unit.take(unit.calculate(Fp::from(500), DamageType::Arts));
         assert_eq!(unit.hp.raw_value(), 3_650_722_235_200);
     }
     #[test]
@@ -629,16 +612,11 @@ mod tests {
         let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Ally, None);
         unit.hp = Fp::from(500);
         let (atk, missing) = (Fp::from(464), Fp::from(36));
-        for (change, hp) in [(atk, 964), (missing, 1000), (Fp::from(0), 1000)] {
-            let expected = Settled {
-                calculated: atk,
-                change,
-                cancelled: None,
-            };
-            assert_eq!(
-                unit.settle(unit.calculate(atk, DamageType::Heal), DamageType::Heal),
-                expected
-            );
+        for (taken, hp) in [(atk, 964), (missing, 1000), (Fp::from(0), 1000)] {
+            let change = unit.calculate(atk, DamageType::Heal);
+            assert_eq!(change, atk);
+            assert_eq!(unit.cancels(change, DamageType::Heal), None);
+            assert_eq!(unit.take(change), taken);
             assert_eq!(unit.hp, Fp::from(hp));
         }
     }
@@ -650,15 +628,12 @@ mod tests {
         let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
         let floor = Fp::from_raw(27_917_287_840);
         let mut hit = |atk| {
-            let settled = unit.settle(
-                unit.calculate(Fp::from(atk), DamageType::Physical),
-                DamageType::Physical,
-            );
-            assert_eq!(settled.cancelled, None);
-            (settled.calculated, settled.change)
+            let change = unit.calculate(Fp::from(atk), DamageType::Physical);
+            assert_eq!(unit.cancels(change, DamageType::Physical), None);
+            (change, unit.take(change))
         };
-        assert_eq!(hit(130), (floor, -floor));
-        assert_eq!(hit(400), (Fp::from(173), floor - Fp::from(10)));
+        assert_eq!(hit(130), (-floor, -floor));
+        assert_eq!(hit(400), (Fp::from(-173), floor - Fp::from(10)));
         assert_eq!(unit.hp, Fp::from(0));
     }
 }

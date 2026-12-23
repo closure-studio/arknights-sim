@@ -20,11 +20,21 @@ pub struct SpConfig {
     /// The SP at each deployment.
     pub initial: i32,
     pub source: SpSource,
-    /// SP for each event of the source. It also replaces the operator's own rate per second, whatever
-    /// the source (27BCC18-84, 452BDC8).
+    /// SP for each second, or for each event of another source.
     pub increment: Fp,
     /// Whether SP comes in while the skill affects its operator.
     pub recovers_during_effect: bool,
+}
+
+impl SpConfig {
+    /// The SP per second in the panel of the operator, whose own rate it replaces. It is 1 for a skill
+    /// that gets none for the time (452BB78-BD4, 27BCC24-84).
+    pub(super) fn rate(&self) -> Fp {
+        match self.source {
+            SpSource::Time => self.increment,
+            SpSource::Attack | SpSource::Hit => Fp::from(1),
+        }
+    }
 }
 
 /// What gives SP: the bits of SpType.

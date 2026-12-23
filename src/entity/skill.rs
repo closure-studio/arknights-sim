@@ -11,8 +11,8 @@ pub(crate) struct Skill {
     /// SpController +40: one SP for each expiry, whatever the rate (27C67AC).
     recovery: Timer,
     /// Whether the skill holds the flag SP_RECOVER_STOPPED (BasicSkill +C8), which every gain asks
-    /// for (27C6484, 27C684C). It comes with the payment (2A527CC) and is brought up to date only by
-    /// [`Self::update_recovery`].
+    /// for (27C6484, 27C684C). Only [`Self::stop`] and [`Self::update_recovery`]
+    /// change it.
     stopped: bool,
     pub cast: Casting,
 }
@@ -92,12 +92,16 @@ impl Skill {
             self.sp = (self.sp + self.config.increment).min(self.cost());
         }
     }
-    /// BasicSkill.ReduceSp 2A52138 and OnCastSucceed 2A5271C. Returns the SP before.
+    /// BasicSkill.ReduceSp 2A52138. Returns the SP before.
     pub fn pay(&mut self) -> Fp {
         let before = self.sp;
         self.sp = before - self.cost();
-        self.stopped = !self.config.recovers_during_effect;
         before
+    }
+    /// BasicSkill.OnCastSucceed 2A5271C, the last step of a cast: it has been paid for and, if it
+    /// replaces an attack, is registered (2A4EECC-2A4EEF4).
+    pub fn stop(&mut self) {
+        self.stopped = !self.config.recovers_during_effect;
     }
     /// ReplacementSkill._RecoverSp 2A705EC, which no flag stops: the whole cost is the maximum.
     pub fn refund(&mut self) {

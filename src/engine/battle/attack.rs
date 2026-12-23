@@ -397,10 +397,14 @@ impl BattleController {
             }
         }
         let source = source.map_or(0, |id| self.instance_uid(id));
-        let settled = self.unit_mut(target).settle(change, damage);
-        // Native gives them before it writes the HP (27C46DC, 27C2754), so for the last hit as well.
-        if damage != DamageType::Heal && settled.cancelled.is_none() {
-            self.gain_sp(target, SpSource::Hit);
+        let cancelled = self.unit(target).cancels(change, damage);
+        let mut taken = Fp::from(0);
+        if cancelled.is_none() {
+            // OnTakeDamage 27C46DC, before the HP is written: for the last hit as well.
+            if damage != DamageType::Heal {
+                self.gain_sp(target, SpSource::Hit);
+            }
+            taken = self.unit_mut(target).take(change);
         }
         let after = self.unit(target).hp.raw_value();
         self.die_at_zero(target);
@@ -408,11 +412,11 @@ impl BattleController {
             uid,
             source,
             before,
-            amount: settled.calculated.raw_value(),
-            delta: settled.change.raw_value(),
+            amount: change.max(-change).raw_value(),
+            delta: taken.raw_value(),
             after,
         });
-        if let Some(reason) = settled.cancelled {
+        if let Some(reason) = cancelled {
             self.record(Event::Cancel {
                 uid,
                 source,
