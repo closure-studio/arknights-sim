@@ -1,4 +1,4 @@
-use super::{BattleController, InstanceId};
+use super::{BattleController, InstanceId, PlayerSide};
 
 /// Trace boundaries in BattleController.OnTick (RVA 0x26D921C).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +68,8 @@ impl BattleController {
         callback(self, TickEvent::Phase(Phase::Clock));
         self.tick_tweens();
         callback(self, TickEvent::Phase(Phase::ActivePlayers));
-        if self.game().is_some() {
+        // Only for m_sortedActivePlayers (0x26D946C, 0x26D950C). The one deck is that of Default.
+        if self.game().is_some() && !self.inactive_players.contains(&PlayerSide::Default) {
             self.update_player();
         }
         callback(self, TickEvent::Phase(Phase::ObjectFixedUpdate));

@@ -5,7 +5,7 @@ use crate::common::{
 use crate::modes::{add, object};
 use crate::slots::{BAIT, NCBOW, arena};
 use crate::unit_modes::{YOKAI, edited, field, mode0, record};
-use arknights_sim::engine::BattleController;
+use arknights_sim::engine::{BattleController, PlayerSide};
 use arknights_sim::stage::{
     GameData, GridPosition, Input, Member, Operation, PrefabData, Run, UnitRef,
 };
@@ -213,6 +213,26 @@ fn ready_precedes_retries_and_refunds_use_live_redeploy_cost() {
             (97, -14)
         ]
     );
+}
+
+/// OnTick 26D94EC-26D9560 passes over an inactive player, but not his operations (26D9618).
+#[test]
+fn a_card_waits_only_in_the_frames_of_an_active_player() {
+    let mut cut = FIXTURE.clone();
+    let frames = &mut cut[CHARS][RANG]["phases"][0]["attributesKeyFrames"];
+    for frame in frames.as_array_mut().unwrap() {
+        frame["data"]["respawnTime"] = json!(1);
+    }
+    let input = input(&[RANG], &[(1, 0, 1), (2, 1, 1), (3, 0, 1)]);
+    for (inactive, ready) in [(vec![], 33), (vec![2, 10, 11, 12, 13, 14, 33], 39)] {
+        let run = run(&cut, &input, &PREFABS).unwrap();
+        let mut b = recorded(Arc::new(run), 0);
+        for frame in 1..=40 {
+            b.mark_player_active(PlayerSide::Default, !inactive.contains(&frame));
+            advance_to(&mut b, frame);
+        }
+        assert_eq!(changes(&b), [(1, -7), (2, 3), (ready, -10)]);
+    }
 }
 
 #[test]

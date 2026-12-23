@@ -2,7 +2,7 @@ use super::ability_tests::{SPOT, captured_battle, input};
 use super::buff_tests::{buff, flagged, stunning};
 use super::side_tests::{DATA, advance_until, events, start};
 use super::*;
-use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, Panel, TickEvent};
+use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, Panel, PlayerSide, TickEvent};
 use crate::entity::{AbilityId, Casting, DamageType, Replacement};
 use crate::stage::{Input, Operation, SpSource};
 use crate::trace::{Header, Trace};
@@ -618,6 +618,32 @@ fn launches(b: &BattleController, uid: u32, frame: u32) -> Vec<(u32, &str)> {
     records
         .filter_map(|r| Some((launch(r)?, word(key(&r.event)))))
         .collect()
+}
+
+/// The SP of an operator, the cost and the cards all stand still in a frame of an inactive player
+/// (29D63F4, 26D94EC, 26D9560). Static evidence only: no capture has one.
+#[test]
+fn an_inactive_player_gets_neither_cost_nor_sp() {
+    let mut input = input(&[(SPOT, 150, (2, 2), 1), ("char_503_rang", 361, (1, 2), 1)]);
+    (input.squad[0].skill, input.squad[0].skill_level) = (0, 1);
+    let (data, prefabs) = &*DATA;
+    let mut b = start(Run::load(data, "main_00-01", prefabs, &input).unwrap());
+    // Another side has no part in it.
+    b.mark_player_active(PlayerSide::SideA, false);
+    run_to(&mut b, 179);
+    let id = only(&b);
+    let seen = |b: &BattleController| {
+        let deployed = b.operators().count();
+        (b.game().unwrap().cost(), sp(b, id) >> 32, deployed)
+    };
+    b.mark_player_active(PlayerSide::Default, false);
+    run_to(&mut b, 180);
+    assert_eq!(seen(&b), (0, 15, 1));
+    b.mark_player_active(PlayerSide::Default, true);
+    for (frame, expected) in [(181, (1, 16, 1)), (361, (6, 22, 1)), (362, (0, 22, 2))] {
+        run_to(&mut b, frame);
+        assert_eq!(seen(&b), expected, "F{frame}");
+    }
 }
 
 /// `settled55`, `time55` and the payments of 80-p55 battle 2: every change of the SP of the three. A
