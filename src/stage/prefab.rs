@@ -66,6 +66,7 @@ pub struct PrefabData {
     shots: BTreeMap<String, combat::Flight>,
     units: BTreeMap<String, std::result::Result<Graph, ReferenceError>>,
     fighters: BTreeMap<String, FighterData>,
+    modules: BTreeMap<String, ModulePart>,
     manifest: PathBuf,
     /// No verdict for a broken reference, which `units` holds.
     enemies: BTreeMap<String, Record<Option<EnemyVerdict>>>,
@@ -129,7 +130,7 @@ use combat::FighterData;
 pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
 pub(in crate::stage) use skill::{AttackSkill, Broken, Change, SkillKind, SkillPrefab, Template};
-pub(in crate::stage) use talent::{PassivePrefab, TalentPrefab};
+pub(in crate::stage) use talent::{ModulePart, PassivePrefab, TalentPrefab};
 impl PrefabData {
     pub fn open(dir: &Path) -> Result<Self> {
         let mut data = Self {
@@ -143,6 +144,7 @@ impl PrefabData {
             shots: BTreeMap::new(),
             units: BTreeMap::new(),
             fighters: BTreeMap::new(),
+            modules: BTreeMap::new(),
         };
         let manifest = data.manifest.clone();
         let value = read::json(&manifest)?;
@@ -215,7 +217,8 @@ impl PrefabData {
                 self.assets.insert((asset, key.into()), text);
             }
             RecordKind::Module => {
-                hierarchy(root, schema)?;
+                let part = talent::module_part(&hierarchy(root, schema)?);
+                self.modules.insert(key.into(), part);
             }
             RecordKind::Data(asset) => {
                 self.record_data(asset, key, &file, &value);
@@ -310,7 +313,7 @@ impl PrefabData {
             return Err(unsupported(
                 &self.manifest,
                 id,
-                "require basic character prefab with normalized birth, half refund and default skin",
+                "require basic character prefab with normalized birth, refund within the price and default skin",
             ));
         }
         let slots = self.check_combat(id, mode)?;
@@ -364,6 +367,30 @@ impl PrefabData {
     ) -> &[std::result::Result<TalentPrefab, skill::Broken>] {
         let fighter = self.fighters.get(character);
         fighter.map_or(&[], |fighter| &fighter.talents)
+    }
+
+    /// The buffs of the `_traitAbility` of an operator; none without one.
+    pub(super) fn trait_buffs(&self, character: &str) -> &[PassivePrefab] {
+        let fighter = self.fighters.get(character);
+        fighter.map_or(&[], |fighter| &fighter.trait_buffs)
+    }
+
+    /// What a module part does as the trait of an operator, by its `resKey`.
+    pub(super) fn module_part(&self, key: &str) -> Option<&ModulePart> {
+        self.modules.get(key)
+    }
+
+    /// Every template that the export names in a buff of a trait or a talent of `character`, or of
+    /// any module part.
+    pub(super) fn templates(&self, character: &str) -> impl Iterator<Item = &str> {
+        let talents = self.talents(character).iter().flatten();
+        let talents = talents.flat_map(|talent| {
+            let aura = talent.aura.iter().flatten();
+            talent.passives.iter().chain(&talent.attached).chain(aura)
+        });
+        let parts = self.modules.values().flatten().flatten();
+        let buffs = talents.chain(self.trait_buffs(character)).chain(parts);
+        buffs.map(|buff| &*buff.template)
     }
 
     pub fn enemy_record(&self, key: &str) -> Option<&str> {
@@ -610,7 +637,8 @@ pub(super) struct Rigidbody {
 
 pub(super) enum Kind<'a> {
     Enemy(Enemy),
-    BasicCharacter,
+    /// `_withdrawCostRecoverRatio`.
+    BasicCharacter(f32),
 
     Skeleton(i32, i64),
     MoveController {
@@ -688,10 +716,11 @@ impl<'a> PrefabObject<'a> {
             "Torappu.Battle.Character"
                 if d.flag("_useRealBornTimeFromAnim")? == 0
                     && f32::from_bits(d.bits("m_overrideBornTime")?) <= 0.
-                    && d.bits("_withdrawCostRecoverRatio")? == 0.5f32.to_bits()
+                    && (0. ..=1.)
+                        .contains(&f32::from_bits(d.bits("_withdrawCostRecoverRatio")?))
                     && d.bits("_maxWithdrawCostRatioOfRawCost")? == 1f32.to_bits() =>
             {
-                Kind::BasicCharacter
+                Kind::BasicCharacter(f32::from_bits(d.bits("_withdrawCostRecoverRatio")?))
             }
             "Spine.Unity.SkeletonAnimation" => {
                 let (file, id) = d.get("skeletonDataAsset")?.pointer()?;

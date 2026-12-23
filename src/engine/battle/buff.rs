@@ -1,6 +1,6 @@
 use super::BattleController;
 use crate::engine::{Buff, InstanceId};
-use crate::entity::{Casting, Effect, Finished, Unit};
+use crate::entity::{Casting, DamageType, Effect, Endure, Finished, Unit};
 use crate::stage::{ActiveTalent, Aura, Passive};
 use crate::trace::{Event, token};
 use std::fmt;
@@ -222,6 +222,29 @@ impl BattleController {
         self.new_buff(target, source, passive)
     }
 
+    /// What the trait of an operator puts on it, which is on the field now.
+    pub(super) fn attach_trait(&mut self, id: InstanceId, buffs: &[Passive]) {
+        for passive in buffs {
+            self.new_buff(id, Some(id), passive.clone());
+        }
+    }
+
+    /// BuffContainer.OnPostTrySetHpZero 276BDF4 for the buff `by` of `id`, which has kept the unit
+    /// alive: `next` starts with a heal by the maximum so far (3260210), then its modifiers count, and
+    /// `by` ends (94-p56c #1597955-77).
+    pub(super) fn endure(&mut self, id: InstanceId, by: u32, next: &Endure) {
+        let heal = self.unit(id).max_hp() * next.heal;
+        self.settle(Some(id), id, heal, DamageType::Heal);
+        let passive = Passive {
+            buff: Buff::clone(&next.buff),
+            effect: None,
+            grouped: false,
+        };
+        self.new_buff(id, Some(id), passive);
+        self.end_buff_if(id, |active, _| active == by);
+        self.finish_buffs(id);
+    }
+
     fn new_buff(
         &mut self,
         target: InstanceId,
@@ -245,7 +268,7 @@ impl BattleController {
         unit.retouch(slots);
         self.record_recovery(target, before);
         self.record_buff_on(target, uid, source, key);
-        self.die_at_zero(target);
+        self.settle_zero(target, None);
         uid
     }
 
@@ -305,7 +328,7 @@ impl BattleController {
         let slots = unit.buffs.enable_next();
         unit.retouch(slots);
         self.record_recovery(id, before);
-        self.die_at_zero(id);
+        self.settle_zero(id, None);
         true
     }
 

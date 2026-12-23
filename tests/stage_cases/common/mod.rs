@@ -101,6 +101,9 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
         "evade_physical",
         "airforce_enhance",
         "bubble_t_1",
+        "kill_to_add_cost",
+        "gyuki_e_muso",
+        "gyuki_e_muso[heal]",
     ];
     let templates = used.map(|key| (key.to_owned(), templates[key].take()));
     let templates: Value = templates.into_iter().collect();

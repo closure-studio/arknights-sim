@@ -46,7 +46,7 @@ const RUNS: &[(&str, usize, &[&str])] = &[
     ("71-p54c", 0, &["main_00-01"]),
     // Its battles before are of operators that prefab_data does not have.
     ("80-p55", 2, &["main_01-01"]),
-    ("93-p56b", 0, &["main_01-01"]),
+    ("93-p56b", 0, &["main_01-01", "main_00-04"]),
     ("93-p56b", 3, &["main_01-01", "main_01-01"]),
 ];
 

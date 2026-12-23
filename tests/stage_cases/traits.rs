@@ -1,0 +1,338 @@
+//! The ability that is the trait of an operator, from its own prefab or from that of its module.
+use crate::common::{
+    CHARS, ID, LEVEL, MIRROR, MODULE_LEVELS, MODULES, PREFABS, Root, SABER, SKILLS, SLIME,
+    TEMPLATES, replay,
+};
+use crate::operators::{self, MATOIMARU, PLUME, changes, input};
+use crate::skills::nested;
+use crate::unit_modes::{edited, record};
+use arknights_sim::engine::BattleController;
+use arknights_sim::stage::{GameData, GridPosition, Input, Module, PrefabData, Run};
+use arknights_sim::trace::Event;
+use serde_json::{Value, json};
+use std::sync::{Arc, LazyLock};
+
+const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
+const MODULE: &str = "uniequip_002_gyuki";
+const PART: &str = "gyuki_equip_1_1_p1";
+
+static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
+    let read = |file: &str| {
+        serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
+    };
+    let mut cut = operators::FIXTURE.clone();
+    let (table, skills) = (read(CHARS), read(SKILLS));
+    for id in [MATOIMARU, PLUME] {
+        cut[CHARS][id] = table[id].clone();
+        for slot in table[id]["skills"].as_array().unwrap() {
+            let skill = slot["skillId"].as_str().unwrap();
+            cut[SKILLS][skill] = skills[skill].clone();
+        }
+    }
+    cut[MODULES]["equipDict"][MODULE] = read(MODULES)["equipDict"][MODULE].clone();
+    cut[MODULE_LEVELS][MODULE] = read(MODULE_LEVELS)[MODULE].clone();
+    cut
+});
+
+/// `id` at (phase, level) on the tile where the enemies pass.
+fn at(id: &str, (phase, level): (u32, i32), ops: &[(u32, u8, u32)]) -> Input {
+    let mut input = input(&[id], ops);
+    for operation in &mut input.operations {
+        operation.tile = GridPosition { row: 3, col: 5 };
+    }
+    let member = &mut input.squad[0];
+    (member.phase, member.level) = (phase as _, level as _);
+    input
+}
+
+fn with_module(level: i32) -> Input {
+    let mut input = at(MATOIMARU, (2, 70), &[(1, 0, 1)]);
+    let id = MODULE.into();
+    input.squad[0].module = Some(Module { id, level });
+    input
+}
+
+fn play(cut: &Value, input: &Input, end: u32) -> BattleController {
+    let run = operators::run(cut, input, &PREFABS).unwrap_or_else(|e| panic!("{e}"));
+    let mut battle = replay::recorded(Arc::new(run), 0);
+    replay::advance_to(&mut battle, end);
+    battle
+}
+
+/// The keys of the buffs that start, in order.
+fn started(b: &BattleController) -> Vec<&str> {
+    let records = b.trace().unwrap().iter();
+    let keys = records.filter_map(|r| match &r.event {
+        Event::BuffOn { key, .. } => Some(key.as_str()),
+        _ => None,
+    });
+    keys.collect()
+}
+
+fn refusal(cut: &Value, input: &Input, prefabs: &PrefabData) -> String {
+    let error = operators::run(cut, input, prefabs).err();
+    error.expect("accepted")
+}
+
+/// Her talent comes at the first level of phase 2, the trait of the module at its 40th. The first
+/// skill waits for a cast of the class Heal.
+#[test]
+fn every_build_of_matoimaru_and_plume_loads_with_its_buffs() {
+    const HEAL: &str = "Heal: require only an ActiveBuffAbility";
+    let root = Root::write(&FIXTURE);
+    let data = GameData::open(&root.0).unwrap();
+    let load = |input: &Input| Run::load(&data, ID, &PREFABS, input);
+    let mut builds = 0;
+    for (id, skills, tops) in [(MATOIMARU, 2, &[45, 60, 70][..]), (PLUME, 1, &[40, 55][..])] {
+        for (phase, &top) in tops.iter().enumerate() {
+            for level in [1, top] {
+                for potential in 0..=5 {
+                    let modules = if id == MATOIMARU && phase == 2 && level == top {
+                        4
+                    } else {
+                        1
+                    };
+                    for module in 0..modules {
+                        for skill in -1..skills.min(phase as i32 + 1) {
+                            let ranks = match (skill, phase) {
+                                (-1, _) => 0..=0,
+                                (_, 0) => 1..=4,
+                                (_, 1) => 1..=7,
+                                _ => 1..=if id == MATOIMARU { 10 } else { 7 },
+                            };
+                            for rank in ranks {
+                                let mut input = at(id, (phase as u32, level), &[(1, 0, 1)]);
+                                let member = &mut input.squad[0];
+                                member.potential = potential;
+                                (member.skill, member.skill_level) = (skill, rank);
+                                if module > 0 {
+                                    let id = MODULE.into();
+                                    member.module = Some(Module { id, level: module });
+                                }
+                                let error = load(&input).err().map(|e| e.to_string());
+                                let what = format!("{:?}: {error:?}", input.squad[0]);
+                                match error {
+                                    Some(error) => {
+                                        let heal = id == MATOIMARU && skill == 0;
+                                        assert!(heal && error.contains(HEAL), "{what}");
+                                    }
+                                    None => assert!(id == PLUME || skill != 0, "{what}"),
+                                }
+                                builds += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(builds, 1026);
+
+    for (input, expected) in [
+        (at(PLUME, (0, 1), &[(1, 0, 1)]), &["falco_tr_1"][..]),
+        (at(MATOIMARU, (1, 60), &[(1, 0, 1)]), &[]),
+        (at(MATOIMARU, (2, 1), &[(1, 0, 1)]), &["gyuki_t_1"]),
+        (with_module(1), &["gyuki_t_1", "gyuki_e_muso"]),
+        (with_module(3), &["gyuki_t_1", "gyuki_e_muso"]),
+    ] {
+        assert_eq!(started(&play(&FIXTURE, &input, 2)), expected);
+    }
+}
+
+/// Withdraw 2B60750-A8C: the price is that of the deployment, the ranks have lowered it already, and
+/// no refund is above the first price (93-p56b #611760-611830).
+#[test]
+fn a_withdrawal_gives_back_the_share_of_the_prefab_up_to_the_first_price() {
+    let mut cut = FIXTURE.clone();
+    cut[LEVEL]["options"]["initialCost"] = json!(99);
+    let frames = &mut cut[CHARS][PLUME]["phases"][1]["attributesKeyFrames"];
+    for frame in frames.as_array_mut().unwrap() {
+        // With both ranks 1 s is left.
+        frame["data"]["respawnTime"] = json!(11);
+    }
+    let days = [
+        (1, 0, 1),
+        (2, 1, 1),
+        (3, 0, 1),
+        (34, 1, 1),
+        (35, 0, 1),
+        (66, 1, 1),
+    ];
+    let costs = |id: &str, potential, cut: &Value| {
+        let mut input = at(id, (1, 55), &days);
+        input.squad[0].potential = potential;
+        let b = play(cut, &input, 70);
+        changes(&b).into_iter().map(|c| c.1).collect::<Vec<_>>()
+    };
+    // Vanguards give back everything: 10, 15 and 20 as prices without a rank, 8, 12 and 16 with all.
+    assert_eq!(costs(PLUME, 5, &cut), [-8, 8, -12, 8, -16, 8]);
+    assert_eq!(costs(PLUME, 0, &cut), [-10, 10]);
+    let frames = &mut cut[CHARS][MATOIMARU]["phases"][1]["attributesKeyFrames"];
+    for frame in frames.as_array_mut().unwrap() {
+        frame["data"]["respawnTime"] = json!(5);
+    }
+    // Half: 15, 22 and 30 with both of her ranks.
+    assert_eq!(costs(MATOIMARU, 5, &cut), [-15, 7, -22, 11, -30, 15]);
+}
+
+#[test]
+fn a_trait_that_no_run_executes_is_refused_by_its_field() {
+    // The part of the module, by its file and its key in the table.
+    let path = format!("{MODULE}.phases[0].parts[0].resKey {PART} PassiveBuffAbility");
+    for (name, value, refused) in [
+        ("_selector", json!([0, 1]), "_selector"),
+        (
+            "_metadata.blackboardPrefix",
+            json!("x"),
+            "_metadata.blackboardPrefix",
+        ),
+        ("_ignoreIfOwnerDead", json!(1), "_ignoreIfOwnerDead"),
+        ("_buffs", json!(0), "_buffs"),
+        ("_buffs.0.durationKey", json!("x"), "_buffs[0].durationKey"),
+    ] {
+        let mut r = record("module", PART);
+        let mut objects = r.as_array_mut().unwrap().iter_mut();
+        let ability = objects.find(|o| o[1] == PASSIVE).unwrap();
+        *nested(ability, name) = value;
+        let (_export, prefabs) = edited(&[SABER, SLIME], "module", PART, &r);
+        let error = refusal(&FIXTURE, &with_module(1), &prefabs);
+        let expected = format!("{path}.{refused}: require");
+        assert!(error.contains(&expected), "{expected}\n{error}");
+    }
+
+    // With a key the candidate is a talent, and with a range the ability needs one.
+    let candidate = "/uniequip_002_gyuki/phases/0/parts/0/overrideTraitDataBundle/candidates/0";
+    for (name, refused) in [("prefabKey", "prefabKey 2"), ("rangeId", "rangeId")] {
+        let mut cut = FIXTURE.clone();
+        *cut[MODULE_LEVELS]
+            .pointer_mut(&format!("{candidate}/{name}"))
+            .unwrap() = json!("2");
+        let error = refusal(&cut, &with_module(1), &PREFABS);
+        let expected = format!("overrideTraitDataBundle.candidates[0] {refused}: require");
+        assert!(error.contains(&expected), "{expected}\n{error}");
+    }
+    let mut cut = FIXTURE.clone();
+    cut[CHARS][PLUME]["trait"] = Value::Null;
+    let error = refusal(&cut, &at(PLUME, (0, 1), &[(1, 0, 1)]), &PREFABS);
+    assert!(error.contains("trait: require"), "{error}");
+}
+
+#[test]
+fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
+    const MUSO: &str = "gyuki_e_muso";
+    const HEAL: &str = "gyuki_e_muso[heal]";
+    const KILL: &str = "kill_to_add_cost";
+    const BEFORE: &str = "ON_BEFORE_TRY_SET_HP_ZERO";
+    const AFTER: &str = "ON_POST_TRY_SET_HP_ZERO";
+    let (matoimaru, plume) = (with_module(1), at(PLUME, (0, 1), &[(1, 0, 1)]));
+    for (input, template, path, value, refused) in [
+        (
+            &matoimaru,
+            MUSO,
+            format!("{BEFORE}/0/_blockThisHpSet"),
+            json!(true),
+            format!("{BEFORE}[0]._blockThisHpSet"),
+        ),
+        (
+            &matoimaru,
+            MUSO,
+            format!("{BEFORE}/0/_dontConsumeWhenUndeadable"),
+            json!(false),
+            format!("{BEFORE}[0]._dontConsumeWhenUndeadable"),
+        ),
+        (
+            &matoimaru,
+            MUSO,
+            format!("{AFTER}/0/$type"),
+            json!("Other"),
+            format!("{AFTER}[0].$type"),
+        ),
+        (
+            &matoimaru,
+            MUSO,
+            format!("{AFTER}/1/_buffOwner"),
+            json!("BUFF_SOURCE"),
+            format!("{AFTER}[1]._buffOwner"),
+        ),
+        (
+            &matoimaru,
+            MUSO,
+            format!("{AFTER}/1/_buff/lifeTimeType"),
+            json!("LIMITED"),
+            format!("{AFTER}[1]._buff.lifeTimeType"),
+        ),
+        (
+            &matoimaru,
+            MUSO,
+            format!("{AFTER}/2/_decCntIfStack"),
+            json!(true),
+            format!("{AFTER}[2]._decCntIfStack"),
+        ),
+        (
+            &matoimaru,
+            HEAL,
+            "ON_BUFF_START/0/_ignoreHealFree".into(),
+            json!(true),
+            "ON_BUFF_START[0]._ignoreHealFree".into(),
+        ),
+        (
+            &matoimaru,
+            HEAL,
+            "ON_BUFF_START/0/_getMaxHpFromTarget".into(),
+            json!(true),
+            "ON_BUFF_START[0]._getMaxHpFromTarget".into(),
+        ),
+        (
+            &plume,
+            KILL,
+            "ON_TARGET_KILLED/0/_sourceType".into(),
+            json!("BUFF_SOURCE"),
+            "ON_TARGET_KILLED[0]._sourceType".into(),
+        ),
+        (
+            &plume,
+            KILL,
+            "ON_TARGET_KILLED/0/$type".into(),
+            json!("Other"),
+            "ON_TARGET_KILLED[0].$type".into(),
+        ),
+    ] {
+        let mut cut = FIXTURE.clone();
+        let list = &mut cut[TEMPLATES][template]["eventToActions"];
+        *list.pointer_mut(&format!("/{path}")).unwrap() = value;
+        let error = refusal(&cut, input, &PREFABS);
+        let expected = format!("template {template}.eventToActions.{refused}: require");
+        assert!(error.contains(&expected), "{expected}\n{error}");
+    }
+    for (input, table, pointer, refused) in [
+        (
+            &matoimaru,
+            MODULE_LEVELS,
+            "/uniequip_002_gyuki/phases/0/parts/0/overrideTraitDataBundle/candidates/0/blackboard/2/value",
+            "blackboard[hp_ratio]",
+        ),
+        (
+            &plume,
+            CHARS,
+            "/char_192_falco/trait/candidates/0/blackboard/0/value",
+            "blackboard[cost]",
+        ),
+    ] {
+        let mut cut = FIXTURE.clone();
+        *cut[table].pointer_mut(pointer).unwrap() = json!(-0.5);
+        let error = refusal(&cut, input, &PREFABS);
+        assert!(error.contains(&format!("{refused}: require")), "{error}");
+    }
+}
+
+/// The modules whose parts need what no run executes yet, by the first thing in each.
+#[test]
+fn the_other_exported_module_parts_are_refused_by_their_first_field() {
+    let mut input = at("char_381_bubble", (2, 70), &[(1, 0, 1)]);
+    let id = "uniequip_002_bubble".into();
+    input.squad[0].module = Some(Module { id, level: 1 });
+    let error = Run::load(&MIRROR, "main_00-01", &PREFABS, &input).err();
+    let error = error.unwrap().to_string();
+    let path = "uniequip_002_bubble.phases[0].parts[0].resKey bubble_equip_1_1_p1 ";
+    assert!(error.contains(path), "{error}");
+}

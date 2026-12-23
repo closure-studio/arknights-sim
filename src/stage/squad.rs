@@ -5,7 +5,7 @@ use super::parameters::{
     keyframes, write,
 };
 use super::read::{Field, Result, json, unsupported};
-use super::talent::{ActiveTalent, Talents, Templates};
+use super::talent::{ActiveTalent, Passive, Talents, Templates};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
 use crate::engine::{Fp, Panel};
 use crate::entity::{Buff, BuffCasting, Casting, Combat, Reach, Skill};
@@ -79,6 +79,10 @@ pub(crate) struct Operator {
     pub skill: Option<Skill>,
     /// What its talents do from each deployment on, in this order.
     pub talents: Vec<ActiveTalent>,
+    /// What its trait puts on it once it is on the field.
+    pub trait_buffs: Vec<Passive>,
+    /// What share of the price it paid a withdrawal gives back.
+    pub refund: f32,
     /// Whether it takes one of the `characterLimit` places and needs a free one.
     pub occupies: bool,
     /// The mask of tiles it can be deployed on.
@@ -246,11 +250,15 @@ fn operator(
     let row = tables.member(m, file)?;
     if !matches!(
         (row.profession, row.sub_profession),
-        ("CASTER", "corecaster") | ("SNIPER", "fastshot") | ("TANK", "guardian" | "protector")
+        ("CASTER", "corecaster")
+            | ("PIONEER", "charger")
+            | ("SNIPER", "fastshot")
+            | ("TANK", "guardian" | "protector")
+            | ("WARRIOR", "fearless")
     ) {
         return Err(fail(
             "profession",
-            "require corecaster, fastshot, guardian or protector",
+            "require charger, corecaster, fastshot, fearless, guardian or protector",
         ));
     }
     let a = attributes_at(m, &row, battle_phases);
@@ -310,6 +318,8 @@ fn operator(
         born: Fp::from(1),
         skill,
         talents: talents.active,
+        trait_buffs: talents.trait_buffs,
+        refund: p.refund(&m.character),
         occupies,
         buildable,
     };

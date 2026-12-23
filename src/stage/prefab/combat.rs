@@ -1,5 +1,6 @@
 use super::animation::Animations;
 use super::search::search;
+use super::talent::{PASSIVE, trait_buffs};
 use super::*;
 use crate::engine::{Fp, Panel};
 use crate::entity::{
@@ -15,6 +16,8 @@ pub(super) type Flight = std::result::Result<(f32, Option<Parabola>), Problem>;
 pub(super) struct FighterData {
     /// Its root is a [Kind::BasicCharacter], which every operator requires.
     pub(super) basic: bool,
+    /// What share of its price a withdrawal gives back.
+    refund: f32,
     /// `buildableType` and `_occupiedRemainingCharacterCnt` of an operator.
     deployment: (i32, bool),
     invalid: Option<(String, &'static str)>,
@@ -22,6 +25,8 @@ pub(super) struct FighterData {
     modes: Vec<std::result::Result<Slots, (String, &'static str)>>,
     /// One for each talent of the graph; empty for an enemy.
     pub(super) talents: Vec<std::result::Result<TalentPrefab, Broken>>,
+    /// Those of the `_traitAbility` of an operator.
+    pub(super) trait_buffs: Vec<PassivePrefab>,
     graphic: Option<Graphic>,
     holder_tilt: Option<(f32, f32)>,
     /// Whether the graphic faces left until it is turned.
@@ -705,8 +710,16 @@ impl FighterData {
         if graph.modes.is_empty() {
             self.reject("_modes", "require at least one mode");
         }
-        if let Some(other) = graph.abilities.first() {
-            self.reject(&idle(&other.field, &other.ability), IDLE);
+        for UnitAbility { field, ability } in &graph.abilities {
+            let name = idle(field, ability);
+            if !character || field != "_traitAbility" || ability.class != PASSIVE {
+                self.reject(&name, IDLE);
+                continue;
+            }
+            match trait_buffs(h, &h.components[&h.ids[&ability.path_id]]) {
+                Ok(buffs) => self.trait_buffs = buffs,
+                Err((field, rule)) => self.reject(&format!("{name} {field}"), rule),
+            }
         }
         self.modes = graph
             .modes
@@ -737,8 +750,12 @@ impl FighterData {
     fn body(&mut self, h: &Hierarchy<'_>) -> std::result::Result<(), (String, &'static str)> {
         let own = |(field, rule): Problem| (field.to_owned(), rule);
         let mut root = h.components.values().filter(|c| c.owner == 0);
-        if let Some(c) = root.find(|c| matches!(c.kind, Kind::BasicCharacter)) {
-            self.basic = true;
+        let basic = root.find_map(|c| match c.kind {
+            Kind::BasicCharacter(refund) => Some((c, refund)),
+            _ => None,
+        });
+        if let Some((c, refund)) = basic {
+            (self.basic, self.refund) = (true, refund);
             let flags = c.data.flags(&[
                 ("_clearProjectileWhenDead", 0),
                 ("_isFixedRotation", 0),
@@ -846,6 +863,11 @@ impl PrefabData {
     /// that [`Self::combat`] accepts.
     pub(in crate::stage) fn deployment(&self, key: &str) -> (i32, bool) {
         self.fighters[key].deployment
+    }
+
+    /// The share of its price that an operator which [`Self::combat`] accepts gives back.
+    pub(in crate::stage) fn refund(&self, key: &str) -> f32 {
+        self.fighters[key].refund
     }
 
     pub(in crate::stage) fn reject(&self, key: &str, field: &str, rule: &'static str) -> LoadError {

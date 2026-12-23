@@ -34,6 +34,8 @@ mod skill;
 mod skill_tests;
 #[cfg(test)]
 mod talent_tests;
+#[cfg(test)]
+mod trait_tests;
 pub use buff::{BuffError, BuffId};
 use lifecycle::Reason;
 

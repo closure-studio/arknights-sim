@@ -255,12 +255,25 @@ fn a_module_part_that_no_run_supports_is_refused_by_its_path() {
         cut[MODULE_LEVELS][BOOTS]["phases"][0]["parts"] = json!([value]);
         cut
     };
-    let mut prefab = part("TRAIT", Value::Null, json!([]));
-    prefab["resKey"] = json!("moeshd_equip_1_1_p1");
+    let brings = |target, traits| {
+        let mut part = part(target, Value::Null, traits);
+        part["resKey"] = json!("moeshd_equip_1_1_p1");
+        part
+    };
+    let mut locked = candidate(Value::Null, 0, 0.5);
+    locked["unlockCondition"]["level"] = json!(81);
+    let open = json!([candidate(Value::Null, 0, 0.5)]);
     let mut modes = candidate(json!("1"), 0, 0.5);
     modes["validModeIndices"] = json!([1]);
     for (value, path) in [
-        (prefab, "parts[0].resKey"),
+        // The export has no such module part.
+        (brings("TRAIT", open.clone()), "parts[0].resKey"),
+        (part("TRAIT", Value::Null, open.clone()), "parts[0].resKey"),
+        (brings("TRAIT_DATA_ONLY", open), "parts[0].resKey"),
+        (
+            brings("TRAIT", json!([locked])),
+            "parts[0].overrideTraitDataBundle",
+        ),
         (
             part("OVERWRITE_BATTLE_DATA", Value::Null, json!([])),
             "parts[0].target",
@@ -279,17 +292,12 @@ fn a_module_part_that_no_run_supports_is_refused_by_its_path() {
     let path = format!("{level}.attributeBlackboard[move_speed]");
     rejected(&cut, &croissant(0, Some((BOOTS, 1))), &path);
 
-    // Both parts of Specter's second level have a prefab, and so has the trait of Bubble.
-    for (character, module, level) in [
-        (SPECTER, "uniequip_002_ghost", 2),
-        ("char_381_bubble", "uniequip_002_bubble", 1),
-    ] {
-        let mut m = croissant(0, Some((module, level)));
-        (m.character, m.level) = (character.into(), 70);
-        let error = parameters(&MIRROR, &m).unwrap_err();
-        let path = format!("{module}.phases[{}].parts[0].resKey: ", level - 1);
-        assert!(error.contains(&path), "{error}");
-    }
+    // The second part of Specter's second level replaces a talent with a prefab.
+    let mut m = croissant(0, Some(("uniequip_002_ghost", 2)));
+    m.character = SPECTER.into();
+    let error = parameters(&MIRROR, &m).unwrap_err();
+    let path = "uniequip_002_ghost.phases[1].parts[1].resKey: ";
+    assert!(error.contains(path), "{error}");
 }
 
 #[test]

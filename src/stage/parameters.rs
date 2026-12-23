@@ -73,6 +73,17 @@ pub struct MemberParameters {
     /// With a prefab key it is a talent. Without one its board only goes to the character's
     /// `_traitAbility`, and to nothing if that is null (2B6D520).
     pub trait_candidate: Option<CandidateParameters>,
+    /// The part of the module whose prefab stands in for the `_traitAbility` (2B6DD38).
+    pub(super) trait_prefab: Option<TraitPrefab>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct TraitPrefab {
+    /// Where the level table has `key`.
+    pub file: PathBuf,
+    pub path: String,
+    /// `resKey`.
+    pub key: String,
 }
 
 /// What starts a skill.
@@ -326,6 +337,7 @@ struct ModuleLevel {
     additions: Additions,
     talents: Vec<CandidateParameters>,
     trait_candidate: Option<CandidateParameters>,
+    trait_prefab: Option<TraitPrefab>,
 }
 
 /// The tables that describe squad members.
@@ -427,6 +439,7 @@ impl MemberTables {
                 skill,
                 talents,
                 trait_candidate,
+                trait_prefab: module.trait_prefab,
             },
         })
     }
@@ -618,22 +631,35 @@ impl ModuleLevel {
             return Ok(());
         }
         let resource = part.get("resKey")?;
-        let rule = "module prefab unsupported; require a part without its own prefab";
-        resource.require(!nonempty(resource.clone())?, rule)?;
         let candidates = |bundle: Field<'_>| selected(&bundle.object()?.get("candidates")?, m);
         let talent = part.get("addOrOverrideTalentDataBundle")?;
         let trait_data = part.get("overrideTraitDataBundle")?;
         let target = part.get("target")?;
+        let own = nonempty(resource.clone())?;
+        let brings = target.string()? == "TRAIT";
+        let rule = "require a prefab for the target TRAIT, and none for another one";
+        resource.require(own == brings, rule)?;
         match target.string()? {
             "DISPLAY" => {}
-            // 2FDA514: a later part wins.
-            "TRAIT_DATA_ONLY" => {
-                self.trait_candidate = candidates(trait_data)?.or(self.trait_candidate.take());
+            // 2FDA514: a later part wins, and so does its prefab, which native adds only with its data
+            // (2FDA6B4).
+            "TRAIT" | "TRAIT_DATA_ONLY" => {
+                let data = candidates(trait_data.clone())?;
+                if brings {
+                    let rule = "require a candidate that the member unlocks for a prefab";
+                    trait_data.require(data.is_some(), rule)?;
+                    self.trait_prefab = Some(TraitPrefab {
+                        file: resource.file.into(),
+                        path: resource.path.clone(),
+                        key: resource.string()?.into(),
+                    });
+                }
+                self.trait_candidate = data.or(self.trait_candidate.take());
             }
             // 2FDAB48.
             "TALENT_DATA_ONLY" => self.talents.extend(candidates(talent)?),
             _ => {
-                let rule = "require DISPLAY, TRAIT_DATA_ONLY or TALENT_DATA_ONLY";
+                let rule = "require DISPLAY, TRAIT, TRAIT_DATA_ONLY or TALENT_DATA_ONLY";
                 return Err(target.reject(rule));
             }
         }
