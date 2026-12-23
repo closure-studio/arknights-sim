@@ -131,7 +131,7 @@ fn a_skill_loads_from_its_row_and_its_prefab() {
         operation,
         value: Fp::from_float(value),
     };
-    // 71-p54c.0 #46352-46370: cost 40, state 4, mode 1 and 15 s, 64424509440 raw.
+    // 71-p54c.0 #46343-46370: cost 40, state 4, mode 1 and 15 s, 64424509440 raw.
     let heal = |initial, lifetime, atk| SkillConfig {
         sp: sp(40, initial, SpSource::Time),
         cast: SkillCast::Buff(BuffCast {

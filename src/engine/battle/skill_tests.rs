@@ -140,7 +140,7 @@ fn rows(b: &BattleController, uid: u32, frame: u32) -> Vec<String> {
 fn sp_changes_in_the_captured_frames() {
     let mut count = 0;
     for (word, cast, resumed) in [
-        ("42020ff8", 975, 1456),
+        ("4201fff8", 975, 1456),
         ("4200665e", 963, 1444),
         ("4200aaa3", 965, 1446),
     ] {
@@ -646,10 +646,11 @@ fn an_inactive_player_gets_neither_cost_nor_sp() {
     }
 }
 
-/// `settled55`, `time55` and the payments of 80-p55 battle 2: every change of the SP of the three. A
-/// gain is at the launch of an attack (seq 881293-881297) or at a hit (969262-969266), never while the
-/// skill casts (904189-904191, 989201-989203), nor for a hit in the frame of the payment
-/// (1056145-1056219) or for the attack of F1032, whose target was gone (871820).
+/// `settled55`, `time55` and the payments of 80-p55 battle 2: every change of the SP of the three
+/// from one phase to the next, so without the 30 that Croissant has just before she pays (1009487,
+/// 1172651). A gain is at the launch of an attack (seq 881293-881297) or at a hit (969262-969266),
+/// never while the skill casts (904189-904191, 989201-989203), nor for a hit in the frame of the
+/// payment (1056145-1056219) or for the attack of F1032, whose target was gone (871820).
 #[test]
 fn sp_follow_the_captured_launches_and_hits() {
     let steward: &[&[(u32, i32)]] = &[
@@ -890,7 +891,7 @@ fn nothing_of_a_replaced_attack_outlives_its_operator() {
     }
 }
 
-/// Static evidence only: 2A704C4-2A705EC and 2A671B0. With the SP back, the end of the cast finds the
+/// Static evidence only: 2A704C4-2A705EC and 2B671B0. With the SP back, the end of the cast finds the
 /// next target, and its attack is replaced as well.
 #[test]
 fn a_target_that_dies_before_the_launch_gives_the_sp_back() {
