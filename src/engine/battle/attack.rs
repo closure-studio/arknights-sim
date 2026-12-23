@@ -37,6 +37,10 @@ impl BattleController {
             if change.1 == Character::STUN {
                 self.interrupt(id);
             }
+            if change.0 == Character::BORN {
+                // OnOwnerLocate 275D01C, OnOwnerBornExit 275D3D0.
+                self.finish_buffs(id);
+            }
             self.change_state(id, change);
         } else if c.acts() {
             self.act(id, false);
@@ -102,31 +106,34 @@ impl BattleController {
             velocity: (velocity.0.to_bits(), velocity.1.to_bits()),
         });
     }
-    /// What Entity.OnTick does after the state (27C3600-3738): the buffs count down and finish, then the HP of
-    /// a unit that is still alive recovers and the abilities of its current mode count down, once
-    /// each. Any other one is detached, so its timer stands still.
+    /// What Entity.OnTick does after the state (27C3600-3738): the buffs count down and finish,
+    /// then the HP of a unit that is still alive recovers and the abilities of its current mode
+    /// count down, once each. Any other one is detached, so its timer stands still.
     fn tick_entity(&mut self, id: InstanceId) {
         self.tick_buffs(id);
-        // The finish of a buff can pay a point that its end has made due.
-        let before = self.unit(id).hp;
+        // 2759FF0.
         self.finish_buffs(id);
         if !self.valid_target(id) {
             return;
         }
         let (frame, dt) = (self.fixed_frame_cnt(), self.delta_play_time_fp());
         let unit = self.unit_mut(id);
+        let before = unit.hp;
         unit.recover(dt);
-        let after = unit.hp;
+        self.record_recovery(id, before);
+        let unit = self.unit_mut(id);
+        for ability in unit.slots().abilities() {
+            unit.abilities[ability.0].tick(frame, dt);
+        }
+    }
+    pub(super) fn record_recovery(&mut self, id: InstanceId, before: Fp) {
+        let after = self.unit(id).hp;
         if after != before {
             self.record(Event::Recover {
                 uid: self.instance_uid(id),
                 before: before.raw_value(),
                 after: after.raw_value(),
             });
-        }
-        let unit = self.unit_mut(id);
-        for ability in unit.slots().abilities() {
-            unit.abilities[ability.0].tick(frame, dt);
         }
     }
     /// The Attack slot, if its ability is ready (AttackWrapper.get_isValid 2B9DF58), with the target
@@ -171,6 +178,8 @@ impl BattleController {
         }
     }
     fn cast(&mut self, id: InstanceId, ability: AbilityId, target: InstanceId, first: bool) {
+        // OnBeforeAttack 276B3CC, OnAbilityStart 27652D0.
+        self.finish_buffs(id);
         let uid = self.instance_uid(id);
         let a = &mut self.unit_mut(id).abilities[ability.0];
         let Playback {
@@ -203,6 +212,8 @@ impl BattleController {
                         battle.end_cast(id, ability, End::Lost);
                         return Step::Done;
                     };
+                    // OnAbilitySpellOn 2769688.
+                    battle.finish_buffs(id);
                     battle.record(Event::Effect {
                         uid,
                         target: battle.instance_uid(target),
@@ -296,11 +307,13 @@ impl BattleController {
     fn end_cast(&mut self, id: InstanceId, ability: AbilityId, reason: End) {
         // FinishIfNot 268B8A8.
         let Cast { duration, .. } = self.cleanup(id, ability);
+        let before = self.unit(id).abilities[ability.0].cooldown.raw_value();
+        // OnAbilityFinish 2768A28, called by the first of the OnCastEnd overrides (2693114).
+        self.finish_buffs(id);
         let half_frame = Fp::from_raw(self.delta_play_time_fp().raw_value() / 2);
         let unit = self.unit_mut(id);
         let stunned = unit.stunned();
         let a = &mut unit.abilities[ability.0];
-        let before = a.cooldown.raw_value();
         // EasyToStartAbility 306E2D8: HALF_FRAME, IsInHalfFrame 99EA408, applies only to a cast as
         // long as the current period.
         if duration.near(a.playback.period) && a.cooldown.below(half_frame) {
@@ -339,6 +352,10 @@ impl BattleController {
     ) {
         let uid = self.instance_uid(target);
         let before = self.unit(target).hp.raw_value();
+        // OnBeforeApplyingModifier 275E61C, before any flag or the HP.
+        if self.unit(target).is_hit(atk, damage) {
+            self.finish_buffs(target);
+        }
         let settled = self.unit_mut(target).settle(atk, damage);
         let after = self.unit(target).hp.raw_value();
         self.die_at_zero(target);

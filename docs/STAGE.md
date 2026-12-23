@@ -555,17 +555,40 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 结束方式 | 失效 | 收尾 |
 |---|---|---|
 | 到期 | 计时减到 0 时（2744640–285C） | 同一次更新，单位的全部增益计时之后、恢复和冷却之前（2759FF0、274DA1C、274E85C、275AAE4） |
-| 按 ID 或键移除 | 调用时（274E910、274ED24） | 该单位的下一次更新，同上；在此之前给它加增益则在新增益生效之前（274D540）。被拒绝的增益不触发收尾 |
+| 按 ID 或键移除 | 调用时（274E910、274ED24） | 该单位的下一个收尾时机，见下表 |
 | 单位死亡、撤退或漏怪 | 停机之后（275AAD4），按添加顺序逐个 | 紧接各自的失效（275AAE4） |
 
-一次收尾处理全部已失效的增益，从最后添加的到最先添加的（`GetInversedEnumerator` 8C9C8FC、86C471C）。第二次更新不总是没有效果：按进度换算在周期小于 2 秒时可使剩余冷却差 1 raw，HP 比例在最大生命小于 2 时同样；两次之间受过伤害时，HP 按同一比例重新舍入，不足 1 raw 的比例会使单位死亡；第一次更新使恢复点到期时，第二次发放它。单位离场时的两次更新没有读取者（HP 因停机不变，27BD47C），模型只恢复出生面板。
+收尾只有一个入口（`BattleController::finish_buffs`，对应 `_CheckFinishedBuffs` 274D7E4）。原生有 100 处调用，下表是模型会运行的事件；其余见表后。
+
+| 时机 | 单位 | 原生调用 |
+|---|---|---|
+| 一次更新中全部增益计时之后 | 自己 | 2759FF0 |
+| 新增益生效之前；被拒绝的增益不触发 | 目标 | 274D540 |
+| 结束带标志的增益时，在它的属性更新之后 | 自己，不含这个增益本身 | 276CFB8（26FF17C） |
+| 干员的 BORN 结束 | 自己 | 275D01C、275D3D0 |
+| 施放开始 | 施放者 | 276B3CC、27652D0 |
+| 施放生效，目标仍存活时，在 `effect` 之前 | 施放者 | 2769688 |
+| 施放结束，在半帧清零之前，不论原因 | 施放者 | 2768A28（2693114） |
+| 投射物命中，在读取攻击力之前 | 仍存在的发射者 | 277409C（2EAB66C） |
+| 受到不为 0 的伤害或治疗，在检查标志和写 HP 之前 | 目标 | 275E61C |
+| 开始或解除阻挡 | 双方 | 276D36C（2B8084C、2B80EAC、2B67FBC） |
+| 对局结束 | 每个存活的单位 | 275E214（26D36F4） |
+
+因此两次更新之间不会有伤害、治疗或施放。以下调用不影响结果：
+
+- 同一步中已有上表的收尾先执行：OnApplyingModifier、OnTakeDamage、OnAppliedModifier、OnBeforeTrySetHpZero（目标）；OnCalculateDamage、OnAfterCalculateDamage、OnOutputModifier、OnOutputDamage、OnAfterOutputDamage、OnTargetKilled、OnOutputAtkOrHeal（及 EachSpell）、OnAbilityCastOnTarget、OnAfterAttack（来源）；OnOwnerBlockModeChanged（干员更新中，在 2759FF0 之后）。
+- 只在有增益为该事件配置了动作时才收尾，本版的增益没有动作：如 OnUnitSwitchMode、OnOwnerHpFull、OnBeingCalculateDamage、OnBeforeTargetApplyModifier、OnAfterOutputHeal、OnBeforeAbilitySpellOn、OnAbilityInterrupted、OnProjectileBorn、OnProjectileHitTarget、OnOwnerRootTileChanged、OnDirectionChanged、OnOtherBuffStart。
+- 单位正在离场（OnOwnerDying、OnOwnerFinish）或还没有增益（OnOwnerBorn、OnOwnerPostBorn）。
+- 事件不会发生：技能、浮空、束缚、失衡、法术回路、重生、隐匿和各特殊模式。
+
+一次收尾处理全部已失效的增益，从最后添加的到最先添加的（`GetInversedEnumerator` 8C9C8FC、86C471C）。第二次更新不总是没有效果：按进度换算在周期小于 2 秒时可使剩余冷却差 1 raw，HP 比例在最大生命小于 2 时可少 1 raw，不会因此死亡；第一次更新使恢复点到期时，第二次发放它。单位离场时的两次更新没有读取者（HP 因停机不变，27BD47C），模型只恢复出生面板。
 
 *拒绝。* 以下输入返回 `BuffError`（键、字段、规则），不改变任何状态；目标不在场则 panic。
 
 | 字段 | 规则 |
 |---|---|
 | `key` | 须为一个不含空白和控制字符的词。目标已有同键增益时拒绝：原生的叠加方式取决于增益的类型，没有抓取可以核对。 |
-| `lifetime` | 须大于 0，或为空。 |
+| `lifetime` | 须不小于 42950 raw，或为空。原生以 `IsZero` 判断初始时长，更短的在启用之前就结束（273E870–8A4、274D72C）；计时中的余量没有这一容差。 |
 | `modifiers` | 单位有可执行的模式，其中的攻击带 `_endAnim` 时，不得改变攻速或基础攻击时间，其他属性不限。这样的单位始终使用加载时检查过的攻击时间（见「收尾动画」）。 |
 
 *依据。* 进度换算有三处抓取，raw 完全一致：周期由 10737418240 变为 5153960960 时，60-p53 第 0 局的剩余冷却由 6442455040 变为 3092378543（seq 81683、81701），55-a 第 3 局由施放后第 64 帧的余量变为 755918469（seq 775207），70-p54 第 0 局在施放仍在进行时由 8303605760 变为 3985730924（seq 81438）。两次更新见 70-p54 第 0 局 F1414 的到期（第一次 seq 81434–81438，第二次 81451–81453，其间技能切换了模式，因此第二次作用于新装上的能力，冷却仍为 0）和第 2 局 F950 的撤退（seq 448768–448774）。70-p54 第 2 局另证实：
@@ -573,7 +596,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - 施放中途攻速加 100，前摇中（UID 149，F551 施放，F552 改变）和命中后（UID 154，F822 施放，F839 改变）都不改变本次的生效帧和结束帧，下一次施放的周期和时长才是 2576980480（seq 423891、423989、426101，441962、442988）。
 - 1 秒的晕眩在 F940 至 F970 的 31 次更新中由 4294967296 减到 0，其来源 F950 撤退，不影响它；F971 回到 IDLE（seq 448010–450031）。来源自己身上的无限增益随它在 F950 结束（seq 448768）。
 
-其余只有静态依据和测试（[buff_tests.rs](../src/engine/battle/buff_tests.rs)、[tests/stage_cases/buffs.rs](../tests/stage_cases/buffs.rs)）：公式中除单个 MULTIPLIER 或 ADDITION 以外的部分、有效值的限制、FINAL_SCALER 的次序、多项同时改变时的次序、最大生命改变时的 HP、恢复量的改变、卸下的能力、重叠的增益、移除后的收尾时机和多个增益收尾的次序，以及半帧清零比较的时长。
+其余只有静态依据和测试（[buff_tests.rs](../src/engine/battle/buff_tests.rs)、[tests/stage_cases/buffs.rs](../tests/stage_cases/buffs.rs)）：公式中除单个 MULTIPLIER 或 ADDITION 以外的部分、有效值的限制、FINAL_SCALER 的次序、多项同时改变时的次序、最大生命改变时的 HP、恢复量的改变、卸下的能力、重叠的增益、到期以外的收尾时机和多个增益收尾的次序，以及半帧清零比较的时长。
 
 **晕眩。** 单位的任一增益带 `Flag::Stunned` 时，单位处于晕眩（`get_isStunned`，27B1394）；几个这样的增益重叠时，到最后一个结束为止。敌人数据的 `stunImmune` 为真时标志不起作用，见「免疫」。两帧之间加上的从下一帧起可见；同一间隔内加上又移除则不影响战局。标志有三处读取，互不替代：
 
@@ -595,14 +618,14 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `BlockFree`（3，27B56C0） | 不读 | 敌人不能被阻挡（2B802DC），已被阻挡的在自己的更新中释放（2B8D5E4）；干员解除全部阻挡（2B68DA4）且不阻挡（2BB1640），与晕眩相同 | 不读 |
 | `Invincible`（5，27B5934） | 异阵营由 `isTargetFree` 排除（27B5278），同阵营由触发器的 `_IsHiddenToOwner` 排除（2B495CC、27B592C），因此也不被选为治疗目标；阻挡者跳过它，取下一个阻挡中的敌人（2AC7710、2ABDF1C），一个都没有才搜索范围 | 不读 | 伤害取消，原因 1（27C4670–94）；治疗照常 |
 
-- *取消。* 公式值照算，HP 不变，没有 `hp_zero`，`damage` 行的 `delta` 为 0，其后是 `cancel` 行（29D0300，27AA140–144）。投射物的停止、回收和 `impact`（结果仍为 1，29E2490–2504），以及施放的后摇、结束和重施都不变。原因 0 也是取消，不表示成功。
+- *取消。* 公式值照算，HP 不变，没有 `hp_zero`，`damage` 行的 `delta` 为 0，其后是 `cancel` 行（29D0300，27AA140–144）。投射物的停止、回收和 `impact`（结果仍为 1，29E2490–2504），以及施放的后摇、结束和重施都不变。原因 0（NONE）也是取消，不表示成功：免治疗用它，公式值的绝对值小于 42950 raw 的命中也用它。后者在入口就被拒绝（27AA040、29CEF28–78），先于全部标志和目标的事件，因此对无敌的单位也是 0，也不触发收尾；法抗、防御和 5% 下限照常计算，例如攻击力 858993 raw 的下限为 42949 raw。
 - *进行中的施放。* 生效时只查目标存活（26946F8–2704），不再查这些标志：前摇或飞行中出现的标志只在结算时起作用，下一次搜索才换目标。敌人在 COMBAT 直接取阻挡者（2B94D1C），因此继续攻击无敌的阻挡者，每次都取消。
 - *释放。* 敌人的释放在状态、增益计时和能力之后，游标之前；增益恰在这次更新结束就不释放。`ReleaseFromBlocker` 同时终止阻挡位移，停在当前位置（2B89CD4–D1C）；施放照常完成，然后回到 MOVE。
 - *生命恢复。* 直接写 HP（27BF4D8），不受 `HealFree` 影响。
 
 *免疫。* 敌人的 `stunImmune` 按层叠加，为真时使 `Stunned` 标志读为假（26FC7C8–84C、2700480–50C）：增益照常加上、计时、结束，只是没有晕眩。其他 `*Immune` 只隐藏各自的一种标志或组合：沉默、睡眠、冻结、浮空、缴械战斗、恐惧、麻痹、吸引、传送、束缚、隔离。增益不能给出其中任何一种，也没有准入的读取者，因此为真也不影响结果，加载时忽略。
 
-*依据。* 以上三个标志、`stunImmune` 和取消都只有静态依据和测试（[tests/stage_cases/flags.rs](../tests/stage_cases/flags.rs)、[heal_tests.rs](../src/engine/battle/heal_tests.rs)、[side_tests.rs](../src/engine/battle/side_tests.rs)）：客户端没有只带其中一个标志的增益，没有抓取可以核对。取消的行形状有旁证：55-a 第 3 局的八次未命中（原因 2，如 seq 709692）保留公式值 27917287840，变化为 0，HP 不变。
+*依据。* 以上三个标志、`stunImmune` 和取消都只有静态依据和测试（[tests/stage_cases/flags.rs](../tests/stage_cases/flags.rs)、[heal_tests.rs](../src/engine/battle/heal_tests.rs)、[side_tests.rs](../src/engine/battle/side_tests.rs)）：客户端没有只带其中一个标志的增益，没有抓取可以核对。为 0 的命中有旁证：56-b 第 2 局的 BossHudTrap（seq 470939）受到 0 点伤害，返回假，原因 0，HP 不变。取消的行形状另有旁证：55-a 第 3 局的八次未命中（原因 2，如 seq 709692）保留公式值 27917287840，变化为 0，HP 不变。
 
 **模式切换。** `BattleController::switch_mode(id, mode)` 把单位的当前模式改为 `_modes` 中下标为 `mode` 的一个，返回 `Ok(是否改变)`，模式不能执行时返回 `Err(原因)`（2BC7690）。谁在何时切换（技能、天赋）不建模，`restartFSM` 按假处理，即状态机不重启。调用返回时切换已完成：
 
@@ -749,9 +772,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `cast_end` | uid reason before after | FinishIfNot 返回，冷却取入口和回调后 raw；0 正常，1 自身结束，3 丢失目标。 |
 | `hp_zero` | uid | OnHpZero 入口。 |
 | `death` | uid position.x position.y counts | 敌人 FinishMe(2) 入口，计数尚未更新。 |
-| `damage` | uid source before amount delta after | ApplyModifier 返回；受击者、来源、原 HP 和请求的伤害或回复量取入口，来源是 Modifier 中 ObjectPtr 保存的 UID，来源为空则为 0，真实变化与新 HP 取返回，均为 raw。 |
-| `cancel` | uid source reason | 模拟器自定：紧跟被取消的 `damage` 行，uid 和 source 与该行相同，reason 为原生 CancelReason：0 为免治疗，1 为无敌。提取器不产生这一类。 |
-| `recover` | uid before after | 模拟器自定：单位一次更新中增益收尾和生命恢复前后的 HP，均为 raw，不变则不写。提取器不产生这一类。 |
+| `damage` | uid source before amount delta after | ApplyModifier 返回；受击者、来源、原 HP 和请求的伤害或回复量取入口，来源是 Modifier 中 ObjectPtr 保存的 UID，来源为空则为 0，真实变化与新 HP 取返回，均为 raw。命中先使目标的增益收尾，其 HP 变化另有一条 `recover` 在前，原 HP 仍是收尾之前的值。 |
+| `cancel` | uid source reason | 模拟器自定：紧跟被取消的 `damage` 行，uid 和 source 与该行相同，reason 为原生 CancelReason：0 为免治疗或为 0 的命中，1 为无敌。提取器不产生这一类。 |
+| `recover` | uid before after | 模拟器自定：一次增益收尾，或单位一次更新的生命恢复，前后的 HP，均为 raw，不变则不写。提取器不产生这一类。 |
 | `buff_on` | uid buff source key hp | 模拟器自定：增益加上并更新属性之后。buff 为增益的 UID，source 为来源的 UID，没有则为 0，hp 为目标此时的 HP raw。提取器不产生这一类。 |
 | `buff_off` | uid buff hp | 模拟器自定：增益失效并更新属性之后，不论是到期、被移除还是随单位离场；收尾不另写；字段同上。提取器不产生这一类。 |
 | `wave` | index start（布尔） | 首次进入波次写 `start`，放行清名单写 `release`。 |

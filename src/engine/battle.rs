@@ -220,6 +220,11 @@ impl BattleController {
             counts: game.counts(),
         };
         self.record(event);
+        // OnGameOver 275E214 of every unit, from _DoFinishGame 26D36F4.
+        let units: Vec<_> = self.units().map(|(id, _)| id).collect();
+        for id in units {
+            self.finish_buffs(id);
+        }
     }
 
     /// BattleController.MarkPlayerActive (RVA 0x26CCB9C).

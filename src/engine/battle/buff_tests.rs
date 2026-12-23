@@ -2,7 +2,7 @@ use super::ability_tests::{SPOT, load};
 use super::recovery_tests::{gains, hurt};
 use super::side_tests::{advance_until, start};
 use super::*;
-use crate::engine::{Attribute, Buff, Flag, InstanceId, Modifier, Operation, Panel};
+use crate::engine::{Attribute, Buff, Flag, InstanceId, Modifier, Operation, Panel, TickEvent};
 use crate::entity::DamageType;
 use Attribute::*;
 use Operation::*;
@@ -491,11 +491,11 @@ fn a_refused_buff_changes_nothing() {
         ),
         (
             lasting(0., buff("x", &change)),
-            "buff \"x\": lifetime: require more than 0",
+            "buff \"x\": lifetime: require at least 42950 raw",
         ),
         (
             lasting(-1., buff("x", &change)),
-            "buff \"x\": lifetime: require more than 0",
+            "buff \"x\": lifetime: require at least 42950 raw",
         ),
     ] {
         let error = b.add_buff(id, None, refused).unwrap_err().to_string();
@@ -720,28 +720,6 @@ fn the_finish_pays_the_point_that_the_first_pass_made_due() {
 }
 
 #[test]
-fn the_finish_can_kill_a_unit_that_was_hit_since_its_maximum_changed() {
-    // 42951 raw are alive, but no share of 100000.
-    let (mut b, id) = hurt(&[(Panel::HP, Fp::from(100_000))], 100);
-    let max = add(&mut b, id, buff("max", &[(MaxHp, Addition, 1.)]));
-    assert!(b.remove_buff(max));
-    b.unit_mut(id).hp = Fp::from_raw(42_951);
-    assert!(b.valid_target(id));
-    let mut next = b.clone();
-    let from = b.trace().unwrap().len();
-    run_for(&mut b, 1);
-    let uid = b.instance_uid(id);
-    let rows = b.trace().unwrap()[from..].iter().map(|r| &r.event);
-    assert!(rows.clone().any(|e| *e == Event::HpZero { uid }));
-    assert_eq!(b.operators().count(), 0);
-    // The next buff finds a dead target, so it never starts.
-    let late = add(&mut next, id, buff("late", &[]));
-    assert!(next.operators().count() == 0 && !next.remove_buff(late));
-    let late = |e: &Event| matches!(e, Event::BuffOn { buff: 2, .. });
-    assert!(!events(&next).any(late));
-}
-
-#[test]
 fn ended_buffs_finish_from_the_last_one_added_to_the_first() {
     // The maximum of 1 goes back to 1.5, and the recovery to 2 a second with a point due after 23
     // ticks at 1. The later one finishes first (GetInversedEnumerator 8C9C8FC, 86C471C). The first
@@ -918,4 +896,339 @@ fn a_change_of_the_maximum_can_kill_in_the_call() {
     let grown = add(&mut b, id, buff("max", &[(MaxHp, Addition, 199_999.)]));
     b.unit_mut(id).hp = Fp::from(1);
     assert!(b.remove_buff(grown) && b.operators().count() == 0);
+}
+
+#[test]
+fn a_lifetime_within_the_tolerance_of_zero_is_refused() {
+    // Native takes a buff off before it enables it if MathUtil.IsZero accepts its lifetime
+    // (273E870-8A4, 274D72C).
+    let (mut b, id) = hurt(&[], 10);
+    let stun = |raw| Buff {
+        lifetime: Some(Fp::from_raw(raw)),
+        ..stunning()
+    };
+    let count = b.trace().unwrap().len();
+    let error = b.add_buff(id, None, stun(42_949)).unwrap_err();
+    assert_eq!((error.key.as_str(), error.field), ("stun", "lifetime"));
+    assert!(error.rule.contains("42950 raw"), "{error}");
+    assert_eq!(b.trace().unwrap().len(), count);
+    assert!(!b.unit(id).stunned());
+    add(&mut b, id, stun(42_950));
+    assert!(b.unit(id).stunned());
+}
+
+/// Lets `id` recover a point each second instead of two, for the next 16 to 28 ticks. The end of
+/// that makes a point due, which only the finish of the buff pays ([`speed_up`]).
+fn slow_down(b: &mut BattleController, id: InstanceId) {
+    let base = 2. - Fp::from_raw(raw(b, id, Panel::HP_RECOVERY_PER_SEC)).as_float();
+    add(b, id, buff("base", &[(HpRecovery, Addition, base)]));
+    add(b, id, buff("slow", &[(HpRecovery, Addition, -1.)]));
+}
+
+fn speed_up(b: &mut BattleController, id: InstanceId) {
+    let before = b.unit(id).hp;
+    assert!(b.remove_buff_by_key(id, "slow"));
+    assert_eq!(b.unit(id).hp, before);
+}
+
+/// The points of `recover` rows from row `from` on, for each of `ids`.
+fn paid<const N: usize>(b: &BattleController, from: usize, ids: [InstanceId; N]) -> [i64; N] {
+    let uids = ids.map(|id| b.instance_uid(id));
+    uids.map(|uid| {
+        let rows = b.trace().unwrap()[from..].iter();
+        let rows = rows.filter_map(|r| match r.event {
+            Event::Recover {
+                uid: u,
+                before,
+                after,
+            } if u == uid => Some((after - before) / ONE),
+            _ => None,
+        });
+        rows.sum()
+    })
+}
+
+#[test]
+fn a_cast_finishes_the_ended_buffs_of_its_unit_and_an_impact_those_of_both() {
+    // 18 ticks after the cast comes the effect (OnAbilitySpellOn 2769688), 21 the impact, which
+    // finishes those of the source (OnProjectileSelectTargets 277409C) and of the target
+    // (OnBeforeApplyingModifier 275E61C), and 30 the end (OnAbilityFinish 2768A28).
+    for (tick, expected) in [
+        (17, [0, 0]),
+        (18, [1, 0]),
+        (19, [0, 0]),
+        (21, [1, 1]),
+        (22, [0, 0]),
+        (30, [1, 0]),
+    ] {
+        let (mut b, spot, bubble, _) = super::heal_tests::cast_at_bubble();
+        for id in [spot, bubble] {
+            b.unit_mut(id).hp = Fp::from(100);
+        }
+        run_for(&mut b, 1);
+        slow_down(&mut b, spot);
+        slow_down(&mut b, bubble);
+        run_for(&mut b, tick - 2);
+        let mut from = 0;
+        // Both units have ticked, and the ball has not.
+        b.on_tick(|b, event| {
+            if event == TickEvent::Tick(bubble) {
+                [spot, bubble].map(|id| speed_up(b, id));
+                from = b.trace().unwrap().len();
+            }
+        });
+        // 16 ticks are what it takes: before that no point can be due.
+        assert_eq!(paid(&b, from, [spot, bubble]), expected, "{tick}");
+    }
+}
+
+#[test]
+fn the_end_of_a_cast_finishes_ended_buffs_before_it_looks_at_the_cooldown() {
+    // Bubble casts at F822. Slower by 5961226347 raw she has 72546684 of 5226502524 raw left in
+    // F858. The end of the slowness leaves 71539769 and its finish 71539770, and from that on it is
+    // not over within half a tick (306E2D8), so she does not cast again in that frame.
+    let squad = [(SPOT, 180, (2, 2), 1), ("char_381_bubble", 700, (2, 3), 1)];
+    let mut b = start(load("main_00-01", &squad));
+    run_for(&mut b, 822);
+    let id = b.operators().nth(1).unwrap().0;
+    let mut slow = buff("slow", &[(AttackSpeed, Addition, 0.)]);
+    slow.modifiers[0].value = Fp::from_raw(-5_961_226_347);
+    add(&mut b, id, slow);
+    run_for(&mut b, 35);
+    let from = b.trace().unwrap().len();
+    b.on_tick(|b, event| {
+        if event == TickEvent::Phase(Phase::BattleSystems) {
+            assert_eq!(cooldown(b, id, 0), 72_546_684);
+            assert!(b.remove_buff_by_key(id, "slow"));
+            assert_eq!(cooldown(b, id, 0), 71_539_769);
+        }
+    });
+    let uid = b.instance_uid(id);
+    let rows = b.trace().unwrap()[from..]
+        .iter()
+        .filter_map(|r| match r.event {
+            Event::CastEnd {
+                uid: u,
+                before,
+                after,
+                ..
+            } if u == uid => Some((before, after)),
+            Event::Cast { uid: u, .. } if u == uid => Some((0, 0)),
+            _ => None,
+        });
+    assert!(rows.eq([(71_539_769, 71_539_770)]));
+}
+
+#[test]
+fn a_hit_finishes_the_ended_buffs_of_its_target_first() {
+    for (atk, cancels, paid_now, delta, cancel) in [
+        (100, false, 1, -100 * ONE, None),
+        (100, true, 1, 0, Some(1)),
+        // An amount of zero is cancelled before anything asks the target (27AA040).
+        (0, false, 0, 0, Some(0)),
+        (0, true, 0, 0, Some(0)),
+    ] {
+        let (mut b, id) = hurt(
+            &[(Panel::DEF, Fp::from(0)), (Panel::HP, Fp::from(1000))],
+            500,
+        );
+        slow_down(&mut b, id);
+        run_for(&mut b, 20);
+        if cancels {
+            let flags = vec![Flag::Invincible];
+            add(
+                &mut b,
+                id,
+                Buff {
+                    flags,
+                    ..buff("shield", &[])
+                },
+            );
+        }
+        speed_up(&mut b, id);
+        let from = b.trace().unwrap().len();
+        b.settle(9, id, Fp::from(atk), DamageType::Physical);
+        assert_eq!(paid(&b, from, [id]), [paid_now]);
+        let uid = b.instance_uid(id);
+        // The row has the HP at the entry of ApplyModifier, before the finish.
+        let mut expected = vec![Event::Damage {
+            uid,
+            source: 9,
+            before: 500 * ONE,
+            amount: i64::from(atk) * ONE,
+            delta,
+            after: (500 + paid_now) * ONE + delta,
+        }];
+        expected.extend(cancel.map(|reason| Event::Cancel {
+            uid,
+            source: 9,
+            reason,
+        }));
+        let rows = b.trace().unwrap()[from..].iter().map(|r| r.event.clone());
+        let rows = rows.filter(|e| !matches!(e, Event::Recover { .. }));
+        assert_eq!(rows.collect::<Vec<_>>(), expected, "{atk} {cancels}");
+    }
+}
+
+#[test]
+fn an_amount_within_the_tolerance_of_zero_does_nothing() {
+    // The floor of 5 % (raw factor 214748368) of 858993 raw is 42949 raw, of 859014 it is 42950.
+    let slots = [(Panel::DEF, Fp::from(500)), (Panel::HP, Fp::from(1000))];
+    for (atk, amount, delta, cancel) in [
+        (858_993, 42_949, 0, Some(0)),
+        (859_014, 42_950, -42_950, None),
+    ] {
+        let (mut b, id) = hurt(&slots, 500);
+        let from = b.trace().unwrap().len();
+        b.settle(9, id, Fp::from_raw(atk), DamageType::Physical);
+        let uid = b.instance_uid(id);
+        let before = 500 * ONE;
+        let mut expected = vec![Event::Damage {
+            uid,
+            source: 9,
+            before,
+            amount,
+            delta,
+            after: before + delta,
+        }];
+        expected.extend(cancel.map(|reason| Event::Cancel {
+            uid,
+            source: 9,
+            reason,
+        }));
+        let rows = b.trace().unwrap()[from..].iter().map(|r| r.event.clone());
+        assert_eq!(rows.collect::<Vec<_>>(), expected, "{atk}");
+    }
+    // A heal of nothing too.
+    let (mut b, id) = hurt(&slots, 500);
+    b.settle(9, id, Fp::from_raw(42_949), DamageType::Heal);
+    assert_eq!(b.unit(id).hp, Fp::from(500));
+}
+
+#[test]
+fn the_end_of_a_flag_finishes_the_buffs_that_ended_before() {
+    // RemoveModifier reports each flag (26FE084), before the buff itself counts as ended
+    // (2741AA4, 2741AAC, 276CFB8).
+    let (mut b, id) = hurt(&[], 10);
+    slow_down(&mut b, id);
+    add(&mut b, id, buff("plain", &[]));
+    add(&mut b, id, stunning());
+    run_for(&mut b, 20);
+    speed_up(&mut b, id);
+    assert!(b.remove_buff_by_key(id, "plain"));
+    assert_eq!(b.unit(id).hp, Fp::from(10));
+    assert!(b.remove_buff_by_key(id, "stun"));
+    assert_eq!(b.unit(id).hp, Fp::from(11));
+}
+
+/// A buff that doubles the maximum and ends in the update after `ticks` others.
+fn doubled(b: &BattleController, id: InstanceId, ticks: i32) -> Buff {
+    let step = b.delta_play_time_fp();
+    Buff {
+        lifetime: Some(step * Fp::from(ticks + 1)),
+        ..buff("max", &[(MaxHp, Addition, b.unit(id).max_hp().as_float())])
+    }
+}
+
+#[test]
+fn a_new_cast_and_the_end_of_the_birth_finish_ended_buffs_before_others_tick() {
+    // With 20 HP the point comes before the maximum halves, 21 / 2, and not after, 20 / 2 + 1.
+    let half = 10.5;
+    // OnOwnerLocate 275D01C and OnOwnerBornExit 275D3D0, in F32.
+    let (mut b, id) = hurt(&[], 10);
+    run_for(&mut b, 9);
+    slow_down(&mut b, id);
+    let max = doubled(&b, id, 21);
+    add(&mut b, id, max);
+    run_for(&mut b, 21);
+    speed_up(&mut b, id);
+    assert_eq!((b.fixed_frame_cnt(), b.character(id).state()), (31, 7));
+    run_for(&mut b, 1);
+    assert_eq!(
+        (b.character(id).state(), b.unit(id).hp.as_float()),
+        (1, half)
+    );
+
+    // OnBeforeAttack 276B3CC and OnAbilityStart 27652D0, in the state poll.
+    let (mut b, spot, bubble, frame) = super::heal_tests::cast_at_bubble();
+    b.unit_mut(bubble).hp = Fp::from(1);
+    let mut ahead = b.clone();
+    let casting = |b: &BattleController| {
+        let cast = b.unit(spot).abilities[1].cast;
+        cast.is_some_and(|cast| cast.frame > frame)
+    };
+    advance_until(&mut ahead, casting);
+    let next = ahead.fixed_frame_cnt();
+    while b.fixed_frame_cnt() < next - 22 {
+        run_for(&mut b, 1);
+    }
+    slow_down(&mut b, spot);
+    b.unit_mut(spot).hp = Fp::from(10);
+    let max = doubled(&b, spot, 21);
+    add(&mut b, spot, max);
+    run_for(&mut b, 21);
+    speed_up(&mut b, spot);
+    run_for(&mut b, 1);
+    assert!(casting(&b) && b.fixed_frame_cnt() == next);
+    assert_eq!(b.unit(spot).hp.as_float(), half);
+}
+
+#[test]
+fn a_block_that_begins_or_ends_finishes_the_ended_buffs_of_both() {
+    // The slime spawns before Spot and so ticks before him.
+    let mut b = start(load("main_00-01", &[(SPOT, 300, (2, 2), 1)]));
+    advance_until(&mut b, |b| b.operators().next().is_some());
+    let (spot, _) = b.operators().next().unwrap();
+    let mut ahead = b.clone();
+    let held = |b: &BattleController| b.character(spot).blocked.first().copied();
+    advance_until(&mut ahead, |b| held(b).is_some());
+    let slime = held(&ahead).unwrap();
+    let frame = ahead.fixed_frame_cnt();
+    let ready = |b: &mut BattleController, frame: u32| {
+        while b.fixed_frame_cnt() < frame - 20 {
+            run_for(b, 1);
+        }
+        for id in [spot, slime] {
+            b.unit_mut(id).hp = b.unit(id).max_hp() - Fp::from(20);
+            slow_down(b, id);
+        }
+        run_for(b, 19);
+    };
+    // OnOwnerBlockeeChanged 276D36C, from RegisterBlocker 2B8084C. Its own update has finished
+    // those of Spot in this tick.
+    let mut begins = b.clone();
+    ready(&mut begins, frame);
+    let from = begins.trace().unwrap().len();
+    begins.on_tick(|b, event| {
+        if event == TickEvent::Tick(slime) {
+            speed_up(b, slime);
+        }
+    });
+    assert_eq!(
+        (held(&begins), paid(&begins, from, [slime])),
+        (Some(slime), [1])
+    );
+
+    // From UnregisterBlocker 2B80EAC and Character.OnBlockeeChanged 2B67FBC: of whom stays.
+    ready(&mut b, frame + 21);
+    [spot, slime].map(|id| speed_up(&mut b, id));
+    let ends = |b: &BattleController, gone: InstanceId, reason| {
+        let mut b = b.clone();
+        let from = b.trace().unwrap().len();
+        b.finish_me(gone, reason);
+        paid(&b, from, [spot, slime])
+    };
+    assert_eq!(ends(&b, slime, Reason::Death), [1, 0]);
+    assert_eq!(ends(&b, spot, Reason::Withdraw), [0, 1]);
+}
+
+#[test]
+fn the_end_of_the_game_finishes_ended_buffs() {
+    // BattleController._DoFinishGame 26D36F4 for each unit that is alive.
+    let (mut b, id) = hurt(&[], 10);
+    slow_down(&mut b, id);
+    run_for(&mut b, 20);
+    speed_up(&mut b, id);
+    b.finish_game(GameResult::Lose);
+    assert_eq!(b.unit(id).hp, Fp::from(11));
 }

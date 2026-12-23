@@ -117,6 +117,7 @@ impl BattleController {
                     volume,
                     count: self.character(id).blocked.len(),
                 });
+                self.finish_block(id, enemy);
             }
         }
         self.record(Event::Search {
@@ -133,7 +134,14 @@ impl BattleController {
                 enemy: self.instance_uid(enemy),
                 volume: self.used(id),
             });
+            self.finish_block(id, enemy);
         }
+    }
+    /// OnOwnerBlockeeChanged 276D36C of both, from Register- and UnregisterBlocker (2B8084C,
+    /// 2B80EAC) and Character.OnBlockeeChanged (2B67FBC).
+    fn finish_block(&mut self, blocker: InstanceId, enemy: InstanceId) {
+        self.finish_buffs(enemy);
+        self.finish_buffs(blocker);
     }
     pub(super) fn release_all(&mut self, id: InstanceId) {
         let blocked = std::mem::take(&mut self.character_mut(id).blocked);
@@ -146,6 +154,7 @@ impl BattleController {
         }
         for e in blocked {
             self.enemy_mut(e).blocker = None;
+            self.finish_block(id, e);
         }
     }
 }

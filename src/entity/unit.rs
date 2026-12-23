@@ -126,8 +126,9 @@ impl std::panic::RefUnwindSafe for Refusal {}
 /// Modifier.CancelReason, of the hits that can be cancelled here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Cancel {
-    /// Native gives a heal on a heal-free unit no reason of its own (27C192C).
-    HealFree = 0,
+    /// NONE: a heal on a heal-free unit gets no other (27C192C), nor does an amount of zero, which
+    /// counts as cancelled from the start (29CEF28-78).
+    None = 0,
     Unhurtable = 1,
 }
 /// What a hit did to its target.
@@ -195,10 +196,10 @@ impl Unit {
     pub fn atk(&self) -> Fp {
         Fp::from_raw(self.panel.0[Panel::ATK])
     }
-    /// Entity.ApplyModifier 27A9F3C, for a unit that is alive.
-    pub fn settle(&mut self, atk: Fp, damage: DamageType) -> Settled {
+    /// How a hit changes the HP by the formula.
+    fn calculate(&self, atk: Fp, damage: DamageType) -> Fp {
         let floor = atk * Fp::from_float(0.05);
-        let change = match damage {
+        match damage {
             DamageType::Physical => -(atk - Fp::from_raw(self.panel.0[Panel::DEF])).max(floor),
             DamageType::Arts => {
                 let rest = Fp::from(100) - Fp::from_raw(self.panel.0[Panel::RES]);
@@ -206,10 +207,20 @@ impl Unit {
             }
             // Nothing of the target reduces it (27350CC).
             DamageType::Heal => atk,
-        };
+        }
+    }
+    /// Whether the amount of a hit is more than MathUtil.IsZero accepts. ApplyModifier returns
+    /// before it asks the target for anything less (27AA040).
+    pub fn is_hit(&self, atk: Fp, damage: DamageType) -> bool {
+        !self.calculate(atk, damage).near(Fp::from(0))
+    }
+    /// Entity.ApplyModifier 27A9F3C, for a unit that is alive.
+    pub fn settle(&mut self, atk: Fp, damage: DamageType) -> Settled {
+        let change = self.calculate(atk, damage);
         // OnTakeHeal 27C1908-34, OnTakeDamage 27C4670-94.
         let cancelled = match damage {
-            DamageType::Heal => self.has(Flag::HealFree).then_some(Cancel::HealFree),
+            _ if !self.is_hit(atk, damage) => Some(Cancel::None),
+            DamageType::Heal => self.has(Flag::HealFree).then_some(Cancel::None),
             DamageType::Physical | DamageType::Arts => {
                 self.has(Flag::Invincible).then_some(Cancel::Unhurtable)
             }
@@ -269,34 +280,45 @@ impl Unit {
     }
     /// Buff.OnDisable 2744318, called by MarkFinish. Returns the UID.
     pub fn end_buff(&mut self, index: usize) -> u32 {
-        let active = &mut self.buffs[index];
-        active.ended = true;
-        let (uid, slots) = (active.uid, slots(&active.buff));
+        let Active { uid, ref buff, .. } = self.buffs[index];
+        let (slots, flags) = (slots(buff), !buff.flags.is_empty());
         for slot in &slots {
             let modifying = self.modifying.get_mut(slot);
             modifying.expect("a modified slot has its set").remove(uid);
         }
         self.retouch(slots);
+        // RemoveModifier reports its flags last (26FF17C), which finishes the buffs that have ended
+        // (276CFB8). This one counts as ended only afterwards (2741AAC).
+        if flags {
+            self.finish_buffs();
+        }
+        let ended = self.buffs.iter_mut().find(|active| active.uid == uid);
+        ended.expect("only ended buffs finish").ended = true;
         uid
     }
-    /// Buff.OnFinish 2744500 of the last ended buff: it calls RemoveModifier again (27445D8), which
-    /// finds nothing in the sets and updates the attributes all the same (26FF118-58). Returns
-    /// whether there was one.
-    pub fn finish_buff(&mut self) -> bool {
-        let last = self.buffs.iter().rposition(|active| active.ended);
-        if let Some(index) = last {
+    /// BuffContainer._CheckFinishedBuffs 274D7E4, from the last buff to the first (8C9C8FC). The
+    /// OnFinish of each, 2744500, calls RemoveModifier again (27445D8), which finds nothing in the
+    /// sets and updates the attributes all the same (26FF118-58).
+    ///
+    /// It cannot kill: whatever else changes the HP comes after a finish, so the ratio of the
+    /// maximum finds the HP that it has left itself, and takes 1 raw at most.
+    pub fn finish_buffs(&mut self) {
+        while let Some(index) = self.buffs.iter().rposition(|active| active.ended) {
             let Active { buff, .. } = self.buffs.remove(index);
             self.retouch(slots(&buff));
         }
-        last.is_some()
+    }
+    /// Forgets the buffs that wait for their finish, for a unit that dies or leaves: nothing reads
+    /// what that would still update.
+    pub fn drop_ended_buffs(&mut self) {
+        self.buffs.retain(|active| !active.ended);
     }
     /// The UIDs of the buffs that end here, for a unit whose state machine has stopped. Its HP stays
     /// (27BD378), and nothing reads its timers any more, which native updates twice for each buff.
     pub fn clear_buffs(&mut self) -> Vec<u32> {
         self.panel = self.base;
         self.modifying.clear();
-        let buffs = self.buffs.drain(..).filter(|active| !active.ended);
-        buffs.map(|active| active.uid).collect()
+        self.buffs.drain(..).map(|active| active.uid).collect()
     }
     /// Buff.OnTick 2744640: whether the lifetime of this one is over now. An ended one does nothing.
     /// `None` past the last one.
@@ -496,6 +518,7 @@ fn parse_direction(to: Vec2, sideways: f32) -> u8 {
 impl Character {
     pub(crate) const STUN: i32 = Action::Stun as i32;
     pub(crate) const DEAD: i32 = 6;
+    pub(crate) const BORN: i32 = 7;
 
     /// Character.UpdateHatred 2B65E74, constants 2B6FD9C-CC: a later one has more, and each taunt
     /// level outweighs that. `count` is how many were built in this frame up to this one.
@@ -584,7 +607,7 @@ impl Character {
     }
     pub fn state(&self) -> i32 {
         if !self.located() {
-            7
+            Self::BORN
         } else {
             self.action as i32
         }

@@ -45,7 +45,7 @@ impl BattleController {
     /// Nothing changes if
     /// - the key is not one word, or `target` has a buff with that key: how native buffs of one key
     ///   stack depends on their type;
-    /// - the lifetime is not above 0;
+    /// - the lifetime is below 42950 raw, which native takes for zero (273E870);
     /// - it changes the attack speed or the base attack time of a unit whose attack has an end
     ///   animation, which could then start before the event of the attack.
     ///
@@ -65,8 +65,8 @@ impl BattleController {
             Some(("key", "require one word without control characters"))
         } else if unit.buffs().any(|b| b.key == buff.key) {
             Some(("key", "require a key that no buff of the target has"))
-        } else if buff.lifetime.is_some_and(|t| t <= Fp::from(0)) {
-            Some(("lifetime", "require more than 0 seconds, or none"))
+        } else if buff.lifetime.is_some_and(|t| t < Fp::EN5) {
+            Some(("lifetime", "require at least 42950 raw (10 us), or none"))
         } else if buff.changes_attack_time() && unit.has_end_animation() {
             let rule = "require no AttackSpeed or BaseAttackTime on a unit with an end animation";
             Some(("modifiers", rule))
@@ -81,9 +81,6 @@ impl BattleController {
         let uid = self.buff_counter;
         // BuffContainer.NewBuff 274D540.
         self.finish_buffs(target);
-        if !self.on_field(target) {
-            return Ok(BuffId { target, uid });
-        }
         let key = buff.key.clone();
         self.unit_mut(target).add_buff(uid, buff);
         self.record(Event::BuffOn {
@@ -151,13 +148,12 @@ impl BattleController {
         }
     }
 
-    /// BuffContainer._CheckFinishedBuffs 274D7E4, from the last buff to the first (8C9C8FC). A tick
-    /// calls it once all buffs have counted down (2759FF0), also for those removed from outside,
-    /// which RemoveBuff 274E864 and RemoveBuffs 274EAF8 only end.
-    pub(super) fn finish_buffs(&mut self, id: InstanceId) {
-        while self.unit_mut(id).finish_buff() {
-            self.die_at_zero(id);
-        }
+    /// Finishes the buffs of `id` that have ended. Every event for which the container of a unit
+    /// calls _CheckFinishedBuffs without an action of a buff comes here; docs/STAGE.md lists them.
+    pub(in crate::engine) fn finish_buffs(&mut self, id: InstanceId) {
+        let before = self.unit(id).hp;
+        self.unit_mut(id).finish_buffs();
+        self.record_recovery(id, before);
     }
 
     /// Entity.OnFinish 27C03AC-C0, once the state machine has stopped and before the block ends.

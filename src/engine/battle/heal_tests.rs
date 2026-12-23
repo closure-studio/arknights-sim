@@ -197,7 +197,7 @@ fn the_lowest_share_of_hp_is_healed_first() {
 }
 
 /// The first cast of Spot, at an ally who lacks 13 HP, with its frame.
-fn cast_at_bubble() -> (BattleController, InstanceId, InstanceId, u32) {
+pub(super) fn cast_at_bubble() -> (BattleController, InstanceId, InstanceId, u32) {
     let (mut b, spot, bubble) = pair();
     run_for(&mut b, 40);
     let max = b.unit(bubble).max_hp();
