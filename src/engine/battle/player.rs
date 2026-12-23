@@ -286,6 +286,8 @@ impl BattleController {
     fn withdraw(&mut self, id: InstanceId) {
         let uid = self.instance_uid(id);
         let delta = self.character(id).unit.panel.cost() / 2;
+        // OnOutputModifier 275F82C: the operator is the source of the cost (2B608AC, 26ED2F4).
+        self.finish_buffs(id);
         self.add_cost(delta);
         self.record(Event::CostMod { uid, delta });
         self.finish_me(id, Reason::Withdraw);

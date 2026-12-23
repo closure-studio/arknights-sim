@@ -569,17 +569,20 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 施放开始 | 施放者 | 276B3CC、27652D0 |
 | 施放生效，目标仍存活时，在 `effect` 之前 | 施放者 | 2769688 |
 | 施放结束，在半帧清零之前，不论原因 | 施放者 | 2768A28（2693114） |
-| 投射物命中，在读取攻击力之前 | 仍存在的发射者 | 277409C（2EAB66C） |
-| 受到不为 0 的伤害或治疗，在检查标志和写 HP 之前 | 目标 | 275E61C |
+| 计算伤害，公式值为 0 也一样；治疗不经过 | 来源 | 2764548（2BF87C8、2734B8C） |
+| 受到不为 0 的伤害或治疗，在检查标志和写 HP 之前 | 先目标，后来源 | 275E61C（27AA09C）、275F82C（27AA114） |
+| 撤退返还费用，在费用改变之前 | 撤退的干员 | 275F82C（2B608AC、26D47F4、26ED2F4） |
 | 开始或解除阻挡 | 双方 | 276D36C（2B8084C、2B80EAC、2B67FBC） |
 | 对局结束 | 每个存活的单位 | 275E214（26D36F4） |
 
+近战和投射物共用结算的两行：来源是施放者或仍存在的发射者，已回收的发射者为空，没有来源的收尾；攻击力在这些收尾之前读取（2BF8748、2735BB4），收尾不改变它。治疗在计算时关闭事件（2735BE8–F0），所以为 0 的治疗不触发任何一方，为 0 的伤害只触发来源。返还费用时收尾先于对金额的检查（26ED2F4、26ED310），返还 0 也一样。
+
 因此两次更新之间不会有伤害、治疗或施放。以下调用不影响结果：
 
-- 同一步中已有上表的收尾先执行：OnApplyingModifier、OnTakeDamage、OnAppliedModifier、OnBeforeTrySetHpZero（目标）；OnCalculateDamage、OnAfterCalculateDamage、OnOutputModifier、OnOutputDamage、OnAfterOutputDamage、OnTargetKilled、OnOutputAtkOrHeal（及 EachSpell）、OnAbilityCastOnTarget、OnAfterAttack（来源）；OnOwnerBlockModeChanged（干员更新中，在 2759FF0 之后）。
+- 同一步中已有上表的收尾先执行：OnApplyingModifier、OnTakeDamage、OnAppliedModifier、OnBeforeTrySetHpZero（目标）；OnAfterCalculateDamage、OnOutputDamage、OnAfterOutputDamage、OnTargetKilled、OnOutputAtkOrHeal（及 EachSpell）、OnAbilityCastOnTarget、OnAfterAttack（来源）；OnOwnerBlockModeChanged（干员更新中，在 2759FF0 之后）。
 - 只在有增益为该事件配置了动作时才收尾，本版的增益没有动作：如 OnUnitSwitchMode、OnOwnerHpFull、OnBeingCalculateDamage、OnBeforeTargetApplyModifier、OnAfterOutputHeal、OnBeforeAbilitySpellOn、OnAbilityInterrupted、OnProjectileBorn、OnProjectileHitTarget、OnOwnerRootTileChanged、OnDirectionChanged、OnOtherBuffStart。
-- 单位正在离场（OnOwnerDying、OnOwnerFinish）或还没有增益（OnOwnerBorn、OnOwnerPostBorn）。
-- 事件不会发生：技能、浮空、束缚、失衡、法术回路、重生、隐匿和各特殊模式。
+- 单位正在离场（OnOwnerDying、OnOwnerFinish）或还没有增益：OnOwnerBorn、OnOwnerPostBorn，以及部署扣费，其来源是刚出生的干员（2787BCC）。自然回费直接改余额，没有来源（2734274）。
+- 事件不会发生：OnProjectileSelectTargets 只由 HitBehaviour 触发（2EAB66C、2EABB38），导出的投射物都没有这个组件；OnCalculateCachedProjectileDamage 只由未准入的动作节点触发（3222DAC、3232878）；技能、浮空、束缚、失衡、法术回路、重生、隐匿和各特殊模式。
 
 一次收尾处理全部已失效的增益，从最后添加的到最先添加的（`GetInversedEnumerator` 8C9C8FC、86C471C）。第二次更新不总是没有效果：按进度换算在周期小于 2 秒时可使剩余冷却差 1 raw，HP 比例在最大生命小于 2 时可少 1 raw，不会因此死亡；第一次更新使恢复点到期时，第二次发放它。单位离场时的两次更新没有读取者（HP 因停机不变，27BD47C），模型只恢复出生面板。
 

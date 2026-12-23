@@ -262,9 +262,15 @@ impl Unit {
         let active = self.buffs.iter().filter(|active| !active.ended);
         active.map(|active| &active.buff)
     }
-    pub fn buff_index(&self, is: impl Fn(u32, &Buff) -> bool) -> Option<usize> {
+    /// The UID of the one that has not ended and that `is` accepts.
+    pub fn find_buff(&self, is: impl Fn(u32, &Buff) -> bool) -> Option<u32> {
         let mut buffs = self.buffs.iter();
-        buffs.position(|b| !b.ended && is(b.uid, &b.buff))
+        let found = buffs.find(|b| !b.ended && is(b.uid, &b.buff));
+        found.map(|active| active.uid)
+    }
+    /// The UIDs of the list as it is now, which later changes of it leave alone.
+    pub fn buff_uids(&self) -> Vec<u32> {
+        self.buffs.iter().map(|active| active.uid).collect()
     }
     pub fn add_buff(&mut self, uid: u32, buff: Buff) {
         let slots = slots(&buff);
@@ -278,9 +284,11 @@ impl Unit {
         });
         self.retouch(slots);
     }
-    /// Buff.OnDisable 2744318, called by MarkFinish. Returns the UID.
-    pub fn end_buff(&mut self, index: usize) -> u32 {
-        let Active { uid, ref buff, .. } = self.buffs[index];
+    /// Buff.OnDisable 2744318, called by MarkFinish.
+    pub fn end_buff(&mut self, uid: u32) {
+        let mut buffs = self.buffs.iter();
+        let active = buffs.find(|active| active.uid == uid);
+        let buff = &active.expect("only a buff of the unit ends").buff;
         let (slots, flags) = (slots(buff), !buff.flags.is_empty());
         for slot in &slots {
             let modifying = self.modifying.get_mut(slot);
@@ -294,7 +302,6 @@ impl Unit {
         }
         let ended = self.buffs.iter_mut().find(|active| active.uid == uid);
         ended.expect("only ended buffs finish").ended = true;
-        uid
     }
     /// BuffContainer._CheckFinishedBuffs 274D7E4, from the last buff to the first (8C9C8FC). The
     /// OnFinish of each, 2744500, calls RemoveModifier again (27445D8), which finds nothing in the
@@ -320,15 +327,16 @@ impl Unit {
         self.modifying.clear();
         self.buffs.drain(..).map(|active| active.uid).collect()
     }
-    /// Buff.OnTick 2744640: whether the lifetime of this one is over now. An ended one does nothing.
-    /// `None` past the last one.
-    pub fn tick_buff(&mut self, index: usize, dt: Fp) -> Option<bool> {
-        let Active { buff, ended, .. } = self.buffs.get_mut(index)?;
-        if *ended {
-            return Some(false);
-        }
-        buff.lifetime = buff.lifetime.map(|left| left - dt);
-        Some(buff.lifetime.is_some_and(|left| left <= Fp::from(0)))
+    /// Buff.OnTick 2744640: whether the lifetime of this one is over now. One that has ended, or is
+    /// gone, does nothing.
+    pub fn tick_buff(&mut self, uid: u32, dt: Fp) -> bool {
+        let mut buffs = self.buffs.iter_mut();
+        let Some(active) = buffs.find(|active| active.uid == uid && !active.ended) else {
+            return false;
+        };
+        let lifetime = &mut active.buff.lifetime;
+        *lifetime = lifetime.map(|left| left - dt);
+        lifetime.is_some_and(|left| left <= Fp::from(0))
     }
     /// Attributes.GetAbnormalFlag 2700480: an immunity hides the flag, and its buff stays.
     pub fn has(&self, flag: Flag) -> bool {

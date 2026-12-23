@@ -228,7 +228,8 @@ impl BattleController {
                             battle.launch(id, target, shot, time);
                         }
                         Some(Hit::Strike) => {
-                            battle.settle(uid, target, unit.atk(), DamageType::Physical);
+                            let atk = unit.atk();
+                            battle.settle(Some(id), target, atk, DamageType::Physical);
                         }
                         None => {}
                     }
@@ -343,19 +344,29 @@ impl BattleController {
             after: self.unit(id).abilities[ability.0].cooldown.raw_value(),
         });
     }
+    /// `source` is `None` for a unit that is no object any more.
     pub(in crate::engine) fn settle(
         &mut self,
-        source: u32,
+        source: Option<InstanceId>,
         target: InstanceId,
         atk: Fp,
         damage: DamageType,
     ) {
+        // OnCalculateDamage 2764548. CalculateHeal calls none of its events (2735BE8-F0).
+        if let (Some(source), DamageType::Physical | DamageType::Arts) = (source, damage) {
+            self.finish_buffs(source);
+        }
         let uid = self.instance_uid(target);
         let before = self.unit(target).hp.raw_value();
-        // OnBeforeApplyingModifier 275E61C, before any flag or the HP.
         if self.unit(target).is_hit(atk, damage) {
+            // OnBeforeApplyingModifier 275E61C from 27AA09C and OnOutputModifier 275F82C from
+            // 27AA114, before any flag or the HP.
             self.finish_buffs(target);
+            if let Some(source) = source {
+                self.finish_buffs(source);
+            }
         }
+        let source = source.map_or(0, |id| self.instance_uid(id));
         let settled = self.unit_mut(target).settle(atk, damage);
         let after = self.unit(target).hp.raw_value();
         self.die_at_zero(target);

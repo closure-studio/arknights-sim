@@ -113,15 +113,15 @@ impl BattleController {
     }
 
     fn end_buff_if(&mut self, id: InstanceId, is: impl Fn(u32, &Buff) -> bool) -> bool {
-        let index = self.unit(id).buff_index(is);
-        if let Some(index) = index {
-            self.end_buff(id, index);
+        let found = self.unit(id).find_buff(is);
+        if let Some(buff) = found {
+            self.end_buff(id, buff);
         }
-        index.is_some()
+        found.is_some()
     }
 
-    fn end_buff(&mut self, id: InstanceId, index: usize) {
-        let buff = self.unit_mut(id).end_buff(index);
+    fn end_buff(&mut self, id: InstanceId, buff: u32) {
+        self.unit_mut(id).end_buff(buff);
         self.record_buff_off(id, buff);
         self.die_at_zero(id);
     }
@@ -135,16 +135,14 @@ impl BattleController {
     }
 
     /// The first pass of BuffContainer.Tick 2759B6C, in order of addition. One that is over ends at
-    /// once (2744640, 274199C), before the next one counts down.
+    /// once (2744640, 274199C), before the next one counts down. The pass walks a copy of the list
+    /// (8C9C588-61C), because the end of one can take others off it, all of them if the unit dies.
     pub(super) fn tick_buffs(&mut self, id: InstanceId) {
         let dt = self.delta_play_time_fp();
-        let mut index = 0;
-        // The end of one can kill the unit, which takes the rest.
-        while let Some(over) = self.unit_mut(id).tick_buff(index, dt) {
-            if over {
-                self.end_buff(id, index);
+        for buff in self.unit(id).buff_uids() {
+            if self.unit_mut(id).tick_buff(buff, dt) {
+                self.end_buff(id, buff);
             }
-            index += 1;
         }
     }
 

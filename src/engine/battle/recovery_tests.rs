@@ -63,7 +63,12 @@ fn the_share_of_the_maximum_adds_to_the_rate() {
 #[test]
 fn a_dead_unit_does_not_recover() {
     let (mut b, id) = hurt(&[(Panel::HP_RECOVERY_PER_SEC, Fp::from(150))], 10);
-    b.settle(0, id, Fp::from(10_000), crate::entity::DamageType::Physical);
+    b.settle(
+        None,
+        id,
+        Fp::from(10_000),
+        crate::entity::DamageType::Physical,
+    );
     assert_eq!(gains(&mut b, id, 20), [0; 20]);
     assert_eq!(b.unit(id).hp, Fp::from(0));
 

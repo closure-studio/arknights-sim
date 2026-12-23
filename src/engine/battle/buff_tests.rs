@@ -651,7 +651,7 @@ fn a_removed_buff_that_waits_for_its_finish_does_not_end_again() {
     // Its lifetime would be over in this tick.
     run_for(&mut b, 2);
     assert_eq!(count(&b), 1);
-    dead.settle(0, id, Fp::from(1_000_000), DamageType::Physical);
+    dead.settle(None, id, Fp::from(1_000_000), DamageType::Physical);
     assert_eq!(count(&dead), 1);
 }
 
@@ -804,7 +804,7 @@ fn a_buff_goes_with_its_target_and_not_with_its_source() {
 
     // A dead unit still lies there.
     let late = add(&mut b, ids[0], atk());
-    b.settle(0, ids[0], Fp::from(1_000_000), DamageType::Physical);
+    b.settle(None, ids[0], Fp::from(1_000_000), DamageType::Physical);
     assert!(keys(&b, ids[0]).is_empty() && !b.remove_buff(late));
     assert_eq!(raw(&b, ids[0], Panel::ATK), base);
 }
@@ -951,8 +951,8 @@ fn paid<const N: usize>(b: &BattleController, from: usize, ids: [InstanceId; N])
 #[test]
 fn a_cast_finishes_the_ended_buffs_of_its_unit_and_an_impact_those_of_both() {
     // 18 ticks after the cast comes the effect (OnAbilitySpellOn 2769688), 21 the impact, which
-    // finishes those of the source (OnProjectileSelectTargets 277409C) and of the target
-    // (OnBeforeApplyingModifier 275E61C), and 30 the end (OnAbilityFinish 2768A28).
+    // finishes those of the target (OnBeforeApplyingModifier 275E61C) and of the source
+    // (OnOutputModifier 275F82C), and 30 the end (OnAbilityFinish 2768A28).
     for (tick, expected) in [
         (17, [0, 0]),
         (18, [1, 0]),
@@ -1047,13 +1047,13 @@ fn a_hit_finishes_the_ended_buffs_of_its_target_first() {
         }
         speed_up(&mut b, id);
         let from = b.trace().unwrap().len();
-        b.settle(9, id, Fp::from(atk), DamageType::Physical);
+        b.settle(None, id, Fp::from(atk), DamageType::Physical);
         assert_eq!(paid(&b, from, [id]), [paid_now]);
         let uid = b.instance_uid(id);
         // The row has the HP at the entry of ApplyModifier, before the finish.
         let mut expected = vec![Event::Damage {
             uid,
-            source: 9,
+            source: 0,
             before: 500 * ONE,
             amount: i64::from(atk) * ONE,
             delta,
@@ -1061,7 +1061,7 @@ fn a_hit_finishes_the_ended_buffs_of_its_target_first() {
         }];
         expected.extend(cancel.map(|reason| Event::Cancel {
             uid,
-            source: 9,
+            source: 0,
             reason,
         }));
         let rows = b.trace().unwrap()[from..].iter().map(|r| r.event.clone());
@@ -1080,12 +1080,12 @@ fn an_amount_within_the_tolerance_of_zero_does_nothing() {
     ] {
         let (mut b, id) = hurt(&slots, 500);
         let from = b.trace().unwrap().len();
-        b.settle(9, id, Fp::from_raw(atk), DamageType::Physical);
+        b.settle(None, id, Fp::from_raw(atk), DamageType::Physical);
         let uid = b.instance_uid(id);
         let before = 500 * ONE;
         let mut expected = vec![Event::Damage {
             uid,
-            source: 9,
+            source: 0,
             before,
             amount,
             delta,
@@ -1093,7 +1093,7 @@ fn an_amount_within_the_tolerance_of_zero_does_nothing() {
         }];
         expected.extend(cancel.map(|reason| Event::Cancel {
             uid,
-            source: 9,
+            source: 0,
             reason,
         }));
         let rows = b.trace().unwrap()[from..].iter().map(|r| r.event.clone());
@@ -1101,7 +1101,7 @@ fn an_amount_within_the_tolerance_of_zero_does_nothing() {
     }
     // A heal of nothing too.
     let (mut b, id) = hurt(&slots, 500);
-    b.settle(9, id, Fp::from_raw(42_949), DamageType::Heal);
+    b.settle(None, id, Fp::from_raw(42_949), DamageType::Heal);
     assert_eq!(b.unit(id).hp, Fp::from(500));
 }
 
@@ -1231,4 +1231,147 @@ fn the_end_of_the_game_finishes_ended_buffs() {
     speed_up(&mut b, id);
     b.finish_game(GameResult::Lose);
     assert_eq!(b.unit(id).hp, Fp::from(11));
+}
+
+#[test]
+fn every_buff_ticks_once_whatever_the_end_of_another_takes_off_the_list() {
+    // The end of the stun finishes the plain one that ended before it (276CFB8). Tick walks a copy
+    // of the list (8C9C588-61C), so the shield behind them has its turn all the same.
+    let (mut b, id) = hurt(&[], 10);
+    let step = b.delta_play_time_fp();
+    let lifetimes = [
+        ("plain", None, 1),
+        ("stun", Some(Flag::Stunned), 1),
+        ("shield", Some(Flag::Invincible), 1),
+        ("last", None, 3),
+    ];
+    for (key, flag, ticks) in lifetimes {
+        let lasting = Buff {
+            lifetime: Some(step * Fp::from(ticks)),
+            flags: flag.into_iter().collect(),
+            ..buff(key, &[])
+        };
+        add(&mut b, id, lasting);
+    }
+    run_for(&mut b, 1);
+    assert_eq!(keys(&b, id), ["last"]);
+    let left = b.unit(id).buffs().next().unwrap().lifetime;
+    assert_eq!(left, Some(step * Fp::from(2)));
+}
+
+#[test]
+fn a_refund_finishes_the_ended_buffs_of_the_operator_before_the_cost_changes() {
+    // Withdraw 2B608AC gives the operator as the source of the cost, whose OnOutputModifier
+    // (26ED2F4, 275F82C) comes before SetCost 26ED414 and FinishMe: 70-p54 #448759-448763.
+    let mut run = load("main_00-01", &[(SPOT, 1, (2, 2), 1)]);
+    run.initial = run.cap - 10;
+    run.period = Fp::from(1000);
+    run.operations.push(crate::stage::squad::Request {
+        stamp: Fp::from(2),
+        index: 0,
+        command: crate::stage::squad::Command::Withdraw,
+    });
+    let mut b = start(run);
+    run_for(&mut b, 40);
+    let (id, _) = b.operators().next().unwrap();
+    let uid = b.instance_uid(id);
+    b.unit_mut(id).hp = Fp::from(10);
+    slow_down(&mut b, id);
+    run_for(&mut b, 19);
+    let mut from = 0;
+    b.on_tick(|b, event| {
+        if event == TickEvent::Phase(Phase::PlayerOrReplayInput) {
+            speed_up(b, id);
+            from = b.trace().unwrap().len();
+        }
+    });
+    let rows = b.trace().unwrap()[from..].iter();
+    let words = rows.filter_map(|r| match r.event {
+        Event::Recover {
+            uid: u,
+            before,
+            after,
+        } if u == uid => Some(("recover", after - before)),
+        Event::Cost { .. } => Some(("cost", 0)),
+        Event::CostMod { uid: u, .. } if u == uid => Some(("cost_mod", 0)),
+        Event::CharFinish { uid: u, hp, .. } if u == uid => Some(("finish", hp)),
+        _ => None,
+    });
+    let expected = [
+        ("recover", ONE),
+        ("cost", 0),
+        ("cost_mod", 0),
+        ("finish", 11 * ONE),
+    ];
+    assert!(words.eq(expected));
+}
+
+/// The UIDs in the `recover` rows from row `from` on.
+fn payers(b: &BattleController, from: usize) -> Vec<u32> {
+    let rows = b.trace().unwrap()[from..].iter();
+    let uids = rows.filter_map(|r| match r.event {
+        Event::Recover { uid, .. } => Some(uid),
+        _ => None,
+    });
+    uids.collect()
+}
+
+#[test]
+fn a_heal_finishes_the_ended_buffs_of_its_target_and_then_of_its_source() {
+    // CalculateHeal leaves the events of the calculation out (2735BE8-F0), and an amount of zero
+    // reaches neither unit (27AA040). The others are 27AA09C and 27AA114.
+    for (atk, hit) in [(42_949, false), (42_950, true)] {
+        let (mut b, spot, bubble, _) = super::heal_tests::cast_at_bubble();
+        for id in [spot, bubble] {
+            b.unit_mut(id).hp = Fp::from(100);
+        }
+        run_for(&mut b, 1);
+        slow_down(&mut b, spot);
+        slow_down(&mut b, bubble);
+        let mut weak = buff("weak", &[(Atk, Addition, 0.)]);
+        weak.modifiers[0].value = Fp::from_raw(atk) - b.unit(spot).atk();
+        add(&mut b, spot, weak);
+        run_for(&mut b, 19);
+        let mut from = 0;
+        // The ball hits after both units have ticked.
+        b.on_tick(|b, event| {
+            if event == TickEvent::Tick(bubble) {
+                [spot, bubble].map(|id| speed_up(b, id));
+                from = b.trace().unwrap().len();
+            }
+        });
+        let uids = [bubble, spot].map(|id| b.instance_uid(id));
+        let mut rows = b.trace().unwrap()[from..].iter();
+        assert!(rows.any(|r| matches!(r.event, Event::Damage { amount, .. } if amount == atk)));
+        assert_eq!(payers(&b, from), if hit { &uids[..] } else { &[] }, "{atk}");
+    }
+}
+
+#[test]
+fn damage_finishes_the_ended_buffs_of_its_source_in_the_calculation() {
+    // OnCalculateDamage 2764548 comes before the amount is known, and so for one of zero too, which
+    // then reaches nobody. After it the target finishes its own.
+    for (atk, damage, target_pays) in [
+        (0, DamageType::Physical, false),
+        (0, DamageType::Arts, false),
+        (100, DamageType::Physical, true),
+        (100, DamageType::Arts, true),
+    ] {
+        let (mut b, spot, bubble, _) = super::heal_tests::cast_at_bubble();
+        for id in [spot, bubble] {
+            b.unit_mut(id).hp = Fp::from(500);
+            slow_down(&mut b, id);
+        }
+        // Not in a tick with an event of the cast.
+        run_for(&mut b, 25);
+        [spot, bubble].map(|id| speed_up(&mut b, id));
+        let from = b.trace().unwrap().len();
+        b.settle(Some(spot), bubble, Fp::from(atk), damage);
+        let uids = [spot, bubble].map(|id| b.instance_uid(id));
+        assert_eq!(
+            payers(&b, from),
+            uids[..1 + usize::from(target_pays)],
+            "{atk}"
+        );
+    }
 }

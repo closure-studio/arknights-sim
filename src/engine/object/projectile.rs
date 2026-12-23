@@ -201,12 +201,8 @@ impl BattleController {
             // The current ATK of a source that still is an object, dead or not (3222780-322284C,
             // 325DB40-DC2C). For one that is not, the modifier has a null source, whose UID is 0.
             let source = p.source.lock(self);
-            if let Some(source) = source {
-                // OnProjectileSelectTargets 277409C, from 2EAB66C.
-                self.finish_buffs(source);
-            }
             let atk = source.map_or(p.atk, |id| self.unit(id).atk());
-            self.settle(p.source.instance_uid(self), t, atk, p.damage);
+            self.settle(source, t, atk, p.damage);
         }
         self.record(Event::ProjStop { uid });
         self.record(Event::ProjRecycle { uid });
