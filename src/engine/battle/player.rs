@@ -141,6 +141,14 @@ impl BattleController {
         self.record(Event::Cost { cost });
     }
 
+    /// ModifyCost 26D45A8, of which `source` is the source: OnOutputModifier 275F82C (26ED2F4).
+    pub(super) fn modify_cost(&mut self, source: InstanceId, delta: i32) {
+        self.finish_buffs(source);
+        self.add_cost(delta);
+        let uid = self.instance_uid(source);
+        self.record(Event::CostMod { uid, delta });
+    }
+
     // BattleCostManager.UpdateCost 2734274; card waits use exact FP.
     pub(in crate::engine) fn update_player(&mut self) {
         let dt = self.delta_play_time_fp();
@@ -287,6 +295,7 @@ impl BattleController {
         };
         character.face_born(self.running_game().stage().starts_beside(tile.col));
         self.born_character(id, character);
+        self.attach_trait(id, &op.trait_buffs);
         let c = self.character(id);
         self.record(Event::Deploy {
             uid,
@@ -295,19 +304,19 @@ impl BattleController {
             col: c.tile.col,
             direction: c.direction,
         });
-        self.add_cost(-cost);
-        self.record(Event::CostMod { uid, delta: -cost });
+        self.modify_cost(id, -cost);
         self.set_card(i, State::Using(id));
         true
     }
 
     fn withdraw(&mut self, id: InstanceId) {
-        let uid = self.instance_uid(id);
-        let delta = self.character(id).unit.panel.cost() / 2;
-        // OnOutputModifier 275F82C: the operator is the source of the cost (2B608AC, 26ED2F4).
-        self.finish_buffs(id);
-        self.add_cost(delta);
-        self.record(Event::CostMod { uid, delta });
+        let character = self.character(id);
+        let (price, card) = (character.unit.panel.cost(), character.card);
+        let op = &self.running_game().run.squad[card];
+        // 2B60750-A8C, at most the cost of the first deployment.
+        let refund = (price as f32 * op.refund).floor() as i32;
+        let refund = refund.min(op.panel.cost());
+        self.modify_cost(id, refund);
         self.finish_me(id, Reason::Withdraw);
     }
 

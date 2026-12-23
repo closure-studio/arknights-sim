@@ -1,10 +1,10 @@
 use super::combat::{Problem, awakes};
 use super::search::range;
-use super::skill::{Broken, BuffData, EFFECTS, at};
+use super::skill::{Broken, BuffData, EFFECTS, at, no_prefix};
 use super::*;
 
 const TALENT: &str = "Torappu.Battle.Talent";
-const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
+pub(super) const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
 const ATTACHMENT: &str = "Torappu.Battle.Abilities.PassiveAttachmentAbility";
 const AURA: &str = "Torappu.Battle.Abilities.AuraAbility";
 const VALIDATOR: &str = "Torappu.Battle.TargetValidator";
@@ -77,6 +77,54 @@ pub(in crate::stage) struct PassivePrefab {
     pub grouped: bool,
 }
 
+/// The buffs of a module part, or the first thing in it that no run executes.
+pub(in crate::stage) type ModulePart = std::result::Result<Vec<PassivePrefab>, Broken>;
+
+/// The ability on the root of a module part, which stands in for the `_traitAbility` (2FDA9AC).
+pub(super) fn module_part(h: &Hierarchy<'_>) -> ModulePart {
+    let shown = |c: &&Component<'_>| ["Transform", EFFECTS].contains(&c.name);
+    let ability = h.components.values().find(|c| !shown(c));
+    trait_buffs(h, ability.ok_or((PASSIVE.into(), "require one"))?)
+}
+
+/// The `_buffs` of the ability that is the trait of an operator.
+pub(super) fn trait_buffs(h: &Hierarchy<'_>, ability: &Component<'_>) -> ModulePart {
+    let mut below = h.components.values();
+    let other = below.find(|c| {
+        let own = c.id == ability.id && c.name == PASSIVE;
+        !own && !["Transform", EFFECTS].contains(&c.name)
+            && h.chain(c.owner).any(|node| node == ability.owner)
+    });
+    if let Some(other) = other {
+        let rule = "require one PassiveBuffAbility with its effects as a trait";
+        return Err((other.name.into(), rule));
+    }
+    let checked = awakes(h, ability.owner).and_then(|()| basic(ability));
+    let checked = checked.and_then(|()| no_prefix(&ability.data));
+    checked.map_err(at("PassiveBuffAbility."))?;
+    buffs(ability, "_buffs", |d| PassivePrefab::passive(d, None))
+}
+
+/// What every ability of a talent or a trait must have.
+fn basic(ability: &Component<'_>) -> std::result::Result<(), Problem> {
+    ability.data.flags(ABILITY)?;
+    ability.data.unset(&["_selector", "_overrideSignalId"])
+}
+
+/// What `read` makes of each buff in a list of `ability`.
+fn buffs(
+    ability: &Component<'_>,
+    field: &'static str,
+    read: impl Fn(&Slot<'_, '_>) -> std::result::Result<PassivePrefab, Problem>,
+) -> std::result::Result<Vec<PassivePrefab>, Broken> {
+    let name = ability.name.rsplit('.').next().expect("a class has a name");
+    let list = || at(&format!("{name}."))((field, "require a list"));
+    let buffs = ability.data.get(field).map_err(|_| list())?;
+    let buffs = buffs.elements().map_err(|_| list())?.enumerate();
+    let buffs = buffs.map(|(i, d)| read(&d).map_err(at(&format!("{name}.{field}[{i}]."))));
+    buffs.collect()
+}
+
 impl TalentPrefab {
     /// An error names the first thing that no run executes.
     pub(super) fn read(h: &Hierarchy<'_>, talent: &Talent) -> std::result::Result<Self, Broken> {
@@ -127,9 +175,7 @@ impl TalentPrefab {
         let prefix = format!("{name}.");
         let path = at(&prefix);
         let d = &ability.data;
-        d.flags(ABILITY).map_err(&path)?;
-        d.unset(&["_selector", "_overrideSignalId"])
-            .map_err(&path)?;
+        basic(ability).map_err(&path)?;
         // Whether every ally passes that these options let pass, besides those of ALLIES.
         let allies = |options, unset| {
             let validator = h.components.values().find(validator);
@@ -141,13 +187,6 @@ impl TalentPrefab {
             let checked = checked.and_then(|()| data.unset(unset));
             checked.map_err(at("TargetValidator._targetOptions."))
         };
-        let list = |field, read: &dyn Fn(&Slot<'_, '_>) -> std::result::Result<_, Problem>| {
-            let list = || path((field, "require a list"));
-            let buffs = d.get(field).map_err(|_| list())?;
-            let buffs = buffs.elements().map_err(|_| list())?.enumerate();
-            let buffs = buffs.map(|(i, d)| read(&d).map_err(at(&format!("{name}.{field}[{i}]."))));
-            buffs.collect::<std::result::Result<Vec<_>, _>>()
-        };
         let passive = |d: &Slot<'_, '_>| PassivePrefab::passive(d, mode);
         let (mut attached, mut aura) = (Vec::new(), None);
         let mut own = "_buffs";
@@ -156,19 +195,19 @@ impl TalentPrefab {
                 d.flags(&[("_targetFamilyMask", 15)]).map_err(&path)?;
                 d.unset(&["_probKey"]).map_err(&path)?;
                 allies(HEALED, &[])?;
-                attached = list("_additiveActiveBuffs", &PassivePrefab::attached)?;
+                attached = buffs(ability, "_additiveActiveBuffs", PassivePrefab::attached)?;
             }
             AURA => {
                 d.flags(AURA_ABILITY).map_err(&path)?;
                 allies(OPERATORS, &["excludedBuffKeys"])?;
                 range(h, ability.owner, true).map_err(&path)?;
-                aura = Some(list("_buffs", &passive)?);
+                aura = Some(buffs(ability, "_buffs", passive)?);
                 own = "_passiveBuffs";
             }
             _ => {}
         }
         Ok(Self {
-            passives: list(own, &passive)?,
+            passives: buffs(ability, own, passive)?,
             attached,
             aura,
         })

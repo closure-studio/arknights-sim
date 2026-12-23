@@ -12,7 +12,7 @@ pub(crate) use ability::{
     TargetSide, TriggerId,
 };
 pub use buff::{Attribute, Buff, Flag, Modifier, Operation};
-pub(crate) use buff::{Effect, Finished};
+pub(crate) use buff::{Effect, Endure, Finished};
 pub(crate) use contact::Capsule;
 pub(crate) use muzzle::{Graphic, Muzzle, Track};
 pub(crate) use skill::{BuffCasting, Casting, Skill};

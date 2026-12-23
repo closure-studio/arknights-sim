@@ -10,9 +10,9 @@ Android **2.8.01**（220），ArkHook FastLoad + Manual，自动回放。游戏�
 
 ## 哪些结果经过回放
 
-**整局比对，不设容差。** 按发生顺序比对波次开始和放行、每次动作分派、局内每次分配及 UID、每次出怪的帧、预制体、路线、位置位型、脚点偏移位型和名单计数。从出生到回收或终局帧结束，逐次比较敌人更新的状态、检查点下标、位置和速度位型。漏怪比帧、位置、名单、生命；回收比帧、UID、计数；终局比帧、阶段、结果、生命和计数。另比开局和费用、卡牌、部署与撤退、干员状态以及双方出生面板。普攻比阻挡顺序、目标、冷却、动画事件、效果、投射物生命周期、HP 变化和死亡链。`70-p54` 和 `71-p54c` 第 0 局另比一次手动技能：付费前的 SP、SKILL 状态、增益的开始和结束，以及其间的治疗。`93-p56b` 第 0 局比治疗附带的闪避、来源离场时在途的治疗和泡泡的同键增益，第 4 局比可颂的光环、模式天赋、撤退和再部署；第 3 局有一步的接触次序不同，见「光环的进入次序」。`80-p55` 第 2 局比自动技能和替换普攻的技能：斯图尔德、可颂和吽的 16 次付费及其后的施放、投射物和伤害。
+**整局比对，不设容差。** 按发生顺序比对波次开始和放行、每次动作分派、局内每次分配及 UID、每次出怪的帧、预制体、路线、位置位型、脚点偏移位型和名单计数。从出生到回收或终局帧结束，逐次比较敌人更新的状态、检查点下标、位置和速度位型。漏怪比帧、位置、名单、生命；回收比帧、UID、计数；终局比帧、阶段、结果、生命和计数。另比开局和费用、卡牌、部署与撤退、干员状态以及双方出生面板。普攻比阻挡顺序、目标、冷却、动画事件、效果、投射物生命周期、HP 变化和死亡链。`70-p54` 和 `71-p54c` 第 0 局另比一次手动技能：付费前的 SP、SKILL 状态、增益的开始和结束，以及其间的治疗。`93-p56b` 第 0 局比治疗附带的闪避、来源离场时在途的治疗和泡泡的同键增益，第 4 局比可颂的光环、模式天赋、撤退和再部署，第 1 局比翎羽击杀得到的费用和她的全额退费；第 3 局有一步的接触次序不同，见「光环的进入次序」。`80-p55` 第 2 局比自动技能和替换普攻的技能：斯图尔德、可颂和吽的 16 次付费及其后的施放、投射物和伤害。
 
-接受的 28 局见 [examples/extract.rs](../examples/extract.rs) 的 `RUNS`。关卡、种子、计数器和操作见各文件头；`finish_game` 给出胜负和余命，不一定是该帧的最后一条记录。下列命令按文件和总计统计记录与敌人更新，不计文件头和帧标记；把 `tick` 换成其他事件名即可统计该类事件。
+接受的 29 局见 [examples/extract.rs](../examples/extract.rs) 的 `RUNS`。关卡、种子、计数器和操作见各文件头；`finish_game` 给出胜负和余命，不一定是该帧的最后一条记录。下列命令按文件和总计统计记录与敌人更新，不计文件头和帧标记；把 `tick` 换成其他事件名即可统计该类事件。
 
 ```sh
 awk '
@@ -328,7 +328,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **输入投影。** 提取器取 manifest 中被至少一条日志操作引用的成员，保持原阵容顺序；未操作的卡不写头，也不写卡牌行。若其状态在 StartGame 后改变则提取失败。未操作任何卡的对局因此为空阵容。原始信赖点由 queue 的 troop 取，时间来自 manifest 的 word，不能用记录末尾的已执行列表替代。预加载临时单位不投影，已有的开局计数器包含加载时消耗的 UID。
 
-**运行准入。** [squad.rs](../src/stage/squad.rs) 在关卡准入之外核对最多 12 张不同卡、职业分支（corecaster、fastshot、guardian、protector）、阶段、等级、潜能（0 至 `maxPotentialLevel`）、模组、已解锁的天赋（见「天赋」；干员和模组的候选合为一份）、默认皮肤和正反两面的本地骨架与 Start 动画。只接受严格递增的正时间戳、地图内坐标、方向 0–3、与位置类型相符的可部署地块。操作码为 SPAWN（0）、WITHDRAW（1）和 SKILL（2），见「时序」和「技能」；只有带手动技能的成员接受 SKILL（自动技能在客户端每次都被拒，2A541AC），被动技能的成员本身就不能加载，见「技能准入」。`skill_level` 是主技能等级与专精等级之和（`0x4238150`），须在 1 至该技能的等级数之间；`skill` 为 −1 时须为 0。所选技能须已解锁：等级不超过 7 时看 `unlockCond`，超过时看 `levelUpCostCond` 中对应的一项，该表为空仍看前者（`0x4429974`）；阶段和等级按先后顺序比较（`0x44289D4`）。未解锁时客户端转换阵容即抛出异常（`0x2BD89CC`、`0x2BD9C40`），这里按 `skill` 拒绝。
+**运行准入。** [squad.rs](../src/stage/squad.rs) 在关卡准入之外核对最多 12 张不同卡、职业分支（charger、corecaster、fastshot、fearless、guardian、protector）、阶段、等级、潜能（0 至 `maxPotentialLevel`）、模组、已解锁的天赋（见「天赋」；干员和模组的候选合为一份）、默认皮肤和正反两面的本地骨架与 Start 动画。只接受严格递增的正时间戳、地图内坐标、方向 0–3、与位置类型相符的可部署地块。操作码为 SPAWN（0）、WITHDRAW（1）和 SKILL（2），见「时序」和「技能」；只有带手动技能的成员接受 SKILL（自动技能在客户端每次都被拒，2A541AC），被动技能的成员本身就不能加载，见「技能准入」。`skill_level` 是主技能等级与专精等级之和（`0x4238150`），须在 1 至该技能的等级数之间；`skill` 为 −1 时须为 0。所选技能须已解锁：等级不超过 7 时看 `unlockCond`，超过时看 `levelUpCostCond` 中对应的一项，该表为空仍看前者（`0x4429974`）；阶段和等级按先后顺序比较（`0x44289D4`）。未解锁时客户端转换阵容即抛出异常（`0x2BD89CC`、`0x2BD9C40`），这里按 `skill` 拒绝。
 
 **参数来源。** [parameters.rs](../src/stage/parameters.rs) 读取技能等级行、天赋和特性候选、敌人天赋与技能参数，每张黑板各带来源。规则均取自指令：
 
@@ -351,9 +351,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 表中没有的 id 或等级 | 玩家不可能拥有，自动回放同样被拒（`0x4635A28`） | 按 `module.id` 或 `module.level` 拒绝 |
 | 证章（`uniequip_001_*`），`battle_equip_table` 中没有等级 | 不给任何东西（`0x2FD8D88`） | 等级须为 1，同样不给任何东西 |
 | 衍生物部件，`validInGameTag` 或 `validInMapTag` 非空的部件 | 战斗没有相应模式或标签时跳过（`0x2BD9318`–`0x2BD9420`） | 跳过，准入关卡没有这些模式和标签 |
-| `resKey` 非空的部件 | 另行加载预制体 | 按 `resKey` 的路径拒绝 |
+| `resKey` 非空的部件 | 另行加载预制体 | `target` 为 TRAIT 时见「特性」，其他按 `resKey` 的路径拒绝；TRAIT 部件没有 `resKey` 或没有已解锁的候选也拒绝 |
 
-`attributeBlackboard` 的键与潜能的八项属性对应，其他键拒绝。TALENT_DATA_ONLY 部件选出的候选替换 `prefabKey` 相同的自身天赋，没有相同的则只追加，都排在自身天赋之后（`0x2BD96D8`–`0x2BD9720`、`0x2FDAB48`）。TRAIT_DATA_ONLY 部件选出的候选替换特性，后一个部件优先（`0x2BD95B0`、`0x2FDA514`）。启用的候选合为一张表，除来源路径外不区分出自干员还是模组。以上规则来自指令和构造数据的测试，没有带模组的干员面板的设备记录。
+`attributeBlackboard` 的键与潜能的八项属性对应，其他键拒绝。TALENT_DATA_ONLY 部件选出的候选替换 `prefabKey` 相同的自身天赋，没有相同的则只追加，都排在自身天赋之后（`0x2BD96D8`–`0x2BD9720`、`0x2FDAB48`）。TRAIT 和 TRAIT_DATA_ONLY 部件选出的候选替换特性，后一个部件优先（`0x2BD95B0`、`0x2FDA514`）。启用的候选合为一张表，除来源路径外不区分出自干员还是模组。以上规则来自指令和构造数据的测试；带模组的干员只有 94-p56c 第 3 局的缠丸（模组 1 级）有设备记录。
 
 **单位装配。** `GameData::assemble`（[assembly.rs](../src/stage/assembly.rs)）是唯一入口，接受阵容成员、敌人键加等级，或关卡中的敌人引用，返回参数、按序的模式、启用的天赋组件和 `unresolved`。每个参数带来源；`unresolved` 列出缺失的资源、不支持的设置和没有接收者的参数，各带位置，非空即装配不完整。单位或其默认皮肤引用的 SkeletonDataAsset 没有记录时，按引用它的 SkeletonAnimation 组件逐个列出；单位没有烘焙记录时列出 `BakeMuzzleData`。各模式的 `unsupported` 给出首个不能执行的组件或缺少的资源，只看组件和资源时，它为空与否同带阵容的运行是否准入该模式一致，但两者检查顺序不同，首个原因可以不同；无阵容的运行要求较少，可以加载其中一部分。`unsupported` 只涉及组件和资源，成员的潜能、已解锁天赋和槽位黑板，以及敌人的攻击时间和 `rangeRadius` 由 `Run::load` 判断，因此它为空时仍可能被拒绝。敌人的预制体键取最后定义的 `prefabKey`，未定义时为敌人 id。敌人技能的黑板交给同键 EnemySkill 组件的能力（`0x27AB648`），该组件不解析，逐个列入 `unresolved`。敌人 `talentBlackboard` 的条目若没有以任何天赋组件的键加点开头（不分大小写），也列入 `unresolved`。没有 `prefabKey` 的特性，其黑板经根天赋的 `ProcessTraitBlackboard` 改写后只交给 `_traitAbility`（`0x2B6D520`）；该引用为空则无接收者，不为空则列在 `abilities` 中。
 
@@ -371,13 +371,15 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 **天赋。** [talent.rs](../src/stage/talent.rs) 在加载时把每个启用的天赋变成不可变的内容：默认模式、所在的模式、一列自身增益、一个光环，以及治疗附带的增益；[prefab/talent.rs](../src/stage/prefab/talent.rs) 检查组件。运行时只有单位的增益，加上模式天赋已给出的增益的 ID（`Character::granted`）。未达到解锁条件的天赋不在原生的天赋表中（`0x2B6C2C8`），因此不挂增益，也不改默认模式；它的组件不受检查。
 
 - *准入。* 天赋须为 Talent，同一对象（及其下级）上除特效外只有一个能力及其部件：PassiveBuffAbility；PassiveAttachmentAbility 及其 TargetValidator，须在模式之外；或 AuraAbility 及其范围、刚体和 TargetValidator，须在模式之下。只有光环的候选有 `rangeId`，其他须为空。增益逐项检查：`lifeTimeType` 为 2（无限），一层，优先级 −1，没有触发次数、间隔、自带黑板和数据库引用。`stripBlackboardParamsWithBuffKey` 为真时只收到以其键为前缀的条目。模式之下的天赋不得有属性修改，因为它在切换当中增减。PassiveAttachmentAbility 的 `_additiveActiveBuffs` 另须有时限（`lifeTimeType` 为 1，时长取黑板的 `duration`）、`disableOverride` 为 0、没有属性修改。两种校验器都须接受地面和空中的友方：附带增益的取全部类别、不开高级选项，光环的只取干员、各项过滤都关闭。不支持的类、字段、模板或节点按 `<干员>.talents[i].candidates[j] <字段>` 拒绝，报出第一个；例如 `char_226_hmau` 的 `_buffs[0].blackboard`。
-- *模板。* 行为来自 `battle/buff_template_data.json` 中 `templateKey` 对应的一项。该文件有 31 MB，只在阵容中有启用的天赋或带后续增益的技能时读一次，只留下用到的项。`CreateBuff` 的增益和技能的后续增益都用 `empty`，加载时查这一项：缺少或含有任何事件都按路径拒绝。支持没有事件的模板（`empty`）和只有一个事件的三种节点列表，`onEventPriority` 都须为 DEFAULT：
+- *模板。* 行为来自 `battle/buff_template_data.json` 中 `templateKey` 对应的一项。该文件有 31 MB，只在阵容中有启用的天赋、特性能力或带后续增益的技能时读，只留下用到的项；只有模板才提到的名称（`gyuki_e_muso[heal]`）使它再读一次。`CreateBuff` 的增益和技能的后续增益都用 `empty`，加载时查这一项：缺少或含有任何事件都按路径拒绝。支持没有事件的模板（`empty`）和只有一个事件的四种节点列表，另有「抵消致命」的一对事件，`onEventPriority` 都须为 DEFAULT：
 
   | 事件 | 节点 | 作用 |
   |---|---|---|
   | `ON_TAKE_DAMAGE` | `Evade` | 按概率取消命中；已被取消的命中不抽随机数（`0x31D8CDC`） |
   | `ON_TAKE_DAMAGE` | `VertifyTarget`、`CreateBuff` | 给攻击者加增益，被闪避或因无敌取消的命中也算（`0x27C46FC`）。触发它的这次命中不受影响。攻击者已回收则不加；已死亡而未回收仍加（静态推断，未采集）。只能在干员给自己的增益上：原生以父增益的来源为新增益的来源（`0x2749B78`），这里不保存，所以附带的增益和光环给出的增益含有它时拒绝 |
   | `ON_CALCULATE_DAMAGE` | `IfTarget`（FLY_ONLY）、`AtkScaleUp` | 目标在空中时，攻击倍率乘 `atk_scale`，先于防御 |
+  | `ON_TARGET_KILLED` | `ModifyCost` | 自己击杀敌人时，费用加上 `_blackboardKey` 所指的整数（`0x31D48D8`），见「击杀费用」 |
+  | `ON_BEFORE_TRY_SET_HP_ZERO`、`ON_POST_TRY_SET_HP_ZERO` | `ConsumeTrySetHpZeroModifier`；`IsConsumerOfTrySetHpZeroModifier`、`CreateBuff`、`FinishBuff` | 见「抵消致命」。新增益的模板只能是 `ON_BUFF_START` 的 `HealViaMaxHpRatio` |
 
 - *附带的增益。* PassiveAttachmentAbility 把增益附在干员的治疗上（`0x3094A78`）。弹道命中时先给目标加增益，再治疗，与治疗量无关，治疗被取消时也加。目标按 UID 核对，已离场就什么都不发生。来源已离场时治疗照常，但不再带增益（93-p56b 第 0 局 F1696–F1699）；已经加上的增益不受影响。
 - *同键增益。* 每次添加都是单独的一个，按 `buffKey` 成组（`disableOverride` 为 0）：只有组内最早且未结束的一个生效，其余照常倒计时，前一个结束或被移除后由下一个接上，用它剩下的时间（`0x274CB74`、`0x274E910`、`0x2742010`）。依据是 93-p56b 第 0 局 F494–F598。天赋、附带的增益、光环和模式切换时挂上的增益都走这一条，不论来自哪个干员。原生组内生效的其实是优先级最高的一个，相同时才取最早的（`0x274C914`）：优先级由 ADDITION、MULTIPLIER 和 FINAL_ADDITION 的值之和乘 1000 取整得到，FINAL_SCALER 和概率不计（`0x2742CE0`）。这里不按优先级排队，所以加载时检查整个阵容（[grant.rs](../src/stage/grant.rs)）：能落到同一单位的同键增益，这个和必须相同，否则拒绝并报出两个来源。单位离场时，原生逐个标记结束而不更新各组（`0x275A53C`、`0x2741AC0`），所以等待中的增益按次序结束，从不生效。技能自己的增益（含后续增益）不得与能落到该干员的任何天赋增益同键，也不论来自哪个干员：它开始时切换模式，会带来别的增益，而它自己随后才入组（`0x274D708`、`0x274D7A4`）。公开的 `add_buff` 仍拒绝已有的键。
@@ -387,6 +389,12 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - *光环。* AuraAbility 须位于模式之下，每个模式至多一个，有 `rangeId`，字段须为不含自身（`_selfOption` 2）、卸下时收回增益，目标为全部友方单位。自身增益（`_passiveBuffs`）随天赋挂上和卸下。其他在场干员在阶段 6 位置回写之后进入（`0x3071648`、`0x3070E9C`）：双方存活、在范围内、尚未进入，各得一份 `_buffs`，来源是光环的主人。因此部署当帧即得到，阶段 7 切换后要到下一帧才重新得到，阶段 3 切换的当帧就得到。干员不移动，所以没有离开接触的情形。光环卸下时先去掉自身增益，再按进入次序去掉给出的增益（`0x3070838`）；已离场的目标不再处理。同一步内几个目标的次序见「光环的进入次序」。
 - *`talent_scale`。* 组件设有 `_applyTalentScale` 时，黑板的每个数乘以所选技能黑板的 `talent_scale`，按 `f32` 相乘；没有该键则为 1（`0x2A78C5C`、`0x43503F8`）。原生优先读取 `scale_delta_to_one`，算法不同，有该键则拒绝。E1 技能 1 级和三级模组潜能 6 技能 10 级的结果与采集逐位相同。
 - *默认模式。* 取最后一个 `_defaultModeIndex` 不小于 0 且小于模式数的已解锁根天赋的值，没有则为 0（`_GetDefaultModeIndex`，`0x2B6C990`）。它只看解锁的键（`0x2B5FCFC`）；`_checkValidBySkillIndex` 在此之后才决定天赋是否挂上（`0x2B5FD8C`），因此不影响默认模式。技能的 `_defaultModeIndex` 须为 −1。单位以它开始（`0x2BCA4F4`），技能的模式增益结束时也回到它（`0x2BC7A80`）；它不能执行就拒绝该干员。`char_210_stward` 和 `char_211_adnach` 从 E1 起默认为模式 1。未解锁的天赋不起作用由静态规格推断，未采集。
+
+**特性。** 干员的 `_traitAbility` 只支持 PassiveBuffAbility，逐项检查与天赋相同；其他类按字段拒绝。
+
+- *来源。* 模组的 TRAIT 部件按 `resKey` 从 `module/<键>.json` 取能力，代替干员自己的（`0x2B6DD38`、`0x2FDA6B4`、`0x2FDA9AC`），后一个部件优先。这条路径不看干员，不支持的部件在用到时按 `resKey` 的路径、键和部件内的第一个字段拒绝，例如 `bubble_equip_1_1_p1`。
+- *数据。* 能力收到特性候选的黑板。候选有 `prefabKey` 时它是天赋，能力得不到数据（`0x2B6D620`–`58`），有 `rangeId` 时能力另需范围，两者都拒绝。
+- *挂载。* 每次部署在干员出生之后加上，晚于天赋的增益和写 HP（94-p56c seq 1531574–1531578），来源是自己。
 
 **光环的进入次序。** 光环在同一步内进入几个干员时，原生按 Box2D 报告新接触的次序，这里按 UID，只影响这一步内增益的编号和记录次序。93-p56b 第 3、4 局有四次两个干员同时进入：三次与 UID 次序相同，第 3 局 F4834 相反（Rangers 603 先于 Spot 504，seq 1624023–1624033），而同样两个干员在 F4234 为 504 先。接触按双方碰撞体代理的编号排序可以解释记录的次序（推断）：光环的范围是两个盒，中心的干员因此报告两次。编号来自全场共用、后放先用的空闲表：F3439 出生的敌人（583）在 F4234 排在 F330 部署的可颂自己之前；第 4 局 F3740 至 F3981 没有部署，可颂自己的两次接触却由相邻变为分开。所以只凭部署次序得不出规则，还需要敌人、弹道、地图碰撞体和查询树内部节点的编号，模拟器没有这些。因此第 3 局不作参考，另放在 [tests/contact_order/](../tests/contact_order)：测试整局比对，只对换这一步两个增益的编号；第 4 局是参考。
 
@@ -420,18 +428,21 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 较早导出的七名干员的技能中，`skchr_spot_1`、`skcom_def_up`（泡泡的一技能）、`skchr_moeshd_1`、`skchr_stward_1`、`skchr_hmau_1` 符合，九名新干员的技能中 `skchr_ghost_2` 符合。`skchr_bubble_2`、`skchr_hmau_2`、`skchr_moeshd_2` 按组件或字段拒绝，其他 ReplacementSkill 子类按类名拒绝。依据：`skchr_spot_1` 见 71-p54c 第 0 局 F965（seq 46343–46370），另四个的消耗、增益、倍率和周期见 80-p55 第 2 局（seq 942383–942403、1009487–1009542、902319–902342、985592–985605），其余为静态依据。
 
-**槽位以外的能力。** 运行不执行 `_generalAbilities`，也不执行根单位的 `_commonAbilities`、`_traitAbility` 和四个 `_search*`、`_closeToBall*` 能力。装配在 `general` 和 `abilities` 中列出它们，并把所在模式（根单位的则为全部模式）标为 `unsupported`，报出字段、类和组件；运行入口因此拒绝。空引用按客户端跳过（`0x2BCAA20`、`0x2BCADEC`）。目前准入的敌人没有这类能力；已导出的干员中，`char_281_popka` 有一个 `_commonAbilities`，`char_192_falco` 有 `_traitAbility`，其余没有。
+**槽位以外的能力。** 运行不执行 `_generalAbilities`，也不执行根单位的 `_commonAbilities`、`_traitAbility` 和四个 `_search*`、`_closeToBall*` 能力；干员的 `_traitAbility` 例外，见「特性」。装配在 `general` 和 `abilities` 中列出它们，并把所在模式（根单位的则为全部模式）标为 `unsupported`，报出字段、类和组件；运行入口因此拒绝。空引用按客户端跳过（`0x2BCAA20`、`0x2BCADEC`）。目前准入的敌人没有这类能力；已导出的干员中，`char_281_popka` 有一个 `_commonAbilities`，其余没有。
 
-**只导出、尚不支持的干员。** 九名干员已有记录，但引擎还不支持其机制。拒绝先后按职业分支、天赋、预制体字段报出，不使 `open` 失败。
+**尚不能完整运行的干员。** 拒绝先后按职业分支、天赋、预制体字段报出，不使 `open` 失败。下表是满级带 7 级技能时的首个原因，由 [tests/stage_cases/operators.rs](../tests/stage_cases/operators.rs) 固定；没有列出的都能加载。
 
-| 干员 | 1 级、不带技能 | 满级 |
+| 干员 | 不带技能 | 带技能 |
 |---|---|---|
-| `char_143_ghost`、`char_281_popka`、`char_289_gyuki`、`char_120_hibisc`、`char_192_falco` | `profession` | `profession` |
-| `char_126_shotst` | `mountPoints`：正反两面的受击点高度相差 2 ulp（`3fd82d86`、`3fd82d88`） | `talents[0]` |
-| `char_211_adnach` | `_projectileKey`：`projectile_crossbow` | `talents[0]` |
-| `char_500_noirc`、`char_209_ardign` | 可加载，只有普攻 | `talents[0]` |
+| `char_143_ghost`、`char_281_popka`、`char_120_hibisc` | `profession` | `profession` |
+| `char_126_shotst` | `mountPoints`：正反两面的受击点高度相差 2 ulp（`3fd82d86`、`3fd82d88`） | 技能的 RangedAttack |
+| `char_201_moeshd` | 可加载 | 二技能的 MeleeAttack |
+| `char_381_bubble` | 可加载 | 二技能的 ThreePartChannelingAnimation |
+| `char_289_gyuki` | 可加载，含模组 | 一技能（`skcom_heal_self`）的 Heal；二技能可加载 |
+| `char_209_ardign` | 可加载 | Heal |
+| `char_226_hmau` | 精英一起为 `talents[0]` 的 `_buffs[0].blackboard` | 同左 |
 
-`char_120_hibisc` 的两面受击点也不同（正面 `3fe66669`，反面 `3fe66668`）。九名干员带技能时目前都被拒绝，`char_143_ghost` 先因职业分支，与她的技能无关（[tests/stage_cases/operators.rs](../tests/stage_cases/operators.rs)）。
+`char_120_hibisc` 的两面受击点也不同（正面 `3fe66669`，反面 `3fe66668`）。
 
 **无法读取的键。** 数据库中四条敌人记录带有不可用的黑板键，装配按位置报错：
 
@@ -486,7 +497,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **干员预制体字段。** 引擎固定按以下取值执行，其他取值在带阵容的运行加载时按字段名拒绝：`_motionMode`、`_blockMode` 为地面（0），`_ignoreBlockMode`、`_useSpecificDeadAnim`、`_preprocessData` 为 0；`_buildCondition` 除 `buildableType` 外为默认值，即不叠放、不依赖宿主范围、没有额外条件。可部署的地块取 `buildableType`（1 近战位，2 远程位，3 两者），与职业无关。`_preprocessData` 为 1 时，单位若有 UnitDataFlowConfig，会由它改写技能行的黑板和范围（2B5FD20–6C、2A56E88）；未导出的干员中有 56 个为 1，已导出的 16 名都为 0。
 
-**结束。** 撤退退还实付费用的一半向下取整，原因 4，当帧停机、卡进冷却、回收。再部署价为基础费 × min(2, 1 + 0.5 × 已结束次数)，截断。敌人漏怪原因 1，回收延迟由 OnReset 写 1 秒（0x2B87378），非预制体字段。_OnUnitDestroyed 在 0x2A36148–1B0 先转 Enemy 再验证，干员不改敌人计数。满费后消耗再恢复、同格自动替换、三次及以后定价仅有静态依据和场景测试，不算原生校准。
+**结束。** 撤退退还实付费用乘预制体的 `_withdrawCostRecoverRatio`（0 至 1，先锋为 1，其余已导出的为 0.5），向下取整，至多为首次部署的费用（`0x2B60750`–`A8C`，93-p56b seq 611760–611830），原因 4，当帧停机、卡进冷却、回收。再部署价为基础费 × min(2, 1 + 0.5 × 已结束次数)，截断。敌人漏怪原因 1，回收延迟由 OnReset 写 1 秒（0x2B87378），非预制体字段。_OnUnitDestroyed 在 0x2A36148–1B0 先转 Enemy 再验证，干员不改敌人计数。满费后消耗再恢复、同格自动替换、三次及以后定价仅有静态依据和场景测试，不算原生校准。
 
 ## 阻挡与普攻
 
@@ -678,7 +689,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 普攻或技能的施放结束，在半帧清零之前，不论原因 | 施放者 | 2768A28（2693114） |
 | 计算伤害，公式值为 0 也一样；治疗不经过 | 来源 | 2764548（2BF87C8、2734B8C） |
 | 受到不为 0 的伤害或治疗，在检查标志和写 HP 之前 | 先目标，后来源 | 275E61C（27AA09C）、275F82C（27AA114） |
-| 撤退返还费用，在费用改变之前 | 撤退的干员 | 275F82C（2B608AC、26D47F4、26ED2F4） |
+| 部署、击杀和撤退改变费用之前 | 费用的来源干员 | 275F82C（2B608AC、26D47F4、26ED2F4） |
 | 被推动而进入失衡，在解除阻挡之后；由失衡的免阻挡标志引起，OnEnterUnbalancedState 只在有动作时收尾（276E044） | 自己 | 276CFB8（26FE1F0、26FD7C4） |
 | 离开失衡，在写状态之前 | 自己 | 276CFB8、276DBE0（2B97BEC） |
 | 失衡中贴着高地地块，这次更新没有离开失衡 | 自己 | 276D82C（2B98348） |
@@ -741,12 +752,24 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 *依据。* `HealFree`、`BlockFree`、`Invincible`、`stunImmune` 和取消都只有静态依据和测试（[tests/stage_cases/flags.rs](../tests/stage_cases/flags.rs)、[heal_tests.rs](../src/engine/battle/heal_tests.rs)、[side_tests.rs](../src/engine/battle/side_tests.rs)）：客户端没有只带其中一个标志的增益，没有抓取可以核对。为 0 的命中有旁证：56-b 第 2 局的 BossHudTrap（seq 470939）受到 0 点伤害，返回假，原因 0，HP 不变。取消的行形状另有旁证：55-a 第 3 局的八次未命中（原因 2，如 seq 709692）保留公式值 27917287840，变化为 0，HP 不变。
 
+**抵消致命。** 单位没有 `Flag::Undeadable` 而请求会使 HP 归零时，首个生效的 `Effect::Endure` 增益接下这次请求（27BD59C–5E0、276B8F8）；有标志则不消耗它。目前只有缠丸的模组有这种增益。`Unit::set_hp` 写入 1，`BattleController::settle_zero` 随后处理（27BDB0C–3C），没有 `hp_zero`、死亡、解除阻挡和卡牌改变：
+
+1. 按写入前的最大生命乘 `hp_ratio` 治疗自己（3260210），记一行 `damage`；`HEAL_FREE` 会取消它。
+2. 新增益的最大生命和攻速生效，HP 按比例改变（`recover` 行），攻击周期和冷却余量随攻速换算。
+3. 原增益结束并收尾。所以每次部署只有一次，再部署时重新加上。
+
+之后才写这次命中的 `damage` 行，其 `after` 和 `delta` 含以上改变。请求来自增益的结束或最大生命的改变时次序相同，正在进行的收尾不跳过、不重复任何增益。
+
+*依据。* 94-p56c 第 3 局的 UID 161（F1480，seq 1597946–1597980）和再部署后的 UID 321（F5428，seq 2112596–2112629）数值相同：HP 1398441381504 的单位受 2078764173120 的伤害，写入 4294967296，治疗到 18028554766464，最大生命变为 7211422014044，攻击周期 6442450944 变为 4955731495；此后第四次命中使它死亡一次（F1796、F5744）。[trait_tests.rs](../src/engine/battle/trait_tests.rs) 逐次比对两次部署的 13 次命中。这一局含流星的技能，还不能整局回放。增益收尾中的请求只有静态依据和测试。
+
+**击杀费用。** 干员的一次结算使敌人 HP 归零时，敌人死亡并离开状态机之后、它的增益清除之前，来源身上每个 `Effect::CostOnKill` 各改变一次费用（27C0380、2763964），`cost`、`cost_mod` 两行早于这次命中的 `damage` 行（93-p56b 第 1 局 F1638，seq 516529–516561）。没有来源、来源已回收、非致命的命中和别人的击杀都不给。
+
 **不死。** 单位的任一增益带 `Flag::Undeadable`（6，27B59DC）时，写入的 HP 至少为 1。原生的 `set_hp` 一律进入 SetHpInternal（27BD378），它把请求限制在 [有标志则为 1，否则为 0；最大生命] 内（27BD968–D8），模型中只有 `Unit::set_hp` 做这件事：
 
 - *范围。* 伤害、最大生命改变和生命恢复都经过它，所以小于 1 的请求，包括 0 与 1 之间的，都得 1。结果不为 0，因此没有 `hp_zero`，不死亡，不解除阻挡，卡也不进入冷却。标志本身不写 HP：已经小于 1 的 HP 保持到下一次写入。
 - *结算。* 命中照常：公式值不变，不取消，受击照样给 SP，`damage` 行的 `delta` 是写回后减写回前，HP 为 1 时是 0。
 - *次序。* 增减一个增益时，标志先于属性改变（26FD3E0–434 和 26FD794，26FED98–DEC 和 26FF14C）。所以一个增益既有标志又改变最大生命时，开始时受保护，结束时不受保护。
-- *绕过。* `force` 为真的写入不看标志（27BD628），例如原生的 `Entity.Suicide`（27B948C），模型中没有。撤退和漏怪不写 HP，照常离场。抵消致命伤的增益（27BD59C–5E0）尚不支持。
+- *绕过。* `force` 为真的写入不看标志（27BD628），例如原生的 `Entity.Suicide`（27B948C），模型中没有。撤退和漏怪不写 HP，照常离场。没有标志时才轮到抵消致命的增益，见下文。
 
 94-p56c 第 0 局的 UID 12（幽灵鲨，二技能 7 级）有五次致命的请求，F2171、F2219、F2279、F2295、F2339：标志为真，下限和写入的值都是 4294967296，第一次的变化为 −46385789120，其余为 0，没有死亡，阻挡保持（seq 204953–221547）。标志结束后，F2413 的一次命中写入 0，死亡一次（seq 229620–229675）。0 与 1 之间的请求、最大生命改变和多个标志只有静态依据和测试（[buff_tests.rs](../src/engine/battle/buff_tests.rs)、[tests/stage_cases/undeadable.rs](../tests/stage_cases/undeadable.rs)）。
 
@@ -1076,7 +1099,7 @@ volume count enemy enemies target cooldown before after source amount sp buff ke
 cargo run --release --locked --offline --example extract -- .agent-tools/probe/p56-native/raw tests/references
 ```
 
-接受的对局只在 `RUNS` 一处列出：运行目录、接受的第一局的局序及其后各局关卡。80-p55 从第 2 局开始，前两局的干员没有预制体数据；93-p56b 没有第 1、2 局。文件名为 `<运行>.<局序>.<stageId>.trace`，因为同一关可能在多次运行中出现。投影直接构造 `trace::Record`，写出后用 `Trace::parse` 读回核对，不另有语法。每条记录取其采样行的帧和阶段，按原生行序排列；一行只产生一条记录，唯有被取消的 `damage` 行随后多一条 `cancel`，其余行号重复即报错。提取器先核对全部输入，任一局不合即报错退出、不写文件；全部通过后删除目录中的 `.trace` 再写入，目录中有其他文件则报错。同一输入两次运行逐字节相同。
+接受的对局只在 `RUNS` 一处列出：运行目录、接受的第一局的局序及其后各局关卡。80-p55 从第 2 局开始，前两局的干员没有预制体数据；93-p56b 没有第 2 局。文件名为 `<运行>.<局序>.<stageId>.trace`，因为同一关可能在多次运行中出现。投影直接构造 `trace::Record`，写出后用 `Trace::parse` 读回核对，不另有语法。每条记录取其采样行的帧和阶段，按原生行序排列；一行只产生一条记录，唯有被取消的 `damage` 行随后多一条 `cancel`，其余行号重复即报错。提取器先核对全部输入，任一局不合即报错退出、不写文件；全部通过后删除目录中的 `.trace` 再写入，目录中有其他文件则报错。同一输入两次运行逐字节相同。
 
 **终局帧。** `FinishGame` 入口只决定 `finish_game` 的记录位置，不截断该帧。单位事件和局内分配取 `StartGame` 之后、终局帧的 `tickEnd` 之前的行。该帧必须依次出现 `FinishGame`、`tickEnd` 和 `end`，缺失或重复就拒绝。例：`57-refs` 第 1 局 F3163 在阶段 3 记败北（seq 691109），阶段 9 仍有 `anim_event 318`（seq 691375），随后才是 `tickEnd`（seq 691396）。
 

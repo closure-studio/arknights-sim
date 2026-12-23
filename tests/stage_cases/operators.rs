@@ -15,10 +15,12 @@ use serde_json::{Value, json};
 use std::sync::{Arc, LazyLock};
 
 const RANG: &str = "char_503_rang";
+pub(super) const MATOIMARU: &str = "char_289_gyuki";
+pub(super) const PLUME: &str = "char_192_falco";
 const BUBBLE: &str = "char_381_bubble";
 const SPOT: &str = "char_284_spot";
 
-static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
+pub(super) static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     let mut cut = CUT.clone();
     let read = |file: &str| {
         serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
@@ -38,7 +40,7 @@ static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     cut
 });
 
-fn input(chars: &[&str], ops: &[(u32, u8, u32)]) -> Input {
+pub(super) fn input(chars: &[&str], ops: &[(u32, u8, u32)]) -> Input {
     Input {
         squad: chars
             .iter()
@@ -72,7 +74,7 @@ fn input(chars: &[&str], ops: &[(u32, u8, u32)]) -> Input {
     }
 }
 
-fn run(cut: &Value, input: &Input, prefabs: &PrefabData) -> Result<Run, String> {
+pub(super) fn run(cut: &Value, input: &Input, prefabs: &PrefabData) -> Result<Run, String> {
     let dir = Root::write(cut);
     Run::load(&GameData::open(&dir.0).unwrap(), ID, prefabs, input).map_err(|e| e.to_string())
 }
@@ -83,7 +85,7 @@ fn play(cut: &Value, input: Input, end: u32) -> BattleController {
     battle
 }
 
-fn changes(b: &BattleController) -> Vec<(u32, i32)> {
+pub(super) fn changes(b: &BattleController) -> Vec<(u32, i32)> {
     b.trace()
         .unwrap()
         .iter()
@@ -379,13 +381,16 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
             ],
         ),
         ("char_500_noirc", &[""; 2]),
-        ("char_289_gyuki", &["profession"; 4]),
+        (
+            MATOIMARU,
+            &["", "", "Heal: require only an ActiveBuffAbility", ""],
+        ),
         ("char_120_hibisc", &["profession"; 3]),
         (
             "char_209_ardign",
             &["", "", "Heal: require only an ActiveBuffAbility"],
         ),
-        ("char_192_falco", &["profession"; 3]),
+        (PLUME, &[""; 3]),
         ("char_211_adnach", &[""; 3]),
     ];
     for (id, expected) in cases {

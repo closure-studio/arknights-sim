@@ -1,6 +1,6 @@
 use super::BattleController;
 use crate::engine::{InstanceId, ObjectPtr};
-use crate::entity::{Character, Unit};
+use crate::entity::{Character, Effect, Unit};
 use crate::trace::Event;
 
 #[derive(Clone, Copy)]
@@ -12,15 +12,20 @@ pub(super) enum Reason {
 
 impl BattleController {
     pub(super) fn finish_me(&mut self, id: InstanceId, reason: Reason) {
+        self.finish_by(id, reason, None);
+    }
+
+    /// [`Self::finish_me`] for a unit that `killer` has killed, if it is still an object.
+    pub(super) fn finish_by(&mut self, id: InstanceId, reason: Reason, killer: Option<InstanceId>) {
         if self.is_enemy(id) {
-            self.finish_enemy(id, reason);
+            self.finish_enemy(id, reason, killer);
         } else {
             self.finish_character(id, reason);
         }
         self.destroy_entity(id, reason);
     }
 
-    fn finish_enemy(&mut self, id: InstanceId, reason: Reason) {
+    fn finish_enemy(&mut self, id: InstanceId, reason: Reason, killer: Option<InstanceId>) {
         let uid = self.instance_uid(id);
         match reason {
             Reason::Death => {
@@ -37,6 +42,10 @@ impl BattleController {
                 self.release(id);
                 self.record(Event::Die { uid });
                 self.change_state(id, finished);
+                // Entity.OnFinish 27C0380, before the buffs leave. Only operators hear of it.
+                if let Some(killer) = killer {
+                    self.reward_kill(killer);
+                }
                 self.clear_buffs(id);
                 self.on_unit_destroyed(id);
             }
@@ -61,6 +70,18 @@ impl BattleController {
                 self.record(event);
             }
             Reason::Withdraw => unreachable!("only characters withdraw"),
+        }
+    }
+
+    /// BuffContainer.OnTargetKilled 2763964.
+    fn reward_kill(&mut self, killer: InstanceId) {
+        let cost = |effect: &Effect| match effect {
+            Effect::CostOnKill(cost) => Some(*cost),
+            _ => None,
+        };
+        let costs: Vec<_> = self.unit(killer).buffs.effects().filter_map(cost).collect();
+        for cost in costs {
+            self.modify_cost(killer, cost);
         }
     }
 

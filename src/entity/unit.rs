@@ -2,7 +2,7 @@ use super::ability::{
     Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Replacement, Selector, Trigger,
     TriggerId,
 };
-use super::buff::{Buffs, Flag};
+use super::buff::{Buffs, Endure, Flag};
 use super::skill::Skill;
 use crate::engine::{BuffId, Fp, InstanceId, PlayerSide, Timer};
 use crate::math::{EPS, Vec2, norm};
@@ -177,6 +177,9 @@ pub(crate) struct Unit {
     /// Character +3E0: the attack of the skill that stands in for the one of the mode.
     pub replacement: Option<Replacement>,
     pub buffs: Buffs,
+    /// The buff that has just taken a lethal change, until `BattleController::settle_zero` has seen
+    /// it, by its UID.
+    pub endured: Option<(u32, Endure)>,
     /// `stunImmune` of its data.
     pub stun_immune: bool,
     pub playing: Option<Playing>,
@@ -231,12 +234,18 @@ impl Unit {
         self.hp.above(Fp::from(0))
     }
     /// SetHpInternal 27BD968-D8, 27BDA70, without `force`, which nothing here sets. A unit that is
-    /// not alive takes none (27BD47C-8C). It is the only place that keeps HP from zero.
+    /// not alive takes none (27BD47C-8C). It is the only place that keeps HP from zero: by the flag,
+    /// or else by a buff that takes the attempt (27BD518-614). Both leave 1 HP at least (27BD970-98).
     fn set_hp(&mut self, hp: Fp) {
         if !self.has_hp() {
             return;
         }
-        let least = Fp::from(i32::from(self.has(Flag::Undeadable)));
+        let mut kept = self.has(Flag::Undeadable);
+        if !kept && hp.at_most(Fp::from(0)) {
+            self.endured = self.buffs.enduring();
+            kept = self.endured.is_some();
+        }
+        let least = Fp::from(i32::from(kept));
         self.hp = hp.min(self.max_hp()).max(least);
         if self.hp.at_most(Fp::from(0)) {
             self.hp = Fp::from(0);
@@ -365,6 +374,7 @@ impl Unit {
             default_mode: mode,
             replacement: None,
             buffs: Buffs::default(),
+            endured: None,
             stun_immune: false,
             playing: None,
             left,

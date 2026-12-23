@@ -459,13 +459,16 @@ impl BattleController {
             }
             cancelled = self.suffer(source, target, damage, cancelled);
         }
+        let provider = source;
         let source = source.map_or(0, |id| self.instance_uid(id));
-        let mut taken = Fp::from(0);
+        let kept = self.unit(target).hp;
         if cancelled.is_none() {
-            taken = self.unit_mut(target).take(change);
+            self.unit_mut(target).take(change);
         }
-        let after = self.unit(target).hp.raw_value();
-        self.die_at_zero(target);
+        self.settle_zero(target, provider);
+        // With what a buff that has kept it alive has done since (94-p56c #1597980).
+        let hp = self.unit(target).hp;
+        let (after, taken) = (hp.raw_value(), hp - kept);
         self.record(Event::Damage {
             uid,
             source,
@@ -517,20 +520,28 @@ impl BattleController {
                         self.start_buff(source, Some(target), Buff::clone(&buff), None);
                     }
                 }
-                Effect::Evade { .. } | Effect::Mode(_) | Effect::ScaleOnFlyer(_) => {}
+                Effect::Evade { .. }
+                | Effect::Mode(_)
+                | Effect::ScaleOnFlyer(_)
+                | Effect::CostOnKill(_)
+                | Effect::Endure(_) => {}
             }
         }
         cancelled
     }
-    /// SetHpInternal 27BD378 ends a unit whose HP it sets to zero. A buff of an enemy that has died
-    /// sets none.
-    pub(super) fn die_at_zero(&mut self, id: InstanceId) {
+    /// What SetHpInternal 27BD378 does after the write: it ends a unit whose HP it has set to zero,
+    /// by the hand of `killer` if that is what has done it, or lets the buff that has taken the
+    /// attempt go on (27BDB0C-3C). A buff of an enemy that has died sets none.
+    pub(super) fn settle_zero(&mut self, id: InstanceId, killer: Option<InstanceId>) {
+        if let Some((buff, next)) = self.unit_mut(id).endured.take() {
+            return self.endure(id, buff, &next);
+        }
         let dead = self.is_enemy(id) && self.enemy(id).state().is_none();
         if self.unit(id).hp == Fp::from(0) && !dead {
             self.record(Event::HpZero {
                 uid: self.instance_uid(id),
             });
-            self.finish_me(id, Reason::Death);
+            self.finish_by(id, Reason::Death, killer);
         }
     }
 }

@@ -256,7 +256,7 @@ fn only<'h, 'a>(
 }
 
 /// The ability must receive the board as it is.
-fn no_prefix(ability: &Slot<'_, '_>) -> std::result::Result<(), Problem> {
+pub(super) fn no_prefix(ability: &Slot<'_, '_>) -> std::result::Result<(), Problem> {
     let missing = ("_metadata", "require ability metadata");
     let metadata = ability.get("_metadata").map_err(|_| missing)?;
     let prefix = metadata.unset(&["blackboardPrefix"]);

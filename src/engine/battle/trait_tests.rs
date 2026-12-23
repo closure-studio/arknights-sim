@@ -1,0 +1,258 @@
+use super::ability_tests::{RANG, input};
+use super::buff_tests::{buff, flagged, run_for};
+use super::side_tests::{DATA, advance_until, start};
+use super::*;
+use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, Panel};
+use crate::entity::DamageType;
+use crate::stage::{Module, Operation};
+
+const MATOIMARU: &str = "char_289_gyuki";
+const PLUME: &str = "char_192_falco";
+/// The attack of the enemies that hit Matoimaru in 94-p56c battle 3.
+const ATK: Fp = Fp::from_raw(2576980377600);
+
+/// Matoimaru as in that battle: E2 L40 without a skill, her module at level 1. Her card is ready a
+/// second after she has left. Returns the enemy that is there too.
+fn matoimaru(redeployed: bool) -> (BattleController, InstanceId) {
+    let mut input = input(&[(MATOIMARU, 1, (3, 5), 0)]);
+    let member = &mut input.squad[0];
+    (member.phase, member.level) = (2, 40);
+    member.module = Some(Module {
+        id: "uniequip_002_gyuki".into(),
+        level: 1,
+    });
+    if redeployed {
+        let again = Operation {
+            stamp: 20f32.to_bits(),
+            ..input.operations[0]
+        };
+        input.operations.push(again);
+    }
+    let (data, prefabs) = &*DATA;
+    let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
+    run.initial = run.cap;
+    run.squad[0].panel.0[Panel::RESPAWN] = Fp::from(1).raw_value();
+    let mut b = start(run);
+    advance_until(&mut b, |b| {
+        b.operators().count() == 1 && b.enemies().count() > 0
+    });
+    let enemy = b.enemies().next().unwrap().0;
+    (b, enemy)
+}
+
+fn operator(b: &BattleController) -> InstanceId {
+    b.operators().next().unwrap().0
+}
+
+/// What `act` records, without what other units and the cards do.
+fn told(b: &mut BattleController, act: impl FnOnce(&mut BattleController)) -> Vec<String> {
+    let from = b.trace().unwrap().len();
+    let units: Vec<u32> = b.operators().map(|(id, _)| b.instance_uid(id)).collect();
+    act(b);
+    let word = |event: &Event| {
+        Some(match event {
+            Event::Damage {
+                source,
+                before,
+                amount,
+                delta,
+                after,
+                ..
+            } => {
+                let own = units.contains(source);
+                let by = if own { "own" } else { "enemy" };
+                format!("{by} {before} {amount} {delta} {after}")
+            }
+            Event::Recover { before, after, .. } => format!("share {before} {after}"),
+            Event::BuffOn { key, .. } => format!("on {key}"),
+            Event::BuffOff { .. } => "off".into(),
+            Event::HpZero { .. } => "zero".into(),
+            Event::CharFinish { reason, .. } => format!("finish {reason}"),
+            Event::Card { to, .. } => format!("card {to}"),
+            Event::Cancel { reason, .. } => format!("cancel {reason}"),
+            Event::Cost { cost } => format!("cost {cost}"),
+            Event::CostMod { delta, .. } => format!("change {delta}"),
+            Event::EnemyState { to, .. } => format!("state {to}"),
+            Event::Die { .. } => "die".into(),
+            _ => return None,
+        })
+    };
+    let rows = &b.trace().unwrap()[from..];
+    rows.iter().filter_map(|r| word(&r.event)).collect()
+}
+
+fn hit(b: &mut BattleController, enemy: InstanceId, target: InstanceId) -> Vec<String> {
+    told(b, |b| {
+        b.settle(Some(enemy), target, ATK, DamageType::Physical)
+    })
+}
+
+/// The hits on UID 161 from F848 to F1796 and on UID 321 from F4796 to F5744, which are the same:
+/// (before, delta, after) of the damage rows, each of 2078764173120.
+const HITS: [(i64, i64, i64); 13] = [
+    (18028554766464, -2078764173120, 15949790593344),
+    (15949790593344, -2078764173120, 13871026420224),
+    (13871026420224, -2078764173120, 11792262247104),
+    (11792262247104, -2078764173120, 9713498073984),
+    (9713498073984, -2078764173120, 7634733900864),
+    (7634733900864, -2078764173120, 5555969727744),
+    (5555969727744, -2078764173120, 3477205554624),
+    (3477205554624, -2078764173120, 1398441381504),
+    // F1480 #1597946-80 and F5428 #2112629.
+    (1398441381504, 5812980632540, 7211422014044),
+    (7211422014044, -2078764173120, 5132657840924),
+    (5132657840924, -2078764173120, 3053893667804),
+    (3053893667804, -2078764173120, 975129494684),
+    // F1796 #1627479-533 and F5744 #2174741-95.
+    (975129494684, -975129494684, 0),
+];
+
+#[test]
+fn matoimaru_outlives_one_lethal_hit_of_each_deployment_as_captured() {
+    let (mut b, enemy) = matoimaru(true);
+    for _ in 0..2 {
+        advance_until(&mut b, |b| b.operators().count() == 1);
+        let id = operator(&b);
+        let (attack, _) = b.unit(id).attack().unwrap();
+        for (i, (before, delta, after)) in HITS.into_iter().enumerate() {
+            if i == 8 {
+                // time54 at #1597971.
+                b.unit_mut(id).abilities[attack.0].cooldown = Fp::from_raw(3579142144);
+            }
+            let row = format!("enemy {before} 2078764173120 {delta} {after}");
+            let expected: Vec<String> = match i {
+                8 => vec![
+                    "own 4294967296 18028554766464 18024259799168 18028554766464".into(),
+                    "share 18028554766464 7211422014044".into(),
+                    "on gyuki_e_muso[reborn_effect]".into(),
+                    "off".into(),
+                    row,
+                ],
+                12 => ["zero", "finish 2", "die", "off", "off", "card 3", &row]
+                    .map(Into::into)
+                    .into(),
+                _ => vec![row],
+            };
+            assert_eq!(hit(&mut b, enemy, id), expected, "hit {i}");
+            if i == 8 {
+                let unit = b.unit(id);
+                let ability = &unit.abilities[attack.0];
+                assert_eq!(unit.max_hp().raw_value(), 7211422014044);
+                assert_eq!(unit.panel.0[Panel::ATTACK_SPEED], 130 << 32);
+                assert_eq!(ability.playback.period.raw_value(), 4955731495);
+                assert_eq!(ability.cooldown.raw_value(), 2753186265);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_undeadable_unit_keeps_the_buff_for_a_later_attempt() {
+    let (mut b, enemy) = matoimaru(false);
+    let id = operator(&b);
+    let flag = b.add_buff(id, None, flagged("kept", Flag::Undeadable));
+    b.unit_mut(id).hp = Fp::from(5);
+    let row = |before: i64| {
+        format!(
+            "enemy {before} 2078764173120 {} {}",
+            (1 << 32) - before,
+            1i64 << 32
+        )
+    };
+    assert_eq!(hit(&mut b, enemy, id), [row(5 << 32)]);
+    assert_eq!(hit(&mut b, enemy, id), [row(1 << 32)]);
+    b.remove_buff(flag.unwrap());
+    assert_eq!(hit(&mut b, enemy, id).len(), 5);
+    assert_eq!(b.unit(id).hp.raw_value(), 7211422014044);
+}
+
+/// The heal is one that HEAL_FREE cancels (`_ignoreHealFree` 0), so the new maximum leaves its share
+/// of 1 HP.
+#[test]
+fn the_heal_of_the_attempt_can_be_cancelled() {
+    let (mut b, enemy) = matoimaru(false);
+    let id = operator(&b);
+    b.add_buff(id, None, flagged("free", Flag::HealFree))
+        .unwrap();
+    b.unit_mut(id).hp = Fp::from(5);
+    let rows = hit(&mut b, enemy, id);
+    assert_eq!(
+        rows[..2],
+        ["own 4294967296 18028554766464 0 4294967296", "cancel 0"]
+    );
+    assert_eq!(b.unit(id).hp.raw_value(), 1717987041);
+}
+
+/// The end of a buff can set the HP to zero too, here within the first pass of the container: the pass
+/// goes on with the buff after it, and none ends twice.
+#[test]
+fn an_attempt_within_the_walk_over_the_buffs_skips_and_doubles_none() {
+    let (mut b, _) = matoimaru(false);
+    let id = operator(&b);
+    let second = |buff: Buff| Buff {
+        lifetime: Some(Fp::from(1)),
+        ..buff
+    };
+    let larger = buff("larger", &[(Attribute::MaxHp, Op::Multiplier, 99.)]);
+    let first = b.add_buff(id, None, second(larger)).unwrap();
+    let last = b.add_buff(id, None, second(buff("last", &[]))).unwrap();
+    // Beyond the tolerance now, and within it at the former maximum.
+    b.unit_mut(id).hp = Fp::from_raw(50000);
+    let from = b.trace().unwrap().len();
+    run_for(&mut b, 32);
+    let on = |r: &Record| matches!(&r.event, Event::BuffOn { .. });
+    let off = |r: &Record| match r.event {
+        Event::BuffOff { buff, .. } => Some((r.frame, buff)),
+        _ => None,
+    };
+    let rows = &b.trace().unwrap()[from..];
+    let ends: Vec<_> = rows.iter().filter_map(off).collect();
+    let [larger, taken, other] = ends[..] else {
+        panic!("{ends:?}")
+    };
+    assert_eq!(rows.iter().filter(|r| on(r)).count(), 1);
+    assert!(larger.0 == taken.0 && taken.0 == other.0, "{ends:?}");
+    assert!(taken.1 < larger.1 && larger.1 < other.1, "{ends:?}");
+    assert!(!rows.iter().any(|r| matches!(r.event, Event::HpZero { .. })));
+    assert!(!b.remove_buff(first) && !b.remove_buff(last));
+    assert_eq!(b.unit(id).hp.raw_value(), 7211422014044);
+}
+
+/// 93-p56b battle 1, #516529-61: the reward comes when the state machine has stopped and before the
+/// row of the hit. The other rows are the hit of #483812 and the kill of Rangers at #484841.
+#[test]
+fn only_a_kill_of_plume_brings_cost_after_the_end_of_the_enemy() {
+    let mut input = input(&[(PLUME, 1, (3, 5), 0), (RANG, 2, (4, 5), 0)]);
+    (input.squad[0].phase, input.squad[0].level) = (1, 55);
+    let (data, prefabs) = &*DATA;
+    let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
+    run.initial = 40;
+    let mut b = start(run);
+    advance_until(&mut b, |b| {
+        b.operators().count() == 2 && b.enemies().count() > 0
+    });
+    let units: Vec<_> = b.operators().map(|(id, _)| id).collect();
+    let enemy = b.enemies().next().unwrap().0;
+    let strike = |b: &mut BattleController, source, atk| {
+        told(b, |b| {
+            b.settle(source, enemy, Fp::from(atk), DamageType::Physical);
+        })
+    };
+    assert_eq!(strike(&mut b, Some(units[0]), 1).len(), 1);
+    let cost = b.game().unwrap().cost();
+    for source in [Some(units[1]), None] {
+        let rows = strike(&mut b.clone(), source, 9999);
+        assert!(!rows.iter().any(|row| row.starts_with("c")), "{rows:?}");
+    }
+    let rows = strike(&mut b, Some(units[0]), 9999);
+    let expected = [
+        "zero".into(),
+        "state 5".into(),
+        "die".into(),
+        "state -1".into(),
+        format!("cost {}", cost + 1),
+        "change 1".into(),
+    ];
+    assert_eq!(rows[..6], expected);
+    assert!(rows.len() == 7 && rows[6].starts_with("own"), "{rows:?}");
+}

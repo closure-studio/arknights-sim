@@ -131,6 +131,19 @@ pub(crate) enum Effect {
     /// Nodes.CreateBuff 31B13F0 after a VertifyTarget 32F6DDC: a hit on the unit, cancelled or not,
     /// puts this on whoever it comes from.
     Counter(Arc<Buff>),
+    /// Nodes.ModifyCost 31D48D8: whatever the unit kills brings this much cost.
+    CostOnKill(i32),
+    /// Nodes.ConsumeTrySetHpZeroModifier 3279838: it takes the first change that would leave the unit
+    /// no HP, unless the unit is undeadable, and makes way for this.
+    Endure(Endure),
+}
+
+/// What comes for a buff that has kept its unit alive.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Endure {
+    /// The share of the maximum HP that it heals before its modifiers count.
+    pub heal: Fp,
+    pub buff: Arc<Buff>,
 }
 
 /// A buff on its unit. Its lifetime is what is left of it.
@@ -212,6 +225,13 @@ impl Buffs {
     /// has the default priority, so that of their UIDs.
     pub fn effects(&self) -> impl Iterator<Item = &Effect> {
         self.enabled().filter_map(|active| active.effect.as_ref())
+    }
+    /// The first of those that act which takes a lethal change (276B8F8), by its UID.
+    pub fn enduring(&self) -> Option<(u32, Endure)> {
+        self.enabled().find_map(|active| match &active.effect {
+            Some(Effect::Endure(next)) => Some((active.uid, next.clone())),
+            _ => None,
+        })
     }
     /// The UIDs of those that have not ended, as the list is now. Later changes leave them alone.
     pub fn uids(&self) -> Vec<u32> {

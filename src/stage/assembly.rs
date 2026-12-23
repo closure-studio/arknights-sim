@@ -84,7 +84,8 @@ pub struct Assembly<'a> {
     /// In `_modes` order; empty without a usable unit prefab.
     pub modes: Vec<AssembledMode<'a>>,
     pub talents: Vec<AssembledTalent<'a>>,
-    /// Abilities of the unit outside its modes. While there is one, every mode is unsupported.
+    /// Abilities of the unit outside its modes. Each keeps every mode unsupported, unless it is the
+    /// `_traitAbility` of an operator that a run executes.
     pub abilities: &'a [UnitAbility],
     /// Every missing resource, unsupported setting and parameter without a receiver, by location.
     pub unresolved: Vec<LoadError>,
