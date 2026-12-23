@@ -111,11 +111,17 @@ fn the_heals_of_spot_give_the_hits_and_draws_of_the_capture() {
     }
     let unit = b.instance_uid(spot);
     let (mut hits, mut drawn) = (Vec::<Hit>::new(), None);
+    let mut sources = Vec::new();
     for r in b.trace().unwrap() {
         match r.event {
             Event::Draw { value, .. } => assert_eq!(drawn.replace(value), None),
-            Event::Damage { uid, after, .. } if uid == unit => {
+            Event::Damage {
+                uid, source, after, ..
+            } if uid == unit => {
                 hits.push((r.frame, drawn.take(), false, after));
+                if r.frame == 1707 {
+                    sources.push(source);
+                }
             }
             Event::Cancel { uid, reason, .. } if uid == unit => {
                 assert_eq!(reason, 2);
@@ -125,9 +131,54 @@ fn the_heals_of_spot_give_the_hits_and_draws_of_the_capture() {
         }
     }
     assert_eq!(hits, HITS);
+    // #782195 and #782202: the two of F1707 came from 126, then 127, when he was 123.
+    assert_eq!(sources, [unit + 3, unit + 4]);
+}
+
+/// An attack gives SP at its spell (2692570), whatever becomes of its hit. In 92-p56a battle 0 an
+/// evaded hit gives them to the unit that it was for (#25113-25126).
+#[test]
+fn an_evaded_hit_of_a_skill_gives_its_attacker_sp() {
+    let mut input = input(&[(STEWARD, 1, (1, 2), 1)]);
+    (input.squad[0].skill, input.squad[0].skill_level) = (0, 1);
+    let (data, prefabs) = &*DATA;
+    let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
+    run.initial = run.cap;
+    let mut b = start(run);
+    advance_until(&mut b, |b| {
+        b.operators().count() == 1 && b.enemies().count() == 1
+    });
+    let steward = b.operators().next().unwrap().0;
+    let enemy = b.enemies().next().unwrap().0;
+    let evade = Effect::Evade {
+        physical: false,
+        arts: true,
+        probability: Fp::from(1),
+    };
+    b.start_buff(enemy, None, buff("evade", &[]), Some(evade));
+    let hp = b.unit(enemy).hp;
+    let launches = |b: &BattleController| {
+        let rows = b.trace().unwrap().iter();
+        rows.filter(|r| matches!(r.event, Event::Launch { .. }))
+            .count()
+    };
+    let cancels = |b: &BattleController| {
+        let rows = b.trace().unwrap().iter();
+        rows.filter(|r| matches!(r.event, Event::Cancel { reason: 2, .. }))
+            .count()
+    };
+    let sp = |b: &BattleController| b.character(steward).skill.as_ref().unwrap().sp;
+    for count in 1..=3 {
+        assert_eq!(sp(&b), Fp::from(count - 1));
+        advance_until(&mut b, |b| launches(b) == count as usize);
+        assert_eq!(sp(&b), Fp::from(count));
+        advance_until(&mut b, |b| cancels(b) == count as usize);
+        assert_eq!((sp(&b), b.unit(enemy).hp), (Fp::from(count), hp));
+    }
 }
 
 const BUBBLE: &str = "char_381_bubble";
+const STEWARD: &str = "char_210_stward";
 
 /// The first heal of Spot, who has his talent, three ticks before it reaches Bubble.
 fn heal_in_flight() -> (BattleController, InstanceId, InstanceId) {

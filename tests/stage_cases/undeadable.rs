@@ -5,7 +5,7 @@ use crate::modes::copy;
 use crate::skills::{component, member, nested, prefab_with, refused};
 use crate::slots::{NCBOW, SPOT, arena, attack_time, input};
 use crate::stun::{BLOCKER, OPERATOR, find, stunning};
-use crate::talents::{passive, unlock};
+use crate::talents::{acting_empty, passive, unlock};
 use crate::unit_modes::{edited, read, record};
 use arknights_sim::engine::{
     Attribute, BattleController, Buff, Flag, Fp, Modifier, Operation as Op, Phase,
@@ -312,6 +312,37 @@ fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
         &m,
         &format!("{GHOST} level 7 blackboard[stun]"),
     );
+}
+
+/// B3 of review 1.
+#[test]
+fn the_stun_needs_a_template_without_actions() {
+    let (root, _) = arrange(SLIME, 500, 1);
+    let mut input = input(&[BLOCKER]);
+    (input.squad[0].skill, input.squad[0].skill_level) = (0, 7);
+    let load = |data: &GameData| Run::load(data, ID, &PREFABS, &input).err();
+    let errors = acting_empty(&root, |data| load(data).map(|e| e.to_string()));
+    let source = format!("squad[1].{SPOT}.{GHOST} level 7 template empty");
+    for (error, field) in errors.iter().zip([
+        ".eventToActions.ON_TAKE_DAMAGE: require no action",
+        ": require a template of this name",
+    ]) {
+        assert!(error.contains(&format!("{source}{field}")), "{error}");
+    }
+}
+
+/// B4 of review 1: the protection would end after this time (273F6FC), and the hit of F68 kill.
+#[test]
+fn a_skill_may_not_set_the_remaining_time_of_its_buffs() {
+    let (root, _) = arrange(SLIME, 500, 1);
+    let mut skills = read(root.0.join(SKILLS).to_str().unwrap());
+    let board = &mut skills[GHOST]["levels"][6]["blackboard"];
+    let entry = json!({ "key": "buff_remaining_time", "value": 1 });
+    board.as_array_mut().unwrap().push(entry);
+    std::fs::write(root.0.join(SKILLS), skills.to_string()).unwrap();
+    let data = GameData::open(&root.0).unwrap();
+    let field = format!("{GHOST} level 7 blackboard[buff_remaining_time]");
+    refused(&data, &PREFABS, &member(SPOT, 0, 0, 7), &field);
 }
 
 #[test]

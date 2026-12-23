@@ -715,7 +715,7 @@ impl FighterData {
             .collect();
         if character {
             let talents = graph.talents.iter();
-            let talents = talents.map(|talent| TalentPrefab::read(h, talent, graph.modes.len()));
+            let talents = talents.map(|talent| TalentPrefab::read(h, talent));
             self.talents = talents.collect();
             self.holder_tilt = h
                 .nodes

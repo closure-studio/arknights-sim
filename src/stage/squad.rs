@@ -1,4 +1,5 @@
 use super::assembly::{AssembledMode, Assembly};
+use super::grant::{Grant, Grants};
 use super::parameters::{
     Attributes, CharacterRow, HIT_RATE_RULE, HIT_RATES, KeyFrames, MemberTables, add, fp_value,
     keyframes, write,
@@ -231,6 +232,7 @@ fn casting(
     }
 }
 
+/// `m` in a battle, with every buff that it can give there.
 fn operator(
     m: &Member,
     tables: &MemberTables,
@@ -239,7 +241,7 @@ fn operator(
     p: &PrefabData,
     templates: &mut Templates,
     file: &Path,
-) -> Result<Operator> {
+) -> Result<(Operator, Vec<Grant>)> {
     let fail = |field: &str, rule| m.reject(file, field, rule);
     let row = tables.member(m, file)?;
     if !matches!(
@@ -300,7 +302,7 @@ fn operator(
     let abilities = combat.abilities.iter_mut();
     abilities.for_each(|ability| ability.attack.attach(&attached));
     let (buildable, occupies) = p.deployment(&m.character);
-    Ok(Operator {
+    let operator = Operator {
         member: m.clone(),
         panel,
         combat,
@@ -310,7 +312,8 @@ fn operator(
         talents: talents.active,
         occupies,
         buildable,
-    })
+    };
+    Ok((operator, talents.grants))
 }
 
 fn request(
@@ -458,6 +461,7 @@ impl Run {
                 keyframes(&frames, |data| data.object()?.get("battlePhase")?.int())?;
             let ranges = json(&data.root.join("excel/range_table.json"))?;
             let mut templates = Templates::new(data, prefabs, &input.squad);
+            let mut grants = Grants::default();
             for m in &input.squad {
                 if m.card == 0
                     || squad.len() >= 12
@@ -471,7 +475,7 @@ impl Run {
                         "require at most 12 distinct operators with unique nonzero cards",
                     ));
                 }
-                squad.push(operator(
+                let (operator, given) = operator(
                     m,
                     &data.members,
                     &battle_phases,
@@ -479,7 +483,9 @@ impl Run {
                     prefabs,
                     &mut templates,
                     &file,
-                )?);
+                )?;
+                grants.add(m, given, &file)?;
+                squad.push(operator);
             }
         }
         let enemies = stage

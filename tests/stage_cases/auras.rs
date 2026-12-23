@@ -481,3 +481,62 @@ fn a_talent_may_not_have_the_key_of_the_skill() {
     let expected = "buff moeshd_s_1: require another key than the skill of the operator";
     assert!(error.contains(expected), "{error}");
 }
+
+/// Her aura never enters herself, but it enters whoever has the skill.
+#[test]
+fn an_aura_may_not_give_the_key_of_the_skill_of_another() {
+    let load = |key: &str, skilled: usize| {
+        let mut r = record("character", CROISSANT);
+        *nested(component(&mut r, AURA), "_buffs.0.buffKey") = json!(key);
+        let (_export, prefabs) = edited(&[SLIME, SABER], "character", CROISSANT, &r);
+        let mut input = input(&[(CROISSANT, 150, (2, 2), 1), (SPOT, 160, (2, 3), 1)]);
+        input.squad[0].phase = 1;
+        (input.squad[skilled].skill, input.squad[skilled].skill_level) = (0, 1);
+        let run = Run::load(&MIRROR, ID, &prefabs, &input);
+        run.err().map(|e| e.to_string())
+    };
+    assert_eq!(load("moeshd_s_1", 0), None);
+    assert_eq!(load("moeshd_s_1", 1), None);
+    let error = load(&spot_skill(), 1).unwrap();
+    let expected = format!(
+        "squad[2].{SPOT}.skchr_spot_1 level 1 beside squad[1].{CROISSANT}.talents[0].candidates[0] \
+         buff {}: require another key than the skill of the operator",
+        spot_skill()
+    );
+    assert!(error.contains(&expected), "{expected}\n{error}");
+}
+
+/// The key of the buff of the first skill of Spot.
+fn spot_skill() -> String {
+    let mut skill = record("skill", "skchr_spot_1");
+    let active = component(&mut skill, "Torappu.Battle.Abilities.ActiveBuffAbility");
+    nested(active, "_buffs.0.buffKey").as_str().unwrap().into()
+}
+
+/// BasicTalent.isRootTalent 2A77554: only one outside the modes names the default.
+#[test]
+fn a_talent_of_a_mode_does_not_name_the_default_mode() {
+    let mut r = record("character", CROISSANT);
+    for talent in r
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .filter(|o| o[1] == TALENT)
+    {
+        *field(talent, "_defaultModeIndex") = json!(1);
+    }
+    let input = squad(&[(CROISSANT, 150, (2, 2), 1)], &[]);
+    let leaves = |prefabs: &PrefabData| {
+        let mut input = input.clone();
+        input.squad[0] = croissant((1, 1, 0), (-1, 0), None);
+        let mut b = begin(ID, prefabs, &input);
+        while b.operators().next().is_none() {
+            assert!(b.fixed_frame_cnt() < 1000);
+            b.on_tick(|_, _| {});
+        }
+        let id = b.operators().next().unwrap().0;
+        b.switch_mode(id, 0).unwrap()
+    };
+    let (_export, prefabs) = edited(&[SLIME, SABER], "character", CROISSANT, &r);
+    assert!(!leaves(&prefabs), "she is not in the first mode");
+}
