@@ -46,6 +46,7 @@ const RUNS: &[(&str, usize, &[&str])] = &[
     ("71-p54c", 0, &["main_00-01"]),
     // Its battles before are of operators that prefab_data does not have.
     ("80-p55", 2, &["main_01-01"]),
+    ("93-p56b", 0, &["main_01-01"]),
 ];
 
 // The declaration order is also the validation order.
@@ -279,7 +280,8 @@ struct Battle {
     rows: HashMap<&'static str, Vec<Row>>,
     spawn_returns: Vec<Row>,
     ticks: usize,
-    /// The UID of the last buff before it: Buff counts them over all battles of a run (27440F4).
+    /// The UID of the last buff before its StartGame: Buff counts them over all battles of a run
+    /// (27440F4), and the operators that loading makes have their passives too.
     buffs: u32,
     result: Option<Vec<Value>>,
 }
@@ -418,7 +420,7 @@ fn read_run(path: &Path, first: usize, stages: &'static [&'static str]) -> Resul
             )?;
             battle.ticks += 1;
         }
-        if kind == "begin" {
+        if kind == "StartGame" {
             battle.buffs = buffs;
         }
         if kind == "spawnOut" {
