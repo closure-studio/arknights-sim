@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_126_shotst_SkeletonData","pathID":1928751056239900255},
+"skeletonJSON":{"name":"char_126_shotst.skel","pathID":-3962872734609214714},
+"hash":"Fxyb/DQoHURYfJDm4hC20WSAct0",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Start","3f555555",[["3e4ccccd","OnStart"]]]
+]
+}

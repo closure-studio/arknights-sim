@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_192_falco_SkeletonData","pathID":-8733083533946736836},
+"skeletonJSON":{"name":"char_192_falco.skel","pathID":-289940980588329059},
+"hash":"MPFVPN5ISPtGV6+HWcRpS4Idy84",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

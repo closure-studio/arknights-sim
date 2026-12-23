@@ -1,5 +1,5 @@
 use crate::common::{
-    self, CHARS, CUT, DB, ID, LEVEL, MIRROR, PREFABS, Root,
+    self, CHARS, CUT, DB, ID, LEVEL, MIRROR, PREFABS, Root, SKILLS,
     replay::{advance_to, recorded},
 };
 use crate::modes::{add, object};
@@ -322,6 +322,57 @@ fn run_admission_rejects_unsupported_inputs_with_context() {
         .err()
         .unwrap();
     assert!(error.contains("prefab"), "{error}");
+}
+
+/// At level 1 of phase 0, then fully developed: the refusal without a skill, `None` when the member loads.
+#[test]
+fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
+    let mut cut = FIXTURE.clone();
+    let read = |file: &str| {
+        serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
+    };
+    let (table, skills) = (read(CHARS), read(SKILLS));
+    let hit = "char_126_shotst.mountPoints: require one constant hit mount point";
+    let bolt = "char_211_adnach._modes[0]._attack._projectileKey: require";
+    for (id, low, high) in [
+        ("char_143_ghost", Some("profession"), "profession"),
+        ("char_281_popka", Some("profession"), "profession"),
+        ("char_126_shotst", Some(hit), "char_126_shotst.talents[0]"),
+        ("char_500_noirc", None, "char_500_noirc.talents[0]"),
+        ("char_289_gyuki", Some("profession"), "profession"),
+        ("char_120_hibisc", Some("profession"), "profession"),
+        ("char_209_ardign", None, "char_209_ardign.talents[0]"),
+        ("char_192_falco", Some("profession"), "profession"),
+        ("char_211_adnach", Some(bolt), "char_211_adnach.talents[0]"),
+    ] {
+        assert!(PREFABS.modes(id).is_ok(), "{id}");
+        cut[CHARS][id] = table[id].clone();
+        let slots = table[id]["skills"].as_array().unwrap();
+        for slot in slots {
+            let skill = slot["skillId"].as_str().unwrap();
+            cut[SKILLS][skill] = skills[skill].clone();
+        }
+        let phases = table[id]["phases"].as_array().unwrap();
+        let top = phases.len() - 1;
+        let max = phases[top]["maxLevel"].as_i64().unwrap() as i32;
+        for (phase, level, expected) in [(0, 1, low), (top, max, Some(high))] {
+            let mut input = input(&[id], &[(1, 0, 1)]);
+            input.operations[0].tile = GridPosition { row: 3, col: 5 };
+            (input.squad[0].phase, input.squad[0].level) = (phase, level);
+            match (run(&cut, &input, &PREFABS), expected) {
+                (Ok(_), None) => (),
+                (Err(e), Some(field)) => assert!(e.contains(field), "{id} {phase}: {e}"),
+                (result, _) => panic!("{id} {phase}: {expected:?}, got {:?}", result.err()),
+            }
+            input.squad[0].skill_level = 7;
+            for skill in 0..slots.len() as i32 {
+                input.squad[0].skill = skill;
+                let error = run(&cut, &input, &PREFABS).err();
+                let error = error.unwrap_or_else(|| panic!("{id} {phase} skill {skill} loads"));
+                assert!(error.contains("require"), "{id} {phase} {skill}: {error}");
+            }
+        }
+    }
 }
 
 #[test]

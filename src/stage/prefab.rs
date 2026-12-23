@@ -42,20 +42,23 @@ enum RecordKind {
     Enemy,
     Tile,
     Prefab(AssetKind),
+    /// A part of an operator module; nothing reads it beyond its hierarchy.
+    Module,
     Data(AssetKind),
 }
 
-const KINDS: [(&str, RecordKind); 8] = [
+const KINDS: [(&str, RecordKind); 9] = [
     ("bake", RecordKind::Data(AssetKind::Bake)),
     ("character", RecordKind::Prefab(AssetKind::Character)),
     ("enemy", RecordKind::Enemy),
+    ("module", RecordKind::Module),
     ("projectile", RecordKind::Prefab(AssetKind::Projectile)),
     ("skill", RecordKind::Prefab(AssetKind::Skill)),
     ("skin", RecordKind::Prefab(AssetKind::Skin)),
     ("spine", RecordKind::Data(AssetKind::Spine)),
     ("tile", RecordKind::Tile),
 ];
-const KIND_NAMES: &str = "bake, character, enemy, projectile, skill, skin, spine or tile";
+const KIND_NAMES: &str = "bake, character, enemy, module, projectile, skill, skin, spine or tile";
 
 pub struct PrefabData {
     shots: BTreeMap<String, combat::Flight>,
@@ -206,6 +209,9 @@ impl PrefabData {
                     self.record_prefab(asset, key, &file, &h)?;
                 }
                 self.assets.insert((asset, key.into()), text);
+            }
+            RecordKind::Module => {
+                hierarchy(root, schema)?;
             }
             RecordKind::Data(asset) => {
                 self.record_data(asset, key, &file, &value);

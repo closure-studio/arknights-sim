@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_281_popka_SkeletonData","pathID":-7053997611769692713},
+"skeletonJSON":{"name":"char_281_popka.skel","pathID":2300305453604743353},
+"hash":"2klpYteHASpfiF0i8HS1TWbYFfM",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

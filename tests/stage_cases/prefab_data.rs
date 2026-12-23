@@ -456,7 +456,8 @@ fn manifest_shape_names_the_bad_field() {
         *m.pointer_mut(pointer).unwrap() = json!("invalid");
         check(&m, path);
     }
-    const KIND_FORMS: &str = "bake, character, enemy, projectile, skill, skin, spine or tile";
+    const KIND_FORMS: &str =
+        "bake, character, enemy, module, projectile, skill, skin, spine or tile";
     for key in ["a/b", "a b", ""] {
         let mut m = original.clone();
         m["prefabs"][0]["key"] = json!(key);
@@ -603,12 +604,12 @@ const SLIME_SPINE: &str = "CAB-4cdaf31e669f8d5caa552cc11103c0ac_-296117516619458
 
 // (kind, manifest kind and directory, one real key, manifest count)
 const ASSETS: [(AssetKind, &str, &str, usize); 6] = [
-    (AssetKind::Bake, "bake", "char_284_spot_defaultskin", 30),
-    (AssetKind::Character, "character", "char_284_spot", 7),
-    (AssetKind::Projectile, "projectile", "projectile_spot", 10),
-    (AssetKind::Skill, "skill", "skchr_spot_1", 8),
-    (AssetKind::Skin, "skin", "char_284_spot_defaultskin", 7),
-    (AssetKind::Spine, "spine", SPOT_SPINE, 33),
+    (AssetKind::Bake, "bake", "char_284_spot_defaultskin", 39),
+    (AssetKind::Character, "character", "char_284_spot", 16),
+    (AssetKind::Projectile, "projectile", "projectile_spot", 12),
+    (AssetKind::Skill, "skill", "skchr_spot_1", 16),
+    (AssetKind::Skin, "skin", "char_284_spot_defaultskin", 16),
+    (AssetKind::Spine, "spine", SPOT_SPINE, 51),
 ];
 
 #[test]
@@ -739,6 +740,24 @@ fn broken_hierarchy_links_fail_prefab_kinds_but_not_bake_or_spine() {
             }
         }
     }
+}
+
+#[test]
+fn module_parts_open_only_with_a_whole_hierarchy() {
+    let key = "ghost_equip_1_2_p1";
+    let text = fs::read_to_string(format!("{PREFAB_DIR}/module/{key}.json")).unwrap();
+    let mut record: Value = serde_json::from_str(&text).unwrap();
+    let open = |record: &Value| {
+        let (root, manifest) = export_asset("module", key, &record.to_string());
+        save(&root, &manifest);
+        PrefabData::open(&root.0).err()
+    };
+    assert!(open(&record).is_none());
+    record[1][2][0] = json!([0, 0]);
+    let Some(LoadError::Reference(e)) = open(&record) else {
+        panic!("a module part without the owner of its Transform opens");
+    };
+    assert_eq!(e.path, "objects[1].Transform.m_GameObject");
 }
 
 fn asset(kind: AssetKind, key: &str) -> Value {
