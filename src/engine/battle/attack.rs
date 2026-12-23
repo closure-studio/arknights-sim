@@ -6,6 +6,7 @@ use crate::engine::{
 use crate::entity::{
     Ability, AbilityId, Cast, Character, DamageType, Hit, Playback, Playing, TriggerId,
 };
+use crate::stage::SpSource;
 use crate::trace::Event;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -61,6 +62,7 @@ impl BattleController {
         if due(&mut self.character_mut(id).search_in) {
             self.search(id);
         }
+        self.tick_skill(id);
     }
     pub(in crate::engine) fn tick_enemy(&mut self, id: InstanceId) {
         let uid = self.instance_uid(id);
@@ -111,9 +113,8 @@ impl BattleController {
         });
     }
     /// What Entity.OnTick does after the state (27C3600-3738): the buffs count down and finish,
-    /// then the HP and the SP of a unit that is still alive recover and the abilities of its current
-    /// mode and of its skill count down, once each. Any other one is detached, so its timer stands
-    /// still.
+    /// then the HP and the SP of a unit that is still alive recover and its attached abilities and that
+    /// of its skill count down, once each. The timer of any other one stands still.
     fn tick_entity(&mut self, id: InstanceId) {
         self.tick_buffs(id);
         // 2759FF0.
@@ -133,7 +134,7 @@ impl BattleController {
             }
         }
         let unit = self.unit_mut(id);
-        for ability in unit.slots().abilities() {
+        for ability in unit.attached() {
             unit.abilities[ability.0].tick(frame, dt);
         }
     }
@@ -147,7 +148,7 @@ impl BattleController {
             });
         }
     }
-    /// The Attack slot, if its ability is ready (AttackWrapper.get_isValid 2B9DF58), with the target
+    /// The attack, if its ability is ready (AttackWrapper.get_isValid 2B9DF58), with the target
     /// that its trigger finds.
     fn find_attack(&mut self, id: InstanceId) -> Option<(AbilityId, Option<InstanceId>)> {
         let frame = self.fixed_frame_cnt();
@@ -190,6 +191,8 @@ impl BattleController {
     }
     fn cast(&mut self, id: InstanceId, ability: AbilityId, target: InstanceId, first: bool) {
         let mode = self.unit(id).mode;
+        // Character.OnBeforeAttack 2B6A874 asks the skill first.
+        let (ability, target) = self.before_attack(id, ability, target);
         // OnBeforeAttack 276B3CC, OnAbilityStart 27652D0.
         self.finish_buffs(id);
         // An attack does not start if that has switched the mode (2B736E8). ATTACK stays.
@@ -254,6 +257,8 @@ impl BattleController {
                         }
                         None => {}
                     }
+                    // OnOutputAttackOrHeal 2695440, for the first spell of a cast (2692590).
+                    battle.gain_sp(id, SpSource::Attack);
                     phase = Phase::Finish;
                     Step::Child(wait_for_fixed_seconds_fp(
                         duration - (battle.fixed_play_time() - start),
@@ -353,6 +358,7 @@ impl BattleController {
         if !self.is_enemy(id) {
             let escape = self.unit(id).abilities[ability.0].escape;
             self.character_mut(id).escape = self.fixed_play_time() + escape;
+            self.after_attack(id, ability, reason);
         }
         // ATTACK.OnTick exits next P3; only COMBAT chains on enemy finish (2B92CCC, 2B9F600).
         if reason != End::Owner {
@@ -392,6 +398,10 @@ impl BattleController {
         }
         let source = source.map_or(0, |id| self.instance_uid(id));
         let settled = self.unit_mut(target).settle(change, damage);
+        // Native gives them before it writes the HP (27C46DC, 27C2754), so for the last hit as well.
+        if damage != DamageType::Heal && settled.cancelled.is_none() {
+            self.gain_sp(target, SpSource::Hit);
+        }
         let after = self.unit(target).hp.raw_value();
         self.die_at_zero(target);
         self.record(Event::Damage {

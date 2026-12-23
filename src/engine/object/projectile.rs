@@ -9,6 +9,7 @@ pub(super) struct Projectile {
     target: ObjectPtr,
     /// That of the source at the launch, for a hit after it has been recycled.
     atk: Fp,
+    scale: Fp,
     speed: f32,
     damage: DamageType,
     arc: Option<ArcMotion>,
@@ -155,6 +156,7 @@ impl BattleController {
             source: ObjectPtr::new(self, owner),
             target: ObjectPtr::new(self, target),
             atk: unit.atk(),
+            scale: shot.scale,
             speed: shot.speed,
             damage: shot.damage,
             arc: ArcMotion::new(&shot, muzzle, destination),
@@ -202,7 +204,8 @@ impl BattleController {
             // 325DB40-DC2C). For one that is not, the modifier has a null source, whose UID is 0.
             let source = p.source.lock(self);
             let atk = source.map_or(p.atk, |id| self.unit(id).atk());
-            self.settle(source, t, atk, p.damage);
+            // AttackInfo.GetFinalAtk 27354B4, CalculateHeal 2735C0C.
+            self.settle(source, t, atk * p.scale, p.damage);
         }
         self.record(Event::ProjStop { uid });
         self.record(Event::ProjRecycle { uid });

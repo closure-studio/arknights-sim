@@ -25,7 +25,7 @@ pub use prefab::{
     Ability, AssetKind, PrefabData, Selector, Talent, Trigger, UnitAbility, UnitMode,
 };
 
-pub use skill::SkillConfig;
+pub use skill::{BuffCast, SkillCast, SkillConfig, SpConfig, SpSource};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GridPosition {

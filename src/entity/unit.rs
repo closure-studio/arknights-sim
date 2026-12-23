@@ -1,5 +1,6 @@
 use super::ability::{
-    Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Selector, Trigger, TriggerId,
+    Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Replacement, Selector, Trigger,
+    TriggerId,
 };
 use super::buff::{Buffs, Flag};
 use super::skill::Skill;
@@ -173,8 +174,10 @@ pub(crate) struct Unit {
     pub triggers: Vec<Trigger>,
     /// Without a squad, only an empty mode 0.
     pub modes: Vec<ModeEntry>,
-    /// Index of the current mode, the only one whose abilities are attached.
+    /// Index of the current mode. Its abilities are attached, and `replacement`.
     pub mode: usize,
+    /// Character +3E0: the attack of the skill that stands in for the one of the mode.
+    pub replacement: Option<Replacement>,
     pub buffs: Buffs,
     /// `stunImmune` of its data.
     pub stun_immune: bool,
@@ -287,7 +290,7 @@ impl Unit {
                     self.retime_recovery();
                 }
                 Panel::ATTACK_SPEED | Panel::BASE_ATTACK_TIME => {
-                    for ability in self.slots().abilities() {
+                    for ability in self.attached() {
                         self.abilities[ability.0].retime(self.panel);
                     }
                 }
@@ -342,6 +345,7 @@ impl Unit {
             triggers: triggers.into_iter().map(trigger).collect(),
             modes,
             mode: 0,
+            replacement: None,
             buffs: Buffs::default(),
             stun_immune: false,
             playing: None,
@@ -369,6 +373,40 @@ impl Unit {
             .as_ref()
             .expect("only an executable mode becomes current")
     }
+    /// Every ability that counts down and follows the attack time.
+    pub fn attached(&self) -> impl Iterator<Item = AbilityId> + use<> {
+        let replacement = self.replacement.map(|by| by.ability);
+        self.slots().abilities().chain(replacement)
+    }
+    /// Character.attack and attackTrigger 2B5B4F4: those of the replacement, if there is one. Without
+    /// a trigger of its own it takes the target of the other.
+    pub fn attack(&self) -> Option<(AbilityId, TriggerId)> {
+        let (ability, trigger) = self.slots().attack?;
+        Some(match self.replacement {
+            Some(by) => (by.ability, by.trigger.unwrap_or(trigger)),
+            None => (ability, trigger),
+        })
+    }
+    /// Character.RegisterReplacement 2B67044 and Ability.UpdateCooldownToMatch 268AA1C: `by` takes
+    /// over what is left of the cooldown.
+    pub fn replace_attack(&mut self, by: Replacement) {
+        let (current, _) = self.attack().expect("every mode of an operator attacks");
+        let left = self.abilities[current.0].cooldown;
+        let ability = &mut self.abilities[by.ability.0];
+        ability.attach(self.panel);
+        ability.cooldown = left;
+        self.replacement = Some(by);
+    }
+    /// Character.ClearReplacement 2B671B0: the attack of the mode takes the cooldown back.
+    pub fn restore_attack(&mut self) {
+        let by = self
+            .replacement
+            .take()
+            .expect("only a replaced attack is restored");
+        let left = self.abilities[by.ability.0].cooldown;
+        let (own, _) = self.attack().expect("every mode of an operator attacks");
+        self.abilities[own.0].cooldown = left;
+    }
     /// ActivateMode 2BCBB8C attaches the abilities of the next mode, none of which is casting.
     /// Each timer is at zero then, whatever was left. The triggers are not reset.
     pub fn attach(&mut self, mode: usize) {
@@ -377,11 +415,11 @@ impl Unit {
             self.abilities[ability.0].attach(self.panel);
         }
     }
-    /// The Attack slot, if its ability is ready, with its trigger if that searches now. It does not
+    /// The attack, if its ability is ready, with its trigger if that searches now. It does not
     /// while it is not due (2B47110-18), nor for a stunned unit, which leaves it alone (2B67A04,
     /// 2B9DF58).
     pub fn poll_attack(&mut self, frame: u32) -> Option<(AbilityId, Option<TriggerId>)> {
-        let (ability, trigger) = self.slots().attack?;
+        let (ability, trigger) = self.attack()?;
         if !self.abilities[ability.0].ready() {
             return None;
         }

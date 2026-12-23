@@ -15,13 +15,11 @@ const SECONDARY_FILTER: &str = "Torappu.Battle.SecondaryFilterAdvancedSelector";
 /// attack those of an attack.
 pub(super) fn search(
     h: &Hierarchy<'_>,
-    mode: &UnitMode,
+    trigger: Option<&Trigger>,
     character: bool,
     class: Class,
 ) -> std::result::Result<(i64, Rules), Problem> {
-    let trigger = mode
-        .trigger
-        .as_ref()
+    let trigger = trigger
         .filter(|t| t.class == "Torappu.Battle.SelectorTrigger")
         .ok_or(("class", "require SelectorTrigger"))?;
     let component = |id: i64| &h.components[&h.ids[&id]];

@@ -1,6 +1,6 @@
 use super::BattleController;
 use crate::engine::{Buff, InstanceId};
-use crate::entity::Finished;
+use crate::entity::{Casting, Finished};
 use crate::trace::{Event, token};
 use std::fmt;
 
@@ -67,10 +67,9 @@ impl BattleController {
             Some(("key", "require one word without control characters"))
         } else if unit.buffs.iter().any(|b| b.key == buff.key) {
             Some(("key", "require a key that no buff of the target has"))
-        } else if skill
-            .flatten()
-            .is_some_and(|s| s.config.buff.key == buff.key)
-        {
+        } else if skill.flatten().is_some_and(
+            |s| matches!(&s.cast, Casting::Buff(cast) if cast.config.buff.key == buff.key),
+        ) {
             Some(("key", "require another key than the skill of the target"))
         } else if buff.is_over() {
             Some(("lifetime", "require at least 42950 raw (10 us), or none"))

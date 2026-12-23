@@ -4,9 +4,9 @@ use super::parameters::{
     keyframes, write,
 };
 use super::read::{Field, Result, json, unsupported};
-use super::{GameData, GridPosition, PrefabData, SkillConfig, Stage};
+use super::{BuffCast, GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
 use crate::engine::{Fp, Panel};
-use crate::entity::Reach;
+use crate::entity::{Reach, Replacement};
 use serde_json::Value;
 use std::path::Path;
 
@@ -64,6 +64,8 @@ pub(crate) struct Operator {
     pub born: Fp,
     pub combat: crate::entity::Combat,
     pub skill: Option<SkillConfig>,
+    /// Among the abilities and triggers of `combat`, for a skill that casts an attack.
+    pub skill_attack: Option<Replacement>,
     /// Whether it takes one of the `characterLimit` places and needs a free one.
     pub occupies: bool,
     /// The mask of tiles it can be deployed on.
@@ -216,8 +218,7 @@ fn operator(
     if m.favor < 0 {
         return Err(fail("favor", "require nonnegative trust points"));
     }
-    let reach = |mode: &AssembledMode<'_>| -> Result<Reach> {
-        let range = mode.range_id.as_deref().unwrap_or(own);
+    let reach = |range: &str| -> Result<Reach> {
         let tiles = ranges[range]["grids"].as_array().filter(|v| !v.is_empty());
         let tiles = tiles.ok_or_else(|| fail("rangeId", "require nonempty grids"))?;
         let tile = |g: &Value| {
@@ -228,26 +229,43 @@ fn operator(
         };
         Ok(Reach::Tiles(tiles.iter().map(tile).collect::<Result<_>>()?))
     };
-    let reaches = unit.modes.iter().map(reach).collect::<Result<Vec<_>>>()?;
-    let combat = p.combat(
+    let ranges = unit.modes.iter().map(|m| m.range_id.as_deref());
+    let reaches = ranges.map(|id| reach(id.unwrap_or(own)));
+    let reaches = reaches.collect::<Result<Vec<_>>>()?;
+    let mut combat = p.combat(
         &m.character,
         true,
         |mode| Some(reaches[mode].clone()),
         |mode, _: &_| check_slots(m, &unit.modes, mode, file),
     )?;
     let mut panel = panel(a);
-    if let Some(skill) = &unit.skill {
+    let mut skill_attack = None;
+    if let Some(SkillConfig { sp, cast }) = &unit.skill {
         let slot = Panel::SP_RECOVERY_PER_SEC;
-        panel.0[slot] = Panel::clamp(slot, skill.increment).raw_value();
-        if let Some(mode) = skill.mode {
-            let refusal = match combat.modes.get(mode).map(|mode| &mode.slots) {
-                Some(Ok(_)) => None,
-                Some(Err(refusal)) => Some(refusal.0.to_string()),
-                None => Some("no such mode".into()),
-            };
-            if let Some(why) = refusal {
-                let field = format!("skill mode {mode}: {why}");
-                return Err(fail(&field, "require a mode that a run executes"));
+        panel.0[slot] = Panel::clamp(slot, sp.increment).raw_value();
+        match cast {
+            SkillCast::Buff(BuffCast { mode: None, .. }) => {}
+            &SkillCast::Buff(BuffCast {
+                mode: Some(mode), ..
+            }) => {
+                let refusal = match combat.modes.get(mode).map(|mode| &mode.slots) {
+                    Some(Ok(_)) => None,
+                    Some(Err(refusal)) => Some(refusal.0.to_string()),
+                    None => Some("no such mode".into()),
+                };
+                if let Some(why) = refusal {
+                    let field = format!("skill mode {mode}: {why}");
+                    return Err(fail(&field, "require a mode that a run executes"));
+                }
+            }
+            SkillCast::Attack {
+                prefab,
+                scale,
+                range_id,
+            } => {
+                let reach = range_id.as_deref().map(reach).transpose()?;
+                let attack = p.skill_attack(&m.character, prefab, *scale, reach, &mut combat)?;
+                skill_attack = Some(attack);
             }
         }
     }
@@ -259,6 +277,7 @@ fn operator(
         // BornState normalizes clip length by its own speed.
         born: Fp::from(1),
         skill: unit.skill,
+        skill_attack,
         occupies,
         buildable,
     })
@@ -330,12 +349,24 @@ fn request(
             }
         }
         1 => Command::Withdraw,
-        2 if squad[index].skill.is_some() => Command::Skill,
+        2 if matches!(
+            &squad[index].skill,
+            Some(SkillConfig {
+                cast: SkillCast::Buff(BuffCast {
+                    automatic: false,
+                    ..
+                }),
+                ..
+            })
+        ) =>
+        {
+            Command::Skill
+        }
         2 => {
             return Err(unsupported(
                 file,
                 "operation.op",
-                "require a member with a skill for SKILL (2)",
+                "require a member with a manual skill for SKILL (2)",
             ));
         }
         _ => {

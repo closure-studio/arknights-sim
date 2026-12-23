@@ -1,67 +1,122 @@
 use super::Panel;
+use super::ability::{Ability, Replacement};
 use crate::engine::{CoroutineId, Fp, Timer};
-use crate::stage::SkillConfig;
+use crate::stage::{BuffCast, SkillCast, SkillConfig, SpConfig, SpSource};
 
 /// The skill of an operator on the field. Each deployment makes a new one.
 #[derive(Clone)]
 pub(crate) struct Skill {
-    pub config: SkillConfig,
+    pub config: SpConfig,
     pub sp: Fp,
     /// SpController +40: one SP for each expiry, whatever the rate (27C67AC).
     recovery: Timer,
+    /// Whether the skill holds the flag SP_RECOVER_STOPPED (BasicSkill +C8), which every gain asks
+    /// for (27C6484, 27C684C). It comes with the payment (2A527CC) and is brought up to date only by
+    /// [`Self::update_recovery`].
+    stopped: bool,
+    pub cast: Casting,
+}
+
+/// The ability of a skill, by the class of the skill.
+#[derive(Clone)]
+pub(crate) enum Casting {
+    Buff(BuffCasting),
+    /// One of the abilities of the unit.
+    Attack(Replacement),
+}
+
+/// An ActiveBuffAbility.
+#[derive(Clone)]
+pub(crate) struct BuffCasting {
+    pub config: BuffCast,
     /// What is left of the effect. It is the timer of the ability, which the cast starts with the
     /// lifetime of the buff (268DEDC); the end of the buff does not touch it.
-    effect: Fp,
+    pub effect: Fp,
     /// The routine of its cast, which ends one frame after the buff has come.
-    pub cast: Option<CoroutineId>,
+    pub routine: Option<CoroutineId>,
+}
+
+impl BuffCasting {
+    /// ActiveBuffAbility.get_isAffecting 303B484. While it does, it is not ready (2688E94).
+    pub fn affects(&self) -> bool {
+        self.routine.is_some() || !self.effect.near(Fp::from(0))
+    }
+    /// Starts the cast that `routine` runs.
+    pub fn start(&mut self, routine: CoroutineId) {
+        let lifetime = self.config.buff.lifetime;
+        self.effect = lifetime.expect("the buff of a skill has a lifetime");
+        self.routine = Some(routine);
+    }
 }
 
 impl Skill {
-    pub fn new(config: SkillConfig, panel: &Panel) -> Self {
+    /// `attack` is what a [`SkillCast::Attack`] casts.
+    pub fn new(config: SkillConfig, attack: Option<Replacement>, panel: &Panel) -> Self {
+        let cast = match config.cast {
+            SkillCast::Buff(config) => Casting::Buff(BuffCasting {
+                config,
+                effect: Fp::from(0),
+                routine: None,
+            }),
+            SkillCast::Attack { .. } => {
+                Casting::Attack(attack.expect("loading reads the attack of the skill"))
+            }
+        };
         Self {
-            sp: Fp::from(config.initial),
+            sp: Fp::from(config.sp.initial),
             recovery: Timer::new(panel.sp_period()),
-            effect: Fp::from(0),
-            cast: None,
-            config,
+            stopped: false,
+            config: config.sp,
+            cast,
         }
     }
-    fn cost(&self) -> Fp {
+    pub fn cost(&self) -> Fp {
         Fp::from(self.config.cost)
     }
-    /// ActiveBuffAbility.get_isAffecting 303B484.
-    fn affects(&self) -> bool {
-        self.cast.is_some() || !self.effect.near(Fp::from(0))
+    /// BasicSkill.get_spEnough 2A55FEC.
+    pub fn charged(&self) -> bool {
+        self.sp >= self.cost()
     }
     /// SpController.OnTick 27C67AC. While the SP is full or stopped, the timer keeps the time that
-    /// has passed. BasicSkill.OnTick (2A52CC4) comes later in the update, so the SP starts again
-    /// one update after the effect has ended.
+    /// has passed.
     pub fn recover(&mut self, dt: Fp) {
-        let stopped = self.affects() && !self.config.recovers_during_effect;
-        if stopped || self.sp >= self.cost() {
+        if self.config.source != SpSource::Time || self.stopped || self.charged() {
             return;
         }
         let points = self.recovery.update_multiple(dt);
         self.sp = (self.sp + Fp::from(points)).min(self.cost());
     }
-    /// Its ability counts down with the others of the operator.
-    pub fn tick(&mut self, dt: Fp) {
-        self.effect = (self.effect - dt).max(Fp::from(0));
+    /// SpController.OnOutputAttackOrHeal 27C6500 and OnTakeDamage 27C6298, by the event's `source`.
+    pub fn gain(&mut self, source: SpSource) {
+        if self.config.source == source && !self.stopped {
+            self.sp = (self.sp + self.config.increment).min(self.cost());
+        }
     }
-    /// What CastSkill.IsAvailable (2A53820) asks of the skill itself.
-    pub fn ready(&self) -> bool {
-        !self.affects() && self.sp >= self.cost()
-    }
-    /// Starts the cast that `routine` runs and pays for it. Returns the SP before.
-    pub fn start(&mut self, routine: CoroutineId) -> Fp {
+    /// BasicSkill.ReduceSp 2A52138 and OnCastSucceed 2A5271C. Returns the SP before.
+    pub fn pay(&mut self) -> Fp {
         let before = self.sp;
         self.sp = before - self.cost();
-        let lifetime = self.config.buff.lifetime;
-        self.effect = lifetime.expect("the buff of a skill has a lifetime");
-        self.cast = Some(routine);
+        self.stopped = !self.config.recovers_during_effect;
         before
     }
-    pub fn effect(&self) -> Fp {
-        self.effect
+    /// ReplacementSkill._RecoverSp 2A705EC, which no flag stops: the whole cost is the maximum.
+    pub fn refund(&mut self) {
+        self.sp = self.cost();
+    }
+    /// The timer of an ActiveBuffAbility counts down with the abilities of the operator, among which
+    /// is that of a replacement.
+    pub fn tick(&mut self, dt: Fp) {
+        if let Casting::Buff(cast) = &mut self.cast {
+            cast.effect = (cast.effect - dt).max(Fp::from(0));
+        }
+    }
+    /// BasicSkill.UpdateSpRecovery 2A58F3C, at the end of each update of the operator, so after its SP
+    /// have recovered (2A52CC4), and when its attack goes back (2A6F1B8).
+    pub fn update_recovery(&mut self, abilities: &[Ability]) {
+        let affects = match &self.cast {
+            Casting::Buff(cast) => cast.affects(),
+            Casting::Attack(by) => abilities[by.ability.0].cast.is_some(),
+        };
+        self.stopped = affects && !self.config.recovers_during_effect;
     }
 }

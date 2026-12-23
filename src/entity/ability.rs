@@ -16,6 +16,8 @@ pub(crate) struct Shot {
     pub key: &'static str,
     pub speed: f32,
     pub damage: DamageType,
+    /// What the hit multiplies the attack with (m_atkScale +230, m_healScale +218).
+    pub scale: Fp,
     pub arc: Option<Parabola>,
     /// [front/back][right/left] in graphic-holder space.
     pub muzzle: Arc<Muzzle>,
@@ -352,12 +354,23 @@ pub(crate) struct Trigger {
 impl Trigger {
     // SelectorTrigger uses an absolute deadline (29CD504, 29CD690), unlike block polls.
     pub fn due(&mut self, frame: u32) -> bool {
-        if frame < self.next_search {
-            return false;
+        let due = frame >= self.next_search;
+        if due {
+            self.search(frame);
         }
-        self.next_search = frame.wrapping_add(3);
-        true
+        due
     }
+    /// A search, due or forced, starts the wait for the next (2B47134).
+    pub fn search(&mut self, frame: u32) {
+        self.next_search = frame.wrapping_add(3);
+    }
+}
+
+/// The ability that a skill casts in place of an attack, with its own trigger, if it has one.
+#[derive(Clone, Copy)]
+pub(crate) struct Replacement {
+    pub ability: AbilityId,
+    pub trigger: Option<TriggerId>,
 }
 
 /// The slots of a unit mode. `None` is an empty slot.

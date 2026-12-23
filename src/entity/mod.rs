@@ -7,12 +7,12 @@ mod skill;
 mod unit;
 pub(crate) use ability::{
     Ability, AbilityData, AbilityId, Attack, Cast, Clip, DamageType, Hit, Mode, Order, Parabola,
-    Playback, Playing, Reach, Rules, Selector, Shot, TargetSide, TriggerId,
+    Playback, Playing, Reach, Replacement, Rules, Selector, Shot, TargetSide, TriggerId,
 };
 pub(crate) use buff::Finished;
 pub use buff::{Attribute, Buff, Flag, Modifier, Operation};
 pub(crate) use muzzle::{Graphic, Muzzle, Track};
-pub(crate) use skill::Skill;
+pub(crate) use skill::{BuffCasting, Casting, Skill};
 pub use unit::Panel;
 pub(crate) use unit::{Action, BattleSide, Body, Character, Combat, ModeEntry, Refusal, Unit};
 mod move_controller;

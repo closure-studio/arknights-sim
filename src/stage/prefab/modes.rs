@@ -155,6 +155,23 @@ impl<'a> Slot<'a, '_> {
         }
     }
 
+    /// The TargetTrigger this PPtr names, or `None` for null.
+    pub(super) fn trigger(&self, h: &Hierarchy<'a>) -> Result<Option<Trigger>> {
+        let trigger = self.component(h, "TargetTrigger", |c| selector_source(c.name).is_some())?;
+        let read = |t: &Component<'a>| {
+            let selector = t.data.selector(h, t)?.map(|s| Selector {
+                path_id: s.id,
+                class: s.name.into(),
+            });
+            Ok(Trigger {
+                path_id: t.id,
+                class: t.name.into(),
+                selector,
+            })
+        };
+        trigger.map(read).transpose()
+    }
+
     fn selector<'h>(
         &self,
         h: &'h Hierarchy<'a>,
@@ -297,26 +314,11 @@ pub(super) fn resolve(file: &Path, h: &Hierarchy<'_>) -> Result<Graph> {
                 .component(h, "UnitMode", |c| c.name == "Torappu.Battle.UnitMode")?
                 .ok_or_else(|| slot.broken(ReferenceProblem::Missing))?;
             owners.push(mode.owner);
-            let trigger = mode
-                .data
-                .get("_attackTrigger")?
-                .component(h, "TargetTrigger", |c| selector_source(c.name).is_some())?;
             Ok(UnitMode {
                 path_id: mode.id,
                 combat: ability(mode.data.get("_combat")?)?,
                 attack: ability(mode.data.get("_attack")?)?,
-                trigger: trigger
-                    .map(|t| -> Result<_> {
-                        Ok(Trigger {
-                            path_id: t.id,
-                            class: t.name.into(),
-                            selector: t.data.selector(h, t)?.map(|s| Selector {
-                                path_id: s.id,
-                                class: s.name.into(),
-                            }),
-                        })
-                    })
-                    .transpose()?,
+                trigger: mode.data.get("_attackTrigger")?.trigger(h)?,
                 general: mode
                     .data
                     .get("_generalAbilities")?

@@ -1,25 +1,65 @@
 use super::blackboard::{Blackboard, BlackboardValue};
 use super::parameters::{SkillParameters, SkillType};
-use super::prefab::PrefabData;
+use super::prefab::{PrefabData, SkillKind};
 use super::read::Result;
 use crate::engine::Fp;
 use crate::entity::{Buff, Modifier};
 
-/// The skill of one member as a battle casts it: by an operation, for SP that comes with time. The
-/// cast puts one buff on the operator. Loading builds it and nothing changes it.
+/// The skill of one member as a battle casts it. Loading builds it and nothing changes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SkillConfig {
-    /// The SP that a cast takes, which is also the most there can be: the skill holds one charge
+    pub sp: SpConfig,
+    pub cast: SkillCast,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpConfig {
+    /// What a cast takes, which is also the most there can be: the skill holds one charge
     /// (452BC28).
     pub cost: i32,
     /// The SP at each deployment.
     pub initial: i32,
-    /// SP per second, which replaces the operator's own rate (27BCC18-84).
+    pub source: SpSource,
+    /// SP for each event of the source. It also replaces the operator's own rate per second, whatever
+    /// the source (27BCC18-84, 452BDC8).
     pub increment: Fp,
+    /// Whether SP comes in while the skill affects its operator.
+    pub recovers_during_effect: bool,
+}
+
+/// What gives SP: the bits of SpType.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpSource {
+    Time = 1,
+    /// Each cast of the operator whose spell comes.
+    Attack = 2,
+    /// Each hit on the operator that is not cancelled.
+    Hit = 4,
+}
+
+/// What a cast does, by the class of the skill.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SkillCast {
+    /// CastSkill.
+    Buff(BuffCast),
+    /// ReplacementSkill, which casts by itself: its ability takes the place of an attack.
+    Attack {
+        /// The skill prefab that has the ability.
+        prefab: String,
+        /// What its hit multiplies the attack with.
+        scale: Fp,
+        /// The range of its own trigger. Without one it replaces the first attack that starts.
+        range_id: Option<String>,
+    },
+}
+
+/// The cast that puts one buff on the operator.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuffCast {
+    /// Whether it casts by itself as soon as it can, or by an operation.
+    pub automatic: bool,
     /// Whether the cast ends a running attack and takes the operator into SKILL.
     pub enters_state: bool,
-    /// Whether SP comes in while the buff lasts.
-    pub recovers_during_effect: bool,
     pub buff: Buff,
     /// The mode that the operator is in while the buff lasts.
     pub mode: Option<usize>,
@@ -55,18 +95,17 @@ impl SkillConfig {
         };
         let (sp, board) = (&skill.sp, &skill.board.blackboard);
         let kind = format!("skillType {:?}", skill.skill_type);
+        if skill.skill_type == SkillType::Passive {
+            return Err(refuse(&kind, "require Manual or Auto"));
+        }
+        let sources = [SpSource::Time, SpSource::Attack, SpSource::Hit];
+        let source = sources.into_iter().find(|&s| s as i32 == sp.sp_type);
+        let source = source.ok_or_else(|| {
+            let rule = "require time (1), attacks (2) or damage taken (4)";
+            refuse("spData.spType", rule)
+        })?;
         for (passes, field, rule) in [
-            (
-                skill.skill_type == SkillType::Manual,
-                &*kind,
-                "require Manual; passive and automatic skills are unsupported",
-            ),
             (skill.duration_type == 0, "durationType", "require NONE (0)"),
-            (
-                sp.sp_type == 1,
-                "spData.spType",
-                "require INCREASE_WITH_TIME (1)",
-            ),
             (
                 sp.max_charge_time == 1,
                 "spData.maxChargeTime",
@@ -102,34 +141,81 @@ impl SkillConfig {
             let value = number(board, key, absent);
             value.map_err(|rule| refuse(&format!("blackboard[{key}]"), rule))
         };
-        let modifiers = cast.buff.modifiers.iter().map(|change| {
-            let value = match change.key {
-                Some(key) => entry(key, change.value)?,
-                None => Fp::from_float(change.value),
-            };
-            Ok(Modifier {
-                attribute: change.attribute,
-                operation: change.operation,
-                value,
-            })
-        });
-        let buff = Buff {
-            key: cast.buff.key.clone(),
-            lifetime: Some(entry("duration", cast.buff.lifetime)?),
-            modifiers: modifiers.collect::<Result<_>>()?,
-            flags: Vec::new(),
-        };
-        if buff.is_over() {
-            return Err(refuse("duration", "require at least 42950 raw (10 us)"));
-        }
-        Ok(Self {
+        let sp = SpConfig {
             cost: sp.cost,
             initial: sp.initial.min(sp.cost),
+            source,
             increment: Fp::from_float(sp.increment),
-            enters_state: cast.enters_state,
             recovers_during_effect: cast.recovers_sp,
-            buff,
-            mode: cast.buff.mode,
-        })
+        };
+        let cast = match &cast.kind {
+            SkillKind::Buff { enters_state, buff } => {
+                let modifiers = buff.modifiers.iter().map(|change| {
+                    let value = match change.key {
+                        Some(key) => entry(key, change.value)?,
+                        None => Fp::from_float(change.value),
+                    };
+                    Ok(Modifier {
+                        attribute: change.attribute,
+                        operation: change.operation,
+                        value,
+                    })
+                });
+                let mode = buff.mode;
+                let buff = Buff {
+                    key: buff.key.clone(),
+                    lifetime: Some(entry("duration", buff.lifetime)?),
+                    modifiers: modifiers.collect::<Result<_>>()?,
+                    flags: Vec::new(),
+                };
+                if buff.is_over() {
+                    return Err(refuse("duration", "require at least 42950 raw (10 us)"));
+                }
+                SkillCast::Buff(BuffCast {
+                    automatic: skill.skill_type == SkillType::Auto,
+                    enters_state: *enters_state,
+                    buff,
+                    mode,
+                })
+            }
+            SkillKind::Attack(attack) => {
+                if skill.skill_type != SkillType::Auto {
+                    return Err(refuse(&kind, "require Auto for a ReplacementSkill"));
+                }
+                // It is the cooldown of the ability (`_cooldownKey`), which has that of the attack.
+                if entry("duration", 0.)? != Fp::from(0) {
+                    return Err(refuse("duration", "require 0 for a ReplacementSkill"));
+                }
+                let known = |key: &str| {
+                    [attack.scale, "duration"]
+                        .iter()
+                        .any(|k| k.eq_ignore_ascii_case(key))
+                };
+                let mut keys = board.entries().iter().map(|(key, _)| key);
+                if let Some(key) = keys.find(|key| !known(key)) {
+                    let rule = "require no other entry than the scale of the attack";
+                    return Err(refuse(&format!("blackboard[{key}]"), rule));
+                }
+                let scale = entry(attack.scale, 1.)?;
+                if scale < Fp::from(0) {
+                    let field = format!("blackboard[{}]", attack.scale);
+                    return Err(refuse(&field, "require a nonnegative number"));
+                }
+                let range = skill.range_id.clone().filter(|id| !id.is_empty());
+                let range_id = match &attack.search {
+                    Some(_) => {
+                        let rule = "require a range for the trigger of the skill";
+                        Some(range.ok_or_else(|| refuse("rangeId", rule))?)
+                    }
+                    None => None,
+                };
+                SkillCast::Attack {
+                    prefab: key.into(),
+                    scale,
+                    range_id,
+                }
+            }
+        };
+        Ok(Self { sp, cast })
     }
 }

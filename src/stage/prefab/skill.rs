@@ -1,7 +1,8 @@
-use super::combat::Problem;
+use super::combat::{Basic, Class, Owner, Problem, awakes};
 use super::modes::ModeIndices;
+use super::search::search;
 use super::*;
-use crate::entity::{Attribute, Operation};
+use crate::entity::{Attribute, Operation, Rules};
 
 /// AttributeType: the blackboard key of a modifier is the name of its enum member, in any case
 /// (2740418), and its number is the panel slot.
@@ -19,9 +20,9 @@ const ATTRIBUTES: [(Attribute, &str); 8] = [
     ),
 ];
 
-/// What BasicSkill and CastSkill must have. Not listed is what only the interface, sounds or silence
-/// read, and what native reads only under a listed field.
-const CAST_SKILL: &[(&str, i32)] = &[
+/// What BasicSkill must have, whatever the class of the skill. Not listed here and below is what only
+/// the interface, sounds or silence read, and what native reads only under a listed field.
+const BASIC_SKILL: &[(&str, i32)] = &[
     ("_maxTriggerTime", -1),
     ("_limitGlobalTriggerTime", 0),
     ("_hidden", 0),
@@ -33,6 +34,9 @@ const CAST_SKILL: &[(&str, i32)] = &[
     ("_earlySkillFinishAtAttackFinished", 0),
     ("_stopAffectOnInterrupt", 0),
     ("_playSkillBeginAnim", 0),
+];
+const BASIC_SKILL_UNSET: &[&str] = &["_extraAbilities", "_availableValidator"];
+const CAST_SKILL: &[(&str, i32)] = &[
     ("_uninterruptibleOnAbilityPredelay", 0),
     ("_canSwitchDuringBorn", 1),
     ("_canCastDuringBorn", 1),
@@ -45,7 +49,10 @@ const CAST_SKILL: &[(&str, i32)] = &[
     ("_onlyAvailableWhenTokenValid", 0),
     ("_skipSpCheckInSkillState", 0),
 ];
-const CAST_SKILL_UNSET: &[&str] = &["_extraAbilities", "_availableValidator", "_trigger"];
+const REPLACEMENT_SKILL: &[(&str, i32)] = &[
+    ("_cancelIfSearchTargetFailed", 0),
+    ("_recoverSpIfTargetDead", 1),
+];
 
 const ABILITY: &[(&str, i32)] = &[
     ("_interruptAbilityOnDetach", 0),
@@ -99,13 +106,32 @@ const FLAGS_UNSET: &[&str] = &[
 /// A field below the skill record and the rule it breaks.
 type Broken = (String, &'static str);
 
-/// What a cast of CastSkill with one ActiveBuffAbility does.
+/// What a skill does.
 pub(in crate::stage) struct Cast {
-    /// `_switchToState`.
-    pub enters_state: bool,
     /// `_allowSpRecoveryWhenAffecting`.
     pub recovers_sp: bool,
-    pub buff: Template,
+    pub kind: SkillKind,
+}
+
+/// By the class of the skill.
+pub(in crate::stage) enum SkillKind {
+    /// CastSkill with one ActiveBuffAbility.
+    Buff {
+        /// `_switchToState`.
+        enters_state: bool,
+        buff: Template,
+    },
+    /// ReplacementSkill.
+    Attack(AttackSkill),
+}
+
+/// The ability that casts in place of an attack.
+pub(in crate::stage) struct AttackSkill {
+    pub(super) basic: Basic,
+    /// The entry of the board that its hits multiply the attack with.
+    pub(in crate::stage) scale: &'static str,
+    /// The rules of its own trigger, if it has one.
+    pub(in crate::stage) search: Option<Rules>,
 }
 
 /// A BuffData, whose blackboard is that of the skill (273F160).
@@ -158,6 +184,17 @@ impl SkillPrefab {
         })
     }
 
+    /// That of a ReplacementSkill.
+    pub(super) fn attack(&self) -> Option<&AttackSkill> {
+        match &self.cast {
+            Ok(Cast {
+                kind: SkillKind::Attack(attack),
+                ..
+            }) => Some(attack),
+            _ => None,
+        }
+    }
+
     pub(in crate::stage) fn feeds(&self, mode: usize) -> bool {
         self.attack.feeds(mode)
     }
@@ -167,56 +204,151 @@ impl SkillPrefab {
     }
 }
 
+/// Names the field below `path`.
+fn at(path: &str) -> impl Fn(Problem) -> Broken {
+    move |(field, rule)| (format!("{path}{field}"), rule)
+}
+
+const EFFECTS: &str = "Torappu.Battle.Abilities.UberEffectEmitter";
+
 fn cast(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<Cast, Broken> {
-    const ACTIVE_BUFF: &str = "Torappu.Battle.Abilities.ActiveBuffAbility";
-    if skill.name != "Torappu.Battle.CastSkill" {
-        return Err((skill.name.into(), "require CastSkill"));
-    }
-    let shown = [
-        "Transform",
-        ACTIVE_BUFF,
-        "Torappu.Battle.Abilities.UberEffectEmitter",
-    ];
-    let mut others = h.components.values().filter(|c| c.id != skill.id);
-    if let Some(other) = others.find(|c| !shown.contains(&c.name)) {
-        let rule = "require only an ActiveBuffAbility and its effects beside the skill";
-        return Err((other.name.into(), rule));
-    }
-    let mut abilities = h.components.values().filter(|c| c.name == ACTIVE_BUFF);
-    let ability = match (abilities.next(), abilities.next()) {
-        (Some(ability), None) if ability.owner == 0 => &ability.data,
-        _ => return Err((ACTIVE_BUFF.into(), "require exactly one, on the root")),
+    let read = match skill.name {
+        "Torappu.Battle.CastSkill" => buff_skill,
+        "Torappu.Battle.ReplacementSkill" => attack_skill,
+        _ => return Err((skill.name.into(), "require CastSkill or ReplacementSkill")),
     };
+    let kind = read(h, skill)?;
+    let recovers = "_allowSpRecoveryWhenAffecting";
+    let recovers = skill.data.flag(recovers).map_err(|_| (recovers, FLAG));
+    Ok(Cast {
+        recovers_sp: recovers.map_err(at("BasicSkill."))? != 0,
+        kind,
+    })
+}
 
-    let at = |path: &'static str| move |(field, rule): Problem| (format!("{path}{field}"), rule);
-    let path = "CastSkill.";
-    let d = &skill.data;
-    d.flags(CAST_SKILL).map_err(at(path))?;
-    d.unset(CAST_SKILL_UNSET).map_err(at(path))?;
-    let flag = |name| d.flag(name).map_err(|_| at(path)((name, "require a flag")));
-    let enters_state = flag("_switchToState")? != 0;
-    let recovers_sp = flag("_allowSpRecoveryWhenAffecting")? != 0;
+const FLAG: &str = "require a flag";
 
-    let path = "ActiveBuffAbility.";
-    ability.flags(ABILITY).map_err(at(path))?;
-    ability.unset(ABILITY_UNSET).map_err(at(path))?;
-    let zeroes = ability.zeroes(&["_preDelay", "_escapeTime"]);
-    zeroes.map_err(at(path))?;
-    let metadata = ability.get("_metadata");
-    let metadata = metadata.map_err(|_| at(path)(("_metadata", "require ability metadata")))?;
+/// The only component of one of `classes` beside the skill, which must be on the root. None but
+/// `shown` may stand beside it.
+fn only<'h, 'a>(
+    h: &'h Hierarchy<'a>,
+    skill: &Component<'_>,
+    classes: &[&str],
+    shown: &[&str],
+    [others, one]: [&'static str; 2],
+) -> std::result::Result<&'h Component<'a>, Broken> {
+    let mut components = h.components.values().filter(|c| c.id != skill.id);
+    let known = |c: &&Component<'_>| {
+        classes.contains(&c.name)
+            || shown.contains(&c.name)
+            || ["Transform", EFFECTS].contains(&c.name)
+    };
+    if let Some(other) = components.find(|c| !known(c)) {
+        return Err((other.name.into(), others));
+    }
+    let mut abilities = h.components.values().filter(|c| classes.contains(&c.name));
+    match (abilities.next(), abilities.next()) {
+        (Some(ability), None) if ability.owner == 0 => Ok(ability),
+        _ => Err((classes.join(" or "), one)),
+    }
+}
+
+/// The ability must receive the board as it is.
+fn no_prefix(ability: &Slot<'_, '_>) -> std::result::Result<(), Problem> {
+    let missing = ("_metadata", "require ability metadata");
+    let metadata = ability.get("_metadata").map_err(|_| missing)?;
     let prefix = metadata.unset(&["blackboardPrefix"]);
-    prefix.map_err(at("ActiveBuffAbility._metadata."))?;
-    let one = at(path)(("_buffs", "require exactly one buff"));
+    prefix.map_err(|(_, rule)| ("_metadata.blackboardPrefix", rule))
+}
+
+fn buff_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<SkillKind, Broken> {
+    let rules = [
+        "require only an ActiveBuffAbility and its effects beside the skill",
+        "require exactly one, on the root",
+    ];
+    let active = "Torappu.Battle.Abilities.ActiveBuffAbility";
+    let ability = &only(h, skill, &[active], &[], rules)?.data;
+
+    let path = at("CastSkill.");
+    let d = &skill.data;
+    d.flags(BASIC_SKILL).map_err(&path)?;
+    d.flags(CAST_SKILL).map_err(&path)?;
+    d.unset(BASIC_SKILL_UNSET).map_err(&path)?;
+    d.unset(&["_trigger"]).map_err(&path)?;
+    let enters = "_switchToState";
+    let enters_state = d.flag(enters).map_err(|_| path((enters, FLAG)))? != 0;
+
+    let path = at("ActiveBuffAbility.");
+    ability.flags(ABILITY).map_err(&path)?;
+    ability.unset(ABILITY_UNSET).map_err(&path)?;
+    let zeroes = ability.zeroes(&["_preDelay", "_escapeTime"]);
+    zeroes.map_err(&path)?;
+    no_prefix(ability).map_err(&path)?;
+    let one = path(("_buffs", "require exactly one buff"));
     let buffs = ability.get("_buffs").map_err(|_| one.clone())?;
     let mut buffs = buffs.elements().map_err(|_| one.clone())?;
     let (Some(buff), None) = (buffs.next(), buffs.next()) else {
         return Err(one);
     };
-    Ok(Cast {
+    Ok(SkillKind::Buff {
         enters_state,
-        recovers_sp,
         buff: template(&buff).map_err(at("ActiveBuffAbility._buffs[0]."))?,
     })
+}
+
+const RANGED_ATTACK: &str = "Torappu.Battle.Abilities.RangedAttack";
+const RANGED_HEAL: &str = "Torappu.Battle.Abilities.RangedHeal";
+
+fn attack_skill(
+    h: &Hierarchy<'_>,
+    skill: &Component<'_>,
+) -> std::result::Result<SkillKind, Broken> {
+    let path = at("ReplacementSkill.");
+    let d = &skill.data;
+    d.flags(BASIC_SKILL).map_err(&path)?;
+    d.flags(REPLACEMENT_SKILL).map_err(&path)?;
+    d.unset(BASIC_SKILL_UNSET).map_err(&path)?;
+    let trigger = d.get("_trigger").and_then(|slot| slot.trigger(h));
+    let trigger =
+        trigger.map_err(|_| path(("_trigger", "require a trigger of this prefab or null")))?;
+    let searches: &[_] = match trigger {
+        Some(_) => &[
+            "Torappu.Battle.SelectorTrigger",
+            "Torappu.Battle.AdvancedSelector",
+            "Torappu.Battle.AutoLoadBoxRange",
+        ],
+        None => &[],
+    };
+    let rules = [
+        "require only a RangedAttack or RangedHeal, its effects and its trigger beside the skill",
+        "require exactly one, on the root",
+    ];
+    let ability = only(h, skill, &[RANGED_ATTACK, RANGED_HEAL], searches, rules)?;
+    let d = &ability.data;
+    let (class, name, scale) = if ability.name == RANGED_ATTACK {
+        let key = "require atk_scale";
+        let key = d.text("_atkScaleKey", "atk_scale", key);
+        key.map_err(at("RangedAttack."))?;
+        (Class::RangedAttack, "RangedAttack.", "atk_scale")
+    } else {
+        (Class::RangedHeal, "RangedHeal.", "heal_scale")
+    };
+    awakes(h, ability.owner).map_err(at(name))?;
+    no_prefix(d).map_err(at(name))?;
+    let basic = Basic::read(h, ability, class, Owner::Skill).map_err(at(name))?;
+    // Without a trigger it takes the target of the attack, which a heal cannot.
+    let search = match (class, &trigger) {
+        (Class::RangedAttack, None) => None,
+        _ => {
+            let found = search(h, trigger.as_ref(), true, class);
+            Some(found.map_err(at("ReplacementSkill._trigger."))?.1)
+        }
+    };
+    Ok(SkillKind::Attack(AttackSkill {
+        basic,
+        scale,
+        search,
+    }))
 }
 
 fn template(d: &Slot<'_, '_>) -> std::result::Result<Template, Problem> {

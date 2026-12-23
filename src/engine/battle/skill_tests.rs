@@ -1,14 +1,18 @@
 use super::ability_tests::{SPOT, captured_battle, input};
-use super::buff_tests::{buff, stunning};
-use super::side_tests::{DATA, advance_until, start};
+use super::buff_tests::{buff, flagged, stunning};
+use super::side_tests::{DATA, advance_until, events, start};
 use super::*;
-use crate::engine::{Attribute, InstanceId, Operation as Op, Panel, TickEvent};
+use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, Panel, TickEvent};
 use crate::entity::DamageType;
 use crate::stage::{Input, Operation};
 use crate::trace::{Header, Trace};
 
 const BUBBLE: &str = "char_381_bubble";
+const CROISSANT: &str = "char_201_moeshd";
+const HUNG: &str = "char_226_hmau";
 const REFERENCE: &str = include_str!("../../../tests/references/70-p54.0.main_00-01.trace");
+/// 80-p55 battle 2: Steward is UID 607, Croissant 633 and Hung 667.
+const REPLACED: &str = include_str!("../../../tests/references/80-p55.2.main_01-01.trace");
 /// 15 s in raw, and what a tick leaves of them (71-p54c battle 0 #46370, #46454).
 const LIFETIME: i64 = 64_424_509_440;
 const NEXT: i64 = 64_281_344_000;
@@ -89,7 +93,7 @@ fn captured(cast: Option<(u32, &str)>) -> BattleController {
 
 fn fill(b: &mut BattleController, id: InstanceId) {
     let skill = skill(b, id);
-    skill.sp = Fp::from(skill.config.cost);
+    skill.sp = skill.cost();
 }
 
 /// The rows of `uid` from `frame` on, each behind its frame. Blocking, flights and panels are not
@@ -377,9 +381,9 @@ fn a_key_that_the_skill_uses_is_refused() {
 #[test]
 fn a_skill_that_still_runs_is_not_cast_again() {
     let mut b = alone(SPOT, &[(50, 2), (51, 2)], |run| {
-        let config = run.squad[0].skill.as_mut().unwrap();
-        (config.cost, config.initial) = (1, 1);
-        config.recovers_during_effect = true;
+        let sp = &mut run.squad[0].skill.as_mut().unwrap().sp;
+        (sp.cost, sp.initial) = (1, 1);
+        sp.recovers_during_effect = true;
     });
     run_to(&mut b, 49);
     let id = only(&b);
@@ -491,8 +495,8 @@ fn an_attack_that_finds_its_mode_gone_does_nothing() {
 #[test]
 fn an_operator_casts_in_the_frame_of_its_deployment() {
     let mut b = alone(SPOT, &[(1, 2)], |run| {
-        let config = run.squad[0].skill.as_mut().unwrap();
-        config.initial = config.cost;
+        let sp = &mut run.squad[0].skill.as_mut().unwrap().sp;
+        sp.initial = sp.cost;
     });
     let id = only(&b);
     let uid = b.instance_uid(id);
@@ -584,4 +588,523 @@ fn a_death_finishes_an_ended_buff_before_the_state_machine_stops() {
     ];
     assert_eq!(rows(&b, uid, 52), expected);
     assert_eq!(b.unit(id).mode, 0);
+}
+
+fn unit(b: &BattleController, uid: u32) -> InstanceId {
+    let mut units = b.units().map(|(id, _)| id);
+    units.find(|&id| b.instance_uid(id) == uid).unwrap()
+}
+
+/// 80-p55 battle 2 after `frame`.
+fn replaced(frame: u32) -> BattleController {
+    let mut b = captured_battle(REPLACED);
+    run_to(&mut b, frame);
+    b
+}
+
+/// The keys of what `uid` launches from `frame` on.
+fn launches(b: &BattleController, uid: u32, frame: u32) -> Vec<(u32, &str)> {
+    let records = b.trace().unwrap().iter().filter(|r| r.frame >= frame);
+    let launch = |r: &'_ crate::trace::Record| match &r.event {
+        Event::Launch { source, .. } if *source == uid => Some(r.frame),
+        _ => None,
+    };
+    let key = |event: &'_ Event| match event {
+        Event::Launch { key, .. } => key.starts_with("projectile_stward_s1"),
+        _ => false,
+    };
+    let word = |own| if own { "skill" } else { "attack" };
+    records
+        .filter_map(|r| Some((launch(r)?, word(key(&r.event)))))
+        .collect()
+}
+
+/// `settled55`, `time55` and the payments of 80-p55 battle 2: every change of the SP of the three. A
+/// gain is at the launch of an attack (seq 881293-881297) or at a hit (969262-969266), never while the
+/// skill casts (904189-904191, 989201-989203), nor for a hit in the frame of the payment
+/// (1056145-1056219) or for the attack of F1032, whose target was gone (871820).
+#[test]
+fn sp_follow_the_captured_launches_and_hits() {
+    let steward: &[&[(u32, i32)]] = &[
+        &[(1274, 7), (1323, 7), (1372, 7), (1421, 7), (1470, 7)],
+        &[
+            (1503, 3),
+            (1568, 7),
+            (1633, 7),
+            (1682, 7),
+            (1731, 7),
+            (1780, 7),
+        ],
+        &[
+            (1813, 3),
+            (1878, 7),
+            (1927, 7),
+            (1976, 7),
+            (2025, 7),
+            (2074, 7),
+        ],
+        &[
+            (2107, 3),
+            (2172, 7),
+            (2221, 7),
+            (2270, 7),
+            (2319, 7),
+            (2384, 7),
+        ],
+    ];
+    let hung: &[&[(u32, i32)]] = &[
+        &[
+            (2085, 7),
+            (2131, 7),
+            (2146, 7),
+            (2183, 7),
+            (2207, 7),
+            (2235, 7),
+        ],
+        &[
+            (2236, 3),
+            (2287, 7),
+            (2329, 7),
+            (2339, 7),
+            (2390, 7),
+            (2391, 7),
+            (2443, 7),
+        ],
+        &[
+            (2444, 3),
+            (2495, 7),
+            (2527, 7),
+            (2547, 7),
+            (2549, 3),
+            (2579, 7),
+            (2599, 7),
+        ],
+        &[
+            (2601, 3),
+            (2651, 7),
+            (2683, 7),
+            (2709, 3),
+            (2735, 7),
+            (2787, 7),
+            (2791, 3),
+        ],
+        &[
+            (2794, 3),
+            (2873, 3),
+            (2891, 7),
+            (2955, 3),
+            (3037, 3),
+            (3066, 7),
+            (3118, 7),
+        ],
+        &[
+            (3119, 3),
+            (3201, 3),
+            (3222, 7),
+            (3274, 7),
+            (3283, 3),
+            (3326, 7),
+            (3365, 3),
+        ],
+        &[
+            (3366, 3),
+            (3430, 7),
+            (3432, 7),
+            (3482, 7),
+            (3484, 7),
+            (3534, 7),
+            (3536, 7),
+        ],
+        &[
+            (3538, 3),
+            (3586, 7),
+            (3588, 7),
+            (3638, 7),
+            (3640, 7),
+            (3692, 7),
+            (3700, 7),
+        ],
+        &[
+            (3701, 3),
+            (3744, 7),
+            (3791, 7),
+            (3796, 7),
+            (3848, 7),
+            (3882, 7),
+            (3900, 7),
+        ],
+        &[
+            (3903, 3),
+            (3952, 7),
+            (3973, 7),
+            (3978, 7),
+            (3998, 3),
+            (4030, 7),
+            (4064, 7),
+        ],
+        &[(4066, 3), (4134, 7), (4155, 7)],
+    ];
+    // The first round starts at 0 with a gain, each other one with the payment.
+    let changes = |rounds: &[&[(u32, i32)]]| {
+        let rounds = rounds.iter().enumerate();
+        let round = |(i, round): (usize, &&[(u32, i32)])| {
+            let from = i64::from(i == 0);
+            let sp = (from..).zip(round.to_vec());
+            sp.map(|(sp, (frame, phase))| (frame, phase, sp << 32))
+                .collect::<Vec<_>>()
+        };
+        rounds.flat_map(round).collect::<Vec<_>>()
+    };
+    let times =
+        |first: u32, to: i64| (1..=to).map(move |sp| (first + 30 * (sp as u32 - 1), 3, sp << 32));
+    // From F1600 the eleventh point comes a frame late, and with the thirtieth the cast.
+    let mut croissant: Vec<_> = times(1600, 10).collect();
+    croissant.extend(times(1601, 29).skip(10));
+    croissant.push((2471, 3, 0));
+    croissant.extend(times(3102, 29));
+    croissant.push((3972, 3, 0));
+    croissant.extend(times(4603, 10));
+
+    let mut b = captured_battle(REPLACED);
+    let mut seen: [Vec<(u32, i32, i64)>; 3] = Default::default();
+    let mut last = [0; 3];
+    while b.game().unwrap().result().is_none() {
+        b.on_tick(|b, event| {
+            let phase = match event {
+                TickEvent::Phase(Phase::BattleSystems) => 3,
+                TickEvent::Phase(Phase::PhysicsAndDialog) => 5,
+                TickEvent::Phase(Phase::GlobalBuffAndEnv) => 7,
+                _ => return,
+            };
+            let ids: Vec<_> = b.units().map(|(id, _)| id).collect();
+            for id in ids {
+                let uid = b.instance_uid(id);
+                let Some(i) = [607, 633, 667].iter().position(|&own| own == uid) else {
+                    continue;
+                };
+                let now = sp(b, id);
+                if now != last[i] {
+                    seen[i].push((b.fixed_frame_cnt(), phase, now));
+                }
+                last[i] = now;
+            }
+        });
+    }
+    assert_eq!(b.fixed_frame_cnt(), 5133);
+    let expected = [changes(steward), croissant, changes(hung)];
+    assert_eq!(seen, expected);
+}
+
+/// Static evidence only: 2A704C4 refunds for reason 3 alone.
+#[test]
+fn a_replaced_attack_that_is_cut_is_lost_and_the_next_one_is_plain() {
+    let steward = 607;
+    // Cast at F1503, launched at F1519 (#902342, #904188).
+    let mut cut = replaced(1504);
+    let id = unit(&cut, steward);
+    let [own, skill] = [0, cut.unit(id).abilities.len() - 1];
+    assert!(cut.unit(id).abilities[skill].cast.is_some());
+    let mut stun = stunning();
+    stun.lifetime = Some(Fp::from(1));
+    cut.add_buff(id, None, stun).unwrap();
+    run_to(&mut cut, 1505);
+    // It has counted down once since the cast; the attack takes over the rest.
+    let left = 6_871_947_776 - 143_165_440_i64;
+    let expected = [
+        format!("1505 3 cast_end {steward} 1 {left} 0"),
+        format!("1505 3 char_state {steward} 2 5"),
+    ];
+    assert_eq!(rows(&cut, steward, 1505), expected);
+    assert!(cut.unit(id).replacement.is_none());
+    assert_eq!(
+        cut.unit(id).abilities[own].cooldown.raw_value(),
+        left - 143_165_440
+    );
+    assert_eq!(sp(&cut, id), 0);
+    // The rest of the clip has gone with it. The next attack is his own and gives a point.
+    advance_until(&mut cut, |b| !launches(b, steward, 1504).is_empty());
+    assert_eq!(launches(&cut, steward, 1504)[0].1, "attack");
+    assert_eq!(sp(&cut, id), 1 << 32);
+
+    // One that has been launched hits all the same: F1829, and F1833 for 1.5 times the attack
+    // (#937758, #938250). It gives no point.
+    let mut late = replaced(1829);
+    assert_eq!(launches(&late, steward, 1829), [(1829, "skill")]);
+    let mut stun = stunning();
+    stun.lifetime = Some(Fp::from(1));
+    late.add_buff(id, None, stun).unwrap();
+    run_to(&mut late, 1833);
+    let hits = events(&late).filter(|e| {
+        matches!(e, Event::Damage { source, amount, .. }
+            if *source == steward && *amount == 1_604_170_249_200)
+    });
+    assert_eq!(hits.count(), 1);
+    assert_eq!(sp(&late, id), 0);
+}
+
+/// Static evidence only: 2A511D4 and the interruption of the state machine.
+#[test]
+fn nothing_of_a_replaced_attack_outlives_its_operator() {
+    for reason in [Reason::Death, Reason::Withdraw] {
+        let mut b = replaced(1504);
+        let id = unit(&b, 607);
+        let paid = sp(&b, id);
+        if let Reason::Death = reason {
+            b.settle(None, id, Fp::from(1_000_000), DamageType::Physical);
+        } else {
+            b.finish_me(id, reason);
+        }
+        run_to(&mut b, 1600);
+        assert_eq!(paid, 0);
+        let ends = rows(&b, 607, 1504);
+        let ends = ends.iter().filter(|r| r.contains("cast_end"));
+        assert_eq!(ends.count(), 1);
+        assert_eq!(launches(&b, 607, 1504), []);
+    }
+}
+
+/// Static evidence only: 2A704C4-2A705EC and 2A671B0. With the SP back, the end of the cast finds the
+/// next target, and its attack is replaced as well.
+#[test]
+fn a_target_that_dies_before_the_launch_gives_the_sp_back() {
+    let mut b = replaced(1504);
+    let id = unit(&b, 607);
+    b.settle(None, unit(&b, 614), Fp::from(1_000_000), DamageType::Arts);
+    let mut alone = b.clone();
+    run_to(&mut b, 1518);
+    assert_eq!(sp(&b, id), 0);
+    run_to(&mut b, 1519);
+    // What a plain attack had left when it lost its target after as many updates (#871820).
+    let left = 4_581_300_736_i64;
+    let again = [
+        format!("1519 7 skill 607 {}", 5_i64 << 32),
+        "1519 7 cast 607 616 6871947776".into(),
+        // It reads the timer when all this is over.
+        format!("1519 7 cast_end 607 3 {left} 6871947776"),
+    ];
+    assert_eq!(rows(&b, 607, 1519), again);
+    assert_eq!(launches(&b, 607, 1504), []);
+
+    // Without another target it keeps them for the next attack.
+    alone.unit_mut(id).triggers[0].next_search = 1550;
+    run_to(&mut alone, 1519);
+    assert_eq!(sp(&alone, id), 5 << 32);
+    assert!(alone.unit(id).replacement.is_none());
+    assert!(alone.unit(id).abilities[0].ready());
+    let lost = [
+        format!("1519 7 cast_end 607 3 {left} 0"),
+        "1519 7 char_state 607 2 1".into(),
+    ];
+    let mut seen = rows(&alone, 607, 1519);
+    seen.sort_unstable();
+    assert_eq!(seen, lost);
+    run_to(&mut alone, 1552);
+    let paid = rows(&alone, 607, 1520);
+    let paid: Vec<_> = paid.iter().filter(|r| r.contains(" skill ")).collect();
+    assert_eq!(paid, [&format!("1550 3 skill 607 {}", 5_i64 << 32)]);
+}
+
+/// Static evidence only for all but the plain hits: 27C6354-27C6360 behind 29CEE7C, 27C4670-94.
+#[test]
+fn only_a_hit_that_counts_gives_sp() {
+    let hit = |damage, atk: i32, flag: Option<Flag>| {
+        let mut b = alone(HUNG, &[], |_| {});
+        run_to(&mut b, 40);
+        let id = only(&b);
+        b.unit_mut(id).hp = Fp::from(500);
+        if let Some(flag) = flag {
+            b.add_buff(id, None, flagged("shield", flag)).unwrap();
+        }
+        b.settle(None, id, Fp::from(atk), damage);
+        sp(&b, id) >> 32
+    };
+    assert_eq!(hit(DamageType::Physical, 300, None), 1);
+    assert_eq!(hit(DamageType::Arts, 300, None), 1);
+    // The last one counts as well (80-p55 battle 2, #1186781-1186788).
+    assert_eq!(hit(DamageType::Physical, 1_000_000, None), 1);
+    assert_eq!(hit(DamageType::Physical, 300, Some(Flag::Invincible)), 0);
+    assert_eq!(hit(DamageType::Physical, 0, None), 0);
+    assert_eq!(hit(DamageType::Heal, 300, None), 0);
+}
+
+/// Hung alone since F1. His trigger searches in F2 and every third update from then on.
+#[test]
+fn a_charged_heal_waits_for_a_wounded_ally_and_pays_ahead() {
+    let mut b = alone(HUNG, &[], |_| {});
+    let id = only(&b);
+    let uid = b.instance_uid(id);
+    fill(&mut b, id);
+    let full = b.unit(id).max_hp();
+    for (wounded, paid) in [(97, 98), (98, 101), (99, 101), (100, 101)] {
+        let mut b = b.clone();
+        run_to(&mut b, wounded);
+        // Static evidence only: with no one to heal it keeps the SP, and no hit adds to them.
+        assert_eq!(sp(&b, id), 6 << 32);
+        b.settle(None, id, Fp::from(300), DamageType::Physical);
+        assert_eq!(sp(&b, id), 6 << 32);
+        let mut healed = b.clone();
+        run_to(&mut b, paid + 3);
+        let expected = [
+            format!("{paid} 3 skill {uid} {}", 6_i64 << 32),
+            // The state asks the same trigger, which is due again only now (#985591-986568).
+            format!("{} 3 char_state {uid} 1 2", paid + 3),
+            format!("{} 3 cast {uid} {uid} 5153960960", paid + 3),
+        ];
+        assert_eq!(rows(&b, uid, wounded), expected, "F{wounded}");
+        // If he is well again before the search, nothing happens.
+        healed.unit_mut(id).hp = full;
+        run_to(&mut healed, paid + 3);
+        assert_eq!(rows(&healed, uid, wounded), [""; 0]);
+    }
+
+    // From the payment to the next update no hit counts (#1056145-1056219), after it the ability is
+    // seen not to cast, and once it casts none does again (#985606-985712, #986583).
+    run_to(&mut b, 100);
+    b.unit_mut(id).hp = Fp::from(500);
+    for (frame, gain) in [(101, 0), (102, 1), (103, 1), (104, 0)] {
+        let mut b = b.clone();
+        run_to(&mut b, frame);
+        b.settle(None, id, Fp::from(300), DamageType::Physical);
+        assert_eq!(sp(&b, id), gain << 32, "F{frame}");
+    }
+}
+
+/// Hung is about to attack at F2213 (#983062-983072), two updates before his trigger is due again.
+#[test]
+fn an_attack_that_starts_asks_the_trigger_of_the_skill_at_once() {
+    let hung = 667;
+    let mut b = replaced(2212);
+    let id = unit(&b, hung);
+    let trigger = b.unit(id).triggers.len() - 1;
+    assert_eq!(b.unit(id).triggers[trigger].next_search, 2215);
+    fill(&mut b, id);
+    let mut well = b.clone();
+    run_to(&mut b, 2213);
+    // In 80-p55 battle 2 it was due both times (#1140087, #1180020): static evidence only.
+    let expected = [
+        format!("2213 3 skill {hung} {}", 6_i64 << 32),
+        format!("2213 3 cast {hung} 595 5153960960"),
+    ];
+    let seen = rows(&b, hung, 2213);
+    assert_eq!(seen, expected);
+    assert_eq!(b.unit(id).triggers[trigger].next_search, 2216);
+
+    // Without a wounded ally the attack goes on, and the search counts.
+    let allies: Vec<_> = well.operators().map(|(id, _)| id).collect();
+    for &ally in &allies {
+        well.unit_mut(ally).hp = well.unit(ally).max_hp();
+    }
+    run_to(&mut well, 2213);
+    assert_eq!(sp(&well, id), 6 << 32);
+    let expected = [format!("2213 3 cast {hung} 651 5153960960")];
+    assert_eq!(rows(&well, hung, 2213), expected);
+    assert_eq!(well.unit(id).triggers[trigger].next_search, 2216);
+}
+
+/// Registered at F2236 (#985605), while his melee lasts to F2243 (#986386).
+#[test]
+fn a_paid_replacement_waits_through_a_stun() {
+    let mut b = replaced(2238);
+    let id = unit(&b, 667);
+    assert!(b.unit(id).replacement.is_some());
+    let mut stun = stunning();
+    stun.lifetime = Some(Fp::from(1));
+    b.add_buff(id, None, stun).unwrap();
+    // More SP do not pay for it again (2A7014C), although his trigger goes on searching.
+    run_to(&mut b, 2240);
+    fill(&mut b, id);
+    advance_until(&mut b, |b| {
+        let skill = b.unit(id).replacement.expect("still the one that is paid");
+        b.unit(id).abilities[skill.ability.0].cast.is_some()
+    });
+    let seen = rows(&b, 667, 2239);
+    let cut = format!(
+        "2239 3 cast_end 667 1 {0} {0}",
+        5_153_960_960 - 25 * 143_165_440_i64
+    );
+    assert_eq!(seen[0], cut);
+    assert!(!seen.iter().any(|r| r.contains(" skill ")), "{seen:#?}");
+    // The flag ends in the update of F2269, then IDLE, and the trigger is due in F2272.
+    assert_eq!(b.fixed_frame_cnt(), 2272);
+}
+
+/// An ability that stands in for the attack follows a change of the attack time like it (27C3AC0),
+/// and hands on what is left.
+#[test]
+fn the_cooldown_of_a_replaced_attack_follows_the_attack_speed() {
+    let mut b = replaced(1504);
+    let id = unit(&b, 607);
+    let skill = b.unit(id).abilities.len() - 1;
+    let before = b.unit(id).abilities[skill].cooldown.raw_value();
+    let faster = buff("faster", &[(Attribute::AttackSpeed, Op::Addition, 100.)]);
+    b.add_buff(id, None, faster).unwrap();
+    let after = b.unit(id).abilities[skill].cooldown.raw_value();
+    assert!((after - before / 2).abs() <= 2, "{before} {after}");
+    // The cast keeps its 26 frames (F1503 to F1529) and now lasts longer than the cooldown.
+    run_to(&mut b, 1528);
+    assert!(b.unit(id).replacement.is_some());
+    run_to(&mut b, 1529);
+    let seen = rows(&b, 607, 1529);
+    assert!(
+        seen.contains(&"1529 7 cast_end 607 0 0 0".into()),
+        "{seen:#?}"
+    );
+    assert!(b.unit(id).replacement.is_none());
+}
+
+/// 2A53534 at the end of each update. The captured casts came from IDLE (#1009487-1009504); a stun, an
+/// attack and BORN have static evidence only.
+#[test]
+fn an_automatic_skill_casts_in_the_first_update_that_allows_it() {
+    let shown = |b: &BattleController, uid, frame| rows(b, uid, frame);
+    let paid = 30_i64 << 32;
+    let mut b = alone(CROISSANT, &[], |_| {});
+    let id = only(&b);
+    let uid = b.instance_uid(id);
+    run_to(&mut b, 40);
+    let mut stunned = b.clone();
+    fill(&mut b, id);
+    run_to(&mut b, 42);
+    let left = Fp::from(20).raw_value() - 143_165_440;
+    let cast = |frame: u32, from: i32, buff: u32| {
+        [
+            format!("{frame} 3 char_state {uid} {from} 4"),
+            format!("{frame} 3 skill {uid} {paid}"),
+            format!("{frame} 7 buff_on {uid} {buff} {uid} moeshd_s_1"),
+            format!("{} 7 char_state {uid} 4 1", frame + 1),
+            format!("{} 7 cast_end {uid} 0 {left} {left}", frame + 1),
+        ]
+    };
+    assert_eq!(shown(&b, uid, 41), cast(41, 1, 1));
+
+    // Every update asks again: the flag ends in that of F71, after the state.
+    let mut stun = stunning();
+    stun.lifetime = Some(Fp::from(1));
+    stunned.add_buff(id, None, stun).unwrap();
+    run_to(&mut stunned, 50);
+    fill(&mut stunned, id);
+    run_to(&mut stunned, 72);
+    let mut expected = vec![format!("71 3 buff_off {uid} 1")];
+    expected.extend(cast(71, 5, 2));
+    assert_eq!(shown(&stunned, uid, 42), expected);
+
+    // It starts full and does not wait for the end of BORN.
+    let mut born = alone(CROISSANT, &[], |run| {
+        let sp = &mut run.squad[0].skill.as_mut().unwrap().sp;
+        sp.initial = sp.cost;
+    });
+    run_to(&mut born, 3);
+    let uid = born.instance_uid(only(&born));
+    assert_eq!(rows(&born, uid, 1), cast(2, 7, 1));
+
+    // It cuts a running attack.
+    let mut b = replaced(1700);
+    let id = unit(&b, 633);
+    advance_until(&mut b, |b| b.unit(id).abilities[0].cast.is_some());
+    fill(&mut b, id);
+    let frame = b.fixed_frame_cnt() + 1;
+    run_to(&mut b, frame);
+    let kinds = rows(&b, 633, frame);
+    let kinds: Vec<_> = kinds.iter().map(|r| r.split(' ').nth(2).unwrap()).collect();
+    assert_eq!(kinds, ["cast_end", "char_state", "skill", "buff_on"]);
 }
