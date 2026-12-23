@@ -8,6 +8,7 @@ use crate::entity::{
     Graphic, Hit, HitBuff, Mode, ModeEntry, Muzzle, Parabola, Reach, Refusal, Replacement, Rules,
     Selector, Shot, TriggerId,
 };
+use crate::stage::skill::Hits;
 use std::sync::Arc;
 
 pub(super) type Problem = (&'static str, &'static str);
@@ -1154,7 +1155,7 @@ impl PrefabData {
         key: &str,
         skill: &str,
         scale: Fp,
-        buffs: Vec<(Buff, bool)>,
+        buffs: Hits,
         reach: Reach,
         combat: &mut Combat,
     ) -> Result<Casting> {
@@ -1162,12 +1163,7 @@ impl PrefabData {
         let attack = attack.expect("a loaded skill that attacks has its prefab");
         self.check_plays(key, &[&attack.basic])?;
         let (graphic, ..) = self.stand(key)?;
-        let own = |(buff, _)| HitBuff {
-            buff,
-            effect: None,
-            attached: false,
-        };
-        let buffs = buffs.into_iter().map(own).collect();
+        let buffs = buffs.into_iter().map(|(hit, _)| hit).collect();
         let data = self.ability(key, graphic, skill, &attack.basic, scale, &buffs)?;
         self.check_end_key(key, skill, &attack.basic)?;
         let ability = AbilityId(combat.abilities.len());

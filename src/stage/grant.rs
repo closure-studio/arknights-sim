@@ -95,10 +95,8 @@ impl<'a> Grants<'a> {
                         "require another key than the skill of the operator"
                     }
                     (Rank::Grouped(_), Rank::Grouped(_))
-                        if (known.independent || grant.independent)
-                            && !(known.independent
-                                && grant.independent
-                                && other.card == m.card) =>
+                        if known.independent != grant.independent
+                            || known.independent && other.card != m.card =>
                     {
                         "require one value of independentCharacterSource and, if it is 1, one source"
                     }

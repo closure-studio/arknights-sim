@@ -352,10 +352,7 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
     };
     let (table, skills) = (read(CHARS), read(SKILLS));
     let cases: [(&str, &[&str]); 13] = [
-        (
-            CROISSANT,
-            &["", "", "", "MeleeAttack._activeBuffs[0].templateKey"],
-        ),
+        (CROISSANT, &[""; 4]),
         (RANG, &[""; 2]),
         (SPOT, &[""; 3]),
         (

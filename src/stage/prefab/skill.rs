@@ -122,8 +122,18 @@ pub(in crate::stage) struct AttackSkill {
     /// The entry of the board that its hits multiply the attack with.
     pub(in crate::stage) scale: &'static str,
     /// The `_activeBuffs`, which each hit puts on its target in this order.
-    pub(in crate::stage) buffs: Vec<Template>,
+    pub(in crate::stage) buffs: Vec<HitPrefab>,
     pub(in crate::stage) start: Start,
+}
+
+/// The template of a buff that pushes who gets it away from its source.
+pub(in crate::stage) const PUSH: &str = "knockback[relative]";
+
+/// A BuffData that a hit puts on its target.
+pub(in crate::stage) enum HitPrefab {
+    /// That of [`PUSH`].
+    Push,
+    Lasting(Template),
 }
 
 /// What starts the ability of an [`AttackSkill`].
@@ -413,7 +423,7 @@ fn attack(
     class: Class,
     name: &str,
     owner: Owner,
-) -> std::result::Result<(Basic, Vec<Template>), Broken> {
+) -> std::result::Result<(Basic, Vec<HitPrefab>), Broken> {
     let d = &ability.data;
     let key = d.text("_atkScaleKey", "atk_scale", "require atk_scale");
     key.map_err(at(name))?;
@@ -423,14 +433,27 @@ fn attack(
     let list = || at(name)(("_activeBuffs", "require a list of buffs"));
     let buffs = d.get("_activeBuffs").map_err(|_| list())?;
     let buffs = buffs.elements().map_err(|_| list())?.enumerate();
-    let buffs =
-        buffs.map(|(i, buff)| hit_buff(&buff).map_err(at(&format!("{name}_activeBuffs[{i}]."))));
+    let read = |(i, buff): (usize, Slot<'_, '_>)| {
+        hit_buff(&buff, class).map_err(at(&format!("{name}_activeBuffs[{i}].")))
+    };
+    let buffs = buffs.map(read);
     Ok((basic, buffs.collect::<std::result::Result<_, _>>()?))
 }
 
-/// A buff that a hit puts on its target.
-fn hit_buff(d: &Slot<'_, '_>) -> std::result::Result<Template, Problem> {
-    let rule = "require empty; a push such as knockback[relative] is not executed";
+/// A buff that a hit of an attack of this `class` puts on its target.
+fn hit_buff(d: &Slot<'_, '_>, class: Class) -> std::result::Result<HitPrefab, Problem> {
+    let name = d.value("templateKey").and_then(Value::as_str);
+    if let (Some(PUSH), Class::MeleeAttack) = (name, class) {
+        // IMMEDIATELY: it ends as soon as it has started (273E858-8A4).
+        let fields = [("lifeTimeType", 0), ("stripBlackboardParamsWithBuffKey", 0)];
+        let buff = BuffData::read(d, &fields, &[])?;
+        if !buff.modifiers.is_empty() {
+            return Err(("attributes.attributeModifiers", "require none on a push"));
+        }
+        d.unset(&["blackboard"])?;
+        return Ok(HitPrefab::Push);
+    }
+    let rule = "require empty, or knockback[relative] on a MeleeAttack";
     d.text("templateKey", "empty", rule)?;
     let template = template(d, &[(0, Flag::Stunned)])?;
     let known = [Attribute::Atk, Attribute::Def, Attribute::Res];
@@ -439,7 +462,7 @@ fn hit_buff(d: &Slot<'_, '_>) -> std::result::Result<Template, Problem> {
         let rule = "require only changes of ATK, DEF or RES by a hit";
         return Err(("attributes.attributeModifiers", rule));
     }
-    Ok(template)
+    Ok(HitPrefab::Lasting(template))
 }
 
 fn attack_skill(

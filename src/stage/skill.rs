@@ -1,8 +1,10 @@
 use super::blackboard::{Blackboard, BlackboardValue};
 use super::parameters::{SkillParameters, SkillType};
-use super::prefab::{AttackSkill, Broken, Change, PrefabData, SkillKind, Start, Template};
+use super::prefab::{
+    AttackSkill, Broken, Change, HitPrefab, PrefabData, SkillKind, Start, Template,
+};
 use crate::engine::Fp;
-use crate::entity::{Buff, Modifier};
+use crate::entity::{Buff, HitBuff, Modifier};
 
 /// The skill of one member as a battle casts it. Loading builds it and nothing changes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,6 +90,9 @@ const OVERRIDES: [&str; 3] = [
 
 type Result<T> = std::result::Result<T, Broken>;
 
+/// What each hit of a skill puts on its target, in this order, with its `independentCharacterSource`.
+pub(super) type Hits = Vec<(HitBuff, bool)>;
+
 fn require(passes: bool, field: &str, rule: &'static str) -> Result<()> {
     passes.then_some(()).ok_or_else(|| (field.into(), rule))
 }
@@ -130,7 +135,7 @@ impl SkillConfig {
     pub(super) fn read(
         prefabs: &PrefabData,
         skill: &SkillParameters,
-    ) -> Result<(Self, Option<Buff>, Vec<(Buff, bool)>)> {
+    ) -> Result<(Self, Option<Buff>, Hits)> {
         let active = skill.skill_type != SkillType::Passive;
         require(active, &kind(skill), "require Manual or Auto")?;
         let source = SpSource::read(skill)?;
@@ -166,9 +171,18 @@ impl SkillConfig {
                 }
                 SkillKind::Attack(attack) => {
                     let cast = SkillCast::attack(skill, key, attack)?;
-                    let buffs = attack.buffs.iter();
-                    let buffs = buffs.map(|b| Ok((b.with(board)?, b.buff.independent)));
-                    hits = buffs.collect::<Result<_>>()?;
+                    let hit = |hit: &HitPrefab| match hit {
+                        HitPrefab::Push => Ok((HitBuff::Push(force(board)?), false)),
+                        HitPrefab::Lasting(template) => {
+                            let hit = HitBuff::Lasting {
+                                buff: template.with(board)?,
+                                effect: None,
+                                attached: false,
+                            };
+                            Ok((hit, template.buff.independent))
+                        }
+                    };
+                    hits = attack.buffs.iter().map(hit).collect::<Result<_>>()?;
                     cast
                 }
             },
@@ -194,6 +208,19 @@ impl Template {
         require(!buff.is_over(), &field, LIFETIME)?;
         Ok(buff)
     }
+}
+
+/// The entry that the action Knockback reads (327A4BC).
+const FORCE: &str = "force";
+
+/// The level of a push: none without an entry.
+fn force(board: &Blackboard) -> Result<i32> {
+    let level = number(board, FORCE, 0.)?;
+    let force = level.as_float() as i32;
+    let whole = Fp::from(force) == level;
+    let field = format!("blackboard[{FORCE}]");
+    require(whole, &field, "require a whole number")?;
+    Ok(force)
 }
 
 fn kind(skill: &SkillParameters) -> String {
@@ -246,9 +273,12 @@ impl SkillCast {
         };
         require(skill.skill_type == kind_of, &kind(skill), rule)?;
         let read = |key: &str| {
-            attack.buffs.iter().any(|Template { buff, duration, .. }| {
-                let mut keys = buff.modifiers.iter().filter_map(|change| change.key);
-                duration.eq_ignore_ascii_case(key) || keys.any(|k| k.eq_ignore_ascii_case(key))
+            attack.buffs.iter().any(|hit| match hit {
+                HitPrefab::Push => FORCE.eq_ignore_ascii_case(key),
+                HitPrefab::Lasting(Template { buff, duration, .. }) => {
+                    let mut keys = buff.modifiers.iter().filter_map(|change| change.key);
+                    duration.eq_ignore_ascii_case(key) || keys.any(|k| k.eq_ignore_ascii_case(key))
+                }
             })
         };
         // The ability does not read it as its cooldown (`_cooldownKey`): only LOAD_FROM_BLACKBOARD

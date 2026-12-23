@@ -5,6 +5,7 @@ use super::parameters::{
     keyframes, write,
 };
 use super::read::{Field, Result, json, unsupported};
+use super::skill::Hits;
 use super::talent::{ActiveTalent, Passive, Talents, Templates};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
 use crate::engine::{Fp, Panel};
@@ -210,7 +211,7 @@ fn executes(m: &Member, combat: &Combat, mode: usize, user: &str, file: &Path) -
 fn casting(
     m: &Member,
     cast: SkillCast,
-    (after, hits): (Option<Buff>, Vec<(Buff, bool)>),
+    (after, hits): (Option<Buff>, Hits),
     p: &PrefabData,
     reach: impl Fn(Option<&str>) -> Result<Reach>,
     combat: &mut Combat,

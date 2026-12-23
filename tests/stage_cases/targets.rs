@@ -1,15 +1,18 @@
-//! Croissant's S2, an attack that an operation casts on everyone around her. Its push is not executed
-//! and refuses it, so here her prefab and her row come without one.
-use crate::common::{CHARS, ID, MIRROR, PREFABS, Root, SABER, SKILLS, SLIME, replay};
+//! Croissant's S2, an attack that an operation casts on everyone around her, whom it pushes away and
+//! stuns.
+use crate::common::{
+    CHARS, CONSTANTS, ID, MIRROR, PREFABS, Root, SABER, SKILLS, SLIME, TEMPLATES, replay,
+};
 use crate::skills::{component, member, nested, prefab_with, refused, row_of};
 use crate::slots::{MELEE, input, stage};
 use crate::stun::{Stun, find};
+use crate::talents::acting_empty;
 use crate::unit_modes::{edited, read, record};
 use arknights_sim::engine::BattleController;
-use arknights_sim::stage::{GameData, Operation, PrefabData, Run};
+use arknights_sim::stage::{GameData, Input, Operation, PrefabData, Run};
 use arknights_sim::trace::{Event, Record};
 use serde_json::json;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 const CROISSANT: &str = "char_201_moeshd";
 const S2: &str = "skchr_moeshd_2";
@@ -25,27 +28,20 @@ const SECOND: u32 = 3;
 const EVENT: u32 = 23;
 const LENGTH: u32 = 35;
 
-static UNPUSHED: LazyLock<(Root, PrefabData)> = LazyLock::new(|| {
-    let mut r = record("skill", S2);
-    let buffs = nested(component(&mut r, MELEE), "_activeBuffs");
-    let push = buffs.as_array_mut().unwrap().remove(0);
-    assert!(push.to_string().contains("knockback[relative]"));
-    edited(&[SLIME], "skill", S2, &r)
-});
-
 /// S2 at level 1 from the start, with its SP, against two slimes on route 0 of main_04-02: two tiles
-/// a second from (1,0) right to (1,3), then up to (3,3), a second apart from `delay` seconds on.
-fn data(delay: i32) -> (Root, GameData) {
+/// a second from (1,0) right to (1,3), then up to (3,3), a second apart from `delay` seconds on. The
+/// push at this level has the force of its table for a level of 1 less `mass`.
+fn data(delay: i32, mass: i32) -> (Root, GameData) {
     let (root, _) = stage(SLIME, |level, enemy| {
         let action = &mut level["waves"][0]["fragments"][0]["actions"][0];
         (action["count"], action["preDelay"]) = (json!(2), json!(delay));
-        enemy["attributes"]["moveSpeed"]["m_value"] = json!(2.);
+        let attributes = &mut enemy["attributes"];
+        attributes["moveSpeed"]["m_value"] = json!(2.);
+        attributes["massLevel"] = json!({ "m_defined": true, "m_value": mass });
     });
     let mut row = read(&format!("data/{SKILLS}"))[S2].clone();
     let level = &mut row["levels"][0];
     level["spData"]["initSp"] = level["spData"]["spCost"].clone();
-    let board = level["blackboard"].as_array_mut().unwrap();
-    board.retain(|entry| entry["key"] != "force");
     let mut characters = read(&format!("data/{CHARS}"));
     let skills = &mut characters[CROISSANT]["skills"];
     skills[1]["unlockCond"] = skills[0]["unlockCond"].clone();
@@ -68,7 +64,7 @@ fn battle(data: &GameData, ops: &[(u32, u8)]) -> BattleController {
         ..deploy
     };
     input.operations.extend(ops.iter().map(op));
-    let run = Run::load(data, ID, &UNPUSHED.1, &input).unwrap();
+    let run = Run::load(data, ID, &PREFABS, &input).unwrap();
     replay::recorded(Arc::new(run), 0)
 }
 
@@ -103,33 +99,37 @@ fn story(b: &BattleController) -> Vec<(u32, String)> {
 }
 
 /// Row 24: a cast at F142 finds the first slime at its event, and one at F165 the second alone, though
-/// the first was the one there when it began. In between both are there.
+/// the first was the one there when it began. In between both are there. Row 40: a push without force
+/// leaves only the stun and the damage.
 #[test]
 fn a_strike_hits_whoever_is_around_at_its_event() {
-    let (_root, data) = data(2);
-    for (cast, targets) in [
+    let casts = [
         (142, &[FIRST][..]),
         (152, &[FIRST, SECOND]),
         (165, &[SECOND]),
-    ] {
+    ];
+    for (mass, (cast, targets)) in [0, 4].into_iter().flat_map(|mass| casts.map(|c| (mass, c))) {
+        let (_root, data) = data(2, mass);
         let mut b = battle(&data, &[(cast, 2)]);
         // The stun lasts 2.5 s, of which the first tick is in the next frame.
         replay::advance_to(&mut b, cast + EVENT + 76);
         let mut expected = vec![(cast, "pay 22".to_owned())];
         for uid in targets {
             // The stun comes before the damage, one target after the other.
-            let hit = [
-                format!("effect {uid}"),
-                format!("stun on {uid}"),
-                format!("hit {uid}"),
-            ];
-            expected.extend(hit.map(|word| (cast + EVENT, word)));
+            let hit = ["effect", "stun on", "hit"];
+            expected.extend(hit.map(|word| (cast + EVENT, format!("{word} {uid}"))));
+            // It shows when the push is over.
+            let slides =
+                |r: &&Record| matches!(r.event, Event::Tick { uid: u, state: 9, .. } if u == *uid);
+            let slid = b.trace().unwrap().iter().filter(slides).count() as u32;
+            assert_eq!(slid > 0, mass == 0, "F{cast} {uid}");
+            expected.push((cast + EVENT + 1 + slid, format!("stun {uid}")));
         }
         let each = |word: &'static str| targets.iter().map(move |uid| format!("{word} {uid}"));
-        expected.extend(each("stun").map(|word| (cast + EVENT + 1, word)));
         // It ends with its clip, long before its cooldown.
         expected.push((cast + LENGTH, "end 0".to_owned()));
         expected.extend(each("off").map(|word| (cast + EVENT + 76, word)));
+        expected.sort_by_key(|&(frame, _)| frame);
         assert_eq!(story(&b), expected);
     }
 }
@@ -137,7 +137,7 @@ fn a_strike_hits_whoever_is_around_at_its_event() {
 /// Row 25.
 #[test]
 fn a_strike_needs_no_target() {
-    let (_root, data) = data(1000);
+    let (_root, data) = data(1000, 0);
     let mut b = battle(&data, &[(60, 2)]);
     replay::advance_to(&mut b, 120);
     let expected = [(60, "pay 22".to_owned()), (60 + LENGTH, "end 0".to_owned())];
@@ -147,7 +147,7 @@ fn a_strike_needs_no_target() {
 /// Row 26: a stun and a withdrawal, each in the frame before the event of a cast that would hit.
 #[test]
 fn a_strike_that_is_interrupted_hits_no_one() {
-    let (_root, data) = data(2);
+    let (_root, data) = data(2, 0);
     let last = 142 + EVENT - 1;
     for ops in [&[(142, 2)][..], &[(142, 2), (last, 1)]] {
         let mut b = battle(&data, ops);
@@ -306,6 +306,185 @@ fn a_strike_that_no_battle_executes_is_refused_by_its_field() {
             &member(METEOR, 1, 1, 1),
             &format!("{id} level 1 {field}"),
         );
+    }
+}
+
+/// These on their tiles in main_00-01, with their skills at level 1 in phase 1.
+fn skilled(members: &[(&str, i32)]) -> Input {
+    let tile = |id| if id == METEOR { (4, 3) } else { (2, 2) };
+    let deploy = members.iter().zip(1..);
+    let deploy: Vec<_> = deploy
+        .map(|(&(id, _), frame)| (id, frame, tile(id), 1))
+        .collect();
+    let mut input = input(&deploy);
+    for (m, &(_, skill)) in input.squad.iter_mut().zip(members) {
+        (m.phase, m.skill, m.skill_level) = (1, skill, i32::from(skill >= 0));
+    }
+    input
+}
+
+#[test]
+fn a_push_that_no_battle_executes_is_refused_by_its_field() {
+    let (root, _) = row_of(S2, |_| {});
+    let input = skilled(&[(CROISSANT, 1)]);
+    let load = || {
+        let run = Run::load(&GameData::open(&root.0).unwrap(), ID, &PREFABS, &input);
+        run.err().map(|e| e.to_string())
+    };
+    assert_eq!(load(), None);
+    let events = "/knockback[relative]/eventToActions";
+    let start = format!("{events}/ON_BUFF_START");
+    let node = |field: &str| {
+        let path = format!("template knockback[relative].eventToActions.ON_BUFF_START[0].{field}");
+        (TEMPLATES, format!("{start}/0/{field}"), path)
+    };
+    let list = "template knockback[relative].eventToActions";
+    let templates = |pointer: &str| (TEMPLATES, pointer.to_owned(), list.to_owned());
+    let constant = |pointer: &str, field: &str| (CONSTANTS, pointer.to_owned(), field.to_owned());
+    for ((file, pointer, field), value) in [
+        (templates("/knockback[relative]"), json!(null)),
+        (templates(&start), json!([])),
+        (
+            templates(events),
+            json!({ "ON_BUFF_START": [{}], "ON_BUFF_FINISH": [] }),
+        ),
+        (node("$type"), json!("Other")),
+        (node("_source"), json!("TARGET")),
+        (node("_target"), json!("SOURCE")),
+        (node("_useSourceDirection"), json!(true)),
+        (constant("/pushForces/4", "pushForces"), json!(451.)),
+        (
+            constant("/pushForceZeroIndex", "pushForceZeroIndex"),
+            json!(2),
+        ),
+    ] {
+        let path = root.0.join(file);
+        let original = read(path.to_str().unwrap());
+        let mut table = original.clone();
+        *table.pointer_mut(&pointer).unwrap() = value;
+        std::fs::write(&path, table.to_string()).unwrap();
+        let error = load().expect("accepted");
+        assert!(error.contains(&format!("{field}: ")), "{field}\n{error}");
+        std::fs::write(&path, original.to_string()).unwrap();
+    }
+
+    let own = |path: &str| format!("_activeBuffs.0.{path}");
+    let change = json!([[1, 0, "00000000", 0, 0]]);
+    let ranged = "Torappu.Battle.Abilities.RangedAttack";
+    for (skill, class, path, value) in [
+        (S2, MELEE, "lifeTimeType", json!(1)),
+        (S2, MELEE, "stripBlackboardParamsWithBuffKey", json!(1)),
+        (S2, MELEE, "attributes.attributeModifiers", change),
+        // An arrow would push from where its source is by then.
+        (
+            "skchr_shotst_1",
+            ranged,
+            "templateKey",
+            json!("knockback[relative]"),
+        ),
+    ] {
+        let (_root, prefabs) = prefab_with(skill, class, &own(path), value);
+        let (character, slot) = if skill == S2 {
+            (CROISSANT, 1)
+        } else {
+            (METEOR, 0)
+        };
+        let class = class.rsplit('.').next().unwrap();
+        let field = format!("{skill} level 1 prefab {skill} {class}._activeBuffs[0].{path}");
+        refused(&MIRROR, &prefabs, &member(character, 1, slot, 1), &field);
+    }
+    for (key, value) in [("force", 1.5), ("buff_remaining_time", 1.)] {
+        let (_root, data) = row_of(S2, |level| {
+            let board = level["blackboard"].as_array_mut().unwrap();
+            board.retain(|entry| entry["key"] != key);
+            board.push(json!({ "key": key, "value": value }));
+        });
+        let field = format!("{S2} level 1 blackboard[{key}]");
+        refused(&data, &PREFABS, &member(CROISSANT, 1, 1, 1), &field);
+    }
+}
+
+/// B3 of review 1, for the buffs that a hit and a common ability put on.
+#[test]
+fn the_buff_of_a_hit_and_of_a_common_ability_need_a_template_without_actions() {
+    let (root, _) = row_of("skchr_shotst_1", |_| {});
+    for (character, skill, source) in [
+        (METEOR, 0, "skchr_shotst_1 level 1"),
+        (POPUKAR, -1, "_commonAbilities"),
+    ] {
+        let mut input = skilled(&[(character, skill)]);
+        input.squad[0].phase = 0;
+        let load = |data: &GameData| Run::load(data, ID, &PREFABS, &input).err();
+        let error = load(&GameData::open(&root.0).unwrap());
+        assert!(error.is_none(), "{}", error.unwrap());
+        let file = root.0.join(TEMPLATES);
+        let original = read(file.to_str().unwrap());
+        let errors = acting_empty(&root, |data| load(data).map(|e| e.to_string()));
+        std::fs::write(&file, original.to_string()).unwrap();
+        for (error, field) in errors.iter().zip([
+            ".eventToActions.ON_TAKE_DAMAGE: require no action",
+            ": require a template of this name",
+        ]) {
+            let expected = format!("{character}.{source} template empty{field}");
+            assert!(error.contains(&expected), "{expected}\n{error}");
+        }
+    }
+}
+
+/// Both are on the operator itself.
+#[test]
+fn a_common_ability_may_not_have_the_key_of_the_skill() {
+    let mut r = record("character", POPUKAR);
+    let commons = nested(component(&mut r, CHARACTER), "_commonAbilities").clone();
+    let mut objects = r.as_array_mut().unwrap().iter_mut();
+    let common = objects.find(|o| o[0] == commons[0][1]).unwrap();
+    *nested(common, "_buffs.0.buffKey") = json!("multi_atk");
+    let (_root, prefabs) = edited(&[SLIME, SABER], "character", POPUKAR, &r);
+    let load = |skill| {
+        let run = Run::load(&MIRROR, ID, &prefabs, &skilled(&[(POPUKAR, skill)]));
+        run.err().map(|e| e.to_string())
+    };
+    assert_eq!(load(-1), None);
+    let error = load(0).unwrap();
+    let expected = "buff multi_atk: require another key than the skill of the operator";
+    assert!(error.contains(expected), "{expected}\n{error}");
+}
+
+/// The debuff of Meteor has the card of its source in its native key, and so meets no other one with
+/// the same `buffKey` in a group. With this key the stun of Croissant would wait for it here.
+#[test]
+fn a_buff_that_native_keeps_apart_by_its_source_shares_its_key_with_no_other() {
+    let meteor = "shotst_s_1";
+    let load = |key: &str, independent: i32, members: &[(&str, i32)]| {
+        let mut r = record("skill", S2);
+        for (field, value) in [
+            ("buffKey", json!(key)),
+            ("independentCharacterSource", json!(independent)),
+        ] {
+            let path = format!("_activeBuffs.1.{field}");
+            *nested(component(&mut r, MELEE), &path) = value;
+        }
+        let (_root, prefabs) = edited(&[SLIME, SABER], "skill", S2, &r);
+        let run = Run::load(&MIRROR, ID, &prefabs, &skilled(members));
+        run.err().map(|e| e.to_string())
+    };
+    let both = [(METEOR, 0), (CROISSANT, 1)];
+    assert_eq!(load("stun", 0, &both), None);
+    assert_eq!(load(meteor, 1, &both[1..]), None);
+    // Her own skills meet no one.
+    assert_eq!(load(meteor, 0, &[(METEOR, 1), (CROISSANT, 1)]), None);
+    let names = [
+        format!("{METEOR}.skchr_shotst_1"),
+        format!("{CROISSANT}.{S2}"),
+    ];
+    for (independent, [first, second]) in [(0, [0, 1]), (0, [1, 0]), (1, [0, 1])] {
+        let error = load(meteor, independent, &[both[first], both[second]]).unwrap();
+        let expected = format!(
+            "squad[2].{} level 1 beside squad[1].{} level 1 buff {meteor}: \
+             require one value of independentCharacterSource",
+            names[second], names[first]
+        );
+        assert!(error.contains(&expected), "{expected}\n{error}");
     }
 }
 

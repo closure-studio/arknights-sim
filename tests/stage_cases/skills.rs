@@ -532,10 +532,6 @@ fn the_other_exported_skills_are_refused_by_name() {
             HUNG,
             prefab("skchr_hmau_2", "ActiveBuffAbility._waitForAttackEvent"),
         ),
-        (
-            CROISSANT,
-            prefab("skchr_moeshd_2", "MeleeAttack._activeBuffs[0].templateKey"),
-        ),
     ] {
         let unit = assemble(&MIRROR, &PREFABS, &member(character, 1, 1, 1));
         assert_eq!(unit.skill, None);

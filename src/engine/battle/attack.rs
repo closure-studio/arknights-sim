@@ -452,9 +452,19 @@ impl BattleController {
     ) {
         // The list of the attachments of a source that has left is empty (93-p56b battle 0, F1699).
         let left = source.is_none_or(|id| !self.on_field(id));
-        for hit in content.buffs.iter().filter(|hit| !(hit.attached && left)) {
-            let HitBuff { buff, effect, .. } = hit.clone();
-            self.start_buff(target, source, buff, effect);
+        for hit in content.buffs.iter() {
+            match hit {
+                HitBuff::Push(force) => {
+                    let source = source.expect("a melee attack hits while its unit is there");
+                    // It has a UID all the same (2744184; 92-p56a battle 0, seq 125368-125384).
+                    self.make_buff(target);
+                    self.push(source, target, *force);
+                }
+                HitBuff::Lasting { attached: true, .. } if left => {}
+                HitBuff::Lasting { buff, effect, .. } => {
+                    self.start_buff(target, source, buff.clone(), effect.clone());
+                }
+            }
         }
         let atk = source.map_or(atk, |id| self.unit(id).atk());
         let atk = self.final_atk(source, target, atk, content.scale, content.damage);

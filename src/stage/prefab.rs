@@ -129,7 +129,7 @@ use combat::FighterData;
 pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
 pub(in crate::stage) use skill::{
-    AttackSkill, Broken, Change, SkillKind, SkillPrefab, Start, Template,
+    AttackSkill, Broken, Change, HitPrefab, PUSH, SkillKind, SkillPrefab, Start, Template,
 };
 pub(in crate::stage) use talent::{PassivePrefab, TalentPrefab};
 impl PrefabData {

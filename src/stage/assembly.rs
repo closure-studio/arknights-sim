@@ -5,6 +5,7 @@ use super::parameters::{
 };
 use super::prefab::{Ability, PrefabData, SkillPrefab, Talent, UnitAbility, UnitMode};
 use super::read::Result;
+use super::skill::Hits;
 use super::{GameData, LoadError, Member, SkillConfig};
 use crate::engine::{Buff, Fp};
 use std::sync::Arc;
@@ -81,9 +82,7 @@ pub struct Assembly<'a> {
     pub skill: Option<SkillConfig>,
     /// What BuffAfterAffecting puts on the unit after the effect of each cast of `skill`.
     pub(super) after: Option<Buff>,
-    /// What each hit of `skill` puts on its target, in this order, with its
-    /// `independentCharacterSource`.
-    pub(super) hits: Vec<(Buff, bool)>,
+    pub(super) hits: Hits,
     /// In `_modes` order; empty without a usable unit prefab.
     pub modes: Vec<AssembledMode<'a>>,
     pub talents: Vec<AssembledTalent<'a>>,

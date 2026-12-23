@@ -228,6 +228,14 @@ impl BattleController {
         self.new_buff(target, source, passive)
     }
 
+    /// What NewBuff does before the start of any buff, also of one that does not outlast it. Returns
+    /// its UID.
+    pub(super) fn make_buff(&mut self, target: InstanceId) -> u32 {
+        let uid = self.next_buff();
+        self.finish_buffs(target);
+        uid
+    }
+
     fn new_buff(
         &mut self,
         target: InstanceId,
@@ -239,8 +247,7 @@ impl BattleController {
             effect,
             grouped,
         } = passive;
-        let uid = self.next_buff();
-        self.finish_buffs(target);
+        let uid = self.make_buff(target);
         if let Some(Effect::Mode(mode)) = &effect {
             self.hold_mode(target, *mode);
         }
