@@ -54,8 +54,6 @@ const OPERATORS: &[(&str, i32)] = &[
 
 /// What a talent does to an operator that has it, besides feeding the slots of its modes.
 pub(in crate::stage) struct TalentPrefab {
-    /// `_defaultModeIndex`, which counts only for a mode that the unit has (2B6C990).
-    pub default_mode: Option<usize>,
     /// The `_buffs` of its PassiveBuffAbility or the `_passiveBuffs` of its AuraAbility, in order.
     /// They stay until the talent leaves.
     pub passives: Vec<PassivePrefab>,
@@ -80,12 +78,8 @@ pub(in crate::stage) struct PassivePrefab {
 }
 
 impl TalentPrefab {
-    /// `modes` is how many the unit has. An error names the first thing that no run executes.
-    pub(super) fn read(
-        h: &Hierarchy<'_>,
-        talent: &Talent,
-        modes: usize,
-    ) -> std::result::Result<Self, Broken> {
+    /// An error names the first thing that no run executes.
+    pub(super) fn read(h: &Hierarchy<'_>, talent: &Talent) -> std::result::Result<Self, Broken> {
         if talent.class != TALENT {
             return Err((talent.class.clone(), "require Talent"));
         }
@@ -128,9 +122,6 @@ impl TalentPrefab {
         }
         awakes(h, talent.owner).map_err(&path)?;
         talent.data.flags(FLAGS).map_err(&path)?;
-        let index = talent.data.value("_defaultModeIndex");
-        let index = index.and_then(Value::as_i64);
-        let index = index.ok_or_else(|| path(("_defaultModeIndex", "require an integer")))?;
 
         let name = ability.name.rsplit('.').next().expect("a class has a name");
         let prefix = format!("{name}.");
@@ -177,7 +168,6 @@ impl TalentPrefab {
             _ => {}
         }
         Ok(Self {
-            default_mode: usize::try_from(index).ok().filter(|&mode| mode < modes),
             passives: list(own, &passive)?,
             attached,
             aura,

@@ -1,15 +1,16 @@
 use super::assembly::{Assembly, Parameters};
 use super::blackboard::Blackboard;
+use super::grant::{Grant, Holder};
 use super::prefab::{Broken, PassivePrefab, PrefabData};
 use super::read::{self, Result};
-use super::skill::{LIFETIME, modifiers, number};
+use super::skill::{LIFETIME, REMAINING_TIME, modifiers, number};
 use super::{GameData, LoadError, Member, SkillCast};
 use crate::engine::{Attribute, Buff, Modifier, Operation};
 use crate::entity::{Effect, HitBuff, Reach};
 use crate::trace::token;
 use serde_core::Deserializer;
 use serde_core::de::{DeserializeSeed, IgnoredAny, MapAccess, Visitor};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -42,12 +43,14 @@ pub(crate) struct ActiveTalent {
 /// What the talents of one member do in a battle. Loading builds it and nothing changes it.
 #[derive(Default)]
 pub(super) struct Talents {
-    /// Character._GetDefaultModeIndex 2B6C990: that of the last talent that names one.
+    /// Character._GetDefaultModeIndex 2B6C990: that of the last unlocked talent that names one.
     pub default_mode: usize,
     /// In the order of the talents, which is that of Character.OnInit 2B6926C.
     pub active: Vec<ActiveTalent>,
     /// What each of its heals puts on the target, in the order in which the talents attach it.
     pub attached: Vec<HitBuff>,
+    /// Every buff of these and of the skill.
+    pub grants: Vec<Grant>,
 }
 
 impl Talents {
@@ -64,21 +67,32 @@ impl Talents {
         let Parameters::Member(parameters) = &unit.parameters else {
             unreachable!("only a member has a squad entry")
         };
-        let skill = unit.skill.as_ref().and_then(|skill| match &skill.cast {
-            SkillCast::Buff(cast) => Some(&cast.buff.key),
-            SkillCast::Attack { .. } => None,
-        });
-        let after = unit.after.as_ref().map(|buff| &buff.key);
-        let skill: Vec<_> = skill.into_iter().chain(after).collect();
         let mut talents = Self::default();
+        if let (Some(row), Some(skill)) = (&parameters.skill, &unit.skill) {
+            let source = format!("{}.{}", m.character, row.board.source);
+            let first = match &skill.cast {
+                SkillCast::Buff(cast) => Some(&cast.buff),
+                SkillCast::Attack { .. } => None,
+            };
+            let buffs = first.into_iter().chain(&unit.after);
+            let grants = buffs.map(|buff| Grant::skill(buff, source.clone()));
+            talents.grants.extend(grants);
+            if unit.after.is_some() {
+                let empty = templates.empty()?;
+                empty
+                    .map_err(|(field, rule)| m.reject(file, &format!("{source} {field}"), rule))?;
+            }
+        }
         let known = prefabs.graph(&m.character)?.talents.iter();
         for (definition, prefab) in known.zip(prefabs.talents(&m.character)) {
+            let Some(candidate) = parameters.keyed(&definition.key).next() else {
+                continue;
+            };
+            talents.default_mode = definition.default_mode.unwrap_or(talents.default_mode);
             let mut active = unit.talents.iter();
             let Some(talent) = active.find(|t| t.definition.path_id == definition.path_id) else {
                 continue;
             };
-            let mut candidates = parameters.keyed(&definition.key);
-            let candidate = candidates.next().expect("an active talent has its row");
             let fail = |(field, rule): Broken| {
                 m.reject(file, &format!("{} {field}", candidate.board.source), rule)
             };
@@ -90,24 +104,35 @@ impl Talents {
                 (Ok(prefab), _) => prefab,
                 (Err(broken), _) => return Err(fail(broken.clone())),
             };
-            talents.default_mode = prefab.default_mode.unwrap_or(talents.default_mode);
             let mut board = Blackboard::default();
             for entry in &talent.received {
                 board.put(entry.key.clone(), entry.value.clone());
             }
-            let mut read = |prefabs: &[PassivePrefab], limited| {
-                let read = |p| passive(p, limited, &skill, &board, templates, &fail);
+            let source = &candidate.board.source;
+            let mut read = |prefabs: &[PassivePrefab], holder| {
+                let read = |p| {
+                    let passive = passive(p, holder, &board, templates, &fail)?;
+                    let grant = |buff, grouped, holder| {
+                        Grant::talent(buff, grouped, holder, source.to_string())
+                    };
+                    let given = grant(&passive.buff, passive.grouped, holder);
+                    talents.grants.push(given);
+                    if let Some(Effect::Counter(buff)) = &passive.effect {
+                        talents.grants.push(grant(buff, true, Holder::Enemies));
+                    }
+                    Ok(passive)
+                };
                 prefabs.iter().map(read).collect::<Result<Vec<_>>>()
             };
-            let attached = read(&prefab.attached, true)?.into_iter();
+            let attached = read(&prefab.attached, Holder::Healed)?.into_iter();
             let hit = |Passive { buff, effect, .. }| HitBuff { buff, effect };
             talents.attached.extend(attached.map(hit));
-            let passives = read(&prefab.passives, false)?;
+            let passives = read(&prefab.passives, Holder::Own)?;
             let aura = prefab.aura.as_ref().map(|buffs| {
                 let range = range.ok_or_else(|| fail(("rangeId".into(), "require a range key")))?;
                 Ok(Aura {
                     reach: reach(range)?,
-                    buffs: read(buffs, false)?,
+                    buffs: read(buffs, Holder::Others)?,
                 })
             });
             let aura = aura.transpose()?;
@@ -126,22 +151,15 @@ impl Talents {
     }
 }
 
-/// The buff of `prefab` with the `board` of its talent (273F160). `skill` has the keys of the buffs of
-/// the skill: only the start of one of those can bring other buffs, which then join a group before it
-/// does (274D708, 274D7A4). Any other buffs of one key are a group like the instances of one.
+/// The buff of `prefab` for `holder` with the `board` of its talent (273F160).
 fn passive(
     prefab: &PassivePrefab,
-    limited: bool,
-    skill: &[&String],
+    holder: Holder,
     board: &Blackboard,
     templates: &mut Templates,
     fail: &dyn Fn(Broken) -> LoadError,
 ) -> Result<Passive> {
     let key = &prefab.buff.key;
-    if skill.contains(&key) {
-        let rule = "require another key than the skill of the operator";
-        return Err(fail((format!("buff {key}"), rule)));
-    }
     let own;
     let board = if prefab.addressed {
         own = board.talent(key);
@@ -149,9 +167,22 @@ fn passive(
     } else {
         board
     };
+    if board.get(REMAINING_TIME).is_some() {
+        let field = format!("blackboard[{REMAINING_TIME}]");
+        return Err(fail((field, "require no such entry")));
+    }
+    let limited = holder == Holder::Healed;
     let lifetime = limited.then(|| number(board, "duration", prefab.lifetime));
     let template = templates.get(&prefab.template)?;
     let effect = effect(&prefab.template, template, board).map_err(fail)?;
+    if let Some(Effect::Counter(_)) = &effect {
+        // The source of the new buff is that of this one (2749B78), which a run does not keep.
+        if holder != Holder::Own {
+            let rule = "require no CreateBuff on a buff for another unit";
+            return Err(fail((format!("template {}", prefab.template), rule)));
+        }
+        templates.empty()?.map_err(fail)?;
+    }
     let buff = Buff {
         key: key.clone(),
         lifetime: lifetime.transpose().map_err(fail)?,
@@ -223,17 +254,24 @@ impl Nodes<'_> {
     }
 }
 
+/// The template `name` with its events and their path.
+type Events<'a> = (&'a Value, &'a Map<String, Value>, String);
+fn events<'a>(name: &str, template: Option<&'a Value>) -> std::result::Result<Events<'a>, Broken> {
+    let path = format!("template {name}");
+    let events = format!("{path}.eventToActions");
+    let template = template.ok_or((path, "require a template of this name"))?;
+    let list = template["eventToActions"].as_object();
+    let list = list.ok_or_else(|| (events.clone(), "require an object"))?;
+    Ok((template, list, events))
+}
+
 /// What the template `name` does to a buff with this `board`.
 fn effect(
     name: &str,
     template: Option<&Value>,
     board: &Blackboard,
 ) -> std::result::Result<Option<Effect>, Broken> {
-    let path = format!("template {name}");
-    let template = template.ok_or_else(|| (path.clone(), "require a template of this name"))?;
-    let events = format!("{path}.eventToActions");
-    let list = template["eventToActions"].as_object();
-    let list = list.ok_or_else(|| (events.clone(), "require an object"))?;
+    let (template, list, events) = events(name, template)?;
     let mut effect = None;
     for (event, nodes) in list {
         let path = format!("{events}.{event}");
@@ -264,7 +302,10 @@ fn effect(
         effect = Some(read(&nodes, board)?);
     }
     if template["onEventPriority"] != "DEFAULT" {
-        return Err((format!("{path}.onEventPriority"), "require DEFAULT"));
+        return Err((
+            format!("template {name}.onEventPriority"),
+            "require DEFAULT",
+        ));
     }
     Ok(effect)
 }
@@ -395,8 +436,11 @@ fn counter(nodes: &Nodes<'_>, board: &Blackboard) -> std::result::Result<Effect,
     Ok(Effect::Counter(Arc::new(buff)))
 }
 
-/// The buff templates that the talents of a squad name. The file has 31 MB, so it is read once, for
-/// these alone, and not before a member has an active talent.
+/// The template of a buff that a counter or the end of a skill creates.
+const EMPTY: &str = "empty";
+
+/// The buff templates that the talents of a squad name, and [`EMPTY`]. The file has 31 MB, so it is
+/// read once, for these alone, and not before a member has an active talent or such a skill.
 pub(super) struct Templates {
     file: PathBuf,
     names: BTreeSet<String>,
@@ -412,9 +456,22 @@ impl Templates {
         });
         Self {
             file: data.root.join("battle/buff_template_data.json"),
-            names: buffs.map(|buff| buff.template.clone()).collect(),
+            names: buffs
+                .map(|buff| buff.template.clone())
+                .chain([EMPTY.into()])
+                .collect(),
             read: None,
         }
+    }
+
+    /// Whether [`EMPTY`] is there and does nothing (27B73B4 loads it, 273FAE4 its events).
+    fn empty(&mut self) -> Result<std::result::Result<(), Broken>> {
+        Ok(events(EMPTY, self.get(EMPTY)?).and_then(|(_, list, path)| {
+            let acting = list.keys().next();
+            acting.map_or(Ok(()), |event| {
+                Err((format!("{path}.{event}"), "require no action"))
+            })
+        }))
     }
 
     fn get(&mut self, name: &str) -> Result<Option<&Value>> {

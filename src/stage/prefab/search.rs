@@ -95,9 +95,9 @@ pub(super) fn search(
     if selector.name == SECONDARY_FILTER {
         first = Some(match d.value("_secondaryFilter") {
             Some(filter) if *filter == 0 => Preference::Flyer,
-            Some(filter) if *filter == 1 && character => Preference::Ranged,
+            Some(filter) if *filter == 1 && character && target_side == 2 => Preference::Ranged,
             _ => {
-                let rule = "require flyers (0), or on an operator ranged units (1)";
+                let rule = "require flyers (0), or for an attack of an operator ranged units (1)";
                 return Err(("_secondaryFilter", rule));
             }
         });
