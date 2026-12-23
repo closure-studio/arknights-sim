@@ -80,6 +80,13 @@ pub struct Buff {
     pub flags: Vec<Flag>,
 }
 
+impl Buff {
+    pub(crate) fn changes_attack_time(&self) -> bool {
+        let times = [Attribute::AttackSpeed, Attribute::BaseAttackTime];
+        self.modifiers.iter().any(|m| times.contains(&m.attribute))
+    }
+}
+
 /// A buff on its unit. Its lifetime is what is left of it.
 #[derive(Clone)]
 pub(crate) struct Active {

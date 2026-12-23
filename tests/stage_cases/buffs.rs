@@ -1,11 +1,10 @@
 //! Buffs on units in fights, on edited data through the production loader.
 use crate::common::{ID, PREFABS, replay};
-use crate::slots::{DEMON, NCBOW, SPOT, arena, attack_time, input};
+use crate::slots::{DEMON, NCBOW, arena, input};
 use crate::stun::{BLOCKER, ENEMY, OPERATOR, assert_log, find, stunning};
 use arknights_sim::engine::{Attribute, BattleController, Buff, Fp, Modifier, Operation};
 use arknights_sim::stage::{GameData, Run};
 use arknights_sim::trace::Event;
-use serde_json::json;
 use std::sync::Arc;
 
 fn begin(data: &GameData) -> BattleController {
@@ -29,8 +28,9 @@ fn adding(key: &str, attribute: Attribute, value: f32) -> Buff {
 #[test]
 fn a_running_cast_keeps_its_event_and_end_when_the_attack_speed_changes() {
     let (_root, data) = arena(NCBOW, |_| {});
-    // Spot casts at F90: event +16, damage +17 and end +33, a clip of 1.1 s, as 55-a battle 3
-    // (#775363) has them. Without a change the next cast comes at F127.
+    // Spot casts at F90. 70-p54 battle 2 has the same change of speed in the wind-up of UID 149:
+    // effect +17, end and next cast +33, and the two cooldowns (#423891, 423989, 426101). After the
+    // hit of UID 154 the cast keeps its end too (#441962, 442988).
     let cast = [(90, "1>2"), (90, "cast"), (106, "event"), (107, "damage")];
     // In the wind-up and after the hit.
     for on in [95, 110] {
@@ -89,36 +89,27 @@ fn a_unit_is_stunned_until_the_last_of_its_stuns_ends() {
 }
 
 #[test]
-fn an_attack_time_that_cuts_a_clip_before_its_event_is_refused() {
-    // At speed 600 three ticks for 0.6 s are enough and two for 0.4 s are not, as at load.
-    let (_root, data) = arena(DEMON, |enemy| {
-        attack_time(0.6)(enemy);
-        for (name, value) in [("baseAttackTime", 0.6), ("attackSpeed", 600.)] {
-            enemy["attributes"][name] = json!({ "m_defined": true, "m_value": value });
-        }
-    });
-    let run = Run::load(&data, ID, &PREFABS, &input(&[(SPOT, 1, (1, 1), 2)])).unwrap();
-    let mut b = replay::recorded(Arc::new(run), 0);
+fn a_unit_with_an_end_animation_takes_no_other_attack_time() {
+    use Attribute::*;
+    let (_root, data) = arena(DEMON, |_| {});
+    let mut b = begin(&data);
     replay::advance_to(&mut b, 20);
-    let id = find(&b, ENEMY);
-    let time = |key, value| adding(key, Attribute::BaseAttackTime, value);
-    let mut plain = b.clone();
-    let refused = |b: &mut BattleController| {
-        let error = b.add_buff(id, None, time("short", -0.2)).unwrap_err();
-        assert_eq!((error.key.as_str(), error.field), ("short", "modifiers"));
-    };
-    refused(&mut b);
-    // The operator has no such animation.
-    let operator = find(&b, OPERATOR);
-    let mut other = b.clone();
-    other.add_buff(operator, None, time("short", -0.9)).unwrap();
-    for battle in [&mut b, &mut plain] {
-        replay::advance_to(battle, 60);
+    let [demon, operator] = [ENEMY, OPERATOR].map(|uid| find(&b, uid));
+    let count = b.trace().unwrap().len();
+    // Whether it gets faster or slower.
+    for (attribute, value) in [(AttackSpeed, 10.), (BaseAttackTime, 1.)] {
+        let error = b.add_buff(demon, None, adding("time", attribute, value));
+        let error = error.unwrap_err().to_string();
+        let expected = "buff \"time\": modifiers: require no AttackSpeed or BaseAttackTime on";
+        assert!(error.starts_with(expected), "{error}");
+        assert_eq!(b.trace().unwrap().len(), count);
     }
-    assert_eq!(b.trace(), plain.trace());
-    // With a longer time the sum is long enough, but the other buff can end first.
-    b.add_buff(id, None, time("long", 0.4)).unwrap();
-    refused(&mut b);
-    b.add_buff(id, None, adding("atk", Attribute::Atk, 1.))
-        .unwrap();
+    for attribute in [AttackSpeed, BaseAttackTime] {
+        let time = adding(&format!("{attribute:?}"), attribute, 1.);
+        b.add_buff(operator, None, time).unwrap();
+    }
+    for attribute in [MaxHp, Atk, Def, Res, HpRecovery, HpRecoveryByMaxHp] {
+        let other = adding(&format!("{attribute:?}"), attribute, 1.);
+        b.add_buff(demon, None, other).unwrap();
+    }
 }

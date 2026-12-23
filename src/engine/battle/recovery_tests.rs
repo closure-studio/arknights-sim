@@ -42,6 +42,8 @@ fn an_operator_recovers_from_the_first_tick_of_its_birth() {
     assert_eq!(gains(&mut b, id, 8), [2, 3, 3, 2, 3, 3, 2, 3]);
     let (mut b, id) = hurt(&[(RATE, Fp::from(150))], 10);
     assert_eq!(gains(&mut b, id, 4), [5; 4]);
+    let (mut b, id) = hurt(&[(RATE, Fp::from(200))], 10);
+    assert_eq!(gains(&mut b, id, 7), [6, 7, 7, 6, 7, 7, 6]);
 }
 
 #[test]

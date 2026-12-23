@@ -43,10 +43,8 @@ impl BattleController {
     /// - the key is not one word, or `target` has a buff with that key: how native buffs of one key
     ///   stack depends on their type;
     /// - the lifetime is not above 0;
-    /// - the attack time could become so short, now or when other buffs have ended, that an end
-    ///   animation of `target` starts before the event of its attack, as [`Run::load`] refuses.
-    ///
-    /// [`Run::load`]: crate::stage::Run::load
+    /// - it changes the attack speed or the base attack time of a unit whose attack has an end
+    ///   animation, which could then start before the event of the attack.
     ///
     /// # Panics
     ///
@@ -66,8 +64,8 @@ impl BattleController {
             Some(("key", "require a key that no buff of the target has"))
         } else if buff.lifetime.is_some_and(|t| t <= Fp::from(0)) {
             Some(("lifetime", "require more than 0 seconds, or none"))
-        } else if unit.ends_before_event(&buff) {
-            let rule = "require OnAttack before the end animation starts at every attack time";
+        } else if buff.changes_attack_time() && unit.has_end_animation() {
+            let rule = "require no AttackSpeed or BaseAttackTime on a unit with an end animation";
             Some(("modifiers", rule))
         } else {
             None

@@ -163,8 +163,10 @@ fn cooldown(b: &BattleController, id: InstanceId, ability: usize) -> i64 {
 #[test]
 fn a_cooldown_keeps_its_progress_as_captured() {
     // The end of a skill that adds 1.3 s to 1.2 s: 60-p53 battle 0 #81701, 30 ticks after the cast,
-    // and 55-a battle 3 #775207, 64 ticks after it.
+    // and 55-a battle 3 #775207, 64 ticks after it. 70-p54 battle 0 #81438 has it 17 ticks after
+    // the cast, which still runs.
     for (ticks, before, after) in [
+        (17, 8_303_605_760, 3_985_730_924),
         (30, 6_442_455_040, 3_092_378_543),
         (64, 1_574_830_080, 755_918_469),
     ] {
@@ -181,6 +183,7 @@ fn a_cooldown_keeps_its_progress_as_captured() {
         a.cooldown = a.playback.period;
         run_for(&mut b, ticks);
         assert_eq!(cooldown(&b, id, 1), before);
+        assert_eq!(b.unit(id).abilities[1].cast.is_some(), ticks == 17);
         assert!(b.remove_buff_by_key(id, "skill"));
         assert_eq!(cooldown(&b, id, 1), after);
     }
@@ -496,7 +499,13 @@ fn a_buff_goes_with_its_target_and_not_with_its_source() {
     assert!(!b.remove_buff(lost));
     assert_eq!(keys(&b, ids[1]), ["atk"]);
 
-    run_for(&mut b, 30);
+    // 70-p54 battle 2: what F940 and F969 leave of 1 s, whose source withdraws at F950, before F970
+    // ends it (#448010-449973).
+    for (ticks, left) in [(1, 4_151_801_856), (29, 4096)] {
+        run_for(&mut b, ticks);
+        let lifetime = b.unit(ids[0]).buffs().next().unwrap().lifetime;
+        assert_eq!(lifetime, Some(Fp::from_raw(left)));
+    }
     assert_eq!(raw(&b, ids[0], Panel::ATK), base + 5 * ONE);
     run_for(&mut b, 1);
     assert_eq!(raw(&b, ids[0], Panel::ATK), base);

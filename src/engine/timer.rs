@@ -49,3 +49,30 @@ impl Timer {
         ready
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[track_caller]
+    fn check(period: i64, remaining: i64, ticks: &[(u32, i64)]) {
+        let [period, remaining] = [period, remaining].map(Fp::from_raw);
+        let mut timer = Timer { period, remaining };
+        for &expected in ticks {
+            timer.update(crate::engine::FIXED_DELTA_TIME_FP);
+            let mut expiries = 0;
+            while timer.next() {
+                expiries += 1;
+            }
+            assert_eq!((expiries, timer.remaining.raw_value()), expected);
+        }
+    }
+
+    #[test]
+    fn expiries_and_what_is_left_follow_the_captured_ones() {
+        // 70-p54 battle 1: UID 95 at 150 a second (#233813) and UID 121 at 200 (from #343702).
+        check(28_633_115, 28_637_030, &[(5, 28_637_165)]);
+        let ticks = [(7, 14_323_624), (7, 21_482_036), (6, 7_165_612)];
+        check(21_474_836, 7_165_212, &ticks);
+    }
+}

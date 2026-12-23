@@ -1,7 +1,7 @@
 use super::ability::{
     Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Selector, Trigger, TriggerId,
 };
-use super::buff::{Active, Attribute, Buff, Flag, effective};
+use super::buff::{Active, Buff, Flag, effective};
 use crate::engine::{Fp, InstanceId, PlayerSide, Timer};
 use crate::math::{EPS, Vec2, norm};
 use crate::stage::LoadError;
@@ -268,41 +268,12 @@ impl Unit {
         self.recover(Fp::from(0));
         self.recovery.retime(self.panel.recovery_period());
     }
-    /// Whether with `buff` some attack time would let an end animation replace its clip before the
-    /// event, in any mode that can become current. Each other buff can end first.
-    pub fn ends_before_event(&self, buff: &Buff) -> bool {
-        let times = |buff: &Buff| {
-            let mut modifiers = buff.modifiers.iter();
-            modifiers.any(|m| {
-                matches!(
-                    m.attribute,
-                    Attribute::AttackSpeed | Attribute::BaseAttackTime
-                )
-            })
-        };
-        let modes = self
-            .modes
-            .iter()
-            .filter_map(|mode| mode.slots.as_ref().ok());
-        let attacks = modes.flat_map(|mode| mode.abilities());
-        let attacks = attacks.map(|ability| &self.abilities[ability.0].attack);
-        let attacks: Vec<_> = attacks.filter(|attack| attack.ends()).collect();
-        if attacks.is_empty() || !times(buff) {
-            return false;
-        }
-        let others: Vec<_> = self.buffs().filter(|buff| times(buff)).collect();
-        // shortcut: tries every subset, group equal buffs once a unit can have more than some 20.
-        (0..1_u64 << others.len()).any(|subset| {
-            let left = others.iter().enumerate();
-            let left = left
-                .filter(|(i, _)| (subset >> i) & 1 == 1)
-                .map(|(_, &b)| b);
-            let left = left.chain([buff]);
-            let mut panel = self.base;
-            for slot in [Panel::ATTACK_SPEED, Panel::BASE_ATTACK_TIME] {
-                panel.0[slot] = effective(self.base, slot, left.clone()).raw_value();
-            }
-            attacks.iter().any(|attack| attack.ends_before_event(panel))
+    /// Whether an end animation follows the clips of an attack in a mode that can become current.
+    pub fn has_end_animation(&self) -> bool {
+        let mut modes = self.modes.iter().filter_map(|m| m.slots.as_ref().ok());
+        modes.any(|mode| {
+            let mut abilities = mode.abilities();
+            abilities.any(|ability| self.abilities[ability.0].attack.ends())
         })
     }
     pub fn new(
