@@ -21,27 +21,31 @@ use std::path::Path;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-/// Accepted native battles: raw run and the
-/// stage of each battle in order. A reference is named `<run>.<battle>.<stage>.trace`.
-const RUNS: &[(&str, &[&str])] = &[
-    ("08-g", &["wk_melee_1"]),
-    ("19-sB", &["main_00-02", "main_00-05", "main_01-09"]),
-    ("17-sA", &["main_00-01", "main_00-01", "main_00-09"]),
-    ("09-r0-rtA", &["main_00-01"]),
-    ("10-r0-rtB", &["main_04-02"]),
+/// Accepted native battles: raw run, its first accepted battle and the stage of each from there on.
+/// A reference is named `<run>.<battle>.<stage>.trace`.
+const RUNS: &[(&str, usize, &[&str])] = &[
+    ("08-g", 0, &["wk_melee_1"]),
+    ("19-sB", 0, &["main_00-02", "main_00-05", "main_01-09"]),
+    ("17-sA", 0, &["main_00-01", "main_00-01", "main_00-09"]),
+    ("09-r0-rtA", 0, &["main_00-01"]),
+    ("10-r0-rtB", 0, &["main_04-02"]),
     (
         "11-r0-rtC",
+        0,
         &["main_00-10", "main_00-09", "wk_armor_1", "wk_melee_1"],
     ),
-    ("13-r0-rxA", &["main_00-02"]),
-    ("14-r0-rxB", &["main_00-04", "main_00-05", "main_01-01"]),
+    ("13-r0-rxA", 0, &["main_00-02"]),
+    ("14-r0-rxB", 0, &["main_00-04", "main_00-05", "main_01-01"]),
     (
         "15-r0-rxC",
+        0,
         &["main_01-09", "main_02-01", "main_06-01", "wk_armor_2"],
     ),
-    ("57-refs", &["main_01-01", "main_04-02"]),
-    ("70-p54", &["main_00-01"]),
-    ("71-p54c", &["main_00-01"]),
+    ("57-refs", 0, &["main_01-01", "main_04-02"]),
+    ("70-p54", 0, &["main_00-01"]),
+    ("71-p54c", 0, &["main_00-01"]),
+    // Its battles before are of operators that prefab_data does not have.
+    ("80-p55", 2, &["main_01-01"]),
 ];
 
 // The declaration order is also the validation order.
@@ -112,6 +116,7 @@ const KINDS: &[&str] = &[
     "sp52",
     "add54",
     "mark54",
+    "replace55",
     "spotStun",
     "inject54",
 ];
@@ -273,6 +278,8 @@ struct Battle {
     rows: HashMap<&'static str, Vec<Row>>,
     spawn_returns: Vec<Row>,
     ticks: usize,
+    /// The UID of the last buff before it: Buff counts them over all battles of a run (27440F4).
+    buffs: u32,
     result: Option<Vec<Value>>,
 }
 
@@ -338,7 +345,7 @@ fn is_spawn_return(row: &Row) -> bool {
         && row.0.get(8) == Some(&json!(0))
 }
 
-fn read_run(path: &Path, stages: &'static [&'static str]) -> Result<Vec<Battle>> {
+fn read_run(path: &Path, first: usize, stages: &'static [&'static str]) -> Result<Vec<Battle>> {
     let mut battles: Vec<_> = stages
         .iter()
         .map(|&stage| Battle {
@@ -346,9 +353,11 @@ fn read_run(path: &Path, stages: &'static [&'static str]) -> Result<Vec<Battle>>
             rows: HashMap::new(),
             spawn_returns: Vec::new(),
             ticks: 0,
+            buffs: 0,
             result: None,
         })
         .collect();
+    let mut buffs = 0;
     let mut seq = 0;
     let mut spawn_out: Option<Row> = None;
     let file = fs::File::open(path)?;
@@ -358,12 +367,13 @@ fn read_run(path: &Path, stages: &'static [&'static str]) -> Result<Vec<Battle>>
         if let Some(Value::String(tag)) = fields.first() {
             if tag == "result" {
                 let battle = fields.get(1).and_then(Value::as_u64);
-                if battle.is_some_and(|i| i >= stages.len() as u64) {
+                let battle = battle.and_then(|i| usize::try_from(i).ok());
+                let battle =
+                    battle.ok_or_else(|| format!("line {}: result of no battle", n + 1))?;
+                let listed = battle.checked_sub(first);
+                let Some(slot) = listed.and_then(|i| battles.get_mut(i)) else {
                     continue;
-                }
-                let slot = battle
-                    .and_then(|i| battles.get_mut(usize::try_from(i).ok()?))
-                    .ok_or_else(|| format!("line {}: result of an unlisted battle", n + 1))?;
+                };
                 if slot.result.replace(fields).is_some() {
                     return Err(format!("line {}: second result of one battle", n + 1).into());
                 }
@@ -383,11 +393,13 @@ fn read_run(path: &Path, stages: &'static [&'static str]) -> Result<Vec<Battle>>
             .into());
         }
         let row = Row(fields);
-        let i = row.num::<usize>(1)?;
-        if i >= stages.len() {
-            continue;
+        if row.kind() == "add54" {
+            buffs = row.num(5)?;
         }
-        let battle = &mut battles[i];
+        let listed = row.num::<usize>(1)?.checked_sub(first);
+        let Some(battle) = listed.and_then(|i| battles.get_mut(i)) else {
+            continue;
+        };
         if let Some(before) = spawn_out.take() {
             spawn_return(&before, &row)?;
             battle.spawn_returns.push(row);
@@ -404,6 +416,9 @@ fn read_run(path: &Path, stages: &'static [&'static str]) -> Result<Vec<Battle>>
                 "manual depth and deterministic must both be 1",
             )?;
             battle.ticks += 1;
+        }
+        if kind == "begin" {
+            battle.buffs = buffs;
         }
         if kind == "spawnOut" {
             spawn_out = Some(Row(row.0.clone()));
@@ -825,8 +840,24 @@ struct SkillCast<'a> {
     lifetime: Option<i64>,
 }
 
-/// The skill casts, each at the modifier that takes its SP. The records of a cast name no ability,
-/// so this follows every cast: a unit may run one, and its skill another.
+/// A skill that replaces the next attack of its unit, from its payment to the end of that attack.
+struct Replacement<'a> {
+    paid: &'a Row,
+    /// The one that `replace55` has registered.
+    ability: Option<u32>,
+}
+
+/// A modifier that nothing in the battle explains.
+fn unexplained(row: &Row) -> Box<dyn Error> {
+    let kind = row.0.get(MODIFIED).unwrap_or(&Value::Null);
+    row.error(format_args!(
+        "target type {kind}, expected HP (0), or the SP (1) that a unit pays once when its \
+         ActiveBuffAbility is cast or its attack replaced"
+    ))
+}
+
+/// The skill casts and the replaced attacks, each at the modifier that takes its SP. The records of a
+/// cast name no ability, so this follows every cast: a unit may run one, and its skill another.
 fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records> {
     let kinds = [
         "castSlot",
@@ -837,6 +868,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
         "sp52",
         "damage",
         "add54",
+        "replace55",
     ];
     let step = BattleController::new(0).delta_play_time_fp().raw_value();
     let mut records = Vec::new();
@@ -844,6 +876,9 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
     // one ends.
     let mut casts: HashMap<u32, (u32, u32)> = HashMap::new();
     let mut skills: HashMap<u32, SkillCast> = HashMap::new();
+    let mut replaced: HashMap<u32, Replacement> = HashMap::new();
+    // Every ability that has replaced one.
+    let mut replacing = HashSet::new();
     // The last two values.
     let mut sp: HashMap<u32, [i64; 2]> = HashMap::new();
     for row in merged(b, &kinds, in_battle) {
@@ -869,6 +904,18 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                     *count == 0 || *running == ability,
                     format_args!("ability {ability} of uid {uid} casts beside {running}"),
                 )?;
+                // The attack of the unit is the registered one, and only as long as it is paid for.
+                let registered = replaced.get(&uid).and_then(|by| by.ability);
+                row.check(
+                    match registered {
+                        Some(by) => by == ability,
+                        None => !replacing.contains(&ability),
+                    },
+                    format_args!(
+                        "ability {ability} of uid {uid} casts, expected its replaced attack to be \
+                         {registered:?}"
+                    ),
+                )?;
                 (*running, *count) = (ability, *count + 1);
             }
             "effect" => {
@@ -885,6 +932,9 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 if let Some((_, count)) = cast.filter(|(running, n)| *running == ability && *n > 0)
                 {
                     *count -= 1;
+                    if replacing.contains(&ability) {
+                        replaced.remove(&uid);
+                    }
                     continue;
                 }
                 let skill = skills.remove(&uid).filter(|cast| cast.ability == ability);
@@ -936,6 +986,22 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                     )?;
                 }
             }
+            // ReplacementSkill.ApplyModification comes right after the payment, in the same call.
+            "replace55" => {
+                let (uid, ability): (u32, u32) = (row.num(5)?, row.num(6)?);
+                let left: i64 = row.str(8)?.parse()?;
+                let after = sp.get(&uid).map(|&[_, after]| after);
+                let by = replaced
+                    .get_mut(&uid)
+                    .filter(|by| by.ability.is_none() && by.paid.at() == row.at());
+                let by = by.filter(|_| after == Some(left)).ok_or_else(|| {
+                    row.error(format_args!(
+                        "ability {ability} replaces the attack of uid {uid} without a payment"
+                    ))
+                })?;
+                by.ability = Some(ability);
+                replacing.insert(ability);
+            }
             _ if row.num::<u32>(MODIFIED)? == HP => {}
             _ => {
                 let uid = row.num(5)?;
@@ -946,19 +1012,29 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                     && row.num::<u8>(16)? == 1
                     && delta < 0
                     && before.checked_add(delta) == Some(after);
+                if !pays {
+                    return Err(unexplained(row));
+                }
                 let cast = skills.get_mut(&uid);
-                let cast = cast.filter(|cast| pays && !cast.paid && cast.slot.at() == row.at());
-                let Some(cast) = cast else {
-                    return Err(row.error(format_args!(
-                        "target type {}, expected HP (0), or the SP (1) that an ActiveBuffAbility \
-                         takes from its unit once when it is cast",
-                        row.get(MODIFIED)?
-                    )));
-                };
-                cast.paid = true;
+                if let Some(cast) = cast.filter(|cast| !cast.paid && cast.slot.at() == row.at()) {
+                    cast.paid = true;
+                } else {
+                    let by = Replacement {
+                        paid: row,
+                        ability: None,
+                    };
+                    if let Some(by) = replaced.insert(uid, by) {
+                        // An unexplained payment before, or this one while the attack is replaced.
+                        return Err(unexplained(by.ability.map_or(by.paid, |_| row)));
+                    }
+                }
                 records.push(row.record(Event::Skill { uid, sp: before })?);
             }
         }
+    }
+    let unregistered = replaced.values().filter(|by| by.ability.is_none());
+    if let Some(by) = unregistered.min_by_key(|by| by.paid.seq()) {
+        return Err(unexplained(by.paid));
     }
     if let Some(cast) = skills.values().min_by_key(|cast| cast.slot.seq()) {
         return Err(cast.slot.error("the cast of a skill does not end"));
@@ -966,19 +1042,23 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
     Ok(records)
 }
 
-/// A buff goes with its first `mark54`; the finish of one that is over marks it again.
+/// The buffs, numbered within the battle. One goes with its first `mark54`; the finish of one that is
+/// over marks it again.
 fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records> {
     let mut records = Vec::new();
     // The unit of each buff, until it ends.
     let mut targets = HashMap::new();
     for row in merged(b, &["add54", "mark54"], in_battle) {
-        let buff = row.num(5)?;
+        let native: u32 = row.num(5)?;
+        let buff = native.wrapping_sub(b.buffs);
         if row.kind() == "add54" {
             let uid = row.num(6)?;
+            let last = targets.len() as u32;
             row.check(
-                targets.insert(buff, Some(uid)).is_none(),
-                format_args!("second buff {buff}"),
+                buff == last + 1,
+                format_args!("buff {native}, expected {}", b.buffs + last + 1),
             )?;
+            targets.insert(buff, Some(uid));
             records.push(row.record(Event::BuffOn {
                 uid,
                 buff,
@@ -988,7 +1068,8 @@ fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
             continue;
         }
         let target = targets.get_mut(&buff);
-        let target = target.ok_or_else(|| row.error(format_args!("buff {buff} without add54")))?;
+        let target =
+            target.ok_or_else(|| row.error(format_args!("buff {native} without add54")))?;
         if let Some(uid) = target.take() {
             records.push(row.record(Event::BuffOff { uid, buff })?);
         }
@@ -1368,13 +1449,14 @@ fn main() -> Result<()> {
         return Err("usage: extract <raw root> <reference dir>".into());
     };
     let mut files = Vec::new();
-    for &(run, stages) in RUNS {
+    for &(run, first, stages) in RUNS {
         let dir = Path::new(root).join(run);
         let manifest: Value = serde_json::from_slice(&fs::read(dir.join("manifest.json"))?)?;
         let queue: Value = serde_json::from_slice(&fs::read(dir.join("queue.json"))?)?;
         let path = Path::new(root).join(run).join("probe/events.jsonl");
-        let battles = read_run(&path, stages).map_err(|e| format!("{}: {e}", path.display()))?;
-        for (i, battle) in battles.iter().enumerate() {
+        let battles =
+            read_run(&path, first, stages).map_err(|e| format!("{}: {e}", path.display()))?;
+        for (i, battle) in (first..).zip(&battles) {
             let context = |e: Box<dyn Error>| format!("{run} battle {i} {}: {e}", battle.stage);
             let case = &manifest["cases"][i];
             if case["stageId"] != battle.stage || queue[i]["stage_id"] != battle.stage {
@@ -1438,6 +1520,7 @@ mod tests {
             ]),
             spawn_returns: vec![],
             ticks: 1,
+            buffs: 0,
             result: None,
         };
         let window = battle.battle_window(&start, &finish).unwrap();
@@ -1496,6 +1579,7 @@ mod tests {
             ]),
             spawn_returns: vec![resume(7, SPAWN_DELTA)],
             ticks: 0,
+            buffs: 0,
             result: None,
         };
         let error = spawn_records(&battle, |_| true, &mut HashMap::new())
@@ -1524,6 +1608,7 @@ mod tests {
             rows: HashMap::new(),
             spawn_returns: vec![],
             ticks: frame,
+            buffs: 0,
             result: Some(serde_json::from_str(&format!(
                 r#"["result",0,"test","manual","Completed",3,{frame},false]"#
             ))?),
@@ -1795,5 +1880,125 @@ mod tests {
         let detach = r#"[236999,1,904,7,"abilityIn","DoDetach",88,76,14,0,0,"5120"]"#;
         let end = r#"[237000,1,904,7,"castEnd",76,88,0,0,"5120",1,"5153960960"]"#;
         assert!(projected(1000, &[cast, detach, end]).is_ok());
+    }
+
+    /// 80-p55 battle 2: Steward's attack of F1503 is replaced. The attack goes back, so the ability is
+    /// detached, before its cast is told to have ended.
+    const REPLACED: [&str; 9] = [
+        r#"[898936,2,1470,7,"sp52",607,"0x500000000"]"#,
+        r#"[902326,2,1503,3,"sp52",607,"0x0"]"#,
+        r#"[902328,2,1503,3,"damage",607,"2542620639232","0",607,"21474836480",1,2,0,0,"21474836480","21474836480",1,"-21474836480",0,"2542620639232","0"]"#,
+        r#"[902332,2,1503,3,"replace55",607,65,"RangedAttack","0","6871947776","6656","6442450944"]"#,
+        r#"[902334,2,1503,3,"castSlot",607,0,65,11,[],"RangedAttack"]"#,
+        r#"[902342,2,1503,3,"cast",65,"RangedAttack",607,614,0,1,1503,"6871947776"]"#,
+        r#"[904178,2,1519,7,"effect",65,607,614]"#,
+        r#"[905296,2,1529,7,"abilityIn","DoDetach",607,65,11,0,0,"3149646336"]"#,
+        r#"[905299,2,1529,7,"castEnd",65,607,0,0,"3149646336",1,"0"]"#,
+    ];
+
+    #[test]
+    fn a_replaced_attack_is_its_payment_and_the_cast_of_the_registered_ability() {
+        assert_eq!(
+            projected(1529, &REPLACED).unwrap(),
+            "F 1503\n\
+             3 skill 607 21474836480\n\
+             3 cast 607 614 6871947776\n\
+             F 1519\n\
+             7 effect 607 614\n\
+             F 1529\n\
+             7 cast_end 607 0 3149646336 0\n"
+        );
+        // A registration that the end of the battle or of the unit overtakes has been paid all the same.
+        assert!(projected(1600, &REPLACED[..4]).is_ok());
+
+        let unpaid = "seq 902332 replace55: ability 65 replaces the attack of uid 607";
+        for (at, of, to, expected) in [
+            // The payment of nothing, or of another unit, frame or phase, and one that does not add up.
+            (
+                3,
+                "\"replace55\",607",
+                "\"stop55\",607",
+                "seq 902328 damage: target type 1",
+            ),
+            (
+                3,
+                "replace55\",607",
+                "replace55\",667",
+                "seq 902332 replace55: ability 65",
+            ),
+            (3, "1503,3", "1503,7", unpaid),
+            (
+                3,
+                "\"0\",\"6871947776\"",
+                "\"4294967296\",\"6871947776\"",
+                unpaid,
+            ),
+            (2, "\"damage\"", "\"stop55\"", unpaid),
+            (0, "0x5", "0x4", "seq 902328 damage: target type 1"),
+            // Its own attack instead of the registered one.
+            (
+                5,
+                "\"cast\",65",
+                "\"cast\",66",
+                "seq 902342 cast: ability 66 of uid 607 casts",
+            ),
+        ] {
+            let other = REPLACED[at].replace(of, to);
+            assert_ne!(other, REPLACED[at]);
+            let mut rows = REPLACED;
+            rows[at] = &other;
+            refused(&rows, expected);
+        }
+
+        // Once more without a payment.
+        let again = REPLACED[5].replace("902342", "907636");
+        let rows = [&REPLACED[..], &[&*again]].concat();
+        refused(&rows, "seq 907636 cast: ability 65 of uid 607 casts");
+        // A payment while the attack is replaced, and SP that come back for it (2A705EC).
+        let sp = r#"[902343,2,1503,3,"sp52",607,"0x500000000"]"#;
+        let zero = r#"[902344,2,1503,3,"sp52",607,"0x0"]"#;
+        let pay = REPLACED[2].replace("902328", "902345");
+        let rows = [&REPLACED[..6], &[sp, zero, &*pay], &REPLACED[6..]].concat();
+        refused(&rows, "seq 902345 damage: target type 1");
+        let back = pay.replace("\"-21474836480\"", "\"21474836480\"");
+        let rows = [&REPLACED[..6], &[sp, &*back], &REPLACED[6..]].concat();
+        refused(&rows, "seq 902345 damage: target type 1");
+    }
+
+    /// 80-p55 battle 2 begins after 20 buffs of the battles before.
+    #[test]
+    fn buffs_are_numbered_within_their_battle() {
+        let add = r#"[942403,2,1870,7,"add54",21,595,738912224,"multi_def","multi_def","150323855360","150323855360",1,595]"#;
+        let mark = r#"[1036810,2,2921,3,"mark54",21,"0"]"#;
+        let records = |add: &str| {
+            let parsed = |row| vec![Row(serde_json::from_str(row).unwrap())];
+            let battle = Battle {
+                stage: "test",
+                rows: HashMap::from([("add54", parsed(add)), ("mark54", parsed(mark))]),
+                spawn_returns: vec![],
+                ticks: 0,
+                buffs: 20,
+                result: None,
+            };
+            buff_records(&battle, |_| true)
+        };
+        let events: Vec<_> = records(add)
+            .unwrap()
+            .into_iter()
+            .map(|(_, r)| r.event)
+            .collect();
+        assert!(matches!(
+            events[..],
+            [
+                Event::BuffOn { buff: 1, .. },
+                Event::BuffOff { buff: 1, .. }
+            ]
+        ));
+        let missed = records(&add.replace("add54\",21", "add54\",22"));
+        let error = missed.unwrap_err().to_string();
+        assert!(
+            error.contains("seq 942403 add54: buff 22, expected 21"),
+            "{error}"
+        );
     }
 }
