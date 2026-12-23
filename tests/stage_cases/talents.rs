@@ -663,7 +663,6 @@ fn the_other_exported_talents_are_refused_by_their_first_field() {
             (2, 2),
             "PassiveBuffAbility._buffs[0].blackboard",
         ),
-        ("char_201_moeshd", 1, 1, (2, 2), "rangeId"),
     ] {
         let mut input = input(&[(character, 150, tile, 1)]);
         (input.squad[0].phase, input.squad[0].level) = (phase, level);

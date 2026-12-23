@@ -116,10 +116,14 @@ pub(super) fn search(
     Ok((trigger.path_id, rules))
 }
 
-/// The range that a selector binds on its own GameObject (RangeSelector.Awake 2B18FF4) must be the
-/// one whose size comes from the tables: an operator's from `rangeId`, an enemy's from
-/// `rangeRadius`. The search takes that size as it is, so nothing else may shape it.
-fn range(h: &Hierarchy<'_>, owner: usize, character: bool) -> std::result::Result<(), Problem> {
+/// The range that a selector binds on its own GameObject (RangeSelector.Awake 2B18FF4), or an aura
+/// (3071C40), must be the one whose size comes from the tables: an operator's from `rangeId`, an
+/// enemy's from `rangeRadius`. The search takes that size as it is, so nothing else may shape it.
+pub(super) fn range(
+    h: &Hierarchy<'_>,
+    owner: usize,
+    character: bool,
+) -> std::result::Result<(), Problem> {
     let (class, rule) = if character {
         let rule = "require AutoLoadBoxRange and no other range";
         ("Torappu.Battle.AutoLoadBoxRange", rule)

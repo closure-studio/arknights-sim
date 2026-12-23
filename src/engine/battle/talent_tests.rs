@@ -1,7 +1,7 @@
-use super::ability_tests::{SPOT, load};
-use super::side_tests::advance_until;
+use super::ability_tests::{SPOT, input, load};
+use super::side_tests::{DATA, advance_until, start};
 use super::*;
-use crate::engine::Buff;
+use crate::engine::{Buff, TickEvent};
 use crate::entity::Effect;
 
 /// The draws of 55-a battle 3, bits of the value and whether the hit missed: seed 78182649, Spot
@@ -95,4 +95,34 @@ fn the_hits_draw_the_values_of_the_capture_in_its_order() {
     };
     advance_until(&mut b, |b| hits(b).len() >= DRAWS.len());
     assert_eq!(hits(&b)[..DRAWS.len()], DRAWS);
+}
+
+/// Entity.alive of both, as AuraAbility.OnTriggerEnter2D (3071720) and the validator ask for it. A
+/// hit can take the last HP between the state update and the physics of one frame.
+#[test]
+fn an_aura_needs_two_living_operators() {
+    let mut input = input(&[
+        ("char_201_moeshd", 330, (3, 5), 3),
+        ("char_503_rang", 690, (4, 5), 2),
+    ]);
+    input.squad[0].phase = 1;
+    let (data, prefabs) = &*DATA;
+    for (dead, entered) in [(None, 1), (Some(0), 0), (Some(1), 0)] {
+        let mut b = start(Run::load(data, "main_01-01", prefabs, &input).unwrap());
+        while b.fixed_frame_cnt() < 690 {
+            b.on_tick(|b, event| {
+                if b.fixed_frame_cnt() == 690
+                    && matches!(event, TickEvent::Phase(Phase::PhysicsAndDialog))
+                {
+                    let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();
+                    assert_eq!(ids.len(), 2);
+                    if let Some(dead) = dead {
+                        b.unit_mut(ids[dead]).hp = Fp::from(0);
+                    }
+                }
+            });
+        }
+        let on = |r: &&Record| r.frame == 690 && matches!(r.event, Event::BuffOn { .. });
+        assert_eq!(b.trace().unwrap().iter().filter(on).count(), entered);
+    }
 }

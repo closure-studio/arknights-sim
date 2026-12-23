@@ -253,8 +253,11 @@ impl BattleController {
     /// - The abilities of the new mode are attached with their cooldown at zero, also one that
     ///   belongs to both modes. Only they count down from now on. Each trigger keeps the time of
     ///   its next search.
+    /// - The talents below the old mode take their buffs off the unit and off the operators that
+    ///   their aura has reached. Those below the new mode put theirs on the unit, and their aura
+    ///   reaches others with the next [`Phase::PhysicsAndDialog`].
     /// - An operator that still shows its back although its last cast looked sideways turns to the
-    ///   front. Everything else the unit has stays: HP, block, movement, state and buffs.
+    ///   front. Everything else the unit has stays: HP, block, movement, state and other buffs.
     ///
     /// The state acts on it with the next state poll in [`Phase::ObjectFixedUpdate`]. An enemy in
     /// ATTACK returns to MOVE. One in COMBAT returns to MOVE if it is no longer held; otherwise it

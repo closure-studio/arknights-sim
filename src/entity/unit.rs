@@ -4,7 +4,7 @@ use super::ability::{
 };
 use super::buff::{Buff, Buffs, Effect, Flag};
 use super::skill::Skill;
-use crate::engine::{Fp, InstanceId, PlayerSide, Timer};
+use crate::engine::{BuffId, Fp, InstanceId, PlayerSide, Timer};
 use crate::math::{EPS, Vec2, norm};
 use crate::stage::LoadError;
 use std::cmp::Ordering;
@@ -247,19 +247,20 @@ impl Unit {
             self.set_hp(self.hp + Fp::from(1));
         }
     }
-    /// Puts a passive buff on a unit in Entity.Init 27BCA6C, which writes the HP only after the last
-    /// one (27BD0E8): those of its modified maximum. A unit with full HP keeps them full here.
+    /// Puts the buff of a talent on its unit. In Entity.Init 27BCA6C, which writes the HP only after
+    /// the last one (27BD0E8), those are the HP of its modified maximum: a unit with full HP keeps
+    /// them full here. In a switch of modes it changes no attribute (`PassivePrefab::read`).
     pub fn mount(&mut self, uid: u32, buff: Buff, effect: Option<Effect>) {
         let slots = self.buffs.add(uid, buff, effect);
         self.retouch(slots);
     }
-    /// The UIDs of the buffs that end here, for a unit whose state machine has stopped. Its HP stays
-    /// (27BD378), and nothing reads its timers any more, which native updates twice for each buff.
-    /// One that has ended before only finishes now (OnOwnerFinish 275D778), which nothing reads
-    /// either: an operator has none left.
-    pub fn clear_buffs(&mut self) -> Vec<u32> {
+    /// The UIDs of the buffs that end here, for a unit whose state machine has stopped, each with
+    /// whether it held a mode. Its HP stays (27BD378), and nothing reads its timers any more, which
+    /// native updates twice for each buff. One that has ended before only finishes now (OnOwnerFinish
+    /// 275D778), which nothing reads either: an operator has none left.
+    pub fn clear_buffs(&mut self) -> Vec<(u32, bool)> {
         self.panel = self.base;
-        std::mem::take(&mut self.buffs).uids()
+        self.buffs.clear()
     }
     /// Attributes.GetAbnormalFlag 2700480: an immunity hides the flag, and its buff stays.
     pub fn has(&self, flag: Flag) -> bool {
@@ -457,6 +458,9 @@ pub(crate) struct Character {
     /// end of its last cast.
     pub escape: Fp,
     pub blocked: Vec<InstanceId>,
+    /// The buffs that its aura has put on others, in the order in which it entered them (AuraAbility
+    /// +180). One that is gone with its unit stays listed, as natively, and is left alone.
+    pub granted: Vec<BuffId>,
     pub search_in: u8,
     /// The side it blocks (blockSideMask 2B5C934), whichever it attacks. `None` on a tile where it
     /// blocks no one.

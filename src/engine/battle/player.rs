@@ -266,7 +266,7 @@ impl BattleController {
         let uid = self.instance_uid(id);
         self.record(Event::Allocate { uid });
         let mut unit = self.new_unit(id, panel, BattleSide::Ally, Some(op.combat.clone()));
-        self.attach_talents(id, &mut unit, &op.passives);
+        self.attach_talents(id, &mut unit, &op.talents);
         self.record_panels(uid, &unit, preset);
         let mut character = Character {
             unit,
@@ -278,6 +278,7 @@ impl BattleController {
             born_remaining: op.born,
             escape: Fp::from(0),
             blocked: Vec::new(),
+            granted: Vec::new(),
             search_in: 0,
             blocks: ground.then_some(BattleSide::Enemy),
             height,

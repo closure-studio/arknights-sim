@@ -85,6 +85,7 @@ impl BattleController {
         callback(self, TickEvent::Phase(Phase::PhysicsAndDialog));
         if let Some((stage, objects)) = self.stage_and_objects() {
             objects.write_back_positions(stage.map.anchor());
+            self.enter_auras();
         }
         callback(self, TickEvent::Phase(Phase::CoroutineSimulateTick));
         self.simulate_tick();

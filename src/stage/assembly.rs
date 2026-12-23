@@ -153,7 +153,14 @@ impl Parameters {
                 let skill = p.skill.as_ref().map_or(-1, |s| s.index);
                 let mut candidates = p.keyed(&talent.key);
                 let on = talent.skills.is_empty() || talent.skills.contains(&skill);
-                candidates.next().filter(|_| on).map(|c| c.board.clone())
+                let mut board = candidates.next().filter(|_| on)?.board.clone();
+                // BasicTalent._CreateBlackboard (2A77F20, 2A78C5C); without the key it is 1.
+                let skill = p.skill.as_ref().filter(|_| talent.scaled);
+                let scale = skill.and_then(|s| s.board.blackboard.get("talent_scale"));
+                if let Some(BlackboardValue::Number(scale)) = scale {
+                    board.blackboard = board.blackboard.scaled(*scale);
+                }
+                Some(board)
             }
             // Enemy._AssignTalent (2B8BB24): a talent without entries is still on.
             Self::Enemy(p) => {
@@ -190,14 +197,20 @@ impl<'a> Assembly<'a> {
                     unresolved.push(prefabs.reject(&m.character, &field, rule));
                 };
                 let keyed = p.keyed(&talent.key).count();
+                let skill = p.skill.as_ref().filter(|_| keyed > 0);
                 if keyed > 1 {
                     fail("key", "require one talent or trait per prefab key");
                 }
-                if let Some(switch) = talent
-                    .skill_switch
-                    .filter(|_| keyed > 0 && p.skill.is_some())
-                {
+                if let Some(switch) = talent.skill_switch.filter(|_| skill.is_some()) {
                     fail(switch, "require 0 beside a skill");
+                }
+                // The key that 2A78C5C prefers scales the distance to one.
+                let delta = skill.and_then(|s| s.board.blackboard.get("scale_delta_to_one"));
+                if talent.scaled && delta.is_some() {
+                    fail(
+                        "_applyTalentScale",
+                        "require a skill without scale_delta_to_one",
+                    );
                 }
             }
         }

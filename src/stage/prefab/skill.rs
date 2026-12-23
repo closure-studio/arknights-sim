@@ -85,7 +85,6 @@ const BUFF: &[(&str, i32)] = &[
     ("independentCharacterSource", 0),
     ("triggerLifeType", 0),
     ("priority", -1),
-    ("stripBlackboardParamsWithBuffKey", 0),
 ];
 const BUFF_UNSET: &[&str] = &[
     "overrideKey",
@@ -356,7 +355,12 @@ fn attack_skill(
 }
 
 fn template(d: &Slot<'_, '_>) -> std::result::Result<Template, Problem> {
-    let buff = BuffData::read(d, &[("disableOverride", 0), ("lifeTimeType", 1)])?;
+    let flags = [
+        ("stripBlackboardParamsWithBuffKey", 0),
+        ("disableOverride", 0),
+        ("lifeTimeType", 1),
+    ];
+    let buff = BuffData::read(d, &flags)?;
     let mode = match d.value("templateKey").and_then(Value::as_str) {
         Some("empty") => {
             d.unset(&["blackboard"])?;

@@ -68,7 +68,9 @@ pub struct Talent {
     pub attack_modes: Vec<usize>,
     /// The skill indices it is limited to; empty for no limit (2A78734).
     pub(in crate::stage) skills: Vec<i32>,
-    /// The first set switch that joins its board with the selected skill's.
+    /// `_applyTalentScale`: the `talent_scale` of the selected skill multiplies its numbers.
+    pub(in crate::stage) scaled: bool,
+    /// The first set switch that joins its board with the selected skill's in another way.
     pub(in crate::stage) skill_switch: Option<&'static str>,
 }
 
@@ -237,6 +239,7 @@ fn talent(
         .chain(c.owner)
         .find_map(|node| owners.iter().position(|&owner| owner == node));
     let mut attack_modes = Vec::new();
+    let mut scaled = false;
     let mut skill_switch = None;
     // Exactly the Talent subclasses override GenerateAttackBlackboard; the base returns null.
     if d.declares("_attackBlackboardModeIndex") {
@@ -244,9 +247,12 @@ fn talent(
         attack_modes = (0..owners.len())
             .filter(|&i| mode.is_none_or(|m| m == i) && attack.feeds(i))
             .collect();
+        // BasicTalent._CreateBlackboard (2A77F20) reads the skill's board.
+        scaled = d.flag("_applyTalentScale")? != 0;
         for (name, applies) in [
-            // BasicTalent._CreateBlackboard (2A77F20) reads the skill's board.
-            ("_applyTalentScale", true),
+            // Those that keep a key or a mode out of the scale (2A78C5C, 2A86A78).
+            ("_scaleCertainKeyFlag", scaled),
+            ("_scaleCertainMode", scaled),
             ("_applyBlackboardBySkill", true),
             ("_applyStrBlackboardBySkill", true),
             // Character._PreprocessTalents (2B6C2C8) adds root talents to it.
@@ -270,6 +276,7 @@ fn talent(
         ability,
         attack_modes,
         skills: integers(&d.get("_checkValidBySkillIndex")?)?,
+        scaled,
         skill_switch,
     })
 }

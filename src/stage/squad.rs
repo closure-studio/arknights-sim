@@ -4,7 +4,7 @@ use super::parameters::{
     keyframes, write,
 };
 use super::read::{Field, Result, json, unsupported};
-use super::talent::{Passive, Talents, Templates};
+use super::talent::{ActiveTalent, Passive, Talents, Templates};
 use super::{BuffCast, GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
 use crate::engine::{Fp, Panel};
 use crate::entity::{BuffCasting, Casting, Combat, Reach, Skill};
@@ -76,8 +76,8 @@ pub(crate) struct Operator {
     pub combat: Combat,
     /// As each deployment starts with it. An attack that it casts is among the abilities of `combat`.
     pub skill: Option<Skill>,
-    /// What its talents put on it at each deployment, in this order.
-    pub passives: Vec<Passive>,
+    /// What its talents do from each deployment on, in this order.
+    pub talents: Vec<ActiveTalent>,
     /// Whether it takes one of the `characterLimit` places and needs a free one.
     pub occupies: bool,
     /// The mask of tiles it can be deployed on.
@@ -190,6 +190,32 @@ fn attributes_at(m: &Member, row: &CharacterRow<'_>, battle_phases: &KeyFrames<i
     add(a, &row.additions)
 }
 
+/// No buff of an aura may meet another one of its key on an operator that it enters.
+fn check_auras(squad: &[Operator], file: &Path) -> Result<()> {
+    let has =
+        |op: &Operator, key: &str| {
+            let skill = op.skill.as_ref();
+            op.talents.iter().any(|t| t.keys().any(|other| other == key))
+            || skill.is_some_and(|skill| {
+                matches!(&skill.cast, Casting::Buff(cast) if cast.config.buff.key == key)
+            })
+        };
+    for owner in squad {
+        let auras = owner.talents.iter().filter_map(|t| t.aura.as_ref());
+        for Passive { buff, .. } in auras.flat_map(|aura| &aura.buffs) {
+            let mut others = squad
+                .iter()
+                .filter(|op| op.member.card != owner.member.card);
+            if others.any(|other| has(other, &buff.key)) {
+                let field = format!("{} buff {}", owner.member.character, buff.key);
+                let rule = "require a key that no other member of the squad has";
+                return Err(owner.member.reject(file, &field, rule));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Whether a run executes `mode`, which `user` puts the member in.
 fn executes(m: &Member, combat: &Combat, mode: usize, user: &str, file: &Path) -> Result<()> {
     let refusal = match combat.modes.get(mode).map(|mode| &mode.slots) {
@@ -288,7 +314,7 @@ fn operator(
         |mode| Some(reaches[mode].clone()),
         |mode, _: &_| check_slots(m, &unit.modes, mode, file),
     )?;
-    let talents = Talents::read(p, m, &unit, templates, file)?;
+    let talents = Talents::read(p, m, &unit, reach, templates, file)?;
     executes(m, &combat, talents.default_mode, "default", file)?;
     combat.default_mode = talents.default_mode;
     let mut panel = panel(a);
@@ -307,7 +333,7 @@ fn operator(
         // BornState normalizes clip length by its own speed.
         born: Fp::from(1),
         skill,
-        passives: talents.passives,
+        talents: talents.active,
         occupies,
         buildable,
     })
@@ -490,6 +516,7 @@ impl Run {
                     &file,
                 )?);
             }
+            check_auras(&squad, &file)?;
         }
         let enemies = stage
             .enemies

@@ -173,7 +173,7 @@ pub(crate) struct Ended {
 /// The buffs of one unit. A change returns the slots that `Unit::retouch` then has to update.
 #[derive(Clone, Default)]
 pub(crate) struct Buffs {
-    /// In order of addition, which is that of their UIDs.
+    /// In the order of their UIDs.
     list: Vec<Active>,
     /// By slot.
     modifying: BTreeMap<usize, Modifying>,
@@ -222,13 +222,16 @@ impl Buffs {
             places.entry(slot).or_insert_with(|| modifying.add());
         }
         let slots = places.keys().copied().collect();
-        self.list.push(Active {
+        // NewBuff 274D45C lists a buff before its start, in which a mode can bring others.
+        let place = self.list.partition_point(|active| active.uid < uid);
+        let active = Active {
             uid,
             buff,
             effect,
             places,
             ended: false,
-        });
+        };
+        self.list.insert(place, active);
         slots
     }
     /// Buff.OnDisable 2744318, called by MarkFinish, for the one that has not ended and that `is`
@@ -268,6 +271,13 @@ impl Buffs {
             });
         }
         finished
+    }
+    /// BuffContainer.Clear 275A30C: takes them all off. Returns the UIDs of those that had not ended,
+    /// each with whether it held a mode.
+    pub fn clear(&mut self) -> Vec<(u32, bool)> {
+        let active = std::mem::take(self).list.into_iter().filter(|a| !a.ended);
+        let holds = |active: &Active| matches!(active.effect, Some(Effect::Mode(_)));
+        active.map(|active| (active.uid, holds(&active))).collect()
     }
     /// Buff.OnTick 2744640: whether the lifetime of this one is over now. One that has ended, or is
     /// gone, does nothing.

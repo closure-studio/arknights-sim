@@ -367,11 +367,14 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 运行入口对干员使用同一装配：`unresolved` 非空或模式 0 的槽位有任何参数都拒绝，槽位的参数报出单位、模式、槽位、键和来源。其他模式的槽位有参数时，只有该模式不能执行，见「模式切换」。每个模式的触发器用自己的范围搜索；几个模式共用一个触发器而范围不同时拒绝整个单位，因为客户端对它们都用最后初始化的那个模式的范围。敌人由关卡准入要求 `talentBlackboard` 和 `skills` 为 `null`，槽位必为空黑板。
 
-**天赋。** [talent.rs](../src/stage/talent.rs) 在加载时把每个启用的天赋变成不可变的内容：默认模式和一列被动增益；[prefab/talent.rs](../src/stage/prefab/talent.rs) 检查组件。运行时没有另外的天赋状态，只有单位的增益。未达到解锁条件的天赋不在原生的天赋表中（`0x2B6C2C8`），因此不挂增益，也不改默认模式；它的组件不受检查。
+**天赋。** [talent.rs](../src/stage/talent.rs) 在加载时把每个启用的天赋变成不可变的内容：默认模式、所在的模式、一列自身增益和一个光环；[prefab/talent.rs](../src/stage/prefab/talent.rs) 检查组件。运行时只有单位的增益，加上光环已给出的增益的 ID（`Character::granted`）。未达到解锁条件的天赋不在原生的天赋表中（`0x2B6C2C8`），因此不挂增益，也不改默认模式；它的组件不受检查。
 
-- *准入。* 根天赋须为 Talent，同一对象（及其下级）上除特效外只有一个 PassiveBuffAbility；候选的 `rangeId` 须为空。能力的 `_buffs` 逐项检查：`lifeTimeType` 为 2（无限），一层，没有触发次数、间隔、自带黑板和数据库引用。同一干员的天赋和技能不得有相同的 `buffKey`。不支持的类、字段、模板或节点按 `<干员>.talents[i].candidates[j] <字段>` 拒绝，报出第一个；例如 `char_503_rang` 的 `airforce_enhance`、`char_284_spot` 的 PassiveAttachmentAbility、`char_201_moeshd` 的 `rangeId`。
+- *准入。* 天赋须为 Talent，同一对象（及其下级）上除特效外只有一个 PassiveBuffAbility 或 AuraAbility。前者的候选 `rangeId` 须为空。能力的增益逐项检查：`lifeTimeType` 为 2（无限），一层，没有触发次数、间隔、自带黑板和数据库引用。`stripBlackboardParamsWithBuffKey` 为真时增益只收到以其键为前缀的条目。同一干员同时存在的天赋和技能不得有相同的 `buffKey`；不同模式下的天赋可以相同。位于模式下的天赋不得有属性修饰。不支持的类、字段、模板或节点按 `<干员>.talents[i].candidates[j] <字段>` 拒绝，报出第一个；例如 `char_503_rang` 的 `airforce_enhance`、`char_284_spot` 的 PassiveAttachmentAbility。
 - *模板。* 行为来自 `battle/buff_template_data.json` 中 `templateKey` 对应的一项。该文件有 31 MB，只在阵容中有启用的天赋时读一次，只留下这些天赋用到的项。支持没有事件的模板（`empty`）和只有一个 `ON_TAKE_DAMAGE` 节点 `Evade` 的模板（`_applyWayFilter` 为 ALL，`onEventPriority` 为 DEFAULT）。
-- *挂载。* 干员每次部署时，在切换到默认模式之后、写 HP 之前，按天赋和 `_buffs` 的顺序各加一个新增益，来源是自己（`0x2B6926C`、`0x27BD0E8`）。因此出生时的 HP 已是修改后的最大值，而 `init` 和 `panel` 行仍是未修改的属性，与 70-p54 第 1 局 F600 相同。增益随干员离场。
+- *挂载。* 干员每次部署时，在切换到默认模式之后、写 HP 之前，按天赋和 `_buffs` 的顺序各加一个新增益，来源是自己（`0x2B6926C`、`0x27BD0E8`）。因此出生时的 HP 已是修改后的最大值，而 `init` 和 `panel` 行仍是未修改的属性，与 70-p54 第 1 局 F600 相同。根天赋的增益随干员离场。
+- *模式天赋。* 位于某模式节点之下的天赋与该模式同时存在：部署时只挂默认模式的（`0x2A78964`），切换时先卸旧模式的、再挂新模式的，见「模式切换」。
+- *光环。* AuraAbility 须位于模式之下，每个模式至多一个，有 `rangeId`，字段须为不含自身（`_selfOption` 2）、卸下时收回增益，目标为全部友方单位。自身增益（`_passiveBuffs`）随天赋挂上和卸下。其他在场干员在阶段 6 位置回写之后进入（`0x3071648`、`0x3070E9C`）：双方存活、在范围内、尚未进入，各得一份 `_buffs`，来源是光环的主人。因此部署当帧即得到，阶段 7 切换后要到下一帧才重新得到，阶段 3 切换的当帧就得到。干员不移动，所以没有离开接触的情形。光环卸下时先去掉自身增益，再按进入次序去掉给出的增益（`0x3070838`）；已离场的目标不再处理。光环的键不得与阵容中其他干员的天赋或技能的键相同，`add_buff` 也拒绝天赋用到的键。93-p56b 第 3、4 局的切换、部署、撤退和再部署已核对。同一步内几个目标的次序：原生按 Box2D 碰撞体编号，这里按 UID，只影响这一步内增益的编号（第 3 局 F4834 为一例）。
+- *`talent_scale`。* 组件设有 `_applyTalentScale` 时，黑板的每个数乘以所选技能黑板的 `talent_scale`，按 `f32` 相乘；没有该键则为 1（`0x2A78C5C`、`0x43503F8`）。原生优先读取 `scale_delta_to_one`，算法不同，有该键则拒绝。E1 技能 1 级和三级模组潜能 6 技能 10 级的结果与采集逐位相同。
 - *默认模式。* 取最后一个 `_defaultModeIndex` 不小于 0 且小于模式数的启用根天赋的值，没有则为 0（`_GetDefaultModeIndex`，`0x2B6C990`）。技能的 `_defaultModeIndex` 须为 −1。单位以它开始（`0x2BCA4F4`），技能的模式增益结束时也回到它（`0x2BC7A80`）；它不能执行就拒绝该干员。`char_210_stward` 和 `char_211_adnach` 从 E1 起默认为模式 1。未解锁的天赋不起作用由静态规格推断，未采集。
 
 **技能准入。** `SkillConfig`（[skill.rs](../src/stage/skill.rs)）由技能等级行和技能预制体（[prefab/skill.rs](../src/stage/prefab/skill.rs)）合成，加载后不变，施放见「技能」。时间类型的 `increment` 写入面板的 `SP_RECOVERY_PER_SEC`，技能的范围写入各模式。它由两部分组成：`sp` 说明 SP 从哪里来、一次付多少，`cast` 说明施放什么。`cast` 只有两种：
@@ -424,7 +427,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `enemy_2130_dyswrd` | `"\nBoom.attack@atk_scale"` | 前缀按 OrdinalIgnoreCase 比较（`0x43533B0`），不匹配天赋 `Boom`，条目无效 |
 | `enemy_2123_dyjsww` | `"ActiveRgcssm.bgm\n"` | 前缀匹配，得到键 `"bgm\n"`；之后按区域性比较能否查到 `bgm` 尚未确定 |
 
-天赋组件若设有 `_applyTalentScale`、`_applyBlackboardBySkill`、`_applyStrBlackboardBySkill`（`0x2A77F20`），或根天赋设有 `_influenceSkillBlackboard`（`0x2B6C2C8`），其黑板与技能黑板互相影响；带技能时列入 `unresolved`，不计算。
+天赋组件若设有 `_applyBlackboardBySkill`、`_applyStrBlackboardBySkill`（`0x2A77F20`），或根天赋设有 `_influenceSkillBlackboard`（`0x2B6C2C8`），其黑板与技能黑板互相影响；带技能时列入 `unresolved`，不计算。`_applyTalentScale` 已支持，见「天赋」；它的限制 `_scaleCertainKeyFlag`、`_scaleCertainMode` 同样列入 `unresolved`。
 
 运行时采集（2.8.01，8 场固定对局）已证实：`attack@`、`.`、`duration` 三个字面量，槽位黑板的内容，SetData 的顺序（模式升序，先 `_combat` 后 `_attack`），技能模式门槛，以及同键敌人不共享能力对象。只有静态依据的是：前缀不分大小写、`enemy_talent_disabled` 为真的效果（只见到查询该键）、`_extraAttackBlackboardModeIndices`、非空的 `blackboardPrefix`，以及技能与天赋黑板的互相影响。
 
@@ -620,7 +623,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 `57-refs` 第 0 局（`main_01-01`）的 `enemy_1028_mocock`（UID 113）也共用能力 173：F2662 从 ATTACK 施放，F2744 从 COMBAT 施放。
 
-**增益。** `BattleController::add_buff(目标, 来源, Buff)` 给在场干员或存活敌人加一个增益，返回 `BuffId`；`remove_buff` 按 ID 移除一个，`remove_buff_by_key` 按目标和键移除，都返回当时是否存在。`BattleController::operators` 列出在场干员的 ID 和所属成员。实现见 [buff.rs](../src/entity/buff.rs)（类型和公式）、[battle/buff.rs](../src/engine/battle/buff.rs)（增减和计时）。技能自己的增益也走这里，见「技能」；天赋产生的增益不建模。
+**增益。** `BattleController::add_buff(目标, 来源, Buff)` 给在场干员或存活敌人加一个增益，返回 `BuffId`；`remove_buff` 按 ID 移除一个，`remove_buff_by_key` 按目标和键移除，都返回当时是否存在。`BattleController::operators` 列出在场干员的 ID 和所属成员。实现见 [buff.rs](../src/entity/buff.rs)（类型和公式）、[battle/buff.rs](../src/engine/battle/buff.rs)（增减和计时）。技能自己的增益也走这里，见「技能」；天赋的增益见「天赋」。
 
 *有效值。* 单位保存出生面板和有效面板，战斗只读后者。某项的有效值为 clamp(((出生值 + ΣADDITION) × max(0, 1 + ΣMULTIPLIER) + ΣFINAL_ADDITION) × ΠFINAL_SCALER)（26FFE48），全程 Q32.32，限制与加载时相同（`Panel::clamp`）。FINAL_SCALER 的值不小于 0 时就是因子，小于 0 时因子为 1 加该值（41559CC）；同一增益的因子先相乘，再乘进总积（274015C）。乘法每步截断，所以各增益的次序有影响：原生为每个属性保存一个增益的 HashSet，按位置从小到大枚举（26FFFB4、8DB4E54–EB8）。移除空出的位置由后加的增益占用，最后空出的先用（6EE2C7C–CB0、6EE5338–5364）；集合清空后从头开始；扩容不改变位置（6EE50AC–C4）。`Modifying` 重现这一次序，时长仍按添加顺序递减。倍率来自 binary32，因此攻击 1000 加 0.5 和 0.3 得 1800.0000119。
 
@@ -721,15 +724,16 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 *依据。* 以上三个标志、`stunImmune` 和取消都只有静态依据和测试（[tests/stage_cases/flags.rs](../tests/stage_cases/flags.rs)、[heal_tests.rs](../src/engine/battle/heal_tests.rs)、[side_tests.rs](../src/engine/battle/side_tests.rs)）：客户端没有只带其中一个标志的增益，没有抓取可以核对。为 0 的命中有旁证：56-b 第 2 局的 BossHudTrap（seq 470939）受到 0 点伤害，返回假，原因 0，HP 不变。取消的行形状另有旁证：55-a 第 3 局的八次未命中（原因 2，如 seq 709692）保留公式值 27917287840，变化为 0，HP 不变。
 
-**模式切换。** `BattleController::switch_mode(id, mode)` 把单位的当前模式改为 `_modes` 中下标为 `mode` 的一个，返回 `Ok(是否改变)`，模式不能执行时返回 `Err(原因)`（2BC7690）。技能的增益也切换模式，见「技能」；天赋只决定默认模式，见「天赋」。`restartFSM` 按假处理，即状态机不重启。调用返回时切换已完成：
+**模式切换。** `BattleController::switch_mode(id, mode)` 把单位的当前模式改为 `_modes` 中下标为 `mode` 的一个，返回 `Ok(是否改变)`，模式不能执行时返回 `Err(原因)`（2BC7690）。技能的增益也切换模式，见「技能」；默认模式由天赋决定，见「天赋」。`restartFSM` 按假处理，即状态机不重启。调用返回时切换已完成：
 
 | 对象 | 规则 |
 |---|---|
 | 旧模式的能力 | 逐个卸下（2BCB9F4）。施放中的能力先停协程、清施放：`_interruptAbilityOnDetach` 为 1 时以原因 1 结束并记 `cast_end`，为 0 时不记录（268A328–50、268A40C、268AEE8）。之后不再有效果和结束回调；已发射的投射物照常命中。尚未触发的监听留下，见「动画事件」。标志为 0 时旧片段也继续，状态检查（P3）之后切换且它的事件当帧到期时，当帧仍有一条 `anim_event`；标志为 1 时结束施放会播放 `_endAnimKey`，旧片段的事件不再到来（见「收尾动画」）。没有等到的监听由下一次 OnAttack 触发。 |
 | 新模式的能力 | 逐个装上（2BCBB8C），周期取当前攻击时间，冷却归零即就绪（268A108、268AEE0），随后同一周期的 `ResetButKeepPastTime` 仍得零（3E6ED6C–DB4）。两个模式共有的能力也先卸后装，施放同样中断，同样就绪。没有装上的能力冷却停住。 |
 | 触发器 | 选择器随模式更换。搜索期限归触发器，切换不重置（`Reset` 只在初始化时调用，2BCABF0）；两个模式引用同一触发器时共用期限，如 `enemy_1511_mdrock`。 |
+| 天赋 | 旧模式的能力卸下之后，旧模式的天赋去掉自身增益，再去掉光环给出的增益；新模式的能力装上之后，新模式的天赋挂上自身增益（2BCBDC4、2A7838C）。技能增益在切换之后才记 `buff_on`，所以它的 ID 较小而记录在后。光环在下一次阶段 6 进入其他干员。 |
 | 朝向 | 按最后一次朝向强制再转一次（2BC78BC）。敌人不变。干员若露出背面而最后一次施放朝向侧面，则转为正面（26A6188–98）；普通转向时侧面保持原来的正反面（26A84B4）。 |
-| 其他 | 生命、阻挡、阻挡位移、状态、游标、位置、速度和增益都不变。 |
+| 其他 | 生命、阻挡、阻挡位移、状态、游标、位置、速度和其他增益都不变。 |
 
 状态在下一次状态检查（P3）才反应。敌人在 ATTACK 中先回 MOVE，再下一次更新才搜索（2B92CD8–CF4）；在 COMBAT 中仍有阻挡者就当次用新模式的 `_combat` 施放，不算首次攻击，`_combat` 为空则留在原地不施放（见「阻挡资格」），没有阻挡者就回 MOVE（2B95298–388）。干员在 ATTACK 中当次用新触发器搜索，有目标就留在 ATTACK 施放，没有目标或搜索期限未到就按退出时间回 IDLE（2B73988–C20、2B47110–18，见「治疗」）。晕眩中可以切换，清除后按新模式重新选择。在一次更新中间调用时规则相同：阶段 7 之前切换，当帧到期的效果不再发生；之后切换，效果已经发生。
 
