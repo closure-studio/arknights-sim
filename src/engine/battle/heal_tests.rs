@@ -189,6 +189,10 @@ fn the_lowest_share_of_hp_is_healed_first() {
             assert_eq!(heal(&b, spot), expected, "{own:?} {other:?} {taunt:?}");
         }
     }
+    // A stunned ally is healed like any other (67EC970, 2B03E78).
+    set_hp(&mut b, bubble, hp(500), 1000);
+    b.set_stunned(bubble, true);
+    assert_eq!(heal(&b, spot), Some(bubble));
 }
 
 /// The first cast of Spot, at an ally who lacks 13 HP, with its frame.
@@ -287,12 +291,19 @@ fn an_operator_waits_out_the_escape_time_of_its_last_cast() {
         let skipped = usize::from(!casts);
         assert_eq!(log(&b, spot, frame), words(&expected[skipped..]));
     }
-    // Before any cast has ended there is nothing to wait for.
-    let (mut b, spot, _, frame) = cast_at_bubble();
-    run_for(&mut b, 5);
-    assert!(b.switch_mode(spot, 0).unwrap());
-    run_for(&mut b, 5);
-    assert_eq!(log(&b, spot, frame), words(&[(6, "2>1")]));
+    // Before any cast has ended there is nothing to wait for. A switch that ends the cast, for
+    // reason 1, starts the time as well.
+    for (ends, expected) in [
+        (false, &[(6, "2>1")][..]),
+        (true, &[(5, "end 1"), (39, "2>1")]),
+    ] {
+        let (mut b, spot, _, frame) = cast_at_bubble();
+        b.unit_mut(spot).abilities[1].interrupt_on_detach = ends;
+        run_for(&mut b, 5);
+        assert!(b.switch_mode(spot, 0).unwrap());
+        run_for(&mut b, 60);
+        assert_eq!(log(&b, spot, frame), words(expected));
+    }
 }
 
 #[test]

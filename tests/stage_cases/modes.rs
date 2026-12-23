@@ -725,28 +725,37 @@ fn a_held_enemy_stays_held_without_a_combat_ability_and_walks_on_when_released()
 #[test]
 fn a_blocker_catches_an_enemy_only_while_its_mode_has_a_combat_ability() {
     let (_root, data) = arena(NCBOW, |_| {});
-    let (_export, prefabs) = ncbow(1, [0; 3]);
-    let mut b = begin(&data, &prefabs, &[BLOCKER]);
-    replay::advance_to(&mut b, 40);
-    assert!(switch(&mut b, ENEMY, 1));
-    // A blocker searches every third tick: two searches pass with the enemy beside it.
-    let near = |b: &BattleController| {
-        let (x, y) = b.enemies().next().unwrap().1.map_position();
-        (x - 1.).hypot(y - 1.) < 0.7
-    };
-    while !near(&b) {
-        b.on_tick(|_, _| {});
+    // An `_attack` does not make it blockable either.
+    for slots in [[0; 3], [0, COPIES[1], COPIES[2]]] {
+        let (_export, prefabs) = ncbow(1, slots);
+        let mut b = begin(&data, &prefabs, &[BLOCKER]);
+        replay::advance_to(&mut b, 40);
+        assert!(switch(&mut b, ENEMY, 1));
+        // A blocker searches every third tick: two searches pass with the enemy beside it.
+        let near = |b: &BattleController| {
+            let (x, y) = b.enemies().next().unwrap().1.map_position();
+            (x - 1.).hypot(y - 1.) < 0.7
+        };
+        while !near(&b) {
+            b.on_tick(|_, _| {});
+        }
+        let frame = b.fixed_frame_cnt();
+        replay::advance_to(&mut b, frame + 6);
+        assert!(near(&b));
+        let blocked = |b: &BattleController| {
+            let mut events = b.trace().unwrap().iter().map(|r| &r.event);
+            events.any(|e| matches!(e, Event::Block { enemy: ENEMY, .. }))
+        };
+        assert!(!blocked(&b), "{slots:?}");
+        if slots == [0; 3] {
+            // Since it dropped its shot it has only walked.
+            assert_timed(&b, ENEMY, 41, &[(41, 3, "2>1")]);
+        }
+        // The next search catches it once it can fight.
+        assert!(switch(&mut b, ENEMY, 0));
+        replay::advance_to(&mut b, frame + 9);
+        assert!(blocked(&b), "{slots:?}");
     }
-    let frame = b.fixed_frame_cnt();
-    replay::advance_to(&mut b, frame + 6);
-    assert!(near(&b));
-    // Since it dropped its shot it has only walked.
-    assert_timed(&b, ENEMY, 41, &[(41, 3, "2>1")]);
-    // The next search catches it once it can fight.
-    assert!(switch(&mut b, ENEMY, 0));
-    replay::advance_to(&mut b, frame + 9);
-    let mut events = b.trace().unwrap().iter().map(|r| &r.event);
-    assert!(events.any(|e| matches!(e, Event::Block { enemy: ENEMY, .. })));
 }
 
 #[test]
@@ -883,6 +892,16 @@ fn a_mode_that_cannot_run_is_refused_with_its_reason() {
     replay::advance_to(&mut b, 100);
     let message = refused(&mut b, OPERATOR, 1);
     let reason = format!("{SPOT}._modes[1]._animatorHooker: require null");
+    assert!(message.contains(&reason), "{message}");
+
+    // The _attack as _combat would bring the operator into COMBAT.
+    let (_export, prefabs) = with_melee(SPOT, |r| {
+        *field(object(r, MODE), "_combat") = json!([0, COPIES[1]]);
+    });
+    let mut b = begin(&data, &prefabs, &[BLOCKER]);
+    replay::advance_to(&mut b, 100);
+    let message = refused(&mut b, OPERATOR, 1);
+    let reason = format!("{SPOT}._modes[1]._combat: require an empty slot on an operator");
     assert!(message.contains(&reason), "{message}");
 
     // A board that only the second mode receives, from a trait that counts as talent "1".

@@ -647,7 +647,12 @@ fn an_enemy_no_stage_admits_is_unsupported_in_every_mode() {
 }
 
 #[test]
-fn an_operator_with_two_different_slots_is_rejected() {
+fn an_operator_with_a_combat_slot_is_rejected() {
+    // No exported operator has one, in any mode.
+    for key in ["char_284_spot", BUBBLE, "char_501_durin", RANG] {
+        let modes = PREFABS.modes(key).unwrap();
+        assert!(modes.iter().all(|mode| mode.combat.is_none()), "{key}");
+    }
     let mut r = record("character", BUBBLE);
     let id = |mode: &UnitMode| mode.attack.as_ref().unwrap().path_id;
     let [attack, other] = [0, 1].map(|i| id(&PREFABS.modes(BUBBLE).unwrap()[i]));
@@ -658,13 +663,12 @@ fn an_operator_with_two_different_slots_is_rejected() {
         let input = squad(BUBBLE, GROUND, 30);
         Run::load(&MIRROR, ID, &data, &input).map_err(|e| e.to_string())
     };
-    *field(mode0(&mut r), "_combat") = attack.clone();
-    load(&r).unwrap();
-    *field(mode0(&mut r), "_combat") = combat.clone();
-    let error = load(&r).err().unwrap();
-    let expected =
-        format!("{BUBBLE}._combat {combat} and _attack {attack}: require an empty _combat");
-    assert!(error.contains(&expected), "{error}");
+    let expected = format!("{BUBBLE}._modes[0]._combat: require an empty slot on an operator");
+    for slot in [attack, combat] {
+        *field(mode0(&mut r), "_combat") = slot;
+        let error = load(&r).err().unwrap();
+        assert!(error.contains(&expected), "{error}");
+    }
     // The object of the second mode is off while the first one is current (2BCBB70).
     *field(mode0(&mut r), "_combat") = other;
     let error = load(&r).err().unwrap();
@@ -676,7 +680,7 @@ fn an_operator_with_two_different_slots_is_rejected() {
     let modes = field(unit.unwrap(), "_modes").as_array_mut().unwrap();
     modes.truncate(1);
     let error = load(&r).err().unwrap();
-    assert!(error.contains("require an empty _combat"), "{error}");
+    assert!(error.contains(&expected), "{error}");
 }
 
 /// The cut of [`ID`] with the tables a squad needs and enough cost.

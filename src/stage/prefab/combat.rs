@@ -964,22 +964,18 @@ impl PrefabData {
 
     /// The slots of `mode`, if a run with a squad casts from them.
     fn slots_of(&self, key: &str, mode: usize, character: bool) -> Result<&Slots> {
-        let slots = if character {
-            self.check_operator(key, mode)?
-        } else {
-            self.check_combat(key, mode)?
-        };
-        match (&slots.combat, &slots.attack) {
-            // An operator casts from its Attack slot only, so another ability would never run.
-            (Some(c), Some(a)) if character && c.path_id != a.path_id => {
-                let field = format!("_combat [0,{}] and _attack [0,{}]", c.path_id, a.path_id);
-                let rule = "require an empty _combat or the _attack ability on an operator";
-                return Err(self.reject(key, &field, rule));
-            }
-            (_, None) if character => {
-                return Err(self.reject(key, "_attack", "require an Attack ability"));
-            }
-            _ => (),
+        if !character {
+            return self.check_combat(key, mode);
+        }
+        let slots = self.check_operator(key, mode)?;
+        // With any _combat, _attack included, an operator that blocks enters COMBAT (2B7390C-1C),
+        // a state that is not modelled.
+        if slots.combat.is_some() {
+            let field = format!("_modes[{mode}]._combat");
+            return Err(self.reject(key, &field, "require an empty slot on an operator"));
+        }
+        if slots.attack.is_none() {
+            return Err(self.reject(key, "_attack", "require an Attack ability"));
         }
         Ok(slots)
     }
