@@ -15,6 +15,8 @@ pub(super) type Flight = std::result::Result<(f32, Option<Parabola>), Problem>;
 pub(super) struct FighterData {
     /// Its root is a [Kind::BasicCharacter], which every operator requires.
     pub(super) basic: bool,
+    /// `buildableType` and `_occupiedRemainingCharacterCnt` of an operator.
+    deployment: (i32, bool),
     invalid: Option<(String, &'static str)>,
     radius: f32,
     modes: Vec<std::result::Result<Slots, (String, &'static str)>>,
@@ -592,10 +594,69 @@ fn facing(h: &Hierarchy<'_>) -> std::result::Result<bool, Problem> {
         .ok_or(("_faceSwitcher", "require a FaceSwitcher"))
 }
 
+/// The tiles and the place of an operator (`_buildCondition`, `_occupiedRemainingCharacterCnt`).
+/// Not checked are the fields that native reads only under one that must be zero here:
+/// `abilityName` (2BF0A5C-A94), `manuallyBuildableType` (2BEF178-90), `allowWalkEnemyInHostRange`
+/// (2BEF3C4-E0), and in `overlapOptions` the lists, the professions and `_isAllConditionOR`
+/// (2BF0734).
+fn deployment(d: &Slot<'_, '_>) -> std::result::Result<(i32, bool), (String, &'static str)> {
+    let place = "_occupiedRemainingCharacterCnt";
+    let occupies = match d.flag(place) {
+        Ok(flag @ (0 | 1)) => flag == 1,
+        _ => return Err((place.into(), "require 0 or 1")),
+    };
+    let missing = |path: &str| (path.to_owned(), "require this record");
+    let own = "_buildCondition";
+    let condition = d.get(own).map_err(|_| missing(own))?;
+    let at = |(field, rule): Problem| (format!("{own}.{field}"), rule);
+    let flags = condition.flags(&[
+        ("isTryingOverlapCharacater", 0),
+        ("needSpecifyDirection", 1),
+        ("limitByHostAttackRange", 0),
+        ("limitByHostAbilityRange", 0),
+        ("canNotBuildInHostAttackRange", 0),
+        ("ignoreBuildableTypeTileTypes", 0),
+        ("advancedBuildableMask", 1),
+        ("excludeNoTargetTile", 0),
+        ("checkManuallyBuildableType", 0),
+        ("_excludeOccupiedByWalkEnemy", 0),
+        ("_checkUpdateBuildable", 0),
+    ]);
+    flags.map_err(at)?;
+    for name in ["tileKey", "extraLocateRange"] {
+        let text = condition.text(name, "", "require an empty string");
+        text.map_err(at)?;
+    }
+    let extra = "extraBuildConditionArray.SerializedState";
+    let state = condition.get("extraBuildConditionArray").ok();
+    let state = state.as_ref().and_then(|s| s.value("SerializedState"));
+    // An empty array is skipped like none (2BEFDA8-DD8).
+    if !state.is_some_and(|s| *s == "null" || *s == "[]") {
+        return Err(at((extra, "require no extra condition")));
+    }
+    let options = "overlapOptions";
+    let overlap = condition.get(options);
+    let overlap = overlap.map_err(|_| missing(&format!("{own}.{options}")))?;
+    let flags = overlap.flags(&[
+        ("_verifySourceId", 0),
+        ("_verifySourceProfession", 0),
+        ("_overlapPriority", 0),
+        ("_changeTargetGraphicColor", 0),
+        ("_excludeSourceId", 0),
+        ("_verifySourceTargetTokenRelationship", 0),
+    ]);
+    flags.map_err(|(field, rule)| (format!("{own}.{options}.{field}"), rule))?;
+    let buildable = condition.value("buildableType").and_then(Value::as_i64);
+    let buildable = buildable.filter(|mask| (1..=3).contains(mask));
+    let rule = "require melee (1), ranged (2) or all (3)";
+    let buildable = buildable.ok_or_else(|| at(("buildableType", rule)))?;
+    Ok((buildable as i32, occupies))
+}
+
 impl FighterData {
     pub(super) fn unit(&mut self, h: &Hierarchy<'_>, graph: &Graph, character: bool) {
         if let Err((field, rule)) = self.body(h) {
-            self.reject(field, rule);
+            self.reject(&field, rule);
         }
         if graph.modes.is_empty() {
             self.reject("_modes", "require at least one mode");
@@ -626,12 +687,21 @@ impl FighterData {
         self.invalid.get_or_insert_with(|| (field.into(), rule));
     }
 
-    fn body(&mut self, h: &Hierarchy<'_>) -> std::result::Result<(), Problem> {
+    fn body(&mut self, h: &Hierarchy<'_>) -> std::result::Result<(), (String, &'static str)> {
+        let own = |(field, rule): Problem| (field.to_owned(), rule);
         let mut root = h.components.values().filter(|c| c.owner == 0);
         if let Some(c) = root.find(|c| matches!(c.kind, Kind::BasicCharacter)) {
             self.basic = true;
-            c.data
-                .flags(&[("_clearProjectileWhenDead", 0), ("_isFixedRotation", 0)])?;
+            let flags = c.data.flags(&[
+                ("_clearProjectileWhenDead", 0),
+                ("_isFixedRotation", 0),
+                ("_motionMode", 0),
+                ("_blockMode", 0),
+                ("_ignoreBlockMode", 0),
+                ("_useSpecificDeadAnim", 0),
+            ]);
+            flags.map_err(own)?;
+            self.deployment = deployment(&c.data)?;
         }
         self.radius = h
             .components
@@ -644,7 +714,8 @@ impl FighterData {
                 _ => None,
             })
             .filter(|v| v.is_finite() && *v > 0.)
-            .ok_or(("m_Radius", "require a positive root trigger radius"))?;
+            .ok_or(("m_Radius", "require a positive root trigger radius"))
+            .map_err(own)?;
         Ok(())
     }
 
@@ -716,6 +787,12 @@ impl PrefabData {
             judged.map_err(|(field, rule)| self.reject(key, &field, rule))?;
         }
         Ok(slots)
+    }
+
+    /// The mask of tiles an operator can be deployed on, and whether it takes a place. Only for one
+    /// that [`Self::combat`] accepts.
+    pub(in crate::stage) fn deployment(&self, key: &str) -> (i32, bool) {
+        self.fighters[key].deployment
     }
 
     pub(in crate::stage) fn reject(&self, key: &str, field: &str, rule: &'static str) -> LoadError {

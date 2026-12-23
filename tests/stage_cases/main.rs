@@ -1,5 +1,6 @@
 mod assembly;
 mod buffs;
+mod capacity;
 mod common;
 mod enemy;
 mod flags;
