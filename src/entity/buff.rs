@@ -111,6 +111,8 @@ struct Active {
     buff: Buff,
     /// Its place in the set of each slot that it modifies, which it leaves when it ends.
     places: BTreeMap<usize, usize>,
+    /// Whether it has switched the mode of the unit, for as long as it lasts.
+    holds_mode: bool,
     /// Set by Buff.MarkFinish 274199C, which takes its key, flags and modifiers away. It then waits
     /// for its finish, which updates its attributes once more.
     ended: bool,
@@ -141,6 +143,21 @@ impl Modifying {
     }
 }
 
+/// A buff that has left the list: the slots that `Unit::retouch` still has to update, after the
+/// unit is back in its first mode if the buff held another one.
+pub(crate) struct Finished {
+    pub slots: Vec<usize>,
+    pub holds_mode: bool,
+}
+
+/// A buff that has just ended and waits for its finish.
+pub(crate) struct Ended {
+    pub uid: u32,
+    pub slots: Vec<usize>,
+    /// Those that its flags have finished (26FF17C, 276CFB8), after its own update.
+    pub finished: Vec<Finished>,
+}
+
 /// The buffs of one unit. A change returns the slots that `Unit::retouch` then has to update.
 #[derive(Clone, Default)]
 pub(crate) struct Buffs {
@@ -161,7 +178,7 @@ impl Buffs {
         self.list.iter().map(|active| active.uid).collect()
     }
     #[must_use]
-    pub fn add(&mut self, uid: u32, buff: Buff) -> Vec<usize> {
+    pub fn add(&mut self, uid: u32, buff: Buff, holds_mode: bool) -> Vec<usize> {
         let mut places = BTreeMap::new();
         for slot in buff.modifiers.iter().map(|m| m.attribute.slot()) {
             let modifying = self.modifying.entry(slot).or_default();
@@ -172,17 +189,17 @@ impl Buffs {
             uid,
             buff,
             places,
+            holds_mode,
             ended: false,
         });
         slots
     }
     /// Buff.OnDisable 2744318, called by MarkFinish, for the one that has not ended and that `is`
-    /// accepts. Returns its UID too.
+    /// accepts.
     #[must_use]
-    pub fn end(&mut self, is: impl Fn(u32, &Buff) -> bool) -> Option<(u32, Vec<usize>)> {
+    pub fn end(&mut self, is: impl Fn(u32, &Buff) -> bool) -> Option<Ended> {
         let found = |active: &Active| !active.ended && is(active.uid, &active.buff);
-        // RemoveModifier reports its flags last (26FF17C), which finishes the buffs that have ended
-        // (276CFB8). This one counts as ended only afterwards (2741AAC).
+        // This one counts as ended only after its flags have finished the others (2741AAC).
         let mut buffs = self.list.iter();
         let flags = buffs.any(|active| found(active) && !active.buff.flags.is_empty());
         let finished = if flags { self.finish() } else { Vec::new() };
@@ -191,22 +208,29 @@ impl Buffs {
         for (&slot, &place) in &active.places {
             self.modifying.entry(slot).or_default().remove(place);
         }
-        let slots = active.places.keys().copied().chain(finished);
-        Some((active.uid, slots.collect()))
+        Some(Ended {
+            uid: active.uid,
+            slots: active.places.keys().copied().collect(),
+            finished,
+        })
     }
     /// BuffContainer._CheckFinishedBuffs 274D7E4, from the last buff to the first (8C9C8FC). The
-    /// OnFinish of each, 2744500, calls RemoveModifier again (27445D8), which finds nothing in the
-    /// sets and updates the attributes all the same (26FF118-58).
+    /// OnFinish of each, 2744500, runs its action and calls RemoveModifier again (27445D8), which
+    /// finds nothing in the sets and updates the attributes all the same (26FF118-58).
     ///
     /// It cannot kill: whatever else changes the HP comes after a finish, so the ratio of the
     /// maximum finds the HP that it has left itself, and takes 1 raw at most.
     #[must_use]
-    pub fn finish(&mut self) -> Vec<usize> {
-        let mut slots = Vec::new();
+    pub fn finish(&mut self) -> Vec<Finished> {
+        let mut finished = Vec::new();
         while let Some(index) = self.list.iter().rposition(|active| active.ended) {
-            slots.extend(self.list.remove(index).places.keys());
+            let active = self.list.remove(index);
+            finished.push(Finished {
+                slots: active.places.into_keys().collect(),
+                holds_mode: active.holds_mode,
+            });
         }
-        slots
+        finished
     }
     /// Forgets the buffs that wait for their finish, for a unit that dies or leaves: nothing reads
     /// what that would still update.

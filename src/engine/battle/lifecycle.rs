@@ -75,16 +75,22 @@ impl BattleController {
         self.interrupt(id);
         let c = self.character(id);
         let (card, from) = (c.card, c.state());
+        if from == Character::SKILL {
+            self.stop_skill(id);
+        }
+        // The skill leaves after the state machine has stopped (2A511D4), before the buffs do.
         match reason {
             Reason::Death => {
                 self.change_state(id, (from, Character::DEAD));
                 self.release_all(id);
                 self.record(Event::Die { uid });
                 self.change_state(id, (Character::DEAD, Unit::FINISHED));
+                self.stop_skill(id);
                 self.clear_buffs(id);
             }
             Reason::Withdraw => {
                 self.change_state(id, (from, Unit::FINISHED));
+                self.stop_skill(id);
                 self.clear_buffs(id);
                 self.release_all(id);
             }
@@ -95,9 +101,12 @@ impl BattleController {
 
     /// Every state change passes here; `to` = -1 once finished. The state entered replaces the
     /// attack clip by one without events, which loading checks (`FighterData::check_replacements`).
-    /// ATTACK plays nothing before its cast.
+    /// ATTACK plays nothing before its cast, and SKILL nothing at all (2B74160), so there the clip of
+    /// a cast that plays no end animation goes on.
     pub(super) fn change_state(&mut self, id: InstanceId, (from, to): (i32, i32)) {
-        self.unit_mut(id).playing = None;
+        if self.is_enemy(id) || to != Character::SKILL {
+            self.unit_mut(id).playing = None;
+        }
         let uid = self.instance_uid(id);
         let event = if self.is_enemy(id) {
             Event::enemy_state(uid, from, to)

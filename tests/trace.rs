@@ -213,28 +213,30 @@ fn a_recovery_row_round_trips_and_names_its_fields() {
 }
 
 #[test]
-fn buff_rows_round_trip_and_name_their_fields() {
+fn buff_and_skill_rows_round_trip_and_name_their_fields() {
     let head = "stage s\nrun seed=0 counter=0\nF 1\n";
-    let text = format!("{head}- buff_on 7 1 0 stun 4294967296\n3 buff_off 7 1 -5\n");
+    let text = format!("{head}- buff_on 7 1 0 stun\n3 buff_off 7 1\n5 skill 7 171798691840\n");
     let trace = Trace::parse(&text).unwrap();
     let on = Event::BuffOn {
         uid: 7,
         buff: 1,
         source: 0,
         key: "stun".into(),
-        hp: 1 << 32,
     };
-    let off = Event::BuffOff {
+    let off = Event::BuffOff { uid: 7, buff: 1 };
+    let skill = Event::Skill {
         uid: 7,
-        buff: 1,
-        hp: -5,
+        sp: 40 << 32,
     };
     assert_eq!(trace.records[0].event, on);
     assert_eq!(trace.records[1].event, off);
+    assert_eq!(trace.records[2].event, skill);
     assert_eq!(trace.to_string(), text);
     for (row, tokens) in [
-        ("3 buff_on 7 1 0 stun", "hp: decimal i64"),
-        ("3 buff_off 7 1 2 3", "buff_off uid buff hp extra"),
+        ("3 buff_on 7 1 0", "key: one non-empty token"),
+        ("3 buff_off 7 1 2", "buff_off uid buff extra"),
+        ("5 skill 7", "sp: decimal i64"),
+        ("5 skill 7 1 2", "skill uid sp extra"),
     ] {
         assert_rejected(row, &format!("{head}{row}\n"), 4, tokens);
     }

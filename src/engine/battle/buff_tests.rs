@@ -396,11 +396,15 @@ fn a_change_of_the_maximum_keeps_the_share_of_hp() {
         (b.unit(id).max_hp(), b.unit(id).hp),
         (1000.into(), 250.into())
     );
-    let rows = events(&b).filter_map(|e| match e {
-        Event::BuffOn { hp, .. } | Event::BuffOff { hp, .. } => Some(*hp),
+    // The change comes while the buff starts, before NewBuff returns, and after MarkFinish begins.
+    let rows = events(&b).filter_map(|e| match *e {
+        Event::Recover { before, after, .. } => Some((before / ONE, after / ONE)),
+        Event::BuffOn { .. } => Some((1, 1)),
+        Event::BuffOff { .. } => Some((0, 0)),
         _ => None,
     });
-    assert!(rows.eq([400 * ONE, 250 * ONE]));
+    let rows: Vec<_> = rows.collect();
+    assert_eq!(rows, [(250, 400), (1, 1), (0, 0), (400, 250)]);
 }
 
 fn events(b: &BattleController) -> impl Iterator<Item = &Event> {
@@ -834,12 +838,14 @@ fn a_maximum_that_falls_can_kill_in_the_tick_of_the_unit() {
         .iter()
         .map(|r| r.event.clone())
         .collect();
-    let off = |buff| Event::BuffOff { uid, buff, hp: 0 };
-    assert_eq!(rows[..2], [off(1), Event::HpZero { uid }]);
+    let off = |buff| Event::BuffOff { uid, buff };
+    let (before, after) = (ONE, 0);
+    let lost = Event::Recover { uid, before, after };
+    assert_eq!(rows[..3], [off(1), lost, Event::HpZero { uid }]);
     assert!(rows.contains(&off(2)) && b.operators().count() == 0);
     // It neither recovers nor looks for someone to block (2B68C7C).
     let after = |e: &Event| matches!(e, Event::Recover { .. } | Event::Search { .. });
-    assert!(!rows.iter().any(after));
+    assert!(!rows[3..].iter().any(after));
     assert_eq!(b.unit(id).hp, Fp::from(0));
 }
 

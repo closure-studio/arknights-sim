@@ -26,6 +26,9 @@ mod scheduler;
 mod select;
 #[cfg(test)]
 mod side_tests;
+mod skill;
+#[cfg(test)]
+mod skill_tests;
 pub use buff::{BuffError, BuffId};
 use lifecycle::Reason;
 
@@ -275,14 +278,9 @@ impl BattleController {
     pub fn switch_mode(&mut self, id: InstanceId, mode: usize) -> Result<bool, Arc<LoadError>> {
         self.require_on_field("switch_mode", id);
         let unit = self.unit(id);
-        // Unit.SwitchMode(int) returns for any index outside `_modes` (2BC7A1C-30), and
-        // SwitchMode(UnitMode) for the object that is current (2BC7750-70).
-        let Some(next) = unit.modes.get(mode) else {
+        let Some(next) = unit.other_mode(mode) else {
             return Ok(false);
         };
-        if next.path_id == unit.modes[unit.mode].path_id {
-            return Ok(false);
-        }
         if let Err(refusal) = &next.slots {
             return Err(refusal.0.clone());
         }

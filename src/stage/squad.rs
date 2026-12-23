@@ -79,6 +79,7 @@ pub(crate) enum Command {
         ground: bool,
     },
     Withdraw,
+    Skill,
 }
 
 #[derive(Clone, Copy)]
@@ -329,7 +330,8 @@ fn request(
             }
         }
         1 => Command::Withdraw,
-        2 if squad[index].skill.is_none() => {
+        2 if squad[index].skill.is_some() => Command::Skill,
+        2 => {
             return Err(unsupported(
                 file,
                 "operation.op",
@@ -340,7 +342,7 @@ fn request(
             return Err(unsupported(
                 file,
                 "operation.op",
-                "require SPAWN (0) or WITHDRAW (1); SKILL is unsupported",
+                "require SPAWN (0), WITHDRAW (1) or SKILL (2)",
             ));
         }
     };

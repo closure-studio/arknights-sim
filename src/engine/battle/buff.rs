@@ -1,5 +1,6 @@
 use super::BattleController;
 use crate::engine::{Buff, InstanceId};
+use crate::entity::Finished;
 use crate::trace::{Event, token};
 use std::fmt;
 
@@ -43,8 +44,8 @@ impl BattleController {
     /// # Errors
     ///
     /// Nothing changes if
-    /// - the key is not one word, or `target` has a buff with that key: how native buffs of one key
-    ///   stack depends on their type;
+    /// - the key is not one word, or `target` has a buff with that key or a skill whose buff has it:
+    ///   how native buffs of one key stack depends on their type;
     /// - the lifetime is below 42950 raw, which native takes for zero (273E870);
     /// - it changes the attack speed or the base attack time of a unit whose attack has an end
     ///   animation, which could then start before the event of the attack.
@@ -61,10 +62,16 @@ impl BattleController {
     ) -> Result<BuffId, BuffError> {
         self.require_on_field("add_buff", target);
         let unit = self.unit(target);
+        let skill = (!self.is_enemy(target)).then(|| self.character(target).skill.as_ref());
         let refusal = if token(&buff.key).is_none() {
             Some(("key", "require one word without control characters"))
         } else if unit.buffs.iter().any(|b| b.key == buff.key) {
             Some(("key", "require a key that no buff of the target has"))
+        } else if skill
+            .flatten()
+            .is_some_and(|s| s.config.buff.key == buff.key)
+        {
+            Some(("key", "require another key than the skill of the target"))
         } else if buff.is_over() {
             Some(("lifetime", "require at least 42950 raw (10 us), or none"))
         } else if buff.changes_attack_time() && unit.has_end_animation() {
@@ -77,23 +84,46 @@ impl BattleController {
             let key = buff.key;
             return Err(BuffError { key, field, rule });
         }
+        let uid = self.start_buff(target, source, buff, None);
+        Ok(BuffId { target, uid })
+    }
+
+    /// BuffContainer.NewBuff 274D45C. The buff can hold `mode`, one that a run executes: its start
+    /// switches to it before its modifiers count (274D708, 274D7A4), and its finish back.
+    pub(super) fn start_buff(
+        &mut self,
+        target: InstanceId,
+        source: Option<InstanceId>,
+        buff: Buff,
+        mode: Option<usize>,
+    ) -> u32 {
         self.buff_counter += 1;
         let uid = self.buff_counter;
-        // BuffContainer.NewBuff 274D540.
         self.finish_buffs(target);
+        if let Some(mode) = mode {
+            self.hold_mode(target, mode);
+        }
         let key = buff.key.clone();
         let unit = self.unit_mut(target);
-        let slots = unit.buffs.add(uid, buff);
+        let before = unit.hp;
+        let slots = unit.buffs.add(uid, buff, mode.is_some());
         unit.retouch(slots);
+        self.record_recovery(target, before);
         self.record(Event::BuffOn {
             uid: self.instance_uid(target),
             buff: uid,
             source: source.map_or(0, |id| self.instance_uid(id)),
             key,
-            hp: self.unit(target).hp.raw_value(),
         });
         self.die_at_zero(target);
-        Ok(BuffId { target, uid })
+        uid
+    }
+
+    /// The action SwitchMode (31D7184) of the template switch_mode.
+    fn hold_mode(&mut self, id: InstanceId, mode: usize) {
+        if self.unit(id).other_mode(mode).is_some() {
+            self.change_mode(id, mode);
+        }
     }
 
     /// Takes one buff off its unit. Returns whether it was still there. As the end of any buff, this
@@ -116,11 +146,14 @@ impl BattleController {
 
     fn end_buff_if(&mut self, id: InstanceId, is: impl Fn(u32, &Buff) -> bool) -> bool {
         let unit = self.unit_mut(id);
-        let Some((buff, slots)) = unit.buffs.end(is) else {
+        let before = unit.hp;
+        let Some(ended) = unit.buffs.end(is) else {
             return false;
         };
-        unit.retouch(slots);
-        self.record_buff_off(id, buff);
+        unit.retouch(ended.slots);
+        self.record_buff_off(id, ended.uid);
+        self.record_recovery(id, before);
+        self.finish_each(id, ended.finished);
         self.die_at_zero(id);
         true
     }
@@ -129,7 +162,6 @@ impl BattleController {
         self.record(Event::BuffOff {
             uid: self.instance_uid(id),
             buff,
-            hp: self.unit(id).hp.raw_value(),
         });
     }
 
@@ -148,10 +180,19 @@ impl BattleController {
     /// Finishes the buffs of `id` that have ended. Every event for which the container of a unit
     /// calls _CheckFinishedBuffs without an action of a buff comes here; docs/STAGE.md lists them.
     pub(in crate::engine) fn finish_buffs(&mut self, id: InstanceId) {
-        let unit = self.unit_mut(id);
-        let before = unit.hp;
-        let slots = unit.buffs.finish();
-        unit.retouch(slots);
+        let finished = self.unit_mut(id).buffs.finish();
+        self.finish_each(id, finished);
+    }
+
+    /// The OnFinish 2744500 of each: its action, then its attributes once more.
+    fn finish_each(&mut self, id: InstanceId, finished: Vec<Finished>) {
+        let before = self.unit(id).hp;
+        for buff in finished {
+            if buff.holds_mode {
+                self.hold_mode(id, 0);
+            }
+            self.unit_mut(id).retouch(buff.slots);
+        }
         self.record_recovery(id, before);
     }
 

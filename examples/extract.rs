@@ -40,6 +40,8 @@ const RUNS: &[(&str, &[&str])] = &[
         &["main_01-09", "main_02-01", "main_06-01", "wk_armor_2"],
     ),
     ("57-refs", &["main_01-01", "main_04-02"]),
+    ("70-p54", &["main_00-01"]),
+    ("71-p54c", &["main_00-01"]),
 ];
 
 // The declaration order is also the validation order.
@@ -105,7 +107,17 @@ const KINDS: &[&str] = &[
     "wave",
     "post",
     "dispatchAction",
+    "castSlot",
+    "abilityIn",
+    "sp52",
+    "add54",
+    "mark54",
+    "spotStun",
+    "inject54",
 ];
+
+/// What the probe did to a battle. No header describes it, so no simulator can repeat it.
+const INTERVENTIONS: [&str; 2] = ["spotStun", "inject54"];
 
 /// Kinds whose first payload field is the object's uid. A row sampled after the object was
 /// recycled reads uid 0 and observes nothing.
@@ -569,6 +581,11 @@ fn header(b: &Battle, input: Input) -> Result<(Header, &Row, &Row, GameResult)> 
     ))
 }
 
+/// The field of a `damage` row that says what the modifier changes, a Modifier.TargetType.
+const MODIFIED: usize = 10;
+const HP: u32 = 0;
+const SP: u32 = 1;
+
 fn unit_event(row: &Row, kind: UnitKind, characters: &HashSet<u32>) -> Result<Option<Event>> {
     Ok(Some(match kind {
         UnitKind::Anim => {
@@ -658,6 +675,8 @@ fn unit_event(row: &Row, kind: UnitKind, characters: &HashSet<u32>) -> Result<Op
             target: row.num(7)?,
         },
         UnitKind::HpZero => Event::HpZero { uid: row.num(5)? },
+        // `skill_records` reads the others.
+        UnitKind::Damage if row.num::<u32>(MODIFIED)? != HP => return Ok(None),
         UnitKind::Damage => Event::Damage {
             uid: row.num(5)?,
             source: row.num(8)?,
@@ -784,6 +803,124 @@ fn unit_records(
                     reason: row.num(18)?,
                 })?);
             }
+        }
+    }
+    Ok(records)
+}
+
+/// The rows of `kinds` in the battle, in row order.
+fn merged<'a>(b: &'a Battle, kinds: &[&str], in_battle: impl Fn(&Row) -> bool) -> Vec<&'a Row> {
+    let rows = kinds.iter().flat_map(|kind| b.rows(kind));
+    let mut rows: Vec<_> = rows.filter(|row| in_battle(row)).collect();
+    rows.sort_by_key(|row| row.seq());
+    rows
+}
+
+/// The skill casts, each at the modifier that takes its SP. The records of a cast name no ability,
+/// so this follows every cast: a unit may run one, and its skill another.
+fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records> {
+    let kinds = ["castSlot", "cast", "castEnd", "abilityIn", "sp52", "damage"];
+    let mut records = Vec::new();
+    // By unit: the ability that casts, with its running casts. The next one begins before the last
+    // one ends.
+    let mut casts: HashMap<u32, (u32, u32)> = HashMap::new();
+    let mut skills: HashMap<u32, u32> = HashMap::new();
+    // The last two values.
+    let mut sp: HashMap<u32, [i64; 2]> = HashMap::new();
+    // The last cast, if a skill could have made it: its row, unit and ability.
+    let mut skill: Option<(&Row, u32, u32)> = None;
+    for row in merged(b, &kinds, in_battle) {
+        match row.kind() {
+            "castSlot" if row.str(10)? == "ActiveBuffAbility" => {
+                skill = Some((row, row.num(5)?, row.num(7)?));
+            }
+            "castSlot" => skill = None,
+            "cast" => {
+                let (ability, uid): (u32, u32) = (row.num(5)?, row.num(7)?);
+                let (running, count) = casts.entry(uid).or_insert((ability, 0));
+                row.check(
+                    *count == 0 || *running == ability,
+                    format_args!("ability {ability} of uid {uid} casts beside {running}"),
+                )?;
+                (*running, *count) = (ability, *count + 1);
+            }
+            "castEnd" => {
+                let (ability, uid): (u32, u32) = (row.num(5)?, row.num(6)?);
+                match casts.get_mut(&uid) {
+                    Some((running, count)) if *running == ability && *count > 0 => *count -= 1,
+                    _ => row.check(
+                        skills.remove(&uid) == Some(ability),
+                        format_args!("ability {ability} of uid {uid} ends without a cast"),
+                    )?,
+                }
+            }
+            // A detached ability drops its cast, unless it is set to end it (268A328-50).
+            "abilityIn" if row.str(5)? == "DoDetach" && row.num::<u8>(9)? == 0 => {
+                let (uid, ability): (u32, u32) = (row.num(6)?, row.num(7)?);
+                casts.retain(|&unit, &mut (running, _)| (unit, running) != (uid, ability));
+            }
+            "abilityIn" => {}
+            "sp52" => {
+                let digits = row.str(6)?.trim_start_matches("0x");
+                let values = sp.entry(row.num(5)?).or_default();
+                *values = [values[1], i64::from_str_radix(digits, 16)?];
+            }
+            _ if row.num::<u32>(MODIFIED)? == HP => {}
+            _ => {
+                let uid = row.num(5)?;
+                let [before, after] = sp.get(&uid).copied().unwrap_or_default();
+                let cast = skill.filter(|&(slot, unit, _)| slot.at() == row.at() && unit == uid);
+                let paid = row.num::<u32>(MODIFIED)? == SP
+                    && row.num::<u32>(8)? == uid
+                    && row.num::<u8>(16)? == 1
+                    && Some(after) == before.checked_add(row.str(17)?.parse()?);
+                let Some((_, _, ability)) = cast.filter(|_| paid) else {
+                    return Err(row.error(format_args!(
+                        "target type {}, expected HP (0), or the SP (1) that an ActiveBuffAbility \
+                         takes from its unit when it is cast",
+                        row.get(MODIFIED)?
+                    )));
+                };
+                let mut buffs = b.rows("add54").iter();
+                row.check(
+                    buffs.any(|buff| {
+                        buff.frame() == row.frame() && buff.0.get(6) == Some(&json!(uid))
+                    }),
+                    "expected the add54 row of its buff in this frame",
+                )?;
+                skills.insert(uid, ability);
+                records.push(row.record(Event::Skill { uid, sp: before })?);
+            }
+        }
+    }
+    Ok(records)
+}
+
+/// A buff goes with its first `mark54`; the finish of one that is over marks it again.
+fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records> {
+    let mut records = Vec::new();
+    // The unit of each buff, until it ends.
+    let mut targets = HashMap::new();
+    for row in merged(b, &["add54", "mark54"], in_battle) {
+        let buff = row.num(5)?;
+        if row.kind() == "add54" {
+            let uid = row.num(6)?;
+            row.check(
+                targets.insert(buff, Some(uid)).is_none(),
+                format_args!("second buff {buff}"),
+            )?;
+            records.push(row.record(Event::BuffOn {
+                uid,
+                buff,
+                source: row.num(13)?,
+                key: row.str(8)?.into(),
+            })?);
+            continue;
+        }
+        let target = targets.get_mut(&buff);
+        let target = target.ok_or_else(|| row.error(format_args!("buff {buff} without add54")))?;
+        if let Some(uid) = target.take() {
+            records.push(row.record(Event::BuffOff { uid, buff })?);
         }
     }
     Ok(records)
@@ -1091,10 +1228,15 @@ fn wave_records(b: &Battle) -> Result<Records> {
 }
 
 fn project(b: &Battle, input: Input) -> Result<Trace> {
+    if let Some(row) = INTERVENTIONS.iter().find_map(|kind| b.rows(kind).first()) {
+        return Err(row.error("the probe changed this battle, expected an untouched one"));
+    }
     let (header, start, end, result) = header(b, input)?;
     let window = b.battle_window(start, end)?;
     let in_battle = |row: &Row| window.contains(&row.seq());
     let mut records = unit_records(b, &header.input, start, in_battle)?;
+    records.extend(skill_records(b, in_battle)?);
+    records.extend(buff_records(b, in_battle)?);
     let mut spawns = HashMap::new();
     records.extend(spawn_records(b, in_battle, &mut spawns)?);
     records.extend(finish_records(b, &spawns)?);
@@ -1345,12 +1487,11 @@ mod tests {
         );
     }
 
-    /// 56-b battle 2: an applied hit, then one of amount 0 that returned 0 with reason 0.
+    /// 56-b battle 2: a hit of amount 0 that returned 0 with reason 0. The row before it gives SP.
     #[test]
     fn a_cancel_directly_follows_its_damage_in_row_order() {
         let rows = [
             r#"[470936,2,172,3,"projReached",301]"#,
-            r#"[470938,2,172,3,"damage",292,"42949672960000","0",293,"4294967296",1,1,0,0,"4294967296","4294967296",1,"4294967296",0,"42949672960000","0"]"#,
             r#"[470939,2,172,3,"damage",292,"42949672960000","0",293,"0",0,2,2,4,"0","1288490160000",0,"0",0,"42949672960000","0"]"#,
             r#"[470940,2,172,3,"impact",301,292,1,1]"#,
         ];
@@ -1358,11 +1499,12 @@ mod tests {
             projected(172, &rows).unwrap(),
             "F 172\n\
              3 proj_reached 301\n\
-             3 damage 292 293 42949672960000 4294967296 4294967296 42949672960000\n\
              3 damage 292 293 42949672960000 0 0 42949672960000\n\
              3 cancel 292 293 0\n\
              3 impact 301 292 1 1\n"
         );
+        let sp = r#"[470938,2,172,3,"damage",292,"42949672960000","0",293,"4294967296",1,1,0,0,"4294967296","4294967296",1,"4294967296",0,"42949672960000","0"]"#;
+        refused(&[sp], "seq 470938 damage: target type 1, expected HP (0)");
     }
 
     #[test]
@@ -1393,5 +1535,101 @@ mod tests {
         // The same call without a change has nothing to describe.
         let unchanged = full.replace("0x8888800", "0x0");
         assert_eq!(projected(1819, &[&unchanged]).unwrap(), "F 1819\n");
+    }
+
+    /// 71-p54c battle 0: Spot casts its skill at F965, which ends as a cast at F966 and as a buff at
+    /// F1416.
+    const SKILL: [&str; 8] = [
+        r#"[43724,0,931,3,"sp52",14,"0x2800000000"]"#,
+        r#"[46345,0,965,5,"castSlot",14,0,18,1,[],"ActiveBuffAbility"]"#,
+        r#"[46349,0,965,5,"sp52",14,"0x0"]"#,
+        r#"[46351,0,965,5,"damage",14,"4456028568352","0",14,"171798691840",1,2,0,0,"171798691840","171798691840",1,"-171798691840",0,"4456028568352","0"]"#,
+        r#"[46370,0,965,7,"add54",1,14,215767440,"spot_s_1","spot_s_1","64424509440","64424509440",1,14]"#,
+        r#"[46454,0,966,7,"castEnd",18,14,0,0,"64281344000",1,"64281344000"]"#,
+        r#"[81607,0,1416,3,"mark54",1,"0"]"#,
+        r#"[81613,0,1416,3,"mark54",1,"0"]"#,
+    ];
+
+    #[track_caller]
+    fn refused(rows: &[&str], expected: &str) {
+        let error = projected(1500, rows).unwrap_err().to_string();
+        assert!(error.contains(expected), "{expected}\n{error}");
+    }
+
+    #[test]
+    fn a_skill_is_its_payment_its_buff_and_the_end_of_its_cast() {
+        assert_eq!(
+            projected(1416, &SKILL).unwrap(),
+            "F 965\n\
+             5 skill 14 171798691840\n\
+             7 buff_on 14 1 14 spot_s_1\n\
+             F 966\n\
+             7 cast_end 14 0 64281344000 64281344000\n\
+             F 1416\n\
+             3 buff_off 14 1\n"
+        );
+    }
+
+    #[test]
+    fn a_modifier_that_is_neither_hp_nor_a_skill_payment_is_refused_by_its_type() {
+        // 60-p53 battle 1 (EP) and 56-b battle 2, an enemy that pays for a skill.
+        let ep = r#"[232875,1,844,7,"damage",84,"9882719834400","0",88,"424729304106",5,2,0,0,"424729304106","424729304106",1,"-424729304106",0,"9882719834400","0"]"#;
+        refused(&[ep], "seq 232875 damage: target type 5, expected HP (0)");
+        let enemy = r#"[468885,2,152,3,"damage",293,"25769803776000","0",293,"21474836480",1,2,0,0,"21474836480","21474836480",1,"-21474836480",0,"25769803776000","0"]"#;
+        refused(
+            &[enemy],
+            "seq 468885 damage: target type 1, expected HP (0)",
+        );
+        // The payment without its cast, that of another class or unit, and SP that do not add up.
+        let mut rows = SKILL;
+        rows[1] = rows[7];
+        refused(&rows[..4], "seq 46351 damage: target type 1");
+        for (of, to) in [("ActiveBuffAbility", "RangedHeal"), ("14,0,18", "15,0,18")] {
+            let other = SKILL[1].replace(of, to);
+            let rows = [SKILL[0], &other, SKILL[2], SKILL[3], SKILL[4]];
+            refused(&rows, "seq 46351 damage: target type 1");
+        }
+        let short = SKILL[0].replace("0x28", "0x27");
+        let rows = [&short, SKILL[1], SKILL[2], SKILL[3], SKILL[4]];
+        refused(&rows, "seq 46351 damage: target type 1");
+    }
+
+    #[test]
+    fn a_battle_whose_buffs_the_rows_do_not_tell_is_refused() {
+        // 60-p53 has the skill and no buff rows at all.
+        let rows = [&SKILL[..4], &SKILL[5..6]].concat();
+        refused(
+            &rows,
+            "seq 46351 damage: expected the add54 row of its buff",
+        );
+        refused(&SKILL[6..], "seq 81607 mark54: buff 1 without add54");
+        // 70-p54 battle 2.
+        let row = r#"[423989,2,552,3,"inject54","windup",149,149,"peak_performance[attack_speed]",[["attack_speed",1120403456,null]]]"#;
+        refused(&[row], "seq 423989 inject54: the probe changed this battle");
+    }
+
+    #[test]
+    fn a_cast_end_belongs_to_the_one_cast_of_its_unit() {
+        // 60-p53 battle 1: ability 74 of UID 88 has no cast row.
+        let cast = r#"[234556,1,868,7,"cast",76,"MeleeAttack",88,84,0,1,868,"5153960960"]"#;
+        let other = r#"[234558,1,868,7,"castEnd",74,88,0,0,"5120",1,"5153960960"]"#;
+        let own = r#"[234559,1,868,7,"castEnd",76,88,0,0,"5120",1,"5153960960"]"#;
+        refused(
+            &[cast, other, own],
+            "ability 74 of uid 88 ends without a cast",
+        );
+        let beside = cast.replace("234556", "234557").replace("76,", "74,");
+        refused(&[cast, &beside], "ability 74 of uid 88 casts beside 76");
+        // The next cast of one ability begins before the last one ends.
+        let first = cast.replace("234556", "234000").replace(",868", ",832");
+        let last = own.replace("234559", "237000").replace(",868", ",904");
+        assert!(projected(1000, &[&first, cast, own, &last]).is_ok());
+
+        // 70-p54 battle 0: the heal of F1396 is dropped with its mode, and the melee casts next.
+        let heal = r#"[80064,0,1396,3,"cast",20,"RangedHeal",14,19,1,1,1396,"10737418240"]"#;
+        let detach = r#"[81444,0,1414,3,"abilityIn","DoDetach",14,20,6,0,1,"3985730924"]"#;
+        let melee = r#"[81500,0,1420,3,"cast",19,"MeleeAttack",14,26,1,1,1420,"5153960960"]"#;
+        assert!(projected(1500, &[heal, detach, melee]).is_ok());
+        refused(&[heal, melee], "ability 19 of uid 14 casts beside 20");
     }
 }

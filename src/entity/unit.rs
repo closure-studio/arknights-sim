@@ -2,6 +2,7 @@ use super::ability::{
     Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Selector, Trigger, TriggerId,
 };
 use super::buff::{Buffs, Flag};
+use super::skill::Skill;
 use crate::engine::{Fp, InstanceId, PlayerSide, Timer};
 use crate::math::{EPS, Vec2, norm};
 use crate::stage::LoadError;
@@ -66,12 +67,20 @@ impl Panel {
         let value = value.max(min);
         max.map_or(value, |max| value.min(Fp::from(max)))
     }
-    /// How long a point of HP takes. Without a positive rate no timer accepts it (27BCFC0-D028).
+    /// How long a point of HP takes.
     fn recovery_period(&self) -> Fp {
         let slot = |slot: usize| Fp::from_raw(self.0[slot]);
         // Entity.sumUpHpRecoveryPerSec 27B0EA0.
         let share = slot(Self::HP) * slot(Self::HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO);
-        let rate = slot(Self::HP_RECOVERY_PER_SEC) + share;
+        Self::period(slot(Self::HP_RECOVERY_PER_SEC) + share)
+    }
+    /// How long one SP takes (27B1114-58).
+    pub(crate) fn sp_period(&self) -> Fp {
+        let slot = |slot: usize| Fp::from_raw(self.0[slot]);
+        Self::period(slot(Self::SP_RECOVERY_PER_SEC) * slot(Self::SP_RECOVER_RATIO))
+    }
+    /// Of one point at `rate`. Without a positive rate no timer accepts it (27BCFC0-D028, 27B0FA0).
+    fn period(rate: Fp) -> Fp {
         if rate.above(Fp::from(0)) {
             Fp::from(1) / rate
         } else {
@@ -345,6 +354,12 @@ impl Unit {
             self.left = x < 0.;
         }
     }
+    /// The entry `mode`, if the unit has it and is in another one. SwitchMode does nothing for any
+    /// other index (2BC7A1C-30) and for the current mode, whichever index names it (2BC7750-70).
+    pub fn other_mode(&self, mode: usize) -> Option<&ModeEntry> {
+        let next = self.modes.get(mode)?;
+        (next.path_id != self.modes[self.mode].path_id).then_some(next)
+    }
     /// The slots of the current mode.
     pub fn slots(&self) -> Mode {
         *self.modes[self.mode]
@@ -398,12 +413,15 @@ pub(crate) struct Character {
     pub blocks: Option<BattleSide>,
     pub height: f32,
     pub action: Action,
+    /// `None` for a member without one.
+    pub skill: Option<Skill>,
 }
 /// Character.States.State once deployed.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Action {
     Idle = 1,
     Attack = 2,
+    Skill = 4,
     Stun = 5,
 }
 
@@ -421,6 +439,7 @@ fn parse_direction(to: Vec2, sideways: f32) -> u8 {
 }
 
 impl Character {
+    pub(crate) const SKILL: i32 = Action::Skill as i32;
     pub(crate) const STUN: i32 = Action::Stun as i32;
     pub(crate) const DEAD: i32 = 6;
     pub(crate) const BORN: i32 = 7;
@@ -435,16 +454,17 @@ impl Character {
         self.built_hatred + Fp::from(self.unit.taunt()) * Self::TAUNT_GAP
     }
 
-    /// The state poll. BORN ends in STUN when the flag is set (2B71154); clearing leads to IDLE.
+    /// The state poll. BORN ends in STUN when the flag is set (2B71154); clearing leads to IDLE. So
+    /// does the flag in SKILL (2B743B0, 2B74538), and the next poll goes on to STUN.
     pub fn tick(&mut self, dt: Fp) -> Option<(i32, i32)> {
         let from = self.state();
         if !self.located() {
             self.born_remaining = self.born_remaining - dt;
         }
-        if self.unit.stunned() {
-            self.action = Action::Stun;
-        } else if self.action == Action::Stun {
-            self.idle();
+        match (self.unit.stunned(), self.action) {
+            (true, Action::Skill) | (false, Action::Stun) => self.idle(),
+            (true, _) => self.action = Action::Stun,
+            (false, _) => {}
         }
         let to = self.state();
         (from != to).then_some((from, to))
@@ -462,7 +482,20 @@ impl Character {
     }
     /// Whether the state is IDLE or ATTACK, which choose attacks.
     pub fn acts(&self) -> bool {
-        self.located() && self.action != Action::Stun
+        self.located() && matches!(self.action, Action::Idle | Action::Attack)
+    }
+    /// SwitchToSkillState 2B603C4. From BORN it locates the operator, as any exit of BORN does
+    /// (2B71248).
+    pub fn enter_skill(&mut self) -> (i32, i32) {
+        let from = self.state();
+        self.born_remaining = self.born_remaining.min(Fp::from(0));
+        self.action = Action::Skill;
+        (from, Self::SKILL)
+    }
+    /// The end of the cast that SKILL waits for (2B74A28).
+    pub fn leave_skill(&mut self) -> (i32, i32) {
+        self.idle();
+        (Self::SKILL, self.state())
     }
     /// IDLE turns to the deployment direction unless it blocks (2B71340, 2B67C44).
     fn idle(&mut self) {

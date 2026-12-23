@@ -9,7 +9,7 @@ use crate::entity::{
 use crate::trace::Event;
 
 #[derive(Clone, Copy, PartialEq)]
-enum End {
+pub(super) enum End {
     Normal = 0,
     Owner = 1,
     Lost = 3,
@@ -36,6 +36,10 @@ impl BattleController {
             // The exit of ATTACK interrupts the cast (2B73D54–5C), before the state changes.
             if change.1 == Character::STUN {
                 self.interrupt(id);
+            }
+            // As that of SKILL does (2B74540).
+            if change.0 == Character::SKILL {
+                self.stop_skill(id);
             }
             if change.0 == Character::BORN {
                 // OnOwnerLocate 275D01C, OnOwnerBornExit 275D3D0.
@@ -107,8 +111,9 @@ impl BattleController {
         });
     }
     /// What Entity.OnTick does after the state (27C3600-3738): the buffs count down and finish,
-    /// then the HP of a unit that is still alive recovers and the abilities of its current mode
-    /// count down, once each. Any other one is detached, so its timer stands still.
+    /// then the HP and the SP of a unit that is still alive recover and the abilities of its current
+    /// mode and of its skill count down, once each. Any other one is detached, so its timer stands
+    /// still.
     fn tick_entity(&mut self, id: InstanceId) {
         self.tick_buffs(id);
         // 2759FF0.
@@ -121,6 +126,12 @@ impl BattleController {
         let before = unit.hp;
         unit.recover(dt);
         self.record_recovery(id, before);
+        if !self.is_enemy(id) {
+            if let Some(skill) = &mut self.character_mut(id).skill {
+                skill.recover(dt);
+                skill.tick(dt);
+            }
+        }
         let unit = self.unit_mut(id);
         for ability in unit.slots().abilities() {
             unit.abilities[ability.0].tick(frame, dt);
@@ -178,8 +189,13 @@ impl BattleController {
         }
     }
     fn cast(&mut self, id: InstanceId, ability: AbilityId, target: InstanceId, first: bool) {
+        let mode = self.unit(id).mode;
         // OnBeforeAttack 276B3CC, OnAbilityStart 27652D0.
         self.finish_buffs(id);
+        // An attack does not start if that has switched the mode (2B736E8). ATTACK stays.
+        if self.unit(id).mode != mode {
+            return;
+        }
         let uid = self.instance_uid(id);
         let a = &mut self.unit_mut(id).abilities[ability.0];
         let Playback {
@@ -214,6 +230,11 @@ impl BattleController {
                     };
                     // OnAbilitySpellOn 2769688.
                     battle.finish_buffs(id);
+                    // If that has switched the mode, the ability is detached and its targets are
+                    // gone (268E4A4-CC).
+                    if battle.unit(id).abilities[ability.0].cast.is_none() {
+                        return Step::Done;
+                    }
                     battle.record(Event::Effect {
                         uid,
                         target: battle.instance_uid(target),

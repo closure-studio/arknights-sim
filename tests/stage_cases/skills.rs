@@ -1,12 +1,15 @@
-//! The skill of a member: what its table row and its prefab configure, and what is refused by name.
+//! The skill of a member: what its table row and its prefab configure, what is refused by name, and
+//! when an operation casts it.
 use crate::common::{ID, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SKILLS, SLIME, replay};
 use crate::slots::{RANG, SPOT, input};
 use crate::unit_modes::{edited, field, mode0, read, record, squad_cut};
-use arknights_sim::engine::{Attribute, Buff, Fp, Modifier, Operation as Op};
-use arknights_sim::stage::{
-    Assembly, GameData, Input, Member, PrefabData, Run, SkillConfig, UnitRef,
+use arknights_sim::engine::{
+    Attribute, BattleController, Buff, Fp, Modifier, Operation as Op, Phase,
 };
-use arknights_sim::trace::Event;
+use arknights_sim::stage::{
+    Assembly, GameData, Input, Member, Operation, PrefabData, Run, SkillConfig, UnitRef,
+};
+use arknights_sim::trace::{Event, Record};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -459,23 +462,100 @@ fn a_skill_whose_mode_no_run_executes_is_refused() {
 }
 
 #[test]
-fn a_skill_operation_is_refused_by_what_the_member_has() {
-    let error = |m: Member| {
+fn a_skill_operation_needs_a_member_with_a_manual_skill() {
+    let run = |m: Member, op| {
         let mut input = squad(&m);
         let mut cast = input.operations[0];
-        (cast.op, cast.stamp) = (2, 20f32.to_bits());
+        (cast.op, cast.stamp) = (op, 20f32.to_bits());
         input.operations.push(cast);
         let run = Run::load(&MIRROR, ID, &PREFABS, &input);
-        run.err().unwrap().to_string()
+        run.map(|_| ()).map_err(|e| e.to_string())
     };
     for character in [SPOT, RANG] {
-        let error = error(member(character, 0, -1, 0));
+        let error = run(member(character, 0, -1, 0), 2).unwrap_err();
         let expected = "operation.op: require a member with a skill for SKILL (2)";
         assert!(error.contains(expected), "{error}");
     }
-    let manual = error(member(SPOT, 0, 0, 1));
-    assert!(manual.contains("SKILL is unsupported"), "{manual}");
+    for character in [SPOT, BUBBLE] {
+        run(member(character, 0, 0, 1), 2).unwrap();
+    }
+    let other = run(member(SPOT, 0, 0, 1), 3).unwrap_err();
+    let expected = "operation.op: require SPAWN (0), WITHDRAW (1) or SKILL (2)";
+    assert!(other.contains(expected), "{other}");
     // An automatic skill already refuses its member.
-    let auto = error(member("char_201_moeshd", 0, 0, 1));
+    let auto = run(member("char_201_moeshd", 0, 0, 1), 2).unwrap_err();
     assert!(auto.contains("skillType Auto: require Manual"), "{auto}");
+}
+
+/// Plays `ops`, each a frame and a code, of one Spot until `end`.
+fn play(data: &GameData, ops: &[(u32, u8)], end: u32) -> BattleController {
+    let mut input = squad(&member(SPOT, 0, 0, 1));
+    let spawn = input.operations[0];
+    let operation = |&(frame, op): &(u32, u8)| Operation {
+        stamp: (frame as f32 / 30.).to_bits(),
+        op,
+        ..spawn
+    };
+    input.operations = ops.iter().map(operation).collect();
+    let run = Run::load(data, ID, &PREFABS, &input).unwrap();
+    let mut battle = replay::recorded(Arc::new(run), 0);
+    replay::advance_to(&mut battle, end);
+    battle
+}
+
+fn casts(battle: &BattleController) -> Vec<(u32, Option<Phase>)> {
+    let records = battle.trace().unwrap().iter();
+    let cast = |r: &&Record| matches!(r.event, Event::Skill { .. });
+    records.filter(cast).map(|r| (r.frame, r.phase)).collect()
+}
+
+/// Deployed at F180 it has 40 SP in the update of F931 (71-p54c battle 0 #43724).
+#[test]
+fn a_request_is_refused_without_a_trace_until_the_sp_are_there() {
+    let input = Some(Phase::PlayerOrReplayInput);
+    for (request, cast) in [(170, 931), (900, 931), (930, 931), (931, 931), (940, 940)] {
+        let mut ops = vec![(180, 0), (request, 2)];
+        ops.sort_unstable();
+        let (mut b, mut control) = (play(&MIRROR, &ops, 160), play(&MIRROR, &[(180, 0)], 160));
+        while b.fixed_frame_cnt() < cast - 1 {
+            for battle in [&mut b, &mut control] {
+                battle.on_tick(|_, _| {});
+            }
+            // Not on the field yet, or short of SP: every tick refuses it and changes nothing.
+            let frame = b.fixed_frame_cnt();
+            assert!(b.trace() == control.trace(), "{request} F{frame}");
+            let costs = [&b, &control].map(|b| b.game().unwrap().cost());
+            assert_eq!(costs[0], costs[1], "{request} F{frame}");
+        }
+        replay::advance_to(&mut b, cast + 60);
+        assert_eq!(casts(&b), [(cast, input)], "{request}");
+    }
+}
+
+#[test]
+fn the_rate_of_the_row_decides_when_the_sp_come() {
+    // At 80 a second two or three come in one tick, and what is above the cost is lost.
+    let rates = [
+        (1., Some(270)),
+        (0.5, Some(360)),
+        (0., None),
+        (80., Some(190)),
+    ];
+    for (increment, cast) in rates {
+        let (_root, data) = row(|level| {
+            (level["spData"]["spCost"], level["spData"]["initSp"]) = (json!(3), json!(0));
+            level["spData"]["increment"] = json!(increment);
+        });
+        let b = play(&data, &[(180, 0), (190, 2)], 600);
+        let seen = b.trace().unwrap().iter().filter_map(|r| match r.event {
+            Event::Skill { sp, .. } => Some((r.frame, sp)),
+            _ => None,
+        });
+        let expected = cast.map(|frame| (frame, 3 << 32));
+        assert_eq!(
+            seen.collect::<Vec<_>>(),
+            Vec::from_iter(expected),
+            "{increment}"
+        );
+    }
 }
