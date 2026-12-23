@@ -444,6 +444,18 @@ impl Unit {
         let searches = !self.stunned() && self.triggers[trigger.0].due(frame);
         Some((ability, searches.then_some(trigger)))
     }
+    /// Entity.baseForceLevel 27B4A7C.
+    pub(crate) fn force_level(&self) -> i32 {
+        Fp::from_raw(self.panel.0[Panel::BASE_FORCE_LEVEL])
+            .round()
+            .as_int()
+    }
+    /// Enemy.massLevel 2B7A954.
+    pub(crate) fn mass_level(&self) -> i32 {
+        Fp::from_raw(self.panel.0[Panel::MASS_LEVEL])
+            .round()
+            .as_int()
+    }
     /// Entity.tauntLevel 27B49F0.
     pub fn taunt(&self) -> i32 {
         Fp::from_raw(self.panel.0[Panel::TAUNT]).round().as_int()

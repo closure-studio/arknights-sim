@@ -20,6 +20,9 @@ mod buff_tests;
 mod heal_tests;
 mod lifecycle;
 mod player;
+mod push;
+#[cfg(test)]
+mod push_tests;
 #[cfg(test)]
 mod recovery_tests;
 mod scheduler;

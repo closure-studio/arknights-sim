@@ -22,7 +22,7 @@ fn admitted_keys_and_first_failures_match_the_census() {
     assert_eq!(
         failures,
         [
-            317, 7, 7, 3, 0, 145, 0, 4, 40, 9, 135, 3, 17, 41, 11, 0, 1, 189, 1187, 0, 0
+            317, 7, 7, 3, 0, 145, 0, 4, 40, 9, 135, 3, 17, 41, 11, 0, 1, 189, 1187, 0, 0, 0
         ]
     );
 }
@@ -92,6 +92,7 @@ const HOLDER: usize = 16;
 const BELOW: usize = 17;
 const CLASSES: usize = 19;
 const SIGNATURE: usize = 18;
+const BODY: usize = 22;
 const DELAY: usize = 6;
 const MOUNT: usize = 15;
 
@@ -343,6 +344,37 @@ fn signature_requires_each_shared_constant_and_a_witnessed_tuple() {
         let mut record = saber();
         record[object][2][slot] = bad;
         rejects_edit(&record, "signature", SIGNATURE);
+    }
+}
+
+#[test]
+fn a_body_that_a_push_would_move_otherwise_is_refused_by_field() {
+    for (slot, bad, field) in [
+        (2, json!(false), "m_Simulated"),
+        (4, json!(true), "m_UseAutoMass"),
+        (6, json!("3f000000"), "m_LinearDrag"),
+        (8, json!("3f800000"), "m_GravityScale"),
+        (10, json!(1), "m_Interpolate"),
+        (13, json!(0), "m_Constraints"),
+    ] {
+        let mut record = saber();
+        record[4][2][slot] = bad;
+        rejects_edit(&record, field, BODY);
+    }
+    let capsule = |r: &Value| {
+        let objects = r.as_array().unwrap();
+        objects.iter().position(|o| o[1] == "CapsuleCollider2D")
+    };
+    for (slot, bad) in [
+        (4, json!(true)),                     // m_IsTrigger
+        (7, json!(["00000000", "00000000"])), // m_Offset
+        (8, json!(["3f800000", "3f800000"])), // m_Size
+        (9, json!(1)),                        // m_Direction
+    ] {
+        let mut record = saber();
+        let index = capsule(&record).unwrap();
+        record[index][2][slot] = bad;
+        rejects_edit(&record, "CapsuleCollider2D", BODY);
     }
 }
 

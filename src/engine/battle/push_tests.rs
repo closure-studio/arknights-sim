@@ -1,0 +1,505 @@
+use super::ability_tests::{SPOT, load};
+use super::buff_tests::stunning;
+use super::side_tests::{advance_until, events, find, start};
+use super::*;
+use crate::engine::{Buff, EnemyState, InstanceId, Panel};
+use crate::math::{Vec2, nds, round4};
+
+const HOUND: &str = "enemy_1000_gopro_2";
+const LEVEL_1: f32 = push::FORCES[4];
+const LEFT: Vec2 = (-1., 0.);
+const RIGHT: Vec2 = (1., 0.);
+const UP: Vec2 = (0., 1.);
+
+/// The first hound of main_01-01, on its start tile at x = 0 and y = 3, before its first update.
+fn hound() -> (BattleController, InstanceId) {
+    let mut b = start(load("main_01-01", &[]));
+    advance_until(&mut b, |b| find(b, HOUND).is_some());
+    let id = find(&b, HOUND).unwrap();
+    assert_eq!(b.enemy(id).map_position(), (0., 3.));
+    (b, id)
+}
+
+/// Puts an enemy at `to`, as the block displacement does, and lets it go.
+pub(super) fn put(b: &mut BattleController, enemy: InstanceId, to: Vec2) {
+    let anyone = b.units().next().unwrap().0;
+    b.enemy_mut(enemy).block(anyone, to);
+    while rounded(b.enemy(enemy).map_position()) != to {
+        b.on_tick(|_, _| {});
+    }
+    b.enemy_mut(enemy).unblock();
+}
+
+/// Enemy.KnockBack along any direction.
+fn knock(b: &mut BattleController, enemy: InstanceId, direction: Vec2, force: f32) {
+    let now = b.fixed_play_time();
+    b.enemy_mut(enemy).push(direction, force, now);
+}
+
+/// The positions after each further update in UNBALANCE, and the state that follows.
+fn slide(b: &mut BattleController, id: InstanceId) -> (Vec<Vec2>, Option<EnemyState>) {
+    let mut path = Vec::new();
+    loop {
+        b.on_tick(|_, _| {});
+        let state = b.enemy(id).state();
+        if state != Some(EnemyState::Unbalance) {
+            return (path, state);
+        }
+        path.push(b.enemy(id).map_position());
+    }
+}
+
+fn rounded((x, y): Vec2) -> Vec2 {
+    (round4(x), round4(y))
+}
+
+#[test]
+fn a_free_push_slides_by_the_native_path() {
+    let (mut b, id) = hound();
+    knock(&mut b, id, RIGHT, LEVEL_1);
+    let (path, next) = slide(&mut b, id);
+    // In ten-thousandths of a tile.
+    let expected = [
+        1445, 2836, 4172, 5454, 6681, 7854, 8972, 10036, 11046, 12001, 12901, 13747, 14539, 15276,
+        15958, 16586, 17160, 17679, 18144, 18554, 18910, 19211, 19458, 19650, 19788, 19871,
+    ];
+    // The world space of the map begins at x = -4.
+    let round_trip = |x: i32| (x as f32 / 1e4 - 4.) + 4.;
+    let bits: Vec<_> = path.iter().map(|p| p.0.to_bits()).collect();
+    assert_eq!(bits, expected.map(|x| round_trip(x).to_bits()));
+    assert!(path.iter().all(|p| p.1 == 3.));
+    // Update 27 finds it slow enough, before the physics, and only the next one walks.
+    assert_eq!(next, Some(EnemyState::Move));
+    assert_eq!(b.enemy(id).map_position(), path[25]);
+    b.on_tick(|_, _| {});
+    assert!(b.enemy(id).map_position().0 > path[25].0);
+}
+
+#[test]
+fn the_body_moves_about_the_centre_of_its_capsule() {
+    let (mut b, id) = hound();
+    put(&mut b, id, (4., 3.5));
+    knock(&mut b, id, UP, LEVEL_1);
+    let (path, _) = slide(&mut b, id);
+    // About its feet it would end at 5.4868.
+    assert_eq!(rounded(path[25]), (4., 5.4871));
+}
+
+/// Spot at (3, 1), looking right, and the hound at (3, 2).
+fn beside_spot() -> (BattleController, InstanceId, InstanceId) {
+    let mut run = load("main_01-01", &[(SPOT, 1, (3, 1), 1)]);
+    run.initial = run.cap;
+    let mut b = start(run);
+    advance_until(&mut b, |b| find(b, HOUND).is_some());
+    let id = find(&b, HOUND).unwrap();
+    let spot = b.operators().next().unwrap().0;
+    put(&mut b, id, (2., 3.));
+    (b, spot, id)
+}
+
+#[test]
+fn the_force_level_less_the_mass_level_picks_the_force() {
+    let (b, spot, id) = beside_spot();
+    // Force level of the buff and of the operator, mass level, end and updates in UNBALANCE.
+    for (force, base, mass, x, updates) in [
+        (1, 0, 3, 2.0849, 5),
+        (1, 0, 2, 2.3737, 11),
+        (2, 0, 2, 3.5623, 23),
+        (0, 1, 0, 3.987, 26),
+        (2, 0, 0, 4.7737, 31),
+        (3, 0, 0, 5.3303, 34),
+        (3, 1, 0, 5.3303, 34),
+    ] {
+        let mut b = b.clone();
+        b.unit_mut(spot).panel.0[Panel::BASE_FORCE_LEVEL] = Fp::from(base).raw_value();
+        b.unit_mut(id).panel.0[Panel::MASS_LEVEL] = Fp::from(mass).raw_value();
+        b.unit_mut(id).left = false;
+        b.push(spot, id, force);
+        assert!(b.unit(id).left, "it faces what pushes it");
+        let (path, _) = slide(&mut b, id);
+        let end = rounded(*path.last().unwrap());
+        assert_eq!(
+            (end, path.len()),
+            ((x, 3.), updates),
+            "{force} {base} {mass}"
+        );
+    }
+}
+
+/// Spot holds the first slime of main_00-01, which has just begun to strike it.
+fn held() -> (BattleController, InstanceId, InstanceId) {
+    let mut b = start(load("main_00-01", &[(SPOT, 160, (2, 6), 1)]));
+    let casts = |b: &BattleController, id| b.unit(id).abilities.iter().any(|a| a.cast.is_some());
+    advance_until(&mut b, |b| {
+        b.enemies()
+            .any(|(id, e)| e.blocker.is_some() && casts(b, id))
+    });
+    let (id, e) = b.enemies().find(|(_, e)| e.blocker.is_some()).unwrap();
+    let spot = e.blocker.unwrap();
+    (b, spot, id)
+}
+
+#[test]
+fn a_push_without_force_changes_nothing() {
+    let (mut b, spot, id) = held();
+    b.unit_mut(id).panel.0[Panel::MASS_LEVEL] = Fp::from(4).raw_value();
+    b.push(spot, id, 1);
+    assert_eq!(b.enemy(id).state(), Some(EnemyState::Combat));
+    assert_eq!(b.enemy(id).blocker, Some(spot));
+    assert!(b.unit(id).abilities.iter().any(|a| a.cast.is_some()));
+}
+
+#[test]
+fn a_push_ends_the_cast_and_the_block_until_it_is_over() {
+    let (mut b, spot, id) = held();
+    // Close to Spot, who keeps it in reach to the end of the push.
+    b.enemy_mut(id).block(spot, (6.1, 2.));
+    while b.enemy(id).map_position() != (6.1, 2.) {
+        b.on_tick(|_, _| {});
+    }
+    let uid = b.instance_uid(id);
+    let hits = |b: &BattleController| {
+        events(b)
+            .filter(|e| matches!(e, Event::Damage { source, .. } if *source == uid))
+            .count()
+    };
+    b.push(spot, id, -1);
+    assert!(events(&b).any(|e| matches!(e, Event::CastEnd { uid: u, reason: 1, .. } if *u == uid)),);
+    let before = hits(&b);
+    let from = b.trace().unwrap().len();
+    while b.enemy(id).state() == Some(EnemyState::Unbalance) {
+        assert!(b.enemy(id).blocker.is_none() && b.character(spot).blocked.is_empty());
+        b.on_tick(|_, _| {});
+    }
+    // Spot has looked for enemies to block meanwhile.
+    let operator = b.instance_uid(spot);
+    let slid = &b.trace().unwrap()[from..];
+    assert!(
+        slid.iter()
+            .any(|r| matches!(r.event, Event::Search { uid, .. } if uid == operator))
+    );
+    advance_until(&mut b, |b| b.enemy(id).blocker.is_some());
+    assert_eq!(hits(&b), before);
+}
+
+#[test]
+fn a_stun_runs_on_during_a_push_and_shows_after_it() {
+    let (mut b, id) = hound();
+    b.on_tick(|_, _| {});
+    let stun = |b: &mut BattleController| {
+        let lifetime = Some(Fp::from_float(2.5));
+        let buff = Buff {
+            lifetime,
+            ..stunning()
+        };
+        b.add_buff(id, None, buff).unwrap();
+    };
+    let free_at = |b: &mut BattleController| {
+        b.on_tick(|_, _| {});
+        advance_until(b, |b| b.enemy(id).state() == Some(EnemyState::Move));
+        b.fixed_frame_cnt()
+    };
+    let mut only_stunned = b.clone();
+    stun(&mut only_stunned);
+    let end = free_at(&mut only_stunned);
+
+    let mut late = b.clone();
+    knock(&mut b, id, RIGHT, LEVEL_1);
+    stun(&mut b);
+    let (path, next) = slide(&mut b, id);
+    assert_eq!((path.len(), next), (26, Some(EnemyState::Stun)));
+    assert_eq!(free_at(&mut b), end);
+
+    // STUN lets it go for a push (2B95850).
+    stun(&mut late);
+    late.on_tick(|_, _| {});
+    assert_eq!(late.enemy(id).state(), Some(EnemyState::Stun));
+    knock(&mut late, id, RIGHT, LEVEL_1);
+    let (path, next) = slide(&mut late, id);
+    assert_eq!((path.len(), next), (26, Some(EnemyState::Stun)));
+}
+
+#[test]
+fn a_second_push_adds_its_speed_and_renews_the_protection() {
+    let (b, id) = hound();
+    let mut faster = b.clone();
+    put(&mut faster, id, (2., 3.));
+    knock(&mut faster, id, RIGHT, push::FORCES[1]);
+    faster.on_tick(|_, _| {});
+    knock(&mut faster, id, RIGHT, push::FORCES[2]);
+    let (path, _) = slide(&mut faster, id);
+    assert_eq!(
+        (rounded(*path.last().unwrap()), path.len()),
+        ((2.7996, 3.), 16)
+    );
+
+    // Two that cancel out leave it where it is, for three updates after the second one.
+    let mut still = b;
+    knock(&mut still, id, RIGHT, LEVEL_1);
+    knock(&mut still, id, LEFT, LEVEL_1);
+    still.on_tick(|_, _| {});
+    knock(&mut still, id, (0., 0.), LEVEL_1);
+    let (path, next) = slide(&mut still, id);
+    assert_eq!(path, [(0., 3.); 3]);
+    assert_eq!(next, Some(EnemyState::Move));
+}
+
+#[test]
+fn a_push_past_a_checkpoint_is_walked_back() {
+    let mut b = start(load("main_00-01", &[]));
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    let id = b.enemies().next().unwrap().0;
+    // Beside the checkpoint (3, 3), whose reach is 0.05.
+    put(&mut b, id, (3.6, 3.2));
+    let next = b.enemy(id).cursor_index();
+    knock(&mut b, id, LEFT, push::FORCES[2]);
+    knock(&mut b, id, LEFT, push::FORCES[1]);
+    let (path, _) = slide(&mut b, id);
+    let (x, _) = *path.last().unwrap();
+    assert!(x < 2.8 && b.enemy(id).cursor_index() == next);
+    advance_until(&mut b, |b| b.enemy(id).cursor_index() > next);
+    let (x, y) = b.enemy(id).map_position();
+    assert!((x - 3.).abs() < 0.1 && (y - 3.).abs() < 0.1);
+}
+
+#[test]
+fn a_push_onto_the_exit_leaves_through_it() {
+    let (mut b, id) = hound();
+    let life = b.game().unwrap().life_point();
+    put(&mut b, id, (7., 3.));
+    knock(&mut b, id, RIGHT, push::FORCES[3]);
+    while b.enemy(id).state().is_some() {
+        assert_eq!(b.enemy(id).state(), Some(EnemyState::Unbalance));
+        b.on_tick(|_, _| {});
+    }
+    assert_eq!(b.game().unwrap().life_point(), life - 1);
+}
+
+#[test]
+fn a_dead_enemy_slides_no_further() {
+    let (mut b, id) = hound();
+    knock(&mut b, id, RIGHT, LEVEL_1);
+    b.on_tick(|_, _| {});
+    let position = b.enemy(id).map_position();
+    b.finish_me(id, Reason::Death);
+    b.on_tick(|_, _| {});
+    assert_eq!(b.enemy(id).map_position(), position);
+}
+
+#[test]
+fn pushed_enemies_pass_through_each_other() {
+    let mut b = start(load("main_00-01", &[]));
+    advance_until(&mut b, |b| b.enemies().count() == 2);
+    let ids: Vec<_> = b.enemies().map(|(id, _)| id).collect();
+    put(&mut b, ids[1], (6.5, 2.));
+    b.add_buff(ids[1], None, stunning()).unwrap();
+    put(&mut b, ids[0], (5.5, 2.));
+    let mut alone = b.clone();
+    alone.finish_me(ids[1], Reason::Death);
+    let stands = b.enemy(ids[1]).map_position();
+    for b in [&mut b, &mut alone] {
+        knock(b, ids[0], RIGHT, LEVEL_1);
+    }
+    let (path, _) = slide(&mut b, ids[0]);
+    assert!(path.last().unwrap().0 > 7.);
+    assert_eq!(path, slide(&mut alone, ids[0]).0);
+    assert_eq!(b.enemy(ids[1]).map_position(), stands);
+}
+
+/// The path of the first `enemy` of `stage`, put at `from` and pushed, in ten-thousandths of a tile.
+fn path_of(
+    (stage, enemy): (&str, &str),
+    from: Vec2,
+    direction: Vec2,
+    force: f32,
+) -> Vec<(i32, i32)> {
+    let mut b = start(load(stage, &[]));
+    advance_until(&mut b, |b| find(b, enemy).is_some());
+    let id = find(&b, enemy).unwrap();
+    put(&mut b, id, from);
+    knock(&mut b, id, nds(direction), force);
+    let whole = |x: f32| (x * 1e4).round() as i32;
+    let (path, next) = slide(&mut b, id);
+    assert_eq!(next, Some(EnemyState::Move));
+    path.into_iter()
+        .map(|(x, y)| (whole(x), whole(y)))
+        .collect()
+}
+
+/// A push by the second skill of Croissant on the tile `source`, from 92-p56a.
+fn captured(at: (&str, &str), from: Vec2, source: Vec2, force: f32) -> Vec<(i32, i32)> {
+    path_of(at, from, (from.0 - source.0, from.1 - source.1), force)
+}
+
+#[test]
+fn a_push_straight_into_a_tile_ends_there() {
+    // Battle 0, F1428: it stops within the fourth update, before it enters the tile (7, 3).
+    let enemy = ("wk_armor_2", "enemy_1029_shdsbr_2");
+    assert_eq!(
+        captured(enemy, (3.0083, 6.), (3., 5.), 400.),
+        [
+            (30094, 61279),
+            (30104, 62503),
+            (30114, 63673),
+            (30117, 63952)
+        ]
+    );
+}
+
+#[test]
+fn a_push_onto_a_corner_is_turned_back() {
+    // Battle 3, F1963: at the lower right corner of the tile (4, 3).
+    let enemy = ("main_01-01", "enemy_1007_slime_2");
+    let expected = [
+        (41887, 32475),
+        (40557, 32881),
+        (39279, 33271),
+        (38053, 33645),
+        (36879, 34003),
+        (35757, 34345),
+        (35735, 34305),
+    ];
+    assert_eq!(captured(enemy, (4.327, 3.2053), (5., 3.), 450.), expected);
+}
+
+#[test]
+fn a_push_between_two_tiles_touches_both() {
+    // Battle 5, F1563: into the tiles (2, 9) and (3, 9).
+    let enemy = ("wk_armor_3", "enemy_1029_shdsbr");
+    let expected = [
+        (78089, 27719),
+        (79428, 27341),
+        (80714, 26978),
+        (81948, 26630),
+        (83129, 26297),
+        (83950, 26037),
+    ];
+    assert_eq!(captured(enemy, (7.6698, 2.8111), (7., 3.), 450.), expected);
+}
+
+#[test]
+fn a_skewed_push_slides_along_an_edge_to_the_next_tile() {
+    // Battle 1, F1454: the friction at the tile (4, 3) takes much of its speed, then it slides along
+    // to the corner of (4, 2), which sends it away.
+    let enemy = ("wk_armor_2", "enemy_1029_shdsbr");
+    let expected = [
+        (28578, 48722),
+        (27607, 48048),
+        (26999, 48048),
+        (26446, 48048),
+        (25947, 48048),
+        (25503, 48048),
+        (25113, 48048),
+        (24796, 48082),
+        (24533, 48110),
+        (24324, 48133),
+        (24169, 48150),
+        (24069, 48161),
+        (24023, 48166),
+    ];
+    assert_eq!(captured(enemy, (2.9653, 4.9688), (3., 5.), 450.), expected);
+}
+
+#[test]
+fn a_push_among_tiles_takes_the_native_path() {
+    // What b2World::Step of libunity makes of them, run in an emulator that repeats every update of
+    // 92-p56a. They show what the pushes there leave open; the last six begin inside of a tile.
+    let hound = |from, direction, force, expected: &[(i32, i32)]| {
+        let path = path_of(("main_01-01", HOUND), from, direction, force);
+        assert_eq!(&path[..expected.len()], expected, "{from:?} {direction:?}");
+    };
+    hound(
+        (2.3, 3.1),
+        (1., -2.),
+        580.,
+        &[(23840, 29320), (24525, 28048)],
+    );
+    // Two tiles at once, in the order of their contacts.
+    hound(
+        (4.65, 0.75),
+        (-1., -1.),
+        200.,
+        &[(46067, 7067), (46081, 6845), (46092, 6677)],
+    );
+    hound(
+        (1.3, 3.1),
+        (-1., -2.),
+        450.,
+        &[
+            (12354, 29707),
+            (11732, 28463),
+            (11407, 28044),
+            (11342, 28045),
+        ],
+    );
+    hound((5.4, 0.45), (1., 0.), 450., &[(53982, 4500), (53970, 4500)]);
+    hound(
+        (4.8, 1.3),
+        (3., 1.),
+        580.,
+        &[
+            (49782, 13594),
+            (51513, 14171),
+            (53192, 14731),
+            (53950, 15013),
+        ],
+    );
+    // A corner meets the side of the capsule.
+    hound(
+        (5.4, 1.45),
+        (-3., 1.),
+        450.,
+        &[
+            (52629, 14957),
+            (51309, 15397),
+            (50041, 15820),
+            (48825, 16225),
+            (47660, 16613),
+            (46547, 16984),
+            (46050, 17183),
+        ],
+    );
+    hound(
+        (1.65, -0.25),
+        (2., -1.),
+        200.,
+        &[(15926, -2555), (15926, -2555)],
+    );
+    hound(
+        (0.47, 0.65),
+        (-1., -3.),
+        200.,
+        &[(6042, 5997), (6049, 6134)],
+    );
+    // A tile is met 0.1 ahead of the capsule.
+    hound((2.8, 0.3), (-1., 1.), 580., &[(25926, 3950), (25926, 3950)]);
+    // An update begins with the impulses of the last one, each kept by the features that touch.
+    hound(
+        (0.4, 0.45),
+        (-1., -3.),
+        580.,
+        &[(5926, 2405), (5926, 1390), (5926, 905)],
+    );
+    hound(
+        (3.4, 2.45),
+        (-1., 3.),
+        580.,
+        &[(34074, 26045), (34074, 27535), (34074, 29484)],
+    );
+    hound(
+        (2.47, -0.35),
+        (-1., 1.),
+        580.,
+        &[(24074, -2703), (24074, -2703)],
+    );
+}
+
+#[test]
+fn a_kinematic_body_takes_no_impulse() {
+    let mut b = start(load("main_00-04", &[]));
+    advance_until(&mut b, |b| b.enemies().any(|(_, e)| !e.ground));
+    let id = b.enemies().find(|(_, e)| !e.ground).unwrap().0;
+    let position = b.enemy(id).map_position();
+    knock(&mut b, id, RIGHT, LEVEL_1);
+    assert_eq!(slide(&mut b, id).0, [position; 3]);
+}

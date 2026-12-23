@@ -1,9 +1,13 @@
 use super::ability_tests::{SPOT, load};
+use super::push_tests::put;
 use super::recovery_tests::{gains, hurt};
 use super::side_tests::{advance_until, start};
 use super::*;
-use crate::engine::{Attribute, Buff, Flag, InstanceId, Modifier, Operation, Panel, TickEvent};
+use crate::engine::{
+    Attribute, Buff, EnemyState, Flag, InstanceId, Modifier, Operation, Panel, TickEvent,
+};
 use crate::entity::DamageType;
+use crate::math::nds;
 use Attribute::*;
 use Operation::*;
 
@@ -1351,6 +1355,83 @@ fn a_block_that_begins_or_ends_finishes_the_ended_buffs_of_both() {
     };
     assert_eq!(ends(&b, slime, Reason::Death), [1, 0]);
     assert_eq!(ends(&b, spot, Reason::Withdraw), [0, 1]);
+}
+
+#[test]
+fn a_push_and_its_end_finish_the_ended_buffs_of_the_enemy() {
+    // A slime on its way to Spot, who neither blocks nor strikes it yet.
+    let mut run = load("main_00-01", &[(SPOT, 1, (3, 3), 1)]);
+    run.initial = run.cap;
+    let mut b = start(run);
+    let near = |b: &BattleController| b.enemies().any(|(_, e)| e.map_position().0 < 6.);
+    advance_until(&mut b, near);
+    let spot = b.operators().next().unwrap().0;
+    let id = b.enemies().next().unwrap().0;
+    let hurt = |b: &mut BattleController| {
+        b.unit_mut(id).hp = Fp::from(10);
+        slow_down(b, id);
+    };
+    // OnOwnerAbnormalFlagDirty 276CFB8, for the BLOCK_FREE that UNBALANCE adds.
+    let mut begins = b.clone();
+    hurt(&mut begins);
+    run_for(&mut begins, 20);
+    speed_up(&mut begins, id);
+    let from = begins.trace().unwrap().len();
+    begins.push(spot, id, 1);
+    assert_eq!(paid(&begins, from, [id]), [1]);
+
+    // The ended buffs of the next update finish before the others tick, as at the end of the birth.
+    let slides = |b: &BattleController| b.enemy(id).state() == Some(EnemyState::Unbalance);
+    let wound = |b: &mut BattleController| {
+        hurt(b);
+        let max = doubled(b, id, 21);
+        add(b, id, max);
+    };
+    let halves = |b: &mut BattleController| {
+        speed_up(b, id);
+        let (before, max) = (b.unit(id).hp.as_float(), b.unit(id).max_hp().as_float());
+        run_for(b, 1);
+        assert_eq!(b.unit(id).max_hp().as_float() * 2., max);
+        b.unit(id).hp.as_float() == (before + 1.) / 2.
+    };
+    // OnCollideWithHighLand 276D82C: along the tiles below, but not beside low tiles, nor in the air,
+    // nor without a push.
+    let down = |down: f32| Some((1., -down));
+    for (y, push, ground, finishes) in [
+        (1.9, down(0.3), true, true),
+        (2.45, down(0.), true, false),
+        (1.9, down(0.3), false, false),
+        (1.8, None, true, false),
+    ] {
+        let mut b = b.clone();
+        put(&mut b, id, (6.5, y));
+        b.enemy_mut(id).ground = ground;
+        if push.is_none() {
+            b.add_buff(id, None, stunning()).unwrap();
+        }
+        wound(&mut b);
+        run_for(&mut b, 15);
+        if let Some(direction) = push {
+            let now = b.fixed_play_time();
+            b.enemy_mut(id).push(nds(direction), 450., now);
+        }
+        run_for(&mut b, 6);
+        assert_eq!(halves(&mut b), finishes, "{y} {push:?} {ground}");
+        assert_eq!(slides(&b), push.is_some());
+    }
+    // OnBeforeExitUnbalancedState 276DBE0.
+    b.push(spot, id, 1);
+    let mut ahead = b.clone();
+    advance_until(&mut ahead, |b| !slides(b));
+    let end = ahead.fixed_frame_cnt();
+    while b.fixed_frame_cnt() < end - 22 {
+        run_for(&mut b, 1);
+    }
+    wound(&mut b);
+    run_for(&mut b, 21);
+    assert!(slides(&b));
+    assert!(halves(&mut b));
+    assert!(!slides(&b));
 }
 
 #[test]

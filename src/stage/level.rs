@@ -686,13 +686,20 @@ fn tile_map(field: Field<'_>, prefabs: &PrefabData) -> Result<TileMap> {
         let f = tile.get("passableMask")?;
         let mask = f.int()?;
         f.require((0..=3).contains(&mask), "require passable mask 0 through 3")?;
+        let height = tile.get("heightType")?;
+        let highland = height.int()?;
+        height.require(
+            (0..=1).contains(&highland),
+            "require ground (0) or highland (1)",
+        )?;
         let conditions = tile.optional("advancedBuildableMask");
         tiles.push(Tile {
             passable: mask as u8,
+            highland: highland == 1,
             conditions: conditions.map_or(Ok(0), |f| f.int())?,
         });
-        // A run with a squad reads them for the tiles of its operations.
-        tile.ignore(&["heightType", "buildableType"]);
+        // A run with a squad reads it for the tiles of its operations.
+        tile.ignore(&["buildableType"]);
         tile.close()?;
     }
     let grid = o.get("map")?;

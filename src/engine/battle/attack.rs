@@ -71,15 +71,23 @@ impl BattleController {
         let searches = e.state() == Some(EnemyState::Move) && e.blocker.is_none();
         let attack = searches.then(|| self.find_attack(id)).flatten();
         let attack = attack.and_then(|(ability, target)| Some((ability, target?)));
-        let dt = self.delta_play_time_fp();
+        let (now, dt) = (self.fixed_play_time(), self.delta_play_time_fp());
         let (stage, enemy) = self.stage_and_enemy(id);
-        let transition = enemy.tick_state(stage, dt, attack.is_some());
+        let beside = enemy.beside_highland(&stage.map);
+        let transition = enemy.tick_state(stage, (now, dt), attack.is_some());
         if let Some(change) = transition {
+            // OnBeforeExitUnbalancedState 276DBE0.
+            if change.0 == EnemyState::Unbalance as i32 {
+                self.finish_buffs(id);
+            }
             // As the exits of ATTACK and COMBAT do (2B92DB4–E2C, 2B95448–CC).
             if change.1 == EnemyState::Stun as i32 {
                 self.interrupt(id);
             }
             self.change_state(id, change);
+        } else if beside {
+            // OnCollideWithHighLand 276D82C, which no buff here listens to.
+            self.finish_buffs(id);
         }
         if let Some((ability, target)) = attack {
             self.cast(id, ability, target, true);
@@ -90,7 +98,7 @@ impl BattleController {
         self.tick_entity(id);
         // 2B8D5D8.
         if self.valid_target(id) {
-            if self.unit(id).has(Flag::BlockFree) {
+            if self.enemy(id).block_free() {
                 self.release(id);
             }
             let (stage, enemy) = self.stage_and_enemy(id);

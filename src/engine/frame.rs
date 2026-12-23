@@ -83,8 +83,9 @@ impl BattleController {
             self.replay_operations();
         }
         callback(self, TickEvent::Phase(Phase::PhysicsAndDialog));
+        let dt = self.delta_play_time();
         if let Some((stage, objects)) = self.stage_and_objects() {
-            objects.write_back_positions(stage.map.anchor());
+            objects.simulate_physics(&stage.map, dt);
             self.enter_auras();
         }
         callback(self, TickEvent::Phase(Phase::CoroutineSimulateTick));

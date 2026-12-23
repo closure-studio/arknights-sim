@@ -1,5 +1,5 @@
-use super::prefab::{Component, Enemy, Hierarchy, Kind, Node, Prefab};
-use crate::entity::BattleSide;
+use super::prefab::{Component, Enemy, Hierarchy, Kind, Node, Prefab, Rigidbody};
+use crate::entity::{BattleSide, Capsule};
 use std::collections::BTreeSet;
 
 // Signed zeros distinguish signatures, unlike the identity checks on transforms.
@@ -9,6 +9,15 @@ const REPLAYED_SIGNATURES: [[u32; 6]; 4] = [
     [0x41000000, 0x41200000, 0, 0xbe4e6450, 0, 0],
     [0x41000000, 0x41200000, 0x3c23d70a, 0xbe4ccccd, 0, 0],
     [0x41a00000, 0x42c80000, 0, 0, 0x3f99999a, 1],
+];
+/// The y of the offset and of the size of each capsule, then those of the centres of its caps and of
+/// the centre of mass it gives its body: CapsuleCollider2D.Create, b2CapsuleShape::ComputeMass and
+/// b2Body::ResetMassData (libunity 57A598, 58A340, 58C800) at the density 1 of a body without
+/// automatic mass (56EB10).
+const CAPSULES: [[u32; 5]; 3] = [
+    [0xbdccccd0, 0x3eccccce, 0xbe4cccd0, 0xb2000000, 0xbdccccd0],
+    [0xbdce6450, 0x3ecd988e, 0xbe4e6450, 0xb2000000, 0xbdce6450],
+    [0xbdcccccd, 0x3ecccccd, 0xbe4cccce, 0, 0xbdccccce],
 ];
 const REPLAYED_CLASSES: [&str; 23] = [
     "CapsuleCollider2D",
@@ -49,7 +58,7 @@ const WITNESSED_TILES: [&str; 9] = [
 ];
 
 /// Enemy admission rules in check order. A rejection names its first failing rule by 1-based id.
-pub const ADMISSION_RULES: [&str; 21] = [
+pub const ADMISSION_RULES: [&str; 22] = [
     "require Enemy and MoveController only",
     "require CircleCollider2D and Rigidbody2D only",
     "root must be active",
@@ -71,6 +80,7 @@ pub const ADMISSION_RULES: [&str; 21] = [
     "require replayed component classes only",
     "initial battle side must be enemy",
     "require default block mask, ignoreBlockMode and block condition",
+    "require a body that a push moves by its velocity alone, with one known capsule if it is dynamic",
 ];
 
 pub(super) struct Rejection {
@@ -89,10 +99,12 @@ pub(super) fn tile(key: &str, h: &Hierarchy<'_>) -> Result<(), &'static str> {
     let mut others = h.components.values().filter(|c| c.name != "Transform");
     let base = matches!(
         others.next().map(|c| &c.kind),
-        Some(Kind::Tile { key: k, height: 0, offset: 0 }) if *k == key
+        Some(Kind::Tile { key: k, height: 0, offset: 0, forced_collider: 0 }) if *k == key
     );
     if h.nodes.len() != 1 || !base || others.next().is_some() {
-        return Err("require a single base Tile with matching key and zero heights");
+        return Err(
+            "require a single base Tile with matching key, zero heights and no forced collider",
+        );
     }
     if !WITNESSED_TILES.contains(&key) {
         return Err("require a tile key witnessed at runtime");
@@ -105,8 +117,7 @@ struct Root<'a> {
     steering: u32,
     force: u32,
     width: u32,
-    body: i32,
-    mass: u32,
+    body: &'a Rigidbody,
     radius: u32,
     trigger: bool,
 }
@@ -144,7 +155,7 @@ fn root<'a>(h: &'a Hierarchy<'_>) -> Result<Root<'a>, Rejection> {
             ..
         },
         Component {
-            kind: Kind::Rigidbody2D { body, mass },
+            kind: Kind::Rigidbody2D(body),
             ..
         },
     ] = native.as_slice()
@@ -156,14 +167,14 @@ fn root<'a>(h: &'a Hierarchy<'_>) -> Result<Root<'a>, Rejection> {
         steering: *steering,
         force: *force,
         width: *width,
-        body: *body,
-        mass: *mass,
+        body,
         radius: *radius,
         trigger: *trigger,
     })
 }
 
 const ONE: u32 = 0x3f800000;
+const DYNAMIC: i32 = 0;
 
 fn rotation([x, y, z, w]: [u32; 4]) -> bool {
     [x, y, z].map(f32::from_bits) == [0.; 3] && w == ONE
@@ -246,11 +257,52 @@ fn mount<'a>(h: &'a Hierarchy<'a>, unit: &Enemy) -> Result<Mount<'a>, Rejection>
     Ok(chain)
 }
 
-fn signature(r: &Root<'_>, [x, y, _]: [u32; 3]) -> Result<Prefab, Rejection> {
-    let signature = [r.steering, r.force, x, y, r.unit.height, r.body as u32];
+/// The one solid collider of a dynamic body, a capsule of 0.2 by about 0.4 at the root
+/// (Enemy._InitPhysics 2B8CA10-44 takes the first that is no trigger).
+fn capsule(h: &Hierarchy<'_>) -> Option<Capsule> {
+    let mut solids = h.components.values().filter(|c| {
+        matches!(
+            c.kind,
+            Kind::CapsuleCollider2D { trigger: false, .. }
+                | Kind::CircleCollider2D { trigger: false, .. }
+        )
+    });
+    let (Some(solid), None) = (solids.next(), solids.next()) else {
+        return None;
+    };
+    let Kind::CapsuleCollider2D {
+        offset: [0, y],
+        size: [0x3e4ccccd, height],
+        direction: 0,
+        ..
+    } = solid.kind
+    else {
+        return None;
+    };
+    let body = |n: usize| {
+        let mut own = h.components.values().filter(|c| c.owner == n);
+        own.any(|c| matches!(c.kind, Kind::Rigidbody2D(_)))
+    };
+    let placed = h.chain(solid.owner).take_while(|&n| n != 0).all(|n| {
+        let node = &h.nodes[n];
+        let at_root = node.position.map(f32::from_bits) == [0.; 3] && identity(node);
+        node.active && at_root && !body(n)
+    });
+    let known = CAPSULES.iter().find(|c| c[..2] == [y, height])?;
+    let [offset, _, low, high, centre] = known.map(f32::from_bits);
+    placed.then_some(Capsule {
+        offset,
+        ends: [low, high],
+        centre,
+    })
+}
+
+fn signature(h: &Hierarchy<'_>, r: &Root<'_>, [x, y, _]: [u32; 3]) -> Result<Prefab, Rejection> {
+    let body = r.body;
+    let signature = [r.steering, r.force, x, y, r.unit.height, body.kind as u32];
     if r.width != 0x3e4ccccd
         || r.unit.block != 1
-        || r.mass != ONE
+        || body.mass != ONE
         || r.radius != 0x3dcccccd
         || !r.trigger
         || !REPLAYED_SIGNATURES.contains(&signature)
@@ -264,6 +316,7 @@ fn signature(r: &Root<'_>, [x, y, _]: [u32; 3]) -> Result<Prefab, Rejection> {
         max_steering_force: f32::from_bits(r.force),
         half_body_width: f32::from_bits(r.width),
         holder: (f32::from_bits(x), f32::from_bits(y)),
+        capsule: capsule(h),
     })
 }
 
@@ -271,7 +324,7 @@ pub(super) fn enemy(h: &Hierarchy<'_>) -> Result<Prefab, Rejection> {
     let r = root(h)?;
     birth(&h.nodes[0], r.unit)?;
     let chain = mount(h, r.unit)?;
-    let prefab = signature(&r, chain[0].position)?;
+    let prefab = signature(h, &r, chain[0].position)?;
     let classes: BTreeSet<_> = h.components.values().map(|c| c.name).collect();
     if let Some(class) = classes.iter().find(|c| !REPLAYED_CLASSES.contains(c)) {
         return Err(reject(&format!("components {class}"), 19));
@@ -287,6 +340,24 @@ pub(super) fn enemy(h: &Hierarchy<'_>) -> Result<Prefab, Rejection> {
         if !passes {
             return Err(reject(column, 21));
         }
+    }
+    // Once pushed, only its velocity moves the body: b2Island::Solve (libunity 58DDCC) applies the
+    // drag and the gravity, constraint 4 freezes the rotation, and an interpolated body does not
+    // take every stored position (SyncTransforms 560FA8-1014).
+    for (passes, column) in [
+        (r.body.simulated, "m_Simulated"),
+        (!r.body.auto_mass, "m_UseAutoMass"),
+        (r.body.drag == 0, "m_LinearDrag"),
+        (r.body.gravity == 0, "m_GravityScale"),
+        (r.body.interpolate == 0, "m_Interpolate"),
+        (r.body.constraints == 4, "m_Constraints"),
+    ] {
+        if !passes {
+            return Err(reject(column, 22));
+        }
+    }
+    if (r.body.kind == DYNAMIC) != prefab.capsule.is_some() {
+        return Err(reject("CapsuleCollider2D", 22));
     }
     Ok(prefab)
 }
