@@ -114,6 +114,7 @@ fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Result<Entry<'a>> {
 mod animation;
 mod combat;
 mod modes;
+mod search;
 use combat::FighterData;
 pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
@@ -609,6 +610,13 @@ pub(super) struct Hierarchy<'a> {
     ids: HashMap<i64, usize>,
     pub nodes: Vec<Node<'a>>,
     pub components: BTreeMap<usize, Component<'a>>,
+}
+
+impl Hierarchy<'_> {
+    /// The GameObject `node` and those above it.
+    fn chain(&self, node: usize) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(Some(node), |&n| self.nodes[n].parent)
+    }
 }
 
 struct PrefabObject<'a> {

@@ -1,25 +1,15 @@
 use super::animation::Animations;
+use super::search::search;
 use super::*;
 use crate::engine::{Fp, Panel};
 use crate::entity::{
     AbilityData, AbilityId, Attack, Body, Clip, Combat, DamageType, Graphic, Hit, Mode, ModeEntry,
-    Muzzle, Order, Parabola, Reach, Refusal, Rules, Selector, Shot, TargetSide, TriggerId,
+    Muzzle, Parabola, Reach, Refusal, Rules, Selector, Shot, TriggerId,
 };
-use crate::math::EPS;
 use std::sync::Arc;
 
 pub(super) type Problem = (&'static str, &'static str);
 
-// Projectile key, operator-owned, and what it does.
-const PROJECTILES: &[(&str, bool, DamageType)] = &[
-    ("projectile_arrow", true, DamageType::Physical),
-    ("projectile_magic_ball", true, DamageType::Arts),
-    ("projectile_spot", true, DamageType::Heal),
-    ("projectile_crossbow", false, DamageType::Physical),
-    ("projectile_mocock", false, DamageType::Physical),
-    ("projectile_enemy_magic_ball", false, DamageType::Arts),
-    ("projectile_lunmag", false, DamageType::Arts),
-];
 pub(super) type Flight = std::result::Result<(f32, Option<Parabola>), Problem>;
 #[derive(Default)]
 pub(super) struct FighterData {
@@ -74,21 +64,28 @@ pub(in crate::stage) struct Loaded {
     attack: Option<(i64, AbilityData)>,
     search: Option<(i64, Rules)>,
 }
+/// The ability classes that a slot may hold.
+#[derive(Clone, Copy)]
+pub(super) enum Class {
+    MeleeAttack,
+    RangedAttack,
+    RangedHeal,
+    EmptyAnimatedAbility,
+}
 struct Slotted {
     slot: &'static str,
     path_id: i64,
     basic: Basic,
 }
 struct Basic {
+    class: Class,
     /// `None` plays nothing.
     play: std::result::Result<Option<Play>, Problem>,
     interrupt_on_detach: bool,
     /// `_endAnimKey`; empty for none.
     end: std::result::Result<String, Problem>,
     escape: Fp,
-    projectile: Option<&'static str>,
-    /// `None` for EmptyAnimatedAbility, whose event has no actions (3015D18, 3015C98).
-    damage: Option<DamageType>,
+    projectile: Option<(&'static str, DamageType)>,
 }
 /// The animation keys an ability plays, and its `_maxAnimScale`.
 struct Play {
@@ -111,7 +108,7 @@ impl Slot<'_, '_> {
         }
         Ok(())
     }
-    fn text(
+    pub(super) fn text(
         &self,
         name: &'static str,
         text: &str,
@@ -120,7 +117,7 @@ impl Slot<'_, '_> {
         let same = self.value(name).is_some_and(|v| *v == text);
         same.then_some(()).ok_or((name, rule))
     }
-    fn flags(&self, fields: &[(&'static str, i32)]) -> std::result::Result<(), Problem> {
+    pub(super) fn flags(&self, fields: &[(&'static str, i32)]) -> std::result::Result<(), Problem> {
         for &(name, v) in fields {
             if !self.value(name).is_some_and(|x| *x == v) {
                 return Err((
@@ -241,6 +238,7 @@ impl Play {
     fn read(
         h: &Hierarchy<'_>,
         c: &Component<'_>,
+        class: Class,
         character: bool,
         own_cap: f32,
     ) -> std::result::Result<Option<Self>, Problem> {
@@ -259,7 +257,7 @@ impl Play {
                 "require no other animation than _animKey",
             )?;
             let key = text(&c.data, "_animKey");
-            if c.name == EMPTY && key.as_deref() == Some("") {
+            if matches!(class, Class::EmptyAnimatedAbility) && key.as_deref() == Some("") {
                 return Ok(None);
             }
             let rule = "require an animation key, or NoPreOneshotAnimation on an enemy";
@@ -312,6 +310,7 @@ impl Basic {
     fn read(
         h: &Hierarchy<'_>,
         c: &Component<'_>,
+        class: Class,
         character: bool,
     ) -> std::result::Result<Self, Problem> {
         let d = &c.data;
@@ -336,9 +335,27 @@ impl Basic {
         if d.value("_selector").is_none_or(|s| s[1] != 0) {
             return Err(("_selector", "require null"));
         }
+        // Of several problems, one of these comes after those of the class's own fields and before
+        // those of its hit.
+        let shared = cap(d).and_then(|cap| {
+            let detach = "_interruptAbilityOnDetach";
+            let flag = d.flag(detach).map_err(|_| (detach, "require a flag"))?;
+            Ok((cap, flag != 0))
+        });
         let mut escape = Fp::from(0);
-        match c.name {
-            HEAL => {
+        let projectile = match class {
+            Class::MeleeAttack => {
+                attack(d)?;
+                shared?;
+                d.flags(&[("_damageType", 1)])?;
+                None
+            }
+            Class::RangedAttack => {
+                attack(d)?;
+                shared?;
+                Some(ranged(d, character)?)
+            }
+            Class::RangedHeal => {
                 d.flags(&[
                     ("_selectTargetSource", 2),
                     ("_isCont", 0),
@@ -353,47 +370,29 @@ impl Basic {
                 let time = time.filter(|v| (0.0..2147483648.).contains(v));
                 let rule = "require nonnegative FP-representable seconds";
                 escape = Fp::from_float(time.ok_or(("_escapeTime", rule))?);
+                shared?;
+                let known = [("projectile_spot", DamageType::Heal)];
+                Some(projectile(d, &[], &known, "require projectile_spot")?)
             }
-            EMPTY => {
+            Class::EmptyAnimatedAbility => {
                 d.zeroes(&["_escapeTime", "_preDelay"])?;
                 // Without a selector both sources leave only the input target (2694688).
                 let source = d.value("_selectTargetSource");
                 if !source.is_some_and(|s| *s == 1 || *s == 2) {
                     return Err(("_selectTargetSource", "require 1 or 2"));
                 }
+                None
             }
-            _ => {
-                d.flags(&[
-                    ("_attackType", 1),
-                    ("_elementDamageType", 0),
-                    ("_selectTargetSource", 2),
-                    ("_extraDamageType", 0),
-                    ("_useDynamicAttackType", 0),
-                ])?;
-                d.zeroes(&["_escapeTime", "_preDelay", "_epDamageRatio"])?;
-                if d.bits("_atkScale").ok() != Some(1f32.to_bits()) {
-                    return Err(("_atkScale", "require 1"));
-                }
-            }
-        }
-        let detach = "_interruptAbilityOnDetach";
-        let mut basic = Self {
-            play: Play::read(h, c, character, cap(d)?),
-            interrupt_on_detach: d.flag(detach).map_err(|_| (detach, "require a flag"))? != 0,
+        };
+        let (own_cap, interrupt_on_detach) = shared?;
+        Ok(Self {
+            class,
+            play: Play::read(h, c, class, character, own_cap),
+            interrupt_on_detach,
             end: end_key(d),
             escape,
-            projectile: None,
-            damage: (c.name == MELEE).then_some(DamageType::Physical),
-        };
-        if [RANGED, HEAL].contains(&c.name) {
-            basic.projectile(d, character, c.name == HEAL)?;
-        }
-        match basic.damage {
-            Some(DamageType::Physical) => d.flags(&[("_damageType", 1)])?,
-            Some(DamageType::Arts) => d.flags(&[("_damageType", 2)])?,
-            Some(DamageType::Heal) | None => (),
-        }
-        Ok(basic)
+            projectile,
+        })
     }
 
     /// What a run with a squad plays.
@@ -409,221 +408,78 @@ impl Basic {
         animations.check_end("_endAnim", &play.end)?;
         Ok(Some(play))
     }
-
-    fn projectile(
-        &mut self,
-        d: &Slot<'_, '_>,
-        character: bool,
-        heals: bool,
-    ) -> std::result::Result<(), Problem> {
-        d.flags(&[("_mountPointType", 2), ("_useCachedAtkOnly", 0)])?;
-        if !heals {
-            d.flags(&[
-                ("_waitForProjectileInvalid", 0),
-                ("_projectileDestination", 0),
-                ("_useMountGroup", 0),
-                ("_transferSource", 0),
-                ("_fireAttackFinishWhenProjectileInvalid", 0),
-            ])?;
-        }
-        let key = d.value("_projectileKey").and_then(Value::as_str);
-        let rule = if heals {
-            "require projectile_spot"
-        } else if character {
-            "require projectile_arrow or projectile_magic_ball"
-        } else {
-            "require projectile_crossbow, projectile_mocock, projectile_enemy_magic_ball or projectile_lunmag"
-        };
-        let &(key, _, damage) = PROJECTILES
-            .iter()
-            .find(|&&(k, operator, damage)| {
-                Some(k) == key && operator == character && (damage == DamageType::Heal) == heals
-            })
-            .ok_or(("_projectileKey", rule))?;
-        self.projectile = Some(key);
-        self.damage = Some(damage);
-        Ok(())
-    }
 }
 
-const MELEE: &str = "Torappu.Battle.Abilities.MeleeAttack";
-const RANGED: &str = "Torappu.Battle.Abilities.RangedAttack";
-const HEAL: &str = "Torappu.Battle.Abilities.RangedHeal";
-const EMPTY: &str = "Torappu.Battle.Abilities.EmptyAnimatedAbility";
-
-const ADVANCED: &str = "Torappu.Battle.AdvancedSelector";
-const BLOCKED_OR_ADVANCED: &str = "Torappu.Battle.BlockedOrAdvancedSelector";
-const SECONDARY_FILTER: &str = "Torappu.Battle.SecondaryFilterAdvancedSelector";
-
-/// The trigger and the rules of its selector. Not checked are the fields that native reads only
-/// under one that must be zero here: `_abnormalFlag` and `_abnormalCombo` (2B256B8),
-/// `_professionMask`, `_excludeAbnormalFlag` (2B25754) and `_unitTypeMask` (2B25610), and with
-/// `_secondaryFilter` 0 also `_filterTag`, `_buffKey` and `_buffKeyPairs` (2B19BE4).
-/// Native lets any ability have any side and order; here a heal needs those of a heal and an
-/// attack those of an attack.
-fn search(
-    h: &Hierarchy<'_>,
-    mode: &UnitMode,
-    character: bool,
-    heals: bool,
-) -> std::result::Result<(i64, Rules), Problem> {
-    let trigger = mode
-        .trigger
-        .as_ref()
-        .filter(|t| t.class == "Torappu.Battle.SelectorTrigger")
-        .ok_or(("class", "require SelectorTrigger"))?;
-    let component = |id: i64| &h.components[&h.ids[&id]];
-    // It searches on below the object of a mode that is off, once it has awoken.
-    awakes(h, component(trigger.path_id).owner)?;
-    component(trigger.path_id).data.flags(&[
-        ("_keepTarget", 0),
-        ("_minTargetNum", 1),
-        ("_overrideSearchTargetTick", -1),
-    ])?;
-    let classes = [ADVANCED, BLOCKED_OR_ADVANCED, SECONDARY_FILTER];
-    let selector = trigger.selector.as_ref();
-    let selector = selector.filter(|s| classes.contains(&&*s.class)).ok_or((
-        "selector",
-        "require AdvancedSelector, BlockedOrAdvancedSelector or SecondaryFilterAdvancedSelector",
-    ))?;
-    let selector = component(selector.path_id);
-    let d = &selector.data;
-    let (side, target_side, order, post_filter) = if heals {
-        (TargetSide::Same, 1, Order::LowestHpRatio, 3)
-    } else {
-        (TargetSide::Opposite, 2, Order::Hatred, 4)
-    };
+/// The fields that MeleeAttack and RangedAttack share.
+fn attack(d: &Slot<'_, '_>) -> std::result::Result<(), Problem> {
     d.flags(&[
-        ("_targetSide", target_side),
-        ("_targetCategory", 1),
-        ("_postFilter", post_filter),
-        ("_limitTargetNum", 1),
-        ("_maxNum", 1),
-        ("_ignoreTargetFree", 0),
-        ("_onlyIgnoreSomeOfTargetFreeCase", 0),
-        ("_ignoreMotionMode", 0),
-        ("_ignoreHitRange", 0),
-        ("_forceIgnoreCamouflage", 0),
-        ("_sortByTauntAtLast", 0),
-        ("_ignoreAllyTargetFree", 0),
-        ("_ignoreHealFree", 0),
-        ("_needProfessionMask", 0),
-        ("_excludeSomeAbnormalFlags", 0),
-        ("_checkUnitType", 0),
-        ("_excludeOwner", 0),
-        ("_abilityInputTargetAsSortSource", 0),
+        ("_attackType", 1),
+        ("_elementDamageType", 0),
+        ("_selectTargetSource", 2),
+        ("_extraDamageType", 0),
+        ("_useDynamicAttackType", 0),
     ])?;
-    let motion = d.value("_targetMotion");
-    if !motion.is_some_and(|m| *m == 1 || *m == 3) {
-        return Err(("_targetMotion", "require ground (1) or all (3)"));
-    }
-    // The board that may hold another number under this key is empty (2AB6D24).
-    d.text("_maxTargetKey", "max_target", "require max_target")?;
-    d.text("_maxTargetExtraKey", "", "require an empty string")?;
-    let hooked = d.value("_targetOptionHookedKeys").and_then(Value::as_array);
-    if !hooked.is_some_and(Vec::is_empty) {
-        return Err(("_targetOptionHookedKeys", "require an empty list"));
-    }
-    let blocked_first = selector.name == BLOCKED_OR_ADVANCED;
-    if blocked_first {
-        d.flags(&[
-            ("_limitedMaxTargetNumToBlockedCnt", 0),
-            ("_allowZeroBlockCntLimit", 0),
-        ])?;
-    }
-    let air_first = selector.name == SECONDARY_FILTER;
-    if air_first {
-        d.flags(&[
-            ("_secondaryFilter", 0),
-            ("_withoutThisBuff", 0),
-            ("_filterBuffSource", 0),
-        ])?;
-        let tile = "_excludeEnemyInRootTileAtFirst";
-        d.text(tile, "", "require an empty string")?;
-    }
-    range(h, selector.owner, character)?;
-    let rules = Rules {
-        blocked_first,
-        side,
-        ground_only: motion.is_some_and(|m| *m == 1),
-        air_first,
-        order,
-    };
-    Ok((trigger.path_id, rules))
-}
-
-/// The GameObject `node` and those above it.
-fn chain<'a>(h: &'a Hierarchy<'_>, node: usize) -> impl Iterator<Item = usize> + 'a {
-    std::iter::successors(Some(node), |&n| h.nodes[n].parent)
-}
-
-/// The range that a selector binds on its own GameObject (RangeSelector.Awake 2B18FF4) must be the
-/// one whose size comes from the tables: an operator's from `rangeId`, an enemy's from
-/// `rangeRadius`. The search takes that size as it is, so nothing else may shape it.
-fn range(h: &Hierarchy<'_>, owner: usize, character: bool) -> std::result::Result<(), Problem> {
-    let (class, rule) = if character {
-        let rule = "require AutoLoadBoxRange and no other range";
-        ("Torappu.Battle.AutoLoadBoxRange", rule)
-    } else {
-        let rule = "require CircleRange and no other range";
-        ("Torappu.Battle.CircleRange", rule)
-    };
-    let components = || h.components.values();
-    let mut ranges = components().filter(|c| c.owner == owner && modes::is_range(c.name));
-    let d = match (ranges.next(), ranges.next()) {
-        (Some(c), None) if c.name == class => &c.data,
-        _ => return Err(("range", rule)),
-    };
-    d.flags(&[("_useBlackboardRangeId", 0), ("_extendable", 0)])?;
-    // The colliders are measured in world space (2A99C1C-CAC, 2A9AB60-ABB0).
-    if chain(h, owner).any(|n| h.nodes[n].scale != [1f32.to_bits(); 3]) {
-        let rule = "require scale 1 on the object of the range and on those above it";
-        return Err(("m_LocalScale", rule));
-    }
-    // PhysicsRange.FetchColliders 2AB1124 takes those on the object and below it.
-    let below = |c: &&Component<'_>| {
-        c.name.ends_with("Collider2D") && chain(h, c.owner).any(|n| n == owner)
-    };
-    let mut colliders = components().filter(below);
-    if character {
-        if colliders.next().is_some() {
-            let rule = "require none on or below AutoLoadBoxRange, which adds its own boxes";
-            return Err(("Collider2D", rule));
-        }
-        let turned = |n: usize| {
-            let [x, y, z, _] = h.nodes[n].rotation.map(f32::from_bits);
-            [x, y, z].iter().any(|v| v.abs() > EPS)
-        };
-        if chain(h, owner).any(turned) {
-            let rule = "require no rotation of the object of the range and of those above it";
-            return Err(("m_LocalRotation", rule));
-        }
-        return Ok(());
-    }
-    let radius = match (colliders.next(), colliders.next()) {
-        (Some(c), None) if c.owner == owner => match c.kind {
-            Kind::CircleCollider2D { radius, .. } => Some(radius),
-            _ => None,
-        },
-        _ => None,
-    };
-    let rule = "require one on the object of the range and no other collider on or below it";
-    let radius = radius.ok_or(("CircleCollider2D", rule))?;
-    // The flag makes `rangeRadius` a factor of the collider's radius (2A9BBAC-C10).
-    let factor = d.flags(&[("_scaleble", 1)]).is_ok() && radius == 1f32.to_bits();
-    if !factor && d.flags(&[("_scaleble", 0)]).is_err() {
-        return Err(("_scaleble", "require 0, or 1 with a collider radius of 1"));
+    d.zeroes(&["_escapeTime", "_preDelay", "_epDamageRatio"])?;
+    if d.bits("_atkScale").ok() != Some(1f32.to_bits()) {
+        return Err(("_atkScale", "require 1"));
     }
     Ok(())
+}
+
+/// The projectile of a RangedAttack.
+fn ranged(
+    d: &Slot<'_, '_>,
+    character: bool,
+) -> std::result::Result<(&'static str, DamageType), Problem> {
+    let (known, rule): (&[_], _) = if character {
+        let known = &[
+            ("projectile_arrow", DamageType::Physical),
+            ("projectile_magic_ball", DamageType::Arts),
+        ];
+        (known, "require projectile_arrow or projectile_magic_ball")
+    } else {
+        let known = &[
+            ("projectile_crossbow", DamageType::Physical),
+            ("projectile_mocock", DamageType::Physical),
+            ("projectile_enemy_magic_ball", DamageType::Arts),
+            ("projectile_lunmag", DamageType::Arts),
+        ];
+        let rule = "require projectile_crossbow, projectile_mocock, projectile_enemy_magic_ball or projectile_lunmag";
+        (known, rule)
+    };
+    let fields = [
+        ("_waitForProjectileInvalid", 0),
+        ("_projectileDestination", 0),
+        ("_useMountGroup", 0),
+        ("_transferSource", 0),
+        ("_fireAttackFinishWhenProjectileInvalid", 0),
+    ];
+    let (key, damage) = projectile(d, &fields, known, rule)?;
+    let arts = damage == DamageType::Arts;
+    d.flags(&[("_damageType", if arts { 2 } else { 1 })])?;
+    Ok((key, damage))
+}
+
+/// The one of `known` that an ability launches, which also needs these `fields`.
+fn projectile(
+    d: &Slot<'_, '_>,
+    fields: &[(&'static str, i32)],
+    known: &[(&'static str, DamageType)],
+    rule: &'static str,
+) -> std::result::Result<(&'static str, DamageType), Problem> {
+    d.flags(&[("_mountPointType", 2), ("_useCachedAtkOnly", 0)])?;
+    d.flags(fields)?;
+    let key = d.value("_projectileKey").and_then(Value::as_str);
+    let found = known.iter().find(|&&(k, _)| Some(k) == key);
+    found.copied().ok_or(("_projectileKey", rule))
 }
 
 /// Whether the components on `node` awake before UnitMode.OnInit (2BCA558) uses what Awake has
 /// bound: the selector of a trigger (2B497CC, read at 2B480A8), the range of a selector (2B18FF4)
 /// and the behaviours of an ability (2695598, read at 2687674). The root spawns active, but the
 /// current mode is switched on only after that (2BCA4F4).
-fn awakes(h: &Hierarchy<'_>, node: usize) -> std::result::Result<(), Problem> {
-    let mut chain = chain(h, node);
-    let awakes = chain.all(|n| n == 0 || h.nodes[n].active);
+pub(super) fn awakes(h: &Hierarchy<'_>, node: usize) -> std::result::Result<(), Problem> {
+    let awakes = h.chain(node).all(|n| n == 0 || h.nodes[n].active);
     let rule = "require its object and those above it active in the prefab";
     awakes.then_some(()).ok_or(("m_IsActive", rule))
 }
@@ -640,7 +496,7 @@ fn casts(
     let object = |id: i64| h.components[&h.ids[&id]].owner;
     let own = object(path_id);
     let mut others = modes.iter().map(|m| object(m.path_id));
-    if others.any(|other| other != own && chain(h, node).any(|n| n == other)) {
+    if others.any(|other| other != own && h.chain(node).any(|n| n == other)) {
         let rule = "require it outside the objects of other modes, which are off then";
         return Err(("m_IsActive", rule));
     }
@@ -666,11 +522,16 @@ impl Slots {
             };
             let c = &h.components[&h.ids[&a.path_id]];
             let at = |(field, rule): Problem| (format!("{slot}.{field}"), rule);
-            let basic = match c.name {
-                MELEE | RANGED => Basic::read(h, c, character),
-                EMPTY if slot == "_combat" => Basic::read(h, c, character),
-                HEAL if slot == "_attack" && character => Basic::read(h, c, character),
-                class => {
+            let class = match (c.name, slot) {
+                ("Torappu.Battle.Abilities.MeleeAttack", _) => Class::MeleeAttack,
+                ("Torappu.Battle.Abilities.RangedAttack", _) => Class::RangedAttack,
+                ("Torappu.Battle.Abilities.RangedHeal", "_attack") if character => {
+                    Class::RangedHeal
+                }
+                ("Torappu.Battle.Abilities.EmptyAnimatedAbility", "_combat") => {
+                    Class::EmptyAnimatedAbility
+                }
+                (class, _) => {
                     return Err((
                         format!("{slot} {class}"),
                         "require MeleeAttack, RangedAttack, EmptyAnimatedAbility as Combat, or RangedHeal as Attack of an operator",
@@ -683,17 +544,14 @@ impl Slots {
             Ok(Some(Slotted {
                 slot,
                 path_id: a.path_id,
-                basic: basic.map_err(at)?,
+                basic: Basic::read(h, c, class, character).map_err(at)?,
             }))
         };
         let combat = read("_combat", &mode.combat)?;
         let attack = read("_attack", &mode.attack)?;
         let search = attack
             .as_ref()
-            .map(|a| {
-                let heals = a.basic.damage == Some(DamageType::Heal);
-                search(h, mode, character, heals)
-            })
+            .map(|a| search(h, mode, character, a.basic.class))
             .transpose()
             .map_err(|(field, rule)| (format!("_attackTrigger.{field}"), rule))?;
         if let Some(ability) = mode.general.first() {
@@ -847,7 +705,7 @@ impl PrefabData {
         let slots = f.modes[mode]
             .as_ref()
             .map_err(|(field, rule)| self.reject(key, &format!("_modes[{mode}].{field}"), rule))?;
-        for projectile in slots.basics().filter_map(|b| b.projectile) {
+        for (projectile, _) in slots.basics().filter_map(|b| b.projectile) {
             self.flight(key, projectile)?;
         }
         let plays = slots
@@ -1103,10 +961,11 @@ impl PrefabData {
                 muzzle: Arc::new(Muzzle { graphic, faces }),
             })
         };
-        let hit = match (basic.projectile, basic.damage) {
-            (Some(projectile), Some(damage)) => Some(Hit::Shot(shot(projectile, damage)?)),
-            (None, Some(_)) => Some(Hit::Strike),
-            (_, None) => None,
+        let hit = match (basic.class, basic.projectile) {
+            // Its event has no actions (3015D18, 3015C98).
+            (Class::EmptyAnimatedAbility, _) => None,
+            (_, Some((projectile, damage))) => Some(Hit::Shot(shot(projectile, damage)?)),
+            (_, None) => Some(Hit::Strike),
         };
         Ok(Clip {
             duration: clip.duration.ok_or_else(|| {

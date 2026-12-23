@@ -186,7 +186,8 @@ fn talent(
     let d = &c.data;
     let name = d.get("_overwriteTalentKey")?.typed("string")?.string()?;
     // UnitMode._InitTalents (2BD5C44) claims every talent below the mode's object.
-    let mode = std::iter::successors(Some(c.owner), |&n| h.nodes[n].parent)
+    let mode = h
+        .chain(c.owner)
         .find_map(|node| owners.iter().position(|&owner| owner == node));
     let mut attack_modes = Vec::new();
     let mut skill_switch = None;
