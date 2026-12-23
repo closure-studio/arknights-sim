@@ -1,6 +1,7 @@
 use super::BattleController;
 use crate::engine::{Buff, InstanceId};
-use crate::entity::{Casting, Finished};
+use crate::entity::{Casting, Effect, Finished, Unit};
+use crate::stage::Passive;
 use crate::trace::{Event, token};
 use std::fmt;
 
@@ -87,35 +88,60 @@ impl BattleController {
         Ok(BuffId { target, uid })
     }
 
-    /// BuffContainer.NewBuff 274D45C. The buff can hold `mode`, one that a run executes: its start
+    /// The next UID. Buff.OnAllocate 27440F4 counts the buffs of all units together.
+    fn next_buff(&mut self) -> u32 {
+        self.buff_counter += 1;
+        self.buff_counter
+    }
+
+    /// Character.OnInit 2B6926C attaches the talents of `unit`, which is in its default mode and not
+    /// on the field yet, in their order. Each puts its buffs on it with the unit as the source.
+    pub(super) fn attach_talents(&mut self, id: InstanceId, unit: &mut Unit, passives: &[Passive]) {
+        for Passive { buff, effect } in passives {
+            let uid = self.next_buff();
+            unit.mount(uid, buff.clone(), *effect);
+            self.record_buff_on(id, uid, Some(id), buff.key.clone());
+        }
+    }
+
+    /// BuffContainer.NewBuff 274D45C. The buff can hold a mode, one that a run executes: its start
     /// switches to it before its modifiers count (274D708, 274D7A4), and its finish back.
     pub(super) fn start_buff(
         &mut self,
         target: InstanceId,
         source: Option<InstanceId>,
         buff: Buff,
-        mode: Option<usize>,
+        effect: Option<Effect>,
     ) -> u32 {
-        self.buff_counter += 1;
-        let uid = self.buff_counter;
+        let uid = self.next_buff();
         self.finish_buffs(target);
-        if let Some(mode) = mode {
+        if let Some(Effect::Mode(mode)) = effect {
             self.hold_mode(target, mode);
         }
         let key = buff.key.clone();
         let unit = self.unit_mut(target);
         let before = unit.hp;
-        let slots = unit.buffs.add(uid, buff, mode.is_some());
+        let slots = unit.buffs.add(uid, buff, effect);
         unit.retouch(slots);
         self.record_recovery(target, before);
+        self.record_buff_on(target, uid, source, key);
+        self.die_at_zero(target);
+        uid
+    }
+
+    fn record_buff_on(
+        &mut self,
+        id: InstanceId,
+        buff: u32,
+        source: Option<InstanceId>,
+        key: String,
+    ) {
         self.record(Event::BuffOn {
-            uid: self.instance_uid(target),
-            buff: uid,
+            uid: self.instance_uid(id),
+            buff,
             source: source.map_or(0, |id| self.instance_uid(id)),
             key,
         });
-        self.die_at_zero(target);
-        uid
     }
 
     /// The action SwitchMode (31D7184) of the template switch_mode.
@@ -188,7 +214,7 @@ impl BattleController {
         let before = self.unit(id).hp;
         for buff in finished {
             if buff.holds_mode {
-                self.hold_mode(id, 0);
+                self.hold_mode(id, self.unit(id).default_mode);
             }
             self.unit_mut(id).retouch(buff.slots);
         }

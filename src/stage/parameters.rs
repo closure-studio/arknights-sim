@@ -790,6 +790,8 @@ pub(super) struct EnemyRow<'a> {
     pub(super) layer: EnemyLayer,
     pub(super) prefab_key: Option<&'a str>,
     pub(super) motion: Option<i32>,
+    /// Whether `applyWay` has RANGED.
+    pub(super) ranged: Option<bool>,
     pub(super) life_reduction: Option<i32>,
     pub(super) not_count_in_total: Option<bool>,
     pub(super) range_radius: Option<f32>,
@@ -821,6 +823,7 @@ impl<'a> EnemyRow<'a> {
             layer,
             prefab_key: defined(Some(o.get("prefabKey")?), Field::string)?,
             motion: defined(o.member("motion", database)?, Field::int)?,
+            ranged: defined(o.member("applyWay", database)?, ranged)?,
             life_reduction: defined(Some(o.get("lifePointReduce")?), Field::int)?,
             not_count_in_total: defined(o.member("notCountInTotal", database)?, Field::bool)?,
             range_radius: defined(Some(o.get("rangeRadius")?), fp_value)?,
@@ -850,7 +853,6 @@ impl<'a> EnemyRow<'a> {
         o.ignore(&[
             "name",
             "description",
-            "applyWay",
             "enemyTags",
             "levelType",
             "numOfExtraDrops",
@@ -866,6 +868,15 @@ impl<'a> EnemyRow<'a> {
             &format!("{}.{member}", self.data.path),
             rule,
         )
+    }
+}
+
+/// Of a SourceApplyWay.
+fn ranged(way: &Field<'_>) -> Result<bool> {
+    match way.int()? {
+        0 | 1 => Ok(false),
+        2 | 3 => Ok(true),
+        _ => Err(way.shape("NONE (0), MELEE (1), RANGED (2) or ALL (3)")),
     }
 }
 

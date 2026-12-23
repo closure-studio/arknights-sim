@@ -1,4 +1,4 @@
-use super::Panel;
+use super::{DamageType, Panel};
 use crate::engine::Fp;
 use std::collections::BTreeMap;
 
@@ -104,15 +104,27 @@ impl Buff {
     }
 }
 
+/// What the template of a buff does while the buff lasts, besides its modifiers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Effect {
+    /// Nodes.SwitchMode: the unit is in this one of its modes.
+    Mode(usize),
+    /// Nodes.Evade 31D8BF4: this share of the damage of these types misses the unit.
+    Evade {
+        physical: bool,
+        arts: bool,
+        probability: Fp,
+    },
+}
+
 /// A buff on its unit. Its lifetime is what is left of it.
 #[derive(Clone)]
 struct Active {
     uid: u32,
     buff: Buff,
+    effect: Option<Effect>,
     /// Its place in the set of each slot that it modifies, which it leaves when it ends.
     places: BTreeMap<usize, usize>,
-    /// Whether it has switched the mode of the unit, for as long as it lasts.
-    holds_mode: bool,
     /// Set by Buff.MarkFinish 274199C, which takes its key, flags and modifiers away. It then waits
     /// for its finish, which updates its attributes once more.
     ended: bool,
@@ -144,7 +156,7 @@ impl Modifying {
 }
 
 /// A buff that has left the list: the slots that `Unit::retouch` still has to update, after the
-/// unit is back in its first mode if the buff held another one.
+/// unit is back in its default mode if the buff held another one.
 pub(crate) struct Finished {
     pub slots: Vec<usize>,
     pub holds_mode: bool,
@@ -178,8 +190,32 @@ impl Buffs {
         let active = self.list.iter().filter(|active| !active.ended);
         active.map(|active| active.uid).collect()
     }
+    /// The chances to evade a hit of type `damage`, in the order in which the buffs hear of it:
+    /// each has the default priority, so that of their UIDs.
+    pub fn evasions(&self, damage: DamageType) -> impl Iterator<Item = Fp> {
+        let active = self.list.iter().filter(|active| !active.ended);
+        active.filter_map(move |active| match (active.effect?, damage) {
+            (
+                Effect::Evade {
+                    physical: true,
+                    probability,
+                    ..
+                },
+                DamageType::Physical,
+            )
+            | (
+                Effect::Evade {
+                    arts: true,
+                    probability,
+                    ..
+                },
+                DamageType::Arts,
+            ) => Some(probability),
+            _ => None,
+        })
+    }
     #[must_use]
-    pub fn add(&mut self, uid: u32, buff: Buff, holds_mode: bool) -> Vec<usize> {
+    pub fn add(&mut self, uid: u32, buff: Buff, effect: Option<Effect>) -> Vec<usize> {
         let mut places = BTreeMap::new();
         for slot in buff.modifiers.iter().map(|m| m.attribute.slot()) {
             let modifying = self.modifying.entry(slot).or_default();
@@ -189,8 +225,8 @@ impl Buffs {
         self.list.push(Active {
             uid,
             buff,
+            effect,
             places,
-            holds_mode,
             ended: false,
         });
         slots
@@ -228,7 +264,7 @@ impl Buffs {
             let active = self.list.remove(index);
             finished.push(Finished {
                 slots: active.places.into_keys().collect(),
-                holds_mode: active.holds_mode,
+                holds_mode: matches!(active.effect, Some(Effect::Mode(_))),
             });
         }
         finished

@@ -280,19 +280,26 @@ fn level_and_favor_round_independently_before_addition() {
 }
 
 #[test]
-fn run_admission_rejects_unlocked_talents() {
-    for id in [RANG, "char_501_durin"] {
+fn run_admission_rejects_an_unlocked_talent_that_no_run_executes() {
+    for (id, refusal) in [
+        (
+            RANG,
+            Some(
+                "char_503_rang.talents[0].candidates[0] template airforce_enhance.\
+                 eventToActions.ON_CALCULATE_DAMAGE: require only ON_TAKE_DAMAGE",
+            ),
+        ),
+        ("char_501_durin", None),
+    ] {
         let mut i = input(&[id], &[(1, 0, 1)]);
         i.squad[0].level = 29;
         run(&FIXTURE, &i, &PREFABS).unwrap();
         i.squad[0].level = 30;
-        let error = run(&FIXTURE, &i, &PREFABS)
-            .err()
-            .unwrap_or_else(|| panic!("accepted {id} with an unlocked talent"));
-        assert!(
-            error.contains("talents[0].candidates[0]") && error.contains("require"),
-            "{error}"
-        );
+        let error = run(&FIXTURE, &i, &PREFABS).err();
+        match refusal {
+            Some(refusal) => assert!(error.unwrap().contains(refusal)),
+            None => assert_eq!(error, None),
+        }
     }
 }
 
@@ -325,7 +332,8 @@ fn run_admission_rejects_unsupported_inputs_with_context() {
     assert!(error.contains("prefab"), "{error}");
 }
 
-/// At level 1 of phase 0, then fully developed: the refusal without a skill, `None` when the member loads.
+/// Without a skill at level 1 of phase 0, without one fully developed, then with each skill at level 7:
+/// what the refusal names, or an empty text when the member loads.
 #[test]
 fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
     let mut cut = FIXTURE.clone();
@@ -333,19 +341,29 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
         serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
     };
     let (table, skills) = (read(CHARS), read(SKILLS));
-    let hit = "char_126_shotst.mountPoints: require one constant hit mount point";
-    let bolt = "char_211_adnach._modes[0]._attack._projectileKey: require";
-    for (id, low, high) in [
-        ("char_143_ghost", Some("profession"), "profession"),
-        ("char_281_popka", Some("profession"), "profession"),
-        ("char_126_shotst", Some(hit), "char_126_shotst.talents[0]"),
-        ("char_500_noirc", None, "char_500_noirc.talents[0]"),
-        ("char_289_gyuki", Some("profession"), "profession"),
-        ("char_120_hibisc", Some("profession"), "profession"),
-        ("char_209_ardign", None, "char_209_ardign.talents[0]"),
-        ("char_192_falco", Some("profession"), "profession"),
-        ("char_211_adnach", Some(bolt), "char_211_adnach.talents[0]"),
-    ] {
+    let cases: [(&str, &[&str]); 9] = [
+        ("char_143_ghost", &["profession"; 4]),
+        ("char_281_popka", &["profession"; 3]),
+        (
+            "char_126_shotst",
+            &[
+                "mountPoints",
+                "mountPoints",
+                "RangedAttack._activeBuffs",
+                "RangedAttack: require only an ActiveBuffAbility",
+            ],
+        ),
+        ("char_500_noirc", &[""; 2]),
+        ("char_289_gyuki", &["profession"; 4]),
+        ("char_120_hibisc", &["profession"; 3]),
+        (
+            "char_209_ardign",
+            &["", "", "Heal: require only an ActiveBuffAbility"],
+        ),
+        ("char_192_falco", &["profession"; 3]),
+        ("char_211_adnach", &[""; 3]),
+    ];
+    for (id, expected) in cases {
         assert!(PREFABS.modes(id).is_ok(), "{id}");
         cut[CHARS][id] = table[id].clone();
         let slots = table[id]["skills"].as_array().unwrap();
@@ -356,22 +374,26 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
         let phases = table[id]["phases"].as_array().unwrap();
         let top = phases.len() - 1;
         let max = phases[top]["maxLevel"].as_i64().unwrap() as i32;
-        for (phase, level, expected) in [(0, 1, low), (top, max, Some(high))] {
+        let bare = [(0, 1, -1), (top, max, -1)];
+        let builds = bare
+            .into_iter()
+            .chain((0..slots.len() as i32).map(|skill| (top, max, skill)));
+        assert_eq!(builds.clone().count(), expected.len(), "{id}");
+        for (build, field) in builds.zip(expected) {
             let mut input = input(&[id], &[(1, 0, 1)]);
-            input.operations[0].tile = GridPosition { row: 3, col: 5 };
-            (input.squad[0].phase, input.squad[0].level) = (phase, level);
-            match (run(&cut, &input, &PREFABS), expected) {
-                (Ok(_), None) => (),
-                (Err(e), Some(field)) => assert!(e.contains(field), "{id} {phase}: {e}"),
-                (result, _) => panic!("{id} {phase}: {expected:?}, got {:?}", result.err()),
+            if table[id]["position"] == "MELEE" {
+                input.operations[0].tile = GridPosition { row: 3, col: 5 };
             }
-            input.squad[0].skill_level = 7;
-            for skill in 0..slots.len() as i32 {
-                input.squad[0].skill = skill;
-                let error = run(&cut, &input, &PREFABS).err();
-                let error = error.unwrap_or_else(|| panic!("{id} {phase} skill {skill} loads"));
-                assert!(error.contains("require"), "{id} {phase} {skill}: {error}");
-            }
+            let member = &mut input.squad[0];
+            (member.phase, member.level, member.skill) = build;
+            member.skill_level = if member.skill < 0 { 0 } else { 7 };
+            let error = run(&cut, &input, &PREFABS).err().unwrap_or_default();
+            assert_eq!(
+                error.is_empty(),
+                field.is_empty(),
+                "{id} {build:?}: {error}"
+            );
+            assert!(error.contains(field), "{id} {build:?}: {error}");
         }
     }
 }
@@ -696,7 +718,7 @@ fn a_selector_or_trigger_field_without_a_model_is_refused_by_name() {
         (SPOT, BLOCKED, "_limitedMaxTargetNumToBlockedCnt", json!(1)),
         (SPOT, BLOCKED, "_allowZeroBlockCntLimit", json!(1)),
         (SPOT, BOX, "_useBlackboardRangeId", json!(1)),
-        (RANG, SECONDARY, "_secondaryFilter", json!(1)),
+        (RANG, SECONDARY, "_secondaryFilter", json!(2)),
         (
             RANG,
             SECONDARY,

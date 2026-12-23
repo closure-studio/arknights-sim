@@ -251,13 +251,15 @@ impl BattleController {
             Payload::Plain(_) | Payload::Projectile(_) => unreachable!("expected a unit"),
         }
     }
+    /// The rows of Entity.Init and Entity.OnBorn. Both show the panel without its buffs
+    /// (Attributes.m_rawData), beside the HP that the unit has with them.
     pub(super) fn record_panels(&mut self, uid: u32, unit: &Unit, preset: Option<String>) {
         if self.trace().is_none() {
             return;
         }
         self.record(Event::Init {
             uid,
-            slots: Box::new(unit.panel),
+            slots: Box::new(unit.base),
         });
         if let Some(character) = preset {
             self.record(Event::Preset { uid, character });
@@ -265,7 +267,7 @@ impl BattleController {
         self.record(Event::Panel {
             uid,
             hp: unit.hp.raw_value(),
-            slots: Box::new(unit.panel),
+            slots: Box::new(unit.base),
         });
     }
 

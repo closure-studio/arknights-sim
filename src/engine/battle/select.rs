@@ -1,6 +1,6 @@
 use super::BattleController;
 use crate::engine::{Flag, Fp, InstanceId};
-use crate::entity::{Order, Reach, Selector, TargetSide};
+use crate::entity::{Order, Panel, Preference, Reach, Selector, TargetSide};
 use crate::math::within;
 use std::cmp::Ordering;
 
@@ -54,12 +54,16 @@ impl BattleController {
                 && self.reaches(id, &selector.reach, target)
         });
         let keyed = found.filter_map(|(target, _)| {
-            let last = rules.air_first && self.on_ground(target);
-            Some((last, self.weight(target, rules.order)?, target))
+            let last = rules.first.is_some_and(|first| !self.passes(target, first));
+            let prior = self.prior(target, rules.order);
+            Some((last, prior, self.weight(target, rules.order)?, target))
         });
         // Of equal ones the first is the one with the lowest UID, as native has it (27C49B0).
         let gap = rules.order.gap();
-        let first = keyed.min_by(|a, b| a.0.cmp(&b.0).then_with(|| compare(a.1, b.1, gap)));
+        let first = keyed.min_by(|a, b| {
+            let exact = (a.0, a.1).cmp(&(b.0, b.1));
+            exact.then_with(|| compare(a.2, b.2, gap))
+        });
         first.map(|(.., target)| target)
     }
     /// `isTargetFree` 27B5118 hides a unit until OnLocate. Enemies are located at birth (2B87424).
@@ -70,15 +74,35 @@ impl BattleController {
     fn on_ground(&self, id: InstanceId) -> bool {
         !self.is_enemy(id) || self.enemy(id).ground
     }
+    /// SecondaryFilterAdvancedSelector._CheckSecondFilter 2B19B58.
+    fn passes(&self, id: InstanceId, first: Preference) -> bool {
+        match first {
+            Preference::Flyer => !self.on_ground(id),
+            // Only an operator prefers these, and all its targets are enemies.
+            Preference::Ranged => self.enemy(id).ranged,
+        }
+    }
+    /// The `priorWeight` of a filter, which decides before its weight and without steps
+    /// (85EDA84-AC).
+    fn prior(&self, id: InstanceId, order: Order) -> Fp {
+        match order {
+            Order::FlyerThenHatred => Fp::from(i32::from(self.on_ground(id))),
+            Order::DefenceThenHatred => -Fp::from_raw(self.unit(id).panel.0[Panel::DEF]),
+            Order::Hatred | Order::LowestHpRatio => Fp::from(0),
+        }
+    }
     /// `None` for a unit that the order leaves out.
     fn weight(&self, id: InstanceId, order: Order) -> Option<Fp> {
         Some(match order {
-            // 2B04AC4-AE8.
-            Order::Hatred if self.is_enemy(id) => {
-                let game = self.game().expect("units exist only in a game");
-                -self.enemy(id).hatred(game.stage())
+            Order::Hatred | Order::FlyerThenHatred | Order::DefenceThenHatred => {
+                // 2B04AC4-AE8.
+                if self.is_enemy(id) {
+                    let game = self.game().expect("units exist only in a game");
+                    -self.enemy(id).hatred(game.stage())
+                } else {
+                    -self.character(id).hatred()
+                }
             }
-            Order::Hatred => -self.character(id).hatred(),
             // 2B03E78, 27B2FE4.
             Order::LowestHpRatio => {
                 let unit = self.unit(id);

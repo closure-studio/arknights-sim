@@ -1,6 +1,6 @@
 use super::blackboard::{Blackboard, BlackboardValue};
 use super::parameters::{SkillParameters, SkillType};
-use super::prefab::{AttackSkill, PrefabData, SkillKind, Template};
+use super::prefab::{AttackSkill, Broken, Change, PrefabData, SkillKind, Template};
 use crate::engine::Fp;
 use crate::entity::{Buff, Modifier};
 
@@ -77,8 +77,6 @@ pub struct BuffCast {
 /// Entries that native reads instead of a field of the prefab (2A51D2C, 2A51D58).
 const OVERRIDES: [&str; 2] = ["skill_max_trigger_time", "skill_cost_min_sp"];
 
-/// A field of the skill and the rule it breaks.
-type Broken = (String, &'static str);
 type Result<T> = std::result::Result<T, Broken>;
 
 fn require(passes: bool, field: &str, rule: &'static str) -> Result<()> {
@@ -86,7 +84,7 @@ fn require(passes: bool, field: &str, rule: &'static str) -> Result<()> {
 }
 
 /// The number under `key`, or `absent` without such an entry.
-fn number(board: &Blackboard, key: &str, absent: f32) -> Result<Fp> {
+pub(super) fn number(board: &Blackboard, key: &str, absent: f32) -> Result<Fp> {
     let field = format!("blackboard[{key}]");
     let value = match board.get(key) {
         Some(BlackboardValue::Number(n)) => *n,
@@ -96,6 +94,22 @@ fn number(board: &Blackboard, key: &str, absent: f32) -> Result<Fp> {
     let rule = "require binary32 within FP range";
     require(value.abs() < 2147483648., &field, rule)?;
     Ok(Fp::from_float(value))
+}
+
+/// The modifiers of a buff with this `board`.
+pub(super) fn modifiers(changes: &[Change], board: &Blackboard) -> Result<Vec<Modifier>> {
+    let modifier = |change: &Change| {
+        let value = match change.key {
+            Some(key) => number(board, key, change.value)?,
+            None => Fp::from_float(change.value),
+        };
+        Ok(Modifier {
+            attribute: change.attribute,
+            operation: change.operation,
+            value,
+        })
+    };
+    changes.iter().map(modifier).collect()
 }
 
 impl SkillConfig {
@@ -157,24 +171,12 @@ impl SpSource {
 }
 
 impl BuffCast {
-    fn read(skill: &SkillParameters, enters_state: bool, buff: &Template) -> Result<Self> {
+    fn read(skill: &SkillParameters, enters_state: bool, template: &Template) -> Result<Self> {
         let board = &skill.board.blackboard;
-        let modifiers = buff.modifiers.iter().map(|change| {
-            let value = match change.key {
-                Some(key) => number(board, key, change.value)?,
-                None => Fp::from_float(change.value),
-            };
-            Ok(Modifier {
-                attribute: change.attribute,
-                operation: change.operation,
-                value,
-            })
-        });
-        let mode = buff.mode;
         let buff = Buff {
-            key: buff.key.clone(),
-            lifetime: Some(number(board, "duration", buff.lifetime)?),
-            modifiers: modifiers.collect::<Result<_>>()?,
+            key: template.buff.key.clone(),
+            lifetime: Some(number(board, "duration", template.lifetime)?),
+            modifiers: modifiers(&template.buff.modifiers, board)?,
             flags: Vec::new(),
         };
         let rule = "require at least 42950 raw (10 us)";
@@ -183,7 +185,7 @@ impl BuffCast {
             automatic: skill.skill_type == SkillType::Auto,
             enters_state,
             buff,
-            mode,
+            mode: template.mode,
         })
     }
 }

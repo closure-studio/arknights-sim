@@ -2,7 +2,7 @@ use super::ability::{
     Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Replacement, Selector, Trigger,
     TriggerId,
 };
-use super::buff::{Buffs, Flag};
+use super::buff::{Buff, Buffs, Effect, Flag};
 use super::skill::Skill;
 use crate::engine::{Fp, InstanceId, PlayerSide, Timer};
 use crate::math::{EPS, Vec2, norm};
@@ -113,6 +113,8 @@ pub(crate) struct Combat {
     pub abilities: Vec<AbilityData>,
     pub triggers: Vec<Selector>,
     pub modes: Vec<ModeEntry>,
+    /// `defaultModeIndex` 2B5A710, the entry that a unit starts in.
+    pub default_mode: usize,
     /// The side its graphic faces until it is turned.
     pub left: bool,
 }
@@ -121,7 +123,8 @@ pub(crate) struct Combat {
 pub(crate) struct ModeEntry {
     /// Entries with the same one are the same mode.
     pub path_id: i64,
-    /// Why a run cannot execute the mode, which is never the case for the first entry.
+    /// Why a run cannot execute the mode, which is never the case for the first entry and the one
+    /// that a unit starts in.
     pub slots: Result<Mode, Refusal>,
 }
 /// Why a run cannot execute a mode.
@@ -139,6 +142,8 @@ pub(crate) enum Cancel {
     /// counts as cancelled from the start (29CEF28-78).
     None = 0,
     Unhurtable = 1,
+    /// An evasion (31D8BF4).
+    Miss = 2,
 }
 
 /// BObject.sideType: one side, never a selector or block mask.
@@ -151,7 +156,7 @@ pub(crate) enum BattleSide {
 #[derive(Clone)]
 pub(crate) struct Unit {
     /// The panel it was made with.
-    base: Panel,
+    pub base: Panel,
     /// `base` as its buffs modify it.
     pub panel: Panel,
     pub hp: Fp,
@@ -167,6 +172,8 @@ pub(crate) struct Unit {
     pub modes: Vec<ModeEntry>,
     /// Index of the current mode. Its abilities are attached, and `replacement`.
     pub mode: usize,
+    /// The mode that it returns to when a buff no longer holds another one (2BC7A80).
+    pub default_mode: usize,
     /// Character +3E0: the attack of the skill that stands in for the one of the mode.
     pub replacement: Option<Replacement>,
     pub buffs: Buffs,
@@ -240,6 +247,12 @@ impl Unit {
             self.set_hp(self.hp + Fp::from(1));
         }
     }
+    /// Puts a passive buff on a unit in Entity.Init 27BCA6C, which writes the HP only after the last
+    /// one (27BD0E8): those of its modified maximum. A unit with full HP keeps them full here.
+    pub fn mount(&mut self, uid: u32, buff: Buff, effect: Option<Effect>) {
+        let slots = self.buffs.add(uid, buff, effect);
+        self.retouch(slots);
+    }
     /// The UIDs of the buffs that end here, for a unit whose state machine has stopped. Its HP stays
     /// (27BD378), and nothing reads its timers any more, which native updates twice for each buff.
     /// One that has ended before only finishes now (OnOwnerFinish 275D778), which nothing reads
@@ -307,14 +320,21 @@ impl Unit {
         side: BattleSide,
         combat: Option<Combat>,
     ) -> Self {
-        let (body, abilities, triggers, modes, left) = match combat {
-            Some(c) => (Some(c.body), c.abilities, c.triggers, c.modes, c.left),
+        let (body, abilities, triggers, modes, mode, left) = match combat {
+            Some(c) => (
+                Some(c.body),
+                c.abilities,
+                c.triggers,
+                c.modes,
+                c.default_mode,
+                c.left,
+            ),
             None => {
                 let empty = ModeEntry {
                     path_id: 0,
                     slots: Ok(Mode::default()),
                 };
-                (None, vec![], vec![], vec![empty], false)
+                (None, vec![], vec![], vec![empty], 0, false)
             }
         };
         let abilities = abilities.into_iter();
@@ -333,7 +353,8 @@ impl Unit {
             abilities: abilities.map(|a| Ability::new(a, panel)).collect(),
             triggers: triggers.into_iter().map(trigger).collect(),
             modes,
-            mode: 0,
+            mode,
+            default_mode: mode,
             replacement: None,
             buffs: Buffs::default(),
             stun_immune: false,

@@ -566,7 +566,10 @@ fn an_unlocked_talent_assembles_but_does_not_load() {
         assert_eq!(assemble(data, &m).talents.len(), 1);
         let error = load(data, &m).err().unwrap();
         assert!(
-            error.contains("squad[1].char_284_spot.talents[0].candidates[0]: unlocked"),
+            error.contains(
+                "squad[1].char_284_spot.talents[0].candidates[0] \
+                 Torappu.Battle.Abilities.PassiveAttachmentAbility: require PassiveBuffAbility"
+            ),
             "{error}"
         );
         assert!(assemble(data, &spot(0, 1, 1)).talents.is_empty());

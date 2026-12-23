@@ -4,6 +4,7 @@ use super::parameters::{
     keyframes, write,
 };
 use super::read::{Field, Result, json, unsupported};
+use super::talent::{Passive, Talents, Templates};
 use super::{BuffCast, GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
 use crate::engine::{Fp, Panel};
 use crate::entity::{BuffCasting, Casting, Combat, Reach, Skill};
@@ -75,6 +76,8 @@ pub(crate) struct Operator {
     pub combat: Combat,
     /// As each deployment starts with it. An attack that it casts is among the abilities of `combat`.
     pub skill: Option<Skill>,
+    /// What its talents put on it at each deployment, in this order.
+    pub passives: Vec<Passive>,
     /// Whether it takes one of the `characterLimit` places and needs a free one.
     pub occupies: bool,
     /// The mask of tiles it can be deployed on.
@@ -187,6 +190,17 @@ fn attributes_at(m: &Member, row: &CharacterRow<'_>, battle_phases: &KeyFrames<i
     add(a, &row.additions)
 }
 
+/// Whether a run executes `mode`, which `user` puts the member in.
+fn executes(m: &Member, combat: &Combat, mode: usize, user: &str, file: &Path) -> Result<()> {
+    let refusal = match combat.modes.get(mode).map(|mode| &mode.slots) {
+        Some(Ok(_)) => return Ok(()),
+        Some(Err(refusal)) => refusal.0.to_string(),
+        None => "no such mode".into(),
+    };
+    let field = format!("{user} mode {mode}: {refusal}");
+    Err(m.reject(file, &field, "require a mode that a run executes"))
+}
+
 /// `cast` as the member casts it in a battle: its mode is one of `combat`, to which its attack is
 /// added.
 fn casting(
@@ -200,15 +214,7 @@ fn casting(
     match cast {
         SkillCast::Buff(config) => {
             if let Some(mode) = config.mode {
-                let refusal = match combat.modes.get(mode).map(|mode| &mode.slots) {
-                    Some(Ok(_)) => None,
-                    Some(Err(refusal)) => Some(refusal.0.to_string()),
-                    None => Some("no such mode".into()),
-                };
-                if let Some(why) = refusal {
-                    let field = format!("skill mode {mode}: {why}");
-                    return Err(m.reject(file, &field, "require a mode that a run executes"));
-                }
+                executes(m, combat, mode, "skill", file)?;
             }
             Ok(Casting::Buff(BuffCasting {
                 config,
@@ -234,6 +240,7 @@ fn operator(
     battle_phases: &KeyFrames<i32>,
     ranges: &Value,
     p: &PrefabData,
+    templates: &mut Templates,
     file: &Path,
 ) -> Result<Operator> {
     let fail = |field: &str, rule| m.reject(file, field, rule);
@@ -245,12 +252,6 @@ fn operator(
         return Err(fail(
             "profession",
             "require corecaster, fastshot, guardian or protector",
-        ));
-    }
-    if let Some(talent) = row.parameters.talents.first() {
-        return Err(fail(
-            &talent.board.source.to_string(),
-            "unlocked talent unsupported; require phase/level below unlockCondition or potential below requiredPotentialRank",
         ));
     }
     let a = attributes_at(m, &row, battle_phases);
@@ -287,6 +288,9 @@ fn operator(
         |mode| Some(reaches[mode].clone()),
         |mode, _: &_| check_slots(m, &unit.modes, mode, file),
     )?;
+    let talents = Talents::read(p, m, &unit, templates, file)?;
+    executes(m, &combat, talents.default_mode, "default", file)?;
+    combat.default_mode = talents.default_mode;
     let mut panel = panel(a);
     let skill = unit.skill.map(|SkillConfig { sp, cast }| {
         let slot = Panel::SP_RECOVERY_PER_SEC;
@@ -303,6 +307,7 @@ fn operator(
         // BornState normalizes clip length by its own speed.
         born: Fp::from(1),
         skill,
+        passives: talents.passives,
         occupies,
         buildable,
     })
@@ -461,6 +466,7 @@ impl Run {
             let battle_phases =
                 keyframes(&frames, |data| data.object()?.get("battlePhase")?.int())?;
             let ranges = json(&data.root.join("excel/range_table.json"))?;
+            let mut templates = Templates::new(data, prefabs, &input.squad);
             for m in &input.squad {
                 if m.card == 0
                     || squad.len() >= 12
@@ -480,6 +486,7 @@ impl Run {
                     &battle_phases,
                     &ranges,
                     prefabs,
+                    &mut templates,
                     &file,
                 )?);
             }

@@ -17,4 +17,5 @@ mod stage_load;
 mod stage_replay;
 mod stage_route;
 mod stun;
+mod talents;
 mod unit_modes;

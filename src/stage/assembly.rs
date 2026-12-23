@@ -59,7 +59,7 @@ pub struct AssembledMode<'a> {
     pub range_id: Option<String>,
     /// The first component or resource that keeps a run with a squad from executing the mode.
     /// It covers only the prefab. `Run::load` applies the same rules in another order, so it may name
-    /// another one, and also judges the unit's own settings, such as a member's unlocked
+    /// another one, and also judges the unit's own settings, such as a member's active
     /// talents and slot boards, or an enemy's attack time.
     pub unsupported: Option<LoadError>,
 }
@@ -138,7 +138,7 @@ fn skill_attack(skill: &SkillParameters, prefab: &SkillPrefab) -> Board {
 
 impl MemberParameters {
     /// Character._PreprocessTalents (2B6C2C8): a trait with a prefab key counts as a talent.
-    fn keyed(&self, key: &str) -> impl Iterator<Item = &CandidateParameters> {
+    pub(super) fn keyed(&self, key: &str) -> impl Iterator<Item = &CandidateParameters> {
         let all = self.talents.iter().chain(&self.trait_candidate);
         all.filter(move |c| c.prefab_key.as_deref() == Some(key))
     }

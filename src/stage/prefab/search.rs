@@ -1,6 +1,6 @@
 use super::combat::{Class, Problem, awakes};
 use super::*;
-use crate::entity::{Order, Rules, TargetSide};
+use crate::entity::{Order, Preference, Rules, TargetSide};
 use crate::math::EPS;
 
 const ADVANCED: &str = "Torappu.Battle.AdvancedSelector";
@@ -10,7 +10,7 @@ const SECONDARY_FILTER: &str = "Torappu.Battle.SecondaryFilterAdvancedSelector";
 /// The trigger and the rules of its selector. Not checked are the fields that native reads only
 /// under one that must be zero here: `_abnormalFlag` and `_abnormalCombo` (2B256B8),
 /// `_professionMask`, `_excludeAbnormalFlag` (2B25754) and `_unitTypeMask` (2B25610), and with
-/// `_secondaryFilter` 0 also `_filterTag`, `_buffKey` and `_buffKeyPairs` (2B19BE4).
+/// `_secondaryFilter` 0 or 1 also `_filterTag`, `_buffKey` and `_buffKeyPairs` (2B19BE4).
 /// Native lets any ability have any side and order; here a heal needs those of a heal and an
 /// attack those of an attack.
 pub(super) fn search(
@@ -38,16 +38,25 @@ pub(super) fn search(
     ))?;
     let selector = component(selector.path_id);
     let d = &selector.data;
-    let (side, target_side, order, post_filter) = match class {
-        Class::RangedHeal => (TargetSide::Same, 1, Order::LowestHpRatio, 3),
-        Class::MeleeAttack | Class::RangedAttack | Class::EmptyAnimatedAbility => {
-            (TargetSide::Opposite, 2, Order::Hatred, 4)
-        }
+    let (side, target_side, order) = if matches!(class, Class::RangedHeal) {
+        d.flags(&[("_postFilter", 3)])?;
+        (TargetSide::Same, 1, Order::LowestHpRatio)
+    } else {
+        let filter = d.value("_postFilter").and_then(Value::as_i64);
+        let order = match filter {
+            Some(6) if character => Order::FlyerThenHatred,
+            Some(8) if character => Order::DefenceThenHatred,
+            Some(4) => Order::Hatred,
+            _ => {
+                let rule = "require hatred (4), or on an operator flyers (6) or DEF (8) first";
+                return Err(("_postFilter", rule));
+            }
+        };
+        (TargetSide::Opposite, 2, order)
     };
     d.flags(&[
         ("_targetSide", target_side),
         ("_targetCategory", 1),
-        ("_postFilter", post_filter),
         ("_limitTargetNum", 1),
         ("_maxNum", 1),
         ("_ignoreTargetFree", 0),
@@ -82,13 +91,17 @@ pub(super) fn search(
             ("_allowZeroBlockCntLimit", 0),
         ])?;
     }
-    let air_first = selector.name == SECONDARY_FILTER;
-    if air_first {
-        d.flags(&[
-            ("_secondaryFilter", 0),
-            ("_withoutThisBuff", 0),
-            ("_filterBuffSource", 0),
-        ])?;
+    let mut first = None;
+    if selector.name == SECONDARY_FILTER {
+        first = Some(match d.value("_secondaryFilter") {
+            Some(filter) if *filter == 0 => Preference::Flyer,
+            Some(filter) if *filter == 1 && character => Preference::Ranged,
+            _ => {
+                let rule = "require flyers (0), or on an operator ranged units (1)";
+                return Err(("_secondaryFilter", rule));
+            }
+        });
+        d.flags(&[("_withoutThisBuff", 0), ("_filterBuffSource", 0)])?;
         let tile = "_excludeEnemyInRootTileAtFirst";
         d.text(tile, "", "require an empty string")?;
     }
@@ -97,7 +110,7 @@ pub(super) fn search(
         blocked_first,
         side,
         ground_only: motion.is_some_and(|m| *m == 1),
-        air_first,
+        first,
         order,
     };
     Ok((trigger.path_id, rules))

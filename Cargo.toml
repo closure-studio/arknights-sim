@@ -8,6 +8,7 @@ name = "extract"
 test = true
 
 [dependencies]
+serde_core = "1.0.230"
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 
 # Keep debug assertions and overflow checks from dev, without the cost of full debug info.

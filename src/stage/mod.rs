@@ -8,8 +8,10 @@ pub(crate) mod prefab;
 mod read;
 mod skill;
 pub(crate) mod squad;
+mod talent;
 pub use squad::{Input, Member, Module, Operation, Run};
 pub(crate) mod route;
+pub(crate) use talent::Passive;
 
 pub use admission::ADMISSION_RULES;
 pub use assembly::{

@@ -1,7 +1,9 @@
 use super::buff_tests::flagged;
 use super::*;
 use crate::engine::{Flag, InstanceId, Panel};
-use crate::entity::{BattleSide, Character, Order, Reach, Rules, Selector, TargetSide, TriggerId};
+use crate::entity::{
+    BattleSide, Character, Order, Preference, Reach, Rules, Selector, TargetSide, TriggerId,
+};
 use crate::stage::level::{Action, ActionKind, Fragment};
 use crate::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData};
 use std::path::Path;
@@ -310,7 +312,7 @@ fn circle(radius: f32) -> Selector {
             blocked_first: false,
             side: TargetSide::Opposite,
             ground_only: true,
-            air_first: false,
+            first: None,
             order: Order::Hatred,
         },
         reach: Reach::Circle(radius),
@@ -485,7 +487,7 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
     };
     assert_eq!(b.select(operator, &all), Some(enemy));
     let mut air = all;
-    air.rules.air_first = true;
+    air.rules.first = Some(Preference::Flyer);
     assert_eq!(b.select(operator, &air), Some(decoy));
 }
 

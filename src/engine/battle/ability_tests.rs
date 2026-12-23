@@ -2,7 +2,7 @@ use super::buff_tests::stunning;
 use super::side_tests::{DATA, advance_until, events, find, mixed, start, targets, template};
 use super::*;
 use crate::engine::{EnemyState, InstanceId, TickEvent};
-use crate::entity::{Action, Attack, BattleSide, ModeEntry, Panel};
+use crate::entity::{Action, Attack, BattleSide, ModeEntry, Panel, Preference};
 use crate::stage::{GridPosition, Input, Member, Operation};
 
 const SLIME: &str = "enemy_1007_slime";
@@ -71,14 +71,14 @@ fn slots_of_one_component_share_an_ability_and_the_selector_sets_the_rules() {
         let combat = &run.squad[i].combat;
         let (_, trigger) = mode(combat).attack.unwrap();
         let s = combat.triggers[trigger.0].rules;
-        (s.blocked_first, s.ground_only, s.air_first)
+        (s.blocked_first, s.ground_only, s.first)
     };
     assert_eq!(
         [0, 1, 2].map(rules),
         [
-            (false, false, true),
-            (true, true, false),
-            (false, false, false)
+            (false, false, Some(Preference::Flyer)),
+            (true, true, None),
+            (false, false, None)
         ]
     );
 }
