@@ -8,7 +8,7 @@
 //! row it is sampled at, and records follow the row sequence.
 
 use arknights_sim::engine::{BattleController, GameResult, Panel, Phase, SchedulerCounts};
-use arknights_sim::stage::{GridPosition, Input, Member, Operation};
+use arknights_sim::stage::{GridPosition, Input, Member, Module, Operation};
 use arknights_sim::trace::{Event, Header, Record, Trace};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -481,6 +481,18 @@ fn inputs(case: &Value, task: &Value) -> Result<Input> {
         {
             return Err(format!("member {id} differs between squad and troop").into());
         }
+        let module = match m["uniequipId"].as_str().ok_or("missing uniequipId")? {
+            "" => None,
+            module if ch["equip"][module]["level"] != m["uniequipLevel"] => {
+                return Err(
+                    format!("module of member {id} differs between squad and troop").into(),
+                );
+            }
+            module => Some(Module {
+                id: module.into(),
+                level: serde_json::from_value(m["uniequipLevel"].clone())?,
+            }),
+        };
         input.squad.push(Member {
             card,
             character: serde_json::from_value(ch["charId"].clone())?,
@@ -490,6 +502,7 @@ fn inputs(case: &Value, task: &Value) -> Result<Input> {
             skill: serde_json::from_value(m["skillIndex"].clone())?,
             skill_level: serde_json::from_value(m["skillLvl"].clone())?,
             favor: serde_json::from_value(ch["favorPoint"].clone())?,
+            module,
         });
     }
     for op in case["operations"].as_array().unwrap() {

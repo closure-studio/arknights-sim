@@ -1,7 +1,7 @@
 use super::blackboard::{Blackboard, BlackboardValue};
 use super::read::{Field, Object, Result, json, unsupported};
 use super::{GameData, LoadError, Member};
-use crate::engine::Panel;
+use crate::engine::{Fp, Panel};
 use crate::math::round_int;
 use serde_json::Value;
 use std::cmp::Reverse;
@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 const CHARACTERS: &str = "excel/character_table.json";
 const SKILLS: &str = "excel/skill_table.json";
+const MODULES: &str = "excel/uniequip_table.json";
+const MODULE_LEVELS: &str = "excel/battle_equip_table.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnemyLayer {
@@ -25,16 +27,8 @@ pub enum Source {
         id: String,
         level: i32,
     },
-    /// Indices into `talents[]` and its `candidates[]`.
-    Talent {
-        character: String,
-        talent: usize,
-        candidate: usize,
-    },
-    Trait {
-        character: String,
-        candidate: usize,
-    },
+    /// The path of a talent or trait candidate, of the character or of its module.
+    Candidate(String),
     /// `layers` assigned the entries, in order; a later layer wins per key.
     EnemyTalent {
         enemy: String,
@@ -51,15 +45,7 @@ impl fmt::Display for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Skill { id, level } => write!(f, "{id} level {level}"),
-            Self::Talent {
-                character,
-                talent,
-                candidate,
-            } => write!(f, "{character}.talents[{talent}].candidates[{candidate}]"),
-            Self::Trait {
-                character,
-                candidate,
-            } => write!(f, "{character}.trait.candidates[{candidate}]"),
+            Self::Candidate(path) => f.write_str(path),
             Self::EnemyTalent { enemy, layers } => {
                 write!(f, "{enemy}.talentBlackboard {layers:?}")
             }
@@ -81,7 +67,8 @@ pub struct Board {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemberParameters {
     pub skill: Option<SkillParameters>,
-    /// The selected candidate of each talent with one unlocked, in table order.
+    /// The selected candidate of each talent with one unlocked, in table order. Those of the module
+    /// come last; each removes the character's own with the same prefab key.
     pub talents: Vec<CandidateParameters>,
     /// With a prefab key it is a talent. Without one its board only goes to the character's
     /// `_traitAbility`, and to nothing if that is null (2B6D520).
@@ -232,6 +219,36 @@ fn constructed() -> Attributes {
     a
 }
 
+/// The attributes that a potential rank or a module adds to, with their module keys.
+const ADDITIONS: [(usize, &str); 8] = [
+    (Panel::HP, "max_hp"),
+    (Panel::ATK, "atk"),
+    (Panel::DEF, "def"),
+    (Panel::RES, "magic_resistance"),
+    (Panel::COST, "cost"),
+    (Panel::BLOCK, "block_cnt"),
+    (Panel::ATTACK_SPEED, "attack_speed"),
+    (Panel::RESPAWN, "respawn_time"),
+];
+const ADDITION_RULE: &str = "require an addition to max HP, ATK, DEF, resistance, cost, block count, attack speed or redeploy time";
+
+/// Slots with what is added to them.
+type Additions = Vec<(usize, f32)>;
+
+/// `a` after its additions (3B34D30). Native adds the ranks before their multiplier and the module
+/// after it (3B35F10); without a multiplier that is one sum, written to each changed attribute once.
+/// Its clamp to the range of the attribute is the one that every panel gets.
+pub(super) fn add(mut a: Attributes, additions: &Additions) -> Attributes {
+    let mut sums = a.map(Fp::from_float);
+    for &(slot, value) in additions {
+        sums[slot] = sums[slot] + Fp::from_float(value);
+    }
+    for &(slot, _) in additions {
+        a[slot] = write(slot, sums[slot].as_float());
+    }
+    a
+}
+
 /// The value an attribute stores; integer attributes round.
 pub(super) fn write(slot: usize, v: f32) -> f32 {
     match slot {
@@ -298,7 +315,17 @@ pub(super) struct CharacterRow<'a> {
     pub(super) range_id: Option<&'a str>,
     pub(super) attributes: KeyFrames<Attributes>,
     pub(super) favor: Option<KeyFrames<Attributes>>,
+    /// Of the potential ranks and the module.
+    pub(super) additions: Additions,
     pub(super) parameters: MemberParameters,
+}
+
+/// What a module gives its member at one level.
+#[derive(Default)]
+struct ModuleLevel {
+    additions: Additions,
+    talents: Vec<CandidateParameters>,
+    trait_candidate: Option<CandidateParameters>,
 }
 
 /// The tables that describe squad members.
@@ -307,17 +334,27 @@ pub(super) struct MemberTables {
     characters: Value,
     skill_file: PathBuf,
     skills: Value,
+    module_file: PathBuf,
+    modules: Value,
+    module_level_file: PathBuf,
+    module_levels: Value,
 }
 
 impl MemberTables {
     pub(super) fn open(data_root: &Path) -> Result<Self> {
         let character_file = data_root.join(CHARACTERS);
         let skill_file = data_root.join(SKILLS);
+        let module_file = data_root.join(MODULES);
+        let module_level_file = data_root.join(MODULE_LEVELS);
         Ok(Self {
             characters: json(&character_file)?,
             skills: json(&skill_file)?,
+            modules: json(&module_file)?,
+            module_levels: json(&module_level_file)?,
             character_file,
             skill_file,
+            module_file,
+            module_level_file,
         })
     }
 
@@ -346,40 +383,29 @@ impl MemberTables {
             return Err(m.reject(file, "level", "require 1 through phase maxLevel"));
         }
         let skill = self.select(m, &mut row, file)?;
+        let mut additions = rank_additions(&row.get("potentialRanks")?, m)?;
+        let module = self.module(m, file)?;
+        additions.extend(module.additions);
         let mut talents = Vec::new();
         let list = row.get("talents")?;
         if !list.value.is_null() {
-            for (talent, bundle) in list.indexed()?.enumerate() {
-                let list = bundle.object()?.get("candidates")?;
-                if let Some((candidate, row)) = selected(&list, m)? {
-                    let character = m.character.clone();
-                    talents.push(CandidateParameters::read(
-                        row,
-                        Source::Talent {
-                            character,
-                            talent,
-                            candidate,
-                        },
-                    )?);
-                }
+            for bundle in list.indexed()? {
+                talents.extend(selected(&bundle.object()?.get("candidates")?, m)?);
             }
         }
+        // 2BD96D8-9720; a new key only adds a talent, whatever its `talentIndex`.
+        let replaced = |own: &CandidateParameters| {
+            let mut new = module.talents.iter();
+            new.any(|c| c.prefab_key == own.prefab_key)
+        };
+        talents.retain(|own| !replaced(own));
+        talents.extend(module.talents);
         let bundle = row.get("trait")?;
-        let trait_candidate = if bundle.value.is_null() {
-            None
+        // 2BD95B0.
+        let trait_candidate = if module.trait_candidate.is_some() || bundle.value.is_null() {
+            module.trait_candidate
         } else {
             selected(&bundle.object()?.get("candidates")?, m)?
-                .map(|(candidate, row)| {
-                    let character = m.character.clone();
-                    CandidateParameters::read(
-                        row,
-                        Source::Trait {
-                            character,
-                            candidate,
-                        },
-                    )
-                })
-                .transpose()?
         };
         let favor = row.get("favorKeyFrames")?;
         Ok(CharacterRow {
@@ -396,12 +422,58 @@ impl MemberTables {
                     frame_attributes(data, [0.; Panel::LEN])
                 })?)
             },
+            additions,
             parameters: MemberParameters {
                 skill,
                 talents,
                 trait_candidate,
             },
         })
+    }
+
+    /// A replay with a module that the player does not have is refused before it starts (4635A28).
+    /// The conversion of the squad itself refuses nothing: it takes the module of any character, and
+    /// before the unlock it gives the attributes and logs an error (2BD8920, 2BD8CB0). None of that
+    /// is a squad that a player can have, so all of it is an error here.
+    fn module(&self, m: &Member, file: &Path) -> Result<ModuleLevel> {
+        let Some(module) = &m.module else {
+            return Ok(ModuleLevel::default());
+        };
+        let fail = |field, rule| m.reject(file, field, rule);
+        let Some(value) = self.modules["equipDict"].get(&module.id) else {
+            return Err(fail("module.id", "require a uniequip_table id"));
+        };
+        let (path, file) = (module.id.clone(), &*self.module_file);
+        let row = Field { file, path, value };
+        let mut row = row.object()?;
+        let owner = row.get("tmplId")?.nullable_string()?;
+        if owner.map_or_else(|| row.get("charId")?.string(), Ok)? != m.character {
+            return Err(fail("module.id", "require a module of the member"));
+        }
+        let mut unlock = |name| nonnegative(&row.get(name)?);
+        if m.position() < (unlock("unlockEvolvePhase")?, unlock("unlockLevel")?) {
+            let rule = "require a module that the phase and level of the member unlock";
+            return Err(fail("module.id", rule));
+        }
+        // The badge that every operator has is in no level table and gives nothing (2FD8D88).
+        let Some(value) = self.module_levels.get(&module.id) else {
+            if module.level == 1 {
+                return Ok(ModuleLevel::default());
+            }
+            return Err(fail(
+                "module.level",
+                "require 1 for a module without levels",
+            ));
+        };
+        let (path, file) = (module.id.clone(), &*self.module_level_file);
+        let levels = Field { file, path, value }.object()?.get("phases")?;
+        for row in levels.indexed()? {
+            let mut row = row.object()?;
+            if row.get("equipLevel")?.int()? == module.level {
+                return ModuleLevel::read(row, m);
+            }
+        }
+        Err(fail("module.level", "require a level of the module"))
     }
 
     fn select(
@@ -511,6 +583,111 @@ impl MemberTables {
     }
 }
 
+impl ModuleLevel {
+    fn read(mut row: Object<'_>, m: &Member) -> Result<Self> {
+        let mut level = Self::default();
+        let board = row.get("attributeBlackboard")?;
+        for (key, value) in Blackboard::read(&board)?.entries() {
+            let slot = ADDITIONS.iter().find(|(_, name)| name == key);
+            match (slot, value) {
+                (Some(&(slot, _)), &BlackboardValue::Number(n)) if n.abs() < 2147483648. => {
+                    level.additions.push((slot, n));
+                }
+                _ => {
+                    let path = format!("{}[{key}]", board.path);
+                    return Err(unsupported(board.file, &path, ADDITION_RULE));
+                }
+            }
+        }
+        for part in row.get("parts")?.indexed()? {
+            level.part(part.object()?, m)?;
+        }
+        row.ignore(&["tokenAttributeBlackboard"]);
+        row.close()?;
+        Ok(level)
+    }
+
+    fn part(&mut self, mut part: Object<'_>, m: &Member) -> Result<()> {
+        let nonempty = |f: Field<'_>| Ok(f.nullable_string()?.is_some_and(|s| !s.is_empty()));
+        // Native skips the part of a token and one for a game mode or a map tag that the battle does
+        // not have (2BD9318-9420). An admitted stage has neither.
+        if part.get("isToken")?.bool()?
+            || nonempty(part.get("validInGameTag")?)?
+            || nonempty(part.get("validInMapTag")?)?
+        {
+            return Ok(());
+        }
+        let resource = part.get("resKey")?;
+        let rule = "module prefab unsupported; require a part without its own prefab";
+        resource.require(!nonempty(resource.clone())?, rule)?;
+        let candidates = |bundle: Field<'_>| selected(&bundle.object()?.get("candidates")?, m);
+        let talent = part.get("addOrOverrideTalentDataBundle")?;
+        let trait_data = part.get("overrideTraitDataBundle")?;
+        let target = part.get("target")?;
+        match target.string()? {
+            "DISPLAY" => {}
+            // 2FDA514: a later part wins.
+            "TRAIT_DATA_ONLY" => {
+                self.trait_candidate = candidates(trait_data)?.or(self.trait_candidate.take());
+            }
+            // 2FDAB48.
+            "TALENT_DATA_ONLY" => self.talents.extend(candidates(talent)?),
+            _ => {
+                let rule = "require DISPLAY, TRAIT_DATA_ONLY or TALENT_DATA_ONLY";
+                return Err(target.reject(rule));
+            }
+        }
+        part.close()
+    }
+}
+
+/// What the first `potential` ranks add (3B35428).
+fn rank_additions(ranks: &Field<'_>, m: &Member) -> Result<Additions> {
+    let mut additions = Additions::new();
+    for rank in ranks.indexed()?.take(m.potential as usize) {
+        let mut rank = rank.object()?;
+        let ty = rank.get("type")?;
+        match ty.int()? {
+            0 => {}
+            // It only counts for `requiredPotentialRank`.
+            1 => continue,
+            _ => return Err(ty.reject("require BUFF (0) or CUSTOM (1)")),
+        }
+        let mut buff = rank.get("buff")?.object()?;
+        rank.ignore(&["description", "equivalentCost"]);
+        rank.close()?;
+        let mut attributes = buff.get("attributes")?.object()?;
+        buff.close()?;
+        for name in [
+            "abnormalFlags",
+            "abnormalImmunes",
+            "abnormalAntis",
+            "abnormalCombos",
+            "abnormalComboImmunes",
+        ] {
+            let flags = attributes.get(name)?;
+            flags.require(is_empty(&flags)?, "require no flags")?;
+        }
+        for modifier in attributes.get("attributeModifiers")?.indexed()? {
+            let mut modifier = modifier.object()?;
+            let ty = modifier.get("attributeType")?;
+            let n = ty.int()?;
+            let slot = ADDITIONS.iter().find(|&&(slot, _)| slot as i32 == n);
+            let &(slot, _) = slot.ok_or_else(|| ty.reject(ADDITION_RULE))?;
+            let formula = modifier.get("formulaItem")?;
+            formula.require(formula.int()? == 0, "require ADDITION (0)")?;
+            for name in ["loadFromBlackboard", "fetchBaseValueFromSourceEntity"] {
+                let flag = modifier.get(name)?;
+                flag.require(!flag.bool()?, "require false")?;
+            }
+            additions.push((slot, fp_value(&modifier.get("value")?)?));
+            modifier.close()?;
+        }
+        attributes.close()?;
+    }
+    Ok(additions)
+}
+
 /// The phase and level of an UnlockCondition, which compare in this order (44289D4).
 fn threshold(condition: &Field<'_>) -> Result<(i64, i64)> {
     let field = |name: &str| {
@@ -530,16 +707,16 @@ fn nonnegative(field: &Field<'_>) -> Result<i64> {
     Ok(n)
 }
 
-/// The index and row of the candidate a member uses, for talents (4428AB4) and traits (4642704).
+/// The candidate a member uses, for talents (4428AB4) and traits (4642704).
 /// Phase and level compare in order, and the potential rank is an independent minimum. The client
 /// sorts by descending (phase, level, rank) and takes the first unlocked candidate. Its sort is
 /// unstable, so equal conditions have no defined winner.
-fn selected<'a>(list: &Field<'a>, m: &Member) -> Result<Option<(usize, Field<'a>)>> {
+fn selected(list: &Field<'_>, m: &Member) -> Result<Option<CandidateParameters>> {
     if list.value.is_null() {
         return Ok(None);
     }
     let mut unlocked = Vec::new();
-    for (index, row) in list.indexed()?.enumerate() {
+    for row in list.indexed()? {
         let member = |name: &str| Field {
             path: format!("{}.{name}", row.path),
             value: &row.value[name],
@@ -548,22 +725,26 @@ fn selected<'a>(list: &Field<'a>, m: &Member) -> Result<Option<(usize, Field<'a>
         let unlock = threshold(&member("unlockCondition"))?;
         let rank = nonnegative(&member("requiredPotentialRank"))?;
         if m.position() >= unlock && i64::from(m.potential) >= rank {
-            unlocked.push(((unlock, rank), index, row));
+            unlocked.push(((unlock, rank), row));
         }
     }
-    unlocked.sort_by_key(|(order, ..)| Reverse(*order));
-    if let [(first, ..), (second, _, row), ..] = &unlocked[..] {
+    unlocked.sort_by_key(|(order, _)| Reverse(*order));
+    if let [(first, _), (second, row), ..] = &unlocked[..] {
         row.require(first != second, "require distinct unlock conditions")?;
     }
-    Ok(unlocked
-        .into_iter()
-        .next()
-        .map(|(_, index, row)| (index, row)))
+    let first = unlocked.into_iter().next();
+    first
+        .map(|(_, row)| CandidateParameters::read(row))
+        .transpose()
 }
 
 impl CandidateParameters {
-    fn read(row: Field<'_>, source: Source) -> Result<Self> {
+    fn read(row: Field<'_>) -> Result<Self> {
+        let source = Source::Candidate(row.path.clone());
         let mut row = row.object()?;
+        if let Some(modes) = row.optional("validModeIndices") {
+            modes.require(modes.value.is_null(), "require null, which is every mode")?;
+        }
         let parameters = Self {
             prefab_key: row.get("prefabKey")?.nullable_string()?.map(Into::into),
             range_id: row.get("rangeId")?.nullable_string()?.map(Into::into),
@@ -580,6 +761,10 @@ impl CandidateParameters {
             "overrideDescripton",
             "isHideTalent",
             "tokenKey",
+            "additionalDescription",
+            "displayRangeId",
+            "upgradeDescription",
+            "talentIndex",
         ]);
         row.close()?;
         Ok(parameters)

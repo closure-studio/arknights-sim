@@ -116,6 +116,7 @@ fn squad(character: &str, tile: GridPosition, frame: u32) -> Input {
             potential: 0,
             skill: -1,
             skill_level: 0,
+            module: None,
         }],
         operations: vec![Operation {
             stamp: (frame as f32 / 30.).to_bits(),

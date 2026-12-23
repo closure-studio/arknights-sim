@@ -59,7 +59,7 @@ pub struct AssembledMode<'a> {
     pub range_id: Option<String>,
     /// The first component or resource that keeps a run with a squad from executing the mode.
     /// It covers only the prefab. `Run::load` applies the same rules in another order, so it may name
-    /// another one, and also judges the unit's own settings, such as a member's potential, unlocked
+    /// another one, and also judges the unit's own settings, such as a member's unlocked
     /// talents and slot boards, or an enemy's attack time.
     pub unsupported: Option<LoadError>,
 }
@@ -334,8 +334,9 @@ impl<'a> Assembly<'a> {
 }
 
 impl GameData {
-    /// Joins a unit's parameters with the components of its prefab. An error is an invalid input;
-    /// a missing resource leaves the rest readable and is listed in [Assembly::unresolved].
+    /// Joins a unit's parameters with the components of its prefab. An error is an invalid input or
+    /// a rank or module entry that no run supports; a missing resource leaves the rest readable and
+    /// is listed in [Assembly::unresolved].
     pub fn assemble<'a>(&self, prefabs: &'a PrefabData, unit: UnitRef<'_>) -> Result<Assembly<'a>> {
         Ok(match unit {
             UnitRef::Member(m) => {

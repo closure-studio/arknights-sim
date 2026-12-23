@@ -6,7 +6,9 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use crate::engine::{BattleController, Game, GameResult, Panel, Phase, SchedulerCounts};
-use crate::stage::{GameData, GridPosition, Input, LoadError, Member, Operation, PrefabData, Run};
+use crate::stage::{
+    GameData, GridPosition, Input, LoadError, Member, Module, Operation, PrefabData, Run,
+};
 
 /// Hand-built traces must use nondecreasing frames. Stage IDs and prefab keys must be
 /// nonempty, with no whitespace or controls.
@@ -468,11 +470,15 @@ impl fmt::Display for Trace {
             if !m.pairs_skill_level() {
                 return Err(fmt::Error);
             }
-            writeln!(
+            write!(
                 f,
                 "member {} {} {} {} {} {} {} {}",
                 m.card, m.character, m.phase, m.level, m.favor, m.potential, m.skill, m.skill_level
             )?;
+            if let Some(Module { id, level }) = &m.module {
+                write!(f, " {id} {level}")?;
+            }
+            writeln!(f)?;
         }
         for o in &input.operations {
             writeln!(
@@ -534,7 +540,7 @@ impl<'a> Lines<'a> {
         let mut input = Input::default();
         while self.rest.starts_with("member ") {
             input.squad.push(self.take(
-                "member card character phase level favor potential skill skill_level, with skill_level 0 for skill -1 and positive for a skill index",
+                "member card character phase level favor potential skill skill_level [module module_level], with skill_level 0 for skill -1 and positive for a skill index",
                 |s| {
                     let mut w = s.strip_prefix("member ")?.split(' ');
                     let m = Member {
@@ -546,6 +552,13 @@ impl<'a> Lines<'a> {
                         potential: decimal(w.next()?)?,
                         skill: decimal(w.next()?)?,
                         skill_level: decimal(w.next()?)?,
+                        module: match w.next() {
+                            Some(id) => Some(Module {
+                                id: token(id)?.into(),
+                                level: decimal(w.next()?)?,
+                            }),
+                            None => None,
+                        },
                     };
                     (w.next().is_none() && m.pairs_skill_level()).then_some(m)
                 },

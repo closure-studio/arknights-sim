@@ -51,6 +51,7 @@ fn input(chars: &[&str], ops: &[(u32, u8, u32)]) -> Input {
                 potential: 0,
                 skill: -1,
                 skill_level: 0,
+                module: None,
             })
             .collect(),
         operations: ops
@@ -309,7 +310,7 @@ fn run_admission_rejects_unsupported_inputs_with_context() {
     let mut i = input(&[RANG], &[(1, 2, 1)]);
     reject(i.clone(), "operation.op");
     i.operations[0].op = 0;
-    i.squad[0].potential = 1;
+    i.squad[0].potential = 6;
     reject(i, "potential");
     reject(input(&[RANG, BUBBLE], &[(1, 0, 1)]), "unreferenced");
     let mut invalid = input(&[RANG], &[(1, 0, 1)]);

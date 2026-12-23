@@ -1,4 +1,4 @@
-use super::map::TileMap;
+use super::map::{Tile, TileMap};
 use super::parameters::{
     Attributes, EnemyLayer, EnemyLayers, EnemyRow, HIT_RATE_RULE, HIT_RATES, MemberTables,
 };
@@ -684,16 +684,20 @@ fn tile_map(field: Field<'_>, prefabs: &PrefabData) -> Result<TileMap> {
         let f = tile.get("passableMask")?;
         let mask = f.int()?;
         f.require((0..=3).contains(&mask), "require passable mask 0 through 3")?;
-        tiles.push(mask as u8);
-        // Deployment metadata is independent of passability.
-        tile.ignore(&["heightType", "buildableType", "advancedBuildableMask"]);
+        let conditions = tile.optional("advancedBuildableMask");
+        tiles.push(Tile {
+            passable: mask as u8,
+            conditions: conditions.map_or(Ok(0), |f| f.int())?,
+        });
+        // A run with a squad reads them for the tiles of its operations.
+        tile.ignore(&["heightType", "buildableType"]);
         tile.close()?;
     }
     let grid = o.get("map")?;
     let rows = grid.nonempty()?;
     let height = rows.len();
     let mut width = 0;
-    let mut masks = Vec::new();
+    let mut grid_tiles = Vec::new();
     for (r, row) in rows.enumerate() {
         let cells = row.nonempty()?;
         if r == 0 {
@@ -702,7 +706,7 @@ fn tile_map(field: Field<'_>, prefabs: &PrefabData) -> Result<TileMap> {
         grid.require(cells.len() == width, "require a rectangular tile map")?;
         for cell in cells {
             let index = cell.int()?;
-            masks.push(
+            grid_tiles.push(
                 *tiles
                     .get(index as usize)
                     .ok_or_else(|| cell.reject("require an index into tiles"))?,
@@ -722,7 +726,7 @@ fn tile_map(field: Field<'_>, prefabs: &PrefabData) -> Result<TileMap> {
         Neutral::EmptyArray,
     )?;
     o.close()?;
-    Ok(TileMap::new(width, height, masks))
+    Ok(TileMap::new(width, height, grid_tiles))
 }
 
 fn waves(f: Field<'_>, data: &GameData, stage_id: &str) -> Result<Vec<Vec<Fragment>>> {

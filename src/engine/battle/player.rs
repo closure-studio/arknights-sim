@@ -246,6 +246,9 @@ impl BattleController {
         if op.occupies && full {
             return false;
         }
+        if !g.run.stage.map.admits_operator(tile) {
+            return false;
+        }
         let mut panel = op.panel;
         let price = i64::from(panel.cost()) * (2 + i64::from(card.finishes.min(2))) / 2;
         let cost = price.clamp(0, i64::from(g.run.cap)) as i32;
