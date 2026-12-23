@@ -113,8 +113,12 @@ pub(super) fn modifiers(changes: &[Change], board: &Blackboard) -> Result<Vec<Mo
 }
 
 impl SkillConfig {
-    /// An error names the first field that a battle does not execute.
-    pub(super) fn read(prefabs: &PrefabData, skill: &SkillParameters) -> Result<Self> {
+    /// With the buff that follows the effect of each cast, if there is one. An error names the first
+    /// field that a battle does not execute.
+    pub(super) fn read(
+        prefabs: &PrefabData,
+        skill: &SkillParameters,
+    ) -> Result<(Self, Option<Buff>)> {
         let active = skill.skill_type != SkillType::Passive;
         require(active, &kind(skill), "require Manual or Auto")?;
         let source = SpSource::read(skill)?;
@@ -129,7 +133,8 @@ impl SkillConfig {
         };
         let cast = prefab.cast.as_ref();
         let cast = cast.map_err(|(field, rule)| (format!("{path} {field}"), *rule))?;
-        Ok(Self {
+        let mut follows = None;
+        let config = Self {
             sp: SpConfig {
                 cost: skill.sp.cost,
                 initial: skill.sp.initial.min(skill.sp.cost),
@@ -138,12 +143,39 @@ impl SkillConfig {
                 recovers_during_effect: cast.recovers_sp,
             },
             cast: match &cast.kind {
-                SkillKind::Buff { enters_state, buff } => {
-                    SkillCast::Buff(BuffCast::read(skill, *enters_state, buff)?)
+                SkillKind::Buff {
+                    enters_state,
+                    buff,
+                    after,
+                } => {
+                    let cast = BuffCast::read(skill, *enters_state, buff)?;
+                    follows = after.as_ref().map(|after| after.with(board)).transpose()?;
+                    SkillCast::Buff(cast)
                 }
                 SkillKind::Attack(attack) => SkillCast::attack(skill, key, attack)?,
             },
-        })
+        };
+        Ok((config, follows))
+    }
+}
+
+impl Template {
+    /// The buff with this `board`.
+    fn with(&self, board: &Blackboard) -> Result<Buff> {
+        let key = &self.duration;
+        let buff = Buff {
+            key: self.buff.key.clone(),
+            lifetime: Some(number(board, key, self.lifetime)?),
+            modifiers: modifiers(&self.buff.modifiers, board)?,
+            flags: self.buff.flags.clone(),
+        };
+        let field = match key.as_str() {
+            "duration" => key.clone(),
+            _ => format!("blackboard[{key}]"),
+        };
+        let rule = "require at least 42950 raw (10 us)";
+        require(!buff.is_over(), &field, rule)?;
+        Ok(buff)
     }
 }
 
@@ -172,19 +204,10 @@ impl SpSource {
 
 impl BuffCast {
     fn read(skill: &SkillParameters, enters_state: bool, template: &Template) -> Result<Self> {
-        let board = &skill.board.blackboard;
-        let buff = Buff {
-            key: template.buff.key.clone(),
-            lifetime: Some(number(board, "duration", template.lifetime)?),
-            modifiers: modifiers(&template.buff.modifiers, board)?,
-            flags: Vec::new(),
-        };
-        let rule = "require at least 42950 raw (10 us)";
-        require(!buff.is_over(), "duration", rule)?;
         Ok(Self {
             automatic: skill.skill_type == SkillType::Auto,
             enters_state,
-            buff,
+            buff: template.with(&skill.board.blackboard)?,
             mode: template.mode,
         })
     }

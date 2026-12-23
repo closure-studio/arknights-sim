@@ -60,7 +60,7 @@ fn with_passive(character: &str, key: &str, template: &str) -> (Root, PrefabData
 }
 
 /// `cut` with a talent of `character` that is unlocked from the start and has this blackboard.
-fn unlock(cut: &mut Value, character: &str, board: &[(&str, f32)]) {
+pub(super) fn unlock(cut: &mut Value, character: &str, board: &[(&str, f32)]) {
     let candidates = &mut cut[CHARS][character]["talents"][0]["candidates"];
     let mut candidate = candidates[0].take();
     candidate["unlockCondition"] = json!({ "phase": 0, "level": 1 });

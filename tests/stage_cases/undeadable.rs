@@ -1,0 +1,340 @@
+//! The flag that keeps 1 HP and the stun after a skill, by the skill `skchr_ghost_2` in the row of an
+//! operator that runs.
+use crate::common::{CHARS, ID, MIRROR, PREFABS, Root, SKILLS, SLIME, replay};
+use crate::modes::copy;
+use crate::skills::{component, member, nested, prefab_with, refused};
+use crate::slots::{NCBOW, SPOT, arena, attack_time, input};
+use crate::stun::{BLOCKER, OPERATOR, find, stunning};
+use crate::talents::{passive, unlock};
+use crate::unit_modes::{edited, read, record};
+use arknights_sim::engine::{
+    Attribute, BattleController, Buff, Flag, Fp, Modifier, Operation as Op, Phase,
+};
+use arknights_sim::stage::{BuffCast, GameData, Operation, Run, SkillCast, UnitRef};
+use arknights_sim::trace::{Event, Record};
+use serde_json::json;
+use std::sync::Arc;
+
+const GHOST: &str = "skchr_ghost_2";
+const PROTECTION: &str = "ghost_s_2";
+const ACTIVE: &str = "Torappu.Battle.Abilities.ActiveBuffAbility";
+const AFTER: &str = "Torappu.Battle.Abilities.BuffAfterAffecting";
+
+/// Spot has 300 HP, his card is ready after a second, and his skill is charged from the start. He
+/// blocks `enemy`, whose hits take `damage` each.
+fn arrange(enemy: &str, damage: i32, cost: i32) -> (Root, GameData) {
+    let (root, _) = arena(enemy, |row| {
+        row["attributes"]["atk"]["m_value"] = json!(225 + damage);
+        attack_time(1.)(row);
+    });
+    let mut characters = read(root.0.join(CHARS).to_str().unwrap());
+    let spot = &mut characters[SPOT];
+    let frames = &mut spot["phases"][0]["attributesKeyFrames"];
+    for frame in frames.as_array_mut().unwrap() {
+        (frame["data"]["maxHp"], frame["data"]["respawnTime"]) = (json!(300), json!(1));
+    }
+    spot["skills"][0]["skillId"] = json!(GHOST);
+    std::fs::write(root.0.join(CHARS), characters.to_string()).unwrap();
+    let mut skill = read(&format!("data/{SKILLS}"))[GHOST].take();
+    for level in skill["levels"].as_array_mut().unwrap() {
+        (level["spData"]["spCost"], level["spData"]["initSp"]) = (json!(cost), json!(cost));
+    }
+    std::fs::write(root.0.join(SKILLS), json!({ GHOST: skill }).to_string()).unwrap();
+    let data = GameData::open(&root.0).unwrap();
+    (root, data)
+}
+
+/// Spot at F1, then `ops` as `(frame, op)`.
+fn begin(data: &GameData, level: i32, ops: &[(u32, u8)]) -> BattleController {
+    let mut input = input(&[BLOCKER]);
+    (input.squad[0].skill, input.squad[0].skill_level) = (0, level);
+    let deploy = input.operations[0];
+    let op = |&(frame, op): &(u32, u8)| Operation {
+        stamp: (frame as f32 / 30.).to_bits(),
+        op,
+        ..deploy
+    };
+    input.operations.extend(ops.iter().map(op));
+    let run = Run::load(data, ID, &PREFABS, &input).unwrap_or_else(|e| panic!("{e}"));
+    replay::recorded(Arc::new(run), 0)
+}
+
+/// What becomes of the first Spot from `from` on: frame, phase, or 0 outside a tick, and event.
+fn story(b: &BattleController, from: u32) -> Vec<(u32, usize, String)> {
+    let word = |r: &Record| {
+        Some(match &r.event {
+            Event::Skill { uid: OPERATOR, .. } => "skill".into(),
+            Event::BuffOn {
+                uid: OPERATOR,
+                source,
+                key,
+                ..
+            } => format!("{key} by {source}"),
+            Event::BuffOff {
+                uid: OPERATOR,
+                buff,
+            } => format!("off {buff}"),
+            Event::Damage {
+                uid: OPERATOR,
+                before,
+                after,
+                ..
+            } => format!("{} to {}", before >> 32, after >> 32),
+            Event::CharState {
+                uid: OPERATOR,
+                from,
+                to,
+            } if [*from, *to].contains(&5) => format!("{from}>{to}"),
+            Event::Block { uid: OPERATOR, .. } => "block".into(),
+            Event::Unblock { uid: OPERATOR, .. } | Event::UnblockAll { uid: OPERATOR, .. } => {
+                "release".into()
+            }
+            Event::HpZero { uid: OPERATOR } => "zero".into(),
+            Event::CharFinish {
+                uid: OPERATOR,
+                reason,
+                ..
+            } => format!("finish {reason}"),
+            Event::Cancel { uid: OPERATOR, .. } => "cancel".into(),
+            _ => return None,
+        })
+    };
+    let phase = |p| Phase::ALL.iter().position(|&other| other == p).unwrap() + 1;
+    let records = b.trace().unwrap().iter().filter(|r| r.frame >= from);
+    records
+        .filter_map(|r| Some((r.frame, r.phase.map_or(0, phase), word(r)?)))
+        .collect()
+}
+
+#[track_caller]
+fn assert_story(b: &BattleController, from: u32, expected: &[(u32, usize, &str)]) {
+    let actual = story(b, from);
+    let actual: Vec<_> = actual
+        .iter()
+        .map(|(f, p, w)| (*f, *p, w.as_str()))
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+/// 12 s are 360 steps of 143165440 raw and 49152 raw more, so the 361st ends them.
+#[test]
+fn the_protection_holds_until_the_expiry_and_a_stun_follows_each_cast() {
+    let (_root, data) = arrange(SLIME, 500, 1);
+    let mut b = begin(&data, 7, &[(30, 2), (31, 2)]);
+    replay::advance_to(&mut b, 1054);
+    let mut expected = vec![
+        (26, 3, "block"),
+        (30, 5, "skill"),
+        (30, 7, "ghost_s_2 by 1"),
+        (37, 7, "300 to 1"),
+    ];
+    // The block goes on, and no hit is cancelled.
+    expected.extend((68..=378).step_by(31).map(|frame| (frame, 7, "1 to 1")));
+    expected.extend([
+        (391, 3, "off 1"),
+        (391, 3, "stun by 1"),
+        (391, 3, "release"),
+        (392, 3, "2>5"),
+        // The second operation waits for the end of the stun; the SP has been there since F422.
+        (692, 3, "off 2"),
+        (692, 5, "skill"),
+        (692, 7, "ghost_s_2 by 1"),
+        (693, 3, "5>1"),
+        (1053, 3, "off 3"),
+        (1053, 3, "stun by 1"),
+        (1054, 3, "1>5"),
+    ]);
+    assert_story(&b, 1, &expected);
+}
+
+/// The hit of a melee comes in P7, and that of a projectile in P3 after the update of its target.
+#[test]
+fn a_hit_in_the_frame_of_the_expiry_kills_once() {
+    for (enemy, cast, expiry) in [(SLIME, 17, 378), (NCBOW, 43, 404)] {
+        let (_root, data) = arrange(enemy, 500, 1);
+        let mut b = begin(&data, 7, &[(cast, 2)]);
+        replay::advance_to(&mut b, expiry + 400);
+        let mut story = story(&b, expiry);
+        assert!(
+            story.iter().all(|&(frame, ..)| frame == expiry),
+            "{story:?}"
+        );
+        story.retain(|(_, _, word)| word != "release" && !word.contains('>'));
+        let words: Vec<_> = story.iter().map(|(_, _, word)| word.as_str()).collect();
+        let expected = ["off 1", "stun by 1", "zero", "finish 2", "off 2", "1 to 0"];
+        assert_eq!(words, expected);
+    }
+}
+
+/// The timer of the skill ends within 42950 raw of zero (303B484) and its buff at zero (2744640):
+/// after 300 steps of 10 s 40960 raw are left.
+#[test]
+fn the_stun_follows_the_timer_of_the_skill_and_not_its_buff() {
+    let (_root, data) = arrange(SLIME, 500, 12);
+    let mut b = begin(&data, 1, &[(30, 2), (31, 2)]);
+    replay::advance_to(&mut b, 691);
+    let expected = [
+        (330, 3, "stun by 1"),
+        (330, 3, "release"),
+        (331, 3, "2>5"),
+        (331, 3, "off 1"),
+        (631, 3, "off 2"),
+        (632, 3, "5>1"),
+        // The 12 SP come from F331 on, through the stun: 30 steps leave 4096 raw of a second.
+        (691, 5, "skill"),
+        (691, 7, "ghost_s_2 by 1"),
+    ];
+    assert_story(&b, 317, &expected);
+
+    let (_root, data) = arrange(SLIME, 0, 1);
+    let mut b = begin(&data, 7, &[(30, 2)]);
+    replay::advance_to(&mut b, 100);
+    let id = find(&b, OPERATOR);
+    assert!(b.remove_buff_by_key(id, PROTECTION));
+    replay::advance_to(&mut b, 391);
+    let mut story = story(&b, 100);
+    story.retain(|(_, _, word)| word.starts_with("off") || word.starts_with("stun"));
+    let expected = [(100, 0, "off 1".into()), (391, 3, "stun by 1".into())];
+    assert_eq!(story, expected);
+}
+
+#[test]
+fn nothing_follows_a_skill_whose_operator_has_left() {
+    let (_root, data) = arrange(SLIME, 0, 1);
+    // The second one comes in time for the stun of the first, but has cast nothing.
+    let mut b = begin(&data, 7, &[(30, 2), (200, 1), (240, 0)]);
+    replay::advance_to(&mut b, 236);
+    let expected = [(200, 5, "finish 4"), (200, 5, "off 1"), (200, 5, "release")];
+    assert_story(&b, 200, &expected);
+    replay::advance_to(&mut b, 700);
+    let stunned = |b: &BattleController| {
+        let mut records = b.trace().unwrap().iter();
+        records.any(|r| matches!(&r.event, Event::BuffOn { key, .. } if key == "stun"))
+    };
+    assert_eq!(b.operators().count(), 1);
+    assert!(!stunned(&b));
+
+    // Without its buff the next hit kills.
+    let (_root, data) = arrange(SLIME, 500, 1);
+    let mut b = begin(&data, 7, &[(30, 2)]);
+    replay::advance_to(&mut b, 100);
+    let id = find(&b, OPERATOR);
+    assert!(b.remove_buff_by_key(id, PROTECTION));
+    replay::advance_to(&mut b, 700);
+    assert!(b.operators().count() == 0 && !stunned(&b));
+}
+
+#[test]
+fn the_skill_of_specter_loads_from_its_row_and_its_prefab() {
+    // The row and the prefab alone: a run still refuses her branch.
+    for (level, cost, initial, seconds, atk) in [(1, 45, 20, 10, 0.4), (7, 43, 30, 12, 1.)] {
+        let m = member("char_143_ghost", 1, 1, level);
+        let unit = MIRROR.assemble(&PREFABS, UnitRef::Member(&m)).unwrap();
+        let skill = unit.skill.unwrap();
+        assert_eq!((skill.sp.cost, skill.sp.initial), (cost, initial));
+        let expected = BuffCast {
+            automatic: false,
+            enters_state: false,
+            buff: Buff {
+                key: PROTECTION.into(),
+                lifetime: Some(Fp::from(seconds)),
+                modifiers: vec![Modifier {
+                    attribute: Attribute::Atk,
+                    operation: Op::Multiplier,
+                    value: Fp::from_float(atk),
+                }],
+                flags: vec![Flag::Undeadable],
+            },
+            mode: None,
+        };
+        assert_eq!(skill.cast, SkillCast::Buff(expected));
+    }
+}
+
+#[test]
+fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
+    let (root, data) = arrange(SLIME, 0, 1);
+    let m = member(SPOT, 0, 0, 7);
+    let prefab = format!("{GHOST} level 7 prefab {GHOST}");
+    let mut r = record("skill", GHOST);
+    let buff = nested(component(&mut r, AFTER), "_buffs.0").clone();
+    let flags = "attributes.abnormalFlags";
+    let modifiers = "attributes.attributeModifiers";
+    let modifier = json!([[1, 1, "3f800000", 0, 0]]);
+    let own = |path: &str| format!("_buffs.0.{path}");
+    for (class, path, value) in [
+        (AFTER, "_onlyCheckOnStopAffect".to_owned(), json!(1)),
+        (AFTER, "_buffs".into(), json!([])),
+        (AFTER, "_buffs".into(), json!([buff, buff])),
+        (AFTER, own("buffKey"), json!(PROTECTION)),
+        (AFTER, own("templateKey"), json!("evade")),
+        (AFTER, own("lifeTimeType"), json!(2)),
+        (AFTER, own("overrideType"), json!(1)),
+        (AFTER, own(modifiers), modifier),
+        (AFTER, own(flags), json!([])),
+        (AFTER, own(flags), json!([6])),
+        (AFTER, own(flags), json!([0, 11])),
+        (ACTIVE, own(flags), json!([6, 0])),
+    ] {
+        let (_root, prefabs) = prefab_with(GHOST, class, &path, value);
+        let class = class.rsplit('.').next().unwrap();
+        let path = match path.strip_prefix("_buffs.0.") {
+            Some(path) if path == modifiers => format!("_buffs[0].{path}"),
+            Some(path) => format!("_buffs[0].{}", path.rsplit('.').next().unwrap()),
+            None => path,
+        };
+        refused(&data, &prefabs, &m, &format!("{prefab} {class}.{path}"));
+    }
+
+    // A mode that the unit has, but nothing would hold it here.
+    let mut held = r.clone();
+    let after = component(&mut held, AFTER);
+    *nested(after, "_buffs.0.templateKey") = json!("switch_mode");
+    *nested(after, "_buffs.0.blackboard") = json!([["mode", "3f800000", ""]]);
+    let (_export, prefabs) = edited(&[SLIME], "skill", GHOST, &held);
+    let field = "BuffAfterAffecting._buffs[0].templateKey";
+    refused(&data, &prefabs, &m, &format!("{prefab} {field}"));
+
+    let first = component(&mut r, AFTER)[0].as_i64().unwrap();
+    copy(&mut r, first, 70);
+    let (_export, prefabs) = edited(&[SLIME], "skill", GHOST, &r);
+    refused(&data, &prefabs, &m, &format!("{prefab} {AFTER}"));
+
+    // Without its entry the stun has the `lifeTime` of the prefab, which is 0.
+    let mut skills = read(root.0.join(SKILLS).to_str().unwrap());
+    let board = &mut skills[GHOST]["levels"][6]["blackboard"];
+    board.as_array_mut().unwrap().retain(|e| e["key"] != "stun");
+    std::fs::write(root.0.join(SKILLS), skills.to_string()).unwrap();
+    let data = GameData::open(&root.0).unwrap();
+    refused(
+        &data,
+        &PREFABS,
+        &m,
+        &format!("{GHOST} level 7 blackboard[stun]"),
+    );
+}
+
+#[test]
+fn the_key_of_the_stun_is_the_only_one_of_its_operator() {
+    let (root, data) = arrange(SLIME, 0, 1);
+    let mut b = begin(&data, 7, &[]);
+    replay::advance_to(&mut b, 5);
+    let id = find(&b, OPERATOR);
+    for key in ["stun", PROTECTION] {
+        let error = b.add_buff(id, None, stunning(key, None)).unwrap_err();
+        assert!(error.rule.contains("the skill of the target"), "{error}");
+    }
+
+    // Nor may a talent have it.
+    let mut cut = json!({ CHARS: read(root.0.join(CHARS).to_str().unwrap()) });
+    unlock(&mut cut, SPOT, &[]);
+    std::fs::write(root.0.join(CHARS), cut[CHARS].to_string()).unwrap();
+    let data = GameData::open(&root.0).unwrap();
+    let mut r = record("character", SPOT);
+    passive(&mut r, &[("stun", "empty")]);
+    let (_export, prefabs) = edited(&[SLIME], "character", SPOT, &r);
+    let mut input = input(&[BLOCKER]);
+    (input.squad[0].skill, input.squad[0].skill_level) = (0, 7);
+    let error = Run::load(&data, ID, &prefabs, &input).err().unwrap();
+    assert!(error.to_string().contains("buff stun: require"), "{error}");
+}

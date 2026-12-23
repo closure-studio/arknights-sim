@@ -99,8 +99,9 @@ impl TalentPrefab {
 impl PassivePrefab {
     /// `disableOverride` decides only between buffs with one key, which no operator may have.
     fn read(d: &Slot<'_, '_>) -> std::result::Result<Self, super::combat::Problem> {
-        let buff = BuffData::read(d, &[("lifeTimeType", 2), ("overrideOnEventPriority", 0)])?;
-        d.unset(&["blackboard"])?;
+        let fields = [("lifeTimeType", 2), ("overrideOnEventPriority", 0)];
+        let buff = BuffData::read(d, &fields, &[])?;
+        d.unset(&["blackboard", "durationKey"])?;
         let template = d.value("templateKey").and_then(Value::as_str);
         let template = template.ok_or(("templateKey", "require a string"))?;
         Ok(Self {

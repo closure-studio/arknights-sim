@@ -128,9 +128,13 @@ impl BattleController {
         unit.recover(dt);
         self.record_recovery(id, before);
         if !self.is_enemy(id) {
+            let mut after = None;
             if let Some(skill) = &mut self.character_mut(id).skill {
                 skill.recover(dt);
-                skill.tick(dt);
+                after = skill.tick(dt);
+            }
+            if let Some(buff) = after {
+                self.start_buff(id, Some(id), buff, None);
             }
         }
         let unit = self.unit_mut(id);

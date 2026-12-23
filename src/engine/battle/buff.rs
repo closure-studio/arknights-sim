@@ -45,7 +45,7 @@ impl BattleController {
     /// # Errors
     ///
     /// Nothing changes if
-    /// - the key is not one word, or `target` has a buff with that key or a skill whose buff has it:
+    /// - the key is not one word, or `target` has a buff with that key or a skill that gives one:
     ///   how native buffs of one key stack depends on their type;
     /// - the lifetime is below 42950 raw, which native takes for zero (273E870);
     /// - it changes the attack speed or the base attack time of a unit whose attack has an end
@@ -68,9 +68,10 @@ impl BattleController {
             Some(("key", "require one word without control characters"))
         } else if unit.buffs.iter().any(|b| b.key == buff.key) {
             Some(("key", "require a key that no buff of the target has"))
-        } else if skill.flatten().is_some_and(
-            |s| matches!(&s.cast, Casting::Buff(cast) if cast.config.buff.key == buff.key),
-        ) {
+        } else if skill
+            .flatten()
+            .is_some_and(|s| matches!(&s.cast, Casting::Buff(cast) if cast.uses(&buff.key)))
+        {
             Some(("key", "require another key than the skill of the target"))
         } else if buff.is_over() {
             Some(("lifetime", "require at least 42950 raw (10 us), or none"))

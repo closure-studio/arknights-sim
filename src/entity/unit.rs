@@ -230,12 +230,14 @@ impl Unit {
     pub fn has_hp(&self) -> bool {
         self.hp.above(Fp::from(0))
     }
-    /// SetHpInternal 27BD9D8, 27BDA70. A unit that is not alive takes none (27BD47C-8C).
+    /// SetHpInternal 27BD968-D8, 27BDA70, without `force`, which nothing here sets. A unit that is
+    /// not alive takes none (27BD47C-8C). It is the only place that keeps HP from zero.
     fn set_hp(&mut self, hp: Fp) {
         if !self.has_hp() {
             return;
         }
-        self.hp = hp.min(self.max_hp());
+        let least = Fp::from(i32::from(self.has(Flag::Undeadable)));
+        self.hp = hp.min(self.max_hp()).max(least);
         if self.hp.at_most(Fp::from(0)) {
             self.hp = Fp::from(0);
         }

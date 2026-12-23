@@ -46,6 +46,7 @@ impl Talents {
             SkillCast::Buff(cast) => Some(&cast.buff.key),
             SkillCast::Attack { .. } => None,
         });
+        let after = unit.after.as_ref().map(|buff| &buff.key);
         let mut talents = Self::default();
         let known = prefabs.graph(&m.character)?.talents.iter();
         for (definition, prefab) in known.zip(prefabs.talents(&m.character)) {
@@ -69,7 +70,8 @@ impl Talents {
             }
             for passive in &prefab.passives {
                 let key = &passive.buff.key;
-                let mut others = talents.passives.iter().map(|p| &p.buff.key).chain(skill);
+                let others = talents.passives.iter().map(|p| &p.buff.key);
+                let mut others = others.chain(skill).chain(after);
                 if others.any(|other| other == key) {
                     let rule = "require a key that no other buff of the operator has";
                     return Err(fail((format!("buff {key}"), rule)));
