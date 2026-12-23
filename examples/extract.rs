@@ -7,7 +7,7 @@
 //! phase `"pre"` before the first tick. Every record takes the frame and phase of the native
 //! row it is sampled at, and records follow the row sequence.
 
-use arknights_sim::engine::{GameResult, Panel, Phase, SchedulerCounts};
+use arknights_sim::engine::{BattleController, GameResult, Panel, Phase, SchedulerCounts};
 use arknights_sim::stage::{GridPosition, Input, Member, Operation};
 use arknights_sim::trace::{Event, Header, Record, Trace};
 use serde_json::{Value, json};
@@ -816,25 +816,52 @@ fn merged<'a>(b: &'a Battle, kinds: &[&str], in_battle: impl Fn(&Row) -> bool) -
     rows
 }
 
+/// The cast of a skill, as far as its rows have come.
+struct SkillCast<'a> {
+    slot: &'a Row,
+    ability: u32,
+    paid: bool,
+    /// Of the buff that it put on its unit.
+    lifetime: Option<i64>,
+}
+
 /// The skill casts, each at the modifier that takes its SP. The records of a cast name no ability,
 /// so this follows every cast: a unit may run one, and its skill another.
 fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records> {
-    let kinds = ["castSlot", "cast", "castEnd", "abilityIn", "sp52", "damage"];
+    let kinds = [
+        "castSlot",
+        "cast",
+        "effect",
+        "castEnd",
+        "abilityIn",
+        "sp52",
+        "damage",
+        "add54",
+    ];
+    let step = BattleController::new(0).delta_play_time_fp().raw_value();
     let mut records = Vec::new();
     // By unit: the ability that casts, with its running casts. The next one begins before the last
     // one ends.
     let mut casts: HashMap<u32, (u32, u32)> = HashMap::new();
-    let mut skills: HashMap<u32, u32> = HashMap::new();
+    let mut skills: HashMap<u32, SkillCast> = HashMap::new();
     // The last two values.
     let mut sp: HashMap<u32, [i64; 2]> = HashMap::new();
-    // The last cast, if a skill could have made it: its row, unit and ability.
-    let mut skill: Option<(&Row, u32, u32)> = None;
     for row in merged(b, &kinds, in_battle) {
         match row.kind() {
             "castSlot" if row.str(10)? == "ActiveBuffAbility" => {
-                skill = Some((row, row.num(5)?, row.num(7)?));
+                let (uid, ability): (u32, u32) = (row.num(5)?, row.num(7)?);
+                let cast = SkillCast {
+                    slot: row,
+                    ability,
+                    paid: false,
+                    lifetime: None,
+                };
+                row.check(
+                    skills.insert(uid, cast).is_none(),
+                    format_args!("uid {uid} casts a skill beside another"),
+                )?;
             }
-            "castSlot" => skill = None,
+            "castSlot" => {}
             "cast" => {
                 let (ability, uid): (u32, u32) = (row.num(5)?, row.num(7)?);
                 let (running, count) = casts.entry(uid).or_insert((ability, 0));
@@ -844,18 +871,46 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 )?;
                 (*running, *count) = (ability, *count + 1);
             }
+            "effect" => {
+                let (ability, uid): (u32, u32) = (row.num(5)?, row.num(6)?);
+                let live = casts.get(&uid);
+                row.check(
+                    live.is_some_and(|&(running, count)| running == ability && count > 0),
+                    format_args!("ability {ability} of uid {uid} takes effect without a cast"),
+                )?;
+            }
             "castEnd" => {
                 let (ability, uid): (u32, u32) = (row.num(5)?, row.num(6)?);
-                match casts.get_mut(&uid) {
-                    Some((running, count)) if *running == ability && *count > 0 => *count -= 1,
-                    _ => row.check(
-                        skills.remove(&uid) == Some(ability),
-                        format_args!("ability {ability} of uid {uid} ends without a cast"),
-                    )?,
+                let cast = casts.get_mut(&uid);
+                if let Some((_, count)) = cast.filter(|(running, n)| *running == ability && *n > 0)
+                {
+                    *count -= 1;
+                    continue;
                 }
+                let skill = skills.remove(&uid).filter(|cast| cast.ability == ability);
+                let skill = skill.ok_or_else(|| {
+                    row.error(format_args!(
+                        "ability {ability} of uid {uid} ends without a cast"
+                    ))
+                })?;
+                // Its timer starts with the lifetime of the buff (268DEDC) and has run for an update,
+                // unless that update has cut the cast.
+                let left: i64 = row.str(9)?.parse()?;
+                let own = |lifetime| [lifetime, lifetime - step].contains(&left);
+                row.check(
+                    skill.lifetime.is_some_and(own),
+                    format_args!(
+                        "ability {ability} of uid {uid} ends without the add54 row of its buff"
+                    ),
+                )?;
             }
-            // A detached ability drops its cast, unless it is set to end it (268A328-50).
-            "abilityIn" if row.str(5)? == "DoDetach" && row.num::<u8>(9)? == 0 => {
+            // A detached ability drops its running cast, unless it is set to end it (268A328-50). One
+            // whose cast is just ending has none any more.
+            "abilityIn"
+                if row.str(5)? == "DoDetach"
+                    && row.num::<u8>(9)? == 0
+                    && row.num::<u8>(10)? == 1 =>
+            {
                 let (uid, ability): (u32, u32) = (row.num(6)?, row.num(7)?);
                 casts.retain(|&unit, &mut (running, _)| (unit, running) != (uid, ability));
             }
@@ -865,33 +920,48 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 let values = sp.entry(row.num(5)?).or_default();
                 *values = [values[1], i64::from_str_radix(digits, 16)?];
             }
+            "add54" => {
+                let (uid, source): (u32, u32) = (row.num(6)?, row.num(13)?);
+                let cast = skills
+                    .get_mut(&uid)
+                    .filter(|cast| cast.paid && source == uid && cast.slot.frame() == row.frame());
+                if let Some(cast) = cast {
+                    let lifetime = cast.lifetime.replace(row.str(10)?.parse()?);
+                    row.check(
+                        lifetime.is_none(),
+                        format_args!(
+                            "second buff of uid {uid} for the skill cast at seq {}",
+                            cast.slot.seq()
+                        ),
+                    )?;
+                }
+            }
             _ if row.num::<u32>(MODIFIED)? == HP => {}
             _ => {
                 let uid = row.num(5)?;
                 let [before, after] = sp.get(&uid).copied().unwrap_or_default();
-                let cast = skill.filter(|&(slot, unit, _)| slot.at() == row.at() && unit == uid);
-                let paid = row.num::<u32>(MODIFIED)? == SP
+                let delta: i64 = row.str(17)?.parse()?;
+                let pays = row.num::<u32>(MODIFIED)? == SP
                     && row.num::<u32>(8)? == uid
                     && row.num::<u8>(16)? == 1
-                    && Some(after) == before.checked_add(row.str(17)?.parse()?);
-                let Some((_, _, ability)) = cast.filter(|_| paid) else {
+                    && delta < 0
+                    && before.checked_add(delta) == Some(after);
+                let cast = skills.get_mut(&uid);
+                let cast = cast.filter(|cast| pays && !cast.paid && cast.slot.at() == row.at());
+                let Some(cast) = cast else {
                     return Err(row.error(format_args!(
                         "target type {}, expected HP (0), or the SP (1) that an ActiveBuffAbility \
-                         takes from its unit when it is cast",
+                         takes from its unit once when it is cast",
                         row.get(MODIFIED)?
                     )));
                 };
-                let mut buffs = b.rows("add54").iter();
-                row.check(
-                    buffs.any(|buff| {
-                        buff.frame() == row.frame() && buff.0.get(6) == Some(&json!(uid))
-                    }),
-                    "expected the add54 row of its buff in this frame",
-                )?;
-                skills.insert(uid, ability);
+                cast.paid = true;
                 records.push(row.record(Event::Skill { uid, sp: before })?);
             }
         }
+    }
+    if let Some(cast) = skills.values().min_by_key(|cast| cast.slot.seq()) {
+        return Err(cast.slot.error("the cast of a skill does not end"));
     }
     Ok(records)
 }
@@ -1600,7 +1670,7 @@ mod tests {
         let rows = [&SKILL[..4], &SKILL[5..6]].concat();
         refused(
             &rows,
-            "seq 46351 damage: expected the add54 row of its buff",
+            "seq 46454 castEnd: ability 18 of uid 14 ends without the add54 row of its buff",
         );
         refused(&SKILL[6..], "seq 81607 mark54: buff 1 without add54");
         // 70-p54 battle 2.
@@ -1631,5 +1701,99 @@ mod tests {
         let melee = r#"[81500,0,1420,3,"cast",19,"MeleeAttack",14,26,1,1,1420,"5153960960"]"#;
         assert!(projected(1500, &[heal, detach, melee]).is_ok());
         refused(&[heal, melee], "ability 19 of uid 14 casts beside 20");
+    }
+
+    #[test]
+    fn a_skill_cast_pays_once_and_its_buff_is_its_own() {
+        // SP given to the unit after its payment, in the shape of 56-b battle 2 #470938.
+        let more = r#"[46352,0,965,5,"sp52",14,"0x100000000"]"#;
+        let gift = r#"[46353,0,965,5,"damage",14,"4456028568352","0",14,"4294967296",1,1,0,0,"4294967296","4294967296",1,"4294967296",0,"4456028568352","0"]"#;
+        let mut rows = SKILL[..4].to_vec();
+        rows.extend([more, gift]);
+        rows.extend(&SKILL[4..]);
+        refused(&rows, "seq 46353 damage: target type 1");
+        // A gift instead of the payment, and a second payment.
+        let first = SKILL[0].replace("0x2800000000", "0x0");
+        let gift = gift.replace("46353", "46351");
+        let before = more.replace("46352", "46350");
+        let instead = [&first, SKILL[1], &before, &gift, SKILL[4]];
+        refused(&instead, "seq 46351 damage: target type 1");
+        let again = SKILL[3].replace("46351", "46354");
+        let back = [
+            r#"[46352,0,965,5,"sp52",14,"0x2800000000"]"#,
+            r#"[46353,0,965,5,"sp52",14,"0x0"]"#,
+            &again,
+        ];
+        let mut rows = SKILL[..4].to_vec();
+        rows.extend(back);
+        rows.extend(&SKILL[4..]);
+        refused(&rows, "seq 46354 damage: target type 1");
+
+        // The buff of another unit or for another one, one that came before the payment, one that
+        // lasts otherwise than the ability counts, and two that could be it.
+        let end = "seq 46454 castEnd: ability 18 of uid 14 ends without the add54 row of its buff";
+        for (of, to) in [
+            (
+                "spot_s_1\",\"64424509440\",\"64424509440\",1,14]",
+                "aura\",\"64424509440\",\"64424509440\",1,19]",
+            ),
+            ("\"add54\",1,14,", "\"add54\",1,19,"),
+            ("[46370,0,965,7", "[46346,0,965,5"),
+            ("[46370,0,965,7", "[46400,0,966,3"),
+            ("64424509440", "4294967296"),
+        ] {
+            let other = SKILL[4].replace(of, to);
+            assert_ne!(other, SKILL[4]);
+            let mut rows = SKILL;
+            rows[4] = &other;
+            refused(&rows, end);
+        }
+        let twin = SKILL[4]
+            .replace("46370", "46371")
+            .replace("add54\",1", "add54\",2");
+        let mut rows = SKILL[..5].to_vec();
+        rows.push(&twin);
+        rows.extend(&SKILL[5..]);
+        refused(
+            &rows,
+            "seq 46371 add54: second buff of uid 14 for the skill cast at seq 46345",
+        );
+        // One that never ends.
+        refused(
+            &SKILL[..5],
+            "seq 46345 castSlot: the cast of a skill does not end",
+        );
+    }
+
+    #[test]
+    fn an_effect_belongs_to_the_ability_that_casts() {
+        // 60-p53 battle 1: #234556 casts ability 76; 74 is the group that holds it.
+        let cast = r#"[234556,1,868,7,"cast",76,"MeleeAttack",88,84,0,1,868,"5153960960"]"#;
+        let effect = r#"[235000,1,880,7,"effect",76,88,84]"#;
+        let end = r#"[237000,1,904,7,"castEnd",76,88,0,0,"5120",1,"5153960960"]"#;
+        let text = projected(1000, &[cast, effect, end]).unwrap();
+        assert!(text.contains("7 effect 88 84\n"), "{text}");
+        let foreign = effect.replace("76,88", "74,88");
+        let expected = "effect: ability 74 of uid 88 takes effect without a cast";
+        refused(&[cast, &foreign, end], &format!("seq 235000 {expected}"));
+        // After its end, and after its mode has gone (70-p54 battle 0, F1414).
+        let late = effect.replace("235000", "237001").replace("880", "904");
+        refused(&[cast, effect, end, &late], "seq 237001 effect: ability 76");
+        let heal = r#"[80064,0,1396,3,"cast",20,"RangedHeal",14,19,1,1,1396,"10737418240"]"#;
+        let detach = r#"[81444,0,1414,3,"abilityIn","DoDetach",14,20,6,0,1,"3985730924"]"#;
+        let orphan = r#"[81500,0,1414,7,"effect",20,14,19]"#;
+        refused(
+            &[heal, detach, orphan],
+            "seq 81500 effect: ability 20 of uid 14",
+        );
+    }
+
+    /// 80-p55 battle 2: UID 607 ends a cast whose ability its own end has detached meanwhile.
+    #[test]
+    fn a_detach_within_the_end_of_a_cast_does_not_drop_it() {
+        let cast = r#"[234556,1,868,7,"cast",76,"MeleeAttack",88,84,0,1,868,"5153960960"]"#;
+        let detach = r#"[236999,1,904,7,"abilityIn","DoDetach",88,76,14,0,0,"5120"]"#;
+        let end = r#"[237000,1,904,7,"castEnd",76,88,0,0,"5120",1,"5153960960"]"#;
+        assert!(projected(1000, &[cast, detach, end]).is_ok());
     }
 }
