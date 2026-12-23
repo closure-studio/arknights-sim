@@ -45,7 +45,7 @@ fn add(b: &mut BattleController, id: InstanceId, buff: Buff) -> BuffId {
     b.add_buff(id, None, buff).unwrap()
 }
 
-fn run_for(b: &mut BattleController, ticks: u32) {
+pub(super) fn run_for(b: &mut BattleController, ticks: u32) {
     for _ in 0..ticks {
         b.on_tick(|_, _| {});
     }
@@ -1379,7 +1379,8 @@ fn damage_finishes_the_ended_buffs_of_its_source_in_the_calculation() {
         run_for(&mut b, 25);
         [spot, bubble].map(|id| speed_up(&mut b, id));
         let from = b.trace().unwrap().len();
-        b.settle(Some(spot), bubble, Fp::from(atk), damage);
+        let amount = b.final_atk(Some(spot), bubble, Fp::from(atk), Fp::from(1), damage);
+        b.settle(Some(spot), bubble, amount, damage);
         let uids = [spot, bubble].map(|id| b.instance_uid(id));
         assert_eq!(
             payers(&b, from),

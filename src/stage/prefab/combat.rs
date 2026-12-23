@@ -3,8 +3,8 @@ use super::search::search;
 use super::*;
 use crate::engine::{Fp, Panel};
 use crate::entity::{
-    AbilityData, AbilityId, Attack, Body, Clip, Combat, DamageType, Graphic, Hit, Mode, ModeEntry,
-    Muzzle, Parabola, Reach, Refusal, Replacement, Rules, Selector, Shot, TriggerId,
+    AbilityData, AbilityId, Attack, Body, Clip, Combat, Content, DamageType, Graphic, Hit, Mode,
+    ModeEntry, Muzzle, Parabola, Reach, Refusal, Replacement, Rules, Selector, Shot, TriggerId,
 };
 use std::sync::Arc;
 
@@ -153,6 +153,7 @@ impl Slot<'_, '_> {
                         2 => "require 2",
                         3 => "require 3",
                         4 => "require hatred filter (4)",
+                        15 => "require 15",
                         -1 => "require default (-1)",
                         _ => "require the exact integer flag value specified for this field",
                     },
@@ -1137,6 +1138,11 @@ impl PrefabData {
             let rule = "require one _animations row without loop at speed 1";
             self.reject(key, animation, rule)
         })?;
+        let content = |damage| Content {
+            damage,
+            scale,
+            buffs: Arc::default(),
+        };
         let shot = |projectile, damage| -> Result<_> {
             let (speed, arc) = self.flight(key, projectile)?;
             let faces = animations.muzzles(clip).ok_or_else(|| {
@@ -1148,8 +1154,7 @@ impl PrefabData {
                 key: projectile,
                 speed,
                 arc,
-                damage,
-                scale,
+                content: content(damage),
                 muzzle: Arc::new(Muzzle { graphic, faces }),
             })
         };
@@ -1157,7 +1162,7 @@ impl PrefabData {
             // Its event has no actions (3015D18, 3015C98).
             (Class::EmptyAnimatedAbility, _) => None,
             (_, Some((projectile, damage))) => Some(Hit::Shot(shot(projectile, damage)?)),
-            (_, None) => Some(Hit::Strike),
+            (_, None) => Some(Hit::Strike(content(DamageType::Physical))),
         };
         Ok(Clip {
             duration: clip.duration.ok_or_else(|| {

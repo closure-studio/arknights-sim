@@ -1,10 +1,11 @@
 use super::{BattleController, Reason};
 use crate::engine::{
-    EnemyState, Flag, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
+    Buff, EnemyState, Flag, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
     wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
-    Ability, AbilityId, Cancel, Cast, Character, DamageType, Hit, Playback, Playing, TriggerId,
+    Ability, AbilityId, Cancel, Cast, Character, Content, DamageType, Effect, Hit, HitBuff,
+    Playback, Playing, TriggerId,
 };
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -251,9 +252,8 @@ impl BattleController {
                             let time = unit.playing.expect("a shot plays its clip").elapsed;
                             battle.launch(id, target, shot, time);
                         }
-                        Some(Hit::Strike) => {
-                            let atk = unit.atk();
-                            battle.settle(Some(id), target, atk, DamageType::Physical);
+                        Some(Hit::Strike(content)) => {
+                            battle.deal(Some(id), target, unit.atk(), &content);
                         }
                         None => {}
                     }
@@ -371,18 +371,57 @@ impl BattleController {
             after: self.unit(id).abilities[ability.0].cooldown.raw_value(),
         });
     }
+    /// A hit on `target`, with the attack that `source` has now, or `atk` if it is `None`, a unit
+    /// that is no object any more.
+    pub(in crate::engine) fn deal(
+        &mut self,
+        source: Option<InstanceId>,
+        target: InstanceId,
+        atk: Fp,
+        content: &Content,
+    ) {
+        // The list of the attachments of a source that has left is empty (93-p56b battle 0, F1699).
+        if let Some(provider) = source.filter(|&id| self.on_field(id)) {
+            for HitBuff { buff, effect } in content.buffs.iter().cloned() {
+                self.start_buff(target, Some(provider), buff, effect);
+            }
+        }
+        let atk = source.map_or(atk, |id| self.unit(id).atk());
+        let atk = self.final_atk(source, target, atk, content.scale, content.damage);
+        self.settle(source, target, atk, content.damage);
+    }
+    /// AttackInfo.GetFinalAtk 27354B4 and CalculateHeal 2735C0C, for an attack that brings `scale`.
     /// `source` is `None` for a unit that is no object any more.
-    pub(in crate::engine) fn settle(
+    pub(super) fn final_atk(
+        &mut self,
+        source: Option<InstanceId>,
+        target: InstanceId,
+        atk: Fp,
+        mut scale: Fp,
+        damage: DamageType,
+    ) -> Fp {
+        // OnCalculateDamage 2764548. CalculateHeal calls none of its events (2735BE8-F0).
+        if let (Some(source), DamageType::Physical | DamageType::Arts) = (source, damage) {
+            self.finish_buffs(source);
+            let flies = !self.on_ground(target);
+            for effect in self.unit(source).buffs.effects() {
+                match effect {
+                    // BattleUtil.MergeScale 2BF7F8C.
+                    Effect::ScaleOnFlyer(by) if flies => scale = (scale * *by).max(Fp::from(0)),
+                    _ => {}
+                }
+            }
+        }
+        atk * scale
+    }
+    /// What a hit with this final attack does to `target`.
+    pub(super) fn settle(
         &mut self,
         source: Option<InstanceId>,
         target: InstanceId,
         atk: Fp,
         damage: DamageType,
     ) {
-        // OnCalculateDamage 2764548. CalculateHeal calls none of its events (2735BE8-F0).
-        if let (Some(source), DamageType::Physical | DamageType::Arts) = (source, damage) {
-            self.finish_buffs(source);
-        }
         let uid = self.instance_uid(target);
         let before = self.unit(target).hp.raw_value();
         // The sweeps below leave it alone: a buff that has ended is out of the attributes already.
@@ -396,14 +435,17 @@ impl BattleController {
                 self.finish_buffs(source);
             }
         }
-        let source = source.map_or(0, |id| self.instance_uid(id));
         let mut cancelled = self.unit(target).cancels(change, damage);
-        if cancelled.is_none() && damage != DamageType::Heal {
-            // OnTakeDamage 27C46DC, before the HP is written: for the last hit as well, and for one
-            // that a buff then evades (27C46FC).
-            self.gain_sp(target, SpSource::Hit);
-            cancelled = self.evades(target, damage).then_some(Cancel::Miss);
+        // OnTakeDamage 27C4568, before the HP is written: for the last hit as well, but not for an
+        // amount of zero, for which ApplyModifier has returned.
+        if damage != DamageType::Heal && cancelled != Some(Cancel::None) {
+            // 27C46DC: also for a hit that a buff then evades (27C46FC).
+            if cancelled.is_none() {
+                self.gain_sp(target, SpSource::Hit);
+            }
+            cancelled = self.suffer(source, target, damage, cancelled);
         }
+        let source = source.map_or(0, |id| self.instance_uid(id));
         let mut taken = Fp::from(0);
         if cancelled.is_none() {
             taken = self.unit_mut(target).take(change);
@@ -426,16 +468,51 @@ impl BattleController {
             });
         }
     }
-    /// Evade.Execute 31D8BF4 of each buff that has it. Once one has cancelled the hit, those after it
-    /// leave it alone and draw nothing (31D8CDC).
-    fn evades(&mut self, id: InstanceId, damage: DamageType) -> bool {
-        let chances: Vec<_> = self.unit(id).buffs.evasions(damage).collect();
-        let mut chances = chances.into_iter();
-        chances.any(|probability| self.dice(probability.as_float(), "evade"))
+    /// BuffContainer.OnTakeDamage 27614C8: the buffs of `target` hear of a hit, whatever has
+    /// cancelled it. Returns what has cancelled it in the end.
+    fn suffer(
+        &mut self,
+        source: Option<InstanceId>,
+        target: InstanceId,
+        damage: DamageType,
+        mut cancelled: Option<Cancel>,
+    ) -> Option<Cancel> {
+        let effects: Vec<_> = self.unit(target).buffs.effects().cloned().collect();
+        for effect in effects {
+            match effect {
+                // Evade.Execute 31D8BF4 draws nothing for a hit that is cancelled (31D8CDC).
+                Effect::Evade {
+                    physical,
+                    arts,
+                    probability,
+                } if cancelled.is_none() => {
+                    let hears = match damage {
+                        DamageType::Physical => physical,
+                        DamageType::Arts => arts,
+                        DamageType::Heal => false,
+                    };
+                    if hears && self.dice(probability.as_float(), "evade") {
+                        cancelled = Some(Cancel::Miss);
+                    }
+                }
+                // VerifyTarget 2B25538 passes over a source that is a free target (2B2565C). Only
+                // enemies hit an operator, so its side needs no question.
+                Effect::Counter(buff) => {
+                    if let Some(source) = source.filter(|&id| !self.unit(id).has(Flag::Invincible))
+                    {
+                        self.start_buff(source, Some(target), Buff::clone(&buff), None);
+                    }
+                }
+                Effect::Evade { .. } | Effect::Mode(_) | Effect::ScaleOnFlyer(_) => {}
+            }
+        }
+        cancelled
     }
-    /// SetHpInternal 27BD378 ends a unit whose HP it sets to zero.
+    /// SetHpInternal 27BD378 ends a unit whose HP it sets to zero. A buff of an enemy that has died
+    /// sets none.
     pub(super) fn die_at_zero(&mut self, id: InstanceId) {
-        if self.unit(id).hp == Fp::from(0) {
+        let dead = self.is_enemy(id) && self.enemy(id).state().is_none();
+        if self.unit(id).hp == Fp::from(0) && !dead {
             self.record(Event::HpZero {
                 uid: self.instance_uid(id),
             });

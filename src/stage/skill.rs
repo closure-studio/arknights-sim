@@ -112,6 +112,9 @@ pub(super) fn modifiers(changes: &[Change], board: &Blackboard) -> Result<Vec<Mo
     changes.iter().map(modifier).collect()
 }
 
+/// Of a buff with an end.
+pub(super) const LIFETIME: &str = "require at least 42950 raw (10 us)";
+
 impl SkillConfig {
     /// An error names the first field that a battle does not execute.
     pub(super) fn read(prefabs: &PrefabData, skill: &SkillParameters) -> Result<Self> {
@@ -179,8 +182,7 @@ impl BuffCast {
             modifiers: modifiers(&template.buff.modifiers, board)?,
             flags: Vec::new(),
         };
-        let rule = "require at least 42950 raw (10 us)";
-        require(!buff.is_over(), "duration", rule)?;
+        require(!buff.is_over(), "duration", LIFETIME)?;
         Ok(Self {
             automatic: skill.skill_type == SkillType::Auto,
             enters_state,

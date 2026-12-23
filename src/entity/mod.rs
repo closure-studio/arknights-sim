@@ -6,9 +6,9 @@ mod muzzle;
 mod skill;
 mod unit;
 pub(crate) use ability::{
-    Ability, AbilityData, AbilityId, Attack, Cast, Clip, DamageType, Hit, Mode, Order, Parabola,
-    Playback, Playing, Preference, Reach, Replacement, Rules, Selector, Shot, TargetSide,
-    TriggerId,
+    Ability, AbilityData, AbilityId, Attack, Cast, Clip, Content, DamageType, Hit, HitBuff, Mode,
+    Order, Parabola, Playback, Playing, Preference, Reach, Replacement, Rules, Selector, Shot,
+    TargetSide, TriggerId,
 };
 pub use buff::{Attribute, Buff, Flag, Modifier, Operation};
 pub(crate) use buff::{Effect, Finished};

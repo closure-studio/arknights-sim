@@ -395,9 +395,9 @@ impl BattleController {
         }
     }
     pub(super) fn tick_payload(&mut self, id: InstanceId) {
-        match self.object_manager.instances[id.0].payload {
+        match &self.object_manager.instances[id.0].payload {
             Payload::Plain(_) => (),
-            Payload::Projectile(p) => self.fly(id, p),
+            Payload::Projectile(p) => self.fly(id, p.clone()),
             Payload::Character(_) => self.tick_character(id),
             Payload::Enemy(_) => self.tick_enemy(id),
         }

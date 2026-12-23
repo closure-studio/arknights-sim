@@ -639,23 +639,7 @@ fn a_default_mode_that_no_run_executes_is_refused_and_a_missing_one_ignored() {
 
 #[test]
 fn the_other_exported_talents_are_refused_by_their_first_field() {
-    let template = "template airforce_enhance.eventToActions.ON_CALCULATE_DAMAGE";
     for (character, phase, level, tile, field) in [
-        (RANG, 0, 30, (4, 3), template),
-        (
-            SPOT,
-            1,
-            1,
-            (2, 2),
-            "Torappu.Battle.Abilities.PassiveAttachmentAbility",
-        ),
-        (
-            "char_381_bubble",
-            1,
-            1,
-            (2, 2),
-            "template bubble_t_1.eventToActions.ON_TAKE_DAMAGE[0].$type",
-        ),
         (
             "char_226_hmau",
             1,
@@ -670,6 +654,129 @@ fn the_other_exported_talents_are_refused_by_their_first_field() {
         let error = Run::load(&MIRROR, ID, &PREFABS, &input).err().unwrap();
         let expected = format!("{character}.talents[0].candidates[0] {field}: require");
         let error = error.to_string();
+        assert!(error.contains(&expected), "{expected}\n{error}");
+    }
+}
+
+#[test]
+fn an_attachment_that_no_run_executes_is_refused_by_its_field() {
+    const ATTACHMENT: &str = "Torappu.Battle.Abilities.PassiveAttachmentAbility";
+    const VALIDATOR: &str = "Torappu.Battle.TargetValidator";
+    let (_root, data) = duel(NCBOW, 10, SPOT, &[("prob", 0.2), ("duration", 3.)]);
+    let load = |edit: &dyn Fn(&mut Value)| {
+        let mut r = record("character", SPOT);
+        edit(&mut r);
+        let (_export, prefabs) = edited(&[NCBOW], "character", SPOT, &r);
+        Run::load(&data, ID, &prefabs, &input(&[BLOCKER])).map_err(|e| e.to_string())
+    };
+    load(&|_| {}).unwrap();
+    for (class, path, value) in [
+        (ATTACHMENT, "_targetFamilyMask", json!(1)),
+        (ATTACHMENT, "_probKey", json!("prob")),
+        (
+            ATTACHMENT,
+            "_additiveActiveBuffs.0.disableOverride",
+            json!(1),
+        ),
+        (ATTACHMENT, "_additiveActiveBuffs.0.lifeTimeType", json!(2)),
+        (
+            ATTACHMENT,
+            "_additiveActiveBuffs.0.attributes.attributeModifiers",
+            json!([[1, 1, "00000000", 0, 0]]),
+        ),
+        (VALIDATOR, "_targetOptions.targetSide", json!(2)),
+        (VALIDATOR, "_targetOptions.targetMotion", json!(1)),
+        (VALIDATOR, "_targetOptions.targetCategory", json!(1)),
+        (VALIDATOR, "_targetOptions.enableAdvancedOptions", json!(1)),
+    ] {
+        let error = load(&|r| *nested(component(r, class), path) = value.clone());
+        let (name, field) = (
+            class.rsplit('.').next().unwrap(),
+            path.replace(".0.", "[0]."),
+        );
+        let expected = format!("{SPOT}.talents[0].candidates[0] {name}.{field}: require");
+        let error = error.err().unwrap_or_default();
+        assert!(error.contains(&expected), "{expected}\n{error}");
+    }
+
+    let error = load(&|r| *nested(component(r, ATTACHMENT), "_targetValidator") = json!([0, 0]));
+    let expected = format!("{VALIDATOR}: require only its ability");
+    assert!(error.err().unwrap().contains(&expected));
+
+    // The lifetime comes from the board of the talent.
+    let (_root, data) = duel(NCBOW, 10, SPOT, &[("prob", 0.2), ("duration", 0.)]);
+    let error = Run::load(&data, ID, &PREFABS, &input(&[BLOCKER])).err();
+    let error = error.unwrap().to_string();
+    assert!(error.contains("candidates[0] duration: require"), "{error}");
+}
+
+#[test]
+fn a_node_that_no_run_executes_is_refused_by_its_field() {
+    let (root, _) = duel(NCBOW, 10, RANG, &[("atk", -0.05), ("duration", 5.)]);
+    let file = root.0.join(TEMPLATES);
+    let original = read(file.to_str().unwrap());
+    for (template, event, node, path, value) in [
+        (
+            "airforce_enhance",
+            "ON_CALCULATE_DAMAGE",
+            0,
+            "_motionMask",
+            json!("ALL"),
+        ),
+        (
+            "airforce_enhance",
+            "ON_CALCULATE_DAMAGE",
+            1,
+            "_overwriteAtkScale",
+            json!(true),
+        ),
+        (
+            "airforce_enhance",
+            "ON_CALCULATE_DAMAGE",
+            1,
+            "$type",
+            json!("Other"),
+        ),
+        (
+            "bubble_t_1",
+            "ON_TAKE_DAMAGE",
+            0,
+            "_targetOptions.targetSide",
+            json!("ALLY"),
+        ),
+        (
+            "bubble_t_1",
+            "ON_TAKE_DAMAGE",
+            1,
+            "_buffOwner",
+            json!("MODIFIER_TARGET"),
+        ),
+        (
+            "bubble_t_1",
+            "ON_TAKE_DAMAGE",
+            1,
+            "_buff.overrideType",
+            json!("STACK"),
+        ),
+        (
+            "bubble_t_1",
+            "ON_TAKE_DAMAGE",
+            1,
+            "_buff.buffKey",
+            json!("two words"),
+        ),
+    ] {
+        let (_export, prefabs) = with_passive(RANG, "rang_t_1", template);
+        std::fs::write(&file, original.to_string()).unwrap();
+        Run::load(&GameData::open(&root.0).unwrap(), ID, &prefabs, &bait(RANG)).unwrap();
+        let mut table = original.clone();
+        let nodes = &mut table[template]["eventToActions"][event];
+        let pointer = format!("/{node}/{}", path.replace('.', "/"));
+        *nodes.pointer_mut(&pointer).unwrap() = value;
+        std::fs::write(&file, table.to_string()).unwrap();
+        let error = refusal(&GameData::open(&root.0).unwrap(), &prefabs);
+        let expected =
+            format!("template {template}.eventToActions.{event}[{node}].{path}: require");
         assert!(error.contains(&expected), "{expected}\n{error}");
     }
 }
