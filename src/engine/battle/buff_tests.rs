@@ -531,7 +531,8 @@ fn buffs_that_end_in_one_tick_leave_the_next_one_its_turn() {
 #[test]
 fn a_buff_ends_at_zero_and_before_the_cooldown_counts() {
     // A lifetime of 31 steps ends with the 31st. As captured (60-p53 battle 0 #81698-81702), the
-    // cooldown of 30 steps is rescaled then, and the rest counts down in the same tick.
+    // cooldown of 30 steps is rescaled to 3092378543 raw then. The finish, which finds another
+    // ability there after the switch of the skill, makes it 1 more here, and the rest counts down.
     let (mut b, id) = healing(Fp::from_float(1.2));
     run_for(&mut b, 1);
     let step = b.delta_play_time_fp().raw_value();
@@ -547,7 +548,229 @@ fn a_buff_ends_at_zero_and_before_the_cooldown_counts() {
     assert_eq!(cooldown(&b, id, 1), 6_442_455_040);
     run_for(&mut b, 1);
     assert!(keys(&b, id).is_empty());
-    assert_eq!(cooldown(&b, id, 1), 3_092_378_543 - step);
+    assert_eq!(cooldown(&b, id, 1), 3_092_378_544 - step);
+}
+
+#[test]
+fn a_buff_that_ends_rescales_the_cooldown_once_more_after_the_others_have_ticked() {
+    // Bubble casts at F822 and ends her cast at F858. A slowness of raw -214604151500 is over in
+    // F824: 10157838887 of 10301004327 become 5082330169 and then 5082330170 of 5153960960
+    // (3E6EDCC), which one tick shortens. After 34 more this is exactly half a tick less the
+    // tolerance, which does not count as over, and 1 raw less would.
+    let squad = [(SPOT, 180, (2, 2), 1), ("char_381_bubble", 700, (2, 3), 1)];
+    let mut b = start(load("main_00-01", &squad));
+    run_for(&mut b, 822);
+    let id = b.operators().nth(1).unwrap().0;
+    let mut slow = lasting(0.05, buff("slow", &[(AttackSpeed, Addition, 0.)]));
+    slow.modifiers[0].value = Fp::from_raw(-214_604_151_500);
+    add(&mut b, id, slow);
+    for (ticks, left) in [(1, 10_157_838_887), (1, 4_939_164_730)] {
+        run_for(&mut b, ticks);
+        assert_eq!(cooldown(&b, id, 0), left);
+    }
+    run_for(&mut b, 34);
+    let uid = b.instance_uid(id);
+    let casts = b.trace().unwrap().iter().filter_map(|r| match r.event {
+        Event::Cast { uid: u, .. } if u == uid => Some((r.frame, None)),
+        Event::CastEnd {
+            uid: u,
+            before,
+            after,
+            ..
+        } if u == uid => Some((r.frame, Some((before, after)))),
+        _ => None,
+    });
+    let casts: Vec<_> = casts.filter(|&(frame, _)| frame >= 822).collect();
+    let end = (71_539_770, 71_539_770);
+    assert_eq!(casts, [(822, None), (858, Some(end))]);
+}
+
+#[test]
+fn a_removed_buff_is_finished_by_the_next_tick_or_the_next_buff() {
+    // Its key, its flags and its values are gone at once. The second rescaling to 1.2 s adds 1 raw.
+    let skill = || Buff {
+        flags: vec![Flag::Stunned],
+        ..buff("skill", &[(BaseAttackTime, Addition, 1.3)])
+    };
+    let (mut b, id) = healing(Fp::from_float(1.2));
+    run_for(&mut b, 1);
+    let first = add(&mut b, id, skill());
+    b.unit_mut(id).abilities[1].cooldown = Fp::from_raw(6_442_455_040);
+    assert!(b.remove_buff(first) && !b.remove_buff(first));
+    assert!(!b.remove_buff_by_key(id, "skill"));
+    assert!(keys(&b, id).is_empty() && !b.unit(id).stunned());
+    assert_eq!(cooldown(&b, id, 1), 3_092_378_543);
+    let mut next = b.clone();
+    run_for(&mut b, 1);
+    let step = b.delta_play_time_fp().raw_value();
+    assert_eq!(cooldown(&b, id, 1), 3_092_378_544 - step);
+    run_for(&mut b, 1);
+    assert_eq!(cooldown(&b, id, 1), 3_092_378_544 - 2 * step);
+
+    // A refused buff finishes nothing, an accepted one everything before it starts.
+    assert!(next.add_buff(id, None, lasting(0., skill())).is_err());
+    assert_eq!(cooldown(&next, id, 1), 3_092_378_543);
+    let second = add(&mut next, id, buff("skill", &[]));
+    assert!(second != first && !next.remove_buff(first));
+    assert_eq!(cooldown(&next, id, 1), 3_092_378_544);
+    run_for(&mut next, 1);
+    assert_eq!(cooldown(&next, id, 1), 3_092_378_544 - step);
+}
+
+#[test]
+fn buffs_that_end_together_finish_after_the_last_of_them_has_ended() {
+    // Three ticks after the cast of 1.2 s, for one tick. Both ends come first, over 1.5 s, and then
+    // two more updates at 1.2 s: 4724464645 raw. Finishing the first one before the second ends
+    // would leave 1 raw less.
+    let (mut b, id) = healing(Fp::from_float(1.2));
+    run_for(&mut b, 3);
+    let step = b.delta_play_time_fp();
+    let short = |buff| Buff {
+        lifetime: Some(step),
+        ..buff
+    };
+    let fast = buff("fast", &[(AttackSpeed, Addition, 40.)]);
+    let slow = buff("slow", &[(BaseAttackTime, Addition, 0.3)]);
+    add(&mut b, id, short(fast));
+    add(&mut b, id, short(slow));
+    run_for(&mut b, 1);
+    assert_eq!(cooldown(&b, id, 1), 4_724_464_645 - step.raw_value());
+}
+
+#[test]
+fn a_removed_buff_that_waits_for_its_finish_does_not_end_again() {
+    let (mut b, id) = hurt(&[], 10);
+    let short = || lasting(0.01, buff("short", &[(Atk, Addition, 5.)]));
+    let count = |b: &BattleController| {
+        let off = events(b).filter(|e| matches!(e, Event::BuffOff { .. }));
+        off.count()
+    };
+    add(&mut b, id, short());
+    assert!(b.remove_buff_by_key(id, "short"));
+    let mut dead = b.clone();
+    // Its lifetime would be over in this tick.
+    run_for(&mut b, 2);
+    assert_eq!(count(&b), 1);
+    dead.settle(0, id, Fp::from(1_000_000), DamageType::Physical);
+    assert_eq!(count(&dead), 1);
+}
+
+#[test]
+fn a_mode_switch_before_the_finish_keeps_what_the_first_pass_left() {
+    // 70-p54 battle 0, F1414 (#81434-81453): the first pass, the switch, and then a second pass for
+    // the ability that is attached now, whose cooldown stays at zero.
+    let (mut b, id) = healing(Fp::from_float(1.2));
+    run_for(&mut b, 1);
+    let skill = [(Atk, Multiplier, 0.15), (BaseAttackTime, Addition, 1.3)];
+    let skill = add(&mut b, id, buff("skill", &skill));
+    b.unit_mut(id).abilities[1].cooldown = Fp::from_raw(8_303_605_760);
+    assert!(b.remove_buff(skill) && b.switch_mode(id, 0).unwrap());
+    run_for(&mut b, 1);
+    let period = |i: usize| b.unit(id).abilities[i].playback.period.raw_value();
+    assert_eq!(
+        (cooldown(&b, id, 1), period(1)),
+        (3_985_730_924, 5_153_960_960)
+    );
+    assert_eq!((cooldown(&b, id, 0), period(0)), (0, 5_153_960_960));
+
+    // 70-p54 battle 2, F950 (#448768-448774): +100 speed ends on an ability that is ready.
+    let fast = add(&mut b, id, buff("fast", &[(AttackSpeed, Addition, 100.)]));
+    let left = |b: &BattleController| {
+        let period = b.unit(id).abilities[0].playback.period.raw_value();
+        (period, cooldown(b, id, 0))
+    };
+    assert_eq!(left(&b), (2_576_980_480, 0));
+    assert!(b.remove_buff(fast));
+    assert_eq!(left(&b), (5_153_960_960, 0));
+    run_for(&mut b, 1);
+    assert_eq!(left(&b), (5_153_960_960, 0));
+}
+
+#[test]
+fn the_finish_pays_the_point_that_the_first_pass_made_due() {
+    // 23 ticks at 1 a second are more than the half second that comes back, but not more than the
+    // second of the buff.
+    let slots = [(Panel::HP_RECOVERY_PER_SEC, Fp::from(2))];
+    let (mut b, id) = hurt(&slots, 10);
+    let slow = add(&mut b, id, buff("slow", &[(HpRecovery, Addition, -1.)]));
+    run_for(&mut b, 23);
+    assert!(b.remove_buff(slow));
+    assert_eq!(b.unit(id).hp, Fp::from(10));
+    let mut next = b.clone();
+    let count = b.trace().unwrap().len();
+    // The point leaves half a second, of which this tick takes one step.
+    assert_eq!(
+        gains(&mut b, id, 16),
+        [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]
+    );
+    let row = Event::Recover {
+        uid: b.instance_uid(id),
+        before: 10 * ONE,
+        after: 11 * ONE,
+    };
+    assert_eq!(
+        b.trace().unwrap()[count..]
+            .iter()
+            .filter(|r| r.event == row)
+            .count(),
+        1
+    );
+    add(&mut next, id, buff("other", &[]));
+    assert_eq!(next.unit(id).hp, Fp::from(11));
+}
+
+#[test]
+fn the_finish_can_kill_a_unit_that_was_hit_since_its_maximum_changed() {
+    // 42951 raw are alive, but no share of 100000.
+    let (mut b, id) = hurt(&[(Panel::HP, Fp::from(100_000))], 100);
+    let max = add(&mut b, id, buff("max", &[(MaxHp, Addition, 1.)]));
+    assert!(b.remove_buff(max));
+    b.unit_mut(id).hp = Fp::from_raw(42_951);
+    assert!(b.valid_target(id));
+    let mut next = b.clone();
+    let from = b.trace().unwrap().len();
+    run_for(&mut b, 1);
+    let uid = b.instance_uid(id);
+    let rows = b.trace().unwrap()[from..].iter().map(|r| &r.event);
+    assert!(rows.clone().any(|e| *e == Event::HpZero { uid }));
+    assert_eq!(b.operators().count(), 0);
+    // The next buff finds a dead target, so it never starts.
+    let late = add(&mut next, id, buff("late", &[]));
+    assert!(next.operators().count() == 0 && !next.remove_buff(late));
+    let late = |e: &Event| matches!(e, Event::BuffOn { buff: 2, .. });
+    assert!(!events(&next).any(late));
+}
+
+#[test]
+fn ended_buffs_finish_from_the_last_one_added_to_the_first() {
+    // The maximum of 1 goes back to 1.5, and the recovery to 2 a second with a point due after 23
+    // ticks at 1. The later one finishes first (GetInversedEnumerator 8C9C8FC, 86C471C). The first
+    // pass leaves 300000001 raw. The ratio of 1.5 rounds it, with or without the point.
+    let slots = [
+        (Panel::HP, Fp::from_float(1.5)),
+        (Panel::HP_RECOVERY_PER_SEC, Fp::from(2)),
+    ];
+    let low = Fp::from_raw(200_000_001);
+    for (keys, expected) in [
+        (["max", "rate"], 4_594_967_296),
+        (["rate", "max"], 4_594_967_297),
+    ] {
+        let (mut b, id) = hurt(&slots, 1);
+        for key in keys {
+            let modifiers = match key {
+                "max" => [(MaxHp, Addition, -0.5)],
+                _ => [(HpRecovery, Addition, -1.)],
+            };
+            add(&mut b, id, buff(key, &modifiers));
+        }
+        run_for(&mut b, 23);
+        b.unit_mut(id).hp = low;
+        for key in ["max", "rate"] {
+            assert!(b.remove_buff_by_key(id, key));
+        }
+        run_for(&mut b, 1);
+        assert_eq!(b.unit(id).hp.raw_value(), expected, "{keys:?}");
+    }
 }
 
 #[test]

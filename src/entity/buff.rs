@@ -103,6 +103,9 @@ impl Buff {
 pub(crate) struct Active {
     pub uid: u32,
     pub buff: Buff,
+    /// Set by Buff.MarkFinish 274199C, which takes its key, flags and modifiers away. It then waits
+    /// for its finish, which updates its attributes once more.
+    pub ended: bool,
 }
 
 /// The buffs that modify one attribute, which has a HashSet of them (cs 219337). It enumerates its

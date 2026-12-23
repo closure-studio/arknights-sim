@@ -246,24 +246,32 @@ impl Unit {
             self.set_hp(self.hp + Fp::from(1));
         }
     }
+    /// Those that have not ended.
     pub fn buffs(&self) -> impl Iterator<Item = &Buff> {
-        self.buffs.iter().map(|active| &active.buff)
+        let active = self.buffs.iter().filter(|active| !active.ended);
+        active.map(|active| &active.buff)
     }
     pub fn buff_index(&self, is: impl Fn(u32, &Buff) -> bool) -> Option<usize> {
-        self.buffs.iter().position(|b| is(b.uid, &b.buff))
+        let mut buffs = self.buffs.iter();
+        buffs.position(|b| !b.ended && is(b.uid, &b.buff))
     }
     pub fn add_buff(&mut self, uid: u32, buff: Buff) {
         let slots = slots(&buff);
         for &slot in &slots {
             self.modifying.entry(slot).or_default().add(uid);
         }
-        self.buffs.push(Active { uid, buff });
+        self.buffs.push(Active {
+            uid,
+            buff,
+            ended: false,
+        });
         self.retouch(slots);
     }
-    /// The UID of the removed one.
-    pub fn remove_buff(&mut self, index: usize) -> u32 {
-        let Active { uid, buff } = self.buffs.remove(index);
-        let slots = slots(&buff);
+    /// Buff.OnDisable 2744318, called by MarkFinish. Returns the UID.
+    pub fn end_buff(&mut self, index: usize) -> u32 {
+        let active = &mut self.buffs[index];
+        active.ended = true;
+        let (uid, slots) = (active.uid, slots(&active.buff));
         for slot in &slots {
             let modifying = self.modifying.get_mut(slot);
             modifying.expect("a modified slot has its set").remove(uid);
@@ -271,17 +279,34 @@ impl Unit {
         self.retouch(slots);
         uid
     }
-    /// The UIDs of all buffs, for a unit whose state machine has stopped: its HP stays (27BD378).
+    /// Buff.OnFinish 2744500 of the last ended buff: it calls RemoveModifier again (27445D8), which
+    /// finds nothing in the sets and updates the attributes all the same (26FF118-58). Returns
+    /// whether there was one.
+    pub fn finish_buff(&mut self) -> bool {
+        let last = self.buffs.iter().rposition(|active| active.ended);
+        if let Some(index) = last {
+            let Active { buff, .. } = self.buffs.remove(index);
+            self.retouch(slots(&buff));
+        }
+        last.is_some()
+    }
+    /// The UIDs of the buffs that end here, for a unit whose state machine has stopped. Its HP stays
+    /// (27BD378), and nothing reads its timers any more, which native updates twice for each buff.
     pub fn clear_buffs(&mut self) -> Vec<u32> {
         self.panel = self.base;
         self.modifying.clear();
-        self.buffs.drain(..).map(|active| active.uid).collect()
+        let buffs = self.buffs.drain(..).filter(|active| !active.ended);
+        buffs.map(|active| active.uid).collect()
     }
-    /// Buff.OnTick 2744640: whether the lifetime of this one is over. `None` past the last one.
+    /// Buff.OnTick 2744640: whether the lifetime of this one is over now. An ended one does nothing.
+    /// `None` past the last one.
     pub fn tick_buff(&mut self, index: usize, dt: Fp) -> Option<bool> {
-        let lifetime = &mut self.buffs.get_mut(index)?.buff.lifetime;
-        *lifetime = lifetime.map(|left| left - dt);
-        Some(lifetime.is_some_and(|left| left <= Fp::from(0)))
+        let Active { buff, ended, .. } = self.buffs.get_mut(index)?;
+        if *ended {
+            return Some(false);
+        }
+        buff.lifetime = buff.lifetime.map(|left| left - dt);
+        Some(buff.lifetime.is_some_and(|left| left <= Fp::from(0)))
     }
     /// Attributes.GetAbnormalFlag 2700480: an immunity hides the flag, and its buff stays.
     pub fn has(&self, flag: Flag) -> bool {

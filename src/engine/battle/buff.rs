@@ -76,6 +76,11 @@ impl BattleController {
         }
         self.buff_counter += 1;
         let uid = self.buff_counter;
+        // BuffContainer.NewBuff 274D540.
+        self.finish_buffs(target);
+        if !self.on_field(target) {
+            return Ok(BuffId { target, uid });
+        }
         let key = buff.key.clone();
         self.unit_mut(target).add_buff(uid, buff);
         self.record(Event::BuffOn {
@@ -114,7 +119,7 @@ impl BattleController {
     }
 
     fn end_buff(&mut self, id: InstanceId, index: usize) {
-        let buff = self.unit_mut(id).remove_buff(index);
+        let buff = self.unit_mut(id).end_buff(index);
         self.record_buff_off(id, buff);
         self.die_at_zero(id);
     }
@@ -127,8 +132,8 @@ impl BattleController {
         });
     }
 
-    /// BuffContainer.Tick 2759B6C. One that ends is disabled at once (2744640, 274199C), before the
-    /// next one counts down; dropping it from the list only later shows nowhere.
+    /// The first pass of BuffContainer.Tick 2759B6C, in order of addition. One that is over ends at
+    /// once (2744640, 274199C), before the next one counts down.
     pub(super) fn tick_buffs(&mut self, id: InstanceId) {
         let dt = self.delta_play_time_fp();
         let mut index = 0;
@@ -136,9 +141,17 @@ impl BattleController {
         while let Some(over) = self.unit_mut(id).tick_buff(index, dt) {
             if over {
                 self.end_buff(id, index);
-            } else {
-                index += 1;
             }
+            index += 1;
+        }
+    }
+
+    /// BuffContainer._CheckFinishedBuffs 274D7E4, from the last buff to the first (8C9C8FC). A tick
+    /// calls it once all buffs have counted down (2759FF0), also for those removed from outside,
+    /// which RemoveBuff 274E864 and RemoveBuffs 274EAF8 only end.
+    pub(super) fn finish_buffs(&mut self, id: InstanceId) {
+        while self.unit_mut(id).finish_buff() {
+            self.die_at_zero(id);
         }
     }
 

@@ -96,17 +96,19 @@ impl BattleController {
             velocity: (velocity.0.to_bits(), velocity.1.to_bits()),
         });
     }
-    /// What Entity.OnTick does after the state (27C3600-3738): the buffs count down, then the HP of
+    /// What Entity.OnTick does after the state (27C3600-3738): the buffs count down and finish, then the HP of
     /// a unit that is still alive recovers and the abilities of its current mode count down, once
     /// each. Any other one is detached, so its timer stands still.
     fn tick_entity(&mut self, id: InstanceId) {
         self.tick_buffs(id);
+        // The finish of a buff can pay a point that its end has made due.
+        let before = self.unit(id).hp;
+        self.finish_buffs(id);
         if !self.valid_target(id) {
             return;
         }
         let (frame, dt) = (self.fixed_frame_cnt(), self.delta_play_time_fp());
         let unit = self.unit_mut(id);
-        let before = unit.hp;
         unit.recover(dt);
         let after = unit.hp;
         if after != before {
