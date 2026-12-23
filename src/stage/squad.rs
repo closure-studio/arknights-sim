@@ -1,7 +1,7 @@
 use super::assembly::{AssembledMode, Assembly};
 use super::parameters::{
-    Attributes, CharacterRow, KeyFrames, MemberTables, SkillType, Source, fp_value, keyframes,
-    write,
+    Attributes, CharacterRow, HIT_RATE_RULE, HIT_RATES, KeyFrames, MemberTables, SkillType, Source,
+    fp_value, keyframes, write,
 };
 use super::read::{Field, Result, json, unsupported};
 use super::{GameData, GridPosition, PrefabData, Stage};
@@ -91,8 +91,11 @@ pub struct Run {
     pub(crate) operations: Vec<Request>,
 }
 
+/// Attributes.Reset 26FC2E8.
 fn panel(a: Attributes) -> Panel {
-    Panel(a.map(|v| Fp::from_float(v).raw_value()))
+    Panel(std::array::from_fn(|slot| {
+        Panel::clamp(slot, Fp::from_float(a[slot])).raw_value()
+    }))
 }
 
 fn number(v: &Value, file: &Path, name: &str) -> Result<f32> {
@@ -199,6 +202,11 @@ fn operator(
         ));
     }
     let a = attributes_at(m, &row, battle_phases);
+    for (slot, name) in HIT_RATES {
+        if a[slot] != 1. {
+            return Err(fail(name, HIT_RATE_RULE));
+        }
+    }
     let range = row
         .range_id
         .ok_or_else(|| fail("rangeId", "require a range key"))?;

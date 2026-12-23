@@ -172,6 +172,13 @@ const FIELDS: &[(usize, &str)] = &[
     (Panel::EP_BREAK_RECOVER_SPEED, "epBreakRecoverSpeed"),
 ];
 
+/// An attack that can miss draws from `randomImp` (3019670), which no run models.
+pub(super) const HIT_RATES: [(usize, &str); 2] = [
+    (Panel::DAMAGE_HITRATE_PHYSICAL, "damageHitratePhysical"),
+    (Panel::DAMAGE_HITRATE_MAGICAL, "damageHitrateMagical"),
+];
+pub(super) const HIT_RATE_RULE: &str = "require a hit rate of 1";
+
 /// AttributesData constructor (434EC74).
 fn constructed() -> Attributes {
     let mut a = [0.; Panel::LEN];

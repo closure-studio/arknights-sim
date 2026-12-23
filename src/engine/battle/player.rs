@@ -1,5 +1,5 @@
 use super::{BattleController, Fp, Game, PlayerSide, Reason};
-use crate::engine::InstanceId;
+use crate::engine::{InstanceId, Timer};
 use crate::entity::{Action, BattleSide, Character};
 use crate::stage::{
     GridPosition, Member, Run,
@@ -34,7 +34,7 @@ struct Card {
 #[derive(Clone)]
 pub(super) struct Player {
     cost: i32,
-    remaining: Fp,
+    timer: Timer,
     cards: Vec<Card>,
     next: usize,
     retry: Vec<Request>,
@@ -46,7 +46,7 @@ impl Player {
     pub(super) fn new(run: &Run) -> Self {
         Self {
             cost: run.initial.clamp(0, run.cap),
-            remaining: run.period,
+            timer: Timer::new(run.period),
             cards: run
                 .squad
                 .iter()
@@ -125,21 +125,18 @@ impl BattleController {
         let cost = g.player.cost.saturating_add(delta).clamp(0, g.run.cap);
         g.player.cost = cost;
         if cost == g.run.cap {
-            g.player.remaining = g.run.period;
+            g.player.timer.restart();
         }
         self.record(Event::Cost { cost });
     }
 
-    // The period must be valid (3E6E8EC) and the timer ready (3E6F1D8). PrecisePeriodicTimer.Next
-    // carries the remainder (3E6F3CC); card waits use exact FP.
+    // BattleCostManager.UpdateCost 2734274; card waits use exact FP.
     pub(in crate::engine) fn update_player(&mut self) {
         let dt = self.delta_play_time_fp();
         let g = self.running_game();
-        if g.player.cost < g.run.cap && g.run.period.above(Fp::from(0)) {
-            g.player.remaining = g.player.remaining - dt;
-            while self.running_game().player.remaining.at_most(Fp::from(0)) {
-                let g = self.running_game();
-                g.player.remaining = g.player.remaining + g.run.period;
+        if g.player.cost < g.run.cap {
+            g.player.timer.update(dt);
+            while self.running_game().player.timer.next() {
                 self.add_cost(1);
             }
         }

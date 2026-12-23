@@ -516,6 +516,34 @@ fn rejects_unsupported_enemy_data_and_speed_regimes() {
     );
 }
 
+#[test]
+fn a_hit_rate_other_than_one_is_refused_where_it_is_defined() {
+    let rate = |value: f32| json!({"m_defined": true, "m_value": value});
+    for name in ["damageHitratePhysical", "damageHitrateMagical"] {
+        reject_fields(
+            DB,
+            "/enemies/0/value/0/enemyData/attributes",
+            "enemy_1007_slime.value[0].enemyData.attributes.",
+            &[(name, rate(0.5))],
+        );
+        reject_fields(
+            LEVEL,
+            "/enemyDbRefs/1/overwrittenData/attributes",
+            "enemyDbRefs[1].overwrittenData.attributes.",
+            &[(name, rate(0.0))],
+        );
+    }
+    // Only the last layer that defines it counts.
+    let mut cut = CUT.clone();
+    let id = cut[LEVEL]["enemyDbRefs"][1]["id"].clone();
+    let rows = cut[DB]["enemies"].as_array_mut().unwrap();
+    let row = rows.iter_mut().find(|row| row["key"] == id).unwrap();
+    row["value"][0]["enemyData"]["attributes"]["damageHitratePhysical"] = rate(0.5);
+    cut[LEVEL]["enemyDbRefs"][1]["overwrittenData"]["attributes"]["damageHitratePhysical"] =
+        rate(1.0);
+    loads(&cut, "rate restored by the stage");
+}
+
 fn with_extra_ref(id: &str) -> Value {
     let mut cut = CUT.clone();
     let mut entry = cut[LEVEL]["enemyDbRefs"][0].clone();

@@ -383,6 +383,7 @@ events! {
     Effect "effect" {uid:u32,target:u32}
     CastEnd "cast_end" {uid:u32, reason:i32, before:i64, after:i64}
     Damage "damage" {uid:u32,source:u32,before:i64,amount:i64,delta:i64,after:i64}
+    Recover "recover" {uid:u32,before:i64,after:i64}
     HpZero "hp_zero" {uid:u32}
     Death "death" {uid:u32,position:(u32,u32), counts:SchedulerCounts}
     EnemyState "enemy_state" {uid:u32,from:i32,to:i32}

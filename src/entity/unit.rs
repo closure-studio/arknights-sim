@@ -1,7 +1,7 @@
 use super::ability::{
     Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Selector, Trigger, TriggerId,
 };
-use crate::engine::{Fp, InstanceId, PlayerSide};
+use crate::engine::{Fp, InstanceId, PlayerSide, Timer};
 use crate::math::{EPS, Vec2, norm};
 use crate::stage::LoadError;
 use std::cmp::Ordering;
@@ -24,6 +24,7 @@ impl Panel {
     pub(crate) const HP_RECOVERY_PER_SEC: usize = 13;
     pub(crate) const SP_RECOVERY_PER_SEC: usize = 14;
     pub(crate) const MAX_DEPLOY_COUNT: usize = 16;
+    pub(crate) const HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO: usize = 19;
     pub(crate) const TAUNT: usize = 20;
     pub(crate) const RESPAWN: usize = 21;
 
@@ -40,6 +41,42 @@ impl Panel {
     pub(crate) const SLOW_DOWN: usize = 36;
     pub(crate) const BLOCK_RADIUS_SCALE: usize = 37;
 
+    /// The range that native keeps the attribute of a slot in: the AttributeMeta of its field
+    /// (cs 219547-219640), applied to raw values (26FC51C) and to modified ones (26FFE48). A slot
+    /// without a constant above is always 0.
+    pub(crate) fn clamp(slot: usize, value: Fp) -> Fp {
+        let (min, max) = match slot {
+            Self::HP => (Fp::from(1), None),
+            Self::MOVE_SPEED => (Fp::from_float(0.1), None),
+            Self::ATTACK_SPEED => (Fp::from(20), None),
+            Self::TAUNT => (Fp::from(-2), Some(2)),
+            Self::RES | Self::EP_DAMAGE_RESISTANCE | Self::EP_RESISTANCE => {
+                (Fp::from(0), Some(100))
+            }
+            Self::HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO
+            | Self::DAMAGE_HITRATE_PHYSICAL
+            | Self::DAMAGE_HITRATE_MAGICAL
+            | Self::SLOW_DOWN => (Fp::from(0), Some(1)),
+            Self::ONE_MINUS_STATUS_RESISTANCE => (Fp::from_float(0.001), Some(1000)),
+            Self::MAX_EP => (Fp::from(0), Some(1000)),
+            Self::MASS_LEVEL | Self::BASE_FORCE_LEVEL => return value,
+            _ => (Fp::from(0), None),
+        };
+        let value = value.max(min);
+        max.map_or(value, |max| value.min(Fp::from(max)))
+    }
+    /// How long a point of HP takes. Without a positive rate no timer accepts it (27BCFC0-D028).
+    fn recovery_period(&self) -> Fp {
+        let slot = |slot: usize| Fp::from_raw(self.0[slot]);
+        // Entity.sumUpHpRecoveryPerSec 27B0EA0.
+        let share = slot(Self::HP) * slot(Self::HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO);
+        let rate = slot(Self::HP_RECOVERY_PER_SEC) + share;
+        if rate.above(Fp::from(0)) {
+            Fp::from(1) / rate
+        } else {
+            Fp::from(-1)
+        }
+    }
     pub(crate) fn block(self) -> i32 {
         Fp::from_raw(self.0[Self::BLOCK]).as_int()
     }
@@ -95,6 +132,8 @@ pub(crate) enum BattleSide {
 pub(crate) struct Unit {
     pub panel: Panel,
     pub hp: Fp,
+    /// Entity.m_hpRecoverTimer: a point of HP each time.
+    recovery: Timer,
     pub player_side: PlayerSide,
     pub side: BattleSide,
     /// `None` without a squad.
@@ -131,12 +170,22 @@ impl Unit {
             DamageType::Heal => atk,
         };
         let before = self.hp;
-        // SetHpInternal 27BD9D8, 27BDA70.
-        self.hp = (before + change).min(self.max_hp());
+        self.set_hp(before + change);
+        (change.max(-change), self.hp - before)
+    }
+    /// SetHpInternal 27BD9D8, 27BDA70.
+    fn set_hp(&mut self, hp: Fp) {
+        self.hp = hp.min(self.max_hp());
         if self.hp.at_most(Fp::from(0)) {
             self.hp = Fp::from(0);
         }
-        (change.max(-change), self.hp - before)
+    }
+    /// Entity._UpdateHpRecovery 27BF374, for a unit that is alive. At full HP the points are lost.
+    pub fn recover(&mut self, dt: Fp) {
+        self.recovery.update(dt);
+        while self.recovery.next() {
+            self.set_hp(self.hp + Fp::from(1));
+        }
     }
     pub fn new(
         panel: Panel,
@@ -161,6 +210,7 @@ impl Unit {
         };
         Self {
             hp: Fp::from_raw(panel.0[Panel::HP]),
+            recovery: Timer::new(panel.recovery_period()),
             panel,
             player_side,
             side,

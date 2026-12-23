@@ -133,7 +133,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `checkpoints[]` | 可无检查点。只接受 MOVE（0）和 WAIT_FOR_SECONDS（1）；后者不能是第一项，time 转 `Fp` 后须为正。分别用 position 和 time，另一个只查类型。reachOffset 为 (0,0)，reachDistance 为 0，randomizeReachOffset 为假。 |
 | 全部 `enemyDbRefs[]` | 解析出的预制体键两两不同。依次取已定义的 overwrittenData.prefabKey、该 ID 的数据库等级 0 的 prefabKey、ID 自身。未使用的引用仍查键冲突和脚本；其余仅查结构，未用路线也只查结构；占位以外的路线不论是否使用，都留下起点列给干员的初始朝向。 |
 | SPAWN 所用引用 | useDb 为真，level 为 0，数据库有该等级。overwrittenData 为 `null` 或 prefabKey、motion、lifePointReduce、notCountInTotal、attributes.moveSpeed 均未定义。覆盖和数据库中的 skills、talentBlackboard、spData 都须为 `null`。 |
-| `enemy_database.enemies[]` | key 唯一，读 value 中等级 0 的 enemyData。prefabKey 已定义且等于 ID，lifePointReduce 已定义且为非负整数，notCountInTotal 为假或未定义，motion 等于该键每次 SPAWN 所用的 motionMode。设 `v=attributes.moveSpeed`，须 `0 < (Fp(v) × Fp(0.5)).as_float() × dt ≤ 0.05`。 |
+| `enemy_database.enemies[]` | key 唯一，读 value 中等级 0 的 enemyData。prefabKey 已定义且等于 ID，lifePointReduce 已定义且为非负整数，notCountInTotal 为假或未定义，motion 等于该键每次 SPAWN 所用的 motionMode。设 `v=attributes.moveSpeed`，须 `v > 0` 且 `(max(Fp(v), Fp(0.1f)) × Fp(0.5)).as_float() × dt ≤ 0.05`。与覆盖叠加后的两项命中率须为 1，见「命中率」。 |
 | 每个 SPAWN 预制体 | `prefab_data/` 中有对应敌人记录，且依次通过下节所有规则。 |
 
 ## 预制体数据
@@ -173,7 +173,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `bake/<键>.json` | 27 个：4 名干员默认皮肤和 23 个敌人的 `GameData/BakeMuzzleData` 资源（`BakedSpineData` FlatBuffer，签名 `c02f39`，键为资源名去掉 `character/` 或 `enemy/` 和 `.bytes`，其他目录导出失败）。成员依次为 `asset`（TextAsset 名和 pathID）、`signature`、`faces`（每行 face、md5、skipZeroFrameUpdate）、`events`（每行 `[face,动画名,eventTime[],events[]]`）、`mountPoints`（每行 `[face,动画名,挂点类型,bakedStepInterval,frameCount,trsData[]]`）。字典按键排序，重复键、缺省的字符串、向量或表字段、eventTime 短于 events 时导出失败；缺省的标量取 FlatBuffers 默认值（0 或 false），与游戏自身的解包一致（实际数据中 163 个挂点键和 8 个 `skipZeroFrameUpdate` 为缺省）。时间和 trsData 为 binary32 位型。 |
 | `spine/<CAB>_<pathID>.json` | 27 个 SkeletonDataAsset：干员正反两面各一个（8 个），敌人 19 个。键为该资源所在序列化文件的 CAB 名和 pathID，记录中 SkeletonAnimation 的 `skeletonDataAsset` 经本包 `externals`（fileID 0 时为本包）即可找到。成员依次为 `skeletonDataAsset`、`skeletonJSON`（`.skel` TextAsset 的名称和 pathID）、`hash`、`version`（均为 3.8.99）、`animations`（按文件顺序每行 `[动画名,时长,[[时间,事件名],…]]`）。时长按 Spine 3.8 `ReadAnimation` 取各时间轴末帧时间的最大值，与文件中的帧时间逐位相同；`skeletonDataModifiers` 非空时导出失败。`AnimationData.speed` 已序列化在皮肤或敌人记录动画器的 `_animations` 中，不重复记录。 |
 
-**未读内容。** `unread.json` 共 1,301 项：59 个 AssetBundle 索引对象、1,217 个不在任何预制体层级中的包内资源（其中 P3 包 9 个）、9 个 `.resS` 文件、6 个 `m_Script` 为空的 MonoBehaviour（仍保留在所在记录中）、10 个非战斗容器预制体（`non-battle-container`，立绘和基建，只列根 GameObject，层级经同样的链接检查）。已解成 bake、spine 记录的烘焙 TextAsset、SkeletonDataAsset 和 `.skel` 不列入；未被选中的预制体（3,230 个投射物）由固定的包和选取规则即可确定，也不列入。同一 (kind, key) 出现在两个包中时导出失败。`absent` 共 4 项：enemy_1043_zomsbr、enemy_1043_zomsbr_2、enemy_1044_zomstr、enemy_1061_zomshd 的 SkeletonDataAsset 在 `refs/arts/enm_art_4.06afa1.ab`（按 P3 包的 externals 与设备索引 `allDependencies` 求交得出，唯一解；已得的 `enm_art_base_0`、`enm_art_3` 用同法求出并经包内 CAB 名证实）。该包未导出，这 4 个敌人只有烘焙记录、没有 Spine 时长；它们的生命恢复也尚未实现。敌人和地块记录中 807 个 `SerializedState` 字符串按原文保存，是游戏自身带 `$type` 的 JSON，不展开。
+**未读内容。** `unread.json` 共 1,301 项：59 个 AssetBundle 索引对象、1,217 个不在任何预制体层级中的包内资源（其中 P3 包 9 个）、9 个 `.resS` 文件、6 个 `m_Script` 为空的 MonoBehaviour（仍保留在所在记录中）、10 个非战斗容器预制体（`non-battle-container`，立绘和基建，只列根 GameObject，层级经同样的链接检查）。已解成 bake、spine 记录的烘焙 TextAsset、SkeletonDataAsset 和 `.skel` 不列入；未被选中的预制体（3,230 个投射物）由固定的包和选取规则即可确定，也不列入。同一 (kind, key) 出现在两个包中时导出失败。`absent` 共 4 项：enemy_1043_zomsbr、enemy_1043_zomsbr_2、enemy_1044_zomstr、enemy_1061_zomshd 的 SkeletonDataAsset 在 `refs/arts/enm_art_4.06afa1.ab`（按 P3 包的 externals 与设备索引 `allDependencies` 求交得出，唯一解；已得的 `enm_art_base_0`、`enm_art_3` 用同法求出并经包内 CAB 名证实）。该包未导出，这 4 个敌人只有烘焙记录、没有 Spine 时长，因此带阵容的运行仍拒绝它们。敌人和地块记录中 807 个 `SerializedState` 字符串按原文保存，是游戏自身带 `$type` 的 JSON，不展开。
 
 **层级。** 读取器只按链接还原层级：根是唯一没有 `m_Father` 的 Transform 所在的 GameObject，节点和组件的顺序取自 `m_Children` 和 `m_Component`。父子、组件与所属对象须互相指向，每行恰好到达一次；重复、成环和孤立的对象报 `Shape` 并给出其位置。指向不存在的对象一律报 `LoadError::Reference`，给出字段、下标和目标 ID。敌人和干员记录中的这种错误（含层级链接）只属于该单位，`open` 不失败，对它的每次查询都报出；皮肤、投射物和地块记录没有所属单位，`open` 直接失败。
 
@@ -285,7 +285,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 ### 移动和更新时点
 
 - **出生。** 阶段 7 出生，下一帧阶段 3 的 BORN 计时归零，切到 MOVE，但不在这次更新执行 MOVE 移动。无检查点路线使用稳定寻路分支，初始下一格由定位点所在格查表（RVA `0x2B91360`、`0x2975B48`）。
-- **转向。** `s = (Fp(moveSpeed) × Fp(0.5)).as_float()`。将期望速度与旧速度之差乘转向系数，加上避障力并限制合力；`v = v旧 + F × dt`，限速后位移为 `v × dt`。避障在第 1、4、7……次调用重算，使用 L 和 `pos + 脚点偏移`。各步按 `f32` 运算，不融合乘加，不是每帧直接走 `s × dt`（RVA `0x29D3C70`、`0x29D4180`、`0x29D4398`）。
+- **转向。** `s = (max(Fp(moveSpeed), Fp(0.1f)) × Fp(0.5)).as_float()`。将期望速度与旧速度之差乘转向系数，加上避障力并限制合力；`v = v旧 + F × dt`，限速后位移为 `v × dt`。避障在第 1、4、7……次调用重算，使用 L 和 `pos + 脚点偏移`。各步按 `f32` 运算，不融合乘加，不是每帧直接走 `s × dt`（RVA `0x29D3C70`、`0x29D4180`、`0x29D4398`）。
 - **存储和回写。** `engine::round4` 在 `f64` 中乘 10,000，就近取整、中点取偶，再除 10,000 转回 `f32`；绝对值不小于 `1e16` 或 NaN 时原样返回。阶段 3 位置存储逐轴舍入。阶段 6 物理回调后，对尚未回收的敌人逐轴写回 `f32(f32(pos+o)-o)`，**不再舍入**，下次 MOVE 从这个值开始。回写是拟合，未直接比阶段 6 的位置（RVA `0x2BFCCD0` → `0x9227424`）。
 - **检查点。** 状态更新后再更新游标。MOVE 以 L 到目标格心距离不超过 0.05 为到达；无效格分支见 SB4。WAIT_FOR_SECONDS 在开始时取 `Fp(time)`，逐次减 `delta_play_time_fp()` 并以 0 为下限。等待给零方向，速度仍可衰减，位置不一定不变。它和调度器的固定秒数等待不同（RVA `0x29781CC`、`0x2978EAC`、`0x2978F4C`、`0x297C4A4`）。
 
@@ -369,9 +369,13 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 运行时采集（2.8.01，8 场固定对局）已证实：`attack@`、`.`、`duration` 三个字面量，槽位黑板的内容，SetData 的顺序（模式升序，先 `_combat` 后 `_attack`），技能模式门槛，以及同键敌人不共享能力对象。只有静态依据的是：前缀不分大小写、`enemy_talent_disabled` 为真的效果（只见到查询该键）、`_extraAttackBlackboardModeIndices`、非空的 `blackboardPrefix`，以及技能与天赋黑板的互相影响。
 
-**面板。** 数值取 AttributesData 构造默认值（0x434EC74），敌人逐字段应用数据库等级 0 和关卡中 m_defined 的覆盖；面板移速不乘移动控制器倍率。干员从 character_table 取阶段等级帧，按 favor_table 的最大不超过信赖点的阈值取 battlePhase，再查信赖属性帧。两次线性插值分别用 binary32 减、乘、加，整数属性分别中点取偶再相加（0x44287CC、0x434E990、0x434E7C4）。槽位见 [src/entity/unit.rs](../src/entity/unit.rs) 的 `Panel`。无技能效果时 `SP_RECOVERY_PER_SEC` 取默认 SpData 增量，与 `SP_RECOVER_RATIO` 均为 1。各槽转 Q32.32 时截断。初始 HP 取 `HP`，实付费用写 `COST`。
+**面板。** 数值取 AttributesData 构造默认值（0x434EC74），敌人逐字段应用数据库等级 0 和关卡中 m_defined 的覆盖；面板移速不乘移动控制器倍率。干员从 character_table 取阶段等级帧，按 favor_table 的最大不超过信赖点的阈值取 battlePhase，再查信赖属性帧。两次线性插值分别用 binary32 减、乘、加，整数属性分别中点取偶再相加（0x44287CC、0x434E990、0x434E7C4）。槽位见 [src/entity/unit.rs](../src/entity/unit.rs) 的 `Panel`。无技能效果时 `SP_RECOVERY_PER_SEC` 取默认 SpData 增量，与 `SP_RECOVER_RATIO` 均为 1。各槽转 Q32.32 时截断，再按字段的 AttributeMeta 限制在原生范围内（26FC2E8，`Panel::clamp`）：最大生命至少 1，移速至少 0.1，攻速至少 20，法抗和两项元素抗性 0–100，嘲讽等级 −2–2，重量和推力等级不限，其余至少 0。敌人的移动用限制后的移速（27B4430）；不大于 0 的原始移速仍在加载时拒绝。初始 HP 取 `HP`，实付费用写 `COST`。
 
-**时序。** [player.rs](../src/engine/battle/player.rs) 在阶段 2 先自然回费再更新卡牌。PrecisePeriodicTimer 周期须大于 42950 raw；减步长后剩余严格小于 42950 才加费并结转余量（0x27343A8、0x3E6F3CC）。到上限重置整周期，满费时不计时。再部署等待精确比较 ≤ 0。阶段 5 先重试再处理新到期操作，时间门为 FP(stamp) ≤ fixedPlayTime + D/2 + 42950 raw（0x270B904–94C）。失败不阻塞后续操作；同格替换先撤退，成功部署清理此前同签名的失败撤退。部署检查费用、卡状态和人数上限，分配新 UID、初始化、出生、扣费、转 USING。准入预制体以动画长度为速度，出生时间归一到 1 秒，次帧起阶段 3 更新，第 31 帧进 IDLE。
+**命中率。** `damageHitratePhysical` 和 `damageHitrateMagical` 小于 1 时原生在施放开始时用 `randomImp` 判定（3019600–30196CC），本版不建模，因此最终值不是 1 就在加载时按字段名拒绝。
+
+**生命恢复。** 每秒恢复量为槽 13 加最大生命乘槽 19（27B0EA0），大于 42950 raw 才恢复。计时器与自然回费同为 PrecisePeriodicTimer（[timer.rs](../src/engine/timer.rs)），周期为 1 除以恢复量，出生时先等满一个周期（27BCFC0–27BD028）。单位存活时，每次更新在状态之后、能力冷却之前推进它（27C3530、27BF374），每次到期加 1 点 HP 并结转余量，一帧可以多次。满血时照样到期，不积攒。入场中和晕眩的单位照常恢复；敌人在离场当帧先恢复再离场；已死亡或离场的单位不恢复。恢复直接写 HP，不经过伤害结算，只在 HP 改变时记一条 `recover`。例如每秒 1 点时第 30 次更新首次恢复，每秒 80 点时各帧依次恢复 2、3、3、2 点。以上只有静态依据和测试：现有抓取里没有受伤后恢复的单位。
+
+**时序。** [player.rs](../src/engine/battle/player.rs) 在阶段 2 先自然回费再更新卡牌。回费用 PrecisePeriodicTimer，周期须大于 42950 raw；减步长后剩余严格小于 42950 才加费并结转余量（0x27343A8、0x3E6F3CC）。到上限重置整周期，满费时不计时。再部署等待精确比较 ≤ 0。阶段 5 先重试再处理新到期操作，时间门为 FP(stamp) ≤ fixedPlayTime + D/2 + 42950 raw（0x270B904–94C）。失败不阻塞后续操作；同格替换先撤退，成功部署清理此前同签名的失败撤退。部署检查费用、卡状态和人数上限，分配新 UID、初始化、出生、扣费、转 USING。准入预制体以动画长度为速度，出生时间归一到 1 秒，次帧起阶段 3 更新，第 31 帧进 IDLE。
 
 **结束。** 撤退退还实付费用的一半向下取整，原因 4，当帧停机、卡进冷却、回收。再部署价为基础费 × min(2, 1 + 0.5 × 已结束次数)，截断。敌人漏怪原因 1，回收延迟由 OnReset 写 1 秒（0x2B87378），非预制体字段。_OnUnitDestroyed 在 0x2A36148–1B0 先转 Enemy 再验证，干员不改敌人计数。满费后消耗再恢复、同格自动替换、三次及以后定价仅有静态依据和场景测试，不算原生校准。
 
@@ -671,6 +675,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `hp_zero` | uid | OnHpZero 入口。 |
 | `death` | uid position.x position.y counts | 敌人 FinishMe(2) 入口，计数尚未更新。 |
 | `damage` | uid source before amount delta after | ApplyModifier 返回；受击者、来源、原 HP 和请求的伤害或回复量取入口，真实变化与新 HP 取返回，均为 raw。 |
+| `recover` | uid before after | 模拟器自定：单位一次更新的生命恢复前后的 HP，均为 raw，不变则不写。提取器不产生这一类。 |
 | `wave` | index start（布尔） | 首次进入波次写 `start`，放行清名单写 `release`。 |
 | `action` | wave fragment queue_index action_type | 分派时，执行器之前。 |
 | `allocate` | uid | 预览游标、干员或投射物分配；敌人的 UID 随出怪记录。 |

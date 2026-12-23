@@ -1,5 +1,7 @@
 use super::map::TileMap;
-use super::parameters::{Attributes, EnemyLayer, EnemyLayers, EnemyRow, MemberTables};
+use super::parameters::{
+    Attributes, EnemyLayer, EnemyLayers, EnemyRow, HIT_RATE_RULE, HIT_RATES, MemberTables,
+};
 use super::prefab::Prefab;
 use super::read::{Dict, Field, Object, Result, json, shape, unsupported};
 use super::route::{self, Checkpoint, Route, Tables};
@@ -548,13 +550,14 @@ impl Stage {
                 .database(0)
                 .ok_or_else(|| level.reject("require database entry at level 0"))?;
             let mut enemy = admit(id, row, &layers)?;
-            enemy.move_speed =
-                (Fp::from_float(enemy.move_speed) * Fp::from_float(multiplier)).as_float();
+            // Entity.moveSpeed 27B4430.
+            let speed = Panel::clamp(Panel::MOVE_SPEED, Fp::from_float(enemy.move_speed));
+            enemy.move_speed = (speed * Fp::from_float(multiplier)).as_float();
             let step = enemy.move_speed * dt;
-            if !(step > 0.0 && step <= 0.05) {
+            if step > 0.05 {
                 return Err(row.reject(
                     "attributes.moveSpeed",
-                    "require movement per tick in (0, 0.05]",
+                    "require movement per tick of at most 0.05",
                 ));
             }
             for &index in indices {
@@ -1101,7 +1104,15 @@ fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<Enemy
         .motion
         .ok_or_else(|| row.reject("motion", "require defined motion"))?;
     let move_speed = row.attributes[Panel::MOVE_SPEED]
-        .ok_or_else(|| row.reject("attributes.moveSpeed", "require defined speed"))?;
+        .filter(|&v| v > 0.)
+        .ok_or_else(|| row.reject("attributes.moveSpeed", "require defined positive speed"))?;
+    for (slot, name) in HIT_RATES {
+        let refuse = |layer: &EnemyRow<'_>, rate| {
+            (rate != 1.).then(|| layer.reject(&format!("attributes.{name}"), HIT_RATE_RULE))
+        };
+        let refused = layers.last(|layer| Some(refuse(layer, layer.attributes[slot]?)));
+        refused.flatten().map_or(Ok(()), Err)?;
+    }
     if row.prefab_key != Some(id) {
         return Err(row.reject("prefabKey", "require defined prefab key equal to enemy id"));
     }

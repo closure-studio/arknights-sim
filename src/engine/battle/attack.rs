@@ -41,7 +41,7 @@ impl BattleController {
         } else if c.acts() {
             self.act(id, false);
         }
-        self.tick_abilities(id);
+        self.tick_entity(id);
         // Character.OnTick 2B68DB4–CC follows the flag, not the state.
         if self.unit(id).stunned {
             self.release_all(id);
@@ -73,7 +73,7 @@ impl BattleController {
             self.act(id, entered);
         }
         if self.enemy(id).state().is_some() {
-            self.tick_abilities(id);
+            self.tick_entity(id);
         }
         if sample.reached_exit {
             self.finish_me(id, Reason::ReachExit);
@@ -89,10 +89,22 @@ impl BattleController {
             velocity: (velocity.0.to_bits(), velocity.1.to_bits()),
         });
     }
-    /// The abilities of the current mode, once each, after the state (Entity 27C35FC, 27C36B0).
-    /// Any other one is detached, so its timer stands still.
-    fn tick_abilities(&mut self, id: InstanceId) {
+    /// What Entity.OnTick does after the state of a unit that is still alive (27C3640-3738): its HP
+    /// recovers, then the abilities of the current mode count down, once each. Any other one is
+    /// detached, so its timer stands still.
+    fn tick_entity(&mut self, id: InstanceId) {
         let (frame, dt) = (self.fixed_frame_cnt(), self.delta_play_time_fp());
+        let unit = self.unit_mut(id);
+        let before = unit.hp;
+        unit.recover(dt);
+        let after = unit.hp;
+        if after != before {
+            self.record(Event::Recover {
+                uid: self.instance_uid(id),
+                before: before.raw_value(),
+                after: after.raw_value(),
+            });
+        }
         let unit = self.unit_mut(id);
         for ability in unit.slots().abilities() {
             unit.abilities[ability.0].tick(frame, dt);

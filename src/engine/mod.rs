@@ -5,6 +5,7 @@ mod fixed;
 mod frame;
 mod object;
 mod random;
+mod timer;
 
 pub use crate::entity::{Enemy, EnemyState, Panel};
 pub use crate::math::round4;
@@ -18,3 +19,4 @@ pub use fixed::Fp;
 pub use frame::{Phase, TickEvent};
 pub use object::{InstanceId, ObjectPtr, PlayerSide};
 pub use random::LegacyRandom;
+pub(crate) use timer::Timer;

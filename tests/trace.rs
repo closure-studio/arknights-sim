@@ -173,6 +173,26 @@ fn parse_decodes_frame_phase_and_fields_of_every_event_kind() {
     );
 }
 
+#[test]
+fn a_recovery_row_round_trips_and_names_its_fields() {
+    let text = "stage s\nrun seed=0 counter=0\nF 1\n3 recover 7 4294967296 12884901888\n";
+    let trace = Trace::parse(text).unwrap();
+    let event = Event::Recover {
+        uid: 7,
+        before: 1 << 32,
+        after: 3 << 32,
+    };
+    assert_eq!(trace.records[0].event, event);
+    assert_eq!(trace.to_string(), text);
+    for (row, tokens) in [
+        ("recover 7 1", "after: decimal i64"),
+        ("recover 7 1 2 3", "recover uid before after extra"),
+    ] {
+        let text = text.replace("recover 7 4294967296 12884901888", row);
+        assert_rejected(row, &text, 4, tokens);
+    }
+}
+
 fn assert_rejected(case: &str, text: &str, line: usize, tokens: &str) -> &'static str {
     let Err(error) = Trace::parse(text) else {
         panic!("accepted {case}")

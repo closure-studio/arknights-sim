@@ -5,6 +5,7 @@ mod modes;
 mod operators;
 mod parameters;
 mod prefab_data;
+mod recovery;
 mod scheduler;
 mod slots;
 mod stage_load;

@@ -17,6 +17,8 @@ mod block;
 mod heal_tests;
 mod lifecycle;
 mod player;
+#[cfg(test)]
+mod recovery_tests;
 mod scheduler;
 mod select;
 #[cfg(test)]
