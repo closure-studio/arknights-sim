@@ -63,7 +63,7 @@ impl BattleController {
         let unit = self.unit(target);
         let refusal = if token(&buff.key).is_none() {
             Some(("key", "require one word without control characters"))
-        } else if unit.buffs().any(|b| b.key == buff.key) {
+        } else if unit.buffs.iter().any(|b| b.key == buff.key) {
             Some(("key", "require a key that no buff of the target has"))
         } else if buff.lifetime.is_some_and(|t| t < Fp::EN5) {
             Some(("lifetime", "require at least 42950 raw (10 us), or none"))
@@ -82,7 +82,9 @@ impl BattleController {
         // BuffContainer.NewBuff 274D540.
         self.finish_buffs(target);
         let key = buff.key.clone();
-        self.unit_mut(target).add_buff(uid, buff);
+        let unit = self.unit_mut(target);
+        let slots = unit.buffs.add(uid, buff);
+        unit.retouch(slots);
         self.record(Event::BuffOn {
             uid: self.instance_uid(target),
             buff: uid,
@@ -113,17 +115,14 @@ impl BattleController {
     }
 
     fn end_buff_if(&mut self, id: InstanceId, is: impl Fn(u32, &Buff) -> bool) -> bool {
-        let found = self.unit(id).find_buff(is);
-        if let Some(buff) = found {
-            self.end_buff(id, buff);
-        }
-        found.is_some()
-    }
-
-    fn end_buff(&mut self, id: InstanceId, buff: u32) {
-        self.unit_mut(id).end_buff(buff);
+        let unit = self.unit_mut(id);
+        let Some((buff, slots)) = unit.buffs.end(is) else {
+            return false;
+        };
+        unit.retouch(slots);
         self.record_buff_off(id, buff);
         self.die_at_zero(id);
+        true
     }
 
     fn record_buff_off(&mut self, id: InstanceId, buff: u32) {
@@ -139,9 +138,9 @@ impl BattleController {
     /// (8C9C588-61C), because the end of one can take others off it, all of them if the unit dies.
     pub(super) fn tick_buffs(&mut self, id: InstanceId) {
         let dt = self.delta_play_time_fp();
-        for buff in self.unit(id).buff_uids() {
-            if self.unit_mut(id).tick_buff(buff, dt) {
-                self.end_buff(id, buff);
+        for buff in self.unit(id).buffs.uids() {
+            if self.unit_mut(id).buffs.tick(buff, dt) {
+                self.end_buff_if(id, |active, _| active == buff);
             }
         }
     }
@@ -149,8 +148,10 @@ impl BattleController {
     /// Finishes the buffs of `id` that have ended. Every event for which the container of a unit
     /// calls _CheckFinishedBuffs without an action of a buff comes here; docs/STAGE.md lists them.
     pub(in crate::engine) fn finish_buffs(&mut self, id: InstanceId) {
-        let before = self.unit(id).hp;
-        self.unit_mut(id).finish_buffs();
+        let unit = self.unit_mut(id);
+        let before = unit.hp;
+        let slots = unit.buffs.finish();
+        unit.retouch(slots);
         self.record_recovery(id, before);
     }
 

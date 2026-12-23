@@ -1,5 +1,6 @@
 use super::Panel;
 use crate::engine::Fp;
+use std::collections::BTreeMap;
 
 /// An attribute that a [`Modifier`] can change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,7 +22,7 @@ pub enum Attribute {
 }
 
 impl Attribute {
-    pub(super) fn slot(self) -> usize {
+    fn slot(self) -> usize {
         match self {
             Self::MaxHp => Panel::HP,
             Self::Atk => Panel::ATK,
@@ -101,67 +102,150 @@ impl Buff {
 
 /// A buff on its unit. Its lifetime is what is left of it.
 #[derive(Clone)]
-pub(crate) struct Active {
-    pub uid: u32,
-    pub buff: Buff,
+struct Active {
+    uid: u32,
+    buff: Buff,
+    /// Its place in the set of each slot that it modifies, which it leaves when it ends.
+    places: BTreeMap<usize, usize>,
     /// Set by Buff.MarkFinish 274199C, which takes its key, flags and modifiers away. It then waits
     /// for its finish, which updates its attributes once more.
-    pub ended: bool,
+    ended: bool,
 }
 
-/// The buffs that modify one attribute, which has a HashSet of them (cs 219337). It enumerates its
-/// places in ascending order (8DB4E54-EB8), which shows where scalers are multiplied and truncated.
+/// The places of the buffs that modify one attribute, which has a HashSet of them (cs 219337).
 #[derive(Clone, Default)]
-pub(super) struct Modifying {
-    places: Vec<Option<u32>>,
+struct Modifying {
+    len: usize,
     /// The empty places, the one that was freed last at the end.
     free: Vec<usize>,
 }
 
 impl Modifying {
     /// 6EE5338-6EE53E8.
-    pub fn add(&mut self, uid: u32) {
-        match self.free.pop() {
-            Some(place) => self.places[place] = Some(uid),
-            None => self.places.push(Some(uid)),
-        }
+    fn add(&mut self) -> usize {
+        self.free.pop().unwrap_or_else(|| {
+            self.len += 1;
+            self.len - 1
+        })
     }
     /// 6EE2C7C-CB0: without its last buff it forgets the free places.
-    pub fn remove(&mut self, uid: u32) {
-        let place = self.places.iter().position(|&p| p == Some(uid));
-        let place = place.expect("a buff is in the set of each attribute it modifies");
-        self.places[place] = None;
+    fn remove(&mut self, place: usize) {
         self.free.push(place);
-        if self.free.len() == self.places.len() {
+        if self.free.len() == self.len {
             *self = Self::default();
         }
     }
-    pub fn uids(&self) -> impl Iterator<Item = u32> + '_ {
-        self.places.iter().copied().flatten()
-    }
 }
 
-/// Attributes._CalculateAttributeValue 26FFE48, with `buffs` in the order of [`Modifying`].
-pub(super) fn effective<'a>(base: Panel, slot: usize, buffs: impl Iterator<Item = &'a Buff>) -> Fp {
-    let (zero, one) = (Fp::from(0), Fp::from(1));
-    let (mut addition, mut multiplier, mut last, mut scale) = (zero, one, zero, one);
-    for buff in buffs {
-        // Buff._LoadAttributesModifier 274015C folds the scalers of one buff first.
-        let mut own = one;
-        for m in buff.modifiers.iter().filter(|m| m.attribute.slot() == slot) {
-            let value = m.value;
-            match m.operation {
-                Operation::Addition => addition = addition + value,
-                Operation::Multiplier => multiplier = multiplier + value,
-                Operation::FinalAddition => last = last + value,
-                // SharedUtils.ProcessFinalScaler 41559CC.
-                Operation::FinalScaler if value < zero => own = own * (one + value),
-                Operation::FinalScaler => own = own * value,
-            }
-        }
-        scale = scale * own;
+/// The buffs of one unit. A change returns the slots that `Unit::retouch` then has to update.
+#[derive(Clone, Default)]
+pub(crate) struct Buffs {
+    /// In order of addition, which is that of their UIDs.
+    list: Vec<Active>,
+    /// By slot.
+    modifying: BTreeMap<usize, Modifying>,
+}
+
+impl Buffs {
+    /// Those that have not ended.
+    pub fn iter(&self) -> impl Iterator<Item = &Buff> {
+        let active = self.list.iter().filter(|active| !active.ended);
+        active.map(|active| &active.buff)
     }
-    let raw = Fp::from_raw(base.0[slot]);
-    let value = ((raw + addition) * multiplier.max(zero) + last) * scale;
-    Panel::clamp(slot, value)
+    /// The UIDs of the list as it is now, which later changes of it leave alone.
+    pub fn uids(&self) -> Vec<u32> {
+        self.list.iter().map(|active| active.uid).collect()
+    }
+    #[must_use]
+    pub fn add(&mut self, uid: u32, buff: Buff) -> Vec<usize> {
+        let mut places = BTreeMap::new();
+        for slot in buff.modifiers.iter().map(|m| m.attribute.slot()) {
+            let modifying = self.modifying.entry(slot).or_default();
+            places.entry(slot).or_insert_with(|| modifying.add());
+        }
+        let slots = places.keys().copied().collect();
+        self.list.push(Active {
+            uid,
+            buff,
+            places,
+            ended: false,
+        });
+        slots
+    }
+    /// Buff.OnDisable 2744318, called by MarkFinish, for the one that has not ended and that `is`
+    /// accepts. Returns its UID too.
+    #[must_use]
+    pub fn end(&mut self, is: impl Fn(u32, &Buff) -> bool) -> Option<(u32, Vec<usize>)> {
+        let found = |active: &Active| !active.ended && is(active.uid, &active.buff);
+        // RemoveModifier reports its flags last (26FF17C), which finishes the buffs that have ended
+        // (276CFB8). This one counts as ended only afterwards (2741AAC).
+        let mut buffs = self.list.iter();
+        let flags = buffs.any(|active| found(active) && !active.buff.flags.is_empty());
+        let finished = if flags { self.finish() } else { Vec::new() };
+        let active = self.list.iter_mut().find(|active| found(active))?;
+        active.ended = true;
+        for (&slot, &place) in &active.places {
+            self.modifying.entry(slot).or_default().remove(place);
+        }
+        let slots = active.places.keys().copied().chain(finished);
+        Some((active.uid, slots.collect()))
+    }
+    /// BuffContainer._CheckFinishedBuffs 274D7E4, from the last buff to the first (8C9C8FC). The
+    /// OnFinish of each, 2744500, calls RemoveModifier again (27445D8), which finds nothing in the
+    /// sets and updates the attributes all the same (26FF118-58).
+    ///
+    /// It cannot kill: whatever else changes the HP comes after a finish, so the ratio of the
+    /// maximum finds the HP that it has left itself, and takes 1 raw at most.
+    #[must_use]
+    pub fn finish(&mut self) -> Vec<usize> {
+        let mut slots = Vec::new();
+        while let Some(index) = self.list.iter().rposition(|active| active.ended) {
+            slots.extend(self.list.remove(index).places.keys());
+        }
+        slots
+    }
+    /// Forgets the buffs that wait for their finish, for a unit that dies or leaves: nothing reads
+    /// what that would still update.
+    pub fn drop_ended(&mut self) {
+        self.list.retain(|active| !active.ended);
+    }
+    /// Buff.OnTick 2744640: whether the lifetime of this one is over now. One that has ended, or is
+    /// gone, does nothing.
+    pub fn tick(&mut self, uid: u32, dt: Fp) -> bool {
+        let mut buffs = self.list.iter_mut();
+        let Some(active) = buffs.find(|active| active.uid == uid && !active.ended) else {
+            return false;
+        };
+        let lifetime = &mut active.buff.lifetime;
+        *lifetime = lifetime.map(|left| left - dt);
+        lifetime.is_some_and(|left| left <= Fp::from(0))
+    }
+    /// Attributes._CalculateAttributeValue 26FFE48. The set enumerates its places in ascending order
+    /// (8DB4E54-EB8), which shows where scalers are multiplied and truncated.
+    pub fn effective(&self, base: Panel, slot: usize) -> Fp {
+        let active = self.list.iter().filter(|active| !active.ended);
+        let placed = active.filter_map(|a| Some((*a.places.get(&slot)?, &a.buff)));
+        let buffs: BTreeMap<_, _> = placed.collect();
+        let (zero, one) = (Fp::from(0), Fp::from(1));
+        let (mut addition, mut multiplier, mut last, mut scale) = (zero, one, zero, one);
+        for buff in buffs.values() {
+            // Buff._LoadAttributesModifier 274015C folds the scalers of one buff first.
+            let mut own = one;
+            for m in buff.modifiers.iter().filter(|m| m.attribute.slot() == slot) {
+                let value = m.value;
+                match m.operation {
+                    Operation::Addition => addition = addition + value,
+                    Operation::Multiplier => multiplier = multiplier + value,
+                    Operation::FinalAddition => last = last + value,
+                    // SharedUtils.ProcessFinalScaler 41559CC.
+                    Operation::FinalScaler if value < zero => own = own * (one + value),
+                    Operation::FinalScaler => own = own * value,
+                }
+            }
+            scale = scale * own;
+        }
+        let raw = Fp::from_raw(base.0[slot]);
+        let value = ((raw + addition) * multiplier.max(zero) + last) * scale;
+        Panel::clamp(slot, value)
+    }
 }

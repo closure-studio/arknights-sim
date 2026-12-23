@@ -12,7 +12,7 @@ pub(super) enum Reason {
 
 impl BattleController {
     pub(super) fn finish_me(&mut self, id: InstanceId, reason: Reason) {
-        self.unit_mut(id).drop_ended_buffs();
+        self.unit_mut(id).buffs.drop_ended();
         if self.is_enemy(id) {
             self.finish_enemy(id, reason);
         } else {

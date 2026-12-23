@@ -1,12 +1,11 @@
 use super::ability::{
     Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Selector, Trigger, TriggerId,
 };
-use super::buff::{Active, Buff, Flag, Modifying, effective};
+use super::buff::{Buffs, Flag};
 use crate::engine::{Fp, InstanceId, PlayerSide, Timer};
 use crate::math::{EPS, Vec2, norm};
 use crate::stage::LoadError;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,24 +166,12 @@ pub(crate) struct Unit {
     pub modes: Vec<ModeEntry>,
     /// Index of the current mode, the only one whose abilities are attached.
     pub mode: usize,
-    /// In order of addition, which is that of their UIDs.
-    buffs: Vec<Active>,
-    /// By slot.
-    modifying: BTreeMap<usize, Modifying>,
+    pub buffs: Buffs,
     /// `stunImmune` of its data.
     pub stun_immune: bool,
     pub playing: Option<Playing>,
     pub left: bool,
     pub back: bool,
-}
-
-/// The slots that `buff` modifies, each once and in ascending order.
-fn slots(buff: &Buff) -> Vec<usize> {
-    let slots = buff.modifiers.iter().map(|m| m.attribute.slot());
-    let mut slots: Vec<_> = slots.collect();
-    slots.sort_unstable();
-    slots.dedup();
-    slots
 }
 
 impl Unit {
@@ -197,7 +184,7 @@ impl Unit {
         Fp::from_raw(self.panel.0[Panel::ATK])
     }
     /// How a hit changes the HP by the formula.
-    fn calculate(&self, atk: Fp, damage: DamageType) -> Fp {
+    pub fn calculate(&self, atk: Fp, damage: DamageType) -> Fp {
         let floor = atk * Fp::from_float(0.05);
         match damage {
             DamageType::Physical => -(atk - Fp::from_raw(self.panel.0[Panel::DEF])).max(floor),
@@ -209,17 +196,12 @@ impl Unit {
             DamageType::Heal => atk,
         }
     }
-    /// Whether the amount of a hit is more than MathUtil.IsZero accepts. ApplyModifier returns
-    /// before it asks the target for anything less (27AA040).
-    pub fn is_hit(&self, atk: Fp, damage: DamageType) -> bool {
-        !self.calculate(atk, damage).near(Fp::from(0))
-    }
-    /// Entity.ApplyModifier 27A9F3C, for a unit that is alive.
-    pub fn settle(&mut self, atk: Fp, damage: DamageType) -> Settled {
-        let change = self.calculate(atk, damage);
+    /// Entity.ApplyModifier 27A9F3C, for a unit that is alive and the `change` that
+    /// [`Self::calculate`] gives.
+    pub fn settle(&mut self, change: Fp, damage: DamageType) -> Settled {
         // OnTakeHeal 27C1908-34, OnTakeDamage 27C4670-94.
         let cancelled = match damage {
-            _ if !self.is_hit(atk, damage) => Some(Cancel::None),
+            _ if change.near(Fp::from(0)) => Some(Cancel::None),
             DamageType::Heal => self.has(Flag::HealFree).then_some(Cancel::None),
             DamageType::Physical | DamageType::Arts => {
                 self.has(Flag::Invincible).then_some(Cancel::Unhurtable)
@@ -257,91 +239,16 @@ impl Unit {
             self.set_hp(self.hp + Fp::from(1));
         }
     }
-    /// Those that have not ended.
-    pub fn buffs(&self) -> impl Iterator<Item = &Buff> {
-        let active = self.buffs.iter().filter(|active| !active.ended);
-        active.map(|active| &active.buff)
-    }
-    /// The UID of the one that has not ended and that `is` accepts.
-    pub fn find_buff(&self, is: impl Fn(u32, &Buff) -> bool) -> Option<u32> {
-        let mut buffs = self.buffs.iter();
-        let found = buffs.find(|b| !b.ended && is(b.uid, &b.buff));
-        found.map(|active| active.uid)
-    }
-    /// The UIDs of the list as it is now, which later changes of it leave alone.
-    pub fn buff_uids(&self) -> Vec<u32> {
-        self.buffs.iter().map(|active| active.uid).collect()
-    }
-    pub fn add_buff(&mut self, uid: u32, buff: Buff) {
-        let slots = slots(&buff);
-        for &slot in &slots {
-            self.modifying.entry(slot).or_default().add(uid);
-        }
-        self.buffs.push(Active {
-            uid,
-            buff,
-            ended: false,
-        });
-        self.retouch(slots);
-    }
-    /// Buff.OnDisable 2744318, called by MarkFinish.
-    pub fn end_buff(&mut self, uid: u32) {
-        let mut buffs = self.buffs.iter();
-        let active = buffs.find(|active| active.uid == uid);
-        let buff = &active.expect("only a buff of the unit ends").buff;
-        let (slots, flags) = (slots(buff), !buff.flags.is_empty());
-        for slot in &slots {
-            let modifying = self.modifying.get_mut(slot);
-            modifying.expect("a modified slot has its set").remove(uid);
-        }
-        self.retouch(slots);
-        // RemoveModifier reports its flags last (26FF17C), which finishes the buffs that have ended
-        // (276CFB8). This one counts as ended only afterwards (2741AAC).
-        if flags {
-            self.finish_buffs();
-        }
-        let ended = self.buffs.iter_mut().find(|active| active.uid == uid);
-        ended.expect("only ended buffs finish").ended = true;
-    }
-    /// BuffContainer._CheckFinishedBuffs 274D7E4, from the last buff to the first (8C9C8FC). The
-    /// OnFinish of each, 2744500, calls RemoveModifier again (27445D8), which finds nothing in the
-    /// sets and updates the attributes all the same (26FF118-58).
-    ///
-    /// It cannot kill: whatever else changes the HP comes after a finish, so the ratio of the
-    /// maximum finds the HP that it has left itself, and takes 1 raw at most.
-    pub fn finish_buffs(&mut self) {
-        while let Some(index) = self.buffs.iter().rposition(|active| active.ended) {
-            let Active { buff, .. } = self.buffs.remove(index);
-            self.retouch(slots(&buff));
-        }
-    }
-    /// Forgets the buffs that wait for their finish, for a unit that dies or leaves: nothing reads
-    /// what that would still update.
-    pub fn drop_ended_buffs(&mut self) {
-        self.buffs.retain(|active| !active.ended);
-    }
     /// The UIDs of the buffs that end here, for a unit whose state machine has stopped. Its HP stays
     /// (27BD378), and nothing reads its timers any more, which native updates twice for each buff.
     pub fn clear_buffs(&mut self) -> Vec<u32> {
         self.panel = self.base;
-        self.modifying.clear();
-        self.buffs.drain(..).map(|active| active.uid).collect()
-    }
-    /// Buff.OnTick 2744640: whether the lifetime of this one is over now. One that has ended, or is
-    /// gone, does nothing.
-    pub fn tick_buff(&mut self, uid: u32, dt: Fp) -> bool {
-        let mut buffs = self.buffs.iter_mut();
-        let Some(active) = buffs.find(|active| active.uid == uid && !active.ended) else {
-            return false;
-        };
-        let lifetime = &mut active.buff.lifetime;
-        *lifetime = lifetime.map(|left| left - dt);
-        lifetime.is_some_and(|left| left <= Fp::from(0))
+        std::mem::take(&mut self.buffs).uids()
     }
     /// Attributes.GetAbnormalFlag 2700480: an immunity hides the flag, and its buff stays.
     pub fn has(&self, flag: Flag) -> bool {
         let immune = flag == Flag::Stunned && self.stun_immune;
-        !immune && self.buffs().any(|buff| buff.flags.contains(&flag))
+        !immune && self.buffs.iter().any(|buff| buff.flags.contains(&flag))
     }
     /// Entity.isStunned 27B1394.
     pub fn stunned(&self) -> bool {
@@ -351,14 +258,15 @@ impl Unit {
     pub fn blocks_none(&self) -> bool {
         self.has(Flag::BlockFree) || self.stunned()
     }
-    /// Updates `slots`, in ascending order, once their sets are complete. Attributes.AddModifier
+    /// Updates the slots that a change of the buffs returns, those of one buff after another and
+    /// each in ascending order, once their sets are complete. Attributes.AddModifier
     /// 26FD770-A0 and RemoveModifier 26FF128-58 mark one slot and call Entity.OnAttributeDirty
     /// 27C383C before they mark the next, so a callback sees the old value of every later slot. It
     /// comes even for one that keeps its value.
-    fn retouch(&mut self, slots: Vec<usize>) {
-        let max = self.max_hp();
+    pub fn retouch(&mut self, slots: Vec<usize>) {
         for slot in slots {
-            self.panel.0[slot] = self.effective(slot).raw_value();
+            let max = self.max_hp();
+            self.panel.0[slot] = self.buffs.effective(self.base, slot).raw_value();
             match slot {
                 Panel::HP => {
                     self.set_hp(self.hp / max * self.max_hp());
@@ -376,16 +284,6 @@ impl Unit {
                 _ => {}
             }
         }
-    }
-    fn effective(&self, slot: usize) -> Fp {
-        let uids = self.modifying.get(&slot).into_iter();
-        let uids = uids.flat_map(Modifying::uids);
-        let buffs = uids.map(|uid| {
-            let mut buffs = self.buffs.iter();
-            let active = buffs.find(|active| active.uid == uid);
-            &active.expect("a set names buffs of its unit").buff
-        });
-        effective(self.base, slot, buffs)
     }
     /// 27C3B7C-C38: what is due at the old rate comes first.
     fn retime_recovery(&mut self) {
@@ -433,8 +331,7 @@ impl Unit {
             triggers: triggers.into_iter().map(trigger).collect(),
             modes,
             mode: 0,
-            buffs: Vec::new(),
-            modifying: BTreeMap::new(),
+            buffs: Buffs::default(),
             stun_immune: false,
             playing: None,
             left,
@@ -631,7 +528,10 @@ mod tests {
         let mut u = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
         for (residue, expected) in [(42_949, 0), (42_950, 42_950)] {
             u.hp = Fp::from(1) + Fp::from_raw(residue);
-            u.settle(Fp::from(1), DamageType::Physical);
+            u.settle(
+                u.calculate(Fp::from(1), DamageType::Physical),
+                DamageType::Physical,
+            );
             assert_eq!(u.hp, Fp::from_raw(expected));
         }
     }
@@ -641,7 +541,10 @@ mod tests {
         panel.0[Panel::HP] = Fp::from(1200).raw_value();
         panel.0[Panel::RES] = Fp::from(30).raw_value();
         let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
-        unit.settle(Fp::from(500), DamageType::Arts);
+        unit.settle(
+            unit.calculate(Fp::from(500), DamageType::Arts),
+            DamageType::Arts,
+        );
         assert_eq!(unit.hp.raw_value(), 3_650_722_235_200);
     }
     #[test]
@@ -659,7 +562,10 @@ mod tests {
                 change,
                 cancelled: None,
             };
-            assert_eq!(unit.settle(atk, DamageType::Heal), expected);
+            assert_eq!(
+                unit.settle(unit.calculate(atk, DamageType::Heal), DamageType::Heal),
+                expected
+            );
             assert_eq!(unit.hp, Fp::from(hp));
         }
     }
@@ -671,7 +577,10 @@ mod tests {
         let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
         let floor = Fp::from_raw(27_917_287_840);
         let mut hit = |atk| {
-            let settled = unit.settle(Fp::from(atk), DamageType::Physical);
+            let settled = unit.settle(
+                unit.calculate(Fp::from(atk), DamageType::Physical),
+                DamageType::Physical,
+            );
             assert_eq!(settled.cancelled, None);
             (settled.calculated, settled.change)
         };

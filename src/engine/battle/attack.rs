@@ -358,7 +358,10 @@ impl BattleController {
         }
         let uid = self.instance_uid(target);
         let before = self.unit(target).hp.raw_value();
-        if self.unit(target).is_hit(atk, damage) {
+        // The sweeps below leave it alone: a buff that has ended is out of the attributes already.
+        let change = self.unit(target).calculate(atk, damage);
+        // ApplyModifier returns before it asks the target for what MathUtil.IsZero accepts (27AA040).
+        if !change.near(Fp::from(0)) {
             // OnBeforeApplyingModifier 275E61C from 27AA09C and OnOutputModifier 275F82C from
             // 27AA114, before any flag or the HP.
             self.finish_buffs(target);
@@ -367,7 +370,7 @@ impl BattleController {
             }
         }
         let source = source.map_or(0, |id| self.instance_uid(id));
-        let settled = self.unit_mut(target).settle(atk, damage);
+        let settled = self.unit_mut(target).settle(change, damage);
         let after = self.unit(target).hp.raw_value();
         self.die_at_zero(target);
         self.record(Event::Damage {
