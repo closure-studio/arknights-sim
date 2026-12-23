@@ -131,7 +131,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 |---|---|
 | SPAWN 所用 `routes[]` | allowDiagonalMove 为真，visitEveryTileCenter、visitEveryNodeCenter、visitEveryCheckPoint 为假或缺省。spawnOffset 为 (0,0)，spawnRandomRange 两轴均在 [0,0.5]。startPosition、endPosition 和 MOVE 的 position 均在图内。起点在首段表可达，每个 MOVE 目标在下一段表可达。 |
 | `checkpoints[]` | 可无检查点。只接受 MOVE（0）和 WAIT_FOR_SECONDS（1）；后者不能是第一项，time 转 `Fp` 后须为正。分别用 position 和 time，另一个只查类型。reachOffset 为 (0,0)，reachDistance 为 0，randomizeReachOffset 为假。 |
-| 全部 `enemyDbRefs[]` | 解析出的预制体键两两不同。依次取已定义的 overwrittenData.prefabKey、该 ID 的数据库等级 0 的 prefabKey、ID 自身。未使用的引用仍查键冲突和脚本；其余仅查结构，未用路线也只查结构。 |
+| 全部 `enemyDbRefs[]` | 解析出的预制体键两两不同。依次取已定义的 overwrittenData.prefabKey、该 ID 的数据库等级 0 的 prefabKey、ID 自身。未使用的引用仍查键冲突和脚本；其余仅查结构，未用路线也只查结构，另留起点列给干员的初始朝向。 |
 | SPAWN 所用引用 | useDb 为真，level 为 0，数据库有该等级。overwrittenData 为 `null` 或 prefabKey、motion、lifePointReduce、notCountInTotal、attributes.moveSpeed 均未定义。覆盖和数据库中的 skills、talentBlackboard、spData 都须为 `null`。 |
 | `enemy_database.enemies[]` | key 唯一，读 value 中等级 0 的 enemyData。prefabKey 已定义且等于 ID，lifePointReduce 已定义且为非负整数，notCountInTotal 为假或未定义，motion 等于该键每次 SPAWN 所用的 motionMode。设 `v=attributes.moveSpeed`，须 `0 < (Fp(v) × Fp(0.5)).as_float() × dt ≤ 0.05`。 |
 | 每个 SPAWN 预制体 | `prefab_data/` 中有对应敌人记录，且依次通过下节所有规则。 |
@@ -324,7 +324,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 出口、稳定寻路（STABLY）和转向力上限都没有恰好相等的判别样本；本版准入关卡的 WAIT 时间都是整秒，参考局区分不了定点和浮点倒计时。不能把指令中的比较边界或计时表示说成由录像证明。
 
-**不比对、不建模的范围。** 不额外还原逐对象派发顺序和预览游标对象行为；除攻击挂点、敌人左右朝向和部署高度外，不算图形朝向、高度、当前地块、移动距离记账、`blackboard.isHanging`、`m_lastMoveDirVec`、`pdir`、完整骨骼动画、池内对象身份和预加载量。`nextTurn` 只用于敌人朝向。不算波次和片段起始时刻。不模拟任意触发器碰撞和投射物特效、技能效果、天赋、模组、增益、召唤物、`randomImp` / `randomTrivial` 的消费者、战斗事件、终局帧之后、Manual 外的驱动和头部约定之外的开关取值。轨迹也不直接记录预览更新、阶段 6 位置、最终轮询、下一格、避障缓存或等待计时器。
+**不比对、不建模的范围。** 不额外还原逐对象派发顺序和预览游标对象行为；除攻击挂点、左右和正反朝向以及部署高度外，不算图形朝向、高度、当前地块、移动距离记账、`blackboard.isHanging`、`m_lastMoveDirVec`、`pdir`、完整骨骼动画、池内对象身份和预加载量。`nextTurn` 只用于敌人朝向。不算波次和片段起始时刻。不模拟任意触发器碰撞和投射物特效、技能效果、天赋、模组、增益、召唤物、`randomImp` / `randomTrivial` 的消费者、战斗事件、终局帧之后、Manual 外的驱动和头部约定之外的开关取值。轨迹也不直接记录预览更新、阶段 6 位置、最终轮询、下一格、避障缓存或等待计时器。
 
 ## 运行入口、面板和卡牌
 
@@ -494,6 +494,16 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 两次卸下时能力都不在施放中，`_interruptAbilityOnDetach` 也都为 0，因此施放中卸下、该标志为 1、共用能力、强制转向、敌人的切换和目标模式不变时的返回仍只有静态依据。
 
 **敌人朝向。** 朝向决定枪口在哪一侧。出生时按游标的下一方向（InitFaceTo 2B87800），之后每次移动按移动方向（2B897E4），进入目标前最后 0.25 格不转（2B897BC–D8）；近乎竖直的移动（|y| > 0.992）改看路线的下一个转向（2B88094、297AF50）。施放时面向目标，距离不超过 0.2 不转（27B67C4）；阻挡本身不转向。SingleSpineAnimator 直接比较传入的向量，不归一化，|x| ≤ 0.05 保持原侧（26B4C28、26F2E00）。在此之前朝向是 FaceSwitcher 的 `_defaultLOrR`：1 为右，其余为左（26A5B90、26A4BFC）。`_dontSetEnemyFaceByCursorWhenBorn`、`_useMoveDirAsFaceDir`、`_isFixedRotation` 非零的敌人不能带阵容运行。`57-refs` 第 1 局录到四次向左射击：两名弩手施放时 `face52` 的新方向 X 均为负，分别在 F2702、F2770、F2843、F2916 发射。
+
+**干员初始朝向。** 部署方向为右或左时朝该侧。为上或下时，部署方向先加上 0.5 倍的一侧单位向量，归一化后强制转向（`Character.OnBorn` 2B698D0–2B699F0）；这一侧由全部路线的起点列与干员所在列比较得出（`Map.TryGetInitialLOrR` 2969F14–296A064）：
+
+| 与干员不同列的起点 | 朝向 |
+|---|---|
+| 都在左侧 | 左 |
+| 都在右侧 | 右 |
+| 两侧都有，或一个也没有 | 不加侧向，保持皮肤中 FaceSwitcher 的 `_defaultLOrR`（26A5B90）；现有四名干员都是 3，即左 |
+
+比较的是 `routes` 中每条非空路线，不论是否有敌人使用，也不论 motionMode，占位路线（2）同样计入；`extraRoutes` 不参与（29667D4）。回到 IDLE 时按部署方向再转，上下方向不改变左右（2B71340、2B67C84、26A6008）。因此这一侧保持到第一次与目标横向相距超过 0.2 或方向偏向左右的施放。`_isFixedRotation` 非零的干员在原生中跳过这一步，不能运行。例：`main_00-04` 的路线都从第 0 列开始，在 (5,4) 向下、时间戳 14 部署的 `char_503_rang` 朝左，首箭在 F469 位于 x = 3.8518，F475 造成伤害；若朝右则为 4.2795 和 F474。本规则目前只有静态依据，尚无录像。
 
 **投射物。** [projectile.rs](../src/engine/object/projectile.rs) 用施放时的朝向，P7 效果内取烘焙枪口偏移，分配全局 UID。枪口属于所播片段，按动画已播放的时间取样，时间在 P9 按播放速度累加（2704848–50），P7 发射用上一次 P9 的值。取样间隔为 `FIXED_DELTA_TIME_FP` 除以 `bakedStepInterval`，序号为 FP(时间) 除以间隔后向下取整（2706944–9C0），再在相邻两点间按 f32 余量插值，到最后一点为止（2706D8C–2F0C）。限制：Spine 混合期内原生另作混合（27062AC），混合时长未导出，模型不处理。枪口和受击挂点经世界坐标转回地图坐标（29D32A8、296F394），不能消去锚点往返。复用敌人用回收时舍入的 Graphic 偏移（2BCFD68、2BD2890）。朝左时骨骼绕 Y 轴转 180°（26B0CA4），单精度下正弦不为零。干员皮肤先按相对旋转、再按父节点旋转计算，不能合并（2B683CC、libunity.so 2D392C–2D3944）。原生把相机 X 角转为正角后设置世界旋转（26AF768、2779150）。
 

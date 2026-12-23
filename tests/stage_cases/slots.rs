@@ -753,6 +753,86 @@ fn a_shooter_walking_left_launches_from_its_left() {
     assert_eq!(launched_from(battle.trace().unwrap(), 26), 6.7523);
 }
 
+fn operator(records: &[Record]) -> u32 {
+    let mut deploys = records.iter().filter_map(|r| match r.event {
+        Event::Deploy { uid, .. } => Some(uid),
+        _ => None,
+    });
+    deploys.next().unwrap()
+}
+
+#[test]
+fn an_operator_deployed_down_shoots_from_the_side_the_routes_start_on() {
+    // Every route of main_00-04 starts in column 0. At its first cast, F452, the Ranger is within
+    // 0.2 of the target's column, so the cast does not turn it.
+    let mut squad = input(&[(RANG, 0, (5, 4), 2)]);
+    squad.operations[0].stamp = 14f32.to_bits();
+    let run = Run::load(&MIRROR, "main_00-04", &PREFABS, &squad).unwrap();
+    let mut battle = arknights_sim::engine::BattleController::new(1);
+    battle.record_trace();
+    battle.start_game(Arc::new(run));
+    replay::advance_to(&mut battle, 480);
+    let records = battle.trace().unwrap();
+    let ranger = operator(records);
+    // Facing right it would launch from 4.2795 and hit at F474.
+    assert_eq!(launched_from(records, ranger), 3.8518);
+    let hit = |r: &&Record| matches!(r.event, Event::Damage { source, .. } if source == ranger);
+    assert_eq!(records.iter().find(hit).unwrap().frame, 475);
+}
+
+#[test]
+fn only_routes_that_agree_turn_an_operator_deployed_up_or_down() {
+    // The one enemy starts in the operator's column, on a route that therefore does not count.
+    // Its first target is too near that column to turn it.
+    let shot = |prefabs: &PrefabData, starts: [i32; 2], direction| {
+        let row = if direction == 0 { 3 } else { 1 };
+        let (_root, data) = stage(SLIME, |level, enemy| {
+            enemy["attributes"]["moveSpeed"] = json!({ "m_defined": true, "m_value": 0.1 });
+            for (i, route) in level["routes"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .enumerate()
+            {
+                let col = if i == 0 { 1 } else { starts[i % 2] };
+                route["startPosition"] = json!({ "row": row, "col": col });
+                // Placeholder routes count too.
+                route["motionMode"] = json!(if i == 0 { 0 } else { 2 });
+            }
+            level["routes"][0]["checkpoints"] = json!([]);
+        });
+        let records = fight(&data, prefabs, &[(RANG, 1, (2, 1), direction)], 90);
+        launched_from(&records, operator(&records))
+    };
+    let skin = "char_503_rang_defaultskin";
+    let mut record = record("skin", skin);
+    let mut objects = record.as_array_mut().unwrap().iter_mut();
+    let switcher = objects.find(|o| o[1] == "Torappu.Battle.FaceSwitcher");
+    *field(switcher.unwrap(), "_defaultLOrR") = json!(1);
+    let (_root, right) = edited(&[SLIME], "skin", skin, &record);
+    // Without an answer the graphic stays as the skin's `_defaultLOrR` leaves it: 3 is left, as in
+    // the export, and 1 right.
+    let left = &*PREFABS;
+    for (prefabs, starts, direction, x) in [
+        (&right, [0, 0], 2, 0.8099),
+        (&right, [0, 0], 0, 0.8163),
+        (left, [9, 9], 2, 1.2202),
+        (left, [9, 9], 0, 1.2167),
+        (left, [0, 9], 2, 0.8099),
+        (&right, [0, 9], 2, 1.2202),
+        (left, [1, 1], 2, 0.8099),
+        (&right, [1, 1], 2, 1.2202),
+        (left, [0, 0], 1, 1.2202),
+        (left, [9, 9], 3, 0.8099),
+    ] {
+        assert_eq!(
+            shot(prefabs, starts, direction),
+            x,
+            "{starts:?} {direction}"
+        );
+    }
+}
+
 /// The demon with one 15 s clip whose event is at 9 s, and `cap` as the behaviour's cap.
 fn slow_demon(cap: f32) -> (Root, PrefabData) {
     let root = exported(&[DEMON], |kind, name| {

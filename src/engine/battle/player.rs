@@ -260,7 +260,7 @@ impl BattleController {
             height,
             action: Action::Idle,
         };
-        character.face_deployment();
+        character.face_born(self.running_game().stage().starts_beside(tile.col));
         self.born_character(id, character);
         let c = self.character(id);
         self.record(Event::Deploy {

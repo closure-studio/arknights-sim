@@ -2,6 +2,7 @@ use super::ability::{Ability, AbilityData, AbilityId, Mode, Playing, Search, Tri
 use crate::engine::{Fp, InstanceId, PlayerSide};
 use crate::math::{EPS, Vec2, norm};
 use crate::stage::LoadError;
+use std::cmp::Ordering;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -286,9 +287,21 @@ impl Character {
             self.face_deployment();
         }
     }
-    pub fn face_deployment(&mut self) {
-        let directions = [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)];
-        self.face(directions[usize::from(self.direction)], true);
+    fn face_deployment(&mut self) {
+        self.face(self.deployment(), true);
+    }
+    /// The turn of Character.OnBorn (2B698D0-2B699F0): up and down lean to the side of `starts`.
+    /// Without one the graphic stays on the side it was made with.
+    pub fn face_born(&mut self, starts: Option<Ordering>) {
+        let (x, y) = self.deployment();
+        let to = match starts {
+            Some(side) if x == 0. => norm((f32::from(side as i8) * 0.5, y)),
+            _ => (x, y),
+        };
+        self.face(to, true);
+    }
+    fn deployment(&self) -> Vec2 {
+        [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][usize::from(self.direction)]
     }
     /// CharacterAnimator.OnFaceChanged (26A5E8C, 26A60F0). A cast that looks sideways keeps the
     /// front or back that shows (26A84B4); a `full` turn, idle or forced, shows the back only for

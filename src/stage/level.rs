@@ -368,6 +368,8 @@ pub struct Stage {
     pub(crate) map: TileMap,
     pub(crate) waves: Vec<Vec<Fragment>>,
     pub(crate) routes: Vec<Option<Route>>,
+    /// The start column of every route in the level, those that `routes` leaves out included.
+    pub(super) starts: Vec<i32>,
     pub(super) tables: Tables,
     pub(crate) enemies: BTreeMap<String, (EnemyData, Prefab)>,
 }
@@ -433,6 +435,7 @@ impl Stage {
             map,
             waves,
             routes: Vec::new(),
+            starts: Vec::new(),
             tables: Tables::new(),
             enemies: BTreeMap::new(),
         };
@@ -464,9 +467,11 @@ impl Stage {
             }
         }
         for (index, route) in level.get("routes")?.items()?.enumerate() {
-            stage
-                .routes
-                .push(read_route(route, &stage.map, used.contains(&index))?);
+            let used = used.contains(&index);
+            let route = read_route(route, &stage.map, used)?;
+            stage.starts.extend(route.as_ref().map(|r| r.start.col));
+            let walked = route.filter(|r| used && matches!(r.mode, 0 | 1));
+            stage.routes.push(walked);
         }
         for i in used {
             let Some(Some(route)) = stage.routes.get_mut(i) else {
@@ -1054,7 +1059,7 @@ fn read_route(f: Field<'_>, map: &TileMap, used: bool) -> Result<Option<Route>> 
         }
     }
     o.close()?;
-    Ok((used && matches!(mode, 0 | 1)).then_some(route))
+    Ok(Some(route))
 }
 
 /// A spawned enemy is its database entry `row`; the stage may only change what a run reads into
