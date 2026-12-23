@@ -66,7 +66,8 @@ pub(crate) enum Command {
     Spawn {
         tile: GridPosition,
         direction: u8,
-        can_block: bool,
+        /// Whether the tile is ground, the only height where an operator blocks.
+        ground: bool,
     },
     Withdraw,
 }
@@ -291,20 +292,20 @@ fn request(
                     "require a buildable tile matching operator placement",
                 ));
             }
-            let can_block =
-                match integer(&map["tiles"][t as usize]["heightType"], file, "heightType")? {
-                    0 => true,
-                    1 => false,
-                    _ => {
-                        return Err(unsupported(
-                            file,
-                            "heightType",
-                            "require ground (0) or highland (1)",
-                        ));
-                    }
-                };
+            let ground = match integer(&map["tiles"][t as usize]["heightType"], file, "heightType")?
+            {
+                0 => true,
+                1 => false,
+                _ => {
+                    return Err(unsupported(
+                        file,
+                        "heightType",
+                        "require ground (0) or highland (1)",
+                    ));
+                }
+            };
             Command::Spawn {
-                can_block,
+                ground,
                 tile,
                 direction: op.direction,
             }
@@ -326,15 +327,10 @@ fn request(
 }
 
 fn highland(data: &GameData, level_id: &str, operations: &[Request]) -> Result<f32> {
-    if !operations.iter().any(|r| {
-        matches!(
-            r.command,
-            Command::Spawn {
-                can_block: false,
-                ..
-            }
-        )
-    }) {
+    if !operations
+        .iter()
+        .any(|r| matches!(r.command, Command::Spawn { ground: false, .. }))
+    {
         return Ok(0.);
     }
     let path = data.root.join("map_camera_views/summary.json");

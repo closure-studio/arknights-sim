@@ -2,8 +2,14 @@ use crate::common::{
     ID, SLIME,
     replay::{E2, SEED, advance_to, recorded, stage},
 };
+use crate::slots::{Deploy, NCBOW, RANG, arena, input};
+use crate::stun::{BLOCKER, OPERATOR};
+use crate::unit_modes::{edited, field, mode0, record};
 use arknights_sim::engine::{BattleController, Enemy, Phase, SchedulerCounts, TickEvent};
+use arknights_sim::stage::Run;
 use arknights_sim::trace::{Event, Record};
+use serde_json::json;
+use std::sync::Arc;
 
 // The main_00-01 and main_00-02 references both start at counter 26.
 const MAIN_COUNTER: u32 = 26;
@@ -196,4 +202,44 @@ fn public_recycle_rejects_an_enemy_slot() {
         .find(|&(id, _)| battle.instance_uid(id) == 29)
         .unwrap();
     battle.recycle(id);
+}
+
+#[test]
+fn an_enemy_without_combat_walks_through_a_blocker_and_is_shot() {
+    const RANGER: u32 = 2;
+    // The real ones, such as enemy_1008_ghost, have no exported animations.
+    let mut r = record("enemy", NCBOW);
+    for slot in ["_combat", "_attack", "_attackTrigger"] {
+        *field(mode0(&mut r), slot) = json!([0, 0]);
+    }
+    let (_export, prefabs) = edited(&[NCBOW], "enemy", NCBOW, &r);
+    let (_root, data) = arena(NCBOW, |_| {});
+    let play = |squad: &[Deploy<'_>]| {
+        let run = Run::load(&data, ID, &prefabs, &input(squad)).unwrap_or_else(|e| panic!("{e}"));
+        let mut b = recorded(Arc::new(run), 0);
+        advance_to(&mut b, 250);
+        b.trace().unwrap().to_vec()
+    };
+    // The way it goes, whatever its UID.
+    let way = |records: &[Record]| {
+        let ticks = records.iter().filter_map(|r| match r.event {
+            Event::Tick {
+                state, position, ..
+            } => Some((r.frame, state, position)),
+            _ => None,
+        });
+        ticks.collect::<Vec<_>>()
+    };
+    let hits = |records: &[Record], by: u32| {
+        let hit = |r: &&Record| matches!(r.event, Event::Damage { source, .. } if source == by);
+        records.iter().filter(hit).count()
+    };
+    let alone = play(&[]);
+    // Spot strikes it as it passes, the ranger shoots it.
+    let records = play(&[BLOCKER, (RANG, 2, (2, 1), 2)]);
+    assert_eq!(way(&records), way(&alone));
+    assert!(way(&alone).last().unwrap().2.0 > 2f32.to_bits());
+    let held = |r: &Record| matches!(r.event, Event::Block { .. });
+    assert!(!records.iter().any(held));
+    assert!(hits(&records, OPERATOR) > 0 && hits(&records, RANGER) > 0);
 }

@@ -217,6 +217,80 @@ fn operators_ignore_non_enemy_decoys_and_block_and_attack_the_enemy() {
     }
 }
 
+/// Spawns the decoy without a Combat ability in its first mode, which leaves it one in a second.
+fn ghost() -> Run {
+    let mut run = mixed(BattleSide::Enemy);
+    let index = template(&run, DECOY);
+    let modes = &mut run.enemies[index].combat.as_mut().unwrap().modes;
+    let mut second = modes[0].clone();
+    second.path_id += 1;
+    modes[0].slots = Ok(Default::default());
+    modes.push(second);
+    run
+}
+
+#[test]
+fn an_enemy_without_a_combat_ability_is_shot_but_leaves_the_block_to_others() {
+    // It comes first, and the operator has one block slot.
+    let mut battle = start(ghost());
+    let ([decoy, enemy], [melee, ranged]) = uids(&mut battle);
+    let mut switched = battle.clone();
+    advance_until(&mut battle, |b| leaked(b, decoy));
+    assert_eq!(blocked(&battle), [enemy]);
+    assert!(targets(&battle, ranged).contains(&decoy));
+    assert!(targets(&battle, melee).contains(&enemy));
+
+    // The current mode decides, not the first one.
+    let id = find(&switched, DECOY).unwrap();
+    assert!(switched.switch_mode(id, 1).unwrap());
+    advance_until(&mut switched, |b| !blocked(b).is_empty());
+    assert_eq!(blocked(&switched), [decoy]);
+}
+
+#[test]
+fn whatever_cannot_be_blocked_uses_no_capacity_even_for_one_search() {
+    // The decoy is the nearer one when the enemy comes within reach of the one block slot.
+    let mut alone = mixed(BattleSide::Enemy);
+    alone.stage.waves[0][0].actions.remove(0);
+    let mut alone = start(alone);
+    advance_until(&mut alone, |b| !blocked(b).is_empty());
+    for (run, flies) in [
+        (ghost(), false),
+        (mixed(BattleSide::Neutral), false),
+        (mixed(BattleSide::Enemy), true),
+    ] {
+        let mut battle = start(run);
+        let ([decoy, enemy], [_, ranged]) = uids(&mut battle);
+        let id = find(&battle, DECOY).unwrap();
+        battle.enemy_mut(id).ground = !flies;
+        advance_until(&mut battle, |b| !blocked(b).is_empty());
+        assert_eq!(blocked(&battle), [enemy]);
+        assert_eq!(battle.fixed_frame_cnt(), alone.fixed_frame_cnt());
+        if flies {
+            advance_until(&mut battle, |b| targets(b, ranged).contains(&decoy));
+        }
+    }
+}
+
+#[test]
+fn an_operator_blocks_enemies_whatever_side_it_attacks() {
+    let mut battle = start(mixed(BattleSide::Neutral));
+    let ([decoy, enemy], [melee, _]) = uids(&mut battle);
+    // On the side of the enemies its selector finds the decoy and not them.
+    let ids: Vec<_> = battle.game().unwrap().deployed().collect();
+    battle.unit_mut(ids[0]).side = BattleSide::Enemy;
+    // The ranged one stands on highland; on such a tile the melee one would hold no one either.
+    let highland = battle.character(ids[1]).blocks;
+    assert_eq!(highland, None);
+    let mut other = battle.clone();
+    other.character_mut(ids[0]).blocks = highland;
+    advance_until(&mut other, |b| leaked(b, decoy));
+    assert!(blocked(&other).is_empty());
+    advance_until(&mut battle, |b| leaked(b, decoy));
+    assert_eq!(targets(&battle, melee)[0], decoy);
+    assert_eq!(blocked(&battle), [enemy]);
+}
+
 /// The plain selector of an enemy shooter.
 fn circle(radius: f32) -> Selector {
     Selector {

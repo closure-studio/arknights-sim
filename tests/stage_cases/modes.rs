@@ -9,7 +9,7 @@ use crate::stun::{BLOCKER, ENEMY, OPERATOR, assert_log, find};
 use crate::unit_modes::{YOKAI, edited, exported, field, mode0, record, squad_cut};
 use arknights_sim::engine::{BattleController, EnemyState, Phase, TickEvent};
 use arknights_sim::stage::{GameData, Operation, PrefabData, Run};
-use arknights_sim::trace::Event;
+use arknights_sim::trace::{Event, Record};
 use serde_json::{Value, json};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -679,6 +679,101 @@ fn a_held_enemy_casts_the_empty_ability_of_its_new_mode_at_once() {
             .collect();
         assert_eq!(actual, expected, "{interrupt} {on}");
     }
+}
+
+#[test]
+fn a_held_enemy_stays_held_without_a_combat_ability_and_walks_on_when_released() {
+    let (_root, data) = arena(NCBOW, |_| {});
+    let (_export, prefabs) = ncbow(1, [0, COPIES[1], COPIES[2]]);
+    // The first strike is that of F89.
+    let held = begin(&data, &prefabs, &[BLOCKER]);
+    for (on, cut) in [(95, &[(95, 0, "end 1")][..]), (125, &[])] {
+        let mut b = held.clone();
+        replay::advance_to(&mut b, on);
+        assert!(switch(&mut b, ENEMY, 1));
+        // It neither shoots its blocker nor leaves it.
+        replay::advance_to(&mut b, 220);
+        let calm = |b: &BattleController| {
+            let mut words = timed(b, ENEMY, on);
+            words.retain(|(frame, phase, _)| *frame > on || *phase == 0);
+            words
+        };
+        let words = |list: &[(u32, usize, &str)]| {
+            let own = list.iter().map(|&(f, p, w)| (f, p, w.to_string()));
+            own.collect::<Vec<_>>()
+        };
+        assert_eq!(calm(&b), words(cut), "{on}");
+        let freed =
+            |r: &Record| matches!(r.event, Event::Unblock { .. } | Event::UnblockAll { .. });
+        assert!(!b.trace().unwrap().iter().any(freed));
+
+        // A mode with a Combat ability strikes in the next tick, not as a first attack.
+        let mut back = b.clone();
+        assert!(switch(&mut back, ENEMY, 0));
+        replay::advance_to(&mut back, 221);
+        assert_eq!(calm(&back), words(&[cut, &[(221, 3, "cast")]].concat()));
+
+        // Released, it returns to MOVE in its next tick and acts in the one after.
+        let operator = find(&b, OPERATOR);
+        b.set_stunned(operator, true);
+        replay::advance_to(&mut b, 223);
+        let free = [(221, 3, "3>1"), (222, 3, "1>2"), (222, 3, "cast")];
+        assert_eq!(calm(&b), words(&[cut, &free].concat()), "{on}");
+    }
+}
+
+#[test]
+fn a_blocker_catches_an_enemy_only_while_its_mode_has_a_combat_ability() {
+    let (_root, data) = arena(NCBOW, |_| {});
+    let (_export, prefabs) = ncbow(1, [0; 3]);
+    let mut b = begin(&data, &prefabs, &[BLOCKER]);
+    replay::advance_to(&mut b, 40);
+    assert!(switch(&mut b, ENEMY, 1));
+    // A blocker searches every third tick: two searches pass with the enemy beside it.
+    let near = |b: &BattleController| {
+        let (x, y) = b.enemies().next().unwrap().1.map_position();
+        (x - 1.).hypot(y - 1.) < 0.7
+    };
+    while !near(&b) {
+        b.on_tick(|_, _| {});
+    }
+    let frame = b.fixed_frame_cnt();
+    replay::advance_to(&mut b, frame + 6);
+    assert!(near(&b));
+    // Since it dropped its shot it has only walked.
+    assert_timed(&b, ENEMY, 41, &[(41, 3, "2>1")]);
+    // The next search catches it once it can fight.
+    assert!(switch(&mut b, ENEMY, 0));
+    replay::advance_to(&mut b, frame + 9);
+    let mut events = b.trace().unwrap().iter().map(|r| &r.event);
+    assert!(events.any(|e| matches!(e, Event::Block { enemy: ENEMY, .. })));
+}
+
+#[test]
+fn an_enemy_that_loses_its_combat_ability_as_it_is_caught_enters_combat_and_waits() {
+    // Deployed after the enemy, the operator searches after the move of the same tick.
+    let (_root, data) = arena(NCBOW, |_| {});
+    let (_export, prefabs) = ncbow(1, [0; 3]);
+    let mut b = begin(&data, &prefabs, &[(SPOT, 85, (1, 1), 1)]);
+    let caught = |b: &BattleController| {
+        let mut events = b.trace().unwrap().iter().map(|r| &r.event);
+        events.any(|e| matches!(e, Event::Block { .. }))
+    };
+    while !caught(&b) {
+        b.on_tick(|_, _| {});
+    }
+    let (frame, uid) = (
+        b.fixed_frame_cnt(),
+        b.instance_uid(b.enemies().next().unwrap().0),
+    );
+    assert!(switch(&mut b, uid, 1));
+    replay::advance_to(&mut b, frame + 60);
+    assert_timed(&b, uid, 0, &[(frame + 1, 3, "1>3")]);
+    let operator = b.operators().next().unwrap().0;
+    b.set_stunned(operator, true);
+    replay::advance_to(&mut b, frame + 63);
+    // The operator lets go after the enemy has moved.
+    assert_timed(&b, uid, frame + 2, &[(frame + 62, 3, "3>1")]);
 }
 
 #[test]

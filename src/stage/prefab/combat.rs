@@ -882,9 +882,6 @@ impl PrefabData {
             (_, None) if character => {
                 return Err(self.reject(key, "_attack", "require an Attack ability"));
             }
-            (None, _) if !character => {
-                return Err(self.reject(key, "_combat", "require a Combat ability with a squad"));
-            }
             _ => (),
         }
         Ok(slots)

@@ -1,6 +1,5 @@
 use super::BattleController;
 use crate::engine::{Fp, InstanceId};
-use crate::entity::BattleSide;
 use crate::math::{Vec2, norm};
 use crate::trace::Event;
 
@@ -76,19 +75,22 @@ impl BattleController {
         let mut volume = self.used(id);
         let free = c.unit.panel.block() - volume;
         // A stunned blocker takes no one, but its search period runs on (2BB14B0, 2BB1654).
-        if c.can_block && !c.unit.stunned && free > 0 {
+        if !c.unit.stunned && free > 0 {
+            let blocks = c.blocks;
             let mut candidates: Vec<_> = self
                 .enemies()
                 .filter_map(|(enemy, e)| {
-                    // Character.blockSideMask 2B5C934 is ENEMY, a blocker property apart from targeting.
-                    if e.unit.side != BattleSide::Enemy {
-                        return None;
-                    }
-                    if !e.ground || e.blocker.is_some() || !self.valid_target(enemy) {
+                    // In the order of 2BB2744, 2B80034 and 2B80204. An operator's block mode is WALK.
+                    if blocks != Some(e.unit.side) || e.blocker.is_some() {
                         return None;
                     }
                     let distance = sq(sub(e.map_position(), origin));
-                    (distance <= f32::from_bits(0x3eff_febd)).then(|| Candidate {
+                    let blockable = distance <= f32::from_bits(0x3eff_febd)
+                        && self.valid_target(enemy)
+                        // Enemy.hasCombat 2B7BA98, of the current mode.
+                        && e.unit.slots().combat.is_some()
+                        && e.ground;
+                    blockable.then(|| Candidate {
                         uid: self.instance_uid(enemy),
                         id: enemy,
                         distance,

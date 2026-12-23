@@ -220,7 +220,9 @@ pub(crate) struct Character {
     pub born_remaining: Fp,
     pub blocked: Vec<InstanceId>,
     pub search_in: u8,
-    pub can_block: bool,
+    /// The side it blocks (blockSideMask 2B5C934), whichever it attacks. `None` on a tile where it
+    /// blocks no one.
+    pub blocks: Option<BattleSide>,
     pub height: f32,
     pub action: Action,
 }

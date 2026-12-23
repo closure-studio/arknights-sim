@@ -219,15 +219,15 @@ impl BattleController {
                 Command::Spawn {
                     tile,
                     direction,
-                    can_block,
+                    ground,
                 },
                 State::Ready,
-            ) => self.deploy(i, tile, direction, can_block),
+            ) => self.deploy(i, tile, direction, ground),
             _ => false,
         }
     }
 
-    fn deploy(&mut self, i: usize, tile: GridPosition, direction: u8, can_block: bool) -> bool {
+    fn deploy(&mut self, i: usize, tile: GridPosition, direction: u8, ground: bool) -> bool {
         let tracing = self.trace().is_some();
         let g = self.running_game();
         let card = &g.player.cards[i];
@@ -243,7 +243,7 @@ impl BattleController {
             return false;
         }
         panel.0[crate::engine::Panel::COST] = Fp::from(cost).raw_value();
-        let height = if can_block { 0. } else { g.run.highland };
+        let height = if ground { 0. } else { g.run.highland };
         let born_remaining = op.born;
         let combat = op.combat.clone();
         let card = op.member.card;
@@ -265,7 +265,7 @@ impl BattleController {
             born_remaining,
             blocked: Vec::new(),
             search_in: 0,
-            can_block,
+            blocks: ground.then_some(BattleSide::Enemy),
             height,
             action: Action::Idle,
         };
