@@ -417,6 +417,15 @@ fn a_blocked_enemy_casts_an_empty_ability_that_does_nothing_for_a_whole_period()
     }
 }
 
+/// Withdraws the first operator of `input` at `frame`.
+fn withdraw(input: &mut Input, frame: u32) {
+    input.operations.push(Operation {
+        stamp: (frame as f32 / 30.).to_bits(),
+        op: 1,
+        ..input.operations[0]
+    });
+}
+
 #[test]
 fn an_empty_cast_runs_on_without_a_block_but_not_without_its_target_or_into_a_stun() {
     let n = 69;
@@ -441,11 +450,7 @@ fn an_empty_cast_runs_on_without_a_block_but_not_without_its_target_or_into_a_st
 
     // A withdrawn one is gone when the spell comes.
     let mut withdrawn = input(&[BLOCKER]);
-    withdrawn.operations.push(Operation {
-        stamp: ((c + 10) as f32 / 30.).to_bits(),
-        op: 1,
-        ..withdrawn.operations[0]
-    });
+    withdraw(&mut withdrawn, c + 10);
     let (mut b, _) = first_cast(&data, &PREFABS, &withdrawn);
     replay::advance_to(&mut b, c + n + 5);
     let rest = [(c + n - 1, 7, "3>1"), (c + n - 1, 7, "end 3")];
@@ -473,6 +478,65 @@ fn an_empty_cast_runs_on_without_a_block_but_not_without_its_target_or_into_a_st
     };
     let left = (before as f64 / TICK as f64).round();
     assert_eq!((left, after), (f64::from(n - 10), before));
+}
+
+#[test]
+fn a_cast_keeps_its_target_when_another_operator_takes_the_block_over() {
+    const TAKER: u32 = 3;
+    let n = 69;
+    let (_root, data) = walking_yokai(2.3);
+    // The enemy that (1,2) holds touches (1,1) as well.
+    let holder = (SPOT, 1, (1, 2), 1);
+    let (_, c) = first_cast(&data, &PREFABS, &input(&[holder]));
+    let squad = input(&[holder, (BUBBLE, c + 4, (1, 1), 1)]);
+    let mut leaves = squad.clone();
+    withdraw(&mut leaves, c + 10);
+
+    // Stunned, the holder lets go but stays a target (2693824, 67112F0); withdrawn, it is none, and
+    // the spell ends the cast. Either end picks again and reads the current blocker (2B9F6A4).
+    let stays = [
+        (c, 3, "cast", OPERATOR),
+        (c + n - 1, 7, "effect", OPERATOR),
+        (c + n, 7, "cast", TAKER),
+        (c + n, 7, "end 0", 0),
+        (c + 2 * n, 7, "effect", TAKER),
+    ];
+    let gone = [
+        (c, 3, "cast", OPERATOR),
+        (c + n - 1, 7, "cast", TAKER),
+        (c + n - 1, 7, "end 3", 0),
+        (c + 2 * n - 1, 7, "effect", TAKER),
+    ];
+    for (input, stunned, expected) in [(&squad, true, &stays[..]), (&leaves, false, &gone)] {
+        let (mut b, _) = first_cast(&data, &PREFABS, input);
+        replay::advance_to(&mut b, c + 10);
+        if stunned {
+            b.set_stunned(find(&b, OPERATOR), true);
+        }
+        replay::advance_to(&mut b, c + n - 2);
+        let taken = |r: &Record| matches!(r.event, Event::Block { uid: TAKER, .. });
+        assert!(b.trace().unwrap().iter().any(taken));
+        replay::advance_to(&mut b, expected.last().unwrap().0);
+        let records = b.trace().unwrap().iter();
+        let targets = records.filter_map(|r| match r.event {
+            Event::Cast { uid, target, .. } | Event::Effect { uid, target } if uid == ENEMY => {
+                Some(target)
+            }
+            Event::CastEnd { uid: ENEMY, .. } => Some(0),
+            _ => None,
+        });
+        let mut casts = timed(&b, ENEMY, 0);
+        casts.retain(|(_, _, word)| !word.contains('>'));
+        let actual: Vec<_> = casts
+            .iter()
+            .zip(targets)
+            .map(|((f, p, w), target)| (*f, *p, w.as_str(), target))
+            .collect();
+        assert_eq!(
+            actual, expected,
+            "a spell takes the target of its cast, not the current blocker"
+        );
+    }
 }
 
 /// The yokai with `edit` applied to its empty ability.
@@ -539,6 +603,15 @@ fn an_empty_ability_is_rejected_by_field_unless_it_works_like_an_attack() {
         ("_selectTargetSource", json!(3), "require 1 or 2"),
         ("_timeMode", json!(2), "require 0"),
         ("_waitForAttackEvent", json!(0), "require 1"),
+        ("_faceToTarget", json!(0), "require 1"),
+        ("_resetCdStrategy", json!(0), "require 1"),
+        ("_selectTargetTiming", json!(1), "require 0"),
+        ("_interuptIfTargetDead", json!(1), "require 0"),
+        ("_allowNoTarget", json!(1), "require 0"),
+        ("_alwaysIncludeTarget", json!(0), "require 1"),
+        ("_escapeTime", json!("3f800000"), "require zero"),
+        ("_preDelay", json!("3f800000"), "require zero"),
+        ("_cooldown", json!("3f800000"), "require zero"),
         (
             "_selector",
             json!([0, 8646020601647070049i64]),
@@ -547,7 +620,7 @@ fn an_empty_ability_is_rejected_by_field_unless_it_works_like_an_attack() {
         ("_activeBuffs", json!([1]), "require empty buff list"),
         ("_upAnimKey", json!("Attack"), "require no other animation"),
     ] {
-        let error = error(name, value).unwrap();
+        let error = error(name, value).unwrap_or_else(|| panic!("{name} is not checked"));
         let expected = format!("{YOKAI}._modes[0]._combat.{name}: {rule}");
         let late = format!("{YOKAI}._combat.{name}: {rule}");
         assert!(

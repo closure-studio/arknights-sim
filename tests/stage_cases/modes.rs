@@ -708,9 +708,11 @@ fn an_enemy_attacks_from_move_beside_an_empty_combat_ability() {
             *field(mode, "_combat") = json!([0, COPIES[0]]);
             *field(mode, "_attack") = json!([0, attack]);
         });
-        // Blocked in F109. In F138 the cooldown of the attack still runs, until F179.
+        // Blocked in F109.
         let mut b = begin(&data, &prefabs, &[BAIT, (SPOT, 108, (1, 1), 2)]);
         let cast = 138;
+        replay::advance_to(&mut b, cast + 12);
+        let mut freed = b.clone();
         replay::advance_to(&mut b, cast + PERIOD);
         let empty = [
             (cast, 3, "1>3"),
@@ -720,6 +722,23 @@ fn an_enemy_attacks_from_move_beside_an_empty_combat_ability() {
             (cast + PERIOD, 7, "end 0"),
         ];
         assert_timed(&b, ENEMY, 106, &[attacks, &empty].concat());
+
+        // The stuns end the block and the empty cast. The attack of F106 is ready PERIOD ticks
+        // later and cast in the next one, as without a block (27C35FC, 27C36B0).
+        let enemy = find(&freed, ENEMY);
+        let blocker = freed.operators().last().unwrap().0;
+        freed.set_stunned(blocker, true);
+        freed.set_stunned(enemy, true);
+        replay::advance_to(&mut freed, cast + 20);
+        freed.set_stunned(enemy, false);
+        replay::advance_to(&mut freed, 200);
+        let mut next = timed(&freed, ENEMY, cast + 1);
+        next.retain(|(_, _, word)| word == "cast");
+        assert_eq!(
+            next,
+            [(106 + PERIOD + 1, 3, "cast".into())],
+            "the cooldown of _attack runs on while _combat casts"
+        );
     }
 }
 
