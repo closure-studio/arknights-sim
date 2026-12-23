@@ -195,18 +195,104 @@ fn a_cooldown_keeps_its_progress_as_captured() {
 }
 
 #[test]
-fn each_changed_attribute_rescales_the_cooldown_once() {
-    // From (1.2 s - 4 ticks) of 1.2 s to 1.3 s at speed 150 gives 3308716084 raw, and rescaling that
-    // to the same period once more rounds it up.
-    let (mut b, id) = healing(Fp::from_float(1.2));
-    run_for(&mut b, 4);
-    assert_eq!(cooldown(&b, id, 1), 5_153_960_960 - 4 * 143_165_440);
-    let time = [
-        (BaseAttackTime, Addition, 0.1),
-        (AttackSpeed, Addition, 50.),
+fn each_changed_attribute_rescales_the_cooldown_before_the_next_one_changes() {
+    // From 1.2 s to 1.2 s at speed 150 and then to 1.3 s at that speed, 3435973973 and 3722305131
+    // raw. After one tick a single step to the last period leaves 1 raw less, and after four two
+    // steps to it leave 1 raw more.
+    for (ticks, left) in [(1, 3_618_907_870), (4, 3_308_716_084)] {
+        let (mut b, id) = healing(Fp::from_float(1.2));
+        run_for(&mut b, ticks);
+        let before = 5_153_960_960 - i64::from(ticks) * 143_165_440;
+        assert_eq!(cooldown(&b, id, 1), before);
+        let time = [
+            (BaseAttackTime, Addition, 0.1),
+            (AttackSpeed, Addition, 50.),
+        ];
+        add(&mut b, id, buff("time", &time));
+        assert_eq!(cooldown(&b, id, 1), left, "{ticks}");
+    }
+}
+
+#[test]
+fn a_changed_rate_sees_the_old_share_until_that_changes_too() {
+    let slots = [(Panel::HP, Fp::from(100))];
+    let (mut b, id) = hurt(&slots, 10);
+    add(
+        &mut b,
+        id,
+        buff("share", &[(HpRecoveryByMaxHp, Addition, 0.01)]),
+    );
+    run_for(&mut b, 23);
+    assert_eq!(b.unit(id).hp, Fp::from(10));
+    // The flat rate comes first: at almost 2 a second 23 ticks are more than a period. The share
+    // then takes the point that is due and leaves a rate of 1.
+    let swap = [
+        (HpRecovery, Addition, 1.),
+        (HpRecoveryByMaxHp, Addition, -0.01),
     ];
-    add(&mut b, id, buff("time", &time));
-    assert_eq!(cooldown(&b, id, 1), 3_308_716_085);
+    add(&mut b, id, buff("swap", &swap));
+    assert_eq!(b.unit(id).hp, Fp::from(11));
+}
+
+#[test]
+fn a_unit_that_is_not_alive_takes_no_hp_from_its_maximum() {
+    // The ratio of 1 / 100000 is 42950 raw, which neither kills nor counts as alive.
+    let slots = [
+        (Panel::HP, Fp::from(100_000)),
+        (Panel::HP_RECOVERY_PER_SEC, Fp::from(150)),
+    ];
+    let (mut b, id) = hurt(&slots, 1);
+    let min = lasting(0.01, buff("min", &[(MaxHp, Addition, -99_999.)]));
+    add(&mut b, id, min);
+    assert_eq!(b.unit(id).hp, Fp::EN5);
+    run_for(&mut b, 5);
+    assert!(keys(&b, id).is_empty());
+    assert_eq!(b.unit(id).max_hp(), Fp::from(100_000));
+    assert_eq!(b.unit(id).hp, Fp::EN5);
+    assert!(!b.valid_target(id) && b.operators().count() == 1);
+}
+
+#[test]
+fn scalers_multiply_in_the_order_of_the_native_set() {
+    // 1000 * 1.1 * 1.2 * 1.3 truncates to 7370164061000 raw, and with 1.3 before 1.2 to 7370164062000.
+    let [a, b, c] = [1.1, 1.2, 1.3].map(|value| (Atk, FinalScaler, value));
+    let (twice, more) = ((Atk, FinalScaler, 2.), (Atk, Addition, 5.));
+    for (first, gone, then, expected) in [
+        // C takes the place of X, before A and B.
+        (
+            &[("x", twice), ("a", a), ("b", b)][..],
+            &["x"][..],
+            &[("c", c)][..],
+            7_370_164_062_000,
+        ),
+        // B takes the place that was freed last, behind C. Any buff of the attribute has a place.
+        (
+            &[("a", a), ("x", more), ("y", more)],
+            &["x", "y"],
+            &[("b", b), ("c", c)],
+            7_370_164_062_000,
+        ),
+        // An empty set forgets which places were freed.
+        (
+            &[("x", more), ("y", more), ("z", more)],
+            &["x", "y", "z"],
+            &[("c", c), ("a", a), ("b", b)],
+            7_370_164_062_000,
+        ),
+        (&[], &[], &[("a", a), ("b", b), ("c", c)], 7_370_164_061_000),
+    ] {
+        let (mut battle, id) = hurt(&[(Panel::ATK, Fp::from(1000))], 10);
+        for &(key, modifier) in first {
+            add(&mut battle, id, buff(key, &[modifier]));
+        }
+        for key in gone {
+            assert!(battle.remove_buff_by_key(id, key));
+        }
+        for &(key, modifier) in then {
+            add(&mut battle, id, buff(key, &[modifier]));
+        }
+        assert_eq!(raw(&battle, id, Panel::ATK), expected, "{first:?}");
+    }
 }
 
 #[test]

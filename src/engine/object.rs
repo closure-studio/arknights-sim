@@ -215,8 +215,7 @@ impl BattleController {
     }
     /// Entity.alive 27AEE6C: what blocking (2B80204), effects and damage (27AA010) ask of a target.
     pub(super) fn valid_target(&self, id: InstanceId) -> bool {
-        self.unit(id).hp.above(super::Fp::from(0))
-            && (!self.is_enemy(id) || self.enemy(id).state().is_some())
+        self.unit(id).has_hp() && (!self.is_enemy(id) || self.enemy(id).state().is_some())
     }
     /// Whether `id` names a unit that is alive.
     pub(super) fn on_field(&self, id: InstanceId) -> bool {

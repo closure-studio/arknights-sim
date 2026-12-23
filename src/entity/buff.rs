@@ -94,7 +94,39 @@ pub(crate) struct Active {
     pub buff: Buff,
 }
 
-/// Attributes._CalculateAttributeValue 26FFE48, with the buffs in order of addition.
+/// The buffs that modify one attribute, which has a HashSet of them (cs 219337). It enumerates its
+/// places in ascending order (8DB4E54-EB8), which shows where scalers are multiplied and truncated.
+#[derive(Clone, Default)]
+pub(super) struct Modifying {
+    places: Vec<Option<u32>>,
+    /// The empty places, the one that was freed last at the end.
+    free: Vec<usize>,
+}
+
+impl Modifying {
+    /// 6EE5338-6EE53E8.
+    pub fn add(&mut self, uid: u32) {
+        match self.free.pop() {
+            Some(place) => self.places[place] = Some(uid),
+            None => self.places.push(Some(uid)),
+        }
+    }
+    /// 6EE2C7C-CB0: without its last buff it forgets the free places.
+    pub fn remove(&mut self, uid: u32) {
+        let place = self.places.iter().position(|&p| p == Some(uid));
+        let place = place.expect("a buff is in the set of each attribute it modifies");
+        self.places[place] = None;
+        self.free.push(place);
+        if self.free.len() == self.places.len() {
+            *self = Self::default();
+        }
+    }
+    pub fn uids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.places.iter().copied().flatten()
+    }
+}
+
+/// Attributes._CalculateAttributeValue 26FFE48, with `buffs` in the order of [`Modifying`].
 pub(super) fn effective<'a>(base: Panel, slot: usize, buffs: impl Iterator<Item = &'a Buff>) -> Fp {
     let (zero, one) = (Fp::from(0), Fp::from(1));
     let (mut addition, mut multiplier, mut last, mut scale) = (zero, one, zero, one);

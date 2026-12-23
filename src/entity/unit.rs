@@ -1,11 +1,12 @@
 use super::ability::{
     Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Selector, Trigger, TriggerId,
 };
-use super::buff::{Active, Buff, Flag, effective};
+use super::buff::{Active, Buff, Flag, Modifying, effective};
 use crate::engine::{Fp, InstanceId, PlayerSide, Timer};
 use crate::math::{EPS, Vec2, norm};
 use crate::stage::LoadError;
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,6 +151,8 @@ pub(crate) struct Unit {
     pub mode: usize,
     /// In order of addition, which is that of their UIDs.
     buffs: Vec<Active>,
+    /// By slot.
+    modifying: BTreeMap<usize, Modifying>,
     pub playing: Option<Playing>,
     pub left: bool,
     pub back: bool,
@@ -186,14 +189,22 @@ impl Unit {
         self.set_hp(before + change);
         (change.max(-change), self.hp - before)
     }
-    /// SetHpInternal 27BD9D8, 27BDA70.
+    /// The part of Entity.alive that asks for HP (27AEF5C). It is more than what kills: exactly the
+    /// tolerance is neither dead nor alive.
+    pub fn has_hp(&self) -> bool {
+        self.hp.above(Fp::from(0))
+    }
+    /// SetHpInternal 27BD9D8, 27BDA70. A unit that is not alive takes none (27BD47C-8C).
     fn set_hp(&mut self, hp: Fp) {
+        if !self.has_hp() {
+            return;
+        }
         self.hp = hp.min(self.max_hp());
         if self.hp.at_most(Fp::from(0)) {
             self.hp = Fp::from(0);
         }
     }
-    /// Entity._UpdateHpRecovery 27BF374, for a unit that is alive. At full HP the points are lost.
+    /// Entity._UpdateHpRecovery 27BF374. At full HP the points are lost.
     pub fn recover(&mut self, dt: Fp) {
         self.recovery.update(dt);
         while self.recovery.next() {
@@ -208,18 +219,27 @@ impl Unit {
     }
     pub fn add_buff(&mut self, uid: u32, buff: Buff) {
         let slots = slots(&buff);
+        for &slot in &slots {
+            self.modifying.entry(slot).or_default().add(uid);
+        }
         self.buffs.push(Active { uid, buff });
         self.retouch(slots);
     }
     /// The UID of the removed one.
     pub fn remove_buff(&mut self, index: usize) -> u32 {
         let Active { uid, buff } = self.buffs.remove(index);
-        self.retouch(slots(&buff));
+        let slots = slots(&buff);
+        for slot in &slots {
+            let modifying = self.modifying.get_mut(slot);
+            modifying.expect("a modified slot has its set").remove(uid);
+        }
+        self.retouch(slots);
         uid
     }
     /// The UIDs of all buffs, for a unit whose state machine has stopped: its HP stays (27BD378).
     pub fn clear_buffs(&mut self) -> Vec<u32> {
         self.panel = self.base;
+        self.modifying.clear();
         self.buffs.drain(..).map(|active| active.uid).collect()
     }
     /// Buff.OnTick 2744640: whether the lifetime of this one is over. `None` past the last one.
@@ -232,22 +252,17 @@ impl Unit {
     pub fn stunned(&self) -> bool {
         self.buffs().any(|buff| buff.flags.contains(&Flag::Stunned))
     }
-    /// Updates `slots`, in ascending order, of the panel and what depends on them. Attributes
-    /// marks all of them before it calls Entity.OnAttributeDirty 27C383C for each, even for one
-    /// that keeps its value: rounding shows how often a cooldown is rescaled.
+    /// Updates `slots`, in ascending order, once their sets are complete. Attributes.AddModifier
+    /// 26FD770-A0 and RemoveModifier 26FF128-58 mark one slot and call Entity.OnAttributeDirty
+    /// 27C383C before they mark the next, so a callback sees the old value of every later slot. It
+    /// comes even for one that keeps its value.
     fn retouch(&mut self, slots: Vec<usize>) {
         let max = self.max_hp();
-        for &slot in &slots {
-            self.panel.0[slot] = effective(self.base, slot, self.buffs()).raw_value();
-        }
         for slot in slots {
+            self.panel.0[slot] = self.effective(slot).raw_value();
             match slot {
                 Panel::HP => {
                     self.set_hp(self.hp / max * self.max_hp());
-                    // It dies here, and a dead unit takes no HP (27BD378).
-                    if self.hp == Fp::from(0) {
-                        return;
-                    }
                     self.retime_recovery();
                 }
                 Panel::HP_RECOVERY_PER_SEC | Panel::HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO => {
@@ -262,6 +277,16 @@ impl Unit {
                 _ => {}
             }
         }
+    }
+    fn effective(&self, slot: usize) -> Fp {
+        let uids = self.modifying.get(&slot).into_iter();
+        let uids = uids.flat_map(Modifying::uids);
+        let buffs = uids.map(|uid| {
+            let mut buffs = self.buffs.iter();
+            let active = buffs.find(|active| active.uid == uid);
+            &active.expect("a set names buffs of its unit").buff
+        });
+        effective(self.base, slot, buffs)
     }
     /// 27C3B7C-C38: what is due at the old rate comes first.
     fn retime_recovery(&mut self) {
@@ -310,6 +335,7 @@ impl Unit {
             modes,
             mode: 0,
             buffs: Vec::new(),
+            modifying: BTreeMap::new(),
             playing: None,
             left,
             back: false,
