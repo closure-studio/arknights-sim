@@ -1,12 +1,12 @@
-//! Switching the unit mode. No admitted unit has two executable modes, so these edit the export:
-//! a second UnitMode, whose slots name copies of the unit's own components or those of another one.
+//! Switching the unit mode. Of the admitted units only Spot has two executable modes, an attack and
+//! a heal (src/engine/battle/heal_tests.rs), so these edit the export: a second UnitMode, whose slots name copies of the unit's own components or those of another one.
 use crate::common::{ID, MIRROR, PREFABS, Root, SABER, SLIME, replay};
 use crate::slots::{
     BAIT, DEMON, Deploy, EMPTY, MELEE, NCBOW, NO_PRE, RANG, SPOT, arena, assert_timed, attack_time,
     input, stage, timed,
 };
 use crate::stun::{BLOCKER, ENEMY, OPERATOR, assert_log, find};
-use crate::unit_modes::{YOKAI, edited, exported, field, mode0, record, squad_cut};
+use crate::unit_modes::{YOKAI, edited, exported, field, mode0, read, record, squad_cut};
 use arknights_sim::engine::{BattleController, EnemyState, Phase, TickEvent};
 use arknights_sim::stage::{GameData, Operation, PrefabData, Run};
 use arknights_sim::trace::{Event, Record};
@@ -867,22 +867,13 @@ fn refused(b: &mut BattleController, uid: u32, mode: usize) -> String {
 #[test]
 fn a_mode_that_cannot_run_is_refused_with_its_reason() {
     let (_root, data) = arena(NCBOW, |_| {});
-    for (key, reason) in [
-        (
-            SPOT,
-            "_modes[1]._attack Torappu.Battle.Abilities.RangedHeal: require MeleeAttack",
-        ),
-        (
-            "char_381_bubble",
-            "_attack._animKey: require an animation key",
-        ),
-    ] {
-        let mut b = begin(&data, &PREFABS, &[(key, 1, (1, 1), 1)]);
-        replay::advance_to(&mut b, 100);
-        let message = refused(&mut b, OPERATOR, 1);
-        assert!(message.contains(&format!("{key}.{reason}")), "{message}");
-        assert!(!switch(&mut b, OPERATOR, 2));
-    }
+    let bubble = "char_381_bubble";
+    let mut b = begin(&data, &PREFABS, &[(bubble, 1, (1, 1), 1)]);
+    replay::advance_to(&mut b, 100);
+    let message = refused(&mut b, OPERATOR, 1);
+    let reason = format!("{bubble}._attack._animKey: require an animation key");
+    assert!(message.contains(&reason), "{message}");
+    assert!(!switch(&mut b, OPERATOR, 2));
 
     // A hooker of the mode would replace the key that the ability plays.
     let (_export, prefabs) = with_melee(SPOT, |r| {
@@ -943,6 +934,36 @@ fn a_mode_that_cannot_run_is_refused_with_its_reason() {
     let message = refused(&mut b, uid, 1);
     let reason = format!("{DEMON}._combat._endAnim: require OnAttack before");
     assert!(message.contains(&reason), "{message}");
+}
+
+#[test]
+fn a_mode_whose_range_the_skill_may_replace_is_refused() {
+    let skills = "excel/skill_table.json";
+    let skill = read(&format!("data/{skills}"))["skchr_spot_1"].take();
+    let fight = |range: Value, skill_index, skill_level| {
+        let mut cut = squad_cut();
+        cut[skills]["skchr_spot_1"] = skill.clone();
+        cut[skills]["skchr_spot_1"]["levels"][0]["rangeId"] = range;
+        let root = Root::write(&cut);
+        let data = GameData::open(&root.0).unwrap();
+        let mut squad = input(&[(SPOT, 1, (3, 5), 1)]);
+        (squad.squad[0].skill, squad.squad[0].skill_level) = (skill_index, skill_level);
+        let run = Run::load(&data, ID, &PREFABS, &squad).unwrap_or_else(|e| panic!("{e}"));
+        let mut b = replay::recorded(Arc::new(run), 0);
+        replay::advance_to(&mut b, 40);
+        let uid = b.instance_uid(b.operators().next().unwrap().0);
+        (b, uid)
+    };
+    let own = &skill["levels"][0]["rangeId"];
+    let (mut b, uid) = fight(own.clone(), 0, 1);
+    let message = refused(&mut b, uid, 1);
+    let reason = format!("{SPOT}._modes[1] range from skchr_spot_1 level 1 rangeId x-4: require");
+    assert!(message.contains(&reason), "{message}");
+    // Without a skill, or a range of its own, the range is that of the operator.
+    for (range, skill, level) in [(own.clone(), -1, 0), (json!(null), 0, 1), (json!(""), 0, 1)] {
+        let (mut b, uid) = fight(range, skill, level);
+        assert!(switch(&mut b, uid, 1));
+    }
 }
 
 #[test]

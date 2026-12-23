@@ -1,5 +1,5 @@
 use super::ability::{
-    Ability, AbilityData, AbilityId, Mode, Playing, Selector, Trigger, TriggerId,
+    Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Selector, Trigger, TriggerId,
 };
 use crate::engine::{Fp, InstanceId, PlayerSide};
 use crate::math::{EPS, Vec2, norm};
@@ -115,20 +115,28 @@ pub(crate) struct Unit {
 impl Unit {
     pub(crate) const FINISHED: i32 = -1;
 
-    pub fn damage(&mut self, atk: Fp, arts: bool) -> (Fp, Fp) {
-        let reduced = if arts {
-            atk * (Fp::from(100) - Fp::from_raw(self.panel.0[Panel::RES])) * Fp::from_float(0.01)
-        } else {
-            atk - Fp::from_raw(self.panel.0[Panel::DEF])
+    pub fn max_hp(&self) -> Fp {
+        Fp::from_raw(self.panel.0[Panel::HP])
+    }
+    /// The amount by the formula, and how much of it changes the HP.
+    pub fn settle(&mut self, atk: Fp, damage: DamageType) -> (Fp, Fp) {
+        let floor = atk * Fp::from_float(0.05);
+        let change = match damage {
+            DamageType::Physical => -(atk - Fp::from_raw(self.panel.0[Panel::DEF])).max(floor),
+            DamageType::Arts => {
+                let rest = Fp::from(100) - Fp::from_raw(self.panel.0[Panel::RES]);
+                -(atk * rest * Fp::from_float(0.01)).max(floor)
+            }
+            // Nothing of the target reduces it (27350CC).
+            DamageType::Heal => atk,
         };
-        let amount = reduced.max(atk * Fp::from_float(0.05));
         let before = self.hp;
-        // SetHpInternal 27BDA70.
-        self.hp = before - amount;
+        // SetHpInternal 27BD9D8, 27BDA70.
+        self.hp = (before + change).min(self.max_hp());
         if self.hp.at_most(Fp::from(0)) {
             self.hp = Fp::from(0);
         }
-        (amount, self.hp - before)
+        (change.max(-change), self.hp - before)
     }
     pub fn new(
         panel: Panel,
@@ -218,6 +226,9 @@ pub(crate) struct Character {
     /// Entity.faceTo +8C, where it was last told to look.
     pub face_to: Vec2,
     pub born_remaining: Fp,
+    /// Until when it stays in ATTACK without a target (AttackState +18): `_escapeTime` after the
+    /// end of its last cast.
+    pub escape: Fp,
     pub blocked: Vec<InstanceId>,
     pub search_in: u8,
     /// The side it blocks (blockSideMask 2B5C934), whichever it attacks. `None` on a tile where it
@@ -275,12 +286,12 @@ impl Character {
         let to = self.state();
         (from != to).then_some((from, to))
     }
-    /// The state change after a target search found `attacking`.
-    pub fn engage(&mut self, attacking: bool) -> Option<(i32, i32)> {
+    /// The state change after a target search at `now` found `attacking` (2B73AF0).
+    pub fn engage(&mut self, attacking: bool, now: Fp) -> Option<(i32, i32)> {
         let from = self.state();
         if attacking {
             self.action = Action::Attack;
-        } else if self.action != Action::Idle {
+        } else if self.action != Action::Idle && now >= self.escape {
             self.idle();
         }
         let to = self.state();
@@ -349,15 +360,12 @@ mod tests {
     use super::*;
     #[test]
     fn hp_zero_uses_strict_epsilon() {
-        let mut u = Unit::new(
-            Panel([0; Panel::LEN]),
-            PlayerSide::Default,
-            BattleSide::Enemy,
-            None,
-        );
+        let mut panel = Panel([0; Panel::LEN]);
+        panel.0[Panel::HP] = Fp::from(2).raw_value();
+        let mut u = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
         for (residue, expected) in [(42_949, 0), (42_950, 42_950)] {
             u.hp = Fp::from(1) + Fp::from_raw(residue);
-            u.damage(Fp::from(1), false);
+            u.settle(Fp::from(1), DamageType::Physical);
             assert_eq!(u.hp, Fp::from_raw(expected));
         }
     }
@@ -367,8 +375,22 @@ mod tests {
         panel.0[Panel::HP] = Fp::from(1200).raw_value();
         panel.0[Panel::RES] = Fp::from(30).raw_value();
         let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
-        unit.damage(Fp::from(500), true);
+        unit.settle(Fp::from(500), DamageType::Arts);
         assert_eq!(unit.hp.raw_value(), 3_650_722_235_200);
+    }
+    #[test]
+    fn a_heal_ignores_defences_and_stops_at_full_hp() {
+        let mut panel = Panel([0; Panel::LEN]);
+        for slot in [Panel::HP, Panel::DEF, Panel::RES] {
+            panel.0[slot] = Fp::from(1000).raw_value();
+        }
+        let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Ally, None);
+        unit.hp = Fp::from(500);
+        let (atk, missing) = (Fp::from(464), Fp::from(36));
+        for (change, hp) in [(atk, 964), (missing, 1000), (Fp::from(0), 1000)] {
+            assert_eq!(unit.settle(atk, DamageType::Heal), (atk, change));
+            assert_eq!(unit.hp, Fp::from(hp));
+        }
     }
     #[test]
     fn minimum_damage_and_overkill() {
@@ -377,10 +399,13 @@ mod tests {
         panel.0[Panel::DEF] = Fp::from(227).raw_value();
         let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
         let floor = Fp::from_raw(27_917_287_840);
-        assert_eq!(unit.damage(Fp::from(130), false), (floor, -floor));
+        assert_eq!(
+            unit.settle(Fp::from(130), DamageType::Physical),
+            (floor, -floor)
+        );
         let remaining = unit.hp;
         assert_eq!(
-            unit.damage(Fp::from(400), false),
+            unit.settle(Fp::from(400), DamageType::Physical),
             (Fp::from(173), -remaining)
         );
         assert_eq!(unit.hp, Fp::from(0));

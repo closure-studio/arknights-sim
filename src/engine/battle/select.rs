@@ -39,13 +39,14 @@ impl BattleController {
         let found = self.units().filter(|&(target, unit)| {
             rules.side.admits(source, unit.side)
                 && self.valid_target(target)
-                && self.located(target)
+                // 2B25648-5C asks this of another side only.
+                && (unit.side == source || self.located(target))
                 && (!rules.ground_only || self.on_ground(target))
                 && self.reaches(id, &selector.reach, target)
         });
-        let keyed = found.map(|(target, _)| {
+        let keyed = found.filter_map(|(target, _)| {
             let last = rules.air_first && self.on_ground(target);
-            (last, self.weight(target, rules.order), target)
+            Some((last, self.weight(target, rules.order)?, target))
         });
         // Of equal ones the first is the one with the lowest UID, as native has it (27C49B0).
         let gap = rules.order.gap();
@@ -60,15 +61,23 @@ impl BattleController {
     fn on_ground(&self, id: InstanceId) -> bool {
         !self.is_enemy(id) || self.enemy(id).ground
     }
-    fn weight(&self, id: InstanceId, order: Order) -> Fp {
-        match order {
+    /// `None` for a unit that the order leaves out.
+    fn weight(&self, id: InstanceId, order: Order) -> Option<Fp> {
+        Some(match order {
             // 2B04AC4-AE8.
             Order::Hatred if self.is_enemy(id) => {
                 let game = self.game().expect("units exist only in a game");
                 -self.enemy(id).hatred(game.stage())
             }
             Order::Hatred => -self.character(id).hatred(),
-        }
+            // 2B03E78, 27B2FE4.
+            Order::LowestHpRatio => {
+                let unit = self.unit(id);
+                let full = Fp::from(1);
+                let ratio = (unit.hp / unit.max_hp()).clamp(Fp::from(0), full);
+                return ratio.below(full).then_some(ratio);
+            }
+        })
     }
     fn reaches(&self, id: InstanceId, reach: &Reach, target: InstanceId) -> bool {
         let [x, y, _] = self.root_position(id);

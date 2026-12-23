@@ -4,11 +4,18 @@ use crate::engine::{CoroutineId, FIXED_DELTA_TIME_FP, Fp};
 use crate::math::round_int;
 use std::sync::Arc;
 
+/// What a hit does to the HP of its target, as BattleFormula tells them apart (27350F4-2C).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DamageType {
+    Physical,
+    Arts,
+    Heal,
+}
 #[derive(Clone)]
 pub(crate) struct Shot {
     pub key: &'static str,
     pub speed: f32,
-    pub arts: bool,
+    pub damage: DamageType,
     pub arc: Option<Parabola>,
     /// [front/back][right/left] in graphic-holder space.
     pub muzzle: Arc<Muzzle>,
@@ -39,6 +46,8 @@ pub(crate) struct AbilityData {
     pub interrupt_on_detach: bool,
     /// Whether it has an `_endAnimKey`, whose clip has no events.
     pub end_anim: bool,
+    /// `_escapeTime`: how long after its cast an operator without a target stays in ATTACK.
+    pub escape: Fp,
 }
 /// What a cast plays and starts.
 #[derive(Clone)]
@@ -170,6 +179,7 @@ pub(crate) struct Ability {
     pub playback: Playback,
     pub interrupt_on_detach: bool,
     pub end_anim: bool,
+    pub escape: Fp,
     pub cooldown: Fp,
     pub cast: Option<Cast>,
     /// Whether its `_OnReceiveEvent` waits in the unit's `onceEventsMap`. A cast registers it
@@ -216,6 +226,7 @@ impl Ability {
             playback: data.attack.playback(panel),
             interrupt_on_detach: data.interrupt_on_detach,
             end_anim: data.end_anim,
+            escape: data.escape,
             cooldown: Fp::from(0),
             cast: None,
             listening: false,
@@ -242,12 +253,14 @@ impl Ability {
 /// `_targetSide`, relative to the side of the unit that searches.
 #[derive(Clone, Copy)]
 pub(crate) enum TargetSide {
+    Same,
     Opposite,
 }
 impl TargetSide {
     /// ConvertSideType 2BF7634, table 9ED6DB0.
     pub fn admits(self, source: BattleSide, target: BattleSide) -> bool {
         match (self, source) {
+            (Self::Same, _) => target == source,
             (Self::Opposite, BattleSide::Enemy) => target != BattleSide::Enemy,
             (Self::Opposite, BattleSide::Ally | BattleSide::Neutral) => target == BattleSide::Enemy,
         }
@@ -258,12 +271,15 @@ impl TargetSide {
 pub(crate) enum Order {
     /// The highest hatred.
     Hatred,
+    /// The lowest share of its HP, and no one at full HP.
+    LowestHpRatio,
 }
 impl Order {
     /// Weights in one step of this count as equal (FilterUtil 2B020F0-219C).
     pub fn gap(self) -> Fp {
         match self {
             Self::Hatred => Fp::from_float(0.1),
+            Self::LowestHpRatio => Fp::EN3,
         }
     }
 }

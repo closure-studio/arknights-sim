@@ -1,7 +1,7 @@
 use crate::common::{
     CUT, DB, ID, LEVEL, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SLIME, export, replay,
 };
-use crate::modes::copy;
+use crate::modes::{add, copy, object};
 use arknights_sim::stage::{
     Ability, GameData, GridPosition, Input, LoadError, Member, Operation, PrefabData,
     ReferenceError, ReferenceProblem, Run, UnitMode, UnitRef,
@@ -509,11 +509,29 @@ fn a_run_reports_the_broken_slot_instead_of_another_melee_attack() {
 
 #[test]
 fn unsupported_classes_in_a_used_slot_are_rejected_by_name() {
+    // Only the `_attack` of an operator may heal.
     let mut r = record("character", SPOT);
-    *field(mode0(&mut r), "_attack") = json!([0, 6405633531981111114i64]);
+    *field(mode0(&mut r), "_combat") = json!([0, 6405633531981111114i64]);
     let (_root, data) = edited(&[SLIME, SABER], "character", SPOT, &r);
     let error = Run::load(&MIRROR, ID, &data, &squad(SPOT, GROUND, 30));
     let error = error.err().unwrap().to_string();
+    assert!(
+        error.contains("_combat Torappu.Battle.Abilities.RangedHeal"),
+        "{error}"
+    );
+    let heal = object(&mut r, 6405633531981111114).clone();
+    let mut r = record("enemy", YOKAI);
+    let mode = mode0(&mut r);
+    *field(mode, "_attack") = json!([0, 1]);
+    let owner = field(mode, "m_GameObject")[1].as_i64().unwrap();
+    add(&mut r, heal, 1, owner);
+    let (_root, data) = edited(&YOKAI_ENEMIES, "enemy", YOKAI, &r);
+    let unit = UnitRef::Enemy {
+        key: YOKAI,
+        level: 0,
+    };
+    let unit = MIRROR.assemble(&data, unit).unwrap();
+    let error = unit.modes[0].unsupported.as_ref().unwrap().to_string();
     assert!(
         error.contains("_attack Torappu.Battle.Abilities.RangedHeal"),
         "{error}"

@@ -6,12 +6,12 @@ use crate::stage::{GridPosition, Input, Member, Operation};
 
 const SLIME: &str = "enemy_1007_slime";
 const MOCOCK: &str = "enemy_1028_mocock";
-const SPOT: &str = "char_284_spot";
+pub(super) const SPOT: &str = "char_284_spot";
 const RANG: &str = "char_503_rang";
 const DURIN: &str = "char_501_durin";
 
 /// Card `i + 1` is deployed at the `i`-th entry's frame, tile (row, col) and direction.
-fn load(stage: &str, squad: &[(&str, u32, (i32, i32), u8)]) -> Run {
+pub(super) fn load(stage: &str, squad: &[(&str, u32, (i32, i32), u8)]) -> Run {
     let input = Input {
         squad: (1..)
             .zip(squad)

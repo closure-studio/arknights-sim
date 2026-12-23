@@ -13,6 +13,8 @@ use super::{CoroutineHost, Fp, InstanceId, LegacyRandom, Phase, PlayerSide};
 pub(super) mod ability_tests;
 mod attack;
 mod block;
+#[cfg(test)]
+mod heal_tests;
 mod lifecycle;
 mod player;
 mod scheduler;
@@ -268,7 +270,8 @@ impl BattleController {
     /// strikes at once with the `_combat` of the new mode, or stays held
     /// without a cast if that has none. A blocker catches only an enemy whose current mode has a
     /// `_combat`. An operator in ATTACK searches with the new mode and attacks at once if it finds
-    /// a target, otherwise it returns to IDLE.
+    /// a target, otherwise it returns to IDLE once the escape time of the last cast that ended has
+    /// passed.
     ///
     /// In a run without a squad enemies have only mode 0.
     ///

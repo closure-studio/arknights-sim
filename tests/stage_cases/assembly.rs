@@ -195,16 +195,9 @@ fn spot_assembles_into_the_diagram_of_the_requirements() {
         assert_eq!(slot.received, []);
         assert_eq!(pairs(&slot.undecided), [("duration", V::Number(25.))]);
     }
-    assert!(
-        unit.modes[0].unsupported.is_none(),
-        "{:?}",
-        unit.modes[0].unsupported
-    );
-    let error = unit.modes[1].unsupported.as_ref().unwrap().to_string();
-    assert!(
-        error.contains("char_284_spot._modes[1]._attack Torappu.Battle.Abilities.RangedHeal"),
-        "{error}"
-    );
+    for mode in &unit.modes {
+        assert!(mode.unsupported.is_none(), "{:?}", mode.unsupported);
+    }
 }
 
 #[test]

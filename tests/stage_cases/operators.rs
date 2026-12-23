@@ -1,5 +1,5 @@
 use crate::common::{
-    self, CHARS, CUT, DB, ID, LEVEL, PREFABS, Root,
+    self, CHARS, CUT, DB, ID, LEVEL, MIRROR, PREFABS, Root,
     replay::{advance_to, recorded},
 };
 use crate::modes::{add, object};
@@ -681,6 +681,59 @@ fn a_selector_or_trigger_field_without_a_model_is_refused_by_name() {
         .to_string();
     let expected = format!("{NCBOW}.rangeRadius: require a positive radius");
     assert!(error.contains(&expected), "{error}");
+}
+
+#[test]
+fn a_heal_field_without_a_model_is_refused_by_name() {
+    const HEAL: &str = "Torappu.Battle.Abilities.RangedHeal";
+    // Both classes occur once in the record of Spot, in its second mode.
+    let why = |class: &str, name: &str, value: &Value| {
+        let mut r = record("character", SPOT);
+        *field(component(&mut r, class), name) = value.clone();
+        let (_export, prefabs) = edited(&[NCBOW], "character", SPOT, &r);
+        let squad = crate::slots::input(&[(SPOT, 1, (1, 1), 2)]).squad;
+        let unit = MIRROR.assemble(&prefabs, UnitRef::Member(&squad[0]));
+        let mut unit = unit.unwrap();
+        assert!(unit.modes[0].unsupported.is_none());
+        unit.modes.remove(1).unsupported.map(|e| e.to_string())
+    };
+    for (class, name, value) in [
+        (HEAL, "_isCont", json!(1)),
+        (HEAL, "_isHpRatio", json!(1)),
+        (HEAL, "_hasNoActionNode", json!(1)),
+        (HEAL, "_ignoreHealFree", json!(1)),
+        (HEAL, "_applyEPHeal", json!(1)),
+        (HEAL, "_applyHealScaleToEPHealScale", json!(1)),
+        (HEAL, "_useCachedAtkOnly", json!(1)),
+        (HEAL, "_mountPointType", json!(1)),
+        (HEAL, "_projectileKey", json!("projectile_arrow")),
+        (HEAL, "_selectTargetSource", json!(1)),
+        (HEAL, "_waitForAttackEvent", json!(0)),
+        (HEAL, "_cooldown", json!("3f800000")),
+        (HEAL, "_escapeTime", json!("bf800000")),
+        (HEAL, "_escapeTime", json!("7fc00000")),
+        (ADVANCED, "_targetSide", json!(2)),
+        (ADVANCED, "_postFilter", json!(4)),
+        (ADVANCED, "_excludeOwner", json!(1)),
+    ] {
+        let error = why(class, name, &value);
+        let error = error.unwrap_or_else(|| panic!("{class}.{name} is not checked"));
+        let slot = if class == HEAL {
+            "_attack"
+        } else {
+            "_attackTrigger"
+        };
+        let expected = format!("{SPOT}._modes[1].{slot}.{name}: require ");
+        assert!(error.contains(&expected), "{error}");
+    }
+    // It waits for its event, so the delay is never read; an attack cannot launch the heal.
+    assert_eq!(why(HEAL, "_preDelay", &json!("40000000")), None);
+    let error = refusal(RANG, RANG, |r| {
+        let shoot = component(r, "Torappu.Battle.Abilities.RangedAttack");
+        *field(shoot, "_projectileKey") = json!("projectile_spot");
+    });
+    let expected = format!("{RANG}._modes[0]._attack._projectileKey: require ");
+    assert!(error.unwrap().contains(&expected));
 }
 
 fn owner(component: &mut Value) -> i64 {

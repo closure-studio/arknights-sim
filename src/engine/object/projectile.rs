@@ -1,6 +1,6 @@
 use super::*;
 use crate::engine::{Fp, Panel};
-use crate::entity::Shot;
+use crate::entity::{DamageType, Shot};
 use crate::math::{EPS, round4, within};
 
 #[derive(Clone, Copy)]
@@ -9,7 +9,7 @@ pub(super) struct Projectile {
     target: ObjectPtr,
     atk: Fp,
     speed: f32,
-    arts: bool,
+    damage: DamageType,
     arc: Option<ArcMotion>,
     position: [f32; 3],
     destination: [f32; 3],
@@ -156,7 +156,7 @@ impl BattleController {
             target: ObjectPtr::new(self, target),
             atk,
             speed: shot.speed,
-            arts: shot.arts,
+            damage: shot.damage,
             arc: ArcMotion::new(&shot, muzzle, destination),
             position,
             destination,
@@ -198,7 +198,7 @@ impl BattleController {
         self.record(Event::ProjReached { uid });
         let hit = target.filter(|&t| self.valid_target(t));
         if let Some(t) = hit {
-            self.damage(p.source, t, p.atk, p.arts);
+            self.settle(p.source, t, p.atk, p.damage);
         }
         self.record(Event::ProjStop { uid });
         self.record(Event::ProjRecycle { uid });

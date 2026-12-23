@@ -409,6 +409,10 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
     use BattleSide::{Ally, Enemy, Neutral};
     let (battle, [operator, other], [decoy, enemy]) = four();
     // ConvertSideType, table 9ED6DB0.
+    let mut same = circle(100.);
+    same.rules.side = TargetSide::Same;
+    // The searching unit is on its own side, but at full HP.
+    same.rules.order = Order::LowestHpRatio;
     for (source, opposed) in [
         (Ally, [false, true, false]),
         (Enemy, [true, false, true]),
@@ -424,6 +428,9 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
                 b.unit_mut(target).side = side;
                 let found = b.select(decoy, &circle(100.));
                 assert_eq!(found, admitted.then_some(target), "{source:?} {side:?}");
+                let found = b.select(decoy, &same);
+                let expected = (side == source).then_some(target);
+                assert_eq!(found, expected, "{source:?} {side:?}");
             }
         }
     }

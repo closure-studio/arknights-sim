@@ -208,6 +208,10 @@ fn operator(
         s.skill_type != SkillType::Manual || !s.board.blackboard.attack().entries().is_empty()
     });
     let gap = gap.map(|s| s.missing_prefab(p, &m.character));
+    let skill_range = row.parameters.skill.as_ref().and_then(|s| {
+        let range = s.range_id.as_deref().filter(|range| !range.is_empty())?;
+        Some(format!("{} rangeId {range}", s.board.source))
+    });
     let unit = Assembly::member(p, m, row.parameters);
     // Without a usable prefab there is no mode, and `unresolved` says why.
     if !unit.modes.is_empty() {
@@ -220,7 +224,19 @@ fn operator(
     let slots = |mode, _: &_| match mode {
         // Checked above, before what is unresolved.
         0 => Ok(()),
-        _ => check_slots(m, &unit.modes, mode, file),
+        _ => {
+            check_slots(m, &unit.modes, mode, file)?;
+            // Character.GetModeRangeId (2B61D00) gives it to the modes that the skill prefab lists
+            // (2A53FA4), whether the skill is active or not.
+            skill_range.as_ref().map_or(Ok(()), |range| {
+                let field = format!("{}._modes[{mode}] range from {range}", m.character);
+                Err(m.reject(
+                    file,
+                    &field,
+                    "require a skill level without a range of its own",
+                ))
+            })
+        }
     };
     let tiles = ranges[range]["grids"]
         .as_array()

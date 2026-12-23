@@ -263,6 +263,7 @@ impl BattleController {
             direction,
             face_to: Default::default(),
             born_remaining,
+            escape: Fp::from(0),
             blocked: Vec::new(),
             search_in: 0,
             blocks: ground.then_some(BattleSide::Enemy),

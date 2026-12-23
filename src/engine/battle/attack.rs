@@ -3,7 +3,9 @@ use crate::engine::{
     EnemyState, Fp, InstanceId, ObjectPtr, Panel, Routine, Step, wait_for_fixed_seconds_fp,
     wait_while_for_fixed_seconds_fp,
 };
-use crate::entity::{Ability, AbilityId, Cast, Character, Hit, Playback, Playing, TriggerId};
+use crate::entity::{
+    Ability, AbilityId, Cast, Character, DamageType, Hit, Playback, Playing, TriggerId,
+};
 use crate::trace::Event;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -126,7 +128,8 @@ impl BattleController {
             let Some((ability, target)) = self.find_attack(id) else {
                 return;
             };
-            let change = self.character_mut(id).engage(target.is_some());
+            let now = self.fixed_play_time();
+            let change = self.character_mut(id).engage(target.is_some(), now);
             (ability, target, change)
         };
         if let Some(change) = change {
@@ -184,7 +187,7 @@ impl BattleController {
                         }
                         Some(Hit::Strike) => {
                             let atk = Fp::from_raw(unit.panel.0[Panel::ATK]);
-                            battle.damage(uid, target, atk, false);
+                            battle.settle(uid, target, atk, DamageType::Physical);
                         }
                         None => {}
                     }
@@ -277,6 +280,11 @@ impl BattleController {
         if reason == End::Lost {
             a.cooldown = Fp::from(0);
         }
+        // Whatever the reason (2B74010-80).
+        if !self.is_enemy(id) {
+            let escape = self.unit(id).abilities[ability.0].escape;
+            self.character_mut(id).escape = self.fixed_play_time() + escape;
+        }
         // ATTACK.OnTick exits next P3; only COMBAT chains on enemy finish (2B92CCC, 2B9F600).
         if reason != End::Owner {
             self.act(id, false);
@@ -288,16 +296,16 @@ impl BattleController {
             after: self.unit(id).abilities[ability.0].cooldown.raw_value(),
         });
     }
-    pub(in crate::engine) fn damage(
+    pub(in crate::engine) fn settle(
         &mut self,
         source: u32,
         target: InstanceId,
         atk: Fp,
-        arts: bool,
+        damage: DamageType,
     ) {
         let uid = self.instance_uid(target);
         let before = self.unit(target).hp.raw_value();
-        let (amount, delta) = self.unit_mut(target).damage(atk, arts);
+        let (amount, delta) = self.unit_mut(target).settle(atk, damage);
         let after = self.unit(target).hp.raw_value();
         if after == 0 {
             self.record(Event::HpZero { uid });

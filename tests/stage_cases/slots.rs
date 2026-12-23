@@ -1265,17 +1265,14 @@ fn a_clip_that_replaces_an_attack_must_not_have_events() {
 
 #[test]
 fn a_mode_that_cannot_run_reports_why() {
-    for (key, reason) in [
-        (
-            SPOT,
-            "_modes[1]._attack Torappu.Battle.Abilities.RangedHeal: require MeleeAttack",
-        ),
-        (BUBBLE, "_attack._animKey: require an animation key"),
-    ] {
+    let why = |key| {
         let squad = input(&[(key, 1, (1, 1), 2)]).squad;
-        let error = unsupported(&PREFABS, UnitRef::Member(&squad[0]), 1).unwrap();
-        assert!(error.contains(&format!("{key}.{reason}")), "{error}");
-    }
+        unsupported(&PREFABS, UnitRef::Member(&squad[0]), 1)
+    };
+    let error = why(BUBBLE).unwrap();
+    let reason = format!("{BUBBLE}._attack._animKey: require an animation key");
+    assert!(error.contains(&reason), "{error}");
+    assert_eq!(why(SPOT), None);
 }
 
 /// The casts of each `key` by spawn: frame, state and whether the cast launches.

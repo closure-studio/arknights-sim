@@ -1,0 +1,328 @@
+use super::ability_tests::{SPOT, load};
+use super::side_tests::{advance_until, start, targets};
+use super::*;
+use crate::engine::{InstanceId, Panel};
+use crate::entity::Reach;
+use crate::trace::Trace;
+
+const BUBBLE: &str = "char_381_bubble";
+
+/// Spot at F1 and Bubble to its right at F4, in a stage whose first enemy comes long after. In
+/// mode 1, which is the current one, Spot reaches the nine tiles around it.
+fn pair() -> (BattleController, InstanceId, InstanceId) {
+    let mut run = load(
+        "main_00-01",
+        &[(SPOT, 1, (2, 2), 1), (BUBBLE, 4, (2, 3), 1)],
+    );
+    run.initial = run.cap;
+    run.stage.waves[0][0].pre_delay = 1000.;
+    let around = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (i as f32, j as f32)));
+    run.squad[0].combat.triggers[1].reach = Reach::Tiles(around.collect());
+    let mut battle = start(run);
+    advance_until(&mut battle, |b| b.operators().count() == 2);
+    let ids: Vec<_> = battle.operators().map(|(id, _)| id).collect();
+    assert!(battle.switch_mode(ids[0], 1).unwrap());
+    (battle, ids[0], ids[1])
+}
+
+/// Sets the HP of a unit whose maximum is `max`.
+fn set_hp(battle: &mut BattleController, id: InstanceId, hp: Fp, max: i32) {
+    let unit = battle.unit_mut(id);
+    unit.panel.0[Panel::HP] = Fp::from(max).raw_value();
+    unit.hp = hp;
+}
+
+fn heal(battle: &BattleController, id: InstanceId) -> Option<InstanceId> {
+    battle.select(id, &battle.unit(id).triggers[1].selector)
+}
+
+fn run_for(battle: &mut BattleController, frames: u32) {
+    for _ in 0..frames {
+        battle.on_tick(|_, _| {});
+    }
+}
+
+/// The states and cast ends of `id` after `from`, and every change of HP.
+fn log(battle: &BattleController, id: InstanceId, from: u32) -> Vec<(u32, String)> {
+    let unit = battle.instance_uid(id);
+    let word = |event: &Event| {
+        Some(match *event {
+            Event::CharState { uid, from, to } if uid == unit => format!("{from}>{to}"),
+            Event::Cast { uid, .. } if uid == unit => "cast".into(),
+            Event::Effect { uid, .. } if uid == unit => "effect".into(),
+            Event::Damage { .. } => "hp".into(),
+            Event::CastEnd { uid, reason, .. } if uid == unit => format!("end {reason}"),
+            _ => return None,
+        })
+    };
+    let records = battle.trace().unwrap().iter().filter(|r| r.frame > from);
+    let words = records.filter_map(|r| Some((r.frame - from, word(&r.event)?)));
+    words.collect()
+}
+
+#[test]
+fn heals_follow_the_captured_ones() {
+    // 55-a battle 3, UID 123 on the same tile: the ten casts F914, 990, ..., 1598, with the attack
+    // time, ATK and HP that its skill gives it there.
+    let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 1)]);
+    run.stage.waves[0][0].pre_delay = 1000.;
+    let (atk, max) = (1_992_864_808_960, 7_872_675_053_568);
+    let panel = &mut run.squad[0].panel.0;
+    panel[Panel::HP] = max;
+    panel[Panel::ATK] = atk;
+    panel[Panel::BASE_ATTACK_TIME] = Fp::from_float(2.5).raw_value();
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.operators().count() == 1);
+    let (id, _) = b.operators().next().unwrap();
+    assert!(b.switch_mode(id, 1).unwrap());
+    // At full HP it has no one to heal, itself included.
+    run_for(&mut b, 60);
+    assert_eq!(log(&b, id, 160), [(31, "7>1".into())]);
+
+    // How much HP each heal gives: #699441, 705169, 711907, 719138, 726316, 733764, 740716, 750228,
+    // 759695 and 768857.
+    let heals = [
+        55_834_575_680,
+        55_834_575_680,
+        83_751_863_520,
+        55_834_575_680,
+        55_834_575_680,
+        83_751_863_520,
+        111_669_151_360,
+        27_917_287_840,
+        111_669_151_360,
+        111_669_151_360,
+    ];
+    let hurt = |b: &mut BattleController, by| b.unit_mut(id).hp = Fp::from_raw(max - by);
+    let count = b.trace().unwrap().len();
+    hurt(&mut b, heals[0]);
+    advance_until(&mut b, |b| b.unit(id).abilities[1].cast.is_some());
+    let first = b.fixed_frame_cnt();
+    for next in &heals[1..] {
+        run_for(&mut b, 75);
+        hurt(&mut b, *next);
+        run_for(&mut b, 1);
+    }
+    run_for(&mut b, 80);
+
+    // The rows of each, at its frame: #697583, 699083, 699166-71, 699256, 699349, 699440-46, 700208.
+    let uid = b.instance_uid(id);
+    let mut expected = String::from("stage main_00-01\nrun seed=0 counter=0\n");
+    let mut ball = b.global_counter() - heals.len() as u32;
+    let mut cast = first;
+    for delta in heals {
+        ball += 1;
+        let before = max - delta;
+        let mut row = |after, rows: String| {
+            expected += &format!("F {}\n{rows}", cast + after);
+        };
+        let entered = if cast == first {
+            format!("3 char_state {uid} 1 2\n")
+        } else {
+            String::new()
+        };
+        row(0, format!("{entered}3 cast {uid} {uid} 10737418240\n"));
+        row(17, format!("9 anim_event {uid}\n"));
+        row(
+            18,
+            format!(
+                "7 effect {uid} {uid}\n7 allocate {ball}\n7 launch {ball} {uid} projectile_spot\n"
+            ),
+        );
+        let [x, y] = [1_074_992_146_u32, 1_075_289_942];
+        row(19, format!("3 fly {ball} {x:08x} {y:08x} 143165440\n"));
+        let [x, y] = [1_074_356_709_u32, 1_074_998_437];
+        row(20, format!("3 fly {ball} {x:08x} {y:08x} 286330880\n"));
+        row(
+            21,
+            format!(
+                "3 proj_reached {ball}\n3 damage {uid} {uid} {before} {atk} {delta} {max}\n\
+                 3 proj_stop {ball}\n3 proj_recycle {ball}\n3 impact {ball} {uid} 1 1\n\
+                 3 fly_end {ball} 429496320\n"
+            ),
+        );
+        row(30, format!("7 cast_end {uid} 0 6442455040 6442455040\n"));
+        cast += 76;
+    }
+    // Then no one is hurt, and the escape time ran out before the cooldown.
+    expected += &format!("F {cast}\n3 char_state {uid} 2 1\n");
+    let rows = b.trace().unwrap()[count..].iter();
+    let rows = rows.filter(|r| !matches!(r.event, Event::Search { .. } | Event::Cost { .. }));
+    let expected = Trace::parse(&expected).unwrap().records;
+    assert_eq!(rows.cloned().collect::<Vec<_>>(), expected);
+}
+
+#[test]
+fn the_lowest_share_of_hp_is_healed_first() {
+    let (mut b, spot, bubble) = pair();
+    let hp = Fp::from;
+    // Bubble is still in BORN, which hides it from the other side only (2B25648-50).
+    assert!(!b.character(bubble).located());
+    set_hp(&mut b, spot, hp(2000), 2000);
+    set_hp(&mut b, bubble, hp(999), 1000);
+    assert_eq!(heal(&b, spot), Some(bubble));
+    run_for(&mut b, 40);
+
+    let nearly = |residue| Fp::from(1) - Fp::from_raw(residue);
+    for (own, own_max, other, other_max, expected) in [
+        // Half of its HP, although the other one lacks more.
+        (hp(1200), 2000, hp(500), 1000, Some(bubble)),
+        (hp(500), 1000, hp(1200), 2000, Some(spot)),
+        // The one at full HP is left out, and it needs no one else.
+        (hp(1000), 1000, hp(1999), 2000, Some(bubble)),
+        (hp(1999), 2000, hp(1000), 1000, Some(spot)),
+        (hp(1000), 1000, hp(2000), 2000, None),
+        // Shares in one step of a thousandth leave the lower UID; the next step counts.
+        (hp(5009), 10000, hp(5001), 10000, Some(spot)),
+        (hp(5011), 10000, hp(5009), 10000, Some(bubble)),
+        // Full begins one tolerance below 1.
+        (nearly(42_950), 1, hp(1), 1, None),
+        (nearly(42_951), 1, hp(1), 1, Some(spot)),
+        (hp(0), 1000, hp(999), 1000, Some(bubble)),
+    ] {
+        for taunt in [[0, 0], [1, 0], [0, 1]] {
+            for (id, taunt) in [spot, bubble].into_iter().zip(taunt) {
+                b.unit_mut(id).panel.0[Panel::TAUNT] = Fp::from(taunt).raw_value();
+            }
+            set_hp(&mut b, spot, own, own_max);
+            set_hp(&mut b, bubble, other, other_max);
+            assert_eq!(heal(&b, spot), expected, "{own:?} {other:?} {taunt:?}");
+        }
+    }
+}
+
+/// The first cast of Spot, at an ally who lacks 13 HP, with its frame.
+fn cast_at_bubble() -> (BattleController, InstanceId, InstanceId, u32) {
+    let (mut b, spot, bubble) = pair();
+    run_for(&mut b, 40);
+    let max = b.unit(bubble).max_hp();
+    b.unit_mut(bubble).hp = max - Fp::from(13);
+    advance_until(&mut b, |b| b.unit(spot).abilities[1].cast.is_some());
+    let frame = b.fixed_frame_cnt();
+    let uids = [spot, bubble].map(|id| b.instance_uid(id));
+    assert_eq!(targets(&b, uids[0]), [uids[1]]);
+    (b, spot, bubble, frame)
+}
+
+fn words(expected: &[(u32, &str)]) -> Vec<(u32, String)> {
+    let words = expected.iter().map(|&(frame, word)| (frame, word.into()));
+    words.collect()
+}
+
+#[test]
+fn a_target_that_leaves_gets_nothing() {
+    // Before the effect the cast ends with it, before the impact only the ball is lost. The state
+    // stays for the 1.1 s of _escapeTime, which end between the 33rd and the 34th tick.
+    for (after, reason, expected) in [
+        (17, Reason::Withdraw, &[(18, "end 3"), (52, "2>1")][..]),
+        (17, Reason::Death, &[(18, "end 3"), (52, "2>1")]),
+        (
+            18,
+            Reason::Withdraw,
+            &[(18, "effect"), (30, "end 0"), (64, "2>1")],
+        ),
+        (
+            18,
+            Reason::Death,
+            &[(18, "effect"), (30, "end 0"), (64, "2>1")],
+        ),
+    ] {
+        let (mut b, spot, bubble, frame) = cast_at_bubble();
+        run_for(&mut b, after);
+        b.unit_mut(bubble).hp = match reason {
+            Reason::Death => Fp::from(0),
+            _ => b.unit(bubble).hp,
+        };
+        b.finish_me(bubble, reason);
+        run_for(&mut b, 100);
+        assert_eq!(log(&b, spot, frame), words(expected), "{after}");
+    }
+    // One that stays gets what it lacks, and is then left alone.
+    let (mut b, spot, bubble, frame) = cast_at_bubble();
+    run_for(&mut b, 100);
+    let expected = [(18, "effect"), (21, "hp"), (30, "end 0"), (64, "2>1")];
+    assert_eq!(log(&b, spot, frame), words(&expected));
+    assert_eq!(b.unit(bubble).hp, b.unit(bubble).max_hp());
+}
+
+#[test]
+fn an_operator_waits_out_the_escape_time_of_its_last_cast() {
+    let lost = || {
+        let (mut b, spot, bubble, frame) = cast_at_bubble();
+        b.finish_me(bubble, Reason::Withdraw);
+        (b, spot, frame)
+    };
+    let hurt = |b: &mut BattleController, id| {
+        let max = b.unit(id).max_hp();
+        b.unit_mut(id).hp = max - Fp::from(13);
+    };
+    // Someone to heal: it casts without a change of state, at the next search.
+    let (mut b, spot, frame) = lost();
+    run_for(&mut b, 30);
+    hurt(&mut b, spot);
+    run_for(&mut b, 5);
+    assert_eq!(log(&b, spot, frame), words(&[(18, "end 3"), (33, "cast")]));
+
+    // A stun does not wait.
+    let (mut b, spot, frame) = lost();
+    run_for(&mut b, 30);
+    b.set_stunned(spot, true);
+    run_for(&mut b, 1);
+    b.set_stunned(spot, false);
+    run_for(&mut b, 60);
+    let expected = [(18, "end 3"), (31, "2>5"), (32, "5>1")];
+    assert_eq!(log(&b, spot, frame), words(&expected));
+
+    // The time is that of the cast which ended last, whatever the mode is now: also when the switch
+    // drops the next cast, which then never ends.
+    for casts in [false, true] {
+        let (mut b, spot, frame) = lost();
+        if casts {
+            hurt(&mut b, spot);
+        }
+        run_for(&mut b, 20);
+        assert!(b.switch_mode(spot, 0).unwrap());
+        run_for(&mut b, 60);
+        let expected = [(18, "cast"), (18, "end 3"), (52, "2>1")];
+        let skipped = usize::from(!casts);
+        assert_eq!(log(&b, spot, frame), words(&expected[skipped..]));
+    }
+    // Before any cast has ended there is nothing to wait for.
+    let (mut b, spot, _, frame) = cast_at_bubble();
+    run_for(&mut b, 5);
+    assert!(b.switch_mode(spot, 0).unwrap());
+    run_for(&mut b, 5);
+    assert_eq!(log(&b, spot, frame), words(&[(6, "2>1")]));
+}
+
+#[test]
+fn an_operator_turns_from_attack_to_heal_and_back_and_blocks_all_along() {
+    let mut battle = start(load("main_00-01", &[(SPOT, 160, (2, 2), 1)]));
+    advance_until(&mut battle, |b| b.operators().count() == 1);
+    let (spot, _) = battle.operators().next().unwrap();
+    let uid = battle.instance_uid(spot);
+    let mut healer = battle.clone();
+    let held = |b: &BattleController| b.character(spot).blocked.first().copied();
+    let next = |b: &mut BattleController, mode| {
+        let count = targets(b, uid).len();
+        assert!(b.switch_mode(spot, mode).unwrap());
+        advance_until(b, |b| targets(b, uid).len() > count);
+        targets(b, uid)[count]
+    };
+    advance_until(&mut battle, |b| {
+        held(b).is_some() && b.unit(spot).hp < b.unit(spot).max_hp()
+    });
+    let enemy = held(&battle).unwrap();
+    // It must outlive the strikes of this test.
+    battle.unit_mut(enemy).panel.0[Panel::HP] = Fp::from(100_000).raw_value();
+    battle.unit_mut(enemy).hp = Fp::from(100_000);
+    let enemy_uid = battle.instance_uid(enemy);
+    assert_eq!(targets(&battle, uid)[0], enemy_uid);
+    assert_eq!(next(&mut battle, 1), uid);
+    assert_eq!(held(&battle), Some(enemy));
+    assert_eq!(next(&mut battle, 0), enemy_uid);
+
+    assert!(healer.switch_mode(spot, 1).unwrap());
+    advance_until(&mut healer, |b| held(b).is_some());
+    assert!(targets(&healer, uid).is_empty());
+}
