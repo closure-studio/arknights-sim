@@ -121,6 +121,13 @@ fn is_selector(class: &str) -> bool {
         && selector_source(class).is_none()
 }
 
+/// Matches exactly the 14 Range subclasses in schema.json.
+pub(super) fn is_range(class: &str) -> bool {
+    class.strip_prefix("Torappu.Battle.").is_some_and(|n| {
+        n.contains("Range") && !n.contains("Selector") && !n.starts_with("Abilities.")
+    })
+}
+
 impl<'a> Slot<'a, '_> {
     fn declares(&self, name: &str) -> bool {
         self.node[3]
@@ -342,6 +349,7 @@ fn class_predicates_cover_every_schema_class_of_their_native_base() {
     };
     assert_eq!(count(&|c| selector_source(c).is_some()), 18);
     assert_eq!(count(&is_selector), 50);
+    assert_eq!(count(&is_range), 14);
 
     let mut fields = BTreeSet::new();
     for class in types.as_array().unwrap() {

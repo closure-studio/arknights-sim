@@ -377,7 +377,12 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 ## 阻挡与普攻
 
-**输入。** [combat.rs](../src/stage/prefab/combat.rs) 在关卡准入时检查出怪模板的模式 0，在带阵容的运行入口检查敌人和干员的全部模式。单位从模式 0 开始，它不能执行就拒绝该单位；其他模式不能执行时照常加载，只保留原因。模式有 `_animatorHooker` 时会替换动画键（`0x2BC4B08`），一律不能执行。已用槽位接纳 MeleeAttack 和 RangedAttack：单目标普攻、事件驱动前摇、默认搜索与半帧冷却重置、无主动增益、零随机出生延迟；敌人的 `_combat` 还接纳 EmptyAnimatedAbility，见「空能力」。其他类按类名拒绝。能力所在的 GameObject 须在其模式为当前模式时处于激活状态，否则按 `m_IsActive` 拒绝：客户端施放前查 `activeInHierarchy`，不满足就不施放（268D9CC、268D708）。当前模式自己的对象由切换激活，其他模式的对象被关闭（2BCBD0C、2BCBB70）；根对象出生即激活。能力自己的 `_selector` 须为空，否则施放时会再搜索一次（2694514）。空阵容不执行攻击，可缺少 Spine 动画或使用未支持的动画设置。非空阵容中，敌人的两个槽都可以为空，也可引用不同能力，例如 `enemy_1003_ncbow_2` 移动时射击、被阻挡时近战。`_combat` 为空的敌人不能被阻挡，见「阻挡资格」。准入的预制体中 `enemy_1008_ghost`、`enemy_1026_aghost`、`enemy_1053_norgst`、`enemy_1053_norgst_2` 两个槽都为空，但仍缺烘焙记录，不能带阵容运行。干员只从 `_attack` 施放，`_combat` 须为空或与 `_attack` 相同，否则另一个能力永远不会执行。
+**输入。** [combat.rs](../src/stage/prefab/combat.rs) 在关卡准入时检查出怪模板的模式 0，在带阵容的运行入口检查敌人和干员的全部模式。单位从模式 0 开始，它不能执行就拒绝该单位；其他模式不能执行时照常加载，只保留原因。模式有 `_animatorHooker` 时会替换动画键（`0x2BC4B08`），一律不能执行。已用槽位接纳 MeleeAttack 和 RangedAttack：单目标普攻、事件驱动前摇、默认搜索与半帧冷却重置、无主动增益、零随机出生延迟；敌人的 `_combat` 还接纳 EmptyAnimatedAbility，见「空能力」。其他类按类名拒绝。激活状态分两项检查，都按 `m_IsActive` 拒绝：
+
+- 初始化。能力和触发器的对象及其上级（模式对象在内，根对象除外）在预制体中须全部激活。单位先初始化全部模式，再切换到第一个模式（2BCA488、2BCA4F4），初始化用到 `Awake` 绑定的引用：触发器的选择器（2B497CC）、选择器的范围（2B18FF4）、能力的行为列表（2695598，2687674 读取）。从未激活的对象没有执行 `Awake`（Unity 的规则，未采集），不能正常搜索或施放。根对象由对象池激活。
+- 施放。客户端施放前查能力对象的 `activeInHierarchy`（268D9CC、268D708），而其他模式的对象是关闭的（2BCF608、2BCBB70），因此能力不能位于 `_modes` 中另一个模式的对象之下。触发器没有这项检查，初始化后位于别的模式之下也照常搜索。
+
+能力自己的 `_selector` 须为空，否则施放时会再搜索一次（2694514）。空阵容不执行攻击，可缺少 Spine 动画或使用未支持的动画设置。非空阵容中，敌人的两个槽都可以为空，也可引用不同能力，例如 `enemy_1003_ncbow_2` 移动时射击、被阻挡时近战。`_combat` 为空的敌人不能被阻挡，见「阻挡资格」。准入的预制体中 `enemy_1008_ghost`、`enemy_1026_aghost`、`enemy_1053_norgst`、`enemy_1053_norgst_2` 两个槽都为空，但仍缺烘焙记录，不能带阵容运行。干员只从 `_attack` 施放，`_combat` 须为空或与 `_attack` 相同，否则另一个能力永远不会执行。
 
 **动画键。** 片长、OnAttack 时刻和枪口按动画键取，只检查能力实际播放的键，报错写明该键（如 `Combat.events`）。每个键须在 `_animations` 中恰有一行，不循环，速度为 1；`animName` 为空时取键名。片段须同长，每面一次 OnAttack 且不晚于片尾，发射投射物的还要枪口。状态改变时替换攻击动画的键另须无事件，见「动画事件」。能力播放自己的 `_animKey`，上下方向键须为空。空 `_animKey` 不播放动画（`0x306C66C`、`0x306B3BC`），除 EmptyAnimatedAbility 外，只在同一对象挂有 NoPreOneshotAnimation 的敌人上准入，它播放 `_animWithPre` 或 `_animNoPre`（`0x31121F8`–`0x31129A4`）；`enemy_1010_demon` 属于这种。损坏的 `_animations` 行只在单位播放该键时拒绝。事件和枪口的面须为敌人的 Default，或干员的 Front 与 Back，其他面不算。受击挂点在该单位的所有动画和朝向中须是同一个点。装配在一个单位的全部模式内按路径 ID 去重：两个槽或两个模式引用同一组件时只有一个能力或触发器，槽位只存下标（[ability.rs](../src/entity/ability.rs) 的 `AbilityId`、`TriggerId`、`Mode`）。部署高台另读 map_camera_views/summary.json 中小写 levelId 对应的 _debug.highlandHeight。
 
@@ -390,9 +395,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 行动方式 | `_targetMotion` 为 1 只选地面，3 为全部。干员算地面。 |
 | 飞行优先 | 类为 SecondaryFilterAdvancedSelector 且 `_secondaryFilter` 为 0（2B19C08）。有飞行目标时只在其中选。 |
 | 顺序 | `_postFilter` 须为 4，即仇恨从高到低。 |
-| 范围 | 选择器旁的范围组件：干员须为 AutoLoadBoxRange，用 `rangeId` 的格子，按部署方向旋转；敌人须为 CircleRange，用 `rangeRadius` 为半径。两者都与目标的圆形碰撞体测试重叠。 |
+| 范围 | 选择器同一对象上唯一的范围组件：干员须为 AutoLoadBoxRange，用 `rangeId` 的格子，按部署方向旋转；敌人须为 CircleRange，用 `rangeRadius` 为半径。两者都与目标的圆形碰撞体测试重叠，其余几何条件见下文。 |
 
-因此近战先打阻挡者且只打地面，远程不强取阻挡者；巡林者优先飞行目标，杜林的 AdvancedSelector 无此优先级。候选是全部已登记的单位，按 UID 顺序；敌人只在 MOVE 且未被阻挡时搜索（2B9DF58）。
+近战或远程本身不决定任何一条规则。现有四名干员中，斑点和泡泡的模式 0 是 BlockedOrAdvancedSelector 且只选地面，巡林者是 SecondaryFilterAdvancedSelector，杜林是 AdvancedSelector，后两者可选飞行目标。候选是全部已登记的单位，按 UID 顺序；敌人只在 MOVE 且未被阻挡时搜索（2B9DF58）。
 
 仇恨取原生公式，`weight` 为其相反数，小者优先：
 
@@ -401,9 +406,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 敌人（2B7A124） | clamp(−距出口估值, ±1e8) + 嘲讽 × 1e8 |
 | 干员（2B65E74） | clamp(建造序号 + 建造时刻的秒数 × 1000, 0, 3e8) + 嘲讽 × 3e8 |
 
-建造序号是该干员在当帧的第几个（`s_buildCountInOneFrame`，26D938C 每帧清零，2B5F124 加一），因此嘲讽相同时后部署者优先。嘲讽为 0 的干员先于同嘲讽的中立敌人；嘲讽 1 的中立敌人先于嘲讽 0 的干员；嘲讽 1 的干员只让位于嘲讽 4 以上的中立敌人。距出口估值沿游标找下一移动检查点，按格子路径距离加后续路段和格内方向投影（2975568、2981F34）。
+嘲讽取最接近的整数，恰在中间时取偶（27B49F0、99E9BB8）。建造序号是该干员在当帧的第几个（`s_buildCountInOneFrame`，26D938C 每帧清零，2B5F124 加一），因此嘲讽相同时后部署者优先。嘲讽为 0 的干员先于同嘲讽的中立敌人；嘲讽 1 的中立敌人先于嘲讽 0 的干员；嘲讽 1 的干员只让位于嘲讽 4 以上的中立敌人。距出口估值沿游标找下一移动检查点，按格子路径距离加后续路段和格内方向投影（2975568、2981F34）。
 
-比较（85EDA84）按两个 `weight` 的绝对值分三种：都小于 1,000,000 时，各除以 FP(0.1f) 向下取整再比较，整数距离在桶边界处不能改成乘 10；都大于时先比整数部分，相同再比余数的桶，嘲讽不为 0 的目标属于这种；其余直接比较。相等时 UID 小者优先（27C49B0）。
+比较（85EDA84）按两个 `weight` 的绝对值分三种：都小于 1,000,000 时，各除以 FP(0.1f) 向下取整再比较，整数距离在桶边界处不能改成乘 10；都大于时先比整数部分，相同再比余数的桶，嘲讽不为 0 的目标属于这种；其余（一大一小，或恰为 1,000,000）直接比较。所得两数之差的绝对值小于 42950 raw 即为相等（99EA090），相等时 UID 小者优先（27C49B0）。
 
 准入的单位中建造序号没有近似。原生在嘲讽变化时用当时的序号重算干员仇恨（2B6A6BC），本版没有改变嘲讽的来源；加入后须重算，否则只影响同一帧部署的干员之间的先后。活动专用的仇恨偏移（27C5004）没有来源，不建模。以上公式中，嘲讽不为 0、干员与中立敌人同时在范围内两种情形只有静态依据和测试；嘲讽为 0 的情形由 23 份参考记录覆盖。
 
@@ -417,7 +422,20 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `_unitTypeMask` | `_checkUnitType`（2B25610–18） |
 | `_filterTag`、`_buffKey`、`_buffKeyPairs` | `_secondaryFilter`（2B19BE4） |
 
-`_maxTargetKey` 须为 `max_target`：它是黑板键，槽位黑板为空，数量因此取 `_maxNum`，即 1。范围组件的 `_useBlackboardRangeId`、`_extendable` 须为 0。`_scaleble` 非零时原生以 `rangeRadius` 乘碰撞体半径（2A9BBAC–C10），因此只接受 0 或半径为 1 的碰撞体；`rangeRadius` 为负时原生用碰撞体半径（2A9BB94–BA8），这里要求 `_attack` 非空的敌人有正的 `rangeRadius`。
+`_maxTargetKey` 须为 `max_target`：它是黑板键，槽位黑板为空，数量因此取 `_maxNum`，即 1。
+范围的大小只取自数据表，因此预制体中会改变它的几何一律按名拒绝：
+
+| 名称 | 要求 | 原生行为 |
+|---|---|---|
+| `range` | 同一对象上只有一个范围组件，且为上表的类 | RangeSelector.Awake 只绑定一个（2B18FF4）。 |
+| `CircleCollider2D` | 敌人：范围对象上恰有一个，其下没有别的碰撞体 | 收集该对象及其下级的碰撞体，第一个须为圆形，否则只报错；没有碰撞体就选不到任何目标（2AB1124、2A9B784–85C）。 |
+| `Collider2D` | 干员：范围对象及其下级没有碰撞体 | AutoLoadBoxRange 按格子自行添加方框，再与已有的一起使用（2A94530、2A94638）。 |
+| `m_LocalScale` | 范围对象及其全部上级为 1 | 半径和方框按世界尺度取（2A99C1C–CAC、2A9AB60–ABB0）。各级缩放相互抵消的情形也拒绝。 |
+| `m_LocalRotation` | 干员：范围对象及其全部上级不旋转 | 方框取世界坐标的边界。圆不受影响，不检查。 |
+| `_scaleble` | 0，或为 1 且碰撞体半径为 1 | 非零时以 `rangeRadius` 乘碰撞体半径（2A9BBAC–C10）。 |
+| `rangeRadius` | `_attack` 非空的敌人须为正 | 为负时用碰撞体半径（2A9BB94–BA8）。 |
+
+`_useBlackboardRangeId`、`_extendable` 须为 0。这些条件只有静态依据，没有采集过改动后的预制体；准入的单位全部满足。
 
 **目标资格。** 分两层。范围搜索、阻挡、施放效果和伤害都要求目标存活，即状态机在运行且 HP 大于 0（`valid_target`；27AEE6C、2A9A53C、2B802A4、2694700、27AA010）。范围搜索另对异阵营目标查 `isTargetFree`（`located`；2B212A8、2B25654、27B5118）：未落位、已消失，或带 TARGET_FREE、INVINCIBLE、INVISIBLE、TOWER_TARGET_FREE 之一的单位不能选；后两类条件本版不会出现。干员在 BORN 状态结束时才落位（2B70F14、2B711B0），敌人出生即落位（2B87538），因此射手看不到入场中的干员，而阻挡和近战不受此限：入场中的干员照样阻挡敌人、被它攻击和受伤。STUNNED 不在上述标志中，眩晕单位仍可被选中和命中。采集的 2,178 个范围候选中，状态有记录的 1,598 个全部符合：13 个处于状态 7 的干员均被拒，其余 1,585 个均通过，其中一个是眩晕的敌人。另 580 个是未记录状态的召唤物和装置，10 次被拒都在同一召唤物出生后的 30 帧内。
 

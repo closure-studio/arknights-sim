@@ -5,6 +5,7 @@ use crate::entity::{
     AbilityData, AbilityId, Attack, Body, Clip, Combat, Graphic, Hit, Mode, ModeEntry, Muzzle,
     Order, Parabola, Reach, Refusal, Rules, Selector, Shot, TargetSide, TriggerId,
 };
+use crate::math::EPS;
 use std::sync::Arc;
 
 pub(super) type Problem = (&'static str, &'static str);
@@ -439,6 +440,8 @@ fn search(
         .filter(|t| t.class == "Torappu.Battle.SelectorTrigger")
         .ok_or(("class", "require SelectorTrigger"))?;
     let component = |id: i64| &h.components[&h.ids[&id]];
+    // It searches on below the object of a mode that is off, once it has awoken.
+    awakes(h, component(trigger.path_id).owner)?;
     component(trigger.path_id).data.flags(&[
         ("_keepTarget", 0),
         ("_minTargetNum", 1),
@@ -511,47 +514,99 @@ fn search(
     Ok((trigger.path_id, rules))
 }
 
-/// The range beside a selector (RangeSelector.Awake 2B18F80) must take its size from the tables: an
-/// operator's from `rangeId`, an enemy's from `rangeRadius`.
+/// The GameObject `node` and those above it.
+fn chain<'a>(h: &'a Hierarchy<'_>, node: usize) -> impl Iterator<Item = usize> + 'a {
+    std::iter::successors(Some(node), |&n| h.nodes[n].parent)
+}
+
+/// The range that a selector binds on its own GameObject (RangeSelector.Awake 2B18FF4) must be the
+/// one whose size comes from the tables: an operator's from `rangeId`, an enemy's from
+/// `rangeRadius`. The search takes that size as it is, so nothing else may shape it.
 fn range(h: &Hierarchy<'_>, owner: usize, character: bool) -> std::result::Result<(), Problem> {
     let (class, rule) = if character {
-        (
-            "Torappu.Battle.AutoLoadBoxRange",
-            "require AutoLoadBoxRange",
-        )
+        let rule = "require AutoLoadBoxRange and no other range";
+        ("Torappu.Battle.AutoLoadBoxRange", rule)
     } else {
-        ("Torappu.Battle.CircleRange", "require CircleRange")
+        let rule = "require CircleRange and no other range";
+        ("Torappu.Battle.CircleRange", rule)
     };
-    let mut own = h.components.values().filter(|c| c.owner == owner);
-    let found = own.clone().find(|c| c.name == class);
-    let d = &found.ok_or(("range", rule))?.data;
+    let components = || h.components.values();
+    let mut ranges = components().filter(|c| c.owner == owner && modes::is_range(c.name));
+    let d = match (ranges.next(), ranges.next()) {
+        (Some(c), None) if c.name == class => &c.data,
+        _ => return Err(("range", rule)),
+    };
     d.flags(&[("_useBlackboardRangeId", 0), ("_extendable", 0)])?;
-    // `rangeRadius` then scales the radius of the collider (2A9BBAC-C10).
-    let unit = |c: &Component<'_>| match c.kind {
-        Kind::CircleCollider2D { radius, .. } => radius == 1f32.to_bits(),
-        _ => false,
+    // The colliders are measured in world space (2A99C1C-CAC, 2A9AB60-ABB0).
+    if chain(h, owner).any(|n| h.nodes[n].scale != [1f32.to_bits(); 3]) {
+        let rule = "require scale 1 on the object of the range and on those above it";
+        return Err(("m_LocalScale", rule));
+    }
+    // PhysicsRange.FetchColliders 2AB1124 takes those on the object and below it.
+    let below = |c: &&Component<'_>| {
+        c.name.ends_with("Collider2D") && chain(h, c.owner).any(|n| n == owner)
     };
-    if !character && d.flags(&[("_scaleble", 0)]).is_err() && !own.any(unit) {
-        return Err(("_scaleble", "require 0, or a collider radius of 1"));
+    let mut colliders = components().filter(below);
+    if character {
+        if colliders.next().is_some() {
+            let rule = "require none on or below AutoLoadBoxRange, which adds its own boxes";
+            return Err(("Collider2D", rule));
+        }
+        let turned = |n: usize| {
+            let [x, y, z, _] = h.nodes[n].rotation.map(f32::from_bits);
+            [x, y, z].iter().any(|v| v.abs() > EPS)
+        };
+        if chain(h, owner).any(turned) {
+            let rule = "require no rotation of the object of the range and of those above it";
+            return Err(("m_LocalRotation", rule));
+        }
+        return Ok(());
+    }
+    let radius = match (colliders.next(), colliders.next()) {
+        (Some(c), None) if c.owner == owner => match c.kind {
+            Kind::CircleCollider2D { radius, .. } => Some(radius),
+            _ => None,
+        },
+        _ => None,
+    };
+    let rule = "require one on the object of the range and no other collider on or below it";
+    let radius = radius.ok_or(("CircleCollider2D", rule))?;
+    // The flag makes `rangeRadius` a factor of the collider's radius (2A9BBAC-C10).
+    let factor = d.flags(&[("_scaleble", 1)]).is_ok() && radius == 1f32.to_bits();
+    if !factor && d.flags(&[("_scaleble", 0)]).is_err() {
+        return Err(("_scaleble", "require 0, or 1 with a collider radius of 1"));
     }
     Ok(())
 }
 
-/// Whether the GameObject `node` is active while `mode` is current, which a cast asks (268D708). The
-/// root is spawned active; a mode switches its own object on (2BCBD0C) and off (2BCBB70).
-fn active(h: &Hierarchy<'_>, node: usize, mode: &UnitMode) -> bool {
-    let mut chain = std::iter::successors(Some(node), |&n| h.nodes[n].parent);
-    chain.all(|n| {
-        let own = h.components.values().filter(|c| c.owner == n);
-        let modes: Vec<_> = own
-            .filter(|c| c.name == "Torappu.Battle.UnitMode")
-            .collect();
-        if modes.is_empty() {
-            n == 0 || h.nodes[n].active
-        } else {
-            modes.iter().any(|c| c.id == mode.path_id)
-        }
-    })
+/// Whether the components on `node` awake before UnitMode.OnInit (2BCA558) uses what Awake has
+/// bound: the selector of a trigger (2B497CC, read at 2B480A8), the range of a selector (2B18FF4)
+/// and the behaviours of an ability (2695598, read at 2687674). The root spawns active, but the
+/// current mode is switched on only after that (2BCA4F4).
+fn awakes(h: &Hierarchy<'_>, node: usize) -> std::result::Result<(), Problem> {
+    let mut chain = chain(h, node);
+    let awakes = chain.all(|n| n == 0 || h.nodes[n].active);
+    let rule = "require its object and those above it active in the prefab";
+    awakes.then_some(()).ok_or(("m_IsActive", rule))
+}
+
+/// Whether an ability on `node` can cast while the mode `path_id` is current, which asks for an
+/// active object (268D9CC, 268D708): the unit switches the objects of its other modes off
+/// (2BCF608, 2BCBB70).
+fn casts(
+    h: &Hierarchy<'_>,
+    node: usize,
+    modes: &[UnitMode],
+    path_id: i64,
+) -> std::result::Result<(), Problem> {
+    let object = |id: i64| h.components[&h.ids[&id]].owner;
+    let own = object(path_id);
+    let mut others = modes.iter().map(|m| object(m.path_id));
+    if others.any(|other| other != own && chain(h, node).any(|n| n == other)) {
+        let rule = "require it outside the objects of other modes, which are off then";
+        return Err(("m_IsActive", rule));
+    }
+    Ok(())
 }
 
 const IDLE: &str = "require no ability outside _combat and _attack; a run would not execute it";
@@ -563,6 +618,7 @@ fn idle(field: &str, ability: &Ability) -> String {
 impl Slots {
     fn read(
         h: &Hierarchy<'_>,
+        modes: &[UnitMode],
         mode: &UnitMode,
         character: bool,
     ) -> std::result::Result<Self, (String, &'static str)> {
@@ -582,10 +638,9 @@ impl Slots {
                     ));
                 }
             };
-            if !active(h, c.owner, mode) {
-                let rule = "require an active GameObject in its mode; native casts from no other";
-                return Err(at(("m_IsActive", rule)));
-            }
+            awakes(h, c.owner)
+                .and_then(|()| casts(h, c.owner, modes, mode.path_id))
+                .map_err(at)?;
             Ok(Some(Slotted {
                 slot,
                 path_id: a.path_id,
@@ -651,7 +706,7 @@ impl FighterData {
         self.modes = graph
             .modes
             .iter()
-            .map(|mode| Slots::read(h, mode, character))
+            .map(|mode| Slots::read(h, &graph.modes, mode, character))
             .collect();
         if character {
             self.holder_tilt = h

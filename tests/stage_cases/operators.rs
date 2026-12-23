@@ -2,10 +2,13 @@ use crate::common::{
     self, CHARS, CUT, DB, ID, LEVEL, PREFABS, Root,
     replay::{advance_to, recorded},
 };
+use crate::modes::{add, object};
 use crate::slots::{BAIT, NCBOW, arena};
 use crate::unit_modes::{YOKAI, edited, field, mode0, record};
 use arknights_sim::engine::BattleController;
-use arknights_sim::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData, Run};
+use arknights_sim::stage::{
+    GameData, GridPosition, Input, Member, Operation, PrefabData, Run, UnitRef,
+};
 use arknights_sim::trace::Event;
 use serde_json::{Value, json};
 use std::sync::{Arc, LazyLock};
@@ -558,6 +561,10 @@ fn invalid_attack_data_is_local_to_its_users() {
 
 const ADVANCED: &str = "Torappu.Battle.AdvancedSelector";
 const BLOCKED: &str = "Torappu.Battle.BlockedOrAdvancedSelector";
+const TRIGGER: &str = "Torappu.Battle.SelectorTrigger";
+const CIRCLE: &str = "Torappu.Battle.CircleRange";
+const BOX: &str = "Torappu.Battle.AutoLoadBoxRange";
+const COLLIDER: &str = "CircleCollider2D";
 const SECONDARY: &str = "Torappu.Battle.SecondaryFilterAdvancedSelector";
 
 fn component<'a>(record: &'a mut Value, class: &str) -> &'a mut Value {
@@ -584,9 +591,6 @@ fn refusal(operator: &str, key: &str, edit: impl Fn(&mut Value)) -> Option<Strin
 
 #[test]
 fn a_selector_or_trigger_field_without_a_model_is_refused_by_name() {
-    const TRIGGER: &str = "Torappu.Battle.SelectorTrigger";
-    const CIRCLE: &str = "Torappu.Battle.CircleRange";
-    const BOX: &str = "Torappu.Battle.AutoLoadBoxRange";
     for (key, class, name, value) in [
         (NCBOW, TRIGGER, "_keepTarget", json!(1)),
         (NCBOW, TRIGGER, "_minTargetNum", json!(0)),
@@ -644,7 +648,7 @@ fn a_selector_or_trigger_field_without_a_model_is_refused_by_name() {
         let expected = format!("{RANG}._modes[0]._attackTrigger.{field}: require ");
         assert!(error.contains(&expected), "{error}");
     }
-    // A second selector would search again for the cast, and a cast needs an active object.
+    // A second selector would search again for the cast.
     let shoot = "Torappu.Battle.Abilities.RangedAttack";
     let selector = |r: &mut Value| component(r, ADVANCED)[0].clone();
     let error = refusal(SPOT, NCBOW, |r| {
@@ -656,23 +660,6 @@ fn a_selector_or_trigger_field_without_a_model_is_refused_by_name() {
             .unwrap()
             .contains("_modes[0]._attack._selector: require null")
     );
-    let off = |r: &mut Value, id: Value| {
-        let mut objects = r.as_array_mut().unwrap().iter_mut();
-        *field(objects.find(|o| o[0] == id).unwrap(), "m_IsActive") = json!(false);
-    };
-    let owner = |component: &mut Value| field(component, "m_GameObject")[1].clone();
-    let error = refusal(SPOT, NCBOW, |r| {
-        let id = owner(component(r, shoot));
-        off(r, id);
-    });
-    let expected = format!("{NCBOW}._modes[0]._attack.m_IsActive: require ");
-    assert!(error.as_ref().unwrap().contains(&expected), "{error:?}");
-    // The current mode switches its own object on.
-    let mode = |r: &mut Value| {
-        let id = owner(mode0(r));
-        off(r, id);
-    };
-    assert_eq!(refusal(SPOT, NCBOW, mode), None);
 
     // Every class and both motions are taken from the record, whoever has it.
     for (key, class, motion) in [
@@ -694,6 +681,234 @@ fn a_selector_or_trigger_field_without_a_model_is_refused_by_name() {
         .to_string();
     let expected = format!("{NCBOW}.rangeRadius: require a positive radius");
     assert!(error.contains(&expected), "{error}");
+}
+
+fn owner(component: &mut Value) -> i64 {
+    field(component, "m_GameObject")[1].as_i64().unwrap()
+}
+
+/// The component `class` on the GameObject that has the component `beside`.
+fn sibling<'a>(record: &'a mut Value, beside: &str, class: &str) -> &'a mut Value {
+    let owner = owner(component(record, beside));
+    let mut objects = record.as_array_mut().unwrap().iter_mut();
+    // `m_GameObject` is the first field of a component.
+    let own = objects.find(|o| o[1] == class && o[2][0][1] == owner);
+    own.unwrap()
+}
+
+fn transform<'a>(record: &'a mut Value, class: &str) -> &'a mut Value {
+    sibling(record, class, "Transform")
+}
+
+/// The collider that the CircleRange of the shooter binds; the root has another.
+fn range_collider(record: &mut Value) -> &mut Value {
+    sibling(record, CIRCLE, COLLIDER)
+}
+
+fn switch_off(record: &mut Value, class: &str) {
+    let owner = owner(component(record, class));
+    *field(object(record, owner), "m_IsActive") = json!(false);
+}
+
+/// `(name, unit, edit, refused field)`; `None` for an edit that still loads.
+type Case<'a> = (&'a str, &'a str, &'a dyn Fn(&mut Value), Option<&'a str>);
+
+/// The cases that end otherwise, with their refusal.
+fn unexpected(cases: &[Case<'_>]) -> Vec<String> {
+    let wrong = cases.iter().filter_map(|&(name, key, edit, field)| {
+        let operator = if key == NCBOW { SPOT } else { key };
+        let error = refusal(operator, key, edit);
+        let expected = |field| format!("{key}._modes[0].{field}: require ");
+        let named = match (&error, field) {
+            (Some(error), Some(field)) => error.contains(&expected(field)),
+            (error, field) => error.is_none() && field.is_none(),
+        };
+        (!named).then(|| format!("{name}: {error:?}"))
+    });
+    wrong.collect()
+}
+
+#[test]
+fn a_range_needs_the_one_geometry_that_the_search_assumes() {
+    let scale = |bits: &'static str| {
+        move |r: &mut Value, class: &str| {
+            *field(transform(r, class), "m_LocalScale") = json!([bits, bits, bits]);
+        }
+    };
+    let (eighth, double) = (scale("3e000000"), scale("40000000"));
+    let second = |r: &mut Value, class: &str, to: &str| {
+        let mut extra = component(r, class).clone();
+        extra[1] = json!(to);
+        let owner = owner(&mut extra);
+        add(r, extra, 1, owner);
+    };
+    let scaled = |r: &mut Value, flag: i32, radius: &str| {
+        *field(component(r, CIRCLE), "_scaleble") = json!(flag);
+        *field(range_collider(r), "m_Radius") = json!(radius);
+    };
+    const RADIUS: &str = "_attackTrigger.CircleCollider2D";
+    let wrong = unexpected(&[
+        // GetWorldRadius 2A99C1C-CAC measures the collider after every scale above it.
+        (
+            "scaled",
+            NCBOW,
+            &|r| eighth(r, CIRCLE),
+            Some("_attackTrigger.m_LocalScale"),
+        ),
+        (
+            "scaled above",
+            NCBOW,
+            &|r| double(r, "Torappu.Battle.UnitMode"),
+            Some("_attackTrigger.m_LocalScale"),
+        ),
+        (
+            "scaled boxes",
+            RANG,
+            &|r| double(r, BOX),
+            Some("_attackTrigger.m_LocalScale"),
+        ),
+        (
+            "turned boxes",
+            RANG,
+            &|r| {
+                let turn = ["00000000", "00000000", "3f3504f3", "3f3504f3"];
+                *field(transform(r, BOX), "m_LocalRotation") = json!(turn);
+            },
+            Some("_attackTrigger.m_LocalRotation"),
+        ),
+        (
+            "no collider",
+            NCBOW,
+            &|r| {
+                let collider = range_collider(r);
+                let (id, owner) = (collider[0].clone(), owner(collider));
+                let links = object(r, owner)[2][0].as_array_mut().unwrap();
+                links.retain(|link| link[0][1] != id);
+                r.as_array_mut().unwrap().retain(|o| o[0] != id);
+            },
+            Some(RADIUS),
+        ),
+        (
+            "two colliders",
+            NCBOW,
+            &|r| {
+                let mut extra = range_collider(r).clone();
+                let owner = owner(&mut extra);
+                add(r, extra, 1, owner);
+            },
+            Some(RADIUS),
+        ),
+        (
+            "a collider below",
+            NCBOW,
+            &|r| {
+                let collider = range_collider(r).clone();
+                let parent = transform(r, CIRCLE);
+                let mut child = parent.clone();
+                field(parent, "m_Children")
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!([0, 2]));
+                let parent = parent[0].clone();
+                let host = owner(&mut child);
+                let mut host = object(r, host).clone();
+                (host[0], host[2][0]) = (json!(1), json!([]));
+                *field(&mut child, "m_Father") = json!([0, parent]);
+                r.as_array_mut().unwrap().push(host);
+                add(r, child, 2, 1);
+                add(r, collider, 3, 1);
+            },
+            Some(RADIUS),
+        ),
+        (
+            "a collider beside boxes",
+            RANG,
+            &|r| {
+                let owner = owner(component(r, BOX));
+                let circle = range_collider(&mut record("enemy", NCBOW)).clone();
+                add(r, circle, 1, owner);
+            },
+            Some("_attackTrigger.Collider2D"),
+        ),
+        (
+            "two ranges",
+            RANG,
+            &|r| second(r, BOX, "Torappu.Battle.GlobalRange"),
+            Some("_attackTrigger.range"),
+        ),
+        (
+            "a flag of 2",
+            NCBOW,
+            &|r| scaled(r, 2, "3f800000"),
+            Some("_attackTrigger._scaleble"),
+        ),
+        // As eight admitted enemies have it.
+        (
+            "a unit collider",
+            NCBOW,
+            &|r| scaled(r, 1, "3f800000"),
+            None,
+        ),
+    ]);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_trigger_and_an_ability_must_awake_with_the_prefab() {
+    const SHOOT: &str = "Torappu.Battle.Abilities.RangedAttack";
+    let wrong = unexpected(&[
+        (
+            "trigger",
+            NCBOW,
+            &|r| switch_off(r, TRIGGER),
+            Some("_attackTrigger.m_IsActive"),
+        ),
+        (
+            "ability",
+            NCBOW,
+            &|r| switch_off(r, SHOOT),
+            Some("_attack.m_IsActive"),
+        ),
+        // The modes are initialized before the first one switches its object on (2BCA488, 2BCA4F4).
+        (
+            "mode",
+            NCBOW,
+            &|r| switch_off(r, "Torappu.Battle.UnitMode"),
+            Some("_combat.m_IsActive"),
+        ),
+        // The pool spawns the root active.
+        (
+            "root",
+            RANG,
+            &|r| switch_off(r, "Torappu.Battle.Character"),
+            None,
+        ),
+    ]);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    // A trigger that awoke works on below the object of another mode, which is off then.
+    let mut r = record("character", BUBBLE);
+    let modes = PREFABS.modes(BUBBLE).unwrap();
+    let ids = modes
+        .iter()
+        .map(|m| (m.path_id, m.attack.as_ref().unwrap().path_id));
+    let [_, (second, attack)] = ids.collect::<Vec<_>>()[..] else {
+        panic!("bubble has two modes");
+    };
+    let trigger = field(mode0(&mut r), "_attackTrigger").clone();
+    let mode = object(&mut r, second);
+    *field(mode, "_attackTrigger") = trigger;
+    *field(mode, "_animatorHooker") = json!([0, 0]);
+    *field(object(&mut r, attack), "_animKey") = json!("Attack");
+    let (_export, prefabs) = edited(&[NCBOW], "character", BUBBLE, &r);
+    let member = crate::slots::input(&[(BUBBLE, 1, (1, 1), 2)])
+        .squad
+        .remove(0);
+    let unit = common::MIRROR
+        .assemble(&prefabs, UnitRef::Member(&member))
+        .unwrap();
+    let reason = unit.modes[1].unsupported.as_ref().map(|e| e.to_string());
+    assert_eq!(reason, None);
 }
 
 #[test]
