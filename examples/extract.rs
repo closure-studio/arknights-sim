@@ -46,8 +46,23 @@ const RUNS: &[(&str, usize, &[&str])] = &[
     ("71-p54c", 0, &["main_00-01"]),
     // Its battles before are of operators that prefab_data does not have.
     ("80-p55", 2, &["main_01-01"]),
+    (
+        "92-p56a",
+        0,
+        &[
+            "wk_armor_2",
+            "wk_armor_2",
+            "wk_armor_2",
+            "main_01-01",
+            "main_01-01",
+            "wk_armor_3",
+        ],
+    ),
     ("93-p56b", 0, &["main_01-01", "main_00-04"]),
     ("93-p56b", 3, &["main_01-01", "main_01-01"]),
+    // Those between are of a module or of operators that no run executes.
+    ("94-p56c", 0, &["main_04-02"]),
+    ("94-p56c", 4, &["wk_armor_2"]),
 ];
 
 /// No reference: the simulator does not have the order in which an aura of it enters two operators in
@@ -122,6 +137,7 @@ const KINDS: &[&str] = &[
     "sp52",
     "add54",
     "mark54",
+    "node56",
     "replace55",
     "rng",
     "spotStun",
@@ -856,6 +872,8 @@ fn merged<'a>(b: &'a Battle, kinds: &[&str], in_battle: impl Fn(&Row) -> bool) -
 struct SkillCast<'a> {
     slot: &'a Row,
     ability: u32,
+    /// Whether it is an ActiveBuffAbility, which puts a buff on its unit, or else an attack.
+    buffs: bool,
     paid: bool,
     /// Of the buff that it put on its unit.
     lifetime: Option<i64>,
@@ -866,7 +884,7 @@ fn unexplained(row: &Row) -> Box<dyn Error> {
     let kind = row.0.get(MODIFIED).unwrap_or(&Value::Null);
     row.error(format_args!(
         "target type {kind}, expected HP (0), or the SP (1) that a unit pays once when its \
-         ActiveBuffAbility is cast or its attack replaced"
+         skill is cast or its attack replaced"
     ))
 }
 
@@ -888,6 +906,7 @@ impl<'a> UnitSkill<'a> {
         let cast = SkillCast {
             slot: row,
             ability,
+            buffs: row.str(10)? == "ActiveBuffAbility",
             paid: false,
             lifetime: None,
         };
@@ -919,6 +938,12 @@ impl<'a> UnitSkill<'a> {
         self.casting.0 == ability && self.casting.1 > 0
     }
 
+    /// Whether the attack of its skill is that ability.
+    fn strikes(&self, ability: u32) -> bool {
+        let cast = self.cast.as_ref();
+        cast.is_some_and(|cast| cast.ability == ability && !cast.buffs)
+    }
+
     fn end(&mut self, row: &Row, uid: u32, ability: u32, replacing: &HashSet<u32>) -> Result<()> {
         if self.casts(ability) {
             self.casting.1 -= 1;
@@ -929,6 +954,10 @@ impl<'a> UnitSkill<'a> {
             let message = format!("ability {ability} of uid {uid} ends without a cast");
             return Err(row.error(message));
         };
+        if !skill.buffs {
+            let message = format!("ability {ability} of uid {uid} ends without a payment");
+            return row.check(skill.paid, message);
+        }
         // Its timer starts with the lifetime of the buff (268DEDC) and has run for an update, unless
         // that update has cut the cast.
         let left: i64 = row.str(9)?.parse()?;
@@ -1011,9 +1040,13 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
     let mut replacing = HashSet::new();
     for row in merged(b, &kinds, in_battle) {
         match row.kind() {
-            "castSlot" if row.str(10)? == "ActiveBuffAbility" => {
+            // An ability in no slot is that of a skill. The attack of a replacement has a row `cast`.
+            "castSlot" if *row.get(9)? == json!([]) => {
                 let (uid, ability) = (row.num(5)?, row.num(7)?);
-                units.entry(uid).or_default().cast_slot(row, uid, ability)?;
+                let classes = ["ActiveBuffAbility", "MeleeAttack", "RangedAttack"];
+                if classes.contains(&row.str(10)?) && !replacing.contains(&ability) {
+                    units.entry(uid).or_default().cast_slot(row, uid, ability)?;
+                }
             }
             "cast" => {
                 let (ability, uid) = (row.num(5)?, row.num(7)?);
@@ -1022,8 +1055,9 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             }
             "effect" => {
                 let (ability, uid): (u32, u32) = (row.num(5)?, row.num(6)?);
+                let unit = units.entry(uid).or_default();
                 row.check(
-                    units.entry(uid).or_default().casts(ability),
+                    unit.casts(ability) || unit.strikes(ability),
                     format_args!("ability {ability} of uid {uid} takes effect without a cast"),
                 )?;
             }
@@ -1078,10 +1112,11 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
 }
 
 /// The buffs, numbered within the battle. The start of one can bring others, whose rows come before
-/// its own. One goes with its first `mark54`; the finish of one that is over marks it again.
+/// its own. One goes with its first `mark54`; the finish of one that is over marks it again. The one
+/// that pushes takes a number too, but ends in its start and never gets a row `add54`.
 fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records> {
     let mut records = Vec::new();
-    // The unit of each buff, until it ends.
+    // The unit of each buff, until it ends. None has one that pushes.
     let mut targets = HashMap::new();
     // The numbers that a row has passed over, which come in the same call.
     let mut starting: Vec<(u32, &Row)> = Vec::new();
@@ -1090,13 +1125,16 @@ fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
         let expected = b.buffs + buff;
         Err::<(), _>(by.error(format_args!("buff {native}, expected {expected}")))
     };
-    for row in merged(b, &["add54", "mark54"], in_battle) {
+    for row in merged(b, &["add54", "mark54", "node56"], in_battle) {
         let late = starting.first().filter(|(_, by)| by.at() != row.at());
         late.map_or(Ok(()), missing)?;
-        let native: u32 = row.num(5)?;
+        let pushes = row.kind() == "node56";
+        if pushes && row.str(5)? != "Knockback" {
+            continue;
+        }
+        let native: u32 = row.num(if pushes { 8 } else { 5 })?;
         let buff = native.wrapping_sub(b.buffs);
-        if row.kind() == "add54" {
-            let uid = row.num(6)?;
+        if row.kind() != "mark54" {
             let next = (targets.len() + starting.len()) as u32 + 1;
             if let Some(place) = starting.iter().position(|&(other, _)| other == buff) {
                 starting.remove(place);
@@ -1108,6 +1146,11 @@ fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
                 )?;
                 starting.extend((next..buff).map(|other| (other, row)));
             }
+            if pushes {
+                targets.insert(buff, None);
+                continue;
+            }
+            let uid = row.num(6)?;
             targets.insert(buff, Some(uid));
             records.push(row.record(Event::BuffOn {
                 uid,
@@ -2129,6 +2172,21 @@ mod tests {
             error.contains("seq 942403 add54: buff 22, expected 21"),
             "{error}"
         );
+    }
+
+    /// 92-p56a battle 0, F1428: buff 2 pushes, and 3 stuns.
+    #[test]
+    fn a_buff_that_pushes_takes_a_number_and_leaves_no_record() {
+        let push = r#"[125369,0,1428,7,"node56","Knockback",9,8,1,12,[0,0,"0","0",0,0],[]]"#;
+        let ends = r#"[125381,0,1428,7,"mark54",1,"0"]"#;
+        let stun =
+            r#"[125386,0,1428,7,"add54",2,8,9,"stun","stun","10737418240","10737418240",1,9]"#;
+        assert_eq!(
+            projected(1428, &[push, ends, stun]).unwrap(),
+            "F 1428\n7 buff_on 8 2 9 stun\n"
+        );
+        refused(&[stun], "seq 125386 add54: buff 2, expected 1");
+        refused(&[ends, stun], "seq 125381 mark54: buff 1 without add54");
     }
 
     /// 93-p56b battle 3, F1231: the start of 145 brings 146, whose row comes first. 146 has no end and

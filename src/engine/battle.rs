@@ -35,9 +35,12 @@ mod skill_tests;
 #[cfg(test)]
 mod talent_tests;
 #[cfg(test)]
+mod target_tests;
+#[cfg(test)]
 mod trait_tests;
 pub use buff::{BuffError, BuffId};
 use lifecycle::Reason;
+pub(crate) use push::{FORCES, ZERO_INDEX};
 
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.
 pub(crate) const FIXED_DELTA_TIME_FP: Fp = Fp::from_float(f32::from_bits(0x3D08_8880));

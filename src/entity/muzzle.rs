@@ -12,7 +12,9 @@ pub(crate) struct Graphic {
 }
 impl Graphic {
     pub fn point(&self, [x, y]: [f32; 2], left: bool) -> [f32; 3] {
+        // SpineAnimator.DoUpdateFaceSign (26B0B58-BBC) also mirrors x of the FaceSwitcher.
         let [ox, oy, oz] = self.offset;
+        let ox = if left { -ox } else { ox };
         // FlipSkeletonAnimation (26B0CA4): -sin(180° in f32) is not zero.
         let (x, z) = if left { (-x, 8.742278e-8 * x) } else { (x, 0.) };
         let (x, y, z) = (x * self.scale, y * self.scale, z * self.scale);

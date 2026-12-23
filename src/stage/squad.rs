@@ -5,6 +5,7 @@ use super::parameters::{
     keyframes, write,
 };
 use super::read::{Field, Result, json, unsupported};
+use super::skill::Hits;
 use super::talent::{ActiveTalent, Passive, Talents, Templates};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
 use crate::engine::{Fp, Panel};
@@ -79,8 +80,8 @@ pub(crate) struct Operator {
     pub skill: Option<Skill>,
     /// What its talents do from each deployment on, in this order.
     pub talents: Vec<ActiveTalent>,
-    /// What its trait puts on it once it is on the field.
-    pub trait_buffs: Vec<Passive>,
+    /// What its common abilities and then its trait put on it, once it is on the field.
+    pub passives: Vec<Passive>,
     /// What share of the price it paid a withdrawal gives back.
     pub refund: f32,
     /// Whether it takes one of the `characterLimit` places and needs a free one.
@@ -206,14 +207,15 @@ fn executes(m: &Member, combat: &Combat, mode: usize, user: &str, file: &Path) -
     Err(m.reject(file, &field, "require a mode that a run executes"))
 }
 
-/// `cast` as the member casts it in a battle, with the buff that comes `after` it: its mode is one
-/// of `combat`, to which its attack is added.
+/// `cast` as the member casts it in a battle, with the buff that comes `after` it and those of its
+/// `hits`: its mode is one of `combat`, to which its attack is added. `reach` finds the range of the
+/// member without a range of its own.
 fn casting(
     m: &Member,
     cast: SkillCast,
-    after: Option<Buff>,
+    (after, hits): (Option<Buff>, Hits),
     p: &PrefabData,
-    reach: impl Fn(&str) -> Result<Reach>,
+    reach: impl Fn(Option<&str>) -> Result<Reach>,
     combat: &mut Combat,
     file: &Path,
 ) -> Result<Casting> {
@@ -229,9 +231,8 @@ fn casting(
             scale,
             range_id,
         } => {
-            let reach = range_id.as_deref().map(reach).transpose()?;
-            let attack = p.skill_attack(&m.character, &prefab, scale, reach, combat)?;
-            Ok(Casting::Attack(attack))
+            let reach = reach(range_id.as_deref())?;
+            p.skill_attack(&m.character, &prefab, scale, hits, reach, combat)
         }
     }
 }
@@ -254,11 +255,11 @@ fn operator(
             | ("PIONEER", "charger")
             | ("SNIPER", "fastshot")
             | ("TANK", "guardian" | "protector")
-            | ("WARRIOR", "fearless")
+            | ("WARRIOR", "centurion" | "fearless")
     ) {
         return Err(fail(
             "profession",
-            "require charger, corecaster, fastshot, fearless, guardian or protector",
+            "require centurion, charger, corecaster, fastshot, fearless, guardian or protector",
         ));
     }
     let a = attributes_at(m, &row, battle_phases);
@@ -275,8 +276,10 @@ fn operator(
     if m.favor < 0 {
         return Err(fail("favor", "require nonnegative trust points"));
     }
-    let reach = |range: &str| -> Result<Reach> {
-        let tiles = ranges[range]["grids"].as_array().filter(|v| !v.is_empty());
+    let reach = |range: Option<&str>| -> Result<Reach> {
+        let tiles = ranges[range.unwrap_or(own)]["grids"]
+            .as_array()
+            .filter(|v| !v.is_empty());
         let tiles = tiles.ok_or_else(|| fail("rangeId", "require nonempty grids"))?;
         let tile = |g: &Value| {
             Ok((
@@ -287,7 +290,7 @@ fn operator(
         Ok(Reach::Tiles(tiles.iter().map(tile).collect::<Result<_>>()?))
     };
     let ranges = unit.modes.iter().map(|m| m.range_id.as_deref());
-    let reaches = ranges.map(|id| reach(id.unwrap_or(own)));
+    let reaches = ranges.map(reach);
     let reaches = reaches.collect::<Result<Vec<_>>>()?;
     let mut combat = p.combat(
         &m.character,
@@ -295,14 +298,15 @@ fn operator(
         |mode| Some(reaches[mode].clone()),
         |mode, _: &_| check_slots(m, &unit.modes, mode, file),
     )?;
-    let talents = Talents::read(p, m, &unit, reach, templates, file)?;
+    let talents = Talents::read(p, m, &unit, |id| reach(Some(id)), templates, file)?;
     executes(m, &combat, talents.default_mode, "default", file)?;
     combat.default_mode = talents.default_mode;
     let mut panel = panel(a);
     let skill = unit.skill.map(|SkillConfig { sp, cast }| {
         let slot = Panel::SP_RECOVERY_PER_SEC;
         panel.0[slot] = Panel::clamp(slot, sp.rate()).raw_value();
-        let cast = casting(m, cast, unit.after, p, reach, &mut combat, file)?;
+        let buffs = (unit.after, unit.hits);
+        let cast = casting(m, cast, buffs, p, reach, &mut combat, file)?;
         Ok(Skill::new(sp, cast, &panel))
     });
     let skill = skill.transpose()?;
@@ -318,7 +322,7 @@ fn operator(
         born: Fp::from(1),
         skill,
         talents: talents.active,
-        trait_buffs: talents.trait_buffs,
+        passives: talents.passives,
         refund: p.refund(&m.character),
         occupies,
         buildable,
@@ -394,7 +398,11 @@ fn request(
         1 => Command::Withdraw,
         2 if matches!(
             &squad[index].skill,
-            Some(Skill { cast: Casting::Buff(cast), .. }) if !cast.config.automatic
+            Some(Skill { cast, .. }) if match cast {
+                Casting::Buff(cast) => !cast.config.automatic,
+                Casting::Attack(_) => false,
+                Casting::Strike(_) => true,
+            }
         ) =>
         {
             Command::Skill

@@ -5,6 +5,7 @@ use super::parameters::{
 };
 use super::prefab::{Ability, PrefabData, SkillPrefab, Talent, UnitAbility, UnitMode};
 use super::read::Result;
+use super::skill::Hits;
 use super::{GameData, LoadError, Member, SkillConfig};
 use crate::engine::{Buff, Fp};
 use std::sync::Arc;
@@ -81,11 +82,12 @@ pub struct Assembly<'a> {
     pub skill: Option<SkillConfig>,
     /// What BuffAfterAffecting puts on the unit after the effect of each cast of `skill`.
     pub(super) after: Option<Buff>,
+    pub(super) hits: Hits,
     /// In `_modes` order; empty without a usable unit prefab.
     pub modes: Vec<AssembledMode<'a>>,
     pub talents: Vec<AssembledTalent<'a>>,
     /// Abilities of the unit outside its modes. Each keeps every mode unsupported, unless it is the
-    /// `_traitAbility` of an operator that a run executes.
+    /// `_traitAbility` or a common ability of an operator that a run executes.
     pub abilities: &'a [UnitAbility],
     /// Every missing resource, unsupported setting and parameter without a receiver, by location.
     pub unresolved: Vec<LoadError>,
@@ -225,10 +227,14 @@ impl<'a> Assembly<'a> {
             })
         });
         let config = config.transpose().map_err(|e| unresolved.push(e));
-        let (skill, after) = config.unwrap_or(None).unzip();
+        let config = config.unwrap_or(None);
+        let (skill, after, hits) = config.map_or_else(Default::default, |(skill, after, hits)| {
+            (Some(skill), after, hits)
+        });
         Self {
             skill,
-            after: after.flatten(),
+            after,
+            hits,
             ..Self::new(
                 prefabs,
                 &m.character,
@@ -280,6 +286,7 @@ impl<'a> Assembly<'a> {
                     parameters,
                     skill: None,
                     after: None,
+                    hits: Vec::new(),
                     modes: Vec::new(),
                     talents: Vec::new(),
                     abilities: &[],
@@ -345,6 +352,7 @@ impl<'a> Assembly<'a> {
             parameters,
             skill: None,
             after: None,
+            hits: Vec::new(),
             modes,
             talents: talents.collect(),
             abilities: &graph.abilities,

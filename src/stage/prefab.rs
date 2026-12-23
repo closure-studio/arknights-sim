@@ -129,7 +129,9 @@ mod talent;
 use combat::FighterData;
 pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
-pub(in crate::stage) use skill::{AttackSkill, Broken, Change, SkillKind, SkillPrefab, Template};
+pub(in crate::stage) use skill::{
+    AttackSkill, Broken, Change, HitPrefab, PUSH, SkillKind, SkillPrefab, Start, Template,
+};
 pub(in crate::stage) use talent::{ModulePart, PassivePrefab, TalentPrefab};
 impl PrefabData {
     pub fn open(dir: &Path) -> Result<Self> {
@@ -358,6 +360,12 @@ impl PrefabData {
 
     pub(super) fn skill(&self, key: &str) -> Option<&SkillPrefab> {
         self.skills.get(key)
+    }
+
+    /// What the common abilities of an operator put on it at each deployment, in order. Only for one
+    /// that [`Self::combat`] accepts.
+    pub(super) fn commons(&self, character: &str) -> &[PassivePrefab] {
+        &self.fighters[character].commons
     }
 
     /// What the prefab says of the talents of an operator, in the order of `Graph::talents`.

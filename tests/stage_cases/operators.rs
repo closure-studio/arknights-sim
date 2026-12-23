@@ -354,10 +354,7 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
     };
     let (table, skills) = (read(CHARS), read(SKILLS));
     let cases: [(&str, &[&str]); 13] = [
-        (
-            CROISSANT,
-            &["", "", "", "Torappu.Battle.Abilities.MeleeAttack"],
-        ),
+        (CROISSANT, &[""; 4]),
         (RANG, &[""; 2]),
         (SPOT, &[""; 3]),
         (
@@ -369,17 +366,9 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
                 "skchr_bubble_2 Torappu.Battle.Abilities.ThreePartChannelingAnimation",
             ],
         ),
-        ("char_143_ghost", &["profession"; 4]),
-        ("char_281_popka", &["profession"; 3]),
-        (
-            "char_126_shotst",
-            &[
-                "mountPoints",
-                "mountPoints",
-                "RangedAttack._activeBuffs",
-                "RangedAttack: require only an ActiveBuffAbility",
-            ],
-        ),
+        ("char_143_ghost", &[""; 4]),
+        ("char_281_popka", &[""; 3]),
+        ("char_126_shotst", &[""; 4]),
         ("char_500_noirc", &[""; 2]),
         (
             MATOIMARU,

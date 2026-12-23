@@ -21,7 +21,7 @@ const FLAGS: &[(&str, i32)] = &[
     ("_scaleCertainKeyFlag", 0),
     ("_scaleCertainMode", 0),
 ];
-const ABILITY: &[(&str, i32)] = &[
+pub(super) const ABILITY: &[(&str, i32)] = &[
     ("_interruptAbilityOnDetach", 0),
     ("_ignoreIfOwnerDead", 0),
     ("_forceAsDmgOrHealAbility", 0),
@@ -106,7 +106,7 @@ pub(super) fn trait_buffs(h: &Hierarchy<'_>, ability: &Component<'_>) -> ModuleP
 }
 
 /// What every ability of a talent or a trait must have.
-fn basic(ability: &Component<'_>) -> std::result::Result<(), Problem> {
+pub(super) fn basic(ability: &Component<'_>) -> std::result::Result<(), Problem> {
     ability.data.flags(ABILITY)?;
     ability.data.unset(&["_selector", "_overrideSignalId"])
 }
@@ -216,7 +216,10 @@ impl TalentPrefab {
 
 impl PassivePrefab {
     /// Of a talent below `mode`: those come and go within a switch, where no attribute may follow.
-    fn passive(d: &Slot<'_, '_>, mode: Option<usize>) -> std::result::Result<Self, Problem> {
+    pub(super) fn passive(
+        d: &Slot<'_, '_>,
+        mode: Option<usize>,
+    ) -> std::result::Result<Self, Problem> {
         let this = Self::read(d, 2)?;
         if mode.is_some() && !this.buff.modifiers.is_empty() {
             let rule = "require none on a talent below the object of a mode";

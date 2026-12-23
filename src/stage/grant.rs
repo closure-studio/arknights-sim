@@ -29,6 +29,10 @@ enum Rank {
 /// A buff that an operator can give in a battle.
 pub(super) struct Grant {
     key: String,
+    /// `independentCharacterSource`: the card of the source is a part of the native key (273FB18,
+    /// 273FDD8). So the buffs of two operators never share it, nor does one without this flag. A run
+    /// knows only `key`, so it must not meet such another buff.
+    pub independent: bool,
     holder: Holder,
     rank: Rank,
     /// The row that it comes from.
@@ -39,18 +43,20 @@ impl Grant {
     pub fn skill(buff: &Buff, source: String) -> Self {
         Self {
             key: buff.key.clone(),
+            independent: false,
             holder: Holder::Own,
             rank: Rank::Skill,
             source,
         }
     }
 
-    pub fn talent(buff: &Buff, grouped: bool, holder: Holder, source: String) -> Self {
+    pub fn new(buff: &Buff, grouped: bool, holder: Holder, source: String) -> Self {
         let sums = |m: &&Modifier| m.operation != Operation::FinalScaler;
         let values = buff.modifiers.iter().filter(sums).map(|m| m.value);
         let sum = values.fold(Fp::from(0), |sum, value| sum + value);
         Self {
             key: buff.key.clone(),
+            independent: false,
             holder,
             rank: if grouped {
                 Rank::Grouped(sum)
@@ -87,6 +93,12 @@ impl<'a> Grants<'a> {
                 let rule = match (&known.rank, &grant.rank) {
                     (Rank::Skill, _) | (_, Rank::Skill) => {
                         "require another key than the skill of the operator"
+                    }
+                    (Rank::Grouped(_), Rank::Grouped(_))
+                        if known.independent != grant.independent
+                            || known.independent && other.card != m.card =>
+                    {
+                        "require one value of independentCharacterSource and, if it is 1, one source"
                     }
                     (Rank::Grouped(one), Rank::Grouped(another)) if one != another => {
                         "require one priority for the buffs with one key on a unit"

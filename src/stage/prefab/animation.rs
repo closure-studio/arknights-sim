@@ -14,7 +14,8 @@ pub(super) struct Animations {
     mixes: bool,
     /// The faces whose events the bake record must hold; `None` without a record.
     pub(super) faces: Option<&'static [&'static str]>,
-    pub(super) hit: Option<[f32; 2]>,
+    /// The one point of the front, then that of the back.
+    pub(super) hit: Option<[[f32; 2]; 2]>,
 }
 struct Row {
     /// The animation, and whether it runs without loop at speed 1. `None` if the row is malformed,
@@ -30,6 +31,8 @@ pub(super) struct ClipData {
     pub(super) event: Option<f32>,
     /// The faces with events.
     faces: BTreeSet<String>,
+    /// The faces that have it: each clip of a face has a hit mount point.
+    shown: BTreeSet<String>,
     /// By face; `None` is a malformed track.
     muzzle: BTreeMap<String, Option<Arc<Track>>>,
 }
@@ -48,6 +51,13 @@ pub(super) fn valid_start(file: &Path, v: &Value) -> bool {
     let starts = clips(file, v).filter(|&(name, _)| name == "Start");
     let mut starts = starts.map(|(_, time)| time);
     matches!((starts.next(), starts.next()), (Some(Some(_)), None))
+}
+
+impl ClipData {
+    /// Whether only the front of an operator has it.
+    pub(super) fn front(&self) -> bool {
+        self.shown.iter().eq(["Front"])
+    }
 }
 
 impl Animations {
@@ -92,7 +102,14 @@ impl Animations {
         let has = |key: &&&str| self.rows.contains_key(**key);
         let mut played = ["Idle", "Die"].iter().chain(optional.iter().filter(has));
         let rule = "require one _animations row whose clip has no events on a unit that attacks";
-        let bad = played.find(|key| !self.eventless(key));
+        if let Some(&key) = played.find(|key| !self.eventless(key)) {
+            return Err((key, rule));
+        }
+        // STUN and DEAD turn an operator to the front, which happens only for such a clip.
+        let back = |key: &&&str| self.plays(key).is_some_and(|(clip, _)| !clip.front());
+        let turns = ["Die", "Stun"];
+        let bad = turns.iter().find(|key| operator && back(key));
+        let rule = "require a clip that only the front of an operator has";
         bad.map_or(Ok(()), |&key| Err((key, rule)))
     }
     /// An ability without a clip waits for OnAttack while Idle runs (2B94CA8), which must not have
@@ -121,6 +138,7 @@ impl Animations {
         };
         let clip = &self.clips[name];
         let incomplete = self.faces.is_some_and(|faces| {
+            let faces = if clip.front() { &["Front"] } else { faces };
             clip.faces.len() != faces.len() || !faces.iter().all(|&face| clip.faces.contains(face))
         });
         let late = clip.event.zip(clip.duration).is_some_and(|(e, d)| e > d);
@@ -235,14 +253,25 @@ impl Animations {
             Some((interval, (0..len).map(sample).collect::<Option<_>>()?))
         };
         let rows = || v["mountPoints"].as_array().into_iter().flatten();
-        // Being hit must not depend on an animation: every track holds the same single point.
-        let mut hits = rows().filter(|m| m[2] == 1).map(|m| match track(m)?.1[..] {
-            [point] => Some(point),
+        // Being hit must not depend on an animation: every track of a face holds the same single
+        // point.
+        let hit = |face: &str| {
+            let hits = rows().filter(|m| m[2] == 1 && m[0] == face);
+            let mut hits = hits.map(|m| match track(m)?.1[..] {
+                [point] => Some(point),
+                _ => None,
+            });
+            let first = hits.next()??;
+            hits.all(|p| p == Some(first)).then_some(first)
+        };
+        self.hit = match self.faces {
+            Some([front, back]) => hit(front).zip(hit(back)).map(<[_; 2]>::from),
+            Some([only]) => hit(only).map(|point| [point; 2]),
             _ => None,
-        });
-        self.hit = hits.next().flatten();
-        if hits.any(|p| p != self.hit) {
-            self.hit = None;
+        };
+        for m in rows().filter(|m| m[2] == 1) {
+            let [face, name] = [0, 1].map(|i| m[i].as_str().unwrap_or_default());
+            self.clip_mut(name).shown.insert(face.into());
         }
         for m in rows().filter(|m| m[2] == 2) {
             let [face, name] = [0, 1].map(|i| m[i].as_str().unwrap_or_default());

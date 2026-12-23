@@ -3,6 +3,7 @@ use super::ability::{
     TriggerId,
 };
 use super::buff::{Buffs, Endure, Flag};
+use super::muzzle::Graphic;
 use super::skill::Skill;
 use crate::engine::{BuffId, Fp, InstanceId, PlayerSide, Timer};
 use crate::math::{EPS, Vec2, norm};
@@ -103,7 +104,9 @@ impl Panel {
 #[derive(Clone, Copy)]
 pub(crate) struct Body {
     pub radius: f32,
-    pub hit: [f32; 3],
+    pub graphic: Graphic,
+    /// The baked mount point where shots arrive: that of the front, then that of the back.
+    pub hit: [[f32; 2]; 2],
 }
 /// What the prefab configures for combat.
 #[derive(Clone)]
@@ -115,6 +118,8 @@ pub(crate) struct Combat {
     pub modes: Vec<ModeEntry>,
     /// `defaultModeIndex` 2B5A710, the entry that a unit starts in.
     pub default_mode: usize,
+    /// The attack of a CastSkill, which is attached in every mode.
+    pub strike: Option<AbilityId>,
     /// The side its graphic faces until it is turned.
     pub left: bool,
 }
@@ -176,6 +181,8 @@ pub(crate) struct Unit {
     pub default_mode: usize,
     /// Character +3E0: the attack of the skill that stands in for the one of the mode.
     pub replacement: Option<Replacement>,
+    /// As [`Combat::strike`].
+    pub strike: Option<AbilityId>,
     pub buffs: Buffs,
     /// The buff that has just taken a lethal change, until `BattleController::settle_zero` has seen
     /// it, by its UID.
@@ -337,13 +344,14 @@ impl Unit {
         side: BattleSide,
         combat: Option<Combat>,
     ) -> Self {
-        let (body, abilities, triggers, modes, mode, left) = match combat {
+        let (body, abilities, triggers, modes, mode, strike, left) = match combat {
             Some(c) => (
                 Some(c.body),
                 c.abilities,
                 c.triggers,
                 c.modes,
                 c.default_mode,
+                c.strike,
                 c.left,
             ),
             None => {
@@ -351,7 +359,7 @@ impl Unit {
                     path_id: 0,
                     slots: Ok(Mode::default()),
                 };
-                (None, vec![], vec![], vec![empty], 0, false)
+                (None, vec![], vec![], vec![empty], 0, None, false)
             }
         };
         let abilities = abilities.into_iter();
@@ -373,6 +381,7 @@ impl Unit {
             mode,
             default_mode: mode,
             replacement: None,
+            strike,
             buffs: Buffs::default(),
             endured: None,
             stun_immune: false,
@@ -404,7 +413,10 @@ impl Unit {
     /// Every ability that counts down and follows the attack time.
     pub fn attached(&self) -> impl Iterator<Item = AbilityId> + use<> {
         let replacement = self.replacement.map(|by| by.ability);
-        self.slots().abilities().chain(replacement)
+        self.slots()
+            .abilities()
+            .chain(replacement)
+            .chain(self.strike)
     }
     /// Character.attack and attackTrigger 2B5B4F4: those of the replacement, if there is one. Without
     /// a trigger of its own it takes the target of the other.
@@ -620,6 +632,15 @@ impl Character {
             0 => self.unit.back = true,
             1 | 3 if !full => (),
             _ => self.unit.back = false,
+        }
+    }
+
+    /// PlayAnimationInternal 26A62DC-63F4 for an animation that the back does not have: the forced
+    /// Entity.FaceToFront 27B64AC, which leans to the side that shows.
+    pub fn show_front(&mut self) {
+        if self.unit.back {
+            let side = if self.unit.left { -0.5 } else { 0.5 };
+            self.face((side, -1.), true);
         }
     }
 

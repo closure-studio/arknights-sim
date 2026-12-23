@@ -5,7 +5,7 @@ use crate::engine::{
 };
 use crate::entity::{
     Ability, AbilityId, Cancel, Cast, Character, Content, DamageType, Effect, Hit, HitBuff,
-    Playback, Playing, TriggerId,
+    Playback, Playing, Selector, TriggerId,
 };
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -15,6 +15,15 @@ pub(super) enum End {
     Normal = 0,
     Owner = 1,
     Lost = 3,
+}
+
+/// Whom a cast reaches (`_selectTargetTiming`).
+#[derive(Clone)]
+pub(super) enum Aim {
+    /// AT_BEGINING: those that it was cast on. It is lost without any of them.
+    Chosen(Vec<ObjectPtr>),
+    /// BEFORE_SPELL_START: those that this finds when the event comes, if any (`_allowNoTarget`).
+    AtEvent(Selector),
 }
 
 fn due(in_frames: &mut u8) -> bool {
@@ -70,7 +79,7 @@ impl BattleController {
         let e = self.enemy(id);
         let searches = e.state() == Some(EnemyState::Move) && e.blocker.is_none();
         let attack = searches.then(|| self.find_attack(id)).flatten();
-        let attack = attack.and_then(|(ability, target)| Some((ability, target?)));
+        let attack = attack.filter(|(_, targets)| !targets.is_empty());
         let (now, dt) = (self.fixed_play_time(), self.delta_play_time_fp());
         let (stage, enemy) = self.stage_and_enemy(id);
         let beside = enemy.beside_highland(&stage.map);
@@ -89,8 +98,8 @@ impl BattleController {
             // OnCollideWithHighLand 276D82C, which no buff here listens to.
             self.finish_buffs(id);
         }
-        if let Some((ability, target)) = attack {
-            self.cast(id, ability, target, true);
+        if let Some((ability, targets)) = attack {
+            self.cast(id, ability, targets, true);
         } else {
             let entered = transition.map(|(_, to)| to) == Some(EnemyState::Combat as i32);
             self.act(id, entered);
@@ -161,21 +170,22 @@ impl BattleController {
             });
         }
     }
-    /// The attack, if its ability is ready (AttackWrapper.get_isValid 2B9DF58), with the target
-    /// that its trigger finds.
-    fn find_attack(&mut self, id: InstanceId) -> Option<(AbilityId, Option<InstanceId>)> {
+    /// The attack, if its ability is ready (AttackWrapper.get_isValid 2B9DF58), with the targets
+    /// that its trigger finds. An ability that chooses its own as it is cast (2693EAC) does it with
+    /// the same selector, which loading checks, so they are the same.
+    fn find_attack(&mut self, id: InstanceId) -> Option<(AbilityId, Vec<InstanceId>)> {
         let frame = self.fixed_frame_cnt();
         let (ability, trigger) = self.unit_mut(id).poll_attack(frame)?;
         let selector = |t: TriggerId| &self.unit(id).triggers[t.0].selector;
-        let target = trigger.and_then(|t| self.select(id, selector(t)));
-        Some((ability, target))
+        let targets = trigger.map(|t| self.select(id, selector(t)));
+        Some((ability, targets.unwrap_or_default()))
     }
     /// The state picks a ready ability and its target: an enemy in COMBAT the Combat slot and its
     /// blocker, an operator the Attack slot and the search of its trigger. `entered` marks the tick
     /// that enters COMBAT: only OnEnter passes `firstAttack` (2B94CF8), OnTick and the finish
     /// callback do not (2B95380, 2B9F600).
     fn act(&mut self, id: InstanceId, entered: bool) {
-        let (ability, target, change) = if self.is_enemy(id) {
+        let (ability, targets, change) = if self.is_enemy(id) {
             let e = self.enemy_mut(id);
             // CombatWrapper picks nothing for a stunned enemy (2B9EE04, 27B167C).
             if e.state() != Some(EnemyState::Combat) || e.unit.stunned() {
@@ -185,42 +195,59 @@ impl BattleController {
             let Some(ability) = e.unit.slots().combat.filter(ready) else {
                 return;
             };
-            let target = e.blocker;
-            (ability, target, target.is_none().then(|| e.resume_move()))
+            let targets = Vec::from_iter(e.blocker);
+            let change = targets.is_empty().then(|| e.resume_move());
+            (ability, targets, change)
         } else {
-            let Some((ability, target)) = self.find_attack(id) else {
+            let Some((ability, targets)) = self.find_attack(id) else {
                 return;
             };
             let now = self.fixed_play_time();
-            let change = self.character_mut(id).engage(target.is_some(), now);
-            (ability, target, change)
+            let change = self.character_mut(id).engage(!targets.is_empty(), now);
+            (ability, targets, change)
         };
         if let Some(change) = change {
             self.change_state(id, change);
         }
-        if let Some(target) = target {
-            self.cast(id, ability, target, entered);
+        if !targets.is_empty() {
+            self.cast(id, ability, targets, entered);
         }
     }
-    fn cast(&mut self, id: InstanceId, ability: AbilityId, target: InstanceId, first: bool) {
+    /// An attack on `targets`, of which there is one at least. It turns to the first.
+    fn cast(&mut self, id: InstanceId, ability: AbilityId, targets: Vec<InstanceId>, first: bool) {
         let mode = self.unit(id).mode;
         // Character.OnBeforeAttack 2B6A874 asks the skill first.
-        let (ability, target) = self.before_attack(id, ability, target);
+        let (ability, targets) = self.before_attack(id, ability, targets);
         // OnBeforeAttack 276B3CC, OnAbilityStart 27652D0.
         self.finish_buffs(id);
         // An attack does not start if that has switched the mode (2B736E8). ATTACK stays.
         if self.unit(id).mode != mode {
             return;
         }
-        let uid = self.instance_uid(id);
+        self.face_target(id, targets[0]);
+        let chosen = targets.iter().map(|&target| ObjectPtr::new(self, target));
+        let aim = Aim::Chosen(chosen.collect());
+        self.start_cast(id, ability, aim, first);
+        self.record(Event::Cast {
+            uid: self.instance_uid(id),
+            target: self.instance_uid(targets[0]),
+            cooldown: self.unit(id).abilities[ability.0].cooldown.raw_value(),
+        });
+    }
+    /// AbilityStandard.DoCast 26961C4.
+    pub(super) fn start_cast(
+        &mut self,
+        id: InstanceId,
+        ability: AbilityId,
+        mut aim: Aim,
+        first: bool,
+    ) {
         let a = &mut self.unit_mut(id).abilities[ability.0];
         let Playback {
             period, duration, ..
         } = a.playback;
         a.cooldown = period;
-        self.face_target(id, target);
         let start = self.fixed_play_time();
-        let ptr = ObjectPtr::new(self, target);
         #[derive(Clone, Copy)]
         enum Phase {
             Start,
@@ -240,37 +267,30 @@ impl BattleController {
                 }
                 Phase::Spell => {
                     battle.unit_mut(id).abilities[ability.0].listening = false;
-                    let Some(target) = ptr.lock(battle).filter(|&t| battle.valid_target(t)) else {
-                        battle.end_cast(id, ability, End::Lost);
-                        return Step::Done;
-                    };
-                    // OnAbilitySpellOn 2769688.
+                    // OnBeforeAbilitySpellOn 2768F54 and OnAbilitySpellOn 2769374. If it switches the
+                    // mode, the ability is detached and its targets are gone (268E4A4-CC).
                     battle.finish_buffs(id);
-                    // If that has switched the mode, the ability is detached and its targets are
-                    // gone (268E4A4-CC).
+                    let (targets, needed) = match &mut aim {
+                        Aim::Chosen(targets) => (std::mem::take(targets), true),
+                        // 2696368-9C, before the spell.
+                        Aim::AtEvent(selector) => {
+                            let targets = battle.select(id, selector).into_iter();
+                            let targets = targets.map(|target| ObjectPtr::new(battle, target));
+                            (targets.collect(), false)
+                        }
+                    };
+                    let lost = !battle.reach(id, ability, &targets) && needed;
+                    // OnOutputAttackOrHeal 2695440, for the first spell of a cast (2692534-90).
+                    if !lost {
+                        battle.gain_sp(id, SpSource::Attack);
+                    }
                     if battle.unit(id).abilities[ability.0].cast.is_none() {
                         return Step::Done;
                     }
-                    battle.record(Event::Effect {
-                        uid,
-                        target: battle.instance_uid(target),
-                    });
-                    let unit = battle.unit(id);
-                    let Ability { playback, cast, .. } = &unit.abilities[ability.0];
-                    let motion = playback.motion(cast.unwrap().first);
-                    match motion.and_then(|motion| motion.hit.clone()) {
-                        Some(Hit::Shot(shot)) => {
-                            // Its mount points are those of the last P9.
-                            let time = unit.playing.expect("a shot plays its clip").elapsed;
-                            battle.launch(id, target, shot, time);
-                        }
-                        Some(Hit::Strike(content)) => {
-                            battle.deal(Some(id), target, unit.atk(), &content);
-                        }
-                        None => {}
+                    if lost {
+                        battle.end_cast(id, ability, End::Lost);
+                        return Step::Done;
                     }
-                    // OnOutputAttackOrHeal 2695440, for the first spell of a cast (2692590).
-                    battle.gain_sp(id, SpSource::Attack);
                     phase = Phase::Finish;
                     Step::Child(wait_for_fixed_seconds_fp(
                         duration - (battle.fixed_play_time() - start),
@@ -293,14 +313,46 @@ impl BattleController {
             duration,
         });
         ability.listening = true;
-        if let Some(motion) = ability.playback.motion(first) {
-            unit.playing = Some(Playing::start(motion));
+        let Some(motion) = ability.playback.motion(first) else {
+            return;
+        };
+        let front = motion.front;
+        unit.playing = Some(Playing::start(motion));
+        if front {
+            self.character_mut(id).show_front();
         }
-        self.record(Event::Cast {
-            uid,
-            target: self.instance_uid(target),
-            cooldown: period.raw_value(),
-        });
+    }
+    /// AbilityStandard.DoCastOnTargets 2693824: one after another, each judged when its turn comes,
+    /// wherever it is by then, until the cast has ended. Returns whether there was one.
+    fn reach(&mut self, id: InstanceId, ability: AbilityId, targets: &[ObjectPtr]) -> bool {
+        let mut reached = false;
+        for target in targets {
+            let Ability { playback, cast, .. } = &self.unit(id).abilities[ability.0];
+            let Some(cast) = cast else {
+                break;
+            };
+            let motion = playback.motion(cast.first);
+            let hit = motion.and_then(|motion| motion.hit.clone());
+            let Some(target) = target.lock(self).filter(|&t| self.valid_target(t)) else {
+                continue;
+            };
+            reached = true;
+            self.record(Event::Effect {
+                uid: self.instance_uid(id),
+                target: self.instance_uid(target),
+            });
+            let unit = self.unit(id);
+            match hit {
+                Some(Hit::Shot(shot)) => {
+                    // Its mount points are those of the last P9.
+                    let time = unit.playing.expect("a shot plays its clip").elapsed;
+                    self.launch(id, target, shot, time);
+                }
+                Some(Hit::Strike(content)) => self.deal(Some(id), target, unit.atk(), &content),
+                None => {}
+            }
+        }
+        reached
     }
     /// The unit itself ends its running casts.
     pub(super) fn interrupt(&mut self, id: InstanceId) {
@@ -368,15 +420,19 @@ impl BattleController {
         if reason == End::Lost {
             a.cooldown = Fp::from(0);
         }
-        // Whatever the reason (2B74010-80).
-        if !self.is_enemy(id) {
-            let escape = self.unit(id).abilities[ability.0].escape;
-            self.character_mut(id).escape = self.fixed_play_time() + escape;
-            self.after_attack(id, ability, reason);
-        }
-        // ATTACK.OnTick exits next P3; only COMBAT chains on enemy finish (2B92CCC, 2B9F600).
-        if reason != End::Owner {
-            self.act(id, false);
+        if self.unit(id).strike == Some(ability) {
+            self.leave_skill(id, reason);
+        } else {
+            // Whatever the reason (2B74010-80).
+            if !self.is_enemy(id) {
+                let escape = self.unit(id).abilities[ability.0].escape;
+                self.character_mut(id).escape = self.fixed_play_time() + escape;
+                self.after_attack(id, ability, reason);
+            }
+            // ATTACK.OnTick exits next P3; only COMBAT chains on enemy finish (2B92CCC, 2B9F600).
+            if reason != End::Owner {
+                self.act(id, false);
+            }
         }
         self.record(Event::CastEnd {
             uid: self.instance_uid(id),
@@ -395,9 +451,19 @@ impl BattleController {
         content: &Content,
     ) {
         // The list of the attachments of a source that has left is empty (93-p56b battle 0, F1699).
-        if let Some(provider) = source.filter(|&id| self.on_field(id)) {
-            for HitBuff { buff, effect } in content.buffs.iter().cloned() {
-                self.start_buff(target, Some(provider), buff, effect);
+        let left = source.is_none_or(|id| !self.on_field(id));
+        for hit in content.buffs.iter() {
+            match hit {
+                HitBuff::Push(force) => {
+                    let source = source.expect("a melee attack hits while its unit is there");
+                    // It has a UID all the same (2744184; 92-p56a battle 0, seq 125368-125384).
+                    self.make_buff(target);
+                    self.push(source, target, *force);
+                }
+                HitBuff::Lasting { attached: true, .. } if left => {}
+                HitBuff::Lasting { buff, effect, .. } => {
+                    self.start_buff(target, source, buff.clone(), effect.clone());
+                }
             }
         }
         let atk = source.map_or(atk, |id| self.unit(id).atk());

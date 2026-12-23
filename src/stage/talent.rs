@@ -2,11 +2,11 @@ use super::assembly::{Assembly, Parameters};
 use super::blackboard::Blackboard;
 use super::grant::{Grant, Holder};
 use super::parameters::{MemberParameters, TraitPrefab};
-use super::prefab::{Broken, PassivePrefab, PrefabData};
-use super::read::{self, Result, unsupported};
+use super::prefab::{Broken, PUSH, PassivePrefab, PrefabData};
+use super::read::{self, Field, Result, unsupported};
 use super::skill::{LIFETIME, REMAINING_TIME, modifiers, number};
 use super::{GameData, LoadError, Member, SkillCast};
-use crate::engine::{Attribute, Buff, Fp, Modifier, Operation};
+use crate::engine::{Attribute, Buff, Fp, Modifier, Operation, PUSH_FORCES, PUSH_ZERO_INDEX};
 use crate::entity::{Effect, Endure, HitBuff, Reach};
 use crate::trace::token;
 use serde_core::Deserializer;
@@ -48,8 +48,9 @@ pub(super) struct Talents {
     pub default_mode: usize,
     /// In the order of the talents, which is that of Character.OnInit 2B6926C.
     pub active: Vec<ActiveTalent>,
-    /// What its trait puts on it once it is on the field (Unit.OnBorn, 94-p56c #1531574-78).
-    pub trait_buffs: Vec<Passive>,
+    /// What its common abilities (Unit.InitCommonAbilities 2BCADEC, 94-p56c battle 4, seq
+    /// 2528633-53) and then its trait (Unit.OnBorn, 94-p56c #1531574-78) put on it at each deployment.
+    pub passives: Vec<Passive>,
     /// What each of its heals puts on the target, in the order in which the talents attach it.
     pub attached: Vec<HitBuff>,
     /// Every buff of these and of the skill.
@@ -80,11 +81,30 @@ impl Talents {
             let buffs = first.into_iter().chain(&unit.after);
             let grants = buffs.map(|buff| Grant::skill(buff, source.clone()));
             talents.grants.extend(grants);
-            if unit.after.is_some() {
-                let empty = templates.empty()?;
-                empty
-                    .map_err(|(field, rule)| m.reject(file, &format!("{source} {field}"), rule))?;
+            let fail = |(field, rule): Broken| m.reject(file, &format!("{source} {field}"), rule);
+            for (hit, independent) in &unit.hits {
+                match hit {
+                    HitBuff::Push(_) => templates.push()?.map_err(fail)?,
+                    HitBuff::Lasting { buff, .. } => {
+                        let mut hit = Grant::new(buff, true, Holder::Enemies, source.clone());
+                        hit.independent = *independent;
+                        talents.grants.push(hit);
+                        templates.empty()?.map_err(fail)?;
+                    }
+                }
             }
+            if unit.after.is_some() {
+                templates.empty()?.map_err(fail)?;
+            }
+        }
+        let commons = prefabs.commons(&m.character);
+        if !commons.is_empty() {
+            let source = format!("{}._commonAbilities", m.character);
+            let fail = |(field, rule): Broken| m.reject(file, &format!("{source} {field}"), rule);
+            templates.empty()?.map_err(fail)?;
+            let board = (&Blackboard::default(), &*source);
+            let grants = &mut talents.grants;
+            talents.passives = passives(commons, Holder::Own, board, templates, grants, &fail)?;
         }
         let known = prefabs.graph(&m.character)?.talents.iter();
         for (definition, prefab) in known.zip(prefabs.talents(&m.character)) {
@@ -117,7 +137,11 @@ impl Talents {
                 passives(prefabs, holder, (&board, &source), templates, grants, &fail)
             };
             let attached = read(&prefab.attached, Holder::Healed)?.into_iter();
-            let hit = |Passive { buff, effect, .. }| HitBuff { buff, effect };
+            let hit = |Passive { buff, effect, .. }| HitBuff::Lasting {
+                buff,
+                effect,
+                attached: true,
+            };
             talents.attached.extend(attached.map(hit));
             let passives = read(&prefab.passives, Holder::Own)?;
             let aura = prefab.aura.as_ref().map(|buffs| {
@@ -161,7 +185,7 @@ impl Talents {
             let board = (&candidate.board.blackboard, &*source);
             let grants = &mut talents.grants;
             let read = passives(buffs, Holder::Own, board, templates, grants, &fail);
-            talents.trait_buffs = read?;
+            talents.passives.extend(read?);
         }
         Ok(talents)
     }
@@ -193,10 +217,12 @@ fn passives(
     grants: &mut Vec<Grant>,
     fail: &dyn Fn(Broken) -> LoadError,
 ) -> Result<Vec<Passive>> {
-    let read = |p| {
+    let read = |p: &PassivePrefab| {
         let passive = passive(p, holder, board, templates, fail)?;
-        let grant = |buff, grouped, holder| Grant::talent(buff, grouped, holder, source.to_owned());
-        grants.push(grant(&passive.buff, passive.grouped, holder));
+        let grant = |buff, grouped, holder| Grant::new(buff, grouped, holder, source.to_owned());
+        let mut given = grant(&passive.buff, passive.grouped, holder);
+        given.independent = p.buff.independent;
+        grants.push(given);
         match &passive.effect {
             Some(Effect::Counter(buff)) => grants.push(grant(buff, true, Holder::Enemies)),
             Some(Effect::Endure(next)) => grants.push(grant(&next.buff, false, holder)),
@@ -676,14 +702,16 @@ fn heal_at_start(
     Ok(share)
 }
 
-/// The template of a buff that a counter or the end of a skill creates.
+/// The template of a buff that a counter, the end or a hit of a skill, or a common ability creates.
 const EMPTY: &str = "empty";
 
-/// The buff templates that the talents and traits of a squad name, and [`EMPTY`]. The file has 31 MB,
-/// so it is read for these alone, and not before a member has an active talent, a trait or such a
-/// skill. Another name, which only a template can give, reads it once more.
+/// The buff templates that the talents, traits and module parts of a squad name, [`EMPTY`] and
+/// [`PUSH`]. The file has 31 MB, so it is read for these alone, and not before a member can give a
+/// buff that names one. Another name, which only a template can give, reads it once more.
 pub(super) struct Templates {
     file: PathBuf,
+    /// The table with the forces of a push.
+    constants: PathBuf,
     names: BTreeSet<String>,
     read: Option<BTreeMap<String, Value>>,
 }
@@ -693,7 +721,8 @@ impl Templates {
         let names = squad.iter().flat_map(|m| prefabs.templates(&m.character));
         Self {
             file: data.root.join("battle/buff_template_data.json"),
-            names: names.chain([EMPTY]).map(Into::into).collect(),
+            constants: data.root.join("excel/gamedata_const.json"),
+            names: names.chain([EMPTY, PUSH]).map(Into::into).collect(),
             read: None,
         }
     }
@@ -705,6 +734,32 @@ impl Templates {
             acting.map_or(Ok(()), |event| {
                 Err((format!("{path}.{event}"), "require no action"))
             })
+        }))
+    }
+
+    /// Whether [`PUSH`] does what a run executes, with the forces that it takes (2735E20).
+    fn push(&mut self) -> Result<std::result::Result<(), Broken>> {
+        let table = read::json(&self.constants)?;
+        let mut table = Field::root(&self.constants, &table).object()?;
+        let forces = table.get("pushForces")?;
+        let found = forces.items()?.map(|force| force.float());
+        let same = found.collect::<Result<Vec<_>>>()? == PUSH_FORCES;
+        forces.require(same, "require [0, 100, 200, 400, 450, 530, 580]")?;
+        let zero = table.get("pushForceZeroIndex")?;
+        zero.require(zero.int()? == PUSH_ZERO_INDEX, "require 3")?;
+        Ok(events(PUSH, self.get(PUSH)?).and_then(|(_, list, path)| {
+            let start = list.get("ON_BUFF_START").and_then(Value::as_array);
+            let start = start.filter(|nodes| list.len() == 1 && nodes.len() == 1);
+            let rule = "require only ON_BUFF_START with one node";
+            let list = start.ok_or_else(|| (path.clone(), rule))?;
+            let path = format!("{path}.ON_BUFF_START");
+            let wants = wants! {
+                "$type": "\"Torappu.Battle.Action.Nodes+Knockback, Assembly-CSharp\"",
+                "_source": "\"SOURCE\"",
+                "_target": "\"TARGET\"",
+                "_useSourceDirection": "false",
+            };
+            Nodes { path, list }.require(0, wants)
         }))
     }
 

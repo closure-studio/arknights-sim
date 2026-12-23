@@ -52,7 +52,9 @@ fn set_hp(battle: &mut BattleController, id: InstanceId, hp: Fp, max: i32) {
 }
 
 fn heal(battle: &BattleController, id: InstanceId) -> Option<InstanceId> {
-    battle.select(id, &battle.unit(id).triggers[1].selector)
+    let found = battle.select(id, &battle.unit(id).triggers[1].selector);
+    assert!(found.len() <= 1);
+    found.first().copied()
 }
 
 fn run_for(battle: &mut BattleController, frames: u32) {

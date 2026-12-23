@@ -295,7 +295,9 @@ impl BattleController {
         };
         character.face_born(self.running_game().stage().starts_beside(tile.col));
         self.born_character(id, character);
-        self.attach_trait(id, &op.trait_buffs);
+        for passive in &op.passives {
+            self.new_buff(id, Some(id), passive.clone());
+        }
         let c = self.character(id);
         self.record(Event::Deploy {
             uid,

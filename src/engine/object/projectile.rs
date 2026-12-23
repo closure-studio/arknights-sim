@@ -1,6 +1,6 @@
 use super::*;
 use crate::engine::Fp;
-use crate::entity::{Content, Shot};
+use crate::entity::{Body, Content, Shot};
 use crate::math::{EPS, round4, within};
 
 #[derive(Clone)]
@@ -122,7 +122,9 @@ impl BattleController {
         [(dx + x) + a - a, (dy + y) + b - b, dz + z]
     }
     fn hit_point(&self, id: InstanceId) -> [f32; 3] {
-        self.mount(id, self.unit(id).body.unwrap().hit)
+        let unit = self.unit(id);
+        let Body { graphic, hit, .. } = unit.body.unwrap();
+        self.mount(id, graphic.point(hit[usize::from(unit.back)], unit.left))
     }
     pub(in crate::engine) fn face_target(&mut self, owner: InstanceId, target: InstanceId) {
         let [x, y, _] = self.root_position(owner);
@@ -276,6 +278,35 @@ mod tests {
             before_rounding(&mut captured_battle(MAIN_01_01), 4595, 504),
             [1084855828, 1075786062, 3208339801]
         );
+    }
+
+    /// 94-p56c battle 3: the 16 molotovs that hit Meteor on (3,3) while she faced right end at
+    /// x = 2.97 (impacts 1721818-2133441). To the left her FaceSwitcher moves the other way, as in the
+    /// launch of 94-p56c battle 4 (seq 2475249). Her back has the point 2 ulp above that of her front.
+    #[test]
+    fn the_point_of_a_hit_follows_the_face_and_the_side() {
+        let mut b = captured_battle(include_str!(
+            "../../../tests/references/94-p56c.4.wk_armor_2.trace"
+        ));
+        while b.fixed_frame_cnt() < 1445 {
+            b.on_tick(|_, _| {});
+        }
+        let found = b.operators().find(|&(id, _)| b.instance_uid(id) == 580);
+        let id = found.unwrap().0;
+        let baked = b.unit(id).body.unwrap().hit;
+        assert_eq!(baked.map(|[_, y]| y.to_bits()), [0x3fd8_2d86, 0x3fd8_2d88]);
+        let (x, _) = b.character(id).tile.center();
+        let at = |b: &mut BattleController, back, left| {
+            let unit = b.unit_mut(id);
+            (unit.back, unit.left) = (back, left);
+            b.hit_point(id)
+        };
+        let [right, left] = [false, true].map(|left| at(&mut b, false, left));
+        assert_eq!([right, left].map(|[at, ..]| round4(at - x)), [-0.03, 0.03]);
+        // On her tile those 2 ulp are rounded away, so here the two points lie further apart.
+        b.unit_mut(id).body.as_mut().unwrap().hit = [[0., 1.], [0., 2.]];
+        let [front, back] = [false, true].map(|back| at(&mut b, back, false));
+        assert!(back[1] > front[1] + 0.1);
     }
 
     #[test]

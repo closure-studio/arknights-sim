@@ -261,14 +261,27 @@ fn the_first_skill_scales_only_the_talent_below_its_mode() {
 }
 
 #[test]
-fn croissant_loads_in_every_phase_with_each_level_of_her_first_skill() {
+fn croissant_loads_in_every_phase_with_each_level_of_her_skills() {
     let mut input = input(&[(CROISSANT, 150, (2, 2), 1)]);
-    let builds = (1..=4).map(|level| ((0, 1, 0), level, 0));
-    let builds = builds.chain((1..=7).map(|level| ((1, 1, 0), level, 0)));
-    let builds = builds.chain((1..=10).map(|level| ((2, 80, 4), level, level % 4)));
-    for (build, skill_level, module_level) in builds {
-        let module = (module_level > 0).then(|| module(module_level).unwrap());
-        input.squad[0] = croissant(build, (0, skill_level), module);
+    let rank = |level: i32| level as u32 % 6;
+    let none = |skill, level| ((1, 1, rank(level)), (skill, level), None);
+    let builds = (1..=4).map(|level| ((0, 1, rank(level)), (0, level), None));
+    let builds = builds.chain((1..=7).map(|level| none(0, level)));
+    let mut builds: Vec<_> = builds.chain((1..=7).map(|level| none(1, level))).collect();
+    for level in 1..=10 {
+        let worn = match level % 5 {
+            0 => None,
+            4 => Some(Module {
+                id: "uniequip_001_moeshd".into(),
+                level: 1,
+            }),
+            tier => module(tier),
+        };
+        builds.push(((2, 80, rank(level)), (0, level), worn.clone()));
+        builds.push(((2, 80, 5 - rank(level)), (1, level), worn));
+    }
+    for (build, skill, module) in builds {
+        input.squad[0] = croissant(build, skill, module);
         let error = Run::load(&MIRROR, ID, &PREFABS, &input).err();
         assert!(error.is_none(), "{:?}: {}", input.squad[0], error.unwrap());
     }

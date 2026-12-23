@@ -982,7 +982,7 @@ fn the_payment_comes_before_the_registration_and_the_stop_after_it() {
         ability: AbilityId(usize::MAX),
         trigger: None,
     });
-    let attack = AssertUnwindSafe(|| b.before_attack(id, AbilityId(0), id));
+    let attack = AssertUnwindSafe(|| b.before_attack(id, AbilityId(0), vec![id]));
     assert!(catch_unwind(attack).is_err());
     assert!(b.unit(id).replacement.is_none());
     assert_eq!(sp(&b, id), 0);

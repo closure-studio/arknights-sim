@@ -2,21 +2,15 @@ use super::BattleController;
 use crate::engine::InstanceId;
 use crate::math::{EPS, nds};
 
-/// `pushForces` of data/excel/gamedata_const.json, and its `pushForceZeroIndex`.
-pub(super) const FORCES: [f32; 7] = [0., 100., 200., 400., 450., 530., 580.];
-pub(super) const ZERO_INDEX: i32 = 3;
+/// `pushForces` of data/excel/gamedata_const.json, and its `pushForceZeroIndex`. Loading a skill that
+/// pushes requires these values there.
+pub(crate) const FORCES: [f32; 7] = [0., 100., 200., 400., 450., 530., 580.];
+pub(crate) const ZERO_INDEX: i32 = 3;
 
 impl BattleController {
     /// The action Knockback (327A3D8) of the template knockback[relative]: `source` pushes `target`
     /// straight away from itself, wherever it looks. `force` is the level that the buff gives, and
     /// a mass level three above the sum moves nothing.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the second skill of Croissant is its first caller"
-        )
-    )]
     pub(super) fn push(&mut self, source: InstanceId, target: InstanceId, force: i32) {
         // BattleFormula.CalculatePushForce 2735E20.
         let level = force + self.unit(source).force_level() - self.unit(target).mass_level();

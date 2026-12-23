@@ -1,5 +1,5 @@
 use super::BattleController;
-use crate::engine::{Buff, InstanceId};
+use crate::engine::{Buff, Fp, InstanceId, Panel};
 use crate::entity::{Casting, DamageType, Effect, Endure, Finished, Unit};
 use crate::stage::{ActiveTalent, Aura, Passive};
 use crate::trace::{Event, token};
@@ -111,15 +111,21 @@ impl BattleController {
                 continue;
             }
             for passive in &talent.passives {
-                let uid = self.next_buff();
-                self.record_buff_on(id, uid, Some(id), passive.buff.key.clone());
-                unit.mount(uid, passive.clone());
+                let uid = self.attach(id, unit, passive);
                 if talent.mode.is_some() {
                     granted.push((index, BuffId { target: id, uid }));
                 }
             }
         }
         granted
+    }
+
+    /// Puts `passive` on `unit`, which is not on the field yet, with the unit as the source.
+    pub(super) fn attach(&mut self, id: InstanceId, unit: &mut Unit, passive: &Passive) -> u32 {
+        let uid = self.next_buff();
+        self.record_buff_on(id, uid, Some(id), passive.buff.key.clone());
+        unit.mount(uid, passive.clone());
+        uid
     }
 
     /// The talents of the mode that a switch has just made current (2BCBDC4, 2A7838C). An aura enters
@@ -222,13 +228,6 @@ impl BattleController {
         self.new_buff(target, source, passive)
     }
 
-    /// What the trait of an operator puts on it, which is on the field now.
-    pub(super) fn attach_trait(&mut self, id: InstanceId, buffs: &[Passive]) {
-        for passive in buffs {
-            self.new_buff(id, Some(id), passive.clone());
-        }
-    }
-
     /// BuffContainer.OnPostTrySetHpZero 276BDF4 for the buff `by` of `id`, which has kept the unit
     /// alive: `next` starts with a heal by the maximum so far (3260210), then its modifiers count, and
     /// `by` ends (94-p56c #1597955-77).
@@ -245,7 +244,15 @@ impl BattleController {
         self.finish_buffs(id);
     }
 
-    fn new_buff(
+    /// What NewBuff does before the start of any buff, also of one that does not outlast it. Returns
+    /// its UID.
+    pub(super) fn make_buff(&mut self, target: InstanceId) -> u32 {
+        let uid = self.next_buff();
+        self.finish_buffs(target);
+        uid
+    }
+
+    pub(super) fn new_buff(
         &mut self,
         target: InstanceId,
         source: Option<InstanceId>,
@@ -256,8 +263,7 @@ impl BattleController {
             effect,
             grouped,
         } = passive;
-        let uid = self.next_buff();
-        self.finish_buffs(target);
+        let uid = self.make_buff(target);
         if let Some(Effect::Mode(mode)) = &effect {
             self.hold_mode(target, *mode);
         }
@@ -344,8 +350,10 @@ impl BattleController {
     /// (8C9C588-61C), because the end of one can take others off it, all of them if the unit dies.
     pub(super) fn tick_buffs(&mut self, id: InstanceId) {
         let dt = self.delta_play_time_fp();
+        // No unit has another resistance than this one, which its range keeps from zero (2744980).
+        let share = Fp::from_raw(self.unit(id).panel.0[Panel::ONE_MINUS_STATUS_RESISTANCE]);
         for buff in self.unit(id).buffs.uids() {
-            if self.unit_mut(id).buffs.tick(buff, dt) {
+            if self.unit_mut(id).buffs.tick(buff, dt, dt / share) {
                 self.end_buff_if(id, |active, _| active == buff);
             }
         }
