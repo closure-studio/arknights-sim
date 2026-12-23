@@ -3,9 +3,9 @@ use super::parameters::{
     Board, CandidateParameters, EnemyParameters, EnemySkill, MemberParameters, SkillParameters,
     Source,
 };
-use super::prefab::{Ability, PrefabData, Talent, UnitAbility, UnitMode};
+use super::prefab::{Ability, PrefabData, SkillPrefab, Talent, UnitAbility, UnitMode};
 use super::read::Result;
-use super::{GameData, LoadError, Member};
+use super::{GameData, LoadError, Member, SkillConfig};
 use crate::engine::Fp;
 use std::sync::Arc;
 
@@ -29,7 +29,7 @@ pub enum UnitRef<'a> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Parameters {
-    Member(MemberParameters),
+    Member(Box<MemberParameters>),
     Enemy(EnemyParameters),
 }
 
@@ -44,10 +44,6 @@ pub struct Parameter {
 #[derive(Debug, PartialEq)]
 pub struct SlotParameters {
     pub received: Vec<Parameter>,
-    /// Assigned after `received` if the skill's `_attackBlackboardModeIndex` admits the mode and,
-    /// for [Source::SkillDuration], its `_writeDurationToAttackBlackboard` is set. Both lie in the
-    /// skill prefab, which `unresolved` names.
-    pub undecided: Vec<Parameter>,
 }
 
 #[derive(Debug)]
@@ -58,10 +54,13 @@ pub struct AssembledMode<'a> {
     pub attack: Option<SlotParameters>,
     /// What each of `definition.general` receives.
     pub general: Vec<SlotParameters>,
+    /// The range that the selected skill gives the mode, whether it is active or not (2B61D00);
+    /// `None` leaves it the unit's own.
+    pub range_id: Option<String>,
     /// The first component or resource that keeps a run with a squad from executing the mode.
     /// It covers only the prefab. `Run::load` applies the same rules in another order, so it may name
     /// another one, and also judges the unit's own settings, such as a member's potential, unlocked
-    /// talents, slot boards and skill range, or an enemy's attack time.
+    /// talents and slot boards, or an enemy's attack time.
     pub unsupported: Option<LoadError>,
 }
 
@@ -78,6 +77,8 @@ pub struct AssembledTalent<'a> {
 #[derive(Debug)]
 pub struct Assembly<'a> {
     pub parameters: Parameters,
+    /// The selected skill, unless `unresolved` names what a battle cannot cast.
+    pub skill: Option<SkillConfig>,
     /// In `_modes` order; empty without a usable unit prefab.
     pub modes: Vec<AssembledMode<'a>>,
     pub talents: Vec<AssembledTalent<'a>>,
@@ -116,40 +117,23 @@ fn attack(board: &Board) -> Board {
     }
 }
 
-/// The duration a skill may copy to its attack entries (2A516CC): positive as FP, unless the board
-/// has an `attack@duration` in any case.
-fn copied_duration(skill: &SkillParameters) -> Option<Board> {
-    let board = &skill.board.blackboard;
-    let value = match (board.get("duration"), board.get("attack@duration")) {
-        (Some(BlackboardValue::Number(n)), None) => Fp::from_float(*n),
-        _ => return None,
-    };
-    let Source::Skill { id, level } = skill.board.source.clone() else {
-        return None;
-    };
-    let mut blackboard = Blackboard::default();
-    blackboard.put("duration".into(), BlackboardValue::Number(value.as_float()));
-    (value > Fp::from(0)).then_some(Board {
-        source: Source::SkillDuration { id, level },
-        blackboard,
-    })
-}
-
-impl SkillParameters {
-    /// `prefab_data` contains no skill prefab: the skill's class and ability, and the switches on
-    /// [SlotParameters::undecided].
-    pub(super) fn missing_prefab(&self, prefabs: &PrefabData, character: &str) -> LoadError {
-        let prefab = self.prefab_key.as_deref().unwrap_or("null");
-        let field = format!(
-            "{} type {:?} prefab {prefab}",
-            self.board.source, self.skill_type
-        );
-        prefabs.reject(
-            character,
-            &field,
-            "require the skill prefab; only a Manual skill without attack entries runs without it",
-        )
+/// The attack entries of a skill, with the duration that it may write to them (2A51934-A30):
+/// positive as FP, unless the board has an `attack@duration` in any case.
+fn skill_attack(skill: &SkillParameters, prefab: &SkillPrefab) -> Board {
+    let own = &skill.board.blackboard;
+    let mut board = attack(&skill.board);
+    if let (true, Some(BlackboardValue::Number(n)), None) = (
+        prefab.writes_duration,
+        own.get("duration"),
+        own.get("attack@duration"),
+    ) {
+        let value = Fp::from_float(*n);
+        if value > Fp::from(0) {
+            let value = BlackboardValue::Number(value.as_float());
+            board.blackboard.put("duration".into(), value);
+        }
     }
+    board
 }
 
 impl MemberParameters {
@@ -185,14 +169,8 @@ impl Parameters {
 }
 
 impl<'a> Assembly<'a> {
-    /// Leaves the skill prefab to the caller, since a run accepts some skills without it.
     pub(super) fn member(prefabs: &'a PrefabData, m: &Member, p: MemberParameters) -> Self {
-        let mut offers = Vec::new();
         let mut unresolved = Vec::new();
-        if let Some(skill) = &p.skill {
-            offers.push(attack(&skill.board));
-            offers.extend(copied_duration(skill));
-        }
         if let Ok(graph) = prefabs.graph(&m.character) {
             for candidate in p.talents.iter().chain(&p.trait_candidate) {
                 let Some(key) = &candidate.prefab_key else {
@@ -223,13 +201,18 @@ impl<'a> Assembly<'a> {
                 }
             }
         }
-        Self::new(
-            prefabs,
-            &m.character,
-            Parameters::Member(p),
-            &offers,
-            unresolved,
-        )
+        let config = p.skill.as_ref();
+        let config = config.map(|s| SkillConfig::read(prefabs, &m.character, s));
+        let config = config.transpose().map_err(|e| unresolved.push(e));
+        Self {
+            skill: config.unwrap_or(None),
+            ..Self::new(
+                prefabs,
+                &m.character,
+                Parameters::Member(Box::new(p)),
+                unresolved,
+            )
+        }
     }
 
     fn enemy(prefabs: &'a PrefabData, p: EnemyParameters) -> Self {
@@ -257,14 +240,13 @@ impl<'a> Assembly<'a> {
                 }
             }
         }
-        Self::new(prefabs, &key, Parameters::Enemy(p), &[], unresolved)
+        Self::new(prefabs, &key, Parameters::Enemy(p), unresolved)
     }
 
     fn new(
         prefabs: &'a PrefabData,
         key: &str,
         parameters: Parameters,
-        offers: &[Board],
         mut unresolved: Vec<LoadError>,
     ) -> Self {
         let graph = match prefabs.graph(key) {
@@ -273,6 +255,7 @@ impl<'a> Assembly<'a> {
                 unresolved.insert(0, error);
                 return Self {
                     parameters,
+                    skill: None,
                     modes: Vec::new(),
                     talents: Vec::new(),
                     abilities: &[],
@@ -294,16 +277,27 @@ impl<'a> Assembly<'a> {
                 combat.and_then(|()| prefabs.admit_enemy(key)).err()
             }
         };
+        let skill = match &parameters {
+            Parameters::Member(p) => p.skill.as_ref(),
+            Parameters::Enemy(_) => None,
+        };
+        let skill = skill.and_then(|s| Some((s, prefabs.skill(s.prefab_key.as_deref()?)?)));
         // Character.GetAttackBlackboard (2B676E0), Enemy.GetAttackBlackboard (2B8C164).
         let slot = |ability: &Arc<Ability>, mode: usize| {
             let feeding = active
                 .iter()
                 .filter(|(t, _)| t.attack_modes.contains(&mode));
-            let boards: Vec<Board> = feeding.map(|(_, board)| attack(board)).collect();
+            let mut boards: Vec<Board> = feeding.map(|(_, board)| attack(board)).collect();
+            if let Some((skill, prefab)) = skill.filter(|(_, prefab)| prefab.feeds(mode)) {
+                boards.push(skill_attack(skill, prefab));
+            }
             SlotParameters {
                 received: receive(&boards, &ability.blackboard_prefix),
-                undecided: receive(offers, &ability.blackboard_prefix),
             }
+        };
+        let range_id = |mode| {
+            let (skill, _) = skill.filter(|(_, prefab)| prefab.ranges(mode))?;
+            skill.range_id.clone().filter(|range| !range.is_empty())
         };
         let modes = graph.modes.iter().enumerate();
         let modes = modes.map(|(i, definition)| AssembledMode {
@@ -311,6 +305,7 @@ impl<'a> Assembly<'a> {
             combat: definition.combat.as_ref().map(|a| slot(a, i)),
             attack: definition.attack.as_ref().map(|a| slot(a, i)),
             general: definition.general.iter().map(|a| slot(a, i)).collect(),
+            range_id: range_id(i),
             unsupported: unsupported(i),
         });
         let modes = modes.collect();
@@ -324,6 +319,7 @@ impl<'a> Assembly<'a> {
         });
         Self {
             parameters,
+            skill: None,
             modes,
             talents: talents.collect(),
             abilities: &graph.abilities,
@@ -339,12 +335,7 @@ impl GameData {
         Ok(match unit {
             UnitRef::Member(m) => {
                 let row = self.members.member(m, &self.members.character_file)?;
-                let p = row.parameters;
-                let skill = p.skill.as_ref();
-                let gap = skill.map(|s| s.missing_prefab(prefabs, &m.character));
-                let mut unit = Assembly::member(prefabs, m, p);
-                unit.unresolved.extend(gap);
-                unit
+                Assembly::member(prefabs, m, row.parameters)
             }
             UnitRef::Enemy { key, level } => {
                 Assembly::enemy(prefabs, self.enemy_parameters(key, level)?)

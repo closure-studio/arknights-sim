@@ -50,7 +50,7 @@ fn silverash(skill: i32) -> Member {
 fn parameters(data: &GameData, m: &Member) -> Result<MemberParameters, String> {
     let unit = data.assemble(&PREFABS, UnitRef::Member(m));
     match unit.map_err(|e| e.to_string())?.parameters {
-        Parameters::Member(p) => Ok(p),
+        Parameters::Member(p) => Ok(*p),
         other => panic!("{other:?}"),
     }
 }

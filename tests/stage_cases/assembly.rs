@@ -1,7 +1,8 @@
 use crate::common::{CHARS, CUT, DB, ID, MIRROR, PREFABS, Root, SKILLS, SLIME};
+use crate::unit_modes::{edited, field, record};
 use arknights_sim::stage::{
     Assembly, BlackboardValue as V, EnemyLayer, GameData, GridPosition, Input, LoadError, Member,
-    Operation, Parameter, Parameters, Run, SkillType, SlotParameters, Source, UnitRef,
+    Operation, Parameter, Parameters, PrefabData, Run, SkillType, SlotParameters, Source, UnitRef,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -90,9 +91,7 @@ fn pairs(parameters: &[Parameter]) -> Vec<(&str, V)> {
 }
 
 fn received(slot: &Option<SlotParameters>) -> Vec<(&str, V)> {
-    let slot = slot.as_ref().unwrap();
-    assert_eq!(slot.undecided, []);
-    pairs(&slot.received)
+    pairs(&slot.as_ref().unwrap().received)
 }
 
 fn class(name: &str) -> &str {
@@ -128,10 +127,7 @@ fn spot_assembles_into_the_diagram_of_the_requirements() {
     let mut m = spot(1, 55, 7);
     m.potential = 4;
     let unit = assemble(&MIRROR, &m);
-    let [gap] = &unit.unresolved[..] else {
-        panic!("{:?}", unit.unresolved);
-    };
-    assert!(gap.to_string().contains("skill prefab"), "{gap}");
+    assert!(unit.unresolved.is_empty(), "{:?}", unit.unresolved);
     assert!(unit.abilities.is_empty() && unit.modes.iter().all(|m| m.general.is_empty()));
     assert_eq!(
         diagram(&unit),
@@ -191,11 +187,7 @@ fn spot_assembles_into_the_diagram_of_the_requirements() {
     // Neither board addresses the attack ability.
     for mode in &unit.modes {
         assert!(mode.combat.is_none());
-        let slot = mode.attack.as_ref().unwrap();
-        assert_eq!(slot.received, []);
-        assert_eq!(pairs(&slot.undecided), [("duration", V::Number(25.))]);
-    }
-    for mode in &unit.modes {
+        assert_eq!(received(&mode.attack), []);
         assert!(mode.unsupported.is_none(), "{:?}", mode.unsupported);
     }
 }
@@ -250,56 +242,77 @@ fn silverash_names_both_missing_prefabs() {
     let (unit, skill) = (unit.to_string(), skill.to_string());
     assert!(unit.contains("char_172_svrash: require") && unit.contains("prefab"));
     assert!(
-        skill.contains(
-            "skchr_svrash_3 level 10 type Manual prefab skchr_svrash_3: require the skill prefab"
-        ),
+        skill.contains("skchr_svrash_3 level 10 prefab skchr_svrash_3: require this skill prefab"),
         "{skill}"
     );
 }
 
+/// The export with these fields of Spot's skill component.
+fn skill_prefab(fields: &[(&str, Value)]) -> (Root, PrefabData) {
+    let mut r = record("skill", SKILL);
+    let mut objects = r.as_array_mut().unwrap().iter_mut();
+    let skill = objects
+        .find(|o| o[1] == "Torappu.Battle.CastSkill")
+        .unwrap();
+    for (name, value) in fields {
+        *field(skill, name) = value.clone();
+    }
+    edited(&[SLIME], "skill", SKILL, &r)
+}
+
 #[test]
-fn skill_attack_entries_stay_undecided_without_the_skill_prefab() {
+fn the_skill_prefab_decides_which_modes_receive_its_attack_entries() {
+    let entries = json!([
+        {"key": "attack@Max_Target", "value": 6},
+        // The prefix is case-sensitive, and stripped keys are stored in lower case.
+        {"key": "Attack@other", "value": 1},
+        {"key": "atk", "value": 0.15}, {"key": "base_attack_time", "value": 1.3},
+        {"key": "duration", "value": 15},
+    ]);
     let source = Source::Skill {
         id: SKILL.into(),
         level: 1,
     };
-    let number = |key: &str, value| (json!({"key": key, "value": value}), key.to_owned());
-    let (attack, _) = number("attack@Max_Target", 6);
-    // The prefix is case-sensitive, and stripped keys are stored in lower case.
-    let (other, _) = number("Attack@other", 1);
-    let max = ("max_target", V::Number(6.));
-    for (entries, expected) in [
-        (json!([attack, other]), vec![max]),
-        (
-            json!([{"key": "attack@duration", "value": 2}]),
-            vec![("duration", V::Number(2.))],
-        ),
-    ] {
-        with_data(&skill_board(entries), |data| {
-            let unit = assemble(data, &spot(0, 1, 1));
-            for mode in &unit.modes {
-                let slot = mode.attack.as_ref().unwrap();
-                assert_eq!(slot.received, []);
-                assert_eq!(pairs(&slot.undecided), expected);
-                assert!(slot.undecided.iter().all(|p| p.source == source));
+    let (index, extra) = (
+        "_attackBlackboardModeIndex",
+        "_extraAttackBlackboardModeIndices",
+    );
+    with_data(&skill_board(entries), |data| {
+        for (fields, fed) in [
+            (vec![], [false, true]),
+            (vec![(index, json!(-1))], [true, true]),
+            (vec![(index, json!(0))], [true, false]),
+            (
+                vec![(index, json!(0)), (extra, json!([5, 1]))],
+                [true, true],
+            ),
+        ] {
+            let (_root, prefabs) = skill_prefab(&fields);
+            let unit = data.assemble(&prefabs, UnitRef::Member(&spot(0, 1, 1)));
+            let unit = unit.unwrap();
+            for (mode, fed) in unit.modes.iter().zip(fed) {
+                let slot = &mode.attack.as_ref().unwrap().received;
+                let all = [("max_target", V::Number(6.))];
+                assert_eq!(pairs(slot), all[..usize::from(fed)], "{fields:?}");
+                assert!(slot.iter().all(|p| p.source == source));
             }
-            assert_eq!(unit.unresolved.len(), 1);
-            let error = unit.unresolved[0].to_string();
-            assert!(error.contains("prefab skchr_spot_1"), "{error}");
-            let error = load(data, &spot(0, 1, 1)).err().unwrap();
-            let field = format!(
-                "{SPOT}._modes[0]._attack[{}] from {SKILL} level 1",
-                expected[0].0
-            );
-            assert!(error.contains(&field), "{error}");
-        });
-    }
+        }
+        // A slot that receives something is not executed, and the skill needs mode 1.
+        let error = load(data, &spot(0, 1, 1)).err().unwrap();
+        let mode = format!("{SPOT}._modes[1]._attack[max_target] from {SKILL} level 1");
+        assert!(
+            error.contains("squad[1].skill mode 1:") && error.contains(&mode),
+            "{error}"
+        );
+    });
 }
 
 #[test]
-fn a_duration_the_skill_may_copy_is_undecided_but_does_not_stop_a_run() {
+fn the_skill_prefab_decides_whether_the_duration_joins_the_attack_entries() {
     let duration = |key: &str, value: f64| json!([{"key": key, "value": value}]);
     let copy = |value| vec![("duration", V::Number(value))];
+    let write = ("_writeDurationToAttackBlackboard", json!(1));
+    let (_root, writes) = skill_prefab(&[write, ("_attackBlackboardModeIndex", json!(-1))]);
     for (level, entries, copied) in [
         (15., json!([]), copy(15.)),
         // The level's duration replaces the entry; a negative one keeps it.
@@ -311,78 +324,22 @@ fn a_duration_the_skill_may_copy_is_undecided_but_does_not_stop_a_run() {
         (1e-10, json!([]), vec![]),
         // ContainsKey ignores case, the projection of attack entries does not.
         (15., duration("Attack@Duration", 2.), vec![]),
+        (15., duration("attack@duration", 2.), copy(2.)),
     ] {
         let mut cut = skill_board(entries);
         cut[SKILLS][SKILL]["levels"][0]["duration"] = json!(level);
         with_data(&cut, |data| {
-            let unit = assemble(data, &spot(0, 1, 1));
-            let source = Source::SkillDuration {
-                id: SKILL.into(),
-                level: 1,
-            };
+            let m = spot(0, 1, 1);
+            let unit = data.assemble(&writes, UnitRef::Member(&m)).unwrap();
             for mode in &unit.modes {
-                let slot = mode.attack.as_ref().unwrap();
-                assert_eq!(slot.received, []);
-                assert_eq!(pairs(&slot.undecided), copied);
-                assert!(slot.undecided.iter().all(|p| p.source == source));
+                assert_eq!(received(&mode.attack), copied);
             }
-            // The skill's component is missing whatever its board holds.
-            let [e] = &unit.unresolved[..] else {
-                panic!("{:?}", unit.unresolved);
-            };
-            let error = e.to_string();
-            let field = format!("{SPOT}.{SKILL} level 1 type Manual prefab {SKILL}: require");
-            assert!(error.contains(&field), "{error}");
-            load(data, &spot(0, 1, 1)).unwrap();
         });
     }
-}
-
-#[test]
-fn a_duration_beside_attack_entries_stays_undecided_and_is_rejected_with_them() {
-    let mut cut = skill_board(json!([{"key": "attack@x", "value": 1}]));
-    cut[SKILLS][SKILL]["levels"][0]["duration"] = json!(15);
-    with_data(&cut, |data| {
-        let unit = assemble(data, &spot(0, 1, 1));
-        let slot = unit.modes[0].attack.as_ref().unwrap();
-        let expected = [("x", V::Number(1.)), ("duration", V::Number(15.))];
-        assert_eq!(pairs(&slot.undecided), expected);
-        let error = load(data, &spot(0, 1, 1)).err().unwrap();
-        assert!(error.contains("_attack[x] from"), "{error}");
-    });
-}
-
-/// The reason a run accepts a copied duration: no component of a playable character or projectile
-/// names the key except the attack's `_cooldownKey`, which `_timeMode` 0 leaves unread.
-#[test]
-fn only_the_unread_cooldown_key_names_duration() {
-    let read =
-        |path: &Path| serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap();
-    let schema = read(Path::new("prefab_data/schema.json"));
-    let mut found = 0;
-    for kind in ["character", "projectile"] {
-        for file in std::fs::read_dir(Path::new("prefab_data").join(kind)).unwrap() {
-            for object in read(&file.unwrap().path()).as_array().unwrap() {
-                if !object[2].to_string().to_lowercase().contains("duration") {
-                    continue;
-                }
-                let mut types = schema.as_array().unwrap().iter();
-                let tree = &types.find(|t| t["type"] == object[1]).unwrap()["tree"][3];
-                let fields = tree
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|f| f[1].as_str().unwrap());
-                for (name, value) in fields.zip(object[2].as_array().unwrap()) {
-                    if value.to_string().to_lowercase().contains("duration") {
-                        assert_eq!((name, value), ("_cooldownKey", &json!("duration")));
-                        found += 1;
-                    }
-                }
-            }
-        }
+    // The export does not write it.
+    for mode in &assemble(&MIRROR, &spot(0, 1, 1)).modes {
+        assert_eq!(received(&mode.attack), []);
     }
-    assert!(found > 0);
 }
 
 #[test]
@@ -481,28 +438,6 @@ fn an_enemy_talent_entry_without_a_receiver_is_unresolved() {
     for key in ["enemy_1515_bsnake", "enemy_8018_etouch_1"] {
         assert_eq!(gaps(key, 0), [""; 0]);
     }
-}
-
-#[test]
-fn a_run_accepts_a_missing_skill_prefab_only_for_a_manual_skill() {
-    for (ty, name) in [(0, "Passive"), (1, "Manual"), (2, "Auto")] {
-        let mut cut = FIXTURE.clone();
-        cut[SKILLS][SKILL]["levels"][0]["skillType"] = json!(ty);
-        with_data(&cut, |data| {
-            let expected = format!("{SKILL} level 1 type {name} prefab {SKILL}: require the skill");
-            match load(data, &spot(0, 1, 1)) {
-                Ok(_) => assert_eq!(name, "Manual"),
-                Err(e) => assert!(name != "Manual" && e.contains(&expected), "{e}"),
-            }
-            let gap = assemble(data, &spot(0, 1, 1)).unresolved.remove(0);
-            assert!(gap.to_string().contains(&expected), "{gap}");
-        });
-    }
-    let mut cut = FIXTURE.clone();
-    cut[SKILLS][SKILL]["levels"][0]["skillType"] = json!(3);
-    let error = with_data(&cut, |data| load(data, &spot(0, 1, 1)).err().unwrap());
-    let expected = format!("{SKILL}.levels[0].skillType: expected PASSIVE (0)");
-    assert!(error.contains(&expected), "{error}");
 }
 
 #[test]

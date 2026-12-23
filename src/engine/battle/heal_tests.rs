@@ -1,6 +1,6 @@
-use super::ability_tests::{SPOT, load};
+use super::ability_tests::{SPOT, input, load};
 use super::buff_tests::{buff, flagged, stunning};
-use super::side_tests::{advance_until, start, targets};
+use super::side_tests::{DATA, advance_until, start, targets};
 use super::*;
 use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation, Panel};
 use crate::entity::Reach;
@@ -8,22 +8,40 @@ use crate::trace::Trace;
 
 const BUBBLE: &str = "char_381_bubble";
 
-/// Spot at F1 and Bubble to its right at F4, in a stage whose first enemy comes long after. In
-/// mode 1, which is the current one, Spot reaches the nine tiles around it.
-fn pair() -> (BattleController, InstanceId, InstanceId) {
-    let mut run = load(
-        "main_00-01",
-        &[(SPOT, 1, (2, 2), 1), (BUBBLE, 4, (2, 3), 1)],
-    );
+/// Spot at F1 and Bubble on `tile` at F4, in a stage whose first enemy comes long after. Spot is in
+/// mode 1, whose range is the nine tiles around it with its `skill` 0.
+fn beside(skill: i32, tile: (i32, i32)) -> (BattleController, InstanceId, InstanceId) {
+    let mut input = input(&[(SPOT, 1, (2, 2), 1), (BUBBLE, 4, tile, 1)]);
+    (input.squad[0].skill, input.squad[0].skill_level) = (skill, skill + 1);
+    let (data, prefabs) = &*DATA;
+    let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
     run.initial = run.cap;
     run.stage.waves[0][0].pre_delay = 1000.;
-    let around = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (i as f32, j as f32)));
-    run.squad[0].combat.triggers[1].reach = Reach::Tiles(around.collect());
     let mut battle = start(run);
     advance_until(&mut battle, |b| b.operators().count() == 2);
     let ids: Vec<_> = battle.operators().map(|(id, _)| id).collect();
     assert!(battle.switch_mode(ids[0], 1).unwrap());
     (battle, ids[0], ids[1])
+}
+
+fn pair() -> (BattleController, InstanceId, InstanceId) {
+    beside(0, (2, 3))
+}
+
+/// 60-p53 battle 0: UID 14 on (2,2) finds allies on (2,3), (1,2) and (1,3) in mode 1 (#6532,
+/// #47010, #72818).
+#[test]
+fn a_heal_reaches_the_range_of_the_skill_in_its_mode_only() {
+    for (skill, tile, reached) in [(0, (3, 3), true), (0, (3, 4), false), (-1, (3, 3), false)] {
+        let (mut b, spot, bubble) = beside(skill, tile);
+        let max = b.unit(bubble).max_hp();
+        b.unit_mut(bubble).hp = Fp::from_raw(max.raw_value() / 2);
+        assert_eq!(heal(&b, spot), reached.then_some(bubble), "{tile:?}");
+        let Reach::Tiles(tiles) = &b.unit(spot).triggers[0].selector.reach else {
+            panic!("an operator reaches tiles");
+        };
+        assert_eq!(**tiles, [(0., 0.)]);
+    }
 }
 
 /// Sets the HP of a unit whose maximum is `max`.

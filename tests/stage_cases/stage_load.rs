@@ -205,12 +205,6 @@ fn rejects_unsupported_options_and_level_mechanics() {
         "runes[].",
         &[("difficultyMask", json!(1))],
     );
-    reject_fields(
-        LEVEL,
-        "/predefines",
-        "predefines.",
-        &[("characterInsts", json!([{}])), ("tokenCards", json!([{}]))],
-    );
 }
 
 #[test]
@@ -1028,4 +1022,26 @@ fn loads(cut: &Value, case: &str) {
     if let Err(e) = Root::write(cut).load(&PREFABS) {
         panic!("{case}: {e}");
     }
+}
+
+#[test]
+fn a_preset_unit_is_refused_with_its_key() {
+    for (list, name) in [
+        ("tokenInsts", "predefines"),
+        ("characterCards", "hardPredefines"),
+    ] {
+        let mut cut = CUT.clone();
+        cut[LEVEL][name] = json!({
+            "characterInsts": [], "tokenInsts": [], "characterCards": [], "tokenCards": [],
+        });
+        loads(&cut, "empty lists");
+        let unit = |key: &str| json!({"inst": {"characterKey": key}, "hidden": false});
+        cut[LEVEL][name][list] = json!([unit("trap_a"), unit("trap_b")]);
+        let error = Root::write(&cut).load(&PREFABS).err().unwrap().to_string();
+        let expected = format!("{name}.{list} trap_a: require an empty preset list");
+        assert!(error.contains(&expected), "{error}");
+    }
+    let error = Stage::load(&MIRROR, "main_05-09", &PREFABS).err().unwrap();
+    let expected = "predefines.tokenInsts trap_007_ballis: require an empty preset list";
+    assert!(error.to_string().contains(expected), "{error}");
 }

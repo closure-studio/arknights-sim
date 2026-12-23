@@ -115,7 +115,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `options` 可缺省的数值和开关 | functionDisableMask、enemyTauntLevelPow、deployCostPostDelta、deployCostPostDeltaMinCost 为 0；isTrainingLevel、isHardTrainingLevel、isPredefinedCardsSelectable、displayRestTime、reachableCheckIgnoreStartTile 为假。 |
 | `randomSeed`、`runes` | 种子为非负整数。符文为 `null`、空数组或每项 `difficultyMask` 的第 0 位（NORMAL）均为 0。 |
 | 可缺省或为 `null` 的根成员 | 也可为 `[]`：globalBuffs、extraRoutes、enemies、excludeCharIdList、tilesDisallowToLocate。也可为 `{}`：optionalRunes、branches、runtimeData。也可为 `""`：mapId、cameraPlugin。operaConfig 只接受缺省或 `null`。 |
-| `predefines`、`hardPredefines` | 可缺省或为 `null`，否则 characterInsts、tokenInsts、characterCards、tokenCards 四个数组均为空。 |
+| `predefines`、`hardPredefines` | 可缺省或为 `null`，否则 characterInsts、tokenInsts、characterCards、tokenCards 四个数组均为空。不为空时报数组路径和首个单位的 `inst.characterKey`，如 `predefines.tokenInsts trap_007_ballis`（`main_05-09`）。 |
 | `mapData` | `map` 是非空矩形，元素为合法地块下标。width、height 若给出须与矩形相符。blockEdges、tags、effects、layerRects 可缺省、为 `null` 或 `[]`。 |
 | `mapData.tiles[]` | `tileKey` 同时通过下述地块表和见证检查；blackboard、effects 为 `null`，playerSideMask 为 0 或缺省，passableMask 为 0 至 3。 |
 
@@ -332,13 +332,13 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **输入投影。** 提取器取 manifest 中被至少一条日志操作引用的成员，保持原阵容顺序；未操作的卡不写头，也不写卡牌行。若其状态在 StartGame 后改变则提取失败。未操作任何卡的对局因此为空阵容。原始信赖点由 queue 的 troop 取，时间来自 manifest 的 word，不能用记录末尾的已执行列表替代。预加载临时单位不投影，已有的开局计数器包含加载时消耗的 UID。
 
-**运行准入。** [squad.rs](../src/stage/squad.rs) 在关卡准入之外核对最多 12 张不同卡、职业分支（corecaster、fastshot、guardian、protector）、阶段、等级、零潜能、无已解锁天赋（逐项检查 `talents[].candidates[]`，阶段和等级按先后顺序比较，达到 `unlockCondition` 且潜能达到 `requiredPotentialRank` 即拒绝）、默认皮肤和正反两面的本地骨架与 Start 动画。只接受严格递增的正时间戳、地图内坐标、方向 0–3、与位置类型相符的可部署地块。只执行 SPAWN 与 WITHDRAW，不触发技能。技能下标是阵容信息，不表示支持技能效果。`skill_level` 是主技能等级与专精等级之和（`0x4238150`），须在 1 至该技能的等级数之间；`skill` 为 −1 时须为 0。
+**运行准入。** [squad.rs](../src/stage/squad.rs) 在关卡准入之外核对最多 12 张不同卡、职业分支（corecaster、fastshot、guardian、protector）、阶段、等级、零潜能、无已解锁天赋（逐项检查 `talents[].candidates[]`，阶段和等级按先后顺序比较，达到 `unlockCondition` 且潜能达到 `requiredPotentialRank` 即拒绝）、默认皮肤和正反两面的本地骨架与 Start 动画。只接受严格递增的正时间戳、地图内坐标、方向 0–3、与位置类型相符的可部署地块。只执行 SPAWN 与 WITHDRAW。SKILL（2）一律拒绝，成员没有技能时另报 `require a member with a skill`；被动和自动技能的成员本身就不能加载，见「技能准入」。`skill_level` 是主技能等级与专精等级之和（`0x4238150`），须在 1 至该技能的等级数之间；`skill` 为 −1 时须为 0。所选技能须已解锁：等级不超过 7 时看 `unlockCond`，超过时看 `levelUpCostCond` 中对应的一项，该表为空仍看前者（`0x4429974`）；阶段和等级按先后顺序比较（`0x44289D4`）。未解锁时客户端转换阵容即抛出异常（`0x2BD89CC`、`0x2BD9C40`），这里按 `skill` 拒绝。
 
 **参数来源。** [parameters.rs](../src/stage/parameters.rs) 读取技能等级行、天赋和特性候选、敌人天赋与技能参数，每张黑板各带来源。规则均取自指令：
 
 | 对象 | 规则 |
 |---|---|
-| 技能 | 取 `levels[skill_level - 1]`（`0x452CC1C`）。客户端把过大的等级截到末档，这里拒绝。`rangeId` 为 `null` 时沿用干员范围。 |
+| 技能 | 取 `levels[skill_level - 1]`（`0x452CC1C`）。客户端把过大的等级截到末档，这里拒绝。`rangeId` 为 `null` 或空时沿用干员范围。 |
 | 天赋、特性 | 每项按（阶段，等级，潜能）降序取首个已解锁的候选（`0x4428AB4`、`0x4642704`），与表内顺序无关。客户端排序不稳定，条件相同则拒绝。 |
 | 敌人 | 从等级 0 起依次叠加到所求等级，再叠加关卡 `overwrittenData`（`0x442F718`、`0x442FA2C`）。`talentBlackboard`、`skills` 没有 `m_defined`，空值沿用前一层。黑板按原键删除后追加（`0x4430784`）；同键技能用后者的字段，两张非空黑板合并，移到末尾（`0x4430BD8`）。 |
 | 黑板 | [blackboard.rs](../src/stage/blackboard.rs)。`valueStr` 为空即数值。查找和 `assign` 不分大小写，`assign` 就地替换并采用新键（`0x4350C4C`）。取前缀区分大小写，去掉前缀后键转小写（`0x4352CAC`、`0x4350E5C`）。`attack@` 投影是派生视图，原黑板不变。 |
@@ -350,12 +350,35 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 步骤 | 规则 |
 |---|---|
 | 启用天赋 | 每个组件的能力按自身 `blackboardPrefix` 收到该键黑板的子集（`0x2689814`）。干员：键等于已选候选的 `prefabKey`，且 `_checkValidBySkillIndex` 为空或含技能下标（`0x2B6D19C`、`0x2A78734`）；有 `prefabKey` 的特性按天赋处理（`0x2B6C2C8`）。敌人：每个组件取 `<键>.` 前缀的条目，前缀不分大小写（`0x2B8BB24`、`0x43530B8`、`0x4353410`），没有条目也启用；`enemy_talent_disabled` 为真则停用。 |
-| 模式黑板 | 依次合并根天赋和本模式天赋的 `attack@` 条目，后者覆盖同名键（`0x2B676E0`、`0x2B8C164`、`0x2A78964`）；干员最后合并技能的 `attack@` 条目（`0x2A57D78`）。 |
+| 模式黑板 | 依次合并根天赋和本模式天赋的 `attack@` 条目，后者覆盖同名键（`0x2B676E0`、`0x2B8C164`、`0x2A78964`）；干员最后合并技能的 `attack@` 条目：技能预制体的 `_attackBlackboardModeIndex` 为负时不限模式，否则只限该下标和 `_extraAttackBlackboardModeIndices`（`0x2A57D78`）。`_writeDurationToAttackBlackboard` 为真时，技能黑板的 `duration` 先写成 `attack@duration`：条件是转为 FP 后大于 0，且没有不分大小写的同名键（`0x2A51934`–`0x2A51A30`）。 |
 | 技能黑板 | 等级行的 `duration` 不小于 −1e-5 时写入同名键，覆盖原值；否则保留表中条目（`0x452C530`、`0x99EA770`）。 |
 | 槽位黑板 | `_combat`、`_attack` 收到同一张模式黑板（`0x2BCA558`），各按能力的 `blackboardPrefix` 取子集，前缀为空则全取，没有黑板等于空黑板（`0x2689814`）。`_generalAbilities` 也收到这张模式黑板（`0x2BCAADC`）。 |
-| 技能门槛 | `prefab_data` 没有技能预制体，因此凡选了技能，`unresolved` 都给出技能 id、`skillType` 和预制体键（`overridePrefabKey`，空则 `prefabId`，`0x452CCE8`）。技能的 `_attackBlackboardModeIndex` 在其中，攻击条目因此列为 `undecided`。`_writeDurationToAttackBlackboard` 为真时，还把技能黑板的 `duration` 写成 `attack@duration`：条件是转为 FP 后大于 0，且没有不分大小写的同名键（`0x2A516CC`）；满足条件的时长以 `SkillDuration` 来源列为 `undecided`。 |
+| 模式范围 | 技能预制体的 `_rangeIdModeIndex` 或 `_extraRangeIdModeIndices` 列出的模式改用技能等级的 `rangeId`，不论技能是否开启；负下标不指任何模式。前提是 `rangeId` 不为空，且 `_rangeIdUsageType` 含 ATTACK_OR_COMBAT（2）（`0x2B61D00`、`0x2A53FA4`、`0x2BCA6F4`）。各模式的结果在 `range_id`，空即沿用干员范围。 |
+| 技能 | `skill` 是所选技能的 `SkillConfig`，不能执行时为空，`unresolved` 给出原因，见「技能准入」。 |
 
-运行入口对干员使用同一装配：模式 0 的槽位有任何参数、`unresolved` 非空或有已解锁天赋都拒绝，前者报出单位、模式、槽位、键和来源。其他模式的槽位有参数时，只有该模式不能执行，见「模式切换」。唯一例外是没有攻击条目的手动技能缺少预制体。`Torappu.SkillType` 为 PASSIVE = 0、MANUAL = 1、AUTO = 2：`BasicSkill.IsTriggerable`（`0x2A541AC`）要求 1，`CastSkill`（`0x2A53534`）和 `NextAttackOrCombatSkill`（`0x2A6F26C`）只在 2 时自行施放。运行没有施放操作，因此只放行 1，其余类型报出技能 id、类型和预制体键。限制：手动技能的组件若不经施放也起作用（非零的 `_defaultModeIndex`，或 `OnBorn`、`OnTick` 中的逻辑），没有技能预制体就无法发现。其中未定的时长也不影响运行：普攻类及其启动的内容只在 `_timeMode` 为 3 时以 `_cooldownKey` 读取 `duration`（`0x306B25C`），而准入要求 `_timeMode` 为 0。敌人由关卡准入要求 `talentBlackboard` 和 `skills` 为 `null`，槽位必为空黑板。
+运行入口对干员使用同一装配：`unresolved` 非空、模式 0 的槽位有任何参数或有已解锁天赋都拒绝，槽位的参数报出单位、模式、槽位、键和来源。其他模式的槽位有参数时，只有该模式不能执行，见「模式切换」。每个模式的触发器用自己的范围搜索；几个模式共用一个触发器而范围不同时拒绝整个单位，因为客户端对它们都用最后初始化的那个模式的范围。敌人由关卡准入要求 `talentBlackboard` 和 `skills` 为 `null`，槽位必为空黑板。
+
+**技能准入。** `SkillConfig`（[skill.rs](../src/stage/skill.rs)）由技能等级行和技能预制体（[prefab/skill.rs](../src/stage/prefab/skill.rs)）合成，加载后不变。本版还没有施放它的操作，加载时只有两处生效：`increment` 写入面板的 `SP_RECOVERY_PER_SEC`，技能的范围写入各模式。只接受一种形式：手动、随时间回复 SP、只有一次充能的 CastSkill，根对象上有一个 ActiveBuffAbility，给自己加一个限时增益。
+
+| 成员 | 来源 |
+|---|---|
+| `cost`、`initial` | `spCost` 和 `initSp`，后者不超过前者；上限是 `spCost × maxChargeTime`（`0x452BC28`、`0x27BCE90`）。 |
+| `increment` | `spData.increment`，每秒的 SP（`0x27BCC18`–`84`）。 |
+| `enters_state`、`recovers_during_effect` | `_switchToState`、`_allowSpRecoveryWhenAffecting`。 |
+| `buff` | 键为 `buffKey`。时长为技能黑板的 `duration`，没有则为 `lifeTime`（`0x2743834`）。属性改变逐项取 `attributeType`、`formulaItem` 和数值；`loadFromBlackboard` 为真时数值取黑板中与 AttributeType 枚举名同名的键，不分大小写，没有该键则为预制体的 `value`（`0x27403D4`–`0x274046C`）。 |
+| `mode` | 增益模板为 `switch_mode` 时，取增益自己的黑板项 `mode`：增益开始时切换，收尾时回到默认模式。模板为 `empty` 时为空。 |
+
+其他形式按字段拒绝，路径为 `<干员>.<技能> level <级> <字段>`，预制体的字段前另有 `prefab <键>`。一次报首个：
+
+| 来源 | 须为 |
+|---|---|
+| 等级行 | `skillType` 1，`durationType` 0，`spData.spType` 1，`maxChargeTime` 1，`spCost` 大于 0，`initSp` 和 `increment` 不小于 0，时长不小于 42950 raw。黑板中没有 `skill_max_trigger_time` 和 `skill_cost_min_sp`，它们会替换预制体的次数上限和最低 SP（`0x2A51D2C`、`0x2A51D58`）。 |
+| 组件 | 类为 CastSkill，此外只有一个 ActiveBuffAbility 和只管特效的 UberEffectEmitter。 |
+| 组件的字段 | `CAST_SKILL`、`ABILITY`、`BUFF` 三张表及其 `_UNSET` 各表，包括次数上限、隐藏、起手动画、附加能力、触发器、校验器、默认模式、被动增益、异常标志、叠加和增益模板。只影响界面、音效、特效和沉默的字段不检查。 |
+| 属性 | 「增益」一节 `Attribute` 所列的八项。 |
+| `mode` | 该干员的一个能执行的模式。 |
+
+已导出的技能中，`skchr_spot_1` 和 `skcom_def_up`（泡泡的一技能）符合。`skchr_moeshd_1`、`skchr_stward_1`、`skchr_hmau_1` 是自动技能，后两个的类是 ReplacementSkill，都拒绝；三名干员不带技能时可以加载。依据：`skchr_spot_1` 的消耗、模式、增益键和时长见 71-p54c 第 0 局 F965（seq 46343–46370），其余为静态依据。
 
 **槽位以外的能力。** 运行不执行 `_generalAbilities`，也不执行根单位的 `_commonAbilities`、`_traitAbility` 和四个 `_search*`、`_closeToBall*` 能力。装配在 `general` 和 `abilities` 中列出它们，并把所在模式（根单位的则为全部模式）标为 `unsupported`，报出字段、类和组件；运行入口因此拒绝。空引用按客户端跳过（`0x2BCAA20`、`0x2BCADEC`）。目前准入的敌人和已有预制体的七名干员都没有这类能力。
 
@@ -371,7 +394,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 运行时采集（2.8.01，8 场固定对局）已证实：`attack@`、`.`、`duration` 三个字面量，槽位黑板的内容，SetData 的顺序（模式升序，先 `_combat` 后 `_attack`），技能模式门槛，以及同键敌人不共享能力对象。只有静态依据的是：前缀不分大小写、`enemy_talent_disabled` 为真的效果（只见到查询该键）、`_extraAttackBlackboardModeIndices`、非空的 `blackboardPrefix`，以及技能与天赋黑板的互相影响。
 
-**面板。** 数值取 AttributesData 构造默认值（0x434EC74），敌人逐字段应用数据库等级 0 和关卡中 m_defined 的覆盖；面板移速不乘移动控制器倍率。干员从 character_table 取阶段等级帧，按 favor_table 的最大不超过信赖点的阈值取 battlePhase，再查信赖属性帧。两次线性插值分别用 binary32 减、乘、加，整数属性分别中点取偶再相加（0x44287CC、0x434E990、0x434E7C4）。槽位见 [src/entity/unit.rs](../src/entity/unit.rs) 的 `Panel`。无技能效果时 `SP_RECOVERY_PER_SEC` 取默认 SpData 增量，与 `SP_RECOVER_RATIO` 均为 1。各槽转 Q32.32 时截断，再按字段的 AttributeMeta 限制在原生范围内（26FC2E8，`Panel::clamp`）：最大生命至少 1，移速至少 0.1，攻速至少 20，法抗和两项元素抗性 0–100，嘲讽等级 −2–2，重量和推力等级不限，其余至少 0。敌人的移动用限制后的移速（27B4430）；不大于 0 的原始移速仍在加载时拒绝。初始 HP 取 `HP`，实付费用写 `COST`。
+**面板。** 数值取 AttributesData 构造默认值（0x434EC74），敌人逐字段应用数据库等级 0 和关卡中 m_defined 的覆盖；面板移速不乘移动控制器倍率。干员从 character_table 取阶段等级帧，按 favor_table 的最大不超过信赖点的阈值取 battlePhase，再查信赖属性帧。两次线性插值分别用 binary32 减、乘、加，整数属性分别中点取偶再相加（0x44287CC、0x434E990、0x434E7C4）。槽位见 [src/entity/unit.rs](../src/entity/unit.rs) 的 `Panel`。`SP_RECOVERY_PER_SEC` 取技能的 `spData.increment`，没有技能时为 1；客户端中 `spType` 不含时间位的技能也为 1（`0x452BB78`–`D4`）。`SP_RECOVER_RATIO` 为 1。各槽转 Q32.32 时截断，再按字段的 AttributeMeta 限制在原生范围内（26FC2E8，`Panel::clamp`）：最大生命至少 1，移速至少 0.1，攻速至少 20，法抗和两项元素抗性 0–100，嘲讽等级 −2–2，重量和推力等级不限，其余至少 0。敌人的移动用限制后的移速（27B4430）；不大于 0 的原始移速仍在加载时拒绝。初始 HP 取 `HP`，实付费用写 `COST`。
 
 **伤害类型。** 普攻的 `_damageType` 须为 1（物理），发射法术弹时须为 2，`_elementDamageType` 须为 0，否则该模式按字段名拒绝。PURE（3）和 ELEMENT（5）因此没有结算公式（[slots.rs](../tests/stage_cases/slots.rs) 的 `a_kind_of_damage_that_no_formula_covers_is_refused_by_name`）。
 
@@ -648,10 +671,10 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 |---|---|
 | 当前模式 | 返回 `Ok(false)`，不改变施放。原生比较的是模式对象（2BC7750–70），因此 `_modes` 中指向同一 UnitMode 的另一个下标也算当前模式。 |
 | 不存在的下标 | 返回 `Ok(false)`，与客户端一样不做任何事（2BC7A1C–30）。 |
-| 存在但不能执行的模式 | 返回 `Err`，内容是加载时保留的 `LoadError`，单位不变。客户端会照常切换。例如 `char_381_bubble` 的模式 1 的 `_animKey` 为空，带技能的 `char_284_spot` 的模式 1 范围不明（见「治疗」）。 |
+| 存在但不能执行的模式 | 返回 `Err`，内容是加载时保留的 `LoadError`，单位不变。客户端会照常切换。例如 `char_381_bubble` 的模式 1 的 `_animKey` 为空。 |
 | 不在场的单位 | panic，与 `add_buff` 相同。 |
 
-无阵容的运行中敌人只有模式 0。准入的单位中只有不带技能的 `char_284_spot` 有两个可执行的模式，其他测试用真实记录改出第二个模式（[tests/stage_cases/modes.rs](../tests/stage_cases/modes.rs)）。
+无阵容的运行中敌人只有模式 0。准入的单位中只有 `char_284_spot` 和 `char_201_moeshd` 有两个可执行的模式，后者的两个模式都是同样的近战普攻，其他测试用真实记录改出第二个模式（[tests/stage_cases/modes.rs](../tests/stage_cases/modes.rs)）。
 
 原生 55-a 第 3 局录到 UID 123 的两次切换，F912 由 0 到 1，F1663 由 1 到 0，`force`、`isInit`、`restartFSM` 都为假。它证实：
 
@@ -711,7 +734,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 普攻的退出时间为 0，因此当次就退出。斑点的 1.1 秒从结束帧算起为第 34 帧。
 
-*技能范围。* 所选技能的等级自带 `rangeId` 时，客户端对技能预制体列出的模式改用该范围，不论技能是否开启（2B61D00、2A53FA4）。技能预制体没有导出，无法知道是哪些模式，因此这样的成员不能切换到模式 1 及以后的模式，原因写作 `<干员>._modes[<n>] range from <技能> level <级> rangeId <范围>`。没有选技能，或技能没有自己的范围，就用干员的范围。斑点的技能每一级都有 `x-4`，所以只有不带技能时才能切换，这时范围是自己所在的一格，只能治疗自己。模式 0 不受此限，沿用干员的范围；技能若也改变模式 0 的范围，本版无从得知。
+*技能范围。* 斑点的技能每一级都有 `x-4`，技能预制体把它给模式 1（见「单位装配」的「模式范围」）：带技能时模式 1 覆盖以自己为中心的九格，模式 0 仍是自己所在的一格；不带技能时两个模式都是一格，只能治疗自己。
 
 *依据。* 55-a 第 3 局 UID 123 有十次治疗，施放帧为 F914 + 76i（seq 697583–765732）。以施放帧为 0，十次都相同：动画事件 +17，生效和发射 +18，命中 +21，结束 +30。回复量 1992864808960 raw（464），真实变化为所缺的 HP，结束后 HP 等于最大值；`projectile_spot` 两次飞行的坐标位型也相同。场景测试按该局技能给出的攻击时间、攻击力和 HP 逐行重现（[heal_tests.rs](../src/engine/battle/heal_tests.rs)）。
 

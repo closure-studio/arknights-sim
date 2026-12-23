@@ -25,11 +25,6 @@ pub enum Source {
         id: String,
         level: i32,
     },
-    /// The duration that a skill's `_writeDurationToAttackBlackboard` copies (2A516CC).
-    SkillDuration {
-        id: String,
-        level: i32,
-    },
     /// Indices into `talents[]` and its `candidates[]`.
     Talent {
         character: String,
@@ -56,7 +51,6 @@ impl fmt::Display for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Skill { id, level } => write!(f, "{id} level {level}"),
-            Self::SkillDuration { id, level } => write!(f, "{id} level {level} duration"),
             Self::Talent {
                 character,
                 talent,
@@ -104,6 +98,34 @@ pub enum SkillType {
     Auto,
 }
 
+/// SpData of a skill level.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpData {
+    /// SpType: bits for time (1), attacks (2) and damage taken (4); 8 is never read.
+    pub sp_type: i32,
+    /// The number of charges that the skill can hold.
+    pub max_charge_time: i32,
+    pub cost: i32,
+    pub initial: i32,
+    pub increment: f32,
+}
+
+impl SpData {
+    fn read(field: Field<'_>) -> Result<Self> {
+        let mut o = field.object()?;
+        let data = Self {
+            sp_type: o.get("spType")?.int()?,
+            max_charge_time: o.get("maxChargeTime")?.int()?,
+            cost: o.get("spCost")?.int()?,
+            initial: o.get("initSp")?.int()?,
+            increment: fp_value(&o.get("increment")?)?,
+        };
+        o.ignore(&["levelUpCost"]);
+        o.close()?;
+        Ok(data)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkillParameters {
     /// Position in the character's skills.
@@ -112,6 +134,9 @@ pub struct SkillParameters {
     /// The skill's own prefab: `overridePrefabKey`, else the level's `prefabId` (452CCE8).
     pub prefab_key: Option<String>,
     pub duration: f32,
+    /// SkillDurationType: 1 counts ammunition.
+    pub duration_type: i32,
+    pub sp: SpData,
     /// `None` keeps the owner's range.
     pub range_id: Option<String>,
     pub board: Board,
@@ -159,7 +184,8 @@ const FIELDS: &[(usize, &str)] = &[
     (Panel::ATTACK_SPEED, "attackSpeed"),
     (Panel::BASE_ATTACK_TIME, "baseAttackTime"),
     (Panel::HP_RECOVERY_PER_SEC, "hpRecoveryPerSec"),
-    // Entity.Init (27BCC18) replaces SP_RECOVERY_PER_SEC with the default SpData increment.
+    // Entity.Init (27BCC18) replaces SP_RECOVERY_PER_SEC with the increment of the SpData, which is
+    // 1 without a skill.
     (Panel::MAX_DEPLOY_COUNT, "maxDeployCount"),
     (Panel::TAUNT, "tauntLevel"),
     (Panel::RESPAWN, "respawnTime"),
@@ -402,6 +428,23 @@ impl MemberTables {
         let id = slot.get("skillId")?.nullable_string()?;
         let id =
             id.ok_or_else(|| m.reject(file, "skill", "require a skill slot with a skillId"))?;
+        let mastery = slot.get("levelUpCostCond")?;
+        let mut mastery = mastery.indexed()?.collect::<Vec<_>>();
+        // TryGetUnlockCondition (4429974): a level above 7 has its own condition.
+        let rank = usize::try_from(m.skill_level)
+            .unwrap_or(0)
+            .saturating_sub(7);
+        let unlock = if rank == 0 || mastery.is_empty() {
+            slot.get("unlockCond")?
+        } else {
+            let last = rank.min(mastery.len()) - 1;
+            mastery.swap_remove(last).object()?.get("unlockCond")?
+        };
+        // Converting the squad throws for a locked skill (2BD89CC-9C40).
+        if m.position() < threshold(&unlock)? {
+            let rule = "require a skill that the phase and level of the member unlock";
+            return Err(m.reject(file, "skill", rule));
+        }
         let prefab = slot.get("overridePrefabKey")?.nullable_string()?;
         self.skill(m, id, prefab, file).map(Some)
     }
@@ -451,6 +494,8 @@ impl MemberTables {
             },
             prefab_key: prefab.filter(|k| !k.is_empty()).or(own).map(Into::into),
             duration,
+            duration_type: row.get("durationType")?.int()?,
+            sp: SpData::read(row.get("spData")?)?,
             range_id: row.get("rangeId")?.nullable_string()?.map(Into::into),
             board: Board {
                 source: Source::Skill {
@@ -460,10 +505,29 @@ impl MemberTables {
                 blackboard,
             },
         };
-        row.ignore(&["name", "description", "durationType", "spData"]);
+        row.ignore(&["name", "description"]);
         row.close()?;
         Ok(parameters)
     }
+}
+
+/// The phase and level of an UnlockCondition, which compare in this order (44289D4).
+fn threshold(condition: &Field<'_>) -> Result<(i64, i64)> {
+    let field = |name: &str| {
+        let field = Field {
+            path: format!("{}.{name}", condition.path),
+            value: &condition.value[name],
+            file: condition.file,
+        };
+        nonnegative(&field)
+    };
+    Ok((field("phase")?, field("level")?))
+}
+
+fn nonnegative(field: &Field<'_>) -> Result<i64> {
+    let n = field.i64()?;
+    field.require(n >= 0, "require a nonnegative integer")?;
+    Ok(n)
 }
 
 /// The index and row of the candidate a member uses, for talents (4428AB4) and traits (4642704).
@@ -476,23 +540,15 @@ fn selected<'a>(list: &Field<'a>, m: &Member) -> Result<Option<(usize, Field<'a>
     }
     let mut unlocked = Vec::new();
     for (index, row) in list.indexed()?.enumerate() {
-        let threshold = |value: &'a Value, name: &str| {
-            let field = Field {
-                path: format!("{}.{name}", row.path),
-                value,
-                file: row.file,
-            };
-            let n = field.i64()?;
-            field.require(n >= 0, "require a nonnegative integer")?;
-            Ok(n)
+        let member = |name: &str| Field {
+            path: format!("{}.{name}", row.path),
+            value: &row.value[name],
+            file: row.file,
         };
-        let unlock = &row.value["unlockCondition"];
-        let phase = threshold(&unlock["phase"], "unlockCondition.phase")?;
-        let level = threshold(&unlock["level"], "unlockCondition.level")?;
-        let rank = threshold(&row.value["requiredPotentialRank"], "requiredPotentialRank")?;
-        if (m.phase as i64, i64::from(m.level)) >= (phase, level) && i64::from(m.potential) >= rank
-        {
-            unlocked.push(((phase, level, rank), index, row));
+        let unlock = threshold(&member("unlockCondition"))?;
+        let rank = nonnegative(&member("requiredPotentialRank"))?;
+        if m.position() >= unlock && i64::from(m.potential) >= rank {
+            unlocked.push(((unlock, rank), index, row));
         }
     }
     unlocked.sort_by_key(|(order, ..)| Reverse(*order));

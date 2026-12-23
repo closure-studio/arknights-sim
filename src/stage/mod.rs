@@ -6,6 +6,7 @@ pub(crate) mod map;
 mod parameters;
 pub(crate) mod prefab;
 mod read;
+mod skill;
 pub(crate) mod squad;
 pub use squad::{Input, Member, Operation, Run};
 pub(crate) mod route;
@@ -18,11 +19,13 @@ pub use blackboard::{Blackboard, BlackboardValue};
 pub use level::{GameData, Stage};
 pub use parameters::{
     Board, CandidateParameters, EnemyLayer, EnemyParameters, EnemySkill, MemberParameters,
-    SkillParameters, SkillType, Source,
+    SkillParameters, SkillType, Source, SpData,
 };
 pub use prefab::{
     Ability, AssetKind, PrefabData, Selector, Talent, Trigger, UnitAbility, UnitMode,
 };
+
+pub use skill::SkillConfig;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GridPosition {

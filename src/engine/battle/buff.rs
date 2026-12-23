@@ -1,5 +1,5 @@
 use super::BattleController;
-use crate::engine::{Buff, Fp, InstanceId};
+use crate::engine::{Buff, InstanceId};
 use crate::trace::{Event, token};
 use std::fmt;
 
@@ -65,7 +65,7 @@ impl BattleController {
             Some(("key", "require one word without control characters"))
         } else if unit.buffs.iter().any(|b| b.key == buff.key) {
             Some(("key", "require a key that no buff of the target has"))
-        } else if buff.lifetime.is_some_and(|t| t < Fp::EN5) {
+        } else if buff.is_over() {
             Some(("lifetime", "require at least 42950 raw (10 us), or none"))
         } else if buff.changes_attack_time() && unit.has_end_animation() {
             let rule = "require no AttackSpeed or BaseAttackTime on a unit with an end animation";

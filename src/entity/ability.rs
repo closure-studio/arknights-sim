@@ -326,7 +326,7 @@ pub(crate) struct Rules {
     pub order: Order,
 }
 /// Where a target may stand; its body must overlap this.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) enum Reach {
     /// AutoLoadBoxRange: the `(col, row)` offsets of the operator's range, facing right.
     Tiles(Arc<[(f32, f32)]>),

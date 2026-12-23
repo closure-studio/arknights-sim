@@ -100,10 +100,23 @@ impl Slot<'_, '_> {
     pub(super) fn value(&self, k: &'static str) -> Option<&Value> {
         self.get(k).ok().map(|s| s.field.value)
     }
-    fn zeroes(&self, fields: &[&'static str]) -> std::result::Result<(), Problem> {
+    pub(super) fn zeroes(&self, fields: &[&'static str]) -> std::result::Result<(), Problem> {
         for &name in fields {
             if self.bits(name).ok() != Some(0) {
                 return Err((name, "require zero"));
+            }
+        }
+        Ok(())
+    }
+    /// Whether each is an empty string or list, or a null reference.
+    pub(super) fn unset(&self, fields: &[&'static str]) -> std::result::Result<(), Problem> {
+        for &name in fields {
+            let unset = self.get(name).is_ok_and(|s| match s.pointer() {
+                Ok((_, id)) => id == 0,
+                Err(_) => *s.field.value == "" || s.field.array().is_ok_and(|list| list.is_empty()),
+            });
+            if !unset {
+                return Err((name, "require none"));
             }
         }
         Ok(())
@@ -731,16 +744,28 @@ impl PrefabData {
     }
 
     /// All modes as a run with a squad executes them. A run starts in mode 0 and rejects the unit
-    /// if it lacks something for it; for a later mode it keeps the reason. Every trigger searches
-    /// within `reach`, which an enemy may lack. `admit` judges what depends on the unit's own
-    /// settings.
+    /// if it lacks something for it; for a later mode it keeps the reason. The trigger of a mode
+    /// searches within its `reach`, which an enemy may lack. `admit` judges what depends on the
+    /// unit's own settings.
     pub(in crate::stage) fn combat(
         &self,
         key: &str,
         character: bool,
-        reach: Option<Reach>,
+        reach: impl Fn(usize) -> Option<Reach>,
         admit: impl Fn(usize, &Loaded) -> Result<()>,
     ) -> Result<Combat> {
+        let modes = &self.graph(key)?.modes;
+        let trigger = |i: usize| modes[i].trigger.as_ref().map(|t| t.path_id);
+        for i in 1..modes.len() {
+            // Native would search with the range of the mode that is set up last in all of them.
+            if (0..i)
+                .any(|j| trigger(i).is_some() && trigger(i) == trigger(j) && reach(i) != reach(j))
+            {
+                let field = format!("_modes[{i}]._attackTrigger");
+                let rule = "require one range for the modes that share a trigger";
+                return Err(self.reject(key, &field, rule));
+            }
+        }
         let mut abilities = Interned::default();
         let mut triggers = Interned::default();
         let mut add = |index, graphic, slots| -> Result<Mode> {
@@ -751,7 +776,7 @@ impl PrefabData {
             let selector = |(path, rules)| {
                 let rule = "require a positive radius for an _attack";
                 let missing = || self.reject(key, "rangeRadius", rule);
-                let reach = reach.clone().ok_or_else(missing)?;
+                let reach = reach(index).ok_or_else(missing)?;
                 Ok((path, Selector { rules, reach }))
             };
             let trigger = mode.search.map(selector).transpose()?;
@@ -769,7 +794,7 @@ impl PrefabData {
             let mode = mode.and_then(|slots| add(index, graphic, slots));
             slots.push(mode.map_err(|error| Refusal(Arc::new(error))));
         }
-        let modes = self.graph(key)?.modes.iter().zip(slots);
+        let modes = modes.iter().zip(slots);
         Ok(Combat {
             body,
             modes: modes

@@ -173,6 +173,36 @@ impl<'a> Slot<'a, '_> {
     }
 }
 
+/// The modes that an index and its extra ones name.
+pub(super) struct ModeIndices {
+    index: i32,
+    extra: Vec<i32>,
+}
+
+impl ModeIndices {
+    pub fn read(d: &Slot<'_, '_>, index: &'static str, extra: &'static str) -> Result<Self> {
+        Ok(Self {
+            index: d.get(index)?.typed("int")?.int()?,
+            extra: integers(&d.get(extra)?)?,
+        })
+    }
+
+    pub fn attack(d: &Slot<'_, '_>) -> Result<Self> {
+        let extra = "_extraAttackBlackboardModeIndices";
+        Self::read(d, "_attackBlackboardModeIndex", extra)
+    }
+
+    pub fn lists(&self, mode: usize) -> bool {
+        let mut listed = std::iter::once(&self.index).chain(&self.extra);
+        listed.any(|&n| n as usize == mode)
+    }
+
+    /// GetAttackBlackboard of a talent (2A87044) and a skill (2A57DEC): a negative index names all.
+    pub fn feeds(&self, mode: usize) -> bool {
+        self.index < 0 || self.lists(mode)
+    }
+}
+
 fn integers(slot: &Slot<'_, '_>) -> Result<Vec<i32>> {
     slot.elements()?.map(|n| n.typed("int")?.int()).collect()
 }
@@ -193,16 +223,9 @@ fn talent(
     let mut skill_switch = None;
     // Exactly the Talent subclasses override GenerateAttackBlackboard; the base returns null.
     if d.declares("_attackBlackboardModeIndex") {
-        let index = d.get("_attackBlackboardModeIndex")?.typed("int")?.int()?;
-        let extra = integers(&d.get("_extraAttackBlackboardModeIndices")?)?;
-        let admits = |i: usize| {
-            index < 0
-                || std::iter::once(&index)
-                    .chain(&extra)
-                    .any(|&n| n as usize == i)
-        };
+        let attack = ModeIndices::attack(d)?;
         attack_modes = (0..owners.len())
-            .filter(|&i| mode.is_none_or(|m| m == i) && admits(i))
+            .filter(|&i| mode.is_none_or(|m| m == i) && attack.feeds(i))
             .collect();
         for (name, applies) in [
             // BasicTalent._CreateBlackboard (2A77F20) reads the skill's board.

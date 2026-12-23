@@ -652,7 +652,12 @@ fn level_rules(level: &mut Object<'_>) -> Result<()> {
                 "tokenCards",
             ] {
                 let list = lists.get(name)?;
-                list.require(list.items()?.len() == 0, "require an empty preset list")?;
+                if let Some(first) = list.items()?.next() {
+                    let key = first.object()?.get("inst")?.object()?.get("characterKey")?;
+                    let field = format!("{} {}", list.path, key.string()?);
+                    let rule = "require an empty preset list; no preset unit is supported";
+                    return Err(unsupported(list.file, &field, rule));
+                }
             }
             lists.close()?;
         }

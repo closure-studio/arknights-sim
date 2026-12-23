@@ -13,7 +13,13 @@ const DURIN: &str = "char_501_durin";
 
 /// Card `i + 1` is deployed at the `i`-th entry's frame, tile (row, col) and direction.
 pub(super) fn load(stage: &str, squad: &[(&str, u32, (i32, i32), u8)]) -> Run {
-    let input = Input {
+    let (data, prefabs) = &*DATA;
+    Run::load(data, stage, prefabs, &input(squad)).unwrap()
+}
+
+/// The same without skills, as an input.
+pub(super) fn input(squad: &[(&str, u32, (i32, i32), u8)]) -> Input {
+    Input {
         squad: (1..)
             .zip(squad)
             .map(|(card, &(character, ..))| Member {
@@ -37,9 +43,7 @@ pub(super) fn load(stage: &str, squad: &[(&str, u32, (i32, i32), u8)]) -> Run {
                 direction,
             })
             .collect(),
-    };
-    let (data, prefabs) = &*DATA;
-    Run::load(data, stage, prefabs, &input).unwrap()
+    }
 }
 
 #[test]

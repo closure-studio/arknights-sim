@@ -9,6 +9,7 @@ mod parameters;
 mod prefab_data;
 mod recovery;
 mod scheduler;
+mod skills;
 mod slots;
 mod stage_load;
 mod stage_replay;

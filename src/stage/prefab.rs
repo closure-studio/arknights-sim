@@ -66,6 +66,7 @@ pub struct PrefabData {
     enemies: BTreeMap<String, Record<Option<EnemyVerdict>>>,
     tiles: BTreeMap<String, Record<TileVerdict>>,
     assets: BTreeMap<(AssetKind, String), String>,
+    skills: BTreeMap<String, SkillPrefab>,
     skins: BTreeMap<String, Vec<i64>>,
     starts: BTreeMap<i64, bool>,
 }
@@ -117,9 +118,11 @@ mod animation;
 mod combat;
 mod modes;
 mod search;
+mod skill;
 use combat::FighterData;
 pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
+pub(in crate::stage) use skill::SkillPrefab;
 impl PrefabData {
     pub fn open(dir: &Path) -> Result<Self> {
         let mut data = Self {
@@ -127,6 +130,7 @@ impl PrefabData {
             enemies: BTreeMap::new(),
             tiles: BTreeMap::new(),
             assets: BTreeMap::new(),
+            skills: BTreeMap::new(),
             skins: BTreeMap::new(),
             starts: BTreeMap::new(),
             shots: BTreeMap::new(),
@@ -199,7 +203,7 @@ impl PrefabData {
                     Some(h?)
                 };
                 if let Some(h) = h {
-                    self.record_prefab(asset, key, &h);
+                    self.record_prefab(asset, key, &file, &h)?;
                 }
                 self.assets.insert((asset, key.into()), text);
             }
@@ -238,7 +242,17 @@ impl PrefabData {
         self.fighters.entry(key.into()).or_default()
     }
 
-    fn record_prefab(&mut self, asset: AssetKind, key: &str, h: &Hierarchy<'_>) {
+    fn record_prefab(
+        &mut self,
+        asset: AssetKind,
+        key: &str,
+        file: &Path,
+        h: &Hierarchy<'_>,
+    ) -> Result<()> {
+        if asset == AssetKind::Skill {
+            let skill = SkillPrefab::read(file, h)?;
+            self.skills.insert(key.into(), skill);
+        }
         if asset == AssetKind::Projectile {
             self.shots.insert(key.into(), combat::flight(h));
         }
@@ -256,6 +270,7 @@ impl PrefabData {
                 .collect();
             self.skins.insert(key.into(), ids);
         }
+        Ok(())
     }
 
     fn record_data(&mut self, asset: AssetKind, key: &str, file: &Path, value: &Value) {
@@ -326,6 +341,10 @@ impl PrefabData {
                 "require an enemy or character prefab",
             )),
         }
+    }
+
+    pub(super) fn skill(&self, key: &str) -> Option<&SkillPrefab> {
+        self.skills.get(key)
     }
 
     pub fn enemy_record(&self, key: &str) -> Option<&str> {

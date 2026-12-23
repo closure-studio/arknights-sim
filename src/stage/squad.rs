@@ -1,10 +1,10 @@
 use super::assembly::{AssembledMode, Assembly};
 use super::parameters::{
-    Attributes, CharacterRow, HIT_RATE_RULE, HIT_RATES, KeyFrames, MemberTables, SkillType, Source,
-    fp_value, keyframes, write,
+    Attributes, CharacterRow, HIT_RATE_RULE, HIT_RATES, KeyFrames, MemberTables, fp_value,
+    keyframes, write,
 };
 use super::read::{Field, Result, json, unsupported};
-use super::{GameData, GridPosition, PrefabData, Stage};
+use super::{GameData, GridPosition, PrefabData, SkillConfig, Stage};
 use crate::engine::{Fp, Panel};
 use crate::entity::Reach;
 use serde_json::Value;
@@ -39,6 +39,11 @@ impl Member {
         }
     }
 
+    /// What an unlock condition compares with.
+    pub(super) fn position(&self) -> (i64, i64) {
+        (self.phase as i64, i64::from(self.level))
+    }
+
     pub(super) fn reject(&self, file: &Path, field: &str, rule: &'static str) -> super::LoadError {
         unsupported(file, &format!("squad[{}].{field}", self.card), rule)
     }
@@ -58,6 +63,7 @@ pub(crate) struct Operator {
     pub panel: Panel,
     pub born: Fp,
     pub combat: crate::entity::Combat,
+    pub skill: Option<SkillConfig>,
     placement: i32,
 }
 
@@ -143,18 +149,10 @@ fn interpolate(frames: &KeyFrames<Attributes>, level: i32) -> Attributes {
 }
 
 /// A run executes only a mode whose slots receive nothing.
-///
-/// The duration that a skill may copy to its attack entries changes nothing: the attack classes and
-/// what they start read `duration` only as `_cooldownKey` under `_timeMode` 3 (306B25C), and `Slots`
-/// requires 0.
 fn check_slots(m: &Member, modes: &[AssembledMode<'_>], index: usize, file: &Path) -> Result<()> {
     let mode = &modes[index];
     for (slot, parameters) in [("_combat", &mode.combat), ("_attack", &mode.attack)] {
-        let mut entries = parameters
-            .iter()
-            .flat_map(|p| p.received.iter().chain(&p.undecided))
-            .filter(|p| !matches!(p.source, Source::SkillDuration { .. }));
-        if let Some(p) = entries.next() {
+        if let Some(p) = parameters.iter().flat_map(|p| &p.received).next() {
             let (unit, key, source) = (&m.character, &p.key, &p.source);
             let field = format!("{unit}._modes[{index}].{slot}[{key}] from {source}");
             return Err(m.reject(file, &field, "require an empty blackboard"));
@@ -207,64 +205,56 @@ fn operator(
             return Err(fail(name, HIT_RATE_RULE));
         }
     }
-    let range = row
+    let own = row
         .range_id
         .ok_or_else(|| fail("rangeId", "require a range key"))?;
-    // A run has no operation that casts, so without its prefab a manual skill can only act through
-    // its attack entries.
-    let gap = row.parameters.skill.as_ref().filter(|s| {
-        s.skill_type != SkillType::Manual || !s.board.blackboard.attack().entries().is_empty()
-    });
-    let gap = gap.map(|s| s.missing_prefab(p, &m.character));
-    let skill_range = row.parameters.skill.as_ref().and_then(|s| {
-        let range = s.range_id.as_deref().filter(|range| !range.is_empty())?;
-        Some(format!("{} rangeId {range}", s.board.source))
-    });
-    let unit = Assembly::member(p, m, row.parameters);
-    // Without a usable prefab there is no mode, and `unresolved` says why.
-    if !unit.modes.is_empty() {
-        check_slots(m, &unit.modes, 0, file)?;
-    }
-    unit.unresolved.into_iter().chain(gap).try_for_each(Err)?;
+    let mut unit = Assembly::member(p, m, row.parameters);
+    unit.unresolved.drain(..).try_for_each(Err)?;
     if m.favor < 0 {
         return Err(fail("favor", "require nonnegative trust points"));
     }
-    let slots = |mode, _: &_| match mode {
-        // Checked above, before what is unresolved.
-        0 => Ok(()),
-        _ => {
-            check_slots(m, &unit.modes, mode, file)?;
-            // Character.GetModeRangeId (2B61D00) gives it to the modes that the skill prefab lists
-            // (2A53FA4), whether the skill is active or not.
-            skill_range.as_ref().map_or(Ok(()), |range| {
-                let field = format!("{}._modes[{mode}] range from {range}", m.character);
-                Err(m.reject(
-                    file,
-                    &field,
-                    "require a skill level without a range of its own",
-                ))
-            })
-        }
-    };
-    let tiles = ranges[range]["grids"]
-        .as_array()
-        .filter(|v| !v.is_empty())
-        .ok_or_else(|| fail("rangeId", "require nonempty grids"))?
-        .iter()
-        .map(|g| {
+    let reach = |mode: &AssembledMode<'_>| -> Result<Reach> {
+        let range = mode.range_id.as_deref().unwrap_or(own);
+        let tiles = ranges[range]["grids"].as_array().filter(|v| !v.is_empty());
+        let tiles = tiles.ok_or_else(|| fail("rangeId", "require nonempty grids"))?;
+        let tile = |g: &Value| {
             Ok((
                 integer(&g["col"], file, "range.col")? as f32,
                 integer(&g["row"], file, "range.row")? as f32,
             ))
-        })
-        .collect::<Result<_>>()?;
-    let combat = p.combat(&m.character, true, Some(Reach::Tiles(tiles)), slots)?;
+        };
+        Ok(Reach::Tiles(tiles.iter().map(tile).collect::<Result<_>>()?))
+    };
+    let reaches = unit.modes.iter().map(reach).collect::<Result<Vec<_>>>()?;
+    let combat = p.combat(
+        &m.character,
+        true,
+        |mode| Some(reaches[mode].clone()),
+        |mode, _: &_| check_slots(m, &unit.modes, mode, file),
+    )?;
+    let mut panel = panel(a);
+    if let Some(skill) = &unit.skill {
+        let slot = Panel::SP_RECOVERY_PER_SEC;
+        panel.0[slot] = Panel::clamp(slot, skill.increment).raw_value();
+        if let Some(mode) = skill.mode {
+            let refusal = match combat.modes.get(mode).map(|mode| &mode.slots) {
+                Some(Ok(_)) => None,
+                Some(Err(refusal)) => Some(refusal.0.to_string()),
+                None => Some("no such mode".into()),
+            };
+            if let Some(why) = refusal {
+                let field = format!("skill mode {mode}: {why}");
+                return Err(fail(&field, "require a mode that a run executes"));
+            }
+        }
+    }
     Ok(Operator {
         member: m.clone(),
-        panel: panel(a),
+        panel,
         combat,
         // BornState normalizes clip length by its own speed.
         born: Fp::from(1),
+        skill: unit.skill,
         placement,
     })
 }
@@ -335,6 +325,13 @@ fn request(
             }
         }
         1 => Command::Withdraw,
+        2 if squad[index].skill.is_none() => {
+            return Err(unsupported(
+                file,
+                "operation.op",
+                "require a member with a skill for SKILL (2)",
+            ));
+        }
         _ => {
             return Err(unsupported(
                 file,
@@ -431,7 +428,7 @@ impl Run {
                     .then(|| {
                         let admit = |_, mode: &_| prefabs.check_end(key, mode, panel);
                         let radius = enemy.range_radius.filter(|&v| v > 0.);
-                        prefabs.combat(key, false, radius.map(Reach::Circle), admit)
+                        prefabs.combat(key, false, |_| radius.map(Reach::Circle), admit)
                     })
                     .transpose()?;
                 Ok(EnemySpec {

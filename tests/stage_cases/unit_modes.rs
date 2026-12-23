@@ -791,46 +791,6 @@ fn a_run_rejects_an_ability_it_would_not_execute() {
 }
 
 #[test]
-fn a_run_rejects_a_missing_skill_prefab_even_if_the_slot_prefix_drops_its_entries() {
-    let (chars, skills) = ("excel/character_table.json", "excel/skill_table.json");
-    let mut cut = CUT.clone();
-    cut[chars][SPOT] = read(&format!("data/{chars}"))[SPOT].take();
-    cut[skills]["skchr_spot_1"] = read(&format!("data/{skills}"))["skchr_spot_1"].take();
-    cut[skills]["skchr_spot_1"]["levels"][0]["blackboard"] =
-        json!([{"key": "attack@x", "value": 1}]);
-    for table in ["excel/favor_table.json", "excel/range_table.json"] {
-        cut[table] = read(&format!("data/{table}"));
-    }
-    let root = Root::write(&cut);
-
-    const MELEE: &str = "Torappu.Battle.Abilities.MeleeAttack";
-    let schema = read(&format!("{PREFAB_DIR}/schema.json"));
-    let melee = schema
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["type"] == MELEE);
-    let mut fields = melee.unwrap()["tree"][3].as_array().unwrap().iter();
-    let metadata = fields.find(|f| f[1] == "_metadata").unwrap()[3].as_array();
-    let prefix = metadata
-        .unwrap()
-        .iter()
-        .position(|f| f[1] == "blackboardPrefix");
-    let mut r = record("character", SPOT);
-    let mut objects = r.as_array_mut().unwrap().iter_mut();
-    let attack = objects.find(|o| o[1] == MELEE).unwrap();
-    field(attack, "_metadata")[prefix.unwrap()] = json!("other.");
-    let (_prefabs, data) = edited(&[SLIME, SABER], "character", SPOT, &r);
-
-    let mut m = squad(SPOT, GROUND, 30);
-    (m.squad[0].skill, m.squad[0].skill_level) = (0, 1);
-    let game = GameData::open(&root.0).unwrap();
-    let error = Run::load(&game, ID, &data, &m).err().unwrap().to_string();
-    let expected = format!("{SPOT}.skchr_spot_1 level 1 type Manual prefab skchr_spot_1: require");
-    assert!(error.contains(&expected), "{error}");
-}
-
-#[test]
 fn units_of_one_key_share_configuration_but_not_battle_state() {
     let modes = |_| {
         let unit = UnitRef::Enemy {

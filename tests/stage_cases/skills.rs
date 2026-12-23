@@ -1,0 +1,481 @@
+//! The skill of a member: what its table row and its prefab configure, and what is refused by name.
+use crate::common::{ID, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SKILLS, SLIME, replay};
+use crate::slots::{RANG, SPOT, input};
+use crate::unit_modes::{edited, field, mode0, read, record, squad_cut};
+use arknights_sim::engine::{Attribute, Buff, Fp, Modifier, Operation as Op};
+use arknights_sim::stage::{
+    Assembly, GameData, Input, Member, PrefabData, Run, SkillConfig, UnitRef,
+};
+use arknights_sim::trace::Event;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+const BUBBLE: &str = "char_381_bubble";
+const HEAL: &str = "skchr_spot_1";
+const CAST: &str = "Torappu.Battle.CastSkill";
+const ACTIVE: &str = "Torappu.Battle.Abilities.ActiveBuffAbility";
+
+fn member(character: &str, phase: usize, skill: i32, skill_level: i32) -> Member {
+    let mut m = input(&[(character, 160, (2, 2), 1)]).squad.remove(0);
+    (m.phase, m.skill, m.skill_level) = (phase, skill, skill_level);
+    m
+}
+
+/// The member on the ground of main_00-01, or on a highland if it shoots.
+fn squad(m: &Member) -> Input {
+    let shoots = [RANG, "char_210_stward"].contains(&&*m.character);
+    let tile = if shoots { (4, 3) } else { (2, 2) };
+    let mut input = input(&[(&m.character, 160, tile, 1)]);
+    input.squad = vec![m.clone()];
+    input
+}
+
+fn load(data: &GameData, prefabs: &PrefabData, m: &Member) -> Result<Run, String> {
+    Run::load(data, ID, prefabs, &squad(m)).map_err(|e| e.to_string())
+}
+
+fn assemble<'a>(data: &GameData, prefabs: &'a PrefabData, m: &Member) -> Assembly<'a> {
+    data.assemble(prefabs, UnitRef::Member(m)).unwrap()
+}
+
+/// The mirror with an edited first level of Spot's skill.
+fn row(edit: impl Fn(&mut Value)) -> (Root, GameData) {
+    let mut cut = squad_cut();
+    let skills = read(&format!("data/{SKILLS}"));
+    for id in [HEAL, "skcom_def_up[2]"] {
+        cut[SKILLS][id] = skills[id].clone();
+    }
+    edit(&mut cut[SKILLS][HEAL]["levels"][0]);
+    let root = Root::write(&cut);
+    let data = GameData::open(&root.0).unwrap();
+    (root, data)
+}
+
+fn component<'a>(record: &'a mut Value, class: &str) -> &'a mut Value {
+    let mut objects = record.as_array_mut().unwrap().iter_mut();
+    objects.find(|o| o[1] == class).unwrap()
+}
+
+/// The value below a component that field names and list positions lead to, by the schema.
+fn nested<'a>(component: &'a mut Value, path: &str) -> &'a mut Value {
+    let schema = read(&format!("{PREFAB_DIR}/schema.json"));
+    let mut types = schema.as_array().unwrap().iter();
+    let mut node = &types.find(|t| t["type"] == component[1]).unwrap()["tree"];
+    let mut value = &mut component[2];
+    for step in path.split('.') {
+        let at = if let Ok(at) = step.parse() {
+            node = &node[3][0][3][1];
+            at
+        } else {
+            let fields = node[3].as_array().unwrap();
+            let at = fields.iter().position(|f| f[1] == step).unwrap();
+            node = &fields[at];
+            at
+        };
+        value = &mut value[at];
+    }
+    value
+}
+
+fn skill_with(class: &str, path: &str, value: Value) -> (Root, PrefabData) {
+    let mut r = record("skill", HEAL);
+    *nested(component(&mut r, class), path) = value;
+    edited(&[SLIME, SABER], "skill", HEAL, &r)
+}
+
+#[track_caller]
+fn refused(data: &GameData, prefabs: &PrefabData, m: &Member, field: &str) {
+    let error = load(data, prefabs, m).err().unwrap();
+    let expected = format!("{}.{field}: require", m.character);
+    assert!(error.contains(&expected), "{expected}\n{error}");
+    let unit = assemble(data, prefabs, m);
+    assert_eq!(unit.skill, None);
+    let gaps: Vec<_> = unit.unresolved.iter().map(|e| e.to_string()).collect();
+    assert!(gaps.iter().any(|gap| gap.contains(&expected)), "{gaps:?}");
+}
+
+#[test]
+fn a_manual_skill_loads_from_its_row_and_its_prefab() {
+    let modifier = |attribute, operation, value| Modifier {
+        attribute,
+        operation,
+        value: Fp::from_float(value),
+    };
+    // 71-p54c.0 #46352-46370: cost 40, state 4, mode 1 and 15 s, 64424509440 raw.
+    let heal = |initial, lifetime, atk| SkillConfig {
+        cost: 40,
+        initial,
+        increment: Fp::from(1),
+        enters_state: true,
+        recovers_during_effect: false,
+        buff: Buff {
+            key: "spot_s_1".into(),
+            lifetime: Some(Fp::from_raw(lifetime)),
+            modifiers: vec![
+                modifier(Attribute::Atk, Op::Multiplier, atk),
+                modifier(Attribute::BaseAttackTime, Op::Addition, 1.3),
+            ],
+            flags: vec![],
+        },
+        mode: Some(1),
+    };
+    let guard = SkillConfig {
+        cost: 45,
+        initial: 0,
+        increment: Fp::from(1),
+        enters_state: false,
+        recovers_during_effect: false,
+        buff: Buff {
+            key: "multi_def".into(),
+            lifetime: Some(Fp::from(35)),
+            modifiers: vec![modifier(Attribute::Def, Op::Multiplier, 0.2)],
+            flags: vec![],
+        },
+        mode: None,
+    };
+    for (m, expected) in [
+        (member(SPOT, 0, 0, 1), heal(15, 64_424_509_440, 0.15)),
+        (member(SPOT, 0, 0, 7), heal(25, 107_374_182_400, 0.45)),
+        (member(BUBBLE, 0, 0, 1), guard),
+    ] {
+        let unit = assemble(&MIRROR, &PREFABS, &m);
+        assert!(unit.unresolved.is_empty(), "{:?}", unit.unresolved);
+        assert_eq!(unit.skill, Some(expected));
+        load(&MIRROR, &PREFABS, &m).unwrap();
+    }
+    assert_eq!(
+        assemble(&MIRROR, &PREFABS, &member(SPOT, 0, -1, 0)).skill,
+        None
+    );
+}
+
+#[test]
+fn a_value_comes_from_the_board_and_otherwise_from_the_prefab() {
+    // Without entries of its own the modifier keeps 0.25 s and the lifetime 2 s.
+    let mut r = record("skill", HEAL);
+    let ability = component(&mut r, ACTIVE);
+    let second = "_buffs.0.attributes.attributeModifiers.1";
+    *nested(ability, &format!("{second}.value")) = json!("3e800000");
+    *nested(ability, "_buffs.0.lifeTime") = json!("40000000");
+    let (_root, prefabs) = edited(&[SLIME, SABER], "skill", HEAL, &r);
+    let (_cut, data) = row(|level| {
+        level["duration"] = json!(-1.);
+        level["spData"]["initSp"] = json!(400);
+        // The enum name is compared without case.
+        level["blackboard"] = json!([{"key": "ATK", "value": 0.5}]);
+    });
+    let skill = assemble(&data, &prefabs, &member(SPOT, 0, 0, 1))
+        .skill
+        .unwrap();
+    let values = skill.buff.modifiers.iter().map(|m| m.value.raw_value());
+    assert_eq!(values.collect::<Vec<_>>(), [1 << 31, 1 << 30]);
+    assert_eq!(skill.buff.lifetime, Some(Fp::from(2)));
+    // No more SP than one charge holds.
+    assert_eq!(skill.initial, 40);
+}
+
+#[test]
+fn a_row_that_no_battle_executes_is_refused_by_its_field() {
+    let m = member(SPOT, 0, 0, 1);
+    for (pointer, value, field) in [
+        ("/skillType", json!(0), "skillType Passive"),
+        ("/skillType", json!(2), "skillType Auto"),
+        ("/durationType", json!(1), "durationType"),
+        ("/spData/spType", json!(2), "spData.spType"),
+        ("/spData/spType", json!(4), "spData.spType"),
+        ("/spData/spType", json!(8), "spData.spType"),
+        ("/spData/maxChargeTime", json!(2), "spData.maxChargeTime"),
+        ("/spData/spCost", json!(0), "spData.spCost"),
+        ("/spData/initSp", json!(-1), "spData.initSp"),
+        ("/spData/increment", json!(-0.5), "spData.increment"),
+        ("/duration", json!(0.), "duration"),
+        ("/prefabId", json!("other"), "prefab other"),
+    ] {
+        let (_root, data) = row(|level| *level.pointer_mut(pointer).unwrap() = value.clone());
+        refused(&data, &PREFABS, &m, &format!("{HEAL} level 1 {field}"));
+    }
+    for (entry, value) in [
+        ("skill_max_trigger_time", json!({"value": 2})),
+        ("skill_cost_min_sp", json!({"value": 5})),
+        ("atk", json!({"valueStr": "x"})),
+    ] {
+        let (_root, data) = row(|level| {
+            let mut value = value.clone();
+            value["key"] = json!(entry);
+            level["blackboard"] = json!([value]);
+        });
+        let field = format!("{HEAL} level 1 blackboard[{entry}]");
+        refused(&data, &PREFABS, &m, &field);
+    }
+}
+
+#[test]
+fn a_prefab_that_no_battle_executes_is_refused_by_its_field() {
+    let m = member(SPOT, 0, 0, 1);
+    let r = record("skill", HEAL);
+    let mut objects = r.as_array().unwrap().iter();
+    let local = json!([0, objects.find(|o| o[1] == ACTIVE).unwrap()[0]]);
+    let own = |path: &str| format!("_buffs.0.{path}");
+    let first = own("attributes.attributeModifiers.0");
+    let mut two = record("skill", HEAL);
+    let buff = nested(component(&mut two, ACTIVE), "_buffs.0").clone();
+    for (class, path, value) in [
+        (CAST, "_maxTriggerTime".to_owned(), json!(1)),
+        (CAST, "_hidden".into(), json!(1)),
+        (CAST, "_playSkillBeginAnim".into(), json!(1)),
+        (CAST, "_extraAbilities".into(), json!([local])),
+        (CAST, "_trigger".into(), local.clone()),
+        (CAST, "_availableValidator".into(), local.clone()),
+        (CAST, "_defaultModeIndex".into(), json!(1)),
+        (ACTIVE, "_passiveBuffs".into(), json!([buff])),
+        (ACTIVE, "_preDelay".into(), json!("3f800000")),
+        (ACTIVE, "_metadata.blackboardPrefix".into(), json!("x.")),
+        (ACTIVE, "_buffs".into(), json!([buff, buff])),
+        (ACTIVE, own("templateKey"), json!("switch_mode_restart_fsm")),
+        (ACTIVE, own("lifeTimeType"), json!(0)),
+        (ACTIVE, own("overrideType"), json!(1)),
+        (ACTIVE, own("blackboard"), json!([])),
+        (ACTIVE, own("blackboard"), json!([["mode", "3fc00000", ""]])),
+        (ACTIVE, own("attributes.abnormalFlags"), json!([0])),
+        // Two flags are no null reference.
+        (ACTIVE, own("attributes.abnormalFlags"), json!([11, 0])),
+        (ACTIVE, format!("{first}.attributeType"), json!(20)),
+        (
+            ACTIVE,
+            format!("{first}.fetchBaseValueFromSourceEntity"),
+            json!(1),
+        ),
+    ] {
+        let (_root, prefabs) = skill_with(class, &path, value);
+        let class = class.rsplit('.').next().unwrap();
+        // Below the buff the path names the field alone.
+        let path = match path.strip_prefix("_buffs.0.") {
+            Some(path) => format!("_buffs[0].{}", path.rsplit('.').next().unwrap()),
+            None => path,
+        };
+        let field = format!("{HEAL} level 1 prefab {HEAL} {class}.{path}");
+        refused(&MIRROR, &prefabs, &m, &field);
+    }
+}
+
+#[test]
+fn the_other_exported_skills_are_refused_by_name() {
+    let prefab = |id: &str, field: &str| format!("{id} level 1 prefab {id} {field}");
+    for (character, phase, skill, field) in [
+        (
+            "char_210_stward",
+            0,
+            0,
+            "skchr_stward_1 level 1 skillType Auto".to_owned(),
+        ),
+        (
+            "char_226_hmau",
+            0,
+            0,
+            "skchr_hmau_1 level 1 skillType Auto".into(),
+        ),
+        (
+            "char_201_moeshd",
+            0,
+            0,
+            "skchr_moeshd_1 level 1 skillType Auto".into(),
+        ),
+        (
+            BUBBLE,
+            1,
+            1,
+            prefab(
+                "skchr_bubble_2",
+                "Torappu.Battle.Abilities.ThreePartChannelingAnimation",
+            ),
+        ),
+        (
+            "char_226_hmau",
+            1,
+            1,
+            "skchr_hmau_2 level 1 spData.spType".into(),
+        ),
+        (
+            "char_201_moeshd",
+            1,
+            1,
+            "skchr_moeshd_2 level 1 spData.spType".into(),
+        ),
+    ] {
+        let m = member(character, phase, skill, 1);
+        let unit = assemble(&MIRROR, &PREFABS, &m);
+        assert_eq!(unit.skill, None);
+        let gaps: Vec<_> = unit.unresolved.iter().map(|e| e.to_string()).collect();
+        let expected = format!("{character}.{field}: require");
+        assert!(gaps.iter().any(|gap| gap.contains(&expected)), "{gaps:?}");
+        if phase == 0 {
+            refused(&MIRROR, &PREFABS, &m, &field);
+        }
+        // Without its skill the operator loads.
+        load(&MIRROR, &PREFABS, &member(character, 0, -1, 0)).unwrap();
+    }
+    // A class other than CastSkill, whatever the table says.
+    let mut cut = squad_cut();
+    let id = "skchr_stward_1";
+    cut[SKILLS][id] = read(&format!("data/{SKILLS}"))[id].take();
+    let level = &mut cut[SKILLS][id]["levels"][0];
+    (level["skillType"], level["spData"]["spType"]) = (json!(1), json!(1));
+    let root = Root::write(&cut);
+    let data = GameData::open(&root.0).unwrap();
+    let field = prefab(id, "Torappu.Battle.ReplacementSkill");
+    refused(&data, &PREFABS, &member("char_210_stward", 0, 0, 1), &field);
+}
+
+/// Converting a squad throws for a locked skill (2BD89CC-9C40).
+#[test]
+fn a_skill_that_the_phase_or_level_locks_is_refused() {
+    let unlock = |m: &Member| {
+        let unit = MIRROR.assemble(&PREFABS, UnitRef::Member(m));
+        unit.map(|_| ()).map_err(|e| e.to_string())
+    };
+    let rule = "squad[1].skill: require a skill that the phase and level of the member unlock";
+    // Bubble's second skill needs phase 1, and a level above 7 phase 2.
+    for (phase, skill, level, unlocked) in [
+        (0, 0, 7, true),
+        (0, 1, 1, false),
+        (1, 1, 7, true),
+        (1, 1, 8, false),
+        (1, 0, 10, false),
+        (2, 1, 8, true),
+        (2, 1, 10, true),
+    ] {
+        match unlock(&member(BUBBLE, phase, skill, level)) {
+            Ok(()) => assert!(unlocked, "{phase} {skill} {level}"),
+            Err(e) => assert!(!unlocked && e.contains(rule), "{e}"),
+        }
+    }
+    let error = load(&MIRROR, &PREFABS, &member(BUBBLE, 0, 1, 1)).err();
+    assert!(error.unwrap().contains(rule));
+}
+
+#[test]
+fn the_skill_sets_the_sp_rate_of_the_panel() {
+    let rate = |data: &GameData, m: &Member| {
+        let run = load(data, &PREFABS, m).unwrap();
+        let mut battle = replay::recorded(Arc::new(run), 0);
+        replay::advance_to(&mut battle, 160);
+        let records = battle.trace().unwrap();
+        let operator = records.iter().find_map(|r| match r.event {
+            Event::Preset { uid, .. } => Some(uid),
+            _ => None,
+        });
+        let mut panels = records.iter().filter_map(|r| match &r.event {
+            Event::Init { uid, slots } if Some(*uid) == operator => Some(slots),
+            _ => None,
+        });
+        panels.next().unwrap().0[14]
+    };
+    for (increment, raw) in [(1., 1_i64 << 32), (0.5, 1 << 31), (0., 0)] {
+        let (_root, data) = row(|level| level["spData"]["increment"] = json!(increment));
+        assert_eq!(rate(&data, &member(SPOT, 0, 0, 1)), raw);
+        assert_eq!(rate(&data, &member(SPOT, 0, -1, 0)), 1 << 32);
+    }
+}
+
+#[test]
+fn the_skill_prefab_decides_which_modes_take_the_range_of_the_skill() {
+    let ranges = |fields: &[(&str, Value)], id: Value| {
+        let mut r = record("skill", HEAL);
+        for (name, value) in fields {
+            *field(component(&mut r, CAST), name) = value.clone();
+        }
+        let (_root, prefabs) = edited(&[SLIME, SABER], "skill", HEAL, &r);
+        let (_cut, data) = row(|level| level["rangeId"] = id.clone());
+        let unit = assemble(&data, &prefabs, &member(SPOT, 0, 0, 1));
+        let taken = unit.modes.into_iter().map(|m| m.range_id.is_some());
+        <[bool; 2]>::try_from(taken.collect::<Vec<_>>()).unwrap()
+    };
+    let (index, extra) = ("_rangeIdModeIndex", "_extraRangeIdModeIndices");
+    let usage = "_rangeIdUsageType";
+    let id = json!("x-4");
+    for (fields, taken) in [
+        (vec![], [false, true]),
+        // A negative index names no mode, unlike that of the attack entries.
+        (vec![(index, json!(-1))], [false, false]),
+        (vec![(index, json!(0))], [true, false]),
+        (vec![(index, json!(0)), (extra, json!([1]))], [true, true]),
+        // TALENT and GENERAL_ABILITY without ATTACK_OR_COMBAT.
+        (vec![(usage, json!(5))], [false, false]),
+        (vec![(usage, json!(2))], [false, true]),
+    ] {
+        assert_eq!(ranges(&fields, id.clone()), taken, "{fields:?}");
+    }
+    for own in [json!(null), json!("")] {
+        assert_eq!(ranges(&[], own), [false, false]);
+    }
+}
+
+#[test]
+fn modes_that_share_a_trigger_need_one_range() {
+    let mut r = record("character", SPOT);
+    let trigger = field(mode0(&mut r), "_attackTrigger").clone();
+    let mut objects = r.as_array_mut().unwrap().iter_mut();
+    let unit = objects.find(|o| o[1] == "Torappu.Battle.Character");
+    let second = field(unit.unwrap(), "_modes")[1][1].clone();
+    let mut objects = r.as_array_mut().unwrap().iter_mut();
+    let mode = objects.find(|o| o[0] == second).unwrap();
+    *field(mode, "_attackTrigger") = trigger;
+    let (_root, prefabs) = edited(&[SLIME, SABER], "character", SPOT, &r);
+    let error = load(&MIRROR, &prefabs, &member(SPOT, 0, 0, 1)).err();
+    let error = error.unwrap();
+    let expected = format!("{SPOT}._modes[1]._attackTrigger: require one range");
+    assert!(error.contains(&expected), "{error}");
+    // Without the skill both have the range of the operator.
+    load(&MIRROR, &prefabs, &member(SPOT, 0, -1, 0)).unwrap();
+}
+
+#[test]
+fn a_skill_whose_mode_no_run_executes_is_refused() {
+    let m = member(SPOT, 0, 0, 1);
+    let (_root, prefabs) = skill_with(
+        ACTIVE,
+        "_buffs.0.blackboard",
+        json!([["mode", "40000000", ""]]),
+    );
+    let error = load(&MIRROR, &prefabs, &m).err().unwrap();
+    assert!(
+        error.contains("squad[1].skill mode 2: no such mode: require"),
+        "{error}"
+    );
+    // The attack of Bubble's second mode has no animation of its own.
+    let mut r = record("skill", "skcom_def_up");
+    let ability = component(&mut r, ACTIVE);
+    *nested(ability, "_buffs.0.templateKey") = json!("switch_mode");
+    *nested(ability, "_buffs.0.blackboard") = json!([["mode", "3f800000", ""]]);
+    let (_root, prefabs) = edited(&[SLIME, SABER], "skill", "skcom_def_up", &r);
+    let error = load(&MIRROR, &prefabs, &member(BUBBLE, 0, 0, 1))
+        .err()
+        .unwrap();
+    let mode = format!("{BUBBLE}._attack._animKey: require an animation key");
+    assert!(
+        error.contains("squad[1].skill mode 1:") && error.contains(&mode),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_skill_operation_is_refused_by_what_the_member_has() {
+    let error = |m: Member| {
+        let mut input = squad(&m);
+        let mut cast = input.operations[0];
+        (cast.op, cast.stamp) = (2, 20f32.to_bits());
+        input.operations.push(cast);
+        let run = Run::load(&MIRROR, ID, &PREFABS, &input);
+        run.err().unwrap().to_string()
+    };
+    for character in [SPOT, RANG] {
+        let error = error(member(character, 0, -1, 0));
+        let expected = "operation.op: require a member with a skill for SKILL (2)";
+        assert!(error.contains(expected), "{error}");
+    }
+    let manual = error(member(SPOT, 0, 0, 1));
+    assert!(manual.contains("SKILL is unsupported"), "{manual}");
+    // An automatic skill already refuses its member.
+    let auto = error(member("char_201_moeshd", 0, 0, 1));
+    assert!(auto.contains("skillType Auto: require Manual"), "{auto}");
+}
