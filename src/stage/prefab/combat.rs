@@ -1,10 +1,12 @@
 use super::animation::Animations;
 use super::search::search;
+use super::skill::Start;
 use super::*;
 use crate::engine::{Fp, Panel};
 use crate::entity::{
-    AbilityData, AbilityId, Attack, Body, Clip, Combat, Content, DamageType, Graphic, Hit, Mode,
-    ModeEntry, Muzzle, Parabola, Reach, Refusal, Replacement, Rules, Selector, Shot, TriggerId,
+    AbilityData, AbilityId, Attack, Body, Buff, Casting, Clip, Combat, Content, DamageType,
+    Graphic, Hit, HitBuff, Mode, ModeEntry, Muzzle, Parabola, Reach, Refusal, Replacement, Rules,
+    Selector, Shot, TriggerId,
 };
 use std::sync::Arc;
 
@@ -22,6 +24,8 @@ pub(super) struct FighterData {
     modes: Vec<std::result::Result<Slots, (String, &'static str)>>,
     /// One for each talent of the graph; empty for an enemy.
     pub(super) talents: Vec<std::result::Result<TalentPrefab, Broken>>,
+    /// The buffs of the `_commonAbilities` of an operator, which come after those of its talents.
+    pub(super) commons: Vec<Passive>,
     graphic: Option<Graphic>,
     holder_tilt: Option<(f32, f32)>,
     /// Whether the graphic faces left until it is turned.
@@ -88,6 +92,8 @@ pub(super) enum Owner {
     Character,
     /// A skill that replaces the attack of its operator.
     Skill,
+    /// A CastSkill, whose ability chooses its targets when its event comes.
+    Cast,
 }
 pub(super) struct Basic {
     class: Class,
@@ -98,6 +104,10 @@ pub(super) struct Basic {
     end: std::result::Result<String, Problem>,
     escape: Fp,
     projectile: Option<(&'static str, DamageType)>,
+    /// `_selector`, with which it chooses its targets itself (`_selectTargetSource` FROM_OWNER).
+    pub(super) selector: Option<i64>,
+    /// `_timeMode` FROM_ANIMATION.
+    timed: bool,
 }
 /// The animation keys an ability plays, and its `_maxAnimScale`.
 struct Play {
@@ -342,9 +352,12 @@ impl Basic {
         owner: Owner,
     ) -> std::result::Result<Self, Problem> {
         let d = &c.data;
+        let skill = owner == Owner::Cast;
+        let timed = skill && d.flags(&[("_timeMode", 1)]).is_ok();
+        // Without a target it turns nowhere (306B4D8).
+        d.flags(if skill { &[] } else { &[("_faceToTarget", 1)] })?;
         d.flags(&[
-            ("_timeMode", 0),
-            ("_faceToTarget", 1),
+            ("_timeMode", i32::from(timed)),
             ("_faceToDefault", 0),
             ("_faceToFront", 0),
             ("_forceFaceToDirection", 0),
@@ -352,17 +365,26 @@ impl Basic {
             ("_ignoreIfOwnerDead", 0),
             ("_waitForAttackEvent", 1),
             ("_resetCdStrategy", 1),
-            ("_selectTargetTiming", 0),
+            ("_selectTargetTiming", i32::from(skill)),
             ("_interuptIfTargetDead", 0),
-            ("_allowNoTarget", 0),
+            ("_allowNoTarget", i32::from(skill)),
             ("_alwaysIncludeTarget", 1),
         ])?;
         d.zeroes(&["_cooldown"])?;
-        no_active_buffs(d)?;
-        // It would search again for the cast (2694514).
-        if d.value("_selector").is_none_or(|s| s[1] != 0) {
+        let attacks = matches!(class, Class::MeleeAttack | Class::RangedAttack);
+        // Those of the attack of a skill are read with it.
+        if !(attacks && matches!(owner, Owner::Skill | Owner::Cast)) {
+            no_active_buffs(d)?;
+        }
+        let selector = d.value("_selector").and_then(|s| s[1].as_i64());
+        let selector = selector.ok_or(("_selector", "require a reference"))?;
+        // It searches again for the cast (2694514).
+        let owns = attacks && matches!(owner, Owner::Character | Owner::Cast) && selector != 0;
+        let selector = owns.then_some(selector);
+        if selector.is_none() && d.value("_selector").is_none_or(|s| s[1] != 0) {
             return Err(("_selector", "require null"));
         }
+        let source = if owns { 1 } else { 2 };
         // Of several problems, one of these comes after those of the class's own fields and before
         // those of its hit.
         let shared = cap(d).and_then(|cap| {
@@ -373,13 +395,13 @@ impl Basic {
         let mut escape = Fp::from(0);
         let projectile = match class {
             Class::MeleeAttack => {
-                attack(d)?;
+                attack(d, source, skill)?;
                 shared?;
                 d.flags(&[("_damageType", 1)])?;
                 None
             }
             Class::RangedAttack => {
-                attack(d)?;
+                attack(d, source, skill)?;
                 shared?;
                 Some(ranged(d, owner)?)
             }
@@ -424,6 +446,8 @@ impl Basic {
             end: end_key(d),
             escape,
             projectile,
+            selector,
+            timed,
         })
     }
 
@@ -442,16 +466,18 @@ impl Basic {
     }
 }
 
-/// The fields that MeleeAttack and RangedAttack share.
-fn attack(d: &Slot<'_, '_>) -> std::result::Result<(), Problem> {
+/// The fields that MeleeAttack and RangedAttack share. That of a `skill` may have a `_preDelay`: a cast
+/// that waits for its event never reads it (306EE8C-EEA0).
+fn attack(d: &Slot<'_, '_>, source: i32, skill: bool) -> std::result::Result<(), Problem> {
     d.flags(&[
         ("_attackType", 1),
         ("_elementDamageType", 0),
-        ("_selectTargetSource", 2),
+        ("_selectTargetSource", source),
         ("_extraDamageType", 0),
         ("_useDynamicAttackType", 0),
     ])?;
-    d.zeroes(&["_escapeTime", "_preDelay", "_epDamageRatio"])?;
+    d.zeroes(&["_escapeTime", "_epDamageRatio"])?;
+    d.zeroes(if skill { &[] } else { &["_preDelay"] })?;
     if d.bits("_atkScale").ok() != Some(1f32.to_bits()) {
         return Err(("_atkScale", "require 1"));
     }
@@ -474,8 +500,18 @@ fn ranged(
             (known, rule)
         }
         Owner::Skill => {
-            let known = &[("projectile_stward_s1", DamageType::Arts)];
-            (known, "require projectile_stward_s1")
+            let known = &[
+                ("projectile_stward_s1", DamageType::Arts),
+                ("projectile_shotst_s1", DamageType::Physical),
+            ];
+            (
+                known,
+                "require projectile_stward_s1 or projectile_shotst_s1",
+            )
+        }
+        Owner::Cast => {
+            let known = &[("projectile_shotst_s2", DamageType::Physical)];
+            (known, "require projectile_shotst_s2")
         }
         Owner::Enemy => {
             let known = &[
@@ -544,6 +580,38 @@ fn casts(
     Ok(())
 }
 
+/// The buffs that a PassiveBuffAbility in `_commonAbilities` puts on its operator. 94-p56c battle 4,
+/// seq 2528627-2528653, has them after the first panel of the unit, with an empty board.
+fn common(h: &Hierarchy<'_>, ability: &Ability) -> std::result::Result<Vec<Passive>, Problem> {
+    let ability = &h.components[&h.ids[&ability.path_id]];
+    awakes(h, ability.owner)?;
+    let d = &ability.data;
+    d.flags(talent::ABILITY)?;
+    d.unset(&["_selector", "_overrideSignalId"])?;
+    let list = |_| ("_buffs", "require a list");
+    let buffs = d.get("_buffs").map_err(list)?;
+    let passive = |d: Slot<'_, '_>| {
+        let PassivePrefab { buff, grouped, .. } = PassivePrefab::passive(&d)?;
+        d.text("templateKey", "empty", "require empty on a common ability")?;
+        if !buff.modifiers.is_empty() {
+            let rule = "require none on a common ability";
+            return Err(("attributes.attributeModifiers", rule));
+        }
+        let buff = Buff {
+            key: buff.key,
+            lifetime: None,
+            modifiers: Vec::new(),
+            flags: buff.flags,
+        };
+        Ok(Passive {
+            buff,
+            effect: None,
+            grouped,
+        })
+    };
+    buffs.elements().map_err(list)?.map(passive).collect()
+}
+
 const IDLE: &str = "require no ability outside _combat and _attack; a run would not execute it";
 
 fn idle(field: &str, ability: &Ability) -> String {
@@ -597,7 +665,12 @@ impl Slots {
         let attack = read("_attack", &mode.attack)?;
         let search = attack
             .as_ref()
-            .map(|a| search(h, mode.trigger.as_ref(), character, a.basic.class))
+            .map(|a| {
+                let Basic {
+                    class, selector, ..
+                } = a.basic;
+                search(h, mode.trigger.as_ref(), character, class, selector)
+            })
             .transpose()
             .map_err(|(field, rule)| (format!("_attackTrigger.{field}"), rule))?;
         if let Some(ability) = mode.general.first() {
@@ -705,8 +778,16 @@ impl FighterData {
         if graph.modes.is_empty() {
             self.reject("_modes", "require at least one mode");
         }
-        if let Some(other) = graph.abilities.first() {
-            self.reject(&idle(&other.field, &other.ability), IDLE);
+        for UnitAbility { field, ability } in &graph.abilities {
+            let passive = field.starts_with("_commonAbilities") && ability.class == talent::PASSIVE;
+            if !(character && passive) {
+                self.reject(&idle(field, ability), IDLE);
+                continue;
+            }
+            match common(h, ability) {
+                Ok(buffs) => self.commons.extend(buffs),
+                Err((name, rule)) => self.reject(&format!("{field}.{name}"), rule),
+            }
         }
         self.modes = graph
             .modes
@@ -923,6 +1004,7 @@ impl PrefabData {
             abilities: abilities.values,
             triggers: triggers.values,
             default_mode: 0,
+            strike: None,
             left,
         })
     }
@@ -958,7 +1040,8 @@ impl PrefabData {
         let left = left.map_err(|(field, rule)| self.reject(key, field, rule))?;
         let body = Body {
             radius: f.radius,
-            hit: graphic.point(hit, false),
+            graphic: *graphic,
+            hit,
         };
         Ok((graphic, body, left))
     }
@@ -987,7 +1070,8 @@ impl PrefabData {
         let one = Fp::from(1);
         let ability = |used: &Option<Slotted>| {
             let read = |used: &Slotted| {
-                let data = self.ability(key, graphic, used.slot, &used.basic, one)?;
+                let none = &Arc::default();
+                let data = self.ability(key, graphic, used.slot, &used.basic, one, none)?;
                 Ok((used.path_id, data))
             };
             used.as_ref().map(read).transpose()
@@ -1021,7 +1105,8 @@ impl PrefabData {
         end.map_err(|(field, rule)| self.reject(key, &format!("{slot}.{field}"), rule))
     }
 
-    /// `basic` as the unit `key` casts it. Its hits have `scale` times the attack.
+    /// `basic` as the unit `key` casts it. Its hits have `scale` times the attack and put `buffs` on
+    /// their targets.
     fn ability(
         &self,
         key: &str,
@@ -1029,15 +1114,20 @@ impl PrefabData {
         slot: &str,
         basic: &Basic,
         scale: Fp,
+        buffs: &Arc<[HitBuff]>,
     ) -> Result<AbilityData> {
-        let clip = |animation: &str| self.clip(key, graphic, basic, animation, scale);
+        let clip = |animation: &str| self.clip(key, graphic, basic, animation, scale, buffs);
         let play = basic.play(&self.fighters[key].animations);
         let play =
             play.map_err(|(field, rule)| self.reject(key, &format!("{slot}.{field}"), rule))?;
         let attack = if let Some(play) = play {
             let (first, cap) = (clip(&play.first)?, play.cap);
             match &play.next {
-                None => Attack::Own { clip: first, cap },
+                None => Attack::Own {
+                    clip: first,
+                    cap,
+                    timed: basic.timed,
+                },
                 Some(next) => Attack::NoPre {
                     first,
                     next: clip(next)?,
@@ -1056,30 +1146,43 @@ impl PrefabData {
         })
     }
 
-    /// Adds the attack of a replacement skill, as the operator `key` casts it, to its `combat`. One
-    /// with a trigger searches within `reach`.
+    /// Adds the attack of a skill, as the operator `key` casts it, to its `combat`. Its hits put
+    /// `buffs` on their targets, and a selector of its own searches within `reach`.
     pub(in crate::stage) fn skill_attack(
         &self,
         key: &str,
         skill: &str,
         scale: Fp,
-        reach: Option<Reach>,
+        buffs: Vec<Buff>,
+        reach: Reach,
         combat: &mut Combat,
-    ) -> Result<Replacement> {
+    ) -> Result<Casting> {
         let attack = self.skill(skill).and_then(SkillPrefab::attack);
-        let attack = attack.expect("a loaded skill that replaces the attack has its prefab");
+        let attack = attack.expect("a loaded skill that attacks has its prefab");
         self.check_plays(key, &[&attack.basic])?;
         let (graphic, ..) = self.stand(key)?;
-        let data = self.ability(key, graphic, skill, &attack.basic, scale)?;
+        let own = |buff| HitBuff {
+            buff,
+            effect: None,
+            attached: false,
+        };
+        let buffs = buffs.into_iter().map(own).collect();
+        let data = self.ability(key, graphic, skill, &attack.basic, scale, &buffs)?;
         self.check_end_key(key, skill, &attack.basic)?;
+        let ability = AbilityId(combat.abilities.len());
         combat.abilities.push(data);
-        let trigger = attack.search.zip(reach).map(|(rules, reach)| {
-            combat.triggers.push(Selector { rules, reach });
-            TriggerId(combat.triggers.len() - 1)
-        });
-        Ok(Replacement {
-            ability: AbilityId(combat.abilities.len() - 1),
-            trigger,
+        Ok(match attack.start {
+            Start::Replace(search) => {
+                let trigger = search.map(|rules| {
+                    combat.triggers.push(Selector { rules, reach });
+                    TriggerId(combat.triggers.len() - 1)
+                });
+                Casting::Attack(Replacement { ability, trigger })
+            }
+            Start::Cast(rules) => {
+                combat.strike = Some(ability);
+                Casting::Strike(Selector { rules, reach })
+            }
         })
     }
 
@@ -1131,6 +1234,7 @@ impl PrefabData {
         basic: &Basic,
         animation: &str,
         scale: Fp,
+        buffs: &Arc<[HitBuff]>,
     ) -> Result<Clip> {
         let animations = &self.fighters[key].animations;
         let plays = animations.plays(animation).filter(|&(_, plain)| plain);
@@ -1141,7 +1245,7 @@ impl PrefabData {
         let content = |damage| Content {
             damage,
             scale,
-            buffs: Arc::default(),
+            buffs: buffs.clone(),
         };
         let shot = |projectile, damage| -> Result<_> {
             let (speed, arc) = self.flight(key, projectile)?;
@@ -1176,6 +1280,7 @@ impl PrefabData {
                 let missing = self.missing_bake(key);
                 missing.expect("an admitted clip of a bake record has its event")
             })?,
+            front: clip.front(),
             hit,
         })
     }

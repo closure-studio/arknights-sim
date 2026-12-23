@@ -1,23 +1,20 @@
 use super::combat::{Class, Problem, awakes};
 use super::*;
-use crate::entity::{Order, Preference, Rules, TargetSide};
+use crate::entity::{Limit, Order, Preference, Rules, TargetSide};
 use crate::math::EPS;
 
 const ADVANCED: &str = "Torappu.Battle.AdvancedSelector";
 const BLOCKED_OR_ADVANCED: &str = "Torappu.Battle.BlockedOrAdvancedSelector";
 const SECONDARY_FILTER: &str = "Torappu.Battle.SecondaryFilterAdvancedSelector";
 
-/// The trigger and the rules of its selector. Not checked are the fields that native reads only
-/// under one that must be zero here: `_abnormalFlag` and `_abnormalCombo` (2B256B8),
-/// `_professionMask`, `_excludeAbnormalFlag` (2B25754) and `_unitTypeMask` (2B25610), and with
-/// `_secondaryFilter` 0 or 1 also `_filterTag`, `_buffKey` and `_buffKeyPairs` (2B19BE4).
-/// Native lets any ability have any side and order; here a heal needs those of a heal and an
-/// attack those of an attack.
+/// The trigger and the rules of its selector, which must be the `own` one of an ability that chooses
+/// its targets itself: it searches again as it is cast (2693EAC), and finds the same.
 pub(super) fn search(
     h: &Hierarchy<'_>,
     trigger: Option<&Trigger>,
     character: bool,
     class: Class,
+    own: Option<i64>,
 ) -> std::result::Result<(i64, Rules), Problem> {
     let trigger = trigger
         .filter(|t| t.class == "Torappu.Battle.SelectorTrigger")
@@ -30,13 +27,37 @@ pub(super) fn search(
         ("_minTargetNum", 1),
         ("_overrideSearchTargetTick", -1),
     ])?;
+    let selector = trigger.selector.as_ref().map(|s| s.path_id);
+    if own.is_some() && own != selector {
+        return Err(("selector", "require the _selector of the ability"));
+    }
+    Ok((
+        trigger.path_id,
+        rules(h, selector, character, class, own.is_some())?,
+    ))
+}
+
+/// The rules of the selector `path_id`. Only an ability with a selector of its own takes `many`
+/// targets; another one takes the first (2694688). Not checked are the fields that native reads only
+/// under one that must be zero here: `_abnormalFlag` and `_abnormalCombo` (2B256B8),
+/// `_professionMask`, `_excludeAbnormalFlag` (2B25754) and `_unitTypeMask` (2B25610), and with
+/// `_secondaryFilter` 0 or 1 also `_filterTag`, `_buffKey` and `_buffKeyPairs` (2B19BE4).
+/// Native lets any ability have any side and order; here a heal needs those of a heal and an
+/// attack those of an attack.
+pub(super) fn rules(
+    h: &Hierarchy<'_>,
+    path_id: Option<i64>,
+    character: bool,
+    class: Class,
+    many: bool,
+) -> std::result::Result<Rules, Problem> {
     let classes = [ADVANCED, BLOCKED_OR_ADVANCED, SECONDARY_FILTER];
-    let selector = trigger.selector.as_ref();
-    let selector = selector.filter(|s| classes.contains(&&*s.class)).ok_or((
+    let selector = path_id.and_then(|id| Some(&h.components[h.ids.get(&id)?]));
+    let selector = selector.filter(|s| classes.contains(&s.name)).ok_or((
         "selector",
         "require AdvancedSelector, BlockedOrAdvancedSelector or SecondaryFilterAdvancedSelector",
     ))?;
-    let selector = component(selector.path_id);
+    awakes(h, selector.owner)?;
     let d = &selector.data;
     let (side, target_side, order) = if matches!(class, Class::RangedHeal) {
         d.flags(&[("_postFilter", 3)])?;
@@ -44,11 +65,12 @@ pub(super) fn search(
     } else {
         let filter = d.value("_postFilter").and_then(Value::as_i64);
         let order = match filter {
+            Some(0) if character => Order::Oldest,
             Some(6) if character => Order::FlyerThenHatred,
             Some(8) if character => Order::DefenceThenHatred,
             Some(4) => Order::Hatred,
             _ => {
-                let rule = "require hatred (4), or on an operator flyers (6) or DEF (8) first";
+                let rule = "require hatred (4), or on an operator the oldest (0), flyers (6) or DEF (8) first";
                 return Err(("_postFilter", rule));
             }
         };
@@ -57,8 +79,6 @@ pub(super) fn search(
     d.flags(&[
         ("_targetSide", target_side),
         ("_targetCategory", 1),
-        ("_limitTargetNum", 1),
-        ("_maxNum", 1),
         ("_ignoreTargetFree", 0),
         ("_onlyIgnoreSomeOfTargetFreeCase", 0),
         ("_ignoreMotionMode", 0),
@@ -85,12 +105,28 @@ pub(super) fn search(
         return Err(("_targetOptionHookedKeys", "require an empty list"));
     }
     let blocked_first = selector.name == BLOCKED_OR_ADVANCED;
+    let limited = "_limitedMaxTargetNumToBlockedCnt";
     if blocked_first {
-        d.flags(&[
-            ("_limitedMaxTargetNumToBlockedCnt", 0),
-            ("_allowZeroBlockCntLimit", 0),
-        ])?;
+        d.flags(&[("_allowZeroBlockCntLimit", 0)])?;
     }
+    let limit = if !many {
+        d.flags(&[("_limitTargetNum", 1), ("_maxNum", 1)])?;
+        if blocked_first {
+            d.flags(&[(limited, 0)])?;
+        }
+        Limit::Most(1)
+    } else if blocked_first && d.flags(&[(limited, 0)]).is_err() {
+        // The lower of the two counts.
+        d.flags(&[("_limitTargetNum", 0), (limited, 1)])?;
+        Limit::Blocks
+    } else if d.flags(&[("_limitTargetNum", 0)]).is_ok() {
+        Limit::Most(128)
+    } else {
+        d.flags(&[("_limitTargetNum", 1)])?;
+        let most = d.value("_maxNum").and_then(Value::as_u64);
+        let most = most.filter(|most| (1..=128).contains(most));
+        Limit::Most(most.ok_or(("_maxNum", "require 1 through 128"))? as usize)
+    };
     let mut first = None;
     if selector.name == SECONDARY_FILTER {
         first = Some(match d.value("_secondaryFilter") {
@@ -106,14 +142,14 @@ pub(super) fn search(
         d.text(tile, "", "require an empty string")?;
     }
     range(h, selector.owner, character)?;
-    let rules = Rules {
+    Ok(Rules {
         blocked_first,
         side,
         ground_only: motion.is_some_and(|m| *m == 1),
         first,
         order,
-    };
-    Ok((trigger.path_id, rules))
+        limit,
+    })
 }
 
 /// The range that a selector binds on its own GameObject (RangeSelector.Awake 2B18FF4) must be the

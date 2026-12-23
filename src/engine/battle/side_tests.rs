@@ -2,7 +2,7 @@ use super::buff_tests::flagged;
 use super::*;
 use crate::engine::{Flag, InstanceId, Panel};
 use crate::entity::{
-    BattleSide, Character, Order, Preference, Reach, Rules, Selector, TargetSide, TriggerId,
+    BattleSide, Character, Limit, Order, Preference, Reach, Rules, Selector, TargetSide, TriggerId,
 };
 use crate::stage::level::{Action, ActionKind, Fragment};
 use crate::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData};
@@ -305,6 +305,13 @@ fn an_operator_blocks_enemies_whatever_side_it_attacks() {
     assert_eq!(blocked(&battle), [enemy]);
 }
 
+/// What a selector for one target finds.
+fn one(b: &BattleController, id: InstanceId, selector: &Selector) -> Option<InstanceId> {
+    let found = b.select(id, selector);
+    assert!(found.len() <= 1);
+    found.first().copied()
+}
+
 /// The plain selector of an enemy shooter.
 fn circle(radius: f32) -> Selector {
     Selector {
@@ -314,6 +321,7 @@ fn circle(radius: f32) -> Selector {
             ground_only: true,
             first: None,
             order: Order::Hatred,
+            limit: Limit::Most(1),
         },
         reach: Reach::Circle(radius),
     }
@@ -440,9 +448,9 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
                 }
                 b.unit_mut(decoy).side = source;
                 b.unit_mut(target).side = side;
-                let found = b.select(decoy, &circle(100.));
+                let found = one(&b, decoy, &circle(100.));
                 assert_eq!(found, admitted.then_some(target), "{source:?} {side:?}");
-                let found = b.select(decoy, &same);
+                let found = one(&b, decoy, &same);
                 let expected = (side == source).then_some(target);
                 assert_eq!(found, expected, "{source:?} {side:?}");
             }
@@ -459,19 +467,19 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
         b.character(operator).tile.center(),
     );
     let gap = (x - c).hypot(y - r) - b.unit(operator).body.unwrap().radius;
-    assert_eq!(b.select(enemy, &circle(gap + 0.001)), Some(operator));
-    assert_eq!(b.select(enemy, &circle(gap - 0.001)), None);
+    assert_eq!(one(&b, enemy, &circle(gap + 0.001)), Some(operator));
+    assert_eq!(one(&b, enemy, &circle(gap - 0.001)), None);
 
     let mut b = battle.clone();
     for id in [operator, other] {
         b.unit_mut(id).hp = Fp::from(0);
     }
-    assert_eq!(b.select(enemy, &circle(100.)), Some(decoy));
+    assert_eq!(one(&b, enemy, &circle(100.)), Some(decoy));
     b.enemy_mut(decoy).ground = false;
-    assert_eq!(b.select(enemy, &circle(100.)), None);
+    assert_eq!(one(&b, enemy, &circle(100.)), None);
     let mut all = circle(100.);
     all.rules.ground_only = false;
-    assert_eq!(b.select(enemy, &all), Some(decoy));
+    assert_eq!(one(&b, enemy, &all), Some(decoy));
 
     // Only the class decides whether flyers come first.
     b.unit_mut(decoy).side = Enemy;
@@ -485,10 +493,10 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
         ),
         ..all
     };
-    assert_eq!(b.select(operator, &all), Some(enemy));
+    assert_eq!(one(&b, operator, &all), Some(enemy));
     let mut air = all;
     air.rules.first = Some(Preference::Flyer);
-    assert_eq!(b.select(operator, &air), Some(decoy));
+    assert_eq!(one(&b, operator, &air), Some(decoy));
 }
 
 #[test]
@@ -512,18 +520,18 @@ fn a_search_leaves_out_who_is_invincible_and_a_heal_who_is_heal_free() {
     // Another side is asked by isTargetFree (27B5278), the own one by isHiddenToAlly (27B592C). The
     // decoy, at full HP, is no one to heal.
     let b = with(Flag::Stunned, &[operator, other, enemy]);
-    assert_eq!(b.select(enemy, &everyone), Some(other));
-    assert_eq!(b.select(enemy, &heal), Some(enemy));
+    assert_eq!(one(&b, enemy, &everyone), Some(other));
+    assert_eq!(one(&b, enemy, &heal), Some(enemy));
     let b = with(Flag::Invincible, &[other, enemy]);
-    assert_eq!(b.select(enemy, &everyone), Some(operator));
-    assert_eq!(b.select(enemy, &heal), None);
+    assert_eq!(one(&b, enemy, &everyone), Some(operator));
+    assert_eq!(one(&b, enemy, &heal), None);
     // The flag of 2B25820 counts for a heal only, and blocking asks for neither.
     let b = with(Flag::HealFree, &[other, enemy]);
-    assert_eq!(b.select(enemy, &everyone), Some(other));
-    assert_eq!(b.select(enemy, &heal), None);
+    assert_eq!(one(&b, enemy, &everyone), Some(other));
+    assert_eq!(one(&b, enemy, &heal), None);
     let b = with(Flag::BlockFree, &[other, enemy]);
-    assert_eq!(b.select(enemy, &everyone), Some(other));
-    assert_eq!(b.select(enemy, &heal), Some(enemy));
+    assert_eq!(one(&b, enemy, &everyone), Some(other));
+    assert_eq!(one(&b, enemy, &heal), Some(enemy));
 
     // Of those it holds, an operator takes the first that is not invincible (2AC6464, 2ABDF1C); with
     // none left it searches its range, which has the same rule.
@@ -532,7 +540,7 @@ fn a_search_leaves_out_who_is_invincible_and_a_heal_who_is_heal_free() {
     let pick = |flag, on: &[InstanceId]| {
         let mut b = with(flag, on);
         b.character_mut(operator).blocked = vec![decoy, enemy];
-        b.select(operator, &held)
+        one(&b, operator, &held)
     };
     assert_eq!(pick(Flag::HealFree, &[decoy]), Some(decoy));
     assert_eq!(pick(Flag::Invincible, &[decoy]), Some(enemy));
@@ -542,7 +550,7 @@ fn a_search_leaves_out_who_is_invincible_and_a_heal_who_is_heal_free() {
 #[test]
 fn hatred_decides_with_the_native_weights() {
     let (mut b, [first, second], [decoy, enemy]) = four();
-    let pick = |b: &BattleController| b.select(enemy, &circle(100.));
+    let pick = |b: &BattleController| one(b, enemy, &circle(100.));
     // Built in F1 and F2: 1000 per second and 1 for the count, which starts again.
     let time = Fp::from_raw(b.character(first).built_hatred.raw_value());
     assert_eq!(time, Fp::from(1) + FIXED_DELTA_TIME_FP * Fp::from(1000));
@@ -617,7 +625,7 @@ fn of_two_enemies_in_one_step_of_distance_the_older_comes_first() {
             let mut unit = searcher.enemy(decoy).clone();
             unit.unit.side = BattleSide::Neutral;
             searcher.born_enemy(source, unit);
-            nearer.push(searcher.select(source, &circle(100.)).unwrap());
+            nearer.push(one(&searcher, source, &circle(100.)).unwrap());
         }
     }
     assert!(nearer.len() > 1 && nearer[..nearer.len() - 1].iter().all(|&id| id == decoy));

@@ -3,7 +3,7 @@ use super::skill::{Broken, BuffData, EFFECTS, at};
 use super::*;
 
 const TALENT: &str = "Torappu.Battle.Talent";
-const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
+pub(super) const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
 const ATTACHMENT: &str = "Torappu.Battle.Abilities.PassiveAttachmentAbility";
 const VALIDATOR: &str = "Torappu.Battle.TargetValidator";
 
@@ -19,7 +19,7 @@ const FLAGS: &[(&str, i32)] = &[
     ("_scaleCertainKeyFlag", 0),
     ("_scaleCertainMode", 0),
 ];
-const ABILITY: &[(&str, i32)] = &[
+pub(super) const ABILITY: &[(&str, i32)] = &[
     ("_interruptAbilityOnDetach", 0),
     ("_ignoreIfOwnerDead", 0),
     ("_forceAsDmgOrHealAbility", 0),
@@ -142,7 +142,7 @@ impl TalentPrefab {
 }
 
 impl PassivePrefab {
-    fn passive(d: &Slot<'_, '_>) -> std::result::Result<Self, Problem> {
+    pub(super) fn passive(d: &Slot<'_, '_>) -> std::result::Result<Self, Problem> {
         Self::read(d, 2)
     }
 

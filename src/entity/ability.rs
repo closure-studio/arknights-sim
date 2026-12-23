@@ -29,12 +29,15 @@ pub(crate) struct Content {
     /// What it puts on the target before it changes the HP (29EC388, 29EC2C8).
     pub buffs: Arc<[HitBuff]>,
 }
-/// A buff on whom a hit reaches. A talent has attached it to the abilities of its operator, which
-/// takes it back when it leaves (3094C64): a hit after that comes without it.
+/// A buff on whom a hit reaches.
 #[derive(Clone)]
 pub(crate) struct HitBuff {
     pub buff: Buff,
     pub effect: Option<Effect>,
+    /// Whether a talent has attached it to the abilities of its operator, which takes it back when it
+    /// leaves (3094C64): a hit after that comes without it. One of the ability itself needs no source
+    /// (29EEDE8).
+    pub attached: bool,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Parabola {
@@ -53,6 +56,8 @@ pub(crate) struct Clip {
     pub duration: f32,
     pub event: f32,
     pub hit: Option<Hit>,
+    /// Whether the back of an operator does not have it.
+    pub front: bool,
 }
 /// One ability as the prefab configures it.
 #[derive(Clone)]
@@ -70,8 +75,10 @@ pub(crate) struct AbilityData {
 pub(crate) enum Attack {
     /// Without a clip a cast lasts the whole period and does nothing to its target.
     NoClip,
-    /// The ability plays its `_animKey`, and a cast lasts as long as the scaled clip.
-    Own { clip: Clip, cap: f32 },
+    /// The ability plays its `_animKey`, and a cast lasts as long as the scaled clip. `timed` is
+    /// `_timeMode` FROM_ANIMATION: the period is the length of the clip, whatever the attack time
+    /// (306B210-58).
+    Own { clip: Clip, cap: f32, timed: bool },
     /// NoPreOneshotAnimation plays `first` or `next` for an ability without `_animKey`, whose
     /// cast then lasts the whole period.
     /// `ends` if an end animation follows the clip.
@@ -88,6 +95,7 @@ pub(crate) struct Motion {
     pub speed: f32,
     pub event: f32,
     pub hit: Option<Hit>,
+    pub front: bool,
 }
 #[derive(Clone)]
 pub(crate) struct Playback {
@@ -103,6 +111,7 @@ impl Clip {
             speed,
             event: self.event,
             hit: self.hit.clone(),
+            front: self.front,
         }
     }
 }
@@ -178,7 +187,16 @@ impl Attack {
             },
             // AbstractAnimatedAbility 306C30C–5D8. OnCastStart plays 1/scale (306B3D8–3F0), not
             // the clamped speed that behaviours read.
-            &Self::Own { ref clip, cap } => {
+            &Self::Own {
+                ref clip,
+                cap,
+                timed,
+            } => {
+                let period = if timed {
+                    Fp::from_float(clip.duration)
+                } else {
+                    period
+                };
                 let scale = capped((period.as_float() / clip.duration).max(0.1), cap);
                 let motion = clip.at(1. / scale);
                 Playback {
@@ -342,13 +360,15 @@ pub(crate) enum Order {
     DefenceThenHatred,
     /// The lowest share of its HP, and no one at full HP.
     LowestHpRatio,
+    /// DEFAULT: the one that was made first (2B03E4C), which is the order of the UIDs.
+    Oldest,
 }
 impl Order {
     /// Weights in one step of this count as equal (FilterUtil 2B020F0-219C).
     pub fn gap(self) -> Fp {
         match self {
             Self::Hatred | Self::FlyerThenHatred => Fp::from_float(0.1),
-            Self::DefenceThenHatred | Self::LowestHpRatio => Fp::EN3,
+            Self::DefenceThenHatred | Self::LowestHpRatio | Self::Oldest => Fp::EN3,
         }
     }
 }
@@ -361,6 +381,15 @@ pub(crate) enum Preference {
     /// RANGED_APPLYWAY_FIRST.
     Ranged,
 }
+/// How many targets a search takes at most (AdvancedSelector.get_maxTargetNum 2AB6D28).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Limit {
+    /// `_maxNum`, or 128 without `_limitTargetNum`.
+    Most(usize),
+    /// `_limitedMaxTargetNumToBlockedCnt`: as many as the unit can block now, held or not, and at
+    /// least one (2AC6010, 2BF911C).
+    Blocks,
+}
 /// What the exported selector itself says about its targets.
 #[derive(Clone, Copy)]
 pub(crate) struct Rules {
@@ -371,6 +400,7 @@ pub(crate) struct Rules {
     pub ground_only: bool,
     pub first: Option<Preference>,
     pub order: Order,
+    pub limit: Limit,
 }
 /// Where a target may stand; its body must overlap this.
 #[derive(Clone, PartialEq)]

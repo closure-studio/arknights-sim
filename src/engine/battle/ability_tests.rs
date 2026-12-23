@@ -432,7 +432,7 @@ fn a_cut_cast_plays_its_end_animation_unless_it_could_be_followed_at_once() {
         let combat = spec.combat.as_mut().unwrap();
         let data = &mut combat.abilities[0];
         (data.interrupt_on_detach, data.end_anim) = (true, end_anim);
-        let Attack::Own { clip, cap } = &mut data.attack else {
+        let Attack::Own { clip, cap, .. } = &mut data.attack else {
             panic!("the slime plays its own clip");
         };
         // The scale is at least 0.1, which makes a cast longer than a very short period.

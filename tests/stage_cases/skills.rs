@@ -55,7 +55,7 @@ fn row(edit: impl Fn(&mut Value)) -> (Root, GameData) {
     row_of(HEAL, edit)
 }
 
-fn row_of(skill: &str, edit: impl Fn(&mut Value)) -> (Root, GameData) {
+pub(super) fn row_of(skill: &str, edit: impl Fn(&mut Value)) -> (Root, GameData) {
     let mut cut = squad_cut();
     let skills = read(&format!("data/{SKILLS}"));
     for id in [HEAL, "skcom_def_up[2]", skill] {
@@ -534,7 +534,7 @@ fn the_other_exported_skills_are_refused_by_name() {
         ),
         (
             CROISSANT,
-            prefab("skchr_moeshd_2", &format!("{abilities}.MeleeAttack")),
+            prefab("skchr_moeshd_2", "MeleeAttack._activeBuffs[0].templateKey"),
         ),
     ] {
         let unit = assemble(&MIRROR, &PREFABS, &member(character, 1, 1, 1));

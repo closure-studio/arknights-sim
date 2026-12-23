@@ -1,6 +1,6 @@
 use super::combat::{Basic, Class, Owner, Problem, awakes};
 use super::modes::ModeIndices;
-use super::search::search;
+use super::search::{rules, search};
 use super::*;
 use crate::entity::{Attribute, Flag, Operation, Rules};
 
@@ -80,9 +80,8 @@ const BUFF: &[(&str, i32)] = &[
     ("isGroundBoundable", 0),
     ("overrideType", 0),
     ("maxStackCnt", 1),
-    // AUTOMATIC: only a buff with a status is resisted, and no operator resists (434F114).
+    // AUTOMATIC: only a buff with a status is resisted (434F114).
     ("statusResistable", 2),
-    ("independentCharacterSource", 0),
     ("triggerLifeType", 0),
     ("priority", -1),
     ("stripBlackboardParamsWithBuffKey", 0),
@@ -115,17 +114,27 @@ pub(in crate::stage) enum SkillKind {
         /// That of a BuffAfterAffecting.
         after: Option<Template>,
     },
-    /// ReplacementSkill.
+    /// A skill whose ability attacks.
     Attack(AttackSkill),
 }
 
-/// The ability that casts in place of an attack.
 pub(in crate::stage) struct AttackSkill {
     pub(super) basic: Basic,
     /// The entry of the board that its hits multiply the attack with.
     pub(in crate::stage) scale: &'static str,
-    /// The rules of its own trigger, if it has one.
-    pub(in crate::stage) search: Option<Rules>,
+    /// The `_activeBuffs`, which each hit puts on its target in this order.
+    pub(in crate::stage) buffs: Vec<Template>,
+    pub(in crate::stage) start: Start,
+}
+
+/// What starts the ability of an [`AttackSkill`].
+#[derive(Clone, Copy)]
+pub(in crate::stage) enum Start {
+    /// ReplacementSkill: it takes the place of an attack, with the rules of its own trigger, if it has
+    /// one.
+    Replace(Option<Rules>),
+    /// CastSkill: an operation, with the rules of the selector of the ability.
+    Cast(Rules),
 }
 
 /// What a BuffData says whether a skill or a talent has it. Its blackboard is that of the skill or
@@ -187,7 +196,6 @@ impl SkillPrefab {
         })
     }
 
-    /// That of a ReplacementSkill.
     pub(super) fn attack(&self) -> Option<&AttackSkill> {
         match &self.cast {
             Ok(Cast {
@@ -216,6 +224,7 @@ pub(super) const EFFECTS: &str = "Torappu.Battle.Abilities.UberEffectEmitter";
 
 fn cast(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<Cast, Broken> {
     let read = match skill.name {
+        "Torappu.Battle.CastSkill" if attacks(h) => strike_skill,
         "Torappu.Battle.CastSkill" => buff_skill,
         "Torappu.Battle.ReplacementSkill" => attack_skill,
         _ => return Err((skill.name.into(), "require CastSkill or ReplacementSkill")),
@@ -277,14 +286,7 @@ fn buff_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<S
     let after = follows.then(|| only(h, skill, &[AFTER], &[ACTIVE], rules));
     let after = after.transpose()?;
 
-    let path = at("CastSkill.");
-    let d = &skill.data;
-    d.flags(BASIC_SKILL).map_err(&path)?;
-    d.flags(CAST_SKILL).map_err(&path)?;
-    d.unset(BASIC_SKILL_UNSET).map_err(&path)?;
-    d.unset(&["_trigger"]).map_err(&path)?;
-    let enters = "_switchToState";
-    let enters_state = d.flag(enters).map_err(|_| path((enters, FLAG)))? != 0;
+    let enters_state = cast_skill(&skill.data).map_err(at("CastSkill."))?;
 
     let path = at("ActiveBuffAbility.");
     ability.flags(ABILITY).map_err(&path)?;
@@ -304,6 +306,16 @@ fn buff_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<S
         after: after.transpose()?,
         buff,
     })
+}
+
+/// What a CastSkill needs, whatever its ability. Returns whether it enters SKILL.
+fn cast_skill(d: &Slot<'_, '_>) -> std::result::Result<bool, Problem> {
+    d.flags(BASIC_SKILL)?;
+    d.flags(CAST_SKILL)?;
+    d.unset(BASIC_SKILL_UNSET)?;
+    d.unset(&["_trigger"])?;
+    let enters = "_switchToState";
+    Ok(d.flag(enters).map_err(|_| (enters, FLAG))? != 0)
 }
 
 /// What `read` makes of the `_buffs` of the component at `path`, which must be one.
@@ -345,8 +357,88 @@ fn stun(d: &Slot<'_, '_>, first: &str) -> std::result::Result<Template, Problem>
     Ok(template)
 }
 
+const MELEE_ATTACK: &str = "Torappu.Battle.Abilities.MeleeAttack";
 const RANGED_ATTACK: &str = "Torappu.Battle.Abilities.RangedAttack";
 const RANGED_HEAL: &str = "Torappu.Battle.Abilities.RangedHeal";
+
+fn attacks(h: &Hierarchy<'_>) -> bool {
+    let mut components = h.components.values();
+    components.any(|c| [MELEE_ATTACK, RANGED_ATTACK].contains(&c.name))
+}
+
+/// A CastSkill whose ability is an attack.
+fn strike_skill(
+    h: &Hierarchy<'_>,
+    skill: &Component<'_>,
+) -> std::result::Result<SkillKind, Broken> {
+    let enters = cast_skill(&skill.data).map_err(at("CastSkill."))?;
+    if !enters {
+        return Err(at("CastSkill.")((
+            "_switchToState",
+            "require 1 with an attack",
+        )));
+    }
+    let shown = [
+        "Torappu.Battle.AdvancedSelector",
+        "Torappu.Battle.SecondaryFilterAdvancedSelector",
+        "Torappu.Battle.AutoLoadBoxRange",
+    ];
+    let beside = [
+        "require only a MeleeAttack or RangedAttack, its effects and its selector beside the skill",
+        "require exactly one, on the root",
+    ];
+    let ability = only(h, skill, &[MELEE_ATTACK, RANGED_ATTACK], &shown, beside)?;
+    let (class, name) = if ability.name == MELEE_ATTACK {
+        (Class::MeleeAttack, "MeleeAttack.")
+    } else {
+        (Class::RangedAttack, "RangedAttack.")
+    };
+    let (basic, buffs) = attack(h, ability, class, name, Owner::Cast)?;
+    let path = format!("{name}_selector.");
+    let rules = rules(h, basic.selector, true, class, true).map_err(at(&path))?;
+    Ok(SkillKind::Attack(AttackSkill {
+        basic,
+        scale: "atk_scale",
+        buffs,
+        start: Start::Cast(rules),
+    }))
+}
+
+/// The attack `ability` of a skill, with what its hits put on their targets.
+fn attack(
+    h: &Hierarchy<'_>,
+    ability: &Component<'_>,
+    class: Class,
+    name: &str,
+    owner: Owner,
+) -> std::result::Result<(Basic, Vec<Template>), Broken> {
+    let d = &ability.data;
+    let key = d.text("_atkScaleKey", "atk_scale", "require atk_scale");
+    key.map_err(at(name))?;
+    awakes(h, ability.owner).map_err(at(name))?;
+    no_prefix(d).map_err(at(name))?;
+    let basic = Basic::read(h, ability, class, owner).map_err(at(name))?;
+    let list = || at(name)(("_activeBuffs", "require a list of buffs"));
+    let buffs = d.get("_activeBuffs").map_err(|_| list())?;
+    let buffs = buffs.elements().map_err(|_| list())?.enumerate();
+    let buffs =
+        buffs.map(|(i, buff)| hit_buff(&buff).map_err(at(&format!("{name}_activeBuffs[{i}]."))));
+    Ok((basic, buffs.collect::<std::result::Result<_, _>>()?))
+}
+
+/// A buff that a hit puts on its target.
+fn hit_buff(d: &Slot<'_, '_>) -> std::result::Result<Template, Problem> {
+    let rule = "require empty; a push such as knockback[relative] is not executed";
+    d.text("templateKey", "empty", rule)?;
+    let template = template(d, &[(0, Flag::Stunned)])?;
+    let known = [Attribute::Atk, Attribute::Def, Attribute::Res];
+    let mut changes = template.buff.modifiers.iter();
+    if changes.any(|change| !known.contains(&change.attribute)) {
+        let rule = "require only changes of ATK, DEF or RES by a hit";
+        return Err(("attributes.attributeModifiers", rule));
+    }
+    Ok(template)
+}
 
 fn attack_skill(
     h: &Hierarchy<'_>,
@@ -373,35 +465,38 @@ fn attack_skill(
         "require exactly one, on the root",
     ];
     let ability = only(h, skill, &[RANGED_ATTACK, RANGED_HEAL], searches, rules)?;
-    let d = &ability.data;
-    let (class, name, scale) = if ability.name == RANGED_ATTACK {
-        let key = "require atk_scale";
-        let key = d.text("_atkScaleKey", "atk_scale", key);
-        key.map_err(at("RangedAttack."))?;
-        (Class::RangedAttack, "RangedAttack.", "atk_scale")
+    let (class, scale, (basic, buffs)) = if ability.name == RANGED_ATTACK {
+        let (class, name) = (Class::RangedAttack, "RangedAttack.");
+        let read = attack(h, ability, class, name, Owner::Skill)?;
+        (class, "atk_scale", read)
     } else {
-        (Class::RangedHeal, "RangedHeal.", "heal_scale")
+        let path = at("RangedHeal.");
+        let class = Class::RangedHeal;
+        awakes(h, ability.owner).map_err(&path)?;
+        no_prefix(&ability.data).map_err(&path)?;
+        let basic = Basic::read(h, ability, class, Owner::Skill).map_err(&path)?;
+        (class, "heal_scale", (basic, Vec::new()))
     };
-    awakes(h, ability.owner).map_err(at(name))?;
-    no_prefix(d).map_err(at(name))?;
-    let basic = Basic::read(h, ability, class, Owner::Skill).map_err(at(name))?;
     // Without a trigger it takes the target of the attack, which a heal cannot.
     let search = match (class, &trigger) {
         (Class::RangedAttack, None) => None,
         _ => {
-            let found = search(h, trigger.as_ref(), true, class);
+            let found = search(h, trigger.as_ref(), true, class, None);
             Some(found.map_err(at("ReplacementSkill._trigger."))?.1)
         }
     };
     Ok(SkillKind::Attack(AttackSkill {
         basic,
         scale,
-        search,
+        buffs,
+        start: Start::Replace(search),
     }))
 }
 
 fn template(d: &Slot<'_, '_>, known: &[(u64, Flag)]) -> std::result::Result<Template, Problem> {
-    let buff = BuffData::read(d, &[("disableOverride", 0), ("lifeTimeType", 1)], known)?;
+    // `independentCharacterSource` adds the card of the source to the key (273FB18). No squad has two
+    // operators with the same skill, so the buffs that share a key are the same either way.
+    let buff = BuffData::shared(d, &[("disableOverride", 0), ("lifeTimeType", 1)], known)?;
     let mode = match d.value("templateKey").and_then(Value::as_str) {
         Some("empty") => {
             d.unset(&["blackboard"])?;
@@ -429,9 +524,19 @@ fn template(d: &Slot<'_, '_>, known: &[(u64, Flag)]) -> std::result::Result<Temp
 }
 
 impl BuffData {
+    /// One that shares its key with those of other operators.
+    pub(super) fn read(
+        d: &Slot<'_, '_>,
+        fields: &[(&'static str, i32)],
+        known: &[(u64, Flag)],
+    ) -> std::result::Result<Self, Problem> {
+        d.flags(&[("independentCharacterSource", 0)])?;
+        Self::shared(d, fields, known)
+    }
+
     /// `fields` are those that depend on what has the buff, and `known` the AbnormalFlags that a run
     /// executes there.
-    pub(super) fn read(
+    fn shared(
         d: &Slot<'_, '_>,
         fields: &[(&'static str, i32)],
         known: &[(u64, Flag)],

@@ -90,7 +90,11 @@ impl Talents {
                 let lifetime = Some(lifetime);
                 let (buff, effect) =
                     talents.buff(prefab, lifetime, &skill, &board, templates, &fail)?;
-                talents.attached.push(HitBuff { buff, effect });
+                talents.attached.push(HitBuff {
+                    buff,
+                    effect,
+                    attached: true,
+                });
             }
         }
         Ok(talents)

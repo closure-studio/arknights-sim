@@ -299,14 +299,16 @@ impl Buffs {
         finished
     }
     /// Buff.OnTick 2744640: whether the lifetime of this one is over now. One that has ended, or is
-    /// gone, does nothing.
-    pub fn tick(&mut self, uid: u32, dt: Fp) -> bool {
+    /// gone, does nothing. A status counts down by `resisted` instead of `dt`: `statusResistable`
+    /// AUTOMATIC holds for STUNNED (274A910, 27448A0).
+    pub fn tick(&mut self, uid: u32, dt: Fp, resisted: Fp) -> bool {
         let mut buffs = self.list.iter_mut();
         let Some(active) = buffs.find(|active| active.uid == uid && !active.ended) else {
             return false;
         };
+        let status = active.buff.flags.contains(&Flag::Stunned);
         let lifetime = &mut active.buff.lifetime;
-        *lifetime = lifetime.map(|left| left - dt);
+        *lifetime = lifetime.map(|left| left - if status { resisted } else { dt });
         lifetime.is_some_and(|left| left <= Fp::from(0))
     }
     /// Attributes._CalculateAttributeValue 26FFE48. The set enumerates its places in ascending order

@@ -1,5 +1,5 @@
-use super::ability::{Ability, Replacement};
-use super::{Buff, Panel};
+use super::ability::{AbilityId, Replacement, Selector};
+use super::{Buff, Panel, Unit};
 use crate::engine::{CoroutineId, Fp, Timer};
 use crate::stage::{BuffCast, SpConfig, SpSource};
 
@@ -23,6 +23,8 @@ pub(crate) enum Casting {
     Buff(Box<BuffCasting>),
     /// One of the abilities of the unit.
     Attack(Replacement),
+    /// CastSkill with [`Unit::strike`], whose targets this finds when its event comes.
+    Strike(Selector),
 }
 
 /// An ActiveBuffAbility.
@@ -132,10 +134,12 @@ impl Skill {
     }
     /// BasicSkill.UpdateSpRecovery 2A58F3C, at the end of each update of the operator, so after its SP
     /// have recovered (2A52CC4), and when its attack goes back (2A6F1B8).
-    pub fn update_recovery(&mut self, abilities: &[Ability]) {
+    pub fn update_recovery(&mut self, unit: &Unit) {
+        let casts = |ability: &AbilityId| unit.abilities[ability.0].cast.is_some();
         let affects = match &self.cast {
             Casting::Buff(cast) => cast.affects(),
-            Casting::Attack(by) => abilities[by.ability.0].cast.is_some(),
+            Casting::Attack(by) => casts(&by.ability),
+            Casting::Strike(_) => unit.strike.as_ref().is_some_and(casts),
         };
         self.stopped = affects && !self.config.recovers_during_effect;
     }

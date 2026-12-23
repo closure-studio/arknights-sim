@@ -1,6 +1,6 @@
 use super::BattleController;
 use crate::engine::{Flag, Fp, InstanceId};
-use crate::entity::{Order, Panel, Preference, Reach, Selector, TargetSide};
+use crate::entity::{Limit, Order, Panel, Preference, Reach, Selector, TargetSide};
 use crate::math::within;
 use std::cmp::Ordering;
 
@@ -25,25 +25,33 @@ fn compare(a: Fp, b: Fp, gap: Fp) -> Ordering {
 }
 
 impl BattleController {
-    /// The target that `selector` finds for the unit `id`.
-    pub(super) fn select(&self, id: InstanceId, selector: &Selector) -> Option<InstanceId> {
+    /// The targets that `selector` finds for the unit `id`, in the order in which a cast reaches them.
+    pub(super) fn select(&self, id: InstanceId, selector: &Selector) -> Vec<InstanceId> {
         let rules = selector.rules;
+        let most = match rules.limit {
+            Limit::Most(most) => most,
+            Limit::Blocks => self.unit(id).panel.block().max(1) as usize,
+        };
         // isTargetFree 27B5278 hides an invincible unit from another side, isHiddenToAlly 27B592C
         // from its own.
         let invincible = |target: InstanceId| self.unit(target).has(Flag::Invincible);
         // Native takes blocked enemies without re-checking side or range (2AC5EC0, 2B2608C), but
-        // skips an invincible one (2ABDF1C). An enemy holds no one (admission rule 21).
+        // skips an invincible one (2ABDF1C). The rest comes from the range (2AC66A4-6794). An enemy
+        // holds no one (admission rule 21).
+        let mut targets = Vec::new();
         if rules.blocked_first && !self.is_enemy(id) {
-            let mut blocked = self.character(id).blocked.iter().copied();
-            if let Some(held) = blocked.find(|&held| !invincible(held)) {
-                return Some(held);
-            }
+            let blocked = self.character(id).blocked.iter().copied();
+            targets.extend(blocked.filter(|&held| !invincible(held)).take(most));
+        }
+        if targets.len() == most {
+            return targets;
         }
         let source = self.unit(id).side;
         // Only a heal has its own side as the target side.
         let heals = matches!(rules.side, TargetSide::Same);
         let found = self.units().filter(|&(target, unit)| {
             rules.side.admits(source, unit.side)
+                && !targets.contains(&target)
                 && self.valid_target(target)
                 && !invincible(target)
                 // 2B25814-2C.
@@ -58,13 +66,16 @@ impl BattleController {
             let prior = self.prior(target, rules.order);
             Some((last, prior, self.weight(target, rules.order)?, target))
         });
-        // Of equal ones the first is the one with the lowest UID, as native has it (27C49B0).
+        // Equal ones stay in the order of their UIDs, as native has it (27C49B0).
         let gap = rules.order.gap();
-        let first = keyed.min_by(|a, b| {
+        let mut found: Vec<_> = keyed.collect();
+        found.sort_by(|a, b| {
             let exact = (a.0, a.1).cmp(&(b.0, b.1));
             exact.then_with(|| compare(a.2, b.2, gap))
         });
-        first.map(|(.., target)| target)
+        let free = most - targets.len();
+        targets.extend(found.into_iter().map(|(.., target)| target).take(free));
+        targets
     }
     /// `isTargetFree` 27B5118 hides a unit until OnLocate. Enemies are located at birth (2B87424).
     fn located(&self, id: InstanceId) -> bool {
@@ -88,7 +99,7 @@ impl BattleController {
         match order {
             Order::FlyerThenHatred => Fp::from(i32::from(self.on_ground(id))),
             Order::DefenceThenHatred => -Fp::from_raw(self.unit(id).panel.0[Panel::DEF]),
-            Order::Hatred | Order::LowestHpRatio => Fp::from(0),
+            Order::Hatred | Order::LowestHpRatio | Order::Oldest => Fp::from(0),
         }
     }
     /// `None` for a unit that the order leaves out.
@@ -110,6 +121,7 @@ impl BattleController {
                 let ratio = (unit.hp / unit.max_hp()).clamp(Fp::from(0), full);
                 return ratio.below(full).then_some(ratio);
             }
+            Order::Oldest => Fp::from(0),
         })
     }
     fn reaches(&self, id: InstanceId, reach: &Reach, target: InstanceId) -> bool {

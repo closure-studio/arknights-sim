@@ -1,5 +1,5 @@
 use super::BattleController;
-use crate::engine::{Buff, InstanceId};
+use crate::engine::{Buff, Fp, InstanceId, Panel};
 use crate::entity::{Casting, Effect, Finished, Unit};
 use crate::stage::Passive;
 use crate::trace::{Event, token};
@@ -96,8 +96,14 @@ impl BattleController {
     }
 
     /// Character.OnInit 2B6926C attaches the talents of `unit`, which is in its default mode and not
-    /// on the field yet, in their order. Each puts its buffs on it with the unit as the source.
-    pub(super) fn attach_talents(&mut self, id: InstanceId, unit: &mut Unit, passives: &[Passive]) {
+    /// on the field yet, in their order. Each puts its buffs on it with the unit as the source, and so
+    /// do its common abilities.
+    pub(super) fn attach_passives(
+        &mut self,
+        id: InstanceId,
+        unit: &mut Unit,
+        passives: &[Passive],
+    ) {
         for passive in passives {
             let uid = self.next_buff();
             self.record_buff_on(id, uid, Some(id), passive.buff.key.clone());
@@ -203,8 +209,10 @@ impl BattleController {
     /// (8C9C588-61C), because the end of one can take others off it, all of them if the unit dies.
     pub(super) fn tick_buffs(&mut self, id: InstanceId) {
         let dt = self.delta_play_time_fp();
+        // No unit has another resistance than this one, which its range keeps from zero (2744980).
+        let share = Fp::from_raw(self.unit(id).panel.0[Panel::ONE_MINUS_STATUS_RESISTANCE]);
         for buff in self.unit(id).buffs.uids() {
-            if self.unit_mut(id).buffs.tick(buff, dt) {
+            if self.unit_mut(id).buffs.tick(buff, dt, dt / share) {
                 self.end_buff_if(id, |active, _| active == buff);
             }
         }

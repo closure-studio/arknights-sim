@@ -111,6 +111,10 @@ impl BattleController {
         if self.is_enemy(id) || to != Character::SKILL {
             self.unit_mut(id).playing = None;
         }
+        // Only the front has the clip of either, which loading checks.
+        if !self.is_enemy(id) && matches!(to, Character::STUN | Character::DEAD) {
+            self.character_mut(id).show_front();
+        }
         let uid = self.instance_uid(id);
         let event = if self.is_enemy(id) {
             Event::enemy_state(uid, from, to)

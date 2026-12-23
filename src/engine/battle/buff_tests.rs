@@ -1507,3 +1507,25 @@ fn damage_finishes_the_ended_buffs_of_its_source_in_the_calculation() {
         );
     }
 }
+
+/// Buff._PreprocessDeltaTime 27448A0: only a status (274A910) runs out faster on a unit that resists,
+/// here twice as fast.
+#[test]
+fn resistance_shortens_a_stun_and_no_other_buff() {
+    for (share, ticks) in [(1., 60), (0.5, 30)] {
+        let slot = Panel::ONE_MINUS_STATUS_RESISTANCE;
+        let (mut b, id) = hurt(&[(slot, Fp::from_float(share))], 10);
+        add(&mut b, id, lasting(2., stunning()));
+        add(
+            &mut b,
+            id,
+            lasting(2., buff("slow", &[(Def, Multiplier, -0.5)])),
+        );
+        run_for(&mut b, ticks - 1);
+        assert_eq!(keys(&b, id), ["stun", "slow"], "{share}");
+        // The time step in raw is a little less than a thirtieth.
+        run_for(&mut b, 2);
+        let left: &[_] = if share < 1. { &["slow"] } else { &[] };
+        assert_eq!(keys(&b, id), left, "{share}");
+    }
+}

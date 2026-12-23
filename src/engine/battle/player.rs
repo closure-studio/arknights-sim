@@ -266,8 +266,10 @@ impl BattleController {
         let uid = self.instance_uid(id);
         self.record(Event::Allocate { uid });
         let mut unit = self.new_unit(id, panel, BattleSide::Ally, Some(op.combat.clone()));
-        self.attach_talents(id, &mut unit, &op.passives);
+        self.attach_passives(id, &mut unit, &op.passives);
         self.record_panels(uid, &unit, preset);
+        // Unit.InitCommonAbilities 2BCADEC (94-p56c battle 4, seq 2528633-53).
+        self.attach_passives(id, &mut unit, &op.commons);
         let mut character = Character {
             unit,
             card: i,

@@ -18,5 +18,6 @@ mod stage_replay;
 mod stage_route;
 mod stun;
 mod talents;
+mod targets;
 mod undeadable;
 mod unit_modes;
