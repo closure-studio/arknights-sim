@@ -46,9 +46,8 @@ impl BattleController {
     /// # Errors
     ///
     /// Nothing changes if
-    /// - the key is not one word, or `target` has a buff with that key or a skill whose buff has it,
-    ///   or a talent of the squad puts it on someone: how native buffs of one key stack depends on
-    ///   their type;
+    /// - the key is not one word, or `target` has a buff with that key or a skill that gives one:
+    ///   how native buffs of one key stack depends on their type;
     /// - the lifetime is below 42950 raw, which native takes for zero (273E870);
     /// - it changes the attack speed or the base attack time of a unit whose attack has an end
     ///   animation, which could then start before the event of the attack.
@@ -70,12 +69,11 @@ impl BattleController {
             Some(("key", "require one word without control characters"))
         } else if unit.buffs.iter().any(|b| b.key == buff.key) {
             Some(("key", "require a key that no buff of the target has"))
-        } else if skill.flatten().is_some_and(
-            |s| matches!(&s.cast, Casting::Buff(cast) if cast.config.buff.key == buff.key),
-        ) {
+        } else if skill
+            .flatten()
+            .is_some_and(|s| matches!(&s.cast, Casting::Buff(cast) if cast.uses(&buff.key)))
+        {
             Some(("key", "require another key than the skill of the target"))
-        } else if self.talent_has(&buff.key) {
-            Some(("key", "require another key than the talents of the squad"))
         } else if buff.is_over() {
             Some(("lifetime", "require at least 42950 raw (10 us), or none"))
         } else if buff.changes_attack_time() && unit.has_end_animation() {
@@ -92,12 +90,6 @@ impl BattleController {
         Ok(BuffId { target, uid })
     }
 
-    fn talent_has(&self, key: &str) -> bool {
-        let squad = self.game().map_or(&[][..], |game| &game.run.squad);
-        let mut talents = squad.iter().flat_map(|op| &op.talents);
-        talents.any(|talent| talent.keys().any(|other| other == key))
-    }
-
     /// The next UID. Buff.OnAllocate 27440F4 counts the buffs of all units together.
     fn next_buff(&mut self) -> u32 {
         self.buff_counter += 1;
@@ -106,59 +98,62 @@ impl BattleController {
 
     /// Character.OnInit 2B6926C attaches the talents of `unit`, which is in its default mode and not
     /// on the field yet, in their order: all but those of its other modes (2A78964). Each puts its
-    /// buffs on it with the unit as the source.
+    /// buffs on it with the unit as the source. Returns what goes with the mode.
     pub(super) fn attach_talents(
         &mut self,
         id: InstanceId,
         unit: &mut Unit,
         talents: &[ActiveTalent],
-    ) {
-        let there = |talent: &&ActiveTalent| talent.mode.is_none_or(|mode| mode == unit.mode);
-        let there: Vec<_> = talents.iter().filter(there).collect();
-        for Passive { buff, effect } in there.iter().flat_map(|talent| &talent.passives) {
-            let uid = self.next_buff();
-            unit.mount(uid, buff.clone(), *effect);
-            self.record_buff_on(id, uid, Some(id), buff.key.clone());
+    ) -> Vec<(usize, BuffId)> {
+        let mut granted = Vec::new();
+        for (index, talent) in talents.iter().enumerate() {
+            if talent.mode.is_some_and(|mode| mode != unit.mode) {
+                continue;
+            }
+            for passive in &talent.passives {
+                let uid = self.next_buff();
+                self.record_buff_on(id, uid, Some(id), passive.buff.key.clone());
+                unit.mount(uid, passive.clone());
+                if talent.mode.is_some() {
+                    granted.push((index, BuffId { target: id, uid }));
+                }
+            }
         }
-    }
-
-    /// Calls `act` with each talent that `id` has only in its current mode, in their order.
-    fn mode_talents(&mut self, id: InstanceId, mut act: impl FnMut(&mut Self, &ActiveTalent)) {
-        if self.is_enemy(id) {
-            return;
-        }
-        let (card, mode) = (self.character(id).card, self.unit(id).mode);
-        let run = Arc::clone(&self.running_game().run);
-        let talents = run.squad[card].talents.iter();
-        for talent in talents.filter(|talent| talent.mode == Some(mode)) {
-            act(self, talent);
-        }
+        granted
     }
 
     /// The talents of the mode that a switch has just made current (2BCBDC4, 2A7838C). An aura enters
     /// others only with the next physics step.
     pub(super) fn attach_mode_talents(&mut self, id: InstanceId) {
-        self.mode_talents(id, |battle, talent| {
-            for Passive { buff, effect } in &talent.passives {
-                let uid = battle.next_buff();
-                battle.unit_mut(id).mount(uid, buff.clone(), *effect);
-                battle.record_buff_on(id, uid, Some(id), buff.key.clone());
+        if self.is_enemy(id) {
+            return;
+        }
+        let run = Arc::clone(&self.running_game().run);
+        let mode = self.unit(id).mode;
+        let talents = run.squad[self.character(id).card].talents.iter();
+        for (index, talent) in talents.enumerate().filter(|(_, t)| t.mode == Some(mode)) {
+            for passive in &talent.passives {
+                let uid = self.next_buff();
+                let operator = self.character_mut(id);
+                operator.unit.mount(uid, passive.clone());
+                operator.granted.push((index, BuffId { target: id, uid }));
+                self.record_buff_on(id, uid, Some(id), passive.buff.key.clone());
             }
-        });
+        }
     }
 
     /// The talents of the current mode leave with it, once its casts have ended. Each takes its buffs
     /// off its operator (Ability.DoDetach 268A3E8), then off those that its aura has entered, in the
     /// order in which it has (3070944-9E0).
     pub(super) fn detach_talents(&mut self, id: InstanceId) {
-        self.mode_talents(id, |battle, talent| {
-            for passive in &talent.passives {
-                battle.end_buff_if(id, |_, buff| buff.key == passive.buff.key);
-            }
-            for buff in std::mem::take(&mut battle.character_mut(id).granted) {
-                battle.remove_buff(buff);
-            }
-        });
+        if self.is_enemy(id) {
+            return;
+        }
+        let mut granted = std::mem::take(&mut self.character_mut(id).granted);
+        granted.sort_by_key(|&(talent, _)| talent);
+        for (_, buff) in granted {
+            self.remove_buff(buff);
+        }
     }
 
     /// The triggers of Physics2D.Simulate, for AuraAbility.OnTriggerEnter2D 3071648: an aura enters
@@ -171,17 +166,19 @@ impl BattleController {
         let run = Arc::clone(&self.running_game().run);
         let aura = |(id, unit): (InstanceId, &Unit)| {
             let operator = (!self.is_enemy(id)).then(|| self.character(id))?;
-            let talents = run.squad[operator.card].talents.iter();
-            let mut current = talents.filter(|talent| talent.mode == Some(unit.mode));
-            Some((id, current.find_map(|talent| talent.aura.as_ref())?))
+            let mut talents = run.squad[operator.card].talents.iter().enumerate();
+            talents.find_map(|(index, talent)| {
+                let aura = talent.aura.as_ref()?;
+                (talent.mode == Some(unit.mode)).then_some((id, index, aura))
+            })
         };
         let owners: Vec<_> = self.units().filter_map(aura).collect();
-        for (owner, aura) in owners {
+        for (owner, talent, aura) in owners {
             let ids = self.units().map(|(id, _)| id);
             let entered: Vec<_> = ids.filter(|&id| self.enters(owner, aura, id)).collect();
             for target in entered {
                 self.trig_or_queue_fixed_entity_event(target, |battle, target| {
-                    battle.grant(owner, aura, target);
+                    battle.grant(owner, talent, aura, target);
                 });
             }
         }
@@ -193,21 +190,22 @@ impl BattleController {
             && !self.is_enemy(target)
             && self.valid_target(owner)
             && self.valid_target(target)
-            && !granted.any(|buff| buff.target == target)
+            && !granted.any(|(_, buff)| buff.target == target)
             && self.reaches(owner, &aura.reach, target)
     }
 
     /// AuraAbility.DealTargetTouched 3070E9C.
-    fn grant(&mut self, owner: InstanceId, aura: &Aura, target: InstanceId) {
-        for Passive { buff, effect } in &aura.buffs {
-            let uid = self.start_buff(target, Some(owner), buff.clone(), *effect);
+    fn grant(&mut self, owner: InstanceId, talent: usize, aura: &Aura, target: InstanceId) {
+        for passive in &aura.buffs {
+            let uid = self.new_buff(target, Some(owner), passive.clone());
             let granted = &mut self.character_mut(owner).granted;
-            granted.push(BuffId { target, uid });
+            granted.push((talent, BuffId { target, uid }));
         }
     }
 
     /// BuffContainer.NewBuff 274D45C. The buff can hold a mode, one that a run executes: its start
-    /// switches to it before its modifiers count (274D708, 274D7A4), and its finish back.
+    /// switches to it before its modifiers count (274D708, 274D7A4), and its finish back. Like any
+    /// `target` that is still an object, an enemy that has died takes it, for the shots it has left.
     pub(super) fn start_buff(
         &mut self,
         target: InstanceId,
@@ -215,15 +213,35 @@ impl BattleController {
         buff: Buff,
         effect: Option<Effect>,
     ) -> u32 {
+        let grouped = true;
+        let passive = Passive {
+            buff,
+            effect,
+            grouped,
+        };
+        self.new_buff(target, source, passive)
+    }
+
+    fn new_buff(
+        &mut self,
+        target: InstanceId,
+        source: Option<InstanceId>,
+        passive: Passive,
+    ) -> u32 {
+        let Passive {
+            buff,
+            effect,
+            grouped,
+        } = passive;
         let uid = self.next_buff();
         self.finish_buffs(target);
-        if let Some(Effect::Mode(mode)) = effect {
-            self.hold_mode(target, mode);
+        if let Some(Effect::Mode(mode)) = &effect {
+            self.hold_mode(target, *mode);
         }
         let key = buff.key.clone();
         let unit = self.unit_mut(target);
         let before = unit.hp;
-        let slots = unit.buffs.add(uid, buff, effect);
+        let slots = unit.buffs.add(uid, buff, effect, grouped);
         unit.retouch(slots);
         self.record_recovery(target, before);
         self.record_buff_on(target, uid, source, key);
@@ -281,6 +299,12 @@ impl BattleController {
         self.record_buff_off(id, ended.uid);
         self.record_recovery(id, before);
         self.finish_each(id, ended.finished);
+        // Buff._UpdateOverrideMap 2742010, last in MarkFinish.
+        let unit = self.unit_mut(id);
+        let before = unit.hp;
+        let slots = unit.buffs.enable_next();
+        unit.retouch(slots);
+        self.record_recovery(id, before);
         self.die_at_zero(id);
         true
     }
@@ -327,6 +351,8 @@ impl BattleController {
     /// Clear 275A30C ends and finishes one buff after another (275AA18), so the end of one that held
     /// a mode still switches back, which puts the talents of the default mode on the unit. They stay
     /// without an end of their own (275A5D8-754). The abilities leave last, and the aura with them.
+    /// This walk leaves the groups alone (275A53C, 2741AC0): one that waits for another of its key
+    /// ends in its turn and never acts.
     pub(super) fn clear_buffs(&mut self, id: InstanceId) {
         for (buff, held_mode) in self.unit_mut(id).clear_buffs() {
             self.record_buff_off(id, buff);

@@ -4,10 +4,10 @@ use super::parameters::{
     keyframes, write,
 };
 use super::read::{Field, Result, json, unsupported};
-use super::talent::{ActiveTalent, Passive, Talents, Templates};
-use super::{BuffCast, GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
+use super::talent::{ActiveTalent, Talents, Templates};
+use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
 use crate::engine::{Fp, Panel};
-use crate::entity::{BuffCasting, Casting, Combat, Reach, Skill};
+use crate::entity::{Buff, BuffCasting, Casting, Combat, Reach, Skill};
 use serde_json::Value;
 use std::path::Path;
 
@@ -190,32 +190,6 @@ fn attributes_at(m: &Member, row: &CharacterRow<'_>, battle_phases: &KeyFrames<i
     add(a, &row.additions)
 }
 
-/// No buff of an aura may meet another one of its key on an operator that it enters.
-fn check_auras(squad: &[Operator], file: &Path) -> Result<()> {
-    let has =
-        |op: &Operator, key: &str| {
-            let skill = op.skill.as_ref();
-            op.talents.iter().any(|t| t.keys().any(|other| other == key))
-            || skill.is_some_and(|skill| {
-                matches!(&skill.cast, Casting::Buff(cast) if cast.config.buff.key == key)
-            })
-        };
-    for owner in squad {
-        let auras = owner.talents.iter().filter_map(|t| t.aura.as_ref());
-        for Passive { buff, .. } in auras.flat_map(|aura| &aura.buffs) {
-            let mut others = squad
-                .iter()
-                .filter(|op| op.member.card != owner.member.card);
-            if others.any(|other| has(other, &buff.key)) {
-                let field = format!("{} buff {}", owner.member.character, buff.key);
-                let rule = "require a key that no other member of the squad has";
-                return Err(owner.member.reject(file, &field, rule));
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Whether a run executes `mode`, which `user` puts the member in.
 fn executes(m: &Member, combat: &Combat, mode: usize, user: &str, file: &Path) -> Result<()> {
     let refusal = match combat.modes.get(mode).map(|mode| &mode.slots) {
@@ -227,11 +201,12 @@ fn executes(m: &Member, combat: &Combat, mode: usize, user: &str, file: &Path) -
     Err(m.reject(file, &field, "require a mode that a run executes"))
 }
 
-/// `cast` as the member casts it in a battle: its mode is one of `combat`, to which its attack is
-/// added.
+/// `cast` as the member casts it in a battle, with the buff that comes `after` it: its mode is one
+/// of `combat`, to which its attack is added.
 fn casting(
     m: &Member,
     cast: SkillCast,
+    after: Option<Buff>,
     p: &PrefabData,
     reach: impl Fn(&str) -> Result<Reach>,
     combat: &mut Combat,
@@ -242,11 +217,7 @@ fn casting(
             if let Some(mode) = config.mode {
                 executes(m, combat, mode, "skill", file)?;
             }
-            Ok(Casting::Buff(BuffCasting {
-                config,
-                effect: Fp::from(0),
-                routine: None,
-            }))
+            Ok(Casting::Buff(Box::new(BuffCasting::new(config, after))))
         }
         SkillCast::Attack {
             prefab,
@@ -321,10 +292,13 @@ fn operator(
     let skill = unit.skill.map(|SkillConfig { sp, cast }| {
         let slot = Panel::SP_RECOVERY_PER_SEC;
         panel.0[slot] = Panel::clamp(slot, sp.rate()).raw_value();
-        let cast = casting(m, cast, p, reach, &mut combat, file)?;
+        let cast = casting(m, cast, unit.after, p, reach, &mut combat, file)?;
         Ok(Skill::new(sp, cast, &panel))
     });
     let skill = skill.transpose()?;
+    let attached = talents.attached.into();
+    let abilities = combat.abilities.iter_mut();
+    abilities.for_each(|ability| ability.attack.attach(&attached));
     let (buildable, occupies) = p.deployment(&m.character);
     Ok(Operator {
         member: m.clone(),
@@ -407,16 +381,7 @@ fn request(
         1 => Command::Withdraw,
         2 if matches!(
             &squad[index].skill,
-            Some(Skill {
-                cast: Casting::Buff(BuffCasting {
-                    config: BuffCast {
-                        automatic: false,
-                        ..
-                    },
-                    ..
-                }),
-                ..
-            })
+            Some(Skill { cast: Casting::Buff(cast), .. }) if !cast.config.automatic
         ) =>
         {
             Command::Skill
@@ -516,7 +481,6 @@ impl Run {
                     &file,
                 )?);
             }
-            check_auras(&squad, &file)?;
         }
         let enemies = stage
             .enemies

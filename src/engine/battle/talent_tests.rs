@@ -1,110 +1,331 @@
-use super::ability_tests::{SPOT, input, load};
+use super::ability_tests::{RANG, SPOT, input};
+use super::buff_tests::{buff, flagged, run_for, stunning};
 use super::side_tests::{DATA, advance_until, start};
 use super::*;
-use crate::engine::{Buff, TickEvent};
-use crate::entity::Effect;
+use crate::engine::{Buff, Flag, InstanceId, TickEvent};
+use crate::entity::{DamageType, Effect};
+use crate::stage::{GridPosition, Input, Member, Operation, Passive};
+use crate::trace::Event;
+use std::collections::BTreeSet;
 
-/// The draws of 55-a battle 3, bits of the value and whether the hit missed: seed 78182649, Spot
-/// E1 L55 whose heals keep `spot_t_1` with a `prob` of 0.2 on him from F935 to F1711 (#701447 to
-/// #782200).
-const DRAWS: [(u32, bool); 38] = [
-    (1049624946, false),
-    (1055121514, false),
-    (1061212173, false),
-    (1063787352, false),
-    (1032827630, true),
-    (1065119773, false),
-    (1065333766, false),
-    (1057749474, false),
-    (1052934621, false),
-    (1045174409, true),
-    (1053702694, false),
-    (1015283059, true),
-    (1062249312, false),
-    (1062483626, false),
-    (1048617847, false),
-    (1059414791, false),
-    (1062770134, false),
-    (1057392273, false),
-    (1042396262, true),
-    (1061295761, false),
-    (1063466956, false),
-    (1042401745, true),
-    (1030750931, true),
-    (1015641844, true),
-    (1055138766, false),
-    (1058813119, false),
-    (1061309495, false),
-    (1045686397, false),
-    (1016626524, true),
-    (1062758995, false),
-    (1063242822, false),
-    (1058673309, false),
-    (1060460339, false),
-    (1059902916, false),
-    (1060304054, false),
-    (1050105895, false),
-    (1061187265, false),
-    (1060512858, false),
+/// What reached Spot in 55-a battle 3 until F1764, by frame: the draw before it, whether it missed,
+/// and his HP after it. His heals, which give him `spot_t_1` at their impact, are the rows whose HP
+/// is the maximum. The first came at F935, the last at F1619.
+type Hit = (u32, Option<u32>, bool, i64);
+const HITS: [Hit; 53] = [
+    (562, None, false, 7844757765728),
+    (915, None, false, 7816840477888),
+    (935, None, false, 7872675053568),
+    (960, Some(1049624946), false, 7844757765728),
+    (967, Some(1055121514), false, 7816840477888),
+    (1011, None, false, 7872675053568),
+    (1012, Some(1061212173), false, 7844757765728),
+    (1019, Some(1063787352), false, 7816840477888),
+    (1064, Some(1032827630), true, 7816840477888),
+    (1071, Some(1065119773), false, 7788923190048),
+    (1087, None, false, 7872675053568),
+    (1116, Some(1065333766), false, 7844757765728),
+    (1123, Some(1057749474), false, 7816840477888),
+    (1163, None, false, 7872675053568),
+    (1168, Some(1052934621), false, 7844757765728),
+    (1175, Some(1045174409), true, 7844757765728),
+    (1220, Some(1053702694), false, 7816840477888),
+    (1227, Some(1015283059), true, 7816840477888),
+    (1239, None, false, 7872675053568),
+    (1272, Some(1062249312), false, 7844757765728),
+    (1279, Some(1062483626), false, 7816840477888),
+    (1296, Some(1048617847), false, 7788923190048),
+    (1315, None, false, 7872675053568),
+    (1324, Some(1059414791), false, 7844757765728),
+    (1331, Some(1062770134), false, 7816840477888),
+    (1348, Some(1057392273), false, 7788923190048),
+    (1376, Some(1042396262), true, 7788923190048),
+    (1383, Some(1061295761), false, 7761005902208),
+    (1391, None, false, 7872675053568),
+    (1400, Some(1063466956), false, 7844757765728),
+    (1428, Some(1042401745), true, 7844757765728),
+    (1435, Some(1030750931), true, 7844757765728),
+    (1452, Some(1015641844), true, 7844757765728),
+    (1467, None, false, 7872675053568),
+    (1480, Some(1055138766), false, 7844757765728),
+    (1487, Some(1058813119), false, 7816840477888),
+    (1504, Some(1061309495), false, 7788923190048),
+    (1532, Some(1045686397), false, 7761005902208),
+    (1539, Some(1016626524), true, 7761005902208),
+    (1543, None, false, 7872675053568),
+    (1556, Some(1062758995), false, 7844757765728),
+    (1584, Some(1063242822), false, 7816840477888),
+    (1591, Some(1058673309), false, 7788923190048),
+    (1608, Some(1060460339), false, 7761005902208),
+    (1619, None, false, 7872675053568),
+    (1636, Some(1059902916), false, 7844757765728),
+    (1643, Some(1060304054), false, 7816840477888),
+    (1660, Some(1050105895), false, 7788923190048),
+    (1707, Some(1061187265), false, 7761005902208),
+    (1707, Some(1060512858), false, 7733088614368),
+    (1712, None, false, 7705171326528),
+    (1759, None, false, 7677254038688),
+    (1764, None, false, 7649336750848),
 ];
 
 #[test]
-fn the_hits_draw_the_values_of_the_capture_in_its_order() {
-    let mut run = load("main_00-01", &[(SPOT, 300, (2, 2), 1)]);
-    run.initial = run.cap;
+fn the_heals_of_spot_give_the_hits_and_draws_of_the_capture() {
+    let (data, prefabs) = &*DATA;
+    let operation = |stamp, op, direction| Operation {
+        stamp,
+        op,
+        card: 1,
+        tile: GridPosition { row: 2, col: 2 },
+        direction,
+    };
+    let input = Input {
+        squad: vec![Member {
+            card: 1,
+            character: SPOT.into(),
+            phase: 1,
+            level: 55,
+            favor: 0,
+            potential: 0,
+            skill: 0,
+            skill_level: 7,
+            module: None,
+        }],
+        operations: vec![operation(1092616182, 0, 1), operation(1106457380, 2, 0)],
+    };
+    let run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
     let mut b = BattleController::new(78182649);
     b.record_trace();
     b.start_game(Arc::new(run));
-    advance_until(&mut b, |b| b.operators().count() == 1);
-    let spot = b.operators().next().unwrap().0;
-    let buff = Buff {
-        key: "spot_t_1".into(),
-        lifetime: None,
-        modifiers: Vec::new(),
-        flags: Vec::new(),
+    while b.fixed_frame_cnt() < 1664 {
+        b.on_tick(|_, _| {});
+    }
+    // The probe stunned him for a second at F1665, before the poll of his state (#775506).
+    let (spot, _) = b.operators().next().unwrap();
+    let stun = Buff {
+        lifetime: Some(Fp::from(1)),
+        ..stunning()
     };
-    let evade = Effect::Evade {
-        physical: true,
-        arts: false,
-        probability: Fp::from_float(0.2),
+    b.add_buff(spot, None, stun).unwrap();
+    while b.fixed_frame_cnt() < 1764 {
+        b.on_tick(|_, _| {});
+    }
+    let unit = b.instance_uid(spot);
+    let (mut hits, mut drawn) = (Vec::<Hit>::new(), None);
+    for r in b.trace().unwrap() {
+        match r.event {
+            Event::Draw { value, .. } => assert_eq!(drawn.replace(value), None),
+            Event::Damage { uid, after, .. } if uid == unit => {
+                hits.push((r.frame, drawn.take(), false, after));
+            }
+            Event::Cancel { uid, reason, .. } if uid == unit => {
+                assert_eq!(reason, 2);
+                hits.last_mut().unwrap().2 = true;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(hits, HITS);
+}
+
+const BUBBLE: &str = "char_381_bubble";
+
+/// The first heal of Spot, who has his talent, three ticks before it reaches Bubble.
+fn heal_in_flight() -> (BattleController, InstanceId, InstanceId) {
+    let mut input = input(&[(SPOT, 1, (2, 2), 1), (BUBBLE, 4, (2, 3), 1)]);
+    let spot = &mut input.squad[0];
+    (spot.phase, spot.skill, spot.skill_level) = (1, 0, 1);
+    let (data, prefabs) = &*DATA;
+    let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
+    run.initial = run.cap;
+    run.stage.waves[0][0].pre_delay = 1000.;
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.operators().count() == 2);
+    let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();
+    assert!(b.switch_mode(ids[0], 1).unwrap());
+    b.unit_mut(ids[1]).hp = Fp::from(100);
+    let launched = |b: &BattleController| {
+        let mut rows = b.trace().unwrap().iter();
+        rows.any(|r| matches!(r.event, Event::Launch { .. }))
     };
-    b.start_buff(spot, Some(spot), buff, Some(evade));
-    let uid = b.instance_uid(spot);
-    let hits = |b: &BattleController| {
-        let mut hits: Vec<(u32, bool)> = Vec::new();
-        let mut drawn = None;
-        for r in b.trace().unwrap() {
+    advance_until(&mut b, launched);
+    (b, ids[0], ids[1])
+}
+
+/// What the next ticks bring to the unit with this UID.
+fn arrivals(b: &mut BattleController, unit: u32) -> Vec<String> {
+    let from = b.trace().unwrap().len();
+    run_for(b, 10);
+    let rows = b.trace().unwrap()[from..].iter();
+    let rows = rows.filter_map(|r| match &r.event {
+        Event::BuffOn {
+            uid, source, key, ..
+        } if *uid == unit => Some(format!("{key} of {source}")),
+        Event::Damage { uid, .. } if *uid == unit => Some("hp".into()),
+        Event::Cancel { uid, .. } if *uid == unit => Some("cancel".into()),
+        _ => None,
+    });
+    rows.collect()
+}
+
+#[test]
+fn a_heal_gives_its_buff_before_it_acts_whatever_it_heals() {
+    let (mut b, spot, bubble) = heal_in_flight();
+    let [source, uid] = [spot, bubble].map(|id| b.instance_uid(id));
+    let given = format!("spot_t_1 of {source}");
+    let mut full = b.clone();
+    full.unit_mut(bubble).hp = b.unit(bubble).max_hp();
+    let mut free = b.clone();
+    let flag = flagged("free", Flag::HealFree);
+    free.add_buff(bubble, None, flag).unwrap();
+    for (b, after) in [
+        (&mut b, &["hp"][..]),
+        (&mut full, &["hp"]),
+        (&mut free, &["hp", "cancel"]),
+    ] {
+        let mut expected = vec![given.as_str()];
+        expected.extend(after);
+        assert_eq!(arrivals(b, uid), expected);
+        assert_eq!(b.unit(bubble).buffs.effects().count(), 1);
+        let same = b.add_buff(bubble, None, buff("spot_t_1", &[]));
+        assert_eq!(same.unwrap_err().field, "key");
+    }
+}
+
+#[test]
+fn a_heal_whose_operator_has_left_comes_without_the_buff() {
+    // 93-p56b battle 0 has the withdrawal (F1696-1699). Both detach the ability (3094C64).
+    for reason in [Reason::Withdraw, Reason::Death] {
+        let (mut b, spot, bubble) = heal_in_flight();
+        if let Reason::Death = reason {
+            b.unit_mut(spot).hp = Fp::from(0);
+        }
+        b.finish_me(spot, reason);
+        let uid = b.instance_uid(bubble);
+        assert_eq!(arrivals(&mut b, uid), ["hp"]);
+    }
+}
+
+#[test]
+fn a_heal_leaves_another_unit_in_the_place_of_its_target_alone() {
+    let (mut b, spot, bubble) = heal_in_flight();
+    let next = b.character(spot).clone();
+    b.finish_me(bubble, Reason::Withdraw);
+    assert_eq!(b.allocate(PlayerSide::Default, Some(bubble)), bubble);
+    b.born_character(bubble, next);
+    let uid = b.instance_uid(bubble);
+    assert!(arrivals(&mut b, uid).is_empty());
+}
+
+#[test]
+fn a_passive_without_a_group_acts_beside_a_buff_with_its_key() {
+    for (grouped, acting) in [(false, 2), (true, 1)] {
+        let (mut b, _, bubble) = heal_in_flight();
+        let passive = Passive {
+            buff: buff("spot_t_1", &[]),
+            effect: Some(Effect::ScaleOnFlyer(Fp::from(1))),
+            grouped,
+        };
+        b.unit_mut(bubble).mount(100, passive);
+        run_for(&mut b, 10);
+        assert_eq!(b.unit(bubble).buffs.effects().count(), acting);
+    }
+}
+
+#[test]
+fn bubble_weakens_whoever_hits_her_as_long_as_it_is_an_object() {
+    let mut input = input(&[(BUBBLE, 1, (2, 2), 1)]);
+    input.squad[0].phase = 1;
+    let (data, prefabs) = &*DATA;
+    let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
+    run.initial = run.cap;
+    let mut b = start(run);
+    advance_until(&mut b, |b| {
+        b.operators().count() == 1 && b.enemies().count() == 1
+    });
+    let bubble = b.operators().next().unwrap().0;
+    let enemy = b.enemies().next().unwrap().0;
+    let atk = b.unit(enemy).atk();
+    let hit = |b: &mut BattleController, source| {
+        let from = b.trace().unwrap().len();
+        b.settle(source, bubble, Fp::from(300), DamageType::Physical);
+        let mut rows = b.trace().unwrap()[from..].iter();
+        rows.any(|r| matches!(&r.event, Event::BuffOn { key, .. } if key == "bubble_t_1[atk_down]"))
+    };
+    let mut gone = b.clone();
+    assert!(!hit(&mut gone, None));
+
+    // A free target is none for VertifyTarget (2B2565C).
+    let mut free = b.clone();
+    let flag = flagged("free", Flag::Invincible);
+    free.add_buff(enemy, None, flag).unwrap();
+    assert!(!hit(&mut free, Some(enemy)));
+
+    // The hit itself can be cancelled: 27C4694 goes on to 27C46FC.
+    let flag = flagged("free", Flag::Invincible);
+    b.add_buff(bubble, None, flag).unwrap();
+    let mut dead = b.clone();
+    let weak = atk * (Fp::from(1) + Fp::from_float(-0.05));
+    for _ in 0..2 {
+        assert!(hit(&mut b, Some(enemy)));
+        assert_eq!(b.unit(enemy).atk(), weak);
+    }
+
+    // One that has died is still an object, for a second (274D45C asks for nothing else).
+    dead.unit_mut(enemy).hp = Fp::from(0);
+    dead.finish_me(enemy, Reason::Death);
+    assert!(hit(&mut dead, Some(enemy)));
+    assert_eq!(dead.unit(enemy).atk(), weak);
+    run_for(&mut dead, 60);
+}
+
+#[test]
+fn rangers_scales_his_attack_on_flyers_only() {
+    // 93-p56b battle 1: 269 ATK, 1.5 times that before the 50 DEF of a drone (#441851, #514765,
+    // #533066).
+    let mut input = input(&[(RANG, 1, (5, 4), 2)]);
+    input.squad[0].level = 30;
+    input.operations[0].stamp = 1096810482;
+    let (data, prefabs) = &*DATA;
+    let run = Run::load(data, "main_00-04", prefabs, &input).unwrap();
+    let mut b = start(run);
+    let mut hits = BTreeSet::new();
+    while hits.len() < 3 {
+        assert!(b.fixed_frame_cnt() < 4000, "{hits:?}");
+        let from = b.trace().unwrap().len();
+        b.on_tick(|_, _| {});
+        let Some((rangers, _)) = b.operators().next() else {
+            continue;
+        };
+        let shooter = b.instance_uid(rangers);
+        for r in &b.trace().unwrap()[from..] {
             match r.event {
-                Event::Draw { index, value, .. } => {
-                    assert_eq!(index as usize, hits.len());
-                    drawn = Some(value);
-                }
-                Event::Damage { uid: hit, .. } if hit == uid => {
-                    hits.push((drawn.take().expect("no draw"), false));
-                }
-                Event::Cancel {
-                    uid: hit, reason, ..
-                } if hit == uid => {
-                    assert_eq!(reason, 2);
-                    hits.last_mut().unwrap().1 = true;
+                Event::Damage {
+                    uid,
+                    source,
+                    amount,
+                    ..
+                } if source == shooter => {
+                    let mut enemies = b.enemies().map(|(id, _)| id);
+                    let enemy = enemies.find(|&id| b.instance_uid(id) == uid).unwrap();
+                    hits.insert((b.on_ground(enemy), amount));
                 }
                 _ => {}
             }
         }
-        hits
-    };
-    advance_until(&mut b, |b| hits(b).len() >= DRAWS.len());
-    assert_eq!(hits(&b)[..DRAWS.len()], DRAWS);
+    }
+    let native = [
+        (false, 1_518_270_939_136),
+        (true, 940_597_837_824),
+        (true, 1_155_346_202_624),
+    ];
+    assert_eq!(hits.into_iter().collect::<Vec<_>>(), native);
 }
 
 /// Entity.alive of both, as AuraAbility.OnTriggerEnter2D (3071720) and the validator ask for it. A
 /// hit can take the last HP between the state update and the physics of one frame.
 #[test]
 fn an_aura_needs_two_living_operators() {
-    let mut input = input(&[
-        ("char_201_moeshd", 330, (3, 5), 3),
-        ("char_503_rang", 690, (4, 5), 2),
-    ]);
+    let mut input = input(&[("char_201_moeshd", 330, (3, 5), 3), (RANG, 690, (4, 5), 2)]);
     input.squad[0].phase = 1;
     let (data, prefabs) = &*DATA;
     for (dead, entered) in [(None, 1), (Some(0), 0), (Some(1), 0)] {
@@ -125,4 +346,82 @@ fn an_aura_needs_two_living_operators() {
         let on = |r: &&Record| r.frame == 690 && matches!(r.event, Event::BuffOn { .. });
         assert_eq!(b.trace().unwrap().iter().filter(on).count(), entered);
     }
+}
+
+/// Buffs of one key on one unit, whoever gives them: the first acts, the others wait, and the end of
+/// one hands over (274E910, 2742010). A withdrawal ends them all without that (275A53C).
+#[test]
+fn the_buffs_of_an_aura_and_of_a_mode_wait_for_others_with_their_key() {
+    let mut input = input(&[("char_201_moeshd", 330, (3, 5), 3), (RANG, 690, (4, 5), 2)]);
+    input.squad[0].phase = 1;
+    let withdrawal = Operation {
+        stamp: (900f32 / 30.).to_bits(),
+        op: 1,
+        ..input.operations[0]
+    };
+    input.operations.push(withdrawal);
+    let (data, prefabs) = &*DATA;
+    let mut b = start(Run::load(data, "main_01-01", prefabs, &input).unwrap());
+    advance_until(&mut b, |b| b.fixed_frame_cnt() == 700);
+    let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();
+    let [croissant, rangers] = ids[..] else {
+        panic!("{ids:?}")
+    };
+    // The probabilities of those that act; that of the other buffs is 1.
+    let acting = |b: &BattleController| {
+        [croissant, rangers].map(|id| {
+            let effects = b.unit(id).buffs.effects();
+            let chances = effects.map(|effect| match effect {
+                Effect::Evade { probability, .. } => probability.as_float(),
+                _ => unreachable!(),
+            });
+            chances.collect::<Vec<_>>()
+        })
+    };
+    let other = |b: &mut BattleController, id, key: &str, seconds: Option<i32>| {
+        let lifetime = seconds.map(Fp::from);
+        let buff = Buff {
+            lifetime,
+            ..buff(key, &[])
+        };
+        let probability = Fp::from(1);
+        let evade = Effect::Evade {
+            physical: true,
+            arts: false,
+            probability,
+        };
+        b.start_buff(id, None, buff, Some(evade));
+    };
+    let uids = ids.iter().map(|&id| b.instance_uid(id));
+    let uids: Vec<_> = uids.collect();
+    let (own, aura) = ("moeshd_t_1[self]", "moeshd_t_1[aura]");
+    assert_eq!(acting(&b), [[0.1], [0.05]]);
+    other(&mut b, croissant, own, Some(1));
+    other(&mut b, rangers, aura, Some(1));
+    assert_eq!(acting(&b), [[0.1], [0.05]]);
+    b.switch_mode(croissant, 1).unwrap();
+    assert_eq!(acting(&b), [[1.], [1.]]);
+    run_for(&mut b, 30);
+    assert_eq!(acting(&b), [[1.], [1.]]);
+    run_for(&mut b, 1);
+    assert_eq!(acting(&b), [[0.1], [0.05]]);
+
+    other(&mut b, croissant, own, None);
+    other(&mut b, rangers, aura, None);
+    advance_until(&mut b, |b| b.fixed_frame_cnt() == 900);
+    assert_eq!(b.operators().count(), 1);
+    assert_eq!(
+        b.unit(rangers).buffs.effects().count(),
+        1,
+        "the other one has taken over"
+    );
+    let left = b.trace().unwrap().iter().filter_map(|r| match r.event {
+        Event::BuffOff { uid, buff } if r.frame == 900 => Some((uid, buff)),
+        _ => None,
+    });
+    // The buff of her second mode, the one behind it, and that of its aura.
+    assert_eq!(
+        left.collect::<Vec<_>>(),
+        [(uids[0], 5), (uids[0], 7), (uids[1], 6)]
+    );
 }

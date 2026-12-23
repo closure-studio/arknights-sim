@@ -5,6 +5,7 @@ use super::*;
 
 const TALENT: &str = "Torappu.Battle.Talent";
 const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
+const ATTACHMENT: &str = "Torappu.Battle.Abilities.PassiveAttachmentAbility";
 const AURA: &str = "Torappu.Battle.Abilities.AuraAbility";
 const VALIDATOR: &str = "Torappu.Battle.TargetValidator";
 
@@ -25,6 +26,7 @@ const ABILITY: &[(&str, i32)] = &[
     ("_ignoreIfOwnerDead", 0),
     ("_forceAsDmgOrHealAbility", 0),
 ];
+
 /// An aura takes its buffs back when it leaves and never enters its own operator (EXCLUDE).
 const AURA_ABILITY: &[(&str, i32)] = &[
     ("_selfOption", 2),
@@ -32,11 +34,15 @@ const AURA_ABILITY: &[(&str, i32)] = &[
     ("_onlyAddBuffOnceForEachTarget", 0),
     ("_ignoreOwnerFakeDeath", 0),
 ];
-/// It enters every operator beside its own (2B18F14, 2B25538). Not listed are the values that
-/// native reads only under a flag listed here.
-const ALLIES: &[(&str, i32)] = &[
-    ("targetSide", 1),
-    ("targetMotion", 3),
+
+/// The options of a validator that takes allies on the ground and in the air (2B18F14, 2B25538).
+const ALLIES: &[(&str, i32)] = &[("targetSide", 1), ("targetMotion", 3)];
+/// Those of an attachment, for whom a heal can reach. Without the advanced ones it reads no others
+/// (2B255AC).
+const HEALED: &[(&str, i32)] = &[("targetCategory", 3), ("enableAdvancedOptions", 0)];
+/// Those of an aura, for every operator. Not listed are the values that native reads only under a
+/// flag listed here.
+const OPERATORS: &[(&str, i32)] = &[
     ("targetCategory", 1),
     ("ignoreTargetSide", 0),
     ("purposeMask", 0),
@@ -51,18 +57,26 @@ pub(in crate::stage) struct TalentPrefab {
     /// `_defaultModeIndex`, which counts only for a mode that the unit has (2B6C990).
     pub default_mode: Option<usize>,
     /// The `_buffs` of its PassiveBuffAbility or the `_passiveBuffs` of its AuraAbility, in order.
+    /// They stay until the talent leaves.
     pub passives: Vec<PassivePrefab>,
-    /// The `_buffs` of its AuraAbility.
+    /// The `_additiveActiveBuffs` of a PassiveAttachmentAbility, in order, which every heal of the
+    /// operator puts on its target. Each has a lifetime.
+    pub attached: Vec<PassivePrefab>,
+    /// The `_buffs` of its AuraAbility, in order.
     pub aura: Option<Vec<PassivePrefab>>,
 }
 
-/// A BuffData that stays until its talent leaves.
+/// A BuffData of a talent.
 pub(in crate::stage) struct PassivePrefab {
     pub buff: BuffData,
     /// Its `templateKey`.
     pub template: String,
+    /// Seconds if the board has no `duration`; not read for one without end.
+    pub lifetime: f32,
     /// `stripBlackboardParamsWithBuffKey`: it receives only the entries addressed to its key.
     pub addressed: bool,
+    /// `disableOverride` 0.
+    pub grouped: bool,
 }
 
 impl TalentPrefab {
@@ -77,32 +91,39 @@ impl TalentPrefab {
         }
         let ability = talent.ability.as_ref();
         let ability = ability.ok_or_else(|| (TALENT.into(), "require an ability beside it"))?;
-        let aura = ability.class == AURA;
-        if !aura && ability.class != PASSIVE {
-            let rule = "require PassiveBuffAbility or AuraAbility";
+        if ![PASSIVE, ATTACHMENT, AURA].contains(&&*ability.class) {
+            let rule = "require PassiveBuffAbility, PassiveAttachmentAbility or AuraAbility";
             return Err((ability.class.clone(), rule));
         }
         let path = at("Talent.");
         let mode = talent.mode;
-        if aura && mode.is_none() {
-            return Err(path(("mode", "require an aura below the object of a mode")));
-        }
-        let parts: &[&str] = if aura {
-            &["Rigidbody2D", "Torappu.Battle.AutoLoadBoxRange", VALIDATOR]
-        } else {
-            &[]
+        let rule = match (&*ability.class, mode) {
+            (ATTACHMENT, Some(_)) => Some("require an attachment outside the objects of the modes"),
+            (AURA, None) => Some("require an aura below the object of a mode"),
+            _ => None,
         };
+        if let Some(rule) = rule {
+            return Err(path(("mode", rule)));
+        }
         let component = |id: i64| &h.components[&h.ids[&id]];
         let (talent, ability) = (component(talent.path_id), component(ability.path_id));
+        let used = ability.data.get("_targetValidator");
+        let used = used.and_then(|d| d.pointer()).ok();
+        let validator = |c: &&Component<'_>| c.name == VALIDATOR && used == Some((0, c.id));
+        let parts: &[&str] = match ability.name {
+            AURA => &["Rigidbody2D", "Torappu.Battle.AutoLoadBoxRange"],
+            _ => &[],
+        };
         let mut below = h.components.values();
         let other = below.find(|c| {
             ![talent.id, ability.id].contains(&c.id)
                 && !["Transform", EFFECTS].contains(&c.name)
                 && !parts.contains(&c.name)
+                && !validator(c)
                 && h.chain(c.owner).any(|node| node == talent.owner)
         });
         if let Some(other) = other {
-            let rule = "require only the parts and effects of its ability beside the talent";
+            let rule = "require only its ability with its parts and effects beside the talent";
             return Err((other.name.into(), rule));
         }
         awakes(h, talent.owner).map_err(&path)?;
@@ -111,73 +132,100 @@ impl TalentPrefab {
         let index = index.and_then(Value::as_i64);
         let index = index.ok_or_else(|| path(("_defaultModeIndex", "require an integer")))?;
 
-        let name = if aura {
-            "AuraAbility."
-        } else {
-            "PassiveBuffAbility."
-        };
-        let path = at(name);
+        let name = ability.name.rsplit('.').next().expect("a class has a name");
+        let prefix = format!("{name}.");
+        let path = at(&prefix);
         let d = &ability.data;
         d.flags(ABILITY).map_err(&path)?;
         d.unset(&["_selector", "_overrideSignalId"])
             .map_err(&path)?;
-        let buffs = |field: &'static str| {
+        // Whether every ally passes that these options let pass, besides those of ALLIES.
+        let allies = |options, unset| {
+            let validator = h.components.values().find(validator);
+            let rule = "require a TargetValidator of this prefab";
+            let missing = || path(("_targetValidator", rule));
+            let data = &validator.ok_or_else(missing)?.data;
+            let data = data.get("_targetOptions").map_err(|_| missing())?;
+            let checked = data.flags(ALLIES).and_then(|()| data.flags(options));
+            let checked = checked.and_then(|()| data.unset(unset));
+            checked.map_err(at("TargetValidator._targetOptions."))
+        };
+        let list = |field, read: &dyn Fn(&Slot<'_, '_>) -> std::result::Result<_, Problem>| {
             let list = || path((field, "require a list"));
             let buffs = d.get(field).map_err(|_| list())?;
             let buffs = buffs.elements().map_err(|_| list())?.enumerate();
-            let buffs = buffs.map(|(i, d)| {
-                let buff = PassivePrefab::read(&d, mode);
-                buff.map_err(at(&format!("{name}{field}[{i}].")))
-            });
+            let buffs = buffs.map(|(i, d)| read(&d).map_err(at(&format!("{name}.{field}[{i}]."))));
             buffs.collect::<std::result::Result<Vec<_>, _>>()
         };
-        let (passives, aura) = if aura {
-            d.flags(AURA_ABILITY).map_err(&path)?;
-            allies(h, ability).map_err(at("AuraAbility._targetValidator."))?;
-            range(h, ability.owner, true).map_err(&path)?;
-            (buffs("_passiveBuffs")?, Some(buffs("_buffs")?))
-        } else {
-            (buffs("_buffs")?, None)
-        };
+        let passive = |d: &Slot<'_, '_>| PassivePrefab::passive(d, mode);
+        let (mut attached, mut aura) = (Vec::new(), None);
+        let mut own = "_buffs";
+        match ability.name {
+            ATTACHMENT => {
+                d.flags(&[("_targetFamilyMask", 15)]).map_err(&path)?;
+                d.unset(&["_probKey"]).map_err(&path)?;
+                allies(HEALED, &[])?;
+                attached = list("_additiveActiveBuffs", &PassivePrefab::attached)?;
+            }
+            AURA => {
+                d.flags(AURA_ABILITY).map_err(&path)?;
+                allies(OPERATORS, &["excludedBuffKeys"])?;
+                range(h, ability.owner, true).map_err(&path)?;
+                aura = Some(list("_buffs", &passive)?);
+                own = "_passiveBuffs";
+            }
+            _ => {}
+        }
         Ok(Self {
             default_mode: usize::try_from(index).ok().filter(|&mode| mode < modes),
-            passives,
+            passives: list(own, &passive)?,
+            attached,
             aura,
         })
     }
 }
 
-/// Whether the validator of `aura` lets every living operator beside its own pass.
-fn allies(h: &Hierarchy<'_>, aura: &Component<'_>) -> std::result::Result<(), Problem> {
-    let missing = ("class", "require a TargetValidator of this prefab");
-    let id = aura.data.get("_targetValidator").and_then(|d| d.pointer());
-    let (_, id) = id.map_err(|_| missing)?;
-    let validator = h.ids.get(&id).and_then(|index| h.components.get(index));
-    let validator = validator.filter(|c| c.name == VALIDATOR).ok_or(missing)?;
-    let options = validator.data.get("_targetOptions");
-    let options = options.map_err(|_| ("_targetOptions", "require target options"))?;
-    options.flags(ALLIES)?;
-    options.unset(&["excludedBuffKeys"])
-}
-
 impl PassivePrefab {
-    /// `disableOverride` decides only between buffs with one key, which no operator may have. The
-    /// buffs of a talent below a mode come and go within a switch, where no attribute may follow.
-    fn read(d: &Slot<'_, '_>, mode: Option<usize>) -> std::result::Result<Self, Problem> {
-        let buff = BuffData::read(d, &[("lifeTimeType", 2), ("overrideOnEventPriority", 0)])?;
-        if mode.is_some() && !buff.modifiers.is_empty() {
+    /// Of a talent below `mode`: those come and go within a switch, where no attribute may follow.
+    fn passive(d: &Slot<'_, '_>, mode: Option<usize>) -> std::result::Result<Self, Problem> {
+        let this = Self::read(d, 2)?;
+        if mode.is_some() && !this.buff.modifiers.is_empty() {
             let rule = "require none on a talent below the object of a mode";
             return Err(("attributes.attributeModifiers", rule));
         }
-        d.unset(&["blackboard"])?;
+        Ok(this)
+    }
+
+    /// Without modifiers, so that none changes the HP of a target whose heal is still to come.
+    fn attached(d: &Slot<'_, '_>) -> std::result::Result<Self, Problem> {
+        let this = Self::read(d, 1)?;
+        d.flags(&[("disableOverride", 0)])?;
+        if !this.buff.modifiers.is_empty() {
+            return Err(("attributes.attributeModifiers", "require none"));
+        }
+        Ok(this)
+    }
+
+    fn read(d: &Slot<'_, '_>, lifetime_type: i32) -> std::result::Result<Self, Problem> {
+        let flags = [
+            ("lifeTimeType", lifetime_type),
+            ("overrideOnEventPriority", 0),
+        ];
+        let buff = BuffData::read(d, &flags, &[])?;
+        d.unset(&["blackboard", "durationKey"])?;
+        let flag = |field| d.flag(field).map_err(|_| (field, "require a flag"));
+        let grouped = flag("disableOverride")? == 0;
+        let addressed = flag("stripBlackboardParamsWithBuffKey")? != 0;
+        let lifetime = d.bits("lifeTime");
+        let lifetime = lifetime.map_err(|_| ("lifeTime", "require a number"))?;
         let template = d.value("templateKey").and_then(Value::as_str);
         let template = template.ok_or(("templateKey", "require a string"))?;
-        let addressed = "stripBlackboardParamsWithBuffKey";
-        let flag = d.flag(addressed);
         Ok(Self {
             buff,
             template: template.into(),
-            addressed: flag.map_err(|_| (addressed, "require a flag"))? != 0,
+            lifetime: f32::from_bits(lifetime),
+            addressed,
+            grouped,
         })
     }
 }

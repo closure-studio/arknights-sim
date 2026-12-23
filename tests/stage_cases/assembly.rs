@@ -562,14 +562,16 @@ fn a_keyed_trait_reaches_the_slots_as_a_talent() {
 #[test]
 fn an_unlocked_talent_assembles_but_does_not_load() {
     let m = spot(1, 1, 1);
-    with_data(&FIXTURE, |data| {
+    let mut cut = FIXTURE.clone();
+    let candidates = &mut cut[CHARS][SPOT]["talents"][0]["candidates"];
+    for candidate in candidates.as_array_mut().unwrap() {
+        candidate["rangeId"] = json!("1-1");
+    }
+    with_data(&cut, |data| {
         assert_eq!(assemble(data, &m).talents.len(), 1);
         let error = load(data, &m).err().unwrap();
         assert!(
-            error.contains(
-                "squad[1].char_284_spot.talents[0].candidates[0] \
-                 Torappu.Battle.Abilities.PassiveAttachmentAbility: require PassiveBuffAbility"
-            ),
+            error.contains("squad[1].char_284_spot.talents[0].candidates[0] rangeId: require"),
             "{error}"
         );
         assert!(assemble(data, &spot(0, 1, 1)).talents.is_empty());

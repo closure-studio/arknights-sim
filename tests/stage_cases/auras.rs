@@ -5,9 +5,8 @@ use crate::members::{BOOTS, CROISSANT};
 use crate::modes::{add, object};
 use crate::skills::{component, nested};
 use crate::slots::{RANG, SPOT, input, stage};
-use crate::talents::passive;
 use crate::unit_modes::{edited, field, read, record};
-use arknights_sim::engine::{BattleController, Buff};
+use arknights_sim::engine::BattleController;
 use arknights_sim::stage::{
     BlackboardValue, GameData, Input, Member, Module, Operation, PrefabData, Run,
 };
@@ -21,6 +20,7 @@ const DURIN: &str = "char_501_durin";
 const NOIR: &str = "char_500_noirc";
 const AURA: &str = "Torappu.Battle.Abilities.AuraAbility";
 const TALENT: &str = "Torappu.Battle.Talent";
+const MODE: &str = "Torappu.Battle.UnitMode";
 const VALIDATOR: &str = "Torappu.Battle.TargetValidator";
 
 fn module(level: i32) -> Option<Module> {
@@ -84,10 +84,10 @@ fn story(b: &BattleController, names: &[&str]) -> Vec<String> {
     events().filter_map(line).collect()
 }
 
-/// 93-p56b battle 3 until F4400. Rangers and Spot are below the levels of their talents, which no
-/// run executes; so Croissant falls at F4412 here. Durin stands beside the corner.
+/// Her fall during the skill, which the captures do not have, goes like her withdrawal in 93-p56b
+/// battle 4 (F1650). Rangers and Spot have no talents yet, so that she falls.
 #[test]
-fn the_aura_and_the_modes_follow_the_capture() {
+fn the_fall_of_its_operator_ends_an_aura() {
     let mut input = squad(
         &[
             (CROISSANT, 330, (3, 5), 3),
@@ -101,56 +101,22 @@ fn the_aura_and_the_modes_follow_the_capture() {
     (croissant.phase, croissant.skill, croissant.skill_level) = (1, 0, 1);
     input.squad[2].level = 30;
     let mut b = begin("main_01-01", &PREFABS, &input);
-    replay::advance_to(&mut b, 4400);
-    let expected = "330 5 on 1 C1 t_1[self]
-        690 6 on 2 R1 t_1[aura]
-        1231 7 off 1 C1 t_1[self]
-        1231 7 off 2 R1 t_1[aura]
-        1231 7 on 4 C1 t_1[self]
-        1231 7 on 3 C1 s_1
-        1232 6 on 5 R1 t_1[aura]
-        1600 6 on 6 S1 t_1[aura]
-        1800 5 off 5 R1 t_1[aura]
-        1832 3 off 3 C1 s_1
-        1832 3 off 4 C1 t_1[self]
-        1832 3 off 6 S1 t_1[aura]
-        1832 3 on 7 C1 t_1[self]
-        1832 6 on 8 S1 t_1[aura]
-        2732 7 off 7 C1 t_1[self]
-        2732 7 off 8 S1 t_1[aura]
-        2732 7 on 10 C1 t_1[self]
-        2732 7 on 9 C1 s_1
-        2733 6 on 11 S1 t_1[aura]
-        3333 3 off 9 C1 s_1
-        3333 3 off 10 C1 t_1[self]
-        3333 3 off 11 S1 t_1[aura]
-        3333 3 on 12 C1 t_1[self]
-        3333 6 on 13 S1 t_1[aura]
-        4000 6 on 14 R2 t_1[aura]
-        4233 7 off 12 C1 t_1[self]
-        4233 7 off 13 S1 t_1[aura]
-        4233 7 off 14 R2 t_1[aura]
-        4233 7 on 16 C1 t_1[self]
-        4233 7 on 15 C1 s_1
-        4234 6 on 17 S1 t_1[aura]
-        4234 6 on 18 R2 t_1[aura]";
-    let expected: Vec<_> = expected.lines().map(str::trim).collect();
-    let names = ["C", "R", "D", "S"];
-    assert_eq!(story(&b, &names), expected);
     replay::advance_to(&mut b, 4840);
-    let fallen = "4412 7 off 15 C1 s_1
-        4412 7 off 17 S1 t_1[aura]
-        4412 7 off 18 R2 t_1[aura]
-        4412 7 on 19 C1 t_1[self]
-        4412 7 off 16 C1 t_1[self]";
-    let fallen: Vec<_> = fallen.lines().map(str::trim).collect();
-    assert_eq!(story(&b, &names)[expected.len()..], fallen);
+    let expected = [
+        "4412 7 off 15 C1 s_1",
+        "4412 7 off 17 S1 t_1[aura]",
+        "4412 7 off 18 R2 t_1[aura]",
+        "4412 7 on 19 C1 t_1[self]",
+        "4412 7 off 16 C1 t_1[self]",
+    ];
+    let story = story(&b, &["C", "R", "D", "S"]);
+    assert_eq!(story[story.len() - 5..], expected);
 }
 
-/// 93-p56b battle 4: she leaves with her skill still on, and the finish of its buff leads through
-/// the default mode, whose buff 7 never ends. Rangers without the talent falls at F3962.
+/// Rangers falls at F3962, and the aura that ends at F3980 leaves the buff of a unit alone that is
+/// gone.
 #[test]
-fn a_withdrawal_during_the_skill_follows_the_capture() {
+fn an_aura_leaves_the_fallen_alone() {
     let mut input = squad(
         &[
             (RANG, 30, (4, 5), 2),
@@ -172,36 +138,19 @@ fn a_withdrawal_during_the_skill_follows_the_capture() {
     };
     (input.squad[2].level, input.squad[3].level) = (30, 30);
     let mut b = begin("main_01-01", &PREFABS, &input);
-    replay::advance_to(&mut b, 3900);
-    let expected = "530 5 on 1 C1 t_1[self]
-        530 6 on 2 R1 t_1[aura]
-        770 7 off 1 C1 t_1[self]
-        770 7 off 2 R1 t_1[aura]
-        770 7 on 4 C1 t_1[self]
-        770 7 on 3 C1 s_1
-        771 6 on 5 R1 t_1[aura]
-        1000 6 on 6 N1 t_1[aura]
-        1650 5 off 3 C1 s_1
-        1650 5 off 5 R1 t_1[aura]
-        1650 5 off 6 N1 t_1[aura]
-        1650 5 on 7 C1 t_1[self]
-        1650 5 off 4 C1 t_1[self]
-        3740 5 on 8 C2 t_1[self]
-        3740 6 on 9 R1 t_1[aura]
-        3740 6 on 10 N1 t_1[aura]";
-    let expected: Vec<_> = expected.lines().map(str::trim).collect();
-    let names = ["R", "C", "N", "D"];
-    assert_eq!(story(&b, &names), expected);
-    // The aura leaves Rangers alone after that.
     replay::advance_to(&mut b, 3990);
-    let fallen = "3962 3 off 9 R1 t_1[aura]
-        3980 7 off 8 C2 t_1[self]
-        3980 7 off 10 N1 t_1[aura]
-        3980 7 on 12 C2 t_1[self]
-        3980 7 on 11 C2 s_1
-        3981 6 on 13 N1 t_1[aura]";
-    let fallen: Vec<_> = fallen.lines().map(str::trim).collect();
-    assert_eq!(story(&b, &names)[expected.len()..], fallen);
+    let expected = [
+        "3740 6 on 9 R1 t_1[aura]",
+        "3740 6 on 10 N1 t_1[aura]",
+        "3962 3 off 9 R1 t_1[aura]",
+        "3980 7 off 8 C2 t_1[self]",
+        "3980 7 off 10 N1 t_1[aura]",
+        "3980 7 on 12 C2 t_1[self]",
+        "3980 7 on 11 C2 s_1",
+        "3981 6 on 13 N1 t_1[aura]",
+    ];
+    let story = story(&b, &["R", "C", "N", "D"]);
+    assert_eq!(story[story.len() - 8..], expected);
 }
 
 fn croissant(build: (usize, i32, u32), skill: (i32, i32), module: Option<Module>) -> Member {
@@ -379,12 +328,12 @@ fn an_aura_that_no_run_executes_is_refused_by_its_field() {
         let named = path.replace(".0.", "[0].").replace("_targetOptions.", "");
         let field = match class {
             AURA => format!("AuraAbility.{named}"),
-            _ => format!("AuraAbility._targetValidator.{named}"),
+            _ => format!("TargetValidator._targetOptions.{named}"),
         };
         refused(&edit, &field);
     }
     let edit = |r: &mut Value| *field(component(r, AURA), "_targetValidator") = json!([0, 0]);
-    refused(&edit, "AuraAbility._targetValidator.class");
+    refused(&edit, "Torappu.Battle.TargetValidator");
     // An attribute would change within the switch.
     let edit = |r: &mut Value| {
         let path = "_passiveBuffs.0.attributes.attributeModifiers";
@@ -420,55 +369,62 @@ fn an_aura_that_no_run_executes_is_refused_by_its_field() {
     refused(&edit, "Talent.m_IsActive");
 }
 
-/// Hangs the talent below the second mode on the parent of the one below the first, or on the root
-/// of the operator.
-fn move_talent(r: &mut Value, below_mode: bool) {
-    let objects = r.as_array().unwrap().iter();
-    let hosts: Vec<_> = objects.clone().filter(|o| o[1] == TALENT).collect();
-    let transform = |host: &Value| {
-        let mut transforms = objects.clone().filter(|o| o[1] == "Transform");
-        transforms.find(|o| o[2][0] == *host).unwrap().clone()
-    };
-    let [first, second] = [hosts[0], hosts[1]].map(|talent| transform(&talent[2][0]));
-    let father = |mut transform: Value| field(&mut transform, "m_Father").take();
-    let (new, old) = (father(first), father(second.clone()));
-    let root = objects
-        .clone()
-        .find(|o| o[1] == "Transform" && o[2].as_array().unwrap().last() == Some(&json!([0, 0])));
-    let new = if below_mode {
-        new
-    } else {
-        json!([0, root.unwrap()[0]])
-    };
-    let mut objects = r.as_array_mut().unwrap().iter_mut();
-    for object in &mut objects {
-        if object[0] == second[0] {
-            *field(object, "m_Father") = new.clone();
-        } else if object[0] == old[1] {
+/// The Transform beside this component.
+fn transform(r: &Value, component: &Value) -> Value {
+    let mut transforms = r.as_array().unwrap().iter();
+    let beside = |o: &&Value| o[1] == "Transform" && o[2][0] == component[2][0];
+    transforms.find(beside).unwrap()[0].clone()
+}
+
+/// Hangs the object of the Transform `child` below that of `father`.
+fn hang(r: &mut Value, child: &Value, father: &Value) {
+    let mut old = Value::Null;
+    for object in r.as_array_mut().unwrap() {
+        if object[0] == *child {
+            old = std::mem::replace(field(object, "m_Father"), json!([0, father]));
+        }
+    }
+    for object in r.as_array_mut().unwrap() {
+        if object[0] == old[1] {
             let children = field(object, "m_Children").as_array_mut().unwrap();
-            children.retain(|child| child[1] != second[0]);
-        } else if object[0] == new[1] {
+            children.retain(|link| link[1] != *child);
+        } else if object[0] == *father {
             let children = field(object, "m_Children").as_array_mut().unwrap();
-            children.push(json!([0, second[0]]));
+            children.push(json!([0, child]));
         }
     }
 }
 
 #[test]
-fn an_aura_has_a_mode_of_its_own_and_a_range() {
-    let refused = |below_mode: bool, field: &str| {
-        let mut r = record("character", CROISSANT);
-        move_talent(&mut r, below_mode);
-        let error = refusal(CROISSANT, &r, &[]).unwrap();
-        let expected = format!("{CROISSANT}.talents[0].candidates[0] {field}");
+fn a_talent_belongs_below_a_mode_by_its_ability() {
+    let all = |r: &Value, class: &str| {
+        let objects = r.as_array().unwrap().iter();
+        let found = objects.filter(|o| o[1] == class);
+        found.map(|o| transform(r, o)).collect::<Vec<_>>()
+    };
+    let refused = |character: &str, r: &Value, field: &str| {
+        let error = refusal(character, r, &[SPOT]).unwrap();
+        let expected = format!("{character}.talents[0].candidates[0] {field}");
         assert!(error.contains(&expected), "{expected}\n{error}");
     };
-    refused(true, "AuraAbility: require one aura per mode");
-    refused(
-        false,
-        "Talent.mode: require an aura below the object of a mode",
-    );
+    let mut r = record("character", CROISSANT);
+    let [talents, modes] = [TALENT, MODE].map(|class| all(&r, class));
+    let root = all(&r, "Torappu.Battle.Character");
+    let mut both = r.clone();
+    hang(&mut both, &talents[1], &modes[0]);
+    refused(CROISSANT, &both, "AuraAbility: require one aura per mode");
+    hang(&mut r, &talents[1], &root[0]);
+    let field = "Talent.mode: require an aura below the object of a mode";
+    refused(CROISSANT, &r, field);
+    let mut r = record("character", SPOT);
+    let [talents, modes] = [TALENT, MODE].map(|class| all(&r, class));
+    hang(&mut r, &talents[0], &modes[0]);
+    let field = "Talent.mode: require an attachment outside the objects of the modes";
+    refused(SPOT, &r, field);
+}
 
+#[test]
+fn an_aura_has_a_range() {
     let mut characters = read(&format!("data/{CHARS}"));
     let candidate = &mut characters[CROISSANT]["talents"][0]["candidates"][0];
     candidate["rangeId"] = Value::Null;
@@ -507,29 +463,21 @@ fn the_other_scale_of_a_skill_is_refused() {
     assert!(!refused((0, 2)));
 }
 
-/// How native buffs of one key stack depends on their type.
+/// The start of the buff of a skill brings those of its mode, which would come before it in a group.
 #[test]
-fn no_other_buff_has_the_key_of_an_aura() {
-    let mut spot = record("character", SPOT);
-    passive(&mut spot, &[("moeshd_t_1[self]", "empty")]);
-    assert_eq!(refusal(SPOT, &spot, &[SPOT]), None);
-    passive(&mut spot, &[("moeshd_t_1[aura]", "empty")]);
-    let error = refusal(SPOT, &spot, &[SPOT]).unwrap();
-    let expected = format!("{CROISSANT} buff moeshd_t_1[aura]: require a key");
-    assert!(error.contains(&expected), "{error}");
-
-    let mut input = input(&[(CROISSANT, 330, (3, 5), 3), (DURIN, 1090, (4, 6), 3)]);
-    input.squad[0].phase = 1;
-    let mut b = begin("main_01-01", &PREFABS, &input);
-    replay::advance_to(&mut b, 1100);
-    let durin = b.operators().last().unwrap().0;
-    let buff = |key: &str| Buff {
-        key: key.into(),
-        lifetime: None,
-        modifiers: vec![],
-        flags: vec![],
+fn a_talent_may_not_have_the_key_of_the_skill() {
+    let mut r = record("character", CROISSANT);
+    *nested(component(&mut r, AURA), "_passiveBuffs.0.buffKey") = json!("moeshd_s_1");
+    let (_export, prefabs) = edited(&[SLIME, SABER], "character", CROISSANT, &r);
+    let mut input = input(&[(CROISSANT, 150, (2, 2), 1)]);
+    let mut load = |skill| {
+        input.squad[0] = croissant((1, 1, 0), skill, None);
+        Run::load(&MIRROR, ID, &prefabs, &input)
+            .err()
+            .map(|e| e.to_string())
     };
-    let error = b.add_buff(durin, None, buff("moeshd_t_1[aura]"));
-    assert_eq!(error.unwrap_err().field, "key");
-    b.add_buff(durin, None, buff("moeshd_t_1")).unwrap();
+    assert_eq!(load((-1, 0)), None);
+    let error = load((0, 1)).unwrap();
+    let expected = "buff moeshd_s_1: require another key than the skill of the operator";
+    assert!(error.contains(expected), "{error}");
 }

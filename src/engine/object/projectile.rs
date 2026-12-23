@@ -1,17 +1,16 @@
 use super::*;
 use crate::engine::Fp;
-use crate::entity::{DamageType, Shot};
+use crate::entity::{Content, Shot};
 use crate::math::{EPS, round4, within};
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Projectile {
     source: ObjectPtr,
     target: ObjectPtr,
     /// That of the source at the launch, for a hit after it has been recycled.
     atk: Fp,
-    scale: Fp,
+    content: Content,
     speed: f32,
-    damage: DamageType,
     arc: Option<ArcMotion>,
     position: [f32; 3],
     destination: [f32; 3],
@@ -156,10 +155,9 @@ impl BattleController {
             source: ObjectPtr::new(self, owner),
             target: ObjectPtr::new(self, target),
             atk: unit.atk(),
-            scale: shot.scale,
             speed: shot.speed,
-            damage: shot.damage,
             arc: ArcMotion::new(&shot, muzzle, destination),
+            content: shot.content,
             position,
             destination,
             time: Fp::from(0),
@@ -189,11 +187,12 @@ impl BattleController {
         }
         p.position = p.next_position(dt.as_float()).map(round4);
         if p.distance_squared() > 0.1 * 0.1 {
+            let position = (p.position[0].to_bits(), p.position[1].to_bits());
             self.object_manager.instances[id.0].payload = Payload::Projectile(p);
             self.record(Event::Fly {
                 uid,
                 time,
-                position: (p.position[0].to_bits(), p.position[1].to_bits()),
+                position,
             });
             return;
         }
@@ -203,9 +202,7 @@ impl BattleController {
             // The current ATK of a source that still is an object, dead or not (3222780-322284C,
             // 325DB40-DC2C). For one that is not, the modifier has a null source, whose UID is 0.
             let source = p.source.lock(self);
-            let atk = source.map_or(p.atk, |id| self.unit(id).atk());
-            // AttackInfo.GetFinalAtk 27354B4, CalculateHeal 2735C0C.
-            self.settle(source, t, atk * p.scale, p.damage);
+            self.deal(source, t, p.atk, &p.content);
         }
         self.record(Event::ProjStop { uid });
         self.record(Event::ProjRecycle { uid });
@@ -234,8 +231,8 @@ mod tests {
                 .object_manager
                 .instances
                 .iter()
-                .find_map(|o| match o.payload {
-                    Payload::Projectile(p) if o.instance_uid() == uid => Some(p),
+                .find_map(|o| match &o.payload {
+                    Payload::Projectile(p) if o.instance_uid() == uid => Some(p.clone()),
                     _ => None,
                 })
                 .unwrap()

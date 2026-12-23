@@ -2,11 +2,11 @@ use super::ability::{
     Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Replacement, Selector, Trigger,
     TriggerId,
 };
-use super::buff::{Buff, Buffs, Effect, Flag};
+use super::buff::{Buffs, Flag};
 use super::skill::Skill;
 use crate::engine::{BuffId, Fp, InstanceId, PlayerSide, Timer};
 use crate::math::{EPS, Vec2, norm};
-use crate::stage::LoadError;
+use crate::stage::{LoadError, Passive};
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -230,12 +230,14 @@ impl Unit {
     pub fn has_hp(&self) -> bool {
         self.hp.above(Fp::from(0))
     }
-    /// SetHpInternal 27BD9D8, 27BDA70. A unit that is not alive takes none (27BD47C-8C).
+    /// SetHpInternal 27BD968-D8, 27BDA70, without `force`, which nothing here sets. A unit that is
+    /// not alive takes none (27BD47C-8C). It is the only place that keeps HP from zero.
     fn set_hp(&mut self, hp: Fp) {
         if !self.has_hp() {
             return;
         }
-        self.hp = hp.min(self.max_hp());
+        let least = Fp::from(i32::from(self.has(Flag::Undeadable)));
+        self.hp = hp.min(self.max_hp()).max(least);
         if self.hp.at_most(Fp::from(0)) {
             self.hp = Fp::from(0);
         }
@@ -249,9 +251,14 @@ impl Unit {
     }
     /// Puts the buff of a talent on its unit. In Entity.Init 27BCA6C, which writes the HP only after
     /// the last one (27BD0E8), those are the HP of its modified maximum: a unit with full HP keeps
-    /// them full here. In a switch of modes it changes no attribute (`PassivePrefab::read`).
-    pub fn mount(&mut self, uid: u32, buff: Buff, effect: Option<Effect>) {
-        let slots = self.buffs.add(uid, buff, effect);
+    /// them full here. In a switch of modes it changes no attribute (`PassivePrefab::passive`).
+    pub fn mount(&mut self, uid: u32, passive: Passive) {
+        let Passive {
+            buff,
+            effect,
+            grouped,
+        } = passive;
+        let slots = self.buffs.add(uid, buff, effect, grouped);
         self.retouch(slots);
     }
     /// The UIDs of the buffs that end here, for a unit whose state machine has stopped, each with
@@ -458,9 +465,10 @@ pub(crate) struct Character {
     /// end of its last cast.
     pub escape: Fp,
     pub blocked: Vec<InstanceId>,
-    /// The buffs that its aura has put on others, in the order in which it entered them (AuraAbility
-    /// +180). One that is gone with its unit stays listed, as natively, and is left alone.
-    pub granted: Vec<BuffId>,
+    /// The buffs that the talents below its current mode have put on it and then on others, each with
+    /// the index of its talent (Ability +78, AuraAbility +180). One that is gone with its unit stays
+    /// listed, as natively, and is left alone.
+    pub granted: Vec<(usize, BuffId)>,
     pub search_in: u8,
     /// The side it blocks (blockSideMask 2B5C934), whichever it attacks. `None` on a tile where it
     /// blocks no one.

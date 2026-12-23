@@ -71,7 +71,7 @@ impl BattleController {
         self.is_enemy(id) || self.character(id).located()
     }
     /// An operator's motion mode is WALK.
-    fn on_ground(&self, id: InstanceId) -> bool {
+    pub(super) fn on_ground(&self, id: InstanceId) -> bool {
         !self.is_enemy(id) || self.enemy(id).ground
     }
     /// SecondaryFilterAdvancedSelector._CheckSecondFilter 2B19B58.

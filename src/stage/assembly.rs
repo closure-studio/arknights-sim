@@ -6,7 +6,7 @@ use super::parameters::{
 use super::prefab::{Ability, PrefabData, SkillPrefab, Talent, UnitAbility, UnitMode};
 use super::read::Result;
 use super::{GameData, LoadError, Member, SkillConfig};
-use crate::engine::Fp;
+use crate::engine::{Buff, Fp};
 use std::sync::Arc;
 
 /// A true value removes an enemy talent (2B8BB24).
@@ -79,6 +79,8 @@ pub struct Assembly<'a> {
     pub parameters: Parameters,
     /// The selected skill, unless `unresolved` names what a battle cannot cast.
     pub skill: Option<SkillConfig>,
+    /// What BuffAfterAffecting puts on the unit after the effect of each cast of `skill`.
+    pub(super) after: Option<Buff>,
     /// In `_modes` order; empty without a usable unit prefab.
     pub modes: Vec<AssembledMode<'a>>,
     pub talents: Vec<AssembledTalent<'a>>,
@@ -222,8 +224,10 @@ impl<'a> Assembly<'a> {
             })
         });
         let config = config.transpose().map_err(|e| unresolved.push(e));
+        let (skill, after) = config.unwrap_or(None).unzip();
         Self {
-            skill: config.unwrap_or(None),
+            skill,
+            after: after.flatten(),
             ..Self::new(
                 prefabs,
                 &m.character,
@@ -274,6 +278,7 @@ impl<'a> Assembly<'a> {
                 return Self {
                     parameters,
                     skill: None,
+                    after: None,
                     modes: Vec::new(),
                     talents: Vec::new(),
                     abilities: &[],
@@ -338,6 +343,7 @@ impl<'a> Assembly<'a> {
         Self {
             parameters,
             skill: None,
+            after: None,
             modes,
             talents: talents.collect(),
             abilities: &graph.abilities,

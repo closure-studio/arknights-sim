@@ -1,5 +1,5 @@
 use super::Muzzle;
-use super::{BattleSide, Panel};
+use super::{BattleSide, Buff, Effect, Panel};
 use crate::engine::{CoroutineId, FIXED_DELTA_TIME_FP, Fp};
 use crate::math::round_int;
 use std::sync::Arc;
@@ -15,12 +15,26 @@ pub(crate) enum DamageType {
 pub(crate) struct Shot {
     pub key: &'static str,
     pub speed: f32,
-    pub damage: DamageType,
-    /// What the hit multiplies the attack with (m_atkScale +230, m_healScale +218).
-    pub scale: Fp,
+    pub content: Content,
     pub arc: Option<Parabola>,
     /// [front/back][right/left] in graphic-holder space.
     pub muzzle: Arc<Muzzle>,
+}
+/// What a strike, or a shot at its impact, does to its target.
+#[derive(Clone)]
+pub(crate) struct Content {
+    pub damage: DamageType,
+    /// What it multiplies the attack with (m_atkScale +230, m_healScale +218).
+    pub scale: Fp,
+    /// What it puts on the target before it changes the HP (29EC388, 29EC2C8).
+    pub buffs: Arc<[HitBuff]>,
+}
+/// A buff on whom a hit reaches. A talent has attached it to the abilities of its operator, which
+/// takes it back when it leaves (3094C64): a hit after that comes without it.
+#[derive(Clone)]
+pub(crate) struct HitBuff {
+    pub buff: Buff,
+    pub effect: Option<Effect>,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Parabola {
@@ -30,7 +44,7 @@ pub(crate) struct Parabola {
 /// What a cast does to its target.
 #[derive(Clone)]
 pub(crate) enum Hit {
-    Strike,
+    Strike(Content),
     Shot(Shot),
 }
 /// One animation and what its OnAttack event starts, if anything.
@@ -103,6 +117,25 @@ fn capped(scale: f32, cap: f32) -> f32 {
     if cap >= 0. { scale.min(cap) } else { scale }
 }
 impl Attack {
+    /// PassiveAttachmentAbility.DoAttach 3094A78, for buffs whose validator takes only allies: they
+    /// come with every heal.
+    pub fn attach(&mut self, buffs: &Arc<[HitBuff]>) {
+        let clips = match self {
+            Self::NoClip => vec![],
+            Self::Own { clip, .. } => vec![clip],
+            Self::NoPre { first, next, .. } => vec![first, next],
+        };
+        for clip in clips {
+            let content = match &mut clip.hit {
+                Some(Hit::Shot(shot)) => &mut shot.content,
+                Some(Hit::Strike(content)) => content,
+                None => continue,
+            };
+            if content.damage == DamageType::Heal {
+                content.buffs = buffs.clone();
+            }
+        }
+    }
     /// Whether an end animation follows its clips.
     pub fn ends(&self) -> bool {
         matches!(self, Self::NoPre { ends: true, .. })
