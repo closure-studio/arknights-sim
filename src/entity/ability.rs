@@ -1,5 +1,5 @@
 use super::Muzzle;
-use super::Panel;
+use super::{BattleSide, Panel};
 use crate::engine::{CoroutineId, FIXED_DELTA_TIME_FP, Fp};
 use crate::math::round_int;
 use std::sync::Arc;
@@ -239,15 +239,59 @@ impl Ability {
     }
 }
 
-/// The rules of the exported selector that differ between admitted units.
+/// `_targetSide`, relative to the side of the unit that searches.
 #[derive(Clone, Copy)]
-pub(crate) struct Search {
+pub(crate) enum TargetSide {
+    Opposite,
+}
+impl TargetSide {
+    /// ConvertSideType 2BF7634, table 9ED6DB0.
+    pub fn admits(self, source: BattleSide, target: BattleSide) -> bool {
+        match (self, source) {
+            (Self::Opposite, BattleSide::Enemy) => target != BattleSide::Enemy,
+            (Self::Opposite, BattleSide::Ally | BattleSide::Neutral) => target == BattleSide::Enemy,
+        }
+    }
+}
+/// `_postFilter`: which target comes first.
+#[derive(Clone, Copy)]
+pub(crate) enum Order {
+    /// The highest hatred.
+    Hatred,
+}
+impl Order {
+    /// Weights in one step of this count as equal (FilterUtil 2B020F0-219C).
+    pub fn gap(self) -> Fp {
+        match self {
+            Self::Hatred => Fp::from_float(0.1),
+        }
+    }
+}
+/// What the exported selector itself says about its targets.
+#[derive(Clone, Copy)]
+pub(crate) struct Rules {
     /// BlockedOrAdvancedSelector takes the blocked list before it searches (2AC5EC0).
     pub blocked_first: bool,
+    pub side: TargetSide,
     /// `_targetMotion` 1.
     pub ground_only: bool,
     /// SecondaryFilterAdvancedSelector prefers aerial targets.
     pub air_first: bool,
+    pub order: Order,
+}
+/// Where a target may stand; its body must overlap this.
+#[derive(Clone)]
+pub(crate) enum Reach {
+    /// AutoLoadBoxRange: the `(col, row)` offsets of the operator's range, facing right.
+    Tiles(Arc<[(f32, f32)]>),
+    /// CircleRange: the radius around the enemy.
+    Circle(f32),
+}
+/// How a trigger finds its target. Loading builds it and nothing changes it.
+#[derive(Clone)]
+pub(crate) struct Selector {
+    pub rules: Rules,
+    pub reach: Reach,
 }
 /// Index into [`super::Unit::triggers`], as [`AbilityId`] is into the abilities.
 #[derive(Clone, Copy)]
@@ -256,7 +300,7 @@ pub(crate) struct TriggerId(pub usize);
 /// An Attack slot's SelectorTrigger, which owns its search ticker (+48).
 #[derive(Clone)]
 pub(crate) struct Trigger {
-    pub search: Search,
+    pub selector: Selector,
     pub next_search: u32,
 }
 impl Trigger {

@@ -16,6 +16,7 @@ mod block;
 mod lifecycle;
 mod player;
 mod scheduler;
+mod select;
 #[cfg(test)]
 mod side_tests;
 use lifecycle::Reason;

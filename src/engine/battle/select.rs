@@ -1,0 +1,130 @@
+use super::BattleController;
+use crate::engine::{Fp, InstanceId};
+use crate::entity::{Order, Reach, Selector};
+use crate::math::within;
+use std::cmp::Ordering;
+
+/// FilterUtil.WeightedTarget.CompareTo 85EDA84: the lower weight first, in steps of `gap`. Two large
+/// weights compare by whole units and then by the steps of the rest, and one of each as they are.
+fn compare(a: Fp, b: Fp, gap: Fp) -> Ordering {
+    let floor = |weight: Fp| Fp::from(weight.as_int());
+    let size = |weight: Fp| weight.max(-weight).cmp(&Fp::from(1_000_000));
+    let (a, b) = match (size(a), size(b)) {
+        (Ordering::Less, Ordering::Less) => (floor(a / gap), floor(b / gap)),
+        (Ordering::Greater, Ordering::Greater) if floor(a) == floor(b) => {
+            (floor((a - floor(a)) / gap), floor((b - floor(b)) / gap))
+        }
+        (Ordering::Greater, Ordering::Greater) => (floor(a), floor(b)),
+        _ => (a, b),
+    };
+    if a.near(b) {
+        Ordering::Equal
+    } else {
+        a.cmp(&b)
+    }
+}
+
+impl BattleController {
+    /// The target that `selector` finds for the unit `id`.
+    pub(super) fn select(&self, id: InstanceId, selector: &Selector) -> Option<InstanceId> {
+        let rules = selector.rules;
+        // Native takes blocked enemies without re-checking side or range (2AC5EC0, 2B2608C). An
+        // enemy holds no one (admission rule 21).
+        if rules.blocked_first && !self.is_enemy(id) {
+            if let Some(&held) = self.character(id).blocked.first() {
+                return Some(held);
+            }
+        }
+        let source = self.unit(id).side;
+        let found = self.units().filter(|&(target, unit)| {
+            rules.side.admits(source, unit.side)
+                && self.valid_target(target)
+                && self.located(target)
+                && (!rules.ground_only || self.on_ground(target))
+                && self.reaches(id, &selector.reach, target)
+        });
+        let keyed = found.map(|(target, _)| {
+            let last = rules.air_first && self.on_ground(target);
+            (last, self.weight(target, rules.order), target)
+        });
+        // Of equal ones the first is the one with the lowest UID, as native has it (27C49B0).
+        let gap = rules.order.gap();
+        let first = keyed.min_by(|a, b| a.0.cmp(&b.0).then_with(|| compare(a.1, b.1, gap)));
+        first.map(|(.., target)| target)
+    }
+    /// `isTargetFree` 27B5118 hides a unit until OnLocate. Enemies are located at birth (2B87424).
+    fn located(&self, id: InstanceId) -> bool {
+        self.is_enemy(id) || self.character(id).located()
+    }
+    /// An operator's motion mode is WALK.
+    fn on_ground(&self, id: InstanceId) -> bool {
+        !self.is_enemy(id) || self.enemy(id).ground
+    }
+    fn weight(&self, id: InstanceId, order: Order) -> Fp {
+        match order {
+            // 2B04AC4-AE8.
+            Order::Hatred if self.is_enemy(id) => {
+                let game = self.game().expect("units exist only in a game");
+                -self.enemy(id).hatred(game.stage())
+            }
+            Order::Hatred => -self.character(id).hatred(),
+        }
+    }
+    fn reaches(&self, id: InstanceId, reach: &Reach, target: InstanceId) -> bool {
+        let [x, y, _] = self.root_position(id);
+        let [a, b, _] = self.root_position(target);
+        let body = self.unit(target).body;
+        let radius = body.expect("a run with a squad loads every body").radius;
+        match reach {
+            Reach::Circle(reach) => within((x, y), (a, b), reach + radius),
+            Reach::Tiles(tiles) => {
+                let (dx, dy) = (a - x, b - y);
+                let (col, row) = match self.character(id).direction {
+                    0 => (dy, -dx),
+                    1 => (dx, dy),
+                    2 => (-dy, dx),
+                    3 => (-dx, -dy),
+                    _ => unreachable!(),
+                };
+                // Box2D polygon skin expands each box by twice linearSlop.
+                let r = radius + 0.01;
+                tiles.iter().any(|&(i, j)| {
+                    let a = ((i - col).abs() - 0.5).max(0.);
+                    let b = ((j - row).abs() - 0.5).max(0.);
+                    a * a + b * b <= r * r
+                })
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weights_compare_in_steps_that_depend_on_their_size() {
+        use Ordering::{Equal, Greater, Less};
+        let gap = Order::Hatred.gap();
+        let taunt = Fp::from(100_000_000);
+        for (a, b, plain, taunted) in [
+            // Both 20 steps.
+            (2.08, 2.01, Equal, Equal),
+            (2.12, 2.01, Greater, Greater),
+            // The step is a little more than a tenth, so 2 is 19 steps; as a large weight it is two
+            // units and none.
+            (2.0, 1.95, Equal, Greater),
+        ] {
+            let (a, b) = (Fp::from_float(a), Fp::from_float(b));
+            assert_eq!(compare(a, b, gap), plain, "{a:?} {b:?}");
+            assert_eq!(compare(a - taunt, b - taunt, gap), taunted, "{a:?} {b:?}");
+        }
+        // Next to a weight that is not large, or that is exactly at the limit, nothing is a step.
+        let limit = Fp::from(1_000_000);
+        let half = Fp::from_float(0.05);
+        assert_eq!(compare(limit + half, limit - half, gap), Greater);
+        assert_eq!(compare(limit, limit - half, gap), Greater);
+        assert_eq!(compare(-taunt, half, gap), Less);
+        assert_eq!(compare(limit, limit - Fp::from_raw(42_949), gap), Equal);
+    }
+}

@@ -3,7 +3,7 @@ use super::*;
 use crate::engine::Panel;
 use crate::entity::{
     AbilityData, AbilityId, Attack, Body, Clip, Combat, Graphic, Hit, Mode, ModeEntry, Muzzle,
-    Parabola, Refusal, Search, Shot, TriggerId,
+    Order, Parabola, Reach, Refusal, Rules, Selector, Shot, TargetSide, TriggerId,
 };
 use std::sync::Arc;
 
@@ -39,7 +39,7 @@ pub(in crate::stage) struct Slots {
     combat: Option<Slotted>,
     attack: Option<Slotted>,
     /// The path ID of the trigger, and how it finds a target for the Attack slot.
-    search: Option<(i64, Search)>,
+    search: Option<(i64, Rules)>,
     /// Whether the mode has an `_animatorHooker`, which replaces the animation keys the unit plays
     /// while the mode is current (2BC4B08).
     hooked: bool,
@@ -70,7 +70,7 @@ impl<T> Interned<T> {
 pub(in crate::stage) struct Loaded {
     combat: Option<(i64, AbilityData)>,
     attack: Option<(i64, AbilityData)>,
-    search: Option<(i64, Search)>,
+    search: Option<(i64, Rules)>,
 }
 struct Slotted {
     slot: &'static str,
@@ -108,6 +108,15 @@ impl Slot<'_, '_> {
             }
         }
         Ok(())
+    }
+    fn text(
+        &self,
+        name: &'static str,
+        text: &str,
+        rule: &'static str,
+    ) -> std::result::Result<(), Problem> {
+        let same = self.value(name).is_some_and(|v| *v == text);
+        same.then_some(()).ok_or((name, rule))
     }
     fn flags(&self, fields: &[(&'static str, i32)]) -> std::result::Result<(), Problem> {
         for &(name, v) in fields {
@@ -321,6 +330,10 @@ impl Basic {
         ])?;
         d.zeroes(&["_escapeTime", "_preDelay", "_cooldown"])?;
         no_active_buffs(d)?;
+        // It would search again for the cast (2694514).
+        if d.value("_selector").is_none_or(|s| s[1] != 0) {
+            return Err(("_selector", "require null"));
+        }
         let hits = c.name != EMPTY;
         if hits {
             d.flags(&[
@@ -336,9 +349,6 @@ impl Basic {
             }
         } else {
             // Without a selector both sources leave only the input target (2694688).
-            if d.value("_selector").is_none_or(|s| s[1] != 0) {
-                return Err(("_selector", "require null"));
-            }
             let source = d.value("_selectTargetSource");
             if !source.is_some_and(|s| *s == 1 || *s == 2) {
                 return Err(("_selectTargetSource", "require 1 or 2"));
@@ -410,79 +420,138 @@ const MELEE: &str = "Torappu.Battle.Abilities.MeleeAttack";
 const RANGED: &str = "Torappu.Battle.Abilities.RangedAttack";
 const EMPTY: &str = "Torappu.Battle.Abilities.EmptyAnimatedAbility";
 
+const ADVANCED: &str = "Torappu.Battle.AdvancedSelector";
 const BLOCKED_OR_ADVANCED: &str = "Torappu.Battle.BlockedOrAdvancedSelector";
 const SECONDARY_FILTER: &str = "Torappu.Battle.SecondaryFilterAdvancedSelector";
 
-/// The trigger and the rules of its selector.
+/// The trigger and the rules of its selector. Not checked are the fields that native reads only
+/// under one that must be zero here: `_abnormalFlag` and `_abnormalCombo` (2B256B8),
+/// `_professionMask`, `_excludeAbnormalFlag` (2B25754) and `_unitTypeMask` (2B25610), and with
+/// `_secondaryFilter` 0 also `_filterTag`, `_buffKey` and `_buffKeyPairs` (2B19BE4).
 fn search(
     h: &Hierarchy<'_>,
     mode: &UnitMode,
-    basic: &Basic,
     character: bool,
-) -> std::result::Result<(i64, Search), Problem> {
+) -> std::result::Result<(i64, Rules), Problem> {
     let trigger = mode
         .trigger
         .as_ref()
         .filter(|t| t.class == "Torappu.Battle.SelectorTrigger")
         .ok_or(("class", "require SelectorTrigger"))?;
-    let data = |id: i64| &h.components[&h.ids[&id]].data;
-    data(trigger.path_id).flags(&[
+    let component = |id: i64| &h.components[&h.ids[&id]];
+    component(trigger.path_id).data.flags(&[
         ("_keepTarget", 0),
         ("_minTargetNum", 1),
         ("_overrideSearchTargetTick", -1),
     ])?;
-    let class = if character && basic.projectile.is_none() {
-        BLOCKED_OR_ADVANCED
-    } else if character && !basic.arts {
-        SECONDARY_FILTER
-    } else {
-        "Torappu.Battle.AdvancedSelector"
-    };
-    let selector = trigger
-        .selector
-        .as_ref()
-        .filter(|s| s.class == class)
-        .ok_or(("selector", class))?;
-    let rules = data(selector.path_id);
-    rules.flags(&[
+    let classes = [ADVANCED, BLOCKED_OR_ADVANCED, SECONDARY_FILTER];
+    let selector = trigger.selector.as_ref();
+    let selector = selector.filter(|s| classes.contains(&&*s.class)).ok_or((
+        "selector",
+        "require AdvancedSelector, BlockedOrAdvancedSelector or SecondaryFilterAdvancedSelector",
+    ))?;
+    let selector = component(selector.path_id);
+    let d = &selector.data;
+    d.flags(&[
         ("_targetSide", 2),
-        (
-            "_targetMotion",
-            if basic.projectile.is_some() && character {
-                3
-            } else {
-                1
-            },
-        ),
         ("_targetCategory", 1),
         ("_postFilter", 4),
         ("_limitTargetNum", 1),
         ("_maxNum", 1),
         ("_ignoreTargetFree", 0),
+        ("_onlyIgnoreSomeOfTargetFreeCase", 0),
         ("_ignoreMotionMode", 0),
         ("_ignoreHitRange", 0),
+        ("_forceIgnoreCamouflage", 0),
         ("_sortByTauntAtLast", 0),
         ("_ignoreAllyTargetFree", 0),
         ("_ignoreHealFree", 0),
         ("_needProfessionMask", 0),
         ("_excludeSomeAbnormalFlags", 0),
         ("_checkUnitType", 0),
+        ("_excludeOwner", 0),
         ("_abilityInputTargetAsSortSource", 0),
     ])?;
-    let air_first = selector.class == SECONDARY_FILTER;
+    let motion = d.value("_targetMotion");
+    if !motion.is_some_and(|m| *m == 1 || *m == 3) {
+        return Err(("_targetMotion", "require ground (1) or all (3)"));
+    }
+    // The board that may hold another number under this key is empty (2AB6D24).
+    d.text("_maxTargetKey", "max_target", "require max_target")?;
+    d.text("_maxTargetExtraKey", "", "require an empty string")?;
+    let hooked = d.value("_targetOptionHookedKeys").and_then(Value::as_array);
+    if !hooked.is_some_and(Vec::is_empty) {
+        return Err(("_targetOptionHookedKeys", "require an empty list"));
+    }
+    let blocked_first = selector.name == BLOCKED_OR_ADVANCED;
+    if blocked_first {
+        d.flags(&[
+            ("_limitedMaxTargetNumToBlockedCnt", 0),
+            ("_allowZeroBlockCntLimit", 0),
+        ])?;
+    }
+    let air_first = selector.name == SECONDARY_FILTER;
     if air_first {
-        rules.flags(&[
+        d.flags(&[
             ("_secondaryFilter", 0),
             ("_withoutThisBuff", 0),
             ("_filterBuffSource", 0),
         ])?;
+        let tile = "_excludeEnemyInRootTileAtFirst";
+        d.text(tile, "", "require an empty string")?;
     }
-    let search = Search {
-        blocked_first: selector.class == BLOCKED_OR_ADVANCED,
-        ground_only: rules.value("_targetMotion").is_some_and(|m| *m == 1),
+    range(h, selector.owner, character)?;
+    let rules = Rules {
+        blocked_first,
+        side: TargetSide::Opposite,
+        ground_only: motion.is_some_and(|m| *m == 1),
         air_first,
+        order: Order::Hatred,
     };
-    Ok((trigger.path_id, search))
+    Ok((trigger.path_id, rules))
+}
+
+/// The range beside a selector (RangeSelector.Awake 2B18F80) must take its size from the tables: an
+/// operator's from `rangeId`, an enemy's from `rangeRadius`.
+fn range(h: &Hierarchy<'_>, owner: usize, character: bool) -> std::result::Result<(), Problem> {
+    let (class, rule) = if character {
+        (
+            "Torappu.Battle.AutoLoadBoxRange",
+            "require AutoLoadBoxRange",
+        )
+    } else {
+        ("Torappu.Battle.CircleRange", "require CircleRange")
+    };
+    let mut own = h.components.values().filter(|c| c.owner == owner);
+    let found = own.clone().find(|c| c.name == class);
+    let d = &found.ok_or(("range", rule))?.data;
+    d.flags(&[("_useBlackboardRangeId", 0), ("_extendable", 0)])?;
+    // `rangeRadius` then scales the radius of the collider (2A9BBAC-C10).
+    let unit = |c: &Component<'_>| match c.kind {
+        Kind::CircleCollider2D { radius, .. } => radius == 1f32.to_bits(),
+        _ => false,
+    };
+    if !character && d.flags(&[("_scaleble", 0)]).is_err() && !own.any(unit) {
+        return Err(("_scaleble", "require 0, or a collider radius of 1"));
+    }
+    Ok(())
+}
+
+/// Whether the GameObject `node` is active while `mode` is current, which a cast asks (268D708). The
+/// root is spawned active; a mode switches its own object on (2BCBD0C) and off (2BCBB70).
+fn active(h: &Hierarchy<'_>, node: usize, mode: &UnitMode) -> bool {
+    let mut chain = std::iter::successors(Some(node), |&n| h.nodes[n].parent);
+    chain.all(|n| {
+        let own = h.components.values().filter(|c| c.owner == n);
+        let modes: Vec<_> = own
+            .filter(|c| c.name == "Torappu.Battle.UnitMode")
+            .collect();
+        if modes.is_empty() {
+            n == 0 || h.nodes[n].active
+        } else {
+            modes.iter().any(|c| c.id == mode.path_id)
+        }
+    })
 }
 
 const IDLE: &str = "require no ability outside _combat and _attack; a run would not execute it";
@@ -513,6 +582,10 @@ impl Slots {
                     ));
                 }
             };
+            if !active(h, c.owner, mode) {
+                let rule = "require an active GameObject in its mode; native casts from no other";
+                return Err(at(("m_IsActive", rule)));
+            }
             Ok(Some(Slotted {
                 slot,
                 path_id: a.path_id,
@@ -523,7 +596,7 @@ impl Slots {
         let attack = read("_attack", &mode.attack)?;
         let search = attack
             .as_ref()
-            .map(|a| search(h, mode, &a.basic, character))
+            .map(|_| search(h, mode, character))
             .transpose()
             .map_err(|(field, rule)| (format!("_attackTrigger.{field}"), rule))?;
         if let Some(ability) = mode.general.first() {
@@ -702,12 +775,14 @@ impl PrefabData {
     }
 
     /// All modes as a run with a squad executes them. A run starts in mode 0 and rejects the unit
-    /// if it lacks something for it; for a later mode it keeps the reason. `admit` judges what
-    /// depends on the unit's own settings.
+    /// if it lacks something for it; for a later mode it keeps the reason. Every trigger searches
+    /// within `reach`, which an enemy may lack. `admit` judges what depends on the unit's own
+    /// settings.
     pub(in crate::stage) fn combat(
         &self,
         key: &str,
         character: bool,
+        reach: Option<Reach>,
         admit: impl Fn(usize, &Loaded) -> Result<()>,
     ) -> Result<Combat> {
         let mut abilities = Interned::default();
@@ -717,7 +792,14 @@ impl PrefabData {
             admit(index, &mode)?;
             let mut ability = |slot| AbilityId(abilities.index(slot));
             let attack = mode.attack.map(&mut ability);
-            let trigger = mode.search.map(|search| TriggerId(triggers.index(search)));
+            let selector = |(path, rules)| {
+                let rule = "require a positive radius for an _attack";
+                let missing = || self.reject(key, "rangeRadius", rule);
+                let reach = reach.clone().ok_or_else(missing)?;
+                Ok((path, Selector { rules, reach }))
+            };
+            let trigger = mode.search.map(selector).transpose()?;
+            let trigger = trigger.map(|selector| TriggerId(triggers.index(selector)));
             Ok(Mode {
                 combat: mode.combat.map(ability),
                 attack: attack.zip(trigger),

@@ -2,6 +2,8 @@ use crate::common::{
     self, CHARS, CUT, DB, ID, LEVEL, PREFABS, Root,
     replay::{advance_to, recorded},
 };
+use crate::slots::{BAIT, NCBOW, arena};
+use crate::unit_modes::{YOKAI, edited, field, mode0, record};
 use arknights_sim::engine::BattleController;
 use arknights_sim::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData, Run};
 use arknights_sim::trace::Event;
@@ -551,4 +553,190 @@ fn invalid_attack_data_is_local_to_its_users() {
             .unwrap()
             .contains("Attack.events")
     );
+}
+
+const ADVANCED: &str = "Torappu.Battle.AdvancedSelector";
+const BLOCKED: &str = "Torappu.Battle.BlockedOrAdvancedSelector";
+const SECONDARY: &str = "Torappu.Battle.SecondaryFilterAdvancedSelector";
+
+fn component<'a>(record: &'a mut Value, class: &str) -> &'a mut Value {
+    let mut objects = record.as_array_mut().unwrap().iter_mut();
+    objects.find(|o| o[1] == class).unwrap()
+}
+
+/// Why a run with `operator` against a shooter is refused once `edit` has changed the record.
+fn refusal(operator: &str, key: &str, edit: impl Fn(&mut Value)) -> Option<String> {
+    let kind = if key == NCBOW { "enemy" } else { "character" };
+    let mut r = record(kind, key);
+    edit(&mut r);
+    let (_export, prefabs) = edited(&[NCBOW], kind, key, &r);
+    let (_root, data) = arena(NCBOW, |_| {});
+    let deploy = if operator == RANG {
+        BAIT
+    } else {
+        (operator, 1, (1, 1), 2)
+    };
+    let squad = crate::slots::input(&[deploy]);
+    let run = Run::load(&data, ID, &prefabs, &squad);
+    run.err().map(|e| e.to_string())
+}
+
+#[test]
+fn a_selector_or_trigger_field_without_a_model_is_refused_by_name() {
+    const TRIGGER: &str = "Torappu.Battle.SelectorTrigger";
+    const CIRCLE: &str = "Torappu.Battle.CircleRange";
+    const BOX: &str = "Torappu.Battle.AutoLoadBoxRange";
+    for (key, class, name, value) in [
+        (NCBOW, TRIGGER, "_keepTarget", json!(1)),
+        (NCBOW, TRIGGER, "_minTargetNum", json!(0)),
+        (NCBOW, TRIGGER, "_overrideSearchTargetTick", json!(1)),
+        (NCBOW, ADVANCED, "_targetSide", json!(1)),
+        (NCBOW, ADVANCED, "_targetMotion", json!(2)),
+        (NCBOW, ADVANCED, "_targetCategory", json!(3)),
+        (NCBOW, ADVANCED, "_postFilter", json!(3)),
+        (NCBOW, ADVANCED, "_ignoreTargetFree", json!(1)),
+        (NCBOW, ADVANCED, "_onlyIgnoreSomeOfTargetFreeCase", json!(1)),
+        (NCBOW, ADVANCED, "_ignoreAllyTargetFree", json!(1)),
+        (NCBOW, ADVANCED, "_ignoreHealFree", json!(1)),
+        (NCBOW, ADVANCED, "_ignoreMotionMode", json!(1)),
+        (NCBOW, ADVANCED, "_forceIgnoreCamouflage", json!(1)),
+        (NCBOW, ADVANCED, "_needProfessionMask", json!(1)),
+        (NCBOW, ADVANCED, "_excludeSomeAbnormalFlags", json!(1)),
+        (NCBOW, ADVANCED, "_limitTargetNum", json!(0)),
+        (NCBOW, ADVANCED, "_maxTargetKey", json!("other")),
+        (NCBOW, ADVANCED, "_maxTargetExtraKey", json!("extra")),
+        (NCBOW, ADVANCED, "_maxNum", json!(2)),
+        (NCBOW, ADVANCED, "_excludeOwner", json!(1)),
+        (NCBOW, ADVANCED, "_sortByTauntAtLast", json!(1)),
+        (NCBOW, ADVANCED, "_ignoreHitRange", json!(1)),
+        (NCBOW, ADVANCED, "_checkUnitType", json!(1)),
+        (NCBOW, ADVANCED, "_abilityInputTargetAsSortSource", json!(1)),
+        (NCBOW, ADVANCED, "_targetOptionHookedKeys", json!(["key"])),
+        (NCBOW, CIRCLE, "_useBlackboardRangeId", json!(1)),
+        (NCBOW, CIRCLE, "_extendable", json!(1)),
+        // Its collider has a radius of 2.
+        (NCBOW, CIRCLE, "_scaleble", json!(1)),
+        (SPOT, BLOCKED, "_limitedMaxTargetNumToBlockedCnt", json!(1)),
+        (SPOT, BLOCKED, "_allowZeroBlockCntLimit", json!(1)),
+        (SPOT, BOX, "_useBlackboardRangeId", json!(1)),
+        (RANG, SECONDARY, "_secondaryFilter", json!(1)),
+        (
+            RANG,
+            SECONDARY,
+            "_excludeEnemyInRootTileAtFirst",
+            json!("x"),
+        ),
+    ] {
+        let operator = if key == NCBOW { SPOT } else { key };
+        let error = refusal(operator, key, |r| {
+            *field(component(r, class), name) = value.clone()
+        });
+        let error = error.unwrap_or_else(|| panic!("{class}.{name} is not checked"));
+        let expected = format!("{key}._modes[0]._attackTrigger.{name}: require ");
+        assert!(error.contains(&expected), "{error}");
+    }
+    // Another class is not run as a plain search or range.
+    let other = "Torappu.Battle.AdvancedSelectorWithAbnormalFlag";
+    let global = "Torappu.Battle.GlobalRange";
+    for (class, other, field) in [(SECONDARY, other, "selector"), (BOX, global, "range")] {
+        let error = refusal(RANG, RANG, |r| component(r, class)[1] = json!(other)).unwrap();
+        let expected = format!("{RANG}._modes[0]._attackTrigger.{field}: require ");
+        assert!(error.contains(&expected), "{error}");
+    }
+    // A second selector would search again for the cast, and a cast needs an active object.
+    let shoot = "Torappu.Battle.Abilities.RangedAttack";
+    let selector = |r: &mut Value| component(r, ADVANCED)[0].clone();
+    let error = refusal(SPOT, NCBOW, |r| {
+        let selector = selector(r);
+        *field(component(r, shoot), "_selector") = json!([0, selector]);
+    });
+    assert!(
+        error
+            .unwrap()
+            .contains("_modes[0]._attack._selector: require null")
+    );
+    let off = |r: &mut Value, id: Value| {
+        let mut objects = r.as_array_mut().unwrap().iter_mut();
+        *field(objects.find(|o| o[0] == id).unwrap(), "m_IsActive") = json!(false);
+    };
+    let owner = |component: &mut Value| field(component, "m_GameObject")[1].clone();
+    let error = refusal(SPOT, NCBOW, |r| {
+        let id = owner(component(r, shoot));
+        off(r, id);
+    });
+    let expected = format!("{NCBOW}._modes[0]._attack.m_IsActive: require ");
+    assert!(error.as_ref().unwrap().contains(&expected), "{error:?}");
+    // The current mode switches its own object on.
+    let mode = |r: &mut Value| {
+        let id = owner(mode0(r));
+        off(r, id);
+    };
+    assert_eq!(refusal(SPOT, NCBOW, mode), None);
+
+    // Every class and both motions are taken from the record, whoever has it.
+    for (key, class, motion) in [
+        (NCBOW, ADVANCED, 3),
+        (SPOT, BLOCKED, 3),
+        (RANG, SECONDARY, 1),
+    ] {
+        let operator = if key == NCBOW { SPOT } else { key };
+        let edit = |r: &mut Value| *field(component(r, class), "_targetMotion") = json!(motion);
+        assert_eq!(refusal(operator, key, edit), None);
+    }
+    let (_root, data) = arena(NCBOW, |e| {
+        e["rangeRadius"] = json!({ "m_defined": true, "m_value": -1. });
+    });
+    let squad = crate::slots::input(&[(SPOT, 1, (1, 1), 2)]);
+    let error = Run::load(&data, ID, &PREFABS, &squad)
+        .err()
+        .unwrap()
+        .to_string();
+    let expected = format!("{NCBOW}.rangeRadius: require a positive radius");
+    assert!(error.contains(&expected), "{error}");
+}
+
+#[test]
+fn only_the_selector_class_makes_a_ranged_operator_prefer_flyers() {
+    // (frame, whether the target flies) while a yokai flies through the range.
+    let casts = |key: &str, plain: bool| {
+        let mut r = record("character", key);
+        if plain {
+            let fields = component(&mut record("character", "char_501_durin"), ADVANCED)[2]
+                .as_array()
+                .unwrap()
+                .len();
+            let selector = component(&mut r, SECONDARY);
+            selector[1] = json!(ADVANCED);
+            selector[2].as_array_mut().unwrap().truncate(fields);
+        }
+        let enemies = [YOKAI, common::SLIME, "enemy_1000_gopro", "enemy_1027_mob"];
+        let (_export, prefabs) = edited(&enemies, "character", key, &r);
+        let input = crate::slots::input(&[(key, 30, (5, 7), 2)]);
+        let run = Run::load(&common::MIRROR, "main_00-05", &prefabs, &input).unwrap();
+        let mut b = recorded(Arc::new(run), 0);
+        advance_to(&mut b, 2480);
+        let operator = b.instance_uid(b.operators().next().unwrap().0);
+        let mut flyers = Vec::new();
+        let mut casts = Vec::new();
+        for r in b.trace().unwrap() {
+            match &r.event {
+                Event::Spawn {
+                    uid, prefab_key, ..
+                } if prefab_key == YOKAI => flyers.push(*uid),
+                Event::Cast { uid, target, .. } if *uid == operator && r.frame > 2280 => {
+                    casts.push((r.frame, flyers.contains(target)));
+                }
+                _ => {}
+            }
+        }
+        casts
+    };
+    let ranger = [2286, 2316, 2346, 2376, 2406, 2436, 2466];
+    assert_eq!(casts(RANG, false), ranger.map(|frame| (frame, true)));
+    // By hatred alone the enemies on the ground that come nearer to the exit are first.
+    let ground = [2376, 2406];
+    let plain = ranger.map(|frame| (frame, !ground.contains(&frame)));
+    assert_eq!(casts(RANG, true), plain);
+    let durin = [(2326, true), (2375, false), (2424, true), (2473, true)];
+    assert_eq!(casts("char_501_durin", false), durin);
 }

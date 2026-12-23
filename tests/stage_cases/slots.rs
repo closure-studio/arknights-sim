@@ -946,7 +946,7 @@ fn an_end_animation_starts_after_the_event_or_the_attack_time_is_rejected() {
 }
 
 #[test]
-fn every_track_needs_a_positive_step_interval() {
+fn a_hit_point_and_a_positive_step_interval_are_required() {
     // Column 2 is the mount point type: 1 for the hit point, 2 for the muzzle.
     for (kind, reason) in [(1, "mountPoints: "), (2, "Attack.mountPoints: ")] {
         let mut r = record("bake", NCBOW);
@@ -957,6 +957,13 @@ fn every_track_needs_a_positive_step_interval() {
         let error = rejection(&data, NCBOW).unwrap();
         assert!(error.contains(&format!("{NCBOW}.{reason}")), "{error}");
     }
+    let mut r = record("bake", NCBOW);
+    let tracks = r["mountPoints"].as_array_mut().unwrap();
+    tracks.retain(|m| m[2] != 1);
+    let (_export, data) = edited(&[NCBOW], "bake", NCBOW, &r);
+    let error = rejection(&data, NCBOW).unwrap();
+    let expected = format!("{NCBOW}.mountPoints: require one constant hit mount point");
+    assert!(error.contains(&expected), "{error}");
 }
 
 #[test]

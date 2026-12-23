@@ -48,8 +48,6 @@ pub struct Enemy {
     pub(crate) ground: bool,
     pub(crate) volume: i32,
     pub(crate) life_reduction: i32,
-    /// Search radius from MOVE.
-    pub(crate) radius: Option<f32>,
     tween: Option<(Vec2, Vec2, Fp)>,
 }
 
@@ -87,7 +85,6 @@ impl Enemy {
             blocker: None,
             volume: run.enemies[template].volume,
             life_reduction: data.life_reduction,
-            radius: run.enemies[template].radius,
             ground: route.mode == 0,
             tween: None,
             prefab_key: key.clone(),
@@ -306,8 +303,13 @@ impl Enemy {
         &self.prefab_key
     }
 
-    pub(crate) fn distance_to_exit(&self, stage: &Stage) -> f32 {
-        self.cursor.estimate(stage, self.position)
+    /// Enemy.hatred 2B7A124, constants 9ED61D4 and 9ED1CB4: the nearer to the exit the more, and
+    /// each taunt level outweighs that.
+    pub(crate) fn hatred(&self, stage: &Stage) -> Fp {
+        const GAP: f32 = 1e8;
+        let distance = self.cursor.estimate(stage, self.position);
+        Fp::from_float(-distance).clamp(Fp::from_float(-GAP), Fp::from_float(GAP))
+            + Fp::from_float(self.unit.taunt() as f32 * GAP)
     }
     pub fn map_position(&self) -> (f32, f32) {
         self.position

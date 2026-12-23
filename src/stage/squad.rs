@@ -6,6 +6,7 @@ use super::parameters::{
 use super::read::{Field, Result, json, unsupported};
 use super::{GameData, GridPosition, PrefabData, Stage};
 use crate::engine::{Fp, Panel};
+use crate::entity::Reach;
 use serde_json::Value;
 use std::path::Path;
 
@@ -54,7 +55,6 @@ pub struct Operation {
 
 pub(crate) struct Operator {
     pub member: Member,
-    pub range: Vec<(f32, f32)>,
     pub panel: Panel,
     pub born: Fp,
     pub combat: crate::entity::Combat,
@@ -116,8 +116,6 @@ pub(crate) struct EnemySpec {
     /// `None` without a squad.
     pub combat: Option<crate::entity::Combat>,
     pub volume: i32,
-    /// Search radius from MOVE.
-    pub radius: Option<f32>,
 }
 // FavorDB uses a step lookup.
 fn bracket<T>(frames: &KeyFrames<T>, level: i32) -> (&T, &T, f32) {
@@ -223,21 +221,21 @@ fn operator(
         0 => Ok(()),
         _ => check_slots(m, &unit.modes, mode, file),
     };
-    let combat = p.combat(&m.character, true, slots)?;
+    let tiles = ranges[range]["grids"]
+        .as_array()
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| fail("rangeId", "require nonempty grids"))?
+        .iter()
+        .map(|g| {
+            Ok((
+                integer(&g["col"], file, "range.col")? as f32,
+                integer(&g["row"], file, "range.row")? as f32,
+            ))
+        })
+        .collect::<Result<_>>()?;
+    let combat = p.combat(&m.character, true, Some(Reach::Tiles(tiles)), slots)?;
     Ok(Operator {
         member: m.clone(),
-        range: ranges[range]["grids"]
-            .as_array()
-            .filter(|v| !v.is_empty())
-            .ok_or_else(|| fail("rangeId", "require nonempty grids"))?
-            .iter()
-            .map(|g| {
-                Ok((
-                    integer(&g["col"], file, "range.col")? as f32,
-                    integer(&g["row"], file, "range.row")? as f32,
-                ))
-            })
-            .collect::<Result<_>>()?,
         panel: panel(a),
         combat,
         // BornState normalizes clip length by its own speed.
@@ -412,13 +410,13 @@ impl Run {
                 let combat = (!squad.is_empty())
                     .then(|| {
                         let admit = |_, mode: &_| prefabs.check_end(key, mode, panel);
-                        prefabs.combat(key, false, admit)
+                        let radius = enemy.range_radius.filter(|&v| v > 0.);
+                        prefabs.combat(key, false, radius.map(Reach::Circle), admit)
                     })
                     .transpose()?;
                 Ok(EnemySpec {
                     side: prefab.side,
                     panel,
-                    radius: enemy.range_radius.filter(|&v| v > 0.),
                     volume: enemy
                         .block_volume
                         .filter(|&v| v >= 0)

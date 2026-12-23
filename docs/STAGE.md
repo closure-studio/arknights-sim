@@ -343,7 +343,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 仅大小写不同的重复键、空键和非可打印 ASCII 键均拒绝。阵容输入没有模组字段，因此没有模组增量（`UnitDataFlowConfig`）。
 
-**单位装配。** `GameData::assemble`（[assembly.rs](../src/stage/assembly.rs)）是唯一入口，接受阵容成员、敌人键加等级，或关卡中的敌人引用，返回参数、按序的模式、启用的天赋组件和 `unresolved`。每个参数带来源；`unresolved` 列出缺失的资源、不支持的设置和没有接收者的参数，各带位置，非空即装配不完整。单位或其默认皮肤引用的 SkeletonDataAsset 没有记录时，按引用它的 SkeletonAnimation 组件逐个列出；单位没有烘焙记录时列出 `BakeMuzzleData`。各模式的 `unsupported` 给出首个不能执行的组件或缺少的资源，只看组件和资源时，它为空与否同带阵容的运行是否准入该模式一致，但两者检查顺序不同，首个原因可以不同；无阵容的运行要求较少，可以加载其中一部分。`unsupported` 只涉及组件和资源，成员的潜能、已解锁天赋和槽位黑板，以及敌人的攻击时间由 `Run::load` 判断，因此它为空时仍可能被拒绝。敌人的预制体键取最后定义的 `prefabKey`，未定义时为敌人 id。敌人技能的黑板交给同键 EnemySkill 组件的能力（`0x27AB648`），该组件不解析，逐个列入 `unresolved`。敌人 `talentBlackboard` 的条目若没有以任何天赋组件的键加点开头（不分大小写），也列入 `unresolved`。没有 `prefabKey` 的特性，其黑板经根天赋的 `ProcessTraitBlackboard` 改写后只交给 `_traitAbility`（`0x2B6D520`）；该引用为空则无接收者，不为空则列在 `abilities` 中。
+**单位装配。** `GameData::assemble`（[assembly.rs](../src/stage/assembly.rs)）是唯一入口，接受阵容成员、敌人键加等级，或关卡中的敌人引用，返回参数、按序的模式、启用的天赋组件和 `unresolved`。每个参数带来源；`unresolved` 列出缺失的资源、不支持的设置和没有接收者的参数，各带位置，非空即装配不完整。单位或其默认皮肤引用的 SkeletonDataAsset 没有记录时，按引用它的 SkeletonAnimation 组件逐个列出；单位没有烘焙记录时列出 `BakeMuzzleData`。各模式的 `unsupported` 给出首个不能执行的组件或缺少的资源，只看组件和资源时，它为空与否同带阵容的运行是否准入该模式一致，但两者检查顺序不同，首个原因可以不同；无阵容的运行要求较少，可以加载其中一部分。`unsupported` 只涉及组件和资源，成员的潜能、已解锁天赋和槽位黑板，以及敌人的攻击时间和 `rangeRadius` 由 `Run::load` 判断，因此它为空时仍可能被拒绝。敌人的预制体键取最后定义的 `prefabKey`，未定义时为敌人 id。敌人技能的黑板交给同键 EnemySkill 组件的能力（`0x27AB648`），该组件不解析，逐个列入 `unresolved`。敌人 `talentBlackboard` 的条目若没有以任何天赋组件的键加点开头（不分大小写），也列入 `unresolved`。没有 `prefabKey` 的特性，其黑板经根天赋的 `ProcessTraitBlackboard` 改写后只交给 `_traitAbility`（`0x2B6D520`）；该引用为空则无接收者，不为空则列在 `abilities` 中。
 
 | 步骤 | 规则 |
 |---|---|
@@ -377,15 +377,51 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 ## 阻挡与普攻
 
-**输入。** [combat.rs](../src/stage/prefab/combat.rs) 在关卡准入时检查出怪模板的模式 0，在带阵容的运行入口检查敌人和干员的全部模式。单位从模式 0 开始，它不能执行就拒绝该单位；其他模式不能执行时照常加载，只保留原因。模式有 `_animatorHooker` 时会替换动画键（`0x2BC4B08`），一律不能执行。已用槽位接纳 MeleeAttack 和 RangedAttack：单目标普攻、事件驱动前摇、默认搜索与半帧冷却重置、无主动增益、零随机出生延迟；敌人的 `_combat` 还接纳 EmptyAnimatedAbility，见「空能力」。其他类按类名拒绝。空阵容不执行攻击，可缺少 Spine 动画或使用未支持的动画设置。非空阵容中，敌人的 `_combat` 不得为空，两个槽可引用不同能力，例如 `enemy_1003_ncbow_2` 移动时射击、被阻挡时近战。干员只从 `_attack` 施放，`_combat` 须为空或与 `_attack` 相同，否则另一个能力永远不会执行。
+**输入。** [combat.rs](../src/stage/prefab/combat.rs) 在关卡准入时检查出怪模板的模式 0，在带阵容的运行入口检查敌人和干员的全部模式。单位从模式 0 开始，它不能执行就拒绝该单位；其他模式不能执行时照常加载，只保留原因。模式有 `_animatorHooker` 时会替换动画键（`0x2BC4B08`），一律不能执行。已用槽位接纳 MeleeAttack 和 RangedAttack：单目标普攻、事件驱动前摇、默认搜索与半帧冷却重置、无主动增益、零随机出生延迟；敌人的 `_combat` 还接纳 EmptyAnimatedAbility，见「空能力」。其他类按类名拒绝。能力所在的 GameObject 须在其模式为当前模式时处于激活状态，否则按 `m_IsActive` 拒绝：客户端施放前查 `activeInHierarchy`，不满足就不施放（268D9CC、268D708）。当前模式自己的对象由切换激活，其他模式的对象被关闭（2BCBD0C、2BCBB70）；根对象出生即激活。能力自己的 `_selector` 须为空，否则施放时会再搜索一次（2694514）。空阵容不执行攻击，可缺少 Spine 动画或使用未支持的动画设置。非空阵容中，敌人的 `_combat` 不得为空，两个槽可引用不同能力，例如 `enemy_1003_ncbow_2` 移动时射击、被阻挡时近战。干员只从 `_attack` 施放，`_combat` 须为空或与 `_attack` 相同，否则另一个能力永远不会执行。
 
 **动画键。** 片长、OnAttack 时刻和枪口按动画键取，只检查能力实际播放的键，报错写明该键（如 `Combat.events`）。每个键须在 `_animations` 中恰有一行，不循环，速度为 1；`animName` 为空时取键名。片段须同长，每面一次 OnAttack 且不晚于片尾，发射投射物的还要枪口。状态改变时替换攻击动画的键另须无事件，见「动画事件」。能力播放自己的 `_animKey`，上下方向键须为空。空 `_animKey` 不播放动画（`0x306C66C`、`0x306B3BC`），除 EmptyAnimatedAbility 外，只在同一对象挂有 NoPreOneshotAnimation 的敌人上准入，它播放 `_animWithPre` 或 `_animNoPre`（`0x31121F8`–`0x31129A4`）；`enemy_1010_demon` 属于这种。损坏的 `_animations` 行只在单位播放该键时拒绝。事件和枪口的面须为敌人的 Default，或干员的 Front 与 Back，其他面不算。受击挂点在该单位的所有动画和朝向中须是同一个点。装配在一个单位的全部模式内按路径 ID 去重：两个槽或两个模式引用同一组件时只有一个能力或触发器，槽位只存下标（[ability.rs](../src/entity/ability.rs) 的 `AbilityId`、`TriggerId`、`Mode`）。部署高台另读 map_camera_views/summary.json 中小写 levelId 对应的 _debug.highlandHeight。
 
-**选敌。** 阶段范围格按部署方向旋转，与预制体圆形碰撞体测试重叠。三条规则取自导出的选择器：BlockedOrAdvancedSelector 先看阻挡列表，`_targetMotion` 为 1 时只选地面目标，SecondaryFilterAdvancedSelector 优先飞行目标。因此近战先打阻挡者且只打地面，远程不强取阻挡者；巡林者优先飞行目标，杜林的 AdvancedSelector 无此优先级。规则和搜索期限都归 `_attack` 的触发器（`Trigger`）。再按嘲讽、距出口估值桶、UID 比较。沿游标找下一移动检查点，按格子路径距离加后续路段和格内方向投影（2975568、2981F34）。先除以 FP(0.1f) 再向下取整；整数距离在桶边界处不能改成乘 10。未被阻挡的敌人只有 `_attack` 非空才按圆形范围选干员（`0x2B9DF58`），同嘲讽优先后部署者。
+**选敌。** 搜索只有一条路径：[select.rs](../src/engine/battle/select.rs) 的 `select`，干员和敌人共用。规则来自 `_attack` 的触发器（`Trigger`）所持的 `Selector`，加载时建好，之后不变。类、行动方式和顺序都读预制体，与投射物、伤害类型和施放者是不是干员无关：
 
-**目标资格。** 分两层。范围搜索、阻挡、施放效果和伤害都要求目标存活，即状态机在运行且 HP 大于 0（`valid_target`；27AEE6C、2A9A53C、2B802A4、2694700、27AA010）。范围搜索另对异阵营目标查 `isTargetFree`（`selectable`；2B212A8、2B25654、27B5118）：未落位、已消失，或带 TARGET_FREE、INVINCIBLE、INVISIBLE、TOWER_TARGET_FREE 之一的单位不能选；后两类条件本版不会出现。干员在 BORN 状态结束时才落位（2B70F14、2B711B0），敌人出生即落位（2B87538），因此射手看不到入场中的干员，而阻挡和近战不受此限：入场中的干员照样阻挡敌人、被它攻击和受伤。STUNNED 不在上述标志中，眩晕单位仍可被选中和命中。采集的 2,178 个范围候选中，状态有记录的 1,598 个全部符合：13 个处于状态 7 的干员均被拒，其余 1,585 个均通过，其中一个是眩晕的敌人。另 580 个是未记录状态的召唤物和装置，10 次被拒都在同一召唤物出生后的 30 帧内。
+| 规则 | 来源 |
+|---|---|
+| 先取阻挡列表 | 类为 BlockedOrAdvancedSelector（2AC5EC0）。敌人不阻挡任何单位，直接搜索。 |
+| 阵营 | `_targetSide` 须为 2，见「阵营资格」。 |
+| 行动方式 | `_targetMotion` 为 1 只选地面，3 为全部。干员算地面。 |
+| 飞行优先 | 类为 SecondaryFilterAdvancedSelector 且 `_secondaryFilter` 为 0（2B19C08）。有飞行目标时只在其中选。 |
+| 顺序 | `_postFilter` 须为 4，即仇恨从高到低。 |
+| 范围 | 选择器旁的范围组件：干员须为 AutoLoadBoxRange，用 `rangeId` 的格子，按部署方向旋转；敌人须为 CircleRange，用 `rangeRadius` 为半径。两者都与目标的圆形碰撞体测试重叠。 |
 
-**阵营资格。** 实际阵营与对象类型、`PlayerSide` 相互独立。范围选敌和移动中敌人的搜索按 `_targetSide = 2` 取施放者的对立阵营：友方选敌方，敌方选友方或中立，中立选敌方（ConvertSideType 2BF7634，表 9ED6DB0）；近战取阻挡列表时原生不复查此项（2AC5EC0、2B2608C）。阻挡资格另由阻挡者的 `blockSideMask` 决定，普通干员只含敌方（2B5C934），先于距离和容量检查（2BB29B8）。中立单位尚不准入。客户端 2.8.01 的 R8-2 原生录制确认了换算表、运行时阵营，以及平民在阻挡范围内被掩码拒绝、不进入干员的索敌候选；近战取阻挡列表不复查阵营只有静态依据。录制中远程敌人会攻击平民，而移动中敌人的搜索只枚举已部署干员，准入中立单位前须补上这类候选。
+因此近战先打阻挡者且只打地面，远程不强取阻挡者；巡林者优先飞行目标，杜林的 AdvancedSelector 无此优先级。候选是全部已登记的单位，按 UID 顺序；敌人只在 MOVE 且未被阻挡时搜索（2B9DF58）。
+
+仇恨取原生公式，`weight` 为其相反数，小者优先：
+
+| 目标 | 仇恨 |
+|---|---|
+| 敌人（2B7A124） | clamp(−距出口估值, ±1e8) + 嘲讽 × 1e8 |
+| 干员（2B65E74） | clamp(建造序号 + 建造时刻的秒数 × 1000, 0, 3e8) + 嘲讽 × 3e8 |
+
+建造序号是该干员在当帧的第几个（`s_buildCountInOneFrame`，26D938C 每帧清零，2B5F124 加一），因此嘲讽相同时后部署者优先。嘲讽为 0 的干员先于同嘲讽的中立敌人；嘲讽 1 的中立敌人先于嘲讽 0 的干员；嘲讽 1 的干员只让位于嘲讽 4 以上的中立敌人。距出口估值沿游标找下一移动检查点，按格子路径距离加后续路段和格内方向投影（2975568、2981F34）。
+
+比较（85EDA84）按两个 `weight` 的绝对值分三种：都小于 1,000,000 时，各除以 FP(0.1f) 向下取整再比较，整数距离在桶边界处不能改成乘 10；都大于时先比整数部分，相同再比余数的桶，嘲讽不为 0 的目标属于这种；其余直接比较。相等时 UID 小者优先（27C49B0）。
+
+准入的单位中建造序号没有近似。原生在嘲讽变化时用当时的序号重算干员仇恨（2B6A6BC），本版没有改变嘲讽的来源；加入后须重算，否则只影响同一帧部署的干员之间的先后。活动专用的仇恨偏移（27C5004）没有来源，不建模。以上公式中，嘲讽不为 0、干员与中立敌人同时在范围内两种情形只有静态依据和测试；嘲讽为 0 的情形由 23 份参考记录覆盖。
+
+没有模型的选择器和触发器字段取非中性值时按字段名拒绝。不检查的只有下列字段，因为原生只在另一字段非零时才读，而那个字段必须为 0：
+
+| 字段 | 前提 |
+|---|---|
+| `_abnormalFlag`、`_abnormalCombo` | `_ignoreTargetFree` 和 `_onlyIgnoreSomeOfTargetFreeCase`（2B256B0–C4） |
+| `_professionMask` | `_needProfessionMask` |
+| `_excludeAbnormalFlag` | `_excludeSomeAbnormalFlags`（2B25754–70） |
+| `_unitTypeMask` | `_checkUnitType`（2B25610–18） |
+| `_filterTag`、`_buffKey`、`_buffKeyPairs` | `_secondaryFilter`（2B19BE4） |
+
+`_maxTargetKey` 须为 `max_target`：它是黑板键，槽位黑板为空，数量因此取 `_maxNum`，即 1。范围组件的 `_useBlackboardRangeId`、`_extendable` 须为 0。`_scaleble` 非零时原生以 `rangeRadius` 乘碰撞体半径（2A9BBAC–C10），因此只接受 0 或半径为 1 的碰撞体；`rangeRadius` 为负时原生用碰撞体半径（2A9BB94–BA8），这里要求 `_attack` 非空的敌人有正的 `rangeRadius`。
+
+**目标资格。** 分两层。范围搜索、阻挡、施放效果和伤害都要求目标存活，即状态机在运行且 HP 大于 0（`valid_target`；27AEE6C、2A9A53C、2B802A4、2694700、27AA010）。范围搜索另对异阵营目标查 `isTargetFree`（`located`；2B212A8、2B25654、27B5118）：未落位、已消失，或带 TARGET_FREE、INVINCIBLE、INVISIBLE、TOWER_TARGET_FREE 之一的单位不能选；后两类条件本版不会出现。干员在 BORN 状态结束时才落位（2B70F14、2B711B0），敌人出生即落位（2B87538），因此射手看不到入场中的干员，而阻挡和近战不受此限：入场中的干员照样阻挡敌人、被它攻击和受伤。STUNNED 不在上述标志中，眩晕单位仍可被选中和命中。采集的 2,178 个范围候选中，状态有记录的 1,598 个全部符合：13 个处于状态 7 的干员均被拒，其余 1,585 个均通过，其中一个是眩晕的敌人。另 580 个是未记录状态的召唤物和装置，10 次被拒都在同一召唤物出生后的 30 帧内。
+
+**阵营资格。** 实际阵营与对象类型、`PlayerSide` 相互独立。所有搜索都按 `_targetSide = 2` 取施放者的对立阵营，不看目标的实现类型：友方选敌方，敌方选友方或中立，中立选敌方（ConvertSideType 2BF7634，表 9ED6DB0）；近战取阻挡列表时原生不复查此项（2AC5EC0、2B2608C）。阻挡资格另由阻挡者的 `blockSideMask` 决定，普通干员只含敌方（2B5C934），先于距离和容量检查（2BB29B8）。中立单位尚不准入。客户端 2.8.01 的 R8-2 原生录制确认了换算表、运行时阵营，以及平民在阻挡范围内被掩码拒绝、不进入干员的索敌候选；近战取阻挡列表不复查阵营只有静态依据。录制中远程敌人会攻击平民；这里的搜索同样会选中中立阵营的敌人对象。它在 30-p50 中优先平民是因为选择器带增益键，不是普通仇恨顺序。
 
 **时序。** [block.rs](../src/engine/battle/block.rs) 在干员自己的 P3 状态和冷却更新后搜索，部署次帧起每三次更新一次，含 BORN。地面距离平方 ≤ f32 位型 3efffebd，按 floor(FP(d²)/FP.EN3) 再按 UID 升序，跳过装不下的候选。体积来自非负 blockVolume，否则用预制体值。等桶及混合体积只有静态依据和测试（2B010A8、2B8690C）。注册后按最小间距 0.5 和碰撞偏移确定落点，P1 在 FP(0.2f) 内插值。敌人 MOVE 在自己的 P3 进入 COMBAT，保留速度、继续更新游标。撤退在 P5 清列表；已施放的敌人等结束才恢复移动。
 

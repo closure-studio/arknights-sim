@@ -1,6 +1,6 @@
 use super::*;
 use crate::engine::{InstanceId, Panel};
-use crate::entity::{BattleSide, Search, TriggerId};
+use crate::entity::{BattleSide, Character, Order, Reach, Rules, Selector, TargetSide, TriggerId};
 use crate::stage::level::{Action, ActionKind, Fragment};
 use crate::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData};
 use std::path::Path;
@@ -217,30 +217,279 @@ fn operators_ignore_non_enemy_decoys_and_block_and_attack_the_enemy() {
     }
 }
 
+/// The plain selector of an enemy shooter.
+fn circle(radius: f32) -> Selector {
+    Selector {
+        rules: Rules {
+            blocked_first: false,
+            side: TargetSide::Opposite,
+            ground_only: true,
+            air_first: false,
+            order: Order::Hatred,
+        },
+        reach: Reach::Circle(radius),
+    }
+}
+
+/// Both enemies only have a Combat slot; this puts its ability in the Attack slot too.
+fn arm(run: &mut Run) {
+    for spec in &mut run.enemies {
+        let combat = spec.combat.as_mut().unwrap();
+        combat.triggers.push(circle(1.5));
+        let mode = combat.modes[0].slots.as_mut().unwrap();
+        mode.attack = mode.combat.map(|ability| (ability, TriggerId(0)));
+        spec.panel.0[Panel::HP] = Fp::from(100_000).raw_value();
+    }
+    run.squad[0].panel.0[Panel::HP] = Fp::from(100_000).raw_value();
+}
+
 #[test]
-fn moving_unit_attacks_operators_only_from_the_opposite_side() {
-    for (side, attacks) in [(BattleSide::Enemy, true), (BattleSide::Neutral, false)] {
-        let mut run = load(&[(RANGED, RANGED_TILE)], &[(1, 0, 1)], side);
-        for spec in &mut run.enemies {
-            // Both only have a Combat slot; put its ability in the Attack slot too.
-            let combat = spec.combat.as_mut().unwrap();
-            combat.triggers.push(Search {
-                blocked_first: false,
-                ground_only: true,
-                air_first: false,
-            });
-            let mode = combat.modes[0].slots.as_mut().unwrap();
-            mode.attack = mode.combat.map(|ability| (ability, TriggerId(0)));
-            spec.radius = Some(1.5);
-            spec.panel.0[Panel::HP] = Fp::from(100_000).raw_value();
-        }
-        run.squad[0].panel.0[Panel::HP] = Fp::from(100_000).raw_value();
+fn a_moving_unit_attacks_whatever_stands_on_the_opposite_side() {
+    // Without an operator until long after both have left, and with one beside the route.
+    for (side, deployed) in [
+        (BattleSide::Neutral, 5000),
+        (BattleSide::Enemy, 5000),
+        (BattleSide::Neutral, 1),
+        (BattleSide::Enemy, 1),
+    ] {
+        let mut run = load(&[(RANGED, RANGED_TILE)], &[(deployed, 0, 1)], side);
+        arm(&mut run);
         let mut battle = start(run);
         advance_until(&mut battle, |b| find(b, ENEMY).is_some());
         let [decoy, enemy] = [DECOY, ENEMY].map(|k| battle.instance_uid(find(&battle, k).unwrap()));
+        let operator = battle.game().unwrap().deployed().next();
+        let operator = operator.map(|id| battle.instance_uid(id));
+        assert_eq!(operator.is_some(), deployed == 1);
         advance_until(&mut battle, |b| leaked(b, decoy) && leaked(b, enemy));
-        assert_eq!(!targets(&battle, decoy).is_empty(), attacks, "{side:?}");
-        assert!(!targets(&battle, enemy).is_empty(), "{side:?}");
+        let seen = |source| {
+            let mut targets = targets(&battle, source);
+            targets.sort();
+            targets.dedup();
+            targets
+        };
+        let operator: Vec<_> = operator.into_iter().collect();
+        // A neutral unit does not attack the operator, and its taunt of 1 beats that of 0.
+        let (by_decoy, by_enemy) = match side {
+            BattleSide::Neutral => (vec![enemy], vec![decoy]),
+            _ => (operator.clone(), operator),
+        };
+        assert_eq!(seen(decoy), by_decoy, "{side:?} {deployed}");
+        assert_eq!(
+            seen(enemy)[..by_enemy.len()],
+            by_enemy,
+            "{side:?} {deployed}"
+        );
+        let hit = |e: &Event| matches!(e, Event::Damage { uid, source, .. } if (*uid, *source) == (decoy, enemy));
+        assert_eq!(events(&battle).any(hit), side == BattleSide::Neutral);
+    }
+}
+
+#[test]
+fn a_side_written_mid_battle_keeps_uid_and_order_and_steers_the_next_search() {
+    let mut run = load(
+        &[(RANGED, RANGED_TILE)],
+        &[(5000, 0, 1)],
+        BattleSide::Neutral,
+    );
+    arm(&mut run);
+    let mut battle = start(run);
+    advance_until(&mut battle, |b| find(b, ENEMY).is_some());
+    let [decoy, enemy] = [DECOY, ENEMY].map(|k| find(&battle, k).unwrap());
+    let [decoy_uid, source] = [decoy, enemy].map(|id| battle.instance_uid(id));
+    advance_until(&mut battle, |b| targets(b, source).len() == 2);
+    let order = |b: &BattleController| b.units().map(|(id, _)| id).collect::<Vec<_>>();
+    let before = order(&battle);
+    battle.unit_mut(decoy).side = BattleSide::Enemy;
+    assert_eq!(
+        (order(&battle), battle.instance_uid(decoy)),
+        (before, decoy_uid)
+    );
+    let mut other = battle.clone();
+    advance_until(&mut battle, |b| leaked(b, decoy_uid));
+    assert_eq!(targets(&battle, source), [decoy_uid; 2]);
+    // Back on the other side it is found again.
+    other.unit_mut(decoy).side = BattleSide::Ally;
+    advance_until(&mut other, |b| targets(b, source).len() == 3);
+}
+
+/// Two operators, the decoy and the enemy, all present and on the field, with taunt 0.
+fn four() -> (BattleController, [InstanceId; 2], [InstanceId; 2]) {
+    let run = mixed(BattleSide::Neutral);
+    let mut battle = start(run);
+    uids(&mut battle);
+    advance_until(&mut battle, |b| b.fixed_frame_cnt() == 40);
+    let ids: Vec<_> = battle.game().unwrap().deployed().collect();
+    let enemies = [DECOY, ENEMY].map(|key| find(&battle, key).unwrap());
+    for id in [ids[0], ids[1], enemies[0], enemies[1]] {
+        set_taunt(&mut battle, id, 0);
+    }
+    (battle, [ids[0], ids[1]], enemies)
+}
+
+fn set_taunt(battle: &mut BattleController, id: InstanceId, taunt: i32) {
+    battle.unit_mut(id).panel.0[Panel::TAUNT] = Fp::from(taunt).raw_value();
+}
+
+#[test]
+fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
+    use BattleSide::{Ally, Enemy, Neutral};
+    let (battle, [operator, other], [decoy, enemy]) = four();
+    // ConvertSideType, table 9ED6DB0.
+    for (source, opposed) in [
+        (Ally, [false, true, false]),
+        (Enemy, [true, false, true]),
+        (Neutral, [false, true, false]),
+    ] {
+        for (side, admitted) in [Ally, Enemy, Neutral].into_iter().zip(opposed) {
+            for target in [operator, enemy] {
+                let mut b = battle.clone();
+                for id in [operator, other, enemy] {
+                    b.unit_mut(id).hp = Fp::from(i32::from(id == target));
+                }
+                b.unit_mut(decoy).side = source;
+                b.unit_mut(target).side = side;
+                let found = b.select(decoy, &circle(100.));
+                assert_eq!(found, admitted.then_some(target), "{source:?} {side:?}");
+            }
+        }
+    }
+
+    // The circle must touch the body.
+    let mut b = battle.clone();
+    for id in [other, decoy] {
+        b.unit_mut(id).hp = Fp::from(0);
+    }
+    let ((x, y), (c, r)) = (
+        b.enemy(enemy).map_position(),
+        b.character(operator).tile.center(),
+    );
+    let gap = (x - c).hypot(y - r) - b.unit(operator).body.unwrap().radius;
+    assert_eq!(b.select(enemy, &circle(gap + 0.001)), Some(operator));
+    assert_eq!(b.select(enemy, &circle(gap - 0.001)), None);
+
+    let mut b = battle.clone();
+    for id in [operator, other] {
+        b.unit_mut(id).hp = Fp::from(0);
+    }
+    assert_eq!(b.select(enemy, &circle(100.)), Some(decoy));
+    b.enemy_mut(decoy).ground = false;
+    assert_eq!(b.select(enemy, &circle(100.)), None);
+    let mut all = circle(100.);
+    all.rules.ground_only = false;
+    assert_eq!(b.select(enemy, &all), Some(decoy));
+
+    // Only the class decides whether flyers come first.
+    b.unit_mut(decoy).side = Enemy;
+    b.unit_mut(operator).hp = Fp::from(1);
+    set_taunt(&mut b, enemy, 1);
+    let all = Selector {
+        reach: Reach::Tiles(
+            (-9..=9)
+                .flat_map(|i| (-9..=9).map(move |j| (i as f32, j as f32)))
+                .collect(),
+        ),
+        ..all
+    };
+    assert_eq!(b.select(operator, &all), Some(enemy));
+    let mut air = all;
+    air.rules.air_first = true;
+    assert_eq!(b.select(operator, &air), Some(decoy));
+}
+
+#[test]
+fn hatred_decides_with_the_native_weights() {
+    let (mut b, [first, second], [decoy, enemy]) = four();
+    let pick = |b: &BattleController| b.select(enemy, &circle(100.));
+    // Built in F1 and F2: 1000 per second and 1 for the count, which starts again.
+    let time = Fp::from_raw(b.character(first).built_hatred.raw_value());
+    assert_eq!(time, Fp::from(1) + FIXED_DELTA_TIME_FP * Fp::from(1000));
+    let time = FIXED_DELTA_TIME_FP + FIXED_DELTA_TIME_FP;
+    let built = b.character(second).built_hatred;
+    assert_eq!(built, Fp::from(1) + time * Fp::from(1000));
+
+    // -(count + 1000 t) is below any distance to the exit; of two operators the later one leads.
+    assert_eq!(pick(&b), Some(second));
+    set_taunt(&mut b, first, 1);
+    assert_eq!(pick(&b), Some(first));
+    set_taunt(&mut b, first, 0);
+    // An enemy gets 1e8 for a level, an operator 3e8.
+    for (operator, neutral, expected) in
+        [(0, 1, decoy), (1, 2, second), (1, 3, second), (1, 4, decoy)]
+    {
+        set_taunt(&mut b, second, operator);
+        set_taunt(&mut b, decoy, neutral);
+        assert_eq!(pick(&b), Some(expected), "{operator} {neutral}");
+    }
+    // Equal weights leave the lower UID, also of operators.
+    set_taunt(&mut b, decoy, 0);
+    set_taunt(&mut b, second, 0);
+    b.character_mut(second).built_hatred = b.character(first).built_hatred;
+    assert_eq!(pick(&b), Some(first));
+    // 300000 s after the start the cap is reached.
+    let late = Character::built_hatred(1, Fp::from(300_000));
+    assert_eq!(late, Fp::from(300_000_000));
+}
+
+#[test]
+fn operators_built_in_one_frame_count_up() {
+    let mut run = mixed(BattleSide::Enemy);
+    run.operations[1].stamp = run.operations[0].stamp;
+    let mut battle = start(run);
+    advance_until(&mut battle, |b| b.game().unwrap().deployed().count() == 2);
+    assert_eq!(battle.fixed_frame_cnt(), 1);
+    let ids = battle.game().unwrap().deployed();
+    let hatred: Vec<_> = ids.map(|id| battle.character(id).hatred()).collect();
+    assert_eq!(hatred[1] - hatred[0], Fp::from(1));
+}
+
+#[test]
+fn of_two_enemies_in_one_step_of_distance_the_older_comes_first() {
+    let mut run = mixed(BattleSide::Enemy);
+    let decoy_index = template(&run, DECOY);
+    run.enemies[decoy_index].panel.0[Panel::TAUNT] = 0;
+    // It overtakes the decoy before they reach an operator.
+    run.stage.enemies.get_mut(ENEMY).unwrap().0.move_speed = 1.5;
+    run.operations.truncate(0);
+    let mut battle = start(run);
+    advance_until(&mut battle, |b| find(b, ENEMY).is_some());
+    let [decoy, enemy] = [DECOY, ENEMY].map(|k| find(&battle, k).unwrap());
+    let mut searcher = battle.clone();
+    let distance = |b: &BattleController, id| {
+        let stage = b.game().unwrap().stage();
+        -b.enemy(id).hatred(stage).as_float()
+    };
+    let mut nearer = Vec::new();
+    while nearer.last() != Some(&enemy) {
+        battle.on_tick(|_, _| {});
+        searcher.clone_from(&battle);
+        if distance(&battle, enemy) < distance(&battle, decoy) {
+            // A neutral bystander searches: the second decoy has not come yet.
+            let source = searcher.allocate(PlayerSide::Default, None);
+            let mut unit = searcher.enemy(decoy).clone();
+            unit.unit.side = BattleSide::Neutral;
+            searcher.born_enemy(source, unit);
+            nearer.push(searcher.select(source, &circle(100.)).unwrap());
+        }
+    }
+    assert!(nearer.len() > 1 && nearer[..nearer.len() - 1].iter().all(|&id| id == decoy));
+}
+
+#[test]
+fn searches_draw_no_random_numbers() {
+    let mut battle = start(mixed(BattleSide::Enemy));
+    let (_, operators) = uids(&mut battle);
+    let mut drawn = battle.game().unwrap().map_random.clone();
+    advance_until(&mut battle, |b| {
+        operators.iter().all(|&op| targets(b, op).len() > 3)
+    });
+    let game = battle.game.as_mut().unwrap();
+    assert_eq!(
+        game.map_random.range_float(0., 1.),
+        drawn.range_float(0., 1.)
+    );
+    for random in [&mut battle.random_imp, &mut battle.random_trivial] {
+        let mut fresh = LegacyRandom::new(0);
+        assert_eq!(random.range_float(0., 1.), fresh.range_float(0., 1.));
     }
 }
 

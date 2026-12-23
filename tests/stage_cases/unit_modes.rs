@@ -1,6 +1,7 @@
 use crate::common::{
     CUT, DB, ID, LEVEL, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SLIME, export, replay,
 };
+use crate::modes::copy;
 use arknights_sim::stage::{
     Ability, GameData, GridPosition, Input, LoadError, Member, Operation, PrefabData,
     ReferenceError, ReferenceProblem, Run, UnitMode, UnitRef,
@@ -630,9 +631,10 @@ fn an_enemy_no_stage_admits_is_unsupported_in_every_mode() {
 #[test]
 fn an_operator_with_two_different_slots_is_rejected() {
     let mut r = record("character", BUBBLE);
-    let slot = |mode: &UnitMode| json!([0, mode.attack.as_ref().unwrap().path_id]);
-    let [attack, combat] = [0, 1].map(|i| slot(&PREFABS.modes(BUBBLE).unwrap()[i]));
-    assert_ne!(attack, combat);
+    let id = |mode: &UnitMode| mode.attack.as_ref().unwrap().path_id;
+    let [attack, other] = [0, 1].map(|i| id(&PREFABS.modes(BUBBLE).unwrap()[i]));
+    copy(&mut r, attack, 1);
+    let [attack, combat, other] = [attack, 1, other].map(|id| json!([0, id]));
     let load = |r: &Value| {
         let (_root, data) = edited(&[SLIME, SABER], "character", BUBBLE, r);
         let input = squad(BUBBLE, GROUND, 30);
@@ -644,6 +646,11 @@ fn an_operator_with_two_different_slots_is_rejected() {
     let error = load(&r).err().unwrap();
     let expected =
         format!("{BUBBLE}._combat {combat} and _attack {attack}: require an empty _combat");
+    assert!(error.contains(&expected), "{error}");
+    // The object of the second mode is off while the first one is current (2BCBB70).
+    *field(mode0(&mut r), "_combat") = other;
+    let error = load(&r).err().unwrap();
+    let expected = format!("{BUBBLE}._modes[0]._combat.m_IsActive: require an active GameObject");
     assert!(error.contains(&expected), "{error}");
 }
 

@@ -3,7 +3,7 @@ use crate::engine::{
     EnemyState, Fp, InstanceId, ObjectPtr, Panel, Routine, Step, wait_for_fixed_seconds_fp,
     wait_while_for_fixed_seconds_fp,
 };
-use crate::entity::{Ability, AbilityId, Cast, Character, Hit, Playback, Playing, Search};
+use crate::entity::{Ability, AbilityId, Cast, Character, Hit, Playback, Playing, TriggerId};
 use crate::trace::Event;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -50,7 +50,10 @@ impl BattleController {
     }
     pub(in crate::engine) fn tick_enemy(&mut self, id: InstanceId) {
         let uid = self.instance_uid(id);
-        let attack = self.attack_from_move(id);
+        let e = self.enemy(id);
+        let searches = e.state() == Some(EnemyState::Move) && e.blocker.is_none();
+        let attack = searches.then(|| self.find_attack(id)).flatten();
+        let attack = attack.and_then(|(ability, target)| Some((ability, target?)));
         let dt = self.delta_play_time_fp();
         let (stage, enemy) = self.stage_and_enemy(id);
         let sample = enemy.on_tick(stage, dt, attack.is_some());
@@ -93,80 +96,14 @@ impl BattleController {
             unit.abilities[ability.0].tick(frame, dt);
         }
     }
-    /// MOVE uses the Attack slot, if there is one: AttackWrapper.get_isValid 2B9DF58.
-    fn attack_from_move(&mut self, id: InstanceId) -> Option<(AbilityId, InstanceId)> {
+    /// The Attack slot, if its ability is ready (AttackWrapper.get_isValid 2B9DF58), with the target
+    /// that its trigger finds.
+    fn find_attack(&mut self, id: InstanceId) -> Option<(AbilityId, Option<InstanceId>)> {
         let frame = self.fixed_frame_cnt();
-        let e = self.enemy_mut(id);
-        let radius = e.radius?;
-        if e.state() != Some(EnemyState::Move) || e.blocker.is_some() {
-            return None;
-        }
-        let (x, y) = e.map_position();
-        let side = e.unit.side;
-        let (ability, search) = e.unit.poll_attack(frame)?;
-        search?;
-        self.game()
-            .unwrap()
-            .deployed()
-            .filter(|&target| {
-                let c = self.character(target);
-                self.selectable(side, target)
-                    && crate::math::within(
-                        c.tile.center(),
-                        (x, y),
-                        radius + c.unit.body.unwrap().radius,
-                    )
-            })
-            .max_by_key(|&id| (self.unit(id).panel.0[Panel::TAUNT], self.instance_uid(id)))
-            .map(|target| (ability, target))
-    }
-    fn select(&self, id: InstanceId, search: Search) -> Option<InstanceId> {
-        let c = self.character(id);
-        // Native takes blocked enemies without re-checking the target side (2AC5EC0, 2B2608C).
-        if let Some(&enemy) = c.blocked.first().filter(|_| search.blocked_first) {
-            return Some(enemy);
-        }
-        let range = &self.game().unwrap().run.squad[c.card].range;
-        let (x, y) = c.tile.center();
-        let stage = self.game().unwrap().stage();
-        self.enemies()
-            .filter_map(|(id, e)| {
-                if !self.selectable(c.unit.side, id) || (search.ground_only && !e.ground) {
-                    return None;
-                }
-                let (a, b) = e.map_position();
-                let (dx, dy) = (a - x, b - y);
-                let (col, row) = match c.direction {
-                    0 => (dy, -dx),
-                    1 => (dx, dy),
-                    2 => (-dy, dx),
-                    3 => (-dx, -dy),
-                    _ => unreachable!(),
-                };
-                range
-                    .iter()
-                    .any(|&(i, j)| {
-                        let a = ((i - col).abs() - 0.5).max(0.);
-                        let b = ((j - row).abs() - 0.5).max(0.);
-                        // Box2D polygon skin expands each box by twice linearSlop.
-                        let r = e.unit.body.unwrap().radius + 0.01;
-                        a * a + b * b <= r * r
-                    })
-                    .then(|| {
-                        (
-                            (
-                                search.air_first && e.ground,
-                                std::cmp::Reverse(e.unit.panel.0[Panel::TAUNT]),
-                                (Fp::from_float(e.distance_to_exit(stage)) / Fp::from_float(0.1))
-                                    .as_int(),
-                                self.instance_uid(id),
-                            ),
-                            id,
-                        )
-                    })
-            })
-            .min_by_key(|&(key, _)| key)
-            .map(|(_, id)| id)
+        let (ability, trigger) = self.unit_mut(id).poll_attack(frame)?;
+        let selector = |t: TriggerId| &self.unit(id).triggers[t.0].selector;
+        let target = trigger.and_then(|t| self.select(id, selector(t)));
+        Some((ability, target))
     }
     /// The state picks a ready ability and its target: an enemy in COMBAT the Combat slot and its
     /// blocker, an operator the Attack slot and the search of its trigger. `entered` marks the tick
@@ -186,11 +123,9 @@ impl BattleController {
             let target = e.blocker;
             (ability, target, target.is_none().then(|| e.resume_move()))
         } else {
-            let frame = self.fixed_frame_cnt();
-            let Some((ability, search)) = self.unit_mut(id).poll_attack(frame) else {
+            let Some((ability, target)) = self.find_attack(id) else {
                 return;
             };
-            let target = search.and_then(|search| self.select(id, search));
             let change = self.character_mut(id).engage(target.is_some());
             (ability, target, change)
         };

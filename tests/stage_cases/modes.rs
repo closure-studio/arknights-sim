@@ -37,7 +37,7 @@ fn add(record: &mut Value, mut component: Value, id: i64, owner: i64) {
 }
 
 /// Adds a copy of the component `from` as `id` beside it.
-fn copy(record: &mut Value, from: i64, id: i64) {
+pub(super) fn copy(record: &mut Value, from: i64, id: i64) {
     let mut component = object(record, from).clone();
     let owner = field(&mut component, "m_GameObject")[1].as_i64().unwrap();
     add(record, component, id, owner);
@@ -86,7 +86,7 @@ fn switch(b: &mut BattleController, uid: u32, mode: usize) -> bool {
     b.switch_mode(id, mode).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// `character` with a second mode: the attack, trigger and selector of Spot.
+/// `character` with a second mode: the attack, trigger, selector and range of Spot.
 fn with_melee(character: &str, edit: impl Fn(&mut Value)) -> (Root, PrefabData) {
     let mut r = record("character", character);
     // A trigger takes the first selector on its own GameObject; the attack's has none.
@@ -100,6 +100,7 @@ fn with_melee(character: &str, edit: impl Fn(&mut Value)) -> (Root, PrefabData) 
         (MELEE, COPIES[1]),
         ("Torappu.Battle.SelectorTrigger", COPIES[2]),
         ("Torappu.Battle.BlockedOrAdvancedSelector", 4),
+        ("Torappu.Battle.AutoLoadBoxRange", 5),
     ] {
         let mut objects = spot.as_array().unwrap().iter();
         let component = objects.find(|o| o[1] == class).unwrap();

@@ -38,6 +38,8 @@ pub(super) struct Player {
     cards: Vec<Card>,
     next: usize,
     retry: Vec<Request>,
+    /// BattleController.s_buildCountInOneFrame.
+    built: i32,
 }
 
 impl Player {
@@ -56,6 +58,7 @@ impl Player {
                 .collect(),
             next: 0,
             retry: Vec::new(),
+            built: 0,
         }
     }
 }
@@ -153,7 +156,10 @@ impl BattleController {
 
     pub(in crate::engine) fn replay_operations(&mut self) {
         let now = self.fixed_play_time() + Fp::from_raw(super::FIXED_DELTA_TIME_FP.raw_value() / 2);
-        let mut pending = std::mem::take(&mut self.running_game().player.retry);
+        let player = &mut self.running_game().player;
+        // OnTick 26D938C.
+        player.built = 0;
+        let mut pending = std::mem::take(&mut player.retry);
 
         loop {
             let g = self.running_game();
@@ -241,6 +247,8 @@ impl BattleController {
         let born_remaining = op.born;
         let combat = op.combat.clone();
         let card = op.member.card;
+        g.player.built += 1;
+        let count = g.player.built;
         let preset = tracing.then(|| op.member.character.clone());
         let id = self.allocate(PlayerSide::Default, None);
         let uid = self.instance_uid(id);
@@ -250,6 +258,7 @@ impl BattleController {
         let mut character = Character {
             unit,
             card: i,
+            built_hatred: Character::built_hatred(count, self.fixed_play_time()),
             tile,
             direction,
             face_to: Default::default(),

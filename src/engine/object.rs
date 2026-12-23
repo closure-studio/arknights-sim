@@ -225,13 +225,6 @@ impl BattleController {
             Payload::Plain(_) | Payload::Projectile(_) => false,
         }
     }
-    /// What a range search asks on top (2B25538): the opposite side and `isTargetFree` 27B5118,
-    /// which hides a unit until OnLocate. Enemies are located at birth (2B87424).
-    pub(super) fn selectable(&self, source: BattleSide, target: InstanceId) -> bool {
-        source.opposes(self.unit(target).side)
-            && self.valid_target(target)
-            && (self.is_enemy(target) || self.character(target).located())
-    }
     pub(super) fn is_enemy(&self, id: InstanceId) -> bool {
         matches!(
             self.object_manager.instances[id.0].payload,
@@ -291,6 +284,19 @@ impl BattleController {
             });
             battle.object_manager.instances[id.0].payload = Payload::Enemy(enemy);
         });
+    }
+
+    /// Every registered unit in UID order, whatever its type and side.
+    pub(super) fn units(&self) -> impl Iterator<Item = (InstanceId, &Unit)> + '_ {
+        let manager = &self.object_manager;
+        manager
+            .objects
+            .iter()
+            .filter_map(|&id| match &manager.instances[id.0].payload {
+                Payload::Plain(_) | Payload::Projectile(_) => None,
+                Payload::Character(c) => Some((id, &c.unit)),
+                Payload::Enemy(e) => Some((id, &e.unit)),
+            })
     }
 
     pub fn enemies(&self) -> impl Iterator<Item = (InstanceId, &Enemy)> + '_ {

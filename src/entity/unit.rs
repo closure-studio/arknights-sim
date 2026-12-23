@@ -1,4 +1,6 @@
-use super::ability::{Ability, AbilityData, AbilityId, Mode, Playing, Search, Trigger};
+use super::ability::{
+    Ability, AbilityData, AbilityId, Mode, Playing, Selector, Trigger, TriggerId,
+};
 use crate::engine::{Fp, InstanceId, PlayerSide};
 use crate::math::{EPS, Vec2, norm};
 use crate::stage::LoadError;
@@ -60,7 +62,7 @@ pub(crate) struct Combat {
     pub body: Body,
     /// One per distinct path ID over all modes, which refer to them by index.
     pub abilities: Vec<AbilityData>,
-    pub triggers: Vec<Search>,
+    pub triggers: Vec<Selector>,
     pub modes: Vec<ModeEntry>,
     /// The side its graphic faces until it is turned.
     pub left: bool,
@@ -87,15 +89,6 @@ pub(crate) enum BattleSide {
     Ally,
     Enemy,
     Neutral,
-}
-impl BattleSide {
-    /// The opposite-side selector `_targetSide = 2`: ConvertSideType 2BF7634, table 9ED6DB0.
-    pub fn opposes(self, target: Self) -> bool {
-        match self {
-            Self::Ally | Self::Neutral => target == Self::Enemy,
-            Self::Enemy => target != Self::Enemy,
-        }
-    }
 }
 #[derive(Clone)]
 pub(crate) struct Unit {
@@ -153,8 +146,8 @@ impl Unit {
             }
         };
         let abilities = abilities.into_iter();
-        let trigger = |search| Trigger {
-            search,
+        let trigger = |selector| Trigger {
+            selector,
             next_search: 0,
         };
         Self {
@@ -196,17 +189,20 @@ impl Unit {
             self.abilities[ability.0].cooldown = Fp::from(0);
         }
     }
-    /// The Attack slot, if its ability is ready, with its search. There is none while the trigger
-    /// is not due (2B47110-18), nor for a stunned unit, which leaves the trigger alone (2B67A04,
+    /// The Attack slot, if its ability is ready, with its trigger if that searches now. It does not
+    /// while it is not due (2B47110-18), nor for a stunned unit, which leaves it alone (2B67A04,
     /// 2B9DF58).
-    pub fn poll_attack(&mut self, frame: u32) -> Option<(AbilityId, Option<Search>)> {
+    pub fn poll_attack(&mut self, frame: u32) -> Option<(AbilityId, Option<TriggerId>)> {
         let (ability, trigger) = self.slots().attack?;
         if !self.abilities[ability.0].ready() {
             return None;
         }
-        let trigger = &mut self.triggers[trigger.0];
-        let searches = !self.stunned && trigger.due(frame);
-        Some((ability, searches.then_some(trigger.search)))
+        let searches = !self.stunned && self.triggers[trigger.0].due(frame);
+        Some((ability, searches.then_some(trigger)))
+    }
+    /// Entity.tauntLevel 27B49F0.
+    pub fn taunt(&self) -> i32 {
+        Fp::from_raw(self.panel.0[Panel::TAUNT]).round().as_int()
     }
 }
 
@@ -214,6 +210,8 @@ impl Unit {
 pub(crate) struct Character {
     pub unit: Unit,
     pub card: usize,
+    /// Its hatred without taunt, fixed when it is built.
+    pub built_hatred: Fp,
     pub tile: crate::stage::GridPosition,
     pub direction: u8,
     /// Entity.faceTo +8C, where it was last told to look.
@@ -249,6 +247,16 @@ fn parse_direction(to: Vec2, sideways: f32) -> u8 {
 impl Character {
     pub(crate) const STUN: i32 = Action::Stun as i32;
     pub(crate) const DEAD: i32 = 6;
+
+    /// Character.UpdateHatred 2B65E74, constants 2B6FD9C-CC: a later one has more, and each taunt
+    /// level outweighs that. `count` is how many were built in this frame up to this one.
+    pub fn built_hatred(count: i32, time: Fp) -> Fp {
+        (Fp::from(count) + time * Fp::from(1000)).clamp(Fp::from(0), Self::TAUNT_GAP)
+    }
+    const TAUNT_GAP: Fp = Fp::from_float(3e8);
+    pub fn hatred(&self) -> Fp {
+        self.built_hatred + Fp::from(self.unit.taunt()) * Self::TAUNT_GAP
+    }
 
     /// The state poll. BORN ends in STUN when the flag is set (2B71154); clearing leads to IDLE.
     pub fn tick(&mut self, dt: Fp) -> Option<(i32, i32)> {
@@ -324,21 +332,6 @@ impl Character {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn opposite_side_matches_the_native_table() {
-        use BattleSide::{Ally, Enemy, Neutral};
-        for (source, opposed) in [
-            (Ally, [false, true, false]),
-            (Enemy, [true, false, true]),
-            (Neutral, [false, true, false]),
-        ] {
-            assert_eq!(
-                [Ally, Enemy, Neutral].map(|target| source.opposes(target)),
-                opposed,
-                "{source:?}"
-            );
-        }
-    }
     #[test]
     fn hp_zero_uses_strict_epsilon() {
         let mut u = Unit::new(

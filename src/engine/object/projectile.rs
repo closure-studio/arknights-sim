@@ -99,7 +99,7 @@ impl Projectile {
     }
 }
 impl BattleController {
-    fn root_position(&self, id: InstanceId) -> [f32; 3] {
+    pub(in crate::engine) fn root_position(&self, id: InstanceId) -> [f32; 3] {
         if self.is_enemy(id) {
             let (x, y) = self.enemy(id).map_position();
             [x, y, 0.]
