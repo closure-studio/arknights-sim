@@ -471,8 +471,8 @@ fn a_replacement_row_or_prefab_that_no_battle_executes_is_refused_by_its_field()
 }
 
 /// An end animation can start before the event of the attack once a buff changes the attack time, which
-/// `add_buff` refuses. No buff of a skill can do that: an operator with one does not load, whether the
-/// attack is that of a mode or of its skill.
+/// `add_buff` refuses. No buff of a skill can do that: an operator does not load if his skill uses a
+/// mode with one or has one itself.
 #[test]
 fn an_end_animation_after_the_attack_of_an_operator_is_refused() {
     let ends = |record, class| no_pre(record, class, ["Attack", "Attack", "Idle"]);

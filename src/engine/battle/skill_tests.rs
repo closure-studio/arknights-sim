@@ -620,8 +620,9 @@ fn launches(b: &BattleController, uid: u32, frame: u32) -> Vec<(u32, &str)> {
         .collect()
 }
 
-/// The SP of an operator, the cost and the cards all stand still in a frame of an inactive player
-/// (29D63F4, 26D94EC, 26D9560). Static evidence only: no capture has one.
+/// The timers of the SP, the cost and the cards stand still in a frame of an inactive player (29D63F4,
+/// 26D94EC, 26D9560). What an event or an operation changes still changes. Static evidence only: no
+/// capture has one.
 #[test]
 fn an_inactive_player_gets_neither_cost_nor_sp() {
     let mut input = input(&[(SPOT, 150, (2, 2), 1), ("char_503_rang", 361, (1, 2), 1)]);

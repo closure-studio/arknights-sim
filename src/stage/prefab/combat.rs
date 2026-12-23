@@ -292,8 +292,8 @@ impl Play {
                 cap: own_cap,
             }));
         };
-        // No operator has an end animation then, so the buff of its skill may change the attack time,
-        // which `add_buff` refuses with one.
+        // No operator casts with an end animation then, so the buff of its skill may change the attack
+        // time, which `add_buff` refuses with one.
         if character || behaviours.next().is_some() {
             return Err((
                 "NoPreOneshotAnimation",
