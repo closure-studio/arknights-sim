@@ -1,5 +1,5 @@
-use super::Panel;
 use super::ability::{Ability, Replacement};
+use super::{Buff, Panel};
 use crate::engine::{CoroutineId, Fp, Timer};
 use crate::stage::{BuffCast, SpConfig, SpSource};
 
@@ -20,7 +20,7 @@ pub(crate) struct Skill {
 /// The ability of a skill, by the class of the skill.
 #[derive(Clone)]
 pub(crate) enum Casting {
-    Buff(BuffCasting),
+    Buff(Box<BuffCasting>),
     /// One of the abilities of the unit.
     Attack(Replacement),
 }
@@ -29,6 +29,10 @@ pub(crate) enum Casting {
 #[derive(Clone)]
 pub(crate) struct BuffCasting {
     pub config: BuffCast,
+    /// What BuffAfterAffecting puts on the operator after the effect of each cast.
+    pub after: Option<Buff>,
+    /// That of the last cast, until it comes (3118B08, +29).
+    pending: Option<Buff>,
     /// What is left of the effect. It is the timer of the ability, which the cast starts with the
     /// lifetime of the buff (268DEDC); the end of the buff does not touch it.
     pub effect: Fp,
@@ -37,6 +41,20 @@ pub(crate) struct BuffCasting {
 }
 
 impl BuffCasting {
+    pub fn new(config: BuffCast, after: Option<Buff>) -> Self {
+        Self {
+            config,
+            after,
+            pending: None,
+            effect: Fp::from(0),
+            routine: None,
+        }
+    }
+    /// Whether a buff of the skill has this key.
+    pub fn uses(&self, key: &str) -> bool {
+        let mut buffs = std::iter::once(&self.config.buff).chain(&self.after);
+        buffs.any(|buff| buff.key == key)
+    }
     /// ActiveBuffAbility.get_isAffecting 303B484. While it does, it is not ready (2688E94).
     pub fn affects(&self) -> bool {
         self.routine.is_some() || !self.effect.near(Fp::from(0))
@@ -46,6 +64,8 @@ impl BuffCasting {
         let lifetime = self.config.buff.lifetime;
         self.effect = lifetime.expect("the buff of a skill has a lifetime");
         self.routine = Some(routine);
+        // Its OnEvent hears of the start of the cast (31189C4).
+        self.pending.clone_from(&self.after);
     }
 }
 
@@ -97,11 +117,18 @@ impl Skill {
         self.sp = self.cost();
     }
     /// The timer of an ActiveBuffAbility counts down with the abilities of the operator, among which
-    /// is that of a replacement.
-    pub fn tick(&mut self, dt: Fp) {
-        if let Casting::Buff(cast) = &mut self.cast {
-            cast.effect = (cast.effect - dt).max(Fp::from(0));
+    /// is that of a replacement. Returns the buff that comes in the first of these steps without the
+    /// effect: AbilityStandard.OnTick 26936AC asks for it after the timer.
+    #[must_use]
+    pub fn tick(&mut self, dt: Fp) -> Option<Buff> {
+        let Casting::Buff(cast) = &mut self.cast else {
+            return None;
+        };
+        cast.effect = (cast.effect - dt).max(Fp::from(0));
+        if cast.affects() {
+            return None;
         }
+        cast.pending.take()
     }
     /// BasicSkill.UpdateSpRecovery 2A58F3C, at the end of each update of the operator, so after its SP
     /// have recovered (2A52CC4), and when its attack goes back (2A6F1B8).

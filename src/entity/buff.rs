@@ -80,6 +80,10 @@ pub enum Flag {
     /// operator that holds it. Whoever has it as a target already goes on: a cast takes effect, and
     /// a held enemy keeps striking its blocker. All damage is then cancelled, while a heal counts.
     Invincible,
+    /// Whatever sets its HP leaves at least 1: a hit, a point of recovery or a change of the
+    /// maximum. The flag itself sets nothing, so less than 1 stays until then. A hit still counts and
+    /// is not cancelled. The flag comes before the modifiers of its own buff and goes before them.
+    Undeadable,
 }
 
 /// What `BattleController::add_buff` puts on a unit.

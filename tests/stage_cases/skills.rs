@@ -27,7 +27,7 @@ const REPLACE: &str = "Torappu.Battle.ReplacementSkill";
 const SHOT: &str = "skchr_stward_1";
 const MEND: &str = "skchr_hmau_1";
 
-fn member(character: &str, phase: usize, skill: i32, skill_level: i32) -> Member {
+pub(super) fn member(character: &str, phase: usize, skill: i32, skill_level: i32) -> Member {
     let mut m = input(&[(character, 160, (2, 2), 1)]).squad.remove(0);
     (m.phase, m.skill, m.skill_level) = (phase, skill, skill_level);
     m
@@ -97,14 +97,19 @@ fn skill_with(class: &str, path: &str, value: Value) -> (Root, PrefabData) {
     prefab_with(HEAL, class, path, value)
 }
 
-fn prefab_with(skill: &str, class: &str, path: &str, value: Value) -> (Root, PrefabData) {
+pub(super) fn prefab_with(
+    skill: &str,
+    class: &str,
+    path: &str,
+    value: Value,
+) -> (Root, PrefabData) {
     let mut r = record("skill", skill);
     *nested(component(&mut r, class), path) = value;
     edited(&[SLIME, SABER], "skill", skill, &r)
 }
 
 #[track_caller]
-fn refused(data: &GameData, prefabs: &PrefabData, m: &Member, field: &str) {
+pub(super) fn refused(data: &GameData, prefabs: &PrefabData, m: &Member, field: &str) {
     let error = load(data, prefabs, m).err().unwrap();
     let expected = format!("{}.{field}: require", m.character);
     assert!(error.contains(&expected), "{expected}\n{error}");

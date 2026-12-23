@@ -908,6 +908,124 @@ fn a_change_of_the_maximum_can_kill_in_the_call() {
     assert!(b.remove_buff(grown) && b.operators().count() == 0);
 }
 
+/// The damage rows as `(before, delta, after)`.
+fn damage(b: &BattleController) -> Vec<(i64, i64, i64)> {
+    let rows = events(b).filter_map(|e| match *e {
+        Event::Damage {
+            before,
+            delta,
+            after,
+            ..
+        } => Some((before, delta, after)),
+        _ => None,
+    });
+    rows.collect()
+}
+
+fn deadly(b: &BattleController) -> bool {
+    let mut events = events(b);
+    events.any(|e| matches!(e, Event::HpZero { .. } | Event::Cancel { .. }))
+}
+
+/// SetHpInternal 27BD968-D8: each value below 1 becomes 1, whatever writes it.
+#[test]
+fn an_undeadable_unit_never_gets_less_than_one_hp() {
+    let slots = [(Panel::HP, Fp::from(300)), (Panel::DEF, Fp::from(0))];
+    let (mut b, id) = hurt(&slots, 300);
+    let keep = add(&mut b, id, flagged("keep", Flag::Undeadable));
+    let other = add(&mut b, id, flagged("other", Flag::Undeadable));
+    let hit = |b: &mut BattleController, amount: Fp| {
+        b.settle(None, id, amount, DamageType::Physical);
+    };
+    let half = Fp::from_float(0.5);
+    for (hp, amount) in [
+        (Fp::from(300), Fp::from(500)),
+        (Fp::from(300), Fp::from(300)),
+        (Fp::from(300), Fp::from(300) - half),
+        (Fp::from(300), Fp::from(299) - half),
+        (Fp::from(1), Fp::from(500)),
+        // What is below 1 already rises to it.
+        (half, Fp::from(500)),
+    ] {
+        b.unit_mut(id).hp = hp;
+        hit(&mut b, amount);
+    }
+    let full = 300 * ONE;
+    let expected = [
+        (full, -299 * ONE, ONE),
+        (full, -299 * ONE, ONE),
+        (full, -299 * ONE, ONE),
+        (full, -299 * ONE + ONE / 2, ONE + ONE / 2),
+        (ONE, 0, ONE),
+        (ONE / 2, ONE / 2, ONE),
+    ];
+    assert_eq!(damage(&b), expected);
+    assert!(!deadly(&b));
+
+    // One flag of two is enough, and after the last the next hit kills once.
+    assert!(b.remove_buff(keep));
+    hit(&mut b, Fp::from(500));
+    assert_eq!(b.unit(id).hp, Fp::from(1));
+    assert!(b.remove_buff(other));
+    assert_eq!(b.unit(id).hp, Fp::from(1));
+    hit(&mut b, Fp::from(500));
+    let dead = events(&b).filter(|e| matches!(e, Event::HpZero { .. }));
+    assert_eq!((dead.count(), b.operators().count()), (1, 0));
+}
+
+/// The flags change before the attributes (26FD3E0-434 and 26FD794, 26FED98-DEC and 26FF14C).
+#[test]
+fn a_change_of_the_maximum_leaves_one_hp_while_the_flag_is_there() {
+    let maximum = |key: &str, value, flags| Buff {
+        flags,
+        ..buff(key, &[(MaxHp, Addition, value)])
+    };
+    // A 200th of the HP is half a point of a maximum of 100, and the ratio is truncated.
+    let half = Fp::from_raw(2_147_483_600);
+    let (mut b, id) = hurt(&[(Panel::HP, Fp::from(100))], 1);
+    let max = add(&mut b, id, maximum("max", 100., vec![]));
+    let keep = add(&mut b, id, flagged("keep", Flag::Undeadable));
+    b.unit_mut(id).hp = Fp::from(1);
+    assert!(b.remove_buff(max));
+    assert_eq!(b.unit(id).hp, Fp::from(1));
+    assert!(b.remove_buff(keep));
+
+    // One buff has both: the flag is there for its start and gone for its end.
+    let own = vec![Flag::Undeadable];
+    let less = add(&mut b, id, maximum("less", -99., own.clone()));
+    assert_eq!((b.unit(id).max_hp(), b.unit(id).hp), (1.into(), 1.into()));
+    assert!(b.remove_buff(less));
+    let more = add(&mut b, id, maximum("more", 100., own));
+    b.unit_mut(id).hp = Fp::from(1);
+    assert!(b.remove_buff(more));
+    assert_eq!(b.unit(id).hp, half);
+
+    // The flag alone writes nothing; the next point of recovery adds to what is left.
+    add(&mut b, id, flagged("keep", Flag::Undeadable));
+    assert_eq!(b.unit(id).hp, half);
+    add(&mut b, id, buff("rate", &[(HpRecovery, Addition, 30.)]));
+    run_for(&mut b, 1);
+    assert_eq!(b.unit(id).hp, half + Fp::from(1));
+    assert!(!deadly(&b));
+}
+
+#[test]
+fn an_undeadable_enemy_keeps_its_place_until_the_flag_is_gone() {
+    let mut b = start(load("main_00-01", &[]));
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    let (id, _) = b.enemies().next().unwrap();
+    add(&mut b, id, lasting(1., flagged("keep", Flag::Undeadable)));
+    let hit = |b: &mut BattleController| {
+        b.settle(None, id, Fp::from(1_000_000), DamageType::Arts);
+        b.valid_target(id)
+    };
+    assert!(hit(&mut b) && !deadly(&b));
+    run_for(&mut b, 30);
+    assert!(hit(&mut b) && !deadly(&b));
+    run_for(&mut b, 1);
+    assert!(!hit(&mut b) && deadly(&b));
+}
+
 #[test]
 fn a_lifetime_within_the_tolerance_of_zero_is_refused() {
     // Native takes a buff off before it enables it if MathUtil.IsZero accepts its lifetime

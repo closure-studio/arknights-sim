@@ -5,9 +5,9 @@ use super::parameters::{
 };
 use super::read::{Field, Result, json, unsupported};
 use super::talent::{Passive, Talents, Templates};
-use super::{BuffCast, GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
+use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
 use crate::engine::{Fp, Panel};
-use crate::entity::{BuffCasting, Casting, Combat, Reach, Skill};
+use crate::entity::{Buff, BuffCasting, Casting, Combat, Reach, Skill};
 use serde_json::Value;
 use std::path::Path;
 
@@ -201,11 +201,12 @@ fn executes(m: &Member, combat: &Combat, mode: usize, user: &str, file: &Path) -
     Err(m.reject(file, &field, "require a mode that a run executes"))
 }
 
-/// `cast` as the member casts it in a battle: its mode is one of `combat`, to which its attack is
-/// added.
+/// `cast` as the member casts it in a battle, with the buff that comes `after` it: its mode is one
+/// of `combat`, to which its attack is added.
 fn casting(
     m: &Member,
     cast: SkillCast,
+    after: Option<Buff>,
     p: &PrefabData,
     reach: impl Fn(&str) -> Result<Reach>,
     combat: &mut Combat,
@@ -216,11 +217,7 @@ fn casting(
             if let Some(mode) = config.mode {
                 executes(m, combat, mode, "skill", file)?;
             }
-            Ok(Casting::Buff(BuffCasting {
-                config,
-                effect: Fp::from(0),
-                routine: None,
-            }))
+            Ok(Casting::Buff(Box::new(BuffCasting::new(config, after))))
         }
         SkillCast::Attack {
             prefab,
@@ -295,7 +292,7 @@ fn operator(
     let skill = unit.skill.map(|SkillConfig { sp, cast }| {
         let slot = Panel::SP_RECOVERY_PER_SEC;
         panel.0[slot] = Panel::clamp(slot, sp.rate()).raw_value();
-        let cast = casting(m, cast, p, reach, &mut combat, file)?;
+        let cast = casting(m, cast, unit.after, p, reach, &mut combat, file)?;
         Ok(Skill::new(sp, cast, &panel))
     });
     let skill = skill.transpose()?;
@@ -381,16 +378,7 @@ fn request(
         1 => Command::Withdraw,
         2 if matches!(
             &squad[index].skill,
-            Some(Skill {
-                cast: Casting::Buff(BuffCasting {
-                    config: BuffCast {
-                        automatic: false,
-                        ..
-                    },
-                    ..
-                }),
-                ..
-            })
+            Some(Skill { cast: Casting::Buff(cast), .. }) if !cast.config.automatic
         ) =>
         {
             Command::Skill
