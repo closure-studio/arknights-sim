@@ -469,6 +469,7 @@ fn invalid_attack_data_is_local_to_its_users() {
         (SABER, "MeleeAttack", "_resetCdStrategy", json!(0)),
         (SABER, "SkeletonAnimation", "timeScale", json!("40000000")),
         (RANG, "Character", "_clearProjectileWhenDead", json!(1)),
+        (RANG, "Character", "_isFixedRotation", json!(1)),
         (RANG, "RangedAttack", "_atkScale", json!("40000000")),
         (RANG, "SelectorTrigger", "_keepTarget", json!(1)),
         (

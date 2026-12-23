@@ -28,7 +28,7 @@ pub(super) struct FighterData {
     modes: Vec<std::result::Result<Slots, (String, &'static str)>>,
     graphic: Option<Graphic>,
     holder_tilt: Option<(f32, f32)>,
-    /// Whether an enemy's graphic faces left until it is turned; an operator's deployment decides.
+    /// Whether the graphic faces left until it is turned.
     left: Option<std::result::Result<bool, Problem>>,
     pub(super) animations: Animations,
     /// The path of each `skeletonDataAsset` reference, and the asset it names.
@@ -619,7 +619,7 @@ impl Slots {
 }
 
 /// The side FaceSwitcher.Reset (26A5B90) leaves the graphic on, right only for 1 (get_faceSign
-/// 26A4BFC); InitFaceTo and movement then turn it by the route.
+/// 26A4BFC); an enemy's route and an operator's deployment then turn it.
 fn facing(h: &Hierarchy<'_>) -> std::result::Result<bool, Problem> {
     let mut components = h.components.values();
     if let Some(unit) = components.find(|c| matches!(c.kind, Kind::Enemy(_))) {
@@ -664,7 +664,6 @@ impl FighterData {
             }
         } else {
             self.graphic(h, false);
-            self.left = Some(facing(h));
         }
     }
 
@@ -676,7 +675,8 @@ impl FighterData {
         let mut root = h.components.values().filter(|c| c.owner == 0);
         if let Some(c) = root.find(|c| matches!(c.kind, Kind::BasicCharacter)) {
             self.basic = true;
-            c.data.flags(&[("_clearProjectileWhenDead", 0)])?;
+            c.data
+                .flags(&[("_clearProjectileWhenDead", 0), ("_isFixedRotation", 0)])?;
         }
         self.radius = h
             .components
@@ -736,6 +736,7 @@ impl FighterData {
             roll: 2. * f32::from_bits(n.rotation[2]) * f32::from_bits(n.rotation[3]),
             height,
         });
+        self.left = Some(facing(h));
     }
 }
 impl PrefabData {
@@ -855,13 +856,13 @@ impl PrefabData {
             let rule = "require one constant hit mount point in the bake record";
             self.bake_error(key, "mountPoints", rule)
         })?;
-        let left = f.left.transpose();
+        let left = f.left.expect("read with the graphic");
         let left = left.map_err(|(field, rule)| self.reject(key, field, rule))?;
         let body = Body {
             radius: f.radius,
             hit: graphic.point(hit, false),
         };
-        Ok((graphic, body, left.unwrap_or(false)))
+        Ok((graphic, body, left))
     }
 
     /// The slots of `mode`, if a run with a squad casts from them.

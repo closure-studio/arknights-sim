@@ -1,6 +1,7 @@
 use super::map::{FOUR, TileMap};
 use super::{GridPosition, RouteMap, RouteNode, Stage};
 use crate::engine::Fp;
+use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 
 pub(crate) struct Route {
@@ -25,6 +26,15 @@ pub(crate) enum Checkpoint {
 pub(super) type Tables = HashMap<(GridPosition, i32), Vec<RouteNode>>;
 
 impl Stage {
+    /// Map.TryGetInitialLOrR (2969F14): the side of `column` on which the routes start, unless they
+    /// start on both or all in it.
+    pub(crate) fn starts_beside(&self, column: i32) -> Option<Ordering> {
+        let sides = self.starts.iter().map(|start| start.cmp(&column));
+        let mut sides = sides.filter(|side| side.is_ne());
+        let first = sides.next()?;
+        sides.all(|side| side == first).then_some(first)
+    }
+
     pub fn route_node(
         &self,
         route_index: usize,
