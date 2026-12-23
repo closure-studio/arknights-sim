@@ -38,6 +38,8 @@ pub struct Enemy {
     controller: MoveController,
     pub(crate) blocker: Option<crate::engine::InstanceId>,
     pub(crate) ground: bool,
+    /// Whether its apply way has RANGED (2B788D0).
+    pub(crate) ranged: bool,
     pub(crate) volume: i32,
     pub(crate) life_reduction: i32,
     tween: Option<(Vec2, Vec2, Fp)>,
@@ -78,6 +80,7 @@ impl Enemy {
             volume: run.enemies[template].volume,
             life_reduction: data.life_reduction,
             ground: route.mode == 0,
+            ranged: data.ranged,
             tween: None,
             prefab_key: key.clone(),
             template,

@@ -21,6 +21,7 @@ pub(super) const MISC: &str = "battle/battle_misc_table.json";
 pub(super) const SCRIPTS: &str = "battle/level_script_table.json";
 pub(super) const CHARS: &str = "excel/character_table.json";
 pub(super) const SKILLS: &str = "excel/skill_table.json";
+pub(super) const TEMPLATES: &str = "battle/buff_template_data.json";
 pub(super) const LEVEL: &str = "levels/obt/main/level_main_00-01.json";
 pub(super) const ID: &str = "main_00-01";
 pub(super) const STORY: &str = "obt/tutorial/level/main_00-01";
@@ -90,11 +91,22 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
             .unwrap();
         rows.push(row.take());
     }
+    let mut templates = read(TEMPLATES);
+    let used = [
+        "empty",
+        "evade",
+        "evade_magic",
+        "evade_physical",
+        "airforce_enhance",
+    ];
+    let templates = used.map(|key| (key.to_owned(), templates[key].take()));
+    let templates: Value = templates.into_iter().collect();
     json!({
         STAGES: {"stages": {ID: stages["stages"][ID].take()}, "spNormalStageIdFor4StarList": [],
                  "actCustomStageDatas": {}, "stageStartConds": {}, "runeStageGroups": {}},
         LEVEL: read(LEVEL), DB: {"enemies": rows}, STORIES: {STORY: stories[STORY]},
         MISC: {"levelScenePairs": {}}, SCRIPTS: read(SCRIPTS), CHARS: {}, SKILLS: {},
+        TEMPLATES: templates,
     })
 });
 

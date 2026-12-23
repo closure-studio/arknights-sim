@@ -78,13 +78,11 @@ const BUFF: &[(&str, i32)] = &[
     ("isFreezable", 0),
     ("isLevitatable", 0),
     ("isGroundBoundable", 0),
-    ("disableOverride", 0),
     ("overrideType", 0),
     ("maxStackCnt", 1),
     // AUTOMATIC: only a buff with a status is resisted.
     ("statusResistable", 2),
     ("independentCharacterSource", 0),
-    ("lifeTimeType", 1),
     ("triggerLifeType", 0),
     ("priority", -1),
     ("stripBlackboardParamsWithBuffKey", 0),
@@ -104,7 +102,7 @@ const FLAGS_UNSET: &[&str] = &[
 ];
 
 /// A field below the skill record and the rule it breaks.
-type Broken = (String, &'static str);
+pub(in crate::stage) type Broken = (String, &'static str);
 
 /// What a skill does.
 pub(in crate::stage) struct Cast {
@@ -134,12 +132,18 @@ pub(in crate::stage) struct AttackSkill {
     pub(in crate::stage) search: Option<Rules>,
 }
 
-/// A BuffData, whose blackboard is that of the skill (273F160).
-pub(in crate::stage) struct Template {
+/// What a BuffData says whether a skill or a talent has it. Its blackboard is that of the skill or
+/// the talent (273F160).
+pub(in crate::stage) struct BuffData {
     pub key: String,
+    pub modifiers: Vec<Change>,
+}
+
+/// The BuffData of a skill.
+pub(in crate::stage) struct Template {
+    pub buff: BuffData,
     /// Seconds if the board has no `duration` (2743834).
     pub lifetime: f32,
-    pub modifiers: Vec<Change>,
     /// The mode that the template switch_mode holds from the start of the buff to its finish.
     pub mode: Option<usize>,
 }
@@ -205,11 +209,11 @@ impl SkillPrefab {
 }
 
 /// Names the field below `path`.
-fn at(path: &str) -> impl Fn(Problem) -> Broken {
+pub(super) fn at(path: &str) -> impl Fn(Problem) -> Broken {
     move |(field, rule)| (format!("{path}{field}"), rule)
 }
 
-const EFFECTS: &str = "Torappu.Battle.Abilities.UberEffectEmitter";
+pub(super) const EFFECTS: &str = "Torappu.Battle.Abilities.UberEffectEmitter";
 
 fn cast(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<Cast, Broken> {
     let read = match skill.name {
@@ -352,14 +356,7 @@ fn attack_skill(
 }
 
 fn template(d: &Slot<'_, '_>) -> std::result::Result<Template, Problem> {
-    d.flags(BUFF)?;
-    d.unset(BUFF_UNSET)?;
-    if d.bits("triggerInterval").ok() != Some((-1f32).to_bits()) {
-        return Err(("triggerInterval", "require default (-1)"));
-    }
-    let key = d.value("buffKey").and_then(Value::as_str);
-    let word = |key: &&str| !key.is_empty() && !key.contains(|c: char| c <= ' ');
-    let key = key.filter(word).ok_or(("buffKey", "require one word"))?;
+    let buff = BuffData::read(d, &[("disableOverride", 0), ("lifeTimeType", 1)])?;
     let mode = match d.value("templateKey").and_then(Value::as_str) {
         Some("empty") => {
             d.unset(&["blackboard"])?;
@@ -371,7 +368,38 @@ fn template(d: &Slot<'_, '_>) -> std::result::Result<Template, Problem> {
         }
         _ => return Err(("templateKey", "require empty or switch_mode")),
     };
+    let lifetime = d.bits("lifeTime");
+    let lifetime = lifetime.map_err(|_| ("lifeTime", "require a number"))?;
+    Ok(Template {
+        buff,
+        lifetime: f32::from_bits(lifetime),
+        mode,
+    })
+}
 
+impl BuffData {
+    /// `flags` are those that depend on what has the buff.
+    pub(super) fn read(
+        d: &Slot<'_, '_>,
+        flags: &[(&'static str, i32)],
+    ) -> std::result::Result<Self, Problem> {
+        d.flags(BUFF)?;
+        d.flags(flags)?;
+        d.unset(BUFF_UNSET)?;
+        if d.bits("triggerInterval").ok() != Some((-1f32).to_bits()) {
+            return Err(("triggerInterval", "require default (-1)"));
+        }
+        let key = d.value("buffKey").and_then(Value::as_str);
+        let word = |key: &&str| !key.is_empty() && !key.contains(|c: char| c <= ' ');
+        let key = key.filter(word).ok_or(("buffKey", "require one word"))?;
+        Ok(Self {
+            key: key.into(),
+            modifiers: modifiers(d)?,
+        })
+    }
+}
+
+fn modifiers(d: &Slot<'_, '_>) -> std::result::Result<Vec<Change>, Problem> {
     let list = "attributes.attributeModifiers";
     let unreadable = (list, "require a list of modifiers");
     let attributes = d.get("attributes").map_err(|_| unreadable)?;
@@ -380,7 +408,7 @@ fn template(d: &Slot<'_, '_>) -> std::result::Result<Template, Problem> {
         .get("attributeModifiers")
         .map_err(|_| unreadable)?;
     let modifiers = modifiers.elements().map_err(|_| unreadable)?;
-    let modifiers = modifiers.map(|m| {
+    let change = |m: Slot<'_, '_>| {
         m.flags(&[("fetchBaseValueFromSourceEntity", 0)])?;
         let number = |name| m.value(name).and_then(Value::as_u64);
         let slot = number("attributeType");
@@ -403,15 +431,8 @@ fn template(d: &Slot<'_, '_>) -> std::result::Result<Template, Problem> {
             key: from_board.then_some(key),
             value: f32::from_bits(value),
         })
-    });
-    let lifetime = d.bits("lifeTime");
-    let lifetime = lifetime.map_err(|_| ("lifeTime", "require a number"))?;
-    Ok(Template {
-        key: key.into(),
-        lifetime: f32::from_bits(lifetime),
-        modifiers: modifiers.collect::<std::result::Result<_, _>>()?,
-        mode,
-    })
+    };
+    modifiers.map(change).collect()
 }
 
 /// The one entry `mode` of the buff's own blackboard.

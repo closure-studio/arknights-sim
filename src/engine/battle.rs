@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use crate::math::EPS;
 use crate::stage::{LoadError, Run, Stage};
 use crate::trace::{Event, Record};
 
@@ -29,6 +30,8 @@ mod side_tests;
 mod skill;
 #[cfg(test)]
 mod skill_tests;
+#[cfg(test)]
+mod talent_tests;
 pub use buff::{BuffError, BuffId};
 use lifecycle::Reason;
 
@@ -323,6 +326,22 @@ impl BattleController {
     /// BattleController.get_randomImp (RVA 0x26C89BC).
     pub fn random_imp(&mut self) -> &mut LegacyRandom {
         &mut self.random_imp
+    }
+
+    /// RandomExtensions.Dice 3B38E30 with `randomImp`, whose comparisons 99EA740 and 99E095C both
+    /// allow for the tolerance. A chance within it of 0 draws nothing. `consumer` names what asks.
+    fn dice(&mut self, probability: f32, consumer: &str) -> bool {
+        if probability <= EPS {
+            return false;
+        }
+        let index = self.random_imp.drawn;
+        let value = self.random_imp.range_float(0., 1.);
+        self.record(Event::Draw {
+            index,
+            value: value.to_bits(),
+            consumer: consumer.into(),
+        });
+        value <= probability + EPS
     }
 
     /// BattleController.get_randomTrivial (RVA 0x26C8A44).

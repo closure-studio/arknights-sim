@@ -6,6 +6,7 @@ use crate::stage::{
     squad::{Command, Request},
 };
 use crate::trace::Event;
+use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 enum State {
@@ -240,31 +241,29 @@ impl BattleController {
         let tracing = self.trace().is_some();
         let full = self.full();
         let g = self.running_game();
+        let run = Arc::clone(&g.run);
         let card = &g.player.cards[i];
-        let op = &g.run.squad[i];
+        let op = &run.squad[i];
         // 279C27C-2B0.
         if op.occupies && full {
             return false;
         }
         let mut panel = op.panel;
         let price = i64::from(panel.cost()) * (2 + i64::from(card.finishes.min(2))) / 2;
-        let cost = price.clamp(0, i64::from(g.run.cap)) as i32;
+        let cost = price.clamp(0, i64::from(run.cap)) as i32;
         if g.player.cost < cost {
             return false;
         }
         panel.0[crate::engine::Panel::COST] = Fp::from(cost).raw_value();
-        let height = if ground { 0. } else { g.run.highland };
-        let born_remaining = op.born;
-        let combat = op.combat.clone();
-        let skill = op.skill.clone();
-        let card = op.member.card;
+        let height = if ground { 0. } else { run.highland };
         g.player.built += 1;
         let count = g.player.built;
         let preset = tracing.then(|| op.member.character.clone());
         let id = self.allocate(PlayerSide::Default, None);
         let uid = self.instance_uid(id);
         self.record(Event::Allocate { uid });
-        let unit = self.new_unit(id, panel, BattleSide::Ally, Some(combat));
+        let mut unit = self.new_unit(id, panel, BattleSide::Ally, Some(op.combat.clone()));
+        self.attach_talents(id, &mut unit, &op.passives);
         self.record_panels(uid, &unit, preset);
         let mut character = Character {
             unit,
@@ -273,21 +272,21 @@ impl BattleController {
             tile,
             direction,
             face_to: Default::default(),
-            born_remaining,
+            born_remaining: op.born,
             escape: Fp::from(0),
             blocked: Vec::new(),
             search_in: 0,
             blocks: ground.then_some(BattleSide::Enemy),
             height,
             action: Action::Idle,
-            skill,
+            skill: op.skill.clone(),
         };
         character.face_born(self.running_game().stage().starts_beside(tile.col));
         self.born_character(id, character);
         let c = self.character(id);
         self.record(Event::Deploy {
             uid,
-            card,
+            card: op.member.card,
             row: c.tile.row,
             col: c.tile.col,
             direction: c.direction,

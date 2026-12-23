@@ -67,13 +67,13 @@ fn row_of(skill: &str, edit: impl Fn(&mut Value)) -> (Root, GameData) {
     (root, data)
 }
 
-fn component<'a>(record: &'a mut Value, class: &str) -> &'a mut Value {
+pub(super) fn component<'a>(record: &'a mut Value, class: &str) -> &'a mut Value {
     let mut objects = record.as_array_mut().unwrap().iter_mut();
     objects.find(|o| o[1] == class).unwrap()
 }
 
 /// The value below a component that field names and list positions lead to, by the schema.
-fn nested<'a>(component: &'a mut Value, path: &str) -> &'a mut Value {
+pub(super) fn nested<'a>(component: &'a mut Value, path: &str) -> &'a mut Value {
     let schema = read(&format!("{PREFAB_DIR}/schema.json"));
     let mut types = schema.as_array().unwrap().iter();
     let mut node = &types.find(|t| t["type"] == component[1]).unwrap()["tree"];

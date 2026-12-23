@@ -8,6 +8,7 @@ use crate::slots::{
     input, stage, timed,
 };
 use crate::stun::{BLOCKER, ENEMY, OPERATOR, Stun, assert_log, find};
+use crate::talents::passive;
 use crate::unit_modes::{YOKAI, edited, exported, field, mode0, record, squad_cut};
 use arknights_sim::engine::{BattleController, EnemyState, Phase, TickEvent};
 use arknights_sim::stage::{GameData, Operation, PrefabData, Run};
@@ -923,6 +924,7 @@ fn a_mode_that_cannot_run_is_refused_with_its_reason() {
         let mut objects = r.as_array_mut().unwrap().iter_mut();
         let talent = objects.find(|o| o[1] == "Torappu.Battle.Talent").unwrap();
         *field(talent, "_attackBlackboardModeIndex") = json!(1);
+        passive(r, &[]);
     });
     let mut b = begin(&game, &prefabs, &[(SPOT, 1, (3, 5), 1)]);
     replay::advance_to(&mut b, 40);

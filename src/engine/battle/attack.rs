@@ -4,7 +4,7 @@ use crate::engine::{
     wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
-    Ability, AbilityId, Cast, Character, DamageType, Hit, Playback, Playing, TriggerId,
+    Ability, AbilityId, Cancel, Cast, Character, DamageType, Hit, Playback, Playing, TriggerId,
 };
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -397,13 +397,15 @@ impl BattleController {
             }
         }
         let source = source.map_or(0, |id| self.instance_uid(id));
-        let cancelled = self.unit(target).cancels(change, damage);
+        let mut cancelled = self.unit(target).cancels(change, damage);
+        if cancelled.is_none() && damage != DamageType::Heal {
+            // OnTakeDamage 27C46DC, before the HP is written: for the last hit as well, and for one
+            // that a buff then evades (27C46FC).
+            self.gain_sp(target, SpSource::Hit);
+            cancelled = self.evades(target, damage).then_some(Cancel::Miss);
+        }
         let mut taken = Fp::from(0);
         if cancelled.is_none() {
-            // OnTakeDamage 27C46DC, before the HP is written: for the last hit as well.
-            if damage != DamageType::Heal {
-                self.gain_sp(target, SpSource::Hit);
-            }
             taken = self.unit_mut(target).take(change);
         }
         let after = self.unit(target).hp.raw_value();
@@ -423,6 +425,13 @@ impl BattleController {
                 reason: reason as i32,
             });
         }
+    }
+    /// Evade.Execute 31D8BF4 of each buff that has it. Once one has cancelled the hit, those after it
+    /// leave it alone and draw nothing (31D8CDC).
+    fn evades(&mut self, id: InstanceId, damage: DamageType) -> bool {
+        let chances: Vec<_> = self.unit(id).buffs.evasions(damage).collect();
+        let mut chances = chances.into_iter();
+        chances.any(|probability| self.dice(probability.as_float(), "evade"))
     }
     /// SetHpInternal 27BD378 ends a unit whose HP it sets to zero.
     pub(super) fn die_at_zero(&mut self, id: InstanceId) {

@@ -406,6 +406,8 @@ pub(crate) struct EnemyData {
     pub(super) range_radius: Option<f32>,
     pub(super) block_volume: Option<i32>,
     pub(crate) stun_immune: bool,
+    /// Whether its apply way has RANGED. An undefined one is NONE.
+    pub(crate) ranged: bool,
 }
 
 impl Stage {
@@ -1130,5 +1132,6 @@ fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<Enemy
         range_radius: layers.last(|layer| layer.range_radius),
         block_volume: layers.last(|layer| layer.block_volume),
         stun_immune: layers.last(|layer| layer.stun_immune).unwrap_or(false),
+        ranged: layers.last(|layer| layer.ranged).unwrap_or(false),
     })
 }

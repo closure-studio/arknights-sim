@@ -9,6 +9,8 @@ pub struct LegacyRandom {
     inext: usize,
     inextp: usize,
     seed_array: [i32; 56],
+    /// How many samples it has given.
+    pub(crate) drawn: u32,
 }
 
 fn difference(x: i32, y: i32) -> i32 {
@@ -39,11 +41,13 @@ impl LegacyRandom {
             inext: 0,
             inextp: 31,
             seed_array,
+            drawn: 0,
         }
     }
 
     /// Torappu.LegacyRandom.Sample() (RVA 0x9816734).
     fn sample(&mut self) -> f64 {
+        self.drawn += 1;
         self.inext = 1 + self.inext % 55;
         self.inextp = 1 + self.inextp % 55;
         let n = difference(self.seed_array[self.inext], self.seed_array[self.inextp]);

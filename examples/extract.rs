@@ -117,6 +117,7 @@ const KINDS: &[&str] = &[
     "add54",
     "mark54",
     "replace55",
+    "rng",
     "spotStun",
     "inject54",
 ];
@@ -1086,6 +1087,32 @@ fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
     Ok(records)
 }
 
+/// The draws of `randomImp`, the stream 0 of the probe. The simulator has no use for the numbers of
+/// `randomTrivial` (1), and its rows of the enemies show those of the map (2). Every method of the
+/// stream takes its number from one `Sample`.
+fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records> {
+    let mut records = Vec::new();
+    for row in b.rows("rng").iter().filter(|row| in_battle(row)) {
+        if row.num::<u8>(5)? != 0 || row.str(6)? != "Sample" {
+            continue;
+        }
+        let consumer = match row.get(10)?.get(0).and_then(Value::as_str) {
+            // The call in Nodes.Evade.Execute (31D8D70).
+            Some("Dice:52268476") => "evade",
+            _ => return Err(row.error("a draw for something that the simulator does not have")),
+        };
+        let (low, high) = row.words(8)?;
+        let value = f64::from_bits((u64::from(high) << 32) | u64::from(low));
+        records.push(row.record(Event::Draw {
+            index: row.num(11)?,
+            // RandomExtensions.Range 3B389A4 with 0 and 1.
+            value: (value as f32).to_bits(),
+            consumer: consumer.into(),
+        })?);
+    }
+    Ok(records)
+}
+
 fn spawn_records(
     b: &Battle,
     in_battle: impl Fn(&Row) -> bool,
@@ -1397,6 +1424,7 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
     let mut records = unit_records(b, &header.input, start, in_battle)?;
     records.extend(skill_records(b, in_battle)?);
     records.extend(buff_records(b, in_battle)?);
+    records.extend(draw_records(b, in_battle)?);
     let mut spawns = HashMap::new();
     records.extend(spawn_records(b, in_battle, &mut spawns)?);
     records.extend(finish_records(b, &spawns)?);
@@ -1648,6 +1676,29 @@ mod tests {
             "F 1064\n\
              7 damage 123 127 7816840477888 27917287840 0 7816840477888\n\
              7 cancel 123 127 2\n"
+        );
+    }
+
+    /// 55-a battle 3 and, for the last row, 70-p54 battle 1.
+    #[test]
+    fn a_draw_comes_from_a_sample_of_random_imp_and_names_its_consumer() {
+        let sample = r#"[701447,3,960,7,"rng",0,"Sample",[],[1076101212,1070727214],226066192,["Dice:52268476"],0,1]"#;
+        let rows = [
+            sample,
+            r#"[701448,3,960,7,"rng",0,"NextDouble",[],[1076101212,1070727214],62097728,["Dice:52268476"],0,1]"#,
+        ];
+        assert_eq!(
+            projected(960, &rows).unwrap(),
+            "F 960\n7 draw 0 1049624946 evade\n"
+        );
+        for stream in [1, 2] {
+            let other = sample.replace(r#""rng",0"#, &format!(r#""rng",{stream}"#));
+            assert_eq!(projected(960, &[&other]).unwrap(), "F 960\n");
+        }
+        let other = r#"[163537,1,339,7,"rng",0,"Sample",[],[1076101212,1070727214],226066192,["Dice:53966084"],0,1]"#;
+        refused(
+            &[other],
+            "seq 163537 rng: a draw for something that the simulator does not have",
         );
     }
 

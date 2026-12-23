@@ -382,6 +382,7 @@ events! {
     Die "die" {uid:u32}
     Effect "effect" {uid:u32,target:u32}
     CastEnd "cast_end" {uid:u32, reason:i32, before:i64, after:i64}
+    Draw "draw" {index:u32,value:u32,consumer:String}
     Damage "damage" {uid:u32,source:u32,before:i64,amount:i64,delta:i64,after:i64}
     Cancel "cancel" {uid:u32,source:u32,reason:i32}
     Recover "recover" {uid:u32,before:i64,after:i64}

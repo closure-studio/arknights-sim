@@ -303,6 +303,10 @@ impl TargetSide {
 pub(crate) enum Order {
     /// The highest hatred.
     Hatred,
+    /// The highest hatred of the flyers, or without one that of the others (2B05058).
+    FlyerThenHatred,
+    /// The highest defence, then the highest hatred (2B04DF8).
+    DefenceThenHatred,
     /// The lowest share of its HP, and no one at full HP.
     LowestHpRatio,
 }
@@ -310,10 +314,19 @@ impl Order {
     /// Weights in one step of this count as equal (FilterUtil 2B020F0-219C).
     pub fn gap(self) -> Fp {
         match self {
-            Self::Hatred => Fp::from_float(0.1),
-            Self::LowestHpRatio => Fp::EN3,
+            Self::Hatred | Self::FlyerThenHatred => Fp::from_float(0.1),
+            Self::DefenceThenHatred | Self::LowestHpRatio => Fp::EN3,
         }
     }
+}
+/// `_secondaryFilter` of SecondaryFilterAdvancedSelector: whoever passes it comes before the others,
+/// whatever the order (2B19B58).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Preference {
+    /// FLY_FIRST.
+    Flyer,
+    /// RANGED_APPLYWAY_FIRST.
+    Ranged,
 }
 /// What the exported selector itself says about its targets.
 #[derive(Clone, Copy)]
@@ -323,8 +336,7 @@ pub(crate) struct Rules {
     pub side: TargetSide,
     /// `_targetMotion` 1.
     pub ground_only: bool,
-    /// SecondaryFilterAdvancedSelector prefers aerial targets.
-    pub air_first: bool,
+    pub first: Option<Preference>,
     pub order: Order,
 }
 /// Where a target may stand; its body must overlap this.

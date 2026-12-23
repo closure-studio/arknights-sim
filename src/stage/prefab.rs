@@ -119,10 +119,12 @@ mod combat;
 mod modes;
 mod search;
 mod skill;
+mod talent;
 use combat::FighterData;
 pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
-pub(in crate::stage) use skill::{AttackSkill, SkillKind, SkillPrefab, Template};
+pub(in crate::stage) use skill::{AttackSkill, Broken, Change, SkillKind, SkillPrefab, Template};
+pub(in crate::stage) use talent::TalentPrefab;
 impl PrefabData {
     pub fn open(dir: &Path) -> Result<Self> {
         let mut data = Self {
@@ -345,6 +347,15 @@ impl PrefabData {
 
     pub(super) fn skill(&self, key: &str) -> Option<&SkillPrefab> {
         self.skills.get(key)
+    }
+
+    /// What the prefab says of the talents of an operator, in the order of `Graph::talents`.
+    pub(super) fn talents(
+        &self,
+        character: &str,
+    ) -> &[std::result::Result<TalentPrefab, skill::Broken>] {
+        let fighter = self.fighters.get(character);
+        fighter.map_or(&[], |fighter| &fighter.talents)
     }
 
     pub fn enemy_record(&self, key: &str) -> Option<&str> {

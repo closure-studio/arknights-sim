@@ -279,19 +279,26 @@ fn level_and_favor_round_independently_before_addition() {
 }
 
 #[test]
-fn run_admission_rejects_unlocked_talents() {
-    for id in [RANG, "char_501_durin"] {
+fn run_admission_rejects_an_unlocked_talent_that_no_run_executes() {
+    for (id, refusal) in [
+        (
+            RANG,
+            Some(
+                "char_503_rang.talents[0].candidates[0] template airforce_enhance.\
+                 eventToActions.ON_CALCULATE_DAMAGE: require only ON_TAKE_DAMAGE",
+            ),
+        ),
+        ("char_501_durin", None),
+    ] {
         let mut i = input(&[id], &[(1, 0, 1)]);
         i.squad[0].level = 29;
         run(&FIXTURE, &i, &PREFABS).unwrap();
         i.squad[0].level = 30;
-        let error = run(&FIXTURE, &i, &PREFABS)
-            .err()
-            .unwrap_or_else(|| panic!("accepted {id} with an unlocked talent"));
-        assert!(
-            error.contains("talents[0].candidates[0]") && error.contains("require"),
-            "{error}"
-        );
+        let error = run(&FIXTURE, &i, &PREFABS).err();
+        match refusal {
+            Some(refusal) => assert!(error.unwrap().contains(refusal)),
+            None => assert_eq!(error, None),
+        }
     }
 }
 
@@ -644,7 +651,7 @@ fn a_selector_or_trigger_field_without_a_model_is_refused_by_name() {
         (SPOT, BLOCKED, "_limitedMaxTargetNumToBlockedCnt", json!(1)),
         (SPOT, BLOCKED, "_allowZeroBlockCntLimit", json!(1)),
         (SPOT, BOX, "_useBlackboardRangeId", json!(1)),
-        (RANG, SECONDARY, "_secondaryFilter", json!(1)),
+        (RANG, SECONDARY, "_secondaryFilter", json!(2)),
         (
             RANG,
             SECONDARY,

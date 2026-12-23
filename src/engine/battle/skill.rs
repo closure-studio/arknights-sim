@@ -1,7 +1,7 @@
 use super::BattleController;
 use super::attack::End;
 use crate::engine::{InstanceId, Routine, Step};
-use crate::entity::{AbilityId, BuffCasting, Casting, Character, Replacement, Skill};
+use crate::entity::{AbilityId, BuffCasting, Casting, Character, Effect, Replacement, Skill};
 use crate::stage::SpSource;
 use crate::trace::Event;
 
@@ -177,7 +177,7 @@ impl BattleController {
                     phase = Phase::Finish;
                     let config = &battle.buff_cast(id).config;
                     let (buff, mode) = (config.buff.clone(), config.mode);
-                    battle.start_buff(id, Some(id), buff, mode);
+                    battle.start_buff(id, Some(id), buff, mode.map(Effect::Mode));
                     Step::Yield
                 }
                 Phase::Finish => {

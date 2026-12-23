@@ -1,0 +1,675 @@
+//! Talents: what loading takes and refuses, the passive buffs, evasion and the default mode.
+use crate::common::{CHARS, DB, ID, MIRROR, PREFABS, Root, SKILLS, SLIME, TEMPLATES, replay};
+use crate::modes::{add, object};
+use crate::skills::{component, nested};
+use crate::slots::{NCBOW, RANG, SPOT, arena, attack_time, input, stage};
+use crate::stun::{BLOCKER, ENEMY, OPERATOR, find};
+use crate::unit_modes::{YOKAI, edited, exported, field, read, record};
+use arknights_sim::engine::{BattleController, Buff, Flag, Fp};
+use arknights_sim::stage::{GameData, Input, Operation, PrefabData, Run};
+use arknights_sim::trace::Event;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+const DURIN: &str = "char_501_durin";
+const STEWARD: &str = "char_210_stward";
+const WIZARD: &str = "enemy_1011_wizard_2";
+const SHIELD: &str = "enemy_1006_shield";
+const TALENT: &str = "Torappu.Battle.Talent";
+const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
+const SECONDARY: &str = "Torappu.Battle.SecondaryFilterAdvancedSelector";
+/// The selectors of the two modes of Steward.
+const DEFAULT_SELECTOR: i64 = 2503492059624658327;
+const TALENT_SELECTOR: i64 = 3896639843862599063;
+/// The first values that `randomImp` draws with the seed of the references (55-a battle 3).
+const FIRST: [u32; 5] = [1049624946, 1055121514, 1061212173, 1063787352, 1032827630];
+
+/// Gives the talent of an operator the ability of Durin, with one buff for each key and template.
+pub(super) fn passive(record: &mut Value, buffs: &[(&str, &str)]) {
+    let host = field(component(record, TALENT), "m_GameObject")[1]
+        .as_i64()
+        .unwrap();
+    let objects = record.as_array_mut().unwrap();
+    let mut replaced = Vec::new();
+    objects.retain(|o| {
+        let class = o[1].as_str().unwrap();
+        let goes = o[2][0] == json!([0, host]) && class != TALENT && class != "Transform";
+        if goes {
+            replaced.push(json!([[0, o[0]]]));
+        }
+        !goes
+    });
+    let links = object(record, host)[2][0].as_array_mut().unwrap();
+    links.retain(|link| !replaced.contains(link));
+    let mut durin = self::record("character", DURIN);
+    add(record, component(&mut durin, PASSIVE).take(), 70, host);
+    let ability = component(record, PASSIVE);
+    let list = field(ability, "_buffs");
+    *list = json!(vec![list[0].clone(); buffs.len()]);
+    for (i, (key, template)) in buffs.iter().enumerate() {
+        *nested(ability, &format!("_buffs.{i}.buffKey")) = json!(key);
+        *nested(ability, &format!("_buffs.{i}.templateKey")) = json!(template);
+    }
+}
+
+/// The export with `character`, whose talent has this buff.
+fn with_passive(character: &str, key: &str, template: &str) -> (Root, PrefabData) {
+    let mut r = record("character", character);
+    passive(&mut r, &[(key, template)]);
+    edited(&[WIZARD, NCBOW, SLIME], "character", character, &r)
+}
+
+/// `cut` with a talent of `character` that is unlocked from the start and has this blackboard.
+fn unlock(cut: &mut Value, character: &str, board: &[(&str, f32)]) {
+    let candidates = &mut cut[CHARS][character]["talents"][0]["candidates"];
+    let mut candidate = candidates[0].take();
+    candidate["unlockCondition"] = json!({ "phase": 0, "level": 1 });
+    let entry = |&(key, value): &(&str, f32)| json!({ "key": key, "value": value });
+    candidate["blackboard"] = board.iter().map(entry).collect();
+    *candidates = json!([candidate]);
+}
+
+/// The stage of [`arena`] with `enemy`, whose attack is `atk`, and an [`unlock`]ed talent.
+fn duel(enemy: &str, atk: i32, character: &str, board: &[(&str, f32)]) -> (Root, GameData) {
+    let (root, _) = arena(enemy, |row| {
+        row["attributes"]["atk"]["m_value"] = json!(atk);
+        attack_time(1.)(row);
+    });
+    let mut cut = json!({ CHARS: read(root.0.join(CHARS).to_str().unwrap()) });
+    unlock(&mut cut, character, board);
+    std::fs::write(root.0.join(CHARS), cut[CHARS].to_string()).unwrap();
+    let data = GameData::open(&root.0).unwrap();
+    (root, data)
+}
+
+fn begin(data: &GameData, prefabs: &PrefabData, input: &Input) -> BattleController {
+    let run = Run::load(data, ID, prefabs, input).unwrap_or_else(|e| panic!("{e}"));
+    replay::recorded(Arc::new(run), 0)
+}
+
+/// Beside the way of the enemy, in its range from its spawn.
+fn bait(character: &str) -> Input {
+    input(&[(character, 1, (2, 1), 2)])
+}
+
+/// What became of the hits on `unit` until `end`: the reason that cancelled each, and the draw that
+/// came before it.
+type Hit = (Option<i32>, Option<(u32, u32)>);
+fn hits(b: &mut BattleController, unit: u32, end: u32) -> Vec<Hit> {
+    replay::advance_to(b, end);
+    let mut hits: Vec<Hit> = Vec::new();
+    let mut draw = None;
+    for r in b.trace().unwrap() {
+        match &r.event {
+            Event::Draw {
+                index,
+                value,
+                consumer,
+            } => {
+                assert_eq!(consumer, "evade");
+                assert_eq!(draw.replace((*index, *value)), None);
+            }
+            Event::Damage {
+                uid,
+                before,
+                delta,
+                after,
+                ..
+            } if *uid == unit => {
+                assert_eq!(before + delta, *after);
+                hits.push((None, draw.take()));
+            }
+            Event::Cancel { uid, reason, .. } if *uid == unit => {
+                let hit = hits.last_mut().unwrap();
+                assert_eq!(hit.0.replace(*reason), None);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(draw, None);
+    hits
+}
+
+fn buffs(b: &BattleController) -> Vec<(u32, u32, u32, &str)> {
+    let records = b.trace().unwrap().iter();
+    let on = records.filter_map(|r| match &r.event {
+        Event::BuffOn {
+            uid,
+            buff,
+            source,
+            key,
+        } => Some((*uid, *buff, *source, key.as_str())),
+        _ => None,
+    });
+    on.collect()
+}
+
+#[test]
+fn durin_evades_arts_damage_from_the_level_that_unlocks_his_talent() {
+    let (_root, data) = arena(WIZARD, |row| {
+        row["attributes"]["atk"]["m_value"] = json!(100);
+        attack_time(1.)(row);
+    });
+    let mut input = bait(DURIN);
+    input.squad[0].level = 29;
+    let mut b = begin(&data, &PREFABS, &input);
+    let locked = hits(&mut b, OPERATOR, 240);
+    assert!(locked.len() >= 5);
+    assert!(locked.iter().all(|&hit| hit == (None, None)));
+    assert_eq!(buffs(&b), []);
+
+    input.squad[0].level = 30;
+    let mut b = begin(&data, &PREFABS, &input);
+    let expected = FIRST.map(|value| (f32::from_bits(value) <= 0.5).then_some(2));
+    let expected = (0..).zip(FIRST).zip(expected);
+    let expected: Vec<Hit> = expected
+        .map(|(draw, reason)| (reason, Some(draw)))
+        .collect();
+    assert_eq!(hits(&mut b, OPERATOR, 240)[..5], expected);
+    assert_eq!(buffs(&b), [(OPERATOR, 1, OPERATOR, "durin_t_1")]);
+}
+
+#[test]
+fn each_deployment_has_its_own_talent_buffs() {
+    let (_root, data) = arena(SLIME, |_| {});
+    // Spot holds the enemy, so the game goes on.
+    let mut input = input(&[BLOCKER, (DURIN, 2, (2, 1), 2)]);
+    input.squad[1].level = 30;
+    let [holder, deploy] = input.operations[..] else {
+        unreachable!()
+    };
+    let at = |frame: u32, op| Operation {
+        stamp: (frame as f32 / 30.).to_bits(),
+        op,
+        ..deploy
+    };
+    input.operations = vec![holder, deploy, at(60, 1), at(2400, 0)];
+    let mut b = begin(&data, &PREFABS, &input);
+    replay::advance_to(&mut b, 2410);
+    let on = buffs(&b);
+    let [first, second] = on[..] else {
+        panic!("{on:?}")
+    };
+    assert_eq!((first.1, second.1), (1, 2));
+    assert_ne!(first.0, second.0);
+    assert_eq!((first.0, second.0), (first.2, second.2));
+    let off = b.trace().unwrap().iter().filter_map(|r| match r.event {
+        Event::BuffOff { uid, buff } => Some((r.frame, uid, buff)),
+        _ => None,
+    });
+    assert_eq!(off.collect::<Vec<_>>(), [(60, first.0, 1)]);
+}
+
+#[test]
+fn a_template_evades_only_its_types_of_damage() {
+    for (enemy, template, draws) in [
+        (WIZARD, "evade_magic", true),
+        (WIZARD, "evade_physical", false),
+        (WIZARD, "evade", true),
+        (NCBOW, "evade_magic", false),
+        (NCBOW, "evade_physical", true),
+        (NCBOW, "evade", true),
+    ] {
+        let (_root, data) = duel(enemy, 10, RANG, &[("prob", 1.)]);
+        let (_export, prefabs) = with_passive(RANG, "rang_t_1", template);
+        let hits = hits(&mut begin(&data, &prefabs, &bait(RANG)), OPERATOR, 200);
+        assert!(hits.len() >= 3);
+        for hit in hits {
+            assert_eq!((hit.0, hit.1.is_some()), (draws.then_some(2), draws));
+        }
+    }
+}
+
+#[test]
+fn a_chance_is_compared_with_the_tolerance_of_dice() {
+    let first = f32::from_bits(FIRST[0]);
+    let draw = Some((0, FIRST[0]));
+    for (board, expected) in [
+        (vec![], (None, None)),
+        (vec![("prob", 0.)], (None, None)),
+        (vec![("prob", 0.9e-5)], (None, None)),
+        (vec![("prob", 1.1e-5)], (None, draw)),
+        (vec![("prob", first - 1.1e-5)], (None, draw)),
+        (vec![("prob", first - 0.9e-5)], (Some(2), draw)),
+        (vec![("prob", 1.)], (Some(2), draw)),
+    ] {
+        let (_root, data) = duel(NCBOW, 10, RANG, &board);
+        let (_export, prefabs) = with_passive(RANG, "rang_t_1", "evade_physical");
+        let hits = hits(&mut begin(&data, &prefabs, &bait(RANG)), OPERATOR, 100);
+        assert_eq!(hits[0], expected, "{board:?}");
+    }
+}
+
+#[test]
+fn an_evaded_hit_gives_sp_and_leaves_the_unit_alone() {
+    let (root, _) = duel(NCBOW, 1_000_000, SPOT, &[("prob", 1.)]);
+    let mut skills = read(&format!("data/{SKILLS}"));
+    let level = &mut skills["skchr_spot_1"]["levels"][0]["spData"];
+    (level["spType"], level["spCost"], level["initSp"]) = (json!(4), json!(2), json!(0));
+    let skills = json!({ "skchr_spot_1": skills["skchr_spot_1"] });
+    std::fs::write(root.0.join(SKILLS), skills.to_string()).unwrap();
+    let data = GameData::open(&root.0).unwrap();
+    let (_export, prefabs) = with_passive(SPOT, "spot_t_1", "evade_physical");
+    let mut input = input(&[BLOCKER]);
+    (input.squad[0].skill, input.squad[0].skill_level) = (0, 1);
+    let casts = Operation {
+        stamp: (150f32 / 30.).to_bits(),
+        op: 2,
+        ..input.operations[0]
+    };
+    input.operations.push(casts);
+    let skill = |b: &BattleController| {
+        let mut records = b.trace().unwrap().iter();
+        records.any(|r| matches!(r.event, Event::Skill { .. }))
+    };
+    let mut b = begin(&data, &prefabs, &input);
+    let evaded = hits(&mut b, OPERATOR, 200);
+    assert!(evaded.len() >= 3);
+    assert!(evaded.iter().all(|hit| hit.0 == Some(2) && hit.1.is_some()));
+    assert!(skill(&b));
+    for r in b.trace().unwrap() {
+        assert!(!matches!(
+            r.event,
+            Event::HpZero { .. } | Event::Death { .. } | Event::CharFinish { .. }
+        ));
+    }
+
+    // UNHURTABLE comes first: no draw and no SP.
+    let mut b = begin(&data, &prefabs, &input);
+    replay::advance_to(&mut b, 5);
+    let invincible = Buff {
+        key: "invincible".into(),
+        lifetime: None,
+        modifiers: vec![],
+        flags: vec![Flag::Invincible],
+    };
+    let id = find(&b, OPERATOR);
+    b.add_buff(id, None, invincible).unwrap();
+    let cancelled = hits(&mut b, OPERATOR, 200);
+    assert_eq!(cancelled, vec![(Some(1), None); evaded.len()]);
+    assert!(!skill(&b));
+}
+
+#[test]
+fn passive_modifiers_change_the_hp_at_birth_but_not_the_recorded_panel() {
+    let mut r = record("character", SPOT);
+    passive(&mut r, &[("noirc_t_1", "empty"), ("second", "empty")]);
+    let ability = component(&mut r, PASSIVE);
+    // Attribute 0 is max_hp, 2 is def; the last flag but one takes the value of the blackboard.
+    *nested(ability, "_buffs.0.attributes.attributeModifiers") =
+        json!([[0, 1, "00000000", 1, 0], [2, 1, "00000000", 1, 0]]);
+    let (_export, prefabs) = edited(&[NCBOW], "character", SPOT, &r);
+    let (_root, data) = duel(NCBOW, 500, SPOT, &[("max_hp", 0.12), ("def", 0.12)]);
+    let mut b = begin(&data, &prefabs, &input(&[BLOCKER]));
+    replay::advance_to(&mut b, 100);
+    let words: Vec<_> = b.trace().unwrap().iter().collect();
+    let at = |wanted: &dyn Fn(&Event) -> bool| words.iter().position(|r| wanted(&r.event));
+    let first = at(&|e| matches!(e, Event::BuffOn { buff: 1, .. })).unwrap();
+    let init = at(&|e| matches!(e, Event::Init { uid: OPERATOR, .. })).unwrap();
+    let on = buffs(&b);
+    assert_eq!(
+        on.iter().map(|b| (b.1, b.3)).collect::<Vec<_>>(),
+        [(1, "noirc_t_1"), (2, "second")]
+    );
+    assert!(first < init);
+    let Event::Init { slots: raw, .. } = &words[init].event else {
+        unreachable!()
+    };
+    let panel = words.iter().find_map(|r| match &r.event {
+        Event::Panel { uid, hp, slots } if *uid == OPERATOR => Some((*hp, slots)),
+        _ => None,
+    });
+    let (hp, slots) = panel.unwrap();
+    let scale = i128::from((Fp::from(1) + Fp::from_float(0.12)).raw_value());
+    let scaled = |value: i64| ((i128::from(value) * scale) >> 32) as i64;
+    assert_eq!(slots, raw);
+    assert_eq!(hp, scaled(raw.0[0]));
+    let hit = words.iter().find_map(|r| match r.event {
+        Event::Damage {
+            uid: OPERATOR,
+            before,
+            delta,
+            ..
+        } => Some((before, delta)),
+        _ => None,
+    });
+    let attack = Fp::from(500).raw_value();
+    assert_eq!(hit, Some((hp, -(attack - scaled(raw.0[2])))));
+}
+
+/// Two enemies on the way of [`arena`], the second a second behind the first.
+fn pair(first: &str, second: &str) -> (Root, GameData) {
+    let (root, _) = stage(first, |level, _| {
+        let reference =
+            |key| json!({ "useDb": true, "id": key, "level": 0, "overwrittenData": null });
+        level["enemyDbRefs"] = json!([reference(first), reference(second)]);
+        for (route, key) in [first, second].iter().enumerate() {
+            level["routes"][route] = level["routes"][0].clone();
+            level["routes"][route]["motionMode"] = json!(i32::from(*key == YOKAI));
+        }
+        let actions = level["waves"][0]["fragments"][0]["actions"].as_array_mut();
+        let actions = actions.unwrap();
+        let mut behind = actions[0].clone();
+        (behind["key"], behind["routeIndex"]) = (json!(second), json!(1));
+        behind["preDelay"] = json!(behind["preDelay"].as_i64().unwrap() + 1);
+        actions.push(behind);
+    });
+    let mut table = read(&format!("data/{DB}"));
+    let rows = table["enemies"].as_array_mut().unwrap();
+    rows.retain(|row| row["key"] == first || row["key"] == second);
+    for row in rows {
+        row["value"][0]["enemyData"]["attributes"]["maxHp"]["m_value"] = json!(100_000);
+    }
+    std::fs::write(root.0.join(DB), table.to_string()).unwrap();
+    let data = GameData::open(&root.0).unwrap();
+    (root, data)
+}
+
+/// The key of the first enemy that Steward shoots, deployed as both are on their way.
+fn first_target(data: &GameData, prefabs: &PrefabData, phase: usize) -> String {
+    let mut input = input(&[(STEWARD, 120, (2, 1), 2)]);
+    input.squad[0].phase = phase;
+    let mut b = begin(data, prefabs, &input);
+    replay::advance_to(&mut b, 240);
+    let operator = b.instance_uid(b.operators().next().unwrap().0);
+    let mut records = b.trace().unwrap().iter();
+    let cast = records.find_map(|r| match r.event {
+        Event::Cast { uid, target, .. } if uid == operator => Some(target),
+        _ => None,
+    });
+    let target = find(&b, cast.expect("no cast"));
+    let mut enemies = b.enemies();
+    let (_, enemy) = enemies.find(|(id, _)| *id == target).unwrap();
+    enemy.prefab_key().into()
+}
+
+#[test]
+fn steward_aims_at_the_highest_def_once_his_talent_is_unlocked() {
+    let enemies = [SLIME, SHIELD];
+    let prefabs = PrefabData::open(&exported(&enemies, |_, _| None).0).unwrap();
+    let (_root, data) = pair(SLIME, SHIELD);
+    let target = |phase| first_target(&data, &prefabs, phase);
+    assert_eq!([target(0), target(1)], [SLIME, SHIELD]);
+}
+
+/// Adnachiel is not in the export, so Steward has his selectors: the first mode prefers flyers, and
+/// that of the talent has `_postFilter` 6 and prefers enemies with ranged attacks.
+#[test]
+fn a_talent_mode_prefers_ranged_enemies_and_then_flyers() {
+    let mut r = record("character", STEWARD);
+    let secondary = component(&mut record("character", RANG), SECONDARY).take();
+    for (id, filter, preference) in [(DEFAULT_SELECTOR, 4, 0), (TALENT_SELECTOR, 6, 1)] {
+        let selector = object(&mut r, id);
+        let owner = selector[2][0].clone();
+        *selector = secondary.clone();
+        (selector[0], selector[2][0]) = (json!(id), owner);
+        *field(selector, "_postFilter") = json!(filter);
+        *field(selector, "_secondaryFilter") = json!(preference);
+    }
+    let (_export, prefabs) = edited(&[SLIME, NCBOW, YOKAI], "character", STEWARD, &r);
+    for (first, second, phase, expected) in [
+        (NCBOW, YOKAI, 0, YOKAI),
+        (NCBOW, YOKAI, 1, NCBOW),
+        (YOKAI, NCBOW, 1, NCBOW),
+        (SLIME, YOKAI, 1, YOKAI),
+    ] {
+        let (_root, data) = pair(first, second);
+        let target = first_target(&data, &prefabs, phase);
+        assert_eq!(target, expected, "{first} {second} {phase}");
+    }
+}
+
+/// Spot heals in his second mode, which the talent makes the default, and the skill holds the first.
+#[test]
+fn the_end_of_a_skill_returns_to_the_default_mode() {
+    let mut spot = record("character", SPOT);
+    passive(&mut spot, &[]);
+    *field(component(&mut spot, TALENT), "_defaultModeIndex") = json!(1);
+    let mut skill = record("skill", "skchr_spot_1");
+    let active = component(&mut skill, "Torappu.Battle.Abilities.ActiveBuffAbility");
+    *nested(active, "_buffs.0.blackboard") = json!([["mode", "00000000", ""]]);
+    let export = exported(&[SLIME], |kind, key| match (kind, key) {
+        ("character", SPOT) => Some(spot.clone()),
+        ("skill", "skchr_spot_1") => Some(skill.clone()),
+        _ => None,
+    });
+    let prefabs = PrefabData::open(&export.0).unwrap();
+    let (root, _) = duel(SLIME, 100, SPOT, &[]);
+    let mut skills = read(&format!("data/{SKILLS}"));
+    let level = &mut skills["skchr_spot_1"]["levels"][0];
+    (level["spData"]["initSp"], level["duration"]) = (level["spData"]["spCost"].clone(), json!(10));
+    let skills = json!({ "skchr_spot_1": skills["skchr_spot_1"] });
+    std::fs::write(root.0.join(SKILLS), skills.to_string()).unwrap();
+    let data = GameData::open(&root.0).unwrap();
+
+    let mut input = input(&[BLOCKER]);
+    (input.squad[0].skill, input.squad[0].skill_level) = (0, 1);
+    input.operations.push(Operation {
+        stamp: (300f32 / 30.).to_bits(),
+        op: 2,
+        ..input.operations[0]
+    });
+    let mut b = begin(&data, &prefabs, &input);
+    replay::advance_to(&mut b, 900);
+    let records = b.trace().unwrap().iter();
+    let casts = records.filter_map(|r| match r.event {
+        Event::Cast { uid, target, .. } if uid == OPERATOR => Some((r.frame, target)),
+        _ => None,
+    });
+    let (mut heals, mut attacks) = (Vec::new(), Vec::new());
+    for (frame, target) in casts {
+        let list = if target == ENEMY {
+            &mut attacks
+        } else {
+            &mut heals
+        };
+        list.push(frame);
+    }
+    assert!(attacks.len() >= 3);
+    assert!(
+        attacks.iter().all(|frame| (300..=600).contains(frame)),
+        "{attacks:?}"
+    );
+    assert!(
+        heals.iter().all(|frame| !(301..600).contains(frame)),
+        "{heals:?}"
+    );
+    assert!(heals[0] < 300 && *heals.last().unwrap() > 600, "{heals:?}");
+}
+
+fn refusal(data: &GameData, prefabs: &PrefabData) -> String {
+    let error = Run::load(data, ID, prefabs, &bait(RANG)).err();
+    error.expect("accepted").to_string()
+}
+
+#[test]
+fn a_talent_prefab_that_no_run_executes_is_refused_by_its_field() {
+    let (_root, data) = duel(NCBOW, 10, RANG, &[("prob", 1.)]);
+    let refused = |edit: &dyn Fn(&mut Value), field: &str| {
+        let mut r = record("character", RANG);
+        passive(&mut r, &[("rang_t_1", "evade_physical")]);
+        edit(&mut r);
+        let (_export, prefabs) = edited(&[NCBOW], "character", RANG, &r);
+        let error = refusal(&data, &prefabs);
+        let expected = format!("{RANG}.talents[0].candidates[0] {field}: require");
+        assert!(error.contains(&expected), "{expected}\n{error}");
+    };
+    for name in [
+        "_overwriteParentRangeId",
+        "_overrideDefaultRangeId",
+        "_fromRawDataToSkill",
+        "_applyTalentRange",
+        "_writeRangeIdToProjectileBlackboard",
+        "_affectWhenNotRootTalent",
+        "_scaleCertainKeyFlag",
+        "_scaleCertainMode",
+    ] {
+        let edit = |r: &mut Value| *field(component(r, TALENT), name) = json!(1);
+        refused(&edit, &format!("Talent.{name}"));
+    }
+    for (path, value) in [
+        ("_interruptAbilityOnDetach", json!(1)),
+        ("_ignoreIfOwnerDead", json!(1)),
+        ("_forceAsDmgOrHealAbility", json!(1)),
+        ("_selector", json!([0, 1])),
+        ("_buffs.0.buffKey", json!("")),
+        ("_buffs.0.lifeTimeType", json!(1)),
+        ("_buffs.0.maxStackCnt", json!(2)),
+        ("_buffs.0.triggerLifeType", json!(1)),
+        ("_buffs.0.triggerInterval", json!("3f800000")),
+        ("_buffs.0.overrideType", json!(1)),
+        ("_buffs.0.overrideOnEventPriority", json!(1)),
+        ("_buffs.0.loadFromDB", json!(1)),
+        ("_buffs.0.blackboard", json!([["prob", "3f800000", ""]])),
+    ] {
+        let edit = |r: &mut Value| *nested(component(r, PASSIVE), path) = value.clone();
+        let named = path.replace(".0.", "[0].");
+        refused(&edit, &format!("PassiveBuffAbility.{named}"));
+    }
+    let modifier = "_buffs.0.attributes.attributeModifiers";
+    let edit = |r: &mut Value| {
+        *nested(component(r, PASSIVE), modifier) = json!([[99, 1, "00000000", 1, 0]]);
+    };
+    refused(&edit, "PassiveBuffAbility._buffs[0].attributeType");
+    let edit = |r: &mut Value| passive(r, &[("rang_t_1", "no_such_template")]);
+    refused(&edit, "template no_such_template");
+    let edit = |r: &mut Value| passive(r, &[("one", "empty"), ("one", "empty")]);
+    refused(&edit, "buff one");
+    // Another component on the object of the talent.
+    let edit = |r: &mut Value| {
+        let host = field(component(r, TALENT), "m_GameObject")[1]
+            .as_i64()
+            .unwrap();
+        let mut spot = record("character", SPOT);
+        let validator = component(&mut spot, "Torappu.Battle.TargetValidator").take();
+        add(r, validator, 71, host);
+    };
+    refused(&edit, "Torappu.Battle.TargetValidator");
+}
+
+#[test]
+fn a_buff_template_that_no_run_executes_is_refused_by_its_field() {
+    let (root, _) = duel(NCBOW, 10, RANG, &[("prob", 1.)]);
+    let (_export, prefabs) = with_passive(RANG, "rang_t_1", "evade_physical");
+    let file = root.0.join(TEMPLATES);
+    let original = read(file.to_str().unwrap());
+    let nodes = "/evade_physical/eventToActions/ON_TAKE_DAMAGE";
+    let evade = original.pointer(nodes).unwrap()[0].clone();
+    let events = "eventToActions.ON_TAKE_DAMAGE";
+    for (path, value, field) in [
+        (
+            "/evade_physical/eventToActions".into(),
+            json!(null),
+            "eventToActions".into(),
+        ),
+        (
+            "/evade_physical/eventToActions".into(),
+            json!({ "ON_BUFF_START": [evade] }),
+            "eventToActions.ON_BUFF_START".into(),
+        ),
+        (nodes.into(), json!(null), events.into()),
+        (nodes.into(), json!([null]), format!("{events}[0].$type")),
+        (
+            nodes.into(),
+            json!([evade, evade]),
+            format!("{events}[1].$type"),
+        ),
+        (
+            format!("{nodes}/0/$type"),
+            json!("Other"),
+            format!("{events}[0].$type"),
+        ),
+        (
+            format!("{nodes}/0/_damageMask"),
+            json!("PURE"),
+            format!("{events}[0]._damageMask"),
+        ),
+        (
+            format!("{nodes}/0/_applyWayFilter"),
+            json!("MELEE"),
+            format!("{events}[0]._applyWayFilter"),
+        ),
+        (
+            "/evade_physical/onEventPriority".into(),
+            json!("HIGH"),
+            "onEventPriority".into(),
+        ),
+    ] {
+        let mut table = original.clone();
+        *table.pointer_mut(&path).unwrap() = value;
+        std::fs::write(&file, table.to_string()).unwrap();
+        let error = refusal(&GameData::open(&root.0).unwrap(), &prefabs);
+        let expected =
+            format!("{RANG}.talents[0].candidates[0] template evade_physical.{field}: require");
+        assert!(error.contains(&expected), "{expected}\n{error}");
+    }
+}
+
+#[test]
+fn the_templates_are_read_only_for_an_active_talent() {
+    let (root, data) = arena(SLIME, |_| {});
+    std::fs::remove_file(root.0.join(TEMPLATES)).unwrap();
+    let mut input = bait(DURIN);
+    input.squad[0].level = 29;
+    Run::load(&data, ID, &PREFABS, &input).unwrap();
+    input.squad[0].level = 30;
+    let error = Run::load(&data, ID, &PREFABS, &input).err().unwrap();
+    assert!(error.to_string().contains(TEMPLATES), "{error}");
+}
+
+#[test]
+fn a_default_mode_that_no_run_executes_is_refused_and_a_missing_one_ignored() {
+    let (_root, data) = duel(NCBOW, 10, STEWARD, &[]);
+    let load = |index: i32| {
+        let mut r = record("character", STEWARD);
+        *field(component(&mut r, TALENT), "_defaultModeIndex") = json!(index);
+        let selector = object(&mut r, TALENT_SELECTOR);
+        *field(selector, "_postFilter") = json!(9);
+        let (_export, prefabs) = edited(&[NCBOW], "character", STEWARD, &r);
+        Run::load(&data, ID, &prefabs, &bait(STEWARD)).map_err(|e| e.to_string())
+    };
+    let error = load(1).err().unwrap();
+    let field = format!("{STEWARD}._modes[1]._attackTrigger._postFilter: require");
+    assert!(error.contains("squad[1].default mode 1: "), "{error}");
+    assert!(error.contains(&field), "{error}");
+    for index in [-1, 2] {
+        load(index).unwrap();
+    }
+}
+
+#[test]
+fn the_other_exported_talents_are_refused_by_their_first_field() {
+    let template = "template airforce_enhance.eventToActions.ON_CALCULATE_DAMAGE";
+    for (character, phase, level, tile, field) in [
+        (RANG, 0, 30, (4, 3), template),
+        (
+            SPOT,
+            1,
+            1,
+            (2, 2),
+            "Torappu.Battle.Abilities.PassiveAttachmentAbility",
+        ),
+        (
+            "char_381_bubble",
+            1,
+            1,
+            (2, 2),
+            "template bubble_t_1.eventToActions.ON_TAKE_DAMAGE[0].$type",
+        ),
+        (
+            "char_226_hmau",
+            1,
+            1,
+            (2, 2),
+            "PassiveBuffAbility._buffs[0].blackboard",
+        ),
+        ("char_201_moeshd", 1, 1, (2, 2), "rangeId"),
+    ] {
+        let mut input = input(&[(character, 150, tile, 1)]);
+        (input.squad[0].phase, input.squad[0].level) = (phase, level);
+        let error = Run::load(&MIRROR, ID, &PREFABS, &input).err().unwrap();
+        let expected = format!("{character}.talents[0].candidates[0] {field}: require");
+        let error = error.to_string();
+        assert!(error.contains(&expected), "{expected}\n{error}");
+    }
+}

@@ -20,6 +20,8 @@ pub(super) struct FighterData {
     invalid: Option<(String, &'static str)>,
     radius: f32,
     modes: Vec<std::result::Result<Slots, (String, &'static str)>>,
+    /// One for each talent of the graph; empty for an enemy.
+    pub(super) talents: Vec<std::result::Result<TalentPrefab, Broken>>,
     graphic: Option<Graphic>,
     holder_tilt: Option<(f32, f32)>,
     /// Whether the graphic faces left until it is turned.
@@ -464,9 +466,11 @@ fn ranged(
         Owner::Character => {
             let known = &[
                 ("projectile_arrow", DamageType::Physical),
+                ("projectile_crossbow", DamageType::Physical),
                 ("projectile_magic_ball", DamageType::Arts),
             ];
-            (known, "require projectile_arrow or projectile_magic_ball")
+            let rule = "require projectile_arrow, projectile_crossbow or projectile_magic_ball";
+            (known, rule)
         }
         Owner::Skill => {
             let known = &[("projectile_stward_s1", DamageType::Arts)];
@@ -709,6 +713,9 @@ impl FighterData {
             .map(|mode| Slots::read(h, &graph.modes, mode, character))
             .collect();
         if character {
+            let talents = graph.talents.iter();
+            let talents = talents.map(|talent| TalentPrefab::read(h, talent, graph.modes.len()));
+            self.talents = talents.collect();
             self.holder_tilt = h
                 .nodes
                 .iter()
@@ -914,6 +921,7 @@ impl PrefabData {
                 .collect(),
             abilities: abilities.values,
             triggers: triggers.values,
+            default_mode: 0,
             left,
         })
     }
