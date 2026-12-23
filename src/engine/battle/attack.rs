@@ -315,7 +315,9 @@ impl BattleController {
                 (false, _) => {}
             }
         }
+        self.detach_talents(id);
         self.unit_mut(id).attach(mode);
+        self.attach_mode_talents(id);
         // The forced FaceTo of the last direction (2BC78BC) changes no enemy: its animator knows
         // only left and right (26B4C28), which that direction has already set.
         if !self.is_enemy(id) {

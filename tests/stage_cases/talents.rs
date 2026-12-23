@@ -477,6 +477,23 @@ fn the_end_of_a_skill_returns_to_the_default_mode() {
     assert!(heals[0] < 300 && *heals.last().unwrap() > 600, "{heals:?}");
 }
 
+/// Both are `disableOverride` 0, so a hit that the first lets through draws no second number.
+#[test]
+fn of_two_passives_with_one_key_only_the_first_acts() {
+    let mut r = record("character", RANG);
+    passive(
+        &mut r,
+        &[("one", "evade_physical"), ("one", "evade_physical")],
+    );
+    let (_export, prefabs) = edited(&[NCBOW], "character", RANG, &r);
+    let (_root, data) = duel(NCBOW, 10, RANG, &[("prob", 0.2)]);
+    let mut b = begin(&data, &prefabs, &bait(RANG));
+    let hits = hits(&mut b, OPERATOR, 400);
+    assert_eq!(buffs(&b).len(), 2);
+    let drawn = hits.iter().map(|hit| hit.1.unwrap().1);
+    assert_eq!(drawn.take(5).collect::<Vec<_>>(), FIRST);
+}
+
 fn refusal(data: &GameData, prefabs: &PrefabData) -> String {
     let error = Run::load(data, ID, prefabs, &bait(RANG)).err();
     error.expect("accepted").to_string()
@@ -533,8 +550,6 @@ fn a_talent_prefab_that_no_run_executes_is_refused_by_its_field() {
     refused(&edit, "PassiveBuffAbility._buffs[0].attributeType");
     let edit = |r: &mut Value| passive(r, &[("rang_t_1", "no_such_template")]);
     refused(&edit, "template no_such_template");
-    let edit = |r: &mut Value| passive(r, &[("one", "empty"), ("one", "empty")]);
-    refused(&edit, "buff one");
     // Another component on the object of the talent.
     let edit = |r: &mut Value| {
         let host = field(component(r, TALENT), "m_GameObject")[1]
@@ -638,24 +653,14 @@ fn a_default_mode_that_no_run_executes_is_refused_and_a_missing_one_ignored() {
 }
 
 #[test]
-fn the_other_exported_talents_are_refused_by_their_first_field() {
-    for (character, phase, level, tile, field) in [
-        (
-            "char_226_hmau",
-            1,
-            1,
-            (2, 2),
-            "PassiveBuffAbility._buffs[0].blackboard",
-        ),
-        ("char_201_moeshd", 1, 1, (2, 2), "rangeId"),
-    ] {
-        let mut input = input(&[(character, 150, tile, 1)]);
-        (input.squad[0].phase, input.squad[0].level) = (phase, level);
-        let error = Run::load(&MIRROR, ID, &PREFABS, &input).err().unwrap();
-        let expected = format!("{character}.talents[0].candidates[0] {field}: require");
-        let error = error.to_string();
-        assert!(error.contains(&expected), "{expected}\n{error}");
-    }
+fn the_other_exported_talent_is_refused_by_its_first_field() {
+    let mut input = input(&[("char_226_hmau", 150, (2, 2), 1)]);
+    (input.squad[0].phase, input.squad[0].level) = (1, 1);
+    let error = Run::load(&MIRROR, ID, &PREFABS, &input).err().unwrap();
+    let field = "PassiveBuffAbility._buffs[0].blackboard: require";
+    let expected = format!("char_226_hmau.talents[0].candidates[0] {field}");
+    let error = error.to_string();
+    assert!(error.contains(&expected), "{expected}\n{error}");
 }
 
 #[test]

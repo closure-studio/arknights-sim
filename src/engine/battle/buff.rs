@@ -1,9 +1,10 @@
 use super::BattleController;
 use crate::engine::{Buff, InstanceId};
 use crate::entity::{Casting, Effect, Finished, Unit};
-use crate::stage::Passive;
+use crate::stage::{ActiveTalent, Aura, Passive};
 use crate::trace::{Event, token};
 use std::fmt;
+use std::sync::Arc;
 
 /// One buff on one unit. No other buff of the same controller ever has the same ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -96,12 +97,109 @@ impl BattleController {
     }
 
     /// Character.OnInit 2B6926C attaches the talents of `unit`, which is in its default mode and not
-    /// on the field yet, in their order. Each puts its buffs on it with the unit as the source.
-    pub(super) fn attach_talents(&mut self, id: InstanceId, unit: &mut Unit, passives: &[Passive]) {
-        for passive in passives {
-            let uid = self.next_buff();
-            self.record_buff_on(id, uid, Some(id), passive.buff.key.clone());
-            unit.mount(uid, passive.clone());
+    /// on the field yet, in their order: all but those of its other modes (2A78964). Each puts its
+    /// buffs on it with the unit as the source. Returns what goes with the mode.
+    pub(super) fn attach_talents(
+        &mut self,
+        id: InstanceId,
+        unit: &mut Unit,
+        talents: &[ActiveTalent],
+    ) -> Vec<(usize, BuffId)> {
+        let mut granted = Vec::new();
+        for (index, talent) in talents.iter().enumerate() {
+            if talent.mode.is_some_and(|mode| mode != unit.mode) {
+                continue;
+            }
+            for passive in &talent.passives {
+                let uid = self.next_buff();
+                self.record_buff_on(id, uid, Some(id), passive.buff.key.clone());
+                unit.mount(uid, passive.clone());
+                if talent.mode.is_some() {
+                    granted.push((index, BuffId { target: id, uid }));
+                }
+            }
+        }
+        granted
+    }
+
+    /// The talents of the mode that a switch has just made current (2BCBDC4, 2A7838C). An aura enters
+    /// others only with the next physics step.
+    pub(super) fn attach_mode_talents(&mut self, id: InstanceId) {
+        if self.is_enemy(id) {
+            return;
+        }
+        let run = Arc::clone(&self.running_game().run);
+        let mode = self.unit(id).mode;
+        let talents = run.squad[self.character(id).card].talents.iter();
+        for (index, talent) in talents.enumerate().filter(|(_, t)| t.mode == Some(mode)) {
+            for passive in &talent.passives {
+                let uid = self.next_buff();
+                let operator = self.character_mut(id);
+                operator.unit.mount(uid, passive.clone());
+                operator.granted.push((index, BuffId { target: id, uid }));
+                self.record_buff_on(id, uid, Some(id), passive.buff.key.clone());
+            }
+        }
+    }
+
+    /// The talents of the current mode leave with it, once its casts have ended. Each takes its buffs
+    /// off its operator (Ability.DoDetach 268A3E8), then off those that its aura has entered, in the
+    /// order in which it has (3070944-9E0).
+    pub(super) fn detach_talents(&mut self, id: InstanceId) {
+        if self.is_enemy(id) {
+            return;
+        }
+        let mut granted = std::mem::take(&mut self.character_mut(id).granted);
+        granted.sort_by_key(|&(talent, _)| talent);
+        for (_, buff) in granted {
+            self.remove_buff(buff);
+        }
+    }
+
+    /// The triggers of Physics2D.Simulate, for AuraAbility.OnTriggerEnter2D 3071648: an aura enters
+    /// each other living operator that it reaches and has not entered, also in BORN. None leaves it
+    /// again, because none moves; the end of the aura or of the other one takes the buffs off.
+    ///
+    /// Box2D reports the contacts of one step by the numbers of its colliders, which it reuses. Here
+    /// they come in the order of the UIDs, which only numbers the buffs of that step differently.
+    pub(in crate::engine) fn enter_auras(&mut self) {
+        let run = Arc::clone(&self.running_game().run);
+        let aura = |(id, unit): (InstanceId, &Unit)| {
+            let operator = (!self.is_enemy(id)).then(|| self.character(id))?;
+            let mut talents = run.squad[operator.card].talents.iter().enumerate();
+            talents.find_map(|(index, talent)| {
+                let aura = talent.aura.as_ref()?;
+                (talent.mode == Some(unit.mode)).then_some((id, index, aura))
+            })
+        };
+        let owners: Vec<_> = self.units().filter_map(aura).collect();
+        for (owner, talent, aura) in owners {
+            let ids = self.units().map(|(id, _)| id);
+            let entered: Vec<_> = ids.filter(|&id| self.enters(owner, aura, id)).collect();
+            for target in entered {
+                self.trig_or_queue_fixed_entity_event(target, |battle, target| {
+                    battle.grant(owner, talent, aura, target);
+                });
+            }
+        }
+    }
+
+    fn enters(&self, owner: InstanceId, aura: &Aura, target: InstanceId) -> bool {
+        let mut granted = self.character(owner).granted.iter();
+        target != owner
+            && !self.is_enemy(target)
+            && self.valid_target(owner)
+            && self.valid_target(target)
+            && !granted.any(|(_, buff)| buff.target == target)
+            && self.reaches(owner, &aura.reach, target)
+    }
+
+    /// AuraAbility.DealTargetTouched 3070E9C.
+    fn grant(&mut self, owner: InstanceId, talent: usize, aura: &Aura, target: InstanceId) {
+        for passive in &aura.buffs {
+            let uid = self.new_buff(target, Some(owner), passive.clone());
+            let granted = &mut self.character_mut(owner).granted;
+            granted.push((talent, BuffId { target, uid }));
         }
     }
 
@@ -115,6 +213,26 @@ impl BattleController {
         buff: Buff,
         effect: Option<Effect>,
     ) -> u32 {
+        let grouped = true;
+        let passive = Passive {
+            buff,
+            effect,
+            grouped,
+        };
+        self.new_buff(target, source, passive)
+    }
+
+    fn new_buff(
+        &mut self,
+        target: InstanceId,
+        source: Option<InstanceId>,
+        passive: Passive,
+    ) -> u32 {
+        let Passive {
+            buff,
+            effect,
+            grouped,
+        } = passive;
         let uid = self.next_buff();
         self.finish_buffs(target);
         if let Some(Effect::Mode(mode)) = &effect {
@@ -123,7 +241,7 @@ impl BattleController {
         let key = buff.key.clone();
         let unit = self.unit_mut(target);
         let before = unit.hp;
-        let slots = unit.buffs.add(uid, buff, effect, true);
+        let slots = unit.buffs.add(uid, buff, effect, grouped);
         unit.retouch(slots);
         self.record_recovery(target, before);
         self.record_buff_on(target, uid, source, key);
@@ -230,9 +348,19 @@ impl BattleController {
     }
 
     /// Entity.OnFinish 27C03AC-C0, once the state machine has stopped and before the block ends.
+    /// Clear 275A30C ends and finishes one buff after another (275AA18), so the end of one that held
+    /// a mode still switches back, which puts the talents of the default mode on the unit. They stay
+    /// without an end of their own (275A5D8-754). The abilities leave last, and the aura with them.
+    /// This walk leaves the groups alone (275A53C, 2741AC0): one that waits for another of its key
+    /// ends in its turn and never acts.
     pub(super) fn clear_buffs(&mut self, id: InstanceId) {
-        for buff in self.unit_mut(id).clear_buffs() {
+        for (buff, held_mode) in self.unit_mut(id).clear_buffs() {
             self.record_buff_off(id, buff);
+            if held_mode {
+                self.hold_mode(id, self.unit(id).default_mode);
+            }
         }
+        self.unit_mut(id).clear_buffs();
+        self.detach_talents(id);
     }
 }

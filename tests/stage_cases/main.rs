@@ -1,4 +1,5 @@
 mod assembly;
+mod auras;
 mod buffs;
 mod capacity;
 mod common;

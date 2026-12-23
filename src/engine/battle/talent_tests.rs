@@ -2,7 +2,7 @@ use super::ability_tests::{RANG, SPOT, input};
 use super::buff_tests::{buff, flagged, run_for, stunning};
 use super::side_tests::{DATA, advance_until, start};
 use super::*;
-use crate::engine::{Buff, Flag, InstanceId};
+use crate::engine::{Buff, Flag, InstanceId, TickEvent};
 use crate::entity::{DamageType, Effect};
 use crate::stage::{GridPosition, Input, Member, Operation, Passive};
 use crate::trace::Event;
@@ -319,4 +319,109 @@ fn rangers_scales_his_attack_on_flyers_only() {
         (true, 1_155_346_202_624),
     ];
     assert_eq!(hits.into_iter().collect::<Vec<_>>(), native);
+}
+
+/// Entity.alive of both, as AuraAbility.OnTriggerEnter2D (3071720) and the validator ask for it. A
+/// hit can take the last HP between the state update and the physics of one frame.
+#[test]
+fn an_aura_needs_two_living_operators() {
+    let mut input = input(&[("char_201_moeshd", 330, (3, 5), 3), (RANG, 690, (4, 5), 2)]);
+    input.squad[0].phase = 1;
+    let (data, prefabs) = &*DATA;
+    for (dead, entered) in [(None, 1), (Some(0), 0), (Some(1), 0)] {
+        let mut b = start(Run::load(data, "main_01-01", prefabs, &input).unwrap());
+        while b.fixed_frame_cnt() < 690 {
+            b.on_tick(|b, event| {
+                if b.fixed_frame_cnt() == 690
+                    && matches!(event, TickEvent::Phase(Phase::PhysicsAndDialog))
+                {
+                    let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();
+                    assert_eq!(ids.len(), 2);
+                    if let Some(dead) = dead {
+                        b.unit_mut(ids[dead]).hp = Fp::from(0);
+                    }
+                }
+            });
+        }
+        let on = |r: &&Record| r.frame == 690 && matches!(r.event, Event::BuffOn { .. });
+        assert_eq!(b.trace().unwrap().iter().filter(on).count(), entered);
+    }
+}
+
+/// Buffs of one key on one unit, whoever gives them: the first acts, the others wait, and the end of
+/// one hands over (274E910, 2742010). A withdrawal ends them all without that (275A53C).
+#[test]
+fn the_buffs_of_an_aura_and_of_a_mode_wait_for_others_with_their_key() {
+    let mut input = input(&[("char_201_moeshd", 330, (3, 5), 3), (RANG, 690, (4, 5), 2)]);
+    input.squad[0].phase = 1;
+    let withdrawal = Operation {
+        stamp: (900f32 / 30.).to_bits(),
+        op: 1,
+        ..input.operations[0]
+    };
+    input.operations.push(withdrawal);
+    let (data, prefabs) = &*DATA;
+    let mut b = start(Run::load(data, "main_01-01", prefabs, &input).unwrap());
+    advance_until(&mut b, |b| b.fixed_frame_cnt() == 700);
+    let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();
+    let [croissant, rangers] = ids[..] else {
+        panic!("{ids:?}")
+    };
+    // The probabilities of those that act; that of the other buffs is 1.
+    let acting = |b: &BattleController| {
+        [croissant, rangers].map(|id| {
+            let effects = b.unit(id).buffs.effects();
+            let chances = effects.map(|effect| match effect {
+                Effect::Evade { probability, .. } => probability.as_float(),
+                _ => unreachable!(),
+            });
+            chances.collect::<Vec<_>>()
+        })
+    };
+    let other = |b: &mut BattleController, id, key: &str, seconds: Option<i32>| {
+        let lifetime = seconds.map(Fp::from);
+        let buff = Buff {
+            lifetime,
+            ..buff(key, &[])
+        };
+        let probability = Fp::from(1);
+        let evade = Effect::Evade {
+            physical: true,
+            arts: false,
+            probability,
+        };
+        b.start_buff(id, None, buff, Some(evade));
+    };
+    let uids = ids.iter().map(|&id| b.instance_uid(id));
+    let uids: Vec<_> = uids.collect();
+    let (own, aura) = ("moeshd_t_1[self]", "moeshd_t_1[aura]");
+    assert_eq!(acting(&b), [[0.1], [0.05]]);
+    other(&mut b, croissant, own, Some(1));
+    other(&mut b, rangers, aura, Some(1));
+    assert_eq!(acting(&b), [[0.1], [0.05]]);
+    b.switch_mode(croissant, 1).unwrap();
+    assert_eq!(acting(&b), [[1.], [1.]]);
+    run_for(&mut b, 30);
+    assert_eq!(acting(&b), [[1.], [1.]]);
+    run_for(&mut b, 1);
+    assert_eq!(acting(&b), [[0.1], [0.05]]);
+
+    other(&mut b, croissant, own, None);
+    other(&mut b, rangers, aura, None);
+    advance_until(&mut b, |b| b.fixed_frame_cnt() == 900);
+    assert_eq!(b.operators().count(), 1);
+    assert_eq!(
+        b.unit(rangers).buffs.effects().count(),
+        1,
+        "the other one has taken over"
+    );
+    let left = b.trace().unwrap().iter().filter_map(|r| match r.event {
+        Event::BuffOff { uid, buff } if r.frame == 900 => Some((uid, buff)),
+        _ => None,
+    });
+    // The buff of her second mode, the one behind it, and that of its aura.
+    assert_eq!(
+        left.collect::<Vec<_>>(),
+        [(uids[0], 5), (uids[0], 7), (uids[1], 6)]
+    );
 }

@@ -4,7 +4,7 @@ use super::parameters::{
     keyframes, write,
 };
 use super::read::{Field, Result, json, unsupported};
-use super::talent::{Passive, Talents, Templates};
+use super::talent::{ActiveTalent, Talents, Templates};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
 use crate::engine::{Fp, Panel};
 use crate::entity::{Buff, BuffCasting, Casting, Combat, Reach, Skill};
@@ -76,8 +76,8 @@ pub(crate) struct Operator {
     pub combat: Combat,
     /// As each deployment starts with it. An attack that it casts is among the abilities of `combat`.
     pub skill: Option<Skill>,
-    /// What its talents put on it at each deployment, in this order.
-    pub passives: Vec<Passive>,
+    /// What its talents do from each deployment on, in this order.
+    pub talents: Vec<ActiveTalent>,
     /// Whether it takes one of the `characterLimit` places and needs a free one.
     pub occupies: bool,
     /// The mask of tiles it can be deployed on.
@@ -285,7 +285,7 @@ fn operator(
         |mode| Some(reaches[mode].clone()),
         |mode, _: &_| check_slots(m, &unit.modes, mode, file),
     )?;
-    let talents = Talents::read(p, m, &unit, templates, file)?;
+    let talents = Talents::read(p, m, &unit, reach, templates, file)?;
     executes(m, &combat, talents.default_mode, "default", file)?;
     combat.default_mode = talents.default_mode;
     let mut panel = panel(a);
@@ -307,7 +307,7 @@ fn operator(
         // BornState normalizes clip length by its own speed.
         born: Fp::from(1),
         skill,
-        passives: talents.passives,
+        talents: talents.active,
         occupies,
         buildable,
     })

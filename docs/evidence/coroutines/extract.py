@@ -7,16 +7,14 @@ SHA256 A-recycles.jsonl 58835c2b5550d7bbe496d1951942dc8ffaaacf09a2d57607752f56a5
 
 V1: ASCII, LF, one space between fields, decimal integers, lists may be empty.
 manual.txt starts with `V 1 manual`. Read each B..F section before executing:
- B 0 3978 168       battle, tick count, last issued ID (includes private starts)
+ B 0 3978 168       battle, tick count, last issued ID
  U 930 940          sorted nonzero target UIDs (example abbreviated)
  H 330 170           handler -> synthetic host; missing H means None
  P 0 pre T0:0 S1    frame, phase, external operations in order
  R 1 C169 Y2 D      routine ID, chronological instructions
- E 18 519 7 930:672:1000 | 0:930:1
-                    dispatcher ID, dispatch frame, zero-based snapshot slot,
-                    registration triples uid:secondary:weight in input order,
-                    | then native sorted triples seq:effectiveUid:lockSuccess
- K 101 1 A103 A104 S102       dispatcher, registration seq, successful callback effects
+ R 18 Y1 X930 D     the coroutine that hands out queued Ptr events, scripted like any
+                    other: the simulator has no Ptr queue, and the effects of the
+                    callbacks belong to the advance that ran them
  O 1 0 0 +1 +169 +170 +171
                     repeats, prefix length, suffix length, replacement tokens
  F 7 13 36 602      final pending IDs in native order
@@ -37,14 +35,9 @@ Operations in P/R/K, executed inline:
  T0:0 stop_battle_coroutine(id), assert bool after colon (0 ID = CoroutineId::NULL)
  A5 stop_all_battle_coroutines(host 5), including calls without victims
  L5 set_coroutine_host_active(host 5,false)
- X940 recycle(target 940); never use expected locks to suppress callbacks
+ X940 recycle(target 940)
  I940 trig_or_queue_fixed_entity_event(target,cb); log actual UID in immediate cb
- Q18:0 trig_or_queue_fixed_ptr_event(target,secondary,weight,cb) from E18 seq 0
-    (zero-based); never pre-sort. First Q consumes ID 18 internally, no S/R.
-    Check via subsequent S IDs, not a private getter. Log real callback before
-    executing K if present; missing K = no effects. Assert successful E order,
-    UID, frame and silence for failed locks; slots and all-stale lock traversal
-    are native diagnostics, not observable via the public API.
+ The queue, sort, lock and dispatch rows of Ptr events are checked here only.
 
 Each R owns its PC. On entry log then execute effects through the controller
 until Y2 (two Step::Yield calls, one per advance), C169 (Step::Child of fresh
@@ -58,9 +51,8 @@ replacement between them; emit this entire vector repeats times, including
 empty frames. Cover exactly frame 0 (pre) through ticks. Phase starts at pre
 on frame 0, otherwise implicit 7; P3 etc switch phase until next switch/frame.
 +169 = synchronous iterator entry (inside S, including child); 171 = resumed
-handler's iterator entry. I940 = Entity delivery; Q18:0:930 = successful Ptr
-callback dispatcher:seq:actualUid. No private dispatcher iterator tokens.
-Compare exact frame/phase/order, consume all scripts, operations and callbacks,
+handler's iterator entry. I940 = Entity delivery.
+Compare exact frame/phase/order, consume all scripts and operations,
 check F membership by stopping all retained user IDs on a disposable clone.
 
 recycles.txt starts with `V 1 recycles`; e.g. `0 37 563 3 563 592` means
@@ -141,9 +133,7 @@ class Battle:
         self.recycled = set()
         self.entries = []
         self.dispatcher = 0
-        self.private = set()
-        self.events = []
-        self.callbacks = {}
+        self.dispatchers = set()
 
     def push(self, kind, **data):
         self.stack.append(Context(kind=kind, **data))
@@ -175,8 +165,7 @@ class Battle:
             self.phases[len(self.frames)-1, p].append(op)
             return
         owner = self.stack[-1]
-        check(owner.kind in ('iter', 'batch') and owner.program is not None,
-              'effect requires scripted iterator or successful callback')
+        check(owner.kind in ('iter', 'batch'), 'effect requires scripted iterator or callback')
         owner.program.append(op)
 
     def row(self, line, f, p, slot, h, k, v):
@@ -213,7 +202,8 @@ class Battle:
                 check(not self.entries and not self.dispatcher and name == DISPATCH,
                       'first queue must create exactly one dispatcher')
                 self.dispatcher = cid
-                self.private.add(cid)
+                self.dispatchers.add(cid)
+                self.stack[-2].op = f'S{cid}'
             else:
                 self.effect(p, f'S{cid}')
             self.push(k, cid=cid, root=[name, ptr], result=None)
@@ -257,9 +247,7 @@ class Battle:
                 self.scripts[rid] = []
             rid, cls, address = path[-1]
             check((depth, name, ptr) == (len(path)-1, cls, address), 'iterator stack identity')
-            if h not in self.private:
-                self.log(p, ('+' if m.sync else '') + str(rid))
-                c['visible'] += 1
+            self.log(p, ('+' if m.sync else '') + str(rid))
             self.push(k, ptr=ptr, first=first, depth=depth, program=self.scripts[rid])
         elif k == 'yield':
             it = self.pop('iter')
@@ -355,7 +343,7 @@ class Battle:
             self.state(state)
             if k == 'StopCoroutineEnd':
                 cid = int(arg, 16)
-                check(cid <= self.count['create'] and cid not in self.private and
+                check(cid <= self.count['create'] and cid not in self.dispatchers and
                       a.victims == ([cid] if cid in a.before else []) and value == bool(a.victims),
                       'stop ID/victim/success')
                 self.top('StopBattleCoroutine').op = f'T{cid}:{value}'
@@ -364,7 +352,7 @@ class Battle:
             host = self.groups.setdefault(arg, len(self.groups)+1)
             self.calls.append((a.line, f, host, a.before, set(a.victims)))
             for victim in a.victims:
-                check(victim not in self.host and victim not in self.private, 'unique StopAll host')
+                check(victim not in self.host and victim not in self.dispatchers, 'unique StopAll host')
                 self.host[victim] = host
             self.count['victims'] += len(a.victims)
             self.count['self'] += h in a.victims
@@ -391,28 +379,28 @@ class Battle:
             if kind == ENTITY:
                 self.effect(p, f'I{uid}')
                 self.log(p, f'I{uid}')
-            self.push(k, name=kind, entry=[target, secondary, weight, delegate], op=None)
+            self.push(k, name=kind, entry=[target, secondary, weight, delegate], op=None, queued=False)
         elif k == 'produced':
             a = self.pop('producer')
-            check(v == [a.name] and (a.name == PTR) == bool(a.op), 'producer queue count/path')
+            check(v == [a.name] and (a.name == PTR) == a.queued, 'producer queue count/path')
             if a.op:
                 self.effect(p, a.op)
         elif k == 'queue':
             a = self.top('producer')
-            check(a.name == PTR and not a.op and v == [len(self.entries), self.dispatcher, *a.entry, False],
+            check(a.name == PTR and not a.queued and v == [len(self.entries), self.dispatcher, *a.entry, False],
                   'queue count/dispatcher/producer fields')
             self.push(k)
         elif k == 'queued':
             self.pop('queue')
             a = self.top('producer')
-            a.op = f'Q{self.dispatcher}:{len(self.entries)}'
+            a.queued = True
             self.entries.append(a.entry)
             check(self.dispatcher and v == [self.pending(), self.dispatcher], 'queued entries/ID')
         elif k == 'batch':
-            self.top('iter')
-            check(h == self.dispatcher and h in self.private and v == [self.pending(), h],
+            program = self.top('iter').program
+            check(h == self.dispatcher and h in self.dispatchers and v == [self.pending(), h],
                   'batch dispatcher and registration order')
-            self.push(k, raw=v[0], results=[], frame=f, slot=slot, program=None, lock=None)
+            self.push(k, raw=v[0], results=0, program=program, lock=None)
         elif k == 'sorted':
             a = self.top('batch')
             order = sorted(a.raw, key=lambda x: (x[0], x[1], -x[2], x[3]))
@@ -424,12 +412,11 @@ class Battle:
         elif k == 'lock':
             a = self.top('batch')
             i, ok, target = v
-            check(i == len(a.results) and a.lock is None, 'lock index and prior callback')
+            check(i == a.results and a.lock is None, 'lock index and prior callback')
             uid, _, _, seq, cached, current, delegate = a.order[i]
             check(ok == bool(uid and cached not in self.recycled) and
                   target == (self.entries[seq][0] if ok else ['', 0]), 'lock result and identity')
-            a.results.append(f'{seq}:{uid}:{int(ok)}')
-            a.program = None
+            a.results += 1
             if ok:
                 a.lock = [i, delegate, target]
             else:
@@ -437,16 +424,11 @@ class Battle:
         elif k == 'dispatch':
             a = self.top('batch')
             check(h == self.dispatcher and v == a.lock, 'callback dispatcher/index/delegate/target')
-            seq = a.order[v[0]][3]
-            self.log(p, f'Q{h}:{seq}:{v[2][1]}')
             a.lock = None
-            a.program = self.callbacks[h, seq] = []
         else:
             a = self.pop('batch')
-            check(h == self.dispatcher and a.lock is None and len(a.results) == len(a.order)
+            check(h == self.dispatcher and a.lock is None and a.results == len(a.order)
                   and v == [[], 0], 'complete batch and cleared queue/ID')
-            inputs = [f'{t[1]}:{s}:{w}' for t, s, w, _ in self.entries]
-            self.events.append(record('E', h, a.frame, a.slot, *inputs, '|', *a.results))
             self.entries.clear()
             self.dispatcher = 0
 
@@ -460,9 +442,10 @@ class Battle:
                   f'line {line} battle {self.b} frame {frame}: StopAll live membership')
         check(self.rejected == ([(2669, 330), (2669, 343), (5858, 681), (5858, 682)] if self.b else []),
               'inactive host IDs and frames')
-        for cid in self.private:
-            check(self.scripts.pop(cid) == ['Y', 'D'], 'dispatcher must advance twice')
-        check(c['visible'] == c['iter'] - 2*len(self.private), 'scripted advances')
+        for cid in self.dispatchers:
+            script = self.scripts[cid]
+            check(script[0] == 'Y' and script[-1] == 'D' and 'Y' not in script[1:],
+                  'dispatcher must advance twice')
         if self.b == 2:
             check((len(self.targets), len(self.recycled), c['zero'], c['reorder'], c['single'], c['self'], c['stale'])
                   == (152, 148, 86, 6, 104, 153, 2), 'target/recycle/zero/reorder/single/self-stop/stale totals')
@@ -470,7 +453,7 @@ class Battle:
                  c['queue'], c['batch'], c['dispatch'], c['failed'], c['victims'], c['stops'], pending)
         check(stats == EXPECTED[self.b], f'battle totals {stats} expected {EXPECTED[self.b]}')
         print(f'battle {self.b}: ticks starts moves resumes iters Entity Ptr batches callbacks failed '
-              f'StopAll stops pending = {stats}; scripted={c["visible"]}', file=sys.stderr)
+              f'StopAll stops pending = {stats}', file=sys.stderr)
         lines = [record('B', self.b, *stats[:2]), record('U', *sorted(self.targets))]
         lines.extend(record('H', i, g) for i, g in sorted(self.host.items()))
         lines.extend(record('P', f, p, *ops) for (f, p), ops in self.phases.items())
@@ -482,8 +465,6 @@ class Battle:
                 else:
                     ops.extend(run)
             lines.append(record('R', rid, *ops))
-        lines.extend(self.events)
-        lines.extend(record('K', *key, *ops) for key, ops in self.callbacks.items() if ops)
         lines.extend(oracle(self.frames))
         lines.append(record('F', *pending))
         return lines
@@ -603,13 +584,13 @@ def extract(events, index):
                 if section:
                     manual.extend(section)
                     groups += len({g for _, _, g, _, victims in battle.calls if victims})
-                    scripted += battle.count['visible']
+                    scripted += battle.count['iter']
                     battle = None
             if k == 'final':
                 finals.append(b)
         check(done and results == 6 and finals == list(range(7)) and seq == 2103548,
               'expected seven finals, six results, 2103548 numbered rows and done')
-        check(groups == 41 and scripted == 62126, '41 victim groups and 62126 scripted advances')
+        check(groups == 41 and scripted == 62382, '41 victim groups and 62382 scripted advances')
         print(f'StopAll groups={groups} scripted={scripted}', file=sys.stderr)
         recycles = delays.finish()
         index.seek(0)
