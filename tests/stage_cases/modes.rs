@@ -22,13 +22,13 @@ const TRIGGER: i64 = 29404822512772109;
 const MODE: i64 = 9;
 const COPIES: [i64; 3] = [1, 2, 3];
 
-fn object(record: &mut Value, id: i64) -> &mut Value {
+pub(super) fn object(record: &mut Value, id: i64) -> &mut Value {
     let mut objects = record.as_array_mut().unwrap().iter_mut();
     objects.find(|o| o[0] == id).unwrap()
 }
 
 /// Adds `component` as `id` to the GameObject `owner`.
-fn add(record: &mut Value, mut component: Value, id: i64, owner: i64) {
+pub(super) fn add(record: &mut Value, mut component: Value, id: i64, owner: i64) {
     component[0] = json!(id);
     *field(&mut component, "m_GameObject") = json!([0, owner]);
     let links = object(record, owner)[2][0].as_array_mut().unwrap();

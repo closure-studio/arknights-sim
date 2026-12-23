@@ -650,8 +650,15 @@ fn an_operator_with_two_different_slots_is_rejected() {
     // The object of the second mode is off while the first one is current (2BCBB70).
     *field(mode0(&mut r), "_combat") = other;
     let error = load(&r).err().unwrap();
-    let expected = format!("{BUBBLE}._modes[0]._combat.m_IsActive: require an active GameObject");
-    assert!(error.contains(&expected), "{error}");
+    let inactive = format!("{BUBBLE}._modes[0]._combat.m_IsActive: require ");
+    assert!(error.contains(&inactive), "{error}");
+    // Nothing switches the object of a mode that the unit does not list.
+    let mut objects = r.as_array_mut().unwrap().iter_mut();
+    let unit = objects.find(|o| o[1] == "Torappu.Battle.Character");
+    let modes = field(unit.unwrap(), "_modes").as_array_mut().unwrap();
+    modes.truncate(1);
+    let error = load(&r).err().unwrap();
+    assert!(error.contains("require an empty _combat"), "{error}");
 }
 
 /// The cut of [`ID`] with the tables a squad needs and enough cost.

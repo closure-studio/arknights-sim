@@ -420,6 +420,12 @@ fn hatred_decides_with_the_native_weights() {
         set_taunt(&mut b, decoy, neutral);
         assert_eq!(pick(&b), Some(expected), "{operator} {neutral}");
     }
+    // The level is the nearest integer, and of two the even one (99E9BB8).
+    let levels = [(0.75, 1), (0.5, 0), (1.5, 2), (2.5, 2)];
+    for (taunt, level) in levels {
+        b.unit_mut(decoy).panel.0[Panel::TAUNT] = Fp::from_float(taunt).raw_value();
+        assert_eq!(b.unit(decoy).taunt(), level);
+    }
     // Equal weights leave the lower UID, also of operators.
     set_taunt(&mut b, decoy, 0);
     set_taunt(&mut b, second, 0);
