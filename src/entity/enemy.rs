@@ -1,8 +1,9 @@
 use super::ability::AbilityId;
 use super::cursor::DirectionCursor;
 use super::move_controller::MoveController;
-use crate::engine::{Fp, LegacyRandom};
+use crate::engine::{Flag, Fp, LegacyRandom};
 use crate::math::{Vec2, is_zero, norm, store, within};
+use crate::stage::map::TileMap;
 use crate::stage::{GridPosition, Stage};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,17 +14,30 @@ pub enum EnemyState {
     Stun = 4,
     Dead = 5,
     Born = 6,
+    /// Pushed: it slides, moves by nothing else and is not blocked. The first update that finds it
+    /// slow enough only leaves the state, to `Stun` if it is stunned and else to `Move`.
+    Unbalance = 9,
 }
 
 #[derive(Clone)]
 enum State {
-    Born { remaining: Fp },
+    Born {
+        remaining: Fp,
+    },
     Move,
     Attack,
     Combat,
     Stun,
+    /// The velocity of its body, zero in every other state, and until when it keeps the state
+    /// however slow it is.
+    Unbalance {
+        velocity: Vec2,
+        due: Fp,
+    },
     Dead,
-    Finished { cont_dir: Vec2 },
+    Finished {
+        cont_dir: Vec2,
+    },
 }
 
 #[derive(Clone)]
@@ -41,10 +55,16 @@ pub struct Enemy {
     pub(crate) volume: i32,
     pub(crate) life_reduction: i32,
     tween: Option<(Vec2, Vec2, Fp)>,
+    /// See `Prefab::centre`.
+    centre: Option<f32>,
 }
 
 impl Enemy {
     const REACH_EXIT: i32 = 7;
+    /// BattleOptions.MOVE_MULTIPLIER (26853E8), which loading requires of the level.
+    const MOVE_MULTIPLIER: f32 = 0.5;
+    /// The length of Physics2D.gravity (2686178-E0), of the player settings.
+    const GRAVITY: f32 = 9.81;
 
     /// Enemy.Init and OnBorn (0x2B866CC, 0x2B87424).
     pub(crate) fn spawn(
@@ -79,6 +99,7 @@ impl Enemy {
             life_reduction: data.life_reduction,
             ground: route.mode == 0,
             tween: None,
+            centre: prefab.centre,
             prefab_key: key.clone(),
             template,
             position,
@@ -159,9 +180,43 @@ impl Enemy {
     pub(crate) fn resume_move(&mut self) -> (i32, i32) {
         self.transition(State::Move)
     }
+    /// Enemy.KnockBack 2B80F48 along `direction`, which it then faces away from. Without a change it
+    /// was in UNBALANCE already: the machine ignores its own state (462C414), and the speeds add up.
+    pub(crate) fn push(&mut self, direction: Vec2, force: f32, now: Fp) -> Option<(i32, i32)> {
+        if !is_zero(direction) {
+            self.unit.face((-direction.0, -direction.1));
+        }
+        let mut velocity = match self.state {
+            State::Unbalance { velocity, .. } => velocity,
+            _ => (0., 0.),
+        };
+        // Rigidbody2D.AddForce with Impulse leaves a kinematic body alone (libunity 57EA30).
+        if self.centre.is_some() {
+            let impulse = |d: f32| d * force * Self::MOVE_MULTIPLIER * 0.02;
+            velocity.0 += impulse(direction.0);
+            velocity.1 += impulse(direction.1);
+        }
+        let due = now + Fp::from_float(0.1);
+        let pushed = State::Unbalance { velocity, due };
+        if let State::Unbalance { .. } = self.state {
+            self.state = pushed;
+            return None;
+        }
+        Some(self.transition(pushed))
+    }
+    /// Whether it cannot be blocked: Entity.isBlockFree 27B56C0, whose flag UNBALANCE holds too
+    /// (2B97550).
+    pub(crate) fn block_free(&self) -> bool {
+        matches!(self.state, State::Unbalance { .. }) || self.unit.has(Flag::BlockFree)
+    }
     /// The state change of the state machine in Enemy.OnTick (0x2B8D4C0). Only the state at entry
     /// runs its tick.
-    pub(crate) fn tick_state(&mut self, stage: &Stage, dt: Fp, attack: bool) -> Option<(i32, i32)> {
+    pub(crate) fn tick_state(
+        &mut self,
+        stage: &Stage,
+        (now, dt): (Fp, Fp),
+        attack: bool,
+    ) -> Option<(i32, i32)> {
         let (abilities, slots) = (&self.unit.abilities, self.unit.slots());
         let casting = |slot: Option<AbilityId>| slot.is_some_and(|a| abilities[a.0].cast.is_some());
         let transition = match &mut self.state {
@@ -174,6 +229,21 @@ impl Enemy {
                 Some(self.transition(State::Stun))
             }
             State::Stun if !self.unit.stunned() => Some(self.resume_move()),
+            // _UpdateFriction 2B98500, for a mass and a friction factor of 1.
+            State::Unbalance { velocity, due } => {
+                let (x, y) = *velocity;
+                let speed = (x * x + y * y).sqrt() + Self::GRAVITY * -0.5 * dt.as_float();
+                let speed = speed.max(0.);
+                let (x, y) = norm(*velocity);
+                *velocity = (speed * x, speed * y);
+                if speed > 0.1 || now < *due {
+                    None
+                } else if self.unit.stunned() {
+                    Some(self.transition(State::Stun))
+                } else {
+                    Some(self.resume_move())
+                }
+            }
             State::Move if self.blocker.is_some() => Some(self.transition(State::Combat)),
             State::Move if attack => Some(self.transition(State::Attack)),
             State::Move => {
@@ -278,10 +348,51 @@ impl Enemy {
         self.template
     }
 
-    pub(crate) fn write_back_position(&mut self, anchor: Vec2) {
-        // The next MOVE reads this world-space round trip before any deterministic truncation.
+    /// The body in Physics2D.Simulate, whose world-space round trip the next MOVE reads before any
+    /// deterministic truncation. A pushed one first moves by its velocity.
+    ///
+    /// # Panics
+    ///
+    /// Panics if it meets a highland tile: what the contact does to it is not known.
+    pub(crate) fn simulate(&mut self, map: &TileMap, dt: f32) {
+        let anchor = map.anchor();
         let (x, y) = self.position;
-        self.position = ((x + anchor.0) - anchor.0, (y + anchor.1) - anchor.1);
+        let mut world = (x + anchor.0, y + anchor.1);
+        if let (State::Unbalance { velocity, .. }, Some(centre)) = (&self.state, self.centre) {
+            // b2Island::Solve moves the centre of mass (libunity 58E0A0-BC, 58E1F0-228).
+            world.0 += dt * velocity.0;
+            world.1 = ((world.1 + centre) + dt * velocity.1) - centre;
+            // UnbalanceState.OnAfterPhysicSimulate 2B98950 stores what it reads.
+            let end = store((world.0 - anchor.0, world.1 - anchor.1));
+            if let Some(tile) = Self::met(map, (x, y), end) {
+                panic!(
+                    "{} pushed from {:?} to {end:?} meets the highland tile {tile:?}: contacts are not simulated",
+                    self.prefab_key,
+                    (x, y),
+                );
+            }
+            world = (end.0 + anchor.0, end.1 + anchor.1);
+        }
+        self.position = (world.0 - anchor.0, world.1 - anchor.1);
+    }
+
+    /// A highland tile that the capsule comes near on its way.
+    fn met(map: &TileMap, start: Vec2, end: Vec2) -> Option<GridPosition> {
+        // Half of the capsule and of a tile, and twice the contact offset, within which Box2D
+        // already stops a body.
+        const REACH: Vec2 = (0.1 + 0.5 + 0.02, 0.2 + 0.5 + 0.02);
+        let near = |a: f32, b: f32, centre: i32, reach: f32| {
+            a.min(b) - reach < centre as f32 && centre as f32 <= a.max(b) + reach
+        };
+        let GridPosition { row, col } = GridPosition::from_vector_position(end.0, end.1 - 0.1);
+        let around = (row - 1..=row + 1).flat_map(|row| (col - 1..=col + 1).map(move |c| (row, c)));
+        around
+            .map(|(row, col)| GridPosition { row, col })
+            .find(|&tile| {
+                near(start.0, end.0, tile.col, REACH.0)
+                    && near(start.1 - 0.1, end.1 - 0.1, tile.row, REACH.1)
+                    && map.highland(tile)
+            })
     }
 
     pub(crate) fn foot_offset(&self) -> (f32, f32) {
@@ -310,6 +421,7 @@ impl Enemy {
             State::Attack => Some(EnemyState::Attack),
             State::Combat => Some(EnemyState::Combat),
             State::Stun => Some(EnemyState::Stun),
+            State::Unbalance { .. } => Some(EnemyState::Unbalance),
             State::Dead => Some(EnemyState::Dead),
             State::Move => Some(EnemyState::Move),
             State::Finished { .. } => None,

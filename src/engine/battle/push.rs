@@ -1,0 +1,43 @@
+use super::BattleController;
+use crate::engine::InstanceId;
+use crate::math::{EPS, nds};
+
+/// `pushForces` of data/excel/gamedata_const.json, and its `pushForceZeroIndex`.
+pub(super) const FORCES: [f32; 7] = [0., 100., 200., 400., 450., 530., 580.];
+pub(super) const ZERO_INDEX: i32 = 3;
+
+impl BattleController {
+    /// The action Knockback (327A3D8) of the template knockback[relative]: `source` pushes `target`
+    /// straight away from itself, wherever it looks. `force` is the level that the buff gives, and
+    /// a mass level three above the sum moves nothing.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the second skill of Croissant is its first caller"
+        )
+    )]
+    pub(super) fn push(&mut self, source: InstanceId, target: InstanceId, force: i32) {
+        // BattleFormula.CalculatePushForce 2735E20.
+        let level = force + self.unit(source).force_level() - self.unit(target).mass_level();
+        let force = FORCES[(ZERO_INDEX + level).clamp(0, FORCES.len() as i32 - 1) as usize];
+        // 327A750, 2B81054. No buff here can give the flag UNBALANCE_IMMUNE, which 2B81064 asks for.
+        if force <= EPS || !self.valid_target(target) {
+            return;
+        }
+        let from = self.character(source).tile.center();
+        let to = self.enemy(target).map_position();
+        let direction = nds((to.0 - from.0, to.1 - from.1));
+        let now = self.fixed_play_time();
+        let Some(change) = self.enemy_mut(target).push(direction, force, now) else {
+            return;
+        };
+        // As the exits of ATTACK and COMBAT do (2B92DB4-E2C, 2B95448-CC).
+        self.interrupt(target);
+        self.change_state(target, change);
+        // UnbalanceState.OnEnter 2B9783C: ReleaseBlock, then the modifier with BLOCK_FREE, whose flag
+        // finishes the ended buffs (26FE1F0, 276CFB8). Its event 276DF94 does so for an action only.
+        self.release(target);
+        self.finish_buffs(target);
+    }
+}

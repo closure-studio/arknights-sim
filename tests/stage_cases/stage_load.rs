@@ -265,6 +265,7 @@ fn rejects_invalid_map_and_tile_fields() {
             ("effects", json!([])),
             ("playerSideMask", json!(1)),
             ("passableMask", json!(4)),
+            ("heightType", json!(2)),
         ],
     );
 }
@@ -591,7 +592,8 @@ fn spawn_requires_an_admitted_prefab() {
     );
 }
 
-const PLAIN: &str = "require a single base Tile with matching key and zero heights";
+const PLAIN: &str =
+    "require a single base Tile with matching key, zero heights and no forced collider";
 
 fn edited(key: &str, edit: impl FnOnce(&mut Value)) -> PrefabData {
     let (root, mut manifest) = export(
@@ -626,14 +628,15 @@ fn edited(key: &str, edit: impl FnOnce(&mut Value)) -> PrefabData {
 
 #[test]
 fn plain_tile_requires_matching_key_single_node_class_and_zero_heights() {
-    // Tile._tileKey, _height, _locateHeightOffset in schema order.
+    // Tile._tileKey, _height, _locateHeightOffset, _forceBoxCollider in schema order.
     for (slot, bad) in [
-        (4, "tile_floor"),
-        (5, "3f800000"),
-        (5, "80000000"),
-        (6, "3f800000"),
+        (4, json!("tile_floor")),
+        (5, json!("3f800000")),
+        (5, json!("80000000")),
+        (6, json!("3f800000")),
+        (7, json!(1)),
     ] {
-        let data = edited("tile_forbidden", |r| r[2][2][slot] = json!(bad));
+        let data = edited("tile_forbidden", |r| r[2][2][slot] = bad);
         assert_eq!(reject(&CUT, &data, LEVEL, "mapData.tiles[].tileKey"), PLAIN);
     }
     let extra = edited("tile_forbidden", |r| duplicate_root_component(r, 2));

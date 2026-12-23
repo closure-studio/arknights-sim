@@ -1,5 +1,5 @@
 use super::BattleController;
-use crate::engine::{Flag, Fp, InstanceId};
+use crate::engine::{Fp, InstanceId};
 use crate::math::{Vec2, norm};
 use crate::trace::Event;
 
@@ -89,7 +89,7 @@ impl BattleController {
                         && self.valid_target(enemy)
                         // Enemy.hasCombat 2B7BA98, of the current mode.
                         && e.unit.slots().combat.is_some()
-                        && !e.unit.has(Flag::BlockFree)
+                        && !e.block_free()
                         && e.ground;
                     blockable.then(|| Candidate {
                         uid: self.instance_uid(enemy),

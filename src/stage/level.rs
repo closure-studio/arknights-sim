@@ -1,4 +1,4 @@
-use super::map::TileMap;
+use super::map::{Tile, TileMap};
 use super::parameters::{
     Attributes, EnemyLayer, EnemyLayers, EnemyRow, HIT_RATE_RULE, HIT_RATES, MemberTables,
 };
@@ -684,16 +684,25 @@ fn tile_map(field: Field<'_>, prefabs: &PrefabData) -> Result<TileMap> {
         let f = tile.get("passableMask")?;
         let mask = f.int()?;
         f.require((0..=3).contains(&mask), "require passable mask 0 through 3")?;
-        tiles.push(mask as u8);
+        let height = tile.get("heightType")?;
+        let highland = height.int()?;
+        height.require(
+            (0..=1).contains(&highland),
+            "require ground (0) or highland (1)",
+        )?;
+        tiles.push(Tile {
+            passable: mask as u8,
+            highland: highland == 1,
+        });
         // Deployment metadata is independent of passability.
-        tile.ignore(&["heightType", "buildableType", "advancedBuildableMask"]);
+        tile.ignore(&["buildableType", "advancedBuildableMask"]);
         tile.close()?;
     }
     let grid = o.get("map")?;
     let rows = grid.nonempty()?;
     let height = rows.len();
     let mut width = 0;
-    let mut masks = Vec::new();
+    let mut map = Vec::new();
     for (r, row) in rows.enumerate() {
         let cells = row.nonempty()?;
         if r == 0 {
@@ -702,7 +711,7 @@ fn tile_map(field: Field<'_>, prefabs: &PrefabData) -> Result<TileMap> {
         grid.require(cells.len() == width, "require a rectangular tile map")?;
         for cell in cells {
             let index = cell.int()?;
-            masks.push(
+            map.push(
                 *tiles
                     .get(index as usize)
                     .ok_or_else(|| cell.reject("require an index into tiles"))?,
@@ -722,7 +731,7 @@ fn tile_map(field: Field<'_>, prefabs: &PrefabData) -> Result<TileMap> {
         Neutral::EmptyArray,
     )?;
     o.close()?;
-    Ok(TileMap::new(width, height, masks))
+    Ok(TileMap::new(width, height, map))
 }
 
 fn waves(f: Field<'_>, data: &GameData, stage_id: &str) -> Result<Vec<Vec<Fragment>>> {

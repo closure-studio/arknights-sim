@@ -4,6 +4,7 @@ mod projectile;
 use super::{BattleController, Enemy, Game};
 use crate::entity::{BattleSide, Character, Unit};
 use crate::stage::Stage;
+use crate::stage::map::TileMap;
 use crate::trace::Event;
 
 /// Stable BObject handle independent of allocation UID, valid only in the issuing controller and its clones.
@@ -90,11 +91,12 @@ pub(super) struct ObjectManager {
 }
 
 impl ObjectManager {
-    pub(super) fn write_back_positions(&mut self, anchor: (f32, f32)) {
+    /// Physics2D.Simulate, then OnAfterPhysicSimulate of the pushed enemies.
+    pub(super) fn simulate_physics(&mut self, map: &TileMap, dt: f32) {
         // Physics visits each allocation once, independent of registration and tick eligibility.
         for object in &mut self.instances {
             if let Payload::Enemy(enemy) = &mut object.payload {
-                enemy.write_back_position(anchor);
+                enemy.simulate(map, dt);
             }
         }
     }

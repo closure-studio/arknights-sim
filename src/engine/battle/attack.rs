@@ -1,6 +1,6 @@
 use super::{BattleController, Reason};
 use crate::engine::{
-    EnemyState, Flag, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
+    EnemyState, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
     wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
@@ -70,10 +70,14 @@ impl BattleController {
         let searches = e.state() == Some(EnemyState::Move) && e.blocker.is_none();
         let attack = searches.then(|| self.find_attack(id)).flatten();
         let attack = attack.and_then(|(ability, target)| Some((ability, target?)));
-        let dt = self.delta_play_time_fp();
+        let (now, dt) = (self.fixed_play_time(), self.delta_play_time_fp());
         let (stage, enemy) = self.stage_and_enemy(id);
-        let transition = enemy.tick_state(stage, dt, attack.is_some());
+        let transition = enemy.tick_state(stage, (now, dt), attack.is_some());
         if let Some(change) = transition {
+            // OnBeforeExitUnbalancedState 276DBE0.
+            if change.0 == EnemyState::Unbalance as i32 {
+                self.finish_buffs(id);
+            }
             // As the exits of ATTACK and COMBAT do (2B92DB4–E2C, 2B95448–CC).
             if change.1 == EnemyState::Stun as i32 {
                 self.interrupt(id);
@@ -89,7 +93,7 @@ impl BattleController {
         self.tick_entity(id);
         // 2B8D5D8.
         if self.valid_target(id) {
-            if self.unit(id).has(Flag::BlockFree) {
+            if self.enemy(id).block_free() {
                 self.release(id);
             }
             let (stage, enemy) = self.stage_and_enemy(id);

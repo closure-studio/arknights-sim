@@ -2,7 +2,9 @@ use super::ability_tests::{SPOT, load};
 use super::recovery_tests::{gains, hurt};
 use super::side_tests::{advance_until, start};
 use super::*;
-use crate::engine::{Attribute, Buff, Flag, InstanceId, Modifier, Operation, Panel, TickEvent};
+use crate::engine::{
+    Attribute, Buff, EnemyState, Flag, InstanceId, Modifier, Operation, Panel, TickEvent,
+};
 use crate::entity::DamageType;
 use Attribute::*;
 use Operation::*;
@@ -1233,6 +1235,51 @@ fn a_block_that_begins_or_ends_finishes_the_ended_buffs_of_both() {
     };
     assert_eq!(ends(&b, slime, Reason::Death), [1, 0]);
     assert_eq!(ends(&b, spot, Reason::Withdraw), [0, 1]);
+}
+
+#[test]
+fn a_push_and_its_end_finish_the_ended_buffs_of_the_enemy() {
+    // A slime on its way to Spot, who neither blocks nor strikes it yet.
+    let mut run = load("main_00-01", &[(SPOT, 1, (3, 3), 1)]);
+    run.initial = run.cap;
+    let mut b = start(run);
+    let near = |b: &BattleController| b.enemies().any(|(_, e)| e.map_position().0 < 6.);
+    advance_until(&mut b, near);
+    let spot = b.operators().next().unwrap().0;
+    let id = b.enemies().next().unwrap().0;
+    let hurt = |b: &mut BattleController| {
+        b.unit_mut(id).hp = Fp::from(10);
+        slow_down(b, id);
+    };
+    // OnOwnerAbnormalFlagDirty 276CFB8, for the BLOCK_FREE that UNBALANCE adds.
+    let mut begins = b.clone();
+    hurt(&mut begins);
+    run_for(&mut begins, 20);
+    speed_up(&mut begins, id);
+    let from = begins.trace().unwrap().len();
+    begins.push(spot, id, 1);
+    assert_eq!(paid(&begins, from, [id]), [1]);
+
+    // OnBeforeExitUnbalancedState 276DBE0 comes before the others tick, as at the end of the birth.
+    b.push(spot, id, 1);
+    let mut ahead = b.clone();
+    let slides = |b: &BattleController| b.enemy(id).state() == Some(EnemyState::Unbalance);
+    advance_until(&mut ahead, |b| !slides(b));
+    let end = ahead.fixed_frame_cnt();
+    while b.fixed_frame_cnt() < end - 22 {
+        run_for(&mut b, 1);
+    }
+    hurt(&mut b);
+    let max = doubled(&b, id, 21);
+    add(&mut b, id, max);
+    run_for(&mut b, 21);
+    assert!(slides(&b));
+    speed_up(&mut b, id);
+    let (before, max) = (b.unit(id).hp, b.unit(id).max_hp());
+    run_for(&mut b, 1);
+    assert!(!slides(&b));
+    assert_eq!(b.unit(id).max_hp().as_float() * 2., max.as_float());
+    assert_eq!(b.unit(id).hp.as_float(), (before.as_float() + 1.) / 2.);
 }
 
 #[test]
