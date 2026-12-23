@@ -4,7 +4,7 @@ use crate::engine::Fp;
 /// An attribute that a [`Modifier`] can change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Attribute {
-    /// A change keeps the share of HP that the unit has.
+    /// A change keeps the share of HP that the unit has. A unit dies if that rounds to no HP.
     MaxHp,
     Atk,
     Def,
@@ -53,7 +53,8 @@ pub struct Modifier {
     pub value: Fp,
 }
 
-/// A state that a unit is in while any of its buffs has the flag.
+/// A state that a unit is in while any of its buffs has the flag. An enemy that its data makes immune
+/// to stuns is never `Stunned`; there is no other immunity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flag {
     /// It is read in three places:

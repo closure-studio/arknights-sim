@@ -28,13 +28,16 @@ impl std::error::Error for BuffError {}
 
 impl BattleController {
     /// Puts `buff` on `target`, a deployed operator or a living enemy. Its modifiers and flags hold
-    /// on return. A cast that is running keeps its clip, its event and its end.
+    /// on return. A cast that is running keeps its clip, its event and its end. A change of
+    /// [`Attribute::MaxHp`] that leaves no HP kills `target` in this call, and the ID then names no
+    /// buff.
     ///
     /// Its lifetime runs in the updates of `target` in [`Phase::ObjectFixedUpdate`], after the
     /// state and before HP recovery and cooldowns: with 1 s it is there for the state polls of 31
     /// updates. It goes with a target that dies, withdraws or leaves through the exit, but stays
     /// when `source` does. `source` is only recorded.
     ///
+    /// [`Attribute::MaxHp`]: crate::engine::Attribute::MaxHp
     /// [`Phase::ObjectFixedUpdate`]: crate::engine::Phase::ObjectFixedUpdate
     ///
     /// # Errors
@@ -94,12 +97,14 @@ impl BattleController {
         Ok(BuffId { target, uid })
     }
 
-    /// Takes one buff off its unit. Returns whether it was still there.
+    /// Takes one buff off its unit. Returns whether it was still there. As the end of any buff, this
+    /// can kill the unit, see [`Self::add_buff`].
     pub fn remove_buff(&mut self, BuffId { target, uid }: BuffId) -> bool {
         self.on_field(target) && self.end_buff_if(target, |active, _| active == uid)
     }
 
-    /// Takes the buff with this key off `target`. Returns whether there was one.
+    /// Takes the buff with this key off `target`, as [`Self::remove_buff`] does. Returns whether
+    /// there was one.
     ///
     /// # Panics
     ///

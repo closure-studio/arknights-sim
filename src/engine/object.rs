@@ -217,10 +217,12 @@ impl BattleController {
     pub(super) fn valid_target(&self, id: InstanceId) -> bool {
         self.unit(id).has_hp() && (!self.is_enemy(id) || self.enemy(id).state().is_some())
     }
-    /// Whether `id` names a unit that is alive.
+    /// Whether `id` names a unit that has not died, withdrawn or left through the exit. One with
+    /// exactly the tolerance of HP has not, although it is no target.
     pub(super) fn on_field(&self, id: InstanceId) -> bool {
         match &self.object_manager.instances[id.0].payload {
-            Payload::Character(_) | Payload::Enemy(_) => self.valid_target(id),
+            Payload::Character(c) => c.unit.hp != super::Fp::from(0),
+            Payload::Enemy(e) => e.state().is_some(),
             Payload::Plain(_) | Payload::Projectile(_) => false,
         }
     }

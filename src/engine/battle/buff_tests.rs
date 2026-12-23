@@ -859,3 +859,63 @@ fn a_maximum_that_falls_can_kill_in_the_tick_of_the_unit() {
     assert!(!rows.iter().any(after));
     assert_eq!(b.unit(id).hp, Fp::from(0));
 }
+
+#[test]
+fn an_enemy_that_its_own_buff_kills_leaves_its_cursor_alone() {
+    // Native asks whether it is alive before it ticks the cursor (2B8D5D8, 2B8D6D0).
+    let mut b = start(load("main_00-01", &[]));
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    let (id, _) = b.enemies().next().unwrap();
+    // The last tick before the one that passes the first checkpoint.
+    let mut ahead = b.clone();
+    run_for(&mut ahead, 1);
+    while ahead.enemy(id).cursor_index() == 0 {
+        b.clone_from(&ahead);
+        run_for(&mut ahead, 1);
+    }
+    let max = lasting(0.01, buff("max", &[(MaxHp, Addition, 1e7)]));
+    add(&mut b, id, max);
+    b.unit_mut(id).hp = Fp::from_raw(100_000);
+    run_for(&mut b, 1);
+    assert_eq!(b.fixed_frame_cnt(), ahead.fixed_frame_cnt());
+    let uid = b.instance_uid(id);
+    let row = events(&b).filter_map(|e| match e {
+        Event::Tick {
+            uid: u,
+            state,
+            cursor_index,
+            position,
+            ..
+        } if *u == uid => Some((*state, *cursor_index, *position)),
+        _ => None,
+    });
+    let (x, y) = ahead.enemy(id).map_position();
+    assert_eq!(row.last(), Some((-1, 0, (x.to_bits(), y.to_bits()))));
+}
+
+#[test]
+fn a_unit_at_the_tolerance_still_has_buffs_and_modes() {
+    // It is no target, but neither dead nor gone.
+    let (mut b, id) = hurt(&[], 10);
+    let held = add(&mut b, id, buff("held", &[]));
+    b.unit_mut(id).hp = Fp::EN5;
+    assert!(!b.valid_target(id));
+    add(&mut b, id, buff("more", &[(MaxHp, Addition, 100.)]));
+    assert!(b.remove_buff(held) && b.remove_buff_by_key(id, "more"));
+    assert!(b.switch_mode(id, 1).unwrap());
+    assert_eq!(b.unit(id).hp, Fp::EN5);
+}
+
+#[test]
+fn a_change_of_the_maximum_can_kill_in_the_call() {
+    // A 200000th of the HP is no share of a maximum of 1.
+    let slots = [(Panel::HP, Fp::from(200_000))];
+    let (mut b, id) = hurt(&slots, 1);
+    let kills = add(&mut b, id, buff("max", &[(MaxHp, FinalScaler, 0.)]));
+    assert!(b.operators().count() == 0 && !b.remove_buff(kills));
+
+    let (mut b, id) = hurt(&[(Panel::HP, Fp::from(1))], 1);
+    let grown = add(&mut b, id, buff("max", &[(MaxHp, Addition, 199_999.)]));
+    b.unit_mut(id).hp = Fp::from(1);
+    assert!(b.remove_buff(grown) && b.operators().count() == 0);
+}

@@ -26,14 +26,6 @@ enum State {
     Finished { cont_dir: Vec2 },
 }
 
-pub(crate) struct TickOutcome {
-    pub(crate) transition: Option<(i32, i32)>,
-    pub(crate) reached_exit: bool,
-    pub(crate) cursor_index: i32,
-    pub(crate) position: Vec2,
-    pub(crate) velocity: Vec2,
-}
-
 #[derive(Clone)]
 pub struct Enemy {
     pub(crate) unit: super::Unit,
@@ -167,8 +159,9 @@ impl Enemy {
     pub(crate) fn resume_move(&mut self) -> (i32, i32) {
         self.transition(State::Move)
     }
-    /// Enemy.OnTick (0x2B8D4C0). Only the state at entry runs its tick.
-    pub(crate) fn on_tick(&mut self, stage: &Stage, dt: Fp, attack: bool) -> TickOutcome {
+    /// The state change of the state machine in Enemy.OnTick (0x2B8D4C0). Only the state at entry
+    /// runs its tick.
+    pub(crate) fn tick_state(&mut self, stage: &Stage, dt: Fp, attack: bool) -> Option<(i32, i32)> {
         let (abilities, slots) = (&self.unit.abilities, self.unit.slots());
         let casting = |slot: Option<AbilityId>| slot.is_some_and(|a| abilities[a.0].cast.is_some());
         let transition = match &mut self.state {
@@ -198,32 +191,24 @@ impl Enemy {
             }
         };
         self.position = store(self.position);
-        let reached_exit = match self.state {
-            State::Finished { cont_dir } => {
-                if !is_zero(cont_dir) {
-                    let locator = self.cursor.locator(self.position);
-                    let (dx, dy) = self.move_delta(stage, locator, cont_dir, dt.as_float());
-                    self.position = store((dx + self.position.0, dy + self.position.1));
-                }
-                false
-            }
-            State::Dead
-            | State::Born { .. }
-            | State::Move
-            | State::Attack
-            | State::Combat
-            | State::Stun => {
-                let locator = self.cursor.locator(self.position);
-                self.cursor.tick(stage, locator, dt);
-                self.cursor.at_exit(stage, locator)
-            }
+        transition
+    }
+    /// The cursor of an enemy that is alive after its state and its buffs (2B8D5D8, 2B8D6D0).
+    /// Returns whether it is at its exit.
+    pub(crate) fn tick_cursor(&mut self, stage: &Stage, dt: Fp) -> bool {
+        let locator = self.cursor.locator(self.position);
+        self.cursor.tick(stage, locator, dt);
+        self.cursor.at_exit(stage, locator)
+    }
+    /// OnTickAfterDead 2B8DA5C, for any other: one that left through its exit walks on.
+    pub(crate) fn tick_after_dead(&mut self, stage: &Stage, dt: Fp) {
+        let State::Finished { cont_dir } = self.state else {
+            return;
         };
-        TickOutcome {
-            transition,
-            reached_exit,
-            cursor_index: self.cursor_index(),
-            position: self.position,
-            velocity: self.controller.velocity,
+        if !is_zero(cont_dir) {
+            let locator = self.cursor.locator(self.position);
+            let (dx, dy) = self.move_delta(stage, locator, cont_dir, dt.as_float());
+            self.position = store((dx + self.position.0, dy + self.position.1));
         }
     }
 
@@ -333,5 +318,9 @@ impl Enemy {
 
     pub fn cursor_index(&self) -> i32 {
         self.cursor.index as i32
+    }
+
+    pub(crate) fn velocity(&self) -> Vec2 {
+        self.controller.velocity
     }
 }

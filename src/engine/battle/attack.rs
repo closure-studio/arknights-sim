@@ -62,8 +62,8 @@ impl BattleController {
         let attack = attack.and_then(|(ability, target)| Some((ability, target?)));
         let dt = self.delta_play_time_fp();
         let (stage, enemy) = self.stage_and_enemy(id);
-        let sample = enemy.on_tick(stage, dt, attack.is_some());
-        if let Some(change) = sample.transition {
+        let transition = enemy.tick_state(stage, dt, attack.is_some());
+        if let Some(change) = transition {
             // As the exits of ATTACK and COMBAT do (2B92DB4–E2C, 2B95448–CC).
             if change.1 == EnemyState::Stun as i32 {
                 self.interrupt(id);
@@ -73,25 +73,31 @@ impl BattleController {
         if let Some((ability, target)) = attack {
             self.cast(id, ability, target, true);
         } else {
-            let entered = sample.transition.map(|(_, to)| to) == Some(EnemyState::Combat as i32);
+            let entered = transition.map(|(_, to)| to) == Some(EnemyState::Combat as i32);
             self.act(id, entered);
         }
         self.tick_entity(id);
-        // 2B8D5D8-F0.
-        if self.valid_target(id) && self.unit(id).has(Flag::BlockFree) {
-            self.release(id);
+        // 2B8D5D8.
+        if self.valid_target(id) {
+            if self.unit(id).has(Flag::BlockFree) {
+                self.release(id);
+            }
+            let (stage, enemy) = self.stage_and_enemy(id);
+            if enemy.tick_cursor(stage, dt) {
+                self.finish_me(id, Reason::ReachExit);
+            }
+        } else {
+            let (stage, enemy) = self.stage_and_enemy(id);
+            enemy.tick_after_dead(stage, dt);
         }
-        // Entity.FinishMe does nothing for a finished one (27BE3FC).
-        if sample.reached_exit && self.enemy(id).state().is_some() {
-            self.finish_me(id, Reason::ReachExit);
-        }
-        let (position, velocity) = (sample.position, sample.velocity);
-        let state = self.enemy(id).state();
+        let enemy = self.enemy(id);
+        let (position, velocity) = (enemy.map_position(), enemy.velocity());
+        let (state, cursor_index) = (enemy.state(), enemy.cursor_index());
         self.record(Event::Tick {
             uid,
             // FinishMe stops the native state machine, which then reads -1.
             state: state.map_or(-1, |state| state as i32),
-            cursor_index: sample.cursor_index,
+            cursor_index,
             position: (position.0.to_bits(), position.1.to_bits()),
             velocity: (velocity.0.to_bits(), velocity.1.to_bits()),
         });
