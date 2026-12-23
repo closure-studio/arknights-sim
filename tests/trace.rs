@@ -332,10 +332,25 @@ fn member_lines_carry_a_skill_level_that_matches_the_skill() {
     }
     // The seven-column header, extra or malformed columns, and levels without a match.
     for member in [
-        "-1", "0", "-1 1", "0 0", "0 -1", "-2 0", "-2 1", "0 01", "0 1 1",
+        "-1",
+        "0",
+        "-1 1",
+        "0 0",
+        "0 -1",
+        "-2 0",
+        "-2 1",
+        "0 01",
+        "0 1 1",
+        "0 1 boots",
+        "0 1 boots 01",
+        "0 1 boots 3 1",
     ] {
         assert_rejected(member, &text(member), 3, "member skill_level");
     }
+    let trace = Trace::parse(&text("-1 0 boots 3")).unwrap();
+    assert_eq!(trace.to_string(), text("-1 0 boots 3"));
+    let module = trace.header.input.squad[0].module.as_ref().unwrap();
+    assert_eq!((&*module.id, module.level), ("boots", 3));
 }
 
 #[test]

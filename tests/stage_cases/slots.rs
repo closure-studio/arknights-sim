@@ -37,6 +37,7 @@ pub(super) fn input(squad: &[Deploy<'_>]) -> Input {
         potential: 0,
         skill: -1,
         skill_level: 0,
+        module: None,
     };
     let deploy = |(card, &(_, frame, (row, col), direction)): (u32, &Deploy<'_>)| Operation {
         stamp: (frame as f32 / 30.).to_bits(),

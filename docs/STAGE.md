@@ -67,7 +67,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 ### 数据来源和错误顺序
 
-`GameData::open` 一次读取 `excel/stage_table.json`、`levels/enemydata/enemy_database.json`、`excel/story_table.json`、`battle/battle_misc_table.json`、`battle/level_script_table.json`、`excel/character_table.json`、`excel/skill_table.json`。它们提供关卡身份、等级条目、剧情条件、场景重定向和脚本索引。按需读的关卡文件提供选项、地图、路线、波次、动作、敌人引用和 Map 种子。镜像是第三方提取结果，不含预制体的控制器常量、挂点和地块类，也不给出局内分配前的 UID 计数器。
+`GameData::open` 一次读取 `excel/stage_table.json`、`levels/enemydata/enemy_database.json`、`excel/story_table.json`、`battle/battle_misc_table.json`、`battle/level_script_table.json`、`excel/character_table.json`、`excel/skill_table.json`、`excel/uniequip_table.json`、`excel/battle_equip_table.json`。它们提供关卡身份、等级条目、剧情条件、场景重定向和脚本索引。按需读的关卡文件提供选项、地图、路线、波次、动作、敌人引用和 Map 种子。镜像是第三方提取结果，不含预制体的控制器常量、挂点和地块类，也不给出局内分配前的 UID 计数器。
 
 按读取顺序报首错：先查关卡行和关卡侧表，不读关卡文件；再读文件；最后处理文件内容和引用。各步内部不约定检查先后。必需数据根或公共表缺失、不可读以及其他 I/O 失败为 `LoadError::Read`，JSON 语法错误为 `Syntax`，均保留原因，不跳过也不回退。例外是关卡行的 `levelId` 指向不存在的文件：报关卡表 `stages[<id>].levelId` 的 `Unsupported`。违反支持条件报 `Unsupported { file, path, rule }`；缺必需成员、类型错或关闭对象时仍有未分类成员，报 `Shape { file, path, expected }`。路径的 `[]` 代表任一下标（`src/stage/read.rs` 的 `Object::close`；`src/stage/level.rs` 的 `GameData::read_level`）。
 
@@ -75,7 +75,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 打开一个对象，就逐名处理其成员。**读取**把有类型的值交给加载器；**限定**要求中性值或指定常量；**按名忽略**不看成员的值。未选择的字典行、未生效符文的正文不展开。只有 `EnemyData`（数据库 `enemyData`、关卡 `overwrittenData`）及其 `attributes` 放行无值的未知成员：`null` 或含 `m_defined: false` 的对象。已识别的定义包装读 `m_defined`，为真才读 `m_value`，否则忽略后者（`src/stage/read.rs` 的 `Object::close_enemy`；`src/stage/parameters.rs` 的 `defined`）。
 
-下表只列 Stage 加载时按名忽略项。Run 另读部署地块的 heightType 与 buildableType。分类依据是字段用途和取值调查，不是对所有原生读取者的穷举证明（函数除 `EnemyRow::read` 在 `src/stage/parameters.rs` 外，均见 `src/stage/level.rs`）。
+下表只列 Stage 加载时按名忽略项。Run 另读部署地块的 heightType 与 buildableType；advancedBuildableMask 由 Stage 读取，部署时判断，见「时序」。分类依据是字段用途和取值调查，不是对所有原生读取者的穷举证明（函数除 `EnemyRow::read` 在 `src/stage/parameters.rs` 外，均见 `src/stage/level.rs`）。
 
 | 对象 | 按名忽略 |
 |---|---|
@@ -83,7 +83,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 关卡行（`GameData::read_level`） | unlockCondition、zoneId、code、name、description、hardStagedId、sixStarStageId、dangerLevel、dangerPoint、loadingPicId、canPractice、apCost、apFailReturn、etItemId、etCost、etFailReturn、etButtonStyle、apProtectTimes、diamondOnceDrop、practiceTicketCost、dailyStageDifficulty、expGain、goldGain、loseExpGain、loseGoldGain、passFavor、completeFavor、slProgress、displayMainItem、hilightMark、bossMark、appearanceStyle、stageDropInfo、levelMapId、canMultipleBattle、startButtonOverrideId、mainStageId、sixStarDisplayRewardList |
 | `battle_misc_table`（`GameData::open`） | effectBlacklist、miscConfig、particleEffectManagerConfigs、tileTypeDict |
 | 关卡根、`options`（`level_rules`、`options`） | 根的 levelId、bgmEvent、environmentSe；选项的 characterLimit、initialCost、maxCost、costIncreaseTime |
-| 地块、波次和片段（`tile_map`、`waves`） | 地块的 heightType、buildableType、advancedBuildableMask；波次和片段的 name |
+| 地块、波次和片段（`tile_map`、`waves`） | 地块的 heightType、buildableType；波次和片段的 name |
 | 动作（`action`） | isValid；非 SPAWN 的 count、interval、routeIndex、autoPreviewRoute、autoDisplayEnemyInfo；类型 5 的 key |
 | 剧情行（`GameData::story`） | id、needCommit、videoResource、trigger、setProgress、setFlags、completedRewards |
 | `EnemyData`（`EnemyRow::read`） | name、description、applyWay、enemyTags、levelType、numOfExtraDrops、viewRadius |
@@ -332,18 +332,32 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **输入投影。** 提取器取 manifest 中被至少一条日志操作引用的成员，保持原阵容顺序；未操作的卡不写头，也不写卡牌行。若其状态在 StartGame 后改变则提取失败。未操作任何卡的对局因此为空阵容。原始信赖点由 queue 的 troop 取，时间来自 manifest 的 word，不能用记录末尾的已执行列表替代。预加载临时单位不投影，已有的开局计数器包含加载时消耗的 UID。
 
-**运行准入。** [squad.rs](../src/stage/squad.rs) 在关卡准入之外核对最多 12 张不同卡、职业分支（corecaster、fastshot、guardian、protector）、阶段、等级、零潜能、无已解锁天赋（逐项检查 `talents[].candidates[]`，阶段和等级按先后顺序比较，达到 `unlockCondition` 且潜能达到 `requiredPotentialRank` 即拒绝）、默认皮肤和正反两面的本地骨架与 Start 动画。只接受严格递增的正时间戳、地图内坐标、方向 0–3、与位置类型相符的可部署地块。操作码为 SPAWN（0）、WITHDRAW（1）和 SKILL（2），见「时序」和「技能」；只有带手动技能的成员接受 SKILL（自动技能在客户端每次都被拒，2A541AC），被动技能的成员本身就不能加载，见「技能准入」。`skill_level` 是主技能等级与专精等级之和（`0x4238150`），须在 1 至该技能的等级数之间；`skill` 为 −1 时须为 0。所选技能须已解锁：等级不超过 7 时看 `unlockCond`，超过时看 `levelUpCostCond` 中对应的一项，该表为空仍看前者（`0x4429974`）；阶段和等级按先后顺序比较（`0x44289D4`）。未解锁时客户端转换阵容即抛出异常（`0x2BD89CC`、`0x2BD9C40`），这里按 `skill` 拒绝。
+**运行准入。** [squad.rs](../src/stage/squad.rs) 在关卡准入之外核对最多 12 张不同卡、职业分支（corecaster、fastshot、guardian、protector）、阶段、等级、潜能（0 至 `maxPotentialLevel`）、模组、无已解锁天赋（逐项检查干员和模组的候选，阶段和等级按先后顺序比较，达到 `unlockCondition` 且潜能达到 `requiredPotentialRank` 即拒绝）、默认皮肤和正反两面的本地骨架与 Start 动画。只接受严格递增的正时间戳、地图内坐标、方向 0–3、与位置类型相符的可部署地块。操作码为 SPAWN（0）、WITHDRAW（1）和 SKILL（2），见「时序」和「技能」；只有带手动技能的成员接受 SKILL（自动技能在客户端每次都被拒，2A541AC），被动技能的成员本身就不能加载，见「技能准入」。`skill_level` 是主技能等级与专精等级之和（`0x4238150`），须在 1 至该技能的等级数之间；`skill` 为 −1 时须为 0。所选技能须已解锁：等级不超过 7 时看 `unlockCond`，超过时看 `levelUpCostCond` 中对应的一项，该表为空仍看前者（`0x4429974`）；阶段和等级按先后顺序比较（`0x44289D4`）。未解锁时客户端转换阵容即抛出异常（`0x2BD89CC`、`0x2BD9C40`），这里按 `skill` 拒绝。
 
 **参数来源。** [parameters.rs](../src/stage/parameters.rs) 读取技能等级行、天赋和特性候选、敌人天赋与技能参数，每张黑板各带来源。规则均取自指令：
 
 | 对象 | 规则 |
 |---|---|
 | 技能 | 取 `levels[skill_level - 1]`（`0x452CC1C`）。客户端把过大的等级截到末档，这里拒绝。`rangeId` 为 `null` 或空时沿用干员范围。 |
-| 天赋、特性 | 每项按（阶段，等级，潜能）降序取首个已解锁的候选（`0x4428AB4`、`0x4642704`），与表内顺序无关。客户端排序不稳定，条件相同则拒绝。 |
+| 天赋、特性 | 每项按（阶段，等级，潜能）降序取首个已解锁的候选（`0x4428AB4`、`0x4642704`），与表内顺序无关。客户端排序不稳定，条件相同则拒绝。`validModeIndices` 非 `null` 则拒绝。 |
+| 潜能 | 前 `potential` 项依次相加（`0x3B35428`）。只接受最大生命、攻击、防御、法抗、费用、阻挡数、攻速和再部署时间的 ADDITION，没有标志，不取黑板值；其他情形按路径拒绝。CUSTOM（1）本身不加属性，只供 `requiredPotentialRank` 比较。 |
+| 模组 | 见下文「模组」。 |
 | 敌人 | 从等级 0 起依次叠加到所求等级，再叠加关卡 `overwrittenData`（`0x442F718`、`0x442FA2C`）。`talentBlackboard`、`skills` 没有 `m_defined`，空值沿用前一层。黑板按原键删除后追加（`0x4430784`）；同键技能用后者的字段，两张非空黑板合并，移到末尾（`0x4430BD8`）。 |
 | 黑板 | [blackboard.rs](../src/stage/blackboard.rs)。`valueStr` 为空即数值。查找和 `assign` 不分大小写，`assign` 就地替换并采用新键（`0x4350C4C`）。取前缀区分大小写，去掉前缀后键转小写（`0x4352CAC`、`0x4350E5C`）。`attack@` 投影是派生视图，原黑板不变。 |
 
-仅大小写不同的重复键、空键和非可打印 ASCII 键均拒绝。阵容输入没有模组字段，因此没有模组增量（`UnitDataFlowConfig`）。
+仅大小写不同的重复键、空键和非可打印 ASCII 键均拒绝。
+
+**模组。** `Member.module` 为 `None` 或 `Module { id, level }`，`id` 是 `uniEquipId`，`level` 从 1 计。
+
+| 输入 | 客户端 | 这里 |
+|---|---|---|
+| 其他干员的模组、未达 `unlockEvolvePhase` 和 `unlockLevel` | 阵容转换不拒绝：前者照用，后者给属性并记错误日志（`0x2BD83AC`、`0x2BD8920`、`0x2BD8CB0`）。但玩家没有该模组时，自动回放在开局前即被拒（`0x4635A28`），所以这类阵容不会出现 | 按 `module.id` 拒绝 |
+| 表中没有的 id 或等级 | 玩家不可能拥有，自动回放同样被拒（`0x4635A28`） | 按 `module.id` 或 `module.level` 拒绝 |
+| 证章（`uniequip_001_*`），`battle_equip_table` 中没有等级 | 不给任何东西（`0x2FD8D88`） | 等级须为 1，同样不给任何东西 |
+| 衍生物部件，`validInGameTag` 或 `validInMapTag` 非空的部件 | 战斗没有相应模式或标签时跳过（`0x2BD9318`–`0x2BD9420`） | 跳过，准入关卡没有这些模式和标签 |
+| `resKey` 非空的部件 | 另行加载预制体 | 按 `resKey` 的路径拒绝 |
+
+`attributeBlackboard` 的键与潜能的八项属性对应，其他键拒绝。TALENT_DATA_ONLY 部件选出的候选替换 `prefabKey` 相同的自身天赋，没有相同的则只追加，都排在自身天赋之后（`0x2BD96D8`–`0x2BD9720`、`0x2FDAB48`）。TRAIT_DATA_ONLY 部件选出的候选替换特性，后一个部件优先（`0x2BD95B0`、`0x2FDA514`）。启用的候选合为一张表，除来源路径外不区分出自干员还是模组。以上规则来自指令和构造数据的测试，没有带模组的干员面板的设备记录。
 
 **单位装配。** `GameData::assemble`（[assembly.rs](../src/stage/assembly.rs)）是唯一入口，接受阵容成员、敌人键加等级，或关卡中的敌人引用，返回参数、按序的模式、启用的天赋组件和 `unresolved`。每个参数带来源；`unresolved` 列出缺失的资源、不支持的设置和没有接收者的参数，各带位置，非空即装配不完整。单位或其默认皮肤引用的 SkeletonDataAsset 没有记录时，按引用它的 SkeletonAnimation 组件逐个列出；单位没有烘焙记录时列出 `BakeMuzzleData`。各模式的 `unsupported` 给出首个不能执行的组件或缺少的资源，只看组件和资源时，它为空与否同带阵容的运行是否准入该模式一致，但两者检查顺序不同，首个原因可以不同；无阵容的运行要求较少，可以加载其中一部分。`unsupported` 只涉及组件和资源，成员的潜能、已解锁天赋和槽位黑板，以及敌人的攻击时间和 `rangeRadius` 由 `Run::load` 判断，因此它为空时仍可能被拒绝。敌人的预制体键取最后定义的 `prefabKey`，未定义时为敌人 id。敌人技能的黑板交给同键 EnemySkill 组件的能力（`0x27AB648`），该组件不解析，逐个列入 `unresolved`。敌人 `talentBlackboard` 的条目若没有以任何天赋组件的键加点开头（不分大小写），也列入 `unresolved`。没有 `prefabKey` 的特性，其黑板经根天赋的 `ProcessTraitBlackboard` 改写后只交给 `_traitAbility`（`0x2B6D520`）；该引用为空则无接收者，不为空则列在 `abilities` 中。
 
@@ -401,7 +415,18 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 运行时采集（2.8.01，8 场固定对局）已证实：`attack@`、`.`、`duration` 三个字面量，槽位黑板的内容，SetData 的顺序（模式升序，先 `_combat` 后 `_attack`），技能模式门槛，以及同键敌人不共享能力对象。只有静态依据的是：前缀不分大小写、`enemy_talent_disabled` 为真的效果（只见到查询该键）、`_extraAttackBlackboardModeIndices`、非空的 `blackboardPrefix`，以及技能与天赋黑板的互相影响。
 
-**面板。** 数值取 AttributesData 构造默认值（0x434EC74），敌人逐字段应用数据库等级 0 和关卡中 m_defined 的覆盖；面板移速不乘移动控制器倍率。干员从 character_table 取阶段等级帧，按 favor_table 的最大不超过信赖点的阈值取 battlePhase，再查信赖属性帧。两次线性插值分别用 binary32 减、乘、加，整数属性分别中点取偶再相加（0x44287CC、0x434E990、0x434E7C4）。槽位见 [src/entity/unit.rs](../src/entity/unit.rs) 的 `Panel`。`SP_RECOVERY_PER_SEC` 取技能的 `spData.increment`，没有技能时为 1；客户端中 `spType` 不含时间位的技能也为 1（`0x452BB78`–`D4`）。`SP_RECOVER_RATIO` 为 1。各槽转 Q32.32 时截断，再按字段的 AttributeMeta 限制在原生范围内（26FC2E8，`Panel::clamp`）：最大生命至少 1，移速至少 0.1，攻速至少 20，法抗和两项元素抗性 0–100，嘲讽等级 −2–2，重量和推力等级不限，其余至少 0。敌人的移动用限制后的移速（27B4430）；不大于 0 的原始移速仍在加载时拒绝。初始 HP 取 `HP`，实付费用写 `COST`。
+**面板。** 数值取 AttributesData 构造默认值（0x434EC74），敌人逐字段应用数据库等级 0 和关卡中 m_defined 的覆盖；面板移速不乘移动控制器倍率。干员从 character_table 取阶段等级帧，按 favor_table 的最大不超过信赖点的阈值取 battlePhase，再查信赖属性帧。两次线性插值分别用 binary32 减、乘、加，整数属性分别中点取偶再相加（0x44287CC、0x434E990、0x434E7C4）。随后一次加上潜能和模组的增量：客户端先加潜能、再乘倍率、最后加模组（3B34D30、3B35F10），而准入的潜能没有倍率，所以两者是同一个和；和以 Q32.32 累加，每个改变的属性只取整一次。槽位见 [src/entity/unit.rs](../src/entity/unit.rs) 的 `Panel`。`SP_RECOVERY_PER_SEC` 取技能的 `spData.increment`，没有技能时为 1；客户端中 `spType` 不含时间位的技能也为 1（`0x452BB78`–`D4`）。`SP_RECOVER_RATIO` 为 1。各槽转 Q32.32 时截断，再按字段的 AttributeMeta 限制在原生范围内（26FC2E8，`Panel::clamp`）：最大生命至少 1，移速至少 0.1，攻速至少 20，法抗和两项元素抗性 0–100，嘲讽等级 −2–2，重量和推力等级不限，其余至少 0。敌人的移动用限制后的移速（27B4430）；不大于 0 的原始移速仍在加载时拒绝。初始 HP 取 `HP`，实付费用写 `COST`。
+
+潜能增量与设备记录一致。回放用的等级、潜能和信赖来自任务阵容，不是关卡日志中的阵容，下表的等级、潜能和信赖是由面板反推的；生命、攻击、防御、费用、阻挡数和再部署时间依次列出（`.agent-tools/probe/p55-native/raw/30-p50`）：
+
+| `init` 的 seq | 干员 | 阶段、等级、潜能 | 面板 |
+|---|---|---|---|
+| 1050490 | 阿米娅 | 2、80、3 | 1880、712、121、19、1、70 |
+| 1050520 | 安赛尔 | 1、55、5 | 1135、427、109、15、1、66 |
+| 1050533 | 芙蓉 | 1、55、5 | 1220、408、110、15、1、60 |
+| 1050605 | 古米 | 2、1、5 | 2236、369、460、18、3、66 |
+| 1050618 | 芬 | 1、55、5 | 1325、325、330、9、2、60 |
+| 1050647 | 米格鲁 | 1、30、5 | 1799、268、519、16、3、60 |
 
 **伤害类型。** 普攻的 `_damageType` 须为 1（物理），发射法术弹时须为 2，`_elementDamageType` 须为 0，否则该模式按字段名拒绝。PURE（3）和 ELEMENT（5）因此没有结算公式（[slots.rs](../tests/stage_cases/slots.rs) 的 `a_kind_of_damage_that_no_formula_covers_is_refused_by_name`）。
 
@@ -411,7 +436,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 抓取 70-p54 第 1 局的敌人证实了周期、每帧点数、结转的余量和满血不积攒，raw 完全一致：每秒 150 点的 UID 95、115、124 每帧 5 点，余量每帧多 135；每秒 200 点的 UID 121 周期 21474836，余量由 7165212 依次变为 14323624、21482036、7165612，恢复 7、7、6 点（自 seq 343702）；UID 95 从 F1819 起满血，F1847 受伤（seq 233702），下一帧恰好恢复 5 点（seq 233813）。只有静态依据和测试的是：每秒 80 点及更低的恢复量、最大生命的比例部分、恢复量不大于 0、入场中、晕眩和离场当帧的恢复。
 
-**时序。** [player.rs](../src/engine/battle/player.rs) 在阶段 2 先自然回费再更新卡牌。回费用 PrecisePeriodicTimer，周期须大于 42950 raw；减步长后剩余严格小于 42950 才加费并结转余量（0x27343A8、0x3E6F3CC）。到上限重置整周期，满费时不计时。再部署等待精确比较 ≤ 0。玩家被标为不活跃（`mark_player_active`，26CCB9C）的帧中，费用和卡牌都停住，他的单位也不更新（26D946C–9564、29D63F4）；阶段 5 的操作和重试、阶段 7 的出怪和施放协程不看这个标记，照常进行（26D9618、26D9764），只有静态依据和测试。阶段 5 先重试再处理新到期操作，时间门为 FP(stamp) ≤ fixedPlayTime + D/2 + 42950 raw（0x270B904–94C）。失败不阻塞后续操作，SKILL 也一样；成功部署清理此前同签名的失败撤退。部署先撤退目标格上的干员，再检查名额、地块、卡状态和费用（270BC8C–BE40、2787990–7A50）；检查没有副作用，任何一项不满足都只留待重试，但已撤退的干员不恢复。全部通过后分配新 UID、初始化、出生、扣费、转 USING。准入预制体以动画长度为速度，出生时间归一到 1 秒，次帧起阶段 3 更新，第 31 帧进 IDLE。
+**时序。** [player.rs](../src/engine/battle/player.rs) 在阶段 2 先自然回费再更新卡牌。回费用 PrecisePeriodicTimer，周期须大于 42950 raw；减步长后剩余严格小于 42950 才加费并结转余量（0x27343A8、0x3E6F3CC）。到上限重置整周期，满费时不计时。再部署等待精确比较 ≤ 0。玩家被标为不活跃（`mark_player_active`，26CCB9C）的帧中，费用和卡牌都停住，他的单位也不更新（26D946C–9564、29D63F4）；阶段 5 的操作和重试、阶段 7 的出怪和施放协程不看这个标记，照常进行（26D9618、26D9764），只有静态依据和测试。阶段 5 先重试再处理新到期操作，时间门为 FP(stamp) ≤ fixedPlayTime + D/2 + 42950 raw（0x270B904–94C）。失败不阻塞后续操作，SKILL 也一样；成功部署清理此前同签名的失败撤退。部署先撤退目标格上的干员，再检查名额、地块、卡状态和费用（270BC8C–BE40、2787990–7A50）。地块的 `advancedBuildableMask` 是干员须满足的条件，准入的干员只满足位 1，掩码含其他位即不满足（2BEF1B0–1D8）；含这种地块的关卡照常加载。检查没有副作用，任何一项不满足都只留待重试，但已撤退的干员不恢复。全部通过后分配新 UID、初始化、出生、扣费、转 USING。准入预制体以动画长度为速度，出生时间归一到 1 秒，次帧起阶段 3 更新，第 31 帧进 IDLE。
 
 **名额。** 已占名额是登记表中占名额的干员数，不另设计数器：原生在出生登记时加、回收注销时减（2BD442C–4668、2BD467C–48BC），剩余数为 max(0, `characterLimit` − 已占)（26CC324）。敌人、投射物等其他对象不计。预制体的 `_occupiedRemainingCharacterCnt` 为 0 的干员不计入，部署时也不要求空位（279C27C–2B0、2D8D90C–54）；475 个干员预制体中有 12 个为 0，现有七名都为 1，因此为 0 的情形只有静态依据和构造记录的测试。各项资源的释放时刻不同：
 
@@ -898,7 +923,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 [src/trace.rs](../src/trace.rs) 是轨迹语法的唯一定义，模拟器输出和参考文件共用。查看参考头和开局记录可运行 `head tests/references/*.trace`。
 
-头为 `stage <stageId>`、`run seed=<i32> counter=<u32>`，随后是零或多行 `member card character phase level favor potential skill skill_level`，再是零或多行 `op stamp_word op card row col direction`。`skill` 为 −1 时 `skill_level` 须为 0，否则须为正，读写都核对。stamp_word 为原始 f32 位型（8 位小写十六进制）；操作码 0 部署、1 撤退、2 技能，方向依次为上右下左，行从下向上计。战斗种子不是 Map 种子。其余运行条件（默认模式、难度 1、确定性、自动回放、延迟更新地块、以回收为最终移除时点、无战前对话波）由提取器逐局核对，不写进头。
+头为 `stage <stageId>`、`run seed=<i32> counter=<u32>`，随后是零或多行 `member card character phase level favor potential skill skill_level [module module_level]`（没有模组时省略末两项），再是零或多行 `op stamp_word op card row col direction`。`skill` 为 −1 时 `skill_level` 须为 0，否则须为正，读写都核对。stamp_word 为原始 f32 位型（8 位小写十六进制）；操作码 0 部署、1 撤退、2 技能，方向依次为上右下左，行从下向上计。战斗种子不是 Map 种子。其余运行条件（默认模式、难度 1、确定性、自动回放、延迟更新地块、以回收为最终移除时点、无战前对话波）由提取器逐局核对，不写进头。
 
 有记录的帧才写 `F <frame>`，帧号严格递增。逐行写 `阶段 类型 字段…`，单空格分隔、LF 结尾；帧内按执行顺序，不重排。阶段记号是控制器正在执行的 `Phase` 的序号加一（1–9），`on_tick` 外写 `-`。向量逐轴写 8 位小写十六进制位型。`Trace::parse` 失败给行号和期望格式，`Display` 按同一语法还原（`src/trace.rs` 的 `events!`、`Trace::parse`、`Display for Trace`）。
 

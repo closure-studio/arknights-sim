@@ -1,6 +1,6 @@
 use super::assembly::{AssembledMode, Assembly};
 use super::parameters::{
-    Attributes, CharacterRow, HIT_RATE_RULE, HIT_RATES, KeyFrames, MemberTables, fp_value,
+    Attributes, CharacterRow, HIT_RATE_RULE, HIT_RATES, KeyFrames, MemberTables, add, fp_value,
     keyframes, write,
 };
 use super::read::{Field, Result, json, unsupported};
@@ -23,11 +23,21 @@ pub struct Member {
     pub phase: usize,
     pub level: i32,
     pub favor: i32,
+    /// The potential ranks that count, from 0 through maxPotentialLevel.
     pub potential: u32,
     /// Index into the character's skills, or -1 for none.
     pub skill: i32,
     /// mainSkillLvl + specializeLevel, counted from 1; 0 when `skill` is -1.
     pub skill_level: i32,
+    pub module: Option<Module>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Module {
+    /// uniEquipId.
+    pub id: String,
+    /// Counted from 1.
+    pub level: i32,
 }
 
 impl Member {
@@ -169,10 +179,12 @@ fn check_slots(m: &Member, modes: &[AssembledMode<'_>], index: usize, file: &Pat
 // Both interpolations round integer attributes before the addition.
 fn attributes_at(m: &Member, row: &CharacterRow<'_>, battle_phases: &KeyFrames<i32>) -> Attributes {
     let a = interpolate(&row.attributes, m.level);
-    let Some(favor) = &row.favor else { return a };
-    let (&trust, _, _) = bracket(battle_phases, m.favor);
-    let delta = interpolate(favor, trust);
-    std::array::from_fn(|slot| write(slot, a[slot] + delta[slot]))
+    let a = row.favor.as_ref().map_or(a, |favor| {
+        let (&trust, _, _) = bracket(battle_phases, m.favor);
+        let delta = interpolate(favor, trust);
+        std::array::from_fn(|slot| write(slot, a[slot] + delta[slot]))
+    });
+    add(a, &row.additions)
 }
 
 /// `cast` as the member casts it in a battle: its mode is one of `combat`, to which its attack is
@@ -225,9 +237,6 @@ fn operator(
     file: &Path,
 ) -> Result<Operator> {
     let fail = |field: &str, rule| m.reject(file, field, rule);
-    if m.potential != 0 {
-        return Err(fail("potential", "require rank 0"));
-    }
     let row = tables.member(m, file)?;
     if !matches!(
         (row.profession, row.sub_profession),

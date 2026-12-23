@@ -31,6 +31,7 @@ pub(super) fn input(squad: &[(&str, u32, (i32, i32), u8)]) -> Input {
                 potential: 0,
                 skill: -1,
                 skill_level: 0,
+                module: None,
             })
             .collect(),
         operations: (1..)

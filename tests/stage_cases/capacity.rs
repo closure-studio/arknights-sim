@@ -27,6 +27,7 @@ fn input(squad: &[(&str, (i32, i32))], ops: &[(u32, u8, u32)]) -> Input {
         potential: 0,
         skill: -1,
         skill_level: 0,
+        module: None,
     };
     let operation = |(i, &(frame, op, card)): (usize, &(u32, u8, u32))| {
         let (row, col) = squad[card as usize - 1].1;

@@ -1,4 +1,6 @@
-use crate::common::{CHARS, CUT, DB, ID, MIRROR, PREFABS, Root, SKILLS, SLIME};
+use crate::common::{
+    CHARS, CUT, DB, ID, MIRROR, MODULE_LEVELS, MODULES, PREFABS, Root, SKILLS, SLIME,
+};
 use crate::unit_modes::{edited, field, record};
 use arknights_sim::stage::{
     Assembly, BlackboardValue as V, EnemyLayer, GameData, GridPosition, Input, LoadError, Member,
@@ -36,6 +38,7 @@ fn spot(phase: usize, level: i32, skill_level: i32) -> Member {
         potential: 0,
         skill: if skill_level == 0 { -1 } else { 0 },
         skill_level,
+        module: None,
     }
 }
 
@@ -178,11 +181,7 @@ fn spot_assembles_into_the_diagram_of_the_requirements() {
         pairs(&talent.received),
         [("prob", V::Number(0.25)), ("duration", V::Number(3.))]
     );
-    let source = Source::Talent {
-        character: SPOT.into(),
-        talent: 0,
-        candidate: 3,
-    };
+    let source = Source::Candidate(format!("{SPOT}.talents[0].candidates[3]"));
     assert!(talent.received.iter().all(|p| p.source == source));
     // Neither board addresses the attack ability.
     for mode in &unit.modes {
@@ -733,7 +732,7 @@ fn an_enemy_uses_the_prefab_its_entry_names() {
 fn member_tables_are_read_once_at_open() {
     let root = Root::write(&FIXTURE);
     let data = GameData::open(&root.0).unwrap();
-    for table in [CHARS, SKILLS] {
+    for table in [CHARS, SKILLS, MODULES, MODULE_LEVELS] {
         std::fs::remove_file(root.0.join(table)).unwrap();
     }
     let m = spot(0, 1, 1);

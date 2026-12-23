@@ -28,23 +28,30 @@ impl GridPosition {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Tile {
+    pub(super) passable: u8,
+    /// advancedBuildableMask: every bit is a condition that the operator must meet.
+    pub(super) conditions: i32,
+}
+
 pub(crate) struct TileMap {
     pub(crate) width: usize,
     pub(crate) height: usize,
-    masks: Vec<u8>,
+    tiles: Vec<Tile>,
 }
 
 impl TileMap {
-    pub(super) fn new(width: usize, height: usize, mut masks: Vec<u8>) -> Self {
+    pub(super) fn new(width: usize, height: usize, mut tiles: Vec<Tile>) -> Self {
         // JSON starts at the top; native grid row zero is at the bottom (0x44374E4).
         for row in 0..height / 2 {
-            let (top, bottom) = masks.split_at_mut((height - 1 - row) * width);
+            let (top, bottom) = tiles.split_at_mut((height - 1 - row) * width);
             top[row * width..(row + 1) * width].swap_with_slice(&mut bottom[..width]);
         }
         Self {
             width,
             height,
-            masks,
+            tiles,
         }
     }
 
@@ -78,6 +85,12 @@ impl TileMap {
     }
 
     pub(crate) fn passable(&self, p: GridPosition, mode: i32) -> bool {
-        self.contains(p) && self.masks[self.index(p)] & (1 << mode) != 0
+        self.contains(p) && self.tiles[self.index(p)].passable & (1 << mode) != 0
+    }
+
+    /// Whether the tile asks an operator for nothing but bit 1, the only one that a loadable
+    /// operator has (2BEF1B0-2BEF1D8).
+    pub(crate) fn admits_operator(&self, p: GridPosition) -> bool {
+        self.tiles[self.index(p)].conditions & !1 == 0
     }
 }

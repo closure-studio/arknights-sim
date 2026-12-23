@@ -36,6 +36,7 @@ fn load(squad: &[(&str, GridPosition)], ops: &[(u32, u8, u32)], decoy: BattleSid
                 potential: 0,
                 skill: -1,
                 skill_level: 0,
+                module: None,
             })
             .collect(),
         operations: ops

@@ -8,7 +8,7 @@ pub(crate) mod prefab;
 mod read;
 mod skill;
 pub(crate) mod squad;
-pub use squad::{Input, Member, Operation, Run};
+pub use squad::{Input, Member, Module, Operation, Run};
 pub(crate) mod route;
 
 pub use admission::ADMISSION_RULES;
