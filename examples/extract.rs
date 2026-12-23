@@ -840,13 +840,6 @@ struct SkillCast<'a> {
     lifetime: Option<i64>,
 }
 
-/// A skill that replaces the next attack of its unit, from its payment to the end of that attack.
-struct Replacement<'a> {
-    paid: &'a Row,
-    /// The one that `replace55` has registered.
-    ability: Option<u32>,
-}
-
 /// A modifier that nothing in the battle explains.
 fn unexplained(row: &Row) -> Box<dyn Error> {
     let kind = row.0.get(MODIFIED).unwrap_or(&Value::Null);
@@ -854,6 +847,123 @@ fn unexplained(row: &Row) -> Box<dyn Error> {
         "target type {kind}, expected HP (0), or the SP (1) that a unit pays once when its \
          ActiveBuffAbility is cast or its attack replaced"
     ))
+}
+
+/// What the rows have told so far about the skill and the casts of one unit.
+#[derive(Default)]
+struct UnitSkill<'a> {
+    /// The ability that casts, with its running casts. The next one begins before the last one ends.
+    casting: (u32, u32),
+    cast: Option<SkillCast<'a>>,
+    /// Until the replaced attack ends: its payment, and the ability that `replace55` has registered.
+    replaced: Option<(&'a Row, Option<u32>)>,
+    /// The last two values.
+    sp: [i64; 2],
+}
+
+/// One step for each kind of row. `replacing` holds every ability that has replaced an attack.
+impl<'a> UnitSkill<'a> {
+    fn cast_slot(&mut self, row: &'a Row, uid: u32, ability: u32) -> Result<()> {
+        let cast = SkillCast {
+            slot: row,
+            ability,
+            paid: false,
+            lifetime: None,
+        };
+        row.check(
+            self.cast.replace(cast).is_none(),
+            format_args!("uid {uid} casts a skill beside another"),
+        )
+    }
+
+    fn cast(&mut self, row: &Row, uid: u32, ability: u32, replacing: &HashSet<u32>) -> Result<()> {
+        let (running, count) = self.casting;
+        row.check(
+            count == 0 || running == ability,
+            format_args!("ability {ability} of uid {uid} casts beside {running}"),
+        )?;
+        // The attack of the unit is the registered one, and only as long as it is paid for.
+        let by = self.replaced.and_then(|(_, by)| by);
+        row.check(
+            by.map_or(!replacing.contains(&ability), |by| by == ability),
+            format_args!(
+                "ability {ability} of uid {uid} casts, expected its replaced attack to be {by:?}"
+            ),
+        )?;
+        self.casting = (ability, count + 1);
+        Ok(())
+    }
+
+    fn casts(&self, ability: u32) -> bool {
+        self.casting.0 == ability && self.casting.1 > 0
+    }
+
+    fn end(&mut self, row: &Row, uid: u32, ability: u32, replacing: &HashSet<u32>) -> Result<()> {
+        if self.casts(ability) {
+            self.casting.1 -= 1;
+            self.replaced = self.replaced.filter(|_| !replacing.contains(&ability));
+            return Ok(());
+        }
+        let Some(skill) = self.cast.take().filter(|cast| cast.ability == ability) else {
+            let message = format!("ability {ability} of uid {uid} ends without a cast");
+            return Err(row.error(message));
+        };
+        // Its timer starts with the lifetime of the buff (268DEDC) and has run for an update, unless
+        // that update has cut the cast.
+        let left: i64 = row.str(9)?.parse()?;
+        let step = BattleController::new(0).delta_play_time_fp().raw_value();
+        let own = |lifetime| [lifetime, lifetime - step].contains(&left);
+        row.check(
+            skill.lifetime.is_some_and(own),
+            format_args!("ability {ability} of uid {uid} ends without the add54 row of its buff"),
+        )
+    }
+
+    fn buff(&mut self, row: &Row, uid: u32, source: u32) -> Result<()> {
+        let cast = self.cast.as_mut().filter(|cast| cast.paid && source == uid);
+        let Some(cast) = cast.filter(|cast| cast.slot.frame() == row.frame()) else {
+            return Ok(());
+        };
+        let lifetime = cast.lifetime.replace(row.str(10)?.parse()?);
+        let seq = cast.slot.seq();
+        row.check(
+            lifetime.is_none(),
+            format_args!("second buff of uid {uid} for the skill cast at seq {seq}"),
+        )
+    }
+
+    /// ReplacementSkill.ApplyModification comes right after the payment, in the same call.
+    fn replace(&mut self, row: &Row, uid: u32, ability: u32) -> Result<()> {
+        let left: i64 = row.str(8)?.parse()?;
+        let paid = self.replaced.filter(|(_, by)| by.is_none());
+        row.check(
+            paid.is_some_and(|(paid, _)| paid.at() == row.at()) && self.sp[1] == left,
+            format_args!("ability {ability} replaces the attack of uid {uid} without a payment"),
+        )?;
+        self.replaced = paid.map(|(paid, _)| (paid, Some(ability)));
+        Ok(())
+    }
+
+    fn pay(&mut self, row: &'a Row, uid: u32) -> Result<(u64, Record)> {
+        let [before, after] = self.sp;
+        let delta: i64 = row.str(17)?.parse()?;
+        let pays = row.num::<u32>(MODIFIED)? == SP
+            && row.num::<u32>(8)? == uid
+            && row.num::<u8>(16)? == 1
+            && delta < 0
+            && before.checked_add(delta) == Some(after);
+        if !pays {
+            return Err(unexplained(row));
+        }
+        let cast = self.cast.as_mut();
+        if let Some(cast) = cast.filter(|cast| !cast.paid && cast.slot.at() == row.at()) {
+            cast.paid = true;
+        } else if let Some((paid, by)) = self.replaced.replace((row, None)) {
+            // An unexplained payment before, or this one while the attack is replaced.
+            return Err(unexplained(by.map_or(paid, |_| row)));
+        }
+        row.record(Event::Skill { uid, sp: before })
+    }
 }
 
 /// The skill casts and the replaced attacks, each at the modifier that takes its SP. The records of a
@@ -870,89 +980,31 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
         "add54",
         "replace55",
     ];
-    let step = BattleController::new(0).delta_play_time_fp().raw_value();
     let mut records = Vec::new();
-    // By unit: the ability that casts, with its running casts. The next one begins before the last
-    // one ends.
-    let mut casts: HashMap<u32, (u32, u32)> = HashMap::new();
-    let mut skills: HashMap<u32, SkillCast> = HashMap::new();
-    let mut replaced: HashMap<u32, Replacement> = HashMap::new();
-    // Every ability that has replaced one.
+    let mut units: HashMap<u32, UnitSkill> = HashMap::new();
     let mut replacing = HashSet::new();
-    // The last two values.
-    let mut sp: HashMap<u32, [i64; 2]> = HashMap::new();
     for row in merged(b, &kinds, in_battle) {
         match row.kind() {
             "castSlot" if row.str(10)? == "ActiveBuffAbility" => {
-                let (uid, ability): (u32, u32) = (row.num(5)?, row.num(7)?);
-                let cast = SkillCast {
-                    slot: row,
-                    ability,
-                    paid: false,
-                    lifetime: None,
-                };
-                row.check(
-                    skills.insert(uid, cast).is_none(),
-                    format_args!("uid {uid} casts a skill beside another"),
-                )?;
+                let (uid, ability) = (row.num(5)?, row.num(7)?);
+                units.entry(uid).or_default().cast_slot(row, uid, ability)?;
             }
-            "castSlot" => {}
             "cast" => {
-                let (ability, uid): (u32, u32) = (row.num(5)?, row.num(7)?);
-                let (running, count) = casts.entry(uid).or_insert((ability, 0));
-                row.check(
-                    *count == 0 || *running == ability,
-                    format_args!("ability {ability} of uid {uid} casts beside {running}"),
-                )?;
-                // The attack of the unit is the registered one, and only as long as it is paid for.
-                let registered = replaced.get(&uid).and_then(|by| by.ability);
-                row.check(
-                    match registered {
-                        Some(by) => by == ability,
-                        None => !replacing.contains(&ability),
-                    },
-                    format_args!(
-                        "ability {ability} of uid {uid} casts, expected its replaced attack to be \
-                         {registered:?}"
-                    ),
-                )?;
-                (*running, *count) = (ability, *count + 1);
+                let (ability, uid) = (row.num(5)?, row.num(7)?);
+                let unit = units.entry(uid).or_default();
+                unit.cast(row, uid, ability, &replacing)?;
             }
             "effect" => {
                 let (ability, uid): (u32, u32) = (row.num(5)?, row.num(6)?);
-                let live = casts.get(&uid);
                 row.check(
-                    live.is_some_and(|&(running, count)| running == ability && count > 0),
+                    units.entry(uid).or_default().casts(ability),
                     format_args!("ability {ability} of uid {uid} takes effect without a cast"),
                 )?;
             }
             "castEnd" => {
-                let (ability, uid): (u32, u32) = (row.num(5)?, row.num(6)?);
-                let cast = casts.get_mut(&uid);
-                if let Some((_, count)) = cast.filter(|(running, n)| *running == ability && *n > 0)
-                {
-                    *count -= 1;
-                    if replacing.contains(&ability) {
-                        replaced.remove(&uid);
-                    }
-                    continue;
-                }
-                let skill = skills.remove(&uid).filter(|cast| cast.ability == ability);
-                let skill = skill.ok_or_else(|| {
-                    row.error(format_args!(
-                        "ability {ability} of uid {uid} ends without a cast"
-                    ))
-                })?;
-                // Its timer starts with the lifetime of the buff (268DEDC) and has run for an update,
-                // unless that update has cut the cast.
-                let left: i64 = row.str(9)?.parse()?;
-                let own = |lifetime| [lifetime, lifetime - step].contains(&left);
-                row.check(
-                    skill.lifetime.is_some_and(own),
-                    format_args!(
-                        "ability {ability} of uid {uid} ends without the add54 row of its buff"
-                    ),
-                )?;
+                let (ability, uid) = (row.num(5)?, row.num(6)?);
+                let unit = units.entry(uid).or_default();
+                unit.end(row, uid, ability, &replacing)?;
             }
             // A detached ability drops its running cast, unless it is set to end it (268A328-50). One
             // whose cast is just ending has none any more.
@@ -961,82 +1013,39 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                     && row.num::<u8>(9)? == 0
                     && row.num::<u8>(10)? == 1 =>
             {
-                let (uid, ability): (u32, u32) = (row.num(6)?, row.num(7)?);
-                casts.retain(|&unit, &mut (running, _)| (unit, running) != (uid, ability));
+                let (uid, ability) = (row.num(6)?, row.num(7)?);
+                if let Some(unit) = units.get_mut(&uid).filter(|unit| unit.casts(ability)) {
+                    unit.casting.1 = 0;
+                }
             }
-            "abilityIn" => {}
             "sp52" => {
                 let digits = row.str(6)?.trim_start_matches("0x");
-                let values = sp.entry(row.num(5)?).or_default();
-                *values = [values[1], i64::from_str_radix(digits, 16)?];
+                let sp = &mut units.entry(row.num(5)?).or_default().sp;
+                *sp = [sp[1], i64::from_str_radix(digits, 16)?];
             }
             "add54" => {
-                let (uid, source): (u32, u32) = (row.num(6)?, row.num(13)?);
-                let cast = skills
-                    .get_mut(&uid)
-                    .filter(|cast| cast.paid && source == uid && cast.slot.frame() == row.frame());
-                if let Some(cast) = cast {
-                    let lifetime = cast.lifetime.replace(row.str(10)?.parse()?);
-                    row.check(
-                        lifetime.is_none(),
-                        format_args!(
-                            "second buff of uid {uid} for the skill cast at seq {}",
-                            cast.slot.seq()
-                        ),
-                    )?;
-                }
+                let (uid, source) = (row.num(6)?, row.num(13)?);
+                units.entry(uid).or_default().buff(row, uid, source)?;
             }
-            // ReplacementSkill.ApplyModification comes right after the payment, in the same call.
             "replace55" => {
-                let (uid, ability): (u32, u32) = (row.num(5)?, row.num(6)?);
-                let left: i64 = row.str(8)?.parse()?;
-                let after = sp.get(&uid).map(|&[_, after]| after);
-                let by = replaced
-                    .get_mut(&uid)
-                    .filter(|by| by.ability.is_none() && by.paid.at() == row.at());
-                let by = by.filter(|_| after == Some(left)).ok_or_else(|| {
-                    row.error(format_args!(
-                        "ability {ability} replaces the attack of uid {uid} without a payment"
-                    ))
-                })?;
-                by.ability = Some(ability);
+                let (uid, ability) = (row.num(5)?, row.num(6)?);
+                units.entry(uid).or_default().replace(row, uid, ability)?;
                 replacing.insert(ability);
             }
-            _ if row.num::<u32>(MODIFIED)? == HP => {}
-            _ => {
+            "damage" if row.num::<u32>(MODIFIED)? != HP => {
                 let uid = row.num(5)?;
-                let [before, after] = sp.get(&uid).copied().unwrap_or_default();
-                let delta: i64 = row.str(17)?.parse()?;
-                let pays = row.num::<u32>(MODIFIED)? == SP
-                    && row.num::<u32>(8)? == uid
-                    && row.num::<u8>(16)? == 1
-                    && delta < 0
-                    && before.checked_add(delta) == Some(after);
-                if !pays {
-                    return Err(unexplained(row));
-                }
-                let cast = skills.get_mut(&uid);
-                if let Some(cast) = cast.filter(|cast| !cast.paid && cast.slot.at() == row.at()) {
-                    cast.paid = true;
-                } else {
-                    let by = Replacement {
-                        paid: row,
-                        ability: None,
-                    };
-                    if let Some(by) = replaced.insert(uid, by) {
-                        // An unexplained payment before, or this one while the attack is replaced.
-                        return Err(unexplained(by.ability.map_or(by.paid, |_| row)));
-                    }
-                }
-                records.push(row.record(Event::Skill { uid, sp: before })?);
+                records.push(units.entry(uid).or_default().pay(row, uid)?);
             }
+            _ => {}
         }
     }
-    let unregistered = replaced.values().filter(|by| by.ability.is_none());
-    if let Some(by) = unregistered.min_by_key(|by| by.paid.seq()) {
-        return Err(unexplained(by.paid));
+    let replaced = units.values().filter_map(|unit| unit.replaced);
+    let unregistered = replaced.filter(|(_, by)| by.is_none());
+    if let Some((paid, _)) = unregistered.min_by_key(|(paid, _)| paid.seq()) {
+        return Err(unexplained(paid));
     }
-    if let Some(cast) = skills.values().min_by_key(|cast| cast.slot.seq()) {
+    let casts = units.values().filter_map(|unit| unit.cast.as_ref());
+    if let Some(cast) = casts.min_by_key(|cast| cast.slot.seq()) {
         return Err(cast.slot.error("the cast of a skill does not end"));
     }
     Ok(records)
