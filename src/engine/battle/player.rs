@@ -88,6 +88,16 @@ impl Game {
 }
 
 impl BattleController {
+    /// Whether the registered characters take all places. UnitManager counts one from its birth
+    /// (2BD4668) to its recycle (2BD48BC), so a dead one keeps its place until then. All are of
+    /// the one player that has a squad.
+    fn full(&self) -> bool {
+        let run = &self.game().expect("only a game deploys").run;
+        let characters = self.units().filter(|&(id, _)| !self.is_enemy(id));
+        let taken = characters.filter(|&(id, _)| run.squad[self.character(id).card].occupies);
+        taken.count() >= run.limit
+    }
+
     /// The deployed operators with the squad member each came from. An operator leaves the list
     /// when it dies or withdraws, and a redeployed one has a new ID.
     pub fn operators(&self) -> impl Iterator<Item = (InstanceId, &Member)> + '_ {
@@ -195,7 +205,8 @@ impl BattleController {
     }
 
     fn execute(&mut self, req: Request) -> bool {
-        // Replay withdraws an incompatible occupant before checking affordability.
+        // Replay withdraws the occupant of the tile before any check, so also for a spawn that is
+        // then refused (270BC8C-BE18).
         if let Command::Spawn { tile, .. } = req.command {
             let occupant = self
                 .game()
@@ -226,17 +237,18 @@ impl BattleController {
 
     fn deploy(&mut self, i: usize, tile: GridPosition, direction: u8, ground: bool) -> bool {
         let tracing = self.trace().is_some();
+        let full = self.full();
         let g = self.running_game();
         let card = &g.player.cards[i];
         let op = &g.run.squad[i];
+        // 279C27C-2B0.
+        if op.occupies && full {
+            return false;
+        }
         let mut panel = op.panel;
         let price = i64::from(panel.cost()) * (2 + i64::from(card.finishes.min(2))) / 2;
         let cost = price.clamp(0, i64::from(g.run.cap)) as i32;
         if g.player.cost < cost {
-            return false;
-        }
-        let occupied = g.deployed().count();
-        if occupied >= g.run.limit {
             return false;
         }
         panel.0[crate::engine::Panel::COST] = Fp::from(cost).raw_value();

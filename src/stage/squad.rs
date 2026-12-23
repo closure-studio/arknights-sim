@@ -64,7 +64,10 @@ pub(crate) struct Operator {
     pub born: Fp,
     pub combat: crate::entity::Combat,
     pub skill: Option<SkillConfig>,
-    placement: i32,
+    /// Whether it takes one of the `characterLimit` places and needs a free one.
+    pub occupies: bool,
+    /// The mask of tiles it can be deployed on.
+    buildable: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -183,16 +186,15 @@ fn operator(
         return Err(fail("potential", "require rank 0"));
     }
     let row = tables.member(m, file)?;
-    let placement = match (row.profession, row.sub_profession) {
-        ("CASTER", "corecaster") | ("SNIPER", "fastshot") => 2,
-        ("TANK", "guardian" | "protector") => 1,
-        _ => {
-            return Err(fail(
-                "profession",
-                "require corecaster, fastshot, guardian or protector",
-            ));
-        }
-    };
+    if !matches!(
+        (row.profession, row.sub_profession),
+        ("CASTER", "corecaster") | ("SNIPER", "fastshot") | ("TANK", "guardian" | "protector")
+    ) {
+        return Err(fail(
+            "profession",
+            "require corecaster, fastshot, guardian or protector",
+        ));
+    }
     if let Some(talent) = row.parameters.talents.first() {
         return Err(fail(
             &talent.board.source.to_string(),
@@ -248,6 +250,7 @@ fn operator(
             }
         }
     }
+    let (buildable, occupies) = p.deployment(&m.character);
     Ok(Operator {
         member: m.clone(),
         panel,
@@ -255,7 +258,8 @@ fn operator(
         // BornState normalizes clip length by its own speed.
         born: Fp::from(1),
         skill: unit.skill,
-        placement,
+        occupies,
+        buildable,
     })
 }
 
@@ -299,11 +303,11 @@ fn request(
                 file,
                 "buildableType",
             )?;
-            if build & squad[index].placement == 0 {
+            if build & squad[index].buildable == 0 {
                 return Err(unsupported(
                     file,
                     "operation.tile",
-                    "require a buildable tile matching operator placement",
+                    "require a tile that the operator's buildableType allows",
                 ));
             }
             let ground = match integer(&map["tiles"][t as usize]["heightType"], file, "heightType")?
