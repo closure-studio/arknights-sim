@@ -61,17 +61,11 @@ struct Replay {
     scripts: HashMap<u32, Vec<Token>>,
     unfinished: usize,
     external: HashMap<(u32, u32), Vec<Token>>,
-    registrations: VecDeque<(String, [u32; 3])>,
-    deliveries: VecDeque<(u32, String)>,
-    effects: HashMap<String, Vec<Token>>,
     oracle: Vec<Arc<Vec<Token>>>,
     last_phase: u32,
     starting: bool,
     advances: usize,
     entities: usize,
-    callbacks: usize,
-    queued: usize,
-    batches: usize,
 }
 
 type Shared = Arc<Mutex<Replay>>;
@@ -123,34 +117,6 @@ impl Replay {
         c.recycle(zero);
         assert_eq!(c.instance_uid(zero), 0);
         self.targets.insert(0, zero);
-    }
-
-    fn batch(&mut self, dispatcher: Token, frame: u32, data: &[Token]) {
-        let split = data.iter().position(|&x| x == "|").unwrap();
-        let triple = |s: &str| -> [u32; 3] {
-            s.split(':')
-                .map(number)
-                .collect::<Vec<_>>()
-                .try_into()
-                .unwrap()
-        };
-        for (seq, input) in data[..split].iter().enumerate() {
-            self.registrations
-                .push_back((format!("Q{dispatcher}:{seq}"), triple(input)));
-        }
-        assert_eq!(data.len(), split * 2 + 1);
-        // Native lock results are expectations only, never inputs to the callback.
-        for result in &data[split + 1..] {
-            let [seq, uid, locked] = triple(result);
-            match locked {
-                1 => self
-                    .deliveries
-                    .push_back((frame, format!("Q{dispatcher}:{seq}:{uid}"))),
-                0 => assert_eq!(uid, 0),
-                _ => panic!("E lock must be 0 or 1, got {locked}"),
-            }
-        }
-        self.batches += 1;
     }
 
     fn expand(&mut self, repeats: usize, prefix: usize, suffix: usize, middle: &[Token]) {
@@ -259,34 +225,7 @@ fn execute(c: &mut BattleController, shared: &Shared, op: Token) {
                 r.entities += 1;
             });
         }
-        b'Q' => {
-            let (expected, [uid, secondary, weight]) = r.registrations.pop_front().unwrap();
-            if op != expected {
-                r.at.mismatch(expected, op);
-            }
-            let target = r.targets[&uid];
-            r.queued += 1;
-            drop(r);
-            let shared = shared.clone();
-            c.trig_or_queue_fixed_ptr_event(target, secondary, weight, move |c, id| {
-                let mut r = shared.lock().unwrap();
-                let actual = format!("{op}:{}", c.instance_uid(id));
-                r.log(c, &actual);
-                let (frame, expected) = r.deliveries.pop_front().unwrap();
-                if frame != c.fixed_frame_cnt() || actual != expected {
-                    r.at.mismatch(format!("F{frame} {expected}"), actual);
-                }
-                r.callbacks += 1;
-                let effects = r.effects.remove(op);
-                drop(r);
-                if let Some(ops) = effects {
-                    for effect in ops {
-                        execute(c, &shared, effect);
-                    }
-                }
-            });
-        }
-        _ => r.at.mismatch("S/T/A/L/X/I/Q", op),
+        _ => r.at.mismatch("S/T/A/L/X/I", op),
     }
 }
 
@@ -307,14 +246,8 @@ fn native_coroutine_manual_replay() {
     let mut lines = MANUAL.lines();
     assert_eq!(lines.next(), Some("V 1 manual"));
     for (battle, ticks, issued, counts, survivors) in [
-        (0, 3978, 168, (10873, 0, 0, 0, 0), vec![]),
-        (
-            2,
-            6358,
-            700,
-            (51253, 610, 152, 128, 148),
-            vec![7, 13, 36, 602],
-        ),
+        (0, 3978, 168, (10873, 0), vec![]),
+        (2, 6358, 700, (51509, 610), vec![7, 13, 36, 602]),
     ] {
         assert_eq!(
             lines.next().unwrap(),
@@ -346,12 +279,6 @@ fn native_coroutine_manual_replay() {
                 ["R", id, code @ ..] => {
                     assert!(r.scripts.insert(number(id), code.to_vec()).is_none())
                 }
-                ["E", id, f, _slot, data @ ..] => r.batch(id, number(f), data),
-                ["K", id, seq, ops @ ..] => assert!(
-                    r.effects
-                        .insert(format!("Q{id}:{seq}"), ops.to_vec())
-                        .is_none()
-                ),
                 ["O", n, a, z, mid @ ..] => r.expand(
                     number(n) as usize,
                     number(a) as usize,
@@ -389,19 +316,13 @@ fn native_coroutine_manual_replay() {
             }
         }
         let r = shared.lock().unwrap();
-        assert_eq!(
-            (r.advances, r.entities, r.queued, r.batches, r.callbacks),
-            counts
-        );
-        assert_eq!(r.ids.len() + r.batches, issued);
+        assert_eq!((r.advances, r.entities), counts);
+        assert_eq!(r.ids.len(), issued);
         assert!(
             r.bindings.is_empty()
                 && r.scripts.is_empty()
                 && r.unfinished == 0
                 && r.external.is_empty()
-                && r.registrations.is_empty()
-                && r.deliveries.is_empty()
-                && r.effects.is_empty()
         );
         let mut probe = c.clone();
         let live: Vec<_> = r

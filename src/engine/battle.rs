@@ -6,7 +6,6 @@ use crate::stage::{LoadError, Run, Stage};
 use crate::trace::{Event, Record};
 
 use super::coroutine::CoroutineSimulator;
-use super::event::FixedEventHandler;
 use super::object::ObjectManager;
 use super::{CoroutineHost, Fp, InstanceId, LegacyRandom, Phase, PlayerSide};
 
@@ -114,7 +113,6 @@ pub struct BattleController {
     random_trivial: LegacyRandom,
     pub(super) object_manager: ObjectManager,
     pub(super) coroutine_simulator: CoroutineSimulator,
-    pub(super) fixed_event_handler: FixedEventHandler,
     pub(super) inactive_players: HashSet<PlayerSide>,
     /// The UID of the last buff, as Buff.OnAllocate 27440F4 counts them.
     buff_counter: u32,
@@ -140,7 +138,6 @@ impl BattleController {
             random_trivial: LegacyRandom::new(random_seed),
             object_manager: ObjectManager::new(global_counter),
             coroutine_simulator: CoroutineSimulator::default(),
-            fixed_event_handler: FixedEventHandler::default(),
             inactive_players: HashSet::new(),
             buff_counter: 0,
         }
