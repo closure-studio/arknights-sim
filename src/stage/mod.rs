@@ -1,6 +1,7 @@
 mod admission;
 mod assembly;
 mod blackboard;
+mod grant;
 pub(crate) mod level;
 pub(crate) mod map;
 mod parameters;
@@ -11,7 +12,7 @@ pub(crate) mod squad;
 mod talent;
 pub use squad::{Input, Member, Module, Operation, Run};
 pub(crate) mod route;
-pub(crate) use talent::Passive;
+pub(crate) use talent::{ActiveTalent, Aura, Passive};
 
 pub use admission::ADMISSION_RULES;
 pub use assembly::{

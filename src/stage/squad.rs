@@ -1,10 +1,11 @@
 use super::assembly::{AssembledMode, Assembly};
+use super::grant::{Grant, Grants};
 use super::parameters::{
     Attributes, CharacterRow, HIT_RATE_RULE, HIT_RATES, KeyFrames, MemberTables, add, fp_value,
     keyframes, write,
 };
 use super::read::{Field, Result, json, unsupported};
-use super::talent::{Passive, Talents, Templates};
+use super::talent::{ActiveTalent, Passive, Talents, Templates};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
 use crate::engine::{Fp, Panel};
 use crate::entity::{Buff, BuffCasting, Casting, Combat, Reach, Skill};
@@ -76,8 +77,8 @@ pub(crate) struct Operator {
     pub combat: Combat,
     /// As each deployment starts with it. An attack that it casts is among the abilities of `combat`.
     pub skill: Option<Skill>,
-    /// What its talents put on it at each deployment, in this order.
-    pub passives: Vec<Passive>,
+    /// What its talents do from each deployment on, in this order.
+    pub talents: Vec<ActiveTalent>,
     /// What its common abilities then put on it.
     pub commons: Vec<Passive>,
     /// Whether it takes one of the `characterLimit` places and needs a free one.
@@ -209,7 +210,7 @@ fn executes(m: &Member, combat: &Combat, mode: usize, user: &str, file: &Path) -
 fn casting(
     m: &Member,
     cast: SkillCast,
-    (after, hits): (Option<Buff>, Vec<Buff>),
+    (after, hits): (Option<Buff>, Vec<(Buff, bool)>),
     p: &PrefabData,
     reach: impl Fn(Option<&str>) -> Result<Reach>,
     combat: &mut Combat,
@@ -233,6 +234,7 @@ fn casting(
     }
 }
 
+/// `m` in a battle, with every buff that it can give there.
 fn operator(
     m: &Member,
     tables: &MemberTables,
@@ -241,7 +243,7 @@ fn operator(
     p: &PrefabData,
     templates: &mut Templates,
     file: &Path,
-) -> Result<Operator> {
+) -> Result<(Operator, Vec<Grant>)> {
     let fail = |field: &str, rule| m.reject(file, field, rule);
     let row = tables.member(m, file)?;
     if !matches!(
@@ -292,7 +294,7 @@ fn operator(
         |mode| Some(reaches[mode].clone()),
         |mode, _: &_| check_slots(m, &unit.modes, mode, file),
     )?;
-    let talents = Talents::read(p, m, &unit, templates, file)?;
+    let talents = Talents::read(p, m, &unit, |id| reach(Some(id)), templates, file)?;
     executes(m, &combat, talents.default_mode, "default", file)?;
     combat.default_mode = talents.default_mode;
     let mut panel = panel(a);
@@ -308,18 +310,19 @@ fn operator(
     let abilities = combat.abilities.iter_mut();
     abilities.for_each(|ability| ability.attack.attach(&attached));
     let (buildable, occupies) = p.deployment(&m.character);
-    Ok(Operator {
+    let operator = Operator {
         member: m.clone(),
         panel,
         combat,
         // BornState normalizes clip length by its own speed.
         born: Fp::from(1),
         skill,
-        passives: talents.passives,
+        talents: talents.active,
         commons: p.commons(&m.character).into(),
         occupies,
         buildable,
-    })
+    };
+    Ok((operator, talents.grants))
 }
 
 fn request(
@@ -471,6 +474,7 @@ impl Run {
                 keyframes(&frames, |data| data.object()?.get("battlePhase")?.int())?;
             let ranges = json(&data.root.join("excel/range_table.json"))?;
             let mut templates = Templates::new(data, prefabs, &input.squad);
+            let mut grants = Grants::default();
             for m in &input.squad {
                 if m.card == 0
                     || squad.len() >= 12
@@ -484,7 +488,7 @@ impl Run {
                         "require at most 12 distinct operators with unique nonzero cards",
                     ));
                 }
-                squad.push(operator(
+                let (operator, given) = operator(
                     m,
                     &data.members,
                     &battle_phases,
@@ -492,7 +496,9 @@ impl Run {
                     prefabs,
                     &mut templates,
                     &file,
-                )?);
+                )?;
+                grants.add(m, given, &file)?;
+                squad.push(operator);
             }
         }
         let enemies = stage

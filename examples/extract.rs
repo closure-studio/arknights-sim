@@ -47,10 +47,15 @@ const RUNS: &[(&str, usize, &[&str])] = &[
     // Its battles before are of operators that prefab_data does not have.
     ("80-p55", 2, &["main_01-01"]),
     ("93-p56b", 0, &["main_01-01"]),
+    ("93-p56b", 3, &["main_01-01", "main_01-01"]),
     // Those between are of a module or of operators that no run executes.
     ("94-p56c", 0, &["main_04-02"]),
     ("94-p56c", 4, &["wk_armor_2"]),
 ];
+
+/// No reference: the simulator does not have the order in which an aura of it enters two operators in
+/// one step. It goes to the directory `contact_order` beside that of the references.
+const REORDERED: &str = "93-p56b.3.main_01-01.trace";
 
 // The declaration order is also the validation order.
 macro_rules! unit_kinds {
@@ -956,7 +961,12 @@ impl<'a> UnitSkill<'a> {
         let Some(cast) = cast.filter(|cast| cast.slot.frame() == row.frame()) else {
             return Ok(());
         };
-        let lifetime = cast.lifetime.replace(row.str(10)?.parse()?);
+        let lifetime: i64 = row.str(10)?.parse()?;
+        // Without an end it is that of a talent, which the mode of the skill brings before the buff.
+        if lifetime < 0 {
+            return Ok(());
+        }
+        let lifetime = cast.lifetime.replace(lifetime);
         let seq = cast.slot.seq();
         row.check(
             lifetime.is_none(),
@@ -1087,22 +1097,37 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
     Ok(records)
 }
 
-/// The buffs, numbered within the battle. One goes with its first `mark54`; the finish of one that is
-/// over marks it again.
+/// The buffs, numbered within the battle. The start of one can bring others, whose rows come before
+/// its own. One goes with its first `mark54`; the finish of one that is over marks it again.
 fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records> {
     let mut records = Vec::new();
     // The unit of each buff, until it ends.
     let mut targets = HashMap::new();
+    // The numbers that a row has passed over, which come in the same call.
+    let mut starting: Vec<(u32, &Row)> = Vec::new();
+    let missing = |&(buff, by): &(u32, &Row)| {
+        let native: u32 = by.num(5)?;
+        let expected = b.buffs + buff;
+        Err::<(), _>(by.error(format_args!("buff {native}, expected {expected}")))
+    };
     for row in merged(b, &["add54", "mark54"], in_battle) {
+        let late = starting.first().filter(|(_, by)| by.at() != row.at());
+        late.map_or(Ok(()), missing)?;
         let native: u32 = row.num(5)?;
         let buff = native.wrapping_sub(b.buffs);
         if row.kind() == "add54" {
             let uid = row.num(6)?;
-            let last = targets.len() as u32;
-            row.check(
-                buff == last + 1,
-                format_args!("buff {native}, expected {}", b.buffs + last + 1),
-            )?;
+            let next = (targets.len() + starting.len()) as u32 + 1;
+            if let Some(place) = starting.iter().position(|&(other, _)| other == buff) {
+                starting.remove(place);
+            } else {
+                let expected = b.buffs + next;
+                row.check(
+                    buff >= next,
+                    format_args!("buff {native}, expected {expected}"),
+                )?;
+                starting.extend((next..buff).map(|other| (other, row)));
+            }
             targets.insert(buff, Some(uid));
             records.push(row.record(Event::BuffOn {
                 uid,
@@ -1119,12 +1144,14 @@ fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
             records.push(row.record(Event::BuffOff { uid, buff })?);
         }
     }
+    starting.first().map_or(Ok(()), missing)?;
     Ok(records)
 }
 
 /// The draws of `randomImp`, the stream 0 of the probe. The simulator has no use for the numbers of
 /// `randomTrivial` (1), and its rows of the enemies show those of the map (2). Every method of the
-/// stream takes its number from one `Sample`.
+/// stream takes its number from one `Sample`, whose row shows its slot: 0, then 1 to 55 in turn
+/// (9816734-75C).
 fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records> {
     let mut records = Vec::new();
     for row in b.rows("rng").iter().filter(|row| in_battle(row)) {
@@ -1136,10 +1163,17 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
             Some("Dice:52268476") => "evade",
             _ => return Err(row.error("a draw for something that the simulator does not have")),
         };
+        let index = records.len() as u32;
+        let expected = index.checked_sub(1).map_or(0, |before| before % 55 + 1);
+        let slot: u32 = row.num(11)?;
+        row.check(
+            slot == expected,
+            format_args!("draw {index} in slot {slot}, expected {expected}"),
+        )?;
         let (low, high) = row.words(8)?;
         let value = f64::from_bits((u64::from(high) << 32) | u64::from(low));
         records.push(row.record(Event::Draw {
-            index: row.num(11)?,
+            index,
             // RandomExtensions.Range 3B389A4 with 0 and 1.
             value: (value as f32).to_bits(),
             consumer: consumer.into(),
@@ -1544,7 +1578,10 @@ fn main() -> Result<()> {
             files.push((format!("{run}.{i}.{}.trace", battle.stage), text));
         }
     }
-    rewrite(Path::new(out), &files)
+    let out = Path::new(out);
+    let (reordered, files): (Vec<_>, _) = files.into_iter().partition(|(n, _)| n == REORDERED);
+    rewrite(out, &files)?;
+    rewrite(&out.with_file_name("contact_order"), &reordered)
 }
 
 #[cfg(test)]
@@ -1730,6 +1767,23 @@ mod tests {
             let other = sample.replace(r#""rng",0"#, &format!(r#""rng",{stream}"#));
             assert_eq!(projected(960, &[&other]).unwrap(), "F 960\n");
         }
+        // 93-p56b battle 3 #1431887 and #1457814 are its draws 55 and 56, in the slots 55 and 1.
+        let slots = (0..=55).chain(1..=55).chain([1]);
+        let rows: Vec<_> = (0..)
+            .zip(slots)
+            .map(|(i, slot)| {
+                let row = sample.replace("701447", &(701447 + i).to_string());
+                row.replace("],0,1]", &format!("],{slot},0]"))
+            })
+            .collect();
+        let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+        let text = projected(960, &rows).unwrap();
+        let expected = (0..112).map(|i| format!("7 draw {i} 1049624946 evade\n"));
+        assert_eq!(text, format!("F 960\n{}", expected.collect::<String>()));
+        refused(
+            &[rows[0], rows[2]],
+            "seq 701449 rng: draw 1 in slot 2, expected 1",
+        );
         let other = r#"[163537,1,339,7,"rng",0,"Sample",[],[1076101212,1070727214],226066192,["Dice:53966084"],0,1]"#;
         refused(
             &[other],
@@ -2090,10 +2144,40 @@ mod tests {
             ]
         ));
         let missed = records(&add.replace("add54\",21", "add54\",22"));
-        let error = missed.unwrap_err().to_string();
+        let error = missed.err().unwrap().to_string();
         assert!(
             error.contains("seq 942403 add54: buff 22, expected 21"),
             "{error}"
+        );
+    }
+
+    /// 93-p56b battle 3, F1231: the start of 145 brings 146, whose row comes first. 146 has no end and
+    /// is not the buff of the skill.
+    #[test]
+    fn a_buff_that_brings_others_comes_after_them() {
+        let own = r#"[1288715,3,1231,7,"add54",2,467,467,"moeshd_s_1","moeshd_s_1","85899345920","85899345920",1,467]"#;
+        let talent = r#"[1288711,3,1231,7,"add54",3,467,467,"moeshd_t_1[self]","moeshd_t_1[self]","-4294967296","-4294967296",1,467]"#;
+        let first = talent
+            .replace("1288711", "1249873")
+            .replace("54\",3", "54\",1");
+        let first = first.replace("1231,7", "330,5");
+        assert_eq!(
+            projected(1231, &[&first, talent, own]).unwrap(),
+            "F 330\n5 buff_on 467 1 467 moeshd_t_1[self]\n\
+             F 1231\n\
+             7 buff_on 467 3 467 moeshd_t_1[self]\n\
+             7 buff_on 467 2 467 moeshd_s_1\n"
+        );
+        let expected = "seq 1288711 add54: buff 3, expected 2";
+        refused(&[&first, talent], expected);
+        refused(
+            &[&first, talent, &own.replace("1231,7", "1232,7")],
+            expected,
+        );
+        let again = "seq 1288716 add54: buff 2, expected 4";
+        refused(
+            &[&first, talent, own, &own.replace("1288715", "1288716")],
+            again,
         );
     }
 }

@@ -43,6 +43,38 @@ fn every_reference_replays_to_its_last_record_without_difference() {
     }
 }
 
+/// 93-p56b battle 3: Box2D reports the new contacts of the aura of Croissant at F4834 for Rangers
+/// (603) before Spot (504), and the simulator by their UIDs (docs/STAGE.md). Only the numbers of
+/// these two buffs are exchanged here.
+#[test]
+fn the_whole_battle_differs_only_in_the_contact_order_of_one_step() {
+    let file = "tests/contact_order/93-p56b.3.main_01-01.trace";
+    let mut native = Trace::parse(&fs::read_to_string(file).unwrap()).unwrap();
+    let enters = |r: &Record| {
+        let here = r.frame == 4834 && r.phase == Some(Phase::PhysicsAndDialog);
+        here && matches!(r.event, Event::BuffOn { .. })
+    };
+    let at = native.records.iter().position(enters).unwrap();
+    let entered: Vec<_> = native.records.iter().filter(|r| enters(r)).collect();
+    let [first, second] = [0, 1].map(|i| match entered[i].event {
+        Event::BuffOn { uid, buff, .. } => (uid, buff),
+        _ => unreachable!(),
+    });
+    assert_eq!((entered.len(), first.0, second.0), (2, 603, 504));
+    let (first, second) = (first.1, second.1);
+    for record in &mut native.records {
+        if let Event::BuffOn { buff, .. } | Event::BuffOff { buff, .. } = &mut record.event {
+            *buff = match *buff {
+                b if b == first => second,
+                b if b == second => first,
+                b => b,
+            };
+        }
+    }
+    native.records.swap(at, at + 1);
+    replay(&native, &MIRROR, &PREFABS).unwrap_or_else(|e| panic!("{e}"));
+}
+
 #[test]
 fn a_changed_reference_bit_is_the_first_replay_difference() {
     let (path, reference) = &CASES[0];

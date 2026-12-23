@@ -58,6 +58,18 @@ impl Blackboard {
         subset
     }
 
+    /// The board that a skill scales a talent with (435053C, 43503F8): every number is multiplied as
+    /// a float, before the rule of any key reads it.
+    pub(super) fn scaled(&self, scale: f32) -> Self {
+        let mut scaled = self.clone();
+        for (_, value) in &mut scaled.0 {
+            if let BlackboardValue::Number(n) = value {
+                *n *= scale;
+            }
+        }
+        scaled
+    }
+
     /// The client copies a table's list verbatim (4350038).
     pub(super) fn read(field: &Field<'_>) -> Result<Self> {
         let board = Self(entries(field)?);

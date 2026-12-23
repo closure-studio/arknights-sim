@@ -591,8 +591,9 @@ fn common(h: &Hierarchy<'_>, ability: &Ability) -> std::result::Result<Vec<Passi
     let list = |_| ("_buffs", "require a list");
     let buffs = d.get("_buffs").map_err(list)?;
     let passive = |d: Slot<'_, '_>| {
-        let PassivePrefab { buff, grouped, .. } = PassivePrefab::passive(&d)?;
+        let PassivePrefab { buff, grouped, .. } = PassivePrefab::passive(&d, None)?;
         d.text("templateKey", "empty", "require empty on a common ability")?;
+        d.flags(&[("independentCharacterSource", 0)])?;
         if !buff.modifiers.is_empty() {
             let rule = "require none on a common ability";
             return Err(("attributes.attributeModifiers", rule));
@@ -796,7 +797,7 @@ impl FighterData {
             .collect();
         if character {
             let talents = graph.talents.iter();
-            let talents = talents.map(|talent| TalentPrefab::read(h, talent, graph.modes.len()));
+            let talents = talents.map(|talent| TalentPrefab::read(h, talent));
             self.talents = talents.collect();
             self.holder_tilt = h
                 .nodes
@@ -1153,7 +1154,7 @@ impl PrefabData {
         key: &str,
         skill: &str,
         scale: Fp,
-        buffs: Vec<Buff>,
+        buffs: Vec<(Buff, bool)>,
         reach: Reach,
         combat: &mut Combat,
     ) -> Result<Casting> {
@@ -1161,7 +1162,7 @@ impl PrefabData {
         let attack = attack.expect("a loaded skill that attacks has its prefab");
         self.check_plays(key, &[&attack.basic])?;
         let (graphic, ..) = self.stand(key)?;
-        let own = |buff| HitBuff {
+        let own = |(buff, _)| HitBuff {
             buff,
             effect: None,
             attached: false,

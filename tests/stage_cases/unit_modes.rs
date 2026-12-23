@@ -734,14 +734,17 @@ fn talent_switches_in_the_prefab_decide_who_takes_part() {
     *field(&mut r[at], "_attackBlackboardModeIndex") = json!(1);
     let mut m = squad(SPOT, GROUND, 30).squad.remove(0);
     (m.phase, m.level) = (1, 1);
-    // Each switch joins the talent's board with the skill's.
-    for switch in [
-        "_influenceSkillBlackboard",
-        "_applyTalentScale",
-        "_applyBlackboardBySkill",
-        "_applyStrBlackboardBySkill",
+    // Each switch joins the talent's board with the skill's; the scale is one, and these two of its
+    // own switches limit it.
+    for (switch, scaled) in [
+        ("_influenceSkillBlackboard", 0),
+        ("_applyBlackboardBySkill", 0),
+        ("_applyStrBlackboardBySkill", 0),
+        ("_scaleCertainKeyFlag", 1),
+        ("_scaleCertainMode", 1),
     ] {
         let mut r = r.clone();
+        *field(&mut r[at], "_applyTalentScale") = json!(scaled);
         *field(&mut r[at], switch) = json!(1);
         let (_root, data) = edited(&[SLIME], "character", SPOT, &r);
         (m.skill, m.skill_level) = (-1, 0);

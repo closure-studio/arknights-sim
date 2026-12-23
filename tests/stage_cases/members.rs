@@ -11,8 +11,8 @@ use arknights_sim::trace::Event;
 use serde_json::{Value, json};
 use std::sync::{Arc, LazyLock};
 
-const CROISSANT: &str = "char_201_moeshd";
-const BOOTS: &str = "uniequip_002_moeshd";
+pub(super) const CROISSANT: &str = "char_201_moeshd";
+pub(super) const BOOTS: &str = "uniequip_002_moeshd";
 const BADGE: &str = "uniequip_001_moeshd";
 const SPECTER: &str = "char_143_ghost";
 const HP: usize = 0;
@@ -21,7 +21,7 @@ const COST: usize = 4;
 const BLOCK: usize = 5;
 const RESPAWN: usize = 21;
 
-/// No talents, which a run refuses, and no module parts, which hold some of them.
+/// No talents and no module parts, which hold some of them: nothing here asks for their templates.
 static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     let read = |file: &str| {
         serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()

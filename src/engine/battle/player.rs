@@ -266,10 +266,12 @@ impl BattleController {
         let uid = self.instance_uid(id);
         self.record(Event::Allocate { uid });
         let mut unit = self.new_unit(id, panel, BattleSide::Ally, Some(op.combat.clone()));
-        self.attach_passives(id, &mut unit, &op.passives);
+        let granted = self.attach_talents(id, &mut unit, &op.talents);
         self.record_panels(uid, &unit, preset);
         // Unit.InitCommonAbilities 2BCADEC (94-p56c battle 4, seq 2528633-53).
-        self.attach_passives(id, &mut unit, &op.commons);
+        for passive in &op.commons {
+            self.attach(id, &mut unit, passive);
+        }
         let mut character = Character {
             unit,
             card: i,
@@ -280,6 +282,7 @@ impl BattleController {
             born_remaining: op.born,
             escape: Fp::from(0),
             blocked: Vec::new(),
+            granted,
             search_in: 0,
             blocks: ground.then_some(BattleSide::Enemy),
             height,

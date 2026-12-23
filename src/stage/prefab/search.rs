@@ -131,9 +131,9 @@ pub(super) fn rules(
     if selector.name == SECONDARY_FILTER {
         first = Some(match d.value("_secondaryFilter") {
             Some(filter) if *filter == 0 => Preference::Flyer,
-            Some(filter) if *filter == 1 && character => Preference::Ranged,
+            Some(filter) if *filter == 1 && character && target_side == 2 => Preference::Ranged,
             _ => {
-                let rule = "require flyers (0), or on an operator ranged units (1)";
+                let rule = "require flyers (0), or for an attack of an operator ranged units (1)";
                 return Err(("_secondaryFilter", rule));
             }
         });
@@ -152,10 +152,14 @@ pub(super) fn rules(
     })
 }
 
-/// The range that a selector binds on its own GameObject (RangeSelector.Awake 2B18FF4) must be the
-/// one whose size comes from the tables: an operator's from `rangeId`, an enemy's from
-/// `rangeRadius`. The search takes that size as it is, so nothing else may shape it.
-fn range(h: &Hierarchy<'_>, owner: usize, character: bool) -> std::result::Result<(), Problem> {
+/// The range that a selector binds on its own GameObject (RangeSelector.Awake 2B18FF4), or an aura
+/// (3071C40), must be the one whose size comes from the tables: an operator's from `rangeId`, an
+/// enemy's from `rangeRadius`. The search takes that size as it is, so nothing else may shape it.
+pub(super) fn range(
+    h: &Hierarchy<'_>,
+    owner: usize,
+    character: bool,
+) -> std::result::Result<(), Problem> {
     let (class, rule) = if character {
         let rule = "require AutoLoadBoxRange and no other range";
         ("Torappu.Battle.AutoLoadBoxRange", rule)

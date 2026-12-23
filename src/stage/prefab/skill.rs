@@ -84,7 +84,6 @@ const BUFF: &[(&str, i32)] = &[
     ("statusResistable", 2),
     ("triggerLifeType", 0),
     ("priority", -1),
-    ("stripBlackboardParamsWithBuffKey", 0),
 ];
 const BUFF_UNSET: &[&str] = &["overrideKey", "remainingTimeKey", "priorityBBKeys"];
 const FLAGS_UNSET: &[&str] = &[
@@ -141,6 +140,8 @@ pub(in crate::stage) enum Start {
 /// the talent (273F160).
 pub(in crate::stage) struct BuffData {
     pub key: String,
+    /// `independentCharacterSource`.
+    pub independent: bool,
     pub modifiers: Vec<Change>,
     pub flags: Vec<Flag>,
 }
@@ -344,6 +345,7 @@ fn stun(d: &Slot<'_, '_>, first: &str) -> std::result::Result<Template, Problem>
         key,
         modifiers,
         flags,
+        ..
     } = &template.buff;
     if key == first {
         return Err(("buffKey", "require another key than the first buff"));
@@ -494,9 +496,12 @@ fn attack_skill(
 }
 
 fn template(d: &Slot<'_, '_>, known: &[(u64, Flag)]) -> std::result::Result<Template, Problem> {
-    // `independentCharacterSource` adds the card of the source to the key (273FB18). No squad has two
-    // operators with the same skill, so the buffs that share a key are the same either way.
-    let buff = BuffData::shared(d, &[("disableOverride", 0), ("lifeTimeType", 1)], known)?;
+    let flags = [
+        ("stripBlackboardParamsWithBuffKey", 0),
+        ("disableOverride", 0),
+        ("lifeTimeType", 1),
+    ];
+    let buff = BuffData::read(d, &flags, known)?;
     let mode = match d.value("templateKey").and_then(Value::as_str) {
         Some("empty") => {
             d.unset(&["blackboard"])?;
@@ -524,19 +529,9 @@ fn template(d: &Slot<'_, '_>, known: &[(u64, Flag)]) -> std::result::Result<Temp
 }
 
 impl BuffData {
-    /// One that shares its key with those of other operators.
-    pub(super) fn read(
-        d: &Slot<'_, '_>,
-        fields: &[(&'static str, i32)],
-        known: &[(u64, Flag)],
-    ) -> std::result::Result<Self, Problem> {
-        d.flags(&[("independentCharacterSource", 0)])?;
-        Self::shared(d, fields, known)
-    }
-
     /// `fields` are those that depend on what has the buff, and `known` the AbnormalFlags that a run
     /// executes there.
-    fn shared(
+    pub(super) fn read(
         d: &Slot<'_, '_>,
         fields: &[(&'static str, i32)],
         known: &[(u64, Flag)],
@@ -554,8 +549,12 @@ impl BuffData {
         let attributes = d.get("attributes");
         let attributes = attributes.map_err(|_| (list, "require a list of modifiers"))?;
         attributes.unset(FLAGS_UNSET)?;
+        let independent = d.flag("independentCharacterSource");
+        let independent =
+            independent.map_err(|_| ("independentCharacterSource", "require a flag"))?;
         Ok(Self {
             key: key.into(),
+            independent: independent != 0,
             flags: abnormal_flags(&attributes, known)?,
             modifiers: modifiers(&attributes)?,
         })

@@ -1,7 +1,7 @@
 use super::admission::{self, Rejection};
 use super::read::{self, Field, Result, shape, unsupported};
 use super::{LoadError, Passive, ReferenceError, ReferenceProblem};
-use crate::entity::BattleSide;
+use crate::entity::{BattleSide, Capsule};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -14,6 +14,8 @@ pub(crate) struct Prefab {
     pub(crate) max_steering_force: f32,
     pub(crate) half_body_width: f32,
     pub(crate) holder: (f32, f32),
+    /// The solid collider of a dynamic body. A kinematic body has none here.
+    pub(crate) capsule: Option<Capsule>,
 }
 
 struct Record<T> {
@@ -603,6 +605,17 @@ pub(super) struct Enemy {
     pub block: i32,
 }
 
+pub(super) struct Rigidbody {
+    pub kind: i32,
+    pub simulated: bool,
+    pub auto_mass: bool,
+    pub mass: u32,
+    pub drag: u32,
+    pub gravity: u32,
+    pub interpolate: i32,
+    pub constraints: i32,
+}
+
 pub(super) enum Kind<'a> {
     Enemy(Enemy),
     BasicCharacter,
@@ -613,13 +626,16 @@ pub(super) enum Kind<'a> {
         force: u32,
         width: u32,
     },
-    Rigidbody2D {
-        body: i32,
-        mass: u32,
-    },
+    Rigidbody2D(Rigidbody),
     CircleCollider2D {
         radius: u32,
         trigger: bool,
+    },
+    CapsuleCollider2D {
+        trigger: bool,
+        offset: [u32; 2],
+        size: [u32; 2],
+        direction: i32,
     },
     SingleSpineAnimator {
         skeleton: Option<usize>,
@@ -628,6 +644,7 @@ pub(super) enum Kind<'a> {
         key: &'a str,
         height: u32,
         offset: u32,
+        forced_collider: u8,
     },
     Other,
 }
@@ -660,7 +677,7 @@ pub(super) struct Hierarchy<'a> {
 
 impl Hierarchy<'_> {
     /// The GameObject `node` and those above it.
-    fn chain(&self, node: usize) -> impl Iterator<Item = usize> + '_ {
+    pub(super) fn chain(&self, node: usize) -> impl Iterator<Item = usize> + '_ {
         std::iter::successors(Some(node), |&n| self.nodes[n].parent)
     }
 }
@@ -710,13 +727,25 @@ impl<'a> PrefabObject<'a> {
                 force: d.bits("_maxSteeringForce")?,
                 width: d.bits("_halfBodyWidth")?,
             },
-            "Rigidbody2D" => Kind::Rigidbody2D {
-                body: d.get("m_BodyType")?.typed("int")?.int()?,
+            "Rigidbody2D" => Kind::Rigidbody2D(Rigidbody {
+                kind: d.get("m_BodyType")?.typed("int")?.int()?,
+                simulated: d.get("m_Simulated")?.typed("bool")?.bool()?,
+                auto_mass: d.get("m_UseAutoMass")?.typed("bool")?.bool()?,
                 mass: d.bits("m_Mass")?,
-            },
+                drag: d.bits("m_LinearDrag")?,
+                gravity: d.bits("m_GravityScale")?,
+                interpolate: d.get("m_Interpolate")?.typed("int")?.int()?,
+                constraints: d.get("m_Constraints")?.typed("int")?.int()?,
+            }),
             "CircleCollider2D" => Kind::CircleCollider2D {
                 radius: d.bits("m_Radius")?,
                 trigger: d.get("m_IsTrigger")?.typed("bool")?.bool()?,
+            },
+            "CapsuleCollider2D" => Kind::CapsuleCollider2D {
+                trigger: d.get("m_IsTrigger")?.typed("bool")?.bool()?,
+                offset: d.get("m_Offset")?.vector(["x", "y"])?,
+                size: d.get("m_Size")?.vector(["x", "y"])?,
+                direction: d.get("m_Direction")?.typed("int")?.int()?,
             },
             "Torappu.Battle.SingleSpineAnimator" => Kind::SingleSpineAnimator {
                 skeleton: d.get("_skeleton")?.target(ids)?,
@@ -725,6 +754,7 @@ impl<'a> PrefabObject<'a> {
                 key: d.get("_tileKey")?.typed("string")?.string()?,
                 height: d.bits("_height")?,
                 offset: d.bits("_locateHeightOffset")?,
+                forced_collider: d.flag("_forceBoxCollider")?,
             },
             _ => Kind::Other,
         })

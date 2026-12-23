@@ -2,6 +2,7 @@ use crate::common::{
     self, CHARS, CUT, DB, ID, LEVEL, MIRROR, PREFABS, Root, SKILLS,
     replay::{advance_to, recorded},
 };
+use crate::members::CROISSANT;
 use crate::modes::{add, object};
 use crate::slots::{BAIT, NCBOW, arena};
 use crate::unit_modes::{YOKAI, edited, field, mode0, record};
@@ -350,7 +351,11 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
         serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
     };
     let (table, skills) = (read(CHARS), read(SKILLS));
-    let cases: [(&str, &[&str]); 12] = [
+    let cases: [(&str, &[&str]); 13] = [
+        (
+            CROISSANT,
+            &["", "", "", "MeleeAttack._activeBuffs[0].templateKey"],
+        ),
         (RANG, &[""; 2]),
         (SPOT, &[""; 3]),
         (

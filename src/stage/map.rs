@@ -31,6 +31,7 @@ impl GridPosition {
 #[derive(Clone, Copy)]
 pub(super) struct Tile {
     pub(super) passable: u8,
+    pub(super) highland: bool,
     /// advancedBuildableMask: every bit is a condition that the operator must meet.
     pub(super) conditions: i32,
 }
@@ -92,5 +93,10 @@ impl TileMap {
     /// operator has (2BEF1B0-2BEF1D8).
     pub(crate) fn admits_operator(&self, p: GridPosition) -> bool {
         self.tiles[self.index(p)].conditions & !1 == 0
+    }
+
+    /// The tiles with a BoxCollider2D, of 1 by 1 around their centre (Tile._InitCollider 29993A4).
+    pub(crate) fn highland(&self, p: GridPosition) -> bool {
+        self.contains(p) && self.tiles[self.index(p)].highland
     }
 }

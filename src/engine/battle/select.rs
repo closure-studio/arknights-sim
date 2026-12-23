@@ -124,7 +124,7 @@ impl BattleController {
             Order::Oldest => Fp::from(0),
         })
     }
-    fn reaches(&self, id: InstanceId, reach: &Reach, target: InstanceId) -> bool {
+    pub(super) fn reaches(&self, id: InstanceId, reach: &Reach, target: InstanceId) -> bool {
         let [x, y, _] = self.root_position(id);
         let [a, b, _] = self.root_position(target);
         let body = self.unit(target).body;

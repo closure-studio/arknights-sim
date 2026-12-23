@@ -76,8 +76,15 @@ pub struct BuffCast {
     pub mode: Option<usize>,
 }
 
+/// The entry that native takes for the time that a new buff has left, beside its nominal lifetime
+/// (273F6FC, 273F898).
+pub(super) const REMAINING_TIME: &str = "buff_remaining_time";
 /// Entries that native reads instead of a field of the prefab (2A51D2C, 2A51D58).
-const OVERRIDES: [&str; 2] = ["skill_max_trigger_time", "skill_cost_min_sp"];
+const OVERRIDES: [&str; 3] = [
+    "skill_max_trigger_time",
+    "skill_cost_min_sp",
+    REMAINING_TIME,
+];
 
 type Result<T> = std::result::Result<T, Broken>;
 
@@ -123,7 +130,7 @@ impl SkillConfig {
     pub(super) fn read(
         prefabs: &PrefabData,
         skill: &SkillParameters,
-    ) -> Result<(Self, Option<Buff>, Vec<Buff>)> {
+    ) -> Result<(Self, Option<Buff>, Vec<(Buff, bool)>)> {
         let active = skill.skill_type != SkillType::Passive;
         require(active, &kind(skill), "require Manual or Auto")?;
         let source = SpSource::read(skill)?;
@@ -159,7 +166,8 @@ impl SkillConfig {
                 }
                 SkillKind::Attack(attack) => {
                     let cast = SkillCast::attack(skill, key, attack)?;
-                    let buffs = attack.buffs.iter().map(|buff| buff.with(board));
+                    let buffs = attack.buffs.iter();
+                    let buffs = buffs.map(|b| Ok((b.with(board)?, b.buff.independent)));
                     hits = buffs.collect::<Result<_>>()?;
                     cast
                 }

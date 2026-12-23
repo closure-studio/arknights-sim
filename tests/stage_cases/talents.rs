@@ -1,5 +1,8 @@
 //! Talents: what loading takes and refuses, the passive buffs, evasion and the default mode.
-use crate::common::{CHARS, DB, ID, MIRROR, PREFABS, Root, SKILLS, SLIME, TEMPLATES, replay};
+use crate::common::{
+    CHARS, DB, ID, MIRROR, PREFABS, Root, SABER, SKILLS, SLIME, TEMPLATES, replay,
+};
+use crate::members::CROISSANT;
 use crate::modes::{add, object};
 use crate::skills::{component, nested};
 use crate::slots::{NCBOW, RANG, SPOT, arena, attack_time, input, stage};
@@ -13,6 +16,9 @@ use std::sync::Arc;
 
 const DURIN: &str = "char_501_durin";
 const STEWARD: &str = "char_210_stward";
+const ADNACHIEL: &str = "char_211_adnach";
+const BUBBLE: &str = "char_381_bubble";
+const ATTACHMENT: &str = "Torappu.Battle.Abilities.PassiveAttachmentAbility";
 const WIZARD: &str = "enemy_1011_wizard_2";
 const SHIELD: &str = "enemy_1006_shield";
 const TALENT: &str = "Torappu.Battle.Talent";
@@ -365,9 +371,9 @@ fn pair(first: &str, second: &str) -> (Root, GameData) {
     (root, data)
 }
 
-/// The key of the first enemy that Steward shoots, deployed as both are on their way.
-fn first_target(data: &GameData, prefabs: &PrefabData, phase: usize) -> String {
-    let mut input = input(&[(STEWARD, 120, (2, 1), 2)]);
+/// The key of the first enemy that `character` shoots, deployed as both are on their way.
+fn first_target(data: &GameData, prefabs: &PrefabData, character: &str, phase: usize) -> String {
+    let mut input = input(&[(character, 120, (2, 1), 2)]);
     input.squad[0].phase = phase;
     let mut b = begin(data, prefabs, &input);
     replay::advance_to(&mut b, 240);
@@ -388,12 +394,32 @@ fn steward_aims_at_the_highest_def_once_his_talent_is_unlocked() {
     let enemies = [SLIME, SHIELD];
     let prefabs = PrefabData::open(&exported(&enemies, |_, _| None).0).unwrap();
     let (_root, data) = pair(SLIME, SHIELD);
-    let target = |phase| first_target(&data, &prefabs, phase);
+    let target = |phase| first_target(&data, &prefabs, STEWARD, phase);
     assert_eq!([target(0), target(1)], [SLIME, SHIELD]);
 }
 
-/// Adnachiel is not in the export, so Steward has his selectors: the first mode prefers flyers, and
-/// that of the talent has `_postFilter` 6 and prefers enemies with ranged attacks.
+/// The unlocked keys decide the default mode (2B5FCFC) before the skill index keeps a talent from its
+/// operator (2B5FD8C).
+#[test]
+fn a_talent_of_another_skill_still_names_the_default_mode() {
+    let mut r = record("character", STEWARD);
+    *field(component(&mut r, TALENT), "_checkValidBySkillIndex") = json!([1]);
+    let (_export, prefabs) = edited(&[SLIME, SHIELD], "character", STEWARD, &r);
+    let (_root, data) = pair(SLIME, SHIELD);
+    let target = |phase| first_target(&data, &prefabs, STEWARD, phase);
+    assert_eq!([target(0), target(1)], [SLIME, SHIELD]);
+}
+
+#[test]
+fn adnachiel_aims_at_ranged_enemies_once_his_talent_is_unlocked() {
+    let prefabs = PrefabData::open(&exported(&[NCBOW, YOKAI], |_, _| None).0).unwrap();
+    let (_root, data) = pair(NCBOW, YOKAI);
+    let target = |phase| first_target(&data, &prefabs, ADNACHIEL, phase);
+    assert_eq!([target(0), target(1)], [YOKAI, NCBOW]);
+}
+
+/// Steward with the selectors of Adnachiel: the first mode prefers flyers, and that of the talent has
+/// `_postFilter` 6 and prefers enemies with ranged attacks.
 #[test]
 fn a_talent_mode_prefers_ranged_enemies_and_then_flyers() {
     let mut r = record("character", STEWARD);
@@ -414,7 +440,7 @@ fn a_talent_mode_prefers_ranged_enemies_and_then_flyers() {
         (SLIME, YOKAI, 1, YOKAI),
     ] {
         let (_root, data) = pair(first, second);
-        let target = first_target(&data, &prefabs, phase);
+        let target = first_target(&data, &prefabs, STEWARD, phase);
         assert_eq!(target, expected, "{first} {second} {phase}");
     }
 }
@@ -477,6 +503,23 @@ fn the_end_of_a_skill_returns_to_the_default_mode() {
     assert!(heals[0] < 300 && *heals.last().unwrap() > 600, "{heals:?}");
 }
 
+/// Both are `disableOverride` 0, so a hit that the first lets through draws no second number.
+#[test]
+fn of_two_passives_with_one_key_only_the_first_acts() {
+    let mut r = record("character", RANG);
+    passive(
+        &mut r,
+        &[("one", "evade_physical"), ("one", "evade_physical")],
+    );
+    let (_export, prefabs) = edited(&[NCBOW], "character", RANG, &r);
+    let (_root, data) = duel(NCBOW, 10, RANG, &[("prob", 0.2)]);
+    let mut b = begin(&data, &prefabs, &bait(RANG));
+    let hits = hits(&mut b, OPERATOR, 400);
+    assert_eq!(buffs(&b).len(), 2);
+    let drawn = hits.iter().map(|hit| hit.1.unwrap().1);
+    assert_eq!(drawn.take(5).collect::<Vec<_>>(), FIRST);
+}
+
 fn refusal(data: &GameData, prefabs: &PrefabData) -> String {
     let error = Run::load(data, ID, prefabs, &bait(RANG)).err();
     error.expect("accepted").to_string()
@@ -533,8 +576,6 @@ fn a_talent_prefab_that_no_run_executes_is_refused_by_its_field() {
     refused(&edit, "PassiveBuffAbility._buffs[0].attributeType");
     let edit = |r: &mut Value| passive(r, &[("rang_t_1", "no_such_template")]);
     refused(&edit, "template no_such_template");
-    let edit = |r: &mut Value| passive(r, &[("one", "empty"), ("one", "empty")]);
-    refused(&edit, "buff one");
     // Another component on the object of the talent.
     let edit = |r: &mut Value| {
         let host = field(component(r, TALENT), "m_GameObject")[1]
@@ -638,29 +679,18 @@ fn a_default_mode_that_no_run_executes_is_refused_and_a_missing_one_ignored() {
 }
 
 #[test]
-fn the_other_exported_talents_are_refused_by_their_first_field() {
-    for (character, phase, level, tile, field) in [
-        (
-            "char_226_hmau",
-            1,
-            1,
-            (2, 2),
-            "PassiveBuffAbility._buffs[0].blackboard",
-        ),
-        ("char_201_moeshd", 1, 1, (2, 2), "rangeId"),
-    ] {
-        let mut input = input(&[(character, 150, tile, 1)]);
-        (input.squad[0].phase, input.squad[0].level) = (phase, level);
-        let error = Run::load(&MIRROR, ID, &PREFABS, &input).err().unwrap();
-        let expected = format!("{character}.talents[0].candidates[0] {field}: require");
-        let error = error.to_string();
-        assert!(error.contains(&expected), "{expected}\n{error}");
-    }
+fn the_other_exported_talent_is_refused_by_its_first_field() {
+    let mut input = input(&[("char_226_hmau", 150, (2, 2), 1)]);
+    (input.squad[0].phase, input.squad[0].level) = (1, 1);
+    let error = Run::load(&MIRROR, ID, &PREFABS, &input).err().unwrap();
+    let field = "PassiveBuffAbility._buffs[0].blackboard: require";
+    let expected = format!("char_226_hmau.talents[0].candidates[0] {field}");
+    let error = error.to_string();
+    assert!(error.contains(&expected), "{expected}\n{error}");
 }
 
 #[test]
 fn an_attachment_that_no_run_executes_is_refused_by_its_field() {
-    const ATTACHMENT: &str = "Torappu.Battle.Abilities.PassiveAttachmentAbility";
     const VALIDATOR: &str = "Torappu.Battle.TargetValidator";
     let (_root, data) = duel(NCBOW, 10, SPOT, &[("prob", 0.2), ("duration", 3.)]);
     let load = |edit: &dyn Fn(&mut Value)| {
@@ -778,5 +808,234 @@ fn a_node_that_no_run_executes_is_refused_by_its_field() {
         let expected =
             format!("template {template}.eventToActions.{event}[{node}].{path}: require");
         assert!(error.contains(&expected), "{expected}\n{error}");
+    }
+}
+
+/// Rangers with these passives, whose modifiers are fixed, and Spot E1, whose heals give `given`.
+fn sharing(own: &[(&str, &str, Value)], given: &str, skill: i32) -> Result<(), String> {
+    let mut rangers = record("character", RANG);
+    let buffs = own.iter().map(|(key, template, _)| (*key, *template));
+    passive(&mut rangers, &buffs.collect::<Vec<_>>());
+    for (i, (.., modifiers)) in own.iter().enumerate() {
+        let path = format!("_buffs.{i}.attributes.attributeModifiers");
+        *nested(component(&mut rangers, PASSIVE), &path) = modifiers.clone();
+    }
+    load_sharing(&rangers, given, skill)
+}
+
+fn load_sharing(rangers: &Value, given: &str, skill: i32) -> Result<(), String> {
+    let mut spot = record("character", SPOT);
+    let attachment = component(&mut spot, ATTACHMENT);
+    *nested(attachment, "_additiveActiveBuffs.0.buffKey") = json!(given);
+    let export = exported(&[NCBOW], |_, key| match key {
+        RANG => Some(rangers.clone()),
+        SPOT => Some(spot.clone()),
+        _ => None,
+    });
+    let prefabs = PrefabData::open(&export.0).unwrap();
+    let board = [("prob", 0.2), ("atk", -0.05), ("duration", 5.)];
+    let (_root, data) = duel(NCBOW, 10, RANG, &board);
+    let mut input = input(&[BLOCKER, (RANG, 2, (2, 1), 2)]);
+    input.squad[0].phase = 1;
+    (input.squad[0].skill, input.squad[0].skill_level) = (skill, i32::from(skill >= 0));
+    let run = Run::load(&data, ID, &prefabs, &input);
+    run.map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// B1 of review 1: DEFAULT lets the buff with the highest priority act (274C914), which is a thousand
+/// times the sum of its additions and multipliers (2742CE0).
+#[test]
+fn buffs_with_one_key_on_one_unit_need_one_priority() {
+    // DEF, attribute 2, by addition 0, multiplier 1 or final scaler 3.
+    let half = || json!([[2, 1, "3f000000", 0, 0]]);
+    let scaler = json!([[2, 3, "3f000000", 0, 0]]);
+    let none = json!([[2, 0, "3f000000", 0, 0], [2, 1, "bf000000", 0, 0]]);
+    let on = |key: &'static str, modifiers| (key, "empty", modifiers);
+    let source = |card, id| format!("squad[{card}].{id}.talents[0].candidates[0]");
+    let (spot, rangers) = (source(1, SPOT), source(2, RANG));
+    let rule = "buff one: require one priority for the buffs with one key on a unit";
+    let error = sharing(&[on("one", half())], "one", -1).unwrap_err();
+    let expected = format!("{rangers} beside {spot} {rule}");
+    assert!(error.contains(&expected), "{expected}\n{error}");
+    let own = [on("one", json!([])), on("one", half())];
+    let error = sharing(&own, "other", -1).unwrap_err();
+    let expected = format!("{rangers} beside {rangers} {rule}");
+    assert!(error.contains(&expected), "{expected}\n{error}");
+
+    for own in [
+        vec![on("one", json!([]))],
+        vec![on("one", scaler)],
+        vec![on("one", none)],
+        vec![on("other", half()), on("other", half())],
+        // Her counter goes to enemies.
+        vec![
+            ("two", "bubble_t_1", json!([])),
+            on("bubble_t_1[atk_down]", half()),
+        ],
+    ] {
+        sharing(&own, "one", -1).unwrap();
+    }
+    // It acts beside the others.
+    let mut r = record("character", RANG);
+    passive(&mut r, &[("one", "empty")]);
+    let ability = component(&mut r, PASSIVE);
+    *nested(ability, "_buffs.0.attributes.attributeModifiers") = half();
+    *nested(ability, "_buffs.0.disableOverride") = json!(1);
+    load_sharing(&r, "one", -1).unwrap();
+}
+
+/// The reproduction of B1: `multi_def` of Bubble's first skill has the priority 500.
+#[test]
+fn a_heal_may_not_give_the_key_of_the_skill_of_another() {
+    let mut r = record("character", SPOT);
+    let key = "_additiveActiveBuffs.0.buffKey";
+    *nested(component(&mut r, ATTACHMENT), key) = json!("multi_def");
+    let (_export, prefabs) = edited(&[SLIME, SABER], "character", SPOT, &r);
+    let mut input = input(&[(SPOT, 150, (2, 2), 1), (BUBBLE, 160, (2, 3), 1)]);
+    input.squad[0].phase = 1;
+    Run::load(&MIRROR, ID, &prefabs, &input).unwrap();
+    (input.squad[1].skill, input.squad[1].skill_level) = (0, 7);
+    let error = Run::load(&MIRROR, ID, &prefabs, &input).err().unwrap();
+    let expected = format!(
+        "squad[2].{BUBBLE}.skcom_def_up[2] level 7 beside squad[1].{SPOT}.talents[0].candidates[0] \
+         buff multi_def: require another key than the skill of the operator"
+    );
+    let error = error.to_string();
+    assert!(error.contains(&expected), "{expected}\n{error}");
+}
+
+/// B2 of review 1: native takes the source of the counter from that of its parent (2749B78).
+#[test]
+fn a_buff_for_another_unit_may_not_give_a_counter() {
+    let aura = "Torappu.Battle.Abilities.AuraAbility";
+    let board = [
+        ("atk", -0.05),
+        ("duration", 5.),
+        ("moeshd_t_1[aura].atk", -0.05),
+        ("moeshd_t_1[aura].duration", 5.),
+    ];
+    for (character, class, list) in [
+        (SPOT, ATTACHMENT, "_additiveActiveBuffs"),
+        (CROISSANT, aura, "_buffs"),
+    ] {
+        let mut r = record("character", character);
+        let template = format!("{list}.0.templateKey");
+        *nested(component(&mut r, class), &template) = json!("bubble_t_1");
+        let (_export, prefabs) = edited(&[NCBOW], "character", character, &r);
+        let (_root, data) = duel(NCBOW, 10, character, &board);
+        let input = input(&[(character, 1, (1, 1), 1)]);
+        let error = Run::load(&data, ID, &prefabs, &input).err();
+        let error = error.expect("accepted").to_string();
+        let expected = format!(
+            "{character}.talents[0].candidates[0] template bubble_t_1: require no CreateBuff on a \
+             buff for another unit"
+        );
+        assert!(error.contains(&expected), "{expected}\n{error}");
+    }
+}
+
+/// Writes the table without `empty`, or with an action in it, and returns the two errors.
+pub(super) fn acting_empty(root: &Root, load: impl Fn(&GameData) -> Option<String>) -> [String; 2] {
+    let file = root.0.join(TEMPLATES);
+    let original = read(file.to_str().unwrap());
+    let mut acting = original.clone();
+    acting["empty"]["eventToActions"] = original["evade_physical"]["eventToActions"].clone();
+    let mut missing = original;
+    missing.as_object_mut().unwrap().remove("empty");
+    [acting, missing].map(|table| {
+        std::fs::write(&file, table.to_string()).unwrap();
+        load(&GameData::open(&root.0).unwrap()).expect("accepted")
+    })
+}
+
+/// B3 of review 1.
+#[test]
+fn the_buff_of_a_counter_needs_a_template_without_actions() {
+    let board = [("atk", -0.05), ("duration", 5.), ("prob", 1.)];
+    let (root, _) = duel(SLIME, 300, BUBBLE, &board);
+    let input = input(&[(BUBBLE, 1, (1, 1), 1)]);
+    let load = |data: &GameData| Run::load(data, ID, &PREFABS, &input).err();
+    let errors = acting_empty(&root, |data| load(data).map(|e| e.to_string()));
+    let source = format!("{BUBBLE}.talents[0].candidates[0] template empty");
+    for (error, field) in errors.iter().zip([
+        ".eventToActions.ON_TAKE_DAMAGE: require no action",
+        ": require a template of this name",
+    ]) {
+        assert!(error.contains(&format!("{source}{field}")), "{error}");
+    }
+}
+
+/// B4 of review 1: native puts this entry in the place of the time that is left (273F6FC).
+#[test]
+fn a_talent_may_not_set_the_remaining_time_of_its_buff() {
+    let entry = "buff_remaining_time";
+    let refused = |character: &str, prefabs: &PrefabData, board: &[(&str, f32)]| {
+        let (_root, data) = duel(WIZARD, 10, character, board);
+        let error = Run::load(&data, ID, prefabs, &bait(character)).err();
+        let error = error.expect("accepted").to_string();
+        let expected = format!("{character}.talents[0].candidates[0] blackboard[{entry}]: require");
+        assert!(error.contains(&expected), "{expected}\n{error}");
+    };
+    let (_export, prefabs) = with_passive(RANG, "one", "evade");
+    refused(RANG, &prefabs, &[("prob", 1.), (entry, 1.)]);
+    refused(RANG, &prefabs, &[("prob", 1.), ("Buff_Remaining_Time", 1.)]);
+    refused(
+        BUBBLE,
+        &prefabs,
+        &[("atk", -0.05), ("duration", 5.), (entry, 1.)],
+    );
+
+    // Only its own entries reach a buff that strips the board.
+    let mut r = record("character", RANG);
+    passive(&mut r, &[("one", "evade")]);
+    let strips = "_buffs.0.stripBlackboardParamsWithBuffKey";
+    *nested(component(&mut r, PASSIVE), strips) = json!(1);
+    let (_export, prefabs) = edited(&[WIZARD], "character", RANG, &r);
+    refused(
+        RANG,
+        &prefabs,
+        &[("one.prob", 1.), ("one.buff_remaining_time", 1.)],
+    );
+    let (_root, data) = duel(WIZARD, 10, RANG, &[("one.prob", 1.), (entry, 1.)]);
+    Run::load(&data, ID, &prefabs, &bait(RANG)).unwrap();
+}
+
+/// B6 of review 1: the search of a heal would ask an ally for the ranged attack of an enemy.
+#[test]
+fn a_heal_that_prefers_ranged_units_is_refused_by_its_field() {
+    let load = |preference: i32| {
+        let mut r = record("character", SPOT);
+        let mut rangers = record("character", RANG);
+        let modes = field(component(&mut r, "Torappu.Battle.Character"), "_modes").clone();
+        let mode = object(&mut r, modes[1][1].as_i64().unwrap());
+        let trigger = field(mode, "_attackTrigger")[1].as_i64().unwrap();
+        let host = field(object(&mut r, trigger), "m_GameObject").clone();
+        let mut objects = r.as_array_mut().unwrap().iter_mut();
+        let selector =
+            objects.find(|o| o[1] == "Torappu.Battle.AdvancedSelector" && o[2][0] == host);
+        let selector = selector.unwrap();
+        let id = selector[0].clone();
+        *selector = component(&mut rangers, SECONDARY).take();
+        (selector[0], selector[2][0]) = (id, host);
+        *field(selector, "_targetSide") = json!(1);
+        *field(selector, "_postFilter") = json!(3);
+        *field(selector, "_secondaryFilter") = json!(preference);
+        edited(&[SLIME], "character", SPOT, &r)
+    };
+    let (_root, data) = arena(SLIME, |_| {});
+    for (preference, field) in [
+        (0, None),
+        (1, Some("_attackTrigger._secondaryFilter: require")),
+    ] {
+        let (_export, prefabs) = load(preference);
+        let mut b = begin(&data, &prefabs, &input(&[BLOCKER]));
+        replay::advance_to(&mut b, 70);
+        let id = find(&b, OPERATOR);
+        let error = b.switch_mode(id, 1).err().map(|e| e.to_string());
+        assert_eq!(error.is_some(), field.is_some(), "{error:?}");
+        if let (Some(error), Some(field)) = (error, field) {
+            assert!(error.contains(field), "{error}");
+        }
+        replay::advance_to(&mut b, 130);
     }
 }

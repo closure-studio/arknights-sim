@@ -6,7 +6,6 @@ use crate::stage::{LoadError, Run, Stage};
 use crate::trace::{Event, Record};
 
 use super::coroutine::CoroutineSimulator;
-use super::event::FixedEventHandler;
 use super::object::ObjectManager;
 use super::{CoroutineHost, Fp, InstanceId, LegacyRandom, Phase, PlayerSide};
 
@@ -21,6 +20,9 @@ mod buff_tests;
 mod heal_tests;
 mod lifecycle;
 mod player;
+mod push;
+#[cfg(test)]
+mod push_tests;
 #[cfg(test)]
 mod recovery_tests;
 mod scheduler;
@@ -116,7 +118,6 @@ pub struct BattleController {
     random_trivial: LegacyRandom,
     pub(super) object_manager: ObjectManager,
     pub(super) coroutine_simulator: CoroutineSimulator,
-    pub(super) fixed_event_handler: FixedEventHandler,
     pub(super) inactive_players: HashSet<PlayerSide>,
     /// The UID of the last buff, as Buff.OnAllocate 27440F4 counts them.
     buff_counter: u32,
@@ -142,7 +143,6 @@ impl BattleController {
             random_trivial: LegacyRandom::new(random_seed),
             object_manager: ObjectManager::new(global_counter),
             coroutine_simulator: CoroutineSimulator::default(),
-            fixed_event_handler: FixedEventHandler::default(),
             inactive_players: HashSet::new(),
             buff_counter: 0,
         }
@@ -258,8 +258,11 @@ impl BattleController {
     /// - The abilities of the new mode are attached with their cooldown at zero, also one that
     ///   belongs to both modes. Only they count down from now on. Each trigger keeps the time of
     ///   its next search.
+    /// - The talents below the old mode take their buffs off the unit and off the operators that
+    ///   their aura has reached. Those below the new mode put theirs on the unit, and their aura
+    ///   reaches others with the next [`Phase::PhysicsAndDialog`].
     /// - An operator that still shows its back although its last cast looked sideways turns to the
-    ///   front. Everything else the unit has stays: HP, block, movement, state and buffs.
+    ///   front. Everything else the unit has stays: HP, block, movement, state and other buffs.
     ///
     /// The state acts on it with the next state poll in [`Phase::ObjectFixedUpdate`]. An enemy in
     /// ATTACK returns to MOVE. One in COMBAT returns to MOVE if it is no longer held; otherwise it

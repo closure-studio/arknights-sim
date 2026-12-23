@@ -66,9 +66,14 @@ pub struct Talent {
     /// The indices of the modes whose slots receive its attack entries, in order: a root talent or
     /// one of that mode (2A78964), subject to `_attackBlackboardModeIndex` (2A87044).
     pub attack_modes: Vec<usize>,
+    /// `_defaultModeIndex` of a root talent, if the unit has such a mode (2B6C990). It counts as soon
+    /// as the key is unlocked, whatever `skills` says (2B5FCFC, then 2B5FD8C).
+    pub(in crate::stage) default_mode: Option<usize>,
     /// The skill indices it is limited to; empty for no limit (2A78734).
     pub(in crate::stage) skills: Vec<i32>,
-    /// The first set switch that joins its board with the selected skill's.
+    /// `_applyTalentScale`: the `talent_scale` of the selected skill multiplies its numbers.
+    pub(in crate::stage) scaled: bool,
+    /// The first set switch that joins its board with the selected skill's in another way.
     pub(in crate::stage) skill_switch: Option<&'static str>,
 }
 
@@ -237,6 +242,8 @@ fn talent(
         .chain(c.owner)
         .find_map(|node| owners.iter().position(|&owner| owner == node));
     let mut attack_modes = Vec::new();
+    let mut default_mode = None;
+    let mut scaled = false;
     let mut skill_switch = None;
     // Exactly the Talent subclasses override GenerateAttackBlackboard; the base returns null.
     if d.declares("_attackBlackboardModeIndex") {
@@ -244,9 +251,15 @@ fn talent(
         attack_modes = (0..owners.len())
             .filter(|&i| mode.is_none_or(|m| m == i) && attack.feeds(i))
             .collect();
+        let index = d.get("_defaultModeIndex")?.typed("int")?.int()?;
+        let index = usize::try_from(index).ok().filter(|_| mode.is_none());
+        default_mode = index.filter(|&index| index < owners.len());
+        // BasicTalent._CreateBlackboard (2A77F20) reads the skill's board.
+        scaled = d.flag("_applyTalentScale")? != 0;
         for (name, applies) in [
-            // BasicTalent._CreateBlackboard (2A77F20) reads the skill's board.
-            ("_applyTalentScale", true),
+            // Those that keep a key or a mode out of the scale (2A78C5C, 2A86A78).
+            ("_scaleCertainKeyFlag", scaled),
+            ("_scaleCertainMode", scaled),
             ("_applyBlackboardBySkill", true),
             ("_applyStrBlackboardBySkill", true),
             // Character._PreprocessTalents (2B6C2C8) adds root talents to it.
@@ -269,7 +282,9 @@ fn talent(
         mode,
         ability,
         attack_modes,
+        default_mode,
         skills: integers(&d.get("_checkValidBySkillIndex")?)?,
+        scaled,
         skill_switch,
     })
 }

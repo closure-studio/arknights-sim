@@ -1,0 +1,118 @@
+use super::read::Result;
+use super::squad::Member;
+use crate::engine::Fp;
+use crate::entity::{Buff, Modifier, Operation};
+use std::path::Path;
+
+/// Whom an operator gives a buff.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Holder {
+    Own,
+    /// Whoever its aura enters: any other operator.
+    Others,
+    /// Whoever it heals: any operator.
+    Healed,
+    Enemies,
+}
+
+enum Rank {
+    /// Of a skill. Its start can bring other buffs, which then join a group before it does (274D708,
+    /// 274D7A4), so it shares its key with none.
+    Skill,
+    /// The sum that Buff._CalculatePriority 2742CE0 multiplies by a thousand and rounds. DEFAULT lets
+    /// the buff with the highest priority of a group act, and of those the first (274C914).
+    Grouped(Fp),
+    /// `disableOverride`: it is in no group.
+    Alone,
+}
+
+/// A buff that an operator can give in a battle.
+pub(super) struct Grant {
+    key: String,
+    /// `independentCharacterSource`: the card of the source is a part of the native key (273FB18,
+    /// 273FDD8). So the buffs of two operators never share it, nor does one without this flag. A run
+    /// knows only `key`, so it must not meet such another buff.
+    pub independent: bool,
+    holder: Holder,
+    rank: Rank,
+    /// The row that it comes from.
+    source: String,
+}
+
+impl Grant {
+    pub fn skill(buff: &Buff, source: String) -> Self {
+        Self {
+            key: buff.key.clone(),
+            independent: false,
+            holder: Holder::Own,
+            rank: Rank::Skill,
+            source,
+        }
+    }
+
+    pub fn new(buff: &Buff, grouped: bool, holder: Holder, source: String) -> Self {
+        let sums = |m: &&Modifier| m.operation != Operation::FinalScaler;
+        let values = buff.modifiers.iter().filter(sums).map(|m| m.value);
+        let sum = values.fold(Fp::from(0), |sum, value| sum + value);
+        Self {
+            key: buff.key.clone(),
+            independent: false,
+            holder,
+            rank: if grouped {
+                Rank::Grouped(sum)
+            } else {
+                Rank::Alone
+            },
+            source,
+        }
+    }
+}
+
+/// Every buff that a squad can give.
+#[derive(Default)]
+pub(super) struct Grants<'a>(Vec<(&'a Member, Grant)>);
+
+impl<'a> Grants<'a> {
+    /// Adds those of `m`. A run executes a group only as long as its first buff is the one that acts,
+    /// so all with one key that can meet on a unit must have one priority.
+    pub fn add(&mut self, m: &'a Member, grants: Vec<Grant>, file: &Path) -> Result<()> {
+        for grant in grants {
+            let meets = |(other, known): &&(&Member, Grant)| {
+                let same = other.card == m.card;
+                known.key == grant.key
+                    && match (known.holder, grant.holder) {
+                        (Holder::Enemies, holder) | (holder, Holder::Enemies) => {
+                            holder == Holder::Enemies
+                        }
+                        (Holder::Own, Holder::Own) => same,
+                        (Holder::Own, Holder::Others) | (Holder::Others, Holder::Own) => !same,
+                        _ => true,
+                    }
+            };
+            for (other, known) in self.0.iter().filter(meets) {
+                let rule = match (&known.rank, &grant.rank) {
+                    (Rank::Skill, _) | (_, Rank::Skill) => {
+                        "require another key than the skill of the operator"
+                    }
+                    (Rank::Grouped(_), Rank::Grouped(_))
+                        if (known.independent || grant.independent)
+                            && !(known.independent
+                                && grant.independent
+                                && other.card == m.card) =>
+                    {
+                        "require one value of independentCharacterSource and, if it is 1, one source"
+                    }
+                    (Rank::Grouped(one), Rank::Grouped(another)) if one != another => {
+                        "require one priority for the buffs with one key on a unit"
+                    }
+                    _ => continue,
+                };
+                let beside = format!("squad[{}].{}", other.card, known.source);
+                let field = format!("{} beside {beside} buff {}", grant.source, grant.key);
+                return Err(m.reject(file, &field, rule));
+            }
+            self.0.push((m, grant));
+        }
+        Ok(())
+    }
+}

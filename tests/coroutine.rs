@@ -792,56 +792,6 @@ fn clone_preserves_partial_child_progress_and_isolates_stops_and_hosts() {
 }
 
 #[test]
-fn pending_batch_locks_against_each_fork() {
-    let mut b = BattleController::new(0);
-    let log = Log::default();
-    let x = b.allocate(PlayerSide::Default, None);
-    let l = log.clone();
-    b.trig_or_queue_fixed_ptr_event(x, 0, 0, move |b, id| {
-        assert_eq!(id, x);
-        l.record(b, "ptr")
-    });
-    let mut fork = b.clone();
-    b.recycle(x);
-    log.through(&mut b, 1);
-    log.check(&[]);
-    log.through(&mut fork, 1);
-    log.check(&[(1, P7, "ptr")]);
-}
-
-#[test]
-fn clone_during_dispatch_drops_only_in_flight_batch() {
-    let mut b = BattleController::new(0);
-    let log = Log::default();
-    let x = b.allocate(PlayerSide::Default, None);
-    let saved = Arc::new(Mutex::new(None));
-    let s = saved.clone();
-    let l = log.clone();
-    b.trig_or_queue_fixed_ptr_event(x, 0, 0, move |b, _| {
-        l.record(b, "first");
-        *s.lock().unwrap() = Some(b.clone());
-    });
-    let l = log.clone();
-    b.trig_or_queue_fixed_ptr_event(x, 1, 0, move |b, _| l.record(b, "second"));
-    b.invoke_next_fixed_frame(None, log.callback("other"));
-    log.through(&mut b, 1);
-    let mut fork = saved.lock().unwrap().take().unwrap();
-    for (branch, label) in [(&mut fork, "fork"), (&mut b, "original")] {
-        let l = log.clone();
-        branch.trig_or_queue_fixed_ptr_event(x, 0, 0, move |b, _| l.record(b, label));
-        log.through(branch, 3);
-    }
-    log.check(&[
-        (1, P7, "first"),
-        (1, P7, "second"),
-        (1, P7, "other"),
-        (2, P7, "other"),
-        (2, P7, "fork"),
-        (2, P7, "original"),
-    ]);
-}
-
-#[test]
 fn running_clone_slot_is_registered_but_inert_until_next_turn() {
     let mut b = BattleController::new(0);
     let log = Log::default();
