@@ -296,6 +296,9 @@ fn operator(
         Ok(Skill::new(sp, cast, &panel))
     });
     let skill = skill.transpose()?;
+    let attached = talents.attached.into();
+    let abilities = combat.abilities.iter_mut();
+    abilities.for_each(|ability| ability.attack.attach(&attached));
     let (buildable, occupies) = p.deployment(&m.character);
     Ok(Operator {
         member: m.clone(),

@@ -2,11 +2,11 @@ use super::ability::{
     Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Replacement, Selector, Trigger,
     TriggerId,
 };
-use super::buff::{Buff, Buffs, Effect, Flag};
+use super::buff::{Buffs, Flag};
 use super::skill::Skill;
 use crate::engine::{Fp, InstanceId, PlayerSide, Timer};
 use crate::math::{EPS, Vec2, norm};
-use crate::stage::LoadError;
+use crate::stage::{LoadError, Passive};
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -251,8 +251,13 @@ impl Unit {
     }
     /// Puts a passive buff on a unit in Entity.Init 27BCA6C, which writes the HP only after the last
     /// one (27BD0E8): those of its modified maximum. A unit with full HP keeps them full here.
-    pub fn mount(&mut self, uid: u32, buff: Buff, effect: Option<Effect>) {
-        let slots = self.buffs.add(uid, buff, effect);
+    pub fn mount(&mut self, uid: u32, passive: Passive) {
+        let Passive {
+            buff,
+            effect,
+            grouped,
+        } = passive;
+        let slots = self.buffs.add(uid, buff, effect, grouped);
         self.retouch(slots);
     }
     /// The UIDs of the buffs that end here, for a unit whose state machine has stopped. Its HP stays

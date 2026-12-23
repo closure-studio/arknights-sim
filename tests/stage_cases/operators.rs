@@ -281,21 +281,30 @@ fn level_and_favor_round_independently_before_addition() {
 
 #[test]
 fn run_admission_rejects_an_unlocked_talent_that_no_run_executes() {
-    for (id, refusal) in [
+    const HMAU: &str = "char_226_hmau";
+    let mut cut = FIXTURE.clone();
+    let table = std::fs::read(format!("data/{CHARS}")).unwrap();
+    cut[CHARS][HMAU] = serde_json::from_slice::<Value>(&table).unwrap()[HMAU].clone();
+    for (id, [locked, unlocked], refusal) in [
         (
-            RANG,
+            HMAU,
+            [(0, 1), (1, 1)],
             Some(
-                "char_503_rang.talents[0].candidates[0] template airforce_enhance.\
-                 eventToActions.ON_CALCULATE_DAMAGE: require only ON_TAKE_DAMAGE",
+                "char_226_hmau.talents[0].candidates[0] \
+                 PassiveBuffAbility._buffs[0].blackboard: require",
             ),
         ),
-        ("char_501_durin", None),
+        (RANG, [(0, 29), (0, 30)], None),
+        ("char_501_durin", [(0, 29), (0, 30)], None),
     ] {
         let mut i = input(&[id], &[(1, 0, 1)]);
-        i.squad[0].level = 29;
-        run(&FIXTURE, &i, &PREFABS).unwrap();
-        i.squad[0].level = 30;
-        let error = run(&FIXTURE, &i, &PREFABS).err();
+        if id == HMAU {
+            i.operations[0].tile = GridPosition { row: 3, col: 5 };
+        }
+        (i.squad[0].phase, i.squad[0].level) = locked;
+        run(&cut, &i, &PREFABS).unwrap();
+        (i.squad[0].phase, i.squad[0].level) = unlocked;
+        let error = run(&cut, &i, &PREFABS).err();
         match refusal {
             Some(refusal) => assert!(error.unwrap().contains(refusal)),
             None => assert_eq!(error, None),
@@ -341,7 +350,18 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
         serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
     };
     let (table, skills) = (read(CHARS), read(SKILLS));
-    let cases: [(&str, &[&str]); 9] = [
+    let cases: [(&str, &[&str]); 12] = [
+        (RANG, &[""; 2]),
+        (SPOT, &[""; 3]),
+        (
+            BUBBLE,
+            &[
+                "",
+                "",
+                "",
+                "skchr_bubble_2 Torappu.Battle.Abilities.ThreePartChannelingAnimation",
+            ],
+        ),
         ("char_143_ghost", &["profession"; 4]),
         ("char_281_popka", &["profession"; 3]),
         (

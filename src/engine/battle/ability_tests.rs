@@ -8,7 +8,7 @@ use crate::stage::{GridPosition, Input, Member, Operation};
 const SLIME: &str = "enemy_1007_slime";
 const MOCOCK: &str = "enemy_1028_mocock";
 pub(super) const SPOT: &str = "char_284_spot";
-const RANG: &str = "char_503_rang";
+pub(super) const RANG: &str = "char_503_rang";
 const DURIN: &str = "char_501_durin";
 
 /// Card `i + 1` is deployed at the `i`-th entry's frame, tile (row, col) and direction.

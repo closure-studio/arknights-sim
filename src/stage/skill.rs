@@ -112,6 +112,9 @@ pub(super) fn modifiers(changes: &[Change], board: &Blackboard) -> Result<Vec<Mo
     changes.iter().map(modifier).collect()
 }
 
+/// Of a buff with an end.
+pub(super) const LIFETIME: &str = "require at least 42950 raw (10 us)";
+
 impl SkillConfig {
     /// With the buff that follows the effect of each cast, if there is one. An error names the first
     /// field that a battle does not execute.
@@ -173,8 +176,7 @@ impl Template {
             "duration" => key.clone(),
             _ => format!("blackboard[{key}]"),
         };
-        let rule = "require at least 42950 raw (10 us)";
-        require(!buff.is_over(), &field, rule)?;
+        require(!buff.is_over(), &field, LIFETIME)?;
         Ok(buff)
     }
 }

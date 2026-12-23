@@ -98,15 +98,16 @@ impl BattleController {
     /// Character.OnInit 2B6926C attaches the talents of `unit`, which is in its default mode and not
     /// on the field yet, in their order. Each puts its buffs on it with the unit as the source.
     pub(super) fn attach_talents(&mut self, id: InstanceId, unit: &mut Unit, passives: &[Passive]) {
-        for Passive { buff, effect } in passives {
+        for passive in passives {
             let uid = self.next_buff();
-            unit.mount(uid, buff.clone(), *effect);
-            self.record_buff_on(id, uid, Some(id), buff.key.clone());
+            self.record_buff_on(id, uid, Some(id), passive.buff.key.clone());
+            unit.mount(uid, passive.clone());
         }
     }
 
     /// BuffContainer.NewBuff 274D45C. The buff can hold a mode, one that a run executes: its start
-    /// switches to it before its modifiers count (274D708, 274D7A4), and its finish back.
+    /// switches to it before its modifiers count (274D708, 274D7A4), and its finish back. Like any
+    /// `target` that is still an object, an enemy that has died takes it, for the shots it has left.
     pub(super) fn start_buff(
         &mut self,
         target: InstanceId,
@@ -116,13 +117,13 @@ impl BattleController {
     ) -> u32 {
         let uid = self.next_buff();
         self.finish_buffs(target);
-        if let Some(Effect::Mode(mode)) = effect {
-            self.hold_mode(target, mode);
+        if let Some(Effect::Mode(mode)) = &effect {
+            self.hold_mode(target, *mode);
         }
         let key = buff.key.clone();
         let unit = self.unit_mut(target);
         let before = unit.hp;
-        let slots = unit.buffs.add(uid, buff, effect);
+        let slots = unit.buffs.add(uid, buff, effect, true);
         unit.retouch(slots);
         self.record_recovery(target, before);
         self.record_buff_on(target, uid, source, key);
@@ -180,6 +181,12 @@ impl BattleController {
         self.record_buff_off(id, ended.uid);
         self.record_recovery(id, before);
         self.finish_each(id, ended.finished);
+        // Buff._UpdateOverrideMap 2742010, last in MarkFinish.
+        let unit = self.unit_mut(id);
+        let before = unit.hp;
+        let slots = unit.buffs.enable_next();
+        unit.retouch(slots);
+        self.record_recovery(id, before);
         self.die_at_zero(id);
         true
     }

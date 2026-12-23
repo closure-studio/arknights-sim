@@ -1,6 +1,7 @@
-use super::{DamageType, Panel};
+use super::Panel;
 use crate::engine::Fp;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// An attribute that a [`Modifier`] can change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,10 +107,15 @@ impl Buff {
         let times = [Attribute::AttackSpeed, Attribute::BaseAttackTime];
         self.modifiers.iter().any(|m| times.contains(&m.attribute))
     }
+    /// Those that it modifies, in ascending order.
+    fn slots(&self) -> Vec<usize> {
+        let slots = self.modifiers.iter().map(|m| m.attribute.slot());
+        slots.collect::<BTreeSet<_>>().into_iter().collect()
+    }
 }
 
 /// What the template of a buff does while the buff lasts, besides its modifiers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
     /// Nodes.SwitchMode: the unit is in this one of its modes.
     Mode(usize),
@@ -119,6 +125,12 @@ pub(crate) enum Effect {
         arts: bool,
         probability: Fp,
     },
+    /// Nodes.AtkScaleUp 32285D8 after an IfTarget 32E4734: this scales the attack of the unit for a
+    /// hit on a flying target.
+    ScaleOnFlyer(Fp),
+    /// Nodes.CreateBuff 31B13F0 after a VertifyTarget 32F6DDC: a hit on the unit, cancelled or not,
+    /// puts this on whoever it comes from.
+    Counter(Arc<Buff>),
 }
 
 /// A buff on its unit. Its lifetime is what is left of it.
@@ -127,7 +139,12 @@ struct Active {
     uid: u32,
     buff: Buff,
     effect: Option<Effect>,
-    /// Its place in the set of each slot that it modifies, which it leaves when it ends.
+    /// `disableOverride` 0: of the buffs with its key that have this too, only the first acts.
+    grouped: bool,
+    /// Buff.isEnabled +200. Its modifiers, flags and effect count only now, but a buff that waits
+    /// for another one of its key counts down all the same (274CB74).
+    enabled: bool,
+    /// Its place in the set of each slot that it modifies, while it is enabled.
     places: BTreeMap<usize, usize>,
     /// Set by Buff.MarkFinish 274199C, which takes its key, flags and modifiers away. It then waits
     /// for its finish, which updates its attributes once more.
@@ -184,59 +201,66 @@ pub(crate) struct Buffs {
 }
 
 impl Buffs {
-    /// Those that have not ended.
+    fn enabled(&self) -> impl Iterator<Item = &Active> {
+        self.list.iter().filter(|active| active.enabled)
+    }
+    /// Those that act.
     pub fn iter(&self) -> impl Iterator<Item = &Buff> {
-        let active = self.list.iter().filter(|active| !active.ended);
-        active.map(|active| &active.buff)
+        self.enabled().map(|active| &active.buff)
+    }
+    /// What the templates of those that act do, in the order in which they hear of an event: each
+    /// has the default priority, so that of their UIDs.
+    pub fn effects(&self) -> impl Iterator<Item = &Effect> {
+        self.enabled().filter_map(|active| active.effect.as_ref())
     }
     /// The UIDs of those that have not ended, as the list is now. Later changes leave them alone.
     pub fn uids(&self) -> Vec<u32> {
         let active = self.list.iter().filter(|active| !active.ended);
         active.map(|active| active.uid).collect()
     }
-    /// The chances to evade a hit of type `damage`, in the order in which the buffs hear of it:
-    /// each has the default priority, so that of their UIDs.
-    pub fn evasions(&self, damage: DamageType) -> impl Iterator<Item = Fp> {
-        let active = self.list.iter().filter(|active| !active.ended);
-        active.filter_map(move |active| match (active.effect?, damage) {
-            (
-                Effect::Evade {
-                    physical: true,
-                    probability,
-                    ..
-                },
-                DamageType::Physical,
-            )
-            | (
-                Effect::Evade {
-                    arts: true,
-                    probability,
-                    ..
-                },
-                DamageType::Arts,
-            ) => Some(probability),
-            _ => None,
-        })
-    }
     #[must_use]
-    pub fn add(&mut self, uid: u32, buff: Buff, effect: Option<Effect>) -> Vec<usize> {
-        let mut places = BTreeMap::new();
-        for slot in buff.modifiers.iter().map(|m| m.attribute.slot()) {
-            let modifying = self.modifying.entry(slot).or_default();
-            places.entry(slot).or_insert_with(|| modifying.add());
-        }
-        let slots = places.keys().copied().collect();
+    pub fn add(
+        &mut self,
+        uid: u32,
+        buff: Buff,
+        effect: Option<Effect>,
+        grouped: bool,
+    ) -> Vec<usize> {
         self.list.push(Active {
             uid,
             buff,
             effect,
-            places,
+            grouped,
+            enabled: false,
+            places: BTreeMap::new(),
             ended: false,
         });
+        self.enable_next()
+    }
+    /// OverrideGroup._DoUpdateInternal 274CB74 after one was added or has ended: the first buff of
+    /// each key acts, for what is left of it, and one without a group at once (274D788).
+    #[must_use]
+    pub fn enable_next(&mut self) -> Vec<usize> {
+        let waits = |next: &Active| {
+            let mut acting = self.enabled();
+            let leads = |other: &Active| other.grouped && other.buff.key == next.buff.key;
+            let done = next.enabled || next.ended;
+            !(done || next.grouped && acting.any(leads))
+        };
+        let Some(next) = self.list.iter().position(waits) else {
+            return Vec::new();
+        };
+        let active = &mut self.list[next];
+        active.enabled = true;
+        let slots = active.buff.slots();
+        for &slot in &slots {
+            let modifying = self.modifying.entry(slot).or_default();
+            active.places.insert(slot, modifying.add());
+        }
         slots
     }
-    /// Buff.OnDisable 2744318, called by MarkFinish, for the one that has not ended and that `is`
-    /// accepts.
+    /// Buff.MarkFinish 274199C for the first one that has not ended and that `is` accepts, up to
+    /// [`Self::enable_next`]. Only one that acts has an OnDisable 2744318.
     #[must_use]
     pub fn end(&mut self, is: impl Fn(u32, &Buff) -> bool) -> Option<Ended> {
         let found = |active: &Active| !active.ended && is(active.uid, &active.buff);
@@ -245,13 +269,14 @@ impl Buffs {
         let flags = buffs.any(|active| found(active) && !active.buff.flags.is_empty());
         let finished = if flags { self.finish() } else { Vec::new() };
         let active = self.list.iter_mut().find(|active| found(active))?;
-        active.ended = true;
-        for (&slot, &place) in &active.places {
+        (active.enabled, active.ended) = (false, true);
+        let places = std::mem::take(&mut active.places);
+        for (&slot, &place) in &places {
             self.modifying.entry(slot).or_default().remove(place);
         }
         Some(Ended {
             uid: active.uid,
-            slots: active.places.keys().copied().collect(),
+            slots: places.into_keys().collect(),
             finished,
         })
     }
@@ -267,7 +292,7 @@ impl Buffs {
         while let Some(index) = self.list.iter().rposition(|active| active.ended) {
             let active = self.list.remove(index);
             finished.push(Finished {
-                slots: active.places.into_keys().collect(),
+                slots: active.buff.slots(),
                 holds_mode: matches!(active.effect, Some(Effect::Mode(_))),
             });
         }
@@ -287,8 +312,8 @@ impl Buffs {
     /// Attributes._CalculateAttributeValue 26FFE48. The set enumerates its places in ascending order
     /// (8DB4E54-EB8), which shows where scalers are multiplied and truncated.
     pub fn effective(&self, base: Panel, slot: usize) -> Fp {
-        let active = self.list.iter().filter(|active| !active.ended);
-        let placed = active.filter_map(|a| Some((*a.places.get(&slot)?, &a.buff)));
+        let placed = self.list.iter();
+        let placed = placed.filter_map(|a| Some((*a.places.get(&slot)?, &a.buff)));
         let buffs: BTreeMap<_, _> = placed.collect();
         let (zero, one) = (Fp::from(0), Fp::from(1));
         let (mut addition, mut multiplier, mut last, mut scale) = (zero, one, zero, one);

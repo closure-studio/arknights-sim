@@ -279,14 +279,17 @@ fn a_module_part_that_no_run_supports_is_refused_by_its_path() {
     let path = format!("{level}.attributeBlackboard[move_speed]");
     rejected(&cut, &croissant(0, Some((BOOTS, 1))), &path);
 
-    // Both parts of Specter's second level have a prefab.
-    let mut m = croissant(0, Some(("uniequip_002_ghost", 2)));
-    m.character = SPECTER.into();
-    let error = parameters(&MIRROR, &m).unwrap_err();
-    assert!(
-        error.contains("uniequip_002_ghost.phases[1].parts[0].resKey: "),
-        "{error}"
-    );
+    // Both parts of Specter's second level have a prefab, and so has the trait of Bubble.
+    for (character, module, level) in [
+        (SPECTER, "uniequip_002_ghost", 2),
+        ("char_381_bubble", "uniequip_002_bubble", 1),
+    ] {
+        let mut m = croissant(0, Some((module, level)));
+        (m.character, m.level) = (character.into(), 70);
+        let error = parameters(&MIRROR, &m).unwrap_err();
+        let path = format!("{module}.phases[{}].parts[0].resKey: ", level - 1);
+        assert!(error.contains(&path), "{error}");
+    }
 }
 
 #[test]
