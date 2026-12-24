@@ -133,8 +133,8 @@ pub(in crate::stage) const PUSH: &str = "knockback[relative]";
 
 /// A BuffData that a hit puts on its target.
 pub(in crate::stage) enum HitPrefab {
-    /// That of [`PUSH`].
-    Push,
+    /// One of [`PUSH`].
+    Push(BuffData),
     Lasting(Template),
 }
 
@@ -487,7 +487,7 @@ fn hit_buff(d: &Slot<'_, '_>, class: Class) -> std::result::Result<HitPrefab, Pr
             return Err(("attributes.attributeModifiers", "require none on a push"));
         }
         d.unset(&["blackboard", PRIORITY])?;
-        return Ok(HitPrefab::Push);
+        return Ok(HitPrefab::Push(buff));
     }
     let rule = "require empty, or knockback[relative] on a MeleeAttack";
     d.text("templateKey", "empty", rule)?;

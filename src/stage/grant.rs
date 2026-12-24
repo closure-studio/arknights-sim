@@ -27,6 +27,9 @@ enum Rank {
     Grouped(Fp),
     /// `disableOverride`: it is in no group.
     Alone,
+    /// A push. It is over before it could join a group (274D72C-AC), but its end lets the group with
+    /// its key decide again who acts (2741AD8, 27420A4), which a run does not execute.
+    Push,
 }
 
 /// A buff that an operator can give in a battle.
@@ -49,6 +52,16 @@ impl Grant {
             independent: false,
             holder: Holder::Own,
             rank: Rank::Skill,
+            source,
+        }
+    }
+
+    pub fn push(key: &str, source: String) -> Self {
+        Self {
+            key: key.into(),
+            independent: false,
+            holder: Holder::Enemies,
+            rank: Rank::Push,
             source,
         }
     }
@@ -110,6 +123,8 @@ impl Grants {
                     (Rank::Skill, _) | (_, Rank::Skill) => {
                         "require another key than the skill of the operator"
                     }
+                    (Rank::Push, Rank::Push) => continue,
+                    (Rank::Push, _) | (_, Rank::Push) => "require another key than a push",
                     (Rank::Grouped(_), Rank::Grouped(_))
                         if known.independent != grant.independent
                             || known.independent && *other != m.card =>

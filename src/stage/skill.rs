@@ -92,7 +92,7 @@ const OVERRIDES: [&str; 3] = [
 type Result<T> = std::result::Result<T, Broken>;
 
 /// What each hit of a skill puts on its target, in this order, with its `independentCharacterSource`.
-pub(super) type Hits = Vec<(HitBuff, bool)>;
+pub(super) type Hits = Vec<(HitBuff, String, bool)>;
 
 fn require(passes: bool, field: &str, rule: &'static str) -> Result<()> {
     passes.then_some(()).ok_or_else(|| (field.into(), rule))
@@ -172,16 +172,19 @@ impl SkillConfig {
                 }
                 SkillKind::Attack(attack) => {
                     let cast = SkillCast::attack(skill, key, attack)?;
-                    let hit = |hit: &HitPrefab| match hit {
-                        HitPrefab::Push => Ok((HitBuff::Push(force(board)?), false)),
-                        HitPrefab::Lasting(template) => {
-                            let hit = HitBuff::Lasting {
-                                buff: template.with(board)?,
-                                effect: None,
-                                attached: false,
-                            };
-                            Ok((hit, template.buff.independent))
-                        }
+                    let hit = |hit: &HitPrefab| {
+                        let (hit, data) = match hit {
+                            HitPrefab::Push(data) => (HitBuff::Push(force(board)?), data),
+                            HitPrefab::Lasting(template) => {
+                                let hit = HitBuff::Lasting {
+                                    buff: template.with(board)?,
+                                    effect: None,
+                                    attached: false,
+                                };
+                                (hit, &template.buff)
+                            }
+                        };
+                        Ok((hit, data.key.clone(), data.independent))
                     };
                     hits = attack.buffs.iter().map(hit).collect::<Result<_>>()?;
                     cast
@@ -275,7 +278,7 @@ impl SkillCast {
         require(skill.skill_type == kind_of, &kind(skill), rule)?;
         let read = |key: &str| {
             attack.buffs.iter().any(|hit| match hit {
-                HitPrefab::Push => FORCE.eq_ignore_ascii_case(key),
+                HitPrefab::Push(_) => FORCE.eq_ignore_ascii_case(key),
                 HitPrefab::Lasting(Template { buff, duration, .. }) => {
                     let mut keys = buff.modifiers.iter().filter_map(|change| change.key);
                     duration.eq_ignore_ascii_case(key) || keys.any(|k| k.eq_ignore_ascii_case(key))

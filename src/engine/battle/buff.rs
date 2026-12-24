@@ -1,6 +1,6 @@
 use super::BattleController;
 use crate::engine::{Buff, Fp, InstanceId, ObjectPtr, Panel};
-use crate::entity::{Cancel, Effect, Endure, Finished, Reach, Unit};
+use crate::entity::{Cancel, Effect, Endure, Reach, Unit};
 use crate::stage::{ActiveTalent, Among, Aura, Passive, Run};
 use crate::trace::{Event, token};
 use std::fmt;
@@ -46,8 +46,8 @@ impl BattleController {
     /// # Errors
     ///
     /// Nothing changes if
-    /// - the key is not one word, or `target` has a buff with that key, or the squad can give it to
-    ///   such a unit: how native buffs of one key stack depends on their type and priority;
+    /// - the key is not one word without `^`, or `target` has a buff with that key, or the squad can
+    ///   give it to such a unit: how native buffs of one key stack depends on their type and priority;
     /// - the lifetime is below 42950 raw, which native takes for zero (273E870);
     /// - it changes the attack speed or the base attack time of a unit whose attack has an end
     ///   animation, which could then start before the event of the attack.
@@ -69,6 +69,11 @@ impl BattleController {
             (!self.is_enemy(target)).then(|| &run.squad[self.character(target).card].member);
         let refusal = if token(&buff.key).is_none() {
             Some(("key", "require one word without control characters"))
+        } else if buff.key.contains('^') {
+            Some((
+                "key",
+                "require no ^, behind which native puts the card of a source",
+            ))
         } else if unit.buffs.iter().any(|b| b.key == buff.key) {
             Some(("key", "require a key that no buff of the target has"))
         } else if run.gives(member.map(|m| m.card), &buff.key) {
@@ -172,7 +177,7 @@ impl BattleController {
     /// Puts `passive` on `unit`, which is not on the field yet, with the unit as the source.
     pub(super) fn attach(&mut self, id: InstanceId, unit: &mut Unit, passive: &Passive) -> u32 {
         let uid = self.next_buff();
-        self.record_buff_on(id, uid, Some(id), passive.buff.key.clone());
+        self.record(self.buff_on(id, uid, Some(id), passive.buff.key.clone()));
         unit.mount(uid, passive.clone());
         uid
     }
@@ -194,7 +199,7 @@ impl BattleController {
                 operator.unit.mount(uid, passive.clone());
                 let granted = (index, own, BuffId { target: id, uid });
                 operator.granted.push(granted);
-                self.record_buff_on(id, uid, Some(id), passive.buff.key.clone());
+                self.record(self.buff_on(id, uid, Some(id), passive.buff.key.clone()));
             }
         }
     }
@@ -301,10 +306,11 @@ impl BattleController {
     /// `by` ends (94-p56c #1597955-77).
     ///
     /// `_skipModifierEvent` takes the heal past every event of ApplyModifier (27AA080-90): HEAL_FREE
-    /// does not cancel it, and no buff finishes for it but for its own NewBuff (274D540). The two
-    /// events that remain, 275F0A8 and 275F9B0, finish some only after an action, which none has.
+    /// does not cancel it, and no buff finishes for it. The two events that remain, 275F0A8 and
+    /// 275F9B0, finish some only after an action, which none has. NewBuff finds none to finish: they
+    /// have done so before the HP was written, in the event of the hit (27AA09C) or in
+    /// [`Self::retouch`].
     pub(super) fn endure(&mut self, id: InstanceId, by: u32, next: &Endure) {
-        self.finish_buffs(id);
         let unit = self.unit(id);
         let (before, heal) = (unit.hp, unit.max_hp() * next.heal);
         let cancelled = heal.near(Fp::from(0)).then_some(Cancel::None);
@@ -342,30 +348,56 @@ impl BattleController {
         if let Some(Effect::Mode(mode)) = &effect {
             self.hold_mode(target, *mode);
         }
-        let key = buff.key.clone();
-        let unit = self.unit_mut(target);
-        let before = unit.hp;
-        let slots = unit.buffs.add(uid, buff, effect, grouped);
-        unit.retouch(slots);
-        self.record_recovery(target, before);
-        self.record_buff_on(target, uid, source, key);
-        self.settle_zero(target, None);
+        let on = self.buff_on(target, uid, source, buff.key.clone());
+        let slots = self.unit_mut(target).buffs.add(uid, buff, effect, grouped);
+        self.retouch(target, slots, Some(on));
         uid
     }
 
-    fn record_buff_on(
-        &mut self,
-        id: InstanceId,
-        buff: u32,
-        source: Option<InstanceId>,
-        key: String,
-    ) {
-        self.record(Event::BuffOn {
+    fn buff_on(&self, id: InstanceId, buff: u32, source: Option<InstanceId>, key: String) -> Event {
+        Event::BuffOn {
             uid: self.instance_uid(id),
             buff,
             source: source.map_or(0, |id| self.instance_uid(id)),
             key,
-        });
+        }
+    }
+
+    /// Updates `slots` of `id`, those that a change of its buffs returns, in ascending order, once
+    /// their sets are complete. Attributes.AddModifier 26FD770-A0 and RemoveModifier 26FF128-58 mark
+    /// one and call Entity.OnAttributeDirty 27C383C before they mark the next, so all that a change of
+    /// the maximum HP brings about, a death or a buff that averts it, sees the old value of every later
+    /// slot. SetHpInternal lets the ended buffs finish before it writes no HP (276BC5C, 27BD9DC).
+    ///
+    /// `on` is the row of a buff that starts so, which comes as NewBuff returns. Before a death it comes
+    /// earlier, as the row of its end needs it.
+    fn retouch(&mut self, id: InstanceId, slots: Vec<usize>, mut on: Option<Event>) {
+        let mut before = self.unit(id).hp;
+        for slot in slots {
+            let Some(hp) = self.unit_mut(id).update(slot) else {
+                continue;
+            };
+            let lethal = self.unit(id).has_hp() && hp.at_most(Fp::from(0));
+            if lethal {
+                self.finish_buffs(id);
+                before = self.unit(id).hp;
+            }
+            self.unit_mut(id).set_hp(hp);
+            if lethal {
+                self.record_recovery(id, before);
+                if self.unit(id).hp == Fp::from(0) {
+                    on.take().into_iter().for_each(|on| self.record(on));
+                }
+                self.settle_zero(id, None);
+                if !self.on_field(id) {
+                    return;
+                }
+                before = self.unit(id).hp;
+            }
+            self.unit_mut(id).retime_recovery();
+        }
+        self.record_recovery(id, before);
+        on.into_iter().for_each(|on| self.record(on));
     }
 
     /// The action SwitchMode (31D7184) of the template switch_mode.
@@ -390,26 +422,29 @@ impl BattleController {
     /// through the exit.
     pub fn remove_buff_by_key(&mut self, target: InstanceId, key: &str) -> bool {
         self.require_on_field("remove_buff_by_key", target);
-        self.end_buff_if(target, |_, buff| buff.key == key)
+        // RemoveBuffs 274EAF8 walks over the list.
+        self.unit_mut(target).buffs.walk();
+        let ended = self.end_buff_if(target, |_, buff| buff.key == key);
+        self.unit_mut(target).buffs.walk_over();
+        ended
     }
 
+    /// Buff.MarkFinish 274199C for the first buff that has not ended and that `is` accepts.
     fn end_buff_if(&mut self, id: InstanceId, is: impl Fn(u32, &Buff) -> bool) -> bool {
-        let unit = self.unit_mut(id);
-        let before = unit.hp;
-        let Some(ended) = unit.buffs.end(is) else {
+        let Some(ending) = self.unit_mut(id).buffs.end(is) else {
             return false;
         };
-        unit.retouch(ended.slots);
-        self.record_buff_off(id, ended.uid);
-        self.record_recovery(id, before);
-        self.finish_each(id, ended.finished);
-        // Buff._UpdateOverrideMap 2742010, last in MarkFinish.
-        let unit = self.unit_mut(id);
-        let before = unit.hp;
-        let slots = unit.buffs.enable_next();
-        unit.retouch(slots);
-        self.record_recovery(id, before);
-        self.settle_zero(id, None);
+        self.record_buff_off(id, ending.uid);
+        self.retouch(id, ending.slots, None);
+        if ending.flagged {
+            // OnAbnormalFlagDirty 276CFB8 from 26FF17C.
+            self.finish_buffs(id);
+        }
+        let buffs = &mut self.unit_mut(id).buffs;
+        buffs.ended(ending.uid);
+        // Buff._UpdateOverrideMap 2742010.
+        let slots = buffs.enable_next();
+        self.retouch(id, slots, None);
         true
     }
 
@@ -427,30 +462,28 @@ impl BattleController {
         let dt = self.delta_play_time_fp();
         // No unit has another resistance than this one, which its range keeps from zero (2744980).
         let share = Fp::from_raw(self.unit(id).panel.0[Panel::ONE_MINUS_STATUS_RESISTANCE]);
+        self.unit_mut(id).buffs.walk();
         for buff in self.unit(id).buffs.uids() {
             if self.unit_mut(id).buffs.tick(buff, dt, dt / share) {
                 self.end_buff_if(id, |active, _| active == buff);
             }
         }
+        self.unit_mut(id).buffs.walk_over();
     }
 
     /// Finishes the buffs of `id` that have ended. Every event for which the container of a unit
     /// calls _CheckFinishedBuffs without an action of a buff comes here; docs/STAGE.md lists them.
+    /// The finish of one can bring a buff, before whose allocation the others finish.
     pub(in crate::engine) fn finish_buffs(&mut self, id: InstanceId) {
-        let finished = self.unit_mut(id).buffs.finish();
-        self.finish_each(id, finished);
-    }
-
-    /// The OnFinish 2744500 of each: its action, then its attributes once more.
-    fn finish_each(&mut self, id: InstanceId, finished: Vec<Finished>) {
-        let before = self.unit(id).hp;
-        for buff in finished {
-            if buff.holds_mode {
+        for buff in self.unit(id).buffs.sweep() {
+            let Some(finished) = self.unit_mut(id).buffs.finish(buff) else {
+                continue;
+            };
+            if finished.holds_mode {
                 self.hold_mode(id, self.unit(id).default_mode);
             }
-            self.unit_mut(id).retouch(buff.slots);
+            self.retouch(id, finished.slots, None);
         }
-        self.record_recovery(id, before);
     }
 
     /// Entity.OnFinish 27C03AC-C0, once the state machine has stopped and before the block ends.
@@ -461,9 +494,11 @@ impl BattleController {
     /// This walk leaves the groups alone (275A53C, 2741AC0): one that waits for another of its key
     /// ends in its turn and never acts.
     pub(super) fn clear_buffs(&mut self, id: InstanceId) {
-        for (buff, held_mode) in self.unit_mut(id).clear_buffs() {
-            self.record_buff_off(id, buff);
-            if held_mode {
+        for buff in self.unit_mut(id).clear_buffs() {
+            if !buff.ending {
+                self.record_buff_off(id, buff.uid);
+            }
+            if buff.held_mode {
                 self.hold_mode(id, self.unit(id).default_mode);
             }
         }

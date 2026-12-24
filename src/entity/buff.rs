@@ -164,9 +164,24 @@ struct Active {
     enabled: bool,
     /// Its place in the set of each slot that it modifies, while it is enabled.
     places: BTreeMap<usize, usize>,
-    /// Set by Buff.MarkFinish 274199C, which takes its key, flags and modifiers away. It then waits
-    /// for its finish, which updates its attributes once more.
-    ended: bool,
+    life: Life,
+}
+
+/// Buff.MarkFinish 274199C disables a buff first, which takes its key, flags and modifiers away and
+/// updates its attributes (2741AA4), and marks it as finished only then (+1FA, 2741AAC). What the
+/// update of the HP brings about therefore finds a buff that neither acts nor has ended.
+#[derive(Clone, Copy, PartialEq)]
+enum Life {
+    Lasting,
+    Ending,
+    /// It waits for its finish, which updates its attributes once more.
+    Ended,
+}
+
+impl Active {
+    fn holds_mode(&self) -> bool {
+        matches!(self.effect, Some(Effect::Mode(_)))
+    }
 }
 
 /// The places of the buffs that modify one attribute, which has a HashSet of them (cs 219337).
@@ -194,31 +209,48 @@ impl Modifying {
     }
 }
 
-/// A buff that has left the list: the slots that `Unit::retouch` still has to update, after the
-/// unit is back in its default mode if the buff held another one.
+/// A buff that has left the list: the slots that still have to be updated, after the unit is back in
+/// its default mode if the buff held another one.
 pub(crate) struct Finished {
     pub slots: Vec<usize>,
     pub holds_mode: bool,
 }
 
-/// A buff that has just ended and waits for its finish.
-pub(crate) struct Ended {
+/// A buff that begins to end.
+pub(crate) struct Ending {
     pub uid: u32,
     pub slots: Vec<usize>,
-    /// Those that its flags have finished (26FF17C, 276CFB8), after its own update.
-    pub finished: Vec<Finished>,
+    pub flagged: bool,
 }
 
-/// The buffs of one unit. A change returns the slots that `Unit::retouch` then has to update.
+/// A buff that goes with its unit.
+pub(crate) struct Cleared {
+    pub uid: u32,
+    /// Its end has begun, so its row is there.
+    pub ending: bool,
+    pub held_mode: bool,
+}
+
+/// The buffs of one unit. A change returns the slots that have to be updated then.
 #[derive(Clone, Default)]
 pub(crate) struct Buffs {
     /// In the order of their UIDs.
     list: Vec<Active>,
     /// By slot.
     modifying: BTreeMap<usize, Modifying>,
+    /// The last UID in the copy that a walk over the list has made. A walk within it goes over the
+    /// same copy (8C9C594), in which a buff that has come since is missing.
+    walked: Option<u32>,
 }
 
 impl Buffs {
+    /// Begins a walk over the buffs that are there now.
+    pub fn walk(&mut self) {
+        self.walked = self.list.last().map(|active| active.uid);
+    }
+    pub fn walk_over(&mut self) {
+        self.walked = None;
+    }
     fn enabled(&self) -> impl Iterator<Item = &Active> {
         self.list.iter().filter(|active| active.enabled)
     }
@@ -240,8 +272,8 @@ impl Buffs {
     }
     /// The UIDs of those that have not ended, as the list is now. Later changes leave them alone.
     pub fn uids(&self) -> Vec<u32> {
-        let active = self.list.iter().filter(|active| !active.ended);
-        active.map(|active| active.uid).collect()
+        let lasting = self.list.iter().filter(|a| a.life == Life::Lasting);
+        lasting.map(|active| active.uid).collect()
     }
     #[must_use]
     pub fn add(
@@ -260,7 +292,7 @@ impl Buffs {
             grouped,
             enabled: false,
             places: BTreeMap::new(),
-            ended: false,
+            life: Life::Lasting,
         };
         self.list.insert(place, active);
         self.enable_next()
@@ -272,7 +304,7 @@ impl Buffs {
         let waits = |next: &Active| {
             let mut acting = self.enabled();
             let leads = |other: &Active| other.grouped && other.buff.key == next.buff.key;
-            let done = next.enabled || next.ended;
+            let done = next.enabled || next.life != Life::Lasting;
             !(done || next.grouped && acting.any(leads))
         };
         let Some(next) = self.list.iter().position(waits) else {
@@ -287,58 +319,71 @@ impl Buffs {
         }
         slots
     }
-    /// Buff.MarkFinish 274199C for the first one that has not ended and that `is` accepts, up to
-    /// [`Self::enable_next`]. Only one that acts has an OnDisable 2744318.
+    /// The first half of Buff.MarkFinish 274199C, up to 2741AA4, for the first one that has not ended
+    /// and that `is` accepts. Only one that acts has an OnDisable 2744318.
     #[must_use]
-    pub fn end(&mut self, is: impl Fn(u32, &Buff) -> bool) -> Option<Ended> {
-        let found = |active: &Active| !active.ended && is(active.uid, &active.buff);
-        // This one counts as ended only after its flags have finished the others (2741AAC).
-        let mut buffs = self.list.iter();
-        let flags = buffs.any(|active| found(active) && !active.buff.flags.is_empty());
-        let finished = if flags { self.finish() } else { Vec::new() };
-        let active = self.list.iter_mut().find(|active| found(active))?;
-        (active.enabled, active.ended) = (false, true);
+    pub fn end(&mut self, is: impl Fn(u32, &Buff) -> bool) -> Option<Ending> {
+        let found =
+            |active: &&mut Active| active.life == Life::Lasting && is(active.uid, &active.buff);
+        let active = self.list.iter_mut().find(found)?;
+        (active.enabled, active.life) = (false, Life::Ending);
         let places = std::mem::take(&mut active.places);
         for (&slot, &place) in &places {
             self.modifying.entry(slot).or_default().remove(place);
         }
-        Some(Ended {
+        Some(Ending {
             uid: active.uid,
             slots: places.into_keys().collect(),
-            finished,
+            flagged: !active.buff.flags.is_empty(),
         })
     }
-    /// BuffContainer._CheckFinishedBuffs 274D7E4, from the last buff to the first (8C9C8FC). The
-    /// OnFinish of each, 2744500, runs its action and calls RemoveModifier again (27445D8), which
-    /// finds nothing in the sets and updates the attributes all the same (26FF118-58).
-    ///
-    /// It cannot kill: whatever else changes the HP comes after a finish, so the ratio of the
-    /// maximum finds the HP that it has left itself, and takes 1 raw at most.
-    #[must_use]
-    pub fn finish(&mut self) -> Vec<Finished> {
-        let mut finished = Vec::new();
-        while let Some(index) = self.list.iter().rposition(|active| active.ended) {
-            let active = self.list.remove(index);
-            finished.push(Finished {
-                slots: active.buff.slots(),
-                holds_mode: matches!(active.effect, Some(Effect::Mode(_))),
-            });
+    /// The second half, from 2741AAC up to [`Self::enable_next`]. The unit may have died since.
+    pub fn ended(&mut self, uid: u32) {
+        if let Some(active) = self.list.iter_mut().find(|active| active.uid == uid) {
+            active.life = Life::Ended;
         }
-        finished
     }
-    /// BuffContainer.Clear 275A30C: takes them all off. Returns the UIDs of those that had not ended,
-    /// each with whether it held a mode.
-    pub fn clear(&mut self) -> Vec<(u32, bool)> {
-        let active = std::mem::take(self).list.into_iter().filter(|a| !a.ended);
-        let holds = |active: &Active| matches!(active.effect, Some(Effect::Mode(_)));
-        active.map(|active| (active.uid, holds(&active))).collect()
+    /// The UIDs that BuffContainer._CheckFinishedBuffs 274D7E4 goes over, from the last buff to the
+    /// first (8C9C8FC), or none if no buff waits for its finish.
+    pub fn sweep(&self) -> Vec<u32> {
+        if self.list.iter().any(|active| active.life == Life::Ended) {
+            self.list.iter().rev().map(|active| active.uid).collect()
+        } else {
+            Vec::new()
+        }
+    }
+    /// Takes this one off the list, if it has ended. Its OnFinish 2744500 runs its action and calls
+    /// RemoveModifier again (27445D8), which finds nothing in the sets and updates the attributes all
+    /// the same (26FF118-58).
+    pub fn finish(&mut self, uid: u32) -> Option<Finished> {
+        let ended = |active: &Active| active.uid == uid && active.life == Life::Ended;
+        let active = self.list.remove(self.list.iter().position(ended)?);
+        Some(Finished {
+            slots: active.buff.slots(),
+            holds_mode: active.holds_mode(),
+        })
+    }
+    /// BuffContainer.Clear 275A30C: takes them all off. Returns those that had not ended, but for any
+    /// that has come since the unit began to walk over its buffs, whose end nothing marks.
+    pub fn clear(&mut self) -> Vec<Cleared> {
+        let Self { list, walked, .. } = std::mem::take(self);
+        let known = |active: &&Active| walked.is_none_or(|last| active.uid <= last);
+        let list = list.iter().filter(known);
+        list.filter(|active| active.life != Life::Ended)
+            .map(|active| Cleared {
+                uid: active.uid,
+                ending: active.life == Life::Ending,
+                held_mode: active.holds_mode(),
+            })
+            .collect()
     }
     /// Buff.OnTick 2744640: whether the lifetime of this one is over now. One that has ended, or is
     /// gone, does nothing. A status counts down by `resisted` instead of `dt`: `statusResistable`
     /// AUTOMATIC holds for STUNNED (274A910, 27448A0).
     pub fn tick(&mut self, uid: u32, dt: Fp, resisted: Fp) -> bool {
         let mut buffs = self.list.iter_mut();
-        let Some(active) = buffs.find(|active| active.uid == uid && !active.ended) else {
+        let Some(active) = buffs.find(|active| active.uid == uid && active.life == Life::Lasting)
+        else {
             return false;
         };
         let status = active.buff.flags.contains(&Flag::Stunned);

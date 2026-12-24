@@ -1233,7 +1233,7 @@ impl PrefabData {
         let attack = attack.expect("a loaded skill that attacks has its prefab");
         self.check_plays(key, &[&attack.basic])?;
         let (graphic, ..) = self.stand(key)?;
-        let buffs = buffs.into_iter().map(|(hit, _)| hit).collect();
+        let buffs = buffs.into_iter().map(|(hit, ..)| hit).collect();
         let data = self.ability(key, graphic, skill, &attack.basic, scale, &buffs)?;
         self.check_end_key(key, skill, &attack.basic)?;
         let ability = AbilityId(combat.abilities.len());

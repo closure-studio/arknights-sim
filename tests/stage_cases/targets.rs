@@ -412,6 +412,27 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
     }
 }
 
+/// The end of a push updates the group with its key (2741AD8), so that no buff that lasts may have it.
+#[test]
+fn a_buff_of_a_hit_may_not_have_the_key_of_a_push() {
+    let load = |index: usize, key: &str| {
+        let path = format!("_activeBuffs.{index}.buffKey");
+        let (_root, prefabs) = prefab_with(S2, MELEE, &path, json!(key));
+        let run = Run::load(&MIRROR, ID, &prefabs, &skilled(&[(CROISSANT, 1)]));
+        run.err().map(|e| e.to_string())
+    };
+    assert_eq!(load(1, "moeshd_s_3"), None);
+    for (index, key) in [(1, "moeshd_s_2"), (0, "stun")] {
+        let source = format!("{CROISSANT}.{S2} level 1");
+        let expected = format!("buff {key}: require another key than a push");
+        let error = load(index, key).unwrap();
+        assert!(
+            error.contains(&source) && error.contains(&expected),
+            "{error}"
+        );
+    }
+}
+
 /// B3 of review 1, for the buffs that a hit and a common ability put on.
 #[test]
 fn the_buff_of_a_hit_and_of_a_common_ability_need_a_template_without_actions() {

@@ -2,11 +2,12 @@ use super::ability_tests::{RANG, SPOT, input};
 use super::buff_tests::{buff, flagged, run_for, stunning};
 use super::side_tests::{DATA, advance_until, start};
 use super::*;
-use crate::engine::{Buff, Flag, InstanceId, TickEvent};
-use crate::entity::{DamageType, Effect};
+use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, TickEvent};
+use crate::entity::{DamageType, Effect, Endure};
 use crate::stage::{GridPosition, Input, Member, Module, Operation, Passive};
-use crate::trace::Event;
-use std::collections::BTreeSet;
+use crate::trace::{Event, Record};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// What reached Spot in 55-a battle 3 until F1764, by frame: the draw before it, whether it missed,
 /// and his HP after it. His heals, which give him `spot_t_1` at their impact, are the rows whose HP
@@ -464,6 +465,157 @@ fn the_finish_before_a_new_buff_numbers_its_buffs_first() {
     assert_eq!(started, keys);
 }
 
+/// Croissant in mode 1 by a buff whose end leaves her HP within the tolerance, and what follows it.
+fn end_of_a_mode(kept: bool) -> (BattleController, InstanceId, Vec<String>) {
+    let (mut b, croissant, _) = neighbours();
+    if kept {
+        let next = Endure {
+            heal: Fp::from(1),
+            buff: Arc::new(buff("next", &[])),
+        };
+        b.start_buff(
+            croissant,
+            None,
+            buff("kept", &[]),
+            Some(Effect::Endure(next)),
+        );
+    }
+    let larger = buff("mode", &[(Attribute::MaxHp, Op::Multiplier, 99.)]);
+    b.start_buff(croissant, None, larger, Some(Effect::Mode(1)));
+    b.unit_mut(croissant).hp = Fp::from_raw(50000);
+    let from = b.trace().unwrap().len();
+    assert!(b.remove_buff_by_key(croissant, "mode"));
+    let uid = b.instance_uid(croissant);
+    let mut keys = BTreeMap::new();
+    let mut rows = Vec::new();
+    for (i, r) in b.trace().unwrap().iter().enumerate() {
+        let row = match &r.event {
+            Event::BuffOn {
+                uid: on, buff, key, ..
+            } if *on == uid => {
+                keys.insert(*buff, key.clone());
+                format!("on {key}")
+            }
+            Event::BuffOff { uid: on, buff } if *on == uid => format!("off {}", keys[buff]),
+            Event::HpZero { .. } => "zero".into(),
+            Event::Die { .. } => "die".into(),
+            _ => continue,
+        };
+        if i >= from {
+            rows.push(row);
+        }
+    }
+    (b, croissant, rows)
+}
+
+/// A buff that holds a mode still holds it in all that its end brings about (2741AA4-AAC): its switch
+/// back comes with its finish, which numbers the buffs of the default mode after that of the attempt.
+#[test]
+fn a_mode_outlasts_the_attempt_that_the_end_of_its_buff_brings() {
+    let (mut b, croissant, rows) = end_of_a_mode(true);
+    assert_eq!(rows, ["off mode", "on next", "off kept"]);
+    assert_eq!(b.unit(croissant).mode, 1);
+    let started = started(&mut b, |b| b.finish_buffs(croissant));
+    let last = b.trace().unwrap().iter().filter_map(|r| match &r.event {
+        Event::BuffOn { buff, key, .. } if key == "next" => Some(*buff),
+        _ => None,
+    });
+    let next = last.last().unwrap();
+    assert_eq!(started, [(next + 1, "moeshd_t_1[self]".into())]);
+    assert_eq!(b.unit(croissant).mode, 0);
+}
+
+/// Without one that averts it, Clear finishes the buff in its turn (275A540, 275AAE4), once the state
+/// machine has stopped, and its second mark is no row. The rest is as in the withdrawal of 93-p56b
+/// battle 4 #1718125-68.
+#[test]
+fn a_mode_goes_back_only_with_the_buffs_of_a_unit_that_its_end_kills() {
+    let (_, _, rows) = end_of_a_mode(false);
+    let expected = [
+        "off mode",
+        "zero",
+        "die",
+        "on moeshd_t_1[self]",
+        "off moeshd_t_1[self]",
+    ];
+    assert_eq!(rows, expected);
+}
+
+/// OnBeforeTrySetHpZero finishes the other buffs that have ended (276BC5C) before the HP is written
+/// (27BD9DC). Their second update after it would take from the 1 HP, which the heal of the shipped
+/// buff hides.
+#[test]
+fn the_ended_buffs_finish_before_the_attempt_writes_the_hp() {
+    let (mut b, croissant, _) = neighbours();
+    let next = Endure {
+        heal: Fp::from(0),
+        buff: Arc::new(buff("next", &[])),
+    };
+    b.start_buff(
+        croissant,
+        None,
+        buff("kept", &[]),
+        Some(Effect::Endure(next)),
+    );
+    let larger = |key| buff(key, &[(Attribute::MaxHp, Op::Addition, 1e9)]);
+    b.add_buff(croissant, None, larger("first")).unwrap();
+    b.add_buff(croissant, None, larger("second")).unwrap();
+    assert!(b.remove_buff_by_key(croissant, "second"));
+    b.unit_mut(croissant).hp = Fp::from_raw(50000);
+    assert!(b.remove_buff_by_key(croissant, "first"));
+    let unit = b.unit(croissant);
+    assert!(unit.buffs.iter().any(|buff| buff.key == "next"));
+    assert_eq!(unit.hp, Fp::from(1));
+    let max = unit.max_hp();
+    assert_ne!(unit.hp / max * max, unit.hp);
+}
+
+/// A walk within another one goes over the same copy of the list (8C9C594, 8C9C9D4). So Clear marks
+/// no end for a buff that has come since its unit began to count its buffs down: here that of an
+/// attempt without a heal. No capture has one, but #1718166 shows the same of a buff of the walk of
+/// Clear itself.
+#[test]
+fn a_death_within_the_walk_over_the_buffs_ends_none_that_came_in_it() {
+    let (mut b, croissant, _) = neighbours();
+    let next = Endure {
+        heal: Fp::from(0),
+        buff: Arc::new(buff("next", &[])),
+    };
+    b.start_buff(
+        croissant,
+        None,
+        buff("kept", &[]),
+        Some(Effect::Endure(next)),
+    );
+    for key in ["first", "second"] {
+        let larger = Buff {
+            lifetime: Some(Fp::from(1)),
+            ..buff(key, &[(Attribute::MaxHp, Op::Addition, 1e9)])
+        };
+        b.add_buff(croissant, None, larger).unwrap();
+    }
+    // Both ends leave less than the tolerance: that of this HP, and that of the 1 HP after it.
+    b.unit_mut(croissant).hp = Fp::from_raw(50000);
+    let ends = |mut b: BattleController, act: &dyn Fn(&mut BattleController)| {
+        let from = b.trace().unwrap().len();
+        let next = started(&mut b, act);
+        assert_eq!(next[0].1, "next");
+        let rows = &b.trace().unwrap()[from..];
+        assert!(rows.iter().any(|r| matches!(r.event, Event::HpZero { .. })));
+        let off = |r: &&Record| matches!(r.event, Event::BuffOff { buff, .. } if buff == next[0].0);
+        rows.iter().filter(off).count()
+    };
+    let by_key = |b: &mut BattleController| {
+        assert!(b.remove_buff_by_key(croissant, "first"));
+        assert!(b.remove_buff_by_key(croissant, "second"));
+    };
+    assert_eq!(ends(b.clone(), &by_key), 1);
+    for _ in 0..30 {
+        b.tick_buffs(croissant);
+    }
+    assert_eq!(ends(b, &|b| b.tick_buffs(croissant)), 0);
+}
+
 /// The buffs of the talents of a mode come by NewBuff too.
 #[test]
 fn a_talent_of_the_new_mode_finishes_the_ended_buffs() {
@@ -471,7 +623,7 @@ fn a_talent_of_the_new_mode_finishes_the_ended_buffs() {
     let ended = b.add_buff(croissant, None, buff("ended", &[])).unwrap();
     assert!(b.remove_buff(ended));
     assert!(b.switch_mode(croissant, 1).unwrap());
-    assert!(b.unit_mut(croissant).buffs.finish().is_empty());
+    assert!(b.unit(croissant).buffs.sweep().is_empty());
 }
 
 /// What the squad can still give to such a unit is refused before it comes: natively the priority
@@ -488,6 +640,7 @@ fn a_key_that_the_squad_can_give_to_the_unit_is_refused() {
     for member in &mut input.squad {
         member.phase = 1;
     }
+    (input.squad[0].skill, input.squad[0].skill_level) = (1, 1);
     let specter = &mut input.squad[2];
     (specter.phase, specter.level) = (2, 50);
     let id = "uniequip_002_ghost".into();
@@ -505,6 +658,9 @@ fn a_key_that_the_squad_can_give_to_the_unit_is_refused() {
     for (key, expected) in [
         ("moeshd_t_1[self]", [true, false]),
         ("moeshd_t_1[aura]", [false, false]),
+        // Her push, which never stays, and the stun beside it.
+        ("moeshd_s_2", [false, true]),
+        ("stun", [false, true]),
         ("spot_t_1", [true, false]),
         ("ghost_t_1", [false, false]),
         ("ghost_t_2[e_002]", [true, false]),

@@ -175,8 +175,7 @@ fn heal_free_does_not_cancel_the_heal_of_the_attempt() {
         .unwrap();
     b.unit_mut(id).hp = Fp::from(5);
     let rows = hit(&mut b, enemy, id);
-    let heal = "own 4294967296 18028554766464 18024259799168 18028554766464";
-    assert_eq!(rows[0], heal);
+    assert_eq!(rows[0], HEAL);
     assert!(
         !rows.iter().any(|row| row.starts_with("cancel")),
         "{rows:?}"
@@ -187,22 +186,70 @@ fn heal_free_does_not_cancel_the_heal_of_the_attempt() {
     assert_eq!(other(&mut b).last().unwrap(), "cancel 0");
 }
 
-/// NewBuff finishes the buffs that have ended (274D540) before the start of the new one heals.
-#[test]
-fn the_ended_buffs_finish_before_the_heal_of_the_attempt() {
+const HEAL: &str = "own 4294967296 18028554766464 18024259799168 18028554766464";
+const LOWER: &str = "share 18028554766464 7211422014044";
+const REBORN: &str = "on gyuki_e_muso[reborn_effect]";
+
+fn second(buff: Buff) -> Buff {
+    Buff {
+        lifetime: Some(Fp::from(1)),
+        ..buff
+    }
+}
+
+/// Matoimaru with a buff of a second whose end leaves her HP within the tolerance, once
+/// [`Unit::hp`] is 50000 raw.
+fn swollen(modifiers: &[(Attribute, Op, f32)]) -> (BattleController, InstanceId, BuffId) {
     let (mut b, _) = matoimaru(false);
     let id = operator(&b);
-    let larger = buff("larger", &[(Attribute::MaxHp, Op::Multiplier, 99.)]);
+    let modifiers = [&[(Attribute::MaxHp, Op::Multiplier, 99.)], modifiers].concat();
+    let larger = second(buff("larger", &modifiers));
     let larger = b.add_buff(id, None, larger).unwrap();
-    assert!(b.remove_buff(larger));
-    b.unit_mut(id).hp = Fp::from(1);
-    let (by, next) = b.unit(id).buffs.enduring().unwrap();
-    let rows = told(&mut b, |b| b.endure(id, by, &next));
-    assert_eq!(rows[0], "share 4294967296 4294967540");
-    assert!(
-        rows[1].starts_with("own 4294967540 18028554766464"),
-        "{rows:?}"
-    );
+    (b, id, larger)
+}
+
+/// MarkFinish 274199C marks a buff as finished (2741AAC) only after the update that brings the attempt
+/// (2741AA4). So neither sweep of the attempt finishes it (274D540, 276C108), and its later
+/// attributes change once the new buff counts (26FF128-58).
+#[test]
+fn a_buff_whose_end_brings_the_attempt_outlasts_it() {
+    let (mut b, id, larger) = swollen(&[(Attribute::AttackSpeed, Op::Addition, 100.)]);
+    let (attack, _) = b.unit(id).attack().unwrap();
+    b.unit_mut(id).abilities[attack.0].cooldown = Fp::from_raw(1234567891);
+    b.unit_mut(id).hp = Fp::from_raw(50000);
+    let ability = b.unit(id).abilities[attack.0].clone();
+    let mut panel = b.unit(id).panel;
+    let mut after = |speeds: &[i32]| {
+        let mut ability = ability.clone();
+        for &speed in speeds {
+            panel.0[Panel::ATTACK_SPEED] = Fp::from(speed).raw_value();
+            ability.retime(panel);
+        }
+        ability.cooldown
+    };
+    let (native, other) = (after(&[230, 130]), after(&[100, 130]));
+    assert_ne!(native, other);
+    let rows = told(&mut b, |b| assert!(b.remove_buff(larger)));
+    let write = "share 50000 4294967296";
+    assert_eq!(rows, ["off", write, HEAL, LOWER, REBORN, "off"]);
+    assert_eq!(b.unit(id).abilities[attack.0].cooldown, native);
+    assert!(!b.unit(id).buffs.sweep().is_empty());
+    assert!(told(&mut b, |b| b.finish_buffs(id)).is_empty());
+    assert!(b.unit(id).buffs.sweep().is_empty());
+}
+
+/// NewBuff returns, which is the row of its buff, once all that its start brings about is over.
+#[test]
+fn the_row_of_a_buff_whose_start_brings_the_attempt_comes_last() {
+    let (mut b, _) = matoimaru(false);
+    let id = operator(&b);
+    b.unit_mut(id).hp = Fp::from_raw(50000);
+    let lower = buff("lower", &[(Attribute::MaxHp, Op::Multiplier, -0.9)]);
+    let rows = told(&mut b, |b| {
+        b.add_buff(id, None, lower).unwrap();
+    });
+    assert_eq!(rows[0], "share 50000 4294967296");
+    assert_eq!(rows[3..], [REBORN, "off", "on lower"]);
 }
 
 /// The end of a buff can set the HP to zero too, here within the first pass of the container: the pass
@@ -211,10 +258,6 @@ fn the_ended_buffs_finish_before_the_heal_of_the_attempt() {
 fn an_attempt_within_the_walk_over_the_buffs_skips_and_doubles_none() {
     let (mut b, _) = matoimaru(false);
     let id = operator(&b);
-    let second = |buff: Buff| Buff {
-        lifetime: Some(Fp::from(1)),
-        ..buff
-    };
     let larger = buff("larger", &[(Attribute::MaxHp, Op::Multiplier, 99.)]);
     let first = b.add_buff(id, None, second(larger)).unwrap();
     let last = b.add_buff(id, None, second(buff("last", &[]))).unwrap();
@@ -255,14 +298,14 @@ fn a_change_of_zero_only_asks_the_source_and_none_does_after_the_end() {
         assert!(b.remove_buff(over));
         let rows = told(&mut b, |b| b.modify_cost(id, delta));
         // Whether the buff that has ended still waits for the next event of its unit.
-        (rows, b.unit_mut(id).buffs.finish().len())
+        (rows, !b.unit(id).buffs.sweep().is_empty())
     };
     let cost = base.game().unwrap().cost();
-    assert_eq!(change(false, 0), (vec!["change 0".into()], 0));
+    assert_eq!(change(false, 0), (vec!["change 0".into()], false));
     let expected = vec![format!("cost {}", cost - 1), "change -1".into()];
-    assert_eq!(change(false, -1), (expected, 0));
+    assert_eq!(change(false, -1), (expected, false));
     for delta in [0, -1] {
-        assert_eq!(change(true, delta), (Vec::new(), 1));
+        assert_eq!(change(true, delta), (Vec::new(), true));
     }
 }
 

@@ -101,16 +101,19 @@ impl Talents {
             let grants = buffs.map(|buff| Grant::skill(buff, source.clone()));
             talents.grants.extend(grants);
             let fail = |(field, rule): Broken| m.reject(file, &format!("{source} {field}"), rule);
-            for (hit, independent) in &unit.hits {
-                match hit {
-                    HitBuff::Push(_) => templates.push()?.map_err(fail)?,
-                    HitBuff::Lasting { buff, .. } => {
-                        let mut hit = Grant::new(buff, true, Holder::Enemies, source.clone());
-                        hit.independent = *independent;
-                        talents.grants.push(hit);
-                        templates.empty()?.map_err(fail)?;
+            for (hit, key, independent) in &unit.hits {
+                let mut grant = match hit {
+                    HitBuff::Push(_) => {
+                        templates.push()?.map_err(fail)?;
+                        Grant::push(key, source.clone())
                     }
-                }
+                    HitBuff::Lasting { buff, .. } => {
+                        templates.empty()?.map_err(fail)?;
+                        Grant::new(buff, true, Holder::Enemies, source.clone())
+                    }
+                };
+                grant.independent = *independent;
+                talents.grants.push(grant);
             }
             if unit.after.is_some() {
                 templates.empty()?.map_err(fail)?;

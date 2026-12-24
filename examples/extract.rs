@@ -92,6 +92,7 @@ const RUNS: &[(&str, usize, &[&str])] = &[
             "main_01-01",
         ],
     ),
+    ("96-p56e", 0, &["main_04-02", "main_01-01"]),
 ];
 
 /// No references: the simulator does not have the order in which an aura of them enters two operators

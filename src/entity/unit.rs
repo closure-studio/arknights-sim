@@ -2,7 +2,7 @@ use super::ability::{
     Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Replacement, Selector, Trigger,
     TriggerId,
 };
-use super::buff::{Buffs, Endure, Flag};
+use super::buff::{Buffs, Cleared, Endure, Flag};
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
 use crate::engine::{BuffId, Fp, InstanceId, ObjectPtr, PlayerSide, Timer};
@@ -251,7 +251,7 @@ impl Unit {
     /// SetHpInternal 27BD968-D8, 27BDA70, without `force`, which nothing here sets. A unit that is
     /// not alive takes none (27BD47C-8C). It is the only place that keeps HP from zero: by the flag,
     /// or else by a buff that takes the attempt (27BD518-614). Both leave 1 HP at least (27BD970-98).
-    fn set_hp(&mut self, hp: Fp) {
+    pub fn set_hp(&mut self, hp: Fp) {
         if !self.has_hp() {
             return;
         }
@@ -282,14 +282,18 @@ impl Unit {
             effect,
             grouped,
         } = passive;
-        let slots = self.buffs.add(uid, buff, effect, grouped);
-        self.retouch(slots);
+        for slot in self.buffs.add(uid, buff, effect, grouped) {
+            if let Some(hp) = self.update(slot) {
+                self.set_hp(hp);
+                self.retime_recovery();
+            }
+        }
     }
-    /// The UIDs of the buffs that end here, for a unit whose state machine has stopped, each with
-    /// whether it held a mode. Its HP stays (27BD378), and nothing reads its timers any more, which
-    /// native updates twice for each buff. One that has ended before only finishes now (OnOwnerFinish
-    /// 275D778), which nothing reads either: an operator has none left.
-    pub fn clear_buffs(&mut self) -> Vec<(u32, bool)> {
+    /// The buffs that end here, for a unit whose state machine has stopped. Its HP stays (27BD378),
+    /// and nothing reads its timers any more, which native updates twice for each buff. One that has
+    /// ended before only finishes now (OnOwnerFinish 275D778), which nothing reads either: an operator
+    /// has none left.
+    pub fn clear_buffs(&mut self) -> Vec<Cleared> {
         self.panel = self.base;
         self.buffs.clear()
     }
@@ -306,35 +310,30 @@ impl Unit {
     pub fn blocks_none(&self) -> bool {
         self.has(Flag::BlockFree) || self.stunned()
     }
-    /// Updates the slots that a change of the buffs returns, those of one buff after another and
-    /// each in ascending order, once their sets are complete. Attributes.AddModifier
-    /// 26FD770-A0 and RemoveModifier 26FF128-58 mark one slot and call Entity.OnAttributeDirty
-    /// 27C383C before they mark the next, so a callback sees the old value of every later slot. It
-    /// comes even for one that keeps its value.
-    pub fn retouch(&mut self, slots: Vec<usize>) {
-        for slot in slots {
-            let max = self.max_hp();
-            self.panel.0[slot] = self.buffs.effective(self.base, slot).raw_value();
-            match slot {
-                Panel::HP => {
-                    self.set_hp(self.hp / max * self.max_hp());
-                    self.retime_recovery();
-                }
-                Panel::HP_RECOVERY_PER_SEC | Panel::HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO => {
-                    self.retime_recovery();
-                }
-                Panel::ATTACK_SPEED | Panel::BASE_ATTACK_TIME => {
-                    for ability in self.attached() {
-                        self.abilities[ability.0].retime(self.panel);
-                    }
-                }
-                // Read where they are used.
-                _ => {}
+    /// Attributes.MarkAttributeDirty 26FCB8C and Entity.OnAttributeDirty 27C383C for one slot that a
+    /// change of the buffs returns. It comes even for one that keeps its value. Returns the HP that a
+    /// change of the maximum still has to write, before [`Self::retime_recovery`].
+    #[must_use]
+    pub fn update(&mut self, slot: usize) -> Option<Fp> {
+        let max = self.max_hp();
+        self.panel.0[slot] = self.buffs.effective(self.base, slot).raw_value();
+        match slot {
+            Panel::HP => return Some(self.hp / max * self.max_hp()),
+            Panel::HP_RECOVERY_PER_SEC | Panel::HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO => {
+                self.retime_recovery();
             }
+            Panel::ATTACK_SPEED | Panel::BASE_ATTACK_TIME => {
+                for ability in self.attached() {
+                    self.abilities[ability.0].retime(self.panel);
+                }
+            }
+            // Read where they are used.
+            _ => {}
         }
+        None
     }
     /// 27C3B7C-C38: what is due at the old rate comes first.
-    fn retime_recovery(&mut self) {
+    pub fn retime_recovery(&mut self) {
         self.recover(Fp::from(0));
         self.recovery.retime(self.panel.recovery_period());
     }

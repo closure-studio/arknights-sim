@@ -499,6 +499,10 @@ fn a_refused_buff_changes_nothing() {
             "buff \"two words\": key: require one word",
         ),
         (
+            buff("shotst_s_2^2147483654", &change),
+            "buff \"shotst_s_2^2147483654\": key: require no ^",
+        ),
+        (
             lasting(0., buff("x", &change)),
             "buff \"x\": lifetime: require at least 42950 raw",
         ),
@@ -905,6 +909,15 @@ fn a_change_of_the_maximum_can_kill_in_the_call() {
     let (mut b, id) = hurt(&slots, 1);
     let kills = add(&mut b, id, buff("max", &[(MaxHp, FinalScaler, 0.)]));
     assert!(b.operators().count() == 0 && !b.remove_buff(kills));
+    let rows: Vec<_> = events(&b)
+        .filter_map(|e| match *e {
+            Event::BuffOn { .. } => Some("on"),
+            Event::BuffOff { .. } => Some("off"),
+            Event::HpZero { .. } => Some("zero"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows, ["on", "zero", "off"]);
 
     let (mut b, id) = hurt(&[(Panel::HP, Fp::from(1))], 1);
     let grown = add(&mut b, id, buff("max", &[(MaxHp, Addition, 199_999.)]));
