@@ -289,7 +289,8 @@ fn track(file: &Path, m: &Value) -> Option<(i32, Vec<[f32; 3]>)> {
     Some((interval, samples.collect::<Option<_>>()?))
 }
 
-/// Meteor's hit point is the one record whose z is not 0; no record has a z that varies.
+/// Of the hit points and muzzles, only the hit points of Meteor and Toddifons have a z other than 0; no
+/// record has a z that varies.
 #[test]
 fn each_axis_of_a_mount_point_is_one_constant_or_a_sample_per_frame() {
     let read = |frames: u32, data: &[f32]| {

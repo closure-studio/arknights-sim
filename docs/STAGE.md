@@ -138,11 +138,11 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 ## 预制体数据
 
-**来源与校验。** [prefab_data/](../prefab_data) 由 [tools/prefab-export](../tools/prefab-export/README.md) 从 [docs/evidence/stage/bundles.txt](evidence/stage/bundles.txt) 列出的资源包导出，不是从敌人数据库推算的默认值。清单先列资源版本和安装包中 `libil2cpp.so` 的 SHA-256，再列资源索引和 89 个包的字节数与 SHA-256。需要哪些包由资源索引推出；每个包取自官方安装包 `arknights-hg-2801.apk` 或从测试设备只读拉取的文件，并按设备的 `hot_update_list.json` 核对字节数和 MD5。其中 `anon/*.bin` 标为 `meta:1`（IGNORE_MD5），MD5 只有 4 位占位值，只能核对字节数。不同 `PYTHONHASHSEED` 的两次导出逐字节相同。JSON 只记资源事实，不写准入结论。导出器随仓库提交，安装包和资源包不提交，**只有本仓库不能重新导出**。换资源版本时 `prefab_data/` 和清单同一次提交。清单和 `manifest.json` 的 `resource` 用于追溯，运行时不做版本匹配。
+**来源与校验。** [prefab_data/](../prefab_data) 由 [tools/prefab-export](../tools/prefab-export/README.md) 从 [docs/evidence/stage/bundles.txt](evidence/stage/bundles.txt) 列出的资源包导出，不是从敌人数据库推算的默认值。清单先列资源版本和安装包中 `libil2cpp.so` 的 SHA-256，再列资源索引和 99 个包的字节数与 SHA-256。需要哪些包由资源索引推出；每个包取自官方安装包 `arknights-hg-2801.apk` 或从测试设备只读拉取的文件，并按设备的 `hot_update_list.json` 核对字节数和 MD5。其中 `anon/*.bin` 标为 `meta:1`（IGNORE_MD5），MD5 只有 4 位占位值，只能核对字节数。不同 `PYTHONHASHSEED` 的两次导出逐字节相同。JSON 只记资源事实，不写准入结论。导出器随仓库提交，安装包和资源包不提交，**只有本仓库不能重新导出**。换资源版本时 `prefab_data/` 和清单同一次提交。清单和 `manifest.json` 的 `resource` 用于追溯，运行时不做版本匹配。
 
 **交叉验证。** 敌人和地块记录自首次导出起逐字节不变，当时由不用导出器代码的两个验证器核对：从 JSON 重建的预制体表（敌人 2,245 行 × 28 列、地块 124 行 × 6 列）SHA-256 为 `980e5576ed07c0871cb6eee1ef10233d777c2b2602d3cf40bf7c49c0c7b0f44d`，与 `ac6ae7b` 提交的表相同；177,202 个对象按包内类型树重新序列化后与原始字节相同，556,709 个引用一致。这两个验证器不提交。全部记录由 `check.py` 检查，它只读 `prefab_data/`，不用导出器代码：核对摘要、文件清单、每个值与类型树和每个引用，并把 92 个动画的烘焙事件与 `.skel` 事件键逐位比较，全部一致。动画器没有任何一行引用的动画不进烘焙（幽灵鲨正面的 `Attack_Down`），不参与比较；4 个敌人没有骨架可比。导出器另解析所读包内未选中的 810 个烘焙和 75 个 `.skel`，`.skel` 须恰好读到末字节。
 
-**文件身份。** `manifest.json` 的 `source` 记录下表其余各文件的 SHA-256；`schema.json`、`unread.json` 和每个记录的 FNV-1a64 也记在 manifest 中。`open` 核对 schema 和记录，不读 `unread.json`。`enemies.txt` 是 18 个可加载关卡的 SPAWN 所用的 23 个敌人预制体键；导出器要求每个键在 `enemy_database.json` 中是敌人 id，且各级已定义的 `prefabKey` 都等于它本身（游戏按 `Enemy/<Entity.id>` 加载烘焙，导出器按预制体键取，23 个键两者一致）。`operators.txt` 是所导出的 16 名干员。
+**文件身份。** `manifest.json` 的 `source` 记录下表其余各文件的 SHA-256；`schema.json`、`unread.json` 和每个记录的 FNV-1a64 也记在 manifest 中。`open` 核对 schema 和记录，不读 `unread.json`。`enemies.txt` 是 18 个可加载关卡的 SPAWN 所用的 23 个敌人预制体键；导出器要求每个键在 `enemy_database.json` 中是敌人 id，且各级已定义的 `prefabKey` 都等于它本身（游戏按 `Enemy/<Entity.id>` 加载烘焙，导出器按预制体键取，23 个键两者一致）。`operators.txt` 是所导出的 20 名干员。
 
 | 文件 | SHA-256 |
 |---|---|
@@ -164,19 +164,19 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 文件 | 内容 |
 |---|---|
 | `manifest.json` | `format` 为 `arknights-sim-prefab-data 1`；`resource`、`source`；`schema.json` 的 FNV-1a64；各包的 `externals`；`unread.json` 的 FNV-1a64（成员名 `unread`）；`absent`；按 (kind, key) 严格递增的 `prefabs`，每项给 kind、key、bundle 和记录文件的 FNV-1a64。kind 为 enemy、tile、character、skin、skill、module、projectile、bake、spine 之一。`absent` 每行一个被所选记录引用、但所在包不在清单中的资源（cab、pathID、type、bundle、referencedBy）。Rust 只读 format、schema、prefabs，其余按名忽略。 |
-| `schema.json` | 364 个类型，每类一行，`tree` 是包内类型树原样。类型键：原生类为类名，脚本为安装包 MonoScript 中的 `命名空间.类名`，其中没有的写 `md4:<32 位十六进制>`。 |
+| `schema.json` | 375 个类型，每类一行，`tree` 是包内类型树原样。类型键：原生类为类名，脚本为安装包 MonoScript 中的 `命名空间.类名`，其中没有的写 `md4:<32 位十六进制>`。 |
 | `enemy/<键>.json`、`tile/<键>.json` | 分别 2,245 个和 124 个，共 177,202 个对象。每行 `[pathID,类型键,值]`：导出器写出的首个是根 GameObject，其后先序列出 GameObject、其 `m_Component` 所指组件、按 `m_Children` 顺序的子树；读取器不依赖行的位置。值按类型树逐位置编码，不带字段名。浮点为 binary32 位型的 8 位小写十六进制，其中 92,794 个为 `80000000`。PPtr 保留为 `[m_FileID,m_PathID]`，`m_FileID` 为 k（≥1）时指该包 `externals` 第 k 项；为 0 时指空引用或包内对象。 |
-| `character/<干员>.json`、`skin/<干员>_<皮肤>.json`、`skill/<键>.json`、`module/<键>.json`、`projectile/<键>.json` | 分别 16、16、16、17、12 个，共 1,504 个对象，编码同敌人记录。干员为 `operators.txt` 所列：char_120_hibisc、char_126_shotst、char_143_ghost、char_192_falco、char_201_moeshd、char_209_ardign、char_210_stward、char_211_adnach、char_226_hmau、char_281_popka、char_284_spot、char_289_gyuki、char_381_bubble、char_500_noirc、char_501_durin、char_503_rang。技能只导出这些干员在 `character_table` 中的技能，键为 `overridePrefabKey`，空则取 `skill_table` 各级的 `prefabId`（`0x452CCE8`）；模组部件为这些干员的模组在 `battle_equip_table` 中各阶段的非空 `resKey`，涉及 5 名干员。所选的键没有预制体时导出失败。皮肤为 chararts 包中 `dyn/battle/prefabs/skins/character/<干员>/<皮肤>.prefab`，键用 `_` 连接两段，与烘焙资源名一致；同包的立绘、基建预制体不导出。投射物只导出被所选记录中字段名形如 `*ProjectileKey(s)` 的字符串引用的键，并传递到已选投射物自己的引用；导出器另按字符串值与投射物包的键集求交，两种选法结果不同时失败；所选记录为干员、皮肤、技能、模组部件和 `enemies.txt` 的 23 个敌人，共引用 12 个投射物。 |
-| `bake/<键>.json` | 39 个：16 名干员默认皮肤和 23 个敌人的 `GameData/BakeMuzzleData` 资源（`BakedSpineData` FlatBuffer，签名 `c02f39`，键为资源名去掉 `character/` 或 `enemy/` 和 `.bytes`，其他目录导出失败）。成员依次为 `asset`（TextAsset 名和 pathID）、`signature`、`faces`（每行 face、md5、skipZeroFrameUpdate）、`events`（每行 `[face,动画名,eventTime[],events[]]`）、`mountPoints`（每行 `[face,动画名,挂点类型,bakedStepInterval,frameCount,trsData[]]`）。字典按键排序，重复键、缺省的字符串、向量或表字段、eventTime 短于 events 时导出失败；缺省的标量取 FlatBuffers 默认值（0 或 false），与游戏自身的解包一致。时间和 trsData 为 binary32 位型。 |
-| `spine/<CAB>_<pathID>.json` | 51 个 SkeletonDataAsset：干员正反两面各一个（32 个），敌人 19 个。键为该资源所在序列化文件的 CAB 名和 pathID，记录中 SkeletonAnimation 的 `skeletonDataAsset` 经本包 `externals`（fileID 0 时为本包）即可找到。成员依次为 `skeletonDataAsset`、`skeletonJSON`（`.skel` TextAsset 的名称和 pathID）、`hash`、`version`（均为 3.8.99）、`animations`（按文件顺序每行 `[动画名,时长,[[时间,事件名],…]]`）。时长按 Spine 3.8 `ReadAnimation` 取各时间轴末帧时间的最大值，与文件中的帧时间逐位相同；`skeletonDataModifiers` 非空时导出失败。`AnimationData.speed` 已序列化在皮肤或敌人记录动画器的 `_animations` 中，不重复记录。 |
+| `character/<干员>.json`、`skin/<干员>_<皮肤>.json`、`skill/<键>.json`、`module/<键>.json`、`projectile/<键>.json` | 分别 20、20、24、26、18 个，共 2,197 个对象，编码同敌人记录。干员为 `operators.txt` 所列：char_120_hibisc、char_126_shotst、char_143_ghost、char_192_falco、char_201_moeshd、char_209_ardign、char_210_stward、char_211_adnach、char_226_hmau、char_281_popka、char_284_spot、char_289_gyuki、char_363_toddi、char_381_bubble、char_4016_kazema、char_402_tuye、char_464_cement、char_500_noirc、char_501_durin、char_503_rang。技能只导出这些干员在 `character_table` 中的技能，键为 `overridePrefabKey`，空则取 `skill_table` 各级的 `prefabId`（`0x452CCE8`）；模组部件为这些干员的模组在 `battle_equip_table` 中各阶段的非空 `resKey`，涉及 8 名干员。所选的键没有预制体时导出失败。皮肤为 chararts 包中 `dyn/battle/prefabs/skins/character/<干员>/<皮肤>.prefab`，键用 `_` 连接两段，与烘焙资源名一致；同包的立绘、基建预制体不导出。投射物只导出被所选记录中字段名形如 `*ProjectileKey(s)` 的字符串引用的键，并传递到已选投射物自己的引用；导出器另按字符串值与投射物包的键集求交，两种选法结果不同时失败；所选记录为干员、皮肤、技能、模组部件和 `enemies.txt` 的 23 个敌人，共引用 18 个投射物。 |
+| `bake/<键>.json` | 43 个：20 名干员默认皮肤和 23 个敌人的 `GameData/BakeMuzzleData` 资源（`BakedSpineData` FlatBuffer，签名 `c02f39`，键为资源名去掉 `character/` 或 `enemy/` 和 `.bytes`，其他目录导出失败）。成员依次为 `asset`（TextAsset 名和 pathID）、`signature`、`faces`（每行 face、md5、skipZeroFrameUpdate）、`events`（每行 `[face,动画名,eventTime[],events[]]`）、`mountPoints`（每行 `[face,动画名,挂点类型,bakedStepInterval,frameCount,trsData[]]`）。字典按键排序，重复键、缺省的字符串、向量或表字段、eventTime 短于 events 时导出失败；缺省的标量取 FlatBuffers 默认值（0 或 false），与游戏自身的解包一致。时间和 trsData 为 binary32 位型。 |
+| `spine/<CAB>_<pathID>.json` | 59 个 SkeletonDataAsset：干员正反两面各一个（40 个），敌人 19 个。键为该资源所在序列化文件的 CAB 名和 pathID，记录中 SkeletonAnimation 的 `skeletonDataAsset` 经本包 `externals`（fileID 0 时为本包）即可找到。成员依次为 `skeletonDataAsset`、`skeletonJSON`（`.skel` TextAsset 的名称和 pathID）、`hash`、`version`（均为 3.8.99）、`animations`（按文件顺序每行 `[动画名,时长,[[时间,事件名],…]]`）。时长按 Spine 3.8 `ReadAnimation` 取各时间轴末帧时间的最大值，与文件中的帧时间逐位相同；`skeletonDataModifiers` 非空时导出失败。`AnimationData.speed` 已序列化在皮肤或敌人记录动画器的 `_animations` 中，不重复记录。 |
 
-**未读内容。** `unread.json` 共 1,802 项：89 个 AssetBundle 索引对象、1,645 个不在任何预制体层级中的包内资源、21 个 `.resS` 文件、6 个 `m_Script` 为空的 MonoBehaviour（仍保留在所在记录中）、41 个非战斗容器预制体（`non-battle-container`，立绘和基建，只列根 GameObject，层级经同样的链接检查）。已解成 bake、spine 记录的烘焙 TextAsset、SkeletonDataAsset 和 `.skel` 不列入；未被选中的预制体（投射物、技能和模组部件）由固定的包和选取规则即可确定，也不列入。同一路径在索引中属于两个包时导出失败。`absent` 共 4 项：enemy_1043_zomsbr、enemy_1043_zomsbr_2、enemy_1044_zomstr、enemy_1061_zomshd 的 SkeletonDataAsset 在 `refs/arts/enm_art_4.06afa1.ab`（引用它的各包在索引中的依赖求交得出，唯一解；已得的 `enm_art_base_0`、`enm_art_3` 用同法求出并经包内 CAB 名证实）。该包未导出，这 4 个敌人只有烘焙记录、没有 Spine 时长，因此带阵容的运行仍拒绝它们。敌人和地块记录中 807 个 `SerializedState` 字符串按原文保存，是游戏自身带 `$type` 的 JSON，不展开。
+**未读内容。** `unread.json` 共 2,046 项：99 个 AssetBundle 索引对象、1,857 个不在任何预制体层级中的包内资源、25 个 `.resS` 文件、6 个 `m_Script` 为空的 MonoBehaviour（仍保留在所在记录中）、59 个非战斗容器预制体（`non-battle-container`，立绘和基建，只列根 GameObject，层级经同样的链接检查）。已解成 bake、spine 记录的烘焙 TextAsset、SkeletonDataAsset 和 `.skel` 不列入；未被选中的预制体（投射物、技能和模组部件）由固定的包和选取规则即可确定，也不列入。同一路径在索引中属于两个包时导出失败。`absent` 共 4 项：enemy_1043_zomsbr、enemy_1043_zomsbr_2、enemy_1044_zomstr、enemy_1061_zomshd 的 SkeletonDataAsset 在 `refs/arts/enm_art_4.06afa1.ab`（引用它的各包在索引中的依赖求交得出，唯一解；已得的 `enm_art_base_0`、`enm_art_3` 用同法求出并经包内 CAB 名证实）。该包未导出，这 4 个敌人只有烘焙记录、没有 Spine 时长，因此带阵容的运行仍拒绝它们。敌人和地块记录中 807 个 `SerializedState` 字符串按原文保存，是游戏自身带 `$type` 的 JSON，不展开。
 
 **层级。** 读取器只按链接还原层级：根是唯一没有 `m_Father` 的 Transform 所在的 GameObject，节点和组件的顺序取自 `m_Children` 和 `m_Component`。父子、组件与所属对象须互相指向，每行恰好到达一次；重复、成环和孤立的对象报 `Shape` 并给出其位置。指向不存在的对象一律报 `LoadError::Reference`，给出字段、下标和目标 ID。敌人和干员记录中的这种错误（含层级链接）只属于该单位，`open` 不失败，对它的每次查询都报出；皮肤、技能、模组、投射物和地块记录没有所属单位，`open` 直接失败。
 
 **加载。** `PrefabData::open(dir)` 读 manifest，解析前先核对 schema 和每个记录的 FNV-1a64；每个文件只解析一次，解出层级后立即准入，只保留记录原文和判定。`enemy_record`、`tile_record` 返回记录文件原文，准入与否都可查。character、skin、skill、projectile 记录同样解出层级并按类型树核对所读字段；module 记录解出一个特性或一个天赋，用到时才报出其中的错误；character 和 skin 另提取干员出生、撤退参数及皮肤的骨架引用。spine 按 pathID 索引 Start 动画。模式引用、普攻配置、动画时长、烘焙事件和挂点的语义错误保留到使用该单位时报告；除 module 外的六类都由 `asset_record(AssetKind, key)` 返回原文。kind 不在上述九种之内报 `Shape`。文件缺失或不可读报 `Read`，JSON 语法错报 `Syntax`；摘要或 format 不符、层级不成立、所读字段不合类型树（如浮点不是 8 位小写十六进制）报 `Shape`；未读字段只经 FNV-1a64 核对，不按类型树校验。文件为所涉 manifest、`schema.json` 或记录的路径，均在 `open` 时报出（`src/stage/prefab.rs`；[tests/stage_cases/prefab_data.rs](../tests/stage_cases/prefab_data.rs)）。
 
-**模式引用。** `PrefabData::modes(key)` 按 `_modes` 顺序返回敌人或干员的各模式，每个模式给出 `_combat`、`_attack`、`_attackTrigger` 及触发器的选择器（[src/stage/prefab/modes.rs](../src/stage/prefab/modes.rs)）。身份只看有符号 64 位 pathID，同一 ID 共用一个能力定义，定义含类名和 `_metadata.blackboardPrefix`。`[0,0]` 是空槽。其余解析失败报 `LoadError::Reference`，给出记录文件、字段路径、fileID 和 pathID，并区分本地无此对象、外部引用和类型不符（给出期望和实际类型），不找替代组件。当前 2,245 个敌人和 16 名干员的全部模式中没有这三种情况；错误只影响所属单位，`open` 不因此失败。SelectorTrigger 及其子类取自身节点上的选择器（RVA `0x2B49758`），GroupTrigger 只在 `_isOverrideSelector` 时取 `_overrideSelector`（`0x2B45BA8`），其余触发器没有选择器。
+**模式引用。** `PrefabData::modes(key)` 按 `_modes` 顺序返回敌人或干员的各模式，每个模式给出 `_combat`、`_attack`、`_attackTrigger` 及触发器的选择器（[src/stage/prefab/modes.rs](../src/stage/prefab/modes.rs)）。身份只看有符号 64 位 pathID，同一 ID 共用一个能力定义，定义含类名和 `_metadata.blackboardPrefix`。`[0,0]` 是空槽。其余解析失败报 `LoadError::Reference`，给出记录文件、字段路径、fileID 和 pathID，并区分本地无此对象、外部引用和类型不符（给出期望和实际类型），不找替代组件。当前 2,245 个敌人和 20 名干员的全部模式中没有这三种情况；错误只影响所属单位，`open` 不因此失败。SelectorTrigger 及其子类取自身节点上的选择器（RVA `0x2B49758`），GroupTrigger 只在 `_isOverrideSelector` 时取 `_overrideSelector`（`0x2B45BA8`），其余触发器没有选择器。
 
 **天赋组件。** 同一次解析按层级顺序读出全部 BasicTalent 子类组件：键（`_overwriteTalentKey`，空则取节点名，`0x2A777EC`）、所在模式（位于某模式节点之下，`0x2BD5C44`；否则为根天赋）和接收其攻击参数的模式。只有 Talent 及其子类提供攻击参数，`_attackBlackboardModeIndex` 为负时不限模式，否则只限该下标和 `_extraAttackBlackboardModeIndices`（`0x2A87044`）。收集顺序按 `GetComponentsInChildren` 推断，被调函数没有符号。
 
@@ -357,12 +357,15 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **天赋部件。** TALENT 部件按 `resKey` 从 `module/<键>.json` 取一个天赋，加在干员自己的天赋之前（`0x2FDBF7C`、`0x2BD0520`；94-p56c 第 1 局 seq 1050651–1050658）。检查与干员自己的天赋相同，另要求：至多一个；`_defaultModeIndex` 为负；有数据的候选，且其 `prefabKey` 与组件的键相同；键与干员已有的天赋都不同，否则原生以它代替那个天赋（`0x2FDBE6C`）；黑板没有 `attack@` 条目。不符合的按 `<模组>.phases[i].parts[j].resKey <键> <字段>` 拒绝。
 
-导出的 17 个部件中，幽灵鲨的 5 个、缠丸的 3 个和 `shotst_equip_1_*_p1` 可以执行，其余 6 个由 [traits.rs](../tests/stage_cases/traits.rs) 固定首个原因：
+导出的 26 个部件中，幽灵鲨的 5 个、缠丸的 3 个和 `shotst_equip_1_*_p1` 可以执行，其余 15 个由 [traits.rs](../tests/stage_cases/traits.rs) 固定首个原因：
 
 | 部件 | 原因 |
 |---|---|
 | `bubble_equip_1_1_p1`、`bubble_equip_1_2_p1`、`bubble_equip_1_3_p1` | 能力类 ToggleablePassiveBuffAbility |
 | `hmau_equip_1_1_p1`、`hmau_equip_1_2_p1`、`hmau_equip_1_3_p1` | 模板 `damage_resistance[IncludePure]` 的 `ON_TAKE_DAMAGE[0].$type`（受击时的 DamageScale） |
+| `cement_equip_1_1_p1`、`cement_equip_1_2_p1`、`cement_equip_1_3_p1` | 能力类 AbilityParallelGroup |
+| `toddi_equip_1_1_p1`、`toddi_equip_1_2_p1`、`toddi_equip_1_3_p1` | 模板 `toddi_e_002[atk]` 的 `ON_CALCULATE_DAMAGE[0].$type` |
+| `tuye_equip_1_1_p1`、`tuye_equip_1_2_p1`、`tuye_equip_1_3_p1` | 模板 `heal_scale_up[hpratio][LE]` 的事件 `ON_OUTPUT_MODIFIER` |
 
 **单位装配。** `GameData::assemble`（[assembly.rs](../src/stage/assembly.rs)）是唯一入口，接受阵容成员、敌人键加等级，或关卡中的敌人引用，返回参数、按序的模式、启用的天赋组件和 `unresolved`。每个参数带来源；`unresolved` 列出缺失的资源、不支持的设置和没有接收者的参数，各带位置，非空即装配不完整。单位或其默认皮肤引用的 SkeletonDataAsset 没有记录时，按引用它的 SkeletonAnimation 组件逐个列出；单位没有烘焙记录时列出 `BakeMuzzleData`。各模式的 `unsupported` 给出首个不能执行的组件或缺少的资源，只看组件和资源时，它为空与否同带阵容的运行是否准入该模式一致，但两者检查顺序不同，首个原因可以不同；无阵容的运行要求较少，可以加载其中一部分。`unsupported` 只涉及组件和资源，成员的潜能、已解锁天赋和槽位黑板，以及敌人的攻击时间和 `rangeRadius` 由 `Run::load` 判断，因此它为空时仍可能被拒绝。敌人的预制体键取最后定义的 `prefabKey`，未定义时为敌人 id。敌人技能的黑板交给同键 EnemySkill 组件的能力（`0x27AB648`），该组件不解析，逐个列入 `unresolved`。敌人 `talentBlackboard` 的条目若没有以任何天赋组件的键加点开头（不分大小写），也列入 `unresolved`。没有 `prefabKey` 的特性，其黑板经根天赋的 `ProcessTraitBlackboard` 改写后只交给 `_traitAbility`（`0x2B6D520`）；该引用为空则无接收者，不为空则列在 `abilities` 中。
 
@@ -410,7 +413,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - *`talent_scale`。* 组件设有 `_applyTalentScale` 时，黑板的每个数乘以所选技能黑板的 `talent_scale`，按 `f32` 相乘；没有该键则为 1（`0x2A78C5C`、`0x43503F8`）。原生优先读取 `scale_delta_to_one`，算法不同，有该键则拒绝。E1 技能 1 级和三级模组潜能 6 技能 10 级的结果与采集逐位相同。
 - *默认模式。* 取最后一个 `_defaultModeIndex` 不小于 0 且小于模式数的已解锁根天赋的值，没有则为 0（`_GetDefaultModeIndex`，`0x2B6C990`）。它只看解锁的键（`0x2B5FCFC`）；`_checkValidBySkillIndex` 在此之后才决定天赋是否挂上（`0x2B5FD8C`），因此不影响默认模式。技能的 `_defaultModeIndex` 须为 −1。单位以它开始（`0x2BCA4F4`），技能的模式增益结束时也回到它（`0x2BC7A80`）；它不能执行就拒绝该干员。`char_210_stward` 和 `char_211_adnach` 从 E1 起默认为模式 1。未解锁的天赋不起作用由静态规格推断，未采集。
 
-**特性。** 干员的 `_traitAbility` 只支持 PassiveBuffAbility，逐项检查与天赋相同；其他类按字段拒绝。
+**特性。** 干员的 `_traitAbility` 只支持 PassiveBuffAbility，逐项检查与天赋相同；其他类按字段拒绝，如 `char_464_cement` 的 AbilityParallelGroup。
 
 - *来源。* 模组的 TRAIT 部件按 `resKey` 从 `module/<键>.json` 取能力，代替干员自己的（`0x2B6DD38`、`0x2FDA6B4`、`0x2FDA9AC`），后一个部件优先。这条路径不看干员，不支持的部件在用到时按 `resKey` 的路径、键和部件内的第一个字段拒绝，见「天赋部件」中的表。
 - *数据。* 能力收到特性候选的黑板。候选有 `prefabKey` 时它是天赋，能力得不到数据（`0x2B6D620`–`58`），有 `rangeId` 时能力另需范围，两者都拒绝。
@@ -453,11 +456,11 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **推动的增益。** `knockback[relative]` 的增益立即结束（`lifeTimeType` 0），没有属性改变和标志，黑板为空。它占用一个增益 UID，但不留在目标上，也没有 `buff_on`（273E858–8A4、274D730）。推动在它开始时已经发生（274D708），它也不入组（274D72C–AC），所以同键的增益挡不住推动；但它的结束会让同键的组重新决定谁生效（2741AD8、27420A4），这一步不执行，因此敌人身上能持续的增益与它的 `buffKey`（可颂的是 `moeshd_s_2`）同键时拒绝：加载时报出来源和键，`add_buff` 按「阵容能给的键」拒绝。不同干员的推动可以同键。技能黑板的 `force` 是推力等级，没有则为 0，须为整数。加载时查模板：只有 `ON_BUFF_START` 和一个 `Knockback` 节点，来源 SOURCE，目标 TARGET，不用来源的朝向。同时核对 `excel/gamedata_const.json` 的 `pushForces` 和 `pushForceZeroIndex` 与 [push.rs](../src/engine/battle/push.rs) 的常量相同。以上不符都按路径拒绝。效果见「推动」。
 
-16 名已导出干员的 16 个技能预制体中，`skchr_bubble_2`、`skchr_hmau_2` 按组件或字段拒绝，其余 14 个的每一级都符合；其他 ReplacementSkill 子类按类名拒绝。依据：`skchr_spot_1` 见 71-p54c 第 0 局 F965（seq 46343–46370），另四个的消耗、增益、倍率和周期见 80-p55 第 2 局（seq 942383–942403、1009487–1009542、902319–902342、985592–985605），`skchr_shotst_1` 见 94-p56c 第 3 局（seq 1599960–1602001），`skchr_shotst_2` 见第 4 局（seq 2581034–2587059），`skchr_moeshd_2` 见 92-p56a 第 0 局（seq 121291–128121），`skchr_ghost_2` 和 `skcom_heal_self` 见「技能」，其余为静态依据。
+20 名已导出干员的 24 个技能预制体中，`skchr_bubble_2`、`skchr_hmau_2` 和 `char_363_toddi`、`char_4016_kazema`、`char_402_tuye`、`char_464_cement` 的 8 个按组件或字段拒绝，其余 14 个的每一级都符合；其他 ReplacementSkill 子类按类名拒绝。依据：`skchr_spot_1` 见 71-p54c 第 0 局 F965（seq 46343–46370），另四个的消耗、增益、倍率和周期见 80-p55 第 2 局（seq 942383–942403、1009487–1009542、902319–902342、985592–985605），`skchr_shotst_1` 见 94-p56c 第 3 局（seq 1599960–1602001），`skchr_shotst_2` 见第 4 局（seq 2581034–2587059），`skchr_moeshd_2` 见 92-p56a 第 0 局（seq 121291–128121），`skchr_ghost_2` 和 `skcom_heal_self` 见「技能」，其余为静态依据。
 
-**槽位以外的能力。** 运行不执行 `_generalAbilities`，也不执行根单位的四个 `_search*`、`_closeToBall*` 能力；干员的 `_traitAbility` 见「特性」。装配在 `general` 和 `abilities` 中列出它们，并把所在模式（根单位的则为全部模式）标为 `unsupported`，报出字段、类和组件；运行入口因此拒绝。空引用按客户端跳过（`0x2BCAA20`、`0x2BCADEC`）。根单位的 `_commonAbilities` 只执行一种：干员的 PassiveBuffAbility，增益的模板为 `empty` 且没有属性改变。这些增益和特性的增益是同一列（`Operator::passives`），每次部署依次加上，在天赋的增益和出生面板之后、部署之前（94-p56c 第 4 局 seq 2528627–2528653）；其余照样拒绝。目前准入的敌人没有这类能力；已导出的干员中，`char_281_popka` 有一个符合上述条件的 `_commonAbilities`，其余没有。
+**槽位以外的能力。** 运行不执行 `_generalAbilities`，也不执行根单位的四个 `_search*`、`_closeToBall*` 能力；干员的 `_traitAbility` 见「特性」。装配在 `general` 和 `abilities` 中列出它们，并把所在模式（根单位的则为全部模式）标为 `unsupported`，报出字段、类和组件；运行入口因此拒绝。空引用按客户端跳过（`0x2BCAA20`、`0x2BCADEC`）。根单位的 `_commonAbilities` 只执行一种：干员的 PassiveBuffAbility，增益的模板为 `empty` 且没有属性改变。这些增益和特性的增益是同一列（`Operator::passives`），每次部署依次加上，在天赋的增益和出生面板之后、部署之前（94-p56c 第 4 局 seq 2528627–2528653）；其余照样拒绝。目前准入的敌人没有这类能力；已导出的干员中，`char_281_popka` 有一个符合上述条件的 `_commonAbilities`，`char_4016_kazema` 有两个 AbilitySequenceGroup，因此被拒绝，其余没有。
 
-**尚不能完整运行的干员。** 拒绝不使 `open` 失败。16 名已导出干员中，14 名以每个阶段、技能、技能等级和模组等级都能加载；另两名在下列情形拒绝，其余情形也能加载（潜能 0 和 5 各逐一加载过一次）。常驻测试只固定其中一部分：满级的各技能见 [operators.rs](../tests/stage_cases/operators.rs)，各模组见 [traits.rs](../tests/stage_cases/traits.rs)，技能的字段见 [skills.rs](../tests/stage_cases/skills.rs)。
+**尚不能完整运行的干员。** 拒绝不使 `open` 失败。20 名已导出干员中，14 名以每个阶段、技能、技能等级和模组等级都能加载；`char_381_bubble` 和 `char_226_hmau` 在下列情形拒绝，其余情形也能加载（潜能 0 和 5 各逐一加载过一次）；后四名在任何情形都不能加载，表中是精英零、不带技能时的首个原因。常驻测试只固定其中一部分：满级的各技能见 [operators.rs](../tests/stage_cases/operators.rs)，各模组见 [traits.rs](../tests/stage_cases/traits.rs)，技能的字段见 [skills.rs](../tests/stage_cases/skills.rs)。
 
 | 干员 | 情形 | 字段 |
 |---|---|---|
@@ -467,6 +470,8 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | | 二技能，每一级 | `prefab skchr_hmau_2` 的 `ActiveBuffAbility._waitForAttackEvent` |
 | | 模组 `uniequip_002_hmau`，2、3 级 | `phases[i].parts[1].addOrOverrideTalentDataBundle.candidates[j]` 的 `PassiveBuffAbility._buffs[0].blackboard` |
 | | 同一模组，1 至 3 级 | `hmau_equip_1_<级>_p1` 的 `ON_TAKE_DAMAGE[0].$type`，见「天赋部件」；天赋的拒绝在前，所以只有构造数据走到这里 |
+| `char_402_tuye` | 全部 | `_modes[0]._attack._useCachedAtkOnly` |
+| `char_363_toddi`、`char_4016_kazema`、`char_464_cement` | 全部 | `squad[i].profession`：分支 `siegesniper`、`dollkeeper`、`duelist` 未准入 |
 
 **无法读取的键。** 数据库中四条敌人记录带有不可用的黑板键，装配按位置报错：
 
@@ -503,7 +508,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **时序。** [player.rs](../src/engine/battle/player.rs) 在阶段 2 先自然回费再更新卡牌。回费用 PrecisePeriodicTimer，周期须大于 42950 raw；减步长后剩余严格小于 42950 才加费并结转余量（0x27343A8、0x3E6F3CC）。到上限重置整周期，满费时不计时。再部署等待精确比较 ≤ 0。玩家被标为不活跃（`mark_player_active`，26CCB9C）的帧中，费用和卡牌都停住，他的单位也不更新（26D946C–9564、29D63F4）；阶段 5 的操作和重试、阶段 7 的出怪和施放协程不看这个标记，照常进行（26D9618、26D9764），只有静态依据和测试。阶段 5 先重试再处理新到期操作，时间门为 FP(stamp) ≤ fixedPlayTime + D/2 + 42950 raw（0x270B904–94C）。失败不阻塞后续操作，SKILL 也一样；成功部署清理此前同签名的失败撤退。部署先撤退目标格上的干员，再检查名额、地块、卡状态和费用（270BC8C–BE40、2787990–7A50）。地块的 `advancedBuildableMask` 是干员须满足的条件，准入的干员只满足位 1，掩码含其他位即不满足（2BEF1B0–1D8）；含这种地块的关卡照常加载。检查没有副作用，任何一项不满足都只留待重试，但已撤退的干员不恢复。全部通过后分配新 UID、初始化、出生、扣费、转 USING。准入预制体以动画长度为速度，出生时间归一到 1 秒，次帧起阶段 3 更新，第 31 帧进 IDLE。
 
-**名额。** 已占名额是登记表中占名额的干员数，不另设计数器：原生在出生登记时加、回收注销时减（2BD442C–4668、2BD467C–48BC），剩余数为 max(0, `characterLimit` − 已占)（26CC324）。敌人、投射物等其他对象不计。预制体的 `_occupiedRemainingCharacterCnt` 为 0 的干员不计入，部署时也不要求空位（279C27C–2B0、2D8D90C–54）；475 个干员预制体中有 12 个为 0，已导出的 16 名都为 1，因此为 0 的情形只有静态依据和构造记录的测试。各项资源的释放时刻不同：
+**名额。** 已占名额是登记表中占名额的干员数，不另设计数器：原生在出生登记时加、回收注销时减（2BD442C–4668、2BD467C–48BC），剩余数为 max(0, `characterLimit` − 已占)（26CC324）。敌人、投射物等其他对象不计。预制体的 `_occupiedRemainingCharacterCnt` 为 0 的干员不计入，部署时也不要求空位（279C27C–2B0、2D8D90C–54）；475 个干员预制体中有 12 个为 0，已导出的 20 名都为 1，因此为 0 的情形只有静态依据和构造记录的测试。各项资源的释放时刻不同：
 
 | 资源 | 归属 | 阵亡 | 撤退 |
 |---|---|---|---|
@@ -519,7 +524,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 撤退 | 第 1 局的三次撤退都在同一输入阶段内注销并退还名额（seq 561846、687522、728390）。没有录到同一阶段内随后成功的部署：满员的那次对照中，SPAWN 先于撤退处理，被拒后在下一帧成功（seq 687500–687742）。 |
 | 阵亡后的地块 | 第 1 局的 (3,5) 于 F3865 阵亡（seq 749103），F3866 阶段 5 在同一格部署成功（seq 749219–749265），早于原单位 F3895 的注销（seq 752566）。 |
 
-**干员预制体字段。** 引擎固定按以下取值执行，其他取值在带阵容的运行加载时按字段名拒绝：`_motionMode`、`_blockMode` 为地面（0），`_ignoreBlockMode`、`_useSpecificDeadAnim`、`_preprocessData` 为 0；`_buildCondition` 除 `buildableType` 外为默认值，即不叠放、不依赖宿主范围、没有额外条件。可部署的地块取 `buildableType`（1 近战位，2 远程位，3 两者），与职业无关。`_preprocessData` 为 1 时，单位若有 UnitDataFlowConfig，会由它改写技能行的黑板和范围（2B5FD20–6C、2A56E88）；未导出的干员中有 56 个为 1，已导出的 16 名都为 0。
+**干员预制体字段。** 引擎固定按以下取值执行，其他取值在带阵容的运行加载时按字段名拒绝：`_motionMode`、`_blockMode` 为地面（0），`_ignoreBlockMode`、`_useSpecificDeadAnim`、`_preprocessData` 为 0；`_buildCondition` 除 `buildableType` 外为默认值，即不叠放、不依赖宿主范围、没有额外条件。可部署的地块取 `buildableType`（1 近战位，2 远程位，3 两者），与职业无关。`_preprocessData` 为 1 时，单位若有 UnitDataFlowConfig，会由它改写技能行的黑板和范围（2B5FD20–6C、2A56E88）；未导出的干员中有 56 个为 1，已导出的 20 名都为 0。
 
 **结束。** 撤退退还实付费用乘预制体的 `_withdrawCostRecoverRatio`（0 至 1，先锋为 1，其余已导出的为 0.5），向下取整，至多为首次部署的费用（`0x2B60750`–`A8C`，93-p56b seq 611760–611830），原因 4，当帧停机、卡进冷却、回收。再部署价为基础费 × min(2, 1 + 0.5 × 已结束次数)，截断。敌人漏怪原因 1，回收延迟由 OnReset 写 1 秒（0x2B87378），非预制体字段。_OnUnitDestroyed 在 0x2A36148–1B0 先转 Enemy 再验证，干员不改敌人计数。满费后消耗再恢复、同格自动替换、三次及以后定价仅有静态依据和场景测试，不算原生校准。
 
@@ -744,7 +749,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - 同一步中已有上表的收尾先执行：OnApplyingModifier、OnTakeDamage、OnAppliedModifier、OnBeforeTrySetHpZero（目标）；OnAfterCalculateDamage、OnOutputDamage、OnAfterOutputDamage、OnTargetKilled、OnOutputAtkOrHeal（及 EachSpell）、OnAbilityCastOnTarget、OnAfterAttack（来源）；技能开始、付 SP 和施放结束时的其他事件（施放者）；OnOwnerBlockModeChanged（干员更新中，在 2759FF0 之后）。
 - 只在有增益为该事件配置了动作时才收尾，而本版支持的模板（见「天赋」）在下列事件上都没有动作：如 OnUnitSwitchMode、OnOwnerHpFull、OnBeingCalculateDamage、OnApplyingSkippedModifier（275F168）、OnBeforeTargetApplyModifier、OnAfterOutputHeal、OnBeforeAbilitySpellOn、OnAbilityInterrupted、OnProjectileBorn、OnProjectileHitTarget、OnOwnerRootTileChanged、OnDirectionChanged、OnOtherBuffStart。
 - 单位的状态机已停止（OnOwnerFinish）或还没有增益：OnOwnerBorn、OnOwnerPostBorn，以及部署扣费，其来源是刚出生的干员（2787BCC）。自然回费直接改余额，没有来源（2734274）。
-- 事件不会发生：OnProjectileSelectTargets 只由 HitBehaviour 触发（2EAB66C、2EABB38），导出的投射物都没有这个组件；OnCalculateCachedProjectileDamage 只由未准入的动作节点触发（3222DAC、3232878）；浮空、束缚、法术回路、重生、隐匿和各特殊模式。
+- 事件不会发生：OnProjectileSelectTargets 只由 HitBehaviour 触发（2EAB66C、2EABB38），导出的投射物中只有 `projectile_chr_toddi_s2_splash` 有这个组件，没有运行发射它；OnCalculateCachedProjectileDamage 只由未准入的动作节点触发（3222DAC、3232878）；浮空、束缚、法术回路、重生、隐匿和各特殊模式。
 
 *失效当中。* MarkFinish 先停用增益（2741AA4），再标记它已结束（2741AAC），最后让同键的下一个生效（2742010）。停用使属性从小到大逐项更新，一项引起的事做完才标记下一项（26FD770–A0、26FF128–58），最大生命在最前。所以最大生命的改变使 HP 归零时，由此发生的死亡或抵消（见「抵消致命」）全部在这个增益标记结束之前，并且看到它后面各项的旧值：
 
@@ -1013,7 +1018,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 |---|---|
 | 都在左侧 | 左 |
 | 都在右侧 | 右 |
-| 两侧都有，或一个也没有 | 不加侧向，保持皮肤中 FaceSwitcher 的 `_defaultLOrR`（26A5B90）；已导出的 16 名干员都是 3，即左 |
+| 两侧都有，或一个也没有 | 不加侧向，保持皮肤中 FaceSwitcher 的 `_defaultLOrR`（26A5B90）；已导出的 20 名干员都是 3，即左 |
 
 比较的是 `routes` 中每条 WALK 或 FLY 路线，不论是否有敌人使用；`extraRoutes` 不参与（29667D4）。占位路线不计：客户端读取关卡数组时，把 motionMode 为 2 的元素转成空值，不看位置和用途（5C7F748，由 67EF688 调用），比较时跳过空值（2969FD0）。回到 IDLE 时按部署方向再转，上下方向不改变左右（2B71340、2B67C84、26A6008）。因此这一侧保持到第一次与目标横向相距超过 0.2 或方向偏向左右的施放。`_isFixedRotation` 非零的干员在原生中跳过这一步，不能运行。例：`main_00-04` 的路线都从第 0 列开始，在 (5,4) 向下、时间戳 14 部署的 `char_503_rang` 朝左，首箭在 F469 位于 x = 3.8518，F475 造成伤害；若朝右则为 4.2795 和 F474。
 
@@ -1032,13 +1037,23 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 *依据。* 95-p56d 第 2 局的流星（UID 84）在 F1312 施放时从右转向左，火球 91 每帧的瞄准点都录到了（`aim56`，seq 559351–559980），F1313 至 F1317 逐位相同；第 0 局的幽灵鲨（UID 12）在 F1391、F1392 受击时正在转身，只差 z 的末位（seq 133712）。前五局的 507 行瞄准点全部相同。46 份参考中没有在转身时发射的投射物。中途再转、强制转向（包括切换模式）和 DEAD 只读自指令，没有抓取。
 
-**投射物的增益。** 记录的 `_actionController` 决定命中时给谁加哪些增益、何时收回、结束时另加哪些（29EC29C、29EC344、29EB8A8、29EF344）。十个开关都须为 0，`_extraBuffsInTheEnd` 须为空，否则按 `_actionController.<字段>` 拒绝；已导出的 12 个投射物都符合。
+**投射物的增益。** 记录的 `_actionController` 决定命中时给谁加哪些增益、何时收回、结束时另加哪些（29EC29C、29EC344、29EB8A8、29EF344）。十个开关都须为 0，`_extraBuffsInTheEnd` 须为空，否则按 `_actionController.<字段>` 拒绝；已导出的 18 个投射物都符合。
 
-**投射物。** [projectile.rs](../src/engine/object/projectile.rs) 按当时露出的面和转身的角度，在 P7 效果内取烘焙枪口偏移，分配全局 UID。枪口属于所播片段，按动画已播放的时间取样，时间在 P9 按播放速度累加（2704848–50），P7 发射用上一次 P9 的值。取样间隔为 `FIXED_DELTA_TIME_FP` 除以 `bakedStepInterval`，序号为 FP(时间) 除以间隔后向下取整（2706944–9C0），再在相邻两点间按 f32 余量插值，到最后一点为止（2706D8C–2F0C）。限制：Spine 混合期内原生另作混合（27062AC），混合时长未导出，模型不处理。枪口和受击挂点经世界坐标转回地图坐标（29D32A8、296F394），不能消去锚点往返。复用敌人用回收时舍入的 Graphic 偏移（2BCFD68、2BD2890）。朝左时骨骼绕 Y 轴转 180°（26B0CA4），单精度下正弦不为零；FaceSwitcher 节点自己的 x 也取反（26B0A34）。流星的 x 为 −0.03：朝左的枪口由 94-p56c 第 4 局 F574 的发射（seq 2475249）证实，朝右的受击挂点由第 3 局的 16 次命中证实；朝左的受击挂点由 95-p56d 第 2 局的火球 96 证实（seq 573551）。枪口和受击挂点的 x、y、z 都来自烘焙记录，不读皮肤中的节点：`trsData` 的第 0 个元素是位置的末下标，第 1 至 3 个是 x、y、z 各自的标志，非零为一个常数，为零则每个采样点一个值（2706CD0，z 见 2706E34–6C）。已导出的记录中 z 都不变，只有流星正反两面的受击挂点不为 0（0.0963），由 94-p56c 第 3 局 `projectile_mocock` 的飞行（F2797 起，seq 1720661）和上述瞄准点证实。干员皮肤先按相对旋转、再按父节点旋转计算，不能合并（2B683CC、libunity.so 2D392C–2D3944）。原生把相机 X 角转为正角后设置世界旋转（26AF768、2779150）。
+**投射物。** [projectile.rs](../src/engine/object/projectile.rs) 按当时露出的面和转身的角度，在 P7 效果内取烘焙枪口偏移，分配全局 UID。枪口属于所播片段，按动画已播放的时间取样，时间在 P9 按播放速度累加（2704848–50），P7 发射用上一次 P9 的值。取样间隔为 `FIXED_DELTA_TIME_FP` 除以 `bakedStepInterval`，序号为 FP(时间) 除以间隔后向下取整（2706944–9C0），再在相邻两点间按 f32 余量插值，到最后一点为止（2706D8C–2F0C）。限制：Spine 混合期内原生另作混合（27062AC），混合时长未导出，模型不处理。枪口和受击挂点经世界坐标转回地图坐标（29D32A8、296F394），不能消去锚点往返。复用敌人用回收时舍入的 Graphic 偏移（2BCFD68、2BD2890）。朝左时骨骼绕 Y 轴转 180°（26B0CA4），单精度下正弦不为零；FaceSwitcher 节点自己的 x 也取反（26B0A34）。流星的 x 为 −0.03：朝左的枪口由 94-p56c 第 4 局 F574 的发射（seq 2475249）证实，朝右的受击挂点由第 3 局的 16 次命中证实；朝左的受击挂点由 95-p56d 第 2 局的火球 96 证实（seq 573551）。枪口和受击挂点的 x、y、z 都来自烘焙记录，不读皮肤中的节点：`trsData` 的第 0 个元素是位置的末下标，第 1 至 3 个是 x、y、z 各自的标志，非零为一个常数，为零则每个采样点一个值（2706CD0，z 见 2706E34–6C）。已导出的枪口和受击挂点 z 都不变，只有流星和 `char_363_toddi` 正反两面的受击挂点不为 0（都是 0.0963），前者由 94-p56c 第 3 局 `projectile_mocock` 的飞行（F2797 起，seq 1720661）和上述瞄准点证实。干员皮肤先按相对旋转、再按父节点旋转计算，不能合并（2B683CC、libunity.so 2D392C–2D3944）。原生把相机 X 角转为正角后设置世界旋转（26AF768、2779150）。
 
 **实测范围。** 采集的 18 关中，敌人重置后 `transform` 行的 Graphic 世界旋转均为 `3e8483f1 80000000 80000000 bf7746ea`（X 轴 330°）。其中 14 关准入；其余准入关 `main_00-08`、`main_01-04`、`main_01-10`、`wk_armor_3` 未覆盖。干员旋转只由挂点位置间接验证。`projectile_arrow`、`projectile_magic_ball` 和 `projectile_mocock` 的枪口和飞行步 XYZ 舍入前位型均与原先的采集一致。`57-refs` 第 1 局另有 `projectile_crossbow` 和 `projectile_enemy_magic_ball`。`57-refs` 两局共 233 次发射，对应的 `playKey` 播放速度都是 1，不能用来验证其他速度下的枪口取样。
 
 抛物线用未舍入的两挂点初始化重力和竖直速度（2EEDDB0、2EEDFA4），发射位置另按四位小数写回。下一 P3 起追踪受击挂点，抛物线按 XY、直线按 XYZ 归一化，逐轴先乘帧时长再乘速度（2EEF070、2ED0768）。抛物线另算 Z，下降时按本步未舍入的剩余水平距离重算重力，再更新竖直速度（2EEF3A4、2EEF54C）。每步 XYZ 写回四位小数后判到达，轨迹只比较地图 XY。到达时目标仍存活才结算。法术减伤按 Q32.32 顺序先乘 (100−法抗)，再乘 FP(0.01f)，与物理共用下限（2735404）。
+
+**投射物的时限。** `_lifeTime` 秒是飞行的上限。OnTick 先把步长加到已飞时间上，已飞时间不小于时限就到期，然后才轮到移动（29E6F8C、29E7094）。所以到期的那一步不移动，即使这一步本可到达；它在原地结束，目标仍有效就照常命中（`_alwaysHitTraceTargetInTheEnd`，29EB4B4、29EC6F4），已死亡或离场则没有命中。之后移动组件按 `_forceReachedWhenTimeup` 报告到达（29DD6BC–EC）。各行的次序因此与到达时不同：
+
+| 情形 | 次序 |
+|---|---|
+| 到达 | `proj_reached`、`damage`、`proj_stop`、`proj_recycle`、`impact`、`fly_end` |
+| 到期，目标有效 | `proj_stop`、`damage`、`proj_stop`、`impact`、`proj_reached`、`proj_recycle`、`fly_end` |
+| 到期，没有有效目标 | `proj_stop`、`proj_reached`、`proj_recycle`、`fly_end` |
+
+准入的投射物 `_lifeTimeType` 须为 1，`_getLifeTimeFromBB` 须为 0（为 1 时时限取自黑板，29F0250），`_forceReachedWhenTimeup` 须为 1，否则按字段名拒绝。*依据。* `projectile_svrash` 的时限为 0.22 秒，没有移动组件：40-p51-a 第 4 局 UID 152 在 F450 发射（#782746），第 7 步 F457 以 1002158080 到期并命中（#782992–783009），55-a 第 4 局 UID 162 相同（#847622–847894）。它没有移动，所以到期时 `proj_reached` 的位置、到期的一步不移动和目标已失效的情形只有静态依据和测试（[projectiles.rs](../tests/stage_cases/projectiles.rs)）。参考局中没有投射物到期。
 
 **投射物的攻击力。** 投射物保存发射者的 ObjectPtr 和发射时的攻击力（32229FC、325DF44）。命中时：
 
@@ -1132,7 +1147,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `fly` | uid position.x position.y time | OnTick 返回，未停止、未到达，时间为 raw。 |
 | `fly_end` | uid time | OnTick 返回，已停止、已到达；取入口 UID，不投影回收后的变换。 |
 | `proj_reached`、`proj_stop`、`proj_recycle` | uid | 到达、停止、回收入口；回收后 UID 为零的再次停止不投影。 |
-| `impact` | uid target force result | DealHitTarget 返回，晚于嵌套伤害和回收。 |
+| `impact` | uid target force result | DealHitTarget 返回，晚于嵌套伤害；到达时也晚于回收，到期时早于回收，见「投射物的时限」。 |
 | `die` | uid | Die 动画。 |
 | `cast_end` | uid reason before after | FinishIfNot 返回，冷却取入口和回调后 raw；0 正常，1 自身结束，3 丢失目标。技能的施放也写这一类，冷却是其能力计时器的余量；它没有 `cast` 行，由 `skill` 行开始。 |
 | `hp_zero` | uid | OnHpZero 入口。 |
