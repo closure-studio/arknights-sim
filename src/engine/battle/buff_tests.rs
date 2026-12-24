@@ -1370,6 +1370,67 @@ fn a_block_that_begins_or_ends_finishes_the_ended_buffs_of_both() {
     assert_eq!(ends(&b, spot, Reason::Withdraw), [0, 1]);
 }
 
+/// BlockManager.UpdateBlockees 2BB24D0: Kazemaru lets go of what she blocks as the buff starts to act, and
+/// blocks nothing as it ends (100-p57-k #87678, #166664).
+#[test]
+fn a_lower_block_count_releases_the_last_enemies_at_once() {
+    let mut run = load("main_00-01", &[(SPOT, 300, (2, 2), 1)]);
+    let enemies = run.enemies.iter_mut().map(|enemy| &mut enemy.panel);
+    for panel in enemies.chain([&mut run.squad[0].panel]) {
+        panel.0[Panel::HP] = Fp::from(100_000).raw_value();
+    }
+    run.squad[0].panel.0[Panel::BLOCK] = Fp::from(3).raw_value();
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.operators().next().is_some());
+    let (spot, _) = b.operators().next().unwrap();
+    let held = |b: &BattleController| b.character(spot).blocked.clone();
+    advance_until(&mut b, |b| held(b).len() == 3);
+    let all = held(&b);
+    let after = |operation, value| {
+        let mut b = b.clone();
+        let from = b.trace().unwrap().len();
+        let count = add(&mut b, spot, buff("count", &[(BlockCnt, operation, value)]));
+        let rows = b.trace().unwrap()[from..].iter();
+        let released = rows.filter_map(|r| match r.event {
+            Event::Unblock { enemy, volume, .. } => Some((enemy, volume)),
+            _ => None,
+        });
+        let released: Vec<_> = released.collect();
+        (b, count, released)
+    };
+    let uids: Vec<_> = all.iter().map(|&enemy| b.instance_uid(enemy)).collect();
+    let (less, _, released) = after(Addition, -1.);
+    assert_eq!(
+        (held(&less), released),
+        (all[..2].to_vec(), vec![(uids[2], 2)])
+    );
+    // 1.5 is 2 (2700408), and more changes nothing yet.
+    let (half, ..) = after(FinalScaler, 0.5);
+    assert_eq!(held(&half), all[..2]);
+    let (more, _, released) = after(Addition, 1.);
+    assert_eq!((held(&more), released), (all.clone(), vec![]));
+
+    let (mut none, count, released) = after(FinalScaler, 0.);
+    assert_eq!(held(&none), []);
+    assert_eq!(released, [(uids[2], 2), (uids[1], 1), (uids[0], 0)]);
+    // It searches in each third update.
+    let mut kept = none.clone();
+    run_for(&mut kept, 3);
+    assert_eq!(held(&kept), []);
+    assert!(none.remove_buff(count));
+    assert_eq!(held(&none), []);
+    run_for(&mut none, 3);
+    assert_eq!(held(&none).len(), 3);
+
+    // The volume of an enemy is another number.
+    add(
+        &mut b,
+        all[2],
+        buff("count", &[(BlockCnt, FinalScaler, 0.)]),
+    );
+    assert_eq!(held(&b), all);
+}
+
 #[test]
 fn a_push_and_its_end_finish_the_ended_buffs_of_the_enemy() {
     // A slime on its way to Spot, who neither blocks nor strikes it yet.

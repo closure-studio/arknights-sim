@@ -23,6 +23,10 @@ pub enum Attribute {
     HpRecoveryByMaxHp,
     /// The taunt level, -2 to 2. Whoever chooses by hatred prefers the higher whole level.
     TauntLevel,
+    /// How much volume of enemies an operator can block. If it falls below what the operator blocks, the
+    /// last enemies go at once until the rest fits. None comes back before the operator next searches.
+    /// It does nothing on an enemy.
+    BlockCnt,
 }
 
 impl Attribute {
@@ -37,6 +41,7 @@ impl Attribute {
             Self::HpRecovery => Panel::HP_RECOVERY_PER_SEC,
             Self::HpRecoveryByMaxHp => Panel::HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO,
             Self::TauntLevel => Panel::TAUNT,
+            Self::BlockCnt => Panel::BLOCK,
         }
     }
 }

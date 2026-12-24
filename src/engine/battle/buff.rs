@@ -356,6 +356,9 @@ impl BattleController {
                 let character = self.character_mut(id);
                 character.built_hatred = Character::built_hatred(count, character.built_at);
             }
+            if slot == Panel::BLOCK && !self.is_enemy(id) {
+                self.release_excess(id);
+            }
             let Some(hp) = hp else {
                 continue;
             };

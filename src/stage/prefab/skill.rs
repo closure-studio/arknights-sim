@@ -6,7 +6,7 @@ use crate::entity::{Attribute, Flag, Operation, Rules};
 
 /// AttributeType: the blackboard key of a modifier is the name of its enum member, in any case
 /// (2740418), and its number is the panel slot.
-pub(in crate::stage) const ATTRIBUTES: [(Attribute, &str); 9] = [
+pub(in crate::stage) const ATTRIBUTES: [(Attribute, &str); 10] = [
     (Attribute::MaxHp, "max_hp"),
     (Attribute::Atk, "atk"),
     (Attribute::Def, "def"),
@@ -19,6 +19,7 @@ pub(in crate::stage) const ATTRIBUTES: [(Attribute, &str); 9] = [
         "hp_recovery_per_sec_by_max_hp_ratio",
     ),
     (Attribute::TauntLevel, "taunt_level"),
+    (Attribute::BlockCnt, "block_cnt"),
 ];
 
 /// What BasicSkill must have, whatever the class of the skill. Not listed here and below is what only

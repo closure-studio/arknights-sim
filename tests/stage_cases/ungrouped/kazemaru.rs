@@ -178,6 +178,50 @@ fn a_talent_below_a_mode_can_change_the_attack_for_its_own_time() {
     refused(&prefabs, &data, field);
 }
 
+/// The buff with this key in one of her abilities.
+fn given(key: &str) -> Value {
+    let mut r = record("character", KAZEMARU);
+    let abilities = r.as_array_mut().unwrap().iter_mut();
+    let mut abilities = abilities.filter(|o| [ACTIVE, PASSIVE].contains(&o[1].as_str().unwrap()));
+    let find = |ability: &mut Value| {
+        let mut given = buffs(ability).clone();
+        given.retain_mut(|buff| buff.to_string().contains(&format!("\"{key}\"")));
+        given.pop()
+    };
+    abilities.find_map(find).unwrap()
+}
+
+/// `kazema_stand[block_zero]`, a factor of 0 on BLOCK_CNT, as a buff that she always has.
+#[test]
+fn with_a_block_count_of_zero_she_blocks_nothing() {
+    let block = |zero: bool| {
+        let (_export, prefabs) = stand(|r| {
+            // Her own talent outside the modes, with this buff alone.
+            let real = record("character", KAZEMARU);
+            for id in &ROOTS[2..] {
+                let real = real.as_array().unwrap().iter().find(|o| o[0] == *id);
+                let mut real = real.unwrap().clone();
+                if real[1] == PASSIVE {
+                    let given = [given("kazema_stand[block_zero]")];
+                    *field(&mut real, "_buffs") = json!(&given[usize::from(!zero)..]);
+                }
+                let owner = field(&mut real, "m_GameObject")[1].as_i64().unwrap();
+                add(r, real, *id, owner);
+            }
+        });
+        let (_root, data) = way(|_| {});
+        let input = input(&[(KAZEMARU, 1, (1, 4), 1)]);
+        let run = Run::load(&data, ID, &prefabs, &input).unwrap_or_else(|e| panic!("{e}"));
+        let mut b = replay::recorded(Arc::new(run), 0);
+        replay::advance_to(&mut b, 600);
+        let blocked = story(&b, |event| {
+            matches!(event, Event::Block { .. }).then_some(())
+        });
+        blocked.len()
+    };
+    assert_eq!([block(false), block(true)], [2, 0]);
+}
+
 /// Why no run executes each of her modes.
 fn modes(kind: &str, key: &str, record: &Value) -> Vec<Option<String>> {
     let root = exported(&ENEMIES, |k, name| match (k, name) {

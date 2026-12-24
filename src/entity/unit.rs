@@ -89,8 +89,9 @@ impl Panel {
             Fp::from(-1)
         }
     }
+    /// 27B43A4, 2700408.
     pub(crate) fn block(self) -> i32 {
-        Fp::from_raw(self.0[Self::BLOCK]).as_int()
+        Fp::from_raw(self.0[Self::BLOCK]).round().as_int()
     }
     pub(crate) fn cost(&self) -> i32 {
         Fp::from_raw(self.0[Self::COST]).as_int()
