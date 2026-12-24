@@ -1,9 +1,10 @@
 use crate::common::{
-    self, CHARS, CUT, DB, ID, LEVEL, MIRROR, PREFABS, Root, SKILLS,
+    self, CHARS, CUT, DB, ID, LEVEL, MIRROR, PREFABS, Root, SKILLS, TEMPLATES,
     replay::{advance_to, recorded},
 };
 use crate::members::CROISSANT;
 use crate::modes::{add, object};
+use crate::sequences::HERS;
 use crate::slots::{BAIT, NCBOW, arena};
 use crate::unit_modes::{YOKAI, edited, field, mode0, record};
 use arknights_sim::engine::{BattleController, PlayerSide};
@@ -355,7 +356,9 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
         serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
     };
     let (table, skills) = (read(CHARS), read(SKILLS));
-    let cases: [(&str, &[&str]); 16] = [
+    let templates = HERS.as_object().unwrap().clone();
+    cut[TEMPLATES].as_object_mut().unwrap().extend(templates);
+    let cases: [(&str, &[&str]); 17] = [
         (CROISSANT, &[""; 4]),
         (RANG, &[""; 2]),
         (SPOT, &[""; 3]),
@@ -402,6 +405,15 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
                 "talents[0].candidates[2] Torappu.Battle.Abilities.ToggleablePassiveBuffAbility",
                 "skchr_tuye_1 Torappu.Battle.Abilities.RangedHeal",
                 "skchr_tuye_2 Torappu.Battle.CastSkillWithLimitTimes",
+            ],
+        ),
+        (
+            "char_4016_kazema",
+            &[
+                "",
+                "",
+                "skchr_kazema_1 Torappu.Battle.ReplacementSkillFixed",
+                "skchr_kazema_2 Torappu.Battle.Abilities.AbilitySequenceGroup",
             ],
         ),
     ];

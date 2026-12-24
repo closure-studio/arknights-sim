@@ -98,9 +98,6 @@ pub(crate) struct AbilityData {
 pub(crate) struct AbilityGroup {
     pub children: Arc<[AbilityId]>,
     pub kind: Grouping,
-    /// Of the cooldowns that its children have before they are attached, the sum in a sequence (3068804)
-    /// and the longest in parallel (30639AC).
-    pub period: Fp,
 }
 /// How a group casts its children.
 #[derive(Clone, Copy)]
@@ -186,7 +183,7 @@ impl Playback {
 }
 /// ActiveBuffAbility.SetLifeTime 303BCF4: the longest lifetime of its `buffs`, that of one which lasts
 /// until it is removed being so many seconds.
-pub(crate) fn lasting(buffs: &[Passive]) -> Fp {
+fn lasting(buffs: &[Passive]) -> Fp {
     const ENDLESS: Fp = Fp::from_float(180_000.);
     let lifetimes = buffs.iter().map(|p| p.buff.lifetime.unwrap_or(ENDLESS));
     lifetimes.fold(Fp::from(0), Fp::max)
@@ -316,14 +313,15 @@ impl Attack {
                     motions: None,
                 }
             }
-            // LOAD_FROM_DATA with a `_cooldown` of 0 (100-p57-t #87726).
             Self::Mark { .. } => Playback {
+                // SPECIFIED with a `_cooldown` of 0 (100-p57-t #87726).
                 period: Fp::from(0),
                 duration: Fp::from(0),
                 motions: None,
             },
-            Self::Group(group) => Playback {
-                period: group.period,
+            // Its period comes from its children ([`super::Unit::time_groups`]).
+            Self::Group(_) => Playback {
+                period: Fp::from(0),
                 duration: Fp::from(0),
                 motions: None,
             },

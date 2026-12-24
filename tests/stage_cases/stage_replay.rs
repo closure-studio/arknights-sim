@@ -46,12 +46,17 @@ fn every_reference_replays_to_its_last_record_without_difference() {
 /// Box2D reports the new contacts of the aura of Croissant for one operator before another at these
 /// frames, and the simulator by their UIDs (docs/STAGE.md). The buffs also leave together in the order
 /// in which they came. Only these two are exchanged here.
-const REORDERED: [(&str, &[u32], [u32; 2]); 2] = [
+const REORDERED: [(&str, &[u32], [u32; 2]); 3] = [
     ("93-p56b.3.main_01-01.trace", &[4834], [603, 504]),
     (
         "94-p56c.3.main_02-01.trace",
         &[3814, 5315, 6816, 8317],
         [223, 186],
+    ),
+    (
+        "100-p57-k.0.main_02-01.trace",
+        &[3814, 5315, 6816, 8317],
+        [109, 58],
     ),
 ];
 

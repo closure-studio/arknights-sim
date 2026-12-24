@@ -1,7 +1,7 @@
 use super::BattleController;
 use super::attack::{Aim, End};
 use crate::engine::{Flag, InstanceId, ObjectPtr};
-use crate::entity::{AbilityId, Casting, Character, Replacement, Skill};
+use crate::entity::{AbilityId, Cancel, Casting, Character, Replacement, Skill};
 use crate::stage::SpSource;
 use crate::trace::Event;
 
@@ -220,8 +220,14 @@ impl BattleController {
     /// [`Self::commit_cast`] does.
     pub(super) fn clear_sp(&mut self, id: InstanceId) {
         self.finish_buffs(id);
-        if let Some(skill) = self.skill(id) {
-            skill.clear();
+        if !self.skill(id).is_some_and(Skill::clear) {
+            // The modifier changes nothing (100-p57-k #87667).
+            let uid = self.instance_uid(id);
+            self.record(Event::Cancel {
+                uid,
+                source: uid,
+                reason: Cancel::None as i32,
+            });
         }
     }
 

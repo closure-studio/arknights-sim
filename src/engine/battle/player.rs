@@ -273,6 +273,7 @@ impl BattleController {
             return false;
         }
         panel.0[crate::engine::Panel::COST] = Fp::from(cost).raw_value();
+        let again = card.finishes > 0;
         let height = if ground { 0. } else { run.highland };
         g.player.built += 1;
         let count = g.player.built;
@@ -281,6 +282,7 @@ impl BattleController {
         let uid = self.instance_uid(id);
         self.record(Event::Allocate { uid });
         let mut unit = self.new_unit(id, panel, BattleSide::Ally, Some(op.combat.clone()));
+        unit.time_groups(again);
         let granted = self.attach_talents(id, &mut unit, &op.talents);
         self.record_panels(uid, &unit, preset);
         let mut character = Character {

@@ -12,7 +12,7 @@ pub(super) const PARALLEL: &str = "Torappu.Battle.Abilities.AbilityParallelGroup
 pub(super) const MARK: &str = "Torappu.Battle.Abilities.AnimatedActionToTargetAbility";
 const SELF: &str = "Torappu.Battle.SelfSelector";
 
-/// The classes that a node of a buff can cast from `_commonAbilities`.
+/// The classes that a node of a buff can cast from `_commonAbilities`; the first also from a talent.
 pub(super) const CAST: [&str; 3] = [ACTIVE, ACTION, SEQUENCE];
 
 /// Of an AnimatedActionToOwnerAbility and an AnimatedActionToTargetAbility. Not listed is what native
@@ -82,7 +82,7 @@ const PARALLEL_GROUP: &[(&str, i32)] = &[
     ("_updateCooldownAfterSubAbilitiesAttached", 0),
 ];
 
-/// An ability of `_commonAbilities`, or of a group there, that a node of a buff casts.
+/// An ability of `_commonAbilities`, of a group there or of a talent that a node of a buff casts.
 pub(in crate::stage) struct ActivePrefab {
     path_id: i64,
     /// Its search name (2688A3C), if no other ability of the prefab has it.
@@ -130,10 +130,12 @@ impl ActivePrefab {
         own.iter().chain(&self.after)
     }
 
-    /// Adds `ability` to `known`, and after a group its children in their order.
+    /// Adds `ability` to `known`, and after a group its children in their order. It is that of `talent`,
+    /// or a common one.
     pub(super) fn read(
         h: &Hierarchy<'_>,
         ability: &Component<'_>,
+        talent: Option<i64>,
         known: &mut Vec<Self>,
     ) -> std::result::Result<(), Broken> {
         let d = &ability.data;
@@ -154,7 +156,9 @@ impl ActivePrefab {
         };
         let mut beside = h.components.values().filter(|c| c.owner == ability.owner);
         let other = beside.find(|c| {
-            c.id != ability.id && !["Transform", EFFECTS, AFTER].contains(&c.name) && !selects(c)
+            ![Some(ability.id), talent].contains(&Some(c.id))
+                && !["Transform", EFFECTS, AFTER].contains(&c.name)
+                && !selects(c)
         });
         if let Some(other) = other {
             let rule = "require only a BuffAfterAffecting, effects and its SelfSelector beside it";
@@ -215,7 +219,7 @@ impl ActivePrefab {
             let rule = "require an ActiveBuffAbility or an AnimatedActionToOwnerAbility";
             let child = child.ok_or_else(|| below(("m_PathID".into(), rule)))?;
             found.push(known.len());
-            Self::read(h, child, known).map_err(below)?;
+            Self::read(h, child, None, known).map_err(below)?;
         }
         if found.is_empty() {
             return Err(list());

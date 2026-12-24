@@ -12,7 +12,7 @@ Android **2.8.01**（220），ArkHook FastLoad + Manual，自动回放。游戏�
 
 **整局比对，不设容差。** 按发生顺序比对波次开始和放行、每次动作分派、局内每次分配及 UID、每次出怪的帧、预制体、路线、位置位型、脚点偏移位型和名单计数。从出生到回收或终局帧结束，逐次比较敌人更新的状态、检查点下标、位置和速度位型。漏怪比帧、位置、名单、生命；回收比帧、UID、计数；终局比帧、阶段、结果、生命和计数。另比开局和费用、卡牌、部署与撤退、干员状态以及双方出生面板。普攻比阻挡顺序、目标、冷却、动画事件、效果、投射物生命周期、HP 变化和死亡链。`70-p54` 和 `71-p54c` 第 0 局另比一次手动技能：付费前的 SP、SKILL 状态、增益的开始和结束，以及其间的治疗。`93-p56b` 第 0 局比治疗附带的闪避、来源离场时在途的治疗和泡泡的同键增益，第 4 局比可颂的光环、模式天赋、撤退和再部署，第 1 局比翎羽击杀得到的费用和她的全额退费，第 2 局比芙蓉的治疗和技能、卡缇治疗自己；第 3 局有一步的接触次序不同，见「光环的进入次序」。`80-p55` 第 2 局比自动技能和替换普攻的技能：斯图尔德、可颂和吽的 16 次付费及其后的施放、投射物和伤害。`94-p56c` 第 0 局比幽灵鲨的二技能和一次两个目标的普攻；第 1、2 局比她的 1、3 级模组；第 3 局比缠丸的模组、流星的一技能和治疗，有四步的接触次序不同；第 4 局比流星的两次二技能（六个敌人中的五个、命中前的减防）和泡普卡的普攻。`92-p56a` 的六局比可颂的二技能：1、7、10 级共八次施放（一次没有目标），依次推动、晕眩和伤害，以及失衡中每一步的位置和速度。`95-p56d` 第 0 局比 10 秒的二技能之后的晕眩，第 1 局比给已死亡的攻击者加的增益，第 2 局比转身中的受击挂点，第 3、4 局比推动，第 5 局比目标已满血时治疗附带的增益和幽灵鲨的 2 级模组。`96-p56e` 的两局比光环的主人阵亡而受益者还在场，见「天赋」中的光环。`100-p57-c` 比洋灰的特性：阻挡时才回复 SP，开关各 24 次；`100-p57-t` 比熔泉一技能的两次施放，两次都没有可标记的敌人；`100-p57-full` 和 `100-p57-dead` 比途雅的治疗弹：前者到达时目标已满血，后者到达前目标已死亡。
 
-`tests/references/` 有 52 份参考，另有两局在 `tests/contact_order/`；全部 54 局见 [examples/extract.rs](../examples/extract.rs) 的 `RUNS`。关卡、种子、计数器和操作见各文件头；`finish_game` 给出胜负和余命，不一定是该帧的最后一条记录。下列命令按文件和总计统计记录与敌人更新，不计文件头和帧标记；把 `tick` 换成其他事件名即可统计该类事件。
+`tests/references/` 有 52 份参考，另有三局在 `tests/contact_order/`；全部 55 局见 [examples/extract.rs](../examples/extract.rs) 的 `RUNS`。关卡、种子、计数器和操作见各文件头；`finish_game` 给出胜负和余命，不一定是该帧的最后一条记录。下列命令按文件和总计统计记录与敌人更新，不计文件头和帧标记；把 `tick` 换成其他事件名即可统计该类事件。
 
 ```sh
 awk '
@@ -382,8 +382,8 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **天赋。** [talent.rs](../src/stage/talent.rs) 在加载时把每个启用的天赋变成不可变的内容：默认模式、所在的模式、一列自身增益、一个光环，以及治疗附带的增益；[prefab/talent.rs](../src/stage/prefab/talent.rs) 检查组件。运行时只有单位的增益，加上模式天赋已给出的增益的 ID（`Character::granted`）。未达到解锁条件的天赋不在原生的天赋表中（`0x2B6C2C8`），因此不挂增益，也不改默认模式；它的组件不受检查。
 
-- *准入。* 天赋须为 Talent，同一对象（及其下级）上除特效外只有一个能力及其部件：PassiveBuffAbility；PassiveAttachmentAbility 及其 TargetValidator，须在模式之外；AuraAbility 及其范围、刚体和 TargetValidator，须在模式之下；或 GlobalAuraAbility 及其 FilterGroupTagTargetValidator，须在模式之外。除 AuraAbility 外，候选的 `rangeId` 须为空，或带有给模式用的 `talent_override_rangeid_flag`（见「模式范围」）。增益逐项检查：`lifeTimeType` 为 2（无限；模式之下的天赋见下），一层，优先级 −1，没有触发次数、间隔和数据库引用，`durationKey` 为空或 `duration`（两者相同，`0x2743928`）。`stripBlackboardParamsWithBuffKey` 为真时只收到以其键为前缀的条目；只有时长例外，这些条目中没有 `duration` 时取整个黑板的（`0x273FC58`–`0x273FE7C`）。增益自带的黑板最后并入，覆盖来源的同名条目（`0x273F7D0`–`0x273F7D8`）；键须互不相同，且不能与 `stripBlackboardParamsWithBuffKey` 同用。干员给自己的增益可以带标志 1、3、5、6、7、15、18 和免疫 `STUNNED`；免疫 `FROZEN`（16）、`STUNNED_NO_AMPLIFY_DAMAGE`（19）和组合 `SLEEPING`（0）也接受，但没有增益能给出它们。给别人的只可以带标志 1。模式之下的天赋在切换当中增减，因此只能修改 ATK；它的增益也可以有时限（`lifeTimeType` 为 1，时长取黑板的 `duration`，没有就拒绝），从加上之后的第一次更新起倒数，20 秒即 601 次（100-p57-k，seq 93763 至 166494），先到期或先离开模式都会收回修改。PassiveAttachmentAbility 的 `_additiveActiveBuffs` 另须有时限（`lifeTimeType` 为 1，时长取黑板的 `duration`，没有就拒绝：原生先放入治疗能力自己的黑板，技能的黑板有自己的 `duration`，普通治疗的没有，两者时长因此不同，`0x268CBD8`、`0x273F790`、`0x273FCAC`）、`disableOverride` 为 0、没有属性修改。两种校验器都须接受地面和空中的友方：附带增益的取全部类别、不开高级选项，光环的只取干员、各项过滤都关闭。不支持的类、字段、模板或节点按 `<干员>.talents[i].candidates[j] <字段>` 拒绝，报出第一个；例如 `char_226_hmau` 的模板 `hmau_t_1`。
-- *模板。* 行为来自 `battle/buff_template_data.json` 中 `templateKey` 对应的一项。该文件有 31 MB，只在阵容中有启用的天赋、特性能力、共用能力，或给自己加增益、命中附带增益的技能时读，只留下用到的项；只有模板才提到的名称（`gyuki_e_muso[heal]`）使它再读一次。技能不切换模式的增益和后续增益、命中附带的增益和共用的 PassiveBuffAbility 的增益都用 `empty`，加载时查这一项；这些模板缺少或含有任何事件都按路径拒绝。`CreateBuff` 的增益查它的 `templateKey` 所指的一项，其中的错误报出被创建的模板；没有这一项，或模板直接或经由别的模板创建自己时，在引用它的 `_buff.templateKey` 处拒绝。`_buff.attributes` 须为对象（`0x274DCD8`），其中各列表可以为 `null`。`onEventPriority` 都须为 DEFAULT。一个模板可以没有事件（`empty`），也可以有下表中的几个事件，各在自己的时机执行，与键的次序无关。每个事件的列表由表中的节点按任意次序和数量组成，不按整串识别，另可含 `AlwaysNext` 和 `IfNot`。增益从何而来决定它能有哪些事件（`talent.rs` 的 `Comes::hears` 和 `Templates::node`，准入只在这两处）：天赋和特性的增益没有 `ON_BUFF_START`，给自己的可以有 `ON_BUFF_FINISH`（天赋的增益加上时单位尚未初始化，原生把它的开始推迟到第一次更新，`0x274D6F8`、`0x27446E0`；特性的当场开始。94-p56c 第 3 局 `gyuki_t_1` 在 F831、`gyuki_e_muso` 在 F830，seq 1531685、1531575；这里两者的开始都不执行）；在场时才给出的可以有全部事件，即共用能力施放的（见「共用能力的施放」）和默认模式以外的模式天赋的；技能施放的只有开始和收尾；推动的只有 `ON_BUFF_START`；敌人得到的其他增益和上述用 `empty` 的都没有事件。其他事件、节点、字段值以及 `null` 列表和 `null` 节点都拒绝，报出模板、事件、节点下标和字段，例如 `template bubble_t_1.eventToActions.ON_TAKE_DAMAGE[1]._buffOwner`；节点所读的黑板条目写在同一位置之后，例如 `….ON_BUFF_START[0].blackboard[hp_ratio]`：
+- *准入。* 天赋须为 Talent，同一对象（及其下级）上除特效外只有一个能力及其部件：PassiveBuffAbility；PassiveAttachmentAbility 及其 TargetValidator，须在模式之外；AuraAbility 及其范围、刚体和 TargetValidator，须在模式之下；GlobalAuraAbility 及其 FilterGroupTagTargetValidator，须在模式之外；或 ActiveBuffAbility，须在模式之外，等节点来施放，见「共用能力的施放」。除 AuraAbility 外，候选的 `rangeId` 须为空，或带有给模式用的 `talent_override_rangeid_flag`（见「模式范围」）。增益逐项检查：`lifeTimeType` 为 2（无限；模式之下的天赋见下），一层，优先级 −1，没有触发次数、间隔和数据库引用，`durationKey` 为空或 `duration`（两者相同，`0x2743928`）。`stripBlackboardParamsWithBuffKey` 为真时只收到以其键为前缀的条目；只有时长例外，这些条目中没有 `duration` 时取整个黑板的（`0x273FC58`–`0x273FE7C`）。增益自带的黑板最后并入，覆盖来源的同名条目（`0x273F7D0`–`0x273F7D8`）；键须互不相同，且不能与 `stripBlackboardParamsWithBuffKey` 同用。干员给自己的增益可以带标志 1、3、5、6、7、15、18 和免疫 `STUNNED`；免疫 `FROZEN`（16）、`STUNNED_NO_AMPLIFY_DAMAGE`（19）和组合 `SLEEPING`（0）也接受，但没有增益能给出它们。给别人的只可以带标志 1。模式之下的天赋在切换当中增减，因此只能修改 ATK；它的增益也可以有时限（`lifeTimeType` 为 1，时长取黑板的 `duration`，没有就拒绝），从加上之后的第一次更新起倒数，20 秒即 601 次（100-p57-k，seq 93763 至 166494），先到期或先离开模式都会收回修改。PassiveAttachmentAbility 的 `_additiveActiveBuffs` 另须有时限（`lifeTimeType` 为 1，时长取黑板的 `duration`，没有就拒绝：原生先放入治疗能力自己的黑板，技能的黑板有自己的 `duration`，普通治疗的没有，两者时长因此不同，`0x268CBD8`、`0x273F790`、`0x273FCAC`）、`disableOverride` 为 0、没有属性修改。两种校验器都须接受地面和空中的友方：附带增益的取全部类别、不开高级选项，光环的只取干员、各项过滤都关闭。不支持的类、字段、模板或节点按 `<干员>.talents[i].candidates[j] <字段>` 拒绝，报出第一个；例如 `char_226_hmau` 的模板 `hmau_t_1`。
+- *模板。* 行为来自 `battle/buff_template_data.json` 中 `templateKey` 对应的一项。该文件有 31 MB，只在阵容中有启用的天赋、特性能力、共用能力，或给自己加增益、命中附带增益的技能时读，只留下用到的项；只有模板才提到的名称（`gyuki_e_muso[heal]`）使它再读一次。技能不切换模式的增益和后续增益、命中附带的增益和共用的 PassiveBuffAbility 的增益都用 `empty`，加载时查这一项；这些模板缺少或含有任何事件都按路径拒绝。`CreateBuff` 的增益查它的 `templateKey` 所指的一项，其中的错误报出被创建的模板；没有这一项，或模板直接或经由别的模板创建自己时，在引用它的 `_buff.templateKey` 处拒绝。`_buff.attributes` 须为对象（`0x274DCD8`），其中各列表可以为 `null`。`onEventPriority` 都须为 DEFAULT。一个模板可以没有事件（`empty`），也可以有下表中的几个事件，各在自己的时机执行，与键的次序无关。每个事件的列表由表中的节点按任意次序和数量组成，不按整串识别，另可含 `AlwaysNext` 和 `IfNot`。增益从何而来决定它能有哪些事件（`talent.rs` 的 `Comes::hears` 和 `Templates::node`，准入只在这两处）：天赋和特性的增益没有 `ON_BUFF_START`，给自己的可以有 `ON_BUFF_FINISH`（天赋的增益加上时单位尚未初始化，原生把它的开始推迟到第一次更新，`0x274D6F8`、`0x27446E0`；特性的当场开始。94-p56c 第 3 局 `gyuki_t_1` 在 F831、`gyuki_e_muso` 在 F830，seq 1531685、1531575；这里两者的开始都不执行）；在场时才给出的可以有全部事件，即节点施放的共用能力和天赋能力给出的（见「共用能力的施放」）和默认模式以外的模式天赋的；技能施放的只有开始和收尾；推动的只有 `ON_BUFF_START`；敌人得到的其他增益和上述用 `empty` 的都没有事件。其他事件、节点、字段值以及 `null` 列表和 `null` 节点都拒绝，报出模板、事件、节点下标和字段，例如 `template bubble_t_1.eventToActions.ON_TAKE_DAMAGE[1]._buffOwner`；节点所读的黑板条目写在同一位置之后，例如 `….ON_BUFF_START[0].blackboard[hp_ratio]`：
 
   | 事件 | 节点 | 作用 |
   |---|---|---|
@@ -401,14 +401,14 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
   | `ON_BUFF_START` | `HealViaMaxHpRatio` | 按当时最大生命的 `hp_ratio` 治疗自己（`0x3260210`），治疗为 0 时返回假。只限节点创建的增益，见「抵消致命」 |
   | `ON_BUFF_START`、`ON_BUFF_FINISH` | `SwitchMode` | 只限技能施放的和在场时才给出的增益。开始时切换到黑板的 `mode`，没有则为 `_modeIndex`；收尾时回到默认模式（`0x31D7184`）。`_restartFSM` 只在共用能力的增益开始时可以为真，见「模式切换」 |
   | 任何事件 | `IfElse`（CheckUnitCurrentMode） | 当前模式的下标等于 `_checkCurModeIndex` 时执行 `_succeedNodes`，否则执行 `_failNodes`，结果取所选列表的（`0x32E3520`、`0x32F3D04`）。`_modes` 中重复的模式取第一个下标（`0x2BC38C0`）。列表中的节点按同一张表准入 |
-  | `ON_BUFF_START`、`ON_BUFF_FINISH`、`ON_BEFORE_TRY_SET_HP_ZERO` | `TriggerAbility` | 直接施放自己的一个共用能力，不论它的冷却。名称取黑板的 `ability_name`，没有则取 `_abilityName`（`0x3302554`），与能力的 `namedAsAlias` 比较，该项为空则比较对象名（`0x2688A3C`）；没有这样的能力或有两个时拒绝。施放被拒绝时节点仍为真 |
+  | `ON_BUFF_START`、`ON_BUFF_FINISH`、`ON_BEFORE_TRY_SET_HP_ZERO` | `TriggerAbility` | 施放自己的一个共用能力或天赋的 ActiveBuffAbility，不论它的冷却。`_castDirectly` 为假时只能是 ActiveBuffAbility，以自己为目标，多写一行 `cast`（100-p57-k，seq 91365）。名称取黑板的 `ability_name`，没有则取 `_abilityName`（`0x3302554`），与能力的 `namedAsAlias` 比较，该项为空则比较对象名（`0x2688A3C`）；没有这样的能力或有两个时拒绝。施放被拒绝时节点仍为真 |
   | 同上 | `FinishDerivedBuff` | 结束由本增益派生的增益，总是为真（`0x31B0C64`） |
   | `ON_BUFF_START` | `ClearAllBuffs` | 本行和下面三行只限在场时才给出的增益。按加上的次序逐个结束并收尾键不在 `_retainedBuffsWhenClear` 中的增益，前一个收尾之后才轮到下一个，收尾带来的不算（`0x275AB90`）。名单须含本增益的键 |
   | `ON_BUFF_START` | `InterruptCharacterSkill` | 技能正在生效时停止其能力：施放以原因 1 结束，给出的增益失效，计时归零（`0x31D7F24`、`0x303B6A8`）。技能须不进入 SKILL |
   | `ON_BUFF_START` | `OnRallyPointLikeReborn` | 重新进入光环：范围光环收回增益，下一次阶段 6 再进入；全场光环收回后当场重新给出（`0x2B6E798`、`0x307FCF0`）。阻挡不变（100-p57-k，seq 87661–87678） |
-  | `ON_BUFF_START` | `ClearCharacterSp` | SP 归零，回复计时重新开始（`0x3330C8C`） |
+  | `ON_BUFF_START` | `ClearCharacterSp` | SP 归零，回复计时重新开始（`0x3330C8C`）。本来就没有 SP 或没有技能时，这次修改不生效，写一条原因为 0 的 `cancel`（100-p57-k，seq 87667） |
   | `ON_BUFF_START`、`ON_BUFF_FINISH` | `SpShowBuff` | 只影响界面，总是为真（`0x31C03B4`；没有别的读者是推断） |
-  | 同上 | `AOEDamage` | 以本增益的来源为攻击者，对自己周围 `_rangeId` 范围内的每个地面敌人造成一次法术伤害，倍率取黑板中 `_damageScale` 所指的项（`0x322E594`、`0x322F464`）。黑板含文字时拒绝：其中一个键会替换范围（`0x322ED98`），而键名尚不清楚 |
+  | 同上 | `AOEDamage` | 以本增益的来源为攻击者，对自己周围 `_rangeId` 范围内的每个地面敌人造成一次法术伤害，倍率取黑板中 `_damageScale` 所指的项（`0x322E594`、`0x322F464`）。黑板含文字时拒绝：其中一个键会替换范围（`0x322ED98`），键名尚不清楚；风丸的黑板只有 `damage_scale`（100-p57-k，seq 91469、91474） |
   | `ON_BUFF_START` | `Knockback` | 只限推动的增益，见「推动」。推力为 0 时返回假（`0x327A750`） |
 
 - *节点的执行。* `run_actions`（[action.rs](../src/engine/battle/action.rs)）与 `ActionUtil.RunActions`（`0x3377290`）相同：上一个结果从真开始；节点不允许本次来源（`allowedSource`，`0x33774C0`）或执行条件不满足（`0x33774D4`）时，列表到此为止并返回假；否则执行它，用它的结果取代上一个。所以节点返回假并不结束列表：其后 `AlwaysNext` 总是执行，`IfNot` 只在上一个为假时执行，两者都返回真，其余节点要求上一个为真（`0x33771BC`）。空列表返回真。例如 `Evade`、`IfNot`、`CreateBuff` 只反击没有被闪避的命中。
@@ -441,7 +441,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - *平行组。* 组是被动的：子能力依次挂上、依次卸下（3063FC0、3064134），没有施放，也不计数。组的各选项须为 0，`_mainAbility` 须为空。
 - *阻挡时的增益。* ToggleablePassiveBuffAbility 由同一对象上的 BlockedToggleChecker 决定开关：阻挡至少一个敌人时为开（309C72C，数的是敌人，不是体积）。挂上时为关（309D074）。它只在干员自己的更新中判断，在这次更新的 SP 之后（309C694；100-p57-c 第 0 局 seq 30513、30514），阻挡事件本身不改变它，所以增益晚于阻挡一次更新：F811 阻挡，F812 加上（seq 24054、24098）；F895 解除，F896 去掉（seq 27672–27681）。只有开关改变时才做事（30A6100）：开则加上 `_buffs`，关则按 UID 结束它们。洋灰的 `sp_recovery` 优先级为 1，压过同组的 `sp_recovery_stopped`（−1），它离开后后者重新生效；SP 的计时器两次都不重置，见「停止回复 SP」。字段须为 `_blockMinCnt` 1、`_blockMaxCnt` −1，`_buffsToBlockee`、`_unmanagedBuffsWhenToggleOn`、`_buffsWhenToggleOff` 为空，`_isInverseToggle` 和 `_setToggleFalseOnDetached` 为 0；特性的黑板不得有 `cnt`，它会替换其中一个界限（309C5C4）。撤退时开着的增益随干员离场，只有静态依据和测试。
 
-**光环的进入次序。** 光环在同一步内进入几个干员时，原生按 Box2D 报告新接触的次序，这里按 UID，只影响这一步内增益的编号和记录次序。93-p56b 第 3、4 局有四次两个干员同时进入：三次与 UID 次序相同，第 3 局 F4834 相反（Rangers 603 先于 Spot 504，seq 1624023–1624033），而同样两个干员在 F4234 为 504 先。接触按双方碰撞体代理的编号排序可以解释记录的次序（推断）：光环的范围是两个盒，中心的干员因此报告两次。编号来自全场共用、后放先用的空闲表：F3439 出生的敌人（583）在 F4234 排在 F330 部署的可颂自己之前；第 4 局 F3740 至 F3981 没有部署，可颂自己的两次接触却由相邻变为分开。所以只凭部署次序得不出规则，还需要敌人、弹道、地图碰撞体和查询树内部节点的编号，模拟器没有这些。94-p56c 第 3 局有四次相反：可颂切换模式后芙蓉（186）和黑角（223）同时进入，F3814、F5315、F6816、F8317（切入技能的模式）都是 223 先，F3093、F4594、F6095、F7596（切回）都是 186 先。因此这两局不作参考，另放在 [tests/contact_order/](../tests/contact_order)：测试整局比对，只对换这几步两个增益的编号，以及它们一同离开时的次序（按进入次序）；93-p56b 第 4 局是参考。
+**光环的进入次序。** 光环在同一步内进入几个干员时，原生按 Box2D 报告新接触的次序，这里按 UID，只影响这一步内增益的编号和记录次序。93-p56b 第 3、4 局有四次两个干员同时进入：三次与 UID 次序相同，第 3 局 F4834 相反（Rangers 603 先于 Spot 504，seq 1624023–1624033），而同样两个干员在 F4234 为 504 先。接触按双方碰撞体代理的编号排序可以解释记录的次序（推断）：光环的范围是两个盒，中心的干员因此报告两次。编号来自全场共用、后放先用的空闲表：F3439 出生的敌人（583）在 F4234 排在 F330 部署的可颂自己之前；第 4 局 F3740 至 F3981 没有部署，可颂自己的两次接触却由相邻变为分开。所以只凭部署次序得不出规则，还需要敌人、弹道、地图碰撞体和查询树内部节点的编号，模拟器没有这些。94-p56c 第 3 局有四次相反：可颂切换模式后芙蓉（186）和黑角（223）同时进入，F3814、F5315、F6816、F8317（切入技能的模式）都是 223 先，F3093、F4594、F6095、F7596（切回）都是 186 先。100-p57-k 是同一关的另一局，同样这四帧相反（芙蓉 58、黑角 109，seq 455129、687574、894031、1016596）。因此这三局不作参考，另放在 [tests/contact_order/](../tests/contact_order)：测试整局比对，只对换这几步两个增益的编号，以及它们一同离开时的次序（按进入次序）；93-p56b 第 4 局是参考。
 
 **技能准入。** `SkillConfig`（[skill.rs](../src/stage/skill.rs)）由技能等级行和技能预制体（[prefab/skill.rs](../src/stage/prefab/skill.rs)）合成，加载后不变，施放见「技能」。时间类型的 `increment` 写入面板的 `SP_RECOVERY_PER_SEC`，技能的范围写入各模式。它由两部分组成：`sp` 说明 SP 从哪里来、一次付多少，`cast` 说明施放什么。`cast` 只有两种：
 
@@ -483,7 +483,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **槽位以外的能力。** 运行不执行 `_generalAbilities`，也不执行根单位的四个 `_search*`、`_closeToBall*` 能力；干员的 `_traitAbility` 见「特性」。装配在 `general` 和 `abilities` 中列出它们，并把所在模式（根单位的则为全部模式）标为 `unsupported`，报出字段、类和组件；运行入口因此拒绝。空引用按客户端跳过（`0x2BCAA20`、`0x2BCADEC`）。根单位的 `_commonAbilities` 对干员执行两种：供节点施放的能力，见「共用能力的施放」；以及 PassiveBuffAbility，增益的模板为 `empty` 且没有属性改变。后者的增益和特性的增益是同一列（`Operator::passives`），每次部署依次加上，在天赋的增益和出生面板之后、部署之前（94-p56c 第 4 局 seq 2528627–2528653）；其余照样拒绝。目前准入的敌人没有这类能力；已导出的干员中，`char_281_popka` 有一个符合上述条件的 `_commonAbilities`，`char_4016_kazema` 有两个 AbilitySequenceGroup，其余没有。
 
-**尚不能完整运行的干员。** 拒绝不使 `open` 失败。20 名已导出干员中，14 名以每个阶段、技能、技能等级和模组等级都能加载；`char_381_bubble` 和 `char_226_hmau` 在下列情形拒绝，其余情形也能加载（潜能 0 和 5 各逐一加载过一次）；`char_402_tuye` 只在精英零、不带技能时能加载，`char_363_toddi` 在精英零、不带技能或带一技能时能加载，`char_464_cement` 在精英零、不带技能或带一技能 1 至 6 级时能加载；`char_4016_kazema` 在任何情形都不能加载，表中没有注明时是精英零、不带技能时的首个原因。常驻测试只固定其中一部分：满级的各技能见 [operators.rs](../tests/stage_cases/operators.rs)，各模组见 [traits.rs](../tests/stage_cases/traits.rs)，技能的字段见 [skills.rs](../tests/stage_cases/skills.rs)。
+**尚不能完整运行的干员。** 拒绝不使 `open` 失败。20 名已导出干员中，14 名以每个阶段、技能、技能等级和模组等级都能加载；`char_381_bubble` 和 `char_226_hmau` 在下列情形拒绝，其余情形也能加载（潜能 0 和 5 各逐一加载过一次）；`char_402_tuye` 只在精英零、不带技能时能加载，`char_363_toddi` 在精英零、不带技能或带一技能时能加载，`char_464_cement` 在精英零、不带技能或带一技能 1 至 6 级时能加载；`char_4016_kazema` 不带技能时都能加载，带技能时都拒绝。常驻测试只固定其中一部分：满级的各技能见 [operators.rs](../tests/stage_cases/operators.rs)，各模组见 [traits.rs](../tests/stage_cases/traits.rs)，技能的字段见 [skills.rs](../tests/stage_cases/skills.rs)。
 
 | 干员 | 情形 | 字段 |
 |---|---|---|
@@ -498,7 +498,8 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | | 二技能，每一级 | `prefab skchr_tuye_2` 的 `Torappu.Battle.CastSkillWithLimitTimes` |
 | `char_363_toddi` | 精一起 | 精一解锁的天赋：模板 `filtertag_enhance` 的 CheckFilterTag |
 | | 二技能，每一级 | `skchr_toddi_2` 的 `Torappu.Battle.CastSkillWithLimitTimes` |
-| `char_4016_kazema` | 全部 | `_commonAbilities[0]`：AbilitySequenceGroup |
+| `char_4016_kazema` | 一技能，每一级 | `prefab skchr_kazema_1` 的 `Torappu.Battle.ReplacementSkillFixed` |
+| | 二技能，每一级 | `prefab skchr_kazema_2` 的 AbilitySequenceGroup |
 | `char_464_cement` | 精一起 | 精一解锁的天赋：`talents[0].candidates[j]` 的 `PassiveBuffAbility._buffs[0].triggerLifeType` |
 | | 一技能，7 级起 | `spData.maxChargeTime` |
 | | 二技能，每一级 | `skchr_cement_2` 的 `Torappu.Battle.CastSkillWithSuspendable` |
@@ -972,7 +973,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 | 时刻 | 动作 |
 |---|---|
-| 施放 | 先数就绪的子能力，再依次施放它们；被拒绝的减一（3063E38–3F48）。一个也没有接受则组也被拒绝，不付 SP，操作留待下一帧重试（2A63104）。然后组自己开始，计时器取子能力冷却中最长的（30639AC）；子能力的计时器不动（100-p57-t，seq 87713–87736）。 |
+| 施放 | 先数就绪的子能力，再依次施放它们；被拒绝的减一（3063E38–3F48）。一个也没有接受则组也被拒绝，不付 SP，操作留待下一帧重试（2A63104）。然后组自己开始，计时器取子能力冷却中最长的，在部署时与 AbilitySequenceGroup 的和按同一规则算出（30639AC，见「共用能力的施放」）；子能力的计时器不动（100-p57-t，seq 87713–87736）。 |
 | 子能力结束 | 不论原因，计数减一；归零时组在这个子能力的结束之内以同一原因结束，所以组的 `cast_end` 在前（3064448；seq 175027–175039）。两个子能力同帧结束时组也只结束一次。 |
 | 组结束 | 每个子能力的计时器归零（30641EC），随后与其他技能的结束相同。 |
 | 是否生效 | 组自己或任一子能力生效（`_alsoCheckChildrenAffecting`，306303C），期间不回复 SP，也不能再施放。 |
@@ -1016,7 +1017,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 看的是能力的计时器，不是增益：增益被提前移除，晕眩仍在原定时刻到来；时长为 10 秒时，晕眩比增益的结束早一帧，这一帧里保护还在。干员撤退或死亡后不再更新，没有晕眩。SP 从 F+1 起恢复，不受晕眩影响。
 
-*共用能力的施放。* 根单位 `_commonAbilities` 中的 ActiveBuffAbility、AnimatedActionToOwnerAbility 和 AbilitySequenceGroup 只由 `TriggerAbility` 施放（[prefab/common.rs](../src/stage/prefab/common.rs)、[attack.rs](../src/engine/battle/attack.rs) 的 `cast_directly`），与普攻和技能共用一条施放路径，在每个模式下都计时，与普攻互不影响，晕眩也不打断：
+*共用能力的施放。* 根单位 `_commonAbilities` 中的 ActiveBuffAbility、AnimatedActionToOwnerAbility 和 AbilitySequenceGroup 以及天赋的 ActiveBuffAbility，只由 `TriggerAbility` 施放（[prefab/common.rs](../src/stage/prefab/common.rs)、[attack.rs](../src/engine/battle/attack.rs) 的 `cast_directly`），与普攻和技能共用一条施放路径，在每个模式下都计时，与普攻互不影响，晕眩也不打断：
 
 | 能力 | 施放 |
 |---|---|
@@ -1028,11 +1029,11 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 - 第一个子能力被拒绝，组也被拒绝，什么都不开始（306903C）；后面的被拒绝，组以原因 1 结束（3069AFC）。
 - 子能力不是正常结束时，`_alwaysNext` 为 1 则照常施放下一个，为 0 则组以同一原因结束（30698A4）。
-- 施放时组和全部子能力的计时重置，组结束时子能力的归零（`_alsoResetSubAbilityCooldown` 1，3069DE4、30694C0）。组的周期是子能力的和（`_timeMode` 1，3068804）。`_alsoStopSubAbilityAffect` 只在组被停止生效时读（3069CF4），没有节点这样做。
+- 施放时组和全部子能力的计时重置，组结束时子能力的归零（`_alsoResetSubAbilityCooldown` 1，3069DE4、30694C0）。组的周期是子能力冷却的和（`_timeMode` 1），在子能力挂上之前算出（3068804）：ActiveBuffAbility 的已知，动作的要挂上时才从片段得到。所以首次部署时只计前者，再次部署时才计全部（100-p57-k，seq 93622、626930；对象池给回同一对象是推断）。`_alsoStopSubAbilityAffect` 只在组被停止生效时读（3069CF4），没有节点这样做。
 - 施放中再次施放组，从第一个子能力重新开始，正在施放的子能力继续（3068F84）。
 - 干员离场时，先逐个收尾增益，其中的 `TriggerAbility` 仍被接受；随后全部能力卸下，施放直接丢弃，没有 `cast_end`、效果和下一个子能力（100-p57-death，seq 142211–142276）。
 
-其他字段须为 [prefab/common.rs](../src/stage/prefab/common.rs) 各表所列的值，按 `<干员>._commonAbilities[i].<类>.…` 拒绝；组内的写成 `AbilitySequenceGroup._abilities[j].…`。依据是 100-p57-k 第 0 局风丸的 `kazema[switch2stand]`（F1006–F1069）和 `kazema[switch2normal]`（F1670–F1733）。真实记录尚不能加载，[sequences.rs](../tests/stage_cases/sequences.rs) 用去掉未准入部分的副本复现前者的时刻。
+其他字段须为 [prefab/common.rs](../src/stage/prefab/common.rs) 各表所列的值，按 `<干员>._commonAbilities[i].<类>.…` 拒绝；组内的写成 `AbilitySequenceGroup._abilities[j].…`。依据是 100-p57-k 第 0 局风丸的 `kazema[switch2stand]`（F1006–F1069）和 `kazema[switch2normal]`（F1670–F1733）。该局整局比对，含她的两次部署。她在模式 1 中受到致命伤害只见于 100-p57-death；该局的 `char_225_haak` 没有预制体数据，不能整局比对，由 [sequences.rs](../tests/stage_cases/sequences.rs) 用她未经删改的记录固定。
 
 *治疗自己。* 卡缇和缠丸的一技能。施放与普攻走同一条路径（`start_cast`、`end_cast`），只是没有动画、不等事件，目标是自己：
 
@@ -1138,7 +1139,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 到期，目标有效 | `proj_stop`、`damage`、`proj_stop`、`impact`、`proj_reached`、`proj_recycle`、`fly_end` |
 | 到期，没有有效目标 | `proj_stop`、`proj_reached`、`proj_recycle`、`fly_end` |
 
-准入的投射物 `_lifeTimeType` 须为 1，`_getLifeTimeFromBB` 须为 0（为 1 时时限取自黑板，29F0250），`_forceReachedWhenTimeup` 须为 1，否则按字段名拒绝。*依据。* `projectile_svrash` 的时限为 0.22 秒，没有移动组件：40-p51-a 第 4 局 UID 152 在 F450 发射（#782746），第 7 步 F457 以 1002158080 到期并命中（#782992–783009），55-a 第 4 局 UID 162 相同（#847622–847894）。它没有移动，所以到期时 `proj_reached` 的位置、到期的一步不移动和目标已失效的情形只有静态依据和测试（[projectiles.rs](../tests/stage_cases/projectiles.rs)）。参考局中没有投射物到期。
+准入的投射物 `_lifeTimeType` 须为 1，`_getLifeTimeFromBB` 须为 0（为 1 时时限取自黑板，29F0250），`_forceReachedWhenTimeup` 须为 1，否则按字段名拒绝。*依据。* `projectile_svrash` 的时限为 0.22 秒，没有移动组件：40-p51-a 第 4 局 UID 152 在 F450 发射（#782746），第 7 步 F457 以 1002158080 到期并命中（#782992–783009），55-a 第 4 局 UID 162 相同（#847622–847894）。会移动的见 100-p57-m 第 0 局的 `projectile_chr_lolxh`（0.22 秒，速度 10）：UID 99 从 F4042 起移动六步，第 7 步 F4048 以 1002158080 到期，没有再按速度移动，各行次序同上表第二行（seq 396973–397025），另七次相同。到达之前，它的 x、y 直接写成目标的位置（seq 397018–397020）；轨迹不含这个位置，此后也没有读者，所以不建模。到期时目标已失效的情形只有静态依据和测试（[projectiles.rs](../tests/stage_cases/projectiles.rs)）。参考局中没有投射物到期。
 
 **投射物的攻击力。** 投射物保存发射者的 ObjectPtr 和发射时的攻击力（32229FC、325DF44）。命中时有四件事各自判断：发射者是谁（ObjectPtr 的槽位和 UID）；它是否仍是同一对象；它是否在场，只决定天赋附加的增益还给不给（见「天赋」）；攻击力取自哪里，由能力的 `_useCachedAtkOnly` 决定，加载时写进命中的内容（`Content::base`）。
 
@@ -1150,7 +1151,13 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 结算用的是攻击力乘以能力的倍率（27354B4、2735C0C），倍率在发射时定下，普攻为 1。防御、法抗和 5% 的下限都按乘后的值计算。
 
-*缓存攻击力的伤害。* RangedAttack 的 `_useCachedAtkOnly` 为 1 时换用 ApplyCacheAtkDamageFromProjectile（30355EC–738）。次序是（2BF8A2C）：命中附带的增益照常先加，来源是发射者；发射者仍是同一对象时，它收到 ON_CALCULATE_CACHED_PROJECTILE_DAMAGE（40）而不是 ON_CALCULATE_DAMAGE（2BF8B68，27C09DC、2763D90）；然后才按 `_transferSource` 去掉来源。没有来源的伤害因此不触发发射者的 ON_OUTPUT_DAMAGE 和 ON_TARGET_KILLED，击杀不加费用。动作取自该事件的模板都按事件名拒绝，所以这里只剩它末尾的收尾。`_useCachedAtkOnly` 为 0 时原生不读 `_transferSource`（3035674），它须为 0。已导出的干员和技能中没有这样的 RangedAttack；`prefab_data/` 中有 13 个敌人有，它们的投射物都未准入。所以缓存攻击力的伤害和治疗目前都只有静态依据和测试（[projectiles.rs](../tests/stage_cases/projectiles.rs)、[heal_tests.rs](../src/engine/battle/heal_tests.rs)）。
+*缓存攻击力的伤害。* RangedAttack 的 `_useCachedAtkOnly` 为 1 时换用 ApplyCacheAtkDamageFromProjectile（30355EC–738）。次序是（2BF8A2C）：命中附带的增益照常先加，来源是发射者；发射者仍是同一对象时，它收到 ON_CALCULATE_CACHED_PROJECTILE_DAMAGE（40）而不是 ON_CALCULATE_DAMAGE（2BF8B68，27C09DC、2763D90）；然后才按 `_transferSource` 去掉来源。没有来源的伤害因此不触发发射者的 ON_OUTPUT_DAMAGE 和 ON_TARGET_KILLED，击杀不加费用。动作取自该事件的模板都按事件名拒绝，所以这里只剩它末尾的收尾。`_useCachedAtkOnly` 为 0 时原生不读 `_transferSource`（3035674），它须为 0。已导出的干员和技能中没有这样的 RangedAttack；`prefab_data/` 中有 13 个敌人有，它们的投射物都未准入。所以模拟器中这样的伤害只由测试执行（[projectiles.rs](../tests/stage_cases/projectiles.rs)），规则由下面的采集证实。
+
+*缓存攻击力的依据。* 三局的干员或技能没有全部导出，不能整局比对：
+
+- 伤害，100-p57-w 第 0 局 W 的 `projectile_chr_cqbw_s3`：F1556 以 3053721747456 发射（seq 89872），F1585 她得到攻击力增益，F1646 命中两个敌人时当前值是 4492535791616，仍按 3053721747456 结算，来源列为 0，她没有收到任何事件（seq 101620–101790）。ON_CALCULATE_CACHED_PROJECTILE_DAMAGE 没有单独采集，只有静态依据。
+- 治疗，100-p57-u 第 0 局图耶：F1496 以 1181116006400 发射（seq 81236），F1499 她得到攻击力增益，F1501 仍按 1181116006400 回复（seq 82266–82278）。100-p57-full 第 0 局 F1623：目标在途中已被治满，治疗照常结算，变化为 0（seq 83401–83424）。
+- 对照，`_useCachedAtkOnly` 为 0 的箭，100-p57-u 第 0 局 Rangers：以 1155346202624 发射、途中得到增益的按 2594160246784 结算（seq 81422–82504），以 2594160246784 发射、途中失去增益的按 1155346202624 结算（seq 96570–97467）。
 
 普通撤退当场回收，死亡和漏怪在 1 秒后回收（见「结算」）。同一帧内，发射者的 UID 小于投射物，它的增益先计时。发射者仍在时取当前攻击力已由 71-p54c 证实：治疗在 F1413 以 824848473472 发射（seq 81415），增益在 F1416 的更新中先到期（seq 81607–81624），同一帧稍后命中，缓存仍是 824848473472，读到并结算的是 717259538432（seq 81688–81696）。发射者先离场的情况由 93-p56b 第 0 局证实：Spot 在 F1697 撤退，他的治疗在 F1699 以缓存的攻击力结算，来源列为 0（#93981–93994）。来源写 0 与指令一致：来源为空时 Modifier 得到空的 ObjectPtr（2BF89E0、325DB88–BC、7F997A4），其 UID 为 0，而探针的来源列读的就是这个 UID。槽位已给别的单位的情形仍只有静态依据和测试。
 
@@ -1190,7 +1197,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 - 比例落在同一桶时按 UID 选择。
 - 治疗 BORN 中的友方。
-- 目标在途中死亡或离场。
+- 目标在途中离场。途中死亡的已由 100-p57-dead 第 0 局证实：F1002 发射，目标 F1006 死亡，F1010 到达后只有 `proj_reached`、`proj_stop` 和 `proj_recycle`，没有命中（seq 104121–105447）。
 - 因退出时间未到而留在 ATTACK。
 
 已采集到的相关部分，同在 60-p53 第 0 局：
@@ -1237,11 +1244,11 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `proj_reached`、`proj_stop`、`proj_recycle` | uid | 到达、停止、回收入口；回收后 UID 为零的再次停止不投影。 |
 | `impact` | uid target force result | DealHitTarget 返回，晚于嵌套伤害；到达时也晚于回收，到期时早于回收，见「投射物的时限」。 |
 | `die` | uid | Die 动画。 |
-| `cast_end` | uid reason before after | FinishIfNot 返回，冷却取入口和回调后 raw；0 正常，1 自身结束，3 丢失目标。技能的施放也写这一类，冷却是其能力计时器的余量；它没有 `cast` 行，由 `skill` 行开始。共用能力也写这一类，同样没有 `cast` 行。 |
+| `cast_end` | uid reason before after | FinishIfNot 返回，冷却取入口和回调后 raw；0 正常，1 自身结束，3 丢失目标。技能的施放也写这一类，冷却是其能力计时器的余量；它没有 `cast` 行，由 `skill` 行开始。共用能力和节点施放的天赋能力也写这一类；其中只有 `_castDirectly` 为假的 `TriggerAbility` 所施放的有 `cast` 行，目标是自己。 |
 | `hp_zero` | uid | OnHpZero 入口。 |
 | `death` | uid position.x position.y counts | 敌人 FinishMe(2) 入口，计数尚未更新。 |
 | `damage` | uid source before amount delta after | ApplyModifier 返回；受击者、来源、原 HP 和请求的伤害或回复量取入口，后者不含输出伤害倍率，来源是 Modifier 中 ObjectPtr 保存的 UID，来源为空则为 0，真实变化与新 HP 取返回，均为 raw。命中先使目标的增益收尾，其 HP 变化另有一条 `recover` 在前，原 HP 仍是收尾之前的值。 |
-| `cancel` | uid source reason | 模拟器自定：紧跟被取消的 `damage` 行，uid 和 source 与该行相同，reason 为原生 CancelReason：0 为免治疗或为 0 的命中，1 为无敌，2 为闪避。提取器对 ApplyModifier 返回 0 的 `damage` 行写出这一类，原因照录，包括模拟器不产生的其他值。 |
+| `cancel` | uid source reason | 模拟器自定：紧跟被取消的 `damage` 行，uid 和 source 与该行相同，reason 为原生 CancelReason：0 为免治疗、为 0 的命中或没有改变 SP 的 `ClearCharacterSp`，1 为无敌，2 为闪避。提取器对 ApplyModifier 返回 0 的 `damage` 行写出这一类，原因照录，包括模拟器不产生的其他值。 |
 | `draw` | index value consumer | `randomImp` 的一次抽数。index 为本局该随机流已抽的个数，从 0 起；value 为 f32 位模式；consumer 为用途，目前只有 `evade`。写在它决定的 `damage` 行之前。 |
 | `recover` | uid before after | 模拟器自定：单位一次更新的生命恢复，或一个增益开始、失效、收尾时改变的 HP；前后均为 raw，不变则不写。增益开始的在 `buff_on` 之前，失效的在 `buff_off` 之后。提取器从 `recover54` 行写出单位更新中的生命恢复，从 `hpIn56`、`hpOut56` 行写出最大 HP 降低时的改变。 |
 | `skill` | uid sp | 技能施放成功并付出 SP 时，sp 为付出前的 raw。只有这一处记 SP，回复不写。 |
@@ -1275,7 +1282,7 @@ volume count enemy enemies target cooldown before after source amount sp buff ke
 
 ### 参考的生成
 
-参考是派生文件。[examples/extract.rs](../examples/extract.rs) 只用 `serde_json`，从原生日志重新生成 [tests/references/](../tests/references) 和旁边的 [tests/contact_order/](../tests/contact_order) 的全部文件，后者只有 `REORDERED` 两局：
+参考是派生文件。[examples/extract.rs](../examples/extract.rs) 只用 `serde_json`，从原生日志重新生成 [tests/references/](../tests/references) 和旁边的 [tests/contact_order/](../tests/contact_order) 的全部文件，后者只有 `REORDERED` 三局：
 
 ```sh
 cargo run --release --locked --offline --example extract -- .agent-tools/probe/p57-native/raw tests/references
@@ -1291,10 +1298,12 @@ cargo run --release --locked --offline --example extract -- .agent-tools/probe/p
 
 | 原生行 | 规则 |
 |---|---|
-| `damage` | 目标类型（字段 10）为 0（HP）才写 `damage`。为 1（SP）时只能是技能的付费或替换的退还：来源是自己，施加成功，`sp52` 前后两值之差等于变化量。付费使 SP 减少，属于一次施放或一次替换：前者同帧同阶段在它之前有该单位的技能能力的 `castSlot`，后者见下；一次只付一次，写 `skill`。退还等于这次替换的付费，且替换的攻击随后以原因 3 结束，两者缺一就报错，不写记录（94-p56c 第 3 局 seq 2110574）。其余（如类型 5 的 EP、敌人技能的付费）报出类型。 |
-| `cast`、`effect`、`castEnd` | 写出的记录不带能力，因此一个单位同时只能有一个能力在施放；上一次的结束晚于下一次的开始时，两者须为同一能力，或上一次就在同帧同阶段结束（替换的攻击接在普攻的结束之内，反之亦然）。`effect` 的能力须是该单位正在施放的那个，`castEnd` 的能力须有对应的 `cast`，或就是已付费的那个技能。卸下时直接丢弃的施放（`abilityIn` 的 `DoDetach`，仍在施放且不设打断）不再等待效果和结束。 |
+| `damage` | 目标类型（字段 10）为 0（HP）才写 `damage`。为 1（SP）时只能是技能的付费或替换的退还：来源是自己，施加成功，`sp52` 前后两值之差等于变化量。付费使 SP 减少，属于一次施放或一次替换：前者同帧同阶段在它之前有该单位的技能能力的 `castSlot`，后者见下；一次只付一次，写 `skill`。退还等于这次替换的付费，且替换的攻击随后以原因 3 结束，两者缺一就报错，不写记录（94-p56c 第 3 局 seq 2110574）。`ClearCharacterSp` 之内的只接受没有 SP 可清的，写 `cancel`（100-p57-k seq 87667）。其余（如类型 5 的 EP、敌人技能的付费）报出类型。 |
+| `cast`、`effect`、`castEnd` | 写出的记录不带能力，因此一个单位同时只能有一个能力在施放；上一次的结束晚于下一次的开始时，两者须为同一能力，或上一次就在同帧同阶段结束（替换的攻击接在普攻的结束之内，反之亦然）。`effect` 的能力须是该单位正在施放的那个，`castEnd` 的能力须有对应的 `cast`，或就是已付费的那个技能。卸下时直接丢弃的施放（`abilityIn` 的 `DoDetach`，仍在施放且不设打断）不再等待效果和结束。节点或组施放的能力可以与上述的同时进行，见下一行。 |
+| `node57`、`return57`，`child57`、`childOut57` | 只用来界定 `TriggerAbility`、`ClearCharacterSp` 和组的结束回调，不写记录。`castSlot` 没有槽位且落在其中时，是节点或组施放的，不算技能。 |
 | `add54`、`mark54` | 写 `buff_on`；同一增益的第一条 `mark54` 写 `buff_off`，第二条来自收尾。`mark54` 没有对应的 `add54`，或增益的 UID 不连续，都报错。一个增益的开始可以带来别的增益，它们的行在前，所以编号可以在同一阶段内补齐。 |
-| `node56` | 只读 `Knockback`：推动的增益占用一个 UID，没有 `add54`，不写记录。 |
+| `node56`、`buff56` | 只读 `Knockback` 和时长为零的 `OnStart`：推动的和没有时长的增益占用一个 UID，没有 `add54`，不写记录。 |
+| `state` | 干员进入第一个状态不写；状态机重新开始时先离开到 −1，两行都写 `char_state`（100-p57-k seq 93769、93770）。 |
 | `rng` | 只取流 0（`randomImp`）的 `Sample` 行，写 `draw`；`NextDouble` 行是同一次抽数，流 1 和流 2 不写。用途由调用栈的返回地址得出，认不出的报错。行内是 `randomImp` 的槽位，先 0，再 1 至 55 循环；index 由提取器累计，槽位只用来核对连续。 |
 | 给自己加增益的技能的一次施放 | 依次要有 `castSlot`、付费、增益和 `castEnd`，缺一项或多一项都报错。增益须在付费之后的同一帧，来源和目标都是该单位，有期限（没有期限的是它的模式带来的天赋增益），`castEnd` 的余量等于时长减去施放以来的步数或多一步，且只有一个。60-p53 没有采集增益，因此不能成为参考。 |
 | 平行组的一次施放 | 加增益的子能力之后、付费之前，另一个子能力和组的 `castSlot` 须在同帧同阶段；它们的 `castEnd` 都要早于加增益的那个子能力的，后者按上一行核对（100-p57-t，seq 87715–87736、175037–175039）。 |

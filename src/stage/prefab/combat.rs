@@ -952,7 +952,8 @@ impl FighterData {
             let component = &h.components[&h.ids[&ability.path_id]];
             let common = character && field.starts_with("_commonAbilities");
             if common && CAST.contains(&component.name) {
-                if let Err((name, rule)) = ActivePrefab::read(h, component, &mut self.actives) {
+                if let Err((name, rule)) = ActivePrefab::read(h, component, None, &mut self.actives)
+                {
                     self.reject(&format!("{field}.{name}"), rule);
                 }
                 continue;

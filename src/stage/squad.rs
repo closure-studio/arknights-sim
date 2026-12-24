@@ -13,7 +13,7 @@ use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
 use crate::engine::{Fp, Panel};
 use crate::entity::{
     AbilityData, AbilityGroup, AbilityId, Attack, Buff, Casting, Combat, Grouping, Lists, Reach,
-    Selector, Skill, lasting,
+    Selector, Skill,
 };
 use serde_json::Value;
 use std::path::Path;
@@ -270,7 +270,6 @@ fn casting(
                 AbilityId(combat.abilities.len() - 1)
             };
             let buffs: Arc<[_]> = [passive(config.buff, lists)].into();
-            let period = lasting(&buffs);
             let lasts = beside.lasts;
             let mut strike = add(Attack::Buffs { buffs, lasts });
             if let Some(rules) = beside.mark {
@@ -281,11 +280,9 @@ fn casting(
                     buffs: marks.collect(),
                 });
                 let children = [strike, mark];
-                // The mark has no cooldown.
                 strike = add(Attack::Group(AbilityGroup {
                     children: children.into(),
                     kind: Grouping::Parallel,
-                    period,
                 }));
                 combat.commons.extend(children);
             }

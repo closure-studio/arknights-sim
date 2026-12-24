@@ -1,6 +1,7 @@
 use super::BattleController;
 use crate::engine::{Fp, InstanceId};
 use crate::entity::{BUFF, BuffEvent, Cancel, DamageType, Flag, Lists, Node, Receiver, SourceType};
+use crate::trace::Event;
 
 /// Context.Snapshot, as far as a run reads it. It lives on the stack of its event, so one that comes
 /// within a node has another and leaves this one alone.
@@ -262,8 +263,15 @@ impl BattleController {
                 true
             }
             // A refused cast does not count without `_useCastResult`.
-            (Node::TriggerAbility(ability), _) => {
-                self.cast_directly(owner, *ability, true, None);
+            (&Node::TriggerAbility { ability, directly }, _) => {
+                if self.cast_directly(owner, ability, true, None) && !directly {
+                    let uid = self.instance_uid(owner);
+                    self.record(Event::Cast {
+                        uid,
+                        target: uid,
+                        cooldown: self.unit(owner).abilities[ability.0].cooldown.raw_value(),
+                    });
+                }
                 true
             }
             (Node::ClearAllBuffs(kept), _) => {

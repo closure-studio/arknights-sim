@@ -1,6 +1,7 @@
-//! Kazemaru without her two ability groups and what only they or their nodes reach.
+//! What the prefab of Kazemaru can say and no reference shows, each on a copy of her record with that one
+//! change. `sequences` has her ability groups.
 use super::*;
-use crate::common::{CHARS, MIRROR};
+use crate::common::{CHARS, MIRROR, TEMPLATES};
 use arknights_sim::stage::UnitRef;
 
 const KAZEMARU: &str = "char_4016_kazema";
@@ -9,23 +10,9 @@ const HOOKER: &str = "Torappu.Battle.SimpleUnitAnimatorHooker";
 const STAND: i64 = 3037925435979761766;
 /// The ability that puts `kazema_switchbegin` on her as she falls.
 const SWITCH_BEGIN: i64 = 459317470513039462;
-/// Her talents outside the modes, each with its ability.
-const ROOTS: [i64; 4] = [
-    7243642044437923942,
-    858504976277866598,
-    2935507789704235110,
-    -5073923946555078554,
-];
 
-/// Her record with the talent of her second mode alone, whose buff has no nodes.
 fn stand_record(edit: impl Fn(&mut Value)) -> Value {
     let mut r = record("character", KAZEMARU);
-    let own = component(&mut r, "Torappu.Battle.Character");
-    *field(own, "_commonAbilities") = json!([]);
-    for id in ROOTS {
-        take(&mut r, |o| o[0] == id);
-    }
-    *nested(object(&mut r, STAND), "_buffs.0.templateKey") = json!("empty");
     edit(&mut r);
     r
 }
@@ -34,15 +21,14 @@ fn stand(edit: impl Fn(&mut Value)) -> (Root, PrefabData) {
     edited(&ENEMIES, "character", KAZEMARU, &stand_record(edit))
 }
 
-/// [`lane`] with this change of the only candidate of her trait, and without her other talents.
+/// [`lane`] with this change of the only candidate of her trait.
 fn way(edit: impl Fn(&mut Value)) -> (Root, GameData) {
     let (root, _) = lane(SWITCH, |_, _| {});
     let path = root.0.join(CHARS).to_str().unwrap().to_owned();
     let mut table = read(&path);
-    let row = &mut table[KAZEMARU];
-    row["talents"] = json!([]);
-    edit(&mut row["trait"]["candidates"][0]);
+    edit(&mut table[KAZEMARU]["trait"]["candidates"][0]);
     std::fs::write(&path, table.to_string()).unwrap();
+    std::fs::copy(format!("data/{TEMPLATES}"), root.0.join(TEMPLATES)).unwrap();
     let data = GameData::open(&root.0).unwrap();
     (root, data)
 }
@@ -64,25 +50,10 @@ fn standing(data: &GameData, prefabs: &PrefabData, end: u32) -> BattleController
     b
 }
 
-/// Character.GetModeRangeId 2B61D00. Her capture has her enemies within the nine tiles only then
-/// (p57-k #93891-93900).
+/// Character.GetModeRangeId 2B61D00.
 #[test]
-fn a_mode_attacks_within_the_range_of_the_talent_below_it() {
+fn a_mode_has_the_range_of_the_talent_below_it() {
     let (_export, prefabs) = stand(|_| {});
-    let (_root, data) = way(|_| {});
-    let b = standing(&data, &prefabs, 150);
-    let expected = [
-        (32, "7>1"),
-        (101, "1>2"),
-        (114, "hit 2"),
-        (137, "end 0"),
-        (150, "hit 2"),
-    ];
-    assert_eq!(strike(&b, 0, 150), told(&expected));
-    let mut b = beside(&data, &prefabs).unwrap();
-    replay::advance_to(&mut b, 200);
-    assert_eq!(strike(&b, 0, 200), told(&expected[..1]));
-
     let ranges = |edit: &dyn Fn(&mut Value)| {
         let (_root, data) = way(edit);
         let member = input(&[(KAZEMARU, 1, (2, 3), 1)]).squad.remove(0);
@@ -126,16 +97,18 @@ fn entry<'a>(row: &'a mut Value, key: &str) -> &'a mut Value {
     &mut entries.iter_mut().find(|e| e["key"] == key).unwrap()["value"]
 }
 
-/// What each of her hits takes, and when her own buffs come and go.
+/// What each of her hits takes, and when her own buffs come and go, from the end of F100 on.
 fn dealt(b: &BattleController) -> Vec<(u32, String)> {
-    story(b, |event| match event {
+    let mut rows = story(b, |event| match event {
         Event::Damage {
             source: 1, amount, ..
         } => Some(format!("{}", amount / SECOND)),
         Event::BuffOn { uid: 1, key, .. } => Some(format!("on {key}")),
         Event::BuffOff { uid: 1, .. } => Some("off".into()),
         _ => None,
-    })
+    });
+    rows.retain(|row| row.0 >= 100);
+    rows
 }
 
 /// 20 s leave 81920 raw after 600 updates (p57-k: #93763 in F1069, #166494 in F1670).
@@ -148,15 +121,13 @@ fn a_talent_below_a_mode_can_change_the_attack_for_its_own_time() {
     let mut expected = vec![(100, "on kazema_standin[switch]")];
     expected.extend((114..700).step_by(36).map(|frame| (frame, "469")));
     assert_eq!(dealt(&b), told(&expected));
-    replay::advance_to(&mut b, 730);
-    let ended = [(701, "off"), (726, "313")];
-    assert_eq!(dealt(&b), told(&[&expected[..], &ended].concat()));
     // It goes with the mode, if it has not ended before.
-    for (b, rest) in [(&mut early, &[(700, "off")][..]), (&mut b, &ended)] {
-        let id = find(b, 1);
-        assert!(b.switch_mode(id, 0).unwrap());
-        replay::advance_to(b, 800);
-        assert_eq!(dealt(b), told(&[&expected[..], rest].concat()));
+    let id = find(&early, 1);
+    assert!(early.switch_mode(id, 0).unwrap());
+    for (b, end) in [(&mut early, 700), (&mut b, 701)] {
+        replay::advance_to(b, 702);
+        let rest = [(end, "off"), (701, "on kazema_switchbegin")];
+        assert_eq!(dealt(b), told(&[&expected[..], &rest].concat()));
     }
 
     let refused = |prefabs: &PrefabData, data: &GameData, field: &str| {
@@ -180,81 +151,27 @@ fn a_talent_below_a_mode_can_change_the_attack_for_its_own_time() {
     refused(&prefabs, &data, field);
 }
 
-/// The buff with this key in one of her abilities.
-fn given(key: &str) -> Value {
-    let mut r = record("character", KAZEMARU);
-    let abilities = r.as_array_mut().unwrap().iter_mut();
-    let mut abilities = abilities.filter(|o| [ACTIVE, PASSIVE].contains(&o[1].as_str().unwrap()));
-    let find = |ability: &mut Value| {
-        let mut given = buffs(ability).clone();
-        given.retain_mut(|buff| buff.to_string().contains(&format!("\"{key}\"")));
-        given.pop()
-    };
-    abilities.find_map(find).unwrap()
-}
-
-/// `kazema_stand[block_zero]`, a factor of 0 on BLOCK_CNT, as a buff that she always has.
-#[test]
-fn with_a_block_count_of_zero_she_blocks_nothing() {
-    let block = |zero: bool| {
-        let (_export, prefabs) = stand(|r| {
-            // Her own talent outside the modes, with this buff alone.
-            let real = record("character", KAZEMARU);
-            for id in &ROOTS[2..] {
-                let real = real.as_array().unwrap().iter().find(|o| o[0] == *id);
-                let mut real = real.unwrap().clone();
-                if real[1] == PASSIVE {
-                    let given = [given("kazema_stand[block_zero]")];
-                    *field(&mut real, "_buffs") = json!(&given[usize::from(!zero)..]);
-                }
-                let owner = field(&mut real, "m_GameObject")[1].as_i64().unwrap();
-                add(r, real, *id, owner);
-            }
-        });
-        let (_root, data) = way(|_| {});
-        let input = input(&[(KAZEMARU, 1, (1, 4), 1)]);
-        let run = Run::load(&data, ID, &prefabs, &input).unwrap_or_else(|e| panic!("{e}"));
-        let mut b = replay::recorded(Arc::new(run), 0);
-        replay::advance_to(&mut b, 600);
-        let blocked = story(&b, |event| {
-            matches!(event, Event::Block { .. }).then_some(())
-        });
-        blocked.len()
-    };
-    assert_eq!([block(false), block(true)], [2, 0]);
-}
-
 /// A [`stand`] with `value` in this field of the buff of its talent.
 fn stand_with(field: &str, value: Value) -> (Root, PrefabData) {
     let path = format!("_buffs.0.{field}");
     stand(|r| *nested(object(r, STAND), &path) = value.clone())
 }
 
-/// What her buff during the switch gives: she neither attacks (27B167C) nor recovers SP as long as she
-/// has it.
+/// The flags and immunities of `kazema_switchbegin` on a buff that lasts while she blocks. In a reference none
+/// strikes her then, as she blocks nobody.
 #[test]
-fn the_flags_of_her_switch_keep_her_from_attacking() {
+fn neither_a_hit_nor_a_stun_reaches_her_during_her_switch() {
     let mut real = record("character", KAZEMARU);
     let real = nested(object(&mut real, SWITCH_BEGIN), "_buffs.0.attributes");
     let (_export, prefabs) = stand_with("attributes", real.clone());
     let (_root, data) = way(|_| {});
-    let b = standing(&data, &prefabs, 720);
-    // The buff ends after the search of F701, so she casts in F702.
-    let expected = [
-        (100, "on kazema_standin[switch]"),
-        (701, "off"),
-        (715, "313"),
-    ];
-    assert_eq!(dealt(&b), told(&expected));
-
-    // In the way she still blocks, and neither a hit nor a stun reaches her as long as she has it.
     let input = input(&[(KAZEMARU, 1, (1, 4), 1)]);
     let run = Run::load(&data, ID, &prefabs, &input).unwrap_or_else(|e| panic!("{e}"));
     let mut b = replay::recorded(Arc::new(run), 0);
     replay::advance_to(&mut b, 100);
     let id = find(&b, 1);
     assert!(b.switch_mode(id, 1).unwrap());
-    for start in [600, 720] {
+    for start in [600, 800] {
         replay::advance_to(&mut b, start);
         let stun = Buff {
             key: "stun".into(),
@@ -264,22 +181,23 @@ fn the_flags_of_her_switch_keep_her_from_attacking() {
         };
         b.add_buff(id, None, stun).unwrap();
     }
-    replay::advance_to(&mut b, 760);
+    replay::advance_to(&mut b, 840);
     let hits = story(&b, |event| match event {
-        Event::Cancel { uid: 1, reason, .. } => Some(*reason),
+        Event::Cancel {
+            uid: 1,
+            source,
+            reason,
+        } if *source != 1 => Some(*reason),
         _ => None,
     });
-    assert!(
-        !hits.is_empty()
-            && hits
-                .iter()
-                .all(|&(frame, reason)| frame <= 701 && reason == 1)
-    );
+    // Her real switch follows, until F763.
+    let kept = |&(frame, reason): &(u32, i32)| frame <= 763 && reason == 1;
+    assert!(!hits.is_empty() && hits.iter().all(kept), "{hits:?}");
     let stuns = story(&b, |event| match event {
         Event::CharState { uid: 1, to, .. } => (*to == 5).then_some(()),
         _ => None,
     });
-    assert_eq!(stuns, [(721, ())]);
+    assert_eq!(stuns, [(801, ())]);
 
     for (list, number) in [("Flags", 2), ("Immunes", 1), ("ComboImmunes", 1)] {
         let field = format!("attributes.abnormal{list}");
@@ -294,13 +212,13 @@ fn the_flags_of_her_switch_keep_her_from_attacking() {
 #[test]
 fn the_board_of_a_buff_comes_after_that_of_its_source() {
     let (_root, data) = way(|row| *entry(row, "atk") = json!(2));
-    let half = json!([["ATK", "3f000000", ""], ["ability_name", "00000000", "1"]]);
+    let half = json!([["ATK", "3f000000", ""], ["text", "00000000", "1"]]);
     let (_export, prefabs) = stand_with("blackboard", half.clone());
-    let b = standing(&data, &prefabs, 720);
+    let b = standing(&data, &prefabs, 701);
     // The lifetime is still that of the source.
     let mut expected = vec![(100, "on kazema_standin[switch]")];
     expected.extend((114..700).step_by(36).map(|frame| (frame, "469")));
-    expected.push((701, "off"));
+    expected.extend([(701, "off"), (701, "on kazema_switchbegin")]);
     assert_eq!(dealt(&b), told(&expected));
 
     let refused = |prefabs: &PrefabData, rule: &str| {
@@ -388,7 +306,9 @@ fn a_mode_needs_the_clips_that_its_hooker_makes_the_states_play() {
     expect(skin(&mixed("Idle_B", "Attack_B")), [None, pair]);
     expect(skin(&mixed("Idle", "Idle_B")), [None, pair]);
     expect(skin(&mixed("Idle", "Attack")), [pair, pair]);
-    expect(skin(&mixed("Idle_B", "Start_B")), [None, None]);
+    expect(skin(&mixed("Idle_B", "Default_B")), [None, None]);
+    // An ability of her groups plays `Start_B`.
+    expect(skin(&mixed("Start_B", "Idle_B")), [None, pair]);
 
     let hooker = |name: &'static str, value: Value| {
         let r = stand_record(|r| *field(component(r, HOOKER), name) = value.clone());

@@ -123,8 +123,8 @@ pub(crate) struct Combat {
     pub default_mode: usize,
     /// The ability of a CastSkill, which is attached in every mode.
     pub strike: Option<AbilityId>,
-    /// The abilities of `_commonAbilities` that something casts, and the children of a group that is
-    /// `strike`. They are attached in every mode, and none is an attack.
+    /// The abilities of `_commonAbilities` and of the talents that a node casts, and the children of a
+    /// group that is `strike`. They are attached in every mode, and none is an attack.
     pub commons: Vec<AbilityId>,
     /// The side its graphic faces until it is turned.
     pub left: bool,
@@ -403,6 +403,24 @@ impl Unit {
             unturned: true,
             face_to: Default::default(),
             turn: None,
+        }
+    }
+    /// `_UpdateCooldownFromSubAbilities` of each group, of the cooldowns that its children have in
+    /// DoSetData, before they attach: the sum in a sequence (3068804) and the longest in parallel
+    /// (30639AC). That of an animated action comes from its clip as it attaches, so a new object has none
+    /// yet, and one that is used `again` has kept it (100-p57-k, seq 93622 and 626930).
+    pub fn time_groups(&mut self, again: bool) {
+        for i in 0..self.abilities.len() {
+            if let Attack::Group(group) = &self.abilities[i].attack {
+                let children = group.children.iter().map(|child| &self.abilities[child.0]);
+                let known = children.filter(|a| again || matches!(a.attack, Attack::Buffs { .. }));
+                let periods = known.map(|a| a.playback.period);
+                let period = match group.kind {
+                    Grouping::Sequence { .. } => periods.fold(Fp::from(0), |sum, own| sum + own),
+                    Grouping::Parallel => periods.fold(Fp::from(0), Fp::max),
+                };
+                self.abilities[i].playback.period = period;
+            }
         }
     }
     /// FaceSwitcher.StartSwitch 26A6150. `to` is the parsed direction, which with the face before it

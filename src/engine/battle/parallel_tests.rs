@@ -1,5 +1,5 @@
 use super::buff_tests::stunning;
-use super::sequence_tests::{acts, gives};
+use super::sequence_tests::{ENDLESS, acts, buffs, gives, plain};
 use super::skill_tests::{alone_on, fill, only, rows, run_to, sp};
 use super::*;
 use crate::engine::InstanceId;
@@ -73,11 +73,16 @@ fn a_group_whose_children_end_in_one_frame_ends_once() {
     assert_eq!(casts(&b, id, abilities), [false; 3]);
 }
 
-/// Two children on one target, which is she herself, act and end in their order.
+/// Two children on one target, which is she herself, act and end in their order. The time of the group is
+/// that of the longest one, whichever that is (30639AC).
 #[test]
 fn children_with_one_target_act_and_end_in_their_order() {
     for keys in [["one", "two"], ["two", "one"]] {
-        let children = keys.map(gives);
+        let children = keys.map(|key| {
+            let mut own = plain(key);
+            own.buff.lifetime = (key == "one").then(|| Fp::from(10));
+            buffs(own, &[])
+        });
         let (mut b, id, abilities) =
             with_children(&[(50, 2)], |own| own.clone_from_slice(&children));
         let uid = b.instance_uid(id);
@@ -98,6 +103,8 @@ fn children_with_one_target_act_and_end_in_their_order() {
                 .all(|row| starts(row, &format!("51 7 cast_end {uid} 0 "))),
             "{seen:#?}"
         );
+        let left = ENDLESS - STEP;
+        assert_eq!(seen[4], format!("51 7 cast_end {uid} 0 {left} {left}"));
         assert_eq!(casts(&b, id, abilities), [false; 3]);
     }
 }
