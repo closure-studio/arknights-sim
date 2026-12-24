@@ -240,6 +240,9 @@ fn trait_buffs<'a>(
     }
 }
 
+/// The entry that has the lifetime of a buff of a talent.
+const DURATION: &str = "duration";
+
 /// The buffs of `prefabs` for `holder` with the board of its `source`. Whatever they can give goes to
 /// `grants`.
 fn passives(
@@ -253,7 +256,12 @@ fn passives(
     let read = |p: &PassivePrefab| {
         let own;
         let board = if p.addressed {
-            own = board.talent(&p.buff.key);
+            let mut addressed = board.talent(&p.buff.key);
+            // Only the lifetime falls back to the whole board (273FC58-273FE7C).
+            if let (None, Some(value)) = (addressed.get(DURATION), board.get(DURATION)) {
+                addressed.put(DURATION.into(), value.clone());
+            }
+            own = addressed;
             &own
         } else {
             board
@@ -295,7 +303,12 @@ fn passive(
         return Err(fail((field, "require no such entry")));
     }
     let limited = holder == Holder::Healed;
-    let lifetime = limited.then(|| number(board, "duration", prefab.lifetime));
+    // Without it a heal gives that of its own board (268CBD8-FC, 273F790-7BC), and a skill has one.
+    if limited && board.get(DURATION).is_none() {
+        let field = format!("blackboard[{DURATION}]");
+        return Err(fail((field, "require the lifetime of a buff on a heal")));
+    }
+    let lifetime = limited.then(|| number(board, DURATION, 0.));
     let template = templates.get(&prefab.template)?.cloned();
     let mut effect = effect(&prefab.template, template.as_ref(), board).map_err(fail)?;
     // The source of a new buff is that of this one (2749B78), which a run does not keep.

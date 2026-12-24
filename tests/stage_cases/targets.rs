@@ -270,6 +270,14 @@ fn a_strike_that_no_battle_executes_is_refused_by_its_field() {
             json!("switch_mode"),
             "RangedAttack._activeBuffs[0].templateKey",
         ),
+        // The number of targets, of which the board has no entry beside this one.
+        (
+            1,
+            ranged,
+            own("durationKey"),
+            json!("max_target"),
+            "RangedAttack._activeBuffs[0].durationKey",
+        ),
         // The attack speed.
         (
             0,
@@ -486,6 +494,39 @@ fn a_buff_that_native_keeps_apart_by_its_source_shares_its_key_with_no_other() {
         );
         assert!(error.contains(&expected), "{expected}\n{error}");
     }
+}
+
+/// 94-p56c #2585192: the native key of the debuff of Meteor is `shotst_s_2^2147483654`. Another buff
+/// with that `buffKey` would be in its group.
+#[test]
+fn a_key_with_the_form_of_one_that_names_its_source_is_refused() {
+    let id = "skchr_shotst_2";
+    let load = |key: &str, independent: i32| {
+        let mut r = record("skill", id);
+        let buffs = nested(
+            component(&mut r, "Torappu.Battle.Abilities.RangedAttack"),
+            "_activeBuffs",
+        );
+        let buffs = buffs.as_array_mut().unwrap();
+        buffs.push(buffs[0].clone());
+        let ability = component(&mut r, "Torappu.Battle.Abilities.RangedAttack");
+        for (field, value) in [
+            ("buffKey", json!(key)),
+            ("independentCharacterSource", json!(independent)),
+        ] {
+            *nested(ability, &format!("_activeBuffs.1.{field}")) = value;
+        }
+        let (_root, prefabs) = edited(&[SLIME, SABER], "skill", id, &r);
+        let run = Run::load(&MIRROR, ID, &prefabs, &skilled(&[(METEOR, 1)]));
+        run.err().map(|e| e.to_string())
+    };
+    let taken = "shotst_s_2^2147483654";
+    assert_eq!(load("shotst_s_2_2147483654", 0), None);
+    // The card of its own source comes behind this one.
+    assert_eq!(load(taken, 1), None);
+    let error = load(taken, 0).unwrap();
+    let expected = format!("{METEOR}.{id} level 1 buff {taken}: require no ^");
+    assert!(error.contains(&expected), "{expected}\n{error}");
 }
 
 #[test]

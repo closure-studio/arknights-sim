@@ -163,7 +163,7 @@ pub(in crate::stage) struct BuffData {
 pub(in crate::stage) struct Template {
     pub buff: BuffData,
     /// The entry of the board that has the lifetime: `durationKey`, or `duration` (2743928).
-    pub duration: String,
+    pub duration: &'static str,
     /// Seconds if the board has no such entry (2743834).
     pub lifetime: f32,
     /// The mode that the template switch_mode holds from the start of the buff to its finish.
@@ -576,13 +576,15 @@ fn template(d: &Slot<'_, '_>, known: &[(u64, Flag)]) -> std::result::Result<Temp
     let lifetime = d.bits("lifeTime");
     let lifetime = lifetime.map_err(|_| ("lifeTime", "require a number"))?;
     let duration = match d.value("durationKey").and_then(Value::as_str) {
-        Some("") => "duration",
-        Some(key) => key,
-        None => return Err(("durationKey", "require a string")),
+        Some("" | "duration") => "duration",
+        Some("stun") => "stun",
+        // The ability, its selector and its shots read the same board (2689A34-AC), each its own keys,
+        // such as the `max_target` of the selector (2AB6D48-60).
+        _ => return Err(("durationKey", "require none, duration or stun")),
     };
     Ok(Template {
         buff,
-        duration: duration.into(),
+        duration,
         lifetime: f32::from_bits(lifetime),
         mode,
     })

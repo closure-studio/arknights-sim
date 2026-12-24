@@ -1000,6 +1000,53 @@ fn a_talent_may_not_set_the_remaining_time_of_its_buff() {
     Run::load(&data, ID, &prefabs, &bait(RANG)).unwrap();
 }
 
+/// A buff that strips the board of its talent still takes the lifetime of the whole one if its key has
+/// none (273FC58-273FE7C), but nothing else, and never that of the prefab (1 s here).
+#[test]
+fn the_lifetime_of_a_buff_that_strips_the_board_falls_back_to_the_whole_board() {
+    let mut r = record("character", SPOT);
+    let attachment = component(&mut r, ATTACHMENT);
+    let buff = "_additiveActiveBuffs.0";
+    *nested(attachment, &format!("{buff}.lifeTime")) = json!("3f800000");
+    let whole = edited(&[NCBOW], "character", SPOT, &r);
+    let strip = format!("{buff}.stripBlackboardParamsWithBuffKey");
+    *nested(component(&mut r, ATTACHMENT), &strip) = json!(1);
+    let stripped = edited(&[NCBOW], "character", SPOT, &r);
+    let load = |prefabs: &PrefabData, board: &[(&str, f32)]| {
+        let (_root, data) = duel(NCBOW, 10, SPOT, board);
+        Run::load(&data, ID, prefabs, &input(&[BLOCKER])).map_err(|e| e.to_string())
+    };
+    // An update takes 143165576 raw, a little less than a thirtieth of a second.
+    let own = ("spot_t_1.prob", 0.2);
+    for (board, ticks) in [
+        ([own, ("duration", 3.), ("x", 1.)], 91),
+        ([own, ("duration", 3.), ("spot_t_1.duration", 2.)], 61),
+    ] {
+        let run = load(&stripped.1, &board).unwrap();
+        let mut b = replay::recorded(Arc::new(run), 0);
+        replay::advance_to(&mut b, 70);
+        b.switch_mode(find(&b, OPERATOR), 1).unwrap();
+        replay::advance_to(&mut b, 230);
+        let records = b.trace().unwrap();
+        let on = records.iter().find_map(|r| match r.event {
+            Event::BuffOn { buff, ref key, .. } if key == "spot_t_1" => Some((r.frame, buff)),
+            _ => None,
+        });
+        let (start, first) = on.unwrap();
+        let off = records.iter().find_map(|r| match r.event {
+            Event::BuffOff { buff, .. } if buff == first => Some(r.frame),
+            _ => None,
+        });
+        assert_eq!(off, Some(start + ticks), "{board:?}");
+    }
+    // A heal by a skill would give the `duration` of the skill, and any other one that of the prefab.
+    let field = "talents[0].candidates[0] blackboard[duration]: require";
+    for (prefabs, board) in [(&whole.1, ("prob", 0.2)), (&stripped.1, own)] {
+        let error = load(prefabs, &[board]).err().unwrap();
+        assert!(error.contains(field), "{error}");
+    }
+}
+
 /// B6 of review 1: the search of a heal would ask an ally for the ranged attack of an enemy.
 #[test]
 fn a_heal_that_prefers_ranged_units_is_refused_by_its_field() {

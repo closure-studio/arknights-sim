@@ -240,6 +240,32 @@ fn an_attempt_within_the_walk_over_the_buffs_skips_and_doubles_none() {
     assert_eq!(b.unit(id).hp.raw_value(), 7211422014044);
 }
 
+/// ModifyCost 26D45A8 asks whether the battle is going on before it asks the source, whose
+/// OnOutputModifier comes even for a change of zero, which reaches no SetCost (26ED310-31C).
+#[test]
+fn a_change_of_zero_only_asks_the_source_and_none_does_after_the_end() {
+    let (base, _) = matoimaru(false);
+    let id = operator(&base);
+    let change = |ended: bool, delta| {
+        let mut b = base.clone();
+        if ended {
+            b.reduce_life_point(i32::MAX);
+        }
+        let over = b.add_buff(id, None, buff("over", &[])).unwrap();
+        assert!(b.remove_buff(over));
+        let rows = told(&mut b, |b| b.modify_cost(id, delta));
+        // Whether the buff that has ended still waits for the next event of its unit.
+        (rows, b.unit_mut(id).buffs.finish().len())
+    };
+    let cost = base.game().unwrap().cost();
+    assert_eq!(change(false, 0), (vec!["change 0".into()], 0));
+    let expected = vec![format!("cost {}", cost - 1), "change -1".into()];
+    assert_eq!(change(false, -1), (expected, 0));
+    for delta in [0, -1] {
+        assert_eq!(change(true, delta), (Vec::new(), 1));
+    }
+}
+
 /// 93-p56b battle 1, #516529-61: the reward comes when the state machine has stopped and before the
 /// row of the hit. The other rows are the hit of #483812 and the kill of Rangers at #484841.
 #[test]
@@ -266,6 +292,14 @@ fn only_a_kill_of_plume_brings_cost_after_the_end_of_the_enemy() {
         let rows = strike(&mut b.clone(), source, 9999);
         assert!(!rows.iter().any(|row| row.starts_with("c")), "{rows:?}");
     }
+    // The frame goes on after the end of the battle, and a kill in it still settles.
+    let mut lost = b.clone();
+    lost.reduce_life_point(i32::MAX);
+    let rows = strike(&mut lost, Some(units[0]), 9999);
+    assert_eq!(rows[..4], ["zero", "state 5", "die", "state -1"]);
+    assert!(rows.len() == 5 && rows[4].starts_with("own"), "{rows:?}");
+    assert_eq!(lost.game().unwrap().cost(), cost);
+
     let rows = strike(&mut b, Some(units[0]), 9999);
     let expected = [
         "zero".into(),

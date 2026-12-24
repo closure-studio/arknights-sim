@@ -4,7 +4,7 @@ use crate::common::{
     TEMPLATES, replay,
 };
 use crate::operators::{self, MATOIMARU, PLUME, changes, input};
-use crate::skills::nested;
+use crate::skills::{component, nested};
 use crate::unit_modes::{edited, record};
 use arknights_sim::engine::BattleController;
 use arknights_sim::stage::{GameData, GridPosition, Input, Module, PrefabData, Run};
@@ -162,6 +162,20 @@ fn a_withdrawal_gives_back_the_share_of_the_prefab_up_to_the_first_price() {
     for frame in frames.as_array_mut().unwrap() {
         frame["data"]["respawnTime"] = json!(5);
     }
+    // The first refund is nothing: it changes no cost, and so leaves no balance (26ED310-31C).
+    let mut r = record("character", PLUME);
+    let share = "_withdrawCostRecoverRatio";
+    *nested(component(&mut r, "Torappu.Battle.Character"), share) = json!("00000000");
+    let (_export, prefabs) = edited(&[SABER, SLIME], "character", PLUME, &r);
+    let run = operators::run(&cut, &at(PLUME, (1, 55), &days[..2]), &prefabs).unwrap();
+    let mut b = replay::recorded(Arc::new(run), 0);
+    replay::advance_to(&mut b, 3);
+    let kept: Vec<_> = changes(&b).into_iter().map(|c| c.1).collect();
+    assert_eq!(kept, [-10, 0]);
+    let balances = b.trace().unwrap().iter();
+    let balances = balances.filter(|r| matches!(r.event, Event::Cost { .. }));
+    assert_eq!(balances.map(|r| r.frame).collect::<Vec<_>>(), [1]);
+
     // Half: 15, 22 and 30 with both of her ranks.
     assert_eq!(costs(MATOIMARU, 5, &cut), [-15, 7, -22, 11, -30, 15]);
 }
