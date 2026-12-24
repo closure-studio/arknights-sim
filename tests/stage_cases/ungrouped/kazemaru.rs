@@ -247,6 +247,40 @@ fn the_flags_of_her_switch_keep_her_from_attacking() {
     ];
     assert_eq!(dealt(&b), told(&expected));
 
+    // In the way she still blocks, and neither a hit nor a stun reaches her as long as she has it.
+    let input = input(&[(KAZEMARU, 1, (1, 4), 1)]);
+    let run = Run::load(&data, ID, &prefabs, &input).unwrap_or_else(|e| panic!("{e}"));
+    let mut b = replay::recorded(Arc::new(run), 0);
+    replay::advance_to(&mut b, 100);
+    let id = find(&b, 1);
+    assert!(b.switch_mode(id, 1).unwrap());
+    for start in [600, 720] {
+        replay::advance_to(&mut b, start);
+        let stun = Buff {
+            key: "stun".into(),
+            lifetime: Some(Fp::from(1)),
+            modifiers: vec![],
+            flags: vec![Flag::Stunned],
+        };
+        b.add_buff(id, None, stun).unwrap();
+    }
+    replay::advance_to(&mut b, 760);
+    let hits = story(&b, |event| match event {
+        Event::Cancel { uid: 1, reason, .. } => Some(*reason),
+        _ => None,
+    });
+    assert!(
+        !hits.is_empty()
+            && hits
+                .iter()
+                .all(|&(frame, reason)| frame <= 701 && reason == 1)
+    );
+    let stuns = story(&b, |event| match event {
+        Event::CharState { uid: 1, to, .. } => (*to == 5).then_some(()),
+        _ => None,
+    });
+    assert_eq!(stuns, [(721, ())]);
+
     for (list, number) in [("Flags", 2), ("Immunes", 1), ("ComboImmunes", 1)] {
         let field = format!("attributes.abnormal{list}");
         let (_export, prefabs) = stand_with(&field, json!([number]));

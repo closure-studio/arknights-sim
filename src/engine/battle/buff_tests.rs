@@ -1447,6 +1447,9 @@ fn an_immunity_hides_a_stun_that_counts_down_all_the_same() {
     }
     let stunned = |b: &BattleController| b.character(spot).state() == Character::STUN;
     assert!(!stunned(&b) && b.character(spot).blocked.len() == 3);
+    // It hides no other flag.
+    let free = add(&mut b, spot, flagged("free", Flag::HealFree));
+    assert!(b.unit(spot).has(Flag::HealFree) && b.remove_buff(free));
     assert!(stunned(&plain) && b.remove_buff(immune));
     for b in [&mut b, &mut plain] {
         run_for(b, 1);
