@@ -364,10 +364,11 @@ impl BattleController {
     }
 
     /// Updates the slots of a `change` of the buffs of `id`, once their sets are complete.
-    /// Attributes.AddModifier 26FD770-A0 and RemoveModifier 26FF128-58 mark one and call Entity.OnAttributeDirty 27C383C before they mark the next, so all that a change of
-    /// the maximum HP brings about, a death or a buff that averts it, sees the old value of every later
-    /// slot. SetHpInternal lets the ended buffs finish before it writes no HP (276BC5C, 27BD9DC), and
-    /// the flags let them finish last (OnOwnerAbnormalFlagDirty 276CFB8).
+    /// Attributes.AddModifier 26FD770-A0 and RemoveModifier 26FF128-58 mark one and call
+    /// Entity.OnAttributeDirty 27C383C before they mark the next, so all that a change of the maximum
+    /// HP brings about, a death or a buff that averts it, sees the old value of every later slot.
+    /// SetHpInternal lets the ended buffs finish before it writes no HP (276BC5C, 27BD9DC), and the
+    /// flags let them finish last (OnOwnerAbnormalFlagDirty 276CFB8).
     ///
     /// `on` is the row of a buff that starts so, which comes as NewBuff returns. Before a death it comes
     /// earlier, as the row of its end needs it.

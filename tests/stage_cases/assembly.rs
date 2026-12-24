@@ -4,7 +4,8 @@ use crate::common::{
 use crate::unit_modes::{edited, field, record};
 use arknights_sim::stage::{
     Assembly, BlackboardValue as V, EnemyLayer, GameData, GridPosition, Input, LoadError, Member,
-    Operation, Parameter, Parameters, PrefabData, Run, SkillType, SlotParameters, Source, UnitRef,
+    MemberParameters, Operation, Parameter, Parameters, PrefabData, Run, SkillType, SlotParameters,
+    Source, UnitRef,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -181,7 +182,11 @@ fn spot_assembles_into_the_diagram_of_the_requirements() {
         pairs(&talent.received),
         [("prob", V::Number(0.25)), ("duration", V::Number(3.))]
     );
-    let source = Source::Candidate(format!("{SPOT}.talents[0].candidates[3]"));
+    let source = Source::Talent {
+        character: SPOT.into(),
+        talent: 0,
+        candidate: 3,
+    };
     assert!(talent.received.iter().all(|p| p.source == source));
     // Neither board addresses the attack ability.
     for mode in &unit.modes {
@@ -557,6 +562,25 @@ fn a_keyed_trait_reaches_the_slots_as_a_talent() {
         let error = unit.unresolved[0].to_string();
         assert!(error.contains("require one talent or trait"), "{error}");
     });
+}
+
+#[test]
+fn a_caller_can_build_what_it_reads() {
+    let parameters = MemberParameters {
+        skill: None,
+        talents: Vec::new(),
+        trait_candidate: None,
+    };
+    let unit = Assembly {
+        parameters: Parameters::Member(Box::new(parameters)),
+        skill: None,
+        modes: Vec::new(),
+        talents: Vec::new(),
+        abilities: &[],
+        unresolved: Vec::new(),
+    };
+    let read = with_data(&FIXTURE, |data| assemble(data, &spot(0, 1, 0)).parameters);
+    assert_eq!(unit.parameters, read);
 }
 
 #[test]

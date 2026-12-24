@@ -1,7 +1,7 @@
 use super::blackboard::{Blackboard, BlackboardValue, addressed};
 use super::parameters::{
-    Board, CandidateParameters, EnemyParameters, EnemySkill, MemberParameters, SkillParameters,
-    Source,
+    Board, CandidateParameters, EnemyParameters, EnemySkill, MemberParameters, PartPrefab,
+    SkillParameters, Source,
 };
 use super::prefab::{Ability, PrefabData, SkillPrefab, Talent, UnitAbility, UnitMode};
 use super::read::{Result, unsupported};
@@ -80,9 +80,6 @@ pub struct Assembly<'a> {
     pub parameters: Parameters,
     /// The selected skill, unless `unresolved` names what a battle cannot cast.
     pub skill: Option<SkillConfig>,
-    /// What BuffAfterAffecting puts on the unit after the effect of each cast of `skill`.
-    pub(super) after: Option<Buff>,
-    pub(super) hits: Hits,
     /// In `_modes` order; empty without a usable unit prefab.
     pub modes: Vec<AssembledMode<'a>>,
     pub talents: Vec<AssembledTalent<'a>>,
@@ -181,13 +178,21 @@ impl Parameters {
 }
 
 impl<'a> Assembly<'a> {
-    pub(super) fn member(prefabs: &'a PrefabData, m: &Member, p: MemberParameters) -> Self {
+    /// With `part`, that of the module which adds a talent. Also returns what the skill gives beside
+    /// its cast: the buff that BuffAfterAffecting puts on the unit after the effect of each cast, and
+    /// those of its hits.
+    pub(super) fn member(
+        prefabs: &'a PrefabData,
+        m: &Member,
+        p: MemberParameters,
+        part: Option<&PartPrefab>,
+    ) -> (Self, (Option<Buff>, Hits)) {
         let mut unresolved = Vec::new();
-        let added = prefabs.module_talent(&p);
+        let added = prefabs.module_talent(part);
         let added = added.map_err(|error| unresolved.push(error)).ok().flatten();
         let added = added.map(|(talent, _)| talent);
         if let Ok(graph) = prefabs.graph(&m.character) {
-            if let (Some(talent), Some(part)) = (added, &p.talent_prefab) {
+            if let (Some(talent), Some(part)) = (added, part) {
                 let mut fail = |field: &str, rule| {
                     let field = format!("{} {} {field}", part.path, part.key);
                     unresolved.push(unsupported(&part.file, &field, rule));
@@ -256,17 +261,12 @@ impl<'a> Assembly<'a> {
         let (skill, after, hits) = config.map_or_else(Default::default, |(skill, after, hits)| {
             (Some(skill), after, hits)
         });
-        Self {
+        let parameters = Parameters::Member(Box::new(p));
+        let unit = Self {
             skill,
-            after,
-            hits,
-            ..Self::new(
-                prefabs,
-                &m.character,
-                Parameters::Member(Box::new(p)),
-                unresolved,
-            )
-        }
+            ..Self::new(prefabs, &m.character, parameters, added, unresolved)
+        };
+        (unit, (after, hits))
     }
 
     fn enemy(prefabs: &'a PrefabData, p: EnemyParameters) -> Self {
@@ -294,13 +294,15 @@ impl<'a> Assembly<'a> {
                 }
             }
         }
-        Self::new(prefabs, &key, Parameters::Enemy(p), unresolved)
+        Self::new(prefabs, &key, Parameters::Enemy(p), None, unresolved)
     }
 
+    /// With the talent that a module has `added`.
     fn new(
         prefabs: &'a PrefabData,
         key: &str,
         parameters: Parameters,
+        added: Option<&'a Talent>,
         mut unresolved: Vec<LoadError>,
     ) -> Self {
         let graph = match prefabs.graph(key) {
@@ -310,8 +312,6 @@ impl<'a> Assembly<'a> {
                 return Self {
                     parameters,
                     skill: None,
-                    after: None,
-                    hits: Vec::new(),
                     modes: Vec::new(),
                     talents: Vec::new(),
                     abilities: &[],
@@ -321,12 +321,8 @@ impl<'a> Assembly<'a> {
         };
         unresolved.extend(prefabs.missing_animation(key));
         // That of the module comes first (94-p56c #1050651-58).
-        let added = match &parameters {
-            Parameters::Member(p) => prefabs.module_talent(p).ok().flatten(),
-            Parameters::Enemy(_) => None,
-        };
-        let talents = added.map(|(talent, _)| talent).into_iter();
-        let active: Vec<(&Talent, Board)> = talents
+        let active: Vec<(&Talent, Board)> = added
+            .into_iter()
             .chain(&graph.talents)
             .filter_map(|t| Some((t, parameters.talent(t)?)))
             .collect();
@@ -381,8 +377,6 @@ impl<'a> Assembly<'a> {
         Self {
             parameters,
             skill: None,
-            after: None,
-            hits: Vec::new(),
             modes,
             talents: talents.collect(),
             abilities: &graph.abilities,
@@ -399,7 +393,7 @@ impl GameData {
         Ok(match unit {
             UnitRef::Member(m) => {
                 let row = self.members.member(m, &self.members.character_file)?;
-                Assembly::member(prefabs, m, row.parameters)
+                Assembly::member(prefabs, m, row.parameters, row.prefabs.talent.as_ref()).0
             }
             UnitRef::Enemy { key, level } => {
                 Assembly::enemy(prefabs, self.enemy_parameters(key, level)?)
