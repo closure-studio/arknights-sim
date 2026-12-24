@@ -43,26 +43,45 @@ fn every_reference_replays_to_its_last_record_without_difference() {
     }
 }
 
-/// 93-p56b battle 3: Box2D reports the new contacts of the aura of Croissant at F4834 for Rangers
-/// (603) before Spot (504), and the simulator by their UIDs (docs/STAGE.md). Only the numbers of
-/// these two buffs are exchanged here.
+/// Box2D reports the new contacts of the aura of Croissant for one operator before another at these
+/// frames, and the simulator by their UIDs (docs/STAGE.md). The buffs also leave together in the order
+/// in which they came. Only these two are exchanged here.
+const REORDERED: [(&str, &[u32], [u32; 2]); 2] = [
+    ("93-p56b.3.main_01-01.trace", &[4834], [603, 504]),
+    (
+        "94-p56c.3.main_02-01.trace",
+        &[3814, 5315, 6816, 8317],
+        [223, 186],
+    ),
+];
+
 #[test]
-fn the_whole_battle_differs_only_in_the_contact_order_of_one_step() {
-    let file = "tests/contact_order/93-p56b.3.main_01-01.trace";
-    let mut native = Trace::parse(&fs::read_to_string(file).unwrap()).unwrap();
-    let enters = |r: &Record| {
-        let here = r.frame == 4834 && r.phase == Some(Phase::PhysicsAndDialog);
-        here && matches!(r.event, Event::BuffOn { .. })
-    };
-    let at = native.records.iter().position(enters).unwrap();
-    let entered: Vec<_> = native.records.iter().filter(|r| enters(r)).collect();
-    let [first, second] = [0, 1].map(|i| match entered[i].event {
-        Event::BuffOn { uid, buff, .. } => (uid, buff),
-        _ => unreachable!(),
+fn a_whole_battle_differs_only_in_the_contact_order_of_these_steps() {
+    for (file, frames, order) in REORDERED {
+        let path = format!("tests/contact_order/{file}");
+        let mut native = Trace::parse(&fs::read_to_string(path).unwrap()).unwrap();
+        for &frame in frames {
+            exchange(&mut native.records, frame, order);
+        }
+        replay(&native, &MIRROR, &PREFABS).unwrap_or_else(|e| panic!("{file}: {e}"));
+    }
+}
+
+/// Exchanges the two buffs that enter at `frame`, on the operators `order`.
+fn exchange(records: &mut [Record], frame: u32, order: [u32; 2]) {
+    let entered = records.iter().enumerate().filter_map(|(at, r)| {
+        let here = r.frame == frame && r.phase == Some(Phase::PhysicsAndDialog);
+        match r.event {
+            Event::BuffOn { uid, buff, .. } if here => Some((at, uid, buff)),
+            _ => None,
+        }
     });
-    assert_eq!((entered.len(), first.0, second.0), (2, 603, 504));
-    let (first, second) = (first.1, second.1);
-    for record in &mut native.records {
+    let entered: Vec<_> = entered.collect();
+    let [(at, a, first), (next, b, second)] = entered[..] else {
+        panic!("F{frame}: {entered:?}");
+    };
+    assert_eq!((next, [a, b]), (at + 1, order), "F{frame}");
+    for record in &mut *records {
         if let Event::BuffOn { buff, .. } | Event::BuffOff { buff, .. } = &mut record.event {
             *buff = match *buff {
                 b if b == first => second,
@@ -71,8 +90,16 @@ fn the_whole_battle_differs_only_in_the_contact_order_of_one_step() {
             };
         }
     }
-    native.records.swap(at, at + 1);
-    replay(&native, &MIRROR, &PREFABS).unwrap_or_else(|e| panic!("{e}"));
+    records.swap(at, next);
+    let ends = records.iter().enumerate().filter_map(|(at, r)| {
+        let ends =
+            matches!(r.event, Event::BuffOff { buff, .. } if [first, second].contains(&buff));
+        ends.then_some(at)
+    });
+    let ends: Vec<_> = ends.collect();
+    if ends.len() == 2 && ends[0] + 1 == ends[1] {
+        records.swap(ends[0], ends[1]);
+    }
 }
 
 #[test]

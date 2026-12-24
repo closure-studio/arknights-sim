@@ -1,6 +1,6 @@
 use super::BattleController;
 use super::attack::{Aim, End};
-use crate::engine::{InstanceId, Routine, Step};
+use crate::engine::{InstanceId, ObjectPtr, Routine, Step};
 use crate::entity::{AbilityId, BuffCasting, Casting, Character, Effect, Replacement, Skill};
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -154,7 +154,7 @@ impl BattleController {
             Casting::Strike(selector) => {
                 let ability = c.unit.strike.expect("loaded with its skill");
                 let ready = c.unit.abilities[ability.0].ready();
-                (ready, true, Some((ability, selector.clone())))
+                (ready, selector.is_some(), Some((ability, selector.clone())))
             }
             Casting::Attack(_) => unreachable!("a replacement casts by itself"),
         };
@@ -171,7 +171,9 @@ impl BattleController {
         self.finish_buffs(id);
         match strike {
             Some((ability, selector)) => {
-                self.start_cast(id, ability, Aim::AtEvent(selector), false);
+                let own = || Aim::Chosen(vec![ObjectPtr::new(self, id)]);
+                let aim = selector.map_or_else(own, Aim::AtEvent);
+                self.start_cast(id, ability, aim, false);
             }
             None => self.start_buff_cast(id),
         }
@@ -216,7 +218,10 @@ impl BattleController {
         let c = self.character(id);
         match c.skill.as_ref().map(|skill| &skill.cast) {
             Some(Casting::Buff(cast)) if cast.routine.is_some() => self.end_skill(id, End::Owner),
-            Some(Casting::Strike(_)) => self.interrupt(id),
+            Some(Casting::Strike(_)) => {
+                let ability = c.unit.strike.expect("loaded with its skill");
+                self.interrupt_cast(id, ability);
+            }
             _ => {}
         }
     }

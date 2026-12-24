@@ -5,6 +5,7 @@ mod capacity;
 mod common;
 mod enemy;
 mod flags;
+mod heals;
 mod members;
 mod modes;
 mod operators;

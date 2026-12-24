@@ -106,7 +106,7 @@ pub(crate) struct Body {
     pub radius: f32,
     pub graphic: Graphic,
     /// The baked mount point where shots arrive: that of the front, then that of the back.
-    pub hit: [[f32; 2]; 2],
+    pub hit: [[f32; 3]; 2],
 }
 /// What the prefab configures for combat.
 #[derive(Clone)]

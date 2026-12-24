@@ -335,7 +335,12 @@ fn run_admission_rejects_unsupported_inputs_with_context() {
     let mut invalid = input(&[RANG], &[(1, 0, 1)]);
     invalid.operations[0].stamp = f32::MAX.to_bits();
     reject(invalid, "stamp");
-    reject(input(&["char_120_hibisc"], &[(1, 0, 1)]), "profession");
+    let mut cut = FIXTURE.clone();
+    cut[CHARS][RANG]["subProfessionId"] = json!("closerange");
+    let error = run(&cut, &input(&[RANG], &[(1, 0, 1)]), &PREFABS)
+        .err()
+        .unwrap();
+    assert!(error.contains("profession: require "), "{error}");
     let mut cut = FIXTURE.clone();
     cut[CHARS]["other"] = cut[CHARS][RANG].clone();
     let error = run(&cut, &input(&["other"], &[(1, 0, 1)]), &PREFABS)
@@ -370,15 +375,9 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
         ("char_281_popka", &[""; 3]),
         ("char_126_shotst", &[""; 4]),
         ("char_500_noirc", &[""; 2]),
-        (
-            MATOIMARU,
-            &["", "", "Heal: require only an ActiveBuffAbility", ""],
-        ),
-        ("char_120_hibisc", &["profession"; 3]),
-        (
-            "char_209_ardign",
-            &["", "", "Heal: require only an ActiveBuffAbility"],
-        ),
+        (MATOIMARU, &[""; 4]),
+        ("char_120_hibisc", &[""; 3]),
+        ("char_209_ardign", &[""; 3]),
         (PLUME, &[""; 3]),
         ("char_211_adnach", &[""; 3]),
     ];

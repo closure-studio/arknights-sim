@@ -84,6 +84,7 @@ pub(super) enum Class {
     MeleeAttack,
     RangedAttack,
     RangedHeal,
+    Heal,
     EmptyAnimatedAbility,
 }
 struct Slotted {
@@ -98,7 +99,8 @@ pub(super) enum Owner {
     Character,
     /// A skill that replaces the attack of its operator.
     Skill,
-    /// A CastSkill, whose ability chooses its targets when its event comes.
+    /// A CastSkill. Its attack chooses its targets when its event comes; its heal acts on the operator
+    /// itself, without a clip or an event.
     Cast,
 }
 pub(super) struct Basic {
@@ -280,7 +282,7 @@ impl Play {
     fn read(
         h: &Hierarchy<'_>,
         c: &Component<'_>,
-        class: Class,
+        silent: bool,
         character: bool,
         own_cap: f32,
     ) -> std::result::Result<Option<Self>, Problem> {
@@ -299,7 +301,7 @@ impl Play {
                 "require no other animation than _animKey",
             )?;
             let key = text(&c.data, "_animKey");
-            if matches!(class, Class::EmptyAnimatedAbility) && key.as_deref() == Some("") {
+            if silent && key.as_deref() == Some("") {
                 return Ok(None);
             }
             let rule = "require an animation key, or NoPreOneshotAnimation on an enemy";
@@ -358,10 +360,13 @@ impl Basic {
         owner: Owner,
     ) -> std::result::Result<Self, Problem> {
         let d = &c.data;
-        let skill = owner == Owner::Cast;
+        let itself = owner == Owner::Cast && matches!(class, Class::Heal);
+        let skill = owner == Owner::Cast && !itself;
         let timed = skill && d.flags(&[("_timeMode", 1)]).is_ok();
         // Without a target it turns nowhere (306B4D8).
-        d.flags(if skill { &[] } else { &[("_faceToTarget", 1)] })?;
+        if !skill {
+            d.flags(&[("_faceToTarget", i32::from(!itself))])?;
+        }
         d.flags(&[
             ("_timeMode", i32::from(timed)),
             ("_faceToDefault", 0),
@@ -369,7 +374,7 @@ impl Basic {
             ("_forceFaceToDirection", 0),
             ("_faceToFirstCastTarget", 0),
             ("_ignoreIfOwnerDead", 0),
-            ("_waitForAttackEvent", 1),
+            ("_waitForAttackEvent", i32::from(!itself)),
             ("_resetCdStrategy", 1),
             ("_selectTargetTiming", i32::from(skill)),
             ("_interuptIfTargetDead", 0),
@@ -385,7 +390,8 @@ impl Basic {
         let selector = d.value("_selector").and_then(|s| s[1].as_i64());
         let selector = selector.ok_or(("_selector", "require a reference"))?;
         // It searches again for the cast (2694514).
-        let owns = attacks && matches!(owner, Owner::Character | Owner::Cast) && selector != 0;
+        let owns = attacks && matches!(owner, Owner::Character | Owner::Cast) || itself;
+        let owns = owns && selector != 0;
         let selector = owns.then_some(selector);
         if selector.is_none() && d.value("_selector").is_none_or(|s| s[1] != 0) {
             return Err(("_selector", "require null"));
@@ -411,17 +417,21 @@ impl Basic {
                 shared?;
                 Some(ranged(d, owner)?)
             }
-            Class::RangedHeal => {
+            Class::RangedHeal | Class::Heal => {
                 d.flags(&[
-                    ("_selectTargetSource", 2),
+                    ("_selectTargetSource", source),
                     ("_isCont", 0),
-                    ("_isHpRatio", 0),
+                    ("_isHpRatio", i32::from(itself)),
                     ("_hasNoActionNode", 0),
                     ("_ignoreHealFree", 0),
                     ("_applyEPHeal", 0),
                     ("_applyHealScaleToEPHealScale", 0),
                 ])?;
                 // A cast that waits for its event never reads `_preDelay` (306EE8C-EEA0).
+                if itself {
+                    d.zeroes(&["_preDelay"])?;
+                    d.text("_animKey", "", "require empty without _waitForAttackEvent")?;
+                }
                 let time = d.bits("_escapeTime").ok().map(f32::from_bits);
                 let time = time.filter(|v| (0.0..2147483648.).contains(v));
                 let rule = "require nonnegative FP-representable seconds";
@@ -432,7 +442,9 @@ impl Basic {
                 } else {
                     ("projectile_spot", "require projectile_spot")
                 };
-                Some(projectile(d, &[], &[(known, DamageType::Heal)], rule)?)
+                let launches = matches!(class, Class::RangedHeal);
+                let shot = || projectile(d, &[], &[(known, DamageType::Heal)], rule);
+                launches.then(shot).transpose()?
             }
             Class::EmptyAnimatedAbility => {
                 d.zeroes(&["_escapeTime", "_preDelay"])?;
@@ -445,9 +457,10 @@ impl Basic {
             }
         };
         let (own_cap, interrupt_on_detach) = shared?;
+        let silent = itself || matches!(class, Class::EmptyAnimatedAbility);
         Ok(Self {
             class,
-            play: Play::read(h, c, class, owner != Owner::Enemy, own_cap),
+            play: Play::read(h, c, silent, owner != Owner::Enemy, own_cap),
             interrupt_on_detach,
             end: end_key(d),
             escape,
@@ -635,13 +648,14 @@ impl Slots {
                 ("Torappu.Battle.Abilities.RangedHeal", "_attack") if character => {
                     Class::RangedHeal
                 }
+                ("Torappu.Battle.Abilities.Heal", "_attack") if character => Class::Heal,
                 ("Torappu.Battle.Abilities.EmptyAnimatedAbility", "_combat") => {
                     Class::EmptyAnimatedAbility
                 }
                 (class, _) => {
                     return Err((
                         format!("{slot} {class}"),
-                        "require MeleeAttack, RangedAttack, EmptyAnimatedAbility as Combat, or RangedHeal as Attack of an operator",
+                        "require MeleeAttack, RangedAttack, EmptyAnimatedAbility as Combat, or Heal or RangedHeal as Attack of an operator",
                     ));
                 }
             };
@@ -1152,6 +1166,13 @@ impl PrefabData {
                     ends: !play.end.is_empty(),
                 },
             }
+        } else if let Class::Heal = basic.class {
+            Attack::Instant(Content {
+                damage: DamageType::Heal,
+                scale,
+                of_max_hp: true,
+                buffs: buffs.clone(),
+            })
         } else {
             Attack::NoClip
         };
@@ -1193,7 +1214,7 @@ impl PrefabData {
             }
             Start::Cast(rules) => {
                 combat.strike = Some(ability);
-                Casting::Strike(Selector { rules, reach })
+                Casting::Strike(rules.map(|rules| Selector { rules, reach }))
             }
         })
     }
@@ -1257,6 +1278,7 @@ impl PrefabData {
         let content = |damage| Content {
             damage,
             scale,
+            of_max_hp: false,
             buffs: buffs.clone(),
         };
         let shot = |projectile, damage| -> Result<_> {
@@ -1278,6 +1300,7 @@ impl PrefabData {
             // Its event has no actions (3015D18, 3015C98).
             (Class::EmptyAnimatedAbility, _) => None,
             (_, Some((projectile, damage))) => Some(Hit::Shot(shot(projectile, damage)?)),
+            (Class::Heal, None) => Some(Hit::Strike(content(DamageType::Heal))),
             (_, None) => Some(Hit::Strike(content(DamageType::Physical))),
         };
         Ok(Clip {

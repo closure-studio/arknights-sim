@@ -59,7 +59,7 @@ pub(super) fn rules(
     ))?;
     awakes(h, selector.owner)?;
     let d = &selector.data;
-    let (side, target_side, order) = if matches!(class, Class::RangedHeal) {
+    let (side, target_side, order) = if matches!(class, Class::RangedHeal | Class::Heal) {
         d.flags(&[("_postFilter", 3)])?;
         (TargetSide::Same, 1, Order::LowestHpRatio)
     } else {

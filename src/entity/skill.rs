@@ -23,8 +23,9 @@ pub(crate) enum Casting {
     Buff(Box<BuffCasting>),
     /// One of the abilities of the unit.
     Attack(Replacement),
-    /// CastSkill with [`Unit::strike`], whose targets this finds when its event comes.
-    Strike(Selector),
+    /// CastSkill with [`Unit::strike`], which enters SKILL and whose targets this finds when its event
+    /// comes. `None` is a SelfSelector: it strikes its own unit, beside whatever that does.
+    Strike(Option<Selector>),
 }
 
 /// An ActiveBuffAbility.

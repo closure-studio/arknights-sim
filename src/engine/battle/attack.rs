@@ -4,7 +4,7 @@ use crate::engine::{
     wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
-    Ability, AbilityId, Cancel, Cast, Character, Content, DamageType, Effect, Hit, HitBuff,
+    Ability, AbilityId, Attack, Cancel, Cast, Character, Content, DamageType, Effect, Hit, HitBuff,
     Playback, Playing, Selector, TriggerId,
 };
 use crate::stage::SpSource;
@@ -247,6 +247,7 @@ impl BattleController {
             period, duration, ..
         } = a.playback;
         a.cooldown = period;
+        let instant = matches!(a.attack, Attack::Instant(_));
         let start = self.fixed_play_time();
         #[derive(Clone, Copy)]
         enum Phase {
@@ -260,10 +261,14 @@ impl BattleController {
             Routine::new(move |battle| match phase {
                 Phase::Start => {
                     phase = Phase::Spell;
-                    Step::Child(wait_while_for_fixed_seconds_fp(
-                        move |b| b.unit(id).abilities[ability.0].listening,
-                        duration,
-                    ))
+                    Step::Child(if instant {
+                        wait_for_fixed_seconds_fp(Fp::from(0))
+                    } else {
+                        wait_while_for_fixed_seconds_fp(
+                            move |b| b.unit(id).abilities[ability.0].listening,
+                            duration,
+                        )
+                    })
                 }
                 Phase::Spell => {
                     battle.unit_mut(id).abilities[ability.0].listening = false;
@@ -312,7 +317,7 @@ impl BattleController {
             frame,
             duration,
         });
-        ability.listening = true;
+        ability.listening = !instant;
         let Some(motion) = ability.playback.motion(first) else {
             return;
         };
@@ -327,12 +332,22 @@ impl BattleController {
     fn reach(&mut self, id: InstanceId, ability: AbilityId, targets: &[ObjectPtr]) -> bool {
         let mut reached = false;
         for target in targets {
-            let Ability { playback, cast, .. } = &self.unit(id).abilities[ability.0];
+            let Ability {
+                attack,
+                playback,
+                cast,
+                ..
+            } = &self.unit(id).abilities[ability.0];
             let Some(cast) = cast else {
                 break;
             };
-            let motion = playback.motion(cast.first);
-            let hit = motion.and_then(|motion| motion.hit.clone());
+            let hit = match attack {
+                Attack::Instant(content) => Some(Hit::Strike(content.clone())),
+                _ => {
+                    let motion = playback.motion(cast.first);
+                    motion.and_then(|motion| motion.hit.clone())
+                }
+            };
             let Some(target) = target.lock(self).filter(|&t| self.valid_target(t)) else {
                 continue;
             };
@@ -354,12 +369,17 @@ impl BattleController {
         }
         reached
     }
-    /// The unit itself ends its running casts.
+    /// The unit itself ends its running attacks. That of its skill ends with the skill.
     pub(super) fn interrupt(&mut self, id: InstanceId) {
         for index in 0..self.unit(id).abilities.len() {
-            if self.unit(id).abilities[index].cast.is_some() {
-                self.end_cast(id, AbilityId(index), End::Owner);
+            if self.unit(id).strike != Some(AbilityId(index)) {
+                self.interrupt_cast(id, AbilityId(index));
             }
+        }
+    }
+    pub(super) fn interrupt_cast(&mut self, id: InstanceId, ability: AbilityId) {
+        if self.unit(id).abilities[ability.0].cast.is_some() {
+            self.end_cast(id, ability, End::Owner);
         }
     }
     /// Unit.SwitchMode 2BC7690 without `force`, `isInit` and `restartFSM`, for an executable mode.
@@ -466,7 +486,11 @@ impl BattleController {
                 }
             }
         }
-        let atk = source.map_or(atk, |id| self.unit(id).atk());
+        let atk = if content.of_max_hp {
+            self.unit(target).max_hp()
+        } else {
+            source.map_or(atk, |id| self.unit(id).atk())
+        };
         let atk = self.final_atk(source, target, atk, content.scale, content.damage);
         self.settle(source, target, atk, content.damage);
     }
