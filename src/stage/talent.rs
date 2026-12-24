@@ -1,10 +1,10 @@
 use super::assembly::{Assembly, Parameters};
 use super::blackboard::Blackboard;
 use super::grant::{Grant, Holder};
-use super::parameters::MemberParameters;
+use super::parameters::{PartPrefab, PartPrefabs};
 use super::prefab::{Broken, ModulePart, PUSH, PassivePrefab, PrefabData};
 use super::read::{self, Field, Result, unsupported};
-use super::skill::{LIFETIME, REMAINING_TIME, modifiers, number};
+use super::skill::{Hits, LIFETIME, REMAINING_TIME, modifiers, number};
 use super::{GameData, LoadError, Member, SkillCast};
 use crate::engine::{Attribute, Buff, Fp, Modifier, Operation, PUSH_FORCES, PUSH_ZERO_INDEX};
 use crate::entity::{Effect, Endure, HitBuff, Reach};
@@ -77,12 +77,13 @@ pub(super) struct Talents {
 }
 
 impl Talents {
-    /// The active talents of `unit`, which is `m`. An error names the first thing in them that a run
-    /// does not execute.
+    /// The active talents of `unit`, which is `m`. Its skill gives the buff `after` its effect and those
+    /// of its `hits`, and its module has `parts` with a prefab. An error names the first thing in them
+    /// that a run does not execute.
     pub fn read(
         prefabs: &PrefabData,
         m: &Member,
-        unit: &Assembly<'_>,
+        (unit, (after, hits), parts): (&Assembly<'_>, &(Option<Buff>, Hits), &PartPrefabs),
         reach: impl Fn(&str) -> Result<Reach>,
         templates: &mut Templates,
         file: &Path,
@@ -97,11 +98,11 @@ impl Talents {
                 SkillCast::Buff(cast) => Some(&cast.buff),
                 SkillCast::Attack { .. } => None,
             };
-            let buffs = first.into_iter().chain(&unit.after);
+            let buffs = first.into_iter().chain(after);
             let grants = buffs.map(|buff| Grant::skill(buff, source.clone()));
             talents.grants.extend(grants);
             let fail = |(field, rule): Broken| m.reject(file, &format!("{source} {field}"), rule);
-            for (hit, key, independent) in &unit.hits {
+            for (hit, key, independent) in hits {
                 let mut grant = match hit {
                     HitBuff::Push(_) => {
                         templates.push()?.map_err(fail)?;
@@ -115,7 +116,7 @@ impl Talents {
                 grant.independent = *independent;
                 talents.grants.push(grant);
             }
-            if unit.after.is_some() {
+            if after.is_some() {
                 templates.empty()?.map_err(fail)?;
             }
         }
@@ -133,7 +134,7 @@ impl Talents {
             .talents(&m.character)
             .iter()
             .map(|prefab| prefab.as_ref());
-        let added = prefabs.module_talent(parameters)?;
+        let added = prefabs.module_talent(parts.talent.as_ref())?;
         let added = added.map(|(definition, prefab)| (definition, Ok(prefab)));
         for (definition, prefab) in added.into_iter().chain(known.zip(own)) {
             let Some(candidate) = parameters.keyed(&definition.key).next() else {
@@ -200,7 +201,7 @@ impl Talents {
                 aura,
             });
         }
-        let buffs = trait_buffs(prefabs, m, parameters)?;
+        let buffs = trait_buffs(prefabs, m, parts.trait_ability.as_ref())?;
         if !buffs.is_empty() {
             let missing = || m.reject(file, "trait", "require the data of the trait");
             let candidate = parameters.trait_candidate.as_ref().ok_or_else(missing)?;
@@ -232,9 +233,9 @@ impl Talents {
 fn trait_buffs<'a>(
     prefabs: &'a PrefabData,
     m: &Member,
-    parameters: &MemberParameters,
+    part: Option<&PartPrefab>,
 ) -> Result<&'a [PassivePrefab]> {
-    let Some(part) = &parameters.trait_prefab else {
+    let Some(part) = part else {
         return Ok(prefabs.trait_buffs(&m.character));
     };
     match prefabs.module_part(part)? {

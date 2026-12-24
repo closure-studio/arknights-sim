@@ -353,7 +353,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 衍生物部件，`validInGameTag` 或 `validInMapTag` 非空的部件 | 战斗没有相应模式或标签时跳过（`0x2BD9318`–`0x2BD9420`） | 跳过，准入关卡没有这些模式和标签 |
 | `resKey` 非空的部件 | 另行加载预制体 | `target` 为 TRAIT 时见「特性」，为 TALENT 时见「天赋部件」，其他按 `resKey` 的路径拒绝；这两种部件没有 `resKey` 或没有已解锁的候选也拒绝 |
 
-`attributeBlackboard` 的键与潜能的八项属性对应，其他键拒绝。TALENT_DATA_ONLY 部件选出的候选替换 `prefabKey` 相同的自身天赋，没有相同的则只追加，都排在自身天赋之后（`0x2BD96D8`–`0x2BD9720`、`0x2FDAB48`）。TRAIT 和 TRAIT_DATA_ONLY 部件选出的候选替换特性，后一个部件优先（`0x2BD95B0`、`0x2FDA514`）。启用的候选合为一张表，除来源路径外不区分出自干员还是模组。以上规则来自指令和构造数据的测试；带模组的干员有四局设备记录，都整局比对：94-p56c 第 1、2 局和 95-p56d 第 5 局的幽灵鲨，模组依次为 1、3、2 级；94-p56c 第 3 局的缠丸，模组 1 级。
+`attributeBlackboard` 的键与潜能的八项属性对应，其他键拒绝。TALENT_DATA_ONLY 部件选出的候选替换 `prefabKey` 相同的自身天赋，没有相同的则只追加，都排在自身天赋之后（`0x2BD96D8`–`0x2BD9720`、`0x2FDAB48`）。TRAIT 和 TRAIT_DATA_ONLY 部件选出的候选替换特性，后一个部件优先（`0x2BD95B0`、`0x2FDA514`）。启用的候选合为一张表，只有来源区分出自干员（`Source::Talent`、`Source::Trait`）还是模组（`Source::Module`）。以上规则来自指令和构造数据的测试；带模组的干员有四局设备记录，都整局比对：94-p56c 第 1、2 局和 95-p56d 第 5 局的幽灵鲨，模组依次为 1、3、2 级；94-p56c 第 3 局的缠丸，模组 1 级。
 
 **天赋部件。** TALENT 部件按 `resKey` 从 `module/<键>.json` 取一个天赋，加在干员自己的天赋之前（`0x2FDBF7C`、`0x2BD0520`；94-p56c 第 1 局 seq 1050651–1050658）。检查与干员自己的天赋相同，另要求：至多一个；`_defaultModeIndex` 为负；有数据的候选，且其 `prefabKey` 与组件的键相同；键与干员已有的天赋都不同，否则原生以它代替那个天赋（`0x2FDBE6C`）；黑板没有 `attack@` 条目。不符合的按 `<模组>.phases[i].parts[j].resKey <键> <字段>` 拒绝。
 

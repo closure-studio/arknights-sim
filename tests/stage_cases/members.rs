@@ -298,28 +298,38 @@ fn candidates_of_a_module_stand_in_the_list_of_the_member() {
     let talents = |data: &GameData, m: &Member| {
         let talents = parameters(data, m).unwrap().talents.into_iter();
         let talents = talents.map(|c| {
-            let Source::Candidate(path) = c.board.source else {
-                panic!("a talent comes from a candidate");
-            };
             let (_, prob) = &c.board.blackboard.entries()[0];
-            (c.prefab_key, prob.clone(), path)
+            (c.prefab_key, prob.clone(), c.board.source)
         });
         talents.collect::<Vec<_>>()
     };
     // The first level of the boots only describes the block count; the others replace talent "1".
-    let own = format!("{CROISSANT}.talents[0].candidates");
-    let boots = |phase: usize, i: usize| {
-        format!("{BOOTS}.phases[{phase}].parts[1].addOrOverrideTalentDataBundle.candidates[{i}]")
+    let own = |candidate| Source::Talent {
+        character: CROISSANT.into(),
+        talent: 0,
+        candidate,
     };
-    for (rank, level, prob, path) in [
-        (0, 1, 0.2, format!("{own}[2]")),
-        (4, 1, 0.23, format!("{own}[3]")),
+    let of = |phase, part, of_trait, candidate| Source::Module {
+        module: BOOTS.into(),
+        phase,
+        part,
+        of_trait,
+        candidate,
+    };
+    let boots = |phase, candidate| of(phase, 1, false, candidate);
+    assert_eq!(
+        boots(2, 1).to_string(),
+        format!("{BOOTS}.phases[2].parts[1].addOrOverrideTalentDataBundle.candidates[1]")
+    );
+    for (rank, level, prob, source) in [
+        (0, 1, 0.2, own(2)),
+        (4, 1, 0.23, own(3)),
         (3, 2, 0.24, boots(1, 0)),
         (4, 2, 0.27, boots(1, 1)),
         (5, 3, 0.3, boots(2, 1)),
     ] {
         let m = croissant(rank, Some((BOOTS, level)));
-        let expected = (Some("1".into()), V::Number(prob), path);
+        let expected = (Some("1".into()), V::Number(prob), source);
         assert_eq!(talents(&MIRROR, &m), [expected]);
     }
 
@@ -365,12 +375,24 @@ fn candidates_of_a_module_stand_in_the_list_of_the_member() {
         found.collect::<Vec<_>>(),
         expected.map(|(key, prob)| (key.to_owned(), V::Number(prob)))
     );
-    let prob = |m: &Member| {
-        let board = parameters(&data, m).unwrap().trait_candidate.unwrap().board;
-        board.blackboard.get("prob").cloned()
+    let own = Source::Trait {
+        character: CROISSANT.into(),
+        candidate: 0,
     };
-    assert_eq!(prob(&m), Some(V::Number(0.6)));
-    assert_eq!(prob(&croissant(0, None)), Some(V::Number(0.3)));
+    let boots = of(0, 2, true, 0);
+    assert_eq!(
+        boots.to_string(),
+        format!("{BOOTS}.phases[0].parts[2].overrideTraitDataBundle.candidates[0]")
+    );
+    for (m, prob, source) in [(m, 0.6, boots), (croissant(0, None), 0.3, own)] {
+        let board = parameters(&data, &m)
+            .unwrap()
+            .trait_candidate
+            .unwrap()
+            .board;
+        assert_eq!(board.blackboard.get("prob"), Some(&V::Number(prob)));
+        assert_eq!(board.source, source);
+    }
 }
 
 #[test]

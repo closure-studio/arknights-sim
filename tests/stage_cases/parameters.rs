@@ -136,7 +136,10 @@ fn silverash_reports_parameters_but_does_not_load() {
     assert_eq!(bonus.blackboard.get("atk_scale"), Some(&V::Number(0.8)));
     assert_eq!(
         bonus.source,
-        Source::Candidate(format!("{SILVERASH}.trait.candidates[0]"))
+        Source::Trait {
+            character: SILVERASH.into(),
+            candidate: 0
+        }
     );
     let error = load(silverash(2)).err().unwrap();
     assert!(error.contains("squad[1].profession"), "{error}");
@@ -216,7 +219,11 @@ fn the_highest_unlocked_candidate_is_selected_whatever_the_table_order() {
             assert_eq!(board.blackboard.get("prob"), Some(&V::Number(prob)));
             assert_eq!(
                 board.source,
-                Source::Candidate(format!("{SPOT}.talents[0].candidates[{index}]"))
+                Source::Talent {
+                    character: SPOT.into(),
+                    talent: 0,
+                    candidate: index
+                }
             );
         }
     }

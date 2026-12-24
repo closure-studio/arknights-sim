@@ -1,5 +1,5 @@
 use super::admission::{self, Rejection};
-use super::parameters::{MemberParameters, PartPrefab};
+use super::parameters::PartPrefab;
 use super::read::{self, Field, Result, shape, unsupported};
 use super::{LoadError, ReferenceError, ReferenceProblem};
 use crate::entity::{BattleSide, Capsule};
@@ -396,12 +396,12 @@ impl PrefabData {
         }
     }
 
-    /// The talent that the module of a member adds.
+    /// The talent that this part of the module of a member adds.
     pub(super) fn module_talent(
         &self,
-        parameters: &MemberParameters,
+        part: Option<&PartPrefab>,
     ) -> Result<Option<(&Talent, &TalentPrefab)>> {
-        let Some(part) = &parameters.talent_prefab else {
+        let Some(part) = part else {
             return Ok(None);
         };
         match self.module_part(part)? {

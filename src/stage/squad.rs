@@ -275,7 +275,8 @@ fn operator(
     let own = row
         .range_id
         .ok_or_else(|| fail("rangeId", "require a range key"))?;
-    let mut unit = Assembly::member(p, m, row.parameters);
+    let prefabs = row.prefabs;
+    let (mut unit, given) = Assembly::member(p, m, row.parameters, prefabs.talent.as_ref());
     unit.unresolved.drain(..).try_for_each(Err)?;
     if m.favor < 0 {
         return Err(fail("favor", "require nonnegative trust points"));
@@ -302,15 +303,15 @@ fn operator(
         |mode| Some(reaches[mode].clone()),
         |mode, _: &_| check_slots(m, &unit.modes, mode, file),
     )?;
-    let talents = Talents::read(p, m, &unit, |id| reach(Some(id)), templates, file)?;
+    let reached = |id: &str| reach(Some(id));
+    let talents = Talents::read(p, m, (&unit, &given, &prefabs), reached, templates, file)?;
     executes(m, &combat, talents.default_mode, "default", file)?;
     combat.default_mode = talents.default_mode;
     let mut panel = panel(a);
     let skill = unit.skill.map(|SkillConfig { sp, cast }| {
         let slot = Panel::SP_RECOVERY_PER_SEC;
         panel.0[slot] = Panel::clamp(slot, sp.rate()).raw_value();
-        let buffs = (unit.after, unit.hits);
-        let cast = casting(m, cast, buffs, p, reach, &mut combat, file)?;
+        let cast = casting(m, cast, given, p, reach, &mut combat, file)?;
         Ok(Skill::new(sp, cast, &panel))
     });
     let skill = skill.transpose()?;
