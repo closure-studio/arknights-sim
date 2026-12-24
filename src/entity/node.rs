@@ -106,8 +106,12 @@ pub(crate) enum Node {
     CreateDerivedBuff(Passive),
     /// Nodes.FinishDerivedBuff 31B0C64.
     FinishDerivedBuff,
-    /// Nodes.TriggerAbility 3302554 with `_castDirectly`: the ability of the owner that has the name.
-    TriggerAbility(AbilityId),
+    /// Nodes.TriggerAbility 3302554: the ability of the owner that has the name.
+    TriggerAbility {
+        ability: AbilityId,
+        /// `_castDirectly`. Without it the cast is one on the owner as its target.
+        directly: bool,
+    },
     /// Nodes.ClearAllBuffs 31BFEF8 of all buffs but those with these keys.
     ClearAllBuffs(Arc<[String]>),
     /// Nodes.InterruptCharacterSkill 31D7F24.

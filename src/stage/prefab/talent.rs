@@ -2,7 +2,7 @@ use super::combat::{Problem, awakes};
 use super::modes::lone_talent;
 use super::search::range;
 use super::skill::{
-    Broken, BuffData, COMBO_IMMUNE, EFFECTS, IMMUNE, Known, PRIORITY, at, gives, no_prefix,
+    ACTIVE, Broken, BuffData, COMBO_IMMUNE, EFFECTS, IMMUNE, Known, PRIORITY, at, gives, no_prefix,
 };
 use super::*;
 use crate::entity::{Attribute, Flag};
@@ -105,6 +105,8 @@ pub(in crate::stage) struct TalentPrefab {
     /// operator puts on its target. Each has a lifetime.
     pub attached: Vec<PassivePrefab>,
     pub aura: Option<AuraPrefab>,
+    /// Its ActiveBuffAbility, which waits for a node to cast it.
+    pub active: Option<ActivePrefab>,
 }
 
 /// An AuraAbility or a GlobalAuraAbility.
@@ -227,7 +229,9 @@ impl TalentPrefab {
     /// Every buff that it names.
     pub fn buffs(&self) -> impl Iterator<Item = &PassivePrefab> {
         let aura = self.aura.iter().flat_map(|aura| &aura.buffs);
-        self.passives.iter().chain(&self.attached).chain(aura)
+        let active = self.active.iter().flat_map(ActivePrefab::buffs);
+        let buffs = self.passives.iter().chain(&self.attached);
+        buffs.chain(aura).chain(active)
     }
 
     /// An error names the first thing that no run executes.
@@ -237,9 +241,9 @@ impl TalentPrefab {
         }
         let ability = talent.ability.as_ref();
         let ability = ability.ok_or_else(|| (TALENT.into(), "require an ability beside it"))?;
-        if ![PASSIVE, ATTACHMENT, AURA, GLOBAL_AURA].contains(&&*ability.class) {
-            let rule = "require PassiveBuffAbility, PassiveAttachmentAbility, AuraAbility or \
-                        GlobalAuraAbility";
+        if ![PASSIVE, ATTACHMENT, AURA, GLOBAL_AURA, ACTIVE].contains(&&*ability.class) {
+            let rule = "require PassiveBuffAbility, PassiveAttachmentAbility, AuraAbility, \
+                        GlobalAuraAbility or ActiveBuffAbility";
             return Err((ability.class.clone(), rule));
         }
         let path = at("Talent.");
@@ -249,6 +253,9 @@ impl TalentPrefab {
             (AURA, None) => Some("require an aura below the object of a mode"),
             (GLOBAL_AURA, Some(_)) => {
                 Some("require a global aura outside the objects of the modes")
+            }
+            (ACTIVE, Some(_)) => {
+                Some("require an ability that a node casts outside the objects of the modes")
             }
             _ => None,
         };
@@ -282,6 +289,16 @@ impl TalentPrefab {
         }
         awakes(h, talent.owner).map_err(&path)?;
         talent.data.flags(FLAGS).map_err(&path)?;
+        if ability.name == ACTIVE {
+            let mut known = Vec::new();
+            ActivePrefab::read(h, ability, Some(talent.id), &mut known)?;
+            return Ok(Self {
+                passives: Vec::new(),
+                attached: Vec::new(),
+                aura: None,
+                active: known.pop(),
+            });
+        }
 
         let name = ability.name.rsplit('.').next().expect("a class has a name");
         let prefix = format!("{name}.");
@@ -336,6 +353,7 @@ impl TalentPrefab {
             passives: buffs(ability, own, passive)?,
             attached,
             aura,
+            active: None,
         })
     }
 }

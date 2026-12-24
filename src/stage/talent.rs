@@ -13,7 +13,7 @@ use super::{GameData, LoadError, Member, SkillCast};
 use crate::engine::{Attribute, Buff, Flag, Fp, Operation, PUSH_FORCES, PUSH_ZERO_INDEX};
 use crate::entity::{
     AbilityData, AbilityId, Attack, Base, BuffEvent, Content, DamageType, Group, HitBuff, Limit,
-    Lists, Node, Order, Reach, Receiver, Rules, Selector, Sequence, TargetSide, lasting,
+    Lists, Node, Order, Reach, Receiver, Rules, Selector, Sequence, TargetSide,
 };
 use crate::trace::token;
 use serde_core::Deserializer;
@@ -81,7 +81,7 @@ pub(super) struct Talents {
     pub attached: Vec<HitBuff>,
     /// The nodes of the buff that a cast of its skill puts on it.
     pub cast: Lists,
-    /// What of its common abilities a node casts.
+    /// Those that a node casts: the common ones, then those of the talents.
     pub abilities: Vec<AbilityData>,
     /// Every buff of these and of the skill.
     pub grants: Vec<Grant>,
@@ -105,14 +105,36 @@ impl Talents {
             unreachable!("only a member has a squad entry")
         };
         let mut talents = Self::default();
+        let known = prefabs.graph(&m.character)?.talents.iter();
+        let own = prefabs
+            .talents(&m.character)
+            .iter()
+            .map(|prefab| prefab.as_ref());
+        let added = prefabs.module_talent(parts.talent.as_ref())?;
+        let added = added.map(|(definition, prefab)| (definition, Ok(prefab)));
+        let known: Vec<_> = added.into_iter().chain(known.zip(own)).collect();
+        for (definition, _) in &known {
+            if parameters.keyed(&definition.key).next().is_some() {
+                talents.default_mode = definition.default_mode.unwrap_or(talents.default_mode);
+            }
+        }
+        let known = known.into_iter().filter_map(|(definition, prefab)| {
+            let candidate = parameters.keyed(&definition.key).next()?;
+            let mut active = unit.talents.iter();
+            let talent = active.find(|t| t.definition.path_id == definition.path_id)?;
+            Some((talent, prefab, candidate))
+        });
+        let known: Vec<_> = known.collect();
         let actives = prefabs.actives(&m.character);
+        let cast = known.iter().flat_map(|(_, prefab, _)| *prefab);
+        let cast = actives.iter().chain(cast.flat_map(|prefab| &prefab.active));
         let named = |(i, active): (usize, &ActivePrefab)| Castable {
             name: active.name.clone(),
             ability: AbilityId(attacks + i),
             buffs: matches!(active.cast, ActiveCast::Buffs(_)),
         };
         templates.own = Own {
-            abilities: actives.iter().enumerate().map(named).collect(),
+            abilities: cast.enumerate().map(named).collect(),
             enters_state: unit.skill.as_ref().is_some_and(|skill| match &skill.cast {
                 SkillCast::Buff(cast) => cast.enters_state,
                 SkillCast::Attack { prefab, .. } => {
@@ -174,81 +196,17 @@ impl Talents {
         for active in actives {
             let source = format!("{}._commonAbilities", m.character);
             let fail = |(field, rule): Broken| m.reject(file, &format!("{source} {field}"), rule);
-            let mut read = |buffs| -> Result<Arc<[Passive]>> {
+            let read = |buffs: &[PassivePrefab]| {
                 let board = (&Blackboard::default(), &*source);
                 let to = (Holder::Own, Comes::Given);
                 let grants = &mut talents.grants;
                 Ok(passives(buffs, to, board, templates, grants, &fail)?.into())
             };
-            let attack = match &active.cast {
-                ActiveCast::Buffs(buffs) => Attack::Buffs {
-                    buffs: read(buffs)?,
-                    lasts: false,
-                },
-                ActiveCast::Action {
-                    animation,
-                    cap,
-                    instant,
-                    buffs,
-                } => prefabs.action(&m.character, (animation, *cap, *instant), read(buffs)?)?,
-                // Its children come after it.
-                &ActiveCast::Sequence {
-                    ref children,
-                    always_next,
-                } => Attack::Sequence(Sequence {
-                    children: children.iter().map(|i| AbilityId(attacks + i)).collect(),
-                    always_next,
-                    period: Fp::from(0),
-                }),
-            };
-            talents.abilities.push(AbilityData {
-                attack,
-                interrupt_on_detach: false,
-                end_anim: false,
-                escape: Fp::from(0),
-                at_event: false,
-                after: read(&active.after)?,
-            });
+            let ability = castable(prefabs, &m.character, active, attacks, read)?;
+            talents.abilities.push(ability);
         }
-        // An animated action has no cooldown yet as its group sums them up.
-        let periods = talents
-            .abilities
-            .iter()
-            .map(|ability| match &ability.attack {
-                Attack::Buffs { buffs, .. } => lasting(buffs),
-                _ => Fp::from(0),
-            });
-        let periods: Vec<_> = periods.collect();
-        for ability in &mut talents.abilities {
-            if let Attack::Sequence(group) = &mut ability.attack {
-                let children = group
-                    .children
-                    .iter()
-                    .map(|child| periods[child.0 - attacks]);
-                group.period = children.fold(Fp::from(0), |sum, period| sum + period);
-            }
-        }
-        let known = prefabs.graph(&m.character)?.talents.iter();
-        let own = prefabs
-            .talents(&m.character)
-            .iter()
-            .map(|prefab| prefab.as_ref());
-        let added = prefabs.module_talent(parts.talent.as_ref())?;
-        let added = added.map(|(definition, prefab)| (definition, Ok(prefab)));
-        let known: Vec<_> = added.into_iter().chain(known.zip(own)).collect();
-        for (definition, _) in &known {
-            if parameters.keyed(&definition.key).next().is_some() {
-                talents.default_mode = definition.default_mode.unwrap_or(talents.default_mode);
-            }
-        }
-        for (definition, prefab) in known {
-            let Some(candidate) = parameters.keyed(&definition.key).next() else {
-                continue;
-            };
-            let mut active = unit.talents.iter();
-            let Some(talent) = active.find(|t| t.definition.path_id == definition.path_id) else {
-                continue;
-            };
+        for (talent, prefab, candidate) in known {
+            let definition = talent.definition;
             let fail = |(field, rule): Broken| {
                 m.reject(file, &format!("{} {field}", candidate.board.source), rule)
             };
@@ -278,6 +236,12 @@ impl Talents {
                 let to = (holder, comes);
                 passives(prefabs, to, (&board, &source), templates, grants, &fail)
             };
+            if let Some(active) = &prefab.active {
+                let given = |buffs: &_| Ok(read(buffs, Holder::Own, Comes::Given)?.into());
+                let ability = castable(prefabs, &m.character, active, attacks, given)?;
+                talents.abilities.push(ability);
+                continue;
+            }
             let attached = read(&prefab.attached, Holder::Healed, Comes::Foreign)?;
             let attached = attached.into_iter();
             let hit = |passive| HitBuff {
@@ -340,6 +304,45 @@ impl Talents {
         }
         Ok(talents)
     }
+}
+
+/// The ability of `active`, whose buffs `read` completes. The [`ActivePrefab`] of the operator follow its
+/// `attacks`.
+fn castable(
+    prefabs: &PrefabData,
+    character: &str,
+    active: &ActivePrefab,
+    attacks: usize,
+    mut read: impl FnMut(&[PassivePrefab]) -> Result<Arc<[Passive]>>,
+) -> Result<AbilityData> {
+    let attack = match &active.cast {
+        ActiveCast::Buffs(buffs) => Attack::Buffs {
+            buffs: read(buffs)?,
+            lasts: false,
+        },
+        ActiveCast::Action {
+            animation,
+            cap,
+            instant,
+            buffs,
+        } => prefabs.action(character, (animation, *cap, *instant), read(buffs)?)?,
+        // Its children come after it.
+        &ActiveCast::Sequence {
+            ref children,
+            always_next,
+        } => Attack::Sequence(Sequence {
+            children: children.iter().map(|i| AbilityId(attacks + i)).collect(),
+            always_next,
+        }),
+    };
+    Ok(AbilityData {
+        attack,
+        interrupt_on_detach: false,
+        end_anim: false,
+        escape: Fp::from(0),
+        at_event: false,
+        after: read(&active.after)?,
+    })
 }
 
 /// The buffs of the ability that is the trait of `m`: that of its module, else its own.
@@ -1111,12 +1114,15 @@ impl Own {
         };
         let mut abilities = self.abilities.iter();
         let named = abilities.find(|own| own.name.is_some() && own.name.as_deref() == name);
-        let rule = "require the search name of one ability, which is a common one that is cast";
+        let rule = "require the search name of one ability, which a node can cast";
         let named = named.ok_or_else(|| ("_abilityName".into(), rule))?;
         if !named.buffs {
             nodes.require(node, wants! { "_castDirectly": "true" })?;
         }
-        Ok(Node::TriggerAbility(named.ability))
+        Ok(Node::TriggerAbility {
+            ability: named.ability,
+            directly: nodes.flag(node, "_castDirectly")?,
+        })
     }
 
     /// 31D7F24.

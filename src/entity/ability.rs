@@ -99,8 +99,6 @@ pub(crate) struct Sequence {
     pub children: Arc<[AbilityId]>,
     /// `_alwaysNext`: the next one follows also one that has been interrupted.
     pub always_next: bool,
-    /// The sum of the cooldowns that its children have before they are attached (3068804).
-    pub period: Fp,
 }
 /// What a cast plays and starts.
 #[derive(Clone)]
@@ -171,7 +169,7 @@ impl Playback {
 }
 /// ActiveBuffAbility.SetLifeTime 303BCF4: the longest lifetime of its `buffs`, that of one which lasts
 /// until it is removed being so many seconds.
-pub(crate) fn lasting(buffs: &[Passive]) -> Fp {
+fn lasting(buffs: &[Passive]) -> Fp {
     const ENDLESS: Fp = Fp::from_float(180_000.);
     let lifetimes = buffs.iter().map(|p| p.buff.lifetime.unwrap_or(ENDLESS));
     lifetimes.fold(Fp::from(0), Fp::max)
@@ -301,8 +299,9 @@ impl Attack {
                     motions: None,
                 }
             }
-            Self::Sequence(sequence) => Playback {
-                period: sequence.period,
+            // Its period comes from its children ([`super::Unit::time_groups`]).
+            Self::Sequence(_) => Playback {
+                period: Fp::from(0),
                 duration: Fp::from(0),
                 motions: None,
             },

@@ -88,10 +88,10 @@ impl Skill {
         self.sp = self.cost();
     }
     /// Nodes.ClearCharacterSp 3330C8C: no SP is left, and the first point takes a whole period
-    /// (ResetSpTimer 27C60C0).
-    pub fn clear(&mut self) {
-        self.sp = Fp::from(0);
+    /// (ResetSpTimer 27C60C0). Returns whether there was any.
+    pub fn clear(&mut self) -> bool {
         self.recovery.restart();
+        std::mem::replace(&mut self.sp, Fp::from(0)) != Fp::from(0)
     }
     /// BasicSkill.get_ability 2A4EBF8: the one of its `unit` that it casts.
     pub fn ability(&self, unit: &Unit) -> AbilityId {

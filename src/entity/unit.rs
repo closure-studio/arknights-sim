@@ -1,6 +1,6 @@
 use super::ability::{
-    Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Replacement, Selector, Trigger,
-    TriggerId,
+    Ability, AbilityData, AbilityId, Attack, DamageType, Mode, Playing, Replacement, Selector,
+    Trigger, TriggerId,
 };
 use super::buff::{Buffs, Cleared, Flag, Started};
 use super::muzzle::{Graphic, Pose, Turn};
@@ -123,7 +123,8 @@ pub(crate) struct Combat {
     pub default_mode: usize,
     /// The ability of a CastSkill, which is attached in every mode.
     pub strike: Option<AbilityId>,
-    /// The abilities of `_commonAbilities` that something casts. They are attached in every mode.
+    /// The abilities of `_commonAbilities` and of the talents that a node casts. They are attached in every
+    /// mode.
     pub commons: Vec<AbilityId>,
     /// The side its graphic faces until it is turned.
     pub left: bool,
@@ -402,6 +403,20 @@ impl Unit {
             unturned: true,
             face_to: Default::default(),
             turn: None,
+        }
+    }
+    /// AbilitySequenceGroup._UpdateCooldownFromSubAbilities 3068804: the sum of the cooldowns that its
+    /// children have in DoSetData, before they attach. That of an animated action comes from its clip as
+    /// it attaches, so a new object has none yet, and one that is used `again` has kept it (100-p57-k, seq
+    /// 93622 and 626930).
+    pub fn time_groups(&mut self, again: bool) {
+        for i in 0..self.abilities.len() {
+            if let Attack::Sequence(group) = &self.abilities[i].attack {
+                let children = group.children.iter().map(|child| &self.abilities[child.0]);
+                let known = children.filter(|a| again || matches!(a.attack, Attack::Buffs { .. }));
+                let sum = known.fold(Fp::from(0), |sum, a| sum + a.playback.period);
+                self.abilities[i].playback.period = sum;
+            }
         }
     }
     /// FaceSwitcher.StartSwitch 26A6150. `to` is the parsed direction, which with the face before it

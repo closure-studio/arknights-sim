@@ -10,7 +10,7 @@ mod unit;
 pub(crate) use ability::{
     Ability, AbilityData, AbilityId, Attack, Base, Cast, Clip, Content, DamageType, Hit, HitBuff,
     Limit, Mode, Order, Parabola, Playback, Playing, Preference, Reach, Replacement, Rules,
-    Selector, Sequence, Shot, TargetSide, TriggerId, lasting,
+    Selector, Sequence, Shot, TargetSide, TriggerId,
 };
 pub use buff::{Attribute, Buff, Flag, Modifier, Operation};
 pub(crate) use buff::{Change, Group, Started};

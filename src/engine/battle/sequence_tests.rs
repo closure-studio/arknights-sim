@@ -7,7 +7,7 @@ use super::*;
 use crate::engine::{Attribute, InstanceId, Operation as Op};
 use crate::entity::{
     AbilityData, AbilityId, Attack, BUFF, Base, BuffEvent, Character, Clip, Content, DamageType,
-    Hit, Limit, Node, Order, Reach, Replacement, Rules, Selector, Sequence, TargetSide, lasting,
+    Hit, Limit, Node, Order, Reach, Replacement, Rules, Selector, Sequence, TargetSide,
 };
 use crate::stage::{ActiveTalent, Among, Aura, Passive};
 use crate::trace::Event;
@@ -25,6 +25,13 @@ const TICK: i64 = 143_165_440;
 
 fn plain(key: &str) -> Passive {
     passive(key, BuffEvent::Start, vec![])
+}
+
+fn trigger(ability: AbilityId) -> Node {
+    Node::TriggerAbility {
+        ability,
+        directly: true,
+    }
 }
 
 fn ability(attack: Attack, after: &[&str]) -> AbilityData {
@@ -70,14 +77,9 @@ fn acts(key: &str, event: Option<f32>, after: &[&str]) -> AbilityData {
 
 /// The group of `children`, which stand from `first` on.
 fn group(first: usize, children: &[AbilityData], always_next: bool) -> AbilityData {
-    let periods = children.iter().map(|child| match &child.attack {
-        Attack::Buffs { buffs, .. } => lasting(buffs),
-        _ => Fp::from(0),
-    });
     let sequence = Sequence {
         children: (first..first + children.len()).map(AbilityId).collect(),
         always_next,
-        period: periods.fold(Fp::from(0), |sum, period| sum + period),
     };
     ability(Attack::Sequence(sequence), &[])
 }
@@ -134,6 +136,8 @@ fn rows(b: &BattleController, own: u32, from: usize) -> Vec<(u32, String)> {
             } if *uid == own => format!("end {reason} {before} {after}"),
             Event::CharState { uid, from, to } if *uid == own => format!("{from} -> {to}"),
             Event::Damage { uid, delta, .. } if *uid == own => format!("hp {delta}"),
+            Event::Cast { uid, target, .. } if *uid == own && *target == own => "to itself".into(),
+            Event::Cancel { uid, .. } if *uid == own => "unchanged".into(),
             _ => continue,
         };
         if i >= from {
@@ -177,7 +181,7 @@ fn texts(rows: &[(u32, String)]) -> Vec<&str> {
 fn a_group_casts_its_children_one_after_another() {
     let (mut b, id, first) = with_group(stand(), true, vec![]);
     let rows = rows_of(&mut b, id, |b| {
-        assert!(run(b, id, 0, &[Node::TriggerAbility(AbilityId(first + 3))]));
+        assert!(run(b, id, 0, &[trigger(AbilityId(first + 3))]));
         let group = &b.unit(id).abilities[first + 3];
         assert_eq!(group.cooldown.raw_value(), ENDLESS);
         run_for(b, 70);
@@ -254,7 +258,7 @@ fn a_refused_child_refuses_or_ends_the_group() {
     });
     assert_eq!(rows, []);
     // Without `_useCastResult` the node goes on whatever becomes of its cast.
-    let trigger = Node::TriggerAbility(AbilityId(first + 1));
+    let trigger = trigger(AbilityId(first + 1));
     assert!(run(&mut b, id, 0, &[trigger]));
     let abilities = &b.unit(id).abilities[first..];
     assert!(
@@ -398,7 +402,7 @@ fn a_trigger_on_a_unit_that_leaves_comes_to_nothing() {
             let count = children.len();
             let (mut b, id, first) = with_group(children.clone(), true, vec![]);
             let waiting = waiting_without(&b, id, reason);
-            let trigger = Node::TriggerAbility(AbilityId(first + count));
+            let trigger = trigger(AbilityId(first + count));
             let ends = passive("ends", BuffEvent::Finish, vec![trigger, create("next")]);
             b.new_buff(id, None, ends);
             let mut dying = b.clone();
@@ -532,8 +536,13 @@ fn a_node_acts_only_if_the_list_reaches_it() {
     };
     let created = |key| vec![format!("on {key}")];
     let state = b.character(id).state();
+    let aimed = Node::TriggerAbility {
+        ability,
+        directly: false,
+    };
     for (node, does) in [
-        (Node::TriggerAbility(ability), vec!["cast".to_owned()]),
+        (trigger(ability), vec!["cast".to_owned()]),
+        (aimed, vec!["cast".into(), "to itself".into()]),
         (Node::CreateDerivedBuff(plain("new")), created("new")),
         (Node::FinishDerivedBuff, vec!["off derived".into()]),
         (Node::ClearAllBuffs(kept), vec!["off derived".into()]),
@@ -974,8 +983,12 @@ fn a_skill_can_be_interrupted_and_lose_its_sp() {
     assert!(!stopped.affects() && stopped.given.is_empty());
 
     fill(&mut b, id);
-    assert!(run(&mut b, id, 0, &[Node::ClearCharacterSp]));
-    assert_eq!(skill(&mut b, id).sp, Fp::from(0));
+    for expected in [&[][..], &["unchanged"]] {
+        let clear = |b: &mut _| assert!(run(b, id, 0, &[Node::ClearCharacterSp]));
+        let rows = rows_of(&mut b, id, clear);
+        assert_eq!(texts(&rows), expected);
+        assert_eq!(skill(&mut b, id).sp, Fp::from(0));
+    }
     run_for(&mut b, 29);
     assert_eq!(skill(&mut b, id).sp, Fp::from(0));
     run_for(&mut b, 2);
@@ -1042,7 +1055,7 @@ fn a_group_that_the_end_of_a_buff_casts_starts_in_the_same_frame() {
         acts("born", Some(f32::INFINITY), &["end"]),
     ];
     let (mut b, id, first) = with_group(children, true, vec![]);
-    let trigger = vec![Node::TriggerAbility(AbilityId(first + 3))];
+    let trigger = vec![trigger(AbilityId(first + 3))];
     let mut stand = passive("stand", BuffEvent::Finish, trigger);
     stand.buff.lifetime = Some(Fp::from_float(0.1));
     b.new_buff(id, Some(id), stand);
