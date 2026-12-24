@@ -93,6 +93,10 @@ const RUNS: &[(&str, usize, &[&str])] = &[
         ],
     ),
     ("96-p56e", 0, &["main_04-02", "main_01-01"]),
+    ("100-p57-c", 0, &["main_01-01"]),
+    ("100-p57-t", 0, &["main_01-01"]),
+    ("100-p57-full", 0, &["main_01-01"]),
+    ("100-p57-dead", 0, &["main_02-01"]),
 ];
 
 /// No references: the simulator does not have the order in which an aura of them enters two operators
@@ -908,6 +912,8 @@ struct SkillCast<'a> {
     ability: u32,
     /// Whether it is an ActiveBuffAbility, which puts a buff on its unit, or else an attack or a heal.
     buffs: bool,
+    /// The other child and then the AbilityParallelGroup that casts both, until they end.
+    group: Vec<u32>,
     paid: bool,
     /// Of the buff that it put on its unit.
     lifetime: Option<i64>,
@@ -945,6 +951,7 @@ impl<'a> UnitSkill<'a> {
             slot: row,
             ability,
             buffs: row.str(10)? == "ActiveBuffAbility",
+            group: Vec::new(),
             paid: false,
             lifetime: None,
         };
@@ -952,6 +959,15 @@ impl<'a> UnitSkill<'a> {
             self.cast.replace(cast).is_none(),
             format_args!("uid {uid} casts a skill beside another"),
         )
+    }
+
+    /// A group casts itself after its children, all in one call (100-p57-t #87712-87736).
+    fn join(&mut self, row: &'a Row, uid: u32, ability: u32) -> Result<()> {
+        let cast = self.cast.as_mut();
+        let cast = cast.filter(|cast| cast.buffs && !cast.paid && cast.slot.at() == row.at());
+        let message = format!("ability {ability} of uid {uid} casts without its group");
+        cast.ok_or_else(|| row.error(message))?.group.push(ability);
+        Ok(())
     }
 
     fn cast(
@@ -1012,19 +1028,33 @@ impl<'a> UnitSkill<'a> {
             }
             return self.settled();
         }
+        if let Some(cast) = &mut self.cast {
+            if let Some(at) = cast.group.iter().position(|&other| other == ability) {
+                cast.group.remove(at);
+                return Ok(());
+            }
+        }
         let Some(skill) = self.cast.take().filter(|cast| cast.ability == ability) else {
             let message = format!("ability {ability} of uid {uid} ends without a cast");
             return Err(row.error(message));
         };
+        row.check(
+            skill.group.is_empty(),
+            format_args!("ability {ability} of uid {uid} ends before its group"),
+        )?;
         if !skill.buffs {
             let message = format!("ability {ability} of uid {uid} ends without a payment");
             return row.check(skill.paid, message);
         }
-        // Its timer starts with the lifetime of the buff (268DEDC) and has run for an update, unless
-        // that update has cut the cast.
+        // Its timer starts with the lifetime of the buff (268DEDC) and has run since, but for an
+        // update that has cut the cast.
         let left: i64 = row.str(9)?.parse()?;
         let step = BattleController::new(0).delta_play_time_fp().raw_value();
-        let own = |lifetime| [lifetime, lifetime - step].contains(&left);
+        let updates = i64::from(row.frame() - skill.slot.frame());
+        let own = |lifetime| {
+            let ran = lifetime - step * updates;
+            [ran, ran + step].contains(&left)
+        };
         row.check(
             skill.lifetime.is_some_and(own),
             format_args!("ability {ability} of uid {uid} ends without the add54 row of its buff"),
@@ -1116,8 +1146,11 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             "castSlot" if *row.get(9)? == json!([]) => {
                 let (uid, ability) = (row.num(5)?, row.num(7)?);
                 let classes = ["ActiveBuffAbility", "Heal", "MeleeAttack", "RangedAttack"];
+                let grouped = ["AnimatedActionToTargetAbility", "AbilityParallelGroup"];
                 if classes.contains(&row.str(10)?) && !replacing.contains(&ability) {
                     units.entry(uid).or_default().cast_slot(row, uid, ability)?;
+                } else if grouped.contains(&row.str(10)?) {
+                    units.entry(uid).or_default().join(row, uid, ability)?;
                 }
             }
             "cast" => {
