@@ -73,6 +73,35 @@ fn a_group_whose_children_end_in_one_frame_ends_once() {
     assert_eq!(casts(&b, id, abilities), [false; 3]);
 }
 
+/// Two children on one target, which is she herself, act and end in their order.
+#[test]
+fn children_with_one_target_act_and_end_in_their_order() {
+    for keys in [["one", "two"], ["two", "one"]] {
+        let children = keys.map(gives);
+        let (mut b, id, abilities) =
+            with_children(&[(50, 2)], |own| own.clone_from_slice(&children));
+        let uid = b.instance_uid(id);
+        run_to(&mut b, 60);
+        let seen = rows(&b, uid, 50);
+        let starts = |row: &String, start: &str| row.starts_with(start);
+        assert_eq!(seen.len(), 6, "{seen:#?}");
+        assert!(starts(&seen[0], "50 5 skill"), "{seen:#?}");
+        for (i, key) in keys.iter().enumerate() {
+            assert_eq!(
+                seen[1 + i],
+                format!("50 7 buff_on {uid} {} {uid} {key}", i + 1)
+            );
+        }
+        let ends = seen[3..].iter();
+        assert!(
+            ends.clone()
+                .all(|row| starts(row, &format!("51 7 cast_end {uid} 0 "))),
+            "{seen:#?}"
+        );
+        assert_eq!(casts(&b, id, abilities), [false; 3]);
+    }
+}
+
 /// 3063E38-3FA0: a child that is not ready is left out, and without any the skill is not paid for. The
 /// operation waits until one is.
 #[test]
@@ -245,4 +274,55 @@ fn a_group_and_another_ability_do_not_hear_of_each_other() {
         assert!(both.is_empty(), "F{frame} {both:#?}");
         assert_eq!(other.len(), 5, "{other:#?}");
     }
+}
+
+/// The group is cancelled (268E2E0, which it does not override) while another ability of the unit runs.
+#[test]
+fn another_ability_goes_on_when_the_group_is_cancelled() {
+    let run = |ops: &[(u32, u8)], cancelled: bool| {
+        let mut own = None;
+        let mut b = alone_on(TODDIFONS, (1, 2), ops, |run| {
+            let combat = &mut run.squad[0].combat;
+            own = Some(AbilityId(combat.abilities.len()));
+            combat.abilities.push(acts("other", Some(0.28), &["after"]));
+            combat.commons.extend(own);
+        });
+        run_to(&mut b, 31);
+        let id = only(&b);
+        fill(&mut b, id);
+        run_to(&mut b, 300);
+        assert!(b.cast_directly(id, own.unwrap(), true, None));
+        // Before the event of the other one.
+        run_to(&mut b, 305);
+        let group = b.unit(id).strike.unwrap();
+        assert_eq!(b.unit(id).abilities[group.0].cast.is_some(), cancelled);
+        if cancelled {
+            b.interrupt_skill(id);
+            assert!(b.unit(id).abilities[group.0].cast.is_none());
+            assert!(b.unit(id).abilities[own.unwrap().0].cast.is_some());
+        }
+        run_to(&mut b, 400);
+        let uid = b.instance_uid(id);
+        // Without the number of a buff, which counts those of both.
+        let row = |row: String| {
+            let words = row.split(' ').enumerate();
+            let numbered = row.contains("buff_o");
+            let words = words.filter(|&(at, _)| !numbered || at != 4);
+            words.map(|word| word.1).collect::<Vec<_>>().join(" ")
+        };
+        (
+            uid,
+            rows(&b, uid, 300).into_iter().map(row).collect::<Vec<_>>(),
+        )
+    };
+    let (_, other) = run(&[], false);
+    let (uid, mut both) = run(&[(50, 2)], true);
+    assert!(other.iter().any(|row| row.contains("effect")), "{other:#?}");
+    for row in &other {
+        let at = both.iter().position(|own| own == row);
+        both.remove(at.unwrap_or_else(|| panic!("{row}\n{both:#?}")));
+    }
+    // All that is left is the end of the group.
+    assert_eq!(both.len(), 1, "{both:#?}");
+    assert!(both[0].contains(&format!("cast_end {uid} 1 ")), "{both:#?}");
 }
