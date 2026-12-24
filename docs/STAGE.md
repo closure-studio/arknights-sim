@@ -464,7 +464,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **槽位以外的能力。** 运行不执行 `_generalAbilities`，也不执行根单位的四个 `_search*`、`_closeToBall*` 能力；干员的 `_traitAbility` 见「特性」。装配在 `general` 和 `abilities` 中列出它们，并把所在模式（根单位的则为全部模式）标为 `unsupported`，报出字段、类和组件；运行入口因此拒绝。空引用按客户端跳过（`0x2BCAA20`、`0x2BCADEC`）。根单位的 `_commonAbilities` 只执行一种：干员的 PassiveBuffAbility，增益的模板为 `empty` 且没有属性改变。这些增益和特性的增益是同一列（`Operator::passives`），每次部署依次加上，在天赋的增益和出生面板之后、部署之前（94-p56c 第 4 局 seq 2528627–2528653）；其余照样拒绝。目前准入的敌人没有这类能力；已导出的干员中，`char_281_popka` 有一个符合上述条件的 `_commonAbilities`，`char_4016_kazema` 有两个 AbilitySequenceGroup，因此被拒绝，其余没有。
 
-**尚不能完整运行的干员。** 拒绝不使 `open` 失败。20 名已导出干员中，14 名以每个阶段、技能、技能等级和模组等级都能加载；`char_381_bubble` 和 `char_226_hmau` 在下列情形拒绝，其余情形也能加载（潜能 0 和 5 各逐一加载过一次）；后四名在任何情形都不能加载，表中是精英零、不带技能时的首个原因。常驻测试只固定其中一部分：满级的各技能见 [operators.rs](../tests/stage_cases/operators.rs)，各模组见 [traits.rs](../tests/stage_cases/traits.rs)，技能的字段见 [skills.rs](../tests/stage_cases/skills.rs)。
+**尚不能完整运行的干员。** 拒绝不使 `open` 失败。20 名已导出干员中，14 名以每个阶段、技能、技能等级和模组等级都能加载；`char_381_bubble` 和 `char_226_hmau` 在下列情形拒绝，其余情形也能加载（潜能 0 和 5 各逐一加载过一次）；`char_402_tuye` 只在精英零、不带技能时能加载；最后三名在任何情形都不能加载，表中是精英零、不带技能时的首个原因。常驻测试只固定其中一部分：满级的各技能见 [operators.rs](../tests/stage_cases/operators.rs)，各模组见 [traits.rs](../tests/stage_cases/traits.rs)，技能的字段见 [skills.rs](../tests/stage_cases/skills.rs)。
 
 | 干员 | 情形 | 字段 |
 |---|---|---|
@@ -474,7 +474,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | | 二技能，每一级 | `prefab skchr_hmau_2` 的 `ActiveBuffAbility._waitForAttackEvent` |
 | | 模组 `uniequip_002_hmau`，2、3 级 | `phases[i].parts[1].addOrOverrideTalentDataBundle.candidates[j]` 的 `PassiveBuffAbility._buffs[0].blackboard` |
 | | 同一模组，1 至 3 级 | `hmau_equip_1_<级>_p1` 的 `ON_TAKE_DAMAGE[0].$type`，见「天赋部件」；天赋的拒绝在前，所以只有构造数据走到这里 |
-| `char_402_tuye` | 全部 | `_modes[0]._attack._useCachedAtkOnly` |
+| `char_402_tuye` | 精英一起，不带技能 | `talents[0].candidates[j]` 的 ToggleablePassiveBuffAbility |
+| | 一技能，每一级 | `prefab skchr_tuye_1` 的 RangedHeal，放在 CastSkill 中 |
+| | 二技能，每一级 | `prefab skchr_tuye_2` 的 `Torappu.Battle.CastSkillWithLimitTimes` |
 | `char_363_toddi`、`char_4016_kazema`、`char_464_cement` | 全部 | `squad[i].profession`：分支 `siegesniper`、`dollkeeper`、`duelist` 未准入 |
 
 **无法读取的键。** 数据库中四条敌人记录带有不可用的黑板键，装配按位置报错：
@@ -737,7 +739,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 施放开始；技能给自己加增益的施放在付 SP 之前，替换的普攻在付 SP 之后 | 施放者 | 276B3CC、27652D0 |
 | 施放生效，目标仍存活时，在 `effect` 之前 | 施放者 | 2769688 |
 | 普攻或技能的施放结束，在半帧清零之前，不论原因 | 施放者 | 2768A28（2693114） |
-| 计算伤害，公式值为 0 也一样；治疗不经过 | 来源 | 2764548（2BF87C8、2734B8C） |
+| 计算伤害，公式值为 0 也一样；治疗不经过 | 来源；缓存攻击力的投射物为发射者，即使命中不记来源 | 2764548（2BF87C8、2734B8C）；27640A4（2BF8B68） |
 | 受到不为 0 的伤害或治疗，在检查标志和写 HP 之前；「抵消致命」的治疗除外 | 先目标，后来源 | 275E61C（27AA09C）、275F82C（27AA114） |
 | 部署、击杀和撤退改变费用之前 | 费用的来源干员 | 275F82C（2B608AC、26D47F4、26ED2F4） |
 | 被推动而进入失衡，在解除阻挡之后；由失衡的免阻挡标志引起，OnEnterUnbalancedState 只在有动作时收尾（276E044） | 自己 | 276CFB8（26FE1F0、26FD7C4） |
@@ -753,7 +755,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - 同一步中已有上表的收尾先执行：OnApplyingModifier、OnTakeDamage、OnAppliedModifier、OnBeforeTrySetHpZero（目标）；OnAfterCalculateDamage、OnOutputDamage、OnAfterOutputDamage、OnTargetKilled、OnOutputAtkOrHeal（及 EachSpell）、OnAbilityCastOnTarget、OnAfterAttack（来源）；技能开始、付 SP 和施放结束时的其他事件（施放者）；OnOwnerBlockModeChanged（干员更新中，在 2759FF0 之后）。
 - 只在有增益为该事件配置了动作时才收尾，而本版支持的模板（见「天赋」）在下列事件上都没有动作：如 OnUnitSwitchMode、OnOwnerHpFull、OnBeingCalculateDamage、OnApplyingSkippedModifier（275F168）、OnBeforeTargetApplyModifier、OnAfterOutputHeal、OnBeforeAbilitySpellOn、OnAbilityInterrupted、OnProjectileBorn、OnProjectileHitTarget、OnOwnerRootTileChanged、OnDirectionChanged、OnOtherBuffStart。
 - 单位的状态机已停止（OnOwnerFinish）或还没有增益：OnOwnerBorn、OnOwnerPostBorn，以及部署扣费，其来源是刚出生的干员（2787BCC）。自然回费直接改余额，没有来源（2734274）。
-- 事件不会发生：OnProjectileSelectTargets 只由 HitBehaviour 触发（2EAB66C、2EABB38），导出的投射物中只有 `projectile_chr_toddi_s2_splash` 有这个组件，没有运行发射它；OnCalculateCachedProjectileDamage 只由未准入的动作节点触发（3222DAC、3232878）；浮空、束缚、法术回路、重生、隐匿和各特殊模式。
+- 事件不会发生：OnProjectileSelectTargets 只由 HitBehaviour 触发（2EAB66C、2EABB38），导出的投射物中只有 `projectile_chr_toddi_s2_splash` 有这个组件，没有运行发射它；浮空、束缚、法术回路、重生、隐匿和各特殊模式。
 
 *失效当中。* MarkFinish 先停用增益（2741AA4），再标记它已结束（2741AAC），最后让同键的下一个生效（2742010）。停用使属性从小到大逐项更新，一项引起的事做完才标记下一项（26FD770–A0、26FF128–58），最大生命在最前。所以最大生命的改变使 HP 归零时，由此发生的死亡或抵消（见「抵消致命」）全部在这个增益标记结束之前，并且看到它后面各项的旧值：
 
@@ -1059,14 +1061,17 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 准入的投射物 `_lifeTimeType` 须为 1，`_getLifeTimeFromBB` 须为 0（为 1 时时限取自黑板，29F0250），`_forceReachedWhenTimeup` 须为 1，否则按字段名拒绝。*依据。* `projectile_svrash` 的时限为 0.22 秒，没有移动组件：40-p51-a 第 4 局 UID 152 在 F450 发射（#782746），第 7 步 F457 以 1002158080 到期并命中（#782992–783009），55-a 第 4 局 UID 162 相同（#847622–847894）。它没有移动，所以到期时 `proj_reached` 的位置、到期的一步不移动和目标已失效的情形只有静态依据和测试（[projectiles.rs](../tests/stage_cases/projectiles.rs)）。参考局中没有投射物到期。
 
-**投射物的攻击力。** 投射物保存发射者的 ObjectPtr 和发射时的攻击力（32229FC、325DF44）。命中时：
+**投射物的攻击力。** 投射物保存发射者的 ObjectPtr 和发射时的攻击力（32229FC、325DF44）。命中时有四件事各自判断：发射者是谁（ObjectPtr 的槽位和 UID）；它是否仍是同一对象；它是否在场，只决定天赋附加的增益还给不给（见「天赋」）；攻击力取自哪里，由能力的 `_useCachedAtkOnly` 决定，加载时写进命中的内容（`Content::base`）。
 
-| 发射者 | 攻击力 | `damage` 的来源 |
-|---|---|---|
-| 仍是同一对象（29E22E0–F0、7F98F4C） | 当前有效值（32226BC–27B8、325DC2C）。途中增减的增益都算数；死亡或漏怪而未回收的也算，增益这时已清除，即出生值 | 它的 UID |
-| 已回收，不论槽位是否已给别的单位 | 发射时的值（32227C0–284C、325DB50–78） | 0 |
+| 能力 | 发射者 | 攻击力 | `damage` 的来源 |
+|---|---|---|---|
+| `_useCachedAtkOnly` 为 0 | 仍是同一对象（29E22E0–F0、7F98F4C） | 当前有效值（32226BC–27B8、325DC2C）。途中增减的增益都算数；死亡或漏怪而未回收的也算，增益这时已清除，即出生值 | 它的 UID |
+| | 已回收，不论槽位是否已给别的单位 | 发射时的值（32227C0–284C、325DB50–78） | 0 |
+| 为 1 | 不论 | 发射时的值（治疗 325DB48，伤害 3222CF0） | 治疗：同上两行。伤害：`_transferSource` 为 1 时同上两行，为 0 时总是 0（2BF8B78） |
 
 结算用的是攻击力乘以能力的倍率（27354B4、2735C0C），倍率在发射时定下，普攻为 1。防御、法抗和 5% 的下限都按乘后的值计算。
+
+*缓存攻击力的伤害。* RangedAttack 的 `_useCachedAtkOnly` 为 1 时换用 ApplyCacheAtkDamageFromProjectile（30355EC–738）。次序是（2BF8A2C）：命中附带的增益照常先加，来源是发射者；发射者仍是同一对象时，它收到 ON_CALCULATE_CACHED_PROJECTILE_DAMAGE（40）而不是 ON_CALCULATE_DAMAGE（2BF8B68，27C09DC、2763D90）；然后才按 `_transferSource` 去掉来源。没有来源的伤害因此不触发发射者的 ON_OUTPUT_DAMAGE 和 ON_TARGET_KILLED，击杀不加费用。动作取自该事件的模板都按事件名拒绝，所以这里只剩它末尾的收尾。`_useCachedAtkOnly` 为 0 时原生不读 `_transferSource`（3035674），它须为 0。已导出的干员和技能中没有这样的 RangedAttack；`prefab_data/` 中有 13 个敌人有，它们的投射物都未准入。所以缓存攻击力的伤害和治疗目前都只有静态依据和测试（[projectiles.rs](../tests/stage_cases/projectiles.rs)、[heal_tests.rs](../src/engine/battle/heal_tests.rs)）。
 
 普通撤退当场回收，死亡和漏怪在 1 秒后回收（见「结算」）。同一帧内，发射者的 UID 小于投射物，它的增益先计时。发射者仍在时取当前攻击力已由 71-p54c 证实：治疗在 F1413 以 824848473472 发射（seq 81415），增益在 F1416 的更新中先到期（seq 81607–81624），同一帧稍后命中，缓存仍是 824848473472，读到并结算的是 717259538432（seq 81688–81696）。发射者先离场的情况由 93-p56b 第 0 局证实：Spot 在 F1697 撤退，他的治疗在 F1699 以缓存的攻击力结算，来源列为 0（#93981–93994）。来源写 0 与指令一致：来源为空时 Modifier 得到空的 ObjectPtr（2BF89E0、325DB88–BC、7F997A4），其 UID 为 0，而探针的来源列读的就是这个 UID。槽位已给别的单位的情形仍只有静态依据和测试。
 
@@ -1076,9 +1081,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 |---|---|
 | 目标 | 与施放者同阵营，存活，在范围内，且 HP 比例小于 1（2B03E78）。比例为 clamp(HP ÷ 最大 HP, 0, 1)（27B2FE4），与 1 相差不超过 42950 raw 算满血，不选。施放者自己也可以选。全员满血时不施放。 |
 | 顺序 | 比例低者优先，按 FP.EN3 分桶比较（2B0C504、85EDA84），相等时 UID 小者优先。损失的 HP 数值和嘲讽都不参与。 |
-| 结算 | 回复量等于命中时的攻击力乘以能力的倍率（2735C0C、27350CC，见「投射物的攻击力」），不受目标的防御和法抗影响。HP 不超过最大值（27BD9D8）。目标已死亡或离场则没有任何效果。 |
+| 结算 | 回复量等于攻击力乘以能力的倍率（2735C0C、27350CC，见「投射物的攻击力」），不受目标的防御和法抗影响。HP 不超过最大值（27BD9D8）。目标已死亡或离场则没有任何效果。 |
 | 退出 | `_escapeTime` 可为非负秒数，见下文。普攻和空能力的须为 0。 |
-| 字段 | Heal 只查前六个。`_isCont`、`_isHpRatio`、`_hasNoActionNode`、`_ignoreHealFree`、`_applyEPHeal`、`_applyHealScaleToEPHealScale`、`_useCachedAtkOnly` 须为 0，`_projectileKey` 须为 `projectile_spot`，技能的治疗须为 `projectile_hmau_s1`。`_preDelay` 不限：等待动画事件的能力不读它（306EE8C–EEA0）。 |
+| 字段 | Heal 只查前六个。`_isCont`、`_isHpRatio`、`_hasNoActionNode`、`_ignoreHealFree`、`_applyEPHeal`、`_applyHealScaleToEPHealScale` 须为 0；`_useCachedAtkOnly` 可以为 1，见「投射物的攻击力」；`_projectileKey` 须为 `projectile_spot` 或 `projectile_chr_tuye`，技能的治疗须为 `projectile_hmau_s1`。`_preDelay` 不限：等待动画事件的能力不读它（306EE8C–EEA0）。 |
 
 现有干员可执行的模式中，RangedHeal 只有 `char_284_spot` 的模式 1，由技能或 `switch_mode` 进入；Heal 只有 `char_120_hibisc`（93-p56b 第 2 局：F1702 施放，F1717 以 345 ×（1 + 0.08）的攻击力回复，seq 851551–852777；F2152 目标已满仍照常结算，seq 896613–896626）；`char_226_hmau` 的一技能以同类能力替换普攻，见「技能」。除技能黑板的 `heal_scale` 外，治疗倍率和元素回复不建模。轨迹沿用 `damage` 行，`amount` 为回复量，`delta` 为非负的真实变化；普攻的 `delta` 为负。
 
