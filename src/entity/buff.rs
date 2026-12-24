@@ -192,6 +192,15 @@ pub(crate) struct Change {
     pub flagged: bool,
 }
 
+/// What becomes of a buff after its start.
+pub(crate) enum Started {
+    Lasts(Change),
+    /// Its finish follows at once.
+    Over,
+    /// It has left with its unit, which its start has killed.
+    Gone,
+}
+
 /// A buff that has left the list. Its nodes for its finish run before the change.
 pub(crate) struct Finished {
     pub change: Change,
@@ -332,17 +341,18 @@ impl Buffs {
         });
     }
     /// What NewBuff does after the start of this one (274D724-A4). One without a lifetime is over now
-    /// and leaves at once; any other acts or joins its group. Returns `None` for one that has left, by
-    /// that or with its unit, which its start can kill.
+    /// and leaves at once; any other acts or joins its group.
     #[must_use]
-    pub fn started(&mut self, uid: u32) -> Option<Change> {
-        let at = self.list.iter().position(|active| active.uid == uid)?;
+    pub fn started(&mut self, uid: u32) -> Started {
+        let Some(at) = self.list.iter().position(|active| active.uid == uid) else {
+            return Started::Gone;
+        };
         if self.list[at].buff.is_over() {
             self.list.remove(at);
-            return None;
+            return Started::Over;
         }
         self.list[at].life = Life::Lasting;
-        Some(self.enable_next())
+        Started::Lasts(self.enable_next())
     }
     /// OverrideGroup._DoUpdateInternal 274CB74 after one was added or has ended: the first buff of
     /// each key acts, for what is left of it, and one without a group at once (274D788).

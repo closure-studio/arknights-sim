@@ -1,4 +1,5 @@
-use super::animation::Animations;
+use super::animation::{Animations, ClipData};
+use super::common::CAST;
 use super::search::search;
 use super::skill::{Start, at};
 use super::talent::{PASSIVE, trait_buffs};
@@ -10,6 +11,7 @@ use crate::entity::{
     Selector, Shot, TriggerId,
 };
 use crate::stage::skill::Hits;
+use crate::stage::talent::Passive;
 use std::sync::Arc;
 
 pub(super) type Problem = (&'static str, &'static str);
@@ -31,6 +33,8 @@ pub(super) struct FighterData {
     pub(super) talents: Vec<std::result::Result<TalentPrefab, Broken>>,
     /// The buffs of the `_commonAbilities` of an operator.
     pub(super) commons: Vec<PassivePrefab>,
+    /// Those of them that a node of a buff casts, each group before its children.
+    pub(super) actives: Vec<ActivePrefab>,
     /// Those of its `_traitAbility`.
     pub(super) trait_buffs: Vec<PassivePrefab>,
     graphic: Option<Graphic>,
@@ -145,7 +149,7 @@ impl Slot<'_, '_> {
         }
         Ok(())
     }
-    fn on(&self, name: &'static str) -> std::result::Result<bool, Problem> {
+    pub(super) fn on(&self, name: &'static str) -> std::result::Result<bool, Problem> {
         match self.flag(name) {
             Ok(flag @ 0..=1) => Ok(flag == 1),
             _ => Err((name, "require 0 or 1")),
@@ -317,7 +321,7 @@ fn no_active_buffs(d: &Slot<'_, '_>) -> std::result::Result<(), Problem> {
 
 const NO_PRE: &str = "Torappu.Battle.Abilities.NoPreOneshotAnimation";
 
-fn cap(d: &Slot<'_, '_>) -> std::result::Result<f32, Problem> {
+pub(super) fn cap(d: &Slot<'_, '_>) -> std::result::Result<f32, Problem> {
     d.bits("_maxAnimScale")
         .ok()
         .map(f32::from_bits)
@@ -869,18 +873,25 @@ impl FighterData {
         }
         for UnitAbility { field, ability } in &graph.abilities {
             let name = idle(field, ability);
+            let component = &h.components[&h.ids[&ability.path_id]];
+            let common = character && field.starts_with("_commonAbilities");
+            if common && CAST.contains(&component.name) {
+                if let Err((name, rule)) = ActivePrefab::read(h, component, &mut self.actives) {
+                    self.reject(&format!("{field}.{name}"), rule);
+                }
+                continue;
+            }
             if !character || ability.class != PASSIVE {
                 self.reject(&name, IDLE);
                 continue;
             }
-            let component = &h.components[&h.ids[&ability.path_id]];
             if field == "_traitAbility" {
                 match trait_buffs(h, component) {
                     Ok(buffs) => self.trait_buffs = buffs,
                     Err((field, rule)) => self.reject(&format!("{name} {field}"), rule),
                 }
-            } else if field.starts_with("_commonAbilities") {
-                match common(h, component) {
+            } else if common {
+                match self::common(h, component) {
                     Ok(buffs) => self.commons.extend(buffs),
                     Err((name, rule)) => self.reject(&format!("{field}.{name}"), rule),
                 }
@@ -1362,11 +1373,7 @@ impl PrefabData {
         buffs: &Arc<[HitBuff]>,
     ) -> Result<Clip> {
         let animations = &self.fighters[key].animations;
-        let plays = animations.plays(animation).filter(|&(_, plain)| plain);
-        let (clip, _) = plays.ok_or_else(|| {
-            let rule = "require one _animations row without loop at speed 1";
-            self.reject(key, animation, rule)
-        })?;
+        let clip = self.played(key, animation)?;
         let content = |damage, base| Content {
             damage,
             base,
@@ -1397,19 +1404,68 @@ impl PrefabData {
             (_, None) => Some(Hit::Strike(content(DamageType::Physical, Base::Current))),
         };
         Ok(Clip {
-            duration: clip.duration.ok_or_else(|| {
-                let own = || {
-                    let rule = "require this clip in the unit's own SkeletonDataAsset";
-                    self.reject(key, &format!("{animation}.duration"), rule)
-                };
-                self.missing_skeletons(key).next().unwrap_or_else(own)
-            })?,
-            event: clip.event.ok_or_else(|| {
-                let missing = self.missing_bake(key);
-                missing.expect("an admitted clip of a bake record has its event")
-            })?,
+            duration: self.duration(key, animation, clip)?,
+            event: self.event(key, clip)?,
             front: clip.front(),
             hit,
+        })
+    }
+
+    /// The clip of an ability that plays `animation`.
+    fn played(&self, key: &str, animation: &str) -> Result<&ClipData> {
+        let plays = self.fighters[key].animations.plays(animation);
+        let plays = plays.filter(|&(_, plain)| plain);
+        plays.map(|(clip, _)| clip).ok_or_else(|| {
+            let rule = "require one _animations row without loop at speed 1";
+            self.reject(key, animation, rule)
+        })
+    }
+
+    fn duration(&self, key: &str, animation: &str, clip: &ClipData) -> Result<f32> {
+        clip.duration.ok_or_else(|| {
+            let own = || {
+                let rule = "require this clip in the unit's own SkeletonDataAsset";
+                self.reject(key, &format!("{animation}.duration"), rule)
+            };
+            self.missing_skeletons(key).next().unwrap_or_else(own)
+        })
+    }
+
+    fn event(&self, key: &str, clip: &ClipData) -> Result<f32> {
+        clip.event.ok_or_else(|| {
+            let missing = self.missing_bake(key);
+            missing.expect("an admitted clip of a bake record has its event")
+        })
+    }
+
+    /// What an AnimatedActionToOwnerAbility of the operator `key` does, whose event puts `buffs` on it.
+    /// One that is `instant` may play a clip without an event.
+    pub(in crate::stage) fn action(
+        &self,
+        key: &str,
+        (animation, cap, instant): (&str, f32, bool),
+        buffs: Arc<[Passive]>,
+    ) -> Result<Attack> {
+        let animations = &self.fighters[key].animations;
+        let clip = self.played(key, animation)?;
+        let duration = self.duration(key, animation, clip)?;
+        let event = if instant && animations.eventless(animation) {
+            f32::INFINITY
+        } else {
+            let judged = animations.check(animation);
+            judged.map_err(|(field, rule)| self.reject(key, &field, rule))?;
+            self.event(key, clip)?
+        };
+        Ok(Attack::Own {
+            clip: Clip {
+                duration,
+                event,
+                hit: Some(Hit::Buffs(buffs)),
+                front: clip.front(),
+            },
+            cap,
+            timed: true,
+            instant,
         })
     }
 }

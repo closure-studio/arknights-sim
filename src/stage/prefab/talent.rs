@@ -3,6 +3,7 @@ use super::modes::lone_talent;
 use super::search::range;
 use super::skill::{Broken, BuffData, EFFECTS, PRIORITY, at, no_prefix};
 use super::*;
+use crate::entity::Flag;
 
 const TALENT: &str = "Torappu.Battle.Talent";
 pub(super) const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
@@ -104,6 +105,8 @@ pub(in crate::stage) struct PassivePrefab {
     pub grouped: bool,
     /// The entries of the board that make up its priority, in place of its modifiers.
     pub priority: Vec<String>,
+    /// `lifeTimeType` IMMEDIATELY: it is over with its start.
+    pub instant: bool,
 }
 
 pub(in crate::stage) enum ModulePart {
@@ -169,7 +172,7 @@ pub(super) fn basic(ability: &Component<'_>) -> std::result::Result<(), Problem>
 }
 
 /// What `read` makes of each buff in a list of `ability`.
-fn buffs(
+pub(super) fn buffs(
     ability: &Component<'_>,
     field: &'static str,
     read: impl Fn(&Slot<'_, '_>) -> std::result::Result<PassivePrefab, Problem>,
@@ -311,7 +314,7 @@ impl PassivePrefab {
         d: &Slot<'_, '_>,
         mode: Option<usize>,
     ) -> std::result::Result<Self, Problem> {
-        let this = Self::read(d, 2)?;
+        let this = Self::read(d, 2, &[])?;
         if mode.is_some() && !this.buff.modifiers.is_empty() {
             let rule = "require none on a talent below the object of a mode";
             return Err(("attributes.attributeModifiers", rule));
@@ -321,7 +324,7 @@ impl PassivePrefab {
 
     /// Without modifiers, so that none changes the HP or the attack of others in the middle of a tick.
     fn global(d: &Slot<'_, '_>) -> std::result::Result<Self, Problem> {
-        let this = Self::read(d, 2)?;
+        let this = Self::read(d, 2, &[])?;
         if !this.buff.modifiers.is_empty() {
             let rule = "require none on a global aura";
             return Err(("attributes.attributeModifiers", rule));
@@ -331,7 +334,7 @@ impl PassivePrefab {
 
     /// Without modifiers, so that none changes the HP of a target whose heal is still to come.
     fn attached(d: &Slot<'_, '_>) -> std::result::Result<Self, Problem> {
-        let this = Self::read(d, 1)?;
+        let this = Self::read(d, 1, &[])?;
         d.flags(&[("disableOverride", 0)])?;
         if !this.buff.modifiers.is_empty() {
             return Err(("attributes.attributeModifiers", "require none"));
@@ -339,12 +342,37 @@ impl PassivePrefab {
         Ok(this)
     }
 
-    fn read(d: &Slot<'_, '_>, lifetime_type: i32) -> std::result::Result<Self, Problem> {
+    /// Of an ability of `_commonAbilities` that is cast. One without a lifetime never acts, so nothing
+    /// that it changes would count.
+    pub(super) fn given(d: &Slot<'_, '_>) -> std::result::Result<Self, Problem> {
+        let known = &[
+            (3, Flag::BlockFree),
+            (5, Flag::Invincible),
+            (6, Flag::Undeadable),
+            (7, Flag::HealFree),
+        ];
+        let instant = d.flags(&[("lifeTimeType", 0)]).is_ok();
+        let this = Self::read(d, if instant { 0 } else { 2 }, known)?;
+        let BuffData {
+            modifiers, flags, ..
+        } = &this.buff;
+        if instant && !(modifiers.is_empty() && flags.is_empty()) {
+            let rule = "require neither flags nor modifiers on a buff without a lifetime";
+            return Err(("attributes", rule));
+        }
+        Ok(Self { instant, ..this })
+    }
+
+    fn read(
+        d: &Slot<'_, '_>,
+        lifetime_type: i32,
+        known: &[(u64, Flag)],
+    ) -> std::result::Result<Self, Problem> {
         let flags = [
             ("lifeTimeType", lifetime_type),
             ("overrideOnEventPriority", 0),
         ];
-        let buff = BuffData::read(d, &flags, &[])?;
+        let buff = BuffData::read(d, &flags, known)?;
         d.unset(&["blackboard"])?;
         // Without a key it is `duration` (2743928).
         let duration = d.value("durationKey").and_then(Value::as_str);
@@ -362,6 +390,7 @@ impl PassivePrefab {
             addressed,
             grouped,
             priority: strings(d, PRIORITY)?,
+            instant: false,
         })
     }
 }

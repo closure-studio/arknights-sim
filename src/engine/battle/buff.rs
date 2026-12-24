@@ -1,6 +1,6 @@
 use super::BattleController;
 use crate::engine::{Buff, Fp, InstanceId, ObjectPtr, Panel};
-use crate::entity::{BuffEvent, Change, Lists, Reach, Unit};
+use crate::entity::{BuffEvent, Change, Lists, Reach, Started, Unit};
 use crate::stage::{ActiveTalent, Among, Aura, Passive, Run};
 use crate::trace::{Event, token};
 use std::fmt;
@@ -332,7 +332,7 @@ impl BattleController {
     /// (95-p56d battle 1, UID 50: dead #412389, OnStart #412737, OnEnable #412738).
     ///
     /// One that is gone after its start, as a push always is, has a UID and no row (274D730, 2744184;
-    /// 92-p56a battle 0, seq 125368-125384).
+    /// 92-p56a battle 0, seq 125368-125384). If it is over, its finish follows at once.
     pub(super) fn new_buff(
         &mut self,
         target: InstanceId,
@@ -344,8 +344,13 @@ impl BattleController {
         let lists = passive.lists.clone();
         self.unit_mut(target).buffs.list(uid, passive);
         self.run_own(BuffEvent::Start, &lists, (target, uid), source);
-        if let Some(change) = self.unit_mut(target).buffs.started(uid) {
-            self.retouch(target, change, Some(on));
+        match self.unit_mut(target).buffs.started(uid) {
+            Started::Lasts(change) => self.retouch(target, change, Some(on)),
+            Started::Over => {
+                self.end_derived(target, uid);
+                self.run_own(BuffEvent::Finish, &lists, (target, uid), source);
+            }
+            Started::Gone => {}
         }
         uid
     }

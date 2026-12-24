@@ -123,11 +123,13 @@ fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Result<Entry<'a>> {
 
 mod animation;
 mod combat;
+mod common;
 mod modes;
 mod search;
 mod skill;
 mod talent;
 use combat::FighterData;
+pub(in crate::stage) use common::{ActiveCast, ActivePrefab};
 pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
 pub(in crate::stage) use skill::{
@@ -370,6 +372,12 @@ impl PrefabData {
         &self.fighters[character].commons
     }
 
+    /// Those of its common abilities that a node of a buff casts, with the ones that they cast. Also only
+    /// for one that [`Self::combat`] accepts.
+    pub(super) fn actives(&self, character: &str) -> &[ActivePrefab] {
+        &self.fighters[character].actives
+    }
+
     /// What the prefab says of the talents of an operator, in the order of `Graph::talents`.
     pub(super) fn talents(
         &self,
@@ -417,7 +425,10 @@ impl PrefabData {
         let talents = self.talents(character).iter().flatten();
         let talents = talents.flat_map(TalentPrefab::buffs);
         let parts = self.modules.values().flatten().flat_map(ModulePart::buffs);
+        let actives = self.fighters.get(character).into_iter();
+        let actives = actives.flat_map(|f| f.actives.iter().flat_map(ActivePrefab::buffs));
         let buffs = talents.chain(self.trait_buffs(character)).chain(parts);
+        let buffs = buffs.chain(actives);
         buffs.map(|buff| &*buff.template)
     }
 

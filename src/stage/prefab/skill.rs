@@ -210,7 +210,7 @@ impl SkillPrefab {
         })
     }
 
-    pub(super) fn attack(&self) -> Option<&AttackSkill> {
+    pub(in crate::stage) fn attack(&self) -> Option<&AttackSkill> {
         match &self.cast {
             Ok(Cast {
                 kind: SkillKind::Attack(attack),
@@ -288,8 +288,15 @@ pub(super) fn no_prefix(ability: &Slot<'_, '_>) -> std::result::Result<(), Probl
     prefix.map_err(|(_, rule)| ("_metadata.blackboardPrefix", rule))
 }
 
-const ACTIVE: &str = "Torappu.Battle.Abilities.ActiveBuffAbility";
-const AFTER: &str = "Torappu.Battle.Abilities.BuffAfterAffecting";
+pub(super) const ACTIVE: &str = "Torappu.Battle.Abilities.ActiveBuffAbility";
+pub(super) const AFTER: &str = "Torappu.Battle.Abilities.BuffAfterAffecting";
+
+/// What an ActiveBuffAbility needs, whatever casts it.
+pub(super) fn active(d: &Slot<'_, '_>) -> std::result::Result<(), Problem> {
+    d.flags(ABILITY)?;
+    d.unset(ABILITY_UNSET)?;
+    d.zeroes(&["_preDelay", "_escapeTime"])
+}
 
 fn buff_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<SkillKind, Broken> {
     let rules = [
@@ -304,10 +311,7 @@ fn buff_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<S
     let enters_state = cast_skill(&skill.data).map_err(at("CastSkill."))?;
 
     let path = at("ActiveBuffAbility.");
-    ability.flags(ABILITY).map_err(&path)?;
-    ability.unset(ABILITY_UNSET).map_err(&path)?;
-    let zeroes = ability.zeroes(&["_preDelay", "_escapeTime"]);
-    zeroes.map_err(&path)?;
+    active(ability).map_err(&path)?;
     no_prefix(ability).map_err(&path)?;
     let undeadable = &[(6, Flag::Undeadable)];
     let buff = only_buff(ability, "ActiveBuffAbility.", |d| template(d, undeadable))?;

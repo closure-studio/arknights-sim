@@ -69,7 +69,7 @@ impl Animations {
         Some((&self.clips[name], *plain))
     }
     /// Whether one readable row answers to `key` and its clip exists without baked events.
-    fn eventless(&self, key: &str) -> bool {
+    pub(super) fn eventless(&self, key: &str) -> bool {
         let plays = self.plays(key);
         plays.is_some_and(|(clip, _)| clip.duration.is_some() && clip.faces.is_empty())
     }

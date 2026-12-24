@@ -2,7 +2,7 @@ use super::ability::{
     Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Replacement, Selector, Trigger,
     TriggerId,
 };
-use super::buff::{Buffs, Cleared, Flag};
+use super::buff::{Buffs, Cleared, Flag, Started};
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
 use crate::engine::{BuffId, Fp, InstanceId, ObjectPtr, PlayerSide, Timer};
@@ -273,7 +273,9 @@ impl Unit {
     /// buffs have nodes for its start.
     pub fn mount(&mut self, uid: u32, passive: Passive) {
         self.buffs.list(uid, passive);
-        let change = self.buffs.started(uid).unwrap_or_default();
+        let Started::Lasts(change) = self.buffs.started(uid) else {
+            unreachable!("only an instant buff is over with its start");
+        };
         for slot in change.slots {
             if let Some(hp) = self.update(slot) {
                 self.set_hp(hp, false);

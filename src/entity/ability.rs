@@ -162,8 +162,13 @@ impl Playback {
         Some(if first { entering } else { other })
     }
 }
-/// What an ActiveBuffAbility takes for the lifetime of a buff that lasts until it is removed.
-const ENDLESS: Fp = Fp::from_float(180_000.);
+/// ActiveBuffAbility.SetLifeTime 303BCF4: the longest lifetime of its `buffs`, that of one which lasts
+/// until it is removed being so many seconds.
+pub(crate) fn lasting(buffs: &[Passive]) -> Fp {
+    const ENDLESS: Fp = Fp::from_float(180_000.);
+    let lifetimes = buffs.iter().map(|p| p.buff.lifetime.unwrap_or(ENDLESS));
+    lifetimes.fold(Fp::from(0), Fp::max)
+}
 /// A negative cap is no cap.
 fn capped(scale: f32, cap: f32) -> f32 {
     if cap >= 0. { scale.min(cap) } else { scale }
@@ -274,15 +279,11 @@ impl Attack {
                     motions: Some([play(first), play(next)]),
                 }
             }
-            // SetLifeTime 303BCF4: the longest lifetime.
-            Self::Buffs(buffs) => {
-                let lifetimes = buffs.iter().map(|p| p.buff.lifetime.unwrap_or(ENDLESS));
-                Playback {
-                    period: lifetimes.fold(Fp::from(0), Fp::max),
-                    duration: Fp::from(0),
-                    motions: None,
-                }
-            }
+            Self::Buffs(buffs) => Playback {
+                period: lasting(buffs),
+                duration: Fp::from(0),
+                motions: None,
+            },
             Self::Sequence(sequence) => Playback {
                 period: sequence.period,
                 duration: Fp::from(0),

@@ -10,10 +10,10 @@ mod unit;
 pub(crate) use ability::{
     Ability, AbilityData, AbilityId, Attack, Base, Cast, Clip, Content, DamageType, Hit, HitBuff,
     Limit, Mode, Order, Parabola, Playback, Playing, Preference, Reach, Replacement, Rules,
-    Selector, Shot, TargetSide, TriggerId,
+    Selector, Sequence, Shot, TargetSide, TriggerId, lasting,
 };
-pub(crate) use buff::Change;
 pub use buff::{Attribute, Buff, Flag, Modifier, Operation};
+pub(crate) use buff::{Change, Started};
 pub(crate) use contact::Capsule;
 #[cfg(test)]
 pub(crate) use muzzle::Pose;

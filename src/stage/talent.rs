@@ -2,12 +2,19 @@ use super::assembly::{Assembly, Parameters};
 use super::blackboard::{Blackboard, BlackboardValue};
 use super::grant::{Grant, Holder};
 use super::parameters::{PartPrefab, PartPrefabs};
-use super::prefab::{ATTRIBUTES, Broken, Change, ModulePart, PUSH, PassivePrefab, PrefabData};
+use super::prefab::{
+    ATTRIBUTES, ActiveCast, ActivePrefab, Broken, Change, ModulePart, PUSH, PassivePrefab,
+    PrefabData, SkillPrefab, Start,
+};
 use super::read::{self, Field, Result, unsupported};
 use super::skill::{Hits, LIFETIME, REMAINING_TIME, force, modifiers, number};
+use super::squad::tiles;
 use super::{GameData, LoadError, Member, SkillCast};
-use crate::engine::{Attribute, Buff, Fp, Operation, PUSH_FORCES, PUSH_ZERO_INDEX};
-use crate::entity::{BuffEvent, HitBuff, Lists, Node, Reach, Receiver};
+use crate::engine::{Attribute, Buff, Flag, Fp, Operation, PUSH_FORCES, PUSH_ZERO_INDEX};
+use crate::entity::{
+    AbilityData, AbilityId, Attack, Base, BuffEvent, Content, DamageType, HitBuff, Limit, Lists,
+    Node, Order, Reach, Receiver, Rules, Selector, Sequence, TargetSide, lasting,
+};
 use crate::trace::token;
 use serde_core::Deserializer;
 use serde_core::de::{DeserializeSeed, IgnoredAny, MapAccess, Visitor};
@@ -74,6 +81,8 @@ pub(super) struct Talents {
     pub attached: Vec<HitBuff>,
     /// The nodes of the buff that a cast of its skill puts on it.
     pub cast: Lists,
+    /// What of its common abilities a node casts.
+    pub abilities: Vec<AbilityData>,
     /// Every buff of these and of the skill.
     pub grants: Vec<Grant>,
 }
@@ -81,19 +90,37 @@ pub(super) struct Talents {
 impl Talents {
     /// The active talents of `unit`, which is `m`. Its skill gives the buff `after` its effect and those
     /// of its `hits`, which get the nodes of their templates here, and its module has `parts` with a
-    /// prefab. An error names the first thing in them that a run does not execute.
+    /// prefab. Its abilities are to follow the `attacks` that it has already. An error names the first
+    /// thing in them that a run does not execute.
     pub fn read(
         prefabs: &PrefabData,
         m: &Member,
         (unit, (after, hits), parts): (&Assembly<'_>, &mut (Option<Buff>, Hits), &PartPrefabs),
+        attacks: usize,
         reach: impl Fn(&str) -> Result<Reach>,
-        templates: &mut Templates,
+        templates: &mut Templates<'_>,
         file: &Path,
     ) -> Result<Self> {
         let Parameters::Member(parameters) = &unit.parameters else {
             unreachable!("only a member has a squad entry")
         };
         let mut talents = Self::default();
+        let actives = prefabs.actives(&m.character);
+        let named = |(i, active): (usize, &ActivePrefab)| Castable {
+            name: active.name.clone(),
+            ability: AbilityId(attacks + i),
+            buffs: matches!(active.cast, ActiveCast::Buffs(_)),
+        };
+        templates.own = Own {
+            abilities: actives.iter().enumerate().map(named).collect(),
+            enters_state: unit.skill.as_ref().is_some_and(|skill| match &skill.cast {
+                SkillCast::Buff(cast) => cast.enters_state,
+                SkillCast::Attack { prefab, .. } => {
+                    let attack = prefabs.skill(prefab).and_then(SkillPrefab::attack);
+                    attack.is_some_and(|attack| matches!(attack.start, Start::Cast(Some(_))))
+                }
+            }),
+        };
         if let (Some(row), Some(skill)) = (&parameters.skill, &unit.skill) {
             let source = format!("{}.{}", m.character, row.board.source);
             let first = match &skill.cast {
@@ -139,7 +166,61 @@ impl Talents {
             let board = (&Blackboard::default(), &*source);
             templates.read(&[EMPTY], Comes::Inert, board.0, &fail)?;
             let grants = &mut talents.grants;
-            talents.passives = passives(commons, Holder::Own, board, templates, grants, &fail)?;
+            let to = (Holder::Own, Comes::Own);
+            talents.passives = passives(commons, to, board, templates, grants, &fail)?;
+        }
+        for active in actives {
+            let source = format!("{}._commonAbilities", m.character);
+            let fail = |(field, rule): Broken| m.reject(file, &format!("{source} {field}"), rule);
+            let mut read = |buffs| -> Result<Arc<[Passive]>> {
+                let board = (&Blackboard::default(), &*source);
+                let to = (Holder::Own, Comes::Given);
+                let grants = &mut talents.grants;
+                Ok(passives(buffs, to, board, templates, grants, &fail)?.into())
+            };
+            let attack = match &active.cast {
+                ActiveCast::Buffs(buffs) => Attack::Buffs(read(buffs)?),
+                ActiveCast::Action {
+                    animation,
+                    cap,
+                    instant,
+                    buffs,
+                } => prefabs.action(&m.character, (animation, *cap, *instant), read(buffs)?)?,
+                // Its children come after it.
+                &ActiveCast::Sequence {
+                    ref children,
+                    always_next,
+                } => Attack::Sequence(Sequence {
+                    children: children.iter().map(|i| AbilityId(attacks + i)).collect(),
+                    always_next,
+                    period: Fp::from(0),
+                }),
+            };
+            talents.abilities.push(AbilityData {
+                attack,
+                interrupt_on_detach: false,
+                end_anim: false,
+                escape: Fp::from(0),
+                after: read(&active.after)?,
+            });
+        }
+        // An animated action has no cooldown yet as its group sums them up.
+        let periods = talents
+            .abilities
+            .iter()
+            .map(|ability| match &ability.attack {
+                Attack::Buffs(buffs) => lasting(buffs),
+                _ => Fp::from(0),
+            });
+        let periods: Vec<_> = periods.collect();
+        for ability in &mut talents.abilities {
+            if let Attack::Sequence(group) = &mut ability.attack {
+                let children = group
+                    .children
+                    .iter()
+                    .map(|child| periods[child.0 - attacks]);
+                group.period = children.fold(Fp::from(0), |sum, period| sum + period);
+            }
         }
         let known = prefabs.graph(&m.character)?.talents.iter();
         let own = prefabs
@@ -148,11 +229,16 @@ impl Talents {
             .map(|prefab| prefab.as_ref());
         let added = prefabs.module_talent(parts.talent.as_ref())?;
         let added = added.map(|(definition, prefab)| (definition, Ok(prefab)));
-        for (definition, prefab) in added.into_iter().chain(known.zip(own)) {
+        let known: Vec<_> = added.into_iter().chain(known.zip(own)).collect();
+        for (definition, _) in &known {
+            if parameters.keyed(&definition.key).next().is_some() {
+                talents.default_mode = definition.default_mode.unwrap_or(talents.default_mode);
+            }
+        }
+        for (definition, prefab) in known {
             let Some(candidate) = parameters.keyed(&definition.key).next() else {
                 continue;
             };
-            talents.default_mode = definition.default_mode.unwrap_or(talents.default_mode);
             let mut active = unit.talents.iter();
             let Some(talent) = active.find(|t| t.definition.path_id == definition.path_id) else {
                 continue;
@@ -175,17 +261,23 @@ impl Talents {
                 board.put(entry.key.clone(), entry.value.clone());
             }
             let source = candidate.board.source.to_string();
-            let mut read = |prefabs: &[PassivePrefab], holder| {
+            // Those of another mode than the first come while it is on the field.
+            let other = definition.mode;
+            let other = other.is_some_and(|mode| mode != talents.default_mode);
+            let own = if other { Comes::Given } else { Comes::Own };
+            let mut read = |prefabs: &[PassivePrefab], holder, comes| {
                 let grants = &mut talents.grants;
-                passives(prefabs, holder, (&board, &source), templates, grants, &fail)
+                let to = (holder, comes);
+                passives(prefabs, to, (&board, &source), templates, grants, &fail)
             };
-            let attached = read(&prefab.attached, Holder::Healed)?.into_iter();
+            let attached = read(&prefab.attached, Holder::Healed, Comes::Foreign)?;
+            let attached = attached.into_iter();
             let hit = |passive| HitBuff {
                 passive,
                 attached: true,
             };
             talents.attached.extend(attached.map(hit));
-            let passives = read(&prefab.passives, Holder::Own)?;
+            let passives = read(&prefab.passives, Holder::Own, own)?;
             let aura = prefab.aura.as_ref().map(|aura| {
                 let missing = || fail(("rangeId".into(), "require a range key"));
                 let (among, holder) = match &aura.tags {
@@ -197,7 +289,7 @@ impl Talents {
                 };
                 Ok(Aura {
                     among,
-                    buffs: read(&aura.buffs, holder)?,
+                    buffs: read(&aura.buffs, holder, Comes::Foreign)?,
                 })
             });
             let aura = aura.transpose()?;
@@ -233,7 +325,8 @@ impl Talents {
             }
             let board = (&candidate.board.blackboard, &*source);
             let grants = &mut talents.grants;
-            let read = passives(buffs, Holder::Own, board, templates, grants, &fail);
+            let to = (Holder::Own, Comes::Own);
+            let read = passives(buffs, to, board, templates, grants, &fail);
             talents.passives.extend(read?);
         }
         Ok(talents)
@@ -262,9 +355,9 @@ const DURATION: &str = "duration";
 /// `grants`.
 fn passives(
     prefabs: &[PassivePrefab],
-    holder: Holder,
+    (holder, comes): (Holder, Comes),
     (board, source): (&Blackboard, &str),
-    templates: &mut Templates,
+    templates: &mut Templates<'_>,
     grants: &mut Vec<Grant>,
     fail: &dyn Fn(Broken) -> LoadError,
 ) -> Result<Vec<Passive>> {
@@ -281,7 +374,7 @@ fn passives(
         } else {
             board
         };
-        let passive = passive(p, holder, board, templates, fail)?;
+        let passive = passive(p, (holder, comes), board, templates, fail)?;
         let grant = |buff, grouped, holder| Grant::new(buff, grouped, holder, source.to_owned());
         let mut given = grant(&passive.buff, passive.grouped, holder);
         given.independent = p.buff.independent;
@@ -302,25 +395,51 @@ fn passives(
 
 /// Adds to `grants` what the nodes of a buff for `holder` create, and the nodes of those buffs.
 fn created(lists: &Lists, holder: Holder, source: &str, grants: &mut Vec<Grant>) {
-    for node in lists.values().flatten() {
-        if let Node::CreateBuff(receiver, next) = node {
-            let holder = match receiver {
-                Receiver::BuffOwner => holder,
-                Receiver::HitSource => Holder::Enemies,
-            };
-            let grant = Grant::new(&next.buff, next.grouped, holder, source.to_owned());
-            grants.push(grant);
-            created(&next.lists, holder, source, grants);
+    for (receiver, next) in lists.values().flat_map(|nodes| creates(nodes)) {
+        let holder = match receiver {
+            Receiver::BuffOwner => holder,
+            Receiver::HitSource => Holder::Enemies,
+        };
+        let grant = Grant::new(&next.buff, next.grouped, holder, source.to_owned());
+        grants.push(grant);
+        created(&next.lists, holder, source, grants);
+    }
+}
+
+/// The buffs that these nodes create, and for whom.
+fn creates(nodes: &[Node]) -> Vec<(Receiver, &Passive)> {
+    let mut found = Vec::new();
+    for node in flat(nodes) {
+        match node {
+            Node::CreateBuff(receiver, next) => found.push((*receiver, next)),
+            Node::CreateDerivedBuff(next) => found.push((Receiver::BuffOwner, next)),
+            _ => {}
         }
     }
+    found
+}
+
+/// These nodes and those of their branches.
+fn flat(nodes: &[Node]) -> Vec<&Node> {
+    let mut found = Vec::new();
+    for node in nodes {
+        found.push(node);
+        if let Node::IfMode {
+            then, otherwise, ..
+        } = node
+        {
+            found.extend(flat(then).into_iter().chain(flat(otherwise)));
+        }
+    }
+    found
 }
 
 /// The buff of `prefab` for `holder` with its `board` (273F160).
 fn passive(
     prefab: &PassivePrefab,
-    holder: Holder,
+    (holder, comes): (Holder, Comes),
     board: &Blackboard,
-    templates: &mut Templates,
+    templates: &mut Templates<'_>,
     fail: &dyn Fn(Broken) -> LoadError,
 ) -> Result<Passive> {
     let key = &prefab.buff.key;
@@ -335,18 +454,28 @@ fn passive(
         return Err(fail((field, "require the lifetime of a buff on a heal")));
     }
     let lifetime = limited.then(|| number(board, DURATION, 0.));
-    let comes = match holder {
-        Holder::Own => Comes::Own,
-        _ => Comes::Foreign,
-    };
+    let instant = prefab.instant.then_some(Ok(Fp::from(0)));
     let lists = templates.read(&[&prefab.template], comes, board, fail)?;
+    if let Some(start) = lists.get(&BuffEvent::Start) {
+        let field = format!("template {}.eventToActions.ON_BUFF_START", prefab.template);
+        let clears = |node: &Node| matches!(node, Node::ClearAllBuffs(kept) if !kept.contains(key));
+        if flat(start).into_iter().any(clears) {
+            let rule = "require ClearAllBuffs to retain the buff that runs it";
+            return Err(fail((field, rule)));
+        }
+        // It would join a group behind the buffs that its start brings (274D708, 274D7A4).
+        if prefab.grouped && !creates(start).is_empty() {
+            let rule = "require no CreateBuff in the start of a buff that shares its key";
+            return Err(fail((field, rule)));
+        }
+    }
     let buff = Buff {
         key: key.clone(),
-        lifetime: lifetime.transpose().map_err(fail)?,
+        lifetime: lifetime.or(instant).transpose().map_err(fail)?,
         modifiers: modifiers(&prefab.buff.modifiers, board).map_err(fail)?,
-        flags: Vec::new(),
+        flags: prefab.buff.flags.clone(),
     };
-    if buff.is_over() {
+    if buff.is_over() && !prefab.instant {
         return Err(fail(("duration".into(), LIFETIME)));
     }
     Ok(Passive {
@@ -391,6 +520,9 @@ enum Comes {
     Created,
     /// From a cast of its operator, with a mode that the operator has.
     Cast,
+    /// From a common ability of its operator that is cast, or with the talent of another mode than its
+    /// first: while the operator is on the field, so that its start runs.
+    Given,
     /// From a hit whose buff ends with its start.
     Push,
     /// From a hit, a counter, a common ability or the end of a cast.
@@ -398,13 +530,14 @@ enum Comes {
 }
 
 impl Comes {
-    /// Whether a run brings it `event`. A finish also comes as the unit leaves, where only a mode is
-    /// known to do nothing else.
+    /// Whether a run brings it `event`. A finish also comes as the unit leaves.
     fn hears(self, event: BuffEvent) -> bool {
         let (start, finish) = (event == BuffEvent::Start, event == BuffEvent::Finish);
         match self {
-            Self::Own | Self::Foreign => !start && !finish,
+            Self::Own => !start,
+            Self::Foreign => !start && !finish,
             Self::Created => !finish,
+            Self::Given => true,
             Self::Cast => start || finish,
             Self::Push => start,
             Self::Inert => false,
@@ -514,7 +647,6 @@ fn new_buff(
 ) -> std::result::Result<(Buff, bool), Broken> {
     let wants = wants! {
         "_useSpecialBuffSource": "false",
-        "_isDerivedBuff": "false",
         "_buff.loadFromDB": "false",
         "_buff.isDurableBuff": "false",
         "_buff.isDamageMissable": "false",
@@ -536,8 +668,13 @@ fn new_buff(
     if !nodes.get(node, "_buff.attributes").is_object() {
         return Err(("_buff.attributes".into(), "require an object"));
     }
+    let flags = "_buff.attributes.abnormalFlags";
+    let undeadable = nodes.get(node, flags) == &serde_json::json!(["UNDEADABLE"]);
+    if nodes.elements(node, flags)? != 0 && !(undeadable && receiver == Receiver::BuffOwner) {
+        let rule = "require none, or UNDEADABLE on the owner of the buff";
+        return Err((flags.into(), rule));
+    }
     for flags in [
-        "_buff.attributes.abnormalFlags",
         "_buff.attributes.abnormalImmunes",
         "_buff.attributes.abnormalAntis",
         "_buff.attributes.abnormalCombos",
@@ -598,7 +735,7 @@ fn new_buff(
         key: key.into(),
         lifetime,
         modifiers: modifiers(&changes, board)?,
-        flags: Vec::new(),
+        flags: undeadable.then_some(Flag::Undeadable).into_iter().collect(),
     };
     if buff.is_over() {
         return Err(match board.get(DURATION) {
@@ -724,18 +861,20 @@ fn modify_cost(
     Ok(Node::ModifyCost(cost.as_int()))
 }
 
-/// 31D7184. The start switches to the mode of the board, and the finish back to the default one.
+/// 31D7184. The start switches to the mode of the board, and the finish back to the default one. Only
+/// that of a buff which an ability gives restarts the state; the finish of one can come as its unit
+/// leaves, which has none any more (2BCEEB4).
 fn switch_mode(
     nodes: &Nodes<'_>,
     node: usize,
-    event: BuffEvent,
+    (event, comes): (BuffEvent, Comes),
     board: &Blackboard,
 ) -> std::result::Result<Node, Broken> {
-    let wants = wants! {
-        "_targetType": "\"TARGET\"",
-        "_restartFSM": "false",
-    };
-    nodes.require(node, wants)?;
+    nodes.require(node, wants! { "_targetType": "\"TARGET\"" })?;
+    let restart = nodes.flag(node, "_restartFSM")?;
+    if restart && (event, comes) != (BuffEvent::Start, Comes::Given) {
+        return Err(("_restartFSM".into(), "require false"));
+    }
     if event == BuffEvent::Finish {
         nodes.require(node, wants! { "_restoreDefault": "true" })?;
         return Ok(Node::SwitchMode {
@@ -751,8 +890,89 @@ fn switch_mode(
     let mode = number(board, MODE, nodes.number(node, "_modeIndex")?)?;
     Ok(Node::SwitchMode {
         mode: Some(mode.as_int() as usize),
-        restart: false,
+        restart,
     })
+}
+
+/// 31BFEF8.
+fn clear_all_buffs(nodes: &Nodes<'_>, node: usize) -> std::result::Result<Node, Broken> {
+    let wants = wants! {
+        "_targetType": "\"TARGET\"",
+        "_alsoRemoveDurableBuff": "false",
+    };
+    nodes.require(node, wants)?;
+    let list = "_retainedBuffsWhenClear";
+    let kept = nodes.get(node, list).as_array().into_iter().flatten();
+    let kept: Option<Vec<_>> = kept.map(|key| Some(key.as_str()?.to_owned())).collect();
+    let kept = kept.filter(|kept| !kept.is_empty());
+    let kept = kept.ok_or_else(|| (list.into(), "require a list of keys"))?;
+    Ok(Node::ClearAllBuffs(kept.into()))
+}
+
+/// 322E594: a hit of the operator on every enemy on the ground in the box around itself (322EE34). Not
+/// listed is what only effects read, and what native reads only under a listed field.
+fn aoe_damage(
+    nodes: &Nodes<'_>,
+    node: usize,
+    ranges: &Value,
+    board: &Blackboard,
+) -> std::result::Result<Node, Broken> {
+    let wants = wants! {
+        "_useAbilitySourceSide": "true",
+        "_sourceType": "\"BUFF_SOURCE\"",
+        "_targetType": "\"BUFF_OWNER\"",
+        "_damageType": "\"MAGICAL\"",
+        "_sourceApplyWay": "\"MELEE\"",
+        "_targetOptions.targetSide": "\"ENEMY\"",
+        "_targetOptions.targetMotion": "\"WALK_ONLY\"",
+        "_targetOptions.targetCategory": "\"DEFAULT\"",
+        "_targetOptions.enableAdvancedOptions": "true",
+        "_targetOptions.ignoreTargetFree": "false",
+        "_targetOptions.ignoreTargetSide": "false",
+        "_targetOptions.excludeSomeAbnormalFlags": "false",
+        "_targetOptions.containSomeAbnormalFlags": "false",
+        "_targetOptions.excludedBuffKeys": "null",
+        "_targetOptions.purposeMask": "\"NONE\"",
+        "_targetOptions.professionMask": "\"NONE\"",
+        "_targetOptions.checkUnitType": "false",
+        "_excludeTarget": "false",
+        "_useRadius": "false",
+        "_useAbilitySelector": "false",
+        "_buffs": "[]",
+        "_attackType": "\"NORMAL\"",
+        "_useDamageFromBB": "false",
+        "_isNoSourceDamage": "false",
+        "_checkTargetAlive": "false",
+        "_modifierKey": "\"\"",
+        "_maxTargetCountKey": "\"\"",
+        "_filterType": "\"ALL\"",
+    };
+    nodes.require(node, wants)?;
+    let range = nodes.key(node, "_rangeId")?;
+    let reach = tiles(ranges, range);
+    let reach = reach.ok_or_else(|| ("_rangeId".into(), "require a range with grids"))?;
+    let key = nodes.key(node, "_damageScale")?;
+    if board.get(key).is_none() {
+        return Err((format!("blackboard[{key}]"), "require the scale"));
+    }
+    let selector = Selector {
+        rules: Rules {
+            blocked_first: false,
+            side: TargetSide::Opposite,
+            ground_only: true,
+            first: None,
+            order: Order::Oldest,
+            limit: Limit::Most(128),
+        },
+        reach,
+    };
+    let content = Content {
+        damage: DamageType::Arts,
+        base: Base::Current,
+        scale: number(board, key, 0.)?,
+        buffs: Arc::new([]),
+    };
+    Ok(Node::AoeDamage(Box::new((selector, content))))
 }
 
 /// 327A3D8, without what it reads only under a listed field.
@@ -797,16 +1017,92 @@ const MODE: &str = "mode";
 /// The buff templates that the talents, traits and module parts of a squad name, [`EMPTY`],
 /// [`SWITCH_MODE`] and [`PUSH`]. The file has 31 MB, so it is read for these alone, and not before a
 /// member can give a buff that names one. Another name, which only a template can give, reads it once more.
-pub(super) struct Templates {
+pub(super) struct Templates<'a> {
     file: PathBuf,
     /// The table with the forces of a push.
     constants: PathBuf,
     names: BTreeSet<String>,
     read: Option<BTreeMap<String, Value>>,
+    /// The table of the ranges.
+    ranges: &'a Value,
+    /// Of the member that is being read.
+    own: Own,
+    /// The modes that the nodes of its [`Comes::Given`] switch to, each with its place.
+    pub modes: Vec<(String, usize)>,
 }
 
-impl Templates {
-    pub fn new(data: &GameData, prefabs: &PrefabData, squad: &[Member]) -> Self {
+/// What the nodes of a buff on an operator can refer to.
+#[derive(Default)]
+struct Own {
+    abilities: Vec<Castable>,
+    /// Whether its skill enters SKILL, which only the end of its cast leaves in a run.
+    enters_state: bool,
+}
+
+/// An ability that a node can cast.
+struct Castable {
+    /// Its search name, if it is the only one that has it.
+    name: Option<String>,
+    ability: AbilityId,
+    /// Whether it is an ActiveBuffAbility, which asks for no target.
+    buffs: bool,
+}
+
+impl Own {
+    /// 3302554. A cast on a target (`_castDirectly` false) needs one that an ability may refuse, but for
+    /// an ActiveBuffAbility.
+    fn trigger_ability(
+        &self,
+        nodes: &Nodes<'_>,
+        node: usize,
+        board: &Blackboard,
+    ) -> std::result::Result<Node, Broken> {
+        let wants = wants! {
+            "_ownerType": "\"BUFF_OWNER\"",
+            "_targetType": "\"BUFF_OWNER\"",
+            "_checkCanUseAblityFlag": "false",
+            "_useFirstActiveAbility": "false",
+            "_useCastResult": "false",
+            "_triggerHostAbility": "false",
+            "_notInterruptAbilityIfCasting": "false",
+        };
+        nodes.require(node, wants)?;
+        let name = match board.get("ability_name") {
+            Some(BlackboardValue::String(name)) => Some(&**name),
+            _ => nodes.get(node, "_abilityName").as_str(),
+        };
+        let mut abilities = self.abilities.iter();
+        let named = abilities.find(|own| own.name.is_some() && own.name.as_deref() == name);
+        let rule = "require the search name of one ability, which is a common one that is cast";
+        let named = named.ok_or_else(|| ("_abilityName".into(), rule))?;
+        if !named.buffs {
+            nodes.require(node, wants! { "_castDirectly": "true" })?;
+        }
+        Ok(Node::TriggerAbility(named.ability))
+    }
+
+    /// 31D7F24.
+    fn interrupt_skill(&self, nodes: &Nodes<'_>, node: usize) -> std::result::Result<Node, Broken> {
+        let wants = wants! {
+            "_switchOutFromSkillState": "false",
+            "_interruptSkillSelf": "false",
+            "_charFrom": "\"BUFF_OWNER\"",
+            "_resetAbilityCooldown": "false",
+            "_resetAbilityCooldownIgnoreAffecting": "false",
+        };
+        nodes.require(node, wants)?;
+        self.stays("$type".into())?;
+        Ok(Node::InterruptCharacterSkill)
+    }
+
+    fn stays(&self, field: String) -> std::result::Result<(), Broken> {
+        let rule = "require a skill that does not enter SKILL";
+        (!self.enters_state).then_some(()).ok_or((field, rule))
+    }
+}
+
+impl<'a> Templates<'a> {
+    pub fn new(data: &GameData, prefabs: &PrefabData, squad: &[Member], ranges: &'a Value) -> Self {
         let names = squad.iter().flat_map(|m| prefabs.templates(&m.character));
         Self {
             file: data.root.join("battle/buff_template_data.json"),
@@ -816,6 +1112,9 @@ impl Templates {
                 .map(Into::into)
                 .collect(),
             read: None,
+            ranges,
+            own: Own::default(),
+            modes: Vec::new(),
         }
     }
 
@@ -884,17 +1183,84 @@ impl Templates {
             class.strip_suffix(", Assembly-CSharp")
         });
         let at = |(field, rule): Broken| fail((nodes.field(node, &field), rule));
+        let own = comes != Comes::Foreign;
         let read = match (event, comes, class.unwrap_or_default()) {
             (_, _, "AlwaysNext") => Ok(Node::AlwaysNext),
             (_, _, "IfNot") => Ok(Node::IfNot),
-            (Start | Finish, Comes::Cast, "SwitchMode") => switch_mode(nodes, node, event, board),
+            (_, _, "IfElse") => {
+                let wants = wants! {
+                    "_conditionNode.$type": "\"Torappu.Battle.Action.Nodes+CheckUnitCurrentMode, Assembly-CSharp\"",
+                    "_conditionNode._targetType": "\"BUFF_OWNER\"",
+                    "_conditionNode._loadCurModeBbKey": "\"\"",
+                };
+                nodes.require(node, wants).map_err(at)?;
+                let index = "_conditionNode._checkCurModeIndex";
+                let mode = nodes.get(node, index).as_u64();
+                let mode = mode.ok_or_else(|| at((index.into(), "require the index of a mode")))?;
+                let mut branch = |field: &str| {
+                    let list = nodes.get(node, field).as_array();
+                    let list = list.ok_or_else(|| at((field.into(), "require a list of nodes")))?;
+                    let path = nodes.field(node, field);
+                    let nodes = Nodes { path, list };
+                    let read = |node| self.node((names, event), &nodes, node, comes, board, fail);
+                    (0..list.len()).map(read).collect::<Result<_>>()
+                };
+                return Ok(Node::IfMode {
+                    mode: mode as usize,
+                    then: branch("_succeedNodes")?,
+                    otherwise: branch("_failNodes")?,
+                });
+            }
+            (Start | Finish | BeforeTrySetHpZero, _, "TriggerAbility") if own => {
+                self.own.trigger_ability(nodes, node, board)
+            }
+            (Start | Finish | BeforeTrySetHpZero, _, "FinishDerivedBuff") if own => {
+                let wants = wants! { "_updateOverrideMap": "true" };
+                let checked = nodes.require(node, wants);
+                checked.map(|()| Node::FinishDerivedBuff)
+            }
+            (Start, Comes::Given, "ClearAllBuffs") => clear_all_buffs(nodes, node),
+            (Start, Comes::Given, "InterruptCharacterSkill") => {
+                self.own.interrupt_skill(nodes, node)
+            }
+            (Start, Comes::Given, "OnRallyPointLikeReborn") => {
+                let checked = nodes.require(node, wants! { "_targetType": "\"TARGET\"" });
+                checked.map(|()| Node::OnRallyPointLikeReborn)
+            }
+            (Start, Comes::Given, "ClearCharacterSp") => {
+                let wants = wants! {
+                    "_forceFlag": "false",
+                    "_charFrom": "\"BUFF_OWNER\"",
+                };
+                let checked = nodes.require(node, wants);
+                checked.map(|()| Node::ClearCharacterSp)
+            }
+            (Start | Finish, _, "SpShowBuff") if own => {
+                let checked = nodes.require(node, wants! { "_targetType": "\"BUFF_OWNER\"" });
+                checked.map(|()| Node::SpShowBuff)
+            }
+            (Start | Finish, _, "AOEDamage") if own => aoe_damage(nodes, node, self.ranges, board),
+            (Start | Finish, Comes::Cast, "SwitchMode") => {
+                switch_mode(nodes, node, (event, comes), board)
+            }
+            (Start | Finish, Comes::Given, "SwitchMode") => {
+                let switch = switch_mode(nodes, node, (event, comes), board).map_err(at)?;
+                if let Node::SwitchMode { mode, restart } = switch {
+                    if restart {
+                        self.own.stays("_restartFSM".into()).map_err(at)?;
+                    }
+                    let place = nodes.field(node, "_modeIndex");
+                    self.modes.extend(mode.map(|mode| (place, mode)));
+                }
+                Ok(switch)
+            }
             (Start, Comes::Push, "Knockback") => {
                 self.forces()?;
                 knockback(nodes, node, board)
             }
-            (Start, Comes::Created, "HealViaMaxHpRatio") => heal(nodes, node, board),
-            (Start, Comes::Created, "CreateBuff")
-            | (TakeDamage | PostTrySetHpZero, _, "CreateBuff") => {
+            (Start, Comes::Created | Comes::Given, "HealViaMaxHpRatio") => heal(nodes, node, board),
+            (Start, Comes::Created | Comes::Given, "CreateBuff")
+            | (TakeDamage | BeforeTrySetHpZero | PostTrySetHpZero, _, "CreateBuff") => {
                 if comes == Comes::Foreign {
                     return Err(at(("$type".into(), FOREIGN)));
                 }
@@ -902,6 +1268,16 @@ impl Templates {
                     TakeDamage => (Receiver::HitSource, Comes::Inert),
                     _ => (Receiver::BuffOwner, Comes::Created),
                 };
+                let derived = nodes.flag(node, "_isDerivedBuff").map_err(at)?;
+                if derived {
+                    let wants: &[Want] = match receiver {
+                        Receiver::BuffOwner => {
+                            wants! { "_finishDerivedBuffIfParentFinish": "true" }
+                        }
+                        Receiver::HitSource => wants! { "_isDerivedBuff": "false" },
+                    };
+                    nodes.require(node, wants).map_err(at)?;
+                }
                 let (buff, grouped) = new_buff(nodes, node, receiver, board).map_err(at)?;
                 let field = "_buff.templateKey";
                 let next = nodes.key(node, field).map_err(at)?;
@@ -924,7 +1300,11 @@ impl Templates {
                     lists,
                     grouped,
                 };
-                Ok(Node::CreateBuff(receiver, passive))
+                Ok(if derived {
+                    Node::CreateDerivedBuff(passive)
+                } else {
+                    Node::CreateBuff(receiver, passive)
+                })
             }
             (TakeDamage, _, "Evade") => evade(nodes, node, board),
             (TakeDamage, _, "VertifyTarget") => verify_target(nodes, node),
@@ -956,6 +1336,19 @@ impl Templates {
                     (Start, Comes::Push) => "require Knockback, AlwaysNext or IfNot",
                     (Start, Comes::Created) => {
                         "require HealViaMaxHpRatio, CreateBuff, AlwaysNext or IfNot"
+                    }
+                    (Start, Comes::Given) => {
+                        "require ClearAllBuffs, InterruptCharacterSkill, OnRallyPointLikeReborn, \
+                         ClearCharacterSp, SwitchMode, TriggerAbility, HealViaMaxHpRatio, CreateBuff, \
+                         FinishDerivedBuff, SpShowBuff, AOEDamage, IfElse, AlwaysNext or IfNot"
+                    }
+                    (Finish, Comes::Own) => {
+                        "require TriggerAbility, FinishDerivedBuff, SpShowBuff, AOEDamage, IfElse, \
+                         AlwaysNext or IfNot"
+                    }
+                    (Finish, Comes::Given) => {
+                        "require SwitchMode, TriggerAbility, FinishDerivedBuff, SpShowBuff, \
+                         AOEDamage, IfElse, AlwaysNext or IfNot"
                     }
                     (Start | Finish, _) => "require SwitchMode, AlwaysNext or IfNot",
                     (TakeDamage, _) => {

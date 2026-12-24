@@ -197,7 +197,7 @@ impl BattleController {
                 let mode = mode.unwrap_or(self.unit(target).default_mode);
                 if self.unit(target).other_mode(mode).is_some() {
                     self.change_mode(target, mode);
-                    if *restart {
+                    if *restart && self.on_field(target) {
                         self.restart_state(target);
                     }
                 }

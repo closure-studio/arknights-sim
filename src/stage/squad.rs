@@ -257,6 +257,14 @@ fn casting(
     }
 }
 
+/// The range `id` of the table `ranges`, if it has one with grids.
+pub(super) fn tiles(ranges: &Value, id: &str) -> Option<Reach> {
+    let grids = ranges[id]["grids"].as_array();
+    let grids = grids.filter(|grids| !grids.is_empty())?.iter();
+    let tile = |g: &Value| Some((g["col"].as_i64()? as f32, g["row"].as_i64()? as f32));
+    Some(Reach::Tiles(grids.map(tile).collect::<Option<_>>()?))
+}
+
 /// `m` in a battle, with every buff that it can give there.
 fn operator(
     m: &Member,
@@ -264,7 +272,7 @@ fn operator(
     battle_phases: &KeyFrames<i32>,
     ranges: &Value,
     p: &PrefabData,
-    templates: &mut Templates,
+    templates: &mut Templates<'_>,
     file: &Path,
 ) -> Result<(Operator, Vec<Grant>)> {
     let fail = |field: &str, rule| m.reject(file, field, rule);
@@ -303,17 +311,8 @@ fn operator(
         return Err(fail("favor", "require nonnegative trust points"));
     }
     let reach = |range: Option<&str>| -> Result<Reach> {
-        let tiles = ranges[range.unwrap_or(own)]["grids"]
-            .as_array()
-            .filter(|v| !v.is_empty());
-        let tiles = tiles.ok_or_else(|| fail("rangeId", "require nonempty grids"))?;
-        let tile = |g: &Value| {
-            Ok((
-                integer(&g["col"], file, "range.col")? as f32,
-                integer(&g["row"], file, "range.row")? as f32,
-            ))
-        };
-        Ok(Reach::Tiles(tiles.iter().map(tile).collect::<Result<_>>()?))
+        let reach = tiles(ranges, range.unwrap_or(own));
+        reach.ok_or_else(|| fail("rangeId", "require nonempty grids"))
     };
     let ranges = unit.modes.iter().map(|m| m.range_id.as_deref());
     let reaches = ranges.map(reach);
@@ -329,12 +328,19 @@ fn operator(
         p,
         m,
         (&unit, &mut given, &prefabs),
+        combat.abilities.len(),
         reached,
         templates,
         file,
     )?;
     executes(m, &combat, talents.default_mode, "default", file)?;
     combat.default_mode = talents.default_mode;
+    for (place, mode) in templates.modes.drain(..) {
+        executes(m, &combat, mode, &place, file)?;
+    }
+    let first = combat.abilities.len();
+    combat.abilities.extend(talents.abilities);
+    combat.commons = (first..combat.abilities.len()).map(AbilityId).collect();
     let mut panel = panel(a);
     let skill = unit.skill.map(|SkillConfig { sp, cast }| {
         let slot = Panel::SP_RECOVERY_PER_SEC;
@@ -514,7 +520,7 @@ impl Run {
             let battle_phases =
                 keyframes(&frames, |data| data.object()?.get("battlePhase")?.int())?;
             let ranges = json(&data.root.join("excel/range_table.json"))?;
-            let mut templates = Templates::new(data, prefabs, &input.squad);
+            let mut templates = Templates::new(data, prefabs, &input.squad, &ranges);
             for m in &input.squad {
                 if m.card == 0
                     || squad.len() >= 12
