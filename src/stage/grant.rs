@@ -12,6 +12,8 @@ pub(super) enum Holder {
     Others,
     /// Whoever it heals: any operator.
     Healed,
+    /// Whoever its global aura reaches: any operator.
+    Tagged,
     Enemies,
 }
 
@@ -19,7 +21,8 @@ enum Rank {
     /// Of a skill. Its start can bring other buffs, which then join a group before it does (274D708,
     /// 274D7A4), so it shares its key with none.
     Skill,
-    /// The sum that Buff._CalculatePriority 2742CE0 multiplies by a thousand and rounds. DEFAULT lets
+    /// The sum that Buff._CalculatePriority 2742CE0 multiplies by a thousand and rounds: that of the
+    /// modifiers, or that of the entries that the buff names for it (2742DEC). DEFAULT lets
     /// the buff with the highest priority of a group act, and of those the first (274C914).
     Grouped(Fp),
     /// `disableOverride`: it is in no group.
@@ -65,6 +68,14 @@ impl Grant {
             },
             source,
         }
+    }
+
+    /// With the priority `sum` in place of that of its modifiers.
+    pub fn ranked(mut self, sum: Fp) -> Self {
+        if let Rank::Grouped(own) = &mut self.rank {
+            *own = sum;
+        }
+        self
     }
 }
 

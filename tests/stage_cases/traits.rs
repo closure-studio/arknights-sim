@@ -1,7 +1,7 @@
 //! The ability that is the trait of an operator, from its own prefab or from that of its module.
 use crate::common::{
-    CHARS, ID, LEVEL, MIRROR, MODULE_LEVELS, MODULES, PREFABS, Root, SABER, SKILLS, SLIME,
-    TEMPLATES, replay,
+    CHARS, ID, LEVEL, MODULE_LEVELS, MODULES, PREFABS, Root, SABER, SKILLS, SLIME, TEMPLATES,
+    replay,
 };
 use crate::operators::{self, MATOIMARU, PLUME, changes, input};
 use crate::skills::nested;
@@ -325,14 +325,34 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
     }
 }
 
-/// The modules whose parts need what no run executes yet, by the first thing in each.
+/// The first thing in each of the 6 that no run executes yet, of the 17 exported parts. All are read
+/// on the module of Matoimaru, as the talents of Hung are refused before his module.
 #[test]
 fn the_other_exported_module_parts_are_refused_by_their_first_field() {
-    let mut input = at("char_381_bubble", (2, 70), &[(1, 0, 1)]);
-    let id = "uniequip_002_bubble".into();
-    input.squad[0].module = Some(Module { id, level: 1 });
-    let error = Run::load(&MIRROR, "main_00-01", &PREFABS, &input).err();
-    let error = error.unwrap().to_string();
-    let path = "uniequip_002_bubble.phases[0].parts[0].resKey bubble_equip_1_1_p1 ";
-    assert!(error.contains(path), "{error}");
+    let read = |file: &str| {
+        serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
+    };
+    let (table, templates) = (read(MODULE_LEVELS), read(TEMPLATES));
+    let resistance = "damage_resistance[IncludePure]";
+    for (name, field) in [
+        (
+            "bubble",
+            "resKey bubble_equip_1_{}_p1 Torappu.Battle.Abilities.ToggleablePassiveBuffAbility",
+        ),
+        (
+            "hmau",
+            "overrideTraitDataBundle.candidates[0] template damage_resistance[IncludePure].eventToActions.ON_TAKE_DAMAGE[0].$type",
+        ),
+    ] {
+        for level in 1..=3 {
+            let mut cut = FIXTURE.clone();
+            cut[TEMPLATES][resistance] = templates[resistance].clone();
+            cut[MODULE_LEVELS][MODULE]["phases"][0]["parts"][0] =
+                table[format!("uniequip_002_{name}")]["phases"][level - 1]["parts"][0].clone();
+            let error = refusal(&cut, &with_module(1), &PREFABS);
+            let field = field.replace("{}", &level.to_string());
+            let path = format!("{MODULE}.phases[0].parts[0].{field}: require");
+            assert!(error.contains(&path), "{path}\n{error}");
+        }
+    }
 }

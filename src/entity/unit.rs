@@ -499,9 +499,10 @@ pub(crate) struct Character {
     /// end of its last cast.
     pub escape: Fp,
     pub blocked: Vec<InstanceId>,
-    /// The buffs that the talents below its current mode have put on it and then on others, each with
-    /// the index of its talent (Ability +78, AuraAbility +180). One that is gone with its unit stays
-    /// listed, as natively, and is left alone.
+    /// The buffs that the talents below its current mode have put on it and then on others, and those
+    /// of its global aura, each with the index of its talent (Ability +78, AuraAbility +180,
+    /// GlobalAuraAbility +178). One that is gone with its unit stays listed, as natively, and is left
+    /// alone.
     pub granted: Vec<(usize, BuffId)>,
     pub search_in: u8,
     /// The side it blocks (blockSideMask 2B5C934), whichever it attacks. `None` on a tile where it

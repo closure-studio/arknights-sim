@@ -84,6 +84,8 @@ pub(crate) struct Operator {
     pub passives: Vec<Passive>,
     /// What share of the price it paid a withdrawal gives back.
     pub refund: f32,
+    /// What a global aura asks for.
+    pub tags: Vec<String>,
     /// Whether it takes one of the `characterLimit` places and needs a free one.
     pub occupies: bool,
     /// The mask of tiles it can be deployed on.
@@ -324,6 +326,7 @@ fn operator(
         talents: talents.active,
         passives: talents.passives,
         refund: p.refund(&m.character),
+        tags: row.tags,
         occupies,
         buildable,
     };

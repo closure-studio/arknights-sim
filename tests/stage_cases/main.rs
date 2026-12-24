@@ -5,6 +5,7 @@ mod capacity;
 mod common;
 mod enemy;
 mod flags;
+mod global_aura;
 mod members;
 mod modes;
 mod operators;

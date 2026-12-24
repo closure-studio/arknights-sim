@@ -12,7 +12,7 @@ pub(crate) mod squad;
 mod talent;
 pub use squad::{Input, Member, Module, Operation, Run};
 pub(crate) mod route;
-pub(crate) use talent::{ActiveTalent, Aura, Passive};
+pub(crate) use talent::{ActiveTalent, Among, Aura, Passive};
 
 pub use admission::ADMISSION_RULES;
 pub use assembly::{

@@ -1,8 +1,8 @@
 use super::assembly::{Assembly, Parameters};
 use super::blackboard::Blackboard;
 use super::grant::{Grant, Holder};
-use super::parameters::{MemberParameters, TraitPrefab};
-use super::prefab::{Broken, PUSH, PassivePrefab, PrefabData};
+use super::parameters::MemberParameters;
+use super::prefab::{Broken, ModulePart, PUSH, PassivePrefab, PrefabData};
 use super::read::{self, Field, Result, unsupported};
 use super::skill::{LIFETIME, REMAINING_TIME, modifiers, number};
 use super::{GameData, LoadError, Member, SkillCast};
@@ -26,10 +26,18 @@ pub(crate) struct Passive {
     pub grouped: bool,
 }
 
-/// AuraAbility: what an operator puts on every other one in `reach`.
+/// What an operator puts on those that its aura reaches.
 pub(crate) struct Aura {
-    pub reach: Reach,
+    pub among: Among,
     pub buffs: Vec<Passive>,
+}
+
+/// Whom an aura reaches.
+pub(crate) enum Among {
+    /// AuraAbility: every other operator in this range.
+    Others(Reach),
+    /// GlobalAuraAbility: every operator with one of these group tags, its own one too.
+    Tagged(Vec<String>),
 }
 
 /// What one active talent does in a battle, besides what it attaches to the heals.
@@ -39,6 +47,17 @@ pub(crate) struct ActiveTalent {
     /// What it puts on its own operator.
     pub passives: Vec<Passive>,
     pub aura: Option<Aura>,
+}
+
+impl ActiveTalent {
+    /// Its aura, if it is a global one, with the tags.
+    pub fn global_aura(&self) -> Option<(&Aura, &[String])> {
+        let aura = self.aura.as_ref()?;
+        match &aura.among {
+            Among::Tagged(tags) => Some((aura, tags)),
+            Among::Others(_) => None,
+        }
+    }
 }
 
 /// What the talents of one member do in a battle. Loading builds it and nothing changes it.
@@ -107,7 +126,13 @@ impl Talents {
             talents.passives = passives(commons, Holder::Own, board, templates, grants, &fail)?;
         }
         let known = prefabs.graph(&m.character)?.talents.iter();
-        for (definition, prefab) in known.zip(prefabs.talents(&m.character)) {
+        let own = prefabs
+            .talents(&m.character)
+            .iter()
+            .map(|prefab| prefab.as_ref());
+        let added = prefabs.module_talent(parameters)?;
+        let added = added.map(|(definition, prefab)| (definition, Ok(prefab)));
+        for (definition, prefab) in added.into_iter().chain(known.zip(own)) {
             let Some(candidate) = parameters.keyed(&definition.key).next() else {
                 continue;
             };
@@ -121,7 +146,9 @@ impl Talents {
             };
             let range = candidate.range_id.as_deref().filter(|id| !id.is_empty());
             let prefab = match (prefab, range) {
-                (Ok(prefab), Some(_)) if prefab.aura.is_none() => {
+                (Ok(prefab), Some(_))
+                    if prefab.aura.as_ref().is_none_or(|aura| aura.tags.is_some()) =>
+                {
                     return Err(fail(("rangeId".into(), "require none")));
                 }
                 (Ok(prefab), _) => prefab,
@@ -144,11 +171,18 @@ impl Talents {
             };
             talents.attached.extend(attached.map(hit));
             let passives = read(&prefab.passives, Holder::Own)?;
-            let aura = prefab.aura.as_ref().map(|buffs| {
-                let range = range.ok_or_else(|| fail(("rangeId".into(), "require a range key")))?;
+            let aura = prefab.aura.as_ref().map(|aura| {
+                let missing = || fail(("rangeId".into(), "require a range key"));
+                let (among, holder) = match &aura.tags {
+                    Some(tags) => (Among::Tagged(tags.clone()), Holder::Tagged),
+                    None => (
+                        Among::Others(reach(range.ok_or_else(missing)?)?),
+                        Holder::Others,
+                    ),
+                };
                 Ok(Aura {
-                    reach: reach(range)?,
-                    buffs: read(buffs, Holder::Others)?,
+                    among,
+                    buffs: read(&aura.buffs, holder)?,
                 })
             });
             let aura = aura.transpose()?;
@@ -197,13 +231,12 @@ fn trait_buffs<'a>(
     m: &Member,
     parameters: &MemberParameters,
 ) -> Result<&'a [PassivePrefab]> {
-    let Some(TraitPrefab { file, path, key }) = &parameters.trait_prefab else {
+    let Some(part) = &parameters.trait_prefab else {
         return Ok(prefabs.trait_buffs(&m.character));
     };
-    match prefabs.module_part(key) {
-        Some(Ok(buffs)) => Ok(buffs),
-        Some(Err((field, rule))) => Err(unsupported(file, &format!("{path} {key} {field}"), rule)),
-        None => Err(unsupported(file, path, "require this module prefab")),
+    match prefabs.module_part(part)? {
+        ModulePart::Trait(buffs) => Ok(buffs),
+        ModulePart::Talent(..) => Err(unsupported(&part.file, &part.path, "require a trait")),
     }
 }
 
@@ -218,10 +251,25 @@ fn passives(
     fail: &dyn Fn(Broken) -> LoadError,
 ) -> Result<Vec<Passive>> {
     let read = |p: &PassivePrefab| {
+        let own;
+        let board = if p.addressed {
+            own = board.talent(&p.buff.key);
+            &own
+        } else {
+            board
+        };
         let passive = passive(p, holder, board, templates, fail)?;
         let grant = |buff, grouped, holder| Grant::new(buff, grouped, holder, source.to_owned());
         let mut given = grant(&passive.buff, passive.grouped, holder);
         given.independent = p.buff.independent;
+        if !p.priority.is_empty() {
+            let mut sum = Fp::from(0);
+            for key in &p.priority {
+                let value = number(board, key, 0.).map_err(fail)?;
+                sum = sum + value.max(-value);
+            }
+            given = given.ranked(sum);
+        }
         grants.push(given);
         match &passive.effect {
             Some(Effect::Counter(buff)) => grants.push(grant(buff, true, Holder::Enemies)),
@@ -233,7 +281,7 @@ fn passives(
     prefabs.iter().map(read).collect()
 }
 
-/// The buff of `prefab` for `holder` with the `board` of its talent (273F160).
+/// The buff of `prefab` for `holder` with its `board` (273F160).
 fn passive(
     prefab: &PassivePrefab,
     holder: Holder,
@@ -242,13 +290,6 @@ fn passive(
     fail: &dyn Fn(Broken) -> LoadError,
 ) -> Result<Passive> {
     let key = &prefab.buff.key;
-    let own;
-    let board = if prefab.addressed {
-        own = board.talent(key);
-        &own
-    } else {
-        board
-    };
     if board.get(REMAINING_TIME).is_some() {
         let field = format!("blackboard[{REMAINING_TIME}]");
         return Err(fail((field, "require no such entry")));
@@ -307,6 +348,12 @@ const LISTS: &[(&str, &[&str], Read)] = &[
         &["IfTarget", "AtkScaleUp"],
         scale_on_flyer,
     ),
+    (
+        "ON_CALCULATE_DAMAGE",
+        &["CheckBlocked", "AtkScaleUp"],
+        scale_on_blocked,
+    ),
+    ("ON_OUTPUT_DAMAGE", &["DamageScale"], damage_scale),
     ("ON_TARGET_KILLED", &["ModifyCost"], cost_on_kill),
 ];
 /// The two events of a buff that takes a lethal change of the HP, before and after it.
@@ -378,8 +425,8 @@ fn effect(
         }
         let known = LISTS.iter().filter(|(on, ..)| on == event);
         let nodes = nodes.as_array().filter(|_| known.clone().next().is_some());
-        let rule = "require only ON_TAKE_DAMAGE, ON_CALCULATE_DAMAGE, ON_TARGET_KILLED or \
-                    ON_BEFORE_TRY_SET_HP_ZERO";
+        let rule = "require only ON_TAKE_DAMAGE, ON_CALCULATE_DAMAGE, ON_OUTPUT_DAMAGE, \
+                    ON_TARGET_KILLED or ON_BEFORE_TRY_SET_HP_ZERO";
         let list = nodes.ok_or((path.clone(), rule))?;
         let nodes = Nodes { path, list };
         let fits = |classes: &[&str]| {
@@ -395,8 +442,8 @@ fn effect(
         let Some((.., read)) = known.clone().find(whole) else {
             let first = known.map(|(_, classes, _)| fits(classes)).max();
             let field = nodes.field(first.unwrap_or_default(), "$type");
-            let rule = "require Evade, VertifyTarget and CreateBuff, IfTarget and AtkScaleUp, or \
-                        ModifyCost";
+            let rule = "require Evade, VertifyTarget and CreateBuff, IfTarget or CheckBlocked and \
+                        AtkScaleUp, DamageScale, or ModifyCost";
             return Err((field, rule));
         };
         effect = Some(read(&nodes, board)?);
@@ -428,8 +475,7 @@ fn evade(nodes: &Nodes<'_>, board: &Blackboard) -> std::result::Result<Effect, B
     })
 }
 
-/// Not listed is what native reads only under a listed field: IfTarget 32E4734 and AtkScaleUp
-/// 32285D8.
+/// Not listed is what native reads only under a listed field: IfTarget 32E4734.
 fn scale_on_flyer(nodes: &Nodes<'_>, board: &Blackboard) -> std::result::Result<Effect, Broken> {
     let wants = wants! {
         "_targetType": "\"TARGET\"",
@@ -441,6 +487,22 @@ fn scale_on_flyer(nodes: &Nodes<'_>, board: &Blackboard) -> std::result::Result<
         "_checkMotionTargetFree": "false",
     };
     nodes.require(0, wants)?;
+    Ok(Effect::ScaleOnFlyer(atk_scale(nodes, board)?))
+}
+
+/// CheckBlocked 32EFBF8: by whomever.
+fn scale_on_blocked(nodes: &Nodes<'_>, board: &Blackboard) -> std::result::Result<Effect, Broken> {
+    let wants = wants! {
+        "_targetType": "\"TARGET\"",
+        "_checkBlockedBySource": "false",
+        "_checkBlockedCount": "false",
+    };
+    nodes.require(0, wants)?;
+    Ok(Effect::ScaleOnBlocked(atk_scale(nodes, board)?))
+}
+
+/// AtkScaleUp 32285D8 as the second node, without what it reads only under a listed field.
+fn atk_scale(nodes: &Nodes<'_>, board: &Blackboard) -> std::result::Result<Fp, Broken> {
     let wants = wants! {
         "_filterApplyWay": "false",
         "_filterProjectileKey": "\"\"",
@@ -450,7 +512,28 @@ fn scale_on_flyer(nodes: &Nodes<'_>, board: &Blackboard) -> std::result::Result<
     };
     nodes.require(1, wants)?;
     let default = nodes.number(1, "_defaultValue")?;
-    Ok(Effect::ScaleOnFlyer(number(board, "atk_scale", default)?))
+    number(board, "atk_scale", default)
+}
+
+/// DamageScale 322C0B4, without what it reads only under a listed field. A smaller scale could leave a
+/// change that native takes for none, after the events that come before one.
+fn damage_scale(nodes: &Nodes<'_>, board: &Blackboard) -> std::result::Result<Effect, Broken> {
+    let wants = wants! {
+        "_filterDamageType": "true",
+        "_damageMask": "\"ANY_ATTACK_EXCEPT_ELEMENT\"",
+        "_filterApplyWay": "false",
+        "_filterModifierKey": "false",
+        "_isOneMinus": "false",
+        "_isStackable": "false",
+        "_cachedDeltaValueToBBKey": "\"\"",
+        "_customKey": "\"\"",
+    };
+    nodes.require(0, wants)?;
+    let scale = number(board, "damage_scale", 1.)?;
+    if scale < Fp::from(1) {
+        return Err(("blackboard[damage_scale]".into(), "require at least 1"));
+    }
+    Ok(Effect::DamageScale(scale))
 }
 
 /// Not listed is what only effects, sounds and the previews read, and what native reads only under a

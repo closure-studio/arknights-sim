@@ -291,13 +291,6 @@ fn a_module_part_that_no_run_supports_is_refused_by_its_path() {
     board[1]["key"] = json!("move_speed");
     let path = format!("{level}.attributeBlackboard[move_speed]");
     rejected(&cut, &croissant(0, Some((BOOTS, 1))), &path);
-
-    // The second part of Specter's second level replaces a talent with a prefab.
-    let mut m = croissant(0, Some(("uniequip_002_ghost", 2)));
-    m.character = SPECTER.into();
-    let error = parameters(&MIRROR, &m).unwrap_err();
-    let path = "uniequip_002_ghost.phases[1].parts[1].resKey: ";
-    assert!(error.contains(path), "{error}");
 }
 
 #[test]

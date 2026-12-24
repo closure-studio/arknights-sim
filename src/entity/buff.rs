@@ -128,6 +128,11 @@ pub(crate) enum Effect {
     /// Nodes.AtkScaleUp 32285D8 after an IfTarget 32E4734: this scales the attack of the unit for a
     /// hit on a flying target.
     ScaleOnFlyer(Fp),
+    /// Nodes.AtkScaleUp after a CheckBlocked 32EFBF8: the same for a hit on an enemy that anyone
+    /// blocks.
+    ScaleOnBlocked(Fp),
+    /// Nodes.DamageScale 322C0B4: this scales what the unit's hits take, after the defence.
+    DamageScale(Fp),
     /// Nodes.CreateBuff 31B13F0 after a VertifyTarget 32F6DDC: a hit on the unit, cancelled or not,
     /// puts this on whoever it comes from.
     Counter(Arc<Buff>),
