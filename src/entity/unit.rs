@@ -1,6 +1,6 @@
 use super::ability::{
-    Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Replacement, Selector, Trigger,
-    TriggerId,
+    Ability, AbilityData, AbilityGroup, AbilityId, Attack, DamageType, Grouping, Mode, Playing,
+    Replacement, Selector, Trigger, TriggerId,
 };
 use super::buff::{Buffs, Cleared, Flag, Started};
 use super::muzzle::{Graphic, Pose, Turn};
@@ -123,7 +123,8 @@ pub(crate) struct Combat {
     pub default_mode: usize,
     /// The ability of a CastSkill, which is attached in every mode.
     pub strike: Option<AbilityId>,
-    /// The abilities of `_commonAbilities` that something casts. They are attached in every mode.
+    /// The abilities of `_commonAbilities` that something casts, and the children of a group that is
+    /// `strike`. They are attached in every mode, and none is an attack.
     pub commons: Vec<AbilityId>,
     /// The side its graphic faces until it is turned.
     pub left: bool,
@@ -481,6 +482,20 @@ impl Unit {
         let replacement = self.replacement.map(|by| by.ability);
         self.slots().abilities().chain(replacement)
     }
+    /// Ability.get_isAffecting. A parallel group with `_alsoCheckChildrenAffecting` has an effect as long
+    /// as any child does (306303C).
+    pub fn affects(&self, ability: AbilityId) -> bool {
+        let ability = &self.abilities[ability.0];
+        let child = match &ability.attack {
+            Attack::Group(AbilityGroup {
+                children,
+                kind: Grouping::Parallel,
+                ..
+            }) => children.iter().any(|&child| self.affects(child)),
+            _ => false,
+        };
+        child || ability.affects()
+    }
     /// Character.attack and attackTrigger 2B5B4F4: those of the replacement, if there is one. Without
     /// a trigger of its own it takes the target of the other.
     pub fn attack(&self) -> Option<(AbilityId, TriggerId)> {
@@ -568,6 +583,9 @@ pub(crate) struct Character {
     /// as natively, and is left alone. A unit that an aura has met while it was `AllyTargetFree` is
     /// listed with the UID 0, which no buff has.
     pub granted: Vec<(usize, ObjectPtr, BuffId)>,
+    /// The buffs that the ToggleablePassiveBuffAbility of its trait has put on it, by their UIDs. None
+    /// while that is off.
+    pub toggled: Vec<u32>,
     pub search_in: u8,
     /// The side it blocks (blockSideMask 2B5C934), whichever it attacks. `None` on a tile where it
     /// blocks no one.
@@ -686,6 +704,10 @@ impl Character {
             _ => (x, y),
         };
         self.face(to, true);
+    }
+    /// Entity.FaceToDirection 27B6238 without `force` and `idle`.
+    pub fn face_deployment(&mut self) {
+        self.face(self.deployment(), false);
     }
     fn deployment(&self) -> Vec2 {
         [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][usize::from(self.direction)]

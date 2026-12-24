@@ -5,8 +5,8 @@ use crate::engine::{
     wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
-    Ability, AbilityId, Attack, Base, BuffEvent, Cancel, Cast, Character, Content, DamageType, Hit,
-    HitBuff, Playback, Playing, Selector, TriggerId, Unit,
+    Ability, AbilityGroup, AbilityId, Attack, Base, BuffEvent, Cancel, Cast, Character, Content,
+    DamageType, Grouping, Hit, HitBuff, Playback, Playing, Selector, TriggerId, Unit,
 };
 use crate::stage::{Passive, SpSource};
 use crate::trace::Event;
@@ -21,7 +21,8 @@ pub(super) enum End {
 /// Whom a cast reaches (`_selectTargetTiming`).
 #[derive(Clone)]
 pub(super) enum Aim {
-    /// AT_BEGINING: those that it was cast on. It is lost without any of them.
+    /// AT_BEGINING: those that it was cast on. It is lost without any of them, but for an
+    /// [`Attack::Mark`].
     Chosen(Vec<ObjectPtr>),
     /// BEFORE_SPELL_START: those that this finds when the event comes. The one that the cast was made
     /// on is among them while it is alive (`_alwaysIncludeTarget`), and without any the cast is lost.
@@ -68,6 +69,7 @@ impl BattleController {
         if !self.valid_target(id) {
             return;
         }
+        self.toggle(id);
         // Character.OnTick 2B68DA4–CC follows the flags, not the state.
         if self.unit(id).blocks_none() {
             self.release_all(id);
@@ -249,10 +251,10 @@ impl BattleController {
             cooldown: self.unit(id).abilities[ability.0].cooldown.raw_value(),
         });
     }
-    /// AbilityStandard.CastDirectly 268DC1C and that of an AbilitySequenceGroup, 3068EEC: a cast of the
-    /// unit on itself, whatever it does and whatever is left of the cooldown. `by` hears of its end.
-    /// Returns whether it is accepted: an animated action needs an owner that is alive, as it does not
-    /// `_allowNoTarget`, and a group its first child.
+    /// AbilityStandard.CastDirectly 268DC1C and those of the groups, 3068EEC and 3063D94: a cast of the
+    /// unit on itself, or a mark on whom it finds now, whatever is left of the cooldown. `by` hears of
+    /// its end. Returns whether it is accepted: an animated action needs an owner that is alive, as it
+    /// does not `_allowNoTarget`, a sequence its first child and a parallel group any of them.
     ///
     /// A unit that is leaving can cast until [`Self::clear_buffs`] drops all that it casts.
     pub(super) fn cast_directly(
@@ -262,32 +264,67 @@ impl BattleController {
         first: bool,
         by: Option<AbilityId>,
     ) -> bool {
-        let children = match &self.unit(id).abilities[ability.0].attack {
-            Attack::Sequence(sequence) => Some(sequence.children.clone()),
-            Attack::Buffs { .. } => None,
-            _ if self.valid_target(id) => None,
+        let targets = match &self.unit(id).abilities[ability.0].attack {
+            Attack::Group(group) => {
+                let group = group.clone();
+                return self.cast_group(id, ability, group, first, by);
+            }
+            Attack::Mark { selector, .. } => self.select(id, selector),
+            Attack::Buffs { .. } => vec![id],
+            _ if self.valid_target(id) => vec![id],
             _ => return false,
         };
-        let refused = |child: &AbilityId| !self.cast_directly(id, *child, first, Some(ability));
-        if children.iter().flat_map(|c| c.first()).any(refused) {
-            return false;
-        }
         // OnAbilityStart 27652D0. If that has ended the unit, its abilities are gone.
         let stays = self.on_field(id);
         self.finish_buffs(id);
         if stays && !self.on_field(id) {
             return false;
         }
-        let frame = self.fixed_frame_cnt();
-        let Some(children) = children else {
-            // CleanupForNextCast 268AEE8.
-            if self.unit(id).abilities[ability.0].cast.is_some() {
-                self.cleanup(id, ability);
-            }
-            let aim = Aim::Chosen(vec![ObjectPtr::new(self, id)]);
-            self.start_cast(id, ability, aim, first, by);
-            return true;
+        // CleanupForNextCast 268AEE8.
+        if self.unit(id).abilities[ability.0].cast.is_some() {
+            self.cleanup(id, ability);
+        }
+        if let Attack::Mark { .. } = self.unit(id).abilities[ability.0].attack {
+            // `_faceToDefault`, although it plays nothing (306B37C, 306B614).
+            self.character_mut(id).face_deployment();
+        }
+        let targets = targets.into_iter();
+        let targets = targets.map(|target| ObjectPtr::new(self, target));
+        let aim = Aim::Chosen(targets.collect());
+        self.start_cast(id, ability, aim, first, by);
+        true
+    }
+    /// The children start before the group itself does.
+    fn cast_group(
+        &mut self,
+        id: InstanceId,
+        ability: AbilityId,
+        AbilityGroup { children, kind, .. }: AbilityGroup,
+        first: bool,
+        by: Option<AbilityId>,
+    ) -> bool {
+        let stays = self.on_field(id);
+        let mut starts = |&child: &AbilityId| {
+            // 3063E38-3F48 counts the children that are ready before it starts any, which makes no other
+            // one ready or unready. None is attached to a unit that has left meanwhile.
+            let ready = || self.on_field(id) && self.unit(id).abilities[child.0].ready();
+            let casts = matches!(kind, Grouping::Sequence { .. }) || ready();
+            casts && self.cast_directly(id, child, first, Some(ability))
         };
+        let left = match kind {
+            Grouping::Sequence { .. } if !children.first().is_some_and(&mut starts) => 0,
+            Grouping::Sequence { .. } => children.len(),
+            Grouping::Parallel => children.iter().filter(|&child| starts(child)).count(),
+        };
+        if left == 0 {
+            return false;
+        }
+        // As that of each child.
+        self.finish_buffs(id);
+        if stays && !self.on_field(id) {
+            return false;
+        }
+        let frame = self.fixed_frame_cnt();
         let abilities = &mut self.unit_mut(id).abilities;
         let group = &mut abilities[ability.0];
         group.pending = !group.after.is_empty();
@@ -297,27 +334,46 @@ impl BattleController {
             frame,
             duration: group.playback.duration,
             by,
-            at: 0,
+            left,
         });
-        // ResetCooldown 3069DE4 with `_alsoResetSubAbilityCooldown`.
-        for ability in children.iter().chain([&ability]) {
+        // ResetCooldown, that of a sequence with `_alsoResetSubAbilityCooldown` (3069DE4).
+        let renewed = match kind {
+            Grouping::Sequence { .. } => &*children,
+            Grouping::Parallel => &[],
+        };
+        for ability in renewed.iter().chain([&ability]) {
             let a = &mut abilities[ability.0];
             a.cooldown = a.playback.period;
         }
         true
     }
-    /// AbilitySequenceGroup._OnSubAbilityFinished 30697BC, within the end of the child that `group`
-    /// casts. The group ends with its last child, or as interrupted if the next one is refused (3069AFC).
+    /// `_OnSubAbilityFinished` of the group that casts the child whose end this is within.
     fn advance(&mut self, id: InstanceId, group: AbilityId, reason: End) {
         let a = &mut self.unit_mut(id).abilities[group.0];
-        let (Attack::Sequence(sequence), Some(cast)) = (&a.attack, &mut a.cast) else {
+        let (Attack::Group(AbilityGroup { children, kind, .. }), Some(cast)) =
+            (&a.attack, &mut a.cast)
+        else {
             return;
         };
-        if reason != End::Normal && !sequence.always_next {
+        let always_next = match kind {
+            // 3064448: the group ends with its last child, as that did.
+            Grouping::Parallel => {
+                cast.left -= 1;
+                if cast.left == 0 {
+                    self.end_cast(id, group, reason);
+                }
+                return;
+            }
+            Grouping::Sequence { always_next } => *always_next,
+        };
+        // 30697BC: the group ends with its last child, or as interrupted if the next one is refused
+        // (3069AFC).
+        if reason != End::Normal && !always_next {
             return self.end_cast(id, group, reason);
         }
-        cast.at += 1;
-        let (first, next) = (cast.first, sequence.children.get(cast.at).copied());
+        cast.left -= 1;
+        let next = children.get(children.len() - cast.left).copied();
+        let first = cast.first;
         let reason = match next {
             Some(next) if self.cast_directly(id, next, first, Some(group)) => return,
             Some(_) => End::Owner,
@@ -400,7 +456,7 @@ impl BattleController {
             frame,
             duration,
             by,
-            at: 0,
+            left: 0,
         });
         ability.listening = !instant;
         let Some(motion) = ability.playback.motion(first) else {
@@ -424,7 +480,11 @@ impl BattleController {
             return true;
         }
         let (targets, needed) = match aim {
-            Aim::Chosen(targets) => (std::mem::take(targets), true),
+            Aim::Chosen(targets) => {
+                let attack = &self.unit(id).abilities[ability.0].attack;
+                let needed = !matches!(attack, Attack::Mark { .. });
+                (std::mem::take(targets), needed)
+            }
             // 2696368-9C, before the spell.
             Aim::AtEvent(selector, input) => {
                 let mut targets = self.select(id, selector);
@@ -466,6 +526,7 @@ impl BattleController {
             };
             let hit = match attack {
                 Attack::Instant(content) => Some(Hit::Strike(content.clone())),
+                Attack::Mark { buffs, .. } => Some(Hit::Buffs(buffs.clone())),
                 _ => {
                     let motion = playback.motion(cast.first);
                     motion.and_then(|motion| motion.hit.clone())
@@ -621,9 +682,9 @@ impl BattleController {
         if reason == End::Lost {
             a.cooldown = Fp::from(0);
         }
-        // AbilitySequenceGroup.OnCastEnd 30694C0: ResetCooldown(false) of each child.
-        if let Attack::Sequence(sequence) = &a.attack {
-            for child in sequence.children.clone().iter() {
+        // OnCastEnd of a group, 30694C0 and 30641EC: ResetCooldown(false) of each child.
+        if let Attack::Group(group) = &a.attack {
+            for child in group.children.clone().iter() {
                 self.unit_mut(id).abilities[child.0].cooldown = Fp::from(0);
             }
         }

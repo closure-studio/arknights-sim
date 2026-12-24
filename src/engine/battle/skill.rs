@@ -180,15 +180,18 @@ impl BattleController {
                 return true;
             }
         }
-        // OnAbilityStart 27652D0.
-        self.finish_buffs(id);
-        if let Some(target) = input {
-            self.face_target(id, target);
+        if let Some(selector) = selector {
+            // OnAbilityStart 27652D0.
+            self.finish_buffs(id);
+            if let Some(target) = input {
+                self.face_target(id, target);
+            }
+            let input = input.map(|target| ObjectPtr::new(self, target));
+            self.start_cast(id, ability, Aim::AtEvent(selector, input), false, None);
+        } else if !self.cast_directly(id, ability, false, None) {
+            // UseSkill returns what DoCast does (2A63104).
+            return false;
         }
-        let input = input.map(|target| ObjectPtr::new(self, target));
-        let own = || Aim::Chosen(vec![ObjectPtr::new(self, id)]);
-        let aim = selector.map_or_else(own, |by| Aim::AtEvent(by, input));
-        self.start_cast(id, ability, aim, false, None);
         self.commit_cast(id);
         true
     }
@@ -208,7 +211,7 @@ impl BattleController {
             return;
         };
         let ability = skill.ability(&c.unit);
-        if c.unit.abilities[ability.0].affects() {
+        if c.unit.affects(ability) {
             self.stop_affect(id, ability);
         }
     }

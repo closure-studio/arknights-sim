@@ -93,14 +93,23 @@ pub(crate) struct AbilityData {
     /// What BuffAfterAffecting puts on the owner once each cast has no effect any more.
     pub after: Arc<[Passive]>,
 }
-/// An AbilitySequenceGroup: abilities of the same unit that it casts one after another.
+/// Abilities of the same unit that are cast as one.
 #[derive(Clone)]
-pub(crate) struct Sequence {
+pub(crate) struct AbilityGroup {
     pub children: Arc<[AbilityId]>,
-    /// `_alwaysNext`: the next one follows also one that has been interrupted.
-    pub always_next: bool,
-    /// The sum of the cooldowns that its children have before they are attached (3068804).
+    pub kind: Grouping,
+    /// Of the cooldowns that its children have before they are attached, the sum in a sequence (3068804)
+    /// and the longest in parallel (30639AC).
     pub period: Fp,
+}
+/// How a group casts its children.
+#[derive(Clone, Copy)]
+pub(crate) enum Grouping {
+    /// AbilitySequenceGroup: one after another. With `always_next` (`_alwaysNext`) the next one follows
+    /// also one that has been interrupted.
+    Sequence { always_next: bool },
+    /// AbilityParallelGroup: all at once, and it ends with the last one.
+    Parallel,
 }
 /// What a cast plays and starts.
 #[derive(Clone)]
@@ -135,7 +144,13 @@ pub(crate) enum Attack {
         buffs: Arc<[Passive]>,
         lasts: bool,
     },
-    Sequence(Sequence),
+    /// An AnimatedActionToTargetAbility without an animation that puts these on whom it finds as it is
+    /// cast. It lasts one update after its spell, also without a target (`_allowNoTarget`).
+    Mark {
+        selector: Selector,
+        buffs: Arc<[Passive]>,
+    },
+    Group(AbilityGroup),
 }
 /// A clip at the speed the ability plays it.
 #[derive(Clone)]
@@ -201,7 +216,7 @@ impl Attack {
             Some(Hit::Buffs(_)) | None => None,
         };
         let contents = match self {
-            Self::NoClip | Self::Buffs { .. } | Self::Sequence(_) => [None, None],
+            Self::NoClip | Self::Buffs { .. } | Self::Mark { .. } | Self::Group(_) => [None, None],
             Self::Instant(content) => [Some(content), None],
             Self::Own { clip, .. } => [hit(clip), None],
             Self::NoPre { first, next, .. } => [hit(first), hit(next)],
@@ -211,9 +226,9 @@ impl Attack {
     /// Whether the spell waits for no event.
     pub fn instant(&self) -> bool {
         match self {
-            Self::Instant(_) | Self::Buffs { .. } => true,
+            Self::Instant(_) | Self::Buffs { .. } | Self::Mark { .. } => true,
             Self::Own { instant, .. } => *instant,
-            Self::NoClip | Self::NoPre { .. } | Self::Sequence(_) => false,
+            Self::NoClip | Self::NoPre { .. } | Self::Group(_) => false,
         }
     }
     /// Whether an end animation follows its clips.
@@ -301,8 +316,14 @@ impl Attack {
                     motions: None,
                 }
             }
-            Self::Sequence(sequence) => Playback {
-                period: sequence.period,
+            // LOAD_FROM_DATA with a `_cooldown` of 0 (100-p57-t #87726).
+            Self::Mark { .. } => Playback {
+                period: Fp::from(0),
+                duration: Fp::from(0),
+                motions: None,
+            },
+            Self::Group(group) => Playback {
+                period: group.period,
                 duration: Fp::from(0),
                 motions: None,
             },
@@ -340,8 +361,8 @@ pub(crate) struct Ability {
 /// Exists from DoCast to CleanupForNextCast (268AEE8), like native m_isCasting +60.
 #[derive(Clone, Copy)]
 pub(crate) struct Cast {
-    /// `None` for a [`Sequence`], which its last child ends: its own wait of 3600 s (306A258) is longer
-    /// than any of them.
+    /// `None` for an [`AbilityGroup`], which its last child ends: its own wait, of 3600 s in a sequence
+    /// (306A258), is longer than any of them.
     pub routine: Option<CoroutineId>,
     /// Native firstAttack, which picks the [`Motion`].
     pub first: bool,
@@ -349,10 +370,10 @@ pub(crate) struct Cast {
     pub frame: u32,
     /// m_cachedDuration +140: a change of the attack time leaves the cast as it is (306B4C8).
     pub duration: Fp,
-    /// The [`Sequence`] that hears of its end.
+    /// The [`AbilityGroup`] that hears of its end.
     pub by: Option<AbilityId>,
-    /// The child that a [`Sequence`] casts (m_currentIndex +170).
-    pub at: usize,
+    /// How many children of an [`AbilityGroup`] are still to end (m_remainingJobCnt +150).
+    pub left: usize,
 }
 /// The attack clip on a unit's animator. It runs until another animation starts, which the end of
 /// its cast need not do ([`Ability::plays_end`]).
@@ -395,8 +416,8 @@ impl Ability {
             given: Vec::new(),
         }
     }
-    /// Ability.get_isAffecting. The timer of an ActiveBuffAbility is what is left of its effect
-    /// (303B484).
+    /// Ability.get_isAffecting, but for a parallel group ([`super::Unit::affects`]). The timer of an
+    /// ActiveBuffAbility is what is left of its effect (303B484).
     pub fn affects(&self) -> bool {
         let buffs = matches!(self.attack, Attack::Buffs { .. });
         self.cast.is_some() || buffs && !self.cooldown.near(Fp::from(0))
@@ -410,8 +431,10 @@ impl Ability {
     /// AbstractAnimatedAbility.OnAttackTimeChanged 306ADD0, casting or not, with
     /// PeriodicTimer.ResetButKeepProgress 3E6EDCC. Only `_timeMode` FROM_ATTACK_SPEED hears of it.
     pub fn retime(&mut self, panel: Panel) {
-        if let Attack::Buffs { .. } | Attack::Sequence(_) | Attack::Own { timed: true, .. } =
-            self.attack
+        if let Attack::Buffs { .. }
+        | Attack::Mark { .. }
+        | Attack::Group(_)
+        | Attack::Own { timed: true, .. } = self.attack
         {
             return;
         }

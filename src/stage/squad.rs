@@ -84,6 +84,8 @@ pub(crate) struct Operator {
     pub talents: Vec<ActiveTalent>,
     /// What its common abilities and then its trait put on it, once it is on the field.
     pub passives: Vec<Passive>,
+    /// What its trait puts on it while it blocks anyone.
+    pub blocking: Vec<Passive>,
     /// What share of the price it paid a withdrawal gives back.
     pub refund: f32,
     /// What a global aura asks for.
@@ -386,6 +388,7 @@ fn operator(
         skill,
         talents: talents.active,
         passives: talents.passives,
+        blocking: talents.blocking,
         refund: p.refund(&m.character),
         tags: row.tags,
         occupies,

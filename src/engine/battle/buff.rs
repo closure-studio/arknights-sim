@@ -229,6 +229,25 @@ impl BattleController {
         }
     }
 
+    /// The ToggleablePassiveBuffAbility of a trait: BlockedToggleChecker.OnTick 309C694 asks only here,
+    /// after the SP of the update (100-p57-c #30513-30514), and only a change does anything (30A6100).
+    pub(super) fn toggle(&mut self, id: InstanceId) {
+        let run = Arc::clone(&self.running_game().run);
+        let operator = self.character_mut(id);
+        let buffs = &run.squad[operator.card].blocking;
+        let on = !buffs.is_empty() && !operator.blocked.is_empty();
+        if on != operator.toggled.is_empty() {
+            return;
+        }
+        for uid in std::mem::take(&mut operator.toggled) {
+            self.remove_buff(BuffId { target: id, uid });
+        }
+        for passive in buffs.iter().filter(|_| on) {
+            let uid = self.new_buff(id, Some(id), passive.clone());
+            self.character_mut(id).toggled.push(uid);
+        }
+    }
+
     /// The triggers of Physics2D.Simulate, for AuraAbility.OnTriggerEnter2D 3071648: an aura enters
     /// each other living operator that it reaches and has not entered, also in BORN. None leaves it
     /// again, because none moves; the end of the aura or of the other one takes the buffs off.

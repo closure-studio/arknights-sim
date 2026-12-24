@@ -20,7 +20,7 @@ pub(crate) struct Skill {
 /// The ability of a skill, by the class of the skill.
 #[derive(Clone)]
 pub(crate) enum Casting {
-    /// CastSkill with [`Unit::strike`], which puts buffs on the operator.
+    /// CastSkill with [`Unit::strike`], which puts buffs on the operator and may mark a target with it.
     Buff {
         /// Whether it casts by itself as soon as it can.
         automatic: bool,
@@ -105,7 +105,7 @@ impl Skill {
     /// BasicSkill.UpdateSpRecovery 2A58F3C, at the end of each update of the operator, so after its SP
     /// have recovered (2A52CC4), and when its attack goes back (2A6F1B8).
     pub fn update_recovery(&mut self, unit: &Unit) {
-        let affects = unit.abilities[self.ability(unit).0].affects();
+        let affects = unit.affects(self.ability(unit));
         self.stopped = affects && !self.config.recovers_during_effect;
     }
 }

@@ -294,6 +294,7 @@ impl BattleController {
             escape: Fp::from(0),
             blocked: Vec::new(),
             granted,
+            toggled: Vec::new(),
             search_in: 0,
             blocks: ground.then_some(BattleSide::Enemy),
             height,

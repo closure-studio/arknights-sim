@@ -12,8 +12,9 @@ use super::squad::tiles;
 use super::{GameData, LoadError, Member, SkillCast};
 use crate::engine::{Attribute, Buff, Flag, Fp, Operation, PUSH_FORCES, PUSH_ZERO_INDEX};
 use crate::entity::{
-    AbilityData, AbilityId, Attack, Base, BuffEvent, Content, DamageType, Group, HitBuff, Limit,
-    Lists, Node, Order, Reach, Receiver, Rules, Selector, Sequence, TargetSide, lasting,
+    AbilityData, AbilityGroup, AbilityId, Attack, Base, BuffEvent, Content, DamageType, Group,
+    Grouping, HitBuff, Limit, Lists, Node, Order, Reach, Receiver, Rules, Selector, TargetSide,
+    lasting,
 };
 use crate::trace::token;
 use serde_core::Deserializer;
@@ -77,6 +78,8 @@ pub(super) struct Talents {
     /// What its common abilities (Unit.InitCommonAbilities 2BCADEC, 94-p56c battle 4, seq
     /// 2528633-53) and then its trait (Unit.OnBorn, 94-p56c #1531574-78) put on it at each deployment.
     pub passives: Vec<Passive>,
+    /// What its trait puts on it while it blocks anyone.
+    pub blocking: Vec<Passive>,
     /// What each of its heals puts on the target, in the order in which the talents attach it.
     pub attached: Vec<HitBuff>,
     /// The nodes of the buff that a cast of its skill puts on it.
@@ -195,9 +198,9 @@ impl Talents {
                 &ActiveCast::Sequence {
                     ref children,
                     always_next,
-                } => Attack::Sequence(Sequence {
+                } => Attack::Group(AbilityGroup {
                     children: children.iter().map(|i| AbilityId(attacks + i)).collect(),
-                    always_next,
+                    kind: Grouping::Sequence { always_next },
                     period: Fp::from(0),
                 }),
             };
@@ -220,7 +223,7 @@ impl Talents {
             });
         let periods: Vec<_> = periods.collect();
         for ability in &mut talents.abilities {
-            if let Attack::Sequence(group) = &mut ability.attack {
+            if let Attack::Group(group) = &mut ability.attack {
                 let children = group
                     .children
                     .iter()
