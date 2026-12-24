@@ -1,94 +1,53 @@
-//! AbilitySequenceGroup and what a buff template can cast, end and clear: Kazemaru's own record and
-//! templates, without the parts of them that another change brings.
-use crate::common::{CHARS, ID, Root, SKILLS, SLIME, TEMPLATES, replay};
-use crate::modes::{add, object};
+//! AbilitySequenceGroup and what a buff template can cast, end and clear, on the record and the templates of
+//! Kazemaru. 100-p57-k (`stage_replay`) has her whole way from one mode to the other and back.
+use crate::common::{CHARS, ID, MIRROR, PREFABS, Root, SKILLS, TEMPLATES, replay};
+use crate::modes::object;
 use crate::skills::nested;
-use crate::slots::{arena, attack_time, input};
+use crate::slots::{NCBOW, arena, attack_time, input};
 use crate::stun::{BLOCKER, OPERATOR};
-use crate::unit_modes::{edited, field, read, record};
+use crate::unit_modes::{edited, read, record};
 use arknights_sim::engine::BattleController;
 use arknights_sim::stage::{GameData, PrefabData, Run};
 use arknights_sim::trace::Event;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 const KAZEMARU: &str = "char_4016_kazema";
 const STAND: i64 = -5388212664126502810;
 const NORMAL: i64 = 5516736368295381094;
-const BEGIN: [i64; 2] = [459317470513039462, 2350932163627747430];
-const HEAL: [i64; 2] = [-2305547045859915674, -6083628428667942810];
+const BEGIN: i64 = 459317470513039462;
 const DAMAGE: i64 = 1343181540248356966;
-const AFTER: [i64; 2] = [-5354781700799494042, -2848464139913820058];
-const COMMONS: i64 = -241457371926198170;
-const MODE: i64 = 5768728247439886438;
-const UNIT: i64 = 4047513090873591910;
+const AFTER: i64 = -5354781700799494042;
 const TRAIT: i64 = -5073923946555078554;
-const STAND_IN: i64 = 3037925435979761766;
+/// That of her talent, which a buff of the group casts.
 const HIT: i64 = 858504976277866598;
 
-/// Her record without what the group does not need: the flags SP_RECOVER_STOPPED, ALLY_TARGET_FREE and
-/// FORCE_DISARMED, the immunities, the block count, the blackboards of her buffs, the time and the attack
-/// of her stand-in, and the clips of mode 1. The ability of her talent is a common one here.
-fn kazemaru() -> Value {
-    let mut r = record("character", KAZEMARU);
-    for id in BEGIN {
-        let ability = object(&mut r, id);
-        for (list, left) in [
-            ("abnormalFlags", json!([5, 6, 7])),
-            ("abnormalImmunes", json!([])),
-            ("abnormalComboImmunes", json!([])),
-        ] {
-            *nested(ability, &format!("_buffs.0.attributes.{list}")) = left;
-        }
-        field(ability, "_buffs").as_array_mut().unwrap().truncate(1);
-    }
-    for id in HEAL.into_iter().chain([DAMAGE]) {
-        *nested(object(&mut r, id), "_activeBuffs.0.blackboard") = json!([]);
-    }
-    for id in HEAL {
-        *nested(object(&mut r, id), "_activeBuffs.0.templateKey") = json!("empty");
-    }
-    for id in AFTER {
-        *nested(object(&mut r, id), "_buffs.0.blackboard") = json!([]);
-    }
-    let stand_in = object(&mut r, STAND_IN);
-    *nested(stand_in, "_buffs.0.attributes.abnormalFlags") = json!([]);
-    *nested(stand_in, "_buffs.0.attributes.attributeModifiers") = json!([]);
-    *nested(stand_in, "_buffs.0.lifeTimeType") = json!(2);
-    *field(object(&mut r, MODE), "_animatorHooker") = json!([0, 0]);
-    let mut hit = object(&mut r, HIT).clone();
-    *nested(&mut hit, "_metadata.namedAsAlias") = json!("hit");
-    *nested(&mut hit, "_buffs.0.templateKey") = json!("empty");
-    add(&mut r, hit, 90, COMMONS);
-    let commons = field(object(&mut r, UNIT), "_commonAbilities");
-    commons.as_array_mut().unwrap().push(json!([0, 90]));
-    r
-}
+/// The templates of her buffs.
+static HERS: LazyLock<Value> = LazyLock::new(|| {
+    let mut all = read(&format!("data/{TEMPLATES}"));
+    let others = [
+        "empty",
+        "trigger_ability[onstart]",
+        "HealViaMaxHpRatio",
+        "switch_mode",
+    ];
+    let templates = all.as_object_mut().unwrap();
+    templates.retain(|key, _| key.starts_with("kazema") || others.contains(&key.as_str()));
+    all
+});
 
-/// The stage of [`arena`], where a slime comes that hits for `atk`. Her row has no branch, which another
-/// change brings, and the templates have the values that the blackboards of her buffs give them.
-fn tables(atk: i32, edit: impl FnOnce(&mut Value, &mut Value)) -> (Root, GameData) {
-    let (root, _) = arena(SLIME, |row| {
-        row["attributes"]["atk"]["m_value"] = json!(atk);
-        attack_time(1.)(row);
+/// The stage of [`arena`], where an archer comes whose arrows are lethal, with this change of her row and
+/// of the templates.
+fn tables(edit: impl FnOnce(&mut Value, &mut Value)) -> (Root, GameData) {
+    let (root, _) = arena(NCBOW, |row| {
+        row["attributes"]["atk"]["m_value"] = json!(3000);
+        row["attributes"]["maxHp"]["m_value"] = json!(100_000);
+        attack_time(0.5)(row);
     });
-    let table = |file: &str| read(root.0.join(file).to_str().unwrap());
-    let mut characters = table(CHARS);
-    let mut templates = read(&format!("data/{TEMPLATES}"));
-    let row = &mut characters[KAZEMARU];
-    (row["profession"], row["subProfessionId"]) = (json!("WARRIOR"), json!("fearless"));
-    row["talents"] = json!([]);
-    let given = &mut row["trait"]["candidates"][0];
-    given["rangeId"] = Value::Null;
-    given["blackboard"].as_array_mut().unwrap().truncate(3);
-    let switch = &mut templates["kazema_switchend"]["eventToActions"]["ON_BUFF_START"][2];
-    switch["_modeIndex"] = json!(1);
-    let trigger = &mut templates["trigger_ability[onstart]"]["eventToActions"]["ON_BUFF_START"][0];
-    trigger["_abilityName"] = json!("hit");
-    let lethal = &mut templates["kazema_tr"]["eventToActions"]["ON_BEFORE_TRY_SET_HP_ZERO"][0];
-    lethal["_failNodes"][1]["_buff"]["overrideType"] = json!("DEFAULT");
-    edit(row, &mut templates);
+    let mut characters = read(root.0.join(CHARS).to_str().unwrap());
+    let mut templates = HERS.clone();
+    edit(&mut characters[KAZEMARU], &mut templates);
     std::fs::write(root.0.join(CHARS), characters.to_string()).unwrap();
     std::fs::write(root.0.join(TEMPLATES), templates.to_string()).unwrap();
     let data = GameData::open(&root.0).unwrap();
@@ -99,11 +58,6 @@ fn load(data: &GameData, prefabs: &PrefabData) -> Result<Run, String> {
     let (_, frame, tile, direction) = BLOCKER;
     let input = input(&[(KAZEMARU, frame, tile, direction)]);
     Run::load(data, ID, prefabs, &input).map_err(|e| e.to_string())
-}
-
-fn battle(data: &GameData, prefabs: &PrefabData) -> BattleController {
-    let run = load(data, prefabs).unwrap_or_else(|e| panic!("{e}"));
-    replay::recorded(Arc::new(run), 0)
 }
 
 /// What becomes of her from the frame `from` on, by the frames since then.
@@ -144,6 +98,17 @@ fn story(b: &BattleController, from: u32) -> Vec<(u32, String)> {
                 after,
                 ..
             } => format!("hp {}", after >> 32),
+            Event::Cancel {
+                uid: OPERATOR,
+                reason,
+                ..
+            } => format!("cancel {reason}"),
+            Event::CharFinish {
+                uid: OPERATOR,
+                reason,
+                ..
+            } => format!("finish {reason}"),
+            Event::CharRecycle { uid: OPERATOR } => "recycle".into(),
             _ => continue,
         };
         if r.frame >= from {
@@ -153,63 +118,54 @@ fn story(b: &BattleController, from: u32) -> Vec<(u32, String)> {
     found
 }
 
-/// Her record on a lethal hit, as in 100-p57-k from F1006 on: her trait averts it and casts
-/// `kazema[switch2stand]`. That goes on through its children, whose buffs come with the frames of the
-/// capture, and changes the mode with the update after its end. A lethal hit in the other mode takes the
-/// other branch and ends her (100-p57-death, seq 142211-142245): her stand-in casts the way back as it
-/// ends, and nothing comes of that.
+/// 100-p57-death, seq 142211-142381 and 146139, a battle whose other operator has no prefab here: a lethal
+/// hit in her second mode takes the other branch and ends her. Her buffs go in their order, and
+/// `kazema_standin[switch]` casts the way back as it ends. It is accepted, and dropped with her in the same
+/// frame: no effect, end, buff or mode comes of it until she is recycled 29 frames later.
 #[test]
-fn a_lethal_hit_switches_kazemaru_to_her_stand_in_and_the_next_one_ends_her() {
-    let (_tables, data) = tables(3000, |_, _| {});
-    let (_export, prefabs) = edited(&[SLIME], "character", KAZEMARU, &kazemaru());
-    let mut b = battle(&data, &prefabs);
-    replay::advance_to(&mut b, 200);
-    let rows = story(&b, 0);
-    let from = rows.iter().find(|(_, row)| row == "on kazema_tr_undead");
-    let from = from.expect("her trait averts the first hit").0;
+fn a_lethal_hit_in_her_second_mode_ends_kazemaru() {
+    let (_tables, data) = tables(|_, _| {});
+    let run = load(&data, &PREFABS).unwrap_or_else(|e| panic!("{e}"));
+    let mut b = replay::recorded(Arc::new(run), 0);
+    replay::advance_to(&mut b, 400);
+    let at = |key: &str| {
+        let rows = story(&b, 0);
+        let row = rows.iter().find(|(_, row)| row == key);
+        row.unwrap_or_else(|| panic!("no {key}")).0
+    };
+    // The first one changes the mode. An arrow hits in phase 3, so this takes a frame less than after the
+    // blow in 100-p57-k (F1006 to F1069).
+    assert_eq!(
+        at("on kazema_standin[switch]"),
+        at("on kazema_tr_undead") + 62
+    );
     let expected = [
-        (0, "on kazema_tr_undead"),
-        (0, "hp 1"),
-        // Her buff without its immunities lets the slime hit on, and her own attack go on.
-        (1, "off kazema_tr_undead"),
-        (1, "on kazema_switchbegin"),
-        (2, "end 0"),
-        (3, "effect"),
-        (31, "hp 1"),
-        (32, "end 0"),
-        (32, "end 0"),
-        (41, "effect"),
-        // The ability that the event of the third child casts.
-        (43, "end 0"),
-        (62, "end 0"),
-        (62, "end 0"),
-        (62, "hp 1"),
-        (63, "off kazema_switchbegin"),
-        (63, "on kazema_standin[switch]"),
-        (63, "2 -> -1"),
-        (63, "-1 -> 2"),
-        (63, "2 -> 1"),
-        (93, "1 -> 6"),
-        (93, "6 -> -1"),
-        (93, "off kazema_tr"),
-        (93, "off kazema_standin[switch]"),
-        (93, "hp 0"),
+        (0, "finish 2"),
+        // The attack of the mode.
+        (0, "end 1"),
+        (0, "2 -> 6"),
+        (0, "6 -> -1"),
+        (0, "off kazema_tr"),
+        (0, "off kazema_stand[block_zero]"),
+        (0, "off kazema_standin[switch]"),
+        (0, "hp 0"),
+        (29, "recycle"),
     ];
     let expected = expected.map(|(frame, row)| (frame, row.to_owned()));
-    assert_eq!(story(&b, from), expected);
+    assert_eq!(story(&b, at("finish 2")), expected);
 }
 
 fn refusal(data: &GameData, record: &Value) -> String {
-    let (_export, prefabs) = edited(&[SLIME], "character", KAZEMARU, record);
+    let (_export, prefabs) = edited(&[NCBOW], "character", KAZEMARU, record);
     load(data, &prefabs).err().expect("accepted")
 }
 
 /// Every value of a common ability that no run executes, by its place below the group.
 #[test]
 fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
-    let (_tables, data) = tables(3000, |_, _| {});
+    let (_tables, data) = tables(|_, _| {});
     let refused = |id: i64, path: &str, value: Value, place: &str| {
-        let mut r = kazemaru();
+        let mut r = record("character", KAZEMARU);
         *nested(object(&mut r, id), path) = value;
         let error = refusal(&data, &r);
         let expected = format!("{KAZEMARU}._commonAbilities[0].{place}: require");
@@ -243,7 +199,7 @@ fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
         ("_buffs.0.lifeTimeType", json!(1)),
     ] {
         let place = path.replace(".0.", "[0].").replace("attributes.", "");
-        refused(BEGIN[0], path, value, &format!("{first}.{place}"));
+        refused(BEGIN, path, value, &format!("{first}.{place}"));
     }
     let last = format!("{group}._abilities[2]");
     for (path, value, place) in [
@@ -268,13 +224,13 @@ fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
     }
     let after = format!("{last}.BuffAfterAffecting");
     let check = "_onlyCheckOnStopAffect";
-    refused(AFTER[0], check, json!(1), &format!("{after}.{check}"));
+    refused(AFTER, check, json!(1), &format!("{after}.{check}"));
 
     // A child of two groups, and one of a class that no group casts.
-    let mut r = kazemaru();
-    let other = *nested(object(&mut r, STAND), "_abilities.0.1") == json!(BEGIN[0]);
+    let mut r = record("character", KAZEMARU);
+    let other = *nested(object(&mut r, STAND), "_abilities.0.1") == json!(BEGIN);
     assert!(other);
-    *nested(object(&mut r, NORMAL), "_abilities.0.1") = json!(BEGIN[0]);
+    *nested(object(&mut r, NORMAL), "_abilities.0.1") = json!(BEGIN);
     let error = refusal(&data, &r);
     let place =
         format!("_commonAbilities[1].{group}._abilities[0].ActiveBuffAbility.m_PathID: require");
@@ -292,24 +248,28 @@ fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
 #[test]
 fn a_node_needs_the_name_of_one_ability() {
     let averts = "kazema_tr.eventToActions.ON_BEFORE_TRY_SET_HP_ZERO[0]._failNodes[2]";
+    let hits = "trigger_ability[onstart].eventToActions.ON_BUFF_START[0]";
     let named = [
         (STAND, "kazema[switch2stand]"),
         (NORMAL, "kazema[switch2normal]"),
     ];
-    let (_tables, data) = tables(3000, |_, _| {});
+    let (_tables, data) = tables(|_, _| {});
     for (aliases, refused) in [
         (vec![], None),
         // The names of their objects.
         (vec![(STAND, ""), (NORMAL, "")], None),
         (vec![(STAND, "another")], Some(averts)),
         // The first child has the name of its group.
-        (vec![(BEGIN[0], named[0].1)], Some(averts)),
+        (vec![(BEGIN, named[0].1)], Some(averts)),
+        // The board of a buff names the ability of her talent by its object, `1`.
+        (vec![(HIT, "hit")], Some(hits)),
+        (vec![(BEGIN, "1")], Some(hits)),
     ] {
-        let mut r = kazemaru();
+        let mut r = record("character", KAZEMARU);
         for (id, alias) in named.into_iter().chain(aliases) {
             *nested(object(&mut r, id), "_metadata.namedAsAlias") = json!(alias);
         }
-        let (_export, prefabs) = edited(&[SLIME], "character", KAZEMARU, &r);
+        let (_export, prefabs) = edited(&[NCBOW], "character", KAZEMARU, &r);
         let error = load(&data, &prefabs).err();
         let Some(place) = refused else {
             assert_eq!(error, None);
@@ -325,10 +285,9 @@ fn a_node_needs_the_name_of_one_ability() {
 /// event, the place in the list and the field.
 #[test]
 fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
-    let (_export, prefabs) = edited(&[SLIME], "character", KAZEMARU, &kazemaru());
     let refused = |edit: &dyn Fn(&mut Value), place: &str| {
-        let (_tables, data) = tables(3000, |_, templates| edit(templates));
-        let error = load(&data, &prefabs).err().expect(place);
+        let (_tables, data) = tables(|_, templates| edit(templates));
+        let error = load(&data, &PREFABS).err().expect(place);
         let expected = format!("template {place}: require");
         assert!(error.contains(&expected), "{expected}\n{error}");
     };
@@ -381,7 +340,7 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
         (begin, "2._targetType", json!("BUFF_OWNER")),
         (begin, "3._forceFlag", json!(true)),
         (end, "2._targetType", json!("BUFF_OWNER")),
-        (end, "2._modeIndex", json!(-1)),
+        (end, "2._loadModeFromBlackboard", json!(false)),
         (
             (stand_in, "ON_BUFF_START"),
             "0._targetType",
@@ -452,23 +411,16 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
     refused(&itself, &place);
 }
 
-/// AOEDamage reads its scale from the board, here that of her trait, and refuses what it does not
+/// AOEDamage reads its scale from the board, which is that of her talent, and refuses what it does not
 /// execute, a text there too: one of the keys would replace its range (322ED98).
 #[test]
 fn an_area_loads_with_the_scale_of_its_board_only() {
     let loaded = |board: Value, edit: &dyn Fn(&mut Value)| {
-        let (_tables, data) = tables(3000, |row, templates| {
-            row["trait"]["candidates"][0]["blackboard"] = board;
+        let (_tables, data) = tables(|row, templates| {
+            row["talents"][0]["candidates"][0]["blackboard"] = board;
             edit(&mut templates["kazema_standin[damage]"]["eventToActions"]["ON_BUFF_FINISH"][0]);
         });
-        let mut r = kazemaru();
-        let buffs = field(object(&mut r, TRAIT), "_buffs");
-        let mut hit = buffs[0].clone();
-        buffs.as_array_mut().unwrap().push(hit.take());
-        *nested(object(&mut r, TRAIT), "_buffs.1") = buffs_of(HIT);
-        *nested(object(&mut r, TRAIT), "_buffs.1.lifeTimeType") = json!(2);
-        let (_export, prefabs) = edited(&[SLIME], "character", KAZEMARU, &r);
-        load(&data, &prefabs).err()
+        load(&data, &PREFABS).err()
     };
     let scale = json!([{ "key": "damage_scale", "value": 1.5 }]);
     assert_eq!(loaded(scale.clone(), &|_| {}), None);
@@ -508,14 +460,9 @@ fn an_area_loads_with_the_scale_of_its_board_only() {
     refused(&text, "", Value::Null, "blackboard[range]");
 }
 
-fn buffs_of(id: i64) -> Value {
-    nested(object(&mut record("character", KAZEMARU), id), "_buffs.0").take()
-}
-
 /// A skill that enters SKILL would have to be left, or to start again, by a node: no run does that.
 #[test]
 fn a_skill_that_enters_its_state_refuses_the_nodes_that_would_leave_it() {
-    let (_export, prefabs) = edited(&[SLIME], "character", KAZEMARU, &kazemaru());
     for (skill, place) in [
         ("skcom_def_up[2]", None),
         (
@@ -523,7 +470,7 @@ fn a_skill_that_enters_its_state_refuses_the_nodes_that_would_leave_it() {
             Some("template kazema_switchbegin.eventToActions.ON_BUFF_START[1].$type"),
         ),
     ] {
-        let (root, _) = tables(3000, |row, _| {
+        let (root, _) = tables(|row, _| {
             row["skills"][0]["skillId"] = json!(skill);
             row["skills"][0]["unlockCond"] = json!({ "phase": 0, "level": 1 });
         });
@@ -532,7 +479,7 @@ fn a_skill_that_enters_its_state_refuses_the_nodes_that_would_leave_it() {
         let data = GameData::open(&root.0).unwrap();
         let mut input = input(&[(KAZEMARU, 1, (1, 1), 1)]);
         (input.squad[0].skill, input.squad[0].skill_level) = (0, 1);
-        let error = Run::load(&data, ID, &prefabs, &input).err();
+        let error = Run::load(&data, ID, &PREFABS, &input).err();
         let error = error.map(|e| e.to_string());
         match place {
             None => assert_eq!(error, None),
@@ -542,5 +489,20 @@ fn a_skill_that_enters_its_state_refuses_the_nodes_that_would_leave_it() {
                 assert!(error.contains(&expected), "{expected}\n{error}");
             }
         }
+    }
+}
+
+/// Her own skills, by the first thing in each that no run executes yet.
+#[test]
+fn her_skills_are_refused_by_their_first_field() {
+    let first = "skchr_kazema_1 Torappu.Battle.ReplacementSkillFixed: require";
+    let second = "skchr_kazema_2 Torappu.Battle.Abilities.AbilitySequenceGroup: require";
+    for (skill, phase, place) in [(0, 0, first), (1, 1, second)] {
+        let mut input = input(&[(KAZEMARU, 1, (1, 1), 1)]);
+        let member = &mut input.squad[0];
+        (member.skill, member.skill_level, member.phase) = (skill, 1, phase);
+        let error = Run::load(&MIRROR, ID, &PREFABS, &input).err().expect(place);
+        let error = error.to_string();
+        assert!(error.contains(place), "{place}\n{error}");
     }
 }
