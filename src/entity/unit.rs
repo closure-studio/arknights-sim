@@ -264,9 +264,8 @@ impl Unit {
     }
     /// Puts the buff of a talent on its unit. In Entity.Init 27BCA6C, which writes the HP only after
     /// the last one (27BD0E8), those are the HP of its modified maximum: a unit with full HP keeps
-    /// them full here, which is at least 1. In a switch of modes it changes no attribute
-    /// (`PassivePrefab::passive`). So neither is an attempt to leave it none. Loading lets none of these
-    /// buffs have nodes for its start.
+    /// them full here, which is at least 1. So none is an attempt to leave it none. Loading lets none of
+    /// these buffs have nodes for its start.
     pub fn mount(&mut self, uid: u32, passive: Passive) {
         self.buffs.list(uid, passive);
         let mut next = self.buffs.started(uid);

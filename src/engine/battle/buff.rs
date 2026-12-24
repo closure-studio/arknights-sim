@@ -193,13 +193,9 @@ impl BattleController {
         let talents = run.squad[self.character(id).card].talents.iter();
         for (index, talent) in talents.enumerate().filter(|(_, t)| t.mode == Some(mode)) {
             for passive in &talent.passives {
-                let uid = self.make_buff(id);
-                let own = ObjectPtr::new(self, id);
-                let operator = self.character_mut(id);
-                operator.unit.mount(uid, passive.clone());
-                let granted = (index, own, BuffId { target: id, uid });
-                operator.granted.push(granted);
-                self.record(self.buff_on(id, uid, Some(id), passive.buff.key.clone()));
+                let uid = self.new_buff(id, Some(id), passive.clone());
+                let granted = (index, ObjectPtr::new(self, id), BuffId { target: id, uid });
+                self.character_mut(id).granted.push(granted);
             }
         }
     }

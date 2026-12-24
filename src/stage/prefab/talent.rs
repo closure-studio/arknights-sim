@@ -3,7 +3,7 @@ use super::modes::lone_talent;
 use super::search::range;
 use super::skill::{Broken, BuffData, EFFECTS, PRIORITY, at, no_prefix};
 use super::*;
-use crate::entity::Flag;
+use crate::entity::{Attribute, Flag};
 
 const TALENT: &str = "Torappu.Battle.Talent";
 pub(super) const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
@@ -12,6 +12,10 @@ const AURA: &str = "Torappu.Battle.Abilities.AuraAbility";
 const GLOBAL_AURA: &str = "Torappu.Battle.Abilities.GlobalAuraAbility";
 const VALIDATOR: &str = "Torappu.Battle.TargetValidator";
 const TAG_VALIDATOR: &str = "Torappu.Battle.FilterGroupTagTargetValidator";
+
+/// The flags of a buff that a talent keeps on its own operator or on others. Nothing shortens one with a
+/// lifetime, as no operator has a status resistance.
+const STOPPED: &[(u64, Flag)] = &[(1, Flag::SpRecoverStopped)];
 
 /// What a talent must have. Not listed are what only previews read (`_attachInDummy`), what
 /// `modes::Talent` holds, and the lists that native reads only under a flag listed here.
@@ -98,6 +102,8 @@ pub(in crate::stage) struct PassivePrefab {
     pub buff: BuffData,
     /// Its `templateKey`.
     pub template: String,
+    /// `lifeTimeType` LIMITED: it ends after the `duration` of the board.
+    pub limited: bool,
     /// `stripBlackboardParamsWithBuffKey`: it receives only the entries addressed to its key, and the
     /// `duration` of the whole board if none of them is one.
     pub addressed: bool,
@@ -280,7 +286,7 @@ impl TalentPrefab {
                 range(h, ability.owner, true).map_err(&path)?;
                 aura = Some(AuraPrefab {
                     tags: None,
-                    buffs: buffs(ability, "_buffs", passive)?,
+                    buffs: buffs(ability, "_buffs", PassivePrefab::reaching)?,
                 });
                 own = "_passiveBuffs";
             }
@@ -290,7 +296,7 @@ impl TalentPrefab {
                 let tags = strings(validator, "_tags");
                 aura = Some(AuraPrefab {
                     tags: Some(tags.map_err(at("FilterGroupTagTargetValidator."))?),
-                    buffs: buffs(ability, "_buffs", PassivePrefab::global)?,
+                    buffs: buffs(ability, "_buffs", PassivePrefab::reaching)?,
                 });
                 own = "_passiveBuffs";
             }
@@ -311,24 +317,27 @@ fn strings(d: &Slot<'_, '_>, field: &'static str) -> std::result::Result<Vec<Str
 }
 
 impl PassivePrefab {
-    /// Of a talent below `mode`: those come and go within a switch, where no attribute may follow.
+    /// Of a talent below `mode`: those come and go within a switch, where only the attack may follow,
+    /// and can have a lifetime of their own.
     pub(super) fn passive(
         d: &Slot<'_, '_>,
         mode: Option<usize>,
     ) -> std::result::Result<Self, Problem> {
-        let this = Self::read(d, 2)?;
-        if mode.is_some() && !this.buff.modifiers.is_empty() {
-            let rule = "require none on a talent below the object of a mode";
+        let limited = mode.is_some() && d.flags(&[("lifeTimeType", 1)]).is_ok();
+        let this = Self::read(d, if limited { 1 } else { 2 }, STOPPED)?;
+        let mut changes = this.buff.modifiers.iter();
+        if mode.is_some() && changes.any(|change| change.attribute != Attribute::Atk) {
+            let rule = "require only ATK on a talent below the object of a mode";
             return Err(("attributes.attributeModifiers", rule));
         }
         Ok(this)
     }
 
     /// Without modifiers, so that none changes the HP or the attack of others in the middle of a tick.
-    fn global(d: &Slot<'_, '_>) -> std::result::Result<Self, Problem> {
-        let this = Self::read(d, 2)?;
+    fn reaching(d: &Slot<'_, '_>) -> std::result::Result<Self, Problem> {
+        let this = Self::read(d, 2, STOPPED)?;
         if !this.buff.modifiers.is_empty() {
-            let rule = "require none on a global aura";
+            let rule = "require none on an aura";
             return Err(("attributes.attributeModifiers", rule));
         }
         Ok(this)
@@ -336,7 +345,7 @@ impl PassivePrefab {
 
     /// Without modifiers, so that none changes the HP of a target whose heal is still to come.
     fn attached(d: &Slot<'_, '_>) -> std::result::Result<Self, Problem> {
-        let this = Self::read(d, 1)?;
+        let this = Self::read(d, 1, &[])?;
         d.flags(&[("disableOverride", 0)])?;
         if !this.buff.modifiers.is_empty() {
             return Err(("attributes.attributeModifiers", "require none"));
@@ -344,16 +353,15 @@ impl PassivePrefab {
         Ok(this)
     }
 
-    fn read(d: &Slot<'_, '_>, lifetime_type: i32) -> std::result::Result<Self, Problem> {
+    fn read(
+        d: &Slot<'_, '_>,
+        lifetime_type: i32,
+        known: &[(u64, Flag)],
+    ) -> std::result::Result<Self, Problem> {
         let flags = [
             ("lifeTimeType", lifetime_type),
             ("overrideOnEventPriority", 0),
         ];
-        // One with a lifetime may be resisted.
-        let known: &[_] = match lifetime_type {
-            2 => &[(1, Flag::SpRecoverStopped)],
-            _ => &[],
-        };
         let buff = BuffData::read(d, &flags, known)?;
         d.unset(&["blackboard"])?;
         // Without a key it is `duration` (2743928).
@@ -380,6 +388,7 @@ impl PassivePrefab {
         Ok(Self {
             buff,
             template: template.into(),
+            limited: lifetime_type == 1,
             addressed,
             grouped,
             named,

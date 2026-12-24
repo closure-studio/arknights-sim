@@ -15,7 +15,7 @@ const ROOTS: [i64; 4] = [
     -5073923946555078554,
 ];
 
-/// Her record with the talent of her second mode alone, which gives no buff.
+/// Her record with the talent of her second mode alone, whose buff has no nodes.
 fn stand_record(edit: impl Fn(&mut Value)) -> Value {
     let mut r = record("character", KAZEMARU);
     let own = component(&mut r, "Torappu.Battle.Character");
@@ -23,7 +23,7 @@ fn stand_record(edit: impl Fn(&mut Value)) -> Value {
     for id in ROOTS {
         take(&mut r, |o| o[0] == id);
     }
-    buffs(object(&mut r, STAND)).clear();
+    *nested(object(&mut r, STAND), "_buffs.0.templateKey") = json!("empty");
     edit(&mut r);
     r
 }
@@ -92,11 +92,7 @@ fn a_mode_attacks_within_the_range_of_the_talent_below_it() {
         )
     };
     let flag = |value: Value| {
-        move |row: &mut Value| {
-            let entries = row["blackboard"].as_array_mut().unwrap();
-            let is = |e: &&mut Value| e["key"] == "talent_override_rangeid_flag";
-            entries.iter_mut().find(is).unwrap()["value"] = value.clone();
-        }
+        move |row: &mut Value| *entry(row, "talent_override_rangeid_flag") = value.clone()
     };
     let own = vec![None, Some("x-4".to_owned()), None];
     assert_eq!(ranges(&|_| {}), (own.clone(), String::new()));
@@ -120,6 +116,66 @@ fn a_mode_attacks_within_the_range_of_the_talent_below_it() {
         let unit = data.assemble(&prefabs, UnitRef::Member(&member)).unwrap();
         assert_eq!(unit.modes[1].range_id.as_deref(), Some(taken));
     }
+}
+
+/// The entry of a candidate with this key.
+fn entry<'a>(row: &'a mut Value, key: &str) -> &'a mut Value {
+    let entries = row["blackboard"].as_array_mut().unwrap();
+    &mut entries.iter_mut().find(|e| e["key"] == key).unwrap()["value"]
+}
+
+/// What each of her hits takes, and when her own buffs come and go.
+fn dealt(b: &BattleController) -> Vec<(u32, String)> {
+    story(b, |event| match event {
+        Event::Damage {
+            source: 1, amount, ..
+        } => Some(format!("{}", amount / SECOND)),
+        Event::BuffOn { uid: 1, key, .. } => Some(format!("on {key}")),
+        Event::BuffOff { uid: 1, .. } => Some("off".into()),
+        _ => None,
+    })
+}
+
+/// 20 s leave 81920 raw after 600 updates (p57-k: #93763 in F1069, #166494 in F1670).
+#[test]
+fn a_talent_below_a_mode_can_change_the_attack_for_its_own_time() {
+    let (_export, prefabs) = stand(|_| {});
+    let (_root, data) = way(|row| *entry(row, "atk") = json!(0.5));
+    let mut b = standing(&data, &prefabs, 700);
+    let mut early = b.clone();
+    let mut expected = vec![(100, "on kazema_standin[switch]")];
+    expected.extend((114..700).step_by(36).map(|frame| (frame, "469")));
+    assert_eq!(dealt(&b), told(&expected));
+    replay::advance_to(&mut b, 730);
+    let ended = [(701, "off"), (726, "313")];
+    assert_eq!(dealt(&b), told(&[&expected[..], &ended].concat()));
+    // It goes with the mode, if it has not ended before.
+    for (b, rest) in [(&mut early, &[(700, "off")][..]), (&mut b, &ended)] {
+        let id = find(b, 1);
+        assert!(b.switch_mode(id, 0).unwrap());
+        replay::advance_to(b, 800);
+        assert_eq!(dealt(b), told(&[&expected[..], rest].concat()));
+    }
+
+    let refused = |prefabs: &PrefabData, data: &GameData, field: &str| {
+        let error = beside(data, prefabs).err().unwrap();
+        assert!(error.contains(field), "{field}\n{error}");
+    };
+    let (_root, without) = way(|row| {
+        let entries = row["blackboard"].as_array_mut().unwrap();
+        entries.retain(|entry| entry["key"] != "duration");
+    });
+    let field = "blackboard[duration]: require the lifetime of the buff";
+    refused(&prefabs, &without, field);
+    let (_export, prefabs) = stand(|r| {
+        let ability = object(r, STAND);
+        *nested(
+            ability,
+            "_buffs.0.attributes.attributeModifiers.0.attributeType",
+        ) = json!(2);
+    });
+    let field = "attributes.attributeModifiers: require only ATK on a talent below";
+    refused(&prefabs, &data, field);
 }
 
 /// Why no run executes each of her modes.

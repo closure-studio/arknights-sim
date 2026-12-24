@@ -325,13 +325,12 @@ fn passive(
         let field = format!("blackboard[{REMAINING_TIME}]");
         return Err(fail((field, "require no such entry")));
     }
-    let limited = holder == Holder::Healed;
     // Without it a heal gives that of its own board (268CBD8-FC, 273F790-7BC), and a skill has one.
-    if limited && board.get(DURATION).is_none() {
+    if prefab.limited && board.get(DURATION).is_none() {
         let field = format!("blackboard[{DURATION}]");
-        return Err(fail((field, "require the lifetime of a buff on a heal")));
+        return Err(fail((field, "require the lifetime of the buff")));
     }
-    let lifetime = limited.then(|| number(board, DURATION, 0.));
+    let lifetime = prefab.limited.then(|| number(board, DURATION, 0.));
     let comes = match holder {
         Holder::Own => Comes::Own,
         _ => Comes::Foreign,
