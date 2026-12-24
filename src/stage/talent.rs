@@ -3,17 +3,17 @@ use super::blackboard::{Blackboard, BlackboardValue};
 use super::grant::{Grant, Holder};
 use super::parameters::{PartPrefab, PartPrefabs};
 use super::prefab::{
-    ATTRIBUTES, ActiveCast, ActivePrefab, Broken, Change, ModulePart, PUSH, PassivePrefab,
-    PrefabData, SkillPrefab, Start,
+    ATTRIBUTES, ActiveCast, ActivePrefab, Broken, Change, Lifetime, ModulePart, PUSH,
+    PassivePrefab, PrefabData, SkillPrefab, Start,
 };
 use super::read::{self, Field, Result, unsupported};
-use super::skill::{Hits, LIFETIME, REMAINING_TIME, force, modifiers, number};
+use super::skill::{Beside, LIFETIME, REMAINING_TIME, force, modifiers, number};
 use super::squad::tiles;
 use super::{GameData, LoadError, Member, SkillCast};
 use crate::engine::{Attribute, Buff, Flag, Fp, Operation, PUSH_FORCES, PUSH_ZERO_INDEX};
 use crate::entity::{
-    AbilityData, AbilityId, Attack, Base, BuffEvent, Content, DamageType, HitBuff, Limit, Lists,
-    Node, Order, Reach, Receiver, Rules, Selector, Sequence, TargetSide, lasting,
+    AbilityData, AbilityId, Attack, Base, BuffEvent, Content, DamageType, Group, HitBuff, Limit,
+    Lists, Node, Order, Reach, Receiver, Rules, Selector, Sequence, TargetSide, lasting,
 };
 use crate::trace::token;
 use serde_core::Deserializer;
@@ -29,8 +29,8 @@ use std::sync::Arc;
 pub(crate) struct Passive {
     pub buff: Buff,
     pub lists: Lists,
-    /// Whether it shares its key: of the buffs that do, only the first acts.
-    pub grouped: bool,
+    /// `None` acts beside any other.
+    pub group: Option<Group>,
 }
 
 /// What an operator puts on those that its aura reaches.
@@ -95,7 +95,7 @@ impl Talents {
     pub fn read(
         prefabs: &PrefabData,
         m: &Member,
-        (unit, (after, hits), parts): (&Assembly<'_>, &mut (Option<Buff>, Hits), &PartPrefabs),
+        (unit, Beside { after, hits, .. }, parts): (&Assembly<'_>, &mut Beside, &PartPrefabs),
         attacks: usize,
         reach: impl Fn(&str) -> Result<Reach>,
         templates: &mut Templates<'_>,
@@ -117,7 +117,9 @@ impl Talents {
                 SkillCast::Buff(cast) => cast.enters_state,
                 SkillCast::Attack { prefab, .. } => {
                     let attack = prefabs.skill(prefab).and_then(SkillPrefab::attack);
-                    attack.is_some_and(|attack| matches!(attack.start, Start::Cast(Some(_))))
+                    attack.is_some_and(|attack| {
+                        matches!(attack.start, Start::Cast { rules: Some(_), .. })
+                    })
                 }
             }),
         };
@@ -133,11 +135,11 @@ impl Talents {
             let fail = |(field, rule): Broken| m.reject(file, &format!("{source} {field}"), rule);
             let board = &row.board.blackboard;
             for (hit, template, independent) in hits {
-                let Passive { buff, lists, .. } = &mut hit.passive;
+                let Passive { buff, lists, group } = &mut hit.passive;
                 let (comes, mut grant) = if buff.is_over() {
                     (Comes::Push, Grant::push(&buff.key, source.clone()))
                 } else {
-                    let grant = Grant::new(buff, true, Holder::Enemies, source.clone());
+                    let grant = Grant::new(buff, group.as_ref(), Holder::Enemies, source.clone());
                     (Comes::Inert, grant)
                 };
                 *lists = templates.read(&[template], comes, board, &fail)?;
@@ -179,7 +181,10 @@ impl Talents {
                 Ok(passives(buffs, to, board, templates, grants, &fail)?.into())
             };
             let attack = match &active.cast {
-                ActiveCast::Buffs(buffs) => Attack::Buffs(read(buffs)?),
+                ActiveCast::Buffs(buffs) => Attack::Buffs {
+                    buffs: read(buffs)?,
+                    lasts: false,
+                },
                 ActiveCast::Action {
                     animation,
                     cap,
@@ -201,6 +206,7 @@ impl Talents {
                 interrupt_on_detach: false,
                 end_anim: false,
                 escape: Fp::from(0),
+                at_event: false,
                 after: read(&active.after)?,
             });
         }
@@ -209,7 +215,7 @@ impl Talents {
             .abilities
             .iter()
             .map(|ability| match &ability.attack {
-                Attack::Buffs(buffs) => lasting(buffs),
+                Attack::Buffs { buffs, .. } => lasting(buffs),
                 _ => Fp::from(0),
             });
         let periods: Vec<_> = periods.collect();
@@ -249,9 +255,11 @@ impl Talents {
             let range = candidate.range_id.as_deref().filter(|id| !id.is_empty());
             let prefab = match (prefab, range) {
                 (Ok(prefab), Some(_))
-                    if prefab.aura.as_ref().is_none_or(|aura| aura.tags.is_some()) =>
+                    if candidate.attack_range().is_none()
+                        && prefab.aura.as_ref().is_none_or(|aura| aura.tags.is_some()) =>
                 {
-                    return Err(fail(("rangeId".into(), "require none")));
+                    let rule = "require none, or talent_override_rangeid_flag for its mode";
+                    return Err(fail(("rangeId".into(), rule)));
                 }
                 (Ok(prefab), _) => prefab,
                 (Err(broken), _) => return Err(fail(broken.clone())),
@@ -306,15 +314,16 @@ impl Talents {
         }
         let buffs = trait_buffs(prefabs, m, parts.trait_ability.as_ref())?;
         if !buffs.is_empty() {
-            let missing = || m.reject(file, "trait", "require the data of the trait");
-            let candidate = parameters.trait_candidate.as_ref().ok_or_else(missing)?;
-            let source = candidate.board.source.to_string();
+            // Without data the board is empty (2B6D664-A4).
+            let empty = Blackboard::default();
+            let candidate = parameters.trait_candidate.as_ref();
+            let own = candidate.map(|c| (&c.board.blackboard, c.board.source.to_string()));
+            let (board, source) = own.unwrap_or((&empty, format!("{}.trait", m.character)));
             let fail = |(field, rule): Broken| m.reject(file, &format!("{source} {field}"), rule);
-            let range = candidate.range_id.as_deref();
             // With a key it is a talent, and the ability gets no data (2B6D620-58).
             for (field, value) in [
-                ("prefabKey", candidate.prefab_key.as_deref()),
-                ("rangeId", range),
+                ("prefabKey", candidate.and_then(|c| c.prefab_key.as_deref())),
+                ("rangeId", candidate.and_then(|c| c.range_id.as_deref())),
             ] {
                 if value.is_some_and(|value| !value.is_empty()) {
                     return Err(fail((
@@ -323,7 +332,7 @@ impl Talents {
                     )));
                 }
             }
-            let board = (&candidate.board.blackboard, &*source);
+            let board = (board, &*source);
             let grants = &mut talents.grants;
             let to = (Holder::Own, Comes::Own);
             let read = passives(buffs, to, board, templates, grants, &fail);
@@ -372,20 +381,16 @@ fn passives(
             own = addressed;
             &own
         } else {
-            board
+            let mut joined = board.clone();
+            joined.assign(&p.board);
+            own = joined;
+            &own
         };
-        let passive = passive(p, (holder, comes), board, templates, fail)?;
-        let grant = |buff, grouped, holder| Grant::new(buff, grouped, holder, source.to_owned());
-        let mut given = grant(&passive.buff, passive.grouped, holder);
+        let passive = passive(p, comes, board, templates, fail)?;
+        let group = passive.group.as_ref();
+        let mut given = Grant::new(&passive.buff, group, holder, source.to_owned());
         given.independent = p.buff.independent;
-        if !p.priority.is_empty() {
-            let mut sum = Fp::from(0);
-            for key in &p.priority {
-                let value = number(board, key, 0.).map_err(fail)?;
-                sum = sum + value.max(-value);
-            }
-            given = given.ranked(sum);
-        }
+        given.named = p.named.is_some();
         grants.push(given);
         created(&passive.lists, holder, source, grants);
         Ok(passive)
@@ -400,7 +405,8 @@ fn created(lists: &Lists, holder: Holder, source: &str, grants: &mut Vec<Grant>)
             Receiver::BuffOwner => holder,
             Receiver::HitSource => Holder::Enemies,
         };
-        let grant = Grant::new(&next.buff, next.grouped, holder, source.to_owned());
+        let group = next.group.as_ref();
+        let grant = Grant::new(&next.buff, group, holder, source.to_owned());
         grants.push(grant);
         created(&next.lists, holder, source, grants);
     }
@@ -434,10 +440,10 @@ fn flat(nodes: &[Node]) -> Vec<&Node> {
     found
 }
 
-/// The buff of `prefab` for `holder` with its `board` (273F160).
+/// The buff of `prefab` that `comes` so with its `board` (273F160).
 fn passive(
     prefab: &PassivePrefab,
-    (holder, comes): (Holder, Comes),
+    comes: Comes,
     board: &Blackboard,
     templates: &mut Templates<'_>,
     fail: &dyn Fn(Broken) -> LoadError,
@@ -447,14 +453,16 @@ fn passive(
         let field = format!("blackboard[{REMAINING_TIME}]");
         return Err(fail((field, "require no such entry")));
     }
-    let limited = holder == Holder::Healed;
-    // Without it a heal gives that of its own board (268CBD8-FC, 273F790-7BC), and a skill has one.
-    if limited && board.get(DURATION).is_none() {
-        let field = format!("blackboard[{DURATION}]");
-        return Err(fail((field, "require the lifetime of a buff on a heal")));
-    }
-    let lifetime = limited.then(|| number(board, DURATION, 0.));
-    let instant = prefab.instant.then_some(Ok(Fp::from(0)));
+    let lifetime = match prefab.lifetime {
+        Lifetime::Instant => Some(Fp::from(0)),
+        // A heal would give that of its own board (268CBD8-FC, 273F790-7BC), and a skill has one.
+        Lifetime::Limited if board.get(DURATION).is_none() => {
+            let field = format!("blackboard[{DURATION}]");
+            return Err(fail((field, "require the lifetime of the buff")));
+        }
+        Lifetime::Limited => Some(number(board, DURATION, 0.).map_err(fail)?),
+        Lifetime::Endless => None,
+    };
     let lists = templates.read(&[&prefab.template], comes, board, fail)?;
     if let Some(start) = lists.get(&BuffEvent::Start) {
         let field = format!("template {}.eventToActions.ON_BUFF_START", prefab.template);
@@ -471,17 +479,32 @@ fn passive(
     }
     let buff = Buff {
         key: key.clone(),
-        lifetime: lifetime.or(instant).transpose().map_err(fail)?,
+        lifetime,
         modifiers: modifiers(&prefab.buff.modifiers, board).map_err(fail)?,
         flags: prefab.buff.flags.clone(),
     };
-    if buff.is_over() && !prefab.instant {
+    if buff.is_over() && prefab.lifetime != Lifetime::Instant {
         return Err(fail(("duration".into(), LIFETIME)));
+    }
+    let mut group = buff.group();
+    if let Some(named) = &prefab.named {
+        group.key.clone_from(named);
+    }
+    if let Some(priority) = prefab.fixed {
+        group.priority = priority;
+    } else if !prefab.priority.is_empty() {
+        // 2742DEC.
+        let mut sum = Fp::from(0);
+        for key in &prefab.priority {
+            let value = number(board, key, 0.).map_err(fail)?;
+            sum = sum + value.max(-value);
+        }
+        group.priority = Group::priority(sum);
     }
     Ok(Passive {
         buff,
         lists,
-        grouped: prefab.grouped,
+        group: prefab.grouped.then_some(group),
     })
 }
 
@@ -636,15 +659,15 @@ fn verify_target(nodes: &Nodes<'_>, node: usize) -> std::result::Result<Node, Br
     Ok(Node::VerifyTarget)
 }
 
-/// The buff of a CreateBuff 31B13F0 for this `receiver`, and whether it shares its key. Not listed is
-/// what only effects, sounds and the previews read, and what native reads only under a listed field.
+/// The buff of a CreateBuff 31B13F0 for this `receiver`, and its group. Not listed is what
+/// only effects, sounds and the previews read, and what native reads only under a listed field.
 /// The triggers of the buff run nothing, for no node can have their event.
 fn new_buff(
     nodes: &Nodes<'_>,
     node: usize,
     receiver: Receiver,
     board: &Blackboard,
-) -> std::result::Result<(Buff, bool), Broken> {
+) -> std::result::Result<(Buff, Option<Group>), Broken> {
     let wants = wants! {
         "_useSpecialBuffSource": "false",
         "_buff.loadFromDB": "false",
@@ -693,15 +716,18 @@ fn new_buff(
         nodes.require(node, wants)?;
     }
     let alone = nodes.flag(node, "_buff.disableOverride")?;
+    let unique = !alone && nodes.get(node, "_buff.overrideType") == "UNIQUE";
     if !alone {
         let wants = wants! {
             "_buff.overrideKey": "null",
-            "_buff.overrideType": "\"DEFAULT\"",
             "_buff.maxStackCnt": "1",
             "_buff.priority": "-1",
             "_buff.priorityBBKeys": "[]",
         };
         nodes.require(node, wants)?;
+        if !unique {
+            nodes.require(node, wants! { "_buff.overrideType": "\"DEFAULT\"" })?;
+        }
     }
     let wants: &[Want] = match receiver {
         Receiver::BuffOwner => wants! { "_buffOwner": "\"BUFF_OWNER\"" },
@@ -743,7 +769,11 @@ fn new_buff(
             None => (kind.into(), "require INFINITY, or a lifetime"),
         });
     }
-    Ok((buff, !alone))
+    let group = Group {
+        unique,
+        ..buff.group()
+    };
+    Ok((buff, (!alone).then_some(group)))
 }
 
 /// The AttributeModifier `at` this place of a node.
@@ -1286,7 +1316,7 @@ impl<'a> Templates<'a> {
                     };
                     nodes.require(node, wants).map_err(at)?;
                 }
-                let (buff, grouped) = new_buff(nodes, node, receiver, board).map_err(at)?;
+                let (buff, group) = new_buff(nodes, node, receiver, board).map_err(at)?;
                 let field = "_buff.templateKey";
                 let next = nodes.key(node, field).map_err(at)?;
                 if names.contains(&next) {
@@ -1299,15 +1329,16 @@ impl<'a> Templates<'a> {
                 }
                 let lists = self.read(&[names, &[next]].concat(), comes, board, fail)?;
                 // It would join a group behind the buffs that its start brings (274D708, 274D7A4).
-                if grouped && lists.contains_key(&Start) {
+                if group.is_some() && lists.contains_key(&Start) {
                     let rule = "require true for a buff with a start";
                     return Err(at(("_buff.disableOverride".into(), rule)));
                 }
-                let passive = Passive {
-                    buff,
-                    lists,
-                    grouped,
-                };
+                // With a modifier it can bring others in its finish, before it leaves the group.
+                if group.as_ref().is_some_and(|group| group.unique) && !buff.modifiers.is_empty() {
+                    let rule = "require DEFAULT for a buff with modifiers";
+                    return Err(at(("_buff.overrideType".into(), rule)));
+                }
+                let passive = Passive { buff, lists, group };
                 Ok(if derived {
                     Node::CreateDerivedBuff(passive)
                 } else {

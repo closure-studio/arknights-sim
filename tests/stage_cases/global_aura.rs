@@ -278,29 +278,34 @@ fn a_global_aura_reaches_everyone_with_its_tag_as_long_as_its_operator_stays() {
     );
 }
 
-/// For a target of its own side the validator skips isTargetFree (2B25650).
+/// For a target of its own side the validator skips isTargetFree (2B25650), but not isAllyTargetFree
+/// (2B2573C).
 #[test]
-fn a_global_aura_reaches_an_invincible_ally() {
+fn a_global_aura_reaches_an_invincible_ally_and_none_that_is_free_from_allies() {
     let units = [(RANG, 1, (4, 7), 3), (SPECTER, 10, (3, 5), 1)];
     let mut b = start(&FIXTURE, &squad(&units, 3), &PREFABS);
     replay::advance_to(&mut b, 5);
     let rangers = b.operators().next().unwrap().0;
-    let free = Buff {
-        key: "free".into(),
-        lifetime: None,
-        modifiers: Vec::new(),
-        flags: vec![Flag::Invincible],
-    };
-    b.add_buff(rangers, Some(rangers), free).unwrap();
-    replay::advance_to(&mut b, 12);
-    let expected = [
-        (5, "free on 1 by 1".into()),
-        (10, format!("{AURA} on 1 by 2")),
-        (10, "ghost_t_1 on 2 by 2".into()),
-        (10, format!("{AURA} on 2 by 2")),
-        (10, format!("{TRAIT} on 2 by 2")),
-    ];
-    assert_eq!(story(&b), expected);
+    for (flag, reached) in [(Flag::Invincible, true), (Flag::AllyTargetFree, false)] {
+        let mut b = b.clone();
+        let free = Buff {
+            key: "free".into(),
+            lifetime: None,
+            modifiers: Vec::new(),
+            flags: vec![flag],
+        };
+        b.add_buff(rangers, Some(rangers), free).unwrap();
+        replay::advance_to(&mut b, 12);
+        let mut expected = vec![
+            (5, "free on 1 by 1".into()),
+            (10, format!("{AURA} on 1 by 2")),
+            (10, "ghost_t_1 on 2 by 2".into()),
+            (10, format!("{AURA} on 2 by 2")),
+            (10, format!("{TRAIT} on 2 by 2")),
+        ];
+        expected.retain(|(_, row)| reached || !row.ends_with("on 1 by 2"));
+        assert_eq!(story(&b), expected);
+    }
 }
 
 /// The detached ability no longer listens (307DE98-EA8), though the dead one is still an object.

@@ -1,4 +1,4 @@
-use super::animation::{Animations, ClipData};
+use super::animation::{Animations, ClipData, STATES};
 use super::common::CAST;
 use super::search::search;
 use super::skill::{Start, at};
@@ -15,6 +15,9 @@ use crate::stage::talent::Passive;
 use std::sync::Arc;
 
 pub(super) type Problem = (&'static str, &'static str);
+
+/// The entry of the board that the hits of an attack multiply the attack with (3018F0C).
+pub(in crate::stage) const ATK_SCALE: &str = "atk_scale";
 
 /// The speed, the arc and the lifetime of a projectile.
 pub(super) type Flight = std::result::Result<(f32, Option<Parabola>, Fp), Broken>;
@@ -50,9 +53,38 @@ pub(in crate::stage) struct Slots {
     attack: Option<Slotted>,
     /// The path ID of the trigger, and how it finds a target for the Attack slot.
     search: Option<(i64, Rules)>,
-    /// Whether the mode has an `_animatorHooker`, which replaces the animation keys the unit plays
-    /// while the mode is current (2BC4B08).
-    hooked: bool,
+    hook: std::result::Result<Hook, Problem>,
+}
+/// The keys that the `_animatorHooker` of a mode replaces while the mode is current (2BC4B08), each with
+/// what the unit plays in its place, once for each request (26F2320-98). It is empty without one.
+#[derive(Default)]
+struct Hook(Vec<[String; 2]>);
+impl Hook {
+    fn read(h: &Hierarchy<'_>, mode: &Slot<'_, '_>) -> std::result::Result<Self, Problem> {
+        let own = "_animatorHooker";
+        let rule = "require null or a SimpleUnitAnimatorHooker that only replaces keys";
+        let broken = || (own, rule);
+        let hooker = mode.value(own).and_then(|hooker| hooker[1].as_i64());
+        let id = hooker.ok_or_else(broken)?;
+        if id == 0 {
+            return Ok(Self::default());
+        }
+        let hooker = h.ids.get(&id).map(|id| &h.components[id]);
+        let hooker = hooker.filter(|c| c.name == "Torappu.Battle.SimpleUnitAnimatorHooker");
+        let hooker = &hooker.ok_or_else(broken)?.data;
+        let unset = hooker.unset(&["_excludeAnimKeys", "_disableSwitchSettings"]);
+        unset.map_err(|_| broken())?;
+        let pairs = hooker.get("_replaceAnimPairs").map_err(|_| broken())?;
+        let pairs = pairs.elements().map_err(|_| broken())?;
+        let text = |pair: &Slot<'_, '_>, name| Some(pair.value(name)?.as_str()?.to_owned());
+        let pairs = pairs.map(|p| Some([text(&p, "fromAnimKey")?, text(&p, "toAnimKey")?]));
+        Ok(Self(pairs.collect::<Option<_>>().ok_or_else(broken)?))
+    }
+    /// What it plays for `key`: that of the first pair (26B29F8-26B2A68).
+    fn play<'a>(&'a self, key: &'a str) -> &'a str {
+        let pair = self.0.iter().find(|[from, _]| from == key);
+        pair.map_or(key, |[_, to]| to)
+    }
 }
 /// The components of one kind that the modes of a unit refer to, each once.
 struct Interned<T> {
@@ -120,6 +152,10 @@ pub(super) struct Basic {
     pub(super) selector: Option<i64>,
     /// `_timeMode` FROM_ANIMATION.
     timed: bool,
+    /// As [`AbilityData::at_event`].
+    at_event: bool,
+    /// Whether the attack of a CastSkill has `_allowNoTarget` 0.
+    pub(super) aimed: bool,
 }
 /// The projectile of an ability, and what its hit does.
 #[derive(Clone, Copy)]
@@ -415,8 +451,15 @@ impl Basic {
         let itself = owner == Owner::Cast && matches!(class, Class::Heal);
         let skill = owner == Owner::Cast && !itself;
         let timed = skill && d.flags(&[("_timeMode", 1)]).is_ok();
+        let attacks = matches!(class, Class::MeleeAttack | Class::RangedAttack);
+        // Without a selector of its own a basic attack has no other target when its event comes.
+        let at_event = attacks
+            && owner == Owner::Character
+            && d.value("_selector").is_some_and(|s| s[1] != 0)
+            && d.flags(&[("_selectTargetTiming", 1)]).is_ok();
+        let aimed = skill && d.flags(&[("_allowNoTarget", 0)]).is_ok();
         // Without a target it turns nowhere (306B4D8).
-        if !skill {
+        if !skill || aimed {
             d.flags(&[("_faceToTarget", i32::from(!itself))])?;
         }
         d.flags(&[
@@ -428,13 +471,12 @@ impl Basic {
             ("_ignoreIfOwnerDead", 0),
             ("_waitForAttackEvent", i32::from(!itself)),
             ("_resetCdStrategy", 1),
-            ("_selectTargetTiming", i32::from(skill)),
+            ("_selectTargetTiming", i32::from(skill || at_event)),
             ("_interuptIfTargetDead", 0),
-            ("_allowNoTarget", i32::from(skill)),
+            ("_allowNoTarget", i32::from(skill && !aimed)),
             ("_alwaysIncludeTarget", 1),
         ])?;
         d.zeroes(&["_cooldown"])?;
-        let attacks = matches!(class, Class::MeleeAttack | Class::RangedAttack);
         // Those of the attack of a skill are read with it.
         if !(attacks && matches!(owner, Owner::Skill | Owner::Cast)) {
             no_active_buffs(d)?;
@@ -455,13 +497,13 @@ impl Basic {
         let mut escape = Fp::from(0);
         let projectile = match class {
             Class::MeleeAttack => {
-                attack(d, source, skill)?;
+                attack(d, source, owner)?;
                 shared?;
                 d.flags(&[("_damageType", 1)])?;
                 None
             }
             Class::RangedAttack => {
-                attack(d, source, skill)?;
+                attack(d, source, owner)?;
                 shared?;
                 Some(ranged(d, owner)?)
             }
@@ -517,7 +559,17 @@ impl Basic {
             projectile,
             selector,
             timed,
+            at_event,
+            aimed,
         })
+    }
+
+    /// The animation keys that it plays.
+    fn keys(&self) -> impl Iterator<Item = &str> {
+        let play = self.play.as_ref().ok().and_then(Option::as_ref);
+        let play = play.map(|play| [Some(&play.first), play.next.as_ref(), Some(&play.end)]);
+        let keys = play.into_iter().flatten().flatten();
+        keys.chain(self.end.as_ref().ok()).map(String::as_str)
     }
 
     /// What a run with a squad plays.
@@ -535,9 +587,10 @@ impl Basic {
     }
 }
 
-/// The fields that MeleeAttack and RangedAttack share. That of a `skill` may have a `_preDelay`: a cast
-/// that waits for its event never reads it (306EE8C-EEA0).
-fn attack(d: &Slot<'_, '_>, source: i32, skill: bool) -> std::result::Result<(), Problem> {
+/// The fields that MeleeAttack and RangedAttack share. That of a CastSkill may have a `_preDelay`: a
+/// cast that waits for its event never reads it (306EE8C-EEA0). Nothing gives an enemy a board, whose
+/// key would matter.
+fn attack(d: &Slot<'_, '_>, source: i32, owner: Owner) -> std::result::Result<(), Problem> {
     d.flags(&[
         ("_attackType", 1),
         ("_elementDamageType", 0),
@@ -546,7 +599,12 @@ fn attack(d: &Slot<'_, '_>, source: i32, skill: bool) -> std::result::Result<(),
         ("_useDynamicAttackType", 0),
     ])?;
     d.zeroes(&["_escapeTime", "_epDamageRatio"])?;
-    d.zeroes(if skill { &[] } else { &["_preDelay"] })?;
+    if owner != Owner::Cast {
+        d.zeroes(&["_preDelay"])?;
+    }
+    if owner != Owner::Enemy {
+        d.text("_atkScaleKey", ATK_SCALE, "require atk_scale")?;
+    }
     if d.bits("_atkScale").ok() != Some(1f32.to_bits()) {
         return Err(("_atkScale", "require 1"));
     }
@@ -559,10 +617,12 @@ fn ranged(d: &Slot<'_, '_>, owner: Owner) -> std::result::Result<Launch, Problem
         Owner::Character => {
             let known = &[
                 ("projectile_arrow", DamageType::Physical),
+                ("projectile_chr_toddi", DamageType::Physical),
+                ("projectile_chr_toddi_s1", DamageType::Physical),
                 ("projectile_crossbow", DamageType::Physical),
                 ("projectile_magic_ball", DamageType::Arts),
             ];
-            let rule = "require projectile_arrow, projectile_crossbow or projectile_magic_ball";
+            let rule = "require projectile_arrow, projectile_chr_toddi, projectile_chr_toddi_s1, projectile_crossbow or projectile_magic_ball";
             (known, rule)
         }
         Owner::Skill => {
@@ -680,6 +740,10 @@ fn common(
     buffs.elements().map_err(list)?.map(passive).collect()
 }
 
+const HOOKED: Problem = (
+    "_animatorHooker",
+    "require one that replaces no key of an ability, which a mode without it could share",
+);
 const IDLE: &str = "require no ability outside _combat and _attack; a run would not execute it";
 
 fn idle(field: &str, ability: &Ability) -> String {
@@ -745,19 +809,31 @@ impl Slots {
         if let Some(ability) = mode.general.first() {
             return Err((idle("_generalAbilities", ability), IDLE));
         }
-        let mode = &h.components[&h.ids[&mode.path_id]].data;
-        let hooker = mode.value("_animatorHooker");
+        let hook = Hook::read(h, &h.components[&h.ids[&mode.path_id]].data);
         Ok(Self {
             combat,
             attack,
             search,
-            hooked: hooker.is_none_or(|hooker| hooker[1] != 0),
+            hook,
         })
     }
 
     fn basics(&self) -> impl Iterator<Item = &Basic> {
         let used = [&self.combat, &self.attack].into_iter().flatten();
         used.map(|s| &s.basic)
+    }
+
+    /// What the unit plays while the mode is current.
+    fn keys(&self) -> impl Iterator<Item = &str> {
+        let hook = self.hook.iter();
+        let states = hook.flat_map(|hook| STATES.map(|key| hook.play(key)));
+        self.basics().flat_map(Basic::keys).chain(states)
+    }
+
+    /// Whether the mode plays each of the `keys` of abilities as it is.
+    fn keeps<'a>(&self, mut keys: impl Iterator<Item = &'a str>) -> bool {
+        let kept = |hook: &Hook| keys.all(|key| hook.play(key) == key);
+        self.hook.as_ref().is_ok_and(kept)
     }
 }
 
@@ -1074,13 +1150,13 @@ impl PrefabData {
     /// All modes as a run with a squad executes them. A run starts in mode 0 and rejects the unit
     /// if it lacks something for it; for a later mode it keeps the reason. The trigger of a mode
     /// searches within its `reach`, which an enemy may lack. `admit` judges what depends on the
-    /// unit's own settings.
+    /// unit's own settings, and returns what the hits of the `_attack` multiply the attack with.
     pub(in crate::stage) fn combat(
         &self,
         key: &str,
         character: bool,
         reach: impl Fn(usize) -> Option<Reach>,
-        admit: impl Fn(usize, &Loaded) -> Result<()>,
+        admit: impl Fn(usize, &Loaded) -> Result<Fp>,
     ) -> Result<Combat> {
         let modes = &self.graph(key)?.modes;
         let trigger = |i: usize| modes[i].trigger.as_ref().map(|t| t.path_id);
@@ -1098,9 +1174,13 @@ impl PrefabData {
         let mut triggers = Interned::default();
         let mut add = |index, graphic, slots| -> Result<Mode> {
             let mode = self.read(key, index, graphic, slots)?;
-            admit(index, &mode)?;
+            let scale = admit(index, &mode)?;
             let mut ability = |slot| AbilityId(abilities.index(slot));
-            let attack = mode.attack.map(&mut ability);
+            let scaled = |(path, mut data): (_, AbilityData)| {
+                data.attack.scale(scale);
+                (path, data)
+            };
+            let attack = mode.attack.map(scaled).map(&mut ability);
             let selector = |(path, rules)| {
                 let rule = "require a positive radius for an _attack";
                 let missing = || self.reject(key, "rangeRadius", rule);
@@ -1211,17 +1291,25 @@ impl PrefabData {
         let loaded = Loaded {
             attack: ability(&slots.attack)?,
             combat: ability(&slots.combat)?,
-            search: slots.search,
+            search: slots.search.clone(),
         };
-        if slots.hooked {
-            let field = format!("_modes[{mode}]._animatorHooker");
-            return Err(self.reject(key, &field, "require null, which keeps the animation keys"));
+        let own =
+            |(field, rule): Problem| self.reject(key, &format!("_modes[{mode}].{field}"), rule);
+        let hook = slots.hook.as_ref().map_err(|&problem| own(problem))?;
+        let common = || self.actives(key).iter().filter_map(ActivePrefab::animation);
+        if !slots.keeps(slots.basics().flat_map(Basic::keys).chain(common())) {
+            return Err(own(HOOKED));
         }
+        let plays = |key| hook.play(key);
         let silent = slots.basics().all(|b| matches!(b.play, Ok(None)));
         let problem = if silent {
-            f.animations.check_idle()
+            f.animations.check_idle(plays("Idle"))
         } else {
-            f.animations.check_replacements(f.basic)
+            // A switch of modes plays one of the next after one of the last.
+            let modes = f.modes[..=mode].iter().flatten();
+            let keys = modes.flat_map(Slots::keys).chain(common());
+            let mixes = f.animations.check_mixes(keys);
+            mixes.and_then(|()| f.animations.check_replacements(f.basic, plays))
         };
         problem.map_err(|(field, rule)| self.reject(key, field, rule))?;
         for used in [&slots.attack, &slots.combat].into_iter().flatten() {
@@ -1283,6 +1371,7 @@ impl PrefabData {
             interrupt_on_detach: basic.interrupt_on_detach,
             end_anim: basic.end.as_ref().is_ok_and(|end| !end.is_empty()),
             escape: basic.escape,
+            at_event: basic.at_event,
             after: Arc::new([]),
         })
     }
@@ -1305,9 +1394,22 @@ impl PrefabData {
         let buffs = buffs.into_iter().map(|(hit, ..)| hit).collect();
         let data = self.ability(key, graphic, skill, &attack.basic, scale, &buffs)?;
         self.check_end_key(key, skill, &attack.basic)?;
+        let f = &self.fighters[key];
+        let runs = f.modes.iter().zip(&combat.modes);
+        let runs =
+            runs.filter_map(|(slots, mode)| slots.as_ref().ok().filter(|_| mode.slots.is_ok()));
+        if runs.clone().any(|slots| !slots.keeps(attack.basic.keys())) {
+            let (field, rule) = HOOKED;
+            return Err(self.reject(key, field, rule));
+        }
+        let common = self.actives(key).iter().filter_map(ActivePrefab::animation);
+        let keys = runs.flat_map(Slots::keys).chain(common);
+        let keys = keys.chain(attack.basic.keys());
+        let mixes = f.animations.check_mixes(keys);
+        mixes.map_err(|(field, rule)| self.reject(key, field, rule))?;
         let ability = AbilityId(combat.abilities.len());
         combat.abilities.push(data);
-        Ok(match attack.start {
+        Ok(match attack.start.clone() {
             Start::Replace(search) => {
                 let trigger = search.map(|rules| {
                     combat.triggers.push(Selector { rules, reach });
@@ -1315,15 +1417,17 @@ impl PrefabData {
                 });
                 Casting::Attack(Replacement { ability, trigger })
             }
-            Start::Cast(rules) => {
+            Start::Cast { rules, aimed } => {
                 combat.strike = Some(ability);
-                Casting::Strike(rules.map(|rules| Selector { rules, reach }))
+                let selector = rules.map(|rules| Selector { rules, reach });
+                Casting::Strike { selector, aimed }
             }
         })
     }
 
-    /// Whether `mode` plays each event before its end animation at the attack time of `panel`.
-    pub(in crate::stage) fn check_end(&self, key: &str, mode: &Loaded, panel: Panel) -> Result<()> {
+    /// Whether `mode` plays each event before its end animation at the attack time of `panel`. Nothing
+    /// scales the hits of an enemy.
+    pub(in crate::stage) fn check_end(&self, key: &str, mode: &Loaded, panel: Panel) -> Result<Fp> {
         for (slot, ability) in [("_attack", &mode.attack), ("_combat", &mode.combat)] {
             if ability
                 .as_ref()
@@ -1333,7 +1437,7 @@ impl PrefabData {
                 return Err(self.reject(key, &format!("{slot}._endAnim"), rule));
             }
         }
-        Ok(())
+        Ok(Fp::from(1))
     }
 
     fn missing_bake(&self, key: &str) -> Option<LoadError> {

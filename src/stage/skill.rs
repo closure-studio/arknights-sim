@@ -96,6 +96,16 @@ type Result<T> = std::result::Result<T, Broken>;
 /// to be read, and its `independentCharacterSource`.
 pub(super) type Hits = Vec<(HitBuff, &'static str, bool)>;
 
+/// What a skill has beside its [`SkillConfig`].
+#[derive(Default)]
+pub(super) struct Beside {
+    /// The buff that follows the effect of each cast.
+    pub after: Option<Buff>,
+    /// Whether the cast of the buff lasts as long as the buff.
+    pub lasts: bool,
+    pub hits: Hits,
+}
+
 fn require(passes: bool, field: &str, rule: &'static str) -> Result<()> {
     passes.then_some(()).ok_or_else(|| (field.into(), rule))
 }
@@ -133,12 +143,8 @@ pub(super) fn modifiers(changes: &[Change], board: &Blackboard) -> Result<Vec<Mo
 pub(super) const LIFETIME: &str = "require at least 42950 raw (10 us)";
 
 impl SkillConfig {
-    /// With the buff that follows the effect of each cast, if there is one, and those that its hits put
-    /// on their targets. An error names the first field that a battle does not execute.
-    pub(super) fn read(
-        prefabs: &PrefabData,
-        skill: &SkillParameters,
-    ) -> Result<(Self, Option<Buff>, Hits)> {
+    /// An error names the first field that a battle does not execute.
+    pub(super) fn read(prefabs: &PrefabData, skill: &SkillParameters) -> Result<(Self, Beside)> {
         let active = skill.skill_type != SkillType::Passive;
         require(active, &kind(skill), "require Manual or Auto")?;
         let source = SpSource::read(skill)?;
@@ -153,7 +159,7 @@ impl SkillConfig {
         };
         let cast = prefab.cast.as_ref();
         let cast = cast.map_err(|(field, rule)| (format!("{path} {field}"), *rule))?;
-        let (mut follows, mut hits) = (None, Vec::new());
+        let mut beside = Beside::default();
         let config = Self {
             sp: SpConfig {
                 cost: skill.sp.cost,
@@ -165,11 +171,13 @@ impl SkillConfig {
             cast: match &cast.kind {
                 SkillKind::Buff {
                     enters_state,
+                    lasts,
                     buff,
                     after,
                 } => {
                     let cast = BuffCast::read(skill, *enters_state, buff)?;
-                    follows = after.as_ref().map(|after| after.with(board)).transpose()?;
+                    beside.after = after.as_ref().map(|after| after.with(board)).transpose()?;
+                    beside.lasts = *lasts;
                     SkillCast::Buff(cast)
                 }
                 SkillKind::Attack(attack) => {
@@ -191,9 +199,9 @@ impl SkillConfig {
                             }
                         };
                         let passive = Passive {
+                            group: Some(buff.group()),
                             buff,
                             lists: Lists::default(),
-                            grouped: true,
                         };
                         let hit = HitBuff {
                             passive,
@@ -201,12 +209,12 @@ impl SkillConfig {
                         };
                         Ok((hit, template, data.independent))
                     };
-                    hits = attack.buffs.iter().map(hit).collect::<Result<_>>()?;
+                    beside.hits = attack.buffs.iter().map(hit).collect::<Result<_>>()?;
                     cast
                 }
             },
         };
-        Ok((config, follows, hits))
+        Ok((config, beside))
     }
 }
 
@@ -228,6 +236,9 @@ impl Template {
         Ok(buff)
     }
 }
+
+/// The number of charges in the description, which no battle code names: SpData has its own.
+const SHOWN: &str = "cnt";
 
 /// The entry that the action Knockback reads (327A4BC).
 const FORCE: &str = "force";
@@ -280,12 +291,12 @@ impl SkillCast {
     /// That of the attack in the prefab `key`.
     fn attack(skill: &SkillParameters, key: &str, attack: &AttackSkill) -> Result<Self> {
         let board = &skill.board.blackboard;
-        let (kind_of, rule, searches) = match attack.start {
+        let (kind_of, rule, searches) = match &attack.start {
             Start::Replace(search) => {
                 let rule = "require Auto for a ReplacementSkill";
                 (SkillType::Auto, rule, Some(search.is_some()))
             }
-            Start::Cast(_) => {
+            Start::Cast { .. } => {
                 let rule = "require Manual for a CastSkill with an attack or a heal";
                 (SkillType::Manual, rule, None)
             }
@@ -309,7 +320,7 @@ impl SkillCast {
             "require 0 without a buff that lasts so long",
         )?;
         for (key, _) in board.entries() {
-            let own = ["duration", attack.scale];
+            let own = ["duration", attack.scale, SHOWN];
             let known = read(key) || own.iter().any(|k| k.eq_ignore_ascii_case(key));
             let rule = "require no other entry than those of the attack and its buffs";
             require(known, &format!("blackboard[{key}]"), rule)?;

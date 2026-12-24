@@ -128,6 +128,7 @@ mod modes;
 mod search;
 mod skill;
 mod talent;
+pub(in crate::stage) use combat::ATK_SCALE;
 use combat::FighterData;
 pub(in crate::stage) use common::{ActiveCast, ActivePrefab};
 pub(in crate::stage) use modes::Graph;
@@ -136,7 +137,7 @@ pub(in crate::stage) use skill::{
     ATTRIBUTES, AttackSkill, Broken, Change, HitPrefab, PUSH, SkillKind, SkillPrefab, Start,
     Template,
 };
-pub(in crate::stage) use talent::{ModulePart, PassivePrefab, TalentPrefab};
+pub(in crate::stage) use talent::{Lifetime, ModulePart, PassivePrefab, TalentPrefab};
 impl PrefabData {
     pub fn open(dir: &Path) -> Result<Self> {
         let mut data = Self {

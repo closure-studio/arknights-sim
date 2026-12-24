@@ -1,6 +1,6 @@
 use super::BattleController;
 use super::attack::{Aim, End};
-use crate::engine::{InstanceId, ObjectPtr};
+use crate::engine::{Flag, InstanceId, ObjectPtr};
 use crate::entity::{AbilityId, Casting, Character, Replacement, Skill};
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -16,9 +16,18 @@ impl BattleController {
 
     /// Gives the operator `id` the SP for one event, if its skill gets any for that.
     pub(super) fn gain_sp(&mut self, id: InstanceId, source: SpSource) {
+        // 27C6484.
+        if self.unit(id).has(Flag::SpRecoverStopped) {
+            return;
+        }
         if let Some(skill) = self.skill(id) {
             skill.gain(source);
         }
+    }
+
+    /// The skill of `id` has had a cast without a target.
+    pub(super) fn refund_skill(&mut self, id: InstanceId) {
+        self.skill(id).expect("its cast has ended").refund();
     }
 
     /// BasicSkill.IsAvailable 2A50878, for an operator that is on the field.
@@ -56,7 +65,7 @@ impl BattleController {
             } => {
                 self.use_skill(id);
             }
-            Casting::Buff { .. } | Casting::Strike(_) => {}
+            Casting::Buff { .. } | Casting::Strike { .. } => {}
             &Casting::Attack(by) => self.tick_attack_skill(id, by),
         }
     }
@@ -135,8 +144,9 @@ impl BattleController {
         c.unit.abilities[by.ability.0].cooldown = crate::engine::Fp::from(0);
     }
 
-    /// CastSkill.UseSkill 2A63028, by an operation (26DD0A0, 2B5FE18) or by itself. Returns whether it
-    /// casts; if not, nothing has changed.
+    /// CastSkill.UseSkill 2A63028, by an operation (26DD0A0, 2B5FE18) or by itself. Returns whether that
+    /// is done with; if not, nothing has changed. An aimed one that finds no target has still been in
+    /// SKILL and ended the attack, but it casts and costs nothing.
     pub(super) fn use_skill(&mut self, id: InstanceId) -> bool {
         // 26DD1C8, 2A53308, 2A53820.
         if !self.valid_target(id) || !self.skill_available(id) {
@@ -149,9 +159,9 @@ impl BattleController {
         if !c.unit.abilities[ability.0].ready() {
             return false;
         }
-        let (enters, selector) = match &skill.cast {
-            &Casting::Buff { enters, .. } => (enters, None),
-            Casting::Strike(selector) => (selector.is_some(), selector.clone()),
+        let (enters, selector, aimed) = match &skill.cast {
+            &Casting::Buff { enters, .. } => (enters, None, false),
+            Casting::Strike { selector, aimed } => (selector.is_some(), selector.clone(), *aimed),
             Casting::Attack(_) => unreachable!("a replacement casts by itself"),
         };
         if enters {
@@ -160,10 +170,24 @@ impl BattleController {
             let change = self.character_mut(id).enter_skill();
             self.change_state(id, change);
         }
+        let mut input = None;
+        if let Some(selector) = selector.as_ref().filter(|_| aimed) {
+            // Its trigger searches now, due or not (2A62A7C, 2B47114).
+            input = self.select(id, selector).first().copied();
+            if input.is_none() {
+                // DoCast fails (2A62CD4-D44), and SKILL goes back at once (2B747C8-F4, 2B7490C).
+                self.leave_skill(id, End::Lost);
+                return true;
+            }
+        }
         // OnAbilityStart 27652D0.
         self.finish_buffs(id);
+        if let Some(target) = input {
+            self.face_target(id, target);
+        }
+        let input = input.map(|target| ObjectPtr::new(self, target));
         let own = || Aim::Chosen(vec![ObjectPtr::new(self, id)]);
-        let aim = selector.map_or_else(own, Aim::AtEvent);
+        let aim = selector.map_or_else(own, |by| Aim::AtEvent(by, input));
         self.start_cast(id, ability, aim, false, None);
         self.commit_cast(id);
         true
@@ -200,7 +224,7 @@ impl BattleController {
 
     /// SKILL ends with its cast (2B74914).
     pub(super) fn leave_skill(&mut self, id: InstanceId, reason: End) {
-        if reason == End::Normal && self.character(id).state() == Character::SKILL {
+        if reason != End::Owner && self.character(id).state() == Character::SKILL {
             let change = self.character_mut(id).leave_skill();
             self.change_state(id, change);
         }

@@ -72,8 +72,8 @@ fn slots_of_one_component_share_an_ability_and_the_selector_sets_the_rules() {
     let rules = |i: usize| {
         let combat = &run.squad[i].combat;
         let (_, trigger) = mode(combat).attack.unwrap();
-        let s = combat.triggers[trigger.0].rules;
-        (s.blocked_first, s.ground_only, s.first)
+        let s = &combat.triggers[trigger.0].rules;
+        (s.blocked_first, s.ground_only, s.first.clone())
     };
     assert_eq!(
         [0, 1, 2].map(rules),

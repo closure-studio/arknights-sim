@@ -87,6 +87,9 @@ pub(crate) struct AbilityData {
     pub end_anim: bool,
     /// `_escapeTime`: how long after its cast an operator without a target stays in ATTACK.
     pub escape: Fp,
+    /// `_selectTargetTiming` BEFORE_SPELL_START of a basic attack: it searches again as its event
+    /// comes.
+    pub at_event: bool,
     /// What BuffAfterAffecting puts on the owner once each cast has no effect any more.
     pub after: Arc<[Passive]>,
 }
@@ -127,7 +130,11 @@ pub(crate) enum Attack {
         ends: bool,
     },
     /// An ActiveBuffAbility puts these on its owner, one update after the cast and one before its end.
-    Buffs(Arc<[Passive]>),
+    /// With `_waitForCasting` the cast `lasts` as long as the longest of them (303C8C8, 303CB90).
+    Buffs {
+        buffs: Arc<[Passive]>,
+        lasts: bool,
+    },
     Sequence(Sequence),
 }
 /// A clip at the speed the ability plays it.
@@ -176,28 +183,35 @@ fn capped(scale: f32, cap: f32) -> f32 {
 impl Attack {
     /// PassiveAttachmentAbility.DoAttach 3094A78, for buffs whose validator takes only allies: they
     /// come with every heal.
-    pub fn attach<'a>(&'a mut self, buffs: &Arc<[HitBuff]>) {
+    pub fn attach(&mut self, buffs: &Arc<[HitBuff]>) {
+        for content in self.contents() {
+            if content.damage == DamageType::Heal {
+                content.buffs = buffs.clone();
+            }
+        }
+    }
+    /// Its hits multiply the attack with `scale`.
+    pub fn scale(&mut self, scale: Fp) {
+        self.contents().for_each(|content| content.scale = scale);
+    }
+    fn contents<'a>(&'a mut self) -> impl Iterator<Item = &'a mut Content> {
         let hit = |clip: &'a mut Clip| match &mut clip.hit {
             Some(Hit::Shot(shot)) => Some(&mut shot.content),
             Some(Hit::Strike(content)) => Some(content),
             Some(Hit::Buffs(_)) | None => None,
         };
         let contents = match self {
-            Self::NoClip | Self::Buffs(_) | Self::Sequence(_) => [None, None],
+            Self::NoClip | Self::Buffs { .. } | Self::Sequence(_) => [None, None],
             Self::Instant(content) => [Some(content), None],
             Self::Own { clip, .. } => [hit(clip), None],
             Self::NoPre { first, next, .. } => [hit(first), hit(next)],
         };
-        for content in contents.into_iter().flatten() {
-            if content.damage == DamageType::Heal {
-                content.buffs = buffs.clone();
-            }
-        }
+        contents.into_iter().flatten()
     }
     /// Whether the spell waits for no event.
     pub fn instant(&self) -> bool {
         match self {
-            Self::Instant(_) | Self::Buffs(_) => true,
+            Self::Instant(_) | Self::Buffs { .. } => true,
             Self::Own { instant, .. } => *instant,
             Self::NoClip | Self::NoPre { .. } | Self::Sequence(_) => false,
         }
@@ -279,11 +293,14 @@ impl Attack {
                     motions: Some([play(first), play(next)]),
                 }
             }
-            Self::Buffs(buffs) => Playback {
-                period: lasting(buffs),
-                duration: Fp::from(0),
-                motions: None,
-            },
+            Self::Buffs { buffs, lasts } => {
+                let period = lasting(buffs);
+                Playback {
+                    period,
+                    duration: if *lasts { period } else { Fp::from(0) },
+                    motions: None,
+                }
+            }
             Self::Sequence(sequence) => Playback {
                 period: sequence.period,
                 duration: Fp::from(0),
@@ -307,6 +324,7 @@ pub(crate) struct Ability {
     pub interrupt_on_detach: bool,
     pub end_anim: bool,
     pub escape: Fp,
+    pub at_event: bool,
     pub cooldown: Fp,
     pub cast: Option<Cast>,
     /// Whether its `_OnReceiveEvent` waits in the unit's `onceEventsMap`. A cast registers it
@@ -368,6 +386,7 @@ impl Ability {
             interrupt_on_detach: data.interrupt_on_detach,
             end_anim: data.end_anim,
             escape: data.escape,
+            at_event: data.at_event,
             cooldown: Fp::from(0),
             cast: None,
             listening: false,
@@ -379,8 +398,8 @@ impl Ability {
     /// Ability.get_isAffecting. The timer of an ActiveBuffAbility is what is left of its effect
     /// (303B484).
     pub fn affects(&self) -> bool {
-        let lasts = matches!(self.attack, Attack::Buffs(_)) && !self.cooldown.near(Fp::from(0));
-        self.cast.is_some() || lasts
+        let buffs = matches!(self.attack, Attack::Buffs { .. });
+        self.cast.is_some() || buffs && !self.cooldown.near(Fp::from(0))
     }
     /// DoAttach 306B1A8 resets the timer to zero with the current period (268AEE0), which
     /// ResetButKeepPastTime then keeps, and OnAttached 2687904 updates the playback.
@@ -391,7 +410,7 @@ impl Ability {
     /// AbstractAnimatedAbility.OnAttackTimeChanged 306ADD0, casting or not, with
     /// PeriodicTimer.ResetButKeepProgress 3E6EDCC. Only `_timeMode` FROM_ATTACK_SPEED hears of it.
     pub fn retime(&mut self, panel: Panel) {
-        if let Attack::Buffs(_) | Attack::Sequence(_) | Attack::Own { timed: true, .. } =
+        if let Attack::Buffs { .. } | Attack::Sequence(_) | Attack::Own { timed: true, .. } =
             self.attack
         {
             return;
@@ -451,6 +470,8 @@ pub(crate) enum Order {
     FlyerThenHatred,
     /// The highest defence, then the highest hatred (2B04DF8).
     DefenceThenHatred,
+    /// The highest mass level, then the highest hatred (2B08048).
+    MassThenHatred,
     /// The lowest share of its HP, and no one at full HP.
     LowestHpRatio,
     /// DEFAULT: the one that was made first (2B03E4C), which is the order of the UIDs.
@@ -461,18 +482,22 @@ impl Order {
     pub fn gap(self) -> Fp {
         match self {
             Self::Hatred | Self::FlyerThenHatred => Fp::from_float(0.1),
-            Self::DefenceThenHatred | Self::LowestHpRatio | Self::Oldest => Fp::EN3,
+            Self::DefenceThenHatred | Self::MassThenHatred | Self::LowestHpRatio | Self::Oldest => {
+                Fp::EN3
+            }
         }
     }
 }
 /// `_secondaryFilter` of SecondaryFilterAdvancedSelector: whoever passes it comes before the others,
 /// whatever the order (2B19B58).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Preference {
     /// FLY_FIRST.
     Flyer,
     /// RANGED_APPLYWAY_FIRST.
     Ranged,
+    /// SPECIFIED_FILTER_TAG: `_filterTag` is one of the tags of the enemy.
+    Tagged(Arc<str>),
 }
 /// How many targets a search takes at most (AdvancedSelector.get_maxTargetNum 2AB6D28).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -484,7 +509,7 @@ pub(crate) enum Limit {
     Blocks,
 }
 /// What the exported selector itself says about its targets.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Rules {
     /// BlockedOrAdvancedSelector takes the blocked list before it searches (2AC5EC0).
     pub blocked_first: bool,

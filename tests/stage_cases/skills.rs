@@ -300,7 +300,7 @@ fn a_prefab_that_no_battle_executes_is_refused_by_its_field() {
         (ACTIVE, own("attributes.abnormalFlags"), json!([0])),
         // Two flags are no null reference.
         (ACTIVE, own("attributes.abnormalFlags"), json!([11, 0])),
-        (ACTIVE, format!("{first}.attributeType"), json!(20)),
+        (ACTIVE, format!("{first}.attributeType"), json!(23)),
         (
             ACTIVE,
             format!("{first}.fetchBaseValueFromSourceEntity"),

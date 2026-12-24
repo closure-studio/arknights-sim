@@ -292,10 +292,7 @@ fn run_admission_rejects_an_unlocked_talent_that_no_run_executes() {
         (
             HMAU,
             [(0, 1), (1, 1)],
-            Some(
-                "char_226_hmau.talents[0].candidates[0] \
-                 PassiveBuffAbility._buffs[0].blackboard: require",
-            ),
+            Some("char_226_hmau.talents[0].candidates[0] template hmau_t_1"),
         ),
         (RANG, [(0, 29), (0, 30)], None),
         ("char_501_durin", [(0, 29), (0, 30)], None),
@@ -358,7 +355,7 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
         serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
     };
     let (table, skills) = (read(CHARS), read(SKILLS));
-    let cases: [(&str, &[&str]); 14] = [
+    let cases: [(&str, &[&str]); 16] = [
         (CROISSANT, &[""; 4]),
         (RANG, &[""; 2]),
         (SPOT, &[""; 3]),
@@ -380,6 +377,24 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
         ("char_209_ardign", &[""; 3]),
         (PLUME, &[""; 3]),
         ("char_211_adnach", &[""; 3]),
+        (
+            "char_363_toddi",
+            &[
+                "",
+                "talents[0].candidates[2] template filtertag_enhance",
+                "skchr_toddi_1 Torappu.Battle.Abilities.AbilityParallelGroup",
+                "skchr_toddi_2",
+            ],
+        ),
+        (
+            "char_464_cement",
+            &[
+                "char_464_cement._traitAbility Torappu.Battle.Abilities.AbilityParallelGroup",
+                "char_464_cement._traitAbility Torappu.Battle.Abilities.AbilityParallelGroup",
+                "skchr_cement_1 level 7 spData.maxChargeTime",
+                "skchr_cement_2",
+            ],
+        ),
         (
             "char_402_tuye",
             &[
@@ -745,7 +760,7 @@ fn a_selector_or_trigger_field_without_a_model_is_refused_by_name() {
         (SPOT, BLOCKED, "_limitedMaxTargetNumToBlockedCnt", json!(1)),
         (SPOT, BLOCKED, "_allowZeroBlockCntLimit", json!(1)),
         (SPOT, BOX, "_useBlackboardRangeId", json!(1)),
-        (RANG, SECONDARY, "_secondaryFilter", json!(2)),
+        (RANG, SECONDARY, "_secondaryFilter", json!(3)),
         (
             RANG,
             SECONDARY,

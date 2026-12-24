@@ -173,15 +173,16 @@ fn the_buff_of_a_push_takes_a_uid_and_does_not_stay() {
         let mut b = b.clone();
         let before = b.unit(id).buffs.uids();
         let from = b.trace().unwrap().len();
+        let buff = Buff {
+            key: "push".into(),
+            lifetime: Some(Fp::from(0)),
+            modifiers: vec![],
+            flags: vec![],
+        };
         let push = Passive {
-            buff: Buff {
-                key: "push".into(),
-                lifetime: Some(Fp::from(0)),
-                modifiers: vec![],
-                flags: vec![],
-            },
+            group: Some(buff.group()),
+            buff,
             lists: std::sync::Arc::new([(BuffEvent::Start, nodes)].into()),
-            grouped: true,
         };
         let uid = b.new_buff(id, Some(spot), push.clone());
         assert_eq!(b.new_buff(id, None, push), uid + 1);

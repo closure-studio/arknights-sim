@@ -89,8 +89,9 @@ impl Panel {
             Fp::from(-1)
         }
     }
+    /// 27B43A4, 2700408.
     pub(crate) fn block(self) -> i32 {
-        Fp::from_raw(self.0[Self::BLOCK]).as_int()
+        Fp::from_raw(self.0[Self::BLOCK]).round().as_int()
     }
     pub(crate) fn cost(&self) -> i32 {
         Fp::from_raw(self.0[Self::COST]).as_int()
@@ -268,19 +269,22 @@ impl Unit {
     }
     /// Puts the buff of a talent on its unit. In Entity.Init 27BCA6C, which writes the HP only after
     /// the last one (27BD0E8), those are the HP of its modified maximum: a unit with full HP keeps
-    /// them full here, which is at least 1. In a switch of modes it changes no attribute
-    /// (`PassivePrefab::passive`). So neither is an attempt to leave it none. Loading lets none of these
-    /// buffs have nodes for its start.
+    /// them full here, which is at least 1. So none is an attempt to leave it none. Loading lets none of
+    /// these buffs have nodes for its start.
     pub fn mount(&mut self, uid: u32, passive: Passive) {
         self.buffs.list(uid, passive);
-        let Started::Lasts(change) = self.buffs.started(uid) else {
-            unreachable!("only an instant buff is over with its start");
+        let mut next = match self.buffs.started(uid) {
+            Started::Lasts(change) => Some(change),
+            Started::Over | Started::Gone => None,
         };
-        for slot in change.slots {
-            if let Some(hp) = self.update(slot) {
-                self.set_hp(hp, false);
-                self.retime_recovery();
+        while let Some(change) = next {
+            for slot in change.slots {
+                if let Some(hp) = self.update(slot) {
+                    self.set_hp(hp, false);
+                    self.retime_recovery();
+                }
             }
+            next = self.buffs.displace();
         }
     }
     /// The buffs that end here, for a unit whose state machine has stopped. Its HP stays (27BD378),
@@ -293,12 +297,17 @@ impl Unit {
     }
     /// Attributes.GetAbnormalFlag 2700480: an immunity hides the flag, and its buff stays.
     pub fn has(&self, flag: Flag) -> bool {
-        let immune = flag == Flag::Stunned && self.stun_immune;
-        !immune && self.buffs.iter().any(|buff| buff.flags.contains(&flag))
+        let given = |flag| self.buffs.iter().any(|buff| buff.flags.contains(&flag));
+        let immune = || self.stun_immune || given(Flag::StunImmune);
+        given(flag) && !(flag == Flag::Stunned && immune())
     }
     /// Entity.isStunned 27B1394.
     pub fn stunned(&self) -> bool {
         self.has(Flag::Stunned)
+    }
+    /// Entity.canUseAtkOrCbt 27B167C.
+    pub fn can_attack(&self) -> bool {
+        !self.stunned() && !self.has(Flag::ForceDisarmed)
     }
     /// Whether it holds no enemy: Character.OnTick 2B68DA4-B8, SearchBlockee 2BB1640-64.
     pub fn blocks_none(&self) -> bool {
@@ -510,14 +519,14 @@ impl Unit {
         }
     }
     /// The attack, if its ability is ready, with its trigger if that searches now. It does not
-    /// while it is not due (2B47110-18), nor for a stunned unit, which leaves it alone (2B67A04,
-    /// 2B9DF58).
+    /// while it is not due (2B47110-18), nor for a unit that cannot attack, which leaves it alone
+    /// (2B67A04, 2B9DF58).
     pub fn poll_attack(&mut self, frame: u32) -> Option<(AbilityId, Option<TriggerId>)> {
         let (ability, trigger) = self.attack()?;
         if !self.abilities[ability.0].ready() {
             return None;
         }
-        let searches = !self.stunned() && self.triggers[trigger.0].due(frame);
+        let searches = self.can_attack() && self.triggers[trigger.0].due(frame);
         Some((ability, searches.then_some(trigger)))
     }
     /// Entity.baseForceLevel 27B4A7C.
@@ -542,7 +551,9 @@ impl Unit {
 pub(crate) struct Character {
     pub unit: Unit,
     pub card: usize,
-    /// Its hatred without taunt, fixed when it is built.
+    /// The time it was built (Character +3B8).
+    pub built_at: Fp,
+    /// Its hatred without taunt, as of when it was built or its taunt level last changed.
     pub built_hatred: Fp,
     pub tile: crate::stage::GridPosition,
     pub direction: u8,
@@ -554,7 +565,8 @@ pub(crate) struct Character {
     /// The buffs that the talents below its current mode have put on it and then on others, and those
     /// of its global aura, each with the index of its talent (Ability +78, AuraAbility +180,
     /// GlobalAuraAbility +178) and the unit that has it. One that is gone with its unit stays listed,
-    /// as natively, and is left alone.
+    /// as natively, and is left alone. A unit that an aura has met while it was `AllyTargetFree` is
+    /// listed with the UID 0, which no buff has.
     pub granted: Vec<(usize, ObjectPtr, BuffId)>,
     pub search_in: u8,
     /// The side it blocks (blockSideMask 2B5C934), whichever it attacks. `None` on a tile where it
@@ -595,7 +607,7 @@ impl Character {
     pub(crate) const BORN: i32 = 7;
 
     /// Character.UpdateHatred 2B65E74, constants 2B6FD9C-CC: a later one has more, and each taunt
-    /// level outweighs that. `count` is how many were built in this frame up to this one.
+    /// level outweighs that. `count` is how many have been built in this frame so far.
     pub fn built_hatred(count: i32, time: Fp) -> Fp {
         (Fp::from(count) + time * Fp::from(1000)).clamp(Fp::from(0), Self::TAUNT_GAP)
     }
@@ -605,7 +617,8 @@ impl Character {
     }
 
     /// The state poll. BORN ends in STUN when the flag is set (2B71154); clearing leads to IDLE. So
-    /// does the flag in SKILL (2B743B0, 2B74538), and the next poll goes on to STUN.
+    /// does the flag in SKILL (2B743B0, 2B74538), and the next poll goes on to STUN. ATTACK leads there
+    /// without it, if the operator cannot attack any more (2B738C8).
     pub fn tick(&mut self, dt: Fp) -> Option<(i32, i32)> {
         let from = self.state();
         if !self.located() {
@@ -614,6 +627,7 @@ impl Character {
         match (self.unit.stunned(), self.action) {
             (true, Action::Skill) | (false, Action::Stun) => self.idle(),
             (true, _) => self.action = Action::Stun,
+            (false, Action::Attack) if !self.unit.can_attack() => self.idle(),
             (false, _) => {}
         }
         let to = self.state();

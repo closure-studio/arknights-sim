@@ -1,11 +1,13 @@
 use super::assembly::{AssembledMode, Assembly};
+use super::blackboard::BlackboardValue;
 use super::grant::{Grant, Grants};
 use super::parameters::{
     Attributes, CharacterRow, HIT_RATE_RULE, HIT_RATES, KeyFrames, MemberTables, add, fp_value,
     keyframes, write,
 };
+use super::prefab::ATK_SCALE;
 use super::read::{Field, Result, json, unsupported};
-use super::skill::Hits;
+use super::skill::Beside;
 use super::talent::{ActiveTalent, Passive, Talents, Templates};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
 use crate::engine::{Fp, Panel};
@@ -175,17 +177,33 @@ fn interpolate(frames: &KeyFrames<Attributes>, level: i32) -> Attributes {
     std::array::from_fn(|slot| write(slot, lo[slot] + (hi[slot] - lo[slot]) * t))
 }
 
-/// A run executes only a mode whose slots receive nothing.
-fn check_slots(m: &Member, modes: &[AssembledMode<'_>], index: usize, file: &Path) -> Result<()> {
+/// What the hits of the `_attack` of a mode multiply the attack with. A run executes only a mode whose
+/// slots receive no more than that.
+fn attack_scale(m: &Member, modes: &[AssembledMode<'_>], index: usize, file: &Path) -> Result<Fp> {
     let mode = &modes[index];
+    // Of the classes that a slot may hold, the heals read another key.
+    let scales = mode.definition.attack.as_ref().is_some_and(|own| {
+        let same = |mode: &&AssembledMode<'_>| mode.definition.attack.as_ref() == Some(own);
+        own.class.ends_with("Attack") && modes.iter().filter(same).count() == 1
+    });
+    let mut scale = Fp::from(1);
     for (slot, parameters) in [("_combat", &mode.combat), ("_attack", &mode.attack)] {
-        if let Some(p) = parameters.iter().flat_map(|p| &p.received).next() {
-            let (unit, key, source) = (&m.character, &p.key, &p.source);
-            let field = format!("{unit}._modes[{index}].{slot}[{key}] from {source}");
-            return Err(m.reject(file, &field, "require an empty blackboard"));
+        for p in parameters.iter().flat_map(|p| &p.received) {
+            let fail = |rule| {
+                let (unit, key, source) = (&m.character, &p.key, &p.source);
+                let field = format!("{unit}._modes[{index}].{slot}[{key}] from {source}");
+                Err(m.reject(file, &field, rule))
+            };
+            if !(scales && slot == "_attack" && p.key.eq_ignore_ascii_case(ATK_SCALE)) {
+                return fail("require only atk_scale, for an attack that no other mode has");
+            }
+            scale = match p.value {
+                BlackboardValue::Number(n) if (0. ..2147483648.).contains(&n) => Fp::from_float(n),
+                _ => return fail("require a nonnegative number within FP range"),
+            };
         }
     }
-    Ok(())
+    Ok(scale)
 }
 
 // Both interpolations round integer attributes before the addition.
@@ -210,13 +228,13 @@ fn executes(m: &Member, combat: &Combat, mode: usize, user: &str, file: &Path) -
     Err(m.reject(file, &field, "require a mode that a run executes"))
 }
 
-/// `cast` as the member casts it in a battle, with the nodes of its own buff, the buff that comes
-/// `after` it and those of its `hits`: its mode is one of `combat`, to which its attack is added.
-/// `reach` finds the range of the member without a range of its own.
+/// `cast` as the member casts it in a battle, with the nodes of its own buff and what is `beside` it:
+/// its mode is one of `combat`, to which its attack is added. `reach` finds the range of the member
+/// without a range of its own.
 fn casting(
     m: &Member,
     cast: SkillCast,
-    (lists, (after, hits)): (Lists, (Option<Buff>, Hits)),
+    (lists, beside): (Lists, Beside),
     p: &PrefabData,
     reach: impl Fn(Option<&str>) -> Result<Reach>,
     combat: &mut Combat,
@@ -227,18 +245,22 @@ fn casting(
             if let Some(mode) = config.mode {
                 executes(m, combat, mode, "skill", file)?;
             }
-            let passive = |buff, lists| Passive {
+            let passive = |buff: Buff, lists| Passive {
+                group: Some(buff.group()),
                 buff,
                 lists,
-                grouped: true,
             };
-            let after = after.map(|buff| passive(buff, Lists::default()));
+            let after = beside.after.map(|buff| passive(buff, Lists::default()));
             combat.strike = Some(AbilityId(combat.abilities.len()));
             combat.abilities.push(AbilityData {
-                attack: Attack::Buffs([passive(config.buff, lists)].into()),
+                attack: Attack::Buffs {
+                    buffs: [passive(config.buff, lists)].into(),
+                    lasts: beside.lasts,
+                },
                 interrupt_on_detach: false,
                 end_anim: false,
                 escape: Fp::from(0),
+                at_event: false,
                 after: after.into_iter().collect(),
             });
             Ok(Casting::Buff {
@@ -252,7 +274,7 @@ fn casting(
             range_id,
         } => {
             let reach = reach(range_id.as_deref())?;
-            p.skill_attack(&m.character, &prefab, scale, hits, reach, combat)
+            p.skill_attack(&m.character, &prefab, scale, beside.hits, reach, combat)
         }
     }
 }
@@ -282,13 +304,14 @@ fn operator(
         ("CASTER", "corecaster")
             | ("MEDIC", "physician")
             | ("PIONEER", "charger")
-            | ("SNIPER", "fastshot")
-            | ("TANK", "guardian" | "protector")
+            | ("SNIPER", "fastshot" | "siegesniper")
+            | ("SPECIAL", "dollkeeper")
+            | ("TANK", "duelist" | "guardian" | "protector")
             | ("WARRIOR", "centurion" | "fearless")
     ) {
         return Err(fail(
             "profession",
-            "require centurion, charger, corecaster, fastshot, fearless, guardian, physician or protector",
+            "require centurion, charger, corecaster, dollkeeper, duelist, fastshot, fearless, guardian, physician, protector or siegesniper",
         ));
     }
     let a = attributes_at(m, &row, battle_phases);
@@ -305,7 +328,7 @@ fn operator(
         .range_id
         .ok_or_else(|| fail("rangeId", "require a range key"))?;
     let prefabs = row.prefabs;
-    let (mut unit, mut given) = Assembly::member(p, m, row.parameters, prefabs.talent.as_ref());
+    let (mut unit, mut beside) = Assembly::member(p, m, row.parameters, prefabs.talent.as_ref());
     unit.unresolved.drain(..).try_for_each(Err)?;
     if m.favor < 0 {
         return Err(fail("favor", "require nonnegative trust points"));
@@ -321,13 +344,13 @@ fn operator(
         &m.character,
         true,
         |mode| Some(reaches[mode].clone()),
-        |mode, _: &_| check_slots(m, &unit.modes, mode, file),
+        |mode, _: &_| attack_scale(m, &unit.modes, mode, file),
     )?;
     let reached = |id: &str| reach(Some(id));
     let talents = Talents::read(
         p,
         m,
-        (&unit, &mut given, &prefabs),
+        (&unit, &mut beside, &prefabs),
         combat.abilities.len(),
         reached,
         templates,
@@ -345,8 +368,8 @@ fn operator(
     let skill = unit.skill.map(|SkillConfig { sp, cast }| {
         let slot = Panel::SP_RECOVERY_PER_SEC;
         panel.0[slot] = Panel::clamp(slot, sp.rate()).raw_value();
-        let given = (talents.cast, given);
-        let cast = casting(m, cast, given, p, reach, &mut combat, file)?;
+        let beside = (talents.cast, beside);
+        let cast = casting(m, cast, beside, p, reach, &mut combat, file)?;
         Ok(Skill::new(sp, cast, &panel))
     });
     let skill = skill.transpose()?;
@@ -442,7 +465,7 @@ fn request(
             Some(Skill { cast, .. }) if match cast {
                 Casting::Buff { automatic, .. } => !automatic,
                 Casting::Attack(_) => false,
-                Casting::Strike(_) => true,
+                Casting::Strike { .. } => true,
             }
         ) =>
         {

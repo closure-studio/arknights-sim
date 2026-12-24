@@ -30,8 +30,13 @@ pub(crate) enum Casting {
     /// One of the abilities of the unit.
     Attack(Replacement),
     /// CastSkill with [`Unit::strike`], which enters SKILL and whose targets this finds when its event
-    /// comes. `None` is a SelfSelector: it strikes its own unit, beside whatever that does.
-    Strike(Option<Selector>),
+    /// comes. Without a `selector` it strikes its own unit, beside whatever that does.
+    Strike {
+        selector: Option<Selector>,
+        /// Whether it starts only on a target that the selector finds first, and gives the SP back if
+        /// its event finds none any more.
+        aimed: bool,
+    },
 }
 
 impl Skill {
@@ -77,7 +82,8 @@ impl Skill {
     pub fn stop(&mut self) {
         self.stopped = !self.config.recovers_during_effect;
     }
-    /// ReplacementSkill._RecoverSp 2A705EC, which no flag stops: the whole cost is the maximum.
+    /// ReplacementSkill._RecoverSp 2A705EC and CastSkill._RecoverSp 2A62E94, which no flag stops (`force`,
+    /// 27C270C): the whole cost is the maximum.
     pub fn refund(&mut self) {
         self.sp = self.cost();
     }
@@ -91,7 +97,7 @@ impl Skill {
     pub fn ability(&self, unit: &Unit) -> AbilityId {
         match self.cast {
             Casting::Attack(by) => by.ability,
-            Casting::Buff { .. } | Casting::Strike(_) => {
+            Casting::Buff { .. } | Casting::Strike { .. } => {
                 unit.strike.expect("loaded with its skill")
             }
         }

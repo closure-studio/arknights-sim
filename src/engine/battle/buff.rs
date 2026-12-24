@@ -1,6 +1,6 @@
 use super::BattleController;
-use crate::engine::{Buff, Fp, InstanceId, ObjectPtr, Panel};
-use crate::entity::{BuffEvent, Change, Lists, Reach, Started, Unit};
+use crate::engine::{Buff, Flag, Fp, InstanceId, ObjectPtr, Panel};
+use crate::entity::{BuffEvent, Change, Character, Lists, Reach, Started, Unit};
 use crate::stage::{ActiveTalent, Among, Aura, Passive, Run};
 use crate::trace::{Event, token};
 use std::fmt;
@@ -173,10 +173,9 @@ impl BattleController {
     }
 
     /// GlobalAuraAbility.VerityTarget 307F5E4 with a FilterGroupTagTargetValidator 2B4E5F0. For a
-    /// target of its own side that skips isTargetFree (2B25650), and no flag that a run knows makes
-    /// an ally free (2B2573C).
+    /// target of its own side that skips isTargetFree (2B25650), but not isAllyTargetFree (2B2573C).
     fn tagged(&self, run: &Run, id: InstanceId, tags: &[String]) -> bool {
-        if self.is_enemy(id) || !self.valid_target(id) {
+        if self.is_enemy(id) || !self.valid_target(id) || self.unit(id).has(Flag::AllyTargetFree) {
             return false;
         }
         let operator = &run.squad[self.character(id).card];
@@ -256,7 +255,17 @@ impl BattleController {
             let entered: Vec<_> = ids.filter(enters).collect();
             for target in entered {
                 self.trig_or_queue_fixed_entity_event(target, |battle, target| {
-                    battle.grant(owner, talent, aura, target);
+                    if battle.unit(target).has(Flag::AllyTargetFree) {
+                        // The contact begins only once, so nothing asks again.
+                        let met = (
+                            talent,
+                            ObjectPtr::new(battle, target),
+                            BuffId { target, uid: 0 },
+                        );
+                        battle.character_mut(owner).granted.push(met);
+                    } else {
+                        battle.grant(owner, talent, aura, target);
+                    }
                 });
             }
         }
@@ -327,9 +336,9 @@ impl BattleController {
         lists: Lists,
     ) -> u32 {
         let passive = Passive {
+            group: Some(buff.group()),
             buff,
             lists,
-            grouped: true,
         };
         self.new_buff(target, source, passive)
     }
@@ -360,7 +369,12 @@ impl BattleController {
         self.unit_mut(target).buffs.list(uid, passive);
         self.run_own(BuffEvent::Start, &lists, (target, uid), source);
         match self.unit_mut(target).buffs.started(uid) {
-            Started::Lasts(change) => self.retouch(target, change, Some(on)),
+            Started::Lasts(change) => {
+                self.retouch(target, change, Some(on));
+                while let Some(change) = self.unit_mut(target).buffs.displace() {
+                    self.retouch(target, change, None);
+                }
+            }
             Started::Over => {
                 self.end_derived(target, uid);
                 self.run_own(BuffEvent::Finish, &lists, (target, uid), source);
@@ -391,7 +405,17 @@ impl BattleController {
     fn retouch(&mut self, id: InstanceId, change: Change, mut on: Option<Event>) {
         let mut before = self.unit(id).hp;
         for slot in change.slots {
-            let Some(hp) = self.unit_mut(id).update(slot) else {
+            let hp = self.unit_mut(id).update(slot);
+            if slot == Panel::TAUNT && !self.is_enemy(id) {
+                // Whatever the new level is (2B6A628, 2B6A6BC).
+                let count = self.running_game().player.built;
+                let character = self.character_mut(id);
+                character.built_hatred = Character::built_hatred(count, character.built_at);
+            }
+            if slot == Panel::BLOCK && !self.is_enemy(id) {
+                self.release_excess(id);
+            }
+            let Some(hp) = hp else {
                 continue;
             };
             let lethal = self.unit(id).has_hp() && hp.at_most(Fp::from(0));

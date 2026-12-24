@@ -33,13 +33,22 @@ fn ability(attack: Attack, after: &[&str]) -> AbilityData {
         interrupt_on_detach: false,
         end_anim: false,
         escape: Fp::from(0),
+        at_event: false,
         after: after.iter().map(|key| plain(key)).collect(),
     }
 }
 
 /// An ActiveBuffAbility.
 fn gives(key: &str) -> AbilityData {
-    ability(Attack::Buffs([plain(key)].into()), &[])
+    buffs(plain(key), &[])
+}
+
+fn buffs(passive: Passive, after: &[&str]) -> AbilityData {
+    let attack = Attack::Buffs {
+        buffs: [passive].into(),
+        lasts: false,
+    };
+    ability(attack, after)
 }
 
 /// An AnimatedActionToOwnerAbility with a clip of 1 s, and its event so late or without the wait for it.
@@ -62,7 +71,7 @@ fn acts(key: &str, event: Option<f32>, after: &[&str]) -> AbilityData {
 /// The group of `children`, which stand from `first` on.
 fn group(first: usize, children: &[AbilityData], always_next: bool) -> AbilityData {
     let periods = children.iter().map(|child| match &child.attack {
-        Attack::Buffs(buffs) => lasting(buffs),
+        Attack::Buffs { buffs, .. } => lasting(buffs),
         _ => Fp::from(0),
     });
     let sequence = Sequence {
@@ -461,7 +470,7 @@ fn a_group_that_starts_again_renews_the_timers_of_its_children() {
     short.buff.lifetime = Some(Fp::from_float(0.5));
     let children = vec![
         acts("first", None, &[]),
-        ability(Attack::Buffs([short].into()), &["after"]),
+        buffs(short, &["after"]),
         acts("last", None, &[]),
     ];
     let (b, id, first) = with_group(children, true, vec![]);
@@ -654,7 +663,7 @@ fn derived_buffs_end_with_their_parent_and_alone() {
     let (mut b, id, _) = with_group(stand(), true, vec![]);
     let nested = |key: &str, finish: &str| {
         let mut nested = passive(key, BuffEvent::Finish, vec![create(finish)]);
-        nested.grouped = false;
+        nested.group = None;
         nested
     };
     let start = vec![
@@ -754,7 +763,7 @@ fn a_clear_ends_each_buff_that_is_not_kept() {
     let own: Vec<_> = b.unit(id).buffs.uids();
     for key in ["a", "keep", "b"] {
         let mut listed = passive(key, BuffEvent::Finish, vec![create(&format!("{key} ends"))]);
-        listed.grouped = false;
+        listed.group = None;
         b.new_buff(id, None, listed);
     }
     let kept: Arc<[String]> = Arc::new(["keep".to_owned()]);
@@ -1007,7 +1016,7 @@ fn a_branch_follows_the_mode_of_its_moment() {
 fn a_buff_after_an_ability_waits_for_its_effect() {
     let mut short = plain("short");
     short.buff.lifetime = Some(Fp::from(1));
-    let child = ability(Attack::Buffs([short].into()), &["after"]);
+    let child = buffs(short, &["after"]);
     let (mut b, id, first) = with_group(vec![child], true, vec![]);
     assert!(b.cast_directly(id, AbilityId(first), true, None));
     let rows = rows_of(&mut b, id, |b| run_for(b, 60));

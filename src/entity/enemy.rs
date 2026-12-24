@@ -6,6 +6,7 @@ use crate::engine::{Flag, Fp, LegacyRandom};
 use crate::math::{Vec2, is_zero, norm, store, within};
 use crate::stage::map::{EIGHT, TileMap};
 use crate::stage::{GridPosition, Stage};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnemyState {
@@ -56,6 +57,8 @@ pub struct Enemy {
     pub(crate) ground: bool,
     /// Whether its apply way has RANGED (2B788D0).
     pub(crate) ranged: bool,
+    /// Enemy.enemyTags 2B7ABC4.
+    pub(crate) tags: Arc<[String]>,
     pub(crate) volume: i32,
     pub(crate) life_reduction: i32,
     tween: Option<(Vec2, Vec2, Fp)>,
@@ -103,6 +106,7 @@ impl Enemy {
             life_reduction: data.life_reduction,
             ground: route.mode == 0,
             ranged: data.ranged,
+            tags: data.tags.clone(),
             tween: None,
             capsule: prefab.capsule,
             prefab_key: key.clone(),

@@ -88,6 +88,14 @@ pub(in crate::stage) enum ActiveCast {
 }
 
 impl ActivePrefab {
+    /// The animation key that it plays.
+    pub(super) fn animation(&self) -> Option<&str> {
+        match &self.cast {
+            ActiveCast::Action { animation, .. } => Some(animation),
+            ActiveCast::Buffs(_) | ActiveCast::Sequence { .. } => None,
+        }
+    }
+
     /// Every buff that it names.
     pub fn buffs(&self) -> impl Iterator<Item = &PassivePrefab> {
         let own = match &self.cast {
@@ -129,6 +137,7 @@ impl ActivePrefab {
         }
         let cast = match ability.name {
             ACTIVE => {
+                d.flags(&[("_waitForCasting", 0)]).map_err(&path)?;
                 active(d).map_err(&path)?;
                 ActiveCast::Buffs(buffs(ability, "_buffs", PassivePrefab::given)?)
             }

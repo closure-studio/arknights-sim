@@ -13,7 +13,7 @@ pub(crate) use ability::{
     Selector, Sequence, Shot, TargetSide, TriggerId, lasting,
 };
 pub use buff::{Attribute, Buff, Flag, Modifier, Operation};
-pub(crate) use buff::{Change, Started};
+pub(crate) use buff::{Change, Group, Started};
 pub(crate) use contact::Capsule;
 #[cfg(test)]
 pub(crate) use muzzle::Pose;

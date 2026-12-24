@@ -141,9 +141,9 @@ fn the_heals_of_spot_give_the_hits_and_draws_of_the_capture() {
 /// A buff that does nothing but these nodes.
 pub(super) fn passive(key: &str, event: BuffEvent, nodes: Vec<Node>) -> Passive {
     Passive {
+        group: Some(buff(key, &[]).group()),
         buff: buff(key, &[]),
         lists: Arc::new([(event, nodes)].into()),
-        grouped: true,
     }
 }
 
@@ -160,7 +160,7 @@ fn holding(mode: usize) -> Lists {
 /// Those of gyuki_e_muso, for a next buff without modifiers whose start has these nodes.
 fn outliving(next: &str, start: Vec<Node>) -> Lists {
     let next = Passive {
-        grouped: false,
+        group: None,
         ..passive(next, BuffEvent::Start, start)
     };
     let post = vec![
@@ -326,10 +326,8 @@ fn a_passive_without_a_group_acts_beside_a_buff_with_its_key() {
     for (grouped, count) in [(false, 2), (true, 1)] {
         let (mut b, _, bubble) = heal_in_flight();
         let nodes = vec![Node::IfFlies, Node::AtkScaleUp(Fp::from(1))];
-        let passive = Passive {
-            grouped,
-            ..passive("spot_t_1", BuffEvent::CalculateDamage, nodes)
-        };
+        let mut passive = passive("spot_t_1", BuffEvent::CalculateDamage, nodes);
+        passive.group = passive.group.filter(|_| grouped);
         b.unit_mut(bubble).mount(100, passive);
         run_for(&mut b, 10);
         assert_eq!(acting(&b, bubble).len(), count);
@@ -511,6 +509,34 @@ fn an_aura_enters_an_invincible_ally() {
     assert_eq!(started, [(5, "moeshd_t_1[aura]".into())]);
 }
 
+/// OnTriggerEnter2D 3071648 comes once and asks isAllyTargetFree (2B2573C).
+#[test]
+fn an_aura_stays_away_from_an_ally_that_was_free_as_they_met() {
+    let (mut b, croissant, rangers) = neighbours();
+    let free = |b: &mut BattleController| {
+        let free = flagged("free", Flag::AllyTargetFree);
+        b.add_buff(rangers, None, free).unwrap()
+    };
+    let has = |b: &BattleController| {
+        let mut buffs = b.unit(rangers).buffs.iter();
+        buffs.any(|buff| buff.key == "moeshd_t_1[aura]")
+    };
+    // The one that has entered stays.
+    let flag = free(&mut b);
+    run_for(&mut b, 5);
+    assert!(has(&b));
+    b.switch_mode(croissant, 1).unwrap();
+    assert!(!has(&b));
+    run_for(&mut b, 5);
+    assert!(b.remove_buff(flag));
+    run_for(&mut b, 5);
+    assert!(!has(&b));
+    // That of the next mode meets it anew.
+    b.switch_mode(croissant, 0).unwrap();
+    run_for(&mut b, 1);
+    assert!(has(&b));
+}
+
 /// NewBuff finishes the others (274D540) before it allocates the buff (274D5F4-608), so the talents
 /// of the mode that comes back have the lower UIDs.
 #[test]
@@ -688,7 +714,7 @@ fn a_removal_by_key_leaves_a_buff_that_comes_in_it() {
     let (mut b, croissant, _) = neighbours();
     let kept = reborn(1, "one");
     b.start_buff(croissant, None, buff("kept", &[]), kept);
-    let larger = buff("one", &[(Attribute::MaxHp, Op::Addition, 1e9)]);
+    let larger = buff("one", &[(Attribute::MaxHp, Op::Addition, 1e6)]);
     b.start_buff(croissant, None, larger, Lists::default());
     b.start_buff(croissant, None, buff("one", &[]), Lists::default());
     let uids = b.unit(croissant).buffs.uids();
@@ -702,7 +728,7 @@ fn a_removal_by_key_leaves_a_buff_that_comes_in_it() {
 #[test]
 fn a_unit_can_die_in_a_removal_by_key() {
     let (mut b, croissant, _) = neighbours();
-    let larger = buff("one", &[(Attribute::MaxHp, Op::Addition, 1e9)]);
+    let larger = buff("one", &[(Attribute::MaxHp, Op::Addition, 1e6)]);
     b.start_buff(croissant, None, larger, Lists::default());
     b.start_buff(croissant, None, buff("one", &[]), Lists::default());
     let uids = b.unit(croissant).buffs.uids();
@@ -1243,7 +1269,7 @@ fn a_buff_consumes_the_attempt_that_its_own_next_buff_brings() {
     let larger = buff("larger", &[(Attribute::MaxHp, Op::Addition, 1e9)]);
     b.add_buff(croissant, None, larger).unwrap();
     let mut next = passive("next", BuffEvent::Start, vec![]);
-    next.grouped = false;
+    next.group = None;
     next.buff = buff("next", &[(Attribute::MaxHp, Op::FinalScaler, 1e-9)]);
     let mut lists = BTreeMap::clone(&reborn(0, ""));
     let post = lists.get_mut(&BuffEvent::PostTrySetHpZero).unwrap();
@@ -1298,6 +1324,40 @@ fn a_buff_starts_on_a_dead_enemy_too() {
         let started: Vec<_> = started.into_iter().map(|(_, key)| key).collect();
         assert_eq!(started, ["a", "outer"], "dead: {dead}");
     }
+}
+
+/// OverrideGroup._DoAddInternal 274C900: the refused one has a UID (273F160 comes before) and no row, and
+/// its finish follows its start (274D7B4).
+#[test]
+fn a_unique_buff_comes_again_only_after_the_first_has_gone() {
+    let (mut b, croissant, rangers) = neighbours();
+    let only = |key: &str| {
+        let mut only = passive(key, BuffEvent::Start, vec![]);
+        only.group.as_mut().unwrap().unique = true;
+        only
+    };
+    let give = |b: &mut BattleController, id, key: &str| {
+        let started = started(b, |b| {
+            b.new_buff(id, None, only(key));
+        });
+        started.into_iter().map(|(uid, _)| uid).collect::<Vec<_>>()
+    };
+    let first = give(&mut b, croissant, "only")[0];
+    assert!(give(&mut b, croissant, "only").is_empty());
+    assert_eq!(give(&mut b, croissant, "other"), [first + 2]);
+    assert_eq!(give(&mut b, rangers, "only"), [first + 3]);
+    assert!(give(&mut b, croissant, "only").is_empty());
+    assert!(b.remove_buff_by_key(croissant, "only"));
+    assert!(b.unit(croissant).buffs.keyed("only").is_empty());
+    assert_eq!(give(&mut b, croissant, "only"), [first + 5]);
+
+    let mut refused = passive("only", BuffEvent::Finish, vec![create("finish")]);
+    refused.group.as_mut().unwrap().unique = true;
+    let started = started(&mut b, |b| {
+        b.new_buff(croissant, None, refused);
+    });
+    assert_eq!(started, [(first + 7, "finish".to_owned())]);
+    assert_eq!(b.unit(croissant).buffs.keyed("only"), [first + 5]);
 }
 
 /// Each buff is asked at its turn whether it acts (276C038): one that ends itself is through with the

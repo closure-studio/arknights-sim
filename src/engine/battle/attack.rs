@@ -1,7 +1,7 @@
 use super::action::{Attempt, HpChange, Operand};
 use super::{BattleController, Reason};
 use crate::engine::{
-    EnemyState, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
+    EnemyState, Flag, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
     wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
@@ -23,8 +23,10 @@ pub(super) enum End {
 pub(super) enum Aim {
     /// AT_BEGINING: those that it was cast on. It is lost without any of them.
     Chosen(Vec<ObjectPtr>),
-    /// BEFORE_SPELL_START: those that this finds when the event comes, if any (`_allowNoTarget`).
-    AtEvent(Selector),
+    /// BEFORE_SPELL_START: those that this finds when the event comes. The one that the cast was made
+    /// on is among them while it is alive (`_alwaysIncludeTarget`), and without any the cast is lost.
+    /// One that was made on no one goes on without any (`_allowNoTarget`).
+    AtEvent(Selector, Option<ObjectPtr>),
 }
 
 fn due(in_frames: &mut u8) -> bool {
@@ -46,7 +48,7 @@ impl BattleController {
         let change = c.tick(dt);
         if let Some(change) = change {
             // The exit of ATTACK interrupts the cast (2B73D54–5C), before the state changes.
-            if change.1 == Character::STUN {
+            if change.1 == Character::STUN || change.0 == Character::ATTACK {
                 self.interrupt(id);
             }
             // As that of SKILL does (2B74540).
@@ -147,7 +149,10 @@ impl BattleController {
         unit.recover(dt);
         self.record_recovery(id, before);
         if !self.is_enemy(id) {
-            if let Some(skill) = &mut self.character_mut(id).skill {
+            let c = self.character_mut(id);
+            let stopped = c.unit.has(Flag::SpRecoverStopped);
+            // 27C684C, before the timer.
+            if let Some(skill) = c.skill.as_mut().filter(|_| !stopped) {
                 skill.recover(dt);
             }
         }
@@ -191,8 +196,8 @@ impl BattleController {
     fn act(&mut self, id: InstanceId, entered: bool) {
         let (ability, targets, change) = if self.is_enemy(id) {
             let e = self.enemy_mut(id);
-            // CombatWrapper picks nothing for a stunned enemy (2B9EE04, 27B167C).
-            if e.state() != Some(EnemyState::Combat) || e.unit.stunned() {
+            // CombatWrapper picks nothing for one that cannot attack (2B9EE04, 27B167C).
+            if e.state() != Some(EnemyState::Combat) || !e.unit.can_attack() {
                 return;
             }
             let ready = |a: &AbilityId| e.unit.abilities[a.0].ready();
@@ -229,8 +234,14 @@ impl BattleController {
             return;
         }
         self.face_target(id, targets[0]);
-        let chosen = targets.iter().map(|&target| ObjectPtr::new(self, target));
-        let aim = Aim::Chosen(chosen.collect());
+        let aim = if self.unit(id).abilities[ability.0].at_event {
+            let (_, trigger) = self.unit(id).attack().expect("it is the attack");
+            let selector = self.unit(id).triggers[trigger.0].selector.clone();
+            Aim::AtEvent(selector, Some(ObjectPtr::new(self, targets[0])))
+        } else {
+            let chosen = targets.iter().map(|&target| ObjectPtr::new(self, target));
+            Aim::Chosen(chosen.collect())
+        };
         self.start_cast(id, ability, aim, first, None);
         self.record(Event::Cast {
             uid: self.instance_uid(id),
@@ -253,7 +264,7 @@ impl BattleController {
     ) -> bool {
         let children = match &self.unit(id).abilities[ability.0].attack {
             Attack::Sequence(sequence) => Some(sequence.children.clone()),
-            Attack::Buffs(_) => None,
+            Attack::Buffs { .. } => None,
             _ if self.valid_target(id) => None,
             _ => return false,
         };
@@ -404,7 +415,7 @@ impl BattleController {
     /// What the event of a cast brings about. Returns false if the cast is lost for want of a target.
     fn spell(&mut self, id: InstanceId, ability: AbilityId, aim: &mut Aim) -> bool {
         // ActiveBuffAbility.DoOnSpellStart 303C144, which ends with the timer (303C3D0).
-        if let Attack::Buffs(buffs) = &self.unit(id).abilities[ability.0].attack {
+        if let Attack::Buffs { buffs, .. } = &self.unit(id).abilities[ability.0].attack {
             let buffs = buffs.clone();
             let put = |passive: &Passive| self.new_buff(id, Some(id), passive.clone());
             let given = buffs.iter().map(put).collect();
@@ -415,10 +426,18 @@ impl BattleController {
         let (targets, needed) = match aim {
             Aim::Chosen(targets) => (std::mem::take(targets), true),
             // 2696368-9C, before the spell.
-            Aim::AtEvent(selector) => {
-                let targets = self.select(id, selector).into_iter();
+            Aim::AtEvent(selector, input) => {
+                let mut targets = self.select(id, selector);
+                // It takes the place of the last one (2694688-2694824).
+                let kept = input.and_then(|input| input.lock(self));
+                let kept = kept.filter(|&kept| self.valid_target(kept));
+                if let Some(kept) = kept.filter(|kept| !targets.contains(kept)) {
+                    targets.pop();
+                    targets.push(kept);
+                }
+                let targets = targets.into_iter();
                 let targets = targets.map(|target| ObjectPtr::new(self, target));
-                (targets.collect(), false)
+                (targets.collect(), input.is_some())
             }
         };
         if !self.reach(id, ability, &targets) && needed {
@@ -495,7 +514,7 @@ impl BattleController {
     pub(super) fn stop_affect(&mut self, id: InstanceId, ability: AbilityId) {
         self.interrupt_cast(id, ability);
         let a = &mut self.unit_mut(id).abilities[ability.0];
-        if let Attack::Buffs(_) = a.attack {
+        if let Attack::Buffs { .. } = a.attack {
             a.cooldown = Fp::from(0);
             for buff in std::mem::take(&mut a.given) {
                 self.end_buff_if(id, |active, _| active == buff);
@@ -609,6 +628,11 @@ impl BattleController {
             }
         }
         if self.unit(id).strike == Some(ability) {
+            // CastSkill.OnCastFinish 2A6105C: `_recoverSpIfNoTarget`, which an aimed one has, before
+            // its first hit (268E420).
+            if reason == End::Lost {
+                self.refund_skill(id);
+            }
             self.leave_skill(id, reason);
         } else if let Some(group) = by {
             self.advance(id, group, reason);

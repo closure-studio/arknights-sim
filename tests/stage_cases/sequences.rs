@@ -237,9 +237,9 @@ fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
     for (path, value) in [
         ("m_Enabled", json!(0)),
         ("_waitForAttackEvent", json!(0)),
-        ("_buffs.0.blackboard", json!([["mode", "3f800000", ""]])),
-        ("_buffs.0.attributes.abnormalFlags", json!([5, 18])),
-        ("_buffs.0.attributes.abnormalImmunes", json!([0])),
+        ("_waitForCasting", json!(1)),
+        ("_buffs.0.attributes.abnormalFlags", json!([5, 0])),
+        ("_buffs.0.attributes.abnormalImmunes", json!([5])),
         ("_buffs.0.lifeTimeType", json!(1)),
     ] {
         let place = path.replace(".0.", "[0].").replace("attributes.", "");
@@ -359,7 +359,7 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
             "0._failNodes.1._finishDerivedBuffIfParentFinish",
             json!(false),
         ),
-        (lethal, "0._failNodes.1._buff.overrideType", json!("UNIQUE")),
+        (lethal, "0._failNodes.1._buff.overrideType", json!("STACK")),
         (lethal, "0._failNodes.1._buff.priority", json!("HIGH")),
         (
             lethal,
