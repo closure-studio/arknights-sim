@@ -15,6 +15,8 @@ pub(crate) enum DamageType {
 pub(crate) struct Shot {
     pub key: &'static str,
     pub speed: f32,
+    /// `_lifeTime` (m_lifeTime +A0): the flight ends in the step in which this time has passed.
+    pub lifetime: Fp,
     pub content: Content,
     pub arc: Option<Parabola>,
     /// [front/back][right/left] in graphic-holder space.

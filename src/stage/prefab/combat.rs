@@ -14,7 +14,8 @@ use std::sync::Arc;
 
 pub(super) type Problem = (&'static str, &'static str);
 
-pub(super) type Flight = std::result::Result<(f32, Option<Parabola>), Broken>;
+/// The speed, the arc and the lifetime of a projectile.
+pub(super) type Flight = std::result::Result<(f32, Option<Parabola>, Fp), Broken>;
 #[derive(Default)]
 pub(super) struct FighterData {
     /// Its root is a [Kind::BasicCharacter], which every operator requires.
@@ -137,6 +138,12 @@ impl Slot<'_, '_> {
         }
         Ok(())
     }
+    pub(super) fn seconds(&self, name: &'static str) -> std::result::Result<Fp, Problem> {
+        let time = self.bits(name).ok().map(f32::from_bits);
+        let time = time.filter(|v| (0.0..2147483648.).contains(v));
+        let rule = "require nonnegative FP-representable seconds";
+        time.map(Fp::from_float).ok_or((name, rule))
+    }
     /// Whether each is an empty string or list, or a null reference.
     pub(super) fn unset(&self, fields: &[&'static str]) -> std::result::Result<(), Problem> {
         for &name in fields {
@@ -206,6 +213,7 @@ pub(super) fn flight(h: &Hierarchy<'_>) -> Flight {
         ("_maxHitNum", 1),
         ("_hitNumType", 1),
         ("_lifeTimeType", 1),
+        ("_getLifeTimeFromBB", 0),
         ("_stopAfterFirstHit", 0),
         ("_alwaysReachInTheEnd", 0),
         ("_canHitSameTargetMultipleTimes", 0),
@@ -214,12 +222,14 @@ pub(super) fn flight(h: &Hierarchy<'_>) -> Flight {
         ("_stopWhenSourceInvalid", 0),
     ])
     .map_err(&own)?;
+    let lifetime = p.seconds("_lifeTime").map_err(&own)?;
     let controller = p.get("_actionController");
     let controller = controller.map_err(|_| own(("_actionController", "require an object")))?;
     let path = at("_actionController.");
     controller.flags(ACTION_CONTROLLER).map_err(&path)?;
     controller.unset(&["_extraBuffsInTheEnd"]).map_err(&path)?;
-    movement(h).map_err(own)
+    let (speed, arc) = movement(h).map_err(own)?;
+    Ok((speed, arc, lifetime))
 }
 
 fn movement(h: &Hierarchy<'_>) -> std::result::Result<(f32, Option<Parabola>), Problem> {
@@ -231,6 +241,8 @@ fn movement(h: &Hierarchy<'_>) -> std::result::Result<(f32, Option<Parabola>), P
     let d = &m.data;
     d.zeroes(&["_onlyReachedInTime"])?;
     d.flags(&[
+        // It reaches its end when the lifetime of the projectile is over too (29DD6BC-EC).
+        ("_forceReachedWhenTimeup", 1),
         ("_comeBack", 0),
         ("_flyToPredefinedLocation", 0),
         ("_flyToTargetLocationOnly", 0),
@@ -455,10 +467,7 @@ impl Basic {
                     d.zeroes(&["_preDelay"])?;
                     d.text("_animKey", "", "require empty without _waitForAttackEvent")?;
                 }
-                let time = d.bits("_escapeTime").ok().map(f32::from_bits);
-                let time = time.filter(|v| (0.0..2147483648.).contains(v));
-                let rule = "require nonnegative FP-representable seconds";
-                escape = Fp::from_float(time.ok_or(("_escapeTime", rule))?);
+                escape = d.seconds("_escapeTime")?;
                 shared?;
                 let (known, rule) = if owner == Owner::Skill {
                     ("projectile_hmau_s1", "require projectile_hmau_s1")
@@ -1021,7 +1030,7 @@ impl PrefabData {
         unsupported(&self.manifest, &format!("{key}.{field}"), rule)
     }
 
-    fn flight(&self, key: &str, projectile: &str) -> Result<(f32, Option<Parabola>)> {
+    fn flight(&self, key: &str, projectile: &str) -> Result<(f32, Option<Parabola>, Fp)> {
         let missing = || self.reject(key, "_projectileKey", "require a projectile record");
         let shot = self.shots.get(projectile).ok_or_else(missing)?;
         let shot = shot
@@ -1341,7 +1350,7 @@ impl PrefabData {
             buffs: buffs.clone(),
         };
         let shot = |projectile, damage| -> Result<_> {
-            let (speed, arc) = self.flight(key, projectile)?;
+            let (speed, arc, lifetime) = self.flight(key, projectile)?;
             let faces = animations.muzzles(clip).ok_or_else(|| {
                 let rule = "require a muzzle mount point per face in the bake record";
                 self.bake_error(key, &format!("{animation}.mountPoints"), rule)
@@ -1350,6 +1359,7 @@ impl PrefabData {
             Ok(Shot {
                 key: projectile,
                 speed,
+                lifetime,
                 arc,
                 content: content(damage),
                 muzzle: Arc::new(Muzzle { graphic, faces }),

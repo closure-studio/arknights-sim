@@ -12,6 +12,7 @@ mod modes;
 mod operators;
 mod parameters;
 mod prefab_data;
+mod projectiles;
 mod recovery;
 mod scheduler;
 mod skills;
