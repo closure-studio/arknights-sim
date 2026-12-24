@@ -15,6 +15,7 @@ mod prefab_data;
 mod projectiles;
 mod recovery;
 mod scheduler;
+mod sequences;
 mod skills;
 mod slots;
 mod stage_load;

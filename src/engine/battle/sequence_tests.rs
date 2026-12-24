@@ -598,6 +598,32 @@ fn derived_buffs_end_with_their_parent_and_alone() {
     assert_eq!(off, 3);
 }
 
+/// The walk of an event passes the buffs that ended in it (2761588): one that another ends with
+/// FinishDerivedBuff does not hear of the attempt, as `kazema_tr` does to hers.
+#[test]
+fn a_derived_buff_that_ends_in_a_walk_does_not_hear_of_its_event() {
+    for ends in [true, false] {
+        let (mut b, id, _) = with_group(stand(), true, vec![]);
+        let hears = passive("one", BuffEvent::BeforeTrySetHpZero, vec![create("heard")]);
+        let node = match ends {
+            true => Node::FinishDerivedBuff,
+            false => Node::AlwaysNext,
+        };
+        let lists = [
+            (BuffEvent::Start, vec![Node::CreateDerivedBuff(hears)]),
+            (BuffEvent::BeforeTrySetHpZero, vec![node]),
+        ];
+        let mut parent = plain("parent");
+        parent.lists = Arc::new(lists.into());
+        b.new_buff(id, Some(id), parent);
+        let rows = rows_of(&mut b, id, |b| {
+            b.settle(None, id, Fp::from(100_000), DamageType::Physical);
+        });
+        assert_eq!(texts(&rows).contains(&"on heard"), !ends);
+        assert_eq!(texts(&rows)[0] == "off one", ends);
+    }
+}
+
 /// 275AB90 in the order of addition, each with its finish list before the next one ends, and not what
 /// those lists bring. The kept ones are those with a key of the list, however many (seq 87642-87657).
 #[test]
@@ -842,4 +868,41 @@ fn a_buff_after_an_ability_waits_for_its_effect() {
         on,
         [&(1, "on short".to_owned()), &(31, "on after".to_owned())]
     );
+}
+
+/// `kazema[switch2normal]` in 100-p57-k from F1670 on, which the end of her stand-in casts in the state
+/// update (seq 166493-166516): the first buff comes with the same frame, and the last child waits for an
+/// event that its clip does not have, so that its spell comes a frame before its end, whose cooldown has
+/// run out by then (seq 172978, 173098).
+#[test]
+fn a_group_that_the_end_of_a_buff_casts_starts_in_the_same_frame() {
+    let children = vec![
+        gives("begin"),
+        acts("heal", None, &["audio"]),
+        acts("born", Some(f32::INFINITY), &["end"]),
+    ];
+    let (mut b, id, first) = with_group(children, true, vec![]);
+    let trigger = vec![Node::TriggerAbility(AbilityId(first + 3))];
+    let mut stand = passive("stand", BuffEvent::Finish, trigger);
+    stand.buff.lifetime = Some(Fp::from_float(0.1));
+    b.new_buff(id, Some(id), stand);
+    let rows = rows_of(&mut b, id, |b| run_for(b, 80));
+    let from = rows[0].0;
+    let shown = rows.into_iter().map(|(frame, row)| (frame - from, row));
+    let (begin, group) = (ENDLESS - TICK, ENDLESS - 62 * TICK);
+    let expected = [
+        (0, "off stand".to_owned()),
+        (0, "on begin".into()),
+        (1, format!("end 0 {begin} {begin}")),
+        (2, "effect".into()),
+        (2, "on heal".into()),
+        (31, "end 0 4096 0".into()),
+        (32, "on audio".into()),
+        (61, "effect".into()),
+        (61, "on born".into()),
+        (62, format!("end 0 {group} {group}")),
+        (62, "end 0 0 0".into()),
+        (63, "on end".into()),
+    ];
+    assert_eq!(shown.collect::<Vec<_>>(), expected);
 }
