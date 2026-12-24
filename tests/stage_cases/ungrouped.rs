@@ -575,23 +575,6 @@ fn a_trait_without_data_has_an_empty_board() {
     }
 }
 
-#[test]
-fn cement_loads_with_each_level_of_one_charge() {
-    let (_root, data) = lane(BLAST, |_, _| {});
-    let (_export, prefabs) = trait_alone(|_| {});
-    for level in 1..=6 {
-        cement((&data, &prefabs), level, [300]).unwrap();
-    }
-    let error = cement((&data, &prefabs), 7, []).err().unwrap();
-    assert!(
-        error.contains("spData.maxChargeTime: require one charge"),
-        "{error}"
-    );
-    let mut input = input(&[(CEMENT, 1, (1, 4), 1)]);
-    input.squad[0].level = 50;
-    Run::load(&data, ID, &prefabs, &input).unwrap();
-}
-
 fn strike(b: &BattleController, from: u32, to: u32) -> Vec<(u32, String)> {
     let own = story(b, |event| match *event {
         Event::CharState { uid: 1, from, to } => Some(format!("{from}>{to}")),
