@@ -34,8 +34,7 @@ pub(super) struct FighterData {
     pub(super) trait_buffs: Vec<PassivePrefab>,
     graphic: Option<Graphic>,
     holder_tilt: Option<(f32, f32)>,
-    /// Whether the graphic faces left until it is turned.
-    left: Option<std::result::Result<bool, Problem>>,
+    facing: Option<std::result::Result<Facing, Problem>>,
     pub(super) animations: Animations,
     /// The path of each `skeletonDataAsset` reference, and the asset it names.
     skeletons: Vec<(String, i64)>,
@@ -704,9 +703,15 @@ impl Slots {
     }
 }
 
-/// The side FaceSwitcher.Reset (26A5B90) leaves the graphic on, right only for 1 (get_faceSign
-/// 26A4BFC); an enemy's route and an operator's deployment then turn it.
-fn facing(h: &Hierarchy<'_>) -> std::result::Result<bool, Problem> {
+/// How the animator of a unit faces.
+#[derive(Clone, Copy)]
+struct Facing {
+    /// The side FaceSwitcher.Reset (26A5B90) leaves the graphic on, right only for 1 (get_faceSign
+    /// 26A4BFC); an enemy's route and an operator's deployment then turn it.
+    left: bool,
+    half_turn: Fp,
+}
+fn facing(h: &Hierarchy<'_>) -> std::result::Result<Facing, Problem> {
     let mut components = h.components.values();
     if let Some(unit) = components.find(|c| matches!(c.kind, Kind::Enemy(_))) {
         unit.data.flags(&[
@@ -715,12 +720,30 @@ fn facing(h: &Hierarchy<'_>) -> std::result::Result<bool, Problem> {
             ("_isFixedRotation", 0),
         ])?;
     }
-    let mut components = h.components.values();
-    components
-        .find(|c| c.name == "Torappu.Battle.FaceSwitcher")
-        .and_then(|c| c.data.value("_defaultLOrR"))
-        .map(|side| *side != 1)
-        .ok_or(("_faceSwitcher", "require a FaceSwitcher"))
+    let named = |name: &str| h.components.values().find(|c| c.name == name);
+    let switcher = named("Torappu.Battle.FaceSwitcher");
+    let switcher = &switcher
+        .ok_or(("_faceSwitcher", "require a FaceSwitcher"))?
+        .data;
+    let side = switcher.value("_defaultLOrR");
+    let time = switcher.bits("_switchTime").ok().map(f32::from_bits);
+    let time = time.filter(|time| time.is_finite() && *time > 0.);
+    if let Some(animator) = named("Torappu.Battle.SingleSpineAnimator") {
+        let flags = [("_neverImmediatelyFaceSwitcher", 0)];
+        animator.data.flags(&flags)?;
+    }
+    Ok(Facing {
+        left: *side.ok_or(("_defaultLOrR", "require a side"))? != 1,
+        half_turn: Fp::from_float(time.ok_or(("_switchTime", "require a positive time"))?)
+            / Fp::from(2),
+    })
+}
+/// Whether a FaceSwitcher rests in a rotation that [`Graphic`] can turn: none, or the one roll that
+/// the skins have.
+fn rests([x, y, z, w]: [u32; 4]) -> bool {
+    const ROLL: f32 = f32::from_bits(0xb305_3eb1);
+    let [x, y, z, w] = [x, y, z, w].map(f32::from_bits);
+    [x, y, w] == [0., 0., 1.] && (z == 0. || z == ROLL)
 }
 
 /// The tiles and the place of an operator (`_buildCondition`, `_occupiedRemainingCharacterCnt`).
@@ -903,6 +926,11 @@ impl FighterData {
             }
         }
         let name = if skin { "FaceSwitcher" } else { "Graphic" };
+        let node = h.nodes.iter().find(|n| n.name == name);
+        if skin && node.is_some_and(|n| !rests(n.rotation)) {
+            let rule = "require no rotation, or the known roll about z";
+            self.reject("FaceSwitcher.m_LocalRotation", rule);
+        }
         let height = h
             .components
             .values()
@@ -911,14 +939,19 @@ impl FighterData {
                 _ => None,
             })
             .unwrap_or(0.);
-        self.graphic = h.nodes.iter().find(|n| n.name == name).map(|n| Graphic {
+        self.graphic = node.map(|n| Graphic {
             holder_tilt: self.holder_tilt,
             offset: n.position.map(f32::from_bits),
             scale: f32::from_bits(n.scale[0]),
-            roll: 2. * f32::from_bits(n.rotation[2]) * f32::from_bits(n.rotation[3]),
+            // That of an enemy has none (`admission::mount`).
+            roll: if skin {
+                f32::from_bits(n.rotation[2])
+            } else {
+                0.
+            },
             height,
         });
-        self.left = Some(facing(h));
+        self.facing = Some(facing(h));
     }
 }
 impl PrefabData {
@@ -1067,14 +1100,15 @@ impl PrefabData {
             let rule = "require one constant hit mount point in the bake record";
             self.bake_error(key, "mountPoints", rule)
         })?;
-        let left = f.left.expect("read with the graphic");
-        let left = left.map_err(|(field, rule)| self.reject(key, field, rule))?;
+        let facing = f.facing.expect("read with the graphic");
+        let facing = facing.map_err(|(field, rule)| self.reject(key, field, rule))?;
         let body = Body {
             radius: f.radius,
             graphic: *graphic,
+            half_turn: facing.half_turn,
             hit,
         };
-        Ok((graphic, body, left))
+        Ok((graphic, body, facing.left))
     }
 
     /// The slots of `mode`, if a run with a squad casts from them.

@@ -124,7 +124,7 @@ impl Enemy {
         // InitFaceTo (0x2B87800) asks the cursor, which may already pass its first node.
         let locator = enemy.cursor.locator(position);
         let direction = enemy.cursor.next_direction(stage, locator);
-        enemy.unit.face(direction);
+        enemy.unit.face(direction, false);
         enemy
     }
 
@@ -189,7 +189,7 @@ impl Enemy {
     /// was in UNBALANCE already: the machine ignores its own state (462C414), and the speeds add up.
     pub(crate) fn push(&mut self, direction: Vec2, force: f32, now: Fp) -> Option<(i32, i32)> {
         if !is_zero(direction) {
-            self.unit.face((-direction.0, -direction.1));
+            self.unit.face((-direction.0, -direction.1), false);
         }
         // Rigidbody2D.AddForce with Impulse leaves a kinematic body alone (libunity 57EA30).
         let impulse = |d: f32| match self.capsule {
@@ -335,7 +335,7 @@ impl Enemy {
                 facing = turn;
             }
         }
-        self.unit.face(facing);
+        self.unit.face(facing, false);
     }
 
     fn move_delta(&mut self, stage: &Stage, locator: Vec2, direction: Vec2, dt: f32) -> Vec2 {

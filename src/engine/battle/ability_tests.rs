@@ -5,7 +5,7 @@ use crate::engine::{EnemyState, InstanceId, TickEvent};
 use crate::entity::{Action, Attack, BattleSide, ModeEntry, Panel, Preference};
 use crate::stage::{GridPosition, Input, Member, Operation};
 
-const SLIME: &str = "enemy_1007_slime";
+pub(super) const SLIME: &str = "enemy_1007_slime";
 const MOCOCK: &str = "enemy_1028_mocock";
 pub(super) const SPOT: &str = "char_284_spot";
 pub(super) const RANG: &str = "char_503_rang";
@@ -332,7 +332,7 @@ fn a_switch_shows_the_front_of_an_operator_that_last_looked_sideways() {
 
     // A cast at a target beside it turns it left or right only.
     let sideways = |b: &BattleController| {
-        let (x, y) = b.character(id).face_to;
+        let (x, y) = b.unit(id).face_to;
         b.unit(id).abilities[0].cast.is_some() && y.abs() < x.abs()
     };
     advance_until(&mut battle, sideways);
@@ -353,7 +353,7 @@ fn placeholder_routes_do_not_turn_an_operator() {
     let mut battle = start(load("main_00-01", &[(DURIN, 1235, (1, 3), 0)]));
     advance_until(&mut battle, |b| b.operators().next().is_some());
     let (id, _) = battle.operators().next().unwrap();
-    let (x, y) = battle.character(id).face_to;
+    let (x, y) = battle.unit(id).face_to;
     assert_eq!([x, y].map(f32::to_bits), [0x3ee4_f92e, 0x3f64_f92e]);
     assert!(!battle.unit(id).left);
 }
@@ -392,6 +392,8 @@ fn an_operator_goes_idle_the_way_it_was_deployed_unless_it_blocks() {
     assert!(!battle.unit(id).left);
     advance_until(&mut battle, |b| b.character(id).action == Action::Idle);
     assert!(battle.character(id).blocked.is_empty() && battle.unit(id).left);
+    // Without force (2B67C78), so the right still shows.
+    assert!(!battle.unit(id).pose().left);
 }
 
 #[test]
@@ -495,7 +497,7 @@ fn an_enemy_does_not_turn_in_the_last_quarter_tile_before_its_target() {
         advance_until(&mut battle, |b| b.fixed_frame_cnt() == from);
         let id = find(&battle, SLIME).unwrap();
         assert!((battle.enemy(id).map_position().0 - x).abs() < 1e-4 && battle.unit(id).left);
-        battle.unit_mut(id).face((1., 0.));
+        battle.unit_mut(id).face((1., 0.), false);
         advance_until(&mut battle, |b| b.unit(id).left);
         battle.enemy(id).map_position().0
     };

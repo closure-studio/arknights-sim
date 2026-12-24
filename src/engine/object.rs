@@ -369,8 +369,13 @@ impl BattleController {
         let dt = self.delta_play_time_fp();
         let manager = &mut self.object_manager;
         for id in &manager.objects {
-            if let Payload::Enemy(e) = &mut manager.instances[id.0].payload {
-                e.tween(dt);
+            match &mut manager.instances[id.0].payload {
+                Payload::Enemy(e) => {
+                    e.tween(dt);
+                    e.unit.tick_turn(dt);
+                }
+                Payload::Character(c) => c.unit.tick_turn(dt),
+                Payload::Plain(_) | Payload::Projectile(_) => {}
             }
         }
     }

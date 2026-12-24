@@ -1,7 +1,7 @@
 //! The ability that is the trait of an operator, from its own prefab or from that of its module.
 use crate::common::{
-    CHARS, ID, LEVEL, MODULE_LEVELS, MODULES, PREFABS, Root, SABER, SKILLS, SLIME, TEMPLATES,
-    replay,
+    CHARS, ID, LEVEL, MIRROR, MODULE_LEVELS, MODULES, PREFABS, Root, SABER, SKILLS, SLIME,
+    TEMPLATES, replay,
 };
 use crate::operators::{self, MATOIMARU, PLUME, changes, input};
 use crate::skills::nested;
@@ -344,6 +344,35 @@ fn the_other_exported_module_parts_are_refused_by_their_first_field() {
             let field = field.replace("{}", &level.to_string());
             let path = format!("{MODULE}.phases[0].parts[0].{field}: require");
             assert!(error.contains(&path), "{path}\n{error}");
+        }
+    }
+}
+
+/// The module of each exported operator that has one, at each level, on a member of phase 2.
+#[test]
+fn every_module_loads_or_is_refused_by_its_first_field() {
+    const TALENT: &str = "PassiveBuffAbility._buffs[0].blackboard: require none";
+    const TOGGLE: &str = "Torappu.Battle.Abilities.ToggleablePassiveBuffAbility: require";
+    for (operator, top, refusal) in [
+        ("126_shotst", 70, ""),
+        ("143_ghost", 80, ""),
+        ("201_moeshd", 80, ""),
+        ("289_gyuki", 70, ""),
+        ("381_bubble", 70, TOGGLE),
+        ("226_hmau", 80, TALENT),
+    ] {
+        for level in 1..=3 {
+            let mut input = at(&format!("char_{operator}"), (2, top), &[(1, 0, 1)]);
+            if operator == "126_shotst" {
+                input.operations[0].tile = GridPosition { row: 4, col: 3 };
+            }
+            let id = format!("uniequip_002_{}", &operator[4..]);
+            input.squad[0].module = Some(Module { id, level });
+            let error = Run::load(&MIRROR, "main_00-01", &PREFABS, &input).err();
+            let error = error.map(|e| e.to_string()).unwrap_or_default();
+            let what = format!("{operator} {level}: {error}");
+            assert_eq!(error.is_empty(), refusal.is_empty(), "{what}");
+            assert!(error.contains(refusal), "{what}");
         }
     }
 }

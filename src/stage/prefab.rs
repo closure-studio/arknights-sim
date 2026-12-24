@@ -45,7 +45,7 @@ enum RecordKind {
     Enemy,
     Tile,
     Prefab(AssetKind),
-    /// A part of an operator module; nothing reads it beyond its hierarchy.
+    /// A part of an operator module: a trait or a talent.
     Module,
     Data(AssetKind),
 }

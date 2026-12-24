@@ -38,6 +38,8 @@ mod talent_tests;
 mod target_tests;
 #[cfg(test)]
 mod trait_tests;
+#[cfg(test)]
+mod turn_tests;
 pub use buff::{BuffError, BuffId};
 use lifecycle::Reason;
 pub(crate) use push::{FORCES, ZERO_INDEX};

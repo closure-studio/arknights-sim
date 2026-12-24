@@ -398,11 +398,12 @@ impl BattleController {
         self.detach_talents(id, true);
         self.unit_mut(id).attach(mode);
         self.attach_mode_talents(id);
-        // The forced FaceTo of the last direction (2BC78BC) changes no enemy: its animator knows
-        // only left and right (26B4C28), which that direction has already set.
-        if !self.is_enemy(id) {
-            let c = self.character_mut(id);
-            c.face(c.face_to, true);
+        // The forced FaceTo of the last direction (2BC78BC).
+        let to = self.unit(id).face_to;
+        if self.is_enemy(id) {
+            self.unit_mut(id).face(to, true);
+        } else {
+            self.character_mut(id).face(to, true);
         }
     }
     /// CleanupForNextCast (268AEE8) stops this ability's sole routine and forgets the cast. By

@@ -282,7 +282,6 @@ impl BattleController {
             built_hatred: Character::built_hatred(count, self.fixed_play_time()),
             tile,
             direction,
-            face_to: Default::default(),
             born_remaining: op.born,
             escape: Fp::from(0),
             blocked: Vec::new(),

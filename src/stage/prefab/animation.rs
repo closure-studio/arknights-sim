@@ -233,33 +233,12 @@ impl Animations {
     }
 
     fn mount_points(&mut self, file: &Path, v: &Value) {
-        // The step interval, then the baked position: x and y, one constant or `frameCount` samples of
-        // each, and one z.
-        let track = |m: &Value| -> Option<(i32, Vec<[f32; 3]>)> {
-            let interval = i32::try_from(m[3].as_i64()?).ok().filter(|&v| v > 0)?;
-            let read = |i: usize| {
-                let value = Field::root(file, &m[5][i]).bits().map(f32::from_bits);
-                value.ok().filter(|v| v.is_finite())
-            };
-            let size = read(0)? as usize;
-            let len = size.checked_sub(4)? / 2;
-            if size >= m[5].as_array()?.len()
-                || size % 2 != 0
-                || len == 0
-                || (len != 1 && m[4].as_u64()? != len as u64)
-            {
-                return None;
-            }
-            let z = read(size)?;
-            let sample = |i| Some([read(4 + i)?, read(4 + len + i)?, z]);
-            Some((interval, (0..len).map(sample).collect::<Option<_>>()?))
-        };
         let rows = || v["mountPoints"].as_array().into_iter().flatten();
         // Being hit must not depend on an animation: every track of a face holds the same single
         // point.
         let hit = |face: &str| {
             let hits = rows().filter(|m| m[2] == 1 && m[0] == face);
-            let mut hits = hits.map(|m| match track(m)?.1[..] {
+            let mut hits = hits.map(|m| match track(file, m)?.1[..] {
                 [point] => Some(point),
                 _ => None,
             });
@@ -278,8 +257,70 @@ impl Animations {
         for m in rows().filter(|m| m[2] == 2) {
             let [face, name] = [0, 1].map(|i| m[i].as_str().unwrap_or_default());
             let muzzle = &mut self.clip_mut(name).muzzle;
-            let track = track(m).map(|(interval, samples)| Arc::new(Track::new(interval, samples)));
+            let track =
+                track(file, m).map(|(interval, samples)| Arc::new(Track::new(interval, samples)));
             muzzle.insert(face.into(), track);
         }
+    }
+}
+
+/// The step interval of a mount point and its baked positions (2706DD0-6C, 2706E70-CC): the last
+/// index of the position, a flag for each axis, then x, y and z, each `frameCount` samples or, if its
+/// flag is not 0, one that holds throughout.
+fn track(file: &Path, m: &Value) -> Option<(i32, Vec<[f32; 3]>)> {
+    let interval = i32::try_from(m[3].as_i64()?).ok().filter(|&v| v > 0)?;
+    let frames = m[4].as_u64().filter(|&frames| frames > 0)? as usize;
+    let read = |i: usize| {
+        let value = Field::root(file, &m[5][i]).bits().map(f32::from_bits);
+        value.ok().filter(|v| v.is_finite())
+    };
+    let varies = [read(1)? == 0., read(2)? == 0., read(3)? == 0.];
+    let [x, y, z] = varies.map(|varies| if varies { frames } else { 1 });
+    if read(0)? != (3 + x + y + z) as f32 {
+        return None;
+    }
+    let sample = |i: usize| {
+        let at = varies.map(|varies| if varies { i } else { 0 });
+        let axes = [4 + at[0], 4 + x + at[1], 4 + x + y + at[2]];
+        let [x, y, z] = axes.map(read);
+        Some([x?, y?, z?])
+    };
+    let samples = (0..x.max(y).max(z)).map(sample);
+    Some((interval, samples.collect::<Option<_>>()?))
+}
+
+/// Meteor's hit point is the one record whose z is not 0; no record has a z that varies.
+#[test]
+fn each_axis_of_a_mount_point_is_one_constant_or_a_sample_per_frame() {
+    let read = |frames: u32, data: &[f32]| {
+        let data: Vec<_> = data
+            .iter()
+            .map(|v| format!("{:08x}", v.to_bits()))
+            .collect();
+        let row = serde_json::json!(["Front", "Attack", 2, 1, frames, data]);
+        track(Path::new("bake"), &row).map(|(_, samples)| samples)
+    };
+    let constant = [6., 1., 1., 1., 7., 8., 9.];
+    assert_eq!(read(2, &constant), Some(vec![[7., 8., 9.]]));
+    for (data, expected) in [
+        (
+            [7., 0., 1., 1., 1., 2., 8., 9.],
+            [[1., 8., 9.], [2., 8., 9.]],
+        ),
+        (
+            [7., 1., 0., 1., 7., 1., 2., 9.],
+            [[7., 1., 9.], [7., 2., 9.]],
+        ),
+        (
+            [7., 1., 1., 0., 7., 8., 1., 2.],
+            [[7., 8., 1.], [7., 8., 2.]],
+        ),
+    ] {
+        assert_eq!(read(2, &data), Some(expected.to_vec()));
+        // The flags, the number of frames and the length must agree, and no sample be missing.
+        // A rotation follows, which one frame too many would run into.
+        assert_eq!(read(3, &[&data[..], &[1.; 9]].concat()), None);
+        assert_eq!(read(2, &data[..7]), None);
+        assert_eq!(read(0, &data), None);
     }
 }

@@ -124,7 +124,8 @@ impl BattleController {
     fn hit_point(&self, id: InstanceId) -> [f32; 3] {
         let unit = self.unit(id);
         let Body { graphic, hit, .. } = unit.body.unwrap();
-        self.mount(id, graphic.point(hit[usize::from(unit.back)], unit.left))
+        let pose = unit.pose();
+        self.mount(id, graphic.point(hit[usize::from(pose.back)], pose))
     }
     pub(in crate::engine) fn face_target(&mut self, owner: InstanceId, target: InstanceId) {
         let [x, y, _] = self.root_position(owner);
@@ -135,7 +136,7 @@ impl BattleController {
         }
         let (dx, dy) = (a - x, b - y);
         if self.is_enemy(owner) {
-            self.unit_mut(owner).face((dx, dy));
+            self.unit_mut(owner).face((dx, dy), false);
         } else {
             self.character_mut(owner).face((dx, dy), false);
         }
@@ -150,7 +151,7 @@ impl BattleController {
     ) {
         let source = self.instance_uid(owner);
         let unit = self.unit(owner);
-        let muzzle = self.mount(owner, shot.muzzle.point(time, unit.back, unit.left));
+        let muzzle = self.mount(owner, shot.muzzle.point(time, unit.pose()));
         let position = muzzle.map(round4);
         let destination = self.hit_point(target);
         let p = Projectile {
@@ -225,6 +226,7 @@ impl BattleController {
 mod tests {
     use super::*;
     use crate::engine::battle::ability_tests::{MAIN_01_01, captured_battle};
+    use crate::entity::{Hit, Pose};
 
     // Replay the step on a copy with the target sampled by P3, before round4 hides low bits.
     fn before_rounding(b: &mut BattleController, frame: u32, uid: u32) -> [u32; 3] {
@@ -316,6 +318,96 @@ mod tests {
         b.unit_mut(id).body.as_mut().unwrap().hit = [[0., 1., 0.], [0., 2., 0.]];
         let [front, back] = [false, true].map(|back| at(&mut b, back, false));
         assert!(back[1] > front[1] + 0.1);
+    }
+
+    const TURN: &str = include_str!("../../../tests/references/95-p56d.2.main_04-02.trace");
+
+    fn found(b: &BattleController, uid: u32) -> InstanceId {
+        let mut units = b.units().map(|(id, _)| id);
+        units.find(|&id| b.instance_uid(id) == uid).unwrap()
+    }
+    /// 95-p56d battle 2, where Meteor (84) turns from right to left at F1312, with her back shown.
+    fn turning(frame: u32) -> (BattleController, InstanceId) {
+        let mut b = captured_battle(TURN);
+        while b.fixed_frame_cnt() < frame {
+            b.on_tick(|_, _| {});
+        }
+        let id = found(&b, 84);
+        (b, id)
+    }
+
+    /// What the shots 91 and, at F1433, 96 aim at (aim56 of 95-p56d battle 2). Specter turns under a
+    /// shot too (12, battle 0): her point is in the axis but for the roll of her skin.
+    #[test]
+    fn a_shot_follows_its_target_through_a_turn() {
+        let (mut b, id) = turning(1311);
+        for (frame, point) in [
+            (1312, [0x407e_147b, 0x400e_09ba, 0xbf03_1812_u32]),
+            (1313, [0x407d_0435, 0x400d_d88a, 0xbf04_6cd8]),
+            (1314, [0x407c_7014, 0x400d_571a, 0xbf07_ed9c]),
+            (1315, [0x4080_20c5, 0x400d_34bc, 0xbf08_dbb9]),
+            (1316, [0x4080_51f4, 0x400c_ac99, 0xbf0c_8ae9]),
+            (1317, [0x4080_d364, 0x400c_6288, 0xbf0e_8c0a]),
+            (1433, [0x4080_f5c3, 0x400c_5fbe, 0xbf0e_9f60]),
+        ] {
+            while b.fixed_frame_cnt() < frame {
+                b.on_tick(|_, _| {});
+            }
+            assert_eq!(b.hit_point(id).map(f32::to_bits), point, "{frame}");
+        }
+        let mut b = captured_battle(include_str!(
+            "../../../tests/references/95-p56d.0.main_04-02.trace"
+        ));
+        for (frame, z) in [(1391, 0xbe7f_97d0_u32), (1392, 0xbe7f_97d1)] {
+            while b.fixed_frame_cnt() < frame {
+                b.on_tick(|_, _| {});
+            }
+            assert_eq!(b.hit_point(found(&b, 12))[2].to_bits(), z, "{frame}");
+        }
+    }
+
+    #[test]
+    fn a_muzzle_turns_and_a_point_in_the_axis_stays() {
+        let (mut b, id) = turning(1314);
+        let target = b.enemies().next().unwrap().0;
+        let slot = b.unit(id).slots().abilities().next().unwrap();
+        let motion = b.unit(id).abilities[slot.0].playback.motion(true).unwrap();
+        let Some(Hit::Shot(shot)) = motion.hit.clone() else {
+            unreachable!("Meteor shoots");
+        };
+        let root = b.root_position(id)[0];
+        // She stands almost edge-on.
+        let pose = b.unit(id).pose();
+        let still = Pose { turn: None, ..pose };
+        let beside = |pose| (shot.muzzle.point(0.5, pose)[0]).abs();
+        assert!(beside(still) > 0.16 && beside(pose) < 0.01);
+        let expected = shot.muzzle.point(0.5, pose)[0] + root;
+        let count = b.object_manager.instances.len();
+        b.launch(id, target, shot, 0.5);
+        let Payload::Projectile(p) = &b.object_manager.instances[count].payload else {
+            unreachable!("the shot is the newest object");
+        };
+        assert!((p.position[0] - expected).abs() < 2e-4);
+        // 57-refs battle 0: the slime 155 turns at F3332 under the arrow 166, whose aim it does not
+        // change, for its point is in the axis.
+        let mut b = captured_battle(include_str!(
+            "../../../tests/references/57-refs.0.main_01-01.trace"
+        ));
+        let mut turned = 0;
+        while b.fixed_frame_cnt() < 3340 {
+            b.on_tick(|_, _| {});
+            if b.fixed_frame_cnt() < 3332 {
+                continue;
+            }
+            let id = found(&b, 155);
+            let body = b.unit(id).body.unwrap();
+            let pose = b.unit(id).pose();
+            turned += u32::from(pose.turn.is_some());
+            let still = Pose { turn: None, ..pose };
+            let points = [pose, still].map(|pose| body.graphic.point(body.hit[0], pose));
+            assert_eq!(points[0], points[1]);
+        }
+        assert_eq!(turned, 6);
     }
 
     #[test]

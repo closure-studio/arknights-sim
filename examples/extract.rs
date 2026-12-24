@@ -80,6 +80,18 @@ const RUNS: &[(&str, usize, &[&str])] = &[
             "wk_armor_2",
         ],
     ),
+    (
+        "95-p56d",
+        0,
+        &[
+            "main_04-02",
+            "main_04-02",
+            "main_04-02",
+            "main_01-01",
+            "wk_armor_3",
+            "main_01-01",
+        ],
+    ),
 ];
 
 /// No references: the simulator does not have the order in which an aura of them enters two operators
