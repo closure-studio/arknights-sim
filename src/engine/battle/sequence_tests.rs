@@ -1,0 +1,845 @@
+use super::action::{Operand, Snapshot};
+use super::buff_tests::{buff, run_for, stunning};
+use super::side_tests::advance_until;
+use super::skill_tests::{alone, fill, only, run_to, skill};
+use super::talent_tests::{create, edited_neighbours, neighbours, passive};
+use super::*;
+use crate::engine::{Attribute, InstanceId, Operation as Op};
+use crate::entity::{
+    AbilityData, AbilityId, Attack, BUFF, Base, BuffEvent, Character, Clip, Content, DamageType,
+    Hit, Limit, Node, Order, Reach, Rules, Selector, Sequence, TargetSide, lasting,
+};
+use crate::stage::{ActiveTalent, Among, Aura, Passive};
+use crate::trace::Event;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+const CARDIGAN: &str = "char_209_ardign";
+const CROISSANT: &str = "char_201_moeshd";
+const IDLE: i32 = 1;
+/// The frame in which the tests begin.
+const FROM: u32 = 40;
+/// 180000 s and one tick in raw.
+const ENDLESS: i64 = 773_094_113_280_000;
+const TICK: i64 = 143_165_440;
+
+fn plain(key: &str) -> Passive {
+    passive(key, BuffEvent::Start, vec![])
+}
+
+fn ability(attack: Attack, after: &[&str]) -> AbilityData {
+    AbilityData {
+        attack,
+        interrupt_on_detach: false,
+        end_anim: false,
+        escape: Fp::from(0),
+        after: after.iter().map(|key| plain(key)).collect(),
+    }
+}
+
+/// An ActiveBuffAbility.
+fn gives(key: &str) -> AbilityData {
+    ability(Attack::Buffs([plain(key)].into()), &[])
+}
+
+/// An AnimatedActionToOwnerAbility with a clip of 1 s, and its event so late or without the wait for it.
+fn acts(key: &str, event: Option<f32>, after: &[&str]) -> AbilityData {
+    let clip = Clip {
+        duration: 1.,
+        event: event.unwrap_or(f32::INFINITY),
+        hit: Some(Hit::Buffs([plain(key)].into())),
+        front: false,
+    };
+    let attack = Attack::Own {
+        clip,
+        cap: 1.,
+        timed: true,
+        instant: event.is_none(),
+    };
+    ability(attack, after)
+}
+
+/// The group of `children`, which stand from `first` on.
+fn group(first: usize, children: &[AbilityData], always_next: bool) -> AbilityData {
+    let periods = children.iter().map(|child| match &child.attack {
+        Attack::Buffs(buffs) => lasting(buffs),
+        _ => Fp::from(0),
+    });
+    let sequence = Sequence {
+        children: (first..first + children.len()).map(AbilityId).collect(),
+        always_next,
+        period: periods.fold(Fp::from(0), |sum, period| sum + period),
+    };
+    ability(Attack::Sequence(sequence), &[])
+}
+
+/// Cardigan alone at [`FROM`] with a group of `children`, then `others`, as common abilities. Returns
+/// the first child, which the group follows after the last one.
+fn with_group(
+    children: Vec<AbilityData>,
+    always_next: bool,
+    others: Vec<AbilityData>,
+) -> (BattleController, InstanceId, usize) {
+    let mut first = 0;
+    let mut b = alone(CARDIGAN, &[], |run| {
+        let combat = &mut run.squad[0].combat;
+        first = combat.abilities.len();
+        let group = group(first, &children, always_next);
+        combat.abilities.extend(children);
+        combat.abilities.push(group);
+        combat.abilities.extend(others);
+        combat.commons = (first..combat.abilities.len()).map(AbilityId).collect();
+    });
+    run_to(&mut b, FROM);
+    let id = only(&b);
+    (b, id, first)
+}
+
+/// The children of `kazema[switch2stand]`, with the buff after the last one.
+fn stand() -> Vec<AbilityData> {
+    vec![
+        gives("begin"),
+        acts("heal", None, &[]),
+        acts("damage", Some(0.28), &["end"]),
+    ]
+}
+
+/// The rows of the unit `own` from the row `from` on, each with the frames since [`FROM`]; a buff by
+/// its key.
+fn rows(b: &BattleController, own: u32, from: usize) -> Vec<(u32, String)> {
+    let mut keys = BTreeMap::new();
+    let mut found = Vec::new();
+    for (i, r) in b.trace().unwrap().iter().enumerate() {
+        let row = match &r.event {
+            Event::BuffOn { uid, buff, key, .. } if *uid == own => {
+                keys.insert(*buff, key.clone());
+                format!("on {key}")
+            }
+            Event::BuffOff { uid, buff } if *uid == own => format!("off {}", keys[buff]),
+            Event::Effect { uid, .. } if *uid == own => "effect".into(),
+            Event::CastEnd {
+                uid,
+                reason,
+                before,
+                after,
+            } if *uid == own => format!("end {reason} {before} {after}"),
+            Event::CharState { uid, from, to } if *uid == own => format!("{from} -> {to}"),
+            Event::Damage { uid, delta, .. } if *uid == own => format!("hp {delta}"),
+            _ => continue,
+        };
+        if i >= from {
+            found.push((r.frame - FROM, row));
+        }
+    }
+    found
+}
+
+fn rows_of(
+    b: &mut BattleController,
+    id: InstanceId,
+    act: impl FnOnce(&mut BattleController),
+) -> Vec<(u32, String)> {
+    let (own, from) = (b.instance_uid(id), b.trace().unwrap().len());
+    act(b);
+    rows(b, own, from)
+}
+
+/// What a list of nodes of a buff on `id` returns.
+fn run(b: &mut BattleController, id: InstanceId, buff: u32, nodes: &[Node]) -> bool {
+    let mut snapshot = Snapshot {
+        buff,
+        owner: id,
+        source: Some(id),
+        target: id,
+        operand: Operand::None,
+    };
+    b.run_actions(nodes, BUFF, &mut snapshot)
+}
+
+fn texts(rows: &[(u32, String)]) -> Vec<&str> {
+    rows.iter().map(|(_, row)| &**row).collect()
+}
+
+/// `kazema[switch2stand]` in 100-p57-k from F1006 on: its buffs, effects and ends come 1, 2, 3, 32, 41
+/// and 62 frames after the cast, and the buff after it with the next update (seq 87642-93697). The next
+/// child starts within the end of the one before, whose row comes after it, and the row of the group
+/// before that of its last child (seq 93622-93624), both with the cooldowns of the capture.
+#[test]
+fn a_group_casts_its_children_one_after_another() {
+    let (mut b, id, first) = with_group(stand(), true, vec![]);
+    let rows = rows_of(&mut b, id, |b| {
+        assert!(run(b, id, 0, &[Node::TriggerAbility(AbilityId(first + 3))]));
+        let group = &b.unit(id).abilities[first + 3];
+        assert_eq!(group.cooldown.raw_value(), ENDLESS);
+        run_for(b, 70);
+    });
+    let (begin, group) = (ENDLESS - TICK, ENDLESS - 62 * TICK);
+    let expected = [
+        (1, "on begin".to_owned()),
+        (2, format!("end 0 {begin} {begin}")),
+        (3, "effect".into()),
+        (3, "on heal".into()),
+        (32, "end 0 4096 0".into()),
+        (41, "effect".into()),
+        (41, "on damage".into()),
+        (62, format!("end 0 {group} {group}")),
+        (62, "end 0 4096 0".into()),
+        (63, "on end".into()),
+    ];
+    assert_eq!(rows, expected);
+    let abilities = &b.unit(id).abilities[first..];
+    assert!(abilities.iter().all(|a| a.cast.is_none() && !a.pending));
+    // ResetCooldown(false) of every child with the end of the group (seq 93619-93621).
+    let ready = abilities[..3].iter().all(|a| a.cooldown == Fp::from(0));
+    assert!(ready);
+}
+
+/// The coroutines that wait without any cast of `id`.
+fn idle(b: &BattleController, id: InstanceId) -> usize {
+    let casts = b.unit(id).abilities.iter().filter_map(|a| a.cast);
+    b.waiting() - casts.filter(|cast| cast.routine.is_some()).count()
+}
+
+/// A child that another reason ends takes the group with it only without `_alwaysNext` (30698A4), and
+/// nothing goes on waiting.
+#[test]
+fn an_interrupted_child_ends_the_group_by_its_flag() {
+    for (at, frames) in [(0, 0), (1, 2), (2, 35)] {
+        for always_next in [true, false] {
+            let (mut b, id, first) = with_group(stand(), always_next, vec![]);
+            let waiting = idle(&b, id);
+            let group = AbilityId(first + 3);
+            assert!(b.cast_directly(id, group, true, None));
+            run_for(&mut b, frames);
+            assert_eq!(b.unit(id).abilities[group.0].cast.unwrap().at, at);
+            let rows = rows_of(&mut b, id, |b| b.interrupt_cast(id, AbilityId(first + at)));
+            let ends = texts(&rows)
+                .iter()
+                .filter(|row| row.starts_with("end 1"))
+                .count();
+            let goes_on = always_next && at < 2;
+            assert_eq!(b.unit(id).abilities[group.0].cast.is_some(), goes_on);
+            // The last child ends a group that always goes on as if it had ended itself.
+            assert_eq!(ends, if always_next { 1 } else { 2 });
+            assert_eq!(idle(&b, id), waiting);
+            if goes_on {
+                run_for(&mut b, 70);
+            }
+            let abilities = &b.unit(id).abilities[first..];
+            assert!(abilities.iter().all(|a| a.cast.is_none()));
+            assert_eq!(idle(&b, id), waiting);
+        }
+    }
+}
+
+/// An animated action needs an owner that is alive (268DCA0), as it does not `_allowNoTarget`. A group
+/// whose first child is refused is so itself and starts nothing (306903C); one whose next child is
+/// ends as interrupted (3069AFC).
+#[test]
+fn a_refused_child_refuses_or_ends_the_group() {
+    let (mut b, id, first) = with_group(vec![acts("heal", None, &[])], true, vec![]);
+    let waiting = b.waiting();
+    b.unit_mut(id).hp = Fp::from(0);
+    let rows = rows_of(&mut b, id, |b| {
+        assert!(!b.cast_directly(id, AbilityId(first + 1), true, None));
+    });
+    assert_eq!(rows, []);
+    let abilities = &b.unit(id).abilities[first..];
+    assert!(
+        abilities
+            .iter()
+            .all(|a| a.cast.is_none() && a.cooldown == Fp::from(0))
+    );
+    assert_eq!(b.waiting(), waiting);
+
+    let (mut b, id, first) = with_group(stand(), true, vec![]);
+    assert!(b.cast_directly(id, AbilityId(first + 3), true, None));
+    run_for(&mut b, 1);
+    b.unit_mut(id).hp = Fp::from(0);
+    let rows = rows_of(&mut b, id, |b| run_for(b, 1));
+    let reasons: Vec<_> = texts(&rows).iter().map(|row| row[..5].to_owned()).collect();
+    assert_eq!(reasons, ["end 1", "end 0"]);
+    assert_eq!(b.waiting(), waiting);
+}
+
+/// The end of a group touches no other ability of the unit: another common one gives its buff and ends,
+/// and so does another group.
+#[test]
+fn another_ability_goes_on_without_the_group() {
+    let others = vec![acts("other", Some(0.28), &["after"])];
+    let (mut b, id, first) = with_group(stand(), false, others);
+    for ability in [first + 3, first + 4] {
+        assert!(b.cast_directly(id, AbilityId(ability), true, None));
+    }
+    run_for(&mut b, 1);
+    b.interrupt_cast(id, AbilityId(first));
+    let rows = rows_of(&mut b, id, |b| run_for(b, 70));
+    assert_eq!(
+        rows,
+        [
+            (10, "effect".to_owned()),
+            (10, "on other".into()),
+            (30, "end 0 4096 0".into()),
+            (31, "on after".into())
+        ]
+    );
+}
+
+/// The coroutines that wait once `id` has left without a cast.
+fn waiting_without(b: &BattleController, id: InstanceId, reason: Reason) -> usize {
+    let mut b = b.clone();
+    b.finish_me(id, reason);
+    b.waiting()
+}
+
+/// A unit that leaves in any child takes the group with it: its casts end without a row, an effect or a
+/// next child, and nothing waits (100-p57-death, seq 142246 on).
+#[test]
+fn a_unit_that_leaves_drops_its_group() {
+    for frames in [0, 1, 2, 10, 35, 50] {
+        for reason in [Reason::Withdraw, Reason::Death] {
+            let (mut b, id, first) = with_group(stand(), true, vec![]);
+            let waiting = waiting_without(&b, id, reason);
+            assert!(b.cast_directly(id, AbilityId(first + 3), true, None));
+            run_for(&mut b, frames);
+            let rows = rows_of(&mut b, id, |b| {
+                b.finish_me(id, reason);
+                assert_eq!(b.waiting(), waiting);
+                run_for(b, 80);
+            });
+            let known = |row: &&str| row.starts_with("off ") || row.contains("->");
+            assert!(
+                !rows.is_empty() && texts(&rows).iter().all(known),
+                "{rows:?}"
+            );
+        }
+    }
+}
+
+/// The finish list of a buff of a unit that leaves can still cast: an ActiveBuffAbility is accepted,
+/// an animated action not, and either way nothing comes of it (100-p57-death, seq 142211-142245).
+#[test]
+fn a_trigger_on_a_unit_that_leaves_comes_to_nothing() {
+    for (children, accepted) in [(stand(), true), (vec![acts("heal", None, &[])], false)] {
+        for reason in [Reason::Withdraw, Reason::Death] {
+            let count = children.len();
+            let (mut b, id, first) = with_group(children.clone(), true, vec![]);
+            let waiting = waiting_without(&b, id, reason);
+            let trigger = Node::TriggerAbility(AbilityId(first + count));
+            let ends = passive("ends", BuffEvent::Finish, vec![trigger, create("next")]);
+            b.new_buff(id, None, ends);
+            let mut dying = b.clone();
+            dying.unit_mut(id).hp = Fp::from(0);
+            let casts = dying.cast_directly(id, AbilityId(first + count), true, None);
+            assert_eq!(casts, accepted);
+            let rows = rows_of(&mut b, id, |b| {
+                b.finish_me(id, reason);
+                assert_eq!(b.waiting(), waiting);
+                run_for(b, 80);
+            });
+            let rows: Vec<_> = texts(&rows)
+                .into_iter()
+                .filter(|row| !row.contains("->"))
+                .collect();
+            assert_eq!(rows.iter().filter(|row| **row == "off ends").count(), 1);
+            assert!(
+                rows.iter()
+                    .all(|row| row.starts_with("off ") || *row == "on next")
+            );
+        }
+    }
+}
+
+/// A cast of a group that still casts starts with its first child again, and the child that ran goes on
+/// with the group: its end is that of the child at that place (3068F84, 30698C4).
+#[test]
+fn a_group_that_casts_can_start_again() {
+    let (mut b, id, first) = with_group(stand(), true, vec![]);
+    let group = AbilityId(first + 3);
+    assert!(b.cast_directly(id, group, true, None));
+    run_for(&mut b, 10);
+    assert!(b.cast_directly(id, group, true, None));
+    let casts = |b: &BattleController| {
+        let abilities = b.unit(id).abilities[first..first + 3].iter();
+        abilities.map(|a| a.cast.is_some()).collect::<Vec<_>>()
+    };
+    assert_eq!(casts(&b), [true, true, false]);
+    assert_eq!(b.unit(id).abilities[group.0].cast.unwrap().at, 0);
+    run_for(&mut b, 2);
+    // The first child has started the second again.
+    assert_eq!(casts(&b), [false, true, false]);
+    run_for(&mut b, 70);
+    assert_eq!(casts(&b), [false; 3]);
+    assert!(b.unit(id).abilities[group.0].cast.is_none());
+}
+
+/// 306AE3C: a change of the attack time does not reach an ability that lasts as long as its clip.
+#[test]
+fn a_group_keeps_its_time_whatever_the_attack_speed() {
+    let (mut b, id, first) = with_group(stand(), true, vec![]);
+    let mut other = b.clone();
+    let ends = [&mut b, &mut other].map(|b| {
+        assert!(b.cast_directly(id, AbilityId(first + 3), true, None));
+        run_for(b, 10);
+        b
+    });
+    let [plain, faster] = ends;
+    let speed = buff("speed", &[(Attribute::AttackSpeed, Op::Addition, 77.)]);
+    faster.add_buff(id, None, speed).unwrap();
+    let [plain, mut faster] = [plain, faster].map(|b| rows_of(b, id, |b| run_for(b, 70)));
+    faster.retain(|(_, row)| row != "on speed");
+    assert_eq!(plain, faster);
+}
+
+/// Each node that is new with the group, as the first of a list and behind one that returns false: it
+/// does what it does and lets the list go on, or nothing at all.
+#[test]
+fn a_node_acts_only_if_the_list_reaches_it() {
+    let others = vec![acts("other", Some(0.28), &[])];
+    let (mut b, id, first) = with_group(stand(), true, others);
+    let (ability, uid) = (AbilityId(first + 4), b.instance_uid(id));
+    let kept: Arc<[String]> = Arc::new(["outer".to_owned()]);
+    fill(&mut b, id);
+    b.unit_mut(id).hp = b.unit(id).max_hp();
+    let outer = b.new_buff(id, Some(id), plain("outer"));
+    let derived = b.new_buff(id, Some(id), plain("derived"));
+    b.unit_mut(id).buffs.derive(derived, outer);
+    let mode = |mode, then: &str| Node::IfMode {
+        mode,
+        then: vec![create(then)],
+        otherwise: vec![create("otherwise")],
+    };
+    let created = |key| vec![format!("on {key}")];
+    let state = b.character(id).state();
+    for (node, does) in [
+        (Node::TriggerAbility(ability), vec!["cast".to_owned()]),
+        (Node::CreateDerivedBuff(plain("new")), created("new")),
+        (Node::FinishDerivedBuff, vec!["off derived".into()]),
+        (Node::ClearAllBuffs(kept), vec!["off derived".into()]),
+        (Node::InterruptCharacterSkill, vec![]),
+        (Node::OnRallyPointLikeReborn, vec![]),
+        (Node::ClearCharacterSp, vec!["no sp".into()]),
+        (
+            Node::SwitchMode {
+                mode: Some(1),
+                restart: true,
+            },
+            vec![],
+        ),
+        (Node::SpShowBuff, vec![]),
+        (area(1.), vec!["hp".into()]),
+        (mode(0, "then"), created("then")),
+        (mode(1, "then"), created("otherwise")),
+    ] {
+        let fails = Node::IfMode {
+            mode: 0,
+            then: vec![Node::IfNot],
+            otherwise: vec![Node::IfNot],
+        };
+        for (reached, before) in [(true, Node::AlwaysNext), (false, fails)] {
+            let mut b = b.clone();
+            let from = b.trace().unwrap().len();
+            let nodes = [before, node.clone(), create("after")];
+            assert_eq!(run(&mut b, id, outer, &nodes), reached, "{node:?}");
+            let rows = rows(&b, uid, from);
+            let mut done: Vec<_> = texts(&rows).into_iter().map(|row| row.to_owned()).collect();
+            if b.unit(id).abilities[ability.0].cast.is_some() {
+                done.push("cast".into());
+            }
+            if skill(&mut b, id).sp == Fp::from(0) {
+                done.push("no sp".into());
+            }
+            assert_eq!(b.character(id).state(), state);
+            let mut expected = Vec::new();
+            if reached {
+                expected.extend(does.iter().cloned());
+                let at = does
+                    .iter()
+                    .filter(|row| row.contains(' ') && *row != "no sp")
+                    .count();
+                expected.insert(at, "on after".into());
+            }
+            for row in &mut done {
+                if row.starts_with("hp ") {
+                    row.truncate(2);
+                }
+            }
+            done.sort();
+            expected.sort();
+            assert_eq!(done, expected, "{node:?}");
+        }
+    }
+}
+
+/// AOEDamage with this scale, which here finds the operators within a tile of the owner of the buff.
+fn area(scale: f32) -> Node {
+    let selector = Selector {
+        rules: Rules {
+            blocked_first: false,
+            side: TargetSide::Same,
+            ground_only: true,
+            first: None,
+            order: Order::Oldest,
+            limit: Limit::Most(128),
+        },
+        reach: Reach::Tiles([(0., 0.), (1., 0.), (-1., 0.), (0., 1.), (0., -1.)].into()),
+    };
+    let content = Content {
+        damage: DamageType::Arts,
+        base: Base::Current,
+        scale: Fp::from_float(scale),
+        buffs: Arc::new([]),
+    };
+    Node::AoeDamage(Box::new((selector, content)))
+}
+
+/// 322E594: the attack of the source by the scale, with what its buffs do to a hit, on everyone there,
+/// one after another; true even if there is no one, and false without a source.
+#[test]
+fn an_area_hits_everyone_in_it() {
+    let (mut b, croissant, rangers) = neighbours();
+    let twice = vec![Node::AtkScaleUp(Fp::from(2))];
+    b.new_buff(
+        croissant,
+        None,
+        passive("twice", BuffEvent::CalculateDamage, twice),
+    );
+    let run = |b: &mut BattleController, scale: f32, source| {
+        let from = b.trace().unwrap().len();
+        let mut snapshot = Snapshot {
+            buff: 0,
+            owner: croissant,
+            source,
+            target: croissant,
+            operand: Operand::None,
+        };
+        let result = b.run_actions(&[area(scale)], BUFF, &mut snapshot);
+        let rows = b.trace().unwrap()[from..].iter();
+        let hits = rows.filter_map(|r| match r.event {
+            Event::Damage {
+                uid, source, delta, ..
+            } => Some((uid, source, delta)),
+            _ => None,
+        });
+        (hits.collect::<Vec<_>>(), result)
+    };
+    let (one, other) = (b.instance_uid(croissant), b.instance_uid(rangers));
+    let atk = b.unit(croissant).atk() * Fp::from_float(0.5);
+    let taken = [croissant, rangers].map(|id| -b.unit(id).calculate(atk, DamageType::Arts));
+    let taken = taken.map(|taken| -taken.raw_value().abs());
+    let hits = vec![(one, one, taken[0]), (other, one, taken[1])];
+    assert_eq!(run(&mut b, 0.25, Some(croissant)), (hits, true));
+    assert_eq!(run(&mut b, 0.25, None), (vec![], false));
+    b.finish_me(rangers, Reason::Withdraw);
+    assert_eq!(run(&mut b, 0.25, Some(croissant)).0.len(), 1);
+}
+
+/// 2744500 and 2741E60: a buff that ends takes those with it that it has derived, before its own finish
+/// list runs, in which each new buff first lets those that have ended finish (274D540). One of them that
+/// ends alone leaves it, and FinishDerivedBuff ends them without it.
+#[test]
+fn derived_buffs_end_with_their_parent_and_alone() {
+    let (mut b, id, _) = with_group(stand(), true, vec![]);
+    let nested = |key: &str, finish: &str| {
+        let mut nested = passive(key, BuffEvent::Finish, vec![create(finish)]);
+        nested.grouped = false;
+        nested
+    };
+    let start = vec![
+        Node::CreateDerivedBuff(nested("one", "one ends")),
+        Node::CreateDerivedBuff(nested("two", "two ends")),
+    ];
+    let lists = [
+        (BuffEvent::Start, start),
+        (BuffEvent::Finish, vec![create("parent ends")]),
+    ];
+    let mut parent = plain("parent");
+    parent.lists = Arc::new(lists.into());
+    let uid = b.new_buff(id, Some(id), parent);
+    let ends = |b: &mut BattleController, act: &dyn Fn(&mut BattleController)| {
+        let rows = rows_of(b, id, |b| {
+            act(b);
+            run_for(b, 1);
+        });
+        texts(&rows)
+            .into_iter()
+            .map(|row| row.to_owned())
+            .collect::<Vec<_>>()
+    };
+    let with = ends(&mut b.clone(), &|b| {
+        assert!(b.end_buff_if(id, |active, _| active == uid));
+    });
+    assert_eq!(
+        with,
+        [
+            "off parent",
+            "off one",
+            "off two",
+            "on one ends",
+            "on two ends",
+            "on parent ends"
+        ]
+    );
+    let mut alone = b.clone();
+    let one = ends(&mut alone, &|b| {
+        assert!(b.remove_buff_by_key(id, "one"));
+    });
+    assert_eq!(one, ["off one", "on one ends"]);
+    let nodes = ends(&mut alone, &|b| {
+        assert!(run(b, id, uid, &[Node::FinishDerivedBuff]));
+        assert!(run(b, id, uid, &[Node::FinishDerivedBuff]));
+    });
+    assert_eq!(nodes, ["off two", "on two ends"]);
+    assert!(alone.unit(id).buffs.iter().any(|buff| buff.key == "parent"));
+
+    // Of a unit that leaves, each ends once.
+    let leaves = ends(&mut b, &|b| b.finish_me(id, Reason::Withdraw));
+    let off = leaves.iter().filter(|row| row.starts_with("off ")).count();
+    assert_eq!(off, 3);
+}
+
+/// 275AB90 in the order of addition, each with its finish list before the next one ends, and not what
+/// those lists bring. The kept ones are those with a key of the list, however many (seq 87642-87657).
+#[test]
+fn a_clear_ends_each_buff_that_is_not_kept() {
+    let (mut b, id, _) = with_group(stand(), true, vec![]);
+    let own: Vec<_> = b.unit(id).buffs.uids();
+    for key in ["a", "keep", "b"] {
+        let mut listed = passive(key, BuffEvent::Finish, vec![create(&format!("{key} ends"))]);
+        listed.grouped = false;
+        b.new_buff(id, None, listed);
+    }
+    let kept: Arc<[String]> = Arc::new(["keep".to_owned()]);
+    let rows = rows_of(&mut b, id, |b| {
+        assert!(run(b, id, 0, &[Node::ClearAllBuffs(kept)]));
+    });
+    let rows = texts(&rows);
+    assert_eq!(
+        rows[own.len()..],
+        ["off a", "on a ends", "off b", "on b ends"]
+    );
+    let keys: Vec<_> = b
+        .unit(id)
+        .buffs
+        .iter()
+        .map(|buff| buff.key.clone())
+        .collect();
+    assert_eq!(keys, ["keep", "a ends", "b ends"]);
+}
+
+fn switch(mode: usize, restart: bool) -> Node {
+    let mode = Some(mode);
+    Node::SwitchMode { mode, restart }
+}
+
+/// Unit.OnSwitchMode 2BCEE24: with `_restartFSM` the state ends and starts again, once the mode has
+/// changed (100-p57-k F1069.3 in IDLE). ATTACK needs a target again and is IDLE without one (2B733B8);
+/// the born time and the stun start again. A switch to the current mode does nothing at all.
+#[test]
+fn a_switch_can_start_the_state_again() {
+    let states = |b: &mut BattleController, id, nodes: &[Node]| {
+        let rows = rows_of(b, id, |b| assert!(run(b, id, 0, nodes)));
+        let rows = texts(&rows).into_iter();
+        rows.filter(|row| row.contains("->"))
+            .map(|row| row.to_owned())
+            .collect::<Vec<_>>()
+    };
+    let (battle, croissant, _) = neighbours();
+    let mut idle = battle.clone();
+    advance_until(&mut idle, |b| b.character(croissant).state() == IDLE);
+    assert_eq!(
+        states(&mut idle.clone(), croissant, &[switch(1, true)]),
+        ["1 -> -1", "-1 -> 1"]
+    );
+    assert!(states(&mut idle.clone(), croissant, &[switch(1, false)]).is_empty());
+    assert!(states(&mut idle, croissant, &[switch(0, true)]).is_empty());
+
+    let mut stunned = battle.clone();
+    stunned.add_buff(croissant, None, stunning()).unwrap();
+    run_for(&mut stunned, 1);
+    let state = Character::STUN;
+    let again = [format!("{state} -> -1"), format!("-1 -> {state}")];
+    assert_eq!(states(&mut stunned, croissant, &[switch(1, true)]), again);
+
+    let mut attack = battle;
+    advance_until(&mut attack, |b| {
+        let unit = b.unit(croissant);
+        let mut slots = unit.slots().abilities();
+        b.character(croissant).state() == Character::ATTACK
+            && slots.any(|ability| unit.abilities[ability.0].cast.is_some())
+    });
+    let mut alone = attack.clone();
+    let rows = states(&mut attack, croissant, &[switch(1, true)]);
+    assert_eq!(rows, ["2 -> -1", "-1 -> 2"]);
+    let casts = |b: &BattleController| {
+        let unit = b.unit(croissant);
+        let mut slots = unit.slots().abilities();
+        slots.any(|ability| {
+            unit.abilities[ability.0]
+                .cast
+                .is_some_and(|cast| cast.first)
+        })
+    };
+    assert!(casts(&attack));
+    let enemies: Vec<_> = alone.enemies().map(|(id, _)| id).collect();
+    for enemy in enemies {
+        alone.finish_me(enemy, Reason::Death);
+    }
+    let rows = states(&mut alone, croissant, &[switch(1, true)]);
+    assert_eq!(rows, ["2 -> -1", "-1 -> 2", "2 -> 1"]);
+    assert!(!casts(&alone));
+}
+
+/// The born state plays its clip again from the start, and its exit comes that much later (2B5E044).
+#[test]
+fn a_restart_in_born_takes_the_whole_time_again() {
+    let left = |restart: bool| {
+        let mut b = alone(CROISSANT, &[], |_| {});
+        let id = only(&b);
+        run_for(&mut b, 9);
+        assert_eq!(b.character(id).state(), Character::BORN);
+        if restart {
+            assert!(run(&mut b, id, 0, &[switch(1, true)]));
+        }
+        let from = b.fixed_frame_cnt();
+        advance_until(&mut b, |b| b.character(id).state() != Character::BORN);
+        b.fixed_frame_cnt() - from
+    };
+    assert_eq!(left(true), left(false) + 9);
+}
+
+/// OnRallyPointLikeReborn: the aura of another operator loses it with its buffs at once and enters it
+/// again with the next physics step. A global one takes its buffs off and gives them again at once
+/// (307FCF0), even if a clear has ended them before. Its own aura keeps the others.
+#[test]
+fn a_rally_leaves_and_enters_the_auras() {
+    let (mut b, croissant, rangers) = edited_neighbours(|run| {
+        let aura = Aura {
+            buffs: vec![plain("global")],
+            among: Among::Tagged(vec!["tag".into()]),
+        };
+        for operator in &mut run.squad {
+            operator.tags.push("tag".into());
+        }
+        run.squad[1].talents.push(ActiveTalent {
+            mode: None,
+            passives: vec![],
+            aura: Some(aura),
+        });
+    });
+    let rally = |b: &BattleController, id, clear: bool| {
+        let mut b = b.clone();
+        if clear {
+            let none: Arc<[String]> = Arc::new([]);
+            assert!(run(&mut b, id, 0, &[Node::ClearAllBuffs(none)]));
+        }
+        let rows = rows_of(&mut b, id, |b| {
+            assert!(run(b, id, 0, &[Node::OnRallyPointLikeReborn]));
+            run_for(b, 2);
+        });
+        let shown = rows.into_iter().map(|(frame, row)| (frame + FROM, row));
+        shown.collect::<Vec<_>>()
+    };
+    let row = |frame, row: &str| (frame, row.to_owned());
+    let (off, on) = (row(700, "off global"), row(700, "on global"));
+    let left = row(700, "off moeshd_t_1[aura]");
+    let entered = row(701, "on moeshd_t_1[aura]");
+    let expected = [left, off.clone(), on.clone(), entered.clone()];
+    assert_eq!(rally(&b, rangers, false), expected);
+    assert_eq!(rally(&b, rangers, true), [on.clone(), entered]);
+    assert_eq!(rally(&b, croissant, false), [off, on]);
+    // The rally of the owner leaves its own aura on the other one.
+    let rows = rows_of(&mut b, rangers, |b| {
+        assert!(run(b, croissant, 0, &[Node::OnRallyPointLikeReborn]));
+        run_for(b, 2);
+    });
+    assert_eq!(rows, []);
+}
+
+/// 31D7F24 with StopAffect 303B6A8 of the ability of the skill: its buffs go at once, and its SP can
+/// come again. Without an effect nothing happens to the skill. ClearCharacterSp 3330C8C leaves no SP
+/// and starts the period of the next point again, and no other list or cast hears of either.
+#[test]
+fn a_skill_can_be_interrupted_and_lose_its_sp() {
+    let mut b = alone(CROISSANT, &[], |_| {});
+    run_to(&mut b, FROM);
+    let id = only(&b);
+    let interrupt = [Node::InterruptCharacterSkill];
+    fill(&mut b, id);
+    let sp = skill(&mut b, id).sp;
+    let rows = rows_of(&mut b, id, |b| assert!(run(b, id, 0, &interrupt)));
+    assert_eq!(rows, []);
+    assert_eq!(skill(&mut b, id).sp, sp);
+
+    assert!(b.use_skill(id));
+    run_for(&mut b, 5);
+    let ability = b.character(id).skill.as_ref().unwrap().ability(b.unit(id));
+    let given = b.unit(id).abilities[ability.0].given.clone();
+    assert!(b.unit(id).abilities[ability.0].affects() && !given.is_empty());
+    let rows = rows_of(&mut b, id, |b| assert!(run(b, id, 0, &interrupt)));
+    assert_eq!(
+        texts(&rows)
+            .iter()
+            .filter(|row| row.starts_with("off "))
+            .count(),
+        given.len()
+    );
+    let stopped = &b.unit(id).abilities[ability.0];
+    assert!(!stopped.affects() && stopped.given.is_empty());
+
+    fill(&mut b, id);
+    assert!(run(&mut b, id, 0, &[Node::ClearCharacterSp]));
+    assert_eq!(skill(&mut b, id).sp, Fp::from(0));
+    run_for(&mut b, 29);
+    assert_eq!(skill(&mut b, id).sp, Fp::from(0));
+    run_for(&mut b, 2);
+    assert_eq!(skill(&mut b, id).sp, Fp::from(1));
+}
+
+/// 32F3D04: the mode at the moment of the event, by the first index that names it. The lethal hit of
+/// `kazema_tr` takes the other branch in mode 1 (100-p57-k seq 87505-87538, 100-p57-death seq 142211).
+#[test]
+fn a_branch_follows_the_mode_of_its_moment() {
+    let (mut b, croissant, _) = neighbours();
+    let branch = |mode| Node::IfMode {
+        mode,
+        then: vec![create("then")],
+        otherwise: vec![create("otherwise"), Node::IfNot],
+    };
+    let taken = |b: &mut BattleController, mode| {
+        let mut result = false;
+        let rows = rows_of(b, croissant, |b| {
+            result = run(b, croissant, 0, &[branch(mode)])
+        });
+        (texts(&rows)[0].to_owned(), result)
+    };
+    let (then, otherwise) = (("on then".into(), true), ("on otherwise".into(), false));
+    assert_eq!(taken(&mut b, 1), otherwise);
+    assert_eq!(taken(&mut b, 0), then);
+    assert!(run(&mut b, croissant, 0, &[switch(1, false)]));
+    assert_eq!(taken(&mut b, 1), then);
+    let first = b.unit(croissant).modes[0].path_id;
+    b.unit_mut(croissant).modes[1].path_id = first;
+    assert_eq!(taken(&mut b, 1), otherwise);
+    assert_eq!(taken(&mut b, 0), then);
+}
+
+/// BuffAfterAffecting 3118B08 waits for the effect of an ActiveBuffAbility, which lasts as long as its
+/// longest buff: 1 s, counted from the spell (303C3D0).
+#[test]
+fn a_buff_after_an_ability_waits_for_its_effect() {
+    let mut short = plain("short");
+    short.buff.lifetime = Some(Fp::from(1));
+    let child = ability(Attack::Buffs([short].into()), &["after"]);
+    let (mut b, id, first) = with_group(vec![child], true, vec![]);
+    assert!(b.cast_directly(id, AbilityId(first), true, None));
+    let rows = rows_of(&mut b, id, |b| run_for(b, 60));
+    let on: Vec<_> = rows
+        .iter()
+        .filter(|(_, row)| row.starts_with("on "))
+        .collect();
+    assert_eq!(
+        on,
+        [&(1, "on short".to_owned()), &(31, "on after".to_owned())]
+    );
+}

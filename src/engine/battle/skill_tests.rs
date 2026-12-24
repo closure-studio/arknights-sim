@@ -19,7 +19,7 @@ const REPLACED: &str = include_str!("../../../tests/references/80-p55.2.main_01-
 const LIFETIME: i64 = 64_424_509_440;
 const NEXT: i64 = 64_281_344_000;
 
-fn skill(b: &mut BattleController, id: InstanceId) -> &mut crate::entity::Skill {
+pub(super) fn skill(b: &mut BattleController, id: InstanceId) -> &mut crate::entity::Skill {
     b.character_mut(id).skill.as_mut().unwrap()
 }
 
@@ -27,7 +27,7 @@ fn sp(b: &BattleController, id: InstanceId) -> i64 {
     b.character(id).skill.as_ref().unwrap().sp.raw_value()
 }
 
-fn run_to(b: &mut BattleController, frame: u32) {
+pub(super) fn run_to(b: &mut BattleController, frame: u32) {
     while b.fixed_frame_cnt() < frame {
         b.on_tick(|_, _| {});
     }
@@ -35,7 +35,11 @@ fn run_to(b: &mut BattleController, frame: u32) {
 
 /// `character` with its first skill on (2,2) at F1, then `ops` as `(frame, op)`, some of them in one
 /// frame, where no enemy comes.
-fn alone(character: &str, ops: &[(u32, u8)], edit: impl FnOnce(&mut Run)) -> BattleController {
+pub(super) fn alone(
+    character: &str,
+    ops: &[(u32, u8)],
+    edit: impl FnOnce(&mut Run),
+) -> BattleController {
     let mut input = input(&[(character, 1, (2, 2), 1)]);
     (input.squad[0].skill, input.squad[0].skill_level) = (0, 1);
     let deploy = input.operations[0];
@@ -55,7 +59,7 @@ fn alone(character: &str, ops: &[(u32, u8)], edit: impl FnOnce(&mut Run)) -> Bat
     b
 }
 
-fn only(b: &BattleController) -> InstanceId {
+pub(super) fn only(b: &BattleController) -> InstanceId {
     b.operators().next().unwrap().0
 }
 
@@ -93,7 +97,7 @@ fn captured(cast: Option<(u32, &str)>) -> BattleController {
     captured_battle(&format!("{head}F 0\n{body}"))
 }
 
-fn fill(b: &mut BattleController, id: InstanceId) {
+pub(super) fn fill(b: &mut BattleController, id: InstanceId) {
     let skill = skill(b, id);
     skill.sp = skill.cost();
 }

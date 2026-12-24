@@ -139,7 +139,7 @@ fn the_heals_of_spot_give_the_hits_and_draws_of_the_capture() {
 }
 
 /// A buff that does nothing but these nodes.
-fn passive(key: &str, event: BuffEvent, nodes: Vec<Node>) -> Passive {
+pub(super) fn passive(key: &str, event: BuffEvent, nodes: Vec<Node>) -> Passive {
     Passive {
         buff: buff(key, &[]),
         lists: Arc::new([(event, nodes)].into()),
@@ -454,11 +454,19 @@ fn an_aura_needs_two_living_operators() {
 }
 
 /// Croissant at F700 with Rangers, whom her aura has entered.
-fn neighbours() -> (BattleController, InstanceId, InstanceId) {
+pub(super) fn neighbours() -> (BattleController, InstanceId, InstanceId) {
+    edited_neighbours(|_| {})
+}
+
+pub(super) fn edited_neighbours(
+    edit: impl FnOnce(&mut Run),
+) -> (BattleController, InstanceId, InstanceId) {
     let mut input = input(&[("char_201_moeshd", 330, (3, 5), 3), (RANG, 690, (4, 5), 2)]);
     input.squad[0].phase = 1;
     let (data, prefabs) = &*DATA;
-    let mut b = start(Run::load(data, "main_01-01", prefabs, &input).unwrap());
+    let mut run = Run::load(data, "main_01-01", prefabs, &input).unwrap();
+    edit(&mut run);
+    let mut b = start(run);
     advance_until(&mut b, |b| b.fixed_frame_cnt() == 700);
     let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();
     (b, ids[0], ids[1])
@@ -1160,7 +1168,7 @@ fn the_ended_buffs_finish_after_the_walk_over_the_buffs_of_the_attacker() {
     }
 }
 
-fn create(key: &str) -> Node {
+pub(super) fn create(key: &str) -> Node {
     let new = passive(key, BuffEvent::Start, vec![]);
     Node::CreateBuff(Receiver::BuffOwner, new)
 }

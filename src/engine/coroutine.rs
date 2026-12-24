@@ -158,6 +158,11 @@ impl CoroutineSimulator {
 }
 
 impl BattleController {
+    #[cfg(test)]
+    pub fn waiting(&self) -> usize {
+        self.coroutine_simulator.handlers.len()
+    }
+
     /// GameObject.activeInHierarchy (RVA 0x26FB5C8) is independent of allocation identity.
     pub fn create_coroutine_host(&mut self, active_in_hierarchy: bool) -> CoroutineHost {
         // shortcut: caller supplies effective activity, derive it when GameObject hierarchies are modeled.

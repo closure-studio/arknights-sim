@@ -29,6 +29,8 @@ mod recovery_tests;
 mod scheduler;
 mod select;
 #[cfg(test)]
+mod sequence_tests;
+#[cfg(test)]
 mod side_tests;
 mod skill;
 #[cfg(test)]

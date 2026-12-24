@@ -503,9 +503,11 @@ impl BattleController {
         }
     }
     /// CleanupForNextCast 268AEE8 of every ability of a unit that has left, as each detaches: nothing
-    /// hears of the end of its casts, and no row shows it (100-p57-death, seq 142246 on).
+    /// hears of the end of its casts, no row shows it and no buff comes after it (100-p57-death, seq
+    /// 142246 on).
     pub(super) fn drop_casts(&mut self, id: InstanceId) {
         for index in 0..self.unit(id).abilities.len() {
+            self.unit_mut(id).abilities[index].pending = false;
             if self.unit(id).abilities[index].cast.is_some() {
                 self.cleanup(id, AbilityId(index));
             }
@@ -515,6 +517,10 @@ impl BattleController {
     /// starts again (462C6D0, 462C190).
     pub(super) fn restart_state(&mut self, id: InstanceId) {
         let state = self.character(id).state();
+        // AttackState.OnExit 2B73C34 ends the attack of a replacement, which the mode has not dropped.
+        if state == Character::ATTACK {
+            self.interrupt(id);
+        }
         self.change_state(id, (state, Unit::FINISHED));
         self.change_state(id, (Unit::FINISHED, state));
         let card = self.character(id).card;
