@@ -951,7 +951,7 @@ struct UnitSkill<'a> {
     /// The ability of each running cast. The next one begins before the last one ends.
     casting: Vec<u32>,
     /// The abilities that a node of a buff or a group has cast and that run beside these.
-    called: Vec<u32>,
+    called: HashSet<u32>,
     /// A cast that has begun beside one of another ability, which must be about to end.
     beside: Option<(&'a Row, u32)>,
     cast: Option<SkillCast<'a>>,
@@ -966,6 +966,9 @@ struct UnitSkill<'a> {
 /// One step for each kind of row. `replacing` holds every ability that has replaced an attack.
 impl<'a> UnitSkill<'a> {
     fn cast_slot(&mut self, row: &'a Row, uid: u32, ability: u32) -> Result<()> {
+        if GROUPED.contains(&row.str(10)?) {
+            return self.join(row, uid, ability);
+        }
         let cast = SkillCast {
             slot: row,
             ability,
@@ -1044,13 +1047,6 @@ impl<'a> UnitSkill<'a> {
         self.casting.contains(&ability) || self.called.contains(&ability)
     }
 
-    /// `ability` has none of these casts any more.
-    fn drop_called(&mut self, ability: u32) -> bool {
-        let before = self.called.len();
-        self.called.retain(|&running| running != ability);
-        self.called.len() != before
-    }
-
     /// Whether the attack of its skill is that ability, or the other child of the group that is its skill
     /// and still casts it (100-p57-m #100620-100679).
     fn strikes(&self, ability: u32) -> bool {
@@ -1064,7 +1060,7 @@ impl<'a> UnitSkill<'a> {
     }
 
     fn end(&mut self, row: &Row, uid: u32, ability: u32, replacing: &HashSet<u32>) -> Result<()> {
-        if self.drop_called(ability) {
+        if self.called.remove(&ability) {
             return Ok(());
         }
         if let Some(at) = self.casting.iter().position(|&running| running == ability) {
@@ -1178,6 +1174,17 @@ impl<'a> UnitSkill<'a> {
         row.record(Event::Skill { uid, sp: before }).map(Some)
     }
 
+    /// The attack goes back before the next one starts. A detached ability drops its running cast, unless it
+    /// is set to end it (268A328-50). One whose cast is just ending has none any more.
+    fn detach(&mut self, row: &Row, ability: u32) -> Result<()> {
+        self.replaced = self.replaced.filter(|(_, by)| *by != Some(ability));
+        if row.num::<u8>(9)? == 0 && row.num::<u8>(10)? == 1 {
+            self.casting.retain(|&running| running != ability);
+            self.called.remove(&ability);
+        }
+        Ok(())
+    }
+
     /// Nodes.ClearCharacterSp of a unit without SP: a modifier that changes nothing, which `unit_records`
     /// writes as cancelled (100-p57-k, seq 87667).
     fn clear(&self, row: &Row, uid: u32) -> Result<()> {
@@ -1187,6 +1194,47 @@ impl<'a> UnitSkill<'a> {
             && row.str(17)? == "0"
             && self.sp[1] == 0;
         nothing.then_some(()).ok_or_else(|| unexplained(row))
+    }
+}
+
+/// The nodes that cast an ability or take the SP and the groups that hear of the end of a child, as long
+/// as they run, each with the unit whose buff or group it is.
+#[derive(Default)]
+struct Calls<'a>(Vec<(&'a Row, u32)>);
+
+impl<'a> Calls<'a> {
+    fn enter(&mut self, row: &'a Row) -> Result<()> {
+        let node = row.kind() == "node57";
+        if !node || ["TriggerAbility", CLEAR].contains(&row.str(7)?) {
+            self.0.push((row, row.num(if node { 12 } else { 5 })?));
+        }
+        Ok(())
+    }
+
+    /// Any other node ends here too, and leaves the innermost call as it is.
+    fn leave(&mut self, row: &Row) -> Result<()> {
+        let name = row.slice(5..7)?;
+        let pairs = [("node57", "return57"), ("child57", "childOut57")];
+        let call = self.0.last();
+        let call = call.filter(|(call, _)| pairs.contains(&(call.kind(), row.kind())));
+        if call.is_some_and(|(call, _)| json!(call.0[5..7]) == name) {
+            self.0.pop();
+        }
+        Ok(())
+    }
+
+    /// Whether the cast of `row` is within a call, which must be one of its own unit.
+    fn within(&self, row: &Row, uid: u32, ability: u32) -> Result<bool> {
+        self.0.last().map_or(Ok(false), |&(call, own)| {
+            let at = call.seq();
+            let text = format!("ability {ability} of uid {uid} casts within seq {at} of uid {own}");
+            row.check(uid == own, text).map(|()| true)
+        })
+    }
+
+    fn clears_sp(&self) -> bool {
+        let clears = |(call, _): &(&Row, u32)| call.kind() == "node57" && call.0[7] == CLEAR;
+        self.0.last().is_some_and(clears)
     }
 }
 
@@ -1209,56 +1257,30 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
         "childOut57",
     ];
     let mut records = Vec::new();
-    // The nodes that cast an ability or take the SP and the groups that hear of the end of a child, as
-    // long as they run, each with the unit whose buff or group it is.
-    let mut running: Vec<(&Row, u32)> = Vec::new();
+    let mut calls = Calls::default();
     let mut units: HashMap<u32, UnitSkill> = HashMap::new();
     let mut replacing = HashSet::new();
     for row in merged(b, &kinds, in_battle) {
         match row.kind() {
             "child57" => {
-                let uid = row.num(5)?;
+                calls.enter(row)?;
                 if row.str(7)? == GROUPED[1] {
-                    units.entry(uid).or_default().hears(row)?;
-                }
-                running.push((row, uid));
-            }
-            "node57" if ["TriggerAbility", CLEAR].contains(&row.str(7)?) => {
-                running.push((row, row.num(12)?));
-            }
-            "return57" | "childOut57" => {
-                let begun = match row.kind() {
-                    "return57" => "node57",
-                    _ => "child57",
-                };
-                let name = row.slice(5..7)?;
-                if let Some((call, _)) = running.last() {
-                    if call.kind() == begun && call.slice(5..7)? == name {
-                        running.pop();
-                    }
+                    units.entry(row.num(5)?).or_default().hears(row)?;
                 }
             }
-            "castSlot" if *row.get(9)? == json!([]) && !running.is_empty() => {
-                let (uid, ability): (u32, u32) = (row.num(5)?, row.num(7)?);
-                let (call, own) = running[running.len() - 1];
-                row.check(
-                    uid == own,
-                    format_args!(
-                        "ability {ability} of uid {uid} casts within seq {} of uid {own}",
-                        call.seq()
-                    ),
-                )?;
-                units.entry(uid).or_default().called.push(ability);
-            }
-            // Any other ability in no slot is that of a skill. The attack of a replacement has a row
-            // `cast`.
+            "node57" => calls.enter(row)?,
+            "return57" | "childOut57" => calls.leave(row)?,
+            // An ability in no slot that nothing else casts is that of a skill. The attack of a
+            // replacement has a row `cast`.
             "castSlot" if *row.get(9)? == json!([]) => {
                 let (uid, ability) = (row.num(5)?, row.num(7)?);
                 let classes = ["ActiveBuffAbility", "Heal", "MeleeAttack", "RangedAttack"];
-                if classes.contains(&row.str(10)?) && !replacing.contains(&ability) {
+                if calls.within(row, uid, ability)? {
+                    units.entry(uid).or_default().called.insert(ability);
+                } else if GROUPED.contains(&row.str(10)?)
+                    || classes.contains(&row.str(10)?) && !replacing.contains(&ability)
+                {
                     units.entry(uid).or_default().cast_slot(row, uid, ability)?;
-                } else if GROUPED.contains(&row.str(10)?) {
-                    units.entry(uid).or_default().join(row, uid, ability)?;
                 }
             }
             "cast" => {
@@ -1280,18 +1302,9 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 unit.end(row, uid, ability, &replacing)?;
             }
             "abilityIn" if row.str(5)? == "DoDetach" => {
-                let (uid, ability): (_, u32) = (row.num(6)?, row.num(7)?);
-                let Some(unit) = units.get_mut(&uid) else {
-                    continue;
-                };
-                // The attack goes back before the next one starts.
-                unit.replaced = unit.replaced.filter(|(_, by)| *by != Some(ability));
-                // A detached ability drops its running cast, unless it is set to end it (268A328-50).
-                // One whose cast is just ending has none any more.
-                if row.num::<u8>(9)? == 0 && row.num::<u8>(10)? == 1 {
-                    unit.casting.retain(|&running| running != ability);
-                    unit.drop_called(ability);
-                }
+                let (uid, ability) = (row.num(6)?, row.num(7)?);
+                let unit = units.get_mut(&uid);
+                unit.map_or(Ok(()), |unit| unit.detach(row, ability))?;
             }
             "sp52" => {
                 let digits = row.str(6)?.trim_start_matches("0x");
@@ -1310,9 +1323,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             "damage" if row.num::<u32>(MODIFIED)? != HP => {
                 let uid = row.num(5)?;
                 let unit = units.entry(uid).or_default();
-                let clears =
-                    |(call, _): &(&Row, u32)| call.kind() == "node57" && call.0[7] == CLEAR;
-                if running.last().is_some_and(clears) {
+                if calls.clears_sp() {
                     unit.clear(row, uid)?;
                 } else {
                     records.extend(unit.pay(row, uid)?);
@@ -1326,14 +1337,12 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
     first.map_or(Ok(()), UnitSkill::settled)?;
     let replaced = units.values().filter_map(|unit| unit.replaced);
     let unregistered = replaced.filter(|(_, by)| by.is_none());
-    if let Some((paid, _)) = unregistered.min_by_key(|(paid, _)| paid.seq()) {
-        return Err(unexplained(paid));
-    }
+    let first = unregistered.min_by_key(|(paid, _)| paid.seq());
+    first.map_or(Ok(()), |(paid, _)| Err(unexplained(paid)))?;
     let casts = units.values().filter_map(|unit| unit.cast.as_ref());
-    if let Some(cast) = casts.min_by_key(|cast| cast.slot.seq()) {
-        return Err(cast.slot.error("the cast of a skill does not end"));
-    }
-    Ok(records)
+    let first = casts.min_by_key(|cast| cast.slot.seq());
+    let error = first.map(|cast| cast.slot.error("the cast of a skill does not end"));
+    error.map_or(Ok(records), Err)
 }
 
 /// The changes of the HP by Entity.OnAttributeDirty 27C383C, which brings them below a maximum that has
