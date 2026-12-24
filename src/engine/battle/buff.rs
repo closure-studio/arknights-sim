@@ -145,6 +145,12 @@ impl BattleController {
     /// the common abilities and the trait (94-p56c #1050670-79). None asks again later: `_forceTick`
     /// is off, and the ticker runs only online (3080350).
     pub(super) fn reach_born(&mut self, id: InstanceId) {
+        self.deal_global_auras(id, false);
+    }
+
+    /// Every global aura gives its buffs to the operator `id`, and takes those that it has given it off
+    /// first, if `again`.
+    fn deal_global_auras(&mut self, id: InstanceId, again: bool) {
         let run = Arc::clone(&self.running_game().run);
         let owners: Vec<_> = self.units().map(|(id, _)| id).collect();
         for owner in owners {
@@ -153,11 +159,14 @@ impl BattleController {
             }
             let talents = &run.squad[self.character(owner).card].talents;
             for (index, talent) in talents.iter().enumerate() {
-                match talent.global_aura() {
-                    Some((aura, tags)) if self.tagged(&run, id, tags) => {
-                        self.grant(owner, index, aura, id);
-                    }
-                    _ => {}
+                let Some((aura, tags)) = talent.global_aura() else {
+                    continue;
+                };
+                if again {
+                    self.leave_auras(owner, id, |by| by == index);
+                }
+                if self.tagged(&run, id, tags) {
+                    self.grant(owner, index, aura, id);
                 }
             }
         }
@@ -255,26 +264,32 @@ impl BattleController {
 
     /// Character.OnRallyPointLikeReborn 2B6E798 switches the collider of the operator `id` off and on
     /// (2B6E8C0). The auras of others lose it at once, with the buffs that they have given it, and enter
-    /// it again with the next physics step.
-    pub(super) fn leave_auras(&mut self, id: InstanceId) {
+    /// it again with the next physics step. No block hears of the collider (100-p57-k, seq 87661-78).
+    /// Then every global aura takes its buffs off it and gives them again (307FCF0).
+    pub(super) fn rejoin_auras(&mut self, id: InstanceId) {
         let run = Arc::clone(&self.running_game().run);
-        let owners: Vec<_> = self.units().map(|(id, _)| id).collect();
-        for owner in owners {
-            if owner == id || self.is_enemy(owner) {
-                continue;
-            }
-            let operator = self.character_mut(owner);
-            let talents = &run.squad[operator.card].talents;
-            let granted = std::mem::take(&mut operator.granted).into_iter();
-            let (left, kept): (Vec<_>, _) = granted.partition(|&(talent, unit, _)| {
-                let aura = talents[talent].aura.as_ref();
+        let others = self.units().map(|(id, _)| id);
+        let others = others.filter(|&other| other != id && !self.is_enemy(other));
+        for owner in others.collect::<Vec<_>>() {
+            let talents = &run.squad[self.character(owner).card].talents;
+            self.leave_auras(owner, id, |by| {
+                let aura = talents[by].aura.as_ref();
                 aura.is_some_and(|aura| matches!(aura.among, Among::Others(_)))
-                    && unit.lock(self) == Some(id)
             });
-            self.character_mut(owner).granted = kept;
-            for (.., buff) in left {
-                self.remove_buff(buff);
-            }
+        }
+        self.deal_global_auras(id, true);
+    }
+
+    /// The auras of the talents `which` of the operator `owner` take their buffs off `id`.
+    fn leave_auras(&mut self, owner: InstanceId, id: InstanceId, which: impl Fn(usize) -> bool) {
+        let granted = std::mem::take(&mut self.character_mut(owner).granted).into_iter();
+        let gone = |&(talent, unit, _): &(usize, ObjectPtr, BuffId)| {
+            which(talent) && unit.lock(self) == Some(id)
+        };
+        let (left, kept): (Vec<_>, _) = granted.partition(gone);
+        self.character_mut(owner).granted = kept;
+        for (.., buff) in left {
+            self.remove_buff(buff);
         }
     }
 

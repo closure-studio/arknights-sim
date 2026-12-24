@@ -249,7 +249,7 @@ impl BattleController {
                 },
                 _,
             ) => {
-                let holds = self.unit(owner).mode == *mode;
+                let holds = self.unit(owner).mode_index() == *mode;
                 self.run_actions(if holds { then } else { otherwise }, by, snapshot)
             }
             (Node::CreateDerivedBuff(passive), _) => {
@@ -278,7 +278,7 @@ impl BattleController {
                 true
             }
             (Node::OnRallyPointLikeReborn, _) => {
-                self.leave_auras(target);
+                self.rejoin_auras(target);
                 true
             }
             (Node::ClearCharacterSp, _) => {

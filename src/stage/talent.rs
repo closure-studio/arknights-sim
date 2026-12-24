@@ -955,6 +955,12 @@ fn aoe_damage(
     if board.get(key).is_none() {
         return Err((format!("blackboard[{key}]"), "require the scale"));
     }
+    // One of its keys replaces the range (322ED98), whose name is not known.
+    let mut entries = board.entries().iter();
+    let text = entries.find(|(_, value)| matches!(value, BlackboardValue::String(_)));
+    if let Some((key, _)) = text {
+        return Err((format!("blackboard[{key}]"), "require only numbers"));
+    }
     let selector = Selector {
         rules: Rules {
             blocked_first: false,

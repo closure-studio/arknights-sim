@@ -447,6 +447,14 @@ impl Unit {
         let next = self.modes.get(mode)?;
         (next.path_id != self.modes[self.mode].path_id).then_some(next)
     }
+    /// Unit.get_currentModeIndex 2BC38C0: a mode keeps the first index that names it
+    /// (UnitMode.InitOnce 2BD0F58).
+    pub fn mode_index(&self) -> usize {
+        let current = self.modes[self.mode].path_id;
+        let mut modes = self.modes.iter();
+        let first = modes.position(|mode| mode.path_id == current);
+        first.expect("the current mode is one of them")
+    }
     /// The slots of the current mode.
     pub fn slots(&self) -> Mode {
         *self.modes[self.mode]

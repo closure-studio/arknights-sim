@@ -389,9 +389,11 @@ impl Ability {
         self.cooldown = Fp::from(0);
     }
     /// AbstractAnimatedAbility.OnAttackTimeChanged 306ADD0, casting or not, with
-    /// PeriodicTimer.ResetButKeepProgress 3E6EDCC.
+    /// PeriodicTimer.ResetButKeepProgress 3E6EDCC. Only `_timeMode` FROM_ATTACK_SPEED hears of it.
     pub fn retime(&mut self, panel: Panel) {
-        if matches!(self.attack, Attack::Buffs(_) | Attack::Sequence(_)) {
+        if let Attack::Buffs(_) | Attack::Sequence(_) | Attack::Own { timed: true, .. } =
+            self.attack
+        {
             return;
         }
         let progress = self.progress();

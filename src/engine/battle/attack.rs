@@ -296,7 +296,7 @@ impl BattleController {
         true
     }
     /// AbilitySequenceGroup._OnSubAbilityFinished 30697BC, within the end of the child that `group`
-    /// casts. The group ends with its last child, or as one that is refused follows (3069AC0).
+    /// casts. The group ends with its last child, or as interrupted if the next one is refused (3069AFC).
     fn advance(&mut self, id: InstanceId, group: AbilityId, reason: End) {
         let a = &mut self.unit_mut(id).abilities[group.0];
         let (Attack::Sequence(sequence), Some(cast)) = (&a.attack, &mut a.cast) else {
@@ -307,9 +307,13 @@ impl BattleController {
         }
         cast.at += 1;
         let (first, next) = (cast.first, sequence.children.get(cast.at).copied());
-        let goes_on = next.is_some_and(|next| self.cast_directly(id, next, first, Some(group)));
-        if !goes_on && self.unit(id).abilities[group.0].cast.is_some() {
-            self.end_cast(id, group, End::Normal);
+        let reason = match next {
+            Some(next) if self.cast_directly(id, next, first, Some(group)) => return,
+            Some(_) => End::Owner,
+            None => End::Normal,
+        };
+        if self.unit(id).abilities[group.0].cast.is_some() {
+            self.end_cast(id, group, reason);
         }
     }
     /// AbilityStandard.DoCast 26961C4. The one that `by` names hears of its end.
