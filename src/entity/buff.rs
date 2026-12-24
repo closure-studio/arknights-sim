@@ -64,8 +64,8 @@ pub struct Modifier {
     pub value: Fp,
 }
 
-/// A state that a unit is in while any of its buffs has the flag. An enemy that its data makes immune
-/// to stuns is never `Stunned`; there is no other immunity.
+/// A state that a unit is in while any of its buffs has the flag. One that is immune to stuns, by a
+/// `StunImmune` or as an enemy by its data, is never `Stunned`; there is no other immunity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flag {
     /// It is read in three places:
@@ -98,6 +98,15 @@ pub enum Flag {
     /// (27C684C, 27C6484). The time that has passed towards the next point stays, and what a cast
     /// without a target gives back comes all the same (27C270C).
     SpRecoverStopped,
+    /// It starts no attack and no heal of its own (27B167C), while a skill can be used. An operator that
+    /// attacks stops in its next update, which cuts the cast (2B738C8, 100-p57-k #87732-87736); the cast
+    /// of an enemy goes on.
+    ForceDisarmed,
+    /// No search of its own side selects it (2B2573C), and no aura enters it: one that meets it so stays
+    /// away also when the flag has gone. An aura that has entered before stays.
+    AllyTargetFree,
+    /// It hides `Stunned` as long as it lasts (2700480). A stun still comes and counts down.
+    StunImmune,
 }
 
 /// What `BattleController::add_buff` puts on a unit.

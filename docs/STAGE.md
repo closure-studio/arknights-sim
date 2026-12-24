@@ -414,7 +414,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - *全场光环。* GlobalAuraAbility 给场上每个带有指定标签的干员各加一份 `_buffs`，来源是光环的主人，自己也算，与距离无关。标签与干员表的 `nationId`、`groupId`、`teamId` 以及 `subPower` 中的这三项比较（`0x2B4E5F0`、`0x2BEC93C`）。
   - 主人部署时，先按单位次序给已在场的干员（`0x307D898`–`8F8`），此时主人自己还不在场；主人出生后与其他后来的干员一样，由 ON_UNIT_BORN 得到（`0x307F804`），早于共用能力的增益和特性（94-p56c 第 1 局 seq 1050670–1050679）。
   - 只在部署和出生时给，以后不再补：`_forceTick` 须为 0，另一个计时器只在联机时运行（`0x3080350`）。主人死亡后、回收前仍是对象，但能力已卸下并注销监听（`0x307DE98`–`EA8`），不再给后来的干员。
-  - 标志不影响结果，AuraAbility 的校验器也一样。目标与主人同阵营，`_VerifyAdvanced` 跳过 `isTargetFree`（`0x2B25650`），所以无敌的友方照样得到。对友方剩下的检查是：`isAllyTargetFree` 读标志 15（`0x2B2573C`、`0x27B5B6C`），运行没有这个标志；`excludeSomeAbnormalFlags`、`containSomeAbnormalFlags` 和 `professionMask` 加载时须为 0；`HealFree` 只在 `purposeMask` 不为 0 时读（`0x2B257AC`），它也须为 0。
+  - 除 `AllyTargetFree` 外，标志不影响结果，AuraAbility 的校验器也一样。目标与主人同阵营，`_VerifyAdvanced` 跳过 `isTargetFree`（`0x2B25650`），所以无敌的友方照样得到。对友方剩下的检查是：`isAllyTargetFree` 读标志 15（`0x2B2573C`、`0x27B5B6C`），有它的干员得不到光环（见「强制缴械和友方不可选中」）；`excludeSomeAbnormalFlags`、`containSomeAbnormalFlags` 和 `professionMask` 加载时须为 0；`HealFree` 只在 `purposeMask` 不为 0 时读（`0x2B257AC`），它也须为 0。
   - 目标离场时失去它的一份，再次部署重新得到；主人离场时按给出的次序全部收回（`0x307E690`–`758`），早于其模式天赋的收回（seq 1442027–1442038）。切换模式不影响它。
   - `_buffs` 不得有属性修改：它在一帧当中落到别的干员身上。
 
@@ -821,7 +821,11 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - *释放。* 敌人的释放在状态、增益计时和能力之后，游标之前；增益恰在这次更新结束就不释放。`ReleaseFromBlocker` 同时终止阻挡位移，停在当前位置（2B89CD4–D1C）；施放照常完成，然后回到 MOVE。
 - *生命恢复。* 直接写 HP（27BF4D8），不受 `HealFree` 影响。
 
-*免疫。* 敌人的 `stunImmune` 按层叠加，为真时使 `Stunned` 标志读为假（26FC7C8–84C、2700480–50C）：增益照常加上、计时、结束，只是没有晕眩。其他 `*Immune` 只隐藏各自的一种标志或组合：沉默、睡眠、冻结、浮空、缴械战斗、恐惧、麻痹、吸引、传送、束缚、隔离。增益不能给出其中任何一种，也没有准入的读取者，因此为真也不影响结果，加载时忽略。
+*强制缴械和友方不可选中。* 这两个标志也由增益给出，风丸的 `kazema_switchbegin` 同时带有它们。
+- `ForceDisarmed`（18）使 `isDisarmed` 为真（27B1714），`canUseAtkOrCbt` 因此为假（27B167C）：不搜索攻击目标（2B67A04），触发器的计时也不动；处于 ATTACK 的干员在下一次更新中断施放并回到 IDLE（2B738C8；100-p57-k，seq 87732–87740，施放结束的原因为 1）。敌人的 COMBAT 和普攻不再选能力（2B9EE50、2B9DFD8），进行中的施放照常完成。技能只看 `canUseAbility`，不受影响；阻挡也照旧。
+- `AllyTargetFree`（15）只在 `_VerifyAdvanced` 中读取，且只对同阵营有效（2B25728–50）：治疗不选它，全体光环不到达它，范围光环不进入它。范围光环只在接触开始时校验一次（3071648），所以被拒绝之后标志消失也不再进入；已经进入的不离开。
+
+*免疫。* 增益的 `Flag::StunImmune` 与敌人的 `stunImmune` 作用相同：原生先看免疫再看标志（2700480）。敌人的 `stunImmune` 按层叠加，为真时使 `Stunned` 标志读为假（26FC7C8–84C、2700480–50C）：增益照常加上、计时、结束，只是没有晕眩。其他 `*Immune` 只隐藏各自的一种标志或组合：沉默、睡眠、冻结、浮空、缴械战斗、恐惧、麻痹、吸引、传送、束缚、隔离。增益不能给出其中任何一种标志，也没有准入的读取者，因此为真也不影响结果，加载时忽略。
 
 *依据。* `HealFree`、`BlockFree`、`Invincible`、`stunImmune` 和取消都只有静态依据和测试（[tests/stage_cases/flags.rs](../tests/stage_cases/flags.rs)、[heal_tests.rs](../src/engine/battle/heal_tests.rs)、[side_tests.rs](../src/engine/battle/side_tests.rs)）：客户端没有只带其中一个标志的增益，没有抓取可以核对。为 0 的命中有旁证：56-b 第 2 局的 BossHudTrap（seq 470939）受到 0 点伤害，返回假，原因 0，HP 不变。取消的行形状另有旁证：55-a 第 3 局的八次未命中（原因 2，如 seq 709692）保留公式值 27917287840，变化为 0，HP 不变。
 

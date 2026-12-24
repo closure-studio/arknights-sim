@@ -48,7 +48,7 @@ impl BattleController {
         let change = c.tick(dt);
         if let Some(change) = change {
             // The exit of ATTACK interrupts the cast (2B73D54–5C), before the state changes.
-            if change.1 == Character::STUN {
+            if change.1 == Character::STUN || change.0 == Character::ATTACK {
                 self.interrupt(id);
             }
             // As that of SKILL does (2B74540).
@@ -195,8 +195,8 @@ impl BattleController {
     fn act(&mut self, id: InstanceId, entered: bool) {
         let (ability, targets, change) = if self.is_enemy(id) {
             let e = self.enemy_mut(id);
-            // CombatWrapper picks nothing for a stunned enemy (2B9EE04, 27B167C).
-            if e.state() != Some(EnemyState::Combat) || e.unit.stunned() {
+            // CombatWrapper picks nothing for one that cannot attack (2B9EE04, 27B167C).
+            if e.state() != Some(EnemyState::Combat) || !e.unit.can_attack() {
                 return;
             }
             let ready = |a: &AbilityId| e.unit.abilities[a.0].ready();

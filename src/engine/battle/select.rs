@@ -54,6 +54,8 @@ impl BattleController {
                 && !targets.contains(&target)
                 && self.valid_target(target)
                 && !invincible(target)
+                // 2B25728-50.
+                && !(unit.side == source && unit.has(Flag::AllyTargetFree))
                 // 2B25814-2C.
                 && !(heals && unit.has(Flag::HealFree))
                 // 2B25648-5C asks this of another side only.

@@ -498,6 +498,34 @@ fn an_aura_enters_an_invincible_ally() {
     assert_eq!(started, [(5, "moeshd_t_1[aura]".into())]);
 }
 
+/// OnTriggerEnter2D 3071648 comes once and asks isAllyTargetFree (2B2573C).
+#[test]
+fn an_aura_stays_away_from_an_ally_that_was_free_as_they_met() {
+    let (mut b, croissant, rangers) = neighbours();
+    let free = |b: &mut BattleController| {
+        let free = flagged("free", Flag::AllyTargetFree);
+        b.add_buff(rangers, None, free).unwrap()
+    };
+    let has = |b: &BattleController| {
+        let mut buffs = b.unit(rangers).buffs.iter();
+        buffs.any(|buff| buff.key == "moeshd_t_1[aura]")
+    };
+    // The one that has entered stays.
+    let flag = free(&mut b);
+    run_for(&mut b, 5);
+    assert!(has(&b));
+    b.switch_mode(croissant, 1).unwrap();
+    assert!(!has(&b));
+    run_for(&mut b, 5);
+    assert!(b.remove_buff(flag));
+    run_for(&mut b, 5);
+    assert!(!has(&b));
+    // That of the next mode meets it anew.
+    b.switch_mode(croissant, 0).unwrap();
+    run_for(&mut b, 1);
+    assert!(has(&b));
+}
+
 /// NewBuff finishes the others (274D540) before it allocates the buff (274D5F4-608), so the talents
 /// of the mode that comes back have the lower UIDs.
 #[test]

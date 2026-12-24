@@ -290,12 +290,17 @@ impl Unit {
     }
     /// Attributes.GetAbnormalFlag 2700480: an immunity hides the flag, and its buff stays.
     pub fn has(&self, flag: Flag) -> bool {
-        let immune = flag == Flag::Stunned && self.stun_immune;
-        !immune && self.buffs.iter().any(|buff| buff.flags.contains(&flag))
+        let given = |flag| self.buffs.iter().any(|buff| buff.flags.contains(&flag));
+        let immune = || self.stun_immune || given(Flag::StunImmune);
+        given(flag) && !(flag == Flag::Stunned && immune())
     }
     /// Entity.isStunned 27B1394.
     pub fn stunned(&self) -> bool {
         self.has(Flag::Stunned)
+    }
+    /// Entity.canUseAtkOrCbt 27B167C.
+    pub fn can_attack(&self) -> bool {
+        !self.stunned() && !self.has(Flag::ForceDisarmed)
     }
     /// Whether it holds no enemy: Character.OnTick 2B68DA4-B8, SearchBlockee 2BB1640-64.
     pub fn blocks_none(&self) -> bool {
@@ -495,14 +500,14 @@ impl Unit {
         }
     }
     /// The attack, if its ability is ready, with its trigger if that searches now. It does not
-    /// while it is not due (2B47110-18), nor for a stunned unit, which leaves it alone (2B67A04,
-    /// 2B9DF58).
+    /// while it is not due (2B47110-18), nor for a unit that cannot attack, which leaves it alone
+    /// (2B67A04, 2B9DF58).
     pub fn poll_attack(&mut self, frame: u32) -> Option<(AbilityId, Option<TriggerId>)> {
         let (ability, trigger) = self.attack()?;
         if !self.abilities[ability.0].ready() {
             return None;
         }
-        let searches = !self.stunned() && self.triggers[trigger.0].due(frame);
+        let searches = self.can_attack() && self.triggers[trigger.0].due(frame);
         Some((ability, searches.then_some(trigger)))
     }
     /// Entity.baseForceLevel 27B4A7C.
@@ -541,7 +546,8 @@ pub(crate) struct Character {
     /// The buffs that the talents below its current mode have put on it and then on others, and those
     /// of its global aura, each with the index of its talent (Ability +78, AuraAbility +180,
     /// GlobalAuraAbility +178) and the unit that has it. One that is gone with its unit stays listed,
-    /// as natively, and is left alone.
+    /// as natively, and is left alone. A unit that an aura has met while it was `AllyTargetFree` is
+    /// listed with the UID 0, which no buff has.
     pub granted: Vec<(usize, ObjectPtr, BuffId)>,
     pub search_in: u8,
     /// The side it blocks (blockSideMask 2B5C934), whichever it attacks. `None` on a tile where it
@@ -575,6 +581,7 @@ fn parse_direction(to: Vec2, sideways: f32) -> u8 {
 }
 
 impl Character {
+    pub(crate) const ATTACK: i32 = Action::Attack as i32;
     pub(crate) const SKILL: i32 = Action::Skill as i32;
     pub(crate) const STUN: i32 = Action::Stun as i32;
     pub(crate) const DEAD: i32 = 6;
@@ -591,7 +598,8 @@ impl Character {
     }
 
     /// The state poll. BORN ends in STUN when the flag is set (2B71154); clearing leads to IDLE. So
-    /// does the flag in SKILL (2B743B0, 2B74538), and the next poll goes on to STUN.
+    /// does the flag in SKILL (2B743B0, 2B74538), and the next poll goes on to STUN. ATTACK leads there
+    /// without it, if the operator cannot attack any more (2B738C8).
     pub fn tick(&mut self, dt: Fp) -> Option<(i32, i32)> {
         let from = self.state();
         if !self.located() {
@@ -600,6 +608,7 @@ impl Character {
         match (self.unit.stunned(), self.action) {
             (true, Action::Skill) | (false, Action::Stun) => self.idle(),
             (true, _) => self.action = Action::Stun,
+            (false, Action::Attack) if !self.unit.can_attack() => self.idle(),
             (false, _) => {}
         }
         let to = self.state();

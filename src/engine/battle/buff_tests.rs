@@ -6,7 +6,7 @@ use super::*;
 use crate::engine::{
     Attribute, Buff, EnemyState, Flag, InstanceId, Modifier, Operation, Panel, TickEvent,
 };
-use crate::entity::DamageType;
+use crate::entity::{Character, DamageType};
 use crate::math::nds;
 use Attribute::*;
 use Operation::*;
@@ -1370,10 +1370,8 @@ fn a_block_that_begins_or_ends_finishes_the_ended_buffs_of_both() {
     assert_eq!(ends(&b, spot, Reason::Withdraw), [0, 1]);
 }
 
-/// BlockManager.UpdateBlockees 2BB24D0: Kazemaru lets go of what she blocks as the buff starts to act, and
-/// blocks nothing as it ends (100-p57-k #87678, #166664).
-#[test]
-fn a_lower_block_count_releases_the_last_enemies_at_once() {
+/// Spot in the way of slimes, all with many HP, as he blocks three of them.
+fn crowd() -> (BattleController, InstanceId) {
     let mut run = load("main_00-01", &[(SPOT, 300, (2, 2), 1)]);
     let enemies = run.enemies.iter_mut().map(|enemy| &mut enemy.panel);
     for panel in enemies.chain([&mut run.squad[0].panel]) {
@@ -1383,8 +1381,87 @@ fn a_lower_block_count_releases_the_last_enemies_at_once() {
     let mut b = start(run);
     advance_until(&mut b, |b| b.operators().next().is_some());
     let (spot, _) = b.operators().next().unwrap();
+    advance_until(&mut b, |b| b.character(spot).blocked.len() == 3);
+    (b, spot)
+}
+
+/// The rows of `id` from row `from` on that tell of its casts and its state.
+fn acts(b: &BattleController, from: usize, id: InstanceId) -> Vec<(u32, String)> {
+    let own = b.instance_uid(id);
+    let rows = b.trace().unwrap()[from..].iter();
+    let rows = rows.filter_map(|r| {
+        let word = match r.event {
+            Event::Cast { uid, .. } if uid == own => "cast".into(),
+            Event::Effect { uid, .. } if uid == own => "effect".into(),
+            Event::CastEnd { uid, reason, .. } if uid == own => format!("end {reason}"),
+            Event::CharState { uid, from, to } if uid == own => format!("{from}>{to}"),
+            _ => return None,
+        };
+        Some((r.frame, word))
+    });
+    rows.collect()
+}
+
+/// Character.States.AttackState.OnTick 2B738C8 (100-p57-k #87732-87740) and Enemy.CombatWrapper 2B9EE50.
+#[test]
+fn a_disarmed_unit_starts_no_attack_and_only_an_operator_stops_its_own() {
+    let (mut b, spot) = crowd();
+    let slime = b.character(spot).blocked[0];
+    let casting = |b: &BattleController, id: InstanceId| {
+        let mut abilities = b.unit(id).abilities.iter();
+        abilities.any(|a| a.cast.is_some())
+    };
+    for (id, stops) in [(spot, true), (slime, false)] {
+        advance_until(&mut b, |b| !casting(b, id));
+        advance_until(&mut b, |b| casting(b, id));
+        let mut b = b.clone();
+        let from = b.trace().unwrap().len();
+        let next = b.fixed_frame_cnt() + 1;
+        let disarm = add(&mut b, id, flagged("disarm", Flag::ForceDisarmed));
+        run_for(&mut b, 120);
+        let rows = acts(&b, from, id);
+        if stops {
+            let expected = [(next, "end 1".to_owned()), (next, "2>1".to_owned())];
+            assert_eq!(rows, expected);
+        } else {
+            let words: Vec<_> = rows.iter().map(|(_, word)| &**word).collect();
+            assert_eq!(words, ["effect", "end 0"]);
+        }
+        assert_eq!(b.character(spot).blocked.len(), 3);
+        assert!(b.remove_buff(disarm));
+        let from = b.trace().unwrap().len();
+        run_for(&mut b, 5);
+        assert!(acts(&b, from, id).iter().any(|(_, word)| word == "cast"));
+    }
+}
+
+/// Attributes.GetAbnormalFlag 2700480 asks for the immunity (+28) before the flag (+20).
+#[test]
+fn an_immunity_hides_a_stun_that_counts_down_all_the_same() {
+    let (mut b, spot) = crowd();
+    let mut plain = b.clone();
+    let immune = add(&mut b, spot, flagged("immune", Flag::StunImmune));
+    for b in [&mut b, &mut plain] {
+        add(b, spot, lasting(1., stunning()));
+        run_for(b, 10);
+    }
+    let stunned = |b: &BattleController| b.character(spot).state() == Character::STUN;
+    assert!(!stunned(&b) && b.character(spot).blocked.len() == 3);
+    assert!(stunned(&plain) && b.remove_buff(immune));
+    for b in [&mut b, &mut plain] {
+        run_for(b, 1);
+        assert!(stunned(b));
+        advance_until(b, |b| !stunned(b));
+    }
+    assert_eq!(b.fixed_frame_cnt(), plain.fixed_frame_cnt());
+}
+
+/// BlockManager.UpdateBlockees 2BB24D0: Kazemaru lets go of what she blocks as the buff starts to act, and
+/// blocks nothing as it ends (100-p57-k #87678, #166664).
+#[test]
+fn a_lower_block_count_releases_the_last_enemies_at_once() {
+    let (mut b, spot) = crowd();
     let held = |b: &BattleController| b.character(spot).blocked.clone();
-    advance_until(&mut b, |b| held(b).len() == 3);
     let all = held(&b);
     let after = |operation, value| {
         let mut b = b.clone();

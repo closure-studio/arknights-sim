@@ -532,6 +532,10 @@ fn a_search_leaves_out_who_is_invincible_and_a_heal_who_is_heal_free() {
     let b = with(Flag::BlockFree, &[other, enemy]);
     assert_eq!(one(&b, enemy, &everyone), Some(other));
     assert_eq!(one(&b, enemy, &heal), Some(enemy));
+    // That of 2B2573C counts for the own side only.
+    let b = with(Flag::AllyTargetFree, &[other, enemy]);
+    assert_eq!(one(&b, enemy, &everyone), Some(other));
+    assert_eq!(one(&b, enemy, &heal), None);
 
     // Of those it holds, an operator takes the first that is not invincible (2AC6464, 2ABDF1C); with
     // none left it searches its range, which has the same rule.

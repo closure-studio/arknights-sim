@@ -1,5 +1,5 @@
 use super::BattleController;
-use crate::engine::{Buff, Fp, InstanceId, ObjectPtr, Panel};
+use crate::engine::{Buff, Flag, Fp, InstanceId, ObjectPtr, Panel};
 use crate::entity::{BuffEvent, Change, Character, Lists, Reach, Unit};
 use crate::stage::{ActiveTalent, Among, Aura, Passive, Run};
 use crate::trace::{Event, token};
@@ -164,10 +164,9 @@ impl BattleController {
     }
 
     /// GlobalAuraAbility.VerityTarget 307F5E4 with a FilterGroupTagTargetValidator 2B4E5F0. For a
-    /// target of its own side that skips isTargetFree (2B25650), and no flag that a run knows makes
-    /// an ally free (2B2573C).
+    /// target of its own side that skips isTargetFree (2B25650), but not isAllyTargetFree (2B2573C).
     fn tagged(&self, run: &Run, id: InstanceId, tags: &[String]) -> bool {
-        if self.is_enemy(id) || !self.valid_target(id) {
+        if self.is_enemy(id) || !self.valid_target(id) || self.unit(id).has(Flag::AllyTargetFree) {
             return false;
         }
         let operator = &run.squad[self.character(id).card];
@@ -247,7 +246,17 @@ impl BattleController {
             let entered: Vec<_> = ids.filter(enters).collect();
             for target in entered {
                 self.trig_or_queue_fixed_entity_event(target, |battle, target| {
-                    battle.grant(owner, talent, aura, target);
+                    if battle.unit(target).has(Flag::AllyTargetFree) {
+                        // The contact begins only once, so nothing asks again.
+                        let met = (
+                            talent,
+                            ObjectPtr::new(battle, target),
+                            BuffId { target, uid: 0 },
+                        );
+                        battle.character_mut(owner).granted.push(met);
+                    } else {
+                        battle.grant(owner, talent, aura, target);
+                    }
                 });
             }
         }
