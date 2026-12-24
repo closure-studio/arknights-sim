@@ -392,6 +392,8 @@ fn an_operator_goes_idle_the_way_it_was_deployed_unless_it_blocks() {
     assert!(!battle.unit(id).left);
     advance_until(&mut battle, |b| b.character(id).action == Action::Idle);
     assert!(battle.character(id).blocked.is_empty() && battle.unit(id).left);
+    // Without force (2B67C78), so the right still shows.
+    assert!(!battle.unit(id).pose().left);
 }
 
 #[test]

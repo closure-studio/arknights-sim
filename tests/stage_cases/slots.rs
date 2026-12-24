@@ -846,6 +846,73 @@ fn only_routes_that_agree_turn_an_operator_deployed_up_or_down() {
     }
 }
 
+#[test]
+fn a_face_that_cannot_be_turned_is_rejected_by_name() {
+    let skin = format!("{SPOT}_defaultskin");
+    let squad = input(&[(SPOT, 1, (1, 1), 2)]).squad;
+    let operator = UnitRef::Member(&squad[0]);
+    let shooter = UnitRef::Enemy {
+        key: NCBOW,
+        level: 0,
+    };
+    let (switcher, muzzle) = (4121916909512948262_i64, -6608218616315708890_i64);
+    for (unit, class, id, at, value, error) in [
+        (
+            operator,
+            "Torappu.Battle.FaceSwitcher",
+            None,
+            "_switchTime",
+            json!("00000000"),
+            "_switchTime: require a positive time",
+        ),
+        (
+            operator,
+            "Transform",
+            Some(switcher),
+            "m_LocalRotation",
+            json!(["00000000", "00000000", "3dcccccd", "3f800000"]),
+            "FaceSwitcher.m_LocalRotation: require no rotation, or the known roll about z",
+        ),
+        (
+            operator,
+            "Transform",
+            Some(muzzle),
+            "m_LocalPosition",
+            json!(["00000000", "00000000", "3dcccccd"]),
+            "muzzlaTransform: require a mount point at z 0",
+        ),
+        (
+            shooter,
+            ANIMATOR,
+            None,
+            "_hitTransform",
+            json!([0, 0]),
+            "_hitTransform: require a mount point",
+        ),
+        (
+            shooter,
+            ANIMATOR,
+            None,
+            "_neverImmediatelyFaceSwitcher",
+            json!(1),
+            "_neverImmediatelyFaceSwitcher: require 0",
+        ),
+    ] {
+        let (kind, key) = if matches!(unit, UnitRef::Member(_)) {
+            ("skin", &*skin)
+        } else {
+            ("enemy", NCBOW)
+        };
+        let mut record = record(kind, key);
+        let mut objects = record.as_array_mut().unwrap().iter_mut();
+        let object = objects.find(|o| o[1] == class && id.is_none_or(|id| o[0] == id));
+        *field(object.unwrap(), at) = value;
+        let (_root, data) = edited(&[NCBOW], kind, key, &record);
+        let found = unsupported(&data, unit, 0).unwrap();
+        assert!(found.contains(error), "{found}");
+    }
+}
+
 /// The demon with one 15 s clip whose event is at 9 s, and `cap` as the behaviour's cap.
 fn slow_demon(cap: f32) -> (Root, PrefabData) {
     let root = exported(&[DEMON], |kind, name| {

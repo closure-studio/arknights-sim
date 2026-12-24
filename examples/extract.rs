@@ -63,6 +63,17 @@ const RUNS: &[(&str, usize, &[&str])] = &[
     // Those between are of a module or of operators that no run executes.
     ("94-p56c", 0, &["main_04-02"]),
     ("94-p56c", 4, &["wk_armor_2"]),
+    (
+        "95-p56d",
+        0,
+        &[
+            "main_04-02",
+            "main_04-02",
+            "main_04-02",
+            "main_01-01",
+            "wk_armor_3",
+        ],
+    ),
 ];
 
 /// No reference: the simulator does not have the order in which an aura of it enters two operators in
