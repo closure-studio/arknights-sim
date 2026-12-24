@@ -142,6 +142,27 @@ fn a_cast_on_two_targets_gives_one_attack_sp() {
     assert_eq!(sp(&alone, POPUKAR), 1 << 32);
 }
 
+/// The block capacity cuts the list of one cast, which gives one attack SP all the same.
+#[test]
+fn a_cast_on_as_many_as_it_can_block_gives_one_attack_sp() {
+    let mut b = at(1445);
+    let id = unit(&b, POPUKAR);
+    let c = b.character_mut(id);
+    let skill = c.skill.as_mut().unwrap();
+    (skill.config.source, skill.sp) = (SpSource::Attack, Fp::from(0));
+    c.unit.panel.0[Panel::BLOCK] = Fp::from(3).raw_value();
+    for trigger in &mut c.unit.triggers {
+        assert!(trigger.selector.rules.limit == Limit::Blocks);
+        trigger.selector.reach = Reach::Circle(100.);
+    }
+    assert!(b.enemies().count() > 3);
+    run_to(&mut b, 1474);
+    let story = story(&b, POPUKAR, 1474);
+    let expected = ["effect 596", "effect 608", "effect 576"];
+    assert_eq!(words(&story, "effect"), expected);
+    assert_eq!(sp(&b, POPUKAR), 1 << 32);
+}
+
 /// DoCastOnTargets 2693824 judges each target when its turn comes: alive, and nothing else.
 #[test]
 fn a_dead_target_is_passed_over_and_the_next_is_still_hit() {

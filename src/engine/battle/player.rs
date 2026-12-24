@@ -143,8 +143,15 @@ impl BattleController {
 
     /// ModifyCost 26D45A8, of which `source` is the source: OnOutputModifier 275F82C (26ED2F4).
     pub(super) fn modify_cost(&mut self, source: InstanceId, delta: i32) {
+        // get_isPlaying (26D46AC): the frame in which the battle ends goes on without it.
+        if self.running_game().result.is_some() {
+            return;
+        }
         self.finish_buffs(source);
-        self.add_cost(delta);
+        // get_isCancelled 29CEE7C, before SetCost (26ED310-31C).
+        if delta != 0 {
+            self.add_cost(delta);
+        }
         let uid = self.instance_uid(source);
         self.record(Event::CostMod { uid, delta });
     }

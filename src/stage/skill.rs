@@ -195,15 +195,15 @@ impl SkillConfig {
 impl Template {
     /// The buff with this `board`.
     fn with(&self, board: &Blackboard) -> Result<Buff> {
-        let key = &self.duration;
+        let key = self.duration;
         let buff = Buff {
             key: self.buff.key.clone(),
             lifetime: Some(number(board, key, self.lifetime)?),
             modifiers: modifiers(&self.buff.modifiers, board)?,
             flags: self.buff.flags.clone(),
         };
-        let field = match key.as_str() {
-            "duration" => key.clone(),
+        let field = match key {
+            "duration" => key.into(),
             _ => format!("blackboard[{key}]"),
         };
         require(!buff.is_over(), &field, LIFETIME)?;

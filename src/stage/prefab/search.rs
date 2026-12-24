@@ -97,7 +97,8 @@ pub(super) fn rules(
     if !motion.is_some_and(|m| *m == 1 || *m == 3) {
         return Err(("_targetMotion", "require ground (1) or all (3)"));
     }
-    // The board that may hold another number under this key is empty (2AB6D24).
+    // No board has another number under this key (2AB6D48-60): that of a slot is empty, and that of
+    // a skill has only the entries that its attack and its buffs read.
     d.text("_maxTargetKey", "max_target", "require max_target")?;
     d.text("_maxTargetExtraKey", "", "require an empty string")?;
     let hooked = d.value("_targetOptionHookedKeys").and_then(Value::as_array);

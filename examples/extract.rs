@@ -1609,6 +1609,9 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
     let window = b.battle_window(start, end)?;
     let in_battle = |row: &Row| window.contains(&row.seq());
     let mut records = unit_records(b, &header.input, start, in_battle)?;
+    // The hook also sees the calls that return at once, for the battle is over (26D46AC).
+    let ended = |event: &Event, seq| matches!(event, Event::CostMod { .. }) && seq > end.seq();
+    records.retain(|(seq, record)| !ended(&record.event, *seq));
     records.extend(skill_records(b, in_battle)?);
     records.extend(cut_records(b, in_battle)?);
     records.extend(buff_records(b, in_battle)?);
@@ -1823,6 +1826,12 @@ mod tests {
 
     /// The trace text between `start` and `finish_game` of a battle that ends on `frame`.
     fn projected(frame: usize, rows: &[&str]) -> Result<String> {
+        let body = whole(frame, rows)?;
+        Ok(body.split_once("9 finish_game").unwrap().0.into())
+    }
+
+    /// The trace text behind `start`. The final frame goes on for two rows after `finish_game`.
+    fn whole(frame: usize, rows: &[&str]) -> Result<String> {
         let boundary = format!(
             r#"[1,0,0,"pre","begin","test"]
 [2,0,0,"pre","StartGame","level",1,0,"0",10,null,7,3,{{"initialCost":10,"maxCost":99,"characterLimit":8}},null,1,1,1]
@@ -1830,8 +1839,8 @@ mod tests {
 [4,0,0,"pre","dialogWave",-1,0]
 [5,0,0,"pre","switches",1,1,1]
 [9000000,0,{frame},9,"FinishGame",1,0,[0,[[0,20]]],[0,0,0,11,1,11,11,0,0]]
-[9000001,0,{frame},9,"tickEnd"]
-[9000002,0,{frame},"outside","end"]"#
+[9000003,0,{frame},9,"tickEnd"]
+[9000004,0,{frame},"outside","end"]"#
         );
         let mut battle = Battle {
             stage: "test",
@@ -1856,7 +1865,20 @@ mod tests {
         let text = trace.to_string();
         assert_eq!(Trace::parse(&text)?, trace);
         let (_, body) = text.split_once("start 10 99 8\n").unwrap();
-        Ok(body.split_once("9 finish_game").unwrap().0.into())
+        Ok(body.into())
+    }
+
+    /// 93-p56b battle 1, seq 516545: a kill of Plume. After the end of the battle ModifyCost returns 0.
+    #[test]
+    fn a_change_of_the_cost_after_the_end_of_the_battle_leaves_no_record() {
+        let change = |seq, result| format!(r#"[{seq},0,960,9,"costMod",1,204,1,0,0,0,0,{result}]"#);
+        let rows = [change(516545, 1), change(9000001, 0)];
+        let text = whole(960, &rows.each_ref().map(String::as_str)).unwrap();
+        assert!(
+            text.starts_with("F 960\n9 cost_mod 204 1\n9 finish_game"),
+            "{text}"
+        );
+        assert_eq!(text.matches("cost_mod").count(), 1, "{text}");
     }
 
     /// 55-a battle 3: ApplyModifier returned 0 with reason 2.

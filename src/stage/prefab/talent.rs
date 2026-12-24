@@ -96,9 +96,8 @@ pub(in crate::stage) struct PassivePrefab {
     pub buff: BuffData,
     /// Its `templateKey`.
     pub template: String,
-    /// Seconds if the board has no `duration`; not read for one without end.
-    pub lifetime: f32,
-    /// `stripBlackboardParamsWithBuffKey`: it receives only the entries addressed to its key.
+    /// `stripBlackboardParamsWithBuffKey`: it receives only the entries addressed to its key, and the
+    /// `duration` of the whole board if none of them is one.
     pub addressed: bool,
     /// `disableOverride` 0.
     pub grouped: bool,
@@ -354,14 +353,11 @@ impl PassivePrefab {
         let flag = |field| d.flag(field).map_err(|_| (field, "require a flag"));
         let grouped = flag("disableOverride")? == 0;
         let addressed = flag("stripBlackboardParamsWithBuffKey")? != 0;
-        let lifetime = d.bits("lifeTime");
-        let lifetime = lifetime.map_err(|_| ("lifeTime", "require a number"))?;
         let template = d.value("templateKey").and_then(Value::as_str);
         let template = template.ok_or(("templateKey", "require a string"))?;
         Ok(Self {
             buff,
             template: template.into(),
-            lifetime: f32::from_bits(lifetime),
             addressed,
             grouped,
             priority: strings(d, PRIORITY)?,

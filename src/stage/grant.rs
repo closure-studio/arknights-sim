@@ -32,9 +32,9 @@ enum Rank {
 /// A buff that an operator can give in a battle.
 pub(super) struct Grant {
     key: String,
-    /// `independentCharacterSource`: the card of the source is a part of the native key (273FB18,
-    /// 273FDD8). So the buffs of two operators never share it, nor does one without this flag. A run
-    /// knows only `key`, so it must not meet such another buff.
+    /// `independentCharacterSource`: the native key is `<key>^<card of the source>` (273FB18,
+    /// 273FDD8, 94-p56c #2585192). So the buffs of two operators never share it, nor does one without
+    /// this flag. A run knows only `key`, so it must not meet such another buff.
     pub independent: bool,
     holder: Holder,
     rank: Rank,
@@ -88,6 +88,11 @@ impl<'a> Grants<'a> {
     /// so all with one key that can meet on a unit must have one priority.
     pub fn add(&mut self, m: &'a Member, grants: Vec<Grant>, file: &Path) -> Result<()> {
         for grant in grants {
+            if !grant.independent && grant.key.contains('^') {
+                let field = format!("{} buff {}", grant.source, grant.key);
+                let rule = "require no ^, behind which native puts the card of a source";
+                return Err(m.reject(file, &field, rule));
+            }
             let meets = |(other, known): &&(&Member, Grant)| {
                 let same = other.card == m.card;
                 known.key == grant.key
