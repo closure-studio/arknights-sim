@@ -1,6 +1,7 @@
 use super::{BuffEvent, Lists, Panel};
 use crate::engine::Fp;
 use crate::stage::Passive;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -89,6 +90,10 @@ pub enum Flag {
     /// maximum. The flag itself sets nothing, so less than 1 stays until then. A hit still counts and
     /// is not cancelled. The flag comes before the modifiers of its own buff and goes before them.
     Undeadable,
+    /// An operator with it gets no SP by time, by its attacks or by damage that it takes
+    /// (27C684C, 27C6484). The time that has passed towards the next point stays, and what a cast
+    /// without a target gives back comes all the same (27C270C).
+    SpRecoverStopped,
 }
 
 /// What `BattleController::add_buff` puts on a unit.
@@ -111,10 +116,39 @@ impl Buff {
         let times = [Attribute::AttackSpeed, Attribute::BaseAttackTime];
         self.modifiers.iter().any(|m| times.contains(&m.attribute))
     }
+    /// The sum that Buff._CalculatePriority 2742CE0 makes of its modifiers.
+    pub(crate) fn weight(&self) -> Fp {
+        let sums = |m: &&Modifier| m.operation != Operation::FinalScaler;
+        let values = self.modifiers.iter().filter(sums).map(|m| m.value);
+        values.fold(Fp::from(0), |sum, value| sum + value)
+    }
+    /// The group of a buff whose data names neither a group nor a priority.
+    pub(crate) fn group(&self) -> Group {
+        Group {
+            key: self.key.clone(),
+            priority: Group::priority(self.weight()),
+        }
+    }
     /// Those that it modifies, in ascending order.
     fn slots(&self) -> Vec<usize> {
         let slots = self.modifiers.iter().map(|m| m.attribute.slot());
         slots.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+}
+
+/// Where a buff competes with others (OverrideGroup, `disableOverride` 0): of those on a unit with one
+/// `key`, only one acts, that with the highest priority, and of those the first (273ED1C).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Group {
+    /// `overrideKey`, or the key of the buff (4354718).
+    pub key: String,
+    pub priority: i32,
+}
+
+impl Group {
+    /// That of a buff with a negative `priority` in its data (43546AC, 2742F5C-FC8).
+    pub fn priority(weight: Fp) -> i32 {
+        (weight * Fp::from(1000)).round().as_int()
     }
 }
 
@@ -143,10 +177,9 @@ struct Active {
     buff: Buff,
     effect: Option<Effect>,
     lists: Lists,
-    /// `disableOverride` 0: of the buffs with its key that have this too, only the first acts.
-    grouped: bool,
+    group: Option<Group>,
     /// Buff.isEnabled +200. Its modifiers, flags, effect and nodes count only now, but a buff that waits
-    /// for another one of its key counts down all the same (274CB74).
+    /// for another one of its group counts down all the same (274CB74).
     enabled: bool,
     /// Its place in the set of each slot that it modifies, while it is enabled.
     places: BTreeMap<usize, usize>,
@@ -173,6 +206,14 @@ impl Active {
     }
     fn holds_mode(&self) -> bool {
         matches!(self.effect, Some(Effect::Mode(_)))
+    }
+    /// Whether it comes before `other` in the group of both (Buff.CompareTo 273ED1C).
+    fn leads(&self, other: &Self) -> bool {
+        let (Some(own), Some(group)) = (&self.group, &other.group) else {
+            return false;
+        };
+        let rank = |group: &Group, uid| (Reverse(group.priority), uid);
+        own.key == group.key && rank(own, self.uid) < rank(group, other.uid)
     }
 }
 
@@ -294,7 +335,7 @@ impl Buffs {
             buff,
             effect,
             lists,
-            grouped,
+            group,
         } = passive;
         // NewBuff 274D45C lists a buff before its start, in which a mode can bring others.
         let place = self.list.partition_point(|active| active.uid < uid);
@@ -303,7 +344,7 @@ impl Buffs {
             buff,
             effect,
             lists,
-            grouped,
+            group,
             enabled: false,
             places: BTreeMap::new(),
             life: Life::Lasting,
@@ -312,14 +353,13 @@ impl Buffs {
         self.enable_next()
     }
     /// OverrideGroup._DoUpdateInternal 274CB74 after one was added or has ended: the first buff of
-    /// each key acts, for what is left of it, and one without a group at once (274D788).
+    /// each group acts, for what is left of it, and one without a group at once (274D788).
     #[must_use]
     pub fn enable_next(&mut self) -> Change {
+        let lasts = |active: &&Active| active.life == Life::Lasting;
         let waits = |next: &Active| {
-            let mut acting = self.enabled();
-            let leads = |other: &Active| other.grouped && other.buff.key == next.buff.key;
-            let done = next.enabled || next.life != Life::Lasting;
-            !(done || next.grouped && acting.any(leads))
+            let mut lasting = self.list.iter().filter(lasts);
+            !next.enabled && lasts(&next) && !lasting.any(|other| other.leads(next))
         };
         let Some(next) = self.list.iter().position(waits) else {
             return Change::default();
@@ -332,6 +372,22 @@ impl Buffs {
             active.places.insert(slot, modifying.add());
         }
         change
+    }
+    /// The rest of the same update: one that has acted so far, and that now has another one before it,
+    /// waits for that (274CC30-48). It keeps counting down and has not ended.
+    #[must_use]
+    pub fn displace(&mut self) -> Option<Change> {
+        let led = |active: &Active| self.enabled().any(|other| other.leads(active));
+        let led = self
+            .list
+            .iter()
+            .position(|active| active.enabled && led(active))?;
+        let active = &mut self.list[led];
+        active.enabled = false;
+        for (slot, place) in std::mem::take(&mut active.places) {
+            self.modifying.entry(slot).or_default().remove(place);
+        }
+        Some(self.list[led].change())
     }
     /// The first half of Buff.MarkFinish 274199C, up to 2741AA4, for the first one that has not ended
     /// and that `is` accepts. Only one that acts has an OnDisable 2744318.

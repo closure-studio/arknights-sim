@@ -276,12 +276,12 @@ fn operator(
             | ("MEDIC", "physician")
             | ("PIONEER", "charger")
             | ("SNIPER", "fastshot" | "siegesniper")
-            | ("TANK", "guardian" | "protector")
+            | ("TANK", "duelist" | "guardian" | "protector")
             | ("WARRIOR", "centurion" | "fearless")
     ) {
         return Err(fail(
             "profession",
-            "require centurion, charger, corecaster, fastshot, fearless, guardian, physician, protector or siegesniper",
+            "require centurion, charger, corecaster, duelist, fastshot, fearless, guardian, physician, protector or siegesniper",
         ));
     }
     let a = attributes_at(m, &row, battle_phases);
@@ -425,7 +425,7 @@ fn request(
             Some(Skill { cast, .. }) if match cast {
                 Casting::Buff(cast) => !cast.config.automatic,
                 Casting::Attack(_) => false,
-                Casting::Strike(_) => true,
+                Casting::Strike { .. } => true,
             }
         ) =>
         {

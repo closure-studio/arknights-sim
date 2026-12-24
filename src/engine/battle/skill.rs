@@ -1,6 +1,6 @@
 use super::BattleController;
 use super::attack::{Aim, End};
-use crate::engine::{Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp};
+use crate::engine::{Flag, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp};
 use crate::entity::{AbilityId, BuffCasting, Casting, Character, Effect, Replacement, Skill};
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -23,9 +23,18 @@ impl BattleController {
 
     /// Gives the operator `id` the SP for one event, if its skill gets any for that.
     pub(super) fn gain_sp(&mut self, id: InstanceId, source: SpSource) {
+        // 27C6484.
+        if self.unit(id).has(Flag::SpRecoverStopped) {
+            return;
+        }
         if let Some(skill) = self.skill(id) {
             skill.gain(source);
         }
+    }
+
+    /// The skill of `id` has had a cast without a target.
+    pub(super) fn refund_skill(&mut self, id: InstanceId) {
+        self.skill(id).expect("its cast has ended").refund();
     }
 
     /// BasicSkill.IsAvailable 2A50878, for an operator that is on the field.
@@ -61,7 +70,7 @@ impl BattleController {
             Casting::Buff(cast) if cast.config.automatic => {
                 self.use_skill(id);
             }
-            Casting::Buff(_) | Casting::Strike(_) => {}
+            Casting::Buff(_) | Casting::Strike { .. } => {}
             &Casting::Attack(by) => self.tick_attack_skill(id, by),
         }
     }
@@ -140,8 +149,9 @@ impl BattleController {
         c.unit.abilities[by.ability.0].cooldown = crate::engine::Fp::from(0);
     }
 
-    /// CastSkill.UseSkill 2A63028, by an operation (26DD0A0, 2B5FE18) or by itself. Returns whether it
-    /// casts; if not, nothing has changed.
+    /// CastSkill.UseSkill 2A63028, by an operation (26DD0A0, 2B5FE18) or by itself. Returns whether that
+    /// is done with; if not, nothing has changed. An aimed one that finds no target has still been in
+    /// SKILL and ended the attack, but it casts and costs nothing.
     pub(super) fn use_skill(&mut self, id: InstanceId) -> bool {
         // 26DD1C8, 2A53308, 2A53820.
         if !self.valid_target(id) || !self.skill_available(id) {
@@ -151,10 +161,11 @@ impl BattleController {
         // Whether its ability is ready (2688E94), whether it enters SKILL, and how a strike aims.
         let (ready, enters, strike) = match &c.skill.as_ref().expect("it is available").cast {
             Casting::Buff(cast) => (!cast.affects(), cast.config.enters_state, None),
-            Casting::Strike(selector) => {
+            Casting::Strike { selector, aimed } => {
                 let ability = c.unit.strike.expect("loaded with its skill");
                 let ready = c.unit.abilities[ability.0].ready();
-                (ready, selector.is_some(), Some((ability, selector.clone())))
+                let strike = (ability, selector.clone(), *aimed);
+                (ready, selector.is_some(), Some(strike))
             }
             Casting::Attack(_) => unreachable!("a replacement casts by itself"),
         };
@@ -167,12 +178,26 @@ impl BattleController {
             let change = self.character_mut(id).enter_skill();
             self.change_state(id, change);
         }
+        let mut input = None;
+        if let Some((_, Some(selector), true)) = &strike {
+            // Its trigger searches now, due or not (2A62A7C, 2B47114).
+            input = self.select(id, selector).first().copied();
+            if input.is_none() {
+                // DoCast fails (2A62CD4-D44), and SKILL goes back at once (2B747C8-F4, 2B7490C).
+                self.leave_skill(id, End::Lost);
+                return true;
+            }
+        }
         // OnAbilityStart 27652D0.
         self.finish_buffs(id);
         match strike {
-            Some((ability, selector)) => {
+            Some((ability, selector, _)) => {
+                if let Some(target) = input {
+                    self.face_target(id, target);
+                }
+                let input = input.map(|target| ObjectPtr::new(self, target));
                 let own = || Aim::Chosen(vec![ObjectPtr::new(self, id)]);
-                let aim = selector.map_or_else(own, |by| Aim::AtEvent(by, None));
+                let aim = selector.map_or_else(own, |by| Aim::AtEvent(by, input));
                 self.start_cast(id, ability, aim, false);
             }
             None => self.start_buff_cast(id),
@@ -224,7 +249,7 @@ impl BattleController {
         let c = self.character(id);
         match c.skill.as_ref().map(|skill| &skill.cast) {
             Some(Casting::Buff(cast)) if cast.routine.is_some() => self.end_skill(id, End::Owner),
-            Some(Casting::Strike(_)) => {
+            Some(Casting::Strike { .. }) => {
                 let ability = c.unit.strike.expect("loaded with its skill");
                 self.interrupt_cast(id, ability);
             }
@@ -234,7 +259,7 @@ impl BattleController {
 
     /// SKILL ends with its cast (2B74914).
     pub(super) fn leave_skill(&mut self, id: InstanceId, reason: End) {
-        if reason == End::Normal && self.character(id).state() == Character::SKILL {
+        if reason != End::Owner && self.character(id).state() == Character::SKILL {
             let change = self.character_mut(id).leave_skill();
             self.change_state(id, change);
         }

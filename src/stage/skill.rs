@@ -185,12 +185,13 @@ impl SkillConfig {
                         let (hit, data) = match hit {
                             HitPrefab::Push(data) => (HitBuff::Push(force(board)?), data),
                             HitPrefab::Lasting(template) => {
+                                let buff = template.with(board)?;
                                 let hit = HitBuff::Lasting {
                                     passive: Passive {
-                                        buff: template.with(board)?,
+                                        group: Some(buff.group()),
+                                        buff,
                                         effect: None,
                                         lists: Lists::default(),
-                                        grouped: true,
                                     },
                                     attached: false,
                                 };
@@ -226,6 +227,9 @@ impl Template {
         Ok(buff)
     }
 }
+
+/// The number of charges in the description, which no battle code names: SpData has its own.
+const SHOWN: &str = "cnt";
 
 /// The entry that the action Knockback reads (327A4BC).
 const FORCE: &str = "force";
@@ -283,7 +287,7 @@ impl SkillCast {
                 let rule = "require Auto for a ReplacementSkill";
                 (SkillType::Auto, rule, Some(search.is_some()))
             }
-            Start::Cast(_) => {
+            Start::Cast { .. } => {
                 let rule = "require Manual for a CastSkill with an attack or a heal";
                 (SkillType::Manual, rule, None)
             }
@@ -307,7 +311,7 @@ impl SkillCast {
             "require 0 without a buff that lasts so long",
         )?;
         for (key, _) in board.entries() {
-            let own = ["duration", attack.scale];
+            let own = ["duration", attack.scale, SHOWN];
             let known = read(key) || own.iter().any(|k| k.eq_ignore_ascii_case(key));
             let rule = "require no other entry than those of the attack and its buffs";
             require(known, &format!("blackboard[{key}]"), rule)?;

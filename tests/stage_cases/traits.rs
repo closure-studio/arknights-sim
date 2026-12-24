@@ -216,10 +216,15 @@ fn a_trait_that_no_run_executes_is_refused_by_its_field() {
         let expected = format!("overrideTraitDataBundle.candidates[0] {refused}: require");
         assert!(error.contains(&expected), "{expected}\n{error}");
     }
+}
+
+/// Its buff starts all the same (2B6D664-A4).
+#[test]
+fn a_trait_without_data_loads_with_its_buff() {
     let mut cut = FIXTURE.clone();
     cut[CHARS][PLUME]["trait"] = Value::Null;
-    let error = refusal(&cut, &at(PLUME, (0, 1), &[(1, 0, 1)]), &PREFABS);
-    assert!(error.contains("trait: require"), "{error}");
+    let b = play(&cut, &at(PLUME, (0, 1), &[(1, 0, 1)]), 2);
+    assert_eq!(started(&b), ["falco_tr_1"]);
 }
 
 #[test]

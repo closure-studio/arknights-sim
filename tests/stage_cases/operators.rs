@@ -358,7 +358,7 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
         serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
     };
     let (table, skills) = (read(CHARS), read(SKILLS));
-    let cases: [(&str, &[&str]); 14] = [
+    let cases: [(&str, &[&str]); 15] = [
         (CROISSANT, &[""; 4]),
         (RANG, &[""; 2]),
         (SPOT, &[""; 3]),
@@ -387,6 +387,15 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
                 "talents[0].candidates[2] PassiveBuffAbility._buffs[0].blackboard",
                 "skchr_toddi_1 Torappu.Battle.Abilities.AbilityParallelGroup",
                 "skchr_toddi_2",
+            ],
+        ),
+        (
+            "char_464_cement",
+            &[
+                "char_464_cement._traitAbility Torappu.Battle.Abilities.AbilityParallelGroup",
+                "char_464_cement._traitAbility Torappu.Battle.Abilities.AbilityParallelGroup",
+                "skchr_cement_1 level 7 spData.maxChargeTime",
+                "skchr_cement_2",
             ],
         ),
     ];
@@ -421,6 +430,9 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
                 "{id} {build:?}: {error}"
             );
             assert!(error.contains(field), "{id} {build:?}: {error}");
+            if id.contains("cement") {
+                println!("{build:?} {error}");
+            }
         }
     }
 }

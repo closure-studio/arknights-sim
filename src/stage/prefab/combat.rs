@@ -121,6 +121,8 @@ pub(super) struct Basic {
     timed: bool,
     /// As [`AbilityData::at_event`].
     at_event: bool,
+    /// Whether the attack of a CastSkill has `_allowNoTarget` 0.
+    pub(super) aimed: bool,
 }
 /// The animation keys an ability plays, and its `_maxAnimScale`.
 struct Play {
@@ -409,8 +411,9 @@ impl Basic {
             && owner == Owner::Character
             && d.value("_selector").is_some_and(|s| s[1] != 0)
             && d.flags(&[("_selectTargetTiming", 1)]).is_ok();
+        let aimed = skill && d.flags(&[("_allowNoTarget", 0)]).is_ok();
         // Without a target it turns nowhere (306B4D8).
-        if !skill {
+        if !skill || aimed {
             d.flags(&[("_faceToTarget", i32::from(!itself))])?;
         }
         d.flags(&[
@@ -424,7 +427,7 @@ impl Basic {
             ("_resetCdStrategy", 1),
             ("_selectTargetTiming", i32::from(skill || at_event)),
             ("_interuptIfTargetDead", 0),
-            ("_allowNoTarget", i32::from(skill)),
+            ("_allowNoTarget", i32::from(skill && !aimed)),
             ("_alwaysIncludeTarget", 1),
         ])?;
         d.zeroes(&["_cooldown"])?;
@@ -510,6 +513,7 @@ impl Basic {
             selector,
             timed,
             at_event,
+            aimed,
         })
     }
 
@@ -1326,9 +1330,10 @@ impl PrefabData {
                 });
                 Casting::Attack(Replacement { ability, trigger })
             }
-            Start::Cast(rules) => {
+            Start::Cast { rules, aimed } => {
                 combat.strike = Some(ability);
-                Casting::Strike(rules.map(|rules| Selector { rules, reach }))
+                let selector = rules.map(|rules| Selector { rules, reach });
+                Casting::Strike { selector, aimed }
             }
         })
     }

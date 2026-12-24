@@ -1006,6 +1006,42 @@ fn only_a_hit_that_counts_gives_sp() {
     assert_eq!(hit(DamageType::Heal, 300, None), 0);
 }
 
+/// Steward gets a point at each launch, here without those to pay with, and Hung one at a hit. Both
+/// come through 27C6484, which asks for the flag. What a lost cast gives back does not (27C270C).
+#[test]
+fn stopped_sp_come_by_no_attack_and_no_hit_but_back_from_a_lost_cast() {
+    let stopping = || flagged("stop", Flag::SpRecoverStopped);
+    for (stopped, points) in [(false, 1), (true, 0)] {
+        let mut b = replaced(1502);
+        let id = unit(&b, 607);
+        skill(&mut b, id).sp = Fp::from(0);
+        if stopped {
+            b.add_buff(id, None, stopping()).unwrap();
+        }
+        run_to(&mut b, 1568);
+        assert_eq!(launches(&b, 607, 1502).len(), 2);
+        assert_eq!(sp(&b, id) >> 32, 2 * points);
+
+        let mut b = alone(HUNG, &[], |_| {});
+        run_to(&mut b, 40);
+        let id = only(&b);
+        if stopped {
+            b.add_buff(id, None, stopping()).unwrap();
+        }
+        b.settle(None, id, Fp::from(300), DamageType::Physical);
+        assert_eq!(sp(&b, id) >> 32, points);
+    }
+    let mut b = replaced(1504);
+    let id = unit(&b, 607);
+    b.add_buff(id, None, stopping()).unwrap();
+    b.settle(None, unit(&b, 614), Fp::from(1_000_000), DamageType::Arts);
+    run_to(&mut b, 1518);
+    assert_eq!(sp(&b, id), 0);
+    run_to(&mut b, 1519);
+    let paid = format!("1519 7 skill 607 {}", 5_i64 << 32);
+    assert!(rows(&b, 607, 1519).contains(&paid));
+}
+
 /// Hung with an increment that is no whole point, which no exported row has.
 #[test]
 fn a_hit_gives_the_increment_of_the_row() {

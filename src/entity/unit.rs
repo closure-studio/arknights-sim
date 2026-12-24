@@ -277,11 +277,15 @@ impl Unit {
     /// the last one (27BD0E8), those are the HP of its modified maximum: a unit with full HP keeps
     /// them full here. In a switch of modes it changes no attribute (`PassivePrefab::passive`).
     pub fn mount(&mut self, uid: u32, passive: Passive) {
-        for slot in self.buffs.add(uid, passive).slots {
-            if let Some(hp) = self.update(slot) {
-                self.set_hp(hp);
-                self.retime_recovery();
+        let mut next = Some(self.buffs.add(uid, passive));
+        while let Some(change) = next {
+            for slot in change.slots {
+                if let Some(hp) = self.update(slot) {
+                    self.set_hp(hp);
+                    self.retime_recovery();
+                }
             }
+            next = self.buffs.displace();
         }
     }
     /// The buffs that end here, for a unit whose state machine has stopped. Its HP stays (27BD378),

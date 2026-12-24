@@ -7,7 +7,7 @@ use super::read::{self, Field, Result, unsupported};
 use super::skill::{Beside, LIFETIME, REMAINING_TIME, modifiers, number};
 use super::{GameData, LoadError, Member, SkillCast};
 use crate::engine::{Attribute, Buff, Fp, Modifier, Operation, PUSH_FORCES, PUSH_ZERO_INDEX};
-use crate::entity::{BuffEvent, Effect, Endure, HitBuff, Lists, Node, Reach};
+use crate::entity::{BuffEvent, Effect, Endure, Group, HitBuff, Lists, Node, Reach};
 use crate::trace::token;
 use serde_core::Deserializer;
 use serde_core::de::{DeserializeSeed, IgnoredAny, MapAccess, Visitor};
@@ -23,8 +23,8 @@ pub(crate) struct Passive {
     pub buff: Buff,
     pub effect: Option<Effect>,
     pub lists: Lists,
-    /// Whether it shares its key: of the buffs that do, only the first acts.
-    pub grouped: bool,
+    /// `None` acts beside any other.
+    pub group: Option<Group>,
 }
 
 /// What an operator puts on those that its aura reaches.
@@ -111,7 +111,8 @@ impl Talents {
                     }
                     HitBuff::Lasting { passive, .. } => {
                         templates.empty()?.map_err(fail)?;
-                        Grant::new(&passive.buff, true, Holder::Enemies, source.clone())
+                        let group = passive.group.as_ref();
+                        Grant::new(&passive.buff, group, Holder::Enemies, source.clone())
                     }
                 };
                 grant.independent = *independent;
@@ -206,15 +207,16 @@ impl Talents {
         }
         let buffs = trait_buffs(prefabs, m, parts.trait_ability.as_ref())?;
         if !buffs.is_empty() {
-            let missing = || m.reject(file, "trait", "require the data of the trait");
-            let candidate = parameters.trait_candidate.as_ref().ok_or_else(missing)?;
-            let source = candidate.board.source.to_string();
+            // Without data the board is empty (2B6D664-A4).
+            let empty = Blackboard::default();
+            let candidate = parameters.trait_candidate.as_ref();
+            let own = candidate.map(|c| (&c.board.blackboard, c.board.source.to_string()));
+            let (board, source) = own.unwrap_or((&empty, format!("{}.trait", m.character)));
             let fail = |(field, rule): Broken| m.reject(file, &format!("{source} {field}"), rule);
-            let range = candidate.range_id.as_deref();
             // With a key it is a talent, and the ability gets no data (2B6D620-58).
             for (field, value) in [
-                ("prefabKey", candidate.prefab_key.as_deref()),
-                ("rangeId", range),
+                ("prefabKey", candidate.and_then(|c| c.prefab_key.as_deref())),
+                ("rangeId", candidate.and_then(|c| c.range_id.as_deref())),
             ] {
                 if value.is_some_and(|value| !value.is_empty()) {
                     return Err(fail((
@@ -223,7 +225,7 @@ impl Talents {
                     )));
                 }
             }
-            let board = (&candidate.board.blackboard, &*source);
+            let board = (board, &*source);
             let grants = &mut talents.grants;
             let read = passives(buffs, Holder::Own, board, templates, grants, &fail);
             talents.passives.extend(read?);
@@ -274,25 +276,20 @@ fn passives(
             board
         };
         let passive = passive(p, holder, board, templates, fail)?;
-        let grant = |buff, grouped, holder| Grant::new(buff, grouped, holder, source.to_owned());
-        let mut given = grant(&passive.buff, passive.grouped, holder);
+        let grant = |buff, group: &Option<Group>, holder| {
+            Grant::new(buff, group.as_ref(), holder, source.to_owned())
+        };
+        let mut given = grant(&passive.buff, &passive.group, holder);
         given.independent = p.buff.independent;
-        if !p.priority.is_empty() {
-            let mut sum = Fp::from(0);
-            for key in &p.priority {
-                let value = number(board, key, 0.).map_err(fail)?;
-                sum = sum + value.max(-value);
-            }
-            given = given.ranked(sum);
-        }
+        given.named = p.named.is_some();
         grants.push(given);
         for node in passive.lists.values().flatten() {
             if let Node::CreateBuff(next) = node {
-                grants.push(grant(&next.buff, next.grouped, Holder::Enemies));
+                grants.push(grant(&next.buff, &next.group, Holder::Enemies));
             }
         }
         if let Some(Effect::Endure(next)) = &passive.effect {
-            grants.push(grant(&next.buff, false, holder));
+            grants.push(grant(&next.buff, &None, holder));
         }
         Ok(passive)
     };
@@ -324,16 +321,31 @@ fn passive(
         key: key.clone(),
         lifetime: lifetime.transpose().map_err(fail)?,
         modifiers: modifiers(&prefab.buff.modifiers, board).map_err(fail)?,
-        flags: Vec::new(),
+        flags: prefab.buff.flags.clone(),
     };
     if buff.is_over() {
         return Err(fail(("duration".into(), LIFETIME)));
+    }
+    let mut group = buff.group();
+    if let Some(named) = &prefab.named {
+        group.key.clone_from(named);
+    }
+    if let Some(priority) = prefab.fixed {
+        group.priority = priority;
+    } else if !prefab.priority.is_empty() {
+        // 2742DEC.
+        let mut sum = Fp::from(0);
+        for key in &prefab.priority {
+            let value = number(board, key, 0.).map_err(fail)?;
+            sum = sum + value.max(-value);
+        }
+        group.priority = Group::priority(sum);
     }
     Ok(Passive {
         buff,
         effect,
         lists,
-        grouped: prefab.grouped,
+        group: prefab.grouped.then_some(group),
     })
 }
 
@@ -870,10 +882,10 @@ impl Templates {
                 }
                 let (lists, effect) = self.read(next, Holder::Enemies, board, fail)?;
                 Ok(Node::CreateBuff(Passive {
+                    group: Some(buff.group()),
                     buff,
                     effect,
                     lists,
-                    grouped: true,
                 }))
             }
             (BuffEvent::CalculateDamage, "IfTarget") => if_target(nodes, node),

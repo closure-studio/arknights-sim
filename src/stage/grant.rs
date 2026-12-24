@@ -1,7 +1,6 @@
 use super::read::Result;
 use super::squad::Member;
-use crate::engine::Fp;
-use crate::entity::{Buff, Modifier, Operation};
+use crate::entity::{Buff, Group};
 use std::path::Path;
 
 /// Whom an operator gives a buff.
@@ -21,10 +20,9 @@ enum Rank {
     /// Of a skill. Its start can bring other buffs, which then join a group before it does (274D708,
     /// 274D7A4), so it shares its key with none.
     Skill,
-    /// The sum that Buff._CalculatePriority 2742CE0 multiplies by a thousand and rounds: that of the
-    /// modifiers, or that of the entries that the buff names for it (2742DEC). DEFAULT lets
-    /// the buff with the highest priority of a group act, and of those the first (274C914).
-    Grouped(Fp),
+    /// Its priority. DEFAULT lets the buff with the highest one of a group act, and of those the first
+    /// (274C914).
+    Grouped(i32),
     /// `disableOverride`: it is in no group.
     Alone,
     /// A push. It is over before it could join a group (274D72C-AC), but its end lets the group with
@@ -35,6 +33,10 @@ enum Rank {
 /// A buff that an operator can give in a battle.
 pub(super) struct Grant {
     key: String,
+    /// That of its group, which only `overrideKey` makes another one.
+    group: String,
+    /// Whether `overrideKey` names its group.
+    pub named: bool,
     /// `independentCharacterSource`: the native key is `<key>^<card of the source>` (273FB18,
     /// 273FDD8, 94-p56c #2585192). So the buffs of two operators never share it, nor does one without
     /// this flag. A run knows only `key`, so it must not meet such another buff.
@@ -49,6 +51,8 @@ impl Grant {
     pub fn skill(buff: &Buff, source: String) -> Self {
         Self {
             key: buff.key.clone(),
+            group: buff.key.clone(),
+            named: false,
             independent: false,
             holder: Holder::Own,
             rank: Rank::Skill,
@@ -59,6 +63,8 @@ impl Grant {
     pub fn push(key: &str, source: String) -> Self {
         Self {
             key: key.into(),
+            group: key.into(),
+            named: false,
             independent: false,
             holder: Holder::Enemies,
             rank: Rank::Push,
@@ -66,29 +72,16 @@ impl Grant {
         }
     }
 
-    pub fn new(buff: &Buff, grouped: bool, holder: Holder, source: String) -> Self {
-        let sums = |m: &&Modifier| m.operation != Operation::FinalScaler;
-        let values = buff.modifiers.iter().filter(sums).map(|m| m.value);
-        let sum = values.fold(Fp::from(0), |sum, value| sum + value);
+    pub fn new(buff: &Buff, group: Option<&Group>, holder: Holder, source: String) -> Self {
         Self {
             key: buff.key.clone(),
+            group: group.map_or(&buff.key, |group| &group.key).clone(),
+            named: false,
             independent: false,
             holder,
-            rank: if grouped {
-                Rank::Grouped(sum)
-            } else {
-                Rank::Alone
-            },
+            rank: group.map_or(Rank::Alone, |group| Rank::Grouped(group.priority)),
             source,
         }
-    }
-
-    /// With the priority `sum` in place of that of its modifiers.
-    pub fn ranked(mut self, sum: Fp) -> Self {
-        if let Rank::Grouped(own) = &mut self.rank {
-            *own = sum;
-        }
-        self
     }
 }
 
@@ -97,18 +90,18 @@ impl Grant {
 pub(super) struct Grants(Vec<(u32, Grant)>);
 
 impl Grants {
-    /// Adds those of `m`. A run executes a group only as long as its first buff is the one that acts,
-    /// so all with one key that can meet on a unit must have one priority.
+    /// Adds those of `m`. Priorities decide only within a group that every buff in it names: all
+    /// others with one key that can meet on a unit must have one priority.
     pub fn add(&mut self, m: &Member, grants: Vec<Grant>, file: &Path) -> Result<()> {
         for grant in grants {
-            if !grant.independent && grant.key.contains('^') {
+            if !grant.independent && (grant.key.contains('^') || grant.group.contains('^')) {
                 let field = format!("{} buff {}", grant.source, grant.key);
                 let rule = "require no ^, behind which native puts the card of a source";
                 return Err(m.reject(file, &field, rule));
             }
             let meets = |(other, known): &&(u32, Grant)| {
                 let same = *other == m.card;
-                known.key == grant.key
+                known.group == grant.group
                     && match (known.holder, grant.holder) {
                         (Holder::Enemies, holder) | (holder, Holder::Enemies) => {
                             holder == Holder::Enemies
@@ -131,7 +124,9 @@ impl Grants {
                     {
                         "require one value of independentCharacterSource and, if it is 1, one source"
                     }
-                    (Rank::Grouped(one), Rank::Grouped(another)) if one != another => {
+                    (Rank::Grouped(one), Rank::Grouped(another))
+                        if one != another && !(known.named && grant.named) =>
+                    {
                         "require one priority for the buffs with one key on a unit"
                     }
                     _ => continue,
@@ -148,7 +143,7 @@ impl Grants {
     /// Whether the operator with `card`, or an enemy if it is `None`, can get a buff with `key`.
     pub fn gives(&self, card: Option<u32>, key: &str) -> bool {
         self.0.iter().any(|(source, grant)| {
-            grant.key == key
+            (grant.key == key || grant.group == key)
                 && match (grant.holder, card) {
                     (Holder::Enemies, card) => card.is_none(),
                     (Holder::Own, card) => card == Some(*source),

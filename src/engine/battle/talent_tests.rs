@@ -140,10 +140,10 @@ fn the_heals_of_spot_give_the_hits_and_draws_of_the_capture() {
 /// A buff that does nothing but these nodes.
 fn passive(key: &str, event: BuffEvent, nodes: Vec<Node>) -> Passive {
     Passive {
+        group: Some(buff(key, &[]).group()),
         buff: buff(key, &[]),
         effect: None,
         lists: Arc::new([(event, nodes)].into()),
-        grouped: true,
     }
 }
 
@@ -292,10 +292,8 @@ fn a_passive_without_a_group_acts_beside_a_buff_with_its_key() {
     for (grouped, count) in [(false, 2), (true, 1)] {
         let (mut b, _, bubble) = heal_in_flight();
         let nodes = vec![Node::IfFlies, Node::AtkScaleUp(Fp::from(1))];
-        let passive = Passive {
-            grouped,
-            ..passive("spot_t_1", BuffEvent::CalculateDamage, nodes)
-        };
+        let mut passive = passive("spot_t_1", BuffEvent::CalculateDamage, nodes);
+        passive.group = passive.group.filter(|_| grouped);
         b.unit_mut(bubble).mount(100, passive);
         run_for(&mut b, 10);
         assert_eq!(acting(&b, bubble).len(), count);
@@ -670,7 +668,7 @@ fn a_removal_by_key_leaves_a_buff_that_comes_in_it() {
         buff("kept", &[]),
         Some(Effect::Endure(next)),
     );
-    let larger = buff("one", &[(Attribute::MaxHp, Op::Addition, 1e9)]);
+    let larger = buff("one", &[(Attribute::MaxHp, Op::Addition, 1e6)]);
     b.start_buff(croissant, None, larger, None);
     b.start_buff(croissant, None, buff("one", &[]), None);
     let uids = b.unit(croissant).buffs.uids();
@@ -684,7 +682,7 @@ fn a_removal_by_key_leaves_a_buff_that_comes_in_it() {
 #[test]
 fn a_unit_can_die_in_a_removal_by_key() {
     let (mut b, croissant, _) = neighbours();
-    let larger = buff("one", &[(Attribute::MaxHp, Op::Addition, 1e9)]);
+    let larger = buff("one", &[(Attribute::MaxHp, Op::Addition, 1e6)]);
     b.start_buff(croissant, None, larger, None);
     b.start_buff(croissant, None, buff("one", &[]), None);
     let uids = b.unit(croissant).buffs.uids();

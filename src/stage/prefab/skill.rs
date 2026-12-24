@@ -42,10 +42,8 @@ const CAST_SKILL: &[(&str, i32)] = &[
     ("_canSwitchDuringBorn", 1),
     ("_canCastDuringBorn", 1),
     ("_checkHasTargetBeforeDoCast", 0),
-    ("_allowNoTarget", 1),
     ("_shouldCastLikeAttack", 0),
     ("_isRemoteControlled", 0),
-    ("_recoverSpIfNoTarget", 0),
     ("_resetAbilityCooldownWhenCastEnd", 0),
     ("_onlyAvailableWhenTokenValid", 0),
     ("_skipSpCheckInSkillState", 0),
@@ -82,9 +80,11 @@ const BUFF: &[(&str, i32)] = &[
     // AUTOMATIC: only a buff with a status is resisted (434F114).
     ("statusResistable", 2),
     ("triggerLifeType", 0),
-    ("priority", -1),
 ];
-const BUFF_UNSET: &[&str] = &["overrideKey", "remainingTimeKey"];
+const BUFF_UNSET: &[&str] = &["remainingTimeKey"];
+/// Of the buffs of a skill: their group is their key.
+const UNNAMED: (&str, i32) = ("priority", -1);
+const UNNAMED_UNSET: &[&str] = &["overrideKey"];
 /// The entries of the board that make up the priority of a buff.
 pub(super) const PRIORITY: &str = "priorityBBKeys";
 const FLAGS_UNSET: &[&str] = &[
@@ -145,9 +145,14 @@ pub(in crate::stage) enum Start {
     /// ReplacementSkill: it takes the place of an attack, with the rules of its own trigger, if it has
     /// one.
     Replace(Option<Rules>),
-    /// CastSkill: an operation, with the rules of the selector of the ability. A SelfSelector, which
-    /// finds the operator itself, has none.
-    Cast(Option<Rules>),
+    /// CastSkill: an operation.
+    Cast {
+        /// Those of the selector of the ability. A SelfSelector, which finds the operator itself, has
+        /// none.
+        rules: Option<Rules>,
+        /// Whether a trigger with the same selector must find a target first.
+        aimed: bool,
+    },
 }
 
 /// What a BuffData says whether a skill or a talent has it. Its blackboard is that of the skill or
@@ -302,7 +307,7 @@ fn buff_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<S
     let after = follows.then(|| only(h, skill, &[AFTER], &[ACTIVE], rules));
     let after = after.transpose()?;
 
-    let enters_state = cast_skill(&skill.data).map_err(at("CastSkill."))?;
+    let enters_state = cast_skill(&skill.data, false).map_err(at("CastSkill."))?;
 
     let path = at("ActiveBuffAbility.");
     ability.flags(ABILITY).map_err(&path)?;
@@ -336,12 +341,21 @@ fn buff_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<S
     })
 }
 
-/// What a CastSkill needs, whatever its ability. Returns whether it enters SKILL.
-fn cast_skill(d: &Slot<'_, '_>) -> std::result::Result<bool, Problem> {
+/// What a CastSkill needs, whatever its ability, and whether or not it is `aimed`. Returns whether it
+/// enters SKILL.
+fn cast_skill(d: &Slot<'_, '_>, aimed: bool) -> std::result::Result<bool, Problem> {
     d.flags(BASIC_SKILL)?;
     d.flags(CAST_SKILL)?;
+    d.flags(&[
+        ("_allowNoTarget", i32::from(!aimed)),
+        ("_recoverSpIfNoTarget", i32::from(aimed)),
+    ])?;
     d.unset(BASIC_SKILL_UNSET)?;
-    d.unset(&["_trigger"])?;
+    if aimed {
+        d.flags(&[("_useTriggerInManualMode", 1)])?;
+    } else {
+        d.unset(&["_trigger"])?;
+    }
     let enters = "_switchToState";
     Ok(d.flag(enters).map_err(|_| (enters, FLAG))? != 0)
 }
@@ -398,7 +412,7 @@ fn has(h: &Hierarchy<'_>, classes: &[&str]) -> bool {
 
 /// A CastSkill whose ability heals its own operator by a share of the maximum HP.
 fn heal_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<SkillKind, Broken> {
-    let enters = cast_skill(&skill.data).map_err(at("CastSkill."))?;
+    let enters = cast_skill(&skill.data, false).map_err(at("CastSkill."))?;
     if enters {
         return Err(at("CastSkill.")((
             "_switchToState",
@@ -423,45 +437,72 @@ fn heal_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<S
         basic,
         scale: "heal_scale",
         buffs: Vec::new(),
-        start: Start::Cast(None),
+        start: Start::Cast {
+            rules: None,
+            aimed: false,
+        },
     }))
 }
 
-/// A CastSkill whose ability is an attack.
+/// A CastSkill whose ability is an attack. One with a trigger is aimed.
 fn strike_skill(
     h: &Hierarchy<'_>,
     skill: &Component<'_>,
 ) -> std::result::Result<SkillKind, Broken> {
-    let enters = cast_skill(&skill.data).map_err(at("CastSkill."))?;
+    let trigger = skill.data.get("_trigger");
+    let trigger = trigger.and_then(|slot| slot.trigger(h));
+    let trigger = trigger.map_err(|_| at("CastSkill.")(("_trigger", "require a trigger")))?;
+    let aimed = trigger.is_some();
+    let enters = cast_skill(&skill.data, aimed).map_err(at("CastSkill."))?;
     if !enters {
         return Err(at("CastSkill.")((
             "_switchToState",
             "require 1 with an attack",
         )));
     }
-    let shown = [
-        "Torappu.Battle.AdvancedSelector",
-        "Torappu.Battle.SecondaryFilterAdvancedSelector",
-        "Torappu.Battle.AutoLoadBoxRange",
-    ];
+    let shown: &[&str] = if aimed {
+        &[
+            "Torappu.Battle.SelectorTrigger",
+            "Torappu.Battle.BlockedOrAdvancedSelector",
+            "Torappu.Battle.AutoLoadBoxRange",
+        ]
+    } else {
+        &[
+            "Torappu.Battle.AdvancedSelector",
+            "Torappu.Battle.SecondaryFilterAdvancedSelector",
+            "Torappu.Battle.AutoLoadBoxRange",
+        ]
+    };
     let beside = [
         "require only a MeleeAttack or RangedAttack, its effects and its selector beside the skill",
         "require exactly one, on the root",
     ];
-    let ability = only(h, skill, &[MELEE_ATTACK, RANGED_ATTACK], &shown, beside)?;
+    let ability = only(h, skill, &[MELEE_ATTACK, RANGED_ATTACK], shown, beside)?;
     let (class, name) = if ability.name == MELEE_ATTACK {
         (Class::MeleeAttack, "MeleeAttack.")
     } else {
         (Class::RangedAttack, "RangedAttack.")
     };
     let (basic, buffs) = attack(h, ability, class, name, Owner::Cast)?;
-    let path = format!("{name}_selector.");
-    let rules = rules(h, basic.selector, true, class, true).map_err(at(&path))?;
+    if basic.aimed != aimed {
+        let rule = "require 0 with the _trigger of the skill, else 1";
+        return Err(at(name)(("_allowNoTarget", rule)));
+    }
+    let rules = if aimed {
+        let found = search(h, trigger.as_ref(), true, class, basic.selector);
+        found.map_err(at("CastSkill._trigger."))?.1
+    } else {
+        let path = format!("{name}_selector.");
+        rules(h, basic.selector, true, class, true).map_err(at(&path))?
+    };
     Ok(SkillKind::Attack(AttackSkill {
         basic,
         scale: ATK_SCALE,
         buffs,
-        start: Start::Cast(Some(rules)),
+        start: Start::Cast {
+            rules: Some(rules),
+            aimed,
+        },
     }))
 }
 
@@ -492,8 +533,13 @@ fn hit_buff(d: &Slot<'_, '_>, class: Class) -> std::result::Result<HitPrefab, Pr
     let name = d.value("templateKey").and_then(Value::as_str);
     if let (Some(PUSH), Class::MeleeAttack) = (name, class) {
         // IMMEDIATELY: it ends as soon as it has started (273E858-8A4).
-        let fields = [("lifeTimeType", 0), ("stripBlackboardParamsWithBuffKey", 0)];
+        let fields = [
+            ("lifeTimeType", 0),
+            ("stripBlackboardParamsWithBuffKey", 0),
+            UNNAMED,
+        ];
         let buff = BuffData::read(d, &fields, &[])?;
+        d.unset(UNNAMED_UNSET)?;
         if !buff.modifiers.is_empty() {
             return Err(("attributes.attributeModifiers", "require none on a push"));
         }
@@ -575,8 +621,10 @@ fn template(d: &Slot<'_, '_>, known: &[(u64, Flag)]) -> std::result::Result<Temp
         ("stripBlackboardParamsWithBuffKey", 0),
         ("disableOverride", 0),
         ("lifeTimeType", 1),
+        UNNAMED,
     ];
     let buff = BuffData::read(d, &flags, known)?;
+    d.unset(UNNAMED_UNSET)?;
     d.unset(&[PRIORITY])?;
     let mode = match d.value("templateKey").and_then(Value::as_str) {
         Some("empty") => {

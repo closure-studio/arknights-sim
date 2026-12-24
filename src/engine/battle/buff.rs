@@ -293,10 +293,10 @@ impl BattleController {
         effect: Option<Effect>,
     ) -> u32 {
         let passive = Passive {
+            group: Some(buff.group()),
             buff,
             effect,
             lists: Lists::default(),
-            grouped: true,
         };
         self.new_buff(target, source, passive)
     }
@@ -319,7 +319,7 @@ impl BattleController {
             buff: Buff::clone(&next.buff),
             effect: None,
             lists: Lists::default(),
-            grouped: false,
+            group: None,
         };
         self.new_buff(id, Some(id), passive);
         self.end_buff_if(id, |active, _| active == by);
@@ -347,6 +347,9 @@ impl BattleController {
         let on = self.buff_on(target, uid, source, passive.buff.key.clone());
         let change = self.unit_mut(target).buffs.add(uid, passive);
         self.retouch(target, change, Some(on));
+        while let Some(change) = self.unit_mut(target).buffs.displace() {
+            self.retouch(target, change, None);
+        }
         uid
     }
 

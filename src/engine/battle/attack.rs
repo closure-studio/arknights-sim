@@ -1,7 +1,7 @@
 use super::action::{HpChange, Operand};
 use super::{BattleController, Reason};
 use crate::engine::{
-    EnemyState, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
+    EnemyState, Flag, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
     wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
@@ -150,8 +150,13 @@ impl BattleController {
         self.record_recovery(id, before);
         if !self.is_enemy(id) {
             let mut after = None;
-            if let Some(skill) = &mut self.character_mut(id).skill {
-                skill.recover(dt);
+            let c = self.character_mut(id);
+            let stopped = c.unit.has(Flag::SpRecoverStopped);
+            if let Some(skill) = &mut c.skill {
+                // 27C684C, before the timer.
+                if !stopped {
+                    skill.recover(dt);
+                }
                 after = skill.tick(dt);
             }
             if let Some(buff) = after {
@@ -459,6 +464,11 @@ impl BattleController {
             a.cooldown = Fp::from(0);
         }
         if self.unit(id).strike == Some(ability) {
+            // CastSkill.OnCastFinish 2A6105C: `_recoverSpIfNoTarget`, which an aimed one has, before
+            // its first hit (268E420).
+            if reason == End::Lost {
+                self.refund_skill(id);
+            }
             self.leave_skill(id, reason);
         } else {
             // Whatever the reason (2B74010-80).

@@ -3,6 +3,7 @@ use super::modes::lone_talent;
 use super::search::range;
 use super::skill::{Broken, BuffData, EFFECTS, PRIORITY, at, no_prefix};
 use super::*;
+use crate::entity::Flag;
 
 const TALENT: &str = "Torappu.Battle.Talent";
 pub(super) const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
@@ -102,7 +103,11 @@ pub(in crate::stage) struct PassivePrefab {
     pub addressed: bool,
     /// `disableOverride` 0.
     pub grouped: bool,
-    /// The entries of the board that make up its priority, in place of its modifiers.
+    /// `overrideKey`: its group, if that is not its key.
+    pub named: Option<String>,
+    /// `priority`, unless it is negative.
+    pub fixed: Option<i32>,
+    /// Without that, the entries of the board that make up its priority, in place of its modifiers.
     pub priority: Vec<String>,
 }
 
@@ -344,7 +349,12 @@ impl PassivePrefab {
             ("lifeTimeType", lifetime_type),
             ("overrideOnEventPriority", 0),
         ];
-        let buff = BuffData::read(d, &flags, &[])?;
+        // One with a lifetime may be resisted.
+        let known: &[_] = match lifetime_type {
+            2 => &[(1, Flag::SpRecoverStopped)],
+            _ => &[],
+        };
+        let buff = BuffData::read(d, &flags, known)?;
         d.unset(&["blackboard"])?;
         // Without a key it is `duration` (2743928).
         let duration = d.value("durationKey").and_then(Value::as_str);
@@ -354,6 +364,17 @@ impl PassivePrefab {
         let flag = |field| d.flag(field).map_err(|_| (field, "require a flag"));
         let grouped = flag("disableOverride")? == 0;
         let addressed = flag("stripBlackboardParamsWithBuffKey")? != 0;
+        let named = d.value("overrideKey").and_then(Value::as_str);
+        let named = named.ok_or(("overrideKey", "require a string"))?;
+        let named = (!named.is_empty()).then(|| named.to_owned());
+        if named.is_some() {
+            // Its card would come behind that (273FD14, 273FD8C).
+            d.flags(&[("independentCharacterSource", 0), ("disableOverride", 0)])?;
+        }
+        let priority = d.value("priority").and_then(Value::as_i64);
+        let priority = priority.and_then(|n| i32::try_from(n).ok());
+        let priority = priority.filter(|&n| n >= -1);
+        let priority = priority.ok_or(("priority", "require -1 or a nonnegative integer"))?;
         let template = d.value("templateKey").and_then(Value::as_str);
         let template = template.ok_or(("templateKey", "require a string"))?;
         Ok(Self {
@@ -361,6 +382,8 @@ impl PassivePrefab {
             template: template.into(),
             addressed,
             grouped,
+            named,
+            fixed: (priority >= 0).then_some(priority),
             priority: strings(d, PRIORITY)?,
         })
     }
