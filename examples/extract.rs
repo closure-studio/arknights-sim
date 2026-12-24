@@ -2051,6 +2051,41 @@ mod tests {
         );
     }
 
+    /// 100-p57-t battle 0: Toddifons' first skill is a group of two children, F1650 to F2250.
+    #[test]
+    fn a_group_and_its_other_child_belong_to_the_cast_of_one_skill() {
+        const GROUP: [&str; 10] = [
+            r#"[83693,0,1621,3,"sp52",20,"0x2000000000"]"#,
+            r#"[87715,0,1650,5,"castSlot",20,0,34,9,[],"ActiveBuffAbility"]"#,
+            r#"[87724,0,1650,5,"castSlot",20,0,35,10,[],"AnimatedActionToTargetAbility"]"#,
+            r#"[87732,0,1650,5,"castSlot",20,0,33,11,[],"AbilityParallelGroup"]"#,
+            r#"[87742,0,1650,5,"sp52",20,"0x0"]"#,
+            r#"[87744,0,1650,5,"damage",20,"4578435137536","0",20,"137438953472",1,2,0,0,"137438953472","137438953472",1,"-137438953472",0,"4578435137536","0"]"#,
+            r#"[87779,0,1650,7,"add54",1,20,20,"toddi_s_1[switch]","toddi_s_1[switch]","85899345920","85899345920",1,20]"#,
+            r#"[87925,0,1651,7,"castEnd",35,20,0,0,"0",1,"0"]"#,
+            r#"[175037,0,2250,7,"castEnd",33,20,0,0,"81920",1,"81920"]"#,
+            r#"[175039,0,2250,7,"castEnd",34,20,0,0,"81920",1,"0"]"#,
+        ];
+        let written = projected(2250, &GROUP).unwrap();
+        for line in [
+            "5 skill 20 137438953472",
+            "7 buff_on 20 1 20 toddi_s_1[switch]",
+        ] {
+            assert!(written.contains(line), "{line}\n{written}");
+        }
+        assert_eq!(written.matches("cast_end 20 0").count(), 3, "{written}");
+        let without = |row: usize| {
+            let mut rows = GROUP.to_vec();
+            rows.remove(row);
+            rows
+        };
+        refused(&without(1), "ability 35 of uid 20 casts without its group");
+        refused(&without(3), "ability 33 of uid 20 ends without a cast");
+        for end in [7, 8] {
+            refused(&without(end), "ability 34 of uid 20 ends before its group");
+        }
+    }
+
     #[test]
     fn a_modifier_that_is_neither_hp_nor_a_skill_payment_is_refused_by_its_type() {
         // 60-p53 battle 1 (EP) and 56-b battle 2, an enemy that pays for a skill.

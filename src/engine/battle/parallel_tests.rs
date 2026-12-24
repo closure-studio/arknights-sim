@@ -88,6 +88,7 @@ fn a_group_starts_with_the_children_that_are_ready() {
     ] {
         let mut b = b.clone();
         run_to(&mut b, 49);
+        b.character_mut(id).face((0., -1.), false);
         for ability in late {
             b.unit_mut(id).abilities[ability.0].cooldown = Fp::from_raw(6 * STEP - 1);
         }
@@ -95,6 +96,9 @@ fn a_group_starts_with_the_children_that_are_ready() {
         assert_eq!((sp(&b, id), rows(&b, uid, 50)), (COST, vec![]));
         run_to(&mut b, frame);
         assert_eq!(casts(&b, id, abilities), expected);
+        // The mark turns her to where she is deployed (306B614).
+        let to = if expected[2] { (1., 0.) } else { (0., -1.) };
+        assert_eq!(b.unit(id).face_to, to);
         let left = b.unit(id).abilities[abilities[0].0].cast.unwrap().left;
         assert_eq!(left, 2 - late.len() % 2);
         assert_eq!(sp(&b, id), 0);

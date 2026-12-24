@@ -382,15 +382,15 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
             &[
                 "",
                 "talents[0].candidates[2] template filtertag_enhance",
-                "skchr_toddi_1 Torappu.Battle.Abilities.AbilityParallelGroup",
+                "talents[0].candidates[2] template filtertag_enhance",
                 "skchr_toddi_2",
             ],
         ),
         (
             "char_464_cement",
             &[
-                "char_464_cement._traitAbility Torappu.Battle.Abilities.AbilityParallelGroup",
-                "char_464_cement._traitAbility Torappu.Battle.Abilities.AbilityParallelGroup",
+                "",
+                "talents[0].candidates[2] PassiveBuffAbility._buffs[0].triggerLifeType",
                 "skchr_cement_1 level 7 spData.maxChargeTime",
                 "skchr_cement_2",
             ],

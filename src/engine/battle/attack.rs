@@ -285,7 +285,7 @@ impl BattleController {
             self.cleanup(id, ability);
         }
         if let Attack::Mark { .. } = self.unit(id).abilities[ability.0].attack {
-            // `_faceToDefault`, although it plays nothing (306B37C, 306B614).
+            // `_faceToDefault`, although it plays nothing (306B374-7C, 306B614-30).
             self.character_mut(id).face_deployment();
         }
         let targets = targets.into_iter();

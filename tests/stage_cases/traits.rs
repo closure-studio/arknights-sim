@@ -526,7 +526,7 @@ fn the_other_exported_module_parts_are_refused_by_their_first_field() {
         ),
         (
             "cement",
-            "resKey cement_equip_1_{}_p1 Torappu.Battle.Abilities.AbilityParallelGroup",
+            "resKey cement_equip_1_{}_p1 PassiveBuffAbility._buffs[0].attributeType",
         ),
         (
             "toddi",
