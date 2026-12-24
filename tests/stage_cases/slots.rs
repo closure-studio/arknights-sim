@@ -99,7 +99,12 @@ fn routed(key: &str, start: (i32, i32), points: &[(i32, i32)]) -> (Root, GameDat
     })
 }
 
-fn fight(data: &GameData, prefabs: &PrefabData, squad: &[Deploy<'_>], frames: u32) -> Vec<Record> {
+pub(super) fn fight(
+    data: &GameData,
+    prefabs: &PrefabData,
+    squad: &[Deploy<'_>],
+    frames: u32,
+) -> Vec<Record> {
     let run = Run::load(data, ID, prefabs, &input(squad)).unwrap_or_else(|e| panic!("{e}"));
     let mut battle = replay::recorded(Arc::new(run), 0);
     replay::advance_to(&mut battle, frames);

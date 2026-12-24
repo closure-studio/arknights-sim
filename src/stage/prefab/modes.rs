@@ -118,7 +118,7 @@ fn selector_source(class: &str) -> Option<SelectorSource> {
     })
 }
 
-/// Matches exactly the 50 TargetSelector subclasses in schema.json.
+/// Matches exactly the 52 TargetSelector subclasses in schema.json.
 fn is_selector(class: &str) -> bool {
     class
         .strip_prefix("Torappu.Battle.")
@@ -408,7 +408,7 @@ fn class_predicates_cover_every_schema_class_of_their_native_base() {
             .count()
     };
     assert_eq!(count(&|c| selector_source(c).is_some()), 18);
-    assert_eq!(count(&is_selector), 50);
+    assert_eq!(count(&is_selector), 52);
     assert_eq!(count(&is_range), 14);
 
     let mut fields = BTreeSet::new();

@@ -16,6 +16,8 @@ pub(crate) enum DamageType {
 pub(crate) struct Shot {
     pub key: &'static str,
     pub speed: f32,
+    /// `_lifeTime` (m_lifeTime +A0): the flight ends in the step in which this time has passed.
+    pub lifetime: Fp,
     pub content: Content,
     pub arc: Option<Parabola>,
     /// [front/back][right/left] in graphic-holder space.
@@ -25,12 +27,24 @@ pub(crate) struct Shot {
 #[derive(Clone)]
 pub(crate) struct Content {
     pub damage: DamageType,
-    /// What it multiplies the attack with (m_atkScale +230, m_healScale +218).
+    pub base: Base,
+    /// What it multiplies `base` with (m_atkScale +230, m_healScale +218).
     pub scale: Fp,
-    /// `_isHpRatio`: it multiplies the maximum HP of the target instead (325DAE8-325DB10).
-    pub of_max_hp: bool,
     /// What it puts on the target before it changes the HP (29EC388, 29EC2C8).
     pub buffs: Arc<[HitBuff]>,
+}
+/// What a hit multiplies.
+#[derive(Clone, Copy)]
+pub(crate) enum Base {
+    /// The attack that its source has at the hit, dead or not, or, once that is no object any more,
+    /// the one it had at the launch (3222780-322284C, 325DB44-DC2C).
+    Current,
+    /// `_useCachedAtkOnly`: the attack that its source had at the launch, whatever has become of it
+    /// (3222CF0, 325DB48). `sourced` is whether the change of the HP has a source at all: that of a heal
+    /// has, that of damage only with `_transferSource` (2BF8B78).
+    Launch { sourced: bool },
+    /// `_isHpRatio`: the maximum HP of the target (325DAE8-325DB10).
+    TargetMaxHp,
 }
 /// A buff on whom a hit reaches.
 #[derive(Clone, Debug)]

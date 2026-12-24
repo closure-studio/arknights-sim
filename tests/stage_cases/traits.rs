@@ -423,15 +423,14 @@ fn a_start_with_four_nodes_runs_without_a_recipe() {
     assert_eq!(rows.collect::<Vec<_>>(), expected);
 }
 
-/// The first thing in each of the 6 that no run executes yet, of the 17 exported parts. All are read
-/// on the module of Matoimaru, as the talents of Hung are refused before his module.
+/// The first thing in each of the 15 that no run executes yet, of the 26 exported parts. All are read
+/// on the module of Matoimaru, as something else of their own operator may be refused before them.
 #[test]
 fn the_other_exported_module_parts_are_refused_by_their_first_field() {
     let read = |file: &str| {
         serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
     };
     let (table, templates) = (read(MODULE_LEVELS), read(TEMPLATES));
-    let resistance = "damage_resistance[IncludePure]";
     for (name, field) in [
         (
             "bubble",
@@ -441,12 +440,26 @@ fn the_other_exported_module_parts_are_refused_by_their_first_field() {
             "hmau",
             "overrideTraitDataBundle.candidates[0] template damage_resistance[IncludePure].eventToActions.ON_TAKE_DAMAGE[0].$type",
         ),
+        (
+            "cement",
+            "resKey cement_equip_1_{}_p1 Torappu.Battle.Abilities.AbilityParallelGroup",
+        ),
+        (
+            "toddi",
+            "addOrOverrideTalentDataBundle.candidates[0] template toddi_e_002[atk].eventToActions.ON_CALCULATE_DAMAGE[0].$type",
+        ),
+        (
+            "tuye",
+            "overrideTraitDataBundle.candidates[0] template heal_scale_up[hpratio][LE].eventToActions.ON_OUTPUT_MODIFIER",
+        ),
     ] {
         for level in 1..=3 {
             let mut cut = FIXTURE.clone();
-            cut[TEMPLATES][resistance] = templates[resistance].clone();
-            cut[MODULE_LEVELS][MODULE]["phases"][0]["parts"][0] =
-                table[format!("uniequip_002_{name}")]["phases"][level - 1]["parts"][0].clone();
+            cut[TEMPLATES] = templates.clone();
+            let parts = &table[format!("uniequip_002_{name}")]["phases"][level - 1]["parts"];
+            let mut parts = parts.as_array().unwrap().iter();
+            let part = parts.find(|part| part["resKey"].is_string()).unwrap();
+            cut[MODULE_LEVELS][MODULE]["phases"][0]["parts"][0] = part.clone();
             let error = refusal(&cut, &with_module(1), &PREFABS);
             let field = field.replace("{}", &level.to_string());
             let path = format!("{MODULE}.phases[0].parts[0].{field}: require");

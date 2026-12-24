@@ -7,7 +7,7 @@ use crate::math::{EPS, round4, within};
 pub(super) struct Projectile {
     source: ObjectPtr,
     target: ObjectPtr,
-    /// That of the source at the launch, for a hit after it has been recycled.
+    /// That of the source at the launch.
     atk: Fp,
     content: Content,
     speed: f32,
@@ -15,6 +15,7 @@ pub(super) struct Projectile {
     position: [f32; 3],
     destination: [f32; 3],
     time: Fp,
+    lifetime: Fp,
 }
 #[derive(Clone, Copy)]
 struct ArcMotion {
@@ -164,6 +165,7 @@ impl BattleController {
             position,
             destination,
             time: Fp::from(0),
+            lifetime: shot.lifetime,
         };
         let id = self.allocate(PlayerSide::Default, None);
         let uid = self.instance_uid(id);
@@ -185,39 +187,57 @@ impl BattleController {
         p.time = p.time + dt;
         let time = p.time.raw_value();
         let target = p.target.lock(self);
-        if let Some(t) = target {
-            p.destination = self.hit_point(t);
+        // OnTick asks this before the movement (29E7094): it does not move in the step in which its
+        // time is over, even if it would arrive in it.
+        let over = p.time >= p.lifetime;
+        if over {
+            self.record(Event::ProjStop { uid });
+        } else {
+            if let Some(t) = target {
+                p.destination = self.hit_point(t);
+            }
+            p.position = p.next_position(dt.as_float()).map(round4);
+            if p.distance_squared() > 0.1 * 0.1 {
+                let position = (p.position[0].to_bits(), p.position[1].to_bits());
+                self.object_manager.instances[id.0].payload = Payload::Projectile(p);
+                self.record(Event::Fly {
+                    uid,
+                    time,
+                    position,
+                });
+                return;
+            }
+            self.record(Event::ProjReached { uid });
         }
-        p.position = p.next_position(dt.as_float()).map(round4);
-        if p.distance_squared() > 0.1 * 0.1 {
-            let position = (p.position[0].to_bits(), p.position[1].to_bits());
-            self.object_manager.instances[id.0].payload = Payload::Projectile(p);
-            self.record(Event::Fly {
-                uid,
-                time,
-                position,
-            });
-            return;
-        }
-        self.record(Event::ProjReached { uid });
+        // Wherever it is (29EB4B4, 29EC6F4; 40-p51-a battle 4, seq 782992-783009).
         let hit = target.filter(|&t| self.valid_target(t));
         if let Some(t) = hit {
-            // The current ATK of a source that still is an object, dead or not (3222780-322284C,
-            // 325DB40-DC2C). For one that is not, the modifier has a null source, whose UID is 0.
+            // A source that is no object any more is null, whose UID is 0.
             let source = p.source.lock(self);
             self.deal(source, t, p.atk, &p.content);
         }
-        self.record(Event::ProjStop { uid });
-        self.record(Event::ProjRecycle { uid });
-        self.recycle_slot(id);
-        if let Some(t) = hit {
-            self.record(Event::Impact {
-                uid,
-                target: self.instance_uid(t),
-                force: 1,
-                result: 1,
-            });
+        let impact = hit.map(|t| Event::Impact {
+            uid,
+            target: self.instance_uid(t),
+            force: 1,
+            result: 1,
+        });
+        if over {
+            // The hit stops it once more (29E24FC), and its movement reaches the end last (29DD6EC).
+            if let Some(impact) = impact {
+                self.record(Event::ProjStop { uid });
+                self.record(impact);
+            }
+            self.record(Event::ProjReached { uid });
+            self.record(Event::ProjRecycle { uid });
+        } else {
+            self.record(Event::ProjStop { uid });
+            self.record(Event::ProjRecycle { uid });
+            if let Some(impact) = impact {
+                self.record(impact);
+            }
         }
+        self.recycle_slot(id);
         self.record(Event::FlyEnd { uid, time });
     }
 }

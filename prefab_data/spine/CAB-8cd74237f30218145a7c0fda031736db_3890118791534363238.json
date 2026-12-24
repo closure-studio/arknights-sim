@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4016_kazema_SkeletonData","pathID":3890118791534363238},
+"skeletonJSON":{"name":"char_4016_kazema.skel","pathID":2242009895613840503},
+"hash":"e8W98YZ0j5tNNsGKqa+l5ZbsWBs",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa66666",[["3eddddde","OnAttack"]]],
+["Attack_B","3fa66666",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Default_B","00000000",[]],
+["Idle","40800000",[]],
+["Idle_B","40800000",[]],
+["Skill2","3fa66666",[["3eddddde","OnAttack"]]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]],
+["Start_B","3f800000",[["3e888889","OnAttack"]]]
+]
+}

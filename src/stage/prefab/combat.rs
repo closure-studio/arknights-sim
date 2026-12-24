@@ -5,16 +5,17 @@ use super::talent::{PASSIVE, trait_buffs};
 use super::*;
 use crate::engine::{Fp, Panel};
 use crate::entity::{
-    AbilityData, AbilityId, Attack, Body, Casting, Clip, Combat, Content, DamageType, Graphic, Hit,
-    HitBuff, Mode, ModeEntry, Muzzle, Parabola, Reach, Refusal, Replacement, Rules, Selector, Shot,
-    TriggerId,
+    AbilityData, AbilityId, Attack, Base, Body, Casting, Clip, Combat, Content, DamageType,
+    Graphic, Hit, HitBuff, Mode, ModeEntry, Muzzle, Parabola, Reach, Refusal, Replacement, Rules,
+    Selector, Shot, TriggerId,
 };
 use crate::stage::skill::Hits;
 use std::sync::Arc;
 
 pub(super) type Problem = (&'static str, &'static str);
 
-pub(super) type Flight = std::result::Result<(f32, Option<Parabola>), Broken>;
+/// The speed, the arc and the lifetime of a projectile.
+pub(super) type Flight = std::result::Result<(f32, Option<Parabola>, Fp), Broken>;
 #[derive(Default)]
 pub(super) struct FighterData {
     /// Its root is a [Kind::BasicCharacter], which every operator requires.
@@ -110,11 +111,18 @@ pub(super) struct Basic {
     /// `_endAnimKey`; empty for none.
     end: std::result::Result<String, Problem>,
     escape: Fp,
-    projectile: Option<(&'static str, DamageType)>,
+    projectile: Option<Launch>,
     /// `_selector`, with which it chooses its targets itself (`_selectTargetSource` FROM_OWNER).
     pub(super) selector: Option<i64>,
     /// `_timeMode` FROM_ANIMATION.
     timed: bool,
+}
+/// The projectile of an ability, and what its hit does.
+#[derive(Clone, Copy)]
+struct Launch {
+    key: &'static str,
+    damage: DamageType,
+    base: Base,
 }
 /// The animation keys an ability plays, and its `_maxAnimScale`.
 struct Play {
@@ -136,6 +144,18 @@ impl Slot<'_, '_> {
             }
         }
         Ok(())
+    }
+    fn on(&self, name: &'static str) -> std::result::Result<bool, Problem> {
+        match self.flag(name) {
+            Ok(flag @ 0..=1) => Ok(flag == 1),
+            _ => Err((name, "require 0 or 1")),
+        }
+    }
+    pub(super) fn seconds(&self, name: &'static str) -> std::result::Result<Fp, Problem> {
+        let time = self.bits(name).ok().map(f32::from_bits);
+        let time = time.filter(|v| (0.0..2147483648.).contains(v));
+        let rule = "require nonnegative FP-representable seconds";
+        time.map(Fp::from_float).ok_or((name, rule))
     }
     /// Whether each is an empty string or list, or a null reference.
     pub(super) fn unset(&self, fields: &[&'static str]) -> std::result::Result<(), Problem> {
@@ -206,6 +226,7 @@ pub(super) fn flight(h: &Hierarchy<'_>) -> Flight {
         ("_maxHitNum", 1),
         ("_hitNumType", 1),
         ("_lifeTimeType", 1),
+        ("_getLifeTimeFromBB", 0),
         ("_stopAfterFirstHit", 0),
         ("_alwaysReachInTheEnd", 0),
         ("_canHitSameTargetMultipleTimes", 0),
@@ -214,12 +235,14 @@ pub(super) fn flight(h: &Hierarchy<'_>) -> Flight {
         ("_stopWhenSourceInvalid", 0),
     ])
     .map_err(&own)?;
+    let lifetime = p.seconds("_lifeTime").map_err(&own)?;
     let controller = p.get("_actionController");
     let controller = controller.map_err(|_| own(("_actionController", "require an object")))?;
     let path = at("_actionController.");
     controller.flags(ACTION_CONTROLLER).map_err(&path)?;
     controller.unset(&["_extraBuffsInTheEnd"]).map_err(&path)?;
-    movement(h).map_err(own)
+    let (speed, arc) = movement(h).map_err(own)?;
+    Ok((speed, arc, lifetime))
 }
 
 fn movement(h: &Hierarchy<'_>) -> std::result::Result<(f32, Option<Parabola>), Problem> {
@@ -231,6 +254,8 @@ fn movement(h: &Hierarchy<'_>) -> std::result::Result<(f32, Option<Parabola>), P
     let d = &m.data;
     d.zeroes(&["_onlyReachedInTime"])?;
     d.flags(&[
+        // It reaches its end when the lifetime of the projectile is over too (29DD6BC-EC).
+        ("_forceReachedWhenTimeup", 1),
         ("_comeBack", 0),
         ("_flyToPredefinedLocation", 0),
         ("_flyToTargetLocationOnly", 0),
@@ -422,11 +447,7 @@ impl Basic {
         let source = if owns { 1 } else { 2 };
         // Of several problems, one of these comes after those of the class's own fields and before
         // those of its hit.
-        let shared = cap(d).and_then(|cap| {
-            let detach = "_interruptAbilityOnDetach";
-            let flag = d.flag(detach).map_err(|_| (detach, "require a flag"))?;
-            Ok((cap, flag != 0))
-        });
+        let shared = cap(d).and_then(|cap| Ok((cap, d.on("_interruptAbilityOnDetach")?)));
         let mut escape = Fp::from(0);
         let projectile = match class {
             Class::MeleeAttack => {
@@ -455,18 +476,20 @@ impl Basic {
                     d.zeroes(&["_preDelay"])?;
                     d.text("_animKey", "", "require empty without _waitForAttackEvent")?;
                 }
-                let time = d.bits("_escapeTime").ok().map(f32::from_bits);
-                let time = time.filter(|v| (0.0..2147483648.).contains(v));
-                let rule = "require nonnegative FP-representable seconds";
-                escape = Fp::from_float(time.ok_or(("_escapeTime", rule))?);
+                escape = d.seconds("_escapeTime")?;
                 shared?;
-                let (known, rule) = if owner == Owner::Skill {
-                    ("projectile_hmau_s1", "require projectile_hmau_s1")
+                let (known, rule): (&[_], _) = if owner == Owner::Skill {
+                    let known = &[("projectile_hmau_s1", DamageType::Heal)];
+                    (known, "require projectile_hmau_s1")
                 } else {
-                    ("projectile_spot", "require projectile_spot")
+                    let known = &[
+                        ("projectile_spot", DamageType::Heal),
+                        ("projectile_chr_tuye", DamageType::Heal),
+                    ];
+                    (known, "require projectile_spot or projectile_chr_tuye")
                 };
                 let launches = matches!(class, Class::RangedHeal);
-                let shot = || projectile(d, &[], &[(known, DamageType::Heal)], rule);
+                let shot = || projectile(d, &[], known, rule);
                 launches.then(shot).transpose()?
             }
             Class::EmptyAnimatedAbility => {
@@ -527,10 +550,7 @@ fn attack(d: &Slot<'_, '_>, source: i32, skill: bool) -> std::result::Result<(),
 }
 
 /// The projectile of a RangedAttack.
-fn ranged(
-    d: &Slot<'_, '_>,
-    owner: Owner,
-) -> std::result::Result<(&'static str, DamageType), Problem> {
+fn ranged(d: &Slot<'_, '_>, owner: Owner) -> std::result::Result<Launch, Problem> {
     let (known, rule): (&[_], _) = match owner {
         Owner::Character => {
             let known = &[
@@ -570,13 +590,17 @@ fn ranged(
         ("_waitForProjectileInvalid", 0),
         ("_projectileDestination", 0),
         ("_useMountGroup", 0),
-        ("_transferSource", 0),
         ("_fireAttackFinishWhenProjectileInvalid", 0),
     ];
-    let (key, damage) = projectile(d, &fields, known, rule)?;
-    let arts = damage == DamageType::Arts;
+    let mut launch = projectile(d, &fields, known, rule)?;
+    match &mut launch.base {
+        Base::Launch { sourced } => *sourced = d.on("_transferSource")?,
+        // Nothing asks for it then (3035674).
+        _ => d.flags(&[("_transferSource", 0)])?,
+    }
+    let arts = launch.damage == DamageType::Arts;
     d.flags(&[("_damageType", if arts { 2 } else { 1 })])?;
-    Ok((key, damage))
+    Ok(launch)
 }
 
 /// The one of `known` that an ability launches, which also needs these `fields`.
@@ -585,12 +609,18 @@ fn projectile(
     fields: &[(&'static str, i32)],
     known: &[(&'static str, DamageType)],
     rule: &'static str,
-) -> std::result::Result<(&'static str, DamageType), Problem> {
-    d.flags(&[("_mountPointType", 2), ("_useCachedAtkOnly", 0)])?;
+) -> std::result::Result<Launch, Problem> {
+    d.flags(&[("_mountPointType", 2)])?;
+    let base = if d.on("_useCachedAtkOnly")? {
+        Base::Launch { sourced: true }
+    } else {
+        Base::Current
+    };
     d.flags(fields)?;
     let key = d.value("_projectileKey").and_then(Value::as_str);
     let found = known.iter().find(|&&(k, _)| Some(k) == key);
-    found.copied().ok_or(("_projectileKey", rule))
+    let &(key, damage) = found.ok_or(("_projectileKey", rule))?;
+    Ok(Launch { key, damage, base })
 }
 
 /// Whether the components on `node` awake before UnitMode.OnInit (2BCA558) uses what Awake has
@@ -995,8 +1025,8 @@ impl PrefabData {
 
     /// Whether the resources of what `basics` launch and play do not contradict each other.
     fn check_plays(&self, key: &str, basics: &[&Basic]) -> Result<()> {
-        for (projectile, _) in basics.iter().filter_map(|b| b.projectile) {
-            self.flight(key, projectile)?;
+        for launch in basics.iter().filter_map(|b| b.projectile) {
+            self.flight(key, launch.key)?;
         }
         let plays = basics.iter().filter_map(|b| b.play.as_ref().ok()?.as_ref());
         for animation in plays.flat_map(|p| std::iter::once(&p.first).chain(&p.next)) {
@@ -1021,7 +1051,7 @@ impl PrefabData {
         unsupported(&self.manifest, &format!("{key}.{field}"), rule)
     }
 
-    fn flight(&self, key: &str, projectile: &str) -> Result<(f32, Option<Parabola>)> {
+    fn flight(&self, key: &str, projectile: &str) -> Result<(f32, Option<Parabola>, Fp)> {
         let missing = || self.reject(key, "_projectileKey", "require a projectile record");
         let shot = self.shots.get(projectile).ok_or_else(missing)?;
         let shot = shot
@@ -1228,8 +1258,8 @@ impl PrefabData {
         } else if let Class::Heal = basic.class {
             Attack::Instant(Content {
                 damage: DamageType::Heal,
+                base: Base::TargetMaxHp,
                 scale,
-                of_max_hp: true,
                 buffs: buffs.clone(),
             })
         } else {
@@ -1334,33 +1364,34 @@ impl PrefabData {
             let rule = "require one _animations row without loop at speed 1";
             self.reject(key, animation, rule)
         })?;
-        let content = |damage| Content {
+        let content = |damage, base| Content {
             damage,
+            base,
             scale,
-            of_max_hp: false,
             buffs: buffs.clone(),
         };
-        let shot = |projectile, damage| -> Result<_> {
-            let (speed, arc) = self.flight(key, projectile)?;
+        let shot = |launch: Launch| -> Result<_> {
+            let (speed, arc, lifetime) = self.flight(key, launch.key)?;
             let faces = animations.muzzles(clip).ok_or_else(|| {
                 let rule = "require a muzzle mount point per face in the bake record";
                 self.bake_error(key, &format!("{animation}.mountPoints"), rule)
             })?;
             let graphic = *graphic;
             Ok(Shot {
-                key: projectile,
+                key: launch.key,
                 speed,
+                lifetime,
                 arc,
-                content: content(damage),
+                content: content(launch.damage, launch.base),
                 muzzle: Arc::new(Muzzle { graphic, faces }),
             })
         };
         let hit = match (basic.class, basic.projectile) {
             // Its event has no actions (3015D18, 3015C98).
             (Class::EmptyAnimatedAbility, _) => None,
-            (_, Some((projectile, damage))) => Some(Hit::Shot(shot(projectile, damage)?)),
-            (Class::Heal, None) => Some(Hit::Strike(content(DamageType::Heal))),
-            (_, None) => Some(Hit::Strike(content(DamageType::Physical))),
+            (_, Some(launch)) => Some(Hit::Shot(shot(launch)?)),
+            (Class::Heal, None) => Some(Hit::Strike(content(DamageType::Heal, Base::Current))),
+            (_, None) => Some(Hit::Strike(content(DamageType::Physical, Base::Current))),
         };
         Ok(Clip {
             duration: clip.duration.ok_or_else(|| {

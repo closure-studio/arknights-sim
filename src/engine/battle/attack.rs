@@ -5,7 +5,7 @@ use crate::engine::{
     wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
-    Ability, AbilityId, Attack, BuffEvent, Cancel, Cast, Character, Content, DamageType, Hit,
+    Ability, AbilityId, Attack, Base, BuffEvent, Cancel, Cast, Character, Content, DamageType, Hit,
     HitBuff, Lists, Playback, Playing, Selector, TriggerId,
 };
 use crate::stage::SpSource;
@@ -463,8 +463,8 @@ impl BattleController {
             after: self.unit(id).abilities[ability.0].cooldown.raw_value(),
         });
     }
-    /// A hit on `target`, with the attack that `source` has now, or `atk` if it is `None`, a unit
-    /// that is no object any more.
+    /// A hit on `target`. `source` is `None` for a unit that is no object any more, and `atk` the
+    /// attack that it had when it struck or launched.
     pub(in crate::engine) fn deal(
         &mut self,
         source: Option<InstanceId>,
@@ -479,11 +479,22 @@ impl BattleController {
                 self.new_buff(target, source, passive.clone());
             }
         }
-        let atk = if content.of_max_hp {
-            self.unit(target).max_hp()
-        } else {
-            source.map_or(atk, |id| self.unit(id).atk())
+        let atk = match content.base {
+            Base::Current => source.map_or(atk, |id| self.unit(id).atk()),
+            Base::Launch { .. } => atk,
+            Base::TargetMaxHp => self.unit(target).max_hp(),
         };
+        if let (Base::Launch { sourced }, DamageType::Physical | DamageType::Arts) =
+            (content.base, content.damage)
+        {
+            // 2BF8A2C calls OnCalculateCachedProjectileDamage (2763D90), which no buff here listens to,
+            // in place of OnCalculateDamage, and forgets the source only then.
+            if let Some(source) = source {
+                self.finish_buffs(source);
+            }
+            let source = source.filter(|_| sourced);
+            return self.settle(source, target, atk * content.scale, content.damage);
+        }
         let atk = self.final_atk(source, target, atk, content.scale, content.damage);
         self.settle(source, target, atk, content.damage);
     }

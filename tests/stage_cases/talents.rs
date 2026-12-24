@@ -76,7 +76,12 @@ pub(super) fn unlock(cut: &mut Value, character: &str, board: &[(&str, f32)]) {
 }
 
 /// The stage of [`arena`] with `enemy`, whose attack is `atk`, and an [`unlock`]ed talent.
-fn duel(enemy: &str, atk: i32, character: &str, board: &[(&str, f32)]) -> (Root, GameData) {
+pub(super) fn duel(
+    enemy: &str,
+    atk: i32,
+    character: &str,
+    board: &[(&str, f32)],
+) -> (Root, GameData) {
     let (root, _) = arena(enemy, |row| {
         row["attributes"]["atk"]["m_value"] = json!(atk);
         attack_time(1.)(row);
@@ -88,7 +93,7 @@ fn duel(enemy: &str, atk: i32, character: &str, board: &[(&str, f32)]) -> (Root,
     (root, data)
 }
 
-fn begin(data: &GameData, prefabs: &PrefabData, input: &Input) -> BattleController {
+pub(super) fn begin(data: &GameData, prefabs: &PrefabData, input: &Input) -> BattleController {
     let run = Run::load(data, ID, prefabs, input).unwrap_or_else(|e| panic!("{e}"));
     replay::recorded(Arc::new(run), 0)
 }
@@ -521,7 +526,7 @@ fn of_two_passives_with_one_key_only_the_first_acts() {
 }
 
 /// Puts this text in the place of the events of a template.
-fn act(root: &Root, template: &str, events: &str) -> GameData {
+pub(super) fn act(root: &Root, template: &str, events: &str) -> GameData {
     let file = root.0.join(TEMPLATES);
     let mut table = read(file.to_str().unwrap());
     table[template]["eventToActions"] = json!("events");
@@ -531,7 +536,7 @@ fn act(root: &Root, template: &str, events: &str) -> GameData {
 }
 
 /// The node of the shipped `template` at this place.
-fn node(template: &str, event: &str, index: usize) -> Value {
+pub(super) fn node(template: &str, event: &str, index: usize) -> Value {
     read(&format!("data/{TEMPLATES}"))[template]["eventToActions"][event][index].take()
 }
 
@@ -729,6 +734,12 @@ fn a_buff_template_that_no_run_executes_is_refused_by_its_field() {
             "/evade_physical/eventToActions".into(),
             json!({ "ON_BUFF_TRIGGER": [evade] }),
             "eventToActions.ON_BUFF_TRIGGER".into(),
+        ),
+        // What a cached shot raises in place of ON_CALCULATE_DAMAGE.
+        (
+            "/evade_physical/eventToActions".into(),
+            json!({ "ON_CALCULATE_CACHED_PROJECTILE_DAMAGE": [evade] }),
+            "eventToActions.ON_CALCULATE_CACHED_PROJECTILE_DAMAGE".into(),
         ),
         // Of two events, that whose operand the node does not work on.
         (
