@@ -239,7 +239,7 @@ impl BattleController {
             }
             // Buff.MarkFinish 274199C leaves one that has ended alone.
             (Node::FinishBuff, _) => {
-                self.end_buff_if(owner, |active, _| active == buff);
+                self.end_buff(owner, buff);
                 true
             }
             (
@@ -259,12 +259,15 @@ impl BattleController {
                 true
             }
             (Node::FinishDerivedBuff, _) => {
-                self.end_derived(owner, buff);
+                self.end_derived(owner, buff, true);
                 true
             }
-            // A refused cast does not count without `_useCastResult`.
+            // CastToTarget 268D79C asks whether the ability is ready (268D9C0) before it cleans up after
+            // the last cast, CastDirectly 268DC1C does not. A refused cast does not count without
+            // `_useCastResult`.
             (&Node::TriggerAbility { ability, directly }, _) => {
-                if self.cast_directly(owner, ability, true, None) && !directly {
+                let ready = directly || self.unit(owner).ready(ability);
+                if ready && self.cast_directly(owner, ability, true, None) && !directly {
                     let uid = self.instance_uid(owner);
                     self.record(Event::Cast {
                         uid,

@@ -490,7 +490,7 @@ fn started(
 fn an_aura_enters_another_unit_in_the_place_of_one_that_has_left() {
     let (mut b, _, rangers) = neighbours();
     let mut next = b.character(rangers).clone();
-    next.unit.clear_buffs();
+    while next.unit.buffs.drop_other(&[]).is_some() {}
     b.finish_me(rangers, Reason::Withdraw);
     assert_eq!(b.allocate(PlayerSide::Default, Some(rangers)), rangers);
     b.born_character(rangers, next);

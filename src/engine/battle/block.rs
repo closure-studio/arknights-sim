@@ -140,9 +140,11 @@ impl BattleController {
     /// BlockManager.UpdateBlockees 2BB24D0, which Character.OnAttributeDirty 2B6A588 calls: the last enemy
     /// goes (2BB10CC) as long as the rest is too much. Nothing searches for others.
     pub(super) fn release_excess(&mut self, id: InstanceId) {
-        while self.used(id) > self.unit(id).panel.block() {
-            let last = self.character(id).blocked.last();
-            self.release(*last.expect("no volume is negative"));
+        while let Some(&last) = self.character(id).blocked.last() {
+            if self.used(id) <= self.unit(id).panel.block() {
+                break;
+            }
+            self.release(last);
         }
     }
     /// OnOwnerBlockeeChanged 276D36C of both, from Register- and UnregisterBlocker (2B8084C,

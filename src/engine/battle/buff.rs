@@ -210,8 +210,8 @@ impl BattleController {
 
     /// The talents of the current mode (`modal`) leave with it, once its casts have ended, and a
     /// global aura with its operator. Each takes its buffs off its operator (Ability.DoDetach
-    /// 268A3E8), then off those that its aura has reached, in the order in which it has (3070944-9E0,
-    /// 307E690-758).
+    /// 268A3E8), unless that is leaving (268A4E4; 93-p56b battle 4, F1650), then off those that its aura
+    /// has reached, in the order in which it has (3070944-9E0, 307E690-758).
     pub(super) fn detach_talents(&mut self, id: InstanceId, modal: bool) {
         if self.is_enemy(id) {
             return;
@@ -395,7 +395,7 @@ impl BattleController {
                 }
             }
             Started::Over => {
-                self.end_derived(target, uid);
+                self.end_derived(target, uid, true);
                 self.run_own(BuffEvent::Finish, &lists, (target, uid), source);
             }
             Started::Gone => {}
@@ -434,7 +434,8 @@ impl BattleController {
             if slot == Panel::BLOCK && !self.is_enemy(id) {
                 self.release_excess(id);
             }
-            let Some(hp) = hp else {
+            // SetHpInternal 27BD47C writes none of a unit whose state machine has stopped.
+            let Some(hp) = hp.filter(|_| self.on_field(id)) else {
                 continue;
             };
             let lethal = self.unit(id).has_hp() && hp.at_most(Fp::from(0));
@@ -462,7 +463,7 @@ impl BattleController {
     /// Takes one buff off its unit. Returns whether it was still there. As the end of any buff, this
     /// can kill the unit, see [`Self::add_buff`].
     pub fn remove_buff(&mut self, BuffId { target, uid }: BuffId) -> bool {
-        self.on_field(target) && self.end_buff_if(target, |active, _| active == uid)
+        self.on_field(target) && self.end_buff(target, uid)
     }
 
     /// Takes every buff with this key off `target`, as [`Self::remove_buff`] does, in the order of
@@ -481,32 +482,38 @@ impl BattleController {
         buffs.walk();
         let keyed = buffs.keyed(key);
         for &uid in &keyed {
-            self.end_buff_if(target, |active, _| active == uid);
+            self.end_buff(target, uid);
         }
         self.unit_mut(target).buffs.walk_over();
         !keyed.is_empty()
     }
 
-    /// Buff.MarkFinish 274199C for the first buff that has not ended and that `is` accepts.
-    pub(super) fn end_buff_if(&mut self, id: InstanceId, is: impl Fn(u32, &Buff) -> bool) -> bool {
-        let Some(ending) = self.unit_mut(id).buffs.end(is) else {
-            return false;
-        };
-        self.record_buff_off(id, ending.uid);
-        self.retouch(id, ending.change, None);
-        let buffs = &mut self.unit_mut(id).buffs;
-        buffs.ended(ending.uid);
-        // Buff._UpdateOverrideMap 2742010.
-        let change = buffs.enable_next();
-        self.retouch(id, change, None);
-        true
+    /// Buff.MarkFinish 274199C of this buff. Returns whether it had not ended.
+    pub(super) fn end_buff(&mut self, id: InstanceId, buff: u32) -> bool {
+        self.mark_finish(id, buff, true)
     }
 
-    fn record_buff_off(&mut self, id: InstanceId, buff: u32) {
-        self.record(Event::BuffOff {
-            uid: self.instance_uid(id),
-            buff,
-        });
+    /// Those derived from it end with it (2741ABC), and only then the next one of its group acts, unless
+    /// `updates` is false (2741AC0-D8).
+    fn mark_finish(&mut self, id: InstanceId, buff: u32, updates: bool) -> bool {
+        let Some(ending) = self.unit_mut(id).buffs.end(buff) else {
+            return false;
+        };
+        if ending.lasted {
+            self.record(Event::BuffOff {
+                uid: self.instance_uid(id),
+                buff,
+            });
+        }
+        self.retouch(id, ending.change, None);
+        self.unit_mut(id).buffs.ended(buff);
+        self.end_derived(id, buff, updates);
+        // Buff._UpdateOverrideMap 2742010.
+        if let Some(group) = ending.group.filter(|_| updates) {
+            let change = self.unit_mut(id).buffs.enable_next(&group);
+            self.retouch(id, change, None);
+        }
+        true
     }
 
     /// The first pass of BuffContainer.Tick 2759B6C, in order of addition. One that is over ends at
@@ -519,7 +526,7 @@ impl BattleController {
         self.unit_mut(id).buffs.walk();
         for buff in self.unit(id).buffs.uids() {
             if self.unit_mut(id).buffs.tick(buff, dt, dt / share) {
-                self.end_buff_if(id, |active, _| active == buff);
+                self.end_buff(id, buff);
             }
         }
         self.unit_mut(id).buffs.walk_over();
@@ -534,55 +541,46 @@ impl BattleController {
         }
     }
 
-    /// Buff.OnFinish 2744500 of this one, if it has ended: those derived from it end, then its nodes run,
-    /// and only then its modifiers go.
+    /// Buff.OnFinish 2744500 of this one, if it has ended: those derived from it since then end, its nodes
+    /// run, and its attributes are updated once more.
     fn finish_buff(&mut self, id: InstanceId, buff: u32) {
         let Some(finished) = self.unit_mut(id).buffs.finish(buff) else {
             return;
         };
-        self.end_derived(id, buff);
+        self.end_derived(id, buff, true);
         self.run_own(BuffEvent::Finish, &finished.lists, (id, buff), Some(id));
         self.retouch(id, finished.change, None);
     }
 
     /// Buff.ClearDerivedBuffsIfNot 2741E60: each one that is derived from `buff` ends.
-    pub(super) fn end_derived(&mut self, id: InstanceId, buff: u32) {
+    pub(super) fn end_derived(&mut self, id: InstanceId, buff: u32, updates: bool) {
         for derived in self.unit(id).buffs.derived(buff) {
-            self.end_buff_if(id, |active, _| active == derived);
+            self.mark_finish(id, derived, updates);
         }
     }
 
     /// BuffContainer.ClearWithWhiteList 275AB90: every buff with another key than these ends and finishes
-    /// before the next one does.
+    /// before the next one does (275AA18). None of a group acts in between (275B1DC). What comes meanwhile
+    /// with another key goes without an end of its own (275B480-574, 275B6E0).
     pub(super) fn clear_but(&mut self, id: InstanceId, kept: &[String]) {
         for buff in self.unit(id).buffs.others(kept) {
-            self.end_buff_if(id, |active, _| active == buff);
+            self.mark_finish(id, buff, false);
             self.finish_buff(id, buff);
+        }
+        while let Some(change) = self.unit_mut(id).buffs.drop_other(kept) {
+            self.retouch(id, change, None);
         }
     }
 
-    /// Entity.OnFinish 27C03AC-C0, once the state machine has stopped and before the block ends.
-    /// Clear 275A30C ends and finishes one buff after another (275AA18), so the end of one that held
-    /// a mode still switches back, which puts the talents of the default mode on the unit. They stay
-    /// without an end of their own (275A5D8-754). The abilities leave last, those of the operator
-    /// before those of its mode (94-p56c #1442027-38), and the auras with them.
-    /// This walk leaves the groups alone (275A53C, 2741AC0): one that waits for another of its key
-    /// ends in its turn and never acts.
+    /// Entity.OnFinish 27C03A8-C0, once the state machine has stopped and before the block ends. After
+    /// OnOwnerFinish 275D778, Clear 275A30C does to all buffs what [`Self::clear_but`] does. So the
+    /// finish of one finds what the later ones still give, and the end of one that held a mode still
+    /// switches back, which puts the talents of the default mode on the unit until it is through. The
+    /// abilities leave last, those of the operator before those of its mode (94-p56c #1442027-38), and
+    /// the auras with them.
     pub(super) fn clear_buffs(&mut self, id: InstanceId) {
-        let mut buffs = self.unit_mut(id).clear_buffs();
-        for index in 0..buffs.len() {
-            let uid = buffs[index].uid;
-            // Those derived from it, which come after it, end within its finish and not in their turn.
-            for buff in &mut buffs[index..] {
-                let ends = buff.uid == uid || buff.parent == Some(uid);
-                if ends && std::mem::take(&mut buff.lasting) {
-                    self.record_buff_off(id, buff.uid);
-                }
-            }
-            let lists = buffs[index].lists.clone();
-            self.run_own(BuffEvent::Finish, &lists, (id, uid), Some(id));
-        }
-        self.unit_mut(id).clear_buffs();
+        self.finish_buffs(id);
+        self.clear_but(id, &[]);
         self.detach_talents(id, false);
         self.detach_talents(id, true);
         self.drop_casts(id);

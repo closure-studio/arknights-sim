@@ -157,11 +157,16 @@ impl ActivePrefab {
         let mut beside = h.components.values().filter(|c| c.owner == ability.owner);
         let other = beside.find(|c| {
             ![Some(ability.id), talent].contains(&Some(c.id))
-                && !["Transform", EFFECTS, AFTER].contains(&c.name)
+                && !["Transform", EFFECTS].contains(&c.name)
+                && (c.name != AFTER || ability.name == SEQUENCE)
                 && !selects(c)
         });
         if let Some(other) = other {
-            let rule = "require only a BuffAfterAffecting, effects and its SelfSelector beside it";
+            // Without `_fireCastStartEventWhenCast` a BuffAfterAffecting never hears of a group (3069078).
+            let rule = match ability.name {
+                SEQUENCE => "require only effects beside it",
+                _ => "require only a BuffAfterAffecting, effects and its SelfSelector beside it",
+            };
             return Err((format!("{class}.{}", other.name), rule));
         }
         let cast = match ability.name {

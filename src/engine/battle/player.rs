@@ -301,6 +301,7 @@ impl BattleController {
             blocks: ground.then_some(BattleSide::Enemy),
             height,
             action: Action::Idle,
+            stopped: false,
             skill: op.skill.clone(),
         };
         character.face_born(self.running_game().stage().starts_beside(tile.col));

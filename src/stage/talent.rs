@@ -452,6 +452,29 @@ fn flat(nodes: &[Node]) -> Vec<&Node> {
     found
 }
 
+/// The place below `path` of the first of these nodes, or of those of their branches, for which `field`
+/// names one of its fields.
+fn place(
+    nodes: &[Node],
+    path: &str,
+    field: &dyn Fn(&Node) -> Option<&'static str>,
+) -> Option<String> {
+    nodes.iter().enumerate().find_map(|(index, node)| {
+        let path = format!("{path}[{index}]");
+        if let Some(field) = field(node) {
+            return Some(format!("{path}.{field}"));
+        }
+        let Node::IfMode {
+            then, otherwise, ..
+        } = node
+        else {
+            return None;
+        };
+        let branch = |nodes, name| place(nodes, &format!("{path}.{name}"), field);
+        branch(then, THEN).or_else(|| branch(otherwise, OTHERWISE))
+    })
+}
+
 /// The buff of `prefab` that `comes` so with its `board` (273F160).
 fn passive(
     prefab: &PassivePrefab,
@@ -477,14 +500,21 @@ fn passive(
     };
     let lists = templates.read(&[&prefab.template], comes, board, fail)?;
     if let Some(start) = lists.get(&BuffEvent::Start) {
-        let field = format!("template {}.eventToActions.ON_BUFF_START", prefab.template);
-        let clears = |node: &Node| matches!(node, Node::ClearAllBuffs(kept) if !kept.contains(key));
-        if flat(start).into_iter().any(clears) {
+        let path = format!("template {}.eventToActions.ON_BUFF_START", prefab.template);
+        let clears = |node: &Node| match node {
+            Node::ClearAllBuffs(kept) if !kept.contains(key) => Some(RETAINED),
+            _ => None,
+        };
+        if let Some(field) = place(start, &path, &clears) {
             let rule = "require ClearAllBuffs to retain the buff that runs it";
             return Err(fail((field, rule)));
         }
         // It would join a group behind the buffs that its start brings (274D708, 274D7A4).
-        if prefab.grouped && !creates(start).is_empty() {
+        let creates = |node: &Node| match node {
+            Node::CreateBuff(..) | Node::CreateDerivedBuff(_) if prefab.grouped => Some("$type"),
+            _ => None,
+        };
+        if let Some(field) = place(start, &path, &creates) {
             let rule = "require no CreateBuff in the start of a buff that shares its key";
             return Err(fail((field, rule)));
         }
@@ -579,6 +609,12 @@ impl Comes {
         }
     }
 }
+
+/// The branches of IfElse.
+const THEN: &str = "_succeedNodes";
+const OTHERWISE: &str = "_failNodes";
+/// The keys that ClearAllBuffs keeps.
+const RETAINED: &str = "_retainedBuffsWhenClear";
 
 /// The nodes of one event. What reads one names a field, or an entry of the board, below that node, and
 /// [`Templates::node`] adds its place.
@@ -945,11 +981,10 @@ fn clear_all_buffs(nodes: &Nodes<'_>, node: usize) -> std::result::Result<Node, 
         "_alsoRemoveDurableBuff": "false",
     };
     nodes.require(node, wants)?;
-    let list = "_retainedBuffsWhenClear";
-    let kept = nodes.get(node, list).as_array().into_iter().flatten();
+    let kept = nodes.get(node, RETAINED).as_array().into_iter().flatten();
     let kept: Option<Vec<_>> = kept.map(|key| Some(key.as_str()?.to_owned())).collect();
     let kept = kept.filter(|kept| !kept.is_empty());
-    let kept = kept.ok_or_else(|| (list.into(), "require a list of keys"))?;
+    let kept = kept.ok_or_else(|| (RETAINED.into(), "require a list of keys"))?;
     Ok(Node::ClearAllBuffs(kept.into()))
 }
 
@@ -1236,11 +1271,13 @@ impl<'a> Templates<'a> {
             class.strip_suffix(", Assembly-CSharp")
         });
         let at = |(field, rule): Broken| fail((nodes.field(node, &field), rule));
-        let own = comes != Comes::Foreign;
+        // Whether the buff is on the operator that is being read, whose abilities and place its nodes mean.
+        // One of an aura is on another operator, a push on an enemy (322EDAC).
+        let own = !matches!(comes, Comes::Foreign | Comes::Push);
         let read = match (event, comes, class.unwrap_or_default()) {
             (_, _, "AlwaysNext") => Ok(Node::AlwaysNext),
             (_, _, "IfNot") => Ok(Node::IfNot),
-            (_, _, "IfElse") => {
+            (_, _, "IfElse") if comes != Comes::Push => {
                 let wants = wants! {
                     "_conditionNode.$type": "\"Torappu.Battle.Action.Nodes+CheckUnitCurrentMode, Assembly-CSharp\"",
                     "_conditionNode._targetType": "\"BUFF_OWNER\"",
@@ -1260,8 +1297,8 @@ impl<'a> Templates<'a> {
                 };
                 return Ok(Node::IfMode {
                     mode: mode as usize,
-                    then: branch("_succeedNodes")?,
-                    otherwise: branch("_failNodes")?,
+                    then: branch(THEN)?,
+                    otherwise: branch(OTHERWISE)?,
                 });
             }
             (Start | Finish | BeforeTrySetHpZero, _, "TriggerAbility") if own => {

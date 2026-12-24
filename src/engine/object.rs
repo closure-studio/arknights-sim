@@ -217,13 +217,13 @@ impl BattleController {
     }
     /// Entity.alive 27AEE6C: what blocking (2B80204), effects and damage (27AA010) ask of a target.
     pub(super) fn valid_target(&self, id: InstanceId) -> bool {
-        self.unit(id).has_hp() && (!self.is_enemy(id) || self.enemy(id).state().is_some())
+        self.unit(id).has_hp() && self.on_field(id)
     }
     /// Whether `id` names a unit that has not died, withdrawn or left through the exit. One with
     /// exactly the tolerance of HP has not, although it is no target.
     pub(super) fn on_field(&self, id: InstanceId) -> bool {
         match &self.object_manager.instances[id.0].payload {
-            Payload::Character(c) => c.unit.hp != super::Fp::from(0),
+            Payload::Character(c) => !c.stopped && c.unit.hp != super::Fp::from(0),
             Payload::Enemy(e) => e.state().is_some(),
             Payload::Plain(_) | Payload::Projectile(_) => false,
         }

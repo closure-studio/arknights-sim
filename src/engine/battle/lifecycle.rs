@@ -124,6 +124,7 @@ impl BattleController {
         // Only the front has the clip of either, which loading checks. DEAD turns to it in any case
         // (2B72194).
         if !self.is_enemy(id) {
+            self.character_mut(id).stopped = to == Unit::FINISHED;
             match to {
                 Character::STUN => self.character_mut(id).show_front(),
                 Character::DEAD => self.character_mut(id).face_front(),
