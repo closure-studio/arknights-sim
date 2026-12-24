@@ -4,7 +4,7 @@ use super::parameters::{
     Source,
 };
 use super::prefab::{Ability, PrefabData, SkillPrefab, Talent, UnitAbility, UnitMode};
-use super::read::Result;
+use super::read::{Result, unsupported};
 use super::skill::Hits;
 use super::{GameData, LoadError, Member, SkillConfig};
 use crate::engine::{Buff, Fp};
@@ -183,12 +183,37 @@ impl Parameters {
 impl<'a> Assembly<'a> {
     pub(super) fn member(prefabs: &'a PrefabData, m: &Member, p: MemberParameters) -> Self {
         let mut unresolved = Vec::new();
+        let added = prefabs.module_talent(&p);
+        let added = added.map_err(|error| unresolved.push(error)).ok().flatten();
+        let added = added.map(|(talent, _)| talent);
         if let Ok(graph) = prefabs.graph(&m.character) {
+            if let (Some(talent), Some(part)) = (added, &p.talent_prefab) {
+                let mut fail = |field: &str, rule| {
+                    let field = format!("{} {} {field}", part.path, part.key);
+                    unresolved.push(unsupported(&part.file, &field, rule));
+                };
+                let mut own = p.keyed(&talent.key);
+                // With the key of another one the part would take its place (2FDBE6C).
+                if graph.talents.iter().any(|t| t.key == talent.key) {
+                    fail("key", "require a key that no talent of the operator has");
+                }
+                match own.next() {
+                    None => fail("key", "require the prefab key of its candidate"),
+                    Some(own) if !attack(&own.board).blackboard.entries().is_empty() => {
+                        fail("blackboard", "require no entry for the attack");
+                    }
+                    Some(_) => {}
+                }
+            }
             for candidate in p.talents.iter().chain(&p.trait_candidate) {
                 let Some(key) = &candidate.prefab_key else {
                     continue;
                 };
-                if !graph.talents.iter().any(|t| t.key == *key) {
+                if !added
+                    .into_iter()
+                    .chain(&graph.talents)
+                    .any(|t| t.key == *key)
+                {
                     unresolved.push(prefabs.reject(
                         &m.character,
                         &format!("{} prefabKey {key}", candidate.board.source),
@@ -196,7 +221,7 @@ impl<'a> Assembly<'a> {
                     ));
                 }
             }
-            for talent in &graph.talents {
+            for talent in added.into_iter().chain(&graph.talents) {
                 let mut fail = |field, rule| {
                     let field = format!("talent [0,{}].{field}", talent.path_id);
                     unresolved.push(prefabs.reject(&m.character, &field, rule));
@@ -295,9 +320,14 @@ impl<'a> Assembly<'a> {
             }
         };
         unresolved.extend(prefabs.missing_animation(key));
-        let active: Vec<(&Talent, Board)> = graph
-            .talents
-            .iter()
+        // That of the module comes first (94-p56c #1050651-58).
+        let added = match &parameters {
+            Parameters::Member(p) => prefabs.module_talent(p).ok().flatten(),
+            Parameters::Enemy(_) => None,
+        };
+        let talents = added.map(|(talent, _)| talent).into_iter();
+        let active: Vec<(&Talent, Board)> = talents
+            .chain(&graph.talents)
             .filter_map(|t| Some((t, parameters.talent(t)?)))
             .collect();
         // A run rejects an enemy that its stage does not admit, whatever the mode.

@@ -1,13 +1,16 @@
 use super::combat::{Problem, awakes};
+use super::modes::lone_talent;
 use super::search::range;
-use super::skill::{Broken, BuffData, EFFECTS, at, no_prefix};
+use super::skill::{Broken, BuffData, EFFECTS, PRIORITY, at, no_prefix};
 use super::*;
 
 const TALENT: &str = "Torappu.Battle.Talent";
 pub(super) const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
 const ATTACHMENT: &str = "Torappu.Battle.Abilities.PassiveAttachmentAbility";
 const AURA: &str = "Torappu.Battle.Abilities.AuraAbility";
+const GLOBAL_AURA: &str = "Torappu.Battle.Abilities.GlobalAuraAbility";
 const VALIDATOR: &str = "Torappu.Battle.TargetValidator";
+const TAG_VALIDATOR: &str = "Torappu.Battle.FilterGroupTagTargetValidator";
 
 /// What a talent must have. Not listed are what only previews read (`_attachInDummy`), what
 /// `modes::Talent` holds, and the lists that native reads only under a flag listed here.
@@ -35,6 +38,23 @@ const AURA_ABILITY: &[(&str, i32)] = &[
     ("_ignoreOwnerFakeDeath", 0),
 ];
 
+/// A global aura reaches its own operator too (INCLUDE) and takes its buffs back when it leaves. The
+/// rest is for what no run has: map layers, rally points and units that are reborn or disappear.
+const GLOBAL_AURA_ABILITY: &[(&str, i32)] = &[
+    ("_selfOption", 1),
+    ("_removeBuffWhenAbilityDetached", 1),
+    ("_removeBuffIncludeReborning", 0),
+    ("_onlyDetactTargetWhenStarted", 0),
+    ("_onlyDetectCurrentMapLayer", 0),
+    ("_listenUnitRebornEvent", 0),
+    ("_tryRemoveBuffFirstWhenReborn", 0),
+    ("_useDurableRallyPointLikeSwitch", 0),
+    ("_forceRemoveAllBuffsByKey", 0),
+    ("_forceTick", 0),
+    ("_excludeReborningEntity", 0),
+    ("_clearBuffsWhenDisappear", 0),
+];
+
 /// The options of a validator that takes allies on the ground and in the air (2B18F14, 2B25538).
 const ALLIES: &[(&str, i32)] = &[("targetSide", 1), ("targetMotion", 3)];
 /// Those of an attachment, for whom a heal can reach. Without the advanced ones it reads no others
@@ -60,8 +80,15 @@ pub(in crate::stage) struct TalentPrefab {
     /// The `_additiveActiveBuffs` of a PassiveAttachmentAbility, in order, which every heal of the
     /// operator puts on its target. Each has a lifetime.
     pub attached: Vec<PassivePrefab>,
-    /// The `_buffs` of its AuraAbility, in order.
-    pub aura: Option<Vec<PassivePrefab>>,
+    pub aura: Option<AuraPrefab>,
+}
+
+/// An AuraAbility or a GlobalAuraAbility.
+pub(in crate::stage) struct AuraPrefab {
+    /// The `_tags` of a global one, which reaches whoever has one of them. The other reaches by range.
+    pub tags: Option<Vec<String>>,
+    /// Its `_buffs`, in order.
+    pub buffs: Vec<PassivePrefab>,
 }
 
 /// A BuffData of a talent.
@@ -75,20 +102,50 @@ pub(in crate::stage) struct PassivePrefab {
     pub addressed: bool,
     /// `disableOverride` 0.
     pub grouped: bool,
+    /// The entries of the board that make up its priority, in place of its modifiers.
+    pub priority: Vec<String>,
 }
 
-/// The buffs of a module part, or the first thing in it that no run executes.
-pub(in crate::stage) type ModulePart = std::result::Result<Vec<PassivePrefab>, Broken>;
+pub(in crate::stage) enum ModulePart {
+    /// The `_buffs` of the ability on its root, which stands in for the `_traitAbility` (2FDA9AC).
+    Trait(Vec<PassivePrefab>),
+    /// A talent beside those of the operator (2FDBF7C).
+    Talent(Box<Talent>, TalentPrefab),
+}
 
-/// The ability on the root of a module part, which stands in for the `_traitAbility` (2FDA9AC).
-pub(super) fn module_part(h: &Hierarchy<'_>) -> ModulePart {
-    let shown = |c: &&Component<'_>| ["Transform", EFFECTS].contains(&c.name);
-    let ability = h.components.values().find(|c| !shown(c));
-    trait_buffs(h, ability.ok_or((PASSIVE.into(), "require one"))?)
+impl ModulePart {
+    /// Its inner error names the first thing that no run executes.
+    pub(super) fn read(h: &Hierarchy<'_>) -> Result<std::result::Result<Self, Broken>> {
+        if let Some((talent, default)) = lone_talent(h)? {
+            // The modes are those of the operator.
+            if default >= 0 {
+                let rule = "require -1 on a module part";
+                return Ok(Err(("Talent._defaultModeIndex".into(), rule)));
+            }
+            let prefab = TalentPrefab::read(h, &talent);
+            return Ok(prefab.map(|prefab| Self::Talent(Box::new(talent), prefab)));
+        }
+        let shown = |c: &&Component<'_>| ["Transform", EFFECTS].contains(&c.name);
+        let ability = h.components.values().find(|c| !shown(c));
+        let ability = ability.ok_or_else(|| (PASSIVE.into(), "require one"));
+        Ok(ability
+            .and_then(|ability| trait_buffs(h, ability))
+            .map(Self::Trait))
+    }
+
+    pub fn buffs(&self) -> Box<dyn Iterator<Item = &PassivePrefab> + '_> {
+        match self {
+            Self::Trait(buffs) => Box::new(buffs.iter()),
+            Self::Talent(_, talent) => Box::new(talent.buffs()),
+        }
+    }
 }
 
 /// The `_buffs` of the ability that is the trait of an operator.
-pub(super) fn trait_buffs(h: &Hierarchy<'_>, ability: &Component<'_>) -> ModulePart {
+pub(super) fn trait_buffs(
+    h: &Hierarchy<'_>,
+    ability: &Component<'_>,
+) -> std::result::Result<Vec<PassivePrefab>, Broken> {
     let mut below = h.components.values();
     let other = below.find(|c| {
         let own = c.id == ability.id && c.name == PASSIVE;
@@ -126,6 +183,12 @@ fn buffs(
 }
 
 impl TalentPrefab {
+    /// Every buff that it names.
+    pub fn buffs(&self) -> impl Iterator<Item = &PassivePrefab> {
+        let aura = self.aura.iter().flat_map(|aura| &aura.buffs);
+        self.passives.iter().chain(&self.attached).chain(aura)
+    }
+
     /// An error names the first thing that no run executes.
     pub(super) fn read(h: &Hierarchy<'_>, talent: &Talent) -> std::result::Result<Self, Broken> {
         if talent.class != TALENT {
@@ -133,8 +196,9 @@ impl TalentPrefab {
         }
         let ability = talent.ability.as_ref();
         let ability = ability.ok_or_else(|| (TALENT.into(), "require an ability beside it"))?;
-        if ![PASSIVE, ATTACHMENT, AURA].contains(&&*ability.class) {
-            let rule = "require PassiveBuffAbility, PassiveAttachmentAbility or AuraAbility";
+        if ![PASSIVE, ATTACHMENT, AURA, GLOBAL_AURA].contains(&&*ability.class) {
+            let rule = "require PassiveBuffAbility, PassiveAttachmentAbility, AuraAbility or \
+                        GlobalAuraAbility";
             return Err((ability.class.clone(), rule));
         }
         let path = at("Talent.");
@@ -142,6 +206,9 @@ impl TalentPrefab {
         let rule = match (&*ability.class, mode) {
             (ATTACHMENT, Some(_)) => Some("require an attachment outside the objects of the modes"),
             (AURA, None) => Some("require an aura below the object of a mode"),
+            (GLOBAL_AURA, Some(_)) => {
+                Some("require a global aura outside the objects of the modes")
+            }
             _ => None,
         };
         if let Some(rule) = rule {
@@ -151,7 +218,11 @@ impl TalentPrefab {
         let (talent, ability) = (component(talent.path_id), component(ability.path_id));
         let used = ability.data.get("_targetValidator");
         let used = used.and_then(|d| d.pointer()).ok();
-        let validator = |c: &&Component<'_>| c.name == VALIDATOR && used == Some((0, c.id));
+        let class = match ability.name {
+            GLOBAL_AURA => TAG_VALIDATOR,
+            _ => VALIDATOR,
+        };
+        let validator = |c: &&Component<'_>| c.name == class && used == Some((0, c.id));
         let parts: &[&str] = match ability.name {
             AURA => &["Rigidbody2D", "Torappu.Battle.AutoLoadBoxRange"],
             _ => &[],
@@ -176,16 +247,17 @@ impl TalentPrefab {
         let path = at(&prefix);
         let d = &ability.data;
         basic(ability).map_err(&path)?;
-        // Whether every ally passes that these options let pass, besides those of ALLIES.
+        // The validator, if every ally passes that these options let pass, besides those of ALLIES.
         let allies = |options, unset| {
             let validator = h.components.values().find(validator);
-            let rule = "require a TargetValidator of this prefab";
+            let rule = "require the validator of its class in this prefab";
             let missing = || path(("_targetValidator", rule));
-            let data = &validator.ok_or_else(missing)?.data;
-            let data = data.get("_targetOptions").map_err(|_| missing())?;
+            let validator = &validator.ok_or_else(missing)?.data;
+            let data = validator.get("_targetOptions").map_err(|_| missing())?;
             let checked = data.flags(ALLIES).and_then(|()| data.flags(options));
             let checked = checked.and_then(|()| data.unset(unset));
-            checked.map_err(at("TargetValidator._targetOptions."))
+            checked.map_err(at("TargetValidator._targetOptions."))?;
+            Ok(validator)
         };
         let passive = |d: &Slot<'_, '_>| PassivePrefab::passive(d, mode);
         let (mut attached, mut aura) = (Vec::new(), None);
@@ -201,7 +273,20 @@ impl TalentPrefab {
                 d.flags(AURA_ABILITY).map_err(&path)?;
                 allies(OPERATORS, &["excludedBuffKeys"])?;
                 range(h, ability.owner, true).map_err(&path)?;
-                aura = Some(buffs(ability, "_buffs", passive)?);
+                aura = Some(AuraPrefab {
+                    tags: None,
+                    buffs: buffs(ability, "_buffs", passive)?,
+                });
+                own = "_passiveBuffs";
+            }
+            GLOBAL_AURA => {
+                d.flags(GLOBAL_AURA_ABILITY).map_err(&path)?;
+                let validator = allies(OPERATORS, &["excludedBuffKeys"])?;
+                let tags = strings(validator, "_tags");
+                aura = Some(AuraPrefab {
+                    tags: Some(tags.map_err(at("FilterGroupTagTargetValidator."))?),
+                    buffs: buffs(ability, "_buffs", PassivePrefab::global)?,
+                });
                 own = "_passiveBuffs";
             }
             _ => {}
@@ -214,6 +299,12 @@ impl TalentPrefab {
     }
 }
 
+fn strings(d: &Slot<'_, '_>, field: &'static str) -> std::result::Result<Vec<String>, Problem> {
+    let list = d.value(field).and_then(Value::as_array);
+    let strings = list.and_then(|list| list.iter().map(|s| Some(s.as_str()?.into())).collect());
+    strings.ok_or((field, "require a list of strings"))
+}
+
 impl PassivePrefab {
     /// Of a talent below `mode`: those come and go within a switch, where no attribute may follow.
     pub(super) fn passive(
@@ -223,6 +314,16 @@ impl PassivePrefab {
         let this = Self::read(d, 2)?;
         if mode.is_some() && !this.buff.modifiers.is_empty() {
             let rule = "require none on a talent below the object of a mode";
+            return Err(("attributes.attributeModifiers", rule));
+        }
+        Ok(this)
+    }
+
+    /// Without modifiers, so that none changes the HP or the attack of others in the middle of a tick.
+    fn global(d: &Slot<'_, '_>) -> std::result::Result<Self, Problem> {
+        let this = Self::read(d, 2)?;
+        if !this.buff.modifiers.is_empty() {
+            let rule = "require none on a global aura";
             return Err(("attributes.attributeModifiers", rule));
         }
         Ok(this)
@@ -244,7 +345,12 @@ impl PassivePrefab {
             ("overrideOnEventPriority", 0),
         ];
         let buff = BuffData::read(d, &flags, &[])?;
-        d.unset(&["blackboard", "durationKey"])?;
+        d.unset(&["blackboard"])?;
+        // Without a key it is `duration` (2743928).
+        let duration = d.value("durationKey").and_then(Value::as_str);
+        if !matches!(duration, Some("" | "duration")) {
+            return Err(("durationKey", "require none or duration"));
+        }
         let flag = |field| d.flag(field).map_err(|_| (field, "require a flag"));
         let grouped = flag("disableOverride")? == 0;
         let addressed = flag("stripBlackboardParamsWithBuffKey")? != 0;
@@ -258,6 +364,7 @@ impl PassivePrefab {
             lifetime: f32::from_bits(lifetime),
             addressed,
             grouped,
+            priority: strings(d, PRIORITY)?,
         })
     }
 }

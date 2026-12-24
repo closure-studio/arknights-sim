@@ -1,7 +1,7 @@
 use super::BattleController;
-use crate::engine::{Buff, Fp, InstanceId, Panel};
-use crate::entity::{Casting, DamageType, Effect, Endure, Finished, Unit};
-use crate::stage::{ActiveTalent, Aura, Passive};
+use crate::engine::{Buff, Flag, Fp, InstanceId, Panel};
+use crate::entity::{Casting, DamageType, Effect, Endure, Finished, Reach, Unit};
+use crate::stage::{ActiveTalent, Among, Aura, Passive, Run};
 use crate::trace::{Event, token};
 use std::fmt;
 use std::sync::Arc;
@@ -98,7 +98,9 @@ impl BattleController {
 
     /// Character.OnInit 2B6926C attaches the talents of `unit`, which is in its default mode and not
     /// on the field yet, in their order: all but those of its other modes (2A78964). Each puts its
-    /// buffs on it with the unit as the source. Returns what goes with the mode.
+    /// buffs on it with the unit as the source, and a global aura then reaches those that are on the
+    /// field already (GlobalAuraAbility.DoAttach 307D898-8F8). Returns what goes with the mode or the
+    /// aura.
     pub(super) fn attach_talents(
         &mut self,
         id: InstanceId,
@@ -116,8 +118,52 @@ impl BattleController {
                     granted.push((index, BuffId { target: id, uid }));
                 }
             }
+            let Some((aura, tags)) = talent.global_aura() else {
+                continue;
+            };
+            let run = Arc::clone(&self.running_game().run);
+            let ids = self.units().map(|(id, _)| id);
+            let targets: Vec<_> = ids.filter(|&id| self.tagged(&run, id, tags)).collect();
+            for target in targets {
+                for passive in &aura.buffs {
+                    let uid = self.new_buff(target, Some(id), passive.clone());
+                    granted.push((index, BuffId { target, uid }));
+                }
+            }
         }
         granted
+    }
+
+    /// ON_UNIT_BORN for the operator `id`, for which every global aura on the field listens, its own
+    /// too (307F804). It comes before the common abilities and the trait (94-p56c #1050670-79). None
+    /// asks again later: `_forceTick` is off, and the ticker runs only online (3080350).
+    pub(super) fn reach_born(&mut self, id: InstanceId) {
+        let run = Arc::clone(&self.running_game().run);
+        let owners: Vec<_> = self.units().map(|(id, _)| id).collect();
+        for owner in owners {
+            if self.is_enemy(owner) {
+                continue;
+            }
+            let talents = &run.squad[self.character(owner).card].talents;
+            for (index, talent) in talents.iter().enumerate() {
+                match talent.global_aura() {
+                    Some((aura, tags)) if self.tagged(&run, id, tags) => {
+                        self.grant(owner, index, aura, id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// GlobalAuraAbility.VerityTarget 307F5E4 with a FilterGroupTagTargetValidator 2B4E5F0. That
+    /// passes over a free target (2B2565C).
+    fn tagged(&self, run: &Run, id: InstanceId, tags: &[String]) -> bool {
+        if self.is_enemy(id) || !self.valid_target(id) || self.unit(id).has(Flag::Invincible) {
+            return false;
+        }
+        let operator = &run.squad[self.character(id).card];
+        operator.tags.iter().any(|tag| tags.contains(tag))
     }
 
     /// Puts `passive` on `unit`, which is not on the field yet, with the unit as the source.
@@ -148,14 +194,21 @@ impl BattleController {
         }
     }
 
-    /// The talents of the current mode leave with it, once its casts have ended. Each takes its buffs
-    /// off its operator (Ability.DoDetach 268A3E8), then off those that its aura has entered, in the
-    /// order in which it has (3070944-9E0).
-    pub(super) fn detach_talents(&mut self, id: InstanceId) {
+    /// The talents of the current mode (`modal`) leave with it, once its casts have ended, and a
+    /// global aura with its operator. Each takes its buffs off its operator (Ability.DoDetach
+    /// 268A3E8), then off those that its aura has reached, in the order in which it has (3070944-9E0,
+    /// 307E690-758).
+    pub(super) fn detach_talents(&mut self, id: InstanceId, modal: bool) {
         if self.is_enemy(id) {
             return;
         }
-        let mut granted = std::mem::take(&mut self.character_mut(id).granted);
+        let run = Arc::clone(&self.running_game().run);
+        let operator = self.character_mut(id);
+        let talents = &run.squad[operator.card].talents;
+        let granted = std::mem::take(&mut operator.granted).into_iter();
+        let (mut granted, kept): (Vec<_>, _) =
+            granted.partition(|&(talent, _)| talents[talent].mode.is_some() == modal);
+        operator.granted = kept;
         granted.sort_by_key(|&(talent, _)| talent);
         for (_, buff) in granted {
             self.remove_buff(buff);
@@ -175,13 +228,16 @@ impl BattleController {
             let mut talents = run.squad[operator.card].talents.iter().enumerate();
             talents.find_map(|(index, talent)| {
                 let aura = talent.aura.as_ref()?;
-                (talent.mode == Some(unit.mode)).then_some((id, index, aura))
+                let Among::Others(reach) = &aura.among else {
+                    return None;
+                };
+                (talent.mode == Some(unit.mode)).then_some((id, index, aura, reach))
             })
         };
         let owners: Vec<_> = self.units().filter_map(aura).collect();
-        for (owner, talent, aura) in owners {
+        for (owner, talent, aura, reach) in owners {
             let ids = self.units().map(|(id, _)| id);
-            let entered: Vec<_> = ids.filter(|&id| self.enters(owner, aura, id)).collect();
+            let entered: Vec<_> = ids.filter(|&id| self.enters(owner, reach, id)).collect();
             for target in entered {
                 self.trig_or_queue_fixed_entity_event(target, |battle, target| {
                     battle.grant(owner, talent, aura, target);
@@ -190,17 +246,17 @@ impl BattleController {
         }
     }
 
-    fn enters(&self, owner: InstanceId, aura: &Aura, target: InstanceId) -> bool {
+    fn enters(&self, owner: InstanceId, reach: &Reach, target: InstanceId) -> bool {
         let mut granted = self.character(owner).granted.iter();
         target != owner
             && !self.is_enemy(target)
             && self.valid_target(owner)
             && self.valid_target(target)
             && !granted.any(|(_, buff)| buff.target == target)
-            && self.reaches(owner, &aura.reach, target)
+            && self.reaches(owner, reach, target)
     }
 
-    /// AuraAbility.DealTargetTouched 3070E9C.
+    /// AuraAbility.DealTargetTouched 3070E9C, GlobalAuraAbility.DealTarget 307F2A8.
     fn grant(&mut self, owner: InstanceId, talent: usize, aura: &Aura, target: InstanceId) {
         for passive in &aura.buffs {
             let uid = self.new_buff(target, Some(owner), passive.clone());
@@ -381,7 +437,8 @@ impl BattleController {
     /// Entity.OnFinish 27C03AC-C0, once the state machine has stopped and before the block ends.
     /// Clear 275A30C ends and finishes one buff after another (275AA18), so the end of one that held
     /// a mode still switches back, which puts the talents of the default mode on the unit. They stay
-    /// without an end of their own (275A5D8-754). The abilities leave last, and the aura with them.
+    /// without an end of their own (275A5D8-754). The abilities leave last, those of the operator
+    /// before those of its mode (94-p56c #1442027-38), and the auras with them.
     /// This walk leaves the groups alone (275A53C, 2741AC0): one that waits for another of its key
     /// ends in its turn and never acts.
     pub(super) fn clear_buffs(&mut self, id: InstanceId) {
@@ -392,6 +449,7 @@ impl BattleController {
             }
         }
         self.unit_mut(id).clear_buffs();
-        self.detach_talents(id);
+        self.detach_talents(id, false);
+        self.detach_talents(id, true);
     }
 }

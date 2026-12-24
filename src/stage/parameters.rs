@@ -74,11 +74,14 @@ pub struct MemberParameters {
     /// `_traitAbility`, and to nothing if that is null (2B6D520).
     pub trait_candidate: Option<CandidateParameters>,
     /// The part of the module whose prefab stands in for the `_traitAbility` (2B6DD38).
-    pub(super) trait_prefab: Option<TraitPrefab>,
+    pub(super) trait_prefab: Option<PartPrefab>,
+    /// The part of the module that adds a talent (2FDBF7C).
+    pub(super) talent_prefab: Option<PartPrefab>,
 }
 
+/// A module part that brings a prefab.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct TraitPrefab {
+pub(super) struct PartPrefab {
     /// Where the level table has `key`.
     pub file: PathBuf,
     pub path: String,
@@ -329,6 +332,9 @@ pub(super) struct CharacterRow<'a> {
     /// Of the potential ranks and the module.
     pub(super) additions: Additions,
     pub(super) parameters: MemberParameters,
+    /// What BattleCharacterData.CheckGroupTag 2BEC93C compares with: the nation, group and team, also
+    /// those of `subPower`.
+    pub(super) tags: Vec<String>,
 }
 
 /// What a module gives its member at one level.
@@ -337,7 +343,8 @@ struct ModuleLevel {
     additions: Additions,
     talents: Vec<CandidateParameters>,
     trait_candidate: Option<CandidateParameters>,
-    trait_prefab: Option<TraitPrefab>,
+    trait_prefab: Option<PartPrefab>,
+    talent_prefab: Option<PartPrefab>,
 }
 
 /// The tables that describe squad members.
@@ -419,6 +426,24 @@ impl MemberTables {
         } else {
             selected(&bundle.object()?.get("candidates")?, m)?
         };
+        let mut tags = Vec::new();
+        let mut add = |power: &mut Object<'_>| -> Result<()> {
+            for name in ["nationId", "groupId", "teamId"] {
+                let tag = power.get(name)?;
+                tags.extend(
+                    tag.nullable_string()?
+                        .filter(|tag| !tag.is_empty())
+                        .map(Into::into),
+                );
+            }
+            Ok(())
+        };
+        add(&mut row)?;
+        if let Some(others) = row.optional("subPower") {
+            for power in others.indexed()? {
+                add(&mut power.object()?)?;
+            }
+        }
         let favor = row.get("favorKeyFrames")?;
         Ok(CharacterRow {
             profession: row.get("profession")?.string()?,
@@ -440,7 +465,9 @@ impl MemberTables {
                 talents,
                 trait_candidate,
                 trait_prefab: module.trait_prefab,
+                talent_prefab: module.talent_prefab,
             },
+            tags,
         })
     }
 
@@ -636,9 +663,17 @@ impl ModuleLevel {
         let trait_data = part.get("overrideTraitDataBundle")?;
         let target = part.get("target")?;
         let own = nonempty(resource.clone())?;
-        let brings = target.string()? == "TRAIT";
-        let rule = "require a prefab for the target TRAIT, and none for another one";
+        let brings = ["TRAIT", "TALENT"].contains(&target.string()?);
+        let rule = "require a prefab for the target TRAIT or TALENT, and none for another one";
         resource.require(own == brings, rule)?;
+        let prefab = || -> Result<_> {
+            Ok(PartPrefab {
+                file: resource.file.into(),
+                path: resource.path.clone(),
+                key: resource.string()?.into(),
+            })
+        };
+        let locked = "require a candidate that the member unlocks for a prefab";
         match target.string()? {
             "DISPLAY" => {}
             // 2FDA514: a later part wins, and so does its prefab, which native adds only with its data
@@ -646,20 +681,23 @@ impl ModuleLevel {
             "TRAIT" | "TRAIT_DATA_ONLY" => {
                 let data = candidates(trait_data.clone())?;
                 if brings {
-                    let rule = "require a candidate that the member unlocks for a prefab";
-                    trait_data.require(data.is_some(), rule)?;
-                    self.trait_prefab = Some(TraitPrefab {
-                        file: resource.file.into(),
-                        path: resource.path.clone(),
-                        key: resource.string()?.into(),
-                    });
+                    trait_data.require(data.is_some(), locked)?;
+                    self.trait_prefab = Some(prefab()?);
                 }
                 self.trait_candidate = data.or(self.trait_candidate.take());
             }
             // 2FDAB48.
             "TALENT_DATA_ONLY" => self.talents.extend(candidates(talent)?),
+            "TALENT" => {
+                let data = candidates(talent.clone())?;
+                talent.require(data.is_some(), locked)?;
+                let rule = "require one part with the target TALENT";
+                target.require(self.talent_prefab.is_none(), rule)?;
+                self.talent_prefab = Some(prefab()?);
+                self.talents.extend(data);
+            }
             _ => {
-                let rule = "require DISPLAY, TRAIT, TRAIT_DATA_ONLY or TALENT_DATA_ONLY";
+                let rule = "require DISPLAY, TRAIT, TRAIT_DATA_ONLY, TALENT or TALENT_DATA_ONLY";
                 return Err(target.reject(rule));
             }
         }

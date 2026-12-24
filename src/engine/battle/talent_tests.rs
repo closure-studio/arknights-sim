@@ -476,3 +476,114 @@ fn the_buffs_of_an_aura_and_of_a_mode_wait_for_others_with_their_key() {
         [(uids[0], 5), (uids[0], 7), (uids[1], 6)]
     );
 }
+
+/// What a hit of `atk` by `source` on `target` records: its amount and what the HP loses, or gains.
+fn hit(
+    b: &mut BattleController,
+    source: Option<InstanceId>,
+    target: InstanceId,
+    atk: i64,
+    damage: DamageType,
+) -> (i64, i64) {
+    let from = b.trace().unwrap().len();
+    b.settle(source, target, Fp::from_raw(atk), damage);
+    let mut rows = b.trace().unwrap()[from..].iter();
+    let hit = rows.find_map(|r| match r.event {
+        Event::Damage { amount, delta, .. } => Some((amount, delta)),
+        _ => None,
+    });
+    hit.unwrap()
+}
+
+/// DamageScale 322C0B4 on what the defence and the least share leave, for the hit of 95-p56d #1389453.
+/// Each scale rounds down on its own, in the order of the buffs. A heal has no ON_OUTPUT_DAMAGE
+/// (27C10A0), and a hit of nobody no source to ask.
+#[test]
+fn the_scales_of_the_output_follow_the_defence_in_the_order_of_the_buffs() {
+    let (first, second) = (4509715456, 4423816192);
+    let with = |scales: &[i64]| {
+        let (mut b, spot, bubble) = heal_in_flight();
+        b.unit_mut(bubble).hp = Fp::from(1000);
+        for (uid, &scale) in (1000..).zip(scales) {
+            let passive = Passive {
+                buff: buff(&format!("scale{uid}"), &[]),
+                effect: Some(Effect::DamageScale(Fp::from_raw(scale))),
+                grouped: true,
+            };
+            b.unit_mut(spot).mount(uid, passive);
+        }
+        let def = b.unit(bubble).panel.0[crate::entity::Panel::DEF];
+        (b, spot, bubble, def)
+    };
+    use DamageType::{Arts, Heal, Physical};
+    let (mut b, spot, bubble, def) = with(&[second]);
+    let native = (3737051125248, -3849162552087);
+    assert_eq!(
+        hit(&mut b, Some(spot), bubble, native.0 + def, Physical),
+        native
+    );
+    let (mut b, spot, bubble, _) = with(&[second]);
+    let (least, loss) = hit(&mut b, Some(spot), bubble, 100 << 32, Physical);
+    assert_eq!(least, (Fp::from(100) * Fp::from_float(0.05)).raw_value());
+    assert_eq!(
+        -loss,
+        ((i128::from(least) * i128::from(second)) >> 32) as i64
+    );
+    let (arts, loss) = hit(&mut b, Some(spot), bubble, 100 << 32, Arts);
+    assert_eq!(
+        -loss,
+        ((i128::from(arts) * i128::from(second)) >> 32) as i64
+    );
+    let (amount, gain) = hit(&mut b, Some(spot), bubble, 100 << 32, Heal);
+    assert_eq!(gain, amount);
+    let (amount, loss) = hit(&mut b, None, bubble, (100 << 32) + def, Physical);
+    assert_eq!(-loss, amount);
+
+    let atk = 429496729608;
+    for (scales, loss) in [
+        ([first, second], 464500679073),
+        ([second, first], 464500679074),
+    ] {
+        let (mut b, spot, bubble, def) = with(&scales);
+        let expected = (atk, -loss);
+        assert_eq!(
+            hit(&mut b, Some(spot), bubble, atk + def, Physical),
+            expected
+        );
+    }
+}
+
+/// CheckBlocked 32EFBF8 with `_checkBlockedBySource` 0: whoever blocks the target. A capture has only
+/// victims that the attacker blocks (94-p56c battles 1 and 2).
+#[test]
+fn a_scale_on_the_blocked_counts_for_the_enemies_of_any_blocker() {
+    let input = input(&[("char_201_moeshd", 330, (3, 5), 3), (RANG, 340, (4, 5), 2)]);
+    let (data, prefabs) = &*DATA;
+    let mut b = start(Run::load(data, "main_01-01", prefabs, &input).unwrap());
+    let held = |b: &BattleController| {
+        let mut enemies = b.enemies();
+        enemies.find_map(|(id, e)| e.blocker.is_some().then_some(id))
+    };
+    advance_until(&mut b, |b| {
+        b.operators().count() == 2 && b.enemies().count() > 0
+    });
+    let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();
+    let passive = Passive {
+        buff: buff("blocked", &[]),
+        effect: Some(Effect::ScaleOnBlocked(Fp::from(2))),
+        grouped: true,
+    };
+    b.unit_mut(ids[1]).mount(1000, passive);
+    let scaled = |b: &mut BattleController, target| {
+        let damage = DamageType::Physical;
+        b.final_atk(Some(ids[1]), target, Fp::from(100), Fp::from(1), damage)
+    };
+    let free = b.enemies().next().unwrap().0;
+    assert_eq!(b.enemy(free).blocker, None);
+    assert_eq!(scaled(&mut b, free), Fp::from(100));
+    advance_until(&mut b, |b| held(b).is_some());
+    let enemy = held(&b).unwrap();
+    assert_eq!(b.enemy(enemy).blocker, Some(ids[0]));
+    assert_eq!(scaled(&mut b, enemy), Fp::from(200));
+    assert_eq!(scaled(&mut b, ids[0]), Fp::from(100));
+}

@@ -105,6 +105,8 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
         "kill_to_add_cost",
         "gyuki_e_muso",
         "gyuki_e_muso[heal]",
+        "attacker_trait[e_002]",
+        "ghost_t_2[e_002]",
         "knockback[relative]",
     ];
     let templates = used.map(|key| (key.to_owned(), templates[key].take()));

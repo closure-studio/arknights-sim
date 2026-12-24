@@ -60,8 +60,8 @@ const RUNS: &[(&str, usize, &[&str])] = &[
     ),
     ("93-p56b", 0, &["main_01-01", "main_00-04"]),
     ("93-p56b", 3, &["main_01-01", "main_01-01"]),
-    // Those between are of a module or of operators that no run executes.
-    ("94-p56c", 0, &["main_04-02"]),
+    // The one between is of operators that no run executes.
+    ("94-p56c", 0, &["main_04-02", "wk_armor_2", "wk_armor_2"]),
     ("94-p56c", 4, &["wk_armor_2"]),
 ];
 

@@ -85,7 +85,9 @@ const BUFF: &[(&str, i32)] = &[
     ("triggerLifeType", 0),
     ("priority", -1),
 ];
-const BUFF_UNSET: &[&str] = &["overrideKey", "remainingTimeKey", "priorityBBKeys"];
+const BUFF_UNSET: &[&str] = &["overrideKey", "remainingTimeKey"];
+/// The entries of the board that make up the priority of a buff.
+pub(super) const PRIORITY: &str = "priorityBBKeys";
 const FLAGS_UNSET: &[&str] = &[
     "abnormalImmunes",
     "abnormalAntis",
@@ -450,7 +452,7 @@ fn hit_buff(d: &Slot<'_, '_>, class: Class) -> std::result::Result<HitPrefab, Pr
         if !buff.modifiers.is_empty() {
             return Err(("attributes.attributeModifiers", "require none on a push"));
         }
-        d.unset(&["blackboard"])?;
+        d.unset(&["blackboard", PRIORITY])?;
         return Ok(HitPrefab::Push);
     }
     let rule = "require empty, or knockback[relative] on a MeleeAttack";
@@ -525,6 +527,7 @@ fn template(d: &Slot<'_, '_>, known: &[(u64, Flag)]) -> std::result::Result<Temp
         ("lifeTimeType", 1),
     ];
     let buff = BuffData::read(d, &flags, known)?;
+    d.unset(&[PRIORITY])?;
     let mode = match d.value("templateKey").and_then(Value::as_str) {
         Some("empty") => {
             d.unset(&["blackboard"])?;

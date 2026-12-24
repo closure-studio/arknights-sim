@@ -295,6 +295,7 @@ impl BattleController {
         };
         character.face_born(self.running_game().stage().starts_beside(tile.col));
         self.born_character(id, character);
+        self.reach_born(id);
         for passive in &op.passives {
             self.new_buff(id, Some(id), passive.clone());
         }

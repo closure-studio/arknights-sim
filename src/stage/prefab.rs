@@ -1,4 +1,5 @@
 use super::admission::{self, Rejection};
+use super::parameters::{MemberParameters, PartPrefab};
 use super::read::{self, Field, Result, shape, unsupported};
 use super::{LoadError, ReferenceError, ReferenceProblem};
 use crate::entity::{BattleSide, Capsule};
@@ -66,7 +67,7 @@ pub struct PrefabData {
     shots: BTreeMap<String, combat::Flight>,
     units: BTreeMap<String, std::result::Result<Graph, ReferenceError>>,
     fighters: BTreeMap<String, FighterData>,
-    modules: BTreeMap<String, ModulePart>,
+    modules: BTreeMap<String, std::result::Result<ModulePart, Broken>>,
     manifest: PathBuf,
     /// No verdict for a broken reference, which `units` holds.
     enemies: BTreeMap<String, Record<Option<EnemyVerdict>>>,
@@ -219,7 +220,7 @@ impl PrefabData {
                 self.assets.insert((asset, key.into()), text);
             }
             RecordKind::Module => {
-                let part = talent::module_part(&hierarchy(root, schema)?);
+                let part = ModulePart::read(&hierarchy(root, schema)?)?;
                 self.modules.insert(key.into(), part);
             }
             RecordKind::Data(asset) => {
@@ -383,20 +384,38 @@ impl PrefabData {
         fighter.map_or(&[], |fighter| &fighter.trait_buffs)
     }
 
-    /// What a module part does as the trait of an operator, by its `resKey`.
-    pub(super) fn module_part(&self, key: &str) -> Option<&ModulePart> {
-        self.modules.get(key)
+    /// The part of a module by its `resKey`.
+    pub(super) fn module_part(&self, part: &PartPrefab) -> Result<&ModulePart> {
+        let PartPrefab { file, path, key } = part;
+        match self.modules.get(key) {
+            Some(Ok(part)) => Ok(part),
+            Some(Err((field, rule))) => {
+                Err(unsupported(file, &format!("{path} {key} {field}"), rule))
+            }
+            None => Err(unsupported(file, path, "require this module prefab")),
+        }
+    }
+
+    /// The talent that the module of a member adds.
+    pub(super) fn module_talent(
+        &self,
+        parameters: &MemberParameters,
+    ) -> Result<Option<(&Talent, &TalentPrefab)>> {
+        let Some(part) = &parameters.talent_prefab else {
+            return Ok(None);
+        };
+        match self.module_part(part)? {
+            ModulePart::Talent(talent, prefab) => Ok(Some((talent, prefab))),
+            ModulePart::Trait(_) => Err(unsupported(&part.file, &part.path, "require a talent")),
+        }
     }
 
     /// Every template that the export names in a buff of a trait or a talent of `character`, or of
     /// any module part.
     pub(super) fn templates(&self, character: &str) -> impl Iterator<Item = &str> {
         let talents = self.talents(character).iter().flatten();
-        let talents = talents.flat_map(|talent| {
-            let aura = talent.aura.iter().flatten();
-            talent.passives.iter().chain(&talent.attached).chain(aura)
-        });
-        let parts = self.modules.values().flatten().flatten();
+        let talents = talents.flat_map(TalentPrefab::buffs);
+        let parts = self.modules.values().flatten().flat_map(ModulePart::buffs);
         let buffs = talents.chain(self.trait_buffs(character)).chain(parts);
         buffs.map(|buff| &*buff.template)
     }

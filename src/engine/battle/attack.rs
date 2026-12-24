@@ -375,7 +375,7 @@ impl BattleController {
                 (false, _) => {}
             }
         }
-        self.detach_talents(id);
+        self.detach_talents(id, true);
         self.unit_mut(id).attach(mode);
         self.attach_mode_talents(id);
         // The forced FaceTo of the last direction (2BC78BC) changes no enemy: its animator knows
@@ -484,10 +484,14 @@ impl BattleController {
         if let (Some(source), DamageType::Physical | DamageType::Arts) = (source, damage) {
             self.finish_buffs(source);
             let flies = !self.on_ground(target);
+            let blocked = self.is_enemy(target) && self.enemy(target).blocker.is_some();
             for effect in self.unit(source).buffs.effects() {
                 match effect {
                     // BattleUtil.MergeScale 2BF7F8C.
                     Effect::ScaleOnFlyer(by) if flies => scale = (scale * *by).max(Fp::from(0)),
+                    Effect::ScaleOnBlocked(by) if blocked => {
+                        scale = (scale * *by).max(Fp::from(0));
+                    }
                     _ => {}
                 }
             }
@@ -505,7 +509,8 @@ impl BattleController {
         let uid = self.instance_uid(target);
         let before = self.unit(target).hp.raw_value();
         // The sweeps below leave it alone: a buff that has ended is out of the attributes already.
-        let change = self.unit(target).calculate(atk, damage);
+        let amount = self.unit(target).calculate(atk, damage);
+        let mut change = amount;
         // ApplyModifier returns before it asks the target for what MathUtil.IsZero accepts (27AA040).
         if !change.near(Fp::from(0)) {
             // OnBeforeApplyingModifier 275E61C from 27AA09C and OnOutputModifier 275F82C from
@@ -513,6 +518,15 @@ impl BattleController {
             self.finish_buffs(target);
             if let Some(source) = source {
                 self.finish_buffs(source);
+                // OnOutputDamage 2762CA0 from 27C10B0, for no heal. Native scales the amount, which
+                // is positive, and rounds it down.
+                if damage != DamageType::Heal {
+                    for effect in self.unit(source).buffs.effects() {
+                        if let Effect::DamageScale(by) = effect {
+                            change = -(-change * *by);
+                        }
+                    }
+                }
             }
         }
         let mut cancelled = self.unit(target).cancels(change, damage);
@@ -539,7 +553,7 @@ impl BattleController {
             uid,
             source,
             before,
-            amount: change.max(-change).raw_value(),
+            amount: amount.max(-amount).raw_value(),
             delta: taken.raw_value(),
             after,
         });
@@ -589,6 +603,8 @@ impl BattleController {
                 Effect::Evade { .. }
                 | Effect::Mode(_)
                 | Effect::ScaleOnFlyer(_)
+                | Effect::ScaleOnBlocked(_)
+                | Effect::DamageScale(_)
                 | Effect::CostOnKill(_)
                 | Effect::Endure(_) => {}
             }

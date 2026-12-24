@@ -229,6 +229,36 @@ fn integers(slot: &Slot<'_, '_>) -> Result<Vec<i32>> {
     slot.elements()?.map(|n| n.typed("int")?.int()).collect()
 }
 
+impl Ability {
+    fn read(c: &Component<'_>) -> Result<Self> {
+        let metadata = c.data.get("_metadata")?;
+        let prefix = metadata.get("blackboardPrefix")?;
+        Ok(Self {
+            path_id: c.id,
+            class: c.name.into(),
+            blackboard_prefix: prefix.typed("string")?.string()?.into(),
+        })
+    }
+}
+
+/// Exactly the 89 Ability subclasses in schema.json serialize `_metadata`.
+fn is_ability(c: &Component<'_>) -> bool {
+    c.data.declares("_metadata")
+}
+
+/// The talent of a prefab without modes, if it has one, and its `_defaultModeIndex`.
+pub(super) fn lone_talent(h: &Hierarchy<'_>) -> Result<Option<(Talent, i32)>> {
+    let mut components = h.components.values();
+    let found = components.find(|c| c.data.declares("_overwriteTalentKey"));
+    let read = |c: &Component<'_>| {
+        let mut own = h.components.values().filter(|a| a.owner == c.owner);
+        let ability = own.find(|a| is_ability(a)).map(Ability::read).transpose()?;
+        let default = c.data.get("_defaultModeIndex")?.typed("int")?.int()?;
+        Ok((talent(h, c, &[], ability.map(Arc::new))?, default))
+    };
+    found.map(read).transpose()
+}
+
 fn talent(
     h: &Hierarchy<'_>,
     c: &Component<'_>,
@@ -297,22 +327,11 @@ pub(super) fn resolve(file: &Path, h: &Hierarchy<'_>) -> Result<Graph> {
         .find(|c| c.owner == 0 && c.data.declares("_modes"))
         .ok_or_else(|| shape(file, "objects[0]".into(), "root unit with _modes"))?;
     let mut abilities = BTreeMap::new();
-    // Exactly the 89 Ability subclasses in schema.json serialize `_metadata`.
-    let is_ability = |c: &Component<'_>| c.data.declares("_metadata");
     let mut define = |c: &Component<'_>| -> Result<Arc<Ability>> {
         if let Some(known) = abilities.get(&c.id) {
             return Ok(Arc::clone(known));
         }
-        let metadata = c.data.get("_metadata")?;
-        let definition = Arc::new(Ability {
-            path_id: c.id,
-            class: c.name.into(),
-            blackboard_prefix: metadata
-                .get("blackboardPrefix")?
-                .typed("string")?
-                .string()?
-                .into(),
-        });
+        let definition = Arc::new(Ability::read(c)?);
         abilities.insert(c.id, Arc::clone(&definition));
         Ok(definition)
     };
