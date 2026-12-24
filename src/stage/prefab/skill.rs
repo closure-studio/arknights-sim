@@ -1,4 +1,5 @@
 use super::combat::{ATK_SCALE, Basic, Class, Owner, Problem, awakes};
+use super::common::{MARK, PARALLEL, mark, parallel};
 use super::modes::ModeIndices;
 use super::search::{rules, search};
 use super::*;
@@ -112,7 +113,7 @@ pub(in crate::stage) struct Cast {
 
 /// By the class of the skill.
 pub(in crate::stage) enum SkillKind {
-    /// CastSkill with one ActiveBuffAbility.
+    /// CastSkill with one ActiveBuffAbility, which can stand in an AbilityParallelGroup.
     Buff {
         /// `_switchToState`.
         enters_state: bool,
@@ -121,6 +122,8 @@ pub(in crate::stage) enum SkillKind {
         buff: Template,
         /// That of a BuffAfterAffecting.
         after: Option<Template>,
+        /// Whom the other ability of the group finds with each cast, and what it puts on them.
+        mark: Option<(Rules, Vec<HitPrefab>)>,
     },
     /// A skill whose ability attacks.
     Attack(AttackSkill),
@@ -322,7 +325,25 @@ fn buff_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<S
         "require only an ActiveBuffAbility, a BuffAfterAffecting and effects beside the skill",
         "require exactly one, on the root",
     ];
-    let ability = &only(h, skill, &[ACTIVE], &[AFTER], rules)?.data;
+    let (ability, second) = if has(h, &[PARALLEL]) {
+        let shown = [
+            ACTIVE,
+            MARK,
+            "Torappu.Battle.SecondaryFilterAdvancedSelector",
+            "Torappu.Battle.AutoLoadBoxRange",
+        ];
+        let beside = [
+            "require only an AbilityParallelGroup, its abilities, their selector and effects beside the skill",
+            rules[1],
+        ];
+        let group = only(h, skill, &[PARALLEL], &shown, beside)?;
+        let rule = "require an ActiveBuffAbility and then an AnimatedActionToTargetAbility";
+        let [ability, second] = parallel(h, group, true, [ACTIVE, MARK], rule)?;
+        (ability, Some(second))
+    } else {
+        (only(h, skill, &[ACTIVE], &[AFTER], rules)?, None)
+    };
+    let ability = &ability.data;
     let follows = h.components.values().any(|c| c.name == AFTER);
     let after = follows.then(|| only(h, skill, &[AFTER], &[ACTIVE], rules));
     let after = after.transpose()?;
@@ -334,6 +355,9 @@ fn buff_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<S
     if lasts && enters_state {
         let rule = "require 0 with _waitForCasting";
         return Err(at("CastSkill.")(("_switchToState", rule)));
+    }
+    if second.is_some() && !lasts {
+        return Err(path(("_waitForCasting", "require 1 in a group")));
     }
     no_prefix(ability).map_err(&path)?;
     let undeadable = &[gives(6, Flag::Undeadable)];
@@ -348,6 +372,7 @@ fn buff_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<S
         lasts,
         after: after.transpose()?,
         buff,
+        mark: second.map(|second| mark(h, second)).transpose()?,
     })
 }
 
@@ -528,14 +553,22 @@ fn attack(
     awakes(h, ability.owner).map_err(at(name))?;
     no_prefix(d).map_err(at(name))?;
     let basic = Basic::read(h, ability, class, owner).map_err(at(name))?;
+    Ok((basic, hit_buffs(d, class, name)?))
+}
+
+/// The `_activeBuffs` of the ability `d` with this `name`, which has the effect of one of this `class`.
+pub(super) fn hit_buffs(
+    d: &Slot<'_, '_>,
+    class: Class,
+    name: &str,
+) -> std::result::Result<Vec<HitPrefab>, Broken> {
     let list = || at(name)(("_activeBuffs", "require a list of buffs"));
     let buffs = d.get("_activeBuffs").map_err(|_| list())?;
     let buffs = buffs.elements().map_err(|_| list())?.enumerate();
     let read = |(i, buff): (usize, Slot<'_, '_>)| {
         hit_buff(&buff, class).map_err(at(&format!("{name}_activeBuffs[{i}].")))
     };
-    let buffs = buffs.map(read);
-    Ok((basic, buffs.collect::<std::result::Result<_, _>>()?))
+    buffs.map(read).collect()
 }
 
 /// A buff that a hit of an attack of this `class` puts on its target.

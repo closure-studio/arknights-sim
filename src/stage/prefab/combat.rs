@@ -2,7 +2,7 @@ use super::animation::{Animations, ClipData, STATES};
 use super::common::CAST;
 use super::search::search;
 use super::skill::{Start, at};
-use super::talent::{PASSIVE, trait_buffs};
+use super::talent::{PASSIVE, TRAIT, TraitPrefab};
 use super::*;
 use crate::engine::{Fp, Panel};
 use crate::entity::{
@@ -38,8 +38,8 @@ pub(super) struct FighterData {
     pub(super) commons: Vec<PassivePrefab>,
     /// Those of them that a node of a buff casts, each group before its children.
     pub(super) actives: Vec<ActivePrefab>,
-    /// Those of its `_traitAbility`.
-    pub(super) trait_buffs: Vec<PassivePrefab>,
+    /// Its `_traitAbility`.
+    pub(super) own_trait: TraitPrefab,
     graphic: Option<Graphic>,
     holder_tilt: Option<(f32, f32)>,
     facing: Option<std::result::Result<Facing, Problem>>,
@@ -957,16 +957,12 @@ impl FighterData {
                 }
                 continue;
             }
-            if !character || ability.class != PASSIVE {
-                self.reject(&name, IDLE);
-                continue;
-            }
-            if field == "_traitAbility" {
-                match trait_buffs(h, component) {
-                    Ok(buffs) => self.trait_buffs = buffs,
+            if character && field == "_traitAbility" && TRAIT.contains(&component.name) {
+                match TraitPrefab::read(h, component) {
+                    Ok(read) => self.own_trait = read,
                     Err((field, rule)) => self.reject(&format!("{name} {field}"), rule),
                 }
-            } else if common {
+            } else if common && ability.class == PASSIVE {
                 match self::common(h, component) {
                     Ok(buffs) => self.commons.extend(buffs),
                     Err((name, rule)) => self.reject(&format!("{field}.{name}"), rule),

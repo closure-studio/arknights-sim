@@ -5,7 +5,7 @@ use super::prefab::{
 };
 use super::talent::{EMPTY, Passive};
 use crate::engine::Fp;
-use crate::entity::{Buff, HitBuff, Lists, Modifier};
+use crate::entity::{Buff, HitBuff, Lists, Modifier, Rules};
 
 /// The skill of one member as a battle casts it. Loading builds it and nothing changes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,6 +103,8 @@ pub(super) struct Beside {
     pub after: Option<Buff>,
     /// Whether the cast of the buff lasts as long as the buff.
     pub lasts: bool,
+    /// How each cast finds whom it marks with its `hits`.
+    pub mark: Option<Rules>,
     pub hits: Hits,
 }
 
@@ -159,6 +161,32 @@ impl SkillConfig {
         };
         let cast = prefab.cast.as_ref();
         let cast = cast.map_err(|(field, rule)| (format!("{path} {field}"), *rule))?;
+        let hit = |hit: &HitPrefab| {
+            let (buff, template, data) = match hit {
+                HitPrefab::Push(data) => {
+                    force(board)?;
+                    let buff = Buff {
+                        key: data.key.clone(),
+                        lifetime: Some(Fp::from(0)),
+                        modifiers: Vec::new(),
+                        flags: Vec::new(),
+                    };
+                    (buff, PUSH, data)
+                }
+                HitPrefab::Lasting(template) => (template.with(board)?, EMPTY, &template.buff),
+            };
+            let passive = Passive {
+                group: Some(buff.group()),
+                buff,
+                lists: Lists::default(),
+            };
+            let hit = HitBuff {
+                passive,
+                attached: false,
+            };
+            Ok((hit, template, data.independent))
+        };
+        let hits = |buffs: &[HitPrefab]| buffs.iter().map(hit).collect::<Result<Hits>>();
         let mut beside = Beside::default();
         let config = Self {
             sp: SpConfig {
@@ -174,42 +202,25 @@ impl SkillConfig {
                     lasts,
                     buff,
                     after,
+                    mark,
                 } => {
                     let cast = BuffCast::read(skill, *enters_state, buff)?;
                     beside.after = after.as_ref().map(|after| after.with(board)).transpose()?;
                     beside.lasts = *lasts;
+                    if let Some((rules, buffs)) = mark {
+                        // Its selector would read both: a range of its own and 2AB6D48-60.
+                        let range = skill.range_id.as_deref().is_none_or(str::is_empty);
+                        require(range, "rangeId", "require none for a mark")?;
+                        let most = board.get("max_target").is_none();
+                        require(most, "blackboard[max_target]", "require none for a mark")?;
+                        beside.mark = Some(rules.clone());
+                        beside.hits = hits(buffs)?;
+                    }
                     SkillCast::Buff(cast)
                 }
                 SkillKind::Attack(attack) => {
                     let cast = SkillCast::attack(skill, key, attack)?;
-                    let hit = |hit: &HitPrefab| {
-                        let (buff, template, data) = match hit {
-                            HitPrefab::Push(data) => {
-                                force(board)?;
-                                let buff = Buff {
-                                    key: data.key.clone(),
-                                    lifetime: Some(Fp::from(0)),
-                                    modifiers: Vec::new(),
-                                    flags: Vec::new(),
-                                };
-                                (buff, PUSH, data)
-                            }
-                            HitPrefab::Lasting(template) => {
-                                (template.with(board)?, EMPTY, &template.buff)
-                            }
-                        };
-                        let passive = Passive {
-                            group: Some(buff.group()),
-                            buff,
-                            lists: Lists::default(),
-                        };
-                        let hit = HitBuff {
-                            passive,
-                            attached: false,
-                        };
-                        Ok((hit, template, data.independent))
-                    };
-                    beside.hits = attack.buffs.iter().map(hit).collect::<Result<_>>()?;
+                    beside.hits = hits(&attack.buffs)?;
                     cast
                 }
             },

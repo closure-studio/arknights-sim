@@ -1,4 +1,5 @@
 use super::combat::{Problem, awakes};
+use super::common::{PARALLEL, parallel};
 use super::modes::lone_talent;
 use super::search::range;
 use super::skill::{
@@ -13,6 +14,10 @@ pub(super) const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
 const ATTACHMENT: &str = "Torappu.Battle.Abilities.PassiveAttachmentAbility";
 const AURA: &str = "Torappu.Battle.Abilities.AuraAbility";
 const GLOBAL_AURA: &str = "Torappu.Battle.Abilities.GlobalAuraAbility";
+const TOGGLE: &str = "Torappu.Battle.Abilities.ToggleablePassiveBuffAbility";
+const CHECKER: &str = "Torappu.Battle.Abilities.BlockedToggleChecker";
+/// The classes of a `_traitAbility`.
+pub(super) const TRAIT: [&str; 2] = [PASSIVE, PARALLEL];
 const VALIDATOR: &str = "Torappu.Battle.TargetValidator";
 const TAG_VALIDATOR: &str = "Torappu.Battle.FilterGroupTagTargetValidator";
 
@@ -149,7 +154,7 @@ pub(in crate::stage) struct PassivePrefab {
 
 pub(in crate::stage) enum ModulePart {
     /// The `_buffs` of the ability on its root, which stands in for the `_traitAbility` (2FDA9AC).
-    Trait(Vec<PassivePrefab>),
+    Trait(TraitPrefab),
     /// A talent beside those of the operator (2FDBF7C).
     Talent(Box<Talent>, TalentPrefab),
 }
@@ -170,37 +175,97 @@ impl ModulePart {
         let ability = h.components.values().find(|c| !shown(c));
         let ability = ability.ok_or_else(|| (PASSIVE.into(), "require one"));
         Ok(ability
-            .and_then(|ability| trait_buffs(h, ability))
+            .and_then(|ability| TraitPrefab::read(h, ability))
             .map(Self::Trait))
     }
 
     pub fn buffs(&self) -> Box<dyn Iterator<Item = &PassivePrefab> + '_> {
         match self {
-            Self::Trait(buffs) => Box::new(buffs.iter()),
+            Self::Trait(this) => Box::new(this.buffs()),
             Self::Talent(_, talent) => Box::new(talent.buffs()),
         }
     }
 }
 
-/// The `_buffs` of the ability that is the trait of an operator.
-pub(super) fn trait_buffs(
-    h: &Hierarchy<'_>,
-    ability: &Component<'_>,
-) -> std::result::Result<Vec<PassivePrefab>, Broken> {
-    let mut below = h.components.values();
-    let other = below.find(|c| {
-        let own = c.id == ability.id && c.name == PASSIVE;
-        !own && !["Transform", EFFECTS].contains(&c.name)
-            && h.chain(c.owner).any(|node| node == ability.owner)
-    });
-    if let Some(other) = other {
-        let rule = "require one PassiveBuffAbility with its effects as a trait";
-        return Err((other.name.into(), rule));
+/// What the ability that is the trait of an operator puts on it.
+#[derive(Default)]
+pub(in crate::stage) struct TraitPrefab {
+    /// The `_buffs` of its PassiveBuffAbility, which stay.
+    pub passives: Vec<PassivePrefab>,
+    /// Those of its ToggleablePassiveBuffAbility, which stay as long as the operator blocks anyone.
+    pub blocking: Vec<PassivePrefab>,
+}
+
+impl TraitPrefab {
+    /// Every buff that it names.
+    pub fn buffs(&self) -> impl Iterator<Item = &PassivePrefab> {
+        self.passives.iter().chain(&self.blocking)
     }
-    let checked = awakes(h, ability.owner).and_then(|()| basic(ability));
-    let checked = checked.and_then(|()| no_prefix(&ability.data));
-    checked.map_err(at("PassiveBuffAbility."))?;
-    buffs(ability, "_buffs", |d| PassivePrefab::passive(d, None))
+
+    /// `ability` is a PassiveBuffAbility, or an AbilityParallelGroup of one and a
+    /// ToggleablePassiveBuffAbility.
+    pub(super) fn read(
+        h: &Hierarchy<'_>,
+        ability: &Component<'_>,
+    ) -> std::result::Result<Self, Broken> {
+        let (passive, toggle) = if ability.name == PARALLEL {
+            let rule = "require a PassiveBuffAbility and then a ToggleablePassiveBuffAbility";
+            let [passive, toggle] = parallel(h, ability, false, [PASSIVE, TOGGLE], rule)?;
+            (passive, Some(toggle))
+        } else if ability.name == PASSIVE {
+            (ability, None)
+        } else {
+            return Err((
+                ability.name.into(),
+                "require one PassiveBuffAbility as a trait",
+            ));
+        };
+        let mut own = vec![ability.id, passive.id];
+        own.extend(toggle.map(|toggle| toggle.id));
+        let checker = toggle.map(|toggle| checker(h, toggle)).transpose()?;
+        own.extend(checker);
+        let mut below = h.components.values();
+        let other = below.find(|c| {
+            !own.contains(&c.id)
+                && !["Transform", EFFECTS].contains(&c.name)
+                && h.chain(c.owner).any(|node| node == ability.owner)
+        });
+        if let Some(other) = other {
+            let rule = "require one PassiveBuffAbility with its effects as a trait";
+            return Err((other.name.into(), rule));
+        }
+        let read = |ability: &Component<'_>| {
+            let name = ability.name.rsplit('.').next().expect("a class has a name");
+            let checked = awakes(h, ability.owner).and_then(|()| basic(ability));
+            let checked = checked.and_then(|()| no_prefix(&ability.data));
+            checked.map_err(at(&format!("{name}.")))?;
+            buffs(ability, "_buffs", |d| PassivePrefab::passive(d, None))
+        };
+        Ok(Self {
+            passives: read(passive)?,
+            blocking: toggle.map(read).transpose()?.unwrap_or_default(),
+        })
+    }
+}
+
+/// The BlockedToggleChecker of the ToggleablePassiveBuffAbility `toggle`, by its path ID.
+fn checker(h: &Hierarchy<'_>, toggle: &Component<'_>) -> std::result::Result<i64, Broken> {
+    let path = at("ToggleablePassiveBuffAbility.");
+    let d = &toggle.data;
+    let checked = d.flags(&[("_setToggleFalseOnDetached", 0), ("_isInverseToggle", 0)]);
+    let unset = ["_unmanagedBuffsWhenToggleOn", "_buffsWhenToggleOff"];
+    checked.and_then(|()| d.unset(&unset)).map_err(&path)?;
+    let checker = d.get("_checker").and_then(|slot| slot.target(&h.ids));
+    let checker = checker.ok().flatten().map(|index| &h.components[&index]);
+    let checker = checker.filter(|c| c.name == CHECKER && c.owner == toggle.owner);
+    let rule = "require a BlockedToggleChecker beside it";
+    let checker = checker.ok_or_else(|| path(("_checker", rule)))?;
+    // `_useBlockAsMin` only names the bound that an entry `cnt` of the board replaces (309C5C4).
+    let d = &checker.data;
+    let checked = d.flags(&[("m_Enabled", 1), ("_blockMinCnt", 1), ("_blockMaxCnt", -1)]);
+    let checked = checked.and_then(|()| d.unset(&["_buffsToBlockee"]));
+    checked.map_err(at("BlockedToggleChecker."))?;
+    Ok(checker.id)
 }
 
 /// What every ability of a talent or a trait must have.

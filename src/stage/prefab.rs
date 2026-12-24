@@ -137,7 +137,7 @@ pub(in crate::stage) use skill::{
     ATTRIBUTES, AttackSkill, Broken, Change, HitPrefab, PUSH, SkillKind, SkillPrefab, Start,
     Template,
 };
-pub(in crate::stage) use talent::{Lifetime, ModulePart, PassivePrefab, TalentPrefab};
+pub(in crate::stage) use talent::{Lifetime, ModulePart, PassivePrefab, TalentPrefab, TraitPrefab};
 impl PrefabData {
     pub fn open(dir: &Path) -> Result<Self> {
         let mut data = Self {
@@ -388,10 +388,10 @@ impl PrefabData {
         fighter.map_or(&[], |fighter| &fighter.talents)
     }
 
-    /// The buffs of the `_traitAbility` of an operator; none without one.
-    pub(super) fn trait_buffs(&self, character: &str) -> &[PassivePrefab] {
+    /// The `_traitAbility` of an operator.
+    pub(super) fn own_trait(&self, character: &str) -> Option<&TraitPrefab> {
         let fighter = self.fighters.get(character);
-        fighter.map_or(&[], |fighter| &fighter.trait_buffs)
+        fighter.map(|fighter| &fighter.own_trait)
     }
 
     /// The part of a module by its `resKey`.
@@ -426,9 +426,11 @@ impl PrefabData {
         let talents = self.talents(character).iter().flatten();
         let talents = talents.flat_map(TalentPrefab::buffs);
         let parts = self.modules.values().flatten().flat_map(ModulePart::buffs);
+        let own_trait = self.own_trait(character).into_iter();
+        let own_trait = own_trait.flat_map(TraitPrefab::buffs);
         let actives = self.fighters.get(character).into_iter();
         let actives = actives.flat_map(|f| f.actives.iter().flat_map(ActivePrefab::buffs));
-        let buffs = talents.chain(self.trait_buffs(character)).chain(parts);
+        let buffs = talents.chain(own_trait).chain(parts);
         let buffs = buffs.chain(actives);
         buffs.map(|buff| &*buff.template)
     }

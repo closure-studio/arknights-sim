@@ -1,27 +1,28 @@
-use super::combat::{Problem, awakes, cap};
-use super::skill::{ACTIVE, AFTER, Broken, EFFECTS, active, at, no_prefix};
-use super::talent::{ABILITY, buffs};
+use super::combat::{Class, Problem, awakes, cap};
+use super::search::rules;
+use super::skill::{ACTIVE, AFTER, Broken, EFFECTS, HitPrefab, active, at, hit_buffs, no_prefix};
+use super::talent::{ABILITY, basic, buffs};
 use super::*;
+use crate::entity::Rules;
 
 const ACTION: &str = "Torappu.Battle.Abilities.AnimatedActionToOwnerAbility";
 const SEQUENCE: &str = "Torappu.Battle.Abilities.AbilitySequenceGroup";
+pub(super) const PARALLEL: &str = "Torappu.Battle.Abilities.AbilityParallelGroup";
+/// It casts itself on whom its selector finds.
+pub(super) const MARK: &str = "Torappu.Battle.Abilities.AnimatedActionToTargetAbility";
 const SELF: &str = "Torappu.Battle.SelfSelector";
 
 /// The classes that a node of a buff can cast from `_commonAbilities`.
 pub(super) const CAST: [&str; 3] = [ACTIVE, ACTION, SEQUENCE];
 
-/// Not listed is what native reads only under a field listed here.
+/// Of an AnimatedActionToOwnerAbility and an AnimatedActionToTargetAbility. Not listed is what native
+/// reads only under a field listed here or below.
 const ACTION_ABILITY: &[(&str, i32)] = &[
     ("_interuptIfTargetDead", 0),
     ("_resetCdStrategy", 1),
     ("_selectTargetSource", 1),
     ("_selectTargetTiming", 0),
-    ("_timeMode", 1),
     ("_alwaysIncludeTarget", 1),
-    ("_allowNoTarget", 0),
-    // Its target is where it stands, so it turns nowhere (306B4D8).
-    ("_faceToTarget", 1),
-    ("_faceToDefault", 0),
     ("_faceToFront", 0),
     ("_faceToFirstCastTarget", 0),
     ("_forceFaceToDirection", 0),
@@ -36,6 +37,21 @@ const ACTION_UNSET: &[&str] = &[
     "_downEndAnimKey",
     "_upAnimKey",
     "_upEndAnimKey",
+];
+const TO_OWNER: &[(&str, i32)] = &[
+    ("_timeMode", 1),
+    ("_allowNoTarget", 0),
+    // Its target is where it stands, so it turns nowhere (306B4D8).
+    ("_faceToTarget", 1),
+    ("_faceToDefault", 0),
+];
+/// Without an animation, which it neither waits for nor takes its time from.
+const TO_TARGET: &[(&str, i32)] = &[
+    ("_waitForAttackEvent", 0),
+    ("_timeMode", 2),
+    ("_allowNoTarget", 1),
+    ("_faceToTarget", 0),
+    ("_faceToDefault", 1),
 ];
 
 /// As [`ACTION_ABILITY`]. A run stops the effect of no such ability, so `_alsoStopSubAbilityAffect`
@@ -55,6 +71,15 @@ const SEQUENCE_GROUP: &[(&str, i32)] = &[
     ("_timeMode", 1),
     ("_updateCooldownAfterSubAbilitiesAttached", 0),
     ("_enableLoop", 0),
+];
+
+const PARALLEL_GROUP: &[(&str, i32)] = &[
+    ("m_Enabled", 1),
+    ("_alsoInterruptSubAbilities", 0),
+    ("_useEscaptime", 0),
+    ("_finishAllAbilitiesIfOneFinish", 0),
+    ("_timeMode", 1),
+    ("_updateCooldownAfterSubAbilitiesAttached", 0),
 ];
 
 /// An ability of `_commonAbilities`, or of a group there, that a node of a buff casts.
@@ -225,20 +250,79 @@ fn action(
     d: &Slot<'_, '_>,
     selects: impl Fn(&Component<'_>) -> bool,
 ) -> std::result::Result<(String, f32, bool), Problem> {
-    d.flags(ABILITY)?;
-    d.flags(ACTION_ABILITY)?;
-    d.unset(ACTION_UNSET)?;
-    d.zeroes(&["_cooldown", "_preDelay", "_escapeTime"])?;
+    animated(d, TO_OWNER)?;
     if !h.components.values().any(selects) {
         return Err(("_selector", "require a SelfSelector beside it"));
-    }
-    let actions = d.get("_actions").ok();
-    let actions = actions.as_ref().and_then(|s| s.value("SerializedState"));
-    if !actions.is_some_and(|s| *s == "null" || *s == "[]") {
-        return Err(("_actions.SerializedState", "require no action"));
     }
     let key = d.value("_animKey").and_then(Value::as_str);
     let key = key.filter(|key| !key.is_empty());
     let key = key.ok_or(("_animKey", "require an animation key"))?;
     Ok((key.to_owned(), cap(d)?, !d.on("_waitForAttackEvent")?))
+}
+
+/// What an animated action needs, with those of its class, `own`.
+fn animated(d: &Slot<'_, '_>, own: &[(&'static str, i32)]) -> std::result::Result<(), Problem> {
+    d.flags(ABILITY)?;
+    d.flags(ACTION_ABILITY)?;
+    d.flags(own)?;
+    d.unset(ACTION_UNSET)?;
+    d.zeroes(&["_cooldown", "_preDelay", "_escapeTime"])?;
+    let actions = d.get("_actions").ok();
+    let actions = actions.as_ref().and_then(|s| s.value("SerializedState"));
+    if !actions.is_some_and(|s| *s == "null" || *s == "[]") {
+        return Err(("_actions.SerializedState", "require no action"));
+    }
+    Ok(())
+}
+
+/// How an AnimatedActionToTargetAbility without an animation finds whom it marks, and its
+/// `_activeBuffs`, which it puts on them.
+pub(super) fn mark(
+    h: &Hierarchy<'_>,
+    ability: &Component<'_>,
+) -> std::result::Result<(Rules, Vec<HitPrefab>), Broken> {
+    let name = "AnimatedActionToTargetAbility.";
+    let d = &ability.data;
+    let checked = animated(d, TO_TARGET).and_then(|()| d.unset(&["_animKey"]));
+    let checked = checked.and_then(|()| no_prefix(d));
+    checked.map_err(at(name))?;
+    let class = Class::RangedAttack;
+    let selector = d.get("_selector").and_then(|s| s.pointer()).ok();
+    let selector = selector.filter(|&(file, _)| file == 0).map(|(_, id)| id);
+    let rules = rules(h, selector, true, class, true);
+    let rules = rules.map_err(at(&format!("{name}_selector.")))?;
+    Ok((rules, hit_buffs(d, class, name)?))
+}
+
+/// The children of the AbilityParallelGroup `group`: one of each of these `classes`, as the `rule` says.
+/// `affects` is its `_alsoCheckChildrenAffecting`.
+pub(super) fn parallel<'h, 'a>(
+    h: &'h Hierarchy<'a>,
+    group: &Component<'_>,
+    affects: bool,
+    classes: [&str; 2],
+    rule: &'static str,
+) -> std::result::Result<[&'h Component<'a>; 2], Broken> {
+    let path = at("AbilityParallelGroup.");
+    let d = &group.data;
+    let own = [("_alsoCheckChildrenAffecting", i32::from(affects))];
+    let checked = awakes(h, group.owner).and_then(|()| basic(group));
+    let checked = checked.and_then(|()| d.flags(PARALLEL_GROUP));
+    let checked = checked.and_then(|()| d.flags(&own));
+    let checked = checked.and_then(|()| d.unset(&["_mainAbility"]));
+    checked.and_then(|()| no_prefix(d)).map_err(&path)?;
+    let slots = d.get("_abilities");
+    let slots = slots.as_ref().ok().and_then(|slots| slots.elements().ok());
+    let child = |slot: Slot<'_, '_>| h.components.get(&slot.target(&h.ids).ok()??);
+    let found: Option<Vec<_>> = slots.and_then(|slots| slots.map(child).collect());
+    let children = match found.as_deref() {
+        Some(&[first, second]) if [first.name, second.name] == classes => [first, second],
+        _ => return Err(path(("_abilities", rule))),
+    };
+    for child in children {
+        let class = child.name.rsplit('.').next().expect("a class has a name");
+        let on = awakes(h, child.owner).and_then(|()| child.data.flags(&[("m_Enabled", 1)]));
+        on.map_err(at(&format!("{class}.")))?;
+    }
+    Ok(children)
 }

@@ -4,7 +4,7 @@ use super::grant::{Grant, Holder};
 use super::parameters::{PartPrefab, PartPrefabs};
 use super::prefab::{
     ATTRIBUTES, ActiveCast, ActivePrefab, Broken, Change, Lifetime, ModulePart, PUSH,
-    PassivePrefab, PrefabData, SkillPrefab, Start,
+    PassivePrefab, PrefabData, SkillPrefab, Start, TraitPrefab,
 };
 use super::read::{self, Field, Result, unsupported};
 use super::skill::{Beside, LIFETIME, REMAINING_TIME, force, modifiers, number};
@@ -315,8 +315,8 @@ impl Talents {
                 aura,
             });
         }
-        let buffs = trait_buffs(prefabs, m, parts.trait_ability.as_ref())?;
-        if !buffs.is_empty() {
+        let own_trait = own_trait(prefabs, m, parts.trait_ability.as_ref())?;
+        if let Some(own_trait) = own_trait.filter(|own| own.buffs().next().is_some()) {
             // Without data the board is empty (2B6D664-A4).
             let empty = Blackboard::default();
             let candidate = parameters.trait_candidate.as_ref();
@@ -335,27 +335,34 @@ impl Talents {
                     )));
                 }
             }
+            // The BlockedToggleChecker takes it for one of its bounds (309C5C4).
+            if !own_trait.blocking.is_empty() && board.get("cnt").is_some() {
+                let rule = "require no such entry";
+                return Err(fail(("blackboard[cnt]".into(), rule)));
+            }
             let board = (board, &*source);
             let grants = &mut talents.grants;
             let to = (Holder::Own, Comes::Own);
-            let read = passives(buffs, to, board, templates, grants, &fail);
+            let read = passives(&own_trait.passives, to, board, templates, grants, &fail);
             talents.passives.extend(read?);
+            let to = (Holder::Own, Comes::Given);
+            talents.blocking = passives(&own_trait.blocking, to, board, templates, grants, &fail)?;
         }
         Ok(talents)
     }
 }
 
-/// The buffs of the ability that is the trait of `m`: that of its module, else its own.
-fn trait_buffs<'a>(
+/// The ability that is the trait of `m`: that of its module, else its own.
+fn own_trait<'a>(
     prefabs: &'a PrefabData,
     m: &Member,
     part: Option<&PartPrefab>,
-) -> Result<&'a [PassivePrefab]> {
+) -> Result<Option<&'a TraitPrefab>> {
     let Some(part) = part else {
-        return Ok(prefabs.trait_buffs(&m.character));
+        return Ok(prefabs.own_trait(&m.character));
     };
     match prefabs.module_part(part)? {
-        ModulePart::Trait(buffs) => Ok(buffs),
+        ModulePart::Trait(own) => Ok(Some(own)),
         ModulePart::Talent(..) => Err(unsupported(&part.file, &part.path, "require a trait")),
     }
 }

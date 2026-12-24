@@ -11,9 +11,13 @@ use super::skill::Beside;
 use super::talent::{ActiveTalent, Passive, Talents, Templates};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
 use crate::engine::{Fp, Panel};
-use crate::entity::{AbilityData, AbilityId, Attack, Buff, Casting, Combat, Lists, Reach, Skill};
+use crate::entity::{
+    AbilityData, AbilityGroup, AbilityId, Attack, Buff, Casting, Combat, Grouping, Lists, Reach,
+    Selector, Skill, lasting,
+};
 use serde_json::Value;
 use std::path::Path;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Input {
@@ -253,18 +257,39 @@ fn casting(
                 lists,
             };
             let after = beside.after.map(|buff| passive(buff, Lists::default()));
-            combat.strike = Some(AbilityId(combat.abilities.len()));
-            combat.abilities.push(AbilityData {
-                attack: Attack::Buffs {
-                    buffs: [passive(config.buff, lists)].into(),
-                    lasts: beside.lasts,
-                },
-                interrupt_on_detach: false,
-                end_anim: false,
-                escape: Fp::from(0),
-                at_event: false,
-                after: after.into_iter().collect(),
-            });
+            let mut add = |attack| {
+                combat.abilities.push(AbilityData {
+                    attack,
+                    interrupt_on_detach: false,
+                    end_anim: false,
+                    escape: Fp::from(0),
+                    at_event: false,
+                    // One in a group has none.
+                    after: after.iter().cloned().collect(),
+                });
+                AbilityId(combat.abilities.len() - 1)
+            };
+            let buffs: Arc<[_]> = [passive(config.buff, lists)].into();
+            let period = lasting(&buffs);
+            let lasts = beside.lasts;
+            let mut strike = add(Attack::Buffs { buffs, lasts });
+            if let Some(rules) = beside.mark {
+                let reach = reach(None)?;
+                let marks = beside.hits.into_iter().map(|(hit, ..)| hit.passive);
+                let mark = add(Attack::Mark {
+                    selector: Selector { rules, reach },
+                    buffs: marks.collect(),
+                });
+                let children = [strike, mark];
+                // The mark has no cooldown.
+                strike = add(Attack::Group(AbilityGroup {
+                    children: children.into(),
+                    kind: Grouping::Parallel,
+                    period,
+                }));
+                combat.commons.extend(children);
+            }
+            combat.strike = Some(strike);
             Ok(Casting::Buff {
                 automatic: config.automatic,
                 enters: config.enters_state,

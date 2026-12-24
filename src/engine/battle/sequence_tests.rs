@@ -6,8 +6,9 @@ use super::talent_tests::{create, edited_neighbours, neighbours, passive};
 use super::*;
 use crate::engine::{Attribute, InstanceId, Operation as Op};
 use crate::entity::{
-    AbilityData, AbilityId, Attack, BUFF, Base, BuffEvent, Character, Clip, Content, DamageType,
-    Hit, Limit, Node, Order, Reach, Replacement, Rules, Selector, Sequence, TargetSide, lasting,
+    AbilityData, AbilityGroup, AbilityId, Attack, BUFF, Base, BuffEvent, Character, Clip, Content,
+    DamageType, Grouping, Hit, Limit, Node, Order, Reach, Replacement, Rules, Selector, TargetSide,
+    lasting,
 };
 use crate::stage::{ActiveTalent, Among, Aura, Passive};
 use crate::trace::Event;
@@ -74,12 +75,12 @@ fn group(first: usize, children: &[AbilityData], always_next: bool) -> AbilityDa
         Attack::Buffs { buffs, .. } => lasting(buffs),
         _ => Fp::from(0),
     });
-    let sequence = Sequence {
+    let sequence = AbilityGroup {
         children: (first..first + children.len()).map(AbilityId).collect(),
-        always_next,
+        kind: Grouping::Sequence { always_next },
         period: periods.fold(Fp::from(0), |sum, period| sum + period),
     };
-    ability(Attack::Sequence(sequence), &[])
+    ability(Attack::Group(sequence), &[])
 }
 
 /// Cardigan alone at [`FROM`] with a group of `children`, then `others`, as common abilities. Returns
@@ -220,7 +221,7 @@ fn an_interrupted_child_ends_the_group_by_its_flag() {
             let group = AbilityId(first + 3);
             assert!(b.cast_directly(id, group, true, None));
             run_for(&mut b, frames);
-            assert_eq!(b.unit(id).abilities[group.0].cast.unwrap().at, at);
+            assert_eq!(b.unit(id).abilities[group.0].cast.unwrap().left, 3 - at);
             let rows = rows_of(&mut b, id, |b| b.interrupt_cast(id, AbilityId(first + at)));
             let ends = texts(&rows)
                 .iter()
@@ -437,7 +438,7 @@ fn a_group_that_casts_can_start_again() {
         abilities.map(|a| a.cast.is_some()).collect::<Vec<_>>()
     };
     assert_eq!(casts(&b), [true, true, false]);
-    assert_eq!(b.unit(id).abilities[group.0].cast.unwrap().at, 0);
+    assert_eq!(b.unit(id).abilities[group.0].cast.unwrap().left, 3);
     run_for(&mut b, 2);
     // The first child has started the second again.
     assert_eq!(casts(&b), [false, true, false]);
