@@ -27,7 +27,7 @@ fn compare(a: Fp, b: Fp, gap: Fp) -> Ordering {
 impl BattleController {
     /// The targets that `selector` finds for the unit `id`, in the order in which a cast reaches them.
     pub(super) fn select(&self, id: InstanceId, selector: &Selector) -> Vec<InstanceId> {
-        let rules = selector.rules;
+        let rules = &selector.rules;
         let most = match rules.limit {
             Limit::Most(most) => most,
             Limit::Blocks => self.unit(id).panel.block().max(1) as usize,
@@ -62,17 +62,26 @@ impl BattleController {
                 && self.reaches(id, &selector.reach, target)
         });
         let keyed = found.filter_map(|(target, _)| {
-            let last = rules.first.is_some_and(|first| !self.passes(target, first));
             let prior = self.prior(target, rules.order);
-            Some((last, prior, self.weight(target, rules.order)?, target))
+            Some((prior, self.weight(target, rules.order)?, target))
         });
         // Equal ones stay in the order of their UIDs, as native has it (27C49B0).
         let gap = rules.order.gap();
         let mut found: Vec<_> = keyed.collect();
         found.sort_by(|a, b| {
-            let exact = (a.0, a.1).cmp(&(b.0, b.1));
-            exact.then_with(|| compare(a.2, b.2, gap))
+            let prior = a.0.cmp(&b.0);
+            prior.then_with(|| compare(a.1, b.1, gap))
         });
+        if let Some(first) = &rules.first {
+            // 2B1956C-F0 swaps those that pass forward, which mixes up the others.
+            let mut passed = 0;
+            for index in 0..found.len() {
+                if self.passes(found[index].2, first) {
+                    found.swap(passed, index);
+                    passed += 1;
+                }
+            }
+        }
         let free = most - targets.len();
         targets.extend(found.into_iter().map(|(.., target)| target).take(free));
         targets
@@ -86,11 +95,13 @@ impl BattleController {
         !self.is_enemy(id) || self.enemy(id).ground
     }
     /// SecondaryFilterAdvancedSelector._CheckSecondFilter 2B19B58.
-    fn passes(&self, id: InstanceId, first: Preference) -> bool {
+    fn passes(&self, id: InstanceId, first: &Preference) -> bool {
         match first {
             Preference::Flyer => !self.on_ground(id),
             // Only an operator prefers these, and all its targets are enemies.
             Preference::Ranged => self.enemy(id).ranged,
+            // Enemy.CheckHasFilterTag 2B7F9D0.
+            Preference::Tagged(tag) => self.enemy(id).tags.iter().any(|own| **own == **tag),
         }
     }
     /// The `priorWeight` of a filter, which decides before its weight and without steps

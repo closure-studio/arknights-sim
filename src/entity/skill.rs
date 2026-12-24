@@ -34,20 +34,23 @@ pub(crate) struct BuffCasting {
     pub config: BuffCast,
     /// What BuffAfterAffecting puts on the operator after the effect of each cast.
     pub after: Option<Buff>,
+    /// `_waitForCasting`: the cast goes on for the lifetime of the buff.
+    pub lasts: bool,
     /// That of the last cast, until it comes (3118B08, +29).
     pending: Option<Buff>,
     /// What is left of the effect. It is the timer of the ability, which the cast starts with the
     /// lifetime of the buff (268DEDC); the end of the buff does not touch it.
     pub effect: Fp,
-    /// The routine of its cast, which ends one frame after the buff has come.
+    /// The routine of its cast, which ends one frame after the buff has come, or with its lifetime.
     pub routine: Option<CoroutineId>,
 }
 
 impl BuffCasting {
-    pub fn new(config: BuffCast, after: Option<Buff>) -> Self {
+    pub fn new(config: BuffCast, after: Option<Buff>, lasts: bool) -> Self {
         Self {
             config,
             after,
+            lasts,
             pending: None,
             effect: Fp::from(0),
             routine: None,

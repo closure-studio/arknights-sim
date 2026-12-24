@@ -4,7 +4,7 @@ use super::grant::{Grant, Holder};
 use super::parameters::{PartPrefab, PartPrefabs};
 use super::prefab::{Broken, ModulePart, PUSH, PassivePrefab, PrefabData};
 use super::read::{self, Field, Result, unsupported};
-use super::skill::{Hits, LIFETIME, REMAINING_TIME, modifiers, number};
+use super::skill::{Beside, LIFETIME, REMAINING_TIME, modifiers, number};
 use super::{GameData, LoadError, Member, SkillCast};
 use crate::engine::{Attribute, Buff, Fp, Modifier, Operation, PUSH_FORCES, PUSH_ZERO_INDEX};
 use crate::entity::{BuffEvent, Effect, Endure, HitBuff, Lists, Node, Reach};
@@ -84,7 +84,7 @@ impl Talents {
     pub fn read(
         prefabs: &PrefabData,
         m: &Member,
-        (unit, (after, hits), parts): (&Assembly<'_>, &(Option<Buff>, Hits), &PartPrefabs),
+        (unit, Beside { after, hits, .. }, parts): (&Assembly<'_>, &Beside, &PartPrefabs),
         reach: impl Fn(&str) -> Result<Reach>,
         templates: &mut Templates,
         file: &Path,

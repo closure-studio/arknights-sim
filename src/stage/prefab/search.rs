@@ -41,7 +41,8 @@ pub(super) fn search(
 /// targets; another one takes the first (2694688). Not checked are the fields that native reads only
 /// under one that must be zero here: `_abnormalFlag` and `_abnormalCombo` (2B256B8),
 /// `_professionMask`, `_excludeAbnormalFlag` (2B25754) and `_unitTypeMask` (2B25610), and with
-/// `_secondaryFilter` 0 or 1 also `_filterTag`, `_buffKey` and `_buffKeyPairs` (2B19BE4).
+/// `_secondaryFilter` 0 through 2 also `_buffKey` and `_buffKeyPairs`, and `_filterTag` but for 2
+/// (2B19BE4).
 /// Native lets any ability have any side and order; here a heal needs those of a heal and an
 /// attack those of an attack.
 pub(super) fn rules(
@@ -131,11 +132,17 @@ pub(super) fn rules(
     };
     let mut first = None;
     if selector.name == SECONDARY_FILTER {
+        let enemies = character && target_side == 2;
         first = Some(match d.value("_secondaryFilter") {
             Some(filter) if *filter == 0 => Preference::Flyer,
-            Some(filter) if *filter == 1 && character && target_side == 2 => Preference::Ranged,
+            Some(filter) if *filter == 1 && enemies => Preference::Ranged,
+            Some(filter) if *filter == 2 && enemies => {
+                let tag = d.value("_filterTag").and_then(Value::as_str);
+                let tag = tag.filter(|tag| !tag.is_empty());
+                Preference::Tagged(tag.ok_or(("_filterTag", "require a tag"))?.into())
+            }
             _ => {
-                let rule = "require flyers (0), or for an attack of an operator ranged units (1)";
+                let rule = "require flyers (0), or for an attack of an operator ranged units (1) or a tag (2)";
                 return Err(("_secondaryFilter", rule));
             }
         });

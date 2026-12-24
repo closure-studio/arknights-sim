@@ -532,7 +532,9 @@ impl Unit {
 pub(crate) struct Character {
     pub unit: Unit,
     pub card: usize,
-    /// Its hatred without taunt, fixed when it is built.
+    /// The time it was built (Character +3B8).
+    pub built_at: Fp,
+    /// Its hatred without taunt, as of when it was built or its taunt level last changed.
     pub built_hatred: Fp,
     pub tile: crate::stage::GridPosition,
     pub direction: u8,
@@ -584,7 +586,7 @@ impl Character {
     pub(crate) const BORN: i32 = 7;
 
     /// Character.UpdateHatred 2B65E74, constants 2B6FD9C-CC: a later one has more, and each taunt
-    /// level outweighs that. `count` is how many were built in this frame up to this one.
+    /// level outweighs that. `count` is how many have been built in this frame so far.
     pub fn built_hatred(count: i32, time: Fp) -> Fp {
         (Fp::from(count) + time * Fp::from(1000)).clamp(Fp::from(0), Self::TAUNT_GAP)
     }

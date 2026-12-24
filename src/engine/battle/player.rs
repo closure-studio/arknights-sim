@@ -40,7 +40,7 @@ pub(super) struct Player {
     next: usize,
     retry: Vec<Request>,
     /// BattleController.s_buildCountInOneFrame.
-    built: i32,
+    pub(super) built: i32,
 }
 
 impl Player {
@@ -286,6 +286,7 @@ impl BattleController {
         let mut character = Character {
             unit,
             card: i,
+            built_at: self.fixed_play_time(),
             built_hatred: Character::built_hatred(count, self.fixed_play_time()),
             tile,
             direction,

@@ -127,6 +127,7 @@ mod modes;
 mod search;
 mod skill;
 mod talent;
+pub(in crate::stage) use combat::ATK_SCALE;
 use combat::FighterData;
 pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};

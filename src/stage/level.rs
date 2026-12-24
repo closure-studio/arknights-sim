@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const STAGES: &str = "excel/stage_table.json";
 const ENEMIES: &str = "levels/enemydata/enemy_database.json";
@@ -408,6 +409,7 @@ pub(crate) struct EnemyData {
     pub(crate) stun_immune: bool,
     /// Whether its apply way has RANGED. An undefined one is NONE.
     pub(crate) ranged: bool,
+    pub(crate) tags: Arc<[String]>,
 }
 
 impl Stage {
@@ -1144,5 +1146,6 @@ fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<Enemy
         block_volume: layers.last(|layer| layer.block_volume),
         stun_immune: layers.last(|layer| layer.stun_immune).unwrap_or(false),
         ranged: layers.last(|layer| layer.ranged).unwrap_or(false),
+        tags: layers.last(|layer| layer.tags.clone()).unwrap_or_default(),
     })
 }

@@ -25,4 +25,5 @@ mod talents;
 mod targets;
 mod traits;
 mod undeadable;
+mod ungrouped;
 mod unit_modes;

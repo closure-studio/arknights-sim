@@ -1,6 +1,6 @@
 use super::BattleController;
 use crate::engine::{Buff, Fp, InstanceId, ObjectPtr, Panel};
-use crate::entity::{Cancel, Change, Effect, Endure, Lists, Reach, Unit};
+use crate::entity::{Cancel, Change, Character, Effect, Endure, Lists, Reach, Unit};
 use crate::stage::{ActiveTalent, Among, Aura, Passive, Run};
 use crate::trace::{Event, token};
 use std::fmt;
@@ -371,7 +371,14 @@ impl BattleController {
     fn retouch(&mut self, id: InstanceId, change: Change, mut on: Option<Event>) {
         let mut before = self.unit(id).hp;
         for slot in change.slots {
-            let Some(hp) = self.unit_mut(id).update(slot) else {
+            let hp = self.unit_mut(id).update(slot);
+            if slot == Panel::TAUNT && !self.is_enemy(id) {
+                // Whatever the new level is (2B6A628, 2B6A6BC).
+                let count = self.running_game().player.built;
+                let character = self.character_mut(id);
+                character.built_hatred = Character::built_hatred(count, character.built_at);
+            }
+            let Some(hp) = hp else {
                 continue;
             };
             let lethal = self.unit(id).has_hp() && hp.at_most(Fp::from(0));

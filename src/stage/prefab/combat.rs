@@ -14,6 +14,9 @@ use std::sync::Arc;
 
 pub(super) type Problem = (&'static str, &'static str);
 
+/// The entry of the board that the hits of an attack multiply the attack with (3018F0C).
+pub(in crate::stage) const ATK_SCALE: &str = "atk_scale";
+
 /// The speed, the arc and the lifetime of a projectile.
 pub(super) type Flight = std::result::Result<(f32, Option<Parabola>, Fp), Broken>;
 #[derive(Default)]
@@ -449,13 +452,13 @@ impl Basic {
         let mut escape = Fp::from(0);
         let projectile = match class {
             Class::MeleeAttack => {
-                attack(d, source, skill)?;
+                attack(d, source, owner)?;
                 shared?;
                 d.flags(&[("_damageType", 1)])?;
                 None
             }
             Class::RangedAttack => {
-                attack(d, source, skill)?;
+                attack(d, source, owner)?;
                 shared?;
                 Some(ranged(d, owner)?)
             }
@@ -533,9 +536,10 @@ impl Basic {
     }
 }
 
-/// The fields that MeleeAttack and RangedAttack share. That of a `skill` may have a `_preDelay`: a cast
-/// that waits for its event never reads it (306EE8C-EEA0).
-fn attack(d: &Slot<'_, '_>, source: i32, skill: bool) -> std::result::Result<(), Problem> {
+/// The fields that MeleeAttack and RangedAttack share. That of a CastSkill may have a `_preDelay`: a
+/// cast that waits for its event never reads it (306EE8C-EEA0). Nothing gives an enemy a board, whose
+/// key would matter.
+fn attack(d: &Slot<'_, '_>, source: i32, owner: Owner) -> std::result::Result<(), Problem> {
     d.flags(&[
         ("_attackType", 1),
         ("_elementDamageType", 0),
@@ -544,7 +548,12 @@ fn attack(d: &Slot<'_, '_>, source: i32, skill: bool) -> std::result::Result<(),
         ("_useDynamicAttackType", 0),
     ])?;
     d.zeroes(&["_escapeTime", "_epDamageRatio"])?;
-    d.zeroes(if skill { &[] } else { &["_preDelay"] })?;
+    if owner != Owner::Cast {
+        d.zeroes(&["_preDelay"])?;
+    }
+    if owner != Owner::Enemy {
+        d.text("_atkScaleKey", ATK_SCALE, "require atk_scale")?;
+    }
     if d.bits("_atkScale").ok() != Some(1f32.to_bits()) {
         return Err(("_atkScale", "require 1"));
     }
@@ -561,10 +570,11 @@ fn ranged(
             let known = &[
                 ("projectile_arrow", DamageType::Physical),
                 ("projectile_chr_toddi", DamageType::Physical),
+                ("projectile_chr_toddi_s1", DamageType::Physical),
                 ("projectile_crossbow", DamageType::Physical),
                 ("projectile_magic_ball", DamageType::Arts),
             ];
-            let rule = "require projectile_arrow, projectile_chr_toddi, projectile_crossbow or projectile_magic_ball";
+            let rule = "require projectile_arrow, projectile_chr_toddi, projectile_chr_toddi_s1, projectile_crossbow or projectile_magic_ball";
             (known, rule)
         }
         Owner::Skill => {
@@ -1063,13 +1073,13 @@ impl PrefabData {
     /// All modes as a run with a squad executes them. A run starts in mode 0 and rejects the unit
     /// if it lacks something for it; for a later mode it keeps the reason. The trigger of a mode
     /// searches within its `reach`, which an enemy may lack. `admit` judges what depends on the
-    /// unit's own settings.
+    /// unit's own settings, and returns what the hits of the `_attack` multiply the attack with.
     pub(in crate::stage) fn combat(
         &self,
         key: &str,
         character: bool,
         reach: impl Fn(usize) -> Option<Reach>,
-        admit: impl Fn(usize, &Loaded) -> Result<()>,
+        admit: impl Fn(usize, &Loaded) -> Result<Fp>,
     ) -> Result<Combat> {
         let modes = &self.graph(key)?.modes;
         let trigger = |i: usize| modes[i].trigger.as_ref().map(|t| t.path_id);
@@ -1087,9 +1097,13 @@ impl PrefabData {
         let mut triggers = Interned::default();
         let mut add = |index, graphic, slots| -> Result<Mode> {
             let mode = self.read(key, index, graphic, slots)?;
-            admit(index, &mode)?;
+            let scale = admit(index, &mode)?;
             let mut ability = |slot| AbilityId(abilities.index(slot));
-            let attack = mode.attack.map(&mut ability);
+            let scaled = |(path, mut data): (_, AbilityData)| {
+                data.attack.scale(scale);
+                (path, data)
+            };
+            let attack = mode.attack.map(scaled).map(&mut ability);
             let selector = |(path, rules)| {
                 let rule = "require a positive radius for an _attack";
                 let missing = || self.reject(key, "rangeRadius", rule);
@@ -1199,7 +1213,7 @@ impl PrefabData {
         let loaded = Loaded {
             attack: ability(&slots.attack)?,
             combat: ability(&slots.combat)?,
-            search: slots.search,
+            search: slots.search.clone(),
         };
         if slots.hooked {
             let field = format!("_modes[{mode}]._animatorHooker");
@@ -1304,7 +1318,7 @@ impl PrefabData {
         mixes.map_err(|(field, rule)| self.reject(key, field, rule))?;
         let ability = AbilityId(combat.abilities.len());
         combat.abilities.push(data);
-        Ok(match attack.start {
+        Ok(match attack.start.clone() {
             Start::Replace(search) => {
                 let trigger = search.map(|rules| {
                     combat.triggers.push(Selector { rules, reach });
@@ -1319,8 +1333,9 @@ impl PrefabData {
         })
     }
 
-    /// Whether `mode` plays each event before its end animation at the attack time of `panel`.
-    pub(in crate::stage) fn check_end(&self, key: &str, mode: &Loaded, panel: Panel) -> Result<()> {
+    /// Whether `mode` plays each event before its end animation at the attack time of `panel`. Nothing
+    /// scales the hits of an enemy.
+    pub(in crate::stage) fn check_end(&self, key: &str, mode: &Loaded, panel: Panel) -> Result<Fp> {
         for (slot, ability) in [("_attack", &mode.attack), ("_combat", &mode.combat)] {
             if ability
                 .as_ref()
@@ -1330,7 +1345,7 @@ impl PrefabData {
                 return Err(self.reject(key, &format!("{slot}._endAnim"), rule));
             }
         }
-        Ok(())
+        Ok(Fp::from(1))
     }
 
     fn missing_bake(&self, key: &str) -> Option<LoadError> {

@@ -21,6 +21,8 @@ pub enum Attribute {
     HpRecovery,
     /// The share of the maximum HP that is added to [`Self::HpRecovery`].
     HpRecoveryByMaxHp,
+    /// The taunt level, -2 to 2. Whoever chooses by hatred prefers the higher whole level.
+    TauntLevel,
 }
 
 impl Attribute {
@@ -34,6 +36,7 @@ impl Attribute {
             Self::BaseAttackTime => Panel::BASE_ATTACK_TIME,
             Self::HpRecovery => Panel::HP_RECOVERY_PER_SEC,
             Self::HpRecoveryByMaxHp => Panel::HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO,
+            Self::TauntLevel => Panel::TAUNT,
         }
     }
 }

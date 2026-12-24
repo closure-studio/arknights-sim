@@ -143,7 +143,18 @@ fn capped(scale: f32, cap: f32) -> f32 {
 impl Attack {
     /// PassiveAttachmentAbility.DoAttach 3094A78, for buffs whose validator takes only allies: they
     /// come with every heal.
-    pub fn attach<'a>(&'a mut self, buffs: &Arc<[HitBuff]>) {
+    pub fn attach(&mut self, buffs: &Arc<[HitBuff]>) {
+        for content in self.contents() {
+            if content.damage == DamageType::Heal {
+                content.buffs = buffs.clone();
+            }
+        }
+    }
+    /// Its hits multiply the attack with `scale`.
+    pub fn scale(&mut self, scale: Fp) {
+        self.contents().for_each(|content| content.scale = scale);
+    }
+    fn contents<'a>(&'a mut self) -> impl Iterator<Item = &'a mut Content> {
         let hit = |clip: &'a mut Clip| match &mut clip.hit {
             Some(Hit::Shot(shot)) => Some(&mut shot.content),
             Some(Hit::Strike(content)) => Some(content),
@@ -155,11 +166,7 @@ impl Attack {
             Self::Own { clip, .. } => [hit(clip), None],
             Self::NoPre { first, next, .. } => [hit(first), hit(next)],
         };
-        for content in contents.into_iter().flatten() {
-            if content.damage == DamageType::Heal {
-                content.buffs = buffs.clone();
-            }
-        }
+        contents.into_iter().flatten()
     }
     /// Whether an end animation follows its clips.
     pub fn ends(&self) -> bool {
@@ -396,12 +403,14 @@ impl Order {
 }
 /// `_secondaryFilter` of SecondaryFilterAdvancedSelector: whoever passes it comes before the others,
 /// whatever the order (2B19B58).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Preference {
     /// FLY_FIRST.
     Flyer,
     /// RANGED_APPLYWAY_FIRST.
     Ranged,
+    /// SPECIFIED_FILTER_TAG: `_filterTag` is one of the tags of the enemy.
+    Tagged(Arc<str>),
 }
 /// How many targets a search takes at most (AdvancedSelector.get_maxTargetNum 2AB6D28).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -413,7 +422,7 @@ pub(crate) enum Limit {
     Blocks,
 }
 /// What the exported selector itself says about its targets.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Rules {
     /// BlockedOrAdvancedSelector takes the blocked list before it searches (2AC5EC0).
     pub blocked_first: bool,

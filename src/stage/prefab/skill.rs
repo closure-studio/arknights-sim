@@ -1,4 +1,4 @@
-use super::combat::{Basic, Class, Owner, Problem, awakes};
+use super::combat::{ATK_SCALE, Basic, Class, Owner, Problem, awakes};
 use super::modes::ModeIndices;
 use super::search::{rules, search};
 use super::*;
@@ -6,7 +6,7 @@ use crate::entity::{Attribute, Flag, Operation, Rules};
 
 /// AttributeType: the blackboard key of a modifier is the name of its enum member, in any case
 /// (2740418), and its number is the panel slot.
-const ATTRIBUTES: [(Attribute, &str); 8] = [
+const ATTRIBUTES: [(Attribute, &str); 9] = [
     (Attribute::MaxHp, "max_hp"),
     (Attribute::Atk, "atk"),
     (Attribute::Def, "def"),
@@ -18,6 +18,7 @@ const ATTRIBUTES: [(Attribute, &str); 8] = [
         Attribute::HpRecoveryByMaxHp,
         "hp_recovery_per_sec_by_max_hp_ratio",
     ),
+    (Attribute::TauntLevel, "taunt_level"),
 ];
 
 /// What BasicSkill must have, whatever the class of the skill. Not listed here and below is what only
@@ -58,10 +59,8 @@ const ABILITY: &[(&str, i32)] = &[
     ("_interruptAbilityOnDetach", 0),
     ("_ignoreIfOwnerDead", 0),
     ("_forceAsDmgOrHealAbility", 0),
-    ("_waitForAttackEvent", 1),
     ("_interuptIfTargetDead", 0),
     ("_resetCdStrategy", 1),
-    ("_waitForCasting", 0),
     ("_updateLifetimeWhenSpellStart", 0),
     ("_checkBuffEarlyFinish", 0),
     ("_ignoreInfiniteBuffCooldown", 0),
@@ -111,6 +110,8 @@ pub(in crate::stage) enum SkillKind {
     Buff {
         /// `_switchToState`.
         enters_state: bool,
+        /// `_waitForCasting`.
+        lasts: bool,
         buff: Template,
         /// That of a BuffAfterAffecting.
         after: Option<Template>,
@@ -139,7 +140,7 @@ pub(in crate::stage) enum HitPrefab {
 }
 
 /// What starts the ability of an [`AttackSkill`].
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(in crate::stage) enum Start {
     /// ReplacementSkill: it takes the place of an attack, with the rules of its own trigger, if it has
     /// one.
@@ -305,6 +306,17 @@ fn buff_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<S
 
     let path = at("ActiveBuffAbility.");
     ability.flags(ABILITY).map_err(&path)?;
+    // Without the wait nothing reads the other field (303C8BC-E8).
+    let lasts = ability.flags(&[("_waitForCasting", 1)]).is_ok();
+    let waits = [
+        ("_waitForAttackEvent", i32::from(!lasts)),
+        ("_waitForCasting", i32::from(lasts)),
+    ];
+    ability.flags(&waits).map_err(&path)?;
+    if lasts && enters_state {
+        let rule = "require 0 with _waitForCasting";
+        return Err(at("CastSkill.")(("_switchToState", rule)));
+    }
     ability.unset(ABILITY_UNSET).map_err(&path)?;
     let zeroes = ability.zeroes(&["_preDelay", "_escapeTime"]);
     zeroes.map_err(&path)?;
@@ -318,6 +330,7 @@ fn buff_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<S
     });
     Ok(SkillKind::Buff {
         enters_state,
+        lasts,
         after: after.transpose()?,
         buff,
     })
@@ -446,7 +459,7 @@ fn strike_skill(
     let rules = rules(h, basic.selector, true, class, true).map_err(at(&path))?;
     Ok(SkillKind::Attack(AttackSkill {
         basic,
-        scale: "atk_scale",
+        scale: ATK_SCALE,
         buffs,
         start: Start::Cast(Some(rules)),
     }))
@@ -461,8 +474,6 @@ fn attack(
     owner: Owner,
 ) -> std::result::Result<(Basic, Vec<HitPrefab>), Broken> {
     let d = &ability.data;
-    let key = d.text("_atkScaleKey", "atk_scale", "require atk_scale");
-    key.map_err(at(name))?;
     awakes(h, ability.owner).map_err(at(name))?;
     no_prefix(d).map_err(at(name))?;
     let basic = Basic::read(h, ability, class, owner).map_err(at(name))?;
@@ -492,10 +503,15 @@ fn hit_buff(d: &Slot<'_, '_>, class: Class) -> std::result::Result<HitPrefab, Pr
     let rule = "require empty, or knockback[relative] on a MeleeAttack";
     d.text("templateKey", "empty", rule)?;
     let template = template(d, &[(0, Flag::Stunned)])?;
-    let known = [Attribute::Atk, Attribute::Def, Attribute::Res];
+    let known = [
+        Attribute::Atk,
+        Attribute::Def,
+        Attribute::Res,
+        Attribute::TauntLevel,
+    ];
     let mut changes = template.buff.modifiers.iter();
     if changes.any(|change| !known.contains(&change.attribute)) {
-        let rule = "require only changes of ATK, DEF or RES by a hit";
+        let rule = "require only changes of ATK, DEF, RES or the taunt level by a hit";
         return Err(("attributes.attributeModifiers", rule));
     }
     Ok(HitPrefab::Lasting(template))
@@ -529,7 +545,7 @@ fn attack_skill(
     let (class, scale, (basic, buffs)) = if ability.name == RANGED_ATTACK {
         let (class, name) = (Class::RangedAttack, "RangedAttack.");
         let read = attack(h, ability, class, name, Owner::Skill)?;
-        (class, "atk_scale", read)
+        (class, ATK_SCALE, read)
     } else {
         let path = at("RangedHeal.");
         let class = Class::RangedHeal;

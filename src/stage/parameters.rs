@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::cmp::Reverse;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const CHARACTERS: &str = "excel/character_table.json";
 const SKILLS: &str = "excel/skill_table.json";
@@ -930,6 +931,7 @@ pub(super) struct EnemyRow<'a> {
     pub(super) motion: Option<i32>,
     /// Whether `applyWay` has RANGED.
     pub(super) ranged: Option<bool>,
+    pub(super) tags: Option<Arc<[String]>>,
     pub(super) life_reduction: Option<i32>,
     pub(super) not_count_in_total: Option<bool>,
     pub(super) range_radius: Option<f32>,
@@ -962,6 +964,7 @@ impl<'a> EnemyRow<'a> {
             prefab_key: defined(Some(o.get("prefabKey")?), Field::string)?,
             motion: defined(o.member("motion", database)?, Field::int)?,
             ranged: defined(o.member("applyWay", database)?, ranged)?,
+            tags: defined(o.member("enemyTags", database)?, tags)?,
             life_reduction: defined(Some(o.get("lifePointReduce")?), Field::int)?,
             not_count_in_total: defined(o.member("notCountInTotal", database)?, Field::bool)?,
             range_radius: defined(Some(o.get("rangeRadius")?), fp_value)?,
@@ -991,7 +994,6 @@ impl<'a> EnemyRow<'a> {
         o.ignore(&[
             "name",
             "description",
-            "enemyTags",
             "levelType",
             "numOfExtraDrops",
             "viewRadius",
@@ -1016,6 +1018,15 @@ fn ranged(way: &Field<'_>) -> Result<bool> {
         2 | 3 => Ok(true),
         _ => Err(way.shape("NONE (0), MELEE (1), RANGED (2) or ALL (3)")),
     }
+}
+
+/// A defined null has no tag (2B7FA5C).
+fn tags(list: &Field<'_>) -> Result<Arc<[String]>> {
+    if list.value.is_null() {
+        return Ok(Arc::default());
+    }
+    let tag = |tag: Field<'_>| Ok(tag.string()?.to_owned());
+    list.indexed()?.map(tag).collect()
 }
 
 fn defined<'a, T>(f: Option<Field<'a>>, read: fn(&Field<'a>) -> Result<T>) -> Result<Option<T>> {

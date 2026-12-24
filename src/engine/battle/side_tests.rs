@@ -1,6 +1,6 @@
-use super::buff_tests::flagged;
+use super::buff_tests::{buff, flagged};
 use super::*;
-use crate::engine::{Flag, InstanceId, Panel};
+use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, Panel};
 use crate::entity::{
     BattleSide, Character, Limit, Order, Preference, Reach, Rules, Selector, TargetSide, TriggerId,
 };
@@ -710,6 +710,19 @@ fn operators_built_in_one_frame_count_up() {
     let ids = battle.game().unwrap().deployed();
     let hatred: Vec<_> = ids.map(|id| battle.character(id).hatred()).collect();
     assert_eq!(hatred[1] - hatred[0], Fp::from(1));
+}
+
+/// Character.UpdateHatred reads the count of the running frame again, which starts with 0.
+#[test]
+fn a_change_of_the_taunt_level_counts_the_operators_of_its_own_frame() {
+    let (mut b, [first, _], _) = four();
+    let time = b.character(first).built_at * Fp::from(1000);
+    assert_eq!(b.character(first).hatred(), Fp::from(1) + time);
+    let taunt = buff("taunt", &[(Attribute::TauntLevel, Op::Addition, 1.)]);
+    let own = b.add_buff(first, None, taunt).unwrap();
+    assert_eq!(b.character(first).hatred(), Fp::from(300_000_000) + time);
+    b.remove_buff(own);
+    assert_eq!(b.character(first).hatred(), time);
 }
 
 #[test]

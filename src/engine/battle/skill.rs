@@ -1,6 +1,6 @@
 use super::BattleController;
 use super::attack::{Aim, End};
-use crate::engine::{InstanceId, ObjectPtr, Routine, Step};
+use crate::engine::{Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp};
 use crate::entity::{AbilityId, BuffCasting, Casting, Character, Effect, Replacement, Skill};
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -181,7 +181,9 @@ impl BattleController {
         true
     }
 
-    /// ActiveBuffAbility waits for one update before and one after (303C8E8, 303CB4C).
+    /// ActiveBuffAbility waits for one update before and one after (303C8E8, 303CB4C). With
+    /// `_waitForCasting` a wait of no time comes before, which is as long, and what is left of the
+    /// lifetime after (303C8C8, 306EF44, 303CB90, 306E1AC).
     fn start_buff_cast(&mut self, id: InstanceId) {
         #[derive(Clone, Copy)]
         enum Phase {
@@ -199,10 +201,14 @@ impl BattleController {
                 }
                 Phase::Spell => {
                     phase = Phase::Finish;
-                    let config = &battle.buff_cast(id).config;
-                    let (buff, mode) = (config.buff.clone(), config.mode);
+                    let cast = battle.buff_cast(id);
+                    let (buff, mode) = (cast.config.buff.clone(), cast.config.mode);
+                    let lifetime = buff.lifetime.filter(|_| cast.lasts);
                     battle.start_buff(id, Some(id), buff, mode.map(Effect::Mode));
-                    Step::Yield
+                    // The spell comes in the frame of the cast, so all of it is left.
+                    lifetime.map_or(Step::Yield, |time| {
+                        Step::Child(wait_for_fixed_seconds_fp(time))
+                    })
                 }
                 Phase::Finish => {
                     battle.end_skill(id, End::Normal);
@@ -244,12 +250,19 @@ impl BattleController {
         // OnAbilityFinish 2768A28.
         self.finish_buffs(id);
         self.leave_skill(id, reason);
-        let effect = self.buff_cast(id).effect.raw_value();
+        let half_frame = Fp::from_raw(self.delta_play_time_fp().raw_value() / 2);
+        let cast = self.buff_cast(id);
+        let before = cast.effect;
+        // Its duration and its cooldown are both the lifetime (306E2D8, HALF_FRAME).
+        if before.below(half_frame) {
+            cast.effect = Fp::from(0);
+        }
+        let after = cast.effect;
         self.record(Event::CastEnd {
             uid: self.instance_uid(id),
             reason: reason as i32,
-            before: effect,
-            after: effect,
+            before: before.raw_value(),
+            after: after.raw_value(),
         });
     }
 }

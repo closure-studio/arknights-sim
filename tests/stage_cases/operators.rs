@@ -745,7 +745,7 @@ fn a_selector_or_trigger_field_without_a_model_is_refused_by_name() {
         (SPOT, BLOCKED, "_limitedMaxTargetNumToBlockedCnt", json!(1)),
         (SPOT, BLOCKED, "_allowZeroBlockCntLimit", json!(1)),
         (SPOT, BOX, "_useBlackboardRangeId", json!(1)),
-        (RANG, SECONDARY, "_secondaryFilter", json!(2)),
+        (RANG, SECONDARY, "_secondaryFilter", json!(3)),
         (
             RANG,
             SECONDARY,

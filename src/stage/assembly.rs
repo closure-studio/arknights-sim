@@ -5,9 +5,9 @@ use super::parameters::{
 };
 use super::prefab::{Ability, PrefabData, SkillPrefab, Talent, UnitAbility, UnitMode};
 use super::read::{Result, unsupported};
-use super::skill::Hits;
+use super::skill::Beside;
 use super::{GameData, LoadError, Member, SkillConfig};
-use crate::engine::{Buff, Fp};
+use crate::engine::Fp;
 use std::sync::Arc;
 
 /// A true value removes an enemy talent (2B8BB24).
@@ -178,15 +178,13 @@ impl Parameters {
 }
 
 impl<'a> Assembly<'a> {
-    /// With `part`, that of the module which adds a talent. Also returns what the skill gives beside
-    /// its cast: the buff that BuffAfterAffecting puts on the unit after the effect of each cast, and
-    /// those of its hits.
+    /// With `part`, that of the module which adds a talent.
     pub(super) fn member(
         prefabs: &'a PrefabData,
         m: &Member,
         p: MemberParameters,
         part: Option<&PartPrefab>,
-    ) -> (Self, (Option<Buff>, Hits)) {
+    ) -> (Self, Beside) {
         let mut unresolved = Vec::new();
         let added = prefabs.module_talent(part);
         let added = added.map_err(|error| unresolved.push(error)).ok().flatten();
@@ -258,15 +256,13 @@ impl<'a> Assembly<'a> {
         });
         let config = config.transpose().map_err(|e| unresolved.push(e));
         let config = config.unwrap_or(None);
-        let (skill, after, hits) = config.map_or_else(Default::default, |(skill, after, hits)| {
-            (Some(skill), after, hits)
-        });
+        let (skill, beside) = config.unzip();
         let parameters = Parameters::Member(Box::new(p));
         let unit = Self {
             skill,
             ..Self::new(prefabs, &m.character, parameters, added, unresolved)
         };
-        (unit, (after, hits))
+        (unit, beside.unwrap_or_default())
     }
 
     fn enemy(prefabs: &'a PrefabData, p: EnemyParameters) -> Self {
