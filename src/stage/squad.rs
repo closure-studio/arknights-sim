@@ -9,7 +9,7 @@ use super::skill::Hits;
 use super::talent::{ActiveTalent, Passive, Talents, Templates};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
 use crate::engine::{Fp, Panel};
-use crate::entity::{Buff, BuffCasting, Casting, Combat, Reach, Skill};
+use crate::entity::{Buff, BuffCasting, Casting, Combat, Lists, Reach, Skill};
 use serde_json::Value;
 use std::path::Path;
 
@@ -210,13 +210,13 @@ fn executes(m: &Member, combat: &Combat, mode: usize, user: &str, file: &Path) -
     Err(m.reject(file, &field, "require a mode that a run executes"))
 }
 
-/// `cast` as the member casts it in a battle, with the buff that comes `after` it and those of its
-/// `hits`: its mode is one of `combat`, to which its attack is added. `reach` finds the range of the
-/// member without a range of its own.
+/// `cast` as the member casts it in a battle, with the nodes of its own buff, the buff that comes
+/// `after` it and those of its `hits`: its mode is one of `combat`, to which its attack is added.
+/// `reach` finds the range of the member without a range of its own.
 fn casting(
     m: &Member,
     cast: SkillCast,
-    (after, hits): (Option<Buff>, Hits),
+    (lists, (after, hits)): (Lists, (Option<Buff>, Hits)),
     p: &PrefabData,
     reach: impl Fn(Option<&str>) -> Result<Reach>,
     combat: &mut Combat,
@@ -227,7 +227,9 @@ fn casting(
             if let Some(mode) = config.mode {
                 executes(m, combat, mode, "skill", file)?;
             }
-            Ok(Casting::Buff(Box::new(BuffCasting::new(config, after))))
+            Ok(Casting::Buff(Box::new(BuffCasting::new(
+                config, lists, after,
+            ))))
         }
         SkillCast::Attack {
             prefab,
@@ -276,7 +278,7 @@ fn operator(
         .range_id
         .ok_or_else(|| fail("rangeId", "require a range key"))?;
     let prefabs = row.prefabs;
-    let (mut unit, given) = Assembly::member(p, m, row.parameters, prefabs.talent.as_ref());
+    let (mut unit, mut given) = Assembly::member(p, m, row.parameters, prefabs.talent.as_ref());
     unit.unresolved.drain(..).try_for_each(Err)?;
     if m.favor < 0 {
         return Err(fail("favor", "require nonnegative trust points"));
@@ -304,13 +306,21 @@ fn operator(
         |mode, _: &_| check_slots(m, &unit.modes, mode, file),
     )?;
     let reached = |id: &str| reach(Some(id));
-    let talents = Talents::read(p, m, (&unit, &given, &prefabs), reached, templates, file)?;
+    let talents = Talents::read(
+        p,
+        m,
+        (&unit, &mut given, &prefabs),
+        reached,
+        templates,
+        file,
+    )?;
     executes(m, &combat, talents.default_mode, "default", file)?;
     combat.default_mode = talents.default_mode;
     let mut panel = panel(a);
     let skill = unit.skill.map(|SkillConfig { sp, cast }| {
         let slot = Panel::SP_RECOVERY_PER_SEC;
         panel.0[slot] = Panel::clamp(slot, sp.rate()).raw_value();
+        let given = (talents.cast, given);
         let cast = casting(m, cast, given, p, reach, &mut combat, file)?;
         Ok(Skill::new(sp, cast, &panel))
     });

@@ -1,6 +1,6 @@
 use super::BattleController;
 use crate::engine::{Buff, Fp, InstanceId, ObjectPtr, Panel};
-use crate::entity::{Cancel, Change, Effect, Endure, Lists, Reach, Unit};
+use crate::entity::{BuffEvent, Change, Lists, Reach, Unit};
 use crate::stage::{ActiveTalent, Among, Aura, Passive, Run};
 use crate::trace::{Event, token};
 use std::fmt;
@@ -90,7 +90,7 @@ impl BattleController {
             let key = buff.key;
             return Err(BuffError { key, field, rule });
         }
-        let uid = self.start_buff(target, source, buff, None);
+        let uid = self.start_buff(target, source, buff, Lists::default());
         Ok(BuffId { target, uid })
     }
 
@@ -282,58 +282,35 @@ impl BattleController {
         }
     }
 
-    /// BuffContainer.NewBuff 274D45C. The buff can hold a mode, one that a run executes: its start
-    /// switches to it before its modifiers count (274D708, 274D7A4), and its finish back. Like any
-    /// `target` that is still an object, an enemy that has died takes it, for the shots it has left.
+    /// [`Self::new_buff`] for one with these nodes that shares its key.
     pub(super) fn start_buff(
         &mut self,
         target: InstanceId,
         source: Option<InstanceId>,
         buff: Buff,
-        effect: Option<Effect>,
+        lists: Lists,
     ) -> u32 {
         let passive = Passive {
             buff,
-            effect,
-            lists: Lists::default(),
+            lists,
             grouped: true,
         };
         self.new_buff(target, source, passive)
     }
 
-    /// BuffContainer.OnPostTrySetHpZero 276BDF4 for the buff `by` of `id`, which has kept the unit
-    /// alive: `next` starts with a heal by the maximum so far (3260210), then its modifiers count, and
-    /// `by` ends (94-p56c #1597955-77).
-    ///
-    /// `_skipModifierEvent` takes the heal past every event of ApplyModifier (27AA080-90): HEAL_FREE
-    /// does not cancel it, and no buff finishes for it. The two events that remain, 275F0A8 and
-    /// 275F9B0, finish some only after an action, which none has. NewBuff finds none to finish: they
-    /// have done so before the HP was written, in the event of the hit (27AA09C) or in
-    /// [`Self::retouch`].
-    pub(super) fn endure(&mut self, id: InstanceId, by: u32, next: &Endure) {
-        let unit = self.unit(id);
-        let (before, heal) = (unit.hp, unit.max_hp() * next.heal);
-        let cancelled = heal.near(Fp::from(0)).then_some(Cancel::None);
-        self.apply(Some(id), id, before, (heal, heal), cancelled);
-        let passive = Passive {
-            buff: Buff::clone(&next.buff),
-            effect: None,
-            lists: Lists::default(),
-            grouped: false,
-        };
-        self.new_buff(id, Some(id), passive);
-        self.end_buff_if(id, |active, _| active == by);
-        self.finish_buffs(id);
-    }
-
-    /// What NewBuff does before the start of any buff, also of one that does not outlast it: others
-    /// finish (274D540), which can bring the talents of a mode, and only then it is allocated
-    /// (274D5F4-608). Returns its UID.
-    pub(super) fn make_buff(&mut self, target: InstanceId) -> u32 {
+    /// What NewBuff does before it lists a buff: others finish (274D540), which can bring the talents
+    /// of a mode, and only then it is allocated (274D5F4-608). Returns its UID.
+    fn make_buff(&mut self, target: InstanceId) -> u32 {
         self.finish_buffs(target);
         self.next_buff()
     }
 
+    /// BuffContainer.NewBuff 274D45C: the start of the buff runs (274D708) before its modifiers count
+    /// (274D7A4). Like any `target` that is still an object, an enemy that has died takes it, for the
+    /// shots it has left, but without a start (274D6F8).
+    ///
+    /// One that is gone after its start, as a push always is, has a UID and no row (274D730, 2744184;
+    /// 92-p56a battle 0, seq 125368-125384).
     pub(super) fn new_buff(
         &mut self,
         target: InstanceId,
@@ -341,12 +318,15 @@ impl BattleController {
         passive: Passive,
     ) -> u32 {
         let uid = self.make_buff(target);
-        if let Some(Effect::Mode(mode)) = passive.effect {
-            self.hold_mode(target, mode);
-        }
         let on = self.buff_on(target, uid, source, passive.buff.key.clone());
-        let change = self.unit_mut(target).buffs.add(uid, passive);
-        self.retouch(target, change, Some(on));
+        let lists = passive.lists.clone();
+        self.unit_mut(target).buffs.list(uid, passive);
+        if self.on_field(target) {
+            self.run_own(BuffEvent::Start, &lists, (target, uid), source);
+        }
+        if let Some(change) = self.unit_mut(target).buffs.started(uid) {
+            self.retouch(target, change, Some(on));
+        }
         uid
     }
 
@@ -375,17 +355,17 @@ impl BattleController {
                 continue;
             };
             let lethal = self.unit(id).has_hp() && hp.at_most(Fp::from(0));
+            let consumer = self.attempt(id, hp);
             if lethal {
-                self.finish_buffs(id);
                 before = self.unit(id).hp;
             }
-            self.unit_mut(id).set_hp(hp);
+            self.unit_mut(id).set_hp(hp, consumer.is_some());
             if lethal {
                 self.record_recovery(id, before);
                 if self.unit(id).hp == Fp::from(0) {
                     on.take().into_iter().for_each(|on| self.record(on));
                 }
-                self.settle_zero(id, None);
+                self.settle_zero(id, None, consumer);
                 if !self.on_field(id) {
                     return;
                 }
@@ -398,13 +378,6 @@ impl BattleController {
             self.finish_buffs(id);
         }
         on.into_iter().for_each(|on| self.record(on));
-    }
-
-    /// The action SwitchMode (31D7184) of the template switch_mode.
-    fn hold_mode(&mut self, id: InstanceId, mode: usize) {
-        if self.unit(id).other_mode(mode).is_some() {
-            self.change_mode(id, mode);
-        }
     }
 
     /// Takes one buff off its unit. Returns whether it was still there. As the end of any buff, this
@@ -436,7 +409,7 @@ impl BattleController {
     }
 
     /// Buff.MarkFinish 274199C for the first buff that has not ended and that `is` accepts.
-    fn end_buff_if(&mut self, id: InstanceId, is: impl Fn(u32, &Buff) -> bool) -> bool {
+    pub(super) fn end_buff_if(&mut self, id: InstanceId, is: impl Fn(u32, &Buff) -> bool) -> bool {
         let Some(ending) = self.unit_mut(id).buffs.end(is) else {
             return false;
         };
@@ -481,9 +454,7 @@ impl BattleController {
             let Some(finished) = self.unit_mut(id).buffs.finish(buff) else {
                 continue;
             };
-            if finished.holds_mode {
-                self.hold_mode(id, self.unit(id).default_mode);
-            }
+            self.run_own(BuffEvent::Finish, &finished.lists, (id, buff), Some(id));
             self.retouch(id, finished.change, None);
         }
     }
@@ -497,12 +468,10 @@ impl BattleController {
     /// ends in its turn and never acts.
     pub(super) fn clear_buffs(&mut self, id: InstanceId) {
         for buff in self.unit_mut(id).clear_buffs() {
-            if !buff.ending {
+            if buff.lasting {
                 self.record_buff_off(id, buff.uid);
             }
-            if buff.held_mode {
-                self.hold_mode(id, self.unit(id).default_mode);
-            }
+            self.run_own(BuffEvent::Finish, &buff.lists, (id, buff.uid), Some(id));
         }
         self.unit_mut(id).clear_buffs();
         self.detach_talents(id, false);

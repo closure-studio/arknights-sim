@@ -1,9 +1,9 @@
 use super::blackboard::{Blackboard, BlackboardValue};
 use super::parameters::{SkillParameters, SkillType};
 use super::prefab::{
-    AttackSkill, Broken, Change, HitPrefab, PrefabData, SkillKind, Start, Template,
+    AttackSkill, Broken, Change, HitPrefab, PUSH, PrefabData, SkillKind, Start, Template,
 };
-use super::talent::Passive;
+use super::talent::{EMPTY, Passive};
 use crate::engine::Fp;
 use crate::entity::{Buff, HitBuff, Lists, Modifier};
 
@@ -92,8 +92,9 @@ const OVERRIDES: [&str; 3] = [
 
 type Result<T> = std::result::Result<T, Broken>;
 
-/// What each hit of a skill puts on its target, in this order, with its `independentCharacterSource`.
-pub(super) type Hits = Vec<(HitBuff, String, bool)>;
+/// What each hit of a skill puts on its target, in this order, with its template, whose nodes are still
+/// to be read, and its `independentCharacterSource`.
+pub(super) type Hits = Vec<(HitBuff, &'static str, bool)>;
 
 fn require(passes: bool, field: &str, rule: &'static str) -> Result<()> {
     passes.then_some(()).ok_or_else(|| (field.into(), rule))
@@ -174,22 +175,31 @@ impl SkillConfig {
                 SkillKind::Attack(attack) => {
                     let cast = SkillCast::attack(skill, key, attack)?;
                     let hit = |hit: &HitPrefab| {
-                        let (hit, data) = match hit {
-                            HitPrefab::Push(data) => (HitBuff::Push(force(board)?), data),
-                            HitPrefab::Lasting(template) => {
-                                let hit = HitBuff::Lasting {
-                                    passive: Passive {
-                                        buff: template.with(board)?,
-                                        effect: None,
-                                        lists: Lists::default(),
-                                        grouped: true,
-                                    },
-                                    attached: false,
+                        let (buff, template, data) = match hit {
+                            HitPrefab::Push(data) => {
+                                force(board)?;
+                                let buff = Buff {
+                                    key: data.key.clone(),
+                                    lifetime: Some(Fp::from(0)),
+                                    modifiers: Vec::new(),
+                                    flags: Vec::new(),
                                 };
-                                (hit, &template.buff)
+                                (buff, PUSH, data)
+                            }
+                            HitPrefab::Lasting(template) => {
+                                (template.with(board)?, EMPTY, &template.buff)
                             }
                         };
-                        Ok((hit, data.key.clone(), data.independent))
+                        let passive = Passive {
+                            buff,
+                            lists: Lists::default(),
+                            grouped: true,
+                        };
+                        let hit = HitBuff {
+                            passive,
+                            attached: false,
+                        };
+                        Ok((hit, template, data.independent))
                     };
                     hits = attack.buffs.iter().map(hit).collect::<Result<_>>()?;
                     cast
@@ -223,7 +233,7 @@ impl Template {
 const FORCE: &str = "force";
 
 /// The level of a push: none without an entry.
-fn force(board: &Blackboard) -> Result<i32> {
+pub(super) fn force(board: &Blackboard) -> Result<i32> {
     let level = number(board, FORCE, 0.)?;
     let force = level.as_float() as i32;
     let whole = Fp::from(force) == level;

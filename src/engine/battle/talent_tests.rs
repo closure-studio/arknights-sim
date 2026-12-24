@@ -4,7 +4,7 @@ use super::buff_tests::{buff, flagged, run_for, stunning};
 use super::side_tests::{DATA, advance_until, start};
 use super::*;
 use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, TickEvent};
-use crate::entity::{BUFF, BuffEvent, DamageType, Effect, Endure, Lists, Node, SourceType};
+use crate::entity::{BUFF, BuffEvent, DamageType, Lists, Node, Receiver, SourceType};
 use crate::stage::{GridPosition, Input, Member, Module, Operation, Passive};
 use crate::trace::{Event, Record};
 use std::collections::{BTreeMap, BTreeSet};
@@ -141,10 +141,40 @@ fn the_heals_of_spot_give_the_hits_and_draws_of_the_capture() {
 fn passive(key: &str, event: BuffEvent, nodes: Vec<Node>) -> Passive {
     Passive {
         buff: buff(key, &[]),
-        effect: None,
         lists: Arc::new([(event, nodes)].into()),
         grouped: true,
     }
+}
+
+/// The nodes of the template switch_mode.
+fn holding(mode: usize) -> Lists {
+    let start = vec![Node::SwitchMode(Some(mode))];
+    let finish = vec![Node::SwitchMode(None)];
+    Arc::new([(BuffEvent::Start, start), (BuffEvent::Finish, finish)].into())
+}
+
+/// Those of gyuki_e_muso, for a next buff without modifiers whose start has these nodes.
+fn outliving(next: &str, start: Vec<Node>) -> Lists {
+    let next = Passive {
+        grouped: false,
+        ..passive(next, BuffEvent::Start, start)
+    };
+    let post = vec![
+        Node::IsConsumerOfTrySetHpZeroModifier,
+        Node::CreateBuff(Receiver::BuffOwner, next),
+        Node::FinishBuff,
+    ];
+    let before = vec![Node::ConsumeTrySetHpZeroModifier];
+    let lists = [
+        (BuffEvent::BeforeTrySetHpZero, before),
+        (BuffEvent::PostTrySetHpZero, post),
+    ];
+    Arc::new(lists.into())
+}
+
+/// The same with a heal of this share of the maximum.
+fn reborn(heal: i32, next: &str) -> Lists {
+    outliving(next, vec![Node::HealViaMaxHpRatio(Fp::from(heal))])
 }
 
 /// The nodes of the buffs of `id` that act and have any.
@@ -475,7 +505,7 @@ fn an_aura_enters_an_invincible_ally() {
 fn the_finish_before_a_new_buff_numbers_its_buffs_first() {
     let (mut b, croissant, _) = neighbours();
     let mode = buff("mode", &[]);
-    b.start_buff(croissant, None, mode, Some(Effect::Mode(1)));
+    b.start_buff(croissant, None, mode, holding(1));
     assert!(b.remove_buff_by_key(croissant, "mode"));
     let started = started(&mut b, |b| {
         b.add_buff(croissant, None, buff("probe", &[])).unwrap();
@@ -488,19 +518,11 @@ fn the_finish_before_a_new_buff_numbers_its_buffs_first() {
 fn end_of_a_mode(kept: bool) -> (BattleController, InstanceId, Vec<String>) {
     let (mut b, croissant, _) = neighbours();
     if kept {
-        let next = Endure {
-            heal: Fp::from(1),
-            buff: Arc::new(buff("next", &[])),
-        };
-        b.start_buff(
-            croissant,
-            None,
-            buff("kept", &[]),
-            Some(Effect::Endure(next)),
-        );
+        let kept = reborn(1, "next");
+        b.start_buff(croissant, None, buff("kept", &[]), kept);
     }
     let larger = buff("mode", &[(Attribute::MaxHp, Op::Multiplier, 99.)]);
-    b.start_buff(croissant, None, larger, Some(Effect::Mode(1)));
+    b.start_buff(croissant, None, larger, holding(1));
     b.unit_mut(croissant).hp = Fp::from_raw(50000);
     let from = b.trace().unwrap().len();
     assert!(b.remove_buff_by_key(croissant, "mode"));
@@ -566,16 +588,8 @@ fn a_mode_goes_back_only_with_the_buffs_of_a_unit_that_its_end_kills() {
 #[test]
 fn the_ended_buffs_finish_before_the_attempt_writes_the_hp() {
     let (mut b, croissant, _) = neighbours();
-    let next = Endure {
-        heal: Fp::from(0),
-        buff: Arc::new(buff("next", &[])),
-    };
-    b.start_buff(
-        croissant,
-        None,
-        buff("kept", &[]),
-        Some(Effect::Endure(next)),
-    );
+    let kept = reborn(0, "next");
+    b.start_buff(croissant, None, buff("kept", &[]), kept);
     let larger = |key| buff(key, &[(Attribute::MaxHp, Op::Addition, 1e9)]);
     b.add_buff(croissant, None, larger("first")).unwrap();
     b.add_buff(croissant, None, larger("second")).unwrap();
@@ -635,8 +649,8 @@ fn the_next_buff_of_a_key_acts_until_the_removal_reaches_it() {
     b.unit_mut(croissant).hp = max;
     let twice = buff("one", &[(Attribute::MaxHp, Op::Multiplier, 1.)]);
     let half = buff("one", &[(Attribute::MaxHp, Op::Multiplier, -0.5)]);
-    b.start_buff(croissant, None, twice, None);
-    b.start_buff(croissant, None, half, None);
+    b.start_buff(croissant, None, twice, Lists::default());
+    b.start_buff(croissant, None, half, Lists::default());
     let first = b.unit(croissant).buffs.uids();
     let [.., first, second] = first[..] else {
         panic!("{first:?}")
@@ -660,19 +674,11 @@ fn the_next_buff_of_a_key_acts_until_the_removal_reaches_it() {
 #[test]
 fn a_removal_by_key_leaves_a_buff_that_comes_in_it() {
     let (mut b, croissant, _) = neighbours();
-    let next = Endure {
-        heal: Fp::from(1),
-        buff: Arc::new(buff("one", &[])),
-    };
-    b.start_buff(
-        croissant,
-        None,
-        buff("kept", &[]),
-        Some(Effect::Endure(next)),
-    );
+    let kept = reborn(1, "one");
+    b.start_buff(croissant, None, buff("kept", &[]), kept);
     let larger = buff("one", &[(Attribute::MaxHp, Op::Addition, 1e9)]);
-    b.start_buff(croissant, None, larger, None);
-    b.start_buff(croissant, None, buff("one", &[]), None);
+    b.start_buff(croissant, None, larger, Lists::default());
+    b.start_buff(croissant, None, buff("one", &[]), Lists::default());
     let uids = b.unit(croissant).buffs.uids();
     b.unit_mut(croissant).hp = Fp::from_raw(50000);
     assert!(b.remove_buff_by_key(croissant, "one"));
@@ -685,8 +691,8 @@ fn a_removal_by_key_leaves_a_buff_that_comes_in_it() {
 fn a_unit_can_die_in_a_removal_by_key() {
     let (mut b, croissant, _) = neighbours();
     let larger = buff("one", &[(Attribute::MaxHp, Op::Addition, 1e9)]);
-    b.start_buff(croissant, None, larger, None);
-    b.start_buff(croissant, None, buff("one", &[]), None);
+    b.start_buff(croissant, None, larger, Lists::default());
+    b.start_buff(croissant, None, buff("one", &[]), Lists::default());
     let uids = b.unit(croissant).buffs.uids();
     let [talent, first, second] = uids[..] else {
         panic!("{uids:?}")
@@ -717,8 +723,8 @@ fn a_flag_that_takes_over_finishes_the_buff_before_it() {
             lifetime: Some(b.delta_play_time_fp()),
             ..next.clone()
         };
-        b.start_buff(croissant, None, first, None);
-        b.start_buff(croissant, None, next, None);
+        b.start_buff(croissant, None, first, Lists::default());
+        b.start_buff(croissant, None, next, Lists::default());
         b.tick_buffs(croissant);
         assert_eq!(b.unit(croissant).buffs.keyed("stun").len(), 1);
         assert_eq!(b.unit(croissant).buffs.sweep().is_empty(), flagged);
@@ -734,16 +740,8 @@ fn a_flag_that_takes_over_finishes_the_buff_before_it() {
 #[test]
 fn a_death_within_the_walk_over_the_buffs_ends_none_that_came_in_it() {
     let (mut b, croissant, _) = neighbours();
-    let next = Endure {
-        heal: Fp::from(0),
-        buff: Arc::new(buff("next", &[])),
-    };
-    b.start_buff(
-        croissant,
-        None,
-        buff("kept", &[]),
-        Some(Effect::Endure(next)),
-    );
+    let kept = reborn(0, "next");
+    b.start_buff(croissant, None, buff("kept", &[]), kept);
     for key in ["first", "second"] {
         let larger = Buff {
             lifetime: Some(Fp::from(1)),
@@ -1015,7 +1013,10 @@ fn a_list_of_nodes_runs_by_the_rules_of_run_actions() {
         probability: Fp::from_float(1.1e-5),
     };
     let cost = || Node::ModifyCost(1);
-    let create = || Node::CreateBuff(passive("new", BuffEvent::TakeDamage, vec![]));
+    let create = || {
+        let new = passive("new", BuffEvent::TakeDamage, vec![]);
+        Node::CreateBuff(Receiver::HitSource, new)
+    };
     let run = |nodes: &[Node], source: SourceType| {
         let mut b = battle.clone();
         let from = b.trace().unwrap().len();
@@ -1026,7 +1027,9 @@ fn a_list_of_nodes_runs_by_the_rules_of_run_actions() {
             cancelled: None,
         };
         let mut snapshot = Snapshot {
+            buff: 0,
             owner: croissant,
+            source: Some(croissant),
             target: croissant,
             operand: Operand::Hit(&mut hit),
         };
@@ -1106,11 +1109,14 @@ fn a_buff_that_ends_in_a_walk_does_not_hear_of_its_event() {
     for (mode, draws) in [(0, 1), (1, 0)] {
         let (mut b, croissant, _) = neighbours();
         let mut switch = passive("mode", BuffEvent::TakeDamage, vec![]);
-        switch.effect = Some(Effect::Mode(mode));
-        let switch = vec![Node::CreateBuff(switch)];
+        switch.lists = holding(mode);
+        let switch = vec![Node::CreateBuff(Receiver::HitSource, switch)];
         let switch = passive("first", BuffEvent::TakeDamage, switch);
-        // Before that of her talent.
-        b.unit_mut(croissant).mount(0, switch);
+        b.new_buff(croissant, None, switch);
+        // That of her talent comes again, after it.
+        for mode in [1, 0] {
+            assert!(b.switch_mode(croissant, mode).unwrap());
+        }
         let from = b.trace().unwrap().len();
         b.settle(
             Some(croissant),
@@ -1140,7 +1146,7 @@ fn the_ended_buffs_finish_after_the_walk_over_the_buffs_of_the_attacker() {
     let mut b = start(run);
     advance_until(&mut b, |b| b.fixed_frame_cnt() == 700);
     let croissant = b.operators().next().unwrap().0;
-    b.start_buff(croissant, None, buff("mode", &[]), Some(Effect::Mode(1)));
+    b.start_buff(croissant, None, buff("mode", &[]), holding(1));
     assert!(b.remove_buff_by_key(croissant, "mode"));
     for expected in [100, 200] {
         let (atk, scale) = (Fp::from(100), Fp::from(1));
@@ -1148,4 +1154,177 @@ fn the_ended_buffs_finish_after_the_walk_over_the_buffs_of_the_attacker() {
         let atk = b.final_atk(Some(croissant), croissant, atk, scale, damage);
         assert_eq!(atk, Fp::from(expected));
     }
+}
+
+fn create(key: &str) -> Node {
+    let new = passive(key, BuffEvent::Start, vec![]);
+    Node::CreateBuff(Receiver::BuffOwner, new)
+}
+
+/// What `atk` of nobody, which kills, does to the buffs and the HP of `id`.
+fn lethal(b: &mut BattleController, id: InstanceId) -> Vec<String> {
+    changes(b, id, |b| {
+        b.settle(None, id, Fp::from(99999), DamageType::Arts);
+    })
+}
+
+/// The consumer of an attempt is the buff whose node has cancelled it (276BB90-A0). The walk goes on,
+/// but a later one finds nothing to consume (3279924), and afterwards it is not the consumer (3279750).
+#[test]
+fn of_two_buffs_that_can_consume_an_attempt_the_first_does() {
+    let (mut b, croissant, _) = neighbours();
+    let one = b.start_buff(croissant, None, buff("one", &[]), reborn(1, "next one"));
+    let two = b.start_buff(croissant, None, buff("two", &[]), reborn(1, "next two"));
+    let max = b.unit(croissant).max_hp();
+    for (uid, next) in [(one, "next one"), (two, "next two")] {
+        assert_eq!(
+            lethal(&mut b, croissant),
+            [format!("on {next}"), format!("off {uid}")]
+        );
+        assert_eq!(b.unit(croissant).hp, max);
+    }
+    assert_eq!(lethal(&mut b, croissant)[0], "zero");
+}
+
+/// HealViaMaxHpRatio returns what ApplyModifier does: false for a heal of nothing (27AA044), and then
+/// the nodes after it do not run. HEAL_FREE does not matter to it.
+#[test]
+fn a_start_goes_on_after_a_heal_of_something_only() {
+    for (heal, free, rows) in [
+        (0, false, &["on next"][..]),
+        (1, false, &["on a", "on b", "on next"]),
+        (1, true, &["on a", "on b", "on next"]),
+    ] {
+        let (mut b, croissant, _) = neighbours();
+        if free {
+            b.add_buff(croissant, None, flagged("free", Flag::HealFree))
+                .unwrap();
+        }
+        let heal = Node::HealViaMaxHpRatio(Fp::from(heal));
+        let lists = outliving("next", vec![heal, create("a"), create("b")]);
+        let kept = b.start_buff(croissant, None, buff("kept", &[]), lists);
+        let mut expected: Vec<_> = rows.iter().map(|&row| row.to_owned()).collect();
+        expected.push(format!("off {kept}"));
+        assert_eq!(lethal(&mut b, croissant), expected);
+    }
+}
+
+/// NewBuff lists a buff and gives it its UID before its start, and returns after it (274D608-274D7BC).
+#[test]
+fn a_buff_comes_after_those_that_its_start_brings_but_is_numbered_before_them() {
+    let (mut b, croissant, _) = neighbours();
+    let outer = passive("outer", BuffEvent::Start, vec![create("a"), create("b")]);
+    let mut first = 0;
+    let started = started(&mut b, |b| first = b.new_buff(croissant, None, outer));
+    let rows = [(first + 1, "a"), (first + 2, "b"), (first, "outer")];
+    assert_eq!(started, rows.map(|(uid, key)| (uid, key.to_owned())));
+    let uids = b.unit(croissant).buffs.uids();
+    assert_eq!(uids[uids.len() - 3..], [first, first + 1, first + 2]);
+}
+
+/// The buff that averts the end of its unit creates one that lowers the maximum so far that the HP are
+/// gone again. It has not ended by then (FinishBuff comes after), so it consumes this attempt too and
+/// creates another, whose maximum changes nothing more. No buff ends twice.
+#[test]
+fn a_buff_consumes_the_attempt_that_its_own_next_buff_brings() {
+    let (mut b, croissant, _) = neighbours();
+    let larger = buff("larger", &[(Attribute::MaxHp, Op::Addition, 1e9)]);
+    b.add_buff(croissant, None, larger).unwrap();
+    let mut next = passive("next", BuffEvent::Start, vec![]);
+    next.grouped = false;
+    next.buff = buff("next", &[(Attribute::MaxHp, Op::FinalScaler, 1e-9)]);
+    let mut lists = BTreeMap::clone(&reborn(0, ""));
+    let post = lists.get_mut(&BuffEvent::PostTrySetHpZero).unwrap();
+    post[1] = Node::CreateBuff(Receiver::BuffOwner, next);
+    let kept = b.start_buff(croissant, None, buff("kept", &[]), Arc::new(lists));
+    b.unit_mut(croissant).hp = Fp::from(1);
+    let rows = lethal(&mut b, croissant);
+    let expected = ["on next".into(), format!("off {kept}"), "on next".into()];
+    assert_eq!(rows, expected);
+    assert_eq!(b.unit(croissant).hp, Fp::from(1));
+    assert_eq!(lethal(&mut b, croissant)[0], "zero");
+}
+
+/// A buff that is still in its start when its unit dies has no row, and neither has its end: NewBuff
+/// returns none (274D72C-BC).
+#[test]
+fn a_unit_can_die_in_the_start_of_a_buff() {
+    let (mut b, croissant, _) = neighbours();
+    let larger = buff("larger", &[(Attribute::MaxHp, Op::Addition, 1e9)]);
+    b.add_buff(croissant, None, larger).unwrap();
+    b.unit_mut(croissant).hp = Fp::from(1);
+    let mut lower = passive("lower", BuffEvent::Start, vec![]);
+    lower.buff = buff("lower", &[(Attribute::MaxHp, Op::FinalScaler, 1e-9)]);
+    let lower = Node::CreateBuff(Receiver::BuffOwner, lower);
+    let heal = Node::HealViaMaxHpRatio(Fp::from(1));
+    let outer = passive("outer", BuffEvent::Start, vec![lower, heal]);
+    let mut uid = 0;
+    let rows = changes(&mut b, croissant, |b| {
+        uid = b.new_buff(croissant, None, outer)
+    });
+    assert_eq!(rows[..3], ["hp 0", "on lower", "zero"]);
+    assert!(rows.contains(&format!("off {}", uid + 1)));
+    assert!(!rows.contains(&"on outer".into()) && !rows.contains(&format!("off {uid}")));
+    assert_eq!(b.operators().count(), 1);
+}
+
+/// NewBuff runs a start only on a unit that has not finished (274D6F8).
+#[test]
+fn a_buff_on_a_dead_enemy_has_no_start() {
+    let (mut b, _, _) = neighbours();
+    advance_until(&mut b, |b| b.enemies().count() > 0);
+    let enemy = b.enemies().next().unwrap().0;
+    for (dead, keys) in [(false, &["a", "outer"][..]), (true, &["outer"])] {
+        if dead {
+            b.finish_me(enemy, Reason::Death);
+        }
+        let outer = passive("outer", BuffEvent::Start, vec![create("a")]);
+        let started = started(&mut b, |b| {
+            b.new_buff(enemy, None, outer);
+        });
+        let started: Vec<_> = started.into_iter().map(|(_, key)| key).collect();
+        assert_eq!(started, keys);
+    }
+}
+
+/// Each buff is asked at its turn whether it acts (276C038): one that ends itself is through with the
+/// event after its own nodes, and the one that takes over its key still hears of it.
+#[test]
+fn the_next_buff_of_a_key_hears_of_the_event_in_which_the_first_ends() {
+    let (mut b, croissant, _) = neighbours();
+    let event = BuffEvent::PostTrySetHpZero;
+    let first = vec![Node::FinishBuff, Node::ModifyCost(1), Node::FinishBuff];
+    b.new_buff(croissant, None, passive("one", event, first));
+    let second = passive("one", event, vec![Node::ModifyCost(2)]);
+    let second = b.new_buff(croissant, None, second);
+    for expected in [&[1, 2][..], &[2]] {
+        let from = b.trace().unwrap().len();
+        b.raise(event, croissant, croissant, Operand::Consumer(0));
+        let rows = b.trace().unwrap()[from..].iter();
+        let changes = rows.filter_map(|r| match r.event {
+            Event::CostMod { delta, .. } => Some(delta),
+            _ => None,
+        });
+        assert_eq!(changes.collect::<Vec<_>>(), expected);
+        assert_eq!(b.unit(croissant).buffs.keyed("one"), [second]);
+    }
+}
+
+/// OnPostTrySetHpZero returns at once without a node for it (276BEC4), unlike the others (276B9DC).
+#[test]
+fn only_the_event_after_an_attempt_leaves_the_ended_buffs_alone_without_a_node() {
+    let (base, croissant, _) = neighbours();
+    let sweeps = |event, heard: bool| {
+        let mut b = base.clone();
+        if heard {
+            b.new_buff(croissant, None, passive("hears", event, vec![]));
+        }
+        let ended = b.add_buff(croissant, None, buff("ended", &[])).unwrap();
+        assert!(b.remove_buff(ended));
+        b.raise(event, croissant, croissant, Operand::None);
+        b.unit(croissant).buffs.sweep().is_empty()
+    };
+    let (before, post) = (BuffEvent::BeforeTrySetHpZero, BuffEvent::PostTrySetHpZero);
+    assert!(sweeps(before, false) && sweeps(before, true));
+    assert!(!sweeps(post, false) && sweeps(post, true));
 }

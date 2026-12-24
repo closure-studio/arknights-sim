@@ -34,17 +34,12 @@ pub(crate) struct Content {
 }
 /// A buff on whom a hit reaches.
 #[derive(Clone, Debug)]
-pub(crate) enum HitBuff {
-    /// One of the template knockback[relative] with this `force`. It ends in its own start (274D730),
-    /// so all of it is that the source pushes the target. Only a melee attack has it.
-    Push(i32),
-    Lasting {
-        passive: Passive,
-        /// Whether a talent has attached it to the abilities of its operator, which takes it back when
-        /// it leaves (3094C64): a hit after that comes without it. One of the ability itself needs no
-        /// source (29EEDE8).
-        attached: bool,
-    },
+pub(crate) struct HitBuff {
+    pub passive: Passive,
+    /// Whether a talent has attached it to the abilities of its operator, which takes it back when it
+    /// leaves (3094C64): a hit after that comes without it. One of the ability itself needs no source
+    /// (29EEDE8).
+    pub attached: bool,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Parabola {

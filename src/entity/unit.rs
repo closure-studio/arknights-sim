@@ -2,7 +2,7 @@ use super::ability::{
     Ability, AbilityData, AbilityId, DamageType, Mode, Playing, Replacement, Selector, Trigger,
     TriggerId,
 };
-use super::buff::{Buffs, Cleared, Endure, Flag};
+use super::buff::{Buffs, Cleared, Flag};
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
 use crate::engine::{BuffId, Fp, InstanceId, ObjectPtr, PlayerSide, Timer};
@@ -186,9 +186,6 @@ pub(crate) struct Unit {
     /// As [`Combat::strike`].
     pub strike: Option<AbilityId>,
     pub buffs: Buffs,
-    /// The buff that has just taken a lethal change, until `BattleController::settle_zero` has seen
-    /// it, by its UID.
-    pub endured: Option<(u32, Endure)>,
     /// `stunImmune` of its data.
     pub stun_immune: bool,
     pub playing: Option<Playing>,
@@ -236,13 +233,6 @@ impl Unit {
             }
         }
     }
-    /// DoApplyModifier 27C2754, for a `change` that nothing cancels. Returns how much of it the HP
-    /// took: positive for a heal.
-    pub fn take(&mut self, change: Fp) -> Fp {
-        let before = self.hp;
-        self.set_hp(before + change);
-        self.hp - before
-    }
     /// The part of Entity.alive that asks for HP (27AEF5C). It is more than what kills: exactly the
     /// tolerance is neither dead nor alive.
     pub fn has_hp(&self) -> bool {
@@ -250,36 +240,38 @@ impl Unit {
     }
     /// SetHpInternal 27BD968-D8, 27BDA70, without `force`, which nothing here sets. A unit that is
     /// not alive takes none (27BD47C-8C). It is the only place that keeps HP from zero: by the flag,
-    /// or else by a buff that takes the attempt (27BD518-614). Both leave 1 HP at least (27BD970-98).
-    pub fn set_hp(&mut self, hp: Fp) {
+    /// or else if a buff has `consumed` the attempt, for which `BattleController::attempt` asks before
+    /// an HP that can be zero. Both leave 1 HP at least (27BD970-98).
+    pub fn set_hp(&mut self, hp: Fp, consumed: bool) {
         if !self.has_hp() {
             return;
         }
-        let mut kept = self.has(Flag::Undeadable);
-        if !kept && hp.at_most(Fp::from(0)) {
-            self.endured = self.buffs.enduring();
-            kept = self.endured.is_some();
-        }
+        let kept = consumed || self.has(Flag::Undeadable);
         let least = Fp::from(i32::from(kept));
         self.hp = hp.min(self.max_hp()).max(least);
         if self.hp.at_most(Fp::from(0)) {
             self.hp = Fp::from(0);
         }
     }
-    /// Entity._UpdateHpRecovery 27BF374. At full HP the points are lost.
+    /// Entity._UpdateHpRecovery 27BF374. At full HP the points are lost. A point more than the HP of a
+    /// unit that is alive is no attempt to leave it none (27BD514).
     pub fn recover(&mut self, dt: Fp) {
         self.recovery.update(dt);
         while self.recovery.next() {
-            self.set_hp(self.hp + Fp::from(1));
+            self.set_hp(self.hp + Fp::from(1), false);
         }
     }
     /// Puts the buff of a talent on its unit. In Entity.Init 27BCA6C, which writes the HP only after
     /// the last one (27BD0E8), those are the HP of its modified maximum: a unit with full HP keeps
-    /// them full here. In a switch of modes it changes no attribute (`PassivePrefab::passive`).
+    /// them full here, which is at least 1. In a switch of modes it changes no attribute
+    /// (`PassivePrefab::passive`). So neither is an attempt to leave it none. Loading lets none of these
+    /// buffs have nodes for its start.
     pub fn mount(&mut self, uid: u32, passive: Passive) {
-        for slot in self.buffs.add(uid, passive).slots {
+        self.buffs.list(uid, passive);
+        let change = self.buffs.started(uid).unwrap_or_default();
+        for slot in change.slots {
             if let Some(hp) = self.update(slot) {
-                self.set_hp(hp);
+                self.set_hp(hp, false);
                 self.retime_recovery();
             }
         }
@@ -385,7 +377,6 @@ impl Unit {
             replacement: None,
             strike,
             buffs: Buffs::default(),
-            endured: None,
             stun_immune: false,
             playing: None,
             left,
@@ -709,6 +700,12 @@ impl Character {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// What the HP of `unit` take of this change.
+    fn take(unit: &mut Unit, change: Fp) -> Fp {
+        let before = unit.hp;
+        unit.set_hp(before + change, false);
+        unit.hp - before
+    }
     #[test]
     fn hp_zero_uses_strict_epsilon() {
         let mut panel = Panel([0; Panel::LEN]);
@@ -716,7 +713,8 @@ mod tests {
         let mut u = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
         for (residue, expected) in [(42_949, 0), (42_950, 42_950)] {
             u.hp = Fp::from(1) + Fp::from_raw(residue);
-            u.take(u.calculate(Fp::from(1), DamageType::Physical));
+            let change = u.calculate(Fp::from(1), DamageType::Physical);
+            take(&mut u, change);
             assert_eq!(u.hp, Fp::from_raw(expected));
         }
     }
@@ -726,7 +724,8 @@ mod tests {
         panel.0[Panel::HP] = Fp::from(1200).raw_value();
         panel.0[Panel::RES] = Fp::from(30).raw_value();
         let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
-        unit.take(unit.calculate(Fp::from(500), DamageType::Arts));
+        let change = unit.calculate(Fp::from(500), DamageType::Arts);
+        take(&mut unit, change);
         assert_eq!(unit.hp.raw_value(), 3_650_722_235_200);
     }
     #[test]
@@ -742,7 +741,7 @@ mod tests {
             let change = unit.calculate(atk, DamageType::Heal);
             assert_eq!(change, atk);
             assert_eq!(unit.cancels(change, DamageType::Heal), None);
-            assert_eq!(unit.take(change), taken);
+            assert_eq!(take(&mut unit, change), taken);
             assert_eq!(unit.hp, Fp::from(hp));
         }
     }
@@ -756,7 +755,7 @@ mod tests {
         let mut hit = |atk| {
             let change = unit.calculate(Fp::from(atk), DamageType::Physical);
             assert_eq!(unit.cancels(change, DamageType::Physical), None);
-            (change, unit.take(change))
+            (change, take(&mut unit, change))
         };
         assert_eq!(hit(130), (-floor, -floor));
         assert_eq!(hit(400), (Fp::from(-173), floor - Fp::from(10)));

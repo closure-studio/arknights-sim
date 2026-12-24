@@ -2,7 +2,6 @@ use super::{BuffEvent, Lists, Panel};
 use crate::engine::Fp;
 use crate::stage::Passive;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 /// An attribute that a [`Modifier`] can change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,35 +114,17 @@ impl Buff {
     }
 }
 
-/// What the template of a buff does while the buff lasts, besides its modifiers and its [`Lists`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Effect {
-    /// Nodes.SwitchMode: the unit is in this one of its modes.
-    Mode(usize),
-    /// Nodes.ConsumeTrySetHpZeroModifier 3279838: it takes the first change that would leave the unit
-    /// no HP, unless the unit is undeadable, and makes way for this.
-    Endure(Endure),
-}
-
-/// What comes for a buff that has kept its unit alive.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Endure {
-    /// The share of the maximum HP that it heals before its modifiers count.
-    pub heal: Fp,
-    pub buff: Arc<Buff>,
-}
-
 /// A buff on its unit. Its lifetime is what is left of it.
 #[derive(Clone)]
 struct Active {
     uid: u32,
     buff: Buff,
-    effect: Option<Effect>,
     lists: Lists,
     /// `disableOverride` 0: of the buffs with its key that have this too, only the first acts.
     grouped: bool,
-    /// Buff.isEnabled +200. Its modifiers, flags, effect and nodes count only now, but a buff that waits
-    /// for another one of its key counts down all the same (274CB74).
+    /// Buff.isEnabled +200. Its modifiers, flags and nodes count only now, but a buff that waits for
+    /// another one of its key counts down all the same (274CB74). The nodes for its start and its finish
+    /// never ask for it.
     enabled: bool,
     /// Its place in the set of each slot that it modifies, while it is enabled.
     places: BTreeMap<usize, usize>,
@@ -155,6 +136,8 @@ struct Active {
 /// update of the HP brings about therefore finds a buff that neither acts nor has ended.
 #[derive(Clone, Copy, PartialEq)]
 enum Life {
+    /// NewBuff 274D45C has listed it and runs its start, before which nothing enables it.
+    Starting,
     Lasting,
     Ending,
     /// It waits for its finish, which updates its attributes once more.
@@ -167,9 +150,6 @@ impl Active {
             slots: self.buff.slots(),
             flagged: !self.buff.flags.is_empty(),
         }
-    }
-    fn holds_mode(&self) -> bool {
-        matches!(self.effect, Some(Effect::Mode(_)))
     }
 }
 
@@ -208,11 +188,10 @@ pub(crate) struct Change {
     pub flagged: bool,
 }
 
-/// A buff that has left the list. The unit is back in its default mode before the change if the
-/// buff held another one.
+/// A buff that has left the list. Its nodes for its finish run before the change.
 pub(crate) struct Finished {
     pub change: Change,
-    pub holds_mode: bool,
+    pub lists: Lists,
 }
 
 /// A buff that begins to end.
@@ -224,9 +203,10 @@ pub(crate) struct Ending {
 /// A buff that goes with its unit.
 pub(crate) struct Cleared {
     pub uid: u32,
-    /// Its end has begun, so its row is there.
-    pub ending: bool,
-    pub held_mode: bool,
+    /// Whether it ends only now. Otherwise the row of its end is there, or it is still in its start and
+    /// has no row at all.
+    pub lasting: bool,
+    pub lists: Lists,
 }
 
 /// The buffs of one unit.
@@ -267,13 +247,6 @@ impl Buffs {
         let active = self.enabled().find(|active| active.uid == uid)?;
         Some(active.lists.clone())
     }
-    /// The first of those that act which takes a lethal change (276B8F8), by its UID.
-    pub fn enduring(&self) -> Option<(u32, Endure)> {
-        self.enabled().find_map(|active| match &active.effect {
-            Some(Effect::Endure(next)) => Some((active.uid, next.clone())),
-            _ => None,
-        })
-    }
     /// The UIDs of those that have not ended, as the list is now. Later changes leave them alone.
     pub fn uids(&self) -> Vec<u32> {
         let lasting = self.list.iter().filter(|a| a.life == Life::Lasting);
@@ -285,28 +258,36 @@ impl Buffs {
         let keyed = lasting.filter(|active| active.buff.key == key);
         keyed.map(|active| active.uid).collect()
     }
-    #[must_use]
-    pub fn add(&mut self, uid: u32, passive: Passive) -> Change {
+    /// Lists the next buff for its start (274D6B8), which can bring others and does not find it
+    /// enabled.
+    pub fn list(&mut self, uid: u32, passive: Passive) {
         let Passive {
             buff,
-            effect,
             lists,
             grouped,
         } = passive;
-        // NewBuff 274D45C lists a buff before its start, in which a mode can bring others.
-        let place = self.list.partition_point(|active| active.uid < uid);
-        let active = Active {
+        self.list.push(Active {
             uid,
             buff,
-            effect,
             lists,
             grouped,
             enabled: false,
             places: BTreeMap::new(),
-            life: Life::Lasting,
-        };
-        self.list.insert(place, active);
-        self.enable_next()
+            life: Life::Starting,
+        });
+    }
+    /// What NewBuff does after the start of this one (274D724-A4). One without a lifetime is over now
+    /// and leaves at once; any other acts or joins its group. Returns `None` for one that has left, by
+    /// that or with its unit, which its start can kill.
+    #[must_use]
+    pub fn started(&mut self, uid: u32) -> Option<Change> {
+        let at = self.list.iter().position(|active| active.uid == uid)?;
+        if self.list[at].buff.is_over() {
+            self.list.remove(at);
+            return None;
+        }
+        self.list[at].life = Life::Lasting;
+        Some(self.enable_next())
     }
     /// OverrideGroup._DoUpdateInternal 274CB74 after one was added or has ended: the first buff of
     /// each key acts, for what is left of it, and one without a group at once (274D788).
@@ -365,7 +346,7 @@ impl Buffs {
             Vec::new()
         }
     }
-    /// Takes this one off the list, if it has ended. Its OnFinish 2744500 runs its action and calls
+    /// Takes this one off the list, if it has ended. Its OnFinish 2744500 runs its nodes and calls
     /// RemoveModifier again (27445D8), which finds nothing in the sets and updates the attributes all
     /// the same (26FF118-58).
     pub fn finish(&mut self, uid: u32) -> Option<Finished> {
@@ -373,20 +354,20 @@ impl Buffs {
         let active = self.list.remove(self.list.iter().position(ended)?);
         Some(Finished {
             change: active.change(),
-            holds_mode: active.holds_mode(),
+            lists: active.lists,
         })
     }
     /// BuffContainer.Clear 275A30C: takes them all off. Returns those that had not ended, but for any
     /// that has come since the unit began to walk over its buffs, whose end nothing marks.
     pub fn clear(&mut self) -> Vec<Cleared> {
         let Self { list, walked, .. } = std::mem::take(self);
-        let known = |active: &&Active| walked.is_none_or(|last| active.uid <= last);
-        let list = list.iter().filter(known);
+        let known = |active: &Active| walked.is_none_or(|last| active.uid <= last);
+        let list = list.into_iter().filter(known);
         list.filter(|active| active.life != Life::Ended)
             .map(|active| Cleared {
                 uid: active.uid,
-                ending: active.life == Life::Ending,
-                held_mode: active.holds_mode(),
+                lasting: active.life == Life::Lasting,
+                lists: active.lists,
             })
             .collect()
     }

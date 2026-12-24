@@ -6,7 +6,7 @@ use crate::common::{
 use crate::operators::{self, MATOIMARU, PLUME, changes, input};
 use crate::skills::{component, nested};
 use crate::unit_modes::{edited, record};
-use arknights_sim::engine::BattleController;
+use arknights_sim::engine::{Attribute, BattleController, Buff, Fp, Modifier, Operation};
 use arknights_sim::stage::{GameData, GridPosition, Input, Module, PrefabData, Run};
 use arknights_sim::trace::Event;
 use serde_json::{Value, json};
@@ -15,6 +15,9 @@ use std::sync::{Arc, LazyLock};
 const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
 const MODULE: &str = "uniequip_002_gyuki";
 const PART: &str = "gyuki_equip_1_1_p1";
+const MUSO: &str = "gyuki_e_muso";
+const HORN: &str = "horn_t_1[reborn_effect]";
+const AFTER: &str = "ON_POST_TRY_SET_HP_ZERO";
 
 static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     let read = |file: &str| {
@@ -224,12 +227,15 @@ fn a_trait_that_no_run_executes_is_refused_by_its_field() {
 
 #[test]
 fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
-    const MUSO: &str = "gyuki_e_muso";
     const HEAL: &str = "gyuki_e_muso[heal]";
     const KILL: &str = "kill_to_add_cost";
     const BEFORE: &str = "ON_BEFORE_TRY_SET_HP_ZERO";
-    const AFTER: &str = "ON_POST_TRY_SET_HP_ZERO";
     let (matoimaru, plume) = (with_module(1), at(PLUME, (0, 1), &[(1, 0, 1)]));
+    let creates = |template: &str| {
+        let mut node = FIXTURE[TEMPLATES][MUSO]["eventToActions"][AFTER][1].clone();
+        node["_buff"]["templateKey"] = json!(template);
+        node
+    };
     for (input, template, path, value, refused) in [
         (
             &matoimaru,
@@ -294,6 +300,35 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
             json!(true),
             "ON_BUFF_START[0]._getMaxHpFromTarget".into(),
         ),
+        // It creates itself.
+        (
+            &matoimaru,
+            HEAL,
+            "ON_BUFF_START/0".into(),
+            creates(HEAL),
+            "ON_BUFF_START[0]._buff.templateKey".into(),
+        ),
+        // It creates the one that creates it.
+        (
+            &matoimaru,
+            HEAL,
+            "ON_BUFF_START/0".into(),
+            creates(MUSO),
+            "ON_BUFF_START[0]._buff.templateKey".into(),
+        ),
+        // Its start could bring others into the group before it.
+        (
+            &matoimaru,
+            MUSO,
+            format!("{AFTER}/1/_buff"),
+            {
+                let mut buff =
+                    FIXTURE[TEMPLATES][HORN]["eventToActions"]["ON_BUFF_START"][3]["_buff"].clone();
+                buff["templateKey"] = json!(HEAL);
+                buff
+            },
+            format!("{AFTER}[1]._buff.disableOverride"),
+        ),
         (
             &plume,
             KILL,
@@ -335,6 +370,57 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
         let error = refusal(&cut, input, &PREFABS);
         assert!(error.contains(&format!("{refused}: require")), "{error}");
     }
+}
+
+/// The template of a talent of Horn that no reader knows as a whole: a heal and three buffs. It starts
+/// here with the buff that averts the end of Matoimaru.
+#[test]
+fn a_start_with_four_nodes_runs_without_a_recipe() {
+    let mut cut = FIXTURE.clone();
+    let node = &mut cut[TEMPLATES][MUSO]["eventToActions"][AFTER][1];
+    node["_buff"]["templateKey"] = json!(HORN);
+    let mut b = play(&cut, &with_module(1), 300);
+    let (id, _) = b.operators().next().unwrap();
+    // The first slime, at F325, then takes all that she has left.
+    let lower = Modifier {
+        attribute: Attribute::MaxHp,
+        operation: Operation::FinalScaler,
+        value: Fp::from_float(0.001),
+    };
+    let lower = Buff {
+        key: "lower".into(),
+        lifetime: None,
+        modifiers: vec![lower],
+        flags: vec![],
+    };
+    b.add_buff(id, None, lower).unwrap();
+    let (from, uid) = (b.trace().unwrap().len(), b.instance_uid(id));
+    replay::advance_to(&mut b, 500);
+    let rows = b.trace().unwrap()[from..].iter();
+    // The 4 s are 64 raw more than 120 steps.
+    let rows = rows.filter_map(|r| {
+        let what = match &r.event {
+            Event::BuffOn { buff, key, .. } => format!("{buff} {key}"),
+            Event::BuffOff { buff, .. } => format!("off {buff}"),
+            Event::Damage {
+                uid: hit, source, ..
+            } if *hit == uid && *source == uid => "heal".into(),
+            Event::HpZero { uid: gone } if *gone == uid => "zero".into(),
+            _ => return None,
+        };
+        Some(format!("{} {what}", r.frame))
+    });
+    let expected = [
+        "325 heal",
+        "325 5 horn_t_1[effect_01]",
+        "325 6 horn_t_1[effect_02]",
+        "325 7 horn_t_1[effect_03]",
+        "325 4 gyuki_e_muso[reborn_effect]",
+        "325 off 2",
+        "446 off 5",
+        "446 off 6",
+    ];
+    assert_eq!(rows.collect::<Vec<_>>(), expected);
 }
 
 /// The first thing in each of the 6 that no run executes yet, of the 17 exported parts. All are read

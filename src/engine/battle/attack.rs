@@ -6,7 +6,7 @@ use crate::engine::{
 };
 use crate::entity::{
     Ability, AbilityId, Attack, BuffEvent, Cancel, Cast, Character, Content, DamageType, Hit,
-    HitBuff, Playback, Playing, Selector, TriggerId,
+    HitBuff, Lists, Playback, Playing, Selector, TriggerId,
 };
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -153,7 +153,7 @@ impl BattleController {
                 after = skill.tick(dt);
             }
             if let Some(buff) = after {
-                self.start_buff(id, Some(id), buff, None);
+                self.start_buff(id, Some(id), buff, Lists::default());
             }
         }
         let unit = self.unit_mut(id);
@@ -474,18 +474,9 @@ impl BattleController {
     ) {
         // The list of the attachments of a source that has left is empty (93-p56b battle 0, F1699).
         let left = source.is_none_or(|id| !self.on_field(id));
-        for hit in content.buffs.iter() {
-            match hit {
-                HitBuff::Push(force) => {
-                    let source = source.expect("a melee attack hits while its unit is there");
-                    // It has a UID all the same (2744184; 92-p56a battle 0, seq 125368-125384).
-                    self.make_buff(target);
-                    self.push(source, target, *force);
-                }
-                HitBuff::Lasting { attached: true, .. } if left => {}
-                HitBuff::Lasting { passive, .. } => {
-                    self.new_buff(target, source, passive.clone());
-                }
+        for HitBuff { passive, attached } in content.buffs.iter() {
+            if !(*attached && left) {
+                self.new_buff(target, source, passive.clone());
             }
         }
         let atk = if content.of_max_hp {
@@ -572,9 +563,12 @@ impl BattleController {
         let source = source.map_or(0, |id| self.instance_uid(id));
         let kept = self.unit(target).hp;
         if cancelled.is_none() {
-            self.unit_mut(target).take(change);
+            // DoApplyModifier 27C2754.
+            let hp = kept + change;
+            let consumer = self.attempt(target, hp);
+            self.unit_mut(target).set_hp(hp, consumer.is_some());
+            self.settle_zero(target, provider, consumer);
         }
-        self.settle_zero(target, provider);
         // With what a buff that has kept it alive has done since (94-p56c #1597980).
         let hp = self.unit(target).hp;
         let (after, taken) = (hp.raw_value(), hp - kept);
@@ -594,12 +588,31 @@ impl BattleController {
             });
         }
     }
-    /// What SetHpInternal 27BD378 does after the write: it ends a unit whose HP it has set to zero,
-    /// by the hand of `killer` if that is what has done it, or lets the buff that has taken the
-    /// attempt go on (27BDB0C-3C). A buff of an enemy that has died sets none.
-    pub(super) fn settle_zero(&mut self, id: InstanceId, killer: Option<InstanceId>) {
-        if let Some((buff, next)) = self.unit_mut(id).endured.take() {
-            return self.endure(id, buff, &next);
+    /// What SetHpInternal 27BD378 does before it writes `hp` (27BD514-B4): one that leaves nothing of a
+    /// unit that is alive is an attempt, which a buff can consume. Returns that buff by its UID. Whoever
+    /// writes the HP hands it on to [`Unit::set_hp`] and [`Self::settle_zero`].
+    ///
+    /// [`Unit::set_hp`]: crate::entity::Unit::set_hp
+    pub(super) fn attempt(&mut self, id: InstanceId, hp: Fp) -> Option<u32> {
+        let mut consumer = None;
+        if self.unit(id).has_hp() && hp.at_most(Fp::from(0)) {
+            let operand = Operand::Attempt(&mut consumer);
+            self.raise(BuffEvent::BeforeTrySetHpZero, id, id, operand);
+        }
+        consumer
+    }
+    /// What it does after the write: it ends a unit whose HP it has set to zero, by the hand of
+    /// `killer` if that is what has done it, or lets the buffs hear of the `consumer` that has averted
+    /// it (27BDB0C-3C). A buff of an enemy that has died sets none.
+    pub(super) fn settle_zero(
+        &mut self,
+        id: InstanceId,
+        killer: Option<InstanceId>,
+        consumer: Option<u32>,
+    ) {
+        if let Some(consumer) = consumer {
+            let operand = Operand::Consumer(consumer);
+            return self.raise(BuffEvent::PostTrySetHpZero, id, id, operand);
         }
         let dead = self.is_enemy(id) && self.enemy(id).state().is_none();
         if self.unit(id).hp == Fp::from(0) && !dead {

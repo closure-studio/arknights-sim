@@ -700,18 +700,17 @@ fn a_template_that_switches_modes_otherwise_is_refused_by_its_field() {
             json!("Other"),
             "ON_BUFF_START[0].$type",
         ),
-        ("ON_BUFF_START", json!([]), "ON_BUFF_START[0].$type"),
+        ("ON_BUFF_START", json!(null), "ON_BUFF_START"),
         (
             "ON_BUFF_START",
-            json!([node, node]),
+            json!([node, null]),
             "ON_BUFF_START[1].$type",
         ),
-        ("ON_BUFF_START", json!(null), "ON_BUFF_START"),
-        ("ON_BUFF_FINISH", json!([]), "ON_BUFF_FINISH[0].$type"),
+        // That of the start does not restore the default mode.
         (
             "ON_BUFF_FINISH",
-            json!([node, node]),
-            "ON_BUFF_FINISH[1].$type",
+            json!([node]),
+            "ON_BUFF_FINISH[0]._restoreDefault",
         ),
         (
             "ON_BUFF_START/0/_targetType",
@@ -769,6 +768,37 @@ fn a_template_that_switches_modes_otherwise_is_refused_by_its_field() {
         found.contains("template switch_mode: require a template"),
         "{found}"
     );
+}
+
+/// Each list runs as it is: a second switch to the same mode does nothing, without one at the start the
+/// mode does not change, and without one at the finish it stays.
+#[test]
+fn the_mode_of_a_skill_changes_with_the_nodes_of_its_buff_alone() {
+    let (root, _) = row(|_| {});
+    let file = root.0.join(TEMPLATES);
+    let original = read(file.to_str().unwrap());
+    // The mode while the buff of the cast at F931 lasts, and after its 15 s.
+    let modes = |event: &str, count: usize| {
+        let mut table = original.clone();
+        let list = &mut table["switch_mode"]["eventToActions"][event];
+        *list = json!(vec![list[0].clone(); count]);
+        std::fs::write(&file, table.to_string()).unwrap();
+        let data = GameData::open(&root.0).unwrap();
+        [1000, 1500].map(|end| {
+            let mut b = play(&data, &[(180, 0), (931, 2)], end);
+            let (spot, _) = b.operators().next().unwrap();
+            usize::from(!b.switch_mode(spot, 1).unwrap())
+        })
+    };
+    for (event, count, expected) in [
+        ("ON_BUFF_START", 1, [1, 0]),
+        ("ON_BUFF_START", 2, [1, 0]),
+        ("ON_BUFF_START", 0, [0, 0]),
+        ("ON_BUFF_FINISH", 2, [1, 0]),
+        ("ON_BUFF_FINISH", 0, [1, 1]),
+    ] {
+        assert_eq!(modes(event, count), expected, "{event} {count}");
+    }
 }
 
 /// What decides which buffs a projectile puts on whom it hits, and which it takes back.

@@ -1,17 +1,17 @@
 use super::assembly::{Assembly, Parameters};
-use super::blackboard::Blackboard;
+use super::blackboard::{Blackboard, BlackboardValue};
 use super::grant::{Grant, Holder};
 use super::parameters::{PartPrefab, PartPrefabs};
-use super::prefab::{Broken, ModulePart, PUSH, PassivePrefab, PrefabData};
+use super::prefab::{ATTRIBUTES, Broken, Change, ModulePart, PUSH, PassivePrefab, PrefabData};
 use super::read::{self, Field, Result, unsupported};
-use super::skill::{Hits, LIFETIME, REMAINING_TIME, modifiers, number};
+use super::skill::{Hits, LIFETIME, REMAINING_TIME, force, modifiers, number};
 use super::{GameData, LoadError, Member, SkillCast};
-use crate::engine::{Attribute, Buff, Fp, Modifier, Operation, PUSH_FORCES, PUSH_ZERO_INDEX};
-use crate::entity::{BuffEvent, Effect, Endure, HitBuff, Lists, Node, Reach};
+use crate::engine::{Attribute, Buff, Fp, Operation, PUSH_FORCES, PUSH_ZERO_INDEX};
+use crate::entity::{BuffEvent, HitBuff, Lists, Node, Reach, Receiver};
 use crate::trace::token;
 use serde_core::Deserializer;
 use serde_core::de::{DeserializeSeed, IgnoredAny, MapAccess, Visitor};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -21,7 +21,6 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub(crate) struct Passive {
     pub buff: Buff,
-    pub effect: Option<Effect>,
     pub lists: Lists,
     /// Whether it shares its key: of the buffs that do, only the first acts.
     pub grouped: bool,
@@ -73,18 +72,20 @@ pub(super) struct Talents {
     pub passives: Vec<Passive>,
     /// What each of its heals puts on the target, in the order in which the talents attach it.
     pub attached: Vec<HitBuff>,
+    /// The nodes of the buff that a cast of its skill puts on it.
+    pub cast: Lists,
     /// Every buff of these and of the skill.
     pub grants: Vec<Grant>,
 }
 
 impl Talents {
     /// The active talents of `unit`, which is `m`. Its skill gives the buff `after` its effect and those
-    /// of its `hits`, and its module has `parts` with a prefab. An error names the first thing in them
-    /// that a run does not execute.
+    /// of its `hits`, which get the nodes of their templates here, and its module has `parts` with a
+    /// prefab. An error names the first thing in them that a run does not execute.
     pub fn read(
         prefabs: &PrefabData,
         m: &Member,
-        (unit, (after, hits), parts): (&Assembly<'_>, &(Option<Buff>, Hits), &PartPrefabs),
+        (unit, (after, hits), parts): (&Assembly<'_>, &mut (Option<Buff>, Hits), &PartPrefabs),
         reach: impl Fn(&str) -> Result<Reach>,
         templates: &mut Templates,
         file: &Path,
@@ -99,37 +100,42 @@ impl Talents {
                 SkillCast::Buff(cast) => Some(&cast.buff),
                 SkillCast::Attack { .. } => None,
             };
-            let buffs = first.into_iter().chain(after);
+            let buffs = first.into_iter().chain(&*after);
             let grants = buffs.map(|buff| Grant::skill(buff, source.clone()));
             talents.grants.extend(grants);
             let fail = |(field, rule): Broken| m.reject(file, &format!("{source} {field}"), rule);
-            for (hit, key, independent) in hits {
-                let mut grant = match hit {
-                    HitBuff::Push(_) => {
-                        templates.push()?.map_err(fail)?;
-                        Grant::push(key, source.clone())
-                    }
-                    HitBuff::Lasting { passive, .. } => {
-                        templates.empty()?.map_err(fail)?;
-                        Grant::new(&passive.buff, true, Holder::Enemies, source.clone())
-                    }
+            let board = &row.board.blackboard;
+            for (hit, template, independent) in hits {
+                let Passive { buff, lists, .. } = &mut hit.passive;
+                let (comes, mut grant) = if buff.is_over() {
+                    (Comes::Push, Grant::push(&buff.key, source.clone()))
+                } else {
+                    let grant = Grant::new(buff, true, Holder::Enemies, source.clone());
+                    (Comes::Inert, grant)
                 };
+                *lists = templates.read(&[template], comes, board, &fail)?;
                 grant.independent = *independent;
                 talents.grants.push(grant);
             }
-            if matches!(&skill.cast, SkillCast::Buff(cast) if cast.mode.is_some()) {
-                templates.switch_mode()?.map_err(fail)?;
+            let mode = match &skill.cast {
+                SkillCast::Buff(cast) => cast.mode,
+                SkillCast::Attack { .. } => None,
+            };
+            if let Some(mode) = mode {
+                let mut board = board.clone();
+                board.put(MODE.into(), BlackboardValue::Number(mode as f32));
+                talents.cast = templates.read(&[SWITCH_MODE], Comes::Cast, &board, &fail)?;
             }
             if after.is_some() {
-                templates.empty()?.map_err(fail)?;
+                templates.read(&[EMPTY], Comes::Inert, board, &fail)?;
             }
         }
         let commons = prefabs.commons(&m.character);
         if !commons.is_empty() {
             let source = format!("{}._commonAbilities", m.character);
             let fail = |(field, rule): Broken| m.reject(file, &format!("{source} {field}"), rule);
-            templates.empty()?.map_err(fail)?;
             let board = (&Blackboard::default(), &*source);
+            templates.read(&[EMPTY], Comes::Inert, board.0, &fail)?;
             let grants = &mut talents.grants;
             talents.passives = passives(commons, Holder::Own, board, templates, grants, &fail)?;
         }
@@ -172,7 +178,7 @@ impl Talents {
                 passives(prefabs, holder, (&board, &source), templates, grants, &fail)
             };
             let attached = read(&prefab.attached, Holder::Healed)?.into_iter();
-            let hit = |passive| HitBuff::Lasting {
+            let hit = |passive| HitBuff {
                 passive,
                 attached: true,
             };
@@ -286,17 +292,25 @@ fn passives(
             given = given.ranked(sum);
         }
         grants.push(given);
-        for node in passive.lists.values().flatten() {
-            if let Node::CreateBuff(next) = node {
-                grants.push(grant(&next.buff, next.grouped, Holder::Enemies));
-            }
-        }
-        if let Some(Effect::Endure(next)) = &passive.effect {
-            grants.push(grant(&next.buff, false, holder));
-        }
+        created(&passive.lists, holder, source, grants);
         Ok(passive)
     };
     prefabs.iter().map(read).collect()
+}
+
+/// Adds to `grants` what the nodes of a buff for `holder` create, and the nodes of those buffs.
+fn created(lists: &Lists, holder: Holder, source: &str, grants: &mut Vec<Grant>) {
+    for node in lists.values().flatten() {
+        if let Node::CreateBuff(receiver, next) = node {
+            let holder = match receiver {
+                Receiver::BuffOwner => holder,
+                Receiver::HitSource => Holder::Enemies,
+            };
+            let grant = Grant::new(&next.buff, next.grouped, holder, source.to_owned());
+            grants.push(grant);
+            created(&next.lists, holder, source, grants);
+        }
+    }
 }
 
 /// The buff of `prefab` for `holder` with its `board` (273F160).
@@ -319,7 +333,11 @@ fn passive(
         return Err(fail((field, "require the lifetime of a buff on a heal")));
     }
     let lifetime = limited.then(|| number(board, DURATION, 0.));
-    let (lists, effect) = templates.read(&prefab.template, holder, board, fail)?;
+    let comes = match holder {
+        Holder::Own => Comes::Own,
+        _ => Comes::Foreign,
+    };
+    let lists = templates.read(&[&prefab.template], comes, board, fail)?;
     let buff = Buff {
         key: key.clone(),
         lifetime: lifetime.transpose().map_err(fail)?,
@@ -331,7 +349,6 @@ fn passive(
     }
     Ok(Passive {
         buff,
-        effect,
         lists,
         grouped: prefab.grouped,
     })
@@ -346,19 +363,51 @@ macro_rules! wants {
 }
 
 /// The events whose nodes [`Templates::node`] reads.
-const EVENTS: [(&str, BuffEvent); 4] = [
+const EVENTS: [(&str, BuffEvent); 8] = [
+    ("ON_BUFF_START", BuffEvent::Start),
+    ("ON_BUFF_FINISH", BuffEvent::Finish),
     ("ON_TAKE_DAMAGE", BuffEvent::TakeDamage),
     ("ON_CALCULATE_DAMAGE", BuffEvent::CalculateDamage),
     ("ON_OUTPUT_DAMAGE", BuffEvent::OutputDamage),
     ("ON_TARGET_KILLED", BuffEvent::TargetKilled),
+    ("ON_BEFORE_TRY_SET_HP_ZERO", BuffEvent::BeforeTrySetHpZero),
+    ("ON_POST_TRY_SET_HP_ZERO", BuffEvent::PostTrySetHpZero),
 ];
-/// The two events of a buff that takes a lethal change of the HP, before and after it.
-const ATTEMPT: &str = "ON_BEFORE_TRY_SET_HP_ZERO";
-const AFTERWARDS: &str = "ON_POST_TRY_SET_HP_ZERO";
-/// The template of the buff that comes then.
-const RISING: &str = "/eventToActions/ON_POST_TRY_SET_HP_ZERO/1/_buff/templateKey";
 /// The source of a new buff is that of the one that creates it (2749B78), which a run does not keep.
 const FOREIGN: &str = "require no CreateBuff on a buff for another unit";
+
+/// How a unit gets a buff. With the event it says which nodes the template of the buff can have.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Comes {
+    /// With a talent or the trait of its operator. That of a talent comes before the operator is on the
+    /// field, and native puts its start off until the first update (274D6F8, 27446E0).
+    Own,
+    /// From a talent of another operator.
+    Foreign,
+    /// From a node of another buff of the operator.
+    Created,
+    /// From a cast of its operator, with a mode that the operator has.
+    Cast,
+    /// From a hit whose buff ends with its start.
+    Push,
+    /// From a hit, a counter, a common ability or the end of a cast.
+    Inert,
+}
+
+impl Comes {
+    /// Whether a run brings it `event`. A finish also comes as the unit leaves, where only a mode is
+    /// known to do nothing else.
+    fn hears(self, event: BuffEvent) -> bool {
+        let (start, finish) = (event == BuffEvent::Start, event == BuffEvent::Finish);
+        match self {
+            Self::Own | Self::Foreign => !start && !finish,
+            Self::Created => !finish,
+            Self::Cast => start || finish,
+            Self::Push => start,
+            Self::Inert => false,
+        }
+    }
+}
 
 struct Nodes<'a> {
     path: String,
@@ -392,21 +441,24 @@ impl Nodes<'_> {
         Ok(number as f32)
     }
 
+    fn flag(&self, node: usize, field: &str) -> std::result::Result<bool, Broken> {
+        let flag = self.get(node, field).as_bool();
+        flag.ok_or_else(|| (self.field(node, field), "require true or false"))
+    }
+
+    /// How many a list has, which can be null.
+    fn elements(&self, node: usize, field: &str) -> std::result::Result<usize, Broken> {
+        match self.get(node, field) {
+            Value::Null => Ok(0),
+            Value::Array(list) => Ok(list.len()),
+            _ => Err((self.field(node, field), "require a list or null")),
+        }
+    }
+
     fn key(&self, node: usize, field: &str) -> std::result::Result<&str, Broken> {
         let key = self.get(node, field).as_str().filter(|key| !key.is_empty());
         key.ok_or_else(|| (self.field(node, field), "require a key"))
     }
-}
-
-/// The template `name` with its events and their path.
-type Events<'a> = (&'a Value, &'a Map<String, Value>, String);
-fn events<'a>(name: &str, template: Option<&'a Value>) -> std::result::Result<Events<'a>, Broken> {
-    let path = format!("template {name}");
-    let events = format!("{path}.eventToActions");
-    let template = template.ok_or((path, "require a template of this name"))?;
-    let list = template["eventToActions"].as_object();
-    let list = list.ok_or_else(|| (events.clone(), "require an object"))?;
-    Ok((template, list, events))
 }
 
 fn evade(nodes: &Nodes<'_>, node: usize, board: &Blackboard) -> std::result::Result<Node, Broken> {
@@ -448,28 +500,18 @@ fn verify_target(nodes: &Nodes<'_>, node: usize) -> std::result::Result<Node, Br
     Ok(Node::VerifyTarget)
 }
 
-/// The buff of a CreateBuff 31B13F0 for whoever the hit comes from. Not listed is what only effects,
-/// sounds and the previews read, and what native reads only under a listed field. The triggers of the
-/// buff run nothing, for its template has no nodes.
-fn counter(
+/// The buff of a CreateBuff 31B13F0 for this `receiver`, and whether it shares its key. Not listed is
+/// what only effects, sounds and the previews read, and what native reads only under a listed field.
+/// The triggers of the buff run nothing, for no node can have their event.
+fn new_buff(
     nodes: &Nodes<'_>,
     node: usize,
+    receiver: Receiver,
     board: &Blackboard,
-) -> std::result::Result<Buff, Broken> {
+) -> std::result::Result<(Buff, bool), Broken> {
     let wants = wants! {
-        "_buffOwner": "\"MODIFIER_SOURCE\"",
         "_useSpecialBuffSource": "false",
         "_isDerivedBuff": "false",
-        "_buff.attributes.abnormalFlags": "[]",
-        "_buff.attributes.abnormalImmunes": "[]",
-        "_buff.attributes.abnormalAntis": "null",
-        "_buff.attributes.abnormalCombos": "[]",
-        "_buff.attributes.abnormalComboImmunes": "[]",
-        "_buff.attributes.attributeModifiers.0.attributeType": "\"ATK\"",
-        "_buff.attributes.attributeModifiers.0.formulaItem": "\"FINAL_SCALER\"",
-        "_buff.attributes.attributeModifiers.0.loadFromBlackboard": "true",
-        "_buff.attributes.attributeModifiers.0.fetchBaseValueFromSourceEntity": "false",
-        "_buff.attributes.attributeModifiers.1": "null",
         "_buff.loadFromDB": "false",
         "_buff.isDurableBuff": "false",
         "_buff.isDamageMissable": "false",
@@ -479,43 +521,114 @@ fn counter(
         "_buff.isLevitatable": "false",
         "_buff.isGroundBoundable": "false",
         "_buff.statusResistable": "\"AUTOMATIC\"",
-        "_buff.disableOverride": "false",
-        "_buff.overrideKey": "null",
-        "_buff.overrideType": "\"DEFAULT\"",
-        "_buff.maxStackCnt": "1",
         "_buff.independentCharacterSource": "false",
         "_buff.overrideOnEventPriority": "false",
-        "_buff.lifeTimeType": "\"LIMITED\"",
         "_buff.durationKey": "null",
         "_buff.remainingTimeKey": "null",
-        "_buff.triggerLifeType": "\"INFINITY\"",
-        "_buff.priority": "-1",
-        "_buff.priorityBBKeys": "[]",
         "_buff.stripBlackboardParamsWithBuffKey": "false",
         "_buff.blackboard": "[]",
     };
     nodes.require(node, wants)?;
+    for flags in [
+        "_buff.attributes.abnormalFlags",
+        "_buff.attributes.abnormalImmunes",
+        "_buff.attributes.abnormalAntis",
+        "_buff.attributes.abnormalCombos",
+        "_buff.attributes.abnormalComboImmunes",
+    ] {
+        if nodes.elements(node, flags)? != 0 {
+            return Err((nodes.field(node, flags), "require none"));
+        }
+    }
+    // Its triggers never run out.
+    if nodes.get(node, "_buff.triggerLifeType") != "INFINITY" {
+        let wants = wants! {
+            "_buff.triggerLifeType": "\"IMMEDIATELY\"",
+            "_buff.triggerInterval": "-1.0",
+        };
+        nodes.require(node, wants)?;
+    }
+    let alone = nodes.flag(node, "_buff.disableOverride")?;
+    if !alone {
+        let wants = wants! {
+            "_buff.overrideKey": "null",
+            "_buff.overrideType": "\"DEFAULT\"",
+            "_buff.maxStackCnt": "1",
+            "_buff.priority": "-1",
+            "_buff.priorityBBKeys": "[]",
+        };
+        nodes.require(node, wants)?;
+    }
+    let wants: &[Want] = match receiver {
+        Receiver::BuffOwner => wants! { "_buffOwner": "\"BUFF_OWNER\"" },
+        // It changes only the attack of an enemy, which its hit has read already.
+        Receiver::HitSource => wants! {
+            "_buffOwner": "\"MODIFIER_SOURCE\"",
+            "_buff.lifeTimeType": "\"LIMITED\"",
+            "_buff.attributes.attributeModifiers.0.attributeType": "\"ATK\"",
+            "_buff.attributes.attributeModifiers.0.formulaItem": "\"FINAL_SCALER\"",
+            "_buff.attributes.attributeModifiers.0.loadFromBlackboard": "true",
+            "_buff.attributes.attributeModifiers.1": "null",
+        },
+    };
+    nodes.require(node, wants)?;
     let key = nodes.get(node, "_buff.buffKey").as_str().and_then(token);
     let key = key.ok_or_else(|| (nodes.field(node, "_buff.buffKey"), "require one word"))?;
-    let value = "_buff.attributes.attributeModifiers.0.value";
+    let list = "_buff.attributes.attributeModifiers";
+    let changes =
+        (0..nodes.elements(node, list)?).map(|i| change(nodes, node, &format!("{list}.{i}")));
+    let changes = changes.collect::<std::result::Result<Vec<_>, _>>()?;
+    let kind = "_buff.lifeTimeType";
+    let lifetime = match nodes.get(node, kind).as_str() {
+        Some("INFINITY") => None,
+        Some("LIMITED") => {
+            let own = nodes.number(node, "_buff.lifeTime")?;
+            Some(number(board, DURATION, own)?)
+        }
+        _ => return Err((nodes.field(node, kind), "require LIMITED or INFINITY")),
+    };
     let buff = Buff {
         key: key.into(),
-        lifetime: Some(number(
-            board,
-            "duration",
-            nodes.number(node, "_buff.lifeTime")?,
-        )?),
-        modifiers: vec![Modifier {
-            attribute: Attribute::Atk,
-            operation: Operation::FinalScaler,
-            value: number(board, "atk", nodes.number(node, value)?)?,
-        }],
+        lifetime,
+        modifiers: modifiers(&changes, board)?,
         flags: Vec::new(),
     };
     if buff.is_over() {
-        return Err(("duration".into(), LIFETIME));
+        return Err(match board.get(DURATION) {
+            Some(_) => (DURATION.into(), LIFETIME),
+            None => (nodes.field(node, kind), "require INFINITY, or a lifetime"),
+        });
     }
-    Ok(buff)
+    Ok((buff, !alone))
+}
+
+/// The AttributeModifier `at` this place of a node.
+fn change(nodes: &Nodes<'_>, node: usize, at: &str) -> std::result::Result<Change, Broken> {
+    let field = |name: &str| format!("{at}.{name}");
+    let text = |name: &str| nodes.get(node, &field(name)).as_str().unwrap_or_default();
+    let broken = |name: &str, rule| (nodes.field(node, &field(name)), rule);
+    let named = |(_, key): &(Attribute, &str)| key.eq_ignore_ascii_case(text("attributeType"));
+    let rule = "require an attribute that a modifier can change";
+    let known = ATTRIBUTES.into_iter().find(named);
+    let (attribute, key) = known.ok_or_else(|| broken("attributeType", rule))?;
+    let operation = match text("formulaItem") {
+        "ADDITION" => Operation::Addition,
+        "MULTIPLIER" => Operation::Multiplier,
+        "FINAL_ADDITION" => Operation::FinalAddition,
+        "FINAL_SCALER" => Operation::FinalScaler,
+        _ => return Err(broken("formulaItem", "require one of the four")),
+    };
+    let fetches = "fetchBaseValueFromSourceEntity";
+    if nodes.flag(node, &field(fetches))? {
+        return Err(broken(fetches, "require false"));
+    }
+    let from_board = nodes.flag(node, &field("loadFromBlackboard"))?;
+    Ok(Change {
+        attribute,
+        operation,
+        key: from_board.then_some(key),
+        value: nodes.number(node, &field("value"))?,
+    })
 }
 
 /// Not listed is what native reads only under a listed field: 32E4734.
@@ -604,162 +717,69 @@ fn modify_cost(
     Ok(Node::ModifyCost(cost.as_int()))
 }
 
-/// The nodes of `event`, which must be of these classes.
-fn exactly<'a>(
-    list: &'a Map<String, Value>,
-    events: &str,
-    event: &str,
-    classes: &[&str],
-    rule: &'static str,
-) -> std::result::Result<Nodes<'a>, Broken> {
-    let path = format!("{events}.{event}");
-    let nodes = list.get(event).and_then(Value::as_array);
-    let nodes = nodes.ok_or_else(|| (path.clone(), rule))?;
-    let nodes = Nodes { path, list: nodes };
-    let class = |class: &&str| format!("Torappu.Battle.Action.Nodes+{class}, Assembly-CSharp");
-    let mut index = 0..classes.len().max(nodes.list.len());
-    let same = |&i: &usize| {
-        let class = classes.get(i).map(class);
-        class.is_some_and(|class| nodes.list.get(i).is_some_and(|node| node["$type"] == class))
+/// 31D7184. The start switches to the mode of the board, and the finish back to the default one.
+fn switch_mode(
+    nodes: &Nodes<'_>,
+    node: usize,
+    event: BuffEvent,
+    board: &Blackboard,
+) -> std::result::Result<Node, Broken> {
+    let wants = wants! {
+        "_targetType": "\"TARGET\"",
+        "_restartFSM": "false",
     };
-    match index.find(|i| !same(i)) {
-        Some(i) => Err((nodes.field(i, "$type"), rule)),
-        None => Ok(nodes),
+    nodes.require(node, wants)?;
+    if event == BuffEvent::Finish {
+        nodes.require(node, wants! { "_restoreDefault": "true" })?;
+        return Ok(Node::SwitchMode(None));
     }
+    let wants = wants! {
+        "_restoreDefault": "false",
+        "_loadModeFromBlackboard": "true",
+    };
+    nodes.require(node, wants)?;
+    let mode = number(board, MODE, nodes.number(node, "_modeIndex")?)?;
+    Ok(Node::SwitchMode(Some(mode.as_int() as usize)))
 }
 
-/// Its owner outlives what would set its HP to zero, once: ConsumeTrySetHpZeroModifier 3279838
-/// cancels the attempt, and after the write of 1 HP IsConsumerOfTrySetHpZeroModifier 32796BC lets the
-/// buff create the next one and end. Not listed is what the counter leaves out too, and the keys and
-/// counts by which the next buff would stack: it is in no group (274D788), and the one that creates it
-/// is gone then. The caller reads the heal.
-fn endure(
-    list: &Map<String, Value>,
-    events: &str,
-    holder: Holder,
+/// 327A3D8, without what it reads only under a listed field.
+fn knockback(
+    nodes: &Nodes<'_>,
+    node: usize,
     board: &Blackboard,
-) -> std::result::Result<Endure, Broken> {
-    let classes = &["ConsumeTrySetHpZeroModifier"];
-    let nodes = exactly(list, events, ATTEMPT, classes, "require only this node")?;
+) -> std::result::Result<Node, Broken> {
     let wants = wants! {
-        "_blockThisHpSet": "false",
-        "_dontConsumeWhenUndeadable": "true",
+        "_source": "\"SOURCE\"",
+        "_target": "\"TARGET\"",
+        "_useSourceDirection": "false",
     };
-    nodes.require(0, wants)?;
-    let classes = &[
-        "IsConsumerOfTrySetHpZeroModifier",
-        "CreateBuff",
-        "FinishBuff",
-    ];
-    let rule = "require IsConsumerOfTrySetHpZeroModifier, CreateBuff and FinishBuff";
-    let nodes = exactly(list, events, AFTERWARDS, classes, rule)?;
-    let wants = wants! {
-        "_decCntIfStack": "false",
-        "_updateOverrideMap": "true",
-    };
-    nodes.require(2, wants)?;
-    if holder != Holder::Own {
-        return Err((nodes.field(1, "$type"), FOREIGN));
-    }
-    let wants = wants! {
-        "_buffOwner": "\"BUFF_OWNER\"",
-        "_useSpecialBuffSource": "false",
-        "_isDerivedBuff": "false",
-        "_buff.attributes.abnormalFlags": "[]",
-        "_buff.attributes.abnormalImmunes": "[]",
-        "_buff.attributes.abnormalAntis": "[]",
-        "_buff.attributes.abnormalCombos": "[]",
-        "_buff.attributes.abnormalComboImmunes": "[]",
-        "_buff.attributes.attributeModifiers.0.attributeType": "\"MAX_HP\"",
-        "_buff.attributes.attributeModifiers.0.formulaItem": "\"FINAL_SCALER\"",
-        "_buff.attributes.attributeModifiers.0.loadFromBlackboard": "true",
-        "_buff.attributes.attributeModifiers.0.fetchBaseValueFromSourceEntity": "false",
-        "_buff.attributes.attributeModifiers.1.attributeType": "\"ATTACK_SPEED\"",
-        "_buff.attributes.attributeModifiers.1.formulaItem": "\"ADDITION\"",
-        "_buff.attributes.attributeModifiers.1.loadFromBlackboard": "true",
-        "_buff.attributes.attributeModifiers.1.fetchBaseValueFromSourceEntity": "false",
-        "_buff.attributes.attributeModifiers.2": "null",
-        "_buff.loadFromDB": "false",
-        "_buff.isDurableBuff": "false",
-        "_buff.isDamageMissable": "false",
-        "_buff.isSilenceable": "false",
-        "_buff.isStunnable": "false",
-        "_buff.isFreezable": "false",
-        "_buff.isLevitatable": "false",
-        "_buff.isGroundBoundable": "false",
-        "_buff.disableOverride": "true",
-        "_buff.independentCharacterSource": "false",
-        "_buff.overrideOnEventPriority": "false",
-        "_buff.lifeTimeType": "\"INFINITY\"",
-        "_buff.durationKey": "null",
-        "_buff.remainingTimeKey": "null",
-        "_buff.triggerInterval": "-1.0",
-        "_buff.stripBlackboardParamsWithBuffKey": "false",
-        "_buff.blackboard": "[]",
-    };
-    nodes.require(1, wants)?;
-    let key = nodes.get(1, "_buff.buffKey").as_str().and_then(token);
-    let key = key.ok_or_else(|| (nodes.field(1, "_buff.buffKey"), "require one word"))?;
-    let modifier = |index, key, attribute, operation| {
-        let value = format!("_buff.attributes.attributeModifiers.{index}.value");
-        Ok(Modifier {
-            attribute,
-            operation,
-            value: number(board, key, nodes.number(1, &value)?)?,
-        })
-    };
-    Ok(Endure {
-        heal: Fp::from(0),
-        buff: Arc::new(Buff {
-            key: key.into(),
-            lifetime: None,
-            modifiers: vec![
-                modifier(0, "max_hp", Attribute::MaxHp, Operation::FinalScaler)?,
-                modifier(
-                    1,
-                    "attack_speed",
-                    Attribute::AttackSpeed,
-                    Operation::Addition,
-                )?,
-            ],
-            flags: Vec::new(),
-        }),
-    })
+    nodes.require(node, wants)?;
+    Ok(Node::Knockback(force(board)?))
 }
 
-/// HealViaMaxHpRatio 3260210 as all that the template `name` does, at the start of its buff: the share
-/// of the maximum that it heals.
-fn heal_at_start(
-    name: &str,
-    template: Option<&Value>,
-    board: &Blackboard,
-) -> std::result::Result<Fp, Broken> {
-    let (_, list, events) = events(name, template)?;
-    let rule = "require only ON_BUFF_START with HealViaMaxHpRatio";
-    let start = "ON_BUFF_START";
-    if let Some(other) = list.keys().find(|key| *key != start) {
-        return Err((format!("{events}.{other}"), rule));
-    }
-    let nodes = exactly(list, &events, start, &["HealViaMaxHpRatio"], rule)?;
+/// 3260210. Without `_skipModifierEvent` the heal would have the events of any other.
+fn heal(nodes: &Nodes<'_>, node: usize, board: &Blackboard) -> std::result::Result<Node, Broken> {
     let wants = wants! {
         "_healTarget": "\"BUFF_OWNER\"",
         "_getMaxHpFromTarget": "false",
         "_ignoreHealFree": "false",
         "_skipModifierEvent": "true",
     };
-    nodes.require(0, wants)?;
+    nodes.require(node, wants)?;
     let share = number(board, "hp_ratio", 0.)?;
     if share < Fp::from(0) {
         let rule = "require a nonnegative number";
         return Err(("blackboard[hp_ratio]".into(), rule));
     }
-    Ok(share)
+    Ok(Node::HealViaMaxHpRatio(share))
 }
 
 /// The template of a buff that a counter, the end or a hit of a skill, or a common ability creates.
-const EMPTY: &str = "empty";
+pub(super) const EMPTY: &str = "empty";
 /// That of a buff that a skill puts on its operator and that holds a mode.
 const SWITCH_MODE: &str = "switch_mode";
+/// The entry of its board that names the mode.
+const MODE: &str = "mode";
 
 /// The buff templates that the talents, traits and module parts of a squad name, [`EMPTY`],
 /// [`SWITCH_MODE`] and [`PUSH`]. The file has 31 MB, so it is read for these alone, and not before a
@@ -786,111 +806,155 @@ impl Templates {
         }
     }
 
-    /// What the template `name` does for a buff of `holder` with this `board`: the nodes of its events,
-    /// which their moments bring and not the order of their keys, and the pair that [`endure`] reads.
-    /// An error names the first place in it that a run does not execute.
+    /// What the last of the templates `names` does for a buff that `comes` so with this `board`: the
+    /// nodes of its events, which their moments bring and not the order of their keys. Those before it
+    /// in `names` create it. An error names the first place in it that a run does not execute.
     fn read(
         &mut self,
-        name: &str,
-        holder: Holder,
+        names: &[&str],
+        comes: Comes,
         board: &Blackboard,
         fail: &dyn Fn(Broken) -> LoadError,
-    ) -> Result<(Lists, Option<Effect>)> {
-        let template = self.get(name)?.cloned();
-        let (template, events, path) = events(name, template.as_ref()).map_err(fail)?;
+    ) -> Result<Lists> {
+        let name = names[names.len() - 1];
+        let path = format!("template {name}");
+        let missing = || fail((path.clone(), "require a template of this name"));
+        let template = self.get(name)?.cloned().ok_or_else(missing)?;
+        let events = format!("{path}.eventToActions");
+        let Some(listed) = template["eventToActions"].as_object() else {
+            return Err(fail((events, "require an object")));
+        };
         let mut lists = BTreeMap::new();
-        let endures = events.contains_key(ATTEMPT);
-        for (key, nodes) in events {
-            let path = format!("{path}.{key}");
-            if holder == Holder::Enemies {
-                return Err(fail((path, "require no action")));
-            }
-            if endures && [ATTEMPT, AFTERWARDS].contains(&key.as_str()) {
-                continue;
-            }
-            let Some(&(_, event)) = EVENTS.iter().find(|(name, _)| name == key) else {
-                let rule = "require only ON_TAKE_DAMAGE, ON_CALCULATE_DAMAGE, ON_OUTPUT_DAMAGE, \
-                            ON_TARGET_KILLED or ON_BEFORE_TRY_SET_HP_ZERO";
+        for (key, nodes) in listed {
+            let path = format!("{events}.{key}");
+            let mut known = EVENTS.iter().filter(|(_, event)| comes.hears(*event));
+            let Some(&(_, event)) = known.find(|(name, _)| name == key) else {
+                let rule = match comes {
+                    Comes::Inert => "require no action",
+                    _ => "require only events that a run brings to a buff that comes so",
+                };
                 return Err(fail((path, rule)));
             };
             let Some(list) = nodes.as_array() else {
                 return Err(fail((path, "require a list of nodes")));
             };
             let nodes = Nodes { path, list };
-            let read = |node| self.node((name, event), &nodes, node, holder, board, fail);
+            let read = |node| self.node((names, event), &nodes, node, comes, board, fail);
             let read = (0..list.len()).map(read).collect::<Result<_>>()?;
             lists.insert(event, read);
         }
-        let mut effect = None;
-        if endures {
-            let mut next = endure(events, &path, holder, board).map_err(fail)?;
-            let key = template.pointer(RISING).and_then(Value::as_str);
-            let key = key.unwrap_or_default();
-            next.heal = heal_at_start(key, self.get(key)?, board).map_err(fail)?;
-            effect = Some(Effect::Endure(next));
-        }
         if template["onEventPriority"] != "DEFAULT" {
-            let field = format!("template {name}.onEventPriority");
+            let field = format!("{path}.onEventPriority");
             return Err(fail((field, "require DEFAULT")));
         }
-        Ok((Arc::new(lists), effect))
+        Ok(Arc::new(lists))
     }
 
-    /// The node at a place in the list of `event` of the template `name`. This says alone which class
-    /// an event admits: one whose operand the class works on, with the fields that a run executes.
-    /// Each class here lets a buff run it.
+    /// The node at a place in the list of `event` of the last of the templates `names`. This and
+    /// [`Comes::hears`] say alone which class an event admits: one whose operand the class works on,
+    /// with the fields that a run executes. Each class here lets a buff run it.
     fn node(
         &mut self,
-        (name, event): (&str, BuffEvent),
+        (names, event): (&[&str], BuffEvent),
         nodes: &Nodes<'_>,
         node: usize,
-        holder: Holder,
+        comes: Comes,
         board: &Blackboard,
         fail: &dyn Fn(Broken) -> LoadError,
     ) -> Result<Node> {
+        use BuffEvent::{
+            BeforeTrySetHpZero, CalculateDamage, Finish, OutputDamage, PostTrySetHpZero, Start,
+            TakeDamage, TargetKilled,
+        };
         let class = nodes.get(node, "$type").as_str().and_then(|class| {
             let class = class.strip_prefix("Torappu.Battle.Action.Nodes+")?;
             class.strip_suffix(", Assembly-CSharp")
         });
-        let read = match (event, class.unwrap_or_default()) {
-            (_, "AlwaysNext") => Ok(Node::AlwaysNext),
-            (_, "IfNot") => Ok(Node::IfNot),
-            (BuffEvent::TakeDamage, "Evade") => evade(nodes, node, board),
-            (BuffEvent::TakeDamage, "VertifyTarget") => verify_target(nodes, node),
-            (BuffEvent::TakeDamage, "CreateBuff") => {
-                if holder != Holder::Own {
+        let read = match (event, comes, class.unwrap_or_default()) {
+            (_, _, "AlwaysNext") => Ok(Node::AlwaysNext),
+            (_, _, "IfNot") => Ok(Node::IfNot),
+            (Start | Finish, Comes::Cast, "SwitchMode") => switch_mode(nodes, node, event, board),
+            (Start, Comes::Push, "Knockback") => {
+                self.forces()?;
+                knockback(nodes, node, board)
+            }
+            (Start, Comes::Created, "HealViaMaxHpRatio") => heal(nodes, node, board),
+            (Start, Comes::Created, "CreateBuff")
+            | (TakeDamage | PostTrySetHpZero, _, "CreateBuff") => {
+                if comes == Comes::Foreign {
                     return Err(fail((nodes.field(node, "$type"), FOREIGN)));
                 }
-                let buff = counter(nodes, node, board).map_err(fail)?;
+                let (receiver, comes) = match event {
+                    TakeDamage => (Receiver::HitSource, Comes::Inert),
+                    _ => (Receiver::BuffOwner, Comes::Created),
+                };
+                let (buff, grouped) = new_buff(nodes, node, receiver, board).map_err(fail)?;
                 let field = "_buff.templateKey";
                 let next = nodes.key(node, field).map_err(fail)?;
-                if next == name {
+                if names.contains(&next) {
                     let rule = "require a template that does not create itself";
                     return Err(fail((nodes.field(node, field), rule)));
                 }
-                let (lists, effect) = self.read(next, Holder::Enemies, board, fail)?;
-                Ok(Node::CreateBuff(Passive {
+                let lists = self.read(&[names, &[next]].concat(), comes, board, fail)?;
+                // It would join a group behind the buffs that its start brings (274D708, 274D7A4).
+                if grouped && lists.contains_key(&Start) {
+                    let field = nodes.field(node, "_buff.disableOverride");
+                    return Err(fail((field, "require true for a buff with a start")));
+                }
+                let passive = Passive {
                     buff,
-                    effect,
                     lists,
-                    grouped: true,
-                }))
+                    grouped,
+                };
+                Ok(Node::CreateBuff(receiver, passive))
             }
-            (BuffEvent::CalculateDamage, "IfTarget") => if_target(nodes, node),
-            (BuffEvent::CalculateDamage, "CheckBlocked") => check_blocked(nodes, node),
-            (BuffEvent::CalculateDamage, "AtkScaleUp") => atk_scale_up(nodes, node, board),
-            (BuffEvent::OutputDamage, "DamageScale") => damage_scale(nodes, node, board),
-            (BuffEvent::TargetKilled, "ModifyCost") => modify_cost(nodes, node, board),
-            (event, _) => {
-                let rule = match event {
-                    BuffEvent::TakeDamage => {
+            (TakeDamage, _, "Evade") => evade(nodes, node, board),
+            (TakeDamage, _, "VertifyTarget") => verify_target(nodes, node),
+            (CalculateDamage, _, "IfTarget") => if_target(nodes, node),
+            (CalculateDamage, _, "CheckBlocked") => check_blocked(nodes, node),
+            (CalculateDamage, _, "AtkScaleUp") => atk_scale_up(nodes, node, board),
+            (OutputDamage, _, "DamageScale") => damage_scale(nodes, node, board),
+            (TargetKilled, _, "ModifyCost") => modify_cost(nodes, node, board),
+            (BeforeTrySetHpZero, _, "ConsumeTrySetHpZeroModifier") => {
+                let wants = wants! {
+                    "_blockThisHpSet": "false",
+                    "_dontConsumeWhenUndeadable": "true",
+                };
+                let checked = nodes.require(node, wants);
+                checked.map(|()| Node::ConsumeTrySetHpZeroModifier)
+            }
+            (PostTrySetHpZero, _, "IsConsumerOfTrySetHpZeroModifier") => {
+                Ok(Node::IsConsumerOfTrySetHpZeroModifier)
+            }
+            (PostTrySetHpZero, _, "FinishBuff") => {
+                let wants = wants! {
+                    "_decCntIfStack": "false",
+                    "_updateOverrideMap": "true",
+                };
+                nodes.require(node, wants).map(|()| Node::FinishBuff)
+            }
+            (event, comes, _) => {
+                let rule = match (event, comes) {
+                    (Start, Comes::Push) => "require Knockback, AlwaysNext or IfNot",
+                    (Start, Comes::Created) => {
+                        "require HealViaMaxHpRatio, CreateBuff, AlwaysNext or IfNot"
+                    }
+                    (Start | Finish, _) => "require SwitchMode, AlwaysNext or IfNot",
+                    (TakeDamage, _) => {
                         "require Evade, VertifyTarget, CreateBuff, AlwaysNext or IfNot"
                     }
-                    BuffEvent::CalculateDamage => {
+                    (CalculateDamage, _) => {
                         "require IfTarget, CheckBlocked, AtkScaleUp, AlwaysNext or IfNot"
                     }
-                    BuffEvent::OutputDamage => "require DamageScale, AlwaysNext or IfNot",
-                    BuffEvent::TargetKilled => "require ModifyCost, AlwaysNext or IfNot",
+                    (OutputDamage, _) => "require DamageScale, AlwaysNext or IfNot",
+                    (TargetKilled, _) => "require ModifyCost, AlwaysNext or IfNot",
+                    (BeforeTrySetHpZero, _) => {
+                        "require ConsumeTrySetHpZeroModifier, AlwaysNext or IfNot"
+                    }
+                    (PostTrySetHpZero, _) => {
+                        "require IsConsumerOfTrySetHpZeroModifier, CreateBuff, FinishBuff, \
+                         AlwaysNext or IfNot"
+                    }
                 };
                 Err((nodes.field(node, "$type"), rule))
             }
@@ -898,46 +962,8 @@ impl Templates {
         read.map_err(fail)
     }
 
-    /// Whether [`EMPTY`] is there and does nothing (27B73B4 loads it, 273FAE4 its events).
-    fn empty(&mut self) -> Result<std::result::Result<(), Broken>> {
-        Ok(events(EMPTY, self.get(EMPTY)?).and_then(|(_, list, path)| {
-            let acting = list.keys().next();
-            acting.map_or(Ok(()), |event| {
-                Err((format!("{path}.{event}"), "require no action"))
-            })
-        }))
-    }
-
-    /// Whether [`SWITCH_MODE`] switches to the mode of the board at the start and back at the finish
-    /// (31D7184), without a restart of the state machine.
-    fn switch_mode(&mut self) -> Result<std::result::Result<(), Broken>> {
-        let template = self.get(SWITCH_MODE)?;
-        Ok(events(SWITCH_MODE, template).and_then(|(_, list, events)| {
-            let (start, finish) = ("ON_BUFF_START", "ON_BUFF_FINISH");
-            let rule = "require only ON_BUFF_START and ON_BUFF_FINISH with one SwitchMode each";
-            let foreign = |event: &&String| ![start, finish].contains(&event.as_str());
-            if let Some(other) = list.keys().find(foreign) {
-                return Err((format!("{events}.{other}"), rule));
-            }
-            let node = |event| exactly(list, &events, event, &["SwitchMode"], rule);
-            let wants = wants! {
-                "_targetType": "\"TARGET\"",
-                "_restartFSM": "false",
-                "_restoreDefault": "false",
-                "_loadModeFromBlackboard": "true",
-            };
-            node(start)?.require(0, wants)?;
-            let wants = wants! {
-                "_targetType": "\"TARGET\"",
-                "_restartFSM": "false",
-                "_restoreDefault": "true",
-            };
-            node(finish)?.require(0, wants)
-        }))
-    }
-
-    /// Whether [`PUSH`] does what a run executes, with the forces that it takes (2735E20).
-    fn push(&mut self) -> Result<std::result::Result<(), Broken>> {
+    /// Whether the forces of a push are those that it takes (2735E20).
+    fn forces(&self) -> Result<()> {
         let table = read::json(&self.constants)?;
         let mut table = Field::root(&self.constants, &table).object()?;
         let forces = table.get("pushForces")?;
@@ -945,21 +971,7 @@ impl Templates {
         let same = found.collect::<Result<Vec<_>>>()? == PUSH_FORCES;
         forces.require(same, "require [0, 100, 200, 400, 450, 530, 580]")?;
         let zero = table.get("pushForceZeroIndex")?;
-        zero.require(zero.int()? == PUSH_ZERO_INDEX, "require 3")?;
-        Ok(events(PUSH, self.get(PUSH)?).and_then(|(_, list, path)| {
-            let start = list.get("ON_BUFF_START").and_then(Value::as_array);
-            let start = start.filter(|nodes| list.len() == 1 && nodes.len() == 1);
-            let rule = "require only ON_BUFF_START with one node";
-            let list = start.ok_or_else(|| (path.clone(), rule))?;
-            let path = format!("{path}.ON_BUFF_START");
-            let wants = wants! {
-                "$type": "\"Torappu.Battle.Action.Nodes+Knockback, Assembly-CSharp\"",
-                "_source": "\"SOURCE\"",
-                "_target": "\"TARGET\"",
-                "_useSourceDirection": "false",
-            };
-            Nodes { path, list }.require(0, wants)
-        }))
+        zero.require(zero.int()? == PUSH_ZERO_INDEX, "require 3")
     }
 
     fn get(&mut self, name: &str) -> Result<Option<&Value>> {

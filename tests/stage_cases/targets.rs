@@ -348,14 +348,13 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
     };
     let list = "template knockback[relative].eventToActions";
     let templates = |pointer: &str| (TEMPLATES, pointer.to_owned(), list.to_owned());
+    let event = |name: &str| (TEMPLATES, events.to_owned(), format!("{list}.{name}"));
     let constant = |pointer: &str, field: &str| (CONSTANTS, pointer.to_owned(), field.to_owned());
     for ((file, pointer, field), value) in [
         (templates("/knockback[relative]"), json!(null)),
-        (templates(&start), json!([])),
-        (
-            templates(events),
-            json!({ "ON_BUFF_START": [{}], "ON_BUFF_FINISH": [] }),
-        ),
+        (event("ON_BUFF_START"), json!({ "ON_BUFF_START": null })),
+        (event("ON_BUFF_FINISH"), json!({ "ON_BUFF_FINISH": [] })),
+        (event("ON_TAKE_DAMAGE"), json!({ "ON_TAKE_DAMAGE": [] })),
         (node("$type"), json!("Other")),
         (node("_source"), json!("TARGET")),
         (node("_target"), json!("SOURCE")),
