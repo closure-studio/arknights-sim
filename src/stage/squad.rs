@@ -9,11 +9,10 @@ use super::prefab::ATK_SCALE;
 use super::read::{Field, Result, json, unsupported};
 use super::skill::Beside;
 use super::talent::{ActiveTalent, Passive, Talents, Templates};
-use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
+use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage, no_attack};
 use crate::engine::{Fp, Panel};
 use crate::entity::{
-    AbilityData, AbilityGroup, AbilityId, Attack, Buff, Casting, Combat, Grouping, Lists, Reach,
-    Selector, Skill,
+    AbilityGroup, AbilityId, Attack, Buff, Casting, Combat, Grouping, Lists, Reach, Selector, Skill,
 };
 use serde_json::Value;
 use std::path::Path;
@@ -258,15 +257,9 @@ fn casting(
             };
             let after = beside.after.map(|buff| passive(buff, Lists::default()));
             let mut add = |attack| {
-                combat.abilities.push(AbilityData {
-                    attack,
-                    interrupt_on_detach: false,
-                    end_anim: false,
-                    escape: Fp::from(0),
-                    at_event: false,
-                    // One in a group has none.
-                    after: after.iter().cloned().collect(),
-                });
+                // One in a group has none.
+                let after = after.iter().cloned().collect();
+                combat.abilities.push(no_attack(attack, after));
                 AbilityId(combat.abilities.len() - 1)
             };
             let buffs: Arc<[_]> = [passive(config.buff, lists)].into();

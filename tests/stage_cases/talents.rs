@@ -786,6 +786,18 @@ fn a_buff_template_that_no_run_executes_is_refused_by_its_field() {
 }
 
 #[test]
+fn a_refused_class_names_all_that_its_place_admits() {
+    let (root, _) = duel(NCBOW, 10, RANG, &[("prob", 1.)]);
+    let (_export, prefabs) = with_passive(RANG, "rang_t_1", "evade_physical");
+    let other = json!({ "$type": "Torappu.Battle.Action.Nodes+Evade, Assembly-CSharp" });
+    let events = json!({ "ON_BEFORE_TRY_SET_HP_ZERO": [other] }).to_string();
+    let error = refusal(&act(&root, "evade_physical", &events), &prefabs);
+    let rule = "ON_BEFORE_TRY_SET_HP_ZERO[0].$type: require ConsumeTrySetHpZeroModifier, \
+                TriggerAbility, CreateBuff, FinishDerivedBuff, IfElse, AlwaysNext or IfNot";
+    assert!(error.ends_with(rule), "{error}");
+}
+
+#[test]
 fn the_templates_are_read_only_for_an_active_talent() {
     let (root, data) = arena(SLIME, |_| {});
     std::fs::remove_file(root.0.join(TEMPLATES)).unwrap();

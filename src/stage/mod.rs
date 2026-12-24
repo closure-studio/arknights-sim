@@ -48,9 +48,24 @@ pub struct RouteNode {
     pub distance: i32,
 }
 
+use crate::engine::Fp;
+use crate::entity::{AbilityData, Attack};
 use std::error::Error;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
+
+/// An ability that is no attack: it has none of the settings of one.
+fn no_attack(attack: Attack, after: Arc<[Passive]>) -> AbilityData {
+    AbilityData {
+        attack,
+        interrupt_on_detach: false,
+        end_anim: false,
+        escape: Fp::from(0),
+        at_event: false,
+        after,
+    }
+}
 
 /// A PPtr field that does not lead to a component of its declared class.
 #[derive(Clone, Debug, PartialEq, Eq)]
