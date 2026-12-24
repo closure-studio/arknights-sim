@@ -193,7 +193,7 @@ impl BattleController {
                 self.modify_cost(owner, *cost);
                 true
             }
-            (Node::SwitchMode(mode), _) => {
+            (Node::SwitchMode { mode, .. }, _) => {
                 let mode = mode.unwrap_or(self.unit(target).default_mode);
                 if self.unit(target).other_mode(mode).is_some() {
                     self.change_mode(target, mode);
@@ -238,6 +238,28 @@ impl BattleController {
                 self.end_buff_if(owner, |active, _| active == buff);
                 true
             }
+            (Node::SpShowBuff, _) => true,
+            (Node::FinishDerivedBuff, _) => {
+                for derived in self.unit(owner).buffs.derived(buff) {
+                    self.end_buff_if(owner, |active, _| active == derived);
+                }
+                true
+            }
+            (Node::CreateDerivedBuff(passive), _) => {
+                let derived = self.new_buff(owner, source, passive.clone());
+                self.unit_mut(owner).buffs.derive(derived, buff);
+                true
+            }
+            (
+                Node::IfMode { .. }
+                | Node::TriggerAbility(_)
+                | Node::ClearAllBuffs(_)
+                | Node::InterruptCharacterSkill
+                | Node::OnRallyPointLikeReborn
+                | Node::ClearCharacterSp
+                | Node::AoeDamage(_),
+                _,
+            ) => unreachable!("loading admits none of these yet"),
             (
                 Node::Evade { .. }
                 | Node::VerifyTarget

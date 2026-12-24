@@ -1124,6 +1124,7 @@ impl PrefabData {
             triggers: triggers.values,
             default_mode: 0,
             strike: None,
+            commons: Vec::new(),
             left,
         })
     }
@@ -1247,6 +1248,7 @@ impl PrefabData {
                     clip: first,
                     cap,
                     timed: basic.timed,
+                    instant: false,
                 },
                 Some(next) => Attack::NoPre {
                     first,
@@ -1270,6 +1272,7 @@ impl PrefabData {
             interrupt_on_detach: basic.interrupt_on_detach,
             end_anim: basic.end.as_ref().is_ok_and(|end| !end.is_empty()),
             escape: basic.escape,
+            after: Arc::new([]),
         })
     }
 

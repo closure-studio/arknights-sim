@@ -1,3 +1,4 @@
+use super::ability::{AbilityId, Content, Selector};
 use crate::engine::Fp;
 use crate::stage::Passive;
 use std::collections::BTreeMap;
@@ -81,8 +82,9 @@ pub(crate) enum Node {
     DamageScale(Fp),
     /// Nodes.ModifyCost 31D48D8.
     ModifyCost(i32),
-    /// Nodes.SwitchMode 31D7184: to this mode, or to the default one.
-    SwitchMode(Option<usize>),
+    /// Nodes.SwitchMode 31D7184: to this mode, or to the default one. With `_restartFSM` the state
+    /// starts again.
+    SwitchMode { mode: Option<usize>, restart: bool },
     /// Nodes.Knockback 327A3D8 with this level of force.
     Knockback(i32),
     /// Nodes.HealViaMaxHpRatio 3260210 with `_skipModifierEvent`: this share of the maximum.
@@ -93,6 +95,31 @@ pub(crate) enum Node {
     IsConsumerOfTrySetHpZeroModifier,
     /// Nodes.FinishBuff 31AF574: the buff that runs it ends.
     FinishBuff,
+    /// Nodes.IfElse 32E3520 with CheckUnitCurrentMode 32F3D04: whether the unit is in this mode.
+    IfMode {
+        mode: usize,
+        then: Vec<Node>,
+        otherwise: Vec<Node>,
+    },
+    /// [`Self::CreateBuff`] for the owner with `_isDerivedBuff`: the new one ends with the buff that
+    /// runs it.
+    CreateDerivedBuff(Passive),
+    /// Nodes.FinishDerivedBuff 31B0C64.
+    FinishDerivedBuff,
+    /// Nodes.TriggerAbility 3302554 with `_castDirectly`: the ability of the owner that has the name.
+    TriggerAbility(AbilityId),
+    /// Nodes.ClearAllBuffs 31BFEF8 of all buffs but those with these keys.
+    ClearAllBuffs(Arc<[String]>),
+    /// Nodes.InterruptCharacterSkill 31D7F24.
+    InterruptCharacterSkill,
+    /// Nodes.OnRallyPointLikeReborn 3341D80.
+    OnRallyPointLikeReborn,
+    /// Nodes.ClearCharacterSp 3330C8C.
+    ClearCharacterSp,
+    /// Nodes.SpShowBuff 31C03B4 chooses what the interface shows, and nothing in a run asks for that.
+    SpShowBuff,
+    /// Nodes.AOEDamage 322E594: a hit on whomever this finds around the owner.
+    AoeDamage(Box<(Selector, Content)>),
 }
 
 impl Node {
@@ -100,6 +127,8 @@ impl Node {
     pub fn allowed_source(&self) -> SourceType {
         match self {
             Self::CreateBuff(..)
+            | Self::CreateDerivedBuff(_)
+            | Self::FinishDerivedBuff
             | Self::ConsumeTrySetHpZeroModifier
             | Self::IsConsumerOfTrySetHpZeroModifier
             | Self::FinishBuff => BUFF,

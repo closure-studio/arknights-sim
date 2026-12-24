@@ -120,8 +120,10 @@ pub(crate) struct Combat {
     pub modes: Vec<ModeEntry>,
     /// `defaultModeIndex` 2B5A710, the entry that a unit starts in.
     pub default_mode: usize,
-    /// The attack of a CastSkill, which is attached in every mode.
+    /// The ability of a CastSkill, which is attached in every mode.
     pub strike: Option<AbilityId>,
+    /// The abilities of `_commonAbilities` that something casts. They are attached in every mode.
+    pub commons: Vec<AbilityId>,
     /// The side its graphic faces until it is turned.
     pub left: bool,
 }
@@ -185,6 +187,8 @@ pub(crate) struct Unit {
     pub replacement: Option<Replacement>,
     /// As [`Combat::strike`].
     pub strike: Option<AbilityId>,
+    /// As [`Combat::commons`].
+    pub commons: Vec<AbilityId>,
     pub buffs: Buffs,
     /// `stunImmune` of its data.
     pub stun_immune: bool,
@@ -339,7 +343,7 @@ impl Unit {
         side: BattleSide,
         combat: Option<Combat>,
     ) -> Self {
-        let (body, abilities, triggers, modes, mode, strike, left) = match combat {
+        let (body, abilities, triggers, modes, mode, strike, commons, left) = match combat {
             Some(c) => (
                 Some(c.body),
                 c.abilities,
@@ -347,6 +351,7 @@ impl Unit {
                 c.modes,
                 c.default_mode,
                 c.strike,
+                c.commons,
                 c.left,
             ),
             None => {
@@ -354,7 +359,7 @@ impl Unit {
                     path_id: 0,
                     slots: Ok(Mode::default()),
                 };
-                (None, vec![], vec![], vec![empty], 0, None, false)
+                (None, vec![], vec![], vec![empty], 0, None, vec![], false)
             }
         };
         let abilities = abilities.into_iter();
@@ -377,6 +382,7 @@ impl Unit {
             default_mode: mode,
             replacement: None,
             strike,
+            commons,
             buffs: Buffs::default(),
             stun_immune: false,
             playing: None,
@@ -446,13 +452,15 @@ impl Unit {
             .as_ref()
             .expect("only an executable mode becomes current")
     }
-    /// Every ability that counts down and follows the attack time.
+    /// Every ability that counts down: that of the skill and the common ones, then the attacks.
     pub fn attached(&self) -> impl Iterator<Item = AbilityId> + use<> {
+        let commons = self.commons.clone();
+        self.strike.into_iter().chain(commons).chain(self.attacks())
+    }
+    /// The abilities of the current mode and the one that stands in for its attack.
+    pub fn attacks(&self) -> impl Iterator<Item = AbilityId> + use<> {
         let replacement = self.replacement.map(|by| by.ability);
-        self.slots()
-            .abilities()
-            .chain(replacement)
-            .chain(self.strike)
+        self.slots().abilities().chain(replacement)
     }
     /// Character.attack and attackTrigger 2B5B4F4: those of the replacement, if there is one. Without
     /// a trigger of its own it takes the target of the other.

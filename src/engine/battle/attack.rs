@@ -313,10 +313,12 @@ impl BattleController {
         let unit = self.unit_mut(id);
         let ability = &mut unit.abilities[ability.0];
         ability.cast = Some(Cast {
-            routine,
+            routine: Some(routine),
             first,
             frame,
             duration,
+            by: None,
+            at: 0,
         });
         ability.listening = !instant;
         let Some(motion) = ability.playback.motion(first) else {
@@ -365,6 +367,11 @@ impl BattleController {
                     self.launch(id, target, shot, time);
                 }
                 Some(Hit::Strike(content)) => self.deal(Some(id), target, unit.atk(), &content),
+                Some(Hit::Buffs(buffs)) => {
+                    for passive in buffs.iter() {
+                        self.new_buff(target, Some(id), passive.clone());
+                    }
+                }
                 None => {}
             }
         }
@@ -412,10 +419,12 @@ impl BattleController {
     fn cleanup(&mut self, id: InstanceId, ability: AbilityId) -> Cast {
         let cast = self.unit_mut(id).abilities[ability.0].cast.take();
         let cast = cast.expect("only a running cast ends");
-        assert!(
-            self.stop_battle_coroutine(cast.routine),
-            "active cast must own a live routine"
-        );
+        if let Some(routine) = cast.routine {
+            assert!(
+                self.stop_battle_coroutine(routine),
+                "active cast must own a live routine"
+            );
+        }
         cast
     }
     /// Ends the running cast of `ability`, then lets the unit's state act on it.

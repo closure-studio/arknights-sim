@@ -149,8 +149,11 @@ fn passive(key: &str, event: BuffEvent, nodes: Vec<Node>) -> Passive {
 
 /// The nodes of the template switch_mode.
 fn holding(mode: usize) -> Lists {
-    let start = vec![Node::SwitchMode(Some(mode))];
-    let finish = vec![Node::SwitchMode(None)];
+    let switch = |mode| Node::SwitchMode {
+        mode,
+        restart: false,
+    };
+    let (start, finish) = (vec![switch(Some(mode))], vec![switch(None)]);
     Arc::new([(BuffEvent::Start, start), (BuffEvent::Finish, finish)].into())
 }
 

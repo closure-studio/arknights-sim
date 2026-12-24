@@ -122,6 +122,8 @@ struct Active {
     lists: Lists,
     /// `disableOverride` 0: of the buffs with its key that have this too, only the first acts.
     grouped: bool,
+    /// The buff that it is derived from and ends with, by its UID (Buff +270 of that one).
+    parent: Option<u32>,
     /// Buff.isEnabled +200. Its modifiers, flags and nodes count only now, but a buff that waits for
     /// another one of its key counts down all the same (274CB74). The nodes for its start and its finish
     /// never ask for it.
@@ -208,6 +210,7 @@ pub(crate) struct Cleared {
     /// Whether it ends only now. Otherwise the row of its end is there, or it is still in its start and
     /// has no row at all.
     pub lasting: bool,
+    pub parent: Option<u32>,
     pub lists: Lists,
 }
 
@@ -291,6 +294,23 @@ impl Buffs {
         let keyed = lasting.filter(|active| active.buff.key == key);
         keyed.map(|active| active.uid).collect()
     }
+    /// Those of [`Self::uids`] that are derived from this one.
+    pub fn derived(&self, parent: u32) -> Vec<u32> {
+        let lasting = self.list.iter().filter(|a| a.life == Life::Lasting);
+        let derived = lasting.filter(|active| active.parent == Some(parent));
+        derived.map(|active| active.uid).collect()
+    }
+    /// Buff.AddDerivedBuff 2743C70, if the new one is still there.
+    pub fn derive(&mut self, uid: u32, parent: u32) {
+        if let Some(active) = self.list.iter_mut().find(|active| active.uid == uid) {
+            active.parent = Some(parent);
+        }
+    }
+    /// The UIDs of those with another key than these.
+    pub fn others(&self, kept: &[String]) -> Vec<u32> {
+        let others = self.list.iter().filter(|a| !kept.contains(&a.buff.key));
+        others.map(|active| active.uid).collect()
+    }
     /// Lists the next buff for its start (274D6B8), which can bring others and does not find it
     /// enabled.
     pub fn list(&mut self, uid: u32, passive: Passive) {
@@ -304,6 +324,7 @@ impl Buffs {
             buff,
             lists,
             grouped,
+            parent: None,
             enabled: false,
             places: BTreeMap::new(),
             life: Life::Starting,
@@ -401,6 +422,7 @@ impl Buffs {
             .map(|active| Cleared {
                 uid: active.uid,
                 lasting: active.life == Life::Lasting,
+                parent: active.parent,
                 lists: active.lists,
             })
             .collect()

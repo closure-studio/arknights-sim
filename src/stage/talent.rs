@@ -738,7 +738,10 @@ fn switch_mode(
     nodes.require(node, wants)?;
     if event == BuffEvent::Finish {
         nodes.require(node, wants! { "_restoreDefault": "true" })?;
-        return Ok(Node::SwitchMode(None));
+        return Ok(Node::SwitchMode {
+            mode: None,
+            restart: false,
+        });
     }
     let wants = wants! {
         "_restoreDefault": "false",
@@ -746,7 +749,10 @@ fn switch_mode(
     };
     nodes.require(node, wants)?;
     let mode = number(board, MODE, nodes.number(node, "_modeIndex")?)?;
-    Ok(Node::SwitchMode(Some(mode.as_int() as usize)))
+    Ok(Node::SwitchMode {
+        mode: Some(mode.as_int() as usize),
+        restart: false,
+    })
 }
 
 /// 327A3D8, without what it reads only under a listed field.

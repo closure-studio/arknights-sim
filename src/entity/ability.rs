@@ -6,7 +6,7 @@ use crate::stage::Passive;
 use std::sync::Arc;
 
 /// What a hit does to the HP of its target, as BattleFormula tells them apart (27350F4-2C).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DamageType {
     Physical,
     Arts,
@@ -24,7 +24,7 @@ pub(crate) struct Shot {
     pub muzzle: Arc<Muzzle>,
 }
 /// What a strike, or a shot at its impact, does to its target.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct Content {
     pub damage: DamageType,
     pub base: Base,
@@ -34,7 +34,7 @@ pub(crate) struct Content {
     pub buffs: Arc<[HitBuff]>,
 }
 /// What a hit multiplies.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Base {
     /// The attack that its source has at the hit, dead or not, or, once that is no object any more,
     /// the one it had at the launch (3222780-322284C, 325DB44-DC2C).
@@ -65,6 +65,8 @@ pub(crate) struct Parabola {
 pub(crate) enum Hit {
     Strike(Content),
     Shot(Shot),
+    /// `_activeBuffs` of an AnimatedActionToOwnerAbility, whose target is its owner.
+    Buffs(Arc<[Passive]>),
 }
 /// One animation and what its OnAttack event starts, if anything.
 #[derive(Clone)]
@@ -85,6 +87,17 @@ pub(crate) struct AbilityData {
     pub end_anim: bool,
     /// `_escapeTime`: how long after its cast an operator without a target stays in ATTACK.
     pub escape: Fp,
+    /// What BuffAfterAffecting puts on the owner once each cast has no effect any more.
+    pub after: Arc<[Passive]>,
+}
+/// An AbilitySequenceGroup: abilities of the same unit that it casts one after another.
+#[derive(Clone)]
+pub(crate) struct Sequence {
+    pub children: Arc<[AbilityId]>,
+    /// `_alwaysNext`: the next one follows also one that has been interrupted.
+    pub always_next: bool,
+    /// The sum of the cooldowns that its children have before they are attached (3068804).
+    pub period: Fp,
 }
 /// What a cast plays and starts.
 #[derive(Clone)]
@@ -96,8 +109,14 @@ pub(crate) enum Attack {
     Instant(Content),
     /// The ability plays its `_animKey`, and a cast lasts as long as the scaled clip. `timed` is
     /// `_timeMode` FROM_ANIMATION: the period is the length of the clip, whatever the attack time
-    /// (306B210-58).
-    Own { clip: Clip, cap: f32, timed: bool },
+    /// (306B210-58). Without `_waitForAttackEvent` it is `instant`: the spell comes after a wait of
+    /// zero, whatever the clip.
+    Own {
+        clip: Clip,
+        cap: f32,
+        timed: bool,
+        instant: bool,
+    },
     /// NoPreOneshotAnimation plays `first` or `next` for an ability without `_animKey`, whose
     /// cast then lasts the whole period.
     /// `ends` if an end animation follows the clip.
@@ -107,6 +126,9 @@ pub(crate) enum Attack {
         cap: f32,
         ends: bool,
     },
+    /// An ActiveBuffAbility puts these on its owner, one update after the cast and one before its end.
+    Buffs(Arc<[Passive]>),
+    Sequence(Sequence),
 }
 /// A clip at the speed the ability plays it.
 #[derive(Clone)]
@@ -140,6 +162,8 @@ impl Playback {
         Some(if first { entering } else { other })
     }
 }
+/// What an ActiveBuffAbility takes for the lifetime of a buff that lasts until it is removed.
+const ENDLESS: Fp = Fp::from_float(180_000.);
 /// A negative cap is no cap.
 fn capped(scale: f32, cap: f32) -> f32 {
     if cap >= 0. { scale.min(cap) } else { scale }
@@ -151,10 +175,10 @@ impl Attack {
         let hit = |clip: &'a mut Clip| match &mut clip.hit {
             Some(Hit::Shot(shot)) => Some(&mut shot.content),
             Some(Hit::Strike(content)) => Some(content),
-            None => None,
+            Some(Hit::Buffs(_)) | None => None,
         };
         let contents = match self {
-            Self::NoClip => [None, None],
+            Self::NoClip | Self::Buffs(_) | Self::Sequence(_) => [None, None],
             Self::Instant(content) => [Some(content), None],
             Self::Own { clip, .. } => [hit(clip), None],
             Self::NoPre { first, next, .. } => [hit(first), hit(next)],
@@ -163,6 +187,14 @@ impl Attack {
             if content.damage == DamageType::Heal {
                 content.buffs = buffs.clone();
             }
+        }
+    }
+    /// Whether the spell waits for no event.
+    pub fn instant(&self) -> bool {
+        match self {
+            Self::Instant(_) | Self::Buffs(_) => true,
+            Self::Own { instant, .. } => *instant,
+            Self::NoClip | Self::NoPre { .. } | Self::Sequence(_) => false,
         }
     }
     /// Whether an end animation follows its clips.
@@ -211,6 +243,7 @@ impl Attack {
                 ref clip,
                 cap,
                 timed,
+                ..
             } => {
                 let period = if timed {
                     Fp::from_float(clip.duration)
@@ -241,6 +274,20 @@ impl Attack {
                     motions: Some([play(first), play(next)]),
                 }
             }
+            // SetLifeTime 303BCF4: the longest lifetime.
+            Self::Buffs(buffs) => {
+                let lifetimes = buffs.iter().map(|p| p.buff.lifetime.unwrap_or(ENDLESS));
+                Playback {
+                    period: lifetimes.fold(Fp::from(0), Fp::max),
+                    duration: Fp::from(0),
+                    motions: None,
+                }
+            }
+            Self::Sequence(sequence) => Playback {
+                period: sequence.period,
+                duration: Fp::from(0),
+                motions: None,
+            },
         }
     }
 }
@@ -265,17 +312,28 @@ pub(crate) struct Ability {
     /// (306ED34) and the event or the end of the wait removes it (306ECD8), but nothing that stops
     /// the routine does (306EB94). The map is a set (9A2D5BC), so it waits once at most.
     pub listening: bool,
+    pub after: Arc<[Passive]>,
+    /// Whether [`Self::after`] is still to come for the last cast (+29).
+    pub pending: bool,
+    /// The buffs that the last spell of an ActiveBuffAbility has put on, by their UIDs (+1A8).
+    pub given: Vec<u32>,
 }
 /// Exists from DoCast to CleanupForNextCast (268AEE8), like native m_isCasting +60.
 #[derive(Clone, Copy)]
 pub(crate) struct Cast {
-    pub routine: CoroutineId,
+    /// `None` for a [`Sequence`], which its last child ends: its own wait of 3600 s (306A258) is longer
+    /// than any of them.
+    pub routine: Option<CoroutineId>,
     /// Native firstAttack, which picks the [`Motion`].
     pub first: bool,
     /// Native m_castStartFrameCnt +64.
     pub frame: u32,
     /// m_cachedDuration +140: a change of the attack time leaves the cast as it is (306B4C8).
     pub duration: Fp,
+    /// The [`Sequence`] that hears of its end.
+    pub by: Option<AbilityId>,
+    /// The child that a [`Sequence`] casts (m_currentIndex +170).
+    pub at: usize,
 }
 /// The attack clip on a unit's animator. It runs until another animation starts, which the end of
 /// its cast need not do ([`Ability::plays_end`]).
@@ -312,7 +370,16 @@ impl Ability {
             cooldown: Fp::from(0),
             cast: None,
             listening: false,
+            after: data.after,
+            pending: false,
+            given: Vec::new(),
         }
+    }
+    /// Ability.get_isAffecting. The timer of an ActiveBuffAbility is what is left of its effect
+    /// (303B484).
+    pub fn affects(&self) -> bool {
+        let lasts = matches!(self.attack, Attack::Buffs(_)) && !self.cooldown.near(Fp::from(0));
+        self.cast.is_some() || lasts
     }
     /// DoAttach 306B1A8 resets the timer to zero with the current period (268AEE0), which
     /// ResetButKeepPastTime then keeps, and OnAttached 2687904 updates the playback.
@@ -323,6 +390,9 @@ impl Ability {
     /// AbstractAnimatedAbility.OnAttackTimeChanged 306ADD0, casting or not, with
     /// PeriodicTimer.ResetButKeepProgress 3E6EDCC.
     pub fn retime(&mut self, panel: Panel) {
+        if matches!(self.attack, Attack::Buffs(_) | Attack::Sequence(_)) {
+            return;
+        }
         let progress = self.progress();
         self.playback = self.attack.playback(panel);
         let period = self.playback.period;
@@ -354,7 +424,7 @@ impl Ability {
 }
 
 /// `_targetSide`, relative to the side of the unit that searches.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum TargetSide {
     Same,
     Opposite,
@@ -370,7 +440,7 @@ impl TargetSide {
     }
 }
 /// `_postFilter`: which target comes first.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Order {
     /// The highest hatred.
     Hatred,
@@ -411,7 +481,7 @@ pub(crate) enum Limit {
     Blocks,
 }
 /// What the exported selector itself says about its targets.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Rules {
     /// BlockedOrAdvancedSelector takes the blocked list before it searches (2AC5EC0).
     pub blocked_first: bool,
@@ -423,7 +493,7 @@ pub(crate) struct Rules {
     pub limit: Limit,
 }
 /// Where a target may stand; its body must overlap this.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Reach {
     /// AutoLoadBoxRange: the `(col, row)` offsets of the operator's range, facing right.
     Tiles(Arc<[(f32, f32)]>),
@@ -431,7 +501,7 @@ pub(crate) enum Reach {
     Circle(f32),
 }
 /// How a trigger finds its target. Loading builds it and nothing changes it.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct Selector {
     pub rules: Rules,
     pub reach: Reach,
