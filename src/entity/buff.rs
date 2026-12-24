@@ -271,18 +271,12 @@ pub(crate) struct Finished {
 
 /// A buff that begins to end.
 pub(crate) struct Ending {
-    pub uid: u32,
+    /// Whether it has lasted till now. Otherwise the row of its end is there, or it is still in its start
+    /// and has no row at all.
+    pub lasted: bool,
     pub change: Change,
-}
-
-/// A buff that goes with its unit.
-pub(crate) struct Cleared {
-    pub uid: u32,
-    /// Whether it ends only now. Otherwise the row of its end is there, or it is still in its start and
-    /// has no row at all.
-    pub lasting: bool,
-    pub parent: Option<u32>,
-    pub lists: Lists,
+    /// The key of its group.
+    pub group: Option<String>,
 }
 
 /// The buffs of one unit.
@@ -377,10 +371,21 @@ impl Buffs {
             active.parent = Some(parent);
         }
     }
-    /// The UIDs of those with another key than these.
+    /// The UIDs of those with another key than these, but for any that has come since the unit began to
+    /// walk over its buffs.
     pub fn others(&self, kept: &[String]) -> Vec<u32> {
-        let others = self.list.iter().filter(|a| !kept.contains(&a.buff.key));
+        let known = |a: &&Active| self.walked.is_none_or(|last| a.uid <= last);
+        let others = self.list.iter().filter(known);
+        let others = others.filter(|active| !kept.contains(&active.buff.key));
         others.map(|active| active.uid).collect()
+    }
+    /// Takes the first one with another key than these off the list, without an end (275A710-750,
+    /// 275B480-574).
+    pub fn drop_other(&mut self, kept: &[String]) -> Option<Change> {
+        let other = |active: &Active| !kept.contains(&active.buff.key);
+        let mut active = self.list.remove(self.list.iter().position(other)?);
+        self.vacate(std::mem::take(&mut active.places));
+        Some(active.change())
     }
     /// Lists the next buff for its start (274D6B8), which can bring others and does not find it
     /// enabled.
@@ -414,21 +419,27 @@ impl Buffs {
             return Started::Over;
         }
         self.list[at].life = Life::Lasting;
-        Started::Lasts(self.enable_next())
+        let group = self.list[at].group.as_ref().map(|group| group.key.clone());
+        Started::Lasts(match group {
+            Some(group) => self.enable_next(&group),
+            None => self.enable(at),
+        })
     }
-    /// OverrideGroup._DoUpdateInternal 274CB74 after one was added or has ended: the first buff of
-    /// each group acts, for what is left of it, and one without a group at once (274D788).
+    /// OverrideGroup._DoUpdateInternal 274CB74 of the group with this key, after a buff was added to it
+    /// or has ended: its first one acts, for what is left of it.
     #[must_use]
-    pub fn enable_next(&mut self) -> Change {
+    pub fn enable_next(&mut self, group: &str) -> Change {
         let lasts = |active: &&Active| active.life == Life::Lasting;
         let waits = |next: &Active| {
             let mut lasting = self.list.iter().filter(lasts);
-            !next.enabled && lasts(&next) && !lasting.any(|other| other.leads(next))
+            let within = next.group.as_ref().is_some_and(|own| own.key == group);
+            within && !next.enabled && lasts(&next) && !lasting.any(|other| other.leads(next))
         };
-        let Some(next) = self.list.iter().position(waits) else {
-            return Change::default();
-        };
-        let active = &mut self.list[next];
+        let next = self.list.iter().position(waits);
+        next.map_or_else(Change::default, |next| self.enable(next))
+    }
+    fn enable(&mut self, at: usize) -> Change {
+        let active = &mut self.list[at];
         active.enabled = true;
         let change = active.change();
         for &slot in &change.slots {
@@ -448,29 +459,35 @@ impl Buffs {
             .position(|active| active.enabled && led(active))?;
         let active = &mut self.list[led];
         active.enabled = false;
-        for (slot, place) in std::mem::take(&mut active.places) {
-            self.modifying.entry(slot).or_default().remove(place);
-        }
+        let places = std::mem::take(&mut active.places);
+        self.vacate(places);
         Some(self.list[led].change())
     }
-    /// The first half of Buff.MarkFinish 274199C, up to 2741AA4, for the first one that has not ended
-    /// and that `is` accepts. Only one that acts has an OnDisable 2744318.
-    #[must_use]
-    pub fn end(&mut self, is: impl Fn(u32, &Buff) -> bool) -> Option<Ending> {
-        let found =
-            |active: &&mut Active| active.life == Life::Lasting && is(active.uid, &active.buff);
-        let active = self.list.iter_mut().find(found)?;
-        (active.enabled, active.life) = (false, Life::Ending);
-        let places = std::mem::take(&mut active.places);
-        for (&slot, &place) in &places {
+    fn vacate(&mut self, places: BTreeMap<usize, usize>) {
+        for (slot, place) in places {
             self.modifying.entry(slot).or_default().remove(place);
         }
+    }
+    /// The first half of Buff.MarkFinish 274199C, up to 2741AA4, unless this one has ended. Only one that
+    /// acts has an OnDisable 2744318 (273E790).
+    #[must_use]
+    pub fn end(&mut self, uid: u32) -> Option<Ending> {
+        let mut buffs = self.list.iter_mut();
+        let active = buffs.find(|active| active.uid == uid && active.life != Life::Ended)?;
+        let lasted = active.life == Life::Lasting;
+        let change = if active.enabled {
+            active.change()
+        } else {
+            Change::default()
+        };
+        (active.enabled, active.life) = (false, Life::Ending);
+        let group = active.group.as_ref().map(|group| group.key.clone());
+        let places = std::mem::take(&mut active.places);
+        self.vacate(places);
         Some(Ending {
-            uid: active.uid,
-            change: Change {
-                slots: places.into_keys().collect(),
-                flagged: !active.buff.flags.is_empty(),
-            },
+            lasted,
+            change,
+            group,
         })
     }
     /// The second half, from 2741AAC up to [`Self::enable_next`]. The unit may have died since.
@@ -498,21 +515,6 @@ impl Buffs {
             change: active.change(),
             lists: active.lists,
         })
-    }
-    /// BuffContainer.Clear 275A30C: takes them all off. Returns those that had not ended, but for any
-    /// that has come since the unit began to walk over its buffs, whose end nothing marks.
-    pub fn clear(&mut self) -> Vec<Cleared> {
-        let Self { list, walked, .. } = std::mem::take(self);
-        let known = |active: &Active| walked.is_none_or(|last| active.uid <= last);
-        let list = list.into_iter().filter(known);
-        list.filter(|active| active.life != Life::Ended)
-            .map(|active| Cleared {
-                uid: active.uid,
-                lasting: active.life == Life::Lasting,
-                parent: active.parent,
-                lists: active.lists,
-            })
-            .collect()
     }
     /// Buff.OnTick 2744640: whether the lifetime of this one is over now. One that has ended, or is
     /// gone, does nothing. A status counts down by `resisted` instead of `dt`: `statusResistable`

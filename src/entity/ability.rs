@@ -90,7 +90,7 @@ pub(crate) struct AbilityData {
     /// `_selectTargetTiming` BEFORE_SPELL_START of a basic attack: it searches again as its event
     /// comes.
     pub at_event: bool,
-    /// What BuffAfterAffecting puts on the owner once each cast has no effect any more.
+    /// What BuffAfterAffecting puts on the owner once each cast has no effect any more. A group has none.
     pub after: Arc<[Passive]>,
 }
 /// Abilities of the same unit that are cast as one.

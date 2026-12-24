@@ -1370,6 +1370,17 @@ fn a_block_that_begins_or_ends_finishes_the_ended_buffs_of_both() {
     assert_eq!(ends(&b, spot, Reason::Withdraw), [0, 1]);
 }
 
+/// A block count out of the range of its number lets every enemy go, and there is none left to look for.
+#[test]
+fn a_block_count_out_of_range_releases_everyone() {
+    let (mut b, spot) = crowd();
+    let mut most = buff("most", &[(BlockCnt, Addition, 0.)]);
+    most.modifiers[0].value = Fp::from_raw(i64::MAX) - Fp::from(b.unit(spot).panel.block());
+    b.add_buff(spot, None, most).unwrap();
+    assert!(b.unit(spot).panel.block() < 0);
+    assert!(b.character(spot).blocked.is_empty());
+}
+
 /// Spot in the way of slimes, all with many HP, as he blocks three of them.
 fn crowd() -> (BattleController, InstanceId) {
     let mut run = load("main_00-01", &[(SPOT, 300, (2, 2), 1)]);

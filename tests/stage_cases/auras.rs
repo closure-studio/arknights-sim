@@ -322,6 +322,8 @@ fn an_aura_that_no_run_executes_is_refused_by_its_field() {
         (VALIDATOR, "_targetOptions.targetSide", json!(2)),
         (VALIDATOR, "_targetOptions.targetMotion", json!(1)),
         (VALIDATOR, "_targetOptions.targetCategory", json!(3)),
+        (VALIDATOR, "_targetOptions.enableAdvancedOptions", json!(0)),
+        (VALIDATOR, "_targetOptions.ignoreAllyTargetFree", json!(1)),
         (VALIDATOR, "_targetOptions.ignoreTargetSide", json!(1)),
         (VALIDATOR, "_targetOptions.purposeMask", json!(1)),
         (VALIDATOR, "_targetOptions.professionMask", json!(1)),

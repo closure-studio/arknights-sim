@@ -2,7 +2,7 @@ use super::ability::{
     Ability, AbilityData, AbilityGroup, AbilityId, Attack, DamageType, Grouping, Mode, Playing,
     Replacement, Selector, Trigger, TriggerId,
 };
-use super::buff::{Buffs, Cleared, Flag, Started};
+use super::buff::{Buffs, Flag, Started};
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
 use crate::engine::{BuffId, Fp, InstanceId, ObjectPtr, PlayerSide, Timer};
@@ -287,14 +287,6 @@ impl Unit {
             }
             next = self.buffs.displace();
         }
-    }
-    /// The buffs that end here, for a unit whose state machine has stopped. Its HP stays (27BD378),
-    /// and nothing reads its timers any more, which native updates twice for each buff. One that has
-    /// ended before only finishes now (OnOwnerFinish 275D778), which nothing reads either: an operator
-    /// has none left.
-    pub fn clear_buffs(&mut self) -> Vec<Cleared> {
-        self.panel = self.base;
-        self.buffs.clear()
     }
     /// Attributes.GetAbnormalFlag 2700480: an immunity hides the flag, and its buff stays.
     pub fn has(&self, flag: Flag) -> bool {
@@ -610,6 +602,9 @@ pub(crate) struct Character {
     pub blocks: Option<BattleSide>,
     pub height: f32,
     pub action: Action,
+    /// Whether its state machine has stopped (StateMachine.isRunning 462C088): it leaves, and is no longer
+    /// alive whatever its HP.
+    pub stopped: bool,
     /// `None` for a member without one.
     pub skill: Option<Skill>,
 }

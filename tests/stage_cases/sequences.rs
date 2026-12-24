@@ -1,11 +1,11 @@
 //! AbilitySequenceGroup and what a buff template can cast, end and clear, on the record and the templates of
 //! Kazemaru. 100-p57-k (`stage_replay`) has her whole way from one mode to the other and back.
 use crate::common::{CHARS, ID, PREFABS, Root, SKILLS, TEMPLATES, replay};
-use crate::modes::object;
+use crate::modes::{add, object};
 use crate::skills::nested;
 use crate::slots::{NCBOW, arena, attack_time, input};
 use crate::stun::{BLOCKER, OPERATOR};
-use crate::unit_modes::{edited, read, record};
+use crate::unit_modes::{edited, field, read, record};
 use arknights_sim::engine::BattleController;
 use arknights_sim::stage::{GameData, PrefabData, Run};
 use arknights_sim::trace::Event;
@@ -226,6 +226,16 @@ fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
     let check = "_onlyCheckOnStopAffect";
     refused(AFTER, check, json!(1), &format!("{after}.{check}"));
 
+    // Beside the group itself it would never hear of a cast (3069078).
+    let mut r = record("character", KAZEMARU);
+    let beside = object(&mut r, AFTER).clone();
+    let owner = field(object(&mut r, STAND), "m_GameObject")[1].as_i64();
+    add(&mut r, beside, 70, owner.unwrap());
+    let error = refusal(&data, &r);
+    let class = "Torappu.Battle.Abilities.BuffAfterAffecting";
+    let place = format!("{KAZEMARU}._commonAbilities[0].{group}.{class}: require");
+    assert!(error.contains(&place), "{error}");
+
     // A child of two groups, and one of a class that no group casts.
     let mut r = record("character", KAZEMARU);
     let other = *nested(object(&mut r, STAND), "_abilities.0.1") == json!(BEGIN);
@@ -372,14 +382,30 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
         refused(&edit, &place);
     }
 
-    // A clear in a start that would end the buff itself, and a node in an event where it has no meaning.
-    let own = "0._retainedBuffsWhenClear";
+    // A clear in a start that would end the buff itself, there and in a branch, a buff that the start of one
+    // in a group brings, and a node in an event where it has no meaning.
     let place = format!("{}.eventToActions.{}", begin.0, begin.1);
-    let edit = |templates: &mut Value| {
+    let clear = |templates: &mut Value| {
         let clear = &mut templates[begin.0]["eventToActions"][begin.1][0];
-        clear[&own[2..]] = json!(["kazema_tr"]);
+        clear["_retainedBuffsWhenClear"] = json!(["kazema_tr"]);
     };
-    refused(&edit, &place);
+    refused(&clear, &format!("{place}[0]._retainedBuffsWhenClear"));
+    let branch = |templates: &mut Value| {
+        clear(templates);
+        let mut choice = templates[lethal.0]["eventToActions"][lethal.1][0].clone();
+        let node = &mut templates[begin.0]["eventToActions"][begin.1][0];
+        choice["_succeedNodes"] = json!([]);
+        choice["_failNodes"] = json!([node.clone()]);
+        *node = choice;
+    };
+    let field = "[0]._failNodes[0]._retainedBuffsWhenClear";
+    refused(&branch, &format!("{place}{field}"));
+    let brings = |templates: &mut Value| {
+        let create = &templates[lethal.0]["eventToActions"][lethal.1][0]["_failNodes"][1];
+        let create = create.clone();
+        templates[begin.0]["eventToActions"][begin.1][3] = create;
+    };
+    refused(&brings, &format!("{place}[3].$type"));
     let moved = |templates: &mut Value| {
         let clear = templates[begin.0]["eventToActions"][begin.1][0].clone();
         templates[stand_in]["eventToActions"]["ON_BUFF_FINISH"][0] = clear;

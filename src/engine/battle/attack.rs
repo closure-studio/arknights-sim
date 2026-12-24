@@ -327,7 +327,6 @@ impl BattleController {
         let frame = self.fixed_frame_cnt();
         let abilities = &mut self.unit_mut(id).abilities;
         let group = &mut abilities[ability.0];
-        group.pending = !group.after.is_empty();
         group.cast = Some(Cast {
             routine: None,
             first,
@@ -578,7 +577,7 @@ impl BattleController {
         if let Attack::Buffs { .. } = a.attack {
             a.cooldown = Fp::from(0);
             for buff in std::mem::take(&mut a.given) {
-                self.end_buff_if(id, |active, _| active == buff);
+                self.end_buff(id, buff);
             }
         }
     }

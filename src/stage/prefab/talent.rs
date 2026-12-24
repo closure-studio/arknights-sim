@@ -89,9 +89,12 @@ const ALLIES: &[(&str, i32)] = &[("targetSide", 1), ("targetMotion", 3)];
 /// Those of an attachment, for whom a heal can reach. Without the advanced ones it reads no others
 /// (2B255AC).
 const HEALED: &[(&str, i32)] = &[("targetCategory", 3), ("enableAdvancedOptions", 0)];
-/// Those of an aura, for every operator. Not listed are the values that native reads only under a
-/// flag listed here.
+/// Those of an aura, for every operator. Without the advanced ones it would ask for no flag (2B255AC), and
+/// with `ignoreAllyTargetFree` not for that one (2B25728). Not listed are the values that native reads only
+/// under a flag listed here.
 const OPERATORS: &[(&str, i32)] = &[
+    ("enableAdvancedOptions", 1),
+    ("ignoreAllyTargetFree", 0),
     ("targetCategory", 1),
     ("ignoreTargetSide", 0),
     ("purposeMask", 0),

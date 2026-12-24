@@ -1183,28 +1183,39 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
     ];
     let mut records = Vec::new();
     // The nodes that cast an ability or take the SP and the groups that hear of the end of a child, as
-    // long as they run.
-    let mut running: Vec<&Row> = Vec::new();
+    // long as they run, each with the unit whose buff or group it is.
+    let mut running: Vec<(&Row, u32)> = Vec::new();
     let mut units: HashMap<u32, UnitSkill> = HashMap::new();
     let mut replacing = HashSet::new();
     for row in merged(b, &kinds, in_battle) {
-        let clears = running.last().is_some_and(|call| call.0[7] == CLEAR);
         match row.kind() {
-            "child57" => running.push(row),
-            "node57" if ["TriggerAbility", CLEAR].contains(&row.str(7)?) => running.push(row),
+            "child57" => running.push((row, row.num(5)?)),
+            "node57" if ["TriggerAbility", CLEAR].contains(&row.str(7)?) => {
+                running.push((row, row.num(12)?));
+            }
             "return57" | "childOut57" => {
                 let begun = match row.kind() {
                     "return57" => "node57",
                     _ => "child57",
                 };
-                let ends = |call: &&Row| call.kind() == begun && call.0[5..7] == row.0[5..7];
-                if running.last().is_some_and(ends) {
-                    running.pop();
+                let name = row.slice(5..7)?;
+                if let Some((call, _)) = running.last() {
+                    if call.kind() == begun && call.slice(5..7)? == name {
+                        running.pop();
+                    }
                 }
             }
             "castSlot" if *row.get(9)? == json!([]) && !running.is_empty() => {
-                let unit = units.entry(row.num(5)?).or_default();
-                unit.called.push(row.num(7)?);
+                let (uid, ability): (u32, u32) = (row.num(5)?, row.num(7)?);
+                let (call, own) = running[running.len() - 1];
+                row.check(
+                    uid == own,
+                    format_args!(
+                        "ability {ability} of uid {uid} casts within seq {} of uid {own}",
+                        call.seq()
+                    ),
+                )?;
+                units.entry(uid).or_default().called.push(ability);
             }
             // Any other ability in no slot is that of a skill. The attack of a replacement has a row
             // `cast`.
@@ -1267,7 +1278,9 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             "damage" if row.num::<u32>(MODIFIED)? != HP => {
                 let uid = row.num(5)?;
                 let unit = units.entry(uid).or_default();
-                if clears {
+                let clears =
+                    |(call, _): &(&Row, u32)| call.kind() == "node57" && call.0[7] == CLEAR;
+                if running.last().is_some_and(clears) {
                     unit.clear(row, uid)?;
                 } else {
                     records.extend(unit.pay(row, uid)?);
@@ -2207,6 +2220,32 @@ mod tests {
         refused(&without(4), "seq 87878 effect: ability 80");
         refused(&without(10), "seq 91362 castSlot: the cast of a skill");
         refused(&without(2), "seq 93622 castEnd: ability 78");
+        // Another unit casts nothing within them, and no row may end early.
+        for (at, seq) in [(1, 87523), (5, 87779)] {
+            let mut rows = CALLED;
+            let other = rows[at].replace(r#""castSlot",33"#, r#""castSlot",34"#);
+            rows[at] = &other;
+            refused(
+                &rows,
+                &format!("of uid 34 casts within seq {seq} of uid 33"),
+            );
+        }
+        let short = [
+            (0, r#"[87523,0,1006,7,"node57",87505,2,"TriggerAbility"]"#),
+            (3, r#"[87539,0,1006,7,"return57",87505]"#),
+            (4, r#"[87779,0,1008,7,"child57"]"#),
+            (6, r#"[87793,0,1008,7,"childOut57"]"#),
+        ];
+        for ((at, row), missing) in short.into_iter().zip(["12", "5..7", "5", "5..7"]) {
+            let mut rows = CALLED;
+            rows[at] = row;
+            let field = if missing.contains("..") {
+                "fields"
+            } else {
+                "field"
+            };
+            refused(&rows, &format!("missing {field} {missing}"));
+        }
     }
 
     /// 100-p57-k: ClearCharacterSp of an operator without a skill.

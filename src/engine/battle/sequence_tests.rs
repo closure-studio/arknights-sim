@@ -207,20 +207,13 @@ fn a_group_casts_its_children_one_after_another() {
     assert!(ready);
 }
 
-/// The coroutines that wait without any cast of `id`.
-fn idle(b: &BattleController, id: InstanceId) -> usize {
-    let casts = b.unit(id).abilities.iter().filter_map(|a| a.cast);
-    b.waiting() - casts.filter(|cast| cast.routine.is_some()).count()
-}
-
 /// A child that another reason ends takes the group with it only without `_alwaysNext` (30698A4), and
-/// nothing goes on waiting.
+/// nothing comes of either any more but the buff after the last child.
 #[test]
 fn an_interrupted_child_ends_the_group_by_its_flag() {
     for (at, frames) in [(0, 0), (1, 2), (2, 35)] {
         for always_next in [true, false] {
             let (mut b, id, first) = with_group(stand(), always_next, vec![]);
-            let waiting = idle(&b, id);
             let group = AbilityId(first + 3);
             assert!(b.cast_directly(id, group, true, None));
             run_for(&mut b, frames);
@@ -234,13 +227,13 @@ fn an_interrupted_child_ends_the_group_by_its_flag() {
             assert_eq!(b.unit(id).abilities[group.0].cast.is_some(), goes_on);
             // The last child ends a group that always goes on as if it had ended itself.
             assert_eq!(ends, if always_next { 1 } else { 2 });
-            assert_eq!(idle(&b, id), waiting);
-            if goes_on {
-                run_for(&mut b, 70);
+            let later = rows_of(&mut b, id, |b| run_for(b, 70));
+            if !goes_on {
+                let after: &[&str] = if at == 2 { &["on end"] } else { &[] };
+                assert_eq!(texts(&later), after);
             }
             let abilities = &b.unit(id).abilities[first..];
             assert!(abilities.iter().all(|a| a.cast.is_none()));
-            assert_eq!(idle(&b, id), waiting);
         }
     }
 }
@@ -251,7 +244,6 @@ fn an_interrupted_child_ends_the_group_by_its_flag() {
 #[test]
 fn a_refused_child_refuses_or_ends_the_group() {
     let (mut b, id, first) = with_group(vec![acts("heal", None, &[])], true, vec![]);
-    let waiting = b.waiting();
     b.unit_mut(id).hp = Fp::from(0);
     let rows = rows_of(&mut b, id, |b| {
         assert!(!b.cast_directly(id, AbilityId(first + 1), true, None));
@@ -266,7 +258,7 @@ fn a_refused_child_refuses_or_ends_the_group() {
             .iter()
             .all(|a| a.cast.is_none() && a.cooldown == Fp::from(0))
     );
-    assert_eq!(b.waiting(), waiting);
+    assert_eq!(rows_of(&mut b, id, |b| run_for(b, 40)), []);
 
     let (mut b, id, first) = with_group(stand(), true, vec![]);
     assert!(b.cast_directly(id, AbilityId(first + 3), true, None));
@@ -275,7 +267,29 @@ fn a_refused_child_refuses_or_ends_the_group() {
     let rows = rows_of(&mut b, id, |b| run_for(b, 1));
     let reasons: Vec<_> = texts(&rows).iter().map(|row| row[..5].to_owned()).collect();
     assert_eq!(reasons, ["end 1", "end 0"]);
-    assert_eq!(b.waiting(), waiting);
+    assert_eq!(rows_of(&mut b, id, |b| run_for(b, 70)), []);
+}
+
+/// 268D9C0: a cast on a target asks whether the ability is ready, before it drops the cast that runs. That
+/// of an ActiveBuffAbility is not as long as it has an effect (303B484), here without an end. A direct one
+/// does not ask (268DC1C).
+#[test]
+fn only_a_cast_on_a_target_asks_whether_the_ability_is_ready() {
+    let (mut b, id, first) = with_group(vec![gives("one")], true, vec![]);
+    let mut cast = |directly, frames| {
+        let ability = AbilityId(first);
+        let node = Node::TriggerAbility { ability, directly };
+        let rows = rows_of(&mut b, id, |b| {
+            assert!(run(b, id, 0, &[node.clone(), node]));
+            run_for(b, frames);
+        });
+        let count = |text| texts(&rows).iter().filter(|row| **row == text).count();
+        [count("to itself"), count("on one")]
+    };
+    assert_eq!(cast(false, 5), [1, 1]);
+    assert_eq!(cast(false, 5), [0, 0]);
+    // The second one drops the first.
+    assert_eq!(cast(true, 5), [0, 1]);
 }
 
 /// The end of a group touches no other ability of the unit: another common one gives its buff and ends,
@@ -362,26 +376,17 @@ fn an_attack_goes_on_without_the_group() {
     assert_eq!(fight(true, true), alone);
 }
 
-/// The coroutines that wait once `id` has left without a cast.
-fn waiting_without(b: &BattleController, id: InstanceId, reason: Reason) -> usize {
-    let mut b = b.clone();
-    b.finish_me(id, reason);
-    b.waiting()
-}
-
 /// A unit that leaves in any child takes the group with it: its casts end without a row, an effect or a
-/// next child, and nothing waits (100-p57-death, seq 142246 on).
+/// next child, then and later (100-p57-death, seq 142246 on).
 #[test]
 fn a_unit_that_leaves_drops_its_group() {
     for frames in [0, 1, 2, 10, 35, 50] {
         for reason in [Reason::Withdraw, Reason::Death] {
             let (mut b, id, first) = with_group(stand(), true, vec![]);
-            let waiting = waiting_without(&b, id, reason);
             assert!(b.cast_directly(id, AbilityId(first + 3), true, None));
             run_for(&mut b, frames);
             let rows = rows_of(&mut b, id, |b| {
                 b.finish_me(id, reason);
-                assert_eq!(b.waiting(), waiting);
                 run_for(b, 80);
             });
             let known = |row: &&str| row.starts_with("off ") || row.contains("->");
@@ -401,7 +406,6 @@ fn a_trigger_on_a_unit_that_leaves_comes_to_nothing() {
         for reason in [Reason::Withdraw, Reason::Death] {
             let count = children.len();
             let (mut b, id, first) = with_group(children.clone(), true, vec![]);
-            let waiting = waiting_without(&b, id, reason);
             let trigger = trigger(AbilityId(first + count));
             let ends = passive("ends", BuffEvent::Finish, vec![trigger, create("next")]);
             b.new_buff(id, None, ends);
@@ -411,7 +415,6 @@ fn a_trigger_on_a_unit_that_leaves_comes_to_nothing() {
             assert_eq!(casts, accepted);
             let rows = rows_of(&mut b, id, |b| {
                 b.finish_me(id, reason);
-                assert_eq!(b.waiting(), waiting);
                 run_for(b, 80);
             });
             let rows: Vec<_> = texts(&rows)
@@ -449,12 +452,10 @@ fn a_group_that_casts_can_start_again() {
     assert_eq!(casts(&b), [false; 3]);
     assert!(b.unit(id).abilities[group.0].cast.is_none());
 
-    // An ability of its own drops the cast that runs, whose wait goes with it (268AEE8).
-    let waiting = b.waiting();
+    // An ability of its own drops the cast that runs, and nothing comes of that (268AEE8).
     let rows = rows_of(&mut b, id, |b| {
         for _ in 0..2 {
             assert!(b.cast_directly(id, AbilityId(first + 1), true, None));
-            assert_eq!(b.waiting(), waiting + 1);
             run_for(b, 10);
         }
         run_for(b, 40);
@@ -664,9 +665,9 @@ fn an_area_hits_everyone_in_it() {
     assert_eq!(run(&mut b, 0.25, Some(croissant)).0.len(), 1);
 }
 
-/// 2744500 and 2741E60: a buff that ends takes those with it that it has derived, before its own finish
-/// list runs, in which each new buff first lets those that have ended finish (274D540). One of them that
-/// ends alone leaves it, and FinishDerivedBuff ends them without it.
+/// 2741ABC and 2741E60: as the end of a buff is marked, those end that it has derived. Each finishes
+/// later, and a new buff first lets the ones that have ended finish (274D540). One of them that ends alone
+/// leaves it, and FinishDerivedBuff ends them without it.
 #[test]
 fn derived_buffs_end_with_their_parent_and_alone() {
     let (mut b, id, _) = with_group(stand(), true, vec![]);
@@ -697,7 +698,8 @@ fn derived_buffs_end_with_their_parent_and_alone() {
             .collect::<Vec<_>>()
     };
     let with = ends(&mut b.clone(), &|b| {
-        assert!(b.end_buff_if(id, |active, _| active == uid));
+        assert!(b.end_buff(id, uid));
+        assert!(!b.remove_buff_by_key(id, "one"));
     });
     assert_eq!(
         with,
@@ -705,9 +707,9 @@ fn derived_buffs_end_with_their_parent_and_alone() {
             "off parent",
             "off one",
             "off two",
+            "on parent ends",
             "on one ends",
-            "on two ends",
-            "on parent ends"
+            "on two ends"
         ]
     );
     let mut alone = b.clone();
@@ -722,7 +724,7 @@ fn derived_buffs_end_with_their_parent_and_alone() {
     assert_eq!(nodes, ["off two", "on two ends"]);
     assert!(alone.unit(id).buffs.iter().any(|buff| buff.key == "parent"));
 
-    // Of a unit that leaves, each ends once, and with the parent.
+    // Of a unit that leaves, each ends once, and with the parent. What comes of it has no end.
     let leaves = ends(&mut b, &|b| b.finish_me(id, Reason::Withdraw));
     assert_eq!(
         leaves,
@@ -731,9 +733,9 @@ fn derived_buffs_end_with_their_parent_and_alone() {
             "off parent",
             "off one",
             "off two",
-            "on parent ends",
             "on one ends",
-            "on two ends"
+            "on two ends",
+            "on parent ends"
         ]
     );
 }
@@ -764,8 +766,98 @@ fn a_derived_buff_that_ends_in_a_walk_does_not_hear_of_its_event() {
     }
 }
 
-/// 275AB90 in the order of addition, each with its finish list before the next one ends, and not what
-/// those lists bring. The kept ones are those with a key of the list, however many (seq 87642-87657).
+/// A buff in the group "g".
+fn grouped(key: &str, priority: i32, modifiers: &[(Attribute, Op, f32)]) -> Passive {
+    let mut passive = plain(key);
+    passive.buff = buff(key, modifiers);
+    let group = passive.group.as_mut().unwrap();
+    (group.key, group.priority) = ("g".into(), priority);
+    passive
+}
+
+/// 2741ABC-D8: the next one of a group acts only once what the one before has derived is gone.
+#[test]
+fn what_a_buff_has_derived_goes_before_the_next_of_its_group_acts() {
+    let (mut b, id, _) = with_group(stand(), true, vec![]);
+    let first = b.new_buff(id, Some(id), grouped("first", 1, &[]));
+    let mut twice = plain("twice");
+    twice.buff = buff("twice", &[(Attribute::MaxHp, Op::FinalScaler, 2.)]);
+    let twice = b.new_buff(id, Some(id), twice);
+    b.unit_mut(id).buffs.derive(twice, first);
+    let more = [(Attribute::MaxHp, Op::Addition, 1000.)];
+    b.new_buff(id, Some(id), grouped("next", 0, &more));
+
+    let (from, max) = (b.trace().unwrap().len(), b.unit(id).max_hp());
+    assert!(b.end_buff(id, first));
+    let rows = b.trace().unwrap()[from..].iter();
+    let written: Vec<_> = rows
+        .filter_map(|r| match r.event {
+            Event::Recover { after, .. } => Some(Fp::from_raw(after)),
+            _ => None,
+        })
+        .collect();
+    let base = max / Fp::from(2);
+    assert_eq!(written, [base, base + Fp::from(1000)]);
+}
+
+/// 275B1DC-E4: none that waits in a group acts while a clear goes over it. One that is kept waits until
+/// its own group is updated again (2742010).
+#[test]
+fn a_clear_lets_none_that_waits_act() {
+    let (mut b, id, _) = with_group(stand(), true, vec![]);
+    let more = [(Attribute::MaxHp, Op::Addition, 1000.)];
+    b.new_buff(id, Some(id), grouped("first", 1, &[]));
+    b.new_buff(id, Some(id), grouped("waits", 0, &more));
+    let (from, max) = (b.trace().unwrap().len(), b.unit(id).max_hp());
+    let mut kept = b.clone();
+    b.clear_but(id, &[]);
+    let mut rows = b.trace().unwrap()[from..].iter();
+    assert!(!rows.any(|r| matches!(r.event, Event::Recover { .. })));
+
+    kept.clear_but(id, &["waits".into()]);
+    kept.new_buff(id, Some(id), plain("other"));
+    assert_eq!(kept.unit(id).max_hp(), max);
+    kept.new_buff(id, Some(id), grouped("last", -1, &[]));
+    assert_eq!(kept.unit(id).max_hp(), max + Fp::from(1000));
+}
+
+/// 275A30C and 2744500: each buff of a unit that leaves has its finish before the next one goes, so the
+/// finish of the first still has the attack that the second gives.
+#[test]
+fn the_finish_of_a_buff_of_a_unit_that_leaves_has_what_the_later_ones_give() {
+    let (mut b, croissant, rangers) = neighbours();
+    let list = vec![area(1.)];
+    b.new_buff(
+        croissant,
+        Some(croissant),
+        passive("first", BuffEvent::Finish, list),
+    );
+    let mut strong = plain("strong");
+    let more = |attribute| (attribute, Op::Addition, 1000.);
+    strong.buff = buff("strong", &[more(Attribute::Atk), more(Attribute::MaxHp)]);
+    b.new_buff(croissant, Some(croissant), strong);
+    let atk = b.unit(croissant).atk();
+    let hit = b.unit(rangers).calculate(atk, DamageType::Arts);
+    let (from, other) = (b.trace().unwrap().len(), b.instance_uid(rangers));
+    let own = b.instance_uid(croissant);
+    b.finish_me(croissant, Reason::Withdraw);
+    let rows = b.trace().unwrap()[from..].iter();
+    let hits: Vec<_> = rows
+        .filter_map(|r| match r.event {
+            Event::Damage { uid, amount, .. } if uid == other => Some(Fp::from_raw(amount)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(hits, [-hit]);
+    // SetHpInternal 27BD47C writes no HP of a unit that is not alive, whose maximum goes back all the same.
+    let mut rows = b.trace().unwrap()[from..].iter();
+    assert!(!rows.any(|r| matches!(r.event, Event::Recover { uid, .. } if uid == own)));
+}
+
+/// 275AB90 in the order of addition, each with its finish list before the next one ends. What those lists
+/// bring goes at last without an end of its own, unless its key is kept too (275B480-574): it is not yet
+/// in the walk, whose copy is older. The kept ones are those with a key of the list, however many (seq
+/// 87642-87657).
 #[test]
 fn a_clear_ends_each_buff_that_is_not_kept() {
     let (mut b, id, _) = with_group(stand(), true, vec![]);
@@ -775,7 +867,7 @@ fn a_clear_ends_each_buff_that_is_not_kept() {
         listed.group = None;
         b.new_buff(id, None, listed);
     }
-    let kept: Arc<[String]> = Arc::new(["keep".to_owned()]);
+    let kept: Arc<[String]> = Arc::new(["keep".to_owned(), "b ends".to_owned()]);
     let rows = rows_of(&mut b, id, |b| {
         assert!(run(b, id, 0, &[Node::ClearAllBuffs(kept)]));
     });
@@ -790,7 +882,7 @@ fn a_clear_ends_each_buff_that_is_not_kept() {
         .iter()
         .map(|buff| buff.key.clone())
         .collect();
-    assert_eq!(keys, ["keep", "a ends", "b ends"]);
+    assert_eq!(keys, ["keep", "b ends"]);
 }
 
 fn switch(mode: usize, restart: bool) -> Node {

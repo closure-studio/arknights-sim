@@ -3,6 +3,7 @@
 use crate::common::{
     CHARS, CONSTANTS, ID, MIRROR, PREFABS, Root, SABER, SKILLS, SLIME, TEMPLATES, replay,
 };
+use crate::sequences::HERS;
 use crate::skills::{component, member, nested, prefab_with, refused, row_of};
 use crate::slots::{MELEE, input, stage};
 use crate::stun::{Stun, find};
@@ -11,7 +12,7 @@ use crate::unit_modes::{edited, read, record};
 use arknights_sim::engine::BattleController;
 use arknights_sim::stage::{GameData, Input, Operation, PrefabData, Run};
 use arknights_sim::trace::{Event, Record};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 const CROISSANT: &str = "char_201_moeshd";
@@ -347,6 +348,13 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
         let path = format!("template knockback[relative].eventToActions.ON_BUFF_START[0].{field}");
         (TEMPLATES, format!("{start}/0/{field}"), path)
     };
+    // What means the operator that has the buff, as the buffs of Kazemaru do, and the mode of its owner.
+    let hers = |template: &str, event: &str| &HERS[template]["eventToActions"][event][0];
+    let lethal = hers("kazema_tr", "ON_BEFORE_TRY_SET_HP_ZERO");
+    let other = |other: &Value| {
+        let (file, _, path) = node("$type");
+        ((file, format!("{start}/0"), path), other.clone())
+    };
     let list = "template knockback[relative].eventToActions";
     let templates = |pointer: &str| (TEMPLATES, pointer.to_owned(), list.to_owned());
     let event = |name: &str| (TEMPLATES, events.to_owned(), format!("{list}.{name}"));
@@ -365,6 +373,11 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
             constant("/pushForceZeroIndex", "pushForceZeroIndex"),
             json!(2),
         ),
+        other(lethal),
+        other(&lethal["_succeedNodes"][0]),
+        other(&lethal["_failNodes"][2]),
+        other(hers("kazema_standin[switch]", "ON_BUFF_START")),
+        other(hers("kazema_standin[damage]", "ON_BUFF_FINISH")),
     ] {
         let path = root.0.join(file);
         let original = read(path.to_str().unwrap());

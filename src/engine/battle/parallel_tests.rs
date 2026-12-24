@@ -190,29 +190,23 @@ fn a_group_goes_on_through_a_stun() {
 }
 
 /// The skill ends the group (2A511D4) and none of its children (`_alsoInterruptSubAbilities` 0): these
-/// go as each ability is detached, without a row, and nothing waits.
+/// go as each ability is detached, without a row, and nothing comes of them later.
 #[test]
 fn a_unit_that_leaves_ends_the_group_and_drops_its_children() {
     let (b, id, _) = toddifons(&[(50, 2)]);
     let uid = b.instance_uid(id);
-    let quiet = toddifons(&[]).0;
     for reason in [Reason::Withdraw, Reason::Death] {
         // Before the spells, with both children and with one.
         for frames in [0, 1, 30] {
-            let [mut quiet, mut b] = [quiet.clone(), b.clone()];
-            for b in [&mut quiet, &mut b] {
-                run_to(b, 49);
-                run_to(b, 50 + frames);
-            }
+            let mut b = b.clone();
+            run_to(&mut b, 49);
+            run_to(&mut b, 50 + frames);
             let ended = rows(&b, uid, 50)
                 .iter()
                 .filter(|row| row.contains("cast_end"))
                 .count();
             assert_eq!(ended, usize::from(frames > 0));
-            for b in [&mut quiet, &mut b] {
-                b.finish_me(id, reason);
-            }
-            assert_eq!(b.waiting(), quiet.waiting(), "{frames}");
+            b.finish_me(id, reason);
             run_to(&mut b, 700);
             let all = rows(&b, uid, 50);
             let ends: Vec<_> = all.iter().filter(|row| row.contains("cast_end")).collect();
