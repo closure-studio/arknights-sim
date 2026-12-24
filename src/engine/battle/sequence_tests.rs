@@ -7,7 +7,7 @@ use super::*;
 use crate::engine::{Attribute, InstanceId, Operation as Op};
 use crate::entity::{
     AbilityData, AbilityId, Attack, BUFF, Base, BuffEvent, Character, Clip, Content, DamageType,
-    Hit, Limit, Node, Order, Reach, Rules, Selector, Sequence, TargetSide, lasting,
+    Hit, Limit, Node, Order, Reach, Replacement, Rules, Selector, Sequence, TargetSide, lasting,
 };
 use crate::stage::{ActiveTalent, Among, Aura, Passive};
 use crate::trace::Event;
@@ -244,6 +244,9 @@ fn a_refused_child_refuses_or_ends_the_group() {
         assert!(!b.cast_directly(id, AbilityId(first + 1), true, None));
     });
     assert_eq!(rows, []);
+    // Without `_useCastResult` the node goes on whatever becomes of its cast.
+    let trigger = Node::TriggerAbility(AbilityId(first + 1));
+    assert!(run(&mut b, id, 0, &[trigger]));
     let abilities = &b.unit(id).abilities[first..];
     assert!(
         abilities
@@ -283,6 +286,67 @@ fn another_ability_goes_on_without_the_group() {
             (31, "on after".into())
         ]
     );
+}
+
+/// The attack of a unit goes on as if there were no group, whether that ends or is cancelled: its state
+/// hears of no common ability (2B74010).
+#[test]
+fn an_attack_goes_on_without_the_group() {
+    let mut first = 0;
+    let (mut b, _, rangers) = edited_neighbours(|run| {
+        let combat = &mut run.squad[1].combat;
+        for ability in &mut combat.abilities {
+            ability.escape = Fp::from(1);
+        }
+        first = combat.abilities.len();
+        let children = vec![gives("one"), gives("two")];
+        let group = group(first, &children, false);
+        combat.abilities.extend(children);
+        combat.abilities.push(group);
+        combat.commons = (first..first + 3).map(AbilityId).collect();
+    });
+    let casts = |b: &BattleController| {
+        let trace = b.trace().unwrap().iter();
+        let own = b.instance_uid(rangers);
+        trace
+            .filter(|r| matches!(r.event, Event::Cast { uid, .. } if uid == own))
+            .count()
+    };
+    advance_until(&mut b, |b| casts(b) == 2);
+    let fight = |casts: bool, cancels: bool| {
+        let mut b = b.clone();
+        let from = b.trace().unwrap().len();
+        for round in 0..40 {
+            // Without a target it stays in ATTACK for the time of its last attack.
+            if round == 20 {
+                let enemies: Vec<_> = b.enemies().map(|(id, _)| id).collect();
+                for enemy in enemies {
+                    b.finish_me(enemy, Reason::Death);
+                }
+            }
+            if casts {
+                assert!(b.cast_directly(rangers, AbilityId(first + 2), true, None));
+            }
+            run_for(&mut b, 1);
+            if cancels {
+                b.interrupt_cast(rangers, AbilityId(first + 1));
+            }
+            run_for(&mut b, 4);
+        }
+        let rows = b.trace().unwrap()[from..].iter();
+        let rows = rows.filter(|r| {
+            let state = matches!(r.event, Event::CharState { .. } | Event::EnemyState { .. });
+            state || matches!(r.event, Event::Cast { .. } | Event::Damage { .. })
+        });
+        rows.map(|r| format!("{} {:?}", r.frame, r.event))
+            .collect::<Vec<_>>()
+    };
+    let alone = fight(false, false);
+    // It attacks on, and is idle a second after the last one.
+    assert!(alone.iter().any(|row| row.contains("Cast")));
+    assert!(alone.iter().any(|row| row.contains("from: 2, to: 1")));
+    assert_eq!(fight(true, false), alone);
+    assert_eq!(fight(true, true), alone);
 }
 
 /// The coroutines that wait once `id` has left without a cast.
@@ -371,12 +435,60 @@ fn a_group_that_casts_can_start_again() {
     run_for(&mut b, 70);
     assert_eq!(casts(&b), [false; 3]);
     assert!(b.unit(id).abilities[group.0].cast.is_none());
+
+    // An ability of its own drops the cast that runs, whose wait goes with it (268AEE8).
+    let waiting = b.waiting();
+    let rows = rows_of(&mut b, id, |b| {
+        for _ in 0..2 {
+            assert!(b.cast_directly(id, AbilityId(first + 1), true, None));
+            assert_eq!(b.waiting(), waiting + 1);
+            run_for(b, 10);
+        }
+        run_for(b, 40);
+    });
+    let ends = texts(&rows)
+        .into_iter()
+        .filter(|row| row.starts_with("end"));
+    assert_eq!(ends.count(), 1);
+}
+
+/// ResetCooldown 3069DE4 with `_alsoResetSubAbilityCooldown`: the cast of the group starts the timer of
+/// each child again, here that of a child whose effect of 0.5 s still lasts, and the buff after it waits
+/// for that.
+#[test]
+fn a_group_that_starts_again_renews_the_timers_of_its_children() {
+    let mut short = plain("short");
+    short.buff.lifetime = Some(Fp::from_float(0.5));
+    let children = vec![
+        acts("first", None, &[]),
+        ability(Attack::Buffs([short].into()), &["after"]),
+        acts("last", None, &[]),
+    ];
+    let (b, id, first) = with_group(children, true, vec![]);
+    let group = AbilityId(first + 3);
+    let after = |again: bool| {
+        let mut b = b.clone();
+        assert!(b.cast_directly(id, group, true, None));
+        let rows = rows_of(&mut b, id, |b| {
+            run_for(b, 40);
+            assert!(!again || b.cast_directly(id, group, true, None));
+            run_for(b, 20);
+        });
+        rows.iter().find(|(_, row)| row == "on after").unwrap().0
+    };
+    // Its spell comes with frame 31, and the group starts again with frame 40.
+    assert_eq!([after(false), after(true)], [31 + 15, 40 + 15]);
 }
 
 /// 306AE3C: a change of the attack time does not reach an ability that lasts as long as its clip.
 #[test]
 fn a_group_keeps_its_time_whatever_the_attack_speed() {
-    let (mut b, id, first) = with_group(stand(), true, vec![]);
+    let mut children = stand();
+    // Not a second, which no rounding would touch.
+    if let Attack::Own { clip, .. } = &mut children[1].attack {
+        clip.duration = 0.7;
+    }
+    let (mut b, id, first) = with_group(children, true, vec![]);
     let mut other = b.clone();
     let ends = [&mut b, &mut other].map(|b| {
         assert!(b.cast_directly(id, AbilityId(first + 3), true, None));
@@ -592,10 +704,20 @@ fn derived_buffs_end_with_their_parent_and_alone() {
     assert_eq!(nodes, ["off two", "on two ends"]);
     assert!(alone.unit(id).buffs.iter().any(|buff| buff.key == "parent"));
 
-    // Of a unit that leaves, each ends once.
+    // Of a unit that leaves, each ends once, and with the parent.
     let leaves = ends(&mut b, &|b| b.finish_me(id, Reason::Withdraw));
-    let off = leaves.iter().filter(|row| row.starts_with("off ")).count();
-    assert_eq!(off, 3);
+    assert_eq!(
+        leaves,
+        [
+            "1 -> -1",
+            "off parent",
+            "off one",
+            "off two",
+            "on parent ends",
+            "on one ends",
+            "on two ends"
+        ]
+    );
 }
 
 /// The walk of an event passes the buffs that ended in it (2761588): one that another ends with
@@ -714,6 +836,35 @@ fn a_switch_can_start_the_state_again() {
     let rows = states(&mut alone, croissant, &[switch(1, true)]);
     assert_eq!(rows, ["2 -> -1", "-1 -> 2", "2 -> 1"]);
     assert!(!casts(&alone));
+}
+
+/// AttackState.OnExit 2B73C34 ends the attack that stands in for that of the mode, which the change of
+/// the mode itself leaves alone.
+#[test]
+fn a_restart_ends_the_attack_of_a_replacement() {
+    let mut extra = AbilityId(0);
+    let (mut b, croissant, _) = edited_neighbours(|run| {
+        let combat = &mut run.squad[0].combat;
+        extra = AbilityId(combat.abilities.len());
+        let (own, _) = combat.modes[0].slots.as_ref().unwrap().attack.unwrap();
+        combat.abilities.push(combat.abilities[own.0].clone());
+    });
+    b.unit_mut(croissant).replace_attack(Replacement {
+        ability: extra,
+        trigger: None,
+    });
+    advance_until(&mut b, |b| {
+        b.unit(croissant).abilities[extra.0].cast.is_some()
+    });
+    for (restart, runs) in [(false, true), (true, false)] {
+        let mut b = b.clone();
+        let rows = rows_of(&mut b, croissant, |b| {
+            assert!(run(b, croissant, 0, &[switch(1, restart)]));
+        });
+        assert_eq!(b.unit(croissant).abilities[extra.0].cast.is_some(), runs);
+        let ended = texts(&rows).iter().any(|row| row.starts_with("end 1"));
+        assert_eq!(ended, restart);
+    }
 }
 
 /// The born state plays its clip again from the start, and its exit comes that much later (2B5E044).
