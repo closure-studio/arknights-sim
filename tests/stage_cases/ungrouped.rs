@@ -12,6 +12,8 @@ use arknights_sim::trace::Event;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+mod kazemaru;
+
 const TODDIFONS: &str = "char_363_toddi";
 const SWITCH: &str = "skchr_toddi_1";
 const GROUP: &str = "Torappu.Battle.Abilities.AbilityParallelGroup";

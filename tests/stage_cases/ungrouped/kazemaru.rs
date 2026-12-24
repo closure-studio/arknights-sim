@@ -1,0 +1,221 @@
+//! Kazemaru without her two ability groups and what only they or their nodes reach.
+use super::*;
+use crate::common::{CHARS, MIRROR};
+use arknights_sim::stage::UnitRef;
+
+const KAZEMARU: &str = "char_4016_kazema";
+const HOOKER: &str = "Torappu.Battle.SimpleUnitAnimatorHooker";
+/// The passive of the talent below her second mode.
+const STAND: i64 = 3037925435979761766;
+/// Her talents outside the modes, each with its ability.
+const ROOTS: [i64; 4] = [
+    7243642044437923942,
+    858504976277866598,
+    2935507789704235110,
+    -5073923946555078554,
+];
+
+/// Her record with the talent of her second mode alone, which gives no buff.
+fn stand_record(edit: impl Fn(&mut Value)) -> Value {
+    let mut r = record("character", KAZEMARU);
+    let own = component(&mut r, "Torappu.Battle.Character");
+    *field(own, "_commonAbilities") = json!([]);
+    for id in ROOTS {
+        take(&mut r, |o| o[0] == id);
+    }
+    buffs(object(&mut r, STAND)).clear();
+    edit(&mut r);
+    r
+}
+
+fn stand(edit: impl Fn(&mut Value)) -> (Root, PrefabData) {
+    edited(&ENEMIES, "character", KAZEMARU, &stand_record(edit))
+}
+
+/// [`lane`] with this change of the only candidate of her trait, and without her other talents.
+fn way(edit: impl Fn(&mut Value)) -> (Root, GameData) {
+    let (root, _) = lane(SWITCH, |_, _| {});
+    let path = root.0.join(CHARS).to_str().unwrap().to_owned();
+    let mut table = read(&path);
+    let row = &mut table[KAZEMARU];
+    row["talents"] = json!([]);
+    edit(&mut row["trait"]["candidates"][0]);
+    std::fs::write(&path, table.to_string()).unwrap();
+    let data = GameData::open(&root.0).unwrap();
+    (root, data)
+}
+
+/// Kazemaru beside the way, whose enemies come within the nine tiles around her but not in front.
+fn beside(data: &GameData, prefabs: &PrefabData) -> Result<BattleController, String> {
+    let input = input(&[(KAZEMARU, 1, (2, 3), 1)]);
+    let run = Run::load(data, ID, prefabs, &input).map_err(|e| e.to_string())?;
+    Ok(replay::recorded(Arc::new(run), 0))
+}
+
+/// She enters her second mode at the end of F100.
+fn standing(data: &GameData, prefabs: &PrefabData, end: u32) -> BattleController {
+    let mut b = beside(data, prefabs).unwrap();
+    replay::advance_to(&mut b, 100);
+    let id = find(&b, 1);
+    assert!(b.switch_mode(id, 1).unwrap());
+    replay::advance_to(&mut b, end);
+    b
+}
+
+/// Character.GetModeRangeId 2B61D00. Her capture has her enemies within the nine tiles only then
+/// (p57-k #93891-93900).
+#[test]
+fn a_mode_attacks_within_the_range_of_the_talent_below_it() {
+    let (_export, prefabs) = stand(|_| {});
+    let (_root, data) = way(|_| {});
+    let b = standing(&data, &prefabs, 150);
+    let expected = [
+        (32, "7>1"),
+        (101, "1>2"),
+        (114, "hit 2"),
+        (137, "end 0"),
+        (150, "hit 2"),
+    ];
+    assert_eq!(strike(&b, 0, 150), told(&expected));
+    let mut b = beside(&data, &prefabs).unwrap();
+    replay::advance_to(&mut b, 200);
+    assert_eq!(strike(&b, 0, 200), told(&expected[..1]));
+
+    let ranges = |edit: &dyn Fn(&mut Value)| {
+        let (_root, data) = way(edit);
+        let member = input(&[(KAZEMARU, 1, (2, 3), 1)]).squad.remove(0);
+        let unit = data.assemble(&prefabs, UnitRef::Member(&member)).unwrap();
+        let ranges = unit.modes.into_iter().map(|mode| mode.range_id);
+        (
+            ranges.collect::<Vec<_>>(),
+            beside(&data, &prefabs).err().unwrap_or_default(),
+        )
+    };
+    let flag = |value: Value| {
+        move |row: &mut Value| {
+            let entries = row["blackboard"].as_array_mut().unwrap();
+            let is = |e: &&mut Value| e["key"] == "talent_override_rangeid_flag";
+            entries.iter_mut().find(is).unwrap()["value"] = value.clone();
+        }
+    };
+    let own = vec![None, Some("x-4".to_owned()), None];
+    assert_eq!(ranges(&|_| {}), (own.clone(), String::new()));
+    assert_eq!(ranges(&flag(json!(0.5))), (own, String::new()));
+    let (none, error) = ranges(&flag(json!(0)));
+    assert_eq!(none, [None, None, None]);
+    let rule = "rangeId: require none, or talent_override_rangeid_flag";
+    assert!(error.contains(rule), "{error}");
+
+    // The range that a skill gives the mode comes first, if it has one.
+    let skill = "skchr_kazema_2";
+    let mut r = record("skill", skill);
+    *field(
+        component(&mut r, "Torappu.Battle.CastSkill"),
+        "_rangeIdModeIndex",
+    ) = json!(1);
+    let (_export, prefabs) = edited(&ENEMIES, "skill", skill, &r);
+    let member = crate::skills::member(KAZEMARU, 1, 1, 1);
+    for (range, taken) in [(json!("1-2"), "1-2"), (json!(null), "x-4")] {
+        let (_root, data) = crate::skills::row_of(skill, |level| level["rangeId"] = range.clone());
+        let unit = data.assemble(&prefabs, UnitRef::Member(&member)).unwrap();
+        assert_eq!(unit.modes[1].range_id.as_deref(), Some(taken));
+    }
+}
+
+/// Why no run executes each of her modes.
+fn modes(kind: &str, key: &str, record: &Value) -> Vec<Option<String>> {
+    let root = exported(&ENEMIES, |k, name| match (k, name) {
+        _ if (k, name) == (kind, key) => Some(record.clone()),
+        ("character", KAZEMARU) => Some(stand_record(|_| {})),
+        _ => None,
+    });
+    let prefabs = PrefabData::open(&root.0).unwrap();
+    let member = input(&[(KAZEMARU, 1, (2, 3), 1)]).squad.remove(0);
+    let unit = MIRROR.assemble(&prefabs, UnitRef::Member(&member)).unwrap();
+    let modes = unit.modes.into_iter();
+    let reasons = modes.map(|mode| mode.unsupported.map(|e| e.to_string()));
+    reasons.collect()
+}
+
+/// SimpleUnitAnimatorHooker.TryHookAnimation 26B297C.
+#[test]
+fn a_mode_needs_the_clips_that_its_hooker_makes_the_states_play() {
+    let name = format!("{KAZEMARU}_defaultskin");
+    let skin = |edit: &dyn Fn(&mut Value)| {
+        let mut r = record("skin", &name);
+        edit(component(&mut r, "Torappu.Battle.CharacterAnimator"));
+        modes("skin", &name, &r)
+    };
+    let expect = |found: Vec<Option<String>>, wanted: [Option<&str>; 2]| {
+        for (found, wanted) in found.iter().zip(wanted) {
+            let same = match (found, wanted) {
+                (Some(error), Some(field)) => error.contains(&format!("{KAZEMARU}.{field}")),
+                (found, wanted) => found.is_none() && wanted.is_none(),
+            };
+            assert!(same, "{found:?} {wanted:?}");
+        }
+    };
+    expect(skin(&|_| {}), [None, None]);
+    let without = |key: &'static str| {
+        move |animator: &mut Value| {
+            let rows = field(animator, "_animations").as_array_mut().unwrap();
+            rows.retain(|row| row[0] != key);
+        }
+    };
+    let eventless = |key| {
+        format!(
+            "{key}: {}",
+            "require one _animations row whose clip has no events"
+        )
+    };
+    for key in ["Idle", "Die"] {
+        let (idle, hooked) = (eventless(key), format!("{key}_B"));
+        expect(skin(&without(key)), [Some(&idle), None]);
+        expect(
+            skin(&without(Box::leak(hooked.into()))),
+            [None, Some(&idle)],
+        );
+    }
+    // What two clips do to each other counts where both play. The second mode follows the first.
+    let mixed = |from: &'static str, to: &'static str| {
+        move |animator: &mut Value| {
+            *field(animator, "_mixSettings") = json!([[from, to, "Default", "", "", 0]]);
+        }
+    };
+    let pair = Some("_mixSettings: require none between two");
+    expect(skin(&mixed("Idle_B", "Attack_B")), [None, pair]);
+    expect(skin(&mixed("Idle", "Idle_B")), [None, pair]);
+    expect(skin(&mixed("Idle", "Attack")), [pair, pair]);
+    expect(skin(&mixed("Idle_B", "Start_B")), [None, None]);
+
+    let hooker = |name: &'static str, value: Value| {
+        let r = stand_record(|r| *field(component(r, HOOKER), name) = value.clone());
+        modes("character", KAZEMARU, &r)
+    };
+    let pairs = "_replaceAnimPairs";
+    // The first pair of a key counts, and a pair is not followed by another (26B29F8-26B2A68).
+    let first = json!([
+        ["Idle", "Idle_B"],
+        ["Idle", "None"],
+        ["Idle_B", "None"],
+        ["Die", "Die_B"]
+    ]);
+    expect(hooker(pairs, first), [None, None]);
+    let last = json!([["Idle", "None"], ["Idle", "Idle_B"]]);
+    expect(hooker(pairs, last), [None, Some(&eventless("Idle"))]);
+    let own = "_modes[1]._animatorHooker: require one that replaces no key of an ability";
+    expect(
+        hooker(pairs, json!([["Attack_B", "Attack"]])),
+        [None, Some(own)],
+    );
+    let other = "_modes[1]._animatorHooker: require null or a SimpleUnitAnimatorHooker";
+    expect(
+        hooker("_excludeAnimKeys", json!(["Idle"])),
+        [None, Some(other)],
+    );
+    let switch = json!([["Idle", "Attack"]]);
+    expect(
+        hooker("_disableSwitchSettings", switch),
+        [None, Some(other)],
+    );
+}

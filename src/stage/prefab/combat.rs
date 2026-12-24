@@ -1,4 +1,4 @@
-use super::animation::Animations;
+use super::animation::{Animations, STATES};
 use super::search::search;
 use super::skill::{Start, at};
 use super::talent::{PASSIVE, trait_buffs};
@@ -49,9 +49,38 @@ pub(in crate::stage) struct Slots {
     attack: Option<Slotted>,
     /// The path ID of the trigger, and how it finds a target for the Attack slot.
     search: Option<(i64, Rules)>,
-    /// Whether the mode has an `_animatorHooker`, which replaces the animation keys the unit plays
-    /// while the mode is current (2BC4B08).
-    hooked: bool,
+    hook: std::result::Result<Hook, Problem>,
+}
+/// The keys that the `_animatorHooker` of a mode replaces while the mode is current (2BC4B08), each with
+/// what the unit plays in its place, once for each request (26F2320-98). It is empty without one.
+#[derive(Default)]
+struct Hook(Vec<[String; 2]>);
+impl Hook {
+    fn read(h: &Hierarchy<'_>, mode: &Slot<'_, '_>) -> std::result::Result<Self, Problem> {
+        let own = "_animatorHooker";
+        let rule = "require null or a SimpleUnitAnimatorHooker that only replaces keys";
+        let broken = || (own, rule);
+        let hooker = mode.value(own).and_then(|hooker| hooker[1].as_i64());
+        let id = hooker.ok_or_else(broken)?;
+        if id == 0 {
+            return Ok(Self::default());
+        }
+        let hooker = h.ids.get(&id).map(|id| &h.components[id]);
+        let hooker = hooker.filter(|c| c.name == "Torappu.Battle.SimpleUnitAnimatorHooker");
+        let hooker = &hooker.ok_or_else(broken)?.data;
+        let unset = hooker.unset(&["_excludeAnimKeys", "_disableSwitchSettings"]);
+        unset.map_err(|_| broken())?;
+        let pairs = hooker.get("_replaceAnimPairs").map_err(|_| broken())?;
+        let pairs = pairs.elements().map_err(|_| broken())?;
+        let text = |pair: &Slot<'_, '_>, name| Some(pair.value(name)?.as_str()?.to_owned());
+        let pairs = pairs.map(|p| Some([text(&p, "fromAnimKey")?, text(&p, "toAnimKey")?]));
+        Ok(Self(pairs.collect::<Option<_>>().ok_or_else(broken)?))
+    }
+    /// What it plays for `key`: that of the first pair (26B29F8-26B2A68).
+    fn play<'a>(&'a self, key: &'a str) -> &'a str {
+        let pair = self.0.iter().find(|[from, _]| from == key);
+        pair.map_or(key, |[_, to]| to)
+    }
 }
 /// The components of one kind that the modes of a unit refer to, each once.
 struct Interned<T> {
@@ -707,6 +736,10 @@ fn common(
     buffs.elements().map_err(list)?.map(passive).collect()
 }
 
+const HOOKED: Problem = (
+    "_animatorHooker",
+    "require one that replaces no key of an ability, which a mode without it could share",
+);
 const IDLE: &str = "require no ability outside _combat and _attack; a run would not execute it";
 
 fn idle(field: &str, ability: &Ability) -> String {
@@ -772,13 +805,12 @@ impl Slots {
         if let Some(ability) = mode.general.first() {
             return Err((idle("_generalAbilities", ability), IDLE));
         }
-        let mode = &h.components[&h.ids[&mode.path_id]].data;
-        let hooker = mode.value("_animatorHooker");
+        let hook = Hook::read(h, &h.components[&h.ids[&mode.path_id]].data);
         Ok(Self {
             combat,
             attack,
             search,
-            hooked: hooker.is_none_or(|hooker| hooker[1] != 0),
+            hook,
         })
     }
 
@@ -787,8 +819,17 @@ impl Slots {
         used.map(|s| &s.basic)
     }
 
+    /// What the unit plays while the mode is current.
     fn keys(&self) -> impl Iterator<Item = &str> {
-        self.basics().flat_map(Basic::keys)
+        let hook = self.hook.iter();
+        let states = hook.flat_map(|hook| STATES.map(|key| hook.play(key)));
+        self.basics().flat_map(Basic::keys).chain(states)
+    }
+
+    /// Whether the mode plays each key of `basics` as it is, in every mode that casts them.
+    fn keeps<'a>(&self, mut basics: impl Iterator<Item = &'a Basic>) -> bool {
+        let kept = |hook: &Hook| basics.all(|basic| basic.keys().all(|key| hook.play(key) == key));
+        self.hook.as_ref().is_ok_and(kept)
     }
 }
 
@@ -1240,18 +1281,21 @@ impl PrefabData {
             combat: ability(&slots.combat)?,
             search: slots.search.clone(),
         };
-        if slots.hooked {
-            let field = format!("_modes[{mode}]._animatorHooker");
-            return Err(self.reject(key, &field, "require null, which keeps the animation keys"));
+        let own =
+            |(field, rule): Problem| self.reject(key, &format!("_modes[{mode}].{field}"), rule);
+        let hook = slots.hook.as_ref().map_err(|&problem| own(problem))?;
+        if !slots.keeps(slots.basics()) {
+            return Err(own(HOOKED));
         }
+        let plays = |key| hook.play(key);
         let silent = slots.basics().all(|b| matches!(b.play, Ok(None)));
         let problem = if silent {
-            f.animations.check_idle()
+            f.animations.check_idle(plays("Idle"))
         } else {
             // A switch of modes plays one of the next after one of the last.
             let modes = f.modes[..=mode].iter().flatten();
             let mixes = f.animations.check_mixes(modes.flat_map(Slots::keys));
-            mixes.and_then(|()| f.animations.check_replacements(f.basic))
+            mixes.and_then(|()| f.animations.check_replacements(f.basic, plays))
         };
         problem.map_err(|(field, rule)| self.reject(key, field, rule))?;
         for used in [&slots.attack, &slots.combat].into_iter().flatten() {
@@ -1338,6 +1382,13 @@ impl PrefabData {
         let runs = f.modes.iter().zip(&combat.modes);
         let runs =
             runs.filter_map(|(slots, mode)| slots.as_ref().ok().filter(|_| mode.slots.is_ok()));
+        if runs
+            .clone()
+            .any(|slots| !slots.keeps([&attack.basic].into_iter()))
+        {
+            let (field, rule) = HOOKED;
+            return Err(self.reject(key, field, rule));
+        }
         let keys = runs.flat_map(Slots::keys).chain(attack.basic.keys());
         let mixes = f.animations.check_mixes(keys);
         mixes.map_err(|(field, rule)| self.reject(key, field, rule))?;

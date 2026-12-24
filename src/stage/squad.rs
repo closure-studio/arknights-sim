@@ -277,12 +277,13 @@ fn operator(
             | ("MEDIC", "physician")
             | ("PIONEER", "charger")
             | ("SNIPER", "fastshot" | "siegesniper")
+            | ("SPECIAL", "dollkeeper")
             | ("TANK", "duelist" | "guardian" | "protector")
             | ("WARRIOR", "centurion" | "fearless")
     ) {
         return Err(fail(
             "profession",
-            "require centurion, charger, corecaster, duelist, fastshot, fearless, guardian, physician, protector or siegesniper",
+            "require centurion, charger, corecaster, dollkeeper, duelist, fastshot, fearless, guardian, physician, protector or siegesniper",
         ));
     }
     let a = attributes_at(m, &row, battle_phases);

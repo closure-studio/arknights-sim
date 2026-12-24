@@ -55,8 +55,8 @@ pub struct AssembledMode<'a> {
     pub attack: Option<SlotParameters>,
     /// What each of `definition.general` receives.
     pub general: Vec<SlotParameters>,
-    /// The range that the selected skill gives the mode, whether it is active or not (2B61D00);
-    /// `None` leaves it the unit's own.
+    /// The range that the selected skill gives the mode, whether it is active or not, else that of a
+    /// talent below it (2B61D00); `None` leaves it the unit's own.
     pub range_id: Option<String>,
     /// The first component or resource that keeps a run with a squad from executing the mode.
     /// It covers only the prefab. `Run::load` applies the same rules in another order, so it may name
@@ -138,6 +138,15 @@ fn skill_attack(skill: &SkillParameters, prefab: &SkillPrefab) -> Board {
     board
 }
 
+impl CandidateParameters {
+    /// Its `rangeId`, if the mode above the talent takes it for its own (2A78B54).
+    pub(super) fn attack_range(&self) -> Option<&str> {
+        let flag = self.board.blackboard.get("talent_override_rangeid_flag");
+        let set = matches!(flag, Some(BlackboardValue::Number(n)) if *n > 0.);
+        self.range_id.as_deref().filter(|id| set && !id.is_empty())
+    }
+}
+
 impl MemberParameters {
     /// Character._PreprocessTalents (2B6C2C8): a trait with a prefab key counts as a talent.
     pub(super) fn keyed(&self, key: &str) -> impl Iterator<Item = &CandidateParameters> {
@@ -147,6 +156,14 @@ impl MemberParameters {
 }
 
 impl Parameters {
+    /// What the tables have for a talent component; those of an enemy have no candidates.
+    fn candidate(&self, talent: &Talent) -> Option<&CandidateParameters> {
+        match self {
+            Self::Member(p) => p.keyed(&talent.key).next(),
+            Self::Enemy(_) => None,
+        }
+    }
+
     /// The board of a talent component, or `None` if the component stays off.
     fn talent(&self, talent: &Talent) -> Option<Board> {
         match self {
@@ -349,8 +366,14 @@ impl<'a> Assembly<'a> {
             }
         };
         let range_id = |mode| {
-            let (skill, _) = skill.filter(|(_, prefab)| prefab.ranges(mode))?;
-            skill.range_id.clone().filter(|range| !range.is_empty())
+            let skill = skill.filter(|(_, prefab)| prefab.ranges(mode));
+            let own = skill.and_then(|(skill, _)| skill.range_id.as_deref());
+            let below = active.iter().filter(|(t, _)| t.mode == Some(mode));
+            let given = own.filter(|range| !range.is_empty()).or_else(|| {
+                let mut ranges = below.filter_map(|(t, _)| parameters.candidate(t)?.attack_range());
+                ranges.next()
+            });
+            given.map(str::to_owned)
         };
         let modes = graph.modes.iter().enumerate();
         let modes = modes.map(|(i, definition)| AssembledMode {

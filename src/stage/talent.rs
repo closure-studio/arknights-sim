@@ -163,9 +163,11 @@ impl Talents {
             let range = candidate.range_id.as_deref().filter(|id| !id.is_empty());
             let prefab = match (prefab, range) {
                 (Ok(prefab), Some(_))
-                    if prefab.aura.as_ref().is_none_or(|aura| aura.tags.is_some()) =>
+                    if candidate.attack_range().is_none()
+                        && prefab.aura.as_ref().is_none_or(|aura| aura.tags.is_some()) =>
                 {
-                    return Err(fail(("rangeId".into(), "require none")));
+                    let rule = "require none, or talent_override_rangeid_flag for its mode";
+                    return Err(fail(("rangeId".into(), rule)));
                 }
                 (Ok(prefab), _) => prefab,
                 (Err(broken), _) => return Err(fail(broken.clone())),

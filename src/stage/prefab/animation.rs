@@ -74,17 +74,16 @@ impl ClipData {
 }
 
 /// The keys that the states of a unit play.
-const STATES: [&str; 6] = ["Born", "Default", "Die", "Idle", "Move", "Stun"];
+pub(super) const STATES: [&str; 6] = ["Born", "Default", "Die", "Idle", "Move", "Stun"];
 
 impl Animations {
-    /// A unit that plays `keys` beside those of its states must have no pair of `_mixSettings` among
-    /// them.
+    /// A unit that plays `keys` must have no pair of `_mixSettings` among them.
     pub(super) fn check_mixes<'a>(
         &self,
         keys: impl Iterator<Item = &'a str>,
     ) -> std::result::Result<(), Problem> {
         let name = |key| Some(&self.rows.get(key)?.plays.as_ref()?.0);
-        let played: BTreeSet<_> = keys.chain(STATES).filter_map(name).collect();
+        let played: BTreeSet<_> = keys.filter_map(name).collect();
         let plays = |name: &Option<String>| name.as_ref().is_none_or(|n| played.contains(n));
         let mixed = self.mixes.iter().any(|pair| pair.iter().all(plays));
         let rule = "require none between two animations that a unit which attacks plays in a run";
@@ -119,29 +118,38 @@ impl Animations {
     /// - Move in MOVE and at the exit, or Idle without that key (2B82258, 2B93F64-70);
     /// - Stun, without which an enemy stops (2B955AC-650) and an operator plays Die (2B74B28-54);
     /// - Die at death (2B930C4, 2B7209C).
-    pub(super) fn check_replacements(&self, operator: bool) -> std::result::Result<(), Problem> {
+    ///
+    /// Each comes as what the mode `plays` for it.
+    pub(super) fn check_replacements<'a>(
+        &self,
+        operator: bool,
+        plays: impl Fn(&'static str) -> &'a str,
+    ) -> std::result::Result<(), Problem> {
         let optional: &[_] = if operator {
             &["Stun"]
         } else {
             &["Move", "Stun"]
         };
-        let has = |key: &&&str| self.rows.contains_key(**key);
+        let has = |key: &&&'static str| self.rows.contains_key(plays(key));
         let mut played = ["Idle", "Die"].iter().chain(optional.iter().filter(has));
         let rule = "require one _animations row whose clip has no events on a unit that attacks";
-        if let Some(&key) = played.find(|key| !self.eventless(key)) {
+        if let Some(&key) = played.find(|key| !self.eventless(plays(key))) {
             return Err((key, rule));
         }
         // STUN and DEAD turn an operator to the front, which happens only for such a clip.
-        let back = |key: &&&str| self.plays(key).is_some_and(|(clip, _)| !clip.front());
+        let back = |key: &&&'static str| {
+            let shown = self.plays(plays(key));
+            shown.is_some_and(|(clip, _)| !clip.front())
+        };
         let turns = ["Die", "Stun"];
         let bad = turns.iter().find(|key| operator && back(key));
         let rule = "require a clip that only the front of an operator has";
         bad.map_or(Ok(()), |&key| Err((key, rule)))
     }
-    /// An ability without a clip waits for OnAttack while Idle runs (2B94CA8), which must not have
-    /// it. The unit needs no such row.
-    pub(super) fn check_idle(&self) -> std::result::Result<(), Problem> {
-        let idle = self.plays("Idle");
+    /// An ability without a clip waits for OnAttack while Idle runs (2B94CA8), which is `key` here and
+    /// must not have it. The unit needs no such row.
+    pub(super) fn check_idle(&self, key: &str) -> std::result::Result<(), Problem> {
+        let idle = self.plays(key);
         let silent = idle.is_none_or(|(clip, _)| clip.faces.is_empty());
         let rule = "require no events in its clip on a unit that casts without one";
         silent.then_some(()).ok_or(("Idle", rule))
