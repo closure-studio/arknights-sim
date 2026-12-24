@@ -9,7 +9,7 @@ use super::skill::Hits;
 use super::talent::{ActiveTalent, Passive, Talents, Templates};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
 use crate::engine::{Fp, Panel};
-use crate::entity::{Buff, BuffCasting, Casting, Combat, Lists, Reach, Skill};
+use crate::entity::{AbilityData, AbilityId, Attack, Buff, Casting, Combat, Lists, Reach, Skill};
 use serde_json::Value;
 use std::path::Path;
 
@@ -227,9 +227,24 @@ fn casting(
             if let Some(mode) = config.mode {
                 executes(m, combat, mode, "skill", file)?;
             }
-            Ok(Casting::Buff(Box::new(BuffCasting::new(
-                config, lists, after,
-            ))))
+            let passive = |buff, lists| Passive {
+                buff,
+                lists,
+                grouped: true,
+            };
+            let after = after.map(|buff| passive(buff, Lists::default()));
+            combat.strike = Some(AbilityId(combat.abilities.len()));
+            combat.abilities.push(AbilityData {
+                attack: Attack::Buffs([passive(config.buff, lists)].into()),
+                interrupt_on_detach: false,
+                end_anim: false,
+                escape: Fp::from(0),
+                after: after.into_iter().collect(),
+            });
+            Ok(Casting::Buff {
+                automatic: config.automatic,
+                enters: config.enters_state,
+            })
         }
         SkillCast::Attack {
             prefab,
@@ -419,7 +434,7 @@ fn request(
         2 if matches!(
             &squad[index].skill,
             Some(Skill { cast, .. }) if match cast {
-                Casting::Buff(cast) => !cast.config.automatic,
+                Casting::Buff { automatic, .. } => !automatic,
                 Casting::Attack(_) => false,
                 Casting::Strike(_) => true,
             }

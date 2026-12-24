@@ -1,7 +1,7 @@
 use super::ability::{AbilityId, Replacement, Selector};
-use super::{Buff, Lists, Panel, Unit};
-use crate::engine::{CoroutineId, Fp, Timer};
-use crate::stage::{BuffCast, SpConfig, SpSource};
+use super::{Panel, Unit};
+use crate::engine::{Fp, Timer};
+use crate::stage::{SpConfig, SpSource};
 
 /// The skill of an operator. Each deployment starts with a copy of the one that loading makes.
 #[derive(Clone)]
@@ -20,54 +20,18 @@ pub(crate) struct Skill {
 /// The ability of a skill, by the class of the skill.
 #[derive(Clone)]
 pub(crate) enum Casting {
-    Buff(Box<BuffCasting>),
+    /// CastSkill with [`Unit::strike`], which puts buffs on the operator.
+    Buff {
+        /// Whether it casts by itself as soon as it can.
+        automatic: bool,
+        /// Whether it enters SKILL.
+        enters: bool,
+    },
     /// One of the abilities of the unit.
     Attack(Replacement),
     /// CastSkill with [`Unit::strike`], which enters SKILL and whose targets this finds when its event
     /// comes. `None` is a SelfSelector: it strikes its own unit, beside whatever that does.
     Strike(Option<Selector>),
-}
-
-/// An ActiveBuffAbility.
-#[derive(Clone)]
-pub(crate) struct BuffCasting {
-    pub config: BuffCast,
-    /// The nodes of its buff, which hold the mode of the cast.
-    pub lists: Lists,
-    /// What BuffAfterAffecting puts on the operator after the effect of each cast.
-    pub after: Option<Buff>,
-    /// That of the last cast, until it comes (3118B08, +29).
-    pending: Option<Buff>,
-    /// What is left of the effect. It is the timer of the ability, which the cast starts with the
-    /// lifetime of the buff (268DEDC); the end of the buff does not touch it.
-    pub effect: Fp,
-    /// The routine of its cast, which ends one frame after the buff has come.
-    pub routine: Option<CoroutineId>,
-}
-
-impl BuffCasting {
-    pub fn new(config: BuffCast, lists: Lists, after: Option<Buff>) -> Self {
-        Self {
-            config,
-            lists,
-            after,
-            pending: None,
-            effect: Fp::from(0),
-            routine: None,
-        }
-    }
-    /// ActiveBuffAbility.get_isAffecting 303B484. While it does, it is not ready (2688E94).
-    pub fn affects(&self) -> bool {
-        self.routine.is_some() || !self.effect.near(Fp::from(0))
-    }
-    /// Starts the cast that `routine` runs.
-    pub fn start(&mut self, routine: CoroutineId) {
-        let lifetime = self.config.buff.lifetime;
-        self.effect = lifetime.expect("the buff of a skill has a lifetime");
-        self.routine = Some(routine);
-        // Its OnEvent hears of the start of the cast (31189C4).
-        self.pending.clone_from(&self.after);
-    }
 }
 
 impl Skill {
@@ -117,29 +81,25 @@ impl Skill {
     pub fn refund(&mut self) {
         self.sp = self.cost();
     }
-    /// The timer of an ActiveBuffAbility counts down with the abilities of the operator, among which
-    /// is that of a replacement. Returns the buff that comes in the first of these steps without the
-    /// effect: AbilityStandard.OnTick 26936AC asks for it after the timer.
-    #[must_use]
-    pub fn tick(&mut self, dt: Fp) -> Option<Buff> {
-        let Casting::Buff(cast) = &mut self.cast else {
-            return None;
-        };
-        cast.effect = (cast.effect - dt).max(Fp::from(0));
-        if cast.affects() {
-            return None;
+    /// Nodes.ClearCharacterSp 3330C8C: no SP is left, and the first point takes a whole period
+    /// (ResetSpTimer 27C60C0).
+    pub fn clear(&mut self) {
+        self.sp = Fp::from(0);
+        self.recovery.restart();
+    }
+    /// BasicSkill.get_ability 2A4EBF8: the one of its `unit` that it casts.
+    pub fn ability(&self, unit: &Unit) -> AbilityId {
+        match self.cast {
+            Casting::Attack(by) => by.ability,
+            Casting::Buff { .. } | Casting::Strike(_) => {
+                unit.strike.expect("loaded with its skill")
+            }
         }
-        cast.pending.take()
     }
     /// BasicSkill.UpdateSpRecovery 2A58F3C, at the end of each update of the operator, so after its SP
     /// have recovered (2A52CC4), and when its attack goes back (2A6F1B8).
     pub fn update_recovery(&mut self, unit: &Unit) {
-        let casts = |ability: &AbilityId| unit.abilities[ability.0].cast.is_some();
-        let affects = match &self.cast {
-            Casting::Buff(cast) => cast.affects(),
-            Casting::Attack(by) => casts(&by.ability),
-            Casting::Strike(_) => unit.strike.as_ref().is_some_and(casts),
-        };
+        let affects = unit.abilities[self.ability(unit).0].affects();
         self.stopped = affects && !self.config.recovers_during_effect;
     }
 }

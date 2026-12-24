@@ -578,6 +578,7 @@ fn parse_direction(to: Vec2, sideways: f32) -> u8 {
 }
 
 impl Character {
+    pub(crate) const ATTACK: i32 = Action::Attack as i32;
     pub(crate) const SKILL: i32 = Action::Skill as i32;
     pub(crate) const STUN: i32 = Action::Stun as i32;
     pub(crate) const DEAD: i32 = 6;
@@ -635,6 +636,15 @@ impl Character {
     pub fn leave_skill(&mut self) -> (i32, i32) {
         self.idle();
         (Self::SKILL, self.state())
+    }
+    /// The current state starts again, as if it had just been entered. BORN then takes `born` again.
+    pub fn restart(&mut self, born: Fp) {
+        match self.state() {
+            Self::BORN => self.born_remaining = born,
+            Self::ATTACK => self.escape = Fp::from(0),
+            Self::STUN | Self::SKILL => {}
+            _ => self.idle(),
+        }
     }
     /// IDLE turns to the deployment direction unless it blocks (2B71340, 2B67C44).
     fn idle(&mut self) {

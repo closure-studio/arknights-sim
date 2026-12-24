@@ -1,7 +1,7 @@
 use super::BattleController;
 use super::attack::{Aim, End};
-use crate::engine::{InstanceId, ObjectPtr, Routine, Step};
-use crate::entity::{AbilityId, BuffCasting, Casting, Character, Replacement, Skill};
+use crate::engine::{InstanceId, ObjectPtr};
+use crate::entity::{AbilityId, Casting, Character, Replacement, Skill};
 use crate::stage::SpSource;
 use crate::trace::Event;
 
@@ -12,13 +12,6 @@ impl BattleController {
             return None;
         }
         self.character_mut(id).skill.as_mut()
-    }
-
-    fn buff_cast(&mut self, id: InstanceId) -> &mut BuffCasting {
-        match self.skill(id).map(|skill| &mut skill.cast) {
-            Some(Casting::Buff(cast)) => cast,
-            _ => unreachable!("only a skill with a buff is cast as one"),
-        }
     }
 
     /// Gives the operator `id` the SP for one event, if its skill gets any for that.
@@ -58,10 +51,12 @@ impl BattleController {
         skill.update_recovery(&c.unit);
         match &skill.cast {
             // CastSkill.OnTick 2A53534.
-            Casting::Buff(cast) if cast.config.automatic => {
+            Casting::Buff {
+                automatic: true, ..
+            } => {
                 self.use_skill(id);
             }
-            Casting::Buff(_) | Casting::Strike(_) => {}
+            Casting::Buff { .. } | Casting::Strike(_) => {}
             &Casting::Attack(by) => self.tick_attack_skill(id, by),
         }
     }
@@ -148,19 +143,17 @@ impl BattleController {
             return false;
         }
         let c = self.character(id);
-        // Whether its ability is ready (2688E94), whether it enters SKILL, and how a strike aims.
-        let (ready, enters, strike) = match &c.skill.as_ref().expect("it is available").cast {
-            Casting::Buff(cast) => (!cast.affects(), cast.config.enters_state, None),
-            Casting::Strike(selector) => {
-                let ability = c.unit.strike.expect("loaded with its skill");
-                let ready = c.unit.abilities[ability.0].ready();
-                (ready, selector.is_some(), Some((ability, selector.clone())))
-            }
-            Casting::Attack(_) => unreachable!("a replacement casts by itself"),
-        };
-        if !ready {
+        let skill = c.skill.as_ref().expect("it is available");
+        let ability = skill.ability(&c.unit);
+        // 2688E94.
+        if !c.unit.abilities[ability.0].ready() {
             return false;
         }
+        let (enters, selector) = match &skill.cast {
+            &Casting::Buff { enters, .. } => (enters, None),
+            Casting::Strike(selector) => (selector.is_some(), selector.clone()),
+            Casting::Attack(_) => unreachable!("a replacement casts by itself"),
+        };
         if enters {
             // As the exit of ATTACK does (2B73D54-5C).
             self.interrupt(id);
@@ -169,60 +162,39 @@ impl BattleController {
         }
         // OnAbilityStart 27652D0.
         self.finish_buffs(id);
-        match strike {
-            Some((ability, selector)) => {
-                let own = || Aim::Chosen(vec![ObjectPtr::new(self, id)]);
-                let aim = selector.map_or_else(own, Aim::AtEvent);
-                self.start_cast(id, ability, aim, false);
-            }
-            None => self.start_buff_cast(id),
-        }
+        let own = || Aim::Chosen(vec![ObjectPtr::new(self, id)]);
+        let aim = selector.map_or_else(own, Aim::AtEvent);
+        self.start_cast(id, ability, aim, false, None);
         self.commit_cast(id);
         true
     }
 
-    /// ActiveBuffAbility waits for one update before and one after (303C8E8, 303CB4C).
-    fn start_buff_cast(&mut self, id: InstanceId) {
-        #[derive(Clone, Copy)]
-        enum Phase {
-            Start,
-            Spell,
-            Finish,
-        }
-        let mut phase = Phase::Start;
-        let routine = self.start_battle_coroutine(
-            None,
-            Routine::new(move |battle| match phase {
-                Phase::Start => {
-                    phase = Phase::Spell;
-                    Step::Yield
-                }
-                Phase::Spell => {
-                    phase = Phase::Finish;
-                    let cast = battle.buff_cast(id);
-                    let (buff, lists) = (cast.config.buff.clone(), cast.lists.clone());
-                    battle.start_buff(id, Some(id), buff, lists);
-                    Step::Yield
-                }
-                Phase::Finish => {
-                    battle.end_skill(id, End::Normal);
-                    Step::Done
-                }
-            }),
-        );
-        self.buff_cast(id).start(routine);
-    }
-
     /// Ends the cast, if one still runs. The effect goes on (`_stopAffectOnInterrupt` is 0).
     pub(super) fn stop_skill(&mut self, id: InstanceId) {
+        if let Some(ability) = self.unit(id).strike {
+            self.interrupt_cast(id, ability);
+        }
+    }
+
+    /// Nodes.InterruptCharacterSkill 31D7F24 without any of its flags: while the skill has an effect,
+    /// its ability loses that at once.
+    pub(super) fn interrupt_skill(&mut self, id: InstanceId) {
         let c = self.character(id);
-        match c.skill.as_ref().map(|skill| &skill.cast) {
-            Some(Casting::Buff(cast)) if cast.routine.is_some() => self.end_skill(id, End::Owner),
-            Some(Casting::Strike(_)) => {
-                let ability = c.unit.strike.expect("loaded with its skill");
-                self.interrupt_cast(id, ability);
-            }
-            _ => {}
+        let Some(skill) = &c.skill else {
+            return;
+        };
+        let ability = skill.ability(&c.unit);
+        if c.unit.abilities[ability.0].affects() {
+            self.stop_affect(id, ability);
+        }
+    }
+
+    /// Nodes.ClearCharacterSp 3330C8C, whose modifier finishes the ended buffs first, as the one of
+    /// [`Self::commit_cast`] does.
+    pub(super) fn clear_sp(&mut self, id: InstanceId) {
+        self.finish_buffs(id);
+        if let Some(skill) = self.skill(id) {
+            skill.clear();
         }
     }
 
@@ -232,24 +204,5 @@ impl BattleController {
             let change = self.character_mut(id).leave_skill();
             self.change_state(id, change);
         }
-    }
-
-    /// FinishIfNot 268B8A8 for the ability of a skill with a buff.
-    fn end_skill(&mut self, id: InstanceId, reason: End) {
-        let routine = self.buff_cast(id).routine.take();
-        assert!(
-            self.stop_battle_coroutine(routine.expect("only a running cast ends")),
-            "active cast must own a live routine"
-        );
-        // OnAbilityFinish 2768A28.
-        self.finish_buffs(id);
-        self.leave_skill(id, reason);
-        let effect = self.buff_cast(id).effect.raw_value();
-        self.record(Event::CastEnd {
-            uid: self.instance_uid(id),
-            reason: reason as i32,
-            before: effect,
-            after: effect,
-        });
     }
 }

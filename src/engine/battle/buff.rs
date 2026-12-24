@@ -193,13 +193,9 @@ impl BattleController {
         let talents = run.squad[self.character(id).card].talents.iter();
         for (index, talent) in talents.enumerate().filter(|(_, t)| t.mode == Some(mode)) {
             for passive in &talent.passives {
-                let uid = self.make_buff(id);
-                let own = ObjectPtr::new(self, id);
-                let operator = self.character_mut(id);
-                operator.unit.mount(uid, passive.clone());
-                let granted = (index, own, BuffId { target: id, uid });
-                operator.granted.push(granted);
-                self.record(self.buff_on(id, uid, Some(id), passive.buff.key.clone()));
+                let uid = self.new_buff(id, Some(id), passive.clone());
+                let granted = (index, ObjectPtr::new(self, id), BuffId { target: id, uid });
+                self.character_mut(id).granted.push(granted);
             }
         }
     }
@@ -253,6 +249,31 @@ impl BattleController {
                 self.trig_or_queue_fixed_entity_event(target, |battle, target| {
                     battle.grant(owner, talent, aura, target);
                 });
+            }
+        }
+    }
+
+    /// Character.OnRallyPointLikeReborn 2B6E798 switches the collider of the operator `id` off and on
+    /// (2B6E8C0). The auras of others lose it at once, with the buffs that they have given it, and enter
+    /// it again with the next physics step.
+    pub(super) fn leave_auras(&mut self, id: InstanceId) {
+        let run = Arc::clone(&self.running_game().run);
+        let owners: Vec<_> = self.units().map(|(id, _)| id).collect();
+        for owner in owners {
+            if owner == id || self.is_enemy(owner) {
+                continue;
+            }
+            let operator = self.character_mut(owner);
+            let talents = &run.squad[operator.card].talents;
+            let granted = std::mem::take(&mut operator.granted).into_iter();
+            let (left, kept): (Vec<_>, _) = granted.partition(|&(talent, unit, _)| {
+                let aura = talents[talent].aura.as_ref();
+                aura.is_some_and(|aura| matches!(aura.among, Among::Others(_)))
+                    && unit.lock(self) == Some(id)
+            });
+            self.character_mut(owner).granted = kept;
+            for (.., buff) in left {
+                self.remove_buff(buff);
             }
         }
     }
@@ -446,11 +467,34 @@ impl BattleController {
     /// The finish of one can bring a buff, before whose allocation the others finish.
     pub(in crate::engine) fn finish_buffs(&mut self, id: InstanceId) {
         for buff in self.unit(id).buffs.sweep() {
-            let Some(finished) = self.unit_mut(id).buffs.finish(buff) else {
-                continue;
-            };
-            self.run_own(BuffEvent::Finish, &finished.lists, (id, buff), Some(id));
-            self.retouch(id, finished.change, None);
+            self.finish_buff(id, buff);
+        }
+    }
+
+    /// Buff.OnFinish 2744500 of this one, if it has ended: those derived from it end, then its nodes run,
+    /// and only then its modifiers go.
+    fn finish_buff(&mut self, id: InstanceId, buff: u32) {
+        let Some(finished) = self.unit_mut(id).buffs.finish(buff) else {
+            return;
+        };
+        self.end_derived(id, buff);
+        self.run_own(BuffEvent::Finish, &finished.lists, (id, buff), Some(id));
+        self.retouch(id, finished.change, None);
+    }
+
+    /// Buff.ClearDerivedBuffsIfNot 2741E60: each one that is derived from `buff` ends.
+    pub(super) fn end_derived(&mut self, id: InstanceId, buff: u32) {
+        for derived in self.unit(id).buffs.derived(buff) {
+            self.end_buff_if(id, |active, _| active == derived);
+        }
+    }
+
+    /// BuffContainer.ClearWithWhiteList 275AB90: every buff with another key than these ends and finishes
+    /// before the next one does.
+    pub(super) fn clear_but(&mut self, id: InstanceId, kept: &[String]) {
+        for buff in self.unit(id).buffs.others(kept) {
+            self.end_buff_if(id, |active, _| active == buff);
+            self.finish_buff(id, buff);
         }
     }
 
@@ -462,14 +506,22 @@ impl BattleController {
     /// This walk leaves the groups alone (275A53C, 2741AC0): one that waits for another of its key
     /// ends in its turn and never acts.
     pub(super) fn clear_buffs(&mut self, id: InstanceId) {
-        for buff in self.unit_mut(id).clear_buffs() {
-            if buff.lasting {
-                self.record_buff_off(id, buff.uid);
+        let mut buffs = self.unit_mut(id).clear_buffs();
+        for index in 0..buffs.len() {
+            let uid = buffs[index].uid;
+            // Those derived from it, which come after it, end within its finish and not in their turn.
+            for buff in &mut buffs[index..] {
+                let ends = buff.uid == uid || buff.parent == Some(uid);
+                if ends && std::mem::take(&mut buff.lasting) {
+                    self.record_buff_off(id, buff.uid);
+                }
             }
-            self.run_own(BuffEvent::Finish, &buff.lists, (id, buff.uid), Some(id));
+            let lists = buffs[index].lists.clone();
+            self.run_own(BuffEvent::Finish, &lists, (id, uid), Some(id));
         }
         self.unit_mut(id).clear_buffs();
         self.detach_talents(id, false);
         self.detach_talents(id, true);
+        self.drop_casts(id);
     }
 }

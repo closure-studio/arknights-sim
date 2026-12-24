@@ -19,7 +19,7 @@ pub(crate) use contact::Capsule;
 pub(crate) use muzzle::Pose;
 pub(crate) use muzzle::{Graphic, Muzzle, Track};
 pub(crate) use node::{BUFF, BuffEvent, Lists, Node, Receiver, SourceType};
-pub(crate) use skill::{BuffCasting, Casting, Skill};
+pub(crate) use skill::{Casting, Skill};
 pub use unit::Panel;
 pub(crate) use unit::{
     Action, BattleSide, Body, Cancel, Character, Combat, ModeEntry, Refusal, Unit,

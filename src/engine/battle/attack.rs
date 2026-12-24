@@ -6,9 +6,9 @@ use crate::engine::{
 };
 use crate::entity::{
     Ability, AbilityId, Attack, Base, BuffEvent, Cancel, Cast, Character, Content, DamageType, Hit,
-    HitBuff, Lists, Playback, Playing, Selector, TriggerId,
+    HitBuff, Playback, Playing, Selector, TriggerId, Unit,
 };
-use crate::stage::SpSource;
+use crate::stage::{Passive, SpSource};
 use crate::trace::Event;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -147,18 +147,21 @@ impl BattleController {
         unit.recover(dt);
         self.record_recovery(id, before);
         if !self.is_enemy(id) {
-            let mut after = None;
             if let Some(skill) = &mut self.character_mut(id).skill {
                 skill.recover(dt);
-                after = skill.tick(dt);
-            }
-            if let Some(buff) = after {
-                self.start_buff(id, Some(id), buff, Lists::default());
             }
         }
-        let unit = self.unit_mut(id);
-        for ability in unit.attached() {
-            unit.abilities[ability.0].tick(frame, dt);
+        for ability in self.unit(id).attached() {
+            let a = &mut self.unit_mut(id).abilities[ability.0];
+            a.tick(frame, dt);
+            // BuffAfterAffecting.OnTick 3118B08, which AbilityStandard.OnTick 26936AC calls after the
+            // timer.
+            if a.pending && !a.affects() {
+                a.pending = false;
+                for passive in a.after.clone().iter() {
+                    self.new_buff(id, Some(id), passive.clone());
+                }
+            }
         }
     }
     pub(super) fn record_recovery(&mut self, id: InstanceId, before: Fp) {
@@ -228,27 +231,104 @@ impl BattleController {
         self.face_target(id, targets[0]);
         let chosen = targets.iter().map(|&target| ObjectPtr::new(self, target));
         let aim = Aim::Chosen(chosen.collect());
-        self.start_cast(id, ability, aim, first);
+        self.start_cast(id, ability, aim, first, None);
         self.record(Event::Cast {
             uid: self.instance_uid(id),
             target: self.instance_uid(targets[0]),
             cooldown: self.unit(id).abilities[ability.0].cooldown.raw_value(),
         });
     }
-    /// AbilityStandard.DoCast 26961C4.
+    /// AbilityStandard.CastDirectly 268DC1C and that of an AbilitySequenceGroup, 3068EEC: a cast of the
+    /// unit on itself, whatever it does and whatever is left of the cooldown. `by` hears of its end.
+    /// Returns whether it is accepted: an animated action needs an owner that is alive, as it does not
+    /// `_allowNoTarget`, and a group its first child.
+    ///
+    /// A unit that is leaving can cast until [`Self::clear_buffs`] drops all that it casts.
+    pub(super) fn cast_directly(
+        &mut self,
+        id: InstanceId,
+        ability: AbilityId,
+        first: bool,
+        by: Option<AbilityId>,
+    ) -> bool {
+        let children = match &self.unit(id).abilities[ability.0].attack {
+            Attack::Sequence(sequence) => Some(sequence.children.clone()),
+            Attack::Buffs(_) => None,
+            _ if self.valid_target(id) => None,
+            _ => return false,
+        };
+        let refused = |child: &AbilityId| !self.cast_directly(id, *child, first, Some(ability));
+        if children.iter().flat_map(|c| c.first()).any(refused) {
+            return false;
+        }
+        // OnAbilityStart 27652D0. If that has ended the unit, its abilities are gone.
+        let stays = self.on_field(id);
+        self.finish_buffs(id);
+        if stays && !self.on_field(id) {
+            return false;
+        }
+        let frame = self.fixed_frame_cnt();
+        let Some(children) = children else {
+            // CleanupForNextCast 268AEE8.
+            if self.unit(id).abilities[ability.0].cast.is_some() {
+                self.cleanup(id, ability);
+            }
+            let aim = Aim::Chosen(vec![ObjectPtr::new(self, id)]);
+            self.start_cast(id, ability, aim, first, by);
+            return true;
+        };
+        let abilities = &mut self.unit_mut(id).abilities;
+        let group = &mut abilities[ability.0];
+        group.pending = !group.after.is_empty();
+        group.cast = Some(Cast {
+            routine: None,
+            first,
+            frame,
+            duration: group.playback.duration,
+            by,
+            at: 0,
+        });
+        // ResetCooldown 3069DE4 with `_alsoResetSubAbilityCooldown`.
+        for ability in children.iter().chain([&ability]) {
+            let a = &mut abilities[ability.0];
+            a.cooldown = a.playback.period;
+        }
+        true
+    }
+    /// AbilitySequenceGroup._OnSubAbilityFinished 30697BC, within the end of the child that `group`
+    /// casts. The group ends with its last child, or as one that is refused follows (3069AC0).
+    fn advance(&mut self, id: InstanceId, group: AbilityId, reason: End) {
+        let a = &mut self.unit_mut(id).abilities[group.0];
+        let (Attack::Sequence(sequence), Some(cast)) = (&a.attack, &mut a.cast) else {
+            return;
+        };
+        if reason != End::Normal && !sequence.always_next {
+            return self.end_cast(id, group, reason);
+        }
+        cast.at += 1;
+        let (first, next) = (cast.first, sequence.children.get(cast.at).copied());
+        let goes_on = next.is_some_and(|next| self.cast_directly(id, next, first, Some(group)));
+        if !goes_on && self.unit(id).abilities[group.0].cast.is_some() {
+            self.end_cast(id, group, End::Normal);
+        }
+    }
+    /// AbilityStandard.DoCast 26961C4. The one that `by` names hears of its end.
     pub(super) fn start_cast(
         &mut self,
         id: InstanceId,
         ability: AbilityId,
         mut aim: Aim,
         first: bool,
+        by: Option<AbilityId>,
     ) {
         let a = &mut self.unit_mut(id).abilities[ability.0];
         let Playback {
             period, duration, ..
         } = a.playback;
         a.cooldown = period;
-        let instant = matches!(a.attack, Attack::Instant(_));
+        // BuffAfterAffecting.OnEvent hears of the start of the cast (31189C4).
+        a.pending = !a.after.is_empty();
+        let instant = a.attack.instant();
         let start = self.fixed_play_time();
         #[derive(Clone, Copy)]
         enum Phase {
@@ -276,20 +356,7 @@ impl BattleController {
                     // OnBeforeAbilitySpellOn 2768F54 and OnAbilitySpellOn 2769374. If it switches the
                     // mode, the ability is detached and its targets are gone (268E4A4-CC).
                     battle.finish_buffs(id);
-                    let (targets, needed) = match &mut aim {
-                        Aim::Chosen(targets) => (std::mem::take(targets), true),
-                        // 2696368-9C, before the spell.
-                        Aim::AtEvent(selector) => {
-                            let targets = battle.select(id, selector).into_iter();
-                            let targets = targets.map(|target| ObjectPtr::new(battle, target));
-                            (targets.collect(), false)
-                        }
-                    };
-                    let lost = !battle.reach(id, ability, &targets) && needed;
-                    // OnOutputAttackOrHeal 2695440, for the first spell of a cast (2692534-90).
-                    if !lost {
-                        battle.gain_sp(id, SpSource::Attack);
-                    }
+                    let lost = !battle.spell(id, ability, &mut aim);
                     if battle.unit(id).abilities[ability.0].cast.is_none() {
                         return Step::Done;
                     }
@@ -317,7 +384,7 @@ impl BattleController {
             first,
             frame,
             duration,
-            by: None,
+            by,
             at: 0,
         });
         ability.listening = !instant;
@@ -329,6 +396,36 @@ impl BattleController {
         if front {
             self.character_mut(id).show_front();
         }
+    }
+    /// What the event of a cast brings about. Returns false if the cast is lost for want of a target.
+    fn spell(&mut self, id: InstanceId, ability: AbilityId, aim: &mut Aim) -> bool {
+        // ActiveBuffAbility.DoOnSpellStart 303C144, which ends with the timer (303C3D0).
+        if let Attack::Buffs(buffs) = &self.unit(id).abilities[ability.0].attack {
+            let buffs = buffs.clone();
+            let put = |passive: &Passive| self.new_buff(id, Some(id), passive.clone());
+            let given = buffs.iter().map(put).collect();
+            let a = &mut self.unit_mut(id).abilities[ability.0];
+            (a.given, a.cooldown) = (given, a.playback.period);
+            return true;
+        }
+        let (targets, needed) = match aim {
+            Aim::Chosen(targets) => (std::mem::take(targets), true),
+            // 2696368-9C, before the spell.
+            Aim::AtEvent(selector) => {
+                let targets = self.select(id, selector).into_iter();
+                let targets = targets.map(|target| ObjectPtr::new(self, target));
+                (targets.collect(), false)
+            }
+        };
+        if !self.reach(id, ability, &targets) && needed {
+            return false;
+        }
+        // OnOutputAttackOrHeal 2695440, for the first spell of a cast (2692534-90), if the ability deals
+        // or heals (2694D04).
+        if !self.unit(id).commons.contains(&ability) {
+            self.gain_sp(id, SpSource::Attack);
+        }
+        true
     }
     /// AbilityStandard.DoCastOnTargets 2693824: one after another, each judged when its turn comes,
     /// wherever it is by then, until the cast has ended. Returns whether there was one.
@@ -377,17 +474,61 @@ impl BattleController {
         }
         reached
     }
-    /// The unit itself ends its running attacks. That of its skill ends with the skill.
+    /// The unit itself ends its running attacks. The ability of its skill ends with the skill, and a
+    /// common one goes on (100-p57-k, seq 87650-87794).
     pub(super) fn interrupt(&mut self, id: InstanceId) {
-        for index in 0..self.unit(id).abilities.len() {
-            if self.unit(id).strike != Some(AbilityId(index)) {
-                self.interrupt_cast(id, AbilityId(index));
-            }
+        for ability in self.unit(id).attacks() {
+            self.interrupt_cast(id, ability);
         }
     }
     pub(super) fn interrupt_cast(&mut self, id: InstanceId, ability: AbilityId) {
         if self.unit(id).abilities[ability.0].cast.is_some() {
             self.end_cast(id, ability, End::Owner);
+        }
+    }
+    /// AbilityStandard.StopAffect 268E2E0: the cast ends, and an ActiveBuffAbility takes its buffs back
+    /// and is ready again (303B6A8).
+    pub(super) fn stop_affect(&mut self, id: InstanceId, ability: AbilityId) {
+        self.interrupt_cast(id, ability);
+        let a = &mut self.unit_mut(id).abilities[ability.0];
+        if let Attack::Buffs(_) = a.attack {
+            a.cooldown = Fp::from(0);
+            for buff in std::mem::take(&mut a.given) {
+                self.end_buff_if(id, |active, _| active == buff);
+            }
+        }
+    }
+    /// CleanupForNextCast 268AEE8 of every ability of a unit that has left, as each detaches: nothing
+    /// hears of the end of its casts, and no row shows it (100-p57-death, seq 142246 on).
+    pub(super) fn drop_casts(&mut self, id: InstanceId) {
+        for index in 0..self.unit(id).abilities.len() {
+            if self.unit(id).abilities[index].cast.is_some() {
+                self.cleanup(id, AbilityId(index));
+            }
+        }
+    }
+    /// Unit.OnSwitchMode 2BCEE24 with `restartFSM`: the state of the operator `id`, which is not SKILL,
+    /// starts again (462C6D0, 462C190).
+    pub(super) fn restart_state(&mut self, id: InstanceId) {
+        let state = self.character(id).state();
+        self.change_state(id, (state, Unit::FINISHED));
+        self.change_state(id, (Unit::FINISHED, state));
+        let card = self.character(id).card;
+        let born = self.running_game().run.squad[card].born;
+        self.character_mut(id).restart(born);
+        if state != Character::ATTACK {
+            return;
+        }
+        // 2B733B8: without an attack that is ready and a target for it, it goes on to IDLE.
+        let attack = self.find_attack(id);
+        match attack.filter(|(_, targets)| !targets.is_empty()) {
+            Some((ability, targets)) => self.cast(id, ability, targets, true),
+            None => {
+                let now = self.fixed_play_time();
+                if let Some(change) = self.character_mut(id).engage(false, now) {
+                    self.change_state(id, change);
+                }
+            }
         }
     }
     /// Unit.SwitchMode 2BC7690 without `force`, `isInit` and `restartFSM`, for an executable mode.
@@ -430,7 +571,7 @@ impl BattleController {
     /// Ends the running cast of `ability`, then lets the unit's state act on it.
     fn end_cast(&mut self, id: InstanceId, ability: AbilityId, reason: End) {
         // FinishIfNot 268B8A8.
-        let Cast { duration, .. } = self.cleanup(id, ability);
+        let Cast { duration, by, .. } = self.cleanup(id, ability);
         let before = self.unit(id).abilities[ability.0].cooldown.raw_value();
         // OnAbilityFinish 2768A28, called by the first of the OnCastEnd overrides (2693114).
         self.finish_buffs(id);
@@ -451,9 +592,17 @@ impl BattleController {
         if reason == End::Lost {
             a.cooldown = Fp::from(0);
         }
+        // AbilitySequenceGroup.OnCastEnd 30694C0: ResetCooldown(false) of each child.
+        if let Attack::Sequence(sequence) = &a.attack {
+            for child in sequence.children.clone().iter() {
+                self.unit_mut(id).abilities[child.0].cooldown = Fp::from(0);
+            }
+        }
         if self.unit(id).strike == Some(ability) {
             self.leave_skill(id, reason);
-        } else {
+        } else if let Some(group) = by {
+            self.advance(id, group, reason);
+        } else if !self.unit(id).commons.contains(&ability) {
             // Whatever the reason (2B74010-80).
             if !self.is_enemy(id) {
                 let escape = self.unit(id).abilities[ability.0].escape;

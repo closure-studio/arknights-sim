@@ -122,13 +122,13 @@ impl BattleController {
             if source & !node.allowed_source() != 0 || !node.runs_after(previous) {
                 return false;
             }
-            previous = self.run_node(node, snapshot);
+            previous = self.run_node(node, source, snapshot);
         }
         previous
     }
 
     /// ActionNode.Execute.
-    fn run_node(&mut self, node: &Node, snapshot: &mut Snapshot<'_>) -> bool {
+    fn run_node(&mut self, node: &Node, by: SourceType, snapshot: &mut Snapshot<'_>) -> bool {
         let Snapshot {
             buff,
             owner,
@@ -193,10 +193,13 @@ impl BattleController {
                 self.modify_cost(owner, *cost);
                 true
             }
-            (Node::SwitchMode { mode, .. }, _) => {
+            (Node::SwitchMode { mode, restart }, _) => {
                 let mode = mode.unwrap_or(self.unit(target).default_mode);
                 if self.unit(target).other_mode(mode).is_some() {
                     self.change_mode(target, mode);
+                    if *restart {
+                        self.restart_state(target);
+                    }
                 }
                 true
             }
@@ -238,28 +241,63 @@ impl BattleController {
                 self.end_buff_if(owner, |active, _| active == buff);
                 true
             }
-            (Node::SpShowBuff, _) => true,
-            (Node::FinishDerivedBuff, _) => {
-                for derived in self.unit(owner).buffs.derived(buff) {
-                    self.end_buff_if(owner, |active, _| active == derived);
-                }
-                true
+            (
+                Node::IfMode {
+                    mode,
+                    then,
+                    otherwise,
+                },
+                _,
+            ) => {
+                let holds = self.unit(owner).mode == *mode;
+                self.run_actions(if holds { then } else { otherwise }, by, snapshot)
             }
             (Node::CreateDerivedBuff(passive), _) => {
                 let derived = self.new_buff(owner, source, passive.clone());
                 self.unit_mut(owner).buffs.derive(derived, buff);
                 true
             }
-            (
-                Node::IfMode { .. }
-                | Node::TriggerAbility(_)
-                | Node::ClearAllBuffs(_)
-                | Node::InterruptCharacterSkill
-                | Node::OnRallyPointLikeReborn
-                | Node::ClearCharacterSp
-                | Node::AoeDamage(_),
-                _,
-            ) => unreachable!("loading admits none of these yet"),
+            (Node::FinishDerivedBuff, _) => {
+                self.end_derived(owner, buff);
+                true
+            }
+            // A refused cast does not count without `_useCastResult`.
+            (Node::TriggerAbility(ability), _) => {
+                self.cast_directly(owner, *ability, true, None);
+                true
+            }
+            (Node::ClearAllBuffs(kept), _) => {
+                let alive = self.valid_target(target);
+                if alive {
+                    self.clear_but(target, kept);
+                }
+                alive
+            }
+            (Node::InterruptCharacterSkill, _) => {
+                self.interrupt_skill(owner);
+                true
+            }
+            (Node::OnRallyPointLikeReborn, _) => {
+                self.leave_auras(target);
+                true
+            }
+            (Node::ClearCharacterSp, _) => {
+                self.clear_sp(owner);
+                true
+            }
+            (Node::SpShowBuff, _) => true,
+            (Node::AoeDamage(area), _) => {
+                let Some(source) = source else {
+                    return false;
+                };
+                let (selector, content) = &**area;
+                for target in self.select(owner, selector) {
+                    if self.valid_target(target) {
+                        self.deal(Some(source), target, self.unit(source).atk(), content);
+                    }
+                }
+                true
+            }
             (
                 Node::Evade { .. }
                 | Node::VerifyTarget
