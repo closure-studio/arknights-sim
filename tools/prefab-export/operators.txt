@@ -10,7 +10,11 @@ char_226_hmau
 char_281_popka
 char_284_spot
 char_289_gyuki
+char_363_toddi
 char_381_bubble
+char_4016_kazema
+char_402_tuye
+char_464_cement
 char_500_noirc
 char_501_durin
 char_503_rang

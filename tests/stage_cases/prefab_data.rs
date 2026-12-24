@@ -636,12 +636,12 @@ const SLIME_SPINE: &str = "CAB-4cdaf31e669f8d5caa552cc11103c0ac_-296117516619458
 
 // (kind, manifest kind and directory, one real key, manifest count)
 const ASSETS: [(AssetKind, &str, &str, usize); 6] = [
-    (AssetKind::Bake, "bake", "char_284_spot_defaultskin", 39),
-    (AssetKind::Character, "character", "char_284_spot", 16),
-    (AssetKind::Projectile, "projectile", "projectile_spot", 12),
-    (AssetKind::Skill, "skill", "skchr_spot_1", 16),
-    (AssetKind::Skin, "skin", "char_284_spot_defaultskin", 16),
-    (AssetKind::Spine, "spine", SPOT_SPINE, 51),
+    (AssetKind::Bake, "bake", "char_284_spot_defaultskin", 43),
+    (AssetKind::Character, "character", "char_284_spot", 20),
+    (AssetKind::Projectile, "projectile", "projectile_spot", 18),
+    (AssetKind::Skill, "skill", "skchr_spot_1", 24),
+    (AssetKind::Skin, "skin", "char_284_spot_defaultskin", 20),
+    (AssetKind::Spine, "spine", SPOT_SPINE, 59),
 ];
 
 #[test]

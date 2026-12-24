@@ -1,10 +1,10 @@
 //! The skill of a member: what its table row and its prefab configure, what is refused by name, and
 //! when an operation casts it.
 use crate::common::{
-    ID, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SKILLS, SLIME, TEMPLATES, export, fnv1a64, replay,
+    ID, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SKILLS, SLIME, TEMPLATES, replay,
 };
 use crate::slots::{MELEE, RANG, SPOT, input, no_pre};
-use crate::unit_modes::{edited, exported, field, mode0, read, record, squad_cut};
+use crate::unit_modes::{edited, field, mode0, read, record, squad_cut};
 use arknights_sim::engine::{
     Attribute, BattleController, Buff, Fp, Modifier, Operation as Op, Phase,
 };
@@ -543,27 +543,15 @@ fn the_other_exported_skills_are_refused_by_name() {
     }
 }
 
-/// ReplacementSkillFixed (2A70DBC, 2A70E90) registers ahead otherwise; no exported skill has it.
+/// ReplacementSkillFixed (2A70DBC, 2A70E90) registers ahead otherwise. It has one field more.
 #[test]
 fn another_replacement_class_is_refused_by_name() {
     let class = "Torappu.Battle.ReplacementSkillFixed";
     let mut r = record("skill", SHOT);
-    component(&mut r, REPLACE)[1] = json!(class);
-    let root = exported(&[SLIME, SABER], |kind, key| {
-        ((kind, key) == ("skill", SHOT)).then(|| r.clone())
-    });
-    let mut schema = read(&format!("{PREFAB_DIR}/schema.json"));
-    let types = schema.as_array_mut().unwrap();
-    let at = types.iter().position(|t| t["type"] == REPLACE).unwrap();
-    let mut other = types[at].clone();
-    other["type"] = json!(class);
-    types.insert(at + 1, other);
-    let text = schema.to_string();
-    std::fs::write(root.0.join("schema.json"), &text).unwrap();
-    let mut manifest = read(root.0.join("manifest.json").to_str().unwrap());
-    manifest["schema"] = json!(format!("{:016x}", fnv1a64(text.as_bytes())));
-    export::save(&root, &manifest);
-    let prefabs = PrefabData::open(&root.0).unwrap();
+    let skill = component(&mut r, REPLACE);
+    skill[1] = json!(class);
+    skill[2].as_array_mut().unwrap().push(json!(0));
+    let (_root, prefabs) = edited(&[SLIME, SABER], "skill", SHOT, &r);
     let field = format!("{SHOT} level 1 prefab {SHOT} {class}");
     refused(&MIRROR, &prefabs, &member(STEWARD, 0, 0, 1), &field);
 }

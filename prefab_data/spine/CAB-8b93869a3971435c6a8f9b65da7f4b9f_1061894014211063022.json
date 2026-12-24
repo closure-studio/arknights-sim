@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_402_tuye_SkeletonData","pathID":1061894014211063022},
+"skeletonJSON":{"name":"char_402_tuye.skel","pathID":-7425575640935603052},
+"hash":"GP4AXeUgbsBndRcrJCl6meTf+Fw",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill_1","3f800000",[["3eddddde","OnAttack"]]],
+["Skill_2_Attack","3f800000",[["3eddddde","OnAttack"]]],
+["Skill_2_Begin","3f000000",[]],
+["Skill_2_Idle","40000000",[]],
+["Start","3f800000",[["3ebbbbbc","OnStart"]]]
+]
+}
