@@ -11,6 +11,7 @@ use super::{CoroutineHost, Fp, InstanceId, LegacyRandom, Phase, PlayerSide};
 
 #[cfg(test)]
 pub(super) mod ability_tests;
+mod action;
 mod attack;
 mod block;
 mod buff;

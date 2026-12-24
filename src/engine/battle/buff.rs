@@ -1,6 +1,6 @@
 use super::BattleController;
 use crate::engine::{Buff, Fp, InstanceId, ObjectPtr, Panel};
-use crate::entity::{Cancel, Change, Effect, Endure, Reach, Unit};
+use crate::entity::{Cancel, Change, Effect, Endure, Lists, Reach, Unit};
 use crate::stage::{ActiveTalent, Among, Aura, Passive, Run};
 use crate::trace::{Event, token};
 use std::fmt;
@@ -292,11 +292,11 @@ impl BattleController {
         buff: Buff,
         effect: Option<Effect>,
     ) -> u32 {
-        let grouped = true;
         let passive = Passive {
             buff,
             effect,
-            grouped,
+            lists: Lists::default(),
+            grouped: true,
         };
         self.new_buff(target, source, passive)
     }
@@ -318,6 +318,7 @@ impl BattleController {
         let passive = Passive {
             buff: Buff::clone(&next.buff),
             effect: None,
+            lists: Lists::default(),
             grouped: false,
         };
         self.new_buff(id, Some(id), passive);
@@ -339,17 +340,12 @@ impl BattleController {
         source: Option<InstanceId>,
         passive: Passive,
     ) -> u32 {
-        let Passive {
-            buff,
-            effect,
-            grouped,
-        } = passive;
         let uid = self.make_buff(target);
-        if let Some(Effect::Mode(mode)) = &effect {
-            self.hold_mode(target, *mode);
+        if let Some(Effect::Mode(mode)) = passive.effect {
+            self.hold_mode(target, mode);
         }
-        let on = self.buff_on(target, uid, source, buff.key.clone());
-        let change = self.unit_mut(target).buffs.add(uid, buff, effect, grouped);
+        let on = self.buff_on(target, uid, source, passive.buff.key.clone());
+        let change = self.unit_mut(target).buffs.add(uid, passive);
         self.retouch(target, change, Some(on));
         uid
     }

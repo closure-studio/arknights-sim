@@ -1,7 +1,8 @@
 use super::Muzzle;
-use super::{BattleSide, Buff, Effect, Panel};
+use super::{BattleSide, Panel};
 use crate::engine::{CoroutineId, FIXED_DELTA_TIME_FP, Fp};
 use crate::math::round_int;
+use crate::stage::Passive;
 use std::sync::Arc;
 
 /// What a hit does to the HP of its target, as BattleFormula tells them apart (27350F4-2C).
@@ -38,8 +39,7 @@ pub(crate) enum HitBuff {
     /// so all of it is that the source pushes the target. Only a melee attack has it.
     Push(i32),
     Lasting {
-        buff: Buff,
-        effect: Option<Effect>,
+        passive: Passive,
         /// Whether a talent has attached it to the abilities of its operator, which takes it back when
         /// it leaves (3094C64): a hit after that comes without it. One of the ability itself needs no
         /// source (29EEDE8).

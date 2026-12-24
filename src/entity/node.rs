@@ -1,0 +1,74 @@
+use crate::engine::Fp;
+use crate::stage::Passive;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+/// An event of a buff (Buff.Event) whose nodes a run executes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum BuffEvent {
+    TakeDamage,
+    CalculateDamage,
+    OutputDamage,
+    TargetKilled,
+}
+
+/// `eventToActions` of a template: the nodes of each event in their order.
+pub(crate) type Lists = Arc<BTreeMap<BuffEvent, Vec<Node>>>;
+
+/// ActionNode.SourceType (cs 152553): what runs a list, as bits.
+pub(crate) type SourceType = u32;
+/// A buff.
+pub(crate) const BUFF: SourceType = 1;
+/// Everything that can run a list.
+const ANY: SourceType = 63;
+
+/// One ActionNode with its parameters, for which loading has read the board of the buff: no node
+/// changes it. Loading admits each in the events whose operand it works on.
+#[derive(Clone, Debug)]
+pub(crate) enum Node {
+    /// Nodes.AlwaysNext 32E2C0C.
+    AlwaysNext,
+    /// Nodes.IfNot 32E3D50.
+    IfNot,
+    /// Nodes.Evade 31D8BF4: this share of the damage of these types misses.
+    Evade {
+        physical: bool,
+        arts: bool,
+        probability: Fp,
+    },
+    /// Nodes.VertifyTarget 32F6DDC: whether the unit that is hit could aim at whoever the hit comes
+    /// from.
+    VerifyTarget,
+    /// Nodes.CreateBuff 31B13F0 for whoever the hit comes from.
+    CreateBuff(Passive),
+    /// Nodes.IfTarget 32E4734 with FLY_ONLY.
+    IfFlies,
+    /// Nodes.CheckBlocked 32EFBF8: by whomever.
+    IfBlocked,
+    /// Nodes.AtkScaleUp 32285D8.
+    AtkScaleUp(Fp),
+    /// Nodes.DamageScale 322C0B4.
+    DamageScale(Fp),
+    /// Nodes.ModifyCost 31D48D8.
+    ModifyCost(i32),
+}
+
+impl Node {
+    /// Its `allowedSource`: 31B1320 for CreateBuff.
+    pub fn allowed_source(&self) -> SourceType {
+        match self {
+            Self::CreateBuff(_) => BUFF,
+            _ => ANY,
+        }
+    }
+
+    /// ActionUtil.CheckExecute 33771BC: whether it may run after a node that has returned `previous`,
+    /// by the `executeCondition` of its class (315C9FC, 32E2BA8, 32E3CE8).
+    pub fn runs_after(&self, previous: bool) -> bool {
+        match self {
+            Self::AlwaysNext => true,
+            Self::IfNot => !previous,
+            _ => previous,
+        }
+    }
+}
