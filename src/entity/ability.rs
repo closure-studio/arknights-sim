@@ -26,6 +26,8 @@ pub(crate) struct Content {
     pub damage: DamageType,
     /// What it multiplies the attack with (m_atkScale +230, m_healScale +218).
     pub scale: Fp,
+    /// `_isHpRatio`: it multiplies the maximum HP of the target instead (325DAE8-325DB10).
+    pub of_max_hp: bool,
     /// What it puts on the target before it changes the HP (29EC388, 29EC2C8).
     pub buffs: Arc<[HitBuff]>,
 }
@@ -80,6 +82,9 @@ pub(crate) struct AbilityData {
 pub(crate) enum Attack {
     /// Without a clip a cast lasts the whole period and does nothing to its target.
     NoClip,
+    /// Without a clip or `_waitForAttackEvent`: the spell comes after a wait of zero, and the cast
+    /// lasts the whole period.
+    Instant(Content),
     /// The ability plays its `_animKey`, and a cast lasts as long as the scaled clip. `timed` is
     /// `_timeMode` FROM_ANIMATION: the period is the length of the clip, whatever the attack time
     /// (306B210-58).
@@ -133,18 +138,19 @@ fn capped(scale: f32, cap: f32) -> f32 {
 impl Attack {
     /// PassiveAttachmentAbility.DoAttach 3094A78, for buffs whose validator takes only allies: they
     /// come with every heal.
-    pub fn attach(&mut self, buffs: &Arc<[HitBuff]>) {
-        let clips = match self {
-            Self::NoClip => vec![],
-            Self::Own { clip, .. } => vec![clip],
-            Self::NoPre { first, next, .. } => vec![first, next],
+    pub fn attach<'a>(&'a mut self, buffs: &Arc<[HitBuff]>) {
+        let hit = |clip: &'a mut Clip| match &mut clip.hit {
+            Some(Hit::Shot(shot)) => Some(&mut shot.content),
+            Some(Hit::Strike(content)) => Some(content),
+            None => None,
         };
-        for clip in clips {
-            let content = match &mut clip.hit {
-                Some(Hit::Shot(shot)) => &mut shot.content,
-                Some(Hit::Strike(content)) => content,
-                None => continue,
-            };
+        let contents = match self {
+            Self::NoClip => [None, None],
+            Self::Instant(content) => [Some(content), None],
+            Self::Own { clip, .. } => [hit(clip), None],
+            Self::NoPre { first, next, .. } => [hit(first), hit(next)],
+        };
+        for content in contents.into_iter().flatten() {
             if content.damage == DamageType::Heal {
                 content.buffs = buffs.clone();
             }
@@ -185,7 +191,7 @@ impl Attack {
         let period = Fp::from_raw(panel.0[Panel::BASE_ATTACK_TIME]) / rate;
         match self {
             // The empty key plays nothing (306B2E4, 306B3C0) and leaves the period (306C37C).
-            Self::NoClip => Playback {
+            Self::NoClip | Self::Instant(_) => Playback {
                 period,
                 duration: period,
                 motions: None,

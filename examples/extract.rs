@@ -58,16 +58,33 @@ const RUNS: &[(&str, usize, &[&str])] = &[
             "wk_armor_3",
         ],
     ),
-    ("93-p56b", 0, &["main_01-01", "main_00-04"]),
-    ("93-p56b", 3, &["main_01-01", "main_01-01"]),
-    // The one between is of operators that no run executes.
-    ("94-p56c", 0, &["main_04-02", "wk_armor_2", "wk_armor_2"]),
-    ("94-p56c", 4, &["wk_armor_2"]),
+    (
+        "93-p56b",
+        0,
+        &[
+            "main_01-01",
+            "main_00-04",
+            "main_04-02",
+            "main_01-01",
+            "main_01-01",
+        ],
+    ),
+    (
+        "94-p56c",
+        0,
+        &[
+            "main_04-02",
+            "wk_armor_2",
+            "wk_armor_2",
+            "main_02-01",
+            "wk_armor_2",
+        ],
+    ),
 ];
 
-/// No reference: the simulator does not have the order in which an aura of it enters two operators in
-/// one step. It goes to the directory `contact_order` beside that of the references.
-const REORDERED: &str = "93-p56b.3.main_01-01.trace";
+/// No references: the simulator does not have the order in which an aura of them enters two operators
+/// in one step. They go to the directory `contact_order` beside that of the references.
+const REORDERED: [&str; 2] = ["93-p56b.3.main_01-01.trace", "94-p56c.3.main_02-01.trace"];
 
 // The declaration order is also the validation order.
 macro_rules! unit_kinds {
@@ -139,6 +156,8 @@ const KINDS: &[&str] = &[
     "mark54",
     "node56",
     "replace55",
+    "hpIn56",
+    "hpOut56",
     "rng",
     "spotStun",
     "inject54",
@@ -637,6 +656,8 @@ fn header(b: &Battle, input: Input) -> Result<(Header, &Row, &Row, GameResult)> 
 const MODIFIED: usize = 10;
 const HP: u32 = 0;
 const SP: u32 = 1;
+/// FinishReason of a cast whose target is gone before its spell.
+const LOST: u32 = 3;
 
 fn unit_event(row: &Row, kind: UnitKind, characters: &HashSet<u32>) -> Result<Option<Event>> {
     Ok(Some(match kind {
@@ -872,7 +893,7 @@ fn merged<'a>(b: &'a Battle, kinds: &[&str], in_battle: impl Fn(&Row) -> bool) -
 struct SkillCast<'a> {
     slot: &'a Row,
     ability: u32,
-    /// Whether it is an ActiveBuffAbility, which puts a buff on its unit, or else an attack.
+    /// Whether it is an ActiveBuffAbility, which puts a buff on its unit, or else an attack or a heal.
     buffs: bool,
     paid: bool,
     /// Of the buff that it put on its unit.
@@ -891,11 +912,15 @@ fn unexplained(row: &Row) -> Box<dyn Error> {
 /// What the rows have told so far about the skill and the casts of one unit.
 #[derive(Default)]
 struct UnitSkill<'a> {
-    /// The ability that casts, with its running casts. The next one begins before the last one ends.
-    casting: (u32, u32),
+    /// The ability of each running cast. The next one begins before the last one ends.
+    casting: Vec<u32>,
+    /// A cast that has begun beside one of another ability, which must be about to end.
+    beside: Option<(&'a Row, u32)>,
     cast: Option<SkillCast<'a>>,
     /// Until the replaced attack ends: its payment, and the ability that `replace55` has registered.
     replaced: Option<(&'a Row, Option<u32>)>,
+    /// What gives the SP of a replaced attack back, until that ends without its target, and its ability.
+    refunded: Option<(&'a Row, u32)>,
     /// The last two values.
     sp: [i64; 2],
 }
@@ -916,12 +941,19 @@ impl<'a> UnitSkill<'a> {
         )
     }
 
-    fn cast(&mut self, row: &Row, uid: u32, ability: u32, replacing: &HashSet<u32>) -> Result<()> {
-        let (running, count) = self.casting;
-        row.check(
-            count == 0 || running == ability,
-            format_args!("ability {ability} of uid {uid} casts beside {running}"),
-        )?;
+    fn cast(
+        &mut self,
+        row: &'a Row,
+        uid: u32,
+        ability: u32,
+        replacing: &HashSet<u32>,
+    ) -> Result<()> {
+        if let Some(&running) = self.casting.iter().find(|&&running| running != ability) {
+            // The end of an attack starts the next, replaced or its own again (94-p56c battle 3,
+            // seq 1584549 and 1587601).
+            self.settled()?;
+            self.beside = Some((row, running));
+        }
         // The attack of the unit is the registered one, and only as long as it is paid for.
         let by = self.replaced.and_then(|(_, by)| by);
         row.check(
@@ -930,12 +962,21 @@ impl<'a> UnitSkill<'a> {
                 "ability {ability} of uid {uid} casts, expected its replaced attack to be {by:?}"
             ),
         )?;
-        self.casting = (ability, count + 1);
+        self.casting.push(ability);
         Ok(())
     }
 
+    /// Whether every cast that has begun beside another ability has seen that one end.
+    fn settled(&self) -> Result<()> {
+        self.beside.map_or(Ok(()), |(cast, running)| {
+            let (ability, uid) = (cast.num::<u32>(5)?, cast.num::<u32>(7)?);
+            let message = format!("ability {ability} of uid {uid} casts beside {running}");
+            Err(cast.error(message))
+        })
+    }
+
     fn casts(&self, ability: u32) -> bool {
-        self.casting.0 == ability && self.casting.1 > 0
+        self.casting.contains(&ability)
     }
 
     /// Whether the attack of its skill is that ability.
@@ -945,10 +986,18 @@ impl<'a> UnitSkill<'a> {
     }
 
     fn end(&mut self, row: &Row, uid: u32, ability: u32, replacing: &HashSet<u32>) -> Result<()> {
-        if self.casts(ability) {
-            self.casting.1 -= 1;
-            self.replaced = self.replaced.filter(|_| !replacing.contains(&ability));
-            return Ok(());
+        if let Some(at) = self.casting.iter().position(|&running| running == ability) {
+            self.casting.remove(at);
+            let ends = |&(cast, running): &(&Row, u32)| running == ability && cast.at() == row.at();
+            self.beside = self.beside.filter(|beside| !ends(beside));
+            let refunded = self.refunded.take();
+            let lost = replacing.contains(&ability) && row.num::<u32>(7)? == LOST;
+            if refunded.map(|(_, by)| by) != lost.then_some(ability) {
+                let message =
+                    "expected a refund of a replaced attack that has lost its target, only";
+                return Err(refunded.map_or(row, |(refund, _)| refund).error(message));
+            }
+            return self.settled();
         }
         let Some(skill) = self.cast.take().filter(|cast| cast.ability == ability) else {
             let message = format!("ability {ability} of uid {uid} ends without a cast");
@@ -999,16 +1048,26 @@ impl<'a> UnitSkill<'a> {
         Ok(())
     }
 
-    fn pay(&mut self, row: &'a Row, uid: u32) -> Result<(u64, Record)> {
+    /// The record of a payment. The SP that a replaced attack gives back have none.
+    fn pay(&mut self, row: &'a Row, uid: u32) -> Result<Option<(u64, Record)>> {
         let [before, after] = self.sp;
         let delta: i64 = row.str(17)?.parse()?;
-        let pays = row.num::<u32>(MODIFIED)? == SP
+        let changes = row.num::<u32>(MODIFIED)? == SP
             && row.num::<u32>(8)? == uid
             && row.num::<u8>(16)? == 1
-            && delta < 0
             && before.checked_add(delta) == Some(after);
-        if !pays {
+        if !changes {
             return Err(unexplained(row));
+        }
+        if delta >= 0 {
+            // OnCastFinish 2A704C4 (94-p56c battle 3, seq 2110574).
+            let paid = self.replaced.and_then(|(paid, by)| Some((paid, by?)));
+            let (paid, by) = paid.ok_or_else(|| unexplained(row))?;
+            let cost: i64 = paid.str(17)?.parse()?;
+            if cost != -delta || self.refunded.replace((row, by)).is_some() {
+                return Err(unexplained(row));
+            }
+            return Ok(None);
         }
         let cast = self.cast.as_mut();
         if let Some(cast) = cast.filter(|cast| !cast.paid && cast.slot.at() == row.at()) {
@@ -1017,7 +1076,7 @@ impl<'a> UnitSkill<'a> {
             // An unexplained payment before, or this one while the attack is replaced.
             return Err(unexplained(by.map_or(paid, |_| row)));
         }
-        row.record(Event::Skill { uid, sp: before })
+        row.record(Event::Skill { uid, sp: before }).map(Some)
     }
 }
 
@@ -1043,7 +1102,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             // An ability in no slot is that of a skill. The attack of a replacement has a row `cast`.
             "castSlot" if *row.get(9)? == json!([]) => {
                 let (uid, ability) = (row.num(5)?, row.num(7)?);
-                let classes = ["ActiveBuffAbility", "MeleeAttack", "RangedAttack"];
+                let classes = ["ActiveBuffAbility", "Heal", "MeleeAttack", "RangedAttack"];
                 if classes.contains(&row.str(10)?) && !replacing.contains(&ability) {
                     units.entry(uid).or_default().cast_slot(row, uid, ability)?;
                 }
@@ -1066,16 +1125,17 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 let unit = units.entry(uid).or_default();
                 unit.end(row, uid, ability, &replacing)?;
             }
-            // A detached ability drops its running cast, unless it is set to end it (268A328-50). One
-            // whose cast is just ending has none any more.
-            "abilityIn"
-                if row.str(5)? == "DoDetach"
-                    && row.num::<u8>(9)? == 0
-                    && row.num::<u8>(10)? == 1 =>
-            {
-                let (uid, ability) = (row.num(6)?, row.num(7)?);
-                if let Some(unit) = units.get_mut(&uid).filter(|unit| unit.casts(ability)) {
-                    unit.casting.1 = 0;
+            "abilityIn" if row.str(5)? == "DoDetach" => {
+                let (uid, ability): (_, u32) = (row.num(6)?, row.num(7)?);
+                let Some(unit) = units.get_mut(&uid) else {
+                    continue;
+                };
+                // The attack goes back before the next one starts.
+                unit.replaced = unit.replaced.filter(|(_, by)| *by != Some(ability));
+                // A detached ability drops its running cast, unless it is set to end it (268A328-50).
+                // One whose cast is just ending has none any more.
+                if row.num::<u8>(9)? == 0 && row.num::<u8>(10)? == 1 {
+                    unit.casting.retain(|&running| running != ability);
                 }
             }
             "sp52" => {
@@ -1094,11 +1154,14 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             }
             "damage" if row.num::<u32>(MODIFIED)? != HP => {
                 let uid = row.num(5)?;
-                records.push(units.entry(uid).or_default().pay(row, uid)?);
+                records.extend(units.entry(uid).or_default().pay(row, uid)?);
             }
             _ => {}
         }
     }
+    let beside = units.values().filter(|unit| unit.beside.is_some());
+    let first = beside.min_by_key(|unit| unit.beside.map(|(cast, _)| cast.seq()));
+    first.map_or(Ok(()), UnitSkill::settled)?;
     let replaced = units.values().filter_map(|unit| unit.replaced);
     let unregistered = replaced.filter(|(_, by)| by.is_none());
     if let Some((paid, _)) = unregistered.min_by_key(|(paid, _)| paid.seq()) {
@@ -1107,6 +1170,26 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
     let casts = units.values().filter_map(|unit| unit.cast.as_ref());
     if let Some(cast) = casts.min_by_key(|cast| cast.slot.seq()) {
         return Err(cast.slot.error("the cast of a skill does not end"));
+    }
+    Ok(records)
+}
+
+/// The changes of the HP by Entity.OnAttributeDirty 27C383C, which brings them below a maximum that has
+/// become lower. Only the last probes tell them.
+fn cut_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records> {
+    const ATTRIBUTE_DIRTY: u32 = 0x27C3B7C;
+    let mut records = Vec::new();
+    let mut cuts = HashMap::new();
+    for row in merged(b, &["hpIn56", "hpOut56"], in_battle) {
+        let (uid, hp): (u32, i64) = (row.num(5)?, row.str(6)?.parse()?);
+        if row.kind() == "hpIn56" {
+            if row.num::<u32>(11)? == ATTRIBUTE_DIRTY {
+                cuts.insert(uid, hp);
+            }
+        } else if let Some(before) = cuts.remove(&uid).filter(|&before| before != hp) {
+            let after = hp;
+            records.push(row.record(Event::Recover { uid, before, after })?);
+        }
     }
     Ok(records)
 }
@@ -1515,6 +1598,7 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
     let in_battle = |row: &Row| window.contains(&row.seq());
     let mut records = unit_records(b, &header.input, start, in_battle)?;
     records.extend(skill_records(b, in_battle)?);
+    records.extend(cut_records(b, in_battle)?);
     records.extend(buff_records(b, in_battle)?);
     records.extend(draw_records(b, in_battle)?);
     let mut spawns = HashMap::new();
@@ -1602,7 +1686,9 @@ fn main() -> Result<()> {
         }
     }
     let out = Path::new(out);
-    let (reordered, files): (Vec<_>, _) = files.into_iter().partition(|(n, _)| n == REORDERED);
+    let (reordered, files): (Vec<_>, _) = files
+        .into_iter()
+        .partition(|(n, _)| REORDERED.contains(&n.as_str()));
     rewrite(out, &files)?;
     rewrite(&out.with_file_name("contact_order"), &reordered)
 }
@@ -2054,6 +2140,81 @@ mod tests {
         assert!(projected(1000, &[cast, detach, end]).is_ok());
     }
 
+    /// 94-p56c battle 3: the end of Meteor's attack starts the replaced one, whose target dies before
+    /// the spell. She gets the SP back, and the end of that cast pays for the next.
+    const LOST_TARGET: [&str; 17] = [
+        r#"[2099939,3,5372,7,"cast",59,"RangedAttack",166,356,0,1,5372,"4294967296"]"#,
+        r#"[2103488,3,5389,7,"sp52",166,"0x400000000"]"#,
+        r#"[2106368,3,5402,7,"sp52",166,"0x0"]"#,
+        r#"[2106370,3,5402,7,"damage",166,"3401614098432","0",166,"17179869184",1,2,0,0,"17179869184","17179869184",1,"-17179869184",0,"3401614098432","0"]"#,
+        r#"[2106374,3,5402,7,"replace55",166,57,"RangedAttack","0","4294967296","0","6442450944"]"#,
+        r#"[2106377,3,5402,7,"castSlot",166,0,57,16,[],"RangedAttack"]"#,
+        r#"[2106386,3,5402,7,"cast",57,"RangedAttack",166,356,0,1,5402,"4294967296"]"#,
+        r#"[2106387,3,5402,7,"castEnd",59,166,0,0,"4096",1,"0"]"#,
+        r#"[2110572,3,5419,7,"sp52",166,"0x400000000"]"#,
+        r#"[2110574,3,5419,7,"damage",166,"3401614098432","0",166,"17179869184",1,1,0,0,"17179869184","17179869184",1,"17179869184",0,"3401614098432","0"]"#,
+        r#"[2110578,3,5419,7,"abilityIn","DoDetach",166,57,16,0,0,"0"]"#,
+        r#"[2110590,3,5419,7,"sp52",166,"0x0"]"#,
+        r#"[2110592,3,5419,7,"damage",166,"3401614098432","0",166,"17179869184",1,2,0,0,"17179869184","17179869184",1,"-17179869184",0,"3401614098432","0"]"#,
+        r#"[2110596,3,5419,7,"replace55",166,57,"RangedAttack","0","4294967296","0","6442450944"]"#,
+        r#"[2110599,3,5419,7,"castSlot",166,0,57,16,[],"RangedAttack"]"#,
+        r#"[2110608,3,5419,7,"cast",57,"RangedAttack",166,386,0,1,5419,"4294967296"]"#,
+        r#"[2110609,3,5419,7,"castEnd",57,166,3,0,"1861154816",1,"4294967296"]"#,
+    ];
+
+    #[test]
+    fn a_replaced_attack_starts_within_the_end_of_another_and_gives_its_sp_back() {
+        let text = projected(5419, &LOST_TARGET).unwrap();
+        let from = text.find("F 5402").unwrap();
+        assert_eq!(
+            text[from..],
+            *"F 5402\n\
+              7 skill 166 17179869184\n\
+              7 cast 166 356 4294967296\n\
+              7 cast_end 166 0 4096 0\n\
+              F 5419\n\
+              7 skill 166 17179869184\n\
+              7 cast 166 386 4294967296\n\
+              7 cast_end 166 3 1861154816 4294967296\n"
+        );
+        // Without the end that explains the second cast, and with a later one.
+        let beside = "seq 2106386 cast: ability 57 of uid 166 casts beside 59";
+        let mut rows = LOST_TARGET.to_vec();
+        rows.remove(7);
+        refused(&rows, beside);
+        let late = LOST_TARGET[7].replace("5402,7", "5403,3");
+        rows.insert(7, &late);
+        refused(&rows, beside);
+        // Another amount, a cast that has kept its target, and one that gives nothing back.
+        let sp = LOST_TARGET[8].replace("0x4", "0x1");
+        let other = LOST_TARGET[9].replace("17179869184", "4294967296");
+        let mut rows = LOST_TARGET;
+        (rows[8], rows[9]) = (&sp, &other);
+        refused(&rows, "seq 2110574 damage: target type 1");
+        let hit = LOST_TARGET[16].replace("166,3,", "166,0,");
+        let mut rows = LOST_TARGET;
+        rows[16] = &hit;
+        refused(&rows, "seq 2110574 damage: expected a refund");
+        let rows = [&LOST_TARGET[..8], &[LOST_TARGET[10], LOST_TARGET[16]]].concat();
+        refused(&rows, "seq 2110609 castEnd: expected a refund");
+    }
+
+    /// 94-p56c battle 3: the first call is that of a heal, the second that of the lower maximum.
+    #[test]
+    fn a_lower_maximum_that_cuts_the_hp_is_a_recovery() {
+        let rows = [
+            r#"[1597959,3,1480,7,"hpIn56",161,"4294967296","18032849733760",0,0,0,41690968]"#,
+            r#"[1597962,3,1480,7,"hpOut56",161,"18028554766464"]"#,
+            r#"[1597965,3,1480,7,"hpIn56",161,"18028554766464","7211422014044",0,0,0,41696124]"#,
+            r#"[1597968,3,1480,7,"hpOut56",161,"7211422014044"]"#,
+        ];
+        let expected = "F 1480\n7 recover 161 18028554766464 7211422014044\n";
+        assert_eq!(projected(1480, &rows).unwrap(), expected);
+        let same = rows[3].replace("7211422014044", "18028554766464");
+        let same = [rows[0], rows[1], rows[2], &same];
+        assert_eq!(projected(1480, &same).unwrap(), "F 1480\n");
+    }
+
     /// 80-p55 battle 2: Steward's attack of F1503 is replaced. The attack goes back, so the ability is
     /// detached, before its cast is told to have ended.
     const REPLACED: [&str; 9] = [
@@ -2126,7 +2287,7 @@ mod tests {
         let again = REPLACED[5].replace("902342", "907636");
         let rows = [&REPLACED[..], &[&*again]].concat();
         refused(&rows, "seq 907636 cast: ability 65 of uid 607 casts");
-        // A payment while the attack is replaced, and SP that come back for it (2A705EC).
+        // A payment while the attack is replaced, and SP that come back though it ends as usual.
         let sp = r#"[902343,2,1503,3,"sp52",607,"0x500000000"]"#;
         let zero = r#"[902344,2,1503,3,"sp52",607,"0x0"]"#;
         let pay = REPLACED[2].replace("902328", "902345");
@@ -2134,7 +2295,7 @@ mod tests {
         refused(&rows, "seq 902345 damage: target type 1");
         let back = pay.replace("\"-21474836480\"", "\"21474836480\"");
         let rows = [&REPLACED[..6], &[sp, &*back], &REPLACED[6..]].concat();
-        refused(&rows, "seq 902345 damage: target type 1");
+        refused(&rows, "seq 902345 damage: expected a refund");
     }
 
     /// 80-p55 battle 2 begins after 20 buffs of the battles before.

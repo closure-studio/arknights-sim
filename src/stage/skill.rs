@@ -53,15 +53,16 @@ pub enum SpSource {
 pub enum SkillCast {
     /// CastSkill.
     Buff(BuffCast),
-    /// A skill whose ability attacks: a ReplacementSkill, which casts by itself in the place of an
-    /// attack, or a CastSkill, which an operation casts.
+    /// A skill whose ability attacks or heals: a ReplacementSkill, which casts by itself in the place
+    /// of an attack, or a CastSkill, which an operation casts.
     Attack {
         /// The skill prefab that has the ability.
         prefab: String,
         /// What its hit multiplies the attack with.
         scale: Fp,
         /// The range of its own trigger or selector. Without one a ReplacementSkill replaces the first
-        /// attack that starts, and a CastSkill has the range of the operator.
+        /// attack that starts, and a CastSkill has the range of the operator, which a heal of the
+        /// operator itself does not search.
         range_id: Option<String>,
     },
 }
@@ -267,7 +268,7 @@ impl SkillCast {
                 (SkillType::Auto, rule, Some(search.is_some()))
             }
             Start::Cast(_) => {
-                let rule = "require Manual for a CastSkill with an attack";
+                let rule = "require Manual for a CastSkill with an attack or a heal";
                 (SkillType::Manual, rule, None)
             }
         };

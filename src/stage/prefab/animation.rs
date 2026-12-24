@@ -15,7 +15,7 @@ pub(super) struct Animations {
     /// The faces whose events the bake record must hold; `None` without a record.
     pub(super) faces: Option<&'static [&'static str]>,
     /// The one point of the front, then that of the back.
-    pub(super) hit: Option<[[f32; 2]; 2]>,
+    pub(super) hit: Option<[[f32; 3]; 2]>,
 }
 struct Row {
     /// The animation, and whether it runs without loop at speed 1. `None` if the row is malformed,
@@ -233,8 +233,9 @@ impl Animations {
     }
 
     fn mount_points(&mut self, file: &Path, v: &Value) {
-        // The step interval, then baked x and y samples: one constant, or `frameCount` of each.
-        let track = |m: &Value| -> Option<(i32, Vec<[f32; 2]>)> {
+        // The step interval, then the baked position: x and y, one constant or `frameCount` samples of
+        // each, and one z.
+        let track = |m: &Value| -> Option<(i32, Vec<[f32; 3]>)> {
             let interval = i32::try_from(m[3].as_i64()?).ok().filter(|&v| v > 0)?;
             let read = |i: usize| {
                 let value = Field::root(file, &m[5][i]).bits().map(f32::from_bits);
@@ -242,14 +243,15 @@ impl Animations {
             };
             let size = read(0)? as usize;
             let len = size.checked_sub(4)? / 2;
-            if size > m[5].as_array()?.len()
+            if size >= m[5].as_array()?.len()
                 || size % 2 != 0
                 || len == 0
                 || (len != 1 && m[4].as_u64()? != len as u64)
             {
                 return None;
             }
-            let sample = |i| Some([read(4 + i)?, read(4 + len + i)?]);
+            let z = read(size)?;
+            let sample = |i| Some([read(4 + i)?, read(4 + len + i)?, z]);
             Some((interval, (0..len).map(sample).collect::<Option<_>>()?))
         };
         let rows = || v["mountPoints"].as_array().into_iter().flatten();

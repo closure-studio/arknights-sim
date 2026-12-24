@@ -294,7 +294,10 @@ mod tests {
         let found = b.operators().find(|&(id, _)| b.instance_uid(id) == 580);
         let id = found.unwrap().0;
         let baked = b.unit(id).body.unwrap().hit;
-        assert_eq!(baked.map(|[_, y]| y.to_bits()), [0x3fd8_2d86, 0x3fd8_2d88]);
+        assert_eq!(
+            baked.map(|[_, y, _]| y.to_bits()),
+            [0x3fd8_2d86, 0x3fd8_2d88]
+        );
         let (x, _) = b.character(id).tile.center();
         let at = |b: &mut BattleController, back, left| {
             let unit = b.unit_mut(id);
@@ -303,8 +306,14 @@ mod tests {
         };
         let [right, left] = [false, true].map(|left| at(&mut b, false, left));
         assert_eq!([right, left].map(|[at, ..]| round4(at - x)), [-0.03, 0.03]);
+        // Hers alone lies off the plane of the graphic, 0.0963 behind it, which a turn of 180° about y
+        // brings before it (26B0C94-B8). The camera sees it lower by 0.026 then.
+        assert_eq!(
+            [0, 1].map(|i| round4([right, left][i][1] - right[1])),
+            [0., -0.026]
+        );
         // On her tile those 2 ulp are rounded away, so here the two points lie further apart.
-        b.unit_mut(id).body.as_mut().unwrap().hit = [[0., 1.], [0., 2.]];
+        b.unit_mut(id).body.as_mut().unwrap().hit = [[0., 1., 0.], [0., 2., 0.]];
         let [front, back] = [false, true].map(|back| at(&mut b, back, false));
         assert!(back[1] > front[1] + 0.1);
     }

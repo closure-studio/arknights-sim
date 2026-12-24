@@ -11,12 +11,13 @@ pub(crate) struct Graphic {
     pub height: f32,
 }
 impl Graphic {
-    pub fn point(&self, [x, y]: [f32; 2], left: bool) -> [f32; 3] {
+    pub fn point(&self, [x, y, z]: [f32; 3], left: bool) -> [f32; 3] {
         // SpineAnimator.DoUpdateFaceSign (26B0B58-BBC) also mirrors x of the FaceSwitcher.
         let [ox, oy, oz] = self.offset;
         let ox = if left { -ox } else { ox };
         // FlipSkeletonAnimation (26B0CA4): -sin(180° in f32) is not zero.
-        let (x, z) = if left { (-x, 8.742278e-8 * x) } else { (x, 0.) };
+        let (sin, cos) = if left { (-8.742278e-8, -1.) } else { (0., 1.) };
+        let (x, z) = (cos * x + sin * z, cos * z - sin * x);
         let (x, y, z) = (x * self.scale, y * self.scale, z * self.scale);
         // 26AF768 → 2779150: camera X = 330°, sin/cos of the f32 half-angle.
         let (q, w) = (0.25881913_f32, -0.9659258_f32);
@@ -40,14 +41,14 @@ impl Graphic {
     }
 }
 
-/// The baked x and y of one mount point in one face of an animation.
+/// The baked position of one mount point in one face of an animation.
 pub(crate) struct Track {
     step: Fp,
-    samples: Vec<[f32; 2]>,
+    samples: Vec<[f32; 3]>,
 }
 impl Track {
     /// `interval` samples are baked per fixed frame. Neither argument is empty or zero.
-    pub fn new(interval: i32, samples: Vec<[f32; 2]>) -> Self {
+    pub fn new(interval: i32, samples: Vec<[f32; 3]>) -> Self {
         Self {
             step: FIXED_DELTA_TIME_FP / Fp::from(interval),
             samples,
@@ -55,7 +56,7 @@ impl Track {
     }
 
     /// BakeMuzzleController 2706944–2706C10 and 2706D8C–2706F0C.
-    fn at(&self, time: f32) -> [f32; 2] {
+    fn at(&self, time: f32) -> [f32; 3] {
         let last = self.samples.len() - 1;
         let index = (Fp::from_float(time) / self.step).as_int() as usize;
         if index >= last {
@@ -64,7 +65,7 @@ impl Track {
         let step = self.step.as_float();
         let ratio = ((time - index as f32 * step) / step).clamp(0., 1.);
         let [a, b] = [self.samples[index], self.samples[index + 1]];
-        [0, 1].map(|i| a[i] + ratio * (b[i] - a[i]))
+        [0, 1, 2].map(|i| a[i] + ratio * (b[i] - a[i]))
     }
 }
 

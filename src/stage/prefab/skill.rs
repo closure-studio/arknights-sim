@@ -144,8 +144,9 @@ pub(in crate::stage) enum Start {
     /// ReplacementSkill: it takes the place of an attack, with the rules of its own trigger, if it has
     /// one.
     Replace(Option<Rules>),
-    /// CastSkill: an operation, with the rules of the selector of the ability.
-    Cast(Rules),
+    /// CastSkill: an operation, with the rules of the selector of the ability. A SelfSelector, which
+    /// finds the operator itself, has none.
+    Cast(Option<Rules>),
 }
 
 /// What a BuffData says whether a skill or a talent has it. Its blackboard is that of the skill or
@@ -237,7 +238,8 @@ pub(super) const EFFECTS: &str = "Torappu.Battle.Abilities.UberEffectEmitter";
 
 fn cast(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<Cast, Broken> {
     let read = match skill.name {
-        "Torappu.Battle.CastSkill" if attacks(h) => strike_skill,
+        "Torappu.Battle.CastSkill" if has(h, &[MELEE_ATTACK, RANGED_ATTACK]) => strike_skill,
+        "Torappu.Battle.CastSkill" if has(h, &[HEAL]) => heal_skill,
         "Torappu.Battle.CastSkill" => buff_skill,
         "Torappu.Battle.ReplacementSkill" => attack_skill,
         _ => return Err((skill.name.into(), "require CastSkill or ReplacementSkill")),
@@ -375,9 +377,41 @@ const MELEE_ATTACK: &str = "Torappu.Battle.Abilities.MeleeAttack";
 const RANGED_ATTACK: &str = "Torappu.Battle.Abilities.RangedAttack";
 const RANGED_HEAL: &str = "Torappu.Battle.Abilities.RangedHeal";
 
-fn attacks(h: &Hierarchy<'_>) -> bool {
-    let mut components = h.components.values();
-    components.any(|c| [MELEE_ATTACK, RANGED_ATTACK].contains(&c.name))
+const HEAL: &str = "Torappu.Battle.Abilities.Heal";
+
+fn has(h: &Hierarchy<'_>, classes: &[&str]) -> bool {
+    h.components.values().any(|c| classes.contains(&c.name))
+}
+
+/// A CastSkill whose ability heals its own operator by a share of the maximum HP.
+fn heal_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<SkillKind, Broken> {
+    let enters = cast_skill(&skill.data).map_err(at("CastSkill."))?;
+    if enters {
+        return Err(at("CastSkill.")((
+            "_switchToState",
+            "require 0 with a Heal",
+        )));
+    }
+    const SELF: &str = "Torappu.Battle.SelfSelector";
+    let beside = [
+        "require only a Heal, its effects and its SelfSelector beside the skill",
+        "require exactly one, on the root",
+    ];
+    let ability = only(h, skill, &[HEAL], &[SELF], beside)?;
+    let path = at("Heal.");
+    awakes(h, ability.owner).map_err(&path)?;
+    no_prefix(&ability.data).map_err(&path)?;
+    let basic = Basic::read(h, ability, Class::Heal, Owner::Cast).map_err(&path)?;
+    let selector = basic.selector.and_then(|id| h.ids.get(&id));
+    if selector.is_none_or(|id| h.components[id].name != SELF) {
+        return Err(path(("_selector", "require a SelfSelector")));
+    }
+    Ok(SkillKind::Attack(AttackSkill {
+        basic,
+        scale: "heal_scale",
+        buffs: Vec::new(),
+        start: Start::Cast(None),
+    }))
 }
 
 /// A CastSkill whose ability is an attack.
@@ -414,7 +448,7 @@ fn strike_skill(
         basic,
         scale: "atk_scale",
         buffs,
-        start: Start::Cast(rules),
+        start: Start::Cast(Some(rules)),
     }))
 }
 

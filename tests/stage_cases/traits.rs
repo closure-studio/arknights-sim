@@ -74,11 +74,9 @@ fn refusal(cut: &Value, input: &Input, prefabs: &PrefabData) -> String {
     error.expect("accepted")
 }
 
-/// Her talent comes at the first level of phase 2, the trait of the module at its 40th. The first
-/// skill waits for a cast of the class Heal.
+/// Her talent comes at the first level of phase 2, the trait of the module at its 40th.
 #[test]
 fn every_build_of_matoimaru_and_plume_loads_with_its_buffs() {
-    const HEAL: &str = "Heal: require only an ActiveBuffAbility";
     let root = Root::write(&FIXTURE);
     let data = GameData::open(&root.0).unwrap();
     let load = |input: &Input| Run::load(&data, ID, &PREFABS, input);
@@ -109,15 +107,8 @@ fn every_build_of_matoimaru_and_plume_loads_with_its_buffs() {
                                     let id = MODULE.into();
                                     member.module = Some(Module { id, level: module });
                                 }
-                                let error = load(&input).err().map(|e| e.to_string());
-                                let what = format!("{:?}: {error:?}", input.squad[0]);
-                                match error {
-                                    Some(error) => {
-                                        let heal = id == MATOIMARU && skill == 0;
-                                        assert!(heal && error.contains(HEAL), "{what}");
-                                    }
-                                    None => assert!(id == PLUME || skill != 0, "{what}"),
-                                }
+                                let what = &input.squad[0];
+                                load(&input).unwrap_or_else(|e| panic!("{what:?}: {e}"));
                                 builds += 1;
                             }
                         }

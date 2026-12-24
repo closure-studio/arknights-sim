@@ -254,6 +254,7 @@ fn operator(
     if !matches!(
         (row.profession, row.sub_profession),
         ("CASTER", "corecaster")
+            | ("MEDIC", "physician")
             | ("PIONEER", "charger")
             | ("SNIPER", "fastshot")
             | ("TANK", "guardian" | "protector")
@@ -261,7 +262,7 @@ fn operator(
     ) {
         return Err(fail(
             "profession",
-            "require centurion, charger, corecaster, fastshot, fearless, guardian or protector",
+            "require centurion, charger, corecaster, fastshot, fearless, guardian, physician or protector",
         ));
     }
     let a = attributes_at(m, &row, battle_phases);

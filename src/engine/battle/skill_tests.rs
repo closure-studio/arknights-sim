@@ -9,6 +9,7 @@ use crate::trace::{Header, Trace};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 const BUBBLE: &str = "char_381_bubble";
+const CARDIGAN: &str = "char_209_ardign";
 const CROISSANT: &str = "char_201_moeshd";
 const HUNG: &str = "char_226_hmau";
 const REFERENCE: &str = include_str!("../../../tests/references/70-p54.0.main_00-01.trace");
@@ -366,6 +367,55 @@ fn a_foreign_buff_outlives_the_skill() {
     assert_eq!(b.unit(id).atk(), base + Fp::from(5));
     assert!(b.remove_buff(held));
     assert_eq!(b.unit(id).atk(), base);
+}
+
+/// 93-p56b battle 2, seq 896380-896417: Cardigan pays in the operation, and the share of her maximum
+/// comes a wait of zero later. A stun leaves the cast alone, since it does not hold her in SKILL
+/// (`_switchToState` 0) and is not her attack, which the exit of ATTACK ends (2B73D54-5C).
+#[test]
+fn a_heal_of_oneself_follows_the_payment_at_once_and_lasts_a_period() {
+    for stunned in [false, true] {
+        let (mut b, id) = charged(CARDIGAN, &[(50, 2)]);
+        let uid = b.instance_uid(id);
+        let full = b.unit(id).max_hp();
+        let missing = Fp::from(100);
+        b.unit_mut(id).hp = full - missing;
+        run_to(&mut b, 50);
+        let heal = events(&b).find_map(|e| match *e {
+            Event::Damage { amount, delta, .. } => Some((amount, delta)),
+            _ => None,
+        });
+        let share = full * Fp::from_float(0.2);
+        assert_eq!(heal, Some((share.raw_value(), missing.raw_value())));
+        assert_eq!(sp(&b, id), 0);
+        if stunned {
+            b.add_buff(id, None, stunning()).unwrap();
+        }
+        run_to(&mut b, 100);
+        let mut seen = rows(&b, uid, 50);
+        seen.retain(|row| !row.contains("buff_o") && !row.contains("char_state"));
+        let expected = [
+            format!("50 5 skill {uid} 111669149696"),
+            format!("50 7 effect {uid} {uid}"),
+            // 1.2 s.
+            format!("86 7 cast_end {uid} 0 5120 0"),
+        ];
+        assert_eq!(seen, expected);
+    }
+}
+
+/// Its operator ends the cast when it goes. One that ends in the operation of the next frame has
+/// healed already.
+#[test]
+fn a_heal_of_oneself_ends_with_its_operator() {
+    let (mut b, id) = charged(CARDIGAN, &[(50, 2), (51, 1)]);
+    let uid = b.instance_uid(id);
+    run_to(&mut b, 100);
+    let seen = rows(&b, uid, 50);
+    let ends = |row: &&String| row.contains("cast_end");
+    let end = format!("51 5 cast_end {uid} 1 ");
+    assert!(seen.iter().filter(ends).all(|row| row.starts_with(&end)));
+    assert_eq!(seen.iter().filter(ends).count(), 1, "{seen:?}");
 }
 
 #[test]

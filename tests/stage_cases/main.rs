@@ -6,6 +6,7 @@ mod common;
 mod enemy;
 mod flags;
 mod global_aura;
+mod heals;
 mod members;
 mod modes;
 mod operators;
