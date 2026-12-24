@@ -1,11 +1,12 @@
+use super::action::{HpChange, Operand};
 use super::{BattleController, Reason};
 use crate::engine::{
-    Buff, EnemyState, Flag, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
+    EnemyState, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
     wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
-    Ability, AbilityId, Attack, Cancel, Cast, Character, Content, DamageType, Effect, Hit, HitBuff,
-    Playback, Playing, Selector, TriggerId,
+    Ability, AbilityId, Attack, BuffEvent, Cancel, Cast, Character, Content, DamageType, Hit,
+    HitBuff, Playback, Playing, Selector, TriggerId,
 };
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -482,8 +483,8 @@ impl BattleController {
                     self.push(source, target, *force);
                 }
                 HitBuff::Lasting { attached: true, .. } if left => {}
-                HitBuff::Lasting { buff, effect, .. } => {
-                    self.start_buff(target, source, buff.clone(), effect.clone());
+                HitBuff::Lasting { passive, .. } => {
+                    self.new_buff(target, source, passive.clone());
                 }
             }
         }
@@ -505,21 +506,10 @@ impl BattleController {
         mut scale: Fp,
         damage: DamageType,
     ) -> Fp {
-        // OnCalculateDamage 2764548. CalculateHeal calls none of its events (2735BE8-F0).
+        // CalculateHeal calls none of its events (2735BE8-F0).
         if let (Some(source), DamageType::Physical | DamageType::Arts) = (source, damage) {
-            self.finish_buffs(source);
-            let flies = !self.on_ground(target);
-            let blocked = self.is_enemy(target) && self.enemy(target).blocker.is_some();
-            for effect in self.unit(source).buffs.effects() {
-                match effect {
-                    // BattleUtil.MergeScale 2BF7F8C.
-                    Effect::ScaleOnFlyer(by) if flies => scale = (scale * *by).max(Fp::from(0)),
-                    Effect::ScaleOnBlocked(by) if blocked => {
-                        scale = (scale * *by).max(Fp::from(0));
-                    }
-                    _ => {}
-                }
-            }
+            let operand = Operand::Scale(&mut scale);
+            self.raise(BuffEvent::CalculateDamage, source, target, operand);
         }
         atk * scale
     }
@@ -534,36 +524,38 @@ impl BattleController {
         let before = self.unit(target).hp;
         // The sweeps below leave it alone: a buff that has ended is out of the attributes already.
         let amount = self.unit(target).calculate(atk, damage);
-        let mut change = amount;
+        let mut hit = HpChange {
+            source,
+            damage,
+            change: amount,
+            cancelled: None,
+        };
         // ApplyModifier returns before it asks the target for what MathUtil.IsZero accepts (27AA040).
-        if !change.near(Fp::from(0)) {
+        if !amount.near(Fp::from(0)) {
             // OnBeforeApplyingModifier 275E61C from 27AA09C and OnOutputModifier 275F82C from
             // 27AA114, before any flag or the HP.
             self.finish_buffs(target);
             if let Some(source) = source {
                 self.finish_buffs(source);
-                // OnOutputDamage 2762CA0 from 27C10B0, for no heal. Native scales the amount, which
-                // is positive, and rounds it down.
+                // 27C10B0, for no heal.
                 if damage != DamageType::Heal {
-                    for effect in self.unit(source).buffs.effects() {
-                        if let Effect::DamageScale(by) = effect {
-                            change = -(-change * *by);
-                        }
-                    }
+                    let operand = Operand::Hit(&mut hit);
+                    self.raise(BuffEvent::OutputDamage, source, source, operand);
                 }
             }
         }
-        let mut cancelled = self.unit(target).cancels(change, damage);
+        hit.cancelled = self.unit(target).cancels(hit.change, damage);
         // OnTakeDamage 27C4568, before the HP is written: for the last hit as well, but not for an
         // amount of zero, for which ApplyModifier has returned.
-        if damage != DamageType::Heal && cancelled != Some(Cancel::None) {
+        if damage != DamageType::Heal && hit.cancelled != Some(Cancel::None) {
             // 27C46DC: also for a hit that a buff then evades (27C46FC).
-            if cancelled.is_none() {
+            if hit.cancelled.is_none() {
                 self.gain_sp(target, SpSource::Hit);
             }
-            cancelled = self.suffer(source, target, damage, cancelled);
+            let operand = Operand::Hit(&mut hit);
+            self.raise(BuffEvent::TakeDamage, target, target, operand);
         }
-        self.apply(source, target, before, (amount, change), cancelled);
+        self.apply(source, target, before, (amount, hit.change), hit.cancelled);
     }
     /// ApplyModifier 27A9F3C from 27AA128 on: a `change` of the HP that was `before`, unless something
     /// has cancelled it. `amount` is what was asked for.
@@ -601,52 +593,6 @@ impl BattleController {
                 reason: reason as i32,
             });
         }
-    }
-    /// BuffContainer.OnTakeDamage 27614C8: the buffs of `target` hear of a hit, whatever has
-    /// cancelled it. Returns what has cancelled it in the end.
-    fn suffer(
-        &mut self,
-        source: Option<InstanceId>,
-        target: InstanceId,
-        damage: DamageType,
-        mut cancelled: Option<Cancel>,
-    ) -> Option<Cancel> {
-        let effects: Vec<_> = self.unit(target).buffs.effects().cloned().collect();
-        for effect in effects {
-            match effect {
-                // Evade.Execute 31D8BF4 draws nothing for a hit that is cancelled (31D8CDC).
-                Effect::Evade {
-                    physical,
-                    arts,
-                    probability,
-                } if cancelled.is_none() => {
-                    let hears = match damage {
-                        DamageType::Physical => physical,
-                        DamageType::Arts => arts,
-                        DamageType::Heal => false,
-                    };
-                    if hears && self.dice(probability.as_float(), "evade") {
-                        cancelled = Some(Cancel::Miss);
-                    }
-                }
-                // VerifyTarget 2B25538 passes over a source that is a free target (2B2565C). Only
-                // enemies hit an operator, so its side needs no question.
-                Effect::Counter(buff) => {
-                    if let Some(source) = source.filter(|&id| !self.unit(id).has(Flag::Invincible))
-                    {
-                        self.start_buff(source, Some(target), Buff::clone(&buff), None);
-                    }
-                }
-                Effect::Evade { .. }
-                | Effect::Mode(_)
-                | Effect::ScaleOnFlyer(_)
-                | Effect::ScaleOnBlocked(_)
-                | Effect::DamageScale(_)
-                | Effect::CostOnKill(_)
-                | Effect::Endure(_) => {}
-            }
-        }
-        cancelled
     }
     /// What SetHpInternal 27BD378 does after the write: it ends a unit whose HP it has set to zero,
     /// by the hand of `killer` if that is what has done it, or lets the buff that has taken the

@@ -10,7 +10,7 @@ use crate::stun::{BLOCKER, ENEMY, OPERATOR, find};
 use crate::unit_modes::{YOKAI, edited, exported, field, read, record};
 use arknights_sim::engine::{BattleController, Buff, Flag, Fp};
 use arknights_sim::stage::{GameData, Input, Operation, PrefabData, Run};
-use arknights_sim::trace::Event;
+use arknights_sim::trace::{Event, Record};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -520,6 +520,128 @@ fn of_two_passives_with_one_key_only_the_first_acts() {
     assert_eq!(drawn.take(5).collect::<Vec<_>>(), FIRST);
 }
 
+/// Puts this text in the place of the events of a template.
+fn act(root: &Root, template: &str, events: &str) -> GameData {
+    let file = root.0.join(TEMPLATES);
+    let mut table = read(file.to_str().unwrap());
+    table[template]["eventToActions"] = json!("events");
+    let text = table.to_string().replace("\"events\"", events);
+    std::fs::write(file, text).unwrap();
+    GameData::open(&root.0).unwrap()
+}
+
+/// The node of the shipped `template` at this place.
+fn node(template: &str, event: &str, index: usize) -> Value {
+    read(&format!("data/{TEMPLATES}"))[template]["eventToActions"][event][index].take()
+}
+
+/// Each event of a template runs its own nodes at its own moment, whatever the order of their keys: a
+/// hit scales the attack and then what the defence leaves, and the kill brings its cost once.
+#[test]
+fn a_template_acts_in_each_of_its_events() {
+    let calculate = node("airforce_enhance", "ON_CALCULATE_DAMAGE", 1);
+    let output = node("ghost_t_2[e_002]", "ON_OUTPUT_DAMAGE", 0);
+    let killed = node("kill_to_add_cost", "ON_TARGET_KILLED", 0);
+    let mut events = [
+        format!("\"ON_CALCULATE_DAMAGE\":[{calculate}]"),
+        format!("\"ON_OUTPUT_DAMAGE\":[{output}]"),
+        format!("\"ON_TARGET_KILLED\":[{killed}]"),
+    ];
+    let board = [("atk_scale", 2.), ("damage_scale", 1.5), ("cost", 3.)];
+    let (root, _) = duel(NCBOW, 10, RANG, &board);
+    let mut table = read(root.0.join(DB).to_str().unwrap());
+    let enemy = &mut table["enemies"][0]["value"][0]["enemyData"]["attributes"];
+    enemy["maxHp"]["m_value"] = json!(1000);
+    std::fs::write(root.0.join(DB), table.to_string()).unwrap();
+    let (_export, prefabs) = with_passive(RANG, "rang_t_1", "airforce_enhance");
+    let fight = |events: &str| {
+        let data = act(&root, "airforce_enhance", events);
+        let mut b = begin(&data, &prefabs, &bait(RANG));
+        replay::advance_to(&mut b, 170);
+        b.trace().unwrap().to_vec()
+    };
+    let hits = |records: &[Record]| {
+        let hit = |r: &Record| match r.event {
+            Event::Damage {
+                uid: ENEMY,
+                amount,
+                delta,
+                ..
+            } => Some((amount, delta)),
+            _ => None,
+        };
+        records.iter().filter_map(hit).collect::<Vec<_>>()
+    };
+    let plain = fight("{}");
+    let atk = plain.iter().find_map(|r| match &r.event {
+        Event::Init { uid, slots, .. } if *uid == OPERATOR => Some(slots.0[1]),
+        _ => None,
+    });
+    let amount = hits(&plain)[0].0 + atk.unwrap();
+    let acts = fight(&format!("{{{}}}", events.join(",")));
+    assert_eq!(hits(&acts)[0], (amount, -(amount + (amount >> 1))));
+    let end = acts.iter().filter_map(|r| match r.event {
+        Event::Die { uid } if uid == ENEMY => Some(0),
+        Event::CostMod { delta, .. } if delta > 0 => Some(delta),
+        _ => None,
+    });
+    assert_eq!(end.collect::<Vec<_>>(), [0, 3]);
+    events.reverse();
+    assert_eq!(fight(&format!("{{{}}}", events.join(","))), acts);
+}
+
+/// Bubble with these nodes and what the hits of 200 frames bring, each a list that `hit` ends: the
+/// draws, the buffs on the enemy and `miss` before a hit that is cancelled.
+fn countered(nodes: &[&Value], prob: f32) -> Vec<Vec<String>> {
+    let board = [("atk", -0.05), ("duration", 5.), ("prob", prob)];
+    let (root, _) = duel(NCBOW, 10, BUBBLE, &board);
+    let events = json!({ "ON_TAKE_DAMAGE": nodes }).to_string();
+    let data = act(&root, "bubble_t_1", &events);
+    let mut b = begin(&data, &PREFABS, &input(&[(BUBBLE, 1, (1, 1), 1)]));
+    replay::advance_to(&mut b, 200);
+    let mut hits: Vec<Vec<String>> = Vec::new();
+    let mut before = Vec::new();
+    for r in b.trace().unwrap() {
+        match &r.event {
+            Event::Draw { .. } => before.push("draw".into()),
+            Event::BuffOn { uid, key, .. } if *uid == ENEMY => before.push(key.clone()),
+            Event::Damage { uid: OPERATOR, .. } => hits.push(std::mem::take(&mut before)),
+            Event::Cancel { uid: OPERATOR, .. } => hits.last_mut().unwrap().push("miss".into()),
+            _ => {}
+        }
+    }
+    hits
+}
+
+#[test]
+fn each_node_that_creates_a_buff_brings_its_own_in_order() {
+    let verify = node("bubble_t_1", "ON_TAKE_DAMAGE", 0);
+    let create = |key: &str| {
+        let mut create = node("bubble_t_1", "ON_TAKE_DAMAGE", 1);
+        create["_buff"]["buffKey"] = json!(key);
+        create
+    };
+    let (one, two) = (create("one"), create("two"));
+    let hits = countered(&[&verify, &one, &one, &two, &one], 0.);
+    assert!(hits.len() >= 3);
+    assert_eq!(hits, vec![vec!["one", "one", "two", "one"]; hits.len()]);
+}
+
+/// Evade, IfNot, CreateBuff is in no shipped template: a counter to the hits that are not evaded.
+#[test]
+fn a_new_combination_of_nodes_runs_without_a_recipe() {
+    let evade = node("evade_physical", "ON_TAKE_DAMAGE", 0);
+    let unless = json!({ "$type": "Torappu.Battle.Action.Nodes+IfNot, Assembly-CSharp" });
+    let create = node("bubble_t_1", "ON_TAKE_DAMAGE", 1);
+    let hits = countered(&[&evade, &unless, &create], 0.5);
+    let expected = FIRST.map(|value| match f32::from_bits(value) <= 0.5 {
+        true => ["draw", "miss"],
+        false => ["draw", "bubble_t_1[atk_down]"],
+    });
+    assert!(expected.contains(&["draw", "miss"]));
+    assert_eq!(hits[..5], expected);
+}
+
 fn refusal(data: &GameData, prefabs: &PrefabData) -> String {
     let error = Run::load(data, ID, prefabs, &bait(RANG)).err();
     error.expect("accepted").to_string()
@@ -605,14 +727,20 @@ fn a_buff_template_that_no_run_executes_is_refused_by_its_field() {
         ),
         (
             "/evade_physical/eventToActions".into(),
-            json!({ "ON_BUFF_START": [evade] }),
-            "eventToActions.ON_BUFF_START".into(),
+            json!({ "ON_BUFF_TRIGGER": [evade] }),
+            "eventToActions.ON_BUFF_TRIGGER".into(),
+        ),
+        // Of two events, that whose operand the node does not work on.
+        (
+            "/evade_physical/eventToActions".into(),
+            json!({ "ON_OUTPUT_DAMAGE": [evade], "ON_TAKE_DAMAGE": [evade] }),
+            "eventToActions.ON_OUTPUT_DAMAGE[0].$type".into(),
         ),
         (nodes.into(), json!(null), events.into()),
         (nodes.into(), json!([null]), format!("{events}[0].$type")),
         (
             nodes.into(),
-            json!([evade, evade]),
+            json!([evade, { "$type": "Other" }]),
             format!("{events}[1].$type"),
         ),
         (
@@ -795,6 +923,21 @@ fn a_node_that_no_run_executes_is_refused_by_its_field() {
             "_buff.buffKey",
             json!("two words"),
         ),
+        (
+            "attacker_trait[e_002]",
+            "ON_CALCULATE_DAMAGE",
+            0,
+            "_checkBlockedBySourceToken",
+            json!(true),
+        ),
+        // It creates itself.
+        (
+            "bubble_t_1",
+            "ON_TAKE_DAMAGE",
+            1,
+            "_buff.templateKey",
+            json!("bubble_t_1"),
+        ),
     ] {
         let (_export, prefabs) = with_passive(RANG, "rang_t_1", template);
         std::fs::write(&file, original.to_string()).unwrap();
@@ -927,8 +1070,8 @@ fn a_buff_for_another_unit_may_not_give_a_counter() {
         let error = Run::load(&data, ID, &prefabs, &input).err();
         let error = error.expect("accepted").to_string();
         let expected = format!(
-            "{character}.talents[0].candidates[0] template bubble_t_1: require no CreateBuff on a \
-             buff for another unit"
+            "{character}.talents[0].candidates[0] template bubble_t_1.eventToActions.\
+             ON_TAKE_DAMAGE[1].$type: require no CreateBuff on a buff for another unit"
         );
         assert!(error.contains(&expected), "{expected}\n{error}");
     }

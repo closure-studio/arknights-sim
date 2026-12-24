@@ -3,8 +3,9 @@ use super::parameters::{SkillParameters, SkillType};
 use super::prefab::{
     AttackSkill, Broken, Change, HitPrefab, PrefabData, SkillKind, Start, Template,
 };
+use super::talent::Passive;
 use crate::engine::Fp;
-use crate::entity::{Buff, HitBuff, Modifier};
+use crate::entity::{Buff, HitBuff, Lists, Modifier};
 
 /// The skill of one member as a battle casts it. Loading builds it and nothing changes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,8 +178,12 @@ impl SkillConfig {
                             HitPrefab::Push(data) => (HitBuff::Push(force(board)?), data),
                             HitPrefab::Lasting(template) => {
                                 let hit = HitBuff::Lasting {
-                                    buff: template.with(board)?,
-                                    effect: None,
+                                    passive: Passive {
+                                        buff: template.with(board)?,
+                                        effect: None,
+                                        lists: Lists::default(),
+                                        grouped: true,
+                                    },
                                     attached: false,
                                 };
                                 (hit, &template.buff)

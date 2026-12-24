@@ -1,5 +1,6 @@
-use super::Panel;
+use super::{BuffEvent, Lists, Panel};
 use crate::engine::Fp;
+use crate::stage::Passive;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -114,30 +115,11 @@ impl Buff {
     }
 }
 
-/// What the template of a buff does while the buff lasts, besides its modifiers.
+/// What the template of a buff does while the buff lasts, besides its modifiers and its [`Lists`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
     /// Nodes.SwitchMode: the unit is in this one of its modes.
     Mode(usize),
-    /// Nodes.Evade 31D8BF4: this share of the damage of these types misses the unit.
-    Evade {
-        physical: bool,
-        arts: bool,
-        probability: Fp,
-    },
-    /// Nodes.AtkScaleUp 32285D8 after an IfTarget 32E4734: this scales the attack of the unit for a
-    /// hit on a flying target.
-    ScaleOnFlyer(Fp),
-    /// Nodes.AtkScaleUp after a CheckBlocked 32EFBF8: the same for a hit on an enemy that anyone
-    /// blocks.
-    ScaleOnBlocked(Fp),
-    /// Nodes.DamageScale 322C0B4: this scales what the unit's hits take, after the defence.
-    DamageScale(Fp),
-    /// Nodes.CreateBuff 31B13F0 after a VertifyTarget 32F6DDC: a hit on the unit, cancelled or not,
-    /// puts this on whoever it comes from.
-    Counter(Arc<Buff>),
-    /// Nodes.ModifyCost 31D48D8: whatever the unit kills brings this much cost.
-    CostOnKill(i32),
     /// Nodes.ConsumeTrySetHpZeroModifier 3279838: it takes the first change that would leave the unit
     /// no HP, unless the unit is undeadable, and makes way for this.
     Endure(Endure),
@@ -157,9 +139,10 @@ struct Active {
     uid: u32,
     buff: Buff,
     effect: Option<Effect>,
+    lists: Lists,
     /// `disableOverride` 0: of the buffs with its key that have this too, only the first acts.
     grouped: bool,
-    /// Buff.isEnabled +200. Its modifiers, flags and effect count only now, but a buff that waits
+    /// Buff.isEnabled +200. Its modifiers, flags, effect and nodes count only now, but a buff that waits
     /// for another one of its key counts down all the same (274CB74).
     enabled: bool,
     /// Its place in the set of each slot that it modifies, while it is enabled.
@@ -273,10 +256,16 @@ impl Buffs {
     pub fn iter(&self) -> impl Iterator<Item = &Buff> {
         self.enabled().map(|active| &active.buff)
     }
-    /// What the templates of those that act do, in the order in which they hear of an event: each
-    /// has the default priority, so that of their UIDs.
-    pub fn effects(&self) -> impl Iterator<Item = &Effect> {
-        self.enabled().filter_map(|active| active.effect.as_ref())
+    /// The UIDs of those with nodes for `event`, in the order in which they hear of it: each has the
+    /// default priority, so that of their UIDs. One that does not act yet can do so before its turn.
+    pub fn listening(&self, event: BuffEvent) -> Vec<u32> {
+        let listening = self.list.iter().filter(|a| a.lists.contains_key(&event));
+        listening.map(|active| active.uid).collect()
+    }
+    /// The nodes of this one, if it acts.
+    pub fn lists(&self, uid: u32) -> Option<Lists> {
+        let active = self.enabled().find(|active| active.uid == uid)?;
+        Some(active.lists.clone())
     }
     /// The first of those that act which takes a lethal change (276B8F8), by its UID.
     pub fn enduring(&self) -> Option<(u32, Endure)> {
@@ -297,13 +286,20 @@ impl Buffs {
         keyed.map(|active| active.uid).collect()
     }
     #[must_use]
-    pub fn add(&mut self, uid: u32, buff: Buff, effect: Option<Effect>, grouped: bool) -> Change {
+    pub fn add(&mut self, uid: u32, passive: Passive) -> Change {
+        let Passive {
+            buff,
+            effect,
+            lists,
+            grouped,
+        } = passive;
         // NewBuff 274D45C lists a buff before its start, in which a mode can bring others.
         let place = self.list.partition_point(|active| active.uid < uid);
         let active = Active {
             uid,
             buff,
             effect,
+            lists,
             grouped,
             enabled: false,
             places: BTreeMap::new(),
