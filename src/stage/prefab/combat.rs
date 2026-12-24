@@ -1439,7 +1439,8 @@ impl PrefabData {
     }
 
     /// What an AnimatedActionToOwnerAbility of the operator `key` does, whose event puts `buffs` on it.
-    /// One that is `instant` may play a clip without an event.
+    /// Without an event in its clip that comes once the wait for it has run out (100-p57-k, seq
+    /// 169902-172978).
     pub(in crate::stage) fn action(
         &self,
         key: &str,
@@ -1449,7 +1450,7 @@ impl PrefabData {
         let animations = &self.fighters[key].animations;
         let clip = self.played(key, animation)?;
         let duration = self.duration(key, animation, clip)?;
-        let event = if instant && animations.eventless(animation) {
+        let event = if animations.eventless(animation) {
             f32::INFINITY
         } else {
             let judged = animations.check(animation);

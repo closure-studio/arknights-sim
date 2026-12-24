@@ -887,9 +887,11 @@ fn switch_mode(
         "_loadModeFromBlackboard": "true",
     };
     nodes.require(node, wants)?;
-    let mode = number(board, MODE, nodes.number(node, "_modeIndex")?)?;
+    let index = "_modeIndex";
+    let mode = usize::try_from(number(board, MODE, nodes.number(node, index)?)?.as_int());
+    let mode = mode.map_err(|_| (index.into(), "require the index of a mode"))?;
     Ok(Node::SwitchMode {
-        mode: Some(mode.as_int() as usize),
+        mode: Some(mode),
         restart,
     })
 }

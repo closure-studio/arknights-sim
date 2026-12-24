@@ -216,6 +216,12 @@ impl Animations {
 
     fn events(&mut self, file: &Path, v: &Value) {
         for event in v["events"].as_array().into_iter().flatten() {
+            // An ability hears of OnAttack alone: Start brings OnStart, and the wait goes on (100-p57-k,
+            // seq 169902-172978).
+            let names = event[3].as_array().filter(|names| !names.is_empty());
+            if names.is_some_and(|names| names.iter().all(|name| name != "OnAttack")) {
+                continue;
+            }
             let t = Field::root(file, &event[2][0]).bits().map(f32::from_bits);
             let [face, name] = [0, 1].map(|i| event[i].as_str().unwrap_or_default());
             let clip = self.clip_mut(name);
