@@ -292,21 +292,21 @@ fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
 #[test]
 fn a_node_needs_the_name_of_one_ability() {
     let averts = "kazema_tr.eventToActions.ON_BEFORE_TRY_SET_HP_ZERO[0]._failNodes[2]";
-    let returns = "kazema_standin[switch].eventToActions.ON_BUFF_FINISH[0]";
+    let named = [
+        (STAND, "kazema[switch2stand]"),
+        (NORMAL, "kazema[switch2normal]"),
+    ];
     let (_tables, data) = tables(3000, |_, _| {});
-    for (stand, normal, refused) in [
-        ("kazema[switch2stand]", "kazema[switch2normal]", None),
+    for (aliases, refused) in [
+        (vec![], None),
         // The names of their objects.
-        ("", "", None),
-        (
-            "kazema[switch2stand]",
-            "kazema[switch2stand]",
-            Some(returns),
-        ),
-        ("another", "kazema[switch2normal]", Some(averts)),
+        (vec![(STAND, ""), (NORMAL, "")], None),
+        (vec![(STAND, "another")], Some(averts)),
+        // The first child has the name of its group.
+        (vec![(BEGIN[0], named[0].1)], Some(averts)),
     ] {
         let mut r = kazemaru();
-        for (id, alias) in [(STAND, stand), (NORMAL, normal)] {
+        for (id, alias) in named.into_iter().chain(aliases) {
             *nested(object(&mut r, id), "_metadata.namedAsAlias") = json!(alias);
         }
         let (_export, prefabs) = edited(&[SLIME], "character", KAZEMARU, &r);
