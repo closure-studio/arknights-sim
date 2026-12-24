@@ -23,7 +23,7 @@ pub(super) fn skill(b: &mut BattleController, id: InstanceId) -> &mut crate::ent
     b.character_mut(id).skill.as_mut().unwrap()
 }
 
-fn sp(b: &BattleController, id: InstanceId) -> i64 {
+pub(super) fn sp(b: &BattleController, id: InstanceId) -> i64 {
     b.character(id).skill.as_ref().unwrap().sp.raw_value()
 }
 
@@ -40,7 +40,16 @@ pub(super) fn alone(
     ops: &[(u32, u8)],
     edit: impl FnOnce(&mut Run),
 ) -> BattleController {
-    let mut input = input(&[(character, 1, (2, 2), 1)]);
+    alone_on(character, (2, 2), ops, edit)
+}
+
+pub(super) fn alone_on(
+    character: &str,
+    tile: (i32, i32),
+    ops: &[(u32, u8)],
+    edit: impl FnOnce(&mut Run),
+) -> BattleController {
+    let mut input = input(&[(character, 1, tile, 1)]);
     (input.squad[0].skill, input.squad[0].skill_level) = (0, 1);
     let deploy = input.operations[0];
     let op = |(i, &(frame, op)): (usize, &(u32, u8))| Operation {
@@ -104,7 +113,7 @@ pub(super) fn fill(b: &mut BattleController, id: InstanceId) {
 
 /// The rows of `uid` from `frame` on, each behind its frame. Blocking, flights and panels are not
 /// shown.
-fn rows(b: &BattleController, uid: u32, frame: u32) -> Vec<String> {
+pub(super) fn rows(b: &BattleController, uid: u32, frame: u32) -> Vec<String> {
     let records = b.trace().unwrap().iter().filter(|r| r.frame >= frame);
     let header = Header {
         stage_id: "s".into(),

@@ -1,0 +1,270 @@
+//! The whole records of the skill that marks and of the trait that lets SP come while its operator
+//! blocks, and the groups in them.
+use super::*;
+use crate::common::{CHARS, PREFABS};
+use arknights_sim::stage::{GridPosition, Member};
+
+const CHECKER: &str = "Torappu.Battle.Abilities.BlockedToggleChecker";
+const MARKED: &str = "toddi_s_1[mark]";
+
+/// Each buff that comes, by its key, and each that ends, both with their unit.
+fn buffs_of(b: &BattleController) -> Vec<(u32, (u32, String))> {
+    let mut keys = std::collections::BTreeMap::new();
+    let mut found = Vec::new();
+    for r in b.trace().unwrap() {
+        match &r.event {
+            Event::BuffOn { uid, buff, key, .. } => {
+                keys.insert(*buff, key.clone());
+                found.push((r.frame, (*uid, format!("+{key}"))));
+            }
+            Event::BuffOff { uid, buff } => {
+                found.push((r.frame, (*uid, format!("-{}", keys[buff]))));
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+fn told(rows: &[(u32, u32, &str)]) -> Vec<(u32, (u32, String))> {
+    let rows = rows.iter();
+    rows.map(|&(frame, uid, row)| (frame, (uid, row.into())))
+        .collect()
+}
+
+#[test]
+fn both_operators_load_as_they_are() {
+    for (character, skill, levels) in [(CEMENT, BLAST, 6), (TODDIFONS, SWITCH, 7)] {
+        let (_root, data) = lane(skill, |_, _| {});
+        let input = input(&[(
+            character,
+            1,
+            if skill == BLAST { (1, 4) } else { (2, 1) },
+            1,
+        )]);
+        Run::load(&data, ID, &PREFABS, &input).unwrap();
+        for level in 1..=levels {
+            load_with(&data, &PREFABS, input.clone(), level, [(300, 2)]).unwrap();
+        }
+    }
+}
+
+/// 100-p57-m, from its start to the second cast, without the third operator, who comes after it. In
+/// F1759 the mark goes to the first of two slimes (#100617-100686), and in F3780 to the one of four
+/// enemies that is the heaviest (#354989-354991).
+#[test]
+fn a_mark_goes_where_the_captured_one_did() {
+    let member = |card, character: &str, phase, level, skill_level| Member {
+        card,
+        character: character.into(),
+        phase,
+        level,
+        favor: 0,
+        potential: 0,
+        skill: 0,
+        skill_level,
+        module: None,
+    };
+    let (first, own) = (2147483784, 2147483804);
+    let operation = |stamp, op, card, (row, col), direction| Operation {
+        stamp,
+        op,
+        card,
+        tile: GridPosition { row, col },
+        direction,
+    };
+    let input = Input {
+        squad: vec![
+            member(first, "char_381_bubble", 1, 1, 7),
+            member(own, TODDIFONS, 0, 50, 4),
+        ],
+        operations: vec![
+            operation(0x412ffff5, 0, first, (3, 5), 3),
+            operation(0x4203fff8, 0, own, (2, 3), 1),
+            operation(0x426a887a, 2, own, (2, 3), 0),
+            operation(0x42fbfff0, 2, own, (2, 3), 0),
+        ],
+    };
+    let run = Run::load(&crate::common::MIRROR, "main_01-01", &PREFABS, &input).unwrap();
+    let mut b = replay::recorded(Arc::new(run), 12);
+    replay::advance_to(&mut b, 3781);
+    let marks = buffs_of(&b).into_iter();
+    let marks: Vec<_> = marks
+        .filter(|row| row.1.1 == format!("+{MARKED}"))
+        .collect();
+    let expected = [(1759, 32), (3780, 76)];
+    assert_eq!(
+        marks,
+        expected.map(|(frame, uid)| (frame, (uid, format!("+{MARKED}"))))
+    );
+    let keys = story(&b, |event| match event {
+        Event::Spawn {
+            uid, prefab_key, ..
+        } if [32, 33, 76, 79, 82, 83].contains(uid) => Some(prefab_key.clone()),
+        _ => None,
+    });
+    let keys: Vec<_> = keys.iter().map(|row| &*row.1).collect();
+    let slime = "enemy_1007_slime_2";
+    assert_eq!(
+        keys,
+        [slime, slime, "enemy_1030_wteeth", slime, slime, slime]
+    );
+}
+
+/// The mark is found as the skill is cast and lasts by itself, also without its operator.
+#[test]
+fn a_mark_goes_to_the_tag_and_outlasts_its_operator() {
+    let (_root, data) = field_of(|rows, _| tag(rows, 2, json!(["sarkaz"])));
+    for leaves in [false, true] {
+        let ops = [(150, 2), (400, 1)];
+        let ops = ops.into_iter().take(1 + usize::from(leaves));
+        let mut b = begin(&data, &PREFABS, ops);
+        replay::advance_to(&mut b, 800);
+        let over = if leaves { 400 } else { 751 };
+        let mut expected = told(&[
+            (150, 1, "+toddi_s_1[switch]"),
+            (150, 5, "+toddi_s_1[mark]"),
+            (over, 1, "-toddi_s_1[switch]"),
+            (751, 5, "-toddi_s_1[mark]"),
+        ]);
+        expected.sort_by_key(|row| row.0);
+        assert_eq!(buffs_of(&b), expected);
+    }
+}
+
+/// The slime stands on her tile before she does. Her first update, in F201, asks before the block comes,
+/// so the buff comes with the next one. It goes with her, in the order of the UIDs, whichever acts.
+#[test]
+fn a_block_from_the_first_update_on_lets_the_sp_come_until_she_leaves() {
+    let (_root, data) = lane(BLAST, |_, _| {});
+    let input = input(&[(CEMENT, 200, (1, 4), 1)]);
+    let run = load_with(&data, &PREFABS, input, 1, [(300, 1)]).unwrap();
+    let mut b = replay::recorded(Arc::new(run), 0);
+    replay::advance_to(&mut b, 420);
+    let blocks = story(&b, |event| {
+        matches!(event, Event::Block { uid: 4, .. }).then_some(())
+    });
+    assert_eq!(blocks, [(201, ())]);
+    let expected = told(&[
+        (200, 4, "+sp_recovery_stopped"),
+        (202, 4, "+sp_recovery"),
+        (300, 4, "-sp_recovery_stopped"),
+        (300, 4, "-sp_recovery"),
+    ]);
+    assert_eq!(buffs_of(&b), expected);
+}
+
+/// Every field of the groups and of what stands in them that a run would have to execute otherwise.
+#[test]
+fn a_field_of_a_group_or_its_children_that_no_battle_executes_is_refused() {
+    let null = json!([0, 0]);
+    let one = json!([{}]);
+    let skills = [
+        (GROUP, "_alsoInterruptSubAbilities", json!(1)),
+        (GROUP, "_useEscaptime", json!(1)),
+        (GROUP, "_alsoCheckChildrenAffecting", json!(0)),
+        (GROUP, "_finishAllAbilitiesIfOneFinish", json!(1)),
+        (GROUP, "_mainAbility", json!([0, 7])),
+        (GROUP, "_timeMode", json!(0)),
+        (GROUP, "_updateCooldownAfterSubAbilitiesAttached", json!(1)),
+        (GROUP, "_abilities", json!([])),
+        (ACTIVE, "_interruptAbilityOnDetach", json!(1)),
+        (TO_TARGET, "m_Enabled", json!(0)),
+        (TO_TARGET, "_waitForAttackEvent", json!(1)),
+        (TO_TARGET, "_selectTargetTiming", json!(1)),
+        (TO_TARGET, "_timeMode", json!(1)),
+        (TO_TARGET, "_allowNoTarget", json!(0)),
+        (TO_TARGET, "_animKey", json!("Skill")),
+        (TO_TARGET, "_faceToDefault", json!(0)),
+        (TO_TARGET, "_cooldown", json!("3f800000")),
+        (TO_TARGET, "_actions", json!(["[{}]", []])),
+        (TO_TARGET, "_selector", null.clone()),
+    ];
+    for (class, name, value) in skills {
+        let mut r = record("skill", SWITCH);
+        let ability = component(&mut r, class);
+        assert_ne!(*field(ability, name), value, "{name}");
+        *field(ability, name) = value;
+        let (_export, prefabs) = edited(&ENEMIES, "skill", SWITCH, &r);
+        let (_root, data) = field_of(|_, _| {});
+        let class = class.rsplit('.').next().unwrap();
+        let error = load(&data, &prefabs, []).err().unwrap();
+        assert!(
+            error.contains(&format!("{class}.{name}")),
+            "{name}\n{error}"
+        );
+    }
+    let traits = [
+        (GROUP, "_alsoCheckChildrenAffecting", json!(1)),
+        (GROUP, "_abilities", json!([])),
+        (TOGGLED, "_checker", null),
+        (TOGGLED, "_unmanagedBuffsWhenToggleOn", one.clone()),
+        (TOGGLED, "_buffsWhenToggleOff", one.clone()),
+        (TOGGLED, "_isInverseToggle", json!(1)),
+        (TOGGLED, "_setToggleFalseOnDetached", json!(1)),
+        (CHECKER, "_blockMinCnt", json!(2)),
+        (CHECKER, "_blockMaxCnt", json!(1)),
+        (CHECKER, "_buffsToBlockee", one),
+    ];
+    for (class, name, value) in traits {
+        let mut r = record("character", CEMENT);
+        let ability = component(&mut r, class);
+        assert_ne!(*field(ability, name), value, "{name}");
+        *field(ability, name) = value;
+        let (_export, prefabs) = edited(&ENEMIES, "character", CEMENT, &r);
+        let (_root, data) = lane(BLAST, |_, _| {});
+        let class = class.rsplit('.').next().unwrap();
+        let error = cement((&data, &prefabs), 1, []).err().unwrap();
+        let place = "char_464_cement._traitAbility ";
+        assert!(error.contains(place), "{name}\n{error}");
+        assert!(
+            error.contains(&format!("{class}.{name}")),
+            "{name}\n{error}"
+        );
+    }
+}
+
+/// A range or a number of targets of its own would reach the selector of the mark.
+#[test]
+fn a_level_that_changes_whom_the_mark_finds_is_refused() {
+    let entry = json!({ "key": "max_target", "value": 2., "valueStr": null });
+    for (edit, path) in [
+        (
+            (&|row: &mut Value| row["rangeId"] = json!("3-6")) as &dyn Fn(&mut Value),
+            "rangeId",
+        ),
+        (
+            &|row| {
+                row["blackboard"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(entry.clone())
+            },
+            "blackboard[max_target]",
+        ),
+    ] {
+        let (_root, data) = field_of(|_, row| edit(row));
+        refused(&data, &PREFABS, &format!("skchr_toddi_1 level 1 {path}"));
+    }
+}
+
+/// 309C5C4: the checker takes it for the least number of enemies.
+#[test]
+fn a_board_that_changes_what_counts_as_a_block_is_refused() {
+    let (root, _) = lane(BLAST, |_, _| {});
+    let path = root.0.join(CHARS);
+    let mut table = read(path.to_str().unwrap());
+    table[CEMENT]["trait"] = json!({ "candidates": [{
+        "unlockCondition": { "phase": 0, "level": 1 },
+        "requiredPotentialRank": 0,
+        "blackboard": [{ "key": "cnt", "value": 2., "valueStr": null }],
+        "overrideDescripton": null, "prefabKey": null, "rangeId": null
+    }] });
+    std::fs::write(path, table.to_string()).unwrap();
+    let data = GameData::open(&root.0).unwrap();
+    let error = cement((&data, &PREFABS), 1, []).err().unwrap();
+    assert!(
+        error.contains("blackboard[cnt]: require no such entry"),
+        "{error}"
+    );
+}

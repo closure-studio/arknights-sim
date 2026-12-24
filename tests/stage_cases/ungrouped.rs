@@ -1,5 +1,5 @@
-//! What stands below an ability group that no run executes, each on a copy of the record without the
-//! group.
+//! What stands below an ability group, each on a copy of the record without the group. The whole records
+//! are in [`whole`].
 use crate::common::{DB, ID, LEVEL, Root, SABER, SKILLS, SLIME, replay};
 use crate::modes::{add, object};
 use crate::skills::{component, nested};
@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 mod kazemaru;
+mod whole;
 
 const TODDIFONS: &str = "char_363_toddi";
 const SWITCH: &str = "skchr_toddi_1";

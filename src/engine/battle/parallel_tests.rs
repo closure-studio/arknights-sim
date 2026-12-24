@@ -1,0 +1,244 @@
+use super::buff_tests::stunning;
+use super::sequence_tests::{acts, gives};
+use super::skill_tests::{alone_on, fill, only, rows, run_to, sp};
+use super::*;
+use crate::engine::InstanceId;
+use crate::entity::{AbilityData, AbilityGroup, AbilityId, Attack};
+
+const TODDIFONS: &str = "char_363_toddi";
+const COST: i64 = 35 << 32;
+const STEP: i64 = 143_165_440;
+/// What the timer of the group and of the switch has left of 20 s when they end.
+const LEFT: i64 = 81_920;
+
+/// Toddifons alone at F40 with her SP full, and what her first skill casts: the group, the switch of
+/// the mode and the mark. `edit` gets the last two.
+fn with_children(
+    ops: &[(u32, u8)],
+    edit: impl FnOnce(&mut [AbilityData]),
+) -> (BattleController, InstanceId, [AbilityId; 3]) {
+    let mut b = alone_on(TODDIFONS, (1, 2), ops, |run| {
+        let abilities = &mut run.squad[0].combat.abilities;
+        let group = abilities.len() - 1;
+        edit(&mut abilities[group - 2..group]);
+    });
+    // As a point comes, so that the next one takes a whole second.
+    run_to(&mut b, 31);
+    let id = only(&b);
+    fill(&mut b, id);
+    run_to(&mut b, 40);
+    let group = b.unit(id).strike.unwrap();
+    let Attack::Group(AbilityGroup { children, .. }) = &b.unit(id).abilities[group.0].attack else {
+        panic!("not a group");
+    };
+    let abilities = [group, children[0], children[1]];
+    (b, id, abilities)
+}
+
+fn toddifons(ops: &[(u32, u8)]) -> (BattleController, InstanceId, [AbilityId; 3]) {
+    with_children(ops, |_| {})
+}
+
+fn casts(b: &BattleController, id: InstanceId, abilities: [AbilityId; 3]) -> [bool; 3] {
+    abilities.map(|a| b.unit(id).abilities[a.0].cast.is_some())
+}
+
+/// 3064448: the group ends once, within the end of the child that its order makes the last one in that
+/// frame, and its row comes before that one's. The buff goes on, but not what holds the SP back.
+#[test]
+fn a_group_whose_children_end_in_one_frame_ends_once() {
+    let (mut b, id, abilities) = with_children(&[(50, 2)], |children| {
+        let Attack::Buffs { lasts, .. } = &mut children[0].attack else {
+            panic!("not a buff");
+        };
+        *lasts = false;
+    });
+    let uid = b.instance_uid(id);
+    // From the update after F52, which finds no effect any more, a point takes 30.
+    run_to(&mut b, 81);
+    assert_eq!(sp(&b, id), 0);
+    run_to(&mut b, 82);
+    assert_eq!(sp(&b, id), 1 << 32);
+    run_to(&mut b, 651);
+    let period = 20 << 32;
+    let expected = [
+        format!("50 5 skill {uid} {COST}"),
+        format!("50 7 buff_on {uid} 1 {uid} toddi_s_1[switch]"),
+        format!("51 7 cast_end {uid} 0 {} {}", period - STEP, period - STEP),
+        format!("51 7 cast_end {uid} 0 {} {}", period - STEP, period - STEP),
+        format!("51 7 cast_end {uid} 0 0 0"),
+        format!("651 3 buff_off {uid} 1"),
+    ];
+    assert_eq!(rows(&b, uid, 50), expected);
+    assert_eq!(casts(&b, id, abilities), [false; 3]);
+}
+
+/// 3063E38-3FA0: a child that is not ready is left out, and without any the skill is not paid for. The
+/// operation waits until one is.
+#[test]
+fn a_group_starts_with_the_children_that_are_ready() {
+    let (b, id, abilities) = toddifons(&[(50, 2)]);
+    let [_, switch, mark] = abilities;
+    let uid = b.instance_uid(id);
+    for (late, frame, expected) in [
+        (&[mark][..], 50, [true, true, false]),
+        (&[switch][..], 50, [true, false, true]),
+        // 5 updates after the operation.
+        (&[switch, mark][..], 55, [true; 3]),
+    ] {
+        let mut b = b.clone();
+        run_to(&mut b, 49);
+        for ability in late {
+            b.unit_mut(id).abilities[ability.0].cooldown = Fp::from_raw(6 * STEP - 1);
+        }
+        run_to(&mut b, frame - 1);
+        assert_eq!((sp(&b, id), rows(&b, uid, 50)), (COST, vec![]));
+        run_to(&mut b, frame);
+        assert_eq!(casts(&b, id, abilities), expected);
+        let left = b.unit(id).abilities[abilities[0].0].cast.unwrap().left;
+        assert_eq!(left, 2 - late.len() % 2);
+        assert_eq!(sp(&b, id), 0);
+        run_to(&mut b, 700);
+        assert_eq!(casts(&b, id, abilities), [false; 3]);
+        let rows = rows(&b, uid, frame);
+        let ends = rows.iter().filter(|row| row.contains("cast_end")).count();
+        assert_eq!(ends, 1 + left, "{rows:#?}");
+    }
+}
+
+/// An animated action refuses a unit that is no longer alive (268DD78), and a buff does not.
+#[test]
+fn a_child_that_refuses_is_not_waited_for() {
+    let action = || acts("action", None, &[]);
+    let buff = || gives("buff");
+    for (children, left) in [
+        ([buff(), action()], Some(1)),
+        ([action(), buff()], Some(1)),
+        ([action(), action()], None),
+    ] {
+        let (mut b, id, [group, ..]) = with_children(&[], |own| own.clone_from_slice(&children));
+        b.unit_mut(id).hp = Fp::from(0);
+        assert_eq!(b.cast_directly(id, group, false, None), left.is_some());
+        let cast = b.unit(id).abilities[group.0].cast;
+        assert_eq!(cast.map(|cast| cast.left), left);
+    }
+}
+
+/// `_switchToState` is 0, so the group is not what a stun ends (2B73D54-5C), and its end as captured
+/// (100-p57-t #175027-175039).
+#[test]
+fn a_group_goes_on_through_a_stun() {
+    let (mut b, id, _) = toddifons(&[(50, 2)]);
+    let uid = b.instance_uid(id);
+    run_to(&mut b, 60);
+    let mut stun = stunning();
+    stun.lifetime = Some(Fp::from(1));
+    b.add_buff(id, None, stun).unwrap();
+    run_to(&mut b, 651);
+    let mut seen = rows(&b, uid, 50);
+    seen.retain(|row| !row.contains("char_state") && !row.contains(&format!("buff_on {uid} 2")));
+    let expected = [
+        format!("50 5 skill {uid} {COST}"),
+        format!("50 7 buff_on {uid} 1 {uid} toddi_s_1[switch]"),
+        format!("51 7 cast_end {uid} 0 0 0"),
+        format!("91 3 buff_off {uid} 2"),
+        format!("650 7 cast_end {uid} 0 {LEFT} {LEFT}"),
+        format!("650 7 cast_end {uid} 0 {LEFT} 0"),
+        format!("651 3 buff_off {uid} 1"),
+    ];
+    assert_eq!(seen, expected);
+}
+
+/// The skill ends the group (2A511D4) and none of its children (`_alsoInterruptSubAbilities` 0): these
+/// go as each ability is detached, without a row, and nothing waits.
+#[test]
+fn a_unit_that_leaves_ends_the_group_and_drops_its_children() {
+    let (b, id, _) = toddifons(&[(50, 2)]);
+    let uid = b.instance_uid(id);
+    let quiet = toddifons(&[]).0;
+    for reason in [Reason::Withdraw, Reason::Death] {
+        // Before the spells, with both children and with one.
+        for frames in [0, 1, 30] {
+            let [mut quiet, mut b] = [quiet.clone(), b.clone()];
+            for b in [&mut quiet, &mut b] {
+                run_to(b, 49);
+                run_to(b, 50 + frames);
+            }
+            let ended = rows(&b, uid, 50)
+                .iter()
+                .filter(|row| row.contains("cast_end"))
+                .count();
+            assert_eq!(ended, usize::from(frames > 0));
+            for b in [&mut quiet, &mut b] {
+                b.finish_me(id, reason);
+            }
+            assert_eq!(b.waiting(), quiet.waiting(), "{frames}");
+            run_to(&mut b, 700);
+            let all = rows(&b, uid, 50);
+            let ends: Vec<_> = all.iter().filter(|row| row.contains("cast_end")).collect();
+            assert_eq!(ends.len(), 1 + ended);
+            assert!(
+                ends[ended].contains(&format!("cast_end {uid} 1 ")),
+                "{ends:?}"
+            );
+            let kinds = |kind: &str| all.iter().filter(|row| row.contains(kind)).count();
+            assert_eq!(kinds("buff_on"), 1);
+            assert_eq!(kinds("buff_off"), 1);
+        }
+    }
+}
+
+/// An ability of `_commonAbilities` beside the group, cast in the same call or while it runs, keeps its
+/// own rows, and the group its own.
+#[test]
+fn a_group_and_another_ability_do_not_hear_of_each_other() {
+    let run = |casts: bool, other: Option<u32>| {
+        let mut own = None;
+        let ops: &[_] = if casts { &[(50, 2)] } else { &[] };
+        let mut b = alone_on(TODDIFONS, (1, 2), ops, |run| {
+            let combat = &mut run.squad[0].combat;
+            own = Some(AbilityId(combat.abilities.len()));
+            combat.abilities.push(acts("other", Some(0.28), &["after"]));
+            combat.commons.extend(own);
+        });
+        run_to(&mut b, 31);
+        let id = only(&b);
+        fill(&mut b, id);
+        if let Some(frame) = other {
+            run_to(&mut b, frame);
+            assert!(b.cast_directly(id, own.unwrap(), true, None));
+        }
+        run_to(&mut b, 700);
+        assert_eq!(
+            b.unit(id)
+                .abilities
+                .iter()
+                .filter(|a| a.cast.is_some())
+                .count(),
+            0
+        );
+        let uid = b.instance_uid(id);
+        // The number of a buff counts those of both.
+        let seen = rows(&b, uid, 50).into_iter().map(|row| {
+            let number = row
+                .contains("buff_o")
+                .then(|| row.split(' ').nth(4))
+                .flatten();
+            let number = number.map(|number| format!(" {uid} {number}"));
+            number.map_or(row.clone(), |number| row.replacen(&number, "", 1))
+        });
+        seen.collect::<Vec<_>>()
+    };
+    let alone = run(true, None);
+    // With the switch, with the mark and in between.
+    for frame in [50, 51, 300, 649] {
+        let other = run(false, Some(frame));
+        let mut both = run(true, Some(frame));
+        for row in alone.iter().chain(&other) {
+            let at = both.iter().position(|own| own == row);
+            both.remove(at.unwrap_or_else(|| panic!("F{frame} {row}\n{both:#?}")));
+        }
+        assert!(both.is_empty(), "F{frame} {both:#?}");
+        assert_eq!(other.len(), 5, "{other:#?}");
+    }
+}

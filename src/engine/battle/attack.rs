@@ -307,7 +307,7 @@ impl BattleController {
         let mut starts = |&child: &AbilityId| {
             // 3063E38-3F48 counts the children that are ready before it starts any, which makes no other
             // one ready or unready. None is attached to a unit that has left meanwhile.
-            let ready = || self.on_field(id) && self.unit(id).abilities[child.0].ready();
+            let ready = || self.on_field(id) == stays && self.unit(id).abilities[child.0].ready();
             let casts = matches!(kind, Grouping::Sequence { .. }) || ready();
             casts && self.cast_directly(id, child, first, Some(ability))
         };

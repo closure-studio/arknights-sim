@@ -20,6 +20,8 @@ mod buff_tests;
 #[cfg(test)]
 mod heal_tests;
 mod lifecycle;
+#[cfg(test)]
+mod parallel_tests;
 mod player;
 mod push;
 #[cfg(test)]

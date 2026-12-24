@@ -40,7 +40,7 @@ fn ability(attack: Attack, after: &[&str]) -> AbilityData {
 }
 
 /// An ActiveBuffAbility.
-fn gives(key: &str) -> AbilityData {
+pub(super) fn gives(key: &str) -> AbilityData {
     buffs(plain(key), &[])
 }
 
@@ -53,7 +53,7 @@ fn buffs(passive: Passive, after: &[&str]) -> AbilityData {
 }
 
 /// An AnimatedActionToOwnerAbility with a clip of 1 s, and its event so late or without the wait for it.
-fn acts(key: &str, event: Option<f32>, after: &[&str]) -> AbilityData {
+pub(super) fn acts(key: &str, event: Option<f32>, after: &[&str]) -> AbilityData {
     let clip = Clip {
         duration: 1.,
         event: event.unwrap_or(f32::INFINITY),
