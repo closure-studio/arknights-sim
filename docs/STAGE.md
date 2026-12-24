@@ -380,18 +380,22 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 **天赋。** [talent.rs](../src/stage/talent.rs) 在加载时把每个启用的天赋变成不可变的内容：默认模式、所在的模式、一列自身增益、一个光环，以及治疗附带的增益；[prefab/talent.rs](../src/stage/prefab/talent.rs) 检查组件。运行时只有单位的增益，加上模式天赋已给出的增益的 ID（`Character::granted`）。未达到解锁条件的天赋不在原生的天赋表中（`0x2B6C2C8`），因此不挂增益，也不改默认模式；它的组件不受检查。
 
 - *准入。* 天赋须为 Talent，同一对象（及其下级）上除特效外只有一个能力及其部件：PassiveBuffAbility；PassiveAttachmentAbility 及其 TargetValidator，须在模式之外；AuraAbility 及其范围、刚体和 TargetValidator，须在模式之下；或 GlobalAuraAbility 及其 FilterGroupTagTargetValidator，须在模式之外。只有 AuraAbility 的候选有 `rangeId`，其他须为空。增益逐项检查：`lifeTimeType` 为 2（无限），一层，优先级 −1，没有触发次数、间隔、自带黑板和数据库引用，`durationKey` 为空或 `duration`（两者相同，`0x2743928`）。`stripBlackboardParamsWithBuffKey` 为真时只收到以其键为前缀的条目；只有时长例外，这些条目中没有 `duration` 时取整个黑板的（`0x273FC58`–`0x273FE7C`）。模式之下的天赋不得有属性修改，因为它在切换当中增减。PassiveAttachmentAbility 的 `_additiveActiveBuffs` 另须有时限（`lifeTimeType` 为 1，时长取黑板的 `duration`，没有就拒绝：原生先放入治疗能力自己的黑板，技能的黑板有自己的 `duration`，普通治疗的没有，两者时长因此不同，`0x268CBD8`、`0x273F790`、`0x273FCAC`）、`disableOverride` 为 0、没有属性修改。两种校验器都须接受地面和空中的友方：附带增益的取全部类别、不开高级选项，光环的只取干员、各项过滤都关闭。不支持的类、字段、模板或节点按 `<干员>.talents[i].candidates[j] <字段>` 拒绝，报出第一个；例如 `char_226_hmau` 的 `_buffs[0].blackboard`。
-- *模板。* 行为来自 `battle/buff_template_data.json` 中 `templateKey` 对应的一项。该文件有 31 MB，只在阵容中有启用的天赋、特性能力、共用能力，或带后续增益、命中附带增益的技能时读，只留下用到的项；只有模板才提到的名称（`gyuki_e_muso[heal]`）使它再读一次。`CreateBuff` 的增益、技能的后续增益、命中附带的增益和共用能力的增益都用 `empty`，加载时查这一项：缺少或含有任何事件都按路径拒绝。支持没有事件的模板（`empty`）和只有一个事件的六种节点列表，另有「抵消致命」的一对事件，`onEventPriority` 都须为 DEFAULT：
+- *模板。* 行为来自 `battle/buff_template_data.json` 中 `templateKey` 对应的一项。该文件有 31 MB，只在阵容中有启用的天赋、特性能力、共用能力，或带后续增益、命中附带增益的技能时读，只留下用到的项；只有模板才提到的名称（`gyuki_e_muso[heal]`）使它再读一次。技能的后续增益、命中附带的增益和共用能力的增益都用 `empty`，加载时查这一项；`ON_TAKE_DAMAGE` 中 `CreateBuff` 的增益查它的 `templateKey` 所指的一项，指向自身则拒绝。这些模板缺少或含有任何事件都按路径拒绝。`onEventPriority` 都须为 DEFAULT。一个模板可以没有事件（`empty`），也可以有下表中的几个事件，各在自己的时机执行，与键的次序无关。前四个事件的列表由表中的节点按任意次序和数量组成，不按整串识别，另可含 `AlwaysNext` 和 `IfNot`；最后一行的一对事件须恰为所列节点。其他事件、节点、字段值以及 `null` 列表和 `null` 节点都拒绝，报出模板、事件、节点下标和字段，例如 `template bubble_t_1.eventToActions.ON_TAKE_DAMAGE[1]._buffOwner`：
 
   | 事件 | 节点 | 作用 |
   |---|---|---|
   | `ON_TAKE_DAMAGE` | `Evade` | 按概率取消命中；已被取消的命中不抽随机数（`0x31D8CDC`） |
-  | `ON_TAKE_DAMAGE` | `VertifyTarget`、`CreateBuff` | 给攻击者加增益，被闪避或因无敌取消的命中也算（`0x27C46FC`）。触发它的这次命中不受影响。攻击者已回收则不加；已死亡而未回收仍加（95-p56d 第 1 局：F1677 死亡，F1680 加上，seq 412389、412740）。只能在干员给自己的增益上：原生以父增益的来源为新增益的来源（`0x2749B78`），这里不保存，所以附带的增益和光环给出的增益含有它时拒绝 |
-  | `ON_CALCULATE_DAMAGE` | `IfTarget`（FLY_ONLY）、`AtkScaleUp` | 目标在空中时，攻击倍率乘 `atk_scale`，先于防御 |
-  | `ON_CALCULATE_DAMAGE` | `CheckBlocked`、`AtkScaleUp` | 目标是被任何干员阻挡的敌人时（`0x32EFBF8`），同样乘 `atk_scale`。在命中生效时判断。采集中的目标都由攻击者自己阻挡，由别人阻挡只有静态依据 |
+  | `ON_TAKE_DAMAGE` | `VertifyTarget` | 攻击者仍是对象且不是无敌的，见「免治疗、免阻挡和无敌」 |
+  | `ON_TAKE_DAMAGE` | `CreateBuff` | 给攻击者加增益。随包模板 `bubble_t_1` 只在它前面放 `VertifyTarget`，所以被闪避或因无敌取消的命中也算（`0x27C46FC`）。触发它的这次命中不受影响。攻击者已回收则不加；已死亡而未回收仍加（95-p56d 第 1 局：F1677 死亡，F1680 加上，seq 412389、412740）。只能在干员给自己的增益上：原生以父增益的来源为新增益的来源（`0x2749B78`），这里不保存，所以附带的增益和光环给出的增益含有它时拒绝 |
+  | `ON_CALCULATE_DAMAGE` | `IfTarget`（FLY_ONLY） | 目标在空中 |
+  | `ON_CALCULATE_DAMAGE` | `CheckBlocked` | 目标是被任何干员阻挡的敌人（`0x32EFBF8`），`_checkBlockedBySource`、`_checkBlockedBySourceToken` 和 `_checkBlockedCount` 都须为假。在命中生效时判断。采集中的目标都由攻击者自己阻挡，由别人阻挡只有静态依据 |
+  | `ON_CALCULATE_DAMAGE` | `AtkScaleUp` | 攻击倍率乘 `_atkScaleKey` 所指的值，没有该条目时乘 `_defaultValue`，先于防御（`0x32285D8`） |
   | `ON_OUTPUT_DAMAGE` | `DamageScale` | 见「输出伤害倍率」 |
   | `ON_TARGET_KILLED` | `ModifyCost` | 自己击杀敌人时，费用加上 `_blackboardKey` 所指的整数（`0x31D48D8`），见「击杀费用」 |
   | `ON_BEFORE_TRY_SET_HP_ZERO`、`ON_POST_TRY_SET_HP_ZERO` | `ConsumeTrySetHpZeroModifier`；`IsConsumerOfTrySetHpZeroModifier`、`CreateBuff`、`FinishBuff` | 见「抵消致命」。新增益的模板只能是 `ON_BUFF_START` 的 `HealViaMaxHpRatio` |
 
+- *节点的执行。* `run_actions`（[action.rs](../src/engine/battle/action.rs)）与 `ActionUtil.RunActions`（`0x3377290`）相同：上一个结果从真开始；节点不允许本次来源（`allowedSource`，`0x33774C0`）或执行条件不满足（`0x33774D4`）时，列表到此为止并返回假；否则执行它，用它的结果取代上一个。所以节点返回假并不结束列表：其后 `AlwaysNext` 总是执行，`IfNot` 只在上一个为假时执行，两者都返回真，其余节点要求上一个为真（`0x33771BC`）。空列表返回真。例如 `Evade`、`IfNot`、`CreateBuff` 只反击没有被闪避的命中。
+- *事件的遍历。* 四个事件都由 `raise` 发起（`0x27614C8`、`0x2762CA0`、`0x2764230`、`0x2763964`）：取增益列表的副本，按 UID 次序，轮到时再查该增益是否生效（`0x27616EC`、`0x2762EC4`、`0x276446C`、`0x2763BAC`），所以在遍历中失效的不再收到；倍率、伤害和取消原因依次传给下一个节点和下一个增益，下一次命中重新开始。已失效的增益在遍历之后收尾，没有任何节点时也一样。原生还限制增益在自己的节点中再次收到同一事件的次数（`0x274B2E8`），支持的节点不会引起命中或击杀，所以这里没有这一项。
 - *附带的增益。* PassiveAttachmentAbility 把增益附在干员的治疗上（`0x3094A78`）。弹道命中时先给目标加增益，再治疗，与治疗量无关，治疗被取消时也加（目标已满血见 95-p56d 第 5 局 F1623，seq 1289863–1289876；被取消只有静态依据）。目标按 UID 核对，已离场就什么都不发生。来源已离场时治疗照常，但不再带增益（93-p56b 第 0 局 F1696–F1699）；已经加上的增益不受影响。
 - *同键增益。* 每次添加都是单独的一个，按 `buffKey` 成组（`disableOverride` 为 0）：只有组内最早且未结束的一个生效，其余照常倒计时，前一个结束或被移除后由下一个接上，用它剩下的时间（`0x274CB74`、`0x274E910`、`0x2742010`）。依据是 93-p56b 第 0 局 F494–F598。天赋、附带的增益、光环和模式切换时挂上的增益都走这一条，不论来自哪个干员。原生组内生效的其实是优先级最高的一个，相同时才取最早的（`0x274C914`）：优先级由 ADDITION、MULTIPLIER 和 FINAL_ADDITION 的值之和乘 1000 取整得到，FINAL_SCALER 和概率不计（`0x2742CE0`）；增益有 `priorityBBKeys` 时改为黑板中这些条目的绝对值之和（`0x2742DEC`），例如 `ghost_t_2[e_002]` 的 `damage_scale`。这里不按优先级排队，所以加载时检查整个阵容（[grant.rs](../src/stage/grant.rs)）：能落到同一单位的同键增益，这个和必须相同，否则拒绝并报出两个来源。技能的命中附带的增益（落到敌人）和共用能力的增益（落到自己）也在检查之内。`independentCharacterSource` 为 1 的增益，原生的键后面还有来源的卡号（`0x273FB18`、`0x273FDD8`），不同干员的不成组；这里只认 `buffKey`，所以这样的增益与别的来源或该字段为 0 的同键增益能相遇时也拒绝。原生的键写作 `<buffKey>^<卡号>`（94-p56c 第 4 局 seq 2585192），所以该字段为 0 的增益，`buffKey` 含 `^` 时一律拒绝，按来源和键报出；`add_buff` 也拒绝含 `^` 的键。推动的增益也占用它的 `buffKey`，见「推动的增益」。单位离场时，原生逐个标记结束而不更新各组（`0x275A53C`、`0x2741AC0`），所以等待中的增益按次序结束，从不生效。技能自己的增益（含后续增益）不得与能落到该干员的任何天赋增益同键，也不论来自哪个干员：它开始时切换模式，会带来别的增益，而它自己随后才入组（`0x274D708`、`0x274D7A4`）。公开的 `add_buff` 拒绝目标已有的键，也拒绝阵容还能给这样的单位的键（`Run::gives`，用同一张表）：否则先加上的公开增益占住这一组，而原生按优先级决定谁生效。
 - *剩余时间。* 黑板的 `buff_remaining_time` 在原生中直接代替新增益的剩余时间，不改名义时长（`0x273F6FC`、`0x273F898`）。天赋的增益收到它就按该键拒绝，技能黑板含有它也拒绝，见「技能准入」。
@@ -790,7 +794,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 |---|---|---|---|
 | `HealFree`（7，27B5A68） | 用途含 HEAL 的选择器不选它（2B25814–2C），普攻照选 | 不读 | 治疗取消，原因 0（27C1908–34），「抵消致命」的治疗除外 |
 | `BlockFree`（3，27B56C0） | 不读 | 敌人不能被阻挡（2B802DC），已被阻挡的在自己的更新中释放（2B8D5E4）；干员解除全部阻挡（2B68DA4）且不阻挡（2BB1640），与晕眩相同 | 不读 |
-| `Invincible`（5，27B5934） | 异阵营由 `isTargetFree` 排除（27B5278），同阵营由触发器的 `_IsHiddenToOwner` 排除（2B495CC、27B592C），因此也不被选为治疗目标；阻挡者跳过它，取下一个阻挡中的敌人（2AC7710、2ABDF1C），一个都没有才搜索范围 | 不读 | 伤害取消，原因 1（27C4670–94）；治疗照常。带此标志的攻击者不会被受击者的 `CreateBuff` 加增益（2B2565C，见「天赋」） |
+| `Invincible`（5，27B5934） | 异阵营由 `isTargetFree` 排除（27B5278），同阵营由触发器的 `_IsHiddenToOwner` 排除（2B495CC、27B592C），因此也不被选为治疗目标；阻挡者跳过它，取下一个阻挡中的敌人（2AC7710、2ABDF1C），一个都没有才搜索范围 | 不读 | 伤害取消，原因 1（27C4670–94）；治疗照常。带此标志的攻击者通不过受击者的 `VertifyTarget`，不会被其后的 `CreateBuff` 加增益（2B2565C，见「天赋」） |
 
 - *取消。* 公式值照算，HP 不变，没有 `hp_zero`，`damage` 行的 `delta` 为 0，其后是 `cancel` 行（29D0300，27AA140–144）。投射物的停止、回收和 `impact`（结果仍为 1，29E2490–2504），以及施放的后摇、结束和重施都不变。原因 0（NONE）也是取消，不表示成功：免治疗用它，公式值的绝对值小于 42950 raw 的命中也用它。后者在入口就被拒绝（27AA040、29CEF28–78），先于全部标志和目标的事件，因此对无敌的单位也是 0，也不触发收尾；法抗、防御和 5% 下限照常计算，例如攻击力 858993 raw 的下限为 42949 raw。
 - *闪避。* 目标的增益可带 `Evade` 节点（31D8BF4）：不是治疗、类型在 `_damageMask` 内且未被取消的伤害，按 `prob` 用 `randomImp` 判定一次，成功则以原因 2（MISS）取消。它在受击回复 SP 之后（27C46DC、27C46FC），所以闪避的一击仍给 SP；无敌先取消，不给 SP 也不抽数。判定（Dice，3B38E30）在概率不大于 1e-5 时不抽数，否则抽数不大于概率 + 1e-5 即成功，都是 f32。多个增益按 UID 依次判定，成功后的不再抽。没有 `prob` 时概率为 0。55-a 第 3 局的 38 次抽数和 8 次闪避与模拟器的值、顺序逐位相同（[talent_tests.rs](../src/engine/battle/talent_tests.rs)）。
@@ -812,9 +816,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 *依据。* 94-p56c 第 3 局的 UID 161（F1480，seq 1597946–1597980）和再部署后的 UID 321（F5428，seq 2112596–2112629）数值相同：HP 1398441381504 的单位受 2078764173120 的伤害，写入 4294967296，治疗到 18028554766464，最大生命变为 7211422014044，攻击周期 6442450944 变为 4955731495；此后第四次命中使它死亡一次（F1796、F5744）。[trait_tests.rs](../src/engine/battle/trait_tests.rs) 逐次比对两次部署的 13 次命中。这一局除光环的接触次序外整局相同，见「光环的进入次序」。增益收尾中的请求只有静态依据和测试。
 
-**击杀费用。** 干员的一次结算使敌人 HP 归零时，敌人死亡并离开状态机之后、它的增益清除之前，来源身上每个 `Effect::CostOnKill` 各改变一次费用（27C0380、2763964），`cost`、`cost_mod` 两行早于这次命中的 `damage` 行（93-p56b 第 1 局 F1638，seq 516529–516561）。没有来源、来源已回收、非致命的命中和别人的击杀都不给。
+**击杀费用。** 干员的一次结算使敌人 HP 归零时，敌人死亡并离开状态机之后、它的增益清除之前，来源身上每个 `ModifyCost` 节点各改变一次费用（27C0380、2763964），`cost`、`cost_mod` 两行早于这次命中的 `damage` 行（93-p56b 第 1 局 F1638，seq 516529–516561）。没有来源、来源已回收、非致命的命中和别人的击杀都不给。
 
-**不改变余额的费用变化。** 部署、撤退和击杀都经 ModifyCost。战斗已结束时它立即返回（`0x26D46AC`），所以终局帧里随后的击杀、撤退和部署不改变费用，来源的增益不收尾，也没有 `cost`、`cost_mod` 行；这一帧的其他结算照常。变化为 0 时来源照常收尾，但不调用 SetCost（`0x26ED310`–`0x26ED31C`），只有 `cost_mod` 行。自然回费直接调用 SetCost（`0x27343F0`），它在每帧中早于任何能结束战斗的步骤。以上只有静态依据和测试，没有录像。
+**不改变余额的费用变化。** 部署、撤退和击杀都经 ModifyCost。战斗已结束时它立即返回（`0x26D46AC`），所以终局帧里随后的击杀、撤退和部署不改变费用，它也不使来源的增益收尾（击杀事件自己的遍历仍会，`0x2763C80`），也没有 `cost`、`cost_mod` 行；这一帧的其他结算照常。变化为 0 时来源照常收尾，但不调用 SetCost（`0x26ED310`–`0x26ED31C`），只有 `cost_mod` 行。自然回费直接调用 SetCost（`0x27343F0`），它在每帧中早于任何能结束战斗的步骤。以上只有静态依据和测试，没有录像。
 
 **不死。** 单位的任一增益带 `Flag::Undeadable`（6，27B59DC）时，写入的 HP 至少为 1。原生的 `set_hp` 一律进入 SetHpInternal（27BD378），它把请求限制在 [有标志则为 1，否则为 0；最大生命] 内（27BD968–D8），模型中只有 `Unit::set_hp` 做这件事：
 
