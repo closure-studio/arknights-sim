@@ -116,6 +116,8 @@ pub(super) struct Basic {
     pub(super) selector: Option<i64>,
     /// `_timeMode` FROM_ANIMATION.
     timed: bool,
+    /// As [`AbilityData::at_event`].
+    at_event: bool,
 }
 /// The animation keys an ability plays, and its `_maxAnimScale`.
 struct Play {
@@ -398,6 +400,12 @@ impl Basic {
         let itself = owner == Owner::Cast && matches!(class, Class::Heal);
         let skill = owner == Owner::Cast && !itself;
         let timed = skill && d.flags(&[("_timeMode", 1)]).is_ok();
+        let attacks = matches!(class, Class::MeleeAttack | Class::RangedAttack);
+        // Without a selector of its own a basic attack has no other target when its event comes.
+        let at_event = attacks
+            && owner == Owner::Character
+            && d.value("_selector").is_some_and(|s| s[1] != 0)
+            && d.flags(&[("_selectTargetTiming", 1)]).is_ok();
         // Without a target it turns nowhere (306B4D8).
         if !skill {
             d.flags(&[("_faceToTarget", i32::from(!itself))])?;
@@ -411,13 +419,12 @@ impl Basic {
             ("_ignoreIfOwnerDead", 0),
             ("_waitForAttackEvent", i32::from(!itself)),
             ("_resetCdStrategy", 1),
-            ("_selectTargetTiming", i32::from(skill)),
+            ("_selectTargetTiming", i32::from(skill || at_event)),
             ("_interuptIfTargetDead", 0),
             ("_allowNoTarget", i32::from(skill)),
             ("_alwaysIncludeTarget", 1),
         ])?;
         d.zeroes(&["_cooldown"])?;
-        let attacks = matches!(class, Class::MeleeAttack | Class::RangedAttack);
         // Those of the attack of a skill are read with it.
         if !(attacks && matches!(owner, Owner::Skill | Owner::Cast)) {
             no_active_buffs(d)?;
@@ -499,7 +506,16 @@ impl Basic {
             projectile,
             selector,
             timed,
+            at_event,
         })
+    }
+
+    /// The animation keys that it plays.
+    fn keys(&self) -> impl Iterator<Item = &str> {
+        let play = self.play.as_ref().ok().and_then(Option::as_ref);
+        let play = play.map(|play| [Some(&play.first), play.next.as_ref(), Some(&play.end)]);
+        let keys = play.into_iter().flatten().flatten();
+        keys.chain(self.end.as_ref().ok()).map(String::as_str)
     }
 
     /// What a run with a squad plays.
@@ -544,10 +560,11 @@ fn ranged(
         Owner::Character => {
             let known = &[
                 ("projectile_arrow", DamageType::Physical),
+                ("projectile_chr_toddi", DamageType::Physical),
                 ("projectile_crossbow", DamageType::Physical),
                 ("projectile_magic_ball", DamageType::Arts),
             ];
-            let rule = "require projectile_arrow, projectile_crossbow or projectile_magic_ball";
+            let rule = "require projectile_arrow, projectile_chr_toddi, projectile_crossbow or projectile_magic_ball";
             (known, rule)
         }
         Owner::Skill => {
@@ -733,6 +750,10 @@ impl Slots {
     fn basics(&self) -> impl Iterator<Item = &Basic> {
         let used = [&self.combat, &self.attack].into_iter().flatten();
         used.map(|s| &s.basic)
+    }
+
+    fn keys(&self) -> impl Iterator<Item = &str> {
+        self.basics().flat_map(Basic::keys)
     }
 }
 
@@ -1188,7 +1209,10 @@ impl PrefabData {
         let problem = if silent {
             f.animations.check_idle()
         } else {
-            f.animations.check_replacements(f.basic)
+            // A switch of modes plays one of the next after one of the last.
+            let modes = f.modes[..=mode].iter().flatten();
+            let mixes = f.animations.check_mixes(modes.flat_map(Slots::keys));
+            mixes.and_then(|()| f.animations.check_replacements(f.basic))
         };
         problem.map_err(|(field, rule)| self.reject(key, field, rule))?;
         for used in [&slots.attack, &slots.combat].into_iter().flatten() {
@@ -1249,6 +1273,7 @@ impl PrefabData {
             interrupt_on_detach: basic.interrupt_on_detach,
             end_anim: basic.end.as_ref().is_ok_and(|end| !end.is_empty()),
             escape: basic.escape,
+            at_event: basic.at_event,
         })
     }
 
@@ -1270,6 +1295,13 @@ impl PrefabData {
         let buffs = buffs.into_iter().map(|(hit, ..)| hit).collect();
         let data = self.ability(key, graphic, skill, &attack.basic, scale, &buffs)?;
         self.check_end_key(key, skill, &attack.basic)?;
+        let f = &self.fighters[key];
+        let runs = f.modes.iter().zip(&combat.modes);
+        let runs =
+            runs.filter_map(|(slots, mode)| slots.as_ref().ok().filter(|_| mode.slots.is_ok()));
+        let keys = runs.flat_map(Slots::keys).chain(attack.basic.keys());
+        let mixes = f.animations.check_mixes(keys);
+        mixes.map_err(|(field, rule)| self.reject(key, field, rule))?;
         let ability = AbilityId(combat.abilities.len());
         combat.abilities.push(data);
         Ok(match attack.start {

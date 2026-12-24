@@ -328,7 +328,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **输入投影。** 提取器取 manifest 中被至少一条日志操作引用的成员，保持原阵容顺序；未操作的卡不写头，也不写卡牌行。若其状态在 StartGame 后改变则提取失败。未操作任何卡的对局因此为空阵容。原始信赖点由 queue 的 troop 取，时间来自 manifest 的 word，不能用记录末尾的已执行列表替代。预加载临时单位不投影，已有的开局计数器包含加载时消耗的 UID。
 
-**运行准入。** [squad.rs](../src/stage/squad.rs) 在关卡准入之外核对最多 12 张不同卡、职业分支（centurion、charger、corecaster、fastshot、fearless、guardian、physician、protector）、阶段、等级、潜能（0 至 `maxPotentialLevel`）、模组、已解锁的天赋（见「天赋」；干员和模组的候选合为一份）、默认皮肤和正反两面的本地骨架与 Start 动画。只接受严格递增的正时间戳、地图内坐标、方向 0–3、与位置类型相符的可部署地块。操作码为 SPAWN（0）、WITHDRAW（1）和 SKILL（2），见「时序」和「技能」；只有带手动技能的成员接受 SKILL（自动技能在客户端每次都被拒，2A541AC），被动技能的成员本身就不能加载，见「技能准入」。`skill_level` 是主技能等级与专精等级之和（`0x4238150`），须在 1 至该技能的等级数之间；`skill` 为 −1 时须为 0。所选技能须已解锁：等级不超过 7 时看 `unlockCond`，超过时看 `levelUpCostCond` 中对应的一项，该表为空仍看前者（`0x4429974`）；阶段和等级按先后顺序比较（`0x44289D4`）。未解锁时客户端转换阵容即抛出异常（`0x2BD89CC`、`0x2BD9C40`），这里按 `skill` 拒绝。
+**运行准入。** [squad.rs](../src/stage/squad.rs) 在关卡准入之外核对最多 12 张不同卡、职业分支（centurion、charger、corecaster、fastshot、fearless、guardian、physician、protector、siegesniper）、阶段、等级、潜能（0 至 `maxPotentialLevel`）、模组、已解锁的天赋（见「天赋」；干员和模组的候选合为一份）、默认皮肤和正反两面的本地骨架与 Start 动画。只接受严格递增的正时间戳、地图内坐标、方向 0–3、与位置类型相符的可部署地块。操作码为 SPAWN（0）、WITHDRAW（1）和 SKILL（2），见「时序」和「技能」；只有带手动技能的成员接受 SKILL（自动技能在客户端每次都被拒，2A541AC），被动技能的成员本身就不能加载，见「技能准入」。`skill_level` 是主技能等级与专精等级之和（`0x4238150`），须在 1 至该技能的等级数之间；`skill` 为 −1 时须为 0。所选技能须已解锁：等级不超过 7 时看 `unlockCond`，超过时看 `levelUpCostCond` 中对应的一项，该表为空仍看前者（`0x4429974`）；阶段和等级按先后顺序比较（`0x44289D4`）。未解锁时客户端转换阵容即抛出异常（`0x2BD89CC`、`0x2BD9C40`），这里按 `skill` 拒绝。
 
 **参数来源。** [parameters.rs](../src/stage/parameters.rs) 读取技能等级行、天赋和特性候选、敌人天赋与技能参数，每张黑板各带来源。规则均取自指令：
 
@@ -464,7 +464,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **槽位以外的能力。** 运行不执行 `_generalAbilities`，也不执行根单位的四个 `_search*`、`_closeToBall*` 能力；干员的 `_traitAbility` 见「特性」。装配在 `general` 和 `abilities` 中列出它们，并把所在模式（根单位的则为全部模式）标为 `unsupported`，报出字段、类和组件；运行入口因此拒绝。空引用按客户端跳过（`0x2BCAA20`、`0x2BCADEC`）。根单位的 `_commonAbilities` 只执行一种：干员的 PassiveBuffAbility，增益的模板为 `empty` 且没有属性改变。这些增益和特性的增益是同一列（`Operator::passives`），每次部署依次加上，在天赋的增益和出生面板之后、部署之前（94-p56c 第 4 局 seq 2528627–2528653）；其余照样拒绝。目前准入的敌人没有这类能力；已导出的干员中，`char_281_popka` 有一个符合上述条件的 `_commonAbilities`，`char_4016_kazema` 有两个 AbilitySequenceGroup，因此被拒绝，其余没有。
 
-**尚不能完整运行的干员。** 拒绝不使 `open` 失败。20 名已导出干员中，14 名以每个阶段、技能、技能等级和模组等级都能加载；`char_381_bubble` 和 `char_226_hmau` 在下列情形拒绝，其余情形也能加载（潜能 0 和 5 各逐一加载过一次）；后四名在任何情形都不能加载，表中是精英零、不带技能时的首个原因。常驻测试只固定其中一部分：满级的各技能见 [operators.rs](../tests/stage_cases/operators.rs)，各模组见 [traits.rs](../tests/stage_cases/traits.rs)，技能的字段见 [skills.rs](../tests/stage_cases/skills.rs)。
+**尚不能完整运行的干员。** 拒绝不使 `open` 失败。20 名已导出干员中，14 名以每个阶段、技能、技能等级和模组等级都能加载；`char_381_bubble` 和 `char_226_hmau` 在下列情形拒绝，其余情形也能加载（潜能 0 和 5 各逐一加载过一次）；`char_363_toddi` 在精英零且不带技能时能加载；`char_402_tuye`、`char_4016_kazema` 和 `char_464_cement` 在任何情形都不能加载，表中是精英零、不带技能时的首个原因。常驻测试只固定其中一部分：满级的各技能见 [operators.rs](../tests/stage_cases/operators.rs)，各模组见 [traits.rs](../tests/stage_cases/traits.rs)，技能的字段见 [skills.rs](../tests/stage_cases/skills.rs)。
 
 | 干员 | 情形 | 字段 |
 |---|---|---|
@@ -475,7 +475,8 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | | 模组 `uniequip_002_hmau`，2、3 级 | `phases[i].parts[1].addOrOverrideTalentDataBundle.candidates[j]` 的 `PassiveBuffAbility._buffs[0].blackboard` |
 | | 同一模组，1 至 3 级 | `hmau_equip_1_<级>_p1` 的 `ON_TAKE_DAMAGE[0].$type`，见「天赋部件」；天赋的拒绝在前，所以只有构造数据走到这里 |
 | `char_402_tuye` | 全部 | `_modes[0]._attack._useCachedAtkOnly` |
-| `char_363_toddi`、`char_4016_kazema`、`char_464_cement` | 全部 | `squad[i].profession`：分支 `siegesniper`、`dollkeeper`、`duelist` 未准入 |
+| `char_363_toddi` | 精一起，或带技能 | 精一解锁的天赋：`PassiveBuffAbility._buffs[0].blackboard`。`skchr_toddi_1`：AbilityParallelGroup；`skchr_toddi_2` 按类拒绝 |
+| `char_4016_kazema`、`char_464_cement` | 全部 | `squad[i].profession`：分支 `dollkeeper`、`duelist` 未准入 |
 
 **无法读取的键。** 数据库中四条敌人记录带有不可用的黑板键，装配按位置报错：
 
@@ -551,7 +552,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 阵营 | 普攻的 `_targetSide` 须为 2，治疗的须为 1，见「阵营资格」。 |
 | 行动方式 | `_targetMotion` 为 1 只选地面，3 为全部。干员算地面。 |
 | 优先 | 类为 SecondaryFilterAdvancedSelector 时，`_secondaryFilter` 为 0 则飞行目标优先（2B19C08），为 1 则攻击方式 `applyWay` 含远程（位 1）的敌人优先，后者只准入干员的攻击（2B19B58），治疗的选择器按该字段拒绝。有这样的目标时只在其中选。 |
-| 顺序 | 普攻的 `_postFilter` 为 4，即仇恨从高到低；干员还可为 6（先飞行，再按仇恨，2B05058）或 8（先按当前防御从高到低，再按仇恨，2B04DF8）。6 和 8 的第一项精确比较，仇恨按步长比较，6 为 0.1，8 为 0.001（85EDA84）。干员还可为 0，即先登记的在前（2B03E4C、2B7CBE4）。治疗的须为 3，见「治疗」。 |
+| 顺序 | 普攻的 `_postFilter` 为 4，即仇恨从高到低；干员还可为 6（先飞行，再按仇恨，2B05058）、8（先按当前防御从高到低，再按仇恨，2B04DF8）或 27（先按舍入为整数的重量等级从高到低，再按仇恨，2B08048）。三者的第一项精确比较，仇恨按步长比较，6 为 0.1，8 和 27 为 0.001（85EDA84、2B02188）。干员还可为 0，即先登记的在前（2B03E4C、2B7CBE4）。治疗的须为 3，见「治疗」。 |
 | 数量 | 没有自己 `_selector` 的能力只取一个：`_limitTargetNum` 和 `_maxNum` 都须为 1。有的取 `_maxNum` 个；`_limitTargetNum` 为 0 时取 128 个（2AB6D28–DF4）；`_limitedMaxTargetNumToBlockedCnt` 为 1 时取当前的可阻挡数，至少 1 个，与正在阻挡几个无关（2AC5EC0、2BF911C）。 |
 | 范围 | 选择器同一对象上唯一的范围组件：干员须为 AutoLoadBoxRange，用 `rangeId` 的格子，按部署方向旋转；敌人须为 CircleRange，用 `rangeRadius` 为半径。两者都与目标的圆形碰撞体测试重叠，其余几何条件见下文。 |
 
@@ -625,11 +626,11 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 | 环节 | 规则 |
 |---|---|
-| 选择 | 普攻在施放开始时选定。攻击的 CastSkill 在事件到来时才选（2696368–9C）：开始后进入范围的会被攻击，离开的不会。 |
+| 选择 | 普攻在施放开始时选定。攻击的 CastSkill 在事件到来时才选（2696368–9C）：开始后进入范围的会被攻击，离开的不会。干员的普攻有自己的选择器时，`_selectTargetTiming` 可以为 1：施放仍由触发器找到的目标发起，事件到来时再选一次；发起时的目标只要还活着，就留在名单里，不在其中时顶替最后一个，无论它是否还在范围内（`_alwaysIncludeTarget`，2694688–4824）。因此单目标的这种普攻只在目标死亡后才换人。 |
 | 阻挡者 | BlockedOrAdvancedSelector 先按阻挡列表的次序取被阻挡的敌人，不再查范围和阵营，但跳过无敌的（2ABDF1C、2B2608C）；不足数量时再从范围内按「选敌」的顺序补足，不重复（2AC66A4–6794）。 |
 | 逐个生效 | 按列表次序，每个目标轮到时只查是否仍存活（2693824）。前一个目标死亡不影响后面的；施放中途结束则停止。每个目标记一行 `effect`。 |
 | 每次施放一次的 | 攻击回复的 SP（2692534–90）、冷却、收尾动画和结束回调，与目标数无关。 |
-| 没有目标 | 普攻以原因 3 结束。`_allowNoTarget` 为 1 的照常放完，SP 不退。 |
+| 没有目标 | 普攻以原因 3 结束，冷却清零（2696404、269675C），事件到来时才选的也一样。`_allowNoTarget` 为 1 的照常放完，SP 不退。 |
 | 附带的增益 | 逐个目标先加增益再结算伤害（29EC388、29EC2C8），因此同一击就按降低后的防御计算。投射物在命中时加上，与发射者是否离场无关（29EEDE8）；天赋附加的则随来源离场而失去。 |
 
 依据：94-p56c 第 4 局 F1440 的施放在 F1457 才选目标（seq 2584312–2584350），六个中取五个；第 3 局 F1525 的命中先加 `shotst_s_1`，防御 50 的敌人因此损失 1563368098304 raw（seq 1601986–1602001）；阻挡者取两个目标见 94-p56c 第 1 局 F1800（seq 536954–536979）。无敌的跳过、目标中途死亡、发射者离场后的增益只有静态依据和测试（[target_tests.rs](../src/engine/battle/target_tests.rs)、[targets.rs](../tests/stage_cases/targets.rs)）。
@@ -652,7 +653,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **动画事件。** 动画归单位（`Unit::playing`），监听归能力（`Ability::listening`），两者都不随施放协程结束。
 
-- 动画：施放从头播放所播片段，累计时间越过事件时间时通知一次（27044B8–2704524）。施放结束播放能力的 `_endAnimKey` 时（见「收尾动画」），或状态一改变，就换成下表的动画，同时换掉烘焙事件表（270267C、2704DB8），旧片段的事件不再到来。新片段若有事件，留下的监听会收到它，因此带阵容的运行要求有能力播放片段的模式：表中的键各恰有一行，片段存在且无事件（缺少的 Move 和 Stun 除外），`_mixSettings` 为空（它在两个片段之间插播另一个，26BBA48），否则按键名拒绝。现有可带阵容运行的单位全部满足。
+- 动画：施放从头播放所播片段，累计时间越过事件时间时通知一次（27044B8–2704524）。施放结束播放能力的 `_endAnimKey` 时（见「收尾动画」），或状态一改变，就换成下表的动画，同时换掉烘焙事件表（270267C、2704DB8），旧片段的事件不再到来。新片段若有事件，留下的监听会收到它，因此带阵容的运行要求有能力播放片段的模式：表中的键各恰有一行，片段存在且无事件（缺少的 Move 和 Stun 除外），否则按键名拒绝。`_mixSettings` 的一项在两个片段之间插播另一个，或者对 `illegal` 的一对不播后一个（26BB868）；两者按片段名而不是键比较，`acceptAllSource` 不看前一个。只有这个单位在运行中两个片段都会播放时才拒绝，路径为 `_mixSettings`：算上状态的六个键（Born、Default、Die、Idle、Move、Stun）、这个模式和序号更小的模式的能力所播的键，以及技能攻击所播的键。现有可带阵容运行的单位全部满足。
 
   | 时机 | 播放的键 |
   |---|---|

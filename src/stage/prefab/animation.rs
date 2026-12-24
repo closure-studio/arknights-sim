@@ -10,8 +10,10 @@ pub(super) struct Animations {
     rows: BTreeMap<String, Row>,
     /// By animation name: those of the rows and of the bake and spine records.
     clips: BTreeMap<String, ClipData>,
-    /// Whether an animator has `_mixSettings`, which play another clip between two (26BBA48).
-    mixes: bool,
+    /// `_mixSettings`: the animations, one that runs and the next, between which native plays another
+    /// or, for an illegal pair, after which it does not play the next (26BB964-26BB9B8). `None` is
+    /// any.
+    mixes: Vec<[Option<String>; 2]>,
     /// The faces whose events the bake record must hold; `None` without a record.
     pub(super) faces: Option<&'static [&'static str]>,
     /// The one point of the front, then that of the back.
@@ -47,6 +49,17 @@ fn clips<'a>(file: &'a Path, v: &'a Value) -> impl Iterator<Item = (&'a str, Opt
     })
 }
 
+/// The two pairs of one of the `_mixSettings`. A name that cannot be read stands for any.
+fn pairs(entry: &Slot<'_, '_>) -> [[Option<String>; 2]; 2] {
+    let text = |name| Some(entry.value(name)?.as_str()?.to_owned());
+    let named = entry.flags(&[("acceptAllSource", 0)]).is_ok();
+    [
+        ["sourceAnimName", "targetAnimName"],
+        ["illegalSourceAnimName", "illegalTargetAnimName"],
+    ]
+    .map(|[source, target]| [text(source).filter(|_| named), text(target)])
+}
+
 pub(super) fn valid_start(file: &Path, v: &Value) -> bool {
     let starts = clips(file, v).filter(|&(name, _)| name == "Start");
     let mut starts = starts.map(|(_, time)| time);
@@ -60,7 +73,23 @@ impl ClipData {
     }
 }
 
+/// The keys that the states of a unit play.
+const STATES: [&str; 6] = ["Born", "Default", "Die", "Idle", "Move", "Stun"];
+
 impl Animations {
+    /// A unit that plays `keys` beside those of its states must have no pair of `_mixSettings` among
+    /// them.
+    pub(super) fn check_mixes<'a>(
+        &self,
+        keys: impl Iterator<Item = &'a str>,
+    ) -> std::result::Result<(), Problem> {
+        let name = |key| Some(&self.rows.get(key)?.plays.as_ref()?.0);
+        let played: BTreeSet<_> = keys.chain(STATES).filter_map(name).collect();
+        let plays = |name: &Option<String>| name.as_ref().is_none_or(|n| played.contains(n));
+        let mixed = self.mixes.iter().any(|pair| pair.iter().all(plays));
+        let rule = "require none between two animations that a unit which attacks plays in a run";
+        (!mixed).then_some(()).ok_or(("_mixSettings", rule))
+    }
     /// The clip that the only row of `key` plays, if it is readable, and whether it does so without
     /// loop at speed 1.
     pub(super) fn plays(&self, key: &str) -> Option<(&ClipData, bool)> {
@@ -91,9 +120,6 @@ impl Animations {
     /// - Stun, without which an enemy stops (2B955AC-650) and an operator plays Die (2B74B28-54);
     /// - Die at death (2B930C4, 2B7209C).
     pub(super) fn check_replacements(&self, operator: bool) -> std::result::Result<(), Problem> {
-        if self.mixes {
-            return Err(("_mixSettings", "require none on a unit that attacks"));
-        }
         let optional: &[_] = if operator {
             &["Stun"]
         } else {
@@ -155,8 +181,11 @@ impl Animations {
     }
 
     pub(super) fn animator(&mut self, animator: &Slot<'_, '_>) -> Result<()> {
-        let mixes = animator.value("_mixSettings").and_then(Value::as_array);
-        self.mixes |= mixes.is_none_or(|settings| !settings.is_empty());
+        let settings = animator.get("_mixSettings");
+        match settings.as_ref().map(Slot::elements) {
+            Ok(Ok(settings)) => self.mixes.extend(settings.flat_map(|entry| pairs(&entry))),
+            _ => self.mixes.push([None, None]),
+        }
         for row in animator.get("_animations")?.elements()? {
             let text = |name| -> Result<String> {
                 Ok(row.get(name)?.typed("string")?.string()?.to_owned())

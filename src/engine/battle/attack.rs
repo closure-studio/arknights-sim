@@ -23,8 +23,10 @@ pub(super) enum End {
 pub(super) enum Aim {
     /// AT_BEGINING: those that it was cast on. It is lost without any of them.
     Chosen(Vec<ObjectPtr>),
-    /// BEFORE_SPELL_START: those that this finds when the event comes, if any (`_allowNoTarget`).
-    AtEvent(Selector),
+    /// BEFORE_SPELL_START: those that this finds when the event comes. The one that the cast was made
+    /// on is among them while it is alive (`_alwaysIncludeTarget`), and without any the cast is lost.
+    /// One that was made on no one goes on without any (`_allowNoTarget`).
+    AtEvent(Selector, Option<ObjectPtr>),
 }
 
 fn due(in_frames: &mut u8) -> bool {
@@ -226,8 +228,14 @@ impl BattleController {
             return;
         }
         self.face_target(id, targets[0]);
-        let chosen = targets.iter().map(|&target| ObjectPtr::new(self, target));
-        let aim = Aim::Chosen(chosen.collect());
+        let aim = if self.unit(id).abilities[ability.0].at_event {
+            let (_, trigger) = self.unit(id).attack().expect("it is the attack");
+            let selector = self.unit(id).triggers[trigger.0].selector.clone();
+            Aim::AtEvent(selector, Some(ObjectPtr::new(self, targets[0])))
+        } else {
+            let chosen = targets.iter().map(|&target| ObjectPtr::new(self, target));
+            Aim::Chosen(chosen.collect())
+        };
         self.start_cast(id, ability, aim, first);
         self.record(Event::Cast {
             uid: self.instance_uid(id),
@@ -279,10 +287,18 @@ impl BattleController {
                     let (targets, needed) = match &mut aim {
                         Aim::Chosen(targets) => (std::mem::take(targets), true),
                         // 2696368-9C, before the spell.
-                        Aim::AtEvent(selector) => {
-                            let targets = battle.select(id, selector).into_iter();
+                        Aim::AtEvent(selector, input) => {
+                            let mut targets = battle.select(id, selector);
+                            // It takes the place of the last one (2694688-2694824).
+                            let kept = input.and_then(|input| input.lock(battle));
+                            let kept = kept.filter(|&kept| battle.valid_target(kept));
+                            if let Some(kept) = kept.filter(|kept| !targets.contains(kept)) {
+                                targets.pop();
+                                targets.push(kept);
+                            }
+                            let targets = targets.into_iter();
                             let targets = targets.map(|target| ObjectPtr::new(battle, target));
-                            (targets.collect(), false)
+                            (targets.collect(), input.is_some())
                         }
                     };
                     let lost = !battle.reach(id, ability, &targets) && needed;

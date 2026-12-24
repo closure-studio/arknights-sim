@@ -78,6 +78,9 @@ pub(crate) struct AbilityData {
     pub end_anim: bool,
     /// `_escapeTime`: how long after its cast an operator without a target stays in ATTACK.
     pub escape: Fp,
+    /// `_selectTargetTiming` BEFORE_SPELL_START of a basic attack: it searches again as its event
+    /// comes.
+    pub at_event: bool,
 }
 /// What a cast plays and starts.
 #[derive(Clone)]
@@ -252,6 +255,7 @@ pub(crate) struct Ability {
     pub interrupt_on_detach: bool,
     pub end_anim: bool,
     pub escape: Fp,
+    pub at_event: bool,
     pub cooldown: Fp,
     pub cast: Option<Cast>,
     /// Whether its `_OnReceiveEvent` waits in the unit's `onceEventsMap`. A cast registers it
@@ -302,6 +306,7 @@ impl Ability {
             interrupt_on_detach: data.interrupt_on_detach,
             end_anim: data.end_anim,
             escape: data.escape,
+            at_event: data.at_event,
             cooldown: Fp::from(0),
             cast: None,
             listening: false,
@@ -371,6 +376,8 @@ pub(crate) enum Order {
     FlyerThenHatred,
     /// The highest defence, then the highest hatred (2B04DF8).
     DefenceThenHatred,
+    /// The highest mass level, then the highest hatred (2B08048).
+    MassThenHatred,
     /// The lowest share of its HP, and no one at full HP.
     LowestHpRatio,
     /// DEFAULT: the one that was made first (2B03E4C), which is the order of the UIDs.
@@ -381,7 +388,9 @@ impl Order {
     pub fn gap(self) -> Fp {
         match self {
             Self::Hatred | Self::FlyerThenHatred => Fp::from_float(0.1),
-            Self::DefenceThenHatred | Self::LowestHpRatio | Self::Oldest => Fp::EN3,
+            Self::DefenceThenHatred | Self::MassThenHatred | Self::LowestHpRatio | Self::Oldest => {
+                Fp::EN3
+            }
         }
     }
 }

@@ -172,7 +172,7 @@ impl BattleController {
         match strike {
             Some((ability, selector)) => {
                 let own = || Aim::Chosen(vec![ObjectPtr::new(self, id)]);
-                let aim = selector.map_or_else(own, Aim::AtEvent);
+                let aim = selector.map_or_else(own, |by| Aim::AtEvent(by, None));
                 self.start_cast(id, ability, aim, false);
             }
             None => self.start_buff_cast(id),

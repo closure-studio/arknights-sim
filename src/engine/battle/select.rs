@@ -99,13 +99,17 @@ impl BattleController {
         match order {
             Order::FlyerThenHatred => Fp::from(i32::from(self.on_ground(id))),
             Order::DefenceThenHatred => -Fp::from_raw(self.unit(id).panel.0[Panel::DEF]),
+            Order::MassThenHatred => -Fp::from(self.unit(id).mass_level()),
             Order::Hatred | Order::LowestHpRatio | Order::Oldest => Fp::from(0),
         }
     }
     /// `None` for a unit that the order leaves out.
     fn weight(&self, id: InstanceId, order: Order) -> Option<Fp> {
         Some(match order {
-            Order::Hatred | Order::FlyerThenHatred | Order::DefenceThenHatred => {
+            Order::Hatred
+            | Order::FlyerThenHatred
+            | Order::DefenceThenHatred
+            | Order::MassThenHatred => {
                 // 2B04AC4-AE8.
                 if self.is_enemy(id) {
                     let game = self.game().expect("units exist only in a game");

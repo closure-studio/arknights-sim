@@ -547,6 +547,119 @@ fn a_search_leaves_out_who_is_invincible_and_a_heal_who_is_heal_free() {
     assert_eq!(pick(Flag::Invincible, &[decoy, enemy]), None);
 }
 
+/// A siegesniper beside the route of both enemies, who survive her shots.
+fn siege() -> (BattleController, InstanceId, [InstanceId; 2]) {
+    let mut run = load(
+        &[("char_363_toddi", RANGED_TILE)],
+        &[(1, 0, 1)],
+        BattleSide::Enemy,
+    );
+    for spec in &mut run.enemies {
+        spec.panel.0[Panel::HP] = Fp::from(100_000).raw_value();
+    }
+    for (data, _) in run.stage.enemies.values_mut() {
+        data.move_speed = 0.25;
+    }
+    let mut battle = start(run);
+    advance_until(&mut battle, |b| find(b, ENEMY).is_some());
+    let operator = battle.game().unwrap().deployed().next().unwrap();
+    let enemies = [DECOY, ENEMY].map(|key| find(&battle, key).unwrap());
+    (battle, operator, enemies)
+}
+
+fn set_mass(battle: &mut BattleController, id: InstanceId, mass: f32) {
+    battle.unit_mut(id).panel.0[Panel::MASS_LEVEL] = Fp::from_float(mass).raw_value();
+}
+
+/// _Filter_MassDes 2B08048: by the rounded mass level, then by hatred.
+#[test]
+fn a_siegesniper_takes_the_heaviest_and_of_equal_ones_the_most_hated() {
+    let (mut b, operator, [decoy, enemy]) = siege();
+    let mut selector = b.unit(operator).triggers[0].selector.clone();
+    selector.reach = Reach::Circle(100.);
+    // The decoy has the higher taunt.
+    for (masses, expected) in [
+        ([0., 0.], decoy),
+        ([0., 1.], enemy),
+        ([3., 1.], decoy),
+        // GetValueRoundToInt 2700408 makes both 1, and of 1.4 and 1.6 only the second 2.
+        ([0.75, 1.25], decoy),
+        ([1.4, 1.6], enemy),
+    ] {
+        for (id, mass) in [decoy, enemy].into_iter().zip(masses) {
+            set_mass(&mut b, id, mass);
+        }
+        assert_eq!(one(&b, operator, &selector), Some(expected), "{masses:?}");
+    }
+    set_mass(&mut b, decoy, 2.);
+    set_taunt(&mut b, enemy, 2);
+    assert_eq!(one(&b, operator, &selector), Some(enemy));
+}
+
+/// UpdateTargets 2693B44 at the event of a basic attack with `_selectTargetTiming` 1: the target of
+/// the cast takes the place of what the search finds while it is alive.
+#[test]
+fn a_late_attack_keeps_its_living_target_and_chooses_again_without_it() {
+    let (mut base, operator, [decoy, enemy]) = siege();
+    for id in [decoy, enemy] {
+        set_mass(&mut base, id, 1.);
+    }
+    let source = base.instance_uid(operator);
+    let casts = |b: &BattleController| targets(b, source).len();
+    // Its first cast after both are in the range.
+    let selector = base.unit(operator).triggers[0].selector.clone();
+    advance_until(&mut base, |b| {
+        [decoy, enemy]
+            .iter()
+            .all(|&id| b.reaches(operator, &selector.reach, id))
+    });
+    let before = casts(&base);
+    advance_until(&mut base, |b| casts(b) > before);
+    let chosen = [decoy, enemy].map(|id| base.instance_uid(id));
+    assert_eq!(targets(&base, source).last(), Some(&chosen[0]));
+    let ability = base.unit(operator).slots().attack.unwrap().0;
+    // What the cast reaches, how it ends, and what is left of its cooldown then.
+    let cast = |mut b: BattleController| {
+        let from = b.trace().unwrap().len();
+        let ends = |b: &BattleController| {
+            let mut events = b.trace().unwrap()[from..].iter().map(|r| &r.event);
+            events.find_map(|e| match e {
+                Event::CastEnd {
+                    uid, reason, after, ..
+                } if *uid == source => Some((*reason, *after)),
+                _ => None,
+            })
+        };
+        advance_until(&mut b, |b| ends(b).is_some());
+        assert!(b.unit(operator).abilities[ability.0].cast.is_none());
+        let reached = events(&b).skip(from).filter_map(|e| match e {
+            Event::Effect { uid, target } if *uid == source => Some(*target),
+            _ => None,
+        });
+        (reached.collect::<Vec<_>>(), ends(&b).unwrap())
+    };
+    let (reached, end) = cast(base.clone());
+    assert_eq!((reached, end.0), (vec![chosen[0]], 0));
+    // The other one would come first now.
+    let mut heavier = base.clone();
+    set_mass(&mut heavier, enemy, 5.);
+    assert_eq!(cast(heavier).0, [chosen[0]]);
+    // It is no target of the search any more, but alive.
+    let mut hidden = base.clone();
+    hidden
+        .add_buff(decoy, None, flagged("hidden", Flag::Invincible))
+        .unwrap();
+    assert_eq!(cast(hidden.clone()).0, [chosen[0]]);
+    // It is dead.
+    let mut dead = base.clone();
+    dead.finish_me(decoy, Reason::Death);
+    assert_eq!(cast(dead.clone()), (vec![chosen[1]], end));
+    // With no one else the cast is lost (2694854-68, 269675C), and the next can follow at once.
+    dead.add_buff(enemy, None, flagged("hidden", Flag::Invincible))
+        .unwrap();
+    assert_eq!(cast(dead), (vec![], (3, 0)));
+}
+
 #[test]
 fn hatred_decides_with_the_native_weights() {
     let (mut b, [first, second], [decoy, enemy]) = four();

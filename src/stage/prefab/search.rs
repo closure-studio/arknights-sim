@@ -68,9 +68,10 @@ pub(super) fn rules(
             Some(0) if character => Order::Oldest,
             Some(6) if character => Order::FlyerThenHatred,
             Some(8) if character => Order::DefenceThenHatred,
+            Some(27) if character => Order::MassThenHatred,
             Some(4) => Order::Hatred,
             _ => {
-                let rule = "require hatred (4), or on an operator the oldest (0), flyers (6) or DEF (8) first";
+                let rule = "require hatred (4), or on an operator the oldest (0), flyers (6), DEF (8) or mass (27) first";
                 return Err(("_postFilter", rule));
             }
         };

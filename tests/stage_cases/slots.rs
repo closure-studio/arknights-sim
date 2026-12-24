@@ -1346,18 +1346,57 @@ fn a_clip_that_replaces_an_attack_must_not_have_events() {
         }
         assert_eq!(error("_endAnimKey", json!("")), None);
     }
+}
 
-    // A clip of `_mixSettings` plays before the one of the new state.
-    let mut r = record("enemy", NCBOW);
-    let mut objects = r.as_array_mut().unwrap().iter_mut();
-    let animator = objects.find(|o| o[1] == ANIMATOR).unwrap();
-    *field(animator, "_mixSettings") = json!([["Attack", "Move", "Combat", "", "", 0]]);
-    let (_export, data) = edited(&[NCBOW], "enemy", NCBOW, &r);
-    let error = rejection(&data, NCBOW).unwrap();
-    assert!(
-        error.contains(&format!("{NCBOW}._mixSettings: require none")),
-        "{error}"
-    );
+/// TryApplyCustomMixAnimSettings 26BB868: a third animation comes between the one that runs and the next
+/// (26BB964-BA48), or the next does not come at all (26BB994-BB08).
+#[test]
+fn a_mixed_pair_of_animations_is_refused_only_if_the_unit_plays_both() {
+    let refused = |data: &PrefabData, error: Option<String>, key: &str| {
+        let expected = format!("{key}._mixSettings: require none between two");
+        let error = error.inspect(|e| assert!(e.contains(&expected), "{e}"));
+        error.is_some() && data.modes(key).is_ok()
+    };
+    for (pair, expected) in [
+        (json!(["Attack", "Move_Loop", "Default", "", "", 0]), true),
+        (json!(["Move_Loop", "Combat", "Default", "", "", 0]), true),
+        // The names count, not the keys.
+        (json!(["Attack", "Move", "Default", "", "", 0]), false),
+        // No state and no ability plays it.
+        (json!(["Skill", "Move_Loop", "Default", "", "", 0]), false),
+        (json!(["Attack", "Skill", "Default", "", "", 0]), false),
+        // `acceptAllSource`.
+        (json!(["Skill", "Move_Loop", "Default", "", "", 1]), true),
+        (json!(["Attack", "Skill", "Default", "", "", 1]), false),
+        (json!(["", "", "", "Attack", "Move_Loop", 0]), true),
+        (json!(["", "", "", "Skill", "Move_Loop", 0]), false),
+        (json!(["", "", "", "Skill", "Move_Loop", 1]), true),
+    ] {
+        let mut r = record("enemy", NCBOW);
+        let mut objects = r.as_array_mut().unwrap().iter_mut();
+        let animator = objects.find(|o| o[1] == ANIMATOR).unwrap();
+        *field(animator, "_mixSettings") = json!([pair]);
+        let (_export, data) = edited(&[NCBOW], "enemy", NCBOW, &r);
+        assert_eq!(
+            refused(&data, rejection(&data, NCBOW), NCBOW),
+            expected,
+            "{pair}"
+        );
+    }
+    // Only the second mode plays Skill, right after what the first has played.
+    let skin = format!("{SPOT}_defaultskin");
+    let squad = input(&[(SPOT, 1, (1, 1), 2)]).squad;
+    for (source, expected) in [("Attack", [false, true]), ("Other", [false, false])] {
+        let mut r = record("skin", &skin);
+        let mut objects = r.as_array_mut().unwrap().iter_mut();
+        let class = "Torappu.Battle.CharacterAnimator";
+        let animator = objects.find(|o| o[1] == class).unwrap();
+        *field(animator, "_mixSettings") = json!([[source, "Skill", "Default", "", "", 0]]);
+        let (_export, data) = edited(&[NCBOW], "skin", &skin, &r);
+        let why = |mode| unsupported(&data, UnitRef::Member(&squad[0]), mode);
+        let found = [0, 1].map(|mode| refused(&data, why(mode), SPOT));
+        assert_eq!(found, expected, "{source}");
+    }
 }
 
 #[test]
