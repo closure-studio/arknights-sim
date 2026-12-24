@@ -278,14 +278,11 @@ fn a_global_aura_reaches_everyone_with_its_tag_as_long_as_its_operator_stays() {
     );
 }
 
-/// The validator passes over a free target (2B2565C), and nothing asks again later.
+/// For a target of its own side the validator skips isTargetFree (2B25650).
 #[test]
-fn a_global_aura_passes_over_a_free_target_for_good() {
-    let mut b = start(
-        &FIXTURE,
-        &squad(&[(RANG, 1, (4, 7), 3), (SPECTER, 10, (3, 5), 1)], 3),
-        &PREFABS,
-    );
+fn a_global_aura_reaches_an_invincible_ally() {
+    let units = [(RANG, 1, (4, 7), 3), (SPECTER, 10, (3, 5), 1)];
+    let mut b = start(&FIXTURE, &squad(&units, 3), &PREFABS);
     replay::advance_to(&mut b, 5);
     let rangers = b.operators().next().unwrap().0;
     let free = Buff {
@@ -294,16 +291,65 @@ fn a_global_aura_passes_over_a_free_target_for_good() {
         modifiers: Vec::new(),
         flags: vec![Flag::Invincible],
     };
-    let free = b.add_buff(rangers, None, free).unwrap();
+    b.add_buff(rangers, Some(rangers), free).unwrap();
     replay::advance_to(&mut b, 12);
-    assert!(b.remove_buff(free));
-    replay::advance_to(&mut b, 60);
-    let mut keys = b.trace().unwrap().iter().filter_map(|r| match &r.event {
-        Event::BuffOn { uid, key, .. } if key == AURA => Some(*uid),
-        _ => None,
-    });
-    let specter = cards(&b)[1].0;
-    assert_eq!((keys.next(), keys.next()), (Some(specter), None));
+    let expected = [
+        (5, "free on 1 by 1".into()),
+        (10, format!("{AURA} on 1 by 2")),
+        (10, "ghost_t_1 on 2 by 2".into()),
+        (10, format!("{AURA} on 2 by 2")),
+        (10, format!("{TRAIT} on 2 by 2")),
+    ];
+    assert_eq!(story(&b), expected);
+}
+
+/// The detached ability no longer listens (307DE98-EA8), though the dead one is still an object.
+#[test]
+fn a_dead_operator_gives_its_global_aura_to_no_one() {
+    let mut cut = FIXTURE.clone();
+    tough(&mut cut);
+    for enemy in cut[DB]["enemies"].as_array_mut().unwrap() {
+        let data = &mut enemy["value"][0]["enemyData"];
+        data["attributes"]["atk"]["m_value"] = json!(10_000);
+    }
+    let fallen = |b: &BattleController| {
+        let mut rows = b.trace().unwrap().iter();
+        let row = rows.find(|r| matches!(r.event, Event::CharFinish { .. }));
+        row.map(|r| r.frame)
+    };
+    let specter = (SPECTER, 1, (3, 5), 1);
+    let mut b = start(&cut, &squad(&[specter], 3), &PREFABS);
+    replay::advance_to(&mut b, 400);
+    let dead = fallen(&b).unwrap();
+    let units = [specter, (RANG, dead + 1, (4, 7), 3)];
+    let mut b = start(&cut, &squad(&units, 3), &PREFABS);
+    replay::advance_to(&mut b, dead + 35);
+    assert_eq!((fallen(&b), b.operators().count()), (Some(dead), 1));
+    let given = story(&b).into_iter().filter(|(frame, _)| *frame > dead);
+    assert_eq!(given.collect::<Vec<_>>(), []);
+}
+
+/// Each ability knows alone whom it has entered (AuraAbility +188, GlobalAuraAbility 307F3DC).
+#[test]
+fn a_global_aura_leaves_the_entries_of_the_aura_of_its_operator_alone() {
+    let (cut, _export, prefabs) = borrowed(1.05);
+    let mut input = input(&[(RANG, 1, (4, 5), 3), (CROISSANT, 2, (3, 5), 1)]);
+    borrow_part(&mut input.squad[1]);
+    let mut b = start(&cut, &input, &prefabs);
+    replay::advance_to(&mut b, 5);
+    let croissant = b.operators().nth(1).unwrap().0;
+    assert_eq!(b.switch_mode(croissant, 1).ok(), Some(true));
+    replay::advance_to(&mut b, 8);
+    let mut given = story(&b);
+    given.retain(|(_, s)| s.ends_with(" on 1 by 2"));
+    let local = "moeshd_t_1[aura] on 1 by 2";
+    let expected = [
+        (2, format!("{AURA} on 1 by 2")),
+        (2, local.into()),
+        (5, format!("no {local}")),
+        (6, local.into()),
+    ];
+    assert_eq!(given, expected);
 }
 
 /// Shots of Rangers and strikes and the skill of Croissant, who has the tag here.

@@ -424,7 +424,7 @@ fn a_key_that_the_skill_uses_is_refused() {
     let count = b.trace().unwrap().len();
     let error = b.add_buff(id, None, buff("spot_s_1", &[])).unwrap_err();
     assert_eq!(error.field, "key");
-    assert!(error.rule.contains("the skill of the target"), "{error}");
+    assert!(error.rule.contains("the squad gives"), "{error}");
     assert_eq!(b.trace().unwrap().len(), count);
 }
 

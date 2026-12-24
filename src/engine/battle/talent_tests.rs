@@ -4,7 +4,7 @@ use super::side_tests::{DATA, advance_until, start};
 use super::*;
 use crate::engine::{Buff, Flag, InstanceId, TickEvent};
 use crate::entity::{DamageType, Effect};
-use crate::stage::{GridPosition, Input, Member, Operation, Passive};
+use crate::stage::{GridPosition, Input, Member, Module, Operation, Passive};
 use crate::trace::Event;
 use std::collections::BTreeSet;
 
@@ -396,6 +396,122 @@ fn an_aura_needs_two_living_operators() {
         }
         let on = |r: &&Record| r.frame == 690 && matches!(r.event, Event::BuffOn { .. });
         assert_eq!(b.trace().unwrap().iter().filter(on).count(), entered);
+    }
+}
+
+/// Croissant at F700 with Rangers, whom her aura has entered.
+fn neighbours() -> (BattleController, InstanceId, InstanceId) {
+    let mut input = input(&[("char_201_moeshd", 330, (3, 5), 3), (RANG, 690, (4, 5), 2)]);
+    input.squad[0].phase = 1;
+    let (data, prefabs) = &*DATA;
+    let mut b = start(Run::load(data, "main_01-01", prefabs, &input).unwrap());
+    advance_until(&mut b, |b| b.fixed_frame_cnt() == 700);
+    let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();
+    (b, ids[0], ids[1])
+}
+
+/// The keys of the buffs that `act` starts, with their UIDs.
+fn started(
+    b: &mut BattleController,
+    act: impl FnOnce(&mut BattleController),
+) -> Vec<(u32, String)> {
+    let from = b.trace().unwrap().len();
+    act(b);
+    let rows = b.trace().unwrap()[from..].iter();
+    let rows = rows.filter_map(|r| match &r.event {
+        Event::BuffOn { buff, key, .. } => Some((*buff, key.clone())),
+        _ => None,
+    });
+    rows.collect()
+}
+
+/// It knows whom it has entered by the allocation (7F997A4), so another in the same place is new.
+#[test]
+fn an_aura_enters_another_unit_in_the_place_of_one_that_has_left() {
+    let (mut b, _, rangers) = neighbours();
+    let mut next = b.character(rangers).clone();
+    next.unit.clear_buffs();
+    b.finish_me(rangers, Reason::Withdraw);
+    assert_eq!(b.allocate(PlayerSide::Default, Some(rangers)), rangers);
+    b.born_character(rangers, next);
+    let started = started(&mut b, |b| run_for(b, 1));
+    assert_eq!(started, [(3, "moeshd_t_1[aura]".into())]);
+}
+
+/// Equal sides skip isTargetFree (2B25650).
+#[test]
+fn an_aura_enters_an_invincible_ally() {
+    let (mut b, croissant, rangers) = neighbours();
+    b.add_buff(rangers, None, flagged("free", Flag::Invincible))
+        .unwrap();
+    b.switch_mode(croissant, 1).unwrap();
+    let started = started(&mut b, |b| run_for(b, 1));
+    assert_eq!(started, [(5, "moeshd_t_1[aura]".into())]);
+}
+
+/// NewBuff finishes the others (274D540) before it allocates the buff (274D5F4-608), so the talents
+/// of the mode that comes back have the lower UIDs.
+#[test]
+fn the_finish_before_a_new_buff_numbers_its_buffs_first() {
+    let (mut b, croissant, _) = neighbours();
+    let mode = buff("mode", &[]);
+    b.start_buff(croissant, None, mode, Some(Effect::Mode(1)));
+    assert!(b.remove_buff_by_key(croissant, "mode"));
+    let started = started(&mut b, |b| {
+        b.add_buff(croissant, None, buff("probe", &[])).unwrap();
+    });
+    let keys = [(5, "moeshd_t_1[self]".into()), (6, "probe".into())];
+    assert_eq!(started, keys);
+}
+
+/// The buffs of the talents of a mode come by NewBuff too.
+#[test]
+fn a_talent_of_the_new_mode_finishes_the_ended_buffs() {
+    let (mut b, croissant, _) = neighbours();
+    let ended = b.add_buff(croissant, None, buff("ended", &[])).unwrap();
+    assert!(b.remove_buff(ended));
+    assert!(b.switch_mode(croissant, 1).unwrap());
+    assert!(b.unit_mut(croissant).buffs.finish().is_empty());
+}
+
+/// What the squad can still give to such a unit is refused before it comes: natively the priority
+/// decides which of a group acts, not the order.
+#[test]
+fn a_key_that_the_squad_can_give_to_the_unit_is_refused() {
+    let units = [
+        ("char_201_moeshd", 1, (3, 5), 3),
+        (SPOT, 2, (3, 6), 3),
+        ("char_143_ghost", 3, (3, 4), 3),
+        (BUBBLE, 4, (3, 3), 3),
+    ];
+    let mut input = input(&units);
+    for member in &mut input.squad {
+        member.phase = 1;
+    }
+    let specter = &mut input.squad[2];
+    (specter.phase, specter.level) = (2, 50);
+    let id = "uniequip_002_ghost".into();
+    specter.module = Some(Module { id, level: 3 });
+    let (data, prefabs) = &*DATA;
+    let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
+    run.initial = run.cap;
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.enemies().count() > 0);
+    let enemy = b.enemies().next().unwrap().0;
+    let croissant = b.operators().next().unwrap().0;
+    let refused = |key: &str| {
+        [croissant, enemy].map(|id| b.clone().add_buff(id, None, buff(key, &[])).is_err())
+    };
+    for (key, expected) in [
+        ("moeshd_t_1[self]", [true, false]),
+        ("moeshd_t_1[aura]", [false, false]),
+        ("spot_t_1", [true, false]),
+        ("ghost_t_1", [false, false]),
+        ("ghost_t_2[e_002]", [true, false]),
+        ("bubble_t_1[atk_down]", [false, true]),
+        ("probe", [false, false]),
+    ] {
+        assert_eq!(refused(key), expected, "{key}");
     }
 }
 

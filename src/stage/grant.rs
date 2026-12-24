@@ -79,17 +79,17 @@ impl Grant {
     }
 }
 
-/// Every buff that a squad can give.
+/// Every buff that a squad can give, with the card of the operator that does.
 #[derive(Default)]
-pub(super) struct Grants<'a>(Vec<(&'a Member, Grant)>);
+pub(super) struct Grants(Vec<(u32, Grant)>);
 
-impl<'a> Grants<'a> {
+impl Grants {
     /// Adds those of `m`. A run executes a group only as long as its first buff is the one that acts,
     /// so all with one key that can meet on a unit must have one priority.
-    pub fn add(&mut self, m: &'a Member, grants: Vec<Grant>, file: &Path) -> Result<()> {
+    pub fn add(&mut self, m: &Member, grants: Vec<Grant>, file: &Path) -> Result<()> {
         for grant in grants {
-            let meets = |(other, known): &&(&Member, Grant)| {
-                let same = other.card == m.card;
+            let meets = |(other, known): &&(u32, Grant)| {
+                let same = *other == m.card;
                 known.key == grant.key
                     && match (known.holder, grant.holder) {
                         (Holder::Enemies, holder) | (holder, Holder::Enemies) => {
@@ -107,7 +107,7 @@ impl<'a> Grants<'a> {
                     }
                     (Rank::Grouped(_), Rank::Grouped(_))
                         if known.independent != grant.independent
-                            || known.independent && other.card != m.card =>
+                            || known.independent && *other != m.card =>
                     {
                         "require one value of independentCharacterSource and, if it is 1, one source"
                     }
@@ -116,12 +116,25 @@ impl<'a> Grants<'a> {
                     }
                     _ => continue,
                 };
-                let beside = format!("squad[{}].{}", other.card, known.source);
+                let beside = format!("squad[{other}].{}", known.source);
                 let field = format!("{} beside {beside} buff {}", grant.source, grant.key);
                 return Err(m.reject(file, &field, rule));
             }
-            self.0.push((m, grant));
+            self.0.push((m.card, grant));
         }
         Ok(())
+    }
+
+    /// Whether the operator with `card`, or an enemy if it is `None`, can get a buff with `key`.
+    pub fn gives(&self, card: Option<u32>, key: &str) -> bool {
+        self.0.iter().any(|(source, grant)| {
+            grant.key == key
+                && match (grant.holder, card) {
+                    (Holder::Enemies, card) => card.is_none(),
+                    (Holder::Own, card) => card == Some(*source),
+                    (Holder::Others, card) => card.is_some_and(|card| card != *source),
+                    (Holder::Healed | Holder::Tagged, card) => card.is_some(),
+                }
+        })
     }
 }

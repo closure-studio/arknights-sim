@@ -1,6 +1,6 @@
 use super::BattleController;
-use crate::engine::{Buff, Flag, Fp, InstanceId, Panel};
-use crate::entity::{Casting, DamageType, Effect, Endure, Finished, Reach, Unit};
+use crate::engine::{Buff, Fp, InstanceId, ObjectPtr, Panel};
+use crate::entity::{Cancel, Effect, Endure, Finished, Reach, Unit};
 use crate::stage::{ActiveTalent, Among, Aura, Passive, Run};
 use crate::trace::{Event, token};
 use std::fmt;
@@ -46,8 +46,8 @@ impl BattleController {
     /// # Errors
     ///
     /// Nothing changes if
-    /// - the key is not one word, or `target` has a buff with that key or a skill that gives one:
-    ///   how native buffs of one key stack depends on their type;
+    /// - the key is not one word, or `target` has a buff with that key, or the squad can give it to
+    ///   such a unit: how native buffs of one key stack depends on their type and priority;
     /// - the lifetime is below 42950 raw, which native takes for zero (273E870);
     /// - it changes the attack speed or the base attack time of a unit whose attack has an end
     ///   animation, which could then start before the event of the attack.
@@ -64,16 +64,15 @@ impl BattleController {
     ) -> Result<BuffId, BuffError> {
         self.require_on_field("add_buff", target);
         let unit = self.unit(target);
-        let skill = (!self.is_enemy(target)).then(|| self.character(target).skill.as_ref());
+        let run = &self.game().expect("a unit is in a game").run;
+        let member =
+            (!self.is_enemy(target)).then(|| &run.squad[self.character(target).card].member);
         let refusal = if token(&buff.key).is_none() {
             Some(("key", "require one word without control characters"))
         } else if unit.buffs.iter().any(|b| b.key == buff.key) {
             Some(("key", "require a key that no buff of the target has"))
-        } else if skill
-            .flatten()
-            .is_some_and(|s| matches!(&s.cast, Casting::Buff(cast) if cast.uses(&buff.key)))
-        {
-            Some(("key", "require another key than the skill of the target"))
+        } else if run.gives(member.map(|m| m.card), &buff.key) {
+            Some(("key", "require a key that the squad gives to no such unit"))
         } else if buff.is_over() {
             Some(("lifetime", "require at least 42950 raw (10 us), or none"))
         } else if buff.changes_attack_time() && unit.has_end_animation() {
@@ -106,8 +105,9 @@ impl BattleController {
         id: InstanceId,
         unit: &mut Unit,
         talents: &[ActiveTalent],
-    ) -> Vec<(usize, BuffId)> {
+    ) -> Vec<(usize, ObjectPtr, BuffId)> {
         let mut granted = Vec::new();
+        let own = ObjectPtr::new(self, id);
         for (index, talent) in talents.iter().enumerate() {
             if talent.mode.is_some_and(|mode| mode != unit.mode) {
                 continue;
@@ -115,7 +115,7 @@ impl BattleController {
             for passive in &talent.passives {
                 let uid = self.attach(id, unit, passive);
                 if talent.mode.is_some() {
-                    granted.push((index, BuffId { target: id, uid }));
+                    granted.push((index, own, BuffId { target: id, uid }));
                 }
             }
             let Some((aura, tags)) = talent.global_aura() else {
@@ -125,9 +125,10 @@ impl BattleController {
             let ids = self.units().map(|(id, _)| id);
             let targets: Vec<_> = ids.filter(|&id| self.tagged(&run, id, tags)).collect();
             for target in targets {
+                let entered = ObjectPtr::new(self, target);
                 for passive in &aura.buffs {
                     let uid = self.new_buff(target, Some(id), passive.clone());
-                    granted.push((index, BuffId { target, uid }));
+                    granted.push((index, entered, BuffId { target, uid }));
                 }
             }
         }
@@ -135,13 +136,14 @@ impl BattleController {
     }
 
     /// ON_UNIT_BORN for the operator `id`, for which every global aura on the field listens, its own
-    /// too (307F804). It comes before the common abilities and the trait (94-p56c #1050670-79). None
-    /// asks again later: `_forceTick` is off, and the ticker runs only online (3080350).
+    /// too (307F804). That of an operator that has died no longer does (307DE98-EA8). It comes before
+    /// the common abilities and the trait (94-p56c #1050670-79). None asks again later: `_forceTick`
+    /// is off, and the ticker runs only online (3080350).
     pub(super) fn reach_born(&mut self, id: InstanceId) {
         let run = Arc::clone(&self.running_game().run);
         let owners: Vec<_> = self.units().map(|(id, _)| id).collect();
         for owner in owners {
-            if self.is_enemy(owner) {
+            if self.is_enemy(owner) || !self.on_field(owner) {
                 continue;
             }
             let talents = &run.squad[self.character(owner).card].talents;
@@ -156,10 +158,11 @@ impl BattleController {
         }
     }
 
-    /// GlobalAuraAbility.VerityTarget 307F5E4 with a FilterGroupTagTargetValidator 2B4E5F0. That
-    /// passes over a free target (2B2565C).
+    /// GlobalAuraAbility.VerityTarget 307F5E4 with a FilterGroupTagTargetValidator 2B4E5F0. For a
+    /// target of its own side that skips isTargetFree (2B25650), and no flag that a run knows makes
+    /// an ally free (2B2573C).
     fn tagged(&self, run: &Run, id: InstanceId, tags: &[String]) -> bool {
-        if self.is_enemy(id) || !self.valid_target(id) || self.unit(id).has(Flag::Invincible) {
+        if self.is_enemy(id) || !self.valid_target(id) {
             return false;
         }
         let operator = &run.squad[self.character(id).card];
@@ -185,10 +188,12 @@ impl BattleController {
         let talents = run.squad[self.character(id).card].talents.iter();
         for (index, talent) in talents.enumerate().filter(|(_, t)| t.mode == Some(mode)) {
             for passive in &talent.passives {
-                let uid = self.next_buff();
+                let uid = self.make_buff(id);
+                let own = ObjectPtr::new(self, id);
                 let operator = self.character_mut(id);
                 operator.unit.mount(uid, passive.clone());
-                operator.granted.push((index, BuffId { target: id, uid }));
+                let granted = (index, own, BuffId { target: id, uid });
+                operator.granted.push(granted);
                 self.record_buff_on(id, uid, Some(id), passive.buff.key.clone());
             }
         }
@@ -207,10 +212,10 @@ impl BattleController {
         let talents = &run.squad[operator.card].talents;
         let granted = std::mem::take(&mut operator.granted).into_iter();
         let (mut granted, kept): (Vec<_>, _) =
-            granted.partition(|&(talent, _)| talents[talent].mode.is_some() == modal);
+            granted.partition(|&(talent, ..)| talents[talent].mode.is_some() == modal);
         operator.granted = kept;
-        granted.sort_by_key(|&(talent, _)| talent);
-        for (_, buff) in granted {
+        granted.sort_by_key(|&(talent, ..)| talent);
+        for (.., buff) in granted {
             self.remove_buff(buff);
         }
     }
@@ -237,7 +242,8 @@ impl BattleController {
         let owners: Vec<_> = self.units().filter_map(aura).collect();
         for (owner, talent, aura, reach) in owners {
             let ids = self.units().map(|(id, _)| id);
-            let entered: Vec<_> = ids.filter(|&id| self.enters(owner, reach, id)).collect();
+            let enters = |&id: &_| self.enters(owner, talent, reach, id);
+            let entered: Vec<_> = ids.filter(enters).collect();
             for target in entered {
                 self.trig_or_queue_fixed_entity_event(target, |battle, target| {
                     battle.grant(owner, talent, aura, target);
@@ -246,22 +252,28 @@ impl BattleController {
         }
     }
 
-    fn enters(&self, owner: InstanceId, reach: &Reach, target: InstanceId) -> bool {
+    /// The validator 3071588 lets a free ally pass, as in [`Self::tagged`]. What has entered is known
+    /// to the ability alone, and by its allocation (30715B4-162C).
+    fn enters(&self, owner: InstanceId, talent: usize, reach: &Reach, target: InstanceId) -> bool {
         let mut granted = self.character(owner).granted.iter();
+        let entered = |&(by, unit, _): &(usize, ObjectPtr, BuffId)| {
+            by == talent && unit.lock(self) == Some(target)
+        };
         target != owner
             && !self.is_enemy(target)
             && self.valid_target(owner)
             && self.valid_target(target)
-            && !granted.any(|(_, buff)| buff.target == target)
+            && !granted.any(entered)
             && self.reaches(owner, reach, target)
     }
 
     /// AuraAbility.DealTargetTouched 3070E9C, GlobalAuraAbility.DealTarget 307F2A8.
     fn grant(&mut self, owner: InstanceId, talent: usize, aura: &Aura, target: InstanceId) {
+        let entered = ObjectPtr::new(self, target);
         for passive in &aura.buffs {
             let uid = self.new_buff(target, Some(owner), passive.clone());
             let granted = &mut self.character_mut(owner).granted;
-            granted.push((talent, BuffId { target, uid }));
+            granted.push((talent, entered, BuffId { target, uid }));
         }
     }
 
@@ -287,9 +299,16 @@ impl BattleController {
     /// BuffContainer.OnPostTrySetHpZero 276BDF4 for the buff `by` of `id`, which has kept the unit
     /// alive: `next` starts with a heal by the maximum so far (3260210), then its modifiers count, and
     /// `by` ends (94-p56c #1597955-77).
+    ///
+    /// `_skipModifierEvent` takes the heal past every event of ApplyModifier (27AA080-90): HEAL_FREE
+    /// does not cancel it, and no buff finishes for it but for its own NewBuff (274D540). The two
+    /// events that remain, 275F0A8 and 275F9B0, finish some only after an action, which none has.
     pub(super) fn endure(&mut self, id: InstanceId, by: u32, next: &Endure) {
-        let heal = self.unit(id).max_hp() * next.heal;
-        self.settle(Some(id), id, heal, DamageType::Heal);
+        self.finish_buffs(id);
+        let unit = self.unit(id);
+        let (before, heal) = (unit.hp, unit.max_hp() * next.heal);
+        let cancelled = heal.near(Fp::from(0)).then_some(Cancel::None);
+        self.apply(Some(id), id, before, (heal, heal), cancelled);
         let passive = Passive {
             buff: Buff::clone(&next.buff),
             effect: None,
@@ -300,12 +319,12 @@ impl BattleController {
         self.finish_buffs(id);
     }
 
-    /// What NewBuff does before the start of any buff, also of one that does not outlast it. Returns
-    /// its UID.
+    /// What NewBuff does before the start of any buff, also of one that does not outlast it: others
+    /// finish (274D540), which can bring the talents of a mode, and only then it is allocated
+    /// (274D5F4-608). Returns its UID.
     pub(super) fn make_buff(&mut self, target: InstanceId) -> u32 {
-        let uid = self.next_buff();
         self.finish_buffs(target);
-        uid
+        self.next_buff()
     }
 
     pub(super) fn new_buff(

@@ -53,11 +53,6 @@ impl BuffCasting {
             routine: None,
         }
     }
-    /// Whether a buff of the skill has this key.
-    pub fn uses(&self, key: &str) -> bool {
-        let mut buffs = std::iter::once(&self.config.buff).chain(&self.after);
-        buffs.any(|buff| buff.key == key)
-    }
     /// ActiveBuffAbility.get_isAffecting 303B484. While it does, it is not ready (2688E94).
     pub fn affects(&self) -> bool {
         self.routine.is_some() || !self.effect.near(Fp::from(0))

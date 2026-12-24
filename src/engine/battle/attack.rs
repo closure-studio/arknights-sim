@@ -531,8 +531,7 @@ impl BattleController {
         atk: Fp,
         damage: DamageType,
     ) {
-        let uid = self.instance_uid(target);
-        let before = self.unit(target).hp.raw_value();
+        let before = self.unit(target).hp;
         // The sweeps below leave it alone: a buff that has ended is out of the attributes already.
         let amount = self.unit(target).calculate(atk, damage);
         let mut change = amount;
@@ -564,6 +563,19 @@ impl BattleController {
             }
             cancelled = self.suffer(source, target, damage, cancelled);
         }
+        self.apply(source, target, before, (amount, change), cancelled);
+    }
+    /// ApplyModifier 27A9F3C from 27AA128 on: a `change` of the HP that was `before`, unless something
+    /// has cancelled it. `amount` is what was asked for.
+    pub(super) fn apply(
+        &mut self,
+        source: Option<InstanceId>,
+        target: InstanceId,
+        before: Fp,
+        (amount, change): (Fp, Fp),
+        cancelled: Option<Cancel>,
+    ) {
+        let uid = self.instance_uid(target);
         let provider = source;
         let source = source.map_or(0, |id| self.instance_uid(id));
         let kept = self.unit(target).hp;
@@ -577,7 +589,7 @@ impl BattleController {
         self.record(Event::Damage {
             uid,
             source,
-            before,
+            before: before.raw_value(),
             amount: amount.max(-amount).raw_value(),
             delta: taken.raw_value(),
             after,

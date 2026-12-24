@@ -166,21 +166,43 @@ fn an_undeadable_unit_keeps_the_buff_for_a_later_attempt() {
     assert_eq!(b.unit(id).hp.raw_value(), 7211422014044);
 }
 
-/// The heal is one that HEAL_FREE cancels (`_ignoreHealFree` 0), so the new maximum leaves its share
-/// of 1 HP.
+/// The heal skips the events of ApplyModifier (27AA080-90), one of which cancels others.
 #[test]
-fn the_heal_of_the_attempt_can_be_cancelled() {
+fn heal_free_does_not_cancel_the_heal_of_the_attempt() {
     let (mut b, enemy) = matoimaru(false);
     let id = operator(&b);
     b.add_buff(id, None, flagged("free", Flag::HealFree))
         .unwrap();
     b.unit_mut(id).hp = Fp::from(5);
     let rows = hit(&mut b, enemy, id);
-    assert_eq!(
-        rows[..2],
-        ["own 4294967296 18028554766464 0 4294967296", "cancel 0"]
+    let heal = "own 4294967296 18028554766464 18024259799168 18028554766464";
+    assert_eq!(rows[0], heal);
+    assert!(
+        !rows.iter().any(|row| row.starts_with("cancel")),
+        "{rows:?}"
     );
-    assert_eq!(b.unit(id).hp.raw_value(), 1717987041);
+    assert_eq!(b.unit(id).hp.raw_value(), 7211422014044);
+    let other =
+        |b: &mut BattleController| told(b, |b| b.settle(None, id, Fp::from(1), DamageType::Heal));
+    assert_eq!(other(&mut b).last().unwrap(), "cancel 0");
+}
+
+/// NewBuff finishes the buffs that have ended (274D540) before the start of the new one heals.
+#[test]
+fn the_ended_buffs_finish_before_the_heal_of_the_attempt() {
+    let (mut b, _) = matoimaru(false);
+    let id = operator(&b);
+    let larger = buff("larger", &[(Attribute::MaxHp, Op::Multiplier, 99.)]);
+    let larger = b.add_buff(id, None, larger).unwrap();
+    assert!(b.remove_buff(larger));
+    b.unit_mut(id).hp = Fp::from(1);
+    let (by, next) = b.unit(id).buffs.enduring().unwrap();
+    let rows = told(&mut b, |b| b.endure(id, by, &next));
+    assert_eq!(rows[0], "share 4294967296 4294967540");
+    assert!(
+        rows[1].starts_with("own 4294967540 18028554766464"),
+        "{rows:?}"
+    );
 }
 
 /// The end of a buff can set the HP to zero too, here within the first pass of the container: the pass

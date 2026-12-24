@@ -393,14 +393,15 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
   | `ON_BEFORE_TRY_SET_HP_ZERO`、`ON_POST_TRY_SET_HP_ZERO` | `ConsumeTrySetHpZeroModifier`；`IsConsumerOfTrySetHpZeroModifier`、`CreateBuff`、`FinishBuff` | 见「抵消致命」。新增益的模板只能是 `ON_BUFF_START` 的 `HealViaMaxHpRatio` |
 
 - *附带的增益。* PassiveAttachmentAbility 把增益附在干员的治疗上（`0x3094A78`）。弹道命中时先给目标加增益，再治疗，与治疗量无关，治疗被取消时也加（目标已满血见 95-p56d 第 5 局 F1623，seq 1289863–1289876；被取消只有静态依据）。目标按 UID 核对，已离场就什么都不发生。来源已离场时治疗照常，但不再带增益（93-p56b 第 0 局 F1696–F1699）；已经加上的增益不受影响。
-- *同键增益。* 每次添加都是单独的一个，按 `buffKey` 成组（`disableOverride` 为 0）：只有组内最早且未结束的一个生效，其余照常倒计时，前一个结束或被移除后由下一个接上，用它剩下的时间（`0x274CB74`、`0x274E910`、`0x2742010`）。依据是 93-p56b 第 0 局 F494–F598。天赋、附带的增益、光环和模式切换时挂上的增益都走这一条，不论来自哪个干员。原生组内生效的其实是优先级最高的一个，相同时才取最早的（`0x274C914`）：优先级由 ADDITION、MULTIPLIER 和 FINAL_ADDITION 的值之和乘 1000 取整得到，FINAL_SCALER 和概率不计（`0x2742CE0`）；增益有 `priorityBBKeys` 时改为黑板中这些条目的绝对值之和（`0x2742DEC`），例如 `ghost_t_2[e_002]` 的 `damage_scale`。这里不按优先级排队，所以加载时检查整个阵容（[grant.rs](../src/stage/grant.rs)）：能落到同一单位的同键增益，这个和必须相同，否则拒绝并报出两个来源。技能的命中附带的增益（落到敌人）和共用能力的增益（落到自己）也在检查之内。`independentCharacterSource` 为 1 的增益，原生的键后面还有来源的卡号（`0x273FB18`、`0x273FDD8`），不同干员的不成组；这里只认 `buffKey`，所以这样的增益与别的来源或该字段为 0 的同键增益能相遇时也拒绝。单位离场时，原生逐个标记结束而不更新各组（`0x275A53C`、`0x2741AC0`），所以等待中的增益按次序结束，从不生效。技能自己的增益（含后续增益）不得与能落到该干员的任何天赋增益同键，也不论来自哪个干员：它开始时切换模式，会带来别的增益，而它自己随后才入组（`0x274D708`、`0x274D7A4`）。公开的 `add_buff` 仍拒绝已有的键。
+- *同键增益。* 每次添加都是单独的一个，按 `buffKey` 成组（`disableOverride` 为 0）：只有组内最早且未结束的一个生效，其余照常倒计时，前一个结束或被移除后由下一个接上，用它剩下的时间（`0x274CB74`、`0x274E910`、`0x2742010`）。依据是 93-p56b 第 0 局 F494–F598。天赋、附带的增益、光环和模式切换时挂上的增益都走这一条，不论来自哪个干员。原生组内生效的其实是优先级最高的一个，相同时才取最早的（`0x274C914`）：优先级由 ADDITION、MULTIPLIER 和 FINAL_ADDITION 的值之和乘 1000 取整得到，FINAL_SCALER 和概率不计（`0x2742CE0`）；增益有 `priorityBBKeys` 时改为黑板中这些条目的绝对值之和（`0x2742DEC`），例如 `ghost_t_2[e_002]` 的 `damage_scale`。这里不按优先级排队，所以加载时检查整个阵容（[grant.rs](../src/stage/grant.rs)）：能落到同一单位的同键增益，这个和必须相同，否则拒绝并报出两个来源。技能的命中附带的增益（落到敌人）和共用能力的增益（落到自己）也在检查之内。`independentCharacterSource` 为 1 的增益，原生的键后面还有来源的卡号（`0x273FB18`、`0x273FDD8`），不同干员的不成组；这里只认 `buffKey`，所以这样的增益与别的来源或该字段为 0 的同键增益能相遇时也拒绝。单位离场时，原生逐个标记结束而不更新各组（`0x275A53C`、`0x2741AC0`），所以等待中的增益按次序结束，从不生效。技能自己的增益（含后续增益）不得与能落到该干员的任何天赋增益同键，也不论来自哪个干员：它开始时切换模式，会带来别的增益，而它自己随后才入组（`0x274D708`、`0x274D7A4`）。公开的 `add_buff` 拒绝目标已有的键，也拒绝阵容还能给这样的单位的键（`Run::gives`，用同一张表）：否则先加上的公开增益占住这一组，而原生按优先级决定谁生效。
 - *剩余时间。* 黑板的 `buff_remaining_time` 在原生中直接代替新增益的剩余时间，不改名义时长（`0x273F6FC`、`0x273F898`）。天赋的增益收到它就按该键拒绝，技能黑板含有它也拒绝，见「技能准入」。
 - *挂载。* 干员每次部署时，在切换到默认模式之后、写 HP 之前，按天赋和 `_buffs` 的顺序各加一个新增益，来源是自己（`0x2B6926C`、`0x27BD0E8`）。因此出生时的 HP 已是修改后的最大值，而 `init` 和 `panel` 行仍是未修改的属性，与 70-p54 第 1 局 F600 相同。根天赋的增益随干员离场。
 - *模式天赋。* 位于某模式节点之下的天赋与该模式同时存在：部署时只挂默认模式的（`0x2A78964`），切换时先卸旧模式的、再挂新模式的，见「模式切换」。
-- *光环。* AuraAbility 须位于模式之下，每个模式至多一个，有 `rangeId`，字段须为不含自身（`_selfOption` 2）、卸下时收回增益，目标为全部友方单位。自身增益（`_passiveBuffs`）随天赋挂上和卸下。其他在场干员在阶段 6 位置回写之后进入（`0x3071648`、`0x3070E9C`）：双方存活、在范围内、尚未进入，各得一份 `_buffs`，来源是光环的主人。因此部署当帧即得到，阶段 7 切换后要到下一帧才重新得到，阶段 3 切换的当帧就得到。干员不移动，所以没有离开接触的情形。光环卸下时先去掉自身增益，再按进入次序去掉给出的增益（`0x3070838`）；已离场的目标不再处理。同一步内几个目标的次序见「光环的进入次序」。
+- *光环。* AuraAbility 须位于模式之下，每个模式至多一个，有 `rangeId`，字段须为不含自身（`_selfOption` 2）、卸下时收回增益，目标为全部友方单位。自身增益（`_passiveBuffs`）随天赋挂上和卸下。其他在场干员在阶段 6 位置回写之后进入（`0x3071648`、`0x3070E9C`）：双方存活、在范围内、尚未进入，各得一份 `_buffs`，来源是光环的主人。是否进入过由这个能力自己记住（+188，`0x30715B4`–`162C`）：按目标的分配（ObjectPtr），不按槽位，也与主人的全场光环无关。因此部署当帧即得到，阶段 7 切换后要到下一帧才重新得到，阶段 3 切换的当帧就得到。干员不移动，所以没有离开接触的情形。光环卸下时先去掉自身增益，再按进入次序去掉给出的增益（`0x3070838`）；已离场的目标不再处理。同一步内几个目标的次序见「光环的进入次序」。
 - *全场光环。* GlobalAuraAbility 给场上每个带有指定标签的干员各加一份 `_buffs`，来源是光环的主人，自己也算，与距离无关。标签与干员表的 `nationId`、`groupId`、`teamId` 以及 `subPower` 中的这三项比较（`0x2B4E5F0`、`0x2BEC93C`）。
   - 主人部署时，先按单位次序给已在场的干员（`0x307D898`–`8F8`），此时主人自己还不在场；主人出生后与其他后来的干员一样，由 ON_UNIT_BORN 得到（`0x307F804`），早于共用能力的增益和特性（94-p56c 第 1 局 seq 1050670–1050679）。
-  - 当时为无敌的目标跳过（`0x2B2565C`），以后不再补：`_forceTick` 须为 0，另一个计时器只在联机时运行（`0x3080350`）。
+  - 只在部署和出生时给，以后不再补：`_forceTick` 须为 0，另一个计时器只在联机时运行（`0x3080350`）。主人死亡后、回收前仍是对象，但能力已卸下并注销监听（`0x307DE98`–`EA8`），不再给后来的干员。
+  - 标志不影响结果，AuraAbility 的校验器也一样。目标与主人同阵营，`_VerifyAdvanced` 跳过 `isTargetFree`（`0x2B25650`），所以无敌的友方照样得到。对友方剩下的检查是：`isAllyTargetFree` 读标志 15（`0x2B2573C`、`0x27B5B6C`），运行没有这个标志；`excludeSomeAbnormalFlags`、`containSomeAbnormalFlags` 和 `professionMask` 加载时须为 0；`HealFree` 只在 `purposeMask` 不为 0 时读（`0x2B257AC`），它也须为 0。
   - 目标离场时失去它的一份，再次部署重新得到；主人离场时按给出的次序全部收回（`0x307E690`–`758`），早于其模式天赋的收回（seq 1442027–1442038）。切换模式不影响它。
   - `_buffs` 不得有属性修改：它在一帧当中落到别的干员身上。
 
@@ -719,7 +720,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 时机 | 单位 | 原生调用 |
 |---|---|---|
 | 一次更新中全部增益计时之后 | 自己 | 2759FF0 |
-| 新增益生效之前，含技能的增益；被拒绝的增益不触发 | 目标 | 274D540 |
+| 新增益分配和编号（274D5F4–608）之前，含技能的增益和模式天赋的增益；被拒绝的增益不触发。收尾使单位回到默认模式时，默认模式天赋的增益因此编号在前 | 目标 | 274D540 |
 | 结束带标志的增益时，在它的属性更新之后 | 自己，不含这个增益本身 | 276CFB8（26FF17C） |
 | 干员的 BORN 结束 | 自己 | 275D01C、275D3D0 |
 | 干员 HP 归零，在状态机离开当前状态之前；敌人和撤退没有这一次 | 自己 | 275DE8C（2B64B54–C8） |
@@ -727,7 +728,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 施放生效，目标仍存活时，在 `effect` 之前 | 施放者 | 2769688 |
 | 普攻或技能的施放结束，在半帧清零之前，不论原因 | 施放者 | 2768A28（2693114） |
 | 计算伤害，公式值为 0 也一样；治疗不经过 | 来源 | 2764548（2BF87C8、2734B8C） |
-| 受到不为 0 的伤害或治疗，在检查标志和写 HP 之前 | 先目标，后来源 | 275E61C（27AA09C）、275F82C（27AA114） |
+| 受到不为 0 的伤害或治疗，在检查标志和写 HP 之前；「抵消致命」的治疗除外 | 先目标，后来源 | 275E61C（27AA09C）、275F82C（27AA114） |
 | 部署、击杀和撤退改变费用之前 | 费用的来源干员 | 275F82C（2B608AC、26D47F4、26ED2F4） |
 | 被推动而进入失衡，在解除阻挡之后；由失衡的免阻挡标志引起，OnEnterUnbalancedState 只在有动作时收尾（276E044） | 自己 | 276CFB8（26FE1F0、26FD7C4） |
 | 离开失衡，在写状态之前 | 自己 | 276CFB8、276DBE0（2B97BEC） |
@@ -740,7 +741,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 因此两次更新之间不会有伤害、治疗或施放。以下调用不影响结果：
 
 - 同一步中已有上表的收尾先执行：OnApplyingModifier、OnTakeDamage、OnAppliedModifier、OnBeforeTrySetHpZero（目标）；OnAfterCalculateDamage、OnOutputDamage、OnAfterOutputDamage、OnTargetKilled、OnOutputAtkOrHeal（及 EachSpell）、OnAbilityCastOnTarget、OnAfterAttack（来源）；技能开始、付 SP 和施放结束时的其他事件（施放者）；OnOwnerBlockModeChanged（干员更新中，在 2759FF0 之后）。
-- 只在有增益为该事件配置了动作时才收尾，而本版支持的模板（见「天赋」）在下列事件上都没有动作：如 OnUnitSwitchMode、OnOwnerHpFull、OnBeingCalculateDamage、OnBeforeTargetApplyModifier、OnAfterOutputHeal、OnBeforeAbilitySpellOn、OnAbilityInterrupted、OnProjectileBorn、OnProjectileHitTarget、OnOwnerRootTileChanged、OnDirectionChanged、OnOtherBuffStart。
+- 只在有增益为该事件配置了动作时才收尾，而本版支持的模板（见「天赋」）在下列事件上都没有动作：如 OnUnitSwitchMode、OnOwnerHpFull、OnBeingCalculateDamage、OnApplyingSkippedModifier（275F168）、OnBeforeTargetApplyModifier、OnAfterOutputHeal、OnBeforeAbilitySpellOn、OnAbilityInterrupted、OnProjectileBorn、OnProjectileHitTarget、OnOwnerRootTileChanged、OnDirectionChanged、OnOtherBuffStart。
 - 单位的状态机已停止（OnOwnerFinish）或还没有增益：OnOwnerBorn、OnOwnerPostBorn，以及部署扣费，其来源是刚出生的干员（2787BCC）。自然回费直接改余额，没有来源（2734274）。
 - 事件不会发生：OnProjectileSelectTargets 只由 HitBehaviour 触发（2EAB66C、2EABB38），导出的投射物都没有这个组件；OnCalculateCachedProjectileDamage 只由未准入的动作节点触发（3222DAC、3232878）；浮空、束缚、法术回路、重生、隐匿和各特殊模式。
 
@@ -750,7 +751,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 | 字段 | 规则 |
 |---|---|
-| `key` | 须为一个不含空白和控制字符的词。目标已有同键增益，或目标的技能使用该键时拒绝：原生的叠加方式取决于增益的类型，这里只实现天赋用到的一种，见「天赋」中的同键增益。 |
+| `key` | 须为一个不含空白和控制字符的词。目标已有同键增益，或阵容（技能、天赋、特性、共用能力、光环、治疗和命中附带的增益）能给这样的单位同键增益时拒绝，不论现在是否已给：原生的叠加方式取决于增益的类型和优先级，这里只实现天赋用到的一种，见「天赋」中的同键增益。 |
 | `lifetime` | 须不小于 42950 raw，或为空。原生以 `IsZero` 判断初始时长，更短的在启用之前就结束（273E870–8A4、274D72C）；计时中的余量没有这一容差。 |
 | `modifiers` | 单位有可执行的模式，其中的攻击带 `_endAnim` 时，不得改变攻速或基础攻击时间，其他属性不限。这样的单位始终使用加载时检查过的攻击时间（见「收尾动画」）。这样的单位只能是敌人：干员带 NoPreOneshotAnimation 的模式不能执行，技能用到这样的模式或自己的能力带它时，加载即按名拒绝，所以技能自己的增益不必再查。 |
 
@@ -777,7 +778,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 | 标志 | 选目标 | 阻挡 | 结算 |
 |---|---|---|---|
-| `HealFree`（7，27B5A68） | 用途含 HEAL 的选择器不选它（2B25814–2C），普攻照选 | 不读 | 治疗取消，原因 0（27C1908–34） |
+| `HealFree`（7，27B5A68） | 用途含 HEAL 的选择器不选它（2B25814–2C），普攻照选 | 不读 | 治疗取消，原因 0（27C1908–34），「抵消致命」的治疗除外 |
 | `BlockFree`（3，27B56C0） | 不读 | 敌人不能被阻挡（2B802DC），已被阻挡的在自己的更新中释放（2B8D5E4）；干员解除全部阻挡（2B68DA4）且不阻挡（2BB1640），与晕眩相同 | 不读 |
 | `Invincible`（5，27B5934） | 异阵营由 `isTargetFree` 排除（27B5278），同阵营由触发器的 `_IsHiddenToOwner` 排除（2B495CC、27B592C），因此也不被选为治疗目标；阻挡者跳过它，取下一个阻挡中的敌人（2AC7710、2ABDF1C），一个都没有才搜索范围 | 不读 | 伤害取消，原因 1（27C4670–94）；治疗照常。带此标志的攻击者不会被受击者的 `CreateBuff` 加增益（2B2565C，见「天赋」） |
 
@@ -793,7 +794,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **抵消致命。** 单位没有 `Flag::Undeadable` 而请求会使 HP 归零时，首个生效的 `Effect::Endure` 增益接下这次请求（27BD59C–5E0、276B8F8）；有标志则不消耗它。目前只有缠丸的模组有这种增益。`Unit::set_hp` 写入 1，`BattleController::settle_zero` 随后处理（27BDB0C–3C），没有 `hp_zero`、死亡、解除阻挡和卡牌改变：
 
-1. 按写入前的最大生命乘 `hp_ratio` 治疗自己（3260210），记一行 `damage`；`HEAL_FREE` 会取消它。
+1. 已失效的增益先收尾（274D540），再按此时的最大生命乘 `hp_ratio` 治疗自己（3260210），记一行 `damage`。节点的 `_skipModifierEvent` 须为真：它设置共享标志 0x80（326040C–30），ApplyModifier 于是由 27AA080 经 OnApplyingSkippedModifer（27C12F8）直接到 27AA128，跳过 _OnBeforeApplyingModifier、OnOutputModifier 和 _OnApplyingModifier。因此 `HealFree` 不取消它，它也不使任何增益收尾。94-p56c 第 3 局没有带 `HealFree` 的情形，这一条只有静态依据和测试。
 2. 新增益的最大生命和攻速生效，HP 按比例改变（`recover` 行），攻击周期和冷却余量随攻速换算。
 3. 原增益结束并收尾。所以每次部署只有一次，再部署时重新加上。
 

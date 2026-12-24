@@ -269,6 +269,13 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
         (
             &matoimaru,
             HEAL,
+            "ON_BUFF_START/0/_skipModifierEvent".into(),
+            json!(false),
+            "ON_BUFF_START[0]._skipModifierEvent".into(),
+        ),
+        (
+            &matoimaru,
+            HEAL,
             "ON_BUFF_START/0/_getMaxHpFromTarget".into(),
             json!(true),
             "ON_BUFF_START[0]._getMaxHpFromTarget".into(),

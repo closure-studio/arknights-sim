@@ -353,7 +353,7 @@ fn the_key_of_the_stun_is_the_only_one_of_its_operator() {
     let id = find(&b, OPERATOR);
     for key in ["stun", PROTECTION] {
         let error = b.add_buff(id, None, stunning(key, None)).unwrap_err();
-        assert!(error.rule.contains("the skill of the target"), "{error}");
+        assert!(error.rule.contains("the squad gives"), "{error}");
     }
 
     // Nor may a talent have it.

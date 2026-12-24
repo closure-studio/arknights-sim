@@ -120,6 +120,7 @@ pub struct Run {
     pub(crate) limit: usize,
     pub(crate) enemies: Vec<EnemySpec>,
     pub(crate) squad: Vec<Operator>,
+    grants: Grants,
     pub(crate) operations: Vec<Request>,
 }
 
@@ -473,6 +474,7 @@ impl Run {
             ));
         }
         let mut squad: Vec<Operator> = Vec::new();
+        let mut grants = Grants::default();
         if !input.squad.is_empty() {
             let favor_file = data.root.join("excel/favor_table.json");
             let favor = json(&favor_file)?;
@@ -483,7 +485,6 @@ impl Run {
                 keyframes(&frames, |data| data.object()?.get("battlePhase")?.int())?;
             let ranges = json(&data.root.join("excel/range_table.json"))?;
             let mut templates = Templates::new(data, prefabs, &input.squad);
-            let mut grants = Grants::default();
             for m in &input.squad {
                 if m.card == 0
                     || squad.len() >= 12
@@ -561,7 +562,13 @@ impl Run {
             period,
             enemies,
             squad,
+            grants,
             operations,
         })
+    }
+
+    /// [`Grants::gives`] for this squad.
+    pub(crate) fn gives(&self, card: Option<u32>, key: &str) -> bool {
+        self.grants.gives(card, key)
     }
 }

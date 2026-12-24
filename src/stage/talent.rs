@@ -775,6 +775,7 @@ fn heal_at_start(
         "_healTarget": "\"BUFF_OWNER\"",
         "_getMaxHpFromTarget": "false",
         "_ignoreHealFree": "false",
+        "_skipModifierEvent": "true",
     };
     nodes.require(0, wants)?;
     let share = number(board, "hp_ratio", 0.)?;
