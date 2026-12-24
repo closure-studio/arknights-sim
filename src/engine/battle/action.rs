@@ -23,12 +23,21 @@ pub(super) enum Operand<'a> {
     /// AttackInfo.atkScale.
     Scale(&'a mut Fp),
     Hit(&'a mut HpChange),
-    /// The buff that has consumed an attempt to leave a unit no HP, by its UID. Native writes down the
-    /// first one after whose nodes the modifier is cancelled (276BB90-A0), which is the one whose node
-    /// cancels it.
-    Attempt(&'a mut Option<u32>),
-    /// The same after the write (+F8).
+    Attempt(&'a mut Attempt),
+    /// [`Attempt::consumer`], after the write (+F8).
     Consumer(u32),
+}
+
+/// Modifier.NewTrySetHpZero 29D258C: an attempt to leave a unit no HP.
+pub(super) struct Attempt {
+    /// finalDelta: what it would change the HP by.
+    pub change: Fp,
+    /// isCancelled 29CEE7C, which holds from the start for a `change` within the tolerance.
+    pub cancelled: bool,
+    /// realDelta: what it changes the HP by if it is cancelled. Only a node sets it (32799F0).
+    pub delta: Fp,
+    /// The first buff of the walk at whose turn it is cancelled (276BB90-A0), by its UID.
+    pub consumer: Option<u32>,
 }
 
 /// Modifier: a change of the HP of a unit.
@@ -44,14 +53,11 @@ impl BattleController {
     /// The buffs of `owner` hear of `event`: 27614C8, 2762CA0, 2764230, 2763964, 276B8F8 and 276BDF4.
     /// The walk goes over a copy of the list and asks each buff again whether it acts, as a node can end
     /// or bring others (27616EC, 2762EC4, 276446C, 2763BAC, 276BB40, 276C038). What a list returns is
-    /// dropped (2749CB0). Those that have ended finish after the walk, also if none has nodes for the
-    /// event (2761588, 2762D60, 27642F8, 2763A38, 276B9DC), but for the last event (276BEC4).
+    /// dropped (2749CB0). Those that have ended finish after the walk, also if none that acts has nodes
+    /// for the event (2761588, 2762D60, 27642F8, 2763A38, 276B9DC), but for the last event (276BEC4).
+    /// A buff does not hear of an event too deep within its own nodes for it ([`BuffEvent::depth`]).
     ///
     /// The source of each buff is taken for `owner`: loading lets no node ask for that of another.
-    ///
-    /// Native stops a buff that hears of an event within its own nodes for the same event twice
-    /// (274B2E8). No node brings a hit or a kill, and an attempt within another leaves a maximum that no
-    /// third one can shrink enough, so here none does.
     pub(super) fn raise(
         &mut self,
         event: BuffEvent,
@@ -66,12 +72,13 @@ impl BattleController {
             target,
             operand,
         };
-        let mut sweeps = event != BuffEvent::PostTrySetHpZero;
-        for buff in self.unit(owner).buffs.listening(event) {
-            if let Some(lists) = self.unit(owner).buffs.lists(buff) {
+        let buffs = &self.unit(owner).buffs;
+        let sweeps = event != BuffEvent::PostTrySetHpZero || buffs.hears(event);
+        for buff in buffs.listening(event) {
+            if let Some(lists) = self.unit_mut(owner).buffs.enter(buff, event) {
                 snapshot.buff = buff;
                 self.run_actions(&lists[&event], BUFF, &mut snapshot);
-                sweeps = true;
+                self.unit_mut(owner).buffs.leave(buff);
             }
         }
         if sweeps {
@@ -205,14 +212,21 @@ impl BattleController {
                     return false;
                 }
                 let (before, heal) = (unit.hp, unit.max_hp() * *share);
-                let cancelled = heal.near(Fp::from(0)).then_some(Cancel::None);
-                self.apply(source, owner, before, (heal, heal), cancelled);
-                cancelled.is_none()
+                let hit = HpChange {
+                    source,
+                    damage: DamageType::Heal,
+                    change: heal,
+                    cancelled: heal.near(Fp::from(0)).then_some(Cancel::None),
+                };
+                self.apply(owner, before, heal, &hit);
+                hit.cancelled.is_none()
             }
-            (Node::ConsumeTrySetHpZeroModifier, Operand::Attempt(consumer)) => {
-                let consumes = consumer.is_none() && !self.unit(owner).has(Flag::Undeadable);
+            (Node::ConsumeTrySetHpZeroModifier, Operand::Attempt(attempt)) => {
+                let consumes = !attempt.cancelled && !self.unit(owner).has(Flag::Undeadable);
                 if consumes {
-                    **consumer = Some(buff);
+                    attempt.cancelled = true;
+                    attempt.delta = attempt.change;
+                    attempt.consumer = Some(buff);
                 }
                 consumes
             }

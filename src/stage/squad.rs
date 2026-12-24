@@ -274,6 +274,10 @@ fn operator(
             return Err(fail(name, HIT_RATE_RULE));
         }
     }
+    // Only a sum of additions gets here. A point of recovery still fits above any other number.
+    if a[Panel::HP] >= 2147483648. {
+        return Err(fail("maxHp", "require binary32 within FP range"));
+    }
     let own = row
         .range_id
         .ok_or_else(|| fail("rangeId", "require a range key"))?;

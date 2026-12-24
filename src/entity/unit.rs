@@ -240,13 +240,13 @@ impl Unit {
     }
     /// SetHpInternal 27BD968-D8, 27BDA70, without `force`, which nothing here sets. A unit that is
     /// not alive takes none (27BD47C-8C). It is the only place that keeps HP from zero: by the flag,
-    /// or else if a buff has `consumed` the attempt, for which `BattleController::attempt` asks before
-    /// an HP that can be zero. Both leave 1 HP at least (27BD970-98).
-    pub fn set_hp(&mut self, hp: Fp, consumed: bool) {
+    /// or if the attempt is `cancelled`, about which `BattleController::write_hp` asks before an HP that
+    /// can be zero. Both leave 1 HP at least (27BD970-98).
+    pub fn set_hp(&mut self, hp: Fp, cancelled: bool) {
         if !self.has_hp() {
             return;
         }
-        let kept = consumed || self.has(Flag::Undeadable);
+        let kept = cancelled || self.has(Flag::Undeadable);
         let least = Fp::from(i32::from(kept));
         self.hp = hp.min(self.max_hp()).max(least);
         if self.hp.at_most(Fp::from(0)) {
@@ -254,7 +254,8 @@ impl Unit {
         }
     }
     /// Entity._UpdateHpRecovery 27BF374. At full HP the points are lost. A point more than the HP of a
-    /// unit that is alive is no attempt to leave it none (27BD514).
+    /// unit that is alive is no attempt to leave it none (27BD514), as loading keeps the maximum where
+    /// it does not wrap.
     pub fn recover(&mut self, dt: Fp) {
         self.recovery.update(dt);
         while self.recovery.next() {

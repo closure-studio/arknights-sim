@@ -117,14 +117,16 @@ impl Talents {
                 grant.independent = *independent;
                 talents.grants.push(grant);
             }
-            let mode = match &skill.cast {
-                SkillCast::Buff(cast) => cast.mode,
-                SkillCast::Attack { .. } => None,
-            };
-            if let Some(mode) = mode {
+            if let SkillCast::Buff(cast) = &skill.cast {
                 let mut board = board.clone();
-                board.put(MODE.into(), BlackboardValue::Number(mode as f32));
-                talents.cast = templates.read(&[SWITCH_MODE], Comes::Cast, &board, &fail)?;
+                let (template, comes) = match cast.mode {
+                    Some(mode) => {
+                        board.put(MODE.into(), BlackboardValue::Number(mode as f32));
+                        (SWITCH_MODE, Comes::Cast)
+                    }
+                    None => (EMPTY, Comes::Inert),
+                };
+                talents.cast = templates.read(&[template], comes, &board, &fail)?;
             }
             if after.is_some() {
                 templates.read(&[EMPTY], Comes::Inert, board, &fail)?;
@@ -379,8 +381,9 @@ const FOREIGN: &str = "require no CreateBuff on a buff for another unit";
 /// How a unit gets a buff. With the event it says which nodes the template of the buff can have.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Comes {
-    /// With a talent or the trait of its operator. That of a talent comes before the operator is on the
-    /// field, and native puts its start off until the first update (274D6F8, 27446E0).
+    /// With a talent or the trait of its operator. Native starts that of a talent only in its first
+    /// update, as the unit is not initialized before (274D6F8, 27446E0; `gyuki_t_1` at #1531685 of
+    /// 94-p56c battle 3), and that of a trait at once (`gyuki_e_muso` at #1531575).
     Own,
     /// From a talent of another operator.
     Foreign,
@@ -409,6 +412,8 @@ impl Comes {
     }
 }
 
+/// The nodes of one event. What reads one names a field, or an entry of the board, below that node, and
+/// [`Templates::node`] adds its place.
 struct Nodes<'a> {
     path: String,
     list: &'a [Value],
@@ -430,20 +435,18 @@ impl Nodes<'_> {
             json != want.1
         };
         let broken = wants.iter().find(broken);
-        broken.map_or(Ok(()), |&(field, _, rule)| {
-            Err((self.field(node, field), rule))
-        })
+        broken.map_or(Ok(()), |&(field, _, rule)| Err((field.into(), rule)))
     }
 
     fn number(&self, node: usize, field: &str) -> std::result::Result<f32, Broken> {
         let number = self.get(node, field).as_f64();
-        let number = number.ok_or_else(|| (self.field(node, field), "require a number"))?;
+        let number = number.ok_or_else(|| (field.into(), "require a number"))?;
         Ok(number as f32)
     }
 
     fn flag(&self, node: usize, field: &str) -> std::result::Result<bool, Broken> {
         let flag = self.get(node, field).as_bool();
-        flag.ok_or_else(|| (self.field(node, field), "require true or false"))
+        flag.ok_or_else(|| (field.into(), "require true or false"))
     }
 
     /// How many a list has, which can be null.
@@ -451,13 +454,13 @@ impl Nodes<'_> {
         match self.get(node, field) {
             Value::Null => Ok(0),
             Value::Array(list) => Ok(list.len()),
-            _ => Err((self.field(node, field), "require a list or null")),
+            _ => Err((field.into(), "require a list or null")),
         }
     }
 
     fn key(&self, node: usize, field: &str) -> std::result::Result<&str, Broken> {
         let key = self.get(node, field).as_str().filter(|key| !key.is_empty());
-        key.ok_or_else(|| (self.field(node, field), "require a key"))
+        key.ok_or_else(|| (field.into(), "require a key"))
     }
 }
 
@@ -469,7 +472,7 @@ fn evade(nodes: &Nodes<'_>, node: usize, board: &Blackboard) -> std::result::Res
         Some("PHYSICAL_AND_MAGICAL") => (true, true),
         _ => {
             let rule = "require PHYSICAL, MAGICAL or PHYSICAL_AND_MAGICAL";
-            return Err((nodes.field(node, "_damageMask"), rule));
+            return Err(("_damageMask".into(), rule));
         }
     };
     Ok(Node::Evade {
@@ -529,6 +532,10 @@ fn new_buff(
         "_buff.blackboard": "[]",
     };
     nodes.require(node, wants)?;
+    // Native reads through it (274DCD8-DC), unlike each of its lists.
+    if !nodes.get(node, "_buff.attributes").is_object() {
+        return Err(("_buff.attributes".into(), "require an object"));
+    }
     for flags in [
         "_buff.attributes.abnormalFlags",
         "_buff.attributes.abnormalImmunes",
@@ -537,7 +544,7 @@ fn new_buff(
         "_buff.attributes.abnormalComboImmunes",
     ] {
         if nodes.elements(node, flags)? != 0 {
-            return Err((nodes.field(node, flags), "require none"));
+            return Err((flags.into(), "require none"));
         }
     }
     // Its triggers never run out.
@@ -573,7 +580,7 @@ fn new_buff(
     };
     nodes.require(node, wants)?;
     let key = nodes.get(node, "_buff.buffKey").as_str().and_then(token);
-    let key = key.ok_or_else(|| (nodes.field(node, "_buff.buffKey"), "require one word"))?;
+    let key = key.ok_or_else(|| ("_buff.buffKey".into(), "require one word"))?;
     let list = "_buff.attributes.attributeModifiers";
     let changes =
         (0..nodes.elements(node, list)?).map(|i| change(nodes, node, &format!("{list}.{i}")));
@@ -585,7 +592,7 @@ fn new_buff(
             let own = nodes.number(node, "_buff.lifeTime")?;
             Some(number(board, DURATION, own)?)
         }
-        _ => return Err((nodes.field(node, kind), "require LIMITED or INFINITY")),
+        _ => return Err((kind.into(), "require LIMITED or INFINITY")),
     };
     let buff = Buff {
         key: key.into(),
@@ -595,8 +602,8 @@ fn new_buff(
     };
     if buff.is_over() {
         return Err(match board.get(DURATION) {
-            Some(_) => (DURATION.into(), LIFETIME),
-            None => (nodes.field(node, kind), "require INFINITY, or a lifetime"),
+            Some(_) => (format!("blackboard[{DURATION}]"), LIFETIME),
+            None => (kind.into(), "require INFINITY, or a lifetime"),
         });
     }
     Ok((buff, !alone))
@@ -606,7 +613,7 @@ fn new_buff(
 fn change(nodes: &Nodes<'_>, node: usize, at: &str) -> std::result::Result<Change, Broken> {
     let field = |name: &str| format!("{at}.{name}");
     let text = |name: &str| nodes.get(node, &field(name)).as_str().unwrap_or_default();
-    let broken = |name: &str, rule| (nodes.field(node, &field(name)), rule);
+    let broken = |name: &str, rule| (field(name), rule);
     let named = |(_, key): &(Attribute, &str)| key.eq_ignore_ascii_case(text("attributeType"));
     let rule = "require an attribute that a modifier can change";
     let known = ATTRIBUTES.into_iter().find(named);
@@ -870,6 +877,7 @@ impl Templates {
             let class = class.strip_prefix("Torappu.Battle.Action.Nodes+")?;
             class.strip_suffix(", Assembly-CSharp")
         });
+        let at = |(field, rule): Broken| fail((nodes.field(node, &field), rule));
         let read = match (event, comes, class.unwrap_or_default()) {
             (_, _, "AlwaysNext") => Ok(Node::AlwaysNext),
             (_, _, "IfNot") => Ok(Node::IfNot),
@@ -882,24 +890,28 @@ impl Templates {
             (Start, Comes::Created, "CreateBuff")
             | (TakeDamage | PostTrySetHpZero, _, "CreateBuff") => {
                 if comes == Comes::Foreign {
-                    return Err(fail((nodes.field(node, "$type"), FOREIGN)));
+                    return Err(at(("$type".into(), FOREIGN)));
                 }
                 let (receiver, comes) = match event {
                     TakeDamage => (Receiver::HitSource, Comes::Inert),
                     _ => (Receiver::BuffOwner, Comes::Created),
                 };
-                let (buff, grouped) = new_buff(nodes, node, receiver, board).map_err(fail)?;
+                let (buff, grouped) = new_buff(nodes, node, receiver, board).map_err(at)?;
                 let field = "_buff.templateKey";
-                let next = nodes.key(node, field).map_err(fail)?;
+                let next = nodes.key(node, field).map_err(at)?;
                 if names.contains(&next) {
                     let rule = "require a template that does not create itself";
-                    return Err(fail((nodes.field(node, field), rule)));
+                    return Err(at((field.into(), rule)));
+                }
+                if self.get(next)?.is_none() {
+                    let field = format!("{field} {next}");
+                    return Err(at((field, "require a template of this name")));
                 }
                 let lists = self.read(&[names, &[next]].concat(), comes, board, fail)?;
                 // It would join a group behind the buffs that its start brings (274D708, 274D7A4).
                 if grouped && lists.contains_key(&Start) {
-                    let field = nodes.field(node, "_buff.disableOverride");
-                    return Err(fail((field, "require true for a buff with a start")));
+                    let rule = "require true for a buff with a start";
+                    return Err(at(("_buff.disableOverride".into(), rule)));
                 }
                 let passive = Passive {
                     buff,
@@ -956,10 +968,10 @@ impl Templates {
                          AlwaysNext or IfNot"
                     }
                 };
-                Err((nodes.field(node, "$type"), rule))
+                Err(("$type".into(), rule))
             }
         };
-        read.map_err(fail)
+        read.map_err(at)
     }
 
     /// Whether the forces of a push are those that it takes (2735E20).

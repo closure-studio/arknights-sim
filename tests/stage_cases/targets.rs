@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 const CROISSANT: &str = "char_201_moeshd";
 const S2: &str = "skchr_moeshd_2";
+const BUBBLE: &str = "char_381_bubble";
 const METEOR: &str = "char_126_shotst";
 const POPUKAR: &str = "char_281_popka";
 const CHARACTER: &str = "Torappu.Battle.Character";
@@ -434,9 +435,11 @@ fn a_buff_of_a_hit_may_not_have_the_key_of_a_push() {
 
 /// B3 of review 1, for the buffs that a hit and a common ability put on.
 #[test]
-fn the_buff_of_a_hit_and_of_a_common_ability_need_a_template_without_actions() {
+fn the_buffs_of_a_cast_a_hit_and_a_common_ability_need_a_template_without_actions() {
     let (root, _) = row_of("skchr_shotst_1", |_| {});
     for (character, skill, source) in [
+        // Without a mode.
+        (BUBBLE, 0, "skcom_def_up[2] level 1"),
         (METEOR, 0, "skchr_shotst_1 level 1"),
         (POPUKAR, -1, "_commonAbilities"),
     ] {

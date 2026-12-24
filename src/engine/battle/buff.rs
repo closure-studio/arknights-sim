@@ -306,8 +306,9 @@ impl BattleController {
     }
 
     /// BuffContainer.NewBuff 274D45C: the start of the buff runs (274D708) before its modifiers count
-    /// (274D7A4). Like any `target` that is still an object, an enemy that has died takes it, for the
-    /// shots it has left, but without a start (274D6F8).
+    /// (274D7A4). Like any `target` that is still an object, an enemy that has died takes it, start and
+    /// all, for the shots it has left: 274D6F8 asks whether it is initialized, not whether it is alive
+    /// (95-p56d battle 1, UID 50: dead #412389, OnStart #412737, OnEnable #412738).
     ///
     /// One that is gone after its start, as a push always is, has a UID and no row (274D730, 2744184;
     /// 92-p56a battle 0, seq 125368-125384).
@@ -321,9 +322,7 @@ impl BattleController {
         let on = self.buff_on(target, uid, source, passive.buff.key.clone());
         let lists = passive.lists.clone();
         self.unit_mut(target).buffs.list(uid, passive);
-        if self.on_field(target) {
-            self.run_own(BuffEvent::Start, &lists, (target, uid), source);
-        }
+        self.run_own(BuffEvent::Start, &lists, (target, uid), source);
         if let Some(change) = self.unit_mut(target).buffs.started(uid) {
             self.retouch(target, change, Some(on));
         }
@@ -355,13 +354,9 @@ impl BattleController {
                 continue;
             };
             let lethal = self.unit(id).has_hp() && hp.at_most(Fp::from(0));
-            let consumer = self.attempt(id, hp);
+            let (left, consumer) = self.write_hp(id, hp);
             if lethal {
-                before = self.unit(id).hp;
-            }
-            self.unit_mut(id).set_hp(hp, consumer.is_some());
-            if lethal {
-                self.record_recovery(id, before);
+                self.record_recovery(id, left);
                 if self.unit(id).hp == Fp::from(0) {
                     on.take().into_iter().for_each(|on| self.record(on));
                 }

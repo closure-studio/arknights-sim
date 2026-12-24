@@ -1110,10 +1110,11 @@ fn the_buff_of_a_counter_needs_a_template_without_actions() {
     let input = input(&[(BUBBLE, 1, (1, 1), 1)]);
     let load = |data: &GameData| Run::load(data, ID, &PREFABS, &input).err();
     let errors = acting_empty(&root, |data| load(data).map(|e| e.to_string()));
-    let source = format!("{BUBBLE}.talents[0].candidates[0] template empty");
+    let source = format!("{BUBBLE}.talents[0].candidates[0] template ");
     for (error, field) in errors.iter().zip([
-        ".eventToActions.ON_TAKE_DAMAGE: require no action",
-        ": require a template of this name",
+        "empty.eventToActions.ON_TAKE_DAMAGE: require no action",
+        "bubble_t_1.eventToActions.ON_TAKE_DAMAGE[1]._buff.templateKey empty: \
+         require a template of this name",
     ]) {
         assert!(error.contains(&format!("{source}{field}")), "{error}");
     }

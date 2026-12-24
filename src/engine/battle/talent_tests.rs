@@ -1,9 +1,10 @@
 use super::ability_tests::{RANG, SPOT, captured_battle, input};
 use super::action::{HpChange, Operand, Snapshot};
 use super::buff_tests::{buff, flagged, run_for, stunning};
+use super::recovery_tests::hurt;
 use super::side_tests::{DATA, advance_until, start};
 use super::*;
-use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, TickEvent};
+use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, Panel, TickEvent};
 use crate::entity::{BUFF, BuffEvent, DamageType, Lists, Node, Receiver, SourceType};
 use crate::stage::{GridPosition, Input, Member, Module, Operation, Passive};
 use crate::trace::{Event, Record};
@@ -1268,13 +1269,14 @@ fn a_unit_can_die_in_the_start_of_a_buff() {
     assert_eq!(b.operators().count(), 1);
 }
 
-/// NewBuff runs a start only on a unit that has not finished (274D6F8).
+/// NewBuff asks whether the unit is initialized (274D6F8), which an enemy is until it is recycled: the
+/// buff on UID 50 of 95-p56d battle 1 starts (#412737) after its death (#412389).
 #[test]
-fn a_buff_on_a_dead_enemy_has_no_start() {
+fn a_buff_starts_on_a_dead_enemy_too() {
     let (mut b, _, _) = neighbours();
     advance_until(&mut b, |b| b.enemies().count() > 0);
     let enemy = b.enemies().next().unwrap().0;
-    for (dead, keys) in [(false, &["a", "outer"][..]), (true, &["outer"])] {
+    for dead in [false, true] {
         if dead {
             b.finish_me(enemy, Reason::Death);
         }
@@ -1283,7 +1285,7 @@ fn a_buff_on_a_dead_enemy_has_no_start() {
             b.new_buff(enemy, None, outer);
         });
         let started: Vec<_> = started.into_iter().map(|(_, key)| key).collect();
-        assert_eq!(started, keys);
+        assert_eq!(started, ["a", "outer"], "dead: {dead}");
     }
 }
 
@@ -1310,21 +1312,133 @@ fn the_next_buff_of_a_key_hears_of_the_event_in_which_the_first_ends() {
     }
 }
 
-/// OnPostTrySetHpZero returns at once without a node for it (276BEC4), unlike the others (276B9DC).
+/// OnPostTrySetHpZero returns at once if no buff that acts has a node for it (276BEC4, 275C464-78,
+/// 273F13C), unlike the others (276B9DC).
 #[test]
 fn only_the_event_after_an_attempt_leaves_the_ended_buffs_alone_without_a_node() {
     let (base, croissant, _) = neighbours();
-    let sweeps = |event, heard: bool| {
+    let sweeps = |event, nodes: Option<Vec<Node>>, waits: bool| {
         let mut b = base.clone();
-        if heard {
-            b.new_buff(croissant, None, passive("hears", event, vec![]));
+        if waits {
+            b.add_buff(croissant, None, buff("hears", &[])).unwrap();
+        }
+        if let Some(nodes) = nodes {
+            b.new_buff(croissant, None, passive("hears", event, nodes));
         }
         let ended = b.add_buff(croissant, None, buff("ended", &[])).unwrap();
         assert!(b.remove_buff(ended));
         b.raise(event, croissant, croissant, Operand::None);
         b.unit(croissant).buffs.sweep().is_empty()
     };
-    let (before, post) = (BuffEvent::BeforeTrySetHpZero, BuffEvent::PostTrySetHpZero);
-    assert!(sweeps(before, false) && sweeps(before, true));
-    assert!(!sweeps(post, false) && sweeps(post, true));
+    let some = || Some(vec![Node::AlwaysNext]);
+    for (nodes, waits, acts) in [
+        (None, false, false),
+        (Some(vec![]), false, false),
+        (some(), true, false),
+        (some(), false, true),
+    ] {
+        let case = format!("{nodes:?} {waits}");
+        assert!(
+            sweeps(BuffEvent::BeforeTrySetHpZero, nodes.clone(), waits),
+            "{case}"
+        );
+        assert_eq!(
+            sweeps(BuffEvent::PostTrySetHpZero, nodes, waits),
+            acts,
+            "{case}"
+        );
+    }
+}
+
+/// Modifier.isCancelled holds from the start for an attempt that changes the HP by no more than the
+/// tolerance (29CEF64-78). The write leaves 1 HP (27BD5D0-60C, 27BD974), and its consumer is the buff
+/// to which the walk comes first (276BB90-A0), whose node finds nothing to consume (3279924). Without a
+/// node for the event there is no walk (276B9DC) and so no consumer.
+#[test]
+fn an_attempt_within_the_tolerance_is_cancelled_whoever_consumes_it() {
+    let bystander = || (buff("other", &[]), Lists::default());
+    let consumer = || (buff("kept", &[]), reborn(0, "next"));
+    // Without the node that consumes, and so without a walk.
+    let hears = || {
+        let mut lists = BTreeMap::clone(&reborn(0, "next"));
+        lists.remove(&BuffEvent::BeforeTrySetHpZero);
+        (buff("hears", &[]), Arc::new(lists))
+    };
+    let ended = |uid: u32| vec!["on next".into(), format!("off {uid}")];
+    for (buffs, first) in [
+        (vec![], false),
+        (vec![hears()], false),
+        (vec![bystander()], false),
+        (vec![bystander(), consumer()], false),
+        (vec![consumer(), bystander()], true),
+    ] {
+        let (mut b, id) = hurt(&[(Panel::HP, Fp::from(2))], 2);
+        let uids: Vec<_> = buffs
+            .into_iter()
+            .map(|(buff, lists)| b.start_buff(id, None, buff, lists))
+            .collect();
+        // Half of them is left, which is dead but 25000 raw away.
+        b.unit_mut(id).hp = Fp::from_raw(50000);
+        let half = buff("half", &[(Attribute::MaxHp, Op::Addition, -1.)]);
+        let mut rows = changes(&mut b, id, |b| {
+            b.add_buff(id, None, half).unwrap();
+        });
+        assert_eq!(rows.pop().unwrap(), "on half");
+        assert_eq!(rows.remove(0), format!("hp {}", Fp::from(1).raw_value()));
+        assert_eq!(rows, if first { ended(uids[0]) } else { vec![] });
+        assert_eq!(b.unit(id).hp, Fp::from(1));
+    }
+}
+
+/// Buff._RunActions counts for each buff and event how deep its nodes run within themselves, and stops
+/// at the limit of the event (2741C84-D94, 274B2E8).
+#[test]
+fn each_buff_has_its_own_depth_for_each_event() {
+    use BuffEvent::{PostTrySetHpZero, TakeDamage, TargetKilled};
+    let (mut b, croissant, _) = neighbours();
+    let lists = [TakeDamage, PostTrySetHpZero, TargetKilled].map(|event| (event, vec![]));
+    let lists: Lists = Arc::new(lists.into());
+    let one = b.start_buff(croissant, None, buff("one", &[]), lists.clone());
+    let two = b.start_buff(croissant, None, buff("two", &[]), lists);
+    let buffs = &mut b.unit_mut(croissant).buffs;
+    for (event, depth) in [(TakeDamage, 2), (PostTrySetHpZero, 2), (TargetKilled, 10)] {
+        for _ in 0..depth {
+            assert!(buffs.enter(one, event).is_some(), "{event:?}");
+        }
+        assert!(buffs.enter(one, event).is_none(), "{event:?}");
+        assert!(buffs.enter(two, event).is_some(), "{event:?}");
+    }
+    buffs.leave(one);
+    assert!(buffs.enter(one, PostTrySetHpZero).is_none());
+    assert!(buffs.enter(one, TargetKilled).is_some());
+}
+
+/// The second heal of each next buff wraps, so each brings another attempt within the nodes of the one
+/// that has averted the last. That one consumes the third as well, but does not hear of it any more.
+#[test]
+fn a_buff_hears_only_twice_of_attempts_within_its_own_nodes() {
+    let (mut b, id) = hurt(&[(Panel::HP, Fp::from(1_500_000_000))], 1);
+    let heal = || Node::HealViaMaxHpRatio(Fp::from(1));
+    let lists = outliving("next", vec![heal(), heal()]);
+    let kept = b.start_buff(id, None, buff("kept", &[]), lists);
+    let rows = lethal(&mut b, id);
+    assert_eq!(
+        rows,
+        ["on next".into(), format!("off {kept}"), "on next".into()]
+    );
+    assert_eq!(b.unit(id).hp, Fp::from(1));
+}
+
+/// Modifier.get_finalDelta 29D0010: a heal that wraps below zero is one of nothing. It still counts as
+/// a heal, so the nodes after it run.
+#[test]
+fn a_heal_that_wraps_changes_nothing() {
+    let (mut b, id) = hurt(&[(Panel::HP, Fp::from(1_500_000_000))], 7);
+    let heal = Node::HealViaMaxHpRatio(Fp::from(2));
+    let outer = passive("outer", BuffEvent::Start, vec![heal, create("a")]);
+    let rows = changes(&mut b, id, |b| {
+        b.new_buff(id, None, outer);
+    });
+    assert_eq!(rows, ["on a", "on outer"]);
+    assert_eq!(b.unit(id).hp, Fp::from(7));
 }

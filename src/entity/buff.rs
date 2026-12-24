@@ -129,6 +129,8 @@ struct Active {
     /// Its place in the set of each slot that it modifies, while it is enabled.
     places: BTreeMap<usize, usize>,
     life: Life,
+    /// Buff+280: the events whose nodes it runs just now, each within the one before it.
+    running: Vec<BuffEvent>,
 }
 
 /// Buff.MarkFinish 274199C disables a buff first, which takes its key, flags and modifiers away and
@@ -242,6 +244,37 @@ impl Buffs {
         let listening = self.list.iter().filter(|a| a.lists.contains_key(&event));
         listening.map(|active| active.uid).collect()
     }
+    /// _CheckBuffsActionValid 275C270: whether one that acts has any node for `event`.
+    pub fn hears(&self, event: BuffEvent) -> bool {
+        let nodes = |active: &Active| active.lists.get(&event).is_some_and(|n| !n.is_empty());
+        self.enabled().any(nodes)
+    }
+    /// The first of those that act, by its UID.
+    pub fn first(&self) -> Option<u32> {
+        self.enabled().next().map(|active| active.uid)
+    }
+    /// The nodes of this one for its turn in the walk of `event`, until [`Self::leave`], unless it does
+    /// not act or its own nodes have brought the event too often (2741C88).
+    pub fn enter(&mut self, uid: u32, event: BuffEvent) -> Option<Lists> {
+        let lists = self.lists(uid)?;
+        let running = &mut self
+            .list
+            .iter_mut()
+            .find(|active| active.uid == uid)?
+            .running;
+        let depth = running.iter().filter(|&&other| other == event).count();
+        if depth >= event.depth() {
+            return None;
+        }
+        running.push(event);
+        Some(lists)
+    }
+    /// Its nodes are through (2741CF8-D24). They can have taken it off the list.
+    pub fn leave(&mut self, uid: u32) {
+        if let Some(active) = self.list.iter_mut().find(|active| active.uid == uid) {
+            active.running.pop();
+        }
+    }
     /// The nodes of this one, if it acts.
     pub fn lists(&self, uid: u32) -> Option<Lists> {
         let active = self.enabled().find(|active| active.uid == uid)?;
@@ -274,6 +307,7 @@ impl Buffs {
             enabled: false,
             places: BTreeMap::new(),
             life: Life::Starting,
+            running: Vec::new(),
         });
     }
     /// What NewBuff does after the start of this one (274D724-A4). One without a lifetime is over now

@@ -272,6 +272,21 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
             json!("LIMITED"),
             format!("{AFTER}[1]._buff.lifeTimeType"),
         ),
+        // Native reads through it, unlike each of its lists (274DCD8-DC).
+        (
+            &matoimaru,
+            MUSO,
+            format!("{AFTER}/1/_buff/attributes"),
+            json!(null),
+            format!("{AFTER}[1]._buff.attributes"),
+        ),
+        (
+            &matoimaru,
+            MUSO,
+            format!("{AFTER}/1/_buff/templateKey"),
+            json!("bad"),
+            format!("{AFTER}[1]._buff.templateKey bad"),
+        ),
         (
             &matoimaru,
             MUSO,
@@ -356,19 +371,22 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
             &matoimaru,
             MODULE_LEVELS,
             "/uniequip_002_gyuki/phases/0/parts/0/overrideTraitDataBundle/candidates/0/blackboard/2/value",
-            "blackboard[hp_ratio]",
+            "gyuki_e_muso[heal].eventToActions.ON_BUFF_START[0].blackboard[hp_ratio]",
         ),
         (
             &plume,
             CHARS,
             "/char_192_falco/trait/candidates/0/blackboard/0/value",
-            "blackboard[cost]",
+            "kill_to_add_cost.eventToActions.ON_TARGET_KILLED[0].blackboard[cost]",
         ),
     ] {
         let mut cut = FIXTURE.clone();
         *cut[table].pointer_mut(pointer).unwrap() = json!(-0.5);
         let error = refusal(&cut, input, &PREFABS);
-        assert!(error.contains(&format!("{refused}: require")), "{error}");
+        assert!(
+            error.contains(&format!("template {refused}: require")),
+            "{error}"
+        );
     }
 }
 

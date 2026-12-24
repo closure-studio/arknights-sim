@@ -1,4 +1,4 @@
-use super::action::{HpChange, Operand};
+use super::action::{Attempt, HpChange, Operand};
 use super::{BattleController, Reason};
 use crate::engine::{
     EnemyState, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
@@ -557,28 +557,23 @@ impl BattleController {
             let operand = Operand::Hit(&mut hit);
             self.raise(BuffEvent::TakeDamage, target, target, operand);
         }
-        self.apply(source, target, before, (amount, hit.change), hit.cancelled);
+        self.apply(target, before, amount, &hit);
     }
-    /// ApplyModifier 27A9F3C from 27AA128 on: a `change` of the HP that was `before`, unless something
-    /// has cancelled it. `amount` is what was asked for.
-    pub(super) fn apply(
-        &mut self,
-        source: Option<InstanceId>,
-        target: InstanceId,
-        before: Fp,
-        (amount, change): (Fp, Fp),
-        cancelled: Option<Cancel>,
-    ) {
+    /// ApplyModifier 27A9F3C from 27AA128 on: what `hit` does to the HP that was `before`, unless
+    /// something has cancelled it. `amount` is what was asked for.
+    pub(super) fn apply(&mut self, target: InstanceId, before: Fp, amount: Fp, hit: &HpChange) {
         let uid = self.instance_uid(target);
-        let provider = source;
-        let source = source.map_or(0, |id| self.instance_uid(id));
+        let source = hit.source.map_or(0, |id| self.instance_uid(id));
         let kept = self.unit(target).hp;
-        if cancelled.is_none() {
+        if hit.cancelled.is_none() {
+            // get_finalDelta 29D0010: a value that has wrapped below zero changes nothing.
+            let change = match hit.damage {
+                DamageType::Heal => hit.change.max(Fp::from(0)),
+                _ => hit.change.min(Fp::from(0)),
+            };
             // DoApplyModifier 27C2754.
-            let hp = kept + change;
-            let consumer = self.attempt(target, hp);
-            self.unit_mut(target).set_hp(hp, consumer.is_some());
-            self.settle_zero(target, provider, consumer);
+            let (_, consumer) = self.write_hp(target, kept + change);
+            self.settle_zero(target, hit.source, consumer);
         }
         // With what a buff that has kept it alive has done since (94-p56c #1597980).
         let hp = self.unit(target).hp;
@@ -591,7 +586,7 @@ impl BattleController {
             delta: taken.raw_value(),
             after,
         });
-        if let Some(reason) = cancelled {
+        if let Some(reason) = hit.cancelled {
             self.record(Event::Cancel {
                 uid,
                 source,
@@ -599,22 +594,38 @@ impl BattleController {
             });
         }
     }
-    /// What SetHpInternal 27BD378 does before it writes `hp` (27BD514-B4): one that leaves nothing of a
-    /// unit that is alive is an attempt, which a buff can consume. Returns that buff by its UID. Whoever
-    /// writes the HP hands it on to [`Unit::set_hp`] and [`Self::settle_zero`].
-    ///
-    /// [`Unit::set_hp`]: crate::entity::Unit::set_hp
-    pub(super) fn attempt(&mut self, id: InstanceId, hp: Fp) -> Option<u32> {
-        let mut consumer = None;
-        if self.unit(id).has_hp() && hp.at_most(Fp::from(0)) {
-            let operand = Operand::Attempt(&mut consumer);
-            self.raise(BuffEvent::BeforeTrySetHpZero, id, id, operand);
+    /// SetHpInternal 27BD378 up to its write. An `hp` that leaves nothing of a unit that is alive is an
+    /// attempt, of which its buffs hear first (27BD514-B4). One that is cancelled changes the HP of that
+    /// moment by its real delta alone (27BD5E8-610) and leaves 1 at least (27BD974); any other writes
+    /// `hp`. Returns the HP before the write, and the consumer for [`Self::settle_zero`].
+    pub(super) fn write_hp(&mut self, id: InstanceId, mut hp: Fp) -> (Fp, Option<u32>) {
+        let unit = self.unit(id);
+        let change = hp - unit.hp;
+        let mut attempt = Attempt {
+            change,
+            cancelled: false,
+            delta: Fp::from(0),
+            consumer: None,
+        };
+        if unit.has_hp() && hp.at_most(Fp::from(0)) {
+            let event = BuffEvent::BeforeTrySetHpZero;
+            if change.near(Fp::from(0)) {
+                attempt.cancelled = true;
+                // The walk comes to it first, whether it listens or not.
+                attempt.consumer = unit.buffs.first().filter(|_| unit.buffs.hears(event));
+            }
+            self.raise(event, id, id, Operand::Attempt(&mut attempt));
+            if attempt.cancelled {
+                hp = self.unit(id).hp + attempt.delta;
+            }
         }
-        consumer
+        let before = self.unit(id).hp;
+        self.unit_mut(id).set_hp(hp, attempt.cancelled);
+        (before, attempt.consumer)
     }
     /// What it does after the write: it ends a unit whose HP it has set to zero, by the hand of
-    /// `killer` if that is what has done it, or lets the buffs hear of the `consumer` that has averted
-    /// it (27BDB0C-3C). A buff of an enemy that has died sets none.
+    /// `killer` if that is what has done it, or lets the buffs hear of the `consumer` of the attempt
+    /// (27BDB0C-3C). A buff of an enemy that has died sets none.
     pub(super) fn settle_zero(
         &mut self,
         id: InstanceId,

@@ -17,6 +17,23 @@ pub(crate) enum BuffEvent {
     PostTrySetHpZero,
 }
 
+impl BuffEvent {
+    /// How deep a buff runs its nodes for this event within themselves (2741C84-88, the limits of
+    /// 274B2E8).
+    pub fn depth(self) -> usize {
+        match self {
+            // Native has no limit for these two (2741C68), and each comes once.
+            Self::Start | Self::Finish => usize::MAX,
+            Self::TargetKilled => 10,
+            Self::TakeDamage
+            | Self::CalculateDamage
+            | Self::OutputDamage
+            | Self::BeforeTrySetHpZero
+            | Self::PostTrySetHpZero => 2,
+        }
+    }
+}
+
 /// `eventToActions` of a template: the nodes of each event in their order.
 pub(crate) type Lists = Arc<BTreeMap<BuffEvent, Vec<Node>>>;
 

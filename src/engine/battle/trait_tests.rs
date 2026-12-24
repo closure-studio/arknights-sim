@@ -243,12 +243,13 @@ fn a_buff_whose_end_brings_the_attempt_outlasts_it() {
 fn the_row_of_a_buff_whose_start_brings_the_attempt_comes_last() {
     let (mut b, _) = matoimaru(false);
     let id = operator(&b);
-    b.unit_mut(id).hp = Fp::from_raw(50000);
+    // A quarter of them is left, which is a change beyond the tolerance.
+    b.unit_mut(id).hp = Fp::from_raw(80000);
     let lower = buff("lower", &[(Attribute::MaxHp, Op::Multiplier, -0.9)]);
     let rows = told(&mut b, |b| {
         b.add_buff(id, None, lower).unwrap();
     });
-    assert_eq!(rows[0], "share 50000 4294967296");
+    assert_eq!(rows[0], "share 80000 4294967296");
     assert_eq!(rows[3..], [REBORN, "off", "on lower"]);
 }
 
