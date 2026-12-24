@@ -1057,7 +1057,7 @@ struct Castable {
 }
 
 impl Own {
-    /// 3302554. A cast on a target (`_castDirectly` false) needs one that an ability may refuse, but for
+    /// TriggerAbility 3302554. A cast on a target (`_castDirectly` false) needs one that an ability may refuse, but for
     /// an ActiveBuffAbility.
     fn trigger_ability(
         &self,
