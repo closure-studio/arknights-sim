@@ -1,8 +1,10 @@
-use super::buff_tests::stunning;
+use super::buff_tests::{buff, run_for, stunning};
 use super::side_tests::{DATA, advance_until, events, find, mixed, start, targets, template};
 use super::*;
-use crate::engine::{EnemyState, InstanceId, TickEvent};
-use crate::entity::{Action, Attack, BattleSide, ModeEntry, Panel, Preference};
+use crate::engine::{Attribute, EnemyState, InstanceId, Operation as Op, TickEvent};
+use crate::entity::{
+    Action, Attack, Base, BattleSide, Content, DamageType, Hit, ModeEntry, Panel, Preference,
+};
 use crate::stage::{GridPosition, Input, Member, Operation};
 
 pub(super) const SLIME: &str = "enemy_1007_slime";
@@ -535,5 +537,91 @@ fn a_unit_with_no_more_than_the_tolerance_left_is_no_target() {
     for (left, alive) in [(42_950, false), (42_951, true)] {
         battle.unit_mut(id).hp = Fp::from_raw(left);
         assert_eq!(battle.valid_target(id), alive);
+    }
+}
+
+/// The Ranger beside the way of an enemy without a defence, with this in the content of his arrows.
+fn shooting(base: Base) -> (BattleController, InstanceId) {
+    let mut run = load("main_00-01", &[(RANG, 1, (1, 6), 0)]);
+    run.initial = run.cap;
+    run.squad[0].panel.0[Panel::HP_RECOVERY_PER_SEC] = Fp::from(2).raw_value();
+    for spec in &mut run.enemies {
+        spec.panel.0[Panel::DEF] = 0;
+        spec.panel.0[Panel::HP] = Fp::from(100_000).raw_value();
+    }
+    let Attack::Own { clip, .. } = &mut run.squad[0].combat.abilities[0].attack else {
+        panic!("he plays a clip");
+    };
+    let Some(Hit::Shot(shot)) = &mut clip.hit else {
+        panic!("he shoots");
+    };
+    shot.content.base = base;
+    let mut b = start(run);
+    advance_until(&mut b, |b| {
+        b.operators().count() == 1 && b.enemies().count() == 1
+    });
+    let (id, _) = b.operators().next().unwrap();
+    (b, id)
+}
+
+#[test]
+fn a_shooter_that_lies_dead_is_still_an_object() {
+    // The bonus goes with him. Without a source in the hit it is nobody's.
+    for (base, bonus, sourced) in [
+        (Base::Current, 0, true),
+        (Base::Launch { sourced: false }, 5, false),
+        (Base::Launch { sourced: true }, 5, true),
+    ] {
+        let (mut b, id) = shooting(base);
+        let (uid, atk) = (b.instance_uid(id), b.unit(id).atk());
+        let more = buff("more", &[(Attribute::Atk, Op::Addition, 5.)]);
+        b.add_buff(id, None, more).unwrap();
+        advance_until(&mut b, |b| {
+            events(b).any(|e| matches!(e, Event::Launch { .. }))
+        });
+        b.unit_mut(id).hp = Fp::from(0);
+        b.finish_me(id, Reason::Death);
+        run_for(&mut b, 20);
+        assert_eq!((b.instance_uid(id), b.on_field(id)), (uid, false));
+        let hits = events(&b).filter_map(|e| match *e {
+            Event::Damage { source, amount, .. } => Some((source, amount)),
+            _ => None,
+        });
+        let expected = (atk + Fp::from(bonus)).raw_value();
+        let source = if sourced { uid } else { 0 };
+        assert_eq!(hits.collect::<Vec<_>>(), [(source, expected)]);
+    }
+}
+
+/// OnCalculateDamage and OnCalculateCachedProjectileDamage both finish the buffs of the shooter that
+/// have ended (2764230, 27640A4), also if the hit then has no source.
+#[test]
+fn a_hit_finishes_the_ended_buffs_of_its_shooter_first() {
+    for base in [
+        Base::Current,
+        Base::Launch { sourced: false },
+        Base::Launch { sourced: true },
+    ] {
+        let (mut b, id) = shooting(base);
+        let (enemy, _) = b.enemies().next().unwrap();
+        b.unit_mut(id).hp = Fp::from(10);
+        // Its end makes a point due, which the finish pays.
+        let slow = buff("slow", &[(Attribute::HpRecovery, Op::Addition, -1.)]);
+        let slow = b.add_buff(id, None, slow).unwrap();
+        run_for(&mut b, 23);
+        assert!(b.remove_buff(slow));
+        assert_eq!(b.unit(id).hp, Fp::from(10));
+        let content = Content {
+            damage: DamageType::Physical,
+            base,
+            scale: Fp::from(1),
+            buffs: [].into(),
+        };
+        let count = b.trace().unwrap().len();
+        b.deal(Some(id), enemy, Fp::from(100), &content);
+        assert_eq!(b.unit(id).hp, Fp::from(11));
+        let rows = b.trace().unwrap()[count..].iter().map(|r| &r.event);
+        let rows = rows.map(|e| matches!(e, Event::Recover { .. }));
+        assert_eq!(rows.collect::<Vec<_>>(), [true, false]);
     }
 }

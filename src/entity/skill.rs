@@ -1,5 +1,5 @@
 use super::ability::{AbilityId, Replacement, Selector};
-use super::{Buff, Panel, Unit};
+use super::{Buff, Lists, Panel, Unit};
 use crate::engine::{CoroutineId, Fp, Timer};
 use crate::stage::{BuffCast, SpConfig, SpSource};
 
@@ -37,6 +37,8 @@ pub(crate) enum Casting {
 #[derive(Clone)]
 pub(crate) struct BuffCasting {
     pub config: BuffCast,
+    /// The nodes of its buff, which hold the mode of the cast.
+    pub lists: Lists,
     /// What BuffAfterAffecting puts on the operator after the effect of each cast.
     pub after: Option<Buff>,
     /// `_waitForCasting`: the cast goes on for the lifetime of the buff.
@@ -51,9 +53,10 @@ pub(crate) struct BuffCasting {
 }
 
 impl BuffCasting {
-    pub fn new(config: BuffCast, after: Option<Buff>, lasts: bool) -> Self {
+    pub fn new(config: BuffCast, lists: Lists, after: Option<Buff>, lasts: bool) -> Self {
         Self {
             config,
+            lists,
             after,
             lasts,
             pending: None,

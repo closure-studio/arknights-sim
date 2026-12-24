@@ -6,10 +6,32 @@ use std::sync::Arc;
 /// An event of a buff (Buff.Event) whose nodes a run executes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum BuffEvent {
+    /// This one and the next concern the buff itself, the others whichever buffs of a unit act.
+    Start,
+    Finish,
     TakeDamage,
     CalculateDamage,
     OutputDamage,
     TargetKilled,
+    BeforeTrySetHpZero,
+    PostTrySetHpZero,
+}
+
+impl BuffEvent {
+    /// How deep a buff runs its nodes for this event within themselves (2741C84-88, the limits of
+    /// 274B2E8).
+    pub fn depth(self) -> usize {
+        match self {
+            // Native has no limit for these two (2741C68), and each comes once.
+            Self::Start | Self::Finish => usize::MAX,
+            Self::TargetKilled => 10,
+            Self::TakeDamage
+            | Self::CalculateDamage
+            | Self::OutputDamage
+            | Self::BeforeTrySetHpZero
+            | Self::PostTrySetHpZero => 2,
+        }
+    }
 }
 
 /// `eventToActions` of a template: the nodes of each event in their order.
@@ -21,6 +43,14 @@ pub(crate) type SourceType = u32;
 pub(crate) const BUFF: SourceType = 1;
 /// Everything that can run a list.
 const ANY: SourceType = 63;
+
+/// Whom a CreateBuff gives its buff (ActionTargetType).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Receiver {
+    BuffOwner,
+    /// MODIFIER_SOURCE: whoever the hit comes from.
+    HitSource,
+}
 
 /// One ActionNode with its parameters, for which loading has read the board of the buff: no node
 /// changes it. Loading admits each in the events whose operand it works on.
@@ -39,8 +69,8 @@ pub(crate) enum Node {
     /// Nodes.VertifyTarget 32F6DDC: whether the unit that is hit could aim at whoever the hit comes
     /// from.
     VerifyTarget,
-    /// Nodes.CreateBuff 31B13F0 for whoever the hit comes from.
-    CreateBuff(Passive),
+    /// Nodes.CreateBuff 31B13F0.
+    CreateBuff(Receiver, Passive),
     /// Nodes.IfTarget 32E4734 with FLY_ONLY.
     IfFlies,
     /// Nodes.CheckBlocked 32EFBF8: by whomever.
@@ -51,13 +81,28 @@ pub(crate) enum Node {
     DamageScale(Fp),
     /// Nodes.ModifyCost 31D48D8.
     ModifyCost(i32),
+    /// Nodes.SwitchMode 31D7184: to this mode, or to the default one.
+    SwitchMode(Option<usize>),
+    /// Nodes.Knockback 327A3D8 with this level of force.
+    Knockback(i32),
+    /// Nodes.HealViaMaxHpRatio 3260210 with `_skipModifierEvent`: this share of the maximum.
+    HealViaMaxHpRatio(Fp),
+    /// Nodes.ConsumeTrySetHpZeroModifier 3279838 with `_dontConsumeWhenUndeadable`.
+    ConsumeTrySetHpZeroModifier,
+    /// Nodes.IsConsumerOfTrySetHpZeroModifier 32796BC.
+    IsConsumerOfTrySetHpZeroModifier,
+    /// Nodes.FinishBuff 31AF574: the buff that runs it ends.
+    FinishBuff,
 }
 
 impl Node {
     /// Its `allowedSource`: 31B1320 for CreateBuff.
     pub fn allowed_source(&self) -> SourceType {
         match self {
-            Self::CreateBuff(_) => BUFF,
+            Self::CreateBuff(..)
+            | Self::ConsumeTrySetHpZeroModifier
+            | Self::IsConsumerOfTrySetHpZeroModifier
+            | Self::FinishBuff => BUFF,
             _ => ANY,
         }
     }

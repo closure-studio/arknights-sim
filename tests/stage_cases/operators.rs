@@ -358,7 +358,7 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
         serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
     };
     let (table, skills) = (read(CHARS), read(SKILLS));
-    let cases: [(&str, &[&str]); 15] = [
+    let cases: [(&str, &[&str]); 16] = [
         (CROISSANT, &[""; 4]),
         (RANG, &[""; 2]),
         (SPOT, &[""; 3]),
@@ -398,6 +398,15 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
                 "skchr_cement_2",
             ],
         ),
+        (
+            "char_402_tuye",
+            &[
+                "",
+                "talents[0].candidates[2] Torappu.Battle.Abilities.ToggleablePassiveBuffAbility",
+                "skchr_tuye_1 Torappu.Battle.Abilities.RangedHeal",
+                "skchr_tuye_2 Torappu.Battle.CastSkillWithLimitTimes",
+            ],
+        ),
     ];
     for (id, expected) in cases {
         assert!(PREFABS.modes(id).is_ok(), "{id}");
@@ -430,9 +439,6 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
                 "{id} {build:?}: {error}"
             );
             assert!(error.contains(field), "{id} {build:?}: {error}");
-            if id.contains("cement") {
-                println!("{build:?} {error}");
-            }
         }
     }
 }
@@ -837,7 +843,7 @@ fn a_heal_field_without_a_model_is_refused_by_name() {
         (HEAL, "_ignoreHealFree", json!(1)),
         (HEAL, "_applyEPHeal", json!(1)),
         (HEAL, "_applyHealScaleToEPHealScale", json!(1)),
-        (HEAL, "_useCachedAtkOnly", json!(1)),
+        (HEAL, "_useCachedAtkOnly", json!(2)),
         (HEAL, "_mountPointType", json!(1)),
         (HEAL, "_projectileKey", json!("projectile_arrow")),
         (HEAL, "_selectTargetSource", json!(1)),
@@ -861,6 +867,7 @@ fn a_heal_field_without_a_model_is_refused_by_name() {
     }
     // It waits for its event, so the delay is never read; an attack cannot launch the heal.
     assert_eq!(why(HEAL, "_preDelay", &json!("40000000")), None);
+    assert_eq!(why(HEAL, "_useCachedAtkOnly", &json!(1)), None);
     let error = refusal(RANG, RANG, |r| {
         let shoot = component(r, "Torappu.Battle.Abilities.RangedAttack");
         *field(shoot, "_projectileKey") = json!("projectile_spot");

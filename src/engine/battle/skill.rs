@@ -1,7 +1,7 @@
 use super::BattleController;
 use super::attack::{Aim, End};
 use crate::engine::{Flag, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp};
-use crate::entity::{AbilityId, BuffCasting, Casting, Character, Effect, Replacement, Skill};
+use crate::entity::{AbilityId, BuffCasting, Casting, Character, Replacement, Skill};
 use crate::stage::SpSource;
 use crate::trace::Event;
 
@@ -227,9 +227,9 @@ impl BattleController {
                 Phase::Spell => {
                     phase = Phase::Finish;
                     let cast = battle.buff_cast(id);
-                    let (buff, mode) = (cast.config.buff.clone(), cast.config.mode);
+                    let (buff, lists) = (cast.config.buff.clone(), cast.lists.clone());
                     let lifetime = buff.lifetime.filter(|_| cast.lasts);
-                    battle.start_buff(id, Some(id), buff, mode.map(Effect::Mode));
+                    battle.start_buff(id, Some(id), buff, lists);
                     // The spell comes in the frame of the cast, so all of it is left.
                     lifetime.map_or(Step::Yield, |time| {
                         Step::Child(wait_for_fixed_seconds_fp(time))

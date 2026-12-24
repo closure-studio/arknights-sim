@@ -27,26 +27,33 @@ pub(crate) struct Shot {
 #[derive(Clone)]
 pub(crate) struct Content {
     pub damage: DamageType,
-    /// What it multiplies the attack with (m_atkScale +230, m_healScale +218).
+    pub base: Base,
+    /// What it multiplies `base` with (m_atkScale +230, m_healScale +218).
     pub scale: Fp,
-    /// `_isHpRatio`: it multiplies the maximum HP of the target instead (325DAE8-325DB10).
-    pub of_max_hp: bool,
     /// What it puts on the target before it changes the HP (29EC388, 29EC2C8).
     pub buffs: Arc<[HitBuff]>,
 }
+/// What a hit multiplies.
+#[derive(Clone, Copy)]
+pub(crate) enum Base {
+    /// The attack that its source has at the hit, dead or not, or, once that is no object any more,
+    /// the one it had at the launch (3222780-322284C, 325DB44-DC2C).
+    Current,
+    /// `_useCachedAtkOnly`: the attack that its source had at the launch, whatever has become of it
+    /// (3222CF0, 325DB48). `sourced` is whether the change of the HP has a source at all: that of a heal
+    /// has, that of damage only with `_transferSource` (2BF8B78).
+    Launch { sourced: bool },
+    /// `_isHpRatio`: the maximum HP of the target (325DAE8-325DB10).
+    TargetMaxHp,
+}
 /// A buff on whom a hit reaches.
 #[derive(Clone, Debug)]
-pub(crate) enum HitBuff {
-    /// One of the template knockback[relative] with this `force`. It ends in its own start (274D730),
-    /// so all of it is that the source pushes the target. Only a melee attack has it.
-    Push(i32),
-    Lasting {
-        passive: Passive,
-        /// Whether a talent has attached it to the abilities of its operator, which takes it back when
-        /// it leaves (3094C64): a hit after that comes without it. One of the ability itself needs no
-        /// source (29EEDE8).
-        attached: bool,
-    },
+pub(crate) struct HitBuff {
+    pub passive: Passive,
+    /// Whether a talent has attached it to the abilities of its operator, which takes it back when it
+    /// leaves (3094C64): a hit after that comes without it. One of the ability itself needs no source
+    /// (29EEDE8).
+    pub attached: bool,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Parabola {

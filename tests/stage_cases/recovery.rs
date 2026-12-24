@@ -245,6 +245,33 @@ fn an_operator_hit_rate_other_than_one_is_refused_by_name() {
     }
 }
 
+/// Each is within the range of FP and their sum is not, where a point of recovery would wrap.
+#[test]
+fn an_operator_whose_hp_leave_the_range_of_fp_is_refused() {
+    for (trust, accepted) in [(0, true), (128, false)] {
+        let mut cut = squad_cut();
+        let row = &mut cut[CHARS][SPOT];
+        for frame in row["phases"][0]["attributesKeyFrames"]
+            .as_array_mut()
+            .unwrap()
+        {
+            frame["data"]["maxHp"] = json!(2147483520);
+        }
+        for frame in row["favorKeyFrames"].as_array_mut().unwrap() {
+            frame["data"]["maxHp"] = json!(trust);
+        }
+        let root = Root::write(&cut);
+        let data = GameData::open(&root.0).unwrap();
+        let error = Run::load(&data, ID, &PREFABS, &input(&[(SPOT, 30, (2, 2), 1)])).err();
+        let error = error.map(|e| e.to_string()).unwrap_or_default();
+        assert_eq!(error.is_empty(), accepted, "{error}");
+        assert!(
+            accepted || error.contains("squad[1].maxHp: require"),
+            "{error}"
+        );
+    }
+}
+
 #[test]
 fn a_full_enemy_saves_no_expiry_for_its_first_wound() {
     let (_root, data) = arena(SLIME, set(json!({ "hpRecoveryPerSec": 1.0 })));

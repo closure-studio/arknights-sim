@@ -3,7 +3,9 @@ use super::buff_tests::stunning;
 use super::side_tests::{advance_until, events, find, start};
 use super::*;
 use crate::engine::{Buff, EnemyState, InstanceId, Panel};
+use crate::entity::{BuffEvent, Node};
 use crate::math::{Vec2, nds, round4};
+use crate::stage::Passive;
 
 const HOUND: &str = "enemy_1000_gopro_2";
 const LEVEL_1: f32 = push::FORCES[4];
@@ -147,6 +149,50 @@ fn a_push_without_force_changes_nothing() {
     assert_eq!(b.enemy(id).state(), Some(EnemyState::Combat));
     assert_eq!(b.enemy(id).blocker, Some(spot));
     assert!(b.unit(id).abilities.iter().any(|a| a.cast.is_some()));
+}
+
+/// The buff of a push is over with its start (274D730): it takes a UID and leaves no row and nothing on
+/// the target. Its node returns whether there was any force (327A750-7B0).
+#[test]
+fn the_buff_of_a_push_takes_a_uid_and_does_not_stay() {
+    let (b, spot, id) = held();
+    let weak = -9;
+    for (nodes, moves) in [
+        (vec![Node::Knockback(weak)], false),
+        (vec![Node::Knockback(1)], true),
+        (vec![Node::Knockback(weak), Node::Knockback(1)], false),
+        (
+            vec![Node::Knockback(weak), Node::IfNot, Node::Knockback(1)],
+            true,
+        ),
+        (
+            vec![Node::Knockback(1), Node::IfNot, Node::Knockback(1)],
+            true,
+        ),
+    ] {
+        let mut b = b.clone();
+        let before = b.unit(id).buffs.uids();
+        let from = b.trace().unwrap().len();
+        let buff = Buff {
+            key: "push".into(),
+            lifetime: Some(Fp::from(0)),
+            modifiers: vec![],
+            flags: vec![],
+        };
+        let push = Passive {
+            group: Some(buff.group()),
+            buff,
+            lists: std::sync::Arc::new([(BuffEvent::Start, nodes)].into()),
+        };
+        let uid = b.new_buff(id, Some(spot), push.clone());
+        assert_eq!(b.new_buff(id, None, push), uid + 1);
+        let moved = b.enemy(id).state() == Some(EnemyState::Unbalance);
+        assert_eq!(moved, moves);
+        assert_eq!(b.unit(id).buffs.uids(), before);
+        let mut rows = b.trace().unwrap()[from..].iter();
+        let row = |e: &Event| matches!(e, Event::BuffOn { .. } | Event::BuffOff { .. });
+        assert!(!rows.any(|r| row(&r.event)));
+    }
 }
 
 #[test]

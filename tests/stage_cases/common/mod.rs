@@ -105,6 +105,7 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
         "kill_to_add_cost",
         "gyuki_e_muso",
         "gyuki_e_muso[heal]",
+        "horn_t_1[reborn_effect]",
         "attacker_trait[e_002]",
         "ghost_t_2[e_002]",
         "knockback[relative]",

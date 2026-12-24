@@ -1,12 +1,12 @@
-use super::action::{HpChange, Operand};
+use super::action::{Attempt, HpChange, Operand};
 use super::{BattleController, Reason};
 use crate::engine::{
     EnemyState, Flag, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
     wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
-    Ability, AbilityId, Attack, BuffEvent, Cancel, Cast, Character, Content, DamageType, Hit,
-    HitBuff, Playback, Playing, Selector, TriggerId,
+    Ability, AbilityId, Attack, Base, BuffEvent, Cancel, Cast, Character, Content, DamageType, Hit,
+    HitBuff, Lists, Playback, Playing, Selector, TriggerId,
 };
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -160,7 +160,7 @@ impl BattleController {
                 after = skill.tick(dt);
             }
             if let Some(buff) = after {
-                self.start_buff(id, Some(id), buff, None);
+                self.start_buff(id, Some(id), buff, Lists::default());
             }
         }
         let unit = self.unit_mut(id);
@@ -489,8 +489,8 @@ impl BattleController {
             after: self.unit(id).abilities[ability.0].cooldown.raw_value(),
         });
     }
-    /// A hit on `target`, with the attack that `source` has now, or `atk` if it is `None`, a unit
-    /// that is no object any more.
+    /// A hit on `target`. `source` is `None` for a unit that is no object any more, and `atk` the
+    /// attack that it had when it struck or launched.
     pub(in crate::engine) fn deal(
         &mut self,
         source: Option<InstanceId>,
@@ -500,25 +500,27 @@ impl BattleController {
     ) {
         // The list of the attachments of a source that has left is empty (93-p56b battle 0, F1699).
         let left = source.is_none_or(|id| !self.on_field(id));
-        for hit in content.buffs.iter() {
-            match hit {
-                HitBuff::Push(force) => {
-                    let source = source.expect("a melee attack hits while its unit is there");
-                    // It has a UID all the same (2744184; 92-p56a battle 0, seq 125368-125384).
-                    self.make_buff(target);
-                    self.push(source, target, *force);
-                }
-                HitBuff::Lasting { attached: true, .. } if left => {}
-                HitBuff::Lasting { passive, .. } => {
-                    self.new_buff(target, source, passive.clone());
-                }
+        for HitBuff { passive, attached } in content.buffs.iter() {
+            if !(*attached && left) {
+                self.new_buff(target, source, passive.clone());
             }
         }
-        let atk = if content.of_max_hp {
-            self.unit(target).max_hp()
-        } else {
-            source.map_or(atk, |id| self.unit(id).atk())
+        let atk = match content.base {
+            Base::Current => source.map_or(atk, |id| self.unit(id).atk()),
+            Base::Launch { .. } => atk,
+            Base::TargetMaxHp => self.unit(target).max_hp(),
         };
+        if let (Base::Launch { sourced }, DamageType::Physical | DamageType::Arts) =
+            (content.base, content.damage)
+        {
+            // 2BF8A2C calls OnCalculateCachedProjectileDamage (2763D90), which no buff here listens to,
+            // in place of OnCalculateDamage, and forgets the source only then.
+            if let Some(source) = source {
+                self.finish_buffs(source);
+            }
+            let source = source.filter(|_| sourced);
+            return self.settle(source, target, atk * content.scale, content.damage);
+        }
         let atk = self.final_atk(source, target, atk, content.scale, content.damage);
         self.settle(source, target, atk, content.damage);
     }
@@ -581,26 +583,24 @@ impl BattleController {
             let operand = Operand::Hit(&mut hit);
             self.raise(BuffEvent::TakeDamage, target, target, operand);
         }
-        self.apply(source, target, before, (amount, hit.change), hit.cancelled);
+        self.apply(target, before, amount, &hit);
     }
-    /// ApplyModifier 27A9F3C from 27AA128 on: a `change` of the HP that was `before`, unless something
-    /// has cancelled it. `amount` is what was asked for.
-    pub(super) fn apply(
-        &mut self,
-        source: Option<InstanceId>,
-        target: InstanceId,
-        before: Fp,
-        (amount, change): (Fp, Fp),
-        cancelled: Option<Cancel>,
-    ) {
+    /// ApplyModifier 27A9F3C from 27AA128 on: what `hit` does to the HP that was `before`, unless
+    /// something has cancelled it. `amount` is what was asked for.
+    pub(super) fn apply(&mut self, target: InstanceId, before: Fp, amount: Fp, hit: &HpChange) {
         let uid = self.instance_uid(target);
-        let provider = source;
-        let source = source.map_or(0, |id| self.instance_uid(id));
+        let source = hit.source.map_or(0, |id| self.instance_uid(id));
         let kept = self.unit(target).hp;
-        if cancelled.is_none() {
-            self.unit_mut(target).take(change);
+        if hit.cancelled.is_none() {
+            // get_finalDelta 29D0010: a value that has wrapped below zero changes nothing.
+            let change = match hit.damage {
+                DamageType::Heal => hit.change.max(Fp::from(0)),
+                _ => hit.change.min(Fp::from(0)),
+            };
+            // DoApplyModifier 27C2754.
+            let (_, consumer) = self.write_hp(target, kept + change);
+            self.settle_zero(target, hit.source, consumer);
         }
-        self.settle_zero(target, provider);
         // With what a buff that has kept it alive has done since (94-p56c #1597980).
         let hp = self.unit(target).hp;
         let (after, taken) = (hp.raw_value(), hp - kept);
@@ -612,7 +612,7 @@ impl BattleController {
             delta: taken.raw_value(),
             after,
         });
-        if let Some(reason) = cancelled {
+        if let Some(reason) = hit.cancelled {
             self.record(Event::Cancel {
                 uid,
                 source,
@@ -620,12 +620,47 @@ impl BattleController {
             });
         }
     }
-    /// What SetHpInternal 27BD378 does after the write: it ends a unit whose HP it has set to zero,
-    /// by the hand of `killer` if that is what has done it, or lets the buff that has taken the
-    /// attempt go on (27BDB0C-3C). A buff of an enemy that has died sets none.
-    pub(super) fn settle_zero(&mut self, id: InstanceId, killer: Option<InstanceId>) {
-        if let Some((buff, next)) = self.unit_mut(id).endured.take() {
-            return self.endure(id, buff, &next);
+    /// SetHpInternal 27BD378 up to its write. An `hp` that leaves nothing of a unit that is alive is an
+    /// attempt, of which its buffs hear first (27BD514-B4). One that is cancelled changes the HP of that
+    /// moment by its real delta alone (27BD5E8-610) and leaves 1 at least (27BD974); any other writes
+    /// `hp`. Returns the HP before the write, and the consumer for [`Self::settle_zero`].
+    pub(super) fn write_hp(&mut self, id: InstanceId, mut hp: Fp) -> (Fp, Option<u32>) {
+        let unit = self.unit(id);
+        let change = hp - unit.hp;
+        let mut attempt = Attempt {
+            change,
+            cancelled: false,
+            delta: Fp::from(0),
+            consumer: None,
+        };
+        if unit.has_hp() && hp.at_most(Fp::from(0)) {
+            let event = BuffEvent::BeforeTrySetHpZero;
+            if change.near(Fp::from(0)) {
+                attempt.cancelled = true;
+                // The walk comes to it first, whether it listens or not.
+                attempt.consumer = unit.buffs.first().filter(|_| unit.buffs.hears(event));
+            }
+            self.raise(event, id, id, Operand::Attempt(&mut attempt));
+            if attempt.cancelled {
+                hp = self.unit(id).hp + attempt.delta;
+            }
+        }
+        let before = self.unit(id).hp;
+        self.unit_mut(id).set_hp(hp, attempt.cancelled);
+        (before, attempt.consumer)
+    }
+    /// What it does after the write: it ends a unit whose HP it has set to zero, by the hand of
+    /// `killer` if that is what has done it, or lets the buffs hear of the `consumer` of the attempt
+    /// (27BDB0C-3C). A buff of an enemy that has died sets none.
+    pub(super) fn settle_zero(
+        &mut self,
+        id: InstanceId,
+        killer: Option<InstanceId>,
+        consumer: Option<u32>,
+    ) {
+        if let Some(consumer) = consumer {
+            let operand = Operand::Consumer(consumer);
+            return self.raise(BuffEvent::PostTrySetHpZero, id, id, operand);
         }
         let dead = self.is_enemy(id) && self.enemy(id).state().is_none();
         if self.unit(id).hp == Fp::from(0) && !dead {
