@@ -7,7 +7,7 @@ use crate::math::{EPS, round4, within};
 pub(super) struct Projectile {
     source: ObjectPtr,
     target: ObjectPtr,
-    /// That of the source at the launch, for a hit after it has been recycled.
+    /// That of the source at the launch.
     atk: Fp,
     content: Content,
     speed: f32,
@@ -212,8 +212,7 @@ impl BattleController {
         // Wherever it is (29EB4B4, 29EC6F4; 40-p51-a battle 4, seq 782992-783009).
         let hit = target.filter(|&t| self.valid_target(t));
         if let Some(t) = hit {
-            // The current ATK of a source that still is an object, dead or not (3222780-322284C,
-            // 325DB40-DC2C). For one that is not, the modifier has a null source, whose UID is 0.
+            // A source that is no object any more is null, whose UID is 0.
             let source = p.source.lock(self);
             self.deal(source, t, p.atk, &p.content);
         }

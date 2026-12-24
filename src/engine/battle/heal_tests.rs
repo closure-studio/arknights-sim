@@ -7,6 +7,7 @@ use crate::entity::Reach;
 use crate::trace::Trace;
 
 const BUBBLE: &str = "char_381_bubble";
+const TUYE: &str = "char_402_tuye";
 
 /// Spot at F1 and Bubble on `tile` at F4, in a stage whose first enemy comes long after. Spot is in
 /// mode 1, whose range is the nine tiles around it with its `skill` 0.
@@ -367,65 +368,116 @@ fn settled(b: &BattleController, from: u32) -> Vec<Event> {
         .collect()
 }
 
+/// The first cast of Tuye, whose heals keep the attack of their launch, at an ally who lacks 13 HP.
+fn tuye_casts() -> (BattleController, InstanceId, InstanceId, u32) {
+    let input = input(&[(TUYE, 1, (1, 2), 1), (BUBBLE, 4, (2, 3), 1)]);
+    let (data, prefabs) = &*DATA;
+    let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
+    run.initial = run.cap;
+    run.stage.waves[0][0].pre_delay = 1000.;
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.operators().count() == 2);
+    let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();
+    run_for(&mut b, 40);
+    b.unit_mut(ids[1]).hp = b.unit(ids[1]).max_hp() - Fp::from(13);
+    let casts = |b: &BattleController| b.unit(ids[0]).abilities.iter().any(|a| a.cast.is_some());
+    advance_until(&mut b, casts);
+    let frame = b.fixed_frame_cnt();
+    (b, ids[0], ids[1], frame)
+}
+
+/// The shooter is older than its projectile, so its buffs count down first in the tick of the impact.
 #[test]
-fn a_projectile_counts_the_atk_of_its_shooter_at_the_impact() {
-    // Launched 18 ticks after the cast, it arrives after 21. The shooter is older than its
-    // projectile, so its buffs count down first.
+fn a_projectile_counts_the_atk_of_its_shooter_at_the_impact_or_at_the_launch() {
     enum Then {
         Nothing,
         Add,
+        AddAfter,
         Remove,
         Leave(Reason),
     }
-    let strong = |ticks: Option<i64>| Buff {
-        lifetime: ticks.map(|n| Fp::from_raw(n * FIXED_DELTA_TIME_FP.raw_value())),
-        ..buff("atk", &[(Attribute::Atk, Operation::Addition, 5.)])
-    };
-    for (at_launch, then, more, known) in [
-        (None, Then::Nothing, 0, true),
-        (None, Then::Add, 5, true),
-        (Some(strong(None)), Then::Nothing, 5, true),
-        (Some(strong(None)), Then::Remove, 0, true),
-        (Some(strong(Some(21))), Then::Nothing, 0, true),
-        (Some(strong(Some(22))), Then::Nothing, 5, true),
+    use Then::*;
+    // A bonus of 5 that ends so many ticks after the impact, 0 being its own, or never.
+    type Bonus = Option<Option<i64>>;
+    let cases: [(Bonus, Then, i32, bool); 11] = [
+        (None, Nothing, 0, true),
+        (None, Add, 5, true),
+        (None, AddAfter, 0, true),
+        (Some(None), Nothing, 5, true),
+        (Some(None), Remove, 0, true),
+        (Some(Some(0)), Nothing, 0, true),
+        (Some(Some(1)), Nothing, 5, true),
         // Dead, it lies there for a second more, without its buffs (27C03AC-C0). Withdrawn, it is
         // recycled at once (27BE5C0), and another unit in its slot is not the shooter.
-        (Some(strong(None)), Then::Leave(Reason::Death), 0, true),
-        (Some(strong(None)), Then::Leave(Reason::Withdraw), 5, false),
-        (None, Then::Leave(Reason::Withdraw), 0, false),
-    ] {
-        let (mut b, spot, bubble, frame) = cast_at_bubble();
-        let atk = b.unit(spot).atk().raw_value();
-        let [shooter, uid] = [spot, bubble].map(|id| b.instance_uid(id));
-        if let Some(buff) = at_launch {
-            b.add_buff(spot, None, buff).unwrap();
-        }
-        run_for(&mut b, 19);
-        match then {
-            Then::Nothing => {}
-            Then::Add => drop(b.add_buff(spot, None, strong(None)).unwrap()),
-            Then::Remove => assert!(b.remove_buff_by_key(spot, "atk")),
-            Then::Leave(reason) => {
-                let other = b.character(bubble).clone();
-                b.finish_me(spot, reason);
-                if !known {
-                    assert_eq!(b.allocate(PlayerSide::Default, Some(spot)), spot);
-                    b.born_character(spot, other);
+        (Some(None), Leave(Reason::Death), 0, true),
+        (None, Leave(Reason::Death), 0, true),
+        (Some(None), Leave(Reason::Withdraw), 5, false),
+        (None, Leave(Reason::Withdraw), 0, false),
+    ];
+    for (at_launch, then, current, known) in &cases {
+        for cached in [false, true] {
+            // Launched so many ticks after the cast, it arrives after so many.
+            let ((mut b, healer, bubble, frame), launch, impact) = match cached {
+                false => (cast_at_bubble(), 18, 21),
+                true => (tuye_casts(), 14, 17),
+            };
+            let strong = |after: Option<i64>| Buff {
+                lifetime: after
+                    .map(|n| Fp::from_raw((impact + n) * FIXED_DELTA_TIME_FP.raw_value())),
+                ..buff("atk", &[(Attribute::Atk, Operation::Addition, 5.)])
+            };
+            let atk = b.unit(healer).atk().raw_value();
+            let [shooter, uid] = [healer, bubble].map(|id| b.instance_uid(id));
+            if let Some(after) = at_launch {
+                b.add_buff(healer, None, strong(*after)).unwrap();
+            }
+            run_for(&mut b, launch + 1);
+            let left = |b: &BattleController| {
+                let rows = b.trace().unwrap().iter();
+                let mut rows = rows.filter(|r| matches!(r.event, Event::Launch { .. }));
+                rows.next().map(|r| r.frame)
+            };
+            assert_eq!(left(&b), Some(frame + launch));
+            match then {
+                Nothing => {}
+                Add => drop(b.add_buff(healer, None, strong(None)).unwrap()),
+                AddAfter => {
+                    run_for(&mut b, impact as u32 - launch - 1);
+                    b.add_buff(healer, None, strong(None)).unwrap();
+                }
+                Remove => assert!(b.remove_buff_by_key(healer, "atk")),
+                Leave(reason) => {
+                    let other = b.character(bubble).clone();
+                    if let Reason::Death = reason {
+                        b.unit_mut(healer).hp = Fp::from(0);
+                    }
+                    b.finish_me(healer, *reason);
+                    if !known {
+                        assert_eq!(b.allocate(PlayerSide::Default, Some(healer)), healer);
+                        b.born_character(healer, other);
+                    }
                 }
             }
+            run_for(&mut b, 10);
+            let more = match cached {
+                false => *current,
+                true => 5 * i32::from(at_launch.is_some()),
+            };
+            let max = b.unit(bubble).max_hp().raw_value();
+            let missing = Fp::from(13).raw_value();
+            let expected = Event::Damage {
+                uid,
+                source: if *known { shooter } else { 0 },
+                before: max - missing,
+                amount: atk + Fp::from(more).raw_value(),
+                delta: missing,
+                after: max,
+            };
+            assert_eq!(settled(&b, frame), [expected]);
+            let mut rows = b.trace().unwrap().iter();
+            let hit = rows.find(|r| matches!(r.event, Event::Damage { .. }));
+            assert_eq!(hit.unwrap().frame, frame + impact as u32);
         }
-        run_for(&mut b, 10);
-        let max = b.unit(bubble).max_hp().raw_value();
-        let missing = Fp::from(13).raw_value();
-        let expected = Event::Damage {
-            uid,
-            source: if known { shooter } else { 0 },
-            before: max - missing,
-            amount: atk + Fp::from(more).raw_value(),
-            delta: missing,
-            after: max,
-        };
-        assert_eq!(settled(&b, frame), [expected]);
     }
 }
 
