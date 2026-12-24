@@ -282,7 +282,10 @@ fn passives(
             own = addressed;
             &own
         } else {
-            board
+            let mut joined = board.clone();
+            joined.assign(&p.board);
+            own = joined;
+            &own
         };
         let passive = passive(p, holder, board, templates, fail)?;
         let group = passive.group.as_ref();

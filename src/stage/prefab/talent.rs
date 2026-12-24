@@ -1,9 +1,12 @@
 use super::combat::{Problem, awakes};
 use super::modes::lone_talent;
 use super::search::range;
-use super::skill::{Broken, BuffData, EFFECTS, PRIORITY, at, no_prefix};
+use super::skill::{
+    Broken, BuffData, COMBO_IMMUNE, EFFECTS, IMMUNE, Known, PRIORITY, at, gives, no_prefix,
+};
 use super::*;
 use crate::entity::{Attribute, Flag};
+use crate::stage::blackboard::{Blackboard, BlackboardValue};
 
 const TALENT: &str = "Torappu.Battle.Talent";
 pub(super) const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
@@ -13,9 +16,23 @@ const GLOBAL_AURA: &str = "Torappu.Battle.Abilities.GlobalAuraAbility";
 const VALIDATOR: &str = "Torappu.Battle.TargetValidator";
 const TAG_VALIDATOR: &str = "Torappu.Battle.FilterGroupTagTargetValidator";
 
-/// The flags of a buff that a talent keeps on its own operator or on others. Nothing shortens one with a
-/// lifetime, as no operator has a status resistance.
-const STOPPED: &[(u64, Flag)] = &[(1, Flag::SpRecoverStopped)];
+/// The flags of a buff that a talent keeps on others.
+const STOPPED: &[Known] = &[gives(1, Flag::SpRecoverStopped)];
+/// Those of one that an operator keeps on itself. Nothing shortens it if it has a lifetime, as no operator
+/// has a status resistance.
+const OWN: &[Known] = &[
+    gives(1, Flag::SpRecoverStopped),
+    gives(5, Flag::Invincible),
+    gives(6, Flag::Undeadable),
+    gives(7, Flag::HealFree),
+    gives(15, Flag::AllyTargetFree),
+    gives(18, Flag::ForceDisarmed),
+    (IMMUNE, 0, Some(Flag::StunImmune)),
+    // FROZEN, STUNNED_NO_AMPLIFY_DAMAGE and SLEEPING: no buff of a run gives them.
+    (IMMUNE, 16, None),
+    (IMMUNE, 19, None),
+    (COMBO_IMMUNE, 0, None),
+];
 
 /// What a talent must have. Not listed are what only previews read (`_attachInDummy`), what
 /// `modes::Talent` holds, and the lists that native reads only under a flag listed here.
@@ -115,6 +132,8 @@ pub(in crate::stage) struct PassivePrefab {
     pub fixed: Option<i32>,
     /// Without that, the entries of the board that make up its priority, in place of its modifiers.
     pub priority: Vec<String>,
+    /// Its own `blackboard`, which comes after that of its source (273F7D0-D8).
+    pub board: Blackboard,
 }
 
 pub(in crate::stage) enum ModulePart {
@@ -324,7 +343,7 @@ impl PassivePrefab {
         mode: Option<usize>,
     ) -> std::result::Result<Self, Problem> {
         let limited = mode.is_some() && d.flags(&[("lifeTimeType", 1)]).is_ok();
-        let this = Self::read(d, if limited { 1 } else { 2 }, STOPPED)?;
+        let this = Self::read(d, if limited { 1 } else { 2 }, OWN)?;
         let mut changes = this.buff.modifiers.iter();
         if mode.is_some() && changes.any(|change| change.attribute != Attribute::Atk) {
             let rule = "require only ATK on a talent below the object of a mode";
@@ -356,14 +375,14 @@ impl PassivePrefab {
     fn read(
         d: &Slot<'_, '_>,
         lifetime_type: i32,
-        known: &[(u64, Flag)],
+        known: &[Known],
     ) -> std::result::Result<Self, Problem> {
         let flags = [
             ("lifeTimeType", lifetime_type),
             ("overrideOnEventPriority", 0),
         ];
         let buff = BuffData::read(d, &flags, known)?;
-        d.unset(&["blackboard"])?;
+        let board = own_board(d)?;
         // Without a key it is `duration` (2743928).
         let duration = d.value("durationKey").and_then(Value::as_str);
         if !matches!(duration, Some("" | "duration")) {
@@ -372,6 +391,10 @@ impl PassivePrefab {
         let flag = |field| d.flag(field).map_err(|_| (field, "require a flag"));
         let grouped = flag("disableOverride")? == 0;
         let addressed = flag("stripBlackboardParamsWithBuffKey")? != 0;
+        if addressed && !board.entries().is_empty() {
+            let rule = "require none with stripBlackboardParamsWithBuffKey";
+            return Err(("blackboard", rule));
+        }
         let named = d.value("overrideKey").and_then(Value::as_str);
         let named = named.ok_or(("overrideKey", "require a string"))?;
         let named = (!named.is_empty()).then(|| named.to_owned());
@@ -394,6 +417,29 @@ impl PassivePrefab {
             named,
             fixed: (priority >= 0).then_some(priority),
             priority: strings(d, PRIORITY)?,
+            board,
         })
     }
+}
+
+/// The `blackboard` of a buff. An entry with a `valueStr` is that string.
+fn own_board(d: &Slot<'_, '_>) -> std::result::Result<Blackboard, Problem> {
+    let broken = ("blackboard", "require a list of numbers and strings");
+    let mut board = Blackboard::default();
+    let entries = d.get("blackboard").map_err(|_| broken)?;
+    for entry in entries.elements().map_err(|_| broken)? {
+        let text = |name| entry.value(name).and_then(Value::as_str).ok_or(broken);
+        let number = f32::from_bits(entry.bits("value").map_err(|_| broken)?);
+        let (key, string) = (text("key")?, text("valueStr")?);
+        let value = match string {
+            "" if number.is_finite() => BlackboardValue::Number(number),
+            string if number == 0. => BlackboardValue::String(string.into()),
+            _ => return Err(broken),
+        };
+        if key.is_empty() || !key.is_ascii() || board.get(key).is_some() {
+            return Err(("blackboard", "require distinct ASCII keys"));
+        }
+        board.put(key.into(), value);
+    }
+    Ok(board)
 }

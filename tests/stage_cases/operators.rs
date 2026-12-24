@@ -292,10 +292,7 @@ fn run_admission_rejects_an_unlocked_talent_that_no_run_executes() {
         (
             HMAU,
             [(0, 1), (1, 1)],
-            Some(
-                "char_226_hmau.talents[0].candidates[0] \
-                 PassiveBuffAbility._buffs[0].blackboard: require",
-            ),
+            Some("char_226_hmau.talents[0].candidates[0] template hmau_t_1"),
         ),
         (RANG, [(0, 29), (0, 30)], None),
         ("char_501_durin", [(0, 29), (0, 30)], None),
@@ -384,7 +381,7 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
             "char_363_toddi",
             &[
                 "",
-                "talents[0].candidates[2] PassiveBuffAbility._buffs[0].blackboard",
+                "talents[0].candidates[2] template filtertag_enhance",
                 "skchr_toddi_1 Torappu.Battle.Abilities.AbilityParallelGroup",
                 "skchr_toddi_2",
             ],

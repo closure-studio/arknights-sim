@@ -494,7 +494,7 @@ fn the_other_exported_module_parts_are_refused_by_their_first_field() {
 /// The module of each exported operator that has one, at each level, on a member of phase 2.
 #[test]
 fn every_module_loads_or_is_refused_by_its_first_field() {
-    const TALENT: &str = "PassiveBuffAbility._buffs[0].blackboard: require none";
+    const TALENT: &str = "template hmau_t_1.eventToActions.ON_OUTPUT_MODIFIER: require";
     const TOGGLE: &str = "Torappu.Battle.Abilities.ToggleablePassiveBuffAbility: require";
     for (operator, top, refusal) in [
         ("126_shotst", 70, ""),

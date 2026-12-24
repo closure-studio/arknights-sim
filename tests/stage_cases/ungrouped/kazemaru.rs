@@ -7,6 +7,8 @@ const KAZEMARU: &str = "char_4016_kazema";
 const HOOKER: &str = "Torappu.Battle.SimpleUnitAnimatorHooker";
 /// The passive of the talent below her second mode.
 const STAND: i64 = 3037925435979761766;
+/// The ability that puts `kazema_switchbegin` on her as she falls.
+const SWITCH_BEGIN: i64 = 459317470513039462;
 /// Her talents outside the modes, each with its ability.
 const ROOTS: [i64; 4] = [
     7243642044437923942,
@@ -220,6 +222,72 @@ fn with_a_block_count_of_zero_she_blocks_nothing() {
         blocked.len()
     };
     assert_eq!([block(false), block(true)], [2, 0]);
+}
+
+/// A [`stand`] with `value` in this field of the buff of its talent.
+fn stand_with(field: &str, value: Value) -> (Root, PrefabData) {
+    let path = format!("_buffs.0.{field}");
+    stand(|r| *nested(object(r, STAND), &path) = value.clone())
+}
+
+/// What her buff during the switch gives: she neither attacks (27B167C) nor recovers SP as long as she
+/// has it.
+#[test]
+fn the_flags_of_her_switch_keep_her_from_attacking() {
+    let mut real = record("character", KAZEMARU);
+    let real = nested(object(&mut real, SWITCH_BEGIN), "_buffs.0.attributes");
+    let (_export, prefabs) = stand_with("attributes", real.clone());
+    let (_root, data) = way(|_| {});
+    let b = standing(&data, &prefabs, 720);
+    // The buff ends after the search of F701, so she casts in F702.
+    let expected = [
+        (100, "on kazema_standin[switch]"),
+        (701, "off"),
+        (715, "313"),
+    ];
+    assert_eq!(dealt(&b), told(&expected));
+
+    for (list, number) in [("Flags", 2), ("Immunes", 1), ("ComboImmunes", 1)] {
+        let field = format!("attributes.abnormal{list}");
+        let (_export, prefabs) = stand_with(&field, json!([number]));
+        let error = beside(&data, &prefabs).err().unwrap();
+        let field = format!("abnormal{list}: require only what this buff can give");
+        assert!(error.contains(&field), "{field}\n{error}");
+    }
+}
+
+/// Buff.Reset assigns the board of the buff after that of its source (273F790-D8).
+#[test]
+fn the_board_of_a_buff_comes_after_that_of_its_source() {
+    let (_root, data) = way(|row| *entry(row, "atk") = json!(2));
+    let half = json!([["ATK", "3f000000", ""], ["ability_name", "00000000", "1"]]);
+    let (_export, prefabs) = stand_with("blackboard", half.clone());
+    let b = standing(&data, &prefabs, 720);
+    // The lifetime is still that of the source.
+    let mut expected = vec![(100, "on kazema_standin[switch]")];
+    expected.extend((114..700).step_by(36).map(|frame| (frame, "469")));
+    expected.push((701, "off"));
+    assert_eq!(dealt(&b), told(&expected));
+
+    let refused = |prefabs: &PrefabData, rule: &str| {
+        let error = beside(&data, prefabs).err().unwrap();
+        assert!(error.contains(&format!("blackboard: {rule}")), "{error}");
+    };
+    let (_export, prefabs) = stand(|r| {
+        let ability = object(r, STAND);
+        *nested(ability, "_buffs.0.blackboard") = half.clone();
+        *nested(ability, "_buffs.0.stripBlackboardParamsWithBuffKey") = json!(1);
+    });
+    refused(
+        &prefabs,
+        "require none with stripBlackboardParamsWithBuffKey",
+    );
+    let twice = json!([["atk", "3f000000", ""], ["ATK", "3f000000", ""]]);
+    let (_export, prefabs) = stand_with("blackboard", twice);
+    refused(&prefabs, "require distinct ASCII keys");
+    let both = json!([["atk", "3f000000", "1"]]);
+    let (_export, prefabs) = stand_with("blackboard", both);
+    refused(&prefabs, "require a list of numbers and strings");
 }
 
 /// Why no run executes each of her modes.

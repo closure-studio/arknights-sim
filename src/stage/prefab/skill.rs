@@ -88,12 +88,17 @@ const UNNAMED: (&str, i32) = ("priority", -1);
 const UNNAMED_UNSET: &[&str] = &["overrideKey"];
 /// The entries of the board that make up the priority of a buff.
 pub(super) const PRIORITY: &str = "priorityBBKeys";
-const FLAGS_UNSET: &[&str] = &[
-    "abnormalImmunes",
-    "abnormalAntis",
-    "abnormalCombos",
-    "abnormalComboImmunes",
-];
+const FLAGS_UNSET: &[&str] = &["abnormalAntis", "abnormalCombos"];
+/// The lists of a buff that a run reads.
+const FLAGS: &str = "abnormalFlags";
+pub(super) const IMMUNE: &str = "abnormalImmunes";
+pub(super) const COMBO_IMMUNE: &str = "abnormalComboImmunes";
+/// An entry that a buff can have in one of these lists, and what it does in a run.
+pub(super) type Known = (&'static str, u64, Option<Flag>);
+/// The flag `number` of a buff.
+pub(super) const fn gives(number: u64, flag: Flag) -> Known {
+    (FLAGS, number, Some(flag))
+}
 
 /// A field below the skill record and the rule it breaks.
 pub(in crate::stage) type Broken = (String, &'static str);
@@ -327,7 +332,7 @@ fn buff_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<S
     let zeroes = ability.zeroes(&["_preDelay", "_escapeTime"]);
     zeroes.map_err(&path)?;
     no_prefix(ability).map_err(&path)?;
-    let undeadable = &[(6, Flag::Undeadable)];
+    let undeadable = &[gives(6, Flag::Undeadable)];
     let buff = only_buff(ability, "ActiveBuffAbility.", |d| template(d, undeadable))?;
     let after = after.map(|c| {
         let check = c.data.flags(&[("_onlyCheckOnStopAffect", 0)]);
@@ -379,7 +384,7 @@ fn only_buff(
 /// The buff that comes after the one with the key `first`, which may last one update longer. A
 /// stunned operator casts nothing, so it is gone before the next one comes.
 fn stun(d: &Slot<'_, '_>, first: &str) -> std::result::Result<Template, Problem> {
-    let template = template(d, &[(0, Flag::Stunned)])?;
+    let template = template(d, &[gives(0, Flag::Stunned)])?;
     if template.mode.is_some() {
         return Err(("templateKey", "require empty"));
     }
@@ -549,7 +554,7 @@ fn hit_buff(d: &Slot<'_, '_>, class: Class) -> std::result::Result<HitPrefab, Pr
     }
     let rule = "require empty, or knockback[relative] on a MeleeAttack";
     d.text("templateKey", "empty", rule)?;
-    let template = template(d, &[(0, Flag::Stunned)])?;
+    let template = template(d, &[gives(0, Flag::Stunned)])?;
     let known = [
         Attribute::Atk,
         Attribute::Def,
@@ -617,7 +622,7 @@ fn attack_skill(
     }))
 }
 
-fn template(d: &Slot<'_, '_>, known: &[(u64, Flag)]) -> std::result::Result<Template, Problem> {
+fn template(d: &Slot<'_, '_>, known: &[Known]) -> std::result::Result<Template, Problem> {
     let flags = [
         ("stripBlackboardParamsWithBuffKey", 0),
         ("disableOverride", 0),
@@ -656,12 +661,12 @@ fn template(d: &Slot<'_, '_>, known: &[(u64, Flag)]) -> std::result::Result<Temp
 }
 
 impl BuffData {
-    /// `fields` are those that depend on what has the buff, and `known` the AbnormalFlags that a run
-    /// executes there.
+    /// `fields` are those that depend on what has the buff, and `known` the flags and the immunities
+    /// that a run executes there.
     pub(super) fn read(
         d: &Slot<'_, '_>,
         fields: &[(&'static str, i32)],
-        known: &[(u64, Flag)],
+        known: &[Known],
     ) -> std::result::Result<Self, Problem> {
         d.flags(BUFF)?;
         d.flags(fields)?;
@@ -690,15 +695,18 @@ impl BuffData {
 
 fn abnormal_flags(
     attributes: &Slot<'_, '_>,
-    known: &[(u64, Flag)],
+    known: &[Known],
 ) -> std::result::Result<Vec<Flag>, Problem> {
-    let list = attributes.value("abnormalFlags").and_then(Value::as_array);
-    let flag = |n: &Value| known.iter().find(|(number, _)| n.as_u64() == Some(*number));
-    let flags = list.and_then(|list| list.iter().map(|n| Some(flag(n)?.1)).collect());
-    flags.ok_or((
-        "abnormalFlags",
-        "require only a flag that this buff can give",
-    ))
+    let mut flags = Vec::new();
+    for list in [FLAGS, IMMUNE, COMBO_IMMUNE] {
+        let broken = (list, "require only what this buff can give");
+        let numbers = attributes.value(list).and_then(Value::as_array);
+        for number in numbers.ok_or(broken)? {
+            let is = |(of, known, _): &&Known| *of == list && number.as_u64() == Some(*known);
+            flags.extend(known.iter().find(is).ok_or(broken)?.2);
+        }
+    }
+    Ok(flags)
 }
 
 fn modifiers(attributes: &Slot<'_, '_>) -> std::result::Result<Vec<Change>, Problem> {
