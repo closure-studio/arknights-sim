@@ -179,6 +179,12 @@ enum Life {
 }
 
 impl Active {
+    fn change(&self) -> Change {
+        Change {
+            slots: self.buff.slots(),
+            flagged: !self.buff.flags.is_empty(),
+        }
+    }
     fn holds_mode(&self) -> bool {
         matches!(self.effect, Some(Effect::Mode(_)))
     }
@@ -209,18 +215,27 @@ impl Modifying {
     }
 }
 
-/// A buff that has left the list: the slots that still have to be updated, after the unit is back in
-/// its default mode if the buff held another one.
-pub(crate) struct Finished {
+/// What still has to follow once a buff has come into or gone from the sets.
+#[derive(Default)]
+pub(crate) struct Change {
+    /// The slots to update, in ascending order.
     pub slots: Vec<usize>,
+    /// Whether it has flags, each of which AddModifier and RemoveModifier report last (26FD7C4,
+    /// 26FF17C, 26FE1F0).
+    pub flagged: bool,
+}
+
+/// A buff that has left the list. The unit is back in its default mode before the change if the
+/// buff held another one.
+pub(crate) struct Finished {
+    pub change: Change,
     pub holds_mode: bool,
 }
 
 /// A buff that begins to end.
 pub(crate) struct Ending {
     pub uid: u32,
-    pub slots: Vec<usize>,
-    pub flagged: bool,
+    pub change: Change,
 }
 
 /// A buff that goes with its unit.
@@ -231,7 +246,7 @@ pub(crate) struct Cleared {
     pub held_mode: bool,
 }
 
-/// The buffs of one unit. A change returns the slots that have to be updated then.
+/// The buffs of one unit.
 #[derive(Clone, Default)]
 pub(crate) struct Buffs {
     /// In the order of their UIDs.
@@ -275,14 +290,14 @@ impl Buffs {
         let lasting = self.list.iter().filter(|a| a.life == Life::Lasting);
         lasting.map(|active| active.uid).collect()
     }
+    /// Those of [`Self::uids`] with this key.
+    pub fn keyed(&self, key: &str) -> Vec<u32> {
+        let lasting = self.list.iter().filter(|a| a.life == Life::Lasting);
+        let keyed = lasting.filter(|active| active.buff.key == key);
+        keyed.map(|active| active.uid).collect()
+    }
     #[must_use]
-    pub fn add(
-        &mut self,
-        uid: u32,
-        buff: Buff,
-        effect: Option<Effect>,
-        grouped: bool,
-    ) -> Vec<usize> {
+    pub fn add(&mut self, uid: u32, buff: Buff, effect: Option<Effect>, grouped: bool) -> Change {
         // NewBuff 274D45C lists a buff before its start, in which a mode can bring others.
         let place = self.list.partition_point(|active| active.uid < uid);
         let active = Active {
@@ -300,7 +315,7 @@ impl Buffs {
     /// OverrideGroup._DoUpdateInternal 274CB74 after one was added or has ended: the first buff of
     /// each key acts, for what is left of it, and one without a group at once (274D788).
     #[must_use]
-    pub fn enable_next(&mut self) -> Vec<usize> {
+    pub fn enable_next(&mut self) -> Change {
         let waits = |next: &Active| {
             let mut acting = self.enabled();
             let leads = |other: &Active| other.grouped && other.buff.key == next.buff.key;
@@ -308,16 +323,16 @@ impl Buffs {
             !(done || next.grouped && acting.any(leads))
         };
         let Some(next) = self.list.iter().position(waits) else {
-            return Vec::new();
+            return Change::default();
         };
         let active = &mut self.list[next];
         active.enabled = true;
-        let slots = active.buff.slots();
-        for &slot in &slots {
+        let change = active.change();
+        for &slot in &change.slots {
             let modifying = self.modifying.entry(slot).or_default();
             active.places.insert(slot, modifying.add());
         }
-        slots
+        change
     }
     /// The first half of Buff.MarkFinish 274199C, up to 2741AA4, for the first one that has not ended
     /// and that `is` accepts. Only one that acts has an OnDisable 2744318.
@@ -333,8 +348,10 @@ impl Buffs {
         }
         Some(Ending {
             uid: active.uid,
-            slots: places.into_keys().collect(),
-            flagged: !active.buff.flags.is_empty(),
+            change: Change {
+                slots: places.into_keys().collect(),
+                flagged: !active.buff.flags.is_empty(),
+            },
         })
     }
     /// The second half, from 2741AAC up to [`Self::enable_next`]. The unit may have died since.
@@ -359,7 +376,7 @@ impl Buffs {
         let ended = |active: &Active| active.uid == uid && active.life == Life::Ended;
         let active = self.list.remove(self.list.iter().position(ended)?);
         Some(Finished {
-            slots: active.buff.slots(),
+            change: active.change(),
             holds_mode: active.holds_mode(),
         })
     }

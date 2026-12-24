@@ -282,7 +282,7 @@ impl Unit {
             effect,
             grouped,
         } = passive;
-        for slot in self.buffs.add(uid, buff, effect, grouped) {
+        for slot in self.buffs.add(uid, buff, effect, grouped).slots {
             if let Some(hp) = self.update(slot) {
                 self.set_hp(hp);
                 self.retime_recovery();

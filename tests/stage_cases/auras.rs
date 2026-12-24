@@ -313,6 +313,7 @@ fn an_aura_that_no_run_executes_is_refused_by_its_field() {
         (AURA, "_interruptAbilityOnDetach", json!(1)),
         (AURA, "_selector", json!([0, 1])),
         (AURA, "_selfOption", json!(1)),
+        (AURA, "_removeBuffWhenTargetLeave", json!(0)),
         (AURA, "_removeBuffWhenAbilityDetached", json!(0)),
         (AURA, "_onlyAddBuffOnceForEachTarget", json!(1)),
         (AURA, "_ignoreOwnerFakeDeath", json!(1)),

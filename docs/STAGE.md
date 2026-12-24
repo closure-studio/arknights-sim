@@ -397,7 +397,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - *剩余时间。* 黑板的 `buff_remaining_time` 在原生中直接代替新增益的剩余时间，不改名义时长（`0x273F6FC`、`0x273F898`）。天赋的增益收到它就按该键拒绝，技能黑板含有它也拒绝，见「技能准入」。
 - *挂载。* 干员每次部署时，在切换到默认模式之后、写 HP 之前，按天赋和 `_buffs` 的顺序各加一个新增益，来源是自己（`0x2B6926C`、`0x27BD0E8`）。因此出生时的 HP 已是修改后的最大值，而 `init` 和 `panel` 行仍是未修改的属性，与 70-p54 第 1 局 F600 相同。根天赋的增益随干员离场。
 - *模式天赋。* 位于某模式节点之下的天赋与该模式同时存在：部署时只挂默认模式的（`0x2A78964`），切换时先卸旧模式的、再挂新模式的，见「模式切换」。
-- *光环。* AuraAbility 须位于模式之下，每个模式至多一个，有 `rangeId`，字段须为不含自身（`_selfOption` 2）、卸下时收回增益，目标为全部友方单位。自身增益（`_passiveBuffs`）随天赋挂上和卸下。其他在场干员在阶段 6 位置回写之后进入（`0x3071648`、`0x3070E9C`）：双方存活、在范围内、尚未进入，各得一份 `_buffs`，来源是光环的主人。是否进入过由这个能力自己记住（+188，`0x30715B4`–`162C`）：按目标的分配（ObjectPtr），不按槽位，也与主人的全场光环无关。因此部署当帧即得到，阶段 7 切换后要到下一帧才重新得到，阶段 3 切换的当帧就得到。干员不移动，所以没有离开接触的情形。光环卸下时先去掉自身增益，再按进入次序去掉给出的增益（`0x3070838`）；已离场的目标不再处理。主人阵亡也一样，受益者当帧失去增益，由 96-p56e 证实：第 0 局 F2219 阶段 7 可颂（14）阵亡，她自己的增益 1 先失效，UID 17 身上的增益 2 随光环卸下失效（seq 237246、237260、237265–237268），F2220 阶段 3 收尾（seq 237317）；第 1 局 F4469 阶段 7 可颂（56）阵亡，她的增益 3 和 UID 60 身上的增益 4 同样依次失效（seq 733290、733304、733309–733312），F4470 收尾（seq 733357）。两局最后一次闪避抽数都是那次致命的命中，由可颂抽（seq 237236、733280）；此后 UID 17 又被命中 11 次、UID 60 被命中 20 次，都不再抽数，而之前光环使他们抽过 7 次和 35 次。同一步内几个目标的次序见「光环的进入次序」。
+- *光环。* AuraAbility 须位于模式之下，每个模式至多一个，有 `rangeId`，字段须为不含自身（`_selfOption` 2）、目标离开和光环卸下时都收回增益（`_removeBuffWhenTargetLeave`、`_removeBuffWhenAbilityDetached` 为 1，`0x3071060`），目标为全部友方单位。自身增益（`_passiveBuffs`）随天赋挂上和卸下。其他在场干员在阶段 6 位置回写之后进入（`0x3071648`、`0x3070E9C`）：双方存活、在范围内、尚未进入，各得一份 `_buffs`，来源是光环的主人。是否进入过由这个能力自己记住（+188，`0x30715B4`–`162C`）：按目标的分配（ObjectPtr），不按槽位，也与主人的全场光环无关。因此部署当帧即得到，阶段 7 切换后要到下一帧才重新得到，阶段 3 切换的当帧就得到。干员不移动，所以没有离开接触的情形。光环卸下时先去掉自身增益，再按进入次序去掉给出的增益（`0x3070838`）；已离场的目标不再处理。主人阵亡也一样，受益者当帧失去增益，由 96-p56e 证实：第 0 局 F2219 阶段 7 可颂（14）阵亡，她自己的增益 1 先失效，UID 17 身上的增益 2 随光环卸下失效（seq 237246、237260、237265–237268），F2220 阶段 3 收尾（seq 237317）；第 1 局 F4469 阶段 7 可颂（56）阵亡，她的增益 3 和 UID 60 身上的增益 4 同样依次失效（seq 733290、733304、733309–733312），F4470 收尾（seq 733357）。两局最后一次闪避抽数都是那次致命的命中，由可颂抽（seq 237236、733280）；此后 UID 17 又被命中 11 次、UID 60 被命中 20 次，都不再抽数，而之前光环使他们抽过 7 次和 35 次。同一步内几个目标的次序见「光环的进入次序」。
 - *全场光环。* GlobalAuraAbility 给场上每个带有指定标签的干员各加一份 `_buffs`，来源是光环的主人，自己也算，与距离无关。标签与干员表的 `nationId`、`groupId`、`teamId` 以及 `subPower` 中的这三项比较（`0x2B4E5F0`、`0x2BEC93C`）。
   - 主人部署时，先按单位次序给已在场的干员（`0x307D898`–`8F8`），此时主人自己还不在场；主人出生后与其他后来的干员一样，由 ON_UNIT_BORN 得到（`0x307F804`），早于共用能力的增益和特性（94-p56c 第 1 局 seq 1050670–1050679）。
   - 只在部署和出生时给，以后不再补：`_forceTick` 须为 0，另一个计时器只在联机时运行（`0x3080350`）。主人死亡后、回收前仍是对象，但能力已卸下并注销监听（`0x307DE98`–`EA8`），不再给后来的干员。
@@ -443,7 +443,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 来源 | 须为 |
 |---|---|
 | 等级行 | `skillType` 1 或 2，`durationType` 0，`spData.spType` 1、2 或 4，`maxChargeTime` 1，`spCost` 大于 0，`initSp` 和 `increment` 不小于 0。黑板中没有 `skill_max_trigger_time` 和 `skill_cost_min_sp`，它们会替换预制体的次数上限和最低 SP（`0x2A51D2C`、`0x2A51D58`）；也没有 `buff_remaining_time`，它会让增益先于技能结束（`0x273F6FC`）。 |
-| 给自己加增益的 CastSkill | 时长不小于 42950 raw。除技能外只有一个 ActiveBuffAbility、至多一个 BuffAfterAffecting 和只管特效的 UberEffectEmitter，没有触发器。BuffAfterAffecting 的 `_onlyCheckOnStopAffect` 为 0，只有一个增益：模板 `empty`，没有属性改变，标志只有 STUNNED（0），键与前一个增益不同。晕眩的干员不能施放，所以两次施放的晕眩不会相遇。增益只改变「增益」一节 `Attribute` 所列的八项，`mode` 是该干员的一个能执行的模式。 |
+| 给自己加增益的 CastSkill | 时长不小于 42950 raw。除技能外只有一个 ActiveBuffAbility、至多一个 BuffAfterAffecting 和只管特效的 UberEffectEmitter，没有触发器。BuffAfterAffecting 的 `_onlyCheckOnStopAffect` 为 0，只有一个增益：模板 `empty`，没有属性改变，标志只有 STUNNED（0），键与前一个增益不同。晕眩的干员不能施放，所以两次施放的晕眩不会相遇。增益只改变「增益」一节 `Attribute` 所列的八项，`mode` 是该干员的一个能执行的模式，此时加载还读模板 `switch_mode`：只有 `ON_BUFF_START` 和 `ON_BUFF_FINISH`，各一个 `SwitchMode`，目标 TARGET，不重启状态机；前者从黑板取模式且不恢复默认，后者恢复默认（31D7184）。不符则按 `template switch_mode` 下的路径拒绝。 |
 | 攻击的 CastSkill | `skillType` 1，`_switchToState` 为 1。除技能外只有一个 RangedAttack 或 MeleeAttack、UberEffectEmitter 和能力的选择器及其范围。能力自己选目标（`_selectTargetSource` 1），在事件到来时选（`_selectTargetTiming` 1），可以没有目标（`_allowNoTarget` 1）；`_timeMode` 为 0 或 1，后者以片长为周期（306B210–58）。投射物须为 `projectile_shotst_s2`。 |
 | 治疗自己的 CastSkill（`skcom_heal_self`） | `skillType` 1，`_switchToState` 为 0。除技能外只有一个 Heal、UberEffectEmitter 和能力的 SelfSelector。Heal 没有动画键，不等动画事件（`_waitForAttackEvent` 0），`_preDelay` 为 0，施放时就选目标（`_selectTargetTiming` 0），不转向，按最大 HP 的比例回复（`_isHpRatio` 1）。见下文「治疗自己」。 |
 | 攻击和治疗技能的黑板 | 只有倍率、`duration` 和命中附带的增益所读的项。倍率不为负；没有增益读 `duration` 时它须为 0。能力不把它当作冷却：只有 `_timeMode` 3 才读 `_cooldownKey`（306B260–84）。 |
@@ -688,7 +688,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 `57-refs` 第 0 局（`main_01-01`）的 `enemy_1028_mocock`（UID 113）也共用能力 173：F2662 从 ATTACK 施放，F2744 从 COMBAT 施放。
 
-**增益。** `BattleController::add_buff(目标, 来源, Buff)` 给在场干员或存活敌人加一个增益，返回 `BuffId`；`remove_buff` 按 ID 移除一个，`remove_buff_by_key` 按目标和键移除，都返回当时是否存在。`BattleController::operators` 列出在场干员的 ID 和所属成员。实现见 [buff.rs](../src/entity/buff.rs)（类型和公式）、[battle/buff.rs](../src/engine/battle/buff.rs)（增减和计时）。技能自己的增益也走这里，见「技能」；天赋的增益见「天赋」。
+**增益。** `BattleController::add_buff(目标, 来源, Buff)` 给在场干员或存活敌人加一个增益，返回 `BuffId`；`remove_buff` 按 ID 移除一个，`remove_buff_by_key` 按添加顺序移除目标上有这个键的全部增益（RemoveBuffs 274EAF8，274ED24–28），都返回当时是否存在。同键的一个失效后下一个就生效（2742010），轮到它时才失效，所以其间属性、HP 和冷却随它改变一次，HP 的改变写 `recover`；93-p56b 第 0 局 F4499 的斑点（128）有两个 `spot_t_1`，一次都移除。遍历开始后才加上的同键增益留下；单位死在其中时，其余的由 Clear 失效。`BattleController::operators` 列出在场干员的 ID 和所属成员。实现见 [buff.rs](../src/entity/buff.rs)（类型和公式）、[battle/buff.rs](../src/engine/battle/buff.rs)（增减和计时）。技能自己的增益也走这里，见「技能」；天赋的增益见「天赋」。
 
 *有效值。* 单位保存出生面板和有效面板，战斗只读后者。某项的有效值为 clamp(((出生值 + ΣADDITION) × max(0, 1 + ΣMULTIPLIER) + ΣFINAL_ADDITION) × ΠFINAL_SCALER)（26FFE48），全程 Q32.32，限制与加载时相同（`Panel::clamp`）。FINAL_SCALER 的值不小于 0 时就是因子，小于 0 时因子为 1 加该值（41559CC）；同一增益的因子先相乘，再乘进总积（274015C）。乘法每步截断，所以各增益的次序有影响：原生为每个属性保存一个增益的 HashSet，按位置从小到大枚举（26FFFB4、8DB4E54–EB8）。移除空出的位置由后加的增益占用，最后空出的先用（6EE2C7C–CB0、6EE5338–5364）；集合清空后从头开始；扩容不改变位置（6EE50AC–C4）。`Modifying` 重现这一次序，时长仍按添加顺序递减。倍率来自 binary32，因此攻击 1000 加 0.5 和 0.3 得 1800.0000119。
 
@@ -722,6 +722,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 一次更新中全部增益计时之后 | 自己 | 2759FF0 |
 | 新增益分配和编号（274D5F4–608）之前，含技能的增益和模式天赋的增益；被拒绝的增益不触发。收尾使单位回到默认模式时，默认模式天赋的增益因此编号在前 | 目标 | 274D540 |
 | 结束带标志的增益时，在它的属性更新之后 | 自己，不含这个增益本身 | 276CFB8（26FF17C） |
+| 带标志的增益开始生效时，在它的属性更新之后；接替同键的增益时，前一个因此当即收尾 | 自己 | 276CFB8（26FD7C4） |
 | 干员的 BORN 结束 | 自己 | 275D01C、275D3D0 |
 | 干员 HP 归零，在状态机离开当前状态之前；敌人和撤退没有这一次 | 自己 | 275DE8C（2B64B54–C8） |
 | 施放开始；技能给自己加增益的施放在付 SP 之前，替换的普攻在付 SP 之后 | 施放者 | 276B3CC、27652D0 |
@@ -1030,6 +1031,8 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 加载要求 FaceSwitcher 的 `_switchTime` 为正，皮肤中它的旋转为零或已知的一种绕 Z 微转（`b3053eb1`），敌人的 `_neverImmediatelyFaceSwitcher` 为 0。准入敌人的受击挂点都在转轴上，所以转身不改变它们的受击位置，只改变枪口。
 
 *依据。* 95-p56d 第 2 局的流星（UID 84）在 F1312 施放时从右转向左，火球 91 每帧的瞄准点都录到了（`aim56`，seq 559351–559980），F1313 至 F1317 逐位相同；第 0 局的幽灵鲨（UID 12）在 F1391、F1392 受击时正在转身，只差 z 的末位（seq 133712）。前五局的 507 行瞄准点全部相同。46 份参考中没有在转身时发射的投射物。中途再转、强制转向（包括切换模式）和 DEAD 只读自指令，没有抓取。
+
+**投射物的增益。** 记录的 `_actionController` 决定命中时给谁加哪些增益、何时收回、结束时另加哪些（29EC29C、29EC344、29EB8A8、29EF344）。十个开关都须为 0，`_extraBuffsInTheEnd` 须为空，否则按 `_actionController.<字段>` 拒绝；已导出的 12 个投射物都符合。
 
 **投射物。** [projectile.rs](../src/engine/object/projectile.rs) 按当时露出的面和转身的角度，在 P7 效果内取烘焙枪口偏移，分配全局 UID。枪口属于所播片段，按动画已播放的时间取样，时间在 P9 按播放速度累加（2704848–50），P7 发射用上一次 P9 的值。取样间隔为 `FIXED_DELTA_TIME_FP` 除以 `bakedStepInterval`，序号为 FP(时间) 除以间隔后向下取整（2706944–9C0），再在相邻两点间按 f32 余量插值，到最后一点为止（2706D8C–2F0C）。限制：Spine 混合期内原生另作混合（27062AC），混合时长未导出，模型不处理。枪口和受击挂点经世界坐标转回地图坐标（29D32A8、296F394），不能消去锚点往返。复用敌人用回收时舍入的 Graphic 偏移（2BCFD68、2BD2890）。朝左时骨骼绕 Y 轴转 180°（26B0CA4），单精度下正弦不为零；FaceSwitcher 节点自己的 x 也取反（26B0A34）。流星的 x 为 −0.03：朝左的枪口由 94-p56c 第 4 局 F574 的发射（seq 2475249）证实，朝右的受击挂点由第 3 局的 16 次命中证实；朝左的受击挂点由 95-p56d 第 2 局的火球 96 证实（seq 573551）。枪口和受击挂点的 x、y、z 都来自烘焙记录，不读皮肤中的节点：`trsData` 的第 0 个元素是位置的末下标，第 1 至 3 个是 x、y、z 各自的标志，非零为一个常数，为零则每个采样点一个值（2706CD0，z 见 2706E34–6C）。已导出的记录中 z 都不变，只有流星正反两面的受击挂点不为 0（0.0963），由 94-p56c 第 3 局 `projectile_mocock` 的飞行（F2797 起，seq 1720661）和上述瞄准点证实。干员皮肤先按相对旋转、再按父节点旋转计算，不能合并（2B683CC、libunity.so 2D392C–2D3944）。原生把相机 X 角转为正角后设置世界旋转（26AF768、2779150）。
 

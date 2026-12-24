@@ -1,6 +1,6 @@
 use super::animation::Animations;
 use super::search::search;
-use super::skill::Start;
+use super::skill::{Start, at};
 use super::talent::{PASSIVE, trait_buffs};
 use super::*;
 use crate::engine::{Fp, Panel};
@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 pub(super) type Problem = (&'static str, &'static str);
 
-pub(super) type Flight = std::result::Result<(f32, Option<Parabola>), Problem>;
+pub(super) type Flight = std::result::Result<(f32, Option<Parabola>), Broken>;
 #[derive(Default)]
 pub(super) struct FighterData {
     /// Its root is a [Kind::BasicCharacter], which every operator requires.
@@ -180,14 +180,28 @@ impl Slot<'_, '_> {
         Ok(())
     }
 }
+/// Which buffs the ActionController of a projectile puts on whom it hits, and which it takes back or
+/// adds at the end (29EC29C, 29EC344, 29EB8A8, 29EF344): those of its ability, each time, and no more.
+const ACTION_CONTROLLER: &[(&str, i32)] = &[
+    ("_detachBuffsWhenTargetLeave", 0),
+    ("_detachAllBuffsWhenStopped", 0),
+    ("_onlyAddBuffsToTraceTarget", 0),
+    ("_onlyAddBuffsToTargetOnce", 0),
+    ("_dontAddBuffs", 0),
+    ("_excludeAttachments", 0),
+    ("_useSelfBlackboard", 0),
+    ("_useExtraBuffsWhenStopHit", 0),
+    ("_addExtraBuffsWhenReached", 0),
+    ("_detachAllExtraBuffsWhenStopped", 0),
+];
 pub(super) fn flight(h: &Hierarchy<'_>) -> Flight {
-    let p = &h
-        .components
-        .values()
-        .find(|c| c.name.ends_with(".SimpleProjectile"))
-        .ok_or(("projectile", "require SimpleProjectile"))?
+    let own = at("");
+    let mut components = h.components.values();
+    let p = components.find(|c| c.name.ends_with(".SimpleProjectile"));
+    let p = &p
+        .ok_or_else(|| own(("projectile", "require SimpleProjectile")))?
         .data;
-    p.zeroes(&["_randomDelayToBorn"])?;
+    p.zeroes(&["_randomDelayToBorn"]).map_err(&own)?;
     p.flags(&[
         ("_maxHitNum", 1),
         ("_hitNumType", 1),
@@ -198,7 +212,17 @@ pub(super) fn flight(h: &Hierarchy<'_>) -> Flight {
         ("_stopAfterMaxHit", 1),
         ("_alwaysHitTraceTargetInTheEnd", 1),
         ("_stopWhenSourceInvalid", 0),
-    ])?;
+    ])
+    .map_err(&own)?;
+    let controller = p.get("_actionController");
+    let controller = controller.map_err(|_| own(("_actionController", "require an object")))?;
+    let path = at("_actionController.");
+    controller.flags(ACTION_CONTROLLER).map_err(&path)?;
+    controller.unset(&["_extraBuffsInTheEnd"]).map_err(&path)?;
+    movement(h).map_err(own)
+}
+
+fn movement(h: &Hierarchy<'_>) -> std::result::Result<(f32, Option<Parabola>), Problem> {
     let m = h
         .components
         .values()
@@ -998,11 +1022,12 @@ impl PrefabData {
     }
 
     fn flight(&self, key: &str, projectile: &str) -> Result<(f32, Option<Parabola>)> {
-        self.shots
-            .get(projectile)
-            .copied()
-            .unwrap_or(Err(("_projectileKey", "require a projectile record")))
-            .map_err(|(field, rule)| self.reject(key, field, rule))
+        let missing = || self.reject(key, "_projectileKey", "require a projectile record");
+        let shot = self.shots.get(projectile).ok_or_else(missing)?;
+        let shot = shot
+            .as_ref()
+            .map_err(|(field, rule)| self.reject(key, field, rule));
+        shot.copied()
     }
 
     /// All modes as a run with a squad executes them. A run starts in mode 0 and rejects the unit

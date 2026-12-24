@@ -1,4 +1,4 @@
-use super::ability_tests::{RANG, SPOT, input};
+use super::ability_tests::{RANG, SPOT, captured_battle, input};
 use super::buff_tests::{buff, flagged, run_for, stunning};
 use super::side_tests::{DATA, advance_until, start};
 use super::*;
@@ -568,6 +568,144 @@ fn the_ended_buffs_finish_before_the_attempt_writes_the_hp() {
     assert_eq!(unit.hp, Fp::from(1));
     let max = unit.max_hp();
     assert_ne!(unit.hp / max * max, unit.hp);
+}
+
+/// The rows of the buffs and of the HP of `id` that `act` writes.
+fn changes(
+    b: &mut BattleController,
+    id: InstanceId,
+    act: impl FnOnce(&mut BattleController),
+) -> Vec<String> {
+    let (from, own) = (b.trace().unwrap().len(), b.instance_uid(id));
+    act(b);
+    let rows = b.trace().unwrap()[from..].iter();
+    let rows = rows.filter_map(|r| match &r.event {
+        Event::BuffOn { uid, key, .. } if *uid == own => Some(format!("on {key}")),
+        Event::BuffOff { uid, buff } if *uid == own => Some(format!("off {buff}")),
+        Event::Recover { uid, after, .. } if *uid == own => Some(format!("hp {after}")),
+        Event::HpZero { uid, .. } if *uid == own => Some("zero".into()),
+        _ => None,
+    });
+    rows.collect()
+}
+
+/// RemoveBuffs 274EAF8 marks every buff with the key (274ED24-28). In 93-p56b battle 0 Spot has two
+/// of his own talent at F4499.
+#[test]
+fn a_removal_by_key_ends_every_buff_with_it() {
+    let mut b = captured_battle(include_str!(
+        "../../../tests/references/93-p56b.0.main_01-01.trace"
+    ));
+    advance_until(&mut b, |b| b.fixed_frame_cnt() == 4499);
+    let spot = b.operators().find(|&(id, _)| b.instance_uid(id) == 128);
+    let spot = spot.unwrap().0;
+    let rows = changes(&mut b, spot, |b| {
+        assert!(b.remove_buff_by_key(spot, "spot_t_1"));
+        assert!(!b.remove_buff_by_key(spot, "spot_t_1"));
+    });
+    assert_eq!(rows, ["off 114", "off 115"]);
+    let mut buffs = b.unit(spot).buffs.iter();
+    assert!(buffs.all(|buff| buff.key != "spot_t_1"));
+}
+
+/// The next one of the key acts between the two ends (2742010): its attributes come and go.
+#[test]
+fn the_next_buff_of_a_key_acts_until_the_removal_reaches_it() {
+    let (mut b, croissant, _) = neighbours();
+    let max = b.unit(croissant).max_hp();
+    b.unit_mut(croissant).hp = max;
+    let twice = buff("one", &[(Attribute::MaxHp, Op::Multiplier, 1.)]);
+    let half = buff("one", &[(Attribute::MaxHp, Op::Multiplier, -0.5)]);
+    b.start_buff(croissant, None, twice, None);
+    b.start_buff(croissant, None, half, None);
+    let first = b.unit(croissant).buffs.uids();
+    let [.., first, second] = first[..] else {
+        panic!("{first:?}")
+    };
+    assert_eq!(b.unit(croissant).hp, max * Fp::from(2));
+    let rows = changes(&mut b, croissant, |b| {
+        assert!(b.remove_buff_by_key(croissant, "one"));
+    });
+    let hp = |hp: Fp| format!("hp {}", hp.raw_value());
+    let expected = [
+        format!("off {first}"),
+        hp(max),
+        hp(max / Fp::from(2)),
+        format!("off {second}"),
+        hp(max),
+    ];
+    assert_eq!(rows, expected);
+}
+
+/// It goes over a copy of the list: one that comes meanwhile stays, here that of an attempt.
+#[test]
+fn a_removal_by_key_leaves_a_buff_that_comes_in_it() {
+    let (mut b, croissant, _) = neighbours();
+    let next = Endure {
+        heal: Fp::from(1),
+        buff: Arc::new(buff("one", &[])),
+    };
+    b.start_buff(
+        croissant,
+        None,
+        buff("kept", &[]),
+        Some(Effect::Endure(next)),
+    );
+    let larger = buff("one", &[(Attribute::MaxHp, Op::Addition, 1e9)]);
+    b.start_buff(croissant, None, larger, None);
+    b.start_buff(croissant, None, buff("one", &[]), None);
+    let uids = b.unit(croissant).buffs.uids();
+    b.unit_mut(croissant).hp = Fp::from_raw(50000);
+    assert!(b.remove_buff_by_key(croissant, "one"));
+    let left = b.unit(croissant).buffs.keyed("one");
+    assert_eq!(left, [uids.last().unwrap() + 1]);
+}
+
+/// The first end can kill, and Clear then ends the others.
+#[test]
+fn a_unit_can_die_in_a_removal_by_key() {
+    let (mut b, croissant, _) = neighbours();
+    let larger = buff("one", &[(Attribute::MaxHp, Op::Addition, 1e9)]);
+    b.start_buff(croissant, None, larger, None);
+    b.start_buff(croissant, None, buff("one", &[]), None);
+    let uids = b.unit(croissant).buffs.uids();
+    let [talent, first, second] = uids[..] else {
+        panic!("{uids:?}")
+    };
+    b.unit_mut(croissant).hp = Fp::from_raw(50000);
+    let rows = changes(&mut b, croissant, |b| {
+        assert!(b.remove_buff_by_key(croissant, "one"));
+    });
+    assert_eq!(rows[0], format!("off {first}"));
+    let ends = rows.iter().filter(|row| row.starts_with("off"));
+    let expected = [first, talent, second].map(|uid| format!("off {uid}"));
+    assert_eq!(ends.collect::<Vec<_>>(), expected.each_ref());
+    assert_eq!(b.operators().count(), 1);
+}
+
+/// AddModifier reports the flags of a buff that takes over (26FD7C4), after the end of the one
+/// before it (2741AAC), which so finishes at once (276CFB8).
+#[test]
+fn a_flag_that_takes_over_finishes_the_buff_before_it() {
+    let (mut b, croissant, _) = neighbours();
+    for flagged in [false, true] {
+        let next = if flagged {
+            stunning()
+        } else {
+            buff("stun", &[])
+        };
+        let first = Buff {
+            lifetime: Some(b.delta_play_time_fp()),
+            ..next.clone()
+        };
+        b.start_buff(croissant, None, first, None);
+        b.start_buff(croissant, None, next, None);
+        b.tick_buffs(croissant);
+        assert_eq!(b.unit(croissant).buffs.keyed("stun").len(), 1);
+        assert_eq!(b.unit(croissant).buffs.sweep().is_empty(), flagged);
+        assert!(b.remove_buff_by_key(croissant, "stun"));
+        b.finish_buffs(croissant);
+    }
 }
 
 /// A walk within another one goes over the same copy of the list (8C9C594, 8C9C9D4). So Clear marks

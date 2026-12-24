@@ -33,6 +33,7 @@ pub(super) const ABILITY: &[(&str, i32)] = &[
 /// An aura takes its buffs back when it leaves and never enters its own operator (EXCLUDE).
 const AURA_ABILITY: &[(&str, i32)] = &[
     ("_selfOption", 2),
+    ("_removeBuffWhenTargetLeave", 1),
     ("_removeBuffWhenAbilityDetached", 1),
     ("_onlyAddBuffOnceForEachTarget", 0),
     ("_ignoreOwnerFakeDeath", 0),

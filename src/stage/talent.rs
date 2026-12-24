@@ -115,6 +115,9 @@ impl Talents {
                 grant.independent = *independent;
                 talents.grants.push(grant);
             }
+            if matches!(&skill.cast, SkillCast::Buff(cast) if cast.mode.is_some()) {
+                templates.switch_mode()?.map_err(fail)?;
+            }
             if unit.after.is_some() {
                 templates.empty()?.map_err(fail)?;
             }
@@ -804,10 +807,12 @@ fn heal_at_start(
 
 /// The template of a buff that a counter, the end or a hit of a skill, or a common ability creates.
 const EMPTY: &str = "empty";
+/// That of a buff that a skill puts on its operator and that holds a mode.
+const SWITCH_MODE: &str = "switch_mode";
 
-/// The buff templates that the talents, traits and module parts of a squad name, [`EMPTY`] and
-/// [`PUSH`]. The file has 31 MB, so it is read for these alone, and not before a member can give a
-/// buff that names one. Another name, which only a template can give, reads it once more.
+/// The buff templates that the talents, traits and module parts of a squad name, [`EMPTY`],
+/// [`SWITCH_MODE`] and [`PUSH`]. The file has 31 MB, so it is read for these alone, and not before a
+/// member can give a buff that names one. Another name, which only a template can give, reads it once more.
 pub(super) struct Templates {
     file: PathBuf,
     /// The table with the forces of a push.
@@ -822,7 +827,10 @@ impl Templates {
         Self {
             file: data.root.join("battle/buff_template_data.json"),
             constants: data.root.join("excel/gamedata_const.json"),
-            names: names.chain([EMPTY, PUSH]).map(Into::into).collect(),
+            names: names
+                .chain([EMPTY, SWITCH_MODE, PUSH])
+                .map(Into::into)
+                .collect(),
             read: None,
         }
     }
@@ -834,6 +842,34 @@ impl Templates {
             acting.map_or(Ok(()), |event| {
                 Err((format!("{path}.{event}"), "require no action"))
             })
+        }))
+    }
+
+    /// Whether [`SWITCH_MODE`] switches to the mode of the board at the start and back at the finish
+    /// (31D7184), without a restart of the state machine.
+    fn switch_mode(&mut self) -> Result<std::result::Result<(), Broken>> {
+        let template = self.get(SWITCH_MODE)?;
+        Ok(events(SWITCH_MODE, template).and_then(|(_, list, events)| {
+            let (start, finish) = ("ON_BUFF_START", "ON_BUFF_FINISH");
+            let rule = "require only ON_BUFF_START and ON_BUFF_FINISH with one SwitchMode each";
+            let foreign = |event: &&String| ![start, finish].contains(&event.as_str());
+            if let Some(other) = list.keys().find(foreign) {
+                return Err((format!("{events}.{other}"), rule));
+            }
+            let node = |event| exactly(list, &events, event, &["SwitchMode"], rule);
+            let wants = wants! {
+                "_targetType": "\"TARGET\"",
+                "_restartFSM": "false",
+                "_restoreDefault": "false",
+                "_loadModeFromBlackboard": "true",
+            };
+            node(start)?.require(0, wants)?;
+            let wants = wants! {
+                "_targetType": "\"TARGET\"",
+                "_restartFSM": "false",
+                "_restoreDefault": "true",
+            };
+            node(finish)?.require(0, wants)
         }))
     }
 

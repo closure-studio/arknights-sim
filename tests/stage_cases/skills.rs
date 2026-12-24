@@ -1,7 +1,7 @@
 //! The skill of a member: what its table row and its prefab configure, what is refused by name, and
 //! when an operation casts it.
 use crate::common::{
-    ID, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SKILLS, SLIME, export, fnv1a64, replay,
+    ID, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SKILLS, SLIME, TEMPLATES, export, fnv1a64, replay,
 };
 use crate::slots::{MELEE, RANG, SPOT, input, no_pre};
 use crate::unit_modes::{edited, exported, field, mode0, read, record, squad_cut};
@@ -677,6 +677,134 @@ fn modes_that_share_a_trigger_need_one_range() {
     assert!(error.contains(&expected), "{error}");
     // Without the skill both have the range of the operator.
     load(&MIRROR, &prefabs, &member(SPOT, 0, -1, 0)).unwrap();
+}
+
+/// The template that a buff names for its mode, read as those of the talents are.
+#[test]
+fn a_template_that_switches_modes_otherwise_is_refused_by_its_field() {
+    let (root, _) = row(|_| {});
+    let m = member(SPOT, 0, 0, 1);
+    let file = root.0.join(TEMPLATES);
+    let original = read(file.to_str().unwrap());
+    let error = |table: &Value| {
+        std::fs::write(&file, table.to_string()).unwrap();
+        let error = load(&GameData::open(&root.0).unwrap(), &PREFABS, &m).err();
+        error.map(|e| e.to_string())
+    };
+    assert_eq!(error(&original), None);
+    let events = "/switch_mode/eventToActions";
+    let node = original["switch_mode"]["eventToActions"]["ON_BUFF_START"][0].clone();
+    for (path, value, field) in [
+        (
+            "ON_BUFF_START/0/$type",
+            json!("Other"),
+            "ON_BUFF_START[0].$type",
+        ),
+        ("ON_BUFF_START", json!([]), "ON_BUFF_START[0].$type"),
+        (
+            "ON_BUFF_START",
+            json!([node, node]),
+            "ON_BUFF_START[1].$type",
+        ),
+        ("ON_BUFF_START", json!(null), "ON_BUFF_START"),
+        ("ON_BUFF_FINISH", json!([]), "ON_BUFF_FINISH[0].$type"),
+        (
+            "ON_BUFF_FINISH",
+            json!([node, node]),
+            "ON_BUFF_FINISH[1].$type",
+        ),
+        (
+            "ON_BUFF_START/0/_targetType",
+            json!("SOURCE"),
+            "ON_BUFF_START[0]._targetType",
+        ),
+        (
+            "ON_BUFF_START/0/_restartFSM",
+            json!(true),
+            "ON_BUFF_START[0]._restartFSM",
+        ),
+        (
+            "ON_BUFF_START/0/_restoreDefault",
+            json!(true),
+            "ON_BUFF_START[0]._restoreDefault",
+        ),
+        (
+            "ON_BUFF_START/0/_loadModeFromBlackboard",
+            json!(false),
+            "ON_BUFF_START[0]._loadModeFromBlackboard",
+        ),
+        (
+            "ON_BUFF_FINISH/0/_targetType",
+            json!("SOURCE"),
+            "ON_BUFF_FINISH[0]._targetType",
+        ),
+        (
+            "ON_BUFF_FINISH/0/_restartFSM",
+            json!(true),
+            "ON_BUFF_FINISH[0]._restartFSM",
+        ),
+        (
+            "ON_BUFF_FINISH/0/_restoreDefault",
+            json!(false),
+            "ON_BUFF_FINISH[0]._restoreDefault",
+        ),
+    ] {
+        let mut table = original.clone();
+        *table.pointer_mut(&format!("{events}/{path}")).unwrap() = value;
+        let error = error(&table).unwrap_or_else(|| panic!("{path} is accepted"));
+        let expected =
+            format!("{HEAL} level 1 template switch_mode.eventToActions.{field}: require");
+        assert!(error.contains(&expected), "{expected}\n{error}");
+    }
+    let mut table = original.clone();
+    table["switch_mode"]["eventToActions"]["ON_TAKE_DAMAGE"] = json!([node]);
+    let found = error(&table).unwrap();
+    assert!(
+        found.contains("switch_mode.eventToActions.ON_TAKE_DAMAGE: require"),
+        "{found}"
+    );
+    table.as_object_mut().unwrap().remove("switch_mode");
+    let found = error(&table).unwrap();
+    assert!(
+        found.contains("template switch_mode: require a template"),
+        "{found}"
+    );
+}
+
+/// What decides which buffs a projectile puts on whom it hits, and which it takes back.
+#[test]
+fn a_projectile_that_handles_buffs_otherwise_is_refused_by_its_field() {
+    const ARROW: &str = "projectile_arrow";
+    let flags = [
+        "_detachBuffsWhenTargetLeave",
+        "_detachAllBuffsWhenStopped",
+        "_onlyAddBuffsToTraceTarget",
+        "_onlyAddBuffsToTargetOnce",
+        "_dontAddBuffs",
+        "_excludeAttachments",
+        "_useSelfBlackboard",
+        "_useExtraBuffsWhenStopHit",
+        "_addExtraBuffsWhenReached",
+        "_detachAllExtraBuffsWhenStopped",
+    ];
+    let mut cases = flags.map(|field| (field, json!(1))).to_vec();
+    cases.push(("_extraBuffsInTheEnd", json!([[]])));
+    let class = "Torappu.Battle.SimpleProjectile";
+    let mut whole = record("projectile", ARROW);
+    let controller = nested(component(&mut whole, class), "_actionController");
+    assert_eq!(controller.as_array().unwrap().len(), cases.len());
+    for (field, value) in cases {
+        let mut r = record("projectile", ARROW);
+        *nested(
+            component(&mut r, class),
+            &format!("_actionController.{field}"),
+        ) = value;
+        let (_root, prefabs) = edited(&[SLIME, SABER], "projectile", ARROW, &r);
+        let error = load(&MIRROR, &prefabs, &member(RANG, 0, -1, 0));
+        let error = error.err().unwrap();
+        let expected = format!("{RANG}._actionController.{field}: require");
+        assert!(error.contains(&expected), "{expected}\n{error}");
+    }
 }
 
 #[test]

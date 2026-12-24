@@ -108,6 +108,7 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
         "attacker_trait[e_002]",
         "ghost_t_2[e_002]",
         "knockback[relative]",
+        "switch_mode",
     ];
     let templates = used.map(|key| (key.to_owned(), templates[key].take()));
     let templates: Value = templates.into_iter().collect();

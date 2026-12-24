@@ -1,6 +1,6 @@
 use super::BattleController;
 use crate::engine::{Buff, Fp, InstanceId, ObjectPtr, Panel};
-use crate::entity::{Cancel, Effect, Endure, Reach, Unit};
+use crate::entity::{Cancel, Change, Effect, Endure, Reach, Unit};
 use crate::stage::{ActiveTalent, Among, Aura, Passive, Run};
 use crate::trace::{Event, token};
 use std::fmt;
@@ -349,8 +349,8 @@ impl BattleController {
             self.hold_mode(target, *mode);
         }
         let on = self.buff_on(target, uid, source, buff.key.clone());
-        let slots = self.unit_mut(target).buffs.add(uid, buff, effect, grouped);
-        self.retouch(target, slots, Some(on));
+        let change = self.unit_mut(target).buffs.add(uid, buff, effect, grouped);
+        self.retouch(target, change, Some(on));
         uid
     }
 
@@ -363,17 +363,17 @@ impl BattleController {
         }
     }
 
-    /// Updates `slots` of `id`, those that a change of its buffs returns, in ascending order, once
-    /// their sets are complete. Attributes.AddModifier 26FD770-A0 and RemoveModifier 26FF128-58 mark
-    /// one and call Entity.OnAttributeDirty 27C383C before they mark the next, so all that a change of
+    /// Updates the slots of a `change` of the buffs of `id`, once their sets are complete.
+    /// Attributes.AddModifier 26FD770-A0 and RemoveModifier 26FF128-58 mark one and call Entity.OnAttributeDirty 27C383C before they mark the next, so all that a change of
     /// the maximum HP brings about, a death or a buff that averts it, sees the old value of every later
-    /// slot. SetHpInternal lets the ended buffs finish before it writes no HP (276BC5C, 27BD9DC).
+    /// slot. SetHpInternal lets the ended buffs finish before it writes no HP (276BC5C, 27BD9DC), and
+    /// the flags let them finish last (OnOwnerAbnormalFlagDirty 276CFB8).
     ///
     /// `on` is the row of a buff that starts so, which comes as NewBuff returns. Before a death it comes
     /// earlier, as the row of its end needs it.
-    fn retouch(&mut self, id: InstanceId, slots: Vec<usize>, mut on: Option<Event>) {
+    fn retouch(&mut self, id: InstanceId, change: Change, mut on: Option<Event>) {
         let mut before = self.unit(id).hp;
-        for slot in slots {
+        for slot in change.slots {
             let Some(hp) = self.unit_mut(id).update(slot) else {
                 continue;
             };
@@ -397,6 +397,9 @@ impl BattleController {
             self.unit_mut(id).retime_recovery();
         }
         self.record_recovery(id, before);
+        if change.flagged {
+            self.finish_buffs(id);
+        }
         on.into_iter().for_each(|on| self.record(on));
     }
 
@@ -413,8 +416,9 @@ impl BattleController {
         self.on_field(target) && self.end_buff_if(target, |active, _| active == uid)
     }
 
-    /// Takes the buff with this key off `target`, as [`Self::remove_buff`] does. Returns whether
-    /// there was one.
+    /// Takes every buff with this key off `target`, as [`Self::remove_buff`] does, in the order of
+    /// addition. The next one of the key acts in between, and changes the attributes, until it goes
+    /// too. Returns whether there was one.
     ///
     /// # Panics
     ///
@@ -422,11 +426,16 @@ impl BattleController {
     /// through the exit.
     pub fn remove_buff_by_key(&mut self, target: InstanceId, key: &str) -> bool {
         self.require_on_field("remove_buff_by_key", target);
-        // RemoveBuffs 274EAF8 walks over the list.
-        self.unit_mut(target).buffs.walk();
-        let ended = self.end_buff_if(target, |_, buff| buff.key == key);
+        // RemoveBuffs 274EAF8 marks each one of a copy of the list (274EBCC, 274ED24-28). So one that
+        // comes meanwhile stays, and none is left if the unit dies.
+        let buffs = &mut self.unit_mut(target).buffs;
+        buffs.walk();
+        let keyed = buffs.keyed(key);
+        for &uid in &keyed {
+            self.end_buff_if(target, |active, _| active == uid);
+        }
         self.unit_mut(target).buffs.walk_over();
-        ended
+        !keyed.is_empty()
     }
 
     /// Buff.MarkFinish 274199C for the first buff that has not ended and that `is` accepts.
@@ -435,16 +444,12 @@ impl BattleController {
             return false;
         };
         self.record_buff_off(id, ending.uid);
-        self.retouch(id, ending.slots, None);
-        if ending.flagged {
-            // OnAbnormalFlagDirty 276CFB8 from 26FF17C.
-            self.finish_buffs(id);
-        }
+        self.retouch(id, ending.change, None);
         let buffs = &mut self.unit_mut(id).buffs;
         buffs.ended(ending.uid);
         // Buff._UpdateOverrideMap 2742010.
-        let slots = buffs.enable_next();
-        self.retouch(id, slots, None);
+        let change = buffs.enable_next();
+        self.retouch(id, change, None);
         true
     }
 
@@ -482,7 +487,7 @@ impl BattleController {
             if finished.holds_mode {
                 self.hold_mode(id, self.unit(id).default_mode);
             }
-            self.retouch(id, finished.slots, None);
+            self.retouch(id, finished.change, None);
         }
     }
 
