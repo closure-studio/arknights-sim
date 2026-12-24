@@ -517,15 +517,15 @@ fn verify_target(nodes: &Nodes<'_>, node: usize) -> std::result::Result<Node, Br
     Ok(Node::VerifyTarget)
 }
 
-/// The buff of a CreateBuff 31B13F0 for this `receiver`, and whether it shares its key. Not listed is
-/// what only effects, sounds and the previews read, and what native reads only under a listed field.
+/// The buff of a CreateBuff 31B13F0 for this `receiver`, and its group. Not listed is what
+/// only effects, sounds and the previews read, and what native reads only under a listed field.
 /// The triggers of the buff run nothing, for no node can have their event.
 fn new_buff(
     nodes: &Nodes<'_>,
     node: usize,
     receiver: Receiver,
     board: &Blackboard,
-) -> std::result::Result<(Buff, bool), Broken> {
+) -> std::result::Result<(Buff, Option<Group>), Broken> {
     let wants = wants! {
         "_useSpecialBuffSource": "false",
         "_isDerivedBuff": "false",
@@ -570,15 +570,18 @@ fn new_buff(
         nodes.require(node, wants)?;
     }
     let alone = nodes.flag(node, "_buff.disableOverride")?;
+    let unique = !alone && nodes.get(node, "_buff.overrideType") == "UNIQUE";
     if !alone {
         let wants = wants! {
             "_buff.overrideKey": "null",
-            "_buff.overrideType": "\"DEFAULT\"",
             "_buff.maxStackCnt": "1",
             "_buff.priority": "-1",
             "_buff.priorityBBKeys": "[]",
         };
         nodes.require(node, wants)?;
+        if !unique {
+            nodes.require(node, wants! { "_buff.overrideType": "\"DEFAULT\"" })?;
+        }
     }
     let wants: &[Want] = match receiver {
         Receiver::BuffOwner => wants! { "_buffOwner": "\"BUFF_OWNER\"" },
@@ -620,7 +623,11 @@ fn new_buff(
             None => (kind.into(), "require INFINITY, or a lifetime"),
         });
     }
-    Ok((buff, !alone))
+    let group = Group {
+        unique,
+        ..buff.group()
+    };
+    Ok((buff, (!alone).then_some(group)))
 }
 
 /// The AttributeModifier `at` this place of a node.
@@ -910,7 +917,7 @@ impl Templates {
                     TakeDamage => (Receiver::HitSource, Comes::Inert),
                     _ => (Receiver::BuffOwner, Comes::Created),
                 };
-                let (buff, grouped) = new_buff(nodes, node, receiver, board).map_err(at)?;
+                let (buff, group) = new_buff(nodes, node, receiver, board).map_err(at)?;
                 let field = "_buff.templateKey";
                 let next = nodes.key(node, field).map_err(at)?;
                 if names.contains(&next) {
@@ -923,15 +930,18 @@ impl Templates {
                 }
                 let lists = self.read(&[names, &[next]].concat(), comes, board, fail)?;
                 // It would join a group behind the buffs that its start brings (274D708, 274D7A4).
-                if grouped && lists.contains_key(&Start) {
+                if group.is_some() && lists.contains_key(&Start) {
                     let rule = "require true for a buff with a start";
                     return Err(at(("_buff.disableOverride".into(), rule)));
                 }
-                let passive = Passive {
-                    group: grouped.then(|| buff.group()),
-                    buff,
-                    lists,
-                };
+                // One that its group does not take still has its finish (274D7B4), and one with a
+                // modifier can bring others in its finish, before it leaves the group.
+                let plain = lists.is_empty() && buff.modifiers.is_empty();
+                if group.as_ref().is_some_and(|group| group.unique) && !plain {
+                    let rule = "require DEFAULT for a buff with nodes or modifiers";
+                    return Err(at(("_buff.overrideType".into(), rule)));
+                }
+                let passive = Passive { buff, lists, group };
                 Ok(Node::CreateBuff(receiver, passive))
             }
             (TakeDamage, _, "Evade") => evade(nodes, node, board),

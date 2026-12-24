@@ -5,8 +5,10 @@ use crate::common::{
 };
 use crate::operators::{self, MATOIMARU, PLUME, changes, input};
 use crate::skills::{component, nested};
-use crate::unit_modes::{edited, record};
-use arknights_sim::engine::{Attribute, BattleController, Buff, Fp, Modifier, Operation};
+use crate::unit_modes::{self, edited, record};
+use arknights_sim::engine::{
+    Attribute, BattleController, Buff, Fp, InstanceId, Modifier, Operation,
+};
 use arknights_sim::stage::{GameData, GridPosition, Input, Module, PrefabData, Run};
 use arknights_sim::trace::Event;
 use serde_json::{Value, json};
@@ -395,16 +397,9 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
     }
 }
 
-/// The template of a talent of Horn that no reader knows as a whole: a heal and three buffs. It starts
-/// here with the buff that averts the end of Matoimaru.
-#[test]
-fn a_start_with_four_nodes_runs_without_a_recipe() {
-    let mut cut = FIXTURE.clone();
-    let node = &mut cut[TEMPLATES][MUSO]["eventToActions"][AFTER][1];
-    node["_buff"]["templateKey"] = json!(HORN);
-    let mut b = play(&cut, &with_module(1), 300);
+/// Leaves the only operator so few HP that the first slime, at F325, takes them all.
+fn weaken(b: &mut BattleController) -> InstanceId {
     let (id, _) = b.operators().next().unwrap();
-    // The first slime, at F325, then takes all that she has left.
     let lower = Modifier {
         attribute: Attribute::MaxHp,
         operation: Operation::FinalScaler,
@@ -417,6 +412,18 @@ fn a_start_with_four_nodes_runs_without_a_recipe() {
         flags: vec![],
     };
     b.add_buff(id, None, lower).unwrap();
+    id
+}
+
+/// The template of a talent of Horn that no reader knows as a whole: a heal and three buffs. It starts
+/// here with the buff that averts the end of Matoimaru.
+#[test]
+fn a_start_with_four_nodes_runs_without_a_recipe() {
+    let mut cut = FIXTURE.clone();
+    let node = &mut cut[TEMPLATES][MUSO]["eventToActions"][AFTER][1];
+    node["_buff"]["templateKey"] = json!(HORN);
+    let mut b = play(&cut, &with_module(1), 300);
+    let id = weaken(&mut b);
     let (from, uid) = (b.trace().unwrap().len(), b.instance_uid(id));
     replay::advance_to(&mut b, 500);
     let rows = b.trace().unwrap()[from..].iter();
@@ -444,6 +451,59 @@ fn a_start_with_four_nodes_runs_without_a_recipe() {
         "446 off 6",
     ];
     assert_eq!(rows.collect::<Vec<_>>(), expected);
+}
+
+/// The UNDEADABLE buff of the trait of Kazemaru without its flag, twice in the start of another one.
+#[test]
+fn of_two_unique_buffs_with_one_key_only_the_first_comes() {
+    let templates = unit_modes::read(&format!("data/{TEMPLATES}"));
+    let trait_nodes = "/kazema_tr/eventToActions/ON_BEFORE_TRY_SET_HP_ZERO/0/_failNodes/1/_buff";
+    let mut buff = templates.pointer(trait_nodes).unwrap().clone();
+    buff["attributes"]["abnormalFlags"] = json!([]);
+    let run = |second: &dyn Fn(&mut Value)| {
+        let mut cut = FIXTURE.clone();
+        for name in ["empty", "evade_physical"] {
+            cut[TEMPLATES][name] = templates[name].clone();
+        }
+        let nodes = &mut cut[TEMPLATES][MUSO]["eventToActions"][AFTER];
+        nodes[1]["_buff"]["templateKey"] = json!(HORN);
+        let start = &mut cut[TEMPLATES][HORN]["eventToActions"]["ON_BUFF_START"];
+        let [mut first, last] = [1, 3].map(|i| start[i].clone());
+        first["_buff"] = buff.clone();
+        let mut next = first.clone();
+        second(&mut next["_buff"]);
+        *start = json!([first, next, last]);
+        cut
+    };
+    let mut b = play(&run(&|_| {}), &with_module(1), 300);
+    weaken(&mut b);
+    replay::advance_to(&mut b, 330);
+    let rows = b.trace().unwrap().iter();
+    let rows = rows.filter_map(|r| match &r.event {
+        Event::BuffOn { buff, key, .. } if r.frame > 300 => Some((*buff, key.as_str())),
+        _ => None,
+    });
+    let expected = [
+        (5, "kazema_tr_undead"),
+        (7, "horn_t_1[effect_03]"),
+        (4, "gyuki_e_muso[reborn_effect]"),
+    ];
+    assert_eq!(rows.collect::<Vec<_>>(), expected);
+
+    let refused = |second: &dyn Fn(&mut Value), rule: &str| {
+        let error = refusal(&run(second), &with_module(1), &PREFABS);
+        assert!(error.contains(rule), "{rule}\n{error}");
+    };
+    let default = |buff: &mut Value| buff["overrideType"] = json!("DEFAULT");
+    refused(&default, "require one overrideType for the buffs with one");
+    let modifier = json!([{
+        "attributeType": "ATK", "formulaItem": "ADDITION", "value": 1.0,
+        "loadFromBlackboard": false, "fetchBaseValueFromSourceEntity": false
+    }]);
+    let modifies = |buff: &mut Value| buff["attributes"]["attributeModifiers"] = modifier.clone();
+    let rule = "_buff.overrideType: require DEFAULT for a buff with nodes or modifiers";
+    refused(&modifies, rule);
+    refused(&|buff| buff["templateKey"] = json!("evade_physical"), rule);
 }
 
 /// The first thing in each of the 15 that no run executes yet, of the 26 exported parts. All are read

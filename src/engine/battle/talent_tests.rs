@@ -1315,6 +1315,31 @@ fn a_buff_starts_on_a_dead_enemy_too() {
     }
 }
 
+/// OverrideGroup._DoAddInternal 274C900: the refused one has a UID (273F160 comes before) and no row.
+#[test]
+fn a_unique_buff_comes_again_only_after_the_first_has_gone() {
+    let (mut b, croissant, rangers) = neighbours();
+    let only = |key: &str| {
+        let mut only = passive(key, BuffEvent::Start, vec![]);
+        only.group.as_mut().unwrap().unique = true;
+        only
+    };
+    let give = |b: &mut BattleController, id, key: &str| {
+        let started = started(b, |b| {
+            b.new_buff(id, None, only(key));
+        });
+        started.into_iter().map(|(uid, _)| uid).collect::<Vec<_>>()
+    };
+    let first = give(&mut b, croissant, "only")[0];
+    assert!(give(&mut b, croissant, "only").is_empty());
+    assert_eq!(give(&mut b, croissant, "other"), [first + 2]);
+    assert_eq!(give(&mut b, rangers, "only"), [first + 3]);
+    assert!(give(&mut b, croissant, "only").is_empty());
+    assert!(b.remove_buff_by_key(croissant, "only"));
+    assert!(b.unit(croissant).buffs.keyed("only").is_empty());
+    assert_eq!(give(&mut b, croissant, "only"), [first + 5]);
+}
+
 /// Each buff is asked at its turn whether it acts (276C038): one that ends itself is through with the
 /// event after its own nodes, and the one that takes over its key still hears of it.
 #[test]

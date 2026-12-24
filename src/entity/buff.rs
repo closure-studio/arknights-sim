@@ -140,6 +140,7 @@ impl Buff {
         Group {
             key: self.key.clone(),
             priority: Group::priority(self.weight()),
+            unique: false,
         }
     }
     /// Those that it modifies, in ascending order.
@@ -156,6 +157,9 @@ pub(crate) struct Group {
     /// `overrideKey`, or the key of the buff (4354718).
     pub key: String,
     pub priority: i32,
+    /// `overrideType` UNIQUE: it takes no other buff until its only one has had its finish, as only that
+    /// takes one out of it (274C900-10, 274DA1C-70).
+    pub unique: bool,
 }
 
 impl Group {
@@ -364,13 +368,17 @@ impl Buffs {
             running: Vec::new(),
         });
     }
-    /// What NewBuff does after the start of this one (274D724-A4). One without a lifetime is over now
-    /// and leaves at once; any other acts or joins its group. Returns `None` for one that has left, by
-    /// that or with its unit, which its start can kill.
+    /// What NewBuff does after the start of this one (274D724-B4). One without a lifetime is over now
+    /// and leaves at once, as does one that its group does not take; any other acts or joins its group.
+    /// Returns `None` for one that has left, by that or with its unit, which its start can kill.
     #[must_use]
     pub fn started(&mut self, uid: u32) -> Option<Change> {
         let at = self.list.iter().position(|active| active.uid == uid)?;
-        if self.list[at].buff.is_over() {
+        let next = &self.list[at];
+        let joined = self.list.iter().filter(|a| a.life != Life::Starting);
+        let mut groups = joined.filter_map(|active| active.group.as_ref());
+        let refused = |group: &Group| group.unique && groups.any(|other| other.key == group.key);
+        if next.buff.is_over() || next.group.as_ref().is_some_and(refused) {
             self.list.remove(at);
             return None;
         }

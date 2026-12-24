@@ -23,6 +23,8 @@ enum Rank {
     /// Its priority. DEFAULT lets the buff with the highest one of a group act, and of those the first
     /// (274C914).
     Grouped(i32),
+    /// Of a group that takes one buff at a time, whatever its priority.
+    Unique,
     /// `disableOverride`: it is in no group.
     Alone,
     /// A push. It is over before it could join a group (274D72C-AC), but its end lets the group with
@@ -79,7 +81,11 @@ impl Grant {
             named: false,
             independent: false,
             holder,
-            rank: group.map_or(Rank::Alone, |group| Rank::Grouped(group.priority)),
+            rank: match group {
+                None => Rank::Alone,
+                Some(group) if group.unique => Rank::Unique,
+                Some(group) => Rank::Grouped(group.priority),
+            },
             source,
         }
     }
@@ -118,6 +124,10 @@ impl Grants {
                     }
                     (Rank::Push, Rank::Push) => continue,
                     (Rank::Push, _) | (_, Rank::Push) => "require another key than a push",
+                    // The first of them would decide how the group takes the others (274C574).
+                    (Rank::Unique, Rank::Grouped(_)) | (Rank::Grouped(_), Rank::Unique) => {
+                        "require one overrideType for the buffs with one key on a unit"
+                    }
                     (Rank::Grouped(_), Rank::Grouped(_))
                         if known.independent != grant.independent
                             || known.independent && *other != m.card =>
