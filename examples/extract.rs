@@ -93,11 +93,16 @@ const RUNS: &[(&str, usize, &[&str])] = &[
         ],
     ),
     ("96-p56e", 0, &["main_04-02", "main_01-01"]),
+    ("100-p57-k", 0, &["main_02-01"]),
 ];
 
 /// No references: the simulator does not have the order in which an aura of them enters two operators
 /// in one step. They go to the directory `contact_order` beside that of the references.
-const REORDERED: [&str; 2] = ["93-p56b.3.main_01-01.trace", "94-p56c.3.main_02-01.trace"];
+const REORDERED: [&str; 3] = [
+    "93-p56b.3.main_01-01.trace",
+    "94-p56c.3.main_02-01.trace",
+    "100-p57-k.0.main_02-01.trace",
+];
 
 // The declaration order is also the validation order.
 macro_rules! unit_kinds {
@@ -167,7 +172,12 @@ const KINDS: &[&str] = &[
     "sp52",
     "add54",
     "mark54",
+    "buff56",
     "node56",
+    "node57",
+    "return57",
+    "child57",
+    "childOut57",
     "replace55",
     "hpIn56",
     "hpOut56",
@@ -669,10 +679,16 @@ fn header(b: &Battle, input: Input) -> Result<(Header, &Row, &Row, GameResult)> 
 const MODIFIED: usize = 10;
 const HP: u32 = 0;
 const SP: u32 = 1;
+const CLEAR: &str = "ClearCharacterSp";
 /// FinishReason of a cast whose target is gone before its spell.
 const LOST: u32 = 3;
 
-fn unit_event(row: &Row, kind: UnitKind, characters: &HashSet<u32>) -> Result<Option<Event>> {
+/// `characters` holds the last state of every operator.
+fn unit_event(
+    row: &Row,
+    kind: UnitKind,
+    characters: &mut HashMap<u32, i32>,
+) -> Result<Option<Event>> {
     Ok(Some(match kind {
         UnitKind::Anim => {
             if row.str(6)? != "Die" {
@@ -806,20 +822,18 @@ fn unit_event(row: &Row, kind: UnitKind, characters: &HashSet<u32>) -> Result<Op
             character: row.str(7)?.into(),
         },
         UnitKind::State => {
-            let uid = row.num(5)?;
+            let (uid, from, to) = (row.num(5)?, row.num(6)?, row.num(7)?);
             // The probe registers a character machine at deploy leave, after entry into BORN.
-            if !characters.contains(&uid) {
-                let (from, to) = (row.num(6)?, row.num(7)?);
+            let Some(state) = characters.get_mut(&uid) else {
                 return Ok(Event::enemy_state(uid, from, to));
-            }
-            if row.num::<i32>(6)? == -1 {
+            };
+            // Only one that starts again has left to -1 before (100-p57-k, seq 93769).
+            let enters = from == -1 && *state != -1;
+            *state = to;
+            if enters {
                 return Ok(None);
             }
-            Event::CharState {
-                uid,
-                from: row.num(6)?,
-                to: row.num(7)?,
-            }
+            Event::CharState { uid, from, to }
         }
         UnitKind::CharFinish => Event::CharFinish {
             uid: row.num(5)?,
@@ -863,10 +877,10 @@ fn unit_records(
             finishes: row.num(9)?,
         })?);
     }
-    let mut characters = HashSet::new();
+    let mut characters = HashMap::new();
     for row in b.rows("deploy") {
         let uid = row.num(10)?;
-        characters.insert(uid);
+        characters.insert(uid, 0);
         let tile = row.get(7)?;
         records.push(row.record(Event::Deploy {
             uid,
@@ -878,7 +892,7 @@ fn unit_records(
     }
     for &(name, kind) in UNIT_ROWS {
         for row in b.rows(name).iter().filter(|r| in_battle(r)) {
-            if let Some(event) = unit_event(row, kind, &characters)? {
+            if let Some(event) = unit_event(row, kind, &mut characters)? {
                 records.push(row.record(event)?);
             }
             // ApplyModifier returned false.
@@ -927,6 +941,8 @@ fn unexplained(row: &Row) -> Box<dyn Error> {
 struct UnitSkill<'a> {
     /// The ability of each running cast. The next one begins before the last one ends.
     casting: Vec<u32>,
+    /// The abilities that a node of a buff or a group has cast and that run beside these.
+    called: Vec<u32>,
     /// A cast that has begun beside one of another ability, which must be about to end.
     beside: Option<(&'a Row, u32)>,
     cast: Option<SkillCast<'a>>,
@@ -961,6 +977,9 @@ impl<'a> UnitSkill<'a> {
         ability: u32,
         replacing: &HashSet<u32>,
     ) -> Result<()> {
+        if self.called.contains(&ability) {
+            return Ok(());
+        }
         if let Some(&running) = self.casting.iter().find(|&&running| running != ability) {
             // The end of an attack starts the next, replaced or its own again (94-p56c battle 3,
             // seq 1584549 and 1587601).
@@ -989,7 +1008,14 @@ impl<'a> UnitSkill<'a> {
     }
 
     fn casts(&self, ability: u32) -> bool {
-        self.casting.contains(&ability)
+        self.casting.contains(&ability) || self.called.contains(&ability)
+    }
+
+    /// `ability` has none of these casts any more.
+    fn drop_called(&mut self, ability: u32) -> bool {
+        let before = self.called.len();
+        self.called.retain(|&running| running != ability);
+        self.called.len() != before
     }
 
     /// Whether the attack of its skill is that ability.
@@ -999,6 +1025,9 @@ impl<'a> UnitSkill<'a> {
     }
 
     fn end(&mut self, row: &Row, uid: u32, ability: u32, replacing: &HashSet<u32>) -> Result<()> {
+        if self.drop_called(ability) {
+            return Ok(());
+        }
         if let Some(at) = self.casting.iter().position(|&running| running == ability) {
             self.casting.remove(at);
             let ends = |&(cast, running): &(&Row, u32)| running == ability && cast.at() == row.at();
@@ -1091,6 +1120,17 @@ impl<'a> UnitSkill<'a> {
         }
         row.record(Event::Skill { uid, sp: before }).map(Some)
     }
+
+    /// Nodes.ClearCharacterSp of a unit without SP: a modifier that changes nothing, which `unit_records`
+    /// writes as cancelled (100-p57-k, seq 87667).
+    fn clear(&self, row: &Row, uid: u32) -> Result<()> {
+        let nothing = row.num::<u32>(MODIFIED)? == SP
+            && row.num::<u32>(8)? == uid
+            && row.num::<u8>(16)? == 0
+            && row.str(17)? == "0"
+            && self.sp[1] == 0;
+        nothing.then_some(()).ok_or_else(|| unexplained(row))
+    }
 }
 
 /// The skill casts and the replaced attacks, each at the modifier that takes its SP. The records of a
@@ -1106,13 +1146,38 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
         "damage",
         "add54",
         "replace55",
+        "node57",
+        "return57",
+        "child57",
+        "childOut57",
     ];
     let mut records = Vec::new();
+    // The nodes that cast an ability or take the SP and the groups that hear of the end of a child, as
+    // long as they run.
+    let mut running: Vec<&Row> = Vec::new();
     let mut units: HashMap<u32, UnitSkill> = HashMap::new();
     let mut replacing = HashSet::new();
     for row in merged(b, &kinds, in_battle) {
+        let clears = running.last().is_some_and(|call| call.0[7] == CLEAR);
         match row.kind() {
-            // An ability in no slot is that of a skill. The attack of a replacement has a row `cast`.
+            "child57" => running.push(row),
+            "node57" if ["TriggerAbility", CLEAR].contains(&row.str(7)?) => running.push(row),
+            "return57" | "childOut57" => {
+                let begun = match row.kind() {
+                    "return57" => "node57",
+                    _ => "child57",
+                };
+                let ends = |call: &&Row| call.kind() == begun && call.0[5..7] == row.0[5..7];
+                if running.last().is_some_and(ends) {
+                    running.pop();
+                }
+            }
+            "castSlot" if *row.get(9)? == json!([]) && !running.is_empty() => {
+                let unit = units.entry(row.num(5)?).or_default();
+                unit.called.push(row.num(7)?);
+            }
+            // Any other ability in no slot is that of a skill. The attack of a replacement has a row
+            // `cast`.
             "castSlot" if *row.get(9)? == json!([]) => {
                 let (uid, ability) = (row.num(5)?, row.num(7)?);
                 let classes = ["ActiveBuffAbility", "Heal", "MeleeAttack", "RangedAttack"];
@@ -1149,6 +1214,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 // One whose cast is just ending has none any more.
                 if row.num::<u8>(9)? == 0 && row.num::<u8>(10)? == 1 {
                     unit.casting.retain(|&running| running != ability);
+                    unit.drop_called(ability);
                 }
             }
             "sp52" => {
@@ -1167,7 +1233,12 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             }
             "damage" if row.num::<u32>(MODIFIED)? != HP => {
                 let uid = row.num(5)?;
-                records.extend(units.entry(uid).or_default().pay(row, uid)?);
+                let unit = units.entry(uid).or_default();
+                if clears {
+                    unit.clear(row, uid)?;
+                } else {
+                    records.extend(unit.pay(row, uid)?);
+                }
             }
             _ => {}
         }
@@ -1208,11 +1279,11 @@ fn cut_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records> 
 }
 
 /// The buffs, numbered within the battle. The start of one can bring others, whose rows come before
-/// its own. One goes with its first `mark54`; the finish of one that is over marks it again. The one
-/// that pushes takes a number too, but ends in its start and never gets a row `add54`.
+/// its own. One goes with its first `mark54`; the finish of one that is over marks it again. One that
+/// pushes or has no lifetime takes a number too, but ends in its start and never gets a row `add54`.
 fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records> {
     let mut records = Vec::new();
-    // The unit of each buff, until it ends. None has one that pushes.
+    // The unit of each buff, until it ends. None has one without `add54`.
     let mut targets = HashMap::new();
     // The numbers that a row has passed over, which come in the same call.
     let mut starting: Vec<(u32, &Row)> = Vec::new();
@@ -1221,15 +1292,21 @@ fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
         let expected = b.buffs + buff;
         Err::<(), _>(by.error(format_args!("buff {native}, expected {expected}")))
     };
-    for row in merged(b, &["add54", "mark54", "node56"], in_battle) {
+    for row in merged(b, &["add54", "mark54", "node56", "buff56"], in_battle) {
         let late = starting.first().filter(|(_, by)| by.at() != row.at());
         late.map_or(Ok(()), missing)?;
-        let pushes = row.kind() == "node56";
-        if pushes && row.str(5)? != "Knockback" {
+        let place = match row.kind() {
+            "node56" if row.str(5)? == "Knockback" => 8,
+            "buff56" if row.str(5)? == "OnStart" && row.str(13)? == "0" => 6,
+            "node56" | "buff56" => continue,
+            _ => 5,
+        };
+        let native: u32 = row.num(place)?;
+        let buff = native.wrapping_sub(b.buffs);
+        let instant = place != 5;
+        if instant && targets.contains_key(&buff) {
             continue;
         }
-        let native: u32 = row.num(if pushes { 8 } else { 5 })?;
-        let buff = native.wrapping_sub(b.buffs);
         if row.kind() != "mark54" {
             let next = (targets.len() + starting.len()) as u32 + 1;
             if let Some(place) = starting.iter().position(|&(other, _)| other == buff) {
@@ -1242,7 +1319,7 @@ fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
                 )?;
                 starting.extend((next..buff).map(|other| (other, row)));
             }
-            if pushes {
+            if instant {
                 targets.insert(buff, None);
                 continue;
             }
@@ -2016,6 +2093,102 @@ mod tests {
              F 1416\n\
              3 buff_off 14 1\n"
         );
+    }
+
+    /// 100-p57-k: a node casts a group at F1006, which casts its next child within the end of the first
+    /// one, and at F1047 an ability with a row `cast`.
+    const CALLED: [&str; 16] = [
+        r#"[87523,0,1006,7,"node57",87505,2,"TriggerAbility",20,1,63,33,33]"#,
+        r#"[87528,0,1006,7,"castSlot",33,0,79,23,[],"ActiveBuffAbility"]"#,
+        r#"[87532,0,1006,7,"castSlot",33,0,78,26,[],"AbilitySequenceGroup"]"#,
+        r#"[87539,0,1006,7,"return57",87505,2,1]"#,
+        r#"[87779,0,1008,7,"child57",33,78,"AbilitySequenceGroup",79,0,0,0]"#,
+        r#"[87782,0,1008,7,"castSlot",33,0,80,24,[],"AnimatedActionToOwnerAbility"]"#,
+        r#"[87793,0,1008,7,"childOut57",33,78,"AbilitySequenceGroup",79,0,0,1]"#,
+        r#"[87794,0,1008,7,"castEnd",79,33,0,0,"773093970114560",1,"773093970114560"]"#,
+        r#"[87878,0,1009,7,"effect",80,33,33]"#,
+        r#"[90506,0,1038,7,"castEnd",80,33,0,0,"4096",1,"0"]"#,
+        r#"[91357,0,1047,7,"node57",91356,0,"TriggerAbility",27,1,63,33,33]"#,
+        r#"[91362,0,1047,7,"castSlot",33,0,73,13,[],"ActiveBuffAbility"]"#,
+        r#"[91365,0,1047,7,"cast",73,"ActiveBuffAbility",33,33,1,1,1047,"0"]"#,
+        r#"[91366,0,1047,7,"return57",91356,0,1]"#,
+        r#"[91584,0,1049,7,"castEnd",73,33,0,0,"0",1,"0"]"#,
+        r#"[93622,0,1068,7,"castEnd",78,33,0,0,"773085237022720",1,"773085237022720"]"#,
+    ];
+
+    #[test]
+    fn an_ability_that_a_node_or_a_group_casts_is_no_skill() {
+        assert_eq!(
+            projected(1068, &CALLED).unwrap(),
+            "F 1008\n\
+             7 cast_end 33 0 773093970114560 773093970114560\n\
+             F 1009\n\
+             7 effect 33 33\n\
+             F 1038\n\
+             7 cast_end 33 0 4096 0\n\
+             F 1047\n\
+             7 cast 33 33 0\n\
+             F 1049\n\
+             7 cast_end 33 0 0 0\n\
+             F 1068\n\
+             7 cast_end 33 0 773085237022720 773085237022720\n"
+        );
+        // Outside of the node they would be skills, or casts of nothing.
+        let without = |from: usize| [&CALLED[..from], &CALLED[from + 1..]].concat();
+        refused(&without(0), "seq 87794 castEnd: ability 79");
+        refused(&without(4), "seq 87878 effect: ability 80");
+        refused(&without(10), "seq 91362 castSlot: the cast of a skill");
+        refused(&without(2), "seq 93622 castEnd: ability 78");
+    }
+
+    /// 100-p57-k: ClearCharacterSp of an operator without a skill.
+    #[test]
+    fn a_node_that_clears_the_sp_changes_nothing_without_any() {
+        let clear = [
+            r#"[87664,0,1007,7,"node57",87643,3,"ClearCharacterSp",24,1,63,33,33]"#,
+            r#"[87666,0,1007,7,"sp52",33,"0x0"]"#,
+            r#"[87667,0,1007,7,"damage",33,"4294967296","0",33,"0",1,1,0,0,"0","0",0,"0",0,"4294967296","0"]"#,
+            r#"[87668,0,1007,7,"return57",87643,3,1]"#,
+        ];
+        let cancelled = "F 1007\n7 cancel 33 33 0\n";
+        assert_eq!(projected(1007, &clear).unwrap(), cancelled);
+        refused(&clear[1..], "seq 87667 damage: target type 1");
+        let some = clear[1].replace("0x0", "0x100000000");
+        refused(
+            &[clear[0], &some, clear[2]],
+            "seq 87667 damage: target type 1",
+        );
+    }
+
+    /// 100-p57-k, F1069. The entry into the first state has no record.
+    #[test]
+    fn an_operator_whose_state_starts_again_enters_it_twice() {
+        let rows = [
+            r#"[71259,0,830,5,"deploy",2147483802,3,[3,5],1,0,33,"Character",[0,0,0,1056964608,1065353216,1065353216]]"#,
+            r#"[71260,0,830,5,"state",33,-1,7]"#,
+            r#"[74300,0,861,3,"state",33,7,1]"#,
+            r#"[93769,0,1069,3,"state",33,1,-1]"#,
+            r#"[93770,0,1069,3,"state",33,-1,1]"#,
+        ];
+        let states = projected(1069, &rows).unwrap();
+        let (_, states) = states.split_once("F 861\n").unwrap();
+        let expected = "3 char_state 33 7 1\nF 1069\n3 char_state 33 1 -1\n3 char_state 33 -1 1\n";
+        assert_eq!(states, expected);
+    }
+
+    /// 100-p57-k, F1047 to F1069: buff 1 has no lifetime.
+    #[test]
+    fn a_buff_without_a_lifetime_takes_a_number_and_leaves_no_record() {
+        let start = r#"[91355,0,1047,7,"buff56","OnStart",1,33,33,33,0,"kazema_stand_damage","kazema_stand_damage","0","0",0,0,[["ability_name",0,"1"]],0]"#;
+        let mark = r#"[91368,0,1047,7,"mark54",1,"0"]"#;
+        let next = r#"[93767,0,1069,3,"add54",2,33,33,"kazema_standin[switch]","kazema_standin[switch]","85899345920","85899345920",1,33]"#;
+        assert_eq!(
+            projected(1069, &[start, mark, next]).unwrap(),
+            "F 1069\n3 buff_on 33 2 33 kazema_standin[switch]\n"
+        );
+        let lasts = start.replace("\"0\",\"0\"", "\"4096\",\"4096\"");
+        refused(&[&lasts, next], "seq 93767 add54: buff 2, expected 1");
+        refused(&[&lasts, mark], "seq 91368 mark54: buff 1 without add54");
     }
 
     #[test]
