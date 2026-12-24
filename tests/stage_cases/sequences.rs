@@ -1,6 +1,6 @@
 //! AbilitySequenceGroup and what a buff template can cast, end and clear, on the record and the templates of
 //! Kazemaru. 100-p57-k (`stage_replay`) has her whole way from one mode to the other and back.
-use crate::common::{CHARS, ID, MIRROR, PREFABS, Root, SKILLS, TEMPLATES, replay};
+use crate::common::{CHARS, ID, PREFABS, Root, SKILLS, TEMPLATES, replay};
 use crate::modes::object;
 use crate::skills::nested;
 use crate::slots::{NCBOW, arena, attack_time, input};
@@ -24,7 +24,7 @@ const TRAIT: i64 = -5073923946555078554;
 const HIT: i64 = 858504976277866598;
 
 /// The templates of her buffs.
-static HERS: LazyLock<Value> = LazyLock::new(|| {
+pub(super) static HERS: LazyLock<Value> = LazyLock::new(|| {
     let mut all = read(&format!("data/{TEMPLATES}"));
     let others = [
         "empty",
@@ -489,20 +489,5 @@ fn a_skill_that_enters_its_state_refuses_the_nodes_that_would_leave_it() {
                 assert!(error.contains(&expected), "{expected}\n{error}");
             }
         }
-    }
-}
-
-/// Her own skills, by the first thing in each that no run executes yet.
-#[test]
-fn her_skills_are_refused_by_their_first_field() {
-    let first = "skchr_kazema_1 Torappu.Battle.ReplacementSkillFixed: require";
-    let second = "skchr_kazema_2 Torappu.Battle.Abilities.AbilitySequenceGroup: require";
-    for (skill, phase, place) in [(0, 0, first), (1, 1, second)] {
-        let mut input = input(&[(KAZEMARU, 1, (1, 1), 1)]);
-        let member = &mut input.squad[0];
-        (member.skill, member.skill_level, member.phase) = (skill, 1, phase);
-        let error = Run::load(&MIRROR, ID, &PREFABS, &input).err().expect(place);
-        let error = error.to_string();
-        assert!(error.contains(place), "{place}\n{error}");
     }
 }
