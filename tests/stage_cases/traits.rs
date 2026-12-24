@@ -552,6 +552,22 @@ fn the_other_exported_module_parts_are_refused_by_their_first_field() {
     }
 }
 
+/// AttachEquipIfNot 29FDDA0 takes the ability of the root, wherever the record has it.
+#[test]
+fn the_trait_of_a_module_is_the_ability_of_its_root_in_any_order() {
+    let part = "cement_equip_1_1_p1";
+    let mut r = record("module", part);
+    let group = component(&mut r, "Torappu.Battle.Abilities.AbilityParallelGroup");
+    *nested(group, "_alsoCheckChildrenAffecting") = json!(1);
+    r.as_array_mut().unwrap().reverse();
+    let (_export, prefabs) = edited(&[SLIME, SABER], "module", part, &r);
+    let mut cut = FIXTURE.clone();
+    cut[MODULE_LEVELS][MODULE]["phases"][0]["parts"][0]["resKey"] = json!(part);
+    let error = refusal(&cut, &with_module(1), &prefabs);
+    let field = format!("resKey {part} AbilityParallelGroup._alsoCheckChildrenAffecting: require");
+    assert!(error.contains(&field), "{error}");
+}
+
 /// The module of each exported operator that has one, at each level, on a member of phase 2.
 #[test]
 fn every_module_loads_or_is_refused_by_its_first_field() {

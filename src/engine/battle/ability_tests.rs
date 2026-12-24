@@ -3,7 +3,8 @@ use super::side_tests::{DATA, advance_until, events, find, mixed, start, targets
 use super::*;
 use crate::engine::{Attribute, EnemyState, InstanceId, Operation as Op, TickEvent};
 use crate::entity::{
-    Action, Attack, Base, BattleSide, Content, DamageType, Hit, ModeEntry, Panel, Preference,
+    AbilityId, Action, Attack, Base, BattleSide, Content, DamageType, Hit, ModeEntry, Panel,
+    Preference,
 };
 use crate::stage::{GridPosition, Input, Member, Operation};
 
@@ -303,7 +304,7 @@ fn only_the_abilities_of_the_current_mode_count_down() {
 
     // Also one that both modes have: its cast is gone and it strikes again.
     assert!(battle.switch_mode(id, 2).unwrap());
-    assert!(casting(&battle) != Some(id) && battle.unit(id).abilities[0].ready());
+    assert!(casting(&battle) != Some(id) && battle.unit(id).ready(AbilityId(0)));
     battle.on_tick(|_, _| {});
     let ability = &battle.unit(id).abilities[0];
     let frame = battle.fixed_frame_cnt();

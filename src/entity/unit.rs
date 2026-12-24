@@ -514,6 +514,10 @@ impl Unit {
         };
         child || ability.affects()
     }
+    /// Ability.get_isReady 2688E94 of an attached ability: it is cooled down and has no effect.
+    pub fn ready(&self, ability: AbilityId) -> bool {
+        self.abilities[ability.0].cooldown.near(Fp::from(0)) && !self.affects(ability)
+    }
     /// Character.attack and attackTrigger 2B5B4F4: those of the replacement, if there is one. Without
     /// a trigger of its own it takes the target of the other.
     pub fn attack(&self) -> Option<(AbilityId, TriggerId)> {
@@ -556,7 +560,7 @@ impl Unit {
     /// (2B67A04, 2B9DF58).
     pub fn poll_attack(&mut self, frame: u32) -> Option<(AbilityId, Option<TriggerId>)> {
         let (ability, trigger) = self.attack()?;
-        if !self.abilities[ability.0].ready() {
+        if !self.ready(ability) {
             return None;
         }
         let searches = self.can_attack() && self.triggers[trigger.0].due(frame);

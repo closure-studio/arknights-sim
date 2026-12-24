@@ -339,6 +339,12 @@ fn buff_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<S
         let group = only(h, skill, &[PARALLEL], &shown, beside)?;
         let rule = "require an ActiveBuffAbility and then an AnimatedActionToTargetAbility";
         let [ability, second] = parallel(h, group, true, [ACTIVE, MARK], rule)?;
+        let mut abilities = h.components.values();
+        let other = abilities
+            .find(|c| [ACTIVE, MARK].contains(&c.name) && ![ability.id, second.id].contains(&c.id));
+        if let Some(other) = other {
+            return Err((other.name.into(), "require only those that the group names"));
+        }
         (ability, Some(second))
     } else {
         (only(h, skill, &[ACTIVE], &[AFTER], rules)?, None)
@@ -464,8 +470,10 @@ fn heal_skill(h: &Hierarchy<'_>, skill: &Component<'_>) -> std::result::Result<S
     awakes(h, ability.owner).map_err(&path)?;
     no_prefix(&ability.data).map_err(&path)?;
     let basic = Basic::read(h, ability, Class::Heal, Owner::Cast).map_err(&path)?;
-    let selector = basic.selector.and_then(|id| h.ids.get(&id));
-    if selector.is_none_or(|id| h.components[id].name != SELF) {
+    let selector = basic
+        .selector
+        .and_then(|id| h.components.get(h.ids.get(&id)?));
+    if selector.is_none_or(|c| c.name != SELF) {
         return Err(path(("_selector", "require a SelfSelector")));
     }
     Ok(SkillKind::Attack(AttackSkill {

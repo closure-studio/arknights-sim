@@ -438,7 +438,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - *标志。* 天赋和特性的增益只能有 SP_RECOVER_STOPPED（1），且 `lifeTimeType` 须为 2：有时长的增益带标志时还可能被抵抗。见「技能」中的「停止回复 SP」。
 - *数据。* 能力收到特性候选的黑板；表中 `trait` 为 `null` 时黑板为空，增益照常加上，数值取预制体的（`0x2B6D664`–`A4`）。候选有 `prefabKey` 时它是天赋，能力得不到数据（`0x2B6D620`–`58`），有 `rangeId` 时能力另需范围，两者都拒绝。
 - *挂载。* 每次部署在干员出生之后加上，晚于天赋的增益和写 HP（94-p56c seq 1531574–1531578），来源是自己。
-- *平行组。* 组是被动的：子能力依次挂上、依次卸下（3063FC0、3064134），没有施放，也不计数。组的各选项须为 0，`_mainAbility` 须为空。
+- *平行组。* 组是被动的：子能力依次挂上、依次卸下（3063FC0、3064134），没有施放，也不计数。组的 `_timeMode` 须为 1，其余选项为 0，`_mainAbility` 须为空，子能力不与组在同一对象上。
 - *阻挡时的增益。* ToggleablePassiveBuffAbility 由同一对象上的 BlockedToggleChecker 决定开关：阻挡至少一个敌人时为开（309C72C，数的是敌人，不是体积）。挂上时为关（309D074）。它只在干员自己的更新中判断，在这次更新的 SP 之后（309C694；100-p57-c 第 0 局 seq 30513、30514），阻挡事件本身不改变它，所以增益晚于阻挡一次更新：F811 阻挡，F812 加上（seq 24054、24098）；F895 解除，F896 去掉（seq 27672–27681）。只有开关改变时才做事（30A6100）：开则加上 `_buffs`，关则按 UID 结束它们。洋灰的 `sp_recovery` 优先级为 1，压过同组的 `sp_recovery_stopped`（−1），它离开后后者重新生效；SP 的计时器两次都不重置，见「停止回复 SP」。字段须为 `_blockMinCnt` 1、`_blockMaxCnt` −1，`_buffsToBlockee`、`_unmanagedBuffsWhenToggleOn`、`_buffsWhenToggleOff` 为空，`_isInverseToggle` 和 `_setToggleFalseOnDetached` 为 0；特性的黑板不得有 `cnt`，它会替换其中一个界限（309C5C4）。撤退时开着的增益随干员离场，只有静态依据和测试。
 
 **光环的进入次序。** 光环在同一步内进入几个干员时，原生按 Box2D 报告新接触的次序，这里按 UID，只影响这一步内增益的编号和记录次序。93-p56b 第 3、4 局有四次两个干员同时进入：三次与 UID 次序相同，第 3 局 F4834 相反（Rangers 603 先于 Spot 504，seq 1624023–1624033），而同样两个干员在 F4234 为 504 先。接触按双方碰撞体代理的编号排序可以解释记录的次序（推断）：光环的范围是两个盒，中心的干员因此报告两次。编号来自全场共用、后放先用的空闲表：F3439 出生的敌人（583）在 F4234 排在 F330 部署的可颂自己之前；第 4 局 F3740 至 F3981 没有部署，可颂自己的两次接触却由相邻变为分开。所以只凭部署次序得不出规则，还需要敌人、弹道、地图碰撞体和查询树内部节点的编号，模拟器没有这些。94-p56c 第 3 局有四次相反：可颂切换模式后芙蓉（186）和黑角（223）同时进入，F3814、F5315、F6816、F8317（切入技能的模式）都是 223 先，F3093、F4594、F6095、F7596（切回）都是 186 先。100-p57-k 是同一关的另一局，同样这四帧相反（芙蓉 58、黑角 109，seq 455129、687574、894031、1016596）。因此这三局不作参考，另放在 [tests/contact_order/](../tests/contact_order)：测试整局比对，只对换这几步两个增益的编号，以及它们一同离开时的次序（按进入次序）；93-p56b 第 4 局是参考。
@@ -469,7 +469,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 来源 | 须为 |
 |---|---|
 | 等级行 | `skillType` 1 或 2，`durationType` 0，`spData.spType` 1、2 或 4，`maxChargeTime` 1，`spCost` 大于 0，`initSp` 和 `increment` 不小于 0。黑板中没有 `skill_max_trigger_time` 和 `skill_cost_min_sp`，它们会替换预制体的次数上限和最低 SP（`0x2A51D2C`、`0x2A51D58`）；也没有 `buff_remaining_time`，它会让增益先于技能结束（`0x273F6FC`）。 |
-| 给自己加增益的 CastSkill | 时长不小于 42950 raw。除技能外只有一个 ActiveBuffAbility、至多一个 BuffAfterAffecting 和只管特效的 UberEffectEmitter，没有触发器。BuffAfterAffecting 的 `_onlyCheckOnStopAffect` 为 0，只有一个增益：模板 `empty`，没有属性改变，标志只有 STUNNED（0），键与前一个增益不同。晕眩的干员不能施放，所以两次施放的晕眩不会相遇。ActiveBuffAbility 的 `_waitForAttackEvent` 为 1、`_waitForCasting` 为 0，或反过来；后者的施放持续到增益的时长走完，此时 `_switchToState` 须为 0，见「技能」中的「等到增益结束的施放」。根上也可以是 AbilityParallelGroup，恰好依次含一个 `_waitForCasting` 为 1 的 ActiveBuffAbility 和一个 AnimatedActionToTargetAbility，没有 BuffAfterAffecting：`_alsoCheckChildrenAffecting` 为 1，其余选项为 0，`_mainAbility` 为空；后一个能力没有动画键和 `_actions`，施放时用自己的 SecondaryFilterAdvancedSelector 选目标（`_selectTargetTiming` 0），可以没有目标（`_allowNoTarget` 1），不等动画事件，`_cooldown` 为 0。此时等级行不得有 `rangeId`，黑板不得有 `max_target`，两者会改变标记的目标。增益只改变「增益」一节 `Attribute` 所列的九项，`mode` 是该干员的一个能执行的模式，此时加载还读模板 `switch_mode`：只有 `ON_BUFF_START` 和 `ON_BUFF_FINISH`，其中的 `SwitchMode` 目标 TARGET，不重启状态机；前者从黑板取模式且不恢复默认，后者恢复默认（31D7184）。模式只随这些节点改变。不符则按 `template switch_mode` 下的路径拒绝。 |
+| 给自己加增益的 CastSkill | 时长不小于 42950 raw。除技能外只有一个 ActiveBuffAbility、至多一个 BuffAfterAffecting 和只管特效的 UberEffectEmitter，没有触发器。BuffAfterAffecting 的 `_onlyCheckOnStopAffect` 为 0，只有一个增益：模板 `empty`，没有属性改变，标志只有 STUNNED（0），键与前一个增益不同。晕眩的干员不能施放，所以两次施放的晕眩不会相遇。ActiveBuffAbility 的 `_waitForAttackEvent` 为 1、`_waitForCasting` 为 0，或反过来；后者的施放持续到增益的时长走完，此时 `_switchToState` 须为 0，见「技能」中的「等到增益结束的施放」。根上也可以是 AbilityParallelGroup，恰好依次含一个 `_waitForCasting` 为 1 的 ActiveBuffAbility 和一个 AnimatedActionToTargetAbility，没有 BuffAfterAffecting：`_timeMode` 和 `_alsoCheckChildrenAffecting` 为 1，其余选项为 0，`_mainAbility` 为空；技能只取根上的一个能力（2A52F10），所以子能力不能在根上，也不能有组没有列出的能力；后一个能力没有动画键和 `_actions`，施放时用自己的 SecondaryFilterAdvancedSelector 选目标（`_selectTargetTiming` 0），可以没有目标（`_allowNoTarget` 1），不等动画事件，`_cooldown` 为 0。此时等级行不得有 `rangeId`，黑板不得有 `max_target`，两者会改变标记的目标。增益只改变「增益」一节 `Attribute` 所列的九项，`mode` 是该干员的一个能执行的模式，此时加载还读模板 `switch_mode`：只有 `ON_BUFF_START` 和 `ON_BUFF_FINISH`，其中的 `SwitchMode` 目标 TARGET，不重启状态机；前者从黑板取模式且不恢复默认，后者恢复默认（31D7184）。模式只随这些节点改变。不符则按 `template switch_mode` 下的路径拒绝。 |
 | 攻击的 CastSkill | `skillType` 1，`_switchToState` 为 1。除技能外只有一个 RangedAttack 或 MeleeAttack、UberEffectEmitter 和能力的选择器及其范围。能力自己选目标（`_selectTargetSource` 1），在事件到来时选（`_selectTargetTiming` 1），可以没有目标（`_allowNoTarget` 1）；`_timeMode` 为 0 或 1，后者以片长为周期（306B210–58）。投射物须为 `projectile_shotst_s2`。技能有 `_trigger` 时须先有目标，见下文「先找目标的攻击」：它是 SelectorTrigger，用能力自己的 BlockedOrAdvancedSelector，`_useTriggerInManualMode` 和 `_recoverSpIfNoTarget` 为 1，技能和能力的 `_allowNoTarget` 都为 0，能力转向目标；没有触发器时这几项相反。 |
 | 治疗自己的 CastSkill（`skcom_heal_self`） | `skillType` 1，`_switchToState` 为 0。除技能外只有一个 Heal、UberEffectEmitter 和能力的 SelfSelector。Heal 没有动画键，不等动画事件（`_waitForAttackEvent` 0），`_preDelay` 为 0，施放时就选目标（`_selectTargetTiming` 0），不转向，按最大 HP 的比例回复（`_isHpRatio` 1）。见下文「治疗自己」。 |
 | 攻击和治疗技能的黑板 | 只有倍率、`duration`、`cnt` 和命中附带的增益所读的项。`cnt` 只供说明文字，没有战斗代码按名读它，充能数在 `maxChargeTime`。倍率不为负；没有增益读 `duration` 时它须为 0。能力不把它当作冷却：只有 `_timeMode` 3 才读 `_cooldownKey`（306B260–84）。 |
@@ -973,10 +973,10 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 | 时刻 | 动作 |
 |---|---|
-| 施放 | 先数就绪的子能力，再依次施放它们；被拒绝的减一（3063E38–3F48）。一个也没有接受则组也被拒绝，不付 SP，操作留待下一帧重试（2A63104）。然后组自己开始，计时器取子能力冷却中最长的，在部署时与 AbilitySequenceGroup 的和按同一规则算出（30639AC，见「共用能力的施放」）；子能力的计时器不动（100-p57-t，seq 87713–87736）。 |
+| 施放 | 先数就绪的子能力，再依次施放它们；被拒绝的减一（3063E38–3F48）。就绪指冷却完毕且没有生效（2688E94、`Unit::ready`），对组自己也一样。一个也没有接受则组也被拒绝，不付 SP，操作留待下一帧重试（2A63104）。然后组自己开始，计时器取子能力冷却中最长的，在部署时与 AbilitySequenceGroup 的和按同一规则算出（30639AC，见「共用能力的施放」）；子能力的计时器不动（100-p57-t，seq 87713–87736）。 |
 | 子能力结束 | 不论原因，计数减一；归零时组在这个子能力的结束之内以同一原因结束，所以组的 `cast_end` 在前（3064448；seq 175027–175039）。两个子能力同帧结束时组也只结束一次。 |
 | 组结束 | 每个子能力的计时器归零（30641EC），随后与其他技能的结束相同。 |
-| 是否生效 | 组自己或任一子能力生效（`_alsoCheckChildrenAffecting`，306303C），期间不回复 SP，也不能再施放。 |
+| 是否生效 | 组自己或任一子能力生效（`_alsoCheckChildrenAffecting`，306303C），期间不回复 SP，也不能再施放。组被 `InterruptCharacterSkill` 提前结束时子能力继续，要等它们也结束，技能才就绪（静态依据和测试）。 |
 
 晕眩不结束组。撤退或阵亡时技能以原因 1 结束组，子能力随能力卸下而丢弃，没有 `cast_end`（`_alsoInterruptSubAbilities` 0），与 AbilitySequenceGroup 离场时相同。这一段、被拒绝的子能力和同帧结束只有静态依据和测试（[parallel_tests.rs](../src/engine/battle/parallel_tests.rs)）。随机组、逐个尝试的组和 `_mainAbility` 不建模，按类名或字段拒绝。
 
@@ -1299,14 +1299,14 @@ cargo run --release --locked --offline --example extract -- .agent-tools/probe/p
 | 原生行 | 规则 |
 |---|---|
 | `damage` | 目标类型（字段 10）为 0（HP）才写 `damage`。为 1（SP）时只能是技能的付费或替换的退还：来源是自己，施加成功，`sp52` 前后两值之差等于变化量。付费使 SP 减少，属于一次施放或一次替换：前者同帧同阶段在它之前有该单位的技能能力的 `castSlot`，后者见下；一次只付一次，写 `skill`。退还等于这次替换的付费，且替换的攻击随后以原因 3 结束，两者缺一就报错，不写记录（94-p56c 第 3 局 seq 2110574）。`ClearCharacterSp` 之内的只接受没有 SP 可清的，写 `cancel`（100-p57-k seq 87667）。其余（如类型 5 的 EP、敌人技能的付费）报出类型。 |
-| `cast`、`effect`、`castEnd` | 写出的记录不带能力，因此一个单位同时只能有一个能力在施放；上一次的结束晚于下一次的开始时，两者须为同一能力，或上一次就在同帧同阶段结束（替换的攻击接在普攻的结束之内，反之亦然）。`effect` 的能力须是该单位正在施放的那个，`castEnd` 的能力须有对应的 `cast`，或就是已付费的那个技能。卸下时直接丢弃的施放（`abilityIn` 的 `DoDetach`，仍在施放且不设打断）不再等待效果和结束。节点或组施放的能力可以与上述的同时进行，见下一行。 |
+| `cast`、`effect`、`castEnd` | 写出的记录不带能力，因此一个单位同时只能有一个能力在施放；上一次的结束晚于下一次的开始时，两者须为同一能力，或上一次就在同帧同阶段结束（替换的攻击接在普攻的结束之内，反之亦然）。`effect` 的能力须是该单位正在施放的那个，或技能的平行组正在施放的另一个子能力（100-p57-m，seq 100620、100679），`castEnd` 的能力须有对应的 `cast`，或就是已付费的那个技能。卸下时直接丢弃的施放（`abilityIn` 的 `DoDetach`，仍在施放且不设打断）不再等待效果和结束。节点或组施放的能力可以与上述的同时进行，见下一行。 |
 | `node57`、`return57`，`child57`、`childOut57` | 只用来界定 `TriggerAbility`、`ClearCharacterSp` 和组的结束回调，不写记录。`castSlot` 没有槽位且落在其中时，是节点或组施放的，不算技能。 |
 | `add54`、`mark54` | 写 `buff_on`；同一增益的第一条 `mark54` 写 `buff_off`，第二条来自收尾。`mark54` 没有对应的 `add54`，或增益的 UID 不连续，都报错。一个增益的开始可以带来别的增益，它们的行在前，所以编号可以在同一阶段内补齐。 |
 | `node56`、`buff56` | 只读 `Knockback` 和时长为零的 `OnStart`：推动的和没有时长的增益占用一个 UID，没有 `add54`，不写记录。 |
 | `state` | 干员进入第一个状态不写；状态机重新开始时先离开到 −1，两行都写 `char_state`（100-p57-k seq 93769、93770）。 |
 | `rng` | 只取流 0（`randomImp`）的 `Sample` 行，写 `draw`；`NextDouble` 行是同一次抽数，流 1 和流 2 不写。用途由调用栈的返回地址得出，认不出的报错。行内是 `randomImp` 的槽位，先 0，再 1 至 55 循环；index 由提取器累计，槽位只用来核对连续。 |
 | 给自己加增益的技能的一次施放 | 依次要有 `castSlot`、付费、增益和 `castEnd`，缺一项或多一项都报错。增益须在付费之后的同一帧，来源和目标都是该单位，有期限（没有期限的是它的模式带来的天赋增益），`castEnd` 的余量等于时长减去施放以来的步数或多一步，且只有一个。60-p53 没有采集增益，因此不能成为参考。 |
-| 平行组的一次施放 | 加增益的子能力之后、付费之前，另一个子能力和组的 `castSlot` 须在同帧同阶段；它们的 `castEnd` 都要早于加增益的那个子能力的，后者按上一行核对（100-p57-t，seq 87715–87736、175037–175039）。 |
+| 平行组的一次施放 | 加增益的子能力之后、付费之前，另一个子能力和组的 `castSlot` 须依次在同帧同阶段，缺一个就报错，组的 `child57` 也须有这次施放；它们的 `castEnd` 都要早于加增益的那个子能力的，后者按上一行核对（100-p57-t，seq 87715–87736、175037–175039）。 |
 | 一次替换 | 付费之后同帧同阶段须有该单位的 `replace55`，其 SP 等于付费后的值，没有付费的 `replace55` 也报错。从登记到该能力卸下（`abilityIn` 的 `DoDetach`），该单位只能施放登记的能力，也不能再付费；登记过的能力没有付费就不能再施放。 |
 | `hpIn56`、`hpOut56` | 只读由 OnAttributeDirty（27C3B7C）发起的一对：最大 HP 降低使 HP 改变时写 `recover`。没有这些行的旧采集无从得知。 |
 | `inject54`、`spotStun` | 探针改变过的对局一律拒绝，头里没有这样的输入。 |

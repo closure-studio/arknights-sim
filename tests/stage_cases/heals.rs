@@ -52,6 +52,8 @@ fn every_build_of_hibiscus_and_cardigan_loads() {
 fn a_heal_of_oneself_that_no_battle_executes_is_refused_by_its_field() {
     // The ability itself in the place of the selector.
     let ability = json!([0, 4049994279278373242_i64]);
+    // The ID of a GameObject names no component.
+    let object = json!([0, record("skill", SELF)[0][0]]);
     for (class, path, value, field) in [
         (
             "Torappu.Battle.CastSkill",
@@ -60,6 +62,7 @@ fn a_heal_of_oneself_that_no_battle_executes_is_refused_by_its_field() {
             "CastSkill._switchToState",
         ),
         (HEAL, "_selector", ability, "Heal._selector"),
+        (HEAL, "_selector", object, "Heal._selector"),
         (HEAL, "_selector", json!([0, 0]), "Heal._selectTargetSource"),
         (
             HEAL,

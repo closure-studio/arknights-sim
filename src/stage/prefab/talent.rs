@@ -174,7 +174,9 @@ impl ModulePart {
             return Ok(prefab.map(|prefab| Self::Talent(Box::new(talent), prefab)));
         }
         let shown = |c: &&Component<'_>| ["Transform", EFFECTS].contains(&c.name);
-        let ability = h.components.values().find(|c| !shown(c));
+        // GetComponent on the root (29FDDA0).
+        let mut root = h.components.values().filter(|c| c.owner == 0);
+        let ability = root.find(|c| !shown(c));
         let ability = ability.ok_or_else(|| (PASSIVE.into(), "require one"));
         Ok(ability
             .and_then(|ability| TraitPrefab::read(h, ability))
@@ -258,7 +260,8 @@ fn checker(h: &Hierarchy<'_>, toggle: &Component<'_>) -> std::result::Result<i64
     let unset = ["_unmanagedBuffsWhenToggleOn", "_buffsWhenToggleOff"];
     checked.and_then(|()| d.unset(&unset)).map_err(&path)?;
     let checker = d.get("_checker").and_then(|slot| slot.target(&h.ids));
-    let checker = checker.ok().flatten().map(|index| &h.components[&index]);
+    let checker = checker.ok().flatten();
+    let checker = checker.and_then(|index| h.components.get(&index));
     let checker = checker.filter(|c| c.name == CHECKER && c.owner == toggle.owner);
     let rule = "require a BlockedToggleChecker beside it";
     let checker = checker.ok_or_else(|| path(("_checker", rule)))?;

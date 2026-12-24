@@ -926,12 +926,15 @@ struct SkillCast<'a> {
     ability: u32,
     /// Whether it is an ActiveBuffAbility, which puts a buff on its unit, or else an attack or a heal.
     buffs: bool,
-    /// The other child and then the AbilityParallelGroup that casts both, until they end.
+    /// [`GROUPED`]: the other child and then the group that casts both, until they end.
     group: Vec<u32>,
     paid: bool,
     /// Of the buff that it put on its unit.
     lifetime: Option<i64>,
 }
+
+/// What casts within the skill cast of a group after its ActiveBuffAbility, in this order.
+const GROUPED: [&str; 2] = ["AnimatedActionToTargetAbility", "AbilityParallelGroup"];
 
 /// A modifier that nothing in the battle explains.
 fn unexplained(row: &Row) -> Box<dyn Error> {
@@ -981,9 +984,23 @@ impl<'a> UnitSkill<'a> {
     fn join(&mut self, row: &'a Row, uid: u32, ability: u32) -> Result<()> {
         let cast = self.cast.as_mut();
         let cast = cast.filter(|cast| cast.buffs && !cast.paid && cast.slot.at() == row.at());
+        let cast = cast.filter(|cast| GROUPED.get(cast.group.len()) == row.str(10).ok().as_ref());
         let message = format!("ability {ability} of uid {uid} casts without its group");
         cast.ok_or_else(|| row.error(message))?.group.push(ability);
         Ok(())
+    }
+
+    /// A group hears of the end of a child, `child57`, only in a cast that has both.
+    fn hears(&self, row: &Row) -> Result<()> {
+        let (uid, group, child): (u32, u32, u32) = (row.num(5)?, row.num(6)?, row.num(8)?);
+        let mut casts = self
+            .cast
+            .iter()
+            .filter(|cast| cast.group.last() == Some(&group));
+        row.check(
+            casts.any(|cast| cast.ability == child || cast.group.contains(&child)),
+            format_args!("group {group} of uid {uid} hears of {child} without their casts"),
+        )
     }
 
     fn cast(
@@ -1034,10 +1051,16 @@ impl<'a> UnitSkill<'a> {
         self.called.len() != before
     }
 
-    /// Whether the attack of its skill is that ability.
+    /// Whether the attack of its skill is that ability, or the other child of the group that is its skill
+    /// and still casts it (100-p57-m #100620-100679).
     fn strikes(&self, ability: u32) -> bool {
-        let cast = self.cast.as_ref();
-        cast.is_some_and(|cast| cast.ability == ability && !cast.buffs)
+        self.cast.as_ref().is_some_and(|cast| {
+            let child = cast
+                .group
+                .split_last()
+                .is_some_and(|(_, own)| own == [ability]);
+            cast.ability == ability && !cast.buffs || child
+        })
     }
 
     fn end(&mut self, row: &Row, uid: u32, ability: u32, replacing: &HashSet<u32>) -> Result<()> {
@@ -1143,6 +1166,10 @@ impl<'a> UnitSkill<'a> {
         }
         let cast = self.cast.as_mut();
         if let Some(cast) = cast.filter(|cast| !cast.paid && cast.slot.at() == row.at()) {
+            row.check(
+                [0, GROUPED.len()].contains(&cast.group.len()),
+                format_args!("uid {uid} pays for the child of a group that does not cast"),
+            )?;
             cast.paid = true;
         } else if let Some((paid, by)) = self.replaced.replace((row, None)) {
             // An unexplained payment before, or this one while the attack is replaced.
@@ -1188,6 +1215,9 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
     let mut units: HashMap<u32, UnitSkill> = HashMap::new();
     let mut replacing = HashSet::new();
     for row in merged(b, &kinds, in_battle) {
+        if row.kind() == "child57" && row.str(7)? == GROUPED[1] {
+            units.entry(row.num(5)?).or_default().hears(row)?;
+        }
         let clears = running.last().is_some_and(|call| call.0[7] == CLEAR);
         match row.kind() {
             "child57" => running.push(row),
@@ -1211,10 +1241,9 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             "castSlot" if *row.get(9)? == json!([]) => {
                 let (uid, ability) = (row.num(5)?, row.num(7)?);
                 let classes = ["ActiveBuffAbility", "Heal", "MeleeAttack", "RangedAttack"];
-                let grouped = ["AnimatedActionToTargetAbility", "AbilityParallelGroup"];
                 if classes.contains(&row.str(10)?) && !replacing.contains(&ability) {
                     units.entry(uid).or_default().cast_slot(row, uid, ability)?;
-                } else if grouped.contains(&row.str(10)?) {
+                } else if GROUPED.contains(&row.str(10)?) {
                     units.entry(uid).or_default().join(row, uid, ability)?;
                 }
             }
@@ -2131,7 +2160,7 @@ mod tests {
     /// 100-p57-t battle 0: Toddifons' first skill is a group of two children, F1650 to F2250.
     #[test]
     fn a_group_and_its_other_child_belong_to_the_cast_of_one_skill() {
-        const GROUP: [&str; 10] = [
+        const GROUP: [&str; 12] = [
             r#"[83693,0,1621,3,"sp52",20,"0x2000000000"]"#,
             r#"[87715,0,1650,5,"castSlot",20,0,34,9,[],"ActiveBuffAbility"]"#,
             r#"[87724,0,1650,5,"castSlot",20,0,35,10,[],"AnimatedActionToTargetAbility"]"#,
@@ -2139,7 +2168,9 @@ mod tests {
             r#"[87742,0,1650,5,"sp52",20,"0x0"]"#,
             r#"[87744,0,1650,5,"damage",20,"4578435137536","0",20,"137438953472",1,2,0,0,"137438953472","137438953472",1,"-137438953472",0,"4578435137536","0"]"#,
             r#"[87779,0,1650,7,"add54",1,20,20,"toddi_s_1[switch]","toddi_s_1[switch]","85899345920","85899345920",1,20]"#,
+            r#"[87923,0,1651,7,"child57",20,33,"AbilityParallelGroup",35,0,0,2]"#,
             r#"[87925,0,1651,7,"castEnd",35,20,0,0,"0",1,"0"]"#,
+            r#"[175030,0,2250,7,"child57",20,33,"AbilityParallelGroup",34,0,0,1]"#,
             r#"[175037,0,2250,7,"castEnd",33,20,0,0,"81920",1,"81920"]"#,
             r#"[175039,0,2250,7,"castEnd",34,20,0,0,"81920",1,"0"]"#,
         ];
@@ -2151,16 +2182,58 @@ mod tests {
             assert!(written.contains(line), "{line}\n{written}");
         }
         assert_eq!(written.matches("cast_end 20 0").count(), 3, "{written}");
-        let without = |row: usize| {
-            let mut rows = GROUP.to_vec();
-            rows.remove(row);
-            rows
-        };
-        refused(&without(1), "ability 35 of uid 20 casts without its group");
-        refused(&without(3), "ability 33 of uid 20 ends without a cast");
-        for end in [7, 8] {
-            refused(&without(end), "ability 34 of uid 20 ends before its group");
+        for (missing, expected) in [
+            (&[1][..], "ability 35 of uid 20 casts without its group"),
+            // The other child, with and without its end, and then the group.
+            (&[2], "ability 33 of uid 20 casts without its group"),
+            (&[2, 8], "ability 33 of uid 20 casts without its group"),
+            (&[3], "uid 20 pays for the child of a group that does not"),
+            (
+                &[3, 10],
+                "uid 20 pays for the child of a group that does not",
+            ),
+            (&[2, 3, 8, 10], "group 33 of uid 20 hears of 35 without"),
+            (&[8], "ability 34 of uid 20 ends before its group"),
+            (&[10], "ability 34 of uid 20 ends before its group"),
+        ] {
+            let rows = GROUP.iter().enumerate();
+            let rows = rows.filter(|(at, _)| !missing.contains(at));
+            refused(&rows.map(|(_, &row)| row).collect::<Vec<_>>(), expected);
         }
+    }
+
+    /// 100-p57-m battle 0, F1759 to F2359: the same skill marks UID 32.
+    #[test]
+    fn the_effect_of_a_mark_is_that_of_the_other_child_of_a_group() {
+        const MARKED: [&str; 14] = [
+            r#"[83813,0,1621,3,"sp52",22,"0x2000000000"]"#,
+            r#"[100610,0,1759,5,"castSlot",22,0,46,9,[],"ActiveBuffAbility"]"#,
+            r#"[100620,0,1759,5,"castSlot",22,0,47,10,[],"AnimatedActionToTargetAbility"]"#,
+            r#"[100628,0,1759,5,"castSlot",22,0,45,11,[],"AbilityParallelGroup"]"#,
+            r#"[100638,0,1759,5,"sp52",22,"0x0"]"#,
+            r#"[100640,0,1759,5,"damage",22,"4578435137536","0",22,"137438953472",1,2,0,0,"137438953472","137438953472",1,"-137438953472",0,"4578435137536","0"]"#,
+            r#"[100675,0,1759,7,"add54",1,22,22,"toddi_s_1[switch]","toddi_s_1[switch]","85899345920","85899345920",1,22]"#,
+            r#"[100679,0,1759,7,"effect",47,22,32]"#,
+            r#"[100686,0,1759,7,"add54",2,32,22,"toddi_s_1[mark]","toddi_s_1[mark]","85899345920","85899345920",1,22]"#,
+            r#"[100841,0,1760,7,"child57",22,45,"AbilityParallelGroup",47,0,0,2]"#,
+            r#"[100843,0,1760,7,"castEnd",47,22,0,0,"0",1,"0"]"#,
+            r#"[193201,0,2359,7,"child57",22,45,"AbilityParallelGroup",46,0,0,1]"#,
+            r#"[193208,0,2359,7,"castEnd",45,22,0,0,"81920",1,"81920"]"#,
+            r#"[193210,0,2359,7,"castEnd",46,22,0,0,"81920",1,"0"]"#,
+        ];
+        let written = projected(2359, &MARKED).unwrap();
+        let expected = "7 buff_on 22 1 22 toddi_s_1[switch]\n\
+                        7 effect 22 32\n\
+                        7 buff_on 32 2 22 toddi_s_1[mark]\n";
+        assert!(written.contains(expected), "{written}");
+        // Neither the group itself nor a child that has ended has one.
+        let mut rows = MARKED.to_vec();
+        let foreign = rows[7].replace("47,22", "45,22");
+        rows[7] = &foreign;
+        refused(&rows, "ability 45 of uid 22 takes effect without a cast");
+        let late = r#"[100844,0,1760,7,"effect",47,22,32]"#;
+        let rows = [&MARKED[..11], &[late], &MARKED[11..]].concat();
+        refused(&rows, "ability 47 of uid 22 takes effect without a cast");
     }
 
     /// 100-p57-k: a node casts a group at F1006, which casts its next child within the end of the first

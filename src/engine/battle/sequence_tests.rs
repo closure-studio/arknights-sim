@@ -602,7 +602,7 @@ fn a_node_acts_only_if_the_list_reaches_it() {
 }
 
 /// AOEDamage with this scale, which here finds the operators within a tile of the owner of the buff.
-fn area(scale: f32) -> Node {
+pub(super) fn area(scale: f32) -> Node {
     let selector = Selector {
         rules: Rules {
             blocked_first: false,

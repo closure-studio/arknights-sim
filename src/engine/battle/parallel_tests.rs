@@ -1,9 +1,14 @@
 use super::buff_tests::stunning;
-use super::sequence_tests::{ENDLESS, acts, buffs, gives, plain};
+use super::sequence_tests::{ENDLESS, acts, area, buffs, gives, plain};
 use super::skill_tests::{alone_on, fill, only, rows, run_to, sp};
+use super::talent_tests::{edited_neighbours, passive};
 use super::*;
-use crate::engine::InstanceId;
-use crate::entity::{AbilityData, AbilityGroup, AbilityId, Attack};
+use crate::engine::{InstanceId, TickEvent};
+use crate::entity::{
+    AbilityData, AbilityGroup, AbilityId, Attack, BuffEvent, Content, Grouping, Node, Reach,
+    Selector,
+};
+use crate::trace::Event;
 
 const TODDIFONS: &str = "char_363_toddi";
 const COST: i64 = 35 << 32;
@@ -109,8 +114,9 @@ fn children_with_one_target_act_and_end_in_their_order() {
     }
 }
 
-/// 3063E38-3FA0: a child that is not ready is left out, and without any the skill is not paid for. The
-/// operation waits until one is.
+/// 3063E38-3FA0: a child that is not ready is left out. The timer of the switch is its effect (303B484)
+/// and so one of the group (306303C), whose skill then is not ready (2688F20-30): the operation waits
+/// until it is over, and with it nothing is left out.
 #[test]
 fn a_group_starts_with_the_children_that_are_ready() {
     let (b, id, abilities) = toddifons(&[(50, 2)]);
@@ -118,8 +124,8 @@ fn a_group_starts_with_the_children_that_are_ready() {
     let uid = b.instance_uid(id);
     for (late, frame, expected) in [
         (&[mark][..], 50, [true, true, false]),
-        (&[switch][..], 50, [true, false, true]),
         // 5 updates after the operation.
+        (&[switch][..], 55, [true; 3]),
         (&[switch, mark][..], 55, [true; 3]),
     ] {
         let mut b = b.clone();
@@ -136,7 +142,7 @@ fn a_group_starts_with_the_children_that_are_ready() {
         let to = if expected[2] { (1., 0.) } else { (0., -1.) };
         assert_eq!(b.unit(id).face_to, to);
         let left = b.unit(id).abilities[abilities[0].0].cast.unwrap().left;
-        assert_eq!(left, 2 - late.len() % 2);
+        assert_eq!(left, expected[1..].iter().filter(|&&casts| casts).count());
         assert_eq!(sp(&b, id), 0);
         run_to(&mut b, 700);
         assert_eq!(casts(&b, id, abilities), [false; 3]);
@@ -197,7 +203,7 @@ fn a_unit_that_leaves_ends_the_group_and_drops_its_children() {
     let uid = b.instance_uid(id);
     let quiet = toddifons(&[]).0;
     for reason in [Reason::Withdraw, Reason::Death] {
-        // Before the spells, with both children and with one.
+        // After the spells, with both children and with one.
         for frames in [0, 1, 30] {
             let [mut quiet, mut b] = [quiet.clone(), b.clone()];
             for b in [&mut quiet, &mut b] {
@@ -225,6 +231,80 @@ fn a_unit_that_leaves_ends_the_group_and_drops_its_children() {
             assert_eq!(kinds("buff_on"), 1);
             assert_eq!(kinds("buff_off"), 1);
         }
+    }
+}
+
+/// One that leaves after the operations of the frame, or dies by what the spell of the first child does,
+/// ends the group, and the spell of the second does not come.
+#[test]
+fn a_unit_that_leaves_before_its_spells_or_between_them_marks_no_one() {
+    let on = |tiles: &[(f32, f32)], scale| -> (Selector, Content) {
+        let Node::AoeDamage(own) = area(scale) else {
+            unreachable!("it is one");
+        };
+        let (selector, content) = *own;
+        let reach = Reach::Tiles(tiles.into());
+        (Selector { reach, ..selector }, content)
+    };
+    for (scale, leaves, ends, marks) in [
+        (0.25, None, &[0, 0, 0][..], 1),
+        (0.25, Some(Reason::Withdraw), &[1], 0),
+        (0.25, Some(Reason::Death), &[1], 0),
+        (100., None, &[1], 0),
+    ] {
+        let mut group = None;
+        let (mut b, croissant, _) = edited_neighbours(|run| {
+            let combat = &mut run.squad[0].combat;
+            let first = combat.abilities.len();
+            let children = [first, first + 1].map(AbilityId);
+            let hurts = Node::AoeDamage(Box::new(on(&[(0., 0.)], scale)));
+            let hurts = passive("first", BuffEvent::Start, vec![hurts]);
+            let (selector, _) = on(&[(1., 0.), (-1., 0.), (0., 1.), (0., -1.)], 0.);
+            let mark = Attack::Mark {
+                selector,
+                buffs: [plain("mark")].into(),
+            };
+            let parallel = Attack::Group(AbilityGroup {
+                children: children.into(),
+                kind: Grouping::Parallel,
+            });
+            let own = [mark, parallel].map(|attack| AbilityData {
+                attack,
+                ..gives("")
+            });
+            combat.abilities.push(buffs(hurts, &[]));
+            combat.abilities.extend(own);
+            combat.commons.extend(children);
+            combat.strike = Some(AbilityId(first + 2));
+            group = combat.strike;
+        });
+        let (uid, from) = (b.instance_uid(croissant), b.trace().unwrap().len());
+        b.on_tick(|b, event| match event {
+            TickEvent::Phase(Phase::PlayerOrReplayInput) => {
+                assert!(b.cast_directly(croissant, group.unwrap(), false, None));
+            }
+            TickEvent::Phase(Phase::PhysicsAndDialog) => {
+                if let Some(reason) = leaves {
+                    b.finish_me(croissant, reason);
+                }
+            }
+            _ => {}
+        });
+        run_to(&mut b, 710);
+        let rows = &b.trace().unwrap()[from..];
+        let ended = rows.iter().filter_map(|r| match r.event {
+            Event::CastEnd {
+                uid: own, reason, ..
+            } if own == uid => Some(reason),
+            _ => None,
+        });
+        assert_eq!(ended.collect::<Vec<_>>(), ends, "{scale} {rows:#?}");
+        let marked = |r: &&crate::trace::Record| matches!(&r.event, Event::BuffOn { key, .. } if key == "mark");
+        assert_eq!(
+            rows.iter().filter(marked).count(),
+            marks,
+            "{scale} {rows:#?}"
+        );
     }
 }
 

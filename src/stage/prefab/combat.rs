@@ -69,7 +69,7 @@ impl Hook {
         if id == 0 {
             return Ok(Self::default());
         }
-        let hooker = h.ids.get(&id).map(|id| &h.components[id]);
+        let hooker = h.ids.get(&id).and_then(|id| h.components.get(id));
         let hooker = hooker.filter(|c| c.name == "Torappu.Battle.SimpleUnitAnimatorHooker");
         let hooker = &hooker.ok_or_else(broken)?.data;
         let unset = hooker.unset(&["_excludeAnimKeys", "_disableSwitchSettings"]);

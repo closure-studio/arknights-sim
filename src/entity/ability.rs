@@ -449,9 +449,6 @@ impl Ability {
         }
         (one - self.cooldown / period).clamp(Fp::from(0), one)
     }
-    pub fn ready(&self) -> bool {
-        self.cast.is_none() && self.cooldown.near(Fp::from(0))
-    }
     /// Whether a cast that ends now plays `_endAnimKey` (OnCastEnd 306B900-BA1C): not if the
     /// cooldown has run out and the cast lasts a period or more, so that the next one can follow.
     pub fn plays_end(&self) -> bool {

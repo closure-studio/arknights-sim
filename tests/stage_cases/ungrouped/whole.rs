@@ -132,6 +132,40 @@ fn a_mark_goes_to_the_tag_and_outlasts_its_operator() {
     }
 }
 
+/// Both operations are due in F150: she leaves after the cast and before the spells.
+#[test]
+fn a_withdrawal_in_the_frame_of_the_cast_lets_no_mark_come() {
+    let (_root, data) = field_of(|_, _| {});
+    for leaves in [false, true] {
+        let mut own = input(&[(TODDIFONS, 1, (2, 1), 1)]);
+        let deploy = own.operations[0];
+        let ops = [(150., 2), (150.5, 1)].into_iter();
+        let ops = ops.take(1 + usize::from(leaves));
+        own.operations
+            .extend(ops.map(|(frame, op): (f32, u8)| Operation {
+                stamp: (frame / 30.).to_bits(),
+                op,
+                ..deploy
+            }));
+        let run = load_with(&data, &PREFABS, own, 1, []).unwrap();
+        let mut b = replay::recorded(Arc::new(run), 0);
+        replay::advance_to(&mut b, 200);
+        assert_eq!(paid(&b, 1), [150]);
+        let left = story(&b, |event| {
+            matches!(event, Event::CharFinish { uid: 1, .. }).then_some(())
+        });
+        assert_eq!(left, leaves.then_some((150, ())).as_slice());
+        let found = buffs_of(&b).into_iter();
+        let found: Vec<_> = found.map(|(frame, (_, row))| (frame, row)).collect();
+        let expected = ["+toddi_s_1[switch]", "+toddi_s_1[mark]"];
+        let expected = expected.iter().filter(|_| !leaves);
+        assert_eq!(
+            found,
+            expected.map(|&row| (150, row.into())).collect::<Vec<_>>()
+        );
+    }
+}
+
 /// The slime stands on her tile before she does. Her first update, in F201, asks before the block comes,
 /// so the buff comes with the next one. It goes with her, in the order of the UIDs, whichever acts.
 #[test]
@@ -152,6 +186,66 @@ fn a_block_from_the_first_update_on_lets_the_sp_come_until_she_leaves() {
         (300, 4, "-sp_recovery"),
     ]);
     assert_eq!(buffs_of(&b), expected);
+}
+
+/// The first enemy that she blocks stops the effect of her skill (31D7F24), which ends the group but not
+/// its switch. That has an effect until its cast of 300 updates ends in F350, after the operations of the
+/// frame, so the group is not ready before F351 (2688E94, 306303C) and no child of the first cast is
+/// left to end the second.
+#[test]
+fn a_child_that_outlives_its_group_holds_the_next_cast_back() {
+    let (root, _) = lane(BLAST, |rows, skill| {
+        ready(rows, skill);
+        let level = &mut skill["levels"][0];
+        level["prefabId"] = json!(SWITCH);
+        level["duration"] = json!(9.99999);
+        level["blackboard"] = json!([]);
+    });
+    let path = root.0.join(crate::common::TEMPLATES);
+    let mut templates = read(path.to_str().unwrap());
+    let all = read(&format!("data/{}", crate::common::TEMPLATES));
+    let mut stop = all["kazema_switchbegin"].clone();
+    let starts = &mut stop["eventToActions"]["ON_BUFF_START"];
+    let stops = |node: &&Value| {
+        node["$type"]
+            .to_string()
+            .contains("InterruptCharacterSkill")
+    };
+    *starts = json!([starts.as_array().unwrap().iter().find(stops).unwrap()]);
+    templates["kazema_switchbegin"] = stop;
+    std::fs::write(path, templates.to_string()).unwrap();
+    let data = GameData::open(&root.0).unwrap();
+    let mut character = record("character", CEMENT);
+    let toggled = component(&mut character, TOGGLED);
+    *nested(toggled, "_buffs.0.templateKey") = json!("kazema_switchbegin");
+    let mut skill = record("skill", SWITCH);
+    let own = component(&mut skill, "Torappu.Battle.CastSkill");
+    *field(own, "_allowSpRecoveryWhenAffecting") = json!(1);
+    let switch = component(&mut skill, ACTIVE);
+    *nested(switch, "_buffs.0.templateKey") = json!("empty");
+    *nested(switch, "_buffs.0.blackboard") = json!([]);
+    let export = exported(&ENEMIES, |kind, key| match (kind, key) {
+        ("character", CEMENT) => Some(character.clone()),
+        ("skill", SWITCH) => Some(skill.clone()),
+        _ => None,
+    });
+    let prefabs = PrefabData::open(&export.0).unwrap();
+    let mut b = cement((&data, &prefabs), 1, [50, 350]).unwrap();
+    replay::advance_to(&mut b, 700);
+    assert_eq!(paid(&b, 1), [50, 351]);
+    let ends = story(&b, |event| match *event {
+        Event::CastEnd { uid: 1, reason, .. } => Some(reason),
+        _ => None,
+    });
+    let blocked = story(&b, |event| {
+        matches!(event, Event::Block { uid: 1, .. }).then_some(())
+    });
+    let stopped = blocked[0].0 + 1;
+    assert!(ends.contains(&(stopped, 1)), "{ends:?}");
+    // The mark and the switch of the first cast, the mark of the second, and its group within the end of
+    // its own switch. Her attacks end in other frames.
+    let ended = |frame| ends.iter().filter(|end| end.0 == frame).count();
+    assert_eq!([51, 350, 352, 651].map(ended), [1, 1, 1, 2], "{ends:?}");
 }
 
 /// Every field of the groups and of what stands in them that a run would have to execute otherwise.
@@ -221,6 +315,60 @@ fn a_field_of_a_group_or_its_children_that_no_battle_executes_is_refused() {
             error.contains(&format!("{class}.{name}")),
             "{name}\n{error}"
         );
+    }
+}
+
+/// The ID of a GameObject names no component.
+#[test]
+fn a_reference_to_an_object_in_the_place_of_a_component_is_refused_by_its_field() {
+    for (kind, key, class, name) in [
+        ("skill", SWITCH, TO_TARGET, "_selector"),
+        ("character", CEMENT, TOGGLED, "_checker"),
+    ] {
+        let mut r = record(kind, key);
+        let object = r[0][0].clone();
+        *field(component(&mut r, class), name) = json!([0, object]);
+        let (_export, prefabs) = edited(&ENEMIES, kind, key, &r);
+        let error = if kind == "skill" {
+            let (_root, data) = field_of(|_, _| {});
+            load(&data, &prefabs, []).err()
+        } else {
+            let (_root, data) = lane(BLAST, |_, _| {});
+            cement((&data, &prefabs), 1, []).err()
+        };
+        let class = class.rsplit('.').next().unwrap();
+        let (error, place) = (error.unwrap(), format!("{class}.{name}"));
+        assert!(error.contains(&place), "{place}\n{error}");
+    }
+}
+
+/// The skill takes the one ability of its root (2A52F10), which would be either of two there, and an
+/// ability that the group does not name would never be cast.
+#[test]
+fn an_ability_beside_a_group_or_unknown_to_it_is_refused() {
+    let owner = |r: &mut Value, class: &str| {
+        let ability = component(r, class);
+        field(ability, "m_GameObject")[1].as_i64().unwrap()
+    };
+    let (_root, data) = field_of(|_, _| {});
+    let refused = |r: &Value, field: &str| {
+        let (_export, prefabs) = edited(&ENEMIES, "skill", SWITCH, r);
+        super::refused(&data, &prefabs, field);
+    };
+    for class in [ACTIVE, TO_TARGET] {
+        for place in [GROUP, ACTIVE] {
+            let mut r = record("skill", SWITCH);
+            let (other, on) = (component(&mut r, class).clone(), owner(&mut r, place));
+            add(&mut r, other, 7, on);
+            refused(&r, class);
+        }
+        // One that it names, but on the root.
+        let mut r = record("skill", SWITCH);
+        let root = owner(&mut r, GROUP);
+        let child = take(&mut r, |o| o[1] == class);
+        let id = child[0].as_i64().unwrap();
+        add(&mut r, child, id, root);
+        refused(&r, "AbilityParallelGroup._abilities");
     }
 }
 

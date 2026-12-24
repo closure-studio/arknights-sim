@@ -887,15 +887,17 @@ fn a_mode_that_cannot_run_is_refused_with_its_reason() {
     assert!(message.contains(&reason), "{message}");
     assert!(!switch(&mut b, OPERATOR, 2));
 
-    // A hooker of the mode would replace the key that the ability plays.
-    let (_export, prefabs) = with_melee(SPOT, |r| {
-        *field(object(r, MODE), "_animatorHooker") = json!([0, COPIES[2]]);
-    });
-    let mut b = begin(&data, &prefabs, &[BLOCKER]);
-    replay::advance_to(&mut b, 100);
-    let message = refused(&mut b, OPERATOR, 1);
-    let reason = format!("{SPOT}._modes[1]._animatorHooker: require null");
-    assert!(message.contains(&reason), "{message}");
+    // A hooker of the mode would replace the key that the ability plays. That of a GameObject is none.
+    for hooker in [json!(COPIES[2]), record("character", SPOT)[0][0].clone()] {
+        let (_export, prefabs) = with_melee(SPOT, |r| {
+            *field(object(r, MODE), "_animatorHooker") = json!([0, hooker]);
+        });
+        let mut b = begin(&data, &prefabs, &[BLOCKER]);
+        replay::advance_to(&mut b, 100);
+        let message = refused(&mut b, OPERATOR, 1);
+        let reason = format!("{SPOT}._modes[1]._animatorHooker: require null");
+        assert!(message.contains(&reason), "{message}");
+    }
 
     // The _attack as _combat would bring the operator into COMBAT.
     let (_export, prefabs) = with_melee(SPOT, |r| {

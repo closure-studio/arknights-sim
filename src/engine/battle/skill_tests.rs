@@ -982,7 +982,7 @@ fn a_target_that_dies_before_the_launch_gives_the_sp_back() {
     run_to(&mut alone, 1519);
     assert_eq!(sp(&alone, id), 5 << 32);
     assert!(alone.unit(id).replacement.is_none());
-    assert!(alone.unit(id).abilities[0].ready());
+    assert!(alone.unit(id).ready(AbilityId(0)));
     let lost = [
         format!("1519 7 cast_end 607 3 {left} 0"),
         "1519 7 char_state 607 2 1".into(),

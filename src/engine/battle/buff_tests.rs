@@ -6,7 +6,7 @@ use super::*;
 use crate::engine::{
     Attribute, Buff, EnemyState, Flag, InstanceId, Modifier, Operation, Panel, TickEvent,
 };
-use crate::entity::{Character, DamageType};
+use crate::entity::{AbilityId, Character, DamageType};
 use crate::math::nds;
 use Attribute::*;
 use Operation::*;
@@ -342,7 +342,7 @@ fn a_change_of_the_attack_time_leaves_a_ready_ability_ready_and_a_detached_one_a
     b.unit_mut(id).hp = b.unit(id).max_hp();
     run_for(&mut b, 65);
     for buff in [fast, slow] {
-        assert!(b.unit(id).abilities[1].ready());
+        assert!(b.unit(id).ready(AbilityId(1)));
         add(&mut b, id, buff);
         assert_eq!(cooldown(&b, id, 1), 0);
     }

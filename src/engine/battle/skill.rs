@@ -156,7 +156,7 @@ impl BattleController {
         let skill = c.skill.as_ref().expect("it is available");
         let ability = skill.ability(&c.unit);
         // 2688E94.
-        if !c.unit.abilities[ability.0].ready() {
+        if !c.unit.ready(ability) {
             return false;
         }
         let (enters, selector, aimed) = match &skill.cast {

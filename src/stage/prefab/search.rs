@@ -53,7 +53,7 @@ pub(super) fn rules(
     many: bool,
 ) -> std::result::Result<Rules, Problem> {
     let classes = [ADVANCED, BLOCKED_OR_ADVANCED, SECONDARY_FILTER];
-    let selector = path_id.and_then(|id| Some(&h.components[h.ids.get(&id)?]));
+    let selector = path_id.and_then(|id| h.components.get(h.ids.get(&id)?));
     let selector = selector.filter(|s| classes.contains(&s.name)).ok_or((
         "selector",
         "require AdvancedSelector, BlockedOrAdvancedSelector or SecondaryFilterAdvancedSelector",

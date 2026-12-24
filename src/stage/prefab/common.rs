@@ -323,6 +323,13 @@ pub(super) fn parallel<'h, 'a>(
         Some(&[first, second]) if [first.name, second.name] == classes => [first, second],
         _ => return Err(path(("_abilities", rule))),
     };
+    // The skill or the module takes the one ability of its root (2A52F10, 29FDDA0).
+    if children.iter().any(|child| child.owner == group.owner) {
+        return Err(path((
+            "_abilities",
+            "require them on other objects than its own",
+        )));
+    }
     for child in children {
         let class = child.name.rsplit('.').next().expect("a class has a name");
         let on = awakes(h, child.owner).and_then(|()| child.data.flags(&[("m_Enabled", 1)]));
