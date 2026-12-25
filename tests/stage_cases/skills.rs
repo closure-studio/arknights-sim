@@ -731,10 +731,10 @@ fn a_template_that_switches_modes_otherwise_is_refused_by_its_field() {
         assert!(error.contains(&expected), "{expected}\n{error}");
     }
     let mut table = original.clone();
-    table["switch_mode"]["eventToActions"]["ON_BUFF_TRIGGER"] = json!([node]);
+    table["switch_mode"]["eventToActions"]["ON_STAGE_END"] = json!([node]);
     let found = error(&table).unwrap();
     assert!(
-        found.contains("switch_mode.eventToActions.ON_BUFF_TRIGGER: nothing brings"),
+        found.contains("switch_mode.eventToActions.ON_STAGE_END: nothing brings"),
         "{found}"
     );
     table.as_object_mut().unwrap().remove("switch_mode");

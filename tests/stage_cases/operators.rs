@@ -393,7 +393,7 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
             "char_464_cement",
             &[
                 "",
-                "talents[0].candidates[2] PassiveBuffAbility._buffs[0].triggerLifeType",
+                "talents[0].candidates[2] template cement_t_1",
                 "skchr_cement_1 level 7 spData.maxChargeTime",
                 "skchr_cement_2",
             ],

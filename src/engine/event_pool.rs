@@ -20,6 +20,7 @@ pub(crate) enum UnitEvent {
     OutputDamage,
     EvadeDamage,
     BuffStart,
+    BuffTrigger,
     BuffFinish,
     BlockeeChanged,
     AbnormalFlagDirty,

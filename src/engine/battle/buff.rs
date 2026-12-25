@@ -566,16 +566,39 @@ impl BattleController {
     }
 
     /// The first pass of BuffContainer.Tick 2759B6C, in order of addition. One that is over ends at
-    /// once (2744640, 274199C), before the next one counts down. The pass walks a copy of the list
+    /// once (274199C), before the next one counts down. The pass walks a copy of the list
     /// (8C9C588-61C), because the end of one can take others off it, all of them if the unit dies.
     pub(super) fn tick_buffs(&mut self, id: InstanceId, dt: Fp) {
-        // No unit has another resistance than this one, which its range keeps from zero (2744980).
-        let share = Fp::from_raw(self.unit(id).panel.0[Panel::ONE_MINUS_STATUS_RESISTANCE]);
-        self.walk(id, false, |battle, buff| {
-            if battle.unit_mut(id).buffs.tick(buff, dt, dt / share) {
-                battle.end_buff(id, buff);
-            }
+        self.walk(id, false, |battle, uid| {
+            battle.tick_buff(BuffId { target: id, uid }, dt)
         });
+    }
+
+    /// Buff.OnTick 2744640. It triggers before its time is over, at most once in an update.
+    fn tick_buff(&mut self, buff: BuffId, mut dt: Fp) {
+        let BuffId { target, uid } = buff;
+        let unit = self.unit(target);
+        if unit.buffs.is_finished(uid) {
+            return;
+        }
+        if unit.buffs.resistable(uid) {
+            // 27448A0. No unit has another resistance than this one, which its range keeps from zero
+            // (2744980).
+            dt = dt / Fp::from_raw(unit.panel.0[Panel::ONE_MINUS_STATUS_RESISTANCE]);
+        }
+        if self.unit_mut(target).buffs.triggers(uid, dt) {
+            self.trigger_buff(buff);
+        }
+        if self.unit_mut(target).buffs.count_down(uid, dt) {
+            self.end_buff(target, uid);
+        }
+    }
+
+    /// Buff.OnTrigger 2741800.
+    fn trigger_buff(&mut self, buff: BuffId) {
+        self.run_buff(BuffEvent::BuffTrigger, buff);
+        self.emit_buff(UnitEvent::BuffTrigger, buff);
+        self.unit_mut(buff.target).buffs.triggered(buff.uid);
     }
 
     /// BuffContainer._CheckFinishedBuffs 274D7E4: those that have ended finish, the last one first
@@ -600,8 +623,8 @@ impl BattleController {
         }
     }
 
-    /// Entity.OnBuffStart 27C2B18 or OnBuffFinish 27C2DF0, the last that `buff` does then (27444F8,
-    /// 2744620).
+    /// Entity.OnBuffStart 27C2B18, OnBuffTrigger 27C2F78 or OnBuffFinish 27C2DF0, after the nodes of
+    /// `buff` for it (27444F8, 27418C0, 2744620).
     fn emit_buff(&mut self, event: UnitEvent, buff: BuffId) {
         let given = Layer {
             buff: Some(buff),

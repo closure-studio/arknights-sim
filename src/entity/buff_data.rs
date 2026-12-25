@@ -1,5 +1,5 @@
 use super::buff::{Attribute, Buff, Flag, Modifier, Operation};
-use crate::engine::{Blackboard, BlackboardValue, Fp};
+use crate::engine::{Blackboard, BlackboardValue, Fp, PrecisePeriodicTimer};
 use std::sync::Arc;
 
 /// The entry of the board that has the remaining time of a buff whose data name no other.
@@ -24,6 +24,18 @@ pub(crate) struct Change {
     pub value: Fp,
 }
 
+/// When a buff triggers by itself.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Trigger {
+    /// `triggerCnt`, or -1 without a limit for a `triggerLifeType` of INFINITY (273F8EC).
+    pub count: i32,
+    pub interval: Fp,
+    /// `firstTriggerInterval`, which counts from zero up.
+    pub first: Fp,
+    /// `waitFirstTriggerInterval`.
+    pub waits: bool,
+}
+
 /// Torappu.BuffData (cs 289967): a buff as the data describe it. The board of whoever gives it decides
 /// the rest once there is one.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +49,8 @@ pub struct BuffData {
     pub(crate) duration_key: Option<String>,
     /// `remainingTimeKey`, if it is another one than `buff_remaining_time`.
     pub(crate) remaining_key: Option<String>,
+    /// None for a `triggerLifeType` of IMMEDIATELY.
+    pub(crate) trigger: Option<Trigger>,
     /// `stripBlackboardParamsWithBuffKey`.
     pub(crate) strips: bool,
     /// Its own `blackboard`.
@@ -107,6 +121,23 @@ impl BuffData {
         }
     }
 
+    /// How often it triggers by itself, below zero without a limit, and when (273F8EC-273FA40).
+    pub(crate) fn trigger(&self, board: &Blackboard) -> (i32, PrecisePeriodicTimer) {
+        let Some(trigger) = &self.trigger else {
+            return (0, PrecisePeriodicTimer::new(Fp::from(0)));
+        };
+        let interval = number(board, "interval").unwrap_or(trigger.interval);
+        let mut timer = PrecisePeriodicTimer::new(interval);
+        if !trigger.waits {
+            timer.make_ready();
+        }
+        let first = number(board, "first_trigger_interval").unwrap_or(trigger.first);
+        if !first.below(Fp::from(0)) {
+            timer.set_remaining(first);
+        }
+        (board.int("trig_cnt").unwrap_or(trigger.count), timer)
+    }
+
     /// 274015C.
     pub(crate) fn modifiers(&self, board: &Blackboard) -> Vec<Modifier> {
         let modifier = |change: &Change| Modifier {
@@ -169,6 +200,7 @@ impl From<Buff> for BuffData {
             lifetime: buff.lifetime.unwrap_or(Fp::from(0)),
             duration_key: None,
             remaining_key: None,
+            trigger: None,
             strips: false,
             board: Blackboard::default(),
             changes: buff.modifiers.iter().map(change).collect(),

@@ -685,8 +685,7 @@ fn a_talent_prefab_that_no_run_executes_is_refused_by_its_field() {
         ("_buffs.0.buffKey", json!("")),
         ("_buffs.0.lifeTimeType", json!(1)),
         ("_buffs.0.maxStackCnt", json!(2)),
-        ("_buffs.0.triggerLifeType", json!(1)),
-        ("_buffs.0.triggerInterval", json!("3f800000")),
+        ("_buffs.0.triggerLifeType", json!(3)),
         ("_buffs.0.overrideType", json!(1)),
         ("_buffs.0.overrideOnEventPriority", json!(1)),
         ("_buffs.0.loadFromDB", json!(1)),
@@ -733,8 +732,8 @@ fn a_buff_template_that_no_run_executes_is_refused_by_its_field() {
         ),
         (
             "/evade_physical/eventToActions".into(),
-            json!({ "ON_BUFF_TRIGGER": [evade] }),
-            "eventToActions.ON_BUFF_TRIGGER".into(),
+            json!({ "ON_STAGE_END": [evade] }),
+            "eventToActions.ON_STAGE_END".into(),
         ),
         (nodes.into(), json!([null]), format!("{events}[0]")),
         (
@@ -1118,6 +1117,44 @@ fn a_talent_can_set_the_remaining_time_of_its_buff() {
     let own = [("one.prob", 1.), ("one.buff_remaining_time", 1.)];
     assert_eq!(ends(&prefabs, &own), second);
     assert_eq!(ends(&prefabs, &[("one.prob", 1.), (entry, 1.)]), None);
+}
+
+/// 273F8EC-273FA2C: the prefab of the talent has a count and a first interval, its board another interval.
+/// Such a buff did not load once.
+#[test]
+fn a_buff_of_a_talent_triggers_as_its_prefab_and_its_board_say() {
+    let mut r = record("character", RANG);
+    passive(&mut r, &[("one", "evade")]);
+    let float = |seconds: f32| json!(format!("{:08x}", seconds.to_bits()));
+    for (path, value) in [
+        ("triggerLifeType", json!(1)),
+        ("triggerCnt", json!(3)),
+        ("triggerInterval", float(9.)),
+        ("firstTriggerInterval", float(0.5)),
+    ] {
+        *nested(component(&mut r, PASSIVE), &format!("_buffs.0.{path}")) = value;
+    }
+    let (_export, prefabs) = edited(&[WIZARD], "character", RANG, &r);
+    let (root, data) = duel(WIZARD, 10, RANG, &[("pay", 7.), ("interval", 1.)]);
+    let path = root.0.join(TEMPLATES);
+    let mut table = read(path.to_str().unwrap());
+    table["evade"]["eventToActions"] = json!({ "ON_BUFF_TRIGGER": [{
+        "$type": "Torappu.Battle.Action.Nodes+ModifyCost, Assembly-CSharp",
+        "_sourceType": "BUFF_OWNER",
+        "_forceToDisplayNumber": false,
+        "_forceToDisplayNegativeNumber": false,
+        "_blackboardKey": "pay",
+    }] });
+    std::fs::write(&path, table.to_string()).unwrap();
+    let mut b = begin(&data, &prefabs, &bait(RANG));
+    replay::advance_to(&mut b, 200);
+    let rows = b.trace().unwrap().iter();
+    let paid = rows.filter_map(|r| match r.event {
+        Event::CostMod { delta: 7, .. } => Some(r.frame),
+        _ => None,
+    });
+    // Its first update is that of F2, after its deployment in F1.
+    assert_eq!(paid.collect::<Vec<_>>(), [16, 46, 76]);
 }
 
 /// A buff that strips the board of its talent still takes the lifetime of the whole one if its key has

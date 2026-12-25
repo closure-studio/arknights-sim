@@ -358,7 +358,7 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
             ),
             json!(null),
         ),
-        (event("ON_BUFF_TRIGGER"), json!({ "ON_BUFF_TRIGGER": [] })),
+        (event("ON_STAGE_END"), json!({ "ON_STAGE_END": [] })),
         (node("$type"), json!("Other")),
         (node("_source"), json!("MODIFIER_ORIGINAL_SOURCE")),
         (node("_target"), json!("MODIFIER_ORIGINAL_SOURCE")),

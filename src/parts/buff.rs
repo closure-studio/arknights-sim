@@ -1,6 +1,6 @@
 //! Reading a BuffData, whichever file has it, and checking it with a board.
 use crate::engine::{Blackboard, BlackboardValue, Fp};
-use crate::entity::{Attribute, BuffData, Change, Flag, LifeType, Operation};
+use crate::entity::{Attribute, BuffData, Change, Flag, LifeType, Operation, Trigger};
 use crate::read::Rule::{Attributes, Buffs, Data};
 use crate::read::{Faults, Fields, Result, Unused};
 use crate::trace::token;
@@ -111,7 +111,7 @@ pub(crate) fn read(d: &mut dyn Fields, known: &[Known]) -> Result<BuffData> {
     });
     let lifetime = fixed(d, "lifeTime");
     let (duration_key, remaining_key) = (d.word("durationKey"), d.word("remainingTimeKey"));
-    triggers(d, rule);
+    let trigger = trigger(d, rule);
     let strips = d.truth("stripBlackboardParamsWithBuffKey");
     let board = own_board(d);
     let mut attributes = None;
@@ -164,6 +164,7 @@ pub(crate) fn read(d: &mut dyn Fields, known: &[Known]) -> Result<BuffData> {
         lifetime: lifetime?,
         duration_key: duration_key?,
         remaining_key: remaining_key?,
+        trigger: trigger?,
         strips: strips?,
         board: board?,
         changes,
@@ -177,29 +178,32 @@ pub(crate) fn read(d: &mut dyn Fields, known: &[Known]) -> Result<BuffData> {
     })
 }
 
-/// Its triggers, which run nothing, for no event of a trigger is wired. They must not run out, which would
-/// end the buff.
-fn triggers(d: &mut dyn Fields, rule: crate::read::Rule) {
-    let (life, interval) = (
-        d.member("triggerLifeType", LIFE_TYPE, rule),
-        d.real("triggerInterval"),
-    );
-    match (life, interval) {
-        (Ok(1), _) => {
-            let rule = Buffs("require IMMEDIATELY or INFINITY");
-            d.reject("triggerLifeType", rule);
-        }
-        (Ok(0), Ok(interval)) if interval != -1. => {
-            d.reject("triggerInterval", Buffs("require -1 with IMMEDIATELY"));
-        }
-        _ => {}
+/// Its periodic trigger. One that triggers IMMEDIATELY has none, and native reads nothing else then
+/// (273F900).
+fn trigger(d: &mut dyn Fields, rule: crate::read::Rule) -> Result<Option<Trigger>> {
+    let life = d.member("triggerLifeType", LIFE_TYPE, rule);
+    if let Ok(0) = life {
+        let unread = [
+            "triggerCnt",
+            "triggerInterval",
+            "firstTriggerInterval",
+            "waitFirstTriggerInterval",
+        ];
+        d.ignore(Unused::Native, &unread);
+        return Ok(None);
     }
-    let when = [
-        "firstTriggerInterval",
-        "triggerCnt",
-        "waitFirstTriggerInterval",
-    ];
-    d.ignore(Unused::Battle, &when);
+    let count = d.whole("triggerCnt");
+    let (interval, first) = (
+        fixed(d, "triggerInterval"),
+        fixed(d, "firstTriggerInterval"),
+    );
+    let waits = d.truth("waitFirstTriggerInterval");
+    Ok(Some(Trigger {
+        count: if life? == 1 { count? } else { -1 },
+        interval: interval?,
+        first: first?,
+        waits: waits?,
+    }))
 }
 
 /// The `blackboard` of a buff. An entry with a `valueStr` is that string.
@@ -281,7 +285,9 @@ pub(crate) fn check(f: &Faults<'_>, data: &BuffData, board: &Blackboard) -> Resu
     let times = [data.duration_key(), data.remaining_key()].into_iter();
     let modifiers = data.changes.iter().filter_map(|change| change.key);
     let priority = data.priority_keys.iter().map(String::as_str);
-    for key in times.chain(modifiers).chain(priority) {
+    let triggers = ["interval", "first_trigger_interval"].into_iter();
+    let triggers = triggers.filter(|_| data.trigger.is_some());
+    for key in times.chain(triggers).chain(modifiers).chain(priority) {
         if board.number(key).is_some_and(|value| !in_range(value)) {
             let rule = Data("require binary32 within FP range");
             return Err(f.reject(&field(key), rule));

@@ -94,10 +94,12 @@ fn a_failure_names_its_kind_its_place_and_its_user() {
         // The report names who will bring it.
         (
             TEMPLATES,
-            "/gyuki_e_muso[heal]/eventToActions/ON_BUFF_TRIGGER".into(),
+            "/gyuki_e_muso[heal]/eventToActions/ON_STAGE_END".into(),
             json!([]),
             MissingPart,
-            format!("{heal}.ON_BUFF_TRIGGER: nothing brings the event ON_BUFF_TRIGGER yet (T4)"),
+            format!(
+                "{heal}.ON_STAGE_END: nothing brings the event ON_STAGE_END yet (cooperate mode)"
+            ),
         ),
         (
             TEMPLATES,

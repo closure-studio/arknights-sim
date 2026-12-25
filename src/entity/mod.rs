@@ -16,7 +16,7 @@ pub(crate) use ability::{
 pub use buff::{Attribute, Buff, Flag, Modifier, Operation};
 pub(crate) use buff::{BuffState, Started, Touched};
 pub use buff_data::BuffData;
-pub(crate) use buff_data::{AbilityBuff, Change, LifeType};
+pub(crate) use buff_data::{AbilityBuff, Change, LifeType, Trigger};
 pub(crate) use contact::Capsule;
 #[cfg(test)]
 pub(crate) use muzzle::Pose;

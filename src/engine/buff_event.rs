@@ -141,7 +141,7 @@ macro_rules! events {
 events! {
     0 BuffStart "ON_BUFF_START" OWN Owner [] 0 Nothing None;
     1 BuffFinish "ON_BUFF_FINISH" OWN Owner [] 0 Nothing None;
-    2 BuffTrigger "ON_BUFF_TRIGGER" OWN Owner [] 0 Nothing Some("T4");
+    2 BuffTrigger "ON_BUFF_TRIGGER" OWN Owner [] 0 Nothing None;
     3 OwnerKilled "ON_OWNER_KILLED" UNASKED Owner [MainTarget] 0 Nothing None;
     4 OwnerFinish "ON_OWNER_FINISH" UNASKED Owner [MainTarget] 0 Nothing None;
     5 BeforeApplyingModifier "ON_BEFORE_APPLYING_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier Some("T5");

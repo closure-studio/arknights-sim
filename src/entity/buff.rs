@@ -1,6 +1,6 @@
 use super::{BuffData, Lists, Panel};
 use crate::engine::action::ActionList;
-use crate::engine::{Blackboard, BoardRef, BuffEvent, Call, Fp, ObjectPtr};
+use crate::engine::{Blackboard, BoardRef, BuffEvent, Call, Fp, ObjectPtr, PrecisePeriodicTimer};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -146,6 +146,9 @@ pub(crate) struct BuffState {
     pub lifetime: Fp,
     /// m_remainingTime, which alone counts down, and only from zero up (2744640).
     pub remaining: Fp,
+    /// m_triggerCnt: how often it still triggers by itself, below zero without a limit.
+    triggers: i32,
+    timer: PrecisePeriodicTimer,
     /// 274015C.
     modifiers: Vec<Modifier>,
     /// Of those of one group, only that with the highest priority acts, and of those the first (273ED1C).
@@ -191,6 +194,7 @@ impl BuffState {
         let lifetime = data.lifetime(board);
         let remaining = board.number(data.remaining_key()).map(Fp::from_float);
         let modifiers = data.modifiers(board);
+        let (triggers, timer) = data.trigger(board);
         Self {
             uid,
             source,
@@ -200,6 +204,8 @@ impl BuffState {
             lifetime,
             // 273F898-8A8.
             remaining: remaining.unwrap_or(lifetime),
+            triggers,
+            timer,
             priority: data.priority(board, &modifiers),
             modifiers,
             group: data.group().map(str::to_owned),
@@ -533,21 +539,29 @@ impl Buffs {
         self.finished.push(active);
         Some(change)
     }
-    /// Buff.OnTick 2744640: whether the lifetime of this one is over now. One that has ended, or is
-    /// gone, does nothing. A status counts down by `resisted` instead of `dt`: `statusResistable`
-    /// AUTOMATIC holds for STUNNED (274A910, 27448A0).
-    pub fn tick(&mut self, uid: u32, dt: Fp, resisted: Fp) -> bool {
-        let mut buffs = self.list.iter_mut();
-        let Some(active) = buffs.find(|active| active.uid == uid && active.life == Life::Lasting)
-        else {
+    /// The periodic trigger of Buff.OnTick (274472C-27447BC): whether it comes now. What an update takes
+    /// too much stays for the next one. One that does not act keeps its timer as it is.
+    pub fn triggers(&mut self, uid: u32, dt: Fp) -> bool {
+        let Some(active) = self.find_mut(uid).filter(|a| a.enabled && a.triggers != 0) else {
             return false;
         };
-        let status = active.data.flags.contains(&Flag::Stunned);
-        let zero = Fp::from(0);
-        if active.remaining < zero {
-            return false;
+        active.timer.update(dt);
+        active.timer.next()
+    }
+    /// It has triggered (27418CC).
+    pub fn triggered(&mut self, uid: u32) {
+        if let Some(active) = self.find_mut(uid).filter(|active| active.triggers > 0) {
+            active.triggers -= 1;
         }
-        active.remaining = active.remaining - if status { resisted } else { dt };
+    }
+    /// The rest of Buff.OnTick (27447C0-274485C): whether the time of this one is over now, which it asks
+    /// for without a tolerance.
+    pub fn count_down(&mut self, uid: u32, dt: Fp) -> bool {
+        let zero = Fp::from(0);
+        let Some(active) = self.find_mut(uid).filter(|a| a.remaining >= zero) else {
+            return false;
+        };
+        active.remaining = active.remaining - dt;
         active.remaining <= zero
     }
     /// Attributes._CalculateAttributeValue 26FFE48. The set enumerates its places in ascending order
