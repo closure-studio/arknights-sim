@@ -1,7 +1,6 @@
 use super::contact::{Bounds, Capsule, Contacts};
 use super::cursor::DirectionCursor;
 use super::flags::Flags;
-use super::machine::StateMachine;
 use super::move_controller::MoveController;
 use crate::engine::{Flag, Fp, LegacyRandom, TweenId, UnitTweens};
 use crate::math::{Vec2, is_zero, norm, store, within};
@@ -121,7 +120,6 @@ impl Enemy {
         };
         enemy.unit.attributes.flags = Flags::new(&data.immunities);
         enemy.unit.extend_ep(data.extra_ep);
-        enemy.unit.machine = StateMachine::new(EnemyState::Born as i32);
         // InitFaceTo (0x2B87800) asks the cursor, which may already pass its first node.
         let locator = enemy.cursor.locator(position);
         let direction = enemy.cursor.next_direction(stage, locator);

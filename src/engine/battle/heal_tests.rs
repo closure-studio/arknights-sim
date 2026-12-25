@@ -457,7 +457,7 @@ fn a_projectile_counts_the_atk_of_its_shooter_at_the_impact_or_at_the_launch() {
                     b.finish_me(healer, *reason);
                     if !known {
                         assert_eq!(b.allocate(PlayerSide::Default, Some(healer)), healer);
-                        b.born_character(healer, other);
+                        b.born(healer, |b, id| b.place_character(id, other));
                     }
                 }
             }

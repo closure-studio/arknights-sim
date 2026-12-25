@@ -2,7 +2,7 @@ use super::combat::awakes;
 use super::common::{PARALLEL, parallel, short};
 use super::modes::lone_talent;
 use super::search::range;
-use super::skill::{ACTIVE, EFFECTS, no_prefix};
+use super::skill::{ACTIVE, EFFECTS, flag, no_prefix};
 use super::*;
 use crate::entity::{Attribute, LifeType};
 use crate::read::Rule::{Abilities, Attributes, Skills, Targets};
@@ -20,8 +20,7 @@ pub(super) const TRAIT: [&str; 2] = [PASSIVE, PARALLEL];
 const VALIDATOR: &str = "Torappu.Battle.TargetValidator";
 const TAG_VALIDATOR: &str = "Torappu.Battle.FilterGroupTagTargetValidator";
 
-/// What a talent must have. Not listed are what only previews read (`_attachInDummy`), what
-/// `modes::Talent` holds, and the lists that native reads only under a flag listed here.
+/// What a talent must have. Not listed are what [`TalentPrefab`] and `modes::Talent` hold, and the lists that native reads only under a flag listed here.
 const FLAGS: &[(&str, i32)] = &[
     ("_overwriteParentRangeId", 0),
     ("_overrideDefaultRangeId", 0),
@@ -86,6 +85,9 @@ const OPERATORS: &[(&str, i32)] = &[
 
 /// What a talent does to an operator that has it, besides feeding the slots of its modes.
 pub(in crate::stage) struct TalentPrefab {
+    /// `_attachInDummy` and `_attachPassiveBuffsOnDummy` of its ability: whether a preview of the operator has
+    /// its passives (2B694A0-C4, 268A21C), as loading makes one.
+    pub dummy: bool,
     /// The `_buffs` of its PassiveBuffAbility or the `_passiveBuffs` of its AuraAbility, in order.
     /// They stay until the talent leaves.
     pub passives: Vec<Arc<BuffData>>,
@@ -309,10 +311,13 @@ impl TalentPrefab {
         }
         awakes(own, h, talent.owner);
         talent.data.flags(own, Skills, FLAGS);
+        let dummy = flag(own, &talent.data, "_attachInDummy")?
+            && flag(own, &ability.data, "_attachPassiveBuffsOnDummy")?;
         if ability.name == ACTIVE {
             let mut known = Vec::new();
             ActivePrefab::read(f, h, ability, Some(talent.id), &mut known)?;
             return Ok(Self {
+                dummy,
                 passives: Vec::new(),
                 attached: Vec::new(),
                 aura: None,
@@ -372,6 +377,7 @@ impl TalentPrefab {
         }
         let passives = buffs(f, ability, field, |f, d| passive(f, d, mode));
         Ok(Self {
+            dummy,
             passives: passives?,
             attached: attached?,
             aura: aura?,
@@ -405,14 +411,10 @@ pub(super) fn passive(
     d: &Slot<'_, '_>,
     mode: Option<usize>,
 ) -> Checked<Arc<BuffData>> {
-    let data = match mode {
-        Some(_) => untimed(f, d)?,
-        None => buff_data(f, d)?.into(),
-    };
-    // It can come before its unit is on the field, where the buffs that it would end have no way to finish.
-    let rule = Attributes("require none on a talent before T6");
-    f.check(data.masks.antis == 0, "attributes.abnormalAntis", rule);
-    Ok(data)
+    match mode {
+        Some(_) => untimed(f, d),
+        None => Ok(buff_data(f, d)?.into()),
+    }
 }
 
 /// Without modifiers, so that none changes the HP or the attack of others in the middle of a tick.

@@ -192,7 +192,7 @@ fn cast(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Cas
     })
 }
 
-fn flag(f: &Faults<'_>, d: &Slot<'_, '_>, name: &'static str) -> Checked<bool> {
+pub(super) fn flag(f: &Faults<'_>, d: &Slot<'_, '_>, name: &'static str) -> Checked<bool> {
     let flag = d.flag(name).map(|flag| flag != 0);
     flag.map_err(|_| f.reject(name, Data("require a flag")))
 }

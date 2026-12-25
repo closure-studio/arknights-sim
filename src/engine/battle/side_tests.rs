@@ -776,7 +776,7 @@ fn of_two_enemies_in_one_step_of_distance_the_older_comes_first() {
             let source = searcher.allocate(PlayerSide::Default, None);
             let mut unit = searcher.enemy(decoy).clone();
             unit.unit.side = BattleSide::Neutral;
-            searcher.born_enemy(source, unit);
+            searcher.born(source, |b, id| b.place_enemy(id, unit));
             nearer.push(one(&searcher, source, &circle(100.)).unwrap());
         }
     }

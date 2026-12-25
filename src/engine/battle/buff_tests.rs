@@ -91,7 +91,7 @@ fn raw(b: &BattleController, id: InstanceId, attribute: Attribute) -> i64 {
 }
 
 /// The buffs of `id` by key.
-fn keys(b: &BattleController, id: InstanceId) -> Vec<&str> {
+pub(super) fn keys(b: &BattleController, id: InstanceId) -> Vec<&str> {
     b.unit(id)
         .buffs
         .iter()
@@ -817,7 +817,7 @@ fn a_buff_goes_with_its_target_and_not_with_its_source() {
     let next = b.character(ids[0]).clone();
     assert_eq!(b.allocate(PlayerSide::Default, Some(ids[1])), ids[1]);
     assert!(!b.remove_buff(lost));
-    b.born_character(ids[1], next);
+    b.born(ids[1], |b, id| b.place_character(id, next));
     assert!(b.remove_buff_by_key(ids[1], "atk"));
     add(&mut b, ids[1], atk());
     assert!(!b.remove_buff(lost));

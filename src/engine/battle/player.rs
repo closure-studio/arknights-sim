@@ -1,6 +1,6 @@
 use super::{BattleController, Fp, Game, HALF_FIXED_DELTA_TIME_FP, PlayerSide, Reason};
-use crate::engine::{InstanceId, PeriodicTicker, PrecisePeriodicTimer, UnitTweens};
-use crate::entity::{Attribute, BattleSide, Character, Flags, StateMachine};
+use crate::engine::{InstanceId, PeriodicTicker, PrecisePeriodicTimer};
+use crate::entity::{Attribute, BattleSide, Character, Flags, Panel, StateMachine};
 use crate::stage::{
     GridPosition, Member, Run,
     squad::{Command, Request},
@@ -30,6 +30,8 @@ struct Card {
     state: State,
     finishes: u32,
     period: Fp,
+    /// The HP that each pooled object of it has kept, as [`Game::pooled`].
+    pooled: Vec<Fp>,
 }
 
 #[derive(Clone)]
@@ -63,6 +65,7 @@ impl Player {
                     state: State::Ready,
                     finishes: 0,
                     period: op.panel.get(Attribute::RespawnTime),
+                    pooled: Vec::new(),
                 })
                 .collect(),
             next: 0,
@@ -118,6 +121,26 @@ impl BattleController {
             let member = |id| &game.run.squad[self.character(id).card].member;
             game.deployed().map(move |id| (id, member(id)))
         })
+    }
+
+    /// Loading makes the operator of each card as a dummy and recycles it (N1, uids 1-2n before F0), so the
+    /// first deployment finds the HP of that one until it has its own. This does it with a copy of the
+    /// battle, whose counters begin after all that.
+    pub(super) fn preload_cards(&mut self) {
+        let run = Arc::clone(&self.running_game().run);
+        for (i, op) in run.squad.iter().enumerate() {
+            let mut loading = self.clone();
+            loading.records = None;
+            let id = loading.allocate(PlayerSide::Default, None);
+            let tile = GridPosition { row: 0, col: 0 };
+            loading.init_character(id, i, op.panel, (tile, 0, true), true);
+            let hp = loading.unit(id).hp;
+            self.pool_character(i, hp);
+        }
+    }
+
+    pub(in crate::engine) fn pool_character(&mut self, card: usize, hp: Fp) {
+        self.running_game().player.cards[card].pooled.push(hp);
     }
 
     pub(super) fn prepare_cards(&mut self) {
@@ -252,7 +275,6 @@ impl BattleController {
     }
 
     fn deploy(&mut self, i: usize, tile: GridPosition, direction: u8, ground: bool) -> bool {
-        let tracing = self.trace().is_some();
         let full = self.full();
         let g = self.running_game();
         let run = Arc::clone(&g.run);
@@ -273,52 +295,23 @@ impl BattleController {
             return false;
         }
         panel.set(Attribute::Cost, Fp::from(cost));
-        let again = card.finishes > 0;
-        let height = if ground { 0. } else { run.highland };
         self.build_count += 1;
-        let count = self.build_count;
-        let preset = tracing.then(|| op.member.character.clone());
         let id = self.allocate(PlayerSide::Default, None);
         let uid = self.instance_uid(id);
         self.record(Event::Allocate { uid });
-        let mut unit = self.new_unit(id, panel, BattleSide::Ally, Some(op.combat.clone()));
-        unit.attributes.flags = Flags::new(&op.immunities);
-        unit.machine = StateMachine::new(Character::BORN);
-        unit.time_groups(again);
-        if let Some(skill) = &op.skill {
-            unit.start_sp(&skill.config);
-        }
-        let granted = self.attach_talents(id, &mut unit, (&op.talents, op.member.card));
-        self.record_panels(uid, &unit, preset);
-        let mut character = Character {
-            unit,
-            card: i,
-            built_at: self.fixed_play_time(),
-            built_hatred: Character::built_hatred(count, self.fixed_play_time()),
-            tile,
-            direction,
-            born_remaining: op.born,
-            located: false,
-            escape: Fp::from(0),
-            blocked: Vec::new(),
-            granted,
-            listeners: Vec::new(),
-            toggled: None,
-            search: PeriodicTicker::new(3),
-            blocks: ground.then_some(BattleSide::Enemy),
-            height,
-            skill: op.skill.clone(),
-        };
+        self.init_character(id, i, panel, (tile, direction, ground), false);
         let starts = run.stage.starts_beside(tile.col);
-        let table = &mut self.tweens;
-        character.face_born(starts, &mut UnitTweens { table, unit: id });
-        self.born_character(id, character);
-        self.listen_auras(id);
-        self.raise_born(id, &op.commons);
-        // Its trait comes last (Character.OnBorn 2B699FC-A3C).
-        for passive in &op.own_trait {
-            self.new_buff(id, Some(id), passive);
-        }
+        let (character, mut tweens) = self.character_and_tweens(id);
+        character.face_born(starts, &mut tweens);
+        self.born(id, |battle, id| {
+            battle.unit_mut(id).machine = StateMachine::new(Character::BORN);
+            battle.listen_auras(id);
+            battle.raise_born(id, &op.commons);
+            // Its trait comes last (Character.OnBorn 2B699FC-A3C).
+            for passive in &op.own_trait {
+                battle.new_buff(id, Some(id), passive);
+            }
+        });
         let c = self.character(id);
         self.record(Event::Deploy {
             uid,
@@ -330,6 +323,55 @@ impl BattleController {
         self.modify_cost(Some(id), -cost);
         self.set_card(i, State::Using(id));
         true
+    }
+
+    /// Character.BuildAt 2B5EB20 up to the end of Entity.Init 27BCA6C: `id` becomes the operator of the card
+    /// `i`. Until its state machine starts no request changes its HP (27BD378), which are those that its object
+    /// has kept.
+    fn init_character(
+        &mut self,
+        id: InstanceId,
+        i: usize,
+        panel: Panel,
+        (tile, direction, ground): (GridPosition, u8, bool),
+        dummy: bool,
+    ) {
+        let (now, count) = (self.fixed_play_time(), self.build_count);
+        let game = self.running_game();
+        let run = Arc::clone(&game.run);
+        let op = &run.squad[i];
+        let card = &mut game.player.cards[i];
+        let (again, pooled) = (card.finishes > 0, card.pooled.pop());
+        let mut unit = self.new_unit(id, panel, BattleSide::Ally, Some(op.combat.clone()));
+        unit.hp = pooled.unwrap_or(unit.hp);
+        unit.attributes.flags = Flags::new(&op.immunities);
+        unit.time_groups(again);
+        if let Some(skill) = &op.skill {
+            unit.start_sp(&skill.config);
+        }
+        let character = Character {
+            unit,
+            card: i,
+            built_at: now,
+            built_hatred: Character::built_hatred(count, now),
+            tile,
+            direction,
+            born_remaining: op.born,
+            located: false,
+            escape: Fp::from(0),
+            blocked: Vec::new(),
+            granted: Vec::new(),
+            listeners: Vec::new(),
+            toggled: None,
+            search: PeriodicTicker::new(3),
+            blocks: ground.then_some(BattleSide::Enemy),
+            height: if ground { 0. } else { run.highland },
+            skill: op.skill.clone(),
+        };
+        self.place_character(id, character);
+        self.attach_talents(id, dummy);
+        let preset = self.trace().map(|_| op.member.character.clone());
+        self.finish_init(id, preset);
     }
 
     fn withdraw(&mut self, id: InstanceId) {

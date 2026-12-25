@@ -7,7 +7,7 @@ use super::attributes::{
 };
 use super::buff::Buffs;
 use super::element::Elements;
-use super::flags::{Flag, Masks, Provider, SLEEPING, flags_in};
+use super::flags::{Flag, Masks, SLEEPING, flags_in};
 use super::machine::StateMachine;
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
@@ -78,6 +78,8 @@ pub(crate) enum BattleSide {
 #[derive(Clone)]
 pub(crate) struct Unit {
     pub attributes: Attributes,
+    /// Entity.inited: Entity.Init has written its HP.
+    pub inited: bool,
     pub hp: Fp,
     /// Entity.m_hpRecoverTimer: a point of HP each time.
     pub recovery: PrecisePeriodicTimer,
@@ -202,24 +204,6 @@ impl Unit {
     pub fn has_hp(&self) -> bool {
         self.hp.above(Fp::from(0))
     }
-    /// Lets the buff of a talent, which has just come, act, or whichever of its group does instead.
-    pub fn mount(&mut self, uid: u32) {
-        let Some(group) = self.buffs.group(uid).map(str::to_owned) else {
-            self.enable_early(uid, true);
-            return;
-        };
-        let mut at = 0;
-        while let Some(uid) = self.buffs.queued(&group, at) {
-            self.enable_early(uid, at == 0);
-            at += 1;
-        }
-    }
-    fn enable_early(&mut self, uid: u32, on: bool) {
-        // Its nodes would not find the unit yet, so loading refuses them.
-        if let Some(on) = self.enable(uid, on) {
-            self.modify(uid, on);
-        }
-    }
     /// Buff.set_isEnabled 273E4EC of the buff `uid`. Returns whether it acts now, if that has changed.
     pub fn enable(&mut self, uid: u32, on: bool) -> Option<bool> {
         let stopped = self.stops(uid);
@@ -272,46 +256,6 @@ impl Unit {
             dt = dt * self.get(Attribute::SlowDown);
         }
         dt
-    }
-    /// The buff `uid` acts from now on, or does so no more: whatever it modifies changes. The unit is not
-    /// on the field yet. Entity.Init 27BCA6C writes the HP only after the last change (27BD0E8), as those of
-    /// its modified maximum: a unit with full HP keeps them full here, which is at least 1. So none is an
-    /// attempt to leave it none.
-    fn modify(&mut self, uid: u32, on: bool) {
-        let (masks, attributes) = (self.buffs.masks(uid), self.buffs.attributes(uid));
-        match on {
-            true => self.attributes.flags.add(Provider::Buff(uid), &masks),
-            false => self.attributes.flags.remove(Provider::Buff(uid), &masks),
-        }
-        for &attribute in &attributes {
-            match on {
-                true => self.attributes.add(attribute, uid),
-                false => self.attributes.remove(attribute, uid),
-            }
-        }
-        for attribute in attributes {
-            self.attributes.mark(attribute);
-            self.changed(attribute);
-        }
-    }
-    /// The stack of the buff `uid` has changed, before the unit is on the field.
-    pub fn restacked(&mut self, uid: u32) {
-        let attributes = self.buffs.attributes(uid);
-        for &attribute in &attributes {
-            self.attributes.mark(attribute);
-        }
-        for attribute in attributes {
-            self.changed(attribute);
-        }
-    }
-    /// What follows for a unit that is not on the field yet.
-    fn changed(&mut self, attribute: Attribute) {
-        match attribute {
-            Attribute::MaxHp => self.hp = self.rescaled_hp(),
-            Attribute::MaxEp => self.ep.fill(self.max_ep()),
-            _ => {}
-        }
-        self.react(attribute);
     }
     /// Attributes.GetAbnormalFlag 2700480.
     pub fn has(&self, flag: Flag) -> bool {
@@ -425,7 +369,8 @@ impl Unit {
         let get = |own| panel.get(own);
         let attack_time = attack_time(get);
         Self {
-            hp: get(Attribute::MaxHp),
+            inited: false,
+            hp: Fp::from(0),
             recovery: PrecisePeriodicTimer::new(hp_period(get)),
             es: Fp::from(0),
             max_es_ratio: Fp::from(0),

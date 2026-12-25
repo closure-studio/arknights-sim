@@ -579,6 +579,7 @@ fn a_unit_comes_with_full_elements() {
     let (b, _, rangers) = edited_neighbours(|run| {
         run.squad[1].talents.push(ActiveTalent {
             mode: None,
+            dummy: true,
             passives: vec![with(buff("less", &less), &[])],
             aura: None,
         });

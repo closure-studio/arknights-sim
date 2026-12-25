@@ -308,7 +308,7 @@ fn a_panic_leaves_no_depth_behind() {
 }
 
 /// Entity.OnFinish pushes the killer as the main target, a plain reference. A source with a UID is gone
-/// with its object, and what a node still holds of a unit stays until the outermost layer ends.
+/// with its object, and what a node still holds of a unit stays until the frame ends.
 #[test]
 fn a_unit_that_is_recycled_within_a_layer_stays_for_plain_references() {
     let (mut b, _, rangers) = neighbours();
@@ -337,9 +337,10 @@ fn a_unit_that_is_recycled_within_a_layer_stays_for_plain_references() {
                 (snapshot.source, snapshot.main_target),
                 (None, Some(rangers))
             );
-            assert!(b.any_unit(rangers).is_some());
         },
     );
+    assert!(b.any_unit(rangers).is_some());
+    b.on_tick(|_, _| {});
     assert!(b.any_unit(rangers).is_none());
 }
 
@@ -520,6 +521,7 @@ fn a_birth_is_heard_of_around_the_common_abilities_and_before_the_trait() {
     let mut run = load("main_00-01", &[(SPOT, 60, (2, 6), 1)]);
     let talent = ActiveTalent {
         mode: None,
+        dummy: true,
         passives: vec![pays("talent", &heard(10))],
         aura: None,
     };

@@ -3,7 +3,7 @@ mod projectile;
 mod tables;
 
 use super::context::Layer;
-use super::{BattleController, BattleEvent, Enemy, Fp, Game, UnitTweens};
+use super::{BattleController, BattleEvent, Enemy, Fp, UnitTweens};
 use crate::entity::{BattleSide, Character, Unit};
 use crate::stage::map::TileMap;
 use crate::stage::{GridPosition, Stage};
@@ -95,6 +95,9 @@ pub(super) struct ObjectManager {
     /// entered it (2B97920, 2B97D24). Nothing else registers.
     pub(super) physic_objects: Vec<InstanceId>,
     tables: UnitTables,
+    /// Those that were recycled in this frame. Native goes on reading such an object through its plain
+    /// references, so each keeps what it was until the frame is over.
+    recycled: Vec<InstanceId>,
 }
 
 impl ObjectManager {
@@ -117,6 +120,7 @@ impl ObjectManager {
             cached_list: Vec::new(),
             physic_objects: Vec::new(),
             tables: UnitTables::default(),
+            recycled: Vec::new(),
         }
     }
 }
@@ -302,42 +306,40 @@ impl BattleController {
             self.character(id).tile
         }
     }
-    /// The rows of Entity.Init and Entity.OnBorn. Both show the panel without its buffs
+    /// The end of Entity.Init 27BCA6C (27BD0E8-194), after its talents and before its birth: only now a unit gets
+    /// its HP. The rows of Entity.Init and Entity.OnBorn follow, both with the panel without its buffs
     /// (Attributes.m_rawData), beside the HP that the unit has with them.
-    pub(super) fn record_panels(&mut self, uid: u32, unit: &Unit, preset: Option<String>) {
+    pub(super) fn finish_init(&mut self, id: InstanceId, preset: Option<String>) {
+        let zero = Fp::from(0);
+        let unit = self.unit_mut(id);
+        unit.inited = true;
+        unit.hp = unit.max_hp();
+        (unit.es, unit.minus_hp, unit.max_minus_hp_ratio) = (zero, zero, zero);
+        unit.ep.fill(unit.max_ep());
         if self.trace().is_none() {
             return;
         }
+        let uid = self.instance_uid(id);
+        let slots = Box::new(self.unit(id).attributes.raw);
         self.record(Event::Init {
             uid,
-            slots: Box::new(unit.attributes.raw),
+            slots: slots.clone(),
         });
         if let Some(character) = preset {
             self.record(Event::Preset { uid, character });
         }
         self.record(Event::Panel {
             uid,
-            hp: unit.hp.raw_value(),
-            slots: Box::new(unit.attributes.raw),
+            hp: self.unit(id).hp.raw_value(),
+            slots,
         });
     }
 
-    pub(super) fn born_character(&mut self, id: InstanceId, c: Character) {
-        self.born(id, |battle, id| {
-            battle.object_manager.instances[id.0].payload = Payload::Character(c)
-        });
+    pub(super) fn place_character(&mut self, id: InstanceId, c: Character) {
+        self.object_manager.instances[id.0].payload = Payload::Character(c);
     }
-    pub(crate) fn born_enemy(&mut self, id: InstanceId, enemy: Enemy) {
-        self.born(id, |battle, id| {
-            let uid = battle.instance_uid(id);
-            battle.record_panels(uid, &enemy.unit, None);
-            let (x, y) = enemy.foot_offset();
-            battle.record(Event::Foot {
-                uid: battle.instance_uid(id),
-                offset: (x.to_bits(), y.to_bits()),
-            });
-            battle.object_manager.instances[id.0].payload = Payload::Enemy(enemy);
-        });
+    pub(super) fn place_enemy(&mut self, id: InstanceId, enemy: Enemy) {
+        self.object_manager.instances[id.0].payload = Payload::Enemy(enemy);
     }
 
     /// Every registered unit in UID order, whatever its type and side.
@@ -380,40 +382,41 @@ impl BattleController {
         self.recycle_slot(id);
     }
 
+    /// The pool keeps of a unit what neither Reset 27BF880 nor Entity.Init writes before something can read it:
+    /// its HP.
     pub(super) fn recycle_unit(&mut self, id: InstanceId) {
         // FaceSwitcher.Reset 26A5BA8.
         let (unit, mut tweens) = self.unit_and_tweens(id);
         unit.stop_turn(&mut tweens);
         // Entity.OnReset 27BF9A4.
         unit.events.reset();
+        let hp = unit.hp;
         self.unregister_unit(id);
-        let object = &self.object_manager.instances[id.0];
-        let Payload::Enemy(enemy) = &object.payload else {
-            self.record(Event::CharRecycle {
-                uid: object.instance_uid(),
-            });
-            self.recycle_slot(id);
-            return;
-        };
-        let uid = object.instance_uid();
-        let template = enemy.template();
+        let uid = self.instance_uid(id);
         self.recycle_slot(id);
+        if !self.is_enemy(id) {
+            self.pool_character(self.character(id).card, hp);
+            self.record(Event::CharRecycle { uid });
+            return;
+        }
         self.emit(BattleEvent::EnemyRecycled, id, Layer::default());
-        let counts = Game::return_recycled(self, template);
+        let counts = self.pool_enemy(self.enemy(id).template(), hp);
         self.record(Event::Recycle { uid, counts });
     }
 
     fn recycle_slot(&mut self, id: InstanceId) {
         self.unregister_b_object(id);
         self.object_manager.instances[id.0].instance_uid = None;
-        self.leave_slot(id);
+        self.object_manager.recycled.push(id);
     }
 
-    /// Drops what was in the slot, unless it has been allocated again.
-    pub(super) fn empty_slot(&mut self, id: InstanceId) {
-        let object = &mut self.object_manager.instances[id.0];
-        if object.instance_uid.is_none() {
-            object.payload = Payload::Plain(object.player_side());
+    /// Drops what was in the slots of this frame, unless they have been allocated again.
+    pub(super) fn empty_slots(&mut self) {
+        for id in std::mem::take(&mut self.object_manager.recycled) {
+            let object = &mut self.object_manager.instances[id.0];
+            if object.instance_uid.is_none() {
+                object.payload = Payload::Plain(object.player_side());
+            }
         }
     }
 
@@ -464,9 +467,11 @@ impl BattleController {
         }
     }
     pub(super) fn tick_payload(&mut self, id: InstanceId, dt: Fp) {
+        // One that was recycled since the snapshot is not asked for (29D64B0-650C): a unit finds that it is not
+        // alive.
         match &self.object_manager.instances[id.0].payload {
-            Payload::Plain(_) => (),
-            Payload::Projectile(p) => self.fly(id, p.clone(), dt),
+            Payload::Projectile(p) if self.instance_uid(id) != 0 => self.fly(id, p.clone(), dt),
+            Payload::Plain(_) | Payload::Projectile(_) => (),
             Payload::Character(_) | Payload::Enemy(_) => self.tick_unit(id, dt),
         }
     }

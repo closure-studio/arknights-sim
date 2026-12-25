@@ -263,8 +263,9 @@ fn a_hit_counts_the_attack_of_its_arrival_or_of_its_launch() {
     }
 }
 
-/// The Ranger hears ON_CALCULATE_DAMAGE of an ordinary shot only, and what comes after it only as the
-/// source of the hit: its output, and the kill.
+/// The Ranger hears ON_CALCULATE_DAMAGE of an ordinary shot only, and of its output only as the source of the
+/// hit. The kill is always its own: the actions of its projectile run with it on top of the sources (29EF514,
+/// 27C0220).
 #[test]
 fn a_cached_hit_tells_its_shooter_only_as_its_source() {
     let calculate = node("airforce_enhance", "ON_CALCULATE_DAMAGE", 1);
@@ -303,14 +304,14 @@ fn a_cached_hit_tells_its_shooter_only_as_its_source() {
         _ => None,
     };
     let kill = |r: &Record| matches!(r.event, Event::CostMod { delta: 3, .. });
-    for (prefabs, expected, pays) in [
-        (&ordinary, (true, 4 * 161, -6 * 161), true),
-        (&none, (false, 2 * 161, -2 * 161), false),
-        (&shooter, (true, 2 * 161, -3 * 161), true),
+    for (prefabs, expected) in [
+        (&ordinary, (true, 4 * 161, -6 * 161)),
+        (&none, (false, 2 * 161, -2 * 161)),
+        (&shooter, (true, 2 * 161, -3 * 161)),
     ] {
         let hits = fight(100_000, prefabs);
         assert_eq!(hits.iter().find_map(hit), Some(expected));
-        assert_eq!(fight(1, prefabs).iter().any(kill), pays);
+        assert!(fight(1, prefabs).iter().any(kill));
     }
 }
 

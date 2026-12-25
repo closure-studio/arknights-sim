@@ -10,7 +10,9 @@ pub(crate) mod squad;
 mod talent;
 pub use squad::{Input, Member, Module, Operation, Run};
 pub(crate) mod route;
-pub(crate) use talent::{ActiveTalent, Among, Aura};
+#[cfg(test)]
+pub(crate) use talent::ActiveTalent;
+pub(crate) use talent::{Among, Aura};
 
 pub use crate::engine::blackboard::{Blackboard, BlackboardValue};
 pub use crate::read::{Failure, Kind, LoadError, ReferenceError, ReferenceProblem, Rule};

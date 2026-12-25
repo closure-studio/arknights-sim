@@ -1,19 +1,26 @@
 //! Chapter 14 of P5_BATTLE_FRAMEWORK.md: how a unit leaves.
 use super::ability_tests::{SPOT, load};
-use super::buff_tests::{crowd, strike};
+use super::buff_tests::{buff, crowd, keys, strike};
 use super::event_tests::{costs, pays};
-use super::flag_tests::gives;
+use super::flag_tests::{gives, masked};
 use super::lifecycle::Reason;
 use super::modifier_tests::{Log, does, doing};
+use super::node_tests::{learn, with};
 use super::push_tests::hound;
 use super::side_tests::{advance_until, start};
 use super::talent_tests::neighbours;
 use super::{BattleController, GameResult};
 use crate::engine::context::AttackInfo;
-use crate::engine::{BuffEvent, EnemyState, Flag, Fp, InstanceId, ObjectPtr};
-use crate::entity::{BattleSide, Character, DamageType, Trigger};
+use crate::engine::{
+    BuffEvent, EnemyState, Flag, Fp, InstanceId, Listener, ObjectPtr, Operation, PeriodicTimer,
+    UnitEvent,
+};
+use crate::entity::Attribute::{MaxHp, RespawnTime};
+use crate::entity::{AbilityId, BattleSide, Character, DamageType, Masks, Trigger};
+use crate::stage::squad::Request;
 use crate::stage::{ActiveTalent, SpConfig, SpSource};
 use crate::trace::Event;
+use std::sync::Arc;
 
 /// Has `id` leave while `killer` is on top of the sources.
 pub(super) fn finish(
@@ -53,7 +60,7 @@ fn each_reason_has_its_events_its_delay_and_its_card() {
         let told = costs(&mut b, |b| finish(b, croissant, reason, killer));
         let rows = &b.trace().unwrap()[from..];
         let card = rows.iter().any(|r| matches!(r.event, Event::Card { .. }));
-        (told, b.any_unit(croissant).is_some(), card)
+        (told, b.instance_uid(croissant) != 0, card)
     };
     for (reason, told, stays, card) in [
         (ReachExit, &[34, 4][..], true, true),
@@ -156,8 +163,7 @@ fn a_unit_stays_an_object_for_its_own_delay() {
         let uid = b.instance_uid(id);
         b.finish_me(id, Reason::HpZero);
         let from = b.fixed_frame_cnt();
-        let there = |b: &BattleController| b.any_unit(id).is_some() && b.instance_uid(id) == uid;
-        advance_until(&mut b, |b| !there(b));
+        advance_until(&mut b, |b| b.instance_uid(id) != uid);
         b.fixed_frame_cnt() - from
     };
     assert_eq!([0., 0.000_005, 0.5, 1.].map(stays), [0, 0, 15, 30]);
@@ -169,7 +175,7 @@ fn a_unit_stays_an_object_for_its_own_delay() {
 fn the_questions_whether_a_unit_lives_differ() {
     let asked = |b: &BattleController, id| {
         [
-            b.any_unit(id).is_some(),
+            b.instance_uid(id) != 0,
             b.alive(id),
             b.alive_or_dying(id),
             b.alive_or_reborn(id),
@@ -246,6 +252,7 @@ fn a_unit_is_registered_between_its_birth_and_its_common_abilities() {
     let operator = run.squad.iter_mut().next().unwrap();
     operator.talents = vec![ActiveTalent {
         mode: None,
+        dummy: true,
         passives: vec![tells(BuffEvent::OwnerBorn)],
         aura: None,
     }];
@@ -285,4 +292,124 @@ fn the_last_unit_takes_the_place_of_one_that_is_recycled() {
     let expected = expected.collect::<Vec<_>>().join(" ");
     b.finish_game(GameResult::Lose);
     assert_eq!(log.take(), expected);
+}
+
+/// 27BD0E8: Entity.Init writes the HP only after the talents, so they find what the object has kept, and no
+/// change of the maximum rescales it (27BD378). The first object is that of loading, which has had the talents
+/// for a dummy alone (2B694A0-C4), the next one that which was withdrawn.
+#[test]
+fn the_talents_of_an_operator_find_the_hp_of_its_last_object() {
+    let log = Log::default();
+    let own = log.clone();
+    let tells = doing(BuffEvent::BuffEnable, move |b, snapshot| {
+        let unit = b.unit(snapshot.buff.unwrap().target);
+        own.say(format!("{} {}", unit.hp.as_int(), unit.inited));
+    });
+    let talent = |dummy, passive| ActiveTalent {
+        mode: None,
+        dummy,
+        passives: vec![passive],
+        aura: None,
+    };
+    let more = |key, by| with(buff(key, &[(MaxHp, Operation::Addition, by)]), &[]);
+    let mut run = load("main_00-01", &[(SPOT, 1, (2, 2), 1)]);
+    run.initial = run.cap;
+    let operator = &mut run.squad[0];
+    operator.panel.set(RespawnTime, Fp::from(1));
+    operator.talents = vec![
+        talent(true, more("both", 100.)),
+        talent(false, more("field", 10.)),
+        talent(false, tells),
+    ];
+    let max = operator.panel.get(MaxHp).as_int();
+    let again = Request {
+        stamp: 4.,
+        ..run.operations[0]
+    };
+    run.operations.push(again);
+    let mut b = start(run);
+    let there = |b: &BattleController| b.operators().next().map(|(id, _)| id);
+    advance_until(&mut b, |b| there(b).is_some());
+    assert_eq!(log.take(), format!("{} false", max + 100));
+    let first = there(&b).unwrap();
+    assert_eq!(b.unit(first).hp, Fp::from(max + 110));
+
+    b.unit_mut(first).hp = Fp::from(7);
+    b.finish_me(first, Reason::Withdraw);
+    advance_until(&mut b, |b| there(b).is_some());
+    assert_eq!(log.take(), "7 false");
+    let next = there(&b).unwrap();
+    assert_eq!(b.unit(next).hp, Fp::from(max + 110));
+    assert!(b.unfinished(next) && b.alive(next));
+}
+
+/// 274D720 asks nothing of the unit, so the buff of a talent also takes off those of the talents before it, and
+/// both have no start until the operator updates (274D6FC).
+#[test]
+fn the_buff_of_a_talent_takes_off_what_it_is_against() {
+    let mut run = load("main_00-01", &[(SPOT, 60, (2, 6), 1)]);
+    let against = masked(
+        "against",
+        Masks {
+            antis: Flag::Silenced.bit(),
+            ..Masks::default()
+        },
+    );
+    run.squad[0].talents = vec![ActiveTalent {
+        mode: None,
+        dummy: true,
+        passives: vec![gives("own", &[Flag::Silenced]), against],
+        aura: None,
+    }];
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.operators().next().is_some());
+    let (id, _) = b.operators().next().unwrap();
+    assert!(!b.unit(id).has(Flag::Silenced));
+    b.on_tick(|_, _| {});
+    assert_eq!(keys(&b, id), ["against"]);
+}
+
+/// 49FD008 and 49FC54C: the pool of a template gives back the object that came last, with the HP that it left
+/// with. Loading has put one there that has never had any.
+#[test]
+fn the_pool_keeps_the_hp_of_an_enemy() {
+    let (mut b, id) = hound();
+    let template = b.enemy(id).template();
+    let pooled = |b: &BattleController| b.game().unwrap().pooled[template].clone();
+    assert!(pooled(&b).is_empty());
+    let left = b.unit(id).hp;
+    b.reach_exit(id);
+    advance_until(&mut b, |b| !pooled(b).is_empty());
+    assert_eq!((pooled(&b), b.instance_uid(id)), (vec![left], 0));
+}
+
+/// 27C3738: what an ability brings can end its owner at once, and then the later ones do not count down.
+#[test]
+fn an_ability_that_ends_its_owner_is_the_last_to_count_down() {
+    let counted = |ends: bool| {
+        let (mut b, id, _) = neighbours();
+        let unit = b.unit_mut(id);
+        let first = unit.attached().next().unwrap();
+        // One more after it.
+        let second = AbilityId(unit.abilities.len());
+        unit.abilities.push(unit.abilities[first.0].clone());
+        unit.commons = vec![first, second];
+        let leave: Listener = Arc::new(move |b, _| {
+            if ends {
+                b.finish_me(id, Reason::Withdraw);
+            }
+        });
+        unit.events.listen(UnitEvent::BuffStart, false, &leave);
+        let ability = &mut unit.abilities[first.0];
+        (ability.pending, ability.after) = (true, [gives("own", &[Flag::Silenced])].into());
+        for ability in [first, second] {
+            let cooldown = &mut unit.abilities[ability.0].cooldown;
+            *cooldown = PeriodicTimer::new(Fp::from(1));
+            cooldown.restart();
+        }
+        learn(Arc::make_mut(&mut b.running_game().run));
+        b.tick_unit(id, Fp::from(1));
+        [first, second].map(|a| b.unit(id).abilities[a.0].cooldown.ready())
+    };
+    assert_eq!([false, true].map(counted), [[true, true], [true, false]]);
 }

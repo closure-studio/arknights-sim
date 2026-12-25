@@ -322,7 +322,7 @@ fn a_heal_leaves_another_unit_in_the_place_of_its_target_alone() {
     let next = b.character(spot).clone();
     b.finish_me(bubble, Reason::Withdraw);
     assert_eq!(b.allocate(PlayerSide::Default, Some(bubble)), bubble);
-    b.born_character(bubble, next);
+    b.born(bubble, |b, id| b.place_character(id, next));
     let uid = b.instance_uid(bubble);
     assert!(arrivals(&mut b, uid).is_empty());
 }
@@ -500,6 +500,7 @@ fn a_talent_of_a_mode_can_change_the_hp() {
         for (mode, own) in [(0, more("double", 1.)), (1, more("more", 0.5))] {
             run.squad[0].talents.push(ActiveTalent {
                 mode: Some(mode),
+                dummy: true,
                 passives: vec![with(own, &[])],
                 aura: None,
             });
@@ -525,7 +526,7 @@ fn an_aura_enters_another_unit_in_the_place_of_one_that_has_left() {
     next.unit.buffs = Default::default();
     b.finish_me(rangers, Reason::Withdraw);
     assert_eq!(b.allocate(PlayerSide::Default, Some(rangers)), rangers);
-    b.born_character(rangers, next);
+    b.born(rangers, |b, id| b.place_character(id, next));
     let started = started(&mut b, |b| run_for(b, 1));
     assert_eq!(started, [(3, "moeshd_t_1[aura]".into())]);
 }

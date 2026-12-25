@@ -5,7 +5,7 @@ use crate::engine::{BattleEvent, Buff, Flag, Fp, InstanceId, Listener, ObjectPtr
 use crate::entity::{
     AbilityBuff, BuffState, BuffTemplate, Buffs, FLAGS, Given, Joined, Limits, Reach, Unit,
 };
-use crate::stage::{ActiveTalent, Among, Aura, Run};
+use crate::stage::{Among, Aura, Run};
 use crate::trace::{Event, token};
 use std::fmt;
 use std::sync::Arc;
@@ -16,9 +16,6 @@ pub struct BuffId {
     pub(crate) target: InstanceId,
     pub(crate) uid: u32,
 }
-
-/// The source of a buff, if it has one, and its card, if it is an operator.
-type Giver = (Option<InstanceId>, Option<u32>);
 
 /// Why a buff cannot be added.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,13 +98,12 @@ impl BattleController {
     }
 
     /// The next buff of these data for `target` in this `group`, with a board of its own and the nodes of its
-    /// template (273FAF4). `own` is its `target` and its `source`, if that is not on the field yet.
+    /// template (273FAF4).
     fn reset_buff(
         &mut self,
         (target, source): (InstanceId, Option<InstanceId>),
         group: Option<String>,
         AbilityBuff { data, board }: &AbilityBuff,
-        own: Option<&Unit>,
     ) -> BuffState {
         let run = Arc::clone(&self.running_game().run);
         let given = Given {
@@ -126,7 +122,7 @@ impl BattleController {
         let uid = self.next_buff();
         let copy = self.boards.insert(data.join(board));
         let board = (self.boards.get(&copy), copy.clone());
-        let source = own.or(source.and_then(|id| self.any_unit(id)));
+        let source = source.and_then(|id| self.any_unit(id));
         let has = |attribute| Some(source?.get(attribute));
         let new = BuffState::reset(uid, given, data, board, has, template);
         // 274070C, before it is among the buffs of its unit.
@@ -142,49 +138,38 @@ impl BattleController {
         self.buff_counter
     }
 
-    /// Character.OnInit 2B6926C attaches the talents of `unit`, which is in its default mode and not
-    /// on the field yet, in their order: all but those of its other modes (2A78964). Each puts its
-    /// buffs on it with the unit as the source, and a global aura then reaches those that are on the
-    /// field already (GlobalAuraAbility.DoAttach 307D898-8F8). Returns what goes with the mode or the
-    /// aura.
-    pub(super) fn attach_talents(
-        &mut self,
-        id: InstanceId,
-        unit: &mut Unit,
-        (talents, card): (&[ActiveTalent], u32),
-    ) -> Vec<(usize, ObjectPtr, Option<BuffId>)> {
-        let mut granted = Vec::new();
-        let own = ObjectPtr::new(self, id);
-        let by = (Some(id), Some(card));
+    /// Character.OnInit 2B6926C attaches the talents of the operator `id`, which is in its default mode, in
+    /// their order: all but those of its other modes (2A78964), and of a `dummy` those alone that say so
+    /// (2B694A0-C4). Each puts its buffs on it with the operator as the source, and a global aura then
+    /// reaches those that are on the field already (GlobalAuraAbility.DoAttach 307D898-8F8). `granted`
+    /// has what goes with the mode or the aura.
+    pub(super) fn attach_talents(&mut self, id: InstanceId, dummy: bool) {
+        let run = Arc::clone(&self.running_game().run);
+        let talents = &run.squad[self.character(id).card].talents;
         for (index, talent) in talents.iter().enumerate() {
-            if talent.mode.is_some_and(|mode| mode != unit.mode) {
+            let other = |mode| mode != self.unit(id).mode;
+            if dummy && !talent.dummy || talent.mode.is_some_and(other) {
                 continue;
             }
             for passive in &talent.passives {
-                let buff = self.attach(id, unit, by, passive);
+                let buff = self.new_buff(id, Some(id), passive);
                 if talent.mode.is_some() {
-                    granted.push((index, own, buff));
+                    let own = ObjectPtr::new(self, id);
+                    self.character_mut(id).granted.push((index, own, buff));
                 }
             }
             let Some((aura, tags)) = talent.global_aura() else {
                 continue;
             };
-            let run = Arc::clone(&self.running_game().run);
             // 307D898-8F8 reads the length again each time.
             let mut next = 0;
             while let Some(&target) = self.tables().all().get(next) {
                 next += 1;
-                if !self.tagged(&run, target, tags) {
-                    continue;
-                }
-                let entered = ObjectPtr::new(self, target);
-                for passive in &aura.buffs {
-                    let buff = self.bring_buff(target, by, passive);
-                    granted.push((index, entered, buff));
+                if self.tagged(&run, target, tags) {
+                    self.grant(id, index, aura, target);
                 }
             }
         }
-        granted
     }
 
     /// GlobalAuraAbility.DoAttach 307D964-DACC: each global aura of the operator `id` listens until it
@@ -255,52 +240,6 @@ impl BattleController {
         }
         let operator = &run.squad[self.character(id).card];
         operator.tags.iter().any(|tag| tags.contains(tag))
-    }
-
-    /// [`Self::bring_buff`] for a `unit` that is not on the field yet, with the unit itself as the source
-    /// `by`. The buff acts at once, but its start waits for [`Self::tick_buff`] (274D6F8). No event finds the
-    /// unit so far.
-    fn attach(
-        &mut self,
-        id: InstanceId,
-        unit: &mut Unit,
-        by: Giver,
-        passive: &AbilityBuff,
-    ) -> Option<BuffId> {
-        if !unit.takes(&passive.data.masks, None, Some(unit)) {
-            return None;
-        }
-        let group = unit.buffs.group_key(&passive.data, by.1);
-        let next = self.reset_buff((id, by.0), group, passive, Some(unit));
-        if passive.data.is_resistable() && unit.has(Flag::AntiStatusResistable) {
-            return None;
-        }
-        let uid = next.uid;
-        unit.buffs.add(next, None);
-        if unit.buffs.group(uid).is_some() {
-            let limits = self.limits(&unit.buffs, uid);
-            match unit.buffs.join(uid, limits) {
-                Joined::Stays => {}
-                joined => {
-                    if let Joined::Stacks(first) = joined {
-                        if self.reload(&mut unit.buffs, first, (id, &unit.attributes)) {
-                            unit.restacked(first);
-                        }
-                    }
-                    if let Joined::Assigns(first) = joined {
-                        self.take_snapshot(&unit.buffs, first, (id, &unit.attributes));
-                        self.assign_board(&unit.buffs, uid, first);
-                    }
-                    unit.buffs.remove(uid);
-                    unit.buffs.recycle(uid);
-                    return None;
-                }
-            }
-        }
-        unit.buffs.stay(uid);
-        self.record(self.buff_on(id, uid, Some(id), passive.data.key.clone()));
-        unit.mount(uid);
-        Some(BuffId { target: id, uid })
     }
 
     /// The talents of the mode that a switch has just made current (2BCBDC4, 2A7838C). An aura enters
@@ -464,20 +403,6 @@ impl BattleController {
         }
     }
 
-    /// [`Self::bring_buff`] from a `source` that is on the field, or was.
-    pub(crate) fn new_buff(
-        &mut self,
-        target: InstanceId,
-        source: Option<InstanceId>,
-        given: &AbilityBuff,
-    ) -> Option<BuffId> {
-        // 273FB20-FCE8: only a Character has a card.
-        let operator = source.filter(|&id| !self.is_enemy(id));
-        let place = operator.map(|id| self.character(id).card);
-        let card = place.map(|place| self.running_game().run.squad[place].member.card);
-        self.bring_buff(target, (source, card), given)
-    }
-
     /// BuffContainer.NewBuff 274D45C. Others finish first (274D540), which can bring the talents of a
     /// mode. Then the unit can refuse it, but one that is resistable only once it has a UID (274D658). The
     /// start of the buff runs (274D708) before its modifiers count (274D788, 274D7A4). Like any
@@ -488,27 +413,45 @@ impl BattleController {
     /// One that is over after its start, as a push always is, or that its group does not take finishes at
     /// once, and there is none (274D7AC-B8; 92-p56a battle 0, seq 125368-125384). Only one that stays has
     /// a row.
-    fn bring_buff(&mut self, target: InstanceId, by: Giver, given: &AbilityBuff) -> Option<BuffId> {
+    pub(crate) fn new_buff(
+        &mut self,
+        target: InstanceId,
+        source: Option<InstanceId>,
+        given: &AbilityBuff,
+    ) -> Option<BuffId> {
         self.finish_buffs(target);
         let unit = self.unit(target);
         let walks = self.is_enemy(target).then(|| self.enemy(target).ground);
-        let source = by.0.and_then(|id| self.any_unit(id));
+        let giver = source.and_then(|id| self.any_unit(id));
         let masks = given.data.masks;
-        if !unit.takes(&masks, walks, source) {
+        if !unit.takes(&masks, walks, giver) {
             return None;
         }
-        let group = self.unit_mut(target).buffs.group_key(&given.data, by.1);
-        let next = self.reset_buff((target, by.0), group, given, None);
+        // 273FB20-FCE8: only a Character has a card.
+        let operator = source.filter(|&id| !self.is_enemy(id));
+        let place = operator.map(|id| self.character(id).card);
+        let card = place.map(|place| self.running_game().run.squad[place].member.card);
+        let group = self.unit_mut(target).buffs.group_key(&given.data, card);
+        let next = self.reset_buff((target, source), group, given);
         if given.data.is_resistable() && self.unit(target).has(Flag::AntiStatusResistable) {
             return None;
         }
         let uid = next.uid;
-        let row = self.buff_on(target, uid, by.0, given.data.key.clone());
+        let row = self.buff_on(target, uid, source, given.data.key.clone());
         self.unit_mut(target).buffs.add(next, Some(row));
         let own = BuffId { target, uid };
-        self.start_buff(own);
+        // 274D6F8. One that its unit gets before that starts in [`Self::tick_buff`].
+        if self.unit(target).inited {
+            self.start_buff(own);
+        }
         self.ward_off(target, masks.antis);
-        if self.unit(target).buffs.is_finished(uid) || !self.join_group(own) {
+        let buffs = &self.unit(target).buffs;
+        let finished = buffs.is_finished(uid);
+        // 274D738: without a start it is left to the next check.
+        if finished && !buffs.has_started(uid) {
+            return Some(own);
+        }
+        if finished || !self.join_group(own) {
             self.remove_finished(own);
             return None;
         }
@@ -710,7 +653,7 @@ impl BattleController {
         });
     }
 
-    /// Buff.OnTick 2744640. One that has come before its unit was on the field starts here (27446E0). It
+    /// Buff.OnTick 2744640. One that has come before its unit was initialized starts here (27446E0). It
     /// triggers before its time is over, at most once in an update.
     fn tick_buff(&mut self, buff: BuffId, dt: Fp) {
         let BuffId { target, uid } = buff;

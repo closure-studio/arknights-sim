@@ -138,7 +138,9 @@ pub struct Game {
     retry_failed_logs: bool,
     result: Option<GameResult>,
     map_random: LegacyRandom,
-    recycled: Vec<u32>,
+    /// By enemy template, the HP that each pooled object has kept. The last one to come is the first to go
+    /// (49FD008, 49FC54C).
+    pooled: Vec<Vec<Fp>>,
     scheduler: scheduler::Scheduler,
     scheduler_host: CoroutineHost,
     // Recycle waits outlive the scheduler host stopped by finish_game.
@@ -152,25 +154,6 @@ impl Game {
 
     pub fn result(&self) -> Option<GameResult> {
         self.result
-    }
-
-    // The recycled holders are always on top of the native LIFO pool.
-    fn take_recycled(&mut self, template: usize) -> bool {
-        let count = &mut self.recycled[template];
-        let pooled = *count > 0;
-        if pooled {
-            *count -= 1;
-        }
-        pooled
-    }
-
-    pub(super) fn return_recycled(
-        battle: &mut BattleController,
-        template: usize,
-    ) -> SchedulerCounts {
-        let game = battle.running_game();
-        game.recycled[template] += 1;
-        game.counts()
     }
 }
 
@@ -291,8 +274,8 @@ impl BattleController {
             .on_map_random_reset(stage.random_seed, &mut map_random);
         self.game = Some(Game {
             map_random,
-            // One temporary per template has already been recycled during loading.
-            recycled: vec![1; stage.enemies.len()],
+            // Loading has recycled one of each without Entity.Init (_CreateEnemyItem 2A2DCA0).
+            pooled: vec![vec![Fp::from(0)]; stage.enemies.len()],
             player: player::Player::new(&run),
             cost_lock: 0,
             retry_failed_logs,
@@ -302,6 +285,7 @@ impl BattleController {
             scheduler_host,
             pool_host: self.create_coroutine_host(true),
         });
+        self.preload_cards();
         self.prepare_cards();
         self.init_scheduler();
         self.start_battle_coroutine(Some(scheduler_host), scheduler::do_schedule());
@@ -316,6 +300,12 @@ impl BattleController {
     ) -> Option<(&Stage, &mut ObjectManager, &mut Tweens)> {
         let stage = self.game.as_ref()?.stage();
         Some((stage, &mut self.object_manager, &mut self.tweens))
+    }
+
+    pub(super) fn pool_enemy(&mut self, template: usize, hp: Fp) -> SchedulerCounts {
+        let game = self.running_game();
+        game.pooled[template].push(hp);
+        game.counts()
     }
 
     fn running_game(&mut self) -> &mut Game {

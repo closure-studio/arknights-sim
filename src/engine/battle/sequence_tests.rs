@@ -985,6 +985,7 @@ fn a_rally_leaves_and_enters_the_auras() {
         }
         run.squad[1].talents.push(ActiveTalent {
             mode: None,
+            dummy: true,
             passives: vec![],
             aura: Some(aura),
         });

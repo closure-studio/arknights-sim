@@ -197,7 +197,7 @@ fn neither_a_hit_nor_a_stun_reaches_her_during_her_switch() {
         ("Flags", 46, members),
         ("Immunes", 46, members),
         ("ComboImmunes", 4, members),
-        ("Antis", 0, "require none on a talent before T6"),
+        ("Antis", 46, members),
     ] {
         let field = format!("attributes.abnormal{list}");
         let (_export, prefabs) = stand_with(&field, json!([number]));

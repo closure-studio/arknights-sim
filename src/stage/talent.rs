@@ -40,6 +40,8 @@ pub(crate) enum Among {
 pub(crate) struct ActiveTalent {
     /// The mode of its operator that it lasts with; `None` lasts as long as the deployment.
     pub mode: Option<usize>,
+    /// See [`TalentPrefab::dummy`].
+    pub dummy: bool,
     /// What it puts on its own operator.
     pub passives: Vec<AbilityBuff>,
     pub aura: Option<Aura>,
@@ -298,7 +300,7 @@ impl Talents {
                 origin.reject(&format!("blackboard[{key}]"), rule);
             }
         }
-        let passives = read(&prefab.passives, EARLY);
+        let passives = read(&prefab.passives, OPERATOR);
         let aura = aura.map(|aura| {
             let missing = || origin.reject("rangeId", Data("require a range key"));
             let among = match &aura.tags {
@@ -326,6 +328,7 @@ impl Talents {
         self.attached.extend(attached);
         self.active.push(ActiveTalent {
             mode,
+            dummy: prefab.dummy,
             passives: passives?,
             aura,
         });
@@ -472,17 +475,6 @@ fn passives(
 }
 
 /// On the operator that is being read.
-const OPERATOR: Subject = Subject {
-    own: true,
-    early: false,
-};
-/// The same, as a talent puts it there.
-const EARLY: Subject = Subject {
-    own: true,
-    early: true,
-};
+const OPERATOR: Subject = Subject { own: true };
 /// On an enemy or another operator.
-const OTHER: Subject = Subject {
-    own: false,
-    early: false,
-};
+const OTHER: Subject = Subject { own: false };
