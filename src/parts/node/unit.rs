@@ -1,13 +1,11 @@
 //! Nodes that act on a unit, its skill or its abilities.
-use super::{Site, optional_key, require, target, wants};
+use super::{ABILITY, MODE, Site, optional_key, require, target, wants};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Layer, Snapshot};
 use crate::engine::{BattleController, BattleEvent};
 use crate::read::Rule::{Abilities, Enemies, Skills};
 use crate::read::{Object, Result, Unused};
 
-/// The entry of a board that names a mode.
-const MODE: &str = "mode";
 /// The entry that Knockback reads (327A4BC).
 const FORCE: &str = "force";
 
@@ -236,7 +234,7 @@ pub(in crate::parts) fn trigger_ability(
     let directly = node.get("_castDirectly");
     let own = node.get("_abilityName")?;
     let name = own.nullable_string()?;
-    let asked = site.board.text(NAME).or(name);
+    let asked = site.board.text(ABILITY).or(name);
     let mut abilities = site.t.own.abilities.as_ref().map_err(|&e| e)?.iter();
     let named = abilities.find(|own| own.name.is_some() && own.name.as_deref() == asked);
     let rule = Abilities("require the search name of one ability, which a node can cast");
@@ -258,8 +256,6 @@ pub(in crate::parts) fn trigger_ability(
     }))
 }
 
-const NAME: &str = "ability_name";
-
 impl ActionNode for TriggerAbility {
     fn allowed_source(&self) -> SourceType {
         ALL
@@ -280,7 +276,7 @@ impl ActionNode for TriggerAbility {
         if self.asks && !battle.unit(owner).can_attack() {
             return false;
         }
-        let written = battle.board(board).text(NAME);
+        let written = battle.board(board).text(ABILITY);
         let name = written.or(self.name.as_deref());
         let named = name.and_then(|name| battle.unit(owner).named(name));
         let Some(ability) = named else {

@@ -5,6 +5,7 @@ pub(super) mod buff;
 pub(super) mod finish;
 pub(super) mod flow;
 pub(super) mod modifier;
+pub(super) mod query;
 pub(super) mod unit;
 
 use super::registry::find;
@@ -13,7 +14,7 @@ use crate::engine::context::ActionTargetType;
 use crate::engine::{BattleController, Blackboard, BuffEvent, PUSH_FORCES, PUSH_ZERO_INDEX};
 use crate::entity::BuffTemplate;
 use crate::parts::buff::EVENT_PRIORITY;
-use crate::read::Rule::{self, Data, Enemies, Targets};
+use crate::read::Rule::{self, Abilities, Data, Enemies, Targets};
 use crate::read::{Field, Fields, Log, Object, Result, Topic, Unused, every};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -112,6 +113,24 @@ fn one_of<T: Copy>(
 fn optional_key(node: &mut Object<'_>, name: &str) -> Result<Option<String>> {
     let key = node.get(name)?.nullable_string()?;
     Ok(key.filter(|key| !key.is_empty()).map(str::to_owned))
+}
+
+/// The entries by which loading knows which mode and which ability a node means.
+const MODE: &str = "mode";
+const ABILITY: &str = "ability_name";
+
+/// The entry of a board that a node writes, or none for an empty key.
+fn written_key(node: &mut Object<'_>, name: &str) -> Result<Option<String>> {
+    let key = optional_key(node, name)?;
+    let known = |key: &String| {
+        let mut known = [MODE, ABILITY].into_iter();
+        known.any(|own| own.eq_ignore_ascii_case(key))
+    };
+    if key.as_ref().is_some_and(known) {
+        let rule = "require an entry that names neither a mode nor an ability";
+        return Err(node.reject(name, Abilities(rule)));
+    }
+    Ok(key)
 }
 
 /// A string that is not empty.

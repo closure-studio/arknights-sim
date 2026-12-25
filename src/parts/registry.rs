@@ -12,6 +12,7 @@ use super::node::flow::{
 use super::node::modifier::{
     aoe_damage, atk_scale_up, consume, damage_scale, evade, heal, is_consumer,
 };
+use super::node::query::{assign_board, assign_count, check_contains, filter_by_stack};
 use super::node::unit::{
     clear_sp, interrupt_skill, knockback, modify_cost, reborn, sp_show_buff, switch_mode,
     trigger_ability,
@@ -21,8 +22,11 @@ use super::node::unit::{
 pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("AOEDamage", aoe_damage),
     ("AlwaysNext", always_next),
+    ("AssignBuffBlackboard", assign_board),
+    ("AssignBuffCountIntoBlackboard", assign_count),
     ("AtkScaleUp", atk_scale_up),
     ("CheckBlocked", check_blocked),
+    ("CheckContainsBuff", check_contains),
     ("CheckUnitCurrentMode", check_mode),
     ("ClearAllBuffs", clear_all_buffs),
     ("ClearCharacterSp", clear_sp),
@@ -30,6 +34,7 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("CreateBuff", create_buff),
     ("DamageScale", damage_scale),
     ("Evade", evade),
+    ("FilterByBuffStackCount", filter_by_stack),
     ("FinishAllBuffsWithCertainAbnormalFlag", finish_flagged),
     ("FinishAllStatusResistableBuffs", finish_resistable),
     ("FinishBuff", finish_buff),

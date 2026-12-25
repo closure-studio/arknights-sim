@@ -4,6 +4,14 @@ use super::BattleController;
 use crate::engine::{BuffId, InstanceId};
 use crate::entity::Flag;
 
+/// From whom the buffs are that a service means.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum By {
+    Anyone,
+    /// This source alone. `None` stands for those whose source is gone.
+    Only(Option<InstanceId>),
+}
+
 impl BattleController {
     /// Whether the buffs of `own` still have this one, with this key.
     fn has_key(&self, BuffId { target, uid }: BuffId, key: &str) -> bool {
@@ -14,6 +22,52 @@ impl BattleController {
     /// Whoever has given this one, unless it is gone (Buff.source 273D1F4).
     fn giver(&self, BuffId { target, uid }: BuffId) -> Option<InstanceId> {
         self.unit(target).buffs.source(uid)?.lock(self)
+    }
+
+    /// The buffs of `id` with this key in the order of its list, of which every service takes some.
+    fn keyed_buffs(&self, id: InstanceId, key: &str, by: By) -> impl Iterator<Item = BuffId> {
+        let own = self.unit(id).buffs.listed();
+        let own = own.map(move |uid| BuffId { target: id, uid });
+        let from = move |own| match by {
+            By::Anyone => true,
+            By::Only(source) => self.giver(own) == source,
+        };
+        own.filter(move |&own| self.has_key(own, key) && from(own))
+    }
+
+    /// Those that are enabled, as GetFirstBuffByKey 2750FD4, GetAllBuffsByKey 27520AC, ContainsBuff 2754794,
+    /// TryGetBuffCountByKeyFromAllBuffs 27576C4 and those of them for a source ask.
+    pub(crate) fn enabled_buffs(
+        &self,
+        id: InstanceId,
+        key: &str,
+        by: By,
+    ) -> impl Iterator<Item = BuffId> {
+        let buffs = &self.unit(id).buffs;
+        let keyed = self.keyed_buffs(id, key, by);
+        keyed.filter(|own| buffs.is_enabled(own.uid))
+    }
+
+    /// Those that have not ended, enabled or not, as GetAllUnfinishedBuffsByKey 2751768 and
+    /// GetAllUnfinishedBuffsByKeyAndSource 2751BD8 ask.
+    pub(crate) fn unfinished_buffs(
+        &self,
+        id: InstanceId,
+        key: &str,
+        by: By,
+    ) -> impl Iterator<Item = BuffId> {
+        let buffs = &self.unit(id).buffs;
+        let goes = |uid| buffs.is_finished(uid) || buffs.is_unwanted(uid);
+        let keyed = self.keyed_buffs(id, key, by);
+        keyed.filter(move |own| !goes(own.uid))
+    }
+
+    /// Entity.GetBuffStackCount 27B8B94, GetBuffValidStackCount 27B90D0 and those of them for a source: the
+    /// stack of the first enabled one, or only what of it is `valid`. Without any it is zero.
+    pub(crate) fn stack_of(&self, id: InstanceId, key: &str, by: By, valid: bool) -> i32 {
+        let first = self.enabled_buffs(id, key, by).next();
+        let stack = first.and_then(|own| self.unit(id).buffs.stack(own.uid, valid));
+        stack.unwrap_or(0)
     }
 
     /// Ends each buff of `id` for which `goes` holds as the walk comes to it. Those that come meanwhile

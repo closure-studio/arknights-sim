@@ -404,6 +404,10 @@ impl Buffs {
         let members = if *depth == 0 { &*self.list } else { copy };
         members.iter().map(|uid| self.objects.get(uid))
     }
+    /// The UIDs of those that are still objects among them.
+    pub fn listed(&self) -> impl Iterator<Item = u32> {
+        self.members().flatten().map(|buff| buff.uid)
+    }
     pub fn has(&self, uid: u32) -> bool {
         self.objects.contains_key(&uid)
     }
@@ -420,6 +424,10 @@ impl Buffs {
     }
     pub fn data(&self, uid: u32) -> Option<&Arc<BuffData>> {
         Some(&self.objects.get(&uid)?.data)
+    }
+    /// Buff.isEnabled 273E474.
+    pub fn is_enabled(&self, uid: u32) -> bool {
+        self.objects.get(&uid).is_some_and(|buff| buff.enabled)
     }
     /// The opposite of Buff.isFinishedOrDisabled 273E9CC.
     pub fn acts(&self, uid: u32) -> bool {

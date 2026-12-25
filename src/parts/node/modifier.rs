@@ -1,6 +1,6 @@
 //! Nodes that change a hit or a heal, or make one.
 use super::flow::TargetOptions;
-use super::{Site, key, one_of, optional_key, require, target, wants};
+use super::{Site, key, one_of, optional_key, require, target, wants, written_key};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Modification, Snapshot};
 use crate::engine::{BattleController, BlackboardValue, BuffEvent, BuffId, Fp};
@@ -189,7 +189,7 @@ pub(in crate::parts) fn damage_scale(
     let one_minus = node.bool("_isOneMinus");
     let (key, cached) = (
         optional_key(node, "_customKey"),
-        optional_key(node, "_cachedDeltaValueToBBKey"),
+        written_key(node, "_cachedDeltaValueToBBKey"),
     );
     Ok(Box::new(DamageScale {
         mask,

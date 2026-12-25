@@ -1,0 +1,458 @@
+//! Nodes that ask for the buffs of a unit, and those that write what they find.
+use super::{BUFF_KEY, BuffKey, Site, one_of, optional_key, require, target, wants, written_key};
+use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
+use crate::engine::context::{ActionTargetType, Snapshot};
+use crate::engine::{BattleController, BlackboardValue, BuffId, By};
+use crate::read::Rule::{Cards, Data};
+use crate::read::{Fields, Object, Result, Unused};
+
+/// The source that the buffs must have with the flag `asks`.
+fn source(node: &mut Object<'_>, asks: &str, name: &str) -> Result<Option<ActionTargetType>> {
+    if node.bool(asks)? {
+        return target(node, name).map(Some);
+    }
+    node.ignore(Unused::Native, &[name]);
+    Ok(None)
+}
+
+/// Those of `source`, or of anyone without such a condition. There are none if it is gone.
+fn known(
+    battle: &BattleController,
+    snapshot: &Snapshot,
+    source: Option<ActionTargetType>,
+) -> Option<By> {
+    let Some(source) = source else {
+        return Some(By::Anyone);
+    };
+    let source = battle.action_target(snapshot, source)?;
+    Some(By::Only(Some(source)))
+}
+
+/// CheckContainsBuff 32D6680.
+#[derive(Debug)]
+struct CheckContainsBuff {
+    target: ActionTargetType,
+    /// None for the one that the board names, which is all that counts then (32D67B4).
+    keys: Option<Vec<String>>,
+    /// `isAND`: it asks for all of them.
+    all: bool,
+    source: Option<ActionTargetType>,
+}
+
+pub(in crate::parts) fn check_contains(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let aim = target(node, "_targetType");
+    let source = source(node, "_checkBuffSource", "_buffSourceType");
+    // Only a token and an enemy that another one has summoned have a host (2B618CC, 2B7FF10).
+    if let Ok(Some(_)) = source {
+        require(node, Cards, wants! { "_checkSourceHost": "false" });
+    } else {
+        node.ignore(Unused::Native, &["_checkSourceHost"]);
+    }
+    let (keys, all) = if let Ok(true) = node.bool("_loadFromBlackboard") {
+        node.ignore(Unused::Native, &["_buffKeys", "isAND"]);
+        (Ok(None), Ok(true))
+    } else {
+        let keys = node.words("_buffKeys");
+        (keys.map(Some), node.bool("isAND"))
+    };
+    Ok(Box::new(CheckContainsBuff {
+        target: aim?,
+        keys: keys?,
+        all: all?,
+        source: source?,
+    }))
+}
+
+impl ActionNode for CheckContainsBuff {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(target) = battle.action_target(snapshot, self.target) else {
+            return false;
+        };
+        // A source that is gone finds the buffs without one (2754DDC).
+        let source = self.source.map(|own| battle.action_target(snapshot, own));
+        let by = source.map_or(By::Anyone, By::Only);
+        let has = |key: &str| battle.enabled_buffs(target, key, by).next().is_some();
+        match &self.keys {
+            None => battle.board(board).text(BUFF_KEY).is_some_and(has),
+            // 32D6790.
+            Some(keys) if keys.is_empty() => false,
+            Some(keys) if self.all => keys.iter().all(|key| has(key)),
+            Some(keys) => keys.iter().any(|key| has(key)),
+        }
+    }
+}
+
+/// CompareType (cs 382031), as whether it holds for less, equal and greater (99EA598).
+const COMPARE: [(&str, [bool; 3]); 5] = [
+    ("LT", [true, false, false]),
+    ("LE", [true, true, false]),
+    ("GT", [false, false, true]),
+    ("GE", [false, true, true]),
+    ("EQUALS", [false, true, false]),
+];
+
+/// What a FilterByBuffStackCount counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Counts {
+    /// The stack of the first buff with the key.
+    Stack,
+    /// `_checkFromUnoverridableBuffCount`: the buffs with the key.
+    Buffs,
+    /// `_checkSnapshotBuff`: the stack of the buff that runs the node.
+    Own,
+}
+
+/// FilterByBuffStackCount 32D8668.
+#[derive(Debug)]
+struct FilterByBuffStackCount {
+    target: ActionTargetType,
+    key: Option<String>,
+    counts: Counts,
+    /// `_checkSnapshotBuff`, with which it needs a buff that runs it instead of a key (32D8888-938).
+    within: bool,
+    source: Option<ActionTargetType>,
+    /// `_condType`.
+    holds: [bool; 3],
+    count: i32,
+    /// `_stackCountKey`: the entry that takes the place of `count`, and is zero if it is not there.
+    count_key: Option<String>,
+    /// `_stackCountPeeling`.
+    offset: i32,
+}
+
+pub(in crate::parts) fn filter_by_stack(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    // As in CheckContainsBuff.
+    require(node, Cards, wants! { "_checkTargetHost": "false" });
+    let (target, key) = (target(node, "_targetType"), optional_key(node, "_buffKey"));
+    let source = source(node, "_checkBuffSource", "_sourceType");
+    let (count, count_key) = (
+        node.int("_stackCount"),
+        optional_key(node, "_stackCountKey"),
+    );
+    let offset = node.int("_stackCountPeeling");
+    let rule = Data("require a member of CompareType");
+    let holds = one_of(node, "_condType", &COMPARE, rule);
+    let buffs = node.bool("_checkFromUnoverridableBuffCount");
+    let within = node.bool("_checkSnapshotBuff")?;
+    let counts = match (buffs?, within) {
+        (true, _) => Counts::Buffs,
+        (false, true) => Counts::Own,
+        (false, false) => Counts::Stack,
+    };
+    Ok(Box::new(FilterByBuffStackCount {
+        target: target?,
+        key: key?,
+        counts,
+        within,
+        source: source?,
+        holds: holds?,
+        count: count?,
+        count_key: count_key?,
+        offset: offset?,
+    }))
+}
+
+impl ActionNode for FilterByBuffStackCount {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let target = battle.action_target(snapshot, self.target);
+        let Some((target, by)) = target.zip(known(battle, snapshot, self.source)) else {
+            return false;
+        };
+        let own = snapshot.buff.filter(|_| self.within);
+        if self.within && own.is_none() || !self.within && self.key.is_none() {
+            return false;
+        }
+        let limit = match &self.count_key {
+            Some(key) => battle.board(board).int(key).unwrap_or(0),
+            None => self.count,
+        };
+        let key = self.key.as_deref().unwrap_or_default();
+        let count = match (self.counts, own) {
+            (Counts::Own, Some(own)) => {
+                let buffs = &battle.unit(own.target).buffs;
+                buffs.stack(own.uid, false).unwrap_or(0)
+            }
+            (Counts::Buffs, _) => battle.enabled_buffs(target, key, by).count() as i32,
+            _ => battle.stack_of(target, key, by, false),
+        };
+        self.holds[(count.cmp(&limit.wrapping_add(self.offset)) as i8 + 1) as usize]
+    }
+}
+
+/// AssignBuffCountIntoBlackboard 31985B4.
+#[derive(Debug)]
+struct AssignBuffCountIntoBlackboard {
+    target: ActionTargetType,
+    key: Option<String>,
+    source: Option<ActionTargetType>,
+    /// `_useValidStackCount` of one with `_getStackCountFromFirstBuff`, which takes the stack of the first
+    /// buff. Any other counts the buffs.
+    stack: Option<bool>,
+    /// `_stackCountKey`.
+    to: String,
+    /// `_stackCountPeeling`.
+    offset: i32,
+}
+
+pub(in crate::parts) fn assign_count(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let (target, own) = (target(node, "_targetType"), optional_key(node, "_buffKey"));
+    let source = source(node, "_checkBuffSource", "_sourceType");
+    let to = written_key(node, "_stackCountKey").and_then(|to| {
+        let missing = || node.reject("_stackCountKey", Data("require a key"));
+        to.ok_or_else(missing)
+    });
+    let offset = node.int("_stackCountPeeling");
+    // A message (31986F0).
+    node.ignore(Unused::Battle, &["_showOverrideWarning"]);
+    let valid = "_useValidStackCount";
+    let stack = if let Ok(false) = node.bool("_getStackCountFromFirstBuff") {
+        node.ignore(Unused::Native, &[valid]);
+        Ok(None)
+    } else {
+        node.bool(valid).map(Some)
+    };
+    Ok(Box::new(AssignBuffCountIntoBlackboard {
+        target: target?,
+        key: own?,
+        source: source?,
+        stack: stack?,
+        to: to?,
+        offset: offset?,
+    }))
+}
+
+impl ActionNode for AssignBuffCountIntoBlackboard {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let target = battle.action_target(snapshot, self.target);
+        let (Some(target), Some(key)) = (target, &self.key) else {
+            return false;
+        };
+        let Some(by) = known(battle, snapshot, self.source) else {
+            return false;
+        };
+        let count = match self.stack {
+            Some(valid) => battle.stack_of(target, key, by, valid),
+            None => battle.enabled_buffs(target, key, by).count() as i32,
+        };
+        let sum = count.wrapping_add(self.offset) as f32;
+        battle.write(board, &self.to, BlackboardValue::Number(sum));
+        true
+    }
+}
+
+/// What an AssignBuffBlackboard writes, and in place of what.
+#[derive(Clone, Copy, Debug)]
+enum Entry {
+    /// `_assignString`.
+    Text,
+    /// With `_defaultValue`, and what makes one of the new and the old number.
+    Number(f32, Mode),
+}
+
+/// AssignMode (cs 711961): what it keeps of the number that is there.
+type Mode = fn(f32, f32) -> f32;
+const MODES: [(&str, Mode); 3] = [
+    ("OVERRIDE", |new, _| new),
+    ("MIN", f32::min),
+    ("MAX", f32::max),
+];
+
+/// Whose boards an AssignBuffBlackboard writes to.
+#[derive(Clone, Copy, Debug)]
+enum Boards {
+    /// `_useCurBuffBB`: that of the list.
+    List,
+    /// `_assignFirstBuff`.
+    First,
+    All,
+    /// `_includeDisableBuffs`: also of those that do not act.
+    Unfinished,
+}
+
+/// AssignBuffBlackboard 319B154.
+#[derive(Debug)]
+struct AssignBuffBlackboard {
+    target: ActionTargetType,
+    /// `_blackboardKey`, without which it fails (319B2A8).
+    to: Option<String>,
+    /// `_valueKey`.
+    value: Option<String>,
+    entry: Entry,
+    /// `_buffKeyAssignFrom`: the board of the first buff with this key has the value, not that of the list.
+    from: Option<String>,
+    key: BuffKey,
+    /// `_checkAssignToBuffSource`.
+    source: Option<ActionTargetType>,
+    boards: Boards,
+    /// `_assignToMainBuff`: it writes to that of the main buff first.
+    main: bool,
+}
+
+pub(in crate::parts) fn assign_board(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let target = target(node, "_targetType");
+    let source = source(node, "_checkAssignToBuffSource", "_assignToBuffSourceType");
+    let (to, value) = (
+        written_key(node, "_blackboardKey"),
+        optional_key(node, "_valueKey"),
+    );
+    let from = optional_key(node, "_buffKeyAssignFrom");
+    let key = BuffKey::read(node, "_buffKey", "_useBlackboardBuffKey");
+    let main = node.bool("_assignToMainBuff");
+    let (first, all) = ("_assignFirstBuff", "_includeDisableBuffs");
+    let boards = if let Ok(true) = node.bool("_useCurBuffBB") {
+        node.ignore(Unused::Native, &[first, all]);
+        Ok(Boards::List)
+    } else if let Ok(true) = node.bool(first) {
+        node.ignore(Unused::Native, &[all]);
+        Ok(Boards::First)
+    } else {
+        node.bool(all).map(|all| match all {
+            true => Boards::Unfinished,
+            false => Boards::All,
+        })
+    };
+    let (absent, mode) = ("_defaultValue", "_assignMode");
+    let entry = if let Ok(true) = node.bool("_assignString") {
+        node.ignore(Unused::Native, &[absent, mode]);
+        Ok(Entry::Text)
+    } else {
+        let rule = Data("require a member of AssignMode");
+        let mode = one_of(node, mode, &MODES, rule);
+        let absent = node.float(absent);
+        absent.and_then(|absent| Ok(Entry::Number(absent, mode?)))
+    };
+    Ok(Box::new(AssignBuffBlackboard {
+        target: target?,
+        to: to?,
+        value: value?,
+        entry: entry?,
+        from: from?,
+        key: key?,
+        source: source?,
+        boards: boards?,
+        main: main?,
+    }))
+}
+
+impl AssignBuffBlackboard {
+    /// _AssignBlackboard 319B784. A string that is not there is an empty one, and thus the number zero
+    /// (4351CA0).
+    fn assign(&self, battle: &mut BattleController, from: Option<&BoardRef>, to: &BoardRef) {
+        let own = battle.board(from);
+        let written = self.value.as_deref();
+        let key = self.to.as_deref().expect("it has failed without one");
+        let value = match self.entry {
+            Entry::Text => {
+                let text = written.and_then(|key| own.text(key)).map(str::to_owned);
+                text.map_or(BlackboardValue::Number(0.), BlackboardValue::String)
+            }
+            Entry::Number(absent, mode) => {
+                let new = written.and_then(|key| own.number(key)).unwrap_or(absent);
+                let old = battle.board(Some(to)).number(key);
+                BlackboardValue::Number(old.map_or(new, |old| mode(new, old)))
+            }
+        };
+        battle.write(Some(to), key, value);
+    }
+}
+
+fn board_of(battle: &BattleController, own: BuffId) -> Option<BoardRef> {
+    battle.unit(own.target).buffs.board(own.uid).cloned()
+}
+
+impl ActionNode for AssignBuffBlackboard {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let target = battle.action_target(snapshot, self.target);
+        let target = target.filter(|_| self.to.is_some());
+        let Some((target, by)) = target.zip(known(battle, snapshot, self.source)) else {
+            return false;
+        };
+        let key = self.key.get(battle, board);
+        let lists = matches!(self.boards, Boards::List);
+        if key.is_none() && !lists && !self.main {
+            return false;
+        }
+        let mut from = board.cloned();
+        if let Some(own) = &self.from {
+            let first = battle.enabled_buffs(target, own, By::Anyone).next();
+            from = first.and_then(|first| board_of(battle, first));
+            if from.is_none() {
+                return false;
+            }
+        }
+        let from = from.as_ref();
+        if self.main {
+            let Some(main) = snapshot.main_buff.and_then(|main| board_of(battle, main)) else {
+                return false;
+            };
+            self.assign(battle, from, &main);
+        }
+        if lists {
+            self.assign(battle, from, board.expect("a node that writes has a board"));
+            return true;
+        }
+        let key = key.unwrap_or_default();
+        let buffs: Vec<_> = match self.boards {
+            Boards::First => battle.enabled_buffs(target, &key, by).take(1).collect(),
+            Boards::Unfinished => battle.unfinished_buffs(target, &key, by).collect(),
+            Boards::All | Boards::List => battle.enabled_buffs(target, &key, by).collect(),
+        };
+        let boards = buffs.iter().filter_map(|&own| board_of(battle, own));
+        for to in boards.collect::<Vec<_>>() {
+            self.assign(battle, from, &to);
+        }
+        !buffs.is_empty()
+    }
+}

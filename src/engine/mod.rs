@@ -25,7 +25,7 @@ pub use battle::{
     UserTime,
 };
 pub(crate) use battle::{
-    FIXED_DELTA_TIME_FP, FORCES as PUSH_FORCES, ZERO_INDEX as PUSH_ZERO_INDEX,
+    By, FIXED_DELTA_TIME_FP, FORCES as PUSH_FORCES, ZERO_INDEX as PUSH_ZERO_INDEX,
 };
 pub(crate) use blackboard::{Blackboard, BlackboardValue};
 pub(crate) use buff_event::BuffEvent;

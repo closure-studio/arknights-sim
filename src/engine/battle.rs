@@ -68,6 +68,7 @@ mod trait_tests;
 #[cfg(test)]
 mod turn_tests;
 pub use buff::{BuffError, BuffId};
+pub(crate) use buff_service::By;
 use lifecycle::Reason;
 pub(crate) use push::{FORCES, ZERO_INDEX};
 
