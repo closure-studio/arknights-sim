@@ -78,6 +78,8 @@ pub(crate) struct Clip {
 /// One ability as the prefab configures it.
 #[derive(Clone)]
 pub(crate) struct AbilityData {
+    /// Its search name (2688A3C), if a node can cast it by one.
+    pub name: Option<String>,
     pub attack: Attack,
     /// `_interruptAbilityOnDetach`: a mode switch ends its cast instead of dropping it.
     pub interrupt_on_detach: bool,
@@ -323,6 +325,7 @@ pub(crate) struct AbilityId(pub usize);
 /// What a native ability object owns.
 #[derive(Clone)]
 pub(crate) struct Ability {
+    pub name: Option<String>,
     pub attack: Attack,
     /// What `attack` gives at the attack time of the unit, while the ability is attached.
     pub playback: Playback,
@@ -388,6 +391,7 @@ impl Ability {
     pub fn new(data: AbilityData, panel: Panel) -> Self {
         let (period, playback) = data.attack.playback(panel);
         Self {
+            name: data.name,
             playback,
             attack: data.attack,
             interrupt_on_detach: data.interrupt_on_detach,

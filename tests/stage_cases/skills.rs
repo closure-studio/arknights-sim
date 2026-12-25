@@ -685,17 +685,10 @@ fn a_template_that_switches_modes_otherwise_is_refused_by_its_field() {
             json!("Other"),
             "ON_BUFF_START[0].$type",
         ),
-        ("ON_BUFF_START", json!(null), "ON_BUFF_START"),
         ("ON_BUFF_START", json!([node, null]), "ON_BUFF_START[1]"),
-        // That of the start does not restore the default mode.
-        (
-            "ON_BUFF_FINISH",
-            json!([node]),
-            "ON_BUFF_FINISH[0]._restoreDefault",
-        ),
         (
             "ON_BUFF_START/0/_targetType",
-            json!("SOURCE"),
+            json!("MODIFIER_ORIGINAL_SOURCE"),
             "ON_BUFF_START[0]._targetType",
         ),
         (
@@ -704,29 +697,14 @@ fn a_template_that_switches_modes_otherwise_is_refused_by_its_field() {
             "ON_BUFF_START[0]._restartFSM",
         ),
         (
-            "ON_BUFF_START/0/_restoreDefault",
-            json!(true),
-            "ON_BUFF_START[0]._restoreDefault",
-        ),
-        (
-            "ON_BUFF_START/0/_loadModeFromBlackboard",
-            json!(false),
-            "ON_BUFF_START[0]._loadModeFromBlackboard",
-        ),
-        (
             "ON_BUFF_FINISH/0/_targetType",
-            json!("SOURCE"),
+            json!("MODIFIER_ORIGINAL_SOURCE"),
             "ON_BUFF_FINISH[0]._targetType",
         ),
         (
             "ON_BUFF_FINISH/0/_restartFSM",
             json!(true),
             "ON_BUFF_FINISH[0]._restartFSM",
-        ),
-        (
-            "ON_BUFF_FINISH/0/_restoreDefault",
-            json!(false),
-            "ON_BUFF_FINISH[0]._restoreDefault",
         ),
     ] {
         let mut table = original.clone();
@@ -736,10 +714,10 @@ fn a_template_that_switches_modes_otherwise_is_refused_by_its_field() {
         assert!(error.contains(&expected), "{expected}\n{error}");
     }
     let mut table = original.clone();
-    table["switch_mode"]["eventToActions"]["ON_TAKE_DAMAGE"] = json!([node]);
+    table["switch_mode"]["eventToActions"]["ON_BUFF_TRIGGER"] = json!([node]);
     let found = error(&table).unwrap();
     assert!(
-        found.contains("switch_mode.eventToActions.ON_TAKE_DAMAGE: nothing brings"),
+        found.contains("switch_mode.eventToActions.ON_BUFF_TRIGGER: nothing brings"),
         "{found}"
     );
     table.as_object_mut().unwrap().remove("switch_mode");
@@ -827,7 +805,7 @@ fn a_skill_whose_mode_no_run_executes_is_refused() {
     );
     let error = load(&MIRROR, &prefabs, &m).err().unwrap();
     assert!(
-        error.contains("squad[1].skill mode 2: require a mode of the operator"),
+        error.contains("ON_BUFF_START[0]._modeIndex mode 2: require a mode of the operator"),
         "{error}"
     );
     // The attack of Bubble's second mode has no animation of its own.
@@ -841,7 +819,7 @@ fn a_skill_whose_mode_no_run_executes_is_refused() {
         .unwrap();
     let mode = format!("{BUBBLE}._attack._animKey: require an animation key");
     assert!(
-        error.contains("squad[1].skill mode 1:") && error.contains(&mode),
+        error.contains("ON_BUFF_START[0]._modeIndex mode 1:") && error.contains(&mode),
         "{error}"
     );
 }

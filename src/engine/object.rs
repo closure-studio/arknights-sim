@@ -242,37 +242,37 @@ impl BattleController {
         (unit, UnitTweens { table, unit: id })
     }
     /// Entity.alive 27AEE6C: what blocking (2B80204), effects and damage (27AA010) ask of a target.
-    pub(super) fn valid_target(&self, id: InstanceId) -> bool {
+    pub(crate) fn valid_target(&self, id: InstanceId) -> bool {
         self.unit(id).has_hp() && self.on_field(id)
     }
     /// Whether `id` names a unit that has not died, withdrawn or left through the exit. One with
     /// exactly the tolerance of HP has not, although it is no target.
-    pub(super) fn on_field(&self, id: InstanceId) -> bool {
+    pub(crate) fn on_field(&self, id: InstanceId) -> bool {
         match &self.object_manager.instances[id.0].payload {
             Payload::Character(c) => !c.stopped && c.unit.hp != super::Fp::from(0),
             Payload::Enemy(e) => e.state().is_some(),
             Payload::Plain(_) | Payload::Projectile(_) => false,
         }
     }
-    pub(super) fn is_enemy(&self, id: InstanceId) -> bool {
+    pub(crate) fn is_enemy(&self, id: InstanceId) -> bool {
         matches!(
             self.object_manager.instances[id.0].payload,
             Payload::Enemy(_)
         )
     }
-    pub(super) fn enemy(&self, id: InstanceId) -> &Enemy {
+    pub(crate) fn enemy(&self, id: InstanceId) -> &Enemy {
         let Payload::Enemy(e) = &self.object_manager.instances[id.0].payload else {
             unreachable!("exit requires an enemy")
         };
         e
     }
-    pub(super) fn character(&self, id: InstanceId) -> &Character {
+    pub(crate) fn character(&self, id: InstanceId) -> &Character {
         let Payload::Character(c) = &self.object_manager.instances[id.0].payload else {
             unreachable!("using card owns a character")
         };
         c
     }
-    pub(super) fn unit(&self, id: InstanceId) -> &Unit {
+    pub(crate) fn unit(&self, id: InstanceId) -> &Unit {
         self.any_unit(id).expect("expected a unit")
     }
     /// [`Self::unit`], unless `id` has none any more.

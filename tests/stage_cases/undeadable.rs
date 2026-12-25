@@ -1,11 +1,11 @@
 //! The flag that keeps 1 HP and the stun after a skill, by the skill `skchr_ghost_2` in the row of an
 //! operator that runs.
-use crate::common::{CHARS, ID, MIRROR, PREFABS, Root, SKILLS, SLIME, replay};
+use crate::common::{CHARS, ID, MIRROR, PREFABS, Root, SKILLS, SLIME, TEMPLATES, replay};
 use crate::modes::copy;
 use crate::skills::{component, member, nested, prefab_with, refused};
 use crate::slots::{NCBOW, SPOT, arena, attack_time, input};
 use crate::stun::{BLOCKER, OPERATOR, find, stunning};
-use crate::talents::{acting_empty, passive, unlock};
+use crate::talents::{passive, unlock};
 use crate::unit_modes::{edited, read, record};
 use arknights_sim::engine::{
     Attribute, BattleController, Buff, Flag, Fp, Modifier, Operation as Op, Phase,
@@ -310,21 +310,22 @@ fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
     );
 }
 
-/// B3 of review 1.
+/// The buff of the cast and the stun after it, each at its start.
 #[test]
-fn the_stun_needs_a_template_without_actions() {
+fn each_buff_of_a_skill_does_what_its_template_lists() {
     let (root, _) = arrange(SLIME, 500, 1);
-    let mut input = input(&[BLOCKER]);
-    (input.squad[0].skill, input.squad[0].skill_level) = (0, 7);
-    let load = |data: &GameData| Run::load(data, ID, &PREFABS, &input).err();
-    let errors = acting_empty(&root, |data| load(data).map(|e| e.to_string()));
-    let source = format!("squad[1].{SPOT}.{GHOST} level 7 template empty");
-    for (error, field) in errors.iter().zip([
-        ".eventToActions.ON_TAKE_DAMAGE: nothing brings",
-        ": require a template of this name",
-    ]) {
-        assert!(error.contains(&format!("{source}{field}")), "{error}");
-    }
+    let file = root.0.join(TEMPLATES);
+    let mut table = read(file.to_str().unwrap());
+    let cost = table["kill_to_add_cost"]["eventToActions"]["ON_TARGET_KILLED"].clone();
+    table["empty"]["eventToActions"] = json!({ "ON_BUFF_START": cost });
+    std::fs::write(&file, table.to_string()).unwrap();
+    let mut b = begin(&GameData::open(&root.0).unwrap(), 7, &[(30, 2)]);
+    replay::advance_to(&mut b, 400);
+    let costs = b.trace().unwrap().iter();
+    let costs = costs.filter(|r| matches!(r.event, Event::CostMod { uid: OPERATOR, .. }));
+    let frames: Vec<_> = costs.map(|r| r.frame).collect();
+    // The first is that of its deployment.
+    assert_eq!(frames, [1, 30, 391]);
 }
 
 /// B4 of review 1: the protection would end after this time (273F6FC), and the hit of F68 kill.

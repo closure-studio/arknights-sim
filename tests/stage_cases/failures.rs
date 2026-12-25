@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 const START: &str = "/gyuki_e_muso[heal]/eventToActions/ON_BUFF_START";
 const AFTER: &str = "/gyuki_e_muso/eventToActions/ON_POST_TRY_SET_HP_ZERO";
+/// The rule for whom a node can mean.
+const OTHER: &str = "require another than MODIFIER_ORIGINAL_SOURCE";
 const MODULE: &str =
     "squad[1].uniequip_002_gyuki.phases[0].parts[0].overrideTraitDataBundle.candidates[0]";
 
@@ -90,10 +92,10 @@ fn a_failure_names_its_kind_its_place_and_its_user() {
         ),
         (
             TEMPLATES,
-            format!("{START}/0/_ignoreHealFree"),
-            json!(true),
+            format!("{START}/0/_healTarget"),
+            json!("MODIFIER_ORIGINAL_SOURCE"),
             MissingPart,
-            format!("{heal}.ON_BUFF_START[0]._ignoreHealFree: require false"),
+            format!("{heal}.ON_BUFF_START[0]._healTarget: {OTHER}"),
         ),
         // Each creates the other.
         (
@@ -144,17 +146,22 @@ fn a_load_reports_what_is_wrong_with_the_stage_an_enemy_and_two_operators_at_onc
     set(
         &mut cut,
         TEMPLATES,
-        &format!("{START}/0/_ignoreHealFree"),
-        json!(true),
+        &format!("{START}/0/_healTarget"),
+        json!("MODIFIER_ORIGINAL_SOURCE"),
     );
     let source = "/kill_to_add_cost/eventToActions/ON_TARGET_KILLED/0/_sourceType";
-    set(&mut cut, TEMPLATES, source, json!("BUFF_SOURCE"));
+    set(
+        &mut cut,
+        TEMPLATES,
+        source,
+        json!("MODIFIER_ORIGINAL_SOURCE"),
+    );
     let first = told(&cut, &PREFABS, &pair());
     let heal = "template gyuki_e_muso creates gyuki_e_muso[heal].eventToActions.ON_BUFF_START[0]";
     let expected = [
         "stages[main_00-01].isStoryOnly: require false".to_owned(),
         format!("{SLIME}.value[0].enemyData.skills: require null"),
-        format!("{MODULE} {heal}._ignoreHealFree: require false"),
+        format!("{MODULE} {heal}._healTarget: {OTHER}"),
         format!(
             "squad[2].{PLUME}.trait.candidates[0] template kill_to_add_cost.eventToActions.ON_TARGET_KILLED[0]._sourceType: "
         ),
@@ -195,11 +202,11 @@ fn one_cause_is_reported_once_for_each_user() {
     set(
         &mut cut,
         TEMPLATES,
-        &format!("{START}/0/_ignoreHealFree"),
-        json!(true),
+        &format!("{START}/0/_healTarget"),
+        json!("MODIFIER_ORIGINAL_SOURCE"),
     );
     let heal = "template gyuki_e_muso creates gyuki_e_muso[heal].eventToActions.ON_BUFF_START[0]";
-    let hers = format!("{MODULE} {heal}._ignoreHealFree: require false");
+    let hers = format!("{MODULE} {heal}._healTarget: {OTHER}");
     let expected = [(MissingPart, hers.clone())];
     assert_eq!(told(&cut, &PREFABS, &with_module(1)), expected);
 
@@ -215,7 +222,7 @@ fn one_cause_is_reported_once_for_each_user() {
     let board = cut[MODULE_LEVELS].pointer(board).unwrap().clone();
     let own = format!("/{PLUME}/trait/candidates/0/blackboard");
     set(&mut cut, CHARS, &own, board);
-    let its = format!("squad[2].{PLUME}.trait.candidates[0] {heal}._ignoreHealFree: require false");
+    let its = format!("squad[2].{PLUME}.trait.candidates[0] {heal}._healTarget: {OTHER}");
     let expected = [(MissingPart, hers), (MissingPart, its)];
     assert_eq!(told(&cut, &prefabs, &pair()), expected);
 }

@@ -1464,6 +1464,7 @@ impl PrefabData {
             Attack::NoClip
         };
         Ok(AbilityData {
+            name: None,
             attack,
             interrupt_on_detach: basic.interrupt_on_detach,
             end_anim: basic.end.as_ref().is_ok_and(|end| !end.is_empty()),

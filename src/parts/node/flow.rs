@@ -1,154 +1,440 @@
 //! Nodes that only decide which nodes run after them.
-use super::{Site, admit, list, require, wants};
-use crate::engine::BuffEvent;
-use crate::entity::Node;
-use crate::read::Rule::Nodes;
+use super::{Site, list, one_of, optional_key, require, target, wants};
+use crate::engine::action::{
+    ALL, ActionList, ActionNode, BUFF, BoardRef, ExecuteCondition, NodeRef, SourceType,
+};
+use crate::engine::context::{ActionTargetType, Snapshot};
+use crate::engine::{BattleController, InstanceId};
+use crate::entity::{Flag, TargetSide};
+use crate::read::Rule::{Data, Targets};
 use crate::read::{Object, Result, Unused};
 
-/// The branches of IfElse.
-pub(crate) const THEN: &str = "_succeedNodes";
-pub(crate) const OTHERWISE: &str = "_failNodes";
-
 /// AlwaysNext 32E2C0C.
-pub(in crate::parts) fn always_next(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Node> {
-    Ok(Node::AlwaysNext)
+#[derive(Debug)]
+struct AlwaysNext;
+
+pub(in crate::parts) fn always_next(
+    _: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(AlwaysNext))
+}
+
+impl ActionNode for AlwaysNext {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// 32E2BA8.
+    fn execute_condition(&self) -> ExecuteCondition {
+        ExecuteCondition::Always
+    }
+    fn execute(
+        &self,
+        _: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        _: &mut Snapshot,
+    ) -> bool {
+        true
+    }
 }
 
 /// IfNot 32E3D50.
-pub(in crate::parts) fn if_not(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Node> {
-    Ok(Node::IfNot)
+#[derive(Debug)]
+struct IfNot;
+
+pub(in crate::parts) fn if_not(
+    _: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(IfNot))
 }
 
-/// IfElse 32E3520 with CheckUnitCurrentMode 32F3D04.
-pub(in crate::parts) fn if_else(node: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Node> {
-    use super::Comes;
-    admit(
-        node,
-        site.comes != Comes::Push,
-        "require a buff that does not end with its start",
-    );
-    let mode = node.get("_conditionNode").and_then(|condition| {
-        let mut condition = condition.object()?;
-        let class = condition.get("$type")?;
-        let rule = "require \"Torappu.Battle.Action.Nodes+CheckUnitCurrentMode, Assembly-CSharp\"";
-        let known =
-            class.value == "Torappu.Battle.Action.Nodes+CheckUnitCurrentMode, Assembly-CSharp";
-        class.require(known, Nodes(rule))?;
-        let wants = wants! {
-            "_targetType": "\"BUFF_OWNER\"",
-            "_loadCurModeBbKey": "\"\"",
-        };
-        require(&mut condition, wants);
-        let index = condition.get("_checkCurModeIndex");
-        condition.close();
-        let index = index?;
-        let mode = usize::try_from(index.int()?);
-        mode.map_err(|_| index.reject(Nodes("require the index of a mode")))
+impl ActionNode for IfNot {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// 32E3CE8.
+    fn execute_condition(&self) -> ExecuteCondition {
+        ExecuteCondition::PreviousFailed
+    }
+    fn execute(
+        &self,
+        _: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        _: &mut Snapshot,
+    ) -> bool {
+        true
+    }
+}
+
+/// IfElse 32E3520.
+#[derive(Debug)]
+struct IfElse {
+    /// One node, or none, without which neither branch runs (32E35A4).
+    condition: ActionList,
+    then: ActionList,
+    otherwise: ActionList,
+}
+
+pub(in crate::parts) fn if_else(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let condition = node.get("_conditionNode").and_then(|condition| {
+        if condition.value.is_null() {
+            return Ok(Vec::new());
+        }
+        Ok(vec![super::node(condition, site)?])
     });
     let mut branch = |name| list(node.get(name)?, site);
-    let (then, otherwise) = (branch(THEN), branch(OTHERWISE));
-    Ok(Node::IfMode {
-        mode: mode?,
+    let (then, otherwise) = (branch("_succeedNodes"), branch("_failNodes"));
+    Ok(Box::new(IfElse {
+        condition: ActionList::new(condition?),
         then: then?,
         otherwise: otherwise?,
-    })
+    }))
+}
+
+impl ActionNode for IfElse {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        source: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        if self.condition.is_empty() {
+            return false;
+        }
+        let holds = self
+            .condition
+            .node(0)
+            .execute(battle, board, source, snapshot);
+        let branch = if holds { &self.then } else { &self.otherwise };
+        battle.run_actions(branch, board, source, snapshot)
+    }
+}
+
+/// CheckUnitCurrentMode 32F3D04.
+#[derive(Debug)]
+struct CheckUnitCurrentMode {
+    target: ActionTargetType,
+    index: i32,
+    /// The entry that replaces `index`.
+    key: Option<String>,
+}
+
+pub(in crate::parts) fn check_mode(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let (target, index) = (target(node, "_targetType"), node.int("_checkCurModeIndex"));
+    let key = optional_key(node, "_loadCurModeBbKey");
+    Ok(Box::new(CheckUnitCurrentMode {
+        target: target?,
+        index: index?,
+        key: key?,
+    }))
+}
+
+impl ActionNode for CheckUnitCurrentMode {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let written = self
+            .key
+            .as_ref()
+            .and_then(|key| battle.board(board).int(key));
+        let index = written.unwrap_or(self.index);
+        let target = battle.action_target(snapshot, self.target);
+        target.is_some_and(|id| i32::try_from(battle.unit(id).mode_index()) == Ok(index))
+    }
 }
 
 /// IfTarget 32E4734.
-pub(in crate::parts) fn if_target(node: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Node> {
-    let admitted = site.event == BuffEvent::CalculateDamage;
-    admit(node, admitted, "require ON_CALCULATE_DAMAGE");
-    let wants = wants! {
-        "_targetType": "\"TARGET\"",
-        "_motionMask": "\"FLY_ONLY\"",
-        "_checkTargetAlive": "false",
-        "_checkApplyWay": "false",
-        "_checkTargetUnitType": "false",
-        "_checkTargetFree": "false",
-        "_checkMotionTargetFree": "false",
-    };
-    require(node, wants);
-    // Each only under its flag above.
-    node.ignore(Unused::Native, &["_applyWay", "_unitType"]);
-    Ok(Node::IfFlies)
+#[derive(Debug)]
+struct IfTarget {
+    target: ActionTargetType,
+    /// Whether it takes a unit that walks, and one that flies (32E483C).
+    motion: (bool, bool),
+    free: bool,
+    alive: bool,
+    /// Whether it asks for an enemy, or for an operator.
+    enemy: Option<bool>,
 }
 
-/// CheckBlocked 32EFBF8. It asks for the token whatever it asks of the source (32F00F0).
+pub(in crate::parts) fn if_target(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let rule = "require ALL, WALK_ONLY, FLY_ONLY or NONE";
+    let motions = [
+        ("ALL", (true, true)),
+        ("WALK_ONLY", (true, false)),
+        ("FLY_ONLY", (false, true)),
+        ("NONE", (false, false)),
+    ];
+    let motion = one_of(node, "_motionMask", &motions, Data(rule));
+    let target = target(node, "_targetType");
+    let (alive, free) = (
+        node.bool("_checkTargetAlive"),
+        node.bool("_checkTargetFree"),
+    );
+    let wants = wants! {
+        // No unit here has an applyWay that a node can ask for.
+        "_checkApplyWay": "false",
+        // Nor a target that is free of one motion alone.
+        "_checkMotionTargetFree": "false",
+    };
+    require(node, Targets, wants);
+    node.ignore(Unused::Native, &["_applyWay"]);
+    let units = [("ENEMY", true), ("CHARACTER", false)];
+    let unit = one_of(
+        node,
+        "_unitType",
+        &units,
+        Targets("require ENEMY or CHARACTER"),
+    );
+    let enemy = match node.bool("_checkTargetUnitType")? {
+        true => Some(unit?),
+        false => None,
+    };
+    Ok(Box::new(IfTarget {
+        target: target?,
+        motion: motion?,
+        free: free?,
+        alive: alive?,
+        enemy,
+    }))
+}
+
+impl ActionNode for IfTarget {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = battle.action_target(snapshot, self.target) else {
+            return false;
+        };
+        let (walks, flies) = self.motion;
+        let moves = if battle.on_ground(id) { walks } else { flies };
+        moves
+            && !(self.free && battle.unit(id).has(Flag::Invincible))
+            && (!self.alive || battle.valid_target(id))
+            && self.enemy.is_none_or(|enemy| enemy == battle.is_enemy(id))
+    }
+}
+
+/// CheckBlocked 32EFBF8.
+#[derive(Debug)]
+struct CheckBlocked {
+    target: ActionTargetType,
+    /// Whom it asks for with `_checkBlockedBySource`.
+    source: Option<ActionTargetType>,
+    /// `_checkBlockedCount`.
+    counts: bool,
+}
+
 pub(in crate::parts) fn check_blocked(
     node: &mut Object<'_>,
-    site: &mut Site<'_, '_>,
-) -> Result<Node> {
-    let admitted = site.event == BuffEvent::CalculateDamage;
-    admit(node, admitted, "require ON_CALCULATE_DAMAGE");
-    let wants = wants! {
-        "_targetType": "\"TARGET\"",
-        "_checkBlockedBySource": "false",
-        "_checkBlockedBySourceToken": "false",
-        "_checkBlockedCount": "false",
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let (target, source) = (target(node, "_targetType"), target(node, "_sourceType"));
+    // No operator has a token.
+    require(
+        node,
+        Targets,
+        wants! { "_checkBlockedBySourceToken": "false" },
+    );
+    let counts = node.bool("_checkBlockedCount");
+    let source = match node.bool("_checkBlockedBySource")? {
+        true => Some(source?),
+        false => None,
     };
-    require(node, wants);
-    // Only under the two flags of the source.
-    node.ignore(Unused::Native, &["_sourceType"]);
-    Ok(Node::IfBlocked)
+    Ok(Box::new(CheckBlocked {
+        target: target?,
+        source,
+        counts: counts?,
+    }))
+}
+
+impl ActionNode for CheckBlocked {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(target) = battle.action_target(snapshot, self.target) else {
+            return false;
+        };
+        // isInCombat 2B7BBE8 and 2B5AB7C. An enemy holds no one.
+        let (blocker, held) = if battle.is_enemy(target) {
+            (battle.enemy(target).blocker, &[][..])
+        } else {
+            (None, &battle.character(target).blocked[..])
+        };
+        if blocker.is_none() && held.is_empty() {
+            return false;
+        }
+        if let Some(source) = self.source {
+            let source = battle.action_target(snapshot, source);
+            let holds = |id| blocker == Some(id) || held.contains(&id);
+            if !source.is_some_and(holds) {
+                return false;
+            }
+        }
+        if !self.counts {
+            return true;
+        }
+        // 32F0400-0554. Every operator can block (2B5C8C4).
+        let count = held.len() as i32;
+        let board = battle.board(board);
+        let (least, most) = (board.int("min_cnt"), board.int("max_cnt"));
+        let within = most.is_none_or(|most| most < 0 || count <= most);
+        !battle.is_enemy(target) && count >= least.unwrap_or(1) && within
+    }
 }
 
 /// VertifyTarget 32F6DDC.
+#[derive(Debug)]
+struct VerifyTarget {
+    source: ActionTargetType,
+    target: ActionTargetType,
+    options: TargetOptions,
+}
+
 pub(in crate::parts) fn verify_target(
     node: &mut Object<'_>,
-    site: &mut Site<'_, '_>,
-) -> Result<Node> {
-    let admitted = site.event == BuffEvent::TakeDamage;
-    admit(node, admitted, "require ON_TAKE_DAMAGE");
-    let wants = wants! {
-        "_source": "\"MODIFIER_TARGET\"",
-        "_target": "\"MODIFIER_SOURCE\"",
-    };
-    require(node, wants);
-    target_options(node, wants! { "targetMotion": "\"ALL\"" })?;
-    Ok(Node::VerifyTarget)
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let (source, target) = (target(node, "_source"), target(node, "_target"));
+    let options = TargetOptions::read(node)?;
+    Ok(Box::new(VerifyTarget {
+        source: source?,
+        target: target?,
+        options,
+    }))
 }
 
-/// The TargetOptions 2B25538 of `node`: any enemy, with this motion.
-pub(super) fn target_options(node: &mut Object<'_>, motion: &[super::Want]) -> Result<()> {
-    let mut options = node.get("_targetOptions")?.object()?;
-    require(&mut options, motion);
-    let wants = wants! {
-        "targetSide": "\"ENEMY\"",
-        "targetCategory": "\"DEFAULT\"",
-        "enableAdvancedOptions": "true",
-        "ignoreTargetFree": "false",
-        "onlyIgnoreSomeOfTargetFreeCase": "false",
-        "ignoreAllyTargetFree": "false",
-        "ignoreHealFree": "false",
-        "ignoreMotionMode": "false",
-        "ignoreTargetSide": "false",
-        "excludeSomeAbnormalFlags": "false",
-        "containSomeAbnormalFlags": "false",
-        "excludedBuffKeys": "null",
-        "purposeMask": "\"NONE\"",
-        "professionMask": "\"NONE\"",
-        "checkUnitType": "false",
-    };
-    require(&mut options, wants);
-    // Each only under its flag above (2B256B8, 2B25754, 2B25610).
-    let unused = &[
-        "abnormalFlag",
-        "abnormalCombo",
-        "excludeAbnormalFlag",
-        "containAbnormalFlag",
-        "unitTypeMask",
-    ];
-    options.ignore(Unused::Native, unused);
-    options.close();
-    Ok(())
+impl ActionNode for VerifyTarget {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let source = battle.action_target(snapshot, self.source);
+        let both = source.zip(battle.action_target(snapshot, self.target));
+        both.is_some_and(|(source, target)| self.options.verify(battle, source, target))
+    }
 }
 
-/// IsConsumerOfTrySetHpZeroModifier 32796BC.
-pub(in crate::parts) fn is_consumer(
-    node: &mut Object<'_>,
-    site: &mut Site<'_, '_>,
-) -> Result<Node> {
-    let admitted = site.event == BuffEvent::PostTrySetHpZero;
-    admit(node, admitted, "require ON_POST_TRY_SET_HP_ZERO");
-    Ok(Node::IsConsumerOfTrySetHpZeroModifier)
+/// The part of TargetOptions (cs 1090240) that a node can ask for.
+#[derive(Debug)]
+pub(super) struct TargetOptions {
+    pub side: TargetSide,
+    /// Whether it takes a unit that walks, and one that flies.
+    pub motion: (bool, bool),
+    /// `enableAdvancedOptions`, without which nothing hides a target (2B255AC).
+    advanced: bool,
+}
+
+impl TargetOptions {
+    pub fn read(node: &mut Object<'_>) -> Result<Self> {
+        let mut options = node.get("_targetOptions")?.object()?;
+        let sides = [("ENEMY", TargetSide::Opposite), ("ALLY", TargetSide::Same)];
+        let rule = Targets("require ENEMY or ALLY");
+        let side = one_of(&mut options, "targetSide", &sides, rule);
+        let motions = [
+            ("ALL", (true, true)),
+            ("WALK_ONLY", (true, false)),
+            ("FLY_ONLY", (false, true)),
+        ];
+        let rule = Targets("require ALL, WALK_ONLY or FLY_ONLY");
+        let motion = one_of(&mut options, "targetMotion", &motions, rule);
+        let advanced = options.bool("enableAdvancedOptions");
+        let wants = wants! {
+            "targetCategory": "\"DEFAULT\"",
+            "ignoreTargetFree": "false",
+            "onlyIgnoreSomeOfTargetFreeCase": "false",
+            "ignoreAllyTargetFree": "false",
+            "ignoreHealFree": "false",
+            "ignoreMotionMode": "false",
+            "ignoreTargetSide": "false",
+            "excludeSomeAbnormalFlags": "false",
+            "containSomeAbnormalFlags": "false",
+            "excludedBuffKeys": "null",
+            "purposeMask": "\"NONE\"",
+            "professionMask": "\"NONE\"",
+            "checkUnitType": "false",
+        };
+        require(&mut options, Targets, wants);
+        // Each only under its flag above (2B256B8, 2B25754, 2B25610).
+        let unused = &[
+            "abnormalFlag",
+            "abnormalCombo",
+            "excludeAbnormalFlag",
+            "containAbnormalFlag",
+            "unitTypeMask",
+        ];
+        options.ignore(Unused::Native, unused);
+        options.close();
+        Ok(Self {
+            side: side?,
+            motion: motion?,
+            advanced: advanced?,
+        })
+    }
+
+    /// VerifyTarget 2B18F14 after Init for `source`, and _VerifyAdvanced 2B25538.
+    fn verify(&self, battle: &BattleController, source: InstanceId, target: InstanceId) -> bool {
+        let (from, to) = (battle.unit(source).side, battle.unit(target).side);
+        let (walks, flies) = self.motion;
+        let moves = if battle.on_ground(target) {
+            walks
+        } else {
+            flies
+        };
+        // isTargetFree hides it from another side (2B25650-60), isAllyTargetFree from its own.
+        let hidden = if from == to {
+            Flag::AllyTargetFree
+        } else {
+            Flag::Invincible
+        };
+        self.side.admits(from, to) && moves && !(self.advanced && battle.unit(target).has(hidden))
+    }
 }

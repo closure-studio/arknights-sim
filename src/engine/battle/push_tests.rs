@@ -1,10 +1,11 @@
 use super::ability_tests::{SPOT, load};
 use super::buff_tests::stunning;
+use super::node_tests::{if_not, knockback, with};
 use super::side_tests::{advance_until, events, find, start};
 use super::talent_tests::uids;
 use super::*;
 use crate::engine::{Buff, EnemyState, InstanceId, Panel};
-use crate::entity::{Node, Passive};
+
 use crate::math::{Vec2, nds, round4};
 
 const HOUND: &str = "enemy_1000_gopro_2";
@@ -123,7 +124,7 @@ fn the_force_level_less_the_mass_level_picks_the_force() {
 }
 
 /// Spot holds the first slime of main_00-01, which has just begun to strike it.
-fn held() -> (BattleController, InstanceId, InstanceId) {
+pub(super) fn held() -> (BattleController, InstanceId, InstanceId) {
     let mut b = start(load("main_00-01", &[(SPOT, 160, (2, 6), 1)]));
     let casts = |b: &BattleController, id| b.unit(id).abilities.iter().any(|a| a.cast.is_some());
     advance_until(&mut b, |b| {
@@ -151,18 +152,14 @@ fn a_push_without_force_changes_nothing() {
 fn the_buff_of_a_push_takes_a_uid_and_does_not_stay() {
     let (b, spot, id) = held();
     let weak = -9;
+    // One that finds no enemy to move is as good as one without force.
+    let fails = || knockback(1).but("_target", "SOURCE".into());
     for (nodes, moves) in [
-        (vec![Node::Knockback(weak)], false),
-        (vec![Node::Knockback(1)], true),
-        (vec![Node::Knockback(weak), Node::Knockback(1)], false),
-        (
-            vec![Node::Knockback(weak), Node::IfNot, Node::Knockback(1)],
-            true,
-        ),
-        (
-            vec![Node::Knockback(1), Node::IfNot, Node::Knockback(1)],
-            true,
-        ),
+        (vec![knockback(weak)], false),
+        (vec![knockback(1)], true),
+        (vec![fails(), knockback(1)], false),
+        (vec![fails(), if_not(), knockback(1)], true),
+        (vec![knockback(1), if_not(), knockback(1)], true),
     ] {
         let mut b = b.clone();
         let before = uids(&b, id);
@@ -173,11 +170,7 @@ fn the_buff_of_a_push_takes_a_uid_and_does_not_stay() {
             modifiers: vec![],
             flags: vec![],
         };
-        let push = Passive {
-            group: Some(buff.group()),
-            buff,
-            lists: std::sync::Arc::new([(BuffEvent::BuffStart, nodes)].into()),
-        };
+        let push = with(buff, &[(BuffEvent::BuffStart, nodes)]);
         let uid = b.new_buff(id, Some(spot), push.clone());
         assert_eq!(b.new_buff(id, None, push), uid + 1);
         let moved = b.enemy(id).state() == Some(EnemyState::Unbalance);

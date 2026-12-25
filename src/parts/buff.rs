@@ -29,6 +29,7 @@ pub(crate) const LIFETIME: &str = "require at least 42950 raw (10 us)";
 pub(crate) const DURATION: &str = "duration";
 
 /// One AttributeModifier.
+#[derive(Debug)]
 pub(crate) struct Change {
     pub attribute: Attribute,
     pub operation: Operation,
@@ -49,6 +50,18 @@ pub(crate) fn number(f: &Faults<'_>, board: &Blackboard, key: &str, absent: f32)
     }
 }
 
+impl Change {
+    /// 27403D4-46C.
+    pub fn modifier(&self, board: &Blackboard) -> Modifier {
+        let written = self.key.and_then(|key| board.number(key));
+        Modifier {
+            attribute: self.attribute,
+            operation: self.operation,
+            value: Fp::from_float(written.unwrap_or(self.value)),
+        }
+    }
+}
+
 /// The modifiers of a buff with this `board`.
 pub(crate) fn modifiers(
     f: &Faults<'_>,
@@ -56,15 +69,10 @@ pub(crate) fn modifiers(
     board: &Blackboard,
 ) -> Result<Vec<Modifier>> {
     every(changes.iter().map(|change| {
-        let value = match change.key {
-            Some(key) => number(f, board, key, change.value)?,
-            None => Fp::from_float(change.value),
-        };
-        Ok(Modifier {
-            attribute: change.attribute,
-            operation: change.operation,
-            value,
-        })
+        if let Some(key) = change.key {
+            number(f, board, key, change.value)?;
+        }
+        Ok(change.modifier(board))
     }))
 }
 

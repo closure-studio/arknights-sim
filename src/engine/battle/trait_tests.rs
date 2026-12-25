@@ -297,7 +297,7 @@ fn a_change_of_zero_only_asks_the_source_and_none_does_after_the_end() {
         }
         let over = b.add_buff(id, None, buff("over", &[])).unwrap();
         assert!(b.remove_buff(over));
-        let rows = told(&mut b, |b| b.modify_cost(id, delta));
+        let rows = told(&mut b, |b| b.modify_cost(Some(id), delta));
         // Whether the buff that has ended still waits for the next event of its unit.
         (rows, b.unit(id).buffs.has_ended())
     };

@@ -146,6 +146,13 @@ impl BattleController {
             character.face((dx, dy), false, &mut tweens);
         }
     }
+    /// Whoever has launched this projectile, and whom it follows.
+    pub(in crate::engine) fn shot_ends(&self, id: InstanceId) -> (ObjectPtr, ObjectPtr) {
+        let Payload::Projectile(p) = &self.object_manager.instances[id.0].payload else {
+            unreachable!("only a projectile is one in a snapshot")
+        };
+        (p.source, p.target)
+    }
     /// `time` is how far the owner's animation has run.
     pub(in crate::engine) fn launch(
         &mut self,

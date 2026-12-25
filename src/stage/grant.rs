@@ -15,6 +15,8 @@ pub(super) enum Holder {
     /// Whoever its global aura reaches: any operator.
     Tagged,
     Enemies,
+    /// Whoever a node finds in a battle.
+    Anyone,
 }
 
 enum Rank {
@@ -110,6 +112,7 @@ impl Grants {
                 let same = *other == m.card;
                 known.group == grant.group
                     && match (known.holder, grant.holder) {
+                        (Holder::Anyone, _) | (_, Holder::Anyone) => true,
                         (Holder::Enemies, holder) | (holder, Holder::Enemies) => {
                             holder == Holder::Enemies
                         }
@@ -155,6 +158,7 @@ impl Grants {
         self.0.iter().any(|(source, grant)| {
             (grant.key == key || grant.group == key)
                 && match (grant.holder, card) {
+                    (Holder::Anyone, _) => true,
                     (Holder::Enemies, card) => card.is_none(),
                     (Holder::Own, card) => card == Some(*source),
                     (Holder::Others, card) => card.is_some_and(|card| card != *source),

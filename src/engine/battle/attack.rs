@@ -253,7 +253,7 @@ impl BattleController {
     /// does not `_allowNoTarget`, a sequence its first child and a parallel group any of them.
     ///
     /// A unit that is leaving can cast until [`Self::clear_buffs`] drops all that it casts.
-    pub(super) fn cast_directly(
+    pub(crate) fn cast_directly(
         &mut self,
         id: InstanceId,
         ability: AbilityId,
@@ -289,6 +289,22 @@ impl BattleController {
         let targets = targets.map(|target| ObjectPtr::new(self, target));
         let aim = Aim::Chosen(targets.collect());
         self.start_cast(id, ability, aim, first, by);
+        true
+    }
+    /// AbilityStandard.CastToTarget 268D79C on the unit itself: only an ability that is ready takes it.
+    pub(crate) fn cast_on_itself(&mut self, id: InstanceId, ability: AbilityId) -> bool {
+        if !self.unit(id).ready(ability) || !self.cast_directly(id, ability, true, None) {
+            return false;
+        }
+        let uid = self.instance_uid(id);
+        self.record(Event::Cast {
+            uid,
+            target: uid,
+            cooldown: self.unit(id).abilities[ability.0]
+                .cooldown
+                .remaining
+                .raw_value(),
+        });
         true
     }
     /// The children start before the group itself does.
@@ -656,7 +672,7 @@ impl BattleController {
     }
     /// Unit.OnSwitchMode 2BCEE24 with `restartFSM`: the state of the operator `id`, which is not SKILL,
     /// starts again (462C6D0, 462C190).
-    pub(super) fn restart_state(&mut self, id: InstanceId) {
+    pub(crate) fn restart_state(&mut self, id: InstanceId) {
         let state = self.character(id).state();
         // AttackState.OnExit 2B73C34 ends the attack of a replacement, which the mode has not dropped.
         if state == Character::ATTACK {
@@ -685,7 +701,7 @@ impl BattleController {
         }
     }
     /// Unit.SwitchMode 2BC7690 without `force`, `isInit` and `restartFSM`, for an executable mode.
-    pub(super) fn change_mode(&mut self, id: InstanceId, mode: usize) {
+    pub(crate) fn change_mode(&mut self, id: InstanceId, mode: usize) {
         // InactiveMode 2BCB9F4, Ability.DoDetach 268A328-50 and 268A40C.
         for ability in self.unit(id).slots().abilities() {
             let a = &self.unit(id).abilities[ability.0];
@@ -794,7 +810,7 @@ impl BattleController {
     }
     /// A hit on `target`. `source` is `None` for a unit that is no object any more, and `atk` the
     /// attack that it had when it struck or launched.
-    pub(in crate::engine) fn deal(
+    pub(crate) fn deal(
         &mut self,
         source: Option<InstanceId>,
         target: InstanceId,
@@ -825,7 +841,8 @@ impl BattleController {
                 self.raise_attack(event, source, target, &mut info);
             }
             let amount = self.formula(None, target, info, damage);
-            return self.settle(source.filter(|_| sourced), target, amount, damage);
+            self.settle(source.filter(|_| sourced), target, amount, damage);
+            return;
         }
         let amount = self.formula(source, target, info, damage);
         self.settle(source, target, amount, damage);
@@ -872,14 +889,14 @@ impl BattleController {
             *info = changed;
         }
     }
-    /// What a change of the HP of `target` by this `amount` does.
+    /// What a change of the HP of `target` by this `amount` does. Returns whether it counts.
     pub(super) fn settle(
         &mut self,
         source: Option<InstanceId>,
         target: InstanceId,
         amount: Fp,
         damage: DamageType,
-    ) {
+    ) -> bool {
         let before = self.unit(target).hp;
         let mut hit = HpChange {
             source,
@@ -888,8 +905,8 @@ impl BattleController {
             change: amount,
             cancelled: None,
         };
-        // ApplyModifier returns before it asks the target for what MathUtil.IsZero accepts (27AA040).
-        if !amount.near(Fp::from(0)) {
+        // ApplyModifier returns for an amount of zero before anyone hears of it (27AA040).
+        if !hit.is_cancelled() {
             // 275E61C from 27AA09C and 275F82C from 27AA114, before any flag or the HP.
             self.raise_hit(BuffEvent::BeforeApplyingModifier, target, &mut hit);
             if let Some(source) = source {
@@ -899,20 +916,21 @@ impl BattleController {
                     self.raise_hit(BuffEvent::OutputDamage, source, &mut hit);
                 }
             }
-        }
-        hit.cancelled = self.unit(target).cancels(hit.change, damage);
-        // OnTakeDamage 27C4568, before the HP is written: for the last hit as well, but not for an
-        // amount of zero, for which ApplyModifier has returned.
-        if damage != DamageType::Heal && hit.cancelled != Some(Cancel::None) {
-            // 27C46DC: also for a hit that a buff then evades (27C46FC).
-            if hit.cancelled.is_none() {
-                self.gain_sp(target, SpSource::Hit);
+            if let Some(reason) = self.unit(target).cancels(damage) {
+                hit.cancelled = Some(reason);
             }
-            self.raise_hit(BuffEvent::TakeDamage, target, &mut hit);
+            // OnTakeDamage 27C4568, before the HP is written: for the last hit as well.
+            if damage != DamageType::Heal {
+                // 27C46DC, 27C6354: also for a hit that a buff then evades (27C46FC).
+                if !hit.is_cancelled() {
+                    self.gain_sp(target, SpSource::Hit);
+                }
+                self.raise_hit(BuffEvent::TakeDamage, target, &mut hit);
+            }
         }
         self.apply(target, before, amount, &hit);
         // Entity.OnAppliedModifier 27C14C8.
-        if hit.cancelled.is_none() {
+        if !hit.is_cancelled() {
             self.raise_hit(BuffEvent::AppliedModifier, target, &mut hit);
             if let Some(source) = source {
                 let event = match damage {
@@ -922,9 +940,40 @@ impl BattleController {
                 self.raise_hit(event, source, &mut hit);
             }
         }
+        !hit.is_cancelled()
     }
+
+    /// The heal of a node. The flag SKIP_MODIFIER_EVENT of a `silent` one takes it past every event of
+    /// ApplyModifier (27AA080-90): HEAL_FREE does not cancel it, and no buff finishes for it. The two
+    /// events that remain, 275F0A8 and 275F9B0, finish some only after an action, which none has.
+    /// Returns whether it counts.
+    pub(crate) fn heal(
+        &mut self,
+        source: Option<InstanceId>,
+        target: InstanceId,
+        amount: Fp,
+        silent: bool,
+    ) -> bool {
+        let unit = self.unit(target);
+        if !unit.has_hp() {
+            return false;
+        }
+        if !silent {
+            return self.settle(source, target, amount, DamageType::Heal);
+        }
+        let hit = HpChange {
+            source,
+            target,
+            damage: DamageType::Heal,
+            change: amount,
+            cancelled: None,
+        };
+        self.apply(target, unit.hp, amount, &hit);
+        !hit.is_cancelled()
+    }
+
     /// The buffs of `owner` hear of `event`, which can change `hit`.
-    pub(super) fn raise_hit(&mut self, event: BuffEvent, owner: InstanceId, hit: &mut HpChange) {
+    pub(crate) fn raise_hit(&mut self, event: BuffEvent, owner: InstanceId, hit: &mut HpChange) {
         let given = Layer {
             modifier: Some(Modification::Hp(*hit)),
             ..Layer::default()
@@ -933,13 +982,14 @@ impl BattleController {
             *hit = changed;
         }
     }
+
     /// ApplyModifier 27A9F3C from 27AA128 on: what `hit` does to the HP that was `before`, unless
     /// something has cancelled it. `amount` is what was asked for.
     pub(super) fn apply(&mut self, target: InstanceId, before: Fp, amount: Fp, hit: &HpChange) {
         let uid = self.instance_uid(target);
         let source = hit.source.map_or(0, |id| self.instance_uid(id));
         let kept = self.unit(target).hp;
-        if hit.cancelled.is_none() {
+        if !hit.is_cancelled() {
             // get_finalDelta 29D0010: a value that has wrapped below zero changes nothing.
             let change = match hit.damage {
                 DamageType::Heal => hit.change.max(Fp::from(0)),
@@ -960,11 +1010,11 @@ impl BattleController {
             delta: taken.raw_value(),
             after,
         });
-        if let Some(reason) = hit.cancelled {
+        if hit.is_cancelled() {
             self.record(Event::Cancel {
                 uid,
                 source,
-                reason: reason as i32,
+                reason: hit.cancelled.unwrap_or(Cancel::None) as i32,
             });
         }
     }

@@ -3,9 +3,11 @@
 use super::node::NodeReader;
 use super::node::buff::{clear_all_buffs, create_buff, finish_buff, finish_derived_buff};
 use super::node::flow::{
-    always_next, check_blocked, if_else, if_not, if_target, is_consumer, verify_target,
+    always_next, check_blocked, check_mode, if_else, if_not, if_target, verify_target,
 };
-use super::node::modifier::{aoe_damage, atk_scale_up, consume, damage_scale, evade, heal};
+use super::node::modifier::{
+    aoe_damage, atk_scale_up, consume, damage_scale, evade, heal, is_consumer,
+};
 use super::node::unit::{
     clear_sp, interrupt_skill, knockback, modify_cost, reborn, sp_show_buff, switch_mode,
     trigger_ability,
@@ -17,6 +19,7 @@ pub(super) const NODES: &[(&str, NodeReader)] = &[
     ("AlwaysNext", always_next),
     ("AtkScaleUp", atk_scale_up),
     ("CheckBlocked", check_blocked),
+    ("CheckUnitCurrentMode", check_mode),
     ("ClearAllBuffs", clear_all_buffs),
     ("ClearCharacterSp", clear_sp),
     ("ConsumeTrySetHpZeroModifier", consume),

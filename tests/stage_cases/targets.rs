@@ -7,7 +7,7 @@ use crate::sequences::HERS;
 use crate::skills::{component, member, nested, prefab_with, refused, row_of};
 use crate::slots::{MELEE, input, stage};
 use crate::stun::{Stun, find};
-use crate::talents::acting_empty;
+use crate::talents::without_empty;
 use crate::unit_modes::{edited, read, record};
 use arknights_sim::engine::BattleController;
 use arknights_sim::stage::{GameData, Input, Operation, PrefabData, Run};
@@ -348,9 +348,8 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
         let path = format!("template knockback[relative].eventToActions.ON_BUFF_START[0].{field}");
         (TEMPLATES, format!("{start}/0/{field}"), path)
     };
-    // What means the operator that has the buff, as the buffs of Kazemaru do, and the mode of its owner.
+    // What means the operator that has the buff, as the buffs of Kazemaru do.
     let hers = |template: &str, event: &str| &HERS[template]["eventToActions"][event][0];
-    let lethal = hers("kazema_tr", "ON_BEFORE_TRY_SET_HP_ZERO");
     let other = |other: &Value| {
         let (file, _, path) = node("$type");
         ((file, format!("{start}/0"), path), other.clone())
@@ -367,22 +366,17 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
             ),
             json!(null),
         ),
-        (event("ON_BUFF_START"), json!({ "ON_BUFF_START": null })),
-        (event("ON_BUFF_FINISH"), json!({ "ON_BUFF_FINISH": [] })),
-        (event("ON_TAKE_DAMAGE"), json!({ "ON_TAKE_DAMAGE": [] })),
+        (event("ON_BUFF_TRIGGER"), json!({ "ON_BUFF_TRIGGER": [] })),
         (node("$type"), json!("Other")),
-        (node("_source"), json!("TARGET")),
-        (node("_target"), json!("SOURCE")),
+        (node("_source"), json!("MODIFIER_ORIGINAL_SOURCE")),
+        (node("_target"), json!("MODIFIER_ORIGINAL_SOURCE")),
         (node("_useSourceDirection"), json!(true)),
         (constant("/pushForces/4", "pushForces"), json!(451.)),
         (
             constant("/pushForceZeroIndex", "pushForceZeroIndex"),
             json!(2),
         ),
-        other(lethal),
-        other(&lethal["_succeedNodes"][0]),
-        other(&lethal["_failNodes"][2]),
-        other(hers("kazema_standin[switch]", "ON_BUFF_START")),
+        other(hers("kazema_standin[switch]", "ON_BUFF_FINISH")),
         other(hers("kazema_standin[damage]", "ON_BUFF_FINISH")),
     ] {
         let path = root.0.join(file);
@@ -452,9 +446,8 @@ fn a_buff_of_a_hit_may_not_have_the_key_of_a_push() {
     }
 }
 
-/// B3 of review 1, for the buffs that a hit and a common ability put on.
 #[test]
-fn the_buffs_of_a_cast_a_hit_and_a_common_ability_need_a_template_without_actions() {
+fn the_buffs_of_a_cast_a_hit_and_a_common_ability_need_their_template() {
     let (root, _) = row_of("skchr_shotst_1", |_| {});
     for (character, skill, source) in [
         // Without a mode.
@@ -469,15 +462,11 @@ fn the_buffs_of_a_cast_a_hit_and_a_common_ability_need_a_template_without_action
         assert!(error.is_none(), "{}", error.unwrap());
         let file = root.0.join(TEMPLATES);
         let original = read(file.to_str().unwrap());
-        let errors = acting_empty(&root, |data| load(data).map(|e| e.to_string()));
+        let error = without_empty(&root, |data| load(data).map(|e| e.to_string()));
         std::fs::write(&file, original.to_string()).unwrap();
-        for (error, field) in errors.iter().zip([
-            ".eventToActions.ON_TAKE_DAMAGE: nothing brings",
-            ": require a template of this name",
-        ]) {
-            let expected = format!("{character}.{source} template empty{field}");
-            assert!(error.contains(&expected), "{expected}\n{error}");
-        }
+        let expected =
+            format!("{character}.{source} template empty: require a template of this name");
+        assert!(error.contains(&expected), "{expected}\n{error}");
     }
 }
 

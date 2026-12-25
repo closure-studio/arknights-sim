@@ -1,5 +1,6 @@
 use super::{Lists, Panel, Passive};
-use crate::engine::{BuffEvent, Call, Fp, ObjectPtr};
+use crate::engine::action::ActionList;
+use crate::engine::{BoardRef, BuffEvent, Call, Fp, ObjectPtr};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -176,6 +177,8 @@ struct Active {
     /// Whoever has put it on, who can be gone.
     source: Option<ObjectPtr>,
     buff: Buff,
+    /// Buff.blackboard, which is its own from its creation on.
+    board: BoardRef,
     lists: Lists,
     group: Option<Group>,
     /// The buff that it is derived from and ends with, by its UID (Buff +270 of that one).
@@ -329,6 +332,9 @@ impl Buffs {
     pub fn source(&self, uid: u32) -> Option<ObjectPtr> {
         self.find(uid)?.source
     }
+    pub fn board(&self, uid: u32) -> Option<&BoardRef> {
+        Some(&self.find(uid)?.board)
+    }
     /// The opposite of Buff.isFinishedOrDisabled.
     pub fn acts(&self, uid: u32) -> bool {
         self.find(uid).is_some_and(|active| active.enabled)
@@ -363,7 +369,7 @@ impl Buffs {
     /// event too often (2741C88).
     pub fn enter(&mut self, uid: u32, event: BuffEvent) -> Option<Lists> {
         let lists = Lists::clone(self.lists(uid)?);
-        if lists.get(&event).is_none_or(Vec::is_empty) {
+        if lists.get(&event).is_none_or(ActionList::is_empty) {
             return None;
         }
         let running = &mut self.find_mut(uid)?.running.0;
@@ -416,12 +422,15 @@ impl Buffs {
     }
     /// Lists the next buff for its start (274D6B8), which can bring others and does not find it
     /// enabled.
-    pub fn list(&mut self, uid: u32, source: Option<ObjectPtr>, passive: Passive) {
-        let Passive { buff, lists, group } = passive;
+    pub fn list(&mut self, uid: u32, source: Option<ObjectPtr>, board: BoardRef, passive: Passive) {
+        let Passive {
+            buff, lists, group, ..
+        } = passive;
         self.list.push(Active {
             uid,
             source,
             buff,
+            board,
             lists,
             group,
             parent: None,

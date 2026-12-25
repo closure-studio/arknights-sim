@@ -1,10 +1,9 @@
 use super::BattleController;
 use super::lifecycle::Reason;
+use crate::engine::action::BUFF;
 use crate::engine::buff_event::{Aims, Returns, Sweeps};
-use crate::engine::context::{AttackInfo, HpChange, Layer, Modification, Snapshot};
-use crate::engine::{BuffEvent, BuffId, Fp, InstanceId, ObjectPtr};
-use crate::entity::{BUFF, Cancel, DamageType, Flag, Node, Receiver, SourceType};
-use crate::trace::Event;
+use crate::engine::context::{AttackInfo, Layer, Modification, Snapshot};
+use crate::engine::{BuffEvent, BuffId, InstanceId, ObjectPtr};
 
 /// What an event leaves for whoever has raised it.
 pub(in crate::engine) struct Raised {
@@ -160,7 +159,8 @@ impl BattleController {
     pub(super) fn run_buff(&mut self, event: BuffEvent, buff: BuffId) -> Option<Snapshot> {
         let BuffId { target: owner, uid } = buff;
         let lists = self.unit_mut(owner).buffs.enter(uid, event)?;
-        let source = self.unit(owner).buffs.source(uid);
+        let buffs = &self.unit(owner).buffs;
+        let (source, board) = (buffs.source(uid), buffs.board(uid).cloned());
         let own = ObjectPtr::new(self, owner);
         // 2749BEC: one that is not alive leaves the tile of the layer outside.
         let tile = self.valid_target(owner).then(|| self.root_tile(owner));
@@ -174,238 +174,10 @@ impl BattleController {
         };
         let run = |battle: &mut Self| {
             let mut snapshot = battle.snapshot();
-            battle.run_actions(&lists[&event], BUFF, &mut snapshot);
+            battle.run_actions(&lists[&event], board.as_ref(), BUFF, &mut snapshot);
             snapshot
         };
         let leave = |battle: &mut Self| battle.unit_mut(owner).buffs.leave(uid);
         Some(self.within(push, |battle| battle.scoped(run, leave)))
-    }
-
-    /// ActionUtil.RunActions 3377290. A node that may not run ends the list with false, whatever comes
-    /// after it: for want of a bit of `source`, which native also logs (33774C0-33775AC), or by its
-    /// condition (33774D4). One that runs and returns false does not end it, and the last result
-    /// counts (3377504).
-    pub(super) fn run_actions(
-        &mut self,
-        nodes: &[Node],
-        source: SourceType,
-        snapshot: &mut Snapshot,
-    ) -> bool {
-        let mut previous = true;
-        for node in nodes {
-            if source & !node.allowed_source() != 0 || !node.runs_after(previous) {
-                return false;
-            }
-            previous = self.run_node(node, source, snapshot);
-        }
-        previous
-    }
-
-    /// ActionNode.Execute.
-    fn run_node(&mut self, node: &Node, by: SourceType, snapshot: &mut Snapshot) -> bool {
-        if let Node::AlwaysNext | Node::IfNot = node {
-            return true;
-        }
-        let (Some(own), source) = (snapshot.buff, snapshot.source) else {
-            return false;
-        };
-        let BuffId {
-            target: owner,
-            uid: buff,
-        } = own;
-        match node {
-            Node::AlwaysNext | Node::IfNot | Node::SpShowBuff => true,
-            Node::Evade {
-                physical,
-                arts,
-                probability,
-            } => {
-                let Some(Modification::Hp(mut hit)) = snapshot.modifier else {
-                    return false;
-                };
-                let hears = match hit.damage {
-                    DamageType::Physical => *physical,
-                    DamageType::Arts => *arts,
-                    DamageType::Heal => false,
-                };
-                // It draws nothing for a hit that is cancelled (31D8CDC).
-                let evades =
-                    hit.cancelled.is_none() && hears && self.dice(probability.as_float(), "evade");
-                if evades {
-                    hit.cancelled = Some(Cancel::Miss);
-                    // 31D8EAC.
-                    if let Some(target) = snapshot.target {
-                        self.raise_hit(BuffEvent::EvadeDamage, target, &mut hit);
-                    }
-                    snapshot.modifier = Some(Modification::Hp(hit));
-                }
-                evades
-            }
-            // VerifyTarget 2B25538 passes over a source that is a free target (2B2565C). Only
-            // enemies hit an operator, so its side needs no question.
-            Node::VerifyTarget => {
-                let source = snapshot.hit().and_then(|hit| hit.source);
-                source.is_some_and(|id| !self.unit(id).has(Flag::Invincible))
-            }
-            // 31B14E4. The source of the new buff is that of this one (31B14FC).
-            Node::CreateBuff(receiver, passive) => {
-                let receiver = match receiver {
-                    Receiver::BuffOwner => Some(owner),
-                    Receiver::HitSource => snapshot.hit().and_then(|hit| hit.source),
-                };
-                let Some(receiver) = receiver else {
-                    return false;
-                };
-                self.new_buff(receiver, source, passive.clone());
-                true
-            }
-            Node::IfFlies => snapshot.target.is_some_and(|id| !self.on_ground(id)),
-            Node::IfBlocked => {
-                let enemy = snapshot.target.filter(|&id| self.is_enemy(id));
-                enemy.is_some_and(|id| self.enemy(id).blocker.is_some())
-            }
-            // BattleUtil.MergeScale 2BF7F8C.
-            Node::AtkScaleUp(by) => {
-                let Some(info) = &mut snapshot.atk_info else {
-                    return false;
-                };
-                info.atk_scale = (info.atk_scale * *by).max(Fp::from(0));
-                true
-            }
-            // Native scales the amount, which is positive, and rounds it down.
-            Node::DamageScale(by) => {
-                let Some(Modification::Hp(hit)) = &mut snapshot.modifier else {
-                    return false;
-                };
-                hit.change = -(-hit.change * *by);
-                true
-            }
-            Node::ModifyCost(cost) => {
-                self.modify_cost(owner, *cost);
-                true
-            }
-            Node::SwitchMode { mode, restart } => {
-                let Some(target) = snapshot.target else {
-                    return false;
-                };
-                let mode = mode.unwrap_or(self.unit(target).default_mode);
-                if self.unit(target).other_mode(mode).is_some() {
-                    self.change_mode(target, mode);
-                    if *restart && self.on_field(target) {
-                        self.restart_state(target);
-                    }
-                }
-                true
-            }
-            Node::Knockback(force) => {
-                let both = source.zip(snapshot.target);
-                both.is_some_and(|(source, target)| self.push(source, target, *force))
-            }
-            // The flag of `_skipModifierEvent` takes the heal past every event of ApplyModifier
-            // (27AA080-90): HEAL_FREE does not cancel it, and no buff finishes for it. The two events
-            // that remain, 275F0A8 and 275F9B0, finish some only after an action, which none has.
-            Node::HealViaMaxHpRatio(share) => {
-                let unit = self.unit(owner);
-                if !unit.has_hp() {
-                    return false;
-                }
-                let (before, heal) = (unit.hp, unit.max_hp() * *share);
-                let hit = HpChange {
-                    source,
-                    target: owner,
-                    damage: DamageType::Heal,
-                    change: heal,
-                    cancelled: heal.near(Fp::from(0)).then_some(Cancel::None),
-                };
-                self.apply(owner, before, heal, &hit);
-                hit.cancelled.is_none()
-            }
-            Node::ConsumeTrySetHpZeroModifier => {
-                let undeadable = self.unit(owner).has(Flag::Undeadable);
-                let Some(Modification::ZeroHp(attempt)) = &mut snapshot.modifier else {
-                    return false;
-                };
-                let consumes = !attempt.cancelled && !undeadable;
-                if consumes {
-                    attempt.cancelled = true;
-                    attempt.delta = attempt.change;
-                }
-                consumes
-            }
-            Node::IsConsumerOfTrySetHpZeroModifier => snapshot.main_buff == Some(own),
-            // Buff.MarkFinish 274199C leaves one that has ended alone.
-            Node::FinishBuff => {
-                self.end_buff(owner, buff);
-                true
-            }
-            Node::IfMode {
-                mode,
-                then,
-                otherwise,
-            } => {
-                let holds = self.unit(owner).mode_index() == *mode;
-                self.run_actions(if holds { then } else { otherwise }, by, snapshot)
-            }
-            Node::CreateDerivedBuff(passive) => {
-                let derived = self.new_buff(owner, source, passive.clone());
-                self.unit_mut(owner).buffs.derive(derived, buff);
-                true
-            }
-            Node::FinishDerivedBuff => {
-                self.end_derived(owner, buff, true);
-                true
-            }
-            // CastToTarget 268D79C asks whether the ability is ready (268D9C0) before it cleans up after
-            // the last cast, CastDirectly 268DC1C does not. A refused cast does not count without
-            // `_useCastResult`.
-            &Node::TriggerAbility { ability, directly } => {
-                let ready = directly || self.unit(owner).ready(ability);
-                if ready && self.cast_directly(owner, ability, true, None) && !directly {
-                    let uid = self.instance_uid(owner);
-                    self.record(Event::Cast {
-                        uid,
-                        target: uid,
-                        cooldown: self.unit(owner).abilities[ability.0]
-                            .cooldown
-                            .remaining
-                            .raw_value(),
-                    });
-                }
-                true
-            }
-            Node::ClearAllBuffs(kept) => {
-                let target = snapshot.target.filter(|&id| self.valid_target(id));
-                if let Some(target) = target {
-                    self.clear_but(target, kept);
-                }
-                target.is_some()
-            }
-            Node::InterruptCharacterSkill => {
-                self.interrupt_skill(owner);
-                true
-            }
-            Node::OnRallyPointLikeReborn => {
-                if let Some(target) = snapshot.target {
-                    self.rejoin_auras(target);
-                }
-                true
-            }
-            Node::ClearCharacterSp => {
-                self.clear_sp(owner);
-                true
-            }
-            Node::AoeDamage(area) => {
-                let Some(source) = source else {
-                    return false;
-                };
-                let (selector, content) = &**area;
-                for target in self.select(owner, selector) {
-                    if self.valid_target(target) {
-                        self.deal(Some(source), target, self.unit(source).atk(), content);
-                    }
-                }
-                true
-            }
-        }
     }
 }

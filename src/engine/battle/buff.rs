@@ -1,7 +1,7 @@
 use super::{BattleController, Reason};
 use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
-use crate::engine::{Buff, Flag, Fp, InstanceId, ObjectPtr, Panel};
+use crate::engine::{Blackboard, Buff, Flag, Fp, InstanceId, ObjectPtr, Panel};
 use crate::entity::{Change, Character, Lists, Passive, Reach, Started, Unit};
 use crate::stage::{ActiveTalent, Among, Aura, Run};
 use crate::trace::{Event, token};
@@ -92,7 +92,13 @@ impl BattleController {
             let key = buff.key;
             return Err(BuffError { key, field, rule });
         }
-        let uid = self.start_buff(target, source, buff, Lists::default());
+        let passive = Passive {
+            group: Some(buff.group()),
+            buff,
+            board: Arc::default(),
+            lists: Lists::default(),
+        };
+        let uid = self.new_buff(target, source, passive);
         Ok(BuffId { target, uid })
     }
 
@@ -188,7 +194,8 @@ impl BattleController {
     pub(super) fn attach(&mut self, id: InstanceId, unit: &mut Unit, passive: &Passive) -> u32 {
         let uid = self.next_buff();
         self.record(self.buff_on(id, uid, Some(id), passive.buff.key.clone()));
-        unit.mount(uid, ObjectPtr::new(self, id), passive.clone());
+        let board = self.boards.insert(Blackboard::clone(&passive.board));
+        unit.mount(uid, ObjectPtr::new(self, id), board, passive.clone());
         uid
     }
 
@@ -296,7 +303,7 @@ impl BattleController {
     /// (2B6E8C0). The auras of others lose it at once, with the buffs that they have given it, and enter
     /// it again with the next physics step. No block hears of the collider (100-p57-k, seq 87661-78).
     /// Then every global aura takes its buffs off it and gives them again (307FCF0).
-    pub(super) fn rejoin_auras(&mut self, id: InstanceId) {
+    pub(crate) fn rejoin_auras(&mut self, id: InstanceId) {
         let run = Arc::clone(&self.running_game().run);
         let others = self.units().map(|(id, _)| id);
         let others = others.filter(|&other| other != id && !self.is_enemy(other));
@@ -348,22 +355,6 @@ impl BattleController {
         }
     }
 
-    /// [`Self::new_buff`] for one with these nodes that shares its key.
-    pub(super) fn start_buff(
-        &mut self,
-        target: InstanceId,
-        source: Option<InstanceId>,
-        buff: Buff,
-        lists: Lists,
-    ) -> u32 {
-        let passive = Passive {
-            group: Some(buff.group()),
-            buff,
-            lists,
-        };
-        self.new_buff(target, source, passive)
-    }
-
     /// What NewBuff does before it lists a buff: others finish (274D540), which can bring the talents
     /// of a mode, and only then it is allocated (274D5F4-608). Returns its UID.
     fn make_buff(&mut self, target: InstanceId) -> u32 {
@@ -378,16 +369,18 @@ impl BattleController {
     ///
     /// One that is gone after its start, as a push always is, has a UID and no row (274D730, 2744184;
     /// 92-p56a battle 0, seq 125368-125384). If it is over, its finish follows at once.
-    pub(super) fn new_buff(
+    pub(crate) fn new_buff(
         &mut self,
         target: InstanceId,
         source: Option<InstanceId>,
-        passive: Passive,
+        mut passive: Passive,
     ) -> u32 {
         let uid = self.make_buff(target);
         let on = self.buff_on(target, uid, source, passive.buff.key.clone());
         let from = source.map(|id| ObjectPtr::new(self, id));
-        self.unit_mut(target).buffs.list(uid, from, passive);
+        let board = Arc::unwrap_or_clone(std::mem::take(&mut passive.board));
+        let board = self.boards.insert(board);
+        self.unit_mut(target).buffs.list(uid, from, board, passive);
         let own = BuffId { target, uid };
         self.run_buff(BuffEvent::BuffStart, own);
         self.raise_other_start(own);
@@ -500,7 +493,7 @@ impl BattleController {
 
     /// Those derived from it end with it (2741ABC), and only then the next one of its group acts, unless
     /// `updates` is false (2741AC0-D8).
-    fn mark_finish(&mut self, id: InstanceId, buff: u32, updates: bool) -> bool {
+    pub(crate) fn mark_finish(&mut self, id: InstanceId, buff: u32, updates: bool) -> bool {
         let Some(ending) = self.unit_mut(id).buffs.end(buff) else {
             return false;
         };
@@ -583,8 +576,18 @@ impl BattleController {
         unit.is_some_and(|unit| unit.buffs.has(buff.uid))
     }
 
+    /// Buff.AddDerivedBuffSafe 2743B60. One that comes after the end of `parent` is not derived from it,
+    /// and ends at once if it `ends` with it (2743BFC-C24).
+    pub(crate) fn derive(&mut self, new: BuffId, parent: BuffId, ends: bool) {
+        if !self.unit(parent.target).buffs.is_finished(parent.uid) {
+            self.unit_mut(new.target).buffs.derive(new.uid, parent.uid);
+        } else if ends {
+            self.end_buff(new.target, new.uid);
+        }
+    }
+
     /// Buff.ClearDerivedBuffsIfNot 2741E60: each one that is derived from `buff` ends.
-    pub(super) fn end_derived(&mut self, id: InstanceId, buff: u32, updates: bool) {
+    pub(crate) fn end_derived(&mut self, id: InstanceId, buff: u32, updates: bool) {
         for derived in self.unit(id).buffs.derived(buff) {
             self.mark_finish(id, derived, updates);
         }
@@ -593,7 +596,7 @@ impl BattleController {
     /// BuffContainer.ClearWithWhiteList 275AB90: every buff with another key than these ends and finishes
     /// before the next one does (275AA18). None of a group acts in between (275B1DC). What comes meanwhile
     /// with another key goes without an end of its own (275B480-574, 275B6E0).
-    pub(super) fn clear_but(&mut self, id: InstanceId, kept: &[String]) {
+    pub(crate) fn clear_but(&mut self, id: InstanceId, kept: &[String]) {
         self.walk(id, false, |battle, buff| {
             if battle.unit(id).buffs.other(buff, kept) {
                 battle.mark_finish(id, buff, false);

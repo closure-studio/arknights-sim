@@ -26,7 +26,7 @@ fn compare(a: Fp, b: Fp, gap: Fp) -> Ordering {
 
 impl BattleController {
     /// The targets that `selector` finds for the unit `id`, in the order in which a cast reaches them.
-    pub(super) fn select(&self, id: InstanceId, selector: &Selector) -> Vec<InstanceId> {
+    pub(crate) fn select(&self, id: InstanceId, selector: &Selector) -> Vec<InstanceId> {
         let rules = &selector.rules;
         let most = match rules.limit {
             Limit::Most(most) => most,
@@ -93,7 +93,7 @@ impl BattleController {
         self.is_enemy(id) || self.character(id).located()
     }
     /// An operator's motion mode is WALK.
-    pub(super) fn on_ground(&self, id: InstanceId) -> bool {
+    pub(crate) fn on_ground(&self, id: InstanceId) -> bool {
         !self.is_enemy(id) || self.enemy(id).ground
     }
     /// SecondaryFilterAdvancedSelector._CheckSecondFilter 2B19B58.

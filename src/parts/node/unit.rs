@@ -1,102 +1,191 @@
 //! Nodes that act on a unit, its skill or its abilities.
-use super::{Comes, Site, admit, key, require, wants};
-use crate::engine::{BuffEvent, Fp};
-use crate::entity::Node;
-use crate::parts::buff::force;
-use crate::read::Rule::{Abilities, Nodes};
+use super::{Site, optional_key, require, target, wants};
+use crate::engine::BattleController;
+use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
+use crate::engine::context::{ActionTargetType, Snapshot};
+use crate::read::Rule::{Abilities, Enemies, Skills};
 use crate::read::{Object, Result, Unused};
 
 /// The entry of a board that names a mode.
 pub(crate) const MODE: &str = "mode";
-
-const GIVEN: &str = "require the start of a buff that an ability gives";
+/// The entry that Knockback reads (327A4BC).
+const FORCE: &str = "force";
 
 /// Knockback 327A3D8.
-pub(in crate::parts) fn knockback(node: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Node> {
-    let admitted = site.comes == Comes::Push;
-    admit(
-        node,
-        admitted,
-        "require a buff of a hit that ends with its start",
-    );
-    let forces = site.t.check_forces(site.user.log);
-    let wants = wants! {
-        "_source": "\"SOURCE\"",
-        "_target": "\"TARGET\"",
-        "_useSourceDirection": "false",
-    };
-    require(node, wants);
-    // Only with the direction of the source.
-    node.ignore(Unused::Native, &["_decreaseForceLevelWhenNotInDirection"]);
-    let force = node.judge(|f| force(f, site.board));
-    forces?;
-    Ok(Node::Knockback(force?))
+#[derive(Debug)]
+struct Knockback {
+    source: ActionTargetType,
+    target: ActionTargetType,
 }
 
-/// ModifyCost 31D48D8. It reads the entry as an int (4352884).
-pub(in crate::parts) fn modify_cost(
+pub(in crate::parts) fn knockback(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
-) -> Result<Node> {
-    let admitted = site.event == BuffEvent::TargetKilled;
-    admit(node, admitted, "require ON_TARGET_KILLED");
-    require(node, wants! { "_sourceType": "\"BUFF_OWNER\"" });
+) -> Result<Box<dyn ActionNode>> {
+    let forces = site.t.check_forces(site.user.log);
+    let (source, target) = (target(node, "_source"), target(node, "_target"));
+    require(node, Enemies, wants! { "_useSourceDirection": "false" });
+    // Only with the direction of the source.
+    node.ignore(Unused::Native, &["_decreaseForceLevelWhenNotInDirection"]);
+    forces?;
+    Ok(Box::new(Knockback {
+        source: source?,
+        target: target?,
+    }))
+}
+
+impl ActionNode for Knockback {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let source = battle.action_target(snapshot, self.source);
+        // Only an enemy moves (327A51C).
+        let target = battle.action_target(snapshot, self.target);
+        let target = target.filter(|&id| battle.is_enemy(id));
+        let Some((source, target)) = source.zip(target) else {
+            return false;
+        };
+        let force = battle.board(board).int(FORCE).unwrap_or(0);
+        battle.push(source, target, force)
+    }
+}
+
+/// ModifyCost 31D48D8.
+#[derive(Debug)]
+struct ModifyCost {
+    source: ActionTargetType,
+    key: Option<String>,
+}
+
+pub(in crate::parts) fn modify_cost(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
     // Whether the number shows.
     let shows = &["_forceToDisplayNumber", "_forceToDisplayNegativeNumber"];
     node.ignore(Unused::Battle, shows);
-    let key = key(node, "_blackboardKey")?;
-    let cost = site.entry(node, key, 0.)?;
-    if cost != Fp::from(cost.as_int()) {
-        let rule = Nodes("require an integer");
-        return Err(node.reject(&format!("blackboard[{key}]"), rule));
-    }
-    Ok(Node::ModifyCost(cost.as_int()))
+    let (source, key) = (
+        target(node, "_sourceType"),
+        optional_key(node, "_blackboardKey"),
+    );
+    Ok(Box::new(ModifyCost {
+        source: source?,
+        key: key?,
+    }))
 }
 
-/// SwitchMode 31D7184. The start switches to the mode of the board, and the finish back to the default
-/// one. Only that of a buff which an ability gives restarts the state; the finish of one can come as its
-/// unit leaves, which has none any more (2BCEEB4).
+impl ActionNode for ModifyCost {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let source = battle.action_target(snapshot, self.source);
+        let written = self
+            .key
+            .as_ref()
+            .and_then(|key| battle.board(board).int(key));
+        battle.modify_cost(source, written.unwrap_or(0));
+        true
+    }
+}
+
+/// SwitchMode 31D7184.
+#[derive(Debug)]
+struct SwitchMode {
+    target: ActionTargetType,
+    index: i32,
+    from_board: bool,
+    /// `_restoreDefault`, before which the index does not count (31D7300).
+    default: bool,
+    restart: bool,
+}
+
 pub(in crate::parts) fn switch_mode(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
-) -> Result<Node> {
-    let held = matches!(site.comes, Comes::Cast | Comes::Given);
-    let rule = "require the start or the end of a buff that a skill or an ability gives";
-    admit(node, site.edge() && held, rule);
-    require(node, wants! { "_targetType": "\"TARGET\"" });
-    let restart = node.get("_restartFSM");
-    let index = node.get("_modeIndex");
-    if site.event == BuffEvent::BuffFinish {
-        require(node, wants! { "_restoreDefault": "true" });
-        // It restores the default mode.
-        node.ignore(Unused::Native, &["_loadModeFromBlackboard"]);
-        let restart = restart?;
-        restart.check(!restart.bool()?, Nodes("require false"));
-        return Ok(Node::SwitchMode {
-            mode: None,
-            restart: false,
-        });
+) -> Result<Box<dyn ActionNode>> {
+    let target = target(node, "_targetType");
+    let (restart, default) = (node.bool("_restartFSM"), node.bool("_restoreDefault"));
+    let (from_board, index) = (
+        node.bool("_loadModeFromBlackboard"),
+        node.get("_modeIndex")?,
+    );
+    let (restart, default, from_board) = (restart?, default?, from_board?);
+    // Only its own operator has modes that loading has read.
+    if !site.own() {
+        let rule = "require a buff on the operator itself";
+        return Err(node.reject("$type", Abilities(rule)));
     }
-    let wants = wants! {
-        "_restoreDefault": "false",
-        "_loadModeFromBlackboard": "true",
-    };
-    require(node, wants);
-    let (restart, index) = (restart?, index?);
-    let restarts = restart.bool()?;
-    restart.check(!restarts || site.given(), Nodes("require false"));
-    let mode = usize::try_from(site.entry(node, MODE, index.float()?)?.as_int());
-    let mode = mode.map_err(|_| index.reject(Nodes("require the index of a mode")))?;
-    if restarts {
+    if restart {
         site.stays(node, "_restartFSM");
     }
-    if site.comes == Comes::Given {
-        site.t.modes.push((index.path, mode));
+    let own = index.int()?;
+    if !default {
+        let written = site.board.int(MODE).filter(|_| from_board);
+        if let Ok(mode) = usize::try_from(written.unwrap_or(own)) {
+            site.t.modes.push((index.path, mode));
+        }
     }
-    Ok(Node::SwitchMode {
-        mode: Some(mode),
-        restart: restarts,
-    })
+    Ok(Box::new(SwitchMode {
+        target: target?,
+        index: own,
+        from_board,
+        default,
+        restart,
+    }))
+}
+
+impl ActionNode for SwitchMode {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(target) = battle.action_target(snapshot, self.target) else {
+            return false;
+        };
+        let written = || battle.board(board).int(MODE);
+        let index = self
+            .from_board
+            .then(written)
+            .flatten()
+            .unwrap_or(self.index);
+        let mode = if self.default {
+            Some(battle.unit(target).default_mode)
+        } else {
+            usize::try_from(index).ok()
+        };
+        // Unit.SwitchMode does nothing for an index without a mode (2BC7A1C-30).
+        if let Some(mode) = mode.filter(|&mode| battle.unit(target).other_mode(mode).is_some()) {
+            battle.change_mode(target, mode);
+            // One that leaves has no state any more (2BCEEB4).
+            if self.restart && battle.on_field(target) {
+                battle.restart_state(target);
+            }
+        }
+        true
+    }
 }
 
 impl Site<'_, '_> {
@@ -108,90 +197,229 @@ impl Site<'_, '_> {
     }
 }
 
-/// TriggerAbility 3302554. A cast on a target (`_castDirectly` false) needs one that an ability may
-/// refuse, but for an ActiveBuffAbility.
+/// TriggerAbility 3302554.
+#[derive(Debug)]
+struct TriggerAbility {
+    /// The search name, unless the board has one (33027B8).
+    name: Option<String>,
+    /// `_castDirectly`. Without it the cast is one on the owner as its target.
+    directly: bool,
+    /// `_useCastResult`: a cast that is refused counts as a failure.
+    counts: bool,
+    /// `_notInterruptAbilityIfCasting`.
+    waits: bool,
+    /// `_checkCanUseAblityFlag`.
+    asks: bool,
+}
+
 pub(in crate::parts) fn trigger_ability(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
-) -> Result<Node> {
-    let admitted = site.own() && (site.edge() || site.event == BuffEvent::BeforeTrySetHpZero);
-    let rule =
-        "require the start, the end or ON_BEFORE_TRY_SET_HP_ZERO of a buff on the operator itself";
-    admit(node, admitted, rule);
+) -> Result<Box<dyn ActionNode>> {
+    // Those of the operator that is being read are the only ones known by name.
+    if !site.own() {
+        let rule = "require a buff on the operator itself";
+        node.reject("$type", Abilities(rule));
+    }
     let wants = wants! {
         "_ownerType": "\"BUFF_OWNER\"",
         "_targetType": "\"BUFF_OWNER\"",
-        "_checkCanUseAblityFlag": "false",
         "_useFirstActiveAbility": "false",
-        "_useCastResult": "false",
         "_triggerHostAbility": "false",
-        "_notInterruptAbilityIfCasting": "false",
     };
-    require(node, wants);
+    require(node, Abilities, wants);
+    let (counts, waits) = (
+        node.bool("_useCastResult"),
+        node.bool("_notInterruptAbilityIfCasting"),
+    );
+    let asks = node.bool("_checkCanUseAblityFlag");
     let directly = node.get("_castDirectly");
     let own = node.get("_abilityName")?;
-    let name = match site.board.text("ability_name") {
-        Some(name) => Some(name),
-        _ => own.nullable_string()?,
-    };
+    let name = own.nullable_string()?;
+    let asked = site.board.text(NAME).or(name);
     let mut abilities = site.t.own.abilities.as_ref().map_err(|&e| e)?.iter();
-    let named = abilities.find(|own| own.name.is_some() && own.name.as_deref() == name);
+    let named = abilities.find(|own| own.name.is_some() && own.name.as_deref() == asked);
     let rule = Abilities("require the search name of one ability, which a node can cast");
-    let named = named.ok_or_else(|| own.reject(rule));
+    // An empty one casts nothing (33027C4).
+    if named.is_none() && asked.is_some_and(|name| !name.is_empty()) {
+        own.reject(rule);
+    }
     let directly = directly?;
-    let (named, direct) = (named?, directly.bool()?);
-    directly.check(named.buffs || direct, Nodes("require true"));
-    Ok(Node::TriggerAbility {
-        ability: named.ability,
+    let direct = directly.bool()?;
+    let aims = named.is_some_and(|named| !named.buffs) && !direct;
+    let rule = "require true, but for an ActiveBuffAbility";
+    directly.check(!aims, Abilities(rule));
+    Ok(Box::new(TriggerAbility {
+        name: name.map(str::to_owned),
         directly: direct,
-    })
+        counts: counts?,
+        waits: waits?,
+        asks: asks?,
+    }))
+}
+
+const NAME: &str = "ability_name";
+
+impl ActionNode for TriggerAbility {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// CastToTarget 268D79C asks whether the ability is ready (268D9C0) before it cleans up after the
+    /// last cast, CastDirectly 268DC1C does not.
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(owner) = battle.action_target(snapshot, ActionTargetType::BuffOwner) else {
+            return false;
+        };
+        if self.asks && !battle.unit(owner).can_attack() {
+            return false;
+        }
+        let written = battle.board(board).text(NAME);
+        let name = written.or(self.name.as_deref());
+        let named = name.and_then(|name| battle.unit(owner).named(name));
+        let Some(ability) = named else {
+            return false;
+        };
+        if self.waits && battle.unit(owner).abilities[ability.0].cast.is_some() {
+            return false;
+        }
+        let casts = if self.directly {
+            battle.cast_directly(owner, ability, true, None)
+        } else {
+            battle.cast_on_itself(owner, ability)
+        };
+        casts || !self.counts
+    }
 }
 
 /// InterruptCharacterSkill 31D7F24.
+#[derive(Debug)]
+struct InterruptCharacterSkill {
+    from: ActionTargetType,
+}
+
 pub(in crate::parts) fn interrupt_skill(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
-) -> Result<Node> {
-    admit(node, site.given(), GIVEN);
+) -> Result<Box<dyn ActionNode>> {
+    let from = target(node, "_charFrom");
     let wants = wants! {
         "_switchOutFromSkillState": "false",
         "_interruptSkillSelf": "false",
-        "_charFrom": "\"BUFF_OWNER\"",
         "_resetAbilityCooldown": "false",
         "_resetAbilityCooldownIgnoreAffecting": "false",
     };
-    require(node, wants);
+    require(node, Skills, wants);
     site.stays(node, "$type");
-    Ok(Node::InterruptCharacterSkill)
+    Ok(Box::new(InterruptCharacterSkill { from: from? }))
 }
 
-/// OnRallyPointLikeReborn 3341D80.
-pub(in crate::parts) fn reborn(node: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Node> {
-    admit(node, site.given(), GIVEN);
-    require(node, wants! { "_targetType": "\"TARGET\"" });
-    Ok(Node::OnRallyPointLikeReborn)
+impl ActionNode for InterruptCharacterSkill {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = battle.operator(snapshot, self.from) else {
+            return false;
+        };
+        battle.interrupt_skill(id);
+        true
+    }
+}
+
+/// OnRallyPointLikeReborn 3341B7C.
+#[derive(Debug)]
+struct OnRallyPointLikeReborn {
+    target: ActionTargetType,
+}
+
+pub(in crate::parts) fn reborn(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let target = target(node, "_targetType")?;
+    Ok(Box::new(OnRallyPointLikeReborn { target }))
+}
+
+impl ActionNode for OnRallyPointLikeReborn {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = battle.operator(snapshot, self.target) else {
+            return false;
+        };
+        battle.rejoin_auras(id);
+        true
+    }
 }
 
 /// ClearCharacterSp 3330C8C.
-pub(in crate::parts) fn clear_sp(node: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Node> {
-    admit(node, site.given(), GIVEN);
-    let wants = wants! {
-        "_forceFlag": "false",
-        "_charFrom": "\"BUFF_OWNER\"",
-    };
-    require(node, wants);
-    Ok(Node::ClearCharacterSp)
+#[derive(Debug)]
+struct ClearCharacterSp {
+    from: ActionTargetType,
+}
+
+pub(in crate::parts) fn clear_sp(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let from = target(node, "_charFrom");
+    require(node, Skills, wants! { "_forceFlag": "false" });
+    Ok(Box::new(ClearCharacterSp { from: from? }))
+}
+
+impl ActionNode for ClearCharacterSp {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = battle.operator(snapshot, self.from) else {
+            return false;
+        };
+        battle.clear_sp(id);
+        true
+    }
 }
 
 /// SpShowBuff 31C03B4. It has no effect in a battle: it only chooses what the interface shows. Whom it
 /// means still decides whether the nodes after it run.
+#[derive(Debug)]
+struct SpShowBuff {
+    target: ActionTargetType,
+}
+
 pub(in crate::parts) fn sp_show_buff(
     node: &mut Object<'_>,
-    site: &mut Site<'_, '_>,
-) -> Result<Node> {
-    let rule = "require the start or the end of a buff on the operator itself";
-    admit(node, site.own() && site.edge(), rule);
-    require(node, wants! { "_targetType": "\"BUFF_OWNER\"" });
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
     let shows = &[
         "_spShowBuffKey",
         "_isSelf",
@@ -199,5 +427,22 @@ pub(in crate::parts) fn sp_show_buff(
         "_advancedShowType",
     ];
     node.ignore(Unused::Battle, shows);
-    Ok(Node::SpShowBuff)
+    let target = target(node, "_targetType")?;
+    Ok(Box::new(SpShowBuff { target }))
+}
+
+impl ActionNode for SpShowBuff {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        battle.action_target(snapshot, self.target).is_some()
+    }
 }

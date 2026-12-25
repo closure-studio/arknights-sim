@@ -45,6 +45,26 @@ pub(crate) struct HpChange {
     pub cancelled: Option<Cancel>,
 }
 
+impl HpChange {
+    /// Modifier.isCancelled 29CEE7C, which holds for a value of zero as well.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.is_some() || self.change.near(Fp::from(0))
+    }
+    /// Modifier.value, which is positive for damage too.
+    pub fn value(&self) -> Fp {
+        match self.damage {
+            DamageType::Heal => self.change,
+            DamageType::Physical | DamageType::Arts => -self.change,
+        }
+    }
+    pub fn set_value(&mut self, value: Fp) {
+        self.change = match self.damage {
+            DamageType::Heal => value,
+            DamageType::Physical | DamageType::Arts => -value,
+        };
+    }
+}
+
 /// Modifier.NewTrySetHpZero 29D258C: an attempt to leave a unit no HP.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Attempt {
@@ -96,6 +116,22 @@ pub(crate) struct Snapshot {
     pub main_target: Option<InstanceId>,
     pub atk_info: Option<AttackInfo>,
     pub main_buff: Option<BuffId>,
+}
+
+/// ActionTargetType (cs 706245): whom a node means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ActionTargetType {
+    Target,
+    Source,
+    BuffSource,
+    BuffOwner,
+    ModifierTarget,
+    ModifierSource,
+    MainTarget,
+    MainBuffSource,
+    ProjectileSource,
+    ProjectileTraceTarget,
+    AbilityOwner,
 }
 
 impl Snapshot {
@@ -158,6 +194,45 @@ impl BattleController {
         } else {
             self.empty_slot(id);
         }
+    }
+
+    /// Nodes.GetActionTarget 315CB7C. The source of a buff is asked for only now, and can be gone.
+    pub(crate) fn action_target(
+        &self,
+        snapshot: &Snapshot,
+        target: ActionTargetType,
+    ) -> Option<InstanceId> {
+        use ActionTargetType::*;
+        let source = |buff: Option<BuffId>| {
+            let BuffId { target, uid } = buff?;
+            self.any_unit(target)?.buffs.source(uid)?.lock(self)
+        };
+        match target {
+            Target => snapshot.target,
+            Source => snapshot.source,
+            BuffSource => source(snapshot.buff),
+            BuffOwner => Some(snapshot.buff?.target),
+            ModifierTarget => snapshot.modifier.map(|modifier| match modifier {
+                Modification::Hp(hit) => hit.target,
+                Modification::ZeroHp(attempt) => attempt.target,
+            }),
+            ModifierSource => snapshot.hit()?.source,
+            MainTarget => snapshot.main_target,
+            MainBuffSource => source(snapshot.main_buff),
+            ProjectileSource => self.shot_ends(snapshot.projectile?).0.lock(self),
+            ProjectileTraceTarget => self.shot_ends(snapshot.projectile?).1.lock(self),
+            AbilityOwner => Some(snapshot.ability?.owner),
+        }
+    }
+
+    /// [`Self::action_target`] as a Character.
+    pub(crate) fn operator(
+        &self,
+        snapshot: &Snapshot,
+        target: ActionTargetType,
+    ) -> Option<InstanceId> {
+        let id = self.action_target(snapshot, target)?;
+        (!self.is_enemy(id)).then_some(id)
     }
 
     /// Context.TakeSnapshot 2781E24.

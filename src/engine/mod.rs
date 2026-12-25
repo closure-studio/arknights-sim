@@ -1,12 +1,14 @@
+pub(crate) mod action;
 mod battle;
 pub(crate) mod blackboard;
-mod buff_event;
-mod context;
+pub(crate) mod buff_event;
+pub(crate) mod context;
 mod coroutine;
 mod event;
 mod fixed;
 mod frame;
 mod game_mode;
+mod heap;
 mod object;
 mod random;
 mod timer;
@@ -14,6 +16,7 @@ mod tween;
 
 pub use crate::entity::{Attribute, Buff, Enemy, EnemyState, Flag, Modifier, Operation, Panel};
 pub use crate::math::round4;
+pub(crate) use action::BoardRef;
 pub use battle::{
     BattleController, BuffError, BuffId, CostLockReason, Game, GameResult, SchedulerCounts,
     UserTime,

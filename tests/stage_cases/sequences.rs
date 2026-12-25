@@ -313,20 +313,10 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
             "0._conditionNode.$type",
             json!("Nodes+Other, Assembly-CSharp"),
         ),
-        (lethal, "0._conditionNode._targetType", json!("TARGET")),
-        (lethal, "0._conditionNode._loadCurModeBbKey", json!("mode")),
-        (lethal, "0._conditionNode._checkCurModeIndex", json!(-1)),
-        (lethal, "0._succeedNodes", Value::Null),
-        (lethal, "0._succeedNodes.0._updateOverrideMap", json!(false)),
         (
             lethal,
-            "0._failNodes.0._dontConsumeWhenUndeadable",
-            json!(false),
-        ),
-        (
-            lethal,
-            "0._failNodes.1._finishDerivedBuffIfParentFinish",
-            json!(false),
+            "0._conditionNode._targetType",
+            json!("MODIFIER_ORIGINAL_SOURCE"),
         ),
         (lethal, "0._failNodes.1._buff.overrideType", json!("STACK")),
         (lethal, "0._failNodes.1._buff.priority", json!("HIGH")),
@@ -337,26 +327,20 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
         ),
         (lethal, "0._failNodes.2._ownerType", json!("TARGET")),
         (lethal, "0._failNodes.2._castDirectly", json!(false)),
-        (lethal, "0._failNodes.2._checkCanUseAblityFlag", json!(true)),
         (lethal, "0._failNodes.2._useFirstActiveAbility", json!(true)),
-        (lethal, "0._failNodes.2._useCastResult", json!(true)),
-        (begin, "0._targetType", json!("BUFF_OWNER")),
         (begin, "0._retainedBuffsWhenClear", json!([])),
-        (begin, "0._alsoRemoveDurableBuff", json!(true)),
         (begin, "1._switchOutFromSkillState", json!(true)),
         (begin, "1._interruptSkillSelf", json!(true)),
         (begin, "1._resetAbilityCooldown", json!(true)),
         (begin, "1._resetAbilityCooldownIgnoreAffecting", json!(true)),
-        (begin, "2._targetType", json!("BUFF_OWNER")),
         (begin, "3._forceFlag", json!(true)),
-        (end, "2._targetType", json!("BUFF_OWNER")),
-        (end, "2._loadModeFromBlackboard", json!(false)),
+        (end, "2._targetType", json!("MODIFIER_ORIGINAL_SOURCE")),
         (
             (stand_in, "ON_BUFF_START"),
             "0._targetType",
-            json!("TARGET"),
+            json!("MODIFIER_ORIGINAL_SOURCE"),
         ),
-        ((stand_in, "ON_BUFF_FINISH"), "0._abilityName", json!("")),
+        ((stand_in, "ON_BUFF_FINISH"), "0._abilityName", json!("no")),
     ] {
         let steps: Vec<_> = path.split('.').collect();
         let edit = |templates: &mut Value| {
@@ -382,8 +366,8 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
         refused(&edit, &place);
     }
 
-    // A clear in a start that would end the buff itself, there and in a branch, a buff that the start of one
-    // in a group brings, and a node in an event where it has no meaning.
+    // A clear in a start that would end the buff itself, there and in a branch, and a buff that the start of
+    // one in a group brings.
     let place = format!("{}.eventToActions.{}", begin.0, begin.1);
     let clear = |templates: &mut Value| {
         let clear = &mut templates[begin.0]["eventToActions"][begin.1][0];
@@ -406,14 +390,6 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
         templates[begin.0]["eventToActions"][begin.1][3] = create;
     };
     refused(&brings, &format!("{place}[3].$type"));
-    let moved = |templates: &mut Value| {
-        let clear = templates[begin.0]["eventToActions"][begin.1][0].clone();
-        templates[stand_in]["eventToActions"]["ON_BUFF_FINISH"][0] = clear;
-    };
-    refused(
-        &moved,
-        &format!("{stand_in}.eventToActions.ON_BUFF_FINISH[0].$type"),
-    );
 
     // An event that no template knows, and a priority that none has.
     let event = |templates: &mut Value| {
@@ -449,7 +425,9 @@ fn an_area_loads_with_the_scale_of_its_board_only() {
         load(&data, &PREFABS).err()
     };
     let scale = json!([{ "key": "damage_scale", "value": 1.5 }]);
-    assert_eq!(loaded(scale.clone(), &|_| {}), None);
+    for board in [&scale, &json!([])] {
+        assert_eq!(loaded(board.clone(), &|_| {}), None);
+    }
     let refused = |board: &Value, path: &str, value: Value, place: &str| {
         let edit = |node: &mut Value| {
             let steps = path.split('.').filter(|step| !step.is_empty());
@@ -467,7 +445,6 @@ fn an_area_loads_with_the_scale_of_its_board_only() {
         ("_damageType", json!("PHYSICAL")),
         ("_useAbilitySourceSide", json!(false)),
         ("_sourceType", json!("BUFF_OWNER")),
-        ("_targetOptions.targetMotion", json!("ALL")),
         ("_targetOptions.excludedBuffKeys", json!(["key"])),
         ("_excludeTarget", json!(true)),
         ("_rangeId", json!("no-range")),
@@ -477,8 +454,8 @@ fn an_area_loads_with_the_scale_of_its_board_only() {
     ] {
         refused(&scale, path, value, path);
     }
-    let none = "blackboard[damage_scale]";
-    refused(&json!([]), "", Value::Null, none);
+    let motion = "_targetOptions.targetMotion";
+    refused(&scale, motion, json!("ALL"), "_targetOptions");
     let text = json!([
         { "key": "damage_scale", "value": 1.5 },
         { "key": "range", "value": 0.0, "valueStr": "x-1" }

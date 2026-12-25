@@ -1,12 +1,12 @@
 //! Chapters 8 and 10 of P5_BATTLE_FRAMEWORK.md: the context, the walks and the entries of the events.
 use super::buff_tests::{buff, struck, stunning};
 use super::lifecycle::Reason;
-use super::talent_tests::{create, neighbours, passive, uids};
+use super::node_tests::{Act, clear_all, cost, create, damage_scale, evade, give, new, with};
+use super::talent_tests::{neighbours, passive, uids};
 use super::*;
 use crate::engine::{InstanceId, ObjectPtr};
-use crate::entity::{DamageType, Lists, Node, Passive, Receiver};
+use crate::entity::{DamageType, Passive};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
 
 /// What `act` changes the cost by, one change after another. Only nodes do that here.
 fn costs(b: &mut BattleController, act: impl FnOnce(&mut BattleController)) -> Vec<i32> {
@@ -26,16 +26,15 @@ fn hit(b: &mut BattleController, id: InstanceId) {
 
 /// A buff without a group that pays for each of these events.
 fn pays(key: &str, events: &[(BuffEvent, i32)]) -> Passive {
-    let pays = events.iter();
-    let lists: Lists = Arc::new(
-        pays.map(|&(event, cost)| (event, vec![Node::ModifyCost(cost)]))
-            .collect(),
-    );
     Passive {
-        buff: buff(key, &[]),
-        lists,
         group: None,
+        ..with(buff(key, &[]), &paying(events))
     }
+}
+
+fn paying(events: &[(BuffEvent, i32)]) -> Vec<(BuffEvent, Vec<Act>)> {
+    let events = events.iter();
+    events.map(|&(event, by)| (event, vec![cost(by)])).collect()
 }
 
 /// D2: 2749B90 takes the source of the buff itself, who need not be its owner and can be gone.
@@ -58,7 +57,7 @@ fn a_list_runs_with_the_source_of_its_own_buff() {
         ("other", Some(rangers)),
         ("none", None),
     ] {
-        let new = vec![create(&format!("new {key}"))];
+        let new = vec![create(&format!("new_{key}"))];
         b.new_buff(croissant, source, passive(key, BuffEvent::TakeDamage, new));
     }
     let [own, other] = [croissant, rangers].map(|id| b.instance_uid(id));
@@ -72,12 +71,9 @@ fn a_list_runs_with_the_source_of_its_own_buff() {
 #[test]
 fn a_walk_within_an_event_goes_over_the_buffs_of_the_event() {
     let (mut b, croissant, _) = neighbours();
-    let new = pays("new", &[(BuffEvent::BuffFinish, 5)]);
-    let kept: Arc<[String]> = Arc::new(["clears".to_owned()]);
-    let nodes = vec![
-        Node::CreateBuff(Receiver::BuffOwner, new.clone()),
-        Node::ClearAllBuffs(kept),
-    ];
+    let event = BuffEvent::BuffFinish;
+    let created = give("BUFF_OWNER", new("new", event, vec![cost(5)]));
+    let nodes = vec![created, clear_all(&["clears"])];
     b.new_buff(croissant, None, pays("old", &[(BuffEvent::BuffFinish, 3)]));
     let clears = b.new_buff(
         croissant,
@@ -87,7 +83,7 @@ fn a_walk_within_an_event_goes_over_the_buffs_of_the_event() {
     assert_eq!(costs(&mut b, |b| hit(b, croissant)), [3]);
     assert_eq!(uids(&b, croissant), [clears]);
     // Outside an event the same clear ends it.
-    b.new_buff(croissant, None, new);
+    b.new_buff(croissant, None, pays("new", &[(event, 5)]));
     assert_eq!(costs(&mut b, |b| b.clear_but(croissant, &[])), [5]);
 }
 
@@ -208,4 +204,27 @@ fn a_unit_that_is_recycled_within_a_layer_stays_for_plain_references() {
         },
     );
     assert!(b.any_unit(rangers).is_none());
+}
+
+/// 29CEE7C, asked again at 27AA144: a hit that its source has cancelled, or scaled to nothing, is still
+/// heard of by the target, but changes no HP and has nothing after it.
+#[test]
+fn a_hit_that_its_output_has_cancelled_changes_nothing() {
+    use BuffEvent::{AfterOutputDamage, OutputDamage, TakeDamage};
+    let (base, croissant, rangers) = neighbours();
+    let heard = |output: Act| {
+        let mut b = base.clone();
+        b.new_buff(rangers, None, passive("own", OutputDamage, vec![output]));
+        b.new_buff(rangers, None, pays("after", &[(AfterOutputDamage, 1)]));
+        b.new_buff(croissant, None, pays("target", &[(TakeDamage, 10)]));
+        let before = b.unit(croissant).hp;
+        let told = costs(&mut b, |b| {
+            let damage = DamageType::Physical;
+            struck(b, Some(rangers), croissant, Fp::from(100), damage);
+        });
+        (told, b.unit(croissant).hp < before)
+    };
+    assert_eq!(heard(damage_scale(0.5)), (vec![10, 1], true));
+    assert_eq!(heard(damage_scale(0.)), (vec![10], false));
+    assert_eq!(heard(evade("PHYSICAL", 1.)), (vec![10], false));
 }

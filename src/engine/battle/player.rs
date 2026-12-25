@@ -141,17 +141,19 @@ impl BattleController {
     }
 
     /// ModifyCost 26D45A8, of which `source` is the source (26ED2F4).
-    pub(super) fn modify_cost(&mut self, source: InstanceId, delta: i32) {
+    pub(crate) fn modify_cost(&mut self, source: Option<InstanceId>, delta: i32) {
         // get_isPlaying (26D46AC): the frame in which the battle ends goes on without it.
         if self.running_game().result.is_some() {
             return;
         }
-        self.raise(BuffEvent::OutputModifier, source, Layer::default());
+        if let Some(source) = source {
+            self.raise(BuffEvent::OutputModifier, source, Layer::default());
+        }
         // get_isCancelled 29CEE7C, before SetCost (26ED310-31C).
         if delta != 0 {
             self.add_cost(delta);
         }
-        let uid = self.instance_uid(source);
+        let uid = source.map_or(0, |id| self.instance_uid(id));
         self.record(Event::CostMod { uid, delta });
     }
 
@@ -330,7 +332,7 @@ impl BattleController {
             col: c.tile.col,
             direction: c.direction,
         });
-        self.modify_cost(id, -cost);
+        self.modify_cost(Some(id), -cost);
         self.set_card(i, State::Using(id));
         true
     }
@@ -342,7 +344,7 @@ impl BattleController {
         // 2B60750-A8C, at most the cost of the first deployment.
         let refund = (price as f32 * op.refund).floor() as i32;
         let refund = refund.min(op.panel.cost());
-        self.modify_cost(id, refund);
+        self.modify_cost(Some(id), refund);
         self.finish_me(id, Reason::Withdraw);
     }
 

@@ -8,6 +8,7 @@ use crate::trace::{Event, Record};
 use super::context::{Call, Context, Layer};
 use super::coroutine::CoroutineSimulator;
 use super::event::FixedEvents;
+use super::heap::Heap;
 use super::object::ObjectManager;
 use super::random::{Dice, PrdCounter, PrdKey};
 use super::{
@@ -30,6 +31,8 @@ mod frame_tests;
 #[cfg(test)]
 mod heal_tests;
 mod lifecycle;
+#[cfg(test)]
+mod node_tests;
 #[cfg(test)]
 mod parallel_tests;
 mod player;
@@ -172,6 +175,8 @@ pub struct BattleController {
     /// The buffs that have had their finish, each with the frame of it, until they are recycled.
     finished_buffs: Vec<(u32, BuffId)>,
     pub(super) context: Call<Context>,
+    /// The blackboards at run time, which more than one owner can share.
+    pub(super) boards: Heap<super::Blackboard>,
 }
 
 impl BattleController {
@@ -216,6 +221,7 @@ impl BattleController {
             buff_counter: 0,
             finished_buffs: Vec::new(),
             context: Call::default(),
+            boards: Heap::default(),
         }
     }
 
@@ -453,7 +459,7 @@ impl BattleController {
     }
 
     /// [`LegacyRandom::dice`] with `randomImp`. `consumer` names what asks.
-    fn dice(&mut self, probability: f32, consumer: &str) -> bool {
+    pub(crate) fn dice(&mut self, probability: f32, consumer: &str) -> bool {
         let dice = self.random_imp.dice(probability);
         self.record_draw(dice, consumer)
     }

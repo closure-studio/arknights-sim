@@ -573,11 +573,6 @@ fn a_talent_part_that_no_run_executes_is_refused_by_its_field() {
             "rangeId".into(),
         ),
         (
-            format!("{candidate}/blackboard/0/value"),
-            json!(0.99),
-            "blackboard[damage_scale]".into(),
-        ),
-        (
             format!("{candidate}/blackboard/0/key"),
             json!("attack@x"),
             format!("{path} blackboard"),
@@ -626,18 +621,24 @@ fn a_template_of_her_module_that_no_run_executes_is_refused_by_its_field() {
     let attacker = "attacker_trait[e_002]";
     let (calculate, output) = ("ON_CALCULATE_DAMAGE", "ON_OUTPUT_DAMAGE");
     for (template, event, node, field, value) in [
-        (AURA, output, 0, "_filterDamageType", json!(false)),
-        (AURA, output, 0, "_damageMask", json!("PHYSICAL")),
         (AURA, output, 0, "_filterApplyWay", json!(true)),
         (AURA, output, 0, "_filterModifierKey", json!(true)),
-        (AURA, output, 0, "_isOneMinus", json!(true)),
         (AURA, output, 0, "_isStackable", json!(true)),
-        (AURA, output, 0, "_cachedDeltaValueToBBKey", json!("x")),
-        (AURA, output, 0, "_customKey", json!("x")),
-        (attacker, calculate, 0, "_targetType", json!("SOURCE")),
-        (attacker, calculate, 0, "_checkBlockedBySource", json!(true)),
-        (attacker, calculate, 0, "_checkBlockedCount", json!(true)),
-        (attacker, calculate, 1, "_overwriteAtkScale", json!(true)),
+        (
+            attacker,
+            calculate,
+            0,
+            "_targetType",
+            json!("MODIFIER_ORIGINAL_SOURCE"),
+        ),
+        (
+            attacker,
+            calculate,
+            0,
+            "_checkBlockedBySourceToken",
+            json!(true),
+        ),
+        (attacker, calculate, 1, "_filterApplyWay", json!(true)),
     ] {
         let mut cut = FIXTURE.clone();
         cut[TEMPLATES][template]["eventToActions"][event][node][field] = value;

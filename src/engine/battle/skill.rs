@@ -211,7 +211,7 @@ impl BattleController {
 
     /// Nodes.InterruptCharacterSkill 31D7F24 without any of its flags: while the skill has an effect,
     /// its ability loses that at once.
-    pub(super) fn interrupt_skill(&mut self, id: InstanceId) {
+    pub(crate) fn interrupt_skill(&mut self, id: InstanceId) {
         let c = self.character(id);
         let Some(skill) = &c.skill else {
             return;
@@ -223,7 +223,7 @@ impl BattleController {
     }
 
     /// Nodes.ClearCharacterSp 3330C8C, whose modifier has the events of that of [`Self::commit_cast`].
-    pub(super) fn clear_sp(&mut self, id: InstanceId) {
+    pub(crate) fn clear_sp(&mut self, id: InstanceId) {
         self.raise(BuffEvent::BeforeApplyingModifier, id, Layer::default());
         self.raise(BuffEvent::OutputModifier, id, Layer::default());
         if !self.skill(id).is_some_and(Skill::clear) {

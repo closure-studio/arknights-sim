@@ -202,6 +202,7 @@ fn hits(f: &Faults<'_>, buffs: &[HitPrefab], board: &Blackboard) -> Result<Hits>
         let passive = Passive {
             group: Some(buff.group()),
             buff,
+            board: board.clone().into(),
             lists: Lists::default(),
         };
         let hit = HitBuff {
