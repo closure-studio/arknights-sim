@@ -351,7 +351,7 @@ IfElse、IfConditions、Loop、RandomAction、“对范围内每个单位执行�
    - 取回 atkInfo 的 3 个：ON_CALCULATE_DAMAGE、ON_CALCULATE_CACHED_PROJECTILE_DAMAGE、ON_BEING_CALCULATE_DAMAGE。
    - ON_AFTER_OUTPUT_DAMAGE、_HEAL、_ELEMENT_DAMAGE 能读 modifier，但改动丢弃。
 4. 取回发生在每个 Buff 之后：下一个 Buff 看到的是前一个改过的值。
-5. source、target、buff、projectile、tile、mainBuff 存的是带 uid 的指针，对象已回收时取到空；ability 和 mainTarget 是裸引用，单位离场后仍指向旧对象。空栈取值得到空或零，不报错。
+5. source、target、buff、projectile、tile、mainBuff 存的是带 uid 的指针，对象已回收时取到空；ability 和 mainTarget 是裸引用，单位离场后仍指向旧对象；但能力的宿主（ABILITY_OWNER）是向能力现问的带 uid 的指针，宿主回收后取到空（`0x315CD8C`、`0x268845C`）。空栈取值得到空或零，不报错：modifier 和 atkInfo 是值类型，没有设置时是全零的值，读写它们的节点照常执行（`0x2781F7C`、`0x2782024`）。
 
 节点取对象时按 `ActionTargetType`（`GetActionTarget` `0x315CB7C`）：TARGET 0、SOURCE 1、BUFF_SOURCE 2、BUFF_OWNER 3、MODIFIER_TARGET 4、MODIFIER_SOURCE 5、MAIN_TARGET 6、MAINBUFF_SOURCE 7、PROJECTILE_SOURCE 8、PROJECTILE_TRACETARGET 9、ABILITY_OWNER 10、MODIFIER_ORIGINAL_SOURCE 11。对应对象为空或类型超出范围，返回空。来源位置（`GetActionSourcePos` `0x315CFC8`）依次取弹道出发点、modifier 来源、快照来源，都没有则为 (0, 0)。
 
@@ -365,7 +365,7 @@ IfElse、IfConditions、Loop、RandomAction、“对范围内每个单位执行�
 
 原版：`Torappu.Blackboard`，cs 279976。
 
-- 有序列表，每项是（键，单精度浮点，字符串）。字符串为空的算数字项，否则算字符串项。没有整数、布尔和 FP 类型；FP 结果写进去再读出，会丢到单精度。
+- 有序列表，每项是（键，单精度浮点，字符串）。字符串为空的算数字项，否则算字符串项；字符串项的浮点仍在，按前缀只写数值时会用到（`0x43532E4`）。没有整数、布尔和 FP 类型；FP 结果写进去再读出，会丢到单精度。
 - 查找从头线性进行，**不分大小写**，取第一个键和类型都匹配的。取数字时跳过字符串项继续找，取字符串时跳过数字项。
 - 写单个键：先转成小写，替换第一个同名项（连键名一起换），没有则追加（`0x4350E5C`、`0x435129C`）。整表合并时不转大小写（`0x4350A1C`）；目标是空表时原样照搬，重复的键也保留。
 - 取整数是**向下取整**，−0.5 得 −1（`0x4352404`）；布尔是“绝对值大于 1e-5”。
@@ -449,7 +449,7 @@ IfElse、IfConditions、Loop、RandomAction、“对范围内每个单位执行�
 
 其他要写进表的例外：
 
-- 36、45、106 是“别的 Buff 开始了”，新 Buff 作为 mainBuff。不可抵抗的走 36 的入口。可抵抗的走合发入口：36、45 任一有监听者就通过预检，对每个旧 Buff 先发 36，新 Buff 还没结束才发 45。106 另在 32 之后发，与能否抵抗无关。三条路都跳过新 Buff 自己，新 Buff 一结束就停止整个循环。
+- 36、45、106 是“别的 Buff 开始了”，新 Buff 作为 mainBuff。不可抵抗的走 36 的入口。可抵抗的走合发入口：36、45 任一有监听者就通过预检，对每个旧 Buff 只问一次是否已结束或停用，先发 36，新 Buff 还没结束才发 45，所以旧 Buff 在 36 里结束了自己也收到 45（`0x27680D0`–`0x2768100`）。106 另在 32 之后发，与能否抵抗无关。三条路都跳过新 Buff 自己，新 Buff 一结束就停止整个循环。
 - 99 **先写弹道黑板的键，再预检**，所以没有监听者也会写。64 先预检，通过后给每个合格的 Buff 都写一个键，连自己没有 64 动作的也写。
 - 93 把“有没有监听者”返回给调用者。
 
@@ -1513,7 +1513,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 **直接施放**（`0x268DC1C`）和**对位置施放**（`0x268DF44`）：不检查就绪；要求宿主存在（不允许无目标时还要存活）、物体激活。通过后才丢弃旧施放，输入目标置空，位置取能力给的位置（默认是宿主位置）或输入的点，再走第 4、5 步。
 
-**施放开始**：置施放标志、记当前帧 → 清“攻击完成”标志、更新播放速度 → 登记攻击完成、眩晕、冻结、浮空四个监听并通知宿主（S 16）→ 常驻开始回调。动画由派生层播放。
+**施放开始**（`0x268C370`）：置施放标志、记当前帧（所以 16 的监听者看得到“正在施放”；它若结束了这次施放，协程照样启动，`0x268DEEC`）→ 清“攻击完成”标志、更新播放速度 → 登记攻击完成、眩晕、冻结、浮空四个监听并通知宿主（S 16）→ 常驻开始回调。动画由派生层播放。
 
 **施放协程**（`0x26961C4`）是标准施放的主循环：
 
@@ -2703,6 +2703,26 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 技能跨部署保留的次数和黑板 | T10 存在现有的卡片上 | T11 | 卡片在 T11 才重写。要看召唤物是否有效、要改牌组的技能，T11 接通前继续拒绝 |
 | 预置单位 | T11 做建造入口 | T14 | 难度、符文和加载次序在 T14 才有，之前继续拒绝 |
 | 剧情、对话、教程动作 | T13 换动作执行器，现有的放行范围不变 | T14 | 真正执行和发完成通知在 T14 |
+
+**审查 T1–T3 时查实、由后面的任务改的。** 依据是静态分析，审查的输入是人工构造的；做到那个任务时一并实现，并删掉相应的“原版不读”。
+
+| 规则 | RVA | 任务 |
+|---|---|---|
+| 按 uid 查表时，正在执行 ON_BUFF_FINISH 的 Buff 已经查不到；先前取得的引用仍有效。锁定引用和查表是两个服务，现有的 `find` 只是前者 | `0x274E808`–`5C`、`0x2750F54` | T4 |
+| `FinishBuff._decCntIfStack`：为真时只减一层，重置剩余时间，更新层数 | `0x31AF60C`–`634`、`0x27421A4`–`C8` | T4 |
+| `ClearAllBuffs._alsoRemoveDurableBuff`：有保留名单时，为假则留下持久的 Buff，为真才清；名单为空走全清 | `0x31C005C`、`0x275AD7C`–`AEE0`、`0x31C003C` | T4 |
+| 伤害节点的 `_isStackable`：`_isValidStackCnt` 选有效层数或实际层数；普通倍率和“一减”倍率是两个算式 | `0x322C2C4`–`314`、`0x322C474`、`0x322C558` | T4 |
+| Buff 的首次间隔可以不同于周期，不要求先等的第一次更新就到点；`interval`、`trig_cnt`、`first_trigger_interval` 在重置时读黑板 | `0x273F998`–`FA2C`、`0x3E6EC04`–`38` | T4 |
+| 运行中新建的 Buff，剩余时间读当时黑板的 `buff_remaining_time`，与总时长分开 | `0x31B15B4`、`0x273F7F0`–`8A8` | T4 |
+| `disableOverride` 为真也照常算 `priority` 和 `priorityBBKeys`；`onEventPriority` 要看 `overrideOnEventPriority` | `0x273FB00`–`B5C`、`0x2742DE8`–`2F10`、`0x2BEE4AC` | T4 |
+| T 27 的归零尝试，来源是受害者自己，没有目标 | `0x27BD584`、`0x29D26FC` | T5 |
+| modifier 的来源和目标按 uid 核对，对象换了就取到空 | `0x29CF638`、`0x29CF6EC` | T5 |
+| `IfTarget._checkTargetFree` 用公共的 `isTargetFree`：未落位也算，另有 TARGET_FREE、INVISIBLE、TOWER_TARGET_FREE，不只是无敌 | `0x32E4850`、`0x27B5184`–`52E0` | T7 |
+| 选择器的 `_limitTargetNum` 为 0 时不读 `max_target`；`AOEDamage` 只读 `range_id` 这一个字符串项。现有的拒绝过宽 | `0x2AB6D2C`–`DE4`、`0x322ED98` | T7 |
+| `ActiveBuffAbility` 出手只发能力自己的 ON_SPELL_ON，不发 T 18 | `0x303C144`–`3E4` | T8 |
+| 近战命中附带的 Buff 读黑板的 `buff_prob`，每个目标各抽一次；为 0 时伤害照常 | `0x3019D18`、`0x301A6E4`–`808`、`0x2691C60`–`CEC` | T8 |
+| 弹道命中先附 Buff，此时弹道和能力只作为 Buff 数据传入；之后执行动作才压入弹道、能力等五个字段 | `0x29EC340`、`0x29EF124`、`0x29EF4E4`–`5C8` | T8、T9 |
+| 技能的 `talent@` 项数值和字符串各有开关，字符串项的数值也写；读黑板时两个都要留下 | `0x2A78138`–`190`、`0x43532E4`–`F0` | T10 |
 
 **T8 合并前要先解决 `main_06-01`。** 现在空队不装敌人的战斗部件（第 31 条），所以它的空队录像能过。改成照常装配后，加载会停在 `enemy_1037_lunsbr` 缺少攻击片段（T1 一次报全后看到；`enemy_1043_zomsbr`、`enemy_1043_zomsbr_2` 停在同一原因，要一起解决）：只改这一个条件试跑，52 份录像变成 51 份通过。`enemy_1037_lunsbr` 的 `Attack` 其实已经导出，时长 1 秒，`OnAttack` 在 0.4 秒，只是骨骼资源名写作 `lunsabr`。读取时要沿预制体所指的骨骼资源引用查找，不能从资源名反推敌人键，也不必补导出；`zomsbr`、`zomsbr_2` 的资源名同样是另一种拼写（`zomsabr`）。`zomsbr`、`zomsbr_2`、`zomstr`、`zomshd` 的骨架在资源包 `refs/arts/enm_art_4.06afa1.ab` 中，已从设备取回并补导出，`enemies.txt` 所选敌人不再缺骨架；后两个的资源名与敌人键一致，现在已可装配。空队和带干员都要验。不能用空队、关卡名或编一个时长绕过去。
 

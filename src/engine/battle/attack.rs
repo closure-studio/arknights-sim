@@ -233,7 +233,6 @@ impl BattleController {
         if self.unit(id).mode != mode {
             return;
         }
-        self.face_target(id, targets[0]);
         let aim = if self.unit(id).abilities[ability.0].at_event {
             let (_, trigger) = self.unit(id).attack().expect("it is the attack");
             let selector = self.unit(id).triggers[trigger.0].selector.clone();
@@ -242,8 +241,9 @@ impl BattleController {
             let chosen = targets.iter().map(|&target| ObjectPtr::new(self, target));
             Aim::Chosen(chosen.collect())
         };
-        self.raise_ability(BuffEvent::AbilityStart, id, ability);
-        self.start_cast(id, ability, aim, first, None);
+        if !self.start_cast(id, ability, aim, first, None) {
+            return;
+        }
         self.record(Event::Cast {
             uid: self.instance_uid(id),
             target: self.instance_uid(targets[0]),
@@ -276,26 +276,10 @@ impl BattleController {
             _ if self.valid_target(id) => vec![id],
             _ => return false,
         };
-        // If that has ended the unit, its abilities are gone.
-        let stays = self.on_field(id);
-        self.raise_ability(BuffEvent::AbilityStart, id, ability);
-        if stays && !self.on_field(id) {
-            return false;
-        }
-        // CleanupForNextCast 268AEE8.
-        if self.unit(id).abilities[ability.0].cast.is_some() {
-            self.cleanup(id, ability);
-        }
-        if let Attack::Mark { .. } = self.unit(id).abilities[ability.0].attack {
-            // `_faceToDefault`, although it plays nothing (306B374-7C, 306B614-30).
-            let (c, mut tweens) = self.character_and_tweens(id);
-            c.face_deployment(&mut tweens);
-        }
         let targets = targets.into_iter();
         let targets = targets.map(|target| ObjectPtr::new(self, target));
         let aim = Aim::Chosen(targets.collect());
-        self.start_cast(id, ability, aim, first, by);
-        true
+        self.start_cast(id, ability, aim, first, by)
     }
     /// AbilityStandard.CastToTarget 268D79C on the unit itself: only an ability that is ready takes it.
     pub(crate) fn cast_on_itself(&mut self, id: InstanceId, ability: AbilityId) -> bool {
@@ -338,22 +322,10 @@ impl BattleController {
         if left == 0 {
             return false;
         }
-        // As that of each child.
-        self.raise_ability(BuffEvent::AbilityStart, id, ability);
-        if stays && !self.on_field(id) {
+        if !self.start_casting(id, ability, first, by, left) {
             return false;
         }
-        let frame = self.fixed_frame_cnt();
         let abilities = &mut self.unit_mut(id).abilities;
-        let group = &mut abilities[ability.0];
-        group.cast = Some(Cast {
-            routine: None,
-            first,
-            frame,
-            duration: group.playback.duration,
-            by,
-            left,
-        });
         // ResetCooldown, that of a sequence with `_alsoResetSubAbilityCooldown` (3069DE4).
         let renewed = match kind {
             Grouping::Sequence { .. } => &*children,
@@ -390,7 +362,7 @@ impl BattleController {
         }
         cast.left -= 1;
         let next = children.get(children.len() - cast.left).copied();
-        let first = cast.first;
+        let first = a.first;
         let reason = match next {
             Some(next) if self.cast_directly(id, next, first, Some(group)) => return,
             Some(_) => End::Owner,
@@ -400,21 +372,89 @@ impl BattleController {
             self.end_cast(id, group, reason);
         }
     }
-    /// AbilityStandard.DoCast 26961C4. The one that `by` names hears of its end.
+    /// Ability.StartCastingInternal 268C370: the ability is casting before the buffs of its owner hear of
+    /// it (2692AD0), so a node there finds it so. Returns whether the unit is still there; if not, its
+    /// abilities are gone.
+    fn start_casting(
+        &mut self,
+        id: InstanceId,
+        ability: AbilityId,
+        first: bool,
+        by: Option<AbilityId>,
+        left: usize,
+    ) -> bool {
+        let stays = self.on_field(id);
+        let frame = self.fixed_frame_cnt();
+        let a = &mut self.unit_mut(id).abilities[ability.0];
+        a.first = first;
+        a.cast = Some(Cast {
+            frame,
+            duration: a.playback.duration,
+            by,
+            left,
+        });
+        self.raise_ability(BuffEvent::AbilityStart, id, ability);
+        !stays || self.on_field(id)
+    }
+    /// The common end of CastToTarget 268D79C and CastDirectly 268DC1C, once the targets are known. The
+    /// one that `by` names hears of its end. Returns whether the unit is still there.
     pub(super) fn start_cast(
         &mut self,
         id: InstanceId,
         ability: AbilityId,
-        mut aim: Aim,
+        aim: Aim,
         first: bool,
         by: Option<AbilityId>,
+    ) -> bool {
+        self.cleanup(id, ability);
+        let (targets, input, selector) = match aim {
+            Aim::Chosen(targets) => {
+                let input = targets.first().copied();
+                (targets, input, None)
+            }
+            Aim::AtEvent(selector, input) => (Vec::new(), input, Some(selector)),
+        };
+        let a = &mut self.unit_mut(id).abilities[ability.0];
+        a.targets = targets;
+        a.cooldown.restart();
+        let duration = a.playback.duration;
+        let instant = a.attack.instant();
+        if !self.start_casting(id, ability, first, by, 0) {
+            return false;
+        }
+        // DealWithFaceDirection comes after the event (306B350-7C).
+        if let Attack::Mark { .. } = self.unit(id).abilities[ability.0].attack {
+            // `_faceToDefault`, although it plays nothing (306B614-30).
+            let (c, mut tweens) = self.character_and_tweens(id);
+            c.face_deployment(&mut tweens);
+        } else if let Some(target) = input.and_then(|input| input.lock(self)) {
+            self.face_target(id, target);
+        }
+        let unit = self.unit_mut(id);
+        if let Some(motion) = unit.abilities[ability.0].playback.motion(first) {
+            let front = motion.front;
+            unit.playing = Some(Playing::start(motion));
+            if front {
+                let (c, mut tweens) = self.character_and_tweens(id);
+                c.show_front(&mut tweens);
+            }
+        }
+        self.do_cast(id, ability, (selector, input), (duration, instant));
+        true
+    }
+    /// AbilityStandard._DoCast 26961C4. It runs even if the cast has ended as it started (268DEEC), and
+    /// then finds whom it was cast on gone.
+    fn do_cast(
+        &mut self,
+        id: InstanceId,
+        ability: AbilityId,
+        (selector, input): (Option<Selector>, Option<ObjectPtr>),
+        (duration, instant): (Fp, bool),
     ) {
         let a = &mut self.unit_mut(id).abilities[ability.0];
-        let duration = a.playback.duration;
-        a.cooldown.restart();
         // BuffAfterAffecting.OnEvent hears of the start of the cast (31189C4).
         a.pending = !a.after.is_empty();
-        let instant = a.attack.instant();
+        a.listening = !instant;
         let start = self.fixed_play_time();
         #[derive(Clone, Copy)]
         enum Phase {
@@ -431,6 +471,7 @@ impl BattleController {
                     Step::Child(if instant {
                         wait_for_fixed_seconds_fp(Fp::from(0))
                     } else {
+                        // The event waiter yields before its first predicate check.
                         wait_while_for_fixed_seconds_fp(
                             move |b| b.unit(id).abilities[ability.0].listening,
                             duration,
@@ -440,7 +481,10 @@ impl BattleController {
                 Phase::Spell => {
                     battle.unit_mut(id).abilities[ability.0].listening = false;
                     battle.raise_ability(BuffEvent::BeforeAbilitySpellOn, id, ability);
-                    let lost = !battle.execute_spell(id, ability, &mut aim);
+                    let found = selector
+                        .as_ref()
+                        .is_none_or(|selector| battle.update_targets(id, ability, selector, input));
+                    let lost = !found || !battle.execute_spell(id, ability, input);
                     if battle.unit(id).abilities[ability.0].cast.is_none() {
                         return Step::Done;
                     }
@@ -459,28 +503,8 @@ impl BattleController {
                 }
             }),
         );
-        // The event waiter yields before its first predicate check.
-        let frame = self.fixed_frame_cnt();
-        let unit = self.unit_mut(id);
-        let ability = &mut unit.abilities[ability.0];
-        ability.cast = Some(Cast {
-            routine: Some(routine),
-            first,
-            frame,
-            duration,
-            by,
-            left: 0,
-        });
-        ability.listening = !instant;
-        let Some(motion) = ability.playback.motion(first) else {
-            return;
-        };
-        let front = motion.front;
-        unit.playing = Some(Playing::start(motion));
-        if front {
-            let (c, mut tweens) = self.character_and_tweens(id);
-            c.show_front(&mut tweens);
-        }
+        let a = &mut self.unit_mut(id).abilities[ability.0];
+        a.routines.push(routine);
     }
     /// The buffs of `owner` hear of `event` of its `ability`.
     pub(super) fn raise_ability(
@@ -490,43 +514,67 @@ impl BattleController {
         ability: AbilityId,
     ) {
         let given = Layer {
-            ability: Some(AbilityRef { owner, ability }),
+            ability: Some(self.ability_ref(owner, ability)),
             ..Layer::default()
         };
         self.raise(event, owner, given);
     }
+    fn ability_ref(&self, owner: InstanceId, ability: AbilityId) -> AbilityRef {
+        let owner = ObjectPtr::new(self, owner);
+        AbilityRef { owner, ability }
+    }
     /// AbilityStandard.ExecuteSpell 269225C: all that it brings about finds the ability and its owner in
-    /// the context. If the buffs that hear of it first switch the mode, the ability is detached and its
-    /// targets are gone (268E4A4-CC).
-    fn execute_spell(&mut self, id: InstanceId, ability: AbilityId, aim: &mut Aim) -> bool {
+    /// the context. If the buffs that hear of it first end the cast, its targets are gone.
+    fn execute_spell(
+        &mut self,
+        id: InstanceId,
+        ability: AbilityId,
+        input: Option<ObjectPtr>,
+    ) -> bool {
         let own = ObjectPtr::new(self, id);
-        let input = match aim {
-            Aim::Chosen(targets) => targets.first().copied(),
-            Aim::AtEvent(_, input) => *input,
-        };
-        let input = input.and_then(|input| input.lock(self));
+        let main = input.and_then(|input| input.lock(self));
         self.within(
             |top| {
-                top.ability = Some(AbilityRef { owner: id, ability });
+                top.ability = Some(AbilityRef {
+                    owner: own,
+                    ability,
+                });
                 top.source = Some(own);
             },
             |battle| {
                 battle.within(
-                    |top| top.main_target = input,
+                    |top| top.main_target = main,
                     |battle| battle.raise_ability(BuffEvent::AbilitySpellOn, id, ability),
                 );
-                battle.spell(id, ability, aim, input)
+                battle.spell(id, ability, input)
             },
         )
     }
-    /// What the event of a cast brings about. Returns false if the cast is lost for want of a target.
-    fn spell(
+    /// UpdateTargets 2693B44 for BEFORE_SPELL_START, before the spell (2696368-9C). Returns whether the
+    /// cast goes on.
+    fn update_targets(
         &mut self,
         id: InstanceId,
         ability: AbilityId,
-        aim: &mut Aim,
-        input: Option<InstanceId>,
+        selector: &Selector,
+        input: Option<ObjectPtr>,
     ) -> bool {
+        let mut targets = self.select(id, selector);
+        // It takes the place of the last one (2694688-2694824).
+        let kept = input.and_then(|input| input.lock(self));
+        let kept = kept.filter(|&kept| self.valid_target(kept));
+        if let Some(kept) = kept.filter(|kept| !targets.contains(kept)) {
+            targets.pop();
+            targets.push(kept);
+        }
+        let targets = targets.into_iter();
+        let targets: Vec<_> = targets.map(|t| ObjectPtr::new(self, t)).collect();
+        let found = !targets.is_empty() || input.is_none();
+        self.unit_mut(id).abilities[ability.0].targets = targets;
+        found
+    }
+    /// What the event of a cast brings about. Returns false if the cast is lost for want of a target.
+    fn spell(&mut self, id: InstanceId, ability: AbilityId, input: Option<ObjectPtr>) -> bool {
         // ActiveBuffAbility.DoOnSpellStart 303C144, which ends with the timer (303C3D0).
         if let Attack::Buffs { buffs, .. } = &self.unit(id).abilities[ability.0].attack {
             let buffs = buffs.clone();
@@ -537,28 +585,14 @@ impl BattleController {
             a.cooldown.restart();
             return true;
         }
-        let (targets, needed) = match aim {
-            Aim::Chosen(targets) => {
-                let attack = &self.unit(id).abilities[ability.0].attack;
-                let needed = !matches!(attack, Attack::Mark { .. });
-                (std::mem::take(targets), needed)
-            }
-            // 2696368-9C, before the spell.
-            Aim::AtEvent(selector, input) => {
-                let mut targets = self.select(id, selector);
-                // It takes the place of the last one (2694688-2694824).
-                let kept = input.and_then(|input| input.lock(self));
-                let kept = kept.filter(|&kept| self.valid_target(kept));
-                if let Some(kept) = kept.filter(|kept| !targets.contains(kept)) {
-                    targets.pop();
-                    targets.push(kept);
-                }
-                let targets = targets.into_iter();
-                let targets = targets.map(|target| ObjectPtr::new(self, target));
-                (targets.collect(), input.is_some())
-            }
-        };
-        if !self.reach(id, ability, &targets, input) && needed {
+        // One that was cast on no one goes on without any (`_allowNoTarget`), and so does a mark.
+        let mark = matches!(
+            self.unit(id).abilities[ability.0].attack,
+            Attack::Mark { .. }
+        );
+        let needed = input.is_some() && !mark;
+        let input = input.and_then(|input| input.lock(self));
+        if !self.reach(id, ability, input) && needed {
             return false;
         }
         // OnOutputAttackOrHeal 2695440, for the first spell of a cast (2692534-90), if the ability deals
@@ -572,30 +606,25 @@ impl BattleController {
     }
     /// AbilityStandard.DoCastOnTargets 2693824: one after another, each judged when its turn comes,
     /// wherever it is by then, until the cast has ended. Returns whether there was one.
-    fn reach(
-        &mut self,
-        id: InstanceId,
-        ability: AbilityId,
-        targets: &[ObjectPtr],
-        input: Option<InstanceId>,
-    ) -> bool {
+    fn reach(&mut self, id: InstanceId, ability: AbilityId, input: Option<InstanceId>) -> bool {
         let own = ObjectPtr::new(self, id);
         let mut reached = false;
-        for &aimed in targets {
+        for index in 0.. {
             let Ability {
                 attack,
                 playback,
-                cast,
+                first,
+                targets,
                 ..
             } = &self.unit(id).abilities[ability.0];
-            let Some(cast) = cast else {
+            let Some(&aimed) = targets.get(index) else {
                 break;
             };
             let hit = match attack {
                 Attack::Instant(content) => Some(Hit::Strike(content.clone())),
                 Attack::Mark { buffs, .. } => Some(Hit::Buffs(buffs.clone())),
                 _ => {
-                    let motion = playback.motion(cast.first);
+                    let motion = playback.motion(*first);
                     motion.and_then(|motion| motion.hit.clone())
                 }
             };
@@ -615,11 +644,18 @@ impl BattleController {
             self.within(layer, |battle| battle.strike(id, target, hit));
             if own.lock(self).is_some() {
                 let given = Layer {
-                    ability: Some(AbilityRef { owner: id, ability }),
+                    ability: Some(AbilityRef {
+                        owner: own,
+                        ability,
+                    }),
                     target: Some(aimed),
                     ..Layer::default()
                 };
                 self.raise(BuffEvent::AbilityCastOnTarget, id, given);
+            }
+            // CheckFinished 2693A2C.
+            if self.unit(id).abilities[ability.0].cast.is_none() {
+                break;
             }
         }
         reached
@@ -671,9 +707,7 @@ impl BattleController {
     pub(super) fn drop_casts(&mut self, id: InstanceId) {
         for index in 0..self.unit(id).abilities.len() {
             self.unit_mut(id).abilities[index].pending = false;
-            if self.unit(id).abilities[index].cast.is_some() {
-                self.cleanup(id, AbilityId(index));
-            }
+            self.cleanup(id, AbilityId(index));
         }
     }
     /// Unit.OnSwitchMode 2BCEE24 with `restartFSM`: the state of the operator `id`, which is not SKILL,
@@ -713,10 +747,9 @@ impl BattleController {
             let a = &self.unit(id).abilities[ability.0];
             match (a.cast.is_some(), a.interrupt_on_detach) {
                 (true, true) => self.end_cast(id, ability, End::Owner),
-                (true, false) => {
+                _ => {
                     self.cleanup(id, ability);
                 }
-                (false, _) => {}
             }
         }
         self.detach_talents(id, true);
@@ -732,23 +765,22 @@ impl BattleController {
             c.face(to, true, &mut tweens);
         }
     }
-    /// CleanupForNextCast (268AEE8) stops this ability's sole routine and forgets the cast. By
-    /// itself it leaves the clip playing, and it never removes the listener.
-    fn cleanup(&mut self, id: InstanceId, ability: AbilityId) -> Cast {
-        let cast = self.unit_mut(id).abilities[ability.0].cast.take();
-        let cast = cast.expect("only a running cast ends");
-        if let Some(routine) = cast.routine {
-            assert!(
-                self.stop_battle_coroutine(routine),
-                "active cast must own a live routine"
-            );
+    /// CleanupForNextCast (268AEE8, 268E438) stops what this ability still has to do and forgets the cast
+    /// and whom it was on. By itself it leaves the clip playing, and it never removes the listener.
+    fn cleanup(&mut self, id: InstanceId, ability: AbilityId) -> Option<Cast> {
+        let a = &mut self.unit_mut(id).abilities[ability.0];
+        a.targets.clear();
+        let cast = a.cast.take();
+        for routine in std::mem::take(&mut a.routines) {
+            self.stop_battle_coroutine(routine);
         }
         cast
     }
     /// Ends the running cast of `ability`, then lets the unit's state act on it.
     fn end_cast(&mut self, id: InstanceId, ability: AbilityId, reason: End) {
         // FinishIfNot 268B8A8.
-        let Cast { duration, by, .. } = self.cleanup(id, ability);
+        let cast = self.cleanup(id, ability);
+        let Cast { duration, by, .. } = cast.expect("only a running cast ends");
         let before = self.unit(id).abilities[ability.0]
             .cooldown
             .remaining
@@ -888,12 +920,10 @@ impl BattleController {
     ) {
         let given = Layer {
             target: Some(ObjectPtr::new(self, target)),
-            atk_info: Some(*info),
+            atk_info: *info,
             ..Layer::default()
         };
-        if let Some(changed) = self.raise(event, owner, given).atk_info {
-            *info = changed;
-        }
+        *info = self.raise(event, owner, given).atk_info;
     }
     /// What a change of the HP of `target` by this `amount` does. Returns whether it counts.
     pub(super) fn settle(
@@ -935,7 +965,7 @@ impl BattleController {
             } else {
                 // OnTakeHeal 27C1960: no buff hears of it.
                 let given = Layer {
-                    modifier: Some(Modification::Hp(hit)),
+                    modifier: Modification::Hp(hit),
                     ..Layer::default()
                 };
                 self.emit(UnitEvent::TakeHeal, target, given);
@@ -988,10 +1018,10 @@ impl BattleController {
     /// The buffs of `owner` hear of `event`, which can change `hit`.
     pub(crate) fn raise_hit(&mut self, event: BuffEvent, owner: InstanceId, hit: &mut HpChange) {
         let given = Layer {
-            modifier: Some(Modification::Hp(*hit)),
+            modifier: Modification::Hp(*hit),
             ..Layer::default()
         };
-        if let Some(Modification::Hp(changed)) = self.raise_modifier(event, owner, given) {
+        if let Modification::Hp(changed) = self.raise_modifier(event, owner, given) {
             *hit = changed;
         }
     }
@@ -1004,7 +1034,7 @@ impl BattleController {
         event: BuffEvent,
         owner: InstanceId,
         given: Layer,
-    ) -> Option<Modification> {
+    ) -> Modification {
         let modifier = self.raise(event, owner, given).modifier;
         let (unit, all) = match event {
             BuffEvent::BeforeApplyingModifier => (
@@ -1070,31 +1100,25 @@ impl BattleController {
     /// `hp`. Returns the HP before the write, and the consumer for [`Self::settle_zero`].
     pub(super) fn write_hp(&mut self, id: InstanceId, mut hp: Fp) -> (Fp, Option<BuffId>) {
         let unit = self.unit(id);
-        let change = hp - unit.hp;
-        let mut attempt = Attempt {
-            target: id,
-            change,
-            cancelled: false,
-            delta: Fp::from(0),
-        };
-        let mut consumer = None;
+        let mut attempt = Attempt::new(id, hp - unit.hp);
+        let (mut cancelled, mut consumer) = (false, None);
         if unit.has_hp() && hp.at_most(Fp::from(0)) {
-            attempt.cancelled = change.near(Fp::from(0));
             let given = Layer {
-                modifier: Some(Modification::ZeroHp(attempt)),
+                modifier: Modification::ZeroHp(attempt),
                 ..Layer::default()
             };
             let raised = self.raise(BuffEvent::BeforeTrySetHpZero, id, given);
-            if let Some(Modification::ZeroHp(changed)) = raised.modifier {
+            if let Modification::ZeroHp(changed) = raised.modifier {
                 attempt = changed;
             }
             consumer = raised.consumer;
-            if attempt.cancelled {
+            cancelled = attempt.is_cancelled();
+            if cancelled {
                 hp = self.unit(id).hp + attempt.delta;
             }
         }
         let before = self.unit(id).hp;
-        self.unit_mut(id).set_hp(hp, attempt.cancelled);
+        self.unit_mut(id).set_hp(hp, cancelled);
         (before, consumer)
     }
     /// What it does after the write: it ends a unit whose HP it has set to zero, by the hand of

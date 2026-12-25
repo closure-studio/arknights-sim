@@ -1,9 +1,11 @@
 use super::ability_tests::{SPOT, load};
 use super::buff_tests::stunning;
-use super::node_tests::{if_not, knockback, with};
+use super::node_tests::{if_not, knockback, run_as, with};
 use super::side_tests::{advance_until, events, find, start};
 use super::talent_tests::uids;
 use super::*;
+use crate::engine::action::BUFF;
+use crate::engine::context::Snapshot;
 use crate::engine::{Buff, EnemyState, InstanceId, Panel};
 
 use crate::math::{Vec2, nds, round4};
@@ -144,6 +146,37 @@ fn a_push_without_force_changes_nothing() {
     assert_eq!(b.enemy(id).state(), Some(EnemyState::Combat));
     assert_eq!(b.enemy(id).blocker, Some(spot));
     assert!(b.unit(id).abilities.iter().any(|a| a.cast.is_some()));
+}
+
+/// 327A4D0-5F8: only the target has to be an enemy. An enemy pushes with its own force level from where it
+/// stands, and from its own place it has no direction.
+#[test]
+fn an_enemy_can_push_as_well() {
+    let mut b = start(load("main_00-01", &[]));
+    advance_until(&mut b, |b| b.enemies().count() == 2);
+    let ids: Vec<_> = b.enemies().map(|(id, _)| id).collect();
+    let (id, other) = (ids[0], ids[1]);
+    put(&mut b, id, (5., 3.));
+    put(&mut b, other, (7., 3.));
+    b.unit_mut(id).panel.0[Panel::MASS_LEVEL] = Fp::from(2).raw_value();
+    let from = b.enemy(id).map_position().0;
+    // How far it goes along the row.
+    let pushed = |source, base| {
+        let mut b = b.clone();
+        b.unit_mut(source).panel.0[Panel::BASE_FORCE_LEVEL] = Fp::from(base).raw_value();
+        let mut snapshot = Snapshot {
+            source: Some(source),
+            target: Some(id),
+            ..b.snapshot()
+        };
+        assert!(run_as(&mut b, &[knockback(1)], BUFF, &mut snapshot));
+        assert_eq!(b.enemy(id).state(), Some(EnemyState::Unbalance));
+        let (path, _) = slide(&mut b, id);
+        path.last().map_or(0., |end| round4(end.0 - from))
+    };
+    assert_eq!(pushed(id, 0), 0.);
+    // As far as an operator pushes it from the other side.
+    assert_eq!([pushed(other, 0), pushed(other, 1)], [-0.3737, -1.5623]);
 }
 
 /// The buff of a push is over with its start (274D730): it takes a UID and leaves no row and nothing on
