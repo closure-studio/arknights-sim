@@ -1,5 +1,5 @@
 //! What the data of a buff makes of the board of its source.
-use crate::engine::{Blackboard, BlackboardValue, Fp};
+use crate::engine::{Blackboard, Fp};
 use crate::entity::{Attribute, Modifier, Operation};
 use crate::read::Rule::{Data, Nodes};
 use crate::read::{Faults, Result, every};
@@ -40,13 +40,7 @@ pub(crate) struct Change {
 /// The number under `key`, or `absent` without such an entry.
 pub(crate) fn number(f: &Faults<'_>, board: &Blackboard, key: &str, absent: f32) -> Result<Fp> {
     let field = format!("blackboard[{key}]");
-    let value = match board.get(key) {
-        Some(BlackboardValue::Number(n)) => *n,
-        Some(BlackboardValue::String(_)) => {
-            return Err(f.reject(&field, Data("require a number")));
-        }
-        None => absent,
-    };
+    let value = board.number(key).unwrap_or(absent);
     if value.abs() < 2147483648. {
         Ok(Fp::from_float(value))
     } else {

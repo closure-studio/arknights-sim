@@ -159,7 +159,7 @@ pub(in crate::parts) fn aoe_damage(node: &mut Object<'_>, site: &mut Site<'_, '_
         tiles(site.t.ranges, range).ok_or_else(|| node.reject("_rangeId", rule))
     });
     let scale = key(node, "_damageScale").and_then(|key| {
-        if site.board.get(key).is_none() {
+        if site.board.number(key).is_none() {
             let rule = Nodes("require the scale");
             return Err(node.reject(&format!("blackboard[{key}]"), rule));
         }

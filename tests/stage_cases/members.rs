@@ -390,7 +390,7 @@ fn candidates_of_a_module_stand_in_the_list_of_the_member() {
             .trait_candidate
             .unwrap()
             .board;
-        assert_eq!(board.blackboard.get("prob"), Some(&V::Number(prob)));
+        assert_eq!(board.blackboard.number("prob"), Some(prob));
         assert_eq!(board.source, source);
     }
 }

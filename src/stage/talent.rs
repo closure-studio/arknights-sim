@@ -193,7 +193,7 @@ impl Talents {
             };
             let mut board = Blackboard::default();
             for entry in &talent.received {
-                board.put(entry.key.clone(), entry.value.clone());
+                board.put(&entry.key, entry.value.clone());
             }
             let origin = Origin::new(log, m, file, candidate.board.source.to_string(), &board);
             let talent = (talent.definition.mode, prefab, candidate);
@@ -247,7 +247,7 @@ impl Talents {
             let mut board = origin.board.clone();
             let (template, comes) = match cast.mode {
                 Some(mode) => {
-                    board.put(MODE.into(), BlackboardValue::Number(mode as f32));
+                    board.put(MODE, BlackboardValue::Number(mode as f32));
                     (SWITCH_MODE, Comes::Cast)
                 }
                 None => (EMPTY, Comes::Inert),
@@ -368,7 +368,7 @@ impl Talents {
             }
         }
         // The BlockedToggleChecker takes it for one of its bounds (309C5C4).
-        if !own.blocking.is_empty() && origin.board.get("cnt").is_some() {
+        if !own.blocking.is_empty() && origin.board.has("cnt") {
             origin.reject("blackboard[cnt]", Nodes("require no such entry"));
         }
         let mut read = |prefabs: &[PassivePrefab], comes| {
@@ -485,8 +485,8 @@ fn passives(
         let board = if p.addressed {
             let mut addressed = board.talent(&p.buff.key);
             // Only the lifetime falls back to the whole board (273FC58-273FE7C).
-            if let (None, Some(value)) = (addressed.get(DURATION), board.get(DURATION)) {
-                addressed.put(DURATION.into(), value.clone());
+            if let (None, Some(value)) = (addressed.number(DURATION), board.number(DURATION)) {
+                addressed.put(DURATION, BlackboardValue::Number(value));
             }
             addressed
         } else {
@@ -582,11 +582,11 @@ fn passive(
     let buff = origin.judge(|f| {
         let rule = Nodes("require no such entry");
         let field = format!("blackboard[{REMAINING_TIME}]");
-        f.check(board.get(REMAINING_TIME).is_none(), &field, rule);
+        f.check(board.number(REMAINING_TIME).is_none(), &field, rule);
         let lifetime = match prefab.lifetime {
             Lifetime::Instant => Ok(Some(Fp::from(0))),
             // A heal would give that of its own board (268CBD8-FC, 273F790-7BC), and a skill has one.
-            Lifetime::Limited if board.get(DURATION).is_none() => {
+            Lifetime::Limited if board.number(DURATION).is_none() => {
                 let field = format!("blackboard[{DURATION}]");
                 Err(f.reject(&field, Data("require the lifetime of the buff")))
             }

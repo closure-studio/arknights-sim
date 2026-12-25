@@ -230,7 +230,7 @@ fn new_buff<'a>(
         flags,
     };
     if buff.is_over() {
-        return Err(match site.board.get(DURATION) {
+        return Err(match site.board.number(DURATION) {
             Some(_) => node.reject(&format!("blackboard[{DURATION}]"), Data(LIFETIME)),
             None => {
                 let rule = Data("require INFINITY, or a lifetime");

@@ -121,7 +121,7 @@ impl SkillConfig {
         for key in OVERRIDES {
             let field = format!("blackboard[{key}]");
             let rule = Skills("require no such entry");
-            f.check(board.get(key).is_none(), &field, rule);
+            f.check(!board.has(key), &field, rule);
         }
         let key = skill.prefab_key.as_deref().unwrap_or("null");
         let path = format!("prefab {key}");
@@ -166,7 +166,7 @@ fn read_cast(
                 let rule = Nodes("require none for a mark");
                 let range = skill.range_id.as_deref().is_none_or(str::is_empty);
                 f.check(range, "rangeId", rule);
-                let most = board.get("max_target").is_none();
+                let most = board.number("max_target").is_none();
                 f.check(most, "blackboard[max_target]", rule);
                 beside.mark = Some(rules.clone());
                 beside.hits = hits(f, buffs, board)?;

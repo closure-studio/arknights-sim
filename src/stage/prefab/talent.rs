@@ -574,10 +574,10 @@ fn own_board(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Blackboard> {
             string if number == 0. => BlackboardValue::String(string.into()),
             _ => return Err(broken()),
         };
-        if key.is_empty() || !key.is_ascii() || board.get(key).is_some() {
+        if key.is_empty() || !key.is_ascii() || board.has(key) {
             return Err(f.reject("blackboard", Data("require distinct ASCII keys")));
         }
-        board.put(key.into(), value);
+        board.put(key, value);
     }
     Ok(board)
 }

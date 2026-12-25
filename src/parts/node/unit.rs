@@ -1,6 +1,6 @@
 //! Nodes that act on a unit, its skill or its abilities.
 use super::{Comes, Site, admit, key, require, wants};
-use crate::engine::{BlackboardValue, Fp};
+use crate::engine::Fp;
 use crate::entity::{BuffEvent, Node};
 use crate::parts::buff::force;
 use crate::read::Rule::{Abilities, Nodes};
@@ -130,8 +130,8 @@ pub(in crate::parts) fn trigger_ability(
     require(node, wants);
     let directly = node.get("_castDirectly");
     let own = node.get("_abilityName")?;
-    let name = match site.board.get("ability_name") {
-        Some(BlackboardValue::String(name)) => Some(&**name),
+    let name = match site.board.text("ability_name") {
+        Some(name) => Some(name),
         _ => own.nullable_string()?,
     };
     let mut abilities = site.t.own.abilities.as_ref().map_err(|&e| e)?.iter();

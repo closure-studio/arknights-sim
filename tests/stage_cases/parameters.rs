@@ -128,12 +128,12 @@ fn silverash_reports_parameters_but_does_not_load() {
             ("duration", V::Number(30.)),
         ])
     );
-    assert_eq!(all.get("max_target"), None);
+    assert_eq!(all.number("max_target"), None);
     // The second talent has an empty board, which is not a missing talent.
     assert_eq!(p.talents.len(), 2);
     assert_eq!(p.talents[1].board.blackboard, Blackboard::default());
     let bonus = p.trait_candidate.unwrap().board;
-    assert_eq!(bonus.blackboard.get("atk_scale"), Some(&V::Number(0.8)));
+    assert_eq!(bonus.blackboard.number("atk_scale"), Some(0.8));
     assert_eq!(
         bonus.source,
         Source::Trait {
@@ -152,7 +152,7 @@ fn skill_levels_count_from_one_and_keep_a_null_range() {
             .unwrap()
             .skill
             .unwrap();
-        assert_eq!(skill.board.blackboard.get("atk"), Some(&V::Number(atk)));
+        assert_eq!(skill.board.blackboard.number("atk"), Some(atk));
     }
     let skill = |i| read(&FIXTURE, &silverash(i)).unwrap().skill.unwrap();
     assert_eq!(skill(0).range_id, None);
@@ -176,10 +176,7 @@ fn a_skill_duration_replaces_its_entry_unless_negative() {
 fn equal_keys_of_different_sources_stay_apart() {
     let p = parameters(&MIRROR, &member(SPOT, 1, 55, 0, 7)).unwrap();
     assert_eq!(p.skill.unwrap().duration, 25.);
-    assert_eq!(
-        p.talents[0].board.blackboard.get("duration"),
-        Some(&V::Number(3.))
-    );
+    assert_eq!(p.talents[0].board.blackboard.number("duration"), Some(3.));
 
     let def = |skill| {
         read(&FIXTURE, &silverash(skill))
@@ -188,11 +185,10 @@ fn equal_keys_of_different_sources_stay_apart() {
             .unwrap()
             .board
             .blackboard
-            .get("def")
-            .cloned()
+            .number("def")
     };
-    assert_eq!(def(1), Some(V::Number(1.)));
-    assert_eq!(def(2), Some(V::Number(-0.7)));
+    assert_eq!(def(1), Some(1.));
+    assert_eq!(def(2), Some(-0.7));
 }
 
 #[test]
@@ -216,7 +212,7 @@ fn the_highest_unlocked_candidate_is_selected_whatever_the_table_order() {
             assert_eq!(p.skill, None);
             assert_eq!(p.talents.len(), 1);
             let board = &p.talents[0].board;
-            assert_eq!(board.blackboard.get("prob"), Some(&V::Number(prob)));
+            assert_eq!(board.blackboard.number("prob"), Some(prob));
             assert_eq!(
                 board.source,
                 Source::Talent {
@@ -250,9 +246,9 @@ fn missing_zero_and_string_values_are_distinct() {
     ]);
     let m = member(SPOT, 0, 1, 0, 1);
     let b = read(&cut, &m).unwrap().skill.unwrap().board.blackboard;
-    assert_eq!(b.get("missing"), None);
-    assert_eq!(b.get("ZERO"), Some(&V::Number(0.)));
-    assert_eq!(b.get("empty"), Some(&V::Number(2.)));
+    assert_eq!(b.number("missing"), None);
+    assert_eq!(b.number("ZERO"), Some(0.));
+    assert_eq!(b.number("empty"), Some(2.));
     for (entry, text) in [
         (json!({"key": "a"}), "blackboard[0].value: expected"),
         (
@@ -263,10 +259,6 @@ fn missing_zero_and_string_values_are_distinct() {
             json!({"key": "a\n", "value": 1}),
             "blackboard[0].key: require",
         ),
-        (
-            json!({"key": "a", "value": 1, "valueStr": "x"}),
-            "blackboard[0].value: require",
-        ),
     ] {
         cut[SKILLS]["skchr_spot_1"]["levels"][0]["blackboard"] = json!([entry]);
         let error = read(&cut, &m).unwrap_err();
@@ -275,15 +267,22 @@ fn missing_zero_and_string_values_are_distinct() {
 }
 
 #[test]
-fn keys_that_differ_only_in_case_are_ambiguous_in_one_table_row() {
+fn a_lookup_in_one_table_row_takes_the_first_entry_of_its_name_and_type() {
     let mut cut = FIXTURE.clone();
-    cut[SKILLS]["skchr_spot_1"]["levels"][0]["blackboard"] =
-        json!([{"key": "atk", "value": 1}, {"key": "ATK", "value": 2}]);
-    let error = read(&cut, &member(SPOT, 1, 1, 0, 1)).unwrap_err();
-    assert!(
-        error.contains("skchr_spot_1.levels[0].blackboard[ATK]: require"),
-        "{error}"
+    // Native neither refuses a row like this nor merges it (4351BA0, 4350038).
+    cut[SKILLS]["skchr_spot_1"]["levels"][0]["blackboard"] = json!([
+        {"key": "ATK", "value": 9, "valueStr": "x"},
+        {"key": "atk", "value": 1}, {"key": "ATK", "value": 2},
+    ]);
+    let p = read(&cut, &member(SPOT, 1, 1, 0, 1)).unwrap();
+    let board = p.skill.unwrap().board.blackboard;
+    assert_eq!(
+        (board.number("atk"), board.text("atk")),
+        (Some(1.), Some("x"))
     );
+    // The duration of the skill comes behind them.
+    let keys: Vec<_> = board.entries().iter().map(|(key, _)| &**key).collect();
+    assert_eq!(keys, ["ATK", "atk", "ATK", "duration"]);
 }
 
 #[test]
@@ -433,21 +432,10 @@ fn enemy_layers_append_changed_keys_and_merge_skill_boards() {
     let cleared = p.skills[2].board.as_ref().unwrap();
     assert_eq!(cleared.blackboard, Blackboard::default());
 
-    for (talent, skills, path) in [
-        (
-            json!([{"key": "a", "value": 1}, {"key": "A", "value": 1}]),
-            Value::Null,
-            "enemyData.talentBlackboard[A]",
-        ),
-        (
-            Value::Null,
-            json!([skill("S", 0, Value::Null), skill("s", 0, Value::Null)]),
-            "enemyData.skills[1].prefabKey",
-        ),
-    ] {
-        let error = enemy(json!([layer(0, talent, skills)])).unwrap_err();
-        assert!(error.contains(path) && error.contains("require"), "{error}");
-    }
+    let skills = json!([skill("S", 0, Value::Null), skill("s", 0, Value::Null)]);
+    let error = enemy(json!([layer(0, Value::Null, skills)])).unwrap_err();
+    let path = "enemyData.skills[1].prefabKey";
+    assert!(error.contains(path) && error.contains("require"), "{error}");
 }
 
 #[test]
@@ -461,8 +449,8 @@ fn enemy_levels_apply_up_to_an_existing_level() {
             .find(|s| s.prefab_key == "IceShield")
             .unwrap();
         assert_eq!((shield.priority, shield.cooldown), (2, cooldown));
-        let count = shield.board.as_ref().unwrap().blackboard.get("max_cnt");
-        assert_eq!(count, Some(&V::Number(max)));
+        let count = shield.board.as_ref().unwrap().blackboard.number("max_cnt");
+        assert_eq!(count, Some(max));
     }
     for (key, level) in [
         ("enemy_1505_frstar", 9),

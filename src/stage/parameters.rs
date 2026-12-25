@@ -717,7 +717,7 @@ impl MemberTables {
         // SkillData.InitIfNot (452C530) with the tolerance of MathUtil.GE (99EA770); a negative
         // duration keeps the table's own entry.
         if duration >= -1e-5 {
-            blackboard.put("duration".into(), BlackboardValue::Number(duration));
+            blackboard.put("duration", BlackboardValue::Number(duration));
         }
         Ok(SkillParameters {
             index: m.skill,
