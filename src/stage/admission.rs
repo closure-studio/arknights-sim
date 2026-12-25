@@ -335,6 +335,7 @@ pub(super) fn enemy(h: &Hierarchy<'_>) -> Result<Prefab, Vec<Rejection>> {
             capsule,
             specific_dead: r.unit.specific_dead != 0,
             sideways: r.unit.sideways,
+            fixed: r.unit.fixed != 0,
         }
     });
     let classes: BTreeSet<_> = h.components.values().map(|c| c.name).collect();

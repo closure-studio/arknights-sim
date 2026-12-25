@@ -31,7 +31,7 @@ impl BattleController {
             return;
         }
         if !is_zero(direction) {
-            self.face_enemy(target, (-direction.0, -direction.1), false);
+            self.face_to(target, (-direction.0, -direction.1), false, false);
         }
         let now = self.fixed_play_time();
         self.enemy_mut(target).push(direction, force, now);

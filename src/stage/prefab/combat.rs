@@ -861,7 +861,6 @@ fn facing(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Facing> {
         let flags = &[
             ("_dontSetEnemyFaceByCursorWhenBorn", 0),
             ("_useMoveDirAsFaceDir", 0),
-            ("_isFixedRotation", 0),
         ];
         unit.data.flags(f, Enemies, flags);
     }

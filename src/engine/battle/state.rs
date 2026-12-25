@@ -103,7 +103,7 @@ impl BattleController {
     }
 
     fn enter_character_state(&mut self, id: InstanceId, last: i32) {
-        let (c, mut tweens) = self.character_and_tweens(id);
+        let c = self.character(id);
         match c.state() {
             // 2B70D78.
             Character::BORN => {
@@ -112,18 +112,22 @@ impl BattleController {
                 self.character_mut(id).born_remaining = born;
             }
             // 2B712A4.
-            Character::IDLE => c.face_idle(&mut tweens),
+            Character::IDLE if c.blocked.is_empty() => {
+                // 2B71340, 2B67C44.
+                let to = c.deployment();
+                self.face_to(id, to, false, true);
+            }
             // 2B733B8.
             Character::ATTACK => self.enter_attack(id, last),
             // 2B74160.
             Character::SKILL => self.start_skill(id),
             // 2B74A40. Only the front has the clip, which loading checks.
-            Character::STUN => c.show_front(&mut tweens),
+            Character::STUN => self.show_front(id),
             // 2B7597C, 2B751EC.
             Character::FROZEN | Character::DOZE => self.give_state_flags(id, true),
             // 2B7209C.
             Character::DEAD => {
-                c.face_front(&mut tweens);
+                self.face_front(id);
                 self.release_all(id);
                 let uid = self.instance_uid(id);
                 self.record(Event::Die { uid });
@@ -270,7 +274,7 @@ impl BattleController {
                 if !self.seek(id) {
                     let (stage, enemy) = self.stage_and_enemy(id);
                     if let Some(to) = enemy.move_by_cursor(stage, dt.as_float()) {
-                        self.face_enemy(id, to, false);
+                        self.face_to(id, to, false, false);
                     }
                 }
             }

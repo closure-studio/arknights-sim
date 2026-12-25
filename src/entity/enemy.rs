@@ -124,6 +124,7 @@ impl Enemy {
             ),
         };
         enemy.unit.attributes.flags = Flags::new(&data.immunities);
+        enemy.unit.fixed = prefab.fixed;
         enemy.unit.extend_ep(data.extra_ep);
         enemy
     }

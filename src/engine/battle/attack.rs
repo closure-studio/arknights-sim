@@ -382,8 +382,8 @@ impl BattleController {
         // DealWithFaceDirection comes after the event (306B350-7C).
         if let Attack::Mark { .. } = self.unit(id).abilities[ability.0].attack {
             // `_faceToDefault`, although it plays nothing (306B614-30).
-            let (c, mut tweens) = self.character_and_tweens(id);
-            c.face_deployment(&mut tweens);
+            let to = self.character(id).deployment();
+            self.face_to(id, to, false, false);
         } else if let Some(target) = input.and_then(|input| input.lock(self)) {
             self.face_target(id, target);
         }
@@ -392,8 +392,7 @@ impl BattleController {
             let front = motion.front;
             unit.playing = Some(Playing::start(motion));
             if front {
-                let (c, mut tweens) = self.character_and_tweens(id);
-                c.show_front(&mut tweens);
+                self.show_front(id);
             }
         }
         self.do_cast(id, ability, (selector, input), (duration, instant));
@@ -684,12 +683,7 @@ impl BattleController {
         self.attach_mode_talents(id);
         // The forced FaceTo of the last direction (2BC78BC).
         let to = self.unit(id).face_to;
-        if self.is_enemy(id) {
-            self.face_enemy(id, to, true);
-        } else {
-            let (c, mut tweens) = self.character_and_tweens(id);
-            c.face(to, true, &mut tweens);
-        }
+        self.face_to(id, to, true, false);
     }
     /// CleanupForNextCast (268AEE8, 268E438) stops what this ability still has to do and forgets the cast
     /// and whom it was on. By itself it leaves the clip playing, and it never removes the listener.

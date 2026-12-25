@@ -301,8 +301,8 @@ impl BattleController {
         self.record(Event::Allocate { uid });
         self.init_character(id, i, panel, (tile, direction, ground), false);
         let starts = run.stage.starts_beside(tile.col);
-        let (character, mut tweens) = self.character_and_tweens(id);
-        character.face_born(starts, &mut tweens);
+        let to = self.character(id).born_facing(starts);
+        self.face_to(id, to, true, false);
         self.born(id, |battle, id| {
             battle.unit_mut(id).machine = StateMachine::new(Character::BORN);
             battle.listen_auras(id);

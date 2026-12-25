@@ -333,7 +333,7 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
         // InitFaceTo 2B87800.
         let (stage, enemy) = battle.stage_and_enemy(id);
         let to = enemy.next_direction(stage);
-        battle.face_enemy(id, to, true);
+        battle.face_to(id, to, true, false);
     });
     let scheduler = &mut battle.running_game().scheduler;
     scheduler.wave_enemies.push(id);

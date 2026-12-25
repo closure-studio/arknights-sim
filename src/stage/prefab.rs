@@ -25,6 +25,8 @@ pub(crate) struct Prefab {
     pub(crate) specific_dead: bool,
     /// Whether its body only turns left and right with its graphic (`_bodyDirectionPolicy`).
     pub(crate) sideways: bool,
+    /// `_isFixedRotation`.
+    pub(crate) fixed: bool,
 }
 
 struct Record<T> {
@@ -809,6 +811,7 @@ pub(super) struct Enemy {
     pub specific_exit: u8,
     pub specific_dead: u8,
     pub sideways: bool,
+    pub fixed: u8,
     pub always_check: u8,
     pub spine_height: u8,
     pub height: u32,
@@ -930,6 +933,7 @@ impl<'a> PrefabObject<'a> {
                 specific_exit: d.flag("_useSpecificReachExitAnim")?,
                 specific_dead: d.flag("_useSpecificDeadAnim")?,
                 sideways: d.body_policy()?,
+                fixed: d.flag("_isFixedRotation")?,
                 always_check: d.flag("_alwaysCheckCurrentPoint")?,
                 spine_height: d.flag("_useSpineLikeHeightUpdate")?,
                 height: d.bits("_height")?,

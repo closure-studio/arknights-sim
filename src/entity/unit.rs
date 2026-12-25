@@ -147,6 +147,8 @@ pub(crate) struct Unit {
     pub face_to: Vec2,
     /// Entity.m_direction, that of its body: 0 up, 1 right, 2 down or 3 left.
     pub direction: u8,
+    /// `_isFixedRotation`: only a forced turn turns it.
+    pub fixed: bool,
     /// BObject.isDisappeared.
     pub disappeared: bool,
     turn: Option<(Turn, TweenId)>,
@@ -281,6 +283,16 @@ impl Unit {
     /// Entity.isStunned 27B1394.
     pub fn stunned(&self) -> bool {
         self.has(Flag::Stunned) || self.has(Flag::StunnedNoAmplifyDamage)
+    }
+    /// Entity.canMove 27B17F4.
+    pub fn can_move(&self) -> bool {
+        let held = [
+            Flag::Unmovable,
+            Flag::UnmovablePrivate,
+            Flag::Frozen,
+            Flag::Levitate,
+        ];
+        !self.stunned() && !held.into_iter().any(|flag| self.has(flag))
     }
     /// Entity.isDisarmed 27B1714.
     fn disarmed(&self) -> bool {
@@ -429,6 +441,7 @@ impl Unit {
             unturned: true,
             face_to: Default::default(),
             direction: 0,
+            fixed: false,
             disappeared: false,
             turn: None,
         }
@@ -519,8 +532,7 @@ impl Unit {
     }
     /// SingleSpineAnimator.OnFaceChanged (26B4C28, 26F2E00) compares the direction as given. Every
     /// caller passes a unit vector or one longer than 0.2, so a mostly horizontal one always turns.
-    pub fn face(&mut self, to: Vec2, forced: bool, tweens: &mut UnitTweens) {
-        self.face_to = to;
+    pub fn look(&mut self, to: Vec2, forced: bool, tweens: &mut UnitTweens) {
         if to.0.abs() > 0.05 {
             let left = to.0 < 0.;
             self.switch((left, false), if left { 3 } else { 1 }, forced, tweens);
@@ -725,38 +737,23 @@ impl Character {
             self.unit.has(Flag::Frozen).then_some(Self::FROZEN)
         }
     }
-    /// IDLE turns to the deployment direction unless it blocks (2B71340, 2B67C44).
-    pub fn face_idle(&mut self, tweens: &mut UnitTweens) {
-        if self.blocked.is_empty() {
-            self.look(self.deployment(), false, true, tweens);
-        }
-    }
-    /// The turn of Character.OnBorn (2B698D0-2B699F0): up and down lean to the side of `starts`.
-    /// Without one the graphic stays on the side it was made with.
-    pub fn face_born(&mut self, starts: Option<Ordering>, tweens: &mut UnitTweens) {
-        let (x, y) = self.deployment();
-        let to = match starts {
-            Some(side) if x == 0. => norm((f32::from(side as i8) * 0.5, y)),
-            _ => (x, y),
-        };
-        self.face(to, true, tweens);
-    }
-    /// Entity.FaceToDirection 27B6238 without `force` and `idle`.
-    pub fn face_deployment(&mut self, tweens: &mut UnitTweens) {
-        self.face(self.deployment(), false, tweens);
-    }
-    fn deployment(&self) -> Vec2 {
+    /// The direction of its deployment.
+    pub fn deployment(&self) -> Vec2 {
         [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][usize::from(self.unit.direction)]
     }
-    /// The turn to what a cast looks at, or a `forced` one, which shows at once.
-    pub fn face(&mut self, to: Vec2, forced: bool, tweens: &mut UnitTweens) {
-        self.look(to, forced, false, tweens);
+    /// Where Character.OnBorn turns it (2B698D0-2B699F0): up and down lean to the side of `starts`. Without
+    /// one the graphic stays on the side it was made with.
+    pub fn born_facing(&self, starts: Option<Ordering>) -> Vec2 {
+        let (x, y) = self.deployment();
+        match starts {
+            Some(side) if x == 0. => norm((f32::from(side as i8) * 0.5, y)),
+            _ => (x, y),
+        }
     }
     /// CharacterAnimator.OnFaceChanged (26A5E8C, 26A60F0). A cast that looks sideways keeps the
     /// front or back (26A84B4); an idle or forced turn has the back only for up (26A8564-74,
     /// 26A6188-98).
-    fn look(&mut self, to: Vec2, forced: bool, idle: bool, tweens: &mut UnitTweens) {
-        self.unit.face_to = to;
+    pub fn look(&mut self, to: Vec2, forced: bool, idle: bool, tweens: &mut UnitTweens) {
         let left = match parse_direction(to, 0.) {
             1 => false,
             3 => true,
@@ -771,19 +768,6 @@ impl Character {
             _ => false,
         };
         self.unit.switch((left, back), direction, forced, tweens);
-    }
-
-    /// PlayAnimationInternal 26A62DC-63F4 for an animation that the back does not have, if that
-    /// shows (26A62F4-FC).
-    pub fn show_front(&mut self, tweens: &mut UnitTweens) {
-        if self.unit.pose().back {
-            self.face_front(tweens);
-        }
-    }
-    /// The forced Entity.FaceToFront 27B64AC, which leans to the side it faces (26A4C0C).
-    pub fn face_front(&mut self, tweens: &mut UnitTweens) {
-        let side = if self.unit.left { -0.5 } else { 0.5 };
-        self.face((side, -1.), true, tweens);
     }
 
     pub fn state(&self) -> i32 {

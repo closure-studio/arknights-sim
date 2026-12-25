@@ -179,7 +179,7 @@ impl BattleController {
             let (stage, enemy) = self.stage_and_enemy(id);
             let direction = enemy.next_direction(stage);
             let to = enemy.route_facing(stage, direction);
-            self.face_enemy(id, to, true);
+            self.face_to(id, to, true, false);
         }
         self.emit(UnitEvent::AppearOrDisappear, id, Layer::default());
     }
