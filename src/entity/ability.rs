@@ -1,6 +1,7 @@
-use super::{AbilityBuff, BattleSide, Muzzle};
+use super::{AbilityBuff, Muzzle};
 use crate::engine::{
-    BuffId, CoroutineId, FIXED_DELTA_TIME_FP, Fp, FrameTicker, ObjectPtr, PeriodicTimer, Sort,
+    BuffId, CoroutineId, FIXED_DELTA_TIME_FP, Fp, FrameTicker, ObjectPtr, OptionsData,
+    PeriodicTimer, Sort,
 };
 use crate::math::round_int;
 use std::sync::Arc;
@@ -463,22 +464,6 @@ impl Ability {
     }
 }
 
-/// `_targetSide`, relative to the side of the unit that searches.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum TargetSide {
-    Same,
-    Opposite,
-}
-impl TargetSide {
-    /// ConvertSideType 2BF7634, table 9ED6DB0.
-    pub fn admits(self, source: BattleSide, target: BattleSide) -> bool {
-        match (self, source) {
-            (Self::Same, _) => target == source,
-            (Self::Opposite, BattleSide::Enemy) => target != BattleSide::Enemy,
-            (Self::Opposite, BattleSide::Ally | BattleSide::Neutral) => target == BattleSide::Enemy,
-        }
-    }
-}
 /// `_secondaryFilter` of SecondaryFilterAdvancedSelector: whoever passes it comes before the others,
 /// whatever the order (2B19B58).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -504,9 +489,7 @@ pub(crate) enum Limit {
 pub(crate) struct Rules {
     /// BlockedOrAdvancedSelector takes the blocked list before it searches (2AC5EC0).
     pub blocked_first: bool,
-    pub side: TargetSide,
-    /// `_targetMotion` 1.
-    pub ground_only: bool,
+    pub options: Arc<OptionsData>,
     pub first: Option<Preference>,
     /// `_postFilter`: which target comes first.
     pub sort: &'static Sort,

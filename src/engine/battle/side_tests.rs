@@ -1,10 +1,9 @@
 use super::buff_tests::{buff, flagged};
 use super::node_tests::learn;
+use super::options_tests::asks;
 use super::*;
-use crate::engine::{Attribute, Flag, InstanceId, Operation as Op};
-use crate::entity::{
-    BattleSide, Character, Limit, Preference, Reach, Rules, Selector, TargetSide, TriggerId,
-};
+use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, OptionsData};
+use crate::entity::{BattleSide, Character, Limit, Preference, Reach, Rules, Selector, TriggerId};
 use crate::parts::sorts;
 use crate::stage::level::{Action, ActionKind, Fragment};
 use crate::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData};
@@ -326,8 +325,7 @@ fn circle(radius: f32) -> Selector {
     Selector {
         rules: Rules {
             blocked_first: false,
-            side: TargetSide::Opposite,
-            ground_only: true,
+            options: asks(2, (true, false)),
             first: None,
             sort: sorts(4).unwrap(),
             limit: Limit::Most(1),
@@ -418,7 +416,7 @@ fn a_side_written_mid_battle_keeps_uid_and_order_and_steers_the_next_search() {
 }
 
 /// Two operators, the decoy and the enemy, all present and on the field, with taunt 0.
-fn four() -> (BattleController, [InstanceId; 2], [InstanceId; 2]) {
+pub(super) fn four() -> (BattleController, [InstanceId; 2], [InstanceId; 2]) {
     let run = mixed(BattleSide::Neutral);
     let mut battle = start(run);
     uids(&mut battle);
@@ -443,7 +441,7 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
     let (battle, [operator, other], [decoy, enemy]) = four();
     // ConvertSideType, table 9ED6DB0.
     let mut same = circle(100.);
-    same.rules.side = TargetSide::Same;
+    same.rules.options = asks(1, (true, false));
     // The searching unit is on its own side, but at full HP.
     same.rules.sort = sorts(3).unwrap();
     for (source, opposed) in [
@@ -489,7 +487,7 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
     b.enemy_mut(decoy).ground = false;
     assert_eq!(one(&b, enemy, &circle(100.)), None);
     let mut all = circle(100.);
-    all.rules.ground_only = false;
+    all.rules.options = asks(2, (true, true));
     assert_eq!(one(&b, enemy, &all), Some(decoy));
 
     // Only the class decides whether flyers come first.
@@ -515,7 +513,9 @@ fn a_search_leaves_out_who_is_invincible_and_a_heal_who_is_heal_free() {
     let (battle, [operator, other], [decoy, enemy]) = four();
     let everyone = circle(100.);
     let mut heal = circle(100.);
-    heal.rules.side = TargetSide::Same;
+    let mut options = OptionsData::clone(&heal.rules.options);
+    (options.side, options.purpose) = (1, OptionsData::HEAL);
+    heal.rules.options = Arc::new(options);
     heal.rules.sort = sorts(3).unwrap();
     let with = |flag, on: &[InstanceId]| {
         let mut b = battle.clone();

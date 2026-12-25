@@ -14,6 +14,7 @@ use crate::entity::{
 };
 use crate::parts::NODES;
 use crate::parts::node::Templates;
+use crate::parts::target::options::PROFESSIONS;
 use crate::parts::target::tiles;
 use crate::read::Rule::{self, Abilities, Cards, Data, Levels, Skills};
 use crate::read::{Field, LoadError, Log, Reported, Result, every};
@@ -103,6 +104,8 @@ pub(crate) struct Operator {
     pub refund: f32,
     /// What a global aura asks for.
     pub tags: Vec<String>,
+    /// CharacterData.profession, a ProfessionCategory.
+    pub profession: i32,
     /// Whether it takes one of the `characterLimit` places and needs a free one.
     pub occupies: bool,
     /// The mask of tiles it can be deployed on.
@@ -353,6 +356,10 @@ impl Loader<'_> {
             let rule = "require centurion, charger, corecaster, dollkeeper, duelist, fastshot, fearless, guardian, physician, protector or siegesniper";
             fail("profession", Skills(rule));
         }
+        let profession = PROFESSIONS.iter().find(|(name, _)| *name == row.profession);
+        let profession = profession
+            .map(|&(_, bit)| bit)
+            .ok_or_else(|| fail("profession", Data("require a ProfessionCategory")));
         if m.favor < 0 {
             fail("favor", Data("require nonnegative trust points"));
         }
@@ -444,6 +451,7 @@ impl Loader<'_> {
             class: p.class(&m.character),
             refund: p.refund(&m.character),
             tags: row.tags,
+            profession: profession?,
             occupies,
             buildable,
         })

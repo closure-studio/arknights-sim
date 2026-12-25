@@ -1,5 +1,6 @@
 use super::buff_tests::stunning;
 use super::node_tests::strikes;
+use super::options_tests::asks;
 use super::sequence_tests::{ENDLESS, acts, buffs, gives, plain};
 use super::skill_tests::{alone_on, fill, only, rows, run_to, sp};
 use super::talent_tests::{edited_neighbours, passive};
@@ -7,7 +8,6 @@ use super::*;
 use crate::engine::{InstanceId, TickEvent};
 use crate::entity::{
     AbilityData, AbilityGroup, AbilityId, Attack, Grouping, Limit, Reach, Rules, Selector,
-    TargetSide,
 };
 use crate::parts::sorts;
 use crate::trace::Event;
@@ -250,8 +250,7 @@ fn a_unit_that_leaves_before_its_spells_or_between_them_marks_no_one() {
             let selector = Selector {
                 rules: Rules {
                     blocked_first: false,
-                    side: TargetSide::Same,
-                    ground_only: true,
+                    options: asks(1, (true, false)),
                     first: None,
                     sort: sorts(0).unwrap(),
                     limit: Limit::Most(128),

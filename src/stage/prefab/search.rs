@@ -1,9 +1,11 @@
 use super::combat::{Class, awakes};
 use super::common::short;
 use super::*;
-use crate::entity::{Limit, Preference, Rules, TargetSide};
+use crate::engine::OptionsData;
+use crate::entity::{Limit, Preference, Rules};
 use crate::math::EPS;
 use crate::parts::sorts;
+use crate::parts::target::options::selector_options;
 use crate::read::Rule::Targets;
 
 const ADVANCED: &str = "Torappu.Battle.AdvancedSelector";
@@ -46,8 +48,7 @@ pub(super) fn search(
 }
 
 /// The rules of the selector `path_id`. Only an ability with a selector of its own takes `many`
-/// targets; another one takes the first (2694688). Native lets any ability have any side and order; here a heal needs those of a heal and an
-/// attack those of an attack.
+/// targets; another one takes the first (2694688).
 pub(super) fn rules(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
@@ -72,32 +73,19 @@ pub(super) fn rules(
             "require another kind of sort: only 0, 2, 3, 4, 6, 8, 11, 14 and 27 come before P6";
         f.reject("_postFilter", Targets(rule))
     });
-    let (side, target_side) = match heals {
-        true => (TargetSide::Same, 1),
-        false => (TargetSide::Opposite, 2),
+    let purpose = match heals {
+        true => OptionsData::HEAL,
+        false => OptionsData::DAMAGE,
     };
+    let options = selector_options(&mut Raw(f, d), purpose);
     let flags = &[
-        ("_targetSide", target_side),
-        ("_targetCategory", 1),
-        ("_ignoreTargetFree", 0),
-        ("_onlyIgnoreSomeOfTargetFreeCase", 0),
-        ("_ignoreMotionMode", 0),
         ("_ignoreHitRange", 0),
         ("_forceIgnoreCamouflage", 0),
         ("_sortByTauntAtLast", 0),
-        ("_ignoreAllyTargetFree", 0),
-        ("_ignoreHealFree", 0),
-        ("_needProfessionMask", 0),
-        ("_excludeSomeAbnormalFlags", 0),
-        ("_checkUnitType", 0),
         ("_excludeOwner", 0),
         ("_abilityInputTargetAsSortSource", 0),
     ];
     d.flags(f, Targets, flags);
-    let motion = d.value("_targetMotion");
-    let known = motion.is_some_and(|m| *m == 1 || *m == 3);
-    let rule = Targets("require ground (1) or all (3)");
-    f.check(known, "_targetMotion", rule);
     // No board has an entry with this key (2AB6D48-60): that of a slot is empty, and that of a skill is
     // refused with it.
     let rule = Targets("require max_target");
@@ -137,7 +125,7 @@ pub(super) fn rules(
     };
     let mut first = Ok(None);
     if selector.name == SECONDARY_FILTER {
-        let enemies = character && target_side == 2;
+        let enemies = character && d.is("_targetSide", 2);
         first = match d.value("_secondaryFilter") {
             Some(filter) if *filter == 0 => Ok(Some(Preference::Flyer)),
             Some(filter) if *filter == 1 && enemies => Ok(Some(Preference::Ranged)),
@@ -163,8 +151,7 @@ pub(super) fn rules(
     range(f, h, selector.owner, character);
     Ok(Rules {
         blocked_first,
-        side,
-        ground_only: motion.is_some_and(|m| *m == 1),
+        options: Arc::new(options?),
         first: first?,
         sort: sort?,
         limit: limit?,

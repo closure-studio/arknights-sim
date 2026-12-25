@@ -2,6 +2,7 @@
 use crate::entity::Reach;
 use serde_json::Value;
 
+pub(crate) mod options;
 pub(super) mod sort;
 
 /// The range `id` of the table `ranges`, if it has one with grids.

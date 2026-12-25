@@ -550,6 +550,8 @@ pub(crate) trait Fields {
         names: &[(&str, i32)],
         rule: Rule,
     ) -> Result<Vec<i32>>;
+    /// The bits of an enum of flags, of which a table has the names in a row.
+    fn mask(&mut self, name: &'static str, names: &[(&str, i32)]) -> Result<i32>;
     fn below(&mut self, name: &'static str, read: Reader<'_>) -> Result<()>;
     /// Reads every object of a list.
     fn each(&mut self, name: &'static str, read: Reader<'_>) -> Result<()>;
@@ -557,6 +559,14 @@ pub(crate) trait Fields {
 }
 
 pub(crate) type Reader<'r> = &'r mut dyn FnMut(&mut dyn Fields) -> Result<()>;
+
+pub(crate) const MASK: Rule = Rule::Data("require members of the enum");
+
+/// `bits`, if `names` has each of them.
+pub(crate) fn known_bits(bits: i32, names: &[(&str, i32)]) -> Option<i32> {
+    let known = names.iter().fold(0, |all, (_, one)| all | one);
+    (bits & !known == 0).then_some(bits)
+}
 
 /// A table also has null for an empty list.
 impl Fields for Object<'_> {
@@ -609,6 +619,20 @@ impl Fields for Object<'_> {
             Field { path, ..field }.member(names, rule)
         };
         every(list.items()?.map(member))
+    }
+    fn mask(&mut self, name: &'static str, names: &[(&str, i32)]) -> Result<i32> {
+        let field = self.get(name)?;
+        let Some(text) = field.value.as_str() else {
+            let bits = field.int()?;
+            return known_bits(bits, names).ok_or_else(|| field.reject(MASK));
+        };
+        let bit = |part| names.iter().find(|(known, _)| *known == part);
+        let bits = text
+            .split(", ")
+            .map(|part| bit(part).map(|&(_, bits)| bits));
+        let bits: Option<Vec<_>> = bits.collect();
+        let bits = bits.ok_or_else(|| field.reject(MASK))?;
+        Ok(bits.into_iter().fold(0, |all, one| all | one))
     }
     fn below(&mut self, name: &'static str, read: Reader<'_>) -> Result<()> {
         let mut below = self.get(name)?.object()?;

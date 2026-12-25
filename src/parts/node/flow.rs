@@ -4,10 +4,12 @@ use crate::engine::action::{
     ALL, ActionList, ActionNode, BUFF, BoardRef, ExecuteCondition, NodeRef, SourceType,
 };
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::{BattleController, InstanceId};
-use crate::entity::{Flag, Spared, TargetSide};
+use crate::engine::{BattleController, OptionsData, TargetOptions};
+use crate::entity::{Flag, Spared};
+use crate::parts::target::options::target_options;
 use crate::read::Rule::{Data, Targets};
 use crate::read::{Object, Result, Unused};
+use std::sync::Arc;
 
 /// AlwaysNext 32E2C0C.
 #[derive(Debug)]
@@ -328,12 +330,20 @@ impl ActionNode for CheckBlocked {
     }
 }
 
+/// The `_targetOptions` of a node.
+pub(super) fn options(node: &mut Object<'_>) -> Result<Arc<OptionsData>> {
+    let mut options = node.get("_targetOptions")?.object()?;
+    let read = target_options(&mut options);
+    options.close();
+    read.map(Arc::new)
+}
+
 /// VertifyTarget 32F6DDC.
 #[derive(Debug)]
 struct VerifyTarget {
     source: ActionTargetType,
     target: ActionTargetType,
-    options: TargetOptions,
+    options: Arc<OptionsData>,
 }
 
 pub(in crate::parts) fn verify_target(
@@ -341,7 +351,7 @@ pub(in crate::parts) fn verify_target(
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
     let (source, target) = (target(node, "_source"), target(node, "_target"));
-    let options = TargetOptions::read(node)?;
+    let options = options(node)?;
     Ok(Box::new(VerifyTarget {
         source: source?,
         target: target?,
@@ -363,84 +373,8 @@ impl ActionNode for VerifyTarget {
     ) -> bool {
         let source = battle.action_target(snapshot, self.source);
         let both = source.zip(battle.action_target(snapshot, self.target));
-        both.is_some_and(|(source, target)| self.options.verify(battle, source, target))
-    }
-}
-
-/// The part of TargetOptions (cs 1090240) that a node can ask for.
-#[derive(Debug)]
-pub(super) struct TargetOptions {
-    pub side: TargetSide,
-    /// Whether it takes a unit that walks, and one that flies.
-    pub motion: (bool, bool),
-    /// `enableAdvancedOptions`, without which nothing hides a target (2B255AC).
-    advanced: bool,
-}
-
-impl TargetOptions {
-    pub fn read(node: &mut Object<'_>) -> Result<Self> {
-        let mut options = node.get("_targetOptions")?.object()?;
-        let sides = [("ENEMY", TargetSide::Opposite), ("ALLY", TargetSide::Same)];
-        let rule = Targets("require ENEMY or ALLY");
-        let side = one_of(&mut options, "targetSide", &sides, rule);
-        let motions = [
-            ("ALL", (true, true)),
-            ("WALK_ONLY", (true, false)),
-            ("FLY_ONLY", (false, true)),
-        ];
-        let rule = Targets("require ALL, WALK_ONLY or FLY_ONLY");
-        let motion = one_of(&mut options, "targetMotion", &motions, rule);
-        let advanced = options.bool("enableAdvancedOptions");
-        let wants = wants! {
-            "targetCategory": "\"DEFAULT\"",
-            "ignoreTargetFree": "false",
-            "onlyIgnoreSomeOfTargetFreeCase": "false",
-            "ignoreAllyTargetFree": "false",
-            "ignoreHealFree": "false",
-            "ignoreMotionMode": "false",
-            "ignoreTargetSide": "false",
-            "excludeSomeAbnormalFlags": "false",
-            "containSomeAbnormalFlags": "false",
-            "excludedBuffKeys": "null",
-            "purposeMask": "\"NONE\"",
-            "professionMask": "\"NONE\"",
-            "checkUnitType": "false",
-        };
-        require(&mut options, Targets, wants);
-        // Each only under its flag above (2B256B8, 2B25754, 2B25610).
-        let unused = &[
-            "abnormalFlag",
-            "abnormalCombo",
-            "excludeAbnormalFlag",
-            "containAbnormalFlag",
-            "unitTypeMask",
-        ];
-        options.ignore(Unused::Native, unused);
-        options.close();
-        Ok(Self {
-            side: side?,
-            motion: motion?,
-            advanced: advanced?,
+        both.is_some_and(|(source, target)| {
+            TargetOptions::bind(self.options.clone(), battle, source).verify(battle, target)
         })
-    }
-
-    /// VerifyTarget 2B18F14 after Init for `source`, and _VerifyAdvanced 2B25538.
-    fn verify(&self, battle: &BattleController, source: InstanceId, target: InstanceId) -> bool {
-        let (from, to) = (battle.unit(source).side, battle.unit(target).side);
-        let (walks, flies) = self.motion;
-        let moves = if battle.on_ground(target) {
-            walks
-        } else {
-            flies
-        };
-        // isTargetFree hides it from another side (2B25650-60), isAllyTargetFree from its own.
-        let hidden = || match from == to {
-            true => battle.unit(target).has(Flag::AllyTargetFree),
-            false => {
-                battle.unit(target).is_target_free(Spared::NONE)
-                    || battle.is_motion_target_free(target, Spared::NONE, battle.on_ground(source))
-            }
-        };
-        self.side.admits(from, to) && moves && !(self.advanced && hidden())
     }
 }

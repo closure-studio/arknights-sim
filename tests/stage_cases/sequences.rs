@@ -403,7 +403,6 @@ fn an_area_loads_with_the_scale_of_its_board_only() {
         ("_damageType", json!("PHYSICAL")),
         ("_useAbilitySourceSide", json!(false)),
         ("_sourceType", json!("BUFF_OWNER")),
-        ("_targetOptions.excludedBuffKeys", json!(["key"])),
         ("_excludeTarget", json!(true)),
         ("_rangeId", json!("no-range")),
         ("_useRadius", json!(true)),
@@ -412,8 +411,6 @@ fn an_area_loads_with_the_scale_of_its_board_only() {
     ] {
         refused(&scale, path, value, path);
     }
-    let motion = "_targetOptions.targetMotion";
-    refused(&scale, motion, json!("ALL"), "_targetOptions");
     let text = |key: &str| {
         json!([
             { "key": "damage_scale", "value": 1.5 },

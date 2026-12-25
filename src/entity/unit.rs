@@ -88,6 +88,29 @@ impl BattleSide {
             _ => None,
         }
     }
+
+    /// SideTypes.ALL_SIDE_MASK.
+    pub const ALL: u8 = 7;
+
+    /// Its member of SideType.
+    pub const fn bit(self) -> u8 {
+        1 << self as u8
+    }
+
+    /// ConvertSideType 2BF7634, table 9ED6DB0: the sides that `side`, a SideType, means for one of this side.
+    pub fn convert(self, side: u8) -> u8 {
+        let (ally, enemy) = (Self::Ally.bit(), Self::Enemy.bit());
+        let opposite = match self {
+            Self::Enemy => ally | Self::Neutral.bit(),
+            Self::Ally | Self::Neutral => enemy,
+        };
+        match side {
+            1 => self.bit(),
+            2 => opposite,
+            3 => self.bit() | opposite,
+            _ => Self::ALL,
+        }
+    }
 }
 
 /// What the object of a unit keeps for the next time that it comes from its pool: neither Entity.OnReset

@@ -411,7 +411,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
   | `CheckUnitCurrentMode` | 当前模式的下标等于 `_checkCurModeIndex`，或黑板中 `_loadCurModeBbKey` 所指的值（`0x32F3D04`）。`_modes` 中重复的模式取第一个下标（`0x2BC38C0`） | |
   | `IfTarget` | 目标的移动方式、阵营、存活和是否可选（`0x32E4734`） | `_checkApplyWay` |
   | `CheckBlocked` | 目标被阻挡，或正阻挡着敌人（`isInCombat`，`0x2B7BBE8`、`0x2B5AB7C`），再按字段查是谁和 `min_cnt`、`max_cnt`（`0x32EFBF8`）。在命中生效时判断。采集中的目标都由攻击者自己阻挡，由别人阻挡只有静态依据 | `_checkBlockedBySourceToken` |
-  | `VertifyTarget` | 目标合乎 `_targetOptions`，见「免治疗、免阻挡和无敌」 | 除 `targetSide`、`targetMotion` 和 `enableAdvancedOptions` 以外的选项 |
+  | `VertifyTarget` | 目标合乎 `_targetOptions`，全部选项都读，见「目标资格」 | — |
   | `Evade` | 按 `prob` 取消命中；已被取消的、类型不符的命中和不是命中的修改不抽随机数（`0x31D8CDC`、`0x31D8CFC`） | `_applyWayFilter` 不为 ALL |
   | `AtkScaleUp` | 攻击倍率乘 `_atkScaleKey` 所指的值或 `_defaultValue`，`_overwriteAtkScale` 时换成它，先于防御（`0x32285D8`） | `_filterApplyWay`、`_filterProjectileKey` |
   | `DamageScale` | 见「输出伤害倍率」（`0x322C0B4`） | `_filterApplyWay`、`_filterModifierKey` |
@@ -440,7 +440,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
   | `ModifySp` | 改变目标的 SP（`0x31D6738`）：依次看 `_modifyByRatio`（上限的一份）、`_modifyByRatioBasedOnCurSP`（现有的一份）、`_modifyBySpCost`（技能的花费）和 `_modifyValue`，除花费外黑板中 `_spString` 所指的值优先。目标回复 SP 的方式不在 `_spMask` 中时返回假，敌人和没有技能的干员没有任何方式。`_dontShowSpUI` 只给修正打上标志（`0x31D69EC`） | |
   | `CheckModifierContainsKey` | 正在处理的修正有 `_customKey` 这个键（`0x3279518`） | |
   | `SpShowBuff` | 只影响界面，有目标就为真（`0x31C03B4`；没有别的读者是推断） | |
-  | `AOEDamage` | 以本增益的来源为攻击者，对自己周围 `_rangeId` 范围内的每个地面敌人造成一次法术伤害，倍率取黑板中 `_damageScale` 所指的项，没有则为 1（`0x322E594`、`0x322F464`） | 不在干员自己给自己的增益上；其他选项。黑板有 `range_id` 时也拒绝，它会替换范围（`0x322ED98`）。`_modifierKey` 和黑板的 `modifier_custom_key` 是这次修正的键，供 `CheckModifierContainsKey` 询问（`0x322F34C`、`0x322F360`） |
+  | `AOEDamage` | 以本增益的来源为攻击者，对自己周围 `_rangeId` 范围内每个合乎 `_targetOptions` 的单位造成一次法术伤害，倍率取黑板中 `_damageScale` 所指的项，没有则为 1（`0x322E594`、`0x322F464`） | 不在干员自己给自己的增益上；其他选项。黑板有 `range_id` 时也拒绝，它会替换范围（`0x322ED98`）。`_modifierKey` 和黑板的 `modifier_custom_key` 是这次修正的键，供 `CheckModifierContainsKey` 询问（`0x322F34C`、`0x322F360`） |
   | `Knockback` | 见「推动」。推力为 0 时返回假（`0x327A750`） | `_useSourceDirection` |
   | `InstantKill` | 结束目标，`_killSource` 时结束来源，并返回它是否仍存活（`0x322B0C8`）。依次看：`_noReason` 以原因 7 离场；`_markReachExit` 以原因 1 离场，`_switchState` 时先进入 REACH_EXIT，只有这样才继续往前走（`0x2B93DD0`）；否则自杀（`0x27B9380`），增益和 Undeadable 都救不了（`0x27BD5E4`、`0x27BD8C0`），`_noSource` 时原因是 8 | `_skipReborn`（等 T10）；`_withdrawIfRallyPoint`（等 T11） |
   | `SetDisappear` | 只对敌人（`0x334D858`）：先发 28 或 43，再改标志；消失时进入 DISAPPEAR，出现时强制转向路线（`0x273BBA8`、`0x2B87EFC`）。消失的单位不能被另一方选中、受伤或阻挡，走不动，游标的等待照常计时 | |
@@ -612,14 +612,13 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 规则 | 来源 |
 |---|---|
 | 先取阻挡列表 | 类为 BlockedOrAdvancedSelector（2AC5EC0）。敌人不阻挡任何单位，直接搜索。 |
-| 阵营 | 普攻的 `_targetSide` 须为 2，治疗的须为 1，见「阵营资格」。 |
-| 行动方式 | `_targetMotion` 为 1 只选地面，3 为全部。干员算地面。 |
+| 目标条件 | 选择器的十八个字段与节点的 `_targetOptions` 读成同一组条件（[options.rs](../src/engine/battle/target/options.rs)）：阵营、行动方式、类别、单位类型、不可选中及其例外、对友方不可选中、免治疗、排除的标志和职业。见「目标资格」和「阵营资格」。 |
 | 优先 | 类为 SecondaryFilterAdvancedSelector 时，`_secondaryFilter` 为 0 则飞行目标优先（2B19C08），为 1 则攻击方式 `applyWay` 含远程（位 1）的敌人优先，后者只准入干员的攻击（2B19B58），治疗的选择器按该字段拒绝。为 2 则带 `_filterTag` 标签的敌人优先（2B7F9D0），全文相同才算，`_filterTag` 不能为空，只准入干员的攻击。标签取敌人数据的 `enemyTags`，未定义或为 `null` 则没有标签（2B7FA5C）。先按「顺序」排好，再从头逐个把符合的目标与前面第一个不符合的对调（2B1956C–F0），所以取多个目标时，其余目标的先后会被打乱。 |
 | 顺序 | 普攻的 `_postFilter` 为 4，即仇恨从高到低；干员还可为 6（先飞行，再按仇恨，2B05058）、8（先按当前防御从高到低，再按仇恨，2B04DF8）或 27（先按舍入为整数的重量等级从高到低，再按仇恨，2B08048）。三者的第一项精确比较，仇恨按步长比较，6 为 0.1，8 和 27 为 0.001（85EDA84、2B02188）。干员还可为 0，即先登记的在前（2B03E4C、2B7CBE4）。治疗的须为 3，见「治疗」。 |
 | 数量 | 没有自己 `_selector` 的能力只取一个：`_limitTargetNum` 和 `_maxNum` 都须为 1。有的取 `_maxNum` 个；`_limitTargetNum` 为 0 时取 128 个（2AB6D28–DF4）；`_limitedMaxTargetNumToBlockedCnt` 为 1 时取当前的可阻挡数，至少 1 个，与正在阻挡几个无关（2AC5EC0、2BF911C）。 |
 | 范围 | 选择器同一对象上唯一的范围组件：干员须为 AutoLoadBoxRange，用 `rangeId` 的格子，按部署方向旋转；敌人须为 CircleRange，用 `rangeRadius` 为半径。两者都与目标的圆形碰撞体测试重叠，其余几何条件见下文。 |
 
-近战或远程本身不决定任何一条规则。阵营和顺序在原生中与能力的类无关，这里只准入普攻和治疗各自的一种搭配，其他按字段名拒绝。较早导出的七名干员中，斑点、泡泡、`char_201_moeshd` 和 `char_226_hmau` 的模式 0 是 BlockedOrAdvancedSelector 且只选地面，巡林者是 SecondaryFilterAdvancedSelector，杜林和 `char_210_stward` 是 AdvancedSelector，后两者可选飞行目标。候选是全部已登记的单位，按 UID 顺序；敌人只在 MOVE 且未被阻挡时搜索（2B9DF58）。
+近战或远程本身不决定任何一条规则。目标条件和顺序与能力的类无关；是否排除免治疗的单位看能力的用途（2B25814–2C），不看阵营。较早导出的七名干员中，斑点、泡泡、`char_201_moeshd` 和 `char_226_hmau` 的模式 0 是 BlockedOrAdvancedSelector 且只选地面，巡林者是 SecondaryFilterAdvancedSelector，杜林和 `char_210_stward` 是 AdvancedSelector，后两者可选飞行目标。候选是全部已登记的单位，按 UID 顺序；敌人只在 MOVE 且未被阻挡时搜索（2B9DF58）。
 
 仇恨取原生公式，`weight` 为其相反数，小者优先：
 
@@ -638,10 +637,6 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 | 字段 | 前提 |
 |---|---|
-| `_abnormalFlag`、`_abnormalCombo` | `_ignoreTargetFree` 和 `_onlyIgnoreSomeOfTargetFreeCase`（2B256B0–C4） |
-| `_professionMask` | `_needProfessionMask` |
-| `_excludeAbnormalFlag` | `_excludeSomeAbnormalFlags`（2B25754–70） |
-| `_unitTypeMask` | `_checkUnitType`（2B25610–18） |
 | `_filterTag`、`_buffKey`、`_buffKeyPairs` | `_secondaryFilter`（2B19BE4） |
 
 `_maxTargetKey` 须为 `max_target`：它是黑板键（`0x2AB6D48`），没有黑板含这一项，数量因此取预制体的值，见「数量」。槽位的黑板为空；技能的黑板同时交给选择器（`0x2689A34`），含这一项时拒绝。技能增益的 `durationKey` 只能为空、`duration` 或 `stun`，否则按该字段拒绝。

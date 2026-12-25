@@ -1,10 +1,12 @@
 //! Whom a unit can target (chapters 20 and 21 of P5_BATTLE_FRAMEWORK.md).
 use super::BattleController;
 use crate::engine::{Flag, Fp, InstanceId};
-use crate::entity::{Limit, Preference, Reach, Selector, Spared, TargetSide};
+use crate::entity::{Limit, Preference, Reach, Selector, Spared};
 use crate::math::within;
 
+mod options;
 mod sort;
+pub(crate) use options::{OptionsData, TargetOptions};
 pub(crate) use sort::{Sort, Weights};
 
 impl BattleController {
@@ -30,32 +32,16 @@ impl BattleController {
         if targets.len() == most {
             return targets;
         }
-        let source = self.unit(id).side;
-        // Only a heal has its own side as the target side.
-        let heals = matches!(rules.side, TargetSide::Same);
-        // 2B25648-5C asks isTargetFree of another side only, and isHiddenToAlly 27B5858 lets an operator of
-        // its own be found that is invincible because it sleeps.
-        let hidden = |target: InstanceId| {
-            let unit = self.unit(target);
-            match unit.side == source {
-                true => unit.has(Flag::Invincible) && !unit.has(Flag::Doze),
-                false => {
-                    unit.is_target_free(Spared::NONE)
-                        || self.is_motion_target_free(target, Spared::NONE, self.on_ground(id))
-                }
-            }
-        };
+        let options = TargetOptions::bind(rules.options.clone(), self, id);
         let found = self.tables().all().iter().copied().filter(|&target| {
-            let unit = self.unit(target);
-            rules.side.admits(source, unit.side)
-                && !targets.contains(&target)
+            !targets.contains(&target)
                 && self.alive(target)
-                && !hidden(target)
-                // 2B25728-50.
-                && !(unit.side == source && unit.has(Flag::AllyTargetFree))
-                // 2B25814-2C.
-                && !(heals && unit.has(Flag::HealFree))
-                && (!rules.ground_only || self.on_ground(target))
+                && options.verify(self, target)
+                // SelectorTrigger.Validator 2B49858. isHiddenToAlly 27B5858 leaves out one of its own that
+                // is invincible, unless it only sleeps.
+                && !(self.unit(target).side == self.unit(id).side
+                    && self.unit(target).has(Flag::Invincible)
+                    && !self.unit(target).has(Flag::Doze))
                 && self.reaches(id, &selector.reach, target)
         });
         let mut found: Vec<_> = found.collect();
@@ -88,6 +74,11 @@ impl BattleController {
     /// Whether Entity.changeableMotionMode is WALK, as that of an operator is.
     pub(crate) fn on_ground(&self, id: InstanceId) -> bool {
         !self.is_enemy(id) || self.enemy(id).ground
+    }
+    /// CharacterData.profession of an operator.
+    pub(crate) fn profession(&self, id: InstanceId) -> i32 {
+        let game = self.game().expect("units exist only in a game");
+        game.run.squad[self.character(id).card].profession
     }
     /// SecondaryFilterAdvancedSelector._CheckSecondFilter 2B19B58.
     fn passes(&self, id: InstanceId, first: &Preference) -> bool {

@@ -6,8 +6,8 @@ use crate::parts::buff::{Place, Request};
 use crate::parts::unit::{UNITS, UnitKind};
 use crate::read::Rule::{Abilities, Cards, Data, Enemies};
 use crate::read::{
-    self, Broken, Failure, Faults, Field, Fields, Log, Reader, ReferenceError, ReferenceProblem,
-    Reported, Rule, Topic, Unused, every, shape,
+    self, Broken, Failure, Faults, Field, Fields, Log, MASK, Reader, ReferenceError,
+    ReferenceProblem, Reported, Rule, Topic, Unused, every, known_bits, shape,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -793,6 +793,10 @@ impl Fields for Raw<'_> {
         let all = numbers.iter().all(|&number| known(number));
         all.then_some(numbers)
             .ok_or_else(|| self.0.reject(name, rule))
+    }
+    fn mask(&mut self, name: &'static str, names: &[(&str, i32)]) -> Checked<i32> {
+        let bits = known_bits(self.whole(name)?, names);
+        bits.ok_or_else(|| self.0.reject(name, MASK))
     }
     fn below(&mut self, name: &'static str, read: Reader<'_>) -> Checked<()> {
         let missing = |_| self.0.reject(name, Data("require an object"));

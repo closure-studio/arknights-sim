@@ -1,5 +1,5 @@
 //! Nodes that change a hit or a heal, or make one.
-use super::flow::TargetOptions;
+use super::flow::options;
 use super::{Site, key, one_of, optional_key, require, target, wants, written_key};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
@@ -7,7 +7,7 @@ use crate::engine::{
     BattleController, BlackboardValue, BuffEvent, BuffId, CancelReason, Fp, Modifier, ObjectPtr,
     TargetType,
 };
-use crate::entity::{Base, Content, DamageType, Flag, Limit, Rules, Selector, TargetSide};
+use crate::entity::{Base, Content, DamageType, Flag, Limit, Rules, Selector};
 use crate::parts::sorts;
 use crate::parts::target::tiles;
 use crate::read::Rule::{Abilities, Data, Projectiles, Targets};
@@ -652,8 +652,7 @@ impl ActionNode for ModifySp {
     }
 }
 
-/// AOEDamage 322E594: a hit of the operator on every enemy on the ground in the box around itself
-/// (322EE34).
+/// AOEDamage 322E594: a hit of the operator on everyone in the box around itself (322EE34).
 #[derive(Debug)]
 struct AoeDamage {
     selector: Selector,
@@ -703,14 +702,7 @@ pub(in crate::parts) fn aoe_damage(
         "_hitEffectUseSourceFaceTo",
     ];
     node.ignore(Unused::Battle, effects);
-    let options = TargetOptions::read(node).and_then(|options| {
-        let known = matches!(options.side, TargetSide::Opposite) && options.motion == (true, false);
-        let rule = Targets("require ENEMY and WALK_ONLY");
-        node.judge(|f| {
-            f.check(known, "_targetOptions", rule);
-            Ok(())
-        })
-    });
+    let options = options(node);
     let reach = key(node, "_rangeId").and_then(|range| {
         let rule = Data("require a range with grids");
         tiles(site.t.ranges, range).ok_or_else(|| node.reject("_rangeId", rule))
@@ -721,11 +713,9 @@ pub(in crate::parts) fn aoe_damage(
     if site.board.text("range_id").is_some() {
         node.reject("blackboard[range_id]", Targets("require none"));
     }
-    options?;
     let rules = Rules {
         blocked_first: false,
-        side: TargetSide::Opposite,
-        ground_only: true,
+        options: options?,
         first: None,
         sort: sorts(0).expect("ALL is a kind"),
         limit: Limit::Most(128),
