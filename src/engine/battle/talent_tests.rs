@@ -184,7 +184,8 @@ pub(super) fn uids(b: &BattleController, id: InstanceId) -> Vec<u32> {
 /// Those that last and have this key.
 pub(super) fn keyed(b: &BattleController, id: InstanceId, key: &str) -> Vec<u32> {
     let mut uids = uids(b, id);
-    uids.retain(|&uid| b.unit(id).buffs.keyed(uid, key));
+    let buffs = &b.unit(id).buffs;
+    uids.retain(|&uid| !buffs.is_finished(uid) && buffs.data(uid).unwrap().key == key);
     uids
 }
 

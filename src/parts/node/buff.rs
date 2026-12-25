@@ -47,7 +47,7 @@ impl ActionNode for FinishBuff {
             return false;
         };
         if self.unstacks {
-            battle.unstack_buff(own, false, self.updates);
+            battle.unstack_buff(own, 1, false, self.updates);
         } else {
             battle.mark_finish(own, self.updates);
         }

@@ -488,11 +488,6 @@ impl Buffs {
             buff.running.0.pop();
         }
     }
-    /// Whether this one has not ended and has this key.
-    pub fn keyed(&self, uid: u32, key: &str) -> bool {
-        let keyed = |buff: &BuffState| !buff.is_finished() && buff.data.key == key;
-        self.objects.get(&uid).is_some_and(keyed)
-    }
     /// The one after the first `at` that are derived from this one.
     pub fn derived(&self, parent: u32, at: usize) -> Option<BuffId> {
         self.objects.get(&parent)?.derived.get(at).copied()
@@ -829,14 +824,15 @@ impl Buffs {
             buff.existing = buff.existing + dt;
         }
     }
-    /// Buff.DecStackCntOrMarkFinish 27420BC: takes one off its stack, or all of it if its time is `over`
-    /// and its data say so. Returns whether any is left, for another lifetime.
-    pub fn unstack(&mut self, uid: u32, over: bool) -> bool {
+    /// Buff.DecStackCntOrMarkFinish 27420BC: takes `count` off its stack, or all of it if its time is
+    /// `over` and its data say so. Returns whether any is left, for another lifetime.
+    pub fn unstack(&mut self, uid: u32, count: i32, over: bool) -> bool {
         let Some(buff) = self.objects.get_mut(&uid) else {
             return false;
         };
         let all = over && buff.data.empties;
-        buff.stack = if all { 0 } else { (buff.stack - 1).max(0) };
+        let stack = if all { 0 } else { buff.stack };
+        buff.stack = stack.wrapping_sub(count).max(0);
         let left = buff.stack > 0;
         buff.remaining = if left { buff.lifetime } else { Fp::from(0) };
         left

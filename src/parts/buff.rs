@@ -48,6 +48,17 @@ const ABNORMAL_FLAG: &[(&str, i32)] = &[
     ("FORCE_DISARMED", 18),
     ("STUNNED_NO_AMPLIFY_DAMAGE", 19),
 ];
+/// The flags of a unit that a buff can give, by their names there.
+pub(crate) const FLAG_NAMES: [(&str, Flag); 8] = [
+    ("STUNNED", Flag::Stunned),
+    ("SP_RECOVER_STOPPED", Flag::SpRecoverStopped),
+    ("BLOCK_FREE", Flag::BlockFree),
+    ("INVINCIBLE", Flag::Invincible),
+    ("UNDEADABLE", Flag::Undeadable),
+    ("HEAL_FREE", Flag::HealFree),
+    ("ALLY_TARGET_FREE", Flag::AllyTargetFree),
+    ("FORCE_DISARMED", Flag::ForceDisarmed),
+];
 /// Those of AbnormalCombo.
 const ABNORMAL_COMBO: &[(&str, i32)] = &[("SLEEPING", 0)];
 const LIFE_TYPE: &[(&str, i32)] = &[("IMMEDIATELY", 0), ("LIMITED", 1), ("INFINITY", 2)];

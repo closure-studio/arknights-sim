@@ -1,0 +1,333 @@
+//! Nodes that end the buffs of a unit by their key, their source or what they do.
+use super::{BuffKey, Site, one_of, optional_key, require, target, wants};
+use crate::engine::BattleController;
+use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
+use crate::engine::context::{ActionTargetType, Snapshot};
+use crate::entity::Flag;
+use crate::parts::buff::FLAG_NAMES;
+use crate::read::Rule::{Attributes, Cards};
+use crate::read::{Object, Result, Unused};
+
+/// Which buffs with its key a FinishBuffsById ends, and how.
+#[derive(Debug)]
+enum Takes {
+    /// Without `_decCntIfStack`.
+    Whole,
+    /// `_decCntIfStack`: only so many of the stack of each, `_decCnt` or what the board has under
+    /// `_decCntKey`. The bool is `_updateOverrideMap`.
+    Stacked(i32, Option<String>, bool),
+    /// `_checkBuffSource`: those of this source, and with `_alsoClearNullSource` those whose source is
+    /// gone.
+    Of(ActionTargetType, bool),
+}
+
+/// FinishBuffsById 31AFA40.
+#[derive(Debug)]
+struct FinishBuffsById {
+    target: ActionTargetType,
+    key: BuffKey,
+    takes: Takes,
+    /// `_excludeThisBuff`: not the one that runs the node.
+    spares: bool,
+}
+
+pub(in crate::parts) fn finish_buffs(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let key = BuffKey::read(node, "_buffKey", "_loadFromBlackboard");
+    let aim = target(node, "_targetType");
+    // Only a token and an enemy that another one has summoned have a host (2B618CC, 2B7FF10).
+    require(node, Cards, wants! { "_finishHostBuff": "false" });
+    let (of, stacks) = (node.bool("_checkBuffSource"), node.bool("_decCntIfStack"));
+    let (by_source, by_count) = (
+        ["_sourceType", "_alsoClearNullSource"],
+        ["_decCnt", "_decCntKey", "_updateOverrideMap"],
+    );
+    let mut spares = Ok(false);
+    let takes = if let Ok(true) = of {
+        // 31AFC5C.
+        node.ignore(Unused::Native, &by_count);
+        node.ignore(Unused::Native, &["_excludeThisBuff"]);
+        let [source, orphans] = by_source;
+        let (source, orphans) = (target(node, source), node.bool(orphans));
+        source.and_then(|source| Ok(Takes::Of(source, orphans?)))
+    } else {
+        node.ignore(Unused::Native, &by_source);
+        spares = node.bool("_excludeThisBuff");
+        if let Ok(true) = stacks {
+            let [count, key, updates] = by_count;
+            let (count, key) = (node.int(count), optional_key(node, key));
+            let updates = node.bool(updates);
+            count.and_then(|count| Ok(Takes::Stacked(count, key?, updates?)))
+        } else {
+            // 27B8168: the next one of a group acts at once.
+            node.ignore(Unused::Native, &by_count);
+            Ok(Takes::Whole)
+        }
+    };
+    of.and(stacks)?;
+    Ok(Box::new(FinishBuffsById {
+        target: aim?,
+        key: key?,
+        takes: takes?,
+        spares: spares?,
+    }))
+}
+
+impl ActionNode for FinishBuffsById {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// It never fails.
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(target) = battle.action_target(snapshot, self.target) else {
+            return true;
+        };
+        let key = self.key.get(battle, board);
+        let except = snapshot.buff.filter(|_| self.spares);
+        match (&self.takes, key.as_deref()) {
+            (&Takes::Of(source, orphans), key) => {
+                let source = battle.action_target(snapshot, source);
+                if source.is_some() {
+                    battle.remove_buffs_of(target, source, key, orphans);
+                }
+            }
+            (_, None) => {}
+            (Takes::Whole, Some(key)) => {
+                battle.remove_buffs(target, key, except);
+            }
+            (Takes::Stacked(count, counted, updates), Some(key)) => {
+                let counted = counted.as_deref();
+                let written = counted.and_then(|counted| battle.board(board).int(counted));
+                let count = written.unwrap_or(*count);
+                battle.unstack_buffs(target, key, except, (count, *updates));
+            }
+        }
+        true
+    }
+}
+
+/// FinishOneBuffById 31AF734.
+#[derive(Debug)]
+struct FinishOneBuffById {
+    target: ActionTargetType,
+    key: BuffKey,
+    /// `_checkBuffFinished`: it passes over one that has ended.
+    skips: bool,
+}
+
+pub(in crate::parts) fn finish_one(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let target = target(node, "_targetType");
+    let key = BuffKey::read(node, "_buffKey", "_loadFromBlackboard");
+    let skips = node.bool("_checkBuffFinished")?;
+    Ok(Box::new(FinishOneBuffById {
+        target: target?,
+        key: key?,
+        skips,
+    }))
+}
+
+impl ActionNode for FinishOneBuffById {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(target) = battle.action_target(snapshot, self.target) else {
+            return false;
+        };
+        if let Some(key) = self.key.get(battle, board) {
+            battle.remove_one_buff(target, &key, self.skips);
+        }
+        true
+    }
+}
+
+/// FinishBuffsByIdByBuffSource 31B0950.
+#[derive(Debug)]
+struct FinishBuffsByIdByBuffSource {
+    target: ActionTargetType,
+    key: Option<String>,
+    source: ActionTargetType,
+    /// `_alsoClearNullSource`: also those whose source is gone.
+    orphans: bool,
+    /// `_alsoClearWhenSourceIsNull`: with its own source gone it still takes the ones without any.
+    alone: bool,
+}
+
+pub(in crate::parts) fn finish_buffs_by_source(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let (key, aim) = (optional_key(node, "_buffKey"), target(node, "_targetType"));
+    let source = target(node, "_sourceType");
+    let (orphans, alone) = (
+        node.bool("_alsoClearNullSource"),
+        node.bool("_alsoClearWhenSourceIsNull"),
+    );
+    // As in FinishBuffsById.
+    require(node, Cards, wants! { "_useSourceHost": "false" });
+    Ok(Box::new(FinishBuffsByIdByBuffSource {
+        target: aim?,
+        key: key?,
+        source: source?,
+        orphans: orphans?,
+        alone: alone?,
+    }))
+}
+
+impl ActionNode for FinishBuffsByIdByBuffSource {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// It never fails.
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let target = battle.action_target(snapshot, self.target);
+        let source = battle.action_target(snapshot, self.source);
+        if let Some(target) = target.filter(|_| self.alone || source.is_some()) {
+            battle.remove_buffs_of(target, source, self.key.as_deref(), self.orphans);
+        }
+        true
+    }
+}
+
+/// FinishDerivedBuffById 31B0DF0.
+#[derive(Debug)]
+struct FinishDerivedBuffById {
+    key: Option<String>,
+    /// `_decCntIfStack`: each only loses one of its stack.
+    unstacks: bool,
+    /// `_updateOverrideMap`: the next one of a group acts at once.
+    updates: bool,
+}
+
+pub(in crate::parts) fn finish_derived_by_id(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let (key, unstacks) = (optional_key(node, "_buffKey"), node.bool("_decCntIfStack"));
+    let updates = node.bool("_updateOverrideMap")?;
+    Ok(Box::new(FinishDerivedBuffById {
+        key: key?,
+        unstacks: unstacks?,
+        updates,
+    }))
+}
+
+impl ActionNode for FinishDerivedBuffById {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(own) = snapshot.buff else {
+            return false;
+        };
+        if let Some(key) = &self.key {
+            battle.finish_derived(own, key, self.unstacks, self.updates);
+        }
+        true
+    }
+}
+
+/// FinishAllStatusResistableBuffs 31C376C.
+#[derive(Debug)]
+struct FinishAllStatusResistableBuffs(ActionTargetType);
+
+pub(in crate::parts) fn finish_resistable(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let target = target(node, "_targetType")?;
+    Ok(Box::new(FinishAllStatusResistableBuffs(target)))
+}
+
+impl ActionNode for FinishAllStatusResistableBuffs {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// It never fails.
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        if let Some(target) = battle.action_target(snapshot, self.0) {
+            battle.remove_resistable_buffs(target);
+        }
+        true
+    }
+}
+
+/// FinishAllBuffsWithCertainAbnormalFlag 31C3948.
+#[derive(Debug)]
+struct FinishAllBuffsWithCertainAbnormalFlag {
+    target: ActionTargetType,
+    flag: Flag,
+}
+
+pub(in crate::parts) fn finish_flagged(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let target = target(node, "_targetType");
+    let rule = Attributes("require a flag that a buff can give");
+    let flag = one_of(node, "_abnormalFlag", &FLAG_NAMES, rule)?;
+    Ok(Box::new(FinishAllBuffsWithCertainAbnormalFlag {
+        target: target?,
+        flag,
+    }))
+}
+
+impl ActionNode for FinishAllBuffsWithCertainAbnormalFlag {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// It never fails.
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        if let Some(target) = battle.action_target(snapshot, self.target) {
+            battle.remove_flagged_buffs(target, self.flag);
+        }
+        true
+    }
+}

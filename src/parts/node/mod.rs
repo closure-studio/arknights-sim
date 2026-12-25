@@ -2,14 +2,15 @@
 //! of the board of the buff, and says where a run can execute it.
 
 pub(super) mod buff;
+pub(super) mod finish;
 pub(super) mod flow;
 pub(super) mod modifier;
 pub(super) mod unit;
 
 use super::registry::find;
-use crate::engine::action::{ActionList, ActionNode};
+use crate::engine::action::{ActionList, ActionNode, BoardRef};
 use crate::engine::context::ActionTargetType;
-use crate::engine::{Blackboard, BuffEvent, PUSH_FORCES, PUSH_ZERO_INDEX};
+use crate::engine::{BattleController, Blackboard, BuffEvent, PUSH_FORCES, PUSH_ZERO_INDEX};
 use crate::entity::BuffTemplate;
 use crate::parts::buff::EVENT_PRIORITY;
 use crate::read::Rule::{self, Data, Enemies, Targets};
@@ -119,6 +120,33 @@ fn key<'a>(object: &mut Object<'a>, name: &str) -> Result<&'a str> {
     let key = field.string()?;
     field.require(!key.is_empty(), Data("require a key"))?;
     Ok(key)
+}
+
+/// The entry of a board that has the key of the buffs that a node means.
+const BUFF_KEY: &str = "buff_key";
+
+/// The key of the buffs that a node means, which can be empty.
+#[derive(Debug)]
+struct BuffKey {
+    own: Option<String>,
+    /// Whether that of the board comes first.
+    from_board: bool,
+}
+
+impl BuffKey {
+    fn read(node: &mut Object<'_>, own: &str, from_board: &str) -> Result<Self> {
+        let (own, from_board) = (optional_key(node, own), node.bool(from_board));
+        Ok(Self {
+            own: own?,
+            from_board: from_board?,
+        })
+    }
+    /// Blackboard.GetStringOrDefault 435292C.
+    fn get(&self, battle: &BattleController, board: Option<&BoardRef>) -> Option<String> {
+        let written = || battle.board(board).text(BUFF_KEY).map(str::to_owned);
+        let written = self.from_board.then(written).flatten();
+        written.or_else(|| self.own.clone())
+    }
 }
 
 /// An ability that a node can cast.

@@ -2,6 +2,10 @@
 //! part. A class without a line is a missing part.
 use super::node::NodeReader;
 use super::node::buff::{clear_all_buffs, create_buff, finish_buff, finish_derived_buff};
+use super::node::finish::{
+    finish_buffs, finish_buffs_by_source, finish_derived_by_id, finish_flagged, finish_one,
+    finish_resistable,
+};
 use super::node::flow::{
     always_next, check_blocked, check_mode, if_else, if_not, if_target, verify_target,
 };
@@ -26,8 +30,14 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("CreateBuff", create_buff),
     ("DamageScale", damage_scale),
     ("Evade", evade),
+    ("FinishAllBuffsWithCertainAbnormalFlag", finish_flagged),
+    ("FinishAllStatusResistableBuffs", finish_resistable),
     ("FinishBuff", finish_buff),
+    ("FinishBuffsById", finish_buffs),
+    ("FinishBuffsByIdByBuffSource", finish_buffs_by_source),
     ("FinishDerivedBuff", finish_derived_buff),
+    ("FinishDerivedBuffById", finish_derived_by_id),
+    ("FinishOneBuffById", finish_one),
     ("HealViaMaxHpRatio", heal),
     ("IfElse", if_else),
     ("IfNot", if_not),

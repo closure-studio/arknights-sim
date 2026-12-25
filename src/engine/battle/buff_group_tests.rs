@@ -4,7 +4,7 @@ use super::event_tests::{costs, pays};
 use super::node_tests::{
     clear_all, cost, damage_scale, derive, finish_buff, give, named, new, prefer, run_as, with,
 };
-use super::talent_tests::{neighbours, passive, uids};
+use super::talent_tests::{keyed, neighbours, passive, uids};
 use super::{BattleController, Layer};
 use crate::engine::action::{ALL, ActionList, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{HpChange, Modification, Snapshot};
@@ -443,8 +443,7 @@ fn a_buff_can_derive_one_on_another_unit() {
         passive("parent", TakeDamage, vec![node]),
     );
     struck(&mut b, None, rangers, Fp::from(1), DamageType::Arts);
-    let child = *uids(&b, croissant).last().unwrap();
-    assert!(b.unit(croissant).buffs.keyed(child, "child"));
+    assert_eq!(keyed(&b, croissant, "child").len(), 1);
     let paid = costs(&mut b, |b| {
         b.end_buff(rangers, parent);
         b.finish_buffs(croissant);
@@ -560,7 +559,7 @@ fn a_stack_loses_one_with_its_time() {
                 ends.push(update);
             }
             stack = next.or(stack);
-            if !b.unit(rangers).buffs.keyed(first, "own") {
+            if keyed(&b, rangers, "own").is_empty() {
                 break;
             }
         }

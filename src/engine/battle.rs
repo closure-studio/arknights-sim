@@ -24,6 +24,9 @@ mod block;
 mod buff;
 #[cfg(test)]
 mod buff_group_tests;
+mod buff_service;
+#[cfg(test)]
+mod buff_service_tests;
 #[cfg(test)]
 mod buff_tests;
 #[cfg(test)]

@@ -13,7 +13,7 @@ use crate::entity::{
 use crate::parts::NODES;
 use crate::parts::buff::ATTRIBUTES;
 use crate::parts::node::{Castable, Own, Site, Subject, Templates, User};
-use crate::read::{Log, Object, Result};
+use crate::read::{Failure, Log, Object, Result};
 use crate::stage::Run;
 use crate::trace::Event;
 use serde_json::{Value, json};
@@ -26,7 +26,7 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub(super) struct Act {
     node: Value,
-    board: Vec<(String, f32)>,
+    board: Vec<(String, BlackboardValue)>,
     templates: BTreeMap<String, Value>,
 }
 
@@ -42,6 +42,12 @@ pub(super) fn act(class: &str, mut fields: Value) -> Act {
 
 impl Act {
     pub(super) fn with(mut self, key: &str, value: f32) -> Self {
+        let value = BlackboardValue::Number(value);
+        self.board.push((key.to_owned(), value));
+        self
+    }
+    pub(super) fn says(mut self, key: &str, value: &str) -> Self {
+        let value = BlackboardValue::String(value.to_owned());
         self.board.push((key.to_owned(), value));
         self
     }
@@ -459,12 +465,11 @@ fn template(key: &str, lists: &[(BuffEvent, Vec<Act>)]) -> Value {
         "templateKey": key,
         "effectKey": null,
         "onEventPriority": "DEFAULT",
-        "onEventPriority": "DEFAULT",
         "eventToActions": raw.collect::<serde_json::Map<_, _>>(),
     })
 }
 
-type Needs = (Vec<(String, f32)>, BTreeMap<String, Value>);
+type Needs = (Vec<(String, BlackboardValue)>, BTreeMap<String, Value>);
 
 fn gather(lists: &[(BuffEvent, Vec<Act>)]) -> Needs {
     let mut needs = Needs::default();
@@ -565,12 +570,29 @@ impl AbilityBuff {
 
 /// What loading makes of these: the board and the name of the template.
 pub(super) fn read(lists: &[(BuffEvent, Vec<Act>)]) -> (Arc<Blackboard>, String) {
+    let (board, name, failures) = attempt(lists);
+    assert!(failures.is_empty(), "{failures:?}");
+    (board, name)
+}
+
+/// The field that loading refuses in this node, and why.
+pub(super) fn refused(act: Act) -> (String, String) {
+    let (.., failures) = attempt(&[(BuffEvent::TakeDamage, vec![act])]);
+    let [Failure::Refused { path, rule, .. }] = &failures[..] else {
+        panic!("{failures:?}");
+    };
+    let field = path.rsplit('.').next().unwrap();
+    (field.to_owned(), rule.text().to_owned())
+}
+
+fn attempt(lists: &[(BuffEvent, Vec<Act>)]) -> (Arc<Blackboard>, String, Vec<Failure>) {
     let (entries, mut raw) = gather(lists);
     let mut board = Blackboard::default();
     for (key, value) in entries {
-        let known = board.number(&key).is_none_or(|known| known == value);
+        let mut known = board.entries().iter().filter(|(own, _)| *own == key);
+        let known = known.all(|(_, known)| *known == value);
         assert!(known, "one board has one value for {key}");
-        board.put(&key, BlackboardValue::Number(value));
+        board.put(&key, value);
     }
     let name = unused("test");
     raw.insert(name.clone(), template(&name, lists));
@@ -600,10 +622,11 @@ pub(super) fn read(lists: &[(BuffEvent, Vec<Act>)]) -> (Arc<Blackboard>, String)
     };
     let read = templates.read(&[(&name, to)], &board, user);
     let failures = log.failures();
-    assert!(failures.is_empty(), "{failures:?}");
-    read.unwrap();
+    if failures.is_empty() {
+        read.unwrap();
+    }
     TEMPLATES.with_borrow_mut(|known| known.extend(templates.read));
-    (board.into(), name)
+    (board.into(), name, failures)
 }
 
 /// `buff` with these nodes, in the group of its key.

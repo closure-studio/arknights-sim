@@ -634,16 +634,7 @@ impl BattleController {
     /// through the exit.
     pub fn remove_buff_by_key(&mut self, target: InstanceId, key: &str) -> bool {
         self.require_on_field("remove_buff_by_key", target);
-        // RemoveBuffs 274EAF8 marks each one of its walk (274EBCC, 274ED24-28). So one that comes
-        // meanwhile stays, and none is left if the unit dies.
-        let mut found = false;
-        self.walk(target, false, |battle, uid| {
-            if battle.unit(target).buffs.keyed(uid, key) {
-                found = true;
-                battle.mark_finish(BuffId { target, uid }, true);
-            }
-        });
-        found
+        self.remove_buffs(target, key, None)
     }
 
     /// Buff.MarkFinish 274199C: its nodes for that come first, and an end that they bring goes through at
@@ -679,10 +670,11 @@ impl BattleController {
         true
     }
 
-    /// Buff.DecStackCntOrMarkFinish 27420BC: it loses one of its stack, or all of it if its time is `over`
-    /// and its data say so, and ends without any.
-    pub(crate) fn unstack_buff(&mut self, own: BuffId, over: bool, updates: bool) {
-        if self.unit_mut(own.target).buffs.unstack(own.uid, over) {
+    /// Buff.DecStackCntOrMarkFinish 27420BC: it loses `count` of its stack, or all of it if its time is
+    /// `over` and its data say so, and ends without any.
+    pub(crate) fn unstack_buff(&mut self, own: BuffId, count: i32, over: bool, updates: bool) {
+        let buffs = &mut self.unit_mut(own.target).buffs;
+        if buffs.unstack(own.uid, count, over) {
             self.restack_buff(own);
         } else {
             self.mark_finish(own, updates);
@@ -737,7 +729,7 @@ impl BattleController {
             self.trigger_buff(buff);
         }
         if self.unit_mut(target).buffs.count_down(uid, dt) {
-            self.unstack_buff(buff, true, true);
+            self.unstack_buff(buff, 1, true, true);
         }
         self.unit_mut(target).buffs.age(uid, dt);
     }
