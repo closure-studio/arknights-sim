@@ -168,7 +168,7 @@ pub(in crate::parts) fn damage_scale(
         true => Some(mask?),
         false => None,
     };
-    // A hit knows neither its applyWay nor a key.
+    // Both filters come with the applyWay (T8): one without a list of keys throws there (322C294).
     let wants = wants! {
         "_filterApplyWay": "false",
         "_filterModifierKey": "false",

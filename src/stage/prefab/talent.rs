@@ -344,7 +344,7 @@ impl TalentPrefab {
                 d.flags(own, Skills, &[("_targetFamilyMask", 15)]);
                 d.unset(own, Skills, &["_probKey"]);
                 let valid = allies(HEALED, &[]);
-                attached = buffs(f, ability, "_additiveActiveBuffs", self::attached);
+                attached = buffs(f, ability, "_additiveActiveBuffs", untimed);
                 valid?;
             }
             AURA => {
@@ -388,35 +388,37 @@ fn strings(f: &Faults<'_>, d: &Slot<'_, '_>, field: &'static str) -> Checked<Vec
 
 const MODIFIERS: &str = "attributes.attributeModifiers";
 
-/// Of a talent below `mode`: those come and go within a switch, where only the attack may follow.
+/// One that comes or goes while an ability of its unit is cast, or within a switch of its mode.
+pub(super) fn untimed(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
+    let data = buff_data(f, d)?;
+    let timed = [Attribute::AttackSpeed, Attribute::BaseAttackTime];
+    let mut changes = data.changes.iter();
+    let none = !changes.any(|change| timed.contains(&change.attribute));
+    let rule = "require none of the attack time, which changes with an animation (T8)";
+    f.check(none, MODIFIERS, Attributes(rule));
+    Ok(data.into())
+}
+
+/// Of a talent below `mode`, if there is one.
 pub(super) fn passive(
     f: &Faults<'_>,
     d: &Slot<'_, '_>,
     mode: Option<usize>,
 ) -> Checked<Arc<BuffData>> {
-    let data = buff_data(f, d)?;
-    let mut changes = data.changes.iter();
-    let attack = changes.all(|change| change.attribute == Attribute::Atk);
-    let rule = "require only ATK on a talent below the object of a mode";
-    f.check(mode.is_none() || attack, MODIFIERS, Attributes(rule));
+    let data = match mode {
+        Some(_) => untimed(f, d)?,
+        None => buff_data(f, d)?.into(),
+    };
     // It can come before its unit is on the field, where the buffs that it would end have no way to finish.
     let rule = Attributes("require none on a talent before T6");
     f.check(data.masks.antis == 0, "attributes.abnormalAntis", rule);
-    Ok(data.into())
+    Ok(data)
 }
 
 /// Without modifiers, so that none changes the HP or the attack of others in the middle of a tick.
 fn reaching(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
     let data = buff_data(f, d)?;
-    let rule = Attributes("require none on an aura");
-    f.check(data.changes.is_empty(), MODIFIERS, rule);
-    Ok(data.into())
-}
-
-/// Without modifiers, so that none changes the HP of a target whose heal is still to come.
-fn attached(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
-    let data = buff_data(f, d)?;
-    let rule = Attributes("require none");
+    let rule = Attributes("require none on an aura before T8");
     f.check(data.changes.is_empty(), MODIFIERS, rule);
     Ok(data.into())
 }

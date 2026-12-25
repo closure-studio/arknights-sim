@@ -2,8 +2,8 @@ use super::ability_tests::{RANG, SPOT, captured_battle, input};
 use super::buff_tests::{buff, flagged, run_for, struck, stunning};
 use super::node_tests::{
     Act, New, always_next, atk_scale, consume, cost, create, damage, damage_scale, evade,
-    finish_buff, give, heal, if_blocked, if_flies, if_not, is_consumer, new, run_as, switch_mode,
-    with,
+    finish_buff, give, heal, if_blocked, if_flies, if_not, is_consumer, learn, new, run_as,
+    switch_mode, with,
 };
 use super::recovery_tests::hurt;
 use super::side_tests::{DATA, advance_until, start};
@@ -12,7 +12,7 @@ use crate::engine::action::{BUFF, SourceType};
 use crate::engine::context::{AttackInfo, Snapshot};
 use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, TickEvent};
 use crate::entity::{AbilityBuff, Base, Content, DamageType, Lists, OverrideType};
-use crate::stage::{GridPosition, Input, Member, Operation};
+use crate::stage::{ActiveTalent, GridPosition, Input, Member, Operation};
 use crate::trace::{Event, Record};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -489,6 +489,32 @@ fn started(
         _ => None,
     });
     rows.collect()
+}
+
+/// 2BCB9F4: what the talents of a mode change goes and comes with it, whatever attribute it is, and the HP keep their
+/// share. Loading let them change only ATK (stage/prefab/talent.rs `passive`).
+#[test]
+fn a_talent_of_a_mode_can_change_the_hp() {
+    let more = |key: &str, by| buff(key, &[(Attribute::MaxHp, Op::Multiplier, by)]);
+    let (mut b, id, _) = edited_neighbours(|run| {
+        for (mode, own) in [(0, more("double", 1.)), (1, more("more", 0.5))] {
+            run.squad[0].talents.push(ActiveTalent {
+                mode: Some(mode),
+                passives: vec![with(own, &[])],
+                aura: None,
+            });
+        }
+        learn(run);
+    });
+    let hp = |b: &BattleController| (b.unit(id).hp, b.unit(id).max_hp());
+    let (_, double) = hp(&b);
+    let share = |by| double * by / Fp::from(4);
+    assert_eq!(b.unit(id).mode, 0);
+    b.unit_mut(id).hp = share(Fp::from(1));
+    b.change_mode(id, 1);
+    assert_eq!(hp(&b), (share(Fp::from_float(0.75)), share(Fp::from(3))));
+    b.change_mode(id, 0);
+    assert_eq!(hp(&b), (share(Fp::from(1)), double));
 }
 
 /// It knows whom it has entered by the allocation (7F997A4), so another in the same place is new.

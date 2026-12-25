@@ -2429,7 +2429,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 
 - **按名称放行**：弹道键、Buff 键、干员分支、敌人样本、格子名单。
 - **按组合拒绝**：“这个节点不能在这个事件里”“这两个 Buff 同名但类型不同”“这种敌人没有录制过”。组合由通用流程处理；没有实测过，记在验证报告里，不写成加载条件。
-- **用现状作忽略的理由**：`ignore` 的理由只能是“原版不读”或“不影响战斗”。11 个敌人免疫字段原来被忽略，理由是“这里还没有 Buff 会加这些标志”；T1 起读取并检查类型，但取值还没有作用，T5 补全标志时接上。
+- **用现状作忽略的理由**：`ignore` 的理由只能是“原版不读”或“不影响战斗”。11 个敌人免疫字段原来被忽略，理由是“这里还没有 Buff 会加这些标志”；T1 起读取并检查类型，T5 起与干员等级帧里的免疫一样计数。
 
 原版自己会忽略的（例如原版没有对应类的符文键）照样忽略，并在代码里写明。我们还没登记的不算，要报“缺零件”。
 
@@ -2459,14 +2459,14 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 
 | # | 现在 | 原版 | Rust 位置 | 任务 |
 |---:|---|---|---|---|
-| 1 | 修正在途中变成 0 就不再发“受到伤害” | 入口已取消（数值为 0 也算）才直接返回；途中变 0 仍走完受伤那一段，只是走到回技力那一步时仍为 0，就不给受击技力 | `engine/battle/attack.rs` `settle` | T5 |
+| 1 | 修正在途中变成 0 就不再发“受到伤害” | 入口已取消（数值为 0 也算）才直接返回；途中变 0 仍走完受伤那一段，只是走到回技力那一步时仍为 0，就不给受击技力 | `engine/battle/attack.rs` `settle` | T5（T3 已改，T5 补测试） |
 | 2 | 事件和收尾里，动作的来源固定写成宿主；只有开始时用真正的来源 | 每次执行都用这个 Buff 自己的来源（`0x2749B90`），可以为空 | `engine/battle/action.rs` `raise`；`engine/battle/buff.rs` `finish_buff` | T3 |
 | 3 | 凶手取修正的来源，或由参数传入 | 凶手是上下文里 `source` 栈的栈顶 | `engine/battle/attack.rs` `settle_zero`；`engine/battle/lifecycle.rs` `finish_by` | T6 |
 | 4 | 只有敌人死亡时才给来源发“击杀” | 任何单位，离场原因算死亡且凶手不空就发 | `engine/battle/lifecycle.rs` `finish_enemy`、`finish_character` | T6 |
 | 5 | 每发弹道各存一份攻击力和打击内容 | 弹道与能力共用节点；缓存的攻击力是**最后一次**发射时写入的。能力换掉节点后，已飞出的仍用旧节点 | `engine/object/projectile.rs` `launch` | T8 |
 | 6 | 每次发事件都重新取 Buff 列表 | 同一单位最外层遍历拷贝一次，嵌套的事件共用；途中新加的 Buff 听不到 | `engine/battle/action.rs` `raise` | T3 |
-| 7 | 修正者带标志时，只统一收尾一次 | 按标志、组合、免疫、组合免疫的次序，逐位当场回调，不看有效值有没有变 | `engine/battle/buff.rs` `retouch` | T5 |
-| 8 | 攻击范围前伸不能为负；穿透比例没有上限 | 前伸没有下限；穿透比例上限为 1 | `entity/unit.rs` `clamp` | T5 |
+| 7 | 修正者带标志时，只统一收尾一次 | 按标志、组合、免疫、组合免疫的次序，逐位当场回调，不看有效值有没有变 | `engine/battle/buff.rs` `retouch` | T5（已改） |
+| 8 | 攻击范围前伸不能为负；穿透比例没有上限 | 前伸没有下限；穿透比例上限为 1 | `entity/unit.rs` `clamp` | T5（已改） |
 | 9 | 能力按 技能 → 公共 → 攻击 更新 | 按装上的先后更新：出生时模式能力在前、公共能力在后；换模式后新模式排到最后 | `entity/unit.rs` `attached` | T8 |
 | 10 | 加 Buff 的能力停止生效：先归零冷却，再收回 Buff | 中断 → 收回 Buff → 归零冷却（`0x303B6A8`）。归零只属于这类能力，不是通用规则 | `engine/battle/attack.rs` `stop_affect` | T8 |
 | 11 | 因目标没了而结束，总是清冷却 | 还没有生效过才清，读的是结束那一刻的生效次数 | `engine/battle/attack.rs` `end_cast` | T8 |
@@ -2503,7 +2503,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | 42 | 同组收不收，看新 Buff 的类型 | 看组里第一个的类型和上限 | `entity/buff.rs` `started` | T4 |
 | 43 | Buff 只按加入先后排 | `onEventPriority` 大的在前，相同的才按加入先后 | `entity/buff.rs` `list` | T4 |
 | 44 | 清空 Buff 时，逐个先摘出列表再结束 | 先逐个结束，全部走完才清表 | `engine/battle/buff.rs` `clear_but` | T4 |
-| 45 | 眩晕抗性在一轮更新开始时算一次，只用于带眩晕的 Buff | 轮到每个 Buff 时现算；凡是可被抵抗的都算 | `engine/battle/buff.rs` `tick_buffs`；`entity/buff.rs` `tick` | T5 |
+| 45 | 眩晕抗性在一轮更新开始时算一次，只用于带眩晕的 Buff | 轮到每个 Buff 时现算；凡是可被抵抗的都算 | `engine/battle/buff.rs` `tick_buffs`；`entity/buff.rs` `tick` | T5（已改） |
 | 46 | 技力、技力上限和“停止回复”都记在技能上 | 技力和上限在单位上；技能生效中不回技力，用的是同一个停止回复标志 | `entity/skill.rs` | T5（已改） |
 | 47 | 遍历单位一律按对象创建次序 | 有六张单位表，移除时用末尾填空位；遍历一般从尾到头，个别处按下标 | `engine/object.rs` `units`、`enemies` | T6 |
 | 48 | 离场入口不查是否已离场，靠各调用处先查 | 入口自己查，第一个原因生效 | `engine/battle/lifecycle.rs` `finish_by` | T6 |
@@ -2534,7 +2534,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | `Node` 把节点和参数合成新的枚举项（`IfMode`、`IfFlies`、`CreateDerivedBuff`） | 特例当通用 | 节点 = 类名 + 原字段；条件节点可以任意嵌套 | T3 |
 | 加载时把黑板读成常量 | 错误抽象 | 黑板是运行时对象，节点每次执行现读，也能写 | T3 |
 | `Operand`、五个字段的 `Snapshot` | 错误抽象 | 一个 `Context`。取不到的字段是空或零，怎么处理由节点决定 | T3 |
-| `HpChange`、`Attempt`，以及 `settle`、`apply`、`write_hp`、`settle_zero` 分散的检查 | 错误抽象 | 一个 `Modifier`，一个 `apply_modifier` | T5 |
+| `HpChange`、`Attempt`，以及 `settle`、`apply`、`write_hp`、`settle_zero` 分散的检查 | 错误抽象 | 一个 `Modifier`，一个 `apply_modifier` | T5（已改） |
 | `Content`、`Base`、`HitBuff`：打击内容绑在能力上 | 错误抽象 | 打击也是动作列表里的节点 | T8 |
 | `Attack`、`Hit`、`Shot`、`Casting`：几种固定组合 | 错误抽象 | 能力 = 类 + 原字段 + 任意个行为，流程只有一份 | `Attack`、`Hit` T8，`Shot` T9，`Casting` T10 |
 | `after`、`NoPre`、`escape`：单个行为写成能力的字段 | 特例当通用 | `after`、`NoPre` 是能力行为列表里的行为；`escape` 是能力自己提供的脱离时间（`escapeTime`），由攻击状态的结束回调读取，不是行为 | T8 |
@@ -2542,7 +2542,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | `Selector`、`Rules`、`Order`、`Preference`、`Limit`、`Reach` | 错误抽象 | 触发器、选择器、目标条件、排序、范围各一个接口 | T7 |
 | 触发器写死的 3 帧（`SEARCH_TARGET_TICK`） | 硬编码 | 触发器的默认值，数据可以覆盖 | T7 |
 | `Projectile` 里的 `ArcMotion` 和内容副本 | 特例当通用 | 弹道 = 类 + 按组件次序的行为列表，运动也是行为；节点只存引用 | 内容副本 T8，`ArcMotion` T9 |
-| `Attribute`（10 种）、`Flag`（9 种）、`stun_immune` | 硬编码 | 38 种属性、46 个标志、46 个免疫、46 个反制 | T5 |
+| `Attribute`（10 种）、`Flag`（9 种）、`stun_immune` | 硬编码 | 38 种属性、46 个标志、46 个免疫、46 个反制 | T5（已改） |
 | `ActiveTalent`（被动 Buff 加一个光环） | 错误抽象 | 天赋 = 组件 + 它绑定的能力，敌人和干员共用 | T10 |
 | `Character` 与 `Enemy` 各写一套更新、离场和状态机 | 错误抽象 | 公共流程写在单位上，类型只补自己的步骤 | T6 |
 | `Reason`（3 种），每种一段离场流程 | 错误抽象 | 12 种原因，每种是一行属性；离场流程只有一条 | T6 |
@@ -2642,7 +2642,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 |---|---:|---|---|---|
 | 同键 Buff 的分组与叠层在运行时处理 | 9 | `grant.rs`、`prefab/skill.rs`、`talent.rs` | [“Buff”](#11-buff) | T4 |
 | Buff 的事件优先级、来源、嵌套创建 | 5 | `talent.rs` | [“Buff”](#11-buff)[“事件”](#10-事件) | T4 |
-| Buff 可以有任意标志、免疫、任意属性修正，时长类型不限 | 22 | `parameters.rs`、`prefab/combat.rs`、`prefab/skill.rs`、`prefab/talent.rs`、`talent.rs` | [“Buff”](#11-buff)[“属性”](#属性) | T5；时长和周期 T4，公共能力上的 T8，潜能和模组的 T10 |
+| Buff 可以有任意标志、免疫、任意属性修正，时长类型不限 | 22 | `parameters.rs`、`prefab/combat.rs`、`prefab/skill.rs`、`prefab/talent.rs`、`talent.rs` | [“Buff”](#11-buff)[“属性”](#属性) | T5（已改）。还没有读取者的属性和标志仍拒绝，`ATTRIBUTES`、`FLAGS` 逐个写明等哪个任务；天赋上的反制 T6；光环、公共能力上的修正，以及命中附带、治疗附带和模式天赋改攻击时间的 T8；时长和周期 T4；潜能和模组的 T10 |
 | 节点读自己的字段，数值不限 | 6 | `prefab/common.rs`、`talent.rs` | [“节点的约定”](#节点的约定) | T3；子能力上的动作 T8，力表 T12 |
 | 按名字找能力、节点打断技能是公共服务 | 3 | `prefab/talent.rs`、`talent.rs` | [“能力”](#22-能力)[“技能”](#24-技能) | T8；进入技能状态的 T10 |
 | 能力、Buff、天赋、模组部件的个数不限 | 14 | `assembly.rs`、`parameters.rs`、`prefab/combat.rs`、`prefab/common.rs`、`prefab/skill.rs`、`prefab/talent.rs`、`talent.rs` | [“能力”](#22-能力)[“天赋与特性”](#25-天赋与特性) | T10；公共能力和光环 T8 |
@@ -3350,6 +3350,8 @@ N2（`110-p5x-witness`，# 为全局序号）两局的卡片内部隐藏都按�
 | 37 | BLOCK_RADIUS_SCALE | `blockRadiusScale` | float | 0 | — |
 
 数据里另有 12 个免疫字段，载入时记成一次永久计数：`stunImmune`（STUNNED）、`silenceImmune`（SILENCED）、`sleepImmune`（组合 SLEEPING）、`frozenImmune`（FROZEN）、`levitateImmune`（LEVITATE）、`disarmedCombatImmune`（DISARMED_COMBAT）、`fearedImmune`（FEARED）、`palsyImmune`（PALSY）、`attractImmune`（ATTRACTED）、`teleportImmune`（TELEPORTED）、`groundBoundImmune`（GROUND_BOUND）、`isolateImmune`（组合 ISOLATE）。
+
+干员的取等级所在两帧中较低的一帧（`Lerp` `0x434E990` 只插值数值，免疫照抄前一帧，`0x434EBB8`–`EC3C`）；信赖帧的不起作用（`ApplyDelta` `0x434E7C4` 只加数值）。
 `blockVolume` 不是属性，没有标注。
 
 ## C.2 异常标志：谁读、起什么作用

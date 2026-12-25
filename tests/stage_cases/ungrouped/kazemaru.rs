@@ -130,15 +130,15 @@ fn a_talent_below_a_mode_can_change_the_attack_for_its_own_time() {
         assert_eq!(dealt(b), told(&[&expected[..], &rest].concat()));
     }
 
-    let (_export, prefabs) = stand(|r| {
-        let ability = object(r, STAND);
-        *nested(
-            ability,
-            "_buffs.0.attributes.attributeModifiers.0.attributeType",
-        ) = json!(2);
-    });
-    let field = "attributes.attributeModifiers: require only ATK on a talent below";
-    let error = beside(&data, &prefabs).err().unwrap();
+    // DEF was refused too (stage/prefab/talent.rs `passive`).
+    let changing = |attribute: i32| {
+        let kind = "attributes.attributeModifiers.0.attributeType";
+        let (_export, prefabs) = stand_with(kind, json!(attribute));
+        beside(&data, &prefabs)
+    };
+    changing(2).unwrap();
+    let field = "attributes.attributeModifiers: require none of the attack time";
+    let error = changing(7).err().unwrap();
     assert!(error.contains(field), "{field}\n{error}");
 }
 

@@ -27,7 +27,7 @@ pub(crate) use buff_data::{AbilityBuff, Change, LifeType, Limits, OverrideType, 
 pub(crate) use contact::Capsule;
 pub(crate) use element::{ELEMENTS, Element, ElementBreak};
 pub use flags::Flag;
-pub(crate) use flags::{COMBOS, FLAGS, IMMUNITIES, Masks, Provider, flags_in};
+pub(crate) use flags::{COMBOS, FLAGS, Flags, IMMUNITIES, Masks, Provider, flags_in};
 #[cfg(test)]
 pub(crate) use muzzle::Pose;
 pub(crate) use muzzle::{Graphic, Muzzle, Track};

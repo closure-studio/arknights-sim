@@ -749,7 +749,7 @@ fn common(
         d.text(f, "templateKey", "empty", rule);
         d.flags(f, Skills, &[("independentCharacterSource", 0)]);
         let data = data?;
-        let rule = Attributes("require none on a common ability");
+        let rule = Attributes("require none on a common ability before T8");
         let none = data.changes.is_empty();
         f.check(none, "attributes.attributeModifiers", rule);
         Ok(data)

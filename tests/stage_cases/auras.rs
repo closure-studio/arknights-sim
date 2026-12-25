@@ -349,10 +349,10 @@ fn an_aura_that_no_run_executes_is_refused_by_its_field() {
     }
     let edit = |r: &mut Value| *field(component(r, AURA), "_targetValidator") = json!([0, 0]);
     refused(&edit, "Torappu.Battle.TargetValidator");
-    // An attribute would change within the switch.
+    // The attack time would change within the switch.
     let edit = |r: &mut Value| {
         let path = "_passiveBuffs.0.attributes.attributeModifiers";
-        *nested(component(r, AURA), path) = json!([[2, 1, "00000000", 1, 0]]);
+        *nested(component(r, AURA), path) = json!([[7, 1, "00000000", 1, 0]]);
     };
     let modifiers = "AuraAbility._passiveBuffs[0].attributes.attributeModifiers";
     refused(&edit, modifiers);

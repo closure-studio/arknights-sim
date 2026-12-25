@@ -835,15 +835,15 @@ fn an_attachment_that_no_run_executes_is_refused_by_its_field() {
         let (_export, prefabs) = edited(&[NCBOW], "character", SPOT, &r);
         Run::load(&data, ID, &prefabs, &input(&[BLOCKER])).map_err(|e| e.to_string())
     };
+    let modifiers = "_additiveActiveBuffs.0.attributes.attributeModifiers";
     load(&|_| {}).unwrap();
+    load(&|r| *nested(component(r, ATTACHMENT), modifiers) = json!([[0, 1, "3f000000", 0, 0]]))
+        .unwrap();
     for (class, path, value) in [
         (ATTACHMENT, "_targetFamilyMask", json!(1)),
         (ATTACHMENT, "_probKey", json!("prob")),
-        (
-            ATTACHMENT,
-            "_additiveActiveBuffs.0.attributes.attributeModifiers",
-            json!([[1, 1, "00000000", 0, 0]]),
-        ),
+        // The attack speed.
+        (ATTACHMENT, modifiers, json!([[7, 1, "00000000", 0, 0]])),
         (VALIDATOR, "_targetOptions.targetSide", json!(2)),
         (VALIDATOR, "_targetOptions.targetMotion", json!(1)),
         (VALIDATOR, "_targetOptions.targetCategory", json!(1)),

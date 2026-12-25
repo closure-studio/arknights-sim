@@ -10,7 +10,7 @@ use crate::engine::action::{ALL, ActionList, ActionNode, BUFF, BoardRef, NodeRef
 use crate::engine::context::Snapshot;
 use crate::engine::modifier::{CancelReason, Modifier, TargetType};
 use crate::engine::{Attribute, Flag, Listener, ObjectPtr, Operation, UnitEvent};
-use crate::entity::{Base, Casting, Content, DamageType, Masks, Skill};
+use crate::entity::{AbilityBuff, Base, Casting, Content, DamageType, HitBuff, Masks, Skill};
 use crate::stage::{SpConfig, SpSource};
 use serde_json::json;
 use std::panic::AssertUnwindSafe;
@@ -862,6 +862,39 @@ fn a_modifier_within_another_one_goes_through_on_its_own() {
     assert_eq!(rows, [(whole(8), whole(-5)), (whole(2), 0)]);
     assert_eq!(outer.real_delta, Fp::from(0));
     assert!(b.on_field(other));
+}
+
+/// 29EC340: a hit first gives its buffs, whatever they change, and reads its target after that. Loading let one
+/// change only ATK, DEF, RES and the taunt level (stage/prefab/skill.rs `hit_buff`).
+#[test]
+fn a_hit_gives_its_buffs_before_it_takes_anything() {
+    let (mut b, target, source) = neighbours();
+    let unit = b.unit_mut(target);
+    unit.overwrite(Attribute::MaxHp, Fp::from(1000));
+    unit.hp = Fp::from(500);
+    // The share is that of the value that was read last.
+    assert_eq!(unit.max_hp(), Fp::from(1000));
+    let half = buff("half", &[(Attribute::MaxHp, Operation::FinalScaler, 0.5)]);
+    let content = Content {
+        damage: DamageType::Pure,
+        base: Base::TargetMaxHp,
+        scale: Fp::from_float(0.25),
+        buffs: [HitBuff {
+            buff: AbilityBuff {
+                data: Arc::new(half.into()),
+                board: Arc::default(),
+            },
+            attached: false,
+        }]
+        .into(),
+    };
+    // A half of 500 is left, and a quarter of the new maximum goes.
+    let done = rows(&mut b, |b| {
+        b.deal(Some(source), target, Fp::from(0), &content)
+    });
+    let lost = Fp::from(125).raw_value();
+    assert_eq!(done, [(lost, -lost)]);
+    assert_eq!(b.unit(target).hp, Fp::from(125));
 }
 
 /// H2: three things keep the last HP. Bit 3 keeps the request itself above zero, and no buff hears of an

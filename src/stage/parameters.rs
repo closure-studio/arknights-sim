@@ -364,8 +364,23 @@ pub(super) fn keyframes<'a, T>(
     Ok(frames)
 }
 
+/// What the fields of [`IMMUNITIES`] that are true make a unit immune to for good.
+fn immune(has: impl Fn(usize) -> bool) -> Masks {
+    let mut own = Masks::default();
+    for (at, (_, masks)) in IMMUNITIES.iter().enumerate() {
+        if has(at) {
+            own.immunes |= masks.immunes;
+            own.combo_immunes |= masks.combo_immunes;
+        }
+    }
+    own
+}
+
+/// What a character has at a level.
+pub(super) type Frame = (Attributes, Masks);
+
 /// `absent` stands for the members from epDamageResistance on, which no character row lists.
-fn frame_attributes(data: Field<'_>, absent: Attributes) -> Result<Attributes> {
+fn frame(data: Field<'_>, absent: Attributes) -> Result<Frame> {
     let mut data = data.object()?;
     let mut a = absent;
     let values = every(attribute_fields().map(|(slot, row)| {
@@ -374,14 +389,12 @@ fn frame_attributes(data: Field<'_>, absent: Attributes) -> Result<Attributes> {
         let value = data.member(row.field, listed)?;
         Ok((slot, value.map(|value| fp_value(&value)).transpose()?))
     }));
-    for (name, _) in IMMUNITIES {
-        let rule = Rule::Attributes("require false on a character");
-        data.verify(name, Field::bool, |value| !value, rule);
-    }
+    let immunities = every(IMMUNITIES.iter().map(|(name, _)| data.bool(name)));
     for (slot, value) in values? {
         a[slot] = value.unwrap_or(a[slot]);
     }
-    Ok(a)
+    let immunities = immunities?;
+    Ok((a, immune(|at| immunities[at])))
 }
 
 /// The row of a member's character at the member's phase.
@@ -389,8 +402,8 @@ pub(super) struct CharacterRow<'a> {
     pub(super) profession: &'a str,
     pub(super) sub_profession: &'a str,
     pub(super) range_id: Option<&'a str>,
-    pub(super) attributes: KeyFrames<Attributes>,
-    pub(super) favor: Option<KeyFrames<Attributes>>,
+    pub(super) frames: KeyFrames<Frame>,
+    pub(super) favor: Option<KeyFrames<Frame>>,
     /// Of the potential ranks and the module.
     pub(super) additions: Additions,
     pub(super) parameters: MemberParameters,
@@ -530,18 +543,18 @@ impl MemberTables {
             if favor.value.is_null() {
                 return Ok(None);
             }
-            let read = |data| frame_attributes(data, [0.; Panel::LEN]);
+            let read = |data| frame(data, [0.; Panel::LEN]);
             keyframes(&favor, read).map(Some)
         });
         let own = phase.as_mut().map_err(|e| *e).map(|(phase, _)| {
             let range = phase.get("rangeId").and_then(|id| id.nullable_string());
-            let frames = phase.get("attributesKeyFrames").and_then(|frames| {
-                keyframes(&frames, |data| frame_attributes(data, constructed()))
-            });
+            let frames = phase
+                .get("attributesKeyFrames")
+                .and_then(|frames| keyframes(&frames, |data| frame(data, constructed())));
             (range, frames)
         });
         placed?;
-        let (range_id, attributes) = own?;
+        let (range_id, frames) = own?;
         let (mut additions, module) = (additions?, module?);
         additions.extend(module.additions);
         let mut talents: Vec<_> = talents?.into_iter().flatten().collect();
@@ -556,7 +569,7 @@ impl MemberTables {
             profession: profession?,
             sub_profession: sub_profession?,
             range_id: range_id?,
-            attributes: attributes?,
+            frames: frames?,
             favor: favor?,
             additions,
             parameters: MemberParameters {
@@ -1213,14 +1226,7 @@ impl<'a> EnemyLayers<'a> {
 
     /// What it is immune to for good.
     pub(super) fn immunities(&self) -> Masks {
-        let mut own = Masks::default();
-        for (at, (_, masks)) in IMMUNITIES.iter().enumerate() {
-            if self.last(|row| row.immunities[at]) == Some(true) {
-                own.immunes |= masks.immunes;
-                own.combo_immunes |= masks.combo_immunes;
-            }
-        }
-        own
+        immune(|at| self.last(|row| row.immunities[at]) == Some(true))
     }
 
     fn parameters(&self, enemy: &str) -> Result<EnemyParameters> {

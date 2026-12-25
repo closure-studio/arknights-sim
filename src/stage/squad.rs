@@ -1,7 +1,7 @@
 use super::assembly::{AssembledMode, Assembly};
 use super::collect;
 use super::parameters::{
-    Attributes, CharacterRow, HIT_RATE_RULE, HIT_RATES, KeyFrames, add, keyframes, write,
+    Attributes, CharacterRow, Frame, HIT_RATE_RULE, HIT_RATES, KeyFrames, add, keyframes, write,
 };
 use super::prefab::{ATK_SCALE, Loaded};
 use super::skill::Beside;
@@ -10,7 +10,7 @@ use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage, n
 use crate::engine::{Attribute, BlackboardValue, Fp, Panel};
 use crate::entity::{
     ATTRIBUTES, AbilityBuff, AbilityGroup, AbilityId, Attack, AttributeRow, BuffTemplate, Casting,
-    Combat, Grouping, Reach, Selector, Skill, attack_time,
+    Combat, Grouping, Masks, Reach, Selector, Skill, attack_time,
 };
 use crate::parts::NODES;
 use crate::parts::node::Templates;
@@ -85,6 +85,8 @@ pub struct Operation {
 pub(crate) struct Operator {
     pub member: Member,
     pub panel: Panel,
+    /// What it is immune to by its data.
+    pub immunities: Masks,
     pub born: Fp,
     pub combat: Combat,
     /// As each deployment starts with it. An attack that it casts is among the abilities of `combat`.
@@ -183,8 +185,8 @@ fn bracket<T>(frames: &KeyFrames<T>, level: i32) -> (&T, &T, f32) {
     (lo, hi, t)
 }
 
-fn interpolate(frames: &KeyFrames<Attributes>, level: i32) -> Attributes {
-    let (lo, hi, t) = bracket(frames, level);
+fn interpolate(frames: &KeyFrames<Frame>, level: i32) -> Attributes {
+    let ((lo, _), (hi, _), t) = bracket(frames, level);
     std::array::from_fn(|slot| write(slot, lo[slot] + (hi[slot] - lo[slot]) * t))
 }
 
@@ -229,7 +231,7 @@ fn attack_scale(
 
 // Both interpolations round integer attributes before the addition.
 fn attributes_at(m: &Member, row: &CharacterRow<'_>, battle_phases: &KeyFrames<i32>) -> Attributes {
-    let a = interpolate(&row.attributes, m.level);
+    let a = interpolate(&row.frames, m.level);
     let a = row.favor.as_ref().map_or(a, |favor| {
         let (&trust, _, _) = bracket(battle_phases, m.favor);
         let delta = interpolate(favor, trust);
@@ -399,6 +401,8 @@ impl Loader<'_> {
         let first = combat.abilities.len();
         combat.abilities.extend(talents.abilities);
         combat.commons = (first..combat.abilities.len()).map(AbilityId).collect();
+        // Lerp 434E990 takes them from the lower frame, and ApplyDelta 434E7C4 none from the trust.
+        let ((_, immunities), ..) = bracket(&row.frames, m.level);
         let mut panel = panel(a);
         let skill = unit.skill.map(|SkillConfig { sp, cast }| {
             let rate = Attribute::SpRecovery;
@@ -415,6 +419,7 @@ impl Loader<'_> {
         Ok(Operator {
             member: m.clone(),
             panel,
+            immunities: *immunities,
             combat,
             // BornState normalizes clip length by its own speed.
             born: Fp::from(1),
