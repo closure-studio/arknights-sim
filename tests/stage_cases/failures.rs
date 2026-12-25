@@ -94,10 +94,12 @@ fn a_failure_names_its_kind_its_place_and_its_user() {
         // The report names who will bring it.
         (
             TEMPLATES,
-            "/gyuki_e_muso[heal]/eventToActions/ON_BUFF_TRIGGER".into(),
+            "/gyuki_e_muso[heal]/eventToActions/ON_STAGE_END".into(),
             json!([]),
             MissingPart,
-            format!("{heal}.ON_BUFF_TRIGGER: nothing brings the event ON_BUFF_TRIGGER yet (T4)"),
+            format!(
+                "{heal}.ON_STAGE_END: nothing brings the event ON_STAGE_END yet (cooperate mode)"
+            ),
         ),
         (
             TEMPLATES,
@@ -112,16 +114,6 @@ fn a_failure_names_its_kind_its_place_and_its_user() {
             json!("MODIFIER_ORIGINAL_SOURCE"),
             MissingPart,
             format!("{heal}.ON_BUFF_START[0]._healTarget: {OTHER}"),
-        ),
-        // Each creates the other.
-        (
-            TEMPLATES,
-            format!("{START}/0"),
-            creates("gyuki_e_muso"),
-            MissingPart,
-            format!(
-                "{heal}.ON_BUFF_START[0]._buff.templateKey: require a template that does not create itself"
-            ),
         ),
         (
             TEMPLATES,
@@ -249,13 +241,13 @@ fn an_event_that_nothing_brings_does_not_hide_its_nodes() {
     let mut cut = FIXTURE.clone();
     let node =
         json!([{ "$type": "Torappu.Battle.Action.Nodes+AdvancedApplyDamage, Assembly-CSharp" }]);
-    let list = "/gyuki_e_muso[heal]/eventToActions/ON_BUFF_TRIGGER";
+    let list = "/gyuki_e_muso[heal]/eventToActions/ON_STAGE_END";
     set(&mut cut, TEMPLATES, list, node);
     let list = format!(
-        "{MODULE} template gyuki_e_muso creates gyuki_e_muso[heal].eventToActions.ON_BUFF_TRIGGER"
+        "{MODULE} template gyuki_e_muso creates gyuki_e_muso[heal].eventToActions.ON_STAGE_END"
     );
     let expected = [
-        format!("{list}: nothing brings the event ON_BUFF_TRIGGER yet (T4)"),
+        format!("{list}: nothing brings the event ON_STAGE_END yet (cooperate mode)"),
         format!("{list}[0].$type: no part is registered for AdvancedApplyDamage"),
     ];
     let expected = expected.map(|text| (MissingPart, text));

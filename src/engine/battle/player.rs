@@ -291,7 +291,7 @@ impl BattleController {
         self.record(Event::Allocate { uid });
         let mut unit = self.new_unit(id, panel, BattleSide::Ally, Some(op.combat.clone()));
         unit.time_groups(again);
-        let granted = self.attach_talents(id, &mut unit, &op.talents);
+        let granted = self.attach_talents(id, &mut unit, (&op.talents, op.member.card));
         self.record_panels(uid, &unit, preset);
         let mut character = Character {
             unit,
@@ -305,7 +305,7 @@ impl BattleController {
             blocked: Vec::new(),
             granted,
             listeners: Vec::new(),
-            toggled: Vec::new(),
+            toggled: None,
             search: PeriodicTicker::new(3),
             blocks: ground.then_some(BattleSide::Enemy),
             height,
@@ -321,7 +321,7 @@ impl BattleController {
         self.raise_born(id, &op.commons);
         // Its trait comes last (Character.OnBorn 2B699FC-A3C).
         for passive in &op.own_trait {
-            self.new_buff(id, Some(id), passive.clone());
+            self.new_buff(id, Some(id), passive);
         }
         let c = self.character(id);
         self.record(Event::Deploy {

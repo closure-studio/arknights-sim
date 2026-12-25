@@ -446,6 +446,7 @@ impl GameData {
     }
 }
 
+#[derive(Clone)]
 pub struct Stage {
     stage_id: String,
     pub(crate) max_life_point: i32,
@@ -459,16 +460,19 @@ pub struct Stage {
     pub(crate) enemies: BTreeMap<String, (EnemyData, Prefab)>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Fragment {
     pub(crate) pre_delay: f32,
     pub(crate) actions: Vec<Action>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Action {
     pub(crate) pre_delay: f32,
     pub(crate) kind: ActionKind,
 }
 
+#[derive(Clone)]
 pub(crate) enum ActionKind {
     Spawn {
         key: String,
@@ -481,6 +485,7 @@ pub(crate) enum ActionKind {
     DisplayEnemyInfo,
 }
 
+#[derive(Clone)]
 pub(crate) struct EnemyData {
     pub(crate) motion: i32,
     pub(crate) move_speed: f32,

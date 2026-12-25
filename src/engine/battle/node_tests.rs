@@ -1,18 +1,23 @@
 //! Nodes for the tests of a battle: raw data, which the readers of loading turn into parts.
 use super::BattleController;
-use super::buff_tests::{buff, struck};
+use super::buff_tests::{buff, run_for, struck};
 use super::event_tests::{costs, pays};
 use super::talent_tests::{keyed, neighbours, passive};
 use crate::engine::action::{ALL, ActionList, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{HpChange, Layer, Modification, Snapshot};
 use crate::engine::{Blackboard, BlackboardValue, BuffEvent, BuffId, Fp, InstanceId};
-use crate::entity::{AbilityId, Attribute, Buff, Cancel, DamageType, Lists, Operation, Passive};
+use crate::entity::{
+    AbilityBuff, AbilityId, Attribute, Buff, BuffData, BuffTemplate, Cancel, DamageType, LifeType,
+    Lists, Operation,
+};
 use crate::parts::NODES;
 use crate::parts::buff::ATTRIBUTES;
-use crate::parts::node::{Castable, Comes, Own, Site, Subject, Templates, User, Whose};
-use crate::read::{Log, Object, Result};
+use crate::parts::node::{Castable, Own, Site, Subject, Templates, User};
+use crate::read::{Failure, Log, Object, Result};
+use crate::stage::Run;
 use crate::trace::Event;
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -21,7 +26,7 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub(super) struct Act {
     node: Value,
-    board: Vec<(String, f32)>,
+    board: Vec<(String, BlackboardValue)>,
     templates: BTreeMap<String, Value>,
 }
 
@@ -36,7 +41,13 @@ pub(super) fn act(class: &str, mut fields: Value) -> Act {
 }
 
 impl Act {
-    fn with(mut self, key: &str, value: f32) -> Self {
+    pub(super) fn with(mut self, key: &str, value: f32) -> Self {
+        let value = BlackboardValue::Number(value);
+        self.board.push((key.to_owned(), value));
+        self
+    }
+    pub(super) fn says(mut self, key: &str, value: &str) -> Self {
+        let value = BlackboardValue::String(value.to_owned());
         self.board.push((key.to_owned(), value));
         self
     }
@@ -346,8 +357,9 @@ pub(super) fn new(key: &str, event: BuffEvent, acts: Vec<Act>) -> New {
 /// CreateBuff of `new` for `owner`.
 pub(super) fn give(owner: &str, new: New) -> Act {
     let modifiers: Vec<_> = new.modifiers.iter().map(modifier).collect();
+    let name = unused(&new.key);
     let buff = json!({
-        "templateKey": new.key,
+        "templateKey": name,
         "buffKey": new.key,
         "lifeTime": 0.0,
         "lifeTimeType": "INFINITY",
@@ -406,7 +418,7 @@ pub(super) fn give(owner: &str, new: New) -> Act {
     });
     let mut own = act("CreateBuff", fields);
     let (board, mut templates) = gather(&new.lists);
-    templates.insert(new.key.clone(), template(&new.key, &new.lists));
+    templates.insert(name.clone(), template(&name, &new.lists));
     (own.board, own.templates) = (board, templates);
     own
 }
@@ -457,7 +469,7 @@ fn template(key: &str, lists: &[(BuffEvent, Vec<Act>)]) -> Value {
     })
 }
 
-type Needs = (Vec<(String, f32)>, BTreeMap<String, Value>);
+type Needs = (Vec<(String, BlackboardValue)>, BTreeMap<String, Value>);
 
 fn gather(lists: &[(BuffEvent, Vec<Act>)]) -> Needs {
     let mut needs = Needs::default();
@@ -468,16 +480,122 @@ fn gather(lists: &[(BuffEvent, Vec<Act>)]) -> Needs {
     needs
 }
 
-/// What loading makes of these: the board and the parts.
-pub(super) fn read(lists: &[(BuffEvent, Vec<Act>)]) -> (Arc<Blackboard>, Lists) {
+thread_local! {
+    /// The templates that the test of this thread has made.
+    static TEMPLATES: RefCell<BTreeMap<String, BuffTemplate>> = const { RefCell::new(BTreeMap::new()) };
+    static COUNT_OF_NAMES: RefCell<u32> = const { RefCell::new(0) };
+}
+
+/// A name that no other template of the test has.
+fn unused(key: &str) -> String {
+    COUNT_OF_NAMES.with_borrow_mut(|count| {
+        *count += 1;
+        format!("{key}#{count}")
+    })
+}
+
+/// The name of a new template with these nodes.
+pub(super) fn named(lists: Lists) -> Option<String> {
+    let name = unused("parts");
+    let template = BuffTemplate { priority: 0, lists };
+    TEMPLATES.with_borrow_mut(|known| known.insert(name.clone(), template));
+    Some(name)
+}
+
+/// Gives the template of `given` this `onEventPriority`.
+pub(super) fn prefer(given: &AbilityBuff, priority: i32) {
+    let name = given.data.template.as_ref().unwrap();
+    TEMPLATES.with_borrow_mut(|known| known.get_mut(name).unwrap().priority = priority);
+}
+
+/// The nodes that its template has for `event`.
+fn nodes_of(given: &AbilityBuff, event: BuffEvent) -> ActionList {
+    let name = given.data.template.as_ref().unwrap();
+    TEMPLATES.with_borrow(|known| known[name].lists[&event].clone())
+}
+
+/// Gives `run` the templates that the test has made so far.
+pub(super) fn learn(run: &mut Run) {
+    TEMPLATES.with_borrow(|known| run.templates.extend(known.clone()));
+}
+
+impl BattleController {
+    /// [`Self::new_buff`] of a buff with a template of the test. Returns its UID, or zero without one.
+    pub(super) fn put(
+        &mut self,
+        target: InstanceId,
+        source: Option<InstanceId>,
+        given: AbilityBuff,
+    ) -> u32 {
+        let new = self.bring(target, source, given);
+        new.map_or(0, |new| new.uid)
+    }
+    pub(super) fn bring(
+        &mut self,
+        target: InstanceId,
+        source: Option<InstanceId>,
+        given: AbilityBuff,
+    ) -> Option<BuffId> {
+        learn(Arc::make_mut(&mut self.running_game().run));
+        self.new_buff(target, source, &given)
+    }
+    pub(super) fn end_buff(&mut self, target: InstanceId, uid: u32) -> bool {
+        self.mark_finish(BuffId { target, uid }, true)
+    }
+}
+
+impl AbilityBuff {
+    /// Its data, for a change of the test.
+    pub(super) fn edit(&mut self) -> &mut BuffData {
+        Arc::make_mut(&mut self.data)
+    }
+    pub(super) fn lasts(mut self, seconds: f32) -> Self {
+        let data = self.edit();
+        (data.life, data.lifetime) = (LifeType::Limited, Fp::from_float(seconds));
+        self
+    }
+    /// `buff` with the nodes of this one.
+    pub(super) fn like(self, buff: Buff) -> Self {
+        let data = BuffData {
+            template: self.data.template.clone(),
+            alone: self.data.alone,
+            ..buff.into()
+        };
+        Self {
+            data: data.into(),
+            ..self
+        }
+    }
+}
+
+/// What loading makes of these: the board and the name of the template.
+pub(super) fn read(lists: &[(BuffEvent, Vec<Act>)]) -> (Arc<Blackboard>, String) {
+    let (board, name, failures) = attempt(lists);
+    assert!(failures.is_empty(), "{failures:?}");
+    (board, name)
+}
+
+/// The field that loading refuses in this node, and why.
+pub(super) fn refused(act: Act) -> (String, String) {
+    let (.., failures) = attempt(&[(BuffEvent::TakeDamage, vec![act])]);
+    let [Failure::Refused { path, rule, .. }] = &failures[..] else {
+        panic!("{failures:?}");
+    };
+    let field = path.rsplit('.').next().unwrap();
+    (field.to_owned(), rule.text().to_owned())
+}
+
+fn attempt(lists: &[(BuffEvent, Vec<Act>)]) -> (Arc<Blackboard>, String, Vec<Failure>) {
     let (entries, mut raw) = gather(lists);
     let mut board = Blackboard::default();
     for (key, value) in entries {
-        let known = board.number(&key).is_none_or(|known| known == value);
+        let mut known = board.entries().iter().filter(|(own, _)| *own == key);
+        let known = known.all(|(_, known)| *known == value);
         assert!(known, "one board has one value for {key}");
-        board.put(&key, BlackboardValue::Number(value));
+        board.put(&key, value);
     }
-    raw.insert("test".into(), template("test", lists));
+    let name = unused("test");
+    raw.insert(name.clone(), template(&name, lists));
     let around = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)];
     let around = around.map(|(col, row)| json!({ "col": col, "row": row }));
     let ranges = json!({ "around": { "grids": around } });
@@ -494,29 +612,33 @@ pub(super) fn read(lists: &[(BuffEvent, Vec<Act>)]) -> (Arc<Blackboard>, Lists) 
         enters_state: false,
     };
     let to = Subject {
-        comes: Comes::Given,
-        whose: Whose::Same,
-        grouped: false,
+        own: true,
+        early: false,
     };
     let user = User {
         log: &log,
         file: Path::new("test"),
         path: "test",
     };
-    let lists = templates.read(&["test"], to, &board, user);
+    let read = templates.read(&[(&name, to)], &board, user);
     let failures = log.failures();
-    assert!(failures.is_empty(), "{failures:?}");
-    (board.into(), lists.unwrap())
+    if failures.is_empty() {
+        read.unwrap();
+    }
+    TEMPLATES.with_borrow_mut(|known| known.extend(templates.read));
+    (board.into(), name, failures)
 }
 
 /// `buff` with these nodes, in the group of its key.
-pub(super) fn with(buff: Buff, lists: &[(BuffEvent, Vec<Act>)]) -> Passive {
-    let (board, lists) = read(lists);
-    Passive {
-        group: Some(buff.group()),
-        buff,
+pub(super) fn with(buff: Buff, lists: &[(BuffEvent, Vec<Act>)]) -> AbilityBuff {
+    let (board, template) = read(lists);
+    let data = BuffData {
+        template: Some(template),
+        ..buff.into()
+    };
+    AbilityBuff {
+        data: data.into(),
         board,
-        lists,
     }
 }
 
@@ -541,10 +663,12 @@ pub(super) fn run_as(
     snapshot: &mut Snapshot,
 ) -> bool {
     let event = BuffEvent::TakeDamage;
-    let (board, lists) = read(&[(event, acts.to_vec())]);
+    let (board, template) = read(&[(event, acts.to_vec())]);
     let board = b.boards.insert(Blackboard::clone(&board));
-    let list: &ActionList = &lists[&event];
-    b.run_actions(list, Some(&board), source, snapshot)
+    let run = Arc::make_mut(&mut b.running_game().run);
+    learn(run);
+    let list = run.templates[&template].lists[&event].clone();
+    b.run_actions(&list, Some(&board), source, snapshot)
 }
 
 /// A part of no class: the owner of the list strikes `on`, or itself, with this share of its attack.
@@ -554,11 +678,11 @@ struct Strikes {
     scale: Fp,
 }
 
-/// The lists of a buff whose only node for `event` is such a strike.
-pub(super) fn strikes(event: BuffEvent, on: Option<InstanceId>, scale: f32) -> Lists {
+/// The template of a buff whose only node for `event` is such a strike.
+pub(super) fn strikes(event: BuffEvent, on: Option<InstanceId>, scale: f32) -> Option<String> {
     let scale = Fp::from_float(scale);
     let list = ActionList::new(vec![Box::new(Strikes { on, scale })]);
-    Arc::new([(event, list)].into())
+    named(Arc::new([(event, list)].into()))
 }
 
 impl ActionNode for Strikes {
@@ -634,7 +758,7 @@ fn hit(b: &mut BattleController, id: InstanceId) {
 fn a_part_of_the_table_runs_as_every_other() {
     let (mut b, _, rangers) = neighbours();
     let echo = vec![act("Echo", json!({ "_key": COUNT }))];
-    b.new_buff(rangers, None, passive("echo", BuffEvent::TakeDamage, echo));
+    b.put(rangers, None, passive("echo", BuffEvent::TakeDamage, echo));
     assert_eq!(costs(&mut b, |b| hit(b, rangers)), [1, 2]);
     assert_eq!(costs(&mut b, |b| hit(b, rangers)), [3]);
 }
@@ -664,9 +788,9 @@ fn a_buff_keeps_what_its_nodes_write_to_itself() {
     let child = new("child", BuffEvent::BuffFinish, vec![pay_sum()]);
     let nodes = vec![halve(), pay_sum(), give("BUFF_OWNER", child)];
     let mut twice = passive("twice", BuffEvent::TakeDamage, nodes);
-    twice.group = None;
-    b.new_buff(rangers, None, twice.clone());
-    b.new_buff(rangers, None, twice);
+    twice.edit().alone = true;
+    b.put(rangers, None, twice.clone());
+    b.put(rangers, None, twice);
     assert_eq!(costs(&mut b, strike), [-2000, -1000]);
     assert_eq!(costs(&mut b, strike), [-4000, -2000]);
     // Each child has the sum of its time.
@@ -678,6 +802,33 @@ fn a_buff_keeps_what_its_nodes_write_to_itself() {
     });
     let children: Vec<_> = children.collect();
     assert_eq!(children, [[-2000], [-1000], [-4000], [-2000]]);
+}
+
+/// 273FAF4: a buff finds its template by the key, so two of them can create each other, as
+/// `mudrok_t_1[recharge]` and `mudrok_t_1[shield_a]` do. Loading once refused that.
+#[test]
+fn two_templates_can_create_each_other() {
+    let (mut b, _, rangers) = neighbours();
+    let event = BuffEvent::TakeDamage;
+    let ends = |key| give("BUFF_OWNER", new(key, event, vec![finish_buff()]));
+    let (mut one, other) = (ends("one"), ends("other"));
+    one.templates.extend(other.templates.clone());
+    for (of, creates) in [(one.clone(), other.clone()), (other, one.clone())] {
+        let template = of.node["_buff"]["templateKey"].as_str().unwrap();
+        let nodes = &mut one.templates.get_mut(template).unwrap()["eventToActions"];
+        let nodes = nodes[event.row().name].as_array_mut().unwrap();
+        nodes.push(creates.node);
+    }
+    b.put(
+        rangers,
+        None,
+        passive("first", event, vec![finish_buff(), one]),
+    );
+    let lasting = |b: &BattleController| ["one", "other"].map(|key| keyed(b, rangers, key).len());
+    for expected in [[1, 0], [0, 1], [1, 0]] {
+        hit(&mut b, rangers);
+        assert_eq!(lasting(&b), expected);
+    }
 }
 
 /// Runs `acts` for `source` with a hit of 100 of the first of `neighbours` on the second.
@@ -752,7 +903,7 @@ fn a_node_runs_in_any_event() {
     for event in [GameOver, OwnerLocate, ProjectileBorn, TargetKilled] {
         let (mut b, _, rangers) = neighbours();
         let ends = if_else(if_not(), vec![finish_buff()], vec![]);
-        b.new_buff(rangers, None, passive("ends", event, vec![ends]));
+        b.put(rangers, None, passive("ends", event, vec![ends]));
         b.raise(event, rangers, Layer::default());
         assert!(keyed(&b, rangers, "ends").is_empty(), "{event:?}");
     }
@@ -788,11 +939,11 @@ fn a_list_runs_for_another_unit_with_the_same_function() {
     let event = BuffEvent::TakeDamage;
     let mark = give("TARGET", new("mark", event, vec![]));
     let mut passive = passive("own", event, vec![mark]);
-    let marks = passive.lists[&event].clone();
+    let marks = nodes_of(&passive, event);
     let own = [Some(croissant), None]
         .map(|id| -> Box<dyn ActionNode> { Box::new(For(id, marks.clone())) });
-    passive.lists = Arc::new([(event, ActionList::new(own.into()))].into());
-    b.new_buff(rangers, None, passive);
+    passive.edit().template = named(Arc::new([(event, ActionList::new(own.into()))].into()));
+    b.put(rangers, None, passive);
     hit(&mut b, rangers);
     let marked = [croissant, rangers].map(|id| keyed(&b, id, "mark").len());
     assert_eq!(marked, [1, 1]);
@@ -829,10 +980,10 @@ fn an_event_within_takes_the_context_and_not_the_snapshot() {
     let within = new("within", BuffEvent::BuffStart, vec![mark("inner")]);
     let nodes = vec![give("BUFF_OWNER", within), mark("lost")];
     let mut first = passive("first", event, nodes);
-    let forgets = Forgets(first.lists[&event].clone());
-    first.lists = Arc::new([(event, ActionList::new(vec![Box::new(forgets)]))].into());
-    b.new_buff(rangers, None, first);
-    b.new_buff(rangers, None, passive("second", event, vec![mark("next")]));
+    let forgets = ActionList::new(vec![Box::new(Forgets(nodes_of(&first, event)))]);
+    first.edit().template = named(Arc::new([(event, forgets)].into()));
+    b.put(rangers, None, first);
+    b.put(rangers, None, passive("second", event, vec![mark("next")]));
     struck(
         &mut b,
         Some(rangers),
@@ -844,19 +995,60 @@ fn an_event_within_takes_the_context_and_not_the_snapshot() {
     assert_eq!(marked, [0, 1, 1]);
 }
 
+/// Reset 273F160 reads the time that is left apart from the lifetime (273F7F0-8A8), and from the board as it is
+/// now (31B15B4): here a node has written the entry within the event. Once the entry had no effect and the new
+/// buff its 5 s left.
+#[test]
+fn a_new_buff_has_the_time_left_that_a_node_has_written() {
+    let (mut b, _, rangers) = neighbours();
+    let mut child = give("BUFF_OWNER", new("child", BuffEvent::BuffFinish, vec![]));
+    let data = &mut child.node["_buff"];
+    (data["lifeTimeType"], data["lifeTime"]) = (json!("LIMITED"), json!(5.));
+    let scale = damage_scale(1.5).but("_cachedDeltaValueToBBKey", "buff_remaining_time".into());
+    let nodes = vec![scale, child];
+    b.put(rangers, None, passive("own", BuffEvent::TakeDamage, nodes));
+    struck(&mut b, None, rangers, Fp::from(2), DamageType::Arts);
+    let child = b.unit(rangers).buffs.iter().last().unwrap();
+    assert_eq!(child.data.key, "child");
+    let times = (child.lifetime, child.remaining);
+    assert_eq!(times, (Fp::from(5), Fp::from(1)));
+    run_for(&mut b, 30);
+    assert_eq!(keyed(&b, rangers, "child").len(), 1);
+    run_for(&mut b, 1);
+    assert!(keyed(&b, rangers, "child").is_empty());
+}
+
+/// Reset 273FB00 asks for the priority before it decides about a group (273FB5C). Once a buff with
+/// `disableOverride` had none.
+#[test]
+fn a_buff_has_its_priority_with_and_without_a_group() {
+    let (mut b, _, rangers) = neighbours();
+    let mut own = pays("own", &[]);
+    let mut board = Blackboard::default();
+    board.put("x", BlackboardValue::Number(-2.));
+    board.put("y", BlackboardValue::Number(0.0625));
+    own.board = board.into();
+    own.edit().priority_keys = ["x", "Y", "z"].map(String::from).into();
+    for alone in [true, false] {
+        own.edit().alone = alone;
+        b.put(rangers, None, own.clone());
+        let last = b.unit(rangers).buffs.iter().last().unwrap();
+        // 2062.5 rounds to even.
+        assert_eq!(last.priority, 2062, "{alone}");
+    }
+}
+
 /// 27A9F3C: the ended buffs finish from the last to the first, each once, though an event within the finish of
 /// one asks for all of them again.
 #[test]
 fn the_ended_buffs_finish_backwards_and_once() {
     let (mut b, _, rangers) = neighbours();
     let finish = BuffEvent::BuffFinish;
-    let one = b.new_buff(rangers, None, pays("one", &[(finish, 1)]));
-    let two = b.new_buff(rangers, None, pays("two", &[(finish, 2)]));
-    let three = Passive {
-        lists: strikes(finish, None, 0.01),
-        ..pays("three", &[])
-    };
-    let three = b.new_buff(rangers, None, three);
+    let one = b.put(rangers, None, pays("one", &[(finish, 1)]));
+    let two = b.put(rangers, None, pays("two", &[(finish, 2)]));
+    let mut three = pays("three", &[]);
+    three.edit().template = strikes(finish, None, 0.01);
+    let three = b.put(rangers, None, three);
     let ended = |b: &BattleController, uids: &[u32]| {
         let mut b = b.clone();
         for &uid in uids {
@@ -880,19 +1072,16 @@ fn the_other_buffs_hear_no_more_of_a_new_one_that_has_ended() {
         ),
         (OtherResistableBuffStart, vec![cost(2)]),
     ];
-    b.new_buff(rangers, None, with(buff("clears", &[]), &clears));
+    b.put(rangers, None, with(buff("clears", &[]), &clears));
     let hears = [(OtherBuffStart, 10), (OtherResistableBuffStart, 20)];
     let paid = costs(&mut b, |b| {
-        b.new_buff(rangers, None, pays("hears", &hears));
+        b.put(rangers, None, pays("hears", &hears));
     });
     // It is kept.
     assert_eq!(paid, [1]);
-    let stun = Passive {
-        buff: super::buff_tests::stunning(),
-        ..pays("", &[])
-    };
+    let stun = pays("", &[]).like(super::buff_tests::stunning());
     let paid = costs(&mut b, |b| {
-        b.new_buff(rangers, None, stun);
+        b.put(rangers, None, stun);
     });
     assert_eq!(paid, [1]);
 }
@@ -905,7 +1094,7 @@ fn a_new_buff_can_end_itself_within_an_event() {
     let mut brief = new("brief", BuffEvent::BuffStart, vec![finish_buff()]);
     brief.modifiers = vec![(Attribute::Atk, Operation::Multiplier, 1.)];
     let nodes = vec![give("BUFF_OWNER", brief)];
-    b.new_buff(rangers, None, passive("own", BuffEvent::TakeDamage, nodes));
+    b.put(rangers, None, passive("own", BuffEvent::TakeDamage, nodes));
     let atk = b.unit(rangers).atk();
     hit(&mut b, rangers);
     assert!(keyed(&b, rangers, "brief").is_empty());
@@ -923,7 +1112,7 @@ fn a_modifier_and_an_attack_without_an_event_are_zero() {
     let on_cost = |act: Act| {
         let nodes = vec![act, cost(1)];
         let mut b = battle.clone();
-        b.new_buff(rangers, None, passive("own", BuffEvent::OwnerBorn, nodes));
+        b.put(rangers, None, passive("own", BuffEvent::OwnerBorn, nodes));
         let raise = |b: &mut BattleController| {
             b.raise(BuffEvent::OwnerBorn, rangers, Layer::default());
         };
@@ -965,7 +1154,7 @@ fn an_attempt_is_scaled_like_any_modifier() {
         let mut b = battle.clone();
         b.unit_mut(rangers).hp = Fp::from(100);
         let own = passive("own", BuffEvent::BeforeTrySetHpZero, acts);
-        b.new_buff(rangers, None, own);
+        b.put(rangers, None, own);
         struck(&mut b, None, rangers, Fp::from(4000), DamageType::Arts);
         b.any_unit(rangers).map(|unit| unit.hp)
     };

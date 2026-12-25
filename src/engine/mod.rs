@@ -15,7 +15,9 @@ mod random;
 mod timer;
 mod tween;
 
-pub use crate::entity::{Attribute, Buff, Enemy, EnemyState, Flag, Modifier, Operation, Panel};
+pub use crate::entity::{
+    Attribute, Buff, BuffData, Enemy, EnemyState, Flag, Modifier, Operation, Panel,
+};
 pub use crate::math::round4;
 pub(crate) use action::BoardRef;
 pub use battle::{
@@ -23,7 +25,7 @@ pub use battle::{
     UserTime,
 };
 pub(crate) use battle::{
-    FIXED_DELTA_TIME_FP, FORCES as PUSH_FORCES, ZERO_INDEX as PUSH_ZERO_INDEX,
+    By, FIXED_DELTA_TIME_FP, FORCES as PUSH_FORCES, ZERO_INDEX as PUSH_ZERO_INDEX,
 };
 pub(crate) use blackboard::{Blackboard, BlackboardValue};
 pub(crate) use buff_event::BuffEvent;

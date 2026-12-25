@@ -11,8 +11,8 @@ use super::talent_tests::{edited_neighbours, neighbours, passive, uids};
 use super::*;
 use crate::engine::{Attribute, InstanceId, Operation as Op};
 use crate::entity::{
-    AbilityData, AbilityGroup, AbilityId, Attack, Character, Clip, DamageType, Grouping, Hit,
-    Passive, Replacement,
+    AbilityBuff, AbilityData, AbilityGroup, AbilityId, Attack, Character, Clip, DamageType,
+    Grouping, Hit, Replacement,
 };
 use crate::stage::{ActiveTalent, Among, Aura};
 use crate::trace::Event;
@@ -27,7 +27,7 @@ const FROM: u32 = 40;
 pub(super) const ENDLESS: i64 = 773_094_113_280_000;
 const TICK: i64 = 143_165_440;
 
-pub(super) fn plain(key: &str) -> Passive {
+pub(super) fn plain(key: &str) -> AbilityBuff {
     passive(key, BuffEvent::BuffStart, vec![])
 }
 
@@ -48,7 +48,7 @@ pub(super) fn gives(key: &str) -> AbilityData {
     buffs(plain(key), &[])
 }
 
-pub(super) fn buffs(passive: Passive, after: &[&str]) -> AbilityData {
+pub(super) fn buffs(passive: AbilityBuff, after: &[&str]) -> AbilityData {
     let attack = Attack::Buffs {
         buffs: [passive].into(),
         lasts: false,
@@ -399,7 +399,7 @@ fn a_trigger_on_a_unit_that_leaves_comes_to_nothing() {
             let (mut b, id, first) = with_group(children.clone(), true, vec![]);
             let trigger = trigger(AbilityId(first + count), true);
             let ends = passive("ends", BuffEvent::BuffFinish, vec![trigger, create("next")]);
-            b.new_buff(id, None, ends);
+            b.put(id, None, ends);
             let mut dying = b.clone();
             dying.unit_mut(id).hp = Fp::from(0);
             let casts = dying.cast_directly(id, AbilityId(first + count), true, None);
@@ -462,8 +462,7 @@ fn a_group_that_casts_can_start_again() {
 /// for that.
 #[test]
 fn a_group_that_starts_again_renews_the_timers_of_its_children() {
-    let mut short = plain("short");
-    short.buff.lifetime = Some(Fp::from_float(0.5));
+    let short = plain("short").lasts(0.5);
     let children = vec![
         acts("first", None, &[]),
         buffs(short, &["after"]),
@@ -517,9 +516,19 @@ fn a_node_acts_only_if_the_list_reaches_it() {
     let (ability, uid) = (AbilityId(first + 4), b.instance_uid(id));
     fill(&mut b, id);
     b.unit_mut(id).hp = b.unit(id).max_hp();
-    let outer = b.new_buff(id, Some(id), plain("outer"));
-    let derived = b.new_buff(id, Some(id), plain("derived"));
-    b.unit_mut(id).buffs.derive(derived, outer);
+    let outer = b.put(id, Some(id), plain("outer"));
+    let derived = b.put(id, Some(id), plain("derived"));
+    b.derive(
+        BuffId {
+            target: id,
+            uid: derived,
+        },
+        BuffId {
+            target: id,
+            uid: outer,
+        },
+        true,
+    );
     let mode = |mode, then: &str| if_mode(mode, vec![create(then)], vec![create("otherwise")]);
     let created = |key| vec![format!("on {key}")];
     let state = b.character(id).state();
@@ -585,9 +594,9 @@ fn a_node_acts_only_if_the_list_reaches_it() {
 fn an_area_hits_everyone_in_it() {
     let (mut b, spot, enemy) = held();
     let twice = passive("twice", BuffEvent::CalculateDamage, vec![atk_scale(2.)]);
-    b.new_buff(spot, None, twice);
+    b.put(spot, None, twice);
     let run = |b: &mut BattleController, source| {
-        let buff = b.new_buff(spot, source, plain("around"));
+        let buff = b.put(spot, source, plain("around"));
         let from = b.trace().unwrap().len();
         let result = run(b, spot, buff, &[area(0.25)]);
         let rows = b.trace().unwrap()[from..].iter();
@@ -628,7 +637,7 @@ fn derived_buffs_end_with_their_parent_and_alone() {
         (BuffEvent::BuffStart, start),
         (BuffEvent::BuffFinish, vec![create("parent_ends")]),
     ];
-    let uid = b.new_buff(id, Some(id), with(buff("parent", &[]), &lists));
+    let uid = b.put(id, Some(id), with(buff("parent", &[]), &lists));
     let ends = |b: &mut BattleController, act: &dyn Fn(&mut BattleController)| {
         let rows = rows_of(b, id, |b| {
             act(b);
@@ -664,7 +673,13 @@ fn derived_buffs_end_with_their_parent_and_alone() {
         assert!(run(b, id, uid, &[finish_derived()]));
     });
     assert_eq!(nodes, ["off two", "on two_ends"]);
-    assert!(alone.unit(id).buffs.iter().any(|buff| buff.key == "parent"));
+    assert!(
+        alone
+            .unit(id)
+            .buffs
+            .iter()
+            .any(|buff| buff.data.key == "parent")
+    );
 
     // Of a unit that leaves, each ends once, and with the parent. What comes of it has no end.
     let leaves = ends(&mut b, &|b| b.finish_me(id, Reason::Withdraw));
@@ -699,7 +714,7 @@ fn a_derived_buff_that_ends_in_a_walk_does_not_hear_of_its_event() {
             (BuffEvent::BuffStart, vec![derive(hears)]),
             (event, vec![node]),
         ];
-        b.new_buff(id, Some(id), with(buff("parent", &[]), &lists));
+        b.put(id, Some(id), with(buff("parent", &[]), &lists));
         let rows = rows_of(&mut b, id, |b| {
             struck(b, None, id, Fp::from(100_000), DamageType::Physical);
         });
@@ -709,11 +724,10 @@ fn a_derived_buff_that_ends_in_a_walk_does_not_hear_of_its_event() {
 }
 
 /// A buff in the group "g".
-fn grouped(key: &str, priority: i32, modifiers: &[(Attribute, Op, f32)]) -> Passive {
-    let mut passive = plain(key);
-    passive.buff = buff(key, modifiers);
-    let group = passive.group.as_mut().unwrap();
-    (group.key, group.priority) = ("g".into(), priority);
+fn grouped(key: &str, priority: i32, modifiers: &[(Attribute, Op, f32)]) -> AbilityBuff {
+    let mut passive = plain(key).like(buff(key, modifiers));
+    let data = passive.edit();
+    (data.named, data.priority) = (Some("g".into()), Some(priority));
     passive
 }
 
@@ -721,13 +735,23 @@ fn grouped(key: &str, priority: i32, modifiers: &[(Attribute, Op, f32)]) -> Pass
 #[test]
 fn what_a_buff_has_derived_goes_before_the_next_of_its_group_acts() {
     let (mut b, id, _) = with_group(stand(), true, vec![]);
-    let first = b.new_buff(id, Some(id), grouped("first", 1, &[]));
-    let mut twice = plain("twice");
-    twice.buff = buff("twice", &[(Attribute::MaxHp, Op::FinalScaler, 2.)]);
-    let twice = b.new_buff(id, Some(id), twice);
-    b.unit_mut(id).buffs.derive(twice, first);
+    let first = b.put(id, Some(id), grouped("first", 1, &[]));
+    let max = [(Attribute::MaxHp, Op::FinalScaler, 2.)];
+    let twice = plain("twice").like(buff("twice", &max));
+    let twice = b.put(id, Some(id), twice);
+    b.derive(
+        BuffId {
+            target: id,
+            uid: twice,
+        },
+        BuffId {
+            target: id,
+            uid: first,
+        },
+        true,
+    );
     let more = [(Attribute::MaxHp, Op::Addition, 1000.)];
-    b.new_buff(id, Some(id), grouped("next", 0, &more));
+    b.put(id, Some(id), grouped("next", 0, &more));
 
     let (from, max) = (b.trace().unwrap().len(), b.unit(id).max_hp());
     assert!(b.end_buff(id, first));
@@ -743,24 +767,35 @@ fn what_a_buff_has_derived_goes_before_the_next_of_its_group_acts() {
 }
 
 /// 275B1DC-E4: none that waits in a group acts while a clear goes over it. One that is kept waits until
-/// its own group is updated again (2742010).
+/// its own group is updated again. An ended one at the head of the list brings that with the next sweep,
+/// as the clear never takes it out (274C03C, 274DA70), and any other one does not.
 #[test]
 fn a_clear_lets_none_that_waits_act() {
     let (mut b, id, _) = with_group(stand(), true, vec![]);
     let more = [(Attribute::MaxHp, Op::Addition, 1000.)];
-    b.new_buff(id, Some(id), grouped("first", 1, &[]));
-    b.new_buff(id, Some(id), grouped("waits", 0, &more));
+    b.clear_buffs(id);
+    let mut leads = b.clone();
+    b.put(id, Some(id), plain("leads"));
+    for b in [&mut b, &mut leads] {
+        b.put(id, Some(id), grouped("first", 1, &[]));
+        b.put(id, Some(id), grouped("waits", 0, &more));
+    }
     let (from, max) = (b.trace().unwrap().len(), b.unit(id).max_hp());
     let mut kept = b.clone();
-    b.clear_but(id, &[]);
+    b.clear_buffs(id);
     let mut rows = b.trace().unwrap()[from..].iter();
     assert!(!rows.any(|r| matches!(r.event, Event::Recover { .. })));
 
-    kept.clear_but(id, &["waits".into()]);
-    kept.new_buff(id, Some(id), plain("other"));
+    kept.clear_buffs_but(id, &["waits".into()], false);
+    kept.put(id, Some(id), plain("other"));
     assert_eq!(kept.unit(id).max_hp(), max);
-    kept.new_buff(id, Some(id), grouped("last", -1, &[]));
+    kept.put(id, Some(id), grouped("last", -1, &[]));
     assert_eq!(kept.unit(id).max_hp(), max + Fp::from(1000));
+
+    leads.clear_buffs_but(id, &["waits".into()], false);
+    assert_eq!(leads.unit(id).max_hp(), max);
+    leads.put(id, Some(id), plain("other"));
+    assert_eq!(leads.unit(id).max_hp(), max + Fp::from(1000));
 }
 
 /// 275A30C and 2744500: each buff of a unit that leaves has its finish before the next one goes, so the
@@ -769,12 +804,12 @@ fn a_clear_lets_none_that_waits_act() {
 fn the_finish_of_a_buff_of_a_unit_that_leaves_has_what_the_later_ones_give() {
     let (mut b, croissant, rangers) = neighbours();
     let mut first = plain("first");
-    first.lists = strikes(BuffEvent::BuffFinish, Some(rangers), 1.);
-    b.new_buff(croissant, Some(croissant), first);
-    let mut strong = plain("strong");
+    first.edit().template = strikes(BuffEvent::BuffFinish, Some(rangers), 1.);
+    b.put(croissant, Some(croissant), first);
     let more = |attribute| (attribute, Op::Addition, 1000.);
-    strong.buff = buff("strong", &[more(Attribute::Atk), more(Attribute::MaxHp)]);
-    b.new_buff(croissant, Some(croissant), strong);
+    let strong = buff("strong", &[more(Attribute::Atk), more(Attribute::MaxHp)]);
+    let strong = plain("strong").like(strong);
+    b.put(croissant, Some(croissant), strong);
     let atk = b.unit(croissant).atk();
     let hit = b.unit(rangers).calculate(atk, DamageType::Arts);
     let (from, other) = (b.trace().unwrap().len(), b.instance_uid(rangers));
@@ -807,8 +842,8 @@ fn a_clear_ends_each_buff_that_is_not_kept() {
             BuffEvent::BuffFinish,
             vec![create(&format!("{key}_ends"))],
         );
-        listed.group = None;
-        b.new_buff(id, None, listed);
+        listed.edit().alone = true;
+        b.put(id, None, listed);
     }
     let rows = rows_of(&mut b, id, |b| {
         assert!(run(b, id, 0, &[clear_all(&["keep", "b_ends"])]));
@@ -822,7 +857,7 @@ fn a_clear_ends_each_buff_that_is_not_kept() {
         .unit(id)
         .buffs
         .iter()
-        .map(|buff| buff.key.clone())
+        .map(|buff| buff.data.key.clone())
         .collect();
     assert_eq!(keys, ["keep", "b_ends"]);
 }
@@ -1056,8 +1091,7 @@ fn a_branch_follows_the_mode_of_its_moment() {
 /// longest buff: 1 s, counted from the spell (303C3D0).
 #[test]
 fn a_buff_after_an_ability_waits_for_its_effect() {
-    let mut short = plain("short");
-    short.buff.lifetime = Some(Fp::from(1));
+    let short = plain("short").lasts(1.);
     let child = buffs(short, &["after"]);
     let (mut b, id, first) = with_group(vec![child], true, vec![]);
     assert!(b.cast_directly(id, AbilityId(first), true, None));
@@ -1085,9 +1119,8 @@ fn a_group_that_the_end_of_a_buff_casts_starts_in_the_same_frame() {
     ];
     let (mut b, id, first) = with_group(children, true, vec![]);
     let trigger = vec![trigger(AbilityId(first + 3), true)];
-    let mut stand = passive("stand", BuffEvent::BuffFinish, trigger);
-    stand.buff.lifetime = Some(Fp::from_float(0.1));
-    b.new_buff(id, Some(id), stand);
+    let stand = passive("stand", BuffEvent::BuffFinish, trigger).lasts(0.1);
+    b.put(id, Some(id), stand);
     let rows = rows_of(&mut b, id, |b| run_for(b, 80));
     let from = rows[0].0;
     let shown = rows.into_iter().map(|(frame, row)| (frame - from, row));

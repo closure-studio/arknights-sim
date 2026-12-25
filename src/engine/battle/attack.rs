@@ -5,8 +5,8 @@ use crate::engine::{
     UnitEvent, wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
-    Ability, AbilityGroup, AbilityId, Attack, Base, Cancel, Cast, Character, Content, DamageType,
-    Grouping, Hit, HitBuff, Passive, Playing, Selector, TriggerId, Unit,
+    Ability, AbilityBuff, AbilityGroup, AbilityId, Attack, Base, Cancel, Cast, Character, Content,
+    DamageType, Grouping, Hit, HitBuff, Playing, Selector, TriggerId, Unit,
 };
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -158,8 +158,9 @@ impl BattleController {
             // timer.
             if a.pending && !a.affects() {
                 a.pending = false;
-                for passive in a.after.clone().iter() {
-                    self.new_buff(id, Some(id), passive.clone());
+                let after = a.after.clone();
+                for passive in after.iter() {
+                    self.new_buff(id, Some(id), passive);
                 }
             }
         }
@@ -578,8 +579,8 @@ impl BattleController {
         // ActiveBuffAbility.DoOnSpellStart 303C144, which ends with the timer (303C3D0).
         if let Attack::Buffs { buffs, .. } = &self.unit(id).abilities[ability.0].attack {
             let buffs = buffs.clone();
-            let put = |passive: &Passive| self.new_buff(id, Some(id), passive.clone());
-            let given = buffs.iter().map(put).collect();
+            let put = |passive: &AbilityBuff| self.new_buff(id, Some(id), passive);
+            let given = buffs.iter().filter_map(put).collect();
             let a = &mut self.unit_mut(id).abilities[ability.0];
             a.given = given;
             a.cooldown.restart();
@@ -671,7 +672,7 @@ impl BattleController {
             Some(Hit::Strike(content)) => self.deal(Some(id), target, unit.atk(), &content),
             Some(Hit::Buffs(buffs)) => {
                 for passive in buffs.iter() {
-                    self.new_buff(target, Some(id), passive.clone());
+                    self.new_buff(target, Some(id), passive);
                 }
             }
             None => {}
@@ -697,7 +698,7 @@ impl BattleController {
         if let Attack::Buffs { .. } = a.attack {
             a.cooldown.make_ready();
             for buff in std::mem::take(&mut a.given) {
-                self.end_buff(id, buff);
+                self.remove_buff(buff);
             }
         }
     }
@@ -857,9 +858,9 @@ impl BattleController {
     ) {
         // The list of the attachments of a source that has left is empty (93-p56b battle 0, F1699).
         let left = source.is_none_or(|id| !self.on_field(id));
-        for HitBuff { passive, attached } in content.buffs.iter() {
+        for HitBuff { buff, attached } in content.buffs.iter() {
             if !(*attached && left) {
-                self.new_buff(target, source, passive.clone());
+                self.new_buff(target, source, buff);
             }
         }
         let atk = match content.base {

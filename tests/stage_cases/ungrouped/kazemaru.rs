@@ -130,16 +130,6 @@ fn a_talent_below_a_mode_can_change_the_attack_for_its_own_time() {
         assert_eq!(dealt(b), told(&[&expected[..], &rest].concat()));
     }
 
-    let refused = |prefabs: &PrefabData, data: &GameData, field: &str| {
-        let error = beside(data, prefabs).err().unwrap();
-        assert!(error.contains(field), "{field}\n{error}");
-    };
-    let (_root, without) = way(|row| {
-        let entries = row["blackboard"].as_array_mut().unwrap();
-        entries.retain(|entry| entry["key"] != "duration");
-    });
-    let field = "blackboard[duration]: require the lifetime of the buff";
-    refused(&prefabs, &without, field);
     let (_export, prefabs) = stand(|r| {
         let ability = object(r, STAND);
         *nested(
@@ -148,7 +138,8 @@ fn a_talent_below_a_mode_can_change_the_attack_for_its_own_time() {
         ) = json!(2);
     });
     let field = "attributes.attributeModifiers: require only ATK on a talent below";
-    refused(&prefabs, &data, field);
+    let error = beside(&data, &prefabs).err().unwrap();
+    assert!(error.contains(field), "{field}\n{error}");
 }
 
 /// A [`stand`] with `value` in this field of the buff of its talent.
@@ -234,11 +225,11 @@ fn the_board_of_a_buff_comes_after_that_of_its_source() {
 
     let refused = |prefabs: &PrefabData, rule: &str| {
         let error = beside(&data, prefabs).err().unwrap();
-        assert!(error.contains(&format!("blackboard: {rule}")), "{error}");
+        assert!(error.contains(&format!("blackboard{rule}")), "{error}");
     };
-    let both = json!([["atk", "3f000000", "1"]]);
-    let (_export, prefabs) = stand_with("blackboard", both);
-    refused(&prefabs, "require a list of numbers and strings");
+    let list = json!([["atk", "7f800000", ""]]);
+    let (_export, prefabs) = stand_with("blackboard", list);
+    refused(&prefabs, "[0].value: require a finite number");
 }
 
 /// Why no run executes each of her modes.

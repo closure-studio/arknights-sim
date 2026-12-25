@@ -36,6 +36,7 @@ pub(super) struct Tile {
     pub(super) conditions: i32,
 }
 
+#[derive(Clone)]
 pub(crate) struct TileMap {
     pub(crate) width: usize,
     pub(crate) height: usize,

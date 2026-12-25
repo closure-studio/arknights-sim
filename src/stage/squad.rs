@@ -1,17 +1,16 @@
 use super::assembly::{AssembledMode, Assembly};
 use super::collect;
-use super::grant::{Grant, Grants};
 use super::parameters::{
     Attributes, CharacterRow, HIT_RATE_RULE, HIT_RATES, KeyFrames, add, keyframes, write,
 };
-use super::prefab::{ATK_SCALE, Loaded, PUSH};
+use super::prefab::{ATK_SCALE, Loaded};
 use super::skill::Beside;
-use super::talent::{ActiveTalent, Acts, EMPTY, SWITCH_MODE, Talents};
+use super::talent::{ActiveTalent, Talents};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage, no_attack};
 use crate::engine::{BlackboardValue, Fp, Panel};
 use crate::entity::{
-    AbilityGroup, AbilityId, Attack, Buff, Casting, Combat, Grouping, Passive, Reach, Selector,
-    Skill,
+    AbilityBuff, AbilityGroup, AbilityId, Attack, BuffTemplate, Casting, Combat, Grouping, Reach,
+    Selector, Skill,
 };
 use crate::parts::NODES;
 use crate::parts::node::Templates;
@@ -20,6 +19,7 @@ use crate::read::Rule::{self, Abilities, Attributes as Attribute, Cards, Data, L
 use crate::read::{Field, LoadError, Log, Reported, Result, every};
 use crate::sort::legacy_sort;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -81,6 +81,7 @@ pub struct Operation {
     pub direction: u8,
 }
 
+#[derive(Clone)]
 pub(crate) struct Operator {
     pub member: Member,
     pub panel: Panel,
@@ -91,10 +92,10 @@ pub(crate) struct Operator {
     /// What its talents do from each deployment on, in this order.
     pub talents: Vec<ActiveTalent>,
     /// What its common abilities put on it, once it is on the field, and then what its trait does.
-    pub commons: Vec<Passive>,
-    pub own_trait: Vec<Passive>,
+    pub commons: Vec<AbilityBuff>,
+    pub own_trait: Vec<AbilityBuff>,
     /// What its trait puts on it while it blocks anyone.
-    pub blocking: Vec<Passive>,
+    pub blocking: Vec<AbilityBuff>,
     /// What share of the price it paid a withdrawal gives back.
     pub refund: f32,
     /// What a global aura asks for.
@@ -124,6 +125,7 @@ pub(crate) struct Request {
     pub command: Command,
 }
 
+#[derive(Clone)]
 pub struct Run {
     pub(crate) stage: Stage,
     pub(crate) highland: f32,
@@ -133,7 +135,8 @@ pub struct Run {
     pub(crate) limit: usize,
     pub(crate) enemies: Vec<EnemySpec>,
     pub(crate) squad: Vec<Operator>,
-    grants: Grants,
+    /// The nodes of every buff template that a buff of the battle can name, by `templateKey`.
+    pub(crate) templates: BTreeMap<String, BuffTemplate>,
     pub(crate) operations: Vec<Request>,
 }
 
@@ -153,6 +156,7 @@ fn option<'a>(log: &'a Log, file: &'a Path, options: &'a Value, name: &str) -> F
         value: &options[name],
     }
 }
+#[derive(Clone)]
 pub(crate) struct EnemySpec {
     pub side: crate::entity::BattleSide,
     pub panel: Panel,
@@ -245,38 +249,35 @@ fn executes(log: &Log, combat: &Combat, mode: usize, path: &str, file: &Path) ->
     }
 }
 
-/// `cast` as the member casts it in a battle, with what its own buff and the one after it do, and
-/// what is `beside` it: its attack is added to `combat`. `reach` finds the range of the member
-/// without a range of its own.
+/// `cast` as the member casts it in a battle, with what is `beside` it: its attack is added to `combat`.
+/// `reach` finds the range of the member without a range of its own.
 fn casting(
     Loader { log, prefabs, .. }: &Loader<'_>,
     m: &Member,
     cast: SkillCast,
-    ([own, after], beside): ([Acts; 2], Beside),
+    beside: Beside,
     reach: impl Fn(Option<&str>) -> Result<Reach>,
     combat: &mut Combat,
 ) -> Result<Casting> {
     match cast {
         SkillCast::Buff(config) => {
-            let passive = |buff: Buff, (board, lists)| Passive {
-                group: Some(buff.group()),
-                buff,
-                board,
-                lists,
+            let given = |data| AbilityBuff {
+                data,
+                board: Arc::clone(&beside.board),
             };
-            let after = beside.after.map(|buff| passive(buff, after));
+            let after = beside.after.map(given);
             let mut add = |attack| {
                 // One in a group has none.
                 let after = after.iter().cloned().collect();
                 combat.abilities.push(no_attack(attack, after));
                 AbilityId(combat.abilities.len() - 1)
             };
-            let buffs: Arc<[_]> = [passive(config.buff, own)].into();
+            let buffs: Arc<[_]> = [given(config.buff)].into();
             let lasts = beside.lasts;
             let mut strike = add(Attack::Buffs { buffs, lasts });
             if let Some(rules) = beside.mark {
                 let reach = reach(None)?;
-                let marks = beside.hits.into_iter().map(|(hit, ..)| hit.passive);
+                let marks = beside.hits.into_iter().map(|hit| hit.buff);
                 let mark = add(Attack::Mark {
                     selector: Selector { rules, reach },
                     buffs: marks.collect(),
@@ -319,7 +320,7 @@ pub(super) struct Loader<'a> {
 
 impl Loader<'_> {
     /// `m` in a battle, with every buff that it can give there.
-    fn operator(&mut self, m: &Member, row: CharacterRow<'_>) -> Result<(Operator, Vec<Grant>)> {
+    fn operator(&mut self, m: &Member, row: CharacterRow<'_>) -> Result<Operator> {
         let Self {
             log,
             file,
@@ -361,7 +362,7 @@ impl Loader<'_> {
             reach.ok_or_else(|| fail("rangeId", Data("require nonempty grids")))
         };
         let parts = row.prefabs;
-        let (mut unit, mut beside) = Assembly::member(p, m, row.parameters, parts.talent.as_ref());
+        let (mut unit, beside) = Assembly::member(p, m, row.parameters, parts.talent.as_ref());
         let unresolved = std::mem::take(&mut unit.unresolved);
         let resolved = match unresolved.is_empty() {
             true => Ok(()),
@@ -381,7 +382,7 @@ impl Loader<'_> {
         });
         let attacks = combat.as_ref().map_or(0, |combat| combat.abilities.len());
         let reached = |id: &str| reach(Some(id));
-        let with = (&unit, &mut beside, &parts);
+        let with = (&unit, &beside, &parts);
         let talents = Talents::read(self, m, with, attacks, reached);
         let modes = std::mem::take(&mut self.templates.modes);
         let mut combat = combat?;
@@ -399,7 +400,6 @@ impl Loader<'_> {
         let skill = unit.skill.map(|SkillConfig { sp, cast }| {
             let slot = Panel::SP_RECOVERY_PER_SEC;
             panel.0[slot] = Panel::clamp(slot, sp.rate()).raw_value();
-            let beside = ([talents.cast, talents.after], beside);
             let cast = casting(self, m, cast, beside, reach, &mut combat)?;
             Ok(Skill::new(sp, cast, &panel))
         });
@@ -409,7 +409,7 @@ impl Loader<'_> {
         let abilities = combat.abilities.iter_mut();
         abilities.for_each(|ability| ability.attack.attach(&attached));
         let (buildable, occupies) = p.deployment(&m.character);
-        let operator = Operator {
+        Ok(Operator {
             member: m.clone(),
             panel,
             combat,
@@ -424,13 +424,12 @@ impl Loader<'_> {
             tags: row.tags,
             occupies,
             buildable,
-        };
-        Ok((operator, talents.grants))
+        })
     }
 }
 
-/// One operator for each member of a squad, and every buff that they can give.
-type Squad = (Vec<Result<Operator>>, Grants);
+/// One operator for each member of a squad, and the templates of every buff that they can give.
+type Squad = (Vec<Result<Operator>>, BTreeMap<String, BuffTemplate>);
 
 /// Reads the rows of the `members`, collects what they name, and makes each of them.
 fn squad(
@@ -440,9 +439,8 @@ fn squad(
     members: &[Member],
     file: &Path,
 ) -> Result<Squad> {
-    let mut grants = Grants::default();
     if members.is_empty() {
-        return Ok((Vec::new(), grants));
+        return Ok((Vec::new(), BTreeMap::new()));
     }
     let rows = members.iter().enumerate().map(|(i, m)| {
         let same = |other: &Member| other.card == m.card || other.character == m.character;
@@ -456,12 +454,8 @@ fn squad(
     let known = rows
         .iter()
         .filter_map(|(m, row)| Some((m, row.as_ref().ok()?)));
-    let names = known.flat_map(|(m, row)| {
-        let skill = row.parameters.skill.as_ref();
-        let skill = skill.map(|_| [EMPTY, SWITCH_MODE, PUSH]);
-        let own = prefabs.templates(&m.character, &row.parameters, &row.prefabs);
-        own.chain(skill.into_iter().flatten())
-    });
+    let names =
+        known.flat_map(|(m, row)| prefabs.templates(&m.character, &row.parameters, &row.prefabs));
     let raw = collect::templates(log, data, names);
     let ranges = log.json(&data.root.join("excel/range_table.json"));
     let favor_file = data.root.join("excel/favor_table.json");
@@ -480,13 +474,10 @@ fn squad(
         ranges: &ranges,
         battle_phases: battle_phases?,
     };
-    let operators = rows.into_iter().map(|(m, row)| {
-        let (operator, given) = loader.operator(m, row?)?;
-        grants.add(log, m, given, file);
-        Ok(operator)
-    });
+    let operators = rows.into_iter();
+    let operators = operators.map(|(m, row)| loader.operator(m, row?));
     let operators = operators.collect();
-    Ok((operators, grants))
+    Ok((operators, loader.templates.read))
 }
 
 /// The command of `op`. Without its operator or the stage, only what does not need them is judged.
@@ -626,7 +617,7 @@ impl Run {
                 timed = Err(refuse("operation.stamp", rule));
             }
             let operator = index.and_then(|index| {
-                let (operators, _) = squad.as_ref().map_err(|&e| e)?;
+                let (operators, ..) = squad.as_ref().map_err(|&e| e)?;
                 operators[index].as_ref().map_err(|&e| e)
             });
             let level = level.map(|stage| (stage, &value["mapData"]));
@@ -647,7 +638,7 @@ impl Run {
             true => highland(log, data, &level_id)?,
             false => 0.,
         };
-        let (squad, grants) = squad?;
+        let (squad, templates) = squad?;
         let mut operations = operations.into_iter().collect::<Result<Vec<_>>>()?;
         timed?;
         // ReplayController..ctor 270B604, by the time alone (27D723C).
@@ -664,13 +655,8 @@ impl Run {
             period: Fp::from_float(period?),
             enemies: enemies?,
             squad: squad.into_iter().collect::<Result<_>>()?,
-            grants,
+            templates,
             operations,
         })
-    }
-
-    /// [`Grants::gives`] for this squad.
-    pub(crate) fn gives(&self, card: Option<u32>, key: &str) -> bool {
-        self.grants.gives(card, key)
     }
 }

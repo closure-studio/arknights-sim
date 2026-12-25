@@ -141,7 +141,7 @@ macro_rules! events {
 events! {
     0 BuffStart "ON_BUFF_START" OWN Owner [] 0 Nothing None;
     1 BuffFinish "ON_BUFF_FINISH" OWN Owner [] 0 Nothing None;
-    2 BuffTrigger "ON_BUFF_TRIGGER" OWN Owner [] 0 Nothing Some("T4");
+    2 BuffTrigger "ON_BUFF_TRIGGER" OWN Owner [] 0 Nothing None;
     3 OwnerKilled "ON_OWNER_KILLED" UNASKED Owner [MainTarget] 0 Nothing None;
     4 OwnerFinish "ON_OWNER_FINISH" UNASKED Owner [MainTarget] 0 Nothing None;
     5 BeforeApplyingModifier "ON_BEFORE_APPLYING_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier Some("T5");
@@ -163,15 +163,15 @@ events! {
     21 AfterOutputDamage "ON_AFTER_OUTPUT_DAMAGE" ALWAYS Owner [Modifier] 2 Nothing None;
     22 OutputAtkOrHeal "ON_OUTPUT_ATK_OR_HEAL" ALWAYS Owner [Ability] 2 Nothing None;
     23 AfterAttack "ON_AFTER_ATTACK" ALWAYS Owner [Ability] 0 Nothing None;
-    24 BuffEnable "ON_BUFF_ENABLE" OWN Owner [] 0 Nothing Some("T4");
-    25 BuffDisable "ON_BUFF_DISABLE" OWN Owner [] 0 Nothing Some("T4");
+    24 BuffEnable "ON_BUFF_ENABLE" OWN Owner [] 0 Nothing None;
+    25 BuffDisable "ON_BUFF_DISABLE" OWN Owner [] 0 Nothing None;
     26 BeforeAttack "ON_BEFORE_ATTACK" ALWAYS Owner [] 0 Nothing None;
     27 BeforeTrySetHpZero "ON_BEFORE_TRY_SET_HP_ZERO" ALWAYS Owner [Modifier] 2 Modifier None;
     28 BeforeDisappear "ON_BEFORE_DISAPPEAR" ALWAYS Owner [] 0 Nothing Some("T6");
     29 OwnerKilledByMainTarget "ON_OWNER_KILLED_BY_MAIN_TARGET" UNASKED Owner [MainTarget] 0 Nothing None;
     30 AbnormalFlagDirty "ON_ABNORMAL_FLAG_DIRTY" ALWAYS Owner [] 0 Nothing Some("T5");
     31 AfterCalculateDamage "ON_AFTER_CALCULATE_DAMAGE" ALWAYS Pushed [Target] 2 Nothing None;
-    32 BuffLateEnable "ON_BUFF_LATE_ENABLE" OWN Owner [] 0 Nothing Some("T4");
+    32 BuffLateEnable "ON_BUFF_LATE_ENABLE" OWN Owner [] 0 Nothing None;
     33 SkillStart "ON_SKILL_START" ALWAYS Owner [Ability] 0 Nothing Some("T10");
     34 OwnerReachExit "ON_OWNER_REACH_EXIT" UNASKED Owner [MainTarget] 0 Nothing None;
     35 OwnerPostBorn "ON_OWNER_POST_BORN" UNASKED Owner [] 0 Nothing None;
@@ -245,12 +245,12 @@ events! {
     103 SandboxV3RecipeChange "ON_SANDBOX_V3_RECIPE_CHANGE" HEARD Owner [] 0 Nothing Some("sandbox V3");
     104 EnterGroundBoundState "ON_ENTER_GROUND_BOUND_STATE" HEARD Owner [] 0 Nothing Some("T12");
     105 BeforeExitGroundBoundState "ON_BEFORE_EXIT_GROUND_BOUND_STATE" HEARD Owner [] 0 Nothing Some("T12");
-    106 OtherBuffLateEnable "ON_OTHER_BUFF_LATE_ENABLE" HEARD Owner [MainBuff] 0 Nothing Some("T4");
+    106 OtherBuffLateEnable "ON_OTHER_BUFF_LATE_ENABLE" HEARD Owner [MainBuff] 0 Nothing None;
     107 ProjectileBorn "ON_PROJECTILE_BORN" HEARD Pushed [Projectile] 0 Nothing None;
     108 ProjectileHitTarget "ON_PROJECTILE_HIT_TARGET" HEARD Pushed [Projectile, Target] 0 Nothing None;
     109 OwnerBornExit "ON_OWNER_BORN_EXIT" ALWAYS Owner [] 0 Nothing None;
     110 NightmareWake "ON_NIGHTMARE_WAKE" HEARD Owner [] 0 Nothing Some("P6");
-    111 BuffBeforeFinish "ON_BUFF_BEFORE_FINISH" OWN Owner [] 0 Nothing Some("T4");
+    111 BuffBeforeFinish "ON_BUFF_BEFORE_FINISH" OWN Owner [] 0 Nothing None;
 }
 
 impl BuffEvent {

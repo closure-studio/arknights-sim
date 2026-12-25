@@ -2,15 +2,14 @@
 //! operator that runs.
 use crate::common::{CHARS, ID, MIRROR, PREFABS, Root, SKILLS, SLIME, TEMPLATES, replay};
 use crate::modes::copy;
-use crate::skills::{component, member, nested, prefab_with, refused};
+use crate::skills::{cast_of, component, member, nested, prefab_with, refused};
 use crate::slots::{NCBOW, SPOT, arena, attack_time, input};
-use crate::stun::{BLOCKER, OPERATOR, find, stunning};
-use crate::talents::{passive, unlock};
+use crate::stun::{BLOCKER, OPERATOR, find};
 use crate::unit_modes::{edited, read, record};
 use arknights_sim::engine::{
     Attribute, BattleController, Buff, Flag, Fp, Modifier, Operation as Op, Phase,
 };
-use arknights_sim::stage::{BuffCast, GameData, Operation, Run, SkillCast, UnitRef};
+use arknights_sim::stage::{GameData, Operation, PrefabData, Run, UnitRef};
 use arknights_sim::trace::{Event, Record};
 use serde_json::json;
 use std::sync::Arc;
@@ -46,6 +45,14 @@ fn arrange(enemy: &str, damage: i32, cost: i32) -> (Root, GameData) {
 
 /// Spot at F1, then `ops` as `(frame, op)`.
 fn begin(data: &GameData, level: i32, ops: &[(u32, u8)]) -> BattleController {
+    begin_with((data, &PREFABS), level, ops)
+}
+
+fn begin_with(
+    (data, prefabs): (&GameData, &PrefabData),
+    level: i32,
+    ops: &[(u32, u8)],
+) -> BattleController {
     let mut input = input(&[BLOCKER]);
     (input.squad[0].skill, input.squad[0].skill_level) = (0, level);
     let deploy = input.operations[0];
@@ -55,7 +62,7 @@ fn begin(data: &GameData, level: i32, ops: &[(u32, u8)]) -> BattleController {
         ..deploy
     };
     input.operations.extend(ops.iter().map(op));
-    let run = Run::load(data, ID, &PREFABS, &input).unwrap_or_else(|e| panic!("{e}"));
+    let run = Run::load(data, ID, prefabs, &input).unwrap_or_else(|e| panic!("{e}"));
     replay::recorded(Arc::new(run), 0)
 }
 
@@ -198,6 +205,25 @@ fn the_stun_follows_the_timer_of_the_skill_and_not_its_buff() {
     assert_eq!(story, expected);
 }
 
+/// 274CB74: with the key of the protection, which has the higher priority, the stun waits for the end of
+/// that, one update after its own start, and counts down meanwhile. Loading refused the key.
+#[test]
+fn a_stun_with_the_key_of_the_protection_acts_after_it() {
+    let (_root, data) = arrange(SLIME, 500, 12);
+    let (_export, prefabs) = prefab_with(GHOST, AFTER, "_buffs.0.buffKey", json!(PROTECTION));
+    let mut b = begin_with((&data, &prefabs), 1, &[(30, 2)]);
+    replay::advance_to(&mut b, 640);
+    let expected = [
+        (330, 3, "ghost_s_2 by 1"),
+        (331, 3, "off 1"),
+        (331, 3, "release"),
+        (332, 3, "2>5"),
+        (631, 3, "off 2"),
+        (632, 3, "5>1"),
+    ];
+    assert_story(&b, 317, &expected);
+}
+
 #[test]
 fn nothing_follows_a_skill_whose_operator_has_left() {
     let (_root, data) = arrange(SLIME, 0, 1);
@@ -230,30 +256,25 @@ fn the_skill_of_specter_loads_from_its_row_and_its_prefab() {
     for (level, cost, initial, seconds, atk) in [(1, 45, 20, 10, 0.4), (7, 43, 30, 12, 1.)] {
         let m = member("char_143_ghost", 1, 1, level);
         let unit = MIRROR.assemble(&PREFABS, UnitRef::Member(&m)).unwrap();
-        let skill = unit.skill.unwrap();
+        let skill = unit.skill.as_ref().unwrap();
         assert_eq!((skill.sp.cost, skill.sp.initial), (cost, initial));
-        let expected = BuffCast {
-            automatic: false,
-            enters_state: false,
-            buff: Buff {
-                key: PROTECTION.into(),
-                lifetime: Some(Fp::from(seconds)),
-                modifiers: vec![Modifier {
-                    attribute: Attribute::Atk,
-                    operation: Op::Multiplier,
-                    value: Fp::from_float(atk),
-                }],
-                flags: vec![Flag::Undeadable],
-            },
-            mode: None,
+        let buff = Buff {
+            key: PROTECTION.into(),
+            lifetime: Some(Fp::from(seconds)),
+            modifiers: vec![Modifier {
+                attribute: Attribute::Atk,
+                operation: Op::Multiplier,
+                value: Fp::from_float(atk),
+            }],
+            flags: vec![Flag::Undeadable],
         };
-        assert_eq!(skill.cast, SkillCast::Buff(expected));
+        assert_eq!(cast_of(&unit), (false, false, buff));
     }
 }
 
 #[test]
 fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
-    let (root, data) = arrange(SLIME, 0, 1);
+    let (_root, data) = arrange(SLIME, 0, 1);
     let m = member(SPOT, 0, 0, 7);
     let prefab = format!("{GHOST} level 7 prefab {GHOST}");
     let mut r = record("skill", GHOST);
@@ -266,10 +287,7 @@ fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
         (AFTER, "_onlyCheckOnStopAffect".to_owned(), json!(1)),
         (AFTER, "_buffs".into(), json!([])),
         (AFTER, "_buffs".into(), json!([buff, buff])),
-        (AFTER, own("buffKey"), json!(PROTECTION)),
-        (AFTER, own("templateKey"), json!("evade")),
-        (AFTER, own("lifeTimeType"), json!(2)),
-        (AFTER, own("overrideType"), json!(1)),
+        (AFTER, own("overrideType"), json!(5)),
         (AFTER, own(modifiers), modifier),
         (AFTER, own(flags), json!([])),
         (AFTER, own(flags), json!([6])),
@@ -282,32 +300,26 @@ fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
         refused(&data, &prefabs, &m, &format!("{prefab} {class}.{path}"));
     }
 
-    // A mode that the unit has, but nothing would hold it here.
-    let mut held = r.clone();
-    let after = component(&mut held, AFTER);
-    *nested(after, "_buffs.0.templateKey") = json!("switch_mode");
-    *nested(after, "_buffs.0.blackboard") = json!([["mode", "3f800000", ""]]);
-    let (_export, prefabs) = edited(&[SLIME], "skill", GHOST, &held);
-    let field = "BuffAfterAffecting._buffs[0].templateKey";
-    refused(&data, &prefabs, &m, &format!("{prefab} {field}"));
-
     let first = component(&mut r, AFTER)[0].as_i64().unwrap();
     copy(&mut r, first, 70);
     let (_export, prefabs) = edited(&[SLIME], "skill", GHOST, &r);
     refused(&data, &prefabs, &m, &format!("{prefab} {AFTER}"));
+}
 
-    // Without its entry the stun has the `lifeTime` of the prefab, which is 0.
+/// 273E858-8A4: without its entry the stun has the `lifeTime` of the prefab, which is 0, so that it is over
+/// at its start and stuns no one. Loading refused it.
+#[test]
+fn a_stun_without_a_lifetime_is_over_at_its_start() {
+    let (root, _) = arrange(SLIME, 0, 1);
     let mut skills = read(root.0.join(SKILLS).to_str().unwrap());
     let board = &mut skills[GHOST]["levels"][6]["blackboard"];
     board.as_array_mut().unwrap().retain(|e| e["key"] != "stun");
     std::fs::write(root.0.join(SKILLS), skills.to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
-    refused(
-        &data,
-        &PREFABS,
-        &m,
-        &format!("{GHOST} level 7 blackboard[stun]"),
-    );
+    let mut b = begin(&GameData::open(&root.0).unwrap(), 7, &[(30, 2)]);
+    replay::advance_to(&mut b, 420);
+    let mut story = story(&b, 100);
+    story.retain(|(_, _, word)| !word.contains(" to "));
+    assert_eq!(story, [(391, 3, "off 1".to_owned())]);
 }
 
 /// The buff of the cast and the stun after it, each at its start.
@@ -328,9 +340,10 @@ fn each_buff_of_a_skill_does_what_its_template_lists() {
     assert_eq!(frames, [1, 30, 391]);
 }
 
-/// B4 of review 1: the protection would end after this time (273F6FC), and the hit of F68 kill.
+/// B4 of review 1: the protection ends after this time and not after its 12 s (273F6FC, 273F898), so that
+/// the hit of F68 kills. The loader once refused the entry.
 #[test]
-fn a_skill_may_not_set_the_remaining_time_of_its_buffs() {
+fn a_skill_can_set_the_remaining_time_of_its_buffs() {
     let (root, _) = arrange(SLIME, 500, 1);
     let mut skills = read(root.0.join(SKILLS).to_str().unwrap());
     let board = &mut skills[GHOST]["levels"][6]["blackboard"];
@@ -338,31 +351,19 @@ fn a_skill_may_not_set_the_remaining_time_of_its_buffs() {
     board.as_array_mut().unwrap().push(entry);
     std::fs::write(root.0.join(SKILLS), skills.to_string()).unwrap();
     let data = GameData::open(&root.0).unwrap();
-    let field = format!("{GHOST} level 7 blackboard[buff_remaining_time]");
-    refused(&data, &PREFABS, &member(SPOT, 0, 0, 7), &field);
-}
-
-#[test]
-fn the_key_of_the_stun_is_the_only_one_of_its_operator() {
-    let (root, data) = arrange(SLIME, 0, 1);
-    let mut b = begin(&data, 7, &[]);
-    replay::advance_to(&mut b, 5);
-    let id = find(&b, OPERATOR);
-    for key in ["stun", PROTECTION] {
-        let error = b.add_buff(id, None, stunning(key, None)).unwrap_err();
-        assert!(error.rule.contains("the squad gives"), "{error}");
-    }
-
-    // Nor may a talent have it.
-    let mut cut = json!({ CHARS: read(root.0.join(CHARS).to_str().unwrap()) });
-    unlock(&mut cut, SPOT, &[]);
-    std::fs::write(root.0.join(CHARS), cut[CHARS].to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
-    let mut r = record("character", SPOT);
-    passive(&mut r, &[("stun", "empty")]);
-    let (_export, prefabs) = edited(&[SLIME], "character", SPOT, &r);
-    let mut input = input(&[BLOCKER]);
-    (input.squad[0].skill, input.squad[0].skill_level) = (0, 7);
-    let error = Run::load(&data, ID, &prefabs, &input).err().unwrap();
-    assert!(error.to_string().contains("buff stun: require"), "{error}");
+    let mut b = begin(&data, 7, &[(30, 2)]);
+    replay::advance_to(&mut b, 100);
+    let mut story = story(&b, 1);
+    story.retain(|(_, _, word)| word != "release" && word != "block");
+    let expected = [
+        (30, 5, "skill"),
+        (30, 7, "ghost_s_2 by 1"),
+        (37, 7, "300 to 1"),
+        (61, 3, "off 1"),
+        (68, 7, "zero"),
+        (68, 7, "finish 2"),
+        (68, 7, "1 to 0"),
+    ];
+    let expected = expected.map(|(frame, phase, word)| (frame, phase, word.to_owned()));
+    assert_eq!(story, expected);
 }

@@ -23,7 +23,14 @@ mod attack;
 mod block;
 mod buff;
 #[cfg(test)]
+mod buff_group_tests;
+mod buff_service;
+#[cfg(test)]
+mod buff_service_tests;
+#[cfg(test)]
 mod buff_tests;
+#[cfg(test)]
+mod buff_time_tests;
 #[cfg(test)]
 mod cast_tests;
 #[cfg(test)]
@@ -61,6 +68,7 @@ mod trait_tests;
 #[cfg(test)]
 mod turn_tests;
 pub use buff::{BuffError, BuffId};
+pub(crate) use buff_service::By;
 use lifecycle::Reason;
 pub(crate) use push::{FORCES, ZERO_INDEX};
 

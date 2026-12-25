@@ -2,12 +2,20 @@
 //! part. A class without a line is a missing part.
 use super::node::NodeReader;
 use super::node::buff::{clear_all_buffs, create_buff, finish_buff, finish_derived_buff};
+use super::node::change::{
+    reset_timers, set_modifier, set_priority, set_time, stack_limit, trigger_buffs,
+};
+use super::node::finish::{
+    finish_buffs, finish_buffs_by_source, finish_derived_by_id, finish_flagged, finish_one,
+    finish_resistable,
+};
 use super::node::flow::{
     always_next, check_blocked, check_mode, if_else, if_not, if_target, verify_target,
 };
 use super::node::modifier::{
     aoe_damage, atk_scale_up, consume, damage_scale, evade, heal, is_consumer,
 };
+use super::node::query::{assign_board, assign_count, check_contains, filter_by_stack};
 use super::node::unit::{
     clear_sp, interrupt_skill, knockback, modify_cost, reborn, sp_show_buff, switch_mode,
     trigger_ability,
@@ -17,8 +25,11 @@ use super::node::unit::{
 pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("AOEDamage", aoe_damage),
     ("AlwaysNext", always_next),
+    ("AssignBuffBlackboard", assign_board),
+    ("AssignBuffCountIntoBlackboard", assign_count),
     ("AtkScaleUp", atk_scale_up),
     ("CheckBlocked", check_blocked),
+    ("CheckContainsBuff", check_contains),
     ("CheckUnitCurrentMode", check_mode),
     ("ClearAllBuffs", clear_all_buffs),
     ("ClearCharacterSp", clear_sp),
@@ -26,8 +37,15 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("CreateBuff", create_buff),
     ("DamageScale", damage_scale),
     ("Evade", evade),
+    ("FilterByBuffStackCount", filter_by_stack),
+    ("FinishAllBuffsWithCertainAbnormalFlag", finish_flagged),
+    ("FinishAllStatusResistableBuffs", finish_resistable),
     ("FinishBuff", finish_buff),
+    ("FinishBuffsById", finish_buffs),
+    ("FinishBuffsByIdByBuffSource", finish_buffs_by_source),
     ("FinishDerivedBuff", finish_derived_buff),
+    ("FinishDerivedBuffById", finish_derived_by_id),
+    ("FinishOneBuffById", finish_one),
     ("HealViaMaxHpRatio", heal),
     ("IfElse", if_else),
     ("IfNot", if_not),
@@ -37,9 +55,15 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("Knockback", knockback),
     ("ModifyCost", modify_cost),
     ("OnRallyPointLikeReborn", reborn),
+    ("ResetAllBuffsTriggerTimer", reset_timers),
+    ("SetBuffLifeTimeAndRemainingTime", set_time),
     ("SpShowBuff", sp_show_buff),
     ("SwitchMode", switch_mode),
     ("TriggerAbility", trigger_ability),
+    ("TriggerBuffsByKeys", trigger_buffs),
+    ("UpdateBuffAttributeModifier", set_modifier),
+    ("UpdateBuffPriorityBlackboardValues", set_priority),
+    ("UpdateStackBuffMaxStackCnt", stack_limit),
     ("VertifyTarget", verify_target),
 ];
 

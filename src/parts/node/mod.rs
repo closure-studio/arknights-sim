@@ -2,20 +2,21 @@
 //! of the board of the buff, and says where a run can execute it.
 
 pub(super) mod buff;
+pub(super) mod change;
+pub(super) mod finish;
 pub(super) mod flow;
 pub(super) mod modifier;
+pub(super) mod query;
 pub(super) mod unit;
 
-pub(crate) use unit::MODE;
-
 use super::registry::find;
-use crate::engine::action::{ActionList, ActionNode};
-use crate::engine::buff_event::Aims;
+use crate::engine::action::{ActionList, ActionNode, BoardRef};
 use crate::engine::context::ActionTargetType;
-use crate::engine::{Blackboard, BuffEvent, PUSH_FORCES, PUSH_ZERO_INDEX};
-use crate::entity::{Buff, Group, Lists};
-use crate::read::Rule::{self, Buffs, Data, Enemies, Targets};
-use crate::read::{Field, Log, Object, Result, Topic, Unused, every};
+use crate::engine::{BattleController, Blackboard, BuffEvent, PUSH_FORCES, PUSH_ZERO_INDEX};
+use crate::entity::BuffTemplate;
+use crate::parts::buff::EVENT_PRIORITY;
+use crate::read::Rule::{self, Abilities, Data, Enemies, Targets};
+use crate::read::{Field, Fields, Log, Object, Result, Topic, Unused, every};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -25,19 +26,6 @@ use std::sync::Arc;
 /// it returns: whoever calls it then reports the fields that are left.
 pub(crate) type NodeReader = fn(&mut Object<'_>, &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>>;
 
-/// How a unit gets a buff.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Comes {
-    /// With a talent or the trait of its operator. Native starts that of a talent only in its first
-    /// update, as the unit is not initialized before (274D6F8, 27446E0; `gyuki_t_1` at #1531685 of
-    /// 94-p56c battle 3), and that of a trait at once (`gyuki_e_muso` at #1531575). A run does neither.
-    Own,
-    /// From a talent of another operator.
-    Foreign,
-    /// From anything else that its operator does.
-    Given,
-}
-
 /// Who gets a buff by a template, which every failure in it names.
 #[derive(Clone, Copy)]
 pub(crate) struct User<'a> {
@@ -46,45 +34,15 @@ pub(crate) struct User<'a> {
     pub path: &'a str,
 }
 
-/// Who can hold a buff, seen from whoever gets the one that brings it about.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Whose {
-    Same,
-    Enemies,
-    Anyone,
-}
-
-impl Whose {
-    /// Of a buff for `owner` that a list for `event` of this one creates.
-    fn of(self, owner: ActionTargetType, event: BuffEvent) -> Self {
-        match owner {
-            ActionTargetType::BuffOwner => self,
-            ActionTargetType::Target if event.row().aims == Aims::Owner => self,
-            // Only an enemy hits an operator.
-            ActionTargetType::ModifierSource
-                if self == Self::Same && event == BuffEvent::TakeDamage =>
-            {
-                Self::Enemies
-            }
-            _ => Self::Anyone,
-        }
-    }
-}
-
 /// The buff whose template is read.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Subject {
-    pub comes: Comes,
-    pub whose: Whose,
-    /// Whether it shares its key with others.
-    pub grouped: bool,
-}
-
-/// A buff that a node can create, with the board that loading knows.
-pub(crate) struct Created {
-    pub whose: Whose,
-    pub buff: Buff,
-    pub group: Option<Group>,
+    /// Whether it is on the operator that is being read, whose abilities and place its nodes mean. One
+    /// of an aura is on another operator, that of a hit on an enemy (322EDAC).
+    pub own: bool,
+    /// Whether it comes before its unit is on the field, as those of a talent do. Nothing finds the unit
+    /// as such a buff is enabled.
+    pub early: bool,
 }
 
 /// Where the nodes that are being read are, and what they can refer to.
@@ -93,17 +51,9 @@ pub(crate) struct Site<'a, 't> {
     to: Subject,
     board: &'a Blackboard,
     user: User<'a>,
-    /// Its template, behind those that create it.
-    names: &'a [&'a str],
+    /// Its template, behind those that create it, each with its buff.
+    names: &'a [(&'a str, Subject)],
     t: &'a mut Templates<'t>,
-}
-
-impl Site<'_, '_> {
-    /// Whether the buff is on the operator that is being read, whose abilities and place its nodes mean.
-    /// One of an aura is on another operator, that of a hit on an enemy (322EDAC).
-    fn own(&self) -> bool {
-        self.to.whose == Whose::Same && self.to.comes != Comes::Foreign
-    }
 }
 
 /// A field, the only JSON that a run executes in it, and the rule.
@@ -166,12 +116,57 @@ fn optional_key(node: &mut Object<'_>, name: &str) -> Result<Option<String>> {
     Ok(key.filter(|key| !key.is_empty()).map(str::to_owned))
 }
 
+/// The entries by which loading knows which mode and which ability a node means.
+const MODE: &str = "mode";
+const ABILITY: &str = "ability_name";
+
+/// The entry of a board that a node writes, or none for an empty key.
+fn written_key(node: &mut Object<'_>, name: &str) -> Result<Option<String>> {
+    let key = optional_key(node, name)?;
+    let known = |key: &String| {
+        let mut known = [MODE, ABILITY].into_iter();
+        known.any(|own| own.eq_ignore_ascii_case(key))
+    };
+    if key.as_ref().is_some_and(known) {
+        let rule = "require an entry that names neither a mode nor an ability";
+        return Err(node.reject(name, Abilities(rule)));
+    }
+    Ok(key)
+}
+
 /// A string that is not empty.
 fn key<'a>(object: &mut Object<'a>, name: &str) -> Result<&'a str> {
     let field = object.get(name)?;
     let key = field.string()?;
     field.require(!key.is_empty(), Data("require a key"))?;
     Ok(key)
+}
+
+/// The entry of a board that has the key of the buffs that a node means.
+const BUFF_KEY: &str = "buff_key";
+
+/// The key of the buffs that a node means, which can be empty.
+#[derive(Debug)]
+struct BuffKey {
+    own: Option<String>,
+    /// Whether that of the board comes first.
+    from_board: bool,
+}
+
+impl BuffKey {
+    fn read(node: &mut Object<'_>, own: &str, from_board: &str) -> Result<Self> {
+        let (own, from_board) = (optional_key(node, own), node.bool(from_board));
+        Ok(Self {
+            own: own?,
+            from_board: from_board?,
+        })
+    }
+    /// Blackboard.GetStringOrDefault 435292C.
+    fn get(&self, battle: &BattleController, board: Option<&BoardRef>) -> Option<String> {
+        let written = || battle.board(board).text(BUFF_KEY).map(str::to_owned);
+        let written = self.from_board.then(written).flatten();
+        written.or_else(|| self.own.clone())
+    }
 }
 
 /// An ability that a node can cast.
@@ -201,10 +196,11 @@ pub(crate) struct Templates<'a> {
     constants: PathBuf,
     /// Of the member that is being read.
     pub own: Own,
-    /// The modes that the nodes of its [`Comes::Given`] switch to, each with its place.
+    /// The modes that the nodes of its buffs switch to, each with its place.
     pub modes: Vec<(String, usize)>,
-    /// What the nodes that were read can create.
-    pub created: Vec<Created>,
+    /// By name: every one that was read. The fields alone decide its nodes, so whoever uses one shares
+    /// them.
+    pub read: BTreeMap<String, BuffTemplate>,
 }
 
 impl<'a> Templates<'a> {
@@ -224,7 +220,7 @@ impl<'a> Templates<'a> {
                 enters_state: false,
             },
             modes: Vec::new(),
-            created: Vec::new(),
+            read: BTreeMap::new(),
         }
     }
 
@@ -232,19 +228,20 @@ impl<'a> Templates<'a> {
         self.raw.contains_key(name)
     }
 
-    /// What the last of the templates `names` does for the buff `to` with this `board`: the nodes of its
-    /// events, which their moments bring and not the order of their keys. Those before it
-    /// in `names` create it.
+    /// Reads the last of the templates `names` for its buff with this `board`: the nodes of its events,
+    /// which their moments bring and not the order of their keys. Those before it in `names` create it.
+    /// Each of its users can refuse it for a reason of its own.
     pub fn read(
         &mut self,
-        names: &[&str],
-        to: Subject,
+        names: &[(&str, Subject)],
         board: &Blackboard,
         user: User<'_>,
-    ) -> Result<Lists> {
+    ) -> Result<()> {
         let User { log, file, path } = user;
-        let path = format!("{path} template {}", names.join(" creates "));
-        let Some(value) = self.raw.get(names[names.len() - 1]) else {
+        let known: Vec<_> = names.iter().map(|&(name, _)| name).collect();
+        let path = format!("{path} template {}", known.join(" creates "));
+        let (name, to) = names[names.len() - 1];
+        let Some(value) = self.raw.get(name) else {
             return Err(log.refuse(file, path, Data("require a template of this name")));
         };
         let mut template = Field {
@@ -257,20 +254,16 @@ impl<'a> Templates<'a> {
         template.ignore(Unused::Battle, &["effectKey"]);
         // It is the name by which the table has it.
         template.ignore(Unused::Native, &["templateKey"]);
-        if let Ok(priority) = template.get("onEventPriority") {
-            let default = priority.value == "DEFAULT";
-            priority.check(default, Buffs("require DEFAULT"));
-        }
+        let priority = template.number("onEventPriority", EVENT_PRIORITY);
         let events = template.get("eventToActions");
         template.close();
         let lists = every(events?.members()?.map(|(name, nodes)| {
             let rule = Data("require an event of a buff");
             let row = BuffEvent::named(name).ok_or_else(|| nodes.reject(rule))?;
-            // The start of a buff that comes before its unit is born waits for the first update.
-            let waits = to.comes == Comes::Own && row.event == BuffEvent::BuffStart;
-            let missing = row.missing.or(waits.then_some("T4"));
-            let wired = missing.map_or(Ok(()), |owner| Err(nodes.unwired(name, owner)));
             let event = row.event;
+            let enables = matches!(event, BuffEvent::BuffEnable | BuffEvent::BuffDisable);
+            let missing = row.missing.or((to.early && enables).then_some("T6"));
+            let wired = missing.map_or(Ok(()), |owner| Err(nodes.unwired(name, owner)));
             let mut site = Site {
                 event,
                 to,
@@ -282,7 +275,12 @@ impl<'a> Templates<'a> {
             let list = list(nodes, &mut site);
             wired.and(list).map(|list| (event, list))
         }));
-        Ok(Arc::new(lists?.into_iter().collect()))
+        let read = BuffTemplate {
+            lists: Arc::new(lists?.into_iter().collect()),
+            priority: priority?,
+        };
+        self.read.entry(name.to_owned()).or_insert(read);
+        Ok(())
     }
 
     /// Whether the forces of a push are those that it takes (2735E20).

@@ -1,9 +1,9 @@
 //! Chapters 8 and 10 of P5_BATTLE_FRAMEWORK.md: the context, the walks and the entries of the events.
 use super::ability_tests::{MAIN_01_01, SPOT, captured_battle, load};
-use super::buff_tests::{buff, struck, stunning};
+use super::buff_tests::{buff, run_for, struck, stunning};
 use super::lifecycle::Reason;
 use super::node_tests::{
-    Act, clear_all, cost, create, damage_scale, evade, finish_buff, give, new, with,
+    Act, clear_all, cost, create, damage_scale, evade, finish_buff, give, named, new, with,
 };
 use super::side_tests::{advance_until, start};
 use super::talent_tests::{neighbours, passive, uids};
@@ -11,7 +11,7 @@ use super::*;
 use crate::engine::action::{ALL, ActionList, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{AbilityRef, ActionTargetType, Snapshot};
 use crate::engine::{InstanceId, Listener, ObjectPtr, UnitEvent};
-use crate::entity::{AbilityId, Attribute, DamageType, Operation, Passive};
+use crate::entity::{AbilityBuff, AbilityId, Attribute, BuffData, DamageType, Operation};
 use crate::stage::ActiveTalent;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -54,14 +54,17 @@ impl ActionNode for Pays {
 }
 
 /// A buff without a group that pays for each of these events.
-pub(super) fn pays(key: &str, events: &[(BuffEvent, i32)]) -> Passive {
+pub(super) fn pays(key: &str, events: &[(BuffEvent, i32)]) -> AbilityBuff {
     let events = events.iter();
     let lists = events.map(|&(event, by)| (event, ActionList::new(vec![Box::new(Pays(by))])));
-    Passive {
-        buff: buff(key, &[]),
-        group: None,
+    let data = BuffData {
+        alone: true,
+        template: named(Arc::new(lists.collect())),
+        ..buff(key, &[]).into()
+    };
+    AbilityBuff {
+        data: data.into(),
         board: Arc::default(),
-        lists: Arc::new(lists.collect()),
     }
 }
 
@@ -86,7 +89,7 @@ fn a_list_runs_with_the_source_of_its_own_buff() {
         ("none", None),
     ] {
         let new = vec![create(&format!("new_{key}"))];
-        b.new_buff(croissant, source, passive(key, BuffEvent::TakeDamage, new));
+        b.put(croissant, source, passive(key, BuffEvent::TakeDamage, new));
     }
     let [own, other] = [croissant, rangers].map(|id| b.instance_uid(id));
     assert_eq!(sources(&mut b), [own, other, 0]);
@@ -95,24 +98,26 @@ fn a_list_runs_with_the_source_of_its_own_buff() {
 }
 
 /// D6: 8C9C4BC. A buff that comes within an event is not among those that a walk within it goes over, so
-/// a clear does not end it, and only drops it at last (275B480-574).
+/// a clear does not end it, and only marks it for the next update (274C0DC).
 #[test]
 fn a_walk_within_an_event_goes_over_the_buffs_of_the_event() {
     let (mut b, croissant, _) = neighbours();
     let event = BuffEvent::BuffFinish;
     let created = give("BUFF_OWNER", new("new", event, vec![cost(5)]));
     let nodes = vec![created, clear_all(&["clears"])];
-    b.new_buff(croissant, None, pays("old", &[(BuffEvent::BuffFinish, 3)]));
-    let clears = b.new_buff(
+    b.put(croissant, None, pays("old", &[(BuffEvent::BuffFinish, 3)]));
+    let clears = b.put(
         croissant,
         None,
         passive("clears", BuffEvent::TakeDamage, nodes),
     );
     assert_eq!(costs(&mut b, |b| hit(b, croissant)), [3]);
+    assert_eq!(uids(&b, croissant), [clears, clears + 1]);
+    assert_eq!(costs(&mut b, |b| run_for(b, 1)), [5]);
     assert_eq!(uids(&b, croissant), [clears]);
     // Outside an event the same clear ends it.
-    b.new_buff(croissant, None, pays("new", &[(event, 5)]));
-    assert_eq!(costs(&mut b, |b| b.clear_but(croissant, &[])), [5]);
+    b.put(croissant, None, pays("new", &[(event, 5)]));
+    assert_eq!(costs(&mut b, |b| b.clear_buffs(croissant)), [5]);
 }
 
 /// 275AB90 spares only the keys that it is given, so a buff can end itself in its own start. The rest of
@@ -129,7 +134,7 @@ fn a_buff_that_clears_itself_in_its_start_is_gone_after_it() {
         (BuffEvent::BuffFinish, vec![cost(3)]),
     ];
     let atk = b.unit(croissant).atk();
-    let kept = b.new_buff(
+    let kept = b.put(
         croissant,
         None,
         pays("old", &[(BuffEvent::OtherBuffStart, 9)]),
@@ -137,7 +142,7 @@ fn a_buff_that_clears_itself_in_its_start_is_gone_after_it() {
     let from = b.trace().unwrap().len();
     let doubles = buff("clears", &[(Attribute::Atk, Operation::Multiplier, 1.)]);
     let given = costs(&mut b, |b| {
-        b.new_buff(croissant, None, with(doubles, &lists));
+        b.put(croissant, None, with(doubles, &lists));
     });
     assert_eq!(given, [1, 3, 2]);
     assert_eq!(uids(&b, croissant), [kept]);
@@ -152,7 +157,10 @@ fn a_buff_that_clears_itself_in_its_start_is_gone_after_it() {
 #[test]
 fn a_finished_buff_stays_an_object_until_the_next_frame() {
     let (mut b, croissant, _) = neighbours();
-    let buff = b.add_buff(croissant, None, buff("ends", &[])).unwrap();
+    let buff = b
+        .add_buff(croissant, None, buff("ends", &[]))
+        .unwrap()
+        .unwrap();
     assert!(b.remove_buff(buff));
     b.finish_buffs(croissant);
     assert!(!uids(&b, croissant).contains(&buff.uid));
@@ -178,8 +186,8 @@ fn a_leaving_unit_tells_each_buff_everything_at_its_turn() {
             (TakeDamage, 5 * by),
         ]
     };
-    let ended = base.new_buff(croissant, None, pays("ended", &all(1)));
-    base.new_buff(croissant, None, pays("lasts", &all(10)));
+    let ended = base.put(croissant, None, pays("ended", &all(1)));
+    base.put(croissant, None, pays("lasts", &all(10)));
     base.end_buff(croissant, ended);
     let told = |reason, killer| {
         let mut b = base.clone();
@@ -202,17 +210,14 @@ fn the_other_buffs_hear_of_a_new_one() {
         let events = [(OtherBuffStart, by), (OtherResistableBuffStart, 2 * by)];
         pays(key, &events)
     };
-    let mut give = |new: Passive| {
+    let mut give = |new: AbilityBuff| {
         costs(&mut b, |b| {
-            b.new_buff(croissant, None, new);
+            b.put(croissant, None, new);
         })
     };
     assert!(give(hears("one", 1)).is_empty());
     assert_eq!(give(hears("two", 10)), [1]);
-    let stun = Passive {
-        buff: stunning(),
-        ..pays("", &[])
-    };
+    let stun = pays("", &[]).like(stunning());
     assert_eq!(give(stun), [1, 2, 10, 20]);
 }
 
@@ -227,7 +232,7 @@ fn a_buff_that_ends_itself_at_36_still_hears_of_45() {
         (OtherResistableBuffStart, vec![cost(1)]),
     ];
     let own = with(buff("own", &[]), &events);
-    b.new_buff(croissant, None, own);
+    b.put(croissant, None, own);
     let paid = costs(&mut b, |b| {
         b.add_buff(croissant, None, stunning()).unwrap();
     });
@@ -291,11 +296,9 @@ impl ActionNode for Breaks {
 fn a_panic_leaves_no_depth_behind() {
     let (mut b, _, rangers) = neighbours();
     let list = ActionList::new(vec![Box::new(Breaks(AtomicU32::new(3)))]);
-    let breaks = Passive {
-        lists: Arc::new([(BuffEvent::TakeDamage, list)].into()),
-        ..pays("breaks", &[])
-    };
-    b.new_buff(rangers, None, breaks);
+    let mut breaks = pays("breaks", &[]);
+    breaks.edit().template = named(Arc::new([(BuffEvent::TakeDamage, list)].into()));
+    b.put(rangers, None, breaks);
     for _ in 0..3 {
         assert!(catch_unwind(AssertUnwindSafe(|| hit(&mut b, rangers))).is_err());
     }
@@ -346,9 +349,9 @@ fn a_hit_that_its_output_has_cancelled_changes_nothing() {
     let (base, croissant, rangers) = neighbours();
     let heard = |output: Act| {
         let mut b = base.clone();
-        b.new_buff(rangers, None, passive("own", OutputDamage, vec![output]));
-        b.new_buff(rangers, None, pays("after", &[(AfterOutputDamage, 1)]));
-        b.new_buff(croissant, None, pays("target", &[(TakeDamage, 10)]));
+        b.put(rangers, None, passive("own", OutputDamage, vec![output]));
+        b.put(rangers, None, pays("after", &[(AfterOutputDamage, 1)]));
+        b.put(croissant, None, pays("target", &[(TakeDamage, 10)]));
         let before = b.unit(croissant).hp;
         let told = costs(&mut b, |b| {
             let damage = DamageType::Physical;
@@ -381,7 +384,7 @@ fn heard(
     for &(event, by) in battle {
         b.events.listen(event, false, &paid(100 + by));
     }
-    b.new_buff(id, None, pays("hears", buffs))
+    b.put(id, None, pays("hears", buffs))
 }
 
 /// ApplyModifier 27A9F3C: the buffs of the unit come first, then its pool, then that of the battle
@@ -448,12 +451,10 @@ fn a_change_of_state_goes_through_the_pool_and_then_the_buffs() {
         ],
         &[],
     );
-    let stun = Passive {
-        buff: stunning(),
-        ..pays("", &[(BuffEvent::BuffStart, 1), (BuffEvent::BuffFinish, 4)])
-    };
+    let stun = pays("", &[(BuffEvent::BuffStart, 1), (BuffEvent::BuffFinish, 4)]);
+    let stun = stun.like(stunning());
     let mut uid = 0;
-    let start = costs(&mut b, |b| uid = b.new_buff(croissant, None, stun));
+    let start = costs(&mut b, |b| uid = b.put(croissant, None, stun));
     assert_eq!(start, [1, 12, 13, 3]);
     b.end_buff(croissant, uid);
     // Its modifier is taken off once more in between (27445D8).

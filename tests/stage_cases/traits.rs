@@ -198,7 +198,6 @@ fn a_trait_that_no_run_executes_is_refused_by_its_field() {
         ),
         ("_ignoreIfOwnerDead", json!(1), "_ignoreIfOwnerDead"),
         ("_buffs", json!(0), "_buffs"),
-        ("_buffs.0.durationKey", json!("x"), "_buffs[0].durationKey"),
     ] {
         let mut r = record("module", PART);
         let mut objects = r.as_array_mut().unwrap().iter_mut();
@@ -232,16 +231,28 @@ fn a_trait_without_data_loads_with_its_buff() {
     assert_eq!(started(&b), ["falco_tr_1"]);
 }
 
+/// As `mudrok_t_1[recharge]` and `mudrok_t_1[shield_a]` do. The loader once refused it, also for one that
+/// creates itself.
+#[test]
+fn templates_that_create_each_other_load() {
+    const HEAL: &str = "gyuki_e_muso[heal]";
+    for creates in [HEAL, MUSO] {
+        let mut cut = FIXTURE.clone();
+        let mut node = cut[TEMPLATES][MUSO]["eventToActions"][AFTER][1].clone();
+        node["_buff"]["templateKey"] = json!(creates);
+        cut[TEMPLATES][HEAL]["eventToActions"]["ON_BUFF_START"][0] = node;
+        let root = Root::write(&cut);
+        let data = GameData::open(&root.0).unwrap();
+        let run = Run::load(&data, ID, &PREFABS, &with_module(1));
+        assert!(run.is_ok(), "{creates}: {}", run.err().unwrap());
+    }
+}
+
 #[test]
 fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
     const HEAL: &str = "gyuki_e_muso[heal]";
     const KILL: &str = "kill_to_add_cost";
     let (matoimaru, plume) = (with_module(1), at(PLUME, (0, 1), &[(1, 0, 1)]));
-    let creates = |template: &str| {
-        let mut node = FIXTURE[TEMPLATES][MUSO]["eventToActions"][AFTER][1].clone();
-        node["_buff"]["templateKey"] = json!(template);
-        node
-    };
     for (input, template, path, value, refused) in [
         (
             &matoimaru,
@@ -256,13 +267,6 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
             format!("{AFTER}/1/_buffOwner"),
             json!("MODIFIER_ORIGINAL_SOURCE"),
             format!("{AFTER}[1]._buffOwner"),
-        ),
-        (
-            &matoimaru,
-            MUSO,
-            format!("{AFTER}/1/_buff/lifeTimeType"),
-            json!("LIMITED"),
-            format!("{AFTER}[1]._buff.lifeTimeType"),
         ),
         // Native reads through it, unlike each of its lists (274DCD8-DC).
         (
@@ -285,22 +289,6 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
             "ON_BUFF_START/0/_healTarget".into(),
             json!("MODIFIER_ORIGINAL_SOURCE"),
             "ON_BUFF_START[0]._healTarget".into(),
-        ),
-        // It creates itself.
-        (
-            &matoimaru,
-            HEAL,
-            "ON_BUFF_START/0".into(),
-            creates(HEAL),
-            "ON_BUFF_START[0]._buff.templateKey".into(),
-        ),
-        // It creates the one that creates it.
-        (
-            &matoimaru,
-            HEAL,
-            "ON_BUFF_START/0".into(),
-            creates(MUSO),
-            "ON_BUFF_START[0]._buff.templateKey".into(),
         ),
         (
             &plume,
@@ -404,34 +392,29 @@ fn of_two_unique_buffs_with_one_key_only_the_first_comes() {
         *start = json!([first, next, last]);
         cut
     };
-    let mut b = play(&run(&|_| {}), &with_module(1), 300);
-    weaken(&mut b);
-    replay::advance_to(&mut b, 330);
-    let rows = b.trace().unwrap().iter();
-    let rows = rows.filter_map(|r| match &r.event {
-        Event::BuffOn { buff, key, .. } if r.frame > 300 => Some((*buff, key.as_str())),
-        _ => None,
-    });
-    let expected = [
-        (5, "kazema_tr_undead"),
-        (7, "horn_t_1[effect_03]"),
-        (4, "gyuki_e_muso[reborn_effect]"),
-    ];
-    assert_eq!(rows.collect::<Vec<_>>(), expected);
-
-    let refused = |second: &dyn Fn(&mut Value), rule: &str| {
-        let error = refusal(&run(second), &with_module(1), &PREFABS);
-        assert!(error.contains(rule), "{rule}\n{error}");
-    };
+    // The first one decides, whatever the second one is (274C574), and its modifiers do not come.
     let default = |buff: &mut Value| buff["overrideType"] = json!("DEFAULT");
-    refused(&default, "require one overrideType for the buffs with one");
     let modifier = json!([{
         "attributeType": "ATK", "formulaItem": "ADDITION", "value": 1.0,
         "loadFromBlackboard": false, "fetchBaseValueFromSourceEntity": false
     }]);
     let modifies = |buff: &mut Value| buff["attributes"]["attributeModifiers"] = modifier.clone();
-    let rule = "_buff.overrideType: require DEFAULT for a buff with modifiers";
-    refused(&modifies, rule);
+    for second in [&|_: &mut Value| {} as _, &default, &modifies] as [&dyn Fn(&mut Value); 3] {
+        let mut b = play(&run(second), &with_module(1), 300);
+        weaken(&mut b);
+        replay::advance_to(&mut b, 330);
+        let rows = b.trace().unwrap().iter();
+        let rows = rows.filter_map(|r| match &r.event {
+            Event::BuffOn { buff, key, .. } if r.frame > 300 => Some((*buff, key.as_str())),
+            _ => None,
+        });
+        let expected = [
+            (5, "kazema_tr_undead"),
+            (7, "horn_t_1[effect_03]"),
+            (4, "gyuki_e_muso[reborn_effect]"),
+        ];
+        assert_eq!(rows.collect::<Vec<_>>(), expected);
+    }
     let nodes = |buff: &mut Value| buff["templateKey"] = json!("evade_physical");
     play(&run(&nodes), &with_module(1), 300);
 }

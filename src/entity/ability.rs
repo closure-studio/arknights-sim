@@ -1,5 +1,7 @@
-use super::{BattleSide, Muzzle, Panel, Passive};
-use crate::engine::{CoroutineId, FIXED_DELTA_TIME_FP, Fp, FrameTicker, ObjectPtr, PeriodicTimer};
+use super::{AbilityBuff, BattleSide, Muzzle, Panel};
+use crate::engine::{
+    BuffId, CoroutineId, FIXED_DELTA_TIME_FP, Fp, FrameTicker, ObjectPtr, PeriodicTimer,
+};
 use crate::math::round_int;
 use std::sync::Arc;
 
@@ -47,7 +49,7 @@ pub(crate) enum Base {
 /// A buff on whom a hit reaches.
 #[derive(Clone, Debug)]
 pub(crate) struct HitBuff {
-    pub passive: Passive,
+    pub buff: AbilityBuff,
     /// Whether a talent has attached it to the abilities of its operator, which takes it back when it
     /// leaves (3094C64): a hit after that comes without it. One of the ability itself needs no source
     /// (29EEDE8).
@@ -64,7 +66,7 @@ pub(crate) enum Hit {
     Strike(Content),
     Shot(Shot),
     /// `_activeBuffs` of an AnimatedActionToOwnerAbility, whose target is its owner.
-    Buffs(Arc<[Passive]>),
+    Buffs(Arc<[AbilityBuff]>),
 }
 /// One animation and what its OnAttack event starts, if anything.
 #[derive(Clone)]
@@ -91,7 +93,7 @@ pub(crate) struct AbilityData {
     /// comes.
     pub at_event: bool,
     /// What BuffAfterAffecting puts on the owner once each cast has no effect any more. A group has none.
-    pub after: Arc<[Passive]>,
+    pub after: Arc<[AbilityBuff]>,
 }
 /// Abilities of the same unit that are cast as one.
 #[derive(Clone)]
@@ -138,14 +140,14 @@ pub(crate) enum Attack {
     /// An ActiveBuffAbility puts these on its owner, one update after the cast and one before its end.
     /// With `_waitForCasting` the cast `lasts` as long as the longest of them (303C8C8, 303CB90).
     Buffs {
-        buffs: Arc<[Passive]>,
+        buffs: Arc<[AbilityBuff]>,
         lasts: bool,
     },
     /// An AnimatedActionToTargetAbility without an animation that puts these on whom it finds as it is
     /// cast. It lasts one update after its spell, also without a target (`_allowNoTarget`).
     Mark {
         selector: Selector,
-        buffs: Arc<[Passive]>,
+        buffs: Arc<[AbilityBuff]>,
     },
     Group(AbilityGroup),
 }
@@ -182,9 +184,10 @@ impl Playback {
 }
 /// ActiveBuffAbility.SetLifeTime 303BCF4: the longest lifetime of its `buffs`, that of one which lasts
 /// until it is removed being so many seconds.
-fn lasting(buffs: &[Passive]) -> Fp {
+fn lasting(buffs: &[AbilityBuff]) -> Fp {
     const ENDLESS: Fp = Fp::from_float(180_000.);
-    let lifetimes = buffs.iter().map(|p| p.buff.lifetime.unwrap_or(ENDLESS));
+    let lifetime = |given: &AbilityBuff| given.data.with(&given.board).lifetime;
+    let lifetimes = buffs.iter().map(|given| lifetime(given).unwrap_or(ENDLESS));
     lifetimes.fold(Fp::from(0), Fp::max)
 }
 /// A negative cap is no cap.
@@ -348,11 +351,11 @@ pub(crate) struct Ability {
     /// (306ED34) and the event or the end of the wait removes it (306ECD8), but nothing that stops
     /// the routine does (306EB94). The map is a set (9A2D5BC), so it waits once at most.
     pub listening: bool,
-    pub after: Arc<[Passive]>,
+    pub after: Arc<[AbilityBuff]>,
     /// Whether [`Self::after`] is still to come for the last cast (+29).
     pub pending: bool,
-    /// The buffs that the last spell of an ActiveBuffAbility has put on, by their UIDs (+1A8).
-    pub given: Vec<u32>,
+    /// The buffs that the last spell of an ActiveBuffAbility has put on (+1A8).
+    pub given: Vec<BuffId>,
 }
 /// Exists from StartCastingInternal (268C370) to CleanupForNextCast (268AEE8), like native
 /// m_isCasting +60.

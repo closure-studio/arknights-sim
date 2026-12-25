@@ -37,8 +37,6 @@ impl fmt::Display for Kind {
 pub enum Rule {
     Data(&'static str),
     Scope(&'static str),
-    /// How buffs start, stack, share a key and end.
-    Buffs(&'static str),
     /// Attributes, flags and immunities.
     Attributes(&'static str),
     /// Triggers, selectors and ranges.
@@ -63,7 +61,6 @@ impl Rule {
         match self {
             Self::Data(text)
             | Self::Scope(text)
-            | Self::Buffs(text)
             | Self::Attributes(text)
             | Self::Targets(text)
             | Self::Abilities(text)
@@ -487,6 +484,110 @@ pub(crate) enum Unused {
     Battle,
 }
 
+/// The fields of one raw object, whichever kind of file has it: a prefab has the numbers of its enums and
+/// the bits of its floats, a table the names and the decimals.
+pub(crate) trait Fields {
+    fn reject(&self, name: &'static str, rule: Rule) -> Reported;
+    fn truth(&mut self, name: &'static str) -> Result<bool>;
+    fn whole(&mut self, name: &'static str) -> Result<i32>;
+    fn real(&mut self, name: &'static str) -> Result<f32>;
+    /// `None` for an empty string or null.
+    fn word(&mut self, name: &'static str) -> Result<Option<String>>;
+    fn words(&mut self, name: &'static str) -> Result<Vec<String>>;
+    /// The number of a member of an enum. One that `names` lacks breaks the `rule`.
+    fn member(&mut self, name: &'static str, names: &[(&str, i32)], rule: Rule) -> Result<i32>;
+    /// The number of an enum, whether or not one of its `names` has it.
+    fn number(&mut self, name: &'static str, names: &[(&str, i32)]) -> Result<i32>;
+    fn members(
+        &mut self,
+        name: &'static str,
+        names: &[(&str, i32)],
+        rule: Rule,
+    ) -> Result<Vec<i32>>;
+    fn below(&mut self, name: &'static str, read: Reader<'_>) -> Result<()>;
+    /// Reads every object of a list.
+    fn each(&mut self, name: &'static str, read: Reader<'_>) -> Result<()>;
+    fn ignore(&mut self, why: Unused, names: &[&'static str]);
+}
+
+pub(crate) type Reader<'r> = &'r mut dyn FnMut(&mut dyn Fields) -> Result<()>;
+
+/// A table also has null for an empty list.
+impl Fields for Object<'_> {
+    fn reject(&self, name: &'static str, rule: Rule) -> Reported {
+        Object::reject(self, name, rule)
+    }
+    fn truth(&mut self, name: &'static str) -> Result<bool> {
+        self.bool(name)
+    }
+    fn whole(&mut self, name: &'static str) -> Result<i32> {
+        self.int(name)
+    }
+    fn real(&mut self, name: &'static str) -> Result<f32> {
+        self.float(name)
+    }
+    fn word(&mut self, name: &'static str) -> Result<Option<String>> {
+        let word = self.get(name)?.nullable_string()?;
+        Ok(word.filter(|word| !word.is_empty()).map(str::to_owned))
+    }
+    fn words(&mut self, name: &'static str) -> Result<Vec<String>> {
+        let list = self.get(name)?;
+        if list.value.is_null() {
+            return Ok(Vec::new());
+        }
+        every(list.items()?.map(|word| word.string().map(str::to_owned)))
+    }
+    fn member(&mut self, name: &'static str, names: &[(&str, i32)], rule: Rule) -> Result<i32> {
+        self.get(name)?.member(names, rule)
+    }
+    fn number(&mut self, name: &'static str, names: &[(&str, i32)]) -> Result<i32> {
+        let field = self.get(name)?;
+        match field.value.is_string() {
+            true => field.member(names, Rule::Data("require a member of the enum")),
+            false => field.int(),
+        }
+    }
+    fn members(
+        &mut self,
+        name: &'static str,
+        names: &[(&str, i32)],
+        rule: Rule,
+    ) -> Result<Vec<i32>> {
+        let list = self.get(name)?;
+        if list.value.is_null() {
+            return Ok(Vec::new());
+        }
+        // The list is what breaks the rule.
+        let member = |field: Field<'_>| {
+            let path = list.path.clone();
+            Field { path, ..field }.member(names, rule)
+        };
+        every(list.items()?.map(member))
+    }
+    fn below(&mut self, name: &'static str, read: Reader<'_>) -> Result<()> {
+        let mut below = self.get(name)?.object()?;
+        let result = read(&mut below);
+        below.close();
+        result
+    }
+    fn each(&mut self, name: &'static str, read: Reader<'_>) -> Result<()> {
+        let list = self.get(name)?;
+        if list.value.is_null() {
+            return Ok(());
+        }
+        let each = every(list.indexed()?.map(|item| {
+            let mut item = item.object()?;
+            let result = read(&mut item);
+            item.close();
+            result
+        }));
+        each.map(|_| ())
+    }
+    fn ignore(&mut self, why: Unused, names: &[&'static str]) {
+        Object::ignore(self, why, names);
+    }
+}
+
 impl<'a, P: fmt::Display, S: Sink> Field<'a, P, S> {
     pub fn shape(&self, expected: &'static str) -> S::Error {
         let failure = shape(self.file, self.path.to_string(), expected);
@@ -569,6 +670,18 @@ impl<'a> Field<'a> {
         if !ok {
             self.reject(rule);
         }
+    }
+
+    /// The number of a member of an enum, by its name or by itself.
+    fn member(&self, names: &[(&str, i32)], rule: Rule) -> Result<i32> {
+        let known = if let Some(name) = self.value.as_str() {
+            let same = |(known, _): &&(&str, i32)| known.eq_ignore_ascii_case(name);
+            names.iter().find(same)
+        } else {
+            let number = self.int()?;
+            names.iter().find(|(_, known)| *known == number)
+        };
+        known.map(|&(_, n)| n).ok_or_else(|| self.reject(rule))
     }
 
     /// Reports the rule if what `read` makes of the value is not `ok`.

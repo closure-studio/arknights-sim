@@ -1,14 +1,16 @@
 use super::admission::{self, Rejection};
 use super::parameters::{MemberParameters, PartPrefab, PartPrefabs};
-use crate::entity::{BattleSide, Capsule};
+use crate::entity::{BattleSide, BuffData, Capsule};
+use crate::parts::buff::Known;
 use crate::read::Rule::{Abilities, Cards, Data, Enemies};
 use crate::read::{
-    self, Broken, Failure, Faults, Field, Log, ReferenceError, ReferenceProblem, Rule, Topic,
-    every, shape,
+    self, Broken, Failure, Faults, Field, Fields, Log, Reader, ReferenceError, ReferenceProblem,
+    Reported, Rule, Topic, Unused, every, shape,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Prefab {
@@ -145,10 +147,8 @@ pub(in crate::stage) use combat::Loaded;
 pub(in crate::stage) use common::{ActiveCast, ActivePrefab};
 pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
-pub(in crate::stage) use skill::{
-    AttackSkill, Cast, HitPrefab, PUSH, SkillKind, SkillPrefab, Start, Template,
-};
-pub(in crate::stage) use talent::{Lifetime, ModulePart, PassivePrefab, TalentPrefab, TraitPrefab};
+pub(in crate::stage) use skill::{AttackSkill, Cast, SkillKind, SkillPrefab, Start};
+pub(in crate::stage) use talent::{ModulePart, TalentPrefab, TraitPrefab};
 impl PrefabData {
     pub fn open(dir: &Path) -> std::result::Result<Self, read::LoadError> {
         Log::load(|log| Self::read(log, dir))
@@ -381,7 +381,7 @@ impl PrefabData {
 
     /// What the common abilities of an operator put on it at each deployment, in order. Only for one
     /// that [`Self::combat`] accepts.
-    pub(super) fn commons(&self, character: &str) -> &[PassivePrefab] {
+    pub(super) fn commons(&self, character: &str) -> &[Arc<BuffData>] {
         &self.fighters[character].commons
     }
 
@@ -431,7 +431,7 @@ impl PrefabData {
     }
 
     /// The template of every buff that the abilities of `character` name, its trait, the talents that
-    /// these `parameters` unlock and these `parts` of its module.
+    /// these `parameters` unlock, their skill and these `parts` of its module.
     pub(super) fn templates<'a>(
         &'a self,
         character: &str,
@@ -457,8 +457,11 @@ impl PrefabData {
             f.commons.iter().chain(actives)
         });
         let buffs = talents.chain(own_trait).chain(commons);
+        let skill = parameters.skill.as_ref();
+        let skill = skill.and_then(|skill| self.skill(skill.prefab_key.as_deref()?));
         let buffs = buffs.chain(parts.flat_map(ModulePart::buffs));
-        buffs.map(|buff| &*buff.template)
+        let buffs = buffs.chain(skill.into_iter().flat_map(SkillPrefab::buffs));
+        buffs.filter_map(|buff| buff.template.as_deref())
     }
 
     pub fn enemy_record(&self, key: &str) -> Option<&str> {
@@ -687,6 +690,98 @@ impl<'a, 'p> Slot<'a, 'p> {
         let missing = || self.broken(ReferenceProblem::Missing);
         self.target(ids)?.ok_or_else(missing)
     }
+}
+
+/// An object of a prefab whose reader is that of a table too.
+struct Raw<'a>(&'a Faults<'a>, &'a Slot<'a, 'a>);
+
+impl Raw<'_> {
+    /// The `slot` that has the field `name`, if `read` takes it.
+    fn take<T>(
+        &self,
+        name: &'static str,
+        read: impl FnOnce(&Slot<'_, '_>) -> Result<T>,
+    ) -> Checked<T> {
+        let read = self.1.get(name).and_then(|slot| read(&slot));
+        read.map_err(|_| self.0.reject(name, Data("require a field of its type")))
+    }
+}
+
+/// Nothing counts the fields of a prefab that no one reads, so none has to be named.
+impl Fields for Raw<'_> {
+    fn reject(&self, name: &'static str, rule: Rule) -> Reported {
+        self.0.reject(name, rule)
+    }
+    fn truth(&mut self, name: &'static str) -> Checked<bool> {
+        match self.1.flag(name) {
+            Ok(flag @ 0..=1) => Ok(flag == 1),
+            _ => Err(self.0.reject(name, Data("require 0 or 1"))),
+        }
+    }
+    fn whole(&mut self, name: &'static str) -> Checked<i32> {
+        self.take(name, |slot| slot.field.int())
+    }
+    fn real(&mut self, name: &'static str) -> Checked<f32> {
+        let bits = self.take(name, |slot| slot.field.bits());
+        let number = bits.map(f32::from_bits)?;
+        let finite = number.is_finite().then_some(number);
+        finite.ok_or_else(|| self.0.reject(name, Data("require a finite number")))
+    }
+    fn word(&mut self, name: &'static str) -> Checked<Option<String>> {
+        let word = self.take(name, |slot| slot.field.string().map(str::to_owned))?;
+        Ok(Some(word).filter(|word| !word.is_empty()))
+    }
+    fn words(&mut self, name: &'static str) -> Checked<Vec<String>> {
+        self.take(name, |slot| {
+            let words = slot.elements()?;
+            words.map(|w| w.field.string().map(str::to_owned)).collect()
+        })
+    }
+    fn member(&mut self, name: &'static str, names: &[(&str, i32)], rule: Rule) -> Checked<i32> {
+        let number = self.whole(name)?;
+        let known = names.iter().any(|&(_, known)| known == number);
+        known
+            .then_some(number)
+            .ok_or_else(|| self.0.reject(name, rule))
+    }
+    fn number(&mut self, name: &'static str, _: &[(&str, i32)]) -> Checked<i32> {
+        self.whole(name)
+    }
+    fn members(
+        &mut self,
+        name: &'static str,
+        names: &[(&str, i32)],
+        rule: Rule,
+    ) -> Checked<Vec<i32>> {
+        let numbers: Vec<_> = self.take(name, |slot| {
+            slot.elements()?.map(|number| number.field.int()).collect()
+        })?;
+        let known = |number| names.iter().any(|&(_, known)| known == number);
+        let all = numbers.iter().all(|&number| known(number));
+        all.then_some(numbers)
+            .ok_or_else(|| self.0.reject(name, rule))
+    }
+    fn below(&mut self, name: &'static str, read: Reader<'_>) -> Checked<()> {
+        let missing = |_| self.0.reject(name, Data("require an object"));
+        let slot = self.1.get(name).map_err(missing)?;
+        read(&mut Raw(&self.0.below(&format!("{name}.")), &slot))
+    }
+    fn each(&mut self, name: &'static str, read: Reader<'_>) -> Checked<()> {
+        let missing = |_| self.0.reject(name, Data("require a list"));
+        let list = self.1.get(name).map_err(missing)?;
+        let items = list.elements().map_err(missing)?.enumerate();
+        let each = every(items.map(|(i, item)| {
+            let f = self.0.below(&format!("{name}[{i}]."));
+            read(&mut Raw(&f, &item))
+        }));
+        each.map(|_| ())
+    }
+    fn ignore(&mut self, _: Unused, _: &[&'static str]) {}
+}
+
+/// Reads the BuffData `d`, whose flags and immunities must be `known` where it is.
+fn buff_data(f: &Faults<'_>, d: &Slot<'_, '_>, known: &[Known]) -> Checked<BuffData> {
+    crate::parts::buff::read(&mut Raw(f, d), known)
 }
 
 pub(super) struct Enemy {

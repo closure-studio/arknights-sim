@@ -2,14 +2,12 @@ use super::combat::awakes;
 use super::common::{PARALLEL, parallel, short};
 use super::modes::lone_talent;
 use super::search::range;
-use super::skill::{
-    ACTIVE, BuffData, COMBO_IMMUNE, EFFECTS, IMMUNE, Known, PRIORITY, gives, no_prefix,
-};
+use super::skill::{ACTIVE, EFFECTS, no_prefix};
 use super::*;
-use crate::engine::{Blackboard, BlackboardValue};
-use crate::entity::{Attribute, Flag};
-use crate::parts::buff::DURATION;
-use crate::read::Rule::{Attributes, Buffs, Skills, Targets};
+use crate::entity::{Attribute, Flag, LifeType};
+use crate::parts::buff::{COMBO_IMMUNE, IMMUNE, gives};
+use crate::read::Rule::{Abilities, Attributes, Skills, Targets};
+use std::sync::Arc;
 
 const TALENT: &str = "Torappu.Battle.Talent";
 pub(super) const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
@@ -110,10 +108,10 @@ const OPERATORS: &[(&str, i32)] = &[
 pub(in crate::stage) struct TalentPrefab {
     /// The `_buffs` of its PassiveBuffAbility or the `_passiveBuffs` of its AuraAbility, in order.
     /// They stay until the talent leaves.
-    pub passives: Vec<PassivePrefab>,
+    pub passives: Vec<Arc<BuffData>>,
     /// The `_additiveActiveBuffs` of a PassiveAttachmentAbility, in order, which every heal of the
     /// operator puts on its target. Each has a lifetime.
-    pub attached: Vec<PassivePrefab>,
+    pub attached: Vec<Arc<BuffData>>,
     pub aura: Option<AuraPrefab>,
     /// Its ActiveBuffAbility, which waits for a node to cast it.
     pub active: Option<ActivePrefab>,
@@ -124,39 +122,7 @@ pub(in crate::stage) struct AuraPrefab {
     /// The `_tags` of a global one, which reaches whoever has one of them. The other reaches by range.
     pub tags: Option<Vec<String>>,
     /// Its `_buffs`, in order.
-    pub buffs: Vec<PassivePrefab>,
-}
-
-/// `lifeTimeType` of a buff.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::stage) enum Lifetime {
-    /// IMMEDIATELY: it is over with its start.
-    Instant = 0,
-    /// LIMITED: it ends after the `duration` of the board.
-    Limited = 1,
-    /// INFINITY.
-    Endless = 2,
-}
-
-/// A BuffData of a talent.
-pub(in crate::stage) struct PassivePrefab {
-    pub buff: BuffData,
-    /// Its `templateKey`.
-    pub template: String,
-    pub lifetime: Lifetime,
-    /// `stripBlackboardParamsWithBuffKey`: it receives only the entries addressed to its key, and the
-    /// `duration` of the whole board if none of them is one.
-    pub addressed: bool,
-    /// `disableOverride` 0.
-    pub grouped: bool,
-    /// `overrideKey`: its group, if that is not its key.
-    pub named: Option<String>,
-    /// `priority`, unless it is negative.
-    pub fixed: Option<i32>,
-    /// Without that, the entries of the board that make up its priority, in place of its modifiers.
-    pub priority: Vec<String>,
-    /// Its own `blackboard`, which comes after that of its source (273F7D0-D8).
-    pub board: Blackboard,
+    pub buffs: Vec<Arc<BuffData>>,
 }
 
 pub(in crate::stage) enum ModulePart {
@@ -189,7 +155,7 @@ impl ModulePart {
         Ok(own.map(Self::Trait))
     }
 
-    pub fn buffs(&self) -> Box<dyn Iterator<Item = &PassivePrefab> + '_> {
+    pub fn buffs(&self) -> Box<dyn Iterator<Item = &Arc<BuffData>> + '_> {
         match self {
             Self::Trait(this) => Box::new(this.buffs()),
             Self::Talent(_, talent) => Box::new(talent.buffs()),
@@ -201,14 +167,14 @@ impl ModulePart {
 #[derive(Default)]
 pub(in crate::stage) struct TraitPrefab {
     /// The `_buffs` of its PassiveBuffAbility, which stay.
-    pub passives: Vec<PassivePrefab>,
+    pub passives: Vec<Arc<BuffData>>,
     /// Those of its ToggleablePassiveBuffAbility, which stay as long as the operator blocks anyone.
-    pub blocking: Vec<PassivePrefab>,
+    pub blocking: Vec<Arc<BuffData>>,
 }
 
 impl TraitPrefab {
     /// Every buff that it names.
-    pub fn buffs(&self) -> impl Iterator<Item = &PassivePrefab> {
+    pub fn buffs(&self) -> impl Iterator<Item = &Arc<BuffData>> {
         self.passives.iter().chain(&self.blocking)
     }
 
@@ -244,9 +210,7 @@ impl TraitPrefab {
             awakes(own, h, ability.owner);
             basic(own, ability);
             no_prefix(own, &ability.data);
-            buffs(f, ability, "_buffs", |f, d| {
-                PassivePrefab::passive(f, d, None)
-            })
+            buffs(f, ability, "_buffs", |f, d| self::passive(f, d, None))
         };
         let (passives, blocking) = (read(passive), toggle.map(read).transpose());
         Ok(Self {
@@ -297,8 +261,8 @@ pub(super) fn buffs(
     f: &Faults<'_>,
     ability: &Component<'_>,
     field: &'static str,
-    read: impl Fn(&Faults<'_>, &Slot<'_, '_>) -> Checked<PassivePrefab>,
-) -> Checked<Vec<PassivePrefab>> {
+    read: impl Fn(&Faults<'_>, &Slot<'_, '_>) -> Checked<Arc<BuffData>>,
+) -> Checked<Vec<Arc<BuffData>>> {
     let f = &f.below(&format!("{}.", short(ability.name)));
     let list = || f.reject(field, Data("require a list"));
     let buffs = ability.data.get(field).map_err(|_| list())?;
@@ -308,7 +272,7 @@ pub(super) fn buffs(
 
 impl TalentPrefab {
     /// Every buff that it names.
-    pub fn buffs(&self) -> impl Iterator<Item = &PassivePrefab> {
+    pub fn buffs(&self) -> impl Iterator<Item = &Arc<BuffData>> {
         let aura = self.aura.iter().flat_map(|aura| &aura.buffs);
         let active = self.active.iter().flat_map(ActivePrefab::buffs);
         let buffs = self.passives.iter().chain(&self.attached);
@@ -392,7 +356,7 @@ impl TalentPrefab {
             data.unset(f, Targets, unset);
             Ok(validator)
         };
-        let reaching = || buffs(f, ability, "_buffs", PassivePrefab::reaching);
+        let reaching = || buffs(f, ability, "_buffs", self::reaching);
         let (mut attached, mut aura) = (Ok(Vec::new()), Ok(None));
         let mut field = "_buffs";
         match ability.name {
@@ -400,7 +364,7 @@ impl TalentPrefab {
                 d.flags(own, Skills, &[("_targetFamilyMask", 15)]);
                 d.unset(own, Skills, &["_probKey"]);
                 let valid = allies(HEALED, &[]);
-                attached = buffs(f, ability, "_additiveActiveBuffs", PassivePrefab::attached);
+                attached = buffs(f, ability, "_additiveActiveBuffs", self::attached);
                 valid?;
             }
             AURA => {
@@ -426,7 +390,7 @@ impl TalentPrefab {
             }
             _ => {}
         }
-        let passives = buffs(f, ability, field, |f, d| PassivePrefab::passive(f, d, mode));
+        let passives = buffs(f, ability, field, |f, d| passive(f, d, mode));
         Ok(Self {
             passives: passives?,
             attached: attached?,
@@ -444,136 +408,46 @@ fn strings(f: &Faults<'_>, d: &Slot<'_, '_>, field: &'static str) -> Checked<Vec
 
 const MODIFIERS: &str = "attributes.attributeModifiers";
 
-impl PassivePrefab {
-    /// Of a talent below `mode`: those come and go within a switch, where only the attack may follow,
-    /// and can have a lifetime of their own.
-    pub(super) fn passive(f: &Faults<'_>, d: &Slot<'_, '_>, mode: Option<usize>) -> Checked<Self> {
-        let limited = mode.is_some() && d.is("lifeTimeType", 1);
-        let lifetime = if limited {
-            Lifetime::Limited
-        } else {
-            Lifetime::Endless
-        };
-        let this = Self::read(f, d, lifetime, OWN)?;
-        let mut changes = this.buff.modifiers.iter();
-        let attack = changes.all(|change| change.attribute == Attribute::Atk);
-        let rule = "require only ATK on a talent below the object of a mode";
-        f.check(mode.is_none() || attack, MODIFIERS, Attributes(rule));
-        Ok(this)
-    }
-
-    /// Without modifiers, so that none changes the HP or the attack of others in the middle of a tick.
-    fn reaching(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Self> {
-        let this = Self::read(f, d, Lifetime::Endless, STOPPED)?;
-        let rule = Attributes("require none on an aura");
-        f.check(this.buff.modifiers.is_empty(), MODIFIERS, rule);
-        Ok(this)
-    }
-
-    /// Without modifiers, so that none changes the HP of a target whose heal is still to come.
-    fn attached(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Self> {
-        let this = Self::read(f, d, Lifetime::Limited, &[]);
-        d.flags(f, Buffs, &[("disableOverride", 0)]);
-        let this = this?;
-        let rule = Attributes("require none");
-        f.check(this.buff.modifiers.is_empty(), MODIFIERS, rule);
-        Ok(this)
-    }
-
-    /// Of an ability of `_commonAbilities` that is cast. One without a lifetime never acts, so nothing
-    /// that it changes would count.
-    pub(super) fn given(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Self> {
-        let instant = d.is("lifeTimeType", 0);
-        let lifetime = if instant {
-            Lifetime::Instant
-        } else {
-            Lifetime::Endless
-        };
-        let this = Self::read(f, d, lifetime, OWN)?;
-        let BuffData {
-            modifiers, flags, ..
-        } = &this.buff;
-        let none = modifiers.is_empty() && flags.is_empty();
-        let rule = "require neither flags nor modifiers on a buff without a lifetime";
-        f.check(!instant || none, "attributes", Attributes(rule));
-        Ok(this)
-    }
-
-    fn read(
-        f: &Faults<'_>,
-        d: &Slot<'_, '_>,
-        lifetime: Lifetime,
-        known: &[Known],
-    ) -> Checked<Self> {
-        let flags = [
-            ("lifeTimeType", lifetime as i32),
-            ("overrideOnEventPriority", 0),
-        ];
-        let buff = BuffData::read(f, d, &flags, known);
-        let board = own_board(f, d);
-        // Without a key it is `duration` (2743928).
-        let duration = d.value("durationKey").and_then(Value::as_str);
-        let known = matches!(duration, Some("" | DURATION));
-        f.check(known, "durationKey", Buffs("require none or duration"));
-        let flag = |name| {
-            let flag = d.flag(name).map(|flag| flag != 0);
-            flag.map_err(|_| f.reject(name, Data("require a flag")))
-        };
-        let alone = flag("disableOverride");
-        let addressed = flag("stripBlackboardParamsWithBuffKey");
-        let named = d.value("overrideKey").and_then(Value::as_str);
-        let named = named.ok_or_else(|| f.reject("overrideKey", Data("require a string")));
-        let named = named.map(|named| (!named.is_empty()).then(|| named.to_owned()));
-        if let Ok(Some(_)) = named {
-            // Its card would come behind that (273FD14, 273FD8C).
-            let flags = &[("independentCharacterSource", 0), ("disableOverride", 0)];
-            d.flags(f, Buffs, flags);
-        }
-        let priority = d.value("priority").and_then(Value::as_i64);
-        let priority = priority.and_then(|n| i32::try_from(n).ok());
-        let priority = priority.filter(|&n| n >= -1);
-        let rule = Data("require -1 or a nonnegative integer");
-        let priority = priority.ok_or_else(|| f.reject("priority", rule));
-        let sum = strings(f, d, PRIORITY);
-        let template = d.value("templateKey").and_then(Value::as_str);
-        let rule = Data("require a string");
-        let template = template.ok_or_else(|| f.reject("templateKey", rule))?;
-        Ok(Self {
-            buff: buff?,
-            template: template.into(),
-            lifetime,
-            addressed: addressed?,
-            grouped: !alone?,
-            named: named?,
-            fixed: priority.map(|n| (n >= 0).then_some(n))?,
-            priority: sum?,
-            board: board?,
-        })
-    }
+/// Of a talent below `mode`: those come and go within a switch, where only the attack may follow.
+pub(super) fn passive(
+    f: &Faults<'_>,
+    d: &Slot<'_, '_>,
+    mode: Option<usize>,
+) -> Checked<Arc<BuffData>> {
+    let data = buff_data(f, d, OWN)?;
+    let mut changes = data.changes.iter();
+    let attack = changes.all(|change| change.attribute == Attribute::Atk);
+    let rule = "require only ATK on a talent below the object of a mode";
+    f.check(mode.is_none() || attack, MODIFIERS, Attributes(rule));
+    Ok(data.into())
 }
 
-/// The `blackboard` of a buff. An entry with a `valueStr` is that string.
-fn own_board(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Blackboard> {
-    let rule = Data("require a list of numbers and strings");
-    let broken = || f.reject("blackboard", rule);
-    let entries = d.get("blackboard").map_err(|_| broken())?;
-    let entries = entries.elements().map_err(|_| broken())?;
-    let entries = entries.into_iter().map(|entry| {
-        let text = |name| {
-            let text = entry.value(name).and_then(Value::as_str);
-            text.ok_or_else(broken)
-        };
-        let number = f32::from_bits(entry.bits("value").map_err(|_| broken())?);
-        let (key, string) = (text("key")?, text("valueStr")?);
-        let value = match string {
-            "" if number.is_finite() => BlackboardValue::Number(number),
-            string if number == 0. => BlackboardValue::String(string.into()),
-            _ => return Err(broken()),
-        };
-        if key.is_empty() || !key.is_ascii() {
-            return Err(f.reject("blackboard", Data("require ASCII keys")));
-        }
-        Ok((key.to_owned(), value))
-    });
-    entries.collect()
+/// Without modifiers, so that none changes the HP or the attack of others in the middle of a tick.
+fn reaching(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
+    let data = buff_data(f, d, STOPPED)?;
+    let rule = Attributes("require none on an aura");
+    f.check(data.changes.is_empty(), MODIFIERS, rule);
+    Ok(data.into())
+}
+
+/// Without modifiers, so that none changes the HP of a target whose heal is still to come.
+fn attached(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
+    let data = buff_data(f, d, &[])?;
+    let rule = Attributes("require none");
+    f.check(data.changes.is_empty(), MODIFIERS, rule);
+    Ok(data.into())
+}
+
+/// Of an ability of `_commonAbilities` that is cast. One without a lifetime never acts, so nothing that
+/// it changes would count.
+pub(super) fn given(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
+    let data = buff_data(f, d, OWN)?;
+    let rule = Abilities("require IMMEDIATELY or INFINITY");
+    let instant = data.life == LifeType::Immediately;
+    let known = instant || data.life == LifeType::Infinity;
+    f.check(known, "lifeTimeType", rule);
+    let none = data.changes.is_empty() && data.flags.is_empty();
+    let rule = "require neither flags nor modifiers on a buff without a lifetime";
+    f.check(!instant || none, "attributes", Attributes(rule));
+    Ok(data.into())
 }

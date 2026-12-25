@@ -540,13 +540,6 @@ fn stopped_sp_go_on_from_where_they_were() {
         flags: vec![Flag::SpRecoverStopped],
     };
     let own = find(&b, 1);
-    for key in ["sp_recovery", "sp_recovery_stopped", "shared"] {
-        let taken = Buff {
-            key: key.into(),
-            ..stop.clone()
-        };
-        assert!(b.add_buff(own, None, taken).is_err());
-    }
     b.add_buff(own, None, stop).unwrap();
     replay::advance_to(&mut b, 400);
     assert_eq!(paid(&b, 1), [271 + 60]);
@@ -682,48 +675,12 @@ fn a_group_and_an_aimed_strike_that_no_battle_executes_are_refused_by_their_fiel
         let error = cement((&data, prefabs), 1, []).err().unwrap();
         assert!(error.contains(path), "{path}\n{error}");
     };
-    let at = "PassiveBuffAbility._buffs[1].";
-    let trait_buff = "char_464_cement.trait buff sp_recovery";
-    for (name, value, path) in [
-        (
-            "priority",
-            json!(-2),
-            &*format!("{at}priority: require -1 or a nonnegative integer"),
-        ),
-        (
-            "overrideType",
-            json!(1),
-            &format!("{at}overrideType: require"),
-        ),
-        (
-            "disableOverride",
-            json!(1),
-            &format!("{at}disableOverride: require"),
-        ),
-        (
-            "independentCharacterSource",
-            json!(1),
-            &format!("{at}independentCharacterSource: require"),
-        ),
-        (
-            "overrideKey",
-            json!("a^1"),
-            &format!("{trait_buff}: require no ^"),
-        ),
-    ] {
-        let (_export, prefabs) = trait_alone(|own| {
-            *nested(own, &format!("_buffs.1.{name}")) = value.clone();
-        });
-        refused(&prefabs, path);
-    }
-    // A buff that does not name the group of another one, but has its key.
     let (_export, prefabs) = trait_alone(|own| {
-        *nested(own, "_buffs.1.buffKey") = json!("sp_recovery_stopped");
-        *nested(own, "_buffs.1.overrideKey") = json!("");
+        *nested(own, "_buffs.1.overrideType") = json!(5);
     });
     refused(
         &prefabs,
-        "require one priority for the buffs with one key on a unit",
+        "PassiveBuffAbility._buffs[1].overrideType: require",
     );
 
     let own = trait_record(|_| {});

@@ -59,7 +59,7 @@ fn lasting(seconds: f32, buff: Buff) -> Buff {
 }
 
 fn add(b: &mut BattleController, id: InstanceId, buff: Buff) -> BuffId {
-    b.add_buff(id, None, buff).unwrap()
+    b.add_buff(id, None, buff).unwrap().unwrap()
 }
 
 pub(super) fn run_for(b: &mut BattleController, ticks: u32) {
@@ -77,7 +77,7 @@ fn keys(b: &BattleController, id: InstanceId) -> Vec<&str> {
     b.unit(id)
         .buffs
         .iter()
-        .map(|buff| buff.key.as_str())
+        .map(|buff| buff.data.key.as_str())
         .collect()
 }
 
@@ -502,26 +502,10 @@ fn a_refused_buff_changes_nothing() {
     let atk = raw(&b, id, Panel::ATK);
     let change = [(Atk, Addition, 1.)];
     for (refused, message) in [
-        (
-            buff("held", &change),
-            "buff \"held\": key: require a key that",
-        ),
         (buff("", &change), "buff \"\": key: require one word"),
         (
             buff("two words", &change),
             "buff \"two words\": key: require one word",
-        ),
-        (
-            buff("shotst_s_2^2147483654", &change),
-            "buff \"shotst_s_2^2147483654\": key: require no ^",
-        ),
-        (
-            lasting(0., buff("x", &change)),
-            "buff \"x\": lifetime: require at least 42950 raw",
-        ),
-        (
-            lasting(-1., buff("x", &change)),
-            "buff \"x\": lifetime: require at least 42950 raw",
         ),
     ] {
         let error = b.add_buff(id, None, refused).unwrap_err().to_string();
@@ -545,8 +529,8 @@ fn buffs_that_end_in_one_tick_leave_the_next_one_its_turn() {
     run_for(&mut b, 1);
     assert_eq!(keys(&b, id), ["c"]);
     assert_eq!(raw(&b, id, Panel::ATK), base + 4 * ONE);
-    let left = b.unit(id).buffs.iter().next().unwrap().lifetime;
-    assert_eq!(left, Some(Fp::from_raw(ONE - 4 * 143_165_440)));
+    let left = b.unit(id).buffs.iter().next().unwrap().remaining;
+    assert_eq!(left, Fp::from_raw(ONE - 4 * 143_165_440));
     // 4096 raw are left after 30 ticks: no tolerance, unlike the recovery.
     run_for(&mut b, 26);
     assert_eq!(keys(&b, id), ["c"]);
@@ -634,7 +618,7 @@ fn a_removed_buff_is_finished_by_the_next_tick_or_the_next_buff() {
     assert_eq!(cooldown(&b, id, 1), 3_092_378_544 - 2 * step);
 
     // A refused buff finishes nothing, an accepted one everything before it starts.
-    assert!(next.add_buff(id, None, lasting(0., skill())).is_err());
+    assert!(next.add_buff(id, None, buff("two words", &[])).is_err());
     assert_eq!(cooldown(&next, id, 1), 3_092_378_543);
     let second = add(&mut next, id, buff("skill", &[]));
     assert!(second != first && !next.remove_buff(first));
@@ -797,7 +781,7 @@ fn a_buff_goes_with_its_target_and_not_with_its_source() {
     let uids = [b.instance_uid(ids[0]), b.instance_uid(ids[1])];
     let base = raw(&b, ids[0], Panel::ATK);
     let atk = || lasting(1., buff("atk", &[(Atk, Addition, 5.)]));
-    let kept = b.add_buff(ids[0], Some(ids[1]), atk()).unwrap();
+    let kept = b.add_buff(ids[0], Some(ids[1]), atk()).unwrap().unwrap();
     let lost = add(&mut b, ids[1], atk());
     b.finish_me(ids[1], Reason::Withdraw);
     assert!(!b.remove_buff(lost));
@@ -826,8 +810,8 @@ fn a_buff_goes_with_its_target_and_not_with_its_source() {
     // ends it (#448010-449973).
     for (ticks, left) in [(1, 4_151_801_856), (29, 4096)] {
         run_for(&mut b, ticks);
-        let lifetime = b.unit(ids[0]).buffs.iter().next().unwrap().lifetime;
-        assert_eq!(lifetime, Some(Fp::from_raw(left)));
+        let lifetime = b.unit(ids[0]).buffs.iter().next().unwrap().remaining;
+        assert_eq!(lifetime, Fp::from_raw(left));
     }
     assert_eq!(raw(&b, ids[0], Panel::ATK), base + 5 * ONE);
     run_for(&mut b, 1);
@@ -1069,21 +1053,26 @@ fn an_undeadable_enemy_keeps_its_place_until_the_flag_is_gone() {
 }
 
 #[test]
-fn a_lifetime_within_the_tolerance_of_zero_is_refused() {
+fn a_buff_with_a_lifetime_within_the_tolerance_of_zero_does_not_stay() {
     // Native takes a buff off before it enables it if MathUtil.IsZero accepts its lifetime
-    // (273E870-8A4, 274D72C).
+    // (273E870-8A4, 274D72C). `add_buff` refused it before.
     let (mut b, id) = hurt(&[], 10);
     let stun = |raw| Buff {
         lifetime: Some(Fp::from_raw(raw)),
         ..stunning()
     };
     let count = b.trace().unwrap().len();
-    let error = b.add_buff(id, None, stun(42_949)).unwrap_err();
-    assert_eq!((error.key.as_str(), error.field), ("stun", "lifetime"));
-    assert!(error.rule.contains("42950 raw"), "{error}");
+    for raw in [0, 42_949, -42_949] {
+        assert_eq!(b.add_buff(id, None, stun(raw)), Ok(None));
+    }
     assert_eq!(b.trace().unwrap().len(), count);
-    assert!(!b.unit(id).stunned());
-    add(&mut b, id, stun(42_950));
+    assert!(keys(&b, id).is_empty() && !b.unit(id).stunned());
+    let short = add(&mut b, id, stun(42_950));
+    assert!(b.unit(id).stunned() && b.remove_buff(short));
+
+    // Only a remaining time from zero up counts down (2744640).
+    add(&mut b, id, stun(-42_950));
+    run_for(&mut b, 60);
     assert!(b.unit(id).stunned());
 }
 
@@ -1656,8 +1645,8 @@ fn every_buff_ticks_once_whatever_the_end_of_another_takes_off_the_list() {
     }
     run_for(&mut b, 1);
     assert_eq!(keys(&b, id), ["last"]);
-    let left = b.unit(id).buffs.iter().next().unwrap().lifetime;
-    assert_eq!(left, Some(step * Fp::from(2)));
+    let left = b.unit(id).buffs.iter().next().unwrap().remaining;
+    assert_eq!(left, step * Fp::from(2));
 }
 
 #[test]

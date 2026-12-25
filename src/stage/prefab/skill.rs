@@ -3,9 +3,10 @@ use super::common::{MARK, PARALLEL, mark, parallel, short};
 use super::modes::ModeIndices;
 use super::search::{rules, search};
 use super::*;
-use crate::entity::{Attribute, Flag, Operation, Rules};
-use crate::parts::buff::{ATTRIBUTES, Change, DURATION};
-use crate::read::Rule::{Attributes, Buffs, Skills, Targets};
+use crate::entity::{Attribute, Flag, Rules};
+use crate::parts::buff::gives;
+use crate::read::Rule::{Attributes, Skills, Targets};
+use std::sync::Arc;
 
 /// What BasicSkill must have, whatever the class of the skill. Not listed here and below is what only
 /// the interface, sounds or silence read, and what native reads only under a listed field.
@@ -52,39 +53,6 @@ const ABILITY: &[(&str, i32)] = &[
 ];
 const ABILITY_UNSET: &[&str] = &["_selector", "_overrideSignalId", "_passiveBuffs"];
 
-const BUFF: &[(&str, i32)] = &[
-    ("loadFromDB", 0),
-    ("isDurableBuff", 0),
-    ("isDamageMissable", 0),
-    ("isSilenceable", 0),
-    ("isStunnable", 0),
-    ("isFreezable", 0),
-    ("isLevitatable", 0),
-    ("isGroundBoundable", 0),
-    ("overrideType", 0),
-    ("maxStackCnt", 1),
-    // AUTOMATIC: only a buff with a status is resisted (434F114).
-    ("statusResistable", 2),
-    ("triggerLifeType", 0),
-];
-const BUFF_UNSET: &[&str] = &["remainingTimeKey"];
-/// Of the buffs of a skill: their group is their key.
-const UNNAMED: (&str, i32) = ("priority", -1);
-const UNNAMED_UNSET: &[&str] = &["overrideKey"];
-/// The entries of the board that make up the priority of a buff.
-pub(super) const PRIORITY: &str = "priorityBBKeys";
-const FLAGS_UNSET: &[&str] = &["abnormalAntis", "abnormalCombos"];
-/// The lists of a buff that a run reads.
-const FLAGS: &str = "abnormalFlags";
-pub(super) const IMMUNE: &str = "abnormalImmunes";
-pub(super) const COMBO_IMMUNE: &str = "abnormalComboImmunes";
-/// An entry that a buff can have in one of these lists, and what it does in a run.
-pub(super) type Known = (&'static str, u64, Option<Flag>);
-/// The flag `number` of a buff.
-pub(super) const fn gives(number: u64, flag: Flag) -> Known {
-    (FLAGS, number, Some(flag))
-}
-
 /// What a skill does.
 pub(in crate::stage) struct Cast {
     /// `_allowSpRecoveryWhenAffecting`.
@@ -100,11 +68,11 @@ pub(in crate::stage) enum SkillKind {
         enters_state: bool,
         /// `_waitForCasting`.
         lasts: bool,
-        buff: Template,
+        buff: Arc<BuffData>,
         /// That of a BuffAfterAffecting.
-        after: Option<Template>,
+        after: Option<Arc<BuffData>>,
         /// Whom the other ability of the group finds with each cast, and what it puts on them.
-        mark: Option<(Rules, Vec<HitPrefab>)>,
+        mark: Option<(Rules, Vec<Arc<BuffData>>)>,
     },
     /// A skill whose ability attacks.
     Attack(AttackSkill),
@@ -115,18 +83,8 @@ pub(in crate::stage) struct AttackSkill {
     /// The entry of the board that its hits multiply the attack with.
     pub(in crate::stage) scale: &'static str,
     /// The `_activeBuffs`, which each hit puts on its target in this order.
-    pub(in crate::stage) buffs: Vec<HitPrefab>,
+    pub(in crate::stage) buffs: Vec<Arc<BuffData>>,
     pub(in crate::stage) start: Start,
-}
-
-/// The template of a buff that pushes who gets it away from its source.
-pub(in crate::stage) const PUSH: &str = "knockback[relative]";
-
-/// A BuffData that a hit puts on its target.
-pub(in crate::stage) enum HitPrefab {
-    /// One of [`PUSH`].
-    Push(BuffData),
-    Lasting(Template),
 }
 
 /// What starts the ability of an [`AttackSkill`].
@@ -143,27 +101,6 @@ pub(in crate::stage) enum Start {
         /// Whether a trigger with the same selector must find a target first.
         aimed: bool,
     },
-}
-
-/// What a BuffData says whether a skill or a talent has it. Its blackboard is that of the skill or
-/// the talent (273F160).
-pub(in crate::stage) struct BuffData {
-    pub key: String,
-    /// `independentCharacterSource`.
-    pub independent: bool,
-    pub modifiers: Vec<Change>,
-    pub flags: Vec<Flag>,
-}
-
-/// The BuffData of a skill.
-pub(in crate::stage) struct Template {
-    pub buff: BuffData,
-    /// The entry of the board that has the lifetime: `durationKey`, or `duration` (2743928).
-    pub duration: &'static str,
-    /// Seconds if the board has no such entry (2743834).
-    pub lifetime: f32,
-    /// The mode that the template switch_mode holds from the start of the buff to its finish.
-    pub mode: Option<usize>,
 }
 
 /// The skill component of a skill prefab, and what a cast of it does.
@@ -204,6 +141,24 @@ impl SkillPrefab {
             }) => Some(attack),
             _ => None,
         }
+    }
+
+    /// Every buff that its cast names.
+    pub(super) fn buffs(&self) -> impl Iterator<Item = &Arc<BuffData>> {
+        let (first, after, hits) = match self.cast.as_ref().map(|cast| &cast.kind) {
+            Ok(SkillKind::Buff {
+                buff, after, mark, ..
+            }) => {
+                let hits = mark.as_ref().map(|(_, buffs)| buffs);
+                (Some(buff), after.as_ref(), hits)
+            }
+            Ok(SkillKind::Attack(attack)) => (None, None, Some(&attack.buffs)),
+            Err(_) => (None, None, None),
+        };
+        first
+            .into_iter()
+            .chain(after)
+            .chain(hits.into_iter().flatten())
     }
 
     pub(in crate::stage) fn feeds(&self, mode: usize) -> bool {
@@ -344,14 +299,14 @@ fn buff_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Check
     own.check(second.is_none() || lasts, "_waitForCasting", rule);
     no_prefix(own, ability);
     let undeadable = &[gives(6, Flag::Undeadable)];
-    let buff = only_buff(own, ability, |f, d| template(f, d, undeadable));
+    let buff = only_buff(own, ability, |f, d| Ok(buff_data(f, d, undeadable)?.into()));
     let mark = second.map(|second| mark(f, h, second)).transpose();
     let buff = buff?;
     let after = after.transpose()?.map(|c| {
         let f = &f.below("BuffAfterAffecting.");
         let flags = &[("_onlyCheckOnStopAffect", 0)];
         c.data.flags(f, Abilities, flags);
-        only_buff(f, &c.data, |f, d| stun(f, d, &buff.buff.key))
+        only_buff(f, &c.data, stun)
     });
     Ok(SkillKind::Buff {
         enters_state,
@@ -385,8 +340,8 @@ fn cast_skill(f: &Faults<'_>, d: &Slot<'_, '_>, aimed: bool) -> Checked<bool> {
 fn only_buff(
     f: &Faults<'_>,
     d: &Slot<'_, '_>,
-    read: impl Fn(&Faults<'_>, &Slot<'_, '_>) -> Checked<Template>,
-) -> Checked<Template> {
+    read: impl Fn(&Faults<'_>, &Slot<'_, '_>) -> Checked<Arc<BuffData>>,
+) -> Checked<Arc<BuffData>> {
     let one = || f.reject("_buffs", Skills("require exactly one buff"));
     let buffs = d.get("_buffs").map_err(|_| one())?;
     let mut buffs = buffs.elements().map_err(|_| one())?;
@@ -396,26 +351,16 @@ fn only_buff(
     read(&f.below("_buffs[0]."), &buff)
 }
 
-/// The buff that comes after the one with the key `first`, which may last one update longer. A
-/// stunned operator casts nothing, so it is gone before the next one comes.
-fn stun(f: &Faults<'_>, d: &Slot<'_, '_>, first: &str) -> Checked<Template> {
-    let template = template(f, d, &[gives(0, Flag::Stunned)])?;
-    let rule = Skills("require empty");
-    f.check(template.mode.is_none(), "templateKey", rule);
-    let BuffData {
-        key,
-        modifiers,
-        flags,
-        ..
-    } = &template.buff;
-    let rule = Buffs("require another key than the first buff");
-    f.check(key != first, "buffKey", rule);
+/// The buff that comes after the one of the cast, which may last one update longer. A stunned operator
+/// casts nothing, so it is gone before the next one comes.
+fn stun(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
+    let data = buff_data(f, d, &[gives(0, Flag::Stunned)])?;
     let rule = Attributes("require none");
     let list = "attributes.attributeModifiers";
-    f.check(modifiers.is_empty(), list, rule);
+    f.check(data.changes.is_empty(), list, rule);
     let rule = Attributes("require STUNNED (0)");
-    f.check(!flags.is_empty(), "attributes.abnormalFlags", rule);
-    Ok(template)
+    f.check(!data.flags.is_empty(), "attributes.abnormalFlags", rule);
+    Ok(data.into())
 }
 
 const MELEE_ATTACK: &str = "Torappu.Battle.Abilities.MeleeAttack";
@@ -530,57 +475,38 @@ fn attack(
     ability: &Component<'_>,
     class: Class,
     owner: Owner,
-) -> Checked<(Basic, Vec<HitPrefab>)> {
+) -> Checked<(Basic, Vec<Arc<BuffData>>)> {
     let d = &ability.data;
     awakes(f, h, ability.owner);
     no_prefix(f, d);
     let basic = Basic::read(f, h, ability, class, owner);
-    let buffs = hit_buffs(f, d, class);
+    let buffs = hit_buffs(f, d);
     Ok((basic?, buffs?))
 }
 
-/// The `_activeBuffs` of the ability `d`, which has the effect of one of this `class`.
-pub(super) fn hit_buffs(f: &Faults<'_>, d: &Slot<'_, '_>, class: Class) -> Checked<Vec<HitPrefab>> {
+/// The `_activeBuffs` of the ability `d`.
+pub(super) fn hit_buffs(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Vec<Arc<BuffData>>> {
     let name = "_activeBuffs";
     let list = || f.reject(name, Data("require a list of buffs"));
     let buffs = d.get(name).map_err(|_| list())?;
     let buffs = buffs.elements().map_err(|_| list())?.enumerate();
-    every(buffs.map(|(i, buff)| hit_buff(&f.below(&format!("{name}[{i}].")), &buff, class)))
+    every(buffs.map(|(i, buff)| hit_buff(&f.below(&format!("{name}[{i}].")), &buff)))
 }
 
-/// A buff that a hit of an attack of this `class` puts on its target.
-fn hit_buff(f: &Faults<'_>, d: &Slot<'_, '_>, class: Class) -> Checked<HitPrefab> {
-    let name = d.value("templateKey").and_then(Value::as_str);
-    let list = "attributes.attributeModifiers";
-    if let (Some(PUSH), Class::MeleeAttack) = (name, class) {
-        // IMMEDIATELY: it ends as soon as it has started (273E858-8A4).
-        let fields = [
-            ("lifeTimeType", 0),
-            ("stripBlackboardParamsWithBuffKey", 0),
-            UNNAMED,
-        ];
-        let buff = BuffData::read(f, d, &fields, &[]);
-        d.unset(f, Buffs, UNNAMED_UNSET);
-        d.unset(f, Buffs, &["blackboard", PRIORITY]);
-        let buff = buff?;
-        let rule = Attributes("require none on a push");
-        f.check(buff.modifiers.is_empty(), list, rule);
-        return Ok(HitPrefab::Push(buff));
-    }
-    let rule = "require empty, or knockback[relative] on a MeleeAttack";
-    d.text(f, "templateKey", "empty", Buffs(rule));
-    let template = template(f, d, &[gives(0, Flag::Stunned)])?;
+/// A buff that a hit puts on its target.
+fn hit_buff(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
+    let data = buff_data(f, d, &[gives(0, Flag::Stunned)])?;
     let known = [
         Attribute::Atk,
         Attribute::Def,
         Attribute::Res,
         Attribute::TauntLevel,
     ];
-    let mut changes = template.buff.modifiers.iter();
+    let mut changes = data.changes.iter();
     let all = changes.all(|change| known.contains(&change.attribute));
     let rule = "require only changes of ATK, DEF, RES or the taunt level by a hit";
-    f.check(all, list, Attributes(rule));
-    Ok(HitPrefab::Lasting(template))
+    f.check(all, "attributes.attributeModifiers", Attributes(rule));
+    Ok(data.into())
 }
 
 fn attack_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<SkillKind> {
@@ -633,150 +559,4 @@ fn attack_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Che
         buffs,
         start: Start::Replace(search),
     }))
-}
-
-fn template(f: &Faults<'_>, d: &Slot<'_, '_>, known: &[Known]) -> Checked<Template> {
-    let flags = [
-        ("stripBlackboardParamsWithBuffKey", 0),
-        ("disableOverride", 0),
-        ("lifeTimeType", 1),
-        UNNAMED,
-    ];
-    let buff = BuffData::read(f, d, &flags, known);
-    d.unset(f, Buffs, UNNAMED_UNSET);
-    d.unset(f, Buffs, &[PRIORITY]);
-    let mode = match d.value("templateKey").and_then(Value::as_str) {
-        Some("empty") => {
-            d.unset(f, Buffs, &["blackboard"]);
-            Ok(None)
-        }
-        Some("switch_mode") => {
-            let rule = Skills("require only the index of a mode");
-            let mode = held_mode(d).map(Some);
-            mode.ok_or_else(|| f.reject("blackboard", rule))
-        }
-        _ => {
-            let rule = Buffs("require empty or switch_mode");
-            Err(f.reject("templateKey", rule))
-        }
-    };
-    let lifetime = d.bits("lifeTime");
-    let lifetime = lifetime.map_err(|_| f.reject("lifeTime", Data("require a number")));
-    let duration = match d.value("durationKey").and_then(Value::as_str) {
-        Some("" | DURATION) => DURATION,
-        Some("stun") => "stun",
-        // The ability, its selector and its shots read the same board (2689A34-AC), each its own keys,
-        // such as the `max_target` of the selector (2AB6D48-60).
-        _ => {
-            let rule = Buffs("require none, duration or stun");
-            return Err(f.reject("durationKey", rule));
-        }
-    };
-    Ok(Template {
-        buff: buff?,
-        duration,
-        lifetime: f32::from_bits(lifetime?),
-        mode: mode?,
-    })
-}
-
-impl BuffData {
-    /// `fields` are those that depend on what has the buff, and `known` the flags and the immunities
-    /// that a run executes there.
-    pub(super) fn read(
-        f: &Faults<'_>,
-        d: &Slot<'_, '_>,
-        fields: &[(&'static str, i32)],
-        known: &[Known],
-    ) -> Checked<Self> {
-        d.flags(f, Buffs, BUFF);
-        d.flags(f, Buffs, fields);
-        d.unset(f, Buffs, BUFF_UNSET);
-        let never = d.bits("triggerInterval").ok() == Some((-1f32).to_bits());
-        let rule = Buffs("require default (-1)");
-        f.check(never, "triggerInterval", rule);
-        let key = d.value("buffKey").and_then(Value::as_str);
-        let word = |key: &&str| !key.is_empty() && !key.contains(|c: char| c <= ' ');
-        let key = key.filter(word);
-        let key = key.ok_or_else(|| f.reject("buffKey", Data("require one word")));
-        let independent = flag(f, d, "independentCharacterSource");
-        let missing = || f.reject("attributes", Data("require an object"));
-        let attributes = d.get("attributes").map_err(|_| missing())?;
-        let f = &f.below("attributes.");
-        attributes.unset(f, Attributes, FLAGS_UNSET);
-        let flags = abnormal_flags(f, &attributes, known);
-        let modifiers = modifiers(f, &attributes)?;
-        Ok(Self {
-            key: key?.into(),
-            independent: independent?,
-            flags: flags?,
-            modifiers,
-        })
-    }
-}
-
-fn abnormal_flags(
-    f: &Faults<'_>,
-    attributes: &Slot<'_, '_>,
-    known: &[Known],
-) -> Checked<Vec<Flag>> {
-    let lists = [FLAGS, IMMUNE, COMBO_IMMUNE].into_iter();
-    let flags = every(lists.map(|list| {
-        let rule = Attributes("require only what this buff can give");
-        let broken = || f.reject(list, rule);
-        let numbers = attributes.value(list).and_then(Value::as_array);
-        every(numbers.ok_or_else(broken)?.iter().map(|number| {
-            let is = |(of, known, _): &&Known| *of == list && number.as_u64() == Some(*known);
-            Ok(known.iter().find(is).ok_or_else(broken)?.2)
-        }))
-    }));
-    Ok(flags?.into_iter().flatten().flatten().collect())
-}
-
-fn modifiers(f: &Faults<'_>, attributes: &Slot<'_, '_>) -> Checked<Vec<Change>> {
-    let list = "attributeModifiers";
-    let unreadable = || f.reject(list, Data("require a list of modifiers"));
-    let modifiers = attributes.get(list).map_err(|_| unreadable())?;
-    let modifiers = modifiers.elements().map_err(|_| unreadable())?;
-    every(modifiers.enumerate().map(|(i, m)| {
-        let f = &f.below(&format!("{list}[{i}]."));
-        let flags = &[("fetchBaseValueFromSourceEntity", 0)];
-        m.flags(f, Attributes, flags);
-        let number = |name| m.value(name).and_then(Value::as_u64);
-        let slot = number("attributeType");
-        let mut known = ATTRIBUTES.into_iter();
-        let known = known.find(|(attribute, _)| Some(attribute.slot() as u64) == slot);
-        let rule = Attributes("require an attribute that a modifier can change");
-        let known = known.ok_or_else(|| f.reject("attributeType", rule));
-        let operation = match number("formulaItem") {
-            Some(0) => Ok(Operation::Addition),
-            Some(1) => Ok(Operation::Multiplier),
-            Some(2) => Ok(Operation::FinalAddition),
-            Some(3) => Ok(Operation::FinalScaler),
-            _ => Err(f.reject("formulaItem", Data("require 0 through 3"))),
-        };
-        let value = m.bits("value");
-        let value = value.map_err(|_| f.reject("value", Data("require a number")));
-        let from_board = number("loadFromBlackboard") == Some(1);
-        let (attribute, key) = known?;
-        Ok(Change {
-            attribute,
-            operation: operation?,
-            key: from_board.then_some(key),
-            value: f32::from_bits(value?),
-        })
-    }))
-}
-
-/// The one entry `mode` of the buff's own blackboard.
-fn held_mode(d: &Slot<'_, '_>) -> Option<usize> {
-    let board = d.get("blackboard").ok()?;
-    let mut entries = board.elements().ok()?;
-    let (entry, None) = (entries.next()?, entries.next()) else {
-        return None;
-    };
-    let text = |name| entry.value(name).and_then(Value::as_str);
-    let mode = f32::from_bits(entry.bits("value").ok()?);
-    let valid = text("key") == Some("mode") && text("valueStr") == Some("");
-    (valid && mode >= 0. && mode.fract() == 0.).then_some(mode as usize)
 }

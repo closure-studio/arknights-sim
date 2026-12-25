@@ -214,9 +214,9 @@ fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
             "_actions.SerializedState",
         ),
         (
-            "_activeBuffs.0.maxStackCnt",
-            json!(2),
-            "_activeBuffs[0].maxStackCnt",
+            "_activeBuffs.0.overrideType",
+            json!(5),
+            "_activeBuffs[0].overrideType",
         ),
     ] {
         let place = format!("{last}.AnimatedActionToOwnerAbility.{place}");
@@ -318,7 +318,7 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
             "0._conditionNode._targetType",
             json!("MODIFIER_ORIGINAL_SOURCE"),
         ),
-        (lethal, "0._failNodes.1._buff.overrideType", json!("STACK")),
+        (lethal, "0._failNodes.1._buff.overrideType", json!("OTHER")),
         (lethal, "0._failNodes.1._buff.priority", json!("HIGH")),
         (
             lethal,
@@ -365,15 +365,6 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
         refused(&edit, &place);
     }
 
-    // A buff that the start of one in a group brings.
-    let brings = |templates: &mut Value| {
-        let create = &templates[lethal.0]["eventToActions"][lethal.1][0]["_failNodes"][1];
-        let create = create.clone();
-        templates[begin.0]["eventToActions"][begin.1][3] = create;
-    };
-    let place = format!("{}.eventToActions.{}", begin.0, begin.1);
-    refused(&brings, &format!("{place}[3].$type"));
-
     // An event that no template knows, and a priority that none has.
     let event = |templates: &mut Value| {
         templates[lethal.0]["eventToActions"]["ON_NO_EVENT"] = json!([]);
@@ -383,17 +374,6 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
         templates[begin.0]["onEventPriority"] = json!("HIGH");
     };
     refused(&priority, &format!("{}.onEventPriority", begin.0));
-
-    // A template that creates itself in a branch.
-    let itself = |templates: &mut Value| {
-        let lethal = &mut templates[lethal.0]["eventToActions"][lethal.1][0];
-        lethal["_failNodes"][1]["_buff"]["templateKey"] = json!("kazema_tr");
-    };
-    let place = format!(
-        "{}.eventToActions.{}[0]._failNodes[1]._buff.templateKey",
-        lethal.0, lethal.1
-    );
-    refused(&itself, &place);
 }
 
 /// AOEDamage reads its scale from the board, which is that of her talent, and refuses what it does not

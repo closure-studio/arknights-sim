@@ -161,7 +161,7 @@ fn an_undeadable_unit_keeps_the_buff_for_a_later_attempt() {
     };
     assert_eq!(hit(&mut b, enemy, id), [row(5 << 32)]);
     assert_eq!(hit(&mut b, enemy, id), [row(1 << 32)]);
-    b.remove_buff(flag.unwrap());
+    b.remove_buff(flag.unwrap().unwrap());
     assert_eq!(hit(&mut b, enemy, id).len(), 5);
     assert_eq!(b.unit(id).hp.raw_value(), 7211422014044);
 }
@@ -204,7 +204,7 @@ fn swollen(modifiers: &[(Attribute, Op, f32)]) -> (BattleController, InstanceId,
     let id = operator(&b);
     let modifiers = [&[(Attribute::MaxHp, Op::Multiplier, 99.)], modifiers].concat();
     let larger = second(buff("larger", &modifiers));
-    let larger = b.add_buff(id, None, larger).unwrap();
+    let larger = b.add_buff(id, None, larger).unwrap().unwrap();
     (b, id, larger)
 }
 
@@ -260,8 +260,11 @@ fn an_attempt_within_the_walk_over_the_buffs_skips_and_doubles_none() {
     let (mut b, _) = matoimaru(false);
     let id = operator(&b);
     let larger = buff("larger", &[(Attribute::MaxHp, Op::Multiplier, 99.)]);
-    let first = b.add_buff(id, None, second(larger)).unwrap();
-    let last = b.add_buff(id, None, second(buff("last", &[]))).unwrap();
+    let first = b.add_buff(id, None, second(larger)).unwrap().unwrap();
+    let last = b
+        .add_buff(id, None, second(buff("last", &[])))
+        .unwrap()
+        .unwrap();
     // Beyond the tolerance now, and within it at the former maximum.
     b.unit_mut(id).hp = Fp::from_raw(50000);
     let from = b.trace().unwrap().len();
@@ -295,7 +298,7 @@ fn a_change_of_zero_only_asks_the_source_and_none_does_after_the_end() {
         if ended {
             b.reduce_life_point(i32::MAX);
         }
-        let over = b.add_buff(id, None, buff("over", &[])).unwrap();
+        let over = b.add_buff(id, None, buff("over", &[])).unwrap().unwrap();
         assert!(b.remove_buff(over));
         let rows = told(&mut b, |b| b.modify_cost(Some(id), delta));
         // Whether the buff that has ended still waits for the next event of its unit.

@@ -9,11 +9,9 @@ use super::side_tests::{DATA, advance_until, start};
 use super::*;
 use crate::engine::action::{BUFF, SourceType};
 use crate::engine::context::{AttackInfo, HpChange, Modification, Snapshot};
-use crate::engine::{
-    Attribute, Blackboard, Buff, Flag, InstanceId, ObjectPtr, Operation as Op, Panel, TickEvent,
-};
-use crate::entity::{DamageType, Lists, Passive};
-use crate::stage::{GridPosition, Input, Member, Module, Operation};
+use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, Panel, TickEvent};
+use crate::entity::{AbilityBuff, DamageType, Lists, OverrideType};
+use crate::stage::{GridPosition, Input, Member, Operation};
 use crate::trace::{Event, Record};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -146,7 +144,7 @@ fn the_heals_of_spot_give_the_hits_and_draws_of_the_capture() {
 }
 
 /// A buff that does nothing but these nodes.
-pub(super) fn passive(key: &str, event: BuffEvent, acts: Vec<Act>) -> Passive {
+pub(super) fn passive(key: &str, event: BuffEvent, acts: Vec<Act>) -> AbilityBuff {
     with(buff(key, &[]), &[(event, acts)])
 }
 
@@ -186,7 +184,8 @@ pub(super) fn uids(b: &BattleController, id: InstanceId) -> Vec<u32> {
 /// Those that last and have this key.
 pub(super) fn keyed(b: &BattleController, id: InstanceId, key: &str) -> Vec<u32> {
     let mut uids = uids(b, id);
-    uids.retain(|&uid| b.unit(id).buffs.keyed(uid, key));
+    let buffs = &b.unit(id).buffs;
+    uids.retain(|&uid| !buffs.is_finished(uid) && buffs.data(uid).unwrap().key == key);
     uids
 }
 
@@ -214,7 +213,7 @@ fn an_evaded_hit_of_a_skill_gives_its_attacker_sp() {
     let steward = b.operators().next().unwrap().0;
     let enemy = b.enemies().next().unwrap().0;
     let evade = passive("evade", BuffEvent::TakeDamage, vec![evade("MAGICAL", 1.)]);
-    b.new_buff(enemy, None, evade);
+    b.put(enemy, None, evade);
     let hp = b.unit(enemy).hp;
     let launches = |b: &BattleController| {
         let rows = b.trace().unwrap().iter();
@@ -296,8 +295,9 @@ fn a_heal_gives_its_buff_before_it_acts_whatever_it_heals() {
         expected.extend(after);
         assert_eq!(arrivals(b, uid), expected);
         assert_eq!(acting(b, bubble).len(), 1);
-        let same = b.add_buff(bubble, None, buff("spot_t_1", &[]));
-        assert_eq!(same.unwrap_err().field, "key");
+        // Another one with its key waits.
+        let same = b.add_buff(bubble, None, buff("spot_t_1", &[])).unwrap();
+        assert!(!b.unit(bubble).buffs.acts(same.unwrap().uid));
     }
 }
 
@@ -332,10 +332,8 @@ fn a_passive_without_a_group_acts_beside_a_buff_with_its_key() {
         let (mut b, _, bubble) = heal_in_flight();
         let nodes = vec![if_flies(), atk_scale(1.)];
         let mut passive = passive("spot_t_1", BuffEvent::CalculateDamage, nodes);
-        passive.group = passive.group.filter(|_| grouped);
-        let own = ObjectPtr::new(&b, bubble);
-        let board = b.boards.insert(Blackboard::clone(&passive.board));
-        b.unit_mut(bubble).mount(100, own, board, passive);
+        passive.edit().alone = !grouped;
+        b.put(bubble, Some(bubble), passive);
         run_for(&mut b, 10);
         assert_eq!(acting(&b, bubble).len(), count);
     }
@@ -497,7 +495,7 @@ fn started(
 fn an_aura_enters_another_unit_in_the_place_of_one_that_has_left() {
     let (mut b, _, rangers) = neighbours();
     let mut next = b.character(rangers).clone();
-    while next.unit.buffs.drop_other(&[]).is_some() {}
+    next.unit.buffs = Default::default();
     b.finish_me(rangers, Reason::Withdraw);
     assert_eq!(b.allocate(PlayerSide::Default, Some(rangers)), rangers);
     b.born_character(rangers, next);
@@ -522,11 +520,11 @@ fn an_aura_stays_away_from_an_ally_that_was_free_as_they_met() {
     let (mut b, croissant, rangers) = neighbours();
     let free = |b: &mut BattleController| {
         let free = flagged("free", Flag::AllyTargetFree);
-        b.add_buff(rangers, None, free).unwrap()
+        b.add_buff(rangers, None, free).unwrap().unwrap()
     };
     let has = |b: &BattleController| {
         let mut buffs = b.unit(rangers).buffs.iter();
-        buffs.any(|buff| buff.key == "moeshd_t_1[aura]")
+        buffs.any(|buff| buff.data.key == "moeshd_t_1[aura]")
     };
     // The one that has entered stays.
     let flag = free(&mut b);
@@ -550,7 +548,7 @@ fn an_aura_stays_away_from_an_ally_that_was_free_as_they_met() {
 fn the_finish_before_a_new_buff_numbers_its_buffs_first() {
     let (mut b, croissant, _) = neighbours();
     let mode = buff("mode", &[]);
-    b.new_buff(croissant, None, with(mode, &holding(1)));
+    b.put(croissant, None, with(mode, &holding(1)));
     assert!(b.remove_buff_by_key(croissant, "mode"));
     let started = started(&mut b, |b| {
         b.add_buff(croissant, None, buff("probe", &[])).unwrap();
@@ -564,10 +562,10 @@ fn end_of_a_mode(kept: bool) -> (BattleController, InstanceId, Vec<String>) {
     let (mut b, croissant, _) = neighbours();
     if kept {
         let kept = reborn(1, "next");
-        b.new_buff(croissant, None, with(buff("kept", &[]), &kept));
+        b.put(croissant, None, with(buff("kept", &[]), &kept));
     }
     let larger = buff("mode", &[(Attribute::MaxHp, Op::Multiplier, 99.)]);
-    b.new_buff(croissant, None, with(larger, &holding(1)));
+    b.put(croissant, None, with(larger, &holding(1)));
     b.unit_mut(croissant).hp = Fp::from_raw(50000);
     let from = b.trace().unwrap().len();
     assert!(b.remove_buff_by_key(croissant, "mode"));
@@ -634,7 +632,7 @@ fn a_mode_goes_back_only_with_the_buffs_of_a_unit_that_its_end_kills() {
 fn the_ended_buffs_finish_before_the_attempt_writes_the_hp() {
     let (mut b, croissant, _) = neighbours();
     let kept = reborn(0, "next");
-    b.new_buff(croissant, None, with(buff("kept", &[]), &kept));
+    b.put(croissant, None, with(buff("kept", &[]), &kept));
     let larger = |key| buff(key, &[(Attribute::MaxHp, Op::Addition, 1e9)]);
     b.add_buff(croissant, None, larger("first")).unwrap();
     b.add_buff(croissant, None, larger("second")).unwrap();
@@ -642,7 +640,7 @@ fn the_ended_buffs_finish_before_the_attempt_writes_the_hp() {
     b.unit_mut(croissant).hp = Fp::from_raw(50000);
     assert!(b.remove_buff_by_key(croissant, "first"));
     let unit = b.unit(croissant);
-    assert!(unit.buffs.iter().any(|buff| buff.key == "next"));
+    assert!(unit.buffs.iter().any(|buff| buff.data.key == "next"));
     assert_eq!(unit.hp, Fp::from(1));
     let max = unit.max_hp();
     assert_ne!(unit.hp / max * max, unit.hp);
@@ -683,7 +681,7 @@ fn a_removal_by_key_ends_every_buff_with_it() {
     });
     assert_eq!(rows, ["off 114", "off 115"]);
     let mut buffs = b.unit(spot).buffs.iter();
-    assert!(buffs.all(|buff| buff.key != "spot_t_1"));
+    assert!(buffs.all(|buff| buff.data.key != "spot_t_1"));
 }
 
 /// The next one of the key acts between the two ends (2742010): its attributes come and go.
@@ -694,8 +692,8 @@ fn the_next_buff_of_a_key_acts_until_the_removal_reaches_it() {
     b.unit_mut(croissant).hp = max;
     let twice = buff("one", &[(Attribute::MaxHp, Op::Multiplier, 1.)]);
     let half = buff("one", &[(Attribute::MaxHp, Op::Multiplier, -0.5)]);
-    b.new_buff(croissant, None, with(twice, &[]));
-    b.new_buff(croissant, None, with(half, &[]));
+    b.put(croissant, None, with(twice, &[]));
+    b.put(croissant, None, with(half, &[]));
     let first = uids(&b, croissant);
     let [.., first, second] = first[..] else {
         panic!("{first:?}")
@@ -720,10 +718,10 @@ fn the_next_buff_of_a_key_acts_until_the_removal_reaches_it() {
 fn a_removal_by_key_leaves_a_buff_that_comes_in_it() {
     let (mut b, croissant, _) = neighbours();
     let kept = reborn(1, "one");
-    b.new_buff(croissant, None, with(buff("kept", &[]), &kept));
+    b.put(croissant, None, with(buff("kept", &[]), &kept));
     let larger = buff("one", &[(Attribute::MaxHp, Op::Addition, 1e6)]);
-    b.new_buff(croissant, None, with(larger, &[]));
-    b.new_buff(croissant, None, with(buff("one", &[]), &[]));
+    b.put(croissant, None, with(larger, &[]));
+    b.put(croissant, None, with(buff("one", &[]), &[]));
     let uids = uids(&b, croissant);
     b.unit_mut(croissant).hp = Fp::from_raw(50000);
     assert!(b.remove_buff_by_key(croissant, "one"));
@@ -736,8 +734,8 @@ fn a_removal_by_key_leaves_a_buff_that_comes_in_it() {
 fn a_unit_can_die_in_a_removal_by_key() {
     let (mut b, croissant, _) = neighbours();
     let larger = buff("one", &[(Attribute::MaxHp, Op::Addition, 1e6)]);
-    b.new_buff(croissant, None, with(larger, &[]));
-    b.new_buff(croissant, None, with(buff("one", &[]), &[]));
+    b.put(croissant, None, with(larger, &[]));
+    b.put(croissant, None, with(buff("one", &[]), &[]));
     let uids = uids(&b, croissant);
     let [talent, first, second] = uids[..] else {
         panic!("{uids:?}")
@@ -768,8 +766,8 @@ fn a_flag_that_takes_over_finishes_the_buff_before_it() {
             lifetime: Some(b.delta_play_time_fp()),
             ..next.clone()
         };
-        b.new_buff(croissant, None, with(first, &[]));
-        b.new_buff(croissant, None, with(next, &[]));
+        b.put(croissant, None, with(first, &[]));
+        b.put(croissant, None, with(next, &[]));
         b.tick_buffs(croissant, FIXED_DELTA_TIME_FP);
         assert_eq!(keyed(&b, croissant, "stun").len(), 1);
         assert_eq!(!b.unit(croissant).buffs.has_ended(), flagged);
@@ -786,7 +784,7 @@ fn a_flag_that_takes_over_finishes_the_buff_before_it() {
 fn a_death_within_the_walk_over_the_buffs_ends_none_that_came_in_it() {
     let (mut b, croissant, _) = neighbours();
     let kept = reborn(0, "next");
-    b.new_buff(croissant, None, with(buff("kept", &[]), &kept));
+    b.put(croissant, None, with(buff("kept", &[]), &kept));
     for key in ["first", "second"] {
         let larger = Buff {
             lifetime: Some(Fp::from(1)),
@@ -823,55 +821,13 @@ fn a_death_within_the_walk_over_the_buffs_ends_none_that_came_in_it() {
 #[test]
 fn a_talent_of_the_new_mode_finishes_the_ended_buffs() {
     let (mut b, croissant, _) = neighbours();
-    let ended = b.add_buff(croissant, None, buff("ended", &[])).unwrap();
+    let ended = b
+        .add_buff(croissant, None, buff("ended", &[]))
+        .unwrap()
+        .unwrap();
     assert!(b.remove_buff(ended));
     assert!(b.switch_mode(croissant, 1).unwrap());
     assert!(!b.unit(croissant).buffs.has_ended());
-}
-
-/// What the squad can still give to such a unit is refused before it comes: natively the priority
-/// decides which of a group acts, not the order.
-#[test]
-fn a_key_that_the_squad_can_give_to_the_unit_is_refused() {
-    let units = [
-        ("char_201_moeshd", 1, (3, 5), 3),
-        (SPOT, 2, (3, 6), 3),
-        ("char_143_ghost", 3, (3, 4), 3),
-        (BUBBLE, 4, (3, 3), 3),
-    ];
-    let mut input = input(&units);
-    for member in &mut input.squad {
-        member.phase = 1;
-    }
-    (input.squad[0].skill, input.squad[0].skill_level) = (1, 1);
-    let specter = &mut input.squad[2];
-    (specter.phase, specter.level) = (2, 50);
-    let id = "uniequip_002_ghost".into();
-    specter.module = Some(Module { id, level: 3 });
-    let (data, prefabs) = &*DATA;
-    let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
-    run.initial = run.cap;
-    let mut b = start(run);
-    advance_until(&mut b, |b| b.enemies().count() > 0);
-    let enemy = b.enemies().next().unwrap().0;
-    let croissant = b.operators().next().unwrap().0;
-    let refused = |key: &str| {
-        [croissant, enemy].map(|id| b.clone().add_buff(id, None, buff(key, &[])).is_err())
-    };
-    for (key, expected) in [
-        ("moeshd_t_1[self]", [true, false]),
-        ("moeshd_t_1[aura]", [false, false]),
-        // Her push, which never stays, and the stun beside it.
-        ("moeshd_s_2", [false, true]),
-        ("stun", [false, true]),
-        ("spot_t_1", [true, false]),
-        ("ghost_t_1", [false, false]),
-        ("ghost_t_2[e_002]", [true, false]),
-        ("bubble_t_1[atk_down]", [false, true]),
-        ("probe", [false, false]),
-    ] {
-        assert_eq!(refused(key), expected, "{key}");
-    }
 }
 
 /// Buffs of one key on one unit, whoever gives them: the first acts, the others wait, and the end of
@@ -906,9 +862,12 @@ fn the_buffs_of_an_aura_and_of_a_mode_wait_for_others_with_their_key() {
         })
     };
     let other = |b: &mut BattleController, id, key: &str, seconds: Option<i32>| {
-        let mut other = passive(key, BuffEvent::TakeDamage, vec![evade("PHYSICAL", 1.)]);
-        other.buff.lifetime = seconds.map(Fp::from);
-        b.new_buff(id, None, other);
+        let other = passive(key, BuffEvent::TakeDamage, vec![evade("PHYSICAL", 1.)]);
+        let other = match seconds {
+            Some(seconds) => other.lasts(seconds as f32),
+            None => other,
+        };
+        b.put(id, None, other);
     };
     let uids = ids.iter().map(|&id| b.instance_uid(id));
     let uids: Vec<_> = uids.collect();
@@ -968,13 +927,11 @@ fn the_scales_of_the_output_follow_the_defence_in_the_order_of_the_buffs() {
     let with = |scales: &[i64]| {
         let (mut b, spot, bubble) = heal_in_flight();
         b.unit_mut(bubble).hp = Fp::from(1000);
-        for (uid, &scale) in (1000..).zip(scales) {
+        for (at, &scale) in scales.iter().enumerate() {
             // Exact, as the raw value has only the bits of a binary32.
             let nodes = vec![damage_scale(scale as f32 / 2f32.powi(32))];
-            let scale = passive(&format!("scale{uid}"), BuffEvent::OutputDamage, nodes);
-            let own = ObjectPtr::new(&b, spot);
-            let board = b.boards.insert(Blackboard::clone(&scale.board));
-            b.unit_mut(spot).mount(uid, own, board, scale);
+            let scale = passive(&format!("scale{at}"), BuffEvent::OutputDamage, nodes);
+            b.put(spot, Some(spot), scale);
         }
         let def = b.unit(bubble).panel.0[crate::entity::Panel::DEF];
         (b, spot, bubble, def)
@@ -1035,9 +992,7 @@ fn a_scale_on_the_blocked_counts_for_the_enemies_of_any_blocker() {
     let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();
     let nodes = vec![if_blocked(), atk_scale(2.)];
     let passive = passive("blocked", BuffEvent::CalculateDamage, nodes);
-    let own = ObjectPtr::new(&b, ids[1]);
-    let board = b.boards.insert(Blackboard::clone(&passive.board));
-    b.unit_mut(ids[1]).mount(1000, own, board, passive);
+    b.put(ids[1], Some(ids[1]), passive);
     let physical = DamageType::Physical;
     let free = b.enemies().next().unwrap().0;
     assert_eq!(b.enemy(free).blocker, None);
@@ -1153,9 +1108,9 @@ fn the_scales_of_one_hit_multiply_and_do_not_reach_the_next() {
     let (mut b, croissant, rangers) = neighbours();
     let scales = vec![atk_scale(2.), atk_scale(3.)];
     let twice = passive("twice", BuffEvent::CalculateDamage, scales);
-    b.new_buff(rangers, None, twice);
+    b.put(rangers, None, twice);
     let once = passive("once", BuffEvent::CalculateDamage, vec![atk_scale(5.)]);
-    b.new_buff(rangers, None, once);
+    b.put(rangers, None, once);
     let hit = (rangers, croissant);
     for damage in [DamageType::Physical, DamageType::Arts] {
         assert!(counts_as(&mut b, hit, damage, 3000));
@@ -1177,7 +1132,7 @@ fn a_buff_that_ends_in_a_walk_does_not_hear_of_its_event() {
         };
         let switch = vec![give("BUFF_OWNER", switch)];
         let switch = passive("first", BuffEvent::TakeDamage, switch);
-        b.new_buff(croissant, None, switch);
+        b.put(croissant, None, switch);
         // That of her talent comes again, after it.
         for mode in [1, 0] {
             assert!(b.switch_mode(croissant, mode).unwrap());
@@ -1212,7 +1167,7 @@ fn the_ended_buffs_finish_after_the_walk_over_the_buffs_of_the_attacker() {
     let mut b = start(run);
     advance_until(&mut b, |b| b.fixed_frame_cnt() == 700);
     let croissant = b.operators().next().unwrap().0;
-    b.new_buff(croissant, None, with(buff("mode", &[]), &holding(1)));
+    b.put(croissant, None, with(buff("mode", &[]), &holding(1)));
     assert!(b.remove_buff_by_key(croissant, "mode"));
     for expected in [100, 200] {
         let hit = (croissant, croissant);
@@ -1232,12 +1187,12 @@ fn lethal(b: &mut BattleController, id: InstanceId) -> Vec<String> {
 #[test]
 fn of_two_buffs_that_can_consume_an_attempt_the_first_does() {
     let (mut b, croissant, _) = neighbours();
-    let one = b.new_buff(
+    let one = b.put(
         croissant,
         None,
         with(buff("one", &[]), &reborn(1, "next_one")),
     );
-    let two = b.new_buff(
+    let two = b.put(
         croissant,
         None,
         with(buff("two", &[]), &reborn(1, "next_two")),
@@ -1269,7 +1224,7 @@ fn a_start_goes_on_after_a_heal_of_something_only() {
         }
         let start = vec![heal(share), create("a"), create("b")];
         let lists = outliving("next", start);
-        let kept = b.new_buff(croissant, None, with(buff("kept", &[]), &lists));
+        let kept = b.put(croissant, None, with(buff("kept", &[]), &lists));
         let mut expected: Vec<_> = rows.iter().map(|&row| row.to_owned()).collect();
         expected.push(format!("off {kept}"));
         assert_eq!(lethal(&mut b, croissant), expected);
@@ -1286,7 +1241,7 @@ fn a_buff_comes_after_those_that_its_start_brings_but_is_numbered_before_them() 
         vec![create("a"), create("b")],
     );
     let mut first = 0;
-    let started = started(&mut b, |b| first = b.new_buff(croissant, None, outer));
+    let started = started(&mut b, |b| first = b.put(croissant, None, outer));
     let rows = [(first + 1, "a"), (first + 2, "b"), (first, "outer")];
     assert_eq!(started, rows.map(|(uid, key)| (uid, key.to_owned())));
     let uids = uids(&b, croissant);
@@ -1305,7 +1260,7 @@ fn a_buff_consumes_the_attempt_that_its_own_next_buff_brings() {
     next.modifiers = vec![(Attribute::MaxHp, Op::FinalScaler, 1e-9)];
     let mut lists = outliving("next", vec![]);
     lists[1].1[1] = give("BUFF_OWNER", next);
-    let kept = b.new_buff(croissant, None, with(buff("kept", &[]), &lists));
+    let kept = b.put(croissant, None, with(buff("kept", &[]), &lists));
     b.unit_mut(croissant).hp = Fp::from(1);
     let rows = lethal(&mut b, croissant);
     let expected = ["on next".into(), format!("off {kept}"), "on next".into()];
@@ -1327,9 +1282,7 @@ fn a_unit_can_die_in_the_start_of_a_buff() {
     let start = vec![give("BUFF_OWNER", lower), heal(1.)];
     let outer = passive("outer", BuffEvent::BuffStart, start);
     let mut uid = 0;
-    let rows = changes(&mut b, croissant, |b| {
-        uid = b.new_buff(croissant, None, outer)
-    });
+    let rows = changes(&mut b, croissant, |b| uid = b.put(croissant, None, outer));
     assert_eq!(rows[..3], ["hp 0", "on lower", "zero"]);
     assert!(rows.contains(&format!("off {}", uid + 1)));
     assert!(!rows.contains(&"on outer".into()) && !rows.contains(&format!("off {uid}")));
@@ -1349,7 +1302,7 @@ fn a_buff_starts_on_a_dead_enemy_too() {
         }
         let outer = passive("outer", BuffEvent::BuffStart, vec![create("a")]);
         let started = started(&mut b, |b| {
-            b.new_buff(enemy, None, outer);
+            b.put(enemy, None, outer);
         });
         let started: Vec<_> = started.into_iter().map(|(_, key)| key).collect();
         assert_eq!(started, ["a", "outer"], "dead: {dead}");
@@ -1363,12 +1316,12 @@ fn a_unique_buff_comes_again_only_after_the_first_has_gone() {
     let (mut b, croissant, rangers) = neighbours();
     let only = |key: &str| {
         let mut only = passive(key, BuffEvent::BuffStart, vec![]);
-        only.group.as_mut().unwrap().unique = true;
+        only.edit().limits.kind = OverrideType::Unique;
         only
     };
     let give = |b: &mut BattleController, id, key: &str| {
         let started = started(b, |b| {
-            b.new_buff(id, None, only(key));
+            b.put(id, None, only(key));
         });
         started.into_iter().map(|(uid, _)| uid).collect::<Vec<_>>()
     };
@@ -1382,9 +1335,9 @@ fn a_unique_buff_comes_again_only_after_the_first_has_gone() {
     assert_eq!(give(&mut b, croissant, "only"), [first + 5]);
 
     let mut refused = passive("only", BuffEvent::BuffFinish, vec![create("finish")]);
-    refused.group.as_mut().unwrap().unique = true;
+    refused.edit().limits.kind = OverrideType::Unique;
     let started = started(&mut b, |b| {
-        b.new_buff(croissant, None, refused);
+        b.put(croissant, None, refused);
     });
     assert_eq!(started, [(first + 7, "finish".to_owned())]);
     assert_eq!(keyed(&b, croissant, "only"), [first + 5]);
@@ -1397,9 +1350,9 @@ fn the_next_buff_of_a_key_hears_of_the_event_in_which_the_first_ends() {
     let (mut b, croissant, _) = neighbours();
     let event = BuffEvent::PostTrySetHpZero;
     let first = vec![finish_buff(), cost(1), finish_buff()];
-    b.new_buff(croissant, None, passive("one", event, first));
+    b.put(croissant, None, passive("one", event, first));
     let second = passive("one", event, vec![cost(2)]);
-    let second = b.new_buff(croissant, None, second);
+    let second = b.put(croissant, None, second);
     for expected in [&[1, 2][..], &[2]] {
         let from = b.trace().unwrap().len();
         b.raise(event, croissant, Layer::default());
@@ -1424,9 +1377,12 @@ fn only_the_event_after_an_attempt_leaves_the_ended_buffs_alone_without_a_node()
             b.add_buff(croissant, None, buff("hears", &[])).unwrap();
         }
         if let Some(nodes) = nodes {
-            b.new_buff(croissant, None, passive("hears", event, nodes));
+            b.put(croissant, None, passive("hears", event, nodes));
         }
-        let ended = b.add_buff(croissant, None, buff("ended", &[])).unwrap();
+        let ended = b
+            .add_buff(croissant, None, buff("ended", &[]))
+            .unwrap()
+            .unwrap();
         assert!(b.remove_buff(ended));
         b.raise(event, croissant, Layer::default());
         !b.unit(croissant).buffs.has_ended()
@@ -1476,7 +1432,7 @@ fn an_attempt_within_the_tolerance_is_cancelled_whoever_consumes_it() {
         let (mut b, id) = hurt(&[(Panel::HP, Fp::from(2))], 2);
         let uids: Vec<_> = buffs
             .into_iter()
-            .map(|(buff, lists)| b.new_buff(id, None, with(buff, &lists)))
+            .map(|(buff, lists)| b.put(id, None, with(buff, &lists)))
             .collect();
         // Half of them is left, which is dead but 25000 raw away.
         b.unit_mut(id).hp = Fp::from_raw(50000);
@@ -1499,8 +1455,8 @@ fn each_buff_has_its_own_depth_for_each_event() {
     let (mut b, croissant, _) = neighbours();
     let lists = [TakeDamage, PostTrySetHpZero, TargetKilled];
     let lists = lists.map(|event| (event, vec![always_next()]));
-    let one = b.new_buff(croissant, None, with(buff("one", &[]), &lists));
-    let two = b.new_buff(croissant, None, with(buff("two", &[]), &lists));
+    let one = b.put(croissant, None, with(buff("one", &[]), &lists));
+    let two = b.put(croissant, None, with(buff("two", &[]), &lists));
     let buffs = &mut b.unit_mut(croissant).buffs;
     for (event, depth) in [(TakeDamage, 2), (PostTrySetHpZero, 2), (TargetKilled, 10)] {
         for _ in 0..depth {
@@ -1520,7 +1476,7 @@ fn each_buff_has_its_own_depth_for_each_event() {
 fn a_buff_hears_only_twice_of_attempts_within_its_own_nodes() {
     let (mut b, id) = hurt(&[(Panel::HP, Fp::from(1_500_000_000))], 1);
     let lists = outliving("next", vec![heal(1.), heal(1.)]);
-    let kept = b.new_buff(id, None, with(buff("kept", &[]), &lists));
+    let kept = b.put(id, None, with(buff("kept", &[]), &lists));
     let rows = lethal(&mut b, id);
     assert_eq!(
         rows,
@@ -1536,7 +1492,7 @@ fn a_heal_that_wraps_changes_nothing() {
     let (mut b, id) = hurt(&[(Panel::HP, Fp::from(1_500_000_000))], 7);
     let outer = passive("outer", BuffEvent::BuffStart, vec![heal(2.), create("a")]);
     let rows = changes(&mut b, id, |b| {
-        b.new_buff(id, None, outer);
+        b.put(id, None, outer);
     });
     assert_eq!(rows, ["on a", "on outer"]);
     assert_eq!(b.unit(id).hp, Fp::from(7));

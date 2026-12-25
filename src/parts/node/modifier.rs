@@ -1,14 +1,14 @@
 //! Nodes that change a hit or a heal, or make one.
 use super::flow::TargetOptions;
-use super::{Site, key, one_of, optional_key, require, target, wants};
+use super::{Site, key, one_of, optional_key, require, target, wants, written_key};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Modification, Snapshot};
-use crate::engine::{BattleController, BlackboardValue, BuffEvent, Fp};
+use crate::engine::{BattleController, BlackboardValue, BuffEvent, BuffId, Fp};
 use crate::entity::{
     Base, Cancel, Content, DamageType, Flag, Limit, Order, Rules, Selector, TargetSide,
 };
 use crate::parts::target::tiles;
-use crate::read::Rule::{Attributes, Buffs, Data, Projectiles, Targets};
+use crate::read::Rule::{Attributes, Data, Projectiles, Targets};
 use crate::read::{Object, Result, Unused};
 use std::sync::Arc;
 
@@ -160,6 +160,8 @@ struct DamageScale {
     /// `_damageMask`, if it filters.
     mask: Option<u32>,
     one_minus: bool,
+    /// `_isValidStackCnt` of one with `_isStackable`, which counts as often as the stack of its buff says.
+    valid: Option<bool>,
     key: Option<String>,
     /// `_cachedDeltaValueToBBKey`: the entry that adds up what it has changed.
     cached: Option<String>,
@@ -180,18 +182,19 @@ pub(in crate::parts) fn damage_scale(
         "_filterModifierKey": "false",
     };
     require(node, Targets, wants);
-    require(node, Buffs, wants! { "_isStackable": "false" });
     // Each only under its flag above.
-    let unused = &["_applyWayFilter", "_modifierKey", "_isValidStackCnt"];
-    node.ignore(Unused::Native, unused);
+    node.ignore(Unused::Native, &["_applyWayFilter", "_modifierKey"]);
+    let stacks = node.bool("_isStackable");
+    let valid = node.bool("_isValidStackCnt");
     let one_minus = node.bool("_isOneMinus");
     let (key, cached) = (
         optional_key(node, "_customKey"),
-        optional_key(node, "_cachedDeltaValueToBBKey"),
+        written_key(node, "_cachedDeltaValueToBBKey"),
     );
     Ok(Box::new(DamageScale {
         mask,
         one_minus: one_minus?,
+        valid: if stacks? { Some(valid?) } else { None },
         key: key?,
         cached: cached?,
     }))
@@ -217,14 +220,26 @@ impl ActionNode for DamageScale {
         if gone || self.mask.is_some_and(|mask| !within(mask, damage)) {
             return false;
         }
+        let stack = |valid: bool| {
+            let BuffId { target, uid } = snapshot.buff?;
+            battle.unit(target).buffs.stack(uid, valid)
+        };
+        let count = match self.valid.map(stack) {
+            None => 1,
+            Some(Some(count)) => count,
+            // 322C2BC.
+            Some(None) => return false,
+        };
         let own = if self.one_minus { ONE_MINUS } else { SCALE };
         let by = battle.fp(board, self.key.as_deref().unwrap_or(own), 1.);
+        let (zero, one, count) = (Fp::from(0), Fp::from(1), Fp::from(count));
+        let scale = match self.valid {
+            _ if self.one_minus => (one - by * count).max(zero),
+            Some(_) => by.max(zero) * count + one,
+            None => by,
+        };
         let before = hit.value();
-        hit.set_value(if self.one_minus {
-            before * (Fp::from(1) - by).max(Fp::from(0))
-        } else {
-            before * by
-        });
+        hit.set_value(before * scale);
         if let Some(key) = &self.cached {
             let sum = hit.value() - before + battle.fp(board, key, 0.);
             battle.write(board, key, BlackboardValue::Number(sum.as_float()));
@@ -390,7 +405,7 @@ pub(in crate::parts) fn aoe_damage(
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
     // The box turns with the operator that is being read (322EDAC).
-    if !site.own() {
+    if !site.to.own {
         node.reject("$type", Targets("require a buff on the operator itself"));
     }
     let wants = wants! {

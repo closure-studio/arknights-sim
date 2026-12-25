@@ -85,8 +85,8 @@ fn a_group_whose_children_end_in_one_frame_ends_once() {
 fn children_with_one_target_act_and_end_in_their_order() {
     for keys in [["one", "two"], ["two", "one"]] {
         let children = keys.map(|key| {
-            let mut own = plain(key);
-            own.buff.lifetime = (key == "one").then(|| Fp::from(10));
+            let own = plain(key);
+            let own = if key == "one" { own.lasts(10.) } else { own };
             buffs(own, &[])
         });
         let (mut b, id, abilities) =
@@ -246,7 +246,7 @@ fn a_unit_that_leaves_before_its_spells_or_between_them_marks_no_one() {
             let first = combat.abilities.len();
             let children = [first, first + 1].map(AbilityId);
             let mut hurts = passive("first", BuffEvent::BuffStart, vec![]);
-            hurts.lists = strikes(BuffEvent::BuffStart, None, scale);
+            hurts.edit().template = strikes(BuffEvent::BuffStart, None, scale);
             let selector = Selector {
                 rules: Rules {
                     blocked_first: false,

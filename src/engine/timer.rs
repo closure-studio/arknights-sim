@@ -66,6 +66,14 @@ impl PrecisePeriodicTimer {
     pub fn restart(&mut self) {
         self.remaining = self.period;
     }
+    /// PeriodicTimer.Reset(false) 3E6EBD4: the next update is ready.
+    pub fn make_ready(&mut self) {
+        self.remaining = Fp::from(0);
+    }
+    /// PeriodicTimer.SetRemainingTime 3E6EF18: not more than a period.
+    pub fn set_remaining(&mut self, remaining: Fp) {
+        self.remaining = remaining.min(self.period);
+    }
     /// PeriodicTimer.ResetButKeepPastTime 3E6ED00, or MarkInvalid 3E6EEB8 for a period not above zero.
     pub fn retime(&mut self, period: Fp) {
         let zero = Fp::from(0);

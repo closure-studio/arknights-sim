@@ -317,8 +317,7 @@ fn an_aura_that_no_run_executes_is_refused_by_its_field() {
         (AURA, "_removeBuffWhenAbilityDetached", json!(0)),
         (AURA, "_onlyAddBuffOnceForEachTarget", json!(1)),
         (AURA, "_ignoreOwnerFakeDeath", json!(1)),
-        (AURA, "_buffs.0.lifeTimeType", json!(1)),
-        (AURA, "_passiveBuffs.0.maxStackCnt", json!(2)),
+        (AURA, "_passiveBuffs.0.overrideType", json!(5)),
         (VALIDATOR, "_targetOptions.targetSide", json!(2)),
         (VALIDATOR, "_targetOptions.targetMotion", json!(1)),
         (VALIDATOR, "_targetOptions.targetCategory", json!(3)),
@@ -477,56 +476,6 @@ fn the_other_scale_of_a_skill_is_refused() {
     };
     assert!(refused((0, 1)));
     assert!(!refused((0, 2)));
-}
-
-/// The start of the buff of a skill brings those of its mode, which would come before it in a group.
-#[test]
-fn a_talent_may_not_have_the_key_of_the_skill() {
-    let mut r = record("character", CROISSANT);
-    *nested(component(&mut r, AURA), "_passiveBuffs.0.buffKey") = json!("moeshd_s_1");
-    let (_export, prefabs) = edited(&[SLIME, SABER], "character", CROISSANT, &r);
-    let mut input = input(&[(CROISSANT, 150, (2, 2), 1)]);
-    let mut load = |skill| {
-        input.squad[0] = croissant((1, 1, 0), skill, None);
-        Run::load(&MIRROR, ID, &prefabs, &input)
-            .err()
-            .map(|e| e.to_string())
-    };
-    assert_eq!(load((-1, 0)), None);
-    let error = load((0, 1)).unwrap();
-    let expected = "buff moeshd_s_1: require another key than the skill of the operator";
-    assert!(error.contains(expected), "{error}");
-}
-
-/// Her aura never enters herself, but it enters whoever has the skill.
-#[test]
-fn an_aura_may_not_give_the_key_of_the_skill_of_another() {
-    let load = |key: &str, skilled: usize| {
-        let mut r = record("character", CROISSANT);
-        *nested(component(&mut r, AURA), "_buffs.0.buffKey") = json!(key);
-        let (_export, prefabs) = edited(&[SLIME, SABER], "character", CROISSANT, &r);
-        let mut input = input(&[(CROISSANT, 150, (2, 2), 1), (SPOT, 160, (2, 3), 1)]);
-        input.squad[0].phase = 1;
-        (input.squad[skilled].skill, input.squad[skilled].skill_level) = (0, 1);
-        let run = Run::load(&MIRROR, ID, &prefabs, &input);
-        run.err().map(|e| e.to_string())
-    };
-    assert_eq!(load("moeshd_s_1", 0), None);
-    assert_eq!(load("moeshd_s_1", 1), None);
-    let error = load(&spot_skill(), 1).unwrap();
-    let expected = format!(
-        "squad[2].{SPOT}.skchr_spot_1 level 1 beside squad[1].{CROISSANT}.talents[0].candidates[0] \
-         buff {}: require another key than the skill of the operator",
-        spot_skill()
-    );
-    assert!(error.contains(&expected), "{expected}\n{error}");
-}
-
-/// The key of the buff of the first skill of Spot.
-fn spot_skill() -> String {
-    let mut skill = record("skill", "skchr_spot_1");
-    let active = component(&mut skill, "Torappu.Battle.Abilities.ActiveBuffAbility");
-    nested(active, "_buffs.0.buffKey").as_str().unwrap().into()
 }
 
 /// BasicTalent.isRootTalent 2A77554: only one outside the modes names the default.

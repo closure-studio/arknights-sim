@@ -3,7 +3,7 @@ use super::BattleController;
 use super::ability_tests::input;
 use super::buff_tests::{buff, run_for, struck};
 use super::event_tests::{costs, pays};
-use super::node_tests::{cost, finish_buff, trigger, with};
+use super::node_tests::{cost, finish_buff, named, trigger, with};
 use super::sequence_tests::{acts, gives, with_group};
 use super::side_tests::{DATA, start};
 use super::skill_tests::{fill, only, run_to};
@@ -11,7 +11,7 @@ use super::talent_tests::neighbours;
 use crate::engine::action::{ALL, ActionList, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::Snapshot;
 use crate::engine::{BuffEvent, Fp, InstanceId};
-use crate::entity::{AbilityId, DamageType, Passive};
+use crate::entity::{AbilityBuff, AbilityId, DamageType};
 use crate::stage::Run;
 use crate::trace::Event;
 use std::sync::Arc;
@@ -47,12 +47,11 @@ impl ActionNode for Meets {
     }
 }
 
-fn meets(event: BuffEvent, act: Act) -> Passive {
+fn meets(event: BuffEvent, act: Act) -> AbilityBuff {
     let list = ActionList::new(vec![Box::new(Meets(act))]);
-    Passive {
-        lists: Arc::new([(event, list)].into()),
-        ..pays("meets", &[])
-    }
+    let mut meets = pays("meets", &[]);
+    meets.edit().template = named(Arc::new([(event, list)].into()));
+    meets
 }
 
 /// Pays 1 for an ability that is casting, and 10 more once its cooldown runs.
@@ -68,7 +67,7 @@ fn tells(b: &mut BattleController, id: InstanceId, ability: AbilityId) {
 fn an_ability_is_casting_when_its_start_is_heard_of() {
     let hears = || meets(BuffEvent::AbilityStart, tells);
     let (mut b, id, first) = with_group(vec![acts("one", None, &[])], true, vec![]);
-    b.new_buff(id, None, hears());
+    b.put(id, None, hears());
     let paid = costs(&mut b, |b| {
         assert!(b.cast_directly(id, AbilityId(first + 1), true, None));
     });
@@ -76,7 +75,7 @@ fn an_ability_is_casting_when_its_start_is_heard_of() {
 
     // The attack of an operator.
     let (mut b, _, rangers) = neighbours();
-    b.new_buff(rangers, None, hears());
+    b.put(rangers, None, hears());
     let paid = costs(&mut b, |b| run_for(b, 90));
     assert!(
         !paid.is_empty() && paid.iter().all(|&by| by == 111),
@@ -94,7 +93,7 @@ fn an_ability_is_casting_when_its_start_is_heard_of() {
     run_to(&mut b, 60);
     let id = only(&b);
     fill(&mut b, id);
-    b.new_buff(id, None, hears());
+    b.put(id, None, hears());
     let paid = costs(&mut b, |b| assert!(b.use_skill(id)));
     assert_eq!(paid, [111]);
 }
@@ -108,7 +107,7 @@ fn an_ability_does_not_start_itself_again() {
         .but("_notInterruptAbilityIfCasting", true.into())
         .but("_useCastResult", true.into());
     let nodes = vec![again, cost(1)];
-    b.new_buff(
+    b.put(
         id,
         None,
         with(buff("again", &[]), &[(BuffEvent::AbilityStart, nodes)]),
@@ -125,15 +124,15 @@ fn an_ability_does_not_start_itself_again() {
 }
 
 /// Cardigan with an action that meets her at the event of its clip, and what she hears of its spell.
-fn acting(start: Passive) -> (BattleController, InstanceId, AbilityId) {
+fn acting(start: AbilityBuff) -> (BattleController, InstanceId, AbilityId) {
     let (mut b, id, first) = with_group(vec![acts("one", Some(0.28), &[])], true, vec![]);
-    b.new_buff(id, None, start);
+    b.put(id, None, start);
     let heard = [
         (BuffEvent::BeforeAbilitySpellOn, 17),
         (BuffEvent::AbilitySpellOn, 18),
         (BuffEvent::AbilityCastOnTarget, 19),
     ];
-    b.new_buff(id, None, pays("hears", &heard));
+    b.put(id, None, pays("hears", &heard));
     (b, id, AbilityId(first))
 }
 
@@ -159,7 +158,7 @@ fn a_cast_within_the_start_of_another_runs_beside_it() {
     let (mut b, id, own) = acting(pays("", &[]));
     let nodes = vec![finish_buff(), trigger(own, true)];
     let again = with(buff("again", &[]), &[(BuffEvent::AbilityStart, nodes)]);
-    b.new_buff(id, None, again);
+    b.put(id, None, again);
     let paid = costs(&mut b, |b| {
         assert!(b.cast_directly(id, own, true, None));
         run_for(b, 40);

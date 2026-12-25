@@ -1,5 +1,6 @@
 mod ability;
 mod buff;
+mod buff_data;
 mod contact;
 mod cursor;
 mod enemy;
@@ -13,12 +14,14 @@ pub(crate) use ability::{
     Rules, Selector, Shot, TargetSide, TriggerId,
 };
 pub use buff::{Attribute, Buff, Flag, Modifier, Operation};
-pub(crate) use buff::{Change, Group, Started};
+pub(crate) use buff::{BuffState, Buffs, Given, Joined, Touched};
+pub use buff_data::BuffData;
+pub(crate) use buff_data::{AbilityBuff, Change, LifeType, Limits, OverrideType, Trigger};
 pub(crate) use contact::Capsule;
 #[cfg(test)]
 pub(crate) use muzzle::Pose;
 pub(crate) use muzzle::{Graphic, Muzzle, Track};
-pub(crate) use node::{Lists, Passive};
+pub(crate) use node::{BuffTemplate, Lists};
 pub(crate) use skill::{Casting, Skill};
 pub use unit::Panel;
 pub(crate) use unit::{
