@@ -1,5 +1,7 @@
 use super::{BattleController, Game, GameResult, PlayerSide, SchedulerCounts};
-use crate::engine::{Enemy, InstanceId, Routine, Step, wait_for_fixed_seconds, wait_while_fixed};
+use crate::engine::{
+    Enemy, InstanceId, Routine, Step, UnitTweens, wait_for_fixed_seconds, wait_while_fixed,
+};
 use crate::sort::legacy_sort;
 use crate::stage::Stage;
 use crate::stage::level::{ActionKind, Fragment};
@@ -286,7 +288,10 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
     let spec = &battle.running_game().run.enemies[template];
     let (panel, side, combat) = (spec.panel, spec.side, spec.combat.clone());
     let unit = battle.new_unit(id, panel, side, combat);
-    let game = battle.running_game();
+    let BattleController { game, tweens, .. } = &mut *battle;
+    let game = game
+        .as_mut()
+        .expect("game routines run only after start_game");
     // SB11: the scheduler runs before the pool, so this frame's recycles are not available yet.
     let pooled = game.take_recycled(template);
     let enemy = Enemy::spawn(
@@ -296,6 +301,10 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
         &mut game.map_random,
         pooled,
         unit,
+        &mut UnitTweens {
+            table: tweens,
+            unit: id,
+        },
     );
     let (x, y) = enemy.map_position();
     let prefab_key = battle.trace().map(|_| enemy.prefab_key().to_owned());

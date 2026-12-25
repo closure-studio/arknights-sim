@@ -137,9 +137,11 @@ impl BattleController {
         }
         let (dx, dy) = (a - x, b - y);
         if self.is_enemy(owner) {
-            self.unit_mut(owner).face((dx, dy), false);
+            let (unit, mut tweens) = self.unit_and_tweens(owner);
+            unit.face((dx, dy), false, &mut tweens);
         } else {
-            self.character_mut(owner).face((dx, dy), false);
+            let (character, mut tweens) = self.character_and_tweens(owner);
+            character.face((dx, dy), false, &mut tweens);
         }
     }
     /// `time` is how far the owner's animation has run.

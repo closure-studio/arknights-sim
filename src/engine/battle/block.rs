@@ -1,5 +1,5 @@
 use super::BattleController;
-use crate::engine::{Fp, InstanceId};
+use crate::engine::{Fp, InstanceId, Tween};
 use crate::math::{Vec2, norm};
 use crate::trace::Event;
 
@@ -109,7 +109,7 @@ impl BattleController {
                         .map(|&other| self.enemy(other).stable_position()),
                 );
                 volume += self.enemy(enemy).volume;
-                self.enemy_mut(enemy).block(id, pos);
+                self.hold(enemy, id, pos);
                 self.character_mut(id).blocked.push(enemy);
                 self.record(Event::Block {
                     uid,
@@ -126,8 +126,32 @@ impl BattleController {
             count: self.character(id).blocked.len(),
         });
     }
+    /// `owner` blocks `enemy`, which slides to its place `to` (Enemy._MoveToBlockPosition 2B8097C).
+    pub(super) fn hold(&mut self, enemy: InstanceId, owner: InstanceId, to: Vec2) {
+        let from = self.enemy(enemy).map_position();
+        let step = move |battle: &mut Self, part: Fp| {
+            let part = part.as_float();
+            let at = |from, to| from + (to - from) * part;
+            let position = (at(from.0, to.0), at(from.1, to.1));
+            battle.enemy_mut(enemy).slide_to(position);
+        };
+        let slide = Tween::new(Fp::from(0), Fp::from(1), Fp::from_float(0.2), step);
+        let slide = slide.on_stop(move |battle| battle.enemy_mut(enemy).slide = None);
+        let slide = self.start_tween(slide);
+        let enemy = self.enemy_mut(enemy);
+        enemy.slide = Some((slide, to));
+        enemy.blocker = Some(owner);
+    }
+    /// Enemy.ReleaseFromBlocker 2B89B80: with or without a blocker, the block displacement is killed
+    /// where it is (2B89CD4-D1C).
+    pub(super) fn let_go(&mut self, enemy: InstanceId) -> Option<InstanceId> {
+        if let Some((slide, _)) = self.enemy(enemy).slide {
+            self.stop_tween(slide);
+        }
+        self.enemy_mut(enemy).blocker.take()
+    }
     pub(super) fn release(&mut self, enemy: InstanceId) {
-        if let Some(id) = self.enemy_mut(enemy).unblock() {
+        if let Some(id) = self.let_go(enemy) {
             self.character_mut(id).blocked.retain(|&e| e != enemy);
             self.record(Event::Unblock {
                 uid: self.instance_uid(id),

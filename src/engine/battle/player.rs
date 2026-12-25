@@ -1,5 +1,5 @@
 use super::{BattleController, Fp, Game, PlayerSide, Reason};
-use crate::engine::{InstanceId, PeriodicTicker, PrecisePeriodicTimer};
+use crate::engine::{InstanceId, PeriodicTicker, PrecisePeriodicTimer, UnitTweens};
 use crate::entity::{Action, BattleSide, Character};
 use crate::stage::{
     GridPosition, Member, Run,
@@ -304,7 +304,9 @@ impl BattleController {
             stopped: false,
             skill: op.skill.clone(),
         };
-        character.face_born(self.running_game().stage().starts_beside(tile.col));
+        let starts = run.stage.starts_beside(tile.col);
+        let table = &mut self.tweens;
+        character.face_born(starts, &mut UnitTweens { table, unit: id });
         self.born_character(id, character);
         self.reach_born(id);
         for passive in &op.passives {

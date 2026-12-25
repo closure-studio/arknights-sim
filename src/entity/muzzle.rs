@@ -9,20 +9,8 @@ pub(crate) struct Turn {
     /// Left and back as they show in the first half; `None` in the second.
     pub from: Option<(bool, bool)>,
     pub clockwise: bool,
-    /// How long the half has run.
-    pub time: Fp,
-}
-impl Turn {
-    /// Tween.Tick 3A51F58 of the running half. The second starts in the tick that ends the first and
-    /// runs from the next one on (26A8FC0, 3A51E78). `None` once the graphic is at rest.
-    pub fn tick(mut self, half: Fp, dt: Fp) -> Option<Self> {
-        self.time = self.time + dt;
-        if self.time >= half {
-            self.from.take()?;
-            self.time = Fp::from(0);
-        }
-        Some(self)
-    }
+    /// Which part of the half has passed.
+    pub part: f32,
 }
 
 /// How a unit shows.
@@ -30,8 +18,7 @@ impl Turn {
 pub(crate) struct Pose {
     pub left: bool,
     pub back: bool,
-    /// The turn under way, and which part of its half has passed.
-    pub turn: Option<(Turn, f32)>,
+    pub turn: Option<Turn>,
 }
 
 /// `v` turned by a quaternion as Transform.GetPosition does it (2D388C, 2D392C-2D3944), whose order
@@ -67,9 +54,9 @@ pub(crate) struct Graphic {
 }
 impl Graphic {
     /// The rotation of the FaceSwitcher.
-    fn rotation(&self, turn: Option<(Turn, f32)>) -> [f32; 4] {
+    fn rotation(&self, turn: Option<Turn>) -> [f32; 4] {
         let rest = [0., 0., self.roll, 1.];
-        let Some((turn, part)) = turn else {
+        let Some(turn) = turn else {
             return rest;
         };
         // Quaternion.Euler 10C920 of a quarter: `roll` is so small that it is its own sine.
@@ -86,7 +73,7 @@ impl Graphic {
             None => (quarter(!turn.clockwise), rest),
         };
         // Quaternion.Lerp 10C818, then Transform.SetLocalRotation 2D7458: each normalizes.
-        let q = [0, 1, 2, 3].map(|i| from[i] + (to[i] - from[i]) * part);
+        let q = [0, 1, 2, 3].map(|i| from[i] + (to[i] - from[i]) * turn.part);
         let [x, y, z, w] = q.map(|v| v * v);
         let q = q.map(|v| v / (x + y + z + w).sqrt());
         let [x, y, z, w] = q.map(|v| v * v);
@@ -175,27 +162,24 @@ fn an_enemy_turns_below_its_scale() {
         height: 0.,
     };
     let half = Fp::from_float(0.15) / Fp::from(2);
-    let mut turn = Turn {
-        from: Some((false, false)),
-        clockwise: true,
-        time: Fp::from(0),
-    };
-    for point in [
-        [0x3e54_a1c3, 0x3e17_1487, 0xbe91_a405_u32],
-        [0x3d32_72df, 0x3dce_0530, 0xbebb_4544],
-        [0x3213_719b, 0x3dca_65b2, 0xbebc_d6e2],
-        [0xbe30_b78a, 0x3e05_1f69, 0xbea1_313d],
-        [0xbe88_6db3, 0x3e59_21f2, 0xbe30_e015],
+    for (first, steps, point) in [
+        (true, 1, [0x3e54_a1c3, 0x3e17_1487, 0xbe91_a405_u32]),
+        (true, 2, [0x3d32_72df, 0x3dce_0530, 0xbebb_4544]),
+        (false, 0, [0x3213_719b, 0x3dca_65b2, 0xbebc_d6e2]),
+        (false, 1, [0xbe30_b78a, 0x3e05_1f69, 0xbea1_313d]),
+        (false, 2, [0xbe88_6db3, 0x3e59_21f2, 0xbe30_e015]),
     ] {
-        turn = turn.tick(half, FIXED_DELTA_TIME_FP).unwrap();
         let pose = Pose {
-            left: turn.from.is_none(),
+            left: !first,
             back: false,
-            turn: Some((turn, (turn.time / half).as_float())),
+            turn: Some(Turn {
+                from: first.then_some((false, false)),
+                clockwise: true,
+                part: (FIXED_DELTA_TIME_FP * Fp::from(steps) / half).as_float(),
+            }),
         };
         assert_eq!(graphic.point([1., 1., 0.], pose).map(f32::to_bits), point);
     }
-    assert!(turn.tick(half, FIXED_DELTA_TIME_FP).is_none());
 }
 
 /// 2706EE4-F0C interpolates z like x and y. No exported muzzle has one.

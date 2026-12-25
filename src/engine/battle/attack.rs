@@ -36,8 +36,8 @@ impl BattleController {
             return;
         }
         let dt = self.delta_play_time_fp();
-        let c = self.character_mut(id);
-        let change = c.tick(dt);
+        let (c, mut tweens) = self.character_and_tweens(id);
+        let change = c.tick(dt, &mut tweens);
         if let Some(change) = change {
             // The exit of ATTACK interrupts the cast (2B73D54–5C), before the state changes.
             if change.1 == Character::STUN || change.0 == Character::ATTACK {
@@ -77,9 +77,9 @@ impl BattleController {
         let attack = searches.then(|| self.find_attack(id)).flatten();
         let attack = attack.filter(|(_, targets)| !targets.is_empty());
         let (now, dt) = (self.fixed_play_time(), self.delta_play_time_fp());
-        let (stage, enemy) = self.stage_and_enemy(id);
+        let (stage, enemy, mut tweens) = self.stage_and_enemy(id);
         let beside = enemy.beside_highland(&stage.map);
-        let transition = enemy.tick_state(stage, (now, dt), attack.is_some());
+        let transition = enemy.tick_state(stage, (now, dt), attack.is_some(), &mut tweens);
         if let Some(change) = transition {
             // OnBeforeExitUnbalancedState 276DBE0.
             if change.0 == EnemyState::Unbalance as i32 {
@@ -106,12 +106,12 @@ impl BattleController {
             if self.enemy(id).block_free() {
                 self.release(id);
             }
-            let (stage, enemy) = self.stage_and_enemy(id);
+            let (stage, enemy, _) = self.stage_and_enemy(id);
             if enemy.tick_cursor(stage, dt) {
                 self.finish_me(id, Reason::ReachExit);
             }
         } else {
-            let (stage, enemy) = self.stage_and_enemy(id);
+            let (stage, enemy, _) = self.stage_and_enemy(id);
             enemy.tick_after_dead(stage, dt);
         }
         let enemy = self.enemy(id);
@@ -205,7 +205,8 @@ impl BattleController {
                 return;
             };
             let now = self.fixed_play_time();
-            let change = self.character_mut(id).engage(!targets.is_empty(), now);
+            let (c, mut tweens) = self.character_and_tweens(id);
+            let change = c.engage(!targets.is_empty(), now, &mut tweens);
             (ability, targets, change)
         };
         if let Some(change) = change {
@@ -280,7 +281,8 @@ impl BattleController {
         }
         if let Attack::Mark { .. } = self.unit(id).abilities[ability.0].attack {
             // `_faceToDefault`, although it plays nothing (306B374-7C, 306B614-30).
-            self.character_mut(id).face_deployment();
+            let (c, mut tweens) = self.character_and_tweens(id);
+            c.face_deployment(&mut tweens);
         }
         let targets = targets.into_iter();
         let targets = targets.map(|target| ObjectPtr::new(self, target));
@@ -455,7 +457,8 @@ impl BattleController {
         let front = motion.front;
         unit.playing = Some(Playing::start(motion));
         if front {
-            self.character_mut(id).show_front();
+            let (c, mut tweens) = self.character_and_tweens(id);
+            c.show_front(&mut tweens);
         }
     }
     /// What the event of a cast brings about. Returns false if the cast is lost for want of a target.
@@ -596,7 +599,8 @@ impl BattleController {
         self.change_state(id, (Unit::FINISHED, state));
         let card = self.character(id).card;
         let born = self.running_game().run.squad[card].born;
-        self.character_mut(id).restart(born);
+        let (c, mut tweens) = self.character_and_tweens(id);
+        c.restart(born, &mut tweens);
         if state != Character::ATTACK {
             return;
         }
@@ -606,7 +610,8 @@ impl BattleController {
             Some((ability, targets)) => self.cast(id, ability, targets, true),
             None => {
                 let now = self.fixed_play_time();
-                if let Some(change) = self.character_mut(id).engage(false, now) {
+                let (c, mut tweens) = self.character_and_tweens(id);
+                if let Some(change) = c.engage(false, now, &mut tweens) {
                     self.change_state(id, change);
                 }
             }
@@ -631,9 +636,11 @@ impl BattleController {
         // The forced FaceTo of the last direction (2BC78BC).
         let to = self.unit(id).face_to;
         if self.is_enemy(id) {
-            self.unit_mut(id).face(to, true);
+            let (unit, mut tweens) = self.unit_and_tweens(id);
+            unit.face(to, true, &mut tweens);
         } else {
-            self.character_mut(id).face(to, true);
+            let (c, mut tweens) = self.character_and_tweens(id);
+            c.face(to, true, &mut tweens);
         }
     }
     /// CleanupForNextCast (268AEE8) stops this ability's sole routine and forgets the cast. By

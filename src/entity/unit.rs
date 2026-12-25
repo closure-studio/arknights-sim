@@ -7,7 +7,7 @@ use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
 use crate::engine::{
     BuffId, Fp, FrameTicker, InstanceId, ObjectPtr, PeriodicTicker, PlayerSide,
-    PrecisePeriodicTimer,
+    PrecisePeriodicTimer, TweenId, UnitTweens,
 };
 use crate::math::{EPS, Vec2, norm};
 use crate::stage::{LoadError, Passive};
@@ -205,7 +205,7 @@ pub(crate) struct Unit {
     unturned: bool,
     /// Entity.faceTo +8C, where it was last told to look.
     pub face_to: Vec2,
-    turn: Option<Turn>,
+    turn: Option<(Turn, TweenId)>,
 }
 
 impl Unit {
@@ -420,48 +420,77 @@ impl Unit {
     }
     /// FaceSwitcher.StartSwitch 26A6150. `to` is the parsed direction, which with the face before it
     /// decides the way round (2BFF368). The first direction and a forced one show at once.
-    fn switch(&mut self, (left, back): (bool, bool), to: u8, forced: bool) {
+    fn switch(
+        &mut self,
+        (left, back): (bool, bool),
+        to: u8,
+        forced: bool,
+        tweens: &mut UnitTweens,
+    ) {
         let old = (self.left, self.back);
         (self.left, self.back) = (left, back);
         if forced || self.unturned {
             self.unturned = false;
-            self.turn = None;
+            self.stop_turn(tweens);
         } else if old != (left, back) {
             // It completes the turn before (26A87A4). In its first half that shows the new side at
             // once, since the completed one takes the side of the moment (26A8FC0, 26A92AC).
-            let first_half = self.turn.is_some_and(|turn| turn.from.is_some());
-            self.turn = Some(Turn {
-                from: Some(if first_half { (left, back) } else { old }),
-                clockwise: match to {
-                    1 => old.1,
-                    3 => !old.1,
-                    _ => true,
-                },
-                time: Fp::from(0),
+            let first_half = self.turn.is_some_and(|(turn, _)| turn.from.is_some());
+            self.stop_turn(tweens);
+            // Without a body nothing shows it.
+            self.turn = self.body.map(|body| {
+                let turn = Turn {
+                    from: Some(if first_half { (left, back) } else { old }),
+                    clockwise: match to {
+                        1 => old.1,
+                        3 => !old.1,
+                        _ => true,
+                    },
+                    part: 0.,
+                };
+                (turn, tweens.start_half_turn(body.half_turn))
             });
         }
     }
-    /// BattleTweenMgr.Tick 3A51E14.
-    pub fn tick_turn(&mut self, dt: Fp) {
-        if let Some((turn, body)) = self.turn.zip(self.body) {
-            self.turn = turn.tick(body.half_turn, dt);
+    /// Shows the side it was last told to face, without a turn.
+    pub fn stop_turn(&mut self, tweens: &mut UnitTweens) {
+        if let Some((_, tween)) = self.turn.take() {
+            tweens.stop_turn(tween);
         }
+    }
+    /// A step of the running half (26A8EE4, 26A91A8).
+    pub fn show_turn(&mut self, part: f32) {
+        if let Some((turn, _)) = &mut self.turn {
+            turn.part = part;
+        }
+    }
+    /// The first half shows the new side and starts the second (26A8FC0), after which the graphic is
+    /// at rest (26A9284).
+    pub fn end_half_turn(&mut self, tweens: &mut UnitTweens) {
+        let first = self.turn.take().filter(|(turn, _)| turn.from.is_some());
+        self.turn = first.zip(self.body).map(|((turn, _), body)| {
+            let turn = Turn {
+                from: None,
+                part: 0.,
+                ..turn
+            };
+            (turn, tweens.start_half_turn(body.half_turn))
+        });
     }
     /// What its animator shows of it.
     pub fn pose(&self) -> Pose {
-        let shown = self.turn.and_then(|turn| turn.from);
+        let turn = self.turn.map(|(turn, _)| turn);
+        let shown = turn.and_then(|turn| turn.from);
         let (left, back) = shown.unwrap_or((self.left, self.back));
-        let part = |(turn, body): (Turn, Body)| (turn, (turn.time / body.half_turn).as_float());
-        let turn = self.turn.zip(self.body).map(part);
         Pose { left, back, turn }
     }
     /// SingleSpineAnimator.OnFaceChanged (26B4C28, 26F2E00) compares the direction as given. Every
     /// caller passes a unit vector or one longer than 0.2, so a mostly horizontal one always turns.
-    pub fn face(&mut self, to: Vec2, forced: bool) {
+    pub fn face(&mut self, to: Vec2, forced: bool, tweens: &mut UnitTweens) {
         self.face_to = to;
         if to.0.abs() > 0.05 {
             let left = to.0 < 0.;
-            self.switch((left, false), if left { 3 } else { 1 }, forced);
+            self.switch((left, false), if left { 3 } else { 1 }, forced, tweens);
         }
     }
     /// The entry `mode`, if the unit has it and is in another one. SwitchMode does nothing for any
@@ -657,27 +686,32 @@ impl Character {
     /// The state poll. BORN ends in STUN when the flag is set (2B71154); clearing leads to IDLE. So
     /// does the flag in SKILL (2B743B0, 2B74538), and the next poll goes on to STUN. ATTACK leads there
     /// without it, if the operator cannot attack any more (2B738C8).
-    pub fn tick(&mut self, dt: Fp) -> Option<(i32, i32)> {
+    pub fn tick(&mut self, dt: Fp, tweens: &mut UnitTweens) -> Option<(i32, i32)> {
         let from = self.state();
         if !self.located() {
             self.born_remaining = self.born_remaining - dt;
         }
         match (self.unit.stunned(), self.action) {
-            (true, Action::Skill) | (false, Action::Stun) => self.idle(),
+            (true, Action::Skill) | (false, Action::Stun) => self.idle(tweens),
             (true, _) => self.action = Action::Stun,
-            (false, Action::Attack) if !self.unit.can_attack() => self.idle(),
+            (false, Action::Attack) if !self.unit.can_attack() => self.idle(tweens),
             (false, _) => {}
         }
         let to = self.state();
         (from != to).then_some((from, to))
     }
     /// The state change after a target search at `now` found `attacking` (2B73AF0).
-    pub fn engage(&mut self, attacking: bool, now: Fp) -> Option<(i32, i32)> {
+    pub fn engage(
+        &mut self,
+        attacking: bool,
+        now: Fp,
+        tweens: &mut UnitTweens,
+    ) -> Option<(i32, i32)> {
         let from = self.state();
         if attacking {
             self.action = Action::Attack;
         } else if self.action != Action::Idle && now >= self.escape {
-            self.idle();
+            self.idle(tweens);
         }
         let to = self.state();
         (from != to).then_some((from, to))
@@ -695,51 +729,51 @@ impl Character {
         (from, Self::SKILL)
     }
     /// The end of the cast that SKILL waits for (2B74A28).
-    pub fn leave_skill(&mut self) -> (i32, i32) {
-        self.idle();
+    pub fn leave_skill(&mut self, tweens: &mut UnitTweens) -> (i32, i32) {
+        self.idle(tweens);
         (Self::SKILL, self.state())
     }
     /// The current state starts again, as if it had just been entered. BORN then takes `born` again.
-    pub fn restart(&mut self, born: Fp) {
+    pub fn restart(&mut self, born: Fp, tweens: &mut UnitTweens) {
         match self.state() {
             Self::BORN => self.born_remaining = born,
             Self::ATTACK => self.escape = Fp::from(0),
             Self::STUN | Self::SKILL => {}
-            _ => self.idle(),
+            _ => self.idle(tweens),
         }
     }
     /// IDLE turns to the deployment direction unless it blocks (2B71340, 2B67C44).
-    fn idle(&mut self) {
+    fn idle(&mut self, tweens: &mut UnitTweens) {
         self.action = Action::Idle;
         if self.blocked.is_empty() {
-            self.look(self.deployment(), false, true);
+            self.look(self.deployment(), false, true, tweens);
         }
     }
     /// The turn of Character.OnBorn (2B698D0-2B699F0): up and down lean to the side of `starts`.
     /// Without one the graphic stays on the side it was made with.
-    pub fn face_born(&mut self, starts: Option<Ordering>) {
+    pub fn face_born(&mut self, starts: Option<Ordering>, tweens: &mut UnitTweens) {
         let (x, y) = self.deployment();
         let to = match starts {
             Some(side) if x == 0. => norm((f32::from(side as i8) * 0.5, y)),
             _ => (x, y),
         };
-        self.face(to, true);
+        self.face(to, true, tweens);
     }
     /// Entity.FaceToDirection 27B6238 without `force` and `idle`.
-    pub fn face_deployment(&mut self) {
-        self.face(self.deployment(), false);
+    pub fn face_deployment(&mut self, tweens: &mut UnitTweens) {
+        self.face(self.deployment(), false, tweens);
     }
     fn deployment(&self) -> Vec2 {
         [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][usize::from(self.direction)]
     }
     /// The turn to what a cast looks at, or a `forced` one, which shows at once.
-    pub fn face(&mut self, to: Vec2, forced: bool) {
-        self.look(to, forced, false);
+    pub fn face(&mut self, to: Vec2, forced: bool, tweens: &mut UnitTweens) {
+        self.look(to, forced, false, tweens);
     }
     /// CharacterAnimator.OnFaceChanged (26A5E8C, 26A60F0). A cast that looks sideways keeps the
     /// front or back (26A84B4); an idle or forced turn has the back only for up (26A8564-74,
     /// 26A6188-98).
-    fn look(&mut self, to: Vec2, forced: bool, idle: bool) {
+    fn look(&mut self, to: Vec2, forced: bool, idle: bool, tweens: &mut UnitTweens) {
         self.unit.face_to = to;
         let left = match parse_direction(to, 0.) {
             1 => false,
@@ -754,20 +788,20 @@ impl Character {
             1 | 3 if !(forced || idle) => self.unit.back,
             _ => false,
         };
-        self.unit.switch((left, back), direction, forced);
+        self.unit.switch((left, back), direction, forced, tweens);
     }
 
     /// PlayAnimationInternal 26A62DC-63F4 for an animation that the back does not have, if that
     /// shows (26A62F4-FC).
-    pub fn show_front(&mut self) {
+    pub fn show_front(&mut self, tweens: &mut UnitTweens) {
         if self.unit.pose().back {
-            self.face_front();
+            self.face_front(tweens);
         }
     }
     /// The forced Entity.FaceToFront 27B64AC, which leans to the side it faces (26A4C0C).
-    pub fn face_front(&mut self) {
+    pub fn face_front(&mut self, tweens: &mut UnitTweens) {
         let side = if self.unit.left { -0.5 } else { 0.5 };
-        self.face((side, -1.), true);
+        self.face((side, -1.), true, tweens);
     }
 
     /// Set for good when the BORN state ends (2B70F14).

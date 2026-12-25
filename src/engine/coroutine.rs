@@ -136,7 +136,6 @@ impl RuntimeHandler {
     }
 }
 
-// shortcut: no simulator reset, preserve cached handlers independently when reset during traversal is modeled.
 #[derive(Clone, Default)]
 pub(super) struct CoroutineSimulator {
     uid_counter: u64,
@@ -160,7 +159,6 @@ impl CoroutineSimulator {
 impl BattleController {
     /// GameObject.activeInHierarchy (RVA 0x26FB5C8) is independent of allocation identity.
     pub fn create_coroutine_host(&mut self, active_in_hierarchy: bool) -> CoroutineHost {
-        // shortcut: caller supplies effective activity, derive it when GameObject hierarchies are modeled.
         let hosts = &mut self.coroutine_simulator.host_active;
         let host = CoroutineHost(hosts.len());
         hosts.push(active_in_hierarchy);

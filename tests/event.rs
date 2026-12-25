@@ -107,3 +107,95 @@ fn recycled_entity_still_receives_immediate_callback() {
     });
     log.check(&[(0, None, "entity")]);
 }
+
+/// Queues an event that logs its label.
+fn queue(
+    b: &mut BattleController,
+    log: &Log,
+    target: ObjectPtr,
+    (second, weight): (u32, u32),
+    label: &'static str,
+) {
+    let log = log.clone();
+    b.queue_fixed_ptr_event(target, second, weight, move |b, _| log.record(b, label));
+}
+
+#[test]
+fn a_batch_of_triggers_is_sorted_by_four_keys_and_skips_a_stale_target() {
+    let mut b = BattleController::new(0);
+    let log = Log::default();
+    let ids = [(); 3].map(|()| target(&mut b));
+    let [first, stale, last] = ids.map(|id| ObjectPtr::new(&b, id));
+    queue(&mut b, &log, last, (0, 9), "last");
+    queue(&mut b, &log, first, (2, 9), "second 2");
+    queue(&mut b, &log, first, (1, 3), "weight 3");
+    queue(&mut b, &log, stale, (0, 0), "stale");
+    queue(&mut b, &log, first, (1, 5), "weight 5, earlier");
+    queue(&mut b, &log, first, (1, 5), "weight 5, later");
+    b.recycle(ids[1]);
+    log.through(&mut b, 2);
+    log.check(&[
+        (1, P7, "weight 5, earlier"),
+        (1, P7, "weight 5, later"),
+        (1, P7, "weight 3"),
+        (1, P7, "second 2"),
+        (1, P7, "last"),
+    ]);
+}
+
+#[test]
+fn a_batch_comes_at_the_place_where_its_first_event_registered_it() {
+    let mut b = BattleController::new(0);
+    let log = Log::default();
+    let x = target(&mut b);
+    let x = ObjectPtr::new(&b, x);
+    let later = |b: &mut BattleController, label| {
+        let log = log.clone();
+        b.invoke_next_fixed_frame(None, move |b| log.record(b, label));
+    };
+    log.tick(&mut b, |b, e| match e {
+        TickEvent::Phase(PhysicsAndDialog) => {
+            later(b, "before");
+            queue(b, &log, x, (1, 0), "1");
+            later(b, "after");
+            queue(b, &log, x, (0, 0), "0");
+        }
+        // After the snapshot of the coroutines.
+        TickEvent::Phase(GlobalBuffAndEnv) => queue(b, &log, x, (0, 0), "next"),
+        _ => {}
+    });
+    log.through(&mut b, 3);
+    log.check(&[
+        (1, P7, "before"),
+        (1, P7, "0"),
+        (1, P7, "1"),
+        (1, P7, "after"),
+        (2, P7, "next"),
+    ]);
+}
+
+#[test]
+fn what_a_batch_adds_to_itself_is_dropped_and_a_clone_of_it_goes_on() {
+    let mut b = BattleController::new(0);
+    let log = Log::default();
+    let x = target(&mut b);
+    let x = ObjectPtr::new(&b, x);
+    let inside = Arc::new(Mutex::new(None));
+    let (l, clone) = (log.clone(), inside.clone());
+    b.queue_fixed_ptr_event(x, 0, 0, move |b, _| {
+        l.record(b, "deals");
+        queue(b, &l, x, (0, 0), "dropped");
+        *clone.lock().unwrap() = Some(b.clone());
+    });
+    log.through(&mut b, 2);
+    let clone = inside.lock().unwrap().take().unwrap();
+    assert_eq!(clone.fixed_frame_cnt(), 1);
+    for mut b in [b, clone] {
+        log.entries.lock().unwrap().clear();
+        log.tick(&mut b, |_, _| {});
+        let frame = b.fixed_frame_cnt();
+        queue(&mut b, &log, x, (0, 0), "again");
+        log.through(&mut b, frame + 2);
+        log.check(&[(frame + 1, P7, "again")]);
+    }
+}

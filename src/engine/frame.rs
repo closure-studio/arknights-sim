@@ -66,7 +66,7 @@ impl BattleController {
             callback(battle, event);
         };
         callback(self, TickEvent::Phase(Phase::Clock));
-        self.tick_tweens();
+        self.tick_tweens(self.delta_play_time_fp());
         callback(self, TickEvent::Phase(Phase::ActivePlayers));
         // Only for m_sortedActivePlayers (0x26D946C, 0x26D950C). The one deck is that of Default.
         if self.game().is_some() && !self.inactive_players.contains(&PlayerSide::Default) {
@@ -83,11 +83,7 @@ impl BattleController {
             self.replay_operations();
         }
         callback(self, TickEvent::Phase(Phase::PhysicsAndDialog));
-        let dt = self.delta_play_time();
-        if let Some((stage, objects)) = self.stage_and_objects() {
-            objects.simulate_physics(&stage.map, dt);
-            self.enter_auras();
-        }
+        self.simulate_physics(self.delta_play_time());
         callback(self, TickEvent::Phase(Phase::CoroutineSimulateTick));
         self.simulate_tick();
         callback(self, TickEvent::Phase(Phase::GlobalBuffAndEnv));

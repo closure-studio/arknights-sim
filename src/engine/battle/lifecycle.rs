@@ -1,6 +1,6 @@
 use super::BattleController;
 use super::action::Operand;
-use crate::engine::{InstanceId, ObjectPtr};
+use crate::engine::{EnemyState, InstanceId, ObjectPtr};
 use crate::entity::{BuffEvent, Character, Unit};
 use crate::trace::Event;
 
@@ -52,7 +52,7 @@ impl BattleController {
             }
             Reason::ReachExit => {
                 self.interrupt(id);
-                let (stage, enemy) = self.stage_and_enemy(id);
+                let (stage, enemy, _) = self.stage_and_enemy(id);
                 let exit = enemy.exit(stage);
                 self.change_state(id, exit);
                 self.clear_buffs(id);
@@ -118,16 +118,26 @@ impl BattleController {
     /// ATTACK plays nothing before its cast, and SKILL nothing at all (2B74160), so there the clip of
     /// a cast that plays no end animation goes on.
     pub(super) fn change_state(&mut self, id: InstanceId, (from, to): (i32, i32)) {
+        if self.is_enemy(id) {
+            const UNBALANCE: i32 = EnemyState::Unbalance as i32;
+            let registered = &mut self.object_manager.physic_objects;
+            match (from, to) {
+                (UNBALANCE, _) => registered.retain(|&other| other != id),
+                (_, UNBALANCE) => registered.push(id),
+                _ => {}
+            }
+        }
         if self.is_enemy(id) || to != Character::SKILL {
             self.unit_mut(id).playing = None;
         }
         // Only the front has the clip of either, which loading checks. DEAD turns to it in any case
         // (2B72194).
         if !self.is_enemy(id) {
-            self.character_mut(id).stopped = to == Unit::FINISHED;
+            let (c, mut tweens) = self.character_and_tweens(id);
+            c.stopped = to == Unit::FINISHED;
             match to {
-                Character::STUN => self.character_mut(id).show_front(),
-                Character::DEAD => self.character_mut(id).face_front(),
+                Character::STUN => c.show_front(&mut tweens),
+                Character::DEAD => c.face_front(&mut tweens),
                 _ => {}
             }
         }

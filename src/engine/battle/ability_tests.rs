@@ -500,7 +500,8 @@ fn an_enemy_does_not_turn_in_the_last_quarter_tile_before_its_target() {
         advance_until(&mut battle, |b| b.fixed_frame_cnt() == from);
         let id = find(&battle, SLIME).unwrap();
         assert!((battle.enemy(id).map_position().0 - x).abs() < 1e-4 && battle.unit(id).left);
-        battle.unit_mut(id).face((1., 0.), false);
+        let (unit, mut tweens) = battle.unit_and_tweens(id);
+        unit.face((1., 0.), false, &mut tweens);
         advance_until(&mut battle, |b| b.unit(id).left);
         battle.enemy(id).map_position().0
     };
@@ -515,9 +516,9 @@ fn an_operator_turns_left_or_right_as_the_direction_to_its_target_says() {
     advance_until(&mut battle, |b| b.operators().next().is_some());
     let (id, _) = battle.operators().next().unwrap();
     let mut left_after = |to| {
-        let c = battle.character_mut(id);
+        let (c, mut tweens) = battle.character_and_tweens(id);
         c.unit.left = false;
-        c.face(to, false);
+        c.face(to, false, &mut tweens);
         c.unit.left
     };
     // More sideways than not, it turns however near the target is (MapUtil.ParseDirection 2BFEB54).

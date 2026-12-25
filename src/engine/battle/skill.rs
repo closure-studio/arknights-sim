@@ -238,7 +238,8 @@ impl BattleController {
     /// SKILL ends with its cast (2B74914).
     pub(super) fn leave_skill(&mut self, id: InstanceId, reason: End) {
         if reason != End::Owner && self.character(id).state() == Character::SKILL {
-            let change = self.character_mut(id).leave_skill();
+            let (c, mut tweens) = self.character_and_tweens(id);
+            let change = c.leave_skill(&mut tweens);
             self.change_state(id, change);
         }
     }

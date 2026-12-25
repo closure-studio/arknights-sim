@@ -1577,8 +1577,7 @@ fn a_push_and_its_end_finish_the_ended_buffs_of_the_enemy() {
         wound(&mut b);
         run_for(&mut b, 15);
         if let Some(direction) = push {
-            let now = b.fixed_play_time();
-            b.enemy_mut(id).push(nds(direction), 450., now);
+            b.knock_back(id, nds(direction), 450.);
         }
         run_for(&mut b, 6);
         assert_eq!(halves(&mut b), finishes, "{y} {push:?} {ground}");

@@ -1,6 +1,6 @@
 use super::BattleController;
 use crate::engine::InstanceId;
-use crate::math::{EPS, nds};
+use crate::math::{EPS, Vec2, nds};
 
 /// `pushForces` of data/excel/gamedata_const.json, and its `pushForceZeroIndex`. Loading a skill that
 /// pushes requires these values there.
@@ -18,16 +18,22 @@ impl BattleController {
         if force <= EPS {
             return false;
         }
-        // 2B81054. No buff here can give the flag UNBALANCE_IMMUNE, which 2B81064 asks for.
-        if !self.valid_target(target) {
-            return true;
-        }
         let from = self.character(source).tile.center();
         let to = self.enemy(target).map_position();
-        let direction = nds((to.0 - from.0, to.1 - from.1));
+        self.knock_back(target, nds((to.0 - from.0, to.1 - from.1)), force);
+        true
+    }
+
+    /// Enemy.KnockBack 2B80F48.
+    pub(super) fn knock_back(&mut self, target: InstanceId, direction: Vec2, force: f32) {
+        // 2B81054. No buff here can give the flag UNBALANCE_IMMUNE, which 2B81064 asks for.
+        if !self.valid_target(target) {
+            return;
+        }
         let now = self.fixed_play_time();
-        let Some(change) = self.enemy_mut(target).push(direction, force, now) else {
-            return true;
+        let (_, enemy, mut tweens) = self.stage_and_enemy(target);
+        let Some(change) = enemy.push(direction, force, now, &mut tweens) else {
+            return;
         };
         // As the exits of ATTACK and COMBAT do (2B92DB4-E2C, 2B95448-CC).
         self.interrupt(target);
@@ -36,6 +42,5 @@ impl BattleController {
         // finishes the ended buffs (26FE1F0, 276CFB8). Its event 276DF94 does so for an action only.
         self.release(target);
         self.finish_buffs(target);
-        true
     }
 }

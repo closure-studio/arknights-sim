@@ -1,7 +1,7 @@
 use std::num::NonZeroU32;
 mod projectile;
 
-use super::{BattleController, Enemy, Game};
+use super::{BattleController, Enemy, Game, UnitTweens};
 use crate::entity::{BattleSide, Character, Unit};
 use crate::stage::Stage;
 use crate::stage::map::TileMap;
@@ -88,12 +88,15 @@ pub(super) struct ObjectManager {
     instances: Vec<BObject>,
     objects: Vec<InstanceId>,
     cached_list: Vec<InstanceId>,
+    /// BattleController.m_physicObjects (+D0): the enemies in UNBALANCE, in the order in which they
+    /// entered it (2B97920, 2B97D24). Nothing else registers.
+    pub(super) physic_objects: Vec<InstanceId>,
 }
 
 impl ObjectManager {
-    /// Physics2D.Simulate, then OnAfterPhysicSimulate of the pushed enemies.
-    pub(super) fn simulate_physics(&mut self, map: &TileMap, dt: f32) {
-        // Physics visits each allocation once, independent of registration and tick eligibility.
+    /// The movement of Physics2D.Simulate (0x26D9650), of each allocation once, whether it is
+    /// registered and updated or not.
+    fn simulate(&mut self, map: &TileMap, dt: f32) {
         for object in &mut self.instances {
             if let Payload::Enemy(enemy) = &mut object.payload {
                 enemy.simulate(map, dt);
@@ -108,6 +111,7 @@ impl ObjectManager {
             instances: Vec::new(),
             objects: Vec::new(),
             cached_list: Vec::new(),
+            physic_objects: Vec::new(),
         }
     }
 }
@@ -193,14 +197,17 @@ impl BattleController {
         };
         e
     }
-    pub(super) fn stage_and_enemy(&mut self, id: InstanceId) -> (&Stage, &mut Enemy) {
-        let (stage, objects) = self
-            .stage_and_objects()
+    pub(super) fn stage_and_enemy(
+        &mut self,
+        id: InstanceId,
+    ) -> (&Stage, &mut Enemy, UnitTweens<'_>) {
+        let (stage, objects, table) = self
+            .stage_objects_and_tweens()
             .expect("enemies exist only in a game");
         let Payload::Enemy(e) = &mut objects.instances[id.0].payload else {
             unreachable!("expected enemy")
         };
-        (stage, e)
+        (stage, e, UnitTweens { table, unit: id })
     }
     pub(super) fn character_mut(&mut self, id: InstanceId) -> &mut Character {
         let Payload::Character(c) = &mut self.object_manager.instances[id.0].payload else {
@@ -214,6 +221,25 @@ impl BattleController {
             Payload::Enemy(e) => &mut e.unit,
             Payload::Plain(_) | Payload::Projectile(_) => unreachable!("expected unit"),
         }
+    }
+    pub(super) fn character_and_tweens(
+        &mut self,
+        id: InstanceId,
+    ) -> (&mut Character, UnitTweens<'_>) {
+        let Payload::Character(c) = &mut self.object_manager.instances[id.0].payload else {
+            unreachable!("expected character")
+        };
+        let table = &mut self.tweens;
+        (c, UnitTweens { table, unit: id })
+    }
+    pub(super) fn unit_and_tweens(&mut self, id: InstanceId) -> (&mut Unit, UnitTweens<'_>) {
+        let unit = match &mut self.object_manager.instances[id.0].payload {
+            Payload::Character(c) => &mut c.unit,
+            Payload::Enemy(e) => &mut e.unit,
+            Payload::Plain(_) | Payload::Projectile(_) => unreachable!("expected unit"),
+        };
+        let table = &mut self.tweens;
+        (unit, UnitTweens { table, unit: id })
     }
     /// Entity.alive 27AEE6C: what blocking (2B80204), effects and damage (27AA010) ask of a target.
     pub(super) fn valid_target(&self, id: InstanceId) -> bool {
@@ -332,6 +358,9 @@ impl BattleController {
     }
 
     pub(super) fn recycle_unit(&mut self, id: InstanceId) {
+        // FaceSwitcher.Reset 26A5BA8.
+        let (unit, mut tweens) = self.unit_and_tweens(id);
+        unit.stop_turn(&mut tweens);
         let object = &self.object_manager.instances[id.0];
         let Payload::Enemy(enemy) = &object.payload else {
             self.record(Event::CharRecycle {
@@ -365,18 +394,19 @@ impl BattleController {
         self.object_manager.instances[id.0].borned
     }
 
-    pub(super) fn tick_tweens(&mut self) {
-        let dt = self.delta_play_time_fp();
-        let manager = &mut self.object_manager;
-        for id in &manager.objects {
-            match &mut manager.instances[id.0].payload {
-                Payload::Enemy(e) => {
-                    e.tween(dt);
-                    e.unit.tick_turn(dt);
-                }
-                Payload::Character(c) => c.unit.tick_turn(dt),
-                Payload::Plain(_) | Payload::Projectile(_) => {}
-            }
+    /// Physics2D.Simulate and OnAfterPhysicSimulate (0x26D9628–0x26D9724).
+    pub(super) fn simulate_physics(&mut self, dt: f32) {
+        let Some((stage, objects, _)) = self.stage_objects_and_tweens() else {
+            return;
+        };
+        objects.simulate(&stage.map, dt);
+        // The contact callbacks come before Physics2D.Simulate returns.
+        self.enter_auras();
+        let mut index = 0;
+        while let Some(&id) = self.object_manager.physic_objects.get(index) {
+            let (stage, enemy, _) = self.stage_and_enemy(id);
+            enemy.after_simulate(&stage.map);
+            index += 1;
         }
     }
     pub(super) fn late_tick(&mut self, id: InstanceId) {

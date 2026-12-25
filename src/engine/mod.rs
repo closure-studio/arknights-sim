@@ -6,6 +6,7 @@ mod frame;
 mod object;
 mod random;
 mod timer;
+mod tween;
 
 pub use crate::entity::{Attribute, Buff, Enemy, EnemyState, Flag, Modifier, Operation, Panel};
 pub use crate::math::round4;
@@ -23,3 +24,5 @@ pub use frame::{Phase, TickEvent};
 pub use object::{InstanceId, ObjectPtr, PlayerSide};
 pub use random::{Dice, LegacyRandom, PrdCounter, PrdKey};
 pub(crate) use timer::{FrameTicker, PeriodicTicker, PeriodicTimer, PrecisePeriodicTimer};
+pub use tween::{Tween, TweenId};
+pub(crate) use tween::{Tweens, UnitTweens};

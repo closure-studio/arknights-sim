@@ -5,9 +5,10 @@ use crate::stage::{LoadError, Run, Stage};
 use crate::trace::{Event, Record};
 
 use super::coroutine::CoroutineSimulator;
+use super::event::FixedEvents;
 use super::object::ObjectManager;
 use super::random::{Dice, PrdCounter, PrdKey};
-use super::{CoroutineHost, Fp, InstanceId, LegacyRandom, Phase, PlayerSide};
+use super::{CoroutineHost, Fp, InstanceId, LegacyRandom, Phase, PlayerSide, Tweens};
 
 #[cfg(test)]
 pub(super) mod ability_tests;
@@ -129,6 +130,8 @@ pub struct BattleController {
     prd_counter: PrdCounter,
     pub(super) object_manager: ObjectManager,
     pub(super) coroutine_simulator: CoroutineSimulator,
+    pub(super) tweens: Tweens,
+    pub(super) fixed_events: FixedEvents,
     pub(super) inactive_players: HashSet<PlayerSide>,
     /// The UID of the last buff, as Buff.OnAllocate 27440F4 counts them.
     buff_counter: u32,
@@ -155,6 +158,8 @@ impl BattleController {
             prd_counter: PrdCounter::default(),
             object_manager: ObjectManager::new(global_counter),
             coroutine_simulator: CoroutineSimulator::default(),
+            tweens: Tweens::default(),
+            fixed_events: FixedEvents::default(),
             inactive_players: HashSet::new(),
             buff_counter: 0,
         }
@@ -205,8 +210,11 @@ impl BattleController {
         self.game.as_ref()
     }
 
-    pub(super) fn stage_and_objects(&mut self) -> Option<(&Stage, &mut ObjectManager)> {
-        Some((self.game.as_ref()?.stage(), &mut self.object_manager))
+    pub(super) fn stage_objects_and_tweens(
+        &mut self,
+    ) -> Option<(&Stage, &mut ObjectManager, &mut Tweens)> {
+        let stage = self.game.as_ref()?.stage();
+        Some((stage, &mut self.object_manager, &mut self.tweens))
     }
 
     fn running_game(&mut self) -> &mut Game {
