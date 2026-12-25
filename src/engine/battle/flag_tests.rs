@@ -10,7 +10,7 @@ use super::node_tests::{act, run};
 use super::side_tests::advance_until;
 use super::talent_tests::neighbours;
 use crate::engine::{BuffEvent, EnemyState, FIXED_DELTA_TIME_FP, Flag, Fp, InstanceId, UnitEvent};
-use crate::entity::{AbilityBuff, Attribute, Character, Masks};
+use crate::entity::{AbilityBuff, Attribute, Character, FLAGS, Flags, Masks, Provider};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -34,6 +34,44 @@ pub(super) fn masked(key: &str, masks: Masks) -> AbilityBuff {
 const SLEEPING: u64 = 1;
 const SHELTERING: u64 = 1 << 1;
 const NIGHTMARE: u64 = 1 << 3;
+
+/// 2700480 for each of the 46: two layers of it and one immunity, which go one by one.
+#[test]
+fn every_flag_has_its_own_counts() {
+    for row in &FLAGS {
+        let own = Masks {
+            flags: row.flag.bit(),
+            ..Masks::default()
+        };
+        let immune = Masks {
+            immunes: row.flag.bit(),
+            ..Masks::default()
+        };
+        let mut flags = Flags::new(&Masks::default());
+        let by = [1, 2, 3].map(Provider::Buff);
+        let others = |flags: &Flags| FLAGS.iter().filter(|other| flags.has(other.flag)).count();
+        flags.add(by[0], &own);
+        flags.add(by[1], &own);
+        assert_eq!(
+            (flags.has(row.flag), others(&flags)),
+            (true, 1),
+            "{}",
+            row.name
+        );
+        flags.add(by[2], &immune);
+        assert_eq!(others(&flags), 0, "{}", row.name);
+        flags.remove(by[0], &own);
+        flags.remove(by[2], &immune);
+        assert_eq!(
+            (flags.has(row.flag), others(&flags)),
+            (true, 1),
+            "{}",
+            row.name
+        );
+        flags.remove(by[1], &own);
+        assert_eq!(others(&flags), 0, "{}", row.name);
+    }
+}
 
 /// 2700480 and 26FC9AC: an immunity hides a flag as long as there is one, whatever it is, but not what a
 /// combination brings. Only a stun had an immunity, and no combination was there.

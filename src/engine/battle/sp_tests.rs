@@ -161,6 +161,14 @@ fn two_flags_stop_the_modifiers_of_sp_that_are_not_forced() {
         assert_eq!(cancels.count(), usize::from(!applied), "{case:?}");
         assert_eq!(rows.len(), usize::from(!applied), "{case:?}");
     }
+    // 2A705EC: so a skill gives back its cost, which could not be paid.
+    let (mut b, id) = with_ten();
+    let own = b.character(id).skill.as_ref().unwrap().config.cost;
+    b.unit_mut(id).sp.max = 99;
+    let stop = flagged("stop", Flag::SpModifyStopped);
+    b.add_buff(id, None, stop).unwrap();
+    b.refund_skill(id);
+    assert_eq!(b.unit(id).sp.value(), Fp::from(10 + own));
     // What is no modifier only asks for the first one (27C6484, 27C684C).
     for (flag, points) in [(recover, 0), (modify, 1)] {
         let (mut b, id) = with_ten();
