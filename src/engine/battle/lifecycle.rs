@@ -1,164 +1,153 @@
+//! The one way in which a unit leaves (chapter 14 of P5_BATTLE_FRAMEWORK.md).
 use super::BattleController;
+use super::modifier::HpSwitches;
 use crate::engine::context::Layer;
-use crate::engine::{BattleEvent, BuffEvent, EnemyState, InstanceId, ObjectPtr};
-use crate::entity::{Character, Unit};
-use crate::trace::Event;
+use crate::engine::{BattleEvent, BuffEvent, Fp, InstanceId, ObjectPtr, UnitEvent};
+use crate::entity::BattleSide;
+use crate::math::EPS;
 
-#[derive(Clone, Copy)]
-pub(super) enum Reason {
+/// Entity.FinishReason (cs 490796), by number. NONE is no reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reason {
     ReachExit = 1,
-    Death = 2,
-    Withdraw = 4,
+    HpZero,
+    Falldown,
+    Withdraw,
+    DeadlikeWithdraw,
+    SilentWithdraw,
+    Other,
+    HpZeroWithNoSource,
+    Replaced,
+    RespawnSelf,
+    MoveLikeRespawnSelf,
+    MoveLikeRespawnExternal,
+}
+
+struct Row {
+    reason: Reason,
+    /// IfReasonIsDeath 27C043C.
+    death: bool,
+    /// See 26E6CF4.
+    card: bool,
+    /// What each of its buffs hears, one after another (275D5B0). OwnerKilledByMainTarget needs a killer.
+    events: &'static [BuffEvent],
+}
+
+macro_rules! reasons {
+    ($($reason:ident $death:literal $card:literal [$($event:ident)*];)+) => {
+        static REASONS: [Row; 12] = [$(Row {
+            reason: Reason::$reason,
+            death: $death,
+            card: $card,
+            events: &[$(BuffEvent::$event),*],
+        },)+];
+    };
+}
+
+reasons! {
+    ReachExit false true [OwnerReachExit OwnerFinish];
+    HpZero true true [OwnerKilled OwnerKilledByMainTarget OwnerFinish];
+    Falldown true true [OwnerKilled OwnerKilledByMainTarget OwnerFinish];
+    Withdraw false true [OwnerFinish];
+    DeadlikeWithdraw true true [OwnerKilled OwnerKilledByMainTarget OwnerFinish];
+    SilentWithdraw false true [OwnerFinish];
+    Other false true [OwnerFinish];
+    HpZeroWithNoSource true true [OwnerKilled OwnerFinish];
+    Replaced false true [OwnerFinish];
+    RespawnSelf false false [OwnerFinish];
+    MoveLikeRespawnSelf false false [OwnerFinish];
+    MoveLikeRespawnExternal false true [OwnerFinish];
+}
+
+impl Reason {
+    fn row(self) -> &'static Row {
+        let row = REASONS.iter().find(|row| row.reason == self);
+        row.expect("the table has all of them")
+    }
+    pub fn is_death(self) -> bool {
+        self.row().death
+    }
+    /// Whether the card of an operator comes back.
+    pub fn returns_card(self) -> bool {
+        self.row().card
+    }
+    pub fn events(self) -> &'static [BuffEvent] {
+        self.row().events
+    }
+    /// IfReasonIsHpZero 27C48B4.
+    pub fn is_hp_zero(self) -> bool {
+        matches!(self, Reason::HpZero | Reason::HpZeroWithNoSource)
+    }
 }
 
 impl BattleController {
-    pub(super) fn finish_me(&mut self, id: InstanceId, reason: Reason) {
-        self.finish_by(id, reason, None);
+    /// Entity.unfinished 27B03E8.
+    pub(crate) fn unfinished(&self, id: InstanceId) -> bool {
+        self.any_unit(id)
+            .is_some_and(|unit| unit.finish_reason.is_none())
     }
 
-    /// [`Self::finish_me`] for a unit that `killer` has killed, if it is still an object.
-    pub(super) fn finish_by(&mut self, id: InstanceId, reason: Reason, killer: Option<InstanceId>) {
-        if self.is_enemy(id) {
-            self.finish_enemy(id, reason, killer);
-        } else {
-            self.finish_character(id, reason, killer);
+    /// What a class does before it happens again for one that leaves already, of which the first reason holds.
+    /// Whoever is on top of the sources of the context has killed it.
+    pub(crate) fn common_finish_me(&mut self, id: InstanceId, reason: Reason) {
+        if !self.unfinished(id) {
+            return;
         }
+        self.unit_mut(id).finish_reason = Some(reason);
+        self.stop_state(id);
+        self.on_finish(id, reason);
         self.destroy_entity(id, reason);
     }
 
-    fn finish_enemy(&mut self, id: InstanceId, reason: Reason, killer: Option<InstanceId>) {
-        let uid = self.instance_uid(id);
-        match reason {
-            Reason::Death => {
-                let (x, y) = self.enemy(id).map_position();
-                let counts = self.running_game().counts();
-                self.record(Event::Death {
-                    uid,
-                    position: (x.to_bits(), y.to_bits()),
-                    counts,
-                });
-                self.interrupt(id);
-                let [dead, finished] = self.enemy_mut(id).die();
-                self.change_state(id, dead);
-                self.release(id);
-                self.record(Event::Die { uid });
-                self.change_state(id, finished);
-                self.leave(id, reason, killer);
-            }
-            Reason::ReachExit => {
-                self.interrupt(id);
-                let (stage, enemy, _) = self.stage_and_enemy(id);
-                let exit = enemy.exit(stage);
-                self.change_state(id, exit);
-                self.leave(id, reason, None);
-                self.release(id);
-                let enemy = self.enemy(id);
-                let (x, y) = enemy.map_position();
-                // OnEnemyReachExit 2D930A4.
-                self.modify_life_point(Some(id), -enemy.life_reduction);
-                // 26E7B90.
-                self.emit(BattleEvent::EnemyReachedExit, id, Layer::default());
-                let g = self.running_game();
-                let event = Event::Finish {
-                    uid,
-                    position: (x.to_bits(), y.to_bits()),
-                    counts: g.counts(),
-                    life: g.life_point(),
-                };
-                self.record(event);
-            }
-            Reason::Withdraw => unreachable!("only characters withdraw"),
+    pub(crate) fn common_reach_exit(&mut self, id: InstanceId, _: bool) {
+        self.finish_me(id, Reason::ReachExit);
+    }
+
+    /// Entity.Suicide 27B9380. Only CheckEntitySuicide reads m_isSuicide.
+    pub(crate) fn suicide(&mut self, id: InstanceId, no_source: bool) {
+        if self.alive(id) {
+            let force = true;
+            let switches = HpSwitches { force, no_source };
+            self.set_hp(id, Fp::from(0), switches, &mut |_, _| {});
         }
     }
 
-    fn finish_character(&mut self, id: InstanceId, reason: Reason, killer: Option<InstanceId>) {
-        let uid = self.instance_uid(id);
-        self.record(Event::CharFinish {
-            uid,
-            reason: reason as i32,
-            hp: self.unit(id).hp.raw_value(),
-        });
-        // OnOwnerDying 275DE8C, before the state machine leaves for DEAD (2B64B54-C8): a mode that
-        // goes back here drops its cast. A withdrawal has done this with its refund.
-        if let Reason::Death = reason {
-            self.raise(BuffEvent::OwnerDying, id, Layer::default());
+    /// BObject.SetDisappeared 273BBA8.
+    pub(crate) fn set_disappeared(&mut self, id: InstanceId, on: bool) {
+        if self.instance_uid(id) == 0 || self.unit(id).disappeared == on {
+            return;
         }
-        self.interrupt(id);
-        let c = self.character(id);
-        let (card, from) = (c.card, c.state());
-        if from == Character::SKILL {
-            self.stop_skill(id);
-        }
-        // The skill leaves after the state machine has stopped (2A511D4), before the buffs do.
-        match reason {
-            Reason::Death => {
-                self.change_state(id, (from, Character::DEAD));
-                self.release_all(id);
-                self.record(Event::Die { uid });
-                self.change_state(id, (Character::DEAD, Unit::FINISHED));
-                self.finish_skill(id);
-                self.leave(id, reason, killer);
-            }
-            Reason::Withdraw => {
-                self.change_state(id, (from, Unit::FINISHED));
-                self.finish_skill(id);
-                self.leave(id, reason, None);
-                self.release_all(id);
-            }
-            Reason::ReachExit => unreachable!("only enemies reach the exit"),
-        }
-        self.return_card(card);
-    }
-
-    /// Every state change passes here; `to` = -1 once finished. The state entered replaces the
-    /// attack clip by one without events, which loading checks (`FighterData::check_replacements`).
-    /// ATTACK plays nothing before its cast, and SKILL nothing at all (2B74160), so there the clip of
-    /// a cast that plays no end animation goes on.
-    pub(super) fn change_state(&mut self, id: InstanceId, (from, to): (i32, i32)) {
-        if self.is_enemy(id) {
-            const UNBALANCE: i32 = EnemyState::Unbalance as i32;
-            match (from, to) {
-                // UnbalanceState.OnExit 2B97BEC, whatever comes next.
-                (UNBALANCE, _) => {
-                    self.unbalance(id, false);
-                    self.raise(BuffEvent::BeforeExitUnbalancedState, id, Layer::default());
-                    let registered = &mut self.object_manager.physic_objects;
-                    registered.retain(|&other| other != id);
-                }
-                (_, UNBALANCE) => self.object_manager.physic_objects.push(id),
-                _ => {}
-            }
-        }
-        if self.is_enemy(id) || to != Character::SKILL {
-            self.unit_mut(id).playing = None;
-        }
-        // Only the front has the clip of either, which loading checks. DEAD turns to it in any case
-        // (2B72194).
-        if !self.is_enemy(id) {
-            let (c, mut tweens) = self.character_and_tweens(id);
-            c.stopped = to == Unit::FINISHED;
-            match to {
-                Character::STUN => c.show_front(&mut tweens),
-                Character::DEAD => c.face_front(&mut tweens),
-                _ => {}
-            }
-        }
-        let uid = self.instance_uid(id);
-        let event = if self.is_enemy(id) {
-            Event::enemy_state(uid, from, to)
-        } else {
-            Some(Event::CharState { uid, from, to })
+        // Entity.OnBeforeDisappearChanged 27C0630.
+        self.emit(UnitEvent::BeforeAppearOrDisappear, id, Layer::default());
+        let event = match on {
+            true => BuffEvent::BeforeDisappear,
+            false => BuffEvent::BeforeAppear,
         };
-        if let Some(event) = event {
-            self.record(event);
-        }
+        self.raise(event, id, Layer::default());
+        self.unit_mut(id).disappeared = on;
+        self.disappear_changed(id, on);
     }
 
-    // DestroyEntity 2D8DFFC–2D8E034; Enemy.OnReset 2B87378 sets the delay.
+    pub(crate) fn common_disappear_changed(&mut self, id: InstanceId, _: bool) {
+        self.emit(UnitEvent::AppearOrDisappear, id, Layer::default());
+    }
+
+    /// Unit.SwitchSide 2BCF81C.
+    pub(crate) fn switch_side(&mut self, id: InstanceId, side: BattleSide) {
+        self.unregister_unit(id);
+        // Entity.SwitchSide 27BAF30.
+        self.unit_mut(id).side = side;
+        self.emit(UnitEvent::SideSwitch, id, Layer::default());
+        self.emit(BattleEvent::UnitSwitchSide, id, Layer::default());
+        self.register_unit(id);
+    }
+
+    /// DestroyEntity 2D8DF58 and BObject.DestroyMe 273C110.
     fn destroy_entity(&mut self, id: InstanceId, reason: Reason) {
-        match reason {
-            Reason::Death | Reason::ReachExit => (),
-            Reason::Withdraw => return self.recycle_unit(id),
+        let exit = reason == Reason::ReachExit;
+        let delay = self.recycle_delay(id);
+        if !self.mode.recycles_later(reason.is_death(), exit) || delay <= EPS {
+            return self.recycle_unit(id);
         }
         let allocation = ObjectPtr::new(self, id);
         let pool = self.running_game().pool_host;
@@ -169,7 +158,7 @@ impl BattleController {
                     battle.recycle_unit(id);
                 }
             },
-            1.0,
+            delay,
         );
     }
 }

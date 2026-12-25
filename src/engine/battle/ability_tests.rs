@@ -3,7 +3,7 @@ use super::side_tests::{DATA, advance_until, events, find, mixed, start, targets
 use super::*;
 use crate::engine::{Attribute, EnemyState, InstanceId, Operation as Op, TickEvent};
 use crate::entity::{
-    AbilityId, Action, Attack, Base, BattleSide, Content, DamageType, Hit, ModeEntry, Preference,
+    AbilityId, Attack, Base, BattleSide, Character, Content, DamageType, Hit, ModeEntry, Preference,
 };
 use crate::stage::{GridPosition, Input, Member, Operation};
 
@@ -239,7 +239,7 @@ fn a_stunned_operator_that_loses_its_target_goes_idle_and_leaves_its_trigger_alo
     let target = targets(&battle, uid).pop().unwrap();
     let is_target = |&id: &InstanceId| battle.instance_uid(id) == target;
     let target = battle.enemies().map(|(id, _)| id).find(is_target).unwrap();
-    battle.finish_me(target, Reason::Death);
+    battle.finish_me(target, Reason::HpZero);
     advance_until(&mut battle, |b| !b.unit(id).abilities[0].listening);
     let lost = battle.fixed_frame_cnt() + 1;
     // The spell of the next P7 finds no target. The flag is set after the state poll of that tick
@@ -344,7 +344,7 @@ fn a_switch_shows_the_front_of_an_operator_that_last_looked_sideways() {
     assert!(!back(&battle) && battle.unit(id).left == left);
 
     // IDLE turns it back up.
-    advance_until(&mut battle, |b| b.character(id).action == Action::Idle);
+    advance_until(&mut battle, |b| b.character(id).state() == Character::IDLE);
     assert!(back(&battle));
 }
 
@@ -384,15 +384,15 @@ fn an_operator_goes_idle_the_way_it_was_deployed_unless_it_blocks() {
     let first = held.character(id).blocked[0];
     assert!(held.switch_mode(id, 2).unwrap());
     held.on_tick(|_, _| {});
-    assert!(held.character(id).action == Action::Idle && !held.unit(id).left);
+    assert!(held.character(id).state() == Character::IDLE && !held.unit(id).left);
     assert_eq!(held.character(id).blocked[0], first);
 
     // Once its cast ends with nothing left to hold it turns back.
     for enemy in battle.character(id).blocked.clone() {
-        battle.finish_me(enemy, Reason::Death);
+        battle.finish_me(enemy, Reason::HpZero);
     }
     assert!(!battle.unit(id).left);
-    advance_until(&mut battle, |b| b.character(id).action == Action::Idle);
+    advance_until(&mut battle, |b| b.character(id).state() == Character::IDLE);
     assert!(battle.character(id).blocked.is_empty() && battle.unit(id).left);
     // Without force (2B67C78), so the right still shows.
     assert!(!battle.unit(id).pose().left);
@@ -500,8 +500,7 @@ fn an_enemy_does_not_turn_in_the_last_quarter_tile_before_its_target() {
         advance_until(&mut battle, |b| b.fixed_frame_cnt() == from);
         let id = find(&battle, SLIME).unwrap();
         assert!((battle.enemy(id).map_position().0 - x).abs() < 1e-4 && battle.unit(id).left);
-        let (unit, mut tweens) = battle.unit_and_tweens(id);
-        unit.face((1., 0.), false, &mut tweens);
+        battle.face_to(id, (1., 0.), false, false);
         advance_until(&mut battle, |b| b.unit(id).left);
         battle.enemy(id).map_position().0
     };
@@ -516,10 +515,9 @@ fn an_operator_turns_left_or_right_as_the_direction_to_its_target_says() {
     advance_until(&mut battle, |b| b.operators().next().is_some());
     let (id, _) = battle.operators().next().unwrap();
     let mut left_after = |to| {
-        let (c, mut tweens) = battle.character_and_tweens(id);
-        c.unit.left = false;
-        c.face(to, false, &mut tweens);
-        c.unit.left
+        battle.unit_mut(id).left = false;
+        battle.face_to(id, to, false, false);
+        battle.unit(id).left
     };
     // More sideways than not, it turns however near the target is (MapUtil.ParseDirection 2BFEB54).
     assert!(left_after((-0.15, 0.14)));
@@ -538,7 +536,7 @@ fn a_unit_with_no_more_than_the_tolerance_left_is_no_target() {
     // Entity.alive asks for GT (27AEF5C, 99E95BC); a hit leaves 42,950 (27BDA70).
     for (left, alive) in [(42_950, false), (42_951, true)] {
         battle.unit_mut(id).hp = Fp::from_raw(left);
-        assert_eq!(battle.valid_target(id), alive);
+        assert_eq!(battle.alive(id), alive);
     }
 }
 
@@ -582,9 +580,9 @@ fn a_shooter_that_lies_dead_is_still_an_object() {
             events(b).any(|e| matches!(e, Event::Launch { .. }))
         });
         b.unit_mut(id).hp = Fp::from(0);
-        b.finish_me(id, Reason::Death);
+        b.finish_me(id, Reason::HpZero);
         run_for(&mut b, 20);
-        assert_eq!((b.instance_uid(id), b.on_field(id)), (uid, false));
+        assert_eq!((b.instance_uid(id), b.alive_or_reborn(id)), (uid, false));
         let hits = events(&b).filter_map(|e| match *e {
             Event::Damage { source, amount, .. } => Some((source, amount)),
             _ => None,

@@ -60,6 +60,12 @@ pub trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
         Routine::new(|_| Step::Done)
     }
 
+    /// DestroyEntity (0x2D8DF58): whether a unit that has left stays an object for as long as its own delay
+    /// says, by whether its end is a `death` or it has reached its `exit`. Any other one is recycled at once.
+    fn recycles_later(&self, death: bool, exit: bool) -> bool {
+        death || exit
+    }
+
     /// GameNotFinishCondition (0x2A35EC8): what else keeps the battle from being won once no enemy
     /// is left.
     fn game_not_finish_condition(&self, _battle: &BattleController) -> bool {

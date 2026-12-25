@@ -131,7 +131,7 @@ impl ActionNode for ClearAllBuffs {
         snapshot: &mut Snapshot,
     ) -> bool {
         let target = battle.action_target(snapshot, self.target);
-        let Some(target) = target.filter(|&id| battle.valid_target(id)) else {
+        let Some(target) = target.filter(|&id| battle.alive(id)) else {
             return false;
         };
         if self.kept.is_empty() {
@@ -240,7 +240,6 @@ fn new_buff(
                 ActionTargetType::Target => site.event.row().aims == Aims::Owner,
                 _ => false,
             },
-        early: false,
     };
     // One that creates itself is known from here on.
     if !site.names.contains(&(next, to)) {

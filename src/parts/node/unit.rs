@@ -1,9 +1,10 @@
 //! Nodes that act on a unit, its skill or its abilities.
-use super::{ABILITY, MODE, Site, require, target, wants};
+use super::{ABILITY, MODE, Site, one_of, require, target, wants};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Layer, Snapshot};
-use crate::engine::{BattleController, BattleEvent};
-use crate::read::Rule::{Abilities, Enemies, Skills};
+use crate::engine::{BattleController, BattleEvent, Reason};
+use crate::entity::BattleSide;
+use crate::read::Rule::{Abilities, Cards, Data, Enemies, Skills};
 use crate::read::{Object, Result, Unused};
 
 /// The entry that Knockback reads (327A4BC).
@@ -132,7 +133,7 @@ impl ActionNode for SwitchMode {
         if let Some(mode) = mode.filter(|&mode| battle.unit(target).other_mode(mode).is_some()) {
             battle.change_mode(target, mode);
             // One that leaves has no state any more (2BCEEB4).
-            if self.restart && battle.on_field(target) {
+            if self.restart && battle.alive_or_reborn(target) {
                 battle.restart_state(target);
             }
         }
@@ -400,5 +401,190 @@ impl ActionNode for SpShowBuff {
         snapshot: &mut Snapshot,
     ) -> bool {
         battle.action_target(snapshot, self.target).is_some()
+    }
+}
+
+/// How an InstantKill ends a unit.
+#[derive(Debug)]
+enum End {
+    /// `_noReason`: FinishWithNoReason 27B94BC.
+    Other,
+    /// `_markReachExit`, with `_switchState`.
+    Exit(bool),
+    /// With `_noSource`.
+    Suicide(bool),
+}
+
+/// InstantKill 322B0C8.
+#[derive(Debug)]
+struct InstantKill {
+    /// None is the source of the list (`_killSource`).
+    target: Option<ActionTargetType>,
+    end: End,
+}
+
+pub(in crate::parts) fn instant_kill(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    // Only a token is a rally point.
+    let rule = "require false before T11";
+    if let Ok(rally) = node.get("_withdrawIfRallyPoint") {
+        rally.check(rally.value == false, Cards(rule));
+    }
+    node.ignore(Unused::Native, &["_resultIfInRallyPointMode"]);
+    let target = if node.bool("_killSource")? {
+        node.ignore(Unused::Native, &["_targetType"]);
+        None
+    } else {
+        Some(target(node, "_targetType")?)
+    };
+    let suicide = ["_noSource", "_skipReborn"];
+    let end = if node.bool("_noReason")? {
+        node.ignore(Unused::Native, &["_markReachExit", "_switchState"]);
+        node.ignore(Unused::Native, &suicide);
+        End::Other
+    } else if node.bool("_markReachExit")? {
+        node.ignore(Unused::Native, &suicide);
+        End::Exit(node.bool("_switchState")?)
+    } else {
+        node.ignore(Unused::Native, &["_switchState"]);
+        let [no_source, skips] = suicide;
+        let skips = node.get(skips)?;
+        skips.check(!skips.bool()?, Abilities("require false before T10"));
+        End::Suicide(node.bool(no_source)?)
+    };
+    Ok(Box::new(InstantKill { target, end }))
+}
+
+impl ActionNode for InstantKill {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// Its result is whether the unit is still alive (322B360).
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let target = match self.target {
+            Some(target) => battle.action_target(snapshot, target),
+            None => snapshot.source,
+        };
+        let Some(id) = target else {
+            return false;
+        };
+        match self.end {
+            End::Other => battle.finish_me(id, Reason::Other),
+            End::Exit(switches) => battle.reach_exit(id, switches),
+            End::Suicide(no_source) => battle.suicide(id, no_source),
+        }
+        battle.alive(id)
+    }
+}
+
+/// SetDisappear 334D858.
+#[derive(Debug)]
+struct SetDisappear {
+    target: ActionTargetType,
+    on: bool,
+}
+
+pub(in crate::parts) fn set_disappear(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let (target, on) = (target(node, "_targetType"), node.bool("_isDisappear"));
+    Ok(Box::new(SetDisappear {
+        target: target?,
+        on: on?,
+    }))
+}
+
+impl ActionNode for SetDisappear {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// Only an enemy does (334D930).
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let target = battle.action_target(snapshot, self.target);
+        let Some(id) = target.filter(|&id| battle.is_enemy(id)) else {
+            return false;
+        };
+        battle.set_disappeared(id, self.on);
+        true
+    }
+}
+
+/// The entry that SwitchSide reads (334B27C).
+const SIDE: &str = "value";
+/// Of SideType (cs 1022279), those that a unit can be on.
+const SIDES: [(&str, BattleSide); 3] = [
+    ("ALLY", BattleSide::Ally),
+    ("ENEMY", BattleSide::Enemy),
+    ("NEUTRAL", BattleSide::Neutral),
+];
+
+/// SwitchSide 334B168.
+#[derive(Debug)]
+struct SwitchSide {
+    target: ActionTargetType,
+    side: BattleSide,
+}
+
+pub(in crate::parts) fn switch_side(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let target = target(node, "_targetType");
+    let side = one_of(node, "_sideType", &SIDES, Data("require one side"));
+    let rule = "require false before T13";
+    for name in ["_alwaysShowEnemyHp", "_markEnemyKilled"] {
+        if let Ok(field) = node.get(name) {
+            field.check(field.value == false, Enemies(rule));
+        }
+    }
+    let written = site.board.int(SIDE);
+    if written.is_some_and(|written| BattleSide::from_mask(written).is_none()) {
+        return Err(node.reject(
+            "_sideType",
+            Data("require an entry `value` that is one side"),
+        ));
+    }
+    Ok(Box::new(SwitchSide {
+        target: target?,
+        side: side?,
+    }))
+}
+
+impl ActionNode for SwitchSide {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// It never fails.
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        if let Some(id) = battle.action_target(snapshot, self.target) {
+            let written = battle.board(board).int(SIDE);
+            let side = written.and_then(BattleSide::from_mask);
+            battle.switch_side(id, side.unwrap_or(self.side));
+        }
+        true
     }
 }

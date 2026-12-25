@@ -29,7 +29,7 @@ fn admitted_keys_and_first_failures_match_the_census() {
     assert_eq!(
         failures,
         [
-            317, 7, 7, 3, 0, 145, 0, 4, 40, 9, 135, 3, 17, 41, 11, 0, 1, 189, 1187, 0, 0, 0
+            278, 7, 7, 3, 0, 148, 0, 4, 42, 9, 3, 17, 54, 11, 0, 1, 233, 1293, 0, 0, 6
         ]
     );
 }
@@ -97,14 +97,14 @@ fn rejected(data: &PrefabData, dir: &Path, key: &str, column: &str, expected: us
 }
 
 const SCRIPTS: usize = 1;
-const ANIMATOR: usize = 14;
-const HOLDER: usize = 16;
-const BELOW: usize = 17;
-const CLASSES: usize = 19;
-const SIGNATURE: usize = 18;
-const BODY: usize = 22;
+const ANIMATOR: usize = 13;
+const HOLDER: usize = 15;
+const BELOW: usize = 16;
+const CLASSES: usize = 18;
+const SIGNATURE: usize = 17;
+const BODY: usize = 21;
 const DELAY: usize = 6;
-const MOUNT: usize = 15;
+const MOUNT: usize = 14;
 
 fn enemy_field(name: &str) -> usize {
     let schema: Value =
@@ -141,7 +141,7 @@ fn unsupported_side_fails_rule_20() {
     let mut record = saber();
     for side in [0, 2] {
         record[2][2][index] = json!(side);
-        rejects_edit(&record, "_sideTypeIndex", 20);
+        rejects_edit(&record, "_sideTypeIndex", 19);
     }
 }
 
@@ -165,7 +165,7 @@ fn special_block_configuration_fails_rule_21() {
     ] {
         let mut record = saber();
         record[2][2][enemy_field(field)] = value;
-        rejects_edit(&record, field, 21);
+        rejects_edit(&record, field, 20);
     }
 }
 
@@ -243,9 +243,8 @@ fn birth_and_link_edits_report_exact_rules() {
         ("/2/2/44", json!(1), "idleWhenBorn", 8),
         ("/2/2/45", json!(1), "canNotExit", 9),
         ("/2/2/30", json!(1), "useSpecificReachExitAnim", 10),
-        ("/2/2/29", json!(1), "useSpecificDeadAnim", 11),
-        ("/2/2/48", json!(1), "alwaysCheckCurrentPoint", 12),
-        ("/2/2/34", json!(1), "useSpineLikeHeightUpdate", 13),
+        ("/2/2/48", json!(1), "alwaysCheckCurrentPoint", 11),
+        ("/2/2/34", json!(1), "useSpineLikeHeightUpdate", 12),
         ("/13/2/3/0", json!("40000000"), "belowHolder", BELOW),
     ] {
         let mut record = saber();

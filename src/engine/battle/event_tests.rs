@@ -2,6 +2,7 @@
 use super::ability_tests::{MAIN_01_01, SPOT, captured_battle, load};
 use super::buff_tests::{buff, run_for, struck, stunning};
 use super::lifecycle::Reason;
+use super::lifecycle_tests::finish;
 use super::node_tests::{
     Act, clear_all, cost, create, damage_scale, evade, finish_buff, give, named, new, with,
 };
@@ -194,8 +195,8 @@ fn a_leaving_unit_tells_each_buff_everything_at_its_turn() {
         let mut b = base.clone();
         costs(&mut b, |b| b.raise_finish(croissant, reason, killer))
     };
-    assert_eq!(told(Reason::Death, Some(rangers)), [1, 2, 4, 10, 20, 40]);
-    assert_eq!(told(Reason::Death, None), [1, 4, 10, 40]);
+    assert_eq!(told(Reason::HpZero, Some(rangers)), [1, 2, 4, 10, 20, 40]);
+    assert_eq!(told(Reason::HpZero, None), [1, 4, 10, 40]);
     assert_eq!(told(Reason::ReachExit, None), [3, 4, 30, 40]);
     assert_eq!(told(Reason::Withdraw, None), [4, 40]);
     assert_eq!(costs(&mut base, |b| hit(b, croissant)), [50]);
@@ -307,7 +308,7 @@ fn a_panic_leaves_no_depth_behind() {
 }
 
 /// Entity.OnFinish pushes the killer as the main target, a plain reference. A source with a UID is gone
-/// with its object, and what a node still holds of a unit stays until the outermost layer ends.
+/// with its object, and what a node still holds of a unit stays until the frame ends.
 #[test]
 fn a_unit_that_is_recycled_within_a_layer_stays_for_plain_references() {
     let (mut b, _, rangers) = neighbours();
@@ -336,9 +337,10 @@ fn a_unit_that_is_recycled_within_a_layer_stays_for_plain_references() {
                 (snapshot.source, snapshot.main_target),
                 (None, Some(rangers))
             );
-            assert!(b.any_unit(rangers).is_some());
         },
     );
+    assert!(b.any_unit(rangers).is_some());
+    b.on_tick(|_, _| {});
     assert!(b.any_unit(rangers).is_none());
 }
 
@@ -493,12 +495,12 @@ fn a_unit_leaves_through_the_buffs_and_the_pools() {
     let gone = |reason, killer| {
         let mut b = base.clone();
         // Those of its talents finish as well.
-        let mut told = costs(&mut b, |b| b.finish_by(croissant, reason, killer));
+        let mut told = costs(&mut b, |b| finish(b, croissant, reason, killer));
         told.dedup();
         told
     };
     assert_eq!(
-        gone(Reason::Death, Some(rangers)),
+        gone(Reason::HpZero, Some(rangers)),
         [1, 12, 3, 14, 4, 14, 15, 106]
     );
     assert_eq!(gone(Reason::Withdraw, None), [3, 14, 4, 14, 15, 106]);
@@ -519,6 +521,7 @@ fn a_birth_is_heard_of_around_the_common_abilities_and_before_the_trait() {
     let mut run = load("main_00-01", &[(SPOT, 60, (2, 6), 1)]);
     let talent = ActiveTalent {
         mode: None,
+        dummy: true,
         passives: vec![pays("talent", &heard(10))],
         aura: None,
     };

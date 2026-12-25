@@ -1222,11 +1222,7 @@ fn an_undecoded_animation_is_rejected_by_field() {
         let error = edit(class, name, value).unwrap();
         assert!(error.contains(&format!("{DEMON}.{reason}")), "{error}");
     }
-    for name in [
-        "_dontSetEnemyFaceByCursorWhenBorn",
-        "_useMoveDirAsFaceDir",
-        "_isFixedRotation",
-    ] {
+    for name in ["_dontSetEnemyFaceByCursorWhenBorn", "_useMoveDirAsFaceDir"] {
         let error = edit(enemy, name, json!(1)).unwrap();
         assert!(
             error.contains(&format!("{DEMON}.{name}: require 0")),

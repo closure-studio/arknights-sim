@@ -668,7 +668,7 @@ fn a_late_attack_keeps_its_living_target_and_chooses_again_without_it() {
     assert_eq!(cast(hidden.clone()).0, [chosen[0]]);
     // It is dead.
     let mut dead = base.clone();
-    dead.finish_me(decoy, Reason::Death);
+    dead.finish_me(decoy, Reason::HpZero);
     assert_eq!(cast(dead.clone()), (vec![chosen[1]], end));
     // With no one else the cast is lost (2694854-68, 269675C), and the next can follow at once.
     dead.add_buff(enemy, None, flagged("hidden", Flag::Invincible))
@@ -776,7 +776,7 @@ fn of_two_enemies_in_one_step_of_distance_the_older_comes_first() {
             let source = searcher.allocate(PlayerSide::Default, None);
             let mut unit = searcher.enemy(decoy).clone();
             unit.unit.side = BattleSide::Neutral;
-            searcher.born_enemy(source, unit);
+            searcher.born(source, |b, id| b.place_enemy(id, unit));
             nearer.push(one(&searcher, source, &circle(100.)).unwrap());
         }
     }
@@ -825,8 +825,12 @@ fn battle_side_is_independent_and_never_inherited() {
 
     // A side change leaves implementation type, player side and UID alone.
     let uid = battle.instance_uid(decoy);
-    battle.unit_mut(decoy).side = BattleSide::Ally;
-    battle.unit_mut(operator).side = BattleSide::Neutral;
+    // 2BCF8AC-D4.
+    for (id, side) in [(decoy, BattleSide::Ally), (operator, BattleSide::Neutral)] {
+        battle.unregister_unit(id);
+        battle.unit_mut(id).side = side;
+        battle.register_unit(id);
+    }
     assert!(battle.is_enemy(decoy) && !battle.is_enemy(operator));
     assert_eq!(battle.instance_uid(decoy), uid);
     for id in [operator, enemy, decoy] {
@@ -866,7 +870,8 @@ fn battle_side_is_independent_and_never_inherited() {
     // Reusing the recycled object sets both facts anew.
     let panel = battle.unit(respawned).attributes.raw;
     assert_eq!(battle.allocate(PlayerSide::SideA, Some(decoy)), decoy);
-    let unit = battle.new_unit(decoy, panel, BattleSide::Enemy, None);
+    let class = battle.unit(respawned).class.clone();
+    let unit = battle.new_unit(decoy, class, panel, BattleSide::Enemy, None);
     assert_eq!(
         (unit.player_side, unit.side),
         (PlayerSide::SideA, BattleSide::Enemy)

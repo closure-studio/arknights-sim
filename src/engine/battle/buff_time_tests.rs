@@ -272,6 +272,7 @@ fn a_buff_of_a_talent_starts_in_the_first_update_of_its_unit() {
         learn(run);
         run.squad[1].talents.push(ActiveTalent {
             mode: None,
+            dummy: true,
             passives,
             aura: None,
         });

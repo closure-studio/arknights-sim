@@ -133,6 +133,7 @@ impl BattleController {
             }
             self.run_step(step, dt, &mut callback);
         }
+        self.empty_slots();
         self.phase = None;
     }
 

@@ -1,6 +1,6 @@
 use super::{BattleController, Game, GameResult, PlayerSide, SchedulerCounts};
 use crate::engine::{
-    BattleEvent, Enemy, InstanceId, Listener, Routine, Step, UnitTweens, wait_for_fixed_seconds,
+    BattleEvent, Enemy, InstanceId, Listener, Routine, Step, wait_for_fixed_seconds,
     wait_while_fixed,
 };
 use crate::sort::legacy_sort;
@@ -304,30 +304,30 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
     battle.running_game().scheduler.spawned_enemies_cnt += 1;
     let id = battle.allocate(PlayerSide::Default, None);
     let spec = &battle.running_game().run.enemies[template];
-    let (panel, side, combat) = (spec.panel, spec.side, spec.combat.clone());
-    let unit = battle.new_unit(id, panel, side, combat);
-    let BattleController { game, tweens, .. } = &mut *battle;
-    let game = game
-        .as_mut()
-        .expect("game routines run only after start_game");
+    let (class, combat) = (Arc::clone(&spec.class), spec.combat.clone());
+    let (panel, side) = (spec.panel, spec.side);
+    let mut unit = battle.new_unit(id, class, panel, side, combat);
+    let game = battle.running_game();
     // SB11: the scheduler runs before the pool, so this frame's recycles are not available yet.
-    let pooled = game.take_recycled(template);
+    let pooled = game.pooled[template].pop();
+    unit.hp = pooled.unwrap_or(unit.hp);
     let enemy = Enemy::spawn(
         &game.run,
         template,
         route_index,
         &mut game.map_random,
-        pooled,
+        pooled.is_some(),
         unit,
-        &mut UnitTweens {
-            table: tweens,
-            unit: id,
-        },
     );
-    let (x, y) = enemy.map_position();
+    let ((x, y), foot) = (enemy.map_position(), enemy.foot_offset());
     let prefab_key = battle.trace().map(|_| enemy.prefab_key().to_owned());
-    battle.born_enemy(id, enemy);
-    battle.raise_born(id, &[]);
+    battle.place_enemy(id, enemy);
+    battle.init(id, false, None);
+    battle.record(Event::Foot {
+        uid: battle.instance_uid(id),
+        offset: (foot.0.to_bits(), foot.1.to_bits()),
+    });
+    battle.born(id, BattleController::bear_unit);
     let scheduler = &mut battle.running_game().scheduler;
     scheduler.wave_enemies.push(id);
     scheduler.final_enemies.push(id);

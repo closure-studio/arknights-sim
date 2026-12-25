@@ -2,6 +2,7 @@
 use super::buff_tests::{buff, flagged, run_for};
 use super::event_tests::pays;
 use super::flag_tests::masked;
+use super::modifier::HpSwitches;
 use super::node_tests::{act, always_next, area, consume, damage, give, named, new, run_as};
 use super::push_tests::held;
 use super::talent_tests::{keyed, neighbours, passive};
@@ -49,11 +50,19 @@ pub(super) fn does(
     event: BuffEvent,
     act: impl Fn(&mut BattleController, &mut Snapshot) + Send + Sync + 'static,
 ) -> u32 {
+    b.put(id, None, doing(event, act))
+}
+
+/// A buff that does `act` at `event`.
+pub(super) fn doing(
+    event: BuffEvent,
+    act: impl Fn(&mut BattleController, &mut Snapshot) + Send + Sync + 'static,
+) -> AbilityBuff {
     let mut own = passive("does", BuffEvent::BuffStart, vec![]);
     let list = ActionList::new(vec![Box::new(Does(AssertUnwindSafe(act)))]);
     own.edit().template = named(Arc::new([(event, list)].into()));
     own.edit().alone = true;
-    b.put(id, None, own)
+    own
 }
 
 /// Every step that something hears of, in order: the number of a buff event with T for the target, S for
@@ -846,7 +855,7 @@ fn a_modifier_within_another_one_goes_through_on_its_own() {
             inner.flags = Modifier::SKIP_MODIFIER_EVENT;
             assert!(b.apply_modifier(ids[0], &mut inner, false));
             assert_eq!(inner.real_delta, Fp::from(-5));
-            assert!(!b.on_field(ids[0]));
+            assert!(!b.alive_or_reborn(ids[0]));
         }
     });
     b.unit_mut(target).hp = Fp::from(5);
@@ -861,7 +870,7 @@ fn a_modifier_within_another_one_goes_through_on_its_own() {
     let whole = |value: i32| Fp::from(value).raw_value();
     assert_eq!(rows, [(whole(8), whole(-5)), (whole(2), 0)]);
     assert_eq!(outer.real_delta, Fp::from(0));
-    assert!(b.on_field(other));
+    assert!(b.alive_or_reborn(other));
 }
 
 /// 29EC340: a hit first gives its buffs, whatever they change, and reads its target after that. Loading let one
@@ -972,7 +981,7 @@ fn the_state_at_the_end_decides_and_the_first_consumer_stays() {
         let mut hit = eight(&b, None, target);
         hit.set_value(Fp::from(5000));
         b.apply_modifier(target, &mut hit, false);
-        assert_eq!(b.on_field(target), !revives);
+        assert_eq!(b.alive_or_reborn(target), !revives);
         let heard = if revives { vec![] } else { vec![first] };
         assert_eq!(*seen.lock().unwrap(), heard);
     }
@@ -992,7 +1001,7 @@ fn a_write_compares_with_the_tolerance() {
             let (log, name) = (log.clone(), format!("T{}", event as u32));
             does(&mut b, target, event, move |_, _| log.say(name.clone()));
         }
-        b.set_hp(target, hp, None, |_, _| {});
+        b.set_hp(target, hp, HpSwitches::default(), &mut |_, _| {});
         (b.unit(target).hp.raw_value(), log.take())
     };
     assert_eq!(written(Fp::from_raw(42_949)), (0, "T27".into()));

@@ -91,7 +91,7 @@ fn raw(b: &BattleController, id: InstanceId, attribute: Attribute) -> i64 {
 }
 
 /// The buffs of `id` by key.
-fn keys(b: &BattleController, id: InstanceId) -> Vec<&str> {
+pub(super) fn keys(b: &BattleController, id: InstanceId) -> Vec<&str> {
     b.unit(id)
         .buffs
         .iter()
@@ -292,7 +292,7 @@ fn a_unit_that_is_not_alive_takes_no_hp_from_its_maximum() {
     assert!(keys(&b, id).is_empty());
     assert_eq!(b.unit(id).max_hp(), Fp::from(100_000));
     assert_eq!(b.unit(id).hp, Fp::EN5);
-    assert!(!b.valid_target(id) && b.operators().count() == 1);
+    assert!(!b.alive(id) && b.operators().count() == 1);
 }
 
 #[test]
@@ -817,7 +817,7 @@ fn a_buff_goes_with_its_target_and_not_with_its_source() {
     let next = b.character(ids[0]).clone();
     assert_eq!(b.allocate(PlayerSide::Default, Some(ids[1])), ids[1]);
     assert!(!b.remove_buff(lost));
-    b.born_character(ids[1], next);
+    b.born(ids[1], |b, id| b.place_character(id, next));
     assert!(b.remove_buff_by_key(ids[1], "atk"));
     add(&mut b, ids[1], atk());
     assert!(!b.remove_buff(lost));
@@ -921,7 +921,7 @@ fn a_unit_at_the_tolerance_still_has_buffs_and_modes() {
     let (mut b, id) = hurt(&[], 10);
     let held = add(&mut b, id, buff("held", &[]));
     b.unit_mut(id).hp = Fp::EN5;
-    assert!(!b.valid_target(id));
+    assert!(!b.alive(id));
     add(&mut b, id, buff("more", &[(MaxHp, Addition, 100.)]));
     assert!(b.remove_buff(held) && b.remove_buff_by_key(id, "more"));
     assert!(b.switch_mode(id, 1).unwrap());
@@ -1063,7 +1063,7 @@ fn an_undeadable_enemy_keeps_its_place_until_the_flag_is_gone() {
     add(&mut b, id, lasting(1., flagged("keep", Flag::Undeadable)));
     let hit = |b: &mut BattleController| {
         struck(b, None, id, Fp::from(1_000_000), DamageType::Arts);
-        b.valid_target(id)
+        b.alive(id)
     };
     assert!(hit(&mut b) && !deadly(&b));
     run_for(&mut b, 30);
@@ -1400,13 +1400,13 @@ fn a_block_that_begins_or_ends_finishes_the_ended_buffs_of_both() {
     let ends = |b: &BattleController, gone: InstanceId, reason| {
         let mut b = b.clone();
         let from = b.trace().unwrap().len();
-        if let Reason::Death = reason {
+        if let Reason::HpZero = reason {
             b.unit_mut(gone).hp = Fp::from(0);
         }
         b.finish_me(gone, reason);
         paid(&b, from, [spot, slime])
     };
-    assert_eq!(ends(&b, slime, Reason::Death), [1, 0]);
+    assert_eq!(ends(&b, slime, Reason::HpZero), [1, 0]);
     assert_eq!(ends(&b, spot, Reason::Withdraw), [0, 1]);
 }
 

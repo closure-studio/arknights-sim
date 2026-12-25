@@ -1,7 +1,7 @@
 use super::BattleController;
 use super::attack::{Aim, End};
 use crate::engine::{Fp, InstanceId, Modifier, ObjectPtr};
-use crate::entity::{AbilityId, Casting, Character, Replacement, Skill};
+use crate::entity::{AbilityId, Casting, Character, Replacement, Skill, StateMachine};
 use crate::trace::Event;
 
 impl BattleController {
@@ -46,8 +46,9 @@ impl BattleController {
     /// BasicSkill.IsAvailable 2A50878, for an operator that is on the field.
     fn skill_available(&mut self, id: InstanceId) -> bool {
         let unit = self.unit(id);
-        let (stunned, sp) = (unit.stunned(), unit.sp.value());
-        !stunned && self.skill(id).is_some_and(|skill| skill.charged(sp))
+        // ownerNotInAbnormalState 2A4DEF0.
+        let (able, sp) = (unit.can_use_ability(), unit.sp.value());
+        able && self.skill(id).is_some_and(|skill| skill.charged(sp))
     }
 
     /// ReplacementSkill.DoCast 2A70078 and ApplyModification 2A70188: the skill of `id`, if it can be paid for,
@@ -82,7 +83,7 @@ impl BattleController {
     }
 
     /// BasicSkill.Tick 2A56FA8, which ends the update of an operator, in BORN and in STUN too.
-    pub(super) fn tick_skill(&mut self, id: InstanceId) {
+    pub(crate) fn tick_skill(&mut self, id: InstanceId) {
         if self.character(id).skill.is_none() {
             return;
         }
@@ -192,7 +193,7 @@ impl BattleController {
     /// SKILL and ended the attack, but it casts and costs nothing.
     pub(super) fn use_skill(&mut self, id: InstanceId) -> bool {
         // 26DD1C8, 2A53308, 2A53820.
-        if !self.valid_target(id) || !self.skill_available(id) {
+        if !self.alive(id) || !self.skill_available(id) {
             return false;
         }
         let c = self.character(id);
@@ -202,25 +203,41 @@ impl BattleController {
         if !c.unit.ready(ability) {
             return false;
         }
-        let (enters, selector, aimed) = match &skill.cast {
-            &Casting::Buff { enters, .. } => (enters, None, false),
-            Casting::Strike { selector, aimed } => (selector.is_some(), selector.clone(), *aimed),
+        let enters = match &skill.cast {
+            &Casting::Buff { enters, .. } => enters,
+            Casting::Strike { selector, .. } => selector.is_some(),
             Casting::Attack(_) => unreachable!("a replacement casts by itself"),
         };
         if enters {
-            // As the exit of ATTACK does (2B73D54-5C).
-            self.interrupt(id);
-            let change = self.character_mut(id).enter_skill();
-            self.change_state(id, change);
+            self.request_state(id, Character::SKILL);
+            return true;
         }
+        self.cast_skill(id)
+    }
+
+    /// SkillState._DoStartSkill 2B74818, as the operator enters SKILL. A cast that fails ends the state.
+    pub(crate) fn start_skill(&mut self, id: InstanceId) {
+        if !self.cast_skill(id) {
+            self.request_state(id, StateMachine::DEFAULT);
+        }
+    }
+
+    /// CastSkill.DoCast 2A627E8, for a skill that is available. Returns whether it has been cast.
+    fn cast_skill(&mut self, id: InstanceId) -> bool {
+        let c = self.character(id);
+        let skill = c.skill.as_ref().expect("it is available");
+        let ability = skill.ability(&c.unit);
+        let (selector, aimed) = match &skill.cast {
+            Casting::Strike { selector, aimed } => (selector.clone(), *aimed),
+            _ => (None, false),
+        };
         let mut input = None;
         if let Some(selector) = selector.as_ref().filter(|_| aimed) {
             // Its trigger searches now, due or not (2A62A7C, 2B47114).
             input = self.select(id, selector).first().copied();
             if input.is_none() {
-                // DoCast fails (2A62CD4-D44), and SKILL goes back at once (2B747C8-F4, 2B7490C).
-                self.leave_skill(id, End::Lost);
-                return true;
+                // 2A62CD4-D44.
+                return false;
             }
         }
         let cast = if let Some(selector) = selector {
@@ -229,24 +246,22 @@ impl BattleController {
         } else {
             self.cast_directly(id, ability, false, None)
         };
-        // UseSkill returns what DoCast does (2A63104).
-        if !cast {
-            return false;
+        if cast {
+            // It has been cast, whether or not it can be paid for (2A62D64).
+            self.pay(id);
+            self.cast_succeeds(id);
         }
-        // It has been cast, whether or not it can be paid for (2A62D64).
-        self.pay(id);
-        self.cast_succeeds(id);
-        true
+        cast
     }
 
     /// BasicSkill.OnOwnerFinish 2A511D4.
-    pub(super) fn finish_skill(&mut self, id: InstanceId) {
+    pub(crate) fn finish_skill(&mut self, id: InstanceId) {
         self.stop_skill(id);
         self.stop_sp(id, false);
     }
 
     /// Ends the cast, if one still runs. The effect goes on (`_stopAffectOnInterrupt` is 0).
-    pub(super) fn stop_skill(&mut self, id: InstanceId) {
+    pub(crate) fn stop_skill(&mut self, id: InstanceId) {
         if let Some(ability) = self.unit(id).strike {
             self.interrupt_cast(id, ability);
         }
@@ -269,14 +284,5 @@ impl BattleController {
     pub(crate) fn clear_sp(&mut self, id: InstanceId, force: bool) {
         self.change_own_sp(id, -self.unit(id).sp.value(), force);
         self.unit_mut(id).sp.restart();
-    }
-
-    /// SKILL ends with its cast (2B74914).
-    pub(super) fn leave_skill(&mut self, id: InstanceId, reason: End) {
-        if reason != End::Owner && self.character(id).state() == Character::SKILL {
-            let (c, mut tweens) = self.character_and_tweens(id);
-            let change = c.leave_skill(&mut tweens);
-            self.change_state(id, change);
-        }
     }
 }

@@ -1,6 +1,8 @@
 use super::admission::{self, Rejection};
 use super::parameters::{MemberParameters, PartPrefab, PartPrefabs};
+use crate::engine::UnitClass;
 use crate::entity::{BattleSide, BuffData, Capsule};
+use crate::parts::unit::{UNITS, UnitKind};
 use crate::read::Rule::{Abilities, Cards, Data, Enemies};
 use crate::read::{
     self, Broken, Failure, Faults, Field, Fields, Log, Reader, ReferenceError, ReferenceProblem,
@@ -11,8 +13,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Prefab {
+    pub(crate) class: Arc<dyn UnitClass>,
     pub(crate) side: BattleSide,
     pub(crate) volume: i32,
     pub(crate) steering_factor: f32,
@@ -21,6 +24,12 @@ pub(crate) struct Prefab {
     pub(crate) holder: (f32, f32),
     /// The solid collider of a dynamic body. A kinematic body has none here.
     pub(crate) capsule: Option<Capsule>,
+    /// `_useSpecificDeadAnim`: see [`PrefabData::die_time`].
+    pub(crate) specific_dead: bool,
+    /// Whether its body only turns left and right with its graphic (`_bodyDirectionPolicy`).
+    pub(crate) sideways: bool,
+    /// `_isFixedRotation`.
+    pub(crate) fixed: bool,
 }
 
 struct Record<T> {
@@ -334,7 +343,8 @@ impl PrefabData {
     /// Whether a run can deploy the operator `id`, whatever its modes.
     fn check_operator(&self, log: &Log, id: &str) -> Checked<()> {
         let skin = format!("{id}_defaultskin");
-        let known = |fighter: &FighterData| fighter.basic && self.skins.contains_key(&skin);
+        let known =
+            |fighter: &FighterData| fighter.class.is_some() && self.skins.contains_key(&skin);
         if !self.fighters.get(id).is_some_and(known) {
             let rule = "require basic character prefab with normalized birth, refund within the price and default skin";
             return Err(log.refuse(&self.manifest, id, Cards(rule)));
@@ -493,7 +503,7 @@ impl PrefabData {
             text: admission::ADMISSION_RULES[e.rule - 1],
         };
         let rejected = |rejections: &Vec<_>| log.report_all(rejections.iter().map(failure));
-        verdict.as_ref().copied().map_err(rejected)
+        verdict.as_ref().cloned().map_err(rejected)
     }
 }
 
@@ -624,6 +634,16 @@ impl<'a, 'p> Slot<'a, 'p> {
     fn flag(&self, name: &'static str) -> Result<u8> {
         let slot = self.get(name)?;
         u8::try_from(slot.typed("UInt8")?.int()?).map_err(|_| slot.field.shape("UInt8 integer"))
+    }
+
+    /// Enemy.BodyDirectionPolicy (cs 476747): four ways or two.
+    fn body_policy(&self) -> Result<bool> {
+        let policy = self.get("_bodyDirectionPolicy")?;
+        match policy.typed("int")?.int()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(policy.field.shape("body direction policy 0 or 1")),
+        }
     }
 
     // Prefab indices 0/1/2 map to native masks 1/2/4: index 2 is neutral, mask 2 is enemy.
@@ -783,6 +803,7 @@ fn buff_data(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<BuffData> {
 }
 
 pub(super) struct Enemy {
+    pub class: Arc<dyn UnitClass>,
     pub side: BattleSide,
     pub default_block_condition: bool,
     pub ignore_block_mode: u8,
@@ -794,6 +815,8 @@ pub(super) struct Enemy {
     pub cannot_exit: u8,
     pub specific_exit: u8,
     pub specific_dead: u8,
+    pub sideways: bool,
+    pub fixed: u8,
     pub always_check: u8,
     pub spine_height: u8,
     pub height: u32,
@@ -813,9 +836,11 @@ pub(super) struct Rigidbody {
 
 pub(super) enum Kind<'a> {
     Enemy(Enemy),
-    /// `_withdrawCostRecoverRatio`.
-    BasicCharacter(f32),
-
+    BasicCharacter {
+        class: Arc<dyn UnitClass>,
+        /// `_withdrawCostRecoverRatio`.
+        refund: f32,
+    },
     Skeleton(i32, i64),
     MoveController {
         steering: u32,
@@ -888,37 +913,14 @@ struct PrefabObject<'a> {
 impl<'a> PrefabObject<'a> {
     fn kind(&self, ids: &HashMap<i64, usize>) -> Result<Kind<'a>> {
         let d = &self.data;
+        if let Some(unit) = self.unit(ids)? {
+            return Ok(unit);
+        }
         Ok(match self.name {
-            "Torappu.Battle.Character"
-                if d.flag("_useRealBornTimeFromAnim")? == 0
-                    && f32::from_bits(d.bits("m_overrideBornTime")?) <= 0.
-                    && (0. ..=1.)
-                        .contains(&f32::from_bits(d.bits("_withdrawCostRecoverRatio")?))
-                    && d.bits("_maxWithdrawCostRatioOfRawCost")? == 1f32.to_bits() =>
-            {
-                Kind::BasicCharacter(f32::from_bits(d.bits("_withdrawCostRecoverRatio")?))
-            }
             "Spine.Unity.SkeletonAnimation" => {
                 let (file, id) = d.get("skeletonDataAsset")?.pointer()?;
                 Kind::Skeleton(file, id)
             }
-            "Torappu.Battle.Enemy" => Kind::Enemy(Enemy {
-                side: d.side()?,
-                default_block_condition: d.default_block_condition()?,
-                ignore_block_mode: d.flag("_ignoreBlockMode")?,
-                specific_block_mask: d.get("_specificBlockMask")?.typed("int")?.int()?,
-                animator: d.get("_animator")?.target(ids)?,
-                delay: d.bits("_delayToBorn")?,
-                only_delay_on_tile_start: d.flag("_onlyDelayToBornOnTileStart")?,
-                idle_when_born: d.flag("_idleWhenBorn")?,
-                cannot_exit: d.flag("_canNotExit")?,
-                specific_exit: d.flag("_useSpecificReachExitAnim")?,
-                specific_dead: d.flag("_useSpecificDeadAnim")?,
-                always_check: d.flag("_alwaysCheckCurrentPoint")?,
-                spine_height: d.flag("_useSpineLikeHeightUpdate")?,
-                height: d.bits("_height")?,
-                block: d.get("_blockVolume")?.typed("int")?.int()?,
-            }),
             "Torappu.Battle.MoveController" => Kind::MoveController {
                 steering: d.bits("_steeringFactor")?,
                 force: d.bits("_maxSteeringForce")?,
@@ -955,6 +957,55 @@ impl<'a> PrefabObject<'a> {
             },
             _ => Kind::Other,
         })
+    }
+
+    /// A class of units, which [`UNITS`] names.
+    fn unit(&self, ids: &HashMap<i64, usize>) -> Result<Option<Kind<'a>>> {
+        let d = &self.data;
+        let Some(&(_, kind, read)) = UNITS.iter().find(|(name, ..)| *name == self.name) else {
+            return Ok(None);
+        };
+        let class = Faults::read(|f| read(&mut Raw(f, d))).map_err(|broken| {
+            let (field, rule) = &broken[0];
+            shape(
+                d.field.file,
+                format!("{}.{field}", d.field.path),
+                rule.text(),
+            )
+        })?;
+        Ok(Some(match kind {
+            UnitKind::Character
+                if d.flag("_useRealBornTimeFromAnim")? == 0
+                    && f32::from_bits(d.bits("m_overrideBornTime")?) <= 0.
+                    && (0. ..=1.)
+                        .contains(&f32::from_bits(d.bits("_withdrawCostRecoverRatio")?))
+                    && d.bits("_maxWithdrawCostRatioOfRawCost")? == 1f32.to_bits() =>
+            {
+                let refund = f32::from_bits(d.bits("_withdrawCostRecoverRatio")?);
+                Kind::BasicCharacter { class, refund }
+            }
+            UnitKind::Character => Kind::Other,
+            UnitKind::Enemy => Kind::Enemy(Enemy {
+                class,
+                side: d.side()?,
+                default_block_condition: d.default_block_condition()?,
+                ignore_block_mode: d.flag("_ignoreBlockMode")?,
+                specific_block_mask: d.get("_specificBlockMask")?.typed("int")?.int()?,
+                animator: d.get("_animator")?.target(ids)?,
+                delay: d.bits("_delayToBorn")?,
+                only_delay_on_tile_start: d.flag("_onlyDelayToBornOnTileStart")?,
+                idle_when_born: d.flag("_idleWhenBorn")?,
+                cannot_exit: d.flag("_canNotExit")?,
+                specific_exit: d.flag("_useSpecificReachExitAnim")?,
+                specific_dead: d.flag("_useSpecificDeadAnim")?,
+                sideways: d.body_policy()?,
+                fixed: d.flag("_isFixedRotation")?,
+                always_check: d.flag("_alwaysCheckCurrentPoint")?,
+                spine_height: d.flag("_useSpineLikeHeightUpdate")?,
+                height: d.bits("_height")?,
+                block: d.get("_blockVolume")?.typed("int")?.int()?,
+            }),
+        }))
     }
 }
 
@@ -1116,25 +1167,49 @@ fn hierarchy<'a>(
 }
 
 #[test]
-fn real_enemy_prefabs_decode_initial_side() {
+fn real_enemy_prefabs_decode_initial_side_and_class() {
     let log = &Log::default();
     let dir = Path::new("prefab_data");
     let file = dir.join("schema.json");
     let types = log.json(&file).unwrap();
     let schema = schema(Field::root(log, &file, &types)).unwrap();
-    for (key, expected) in [
-        ("enemy_1007_slime", BattleSide::Enemy),
-        ("enemy_3001_upeopl", BattleSide::Neutral),
-        ("enemy_3004_speople", BattleSide::Neutral),
-        ("enemy_1313_wdfmr", BattleSide::Enemy),
+    let thing = |mode, accepts, sp| {
+        format!("PropLikeEnemy {{ mode: {mode}, accepts: {accepts}, has_sp: {sp} }}")
+    };
+    let common = || "EnemyClass".to_owned();
+    for (key, side, class) in [
+        ("enemy_1007_slime", BattleSide::Enemy, common()),
+        ("enemy_3001_upeopl", BattleSide::Neutral, common()),
+        ("enemy_3004_speople", BattleSide::Neutral, common()),
+        ("enemy_1313_wdfmr", BattleSide::Enemy, common()),
+        (
+            "enemy_10059_cjgfod",
+            BattleSide::Neutral,
+            thing("None", "None", false),
+        ),
+        (
+            "enemy_1204_msfhu",
+            BattleSide::Enemy,
+            thing("None", "Some(2)", false),
+        ),
+        (
+            "enemy_1288_duskls",
+            BattleSide::Enemy,
+            thing("Some(1)", "None", false),
+        ),
+        (
+            "enemy_9023_acdums",
+            BattleSide::Enemy,
+            thing("None", "None", true),
+        ),
     ] {
         let file = dir.join(format!("enemy/{key}.json"));
         let record = log.json(&file).unwrap();
         let h = hierarchy(&file, &record, &schema).unwrap();
-        let side = h.components.values().find_map(|c| match &c.kind {
-            Kind::Enemy(unit) if c.owner == 0 => Some(unit.side),
+        let read = h.components.values().find_map(|c| match &c.kind {
+            Kind::Enemy(unit) if c.owner == 0 => Some((unit.side, format!("{:?}", unit.class))),
             _ => None,
         });
-        assert_eq!(side, Some(expected), "{key}");
+        assert_eq!(read, Some((side, class)), "{key}");
     }
 }

@@ -3,7 +3,7 @@ use crate::engine::BuffEvent;
 use crate::engine::Fp;
 use crate::engine::context::Layer;
 use crate::entity::{Body, Content, Shot};
-use crate::math::{EPS, round4, within};
+use crate::math::{EPS, round4};
 
 #[derive(Clone)]
 pub(super) struct Projectile {
@@ -130,22 +130,6 @@ impl BattleController {
         let pose = unit.pose();
         self.mount(id, graphic.point(hit[usize::from(pose.back)], pose))
     }
-    pub(in crate::engine) fn face_target(&mut self, owner: InstanceId, target: InstanceId) {
-        let [x, y, _] = self.root_position(owner);
-        let [a, b, _] = self.root_position(target);
-        // Facing changes at cast, not launch, and never within 0.2 (Entity.FaceToTarget 27B67C4).
-        if within((x, y), (a, b), 0.2) {
-            return;
-        }
-        let (dx, dy) = (a - x, b - y);
-        if self.is_enemy(owner) {
-            let (unit, mut tweens) = self.unit_and_tweens(owner);
-            unit.face((dx, dy), false, &mut tweens);
-        } else {
-            let (character, mut tweens) = self.character_and_tweens(owner);
-            character.face((dx, dy), false, &mut tweens);
-        }
-    }
     /// Whoever has launched this projectile, and whom it follows.
     pub(in crate::engine) fn shot_ends(&self, id: InstanceId) -> (ObjectPtr, ObjectPtr) {
         let Payload::Projectile(p) = &self.object_manager.instances[id.0].payload else {
@@ -226,7 +210,7 @@ impl BattleController {
             self.record(Event::ProjReached { uid });
         }
         // Wherever it is (29EB4B4, 29EC6F4; 40-p51-a battle 4, seq 782992-783009).
-        let hit = target.filter(|&t| self.valid_target(t));
+        let hit = target.filter(|&t| self.alive(t));
         if let Some(t) = hit {
             // A source that is no object any more is null, whose UID is 0.
             let source = p.source.lock(self);

@@ -25,11 +25,12 @@ impl BattleController {
 
     /// SetEsInternal 27B2E28. Whatever it writes, less than before too, is told if any is there.
     pub(super) fn set_es(&mut self, id: InstanceId, es: Fp) {
-        if !self.valid_target(id) {
+        if !self.alive(id) {
             return;
         }
+        let most = self.max_es(id);
         let unit = self.unit_mut(id);
-        unit.es = es.min(unit.max_es()).max(Fp::from(0));
+        unit.es = es.min(most).max(Fp::from(0));
         if unit.es.above(Fp::from(0)) {
             self.raise(BuffEvent::EsOverZero, id, Layer::default());
         }
@@ -73,15 +74,15 @@ impl BattleController {
     /// SetEpInternal 27BDFF4. The buffs only hear that nothing is to be left (27BE174), whether or not the unit
     /// recovers from a break.
     pub(super) fn set_ep(&mut self, id: InstanceId, element: Element, ep: Fp, force: bool) {
-        if !force && !self.valid_target(id) {
+        if !force && !self.alive(id) {
             return;
         }
         let zero = Fp::from(0);
         if ep.at_most(zero) {
             self.raise(BuffEvent::BeforeTrySetEpZero, id, Layer::default());
         }
+        let ep = ep.min(self.max_ep(id)).max(zero);
         let unit = self.unit_mut(id);
-        let ep = ep.min(unit.max_ep()).max(zero);
         unit.ep.set(element, ep);
         if ep.at_most(zero) {
             unit.ep.set(element, zero);
@@ -152,7 +153,7 @@ impl BattleController {
             self.raise(BuffEvent::BeforeEpBreakFinish, id, Layer::default());
         }
         self.unit_mut(id).ep.recovering = on;
-        self.give_flag(id, Provider::EpBreak, Flag::ElementFreeAll, on);
+        self.give_flags(id, Provider::EpBreak, &[Flag::ElementFreeAll], on);
         let (all, own) = match on {
             true => (UnitEvent::EpBreakStart, BuffEvent::EpBreakStart),
             false => (UnitEvent::EpBreakFinish, BuffEvent::EpBreakFinish),
@@ -178,17 +179,16 @@ impl BattleController {
 
     /// 27C6F9C-704C, and _RefreshEpRecoverAfterCooldownReduced 27C725C.
     fn refresh_recovery(&mut self, id: InstanceId) {
-        let unit = self.unit(id);
-        let ep = &unit.ep;
+        let ep = &self.unit(id).ep;
         if ep.elapsed < ep.total {
-            self.set_all_ep(id, unit.max_ep() * (ep.elapsed / ep.total));
+            self.set_all_ep(id, self.max_ep(id) * (ep.elapsed / ep.total));
         } else {
             self.end_recovery(id);
         }
     }
 
     fn end_recovery(&mut self, id: InstanceId) {
-        self.set_all_ep(id, self.unit(id).max_ep());
+        self.set_all_ep(id, self.max_ep(id));
         self.stop_recovery(id);
     }
 

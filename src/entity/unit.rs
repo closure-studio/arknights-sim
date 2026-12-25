@@ -1,3 +1,4 @@
+use super::AbilityBuff;
 use super::ability::{
     Ability, AbilityData, AbilityGroup, AbilityId, Attack, DamageType, Grouping, Mode, Playing,
     Replacement, Selector, Trigger, TriggerId,
@@ -7,14 +8,16 @@ use super::attributes::{
 };
 use super::buff::Buffs;
 use super::element::Elements;
-use super::flags::{Flag, Masks, Provider, SLEEPING, flags_in};
+use super::flags::{Flag, Masks, SLEEPING, flags_in};
+use super::machine::StateMachine;
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
 use super::sp::Sp;
 use crate::engine::context::AttackInfo;
 use crate::engine::{
     BattleEvent, BuffId, EventPool, Fp, FrameTicker, InstanceId, Listener, ObjectPtr,
-    PeriodicTicker, PlayerSide, PrecisePeriodicTimer, TweenId, UnitEvent, UnitTweens,
+    PeriodicTicker, PlayerSide, PrecisePeriodicTimer, Reason, TweenId, UnitClass, UnitEvent,
+    UnitTweens,
 };
 use crate::math::{EPS, Vec2, norm};
 use crate::read::LoadError;
@@ -74,9 +77,25 @@ pub(crate) enum BattleSide {
     Enemy,
     Neutral,
 }
+
+impl BattleSide {
+    /// SideType (cs 1022279).
+    pub fn from_mask(mask: i32) -> Option<Self> {
+        match mask {
+            1 => Some(Self::Ally),
+            2 => Some(Self::Enemy),
+            4 => Some(Self::Neutral),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Unit {
+    pub class: Arc<dyn UnitClass>,
     pub attributes: Attributes,
+    /// Entity.inited: Entity.Init has written its HP.
+    pub inited: bool,
     pub hp: Fp,
     /// Entity.m_hpRecoverTimer: a point of HP each time.
     pub recovery: PrecisePeriodicTimer,
@@ -88,8 +107,6 @@ pub(crate) struct Unit {
     pub minus_hp: Fp,
     pub max_minus_hp_ratio: Fp,
     pub ep: Elements,
-    /// Consts.ENEMY_EXTRA_EP by the level of the enemy, which its attribute does not have (2B7AADC).
-    extra_ep: Fp,
     pub sp: Sp,
     pub player_side: PlayerSide,
     pub side: BattleSide,
@@ -109,10 +126,21 @@ pub(crate) struct Unit {
     pub strike: Option<AbilityId>,
     /// As [`Combat::commons`].
     pub commons: Vec<AbilityId>,
+    /// What the others of its common abilities put on it at its birth.
+    pub passives: Vec<AbilityBuff>,
     pub buffs: Buffs,
     /// Entity.m_eventPool.
     pub events: EventPool<UnitEvent>,
     pub playing: Option<Playing>,
+    /// m_stateMachine.
+    pub machine: StateMachine,
+    /// Why it leaves, once it does: Entity.finishReason.
+    pub finish_reason: Option<Reason>,
+    /// m_delayToRecycle: how long it stays an object after that, in seconds.
+    pub recycle_delay: f32,
+    /// The ability and the targets that its last search has found for ATTACK, which takes them as it is
+    /// entered.
+    pub found: Option<(AbilityId, Vec<InstanceId>)>,
     /// Where it was last told to face (m_currentLOrR, m_currentUOrD); [`Self::pose`] is what shows.
     pub left: bool,
     pub back: bool,
@@ -120,12 +148,16 @@ pub(crate) struct Unit {
     unturned: bool,
     /// Entity.faceTo +8C, where it was last told to look.
     pub face_to: Vec2,
+    /// Entity.m_direction, that of its body: 0 up, 1 right, 2 down or 3 left.
+    pub direction: u8,
+    /// `_isFixedRotation`: only a forced turn turns it.
+    pub fixed: bool,
+    /// BObject.isDisappeared.
+    pub disappeared: bool,
     turn: Option<(Turn, TweenId)>,
 }
 
 impl Unit {
-    pub(crate) const FINISHED: i32 = -1;
-
     /// What it has of `attribute` now.
     pub fn get(&self, attribute: Attribute) -> Fp {
         self.attributes.get(attribute, &self.buffs)
@@ -143,22 +175,9 @@ impl Unit {
     pub fn atk(&self) -> Fp {
         self.get(Attribute::Atk)
     }
-    /// Character.maxEs 2B5AC84. Any other unit has no ratio, and none (27B3C58).
-    pub fn max_es(&self) -> Fp {
-        self.max_hp() * self.max_es_ratio.max(Fp::from(0))
-    }
     /// Entity.maxMinusHp 27B35BC.
     pub fn max_minus_hp(&self) -> Fp {
         self.max_hp() * self.max_minus_hp_ratio
-    }
-    /// Entity.maxEp 27B39F4, Enemy 2B7A9E4: the most that there can be of each element.
-    pub fn max_ep(&self) -> Fp {
-        self.get(Attribute::MaxEp) + self.extra_ep
-    }
-    /// Gives an enemy the `extra` of its level as it is made.
-    pub fn extend_ep(&mut self, extra: i32) {
-        self.extra_ep = Fp::from(extra);
-        self.ep.fill(self.max_ep());
     }
     /// CalculateElementDamage 2735870: what is left of a damage to an element.
     pub fn resisted_element(&self, damage: Fp) -> Fp {
@@ -193,24 +212,6 @@ impl Unit {
     /// tolerance is neither dead nor alive.
     pub fn has_hp(&self) -> bool {
         self.hp.above(Fp::from(0))
-    }
-    /// Lets the buff of a talent, which has just come, act, or whichever of its group does instead.
-    pub fn mount(&mut self, uid: u32) {
-        let Some(group) = self.buffs.group(uid).map(str::to_owned) else {
-            self.enable_early(uid, true);
-            return;
-        };
-        let mut at = 0;
-        while let Some(uid) = self.buffs.queued(&group, at) {
-            self.enable_early(uid, at == 0);
-            at += 1;
-        }
-    }
-    fn enable_early(&mut self, uid: u32, on: bool) {
-        // Its nodes would not find the unit yet, so loading refuses them.
-        if let Some(on) = self.enable(uid, on) {
-            self.modify(uid, on);
-        }
     }
     /// Buff.set_isEnabled 273E4EC of the buff `uid`. Returns whether it acts now, if that has changed.
     pub fn enable(&mut self, uid: u32, on: bool) -> Option<bool> {
@@ -265,46 +266,6 @@ impl Unit {
         }
         dt
     }
-    /// The buff `uid` acts from now on, or does so no more: whatever it modifies changes. The unit is not
-    /// on the field yet. Entity.Init 27BCA6C writes the HP only after the last change (27BD0E8), as those of
-    /// its modified maximum: a unit with full HP keeps them full here, which is at least 1. So none is an
-    /// attempt to leave it none.
-    fn modify(&mut self, uid: u32, on: bool) {
-        let (masks, attributes) = (self.buffs.masks(uid), self.buffs.attributes(uid));
-        match on {
-            true => self.attributes.flags.add(Provider::Buff(uid), &masks),
-            false => self.attributes.flags.remove(Provider::Buff(uid), &masks),
-        }
-        for &attribute in &attributes {
-            match on {
-                true => self.attributes.add(attribute, uid),
-                false => self.attributes.remove(attribute, uid),
-            }
-        }
-        for attribute in attributes {
-            self.attributes.mark(attribute);
-            self.changed(attribute);
-        }
-    }
-    /// The stack of the buff `uid` has changed, before the unit is on the field.
-    pub fn restacked(&mut self, uid: u32) {
-        let attributes = self.buffs.attributes(uid);
-        for &attribute in &attributes {
-            self.attributes.mark(attribute);
-        }
-        for attribute in attributes {
-            self.changed(attribute);
-        }
-    }
-    /// What follows for a unit that is not on the field yet.
-    fn changed(&mut self, attribute: Attribute) {
-        match attribute {
-            Attribute::MaxHp => self.hp = self.rescaled_hp(),
-            Attribute::MaxEp => self.ep.fill(self.max_ep()),
-            _ => {}
-        }
-        self.react(attribute);
-    }
     /// Attributes.GetAbnormalFlag 2700480.
     pub fn has(&self, flag: Flag) -> bool {
         self.attributes.flags.has(flag)
@@ -313,13 +274,35 @@ impl Unit {
     pub fn stunned(&self) -> bool {
         self.has(Flag::Stunned) || self.has(Flag::StunnedNoAmplifyDamage)
     }
+    /// Entity.canMove 27B17F4.
+    pub fn can_move(&self) -> bool {
+        let held = [
+            Flag::Unmovable,
+            Flag::UnmovablePrivate,
+            Flag::Frozen,
+            Flag::Levitate,
+        ];
+        !self.stunned() && !held.into_iter().any(|flag| self.has(flag))
+    }
     /// Entity.isDisarmed 27B1714.
     fn disarmed(&self) -> bool {
         self.has(Flag::ForceDisarmed) || self.has(Flag::Disarmed) && !self.has(Flag::Invincible)
     }
+    /// Entity.canUseAbility 27B12D8.
+    pub fn can_use_ability(&self) -> bool {
+        !self.stunned() && !self.has(Flag::Frozen) && !self.has(Flag::Doze)
+    }
     /// Entity.canUseAtkOrCbt 27B167C.
     pub fn can_attack(&self) -> bool {
-        !self.stunned() && !self.disarmed()
+        self.can_use_ability() && !self.disarmed()
+    }
+    /// Entity.isInvincible 27B5934.
+    pub fn invincible(&self) -> bool {
+        self.has(Flag::Invincible) || self.disappeared
+    }
+    /// Entity.isBlockFree 27B56C0: it cannot be blocked, and blocks no one.
+    pub fn block_free(&self) -> bool {
+        self.has(Flag::BlockFree) || self.disappeared
     }
     /// isTargetFreeWithImmuneFlag 27B51B8 for one that does not sleep.
     pub fn is_target_free_awake(&self) -> bool {
@@ -331,7 +314,7 @@ impl Unit {
     }
     /// Whether it holds no enemy: Character.OnTick 2B68DA4-B8, SearchBlockee 2BB1640-64.
     pub fn blocks_none(&self) -> bool {
-        self.has(Flag::BlockFree) || self.stunned()
+        self.block_free() || self.stunned()
     }
     /// The HP that keep their share of the maximum that was read last (27C3B28-78).
     pub fn rescaled_hp(&self) -> Fp {
@@ -381,6 +364,7 @@ impl Unit {
         })
     }
     pub fn new(
+        class: Arc<dyn UnitClass>,
         panel: Panel,
         player_side: PlayerSide,
         side: BattleSide,
@@ -413,14 +397,15 @@ impl Unit {
         let get = |own| panel.get(own);
         let attack_time = attack_time(get);
         Self {
-            hp: get(Attribute::MaxHp),
+            class,
+            inited: false,
+            hp: Fp::from(0),
             recovery: PrecisePeriodicTimer::new(hp_period(get)),
             es: Fp::from(0),
             max_es_ratio: Fp::from(0),
             minus_hp: Fp::from(0),
             max_minus_hp_ratio: Fp::from(0),
             ep: Elements::new(get(Attribute::MaxEp), ep_period(get)),
-            extra_ep: Fp::from(0),
             sp: Sp::new(None, sp_period(get)),
             player_side,
             side,
@@ -434,13 +419,22 @@ impl Unit {
             replacement: None,
             strike,
             commons,
+            passives: Vec::new(),
             buffs: Buffs::default(),
             events: EventPool::default(),
             playing: None,
+            machine: StateMachine::new(StateMachine::STOPPED),
+            finish_reason: None,
+            // 2B87378, 2B69F68.
+            recycle_delay: 1.,
+            found: None,
             left,
             back: false,
             unturned: true,
             face_to: Default::default(),
+            direction: 0,
+            fixed: false,
+            disappeared: false,
             turn: None,
         }
     }
@@ -530,8 +524,7 @@ impl Unit {
     }
     /// SingleSpineAnimator.OnFaceChanged (26B4C28, 26F2E00) compares the direction as given. Every
     /// caller passes a unit vector or one longer than 0.2, so a mostly horizontal one always turns.
-    pub fn face(&mut self, to: Vec2, forced: bool, tweens: &mut UnitTweens) {
-        self.face_to = to;
+    pub fn look(&mut self, to: Vec2, forced: bool, tweens: &mut UnitTweens) {
         if to.0.abs() > 0.05 {
             let left = to.0 < 0.;
             self.switch((left, false), if left { 3 } else { 1 }, forced, tweens);
@@ -664,8 +657,10 @@ pub(crate) struct Character {
     /// Its hatred without taunt, as of when it was built or its taunt level last changed.
     pub built_hatred: Fp,
     pub tile: crate::stage::GridPosition,
-    pub direction: u8,
+    /// BornState.m_remainingTime.
     pub born_remaining: Fp,
+    /// m_isLocated: set for good as it leaves BORN (2B71248).
+    pub located: bool,
     /// Until when it stays in ATTACK without a target (AttackState +18): `_escapeTime` after the
     /// end of its last cast.
     pub escape: Fp,
@@ -685,25 +680,12 @@ pub(crate) struct Character {
     /// blocks no one.
     pub blocks: Option<BattleSide>,
     pub height: f32,
-    pub action: Action,
-    /// Whether its state machine has stopped (StateMachine.isRunning 462C088): it leaves, and is no longer
-    /// alive whatever its HP.
-    pub stopped: bool,
     /// `None` for a member without one.
     pub skill: Option<Skill>,
 }
-/// Character.States.State once deployed.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Action {
-    Idle = 1,
-    Attack = 2,
-    Skill = 4,
-    Stun = 5,
-}
-
 /// MapUtil.ParseDirection (2BFEB54): 0 up, 1 right, 2 down or 3 left, the first of the nearest.
 /// `sideways` favours right and left.
-fn parse_direction(to: Vec2, sideways: f32) -> u8 {
+pub(super) fn parse_direction(to: Vec2, sideways: f32) -> u8 {
     let (x, y) = norm(to);
     let mut nearest = (y, 0);
     for (dot, direction) in [(sideways + x, 1), (-y, 2), (sideways - x, 3)] {
@@ -715,11 +697,16 @@ fn parse_direction(to: Vec2, sideways: f32) -> u8 {
 }
 
 impl Character {
-    pub(crate) const ATTACK: i32 = Action::Attack as i32;
-    pub(crate) const SKILL: i32 = Action::Skill as i32;
-    pub(crate) const STUN: i32 = Action::Stun as i32;
+    /// Character.States.State.
+    pub(crate) const IDLE: i32 = 1;
+    pub(crate) const ATTACK: i32 = 2;
+    pub(crate) const SKILL: i32 = 4;
+    pub(crate) const STUN: i32 = 5;
     pub(crate) const DEAD: i32 = 6;
     pub(crate) const BORN: i32 = 7;
+    pub(crate) const DISAPPEAR: i32 = 8;
+    pub(crate) const FROZEN: i32 = 9;
+    pub(crate) const DOZE: i32 = 13;
 
     /// Character.UpdateHatred 2B65E74, constants 2B6FD9C-CC: a later one has more, and each taunt
     /// level outweighs that. `count` is how many have been built in this frame so far.
@@ -731,98 +718,34 @@ impl Character {
         self.built_hatred + Fp::from(self.unit.taunt()) * Self::TAUNT_GAP
     }
 
-    /// The state poll. BORN ends in STUN when the flag is set (2B71154); clearing leads to IDLE. So
-    /// does the flag in SKILL (2B743B0, 2B74538), and the next poll goes on to STUN. ATTACK leads there
-    /// without it, if the operator cannot attack any more (2B738C8).
-    pub fn tick(&mut self, dt: Fp, tweens: &mut UnitTweens) -> Option<(i32, i32)> {
-        let from = self.state();
-        if !self.located() {
-            self.born_remaining = self.born_remaining - dt;
-        }
-        match (self.unit.stunned(), self.action) {
-            (true, Action::Skill) | (false, Action::Stun) => self.idle(tweens),
-            (true, _) => self.action = Action::Stun,
-            (false, Action::Attack) if !self.unit.can_attack() => self.idle(tweens),
-            (false, _) => {}
-        }
-        let to = self.state();
-        (from != to).then_some((from, to))
-    }
-    /// The state change after a target search at `now` found `attacking` (2B73AF0).
-    pub fn engage(
-        &mut self,
-        attacking: bool,
-        now: Fp,
-        tweens: &mut UnitTweens,
-    ) -> Option<(i32, i32)> {
-        let from = self.state();
-        if attacking {
-            self.action = Action::Attack;
-        } else if self.action != Action::Idle && now >= self.escape {
-            self.idle(tweens);
-        }
-        let to = self.state();
-        (from != to).then_some((from, to))
-    }
-    /// Whether the state is IDLE or ATTACK, which choose attacks.
-    pub fn acts(&self) -> bool {
-        self.located() && matches!(self.action, Action::Idle | Action::Attack)
-    }
-    /// SwitchToSkillState 2B603C4. From BORN it locates the operator, as any exit of BORN does
-    /// (2B71248).
-    pub fn enter_skill(&mut self) -> (i32, i32) {
-        let from = self.state();
-        self.born_remaining = self.born_remaining.min(Fp::from(0));
-        self.action = Action::Skill;
-        (from, Self::SKILL)
-    }
-    /// The end of the cast that SKILL waits for (2B74A28).
-    pub fn leave_skill(&mut self, tweens: &mut UnitTweens) -> (i32, i32) {
-        self.idle(tweens);
-        (Self::SKILL, self.state())
-    }
-    /// The current state starts again, as if it had just been entered. BORN then takes `born` again.
-    pub fn restart(&mut self, born: Fp, tweens: &mut UnitTweens) {
-        match self.state() {
-            Self::BORN => self.born_remaining = born,
-            Self::ATTACK => self.escape = Fp::from(0),
-            Self::STUN | Self::SKILL => {}
-            _ => self.idle(tweens),
+    /// ShouldSwitchToAbnormalState 2B70AF4: the state that its flags ask for. It is the same one while it
+    /// holds.
+    pub fn abnormal_state(&self) -> Option<i32> {
+        if self.unit.has(Flag::Doze) {
+            Some(Self::DOZE)
+        } else if self.unit.stunned() {
+            Some(Self::STUN)
+        } else {
+            self.unit.has(Flag::Frozen).then_some(Self::FROZEN)
         }
     }
-    /// IDLE turns to the deployment direction unless it blocks (2B71340, 2B67C44).
-    fn idle(&mut self, tweens: &mut UnitTweens) {
-        self.action = Action::Idle;
-        if self.blocked.is_empty() {
-            self.look(self.deployment(), false, true, tweens);
-        }
+    /// The direction of its deployment.
+    pub fn deployment(&self) -> Vec2 {
+        [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][usize::from(self.unit.direction)]
     }
-    /// The turn of Character.OnBorn (2B698D0-2B699F0): up and down lean to the side of `starts`.
-    /// Without one the graphic stays on the side it was made with.
-    pub fn face_born(&mut self, starts: Option<Ordering>, tweens: &mut UnitTweens) {
+    /// Where Character.OnBorn turns it (2B698D0-2B699F0): up and down lean to the side of `starts`. Without
+    /// one the graphic stays on the side it was made with.
+    pub fn born_facing(&self, starts: Option<Ordering>) -> Vec2 {
         let (x, y) = self.deployment();
-        let to = match starts {
+        match starts {
             Some(side) if x == 0. => norm((f32::from(side as i8) * 0.5, y)),
             _ => (x, y),
-        };
-        self.face(to, true, tweens);
-    }
-    /// Entity.FaceToDirection 27B6238 without `force` and `idle`.
-    pub fn face_deployment(&mut self, tweens: &mut UnitTweens) {
-        self.face(self.deployment(), false, tweens);
-    }
-    fn deployment(&self) -> Vec2 {
-        [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][usize::from(self.direction)]
-    }
-    /// The turn to what a cast looks at, or a `forced` one, which shows at once.
-    pub fn face(&mut self, to: Vec2, forced: bool, tweens: &mut UnitTweens) {
-        self.look(to, forced, false, tweens);
+        }
     }
     /// CharacterAnimator.OnFaceChanged (26A5E8C, 26A60F0). A cast that looks sideways keeps the
     /// front or back (26A84B4); an idle or forced turn has the back only for up (26A8564-74,
     /// 26A6188-98).
-    fn look(&mut self, to: Vec2, forced: bool, idle: bool, tweens: &mut UnitTweens) {
-        self.unit.face_to = to;
+    pub fn look(&mut self, to: Vec2, forced: bool, idle: bool, tweens: &mut UnitTweens) {
         let left = match parse_direction(to, 0.) {
             1 => false,
             3 => true,
@@ -839,29 +762,8 @@ impl Character {
         self.unit.switch((left, back), direction, forced, tweens);
     }
 
-    /// PlayAnimationInternal 26A62DC-63F4 for an animation that the back does not have, if that
-    /// shows (26A62F4-FC).
-    pub fn show_front(&mut self, tweens: &mut UnitTweens) {
-        if self.unit.pose().back {
-            self.face_front(tweens);
-        }
-    }
-    /// The forced Entity.FaceToFront 27B64AC, which leans to the side it faces (26A4C0C).
-    pub fn face_front(&mut self, tweens: &mut UnitTweens) {
-        let side = if self.unit.left { -0.5 } else { 0.5 };
-        self.face((side, -1.), true, tweens);
-    }
-
-    /// Set for good when the BORN state ends (2B70F14).
-    pub fn located(&self) -> bool {
-        self.born_remaining <= Fp::from(0)
-    }
     pub fn state(&self) -> i32 {
-        if !self.located() {
-            Self::BORN
-        } else {
-            self.action as i32
-        }
+        self.unit.machine.current()
     }
 }
 #[cfg(test)]
@@ -874,7 +776,8 @@ mod tests {
         for &(attribute, value) in own {
             panel.set(attribute, Fp::from(value));
         }
-        Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None)
+        let class = Arc::new(crate::parts::unit::enemy::EnemyClass);
+        Unit::new(class, panel, PlayerSide::Default, BattleSide::Enemy, None)
     }
     /// What an attack of `atk` comes to, times 42949672 for the types with a percentage.
     #[test]

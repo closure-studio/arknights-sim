@@ -1,0 +1,125 @@
+//! The class of a unit: the steps of the common flow that a class of the game replaces, or extends with its own
+//! before or after them (K033, K074 and K077 of P5_BATTLE_FRAMEWORK.md). `crate::parts::unit` has the classes.
+use super::BattleController;
+use super::modifier::HpSwitches;
+use super::{BuffId, Reason};
+use crate::engine::{Fp, InstanceId, Modifier};
+use crate::entity::Attribute;
+use crate::math::Vec2;
+use std::fmt::Debug;
+use std::panic::{RefUnwindSafe, UnwindSafe};
+use std::sync::Arc;
+
+/// What finds the HP before a write, after it and before a death.
+pub(crate) type Written<'a> = &'a mut dyn FnMut(&mut BattleController, Fp);
+
+/// Each step has one line: what it is natively, its name, and the common step. The macro makes of it the
+/// method of the class, which is that of the class that it extends, or else the common step, and the only
+/// way in, which asks the class of the unit. A class calls the common step itself or that of its base to
+/// extend it, and nothing else does.
+macro_rules! steps {
+    (
+        asks { $($(#[$ask_doc:meta])* $ask:ident($($ask_arg:ident: $ask_ty:ty),*) -> $answer:ty = $ask_common:expr;)+ }
+        does { $($(#[$do_doc:meta])* $step:ident($($arg:ident: $ty:ty),*) $(-> $result:ty)? = $common:expr;)+ }
+    ) => {
+        pub(crate) trait UnitClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
+            /// The class that it extends, unless that is Unit.
+            fn base(&self) -> Option<&dyn UnitClass> {
+                None
+            }
+            /// Entity.alive 27AEE6C.
+            fn alive(&self, battle: &BattleController, id: InstanceId) -> bool {
+                match self.base() {
+                    Some(base) => base.alive(battle, id),
+                    None => battle.common_alive(id),
+                }
+            }
+            $($(#[$ask_doc])*
+            fn $ask(&self, battle: &BattleController, id: InstanceId, $($ask_arg: $ask_ty),*) -> $answer {
+                match self.base() {
+                    Some(base) => base.$ask(battle, id, $($ask_arg),*),
+                    None => ($ask_common)(battle, id, $($ask_arg),*),
+                }
+            })+
+            $($(#[$do_doc])*
+            fn $step(&self, battle: &mut BattleController, id: InstanceId, $($arg: $ty),*) $(-> $result)? {
+                match self.base() {
+                    Some(base) => base.$step(battle, id, $($arg),*),
+                    None => ($common)(battle, id, $($arg),*),
+                }
+            })+
+        }
+
+        impl BattleController {
+            /// Entity.alive 27AEE6C: what blocking (2B80204), effects and damage (27AA010) ask of a target, which
+            /// may be no unit any more.
+            pub(crate) fn alive(&self, id: InstanceId) -> bool {
+                let unit = self.any_unit(id);
+                unit.is_some_and(|unit| unit.class.alive(self, id))
+            }
+            $(pub(crate) fn $ask(&self, id: InstanceId, $($ask_arg: $ask_ty),*) -> $answer {
+                self.unit(id).class.$ask(self, id, $($ask_arg),*)
+            })+
+            $(pub(crate) fn $step(&mut self, id: InstanceId, $($arg: $ty),*) $(-> $result)? {
+                let class = Arc::clone(&self.unit(id).class);
+                class.$step(self, id, $($arg),*)
+            })+
+        }
+    };
+}
+
+steps! {
+    asks {
+        /// maxEs 27B3C58: how much shield it can have.
+        max_es() -> Fp = |_: &BattleController, _| Fp::from(0);
+        /// maxEp 27B39F4: the most that there can be of each element.
+        max_ep() -> Fp = |battle: &BattleController, id| battle.unit(id).get(Attribute::MaxEp);
+        /// blockCnt 27B43A4.
+        block_cnt() -> i32 = |battle: &BattleController, id| battle.unit(id).int(Attribute::BlockCnt);
+        /// initHp 27B54B8.
+        init_hp() -> Fp = |battle: &BattleController, id| battle.unit(id).max_hp();
+        /// How long it stays an object after it has left, in seconds (slot 68).
+        recycle_delay() -> f32 = |battle: &BattleController, id| battle.unit(id).recycle_delay;
+        /// initState 27B1A4C.
+        first_state() -> i32 = |_: &BattleController, _| 0;
+        /// CheckSwitchOut of the state `last`, for a request that is not forced.
+        lets_out(last: i32, next: i32) -> bool = |_: &BattleController, _, _, _| true;
+    }
+    does {
+        /// DoApplyModifier 27C2260. Returns whether it is one for a unit that takes it.
+        write_modifier(modifier: &mut Modifier, force: bool) -> bool = BattleController::common_write_modifier;
+        /// OnTakeDamage 27C4568.
+        take_damage(modifier: &mut Modifier, force: bool) = BattleController::common_take_damage;
+        /// SetHpInternal 27BD378.
+        set_hp(hp: Fp, switches: HpSwitches, written: Written<'_>) = BattleController::common_set_hp;
+        /// SetSpInternal 27BDC7C.
+        set_sp(sp: Fp) = BattleController::common_set_sp;
+        /// OnAttributeDirty 27C383C, though `attribute` can still have the same value. `by` is the buff that
+        /// brings the change.
+        attribute_changed(attribute: Attribute, by: Option<BuffId>) = BattleController::common_attribute_changed;
+        /// OnInit 27C0854, of a `dummy` too.
+        init_unit(dummy: bool) = |_: &mut BattleController, _, _| ();
+        /// OnBorn 2BCF9F0.
+        bear_unit() = BattleController::common_born;
+        /// OnTick 27C3530.
+        tick_unit(dt: Fp) = BattleController::common_tick;
+        /// The current state, which has just been entered from `last` (slot 116).
+        enter_state(last: i32) = |_: &mut BattleController, _, _| ();
+        /// The current state, which is left for `next`.
+        leave_state(next: i32) = |_: &mut BattleController, _, _| ();
+        /// The OnTick of the current state.
+        tick_state(dt: Fp) = |_: &mut BattleController, _, _| ();
+        /// FinishMe 27BE374.
+        finish_me(reason: Reason) = BattleController::common_finish_me;
+        /// OnFinish 27C0148.
+        on_finish(reason: Reason) = BattleController::leave;
+        /// OnRecycle 2BCFB74.
+        recycle_unit() = BattleController::common_recycle;
+        /// FinishWithReachExit 27B955C. `switches` is whether the state changes too.
+        reach_exit(switches: bool) = BattleController::common_reach_exit;
+        /// OnDisappearChanged 27C0758.
+        disappear_changed(on: bool) = BattleController::common_disappear_changed;
+        /// OnFaceChanged 2BCEF3C. Only the graphic of an operator differs for `idle`.
+        face_changed(to: Vec2, forced: bool, idle: bool) = BattleController::common_face_changed;
+    }
+}

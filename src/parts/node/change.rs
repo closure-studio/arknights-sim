@@ -90,7 +90,7 @@ impl ActionNode for ResetAllBuffsTriggerTimer {
         snapshot: &mut Snapshot,
     ) -> bool {
         let target = battle.action_target(snapshot, self.0);
-        let Some(target) = target.filter(|&id| battle.valid_target(id)) else {
+        let Some(target) = target.filter(|&id| battle.alive(id)) else {
             return false;
         };
         battle.reset_trigger_timers(target);

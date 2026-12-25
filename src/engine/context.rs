@@ -73,9 +73,6 @@ pub(crate) struct Layer {
 #[derive(Default)]
 pub(crate) struct Context {
     pub top: Layer,
-    depth: usize,
-    /// Units that were recycled within a layer, whose plain references still find them.
-    left: Vec<InstanceId>,
 }
 
 /// Context.Snapshot: what the tops of the stacks referred to when a list began. Its nodes change it for
@@ -137,30 +134,10 @@ impl BattleController {
         change: impl FnOnce(&mut Layer),
         run: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        let context = &mut self.context.0;
-        let outer = context.top.clone();
-        change(&mut context.top);
-        context.depth += 1;
-        self.scoped(run, move |battle| {
-            let context = &mut battle.context.0;
-            context.top = outer;
-            context.depth -= 1;
-            if context.depth == 0 {
-                for id in std::mem::take(&mut context.left) {
-                    battle.empty_slot(id);
-                }
-            }
-        })
-    }
-
-    /// Empties the slot of a unit that is no object any more, once no layer can refer to it.
-    pub(super) fn leave_slot(&mut self, id: InstanceId) {
-        let context = &mut self.context.0;
-        if context.depth > 0 {
-            context.left.push(id);
-        } else {
-            self.empty_slot(id);
-        }
+        let top = &mut self.context.0.top;
+        let outer = top.clone();
+        change(top);
+        self.scoped(run, move |battle| battle.context.0.top = outer)
     }
 
     /// Nodes.GetActionTarget 315CB7C. The source of a buff is asked for only now, and can be gone.

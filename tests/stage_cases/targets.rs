@@ -263,12 +263,12 @@ fn a_strike_that_no_battle_executes_is_refused_by_its_field() {
             json!(7),
             "RangedAttack._activeBuffs[0].attributes.attributeModifiers",
         ),
-        // Nothing freezes a unit yet.
+        // Nothing hides a unit yet.
         (
             0,
             ranged,
             own("attributes.abnormalFlags"),
-            json!([16]),
+            json!([4]),
             "RangedAttack._activeBuffs[0].attributes.abnormalFlags",
         ),
     ] {

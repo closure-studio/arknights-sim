@@ -1,12 +1,15 @@
 use super::Reason;
 use super::ability_tests::{MAIN_01_01, SLIME, SPOT, captured_battle, load};
-use super::side_tests::{start, template};
-use crate::engine::{BattleController, FIXED_DELTA_TIME_FP, InstanceId};
+use super::flag_tests::gives;
+use super::modifier_tests::{Log, does};
+use super::side_tests::{advance_until, start, template};
+use crate::engine::{BattleController, BuffEvent, FIXED_DELTA_TIME_FP, Flag, InstanceId};
 use crate::entity::ModeEntry;
 use crate::math::Vec2;
 
 const LEFT: Vec2 = (-1., 0.);
 const RIGHT: Vec2 = (1., 0.);
+const UP: Vec2 = (0., 1.);
 
 /// 95-p56d battle 2, where Meteor (84) turns from right to left at F1312, with her back shown.
 fn turning(frame: u32) -> (BattleController, InstanceId) {
@@ -35,16 +38,6 @@ fn sides(b: &BattleController, id: InstanceId) -> String {
     };
     (0..7).map(&mut side).collect()
 }
-/// Turns the operator.
-fn face(b: &mut BattleController, id: InstanceId, to: Vec2, forced: bool) {
-    let (c, mut tweens) = b.character_and_tweens(id);
-    c.face(to, forced, &mut tweens);
-}
-/// Turns the unit as an enemy turns.
-fn face_enemy(b: &mut BattleController, id: InstanceId, to: Vec2, forced: bool) {
-    let (unit, mut tweens) = b.unit_and_tweens(id);
-    unit.face(to, forced, &mut tweens);
-}
 fn aim(b: &BattleController, id: InstanceId) -> [f32; 3] {
     let c = b.character(id);
     let (body, pose) = (c.unit.body.unwrap(), c.unit.pose());
@@ -59,7 +52,7 @@ fn a_second_turn_ends_the_first_and_starts_from_rest() {
     assert_eq!(sides(&b, id), "RRLLLll");
     let rest = |to| {
         let mut b = b.clone();
-        face(&mut b, id, to, true);
+        b.face_to(id, to, true, false);
         aim(&b, id)
     };
     let (right, left) = (rest((0.5, 1.)), rest((-0.5, 1.)));
@@ -78,9 +71,9 @@ fn a_second_turn_ends_the_first_and_starts_from_rest() {
         }
         // The same direction again changes nothing.
         let before = aim(&b, id);
-        face(&mut b, id, LEFT, false);
+        b.face_to(id, LEFT, false, false);
         assert_eq!(aim(&b, id), before, "{updates}");
-        face(&mut b, id, RIGHT, false);
+        b.face_to(id, RIGHT, false, false);
         assert_eq!(aim(&b, id), rest, "{updates}");
         assert_eq!(sides(&b, id), then, "{updates}");
     }
@@ -100,8 +93,8 @@ fn the_face_and_the_direction_decide_the_way_round() {
         (down, up, true),
     ] {
         let mut b = b.clone();
-        face(&mut b, id, from, true);
-        face(&mut b, id, to, false);
+        b.face_to(id, from, true, false);
+        b.face_to(id, to, false, false);
         let turn = b.unit(id).pose().turn.unwrap();
         assert_eq!(turn.clockwise, clockwise, "{from:?} {to:?}");
     }
@@ -112,29 +105,28 @@ fn what_forces_a_direction_shows_it_at_once() {
     let (b, id) = turning(1313);
     let rest = |to| {
         let mut b = b.clone();
-        face(&mut b, id, to, true);
+        b.face_to(id, to, true, false);
         assert!(b.unit(id).pose().turn.is_none());
         aim(&b, id)
     };
     // DEAD turns to the front in any case (2B72194), here to the side of the turn it ends.
     for shown in [(0.5, 1.), (0.5, -1.)] {
         let mut dead = b.clone();
-        face(&mut dead, id, shown, true);
-        face(&mut dead, id, LEFT, false);
-        dead.finish_me(id, Reason::Death);
+        dead.face_to(id, shown, true, false);
+        dead.face_to(id, LEFT, false, false);
+        dead.finish_me(id, Reason::HpZero);
         assert_eq!(aim(&dead, id), rest((-0.5, -1.)), "{shown:?}");
     }
     // An animation of the front alone asks for what shows, not for where the turn goes
     // (26A62F4-FC).
     for (from, to, front) in [((0., 1.), (0., -1.), true), ((0., -1.), (0., 1.), false)] {
         let mut b = b.clone();
-        face(&mut b, id, from, true);
-        face(&mut b, id, to, false);
-        let (c, mut tweens) = b.character_and_tweens(id);
-        c.show_front(&mut tweens);
-        let pose = c.unit.pose();
+        b.face_to(id, from, true, false);
+        b.face_to(id, to, false, false);
+        b.show_front(id);
+        let pose = b.unit(id).pose();
         assert_eq!((pose.back, pose.turn.is_none()), (false, front), "{to:?}");
-        assert_eq!(c.unit.back, !front, "{to:?}");
+        assert_eq!(b.unit(id).back, !front, "{to:?}");
     }
     // The first direction of an enemy (m_firstTouch 26A6160), here not the side of its prefab.
     let mut b = captured_battle(MAIN_01_01);
@@ -148,7 +140,7 @@ fn what_forces_a_direction_shows_it_at_once() {
     let pose = b.unit(new).pose();
     assert!(!pose.left && pose.turn.is_none());
     // Its `_switchTime` is 0.1. From below, left is clockwise.
-    face_enemy(&mut b, new, LEFT, false);
+    b.face_to(new, LEFT, false, false);
     assert!(b.unit(new).pose().turn.unwrap().clockwise);
     assert_eq!(sides(&b, new), "RLLllll");
     // It slides to where it is blocked at the same time, in a fifth of a second.
@@ -179,8 +171,8 @@ fn a_mode_switch_ends_the_turn_of_an_enemy_that_looks_sideways() {
         }
     };
     // It moves to the left, turns to the right and still shows the left.
-    face_enemy(&mut b, id, LEFT, true);
-    face_enemy(&mut b, id, RIGHT, false);
+    b.face_to(id, LEFT, true, false);
+    b.face_to(id, RIGHT, false, false);
     b.tick_tweens(FIXED_DELTA_TIME_FP);
     let pose = b.unit(id).pose();
     assert!(pose.left && pose.turn.is_some());
@@ -189,8 +181,97 @@ fn a_mode_switch_ends_the_turn_of_an_enemy_that_looks_sideways() {
     let pose = b.unit(id).pose();
     assert!(!pose.left && pose.turn.is_none());
     // Its animator knows only left and right (26B4D0C): from any other direction the turn goes on.
-    face_enemy(&mut up, id, (0., 1.), false);
+    up.face_to(id, (0., 1.), false, false);
     assert!(up.switch_mode(id, 1).unwrap());
     let pose = up.unit(id).pose();
     assert!(pose.left && pose.turn.is_some());
+}
+
+/// N2, 27B0660: 67 still sees the old direction of the body and 66 the new one, and the same one tells nothing
+/// though it is forced. 27B634C and 2B87E8C: one that is frozen turns only by force, one that is stunned not at
+/// all. 2B87B48: a body can follow the side of its graphic alone.
+#[test]
+fn a_body_tells_of_its_direction_before_and_after_it_turns() {
+    let turns = |sideways, given: Option<Flag>| {
+        let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 1)]);
+        run.stage.enemies.get_mut(SLIME).unwrap().1.sideways = sideways;
+        let mut b = start(run);
+        advance_until(&mut b, |b| b.enemies().next().is_some());
+        let id = b.enemies().next().unwrap().0;
+        b.face_to(id, LEFT, true, false);
+        if let Some(flag) = given {
+            b.put(id, None, gives("held", &[flag]));
+        }
+        let log = Log::default();
+        for (event, number) in [
+            (BuffEvent::BeforeDirectionChange, 67),
+            (BuffEvent::DirectionChanged, 66),
+        ] {
+            let own = log.clone();
+            does(&mut b, id, event, move |b, _| {
+                own.say(format!("{number}:{}", b.unit(id).direction));
+            });
+        }
+        [
+            (false, LEFT),
+            (true, LEFT),
+            (false, UP),
+            (true, UP),
+            (false, RIGHT),
+        ]
+        .map(|(forced, to)| {
+            b.face_to(id, to, forced, false);
+            log.take()
+        })
+    };
+    assert_eq!(turns(false, None), ["", "", "67:3 66:0", "", "67:0 66:1"]);
+    assert_eq!(turns(true, None), ["", "", "", "", "67:3 66:1"]);
+    assert_eq!(
+        turns(false, Some(Flag::Frozen)),
+        ["", "", "", "67:3 66:0", ""]
+    );
+    assert_eq!(turns(false, Some(Flag::Stunned)), [""; 5]);
+}
+
+/// 27B6414-38, with the push of 2B80F48, which asks before the enemy is in UNBALANCE. The push turned everyone.
+#[test]
+fn only_force_turns_who_cannot_move_or_never_turns() {
+    let mut b = start(load("main_00-01", &[(SPOT, 160, (2, 2), 1)]));
+    let ready =
+        |b: &BattleController| b.enemies().next().is_some() && b.operators().next().is_some();
+    advance_until(&mut b, ready);
+    let (enemy, spot) = (
+        b.enemies().next().unwrap().0,
+        b.operators().next().unwrap().0,
+    );
+    for id in [enemy, spot] {
+        b.face_to(id, LEFT, true, false);
+    }
+    let held = |id, given: Option<Flag>| {
+        let mut b = b.clone();
+        match given {
+            Some(flag) => _ = b.put(id, None, gives("held", &[flag])),
+            None => b.unit_mut(id).fixed = true,
+        }
+        b
+    };
+    let mut free = b.clone();
+    free.knock_back(enemy, LEFT, 450.);
+    assert!(!free.unit(enemy).left);
+    for given in [None, Some(Flag::Frozen), Some(Flag::Stunned)] {
+        let mut b = held(enemy, given);
+        b.knock_back(enemy, LEFT, 450.);
+        let unit = b.unit(enemy);
+        assert_eq!((unit.left, unit.face_to), (true, LEFT), "{given:?}");
+        b.face_to(enemy, RIGHT, true, false);
+        // 2B87E8C keeps the graphic of a stunned enemy even then, though not that of an operator.
+        let kept = given == Some(Flag::Stunned);
+        let unit = b.unit(enemy);
+        assert_eq!((unit.left, unit.face_to), (kept, RIGHT), "{given:?}");
+    }
+    let mut b = held(spot, Some(Flag::Stunned));
+    b.face_to(spot, RIGHT, false, false);
+    assert!(b.unit(spot).left);
+    b.face_to(spot, RIGHT, true, false);
+    assert!(!b.unit(spot).left);
 }

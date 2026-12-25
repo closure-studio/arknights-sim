@@ -90,7 +90,9 @@ flags! {
     /// No search of its own side selects it (2B2573C), and no aura enters it: one that meets it so stays
     /// away also when the flag has gone. An aura that has entered before stays.
     15 AllyTargetFree "ALLY_TARGET_FREE" None;
-    16 Frozen "FROZEN" waits!("T6");
+    /// As [`Self::Stunned`], with the state FROZEN, in which nothing of the unit moves. An operator with it
+    /// keeps the enemies that it holds and can block more.
+    16 Frozen "FROZEN" None;
     17 Camouflage "CAMOUFLAGE" waits!("T7");
     /// It starts no attack and no heal of its own (27B167C), while a skill can be used. An operator that
     /// attacks stops in its next update, which cuts the cast (2B738C8, 100-p57-k #87732-87736); the cast
@@ -126,7 +128,9 @@ flags! {
     40 Palsying "PALSYING" waits!("T12");
     41 Attracted "ATTRACTED" waits!("T12");
     42 FearedPrivate "FEARED_PRIVATE" waits!("T12");
-    43 Doze "DOZE" waits!("T6");
+    /// An operator with it sleeps: the state DOZE comes before STUN and FROZEN, blocks no one and is
+    /// [`Self::Invincible`]. An enemy has no such state. It only uses no ability (27B12D8).
+    43 Doze "DOZE" None;
     44 Teleported "TELEPORTED" waits!("T12");
     45 GroundBound "GROUND_BOUND" waits!("T12");
 }
@@ -231,8 +235,8 @@ pub(crate) enum Provider {
     Buff(u32),
     /// BasicSkill.registeredAsModifier: the skill of the operator.
     Skill,
-    /// Enemy.States.UnbalanceState.
-    Unbalance,
+    /// The state that it is in, if that has an abnormalFlagMask.
+    State,
     /// EPController, as the unit recovers from the break of an element.
     EpBreak,
 }

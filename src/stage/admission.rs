@@ -1,7 +1,9 @@
 use super::prefab::{Component, Enemy, Hierarchy, Kind, Node, Prefab, Rigidbody};
 use crate::entity::{BattleSide, Capsule};
+use crate::parts::unit::UNITS;
 use crate::read::Rule::{self, Levels};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 // Signed zeros distinguish signatures, unlike the identity checks on transforms.
 // steering, force, holder x/y, height, body type; shared fields are checked alongside.
@@ -59,8 +61,8 @@ const WITNESSED_TILES: [&str; 9] = [
 ];
 
 /// Enemy admission rules in check order. A rejection names one by its 1-based id.
-pub const ADMISSION_RULES: [&str; 22] = [
-    "require Enemy and MoveController only",
+pub const ADMISSION_RULES: [&str; 21] = [
+    "require a registered class of enemies and MoveController only",
     "require CircleCollider2D and Rigidbody2D only",
     "root must be active",
     "rotation must be (0,0,0,1)",
@@ -70,7 +72,6 @@ pub const ADMISSION_RULES: [&str; 22] = [
     "idleWhenBorn must be 0",
     "canNotExit must be 0",
     "useSpecificReachExitAnim must be 0",
-    "useSpecificDeadAnim must be 0",
     "alwaysCheckCurrentPoint must be 0",
     "useSpineLikeHeightUpdate must be 0",
     "require SingleSpineAnimator",
@@ -149,26 +150,31 @@ fn root<'a>(h: &'a Hierarchy<'_>) -> (Option<Scripts<'a>>, Option<Physics<'a>>) 
         .partition(|c| c.mono);
     scripts.sort_unstable_by_key(|c| c.name);
     let scripts = match scripts.as_slice() {
-        [
-            Component {
-                kind: Kind::Enemy(unit),
-                ..
-            },
-            Component {
-                kind:
-                    Kind::MoveController {
-                        steering,
-                        force,
-                        width,
-                    },
-                ..
-            },
-        ] => Some(Scripts {
-            unit,
-            steering: *steering,
-            force: *force,
-            width: *width,
-        }),
+        // By name, one class of enemies comes before it and another after it.
+        [a, b] => match (&a.kind, &b.kind) {
+            (
+                Kind::Enemy(unit),
+                &Kind::MoveController {
+                    steering,
+                    force,
+                    width,
+                },
+            )
+            | (
+                &Kind::MoveController {
+                    steering,
+                    force,
+                    width,
+                },
+                Kind::Enemy(unit),
+            ) => Some(Scripts {
+                unit,
+                steering,
+                force,
+                width,
+            }),
+            _ => None,
+        },
         _ => None,
     };
     native.sort_unstable_by_key(|c| c.name);
@@ -209,9 +215,8 @@ fn birth(unit: &Enemy, found: &mut Rejections) {
         (unit.idle_when_born, "idleWhenBorn", 8),
         (unit.cannot_exit, "canNotExit", 9),
         (unit.specific_exit, "useSpecificReachExitAnim", 10),
-        (unit.specific_dead, "useSpecificDeadAnim", 11),
-        (unit.always_check, "alwaysCheckCurrentPoint", 12),
-        (unit.spine_height, "useSpineLikeHeightUpdate", 13),
+        (unit.always_check, "alwaysCheckCurrentPoint", 11),
+        (unit.spine_height, "useSpineLikeHeightUpdate", 12),
     ] {
         found.check(value == 0, column, rule);
     }
@@ -241,7 +246,7 @@ fn mount<'a>(h: &'a Hierarchy<'a>, unit: &Enemy, found: &mut Rejections) -> Opti
         Kind::SingleSpineAnimator { skeleton } => Some((c.owner, skeleton)),
         _ => None,
     });
-    let (owner, skeleton) = found.need(animator, "animator", 14)?;
+    let (owner, skeleton) = found.need(animator, "animator", 13)?;
     let chain = || {
         let spine = component(skeleton)?.owner;
         let face = h.nodes[spine].parent?;
@@ -250,11 +255,11 @@ fn mount<'a>(h: &'a Hierarchy<'a>, unit: &Enemy, found: &mut Rejections) -> Opti
         let named = chain.map(|n| n.name) == ["Graphic", "FaceSwitcher", "Spine"];
         (chain[0].parent == Some(0) && named && exact(&chain)).then_some((graphic, chain))
     };
-    let (graphic, [holder, below @ ..]) = found.need(chain(), "mount", 15)?;
-    found.check(owner == graphic, "holder", 16);
+    let (graphic, [holder, below @ ..]) = found.need(chain(), "mount", 14)?;
+    found.check(owner == graphic, "holder", 15);
     let mut below = below.iter();
     let plain = below.all(|n| n.position.map(f32::from_bits) == [0.; 3] && identity(n));
-    found.check(plain, "belowHolder", 17);
+    found.check(plain, "belowHolder", 16);
     Some(holder)
 }
 
@@ -325,9 +330,10 @@ pub(super) fn enemy(h: &Hierarchy<'_>) -> Result<Prefab, Vec<Rejection>> {
     let capsule = capsule(h);
     let whole = scripts.as_ref().zip(physics.as_ref()).zip(holder);
     let prefab = whole.map(|((r, p), holder)| {
-        found.check(signature(r, p, holder.position), "signature", 18);
+        found.check(signature(r, p, holder.position), "signature", 17);
         let [x, y, _] = holder.position.map(f32::from_bits);
         Prefab {
+            class: Arc::clone(&r.unit.class),
             side: r.unit.side,
             volume: r.unit.block,
             steering_factor: f32::from_bits(r.steering),
@@ -335,19 +341,23 @@ pub(super) fn enemy(h: &Hierarchy<'_>) -> Result<Prefab, Vec<Rejection>> {
             half_body_width: f32::from_bits(r.width),
             holder: (x, y),
             capsule,
+            specific_dead: r.unit.specific_dead != 0,
+            sideways: r.unit.sideways,
+            fixed: r.unit.fixed != 0,
         }
     });
     let classes: BTreeSet<_> = h.components.values().map(|c| c.name).collect();
     for class in classes {
-        let known = REPLAYED_CLASSES.contains(&class);
-        found.check(known, &format!("components {class}"), 19);
+        // That of the unit is what rule 1 asks for.
+        let known = REPLAYED_CLASSES.contains(&class) || UNITS.iter().any(|unit| unit.0 == class);
+        found.check(known, &format!("components {class}"), 18);
     }
     if let Some(Scripts { unit, .. }) = scripts {
-        found.check(unit.side == BattleSide::Enemy, "_sideTypeIndex", 20);
+        found.check(unit.side == BattleSide::Enemy, "_sideTypeIndex", 19);
         let block = unit.default_block_condition;
-        found.check(block, "_specialBlockCondition", 21);
-        found.check(unit.ignore_block_mode == 0, "_ignoreBlockMode", 21);
-        found.check(unit.specific_block_mask == 0, "_specificBlockMask", 21);
+        found.check(block, "_specialBlockCondition", 20);
+        found.check(unit.ignore_block_mode == 0, "_ignoreBlockMode", 20);
+        found.check(unit.specific_block_mask == 0, "_specificBlockMask", 20);
     }
     // Once pushed, only its velocity moves the body: b2Island::Solve (libunity 58DDCC) applies the
     // drag and the gravity, constraint 4 freezes the rotation, and an interpolated body does not
@@ -365,7 +375,7 @@ pub(super) fn enemy(h: &Hierarchy<'_>) -> Result<Prefab, Vec<Rejection>> {
                 "CapsuleCollider2D",
             ),
         ] {
-            found.check(passes, column, 22);
+            found.check(passes, column, 21);
         }
     }
     match prefab {

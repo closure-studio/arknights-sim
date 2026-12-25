@@ -20,8 +20,8 @@ pub(in crate::stage) const ATK_SCALE: &str = "atk_scale";
 pub(super) type Flight = Judged<(f32, Option<Parabola>, Fp)>;
 #[derive(Default)]
 pub(super) struct FighterData {
-    /// Its root is a [Kind::BasicCharacter], which every operator requires.
-    pub(super) basic: bool,
+    /// That of its root, if that is a [`Kind::BasicCharacter`], which every operator requires.
+    pub(super) class: Option<Arc<dyn UnitClass>>,
     /// What share of its price a withdrawal gives back.
     refund: f32,
     /// `buildableType` and `_occupiedRemainingCharacterCnt` of an operator.
@@ -861,7 +861,6 @@ fn facing(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Facing> {
         let flags = &[
             ("_dontSetEnemyFaceByCursorWhenBorn", 0),
             ("_useMoveDirAsFaceDir", 0),
-            ("_isFixedRotation", 0),
         ];
         unit.data.flags(f, Enemies, flags);
     }
@@ -1015,8 +1014,8 @@ impl FighterData {
 
     fn body(&mut self, f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<()> {
         let mut root = h.components.values().filter(|c| c.owner == 0);
-        let basic = root.find_map(|c| match c.kind {
-            Kind::BasicCharacter(refund) => Some((c, refund)),
+        let basic = root.find_map(|c| match &c.kind {
+            Kind::BasicCharacter { class, refund } => Some((c, class, *refund)),
             _ => None,
         });
         let radius = h.components.values().find_map(|c| match c.kind {
@@ -1029,8 +1028,8 @@ impl FighterData {
         let radius = radius.filter(|v| v.is_finite() && *v > 0.);
         let rule = Data("require a positive root trigger radius");
         let radius = radius.ok_or_else(|| f.reject("m_Radius", rule));
-        if let Some((c, refund)) = basic {
-            (self.basic, self.refund) = (true, refund);
+        if let Some((c, class, refund)) = basic {
+            (self.class, self.refund) = (Some(Arc::clone(class)), refund);
             let flags = &[
                 ("_clearProjectileWhenDead", 0),
                 ("_isFixedRotation", 0),
@@ -1161,6 +1160,11 @@ impl PrefabData {
     }
 
     /// The share of its price that an operator which [`Self::combat`] accepts gives back.
+    /// The class of an operator.
+    pub(in crate::stage) fn class(&self, key: &str) -> Arc<dyn UnitClass> {
+        let class = &self.fighters[key].class;
+        Arc::clone(class.as_ref().expect("an operator has a basic prefab"))
+    }
     pub(in crate::stage) fn refund(&self, key: &str) -> f32 {
         self.fighters[key].refund
     }
@@ -1407,7 +1411,8 @@ impl PrefabData {
                 let modes = f.modes[..=mode].iter().flatten();
                 let keys = modes.flat_map(Slots::keys).chain(common());
                 f.animations.check_mixes(faults, keys);
-                f.animations.check_replacements(faults, f.basic, plays);
+                f.animations
+                    .check_replacements(faults, f.class.is_some(), plays);
             }
         })?;
         Ok(Loaded {
@@ -1629,6 +1634,17 @@ impl PrefabData {
         let rule = Abilities("require one _animations row without loop at speed 1");
         let missing = || self.reject(log, key, animation, rule);
         plays.map(|(clip, _)| clip).ok_or_else(missing)
+    }
+
+    /// How long the clip Die of an enemy with `_useSpecificDeadAnim` runs, which is then how long it stays
+    /// an object. `None` without the animation, which leaves the delay alone (2B93024).
+    pub(in crate::stage) fn die_time(&self, log: &Log, key: &str) -> Checked<Option<f32>> {
+        const DIE: &str = "Die";
+        if !self.fighters[key].animations.has(DIE) {
+            return Ok(None);
+        }
+        let clip = self.played(log, key, DIE)?;
+        self.duration(log, key, DIE, clip).map(Some)
     }
 
     fn duration(&self, log: &Log, key: &str, animation: &str, clip: &ClipData) -> Checked<f32> {

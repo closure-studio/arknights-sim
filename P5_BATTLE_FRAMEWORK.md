@@ -2328,7 +2328,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 |---|---|---|
 | `src/engine/` | 帧、时钟、协程、随机数、计时器、公共排序、对象表、上下文、黑板；Buff、修正、能力、技能、天赋、索敌、弹道、移动、出怪、离场的**通用流程** | 任何具体零件的类名；任何预制体、模板、单位、关卡的名字 |
 | `src/entity/` | 对象的状态：单位、Buff、能力、技能、天赋、弹道、卡片 | 同上 |
-| `src/parts/` | 零件，一类一个子目录；`registry.rs` 是类名到构造函数的表 | 关卡装配 |
+| `src/parts/` | 零件，一类一个子目录；`registry.rs` 是类名到构造函数的表，单位类的在 `unit/mod.rs` | 关卡装配 |
 | `src/read.rs` | 读字段的工具（现在的 `stage/read.rs`）和加载错误的类型 | 具体的表和零件 |
 | `src/stage/` | 读数据、收集一场战斗用到的全部零件、装配开局 | 战斗规则；对“组合”的判断 |
 
@@ -2461,8 +2461,8 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 |---:|---|---|---|---|
 | 1 | 修正在途中变成 0 就不再发“受到伤害” | 入口已取消（数值为 0 也算）才直接返回；途中变 0 仍走完受伤那一段，只是走到回技力那一步时仍为 0，就不给受击技力 | `engine/battle/attack.rs` `settle` | T5（T3 已改，T5 补测试） |
 | 2 | 事件和收尾里，动作的来源固定写成宿主；只有开始时用真正的来源 | 每次执行都用这个 Buff 自己的来源（`0x2749B90`），可以为空 | `engine/battle/action.rs` `raise`；`engine/battle/buff.rs` `finish_buff` | T3 |
-| 3 | 凶手取修正的来源，或由参数传入 | 凶手是上下文里 `source` 栈的栈顶 | `engine/battle/attack.rs` `settle_zero`；`engine/battle/lifecycle.rs` `finish_by` | T6 |
-| 4 | 只有敌人死亡时才给来源发“击杀” | 任何单位，离场原因算死亡且凶手不空就发 | `engine/battle/lifecycle.rs` `finish_enemy`、`finish_character` | T6 |
+| 3 | 凶手取修正的来源，或由参数传入 | 凶手是上下文里 `source` 栈的栈顶 | `engine/battle/attack.rs` `settle_zero`；`engine/battle/lifecycle.rs` `finish_by` | T6（已改） |
+| 4 | 只有敌人死亡时才给来源发“击杀” | 任何单位，离场原因算死亡且凶手不空就发 | `engine/battle/lifecycle.rs` `finish_enemy`、`finish_character` | T6（已改） |
 | 5 | 每发弹道各存一份攻击力和打击内容 | 弹道与能力共用节点；缓存的攻击力是**最后一次**发射时写入的。能力换掉节点后，已飞出的仍用旧节点 | `engine/object/projectile.rs` `launch` | T8 |
 | 6 | 每次发事件都重新取 Buff 列表 | 同一单位最外层遍历拷贝一次，嵌套的事件共用；途中新加的 Buff 听不到 | `engine/battle/action.rs` `raise` | T3 |
 | 7 | 修正者带标志时，只统一收尾一次 | 按标志、组合、免疫、组合免疫的次序，逐位当场回调，不看有效值有没有变 | `engine/battle/buff.rs` `retouch` | T5（已改） |
@@ -2476,16 +2476,16 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | 15 | 模组带来的天赋总在最前 | 按它在预制体层级里的位置 | `stage/assembly.rs` `new` | T10 |
 | 16 | 天赋给攻击黑板的 `attack@` 键，取自缩放后的表 | 取自天赋数据，不缩放（`0x2A87044`） | `stage/assembly.rs` `new` | T10 |
 | 17 | 光环拒绝过的目标不再询问；每个干员只有一个光环，只影响干员 | 仍在范围里而被拒绝过的，每 10 个 Tick 重试；光环个数和目标类型不限 | `engine/battle/buff.rs` `enter_auras` | T8 |
-| 18 | 敌人走到终点：先清 Buff，再放开阻挡；一律扣生命点 | 进入出口状态时先放开阻挡，再清 Buff；切换状态被拒绝的，由离场那一步放开。此刻是“无害”的不扣 | `engine/battle/lifecycle.rs` `finish_enemy` | T6；无害 T13 |
-| 19 | 死亡和走到出口固定延迟 1 秒回收，撤退立即 | 延迟还是立即，由游戏模式按原因决定；秒数是单位的虚属性，≤ 0（容差）就当场回收 | `engine/battle/lifecycle.rs` `destroy_entity` | T6 |
-| 20 | 建单位时就写好 HP | 初始化的最后一步才写；此前装上天赋和牌组 Buff 时，HP 还没有写 | `entity/unit.rs` `new` | T6 |
+| 18 | 敌人走到终点：先清 Buff，再放开阻挡；一律扣生命点 | 进入出口状态时先放开阻挡，再清 Buff；切换状态被拒绝的，由离场那一步放开。此刻是“无害”的不扣 | `engine/battle/lifecycle.rs` `finish_enemy` | T6（已改）；无害 T13 |
+| 19 | 死亡和走到出口固定延迟 1 秒回收，撤退立即 | 延迟还是立即，由游戏模式按原因决定；秒数是单位的虚属性，≤ 0（容差）就当场回收 | `engine/battle/lifecycle.rs` `destroy_entity` | T6（已改） |
+| 20 | 建单位时就写好 HP | 初始化的最后一步才写；此前装上天赋和牌组 Buff 时，HP 还没有写 | `entity/unit.rs` `new` | T6（已改） |
 | 21 | 部署计数在处理操作时清零 | 在每帧开头清零；否则对象更新里重算仇恨会读到上一帧的值 | `engine/battle/player.rs` `replay_operations` | T2 |
 | 22 | 补间按对象次序推进 | 按启动的先后推进，一个对象可以有几个 | `engine/object.rs` `tick_tweens` | T2 |
 | 23 | 建立阻挡：先进名单，再通知；不复查。剩余为 0 时还会选中体积为 0 的敌人 | 剩余不足 1 就停。逐个：复查容量 → 算站位 → 敌人重新检查 → 敌人的事件 → 仍存活才进名单 → 阻挡者的事件 | `engine/battle/block.rs` `search`、`select` | T12 |
 | 24 | 被踢出阻挡与敌人自己脱离走同一条路，都先停位移补间 | 踢出：先出名单，成功才注销敌人，补间照走。自己脱离：先从阻挡者那里移除，再停补间 | `engine/battle/block.rs` `release`、`release_excess` | T12 |
 | 25 | 放开全部阻挡：从头到尾，先清名单，逐个通知阻挡者，空名单不通知 | 从尾到头通知敌人 → 清名单 → 只通知阻挡者一次，空名单也通知 | `engine/battle/block.rs` `release_all` | T12 |
 | 26 | 移动速度在出生时定死 | 每一步读当前属性，乘关卡倍率 | `entity/move_controller.rs` `start` | T12 |
-| 27 | 干员 HP 为 0 时跳过整个更新 | 状态机和 Buff 照常更新，之后才判断存活 | `engine/battle/attack.rs` `tick_character` | T6 |
+| 27 | 干员 HP 为 0 时跳过整个更新 | 状态机和 Buff 照常更新，之后才判断存活 | `engine/battle/attack.rs` `tick_character` | T6（已改） |
 | 28 | 结束对局：先停协程、写结果，再逐个通知单位 | 游戏模式 → 地块 → 存活单位 → 各模块（此时才停调度协程）→ 状态与事件 | `engine/battle.rs` `finish_game` | T13 |
 | 29 | 有结果后再推进一帧就报错 | 可以继续推进，停不停由驱动决定 | `engine/frame.rs` `on_tick` | T13 |
 | 30 | 出生的敌人一律进两份名单，离场一律计入完成数，最终名单固定在回收时移出 | 进名单、计数都有条件：是否受管、是否不计总数、出生后是否存活、离场原因；最终名单何时移出由开关决定 | `engine/battle/scheduler.rs` `spawn`、`on_unit_destroyed`、`on_enemy_recycled` | T13 |
@@ -2505,10 +2505,10 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | 44 | 清空 Buff 时，逐个先摘出列表再结束 | 先逐个结束，全部走完才清表 | `engine/battle/buff.rs` `clear_but` | T4 |
 | 45 | 眩晕抗性在一轮更新开始时算一次，只用于带眩晕的 Buff | 轮到每个 Buff 时现算；凡是可被抵抗的都算 | `engine/battle/buff.rs` `tick_buffs`；`entity/buff.rs` `tick` | T5（已改） |
 | 46 | 技力、技力上限和“停止回复”都记在技能上 | 技力和上限在单位上；技能生效中不回技力，用的是同一个停止回复标志 | `entity/skill.rs` | T5（已改） |
-| 47 | 遍历单位一律按对象创建次序 | 有六张单位表，移除时用末尾填空位；遍历一般从尾到头，个别处按下标 | `engine/object.rs` `units`、`enemies` | T6 |
-| 48 | 离场入口不查是否已离场，靠各调用处先查 | 入口自己查，第一个原因生效 | `engine/battle/lifecycle.rs` `finish_by` | T6 |
-| 49 | 先写新状态，再做旧状态的退出动作 | 旧状态退出 → 写新状态 → 新状态进入 → 通知；请求可以被拒绝或排队 | `engine/battle/attack.rs` `tick_character`、`tick_enemy` | T6 |
-| 50 | 敌人每次新建，对象池只记每个模板的个数 | 从池里取回旧对象，换 uid，只重置规定的字段 | `engine/object.rs` `allocate`；`engine/battle.rs` `take_recycled` | T6 |
+| 47 | 遍历单位一律按对象创建次序 | 有六张单位表，移除时用末尾填空位；`foreach` 从尾到头，按下标的从头到尾，每处照原版自己的写法，见[“对象表和 uid”](#对象表和-uid) | `engine/object.rs` `units`、`enemies` | T6（已改） |
+| 48 | 离场入口不查是否已离场，靠各调用处先查 | 入口自己查，第一个原因生效 | `engine/battle/lifecycle.rs` `finish_by` | T6（已改） |
+| 49 | 先写新状态，再做旧状态的退出动作 | 旧状态退出 → 写新状态 → 新状态进入 → 通知；请求可以被拒绝或排队 | `engine/battle/attack.rs` `tick_character`、`tick_enemy` | T6（已改） |
+| 50 | 敌人每次新建，对象池只记每个模板的个数 | 从池里取回旧对象，换 uid，只重置规定的字段 | `engine/object.rs` `allocate`；`engine/battle.rs` `take_recycled` | T6（已改） |
 | 51 | 同阵营的无敌目标一律选不中 | 目标条件只对不同阵营查“不可选中”；同阵营的由附加校验决定 | `engine/battle/select.rs` `select` | T7 |
 | 52 | 先按条件筛完再查范围，没有 128 个的上限；整表排序后截断 | 物理查询收满 128 个就停；排序时逐个插入，超过上限就去掉队尾 | `engine/battle/select.rs` `select` | T7 |
 | 53 | 施放的首帧只跳过冷却 | 跳过这个能力的整个更新，行为也不调 | `entity/ability.rs` `tick`；`engine/battle/attack.rs` `tick_entity` | T8 |
@@ -2544,8 +2544,8 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | `Projectile` 里的 `ArcMotion` 和内容副本 | 特例当通用 | 弹道 = 类 + 按组件次序的行为列表，运动也是行为；节点只存引用 | 内容副本 T8，`ArcMotion` T9 |
 | `Attribute`（10 种）、`Flag`（9 种）、`stun_immune` | 硬编码 | 38 种属性、46 个标志、46 个免疫、46 个反制 | T5（已改） |
 | `ActiveTalent`（被动 Buff 加一个光环） | 错误抽象 | 天赋 = 组件 + 它绑定的能力，敌人和干员共用 | T10 |
-| `Character` 与 `Enemy` 各写一套更新、离场和状态机 | 错误抽象 | 公共流程写在单位上，类型只补自己的步骤 | T6 |
-| `Reason`（3 种），每种一段离场流程 | 错误抽象 | 12 种原因，每种是一行属性；离场流程只有一条 | T6 |
+| `Character` 与 `Enemy` 各写一套更新、离场和状态机 | 错误抽象 | 公共流程只有一份；单位类是接口（`engine/battle/class.rs` 的 `UnitClass`），每一步可以换掉，也可以前后加自己的；按类名登记在 `parts/unit/` | T6（已改） |
+| `Reason`（3 种），每种一段离场流程 | 错误抽象 | 12 种原因，每种是一行属性；离场流程只有一条 | T6（已改） |
 | `BuffData` 展开成 `Passive { buff, lists, group }`，再由 `Grants` 检查同键冲突 | 错误抽象 | 运行时由 Buff 数据和黑板新建，同键由分组处理 | T4 |
 | `player` 只有一个玩家、一副牌；回费和卡片冷却合成一个函数 | 特例当通用 | 按活跃玩家次序的玩家表；回费（第 2 步）和卡组（第 4 步）分开 | 拆成两步 T2，其余 T11 |
 | 调度协程自己判胜，动作是封闭枚举 | 错误抽象 | 动作执行器登记表；协程结束后回报驱动，由驱动判断 | T13 |
@@ -2559,7 +2559,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | `engine/battle/attack.rs` | 899 | 拆开。`tick_entity` 的次序保留；施放流程按[“能力”](#22-能力)一章重写；`deal` 到 `settle_zero` 里算值、写生命和归零检查由 `apply_modifier` 替换（T5），归零后的离场在 T6 换，按旧内容取数和加 Buff 在 T8 换；`change_mode` 卸旧装新的次序保留，其余见第 56 条 |
 | `engine/battle/block.rs` | 201 | 站位和按距离分档的算法保留；取数的停止条件、登记、两种解除、全部放开重写 |
 | `engine/battle/buff.rs` | 588 | 新建、结束、遍历的次序保留，包括新建前、更新后的收尾和显式刷新；光环和天赋的函数移到能力里，随后删除 |
-| `engine/battle/lifecycle.rs` | 163 | 替换为一条离场流程 |
+| `engine/battle/lifecycle.rs` | 163 | 替换为一条离场流程（T6 已改）；干员和敌人各自的部分在 `parts/unit/` |
 | `engine/battle/player.rs` | 342 | 保留费用计时、回放的半步修正、部署和扣费的次序；占位、价格、卡片状态见第 60–62 条；`Card` 按[“卡片”](#卡片)一章扩展 |
 | `engine/battle/push.rs` | 41 | 算力的部分移成节点，施力、保护期、请求失衡是公共服务；力表读 `gamedata_const`（T12） |
 | `engine/battle/scheduler.rs` | 343 | 协程流程和 `legacy_qsort` 保留（后者移到公共模块）；动作枚举替换；队列移到调度器的状态里 |
@@ -2576,7 +2576,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | `entity/buff.rs` | 561 | 属性槽位、分组次序、遍历的算法保留；`Buff` 拆成定义和状态 |
 | `entity/contact.rs` | 751 | 求解保留；写死的半径、端点、质心改读碰撞体数据（T12） |
 | `entity/cursor.rs`、`entity/move_controller.rs` | 460 | 算法保留；检查点、合力改成接口；速度现读 |
-| `entity/enemy.rs` | 448 | 滑动、转脸、推动的数值保留；状态机合并到单位 |
+| `entity/enemy.rs` | 448 | 滑动、转脸、推动的数值保留；状态机合并到单位（T6 已改） |
 | `entity/muzzle.rs` | 229 | 保留 |
 | `entity/node.rs` | 152 | 替换；`runs_after`、`depth` 的规则进入动作列表和事件表 |
 | `entity/skill.rs` | 111 | 回技力的规则保留，移到单位上；`Casting` 删除 |
@@ -2642,7 +2642,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 |---|---:|---|---|---|
 | 同键 Buff 的分组与叠层在运行时处理 | 9 | `grant.rs`、`prefab/skill.rs`、`talent.rs` | [“Buff”](#11-buff) | T4 |
 | Buff 的事件优先级、来源、嵌套创建 | 5 | `talent.rs` | [“Buff”](#11-buff)[“事件”](#10-事件) | T4 |
-| Buff 可以有任意标志、免疫、任意属性修正，时长类型不限 | 22 | `parameters.rs`、`prefab/combat.rs`、`prefab/skill.rs`、`prefab/talent.rs`、`talent.rs` | [“Buff”](#11-buff)[“属性”](#属性) | T5（已改）。还没有读取者的属性和标志仍拒绝，`ATTRIBUTES`、`FLAGS` 逐个写明等哪个任务；天赋上的反制 T6；光环、公共能力上的修正，以及命中附带、治疗附带和模式天赋改攻击时间的 T8；时长和周期 T4；潜能和模组的 T10 |
+| Buff 可以有任意标志、免疫、任意属性修正，时长类型不限 | 22 | `parameters.rs`、`prefab/combat.rs`、`prefab/skill.rs`、`prefab/talent.rs`、`talent.rs` | [“Buff”](#11-buff)[“属性”](#属性) | T5（已改）。还没有读取者的属性和标志仍拒绝，`ATTRIBUTES`、`FLAGS` 逐个写明等哪个任务；天赋上的反制 T6（已改）；光环、公共能力上的修正，以及命中附带、治疗附带和模式天赋改攻击时间的 T8；时长和周期 T4；潜能和模组的 T10 |
 | 节点读自己的字段，数值不限 | 6 | `prefab/common.rs`、`talent.rs` | [“节点的约定”](#节点的约定) | T3；子能力上的动作 T8，力表 T12 |
 | 按名字找能力、节点打断技能是公共服务 | 3 | `prefab/talent.rs`、`talent.rs` | [“能力”](#22-能力)[“技能”](#24-技能) | T8；进入技能状态的 T10 |
 | 能力、Buff、天赋、模组部件的个数不限 | 14 | `assembly.rs`、`parameters.rs`、`prefab/combat.rs`、`prefab/common.rs`、`prefab/skill.rs`、`prefab/talent.rs`、`talent.rs` | [“能力”](#22-能力)[“天赋与特性”](#25-天赋与特性) | T10；公共能力和光环 T8 |
@@ -2677,11 +2677,11 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | T3 动作列表、上下文、黑板、事件 | 一个执行函数；`Context` 栈和 `Snapshot`；运行时黑板；112 行事件表、两级事件池、遍历拷贝 | T1、T2 | `Operand`、旧 `Snapshot`、`BuffEvent`；节点的组合枚举；限定“哪个事件里能用”的名单 |
 | T4 Buff | 运行时新建；自己的黑板；层数、周期触发、启停、结束；五种分组；全部公共服务 | T3 | `Grants`、`Grant`；加载时展开的 `Passive`；`add_buff` 和加载里的同键限制 |
 | T5 属性、标志、修正 | 38 种属性；标志、免疫、反制、组合；异常抗性；一个 `Modifier`、一个 `apply_modifier`；生命、技力、元素、费用、生命点各自的写入口 | T4 | `HpChange`、`Attempt`；`settle`、`settle_zero` 里分散的检查；属性和标志的名单；`stun_immune`；`reduce_life_point`（漏怪改走全局入口，归零后仍进现有的结束流程） |
-| T6 单位与生命周期 | 对象表和六张单位表；共用的单位流程和状态机；五种存活判断；归零、死亡、离场、回收；复活的状态、参数、计时和两个入口 | T5 | `finish_enemy`、`finish_character`、`on_field`；3 种原因的枚举；干员和敌人各写一套的更新 |
+| T6 单位与生命周期 | 对象表和六张单位表；共用的单位流程和状态机；五种存活判断；归零、死亡、离场、回收；单位类的接口和登记表 | T5 | `finish_enemy`、`finish_character`、`on_field`；3 种原因的枚举；干员和敌人各写一套的更新 |
 | T7 范围与索敌 | 五类候选来源、四个查询；触发器、选择器、目标条件、排序和取数；格子登记 | T6 | `Selector`、`Rules`、`Reach`、`Order`、`Preference`、`Limit`、`TargetSide`；`SEARCH_TARGET_TICK`（写死的 3 帧） |
 | T8 能力 | 能力接口和标准流程；附加行为；能力组；模式、替换、动态能力；单独结算；不施放的能力，包括光环；有没有干员，敌人都一样装配 | T7 | `Attack`、`Hit`、`Mode`、`Content`、`Base`、`HitBuff`，连同 `Shot` 和 `Projectile` 里的内容、攻击力副本；`no_attack`；`after`、`NoPre`、`escape`；光环的统一扫描；按槽位的类名单 |
 | T9 弹道 | 弹道、运动、行为三个接口；可重入的命中和停止；命中走动作列表 | T8 | `Shot` 剩下的发射配置；按弹道名放行的拒绝；`ArcMotion` 与飞行流程的绑定 |
-| T10 技能、天赋、特性、模组 | 干员技能的共同流程；天赋是组件加能力；黑板互相写入；模组按层级插入 | T8 | `Casting`、`Replacement`、`ActiveTalent`；分支名单 |
+| T10 技能、天赋、特性、模组 | 干员技能的共同流程；天赋是组件加能力；黑板互相写入；模组按层级插入；复活的状态、参数、计时和两个入口 | T8 | `Casting`、`Replacement`、`ActiveTalent`；分支名单 |
 | T11 干员、卡片、召唤物 | 牌组、卡片、修饰；可部署条件；从卡生成、直接建、预置、再部署；宿主关联 | T10 | 按坐标找占用；写死的再部署倍率；只有一个玩家、一副牌的写法 |
 | T12 敌人、移动、阻挡 | 敌人数据分层；攻击、近身、指定施放三个入口；敌人技能；游标、检查点、移动的替换与打断；阻挡 | T8、T11 | `admission.rs`：样本名单、移动常数签名、胶囊表。先移走读取和校验，并给基线和 `support_census` 换上同口径的读取入口（它们在调用 `admit_enemy`；读得到预制体不等于能装配出战斗），再删 |
 | T13 出怪、生命点、结束 | 动作执行器；两个名单、五个计数；分支和随机组；生命点；结束的请求和执行 | T11、T12 | 动作白名单（没有执行器的动作仍报缺零件）；分支、额外路线、关卡自带敌人“须为空”的拒绝；调度协程自己判胜 |
@@ -2697,9 +2697,9 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 弹道的发射配置 `Shot` 和飞行流程 | T8 把里面的内容和攻击力副本换成节点的句柄，并复制“未命中”标志；近战和弹道的命中同时改走节点 | T9 | 副本用的就是 T8 要删的 `Content`，只能一起换；速度、寿命、抛物线和飞行流程到 T9 才重写 |
 | 整列目标直接当施放目标 | T7 换掉触发器、选择器和范围，技能、光环、节点里存的也一起换，取法不变 | T8 | 有录像一次打五个目标；T7 就改成一个，录像会变 |
 | 技能的 `Casting` | T5 把技力移到单位上，T8 换它用的能力，并删掉单位上的旧替换登记 | T10 | 技能的开启、扣费和退出在 T10 才重写。`Replacement` 在 T8 之后若还有技能在用，留到 T10；没人用就在 T8 删 |
-| 复活 | T6 做状态、参数、计时和入口 | T14 | 强制重装模式（T8）、问天赋（T10）、敌人技能和阻挡（T12）、等波次（T13）、重加全局 Buff（T14）齐了，才放开有复活的敌人 |
+| 复活 | T10 做状态、参数、计时和两个入口，连同强制写生命和写生命的开关 `skipReborn` | T14 | 入口要问天赋，参数也来自天赋，放在 T6 只会留下没有人调的空函数。强制重装模式（T8）、敌人技能和阻挡（T12）、等波次（T13）、重加全局 Buff（T14）齐了，才放开有复活的敌人 |
 | 等波次、等片段的检查点，不计总数的敌人，出生延迟 | T12 先会读 | T13 | 波次和片段的起点、两张名单、出怪队列减去出生延迟，都在 T13 才有，之前继续拒绝 |
-| 初始化之前装上的 Buff（`attach_talents`、`mount`） | T4 已换成运行时的容器：当场入列、入组、启用、登记修正，单位第一次更新时才开始，那时发 0、36、45 | T6 | 装天赋时干员还不在对象表里，启用时的 24 找不到宿主，所以模板里有 24 或 25 的天赋继续拒绝，到 T6 解除；天赋的 Buff 带反制的也拒绝到 T6：它要结束的 Buff 这时没有办法收尾。初始化末尾写生命也在 T6 |
+| 初始化之前装上的 Buff（`attach_talents`、`mount`） | T4 已换成运行时的容器：当场入列、入组、启用、登记修正，单位第一次更新时才开始，那时发 0、36、45 | T6（已改） | 装天赋时干员还不在对象表里，启用时的 24 找不到宿主，所以模板里有 24 或 25 的天赋继续拒绝，到 T6 解除；天赋的 Buff 带反制的也拒绝到 T6：它要结束的 Buff 这时没有办法收尾。初始化末尾写生命也在 T6 |
 | `add_buff` 里攻速和结束动画的组合限制 | T4 已删同键和时长的限制 | T8 | 它限制的是动画，不是分组。`UpdateBuffAttributeModifier` 改攻速、攻击间隔也因此拒绝 |
 | Buff 记住的所属能力、来源弹道 | T4 没有建，目前没有人读 | T8、T9 | 随第一个从 Buff 上取它们的节点加上（`0x273E264`、`0x273D284`） |
 | 治疗附带的有限时长 Buff，黑板里没有时长键 | 继续拒绝 | T8 | 原版先读治疗能力自己的黑板（`0x268CBD8`–`FC`、`0x273F790`–`7BC`），T8 才把那一块传进来 |
@@ -2712,9 +2712,9 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 存下 Buff 的属性快照 `m_runtimeAttributesSnapshot`（`0x273DA28`） | T5 只接取快照时的那次读取，和 EXTEND 时把新黑板写进旧黑板（`0x274CB10`） | P6 | 只有节点 `ApplyCacheAtkDamageFromBuff`（`0x3223000`）和 `ApplyCacheAtkDamageByBuffBlackBoardCnt`（`0x32233D4`）读，随它们加上 |
 | `loadFromDB` 为真的 Buff | 继续拒绝 | 数据重新导出后，还没有编号；建议在 T5 合并之后、T8 之前单独做：换文件、删拒绝、补测试 | `buff_table.json` 把一个字节的枚举当四个字节导出（`lifeTimeType` 出现 257、−2147483646），只有低字节可信 |
 | 元素爆发表 `ep_breakbuff_table.json` | T5 已做爆发的规则和流程，用手写的 Buff 测试；运行里的表总是空的，所以打元素的节点 `ApplyFixedElementDamage` 读完字段后仍按类名拒绝 | 与上一行同一步 | 表里的 Buff 只给出键，内容要从 `buff_table.json` 取。那时读这张表，并删掉节点的拒绝 |
-| 归零之后的处理 | T5 已把写生命、归零检查和“消费者”通知收在 `set_hp` 一处，归零后仍当场进入现有的离场流程，凶手由它传入 | T6 | 死亡分流、凶手和离场在 T6 才重写。`hit` 里读旧内容的部分留到 T8 |
-| 写生命的三个开关 `force`、`noSource`、`skipReborn`（`0x27BD484`、`0x27BD598`–`0x27BD62C`、`0x27C00F8`） | T5 没有加，三个都按假写 | T6 | 只有自杀和复活传真，随它们加上 |
-| 受击流程的第一句：目标已消失就尝试取消（原因 NONE），并离开整个伤害段；这时还没看 `force`（`0x27C461C`–`0x27C4654`）。跳过的有不可伤、未命中、受击技力、事件 10、游戏模式定值和单位事件，治疗和元素两段照走。带位 7 和位 15 的修正也查一次（`0x27C13B4`），“仍不能被选中”的判断里还有一次（`0x27B55BC`） | T5 没有这一步，代码里也没有空的占位 | T6 | “已消失”这个状态在 T6 才有 |
+| 归零之后的处理 | T5 已把写生命、归零检查和“消费者”通知收在 `set_hp` 一处，归零后仍当场进入现有的离场流程，凶手由它传入 | T6（已改） | 死亡分流、凶手和离场在 T6 才重写。`hit` 里读旧内容的部分留到 T8 |
+| 写生命的三个开关 `force`、`noSource`、`skipReborn`（`0x27BD484`、`0x27BD598`–`0x27BD62C`、`0x27C00F8`） | T5 没有加，三个都按假写 | `force`、`noSource` T6（已改）；`skipReborn` T10 | 前两个随自杀加上。`InstantKill._skipReborn` 为真的，到 T10 之前拒绝 |
+| 受击流程的第一句：目标已消失就尝试取消（原因 NONE），并离开整个伤害段；这时还没看 `force`（`0x27C461C`–`0x27C4654`）。跳过的有不可伤、未命中、受击技力、事件 10、游戏模式定值和单位事件，治疗和元素两段照走。带位 7 和位 15 的修正也查一次（`0x27C13B4`），“仍不能被选中”的判断里还有一次（`0x27B55BC`） | T5 没有这一步，代码里也没有空的占位 | T6（已改） | “已消失”这个状态在 T6 才有 |
 | 受击流程的未命中 `_VerifyAbilityDamageMiss`（`0x27C431C`），和它要看的攻击类别 `attackType` | T5 没有这一步 | T8 | 弹道和能力上的“未命中”标志、攻击类别都随 T8 的能力和节点来；命中率小于 1 的数据到那时之前拒绝加载 |
 | 技能等级表里以 `SpTypeIndex` 的成员命名的黑板键（`0x452BA34`），各添一种回复方式和它自己的增量；同时有几种方式的技能；`spType` 8；`maxChargeTime` 大于 1 | T5 的单位已按位存回复方式，花费和上限分开存；这几种数据仍拒绝加载 | T10 | 随包数据没有这样的键。上限 = 次数 × 花费，要和多次施放一起做 |
 | 修正的原始来源 | T5 建了字段和目标类型 `MODIFIER_ORIGINAL_SOURCE`，没有东西写它，所以总是空 | P6 | 只有节点 `NoSourceDamage` 写（`0x32249F0`），随它加上 |
@@ -2725,7 +2725,17 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 费用、上限、生命点按玩家侧分开；`ModifyCharacterLimit._getPlayerSideSource` | T5 收进唯一的玩家，节点不看是哪一侧 | T11 | 现在只有一个玩家；玩家表在 T11 才有 |
 | 自然回费的锁、禁止加费和周期修正，费用为负时的步长倍率（初值 0.5，`BattleCostManager` 的构造函数 `0x273242C`），费用下限（开局取自牌组，`InitCostForSide` `0x27345F8`） | T5 只收拢费用的写入口，下限取 0 | T11 | 之前没有东西能改这些状态 |
 | 修正的出手方式 `applyWay`，`DamageScale` 按自定义键和出手方式的过滤 | T5 只建自定义键 | T8 | 出手方式由能力给出。过滤器遇到没有键的修正会抛异常（`0x322C294`） |
-| 事件 39 在死亡时也要发 | T5 已随失衡状态的移除一起，在离开失衡的唯一入口发 | T6 | 离场流程的其余次序在 T6 核对，核对后去掉 `buff_event.rs` 里的标记 |
+| 事件 39 在死亡时也要发 | T5 已随失衡状态的移除一起，在离开失衡的唯一入口发 | T6（已改） | 离场流程的其余次序在 T6 核对，核对后去掉 `buff_event.rs` 里的标记 |
+| 换掉公共步骤的其他单位类 | T6 建了接口和登记表，登记了 `Character`、`Enemy`、`PropLikeEnemy` | 召唤物和装置 T11：`PropLikeStaticBlockToken`、`Trap`、`SandboxResTrap`、`BossHudTrap`、`PropLikeTrap`、`SandboxV3ResTrap`、`GiantTrap`；敌人 T12：`EnemyGiantBoss`、`FootballEnemy`、`EnemyRistar`、`TakeDamageMoveBackEnemy`、`BounceEnemy`；只在某个活动里用的 P6 | 每个类是 `parts/unit/` 里的一个实现加 `UNITS` 的一行，不改 `engine` 和 `entity`。没有登记的按类名拒绝 |
+| 单位类接口里还没有的步骤：换阵营（`Trap` `0x2BC30D4`）、身体方向变化（`Trap` `0x2BC3170`）、换模式（`Token` `0x2BAD6DC`、`GiantTrap` `0x2BACED0`、`EnemyRistar` `0x2BA4638`、`Enemy` `0x2B882B0`）、击退（`EnemyRistar` `0x2BA4918`、`FootballEnemy` `0x2BA6478`）、归零（`Character` `0x2B69C24`、`Enemy` `0x2B88480`） | 各是一个函数，还没有分到类 | 前两个 T11；换模式 T11、T12；击退 T12；归零随复活 T10 | 现在没有登记的类换掉它们。放开第一个换掉它的类时，在 `class.rs` 的表里加一行 |
+| 干员改变方向的全局事件 `ON_CHARACTER_DIR_CHANGE`（`0x2B6FA2C`） | T6 没有发 | 随第一个让干员转向的零件 | 现在干员的方向只在部署时写一次，也没有人听 |
+| 卡片的死亡次数 `SharedData.deathCnt`（`0x2B64B34`） | T6 没有建，目前没有人读 | 随第一个读它的零件 | 只在死亡原因 2、3、5、8 时加一，在“已离场就停”的检查之前，重复请求也会再加 |
+| 能力在开始施放时订阅晕眩和冻结事件（`0x2692A80`、`0x2692AA0`） | T6 已由状态发出，在给出或收回自己的标志之前；敌人的晕眩不发（`0x2B954E4`） | T8 | 订阅者是能力 |
+| 状态：瘫痪、闪现、浮空、坠落；换阵营时瘫痪溢出的处理 | T6 的状态机按编号放行，没有这几个状态 | T12 | 能进入它们的标志和节点都在 T12 |
+| 失衡退出时“撞上高台”（事件 38） | T6 在退出处照发 | T12 | 听它的 Buff 要等 T12，那时补测试 |
+| `InstantKill._withdrawIfRallyPoint` | 为真的拒绝 | T11 | 集结点在 T11；拒绝期间 `_resultIfInRallyPointMode` 没有作用 |
+| `SwitchSide._alwaysShowEnemyHp`、`_markEnemyKilled` | 为真的拒绝 | T13 | 标记击杀和无害改的是出怪的计数 |
+| `SwitchToRebornState` 和有复活的敌人 | 继续拒绝 | 节点 T10，敌人 T14 | 见上面“复活”一行 |
 | 天赋 `ActiveTalent` | T8 把光环的登记、进出、重试和收回全部移走，也删掉回放测试里补偿旧扫描次序的 `REORDERED` | T10 | 天赋挂在哪一层、怎样取数据在 T10 才重写 |
 | 技能跨部署保留的次数和黑板 | T10 存在现有的卡片上 | T11 | 卡片在 T11 才重写。要看召唤物是否有效、要改牌组的技能，T11 接通前继续拒绝 |
 | 预置单位 | T11 做建造入口 | T14 | 难度、符文和加载次序在 T14 才有，之前继续拒绝 |
@@ -2829,7 +2839,7 @@ cargo run --locked --offline --release --example stage_replay -- data prefab_dat
 | P5.8 第 2.4、2.5 节，漏怪、名单、计数 | [“出怪”](#30-出怪)[“生命点与结束”](#31-生命点与结束) |
 | P5.8 第 2.6 节，复活中间态 | “复活”；释放和预约波次见[“改变波次归属”](#改变波次归属) |
 | P5.8 第 2.7 节，数据规模 | 附录 B.3 的“出怪数据的规模”“复活的使用者” |
-| P5.8 第 3.1–3.3 节，拆开生命判断、按原因离场、复活与波次释放 | T5、T6、T11、T13；复活跨 T6 到 T14，见[“任务”](#37-任务)一章的接线表；验收条目并入“必须有的测试” |
+| P5.8 第 3.1–3.3 节，拆开生命判断、按原因离场、复活与波次释放 | T5、T6、T11、T13；复活跨 T10 到 T14，见[“任务”](#37-任务)一章的接线表；验收条目并入“必须有的测试” |
 | P5.8 第 3.4 节，护盾、推拉、坠落、召唤、合体、替换 | 护盾等是节点，元素护盾和负血在“写入”和“写生命”；推拉、坠落见[“移动”](#18-移动)；召唤见[“召唤物、装置、预置单位”](#16-召唤物装置预置单位)；替换和移动式再部署是离场原因 9–12。合体没有查过，留给 P6 |
 | P5.8 第 4 节，旧实现的去留 | [“现有代码的去留”](#36-现有代码的去留) |
 | P5.8 第 5 节，回归与放行 | “与原版对照”；离场要另外记录步骤、原因、uid、生命、出怪选项、两个名单和五个计数的前后值 |

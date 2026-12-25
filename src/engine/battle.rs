@@ -36,11 +36,13 @@ mod buff_tests;
 mod buff_time_tests;
 #[cfg(test)]
 mod cast_tests;
+mod class;
 mod element;
 #[cfg(test)]
 mod element_tests;
 #[cfg(test)]
 mod event_tests;
+mod facing;
 #[cfg(test)]
 mod flag_tests;
 #[cfg(test)]
@@ -51,6 +53,8 @@ mod global_modifier_tests;
 #[cfg(test)]
 mod heal_tests;
 mod lifecycle;
+#[cfg(test)]
+mod lifecycle_tests;
 mod modifier;
 #[cfg(test)]
 mod modifier_tests;
@@ -75,8 +79,11 @@ mod skill;
 mod skill_tests;
 #[cfg(test)]
 mod sp_tests;
+mod state;
 #[cfg(test)]
-mod talent_tests;
+mod state_tests;
+#[cfg(test)]
+pub(super) mod talent_tests;
 #[cfg(test)]
 mod target_tests;
 #[cfg(test)]
@@ -85,7 +92,9 @@ mod trait_tests;
 mod turn_tests;
 pub use buff::{BuffError, BuffId};
 pub(crate) use buff_service::By;
-use lifecycle::Reason;
+pub(crate) use class::{UnitClass, Written};
+pub(crate) use lifecycle::Reason;
+pub(crate) use modifier::HpSwitches;
 pub(crate) use push::{FORCES, ZERO_INDEX};
 
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.
@@ -125,7 +134,7 @@ pub struct SchedulerCounts {
 
 #[derive(Clone)]
 pub struct Game {
-    run: Arc<Run>,
+    pub(crate) run: Arc<Run>,
     player: player::Player,
     /// BattleCostManager.m_costLockReason, one for all players.
     cost_lock: i32,
@@ -133,7 +142,9 @@ pub struct Game {
     retry_failed_logs: bool,
     result: Option<GameResult>,
     map_random: LegacyRandom,
-    recycled: Vec<u32>,
+    /// By enemy template, the HP that each pooled object has kept. The last one to come is the first to go
+    /// (49FD008, 49FC54C).
+    pooled: Vec<Vec<Fp>>,
     scheduler: scheduler::Scheduler,
     scheduler_host: CoroutineHost,
     // Recycle waits outlive the scheduler host stopped by finish_game.
@@ -147,25 +158,6 @@ impl Game {
 
     pub fn result(&self) -> Option<GameResult> {
         self.result
-    }
-
-    // The recycled holders are always on top of the native LIFO pool.
-    fn take_recycled(&mut self, template: usize) -> bool {
-        let count = &mut self.recycled[template];
-        let pooled = *count > 0;
-        if pooled {
-            *count -= 1;
-        }
-        pooled
-    }
-
-    pub(super) fn return_recycled(
-        battle: &mut BattleController,
-        template: usize,
-    ) -> SchedulerCounts {
-        let game = battle.running_game();
-        game.recycled[template] += 1;
-        game.counts()
     }
 }
 
@@ -259,7 +251,7 @@ impl BattleController {
         self.records.as_deref()
     }
 
-    pub(super) fn record(&mut self, event: Event) {
+    pub(crate) fn record(&mut self, event: Event) {
         if let Some(records) = &mut self.records {
             records.push(Record {
                 frame: self.fixed_frame_cnt,
@@ -286,8 +278,8 @@ impl BattleController {
             .on_map_random_reset(stage.random_seed, &mut map_random);
         self.game = Some(Game {
             map_random,
-            // One temporary per template has already been recycled during loading.
-            recycled: vec![1; stage.enemies.len()],
+            // Loading has recycled one of each without Entity.Init (_CreateEnemyItem 2A2DCA0).
+            pooled: vec![vec![Fp::from(0)]; stage.enemies.len()],
             player: player::Player::new(&run),
             cost_lock: 0,
             retry_failed_logs,
@@ -297,6 +289,7 @@ impl BattleController {
             scheduler_host,
             pool_host: self.create_coroutine_host(true),
         });
+        self.preload_cards();
         self.prepare_cards();
         self.init_scheduler();
         self.start_battle_coroutine(Some(scheduler_host), scheduler::do_schedule());
@@ -306,14 +299,17 @@ impl BattleController {
         self.game.as_ref()
     }
 
-    pub(super) fn stage_objects_and_tweens(
-        &mut self,
-    ) -> Option<(&Stage, &mut ObjectManager, &mut Tweens)> {
-        let stage = self.game.as_ref()?.stage();
-        Some((stage, &mut self.object_manager, &mut self.tweens))
+    pub(super) fn stage_and_objects(&mut self) -> Option<(&Stage, &mut ObjectManager)> {
+        Some((self.game.as_ref()?.stage(), &mut self.object_manager))
     }
 
-    fn running_game(&mut self) -> &mut Game {
+    pub(crate) fn pool_enemy(&mut self, template: usize, hp: Fp) -> SchedulerCounts {
+        let game = self.running_game();
+        game.pooled[template].push(hp);
+        game.counts()
+    }
+
+    pub(crate) fn running_game(&mut self) -> &mut Game {
         self.game
             .as_mut()
             .expect("game routines run only after start_game")
@@ -333,9 +329,10 @@ impl BattleController {
         };
         self.record(event);
         // Unit.OnGameOver 2BCA348 of each that is alive, from _DoFinishGame 26D36F4.
-        let units: Vec<_> = self.units().map(|(id, _)| id).collect();
-        for id in units {
-            if self.valid_target(id) {
+        // The count is that before the first (26D3684).
+        for index in 0..self.tables().all().len() {
+            let id = self.tables().all()[index];
+            if self.alive(id) {
                 self.raise(BuffEvent::GameOver, id, Layer::default());
             }
         }
@@ -404,7 +401,7 @@ impl BattleController {
 
     fn require_on_field(&self, call: &str, id: InstanceId) {
         assert!(
-            self.on_field(id),
+            self.alive_or_reborn(id),
             "caller bug: {call}({id:?}) requires a deployed operator or a living enemy"
         );
     }

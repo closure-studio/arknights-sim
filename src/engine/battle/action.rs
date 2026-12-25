@@ -6,7 +6,7 @@ use crate::engine::context::{AttackInfo, Layer, Snapshot};
 use crate::engine::{BuffEvent, BuffId, InstanceId, Modifier, ObjectPtr};
 
 /// What an event leaves for whoever has raised it.
-pub(in crate::engine) struct Raised {
+pub(crate) struct Raised {
     pub modifier: Modifier,
     pub atk_info: AttackInfo,
     /// The first buff of the walk at whose turn the attempt to leave no HP is cancelled (276BB90-A0).
@@ -18,12 +18,7 @@ impl BattleController {
     /// `given`. Each buff finds the modifier or the attack as the one before has left it, and what its
     /// list returns is dropped (2749CB0). Those that have ended finish after the walk, for most events
     /// also if there was none.
-    pub(in crate::engine) fn raise(
-        &mut self,
-        event: BuffEvent,
-        owner: InstanceId,
-        given: Layer,
-    ) -> Raised {
+    pub(crate) fn raise(&mut self, event: BuffEvent, owner: InstanceId, given: Layer) -> Raised {
         let row = event.row();
         let mut raised = Raised {
             modifier: given.modifier.clone(),
@@ -75,19 +70,14 @@ impl BattleController {
         reason: Reason,
         killer: Option<InstanceId>,
     ) {
-        use BuffEvent::{OwnerFinish, OwnerKilled, OwnerKilledByMainTarget, OwnerReachExit};
-        let events: &[_] = match (reason, killer) {
-            (Reason::Death, Some(_)) => &[OwnerKilled, OwnerKilledByMainTarget, OwnerFinish],
-            (Reason::Death, None) => &[OwnerKilled, OwnerFinish],
-            (Reason::ReachExit, _) => &[OwnerReachExit, OwnerFinish],
-            (Reason::Withdraw, _) => &[OwnerFinish],
-        };
         self.within(
             |top| top.main_target = killer,
             |battle| {
                 battle.walk(owner, false, |battle, uid| {
-                    for &event in events {
-                        battle.run_buff(event, BuffId { target: owner, uid });
+                    for &event in reason.events() {
+                        if killer.is_some() || event != BuffEvent::OwnerKilledByMainTarget {
+                            battle.run_buff(event, BuffId { target: owner, uid });
+                        }
                     }
                 });
             },
@@ -171,7 +161,7 @@ impl BattleController {
         let (source, board) = (buffs.source(uid), buffs.board(uid).cloned());
         let own = ObjectPtr::new(self, owner);
         // 2749BEC: one that is not alive leaves the tile of the layer outside.
-        let tile = self.valid_target(owner).then(|| self.root_tile(owner));
+        let tile = self.alive(owner).then(|| self.root_tile(owner));
         let push = |top: &mut Layer| {
             top.buff = Some(buff);
             top.source = source;

@@ -305,9 +305,9 @@ fn a_heal_gives_its_buff_before_it_acts_whatever_it_heals() {
 #[test]
 fn a_heal_whose_operator_has_left_comes_without_the_buff() {
     // 93-p56b battle 0 has the withdrawal (F1696-1699). Both detach the ability (3094C64).
-    for reason in [Reason::Withdraw, Reason::Death] {
+    for reason in [Reason::Withdraw, Reason::HpZero] {
         let (mut b, spot, bubble) = heal_in_flight();
-        if let Reason::Death = reason {
+        if let Reason::HpZero = reason {
             b.unit_mut(spot).hp = Fp::from(0);
         }
         b.finish_me(spot, reason);
@@ -322,7 +322,7 @@ fn a_heal_leaves_another_unit_in_the_place_of_its_target_alone() {
     let next = b.character(spot).clone();
     b.finish_me(bubble, Reason::Withdraw);
     assert_eq!(b.allocate(PlayerSide::Default, Some(bubble)), bubble);
-    b.born_character(bubble, next);
+    b.born(bubble, |b, id| b.place_character(id, next));
     let uid = b.instance_uid(bubble);
     assert!(arrivals(&mut b, uid).is_empty());
 }
@@ -381,7 +381,7 @@ fn bubble_weakens_whoever_hits_her_as_long_as_it_is_an_object() {
 
     // One that has died is still an object, for a second (274D45C asks for nothing else).
     dead.unit_mut(enemy).hp = Fp::from(0);
-    dead.finish_me(enemy, Reason::Death);
+    dead.finish_me(enemy, Reason::HpZero);
     assert!(hit(&mut dead, Some(enemy)));
     assert_eq!(dead.unit(enemy).atk(), weak);
     run_for(&mut dead, 60);
@@ -462,7 +462,7 @@ pub(super) fn neighbours() -> (BattleController, InstanceId, InstanceId) {
     edited_neighbours(|_| {})
 }
 
-pub(super) fn edited_neighbours(
+pub(crate) fn edited_neighbours(
     edit: impl FnOnce(&mut Run),
 ) -> (BattleController, InstanceId, InstanceId) {
     let mut input = input(&[("char_201_moeshd", 330, (3, 5), 3), (RANG, 690, (4, 5), 2)]);
@@ -500,6 +500,7 @@ fn a_talent_of_a_mode_can_change_the_hp() {
         for (mode, own) in [(0, more("double", 1.)), (1, more("more", 0.5))] {
             run.squad[0].talents.push(ActiveTalent {
                 mode: Some(mode),
+                dummy: true,
                 passives: vec![with(own, &[])],
                 aura: None,
             });
@@ -525,7 +526,7 @@ fn an_aura_enters_another_unit_in_the_place_of_one_that_has_left() {
     next.unit.buffs = Default::default();
     b.finish_me(rangers, Reason::Withdraw);
     assert_eq!(b.allocate(PlayerSide::Default, Some(rangers)), rangers);
-    b.born_character(rangers, next);
+    b.born(rangers, |b, id| b.place_character(id, next));
     let started = started(&mut b, |b| run_for(b, 1));
     assert_eq!(started, [(3, "moeshd_t_1[aura]".into())]);
 }
@@ -1322,7 +1323,7 @@ fn a_buff_starts_on_a_dead_enemy_too() {
     let enemy = b.enemies().next().unwrap().0;
     for dead in [false, true] {
         if dead {
-            b.finish_me(enemy, Reason::Death);
+            b.finish_me(enemy, Reason::HpZero);
         }
         let outer = passive("outer", BuffEvent::BuffStart, vec![create("a")]);
         let started = started(&mut b, |b| {

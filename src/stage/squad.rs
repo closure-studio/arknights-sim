@@ -7,7 +7,7 @@ use super::prefab::{ATK_SCALE, Loaded};
 use super::skill::Beside;
 use super::talent::{ActiveTalent, Talents};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage, no_attack};
-use crate::engine::{Attribute, BlackboardValue, Fp, Panel};
+use crate::engine::{Attribute, BlackboardValue, Fp, Panel, UnitClass};
 use crate::entity::{
     ATTRIBUTES, AbilityBuff, AbilityGroup, AbilityId, Attack, AttributeRow, BuffTemplate, Casting,
     Combat, Grouping, Masks, Reach, Selector, Skill, attack_time,
@@ -83,6 +83,7 @@ pub struct Operation {
 
 #[derive(Clone)]
 pub(crate) struct Operator {
+    pub class: Arc<dyn UnitClass>,
     pub member: Member,
     pub panel: Panel,
     /// What it is immune to by its data.
@@ -163,11 +164,14 @@ fn option<'a>(log: &'a Log, file: &'a Path, options: &'a Value, name: &str) -> F
 }
 #[derive(Clone)]
 pub(crate) struct EnemySpec {
+    pub class: Arc<dyn UnitClass>,
     pub side: crate::entity::BattleSide,
     pub panel: Panel,
     /// `None` without a squad.
     pub combat: Option<Combat>,
     pub volume: i32,
+    /// See [`PrefabData::die_time`]. No enemy dies without a squad.
+    pub die: Option<f32>,
 }
 // FavorDB uses a step lookup.
 fn bracket<T>(frames: &KeyFrames<T>, level: i32) -> (&T, &T, f32) {
@@ -428,6 +432,7 @@ impl Loader<'_> {
             commons: talents.commons,
             own_trait: talents.own_trait,
             blocking: talents.blocking,
+            class: p.class(&m.character),
             refund: p.refund(&m.character),
             tags: row.tags,
             occupies,
@@ -573,11 +578,14 @@ fn enemies(log: &Log, stage: &Stage, prefabs: &PrefabData, fight: bool) -> Resul
             prefabs.combat(log, key, false, |_| radius.map(Reach::Circle), admit)
         });
         let volume = enemy.block_volume.filter(|&v| v >= 0);
+        let die = (fight && prefab.specific_dead).then(|| prefabs.die_time(log, key));
         Ok(EnemySpec {
+            class: Arc::clone(&prefab.class),
             side: prefab.side,
             panel,
             volume: volume.unwrap_or(prefab.volume),
             combat: combat.transpose()?,
+            die: die.transpose()?.flatten(),
         })
     }))
 }

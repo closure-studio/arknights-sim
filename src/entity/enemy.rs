@@ -1,9 +1,9 @@
-use super::ability::AbilityId;
 use super::contact::{Bounds, Capsule, Contacts};
 use super::cursor::DirectionCursor;
 use super::flags::Flags;
 use super::move_controller::MoveController;
-use crate::engine::{Flag, Fp, LegacyRandom, TweenId, UnitTweens};
+use super::unit::parse_direction;
+use crate::engine::{Flag, Fp, LegacyRandom, TweenId};
 use crate::math::{Vec2, is_zero, norm, store, within};
 use crate::stage::map::{EIGHT, TileMap};
 use crate::stage::{GridPosition, Stage};
@@ -17,31 +17,14 @@ pub enum EnemyState {
     Stun = 4,
     Dead = 5,
     Born = 6,
+    /// It has reached its exit, until its state machine stops in the same update.
+    ReachExit = 7,
     /// Pushed: it slides, moves by nothing else and is not blocked. The first update that finds it
-    /// slow enough only leaves the state, to `Stun` if it is stunned and else to `Move`.
+    /// slow enough only leaves the state, to `Stun` or `Frozen` if it is that and else to `Move`.
     Unbalance = 9,
-}
-
-#[derive(Clone)]
-enum State {
-    Born {
-        remaining: Fp,
-    },
-    Move,
-    Attack,
-    Combat,
-    Stun,
-    /// The velocity of its body, zero in every other state, until when it keeps the state however
-    /// slow it is, and what its body touches.
-    Unbalance {
-        velocity: Vec2,
-        due: Fp,
-        contacts: Contacts,
-    },
-    Dead,
-    Finished {
-        cont_dir: Vec2,
-    },
+    /// It is not to be found until it appears again. It does not move, but the times of its route run on.
+    Disappear = 11,
+    Frozen = 13,
 }
 
 #[derive(Clone)]
@@ -51,7 +34,15 @@ pub struct Enemy {
     template: usize,
     position: Vec2,
     pub(crate) holder: Vec2,
-    state: State,
+    /// BornState.m_remainingTime.
+    pub(crate) born_remaining: Fp,
+    /// The velocity of its body in `Unbalance`, zero in every other state, until when it keeps that state
+    /// however slow it is, and what its body touches there.
+    pushed: Vec2,
+    pushed_until: Fp,
+    contacts: Contacts,
+    /// Where it walks on after its exit.
+    cont_dir: Vec2,
     cursor: DirectionCursor,
     controller: MoveController,
     pub(crate) blocker: Option<crate::engine::InstanceId>,
@@ -64,12 +55,17 @@ pub struct Enemy {
     pub(crate) life_reduction: i32,
     /// Its way to the place where it is blocked, and that place (m_blockTween).
     pub(crate) slide: Option<(TweenId, Vec2)>,
+    /// See `EnemySpec::die`.
+    pub(crate) die: Option<f32>,
+    /// Consts.ENEMY_EXTRA_EP by its level, which its attribute does not have (2B7AADC).
+    pub(crate) extra_ep: Fp,
     /// See `Prefab::capsule`.
     capsule: Option<Capsule>,
+    /// See `Prefab::sideways`.
+    sideways: bool,
 }
 
 impl Enemy {
-    const REACH_EXIT: i32 = 7;
     /// BattleOptions.MOVE_MULTIPLIER (26853E8), which loading requires of the level.
     const MOVE_MULTIPLIER: f32 = 0.5;
     /// The length of Physics2D.gravity (2686178-E0), of the player settings.
@@ -83,7 +79,6 @@ impl Enemy {
         random: &mut LegacyRandom,
         pooled: bool,
         unit: super::Unit,
-        tweens: &mut UnitTweens,
     ) -> Self {
         let stage = &run.stage;
         let Some(route) = &stage.routes[route_index] else {
@@ -110,14 +105,19 @@ impl Enemy {
             ranged: data.ranged,
             tags: data.tags.clone(),
             slide: None,
+            die: run.enemies[template].die,
+            extra_ep: Fp::from(data.extra_ep),
             capsule: prefab.capsule,
+            sideways: prefab.sideways,
             prefab_key: key.clone(),
             template,
             position,
             cursor: DirectionCursor::new(route_index, position, offset, route),
-            state: State::Born {
-                remaining: Fp::from(0),
-            },
+            born_remaining: Fp::from(0),
+            pushed: (0., 0.),
+            pushed_until: Fp::from(0),
+            contacts: Contacts::default(),
+            cont_dir: (0., 0.),
             controller: MoveController::start(
                 position,
                 holder,
@@ -127,12 +127,14 @@ impl Enemy {
             ),
         };
         enemy.unit.attributes.flags = Flags::new(&data.immunities);
-        enemy.unit.extend_ep(data.extra_ep);
-        // InitFaceTo (0x2B87800) asks the cursor, which may already pass its first node.
-        let locator = enemy.cursor.locator(position);
-        let direction = enemy.cursor.next_direction(stage, locator);
-        enemy.unit.face(direction, false, tweens);
+        enemy.unit.fixed = prefab.fixed;
         enemy
+    }
+
+    /// Where its cursor leads next, which may already pass its first node.
+    pub(crate) fn next_direction(&mut self, stage: &Stage) -> Vec2 {
+        let locator = self.cursor.locator(self.position);
+        self.cursor.next_direction(stage, locator)
     }
 
     pub(crate) fn stable_position(&self) -> Vec2 {
@@ -141,120 +143,55 @@ impl Enemy {
     pub(crate) fn slide_to(&mut self, position: Vec2) {
         self.position = store(position);
     }
-    /// The change as `(from, to)`, `to` = -1 once finished.
-    fn transition(&mut self, next: State) -> (i32, i32) {
-        let from = self.state().unwrap() as i32;
-        self.state = next;
-        (
-            from,
-            self.state().map_or(super::Unit::FINISHED, |s| s as i32),
-        )
+    /// Its way after the exit (m_contDirAfterEnd).
+    pub(crate) fn pass_exit(&mut self, stage: &Stage) {
+        self.cont_dir = self.cursor.direction_after_exit(stage);
     }
-    pub(crate) fn die(&mut self) -> [(i32, i32); 2] {
-        [
-            self.transition(State::Dead),
-            self.transition(State::Finished { cont_dir: (0., 0.) }),
-        ]
-    }
-    /// REACH_EXIT, then the end. STUN refuses REACH_EXIT (2B95848–88), so FinishMe stops the
-    /// machine in STUN (27BE424, 462C6D0).
-    pub(crate) fn exit(&mut self, stage: &Stage) -> (i32, i32) {
-        let cont_dir = self.cursor.direction_after_exit(stage);
-        let (from, finished) = self.transition(State::Finished { cont_dir });
-        let stunned = from == EnemyState::Stun as i32;
-        (from, if stunned { finished } else { Self::REACH_EXIT })
-    }
-    pub(crate) fn resume_move(&mut self) -> (i32, i32) {
-        self.transition(State::Move)
-    }
-    /// Enemy.KnockBack 2B80F48 along `direction`, which it then faces away from. Without a change it
-    /// was in UNBALANCE already: the machine ignores its own state (462C414), and the speeds add up.
-    pub(crate) fn push(
-        &mut self,
-        direction: Vec2,
-        force: f32,
-        now: Fp,
-        tweens: &mut UnitTweens,
-    ) -> Option<(i32, i32)> {
-        if !is_zero(direction) {
-            self.unit.face((-direction.0, -direction.1), false, tweens);
-        }
+    /// The speed that Enemy.KnockBack 2B80F48 gives it along `direction`. The speeds add up.
+    pub(crate) fn push(&mut self, direction: Vec2, force: f32, now: Fp) {
         // Rigidbody2D.AddForce with Impulse leaves a kinematic body alone (libunity 57EA30).
-        let impulse = |d: f32| match self.capsule {
-            Some(_) => d * force * Self::MOVE_MULTIPLIER * 0.02,
-            None => 0.,
-        };
-        let impulse = (impulse(direction.0), impulse(direction.1));
-        let until = now + Fp::from_float(0.1);
-        if let State::Unbalance { velocity, due, .. } = &mut self.state {
-            *velocity = (velocity.0 + impulse.0, velocity.1 + impulse.1);
-            *due = until;
-            return None;
+        if self.capsule.is_some() {
+            let impulse = |d: f32| d * force * Self::MOVE_MULTIPLIER * 0.02;
+            let (x, y) = self.pushed;
+            self.pushed = (x + impulse(direction.0), y + impulse(direction.1));
         }
-        Some(self.transition(State::Unbalance {
-            velocity: impulse,
-            due: until,
-            contacts: Contacts::default(),
-        }))
+        self.pushed_until = now + Fp::from_float(0.1);
     }
-    /// Whether it cannot be blocked: Entity.isBlockFree 27B56C0.
-    pub(crate) fn block_free(&self) -> bool {
-        self.unit.has(Flag::BlockFree)
+    /// _UpdateFriction 2B98500, for a mass and a friction factor of 1. Returns whether it still slides.
+    pub(crate) fn slows_down(&mut self, now: Fp, dt: Fp) -> bool {
+        let (x, y) = self.pushed;
+        let speed = (x * x + y * y).sqrt() + Self::GRAVITY * -0.5 * dt.as_float();
+        let speed = speed.max(0.);
+        let (x, y) = norm(self.pushed);
+        self.pushed = (speed * x, speed * y);
+        speed > 0.1 || now < self.pushed_until
     }
-    /// The state change of the state machine in Enemy.OnTick (0x2B8D4C0). Only the state at entry
-    /// runs its tick.
-    pub(crate) fn tick_state(
-        &mut self,
-        stage: &Stage,
-        (now, dt): (Fp, Fp),
-        attack: bool,
-        tweens: &mut UnitTweens,
-    ) -> Option<(i32, i32)> {
-        let (abilities, slots) = (&self.unit.abilities, self.unit.slots());
-        let casting = |slot: Option<AbilityId>| slot.is_some_and(|a| abilities[a.0].cast.is_some());
-        let transition = match &mut self.state {
-            State::Born { remaining } => {
-                *remaining = *remaining - dt;
-                (*remaining <= Fp::from(0)).then(|| self.resume_move())
-            }
-            // Each of the three polls the flag first (2B91CE8, 2B92C54, 2B9518C); BORN does not.
-            State::Move | State::Attack | State::Combat if self.unit.stunned() => {
-                Some(self.transition(State::Stun))
-            }
-            State::Stun if !self.unit.stunned() => Some(self.resume_move()),
-            // _UpdateFriction 2B98500, for a mass and a friction factor of 1.
-            State::Unbalance { velocity, due, .. } => {
-                let (x, y) = *velocity;
-                let speed = (x * x + y * y).sqrt() + Self::GRAVITY * -0.5 * dt.as_float();
-                let speed = speed.max(0.);
-                let (x, y) = norm(*velocity);
-                *velocity = (speed * x, speed * y);
-                if speed > 0.1 || now < *due {
-                    None
-                } else if self.unit.stunned() {
-                    Some(self.transition(State::Stun))
-                } else {
-                    Some(self.resume_move())
-                }
-            }
-            State::Move if self.blocker.is_some() => Some(self.transition(State::Combat)),
-            State::Move if attack => Some(self.transition(State::Attack)),
-            State::Move => {
-                self.move_by_cursor(stage, dt.as_float(), tweens);
-                None
-            }
-            State::Attack if !casting(slots.attack.map(|(ability, _)| ability)) => {
-                Some(self.resume_move())
-            }
-            State::Combat if !casting(slots.combat) && self.blocker.is_none() => {
-                Some(self.resume_move())
-            }
-            State::Attack | State::Combat | State::Stun | State::Dead | State::Finished { .. } => {
-                None
-            }
+    /// _ResetPhysicsStatus, as it leaves `Unbalance` (2B97CC4).
+    pub(crate) fn stand(&mut self) {
+        self.pushed = (0., 0.);
+        self.contacts = Contacts::default();
+    }
+    /// The state that its flags ask for, in this order in each of its states that asks (2B91CE8, 2B92C54,
+    /// 2B9518C, 2B95740, 2B965E8, 2B984AC). It is the same one while it holds.
+    pub(crate) fn abnormal_state(&self) -> Option<EnemyState> {
+        if self.unit.stunned() {
+            Some(EnemyState::Stun)
+        } else {
+            self.unit.has(Flag::Frozen).then_some(EnemyState::Frozen)
+        }
+    }
+    /// Whether the cast that `Attack` or `Combat` has started still runs.
+    pub(crate) fn casts(&self) -> bool {
+        let slots = self.unit.slots();
+        let slot = match self.state() {
+            Some(EnemyState::Attack) => slots.attack.map(|(ability, _)| ability),
+            _ => slots.combat,
         };
+        slot.is_some_and(|ability| self.unit.abilities[ability.0].cast.is_some())
+    }
+    /// TruncateCurrentPos, which ends each tick of its state machine (2B908E8).
+    pub(crate) fn truncate(&mut self) {
         self.position = store(self.position);
-        transition
     }
     /// The cursor of an enemy that is alive after its state and its buffs (2B8D5D8, 2B8D6D0).
     /// Returns whether it is at its exit.
@@ -265,17 +202,15 @@ impl Enemy {
     }
     /// OnTickAfterDead 2B8DA5C, for any other: one that left through its exit walks on.
     pub(crate) fn tick_after_dead(&mut self, stage: &Stage, dt: Fp) {
-        let State::Finished { cont_dir } = self.state else {
-            return;
-        };
-        if !is_zero(cont_dir) {
+        if !is_zero(self.cont_dir) {
             let locator = self.cursor.locator(self.position);
-            let (dx, dy) = self.move_delta(stage, locator, cont_dir, dt.as_float());
+            let (dx, dy) = self.move_delta(stage, locator, self.cont_dir, dt.as_float());
             self.position = store((dx + self.position.0, dy + self.position.1));
         }
     }
 
-    fn move_by_cursor(&mut self, stage: &Stage, dt: f32, tweens: &mut UnitTweens) {
+    /// Returns where the move makes it look, if it does.
+    pub(crate) fn move_by_cursor(&mut self, stage: &Stage, dt: f32) -> Option<Vec2> {
         let (x, y) = self.position;
         let grid = GridPosition::from_vector_position(x, y);
         if !stage.map.contains(grid) {
@@ -283,8 +218,7 @@ impl Enemy {
             let (dx, dy) = stage.map.go_back(grid);
             let speed = self.controller.speed;
             self.position = store((x + (dx * speed) * dt, y + (dy * speed) * dt));
-            self.face_route(stage, (dx, dy), tweens);
-            return;
+            return Some(self.route_facing(stage, (dx, dy)));
         }
         let locator = self.cursor.locator(self.position);
         let step = self.controller.speed * dt;
@@ -292,7 +226,7 @@ impl Enemy {
         if reached {
             // SB1: snapping preserves both the last velocity and the obstacle ticker.
             self.position = store(target);
-            return;
+            return None;
         }
         let direction = self.cursor.next_direction(stage, locator);
         let (mut dx, mut dy) = self.move_delta(stage, locator, direction, dt);
@@ -308,22 +242,28 @@ impl Enemy {
         }
         self.position = store((dx + x, dy + y));
         // 2B897BC–D8: no turn in the last quarter tile, which covers every snap above.
-        if !within(target, (x, y), 0.25) {
-            self.face_route(stage, direction, tweens);
-        }
+        (!within(target, (x, y), 0.25)).then(|| self.route_facing(stage, direction))
     }
 
     /// `_CalculateFaceDirection` (0x2B88094): an almost vertical move faces the next turn.
-    fn face_route(&mut self, stage: &Stage, direction: Vec2, tweens: &mut UnitTweens) {
-        let mut facing = direction;
+    pub(crate) fn route_facing(&self, stage: &Stage, direction: Vec2) -> Vec2 {
         if direction.1.abs() > 0.992 {
             let locator = self.cursor.locator(self.position);
             let turn = self.cursor.next_turn(stage, locator, direction);
             if !is_zero(turn) {
-                facing = turn;
+                return turn;
             }
         }
-        self.unit.face(facing, false, tweens);
+        direction
+    }
+    /// SetBodyDirectionWithPolicy 2B87B48, once its graphic looks `to` there.
+    pub(crate) fn body_direction(&self, to: Vec2) -> u8 {
+        match (self.sideways, self.unit.left) {
+            (false, _) => parse_direction(to, 0.),
+            // Unit.faceLOrR 2BC3D18.
+            (true, false) => 1,
+            (true, true) => 3,
+        }
     }
 
     fn move_delta(&mut self, stage: &Stage, locator: Vec2, direction: Vec2, dt: f32) -> Vec2 {
@@ -346,14 +286,9 @@ impl Enemy {
     pub(crate) fn simulate(&mut self, map: &TileMap, dt: f32) {
         let anchor = map.anchor();
         let mut world = (self.position.0 + anchor.0, self.position.1 + anchor.1);
-        if let (
-            State::Unbalance {
-                velocity, contacts, ..
-            },
-            Some(capsule),
-        ) = (&mut self.state, &self.capsule)
-        {
-            (world, *velocity) = contacts.step(map, capsule, world, *velocity, dt);
+        if let (Some(EnemyState::Unbalance), Some(capsule)) = (self.state(), &self.capsule) {
+            let contacts = &mut self.contacts;
+            (world, self.pushed) = contacts.step(map, capsule, world, self.pushed, dt);
         }
         self.position = (world.0 - anchor.0, world.1 - anchor.1);
     }
@@ -368,8 +303,8 @@ impl Enemy {
     /// Whether it slides beside a highland tile: _CheckCollideWithHighLand 2B97D2C at the scope that
     /// OnTick asks for (2B98348). It compares boxes and does not ask the physics.
     pub(crate) fn beside_highland(&self, map: &TileMap) -> bool {
-        let (State::Unbalance { .. }, Some(capsule), true) =
-            (&self.state, &self.capsule, self.ground)
+        let (Some(EnemyState::Unbalance), Some(capsule), true) =
+            (self.state(), &self.capsule, self.ground)
         else {
             return false;
         };
@@ -414,16 +349,12 @@ impl Enemy {
     }
 
     pub fn state(&self) -> Option<EnemyState> {
-        match self.state {
-            State::Born { .. } => Some(EnemyState::Born),
-            State::Attack => Some(EnemyState::Attack),
-            State::Combat => Some(EnemyState::Combat),
-            State::Stun => Some(EnemyState::Stun),
-            State::Unbalance { .. } => Some(EnemyState::Unbalance),
-            State::Dead => Some(EnemyState::Dead),
-            State::Move => Some(EnemyState::Move),
-            State::Finished { .. } => None,
-        }
+        use EnemyState::*;
+        let states = [
+            Move, Attack, Combat, Stun, Dead, Born, ReachExit, Unbalance, Disappear, Frozen,
+        ];
+        let current = self.unit.machine.current();
+        states.into_iter().find(|&state| state as i32 == current)
     }
 
     pub fn cursor_index(&self) -> i32 {

@@ -340,7 +340,7 @@ fn an_attack_goes_on_without_the_group() {
             if round == 20 {
                 let enemies: Vec<_> = b.enemies().map(|(id, _)| id).collect();
                 for enemy in enemies {
-                    b.finish_me(enemy, Reason::Death);
+                    b.finish_me(enemy, Reason::HpZero);
                 }
             }
             if casts {
@@ -373,7 +373,7 @@ fn an_attack_goes_on_without_the_group() {
 #[test]
 fn a_unit_that_leaves_drops_its_group() {
     for frames in [0, 1, 2, 10, 35, 50] {
-        for reason in [Reason::Withdraw, Reason::Death] {
+        for reason in [Reason::Withdraw, Reason::HpZero] {
             let (mut b, id, first) = with_group(stand(), true, vec![]);
             assert!(b.cast_directly(id, AbilityId(first + 3), true, None));
             run_for(&mut b, frames);
@@ -395,7 +395,7 @@ fn a_unit_that_leaves_drops_its_group() {
 #[test]
 fn a_trigger_on_a_unit_that_leaves_comes_to_nothing() {
     for (children, accepted) in [(stand(), true), (vec![acts("heal", None, &[])], false)] {
-        for reason in [Reason::Withdraw, Reason::Death] {
+        for reason in [Reason::Withdraw, Reason::HpZero] {
             let count = children.len();
             let (mut b, id, first) = with_group(children.clone(), true, vec![]);
             let trigger = trigger(AbilityId(first + count), true);
@@ -621,7 +621,7 @@ fn an_area_hits_everyone_in_it() {
     );
     assert_eq!(run(&mut b, None), (vec![], false));
     assert_eq!(run(&mut b, Some(spot)), (vec![hit], true));
-    b.finish_me(enemy, Reason::Death);
+    b.finish_me(enemy, Reason::HpZero);
     assert_eq!(run(&mut b, Some(spot)), (vec![], true));
 }
 
@@ -916,7 +916,7 @@ fn a_switch_can_start_the_state_again() {
     assert!(casts(&attack));
     let enemies: Vec<_> = alone.enemies().map(|(id, _)| id).collect();
     for enemy in enemies {
-        alone.finish_me(enemy, Reason::Death);
+        alone.finish_me(enemy, Reason::HpZero);
     }
     let rows = states(&mut alone, croissant, &[switch_mode(Some(1), true)]);
     assert_eq!(rows, ["2 -> -1", "-1 -> 2", "2 -> 1"]);
@@ -985,6 +985,7 @@ fn a_rally_leaves_and_enters_the_auras() {
         }
         run.squad[1].talents.push(ActiveTalent {
             mode: None,
+            dummy: true,
             passives: vec![],
             aura: Some(aura),
         });

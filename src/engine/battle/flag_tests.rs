@@ -19,7 +19,7 @@ fn bits(flags: &[Flag]) -> u64 {
 }
 
 /// A buff without a group and with these flags.
-fn gives(key: &str, flags: &[Flag]) -> AbilityBuff {
+pub(super) fn gives(key: &str, flags: &[Flag]) -> AbilityBuff {
     let mut own = alone(key);
     own.edit().masks.flags = bits(flags);
     own
@@ -162,7 +162,7 @@ fn a_push_brings_a_flag_and_takes_it_away() {
     );
     let push = |b: &mut BattleController| b.knock_back(slime, (1., 0.), 450.);
     assert_eq!(costs(&mut b, push), [13, 3]);
-    assert!(b.enemy(slime).block_free());
+    assert!(b.enemy(slime).unit.block_free());
     assert_eq!(costs(&mut b, push), [0; 0], "it is in the state already");
     let mut immune = b.clone();
     let masks = Masks {
@@ -170,13 +170,13 @@ fn a_push_brings_a_flag_and_takes_it_away() {
         ..Masks::default()
     };
     immune.put(slime, None, masked("immune", masks));
-    assert!(!immune.enemy(slime).block_free());
+    assert!(!immune.enemy(slime).unit.block_free());
     let mut dead = b.clone();
     let end = |b: &BattleController| b.enemy(slime).state() != Some(EnemyState::Unbalance);
     assert_eq!(costs(&mut b, |b| advance_until(b, end)), [13, 3, 4]);
-    assert!(!b.enemy(slime).block_free());
+    assert!(!b.enemy(slime).unit.block_free());
     assert_eq!(
-        costs(&mut dead, |b| b.finish_me(slime, Reason::Death)),
+        costs(&mut dead, |b| b.finish_me(slime, Reason::HpZero)),
         [13, 3, 4]
     );
 }
@@ -471,8 +471,8 @@ fn a_slow_unit_is_stunned_for_longer() {
 #[test]
 fn a_buff_has_no_flag_that_nothing_reads() {
     let (mut b, _, rangers) = neighbours();
-    let frozen = flagged("own", Flag::Frozen);
-    let error = b.add_buff(rangers, None, frozen).unwrap_err();
-    let rule = "require another flag, as nothing reads this one before T6";
+    let hidden = flagged("own", Flag::Hidden);
+    let error = b.add_buff(rangers, None, hidden).unwrap_err();
+    let rule = "require another flag, as nothing reads this one before T7";
     assert_eq!((error.field, error.rule), ("flags", rule));
 }

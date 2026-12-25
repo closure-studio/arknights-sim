@@ -178,7 +178,7 @@ fn a_unit_that_leaves_recovers_no_longer() {
     assert!(hurt(&mut b, Some(source), id, 1000, false).0);
     let log = Log::default();
     hears(&mut b, "T", id, &BREAK, &log);
-    b.finish_me(id, Reason::Death);
+    b.finish_me(id, Reason::HpZero);
     assert_eq!(log.take(), "eTfinish");
     let unit = b.unit(id);
     assert!(!unit.ep.recovering && !unit.has(Flag::ElementFreeAll));
@@ -399,7 +399,9 @@ fn the_elements_recover_and_keep_their_share() {
     for (extra, attribute, expected) in [(0, -600., 200), (1000, -500., 750)] {
         let (mut b, _, _) = neighbours();
         let id = b.enemies().next().unwrap().0;
-        b.unit_mut(id).extend_ep(extra);
+        b.enemy_mut(id).extra_ep = Fp::from(extra);
+        let most = b.max_ep(id);
+        b.unit_mut(id).ep.fill(most);
         assert_eq!(b.unit(id).ep.left(Element::Fire), Fp::from(1000 + extra));
         b.unit_mut(id).ep.set(Element::Water, Fp::from(500));
         let less = [(Attribute::MaxEp, Operation::Addition, attribute)];
@@ -477,7 +479,7 @@ fn a_node_sets_how_much_shield_an_operator_can_have() {
     let (mut b, id, _) = shielded(100, 40);
     let enemy = b.enemies().next().unwrap().0;
     assert!(!run(&mut b, enemy, 0, &[node("")]));
-    let max = |b: &BattleController| b.unit(id).max_es();
+    let max = |b: &BattleController| b.max_es(id);
     assert_eq!(max(&b), Fp::from(100));
     assert!(run(&mut b, id, 0, &[node("").with("max_es_ratio", 0.5)]));
     assert_eq!(max(&b), Fp::from(50));
@@ -524,7 +526,7 @@ fn a_unit_can_owe_hp() {
             "{hp} {debt} {by}"
         );
         assert_eq!(log.take(), heard, "{hp} {debt} {by}");
-        assert_eq!(b.on_field(id), expected[0] > 0, "{hp} {debt} {by}");
+        assert_eq!(b.alive_or_reborn(id), expected[0] > 0, "{hp} {debt} {by}");
     }
     let (mut b, id, log) = owing(1, 99, one);
     let own = flagged("undead", Flag::Undeadable);
@@ -544,7 +546,7 @@ fn a_unit_can_owe_hp() {
             passive("consumes", BuffEvent::BeforeTrySetHpZero, vec![node]),
         );
         changed(&mut b, id, -13, 0);
-        assert_eq!(b.on_field(id), survives, "{ratio}");
+        assert_eq!(b.alive_or_reborn(id), survives, "{ratio}");
     }
 }
 
@@ -579,6 +581,7 @@ fn a_unit_comes_with_full_elements() {
     let (b, _, rangers) = edited_neighbours(|run| {
         run.squad[1].talents.push(ActiveTalent {
             mode: None,
+            dummy: true,
             passives: vec![with(buff("less", &less), &[])],
             aura: None,
         });

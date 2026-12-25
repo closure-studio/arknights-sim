@@ -1,12 +1,14 @@
 use std::num::NonZeroU32;
 mod projectile;
+mod tables;
 
-use super::context::Layer;
-use super::{BattleController, BattleEvent, Enemy, Fp, Game, UnitTweens};
+use super::{BattleController, Enemy, Fp, UnitClass, UnitTweens};
 use crate::entity::{BattleSide, Character, Unit};
 use crate::stage::map::TileMap;
 use crate::stage::{GridPosition, Stage};
 use crate::trace::Event;
+use std::sync::Arc;
+use tables::UnitTables;
 
 /// Stable BObject handle independent of allocation UID, valid only in the issuing controller and its clones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -92,6 +94,10 @@ pub(super) struct ObjectManager {
     /// BattleController.m_physicObjects (+D0): the enemies in UNBALANCE, in the order in which they
     /// entered it (2B97920, 2B97D24). Nothing else registers.
     pub(super) physic_objects: Vec<InstanceId>,
+    tables: UnitTables,
+    /// Those that were recycled in this frame. Native goes on reading such an object through its plain
+    /// references, so each keeps what it was until the frame is over.
+    recycled: Vec<InstanceId>,
 }
 
 impl ObjectManager {
@@ -113,6 +119,8 @@ impl ObjectManager {
             objects: Vec::new(),
             cached_list: Vec::new(),
             physic_objects: Vec::new(),
+            tables: UnitTables::default(),
+            recycled: Vec::new(),
         }
     }
 }
@@ -184,39 +192,37 @@ impl BattleController {
     pub(super) fn new_unit(
         &self,
         id: InstanceId,
+        class: Arc<dyn UnitClass>,
         panel: super::Panel,
         side: BattleSide,
         combat: Option<crate::entity::Combat>,
     ) -> Unit {
         let player_side = self.object_manager.instances[id.0].player_side();
-        Unit::new(panel, player_side, side, combat)
+        Unit::new(class, panel, player_side, side, combat)
     }
 
-    pub(super) fn enemy_mut(&mut self, id: InstanceId) -> &mut Enemy {
+    pub(crate) fn enemy_mut(&mut self, id: InstanceId) -> &mut Enemy {
         let Payload::Enemy(e) = &mut self.object_manager.instances[id.0].payload else {
             unreachable!("expected enemy")
         };
         e
     }
-    pub(super) fn stage_and_enemy(
-        &mut self,
-        id: InstanceId,
-    ) -> (&Stage, &mut Enemy, UnitTweens<'_>) {
-        let (stage, objects, table) = self
-            .stage_objects_and_tweens()
+    pub(crate) fn stage_and_enemy(&mut self, id: InstanceId) -> (&Stage, &mut Enemy) {
+        let (stage, objects) = self
+            .stage_and_objects()
             .expect("enemies exist only in a game");
         let Payload::Enemy(e) = &mut objects.instances[id.0].payload else {
             unreachable!("expected enemy")
         };
-        (stage, e, UnitTweens { table, unit: id })
+        (stage, e)
     }
-    pub(super) fn character_mut(&mut self, id: InstanceId) -> &mut Character {
+    pub(crate) fn character_mut(&mut self, id: InstanceId) -> &mut Character {
         let Payload::Character(c) = &mut self.object_manager.instances[id.0].payload else {
             unreachable!("expected character")
         };
         c
     }
-    pub(super) fn unit_mut(&mut self, id: InstanceId) -> &mut Unit {
+    pub(crate) fn unit_mut(&mut self, id: InstanceId) -> &mut Unit {
         self.any_unit_mut(id).expect("expected a unit")
     }
     /// [`Self::unit_mut`], unless `id` has none any more.
@@ -227,7 +233,7 @@ impl BattleController {
             Payload::Plain(_) | Payload::Projectile(_) => None,
         }
     }
-    pub(super) fn character_and_tweens(
+    pub(crate) fn character_and_tweens(
         &mut self,
         id: InstanceId,
     ) -> (&mut Character, UnitTweens<'_>) {
@@ -246,18 +252,18 @@ impl BattleController {
         let table = &mut self.tweens;
         (unit, UnitTweens { table, unit: id })
     }
-    /// Entity.alive 27AEE6C: what blocking (2B80204), effects and damage (27AA010) ask of a target.
-    pub(crate) fn valid_target(&self, id: InstanceId) -> bool {
-        self.unit(id).has_hp() && self.on_field(id)
+    pub(super) fn common_alive(&self, id: InstanceId) -> bool {
+        self.alive_or_reborn(id) && self.unit(id).has_hp()
     }
-    /// Whether `id` names a unit that has not died, withdrawn or left through the exit. One with
-    /// exactly the tolerance of HP has not, although it is no target.
-    pub(crate) fn on_field(&self, id: InstanceId) -> bool {
-        match &self.object_manager.instances[id.0].payload {
-            Payload::Character(c) => !c.stopped && c.unit.hp != super::Fp::from(0),
-            Payload::Enemy(e) => e.state().is_some(),
-            Payload::Plain(_) | Payload::Projectile(_) => false,
-        }
+    /// Entity.aliveOrDying 27AEF74, Character 2B5A4D8. An operator is dying only in the cooperate mode.
+    pub(crate) fn alive_or_dying(&self, id: InstanceId) -> bool {
+        self.alive(id)
+    }
+    /// Entity.aliveOrReborn 27AF010: whether the state machine of the unit `id` runs, whatever its HP. It
+    /// stops as the unit leaves.
+    pub(crate) fn alive_or_reborn(&self, id: InstanceId) -> bool {
+        self.any_unit(id)
+            .is_some_and(|unit| unit.machine.is_running())
     }
     pub(crate) fn is_enemy(&self, id: InstanceId) -> bool {
         matches!(
@@ -297,42 +303,42 @@ impl BattleController {
             self.character(id).tile
         }
     }
-    /// The rows of Entity.Init and Entity.OnBorn. Both show the panel without its buffs
-    /// (Attributes.m_rawData), beside the HP that the unit has with them.
-    pub(super) fn record_panels(&mut self, uid: u32, unit: &Unit, preset: Option<String>) {
+    /// Entity.Init 27BCA6C from 27BD0B8 on, of the unit that has just been placed: only after its talents and
+    /// before its birth it gets its HP (27BD0E8-194). The rows of Entity.Init and Entity.OnBorn follow, both
+    /// with the panel without its buffs (Attributes.m_rawData), beside the HP that the unit has with them.
+    pub(super) fn init(&mut self, id: InstanceId, dummy: bool, preset: Option<String>) {
+        self.init_unit(id, dummy);
+        let zero = Fp::from(0);
+        let (hp, ep) = (self.init_hp(id), self.max_ep(id));
+        let unit = self.unit_mut(id);
+        unit.inited = true;
+        unit.hp = hp;
+        (unit.es, unit.minus_hp, unit.max_minus_hp_ratio) = (zero, zero, zero);
+        unit.ep.fill(ep);
         if self.trace().is_none() {
             return;
         }
+        let uid = self.instance_uid(id);
+        let slots = Box::new(self.unit(id).attributes.raw);
         self.record(Event::Init {
             uid,
-            slots: Box::new(unit.attributes.raw),
+            slots: slots.clone(),
         });
         if let Some(character) = preset {
             self.record(Event::Preset { uid, character });
         }
         self.record(Event::Panel {
             uid,
-            hp: unit.hp.raw_value(),
-            slots: Box::new(unit.attributes.raw),
+            hp: self.unit(id).hp.raw_value(),
+            slots,
         });
     }
 
-    pub(super) fn born_character(&mut self, id: InstanceId, c: Character) {
-        self.born(id, |battle, id| {
-            battle.object_manager.instances[id.0].payload = Payload::Character(c)
-        });
+    pub(super) fn place_character(&mut self, id: InstanceId, c: Character) {
+        self.object_manager.instances[id.0].payload = Payload::Character(c);
     }
-    pub(crate) fn born_enemy(&mut self, id: InstanceId, enemy: Enemy) {
-        self.born(id, |battle, id| {
-            let uid = battle.instance_uid(id);
-            battle.record_panels(uid, &enemy.unit, None);
-            let (x, y) = enemy.foot_offset();
-            battle.record(Event::Foot {
-                uid: battle.instance_uid(id),
-                offset: (x.to_bits(), y.to_bits()),
-            });
-            battle.object_manager.instances[id.0].payload = Payload::Enemy(enemy);
-        });
+    pub(super) fn place_enemy(&mut self, id: InstanceId, enemy: Enemy) {
+        self.object_manager.instances[id.0].payload = Payload::Enemy(enemy);
     }
 
     /// Every registered unit in UID order, whatever its type and side.
@@ -375,39 +381,29 @@ impl BattleController {
         self.recycle_slot(id);
     }
 
-    pub(super) fn recycle_unit(&mut self, id: InstanceId) {
+    pub(crate) fn common_recycle(&mut self, id: InstanceId) {
         // FaceSwitcher.Reset 26A5BA8.
         let (unit, mut tweens) = self.unit_and_tweens(id);
         unit.stop_turn(&mut tweens);
         // Entity.OnReset 27BF9A4.
         unit.events.reset();
-        let object = &self.object_manager.instances[id.0];
-        let Payload::Enemy(enemy) = &object.payload else {
-            self.record(Event::CharRecycle {
-                uid: object.instance_uid(),
-            });
-            self.recycle_slot(id);
-            return;
-        };
-        let uid = object.instance_uid();
-        let template = enemy.template();
+        self.unregister_unit(id);
         self.recycle_slot(id);
-        self.emit(BattleEvent::EnemyRecycled, id, Layer::default());
-        let counts = Game::return_recycled(self, template);
-        self.record(Event::Recycle { uid, counts });
     }
 
     fn recycle_slot(&mut self, id: InstanceId) {
         self.unregister_b_object(id);
         self.object_manager.instances[id.0].instance_uid = None;
-        self.leave_slot(id);
+        self.object_manager.recycled.push(id);
     }
 
-    /// Drops what was in the slot, unless it has been allocated again.
-    pub(super) fn empty_slot(&mut self, id: InstanceId) {
-        let object = &mut self.object_manager.instances[id.0];
-        if object.instance_uid.is_none() {
-            object.payload = Payload::Plain(object.player_side());
+    /// Drops what was in the slots of this frame, unless they have been allocated again.
+    pub(super) fn empty_slots(&mut self) {
+        for id in std::mem::take(&mut self.object_manager.recycled) {
+            let object = &mut self.object_manager.instances[id.0];
+            if object.instance_uid.is_none() {
+                object.payload = Payload::Plain(object.player_side());
+            }
         }
     }
 
@@ -421,9 +417,18 @@ impl BattleController {
         self.object_manager.instances[id.0].borned
     }
 
+    /// The enemy `id` has entered UNBALANCE, or leaves it.
+    pub(crate) fn register_physics(&mut self, id: InstanceId) {
+        self.object_manager.physic_objects.push(id);
+    }
+    pub(crate) fn unregister_physics(&mut self, id: InstanceId) {
+        let registered = &mut self.object_manager.physic_objects;
+        registered.retain(|&other| other != id);
+    }
+
     /// Physics2D.Simulate and OnAfterPhysicSimulate (0x26D9628–0x26D9724).
     pub(super) fn simulate_physics(&mut self, dt: f32) {
-        let Some((stage, objects, _)) = self.stage_objects_and_tweens() else {
+        let Some((stage, objects)) = self.stage_and_objects() else {
             return;
         };
         objects.simulate(&stage.map, dt);
@@ -431,7 +436,7 @@ impl BattleController {
         self.enter_auras();
         let mut index = 0;
         while let Some(&id) = self.object_manager.physic_objects.get(index) {
-            let (stage, enemy, _) = self.stage_and_enemy(id);
+            let (stage, enemy) = self.stage_and_enemy(id);
             enemy.after_simulate(&stage.map);
             index += 1;
         }
@@ -458,11 +463,12 @@ impl BattleController {
         }
     }
     pub(super) fn tick_payload(&mut self, id: InstanceId, dt: Fp) {
+        // One that was recycled since the snapshot is not asked for (29D64B0-650C): a unit finds that it is not
+        // alive.
         match &self.object_manager.instances[id.0].payload {
-            Payload::Plain(_) => (),
-            Payload::Projectile(p) => self.fly(id, p.clone(), dt),
-            Payload::Character(_) => self.tick_character(id, dt),
-            Payload::Enemy(_) => self.tick_enemy(id, dt),
+            Payload::Projectile(p) if self.instance_uid(id) != 0 => self.fly(id, p.clone(), dt),
+            Payload::Plain(_) | Payload::Projectile(_) => (),
+            Payload::Character(_) | Payload::Enemy(_) => self.tick_unit(id, dt),
         }
     }
 

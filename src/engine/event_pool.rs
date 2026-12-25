@@ -23,10 +23,19 @@ pub(crate) enum UnitEvent {
     BuffStart,
     BuffTrigger,
     BuffFinish,
+    AppearOrDisappear,
     BlockeeChanged,
+    /// Whether the state STUN of an operator begins.
+    Stunned(bool),
+    /// Whether the state FROZEN begins.
+    Frozen(bool),
+    BeforeAppearOrDisappear,
     AbnormalFlagDirty,
     EpBreakStart,
     EpBreakFinish,
+    SideSwitch,
+    /// The state DOZE begins or ends.
+    DozeChanged,
 }
 
 /// BattleEvent (cs 270702): what the pool of the battle tells of, as far as something raises it.
@@ -35,6 +44,7 @@ pub(crate) enum BattleEvent {
     UnitPostBorn,
     UnitBorn,
     UnitFinish,
+    UnitSwitchSide,
     EnemyReachedExit,
     EnemyRecycled,
     CharacterLocate,
@@ -101,7 +111,7 @@ impl Listeners {
     }
 
     /// The end of one emission (9A2D8D4-980).
-    fn leave(&mut self) {
+    pub(crate) fn leave(&mut self) {
         self.depth -= 1;
         if self.depth == 0 {
             for (listener, hears) in std::mem::take(&mut self.later) {
