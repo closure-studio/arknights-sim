@@ -383,17 +383,6 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
         templates[begin.0]["onEventPriority"] = json!("HIGH");
     };
     refused(&priority, &format!("{}.onEventPriority", begin.0));
-
-    // A template that creates itself in a branch.
-    let itself = |templates: &mut Value| {
-        let lethal = &mut templates[lethal.0]["eventToActions"][lethal.1][0];
-        lethal["_failNodes"][1]["_buff"]["templateKey"] = json!("kazema_tr");
-    };
-    let place = format!(
-        "{}.eventToActions.{}[0]._failNodes[1]._buff.templateKey",
-        lethal.0, lethal.1
-    );
-    refused(&itself, &place);
 }
 
 /// AOEDamage reads its scale from the board, which is that of her talent, and refuses what it does not

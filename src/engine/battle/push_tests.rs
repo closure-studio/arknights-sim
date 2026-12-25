@@ -171,8 +171,8 @@ fn the_buff_of_a_push_takes_a_uid_and_does_not_stay() {
             flags: vec![],
         };
         let push = with(buff, &[(BuffEvent::BuffStart, nodes)]);
-        let uid = b.new_buff(id, Some(spot), push.clone());
-        assert_eq!(b.new_buff(id, None, push), uid + 1);
+        let uid = b.put(id, Some(spot), push.clone());
+        assert_eq!(b.put(id, None, push), uid + 1);
         let moved = b.enemy(id).state() == Some(EnemyState::Unbalance);
         assert_eq!(moved, moves);
         assert_eq!(uids(&b, id), before);

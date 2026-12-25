@@ -422,10 +422,15 @@ impl Buffs {
     }
     /// Lists the next buff for its start (274D6B8), which can bring others and does not find it
     /// enabled.
-    pub fn list(&mut self, uid: u32, source: Option<ObjectPtr>, board: BoardRef, passive: Passive) {
-        let Passive {
-            buff, lists, group, ..
-        } = passive;
+    pub fn list(
+        &mut self,
+        uid: u32,
+        source: Option<ObjectPtr>,
+        board: BoardRef,
+        passive: Passive,
+        lists: Lists,
+    ) {
+        let Passive { buff, group, .. } = passive;
         self.list.push(Active {
             uid,
             source,

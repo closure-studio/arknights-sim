@@ -10,8 +10,8 @@ use super::talent::{ActiveTalent, Acts, EMPTY, SWITCH_MODE, Talents};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage, no_attack};
 use crate::engine::{BlackboardValue, Fp, Panel};
 use crate::entity::{
-    AbilityGroup, AbilityId, Attack, Buff, Casting, Combat, Grouping, Passive, Reach, Selector,
-    Skill,
+    AbilityGroup, AbilityId, Attack, Buff, Casting, Combat, Grouping, Lists, Passive, Reach,
+    Selector, Skill,
 };
 use crate::parts::NODES;
 use crate::parts::node::Templates;
@@ -20,6 +20,7 @@ use crate::read::Rule::{self, Abilities, Attributes as Attribute, Cards, Data, L
 use crate::read::{Field, LoadError, Log, Reported, Result, every};
 use crate::sort::legacy_sort;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -81,6 +82,7 @@ pub struct Operation {
     pub direction: u8,
 }
 
+#[derive(Clone)]
 pub(crate) struct Operator {
     pub member: Member,
     pub panel: Panel,
@@ -123,6 +125,7 @@ pub(crate) struct Request {
     pub command: Command,
 }
 
+#[derive(Clone)]
 pub struct Run {
     pub(crate) stage: Stage,
     pub(crate) highland: f32,
@@ -132,6 +135,8 @@ pub struct Run {
     pub(crate) limit: usize,
     pub(crate) enemies: Vec<EnemySpec>,
     pub(crate) squad: Vec<Operator>,
+    /// The nodes of every buff template that a buff of the battle can name, by `templateKey`.
+    pub(crate) templates: BTreeMap<String, Lists>,
     grants: Grants,
     pub(crate) operations: Vec<Request>,
 }
@@ -152,6 +157,7 @@ fn option<'a>(log: &'a Log, file: &'a Path, options: &'a Value, name: &str) -> F
         value: &options[name],
     }
 }
+#[derive(Clone)]
 pub(crate) struct EnemySpec {
     pub side: crate::entity::BattleSide,
     pub panel: Panel,
@@ -257,11 +263,11 @@ fn casting(
 ) -> Result<Casting> {
     match cast {
         SkillCast::Buff(config) => {
-            let passive = |buff: Buff, (board, lists)| Passive {
+            let passive = |buff: Buff, (board, template): Acts| Passive {
                 group: Some(buff.group()),
                 buff,
                 board,
-                lists,
+                template: Some(template.into()),
             };
             let after = beside.after.map(|buff| passive(buff, after));
             let mut add = |attack| {
@@ -360,7 +366,7 @@ impl Loader<'_> {
             reach.ok_or_else(|| fail("rangeId", Data("require nonempty grids")))
         };
         let parts = row.prefabs;
-        let (mut unit, mut beside) = Assembly::member(p, m, row.parameters, parts.talent.as_ref());
+        let (mut unit, beside) = Assembly::member(p, m, row.parameters, parts.talent.as_ref());
         let unresolved = std::mem::take(&mut unit.unresolved);
         let resolved = match unresolved.is_empty() {
             true => Ok(()),
@@ -380,7 +386,7 @@ impl Loader<'_> {
         });
         let attacks = combat.as_ref().map_or(0, |combat| combat.abilities.len());
         let reached = |id: &str| reach(Some(id));
-        let with = (&unit, &mut beside, &parts);
+        let with = (&unit, &beside, &parts);
         let talents = Talents::read(self, m, with, attacks, reached);
         let modes = std::mem::take(&mut self.templates.modes);
         let mut combat = combat?;
@@ -427,8 +433,8 @@ impl Loader<'_> {
     }
 }
 
-/// One operator for each member of a squad, and every buff that they can give.
-type Squad = (Vec<Result<Operator>>, Grants);
+/// One operator for each member of a squad, every buff that they can give, and the templates of these.
+type Squad = (Vec<Result<Operator>>, Grants, BTreeMap<String, Lists>);
 
 /// Reads the rows of the `members`, collects what they name, and makes each of them.
 fn squad(
@@ -440,7 +446,7 @@ fn squad(
 ) -> Result<Squad> {
     let mut grants = Grants::default();
     if members.is_empty() {
-        return Ok((Vec::new(), grants));
+        return Ok((Vec::new(), grants, BTreeMap::new()));
     }
     let rows = members.iter().enumerate().map(|(i, m)| {
         let same = |other: &Member| other.card == m.card || other.character == m.character;
@@ -484,7 +490,7 @@ fn squad(
         Ok(operator)
     });
     let operators = operators.collect();
-    Ok((operators, grants))
+    Ok((operators, grants, loader.templates.lists))
 }
 
 /// The command of `op`. Without its operator or the stage, only what does not need them is judged.
@@ -623,7 +629,7 @@ impl Run {
                 refuse("operation.stamp", rule);
             }
             let operator = index.and_then(|index| {
-                let (operators, _) = squad.as_ref().map_err(|&e| e)?;
+                let (operators, ..) = squad.as_ref().map_err(|&e| e)?;
                 operators[index].as_ref().map_err(|&e| e)
             });
             let level = level.map(|stage| (stage, &value["mapData"]));
@@ -644,7 +650,7 @@ impl Run {
             true => highland(log, data, &level_id)?,
             false => 0.,
         };
-        let (squad, grants) = squad?;
+        let (squad, grants, templates) = squad?;
         let mut operations = operations.into_iter().collect::<Result<Vec<_>>>()?;
         // ReplayController..ctor 270B604, by the time alone (27D723C).
         legacy_sort(&mut operations, |a, b| {
@@ -660,6 +666,7 @@ impl Run {
             period: Fp::from_float(period?),
             enemies: enemies?,
             squad: squad.into_iter().collect::<Result<_>>()?,
+            templates,
             grants,
             operations,
         })

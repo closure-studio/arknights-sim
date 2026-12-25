@@ -928,14 +928,6 @@ fn a_node_that_no_run_executes_is_refused_by_its_field() {
             "_checkBlockedBySourceToken",
             json!(true),
         ),
-        // It creates itself.
-        (
-            "bubble_t_1",
-            "ON_TAKE_DAMAGE",
-            1,
-            "_buff.templateKey",
-            json!("bubble_t_1"),
-        ),
     ] {
         let (_export, prefabs) = with_passive(RANG, "rang_t_1", template);
         std::fs::write(&file, original.to_string()).unwrap();

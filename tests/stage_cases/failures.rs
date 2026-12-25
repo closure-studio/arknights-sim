@@ -113,16 +113,6 @@ fn a_failure_names_its_kind_its_place_and_its_user() {
             MissingPart,
             format!("{heal}.ON_BUFF_START[0]._healTarget: {OTHER}"),
         ),
-        // Each creates the other.
-        (
-            TEMPLATES,
-            format!("{START}/0"),
-            creates("gyuki_e_muso"),
-            MissingPart,
-            format!(
-                "{heal}.ON_BUFF_START[0]._buff.templateKey: require a template that does not create itself"
-            ),
-        ),
         (
             TEMPLATES,
             format!("{AFTER}/1"),

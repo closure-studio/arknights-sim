@@ -98,10 +98,17 @@ impl BattleController {
             group: Some(buff.group()),
             buff,
             board: Arc::default(),
-            lists: Lists::default(),
+            template: None,
         };
         let uid = self.new_buff(target, source, passive);
         Ok(BuffId { target, uid })
+    }
+
+    /// Buff._LoadActions, as Reset calls it (273FAF4): the nodes of the template of `passive`.
+    fn lists(&self, passive: &Passive) -> Lists {
+        let run = &self.game().expect("a unit is in a game").run;
+        let template = passive.template.as_ref();
+        template.map_or_else(Lists::default, |key| Lists::clone(&run.templates[key]))
     }
 
     /// The next UID. Buff.OnAllocate 27440F4 counts the buffs of all units together.
@@ -218,7 +225,8 @@ impl BattleController {
         let uid = self.next_buff();
         self.record(self.buff_on(id, uid, Some(id), passive.buff.key.clone()));
         let board = self.boards.insert(Blackboard::clone(&passive.board));
-        unit.mount(uid, ObjectPtr::new(self, id), board, passive.clone());
+        let (own, lists) = (ObjectPtr::new(self, id), self.lists(passive));
+        unit.mount(uid, own, board, passive.clone(), lists);
         uid
     }
 
@@ -406,9 +414,11 @@ impl BattleController {
         let uid = self.make_buff(target);
         let on = self.buff_on(target, uid, source, passive.buff.key.clone());
         let from = source.map(|id| ObjectPtr::new(self, id));
+        let lists = self.lists(&passive);
         let board = Arc::unwrap_or_clone(std::mem::take(&mut passive.board));
         let board = self.boards.insert(board);
-        self.unit_mut(target).buffs.list(uid, from, board, passive);
+        let buffs = &mut self.unit_mut(target).buffs;
+        buffs.list(uid, from, board, passive, lists);
         let own = BuffId { target, uid };
         self.run_buff(BuffEvent::BuffStart, own);
         self.raise_other_start(own);

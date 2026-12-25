@@ -1,4 +1,5 @@
 use super::buff_tests::{buff, flagged};
+use super::node_tests::learn;
 use super::*;
 use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, Panel};
 use crate::entity::{
@@ -87,7 +88,8 @@ pub(super) fn template(run: &Run, key: &str) -> usize {
     run.stage.enemies.keys().position(|k| k == key).unwrap()
 }
 
-pub(super) fn start(run: Run) -> BattleController {
+pub(super) fn start(mut run: Run) -> BattleController {
+    learn(&mut run);
     let mut battle = BattleController::new(0);
     battle.record_trace();
     battle.start_game(Arc::new(run));

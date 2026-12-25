@@ -246,7 +246,7 @@ fn a_unit_that_leaves_before_its_spells_or_between_them_marks_no_one() {
             let first = combat.abilities.len();
             let children = [first, first + 1].map(AbilityId);
             let mut hurts = passive("first", BuffEvent::BuffStart, vec![]);
-            hurts.lists = strikes(BuffEvent::BuffStart, None, scale);
+            hurts.template = strikes(BuffEvent::BuffStart, None, scale);
             let selector = Selector {
                 rules: Rules {
                     blocked_first: false,

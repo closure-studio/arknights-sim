@@ -399,7 +399,7 @@ fn a_trigger_on_a_unit_that_leaves_comes_to_nothing() {
             let (mut b, id, first) = with_group(children.clone(), true, vec![]);
             let trigger = trigger(AbilityId(first + count), true);
             let ends = passive("ends", BuffEvent::BuffFinish, vec![trigger, create("next")]);
-            b.new_buff(id, None, ends);
+            b.put(id, None, ends);
             let mut dying = b.clone();
             dying.unit_mut(id).hp = Fp::from(0);
             let casts = dying.cast_directly(id, AbilityId(first + count), true, None);
@@ -517,8 +517,8 @@ fn a_node_acts_only_if_the_list_reaches_it() {
     let (ability, uid) = (AbilityId(first + 4), b.instance_uid(id));
     fill(&mut b, id);
     b.unit_mut(id).hp = b.unit(id).max_hp();
-    let outer = b.new_buff(id, Some(id), plain("outer"));
-    let derived = b.new_buff(id, Some(id), plain("derived"));
+    let outer = b.put(id, Some(id), plain("outer"));
+    let derived = b.put(id, Some(id), plain("derived"));
     b.unit_mut(id).buffs.derive(derived, outer);
     let mode = |mode, then: &str| if_mode(mode, vec![create(then)], vec![create("otherwise")]);
     let created = |key| vec![format!("on {key}")];
@@ -585,9 +585,9 @@ fn a_node_acts_only_if_the_list_reaches_it() {
 fn an_area_hits_everyone_in_it() {
     let (mut b, spot, enemy) = held();
     let twice = passive("twice", BuffEvent::CalculateDamage, vec![atk_scale(2.)]);
-    b.new_buff(spot, None, twice);
+    b.put(spot, None, twice);
     let run = |b: &mut BattleController, source| {
-        let buff = b.new_buff(spot, source, plain("around"));
+        let buff = b.put(spot, source, plain("around"));
         let from = b.trace().unwrap().len();
         let result = run(b, spot, buff, &[area(0.25)]);
         let rows = b.trace().unwrap()[from..].iter();
@@ -628,7 +628,7 @@ fn derived_buffs_end_with_their_parent_and_alone() {
         (BuffEvent::BuffStart, start),
         (BuffEvent::BuffFinish, vec![create("parent_ends")]),
     ];
-    let uid = b.new_buff(id, Some(id), with(buff("parent", &[]), &lists));
+    let uid = b.put(id, Some(id), with(buff("parent", &[]), &lists));
     let ends = |b: &mut BattleController, act: &dyn Fn(&mut BattleController)| {
         let rows = rows_of(b, id, |b| {
             act(b);
@@ -699,7 +699,7 @@ fn a_derived_buff_that_ends_in_a_walk_does_not_hear_of_its_event() {
             (BuffEvent::BuffStart, vec![derive(hears)]),
             (event, vec![node]),
         ];
-        b.new_buff(id, Some(id), with(buff("parent", &[]), &lists));
+        b.put(id, Some(id), with(buff("parent", &[]), &lists));
         let rows = rows_of(&mut b, id, |b| {
             struck(b, None, id, Fp::from(100_000), DamageType::Physical);
         });
@@ -721,13 +721,13 @@ fn grouped(key: &str, priority: i32, modifiers: &[(Attribute, Op, f32)]) -> Pass
 #[test]
 fn what_a_buff_has_derived_goes_before_the_next_of_its_group_acts() {
     let (mut b, id, _) = with_group(stand(), true, vec![]);
-    let first = b.new_buff(id, Some(id), grouped("first", 1, &[]));
+    let first = b.put(id, Some(id), grouped("first", 1, &[]));
     let mut twice = plain("twice");
     twice.buff = buff("twice", &[(Attribute::MaxHp, Op::FinalScaler, 2.)]);
-    let twice = b.new_buff(id, Some(id), twice);
+    let twice = b.put(id, Some(id), twice);
     b.unit_mut(id).buffs.derive(twice, first);
     let more = [(Attribute::MaxHp, Op::Addition, 1000.)];
-    b.new_buff(id, Some(id), grouped("next", 0, &more));
+    b.put(id, Some(id), grouped("next", 0, &more));
 
     let (from, max) = (b.trace().unwrap().len(), b.unit(id).max_hp());
     assert!(b.end_buff(id, first));
@@ -748,8 +748,8 @@ fn what_a_buff_has_derived_goes_before_the_next_of_its_group_acts() {
 fn a_clear_lets_none_that_waits_act() {
     let (mut b, id, _) = with_group(stand(), true, vec![]);
     let more = [(Attribute::MaxHp, Op::Addition, 1000.)];
-    b.new_buff(id, Some(id), grouped("first", 1, &[]));
-    b.new_buff(id, Some(id), grouped("waits", 0, &more));
+    b.put(id, Some(id), grouped("first", 1, &[]));
+    b.put(id, Some(id), grouped("waits", 0, &more));
     let (from, max) = (b.trace().unwrap().len(), b.unit(id).max_hp());
     let mut kept = b.clone();
     b.clear_but(id, &[]);
@@ -757,9 +757,9 @@ fn a_clear_lets_none_that_waits_act() {
     assert!(!rows.any(|r| matches!(r.event, Event::Recover { .. })));
 
     kept.clear_but(id, &["waits".into()]);
-    kept.new_buff(id, Some(id), plain("other"));
+    kept.put(id, Some(id), plain("other"));
     assert_eq!(kept.unit(id).max_hp(), max);
-    kept.new_buff(id, Some(id), grouped("last", -1, &[]));
+    kept.put(id, Some(id), grouped("last", -1, &[]));
     assert_eq!(kept.unit(id).max_hp(), max + Fp::from(1000));
 }
 
@@ -769,12 +769,12 @@ fn a_clear_lets_none_that_waits_act() {
 fn the_finish_of_a_buff_of_a_unit_that_leaves_has_what_the_later_ones_give() {
     let (mut b, croissant, rangers) = neighbours();
     let mut first = plain("first");
-    first.lists = strikes(BuffEvent::BuffFinish, Some(rangers), 1.);
-    b.new_buff(croissant, Some(croissant), first);
+    first.template = strikes(BuffEvent::BuffFinish, Some(rangers), 1.);
+    b.put(croissant, Some(croissant), first);
     let mut strong = plain("strong");
     let more = |attribute| (attribute, Op::Addition, 1000.);
     strong.buff = buff("strong", &[more(Attribute::Atk), more(Attribute::MaxHp)]);
-    b.new_buff(croissant, Some(croissant), strong);
+    b.put(croissant, Some(croissant), strong);
     let atk = b.unit(croissant).atk();
     let hit = b.unit(rangers).calculate(atk, DamageType::Arts);
     let (from, other) = (b.trace().unwrap().len(), b.instance_uid(rangers));
@@ -808,7 +808,7 @@ fn a_clear_ends_each_buff_that_is_not_kept() {
             vec![create(&format!("{key}_ends"))],
         );
         listed.group = None;
-        b.new_buff(id, None, listed);
+        b.put(id, None, listed);
     }
     let rows = rows_of(&mut b, id, |b| {
         assert!(run(b, id, 0, &[clear_all(&["keep", "b_ends"])]));
@@ -1088,7 +1088,7 @@ fn a_group_that_the_end_of_a_buff_casts_starts_in_the_same_frame() {
     let trigger = vec![trigger(AbilityId(first + 3), true)];
     let mut stand = passive("stand", BuffEvent::BuffFinish, trigger);
     stand.buff.lifetime = Some(Fp::from_float(0.1));
-    b.new_buff(id, Some(id), stand);
+    b.put(id, Some(id), stand);
     let rows = rows_of(&mut b, id, |b| run_for(b, 80));
     let from = rows[0].0;
     let shown = rows.into_iter().map(|(frame, row)| (frame - from, row));

@@ -4,6 +4,7 @@ use crate::engine::Fp;
 use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 
+#[derive(Clone)]
 pub(crate) struct Route {
     pub(crate) mode: i32,
     pub(crate) start: GridPosition,
@@ -12,6 +13,7 @@ pub(crate) struct Route {
     pub(crate) checkpoints: Vec<Checkpoint>,
 }
 
+#[derive(Clone)]
 pub(crate) enum Checkpoint {
     Move {
         target: GridPosition,

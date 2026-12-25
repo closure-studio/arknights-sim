@@ -2,7 +2,7 @@ use super::parameters::{SkillParameters, SkillType};
 use super::prefab::{AttackSkill, Cast, HitPrefab, PUSH, PrefabData, SkillKind, Start, Template};
 use super::talent::EMPTY;
 use crate::engine::{Blackboard, Fp};
-use crate::entity::{Buff, HitBuff, Lists, Passive, Rules};
+use crate::entity::{Buff, HitBuff, Passive, Rules};
 use crate::parts::buff::{DURATION, LIFETIME, modifiers, number};
 use crate::read::Rule::{Data, Skills, Targets};
 use crate::read::{Faults, Result, every};
@@ -90,9 +90,8 @@ const OVERRIDES: [&str; 3] = [
     REMAINING_TIME,
 ];
 
-/// What each hit of a skill puts on its target, in this order, with its template, whose nodes are still
-/// to be read, and its `independentCharacterSource`.
-pub(super) type Hits = Vec<(HitBuff, &'static str, bool)>;
+/// What each hit of a skill puts on its target, in this order, with its `independentCharacterSource`.
+pub(super) type Hits = Vec<(HitBuff, bool)>;
 
 /// What a skill has beside its [`SkillConfig`].
 #[derive(Default)]
@@ -202,13 +201,13 @@ fn hits(f: &Faults<'_>, buffs: &[HitPrefab], board: &Blackboard) -> Result<Hits>
             group: Some(buff.group()),
             buff,
             board: board.clone().into(),
-            lists: Lists::default(),
+            template: Some(template.into()),
         };
         let hit = HitBuff {
             passive,
             attached: false,
         };
-        Ok((hit, template, data.independent))
+        Ok((hit, data.independent))
     }))
 }
 

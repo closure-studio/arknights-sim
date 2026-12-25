@@ -232,16 +232,28 @@ fn a_trait_without_data_loads_with_its_buff() {
     assert_eq!(started(&b), ["falco_tr_1"]);
 }
 
+/// As `mudrok_t_1[recharge]` and `mudrok_t_1[shield_a]` do. The loader once refused it, also for one that
+/// creates itself.
+#[test]
+fn templates_that_create_each_other_load() {
+    const HEAL: &str = "gyuki_e_muso[heal]";
+    for creates in [HEAL, MUSO] {
+        let mut cut = FIXTURE.clone();
+        let mut node = cut[TEMPLATES][MUSO]["eventToActions"][AFTER][1].clone();
+        node["_buff"]["templateKey"] = json!(creates);
+        cut[TEMPLATES][HEAL]["eventToActions"]["ON_BUFF_START"][0] = node;
+        let root = Root::write(&cut);
+        let data = GameData::open(&root.0).unwrap();
+        let run = Run::load(&data, ID, &PREFABS, &with_module(1));
+        assert!(run.is_ok(), "{creates}: {}", run.err().unwrap());
+    }
+}
+
 #[test]
 fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
     const HEAL: &str = "gyuki_e_muso[heal]";
     const KILL: &str = "kill_to_add_cost";
     let (matoimaru, plume) = (with_module(1), at(PLUME, (0, 1), &[(1, 0, 1)]));
-    let creates = |template: &str| {
-        let mut node = FIXTURE[TEMPLATES][MUSO]["eventToActions"][AFTER][1].clone();
-        node["_buff"]["templateKey"] = json!(template);
-        node
-    };
     for (input, template, path, value, refused) in [
         (
             &matoimaru,
@@ -285,22 +297,6 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
             "ON_BUFF_START/0/_healTarget".into(),
             json!("MODIFIER_ORIGINAL_SOURCE"),
             "ON_BUFF_START[0]._healTarget".into(),
-        ),
-        // It creates itself.
-        (
-            &matoimaru,
-            HEAL,
-            "ON_BUFF_START/0".into(),
-            creates(HEAL),
-            "ON_BUFF_START[0]._buff.templateKey".into(),
-        ),
-        // It creates the one that creates it.
-        (
-            &matoimaru,
-            HEAL,
-            "ON_BUFF_START/0".into(),
-            creates(MUSO),
-            "ON_BUFF_START[0]._buff.templateKey".into(),
         ),
         (
             &plume,

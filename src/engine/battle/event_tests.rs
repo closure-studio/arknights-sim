@@ -2,7 +2,9 @@
 use super::ability_tests::{MAIN_01_01, captured_battle};
 use super::buff_tests::{buff, struck, stunning};
 use super::lifecycle::Reason;
-use super::node_tests::{Act, clear_all, cost, create, damage_scale, evade, give, new, with};
+use super::node_tests::{
+    Act, clear_all, cost, create, damage_scale, evade, give, named, new, with,
+};
 use super::talent_tests::{neighbours, passive, uids};
 use super::*;
 use crate::engine::action::{ALL, ActionList, ActionNode, BoardRef, NodeRef, SourceType};
@@ -57,7 +59,7 @@ pub(super) fn pays(key: &str, events: &[(BuffEvent, i32)]) -> Passive {
         buff: buff(key, &[]),
         group: None,
         board: Arc::default(),
-        lists: Arc::new(lists.collect()),
+        template: named(Arc::new(lists.collect())),
     }
 }
 
@@ -82,7 +84,7 @@ fn a_list_runs_with_the_source_of_its_own_buff() {
         ("none", None),
     ] {
         let new = vec![create(&format!("new_{key}"))];
-        b.new_buff(croissant, source, passive(key, BuffEvent::TakeDamage, new));
+        b.put(croissant, source, passive(key, BuffEvent::TakeDamage, new));
     }
     let [own, other] = [croissant, rangers].map(|id| b.instance_uid(id));
     assert_eq!(sources(&mut b), [own, other, 0]);
@@ -98,8 +100,8 @@ fn a_walk_within_an_event_goes_over_the_buffs_of_the_event() {
     let event = BuffEvent::BuffFinish;
     let created = give("BUFF_OWNER", new("new", event, vec![cost(5)]));
     let nodes = vec![created, clear_all(&["clears"])];
-    b.new_buff(croissant, None, pays("old", &[(BuffEvent::BuffFinish, 3)]));
-    let clears = b.new_buff(
+    b.put(croissant, None, pays("old", &[(BuffEvent::BuffFinish, 3)]));
+    let clears = b.put(
         croissant,
         None,
         passive("clears", BuffEvent::TakeDamage, nodes),
@@ -107,7 +109,7 @@ fn a_walk_within_an_event_goes_over_the_buffs_of_the_event() {
     assert_eq!(costs(&mut b, |b| hit(b, croissant)), [3]);
     assert_eq!(uids(&b, croissant), [clears]);
     // Outside an event the same clear ends it.
-    b.new_buff(croissant, None, pays("new", &[(event, 5)]));
+    b.put(croissant, None, pays("new", &[(event, 5)]));
     assert_eq!(costs(&mut b, |b| b.clear_but(croissant, &[])), [5]);
 }
 
@@ -125,7 +127,7 @@ fn a_buff_that_clears_itself_in_its_start_is_gone_after_it() {
         (BuffEvent::BuffFinish, vec![cost(3)]),
     ];
     let atk = b.unit(croissant).atk();
-    let kept = b.new_buff(
+    let kept = b.put(
         croissant,
         None,
         pays("old", &[(BuffEvent::OtherBuffStart, 9)]),
@@ -133,7 +135,7 @@ fn a_buff_that_clears_itself_in_its_start_is_gone_after_it() {
     let from = b.trace().unwrap().len();
     let doubles = buff("clears", &[(Attribute::Atk, Operation::Multiplier, 1.)]);
     let given = costs(&mut b, |b| {
-        b.new_buff(croissant, None, with(doubles, &lists));
+        b.put(croissant, None, with(doubles, &lists));
     });
     assert_eq!(given, [1, 3, 2]);
     assert_eq!(uids(&b, croissant), [kept]);
@@ -174,8 +176,8 @@ fn a_leaving_unit_tells_each_buff_everything_at_its_turn() {
             (TakeDamage, 5 * by),
         ]
     };
-    let ended = base.new_buff(croissant, None, pays("ended", &all(1)));
-    base.new_buff(croissant, None, pays("lasts", &all(10)));
+    let ended = base.put(croissant, None, pays("ended", &all(1)));
+    base.put(croissant, None, pays("lasts", &all(10)));
     base.end_buff(croissant, ended);
     let told = |reason, killer| {
         let mut b = base.clone();
@@ -200,7 +202,7 @@ fn the_other_buffs_hear_of_a_new_one() {
     };
     let mut give = |new: Passive| {
         costs(&mut b, |b| {
-            b.new_buff(croissant, None, new);
+            b.put(croissant, None, new);
         })
     };
     assert!(give(hears("one", 1)).is_empty());
@@ -270,10 +272,10 @@ fn a_panic_leaves_no_depth_behind() {
     let (mut b, _, rangers) = neighbours();
     let list = ActionList::new(vec![Box::new(Breaks(AtomicU32::new(3)))]);
     let breaks = Passive {
-        lists: Arc::new([(BuffEvent::TakeDamage, list)].into()),
+        template: named(Arc::new([(BuffEvent::TakeDamage, list)].into())),
         ..pays("breaks", &[])
     };
-    b.new_buff(rangers, None, breaks);
+    b.put(rangers, None, breaks);
     for _ in 0..3 {
         assert!(catch_unwind(AssertUnwindSafe(|| hit(&mut b, rangers))).is_err());
     }
@@ -309,9 +311,9 @@ fn a_hit_that_its_output_has_cancelled_changes_nothing() {
     let (base, croissant, rangers) = neighbours();
     let heard = |output: Act| {
         let mut b = base.clone();
-        b.new_buff(rangers, None, passive("own", OutputDamage, vec![output]));
-        b.new_buff(rangers, None, pays("after", &[(AfterOutputDamage, 1)]));
-        b.new_buff(croissant, None, pays("target", &[(TakeDamage, 10)]));
+        b.put(rangers, None, passive("own", OutputDamage, vec![output]));
+        b.put(rangers, None, pays("after", &[(AfterOutputDamage, 1)]));
+        b.put(croissant, None, pays("target", &[(TakeDamage, 10)]));
         let before = b.unit(croissant).hp;
         let told = costs(&mut b, |b| {
             let damage = DamageType::Physical;
@@ -344,7 +346,7 @@ fn heard(
     for &(event, by) in battle {
         b.events.listen(event, false, &paid(100 + by));
     }
-    b.new_buff(id, None, pays("hears", buffs))
+    b.put(id, None, pays("hears", buffs))
 }
 
 /// ApplyModifier 27A9F3C: the buffs of the unit come first, then its pool, then that of the battle
@@ -416,7 +418,7 @@ fn a_change_of_state_goes_through_the_pool_and_then_the_buffs() {
         ..pays("", &[(BuffEvent::BuffStart, 1), (BuffEvent::BuffFinish, 4)])
     };
     let mut uid = 0;
-    let start = costs(&mut b, |b| uid = b.new_buff(croissant, None, stun));
+    let start = costs(&mut b, |b| uid = b.put(croissant, None, stun));
     assert_eq!(start, [1, 12, 13, 3]);
     b.end_buff(croissant, uid);
     // Its modifier is taken off once more in between (27445D8).

@@ -3,7 +3,7 @@ use super::{Comes, Created, Site, Subject, require, target, wants};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{BattleController, Blackboard, BuffEvent, BuffId, Fp};
-use crate::entity::{Attribute, Buff, Flag, Group, Lists, Operation, Passive};
+use crate::entity::{Attribute, Buff, Flag, Group, Operation, Passive};
 use crate::parts::buff::{ATTRIBUTES, Change, DURATION, LIFETIME, modifiers, number};
 use crate::read::Rule::{Attributes, Buffs, Data, Projectiles};
 use crate::read::{Field, Object, Result, Unused, every};
@@ -213,7 +213,7 @@ struct BuffData {
     lifetime: Option<f32>,
     changes: Vec<Change>,
     flags: Vec<Flag>,
-    lists: Lists,
+    template: String,
     /// `None` acts beside any other, `Some(true)` is UNIQUE.
     unique: Option<bool>,
 }
@@ -234,7 +234,7 @@ impl BuffData {
         Passive {
             buff,
             board: board.clone().into(),
-            lists: self.lists.clone(),
+            template: Some(self.template.clone()),
             group,
         }
     }
@@ -336,12 +336,14 @@ fn new_buff(
         modifiers(f, &changes, site.board)
     });
     checked?;
-    let mut data = BuffData {
+    let template = template?;
+    let next = template.string()?;
+    let data = BuffData {
         key: key.into(),
         lifetime,
         changes,
         flags,
-        lists: Lists::default(),
+        template: next.into(),
         unique,
     };
     let first = data.passive(site.board);
@@ -353,12 +355,6 @@ fn new_buff(
                 node.reject("_buff.lifeTimeType", rule)
             }
         });
-    }
-    let template = template?;
-    let next = template.string()?;
-    if site.names.contains(&next) {
-        let rule = Buffs("require a template that does not create itself");
-        return Err(template.reject(rule));
     }
     if !site.t.has(next) {
         let field = format!("_buff.templateKey {next}");
@@ -377,8 +373,11 @@ fn new_buff(
         buff: first.buff,
         group: first.group,
     });
-    let names = [site.names, &[next]].concat();
-    data.lists = site.t.read(&names, to, site.board, site.user)?;
+    // One that creates itself is known from here on.
+    if !site.names.contains(&(next, to)) {
+        let names = [site.names, &[(next, to)]].concat();
+        site.t.read(&names, site.board, site.user)?;
+    }
     // With a modifier it can bring others in its finish, before it leaves the group.
     if unique == Some(true) && !data.changes.is_empty() {
         let rule = Buffs("require DEFAULT for a buff with modifiers");

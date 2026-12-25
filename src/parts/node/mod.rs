@@ -72,7 +72,7 @@ impl Whose {
 }
 
 /// The buff whose template is read.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Subject {
     pub comes: Comes,
     pub whose: Whose,
@@ -93,8 +93,8 @@ pub(crate) struct Site<'a, 't> {
     to: Subject,
     board: &'a Blackboard,
     user: User<'a>,
-    /// Its template, behind those that create it.
-    names: &'a [&'a str],
+    /// Its template, behind those that create it, each with its buff.
+    names: &'a [(&'a str, Subject)],
     t: &'a mut Templates<'t>,
 }
 
@@ -205,6 +205,9 @@ pub(crate) struct Templates<'a> {
     pub modes: Vec<(String, usize)>,
     /// What the nodes that were read can create.
     pub created: Vec<Created>,
+    /// By name: the nodes of every template that was read. The fields alone decide them, so whoever uses
+    /// one shares them.
+    pub lists: BTreeMap<String, Lists>,
 }
 
 impl<'a> Templates<'a> {
@@ -225,6 +228,7 @@ impl<'a> Templates<'a> {
             },
             modes: Vec::new(),
             created: Vec::new(),
+            lists: BTreeMap::new(),
         }
     }
 
@@ -232,19 +236,20 @@ impl<'a> Templates<'a> {
         self.raw.contains_key(name)
     }
 
-    /// What the last of the templates `names` does for the buff `to` with this `board`: the nodes of its
-    /// events, which their moments bring and not the order of their keys. Those before it
-    /// in `names` create it.
+    /// Reads the last of the templates `names` for its buff with this `board`: the nodes of its events,
+    /// which their moments bring and not the order of their keys. Those before it in `names` create it.
+    /// Each of its users can refuse it for a reason of its own.
     pub fn read(
         &mut self,
-        names: &[&str],
-        to: Subject,
+        names: &[(&str, Subject)],
         board: &Blackboard,
         user: User<'_>,
-    ) -> Result<Lists> {
+    ) -> Result<()> {
         let User { log, file, path } = user;
-        let path = format!("{path} template {}", names.join(" creates "));
-        let Some(value) = self.raw.get(names[names.len() - 1]) else {
+        let known: Vec<_> = names.iter().map(|&(name, _)| name).collect();
+        let path = format!("{path} template {}", known.join(" creates "));
+        let (name, to) = names[names.len() - 1];
+        let Some(value) = self.raw.get(name) else {
             return Err(log.refuse(file, path, Data("require a template of this name")));
         };
         let mut template = Field {
@@ -282,7 +287,11 @@ impl<'a> Templates<'a> {
             };
             Ok((event, list(nodes, &mut site)?))
         }));
-        Ok(Arc::new(lists?.into_iter().collect()))
+        let lists = lists?.into_iter().collect();
+        self.lists
+            .entry(name.to_owned())
+            .or_insert_with(|| Arc::new(lists));
+        Ok(())
     }
 
     /// Whether the forces of a push are those that it takes (2735E20).

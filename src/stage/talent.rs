@@ -10,8 +10,7 @@ use super::squad::Loader;
 use super::{Member, SkillCast, SkillConfig, no_attack};
 use crate::engine::{Blackboard, BlackboardValue, Fp};
 use crate::entity::{
-    AbilityData, AbilityGroup, AbilityId, Attack, Buff, Group, Grouping, HitBuff, Lists, Passive,
-    Reach,
+    AbilityData, AbilityGroup, AbilityId, Attack, Buff, Group, Grouping, HitBuff, Passive, Reach,
 };
 use crate::parts::buff::{DURATION, LIFETIME, modifiers, number};
 use crate::parts::node::{Castable, Comes, Created, MODE, Own, Subject, Templates, User, Whose};
@@ -21,12 +20,14 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// What an operator puts on those that its aura reaches.
+#[derive(Clone)]
 pub(crate) struct Aura {
     pub among: Among,
     pub buffs: Vec<Passive>,
 }
 
 /// Whom an aura reaches.
+#[derive(Clone)]
 pub(crate) enum Among {
     /// AuraAbility: every other operator in this range.
     Others(Reach),
@@ -35,6 +36,7 @@ pub(crate) enum Among {
 }
 
 /// What one active talent does in a battle, besides what it attaches to the heals.
+#[derive(Clone)]
 pub(crate) struct ActiveTalent {
     /// The mode of its operator that it lasts with; `None` lasts as long as the deployment.
     pub mode: Option<usize>,
@@ -78,8 +80,8 @@ pub(super) struct Talents {
     pub grants: Vec<Grant>,
 }
 
-/// The board of a buff, and its nodes.
-pub(super) type Acts = (Arc<Blackboard>, Lists);
+/// The board of a buff, and its template.
+pub(super) type Acts = (Arc<Blackboard>, &'static str);
 
 /// What gives a member buffs: a row of a table, or abilities of its prefab.
 struct Origin<'a> {
@@ -145,13 +147,13 @@ impl<'a> Origin<'a> {
 }
 
 impl Talents {
-    /// The active talents of `unit`, which is `m`. The hits `beside` its skill get the nodes of their
-    /// templates here, and its module has `parts` with a prefab. Its abilities are to follow the
+    /// The active talents of `unit`, which is `m`. The templates of the hits `beside` its skill are read
+    /// here, and its module has `parts` with a prefab. Its abilities are to follow the
     /// `attacks` that it has already.
     pub fn read(
         loader: &mut Loader<'_>,
         m: &Member,
-        (unit, beside, parts): (&Assembly<'_>, &mut Beside, &PartPrefabs),
+        (unit, beside, parts): (&Assembly<'_>, &Beside, &PartPrefabs),
         attacks: usize,
         reach: impl Fn(&str) -> Result<Reach>,
     ) -> Result<Self> {
@@ -237,20 +239,23 @@ impl Talents {
         &mut self,
         origin: &Origin<'_>,
         cast: &SkillCast,
-        Beside { after, hits, .. }: &mut Beside,
+        Beside { after, hits, .. }: &Beside,
         templates: &mut Templates<'_>,
     ) -> Result<()> {
         let first = match cast {
             SkillCast::Buff(cast) => Some(&cast.buff),
             SkillCast::Attack { .. } => None,
         };
-        let buffs = first.into_iter().chain(&*after);
+        let buffs = first.into_iter().chain(after);
         let grants = buffs.map(|buff| Grant::skill(buff, origin.name.clone()));
         self.grants.extend(grants);
-        let hits = every(hits.iter_mut().map(|(hit, template, independent)| {
+        let hits = every(hits.iter().map(|(hit, independent)| {
             let Passive {
-                buff, lists, group, ..
-            } = &mut hit.passive;
+                buff,
+                template,
+                group,
+                ..
+            } = &hit.passive;
             let name = origin.name.clone();
             let mut grant = if buff.is_over() {
                 Grant::push(&buff.key, name)
@@ -264,15 +269,17 @@ impl Talents {
                 whose: Whose::Enemies,
                 grouped: group.is_some(),
             };
-            *lists = templates.read(&[template], to, origin.board, origin.user())?;
+            if let Some(template) = template {
+                templates.read(&[(template, to)], origin.board, origin.user())?;
+            }
             origin.created(templates, Holder::Enemies, &mut self.grants);
             Ok(())
         }));
         let mut own = |template, board: Blackboard| {
             let to = subject(Comes::Given, true);
-            let lists = templates.read(&[template], to, &board, origin.user())?;
+            templates.read(&[(template, to)], &board, origin.user())?;
             origin.created(templates, Holder::Own, &mut self.grants);
-            Ok((board.into(), lists))
+            Ok((board.into(), template))
         };
         if let SkillCast::Buff(cast) = cast {
             let mut board = origin.board.clone();
@@ -584,7 +591,7 @@ fn passive(
         Ok(every(values)?.into_iter().fold(Fp::from(0), sum))
     });
     let to = subject(comes, prefab.grouped);
-    let lists = templates.read(&[&prefab.template], to, board, origin.user())?;
+    templates.read(&[(&prefab.template, to)], board, origin.user())?;
     let (buff, sum) = (buff?, sum?);
     let mut group = buff.group();
     if let Some(named) = &prefab.named {
@@ -598,7 +605,7 @@ fn passive(
     Ok(Passive {
         buff,
         board: board.clone().into(),
-        lists,
+        template: Some(prefab.template.clone()),
         group: prefab.grouped.then_some(group),
     })
 }

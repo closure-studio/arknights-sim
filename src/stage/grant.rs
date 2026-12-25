@@ -19,6 +19,7 @@ pub(super) enum Holder {
     Anyone,
 }
 
+#[derive(Clone)]
 enum Rank {
     /// Of a skill. Its start can bring other buffs, which then join a group before it does (274D708,
     /// 274D7A4), so it shares its key with none.
@@ -36,6 +37,7 @@ enum Rank {
 }
 
 /// A buff that an operator can give in a battle.
+#[derive(Clone)]
 pub(super) struct Grant {
     key: String,
     /// That of its group, which only `overrideKey` makes another one.
@@ -95,7 +97,7 @@ impl Grant {
 }
 
 /// Every buff that a squad can give, with the card of the operator that does.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Grants(Vec<(u32, Grant)>);
 
 impl Grants {

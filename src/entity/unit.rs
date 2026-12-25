@@ -4,7 +4,7 @@ use super::ability::{
 };
 use super::buff::{Buffs, Flag, Started};
 use super::muzzle::{Graphic, Pose, Turn};
-use super::node::Passive;
+use super::node::{Lists, Passive};
 use super::skill::Skill;
 use crate::engine::{
     BattleEvent, BoardRef, BuffId, EventPool, Fp, FrameTicker, InstanceId, Listener, ObjectPtr,
@@ -276,8 +276,15 @@ impl Unit {
     /// the last one (27BD0E8), those are the HP of its modified maximum: a unit with full HP keeps
     /// them full here, which is at least 1. So none is an attempt to leave it none. Loading lets none of
     /// these buffs have nodes for its start.
-    pub fn mount(&mut self, uid: u32, source: ObjectPtr, board: BoardRef, passive: Passive) {
-        self.buffs.list(uid, Some(source), board, passive);
+    pub fn mount(
+        &mut self,
+        uid: u32,
+        source: ObjectPtr,
+        board: BoardRef,
+        passive: Passive,
+        lists: Lists,
+    ) {
+        self.buffs.list(uid, Some(source), board, passive, lists);
         let mut next = match self.buffs.started(uid) {
             Started::Lasts(change) => Some(change),
             Started::Over | Started::Gone => None,
