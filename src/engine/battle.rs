@@ -338,8 +338,9 @@ impl BattleController {
         };
         self.record(event);
         // Unit.OnGameOver 2BCA348 of each that is alive, from _DoFinishGame 26D36F4.
-        let units: Vec<_> = self.units().map(|(id, _)| id).collect();
-        for id in units {
+        // The count is that before the first (26D3684).
+        for index in 0..self.tables().all().len() {
+            let id = self.tables().all()[index];
             if self.alive(id) {
                 self.raise(BuffEvent::GameOver, id, Layer::default());
             }

@@ -49,7 +49,8 @@ impl BattleController {
         let source = self.unit(id).side;
         // Only a heal has its own side as the target side.
         let heals = matches!(rules.side, TargetSide::Same);
-        let found = self.units().filter(|&(target, unit)| {
+        let found = self.tables().all().iter().copied().filter(|&target| {
+            let unit = self.unit(target);
             rules.side.admits(source, unit.side)
                 && !targets.contains(&target)
                 && self.alive(target)
@@ -63,16 +64,17 @@ impl BattleController {
                 && (!rules.ground_only || self.on_ground(target))
                 && self.reaches(id, &selector.reach, target)
         });
-        let keyed = found.filter_map(|(target, _)| {
+        let keyed = found.filter_map(|target| {
             let prior = self.prior(target, rules.order);
             Some((prior, self.weight(target, rules.order)?, target))
         });
-        // Equal ones stay in the order of their UIDs, as native has it (27C49B0).
         let gap = rules.order.gap();
         let mut found: Vec<_> = keyed.collect();
         found.sort_by(|a, b| {
             let prior = a.0.cmp(&b.0);
-            prior.then_with(|| compare(a.1, b.1, gap))
+            let weight = prior.then_with(|| compare(a.1, b.1, gap));
+            // 27C49B0.
+            weight.then_with(|| self.instance_uid(a.2).cmp(&self.instance_uid(b.2)))
         });
         if let Some(first) = &rules.first {
             // 2B1956C-F0 swaps those that pass forward, which mixes up the others.

@@ -80,9 +80,10 @@ impl BattleController {
         // Its search period runs on (2BB14B0).
         if !c.unit.blocks_none() && free > 0 {
             let blocks = c.blocks;
-            let mut candidates: Vec<_> = self
-                .enemies()
-                .filter_map(|(enemy, e)| {
+            let enemies = self.tables().of_type(true).iter();
+            let mut candidates: Vec<_> = enemies
+                .filter_map(|&enemy| {
+                    let e = self.enemy(enemy);
                     // In the order of 2BB2744, 2B80034 and 2B80204. An operator's block mode is WALK.
                     if blocks != Some(e.unit.side) || e.blocker.is_some() {
                         return None;

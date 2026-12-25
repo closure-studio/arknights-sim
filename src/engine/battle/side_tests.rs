@@ -825,8 +825,12 @@ fn battle_side_is_independent_and_never_inherited() {
 
     // A side change leaves implementation type, player side and UID alone.
     let uid = battle.instance_uid(decoy);
-    battle.unit_mut(decoy).side = BattleSide::Ally;
-    battle.unit_mut(operator).side = BattleSide::Neutral;
+    // 2BCF8AC-D4.
+    for (id, side) in [(decoy, BattleSide::Ally), (operator, BattleSide::Neutral)] {
+        battle.unregister_unit(id);
+        battle.unit_mut(id).side = side;
+        battle.register_unit(id);
+    }
     assert!(battle.is_enemy(decoy) && !battle.is_enemy(operator));
     assert_eq!(battle.instance_uid(decoy), uid);
     for id in [operator, enemy, decoy] {

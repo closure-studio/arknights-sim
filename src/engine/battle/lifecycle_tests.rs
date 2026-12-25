@@ -1,17 +1,18 @@
 //! Chapter 14 of P5_BATTLE_FRAMEWORK.md: how a unit leaves.
-use super::BattleController;
+use super::ability_tests::{SPOT, load};
 use super::buff_tests::{crowd, strike};
 use super::event_tests::{costs, pays};
 use super::flag_tests::gives;
 use super::lifecycle::Reason;
 use super::modifier_tests::{Log, does, doing};
 use super::push_tests::hound;
-use super::side_tests::advance_until;
+use super::side_tests::{advance_until, start};
 use super::talent_tests::neighbours;
+use super::{BattleController, GameResult};
 use crate::engine::context::AttackInfo;
 use crate::engine::{BuffEvent, EnemyState, Flag, Fp, InstanceId, ObjectPtr};
-use crate::entity::{Character, DamageType, Trigger};
-use crate::stage::{SpConfig, SpSource};
+use crate::entity::{BattleSide, Character, DamageType, Trigger};
+use crate::stage::{ActiveTalent, SpConfig, SpSource};
 use crate::trace::Event;
 
 /// Has `id` leave while `killer` is on top of the sources.
@@ -224,4 +225,64 @@ fn an_operator_without_hp_goes_on_with_its_state_and_its_buffs() {
     let stunned = format!("state {}", Character::STUN);
     assert_eq!(updated(0), (stunned.clone(), false));
     assert_eq!(updated(1), (stunned, true));
+}
+
+/// 2BCFA7C: whoever hears of its own birth is not yet among the units of the battle, but its common abilities
+/// find it there.
+#[test]
+fn a_unit_is_registered_between_its_birth_and_its_common_abilities() {
+    let log = Log::default();
+    let tells = |event| {
+        let own = log.clone();
+        doing(event, move |b, _| {
+            own.say(format!(
+                "{} of {}",
+                b.tables().all().len(),
+                b.units().count()
+            ));
+        })
+    };
+    let mut run = load("main_00-01", &[(SPOT, 60, (2, 6), 1)]);
+    let operator = run.squad.iter_mut().next().unwrap();
+    operator.talents = vec![ActiveTalent {
+        mode: None,
+        passives: vec![tells(BuffEvent::OwnerBorn)],
+        aura: None,
+    }];
+    operator.commons = vec![tells(BuffEvent::BuffStart)];
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.operators().next().is_some());
+    assert_eq!(log.take(), "0 of 1 1 of 1");
+}
+
+/// 2BD442C and 2BD467C: a unit stays in its tables until it is recycled, and then the last entry of each takes
+/// its place. _DoFinishGame 26D3684 walks that of all from its first entry on.
+#[test]
+fn the_last_unit_takes_the_place_of_one_that_is_recycled() {
+    let (mut b, spot) = crowd();
+    let enemies: Vec<_> = b.enemies().map(|(id, _)| id).collect();
+    let [first, between @ .., last] = &enemies[..] else {
+        panic!("two enemies at least")
+    };
+    let log = Log::default();
+    for &id in &enemies {
+        let own = log.clone();
+        does(&mut b, id, BuffEvent::GameOver, move |b, _| {
+            own.say(b.instance_uid(id).to_string());
+        });
+    }
+    let mut dead = b.clone();
+    dead.finish_me(spot, Reason::Falldown);
+    assert_eq!(dead.tables().all()[..2], [*first, spot]);
+
+    b.finish_me(spot, Reason::Withdraw);
+    let all = [&[*first, *last], between].concat();
+    assert!(!between.is_empty());
+    assert_eq!(b.tables().all(), all);
+    assert_eq!(b.tables().of_type(true), enemies);
+    assert!(b.tables().of_side(BattleSide::Ally).is_empty());
+    let expected = all.iter().map(|&id| b.instance_uid(id).to_string());
+    let expected = expected.collect::<Vec<_>>().join(" ");
+    b.finish_game(GameResult::Lose);
+    assert_eq!(log.take(), expected);
 }

@@ -1,5 +1,6 @@
 use std::num::NonZeroU32;
 mod projectile;
+mod tables;
 
 use super::context::Layer;
 use super::{BattleController, BattleEvent, Enemy, Fp, Game, UnitTweens};
@@ -7,6 +8,7 @@ use crate::entity::{BattleSide, Character, Unit};
 use crate::stage::map::TileMap;
 use crate::stage::{GridPosition, Stage};
 use crate::trace::Event;
+use tables::UnitTables;
 
 /// Stable BObject handle independent of allocation UID, valid only in the issuing controller and its clones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -92,6 +94,7 @@ pub(super) struct ObjectManager {
     /// BattleController.m_physicObjects (+D0): the enemies in UNBALANCE, in the order in which they
     /// entered it (2B97920, 2B97D24). Nothing else registers.
     pub(super) physic_objects: Vec<InstanceId>,
+    tables: UnitTables,
 }
 
 impl ObjectManager {
@@ -113,6 +116,7 @@ impl ObjectManager {
             objects: Vec::new(),
             cached_list: Vec::new(),
             physic_objects: Vec::new(),
+            tables: UnitTables::default(),
         }
     }
 }
@@ -382,6 +386,7 @@ impl BattleController {
         unit.stop_turn(&mut tweens);
         // Entity.OnReset 27BF9A4.
         unit.events.reset();
+        self.unregister_unit(id);
         let object = &self.object_manager.instances[id.0];
         let Payload::Enemy(enemy) = &object.payload else {
             self.record(Event::CharRecycle {

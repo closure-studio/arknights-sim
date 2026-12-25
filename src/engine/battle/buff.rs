@@ -170,9 +170,13 @@ impl BattleController {
                 continue;
             };
             let run = Arc::clone(&self.running_game().run);
-            let ids = self.units().map(|(id, _)| id);
-            let targets: Vec<_> = ids.filter(|&id| self.tagged(&run, id, tags)).collect();
-            for target in targets {
+            // 307D898-8F8 reads the length again each time.
+            let mut next = 0;
+            while let Some(&target) = self.tables().all().get(next) {
+                next += 1;
+                if !self.tagged(&run, target, tags) {
+                    continue;
+                }
                 let entered = ObjectPtr::new(self, target);
                 for passive in &aura.buffs {
                     let buff = self.bring_buff(target, by, passive);
@@ -234,6 +238,7 @@ impl BattleController {
     pub(super) fn raise_born(&mut self, id: InstanceId, commons: &[AbilityBuff]) {
         self.emit(UnitEvent::Born, id, Layer::default());
         self.raise(BuffEvent::OwnerBorn, id, Layer::default());
+        self.register_unit(id);
         for passive in commons {
             self.new_buff(id, Some(id), passive);
         }

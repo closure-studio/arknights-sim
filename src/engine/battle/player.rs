@@ -105,8 +105,9 @@ impl BattleController {
     fn full(&self) -> bool {
         let game = self.game().expect("only a game deploys");
         let run = &game.run;
-        let characters = self.units().filter(|&(id, _)| !self.is_enemy(id));
-        let taken = characters.filter(|&(id, _)| run.squad[self.character(id).card].occupies);
+        let allies = self.tables().of_side(BattleSide::Ally).iter();
+        let characters = allies.filter(|&&id| !self.is_enemy(id));
+        let taken = characters.filter(|&&id| run.squad[self.character(id).card].occupies);
         taken.count() as i32 >= game.player.limit
     }
 
