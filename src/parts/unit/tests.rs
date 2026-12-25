@@ -123,7 +123,8 @@ impl UnitClass for Clock {
     }
 }
 
-/// A class of no game. It lives without HP until it leaves, which its shield counts, and stays for half a second.
+/// A class of no game. It lives without HP until it leaves, which its shield counts, and stays for half a
+/// second.
 #[derive(Debug)]
 struct Idol;
 
@@ -144,8 +145,8 @@ impl UnitClass for Idol {
     }
 }
 
-/// 2BA25F8, 27BE374 and slot 68: the common flow asks the class whether a unit lives, brings it to its end once and
-/// waits as long as the class says.
+/// 2BA25F8, 27BE374 and slot 68: the common flow asks the class whether a unit lives, brings it to its end once
+/// and waits as long as the class says.
 #[test]
 fn a_class_decides_who_lives_and_how_it_leaves() {
     let table: &[Row] = &[("Idol", UnitKind::Enemy, |_| Ok(Arc::new(Idol)))];

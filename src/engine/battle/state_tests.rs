@@ -86,8 +86,8 @@ fn a_machine_that_has_stopped_takes_no_request() {
     assert!(!b.alive_or_reborn(id) && b.unit(id).has_hp());
 }
 
-/// CheckSwitchOut of each state: where a unit can go while the flag of its state holds, and anywhere once that has
-/// gone. None leaves DEAD or REACH_EXIT.
+/// CheckSwitchOut of each state: where a unit can go while the flag of its state holds, and anywhere once that
+/// has gone. None leaves DEAD or REACH_EXIT.
 #[test]
 fn a_state_lets_out_only_to_some_while_its_flag_holds() {
     let lets_out = |(mut b, id): (BattleController, InstanceId), last: i32, flag: Option<Flag>| {

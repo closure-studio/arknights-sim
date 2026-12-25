@@ -366,8 +366,8 @@ fn a_clear_keeps_the_durable_buffs_beside_those_with_a_key() {
     }
 }
 
-/// 275AB90, as a rebirth calls it (2BCE714): that no key is to stay is no matter of the service, so the durable ones
-/// do all the same.
+/// 275AB90, as a rebirth calls it (2BCE714): that no key is to stay is no matter of the service, so the durable
+/// ones do all the same.
 #[test]
 fn a_clear_without_a_key_to_keep_still_leaves_the_durable_buffs() {
     let (mut b, _, rangers) = neighbours();

@@ -141,8 +141,8 @@ impl BattleController {
         if !self.alive(id) || modifier.is_cancelled() {
             return false;
         }
-        // Whoever takes its place meanwhile hears of nothing before the write, and it does even if it is recycled
-        // by then (27AA068).
+        // Whoever takes its place meanwhile hears of nothing before the write, and it does even if it is
+        // recycled by then (27AA068).
         let source = modifier.source(self);
         if modifier.has(Modifier::SKIP_MODIFIER_EVENT) {
             // OnApplyingSkippedModifer 27C12F8.

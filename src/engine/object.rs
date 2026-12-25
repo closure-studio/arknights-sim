@@ -162,7 +162,9 @@ impl BattleController {
         id
     }
 
-    /// BattleController.RegisterBObject (RVA 0x26D9EA0) → ObjectManager.Register (RVA 0x29D5F58) → PriorityQueue.Add (RVA 0x800DCF0). Only what loading makes comes before the state that this asks for, and that never gets into a battle ([`Self::preload_cards`]).
+    /// BattleController.RegisterBObject (RVA 0x26D9EA0) → ObjectManager.Register (RVA 0x29D5F58) →
+    /// PriorityQueue.Add (RVA 0x800DCF0). Only what loading makes comes before the state that this asks for,
+    /// and that never gets into a battle ([`Self::preload_cards`]).
     pub fn register_b_object(&mut self, id: InstanceId) {
         let uid = self.instance_uid(id);
         let objects = &self.object_manager.objects;
@@ -303,8 +305,9 @@ impl BattleController {
         }
     }
     /// Entity.Init 27BCA6C from 27BD0B8 on, of the unit that has just been placed: only after its talents and
-    /// before its birth it gets its HP, and then, each by itself, its elements (27BD0E8-194). The rows of Entity.Init and Entity.OnBorn follow, both
-    /// with the panel without its buffs (Attributes.m_rawData), beside the HP that the unit has with them.
+    /// before its birth it gets its HP, and then, each by itself, its elements (27BD0E8-194). The rows of
+    /// Entity.Init and Entity.OnBorn follow, both with the panel without its buffs (Attributes.m_rawData),
+    /// beside the HP that the unit has with them.
     pub(super) fn init(&mut self, id: InstanceId, dummy: bool, preset: Option<String>) {
         self.init_unit(id, dummy);
         self.unit_mut(id).inited = true;

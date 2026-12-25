@@ -436,7 +436,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
   | `InterruptCharacterSkill` | 技能正在生效时停止其能力：施放以原因 1 结束，给出的增益失效，计时归零（`0x31D7F24`、`0x303B6A8`） | 四个选项；进入 SKILL 的技能 |
   | `OnRallyPointLikeReborn` | 重新进入光环：范围光环收回增益，下一次阶段 6 再进入；全场光环收回后当场重新给出（`0x2B6E798`、`0x307FCF0`）。阻挡不变（100-p57-k，seq 87661–87678） | |
   | `ClearCharacterSp` | 对自己施加一个减去全部 SP 的修正，回复计时重新开始（`0x3330C8C`）。本来就没有 SP 或没有技能时，这次修改不生效，写一条原因为 0 的 `cancel`（100-p57-k，seq 87667） | |
-  | `ModifySp` | 改变目标的 SP（`0x31D6738`）：依次看 `_modifyByRatio`（上限的一份）、`_modifyByRatioBasedOnCurSP`（现有的一份）、`_modifyBySpCost`（技能的花费）和 `_modifyValue`，除花费外黑板中 `_spString` 所指的值优先。目标回复 SP 的方式不在 `_spMask` 中时返回假，敌人和没有技能的干员没有任何方式 | |
+  | `ModifySp` | 改变目标的 SP（`0x31D6738`）：依次看 `_modifyByRatio`（上限的一份）、`_modifyByRatioBasedOnCurSP`（现有的一份）、`_modifyBySpCost`（技能的花费）和 `_modifyValue`，除花费外黑板中 `_spString` 所指的值优先。目标回复 SP 的方式不在 `_spMask` 中时返回假，敌人和没有技能的干员没有任何方式。`_dontShowSpUI` 只给修正打上标志（`0x31D69EC`） | |
   | `CheckModifierContainsKey` | 正在处理的修正有 `_customKey` 这个键（`0x3279518`） | |
   | `SpShowBuff` | 只影响界面，有目标就为真（`0x31C03B4`；没有别的读者是推断） | |
   | `AOEDamage` | 以本增益的来源为攻击者，对自己周围 `_rangeId` 范围内的每个地面敌人造成一次法术伤害，倍率取黑板中 `_damageScale` 所指的项，没有则为 1（`0x322E594`、`0x322F464`） | 不在干员自己给自己的增益上；其他选项。黑板有 `range_id` 时也拒绝，它会替换范围（`0x322ED98`）。`_modifierKey` 和黑板的 `modifier_custom_key` 是这次修正的键，供 `CheckModifierContainsKey` 询问（`0x322F34C`、`0x322F360`） |

@@ -595,11 +595,11 @@ impl BattleController {
     }
 
     /// Buff.MarkFinish 274199C: its nodes for that come first, once, and an end that they or anything until the
-    /// mark brings goes through at once (2741A34-AB0). Then it stops acting, which updates the attributes, and is marked only after that.
-    /// So whatever the update of the HP brings about finds a buff that neither acts nor has ended. Those
-    /// derived from it are marked with it (2741ABC), and then the next one of its group acts, unless
-    /// `updates` is false (2741AC0-D8). Its finish waits for [`Self::finish_buffs`]. Returns whether it
-    /// was not marked yet.
+    /// mark brings goes through at once (2741A34-AB0). Then it stops acting, which updates the attributes, and
+    /// is marked only after that. So whatever the update of the HP brings about finds a buff that neither acts
+    /// nor has ended. Those derived from it are marked with it (2741ABC), and then the next one of its group
+    /// acts, unless `updates` is false (2741AC0-D8). Its finish waits for [`Self::finish_buffs`]. Returns
+    /// whether it was not marked yet.
     pub(crate) fn mark_finish(&mut self, own: BuffId, updates: bool) -> bool {
         let BuffId { target, uid } = own;
         if self.unit(target).buffs.is_marked(uid) {

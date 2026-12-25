@@ -204,7 +204,8 @@ fn a_unit_that_leaves_recovers_no_longer() {
     assert!(!unit.ep.recovering && !unit.has(Flag::ElementFreeAll));
     // SetEpInternal asks whether it is alive, unless it is forced (27BE0FC).
     b.set_ep(id, Element::Fire, Fp::from(7), false);
-    assert_eq!(b.unit(id).ep.left(Element::Fire), Fp::from(0));
+    // 3 of the 8 seconds have passed.
+    assert_eq!(b.unit(id).ep.left(Element::Fire), Fp::from(375));
     b.set_ep(id, Element::Fire, Fp::from(7), true);
     assert_eq!(b.unit(id).ep.left(Element::Fire), Fp::from(7));
 }
