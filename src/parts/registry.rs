@@ -28,6 +28,8 @@ use super::node::unit::{
     clear_sp, instant_kill, interrupt_skill, knockback, reborn, set_disappear, sp_show_buff,
     switch_mode, switch_side, trigger_ability,
 };
+use super::target::sort;
+use crate::engine::{BattleController, InstanceId, Sort, Weights};
 
 /// `Torappu.Battle.Action.Nodes+<class>, Assembly-CSharp`.
 pub(crate) const NODES: &[(&str, NodeReader)] = &[
@@ -92,6 +94,31 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("UpdateStackBuffMaxStackCnt", stack_limit),
     ("VertifyTarget", verify_target),
 ];
+
+/// By the number of the FilterType, `_postFilter` of a selector. The others come with P6.
+pub(crate) static SORTS: [Sort; 9] = [
+    kind(0, sort::all),
+    kind(2, sort::hp_ratio_asc),
+    kind(3, sort::hp_ratio_not_full_asc),
+    kind(4, sort::hatred_des),
+    kind(6, sort::hatred_des_fly_first),
+    kind(8, sort::def_des),
+    kind(11, sort::dist_to_source_asc),
+    kind(14, sort::random),
+    kind(27, sort::mass_des),
+];
+
+const fn kind(
+    number: i32,
+    weigh: fn(&mut BattleController, InstanceId, InstanceId) -> Option<Weights>,
+) -> Sort {
+    Sort { number, weigh }
+}
+
+/// The kind of sort `number`.
+pub(crate) fn sorts(number: i64) -> Option<&'static Sort> {
+    SORTS.iter().find(|sort| i64::from(sort.number) == number)
+}
 
 /// What `table` has for `class`.
 pub(super) fn find<T: Copy>(table: &[(&str, T)], class: &str) -> Option<T> {

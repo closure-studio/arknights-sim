@@ -3,8 +3,9 @@ use super::node_tests::learn;
 use super::*;
 use crate::engine::{Attribute, Flag, InstanceId, Operation as Op};
 use crate::entity::{
-    BattleSide, Character, Limit, Order, Preference, Reach, Rules, Selector, TargetSide, TriggerId,
+    BattleSide, Character, Limit, Preference, Reach, Rules, Selector, TargetSide, TriggerId,
 };
+use crate::parts::sorts;
 use crate::stage::level::{Action, ActionKind, Fragment};
 use crate::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData};
 use std::path::Path;
@@ -315,7 +316,7 @@ fn an_operator_blocks_enemies_whatever_side_it_attacks() {
 
 /// What a selector for one target finds.
 fn one(b: &BattleController, id: InstanceId, selector: &Selector) -> Option<InstanceId> {
-    let found = b.select(id, selector);
+    let found = b.clone().select(id, selector);
     assert!(found.len() <= 1);
     found.first().copied()
 }
@@ -328,7 +329,7 @@ fn circle(radius: f32) -> Selector {
             side: TargetSide::Opposite,
             ground_only: true,
             first: None,
-            order: Order::Hatred,
+            sort: sorts(4).unwrap(),
             limit: Limit::Most(1),
         },
         reach: Reach::Circle(radius),
@@ -444,7 +445,7 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
     let mut same = circle(100.);
     same.rules.side = TargetSide::Same;
     // The searching unit is on its own side, but at full HP.
-    same.rules.order = Order::LowestHpRatio;
+    same.rules.sort = sorts(3).unwrap();
     for (source, opposed) in [
         (Ally, [false, true, false]),
         (Enemy, [true, false, true]),
@@ -515,7 +516,7 @@ fn a_search_leaves_out_who_is_invincible_and_a_heal_who_is_heal_free() {
     let everyone = circle(100.);
     let mut heal = circle(100.);
     heal.rules.side = TargetSide::Same;
-    heal.rules.order = Order::LowestHpRatio;
+    heal.rules.sort = sorts(3).unwrap();
     let with = |flag, on: &[InstanceId]| {
         let mut b = battle.clone();
         for id in [operator, other, enemy] {

@@ -5,7 +5,8 @@ use super::buff_tests::{flagged, stunning};
 use super::side_tests::{DATA, start};
 use super::*;
 use crate::engine::{Attribute, Flag, InstanceId};
-use crate::entity::{Limit, Order, Reach};
+use crate::entity::{Limit, Reach};
+use crate::parts::sorts;
 use crate::stage::SpSource;
 use crate::trace::Trace;
 
@@ -88,7 +89,7 @@ fn a_blocker_takes_those_it_holds_and_then_the_oldest_in_its_range() {
     let id = unit(&base, POPUKAR);
     let mut selector = base.unit(id).triggers[0].selector.clone();
     assert!(selector.rules.limit == Limit::Blocks);
-    assert!(matches!(selector.rules.order, Order::Oldest));
+    assert_eq!(selector.rules.sort.number, 0);
     selector.reach = Reach::Circle(100.);
     let everyone: Vec<_> = base
         .enemies()
@@ -331,4 +332,55 @@ fn the_debuff_of_a_shot_weakens_its_own_target_before_the_damage() {
         "-1563368098304",
     ];
     assert_eq!(hits[..6], expected);
+}
+
+/// 2AFCC58: each candidate that is alive is asked once, in the order in which they come, and goes before the
+/// first that does not precede it. So RANDOM draws for one candidate alone and for those that the limit drops,
+/// and ALL has no limit.
+#[test]
+fn a_sort_asks_each_living_candidate_once() {
+    let mut b = at(1400);
+    let six = SIX.map(|uid| unit(&b, uid));
+    let rank = |b: &mut BattleController, kind, most, from: &[InstanceId]| {
+        let mut found = from.to_vec();
+        let before = b.random_imp().clone();
+        b.rank(&mut found, sorts(kind).unwrap(), six[0], most);
+        let draws = (0..).find(|&draws| {
+            let mut random = before.clone();
+            (0..draws).for_each(|_| _ = random.value());
+            random.value() == b.random_imp().clone().value()
+        });
+        let uids = found.iter().map(|&id| b.instance_uid(id));
+        (uids.collect::<Vec<_>>(), draws.unwrap())
+    };
+    let mut reversed = six;
+    reversed.reverse();
+    assert_eq!(rank(&mut b, 0, 1, &reversed), (SIX.to_vec(), 0));
+    let (all, draws) = rank(&mut b.clone(), 14, 128, &six);
+    assert_eq!((all.len(), draws), (6, 6));
+    let (first, draws) = rank(&mut b.clone(), 14, 2, &six);
+    assert_eq!((&*first, draws), (&all[..2], 6));
+    assert_eq!(rank(&mut b.clone(), 14, 1, &six[..1]).1, 1);
+    // One that is dead is not asked, and the first before itself.
+    b.unit_mut(six[1]).hp = Fp::from(0);
+    assert_eq!(rank(&mut b.clone(), 14, 128, &six).1, 5);
+    assert_eq!(rank(&mut b, 11, 1, &six).0, [SIX[0]]);
+}
+
+/// 2B02084: hatred alone compares in steps of 0.1, but behind the defence in steps of 0.001.
+#[test]
+fn equal_steps_leave_the_order_to_the_uid() {
+    let mut b = at(1400);
+    let pair = [576, 578].map(|uid| unit(&b, uid));
+    fn weigh(b: &mut BattleController, id: InstanceId, _: InstanceId) -> Option<Weights> {
+        let near = b.instance_uid(id) == 578;
+        let weight = Fp::from_float(if near { 3.13 } else { 3.17 });
+        let prior = Fp::from(0);
+        Some(Weights { prior, weight })
+    }
+    for (number, first) in [(4, 576), (75, 576), (8, 578), (22, 578)] {
+        let mut found = pair.to_vec();
+        b.rank(&mut found, &Sort { number, weigh }, pair[0], 1);
+        assert_eq!(found, [unit(&b, first)], "{number}");
+    }
 }

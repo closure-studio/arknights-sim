@@ -70,7 +70,6 @@ mod push_tests;
 #[cfg(test)]
 mod recovery_tests;
 mod scheduler;
-mod select;
 #[cfg(test)]
 mod sequence_tests;
 #[cfg(test)]
@@ -85,6 +84,7 @@ mod state;
 mod state_tests;
 #[cfg(test)]
 pub(super) mod talent_tests;
+mod target;
 #[cfg(test)]
 mod target_tests;
 #[cfg(test)]
@@ -97,6 +97,7 @@ pub(crate) use class::{UnitClass, Written};
 pub(crate) use lifecycle::Reason;
 pub(crate) use modifier::HpSwitches;
 pub(crate) use push::{FORCES, ZERO_INDEX};
+pub(crate) use target::{Sort, Weights};
 
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.
 pub(crate) const FIXED_DELTA_TIME_FP: Fp = Fp::from_float(f32::from_bits(0x3D08_8880));

@@ -7,7 +7,8 @@ use crate::engine::{
     BattleController, BlackboardValue, BuffEvent, BuffId, CancelReason, Fp, Modifier, ObjectPtr,
     TargetType,
 };
-use crate::entity::{Base, Content, DamageType, Flag, Limit, Order, Rules, Selector, TargetSide};
+use crate::entity::{Base, Content, DamageType, Flag, Limit, Rules, Selector, TargetSide};
+use crate::parts::sorts;
 use crate::parts::target::tiles;
 use crate::read::Rule::{Abilities, Data, Projectiles, Targets};
 use crate::read::{Object, Result, Unused};
@@ -726,7 +727,7 @@ pub(in crate::parts) fn aoe_damage(
         side: TargetSide::Opposite,
         ground_only: true,
         first: None,
-        order: Order::Oldest,
+        sort: sorts(0).expect("ALL is a kind"),
         limit: Limit::Most(128),
     };
     Ok(Box::new(AoeDamage {

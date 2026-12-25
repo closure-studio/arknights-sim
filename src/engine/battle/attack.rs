@@ -74,8 +74,8 @@ impl BattleController {
     pub(super) fn find_attack(&mut self, id: InstanceId) -> Option<(AbilityId, Vec<InstanceId>)> {
         let frame = self.fixed_frame_cnt();
         let (ability, trigger) = self.unit_mut(id).poll_attack(frame)?;
-        let selector = |t: TriggerId| &self.unit(id).triggers[t.0].selector;
-        let targets = trigger.map(|t| self.select(id, selector(t)));
+        let selector = |t: TriggerId| self.unit(id).triggers[t.0].selector.clone();
+        let targets = trigger.map(selector).map(|own| self.select(id, &own));
         Some((ability, targets.unwrap_or_default()))
     }
     /// The search of IDLE or MOVE. What it finds is for the state ATTACK. Returns whether it has found any.
@@ -178,7 +178,10 @@ impl BattleController {
                 let group = group.clone();
                 return self.cast_group(id, ability, group, first, by);
             }
-            Attack::Mark { selector, .. } => self.select(id, selector),
+            Attack::Mark { selector, .. } => {
+                let selector = selector.clone();
+                self.select(id, &selector)
+            }
             Attack::Buffs { .. } => vec![id],
             _ if self.alive(id) => vec![id],
             _ => return false,

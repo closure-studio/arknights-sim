@@ -7,4 +7,4 @@ mod registry;
 pub(crate) mod target;
 pub(crate) mod unit;
 
-pub(crate) use registry::NODES;
+pub(crate) use registry::{NODES, sorts};

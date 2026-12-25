@@ -6,9 +6,10 @@ use super::talent_tests::{edited_neighbours, passive};
 use super::*;
 use crate::engine::{InstanceId, TickEvent};
 use crate::entity::{
-    AbilityData, AbilityGroup, AbilityId, Attack, Grouping, Limit, Order, Reach, Rules, Selector,
+    AbilityData, AbilityGroup, AbilityId, Attack, Grouping, Limit, Reach, Rules, Selector,
     TargetSide,
 };
+use crate::parts::sorts;
 use crate::trace::Event;
 
 const TODDIFONS: &str = "char_363_toddi";
@@ -252,7 +253,7 @@ fn a_unit_that_leaves_before_its_spells_or_between_them_marks_no_one() {
                     side: TargetSide::Same,
                     ground_only: true,
                     first: None,
-                    order: Order::Oldest,
+                    sort: sorts(0).unwrap(),
                     limit: Limit::Most(128),
                 },
                 reach: Reach::Tiles([(1., 0.), (-1., 0.), (0., 1.), (0., -1.)].into()),

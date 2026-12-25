@@ -1,32 +1,15 @@
+//! Whom a unit can target (chapters 20 and 21 of P5_BATTLE_FRAMEWORK.md).
 use super::BattleController;
 use crate::engine::{Flag, Fp, InstanceId};
-use crate::entity::{Attribute, Limit, Order, Preference, Reach, Selector, Spared, TargetSide};
+use crate::entity::{Limit, Preference, Reach, Selector, Spared, TargetSide};
 use crate::math::within;
-use std::cmp::Ordering;
 
-/// FilterUtil.WeightedTarget.CompareTo 85EDA84: the lower weight first, in steps of `gap`. Two large
-/// weights compare by whole units and then by the steps of the rest, and one of each as they are.
-fn compare(a: Fp, b: Fp, gap: Fp) -> Ordering {
-    let floor = |weight: Fp| Fp::from(weight.as_int());
-    let size = |weight: Fp| weight.max(-weight).cmp(&Fp::from(1_000_000));
-    let (a, b) = match (size(a), size(b)) {
-        (Ordering::Less, Ordering::Less) => (floor(a / gap), floor(b / gap)),
-        (Ordering::Greater, Ordering::Greater) if floor(a) == floor(b) => {
-            (floor((a - floor(a)) / gap), floor((b - floor(b)) / gap))
-        }
-        (Ordering::Greater, Ordering::Greater) => (floor(a), floor(b)),
-        _ => (a, b),
-    };
-    if a.near(b) {
-        Ordering::Equal
-    } else {
-        a.cmp(&b)
-    }
-}
+mod sort;
+pub(crate) use sort::{Sort, Weights};
 
 impl BattleController {
     /// The targets that `selector` finds for the unit `id`, in the order in which a cast reaches them.
-    pub(crate) fn select(&self, id: InstanceId, selector: &Selector) -> Vec<InstanceId> {
+    pub(crate) fn select(&mut self, id: InstanceId, selector: &Selector) -> Vec<InstanceId> {
         let rules = &selector.rules;
         let most = match rules.limit {
             Limit::Most(most) => most,
@@ -75,30 +58,20 @@ impl BattleController {
                 && (!rules.ground_only || self.on_ground(target))
                 && self.reaches(id, &selector.reach, target)
         });
-        let keyed = found.filter_map(|target| {
-            let prior = self.prior(target, rules.order);
-            Some((prior, self.weight(target, rules.order)?, target))
-        });
-        let gap = rules.order.gap();
-        let mut found: Vec<_> = keyed.collect();
-        found.sort_by(|a, b| {
-            let prior = a.0.cmp(&b.0);
-            let weight = prior.then_with(|| compare(a.1, b.1, gap));
-            // 27C49B0.
-            weight.then_with(|| self.instance_uid(a.2).cmp(&self.instance_uid(b.2)))
-        });
+        let mut found: Vec<_> = found.collect();
+        self.rank(&mut found, rules.sort, id, 128);
         if let Some(first) = &rules.first {
             // 2B1956C-F0 swaps those that pass forward, which mixes up the others.
             let mut passed = 0;
             for index in 0..found.len() {
-                if self.passes(found[index].2, first) {
+                if self.passes(found[index], first) {
                     found.swap(passed, index);
                     passed += 1;
                 }
             }
         }
         let free = most - targets.len();
-        targets.extend(found.into_iter().map(|(.., target)| target).take(free));
+        targets.extend(found.into_iter().take(free));
         targets
     }
     /// isStillMotionTargetFreeWithImmuneFlag 27B55F0 for a source that `walks`. An operator compares its block
@@ -126,40 +99,15 @@ impl BattleController {
             Preference::Tagged(tag) => self.enemy(id).tags.iter().any(|own| **own == **tag),
         }
     }
-    /// The `priorWeight` of a filter, which decides before its weight and without steps
-    /// (85EDA84-AC).
-    fn prior(&self, id: InstanceId, order: Order) -> Fp {
-        match order {
-            Order::FlyerThenHatred => Fp::from(i32::from(self.on_ground(id))),
-            Order::DefenceThenHatred => -self.unit(id).get(Attribute::Def),
-            Order::MassThenHatred => -Fp::from(self.unit(id).mass_level()),
-            Order::Hatred | Order::LowestHpRatio | Order::Oldest => Fp::from(0),
+    /// Entity.hatred: that of an enemy is computed anew (2B7A124), an operator's was with its last change
+    /// (2B5AC0C).
+    pub(crate) fn hatred(&self, id: InstanceId) -> Fp {
+        if self.is_enemy(id) {
+            let game = self.game().expect("units exist only in a game");
+            self.enemy(id).hatred(game.stage())
+        } else {
+            self.character(id).hatred()
         }
-    }
-    /// `None` for a unit that the order leaves out.
-    fn weight(&self, id: InstanceId, order: Order) -> Option<Fp> {
-        Some(match order {
-            Order::Hatred
-            | Order::FlyerThenHatred
-            | Order::DefenceThenHatred
-            | Order::MassThenHatred => {
-                // 2B04AC4-AE8.
-                if self.is_enemy(id) {
-                    let game = self.game().expect("units exist only in a game");
-                    -self.enemy(id).hatred(game.stage())
-                } else {
-                    -self.character(id).hatred()
-                }
-            }
-            // 2B03E78, 27B2FE4.
-            Order::LowestHpRatio => {
-                let unit = self.unit(id);
-                let full = Fp::from(1);
-                let ratio = (unit.hp / unit.max_hp()).clamp(Fp::from(0), full);
-                return ratio.below(full).then_some(ratio);
-            }
-            Order::Oldest => Fp::from(0),
-        })
     }
     pub(super) fn reaches(&self, id: InstanceId, reach: &Reach, target: InstanceId) -> bool {
         let [x, y, _] = self.root_position(id);
@@ -186,36 +134,5 @@ impl BattleController {
                 })
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn weights_compare_in_steps_that_depend_on_their_size() {
-        use Ordering::{Equal, Greater, Less};
-        let gap = Order::Hatred.gap();
-        let taunt = Fp::from(100_000_000);
-        for (a, b, plain, taunted) in [
-            // Both 20 steps.
-            (2.08, 2.01, Equal, Equal),
-            (2.12, 2.01, Greater, Greater),
-            // The step is a little more than a tenth, so 2 is 19 steps; as a large weight it is two
-            // units and none.
-            (2.0, 1.95, Equal, Greater),
-        ] {
-            let (a, b) = (Fp::from_float(a), Fp::from_float(b));
-            assert_eq!(compare(a, b, gap), plain, "{a:?} {b:?}");
-            assert_eq!(compare(a - taunt, b - taunt, gap), taunted, "{a:?} {b:?}");
-        }
-        // Next to a weight that is not large, or that is exactly at the limit, nothing is a step.
-        let limit = Fp::from(1_000_000);
-        let half = Fp::from_float(0.05);
-        assert_eq!(compare(limit + half, limit - half, gap), Greater);
-        assert_eq!(compare(limit, limit - half, gap), Greater);
-        assert_eq!(compare(-taunt, half, gap), Less);
-        assert_eq!(compare(limit, limit - Fp::from_raw(42_949), gap), Equal);
     }
 }

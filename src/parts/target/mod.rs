@@ -2,6 +2,8 @@
 use crate::entity::Reach;
 use serde_json::Value;
 
+pub(super) mod sort;
+
 /// The range `id` of the table `ranges`, if it has one with grids.
 pub(crate) fn tiles(ranges: &Value, id: &str) -> Option<Reach> {
     let grids = ranges[id]["grids"].as_array();

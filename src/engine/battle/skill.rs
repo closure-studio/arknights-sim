@@ -116,7 +116,8 @@ impl BattleController {
         {
             return;
         }
-        let found = self.select(id, &self.unit(id).triggers[trigger.0].selector);
+        let selector = self.unit(id).triggers[trigger.0].selector.clone();
+        let found = self.select(id, &selector);
         // A replacement that waits for its attack is not paid for again (2A7014C).
         let waits = self.unit(id).replacement.is_some();
         if !found.is_empty() && !waits && self.skill_available(id) {
@@ -149,7 +150,8 @@ impl BattleController {
             // Search(true) 2B47030 asks the ticker for its next period, which that refuses while it
             // is not ready (29CD694).
             self.unit_mut(id).triggers[trigger.0].ticker.due(frame);
-            let found = self.select(id, &self.unit(id).triggers[trigger.0].selector);
+            let selector = self.unit(id).triggers[trigger.0].selector.clone();
+            let found = self.select(id, &selector);
             if found.is_empty() {
                 return (ability, targets);
             }

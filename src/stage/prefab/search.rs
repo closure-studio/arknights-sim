@@ -1,8 +1,9 @@
 use super::combat::{Class, awakes};
 use super::common::short;
 use super::*;
-use crate::entity::{Limit, Order, Preference, Rules, TargetSide};
+use crate::entity::{Limit, Preference, Rules, TargetSide};
 use crate::math::EPS;
+use crate::parts::sorts;
 use crate::read::Rule::Targets;
 
 const ADVANCED: &str = "Torappu.Battle.AdvancedSelector";
@@ -64,23 +65,16 @@ pub(super) fn rules(
     })?;
     awakes(f, h, selector.owner);
     let d = &selector.data;
-    let (side, target_side, order) = if matches!(class, Class::RangedHeal | Class::Heal) {
-        d.flags(f, Targets, &[("_postFilter", 3)]);
-        (TargetSide::Same, 1, Ok(Order::LowestHpRatio))
-    } else {
-        let filter = d.value("_postFilter").and_then(Value::as_i64);
-        let order = match filter {
-            Some(0) if character => Ok(Order::Oldest),
-            Some(6) if character => Ok(Order::FlyerThenHatred),
-            Some(8) if character => Ok(Order::DefenceThenHatred),
-            Some(27) if character => Ok(Order::MassThenHatred),
-            Some(4) => Ok(Order::Hatred),
-            _ => {
-                let rule = "require hatred (4), or on an operator the oldest (0), flyers (6), DEF (8) or mass (27) first";
-                Err(f.reject("_postFilter", Targets(rule)))
-            }
-        };
-        (TargetSide::Opposite, 2, order)
+    let heals = matches!(class, Class::RangedHeal | Class::Heal);
+    let sort = d.value("_postFilter").and_then(Value::as_i64);
+    let sort = sort.and_then(sorts).ok_or_else(|| {
+        let rule =
+            "require another kind of sort: only 0, 2, 3, 4, 6, 8, 11, 14 and 27 come before P6";
+        f.reject("_postFilter", Targets(rule))
+    });
+    let (side, target_side) = match heals {
+        true => (TargetSide::Same, 1),
+        false => (TargetSide::Opposite, 2),
     };
     let flags = &[
         ("_targetSide", target_side),
@@ -172,7 +166,7 @@ pub(super) fn rules(
         side,
         ground_only: motion.is_some_and(|m| *m == 1),
         first: first?,
-        order: order?,
+        sort: sort?,
         limit: limit?,
     })
 }

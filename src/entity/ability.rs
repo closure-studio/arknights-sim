@@ -1,6 +1,6 @@
 use super::{AbilityBuff, BattleSide, Muzzle};
 use crate::engine::{
-    BuffId, CoroutineId, FIXED_DELTA_TIME_FP, Fp, FrameTicker, ObjectPtr, PeriodicTimer,
+    BuffId, CoroutineId, FIXED_DELTA_TIME_FP, Fp, FrameTicker, ObjectPtr, PeriodicTimer, Sort,
 };
 use crate::math::round_int;
 use std::sync::Arc;
@@ -479,33 +479,6 @@ impl TargetSide {
         }
     }
 }
-/// `_postFilter`: which target comes first.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Order {
-    /// The highest hatred.
-    Hatred,
-    /// The highest hatred of the flyers, or without one that of the others (2B05058).
-    FlyerThenHatred,
-    /// The highest defence, then the highest hatred (2B04DF8).
-    DefenceThenHatred,
-    /// The highest mass level, then the highest hatred (2B08048).
-    MassThenHatred,
-    /// The lowest share of its HP, and no one at full HP.
-    LowestHpRatio,
-    /// DEFAULT: the one that was made first (2B03E4C), which is the order of the UIDs.
-    Oldest,
-}
-impl Order {
-    /// Weights in one step of this count as equal (FilterUtil 2B020F0-219C).
-    pub fn gap(self) -> Fp {
-        match self {
-            Self::Hatred | Self::FlyerThenHatred => Fp::from_float(0.1),
-            Self::DefenceThenHatred | Self::MassThenHatred | Self::LowestHpRatio | Self::Oldest => {
-                Fp::EN3
-            }
-        }
-    }
-}
 /// `_secondaryFilter` of SecondaryFilterAdvancedSelector: whoever passes it comes before the others,
 /// whatever the order (2B19B58).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -535,7 +508,8 @@ pub(crate) struct Rules {
     /// `_targetMotion` 1.
     pub ground_only: bool,
     pub first: Option<Preference>,
-    pub order: Order,
+    /// `_postFilter`: which target comes first.
+    pub sort: &'static Sort,
     pub limit: Limit,
 }
 /// Where a target may stand; its body must overlap this.
