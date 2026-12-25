@@ -1643,7 +1643,7 @@ fn a_refund_finishes_the_ended_buffs_of_the_operator_before_the_cost_changes() {
     run.initial = run.cap - 10;
     run.period = Fp::from(1000);
     run.operations.push(crate::stage::squad::Request {
-        stamp: Fp::from(2),
+        stamp: 2.,
         index: 0,
         command: crate::stage::squad::Command::Withdraw,
     });

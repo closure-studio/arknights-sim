@@ -1,5 +1,5 @@
 use super::action::{Attempt, HpChange, Operand};
-use super::{BattleController, Reason};
+use super::{BattleController, HALF_FIXED_DELTA_TIME_FP, Reason};
 use crate::engine::{
     EnemyState, Flag, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
     wait_while_for_fixed_seconds_fp,
@@ -31,11 +31,10 @@ pub(super) enum Aim {
 }
 
 impl BattleController {
-    pub(in crate::engine) fn tick_character(&mut self, id: InstanceId) {
+    pub(in crate::engine) fn tick_character(&mut self, id: InstanceId, dt: Fp) {
         if self.unit(id).hp == Fp::from(0) {
             return;
         }
-        let dt = self.delta_play_time_fp();
         let (c, mut tweens) = self.character_and_tweens(id);
         let change = c.tick(dt, &mut tweens);
         if let Some(change) = change {
@@ -55,7 +54,7 @@ impl BattleController {
         } else if c.acts() {
             self.act(id, false);
         }
-        self.tick_entity(id);
+        self.tick_entity(id, dt);
         // 2B68C7C.
         if !self.valid_target(id) {
             return;
@@ -70,13 +69,13 @@ impl BattleController {
         }
         self.tick_skill(id);
     }
-    pub(in crate::engine) fn tick_enemy(&mut self, id: InstanceId) {
+    pub(in crate::engine) fn tick_enemy(&mut self, id: InstanceId, dt: Fp) {
         let uid = self.instance_uid(id);
         let e = self.enemy(id);
         let searches = e.state() == Some(EnemyState::Move) && e.blocker.is_none();
         let attack = searches.then(|| self.find_attack(id)).flatten();
         let attack = attack.filter(|(_, targets)| !targets.is_empty());
-        let (now, dt) = (self.fixed_play_time(), self.delta_play_time_fp());
+        let now = self.fixed_play_time();
         let (stage, enemy, mut tweens) = self.stage_and_enemy(id);
         let beside = enemy.beside_highland(&stage.map);
         let transition = enemy.tick_state(stage, (now, dt), attack.is_some(), &mut tweens);
@@ -100,7 +99,7 @@ impl BattleController {
             let entered = transition.map(|(_, to)| to) == Some(EnemyState::Combat as i32);
             self.act(id, entered);
         }
-        self.tick_entity(id);
+        self.tick_entity(id, dt);
         // 2B8D5D8.
         if self.valid_target(id) {
             if self.enemy(id).block_free() {
@@ -129,14 +128,14 @@ impl BattleController {
     /// What Entity.OnTick does after the state (27C3600-3738): the buffs count down and finish,
     /// then the HP and the SP of a unit that is still alive recover and its attached abilities and that
     /// of its skill count down, once each. The timer of any other one stands still.
-    fn tick_entity(&mut self, id: InstanceId) {
-        self.tick_buffs(id);
+    fn tick_entity(&mut self, id: InstanceId, dt: Fp) {
+        self.tick_buffs(id, dt);
         // 2759FF0.
         self.finish_buffs(id);
         if !self.valid_target(id) {
             return;
         }
-        let (frame, dt) = (self.fixed_frame_cnt(), self.delta_play_time_fp());
+        let frame = self.fixed_frame_cnt();
         let unit = self.unit_mut(id);
         let before = unit.hp;
         unit.recover(dt);
@@ -666,13 +665,13 @@ impl BattleController {
             .raw_value();
         // OnAbilityFinish 2768A28, called by the first of the OnCastEnd overrides (2693114).
         self.finish_buffs(id);
-        let half_frame = Fp::from_raw(self.delta_play_time_fp().raw_value() / 2);
         let unit = self.unit_mut(id);
         let stunned = unit.stunned();
         let a = &mut unit.abilities[ability.0];
         // EasyToStartAbility 306E2D8: HALF_FRAME, IsInHalfFrame 99EA408, applies only to a cast as
         // long as the current period.
-        if duration.near(a.cooldown.period) && a.cooldown.remaining.below(half_frame) {
+        if duration.near(a.cooldown.period) && a.cooldown.remaining.below(HALF_FIXED_DELTA_TIME_FP)
+        {
             a.cooldown.make_ready();
         }
         // A stunned unit does not play it (get_canUseAbility 27B12D8).

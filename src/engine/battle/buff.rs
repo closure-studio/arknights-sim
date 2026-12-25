@@ -427,7 +427,7 @@ impl BattleController {
             let hp = self.unit_mut(id).update(slot);
             if slot == Panel::TAUNT && !self.is_enemy(id) {
                 // Whatever the new level is (2B6A628, 2B6A6BC).
-                let count = self.running_game().player.built;
+                let count = self.build_count;
                 let character = self.character_mut(id);
                 character.built_hatred = Character::built_hatred(count, character.built_at);
             }
@@ -519,8 +519,7 @@ impl BattleController {
     /// The first pass of BuffContainer.Tick 2759B6C, in order of addition. One that is over ends at
     /// once (2744640, 274199C), before the next one counts down. The pass walks a copy of the list
     /// (8C9C588-61C), because the end of one can take others off it, all of them if the unit dies.
-    pub(super) fn tick_buffs(&mut self, id: InstanceId) {
-        let dt = self.delta_play_time_fp();
+    pub(super) fn tick_buffs(&mut self, id: InstanceId, dt: Fp) {
         // No unit has another resistance than this one, which its range keeps from zero (2744980).
         let share = Fp::from_raw(self.unit(id).panel.0[Panel::ONE_MINUS_STATUS_RESISTANCE]);
         self.unit_mut(id).buffs.walk();

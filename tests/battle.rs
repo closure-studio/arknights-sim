@@ -1,4 +1,7 @@
-use arknights_sim::engine::{BattleController, Fp, Phase, TickEvent};
+use arknights_sim::engine::{
+    BattleController, Fp, GameMode, LegacyRandom, Phase, TickEvent, Tween, UserTime,
+};
+use std::sync::{Arc, Mutex};
 
 const STEP_RAW: i64 = 143_165_440;
 const STEP_BITS: u32 = 0x3D08_8880;
@@ -204,4 +207,82 @@ fn interleaved_battles_keep_their_own_clocks_and_stream_positions() {
     assert_eq!(b.fixed_frame_cnt(), 2);
     assert_eq!(b.random_imp().next(), SECOND);
     assert_eq!(b.random_trivial().next(), SECOND);
+}
+
+#[test]
+fn a_change_of_the_step_comes_with_the_next_frame_but_counts_for_a_new_wait() {
+    let mut controller = BattleController::new(0);
+    let step = controller.delta_play_time_fp();
+    let steps = |count| step * Fp::from(count);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let tween = Tween::new(Fp::from(0), steps(9), steps(9), move |_, value| {
+        log.lock().unwrap().push(value);
+    });
+    controller.start_tween(tween);
+    let resumed = Arc::new(Mutex::new(0));
+    let log = resumed.clone();
+    controller.on_tick(|battle, event| {
+        if event == TickEvent::Phase(Phase::BattleSystems) {
+            battle.change_delta_play_time(steps(2));
+            let log = log.clone();
+            let callback =
+                move |b: &mut BattleController| *log.lock().unwrap() = b.fixed_frame_cnt();
+            // 7.5 of the new steps, of which the even number is 8.
+            battle.invoke_async_fixed_seconds(None, callback, 0.5);
+        }
+    });
+    assert_eq!(controller.fixed_play_time(), steps(1));
+    controller.on_tick(|_, _| {});
+    assert_eq!(controller.fixed_play_time(), steps(3));
+    controller.on_tick(|battle, event| {
+        if event == TickEvent::Phase(Phase::Clock) {
+            battle.restore_delta_play_time();
+        }
+    });
+    assert_eq!(controller.fixed_play_time(), steps(5));
+    controller.on_tick(|_, _| {});
+    assert_eq!(controller.fixed_play_time(), steps(6));
+    // Its values, in whole steps.
+    let whole = |value: &Fp| (value.as_float() / step.as_float()).round() as i32;
+    let values: Vec<_> = seen.lock().unwrap().iter().map(whole).collect();
+    assert_eq!(values, [0, 1, 3, 5, 6]);
+    for _ in 4..10 {
+        controller.on_tick(|_, _| {});
+    }
+    assert_eq!(*resumed.lock().unwrap(), 8);
+}
+
+/// Starts with another seed, takes the stream of the battle away and ignores two frames.
+struct Mode;
+impl GameMode for Mode {
+    fn init(&self, random_seed: &mut i32) {
+        assert_eq!(*random_seed, 5);
+        *random_seed = 1;
+    }
+    fn on_important_random_reset(&self, seed: i32, random: &mut LegacyRandom) {
+        assert_eq!(seed, 1);
+        *random = LegacyRandom::new(0);
+    }
+    fn ignore_fixed_play_time_statistics(&self, battle: &BattleController) -> bool {
+        matches!(battle.fixed_frame_cnt(), 2 | 3)
+    }
+}
+
+#[test]
+fn a_game_mode_decides_the_streams_and_which_time_counts_for_the_player() {
+    let mut controller = BattleController::with_game_mode(Arc::new(Mode), 5, 0);
+    assert_eq!(controller.random_imp().next(), FIRST);
+    assert_eq!(
+        controller.random_trivial().next(),
+        LegacyRandom::new(1).next()
+    );
+    let mut times = Vec::new();
+    for _ in 0..4 {
+        controller.on_tick(|_, _| {});
+        times.push(controller.user_fixed_play_time());
+    }
+    let steps = |count| UserTime(controller.delta_play_time_fp() * Fp::from(count));
+    assert_eq!(times, [1, 1, 1, 2].map(steps));
+    assert_eq!(controller.fixed_play_time().raw_value(), 4 * STEP_RAW);
 }

@@ -8,7 +8,10 @@ use super::coroutine::CoroutineSimulator;
 use super::event::FixedEvents;
 use super::object::ObjectManager;
 use super::random::{Dice, PrdCounter, PrdKey};
-use super::{CoroutineHost, Fp, InstanceId, LegacyRandom, Phase, PlayerSide, Tweens};
+use super::{
+    CoroutineHost, DefaultGameMode, Fp, GameMode, InstanceId, LegacyRandom, Phase, PlayerSide,
+    Tweens,
+};
 
 #[cfg(test)]
 pub(super) mod ability_tests;
@@ -18,6 +21,8 @@ mod block;
 mod buff;
 #[cfg(test)]
 mod buff_tests;
+#[cfg(test)]
+mod frame_tests;
 #[cfg(test)]
 mod heal_tests;
 mod lifecycle;
@@ -52,6 +57,23 @@ pub(crate) use push::{FORCES, ZERO_INDEX};
 
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.
 pub(crate) const FIXED_DELTA_TIME_FP: Fp = Fp::from_float(f32::from_bits(0x3D08_8880));
+/// GlobalConsts.HALF_FIXED_DELTA_TIME (0x99DD3A8–0x99DD3CC), which no game mode changes.
+const HALF_FIXED_DELTA_TIME_FP: Fp = Fp::from_raw(FIXED_DELTA_TIME_FP.raw_value() / 2);
+
+/// BattleController.get_userFixedPlayTime (RVA 0x26C88F8): the battle time without what the game mode
+/// ignored. It is not comparable with the battle time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct UserTime(pub Fp);
+
+/// CostLockReason (cs 269688). The lock takes the values themselves as bits, so [`Self::SandboxV3WaitBase`]
+/// has those of both before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CostLockReason {
+    DialogShow = 1,
+    AutochessRest = 2,
+    SandboxV3WaitBase = 3,
+    VaseMode = 4,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameResult {
@@ -72,6 +94,10 @@ pub struct SchedulerCounts {
 pub struct Game {
     run: Arc<Run>,
     player: player::Player,
+    /// BattleCostManager.m_costLockReason, one for all players.
+    cost_lock: i32,
+    /// ReplayController.Options.retryFailedLogs.
+    retry_failed_logs: bool,
     life_point: i32,
     result: Option<GameResult>,
     map_random: LegacyRandom,
@@ -118,13 +144,17 @@ impl Game {
 /// BattleController owns the simulation state for one battle and advances it in OnTick (RVA 0x26D921C).
 #[derive(Clone)]
 pub struct BattleController {
+    mode: Arc<dyn GameMode>,
     game: Option<Game>,
     records: Option<Vec<Record>>,
     pub(super) phase: Option<Phase>,
     fixed_frame_cnt: u32,
     fixed_play_time: Fp,
     fixed_play_time_float: f32,
+    ignored_play_time: Fp,
     delta_play_time_fp: Fp,
+    /// BattleController.s_buildCountInOneFrame.
+    build_count: i32,
     random_imp: LegacyRandom,
     random_trivial: LegacyRandom,
     prd_counter: PrdCounter,
@@ -145,15 +175,30 @@ impl BattleController {
 
     /// BObject.OnAllocate (RVA 0x273C1C8) continues from the last assigned UID.
     pub fn with_global_counter(random_seed: i32, global_counter: u32) -> Self {
+        Self::with_game_mode(Arc::new(DefaultGameMode), random_seed, global_counter)
+    }
+
+    /// Creates the battle as `mode` has it.
+    pub fn with_game_mode(
+        mode: Arc<dyn GameMode>,
+        mut random_seed: i32,
+        global_counter: u32,
+    ) -> Self {
+        mode.init(&mut random_seed);
+        let mut random_imp = LegacyRandom::new(random_seed);
+        mode.on_important_random_reset(random_seed, &mut random_imp);
         Self {
+            mode,
             game: None,
             records: None,
             phase: None,
             fixed_frame_cnt: 0,
             fixed_play_time: Fp::from(0),
             fixed_play_time_float: 0.0,
+            ignored_play_time: Fp::from(0),
             delta_play_time_fp: FIXED_DELTA_TIME_FP,
-            random_imp: LegacyRandom::new(random_seed),
+            build_count: 0,
+            random_imp,
             random_trivial: LegacyRandom::new(random_seed),
             prd_counter: PrdCounter::default(),
             object_manager: ObjectManager::new(global_counter),
@@ -185,17 +230,29 @@ impl BattleController {
         }
     }
 
+    /// Starts `run` with the operations and options of an automatic replay, which tries an operation
+    /// that failed again in each later frame (Options.DEFAULT, 0x26D2C88).
     pub fn start_game(&mut self, run: Arc<Run>) {
+        self.start_replay(run, true);
+    }
+
+    /// Starts `run`. Without `retry_failed_logs` an operation that fails is gone.
+    pub fn start_replay(&mut self, run: Arc<Run>, retry_failed_logs: bool) {
         assert!(self.game.is_none(), "start_game called twice");
         assert_eq!(self.fixed_frame_cnt, 0, "start_game called after a tick");
         let scheduler_host = self.create_coroutine_host(true);
         let stage = &run.stage;
+        let mut map_random = LegacyRandom::new(stage.random_seed);
+        self.mode
+            .on_map_random_reset(stage.random_seed, &mut map_random);
         self.game = Some(Game {
             life_point: stage.max_life_point,
-            map_random: LegacyRandom::new(stage.random_seed),
+            map_random,
             // One temporary per template has already been recycled during loading.
             recycled: vec![1; stage.enemies.len()],
             player: player::Player::new(&run),
+            cost_lock: 0,
+            retry_failed_logs,
             run,
             result: None,
             scheduler: scheduler::Scheduler::default(),
@@ -338,6 +395,36 @@ impl BattleController {
         self.fixed_play_time_float
     }
 
+    pub fn user_fixed_play_time(&self) -> UserTime {
+        UserTime(self.fixed_play_time - self.ignored_play_time)
+    }
+
+    /// Sets the step (ReqChangeDeltaTimeFPInStepMode, RVA 0x26E4620), as a game mode may do. The frame that runs keeps its own, except
+    /// that a wait which begins from here on counts with the new one (0x26F98F8, 0x26FA2C0).
+    pub fn change_delta_play_time(&mut self, step: Fp) {
+        self.delta_play_time_fp = step;
+    }
+
+    /// Takes the first step back (RestoreDeltaTimeScale, RVA 0x26E4560).
+    pub fn restore_delta_play_time(&mut self) {
+        self.delta_play_time_fp = FIXED_DELTA_TIME_FP;
+    }
+
+    /// BattleCostManager.LockCostIncreasement (RVA 0x2733448): the cost does not recover while any bit
+    /// is left. A reason that locks twice is unlocked by one call.
+    ///
+    /// # Panics
+    ///
+    /// Panics before [`Self::start_game`].
+    pub fn lock_cost_increasement(&mut self, lock: bool, reason: CostLockReason) {
+        let bits = &mut self.running_game().cost_lock;
+        if lock {
+            *bits |= reason as i32;
+        } else {
+            *bits &= !(reason as i32);
+        }
+    }
+
     /// BattleController.get_deltaPlayTimeFP (RVA 0x26CF6E4).
     pub fn delta_play_time_fp(&self) -> Fp {
         self.delta_play_time_fp
@@ -388,12 +475,16 @@ impl BattleController {
         &mut self.random_trivial
     }
 
-    /// BattleController.OnTick clock update (RVAs 0x26D9368–0x26D93D0).
-    pub(super) fn advance_clock(&mut self) {
+    /// The head of BattleController.OnTick (RVAs 0x26D9368–0x26D9454). Returns the step of the frame.
+    pub(super) fn advance_clock(&mut self) -> Fp {
+        let dt = self.delta_play_time_fp;
         self.fixed_frame_cnt = self.fixed_frame_cnt.wrapping_add(1);
-        let delta_fp = self.delta_play_time_fp();
-        let delta_float = self.delta_play_time();
-        self.fixed_play_time = self.fixed_play_time + delta_fp;
-        self.fixed_play_time_float += delta_float;
+        self.build_count = 0;
+        self.fixed_play_time = self.fixed_play_time + dt;
+        self.fixed_play_time_float += dt.as_float();
+        if self.mode.ignore_fixed_play_time_statistics(self) {
+            self.ignored_play_time = self.ignored_play_time + dt;
+        }
+        dt
     }
 }

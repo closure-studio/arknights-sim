@@ -183,9 +183,8 @@ impl BattleController {
             });
         }
     }
-    pub(super) fn fly(&mut self, id: InstanceId, mut p: Projectile) {
+    pub(super) fn fly(&mut self, id: InstanceId, mut p: Projectile, dt: Fp) {
         let uid = self.instance_uid(id);
-        let dt = self.delta_play_time_fp();
         p.time = p.time + dt;
         let time = p.time.raw_value();
         let target = p.target.lock(self);

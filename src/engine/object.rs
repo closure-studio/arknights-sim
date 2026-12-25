@@ -1,7 +1,7 @@
 use std::num::NonZeroU32;
 mod projectile;
 
-use super::{BattleController, Enemy, Game, UnitTweens};
+use super::{BattleController, Enemy, Fp, Game, UnitTweens};
 use crate::entity::{BattleSide, Character, Unit};
 use crate::stage::Stage;
 use crate::stage::map::TileMap;
@@ -409,14 +409,13 @@ impl BattleController {
             index += 1;
         }
     }
-    pub(super) fn late_tick(&mut self, id: InstanceId) {
+    pub(super) fn late_tick(&mut self, id: InstanceId, dt: f32) {
         if matches!(
             self.object_manager.instances[id.0].payload,
             Payload::Plain(_) | Payload::Projectile(_)
         ) {
             return;
         }
-        let dt = self.delta_play_time();
         let unit = self.unit_mut(id);
         if !unit.playing.as_mut().is_some_and(|clip| clip.step(dt)) {
             return;
@@ -431,12 +430,12 @@ impl BattleController {
             }
         }
     }
-    pub(super) fn tick_payload(&mut self, id: InstanceId) {
+    pub(super) fn tick_payload(&mut self, id: InstanceId, dt: Fp) {
         match &self.object_manager.instances[id.0].payload {
             Payload::Plain(_) => (),
-            Payload::Projectile(p) => self.fly(id, p.clone()),
-            Payload::Character(_) => self.tick_character(id),
-            Payload::Enemy(_) => self.tick_enemy(id),
+            Payload::Projectile(p) => self.fly(id, p.clone(), dt),
+            Payload::Character(_) => self.tick_character(id, dt),
+            Payload::Enemy(_) => self.tick_enemy(id, dt),
         }
     }
 

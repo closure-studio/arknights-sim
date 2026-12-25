@@ -3,6 +3,7 @@ mod coroutine;
 mod event;
 mod fixed;
 mod frame;
+mod game_mode;
 mod object;
 mod random;
 mod timer;
@@ -10,7 +11,10 @@ mod tween;
 
 pub use crate::entity::{Attribute, Buff, Enemy, EnemyState, Flag, Modifier, Operation, Panel};
 pub use crate::math::round4;
-pub use battle::{BattleController, BuffError, BuffId, Game, GameResult, SchedulerCounts};
+pub use battle::{
+    BattleController, BuffError, BuffId, CostLockReason, Game, GameResult, SchedulerCounts,
+    UserTime,
+};
 pub(crate) use battle::{
     FIXED_DELTA_TIME_FP, FORCES as PUSH_FORCES, ZERO_INDEX as PUSH_ZERO_INDEX,
 };
@@ -21,6 +25,7 @@ pub use coroutine::{
 };
 pub use fixed::Fp;
 pub use frame::{Phase, TickEvent};
+pub use game_mode::{DefaultGameMode, GameMode};
 pub use object::{InstanceId, ObjectPtr, PlayerSide};
 pub use random::{Dice, LegacyRandom, PrdCounter, PrdKey};
 pub(crate) use timer::{FrameTicker, PeriodicTicker, PeriodicTimer, PrecisePeriodicTimer};

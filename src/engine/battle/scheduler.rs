@@ -63,15 +63,16 @@ pub(super) fn do_schedule() -> Routine {
         }
         State::Wave(_) => {
             state = State::FinalPoll;
-            // DefaultGameMode.FinalSchedule completes on first touch, deferring its parent.
-            Step::Child(Routine::new(|_| Step::Done))
+            // That of the default mode completes on first touch, deferring its parent.
+            Step::Child(battle.mode.final_schedule())
         }
         State::FinalPoll => {
             state = State::Finish;
-            // The default game mode hook returns false and no blockers are registered.
+            // No blockers are registered.
             // SB8: an already empty final list wins at the first poll, two resumes after post-delay.
             Step::Child(wait_while_fixed(|battle| {
                 !battle.running_game().scheduler.final_enemies.is_empty()
+                    || battle.mode.game_not_finish_condition(battle)
             }))
         }
         State::Finish => {

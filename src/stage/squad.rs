@@ -14,6 +14,7 @@ use crate::engine::{Fp, Panel};
 use crate::entity::{
     AbilityGroup, AbilityId, Attack, Buff, Casting, Combat, Grouping, Lists, Reach, Selector, Skill,
 };
+use crate::sort::legacy_sort;
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
@@ -113,7 +114,7 @@ pub(crate) enum Command {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Request {
-    pub stamp: Fp,
+    pub stamp: f32,
     pub index: usize,
     pub command: Command,
 }
@@ -418,19 +419,17 @@ fn request(
     stage: &Stage,
     map: &Value,
     file: &Path,
-    previous: Fp,
 ) -> Result<Request> {
     let index = squad
         .iter()
         .position(|o| o.member.card == op.card)
         .ok_or_else(|| unsupported(file, "operation.card", "require a squad card"))?;
-    let seconds = f32::from_bits(op.stamp);
-    let stamp = Fp::from_float(seconds);
-    if !(0.0..2147483648.).contains(&seconds) || stamp <= previous {
+    let stamp = f32::from_bits(op.stamp);
+    if !(0.0..2147483648.).contains(&stamp) {
         return Err(unsupported(
             file,
             "operation.stamp",
-            "require strictly increasing positive FP-representable f32 times",
+            "require nonnegative FP-representable f32 times",
         ));
     }
 
@@ -611,14 +610,15 @@ impl Run {
                 })
             })
             .collect::<Result<_>>()?;
-        let mut operations = Vec::new();
-        let mut previous = Fp::from(0);
         let map = &value["mapData"];
-        for op in &input.operations {
-            let req = request(op, &squad, &stage, map, &file, previous)?;
-            previous = req.stamp;
-            operations.push(req);
-        }
+        let request = |op| request(op, &squad, &stage, map, &file);
+        let operations = input.operations.iter().map(request);
+        let mut operations = operations.collect::<Result<Vec<_>>>()?;
+        // ReplayController..ctor 270B604, by the time alone (27D723C).
+        legacy_sort(&mut operations, |a, b| {
+            let order = a.stamp.partial_cmp(&b.stamp);
+            order.expect("a request has a finite time")
+        });
         if squad
             .iter()
             .any(|o| !input.operations.iter().any(|r| r.card == o.member.card))
