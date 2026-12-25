@@ -1,7 +1,7 @@
 {
 "format":"arknights-sim-prefab-data 1",
 "resource":"26-12-16-16-43-14-34448931",
-"source":{"battle_equip_table.json":"8234235bc8d3b603e2b385960fe4f2e134dfb1a74aa8365f6e0d51467a8ed2c9","bundles.txt":"35f64e81967d0923f9c2dbc29d7914af89394f537515b1e8e80b1fe191575988","character_table.json":"b69abc286d207b5c66afbb8f736cd7b90b283efca36fc9f59abcb44560e28773","enemies.txt":"e8192e586d6ffb8228e09a9dbdd98ae399d4889c0ec32e91c8c3dc2d32d10b40","enemy_database.json":"bd6f6c1c6dceb4601a3d1e8c4596af4cde4d2f4b46d2c4353e1f7623208e6e50","operators.txt":"0540453f45ed28f6b4127bdeac61406ca8400ef050402af21c6e90f311e3ea73","requirements.lock.txt":"15a69f841a4fba21e01a41654dad9beb7d93b6e5a97c6c01419e0269af30bc88","skill_table.json":"8697371e5a75f3a961b5bc9648a4f27b1eb0381cecbd530aa5a80a5656860169","uniequip_table.json":"64228ec7f0fd0a70bc60e052f2282cd7782ce552d047f6f0ead459bf43289be9"},
+"source":{"battle_equip_table.json":"8234235bc8d3b603e2b385960fe4f2e134dfb1a74aa8365f6e0d51467a8ed2c9","bundles.txt":"14e01811a68bcef2ed632a420a6e53956629b9a7b6f69b3d62655b805a4b66be","character_table.json":"b69abc286d207b5c66afbb8f736cd7b90b283efca36fc9f59abcb44560e28773","enemies.txt":"e8192e586d6ffb8228e09a9dbdd98ae399d4889c0ec32e91c8c3dc2d32d10b40","enemy_database.json":"bd6f6c1c6dceb4601a3d1e8c4596af4cde4d2f4b46d2c4353e1f7623208e6e50","operators.txt":"0540453f45ed28f6b4127bdeac61406ca8400ef050402af21c6e90f311e3ea73","requirements.lock.txt":"15a69f841a4fba21e01a41654dad9beb7d93b6e5a97c6c01419e0269af30bc88","skill_table.json":"8697371e5a75f3a961b5bc9648a4f27b1eb0381cecbd530aa5a80a5656860169","uniequip_table.json":"64228ec7f0fd0a70bc60e052f2282cd7782ce552d047f6f0ead459bf43289be9"},
 "schema":"5f05927ec9c38a72",
 "bundles":[
 {"name":"anon/25132cec9fdaa0d9c7115e0b8dba7ce3.bin","externals":[]},
@@ -102,14 +102,11 @@
 {"name":"charpack/char_501_durin.e27064.ab","externals":["archive:/CAB-658d74aab777086fc32b93f385be999a/CAB-658d74aab777086fc32b93f385be999a","archive:/CAB-91cea44584a6ec97d898d56400e40207/CAB-91cea44584a6ec97d898d56400e40207","archive:/CAB-bb3091942f0741c935b32a0901cd5792/CAB-bb3091942f0741c935b32a0901cd5792"]},
 {"name":"charpack/char_503_rang.140436.ab","externals":["archive:/CAB-658d74aab777086fc32b93f385be999a/CAB-658d74aab777086fc32b93f385be999a","archive:/CAB-91cea44584a6ec97d898d56400e40207/CAB-91cea44584a6ec97d898d56400e40207","archive:/CAB-bb3091942f0741c935b32a0901cd5792/CAB-bb3091942f0741c935b32a0901cd5792"]},
 {"name":"refs/arts/enm_art_3.ef56cc.ab","externals":["archive:/CAB-658d74aab777086fc32b93f385be999a/CAB-658d74aab777086fc32b93f385be999a","archive:/CAB-1b70e77fd118dea4a32415ac87839ac6/CAB-1b70e77fd118dea4a32415ac87839ac6"]},
+{"name":"refs/arts/enm_art_4.06afa1.ab","externals":["archive:/CAB-658d74aab777086fc32b93f385be999a/CAB-658d74aab777086fc32b93f385be999a","archive:/CAB-1b70e77fd118dea4a32415ac87839ac6/CAB-1b70e77fd118dea4a32415ac87839ac6"]},
 {"name":"refs/arts/enm_art_base_0.d1bf1d.ab","externals":["archive:/CAB-658d74aab777086fc32b93f385be999a/CAB-658d74aab777086fc32b93f385be999a","archive:/CAB-1b70e77fd118dea4a32415ac87839ac6/CAB-1b70e77fd118dea4a32415ac87839ac6"]}
 ],
-"unread":"eebe2b4099e6ea48",
+"unread":"53387b11f0bdedb9",
 "absent":[
-{"cab":"CAB-af7831b62b401165c3d7571e706b4716","pathID":-8092024972502835509,"type":"Spine.Unity.SkeletonDataAsset","bundle":"refs/arts/enm_art_4.06afa1.ab","referencedBy":["enemy/enemy_1044_zomstr"]},
-{"cab":"CAB-af7831b62b401165c3d7571e706b4716","pathID":3405997820314705263,"type":"Spine.Unity.SkeletonDataAsset","bundle":"refs/arts/enm_art_4.06afa1.ab","referencedBy":["enemy/enemy_1043_zomsbr"]},
-{"cab":"CAB-af7831b62b401165c3d7571e706b4716","pathID":5121138654236197088,"type":"Spine.Unity.SkeletonDataAsset","bundle":"refs/arts/enm_art_4.06afa1.ab","referencedBy":["enemy/enemy_1061_zomshd"]},
-{"cab":"CAB-af7831b62b401165c3d7571e706b4716","pathID":5324220112008395432,"type":"Spine.Unity.SkeletonDataAsset","bundle":"refs/arts/enm_art_4.06afa1.ab","referencedBy":["enemy/enemy_1043_zomsbr_2"]}
 ],
 "prefabs":[
 {"kind":"bake","key":"char_120_hibisc_defaultskin","bundle":"anon/3e7b3b8872026005a374600d24e42cee.bin","fnv1a64":"0fa6d503a9ccf9cb"},
@@ -2555,6 +2552,10 @@
 {"kind":"spine","key":"CAB-8b93869a3971435c6a8f9b65da7f4b9f_4679013536581535035","bundle":"chararts/char_402_tuye.ab","fnv1a64":"50c9c6ffc5ae3c7f"},
 {"kind":"spine","key":"CAB-8cd74237f30218145a7c0fda031736db_3890118791534363238","bundle":"chararts/char_4016_kazema.ab","fnv1a64":"a861a494d7fca082"},
 {"kind":"spine","key":"CAB-8cd74237f30218145a7c0fda031736db_4554000234683194745","bundle":"chararts/char_4016_kazema.ab","fnv1a64":"b66d9bd20b4b0a31"},
+{"kind":"spine","key":"CAB-af7831b62b401165c3d7571e706b4716_-8092024972502835509","bundle":"refs/arts/enm_art_4.06afa1.ab","fnv1a64":"68db23eb4fc1fa5e"},
+{"kind":"spine","key":"CAB-af7831b62b401165c3d7571e706b4716_3405997820314705263","bundle":"refs/arts/enm_art_4.06afa1.ab","fnv1a64":"60bbd0515daf64a0"},
+{"kind":"spine","key":"CAB-af7831b62b401165c3d7571e706b4716_5121138654236197088","bundle":"refs/arts/enm_art_4.06afa1.ab","fnv1a64":"6423259eadefcf9e"},
+{"kind":"spine","key":"CAB-af7831b62b401165c3d7571e706b4716_5324220112008395432","bundle":"refs/arts/enm_art_4.06afa1.ab","fnv1a64":"888f032417aa7020"},
 {"kind":"spine","key":"CAB-b23776054eeda8f8ca7a76e4fa0963af_-4062468021721487890","bundle":"chararts/char_120_hibisc.ab","fnv1a64":"ed2ebf5279596022"},
 {"kind":"spine","key":"CAB-b23776054eeda8f8ca7a76e4fa0963af_-5620171473399506568","bundle":"chararts/char_120_hibisc.ab","fnv1a64":"37d621f8a55cea11"},
 {"kind":"spine","key":"CAB-c1da7f6c2d11418aa22e86c075f339c5_3917466458240245057","bundle":"chararts/char_501_durin.ab","fnv1a64":"2f663b691179cfa3"},

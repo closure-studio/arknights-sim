@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1043_zomsabr_SkeletonData","pathID":3405997820314705263},
+"skeletonJSON":{"name":"enemy_1043_zomsabr.skel","pathID":-8434387981017984518},
+"hash":"7sBzMWqomp0vZ28H2R3HmDT+89A",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Run_Loop","3f4ccccd",[]]
+]
+}
