@@ -126,10 +126,6 @@ pub struct Buff {
 }
 
 impl Buff {
-    /// Native takes such a lifetime for zero (273E870).
-    pub(crate) fn is_over(&self) -> bool {
-        self.lifetime.is_some_and(|t| t < Fp::EN5)
-    }
     pub(crate) fn changes_attack_time(&self) -> bool {
         let times = [Attribute::AttackSpeed, Attribute::BaseAttackTime];
         self.modifiers.iter().any(|m| times.contains(&m.attribute))

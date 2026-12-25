@@ -37,8 +37,6 @@ impl fmt::Display for Kind {
 pub enum Rule {
     Data(&'static str),
     Scope(&'static str),
-    /// How buffs start, stack, share a key and end.
-    Buffs(&'static str),
     /// Attributes, flags and immunities.
     Attributes(&'static str),
     /// Triggers, selectors and ranges.
@@ -63,7 +61,6 @@ impl Rule {
         match self {
             Self::Data(text)
             | Self::Scope(text)
-            | Self::Buffs(text)
             | Self::Attributes(text)
             | Self::Targets(text)
             | Self::Abilities(text)

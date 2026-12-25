@@ -44,7 +44,9 @@ impl BattleController {
     /// on return, unless another buff with its key acts, for which it then waits. A cast that is running
     /// keeps its clip, its event and its end. A change of [`Attribute::MaxHp`] that leaves no HP kills
     /// `target` in this call, and the ID then names no buff. Returns `None` if `target` does not take
-    /// the buff, as the buffs that it has with this key decide.
+    /// the buff, as the buffs that it has with this key decide, or if its lifetime is zero within the
+    /// tolerance of 42950 raw (273E870), so that it is over once it has started. One below zero has no
+    /// end.
     ///
     /// Its lifetime runs in the updates of `target` in [`Phase::ObjectFixedUpdate`], after the
     /// state and before HP recovery and cooldowns: with 1 s it is there for the state polls of 31
@@ -58,7 +60,6 @@ impl BattleController {
     ///
     /// Nothing changes if
     /// - the key is not one word;
-    /// - the lifetime is below 42950 raw, which native takes for zero (273E870);
     /// - it changes the attack speed or the base attack time of a unit whose attack has an end
     ///   animation, which could then start before the event of the attack.
     ///
@@ -76,8 +77,6 @@ impl BattleController {
         let unit = self.unit(target);
         let refusal = if token(&buff.key).is_none() {
             Some(("key", "require one word without control characters"))
-        } else if buff.is_over() {
-            Some(("lifetime", "require at least 42950 raw (10 us), or none"))
         } else if buff.changes_attack_time() && unit.has_end_animation() {
             let rule = "require no AttackSpeed or BaseAttackTime on a unit with an end animation";
             Some(("modifiers", rule))

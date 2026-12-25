@@ -3,7 +3,7 @@ use crate::engine::{Blackboard, BlackboardValue, Fp};
 use crate::entity::{
     Attribute, BuffData, Change, Flag, LifeType, Limits, Operation, OverrideType, Trigger,
 };
-use crate::read::Rule::{Attributes, Buffs, Data};
+use crate::read::Rule::{self, Abilities, Attributes, Data};
 use crate::read::{Faults, Fields, Result, Unused};
 use crate::trace::token;
 
@@ -86,15 +86,15 @@ const FORMULA_ITEM: &[(&str, i32)] = &[
     ("FINAL_SCALER", 3),
 ];
 
-/// What no buff of a run can be yet.
-const OFF: [&str; 7] = [
-    "loadFromDB",
-    "isDamageMissable",
-    "isSilenceable",
-    "isFreezable",
-    "isLevitatable",
-    "isGroundBoundable",
-    "enableInitDirectionFromSource",
+/// What no buff of a run can be yet. The export of buff_table.json has numbers that no member of their
+/// enums has.
+const OFF: [(&str, Rule); 6] = [
+    ("loadFromDB", Data("require false")),
+    ("isDamageMissable", Abilities("require false")),
+    ("isSilenceable", Attributes("require false")),
+    ("isFreezable", Attributes("require false")),
+    ("isLevitatable", Attributes("require false")),
+    ("isGroundBoundable", Attributes("require false")),
 ];
 
 /// A number that the original converts to FP.
@@ -113,9 +113,9 @@ fn in_range(value: f32) -> bool {
 
 /// Reads a BuffData, whose flags and immunities must be `known` where it is.
 pub(crate) fn read(d: &mut dyn Fields, known: &[Known]) -> Result<BuffData> {
-    for name in OFF {
+    for (name, rule) in OFF {
         if let Ok(true) = d.truth(name) {
-            d.reject(name, Buffs("require false"));
+            d.reject(name, rule);
         }
     }
     let key = d.word("buffKey").and_then(|key| {
@@ -126,9 +126,9 @@ pub(crate) fn read(d: &mut dyn Fields, known: &[Known]) -> Result<BuffData> {
         let missing = || d.reject("templateKey", Data("require a key"));
         template.ok_or_else(missing).map(Some)
     });
-    let rule = Buffs("require AUTOMATIC");
+    let rule = Attributes("require AUTOMATIC");
     let resistable = d.member("statusResistable", &[("AUTOMATIC", 2)], rule);
-    let rule = Buffs("require IMMEDIATELY, LIMITED or INFINITY");
+    let rule = Data("require IMMEDIATELY, LIMITED or INFINITY");
     let life = d.member("lifeTimeType", LIFE_TYPE, rule);
     let life = life.map(|life| match life {
         0 => LifeType::Immediately,
@@ -158,7 +158,13 @@ pub(crate) fn read(d: &mut dyn Fields, known: &[Known]) -> Result<BuffData> {
     let priority_keys = d.words("priorityBBKeys");
     let event_priority = event_priority(d);
     let (durable, stunnable) = (d.truth("isDurableBuff"), d.truth("isStunnable"));
-    d.ignore(Unused::Battle, &["audioSignal", "overrideEffectKey"]);
+    // Only Entity.AddBuffEffect reads the last one (27BE854).
+    let shown = [
+        "audioSignal",
+        "overrideEffectKey",
+        "enableInitDirectionFromSource",
+    ];
+    d.ignore(Unused::Battle, &shown);
     resistable?;
     below?;
     let (flags, changes) = attributes.expect("the attributes were read");
@@ -231,7 +237,7 @@ fn event_priority(d: &mut dyn Fields) -> Result<Option<i32>> {
 
 /// Its periodic trigger. One that triggers IMMEDIATELY has none, and native reads nothing else then
 /// (273F900).
-fn trigger(d: &mut dyn Fields, rule: crate::read::Rule) -> Result<Option<Trigger>> {
+fn trigger(d: &mut dyn Fields, rule: Rule) -> Result<Option<Trigger>> {
     let life = d.member("triggerLifeType", LIFE_TYPE, rule);
     if let Ok(0) = life {
         let unread = [

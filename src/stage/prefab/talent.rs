@@ -6,7 +6,7 @@ use super::skill::{ACTIVE, EFFECTS, no_prefix};
 use super::*;
 use crate::entity::{Attribute, Flag, LifeType};
 use crate::parts::buff::{COMBO_IMMUNE, IMMUNE, gives};
-use crate::read::Rule::{Attributes, Buffs, Skills, Targets};
+use crate::read::Rule::{Abilities, Attributes, Skills, Targets};
 use std::sync::Arc;
 
 const TALENT: &str = "Torappu.Battle.Talent";
@@ -442,7 +442,7 @@ fn attached(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
 /// it changes would count.
 pub(super) fn given(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
     let data = buff_data(f, d, OWN)?;
-    let rule = Buffs("require IMMEDIATELY or INFINITY");
+    let rule = Abilities("require IMMEDIATELY or INFINITY");
     let instant = data.life == LifeType::Immediately;
     let known = instant || data.life == LifeType::Infinity;
     f.check(known, "lifeTimeType", rule);

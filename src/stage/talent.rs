@@ -294,7 +294,7 @@ impl Talents {
             let key = data.duration_key();
             if data.life == LifeType::Limited && origin.board.number(key).is_none() {
                 // The heal has it on its own board, which comes first there (268CBD8-FC, 273F790-7BC).
-                let rule = Data("require the lifetime of the buff");
+                let rule = Abilities("require the lifetime of the buff");
                 origin.reject(&format!("blackboard[{key}]"), rule);
             }
         }

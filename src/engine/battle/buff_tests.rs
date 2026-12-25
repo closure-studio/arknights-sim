@@ -507,14 +507,6 @@ fn a_refused_buff_changes_nothing() {
             buff("two words", &change),
             "buff \"two words\": key: require one word",
         ),
-        (
-            lasting(0., buff("x", &change)),
-            "buff \"x\": lifetime: require at least 42950 raw",
-        ),
-        (
-            lasting(-1., buff("x", &change)),
-            "buff \"x\": lifetime: require at least 42950 raw",
-        ),
     ] {
         let error = b.add_buff(id, None, refused).unwrap_err().to_string();
         assert!(error.starts_with(message), "{error}");
@@ -626,7 +618,7 @@ fn a_removed_buff_is_finished_by_the_next_tick_or_the_next_buff() {
     assert_eq!(cooldown(&b, id, 1), 3_092_378_544 - 2 * step);
 
     // A refused buff finishes nothing, an accepted one everything before it starts.
-    assert!(next.add_buff(id, None, lasting(0., skill())).is_err());
+    assert!(next.add_buff(id, None, buff("two words", &[])).is_err());
     assert_eq!(cooldown(&next, id, 1), 3_092_378_543);
     let second = add(&mut next, id, buff("skill", &[]));
     assert!(second != first && !next.remove_buff(first));
@@ -1061,21 +1053,26 @@ fn an_undeadable_enemy_keeps_its_place_until_the_flag_is_gone() {
 }
 
 #[test]
-fn a_lifetime_within_the_tolerance_of_zero_is_refused() {
+fn a_buff_with_a_lifetime_within_the_tolerance_of_zero_does_not_stay() {
     // Native takes a buff off before it enables it if MathUtil.IsZero accepts its lifetime
-    // (273E870-8A4, 274D72C).
+    // (273E870-8A4, 274D72C). `add_buff` refused it before.
     let (mut b, id) = hurt(&[], 10);
     let stun = |raw| Buff {
         lifetime: Some(Fp::from_raw(raw)),
         ..stunning()
     };
     let count = b.trace().unwrap().len();
-    let error = b.add_buff(id, None, stun(42_949)).unwrap_err();
-    assert_eq!((error.key.as_str(), error.field), ("stun", "lifetime"));
-    assert!(error.rule.contains("42950 raw"), "{error}");
+    for raw in [0, 42_949, -42_949] {
+        assert_eq!(b.add_buff(id, None, stun(raw)), Ok(None));
+    }
     assert_eq!(b.trace().unwrap().len(), count);
-    assert!(!b.unit(id).stunned());
-    add(&mut b, id, stun(42_950));
+    assert!(keys(&b, id).is_empty() && !b.unit(id).stunned());
+    let short = add(&mut b, id, stun(42_950));
+    assert!(b.unit(id).stunned() && b.remove_buff(short));
+
+    // Only a remaining time from zero up counts down (2744640).
+    add(&mut b, id, stun(-42_950));
+    run_for(&mut b, 60);
     assert!(b.unit(id).stunned());
 }
 
