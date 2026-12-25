@@ -8,8 +8,9 @@ use crate::entity::{AbilityBuff, Attribute, BattleSide, ELEMENTS, Element, Flag,
 use std::sync::Arc;
 
 impl BattleController {
-    /// Character.UpdateMaxEs 2B6EF90: how much shield it can have, as a share of its maximum HP. No other unit
-    /// has any (3216E28). What it has stays until the next write.
+    /// Character.UpdateMaxEs 2B6EF90: how much shield it can have, as a share of its maximum HP, which it can
+    /// set for no other unit (3216E28). That of an EnemyGiantBoss is always all of them (2BA258C). What it has
+    /// stays until the next write.
     pub(crate) fn set_max_es(&mut self, id: InstanceId, ratio: Fp) -> bool {
         let operator = !self.is_enemy(id);
         if operator {

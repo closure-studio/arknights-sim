@@ -4,7 +4,7 @@ use crate::entity::{
     ATTRIBUTES, AttributeRow, BuffData, COMBOS, Change, FLAGS, Flag, LifeType, Limits, Masks,
     Operation, OverrideType, Trigger, flags_in,
 };
-use crate::read::Rule::{self, Abilities, Attributes, Data};
+use crate::read::Rule::{self, Abilities, Data};
 use crate::read::{Faults, Fields, Result, Unused, every};
 use crate::trace::token;
 
@@ -251,8 +251,8 @@ fn masks(d: &mut dyn Fields) -> Result<Masks> {
     let combo_immunes = mask("abnormalComboImmunes", &combos);
     let own = own?;
     let missing = flags_in(own).find_map(|flag| FLAGS[flag as usize].missing);
-    if let Some(why) = missing {
-        return Err(d.reject("abnormalFlags", Attributes(why)));
+    if let Some(rule) = missing {
+        return Err(d.reject("abnormalFlags", rule));
     }
     Ok(Masks {
         flags: own,
@@ -278,7 +278,7 @@ fn changes(d: &mut dyn Fields) -> Result<Vec<Change>> {
         let own = own.and_then(|own| {
             let row = ATTRIBUTES.iter().find(|row| number(row) == own);
             let row = row.expect("the names are those of the table");
-            let missing = row.missing.map(|why| d.reject(field, Attributes(why)));
+            let missing = row.missing.map(|rule| d.reject(field, rule));
             missing.map_or(Ok(row.attribute), Err)
         });
         let rule = Data("require one of the four");

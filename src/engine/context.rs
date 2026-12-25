@@ -26,6 +26,9 @@ pub(crate) struct AbilityRef {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct AttackInfo {
     pub damage: Option<DamageType>,
+    /// originAtk: the attack before any list has changed it, which only originValue of the hit of a
+    /// projectile repeats (2BF8C0C).
+    pub origin_atk: Fp,
     pub atk: Fp,
     pub atk_scale: Fp,
     /// atkAddition, which counts only with a scale above zero.
@@ -36,6 +39,7 @@ impl AttackInfo {
     pub fn new(atk: Fp, damage: DamageType, atk_scale: Fp) -> Self {
         Self {
             damage: Some(damage),
+            origin_atk: atk,
             atk,
             atk_scale,
             addition: Fp::from(0),

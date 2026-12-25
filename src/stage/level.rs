@@ -230,30 +230,26 @@ fn misc(log: &Log, root: &Path) -> Result<(BTreeSet<String>, String)> {
             doze.check(doze.string()? == "Idle", Abilities("require Idle"));
             Ok(())
         });
-        // Rendering, another game mode, and the palsies and random hits that no unit can have yet.
+        // Animations, and another game mode.
         config.ignore(
             Unused::Battle,
             &[
-                "palsyLimitedStackCnt",
                 "palsyOverflowEffect",
                 "defaultDozeAnimPlaybackSpeed",
                 "AUTOCHESS",
-                "prdBaseProbs",
             ],
         );
+        config.ignore(Unused::T12, &["palsyLimitedStackCnt"]); // Of PalsyController (2BCF7E4).
+        config.ignore(Unused::P6, &["prdBaseProbs"]); // Of DicePRD (3285E08).
         config.close();
         doze?;
         Ok(slowing?.string()?.to_owned())
     });
-    // Rendering only; tile classes come from prefab data.
-    table.ignore(
-        Unused::Battle,
-        &[
-            "effectBlacklist",
-            "particleEffectManagerConfigs",
-            "tileTypeDict",
-        ],
-    );
+    let shown = &["effectBlacklist", "particleEffectManagerConfigs"];
+    table.ignore(Unused::Battle, shown);
+    // What kinds a tile is of, whatever its class: a hole, a start, an end (2C07DB4). Selectors ask first
+    // (2B2D55C), then the conditions of a place (2BF04B8, 2BF31DC) and conveyors (29D5A9C).
+    table.ignore(Unused::T7, &["tileTypeDict"]);
     table.close();
     let pairs = pairs?.iter().map(|key| key.to_lowercase()).collect();
     Ok((pairs, slowing?))
@@ -847,9 +843,9 @@ fn level_rules(level: &mut Object<'_>) {
 fn read_tile(t: Field<'_>, prefabs: &PrefabData) -> Result<Tile> {
     let mut tile = t.object()?;
     if let Ok(name) = tile.string("tileKey") {
-        let missing = Err(Data("require a tile prefab"));
-        if let Err(rule) = prefabs.tile(name).unwrap_or(missing) {
-            tile.reject(&format!("tileKey {name}"), rule);
+        let missing = Err(vec![(String::new(), Some(Data("require a tile prefab")))]);
+        if let Err(broken) = prefabs.tile(name).unwrap_or(&missing) {
+            tile.broken(&format!("tileKey {name}"), broken);
         }
     }
     tile.neutral(&["blackboard", "effects"], Neutral::Null, Levels);

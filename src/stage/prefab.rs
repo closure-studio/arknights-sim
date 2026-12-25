@@ -47,7 +47,6 @@ type Checked<T> = read::Result<T>;
 pub(in crate::stage) type Judged<T> = std::result::Result<T, Vec<Broken>>;
 
 type EnemyVerdict = std::result::Result<Prefab, Vec<Rejection>>;
-type TileVerdict = std::result::Result<(), Rule>;
 
 /// Record kinds that `open` verifies (digest, JSON, and for prefab kinds the hierarchy) but does not admit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -92,7 +91,7 @@ pub struct PrefabData {
     manifest: PathBuf,
     /// No verdict for a broken reference, which `units` holds.
     enemies: BTreeMap<String, Record<Option<EnemyVerdict>>>,
-    tiles: BTreeMap<String, Record<TileVerdict>>,
+    tiles: BTreeMap<String, Record<Judged<()>>>,
     assets: BTreeMap<(AssetKind, String), String>,
     skills: BTreeMap<String, SkillPrefab>,
     skins: BTreeMap<String, Vec<i64>>,
@@ -149,6 +148,7 @@ mod modes;
 mod search;
 mod skill;
 mod talent;
+mod unread;
 pub(in crate::stage) use combat::ATK_SCALE;
 use combat::FighterData;
 pub(in crate::stage) use combat::Loaded;
@@ -157,6 +157,7 @@ pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
 pub(in crate::stage) use skill::{AttackSkill, Cast, SkillKind, SkillPrefab, Start};
 pub(in crate::stage) use talent::{ModulePart, TalentPrefab, TraitPrefab};
+use unread::Seen;
 impl PrefabData {
     pub fn open(dir: &Path) -> std::result::Result<Self, read::LoadError> {
         Log::load(|log| Self::read(log, dir))
@@ -211,7 +212,8 @@ impl PrefabData {
     ) -> Checked<()> {
         let log = digest.log;
         let (text, value) = checked(log, &file, digest)?;
-        let h = || hierarchy(&file, &value, schema);
+        let seen = Seen::default();
+        let h = || hierarchy(&file, &value, schema, &seen);
         let fail = |failure| log.report(failure);
         match kind {
             RecordKind::Enemy => {
@@ -489,8 +491,8 @@ impl PrefabData {
         self.assets.get(&(kind, key.into())).map(String::as_str)
     }
 
-    pub(super) fn tile(&self, key: &str) -> Option<TileVerdict> {
-        self.tiles.get(key).map(|r| r.verdict)
+    pub(super) fn tile(&self, key: &str) -> Option<&Judged<()>> {
+        self.tiles.get(key).map(|r| &r.verdict)
     }
 
     pub(super) fn enemy(&self, log: &Log, key: &str) -> Checked<Prefab> {
@@ -569,6 +571,7 @@ impl std::fmt::Display for ObjectPath<'_> {
 struct Slot<'a, 'p> {
     field: Field<'a, ObjectPath<'p>, ()>,
     node: &'a Value,
+    seen: &'a Seen,
 }
 
 impl<'a, 'p> Slot<'a, 'p> {
@@ -584,6 +587,7 @@ impl<'a, 'p> Slot<'a, 'p> {
             .value
             .get(i)
             .ok_or_else(|| shape(file, path.to_string(), "positional field"))?;
+        self.seen.add(value);
         Ok(Slot {
             field: Field {
                 log: (),
@@ -592,6 +596,7 @@ impl<'a, 'p> Slot<'a, 'p> {
                 file,
             },
             node,
+            seen: self.seen,
         })
     }
 
@@ -620,6 +625,7 @@ impl<'a, 'p> Slot<'a, 'p> {
                     ..self.field
                 },
                 node,
+                seen: self.seen,
             }))
     }
 
@@ -730,7 +736,7 @@ impl Raw<'_> {
     }
 }
 
-/// Nothing counts the fields of a prefab that no one reads, so none has to be named.
+/// Whoever takes the component closes it with all that is below it.
 impl Fields for Raw<'_> {
     fn reject(&self, name: &'static str, rule: Rule) -> Reported {
         self.0.reject(name, rule)
@@ -799,7 +805,9 @@ impl Fields for Raw<'_> {
         }));
         each.map(|_| ())
     }
-    fn ignore(&mut self, _: Unused, _: &[&'static str]) {}
+    fn ignore(&mut self, why: Unused, names: &[&'static str]) {
+        self.1.ignore(why, names);
+    }
 }
 
 fn buff_data(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<BuffData> {
@@ -881,6 +889,14 @@ pub(super) struct Component<'a> {
     pub mono: bool,
     pub owner: usize,
     pub kind: Kind<'a>,
+}
+
+impl Component<'_> {
+    pub fn close_tile(&self, f: &Faults<'_>) {
+        // Everyone is on the same layer (2994848).
+        self.data.flags(f, Rule::Levels, &[("_mapLayer", 0)]);
+        self.data.close(f);
+    }
 }
 
 pub(super) struct Node<'a> {
@@ -974,7 +990,7 @@ impl<'a> PrefabObject<'a> {
             shape(
                 d.field.file,
                 format!("{}.{field}", d.field.path),
-                rule.text(),
+                rule.map(Rule::text).unwrap_or_default(),
             )
         })?;
         Ok(Some(match kind {
@@ -1019,7 +1035,11 @@ struct Objects<'a> {
 }
 
 impl<'a> Objects<'a> {
-    fn read(root: &Field<'a, &'static str, ()>, schema: &BTreeMap<&str, Type<'a>>) -> Result<Self> {
+    fn read(
+        root: &Field<'a, &'static str, ()>,
+        schema: &BTreeMap<&str, Type<'a>>,
+        seen: &'a Seen,
+    ) -> Result<Self> {
         let items = root.array()?;
         let mut ids = HashMap::with_capacity(items.len());
         let mut list = Vec::with_capacity(items.len());
@@ -1045,6 +1065,7 @@ impl<'a> Objects<'a> {
             let data = Slot {
                 field: field(name, value),
                 node: ty.tree,
+                seen,
             };
             list.push(PrefabObject {
                 id,
@@ -1087,9 +1108,10 @@ fn hierarchy<'a>(
     file: &'a Path,
     record: &'a Value,
     schema: &BTreeMap<&str, Type<'a>>,
+    seen: &'a Seen,
 ) -> Result<Hierarchy<'a>> {
     let root = plain(file, record);
-    let objects = Objects::read(&root, schema)?;
+    let objects = Objects::read(&root, schema, seen)?;
     let mut ids = HashMap::with_capacity(objects.list.len());
     let mut visit = |object: &PrefabObject<'a>| {
         let key = ids.len();
@@ -1209,7 +1231,8 @@ fn real_enemy_prefabs_decode_initial_side_and_class() {
     ] {
         let file = dir.join(format!("enemy/{key}.json"));
         let record = log.json(&file).unwrap();
-        let h = hierarchy(&file, &record, &schema).unwrap();
+        let seen = Seen::default();
+        let h = hierarchy(&file, &record, &schema, &seen).unwrap();
         let read = h.components.values().find_map(|c| match &c.kind {
             Kind::Enemy(unit) if c.owner == 0 => Some((unit.side, format!("{:?}", unit.class))),
             _ => None,

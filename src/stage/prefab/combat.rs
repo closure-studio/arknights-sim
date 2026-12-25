@@ -1,7 +1,7 @@
 use super::animation::{Animations, ClipData, STATES};
-use super::common::CAST;
+use super::common::{CAST, short};
 use super::search::search;
-use super::skill::Start;
+use super::skill::{EFFECTS, Start};
 use super::talent::{PASSIVE, TRAIT, TraitPrefab, buffs};
 use super::*;
 use crate::engine::Fp;
@@ -10,7 +10,7 @@ use crate::entity::{
     DamageType, Graphic, Hit, HitBuff, Mode, ModeEntry, Muzzle, Parabola, Reach, Refusal,
     Replacement, Rules, Selector, Shot, TriggerId,
 };
-use crate::read::Rule::{Attributes, Projectiles, Skills, Targets};
+use crate::read::Rule::{Abilities, Projectiles, Skills, Targets};
 use crate::read::{LoadError, Reported};
 use std::sync::Arc;
 /// The entry of the board that the hits of an attack multiply the attack with (3018F0C).
@@ -58,7 +58,7 @@ pub(in crate::stage) struct Slots {
 #[derive(Default)]
 struct Hook(Vec<[String; 2]>);
 impl Hook {
-    fn read(h: &Hierarchy<'_>, mode: &Slot<'_, '_>) -> Option<Self> {
+    fn read(f: &Faults<'_>, h: &Hierarchy<'_>, mode: &Slot<'_, '_>) -> Option<Self> {
         let id = mode.value("_animatorHooker")?[1].as_i64()?;
         if id == 0 {
             return Some(Self::default());
@@ -74,7 +74,9 @@ impl Hook {
         let text = |pair: &Slot<'_, '_>, name| Some(pair.value(name)?.as_str()?.to_owned());
         let pairs = pairs.elements().ok()?;
         let pairs = pairs.map(|p| Some([text(&p, "fromAnimKey")?, text(&p, "toAnimKey")?]));
-        Some(Self(pairs.collect::<Option<_>>()?))
+        let pairs = pairs.collect::<Option<_>>()?;
+        hooker.close(&f.below("SimpleUnitAnimatorHooker."));
+        Some(Self(pairs))
     }
     /// What it plays for `key`: that of the first pair (26B29F8-26B2A68).
     fn play<'a>(&'a self, key: &'a str) -> &'a str {
@@ -242,6 +244,8 @@ const ACTION_CONTROLLER: &[(&str, i32)] = &[
     ("_addExtraBuffsWhenReached", 0),
     ("_detachAllExtraBuffsWhenStopped", 0),
 ];
+const EFFECT_BEHAVIOUR: &str = "Torappu.Battle.Projectiles.EffectBehaviour";
+
 pub(super) fn flight(h: &Hierarchy<'_>) -> Flight {
     Faults::read(|f| {
         let mut components = h.components.values();
@@ -250,7 +254,15 @@ pub(super) fn flight(h: &Hierarchy<'_>) -> Flight {
             Some(p) => projectile_data(f, &p.data),
             None => Err(f.reject("projectile", Projectiles("require SimpleProjectile"))),
         };
-        let (speed, arc) = movement(f, h)?;
+        let mut components = h.components.values();
+        let m = components.find(|c| c.name.ends_with("Movement"));
+        let shown = ["Transform", "SpriteRenderer", EFFECT_BEHAVIOUR];
+        for other in h.components.values().filter(|c| !shown.contains(&c.name)) {
+            let known = [p, m].into_iter().flatten().any(|c| c.id == other.id);
+            let rule = Projectiles("require only its movement and effects beside the projectile");
+            f.check(known, other.name, rule);
+        }
+        let (speed, arc) = movement(f, m)?;
         Ok((speed, arc, lifetime?))
     })
 }
@@ -269,8 +281,19 @@ fn projectile_data(f: &Faults<'_>, p: &Slot<'_, '_>) -> Checked<Fp> {
         ("_stopAfterMaxHit", 1),
         ("_alwaysHitTraceTargetInTheEnd", 1),
         ("_stopWhenSourceInvalid", 0),
+        ("_alwaysHitTraceTargetWhenReached", 0),
+        ("_containsChildrenBehaviours", 0),
+        ("_eliminatableStatus", 0),
+        ("_fireProjectileReachedEvent", 0),
+        ("_fixDealHitTargetLeft", 0),
+        ("_getMaxHitNumFromBB", 0),
+        ("_limitedMaxHitNumToSourceBlockedCnt", 0),
+        ("_managedBySource", 0),
+        ("_movementAdjustableStatus", 0),
+        ("_projectileType", 0),
     ];
     p.flags(f, Projectiles, flags);
+    p.unset(f, Projectiles, &["_randomDelayToBornKey"]);
     match p.get("_actionController") {
         Ok(controller) => {
             let f = &f.below("_actionController.");
@@ -281,12 +304,12 @@ fn projectile_data(f: &Faults<'_>, p: &Slot<'_, '_>) -> Checked<Fp> {
             f.reject("_actionController", Data("require an object"));
         }
     }
-    p.seconds(f, "_lifeTime")
+    let lifetime = p.seconds(f, "_lifeTime");
+    p.close(f);
+    lifetime
 }
 
-fn movement(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<(f32, Option<Parabola>)> {
-    let mut components = h.components.values();
-    let m = components.find(|c| c.name.ends_with("Movement"));
+fn movement(f: &Faults<'_>, m: Option<&Component<'_>>) -> Checked<(f32, Option<Parabola>)> {
     let class = m.and_then(|m| m.name.rsplit('.').next());
     let arc: fn(&Faults<'_>, &Slot<'_, '_>) -> Checked<Option<Parabola>> = match class {
         Some("AdvancedMovement") => |f, d| {
@@ -307,6 +330,20 @@ fn movement(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<(f32, Option<Parabola>
         ("_comeBack", 0),
         ("_flyToPredefinedLocation", 0),
         ("_flyToTargetLocationOnly", 0),
+        // Another direction at the start, some of them random (29DC240).
+        ("_awayFromSourceAsDirection", 0),
+        ("_useSourceDirectionArcAngleWithRatio", 0),
+        ("_useSourceDirectionRandomArcAngleStart", 0),
+        ("_useSourceToTargetArcAngleWithRatio", 0),
+        ("_useSourceToTargetRandomArcAngleStart", 0),
+        ("_useStartToTarget", 0),
+        ("_useTargetDirection", 0),
+        // Another end (29DD904, 29DD284).
+        ("_fixOnProjectileReached", 0),
+        ("_fixProjectileZWhenReached", 0),
+        ("_forceResetToTargetPosWhenReached", 0),
+        ("_handleWithIBuildableTarget", 0),
+        ("_resetToTracetargetMapPosV3", 0),
     ];
     d.flags(f, Projectiles, flags);
     let arc = arc(f, d);
@@ -314,6 +351,7 @@ fn movement(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<(f32, Option<Parabola>
     let speed = speed.filter(|v| v.is_finite() && *v > 0.);
     let rule = Data("require finite positive speed");
     let speed = speed.ok_or_else(|| f.reject("_speed", rule));
+    d.close(f);
     Ok((speed?, arc?))
 }
 
@@ -323,10 +361,16 @@ fn straight(f: &Faults<'_>, d: &Slot<'_, '_>) {
         ("_moveType", 1),
         ("_addInertia", 0),
         ("_useDynamicSpeed", 0),
+        ("_skipSmoothLerpDirection", 0),
     ];
     d.flags(f, Projectiles, flags);
-    let times = &["_delayToStart", "_delayAfterReached"];
+    let times = &[
+        "_delayToStart",
+        "_delayAfterReached",
+        "_delayToReachAfterHit",
+    ];
     d.zeroes(f, Projectiles, times);
+    d.unset(f, Projectiles, &["_speedKey"]);
     let offset = d.get("_randomOffset");
     let offset = offset.and_then(|v| v.vector(["x", "y", "z"]));
     let rule = Projectiles("require zero offset");
@@ -340,6 +384,7 @@ fn arc(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Parabola> {
         ("_randomInverseParacurve", 0),
         ("_inverseParacurve", 0),
         ("_delayAfterReached", 0),
+        ("_useSourceDirection", 0),
     ];
     d.flags(f, Projectiles, flags);
     d.zeroes(f, Projectiles, &["_delayTime"]);
@@ -427,6 +472,7 @@ impl Play {
         let end = text(d, "_endAnim");
         let end = end.ok_or_else(|| f.reject("_endAnim", Data("require a string")));
         let cap = cap(f, d);
+        d.close(&f.below("NoPreOneshotAnimation."));
         Ok(Some(Self {
             first: first?,
             next: Some(next?),
@@ -472,6 +518,8 @@ impl Basic {
         if !skill || aimed {
             let flags = &[("_faceToTarget", i32::from(!itself))];
             d.flags(f, Abilities, flags);
+        } else {
+            d.ignore(Unused::Native, &["_faceToTarget"]);
         }
         let flags = &[
             ("_timeMode", i32::from(timed)),
@@ -479,7 +527,10 @@ impl Basic {
             ("_faceToFront", 0),
             ("_forceFaceToDirection", 0),
             ("_faceToFirstCastTarget", 0),
+            ("_checkFaceToFirstCastTargetDownAttack", 0),
             ("_ignoreIfOwnerDead", 0),
+            ("_ignorePalsyInterrupt", 0),
+            ("_forceAsDmgOrHealAbility", 0),
             ("_waitForAttackEvent", i32::from(!itself)),
             ("_resetCdStrategy", 1),
             ("_selectTargetTiming", i32::from(skill || at_event)),
@@ -510,7 +561,8 @@ impl Basic {
         let projectile = match class {
             Class::MeleeAttack => {
                 attack(f, d, source, owner);
-                d.flags(f, Abilities, &[("_damageType", 1)]);
+                let flags = &[("_damageType", 1), ("_alwaysPutIncludeTargetFirst", 0)];
+                d.flags(f, Abilities, flags);
                 Ok(None)
             }
             Class::RangedAttack => {
@@ -533,6 +585,8 @@ impl Basic {
                     d.zeroes(f, Abilities, &["_preDelay"]);
                     let rule = Abilities("require empty without _waitForAttackEvent");
                     d.text(f, "_animKey", "", rule);
+                } else {
+                    d.ignore(Unused::Native, &["_preDelay"]);
                 }
                 escape = d.seconds(f, "_escapeTime");
                 let (known, rule): (&[_], _) = if owner == Owner::Skill {
@@ -575,6 +629,13 @@ impl Basic {
         })
     }
 
+    /// Closes its component `c`. A refused animation has left some of its keys unread.
+    pub(super) fn close(&self, f: &Faults<'_>, c: &Component<'_>) {
+        if self.play.is_ok() {
+            c.data.close(f);
+        }
+    }
+
     /// The animation keys that it plays.
     fn keys(&self) -> impl Iterator<Item = &str> {
         let play = self.play.as_ref().ok().and_then(Option::as_ref);
@@ -608,7 +669,7 @@ impl Basic {
 }
 
 /// The fields that MeleeAttack and RangedAttack share. That of a CastSkill may have a `_preDelay`: a
-/// cast that waits for its event never reads it (306EE8C-EEA0). Nothing gives an enemy a board, whose
+/// cast that waits for its event never reads it (306EE8C-EEA0). Nothing gives an enemy a board yet, whose
 /// key would matter.
 fn attack(f: &Faults<'_>, d: &Slot<'_, '_>, source: i32, owner: Owner) {
     let flags = &[
@@ -617,13 +678,18 @@ fn attack(f: &Faults<'_>, d: &Slot<'_, '_>, source: i32, owner: Owner) {
         ("_selectTargetSource", source),
         ("_extraDamageType", 0),
         ("_useDynamicAttackType", 0),
+        ("_deliveryParaWhenReplaceActionNode", 0),
     ];
     d.flags(f, Abilities, flags);
     d.zeroes(f, Abilities, &["_escapeTime", "_epDamageRatio"]);
-    if owner != Owner::Cast {
+    if owner == Owner::Cast {
+        d.ignore(Unused::Native, &["_preDelay"]);
+    } else {
         d.zeroes(f, Abilities, &["_preDelay"]);
     }
-    if owner != Owner::Enemy {
+    if owner == Owner::Enemy {
+        d.ignore(Unused::T12, &["_atkScaleKey"]);
+    } else {
         let rule = Abilities("require atk_scale");
         d.text(f, "_atkScaleKey", ATK_SCALE, rule);
     }
@@ -675,7 +741,12 @@ fn ranged(f: &Faults<'_>, d: &Slot<'_, '_>, owner: Owner) -> Checked<Launch> {
         ("_projectileDestination", 0),
         ("_useMountGroup", 0),
         ("_fireAttackFinishWhenProjectileInvalid", 0),
+        ("_fireCreateProjectileEvent", 0),
+        ("_notClearProjectileWhenCastEnd", 0),
+        ("_emitToInputPosWhenTargetIsInvalid", 0),
+        ("_emitToInputRootTileWhenTargetIsInvalid", 0),
     ];
+    d.unset(f, Projectiles, &["_extraProjectileKeys"]);
     let mut launch = projectile(f, d, &fields, known, rule)?;
     match &mut launch.base {
         Base::Launch { sourced } => *sourced = d.on(f, Projectiles, "_transferSource")?,
@@ -743,17 +814,44 @@ fn common(
 ) -> Checked<Vec<Arc<BuffData>>> {
     awakes(f, h, ability.owner);
     talent::basic(f, ability);
-    buffs(f, ability, "_buffs", |f, d| {
+    let buffs = buffs(f, ability, "_buffs", |f, d| {
         let data = talent::passive(f, d, None);
         let rule = Skills("require empty on a common ability");
         d.text(f, "templateKey", "empty", rule);
         d.flags(f, Skills, &[("independentCharacterSource", 0)]);
         let data = data?;
-        let rule = Attributes("require none on a common ability before T8");
+        let rule = Abilities("require none on a common ability before T8");
         let none = data.changes.is_empty();
         f.check(none, "attributes.attributeModifiers", rule);
         Ok(data)
-    })
+    });
+    ability.data.close(f);
+    buffs
+}
+
+/// What a body or a collider must have, besides what the check of its unit asks for.
+pub(super) fn physical(f: &Faults<'_>, c: &Component<'_>) {
+    let own = &f.below(&format!("{}.", c.name));
+    let d = &c.data;
+    let unset = |name| {
+        let rule = Abilities("require false");
+        own.check(d.value(name) == Some(&Value::Bool(false)), name, rule);
+    };
+    match c.kind {
+        Kind::Rigidbody2D(_) => unset("m_UseFullKinematicContacts"),
+        Kind::CircleCollider2D { .. } | Kind::CapsuleCollider2D { .. } => {
+            unset("m_UsedByComposite");
+            unset("m_UsedByEffector");
+        }
+        _ => return,
+    }
+    if matches!(c.kind, Kind::CircleCollider2D { .. }) {
+        let offset = d.get("m_Offset").and_then(|v| v.vector(["x", "y"]));
+        let rule = Abilities("require zero offset");
+        own.check(offset.ok() == Some([0; 2]), "m_Offset", rule);
+    }
+    d.unset(own, Abilities, &["m_Material"]);
+    d.close(own);
 }
 
 const HOOKED: &str =
@@ -762,6 +860,18 @@ const IDLE: &str = "require no ability outside _combat and _attack; a run would 
 
 fn idle(field: &str, ability: &Ability) -> String {
     format!("{field} {} [0,{}]", ability.class, ability.path_id)
+}
+
+/// The body of a mode, its own object without another (2BD0FEC). As an operator comes, those of all its
+/// modes turn with it, and with them the ranges below them (2B66038, 27B6B48).
+fn body(h: &Hierarchy<'_>, mode: &UnitMode) -> Option<usize> {
+    let mode = &h.components[&h.ids[&mode.path_id]];
+    let body = mode.data.get("_bodyTransform");
+    let body = body.and_then(|body| body.target(&h.ids)).ok()?;
+    Some(match body {
+        Some(body) => h.components.get(&body)?.owner,
+        None => mode.owner,
+    })
 }
 
 impl Slots {
@@ -800,10 +910,22 @@ impl Slots {
             let f = &f.below(&format!("{slot}."));
             awakes(f, h, c.owner);
             casts(f, h, c.owner, modes, mode.path_id);
+            // AbilityStandard.Awake (2695510) takes every behaviour beside it.
+            let beside = h.components.values().filter(|b| b.owner == c.owner);
+            for other in beside.filter(|b| b.id != c.id) {
+                let known = [EFFECTS, NO_PRE].contains(&other.name)
+                    || !other.name.starts_with("Torappu.Battle.Abilities.")
+                    || modes::is_ability(other);
+                let rule =
+                    "require no other behaviour than effects and NoPreOneshotAnimation beside it";
+                f.check(known, other.name, Abilities(rule));
+            }
+            let basic = Basic::read(f, h, c, class, owner)?;
+            basic.close(f, c);
             Ok(Some(Slotted {
                 slot,
                 path_id: a.path_id,
-                basic: Basic::read(f, h, c, class, owner)?,
+                basic,
             }))
         };
         let combat = read("_combat", &mode.combat);
@@ -818,13 +940,25 @@ impl Slots {
         for ability in &mode.general {
             f.reject(&idle("_generalAbilities", ability), Abilities(IDLE));
         }
-        let hook = Hook::read(h, &h.components[&h.ids[&mode.path_id]].data);
+        let own = &h.components[&h.ids[&mode.path_id]].data;
+        let flags = &[("_updateAttackRangeExtendByAttributeDirty", 0)];
+        own.flags(f, Targets, flags);
+        let bodies: Vec<_> = modes.iter().filter_map(|mode| body(h, mode)).collect();
+        let turned = |trigger: &Trigger| {
+            let trigger = h.components[&h.ids[&trigger.path_id]].owner;
+            h.chain(trigger).any(|node| bodies.contains(&node))
+        };
+        let turned = !character || mode.trigger.as_ref().is_none_or(turned);
+        let rule = Targets("require the body of a mode above the trigger");
+        f.check(turned, "_bodyTransform", rule);
+        let hook = Hook::read(f, h, own);
+        own.close(f);
         let rule = Abilities("require null or a SimpleUnitAnimatorHooker that only replaces keys");
         Ok(Self {
             combat: combat?,
             attack: attack?,
             search: search.transpose()?,
-            hook: hook.ok_or_else(|| vec![("_animatorHooker".into(), rule)]),
+            hook: hook.ok_or_else(|| vec![("_animatorHooker".into(), Some(rule))]),
         })
     }
 
@@ -847,6 +981,12 @@ impl Slots {
     }
 }
 
+/// Those of an enemy and of the skin of an operator.
+const ANIMATORS: [&str; 2] = [
+    "Torappu.Battle.SingleSpineAnimator",
+    "Torappu.Battle.CharacterAnimator",
+];
+
 /// How the animator of a unit faces.
 #[derive(Clone, Copy)]
 struct Facing {
@@ -864,12 +1004,13 @@ fn facing(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Facing> {
         ];
         unit.data.flags(f, Enemies, flags);
     }
-    let named = |name: &str| h.components.values().find(|c| c.name == name);
-    if let Some(animator) = named("Torappu.Battle.SingleSpineAnimator") {
+    let animator = h.components.values().find(|c| ANIMATORS.contains(&c.name));
+    if let Some(animator) = animator.filter(|c| c.name == ANIMATORS[0]) {
         let flags = &[("_neverImmediatelyFaceSwitcher", 0)];
         animator.data.flags(f, Abilities, flags);
     }
-    let switcher = named("Torappu.Battle.FaceSwitcher");
+    let switcher = animator.and_then(|c| c.data.get("_faceSwitcher").ok()?.target(&h.ids).ok()?);
+    let switcher = switcher.and_then(|switcher| h.components.get(&switcher));
     let missing = || f.reject("_faceSwitcher", Abilities("require a FaceSwitcher"));
     let switcher = &switcher.ok_or_else(missing)?.data;
     let side = switcher.value("_defaultLOrR");
@@ -878,6 +1019,7 @@ fn facing(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Facing> {
     let time = time.filter(|time| time.is_finite() && *time > 0.);
     let rule = Data("require a positive time");
     let time = time.ok_or_else(|| f.reject("_switchTime", rule))?;
+    switcher.close(&f.below("FaceSwitcher."));
     Ok(Facing {
         left: *side? != 1,
         half_turn: Fp::from_float(time) / Fp::from(2),
@@ -892,10 +1034,6 @@ fn rests([x, y, z, w]: [u32; 4]) -> bool {
 }
 
 /// The tiles and the place of an operator (`_buildCondition`, `_occupiedRemainingCharacterCnt`).
-/// Not checked are the fields that native reads only under one that must be zero here:
-/// `abilityName` (2BF0A5C-A94), `manuallyBuildableType` (2BEF178-90), `allowWalkEnemyInHostRange`
-/// (2BEF3C4-E0), and in `overlapOptions` the lists, the professions and `_isAllConditionOR`
-/// (2BF0734).
 fn deployment(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<(i32, bool)> {
     let occupies = d.on(f, Cards, "_occupiedRemainingCharacterCnt");
     let missing = Data("require this record");
@@ -968,15 +1106,18 @@ impl FighterData {
             let talents = graph.talents.iter();
             let talents = talents.map(|talent| Faults::read(|f| TalentPrefab::read(f, h, talent)));
             self.talents = talents.collect();
-            let mut nodes = h.nodes.iter();
-            let holder = nodes.find(|n| n.name == "Graphic");
-            self.holder_tilt =
-                holder.map(|n| (f32::from_bits(n.rotation[0]), f32::from_bits(n.rotation[3])));
-            let rule = Abilities("require a character graphic holder");
-            self.check(|this, f| f.check(this.holder_tilt.is_some(), "Graphic", rule));
         } else {
             self.graphic(h, false);
         }
+        self.check(|_, f| {
+            for c in h.components.values() {
+                match c.kind {
+                    Kind::Enemy(_) | Kind::BasicCharacter { .. } => c.data.close(f),
+                    Kind::MoveController { .. } => c.data.close(&f.below("MoveController.")),
+                    _ => physical(f, c),
+                }
+            }
+        });
     }
 
     /// Adds what `check` finds to what no mode can do without.
@@ -1041,6 +1182,23 @@ impl FighterData {
                 ("_preprocessData", 0),
             ];
             c.data.flags(f, Cards, flags);
+            c.data.unset(f, Cards, &["_animator"]);
+            // With it turns the range of a skill (2B6C898, 27B6C30).
+            let turned = "_directionTransform";
+            let rule = Targets("require an object that turns with the operator");
+            f.check(!c.data.empty(turned), turned, rule);
+            let holder = c.data.get("_skinHolder");
+            let holder = holder
+                .and_then(|holder| holder.target(&h.ids))
+                .ok()
+                .flatten();
+            let holder = holder.and_then(|holder| h.components.get(&holder));
+            self.holder_tilt = holder.map(|holder| {
+                let [x, .., w] = h.nodes[holder.owner].rotation;
+                (f32::from_bits(x), f32::from_bits(w))
+            });
+            let rule = Abilities("require a character graphic holder");
+            f.check(self.holder_tilt.is_some(), "_skinHolder", rule);
             self.deployment = deployment(f, &c.data)?;
         }
         self.radius = radius?;
@@ -1048,6 +1206,7 @@ impl FighterData {
     }
 
     pub(super) fn graphic(&mut self, h: &Hierarchy<'_>, skin: bool) {
+        self.facing = Some(Faults::read(|f| facing(f, h)));
         self.check(|this, f| this.animators(f, h, skin));
         let name = if skin { "FaceSwitcher" } else { "Graphic" };
         let node = h.nodes.iter().find(|n| n.name == name);
@@ -1071,7 +1230,6 @@ impl FighterData {
             },
             height,
         });
-        self.facing = Some(Faults::read(|f| facing(f, h)));
     }
 
     fn animators(&mut self, f: &Faults<'_>, h: &Hierarchy<'_>, skin: bool) {
@@ -1085,18 +1243,26 @@ impl FighterData {
                 );
                 self.skeletons.push((path, asset));
             }
-            if matches!(
-                c.name,
-                "Torappu.Battle.SingleSpineAnimator" | "Torappu.Battle.CharacterAnimator"
-            ) {
+            if ANIMATORS.contains(&c.name) {
                 let scale = "_spineScale";
                 f.check(one(c, scale), scale, Abilities("require scale 1"));
                 let rows = self.animations.animator(&c.data);
                 f.check(rows.is_ok(), "_animations", Data("require an array"));
+                c.data.close(&f.below(&format!("{}.", short(c.name))));
             }
             if c.name == "Spine.Unity.SkeletonAnimation" {
                 let rule = Abilities("require spine speed 1");
                 f.check(one(c, "timeScale"), "timeScale", rule);
+                // A flip mirrors the mount points. Only a full update raises the events of a clip that no
+                // camera sees.
+                let flags = &[
+                    ("initialFlipX", 0),
+                    ("initialFlipY", 0),
+                    ("updateWhenInvisible", 3),
+                ];
+                let own = &f.below("SkeletonAnimation.");
+                c.data.flags(own, Abilities, flags);
+                c.data.close(own);
             }
         }
         let mut nodes = h.nodes.iter();

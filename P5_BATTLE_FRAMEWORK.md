@@ -673,7 +673,7 @@ Buff 是挂在单位上的一个对象，不是一组属性加成。它有自己
 - 四种修正类型：ADDITION 相加，初值 0；MULTIPLIER 相加，初值 1；FINAL_ADDITION 相加，初值 0；FINAL_SCALER 连乘，初值 1。连乘每步舍入，所以有多个时尾数和次序有关。
 - 次序是原版集合的**槽号**从小到大，空槽跳过；删掉后再加的，优先用最近空出的槽。它不是登记时间的次序，也不能用 Rust 哈希表的遍历次序代替。
 - 公式不取整。费用这类要整数的读取者自己取整，半数取偶。
-- 上下限来自属性字段上的标注，没给的一端取 FP 的极值；完整的表见附录 C.1。节点可以临时覆盖：两端都空就不动，只给一端时另一端取标注里的，不沿用上一次的覆盖。改范围、撤销覆盖、改原始值都当场标脏；`refresh` 参数只决定要不要马上再算一次。
+- 上下限来自属性字段上的标注，没给的一端取 FP 的极值；完整的表见附录 C.1。节点可以临时覆盖：两端都空就不动，只给一端时另一端取标注里的，不沿用上一次的覆盖。改范围、撤销覆盖、改原始值（`0x26FCA94`）都当场标脏并回调，值没变也一样；`refresh` 参数只决定要不要马上再算一次。
 - 攻击间隔 = 基础间隔 ÷ (Clamp(攻速, 10, 600) ÷ 100)（`0x2735CE4`）。
 
 **Buff 怎样提供修正值**（`0x274015C`）：
@@ -915,6 +915,15 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
    - 部署上限：夹到 0 和 99 之间。
    - 生命点：见[“生命点”](#生命点)。
 4. 先回填实际变化量（生命点只算普通部分），再重新读修正的来源。不空：对来源发 7 → 它的事件池 → 全局；为空只发全局。变化为 0 也算成功。
+
+`ModifyCost`（`0x26D45A8`）的五个开关在造好修正之后、进全局入口之前写成共享标志（`0x26D4754`–`E4`）：
+
+| 开关 | 标志 | 谁传真 | 谁读 |
+|---|---|---|---|
+| `forceToDisplayNumber`、`forceToDisplayNegativeNumber` | 2、64 | 下一行的技能，花费不为 0 时 | 界面 |
+| `isRetriggerSkill` | 0x20000 | `RetriggerableCastSkillWithCost` 扣费，花费不为 0 时（`0x2A72778`） | 节点 `CheckIfDamageHasSharedFlags`。`catap2_equip_002[skill_atk]` 在来源的 T 7 里查这两个标志，有一个才按数值叠攻击力 |
+| `isCastSkillWithCost` | 0x40000 | `CastSkillWithCost` 扣费（`0x2A65A90`） | 同上 |
+| `isDeployCostPostDelta` | 0x200000 | 部署费用的事后增减 `Deck.ApplyDeployCostPostDelta`（`0x2788B50`） | 随包的模板里没有 |
 
 **自然回费**直接写费用，不经过这里：被锁住（按原因分位）、已满或计时器无效时不走；费用为负时，步长先乘负费倍率；每到期一次加 1。回费周期可以被修正：从原周期起，按 `priority` 从小到大用单精度逐个相乘，优先级相同的后登记的在前，算完才转定点；换周期时保留进度比例。“锁住回费”和“禁止加费”是两份状态。
 
@@ -2421,7 +2430,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 
 | 种类 | 含义 | 例子 |
 |---|---|---|
-| 缺零件 | 类没有登记、字段的某个取值还没实现，或本场要用的事件触发点还没接上 | `BlockDamage`，被 `buff[xxx]` 使用；`Dice._usePRD = true` |
+| 缺零件 | 类没有登记、字段的某个取值还没实现，或本场要用的事件触发点还没接上 | `CreateEffect`，被 `buff[xxx]` 使用；`Dice._usePRD = true` |
 | 数据错误 | 数据本身不成立 | 索引越界、引用不存在、数值不是有限数 |
 | 不在范围 | 整个玩法没有做 | 游戏模式不是普通模式 |
 
@@ -2707,7 +2716,8 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | Buff 的 `isDamageMissable` | 继续拒绝 | T8 | 命中率由能力每次施放抽一次，抽的规则在 T8 |
 | 往黑板写 `mode`、`ability_name` 的节点 | 继续拒绝 | T8 | 加载时还靠这两项检查节点指的是哪个模式和能力 |
 | 节点的宿主选项 `_finishHostBuff`、`_useSourceHost`、`_checkTargetHost`、`_checkSourceHost` | 继续拒绝 | T11 | 现在的单位都没有宿主；召唤物和宿主关联在 T11 |
-| 强制收尾 `ForceRefreshFinishedBuffs` `0x27506F4` | T4 没有建 | P6，在 T10 之后 | 只有技能类 `CastSkillWithSuspendable` 调用（`0x2A69190`） |
+| 强制收尾 `ForceRefreshFinishedBuffs` `0x27506F4` | T4 没有建 | T10 | 只有技能类 `CastSkillWithSuspendable` 调用（`0x2A69190`，经 `0x27B8528`），20 名干员有它。收尾函数只对引擎开放，P6 只加零件，做不了 |
+| 事件 110（`0x2BC63C4`） | T3 的表里有，没有人发 | T10 | 发送者只有节点 `TriggerNightmareWake`（`0x31C0A6C`），发事件的函数只对引擎开放。单位上的“待醒”记号（`0x2BC63AC`）只有血条读（`0x2B6F7F8`、`0x2B7A08C`、`0x347682C`、`0x3476E24`），不建 |
 | Buff 的 `triggerable` 标志 | T4 没有建 | P6 | 只有节点 `CheckTriggerableBuffsByKeys` 读，随它加上 |
 | 存下 Buff 的属性快照 `m_runtimeAttributesSnapshot`（`0x273DA28`） | T5 只接取快照时的那次读取，和 EXTEND 时把新黑板写进旧黑板（`0x274CB10`） | P6 | 只有节点 `ApplyCacheAtkDamageFromBuff`（`0x3223000`）和 `ApplyCacheAtkDamageByBuffBlackBoardCnt`（`0x32233D4`）读，随它们加上 |
 | `loadFromDB` 为真的 Buff | 继续拒绝 | 数据重新导出后，还没有编号；建议在 T5 合并之后、T8 之前单独做：换文件、删拒绝、补测试 | `buff_table.json` 把一个字节的枚举当四个字节导出（`lifeTimeType` 出现 257、−2147483646），只有低字节可信 |
@@ -2718,6 +2728,16 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 受击流程的未命中 `_VerifyAbilityDamageMiss`（`0x27C431C`），和它要看的攻击类别 `attackType` | T5 没有这一步 | T8 | 弹道和能力上的“未命中”标志、攻击类别都随 T8 的能力和节点来；命中率小于 1 的数据到那时之前拒绝加载 |
 | 技能等级表里以 `SpTypeIndex` 的成员命名的黑板键（`0x452BA34`），各添一种回复方式和它自己的增量；同时有几种方式的技能；`spType` 8；`maxChargeTime` 大于 1 | T5 的单位已按位存回复方式，花费和上限分开存；这几种数据仍拒绝加载 | T10 | 随包数据没有这样的键。上限 = 次数 × 花费，要和多次施放一起做 |
 | 修正的原始来源 | T5 建了字段和目标类型 `MODIFIER_ORIGINAL_SOURCE`，没有东西写它，所以总是空 | P6 | 只有节点 `NoSourceDamage` 写（`0x32249F0`），随它加上 |
+| Buff 的护盾标志 `hasShield` 和伤害类型（`0x2740F2C`：事件 10 的列表里第一个 `_showShieldUI` 为真的 `BlockDamage`） | T5 读 `BlockDamage`，但不记这一项 | P6 | 除了血条，只有节点 `FilterByShieldValue` 读（`0x32D1B0C`，经 `0x2775EC0`、`0x27763DC`），随它加上 |
+| 节点 `ModifyAttributeRawDataByEntity`（`0x321B5A0`） | T5 建了改原始值的服务 `overwrite_raw`（`0x26FCA94`）和节点 `UpdateAttributeRawData` | T11 | 目标和来源都要是干员类，随包数据里只有召唤物和陷阱用；`_useCardSnapshot` 从牌组里取来源的卡片属性（`0x321B8C4`–`B970`） |
+| 战斗中改技能的技力消耗 `Entity.UpdateSpData`（`0x27BB924`）：写上限（`0x27BBA18`），控制器再写花费（`0x27C61C0`）；`onlyUpdateSpCost` 为假时还换回复方式和增量，能回复技力的按已过的时间重开计时器，不能的让它失效（`0x27C61E8`–`0x27C6290`） | T5 的花费和上限只在装上技能时写 | T10 | 第一个调用者是节点 `ModifySpData`（`0x31D6C3C`），11 个模板用。它改主技能数据里的 `spCost`（按键取值，或乘比例后向上取整），可以先把旧值写进黑板，`_updateSkillSpCostMin` 还改最低技力（`0x31D707C`）。例：`tmoris_s1_ally` 先把花费改成 0，放完一次再改回 |
+| 花费用的技能给费用变化带的标志 0x20000、0x40000（`0x2A72778`、`0x2A65A90`） | T5 的 `modify_cost` 没有这些开关，见[“费用、部署位、生命点”](#费用部署位生命点) | T10 | 随这两种技能加参数。不带标志，`catap2_equip_002[skill_atk]` 就不叠层 |
+| 部署费用的事后增减 `Deck.ApplyDeployCostPostDelta`（`0x2788A3C`）和它的标志 0x200000（`0x2788B50`） | 同上 | T11 | 调用者是牌组部署（`0x2787CDC`）和节点 `ApplyDeployCostPostDelta`（`0x31D4D30`） |
+| 干员带哪一种召唤物：候选天赋的 `tokenKey`，后面的盖过前面的（`0x2BD9B60`）；技能槽的 `overrideTokenKey` 不空就盖过天赋（`0x2BD9B94`）。召唤物按同一名干员的配置再转换一次（`0x2BDA6C8`），属性另加模组的 `tokenAttributeBlackboard` 里按召唤物 ID 取的一块（`0x3B35DD8`–`FC`） | 三个字段都没有读，`parameters.rs` 标成 `Unused::T11` | T11 | 现在没有召唤物 |
+| 格子的类别 `tileTypeDict`（`battle_misc_table.json`）：洞、起点、终点、假高台、复活异常；不在表里的是 DEFAULT（`0x2C07DB4`） | 没有读，标成 `Unused::T7` | T7 读进地图，T11、T12 接着用 | 类别只来自这张表，和地块的类无关。选格子 `0x2B2D55C`（T7）；部署条件 `0x2BF04B8`、`0x2BF31DC`（T11）；传送带能不能把单位推进走不过去的格子，只看是不是洞（`0x29D5928`、`0x29D5AA4`，T12）；节点 `CheckTileTypesMask` `0x32FA9F0`（P6） |
+| 敌人表的 `viewRadius` | 没有读，标成 `Unused::T12` | T12 | 能力 `TraceTargetAbility` 的索敌半径：黑板的 `view_radius`，没有则取它和 `_minTargetSeletorRange` 中大的（`0x3105284`） |
+| 麻痹的层数上限 `miscConfig.palsyLimitedStackCnt`（`0x2BCF7E4`） | 没有读，标成 `Unused::T12` | T12 | 有人限制层数时，`PalsyController` 用它代替默认上限（`0x2BD3198`） |
+| 伪随机的基础概率 `miscConfig.prdBaseProbs`（`0x3285E08`） | 没有读，标成 `Unused::P6` | P6 | 只有节点 `DicePRD` 读 |
 | 修正的原始值 `originValue` 和附加数据 `extraData` | 不建 | 不做 | 只有界面读：暴击显示（`0x29CF0D0`）和飘字（`0x344F940`）。算原始值的第二次 T 73 照发 |
 | 构造伤害的入口 `ByAtkWithSourceOnCalDmg`（`0x2BF8DEC`）、`ByAtkWithSourceNoOnCalDmg`（`0x2BF8C44`） | T5 建了另外三个 | T8 | 目前没有调用者 |
 | 组合自己的两种查询（`0x270063C`、`0x2700748`） | T5 有计数、组合推出标志的判断，和“假设多一个组合免疫”的查询（`0x2700E24`，不可伤要用） | 随第一个调用者：`isSleeping`、`isIsolate` 和选择器 T7，节点 `CheckAbnormalCombo`、`CheckAbnormalCombos` P6 | 目前没有调用者 |
@@ -2770,6 +2790,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 - **先有规则，后删拒绝。** 规则没接上，对应的拒绝就留着；不能让数据加载成功却没有人读。
 - **每个任务单独能编译、单独过录像。** 删一个类型之前，先查 `src`、`tests`、`examples` 里谁还在用；后面的任务才会换掉的，按上表留到那时再删。
 - **不留两套。** 旧函数在新函数接手的同一次提交里删除，不加开关。
+- **没读的字段跟着读。** 预制体、干员表和其他表里没有人读的字段在 `close` 时报出来。原版在战斗里读、规则还没有的，用 `Unused` 里以任务命名的变体标出（`prefab/unread.rs`、`parameters.rs`、`level.rs`）；做到那个任务时读它们，并删掉变体。标成 `Battle` 的必须在战斗里真的没有人读。
 - **拒绝的分类跟着删。** `read.rs` 的 `Rule` 按缺哪种零件分类；某一类的最后一个拒绝迁走时，同一次提交删掉这个变体。归哪个任务看规则本身，不看现在标的类别。
 - **游戏模式的调用点跟着流程走。** T2 建接口和默认实现，之后每个任务接上自己那几步里的调用。
 - **一处不确定就停。** 标了“未核实”的规则，先查证再写；不能先写一个近似值占位。
@@ -2798,7 +2819,7 @@ cargo run --locked --offline --release --example stage_replay -- data prefab_dat
 | 要求 | 怎样检查 |
 |---|---|
 | 执行语义完整 | 112 个事件都有触发点，或注明只属于哪个玩法；十九步每一步都有实现，或注明为空；本文每条编号规则至少有一个测试 |
-| 没有错误抽象 | 每个接口写一个测试用的零件，走一遍登记、装配、触发、改状态、重入；只新增代码和一行登记，不改 `engine`、`entity` |
+| 没有错误抽象 | 每个接口写一个测试用的零件，走一遍登记、装配、触发、改状态、重入；只新增代码和一行登记，不改 `engine`、`entity`。服务不能事后补：T4 到 T15 里，一个服务随第一个用它的节点一起加进引擎。P6 只剩零件，只读的查询和零件写在一起，用现有的读函数拼，不为它扩充 `buff_service.rs` |
 | 没有硬编码 | `engine`、`entity` 里（注释和测试除外）搜不到零件类名、模板名、单位名、关卡名、弹道名；写死的数值逐个注明来自原版的哪个常量 |
 | 没有把特例当规则 | 64 条行为差异全部改完，每条至少有一个测试；有几个条件的，每个条件都要测到 |
 | 旧实现已处理 | “现有代码的去留”各表写明删除的都已删除，查不到旧调用；D、E、F、G 四类拒绝为 0；B 类只剩“没有登记”；C 类只剩零件自己报的“这个取值还没实现” |

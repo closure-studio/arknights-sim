@@ -1,4 +1,5 @@
 use super::combat::{Class, awakes};
+use super::common::short;
 use super::*;
 use crate::entity::{Limit, Order, Preference, Rules, TargetSide};
 use crate::math::EPS;
@@ -29,7 +30,9 @@ pub(super) fn search(
         ("_minTargetNum", 1),
         ("_overrideSearchTargetTick", -1),
     ];
-    component(trigger.path_id).data.flags(f, Targets, flags);
+    let d = &component(trigger.path_id).data;
+    d.flags(f, Targets, flags);
+    d.close(f);
     let selector = trigger.selector.as_ref().map(|s| s.path_id);
     if own.is_some() && own != selector {
         let rule = Targets("require the _selector of the ability");
@@ -42,12 +45,7 @@ pub(super) fn search(
 }
 
 /// The rules of the selector `path_id`. Only an ability with a selector of its own takes `many`
-/// targets; another one takes the first (2694688). Not checked are the fields that native reads only
-/// under one that must be zero here: `_abnormalFlag` and `_abnormalCombo` (2B256B8),
-/// `_professionMask`, `_excludeAbnormalFlag` (2B25754) and `_unitTypeMask` (2B25610), and with
-/// `_secondaryFilter` 0 through 2 also `_buffKey` and `_buffKeyPairs`, and `_filterTag` but for 2
-/// (2B19BE4).
-/// Native lets any ability have any side and order; here a heal needs those of a heal and an
+/// targets; another one takes the first (2694688). Native lets any ability have any side and order; here a heal needs those of a heal and an
 /// attack those of an attack.
 pub(super) fn rules(
     f: &Faults<'_>,
@@ -130,8 +128,10 @@ pub(super) fn rules(
     } else if blocked_first && !d.is(limited, 0) {
         // The lower of the two counts.
         d.flags(f, Targets, &[("_limitTargetNum", 0), (limited, 1)]);
+        d.ignore(Unused::Native, &["_maxNum"]);
         Ok(Limit::Blocks)
     } else if d.is("_limitTargetNum", 0) {
+        d.ignore(Unused::Native, &["_maxNum"]);
         Ok(Limit::Most(128))
     } else {
         d.flags(f, Targets, &[("_limitTargetNum", 1)]);
@@ -162,7 +162,10 @@ pub(super) fn rules(
         d.flags(f, Targets, flags);
         let tile = "_excludeEnemyInRootTileAtFirst";
         d.text(f, tile, "", Targets("require an empty string"));
+        // Only for the tag (2B19BE4).
+        d.ignore(Unused::Native, &["_filterTag"]);
     }
+    d.close(f);
     range(f, h, selector.owner, character);
     Ok(Rules {
         blocked_first,
@@ -196,6 +199,9 @@ pub(super) fn range(f: &Faults<'_>, h: &Hierarchy<'_>, owner: usize, character: 
     };
     let flags = &[("_useBlackboardRangeId", 0), ("_extendable", 0)];
     d.flags(f, Targets, flags);
+    let factor = d.is("_scaleble", 1);
+    let own = &f.below(&format!("{}.", short(class)));
+    d.close(own);
     // The colliders are measured in world space (2A99C1C-CAC, 2A9AB60-ABB0).
     let own_size = |n: usize| h.nodes[n].scale == [1f32.to_bits(); 3];
     let rule = Targets("require scale 1 on the object of the range and on those above it");
@@ -228,7 +234,7 @@ pub(super) fn range(f: &Faults<'_>, h: &Hierarchy<'_>, owner: usize, character: 
         return;
     };
     // The flag makes `rangeRadius` a factor of the collider's radius (2A9BBAC-C10).
-    let factor = d.is("_scaleble", 1) && radius == 1f32.to_bits();
+    let factor = factor && radius == 1f32.to_bits();
     let rule = Targets("require 0, or 1 with a collider radius of 1");
     f.check(factor || d.is("_scaleble", 0), "_scaleble", rule);
 }
