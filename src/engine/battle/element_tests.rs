@@ -3,7 +3,7 @@ use super::buff_service_tests::alone;
 use super::buff_tests::{buff, flagged, run_for};
 use super::lifecycle::Reason;
 use super::modifier_tests::{Log, brought, does};
-use super::node_tests::{Act, act, consume, learn, refused, run, run_refused, with};
+use super::node_tests::{Act, act, consume, learn, refused, run, with};
 use super::talent_tests::{edited_neighbours, neighbours, passive};
 use super::*;
 use crate::engine::context::AttackInfo;
@@ -15,6 +15,7 @@ use crate::entity::{BattleSide, BuffData, DamageType, ELEMENTS, Element, Element
 use crate::stage::ActiveTalent;
 use crate::stage::level::extra_ep;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 /// Logs these events of the unit `who`, and those of its pool with an `e`.
@@ -54,10 +55,11 @@ fn water(b: &mut BattleController, [ally, other]: [f32; 2]) {
     let row = ElementBreak {
         ally,
         other,
-        buffs: vec![data.into()],
+        buffs: vec![data.key.clone()],
     };
     let run = Arc::make_mut(&mut b.running_game().run);
-    run.stage.breaks.insert(Element::Water, row);
+    run.stage.breaks = BTreeMap::from([(Element::Water, row)]);
+    run.breaks.insert(data.key.clone(), data.into());
 }
 
 fn left(b: &BattleController, id: InstanceId) -> [Fp; 5] {
@@ -152,7 +154,7 @@ fn an_element_without_a_point_left_breaks() {
 /// without a duration is over within the call.
 #[test]
 fn a_break_needs_a_row_and_can_be_over_at_once() {
-    let (mut b, id, source) = neighbours();
+    let (mut b, id, source) = edited_neighbours(|run| run.stage.breaks.clear());
     let log = Log::default();
     hears(&mut b, "T", id, &BREAK, &log);
     for _ in 0..2 {
@@ -349,8 +351,7 @@ fn element_damage(fields: Value) -> Act {
     act("ApplyFixedElementDamage", all).with("value", 95.)
 }
 
-/// ApplyFixedElementDamage 32357C0 and CalculateElementDamage 2735870. Loading refuses it for want of the buffs
-/// of a break.
+/// ApplyFixedElementDamage 32357C0 and CalculateElementDamage 2735870.
 #[test]
 fn a_node_hurts_an_element() {
     let hurts = |act: Act, edit: fn(&mut BattleController, InstanceId)| {
@@ -363,7 +364,7 @@ fn a_node_hurts_an_element() {
         does(&mut b, id, BuffEvent::TakeEpDamage, move |_, snapshot| {
             *sees.lock().unwrap() = snapshot.modifier.flags;
         });
-        let done = run_refused(&mut b, id, &act);
+        let done = run(&mut b, id, 0, &[act.clone()]);
         let lost = left(&b, id).map(|left| (Fp::from(1000) - left).raw_value());
         let flags = *flags.lock().unwrap();
         (done, lost, flags)

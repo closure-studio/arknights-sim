@@ -1,12 +1,16 @@
-//! Reading a BuffData, whichever file has it, and checking it with a board.
+//! Reading a BuffData, whichever file has it, and checking it with a board. One can also ask for an entry of
+//! buff_table.json.
+use super::node::User;
 use crate::engine::{Blackboard, BlackboardValue, Fp};
 use crate::entity::{
     ATTRIBUTES, AttributeRow, BuffData, COMBOS, Change, FLAGS, Flag, LifeType, Limits, Masks,
     Operation, OverrideType, Trigger, flags_in,
 };
 use crate::read::Rule::{self, Abilities, Data};
-use crate::read::{Faults, Fields, Result, Unused, every};
+use crate::read::{Faults, Field, Fields, Log, Result, Table, Unused, every};
 use crate::trace::token;
+use std::path::Path;
+use std::sync::Arc;
 
 /// The conditions of a unit under which a buff does not act, each by a field of its own.
 const STOPPERS: [(&str, Flag); 5] = [
@@ -44,12 +48,136 @@ pub(crate) const OPERATIONS: [(&str, Operation); 4] = [
     ("FINAL_SCALER", Operation::FinalScaler),
 ];
 
-/// What no buff of a run can be yet. The export of buff_table.json has numbers that no member of their
-/// enums has.
-const OFF: [(&str, Rule); 2] = [
-    ("loadFromDB", Data("require false")),
-    ("isDamageMissable", Abilities("require false")),
+/// What BuffData.DeepClone 4354A7C forgets, so that the copy of an entry has the defaults of the constructor
+/// (4354D18): false, and no key.
+const FORGOTTEN: [&str; 2] = ["isGroundBoundable", "remainingTimeKey"];
+
+/// What nobody reads of a request for an entry: all but `buffKey` and `blackboard` (2BFC264-70).
+const UNASKED: [&str; 36] = [
+    "attributes",
+    "isDurableBuff",
+    "isDamageMissable",
+    "isSilenceable",
+    "isStunnable",
+    "isFreezable",
+    "isLevitatable",
+    "isGroundBoundable",
+    "statusResistable",
+    "templateKey",
+    "disableOverride",
+    "overrideKey",
+    "overrideType",
+    "maxStackCnt",
+    "refreshRemainingTimeWhenStackMax",
+    "clearAllStackCntWhenTimeUp",
+    "maxValidStackCnt",
+    "independentCharacterSource",
+    "overrideEffectKey",
+    "overrideOnEventPriority",
+    "onEventPriority",
+    "audioSignal",
+    "lifeTimeType",
+    "takeSnapshotWhenExtend",
+    "durationKey",
+    "remainingTimeKey",
+    "lifeTime",
+    "triggerLifeType",
+    "triggerCnt",
+    "triggerInterval",
+    "waitFirstTriggerInterval",
+    "firstTriggerInterval",
+    "priority",
+    "priorityBBKeys",
+    "stripBlackboardParamsWithBuffKey",
+    "enableInitDirectionFromSource",
 ];
+
+/// What the place that gives a buff asks of its data.
+pub(crate) type Place = fn(&Faults<'_>, &BuffData);
+
+/// The BuffData of whoever gives a buff.
+pub(crate) enum Request {
+    Own(Arc<BuffData>),
+    /// `loadFromDB`: a copy of the entry of [`BuffTable`] with this key.
+    Entry {
+        key: String,
+        /// Its entries replace those of the copy (2BFBF70).
+        board: Blackboard,
+        /// The entry is not known where the request is read.
+        place: Place,
+    },
+}
+
+const TABLE: &str = "buff_table.json";
+
+/// The BuffDB (cs 289920).
+pub(crate) struct BuffTable(Table);
+
+impl BuffTable {
+    pub fn new(root: &Path) -> Self {
+        Self(Table::new(root.join(TABLE)))
+    }
+
+    /// The `templateKey` of what the `request` means, if there is one.
+    pub fn template(&self, log: &Log, request: &Request) -> Result<Option<String>> {
+        match request {
+            Request::Own(data) => Ok(data.template.clone()),
+            Request::Entry { key, .. } => self.template_of(log, key),
+        }
+    }
+
+    /// The `templateKey` of the entry `key`, if there is one.
+    pub fn template_of(&self, log: &Log, key: &str) -> Result<Option<String>> {
+        let entry = self.0.get(log, key)?;
+        Ok(entry.and_then(|entry| Some(entry["templateKey"].as_str()?.to_owned())))
+    }
+
+    /// BuffDBUtil.TryGetBuff 2BFC1EC, whose template [`super::node::Templates`] looks up.
+    pub fn resolve(&self, user: User<'_>, request: &Request) -> Result<Arc<BuffData>> {
+        match request {
+            Request::Own(data) => Ok(Arc::clone(data)),
+            Request::Entry { key, board, place } => self.entry(user, key, board, *place),
+        }
+    }
+
+    /// BuffDBUtil.TryGetBuff 2BFBE64. Adding a buff without an entry throws (27B7400, 27B7C4C).
+    pub fn entry(
+        &self,
+        User { log, file, path }: User<'_>,
+        key: &str,
+        board: &Blackboard,
+        place: Place,
+    ) -> Result<Arc<BuffData>> {
+        let path = format!("{path} {TABLE} {key}");
+        let Some(value) = self.0.get(log, key)? else {
+            return Err(log.refuse(file, path, Data("require an entry with this key")));
+        };
+        let mut entry = Field {
+            log,
+            file,
+            path,
+            value: &value,
+        }
+        .object()?;
+        // Of an entry nobody asks for it.
+        entry.ignore(Unused::Native, &["loadFromDB"]);
+        // As in the other tables of the client, an entry without a string has no `valueStr`.
+        let own = entry.get("blackboard");
+        let own = own.and_then(|list| match list.value.is_null() {
+            true => Ok(Blackboard::default()),
+            false => Blackboard::read(&list),
+        });
+        let data = data(&mut entry, own, true).and_then(|mut data| {
+            data.board.merge(board);
+            entry.judge(|f| {
+                place(f, &data);
+                Ok(data)
+            })
+        });
+        entry.close();
+        Ok(Arc::new(data?))
+    }
+}
 
 /// A number that the original converts to FP.
 fn fixed(d: &mut dyn Fields, name: &'static str) -> Result<Fp> {
@@ -61,21 +189,42 @@ fn fixed(d: &mut dyn Fields, name: &'static str) -> Result<Fp> {
     }
 }
 
-fn in_range(value: f32) -> bool {
+pub(crate) fn in_range(value: f32) -> bool {
     value.abs() < 2147483648.
 }
 
-/// Reads a BuffData.
-pub(crate) fn read(d: &mut dyn Fields) -> Result<BuffData> {
-    for (name, rule) in OFF {
-        if let Ok(true) = d.truth(name) {
-            d.reject(name, rule);
-        }
+/// Reads the BuffData of whoever gives a buff. In this `place` an entry is checked later, and its own data by
+/// the caller.
+pub(crate) fn request(d: &mut dyn Fields, place: Place) -> Result<Request> {
+    let (listed, board) = (d.truth("loadFromDB"), own_board(d));
+    if let Ok(true) = listed {
+        let key = key(d);
+        d.ignore(Unused::Native, &UNASKED);
+        let (key, board) = (key?, board?);
+        return Ok(Request::Entry { key, board, place });
     }
-    let key = d.word("buffKey").and_then(|key| {
-        let key = key.filter(|key| token(key).is_some());
-        key.ok_or_else(|| d.reject("buffKey", Data("require one word")))
-    });
+    let data = data(d, board, false)?;
+    listed?;
+    Ok(Request::Own(data.into()))
+}
+
+fn key(d: &mut dyn Fields) -> Result<String> {
+    let key = d.word("buffKey")?;
+    let key = key.filter(|key| token(key).is_some());
+    key.ok_or_else(|| d.reject("buffKey", Data("require one word")))
+}
+
+/// Reads all but `loadFromDB` and the `board`, or of an entry what its copy has.
+fn data(d: &mut dyn Fields, board: Result<Blackboard>, copied: bool) -> Result<BuffData> {
+    if copied {
+        d.ignore(Unused::Native, &FORGOTTEN);
+    }
+    // No buff of a run can be that yet.
+    if let Ok(true) = d.truth("isDamageMissable") {
+        d.reject("isDamageMissable", Abilities("require false"));
+    }
+    let forgotten = |name| copied && FORGOTTEN.contains(&name);
+    let key = key(d);
     let template = d.word("templateKey").and_then(|template| {
         let missing = || d.reject("templateKey", Data("require a key"));
         template.ok_or_else(missing).map(Some)
@@ -90,10 +239,13 @@ pub(crate) fn read(d: &mut dyn Fields) -> Result<BuffData> {
         _ => LifeType::Infinity,
     });
     let lifetime = fixed(d, "lifeTime");
-    let (duration_key, remaining_key) = (d.word("durationKey"), d.word("remainingTimeKey"));
+    let duration_key = d.word("durationKey");
+    let remaining_key = match forgotten("remainingTimeKey") {
+        true => Ok(None),
+        false => d.word("remainingTimeKey"),
+    };
     let trigger = trigger(d, rule);
     let strips = d.truth("stripBlackboardParamsWithBuffKey");
-    let board = own_board(d);
     let mut attributes = None;
     let below = d.below("attributes", &mut |d| {
         let (masks, changes) = (masks(d), changes(d));
@@ -113,8 +265,8 @@ pub(crate) fn read(d: &mut dyn Fields) -> Result<BuffData> {
     let priority_keys = d.words("priorityBBKeys");
     let event_priority = event_priority(d);
     let durable = d.truth("isDurableBuff");
-    let stoppers = STOPPERS.map(|(name, flag)| Ok(u64::from(d.truth(name)?) * flag.bit()));
-    let stoppers = every(stoppers.into_iter());
+    let stoppers = STOPPERS.iter().filter(|(name, _)| !forgotten(name));
+    let stoppers = every(stoppers.map(|&(name, flag)| Ok(u64::from(d.truth(name)?) * flag.bit())));
     // Only Entity.AddBuffEffect reads the last one (27BE854).
     let shown = [
         "audioSignal",
@@ -323,5 +475,34 @@ pub(crate) fn number(f: &Faults<'_>, board: &Blackboard, key: &str, absent: f32)
     } else {
         let rule = Data("require binary32 within FP range");
         Err(f.reject(&format!("blackboard[{key}]"), rule))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    /// 4354A7C: the copy of an entry has neither, also if the entry has.
+    #[test]
+    fn a_copy_leaves_two_fields_out() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("data")
+            .join(TABLE);
+        let mut table: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        let mut entry = table["ep_break_water"].take();
+        entry["isGroundBoundable"] = json!(true);
+        entry["remainingTimeKey"] = json!("left");
+        let read = |copied| {
+            let read = Log::load(|log| {
+                let mut entry = Field::root(log, Path::new(TABLE), &entry).object()?;
+                data(&mut entry, Ok(Blackboard::default()), copied)
+            });
+            let data = read.unwrap();
+            (data.stoppers, data.remaining_key)
+        };
+        let whole = (Flag::GroundBound.bit(), Some("left".to_owned()));
+        assert_eq!(read(false), whole);
+        assert_eq!(read(true), (0, None));
     }
 }

@@ -24,6 +24,8 @@ pub(super) const SKILLS: &str = "excel/skill_table.json";
 pub(super) const MODULES: &str = "excel/uniequip_table.json";
 pub(super) const MODULE_LEVELS: &str = "excel/battle_equip_table.json";
 pub(super) const TEMPLATES: &str = "battle/buff_template_data.json";
+pub(super) const BUFFS: &str = "buff_table.json";
+pub(super) const BREAKS: &str = "battle/ep_breakbuff_table.json";
 pub(super) const CONSTANTS: &str = "excel/gamedata_const.json";
 pub(super) const LEVEL: &str = "levels/obt/main/level_main_00-01.json";
 pub(super) const ID: &str = "main_00-01";
@@ -132,6 +134,8 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
         SCRIPTS: read(SCRIPTS), CHARS: {}, SKILLS: {},
         MODULES: {"equipDict": {}}, MODULE_LEVELS: {},
         TEMPLATES: templates,
+        BUFFS: {},
+        BREAKS: {},
         CONSTANTS: {"pushForces": constants["pushForces"],
                     "pushForceZeroIndex": constants["pushForceZeroIndex"]},
     })

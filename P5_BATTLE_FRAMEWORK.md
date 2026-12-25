@@ -2720,8 +2720,8 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 事件 110（`0x2BC63C4`） | T3 的表里有，没有人发 | T10 | 发送者只有节点 `TriggerNightmareWake`（`0x31C0A6C`），发事件的函数只对引擎开放。单位上的“待醒”记号（`0x2BC63AC`）只有血条读（`0x2B6F7F8`、`0x2B7A08C`、`0x347682C`、`0x3476E24`），不建 |
 | Buff 的 `triggerable` 标志 | T4 没有建 | P6 | 只有节点 `CheckTriggerableBuffsByKeys` 读，随它加上 |
 | 存下 Buff 的属性快照 `m_runtimeAttributesSnapshot`（`0x273DA28`） | T5 只接取快照时的那次读取，和 EXTEND 时把新黑板写进旧黑板（`0x274CB10`） | P6 | 只有节点 `ApplyCacheAtkDamageFromBuff`（`0x3223000`）和 `ApplyCacheAtkDamageByBuffBlackBoardCnt`（`0x32233D4`）读，随它们加上 |
-| `loadFromDB` 为真的 Buff | 继续拒绝 | 数据重新导出后，还没有编号；建议在 T5 合并之后、T8 之前单独做：换文件、删拒绝、补测试 | `buff_table.json` 把一个字节的枚举当四个字节导出（`lifeTimeType` 出现 257、−2147483646），只有低字节可信 |
-| 元素爆发表 `ep_breakbuff_table.json` | T5 已做爆发的规则和流程，用手写的 Buff 测试；运行里的表总是空的，所以打元素的节点 `ApplyFixedElementDamage` 读完字段后仍按类名拒绝 | 与上一行同一步 | 表里的 Buff 只给出键，内容要从 `buff_table.json` 取。那时读这张表，并删掉节点的拒绝 |
+| `loadFromDB` 为真的 Buff | 按键取 `buff_table.json` 的表项，再合入请求的黑板（`0x2BFBE64`）；没有表项的拒绝 | T5 与 T8 之间（已改） | 内容要用到的零件仍各按自己的任务拒绝。这张表的黑板项没有字符串时不写 `valueStr`，与其他 excel 表相同 |
+| 元素爆发表 `ep_breakbuff_table.json` | 已读入，内容按键从 `buff_table.json` 取；节点 `ApplyFixedElementDamage` 加载时先读它所伤元素的爆发 Buff | T5 与 T8 之间（已改） | 随包的五种爆发都用到节点 `IsCharacterOrTokenOrTrap` 和 `IfTargetSide`，它们属于 P6，登记之前伤到有表项的元素的节点仍被拒绝 |
 | 归零之后的处理 | T5 已把写生命、归零检查和“消费者”通知收在 `set_hp` 一处，归零后仍当场进入现有的离场流程，凶手由它传入 | T6（已改） | 死亡分流、凶手和离场在 T6 才重写。`hit` 里读旧内容的部分留到 T8 |
 | 写生命的三个开关 `force`、`noSource`、`skipReborn`（`0x27BD484`、`0x27BD598`–`0x27BD62C`、`0x27C00F8`） | T5 没有加，三个都按假写 | `force`、`noSource` T6（已改）；`skipReborn` T10 | 前两个随自杀加上。`InstantKill._skipReborn` 为真的，到 T10 之前拒绝 |
 | 受击流程的第一句：目标已消失就尝试取消（原因 NONE），并离开整个伤害段；这时还没看 `force`（`0x27C461C`–`0x27C4654`）。跳过的有不可伤、未命中、受击技力、事件 10、游戏模式定值和单位事件，治疗和元素两段照走。带位 7 和位 15 的修正也查一次（`0x27C13B4`），“仍不能被选中”的判断里还有一次（`0x27B55BC`） | T5 没有这一步，代码里也没有空的占位 | T6（已改） | “已消失”这个状态在 T6 才有 |

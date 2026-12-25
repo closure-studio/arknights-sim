@@ -7,6 +7,8 @@ use super::skill::Beside;
 use super::{GameData, Member, SkillConfig};
 use crate::engine::blackboard::addressed;
 use crate::engine::{Blackboard, BlackboardValue, Fp};
+use crate::parts::buff::BuffTable;
+use crate::parts::node::User;
 use crate::read::Rule::{Enemies, Skills};
 use crate::read::{Failure, Faults, LoadError, Log};
 use std::sync::Arc;
@@ -193,6 +195,7 @@ impl<'a> Assembly<'a> {
     /// With `part`, that of the module which adds a talent.
     pub(super) fn member(
         prefabs: &'a PrefabData,
+        buffs: &BuffTable,
         m: &Member,
         p: MemberParameters,
         part: Option<&PartPrefab>,
@@ -258,8 +261,14 @@ impl<'a> Assembly<'a> {
         }
         let config = p.skill.as_ref();
         let config = config.and_then(|s| {
-            let config = Faults::read(|f| SkillConfig::read(f, prefabs, s));
             let path = format!("{} ", s.board.source);
+            let user = User {
+                log: &log,
+                file: prefabs.manifest(),
+                path: &format!("{}.{}", m.character, s.board.source),
+            };
+            let resolve = |request: &_| buffs.resolve(user, request);
+            let config = Faults::read(|f| SkillConfig::read(f, prefabs, s, &resolve));
             let report = |broken: Vec<_>| prefabs.broken(&log, &m.character, &path, &broken);
             config.map_err(report).ok()
         });
@@ -396,7 +405,14 @@ impl GameData {
             Ok(match unit {
                 UnitRef::Member(m) => {
                     let row = self.members.member(log, m, &self.members.character_file)?;
-                    Assembly::member(prefabs, m, row.parameters, row.prefabs.talent.as_ref()).0
+                    Assembly::member(
+                        prefabs,
+                        &self.buffs,
+                        m,
+                        row.parameters,
+                        row.prefabs.talent.as_ref(),
+                    )
+                    .0
                 }
                 UnitRef::Enemy { key, level } => {
                     Assembly::enemy(prefabs, self.enemy_parameters(log, key, level)?)

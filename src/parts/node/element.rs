@@ -1,9 +1,9 @@
 //! Nodes that change what a unit has beside its HP: the shield, the HP that it can owe and its elements.
-use super::{Site, one_of, optional_key, target};
+use super::{ELEMENT, Site, one_of, optional_key, target};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::{BattleController, Fp, Modifier, ObjectPtr};
-use crate::entity::{ELEMENTS, Element};
+use crate::engine::{BattleController, Blackboard, Fp, Modifier, ObjectPtr};
+use crate::entity::{ELEMENT_NAMES, ELEMENTS, Element};
 use crate::read::Rule::Data;
 use crate::read::{Object, Result};
 
@@ -78,6 +78,16 @@ impl ActionNode for SetLimit {
     }
 }
 
+/// The element that ApplyFixedElementDamage hurts: that of the `board` before its `own` one.
+fn hurt(own: Element, board: &Blackboard) -> Option<Element> {
+    match board.int(ELEMENT) {
+        None => Some(own),
+        Some(named) => ELEMENTS
+            .into_iter()
+            .find(|&element| element as i32 == named),
+    }
+}
+
 /// ApplyFixedElementDamage 32357C0.
 #[derive(Debug)]
 struct ApplyFixedElementDamage {
@@ -95,24 +105,16 @@ struct ApplyFixedElementDamage {
     resisted: bool,
 }
 
-const NAMES: [(&str, Element); 5] = [
-    ("SANITY", Element::Sanity),
-    ("WATER", Element::Water),
-    ("FIRE", Element::Fire),
-    ("DARK", Element::Dark),
-    ("ANGER", Element::Anger),
-];
-/// `statusResistable` and two more enums have one byte, and were exported as four.
-const EXPORT: &str =
-    "require another export of buff_table.json, whose buffs come as the element breaks";
-
 pub(in crate::parts) fn element_damage(
     node: &mut Object<'_>,
-    _: &mut Site<'_, '_>,
+    site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    node.reject("$type", Data(EXPORT));
     let rule = Data("require an ElementType");
-    let element = one_of(node, "_elementType", &NAMES, rule);
+    let element = one_of(node, "_elementType", &ELEMENT_NAMES, rule);
+    let breaks = match element.map(|own| hurt(own, site.board)) {
+        Ok(Some(element)) => site.t.read_break(element, site.user),
+        _ => Ok(()),
+    };
     let (source, target) = (target(node, "_sourceType"), target(node, "_targetType"));
     let (value, scale) = (
         optional_key(node, "_damageValueKey"),
@@ -123,6 +125,7 @@ pub(in crate::parts) fn element_damage(
         node.bool("_isEnvDamage"),
         node.bool("_calculateDamage"),
     );
+    breaks?;
     Ok(Box::new(ApplyFixedElementDamage {
         element: element?,
         source: source?,
@@ -154,11 +157,7 @@ impl ActionNode for ApplyFixedElementDamage {
         if source.is_none() && !self.sourceless {
             return false;
         }
-        let element = match battle.board(board).int("element_type") {
-            None => Some(self.element),
-            Some(own) => ELEMENTS.into_iter().find(|&element| element as i32 == own),
-        };
-        let Some(element) = element else {
+        let Some(element) = hurt(self.element, battle.board(board)) else {
             return false;
         };
         let entry = |key: &Option<String>, absent| match key {

@@ -5,7 +5,6 @@ use super::talent::{ABILITY, basic, buffs};
 use super::*;
 use crate::entity::Rules;
 use crate::read::Rule::{Abilities, Skills};
-use std::sync::Arc;
 
 const ACTION: &str = "Torappu.Battle.Abilities.AnimatedActionToOwnerAbility";
 const SEQUENCE: &str = "Torappu.Battle.Abilities.AbilitySequenceGroup";
@@ -92,12 +91,12 @@ pub(in crate::stage) struct ActivePrefab {
     pub name: Option<String>,
     pub cast: ActiveCast,
     /// The `_buffs` of the BuffAfterAffecting beside it.
-    pub after: Vec<Arc<BuffData>>,
+    pub after: Vec<Request>,
 }
 
 pub(in crate::stage) enum ActiveCast {
     /// The `_buffs` of an ActiveBuffAbility.
-    Buffs(Vec<Arc<BuffData>>),
+    Buffs(Vec<Request>),
     /// An AnimatedActionToOwnerAbility.
     Action {
         animation: String,
@@ -105,7 +104,7 @@ pub(in crate::stage) enum ActiveCast {
         /// `_waitForAttackEvent` 0.
         instant: bool,
         /// Its `_activeBuffs`.
-        buffs: Vec<Arc<BuffData>>,
+        buffs: Vec<Request>,
     },
     /// An AbilitySequenceGroup.
     Sequence {
@@ -125,7 +124,7 @@ impl ActivePrefab {
     }
 
     /// Every buff that it names.
-    pub fn buffs(&self) -> impl Iterator<Item = &Arc<BuffData>> {
+    pub fn buffs(&self) -> impl Iterator<Item = &Request> {
         let own = match &self.cast {
             ActiveCast::Buffs(buffs) | ActiveCast::Action { buffs, .. } => &**buffs,
             ActiveCast::Sequence { .. } => &[],
@@ -311,7 +310,7 @@ pub(super) fn mark(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     ability: &Component<'_>,
-) -> Checked<(Rules, Vec<Arc<BuffData>>)> {
+) -> Checked<(Rules, Vec<Request>)> {
     let f = &f.below("AnimatedActionToTargetAbility.");
     let d = &ability.data;
     animated(f, d, TO_TARGET);

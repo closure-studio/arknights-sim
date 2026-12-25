@@ -33,7 +33,7 @@ pub(super) struct FighterData {
     /// One for each talent of the graph; empty for an enemy.
     pub(super) talents: Vec<Judged<TalentPrefab>>,
     /// The buffs of the `_commonAbilities` of an operator.
-    pub(super) commons: Vec<Arc<BuffData>>,
+    pub(super) commons: Vec<Request>,
     /// Those of them that a node of a buff casts, each group before its children.
     pub(super) actives: Vec<ActivePrefab>,
     /// Its `_traitAbility`.
@@ -807,23 +807,17 @@ fn casts(f: &Faults<'_>, h: &Hierarchy<'_>, node: usize, modes: &[UnitMode], pat
 /// The buffs that a PassiveBuffAbility in `_commonAbilities` puts on its operator, with an empty board
 /// (94-p56c battle 4, seq 2528627-2528653). None changes an attribute: in native they come before the
 /// first HP, and in a run after it.
-fn common(
-    f: &Faults<'_>,
-    h: &Hierarchy<'_>,
-    ability: &Component<'_>,
-) -> Checked<Vec<Arc<BuffData>>> {
+fn common(f: &Faults<'_>, h: &Hierarchy<'_>, ability: &Component<'_>) -> Checked<Vec<Request>> {
     awakes(f, h, ability.owner);
     talent::basic(f, ability);
-    let buffs = buffs(f, ability, "_buffs", |f, d| {
-        let data = talent::passive(f, d, None);
+    let buffs = buffs(f, ability, "_buffs", |f, data| {
         let rule = Skills("require empty on a common ability");
-        d.text(f, "templateKey", "empty", rule);
-        d.flags(f, Skills, &[("independentCharacterSource", 0)]);
-        let data = data?;
+        let empty = data.template.as_deref() == Some("empty");
+        f.check(empty, "templateKey", rule);
+        let rule = Skills("require 0");
+        f.check(!data.by_card, "independentCharacterSource", rule);
         let rule = Abilities("require none on a common ability before T8");
-        let none = data.changes.is_empty();
-        f.check(none, "attributes.attributeModifiers", rule);
-        Ok(data)
+        f.check(data.changes.is_empty(), talent::MODIFIERS, rule);
     });
     ability.data.close(f);
     buffs

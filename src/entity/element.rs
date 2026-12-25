@@ -1,6 +1,4 @@
-use super::BuffData;
-use crate::engine::{BuffId, Fp, PrecisePeriodicTimer};
-use std::sync::Arc;
+use crate::engine::{Blackboard, BlackboardValue, BuffId, Fp, PrecisePeriodicTimer};
 
 /// ElementType (cs 473427): the elements that a unit withstands for a while.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -20,14 +18,32 @@ pub(crate) const ELEMENTS: [Element; 5] = [
     Element::Anger,
 ];
 
+/// By the name that the data have for it.
+pub(crate) const ELEMENT_NAMES: [(&str, Element); 5] = [
+    ("SANITY", Element::Sanity),
+    ("WATER", Element::Water),
+    ("FIRE", Element::Fire),
+    ("DARK", Element::Dark),
+    ("ANGER", Element::Anger),
+];
+
 /// EPBreakBuffData (cs 469129): what follows as nothing is left of an element.
 #[derive(Clone, Debug)]
 pub(crate) struct ElementBreak {
     /// The seconds that the recovery of an operator takes, and of any other unit (27C7AA4).
     pub ally: f32,
     pub other: f32,
-    /// All that hurts is in these buffs.
-    pub buffs: Vec<Arc<BuffData>>,
+    /// `elementBuffs`: all that hurts is in these entries of buff_table.json.
+    pub buffs: Vec<String>,
+}
+
+impl ElementBreak {
+    /// What its buffs are given for a recovery that takes this long (_CreateBrokenBuff 27C75C8).
+    pub fn board(seconds: f32) -> Blackboard {
+        let mut board = Blackboard::default();
+        board.put("ep_break_duration", BlackboardValue::Number(seconds));
+        board
+    }
 }
 
 /// Entity.m_epArray and m_epRecoverTimer with the EPController (cs 490622) of the unit.
