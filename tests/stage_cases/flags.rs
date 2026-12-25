@@ -273,7 +273,7 @@ fn a_stun_leaves_an_immune_enemy_alone_but_its_buff_runs() {
 }
 
 #[test]
-fn an_immunity_to_what_no_buff_can_do_changes_nothing() {
+fn an_immunity_hides_no_other_flag() {
     let others = [
         "silenceImmune",
         "sleepImmune",

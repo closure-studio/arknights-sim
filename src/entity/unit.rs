@@ -3,7 +3,8 @@ use super::ability::{
     Replacement, Selector, Trigger, TriggerId,
 };
 use super::attributes::{Attribute, Attributes, Panel, attack_time, hp_period};
-use super::buff::{Buffs, Flag};
+use super::buff::Buffs;
+use super::flags::{Flag, Masks, Provider, flags_in};
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
 use crate::engine::{
@@ -105,8 +106,6 @@ pub(crate) struct Unit {
     pub buffs: Buffs,
     /// Entity.m_eventPool.
     pub events: EventPool<UnitEvent>,
-    /// `stunImmune` of its data.
-    pub stun_immune: bool,
     pub playing: Option<Playing>,
     /// Where it was last told to face (m_currentLOrR, m_currentUOrD); [`Self::pose`] is what shows.
     pub left: bool,
@@ -193,20 +192,71 @@ impl Unit {
     /// Lets the buff of a talent, which has just come, act, or whichever of its group does instead.
     pub fn mount(&mut self, uid: u32) {
         let Some(group) = self.buffs.group(uid).map(str::to_owned) else {
-            self.enable(uid, true);
+            self.enable_early(uid, true);
             return;
         };
         let mut at = 0;
         while let Some(uid) = self.buffs.queued(&group, at) {
-            self.enable(uid, at == 0);
+            self.enable_early(uid, at == 0);
             at += 1;
         }
     }
-    fn enable(&mut self, uid: u32, on: bool) {
-        let stunned = self.has(Flag::Stunned);
+    fn enable_early(&mut self, uid: u32, on: bool) {
         // Its nodes would not find the unit yet, so loading refuses them.
-        if let Some(on) = self.buffs.enable(uid, on, stunned) {
+        if let Some(on) = self.enable(uid, on) {
             self.modify(uid, on);
+        }
+    }
+    /// Buff.set_isEnabled 273E4EC of the buff `uid`. Returns whether it acts now, if that has changed.
+    pub fn enable(&mut self, uid: u32, on: bool) -> Option<bool> {
+        let stopped = self.stops(uid);
+        self.buffs.enable(uid, on, stopped)
+    }
+    /// 2744700-28: whether its state stops the buff `uid` or no longer does so.
+    pub fn reconsider(&mut self, uid: u32) -> Option<bool> {
+        let stopped = self.stops(uid);
+        self.buffs.reconsider(uid, stopped)
+    }
+    /// The five questions of Buff._UpdateIsEnabledIfNotFinished 273E59C.
+    fn stops(&self, uid: u32) -> bool {
+        let stoppers = self.buffs.data(uid).map_or(0, |data| data.stoppers);
+        flags_in(stoppers).any(|flag| match flag {
+            Flag::Stunned => self.stunned(),
+            Flag::Levitate => self.attributes.flags.levitates(),
+            Flag::GroundBound => self.attributes.flags.is_ground_bound(),
+            flag => self.has(flag),
+        })
+    }
+    /// The questions of BuffContainer.NewBuff 274D45C before there is a buff with these `masks`: whether an
+    /// anti keeps it away (274DC2C), whether the unit can leave the ground (274DE1C) or be bound to it
+    /// (274E00C), and what it has against the `source`. An enemy `walks` by itself or flies, and no one else
+    /// does either.
+    pub fn takes(&self, masks: &Masks, walks: Option<bool>, source: Option<&Unit>) -> bool {
+        let (levitates, bound) = (self.has(Flag::Levitate), self.has(Flag::GroundBound));
+        let leaves = |walks| (walks || bound) && (!levitates || masks.has(Flag::ForceLevitate));
+        let lands = |walks: bool| (!walks || levitates) && !bound;
+        let cancels = |source: &Unit| source.has(Flag::BuffAddCanBeCanceledIfDefense);
+        let refused = self.attributes.flags.wards_off(masks.flags)
+            || masks.has(Flag::Levitate) && !walks.is_some_and(leaves)
+            || masks.has(Flag::GroundBound) && !walks.is_some_and(lands)
+            || source.is_some_and(cancels) && self.has(Flag::DefenseBuffAddIfCancelableBuff);
+        !refused
+    }
+    /// Buff._PreprocessDeltaTime 27448A0: how much of its time the buff `uid` loses in an update of `dt`. The
+    /// highest resistance to any of its own flags counts (274AA64), and below zero none.
+    pub fn buff_time(&self, uid: u32, dt: Fp) -> Fp {
+        if !self.buffs.resistable(uid) {
+            return dt;
+        }
+        let flags = flags_in(self.buffs.masks(uid).flags);
+        let resistances = flags.map(|flag| self.buffs.resistance(flag));
+        let rest = Fp::from(1) - resistances.fold(Fp::from(0), Fp::max);
+        let rest = self.get(Attribute::OneMinusStatusResistance) * rest;
+        let dt = dt / rest.max(Fp::from_float(0.001));
+        if self.buffs.slows(uid) {
+            dt * self.get(Attribute::SlowDown)
+        } else {
+            dt
         }
     }
     /// The buff `uid` acts from now on, or does so no more: whatever it modifies changes. The unit is not
@@ -214,7 +264,11 @@ impl Unit {
     /// its modified maximum: a unit with full HP keeps them full here, which is at least 1. So none is an
     /// attempt to leave it none.
     fn modify(&mut self, uid: u32, on: bool) {
-        let attributes = self.buffs.attributes(uid);
+        let (masks, attributes) = (self.buffs.masks(uid), self.buffs.attributes(uid));
+        match on {
+            true => self.attributes.flags.add(Provider::Buff(uid), &masks),
+            false => self.attributes.flags.remove(Provider::Buff(uid), &masks),
+        }
         for &attribute in &attributes {
             match on {
                 true => self.attributes.add(attribute, uid),
@@ -243,23 +297,21 @@ impl Unit {
         }
         self.react(attribute);
     }
-    /// Attributes.GetAbnormalFlag 2700480: an immunity hides the flag, and its buff stays.
+    /// Attributes.GetAbnormalFlag 2700480.
     pub fn has(&self, flag: Flag) -> bool {
-        let given = |flag| {
-            self.buffs
-                .iter()
-                .any(|buff| buff.data.flags.contains(&flag))
-        };
-        let immune = || self.stun_immune || given(Flag::StunImmune);
-        given(flag) && !(flag == Flag::Stunned && immune())
+        self.attributes.flags.has(flag)
     }
     /// Entity.isStunned 27B1394.
     pub fn stunned(&self) -> bool {
-        self.has(Flag::Stunned)
+        self.has(Flag::Stunned) || self.has(Flag::StunnedNoAmplifyDamage)
+    }
+    /// Entity.isDisarmed 27B1714.
+    fn disarmed(&self) -> bool {
+        self.has(Flag::ForceDisarmed) || self.has(Flag::Disarmed) && !self.has(Flag::Invincible)
     }
     /// Entity.canUseAtkOrCbt 27B167C.
     pub fn can_attack(&self) -> bool {
-        !self.stunned() && !self.has(Flag::ForceDisarmed)
+        !self.stunned() && !self.disarmed()
     }
     /// Whether it holds no enemy: Character.OnTick 2B68DA4-B8, SearchBlockee 2BB1640-64.
     pub fn blocks_none(&self) -> bool {
@@ -350,7 +402,6 @@ impl Unit {
             commons,
             buffs: Buffs::default(),
             events: EventPool::default(),
-            stun_immune: false,
             playing: None,
             left,
             back: false,

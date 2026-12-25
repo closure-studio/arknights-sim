@@ -1,4 +1,5 @@
 use super::ability_tests::{SPOT, load};
+use super::buff_service_tests::alone;
 use super::push_tests::put;
 use super::recovery_tests::{gains, hurt};
 use super::side_tests::{advance_until, start};
@@ -1402,7 +1403,7 @@ fn a_block_count_out_of_range_releases_everyone() {
 }
 
 /// Spot in the way of slimes, all with many HP, as he blocks three of them.
-fn crowd() -> (BattleController, InstanceId) {
+pub(super) fn crowd() -> (BattleController, InstanceId) {
     let mut run = load("main_00-01", &[(SPOT, 300, (2, 2), 1)]);
     let enemies = run.enemies.iter_mut().map(|enemy| &mut enemy.panel);
     for panel in enemies.chain([&mut run.squad[0].panel]) {
@@ -1471,7 +1472,9 @@ fn a_disarmed_unit_starts_no_attack_and_only_an_operator_stops_its_own() {
 fn an_immunity_hides_a_stun_that_counts_down_all_the_same() {
     let (mut b, spot) = crowd();
     let mut plain = b.clone();
-    let immune = add(&mut b, spot, flagged("immune", Flag::StunImmune));
+    let mut immune = alone("immune");
+    immune.edit().masks.immunes = Flag::Stunned.bit();
+    let immune = b.bring(spot, None, immune).unwrap();
     for b in [&mut b, &mut plain] {
         add(b, spot, lasting(1., stunning()));
         run_for(b, 10);

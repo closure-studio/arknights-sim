@@ -263,12 +263,12 @@ fn a_strike_that_no_battle_executes_is_refused_by_its_field() {
             json!(7),
             "RangedAttack._activeBuffs[0].attributes.attributeModifiers",
         ),
-        // Only a stun is resisted as this one is.
+        // Nothing freezes a unit yet.
         (
             0,
             ranged,
             own("attributes.abnormalFlags"),
-            json!([6]),
+            json!([16]),
             "RangedAttack._activeBuffs[0].attributes.abnormalFlags",
         ),
     ] {

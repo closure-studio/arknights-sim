@@ -1,7 +1,6 @@
 use super::admission::{self, Rejection};
 use super::parameters::{MemberParameters, PartPrefab, PartPrefabs};
 use crate::entity::{BattleSide, BuffData, Capsule};
-use crate::parts::buff::Known;
 use crate::read::Rule::{Abilities, Cards, Data, Enemies};
 use crate::read::{
     self, Broken, Failure, Faults, Field, Fields, Log, Reader, ReferenceError, ReferenceProblem,
@@ -779,9 +778,8 @@ impl Fields for Raw<'_> {
     fn ignore(&mut self, _: Unused, _: &[&'static str]) {}
 }
 
-/// Reads the BuffData `d`, whose flags and immunities must be `known` where it is.
-fn buff_data(f: &Faults<'_>, d: &Slot<'_, '_>, known: &[Known]) -> Checked<BuffData> {
-    crate::parts::buff::read(&mut Raw(f, d), known)
+fn buff_data(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<BuffData> {
+    crate::parts::buff::read(&mut Raw(f, d))
 }
 
 pub(super) struct Enemy {

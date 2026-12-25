@@ -169,7 +169,7 @@ events! {
     27 BeforeTrySetHpZero "ON_BEFORE_TRY_SET_HP_ZERO" ALWAYS Owner [Modifier] 2 Modifier None;
     28 BeforeDisappear "ON_BEFORE_DISAPPEAR" ALWAYS Owner [] 0 Nothing Some("T6");
     29 OwnerKilledByMainTarget "ON_OWNER_KILLED_BY_MAIN_TARGET" UNASKED Owner [MainTarget] 0 Nothing None;
-    30 AbnormalFlagDirty "ON_ABNORMAL_FLAG_DIRTY" ALWAYS Owner [] 0 Nothing Some("T5");
+    30 AbnormalFlagDirty "ON_ABNORMAL_FLAG_DIRTY" ALWAYS Owner [] 0 Nothing None;
     31 AfterCalculateDamage "ON_AFTER_CALCULATE_DAMAGE" ALWAYS Pushed [Target] 2 Nothing None;
     32 BuffLateEnable "ON_BUFF_LATE_ENABLE" OWN Owner [] 0 Nothing None;
     33 SkillStart "ON_SKILL_START" ALWAYS Owner [Ability] 0 Nothing Some("T10");
@@ -232,8 +232,8 @@ events! {
     90 HalfIdleGainEquip "HALF_IDLE_GAIN_EQUIP" HEARD Owner [MainTarget] 0 Nothing Some("half idle mode");
     91 HalfIdleGainTrap "HALF_IDLE_GAIN_TRAP" HEARD Owner [MainTarget] 0 Nothing Some("half idle mode");
     92 OutputAtkOrHealEachSpell "ON_OUTPUT_ATK_OR_HEAL_EACH_SPELL" ALWAYS Owner [Ability] 2 Nothing None;
-    93 PalsyOverflow "ON_PALSY_OVERFLOW" HEARD Pushed [] 0 Nothing Some("T5");
-    94 TriggerPalsy "ON_TRIGGER_PALSY" HEARD Pushed [] 0 Nothing Some("T5");
+    93 PalsyOverflow "ON_PALSY_OVERFLOW" HEARD Pushed [] 0 Nothing Some("T12");
+    94 TriggerPalsy "ON_TRIGGER_PALSY" HEARD Pushed [] 0 Nothing Some("T12");
     95 SkillRetriggered "ON_SKILL_RETRIGGERED" ALWAYS Owner [Ability] 0 Nothing Some("T10");
     96 AutoChessModeChanged "ON_AUTO_CHESS_MODE_CHANGED" NEVER Owner [] 0 Nothing Some("auto chess mode");
     97 OwnerBlockModeChanged "ON_OWNER_BLOCK_MODE_CHANGED" ALWAYS Owner [] 0 Nothing Some("T12");

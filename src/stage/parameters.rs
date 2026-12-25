@@ -1,6 +1,6 @@
 use super::{GameData, Member};
 use crate::engine::{Attribute, Blackboard, BlackboardValue, Fp, Panel};
-use crate::entity::{ATTRIBUTES, AttributeRow};
+use crate::entity::{ATTRIBUTES, AttributeRow, IMMUNITIES, Masks};
 use crate::math::round_int;
 use crate::read::Rule::{self, Data, Skills};
 use crate::read::{Field, Log, Object, Reported, Result, Unused, every};
@@ -374,12 +374,10 @@ fn frame_attributes(data: Field<'_>, absent: Attributes) -> Result<Attributes> {
         let value = data.member(row.field, listed)?;
         Ok((slot, value.map(|value| fp_value(&value)).transpose()?))
     }));
-    data.verify(
-        "stunImmune",
-        Field::bool,
-        |value| !value,
-        Rule::Attributes("require false on a character"),
-    );
+    for (name, _) in IMMUNITIES {
+        let rule = Rule::Attributes("require false on a character");
+        data.verify(name, Field::bool, |value| !value, rule);
+    }
     for (slot, value) in values? {
         a[slot] = value.unwrap_or(a[slot]);
     }
@@ -1040,7 +1038,8 @@ pub(super) struct EnemyRow<'a> {
     pub(super) not_count_in_total: Option<bool>,
     pub(super) range_radius: Option<f32>,
     pub(super) block_volume: Option<i32>,
-    pub(super) stun_immune: Option<bool>,
+    /// Whether it has each of [`IMMUNITIES`].
+    pub(super) immunities: [Option<bool>; IMMUNITIES.len()],
     pub(super) attributes: [Option<f32>; Panel::LEN],
     // These have no `m_defined`: an empty one leaves the earlier layer as it is.
     pub(super) talent: Field<'a>,
@@ -1069,19 +1068,21 @@ impl<'a> EnemyRow<'a> {
                 }));
                 let block_volume = a.member("blockVolume", database);
                 let block_volume = block_volume.and_then(|f| defined(f, |f| f.int()));
-                let stun_immune = a
-                    .get("stunImmune")
-                    .and_then(|f| defined(Some(f), |f| f.bool()));
-                for name in IMMUNITIES {
-                    defined(a.optional(name), |f| f.bool()).ok();
-                }
+                let immunities = every(IMMUNITIES.iter().enumerate().map(|(at, (name, _))| {
+                    let own = a.member(name, *name == "stunImmune")?;
+                    Ok((at, defined(own, |f| f.bool())?))
+                }));
                 a.ignore(Unused::Native, &["spRecoveryPerSec"]);
                 a.close_enemy();
                 let mut attributes = [None; Panel::LEN];
                 for (slot, value) in values? {
                     attributes[slot] = value;
                 }
-                Ok((attributes, block_volume?, stun_immune?))
+                let mut own = [None; IMMUNITIES.len()];
+                for (at, value) in immunities? {
+                    own[at] = value;
+                }
+                Ok((attributes, block_volume?, own))
             });
         let prefab_key = o
             .get("prefabKey")
@@ -1115,7 +1116,7 @@ impl<'a> EnemyRow<'a> {
             ],
         );
         o.close_enemy();
-        let (attributes, block_volume, stun_immune) = listed?;
+        let (attributes, block_volume, immunities) = listed?;
         Ok(Self {
             data,
             layer,
@@ -1127,7 +1128,7 @@ impl<'a> EnemyRow<'a> {
             not_count_in_total: not_count?,
             range_radius: range_radius?,
             block_volume,
-            stun_immune,
+            immunities,
             attributes,
             talent: talent?,
             skills: skills?,
@@ -1140,22 +1141,6 @@ impl<'a> EnemyRow<'a> {
         self.data.log.refuse(self.data.file, path, rule)
     }
 }
-
-/// Each hides one flag or combination, as `stunImmune` hides the stun. No buff here has one of those, so
-/// a true one changes nothing.
-const IMMUNITIES: [&str; 11] = [
-    "silenceImmune",
-    "sleepImmune",
-    "frozenImmune",
-    "levitateImmune",
-    "disarmedCombatImmune",
-    "fearedImmune",
-    "palsyImmune",
-    "attractImmune",
-    "teleportImmune",
-    "groundBoundImmune",
-    "isolateImmune",
-];
 
 /// Of a SourceApplyWay.
 fn ranged(way: &Field<'_>) -> Result<bool> {
@@ -1225,6 +1210,18 @@ impl<'a> EnemyLayers<'a> {
             *value = self.last(|row| row.attributes[slot]).unwrap_or(*value);
         }
         a
+    }
+
+    /// What it is immune to for good.
+    pub(super) fn immunities(&self) -> Masks {
+        let mut own = Masks::default();
+        for (at, (_, masks)) in IMMUNITIES.iter().enumerate() {
+            if self.last(|row| row.immunities[at]) == Some(true) {
+                own.immunes |= masks.immunes;
+                own.combo_immunes |= masks.combo_immunes;
+            }
+        }
+        own
     }
 
     fn parameters(&self, enemy: &str) -> Result<EnemyParameters> {
@@ -1402,5 +1399,28 @@ impl GameData {
                 .push(EnemyRow::read(data?, EnemyLayer::Database(n))?);
         }
         Ok(layers)
+    }
+}
+
+/// Every immunity that an enemy has by its data counts for the flag or the combination that its field names,
+/// and the last layer that defines it decides. All but `stunImmune` were read and dropped.
+#[test]
+fn each_immunity_of_an_enemy_is_that_of_the_last_layer() {
+    let data = GameData::open(Path::new("data")).unwrap();
+    let log = Log::default();
+    let file = Path::new("enemies");
+    let plain = &data.enemies["enemy_1007_slime"][0]["enemyData"];
+    let with = |name: &str, value: bool| {
+        let mut row = plain.clone();
+        row["attributes"][name] = serde_json::json!({ "m_defined": true, "m_value": value });
+        row
+    };
+    for (name, masks) in IMMUNITIES {
+        let [off, on] = [with(name, false), with(name, true)];
+        for (rows, expected) in [([&off, &on], masks), ([&on, &off], Masks::default())] {
+            let read = |row| EnemyRow::read(Field::root(&log, file, row), EnemyLayer::Stage);
+            let layers = EnemyLayers(rows.map(|row| read(row).unwrap()).into());
+            assert_eq!(layers.immunities(), expected, "{name}");
+        }
     }
 }

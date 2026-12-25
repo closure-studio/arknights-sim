@@ -4,7 +4,6 @@ use super::modes::ModeIndices;
 use super::search::{rules, search};
 use super::*;
 use crate::entity::{Attribute, Flag, Rules};
-use crate::parts::buff::gives;
 use crate::read::Rule::{Attributes, Skills, Targets};
 use std::sync::Arc;
 
@@ -298,8 +297,7 @@ fn buff_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Check
     let rule = Skills("require 1 in a group");
     own.check(second.is_none() || lasts, "_waitForCasting", rule);
     no_prefix(own, ability);
-    let undeadable = &[gives(6, Flag::Undeadable)];
-    let buff = only_buff(own, ability, |f, d| Ok(buff_data(f, d, undeadable)?.into()));
+    let buff = only_buff(own, ability, |f, d| Ok(buff_data(f, d)?.into()));
     let mark = second.map(|second| mark(f, h, second)).transpose();
     let buff = buff?;
     let after = after.transpose()?.map(|c| {
@@ -354,12 +352,15 @@ fn only_buff(
 /// The buff that comes after the one of the cast, which may last one update longer. A stunned operator
 /// casts nothing, so it is gone before the next one comes.
 fn stun(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
-    let data = buff_data(f, d, &[gives(0, Flag::Stunned)])?;
+    let data = buff_data(f, d)?;
     let rule = Attributes("require none");
     let list = "attributes.attributeModifiers";
     f.check(data.changes.is_empty(), list, rule);
-    let rule = Attributes("require STUNNED (0)");
-    f.check(!data.flags.is_empty(), "attributes.abnormalFlags", rule);
+    let (stuns, rule) = (
+        data.masks.has(Flag::Stunned),
+        Attributes("require STUNNED (0)"),
+    );
+    f.check(stuns, "attributes.abnormalFlags", rule);
     Ok(data.into())
 }
 
@@ -495,7 +496,7 @@ pub(super) fn hit_buffs(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Vec<Arc<Buf
 
 /// A buff that a hit puts on its target.
 fn hit_buff(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
-    let data = buff_data(f, d, &[gives(0, Flag::Stunned)])?;
+    let data = buff_data(f, d)?;
     let known = [
         Attribute::Atk,
         Attribute::Def,

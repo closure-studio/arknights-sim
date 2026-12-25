@@ -1,5 +1,6 @@
 use super::attributes::{Attribute, Terms};
-use super::buff::{AttributeModifier, Buff, Flag, Operation};
+use super::buff::{AttributeModifier, Buff, Operation};
+use super::flags::{Flag, Masks, flags_in};
 use crate::engine::{Blackboard, BlackboardValue, Fp, PrecisePeriodicTimer};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -127,7 +128,9 @@ pub struct BuffData {
     /// Its own `blackboard`.
     pub(crate) board: Blackboard,
     pub(crate) changes: Vec<Change>,
-    pub(crate) flags: Vec<Flag>,
+    pub(crate) masks: Masks,
+    /// `statusResistable`, or none for AUTOMATIC.
+    pub(crate) resistable: Option<bool>,
     /// `disableOverride`: it acts beside any other.
     pub(crate) alone: bool,
     /// `overrideKey`: its group, if that is not its key.
@@ -151,8 +154,9 @@ pub struct BuffData {
     pub(crate) event_priority: Option<i32>,
     /// `isDurableBuff`.
     pub(crate) durable: bool,
-    /// `isStunnable`: it does not act while its unit is stunned.
-    pub(crate) stunnable: bool,
+    /// The flags of its unit with which it does not act: `isSilenceable`, `isStunnable`, `isFreezable`,
+    /// `isLevitatable` and `isGroundBoundable`.
+    pub(crate) stoppers: u64,
 }
 
 impl BuffData {
@@ -184,7 +188,16 @@ impl BuffData {
         board
     }
 
-    /// What a buff of these data is if whoever gives it has this board.
+    /// _InitIsStatusResistable 27409B4. By itself it counts only its own flags, and not those that a combination
+    /// brings (274A910).
+    pub(crate) fn is_resistable(&self) -> bool {
+        let known = [Flag::Stunned, Flag::Frozen, Flag::Doze, Flag::Attracted];
+        let own = || known.iter().any(|&flag| self.masks.has(flag));
+        self.resistable.unwrap_or_else(own)
+    }
+
+    /// What a buff of these data is if whoever gives it has this board. It has no more of its masks than the
+    /// flags.
     pub fn with(&self, given: &Blackboard) -> Buff {
         let board = self.join(given);
         let lifetime = self.lifetime(&board);
@@ -192,7 +205,7 @@ impl BuffData {
             key: self.key.clone(),
             lifetime: (lifetime >= Fp::from(0)).then_some(lifetime),
             modifiers: self.modifiers(&board),
-            flags: self.flags.clone(),
+            flags: flags_in(self.masks.flags).collect(),
         }
     }
 
@@ -298,7 +311,11 @@ impl From<Buff> for BuffData {
             strips: false,
             board: Blackboard::default(),
             changes: buff.modifiers.iter().map(change).collect(),
-            flags: buff.flags,
+            masks: Masks {
+                flags: buff.flags.iter().fold(0, |all, flag| all | flag.bit()),
+                ..Masks::default()
+            },
+            resistable: None,
             alone: false,
             named: None,
             limits: Limits {
@@ -314,7 +331,7 @@ impl From<Buff> for BuffData {
             priority_keys: Vec::new(),
             event_priority: None,
             durable: false,
-            stunnable: false,
+            stoppers: 0,
             key: buff.key,
         }
     }

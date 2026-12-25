@@ -13,7 +13,7 @@ use super::registry::find;
 use crate::engine::action::{ActionList, ActionNode, BoardRef};
 use crate::engine::context::ActionTargetType;
 use crate::engine::{BattleController, Blackboard, BuffEvent, PUSH_FORCES, PUSH_ZERO_INDEX};
-use crate::entity::BuffTemplate;
+use crate::entity::{BuffTemplate, FLAGS, Flag};
 use crate::parts::buff::EVENT_PRIORITY;
 use crate::read::Rule::{self, Abilities, Data, Enemies, Targets};
 use crate::read::{Field, Fields, Log, Object, Result, Topic, Unused, every};
@@ -108,6 +108,12 @@ fn one_of<T: Copy>(
 ) -> Result<T> {
     let field = node.get(name)?;
     find(known, field.string()?).ok_or_else(|| field.reject(rule))
+}
+
+/// The `_abnormalFlag` of a node.
+fn flag(node: &mut Object<'_>) -> Result<Flag> {
+    let names = FLAGS.each_ref().map(|row| (row.name, row.flag));
+    one_of(node, "_abnormalFlag", &names, Data("require a flag"))
 }
 
 /// The key of an entry, or none for an empty one.

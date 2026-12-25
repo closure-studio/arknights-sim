@@ -1,9 +1,9 @@
 //! Nodes that trigger buffs that are there, or change them.
-use super::{Site, one_of, optional_key, target};
+use super::{Site, flag, one_of, optional_key, target};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{BattleController, Fp};
-use crate::entity::{ATTRIBUTES, Attribute, AttributeModifier, AttributeRow};
+use crate::entity::{ATTRIBUTES, Attribute, AttributeModifier, AttributeRow, FLAGS, Flag};
 use crate::parts::buff::OPERATIONS;
 use crate::read::Rule::{Attributes, Data};
 use crate::read::{Fields, Object, Result, Unused};
@@ -341,6 +341,54 @@ impl ActionNode for ModifyAttributeDataRangeOverride {
             (float(min), float(max))
         });
         battle.override_range(target, self.attribute, range, self.refresh);
+        true
+    }
+}
+
+/// UpdateAbnormalResistanceModifier 31C11EC.
+#[derive(Debug)]
+struct UpdateAbnormalResistanceModifier(Flag);
+
+/// The entry with the name of another flag than its `_abnormalFlag`.
+const RESISTED: &str = "abnormal_flag";
+
+fn named(name: &str) -> Option<Flag> {
+    let row = FLAGS.iter().find(|row| row.name.eq_ignore_ascii_case(name));
+    row.map(|row| row.flag)
+}
+
+pub(in crate::parts) fn set_resistance(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let own = flag(node);
+    let written = site.board.text(RESISTED).filter(|name| !name.is_empty());
+    if written.is_some_and(|name| named(name).is_none()) {
+        let field = format!("blackboard[{RESISTED}]");
+        return Err(node.reject(&field, Data("require a flag")));
+    }
+    Ok(Box::new(UpdateAbnormalResistanceModifier(own?)))
+}
+
+impl ActionNode for UpdateAbnormalResistanceModifier {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(own) = snapshot.buff else {
+            return false;
+        };
+        let board = battle.board(board);
+        let flag = board.text(RESISTED).and_then(named).unwrap_or(self.0);
+        let value = Fp::from_float(board.number("abnormal_resistance").unwrap_or(0.));
+        battle.set_resistance(own, flag, value);
         true
     }
 }

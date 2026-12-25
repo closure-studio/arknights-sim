@@ -3,7 +3,7 @@ use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
 use crate::engine::{BattleEvent, Buff, Flag, Fp, InstanceId, Listener, ObjectPtr, UnitEvent};
 use crate::entity::{
-    AbilityBuff, Attribute, BuffState, BuffTemplate, Buffs, Given, Joined, Limits, Reach, Unit,
+    AbilityBuff, BuffState, BuffTemplate, Buffs, FLAGS, Given, Joined, Limits, Reach, Unit,
 };
 use crate::stage::{ActiveTalent, Among, Aura, Run};
 use crate::trace::{Event, token};
@@ -57,7 +57,7 @@ impl BattleController {
     ///
     /// Nothing changes if
     /// - the key is not one word;
-    /// - it changes an attribute that nothing in a battle reads yet;
+    /// - it changes an attribute or has a flag that nothing in a battle reads yet;
     /// - it changes the attack speed or the base attack time of a unit whose attack has an end
     ///   animation, which could then start before the event of the attack.
     ///
@@ -75,10 +75,14 @@ impl BattleController {
         let unit = self.unit(target);
         let mut unread = buff.modifiers.iter();
         let unread = unread.find_map(|own| own.attribute.row().missing);
+        let mut flags = buff.flags.iter();
+        let unheard = flags.find_map(|&flag| FLAGS[flag as usize].missing);
         let refusal = if token(&buff.key).is_none() {
             Some(("key", "require one word without control characters"))
         } else if let Some(rule) = unread {
             Some(("modifiers", rule))
+        } else if let Some(rule) = unheard {
+            Some(("flags", rule))
         } else if buff.changes_attack_time() && unit.has_end_animation() {
             let rule = "require no AttackSpeed or BaseAttackTime on a unit with an end animation";
             Some(("modifiers", rule))
@@ -96,11 +100,11 @@ impl BattleController {
         Ok(self.new_buff(target, source, &given))
     }
 
-    /// The next buff of these data in this `group`, with a board of its own and the nodes of its template
-    /// (273FAF4). `own` is its `source`, if that is not on the field yet.
+    /// The next buff of these data for `target` in this `group`, with a board of its own and the nodes of its
+    /// template (273FAF4). `own` is its `target` and its `source`, if that is not on the field yet.
     fn reset_buff(
         &mut self,
-        source: Option<InstanceId>,
+        (target, source): (InstanceId, Option<InstanceId>),
         group: Option<String>,
         AbilityBuff { data, board }: &AbilityBuff,
         own: Option<&Unit>,
@@ -109,6 +113,8 @@ impl BattleController {
         let given = Given {
             source: source.map(|id| ObjectPtr::new(self, id)),
             group,
+            heavy: self.is_enemy(target) && self.unit(target).mass_level() >= 4,
+            slows: data.is_resistable() && data.template.as_ref() != Some(&run.stage.slowing),
         };
         let none = BuffTemplate::default();
         let template = data.template.as_ref();
@@ -118,7 +124,12 @@ impl BattleController {
         let board = (self.boards.get(&copy), copy.clone());
         let source = own.or(source.and_then(|id| self.any_unit(id)));
         let has = |attribute| Some(source?.get(attribute));
-        BuffState::reset(uid, given, data, board, has, template)
+        let new = BuffState::reset(uid, given, data, board, has, template);
+        // 274070C, before it is among the buffs of its unit.
+        if let Some(source) = source {
+            source.attributes.take_snapshot(&source.buffs);
+        }
+        new
     }
 
     /// The next UID. Buff.OnAllocate 27440F4 counts the buffs of all units together.
@@ -245,8 +256,14 @@ impl BattleController {
         by: Giver,
         passive: &AbilityBuff,
     ) -> Option<BuffId> {
+        if !unit.takes(&passive.data.masks, None, Some(unit)) {
+            return None;
+        }
         let group = unit.buffs.group_key(&passive.data, by.1);
-        let next = self.reset_buff(by.0, group, passive, Some(unit));
+        let next = self.reset_buff((id, by.0), group, passive, Some(unit));
+        if passive.data.is_resistable() && unit.has(Flag::AntiStatusResistable) {
+            return None;
+        }
         let uid = next.uid;
         unit.buffs.add(next, None);
         if unit.buffs.group(uid).is_some() {
@@ -259,7 +276,10 @@ impl BattleController {
                             unit.restacked(first);
                         }
                     }
-                    self.assign_board(&unit.buffs, uid, joined);
+                    if let Joined::Assigns(first) = joined {
+                        self.take_snapshot(&unit.buffs, first, (id, &unit.attributes));
+                        self.assign_board(&unit.buffs, uid, first);
+                    }
                     unit.buffs.remove(uid);
                     unit.buffs.recycle(uid);
                     return None;
@@ -445,7 +465,8 @@ impl BattleController {
     }
 
     /// BuffContainer.NewBuff 274D45C. Others finish first (274D540), which can bring the talents of a
-    /// mode. The start of the buff runs (274D708) before its modifiers count (274D788, 274D7A4). Like any
+    /// mode. Then the unit can refuse it, but one that is resistable only once it has a UID (274D658). The
+    /// start of the buff runs (274D708) before its modifiers count (274D788, 274D7A4). Like any
     /// `target` that is still an object, an enemy that has died takes it, start and all, for the shots it
     /// has left: 274D6F8 asks whether it is initialized, not whether it is alive (95-p56d battle 1, UID
     /// 50: dead #412389, OnStart #412737, OnEnable #412738).
@@ -455,13 +476,24 @@ impl BattleController {
     /// a row.
     fn bring_buff(&mut self, target: InstanceId, by: Giver, given: &AbilityBuff) -> Option<BuffId> {
         self.finish_buffs(target);
+        let unit = self.unit(target);
+        let walks = self.is_enemy(target).then(|| self.enemy(target).ground);
+        let source = by.0.and_then(|id| self.any_unit(id));
+        let masks = given.data.masks;
+        if !unit.takes(&masks, walks, source) {
+            return None;
+        }
         let group = self.unit_mut(target).buffs.group_key(&given.data, by.1);
-        let next = self.reset_buff(by.0, group, given, None);
+        let next = self.reset_buff((target, by.0), group, given, None);
+        if given.data.is_resistable() && self.unit(target).has(Flag::AntiStatusResistable) {
+            return None;
+        }
         let uid = next.uid;
         let row = self.buff_on(target, uid, by.0, given.data.key.clone());
         self.unit_mut(target).buffs.add(next, Some(row));
         let own = BuffId { target, uid };
         self.start_buff(own);
+        self.ward_off(target, masks.antis);
         if self.unit(target).buffs.is_finished(uid) || !self.join_group(own) {
             self.remove_finished(own);
             return None;
@@ -491,20 +523,22 @@ impl BattleController {
         }
         let limits = self.limits(buffs, uid);
         let joined = self.unit_mut(target).buffs.join(uid, limits);
-        if let Joined::Stacks(uid) = joined {
-            self.restack_buff(BuffId { target, uid });
+        match joined {
+            Joined::Stacks(uid) => self.restack_buff(BuffId { target, uid }),
+            Joined::Assigns(first) => {
+                let unit = self.unit(target);
+                self.take_snapshot(&unit.buffs, first, (target, &unit.attributes));
+                let buffs = std::mem::take(&mut self.unit_mut(target).buffs);
+                self.assign_board(&buffs, uid, first);
+                self.unit_mut(target).buffs = buffs;
+            }
+            Joined::Stays | Joined::Leaves => {}
         }
-        let buffs = std::mem::take(&mut self.unit_mut(target).buffs);
-        self.assign_board(&buffs, uid, joined);
-        self.unit_mut(target).buffs = buffs;
         joined == Joined::Stays
     }
 
-    /// 274CAE0-B10: the buff that the new one extends takes the entries of its board.
-    fn assign_board(&mut self, buffs: &Buffs, new: u32, joined: Joined) {
-        let Joined::Assigns(first) = joined else {
-            return;
-        };
+    /// 274CAE0-B10: the buff `first`, which the new one extends, takes the entries of its board.
+    fn assign_board(&mut self, buffs: &Buffs, new: u32, first: u32) {
         let new = self.board(buffs.board(new)).clone();
         if let Some(own) = buffs.board(first) {
             self.boards.get_mut(own).assign(&new);
@@ -531,9 +565,7 @@ impl BattleController {
 
     /// Buff.set_isEnabled 273E4EC.
     fn enable_buff(&mut self, own: BuffId, on: bool) {
-        let stunned = self.unit(own.target).has(Flag::Stunned);
-        let buffs = &mut self.unit_mut(own.target).buffs;
-        let switched = buffs.enable(own.uid, on, stunned);
+        let switched = self.unit_mut(own.target).enable(own.uid, on);
         self.switch_buff(own, switched);
     }
 
@@ -574,12 +606,6 @@ impl BattleController {
             source: source.map_or(0, |id| self.instance_uid(id)),
             key,
         }
-    }
-
-    /// Entity._OnAbnormalFlagDirty 27C3D4C.
-    pub(super) fn raise_flags(&mut self, id: InstanceId) {
-        self.emit(UnitEvent::AbnormalFlagDirty, id, Layer::default());
-        self.raise(BuffEvent::AbnormalFlagDirty, id, Layer::default());
     }
 
     /// Takes one buff off its unit. Returns whether it was still there. As the end of any buff, this
@@ -672,25 +698,17 @@ impl BattleController {
 
     /// Buff.OnTick 2744640. One that has come before its unit was on the field starts here (27446E0). It
     /// triggers before its time is over, at most once in an update.
-    fn tick_buff(&mut self, buff: BuffId, mut dt: Fp) {
+    fn tick_buff(&mut self, buff: BuffId, dt: Fp) {
         let BuffId { target, uid } = buff;
         if self.unit(target).buffs.waits(uid) {
             self.start_buff(buff);
         }
-        let unit = self.unit(target);
-        if unit.buffs.is_finished(uid) {
+        if self.unit(target).buffs.is_finished(uid) {
             return;
         }
-        if unit.buffs.resistable(uid) {
-            // 27448A0. No unit has another resistance than this one, which its range keeps from zero
-            // (2744980).
-            dt = dt / unit.get(Attribute::OneMinusStatusResistance);
-        }
-        if unit.buffs.is_stoppable(uid) {
-            let stunned = unit.has(Flag::Stunned);
-            let switched = self.unit_mut(target).buffs.reconsider(uid, stunned);
-            self.switch_buff(buff, switched);
-        }
+        let dt = self.unit(target).buff_time(uid, dt);
+        let switched = self.unit_mut(target).reconsider(uid);
+        self.switch_buff(buff, switched);
         if self.unit_mut(target).buffs.triggers(uid, dt) {
             self.trigger_buff(buff);
         }

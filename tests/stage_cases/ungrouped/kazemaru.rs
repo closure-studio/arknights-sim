@@ -190,11 +190,19 @@ fn neither_a_hit_nor_a_stun_reaches_her_during_her_switch() {
     });
     assert_eq!(stuns, [(801, ())]);
 
-    for (list, number) in [("Flags", 2), ("Immunes", 1), ("ComboImmunes", 1)] {
+    let members = "require members of the enum";
+    let unread = "require another flag, as nothing reads this one before T7";
+    for (list, number, rule) in [
+        ("Flags", 2, unread),
+        ("Flags", 46, members),
+        ("Immunes", 46, members),
+        ("ComboImmunes", 4, members),
+        ("Antis", 0, "require none on a talent before T6"),
+    ] {
         let field = format!("attributes.abnormal{list}");
         let (_export, prefabs) = stand_with(&field, json!([number]));
         let error = beside(&data, &prefabs).err().unwrap();
-        let field = format!("abnormal{list}: require only what this buff can give");
+        let field = format!("abnormal{list}: {rule}");
         assert!(error.contains(&field), "{field}\n{error}");
     }
 }

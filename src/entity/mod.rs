@@ -5,6 +5,7 @@ mod buff_data;
 mod contact;
 mod cursor;
 mod enemy;
+mod flags;
 mod muzzle;
 mod node;
 mod skill;
@@ -16,11 +17,13 @@ pub(crate) use ability::{
 };
 pub(crate) use attributes::{ATTRIBUTES, AttributeRow, Attributes, Range, attack_time, sp_period};
 pub use attributes::{Attribute, Panel};
-pub use buff::{AttributeModifier, Buff, Flag, Operation};
+pub use buff::{AttributeModifier, Buff, Operation};
 pub(crate) use buff::{BuffState, Buffs, Given, Joined};
 pub use buff_data::BuffData;
 pub(crate) use buff_data::{AbilityBuff, Change, LifeType, Limits, OverrideType, Trigger};
 pub(crate) use contact::Capsule;
+pub use flags::Flag;
+pub(crate) use flags::{COMBOS, FLAGS, IMMUNITIES, Masks, Provider, flags_in};
 #[cfg(test)]
 pub(crate) use muzzle::Pose;
 pub(crate) use muzzle::{Graphic, Muzzle, Track};

@@ -194,8 +194,8 @@ fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
         ("m_Enabled", json!(0)),
         ("_waitForAttackEvent", json!(0)),
         ("_waitForCasting", json!(1)),
-        ("_buffs.0.attributes.abnormalFlags", json!([5, 0])),
-        ("_buffs.0.attributes.abnormalImmunes", json!([5])),
+        ("_buffs.0.attributes.abnormalFlags", json!([5, 16])),
+        ("_buffs.0.attributes.abnormalImmunes", json!([46])),
         ("_buffs.0.lifeTimeType", json!(1)),
     ] {
         let place = path.replace(".0.", "[0].");

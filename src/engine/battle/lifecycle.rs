@@ -116,10 +116,15 @@ impl BattleController {
     pub(super) fn change_state(&mut self, id: InstanceId, (from, to): (i32, i32)) {
         if self.is_enemy(id) {
             const UNBALANCE: i32 = EnemyState::Unbalance as i32;
-            let registered = &mut self.object_manager.physic_objects;
             match (from, to) {
-                (UNBALANCE, _) => registered.retain(|&other| other != id),
-                (_, UNBALANCE) => registered.push(id),
+                // UnbalanceState.OnExit 2B97BEC, whatever comes next.
+                (UNBALANCE, _) => {
+                    self.unbalance(id, false);
+                    self.raise(BuffEvent::BeforeExitUnbalancedState, id, Layer::default());
+                    let registered = &mut self.object_manager.physic_objects;
+                    registered.retain(|&other| other != id);
+                }
+                (_, UNBALANCE) => self.object_manager.physic_objects.push(id),
                 _ => {}
             }
         }

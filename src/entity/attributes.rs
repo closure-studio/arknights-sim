@@ -1,4 +1,5 @@
 use super::buff::{Buffs, Operation};
+use super::flags::{Flags, Masks};
 use crate::engine::Fp;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -221,7 +222,7 @@ impl Modifying {
     }
 }
 
-/// Attributes (cs 219327): what a unit has of each attribute, and who modifies it.
+/// Attributes (cs 219327): what a unit has of each attribute and flag, and who modifies it.
 #[derive(Clone)]
 pub(crate) struct Attributes {
     /// m_rawData.
@@ -234,12 +235,14 @@ pub(crate) struct Attributes {
     ranges: BTreeMap<Attribute, Range>,
     /// m_attributeModifiers.
     modifying: BTreeMap<Attribute, Modifying>,
+    pub flags: Flags,
 }
 
 impl Attributes {
     /// Attributes.Reset 26FC2E8 with data that are in their ranges.
     pub fn new(raw: Panel) -> Self {
         Self {
+            flags: Flags::new(&Masks::default()),
             raw,
             last: raw,
             now: raw.0.map(|value| OnceLock::from(Fp::from_raw(value))),
@@ -250,6 +253,23 @@ impl Attributes {
     /// Attributes.GetValue 26F537C. One that is dirty asks each of the `buffs` of the unit now.
     pub fn get(&self, attribute: Attribute, buffs: &Buffs) -> Fp {
         *self.now[attribute as usize].get_or_init(|| self.calculate(attribute, buffs))
+    }
+    /// RuntimeAttributesSnapshot.TakeSnapshot 2A172AC reads these nine, which are not dirty any more. What it
+    /// keeps of them comes with P6.
+    pub fn take_snapshot(&self, buffs: &Buffs) {
+        for attribute in [
+            Attribute::MaxHp,
+            Attribute::Atk,
+            Attribute::Def,
+            Attribute::Res,
+            Attribute::Cost,
+            Attribute::BlockCnt,
+            Attribute::AttackSpeed,
+            Attribute::BaseAttackTime,
+            Attribute::RespawnTime,
+        ] {
+            self.get(attribute, buffs);
+        }
     }
     /// The value that was read last, whether it is dirty or not.
     pub fn cached(&self, attribute: Attribute) -> Fp {

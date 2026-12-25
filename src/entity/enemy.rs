@@ -1,6 +1,7 @@
 use super::ability::AbilityId;
 use super::contact::{Bounds, Capsule, Contacts};
 use super::cursor::DirectionCursor;
+use super::flags::Flags;
 use super::move_controller::MoveController;
 use crate::engine::{Flag, Fp, LegacyRandom, TweenId, UnitTweens};
 use crate::math::{Vec2, is_zero, norm, store, within};
@@ -125,7 +126,7 @@ impl Enemy {
                 prefab,
             ),
         };
-        enemy.unit.stun_immune = data.stun_immune;
+        enemy.unit.attributes.flags = Flags::new(&data.immunities);
         // InitFaceTo (0x2B87800) asks the cursor, which may already pass its first node.
         let locator = enemy.cursor.locator(position);
         let direction = enemy.cursor.next_direction(stage, locator);
@@ -195,10 +196,9 @@ impl Enemy {
             contacts: Contacts::default(),
         }))
     }
-    /// Whether it cannot be blocked: Entity.isBlockFree 27B56C0, whose flag UNBALANCE holds too
-    /// (2B97550).
+    /// Whether it cannot be blocked: Entity.isBlockFree 27B56C0.
     pub(crate) fn block_free(&self) -> bool {
-        matches!(self.state, State::Unbalance { .. }) || self.unit.has(Flag::BlockFree)
+        self.unit.has(Flag::BlockFree)
     }
     /// The state change of the state machine in Enemy.OnTick (0x2B8D4C0). Only the state at entry
     /// runs its tick.

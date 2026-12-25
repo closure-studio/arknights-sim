@@ -10,7 +10,9 @@ use super::talent_tests::neighbours;
 use super::{BattleController, Reason};
 use crate::engine::{BuffEvent, BuffId, FIXED_DELTA_TIME_FP, Fp, InstanceId};
 use crate::entity::{AbilityBuff, Attribute, Operation, OverrideType};
-use Attribute::{Atk, BlockCnt, Def, DefPenetrate, MassLevel, MaxHp, MoveSpeed, ResPenetrate};
+use Attribute::{
+    Atk, BlockCnt, Def, DefPenetrate, MassLevel, MaxHp, MoveSpeed, ResPenetrate, RespawnTime,
+};
 use Operation::{Addition, FinalAddition, FinalScaler, Multiplier};
 use serde_json::json;
 
@@ -201,13 +203,22 @@ fn a_node_replaces_the_range_of_an_attribute() {
 /// What the change of the block count finds in the mass level of Rangers, which `act` changes as well: the
 /// number that was read last, and what it is.
 fn looked(b: &mut BattleController, act: impl FnOnce(&mut BattleController)) -> Vec<i32> {
-    let look = |b: &mut BattleController, own: BuffId| {
-        let last = b.unit(own.target).attributes.cached(MassLevel);
-        b.modify_cost(None, last.as_int());
-        let now = get(b, own.target, MassLevel);
-        b.modify_cost(None, now.as_int());
-        assert_eq!(b.unit(own.target).attributes.cached(MassLevel), now);
-    };
+    looked_at(b, |b, own| look(b, own, MassLevel), act)
+}
+
+fn look(b: &mut BattleController, own: BuffId, attribute: Attribute) {
+    let last = b.unit(own.target).attributes.cached(attribute);
+    b.modify_cost(None, last.as_int());
+    let now = get(b, own.target, attribute);
+    b.modify_cost(None, now.as_int());
+    assert_eq!(b.unit(own.target).attributes.cached(attribute), now);
+}
+
+fn looked_at(
+    b: &mut BattleController,
+    look: fn(&mut BattleController, BuffId),
+    act: impl FnOnce(&mut BattleController),
+) -> Vec<i32> {
     let rangers = b.operators().nth(1).unwrap().0;
     let looks = looks("looks", BuffEvent::BlockCntChange, look);
     let looks = b.bring(rangers, None, looks).unwrap();
@@ -255,6 +266,75 @@ fn a_new_stack_marks_every_attribute_before_anything_follows() {
         b.put(rangers, None, heavier());
     };
     assert_eq!(looked(&mut b, act), [13, 23, 23, 23]);
+}
+
+/// 274070C and 274A1BC: each load of the modifiers of a buff ends with a reading of nine attributes of its
+/// source, before the buff counts there. So what follows the first change of a buff that a unit gives itself
+/// finds the old value of a later one, but the new one if someone else gives it. Without the reading a dirty
+/// one was new in both, and the stack gave [23, 13].
+#[test]
+fn a_buff_reads_nine_attributes_of_its_source_as_it_loads() {
+    let look = |b: &mut BattleController, own| look(b, own, RespawnTime);
+    let both = [(BlockCnt, Addition, 1.), (RespawnTime, Addition, 10.)];
+    let own = stacking(changes("own", &both));
+    let (mut b, shield, rangers) = neighbours();
+    let last = get(&b, rangers, RespawnTime).as_int();
+    b.unit_mut(rangers).overwrite(RespawnTime, Fp::from(3));
+    for (source, seen) in [(rangers, [3, 3]), (shield, [last, 13])] {
+        let mut b = b.clone();
+        let put = |b: &mut BattleController| b.put(rangers, Some(source), own.clone());
+        let mut uid = 0;
+        assert_eq!(looked_at(&mut b, look, |b| uid = put(b)), seen);
+        put(&mut b);
+        assert_eq!(get(&b, rangers, RespawnTime), Fp::from(23));
+        b.unit_mut(rangers).overwrite(RespawnTime, Fp::from(3));
+        let first = BuffId {
+            target: rangers,
+            uid,
+        };
+        let loses = |b: &mut BattleController| b.unstack_buff(first, 1, false, true);
+        let last = if source == rangers { 13 } else { 23 };
+        assert_eq!(looked_at(&mut b, look, loses), [last, 13]);
+    }
+}
+
+/// 27402C4, 27422C0-D4 and 26FF1A0: what a node has given a buff is gone with the next load, and nobody marks
+/// that attribute, neither then nor as the buff ends. So a value that was read stays until something else
+/// marks it, and one that was dirty comes without the buff. As `enemy_shushu_support`, with a stack of which
+/// one counts.
+#[test]
+fn what_a_node_has_changed_is_lost_unnoticed_at_the_next_load() {
+    for (dirty, seen) in [(false, 160), (true, 100)] {
+        let (mut b, _, rangers) = neighbours();
+        let mut own = stacking(alone("own"));
+        (own.edit().limits.most, own.edit().limits.valid) = (20, 1);
+        b.unit_mut(rangers).overwrite(Atk, Fp::from(100));
+        let uid = b.put(rangers, None, own.clone());
+        b.put(rangers, None, own);
+        let fields = json!({
+            "_attributeType": "ATK",
+            "_formulaType": "ADDITION",
+            "_value": 60.,
+            "_useBlackboard": false,
+        });
+        let write = act("UpdateBuffAttributeModifier", fields);
+        assert!(run(&mut b, rangers, uid, &[write]));
+        if !dirty {
+            assert_eq!(get(&b, rangers, Atk), Fp::from(160));
+        }
+        let own = BuffId {
+            target: rangers,
+            uid,
+        };
+        b.unstack_buff(own, 1, false, true);
+        assert_eq!(b.unit(rangers).buffs.stack(uid, false), Some(1));
+        b.unstack_buff(own, 1, false, true);
+        run_for(&mut b, 2);
+        assert!(!b.unit(rangers).buffs.has(uid));
+        assert_eq!(get(&b, rangers, Atk), Fp::from(seen), "{dirty}");
+        b.put(rangers, None, changes("next", &[(Atk, Addition, 5.)]));
+        assert_eq!(get(&b, rangers, Atk), Fp::from(105));
+    }
 }
 
 /// 26FCC34-50: one that is marked again without a reading in between hears of the same old value. The HP
@@ -336,8 +416,13 @@ fn one_that_is_extended_can_take_the_entries_of_the_next() {
             .collect();
             new
         };
-        let first = b.put(rangers, None, given(1.));
+        let first = b.put(rangers, Some(rangers), given(1.));
+        let last = get(&b, rangers, RespawnTime);
+        b.unit_mut(rangers).overwrite(RespawnTime, Fp::from(3));
         assert_eq!(b.put(rangers, None, given(2.)), 0);
+        // 274CAC0: it reads its source again.
+        let read = b.unit(rangers).attributes.cached(RespawnTime);
+        assert_eq!(read, if assigns { Fp::from(3) } else { last });
         assert_eq!(object(&b, rangers, first).uid, first);
         let board = b.board(b.unit(rangers).buffs.board(first));
         let expected = if assigns { 2. } else { 1. };

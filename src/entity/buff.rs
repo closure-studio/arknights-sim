@@ -1,4 +1,5 @@
 use super::attributes::{Attribute, Terms};
+use super::flags::{Flag, Masks};
 use super::{BuffData, BuffTemplate, LifeType, Limits, Lists, OverrideType};
 use crate::engine::action::ActionList;
 use crate::engine::{
@@ -25,51 +26,6 @@ pub struct AttributeModifier {
     pub attribute: Attribute,
     pub operation: Operation,
     pub value: Fp,
-}
-
-/// A state that a unit is in while any of its buffs has the flag. One that is immune to stuns, by a
-/// `StunImmune` or as an enemy by its data, is never `Stunned`; there is no other immunity.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Flag {
-    /// It is read in three places:
-    /// - The state poll of the unit's update ends its cast and enters STUN. A unit in BORN is not
-    ///   polled: an enemy goes to MOVE first and is stunned one tick later, an operator goes from
-    ///   BORN straight to STUN. The first poll without the flag only returns to MOVE or IDLE;
-    ///   moving and attacking start with the next one.
-    /// - Blocking, later in an operator's update, asks for the flag and not the state. With it the
-    ///   operator releases every enemy it holds and blocks none; the update that finds it gone can
-    ///   block again. A stunned enemy stays blocked and can be blocked.
-    /// - The end of a cast, mostly in `Phase::CoroutineSimulateTick`, does not start another one
-    ///   with the flag. A flag that comes after the state poll leaves the hit of that tick alone.
-    Stunned,
-    /// Heals leave it alone: none selects it, and one that reaches it all the same is cancelled. Its
-    /// own HP recovery goes on.
-    HealFree,
-    /// An enemy with it is not blocked. The first update that finds it blocked releases it, after
-    /// its state and the end of its buffs; it stops where it is and moves on once its cast has
-    /// ended. An operator with it releases every enemy it holds and blocks none, as with `Stunned`.
-    BlockFree,
-    /// No search selects it, neither for an attack nor for a heal of its own side, not even an
-    /// operator that holds it. Whoever has it as a target already goes on: a cast takes effect, and
-    /// a held enemy keeps striking its blocker. All damage is then cancelled, while a heal counts.
-    Invincible,
-    /// Whatever sets its HP leaves at least 1: a hit, a point of recovery or a change of the
-    /// maximum. The flag itself sets nothing, so less than 1 stays until then. A hit still counts and
-    /// is not cancelled. The flag comes before the modifiers of its own buff and goes before them.
-    Undeadable,
-    /// An operator with it gets no SP by time, by its attacks or by damage that it takes
-    /// (27C684C, 27C6484). The time that has passed towards the next point stays, and what a cast
-    /// without a target gives back comes all the same (27C270C).
-    SpRecoverStopped,
-    /// It starts no attack and no heal of its own (27B167C), while a skill can be used. An operator that
-    /// attacks stops in its next update, which cuts the cast (2B738C8, 100-p57-k #87732-87736); the cast
-    /// of an enemy goes on.
-    ForceDisarmed,
-    /// No search of its own side selects it (2B2573C), and no aura enters it: one that meets it so stays
-    /// away also when the flag has gone. An aura that has entered before stays.
-    AllyTargetFree,
-    /// It hides `Stunned` as long as it lasts (2700480). A stun still comes and counts down.
-    StunImmune,
 }
 
 /// What `BattleController::add_buff` puts on a unit.
@@ -118,6 +74,10 @@ pub(crate) struct BuffState {
     most_valid: i32,
     /// 274015C, for its `stack`. The attributes that it has are its attributeMask.
     terms: BTreeMap<Attribute, Terms>,
+    /// m_abnormalResistance, what each of its stack gives. One of zero is one that it does not have.
+    resistances: BTreeMap<Flag, Fp>,
+    /// m_canSlowDown.
+    slows: bool,
     /// Of those of one group, only that with the highest priority acts, and of those the first (273ED1C).
     pub priority: i32,
     /// Buff.overrideKey, if it has one: where it competes with others.
@@ -148,10 +108,15 @@ pub(crate) struct BuffState {
     running: Call<Vec<BuffEvent>>,
 }
 
-/// Who gives a new buff, and what it competes in.
+/// Who gives a new buff, what it competes in, and what else of it depends on more than its data.
 pub(crate) struct Given {
     pub source: Option<ObjectPtr>,
     pub group: Option<String>,
+    /// Whether its unit is an enemy with a mass level of 4 or more, which is off the ground or bound to it for
+    /// half the time (_ModifyLifeTimeFinally 273FF20).
+    pub heavy: bool,
+    /// _InitCanSlowDown 2740A64.
+    pub slows: bool,
 }
 
 impl BuffState {
@@ -166,7 +131,11 @@ impl BuffState {
         source: impl Fn(Attribute) -> Option<Fp>,
         template: &BuffTemplate,
     ) -> Self {
-        let lifetime = data.lifetime(board);
+        let mut lifetime = data.lifetime(board);
+        let lifted = [Flag::Levitate, Flag::GroundBound];
+        if given.heavy && lifted.iter().any(|&flag| data.masks.has(flag)) {
+            lifetime = lifetime / Fp::from(2);
+        }
         let remaining = board.number(data.remaining_key()).map(Fp::from_float);
         let mut terms = BTreeMap::new();
         for change in &data.changes {
@@ -192,6 +161,8 @@ impl BuffState {
             most_valid: -1,
             priority: data.priority(board, &terms),
             terms,
+            resistances: BTreeMap::new(),
+            slows: given.slows,
             group: given.group,
             derived: Vec::new(),
             started: false,
@@ -357,10 +328,34 @@ impl Buffs {
     pub fn is_finished(&self, uid: u32) -> bool {
         self.objects.get(&uid).is_none_or(BuffState::is_finished)
     }
-    /// `statusResistable` AUTOMATIC holds for STUNNED (274A910, 27448A0).
+    /// Buff.isStatusResistable 273D7AC.
     pub fn resistable(&self, uid: u32) -> bool {
-        let stuns = |buff: &BuffState| buff.data.flags.contains(&Flag::Stunned);
-        self.objects.get(&uid).is_some_and(stuns)
+        let own = self.objects.get(&uid);
+        own.is_some_and(|buff| buff.data.is_resistable())
+    }
+    /// Whether what slows its unit down also slows its time down.
+    pub fn slows(&self, uid: u32) -> bool {
+        self.objects.get(&uid).is_some_and(|buff| buff.slows)
+    }
+    /// Attributes.GetAbnormalResistance 2700A14: the sum over those that act. Native keeps it until one of them
+    /// changes, which leaves nothing to see.
+    pub fn resistance(&self, flag: Flag) -> Fp {
+        let own = |buff: &BuffState| {
+            let own = buff.resistances.get(&flag).copied();
+            own.map(|own| own * Fp::from(buff.stack))
+        };
+        self.iter()
+            .filter_map(own)
+            .fold(Fp::from(0), |sum, own| sum + own)
+    }
+    /// Buff.TryUpdateAbnormalResistance 274145C.
+    pub fn set_resistance(&mut self, uid: u32, flag: Flag, value: Fp) {
+        if let Some(buff) = self.objects.get_mut(&uid) {
+            let own = buff.resistances.entry(flag).or_insert(Fp::from(0));
+            if !own.near(value) {
+                *own = value;
+            }
+        }
     }
     /// Buff.needRemove 273E8B0.
     pub fn is_unwanted(&self, uid: u32) -> bool {
@@ -588,10 +583,10 @@ impl Buffs {
         let buff = self.objects.get(&uid);
         buff.map_or_else(Vec::new, |buff| buff.terms.keys().copied().collect())
     }
-    /// Whether this one gives any flag.
-    pub fn flagged(&self, uid: u32) -> bool {
-        let flagged = |buff: &BuffState| !buff.data.flags.is_empty();
-        self.objects.get(&uid).is_some_and(flagged)
+    /// What this one does to the flags of its unit.
+    pub fn masks(&self, uid: u32) -> Masks {
+        let buff = self.objects.get(&uid);
+        buff.map_or_else(Masks::default, |buff| buff.data.masks)
     }
     /// Buff._LoadAttributesModifier 274015C once more with its `board`, whether or not it acts, as long as
     /// its whole stack counts (Buff._DoUpdateStack 274227C-88). Returns whether that is so. `source` tells
@@ -619,24 +614,19 @@ impl Buffs {
         true
     }
     /// Buff.set_isEnabled 273E4EC. One that is marked as finished is not enabled again.
-    pub fn enable(&mut self, uid: u32, on: bool, stunned: bool) -> Option<bool> {
+    pub fn enable(&mut self, uid: u32, on: bool, stopped: bool) -> Option<bool> {
         let buff = self.objects.get_mut(&uid)?;
         if on && buff.finished {
             return None;
         }
         buff.wanted = on;
-        self.reconsider(uid, stunned)
+        self.reconsider(uid, stopped)
     }
-    /// Whether the state of its unit can stop this one (2744700-20).
-    pub fn is_stoppable(&self, uid: u32) -> bool {
-        let stoppable = |buff: &BuffState| buff.data.stunnable;
-        self.objects.get(&uid).is_some_and(stoppable)
-    }
-    /// Buff._UpdateIsEnabledIfNotFinished 273E59C, whether its unit is `stunned` or not. Returns whether it
-    /// acts now, if that has changed.
-    pub fn reconsider(&mut self, uid: u32, stunned: bool) -> Option<bool> {
+    /// Buff._UpdateIsEnabledIfNotFinished 273E59C, whether a state of its unit has it `stopped` or not. Returns
+    /// whether it acts now, if that has changed.
+    pub fn reconsider(&mut self, uid: u32, stopped: bool) -> Option<bool> {
         let buff = self.objects.get_mut(&uid)?;
-        let on = buff.wanted && !(buff.data.stunnable && stunned);
+        let on = buff.wanted && !stopped;
         if buff.enabled == on {
             return None;
         }

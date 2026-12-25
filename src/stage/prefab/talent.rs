@@ -4,8 +4,7 @@ use super::modes::lone_talent;
 use super::search::range;
 use super::skill::{ACTIVE, EFFECTS, no_prefix};
 use super::*;
-use crate::entity::{Attribute, Flag, LifeType};
-use crate::parts::buff::{COMBO_IMMUNE, IMMUNE, gives};
+use crate::entity::{Attribute, LifeType};
 use crate::read::Rule::{Abilities, Attributes, Skills, Targets};
 use std::sync::Arc;
 
@@ -20,25 +19,6 @@ const CHECKER: &str = "Torappu.Battle.Abilities.BlockedToggleChecker";
 pub(super) const TRAIT: [&str; 2] = [PASSIVE, PARALLEL];
 const VALIDATOR: &str = "Torappu.Battle.TargetValidator";
 const TAG_VALIDATOR: &str = "Torappu.Battle.FilterGroupTagTargetValidator";
-
-/// The flags of a buff that a talent keeps on others.
-const STOPPED: &[Known] = &[gives(1, Flag::SpRecoverStopped)];
-/// Those of one that an operator keeps on itself. Nothing shortens it if it has a lifetime, as no operator
-/// has a status resistance.
-const OWN: &[Known] = &[
-    gives(1, Flag::SpRecoverStopped),
-    gives(3, Flag::BlockFree),
-    gives(5, Flag::Invincible),
-    gives(6, Flag::Undeadable),
-    gives(7, Flag::HealFree),
-    gives(15, Flag::AllyTargetFree),
-    gives(18, Flag::ForceDisarmed),
-    (IMMUNE, 0, Some(Flag::StunImmune)),
-    // FROZEN, STUNNED_NO_AMPLIFY_DAMAGE and SLEEPING: no buff of a run gives them.
-    (IMMUNE, 16, None),
-    (IMMUNE, 19, None),
-    (COMBO_IMMUNE, 0, None),
-];
 
 /// What a talent must have. Not listed are what only previews read (`_attachInDummy`), what
 /// `modes::Talent` holds, and the lists that native reads only under a flag listed here.
@@ -414,17 +394,20 @@ pub(super) fn passive(
     d: &Slot<'_, '_>,
     mode: Option<usize>,
 ) -> Checked<Arc<BuffData>> {
-    let data = buff_data(f, d, OWN)?;
+    let data = buff_data(f, d)?;
     let mut changes = data.changes.iter();
     let attack = changes.all(|change| change.attribute == Attribute::Atk);
     let rule = "require only ATK on a talent below the object of a mode";
     f.check(mode.is_none() || attack, MODIFIERS, Attributes(rule));
+    // It can come before its unit is on the field, where the buffs that it would end have no way to finish.
+    let rule = Attributes("require none on a talent before T6");
+    f.check(data.masks.antis == 0, "attributes.abnormalAntis", rule);
     Ok(data.into())
 }
 
 /// Without modifiers, so that none changes the HP or the attack of others in the middle of a tick.
 fn reaching(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
-    let data = buff_data(f, d, STOPPED)?;
+    let data = buff_data(f, d)?;
     let rule = Attributes("require none on an aura");
     f.check(data.changes.is_empty(), MODIFIERS, rule);
     Ok(data.into())
@@ -432,22 +415,16 @@ fn reaching(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
 
 /// Without modifiers, so that none changes the HP of a target whose heal is still to come.
 fn attached(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
-    let data = buff_data(f, d, &[])?;
+    let data = buff_data(f, d)?;
     let rule = Attributes("require none");
     f.check(data.changes.is_empty(), MODIFIERS, rule);
     Ok(data.into())
 }
 
-/// Of an ability of `_commonAbilities` that is cast. One without a lifetime never acts, so nothing that
-/// it changes would count.
+/// Of an ability of `_commonAbilities` that is cast.
 pub(super) fn given(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
-    let data = buff_data(f, d, OWN)?;
+    let data = buff_data(f, d)?;
     let rule = Abilities("require IMMEDIATELY or INFINITY");
-    let instant = data.life == LifeType::Immediately;
-    let known = instant || data.life == LifeType::Infinity;
-    f.check(known, "lifeTimeType", rule);
-    let none = data.changes.is_empty() && data.flags.is_empty();
-    let rule = "require neither flags nor modifiers on a buff without a lifetime";
-    f.check(!instant || none, "attributes", Attributes(rule));
+    f.check(data.life != LifeType::Limited, "lifeTimeType", rule);
     Ok(data.into())
 }

@@ -39,6 +39,8 @@ mod cast_tests;
 #[cfg(test)]
 mod event_tests;
 #[cfg(test)]
+mod flag_tests;
+#[cfg(test)]
 mod frame_tests;
 #[cfg(test)]
 mod heal_tests;

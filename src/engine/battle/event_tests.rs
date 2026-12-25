@@ -370,7 +370,7 @@ fn paid(by: i32) -> Listener {
 }
 
 /// `buffs` of `id` pay as they stand here, its pool ten more and the pool of the battle a hundred.
-fn heard(
+pub(super) fn heard(
     b: &mut BattleController,
     id: InstanceId,
     buffs: &[(BuffEvent, i32)],

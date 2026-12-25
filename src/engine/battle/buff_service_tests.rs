@@ -317,11 +317,9 @@ fn a_node_ends_the_buffs_of_a_kind() {
     assert_eq!(left(class, Some("STUNNED")), [false, false, true]);
     assert_eq!(left(class, Some("HEAL_FREE")), [true, true, false]);
     assert_eq!(left(class, Some("INVINCIBLE")), [true; 3]);
-    let node = act(
-        class,
-        json!({ "_targetType": OWN, "_abnormalFlag": "DOZE" }),
-    );
-    let rule = "require a flag that a buff can give";
+    assert_eq!(left(class, Some("DOZE")), [true; 3]);
+    let fields = json!({ "_targetType": OWN, "_abnormalFlag": "E_NUM" });
+    let (node, rule) = (act(class, fields), "require a flag");
     assert_eq!(refused(node), ("_abnormalFlag".into(), rule.into()));
 }
 

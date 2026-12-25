@@ -2,22 +2,28 @@
 use super::BattleController;
 use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
-use crate::engine::{BuffId, Fp, InstanceId};
+use crate::engine::{BuffId, Fp, InstanceId, UnitEvent};
 use crate::entity::{
-    Attribute, AttributeModifier, Attributes, Buffs, Character, Flag, Range, sp_period,
+    Attribute, AttributeModifier, Attributes, Buffs, Character, Flag, Masks, Provider, Range,
+    flags_in, sp_period,
 };
 
 impl BattleController {
-    /// Attributes.AddModifier 26FD140 or RemoveModifier 26FEAF8 for the buff `own`. It comes into each set
-    /// first, or goes from each. Then one attribute after the other is marked, and Entity.OnAttributeDirty
-    /// 27C383C follows before the next one is (26FD770-A0, 26FF128-58): all that a change of the maximum HP
-    /// brings about, a death or a buff that averts it, still reads the old value of a later attribute, unless
-    /// that was dirty before. The flags come last. All that follows comes again as a buff that is in no set
-    /// any more goes (26FF118-58).
+    /// Attributes.AddModifier 26FD140 or RemoveModifier 26FEAF8 for the buff `own`. Its flags count first, or no
+    /// longer do. It comes into the set of each attribute, or goes from each. Then one attribute after the
+    /// other is marked, and Entity.OnAttributeDirty 27C383C follows before the next one is (26FD770-A0,
+    /// 26FF128-58): all that a change of the maximum HP brings about, a death or a buff that averts it, still
+    /// reads the old value of a later attribute, unless that was dirty before. What hears of the flags comes last (26FE084): one by one those that it gives, the
+    /// combinations, and then what it is immune to of both, whether or not any of them holds now. Nobody hears
+    /// of an anti. All that follows comes again as a buff that is in no set any more goes (26FF118-58).
     pub(super) fn modify(&mut self, own: BuffId, on: bool) {
         let BuffId { target, uid } = own;
         let unit = self.unit_mut(target);
-        let attributes = unit.buffs.attributes(uid);
+        let (masks, attributes) = (unit.buffs.masks(uid), unit.buffs.attributes(uid));
+        match on {
+            true => unit.attributes.flags.add(Provider::Buff(uid), &masks),
+            false => unit.attributes.flags.remove(Provider::Buff(uid), &masks),
+        }
         for &attribute in &attributes {
             match on {
                 true => unit.attributes.add(attribute, uid),
@@ -27,10 +33,44 @@ impl BattleController {
         for attribute in attributes {
             self.mark_attribute(target, attribute, Some(own));
         }
-        if self.unit(target).buffs.flagged(uid) {
-            self.raise_flags(target);
+        for (flags, combos) in [
+            (masks.flags, masks.combos),
+            (masks.immunes, masks.combo_immunes),
+        ] {
+            for flag in flags_in(flags) {
+                self.flag_changed(target, flag);
+            }
+            for _ in 0..combos.count_ones() {
+                self.combo_changed(target);
+            }
         }
         self.show_buff(own);
+    }
+
+    /// The modifier of UnbalanceState, whose only mask is BLOCK_FREE (2B97550).
+    pub(super) fn unbalance(&mut self, id: InstanceId, on: bool) {
+        let masks = Masks {
+            flags: Flag::BlockFree.bit(),
+            ..Masks::default()
+        };
+        let flags = &mut self.unit_mut(id).attributes.flags;
+        match on {
+            true => flags.add(Provider::Unbalance, &masks),
+            false => flags.remove(Provider::Unbalance, &masks),
+        }
+        self.flag_changed(id, Flag::BlockFree);
+    }
+
+    /// Entity._OnAbnormalFlagDirty 27C3D4C. The state machine asks for the flag by itself.
+    fn flag_changed(&mut self, id: InstanceId, flag: Flag) {
+        self.unit_mut(id).attributes.flags.rank(flag);
+        self.emit(UnitEvent::AbnormalFlagDirty, id, Layer::default());
+        self.combo_changed(id);
+    }
+
+    /// Entity._OnAbnormalComboDirty 27C3F1C.
+    fn combo_changed(&mut self, id: InstanceId) {
+        self.raise(BuffEvent::AbnormalFlagDirty, id, Layer::default());
     }
 
     /// Attributes.MarkAttributesDirty 2700FB0 for all that the buff `own` modifies, after its stack has
@@ -149,12 +189,32 @@ impl BattleController {
     ) -> bool {
         let source = buffs.source(uid).and_then(|source| source.lock(self));
         let board = self.board(buffs.board(uid));
-        buffs.reload(uid, board, |buffs, attribute| {
+        let reloaded = buffs.reload(uid, board, |buffs, attribute| {
             let source = source?;
             if source == id {
                 return Some(own.get(attribute, buffs));
             }
             Some(self.any_unit(source)?.get(attribute))
-        })
+        });
+        if reloaded {
+            self.take_snapshot(buffs, uid, (id, own));
+        }
+        reloaded
+    }
+
+    /// Buff.TakeSnapshotToBuffAttribute 274A1BC for one of the `buffs` of the unit `id`, which has these
+    /// attributes. Every load of its modifiers ends with it (274070C).
+    pub(super) fn take_snapshot(
+        &self,
+        buffs: &Buffs,
+        uid: u32,
+        (id, own): (InstanceId, &Attributes),
+    ) {
+        let source = buffs.source(uid).and_then(|source| source.lock(self));
+        if source == Some(id) {
+            own.take_snapshot(buffs);
+        } else if let Some(source) = source.and_then(|source| self.any_unit(source)) {
+            source.attributes.take_snapshot(&source.buffs);
+        }
     }
 }

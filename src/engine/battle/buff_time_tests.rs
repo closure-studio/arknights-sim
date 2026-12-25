@@ -322,7 +322,7 @@ fn a_stun_stops_a_stunnable_buff_but_not_its_time() {
     ] {
         let mut b = base.clone();
         let mut own = own.clone().lasts(5.5 / 30.);
-        own.edit().stunnable = stunnable;
+        own.edit().stoppers = u64::from(stunnable) * Flag::Stunned.bit();
         let plain = b.unit(rangers).atk();
         assert_eq!(costs(&mut b, |b| _ = b.put(rangers, None, own)), [1]);
         let stun = Buff {

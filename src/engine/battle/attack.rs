@@ -83,10 +83,6 @@ impl BattleController {
         let beside = enemy.beside_highland(&stage.map);
         let transition = enemy.tick_state(stage, (now, dt), attack.is_some(), &mut tweens);
         if let Some(change) = transition {
-            // 276DBE0.
-            if change.0 == EnemyState::Unbalance as i32 {
-                self.raise(BuffEvent::BeforeExitUnbalancedState, id, Layer::default());
-            }
             // As the exits of ATTACK and COMBAT do (2B92DB4–E2C, 2B95448–CC).
             if change.1 == EnemyState::Stun as i32 {
                 self.interrupt(id);

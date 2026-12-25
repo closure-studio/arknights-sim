@@ -291,8 +291,8 @@ fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
         (AFTER, own(modifiers), modifier),
         (AFTER, own(flags), json!([])),
         (AFTER, own(flags), json!([6])),
-        (AFTER, own(flags), json!([0, 11])),
-        (ACTIVE, own(flags), json!([6, 0])),
+        (AFTER, own(flags), json!([0, 16])),
+        (ACTIVE, own(flags), json!([6, 16])),
     ] {
         let (_root, prefabs) = prefab_with(GHOST, class, &path, value);
         let class = class.rsplit('.').next().unwrap();
