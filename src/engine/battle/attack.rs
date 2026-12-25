@@ -1,8 +1,8 @@
 use super::{BattleController, HALF_FIXED_DELTA_TIME_FP, Reason};
 use crate::engine::context::{AbilityRef, AttackInfo, Attempt, HpChange, Layer, Modification};
 use crate::engine::{
-    BuffEvent, BuffId, EnemyState, Flag, Fp, InstanceId, ObjectPtr, Routine, Step,
-    wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
+    BattleEvent, BuffEvent, BuffId, EnemyState, Flag, Fp, InstanceId, ObjectPtr, Routine, Step,
+    UnitEvent, wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
     Ability, AbilityGroup, AbilityId, Attack, Base, Cancel, Cast, Character, Content, DamageType,
@@ -47,8 +47,10 @@ impl BattleController {
                 self.stop_skill(id);
             }
             if change.0 == Character::BORN {
-                // Character.OnLocate 2B6A2A8, then BornState.OnExit 2B7129C.
+                // Character.OnLocate 2B6A19C, then BornState.OnExit 2B7129C.
+                self.emit(UnitEvent::Locate, id, Layer::default());
                 self.raise(BuffEvent::OwnerLocate, id, Layer::default());
+                self.emit(BattleEvent::CharacterLocate, id, Layer::default());
                 self.raise(BuffEvent::OwnerBornExit, id, Layer::default());
             }
             self.change_state(id, change);
@@ -221,6 +223,10 @@ impl BattleController {
         let mode = self.unit(id).mode;
         // Character.OnBeforeAttack 2B6A874 asks the skill first.
         let (ability, targets) = self.before_attack(id, ability, targets);
+        if !self.is_enemy(id) {
+            // 2B6A9BC.
+            self.emit(BattleEvent::CharacterAtkOrCbt, id, Layer::default());
+        }
         // 276B3CC.
         self.raise(BuffEvent::BeforeAttack, id, Layer::default());
         // An attack does not start if that has switched the mode (2B736E8). ATTACK stays.
@@ -252,7 +258,7 @@ impl BattleController {
     /// its end. Returns whether it is accepted: an animated action needs an owner that is alive, as it
     /// does not `_allowNoTarget`, a sequence its first child and a parallel group any of them.
     ///
-    /// A unit that is leaving can cast until [`Self::clear_buffs`] drops all that it casts.
+    /// A unit that is leaving can cast until [`Self::leave`] drops all that it casts.
     pub(crate) fn cast_directly(
         &mut self,
         id: InstanceId,
@@ -926,6 +932,13 @@ impl BattleController {
                     self.gain_sp(target, SpSource::Hit);
                 }
                 self.raise_hit(BuffEvent::TakeDamage, target, &mut hit);
+            } else {
+                // OnTakeHeal 27C1960: no buff hears of it.
+                let given = Layer {
+                    modifier: Some(Modification::Hp(hit)),
+                    ..Layer::default()
+                };
+                self.emit(UnitEvent::TakeHeal, target, given);
             }
         }
         self.apply(target, before, amount, &hit);
@@ -978,9 +991,42 @@ impl BattleController {
             modifier: Some(Modification::Hp(*hit)),
             ..Layer::default()
         };
-        if let Some(Modification::Hp(changed)) = self.raise(event, owner, given).modifier {
+        if let Some(Modification::Hp(changed)) = self.raise_modifier(event, owner, given) {
             *hit = changed;
         }
+    }
+
+    /// The buffs of `owner` hear of `event`, then its pool, and for some events that of the battle
+    /// (27C0E4C, 27C0FB0, 27C14C8, 27C1C94, 27C1F7C, 27C4568). Returns the modifier as the buffs leave
+    /// it.
+    pub(super) fn raise_modifier(
+        &mut self,
+        event: BuffEvent,
+        owner: InstanceId,
+        given: Layer,
+    ) -> Option<Modification> {
+        let modifier = self.raise(event, owner, given).modifier;
+        let (unit, all) = match event {
+            BuffEvent::BeforeApplyingModifier => (
+                UnitEvent::BeforeApplyingModifier,
+                Some(BattleEvent::BeforeApplyingModifier),
+            ),
+            BuffEvent::AppliedModifier => (
+                UnitEvent::AppliedModifier,
+                Some(BattleEvent::AppliedModifier),
+            ),
+            BuffEvent::OutputModifier => (UnitEvent::OutputModifier, None),
+            BuffEvent::OutputDamage => (UnitEvent::OutputDamage, None),
+            BuffEvent::TakeDamage => (UnitEvent::TakeDamage, None),
+            BuffEvent::EvadeDamage => (UnitEvent::EvadeDamage, None),
+            _ => return modifier,
+        };
+        let given = Layer { modifier, ..given };
+        self.emit(unit, owner, given);
+        if let Some(event) = all {
+            self.emit(event, owner, given);
+        }
+        modifier
     }
 
     /// ApplyModifier 27A9F3C from 27AA128 on: what `hit` does to the HP that was `before`, unless

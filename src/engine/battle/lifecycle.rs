@@ -1,6 +1,6 @@
 use super::BattleController;
 use crate::engine::context::Layer;
-use crate::engine::{BuffEvent, EnemyState, InstanceId, ObjectPtr};
+use crate::engine::{BattleEvent, BuffEvent, EnemyState, InstanceId, ObjectPtr};
 use crate::entity::{Character, Unit};
 use crate::trace::Event;
 
@@ -43,21 +43,20 @@ impl BattleController {
                 self.release(id);
                 self.record(Event::Die { uid });
                 self.change_state(id, finished);
-                self.tell_killer(id, killer);
-                self.clear_buffs(id, reason, killer);
-                self.on_unit_destroyed(id);
+                self.leave(id, reason, killer);
             }
             Reason::ReachExit => {
                 self.interrupt(id);
                 let (stage, enemy, _) = self.stage_and_enemy(id);
                 let exit = enemy.exit(stage);
                 self.change_state(id, exit);
-                self.clear_buffs(id, reason, None);
+                self.leave(id, reason, None);
                 self.release(id);
-                self.on_unit_destroyed(id);
                 let enemy = self.enemy(id);
                 let (x, y) = enemy.map_position();
                 self.reduce_life_point(enemy.life_reduction);
+                // 26E7B90.
+                self.emit(BattleEvent::EnemyReachedExit, id, Layer::default());
                 let g = self.running_game();
                 let event = Event::Finish {
                     uid,
@@ -68,17 +67,6 @@ impl BattleController {
                 self.record(event);
             }
             Reason::Withdraw => unreachable!("only characters withdraw"),
-        }
-    }
-
-    /// Entity.OnFinish 27C0380, before the buffs of `id` hear of it and leave.
-    fn tell_killer(&mut self, id: InstanceId, killer: Option<InstanceId>) {
-        if let Some(killer) = killer {
-            let given = Layer {
-                target: Some(ObjectPtr::new(self, id)),
-                ..Layer::default()
-            };
-            self.raise(BuffEvent::TargetKilled, killer, given);
         }
     }
 
@@ -108,13 +96,12 @@ impl BattleController {
                 self.record(Event::Die { uid });
                 self.change_state(id, (Character::DEAD, Unit::FINISHED));
                 self.stop_skill(id);
-                self.tell_killer(id, killer);
-                self.clear_buffs(id, reason, killer);
+                self.leave(id, reason, killer);
             }
             Reason::Withdraw => {
                 self.change_state(id, (from, Unit::FINISHED));
                 self.stop_skill(id);
-                self.clear_buffs(id, reason, None);
+                self.leave(id, reason, None);
                 self.release_all(id);
             }
             Reason::ReachExit => unreachable!("only enemies reach the exit"),

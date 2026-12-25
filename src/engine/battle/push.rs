@@ -1,6 +1,5 @@
 use super::BattleController;
-use crate::engine::context::Layer;
-use crate::engine::{BuffEvent, InstanceId};
+use crate::engine::InstanceId;
 use crate::math::{EPS, Vec2, nds};
 
 /// `pushForces` of data/excel/gamedata_const.json, and its `pushForceZeroIndex`. Loading a skill that
@@ -42,6 +41,6 @@ impl BattleController {
         // UnbalanceState.OnEnter 2B9783C: ReleaseBlock, then the modifier with BLOCK_FREE, whose flag
         // all buffs hear of (26FE1F0, 276CFB8). Its event 276DF94 finishes some for an action only.
         self.release(target);
-        self.raise(BuffEvent::AbnormalFlagDirty, target, Layer::default());
+        self.raise_flags(target);
     }
 }

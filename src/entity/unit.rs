@@ -7,8 +7,8 @@ use super::muzzle::{Graphic, Pose, Turn};
 use super::node::Passive;
 use super::skill::Skill;
 use crate::engine::{
-    BoardRef, BuffId, Fp, FrameTicker, InstanceId, ObjectPtr, PeriodicTicker, PlayerSide,
-    PrecisePeriodicTimer, TweenId, UnitTweens,
+    BattleEvent, BoardRef, BuffId, EventPool, Fp, FrameTicker, InstanceId, Listener, ObjectPtr,
+    PeriodicTicker, PlayerSide, PrecisePeriodicTimer, TweenId, UnitEvent, UnitTweens,
 };
 use crate::math::{EPS, Vec2, norm};
 use crate::read::LoadError;
@@ -196,6 +196,8 @@ pub(crate) struct Unit {
     /// As [`Combat::commons`].
     pub commons: Vec<AbilityId>,
     pub buffs: Buffs,
+    /// Entity.m_eventPool.
+    pub events: EventPool<UnitEvent>,
     /// `stunImmune` of its data.
     pub stun_immune: bool,
     pub playing: Option<Playing>,
@@ -390,6 +392,7 @@ impl Unit {
             strike,
             commons,
             buffs: Buffs::default(),
+            events: EventPool::default(),
             stun_immune: false,
             playing: None,
             left,
@@ -633,6 +636,8 @@ pub(crate) struct Character {
     /// as natively, and is left alone. A unit that an aura has met while it was `AllyTargetFree` is
     /// listed with the UID 0, which no buff has.
     pub granted: Vec<(usize, ObjectPtr, BuffId)>,
+    /// How its global auras listen to the pool of the battle.
+    pub listeners: Vec<(BattleEvent, Listener)>,
     /// The buffs that the ToggleablePassiveBuffAbility of its trait has put on it, by their UIDs. None
     /// while that is off.
     pub toggled: Vec<u32>,

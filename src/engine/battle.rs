@@ -12,8 +12,8 @@ use super::heap::Heap;
 use super::object::ObjectManager;
 use super::random::{Dice, PrdCounter, PrdKey};
 use super::{
-    BuffEvent, CoroutineHost, DefaultGameMode, Fp, GameMode, InstanceId, LegacyRandom, Phase,
-    PlayerSide, Tweens,
+    BattleEvent, BuffEvent, CoroutineHost, DefaultGameMode, EventPool, Fp, GameMode, InstanceId,
+    LegacyRandom, Phase, PlayerSide, Tweens,
 };
 
 #[cfg(test)]
@@ -175,6 +175,8 @@ pub struct BattleController {
     /// The buffs that have had their finish, each with the frame of it, until they are recycled.
     finished_buffs: Vec<(u32, BuffId)>,
     pub(super) context: Call<Context>,
+    /// BattleController.eventPool.
+    pub(super) events: EventPool<BattleEvent>,
     /// The blackboards at run time, which more than one owner can share.
     pub(super) boards: Heap<super::Blackboard>,
 }
@@ -221,6 +223,7 @@ impl BattleController {
             buff_counter: 0,
             finished_buffs: Vec::new(),
             context: Call::default(),
+            events: EventPool::default(),
             boards: Heap::default(),
         }
     }
@@ -275,6 +278,7 @@ impl BattleController {
             pool_host: self.create_coroutine_host(true),
         });
         self.prepare_cards();
+        self.init_scheduler();
         self.start_battle_coroutine(Some(scheduler_host), scheduler::do_schedule());
     }
 

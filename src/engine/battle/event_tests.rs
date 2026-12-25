@@ -1,10 +1,13 @@
 //! Chapters 8 and 10 of P5_BATTLE_FRAMEWORK.md: the context, the walks and the entries of the events.
+use super::ability_tests::{MAIN_01_01, captured_battle};
 use super::buff_tests::{buff, struck, stunning};
 use super::lifecycle::Reason;
-use super::node_tests::{Act, clear_all, cost, create, damage_scale, evade, give, new, with};
+use super::node_tests::{Act, clear_all, cost, create, damage_scale, evade, give, new};
 use super::talent_tests::{neighbours, passive, uids};
 use super::*;
-use crate::engine::{InstanceId, ObjectPtr};
+use crate::engine::action::{ALL, ActionList, ActionNode, BoardRef, NodeRef, SourceType};
+use crate::engine::context::Snapshot;
+use crate::engine::{InstanceId, Listener, ObjectPtr, UnitEvent};
 use crate::entity::{DamageType, Passive};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -24,17 +27,37 @@ fn hit(b: &mut BattleController, id: InstanceId) {
     struck(b, None, id, Fp::from(100), DamageType::Physical);
 }
 
-/// A buff without a group that pays for each of these events.
-fn pays(key: &str, events: &[(BuffEvent, i32)]) -> Passive {
-    Passive {
-        group: None,
-        ..with(buff(key, &[]), &paying(events))
+/// A part of no class, which changes the cost by this much.
+#[derive(Debug)]
+struct Pays(i32);
+
+impl ActionNode for Pays {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        _: &mut Snapshot,
+    ) -> bool {
+        battle.modify_cost(None, self.0);
+        true
     }
 }
 
-fn paying(events: &[(BuffEvent, i32)]) -> Vec<(BuffEvent, Vec<Act>)> {
+/// A buff without a group that pays for each of these events.
+fn pays(key: &str, events: &[(BuffEvent, i32)]) -> Passive {
     let events = events.iter();
-    events.map(|&(event, by)| (event, vec![cost(by)])).collect()
+    let lists = events.map(|&(event, by)| (event, ActionList::new(vec![Box::new(Pays(by))])));
+    Passive {
+        buff: buff(key, &[]),
+        group: None,
+        board: Arc::default(),
+        lists: Arc::new(lists.collect()),
+    }
 }
 
 /// D2: 2749B90 takes the source of the buff itself, who need not be its owner and can be gone.
@@ -227,4 +250,184 @@ fn a_hit_that_its_output_has_cancelled_changes_nothing() {
     assert_eq!(heard(damage_scale(0.5)), (vec![10, 1], true));
     assert_eq!(heard(damage_scale(0.)), (vec![10], false));
     assert_eq!(heard(evade("PHYSICAL", 1.)), (vec![10], false));
+}
+
+/// One that changes the cost by this much when it hears of an event.
+fn paid(by: i32) -> Listener {
+    Arc::new(move |battle: &mut BattleController, _| battle.modify_cost(None, by))
+}
+
+/// `buffs` of `id` pay as they stand here, its pool ten more and the pool of the battle a hundred.
+fn heard(
+    b: &mut BattleController,
+    id: InstanceId,
+    buffs: &[(BuffEvent, i32)],
+    unit: &[(UnitEvent, i32)],
+    battle: &[(BattleEvent, i32)],
+) -> u32 {
+    for &(event, by) in unit {
+        let pool = &mut b.unit_mut(id).events;
+        pool.listen(event, false, &paid(10 + by));
+    }
+    for &(event, by) in battle {
+        b.events.listen(event, false, &paid(100 + by));
+    }
+    b.new_buff(id, None, pays("hears", buffs))
+}
+
+/// ApplyModifier 27A9F3C: the buffs of the unit come first, then its pool, then that of the battle
+/// (27C0F14-94, 27C1058-84, 27C1D3C-68, 27C46FC-778, 27C15CC-164C). A heal has no event of a buff while
+/// it is taken (27C1960).
+#[test]
+fn a_change_of_hp_goes_through_the_buffs_and_then_the_pools() {
+    let (mut b, croissant, rangers) = neighbours();
+    heard(
+        &mut b,
+        croissant,
+        &[
+            (BuffEvent::BeforeApplyingModifier, 1),
+            (BuffEvent::TakeDamage, 4),
+            (BuffEvent::AppliedModifier, 6),
+        ],
+        &[
+            (UnitEvent::BeforeApplyingModifier, 1),
+            (UnitEvent::TakeDamage, 4),
+            (UnitEvent::TakeHeal, 5),
+            (UnitEvent::AppliedModifier, 6),
+        ],
+        &[
+            (BattleEvent::BeforeApplyingModifier, 1),
+            (BattleEvent::AppliedModifier, 6),
+        ],
+    );
+    heard(
+        &mut b,
+        rangers,
+        &[
+            (BuffEvent::OutputModifier, 2),
+            (BuffEvent::OutputDamage, 3),
+            (BuffEvent::AfterOutputDamage, 7),
+            (BuffEvent::AfterOutputHeal, 8),
+        ],
+        &[(UnitEvent::OutputModifier, 2), (UnitEvent::OutputDamage, 3)],
+        &[],
+    );
+    let mut changed = |damage| {
+        costs(&mut b, |b| {
+            struck(b, Some(rangers), croissant, Fp::from(100), damage);
+        })
+    };
+    let hit = [1, 11, 101, 2, 12, 3, 13, 4, 14, 6, 16, 106, 7];
+    assert_eq!(changed(DamageType::Physical), hit);
+    let heal = [1, 11, 101, 2, 12, 15, 6, 16, 106, 8];
+    assert_eq!(changed(DamageType::Heal), heal);
+}
+
+/// The pool of a unit hears of its states before its buffs do (27C3E00-14), and of the start and the
+/// finish of a buff after the nodes of that (27444B4-F8, 27445B4-620).
+#[test]
+fn a_change_of_state_goes_through_the_pool_and_then_the_buffs() {
+    let (mut b, croissant, _) = neighbours();
+    heard(
+        &mut b,
+        croissant,
+        &[(BuffEvent::AbnormalFlagDirty, 3)],
+        &[
+            (UnitEvent::BuffStart, 2),
+            (UnitEvent::AbnormalFlagDirty, 3),
+            (UnitEvent::BuffFinish, 5),
+        ],
+        &[],
+    );
+    let stun = Passive {
+        buff: stunning(),
+        ..pays("", &[(BuffEvent::BuffStart, 1), (BuffEvent::BuffFinish, 4)])
+    };
+    let mut uid = 0;
+    let start = costs(&mut b, |b| uid = b.new_buff(croissant, None, stun));
+    assert_eq!(start, [1, 12, 13, 3]);
+    b.end_buff(croissant, uid);
+    // Its modifier is taken off once more in between (27445D8).
+    let finish = costs(&mut b, |b| b.finish_buffs(croissant));
+    assert_eq!(finish, [4, 13, 3, 15]);
+}
+
+/// Entity.OnFinish 27C0148 and Unit.OnFinish 2BCEC0C: the killer, the pool, the buffs, the finish of
+/// these, the pool again and at last the battle. Only a death is one.
+#[test]
+fn a_unit_leaves_through_the_buffs_and_the_pools() {
+    let (mut base, croissant, rangers) = neighbours();
+    heard(
+        &mut base,
+        rangers,
+        &[(BuffEvent::TargetKilled, 1)],
+        &[],
+        &[],
+    );
+    heard(
+        &mut base,
+        croissant,
+        &[(BuffEvent::OwnerFinish, 3), (BuffEvent::BuffFinish, 4)],
+        &[
+            (UnitEvent::Death, 2),
+            (UnitEvent::BuffFinish, 4),
+            (UnitEvent::Finish, 5),
+        ],
+        &[(BattleEvent::UnitFinish, 6)],
+    );
+    let gone = |reason, killer| {
+        let mut b = base.clone();
+        // Those of its talents finish as well.
+        let mut told = costs(&mut b, |b| b.finish_by(croissant, reason, killer));
+        told.dedup();
+        told
+    };
+    assert_eq!(
+        gone(Reason::Death, Some(rangers)),
+        [1, 12, 3, 14, 4, 14, 15, 106]
+    );
+    assert_eq!(gone(Reason::Withdraw, None), [3, 14, 4, 14, 15, 106]);
+}
+
+/// Each unit is born, leaves and, if it is an enemy, is recycled once for the battle.
+#[test]
+fn the_battle_hears_of_every_unit() {
+    use BattleEvent::{EnemyReachedExit, EnemyRecycled, UnitBorn, UnitFinish, UnitPostBorn};
+    let mut b = captured_battle(MAIN_01_01);
+    let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+    for event in [
+        UnitBorn,
+        UnitPostBorn,
+        UnitFinish,
+        EnemyReachedExit,
+        EnemyRecycled,
+    ] {
+        let heard = Arc::clone(&heard);
+        let listener: Listener =
+            Arc::new(move |_, (unit, _)| heard.lock().unwrap().push((event, unit)));
+        b.events.listen(event, false, &listener);
+    }
+    while b.game().unwrap().result().is_none() {
+        b.on_tick(|_, _| {});
+    }
+    let heard = heard.lock().unwrap();
+    let count = |event| heard.iter().filter(|(e, _)| *e == event).count();
+    let rows = |is: fn(&Event) -> bool| {
+        let rows = b.trace().unwrap().iter();
+        rows.filter(|row| is(&row.event)).count()
+    };
+    let born = rows(|e| matches!(e, Event::Deploy { .. } | Event::Spawn { .. }));
+    assert!(born > 0);
+    assert_eq!([count(UnitBorn), count(UnitPostBorn)], [born, born]);
+    let left = rows(|e| {
+        matches!(
+            e,
+            Event::CharFinish { .. } | Event::Death { .. } | Event::Finish { .. }
+        )
+    });
+    assert_eq!(count(UnitFinish), left);
+    let exits = rows(|e| matches!(e, Event::Finish { .. }));
+    assert_eq!(count(EnemyReachedExit), exits);
+    let recycled = rows(|e| matches!(e, Event::Recycle { .. }));
+    assert_eq!(count(EnemyRecycled), recycled);
 }

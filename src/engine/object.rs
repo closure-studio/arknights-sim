@@ -1,7 +1,8 @@
 use std::num::NonZeroU32;
 mod projectile;
 
-use super::{BattleController, Enemy, Fp, Game, UnitTweens};
+use super::context::Layer;
+use super::{BattleController, BattleEvent, Enemy, Fp, Game, UnitTweens};
 use crate::entity::{BattleSide, Character, Unit};
 use crate::stage::map::TileMap;
 use crate::stage::{GridPosition, Stage};
@@ -216,10 +217,14 @@ impl BattleController {
         c
     }
     pub(super) fn unit_mut(&mut self, id: InstanceId) -> &mut Unit {
+        self.any_unit_mut(id).expect("expected a unit")
+    }
+    /// [`Self::unit_mut`], unless `id` has none any more.
+    pub(super) fn any_unit_mut(&mut self, id: InstanceId) -> Option<&mut Unit> {
         match &mut self.object_manager.instances[id.0].payload {
-            Payload::Character(c) => &mut c.unit,
-            Payload::Enemy(e) => &mut e.unit,
-            Payload::Plain(_) | Payload::Projectile(_) => unreachable!("expected unit"),
+            Payload::Character(c) => Some(&mut c.unit),
+            Payload::Enemy(e) => Some(&mut e.unit),
+            Payload::Plain(_) | Payload::Projectile(_) => None,
         }
     }
     pub(super) fn character_and_tweens(
@@ -374,6 +379,8 @@ impl BattleController {
         // FaceSwitcher.Reset 26A5BA8.
         let (unit, mut tweens) = self.unit_and_tweens(id);
         unit.stop_turn(&mut tweens);
+        // Entity.OnReset 27BF9A4.
+        unit.events.reset();
         let object = &self.object_manager.instances[id.0];
         let Payload::Enemy(enemy) = &object.payload else {
             self.record(Event::CharRecycle {
@@ -385,7 +392,7 @@ impl BattleController {
         let uid = object.instance_uid();
         let template = enemy.template();
         self.recycle_slot(id);
-        self.on_enemy_recycled(id);
+        self.emit(BattleEvent::EnemyRecycled, id, Layer::default());
         let counts = Game::return_recycled(self, template);
         self.record(Event::Recycle { uid, counts });
     }

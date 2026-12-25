@@ -1,8 +1,8 @@
 //! Nodes that act on a unit, its skill or its abilities.
 use super::{Site, optional_key, require, target, wants};
-use crate::engine::BattleController;
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
-use crate::engine::context::{ActionTargetType, Snapshot};
+use crate::engine::context::{ActionTargetType, Layer, Snapshot};
+use crate::engine::{BattleController, BattleEvent};
 use crate::read::Rule::{Abilities, Enemies, Skills};
 use crate::read::{Object, Result, Unused};
 
@@ -370,6 +370,8 @@ impl ActionNode for OnRallyPointLikeReborn {
             return false;
         };
         battle.rejoin_auras(id);
+        // 3341D6C.
+        battle.emit(BattleEvent::RallypointlikeSwitch, id, Layer::default());
         true
     }
 }

@@ -147,7 +147,7 @@ impl BattleController {
             return;
         }
         if let Some(source) = source {
-            self.raise(BuffEvent::OutputModifier, source, Layer::default());
+            self.raise_modifier(BuffEvent::OutputModifier, source, Layer::default());
         }
         // get_isCancelled 29CEE7C, before SetCost (26ED310-31C).
         if delta != 0 {
@@ -304,6 +304,7 @@ impl BattleController {
             escape: Fp::from(0),
             blocked: Vec::new(),
             granted,
+            listeners: Vec::new(),
             toggled: Vec::new(),
             search: PeriodicTicker::new(3),
             blocks: ground.then_some(BattleSide::Enemy),
@@ -316,13 +317,11 @@ impl BattleController {
         let table = &mut self.tweens;
         character.face_born(starts, &mut UnitTweens { table, unit: id });
         self.born_character(id, character);
-        // Entity.OnBorn 27BFE48.
-        self.raise(BuffEvent::OwnerBorn, id, Layer::default());
-        self.reach_born(id);
+        self.listen_auras(id);
+        self.raise_born(id);
         for passive in &op.passives {
             self.new_buff(id, Some(id), passive.clone());
         }
-        // Unit.OnBorn 2BCFAC4.
         self.raise(BuffEvent::OwnerPostBorn, id, Layer::default());
         let c = self.character(id);
         self.record(Event::Deploy {

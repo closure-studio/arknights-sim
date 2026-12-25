@@ -1,7 +1,9 @@
 use super::{BattleController, Reason};
 use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
-use crate::engine::{Blackboard, Buff, Flag, Fp, InstanceId, ObjectPtr, Panel};
+use crate::engine::{
+    BattleEvent, Blackboard, Buff, Flag, Fp, InstanceId, Listener, ObjectPtr, Panel, UnitEvent,
+};
 use crate::entity::{Change, Character, Lists, Passive, Reach, Started, Unit};
 use crate::stage::{ActiveTalent, Among, Aura, Run};
 use crate::trace::{Event, token};
@@ -148,36 +150,57 @@ impl BattleController {
         granted
     }
 
-    /// ON_UNIT_BORN for the operator `id`, for which every global aura on the field listens, its own
-    /// too (307F804). That of an operator that has died no longer does (307DE98-EA8). It comes before
-    /// the common abilities and the trait (94-p56c #1050670-79). None asks again later: `_forceTick`
-    /// is off, and the ticker runs only online (3080350).
-    pub(super) fn reach_born(&mut self, id: InstanceId) {
-        self.deal_global_auras(id, false);
-    }
-
-    /// Every global aura gives its buffs to the operator `id`, and takes those that it has given it off
-    /// first, if `again`.
-    fn deal_global_auras(&mut self, id: InstanceId, again: bool) {
+    /// GlobalAuraAbility.DoAttach 307D964-DACC: each global aura of the operator `id` listens until it
+    /// leaves (307DE98-E010), its own birth included. None asks again later: `_forceTick` is off, and the
+    /// ticker runs only online (3080350).
+    pub(super) fn listen_auras(&mut self, id: InstanceId) {
         let run = Arc::clone(&self.running_game().run);
-        let owners: Vec<_> = self.units().map(|(id, _)| id).collect();
-        for owner in owners {
-            if self.is_enemy(owner) || !self.on_field(owner) {
-                continue;
-            }
-            let talents = &run.squad[self.character(owner).card].talents;
-            for (index, talent) in talents.iter().enumerate() {
-                let Some((aura, tags)) = talent.global_aura() else {
-                    continue;
-                };
-                if again {
-                    self.leave_auras(owner, id, |by| by == index);
-                }
-                if self.tagged(&run, id, tags) {
-                    self.grant(owner, index, aura, id);
-                }
+        let talents = run.squad[self.character(id).card].talents.iter();
+        for (index, _) in talents
+            .enumerate()
+            .filter(|(_, t)| t.global_aura().is_some())
+        {
+            // _OnUnitBornOrRallyPointReborn 307F804.
+            let born: Listener =
+                Arc::new(move |battle, (unit, _)| battle.deal_global_aura(id, index, unit));
+            // _OnRallyPointLikeSwitch 307FCF0.
+            let switched: Listener = Arc::new(move |battle, (unit, _)| {
+                battle.leave_auras(id, unit, |by| by == index);
+                battle.deal_global_aura(id, index, unit);
+            });
+            for (event, listener) in [
+                (BattleEvent::UnitBorn, &born),
+                (BattleEvent::RallypointReborn, &born),
+                (BattleEvent::RallypointlikeSwitch, &switched),
+            ] {
+                self.events.listen(event, false, listener);
+                let listener = Arc::clone(listener);
+                self.character_mut(id).listeners.push((event, listener));
             }
         }
+    }
+
+    /// GlobalAuraAbility.DealTarget 307F2A8: the aura gives its buffs to the unit `id`, unless it has
+    /// already.
+    fn deal_global_aura(&mut self, owner: InstanceId, talent: usize, id: InstanceId) {
+        let run = Arc::clone(&self.running_game().run);
+        let operator = self.character(owner);
+        let aura = run.squad[operator.card].talents[talent].global_aura();
+        let (aura, tags) = aura.expect("only a global aura listens");
+        let mut granted = operator.granted.iter();
+        let has = granted.any(|&(by, unit, _)| by == talent && unit.lock(self) == Some(id));
+        if !has && self.tagged(&run, id, tags) {
+            self.grant(owner, talent, aura, id);
+        }
+    }
+
+    /// Entity.OnBorn 27BFE2C-48 and BattleController.OnUnitBorn 26E6870. The battle hears of it before
+    /// the common abilities and the trait act (94-p56c #1050670-79).
+    pub(super) fn raise_born(&mut self, id: InstanceId) {
+        self.emit(UnitEvent::Born, id, Layer::default());
+        self.raise(BuffEvent::OwnerBorn, id, Layer::default());
+        self.emit(BattleEvent::UnitBorn, id, Layer::default());
+        self.emit(BattleEvent::UnitPostBorn, id, Layer::default());
     }
 
     /// GlobalAuraAbility.VerityTarget 307F5E4 with a FilterGroupTagTargetValidator 2B4E5F0. For a
@@ -235,6 +258,11 @@ impl BattleController {
         granted.sort_by_key(|&(talent, ..)| talent);
         for (.., buff) in granted {
             self.remove_buff(buff);
+        }
+        if !modal {
+            for (event, listener) in std::mem::take(&mut self.character_mut(id).listeners) {
+                self.events.forget(event, &listener);
+            }
         }
     }
 
@@ -300,10 +328,11 @@ impl BattleController {
     }
 
     /// Character.OnRallyPointLikeReborn 2B6E798 switches the collider of the operator `id` off and on
-    /// (2B6E8C0). The auras of others lose it at once, with the buffs that they have given it, and enter
-    /// it again with the next physics step. No block hears of the collider (100-p57-k, seq 87661-78).
-    /// Then every global aura takes its buffs off it and gives them again (307FCF0).
+    /// (2B6E8C0), once the battle has heard of it (2B6E89C). The auras of others lose it at once, with the
+    /// buffs that they have given it, and enter it again with the next physics step. No block hears of the
+    /// collider (100-p57-k, seq 87661-78).
     pub(crate) fn rejoin_auras(&mut self, id: InstanceId) {
+        self.emit(BattleEvent::RallypointReborn, id, Layer::default());
         let run = Arc::clone(&self.running_game().run);
         let others = self.units().map(|(id, _)| id);
         let others = others.filter(|&other| other != id && !self.is_enemy(other));
@@ -314,7 +343,6 @@ impl BattleController {
                 aura.is_some_and(|aura| matches!(aura.among, Among::Others(_)))
             });
         }
-        self.deal_global_auras(id, true);
     }
 
     /// The auras of the talents `which` of the operator `owner` take their buffs off `id`.
@@ -384,6 +412,7 @@ impl BattleController {
         let own = BuffId { target, uid };
         self.run_buff(BuffEvent::BuffStart, own);
         self.raise_other_start(own);
+        self.emit_buff(UnitEvent::BuffStart, own);
         match self.unit_mut(target).buffs.started(uid) {
             Started::Lasts(change) => {
                 self.retouch(target, change, Some(on));
@@ -391,7 +420,10 @@ impl BattleController {
                     self.retouch(target, change, None);
                 }
             }
-            Started::Over => self.run_finish(own),
+            Started::Over => {
+                self.run_finish(own);
+                self.emit_buff(UnitEvent::BuffFinish, own);
+            }
             Started::Gone => {}
         }
         uid
@@ -453,9 +485,15 @@ impl BattleController {
         }
         self.record_recovery(id, before);
         if change.flagged {
-            self.raise(BuffEvent::AbnormalFlagDirty, id, Layer::default());
+            self.raise_flags(id);
         }
         on.into_iter().for_each(|on| self.record(on));
+    }
+
+    /// Entity._OnAbnormalFlagDirty 27C3D4C.
+    pub(super) fn raise_flags(&mut self, id: InstanceId) {
+        self.emit(UnitEvent::AbnormalFlagDirty, id, Layer::default());
+        self.raise(BuffEvent::AbnormalFlagDirty, id, Layer::default());
     }
 
     /// Takes one buff off its unit. Returns whether it was still there. As the end of any buff, this
@@ -539,12 +577,24 @@ impl BattleController {
     /// more after its nodes.
     fn finish_buff(&mut self, id: InstanceId, buff: u32) {
         if let Some(change) = self.unit_mut(id).buffs.finish(buff) {
-            self.run_finish(BuffId {
+            let buff = BuffId {
                 target: id,
                 uid: buff,
-            });
+            };
+            self.run_finish(buff);
             self.retouch(id, change, None);
+            self.emit_buff(UnitEvent::BuffFinish, buff);
         }
+    }
+
+    /// Entity.OnBuffStart 27C2B18 or OnBuffFinish 27C2DF0, the last that `buff` does then (27444F8,
+    /// 2744620).
+    fn emit_buff(&mut self, event: UnitEvent, buff: BuffId) {
+        let given = Layer {
+            buff: Some(buff),
+            ..Layer::default()
+        };
+        self.emit(event, buff.target, given);
     }
 
     /// Buff.OnFinish 2744500 of one that has left the list: those derived from it since its end go, and
@@ -608,22 +658,30 @@ impl BattleController {
         }
     }
 
-    /// Entity.OnFinish 27C03A8-C0, once the state machine has stopped and before the block ends. After
-    /// OnOwnerFinish 275D778, Clear 275A30C does to all buffs what [`Self::clear_but`] does. So the
+    /// Unit.OnFinish 2BCEC0C, once the state machine has stopped and before the block of a unit that does
+    /// not die ends. Entity.OnFinish 27C0148 comes first: the killer and the pool hear of a death, then
+    /// the buffs of the end. Clear 275A30C does to all of them what [`Self::clear_but`] does. So the
     /// finish of one finds what the later ones still give, and the end of one that held a mode still
     /// switches back, which puts the talents of the default mode on the unit until it is through. The
     /// abilities leave last, those of the operator before those of its mode (94-p56c #1442027-38), and
-    /// the auras with them.
-    pub(super) fn clear_buffs(
-        &mut self,
-        id: InstanceId,
-        reason: Reason,
-        killer: Option<InstanceId>,
-    ) {
+    /// the auras with them. Then the battle hears of it (26E6AAC).
+    pub(super) fn leave(&mut self, id: InstanceId, reason: Reason, killer: Option<InstanceId>) {
+        if let Reason::Death = reason {
+            if let Some(killer) = killer {
+                let given = Layer {
+                    target: Some(ObjectPtr::new(self, id)),
+                    ..Layer::default()
+                };
+                self.raise(BuffEvent::TargetKilled, killer, given);
+            }
+            self.emit(UnitEvent::Death, id, Layer::default());
+        }
         self.raise_finish(id, reason, killer);
         self.clear_but(id, &[]);
         self.detach_talents(id, false);
+        self.emit(UnitEvent::Finish, id, Layer::default());
         self.detach_talents(id, true);
         self.drop_casts(id);
+        self.emit(BattleEvent::UnitFinish, id, Layer::default());
     }
 }

@@ -5,6 +5,7 @@ pub(crate) mod buff_event;
 pub(crate) mod context;
 mod coroutine;
 mod event;
+pub(crate) mod event_pool;
 mod fixed;
 mod frame;
 mod game_mode;
@@ -32,6 +33,7 @@ pub use coroutine::{
     wait_for_fixed_seconds, wait_for_fixed_seconds_fp, wait_while_fixed,
     wait_while_for_fixed_seconds, wait_while_for_fixed_seconds_fp,
 };
+pub(crate) use event_pool::{BattleEvent, EventPool, Listener, UnitEvent};
 pub use fixed::Fp;
 pub use frame::{Phase, TickEvent};
 pub use game_mode::{DefaultGameMode, GameMode};

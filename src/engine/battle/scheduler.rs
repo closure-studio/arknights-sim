@@ -2,12 +2,14 @@ use super::{BattleController, Game, GameResult, PlayerSide, SchedulerCounts};
 use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
 use crate::engine::{
-    Enemy, InstanceId, Routine, Step, UnitTweens, wait_for_fixed_seconds, wait_while_fixed,
+    BattleEvent, Enemy, InstanceId, Listener, Routine, Step, UnitTweens, wait_for_fixed_seconds,
+    wait_while_fixed,
 };
 use crate::sort::legacy_sort;
 use crate::stage::Stage;
 use crate::stage::level::{ActionKind, Fragment};
 use crate::trace::Event;
+use std::sync::Arc;
 
 const PREVIEW_LEAD: f32 = -3.0;
 const PREVIEW_INTERVAL: f32 = f32::from_bits(0x3e99_999a);
@@ -35,15 +37,28 @@ impl Game {
 }
 
 impl BattleController {
+    /// Scheduler.InitOrNot 2A2ED6C.
+    pub(super) fn init_scheduler(&mut self) {
+        let destroyed: Listener = Arc::new(|battle, (id, _)| battle.on_unit_destroyed(id));
+        let recycled: Listener = Arc::new(|battle, (id, _)| battle.on_enemy_recycled(id));
+        self.events
+            .listen(BattleEvent::UnitFinish, false, &destroyed);
+        self.events
+            .listen(BattleEvent::EnemyRecycled, false, &recycled);
+    }
+
     /// Scheduler._OnUnitDestroyed (0x2A36038). Every admitted enemy counts as finished.
-    pub(in crate::engine) fn on_unit_destroyed(&mut self, id: InstanceId) {
+    fn on_unit_destroyed(&mut self, id: InstanceId) {
+        if !self.is_enemy(id) {
+            return;
+        }
         let scheduler = &mut self.running_game().scheduler;
         scheduler.wave_enemies.retain(|&enemy| enemy != id);
         scheduler.finished_enemies_cnt += 1;
     }
 
     /// Scheduler._OnEnemyRecycled (0x2A36DDC).
-    pub(in crate::engine) fn on_enemy_recycled(&mut self, id: InstanceId) {
+    fn on_enemy_recycled(&mut self, id: InstanceId) {
         let scheduler = &mut self.running_game().scheduler;
         scheduler.final_enemies.retain(|&enemy| enemy != id);
     }
@@ -312,8 +327,7 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
     let (x, y) = enemy.map_position();
     let prefab_key = battle.trace().map(|_| enemy.prefab_key().to_owned());
     battle.born_enemy(id, enemy);
-    // Entity.OnBorn 27BFE48 and Unit.OnBorn 2BCFAC4.
-    battle.raise(BuffEvent::OwnerBorn, id, Layer::default());
+    battle.raise_born(id);
     battle.raise(BuffEvent::OwnerPostBorn, id, Layer::default());
     let scheduler = &mut battle.running_game().scheduler;
     scheduler.wave_enemies.push(id);
