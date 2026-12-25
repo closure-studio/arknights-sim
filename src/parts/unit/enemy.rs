@@ -1,7 +1,8 @@
 //! Torappu.Battle.Enemy, which most of the other classes of enemies extend.
 use crate::engine::context::Layer;
 use crate::engine::{
-    BattleController, BattleEvent, BuffEvent, BuffId, EnemyState, Fp, InstanceId, Reason, UnitClass,
+    BattleController, BattleEvent, BuffEvent, BuffId, EnemyState, Fp, InstanceId, Reason,
+    UnitClass, UnitEvent,
 };
 use crate::entity::{Attribute, Flag, Provider, StateMachine};
 use crate::math::Vec2;
@@ -129,6 +130,9 @@ impl UnitClass for EnemyClass {
             Some(EnemyState::Combat) => battle.act(id, true),
             // 2B96310, 2B99970. Its coroutine only fades the graphic.
             Some(EnemyState::Frozen | EnemyState::Disappear) => {
+                if state == Some(EnemyState::Frozen) {
+                    battle.emit(UnitEvent::Frozen(true), id, Layer::default());
+                }
                 battle.give_flags(id, Provider::State, Self::flags(state), true);
             }
             // 2B9783C. Its event 276DF94 finishes some for an action only.
@@ -163,6 +167,9 @@ impl UnitClass for EnemyClass {
             Some(EnemyState::Attack | EnemyState::Combat) => battle.interrupt(id),
             // 2B96670, 2B99B5C.
             Some(EnemyState::Frozen | EnemyState::Disappear) => {
+                if state == Some(EnemyState::Frozen) {
+                    battle.emit(UnitEvent::Frozen(false), id, Layer::default());
+                }
                 battle.give_flags(id, Provider::State, Self::flags(state), false);
             }
             // 2B97BEC.

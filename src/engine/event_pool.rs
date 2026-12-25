@@ -25,11 +25,17 @@ pub(crate) enum UnitEvent {
     BuffFinish,
     AppearOrDisappear,
     BlockeeChanged,
+    /// Whether the state STUN of an operator begins.
+    Stunned(bool),
+    /// Whether the state FROZEN begins.
+    Frozen(bool),
     BeforeAppearOrDisappear,
     AbnormalFlagDirty,
     EpBreakStart,
     EpBreakFinish,
     SideSwitch,
+    /// The state DOZE begins or ends.
+    DozeChanged,
 }
 
 /// BattleEvent (cs 270702): what the pool of the battle tells of, as far as something raises it.

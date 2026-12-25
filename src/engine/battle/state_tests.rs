@@ -100,6 +100,50 @@ fn an_operator_sleeps_before_it_is_stunned_and_is_stunned_before_it_is_frozen() 
     }
 }
 
+/// 2B74BE8, 2B74DD0, 2B75338, 2B75528, 2B75B48, 2B75D70, 2B964DC and 2B96754: a state tells that it begins
+/// before it gives its flag, and that it ends before it takes that back. That of an enemy that is stunned tells
+/// nothing (2B954E4).
+#[test]
+fn a_state_tells_of_itself_before_its_flag_changes() {
+    use UnitEvent::{DozeChanged, Frozen, Stunned};
+    let told = |(mut b, id): (BattleController, InstanceId), flag| {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        for event in [
+            Stunned(true),
+            Stunned(false),
+            Frozen(true),
+            Frozen(false),
+            DozeChanged,
+        ] {
+            let own = Arc::clone(&log);
+            let listener: Listener = Arc::new(move |b, _| {
+                let disarmed = b.unit(id).has(Flag::Disarmed);
+                own.lock().unwrap().push((event, disarmed));
+            });
+            b.unit_mut(id).events.listen(event, false, &listener);
+        }
+        let uid = b.put(id, None, gives("own", &[flag]));
+        run_for(&mut b, 1);
+        b.end_buff(id, uid);
+        run_for(&mut b, 1);
+        let log = log.lock().unwrap();
+        log.clone()
+    };
+    let frozen = [(Frozen(true), false), (Frozen(false), true)];
+    assert_eq!(told(crowd(), Flag::Frozen), frozen);
+    let doze = [(DozeChanged, false), (DozeChanged, true)];
+    assert_eq!(told(crowd(), Flag::Doze), doze);
+    let stunned = [(Stunned(true), false), (Stunned(false), false)];
+    assert_eq!(told(crowd(), Flag::Stunned), stunned);
+    let walker = || {
+        let (mut b, id) = hound();
+        advance_until(&mut b, |b| state(b, id) == EnemyState::Move as i32);
+        (b, id)
+    };
+    assert_eq!(told(walker(), Flag::Frozen), frozen);
+    assert_eq!(told(walker(), Flag::Stunned), []);
+}
+
 /// 2B91D10, 2B92C7C, 2B951B4, 2B9576C and 2B965E8. No enemy has a state DOZE.
 #[test]
 fn an_enemy_is_stunned_before_it_is_frozen_and_does_not_move_in_either() {

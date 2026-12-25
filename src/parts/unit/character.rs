@@ -134,9 +134,17 @@ impl UnitClass for CharacterClass {
             // 2B74160.
             Character::SKILL => battle.start_skill(id),
             // 2B74A40. Only the front has the clip, which loading checks.
-            Character::STUN => battle.show_front(id),
+            Character::STUN => {
+                battle.show_front(id);
+                battle.emit(UnitEvent::Stunned(true), id, Layer::default());
+            }
             // 2B7597C, 2B751EC.
             Character::FROZEN | Character::DOZE => {
+                let event = match state {
+                    Character::FROZEN => UnitEvent::Frozen(true),
+                    _ => UnitEvent::DozeChanged,
+                };
+                battle.emit(event, id, Layer::default());
                 battle.give_flags(id, Provider::State, Self::flags(state), true);
             }
             // 2B7209C.
@@ -164,8 +172,15 @@ impl UnitClass for CharacterClass {
             Character::ATTACK => battle.interrupt(id),
             // 2B74540.
             Character::SKILL => battle.stop_skill(id),
+            // 2B74CEC.
+            Character::STUN => battle.emit(UnitEvent::Stunned(false), id, Layer::default()),
             // 2B75C8C, 2B7547C.
             Character::FROZEN | Character::DOZE => {
+                let event = match state {
+                    Character::FROZEN => UnitEvent::Frozen(false),
+                    _ => UnitEvent::DozeChanged,
+                };
+                battle.emit(event, id, Layer::default());
                 battle.give_flags(id, Provider::State, Self::flags(state), false);
             }
             _ => {}
