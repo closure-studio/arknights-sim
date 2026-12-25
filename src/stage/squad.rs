@@ -1,6 +1,5 @@
 use super::assembly::{AssembledMode, Assembly};
 use super::collect;
-use super::grant::{Grant, Grants};
 use super::parameters::{
     Attributes, CharacterRow, HIT_RATE_RULE, HIT_RATES, KeyFrames, add, keyframes, write,
 };
@@ -10,7 +9,7 @@ use super::talent::{ActiveTalent, EMPTY, SWITCH_MODE, Talents};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage, no_attack};
 use crate::engine::{BlackboardValue, Fp, Panel};
 use crate::entity::{
-    AbilityBuff, AbilityGroup, AbilityId, Attack, Casting, Combat, Grouping, Lists, Reach,
+    AbilityBuff, AbilityGroup, AbilityId, Attack, BuffTemplate, Casting, Combat, Grouping, Reach,
     Selector, Skill,
 };
 use crate::parts::NODES;
@@ -137,8 +136,7 @@ pub struct Run {
     pub(crate) enemies: Vec<EnemySpec>,
     pub(crate) squad: Vec<Operator>,
     /// The nodes of every buff template that a buff of the battle can name, by `templateKey`.
-    pub(crate) templates: BTreeMap<String, Lists>,
-    grants: Grants,
+    pub(crate) templates: BTreeMap<String, BuffTemplate>,
     pub(crate) operations: Vec<Request>,
 }
 
@@ -322,7 +320,7 @@ pub(super) struct Loader<'a> {
 
 impl Loader<'_> {
     /// `m` in a battle, with every buff that it can give there.
-    fn operator(&mut self, m: &Member, row: CharacterRow<'_>) -> Result<(Operator, Vec<Grant>)> {
+    fn operator(&mut self, m: &Member, row: CharacterRow<'_>) -> Result<Operator> {
         let Self {
             log,
             file,
@@ -411,7 +409,7 @@ impl Loader<'_> {
         let abilities = combat.abilities.iter_mut();
         abilities.for_each(|ability| ability.attack.attach(&attached));
         let (buildable, occupies) = p.deployment(&m.character);
-        let operator = Operator {
+        Ok(Operator {
             member: m.clone(),
             panel,
             combat,
@@ -426,13 +424,12 @@ impl Loader<'_> {
             tags: row.tags,
             occupies,
             buildable,
-        };
-        Ok((operator, talents.grants))
+        })
     }
 }
 
-/// One operator for each member of a squad, every buff that they can give, and the templates of these.
-type Squad = (Vec<Result<Operator>>, Grants, BTreeMap<String, Lists>);
+/// One operator for each member of a squad, and the templates of every buff that they can give.
+type Squad = (Vec<Result<Operator>>, BTreeMap<String, BuffTemplate>);
 
 /// Reads the rows of the `members`, collects what they name, and makes each of them.
 fn squad(
@@ -442,9 +439,8 @@ fn squad(
     members: &[Member],
     file: &Path,
 ) -> Result<Squad> {
-    let mut grants = Grants::default();
     if members.is_empty() {
-        return Ok((Vec::new(), grants, BTreeMap::new()));
+        return Ok((Vec::new(), BTreeMap::new()));
     }
     let rows = members.iter().enumerate().map(|(i, m)| {
         let same = |other: &Member| other.card == m.card || other.character == m.character;
@@ -482,13 +478,10 @@ fn squad(
         ranges: &ranges,
         battle_phases: battle_phases?,
     };
-    let operators = rows.into_iter().map(|(m, row)| {
-        let (operator, given) = loader.operator(m, row?)?;
-        grants.add(log, m, given, file);
-        Ok(operator)
-    });
+    let operators = rows.into_iter();
+    let operators = operators.map(|(m, row)| loader.operator(m, row?));
     let operators = operators.collect();
-    Ok((operators, grants, loader.templates.lists))
+    Ok((operators, loader.templates.read))
 }
 
 /// The command of `op`. Without its operator or the stage, only what does not need them is judged.
@@ -649,7 +642,7 @@ impl Run {
             true => highland(log, data, &level_id)?,
             false => 0.,
         };
-        let (squad, grants, templates) = squad?;
+        let (squad, templates) = squad?;
         let mut operations = operations.into_iter().collect::<Result<Vec<_>>>()?;
         timed?;
         // ReplayController..ctor 270B604, by the time alone (27D723C).
@@ -667,13 +660,7 @@ impl Run {
             enemies: enemies?,
             squad: squad.into_iter().collect::<Result<_>>()?,
             templates,
-            grants,
             operations,
         })
-    }
-
-    /// [`Grants::gives`] for this squad.
-    pub(crate) fn gives(&self, card: Option<u32>, key: &str) -> bool {
-        self.grants.gives(card, key)
     }
 }

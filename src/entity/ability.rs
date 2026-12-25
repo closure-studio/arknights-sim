@@ -1,5 +1,7 @@
 use super::{AbilityBuff, BattleSide, Muzzle, Panel};
-use crate::engine::{CoroutineId, FIXED_DELTA_TIME_FP, Fp, FrameTicker, ObjectPtr, PeriodicTimer};
+use crate::engine::{
+    BuffId, CoroutineId, FIXED_DELTA_TIME_FP, Fp, FrameTicker, ObjectPtr, PeriodicTimer,
+};
 use crate::math::round_int;
 use std::sync::Arc;
 
@@ -352,8 +354,8 @@ pub(crate) struct Ability {
     pub after: Arc<[AbilityBuff]>,
     /// Whether [`Self::after`] is still to come for the last cast (+29).
     pub pending: bool,
-    /// The buffs that the last spell of an ActiveBuffAbility has put on, by their UIDs (+1A8).
-    pub given: Vec<u32>,
+    /// The buffs that the last spell of an ActiveBuffAbility has put on (+1A8).
+    pub given: Vec<BuffId>,
 }
 /// Exists from StartCastingInternal (268C370) to CleanupForNextCast (268AEE8), like native
 /// m_isCasting +60.

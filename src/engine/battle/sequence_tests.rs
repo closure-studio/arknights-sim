@@ -518,7 +518,17 @@ fn a_node_acts_only_if_the_list_reaches_it() {
     b.unit_mut(id).hp = b.unit(id).max_hp();
     let outer = b.put(id, Some(id), plain("outer"));
     let derived = b.put(id, Some(id), plain("derived"));
-    b.unit_mut(id).buffs.derive(derived, outer);
+    b.derive(
+        BuffId {
+            target: id,
+            uid: derived,
+        },
+        BuffId {
+            target: id,
+            uid: outer,
+        },
+        true,
+    );
     let mode = |mode, then: &str| if_mode(mode, vec![create(then)], vec![create("otherwise")]);
     let created = |key| vec![format!("on {key}")];
     let state = b.character(id).state();
@@ -729,7 +739,17 @@ fn what_a_buff_has_derived_goes_before_the_next_of_its_group_acts() {
     let max = [(Attribute::MaxHp, Op::FinalScaler, 2.)];
     let twice = plain("twice").like(buff("twice", &max));
     let twice = b.put(id, Some(id), twice);
-    b.unit_mut(id).buffs.derive(twice, first);
+    b.derive(
+        BuffId {
+            target: id,
+            uid: twice,
+        },
+        BuffId {
+            target: id,
+            uid: first,
+        },
+        true,
+    );
     let more = [(Attribute::MaxHp, Op::Addition, 1000.)];
     b.put(id, Some(id), grouped("next", 0, &more));
 
@@ -747,24 +767,35 @@ fn what_a_buff_has_derived_goes_before_the_next_of_its_group_acts() {
 }
 
 /// 275B1DC-E4: none that waits in a group acts while a clear goes over it. One that is kept waits until
-/// its own group is updated again (2742010).
+/// its own group is updated again. An ended one at the head of the list brings that with the next sweep,
+/// as the clear never takes it out (274C03C, 274DA70), and any other one does not.
 #[test]
 fn a_clear_lets_none_that_waits_act() {
     let (mut b, id, _) = with_group(stand(), true, vec![]);
     let more = [(Attribute::MaxHp, Op::Addition, 1000.)];
-    b.put(id, Some(id), grouped("first", 1, &[]));
-    b.put(id, Some(id), grouped("waits", 0, &more));
+    b.clear_buffs(id);
+    let mut leads = b.clone();
+    b.put(id, Some(id), plain("leads"));
+    for b in [&mut b, &mut leads] {
+        b.put(id, Some(id), grouped("first", 1, &[]));
+        b.put(id, Some(id), grouped("waits", 0, &more));
+    }
     let (from, max) = (b.trace().unwrap().len(), b.unit(id).max_hp());
     let mut kept = b.clone();
-    b.clear_but(id, &[]);
+    b.clear_buffs(id);
     let mut rows = b.trace().unwrap()[from..].iter();
     assert!(!rows.any(|r| matches!(r.event, Event::Recover { .. })));
 
-    kept.clear_but(id, &["waits".into()]);
+    kept.clear_buffs_but(id, &["waits".into()], false);
     kept.put(id, Some(id), plain("other"));
     assert_eq!(kept.unit(id).max_hp(), max);
     kept.put(id, Some(id), grouped("last", -1, &[]));
     assert_eq!(kept.unit(id).max_hp(), max + Fp::from(1000));
+
+    leads.clear_buffs_but(id, &["waits".into()], false);
+    assert_eq!(leads.unit(id).max_hp(), max);
+    leads.put(id, Some(id), plain("other"));
+    assert_eq!(leads.unit(id).max_hp(), max + Fp::from(1000));
 }
 
 /// 275A30C and 2744500: each buff of a unit that leaves has its finish before the next one goes, so the

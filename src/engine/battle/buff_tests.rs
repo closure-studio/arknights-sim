@@ -59,7 +59,7 @@ fn lasting(seconds: f32, buff: Buff) -> Buff {
 }
 
 fn add(b: &mut BattleController, id: InstanceId, buff: Buff) -> BuffId {
-    b.add_buff(id, None, buff).unwrap()
+    b.add_buff(id, None, buff).unwrap().unwrap()
 }
 
 pub(super) fn run_for(b: &mut BattleController, ticks: u32) {
@@ -502,18 +502,10 @@ fn a_refused_buff_changes_nothing() {
     let atk = raw(&b, id, Panel::ATK);
     let change = [(Atk, Addition, 1.)];
     for (refused, message) in [
-        (
-            buff("held", &change),
-            "buff \"held\": key: require a key that",
-        ),
         (buff("", &change), "buff \"\": key: require one word"),
         (
             buff("two words", &change),
             "buff \"two words\": key: require one word",
-        ),
-        (
-            buff("shotst_s_2^2147483654", &change),
-            "buff \"shotst_s_2^2147483654\": key: require no ^",
         ),
         (
             lasting(0., buff("x", &change)),
@@ -797,7 +789,7 @@ fn a_buff_goes_with_its_target_and_not_with_its_source() {
     let uids = [b.instance_uid(ids[0]), b.instance_uid(ids[1])];
     let base = raw(&b, ids[0], Panel::ATK);
     let atk = || lasting(1., buff("atk", &[(Atk, Addition, 5.)]));
-    let kept = b.add_buff(ids[0], Some(ids[1]), atk()).unwrap();
+    let kept = b.add_buff(ids[0], Some(ids[1]), atk()).unwrap().unwrap();
     let lost = add(&mut b, ids[1], atk());
     b.finish_me(ids[1], Reason::Withdraw);
     assert!(!b.remove_buff(lost));

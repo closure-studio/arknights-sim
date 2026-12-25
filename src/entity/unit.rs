@@ -2,7 +2,7 @@ use super::ability::{
     Ability, AbilityData, AbilityGroup, AbilityId, Attack, DamageType, Grouping, Mode, Playing,
     Replacement, Selector, Trigger, TriggerId,
 };
-use super::buff::{BuffState, Buffs, Flag, Started};
+use super::buff::{Buffs, Flag, Touched};
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
 use crate::engine::{
@@ -271,24 +271,32 @@ impl Unit {
             self.set_hp(self.hp + Fp::from(1), false);
         }
     }
-    /// Puts the buff of a talent on its unit. In Entity.Init 27BCA6C, which writes the HP only after
-    /// the last one (27BD0E8), those are the HP of its modified maximum: a unit with full HP keeps
-    /// them full here, which is at least 1. So none is an attempt to leave it none. Loading lets none of
-    /// these buffs have nodes for its start.
-    pub fn mount(&mut self, uid: u32, buff: BuffState) {
-        self.buffs.list(buff);
-        let mut next = match self.buffs.started(uid) {
-            Started::Lasts(change) => Some(change),
-            Started::Over | Started::Gone => None,
+    /// Lets the buff of a talent, which has just come, act, or whichever of its group does instead.
+    pub fn mount(&mut self, uid: u32) {
+        let Some(group) = self.buffs.group(uid).map(str::to_owned) else {
+            self.enable(uid, true);
+            return;
         };
-        while let Some(change) = next {
-            for slot in change.slots {
-                if let Some(hp) = self.update(slot) {
-                    self.set_hp(hp, false);
-                    self.retime_recovery();
-                }
+        let mut at = 0;
+        while let Some(uid) = self.buffs.queued(&group, at) {
+            self.enable(uid, at == 0);
+            at += 1;
+        }
+    }
+    fn enable(&mut self, uid: u32, on: bool) {
+        if let Some(change) = self.buffs.enable(uid, on) {
+            self.modify(change);
+        }
+    }
+    /// A `change` of the buffs before the unit is on the field. Entity.Init 27BCA6C writes the HP only
+    /// after the last one (27BD0E8), as those of its modified maximum: a unit with full HP keeps them full
+    /// here, which is at least 1. So none is an attempt to leave it none.
+    pub fn modify(&mut self, change: Touched) {
+        for slot in change.slots {
+            if let Some(hp) = self.update(slot) {
+                self.set_hp(hp, false);
+                self.retime_recovery();
             }
-            next = self.buffs.displace();
         }
     }
     /// Attributes.GetAbnormalFlag 2700480: an immunity hides the flag, and its buff stays.
@@ -636,14 +644,13 @@ pub(crate) struct Character {
     /// The buffs that the talents below its current mode have put on it and then on others, and those
     /// of its global aura, each with the index of its talent (Ability +78, AuraAbility +180,
     /// GlobalAuraAbility +178) and the unit that has it. One that is gone with its unit stays listed,
-    /// as natively, and is left alone. A unit that an aura has met while it was `AllyTargetFree` is
-    /// listed with the UID 0, which no buff has.
-    pub granted: Vec<(usize, ObjectPtr, BuffId)>,
+    /// as natively, and is left alone. A unit that did not take the buff, or that an aura has met while it
+    /// was `AllyTargetFree`, is listed without one.
+    pub granted: Vec<(usize, ObjectPtr, Option<BuffId>)>,
     /// How its global auras listen to the pool of the battle.
     pub listeners: Vec<(BattleEvent, Listener)>,
-    /// The buffs that the ToggleablePassiveBuffAbility of its trait has put on it, by their UIDs. None
-    /// while that is off.
-    pub toggled: Vec<u32>,
+    /// The buffs that the ToggleablePassiveBuffAbility of its trait has put on it, while that is on.
+    pub toggled: Option<Vec<BuffId>>,
     pub search: PeriodicTicker,
     /// The side it blocks (blockSideMask 2B5C934), whichever it attacks. `None` on a tile where it
     /// blocks no one.

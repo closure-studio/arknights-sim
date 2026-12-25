@@ -378,7 +378,7 @@ fn a_foreign_buff_outlives_the_skill() {
     let base = b.unit(id).atk();
     run_to(&mut b, 60);
     let aura = buff("aura", &[(Attribute::Atk, Op::Addition, 5.)]);
-    let held = b.add_buff(id, Some(id), aura).unwrap();
+    let held = b.add_buff(id, Some(id), aura).unwrap().unwrap();
     run_to(&mut b, 500);
     assert_eq!(b.unit(id).mode, 1);
     run_to(&mut b, 501);
@@ -435,16 +435,6 @@ fn a_heal_of_oneself_ends_with_its_operator() {
     let end = format!("51 5 cast_end {uid} 1 ");
     assert!(seen.iter().filter(ends).all(|row| row.starts_with(&end)));
     assert_eq!(seen.iter().filter(ends).count(), 1, "{seen:?}");
-}
-
-#[test]
-fn a_key_that_the_skill_uses_is_refused() {
-    let (mut b, id) = charged(SPOT, &[]);
-    let count = b.trace().unwrap().len();
-    let error = b.add_buff(id, None, buff("spot_s_1", &[])).unwrap_err();
-    assert_eq!(error.field, "key");
-    assert!(error.rule.contains("the squad gives"), "{error}");
-    assert_eq!(b.trace().unwrap().len(), count);
 }
 
 /// The SP is no reason to refuse here, only the effect.
@@ -640,7 +630,7 @@ fn a_death_finishes_an_ended_buff_before_the_state_machine_stops() {
     run_to(&mut b, 51);
     // Its share of the maximum is less than the tolerance once the maximum is its own again.
     let more = buff("more", &[(Attribute::MaxHp, Op::Addition, 2e8)]);
-    let more = b.add_buff(id, None, more).unwrap();
+    let more = b.add_buff(id, None, more).unwrap().unwrap();
     b.unit_mut(id).hp = Fp::from(1);
     run_to(&mut b, 52);
     assert!(b.unit(id).abilities[1].cast.is_some());

@@ -741,6 +741,9 @@ impl Fields for Raw<'_> {
             .then_some(number)
             .ok_or_else(|| self.0.reject(name, rule))
     }
+    fn number(&mut self, name: &'static str, _: &[(&str, i32)]) -> Checked<i32> {
+        self.whole(name)
+    }
     fn members(
         &mut self,
         name: &'static str,

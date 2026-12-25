@@ -499,6 +499,8 @@ pub(crate) trait Fields {
     fn words(&mut self, name: &'static str) -> Result<Vec<String>>;
     /// The number of a member of an enum. One that `names` lacks breaks the `rule`.
     fn member(&mut self, name: &'static str, names: &[(&str, i32)], rule: Rule) -> Result<i32>;
+    /// The number of an enum, whether or not one of its `names` has it.
+    fn number(&mut self, name: &'static str, names: &[(&str, i32)]) -> Result<i32>;
     fn members(
         &mut self,
         name: &'static str,
@@ -540,6 +542,13 @@ impl Fields for Object<'_> {
     }
     fn member(&mut self, name: &'static str, names: &[(&str, i32)], rule: Rule) -> Result<i32> {
         self.get(name)?.member(names, rule)
+    }
+    fn number(&mut self, name: &'static str, names: &[(&str, i32)]) -> Result<i32> {
+        let field = self.get(name)?;
+        match field.value.is_string() {
+            true => field.member(names, Rule::Data("require a member of the enum")),
+            false => field.int(),
+        }
     }
     fn members(
         &mut self,

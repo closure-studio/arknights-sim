@@ -23,6 +23,8 @@ mod attack;
 mod block;
 mod buff;
 #[cfg(test)]
+mod buff_group_tests;
+#[cfg(test)]
 mod buff_tests;
 #[cfg(test)]
 mod buff_time_tests;

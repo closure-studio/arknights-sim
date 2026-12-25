@@ -609,7 +609,7 @@ fn a_hit_finishes_the_ended_buffs_of_its_shooter_first() {
         b.unit_mut(id).hp = Fp::from(10);
         // Its end makes a point due, which the finish pays.
         let slow = buff("slow", &[(Attribute::HpRecovery, Op::Addition, -1.)]);
-        let slow = b.add_buff(id, None, slow).unwrap();
+        let slow = b.add_buff(id, None, slow).unwrap().unwrap();
         run_for(&mut b, 23);
         assert!(b.remove_buff(slow));
         assert_eq!(b.unit(id).hp, Fp::from(10));

@@ -729,7 +729,7 @@ fn a_change_of_the_taunt_level_counts_the_operators_of_its_own_frame() {
     let time = b.character(first).built_at * Fp::from(1000);
     assert_eq!(b.character(first).hatred(), Fp::from(1) + time);
     let taunt = buff("taunt", &[(Attribute::TauntLevel, Op::Addition, 1.)]);
-    let own = b.add_buff(first, None, taunt).unwrap();
+    let own = b.add_buff(first, None, taunt).unwrap().unwrap();
     assert_eq!(b.character(first).hatred(), Fp::from(300_000_000) + time);
     b.remove_buff(own);
     assert_eq!(b.character(first).hatred(), time);

@@ -397,7 +397,7 @@ fn a_shot_a_strike_and_a_skill_of_another_operator_are_scaled_after_the_defence(
 
 /// The key has one group on a unit (274CB74): the first buff acts and hands over to the other.
 #[test]
-fn two_auras_with_one_scale_act_once_and_two_scales_are_refused() {
+fn two_auras_act_once_by_the_higher_scale() {
     let units = [
         (RANG, 1, (4, 7), 3),
         (SPECTER, 2, (3, 5), 1),
@@ -434,9 +434,15 @@ fn two_auras_with_one_scale_act_once_and_two_scales_are_refused() {
 
     let (mut cut, _export, prefabs) = borrowed(1.03);
     cut[CHARS][CROISSANT]["nationId"] = json!("abyssal");
-    let error = operators::run(&cut, &input, &prefabs).err().unwrap();
-    let rule = "require one priority for the buffs with one key on a unit";
-    assert!(error.contains(rule) && error.contains(AURA), "{error}");
+    tough(&mut cut);
+    let mut b = start(&cut, &input, &prefabs);
+    replay::advance_to(&mut b, 1500);
+    let (both, one) = (hits(&b, 1, 0), hits(&b, 1, 700));
+    let both = &both[..both.len() - one.len()];
+    assert!(!both.is_empty() && !one.is_empty());
+    let by =
+        |hits: &[(i64, i64)], scale| hits.iter().all(|&(all, loss)| loss == scaled(all, scale));
+    assert!(by(both, M3) && by(&one, M2));
 }
 
 /// [`FIXTURE`] and the export with the part at `scale` on a module of Croissant, as another talent.
@@ -623,7 +629,6 @@ fn a_template_of_her_module_that_no_run_executes_is_refused_by_its_field() {
     for (template, event, node, field, value) in [
         (AURA, output, 0, "_filterApplyWay", json!(true)),
         (AURA, output, 0, "_filterModifierKey", json!(true)),
-        (AURA, output, 0, "_isStackable", json!(true)),
         (
             attacker,
             calculate,

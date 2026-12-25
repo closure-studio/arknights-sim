@@ -1,5 +1,5 @@
 use super::ability_tests::{SPOT, load};
-use super::buff_tests::stunning;
+use super::buff_tests::{buff, stunning};
 use super::node_tests::{if_not, knockback, run_as, with};
 use super::side_tests::{advance_until, events, find, start};
 use super::talent_tests::uids;
@@ -197,21 +197,21 @@ fn the_buff_of_a_push_takes_a_uid_and_does_not_stay() {
         let mut b = b.clone();
         let before = uids(&b, id);
         let from = b.trace().unwrap().len();
-        let buff = Buff {
-            key: "push".into(),
+        let instant = Buff {
             lifetime: Some(Fp::from(0)),
-            modifiers: vec![],
-            flags: vec![],
+            ..buff("push", &[])
         };
-        let push = with(buff, &[(BuffEvent::BuffStart, nodes)]);
-        let uid = b.put(id, Some(spot), push.clone());
-        assert_eq!(b.put(id, None, push), uid + 1);
+        let push = with(instant, &[(BuffEvent::BuffStart, nodes)]);
+        assert_eq!(b.bring(id, Some(spot), push.clone()), None);
+        assert_eq!(b.bring(id, None, push), None);
         let moved = b.enemy(id).state() == Some(EnemyState::Unbalance);
         assert_eq!(moved, moves);
         assert_eq!(uids(&b, id), before);
         let mut rows = b.trace().unwrap()[from..].iter();
         let row = |e: &Event| matches!(e, Event::BuffOn { .. } | Event::BuffOff { .. });
         assert!(!rows.any(|r| row(&r.event)));
+        let next = b.add_buff(id, None, buff("next", &[])).unwrap().unwrap();
+        assert_eq!(next.uid, before.last().map_or(0, |last| *last) + 3);
     }
 }
 

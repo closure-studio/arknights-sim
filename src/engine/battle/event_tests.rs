@@ -1,6 +1,6 @@
 //! Chapters 8 and 10 of P5_BATTLE_FRAMEWORK.md: the context, the walks and the entries of the events.
 use super::ability_tests::{MAIN_01_01, SPOT, captured_battle, load};
-use super::buff_tests::{buff, struck, stunning};
+use super::buff_tests::{buff, run_for, struck, stunning};
 use super::lifecycle::Reason;
 use super::node_tests::{
     Act, clear_all, cost, create, damage_scale, evade, finish_buff, give, named, new, with,
@@ -98,7 +98,7 @@ fn a_list_runs_with_the_source_of_its_own_buff() {
 }
 
 /// D6: 8C9C4BC. A buff that comes within an event is not among those that a walk within it goes over, so
-/// a clear does not end it, and only drops it at last (275B480-574).
+/// a clear does not end it, and only marks it for the next update (274C0DC).
 #[test]
 fn a_walk_within_an_event_goes_over_the_buffs_of_the_event() {
     let (mut b, croissant, _) = neighbours();
@@ -112,10 +112,12 @@ fn a_walk_within_an_event_goes_over_the_buffs_of_the_event() {
         passive("clears", BuffEvent::TakeDamage, nodes),
     );
     assert_eq!(costs(&mut b, |b| hit(b, croissant)), [3]);
+    assert_eq!(uids(&b, croissant), [clears, clears + 1]);
+    assert_eq!(costs(&mut b, |b| run_for(b, 1)), [5]);
     assert_eq!(uids(&b, croissant), [clears]);
     // Outside an event the same clear ends it.
     b.put(croissant, None, pays("new", &[(event, 5)]));
-    assert_eq!(costs(&mut b, |b| b.clear_but(croissant, &[])), [5]);
+    assert_eq!(costs(&mut b, |b| b.clear_buffs(croissant)), [5]);
 }
 
 /// 275AB90 spares only the keys that it is given, so a buff can end itself in its own start. The rest of
@@ -155,7 +157,10 @@ fn a_buff_that_clears_itself_in_its_start_is_gone_after_it() {
 #[test]
 fn a_finished_buff_stays_an_object_until_the_next_frame() {
     let (mut b, croissant, _) = neighbours();
-    let buff = b.add_buff(croissant, None, buff("ends", &[])).unwrap();
+    let buff = b
+        .add_buff(croissant, None, buff("ends", &[]))
+        .unwrap()
+        .unwrap();
     assert!(b.remove_buff(buff));
     b.finish_buffs(croissant);
     assert!(!uids(&b, croissant).contains(&buff.uid));

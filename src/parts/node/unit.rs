@@ -127,7 +127,7 @@ pub(in crate::parts) fn switch_mode(
     );
     let (restart, default, from_board) = (restart?, default?, from_board?);
     // Only its own operator has modes that loading has read.
-    if !site.own() {
+    if !site.to.own {
         let rule = "require a buff on the operator itself";
         return Err(node.reject("$type", Abilities(rule)));
     }
@@ -217,7 +217,7 @@ pub(in crate::parts) fn trigger_ability(
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
     // Those of the operator that is being read are the only ones known by name.
-    if !site.own() {
+    if !site.to.own {
         let rule = "require a buff on the operator itself";
         node.reject("$type", Abilities(rule));
     }

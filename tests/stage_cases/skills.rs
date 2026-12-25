@@ -301,7 +301,7 @@ fn a_prefab_that_no_battle_executes_is_refused_by_its_field() {
         (ACTIVE, "_buffs".into(), json!([buff, buff])),
         (ACTIVE, own("templateKey"), json!("switch_mode_restart_fsm")),
         (ACTIVE, own("lifeTimeType"), json!(0)),
-        (ACTIVE, own("overrideType"), json!(1)),
+        (ACTIVE, own("overrideType"), json!(5)),
         (ACTIVE, own("attributes.abnormalFlags"), json!([0])),
         // Two flags are no null reference.
         (ACTIVE, own("attributes.abnormalFlags"), json!([11, 0])),

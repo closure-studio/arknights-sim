@@ -185,7 +185,7 @@ fn the_count_of_builds_starts_again_before_the_objects_update() {
                     1.,
                 )],
             );
-            let own = b.add_buff(id, None, taunt).unwrap();
+            let own = b.add_buff(id, None, taunt).unwrap().unwrap();
             b.remove_buff(own);
             hatred = Some(b.character(id).hatred());
         }

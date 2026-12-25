@@ -4,13 +4,12 @@ use crate::common::{CHARS, ID, MIRROR, PREFABS, Root, SKILLS, SLIME, TEMPLATES, 
 use crate::modes::copy;
 use crate::skills::{cast_of, component, member, nested, prefab_with, refused};
 use crate::slots::{NCBOW, SPOT, arena, attack_time, input};
-use crate::stun::{BLOCKER, OPERATOR, find, stunning};
-use crate::talents::{passive, unlock};
+use crate::stun::{BLOCKER, OPERATOR, find};
 use crate::unit_modes::{edited, read, record};
 use arknights_sim::engine::{
     Attribute, BattleController, Buff, Flag, Fp, Modifier, Operation as Op, Phase,
 };
-use arknights_sim::stage::{GameData, Operation, Run, UnitRef};
+use arknights_sim::stage::{GameData, Operation, PrefabData, Run, UnitRef};
 use arknights_sim::trace::{Event, Record};
 use serde_json::json;
 use std::sync::Arc;
@@ -46,6 +45,14 @@ fn arrange(enemy: &str, damage: i32, cost: i32) -> (Root, GameData) {
 
 /// Spot at F1, then `ops` as `(frame, op)`.
 fn begin(data: &GameData, level: i32, ops: &[(u32, u8)]) -> BattleController {
+    begin_with((data, &PREFABS), level, ops)
+}
+
+fn begin_with(
+    (data, prefabs): (&GameData, &PrefabData),
+    level: i32,
+    ops: &[(u32, u8)],
+) -> BattleController {
     let mut input = input(&[BLOCKER]);
     (input.squad[0].skill, input.squad[0].skill_level) = (0, level);
     let deploy = input.operations[0];
@@ -55,7 +62,7 @@ fn begin(data: &GameData, level: i32, ops: &[(u32, u8)]) -> BattleController {
         ..deploy
     };
     input.operations.extend(ops.iter().map(op));
-    let run = Run::load(data, ID, &PREFABS, &input).unwrap_or_else(|e| panic!("{e}"));
+    let run = Run::load(data, ID, prefabs, &input).unwrap_or_else(|e| panic!("{e}"));
     replay::recorded(Arc::new(run), 0)
 }
 
@@ -198,6 +205,25 @@ fn the_stun_follows_the_timer_of_the_skill_and_not_its_buff() {
     assert_eq!(story, expected);
 }
 
+/// 274CB74: with the key of the protection, which has the higher priority, the stun waits for the end of
+/// that, one update after its own start, and counts down meanwhile. Loading refused the key.
+#[test]
+fn a_stun_with_the_key_of_the_protection_acts_after_it() {
+    let (_root, data) = arrange(SLIME, 500, 12);
+    let (_export, prefabs) = prefab_with(GHOST, AFTER, "_buffs.0.buffKey", json!(PROTECTION));
+    let mut b = begin_with((&data, &prefabs), 1, &[(30, 2)]);
+    replay::advance_to(&mut b, 640);
+    let expected = [
+        (330, 3, "ghost_s_2 by 1"),
+        (331, 3, "off 1"),
+        (331, 3, "release"),
+        (332, 3, "2>5"),
+        (631, 3, "off 2"),
+        (632, 3, "5>1"),
+    ];
+    assert_story(&b, 317, &expected);
+}
+
 #[test]
 fn nothing_follows_a_skill_whose_operator_has_left() {
     let (_root, data) = arrange(SLIME, 0, 1);
@@ -261,10 +287,9 @@ fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
         (AFTER, "_onlyCheckOnStopAffect".to_owned(), json!(1)),
         (AFTER, "_buffs".into(), json!([])),
         (AFTER, "_buffs".into(), json!([buff, buff])),
-        (AFTER, own("buffKey"), json!(PROTECTION)),
         (AFTER, own("templateKey"), json!("evade")),
         (AFTER, own("lifeTimeType"), json!(2)),
-        (AFTER, own("overrideType"), json!(1)),
+        (AFTER, own("overrideType"), json!(5)),
         (AFTER, own(modifiers), modifier),
         (AFTER, own(flags), json!([])),
         (AFTER, own(flags), json!([6])),
@@ -344,29 +369,4 @@ fn a_skill_can_set_the_remaining_time_of_its_buffs() {
     ];
     let expected = expected.map(|(frame, phase, word)| (frame, phase, word.to_owned()));
     assert_eq!(story, expected);
-}
-
-#[test]
-fn the_key_of_the_stun_is_the_only_one_of_its_operator() {
-    let (root, data) = arrange(SLIME, 0, 1);
-    let mut b = begin(&data, 7, &[]);
-    replay::advance_to(&mut b, 5);
-    let id = find(&b, OPERATOR);
-    for key in ["stun", PROTECTION] {
-        let error = b.add_buff(id, None, stunning(key, None)).unwrap_err();
-        assert!(error.rule.contains("the squad gives"), "{error}");
-    }
-
-    // Nor may a talent have it.
-    let mut cut = json!({ CHARS: read(root.0.join(CHARS).to_str().unwrap()) });
-    unlock(&mut cut, SPOT, &[]);
-    std::fs::write(root.0.join(CHARS), cut[CHARS].to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
-    let mut r = record("character", SPOT);
-    passive(&mut r, &[("stun", "empty")]);
-    let (_export, prefabs) = edited(&[SLIME], "character", SPOT, &r);
-    let mut input = input(&[BLOCKER]);
-    (input.squad[0].skill, input.squad[0].skill_level) = (0, 7);
-    let error = Run::load(&data, ID, &prefabs, &input).err().unwrap();
-    assert!(error.to_string().contains("buff stun: require"), "{error}");
 }

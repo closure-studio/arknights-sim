@@ -24,6 +24,31 @@ pub(crate) struct Change {
     pub value: Fp,
 }
 
+/// BuffData.OverrideType (cs 290020): what a group does with the next buff.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OverrideType {
+    /// All of them stay, and one of them acts.
+    Default,
+    /// The next one goes into the stack of the first.
+    Stack,
+    /// Only the first one stays.
+    Unique,
+    /// The first one lasts as long as the next one would.
+    Extend,
+    /// The lifetime of the next one comes on top.
+    ExtendTime,
+}
+
+/// What an OverrideGroup takes from its first buff (274C574).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Limits {
+    pub kind: OverrideType,
+    /// m_maxStackCnt, below zero without a limit.
+    pub most: i32,
+    /// m_maxValidStackCnt: how much of a stack counts, below zero all of it.
+    pub valid: i32,
+}
+
 /// When a buff triggers by itself.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Trigger {
@@ -61,14 +86,22 @@ pub struct BuffData {
     pub(crate) alone: bool,
     /// `overrideKey`: its group, if that is not its key.
     pub(crate) named: Option<String>,
-    /// `overrideType` UNIQUE instead of DEFAULT.
-    pub(crate) unique: bool,
+    /// `overrideType`, `maxStackCnt` and `maxValidStackCnt`.
+    pub(crate) limits: Limits,
+    /// `refreshRemainingTimeWhenStackMax`.
+    pub(crate) refills: bool,
+    /// `clearAllStackCntWhenTimeUp`.
+    pub(crate) empties: bool,
     /// `independentCharacterSource`.
     pub(crate) by_card: bool,
     /// `priority`, unless it is negative (43546AC).
     pub(crate) priority: Option<i32>,
     /// `priorityBBKeys`.
     pub(crate) priority_keys: Vec<String>,
+    /// `onEventPriority` with `overrideOnEventPriority`, which takes the place of that of the template.
+    pub(crate) event_priority: Option<i32>,
+    /// `isDurableBuff`.
+    pub(crate) durable: bool,
 }
 
 impl BuffData {
@@ -107,7 +140,7 @@ impl BuffData {
         Buff {
             key: self.key.clone(),
             lifetime: (lifetime >= Fp::from(0)).then_some(lifetime),
-            modifiers: self.modifiers(&board),
+            modifiers: self.modifiers(&board, 1),
             flags: self.flags.clone(),
         }
     }
@@ -138,15 +171,15 @@ impl BuffData {
         (board.int("trig_cnt").unwrap_or(trigger.count), timer)
     }
 
-    /// 274015C.
-    pub(crate) fn modifiers(&self, board: &Blackboard) -> Vec<Modifier> {
-        let modifier = |change: &Change| Modifier {
-            attribute: change.attribute,
-            operation: change.operation,
-            value: change
-                .key
-                .and_then(|key| number(board, key))
-                .unwrap_or(change.value),
+    /// 274015C: each counts as often as the `stack` says.
+    pub(crate) fn modifiers(&self, board: &Blackboard, stack: i32) -> Vec<Modifier> {
+        let modifier = |change: &Change| {
+            let own = change.key.and_then(|key| number(board, key));
+            Modifier {
+                attribute: change.attribute,
+                operation: change.operation,
+                value: own.unwrap_or(change.value) * Fp::from(stack),
+            }
         };
         self.changes.iter().map(modifier).collect()
     }
@@ -168,6 +201,19 @@ impl BuffData {
             values.fold(zero, |sum, value| sum + value.max(-value))
         };
         (sum * Fp::from(1000)).round().as_int()
+    }
+
+    /// OverrideGroup._LoadFromInitialBuff 274C574.
+    pub(crate) fn limits(&self, board: &Blackboard) -> Limits {
+        let Limits { kind, most, valid } = self.limits;
+        let (most, valid) = match kind {
+            OverrideType::Stack => (
+                board.int("max_stack_cnt").unwrap_or(most),
+                board.int("max_valid_stack_cnt").unwrap_or(valid),
+            ),
+            _ => (1, -1),
+        };
+        Limits { kind, most, valid }
     }
 
     /// BuffData.GetOverrideKey 4354718: the group in which it competes with others.
@@ -207,10 +253,18 @@ impl From<Buff> for BuffData {
             flags: buff.flags,
             alone: false,
             named: None,
-            unique: false,
+            limits: Limits {
+                kind: OverrideType::Default,
+                most: 1,
+                valid: -1,
+            },
+            refills: false,
+            empties: false,
             by_card: false,
             priority: None,
             priority_keys: Vec::new(),
+            event_priority: None,
+            durable: false,
             key: buff.key,
         }
     }

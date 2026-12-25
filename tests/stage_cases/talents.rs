@@ -1,7 +1,5 @@
 //! Talents: what loading takes and refuses, the passive buffs, evasion and the default mode.
-use crate::common::{
-    CHARS, DB, ID, MIRROR, PREFABS, Root, SABER, SKILLS, SLIME, TEMPLATES, replay,
-};
+use crate::common::{CHARS, DB, ID, MIRROR, PREFABS, Root, SKILLS, SLIME, TEMPLATES, replay};
 use crate::members::CROISSANT;
 use crate::modes::{add, object};
 use crate::skills::{component, nested};
@@ -700,10 +698,8 @@ fn a_talent_prefab_that_no_run_executes_is_refused_by_its_field() {
         ("_selector", json!([0, 1])),
         ("_buffs.0.buffKey", json!("")),
         ("_buffs.0.lifeTimeType", json!(1)),
-        ("_buffs.0.maxStackCnt", json!(2)),
         ("_buffs.0.triggerLifeType", json!(3)),
-        ("_buffs.0.overrideType", json!(1)),
-        ("_buffs.0.overrideOnEventPriority", json!(1)),
+        ("_buffs.0.overrideType", json!(5)),
         ("_buffs.0.loadFromDB", json!(1)),
         ("_buffs.0.blackboard", json!([["", "3f800000", ""]])),
     ] {
@@ -930,7 +926,7 @@ fn a_node_that_no_run_executes_is_refused_by_its_field() {
             "ON_TAKE_DAMAGE",
             1,
             "_buff.overrideType",
-            json!("STACK"),
+            json!("OTHER"),
         ),
         (
             "bubble_t_1",
@@ -959,99 +955,6 @@ fn a_node_that_no_run_executes_is_refused_by_its_field() {
         let expected = format!("template {template}.eventToActions.{event}[{node}].{path}: ");
         assert!(error.contains(&expected), "{expected}\n{error}");
     }
-}
-
-/// Rangers with these passives, whose modifiers are fixed, and Spot E1, whose heals give `given`.
-fn sharing(own: &[(&str, &str, Value)], given: &str, skill: i32) -> Result<(), String> {
-    let mut rangers = record("character", RANG);
-    let buffs = own.iter().map(|(key, template, _)| (*key, *template));
-    passive(&mut rangers, &buffs.collect::<Vec<_>>());
-    for (i, (.., modifiers)) in own.iter().enumerate() {
-        let path = format!("_buffs.{i}.attributes.attributeModifiers");
-        *nested(component(&mut rangers, PASSIVE), &path) = modifiers.clone();
-    }
-    load_sharing(&rangers, given, skill)
-}
-
-fn load_sharing(rangers: &Value, given: &str, skill: i32) -> Result<(), String> {
-    let mut spot = record("character", SPOT);
-    let attachment = component(&mut spot, ATTACHMENT);
-    *nested(attachment, "_additiveActiveBuffs.0.buffKey") = json!(given);
-    let export = exported(&[NCBOW], |_, key| match key {
-        RANG => Some(rangers.clone()),
-        SPOT => Some(spot.clone()),
-        _ => None,
-    });
-    let prefabs = PrefabData::open(&export.0).unwrap();
-    let board = [("prob", 0.2), ("atk", -0.05), ("duration", 5.)];
-    let (_root, data) = duel(NCBOW, 10, RANG, &board);
-    let mut input = input(&[BLOCKER, (RANG, 2, (2, 1), 2)]);
-    input.squad[0].phase = 1;
-    (input.squad[0].skill, input.squad[0].skill_level) = (skill, i32::from(skill >= 0));
-    let run = Run::load(&data, ID, &prefabs, &input);
-    run.map(|_| ()).map_err(|e| e.to_string())
-}
-
-/// B1 of review 1: DEFAULT lets the buff with the highest priority act (274C914), which is a thousand
-/// times the sum of its additions and multipliers (2742CE0).
-#[test]
-fn buffs_with_one_key_on_one_unit_need_one_priority() {
-    // DEF, attribute 2, by addition 0, multiplier 1 or final scaler 3.
-    let half = || json!([[2, 1, "3f000000", 0, 0]]);
-    let scaler = json!([[2, 3, "3f000000", 0, 0]]);
-    let none = json!([[2, 0, "3f000000", 0, 0], [2, 1, "bf000000", 0, 0]]);
-    let on = |key: &'static str, modifiers| (key, "empty", modifiers);
-    let source = |card, id| format!("squad[{card}].{id}.talents[0].candidates[0]");
-    let (spot, rangers) = (source(1, SPOT), source(2, RANG));
-    let rule = "buff one: require one priority for the buffs with one key on a unit";
-    let error = sharing(&[on("one", half())], "one", -1).unwrap_err();
-    let expected = format!("{rangers} beside {spot} {rule}");
-    assert!(error.contains(&expected), "{expected}\n{error}");
-    let own = [on("one", json!([])), on("one", half())];
-    let error = sharing(&own, "other", -1).unwrap_err();
-    let expected = format!("{rangers} beside {rangers} {rule}");
-    assert!(error.contains(&expected), "{expected}\n{error}");
-
-    for own in [
-        vec![on("one", json!([]))],
-        vec![on("one", scaler)],
-        vec![on("one", none)],
-        vec![on("other", half()), on("other", half())],
-        // Her counter goes to enemies.
-        vec![
-            ("two", "bubble_t_1", json!([])),
-            on("bubble_t_1[atk_down]", half()),
-        ],
-    ] {
-        sharing(&own, "one", -1).unwrap();
-    }
-    // It acts beside the others.
-    let mut r = record("character", RANG);
-    passive(&mut r, &[("one", "empty")]);
-    let ability = component(&mut r, PASSIVE);
-    *nested(ability, "_buffs.0.attributes.attributeModifiers") = half();
-    *nested(ability, "_buffs.0.disableOverride") = json!(1);
-    load_sharing(&r, "one", -1).unwrap();
-}
-
-/// The reproduction of B1: `multi_def` of Bubble's first skill has the priority 500.
-#[test]
-fn a_heal_may_not_give_the_key_of_the_skill_of_another() {
-    let mut r = record("character", SPOT);
-    let key = "_additiveActiveBuffs.0.buffKey";
-    *nested(component(&mut r, ATTACHMENT), key) = json!("multi_def");
-    let (_export, prefabs) = edited(&[SLIME, SABER], "character", SPOT, &r);
-    let mut input = input(&[(SPOT, 150, (2, 2), 1), (BUBBLE, 160, (2, 3), 1)]);
-    input.squad[0].phase = 1;
-    Run::load(&MIRROR, ID, &prefabs, &input).unwrap();
-    (input.squad[1].skill, input.squad[1].skill_level) = (0, 7);
-    let error = Run::load(&MIRROR, ID, &prefabs, &input).err().unwrap();
-    let expected = format!(
-        "squad[2].{BUBBLE}.skcom_def_up[2] level 7 beside squad[1].{SPOT}.talents[0].candidates[0] \
-         buff multi_def: require another key than the skill of the operator"
-    );
-    let error = error.to_string();
-    assert!(error.contains(&expected), "{expected}\n{error}");
 }
 
 #[test]

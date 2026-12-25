@@ -2,16 +2,18 @@
 use super::BattleController;
 use super::buff_tests::{buff, flagged, run_for};
 use super::event_tests::{costs, pays};
-use super::node_tests::{cost, finish_buff, with};
-use super::talent_tests::neighbours;
+use super::node_tests::{cost, finish_buff, learn, with};
+use super::talent_tests::{edited_neighbours, neighbours};
 use crate::engine::{
     Blackboard, BlackboardValue, BuffEvent, FIXED_DELTA_TIME_FP, Flag, Fp, InstanceId, Listener,
     Panel, UnitEvent,
 };
 use crate::entity::{AbilityBuff, LifeType, Trigger};
+use crate::stage::ActiveTalent;
+use crate::trace::Event;
 use std::sync::Arc;
 
-use BuffEvent::{BuffFinish, BuffTrigger};
+use BuffEvent::{BuffFinish, BuffStart, BuffTrigger, OtherBuffStart};
 
 /// So many updates.
 fn steps(count: i32) -> Fp {
@@ -249,4 +251,53 @@ fn the_owner_hears_of_a_trigger_after_its_nodes() {
         }),
     );
     assert_eq!(paid(&mut b, 7), [(3, 1), (3, 5)]);
+}
+
+/// 274D6F8 and 27446E0: the buffs of a talent come before their unit is on the field, so that they start
+/// with its first update, one after the other. One without a lifetime is over only then. Loading refused
+/// nodes for the start of such a buff.
+#[test]
+fn a_buff_of_a_talent_starts_in_the_first_update_of_its_unit() {
+    let mut over = pays("over", &[(BuffStart, 3), (BuffFinish, 4)]);
+    over.edit().life = LifeType::Immediately;
+    let passives = vec![
+        pays("first", &[(BuffStart, 1), (OtherBuffStart, 10)]),
+        pays("second", &[(BuffStart, 2)]),
+        over,
+    ];
+    let (b, ..) = edited_neighbours(|run| {
+        learn(run);
+        run.squad[1].talents.push(ActiveTalent {
+            mode: None,
+            passives,
+            aura: None,
+        });
+    });
+    let rows = b.trace().unwrap().iter();
+    let rows = rows.filter_map(|r| {
+        let row = match &r.event {
+            Event::BuffOn { key, .. } => key.clone(),
+            Event::BuffOff { .. } => "off".to_owned(),
+            Event::CostMod { delta, .. } => delta.to_string(),
+            _ => return None,
+        };
+        (r.frame >= 690).then_some((r.frame, row))
+    });
+    // With the cost of the deployment and the aura of the other one, whose start the first one hears.
+    let expected = [
+        (690, "first"),
+        (690, "second"),
+        (690, "over"),
+        (690, "-7"),
+        (690, "10"),
+        (690, "moeshd_t_1[aura]"),
+        (691, "1"),
+        (691, "2"),
+        (691, "10"),
+        (691, "3"),
+        (691, "off"),
+        (691, "4"),
+    ];
+    let expected = expected.map(|(frame, row)| (frame, row.to_owned()));
+    assert_eq!(rows.collect::<Vec<_>>(), expected);
 }

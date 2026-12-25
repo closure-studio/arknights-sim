@@ -291,7 +291,7 @@ fn buff_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Check
         let f = &f.below("BuffAfterAffecting.");
         let flags = &[("_onlyCheckOnStopAffect", 0)];
         c.data.flags(f, Abilities, flags);
-        only_buff(f, &c.data, |f, d| stun(f, d, &buff.key))
+        only_buff(f, &c.data, stun)
     });
     Ok(SkillKind::Buff {
         enters_state,
@@ -338,12 +338,10 @@ fn only_buff(
 
 /// The buff that comes after the one with the key `first`, which may last one update longer. A
 /// stunned operator casts nothing, so it is gone before the next one comes.
-fn stun(f: &Faults<'_>, d: &Slot<'_, '_>, first: &str) -> Checked<Arc<BuffData>> {
+fn stun(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
     let data = lasting(f, d, &[gives(0, Flag::Stunned)])?;
     let empty = data.template.as_deref() == Some("empty");
     f.check(empty, "templateKey", Skills("require empty"));
-    let rule = Buffs("require another key than the first buff");
-    f.check(data.key != first, "buffKey", rule);
     let rule = Attributes("require none");
     let list = "attributes.attributeModifiers";
     f.check(data.changes.is_empty(), list, rule);

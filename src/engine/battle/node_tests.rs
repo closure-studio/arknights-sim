@@ -7,12 +7,12 @@ use crate::engine::action::{ALL, ActionList, ActionNode, BUFF, BoardRef, NodeRef
 use crate::engine::context::{HpChange, Layer, Modification, Snapshot};
 use crate::engine::{Blackboard, BlackboardValue, BuffEvent, BuffId, Fp, InstanceId};
 use crate::entity::{
-    AbilityBuff, AbilityId, Attribute, Buff, BuffData, Cancel, DamageType, LifeType, Lists,
-    Operation,
+    AbilityBuff, AbilityId, Attribute, Buff, BuffData, BuffTemplate, Cancel, DamageType, LifeType,
+    Lists, Operation,
 };
 use crate::parts::NODES;
 use crate::parts::buff::ATTRIBUTES;
-use crate::parts::node::{Castable, Comes, Own, Site, Subject, Templates, User, Whose};
+use crate::parts::node::{Castable, Own, Site, Subject, Templates, User};
 use crate::read::{Log, Object, Result};
 use crate::stage::Run;
 use crate::trace::Event;
@@ -41,7 +41,7 @@ pub(super) fn act(class: &str, mut fields: Value) -> Act {
 }
 
 impl Act {
-    fn with(mut self, key: &str, value: f32) -> Self {
+    pub(super) fn with(mut self, key: &str, value: f32) -> Self {
         self.board.push((key.to_owned(), value));
         self
     }
@@ -459,6 +459,7 @@ fn template(key: &str, lists: &[(BuffEvent, Vec<Act>)]) -> Value {
         "templateKey": key,
         "effectKey": null,
         "onEventPriority": "DEFAULT",
+        "onEventPriority": "DEFAULT",
         "eventToActions": raw.collect::<serde_json::Map<_, _>>(),
     })
 }
@@ -476,7 +477,7 @@ fn gather(lists: &[(BuffEvent, Vec<Act>)]) -> Needs {
 
 thread_local! {
     /// The templates that the test of this thread has made.
-    static TEMPLATES: RefCell<BTreeMap<String, Lists>> = const { RefCell::new(BTreeMap::new()) };
+    static TEMPLATES: RefCell<BTreeMap<String, BuffTemplate>> = const { RefCell::new(BTreeMap::new()) };
     static COUNT_OF_NAMES: RefCell<u32> = const { RefCell::new(0) };
 }
 
@@ -491,14 +492,21 @@ fn unused(key: &str) -> String {
 /// The name of a new template with these nodes.
 pub(super) fn named(lists: Lists) -> Option<String> {
     let name = unused("parts");
-    TEMPLATES.with_borrow_mut(|known| known.insert(name.clone(), lists));
+    let template = BuffTemplate { priority: 0, lists };
+    TEMPLATES.with_borrow_mut(|known| known.insert(name.clone(), template));
     Some(name)
+}
+
+/// Gives the template of `given` this `onEventPriority`.
+pub(super) fn prefer(given: &AbilityBuff, priority: i32) {
+    let name = given.data.template.as_ref().unwrap();
+    TEMPLATES.with_borrow_mut(|known| known.get_mut(name).unwrap().priority = priority);
 }
 
 /// The nodes that its template has for `event`.
 fn nodes_of(given: &AbilityBuff, event: BuffEvent) -> ActionList {
     let name = given.data.template.as_ref().unwrap();
-    TEMPLATES.with_borrow(|known| known[name][&event].clone())
+    TEMPLATES.with_borrow(|known| known[name].lists[&event].clone())
 }
 
 /// Gives `run` the templates that the test has made so far.
@@ -507,22 +515,27 @@ pub(super) fn learn(run: &mut Run) {
 }
 
 impl BattleController {
-    /// [`Self::new_buff`] of a buff with a template of the test.
+    /// [`Self::new_buff`] of a buff with a template of the test. Returns its UID, or zero without one.
     pub(super) fn put(
         &mut self,
         target: InstanceId,
         source: Option<InstanceId>,
         given: AbilityBuff,
     ) -> u32 {
+        let new = self.bring(target, source, given);
+        new.map_or(0, |new| new.uid)
+    }
+    pub(super) fn bring(
+        &mut self,
+        target: InstanceId,
+        source: Option<InstanceId>,
+        given: AbilityBuff,
+    ) -> Option<BuffId> {
         learn(Arc::make_mut(&mut self.running_game().run));
         self.new_buff(target, source, &given)
     }
-    /// Puts it on its unit as a talent does, which writes no row.
-    pub(super) fn put_silently(&mut self, id: InstanceId, uid: u32, given: &AbilityBuff) {
-        learn(Arc::make_mut(&mut self.running_game().run));
-        let own = crate::engine::ObjectPtr::new(self, id);
-        let buff = self.reset_buff(uid, Some(own), given);
-        self.unit_mut(id).mount(uid, buff);
+    pub(super) fn end_buff(&mut self, target: InstanceId, uid: u32) -> bool {
+        self.mark_finish(BuffId { target, uid }, true)
     }
 }
 
@@ -576,11 +589,7 @@ pub(super) fn read(lists: &[(BuffEvent, Vec<Act>)]) -> (Arc<Blackboard>, String)
         abilities: Ok((0..64).map(castable).collect()),
         enters_state: false,
     };
-    let to = Subject {
-        comes: Comes::Given,
-        whose: Whose::Same,
-        grouped: false,
-    };
+    let to = Subject { own: true };
     let user = User {
         log: &log,
         file: Path::new("test"),
@@ -590,7 +599,7 @@ pub(super) fn read(lists: &[(BuffEvent, Vec<Act>)]) -> (Arc<Blackboard>, String)
     let failures = log.failures();
     assert!(failures.is_empty(), "{failures:?}");
     read.unwrap();
-    TEMPLATES.with_borrow_mut(|known| known.extend(templates.lists));
+    TEMPLATES.with_borrow_mut(|known| known.extend(templates.read));
     (board.into(), name)
 }
 
@@ -632,7 +641,7 @@ pub(super) fn run_as(
     let board = b.boards.insert(Blackboard::clone(&board));
     let run = Arc::make_mut(&mut b.running_game().run);
     learn(run);
-    let list = run.templates[&template][&event].clone();
+    let list = run.templates[&template].lists[&event].clone();
     b.run_actions(&list, Some(&board), source, snapshot)
 }
 

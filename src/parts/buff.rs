@@ -1,6 +1,8 @@
 //! Reading a BuffData, whichever file has it, and checking it with a board.
 use crate::engine::{Blackboard, BlackboardValue, Fp};
-use crate::entity::{Attribute, BuffData, Change, Flag, LifeType, Operation, Trigger};
+use crate::entity::{
+    Attribute, BuffData, Change, Flag, LifeType, Limits, Operation, OverrideType, Trigger,
+};
 use crate::read::Rule::{Attributes, Buffs, Data};
 use crate::read::{Faults, Fields, Result, Unused};
 use crate::trace::token;
@@ -49,7 +51,23 @@ const ABNORMAL_FLAG: &[(&str, i32)] = &[
 /// Those of AbnormalCombo.
 const ABNORMAL_COMBO: &[(&str, i32)] = &[("SLEEPING", 0)];
 const LIFE_TYPE: &[(&str, i32)] = &[("IMMEDIATELY", 0), ("LIMITED", 1), ("INFINITY", 2)];
-const OVERRIDE_TYPE: &[(&str, i32)] = &[("DEFAULT", 0), ("UNIQUE", 2)];
+const OVERRIDE_TYPE: &[(&str, i32)] = &[
+    ("DEFAULT", 0),
+    ("STACK", 1),
+    ("UNIQUE", 2),
+    ("EXTEND", 3),
+    ("EXTEND_TIME", 4),
+];
+/// BuffData.OnEventPriority (cs 290036), of which the data also have other numbers.
+pub(crate) const EVENT_PRIORITY: &[(&str, i32)] = &[
+    ("TITI_DOZE_PRIORITY", -4000),
+    ("LOWEST_PRIORITY", -3000),
+    ("LOWER_PRIORITY", -2000),
+    ("LOW_PRIORITY", -1000),
+    ("DEFAULT", 0),
+    ("HIGH_PRIORITY", 1000),
+    ("HIGHER_PRIORITY", 2000),
+];
 const FORMULA_ITEM: &[(&str, i32)] = &[
     ("ADDITION", 0),
     ("MULTIPLIER", 1),
@@ -58,16 +76,14 @@ const FORMULA_ITEM: &[(&str, i32)] = &[
 ];
 
 /// What no buff of a run can be yet.
-const OFF: [&str; 10] = [
+const OFF: [&str; 8] = [
     "loadFromDB",
-    "isDurableBuff",
     "isDamageMissable",
     "isSilenceable",
     "isStunnable",
     "isFreezable",
     "isLevitatable",
     "isGroundBoundable",
-    "overrideOnEventPriority",
     "enableInitDirectionFromSource",
 ];
 
@@ -123,37 +139,16 @@ pub(crate) fn read(d: &mut dyn Fields, known: &[Known]) -> Result<BuffData> {
 
     let (alone, named) = (d.truth("disableOverride"), d.word("overrideKey"));
     let by_card = d.truth("independentCharacterSource");
-    let rule = Buffs("require DEFAULT or UNIQUE");
-    let unique = d.member("overrideType", OVERRIDE_TYPE, rule);
-    let unique = unique.map(|kind| kind == 2);
-    let (most, priority) = (d.whole("maxStackCnt"), d.whole("priority"));
+    let limits = limits(d);
+    let (refills, empties) = (
+        d.truth("refreshRemainingTimeWhenStackMax"),
+        d.truth("clearAllStackCntWhenTimeUp"),
+    );
+    let priority = d.whole("priority");
     let priority_keys = d.words("priorityBBKeys");
-    // Only a STACK reads the first three, and only an EXTEND the last (274C8B4-274CB58).
-    let unread = [
-        "refreshRemainingTimeWhenStackMax",
-        "clearAllStackCntWhenTimeUp",
-        "maxValidStackCnt",
-        "takeSnapshotWhenExtend",
-    ];
-    d.ignore(Unused::Native, &unread);
-    d.ignore(Unused::Native, &["onEventPriority"]);
+    let event_priority = event_priority(d);
+    let durable = d.truth("isDurableBuff");
     d.ignore(Unused::Battle, &["audioSignal", "overrideEffectKey"]);
-    if let Ok(false) = alone {
-        if most.is_ok_and(|most| most != 1) {
-            d.reject("maxStackCnt", Buffs("require 1"));
-        }
-        // Its card would come behind that (273FD14, 273FD8C).
-        if matches!((&named, by_card), (Ok(Some(_)), Ok(true))) {
-            let rule = Buffs("require false with an overrideKey");
-            d.reject("independentCharacterSource", rule);
-        }
-        // It can bring others in its finish, before it leaves the group.
-        let changes = attributes.as_ref().is_some_and(|(_, c)| !c.is_empty());
-        if changes && matches!(unique, Ok(true)) {
-            let rule = Buffs("require DEFAULT for a buff with modifiers");
-            d.reject("overrideType", rule);
-        }
-    }
     resistable?;
     below?;
     let (flags, changes) = attributes.expect("the attributes were read");
@@ -171,11 +166,56 @@ pub(crate) fn read(d: &mut dyn Fields, known: &[Known]) -> Result<BuffData> {
         flags,
         alone: alone?,
         named: named?,
-        unique: unique?,
+        limits: limits?,
+        refills: refills?,
+        empties: empties?,
         by_card: by_card?,
         priority: priority.map(|priority| (priority >= 0).then_some(priority))?,
         priority_keys: priority_keys?,
+        event_priority: event_priority?,
+        durable: durable?,
     })
+}
+
+/// What its group takes from it, if it is the first one there (274C574, 274C82C).
+fn limits(d: &mut dyn Fields) -> Result<Limits> {
+    let rule = Data("require one of the five");
+    let kind = d.member("overrideType", OVERRIDE_TYPE, rule);
+    let (most, valid) = match kind {
+        Ok(1) => (d.whole("maxStackCnt"), d.whole("maxValidStackCnt")),
+        _ => {
+            d.ignore(Unused::Native, &["maxStackCnt", "maxValidStackCnt"]);
+            (Ok(1), Ok(-1))
+        }
+    };
+    let snapshot = "takeSnapshotWhenExtend";
+    match kind {
+        Ok(3) => {
+            if let Ok(true) = d.truth(snapshot) {
+                d.reject(snapshot, Attributes("require false"));
+            }
+        }
+        _ => d.ignore(Unused::Native, &[snapshot]),
+    }
+    let kind = match kind? {
+        0 => OverrideType::Default,
+        1 => OverrideType::Stack,
+        2 => OverrideType::Unique,
+        3 => OverrideType::Extend,
+        _ => OverrideType::ExtendTime,
+    };
+    let (most, valid) = (most?, valid?);
+    Ok(Limits { kind, most, valid })
+}
+
+/// Its own `onEventPriority`, which counts only with the flag for it (2BEE4AC).
+fn event_priority(d: &mut dyn Fields) -> Result<Option<i32>> {
+    let name = "onEventPriority";
+    if d.truth("overrideOnEventPriority")? {
+        return d.number(name, EVENT_PRIORITY).map(Some);
+    }
+    d.ignore(Unused::Native, &[name]);
+    Ok(None)
 }
 
 /// Its periodic trigger. One that triggers IMMEDIATELY has none, and native reads nothing else then

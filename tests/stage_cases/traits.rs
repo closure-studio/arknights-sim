@@ -400,34 +400,29 @@ fn of_two_unique_buffs_with_one_key_only_the_first_comes() {
         *start = json!([first, next, last]);
         cut
     };
-    let mut b = play(&run(&|_| {}), &with_module(1), 300);
-    weaken(&mut b);
-    replay::advance_to(&mut b, 330);
-    let rows = b.trace().unwrap().iter();
-    let rows = rows.filter_map(|r| match &r.event {
-        Event::BuffOn { buff, key, .. } if r.frame > 300 => Some((*buff, key.as_str())),
-        _ => None,
-    });
-    let expected = [
-        (5, "kazema_tr_undead"),
-        (7, "horn_t_1[effect_03]"),
-        (4, "gyuki_e_muso[reborn_effect]"),
-    ];
-    assert_eq!(rows.collect::<Vec<_>>(), expected);
-
-    let refused = |second: &dyn Fn(&mut Value), rule: &str| {
-        let error = refusal(&run(second), &with_module(1), &PREFABS);
-        assert!(error.contains(rule), "{rule}\n{error}");
-    };
+    // The first one decides, whatever the second one is (274C574), and its modifiers do not come.
     let default = |buff: &mut Value| buff["overrideType"] = json!("DEFAULT");
-    refused(&default, "require one overrideType for the buffs with one");
     let modifier = json!([{
         "attributeType": "ATK", "formulaItem": "ADDITION", "value": 1.0,
         "loadFromBlackboard": false, "fetchBaseValueFromSourceEntity": false
     }]);
     let modifies = |buff: &mut Value| buff["attributes"]["attributeModifiers"] = modifier.clone();
-    let rule = "_buff.overrideType: require DEFAULT for a buff with modifiers";
-    refused(&modifies, rule);
+    for second in [&|_: &mut Value| {} as _, &default, &modifies] as [&dyn Fn(&mut Value); 3] {
+        let mut b = play(&run(second), &with_module(1), 300);
+        weaken(&mut b);
+        replay::advance_to(&mut b, 330);
+        let rows = b.trace().unwrap().iter();
+        let rows = rows.filter_map(|r| match &r.event {
+            Event::BuffOn { buff, key, .. } if r.frame > 300 => Some((*buff, key.as_str())),
+            _ => None,
+        });
+        let expected = [
+            (5, "kazema_tr_undead"),
+            (7, "horn_t_1[effect_03]"),
+            (4, "gyuki_e_muso[reborn_effect]"),
+        ];
+        assert_eq!(rows.collect::<Vec<_>>(), expected);
+    }
     let nodes = |buff: &mut Value| buff["templateKey"] = json!("evade_physical");
     play(&run(&nodes), &with_module(1), 300);
 }

@@ -10,8 +10,8 @@ use super::*;
 use crate::engine::action::{BUFF, SourceType};
 use crate::engine::context::{AttackInfo, HpChange, Modification, Snapshot};
 use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, Panel, TickEvent};
-use crate::entity::{AbilityBuff, DamageType, Lists};
-use crate::stage::{GridPosition, Input, Member, Module, Operation};
+use crate::entity::{AbilityBuff, DamageType, Lists, OverrideType};
+use crate::stage::{GridPosition, Input, Member, Operation};
 use crate::trace::{Event, Record};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -294,8 +294,9 @@ fn a_heal_gives_its_buff_before_it_acts_whatever_it_heals() {
         expected.extend(after);
         assert_eq!(arrivals(b, uid), expected);
         assert_eq!(acting(b, bubble).len(), 1);
-        let same = b.add_buff(bubble, None, buff("spot_t_1", &[]));
-        assert_eq!(same.unwrap_err().field, "key");
+        // Another one with its key waits.
+        let same = b.add_buff(bubble, None, buff("spot_t_1", &[])).unwrap();
+        assert!(!b.unit(bubble).buffs.acts(same.unwrap().uid));
     }
 }
 
@@ -331,7 +332,7 @@ fn a_passive_without_a_group_acts_beside_a_buff_with_its_key() {
         let nodes = vec![if_flies(), atk_scale(1.)];
         let mut passive = passive("spot_t_1", BuffEvent::CalculateDamage, nodes);
         passive.edit().alone = !grouped;
-        b.put_silently(bubble, 100, &passive);
+        b.put(bubble, Some(bubble), passive);
         run_for(&mut b, 10);
         assert_eq!(acting(&b, bubble).len(), count);
     }
@@ -493,7 +494,7 @@ fn started(
 fn an_aura_enters_another_unit_in_the_place_of_one_that_has_left() {
     let (mut b, _, rangers) = neighbours();
     let mut next = b.character(rangers).clone();
-    while next.unit.buffs.drop_other(&[]).is_some() {}
+    next.unit.buffs = Default::default();
     b.finish_me(rangers, Reason::Withdraw);
     assert_eq!(b.allocate(PlayerSide::Default, Some(rangers)), rangers);
     b.born_character(rangers, next);
@@ -518,7 +519,7 @@ fn an_aura_stays_away_from_an_ally_that_was_free_as_they_met() {
     let (mut b, croissant, rangers) = neighbours();
     let free = |b: &mut BattleController| {
         let free = flagged("free", Flag::AllyTargetFree);
-        b.add_buff(rangers, None, free).unwrap()
+        b.add_buff(rangers, None, free).unwrap().unwrap()
     };
     let has = |b: &BattleController| {
         let mut buffs = b.unit(rangers).buffs.iter();
@@ -819,55 +820,13 @@ fn a_death_within_the_walk_over_the_buffs_ends_none_that_came_in_it() {
 #[test]
 fn a_talent_of_the_new_mode_finishes_the_ended_buffs() {
     let (mut b, croissant, _) = neighbours();
-    let ended = b.add_buff(croissant, None, buff("ended", &[])).unwrap();
+    let ended = b
+        .add_buff(croissant, None, buff("ended", &[]))
+        .unwrap()
+        .unwrap();
     assert!(b.remove_buff(ended));
     assert!(b.switch_mode(croissant, 1).unwrap());
     assert!(!b.unit(croissant).buffs.has_ended());
-}
-
-/// What the squad can still give to such a unit is refused before it comes: natively the priority
-/// decides which of a group acts, not the order.
-#[test]
-fn a_key_that_the_squad_can_give_to_the_unit_is_refused() {
-    let units = [
-        ("char_201_moeshd", 1, (3, 5), 3),
-        (SPOT, 2, (3, 6), 3),
-        ("char_143_ghost", 3, (3, 4), 3),
-        (BUBBLE, 4, (3, 3), 3),
-    ];
-    let mut input = input(&units);
-    for member in &mut input.squad {
-        member.phase = 1;
-    }
-    (input.squad[0].skill, input.squad[0].skill_level) = (1, 1);
-    let specter = &mut input.squad[2];
-    (specter.phase, specter.level) = (2, 50);
-    let id = "uniequip_002_ghost".into();
-    specter.module = Some(Module { id, level: 3 });
-    let (data, prefabs) = &*DATA;
-    let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
-    run.initial = run.cap;
-    let mut b = start(run);
-    advance_until(&mut b, |b| b.enemies().count() > 0);
-    let enemy = b.enemies().next().unwrap().0;
-    let croissant = b.operators().next().unwrap().0;
-    let refused = |key: &str| {
-        [croissant, enemy].map(|id| b.clone().add_buff(id, None, buff(key, &[])).is_err())
-    };
-    for (key, expected) in [
-        ("moeshd_t_1[self]", [true, false]),
-        ("moeshd_t_1[aura]", [false, false]),
-        // Her push, which never stays, and the stun beside it.
-        ("moeshd_s_2", [false, true]),
-        ("stun", [false, true]),
-        ("spot_t_1", [true, false]),
-        ("ghost_t_1", [false, false]),
-        ("ghost_t_2[e_002]", [true, false]),
-        ("bubble_t_1[atk_down]", [false, true]),
-        ("probe", [false, false]),
-    ] {
-        assert_eq!(refused(key), expected, "{key}");
-    }
 }
 
 /// Buffs of one key on one unit, whoever gives them: the first acts, the others wait, and the end of
@@ -967,11 +926,11 @@ fn the_scales_of_the_output_follow_the_defence_in_the_order_of_the_buffs() {
     let with = |scales: &[i64]| {
         let (mut b, spot, bubble) = heal_in_flight();
         b.unit_mut(bubble).hp = Fp::from(1000);
-        for (uid, &scale) in (1000..).zip(scales) {
+        for (at, &scale) in scales.iter().enumerate() {
             // Exact, as the raw value has only the bits of a binary32.
             let nodes = vec![damage_scale(scale as f32 / 2f32.powi(32))];
-            let scale = passive(&format!("scale{uid}"), BuffEvent::OutputDamage, nodes);
-            b.put_silently(spot, uid, &scale);
+            let scale = passive(&format!("scale{at}"), BuffEvent::OutputDamage, nodes);
+            b.put(spot, Some(spot), scale);
         }
         let def = b.unit(bubble).panel.0[crate::entity::Panel::DEF];
         (b, spot, bubble, def)
@@ -1032,7 +991,7 @@ fn a_scale_on_the_blocked_counts_for_the_enemies_of_any_blocker() {
     let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();
     let nodes = vec![if_blocked(), atk_scale(2.)];
     let passive = passive("blocked", BuffEvent::CalculateDamage, nodes);
-    b.put_silently(ids[1], 1000, &passive);
+    b.put(ids[1], Some(ids[1]), passive);
     let physical = DamageType::Physical;
     let free = b.enemies().next().unwrap().0;
     assert_eq!(b.enemy(free).blocker, None);
@@ -1356,7 +1315,7 @@ fn a_unique_buff_comes_again_only_after_the_first_has_gone() {
     let (mut b, croissant, rangers) = neighbours();
     let only = |key: &str| {
         let mut only = passive(key, BuffEvent::BuffStart, vec![]);
-        only.edit().unique = true;
+        only.edit().limits.kind = OverrideType::Unique;
         only
     };
     let give = |b: &mut BattleController, id, key: &str| {
@@ -1375,7 +1334,7 @@ fn a_unique_buff_comes_again_only_after_the_first_has_gone() {
     assert_eq!(give(&mut b, croissant, "only"), [first + 5]);
 
     let mut refused = passive("only", BuffEvent::BuffFinish, vec![create("finish")]);
-    refused.edit().unique = true;
+    refused.edit().limits.kind = OverrideType::Unique;
     let started = started(&mut b, |b| {
         b.put(croissant, None, refused);
     });
@@ -1419,7 +1378,10 @@ fn only_the_event_after_an_attempt_leaves_the_ended_buffs_alone_without_a_node()
         if let Some(nodes) = nodes {
             b.put(croissant, None, passive("hears", event, nodes));
         }
-        let ended = b.add_buff(croissant, None, buff("ended", &[])).unwrap();
+        let ended = b
+            .add_buff(croissant, None, buff("ended", &[]))
+            .unwrap()
+            .unwrap();
         assert!(b.remove_buff(ended));
         b.raise(event, croissant, Layer::default());
         !b.unit(croissant).buffs.has_ended()

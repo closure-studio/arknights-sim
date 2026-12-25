@@ -158,7 +158,8 @@ impl BattleController {
             // timer.
             if a.pending && !a.affects() {
                 a.pending = false;
-                for passive in a.after.clone().iter() {
+                let after = a.after.clone();
+                for passive in after.iter() {
                     self.new_buff(id, Some(id), passive);
                 }
             }
@@ -579,7 +580,7 @@ impl BattleController {
         if let Attack::Buffs { buffs, .. } = &self.unit(id).abilities[ability.0].attack {
             let buffs = buffs.clone();
             let put = |passive: &AbilityBuff| self.new_buff(id, Some(id), passive);
-            let given = buffs.iter().map(put).collect();
+            let given = buffs.iter().filter_map(put).collect();
             let a = &mut self.unit_mut(id).abilities[ability.0];
             a.given = given;
             a.cooldown.restart();
@@ -697,7 +698,7 @@ impl BattleController {
         if let Attack::Buffs { .. } = a.attack {
             a.cooldown.make_ready();
             for buff in std::mem::take(&mut a.given) {
-                self.end_buff(id, buff);
+                self.remove_buff(buff);
             }
         }
     }

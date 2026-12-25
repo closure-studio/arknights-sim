@@ -414,25 +414,34 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
     assert!(unit.unwrap().skill.is_some());
 }
 
-/// The end of a push updates the group with its key (2741AD8), so that no buff that lasts may have it.
+/// A push is over at its start and never comes into a group (274D45C), so that a stun with its key acts as
+/// one with its own.
 #[test]
-fn a_buff_of_a_hit_may_not_have_the_key_of_a_push() {
-    let load = |index: usize, key: &str| {
-        let path = format!("_activeBuffs.{index}.buffKey");
-        let (_root, prefabs) = prefab_with(S2, MELEE, &path, json!(key));
-        let run = Run::load(&MIRROR, ID, &prefabs, &skilled(&[(CROISSANT, 1)]));
-        run.err().map(|e| e.to_string())
+fn a_stun_with_the_key_of_the_push_before_it_acts() {
+    let (_root, data) = data(2, 0);
+    let mut input = input(&[(CROISSANT, 1, (1, 4), 1)]);
+    (input.squad[0].skill, input.squad[0].skill_level) = (1, 1);
+    let cast = Operation {
+        stamp: (152f32 / 30.).to_bits(),
+        op: 2,
+        ..input.operations[0]
     };
-    assert_eq!(load(1, "moeshd_s_3"), None);
-    for (index, key) in [(1, "moeshd_s_2"), (0, "stun")] {
-        let source = format!("{CROISSANT}.{S2} level 1");
-        let expected = format!("buff {key}: require another key than a push");
-        let error = load(index, key).unwrap();
-        assert!(
-            error.contains(&source) && error.contains(&expected),
-            "{error}"
-        );
-    }
+    input.operations.push(cast);
+    let told = |prefabs: &PrefabData| {
+        let run = Run::load(&data, ID, prefabs, &input).unwrap();
+        let mut b = replay::recorded(Arc::new(run), 0);
+        replay::advance_to(&mut b, 152 + EVENT + 76);
+        story(&b)
+    };
+    let own = told(&PREFABS);
+    let path = "_activeBuffs.1.buffKey";
+    let (_export, prefabs) = prefab_with(S2, MELEE, path, json!("moeshd_s_2"));
+    let shared = told(&prefabs);
+    let stuns = |story: &[(u32, String)]| story.iter().filter(|s| s.1.starts_with("stun ")).count();
+    assert!(stuns(&own) >= 2);
+    let own = own.into_iter();
+    let own = own.map(|(frame, s)| (frame, s.replace("stun on", "moeshd_s_2 on")));
+    assert_eq!(shared, own.collect::<Vec<_>>());
 }
 
 #[test]
@@ -457,96 +466,6 @@ fn the_buffs_of_a_cast_a_hit_and_a_common_ability_need_their_template() {
             format!("{character}.{source} template empty: require a template of this name");
         assert!(error.contains(&expected), "{expected}\n{error}");
     }
-}
-
-/// Both are on the operator itself.
-#[test]
-fn a_common_ability_may_not_have_the_key_of_the_skill() {
-    let mut r = record("character", POPUKAR);
-    let commons = nested(component(&mut r, CHARACTER), "_commonAbilities").clone();
-    let mut objects = r.as_array_mut().unwrap().iter_mut();
-    let common = objects.find(|o| o[0] == commons[0][1]).unwrap();
-    *nested(common, "_buffs.0.buffKey") = json!("multi_atk");
-    let (_root, prefabs) = edited(&[SLIME, SABER], "character", POPUKAR, &r);
-    let load = |skill| {
-        let run = Run::load(&MIRROR, ID, &prefabs, &skilled(&[(POPUKAR, skill)]));
-        run.err().map(|e| e.to_string())
-    };
-    assert_eq!(load(-1), None);
-    let error = load(0).unwrap();
-    let expected = "buff multi_atk: require another key than the skill of the operator";
-    assert!(error.contains(expected), "{expected}\n{error}");
-}
-
-/// The debuff of Meteor has the card of its source in its native key, and so meets no other one with
-/// the same `buffKey` in a group. With this key the stun of Croissant would wait for it here.
-#[test]
-fn a_buff_that_native_keeps_apart_by_its_source_shares_its_key_with_no_other() {
-    let meteor = "shotst_s_1";
-    let load = |key: &str, independent: i32, members: &[(&str, i32)]| {
-        let mut r = record("skill", S2);
-        for (field, value) in [
-            ("buffKey", json!(key)),
-            ("independentCharacterSource", json!(independent)),
-        ] {
-            let path = format!("_activeBuffs.1.{field}");
-            *nested(component(&mut r, MELEE), &path) = value;
-        }
-        let (_root, prefabs) = edited(&[SLIME, SABER], "skill", S2, &r);
-        let run = Run::load(&MIRROR, ID, &prefabs, &skilled(members));
-        run.err().map(|e| e.to_string())
-    };
-    let both = [(METEOR, 0), (CROISSANT, 1)];
-    assert_eq!(load("stun", 0, &both), None);
-    assert_eq!(load(meteor, 1, &both[1..]), None);
-    // Her own skills meet no one.
-    assert_eq!(load(meteor, 0, &[(METEOR, 1), (CROISSANT, 1)]), None);
-    let names = [
-        format!("{METEOR}.skchr_shotst_1"),
-        format!("{CROISSANT}.{S2}"),
-    ];
-    for (independent, [first, second]) in [(0, [0, 1]), (0, [1, 0]), (1, [0, 1])] {
-        let error = load(meteor, independent, &[both[first], both[second]]).unwrap();
-        let expected = format!(
-            "squad[2].{} level 1 beside squad[1].{} level 1 buff {meteor}: \
-             require one value of independentCharacterSource",
-            names[second], names[first]
-        );
-        assert!(error.contains(&expected), "{expected}\n{error}");
-    }
-}
-
-/// 94-p56c #2585192: the native key of the debuff of Meteor is `shotst_s_2^2147483654`. Another buff
-/// with that `buffKey` would be in its group.
-#[test]
-fn a_key_with_the_form_of_one_that_names_its_source_is_refused() {
-    let id = "skchr_shotst_2";
-    let load = |key: &str, independent: i32| {
-        let mut r = record("skill", id);
-        let buffs = nested(
-            component(&mut r, "Torappu.Battle.Abilities.RangedAttack"),
-            "_activeBuffs",
-        );
-        let buffs = buffs.as_array_mut().unwrap();
-        buffs.push(buffs[0].clone());
-        let ability = component(&mut r, "Torappu.Battle.Abilities.RangedAttack");
-        for (field, value) in [
-            ("buffKey", json!(key)),
-            ("independentCharacterSource", json!(independent)),
-        ] {
-            *nested(ability, &format!("_activeBuffs.1.{field}")) = value;
-        }
-        let (_root, prefabs) = edited(&[SLIME, SABER], "skill", id, &r);
-        let run = Run::load(&MIRROR, ID, &prefabs, &skilled(&[(METEOR, 1)]));
-        run.err().map(|e| e.to_string())
-    };
-    let taken = "shotst_s_2^2147483654";
-    assert_eq!(load("shotst_s_2_2147483654", 0), None);
-    // The card of its own source comes behind this one.
-    assert_eq!(load(taken, 1), None);
-    let error = load(taken, 0).unwrap();
-    let expected = format!("{METEOR}.{id} level 1 buff {taken}: require no ^");
-    assert!(error.contains(&expected), "{expected}\n{error}");
 }
 
 #[test]

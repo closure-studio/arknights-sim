@@ -1,11 +1,12 @@
 //! Nodes that make buffs and end them.
-use super::{Comes, Created, Site, Subject, require, target, wants};
+use super::{Site, Subject, require, target, wants};
+use crate::engine::BattleController;
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
+use crate::engine::buff_event::Aims;
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::{BattleController, BuffEvent, BuffId};
 use crate::entity::{AbilityBuff, BuffData, Flag};
 use crate::parts::buff::{check, gives, read};
-use crate::read::Rule::{Buffs, Data, Projectiles};
+use crate::read::Rule::{Data, Projectiles};
 use crate::read::{Field, Object, Result, Unused, every};
 use std::sync::Arc;
 
@@ -14,16 +15,20 @@ use std::sync::Arc;
 struct FinishBuff {
     /// `_updateOverrideMap`: the next one of its group acts at once.
     updates: bool,
+    /// `_decCntIfStack`: it only loses one of its stack, unless that was the last.
+    unstacks: bool,
 }
 
 pub(in crate::parts) fn finish_buff(
     node: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    // Without a stack its one count goes to zero, which ends it just so (27421A8-220C).
-    node.ignore(Unused::Native, &["_decCntIfStack"]);
+    let unstacks = node.bool("_decCntIfStack");
     let updates = node.bool("_updateOverrideMap")?;
-    Ok(Box::new(FinishBuff { updates }))
+    Ok(Box::new(FinishBuff {
+        updates,
+        unstacks: unstacks?,
+    }))
 }
 
 impl ActionNode for FinishBuff {
@@ -38,10 +43,14 @@ impl ActionNode for FinishBuff {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        let Some(BuffId { target, uid }) = snapshot.buff else {
+        let Some(own) = snapshot.buff else {
             return false;
         };
-        battle.mark_finish(target, uid, self.updates);
+        if self.unstacks {
+            battle.unstack_buff(own, false, self.updates);
+        } else {
+            battle.mark_finish(own, self.updates);
+        }
         true
     }
 }
@@ -73,10 +82,10 @@ impl ActionNode for FinishDerivedBuff {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        let Some(BuffId { target, uid }) = snapshot.buff else {
+        let Some(own) = snapshot.buff else {
             return false;
         };
-        battle.end_derived(target, uid, self.updates);
+        battle.end_derived(own, self.updates);
         true
     }
 }
@@ -85,16 +94,17 @@ impl ActionNode for FinishDerivedBuff {
 #[derive(Debug)]
 struct ClearAllBuffs {
     target: ActionTargetType,
-    /// The keys that stay.
+    /// The keys that stay. Without any, every buff goes (31C003C).
     kept: Vec<String>,
+    /// `_alsoRemoveDurableBuff`, else the durable ones stay with them.
+    durable: bool,
 }
 
 pub(in crate::parts) fn clear_all_buffs(
     node: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    // No buff here is durable.
-    node.ignore(Unused::Native, &["_alsoRemoveDurableBuff"]);
+    let durable = node.bool("_alsoRemoveDurableBuff");
     let target = target(node, "_targetType");
     let kept = node.get("_retainedBuffsWhenClear")?;
     let mut keys = Vec::new();
@@ -104,6 +114,7 @@ pub(in crate::parts) fn clear_all_buffs(
     Ok(Box::new(ClearAllBuffs {
         target: target?,
         kept: keys,
+        durable: durable?,
     }))
 }
 
@@ -123,7 +134,11 @@ impl ActionNode for ClearAllBuffs {
         let Some(target) = target.filter(|&id| battle.valid_target(id)) else {
             return false;
         };
-        battle.clear_but(target, &self.kept);
+        if self.kept.is_empty() {
+            battle.clear_buffs(target);
+        } else {
+            battle.clear_buffs_but(target, &self.kept, self.durable);
+        }
         true
     }
 }
@@ -155,19 +170,8 @@ pub(in crate::parts) fn create_buff(
     require(node, Projectiles, wants);
     node.ignore(Unused::Battle, &["_hookEffectKeyFromSourceProjectile"]);
     let owner = owner?;
-    let derived = node.get("_isDerivedBuff").and_then(|derived| {
-        let flag = derived.bool()?;
-        // Those of one buff are on its own unit.
-        let rule = Buffs("require false for a buff on another unit");
-        derived.check(!flag || owner == ActionTargetType::BuffOwner, rule);
-        Ok(flag)
-    });
+    let derived = node.bool("_isDerivedBuff");
     let ends = node.bool("_finishDerivedBuffIfParentFinish");
-    // It would join a group behind the buffs that its start brings (274D708, 274D7A4).
-    if site.event == BuffEvent::BuffStart && site.to.grouped {
-        let rule = "require no CreateBuff in the start of a buff that shares its key";
-        node.reject("$type", Buffs(rule));
-    }
     let new = node.get("_buff").and_then(Field::object);
     let data = new_buff(node, new?, owner, site)?;
     Ok(Box::new(CreateBuff {
@@ -200,15 +204,15 @@ impl ActionNode for CreateBuff {
             data: Arc::clone(&self.data),
             board: battle.board(board).clone().into(),
         };
-        let uid = battle.new_buff(owner, source, &given);
-        if let Some((parent, ends)) = snapshot.buff.zip(self.derived) {
-            battle.derive(BuffId { target: owner, uid }, parent, ends);
+        let new = battle.new_buff(owner, source, &given);
+        if let (Some(new), Some(parent), Some(ends)) = (new, snapshot.buff, self.derived) {
+            battle.derive(new, parent, ends);
         }
         true
     }
 }
 
-/// The BuffData `new` that `node` gives this `owner`, for which `site` learns what a run can create.
+/// The BuffData `new` that `node` gives this `owner`, with the nodes of its template.
 fn new_buff(
     node: &Object<'_>,
     mut new: Object<'_>,
@@ -230,20 +234,13 @@ fn new_buff(
         return Err(node.reject(&field, Data("require a template of this name")));
     }
     let to = Subject {
-        comes: match site.to.comes {
-            Comes::Own => Comes::Given,
-            comes => comes,
-        },
-        whose: site.to.whose.of(owner, site.event),
-        grouped: !data.alone,
+        own: site.to.own
+            && match owner {
+                ActionTargetType::BuffOwner => true,
+                ActionTargetType::Target => site.event.row().aims == Aims::Owner,
+                _ => false,
+            },
     };
-    site.t.created.push(Created {
-        whose: to.whose,
-        given: AbilityBuff {
-            data: Arc::clone(&data),
-            board: site.board.clone().into(),
-        },
-    });
     // One that creates itself is known from here on.
     if !site.names.contains(&(next, to)) {
         let names = [site.names, &[(next, to)]].concat();
