@@ -241,12 +241,16 @@ impl Modifier {
             DeltaType::Minus => -value,
         }
     }
+    /// CheckIgnoreCancel 29D040C.
+    pub(crate) fn ignores(&self, reason: CancelReason) -> bool {
+        let miss =
+            reason == CancelReason::Miss && self.ignore_miss & DamageType::mask(self.damage) != 0;
+        miss || self.ignore_cancel & (1 << reason as u32) != 0
+    }
     /// Cancel 29D0300. Returns whether this has cancelled it: neither one that is so already nor one that
     /// ignores the `reason` takes it.
     pub fn cancel(&mut self, reason: CancelReason) -> bool {
-        let miss =
-            reason == CancelReason::Miss && self.ignore_miss & DamageType::mask(self.damage) != 0;
-        if self.is_cancelled() || miss || self.ignore_cancel & (1 << reason as u32) != 0 {
+        if self.is_cancelled() || self.ignores(reason) {
             return false;
         }
         (self.delta, self.reason) = (DeltaType::Cancelled, reason);

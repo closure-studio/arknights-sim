@@ -402,9 +402,11 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
   | `VertifyTarget` | 目标合乎 `_targetOptions`，见「免治疗、免阻挡和无敌」 | 除 `targetSide`、`targetMotion` 和 `enableAdvancedOptions` 以外的选项 |
   | `Evade` | 按 `prob` 取消命中；已被取消的、类型不符的命中和不是命中的修改不抽随机数（`0x31D8CDC`、`0x31D8CFC`） | `_applyWayFilter` 不为 ALL |
   | `AtkScaleUp` | 攻击倍率乘 `_atkScaleKey` 所指的值或 `_defaultValue`，`_overwriteAtkScale` 时换成它，先于防御（`0x32285D8`） | `_filterApplyWay`、`_filterProjectileKey` |
-  | `DamageScale` | 见「输出伤害倍率」（`0x322C0B4`） | `_filterApplyWay`、`_filterModifierKey`、`_isStackable` |
+  | `DamageScale` | 见「输出伤害倍率」（`0x322C0B4`） | `_filterApplyWay`、`_filterModifierKey` |
+  | `BlockDamage` | 挡下伤害（`0x322A580`）。能挡的量：`_useDynamicVar` 时是黑板的 `dynamic`，`_useFixedValue` 时是 `value`，都没有就全挡。前两种都把剩下的写回 `dynamic`；`_allowNegativeDynamicVar` 时扣掉的是整个伤害，可以写成负数，下一次伤害就更大。挡完不剩（容差）才取消修正，原因按 `_showDamageNumber` 是 4 或 3，并发 T 54，只有目标的 Buff 听（`0x27C206C`） | `_filterApplyWay` |
   | `ConsumeTrySetHpZeroModifier`、`IsConsumerOfTrySetHpZeroModifier` | 见「抵消致命」 | |
   | `HealViaMaxHpRatio` | 按目标或来源当时最大生命的 `hp_ratio` 治疗目标（`0x3260210`），治疗为 0 时返回假，见「抵消致命」 | |
+  | `UpdateAttributeRawData` | 目标的一项原始属性值换成黑板中 `_valueKey` 所指的值，没有则为 1，当场标脏、回调并重新读一次；换成同一个值也照做（`0x321B050`、`0x26FCA94`） | 和增益修正同样的属性；改变攻击间隔的两项 |
   | `ModifyCost` | 费用加上 `_blackboardKey` 所指的整数（`0x31D48D8`），见「击杀费用」 | |
   | `ModifyMaxCost` | 费用上限加上黑板的 `max_cost`，`_isMinus` 时减去，不超过关卡的费用上限（`0x31D5890`、`0x2732DE8`）。减去且 `_ensureCurCostNotExceedMax` 时，修正整个完成后再把当前费用写一次，使它不超过新上限（`0x26D4F74`–`A0`） | |
   | `ModifyCharacterLimit` | 部署人数上限加上 `_blackboardKey` 所指的整数，`_isMins` 时减去，结果夹到 0 至 99（`0x31D5D70`、`0x26CC1F8`）。没有给键时返回假 | |

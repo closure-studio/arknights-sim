@@ -352,7 +352,7 @@ impl Loader<'_> {
         let a = attributes_at(m, &row, &self.battle_phases);
         for rate in HIT_RATES {
             if a[rate as usize] != 1. {
-                fail(rate.row().field, Rule::Attributes(HIT_RATE_RULE));
+                fail(rate.row().field, Abilities(HIT_RATE_RULE));
             }
         }
         // Only a sum of additions gets here. A point of recovery still fits above any other number.

@@ -10,7 +10,7 @@ use crate::entity::{
     DamageType, Graphic, Hit, HitBuff, Mode, ModeEntry, Muzzle, Parabola, Reach, Refusal,
     Replacement, Rules, Selector, Shot, TriggerId,
 };
-use crate::read::Rule::{Attributes, Projectiles, Skills, Targets};
+use crate::read::Rule::{Abilities, Projectiles, Skills, Targets};
 use crate::read::{LoadError, Reported};
 use std::sync::Arc;
 /// The entry of the board that the hits of an attack multiply the attack with (3018F0C).
@@ -749,7 +749,7 @@ fn common(
         d.text(f, "templateKey", "empty", rule);
         d.flags(f, Skills, &[("independentCharacterSource", 0)]);
         let data = data?;
-        let rule = Attributes("require none on a common ability before T8");
+        let rule = Abilities("require none on a common ability before T8");
         let none = data.changes.is_empty();
         f.check(none, "attributes.attributeModifiers", rule);
         Ok(data)

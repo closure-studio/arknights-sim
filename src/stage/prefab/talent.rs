@@ -5,7 +5,7 @@ use super::search::range;
 use super::skill::{ACTIVE, EFFECTS, no_prefix};
 use super::*;
 use crate::entity::{Attribute, LifeType};
-use crate::read::Rule::{Abilities, Attributes, Skills, Targets};
+use crate::read::Rule::{Abilities, Enemies, Skills, Targets};
 use std::sync::Arc;
 
 const TALENT: &str = "Torappu.Battle.Talent";
@@ -395,7 +395,7 @@ pub(super) fn untimed(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>
     let mut changes = data.changes.iter();
     let none = !changes.any(|change| timed.contains(&change.attribute));
     let rule = "require none of the attack time, which changes with an animation (T8)";
-    f.check(none, MODIFIERS, Attributes(rule));
+    f.check(none, MODIFIERS, Abilities(rule));
     Ok(data.into())
 }
 
@@ -410,7 +410,7 @@ pub(super) fn passive(
         None => buff_data(f, d)?.into(),
     };
     // It can come before its unit is on the field, where the buffs that it would end have no way to finish.
-    let rule = Attributes("require none on a talent before T6");
+    let rule = Enemies("require none on a talent before T6");
     f.check(data.masks.antis == 0, "attributes.abnormalAntis", rule);
     Ok(data)
 }
@@ -418,7 +418,7 @@ pub(super) fn passive(
 /// Without modifiers, so that none changes the HP or the attack of others in the middle of a tick.
 fn reaching(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
     let data = buff_data(f, d)?;
-    let rule = Attributes("require none on an aura before T8");
+    let rule = Abilities("require none on an aura before T8");
     f.check(data.changes.is_empty(), MODIFIERS, rule);
     Ok(data.into())
 }

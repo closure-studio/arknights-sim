@@ -1,8 +1,10 @@
 //! What a modifier goes through: ApplyModifier 27A9F3C, SetHpInternal 27BD378 and the services that make it.
 use super::buff_tests::{buff, flagged, run_for};
-use super::event_tests::pays;
+use super::event_tests::{costs, pays};
 use super::flag_tests::masked;
-use super::node_tests::{act, always_next, area, consume, damage, give, named, new, run_as};
+use super::node_tests::{
+    Act, act, always_next, area, consume, cost, damage, give, named, new, run_as,
+};
 use super::push_tests::held;
 use super::talent_tests::{keyed, neighbours, passive};
 use super::*;
@@ -590,6 +592,129 @@ fn a_hit_that_ignores_its_misses_is_not_evaded() {
     }
 }
 
+/// It takes everything that is no heal, with no number.
+fn block() -> Act {
+    let fields = json!({
+        "_filterDamageType": false,
+        "_damageMask": "NONE",
+        "_useDynamicVar": false,
+        "_allowNegativeDynamicVar": false,
+        "_useFixedValue": false,
+        "_showDamageNumber": false,
+        "_specifyBlockEffect": null,
+        "_useSource": false,
+        "_sourceType": "SOURCE",
+        "_filterApplyWay": false,
+        "_applyWayFilter": "NONE",
+        "_showShieldUI": true,
+    });
+    act("BlockDamage", fields)
+}
+
+/// 322A834-322AD18: what three hits of 8 take of the HP, or the reason for nothing, and the entry `dynamic`
+/// after each. Only the buffs hear of one that leaves nothing. What a shield may owe comes on top of the next.
+#[test]
+fn a_shield_takes_what_it_has_left() {
+    let with = |flags: &[&str], key, amount| {
+        let shield = block().with(key, amount);
+        flags
+            .iter()
+            .fold(shield, |shield, flag| shield.but(flag, json!(true)))
+    };
+    let (dynamic, below) = ("_useDynamicVar", "_allowNegativeDynamicVar");
+    let (fixed, number) = ("_useFixedValue", "_showDamageNumber");
+    use CancelReason::{Blocked, BlockedWithDamageNumber};
+    for (node, after) in [
+        (
+            with(&[dynamic], "dynamic", 10.),
+            [(Err(Blocked), 2), (Ok(6), 0), (Ok(8), 0)],
+        ),
+        (
+            with(&[dynamic, below], "dynamic", 10.),
+            [(Err(Blocked), 2), (Ok(6), -6), (Ok(14), -14)],
+        ),
+        // Without an entry nothing is left.
+        (with(&[dynamic, fixed], "value", 3.), [(Ok(8), 0); 3]),
+        (with(&[fixed], "value", 3.), [(Ok(5), 0); 3]),
+        (with(&[fixed, below], "value", 3.), [(Ok(5), -5); 3]),
+        (
+            with(&[fixed, number], "value", 8.),
+            [(Err(BlockedWithDamageNumber), 0); 3],
+        ),
+        (block(), [(Err(Blocked), 0); 3]),
+    ] {
+        let (mut b, target, _) = neighbours();
+        let left = cost(0).but("_blackboardKey", json!("dynamic"));
+        let mut own = passive("shield", BuffEvent::TakeDamage, vec![node, left]);
+        own.edit().alone = true;
+        b.put(target, None, own);
+        b.put(
+            target,
+            None,
+            pays("hears", &[(BuffEvent::BlockDamage, 100)]),
+        );
+        for (taken, left) in after {
+            let mut hit = eight(&b, None, target);
+            let mut changes = Vec::new();
+            let paid = costs(&mut b, |b| {
+                changes = rows(b, |b| {
+                    b.apply_modifier(target, &mut hit, false);
+                });
+            });
+            let amount = Fp::from(8).raw_value();
+            let (seen, heard) = match taken {
+                Ok(hp) => (vec![(amount, Fp::from(-hp).raw_value())], vec![left]),
+                Err(reason) => (vec![(amount, 0), (-1, reason as i64)], vec![100, left]),
+            };
+            assert_eq!((changes, paid), (seen, heard));
+        }
+    }
+}
+
+/// 322A6DC-322A778 and 322A8DC: what a shield lets through, and 27C206C: what hears that it has taken a hit
+/// can still change the modifier.
+#[test]
+fn a_shield_takes_only_damage_of_its_types_that_can_be_blocked() {
+    let (mut b, target, _) = neighbours();
+    does(&mut b, target, BuffEvent::BlockDamage, |_, snapshot| {
+        snapshot.modifier.flags |= Modifier::IS_CONTINUOUS;
+    });
+    let physical = || {
+        let shield = block().but("_filterDamageType", json!(true));
+        shield.but("_damageMask", json!("PHYSICAL"))
+    };
+    let numbered = || block().but("_showDamageNumber", json!(true));
+    let hit = eight(&b, None, target);
+    let [mut arts, mut sure] = [(); 2].map(|_| hit.clone());
+    arts.damage = Some(DamageType::Arts);
+    sure.ignore_cancel = 1 << CancelReason::Blocked as u32;
+    let mut gone = hit.clone();
+    gone.cancel(CancelReason::Miss);
+    let heal = Modifier::heal(Fp::from(8), None, ObjectPtr::new(&b, target));
+    for (node, modifier, takes) in [
+        (physical(), &hit, true),
+        (physical(), &arts, false),
+        (block(), &arts, true),
+        (block(), &sure, false),
+        (numbered(), &sure, true),
+        (block(), &gone, false),
+        (block(), &heal, false),
+    ] {
+        let mut snapshot = Snapshot {
+            modifier: modifier.clone(),
+            ..b.snapshot()
+        };
+        assert_eq!(run_as(&mut b, &[node], BUFF, &mut snapshot), takes);
+        let after = snapshot.modifier;
+        if takes {
+            assert!(after.is_cancelled() && after.has(Modifier::IS_CONTINUOUS));
+            assert_eq!(after.value(), Fp::from(0));
+        } else {
+            assert_eq!(after, *modifier);
+        }
+    }
+}
+
 /// Finding 15 and 29D26FC: the source of an attempt to leave no HP is the unit itself, and it has no target.
 /// It was the other way round (context.rs action_target).
 #[test]
@@ -800,12 +925,14 @@ fn each_service_calculates_with_its_own_source_and_events() {
     }
 }
 
-/// 2734C08: the type that the lists leave decides, of the formula, of the penetration and of the modifier.
+/// 2734C08: the type that the lists leave decides, of the formula, of the penetration and of the modifier. They
+/// give back all five numbers of the attack (2746084-90).
 #[test]
 fn a_change_of_the_type_comes_before_the_formula() {
     let (mut b, target, source) = neighbours();
-    b.unit_mut(source)
-        .overwrite(Attribute::DefPenetrate, Fp::from(1));
+    for (own, value) in [(Attribute::DefPenetrate, 1), (Attribute::Atk, 100)] {
+        b.unit_mut(source).overwrite(own, Fp::from(value));
+    }
     b.unit_mut(target).overwrite(Attribute::Res, Fp::from(20));
     does(
         &mut b,
@@ -813,25 +940,42 @@ fn a_change_of_the_type_comes_before_the_formula() {
         BuffEvent::BeingCalculateDamage,
         |_, snapshot| {
             snapshot.atk_info.damage = Some(DamageType::Arts);
+            snapshot.atk_info.atk = Fp::from(50);
         },
     );
-    // Too late (2764D80).
+    does(
+        &mut b,
+        target,
+        BuffEvent::BeingCalculateDamage,
+        |_, snapshot| {
+            let info = snapshot.atk_info;
+            assert_eq!(info.damage, Some(DamageType::Arts));
+            assert_eq!((info.origin_atk, info.atk), (Fp::from(100), Fp::from(50)));
+        },
+    );
+    // Too late, and without the attack (2745F28).
     does(
         &mut b,
         source,
         BuffEvent::AfterCalculateDamage,
-        |_, snapshot| {
+        |battle, snapshot| {
+            assert_eq!(snapshot.atk_info.damage, None);
             snapshot.atk_info.damage = Some(DamageType::Pure);
+            battle.modify_cost(None, 1);
         },
     );
     let content = Content {
         damage: DamageType::Physical,
-        base: Base::Launch { sourced: true },
+        base: Base::Current,
         scale: Fp::from(2),
         buffs: [].into(),
     };
-    let hit = b.hit(Some(source), target, Fp::from(100), &content);
-    assert_eq!(hit.value(), Fp::from_raw(200 * 80 * 42_949_672));
+    let mut hit = Modifier::default();
+    let told = costs(&mut b, |b| {
+        hit = b.hit(Some(source), target, Fp::from(0), &content);
+    });
+    assert_eq!(told, [1]);
+    assert_eq!(hit.value(), Fp::from_raw(100 * 80 * 42_949_672));
     assert_eq!(hit.damage, Some(DamageType::Arts));
 }
 

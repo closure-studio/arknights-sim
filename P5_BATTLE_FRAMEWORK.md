@@ -673,7 +673,7 @@ Buff 是挂在单位上的一个对象，不是一组属性加成。它有自己
 - 四种修正类型：ADDITION 相加，初值 0；MULTIPLIER 相加，初值 1；FINAL_ADDITION 相加，初值 0；FINAL_SCALER 连乘，初值 1。连乘每步舍入，所以有多个时尾数和次序有关。
 - 次序是原版集合的**槽号**从小到大，空槽跳过；删掉后再加的，优先用最近空出的槽。它不是登记时间的次序，也不能用 Rust 哈希表的遍历次序代替。
 - 公式不取整。费用这类要整数的读取者自己取整，半数取偶。
-- 上下限来自属性字段上的标注，没给的一端取 FP 的极值；完整的表见附录 C.1。节点可以临时覆盖：两端都空就不动，只给一端时另一端取标注里的，不沿用上一次的覆盖。改范围、撤销覆盖、改原始值都当场标脏；`refresh` 参数只决定要不要马上再算一次。
+- 上下限来自属性字段上的标注，没给的一端取 FP 的极值；完整的表见附录 C.1。节点可以临时覆盖：两端都空就不动，只给一端时另一端取标注里的，不沿用上一次的覆盖。改范围、撤销覆盖、改原始值（`0x26FCA94`）都当场标脏并回调，值没变也一样；`refresh` 参数只决定要不要马上再算一次。
 - 攻击间隔 = 基础间隔 ÷ (Clamp(攻速, 10, 600) ÷ 100)（`0x2735CE4`）。
 
 **Buff 怎样提供修正值**（`0x274015C`）：
@@ -2421,7 +2421,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 
 | 种类 | 含义 | 例子 |
 |---|---|---|
-| 缺零件 | 类没有登记、字段的某个取值还没实现，或本场要用的事件触发点还没接上 | `BlockDamage`，被 `buff[xxx]` 使用；`Dice._usePRD = true` |
+| 缺零件 | 类没有登记、字段的某个取值还没实现，或本场要用的事件触发点还没接上 | `CreateEffect`，被 `buff[xxx]` 使用；`Dice._usePRD = true` |
 | 数据错误 | 数据本身不成立 | 索引越界、引用不存在、数值不是有限数 |
 | 不在范围 | 整个玩法没有做 | 游戏模式不是普通模式 |
 
@@ -2718,6 +2718,8 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 受击流程的未命中 `_VerifyAbilityDamageMiss`（`0x27C431C`），和它要看的攻击类别 `attackType` | T5 没有这一步 | T8 | 弹道和能力上的“未命中”标志、攻击类别都随 T8 的能力和节点来；命中率小于 1 的数据到那时之前拒绝加载 |
 | 技能等级表里以 `SpTypeIndex` 的成员命名的黑板键（`0x452BA34`），各添一种回复方式和它自己的增量；同时有几种方式的技能；`spType` 8；`maxChargeTime` 大于 1 | T5 的单位已按位存回复方式，花费和上限分开存；这几种数据仍拒绝加载 | T10 | 随包数据没有这样的键。上限 = 次数 × 花费，要和多次施放一起做 |
 | 修正的原始来源 | T5 建了字段和目标类型 `MODIFIER_ORIGINAL_SOURCE`，没有东西写它，所以总是空 | P6 | 只有节点 `NoSourceDamage` 写（`0x32249F0`），随它加上 |
+| Buff 的护盾标志 `hasShield` 和伤害类型（`0x2740F2C`：事件 10 的列表里第一个 `_showShieldUI` 为真的 `BlockDamage`） | T5 读 `BlockDamage`，但不记这一项 | P6 | 除了血条，只有节点 `FilterByShieldValue` 读（`0x32D1B0C`，经 `0x2775EC0`、`0x27763DC`），随它加上 |
+| 节点 `ModifyAttributeRawDataByEntity`（`0x321B5A0`） | T5 建了改原始值的服务 `overwrite_raw`（`0x26FCA94`）和节点 `UpdateAttributeRawData` | T11 | 目标和来源都要是干员类，随包数据里只有召唤物和陷阱用；`_useCardSnapshot` 从牌组里取来源的卡片属性（`0x321B8C4`–`B970`） |
 | 修正的原始值 `originValue` 和附加数据 `extraData` | 不建 | 不做 | 只有界面读：暴击显示（`0x29CF0D0`）和飘字（`0x344F940`）。算原始值的第二次 T 73 照发 |
 | 构造伤害的入口 `ByAtkWithSourceOnCalDmg`（`0x2BF8DEC`）、`ByAtkWithSourceNoOnCalDmg`（`0x2BF8C44`） | T5 建了另外三个 | T8 | 目前没有调用者 |
 | 组合自己的两种查询（`0x270063C`、`0x2700748`） | T5 有计数、组合推出标志的判断，和“假设多一个组合免疫”的查询（`0x2700E24`，不可伤要用） | 随第一个调用者：`isSleeping`、`isIsolate` 和选择器 T7，节点 `CheckAbnormalCombo`、`CheckAbnormalCombos` P6 | 目前没有调用者 |

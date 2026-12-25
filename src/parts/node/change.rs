@@ -5,8 +5,8 @@ use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{BattleController, Fp};
 use crate::entity::{ATTRIBUTES, Attribute, AttributeModifier, AttributeRow, FLAGS, Flag};
 use crate::parts::buff::OPERATIONS;
-use crate::read::Rule::{Attributes, Data};
-use crate::read::{Fields, Object, Result, Unused};
+use crate::read::Rule::{Abilities, Data};
+use crate::read::{Fields, Object, Result, Rule, Unused};
 
 /// TriggerBuffsByKeys 31BD308.
 #[derive(Debug)]
@@ -345,6 +345,49 @@ impl ActionNode for ModifyAttributeDataRangeOverride {
     }
 }
 
+/// UpdateAttributeRawData 321B050.
+#[derive(Debug)]
+struct UpdateAttributeRawData {
+    target: ActionTargetType,
+    attribute: Attribute,
+    /// `_valueKey`, without whose entry the value is 1.
+    key: Option<String>,
+}
+
+pub(in crate::parts) fn overwrite_raw(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let (target, attribute) = (target(node, "_targetType"), attribute(node));
+    let key = optional_key(node, "_valueKey");
+    Ok(Box::new(UpdateAttributeRawData {
+        target: target?,
+        attribute: attribute?,
+        key: key?,
+    }))
+}
+
+impl ActionNode for UpdateAttributeRawData {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(target) = battle.action_target(snapshot, self.target) else {
+            return false;
+        };
+        let value = battle.fp(board, self.key.as_deref().unwrap_or_default(), 1.);
+        battle.overwrite_raw(target, self.attribute, value, true);
+        true
+    }
+}
+
 /// UpdateAbnormalResistanceModifier 31C11EC.
 #[derive(Debug)]
 struct UpdateAbnormalResistanceModifier(Flag);
@@ -403,10 +446,8 @@ fn attribute(node: &mut Object<'_>) -> Result<Attribute> {
     let row = ATTRIBUTES.iter().find(named);
     let row = row.ok_or_else(|| field.reject(Data("require an attribute")))?;
     let late = timed.contains(&row.attribute).then_some(TIMED);
-    let refused = row
-        .missing
-        .or(late)
-        .map(|why| field.reject(Attributes(why)));
+    let refused = row.missing.or(late).map(|rule| field.reject(rule));
     refused.map_or(Ok(row.attribute), Err)
 }
-const TIMED: &str = "require none of the attack time, which changes with an animation (T8)";
+const TIMED: Rule =
+    Abilities("require none of the attack time, which changes with an animation (T8)");

@@ -37,8 +37,6 @@ impl fmt::Display for Kind {
 pub enum Rule {
     Data(&'static str),
     Scope(&'static str),
-    /// Attributes, flags and immunities.
-    Attributes(&'static str),
     /// Triggers, selectors and ranges.
     Targets(&'static str),
     /// Abilities, their animations and the modes that hold them.
@@ -61,7 +59,6 @@ impl Rule {
         match self {
             Self::Data(text)
             | Self::Scope(text)
-            | Self::Attributes(text)
             | Self::Targets(text)
             | Self::Abilities(text)
             | Self::Projectiles(text)
@@ -482,6 +479,8 @@ pub(crate) enum Unused {
     Native,
     /// It changes nothing in a battle: presentation, texts, rewards and the way to a stage.
     Battle,
+    /// The nodes of P6 read it in a battle. Whoever does so deletes the variant.
+    P6,
 }
 
 /// The fields of one raw object, whichever kind of file has it: a prefab has the numbers of its enums and

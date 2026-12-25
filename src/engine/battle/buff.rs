@@ -80,9 +80,9 @@ impl BattleController {
         let refusal = if token(&buff.key).is_none() {
             Some(("key", "require one word without control characters"))
         } else if let Some(rule) = unread {
-            Some(("modifiers", rule))
+            Some(("modifiers", rule.text()))
         } else if let Some(rule) = unheard {
-            Some(("flags", rule))
+            Some(("flags", rule.text()))
         } else if buff.changes_attack_time() && unit.has_end_animation() {
             let rule = "require no AttackSpeed or BaseAttackTime on a unit with an end animation";
             Some(("modifiers", rule))

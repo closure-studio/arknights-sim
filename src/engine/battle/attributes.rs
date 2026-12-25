@@ -183,6 +183,22 @@ impl BattleController {
         }
     }
 
+    /// Attributes.OverwriteRawData 26FCA94, whatever the raw value was before. To `refresh` is to read the
+    /// value.
+    pub(crate) fn overwrite_raw(
+        &mut self,
+        id: InstanceId,
+        own: Attribute,
+        value: Fp,
+        refresh: bool,
+    ) {
+        self.unit_mut(id).attributes.raw.set(own, value);
+        self.mark_attribute(id, own, None);
+        if refresh {
+            self.unit(id).get(own);
+        }
+    }
+
     /// Buff.TryUpdateAttributeModifier 274327C, with AddModifierToSingleAttribute 26FFB24 for one that acts.
     pub(crate) fn set_modifier(&mut self, buff: BuffId, new: AttributeModifier) {
         let unit = self.unit_mut(buff.target);

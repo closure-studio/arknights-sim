@@ -1,14 +1,15 @@
 //! AbnormalFlag and AbnormalCombo: the states that a unit is in, and what keeps them away (chapter 12 and
 //! appendix C.2 of P5_BATTLE_FRAMEWORK.md).
+use crate::read::Rule;
 use std::collections::BTreeSet;
 
 /// The rule that data break if they need what comes with this task.
 macro_rules! waits {
-    ($task:literal) => {
-        Some(concat!(
+    ($topic:ident $task:literal) => {
+        Some(Rule::$topic(concat!(
             "require another flag, as nothing reads this one before ",
             $task
-        ))
+        )))
     };
 }
 
@@ -40,7 +41,7 @@ pub(crate) struct FlagRow {
     pub name: &'static str,
     /// Why no buff can have it yet: whatever reads it comes with a later task of P5_BATTLE_FRAMEWORK.md.
     /// Immunities and antis only count, so none of them waits.
-    pub missing: Option<&'static str>,
+    pub missing: Option<Rule>,
 }
 
 flags! {
@@ -59,13 +60,13 @@ flags! {
     /// (27C684C, 27C6484). The time that has passed towards the next point stays, and what a cast
     /// without a target gives back comes all the same (27C270C).
     1 SpRecoverStopped "SP_RECOVER_STOPPED" None;
-    2 TargetFree "TARGET_FREE" waits!("T7");
+    2 TargetFree "TARGET_FREE" waits!(Targets "T7");
     /// An enemy with it is not blocked. The first update that finds it blocked releases it, after
     /// its state and the end of its buffs; it stops where it is and moves on once its cast has
     /// ended. An operator with it releases every enemy it holds and blocks none, as with
     /// [`Self::Stunned`].
     3 BlockFree "BLOCK_FREE" None;
-    4 Hidden "HIDDEN" waits!("T7");
+    4 Hidden "HIDDEN" waits!(Targets "T7");
     /// No search selects it, neither for an attack nor for a heal of its own side, not even an
     /// operator that holds it. Whoever has it as a target already goes on: a cast takes effect, and
     /// a held enemy keeps striking its blocker. All damage is then cancelled, while a heal counts.
@@ -77,58 +78,58 @@ flags! {
     /// Heals leave it alone: none selects it, and one that reaches it all the same is cancelled. Its
     /// own HP recovery goes on.
     7 HealFree "HEAL_FREE" None;
-    8 UnbalanceImmune "UNBALANCE_IMMUNE" waits!("T12");
-    9 Invisible "INVISIBLE" waits!("T7");
+    8 UnbalanceImmune "UNBALANCE_IMMUNE" waits!(Enemies "T12");
+    9 Invisible "INVISIBLE" waits!(Targets "T7");
     /// Native has no use for it either.
     10 UnusedPlaceholder1 "UNUSED_PLACEHOLDER_1" None;
     /// As [`Self::ForceDisarmed`], but not while it is [`Self::Invincible`] (27B1714).
     11 Disarmed "DISARMED" None;
-    12 Silenced "SILENCED" waits!("T10");
-    13 Unmovable "UNMOVABLE" waits!("T12");
+    12 Silenced "SILENCED" waits!(Skills "T10");
+    13 Unmovable "UNMOVABLE" waits!(Enemies "T12");
     /// Native has no use for it either.
     14 UnusedPlaceholder2 "UNUSED_PLACEHOLDER_2" None;
     /// No search of its own side selects it (2B2573C), and no aura enters it: one that meets it so stays
     /// away also when the flag has gone. An aura that has entered before stays.
     15 AllyTargetFree "ALLY_TARGET_FREE" None;
-    16 Frozen "FROZEN" waits!("T6");
-    17 Camouflage "CAMOUFLAGE" waits!("T7");
+    16 Frozen "FROZEN" waits!(Enemies "T6");
+    17 Camouflage "CAMOUFLAGE" waits!(Targets "T7");
     /// It starts no attack and no heal of its own (27B167C), while a skill can be used. An operator that
     /// attacks stops in its next update, which cuts the cast (2B738C8, 100-p57-k #87732-87736); the cast
     /// of an enemy goes on.
     18 ForceDisarmed "FORCE_DISARMED" None;
     /// It counts as [`Self::Stunned`] wherever that is read (27B1394), with an immunity of its own.
     19 StunnedNoAmplifyDamage "STUNNED_NO_AMPLIFY_DAMAGE" None;
-    20 DisableCombat "DISABLE_COMBAT" waits!("T8");
+    20 DisableCombat "DISABLE_COMBAT" waits!(Abilities "T8");
     21 ElementFreeAll "ELEMENT_FREE_ALL" None;
-    22 UnmovablePrivate "UNMOVABLE_PRIVATE" waits!("T12");
+    22 UnmovablePrivate "UNMOVABLE_PRIVATE" waits!(Enemies "T12");
     /// It does nothing by itself: the data slow the unit down with an attribute.
     23 Cold "COLD" None;
-    24 SkillNotActivatable "SKILL_NOT_ACTIVATABLE" waits!("T10");
-    25 Levitate "LEVITATE" waits!("T12");
-    26 Durance "DURANCE" waits!("T11");
-    27 NotWithdrawable "NOT_WITHDRAWABLE" waits!("T11");
+    24 SkillNotActivatable "SKILL_NOT_ACTIVATABLE" waits!(Skills "T10");
+    25 Levitate "LEVITATE" waits!(Enemies "T12");
+    26 Durance "DURANCE" waits!(Cards "T11");
+    27 NotWithdrawable "NOT_WITHDRAWABLE" waits!(Cards "T11");
     28 OutOfGround "OUT_OF_GROUND" None;
     /// No modifier changes its SP but one that is forced (27C27A8), so a skill can not be paid for. What
     /// comes by itself, from attacks or from hits, is none.
     29 SpModifyStopped "SP_MODIFY_STOPPED" None;
     /// It takes no buff that a status resistance shortens (274E274).
     30 AntiStatusResistable "ANTI_STATUS_RESISTABLE" None;
-    31 DisarmedCombat "DISARMED_COMBAT" waits!("T12");
-    32 TowerTargetFree "TOWER_TARGET_FREE" waits!("T7");
-    33 Feared "FEARED" waits!("T12");
-    34 SkillActivableInAbnormal "SKILL_ACTIVABLE_IN_ABNORMAL" waits!("T10");
-    35 MotionTargetFree "MOTION_TARGET_FREE" waits!("T7");
-    36 ForceLevitate "FORCE_LEVITATE" waits!("T12");
+    31 DisarmedCombat "DISARMED_COMBAT" waits!(Enemies "T12");
+    32 TowerTargetFree "TOWER_TARGET_FREE" waits!(Targets "T7");
+    33 Feared "FEARED" waits!(Enemies "T12");
+    34 SkillActivableInAbnormal "SKILL_ACTIVABLE_IN_ABNORMAL" waits!(Skills "T10");
+    35 MotionTargetFree "MOTION_TARGET_FREE" waits!(Targets "T7");
+    36 ForceLevitate "FORCE_LEVITATE" waits!(Enemies "T12");
     /// No unit with [`Self::DefenseBuffAddIfCancelableBuff`] takes a buff from it (274D5BC).
     37 BuffAddCanBeCanceledIfDefense "BUFF_ADD_CAN_BE_CANCELED_IF_DEFENSE" None;
     38 DefenseBuffAddIfCancelableBuff "DEFENSE_BUFF_ADD_IF_CANCELABLE_BUFF" None;
-    39 Palsy "PALSY" waits!("T12");
-    40 Palsying "PALSYING" waits!("T12");
-    41 Attracted "ATTRACTED" waits!("T12");
-    42 FearedPrivate "FEARED_PRIVATE" waits!("T12");
-    43 Doze "DOZE" waits!("T6");
-    44 Teleported "TELEPORTED" waits!("T12");
-    45 GroundBound "GROUND_BOUND" waits!("T12");
+    39 Palsy "PALSY" waits!(Enemies "T12");
+    40 Palsying "PALSYING" waits!(Enemies "T12");
+    41 Attracted "ATTRACTED" waits!(Enemies "T12");
+    42 FearedPrivate "FEARED_PRIVATE" waits!(Enemies "T12");
+    43 Doze "DOZE" waits!(Enemies "T6");
+    44 Teleported "TELEPORTED" waits!(Enemies "T12");
+    45 GroundBound "GROUND_BOUND" waits!(Enemies "T12");
 }
 
 impl Flag {
