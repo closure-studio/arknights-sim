@@ -117,12 +117,13 @@ impl BattleController {
         force: bool,
     ) -> bool {
         let (before, amount) = (self.unit(id).hp, modifier.value());
-        let applied = self.admit_modifier(id, modifier, force) && self.write_modifier(id, modifier);
-        self.record_modifier(id, before, amount, modifier, applied);
+        let applied =
+            self.admit_modifier(id, modifier, force) && self.write_modifier(id, modifier, force);
         // Read again (27AA23C).
         if applied && !modifier.has(Modifier::SKIP_MODIFIER_EVENT) {
             self.applied_modifier(id, modifier);
         }
+        self.record_modifier(id, before, amount, modifier, applied);
         applied
     }
 
@@ -201,8 +202,8 @@ impl BattleController {
         unit.has(Flag::Invincible) && (!hurts || hidden())
     }
 
-    /// DoApplyModifier 27C2260. Returns whether it is one for a unit.
-    fn write_modifier(&mut self, id: InstanceId, modifier: &mut Modifier) -> bool {
+    /// DoApplyModifier 27C2260. Returns whether it is one for a unit that takes it.
+    fn write_modifier(&mut self, id: InstanceId, modifier: &mut Modifier, force: bool) -> bool {
         match modifier.target_type() {
             TargetType::Hp => {
                 let before = self.unit(id).hp;
@@ -216,11 +217,25 @@ impl BattleController {
                 modifier.real_delta = self.unit(id).hp - before;
                 true
             }
+            // 27C2708-289C.
+            TargetType::Sp => {
+                let unit = self.unit(id);
+                if !force && unit.has(Flag::SpModifyStopped) {
+                    return false;
+                }
+                let (before, change) = (unit.sp.value(), modifier.final_delta());
+                if force || change < Fp::from(0) || !unit.has(Flag::SpRecoverStopped) {
+                    self.set_sp(id, before + change);
+                }
+                modifier.real_delta = self.unit(id).sp.value() - before;
+                true
+            }
             TargetType::TrySetHpZero => false,
         }
     }
 
-    /// The rows of a modifier: one for each call, with the HP that it began with and those that it leaves.
+    /// The rows of a modifier as its call ends: one for each of the HP, with those that it began with and
+    /// those that it leaves, and one more for any that has not been applied.
     fn record_modifier(
         &mut self,
         id: InstanceId,
@@ -233,14 +248,16 @@ impl BattleController {
         let source = modifier
             .source
             .map_or(0, |source| source.instance_uid(self));
-        self.record(Event::Damage {
-            uid,
-            source,
-            before: before.raw_value(),
-            amount: amount.raw_value(),
-            delta: modifier.real_delta.raw_value(),
-            after: self.unit(id).hp.raw_value(),
-        });
+        if modifier.target_type() == TargetType::Hp {
+            self.record(Event::Damage {
+                uid,
+                source,
+                before: before.raw_value(),
+                amount: amount.raw_value(),
+                delta: modifier.real_delta.raw_value(),
+                after: self.unit(id).hp.raw_value(),
+            });
+        }
         if !applied {
             self.record(Event::Cancel {
                 uid,
@@ -387,6 +404,34 @@ impl BattleController {
             self.set_hp(id, hp, None, |_, _| {});
         }
         self.record_recovery(id, before);
+    }
+
+    /// SetSpInternal 27BDC7C without its switch: nothing for a unit that is not alive.
+    fn set_sp(&mut self, id: InstanceId, sp: Fp) {
+        if self.valid_target(id) {
+            self.unit_mut(id).sp.set(sp);
+        }
+    }
+
+    /// SpController.OnTick 27C67AC. SP that are stopped leave the timer alone.
+    pub(super) fn recover_sp(&mut self, id: InstanceId, dt: Fp) {
+        if self.unit(id).has(Flag::SpRecoverStopped) {
+            return;
+        }
+        let points = self.unit_mut(id).sp.due(dt);
+        if points > 0 {
+            self.set_sp(id, self.unit(id).sp.value() + Fp::from(points));
+        }
+    }
+
+    /// The SP for one event of `source`, if the unit gets any for that (27C6298, 27C6500). They are written
+    /// without a modifier (27C63F8).
+    pub(super) fn gain_sp(&mut self, id: InstanceId, source: SpSource) {
+        let unit = self.unit(id);
+        let increment = unit.sp.increment(source);
+        if let Some(increment) = increment.filter(|_| !unit.has(Flag::SpRecoverStopped)) {
+            self.set_sp(id, unit.sp.value() + increment);
+        }
     }
 
     pub(super) fn record_recovery(&mut self, id: InstanceId, before: Fp) {

@@ -68,6 +68,8 @@ mod skill;
 #[cfg(test)]
 mod skill_tests;
 #[cfg(test)]
+mod sp_tests;
+#[cfg(test)]
 mod talent_tests;
 #[cfg(test)]
 mod target_tests;

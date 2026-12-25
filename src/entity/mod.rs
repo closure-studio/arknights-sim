@@ -9,6 +9,7 @@ mod flags;
 mod muzzle;
 mod node;
 mod skill;
+mod sp;
 mod unit;
 pub use ability::DamageType;
 pub(crate) use ability::{
@@ -16,7 +17,7 @@ pub(crate) use ability::{
     Hit, HitBuff, Limit, Mode, Order, Parabola, Playing, Preference, Reach, Replacement, Rules,
     Selector, Shot, TargetSide, TriggerId,
 };
-pub(crate) use attributes::{ATTRIBUTES, AttributeRow, Attributes, Range, attack_time, sp_period};
+pub(crate) use attributes::{ATTRIBUTES, AttributeRow, Attributes, Range, attack_time};
 pub use attributes::{Attribute, Panel};
 pub use buff::{AttributeModifier, Buff, Operation};
 pub(crate) use buff::{BuffState, Buffs, Given, Joined};

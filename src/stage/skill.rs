@@ -80,7 +80,15 @@ pub struct BuffCast {
 }
 
 /// Entries that native reads instead of a field of the prefab (2A51D2C, 2A51D58).
-const OVERRIDES: [&str; 2] = ["skill_max_trigger_time", "skill_cost_min_sp"];
+const OVERRIDES: [&str; 6] = [
+    "skill_max_trigger_time",
+    "skill_cost_min_sp",
+    // SpData.Init 452BA34: each adds a kind of SP with an increment of its own.
+    "INCREASE_WITH_TIME",
+    "INCREASE_WHEN_ATTACK",
+    "INCREASE_WHEN_TAKEN_DAMAGE",
+    "NEVER_USE",
+];
 
 /// What a skill has beside its [`SkillConfig`].
 #[derive(Default)]

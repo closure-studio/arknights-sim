@@ -144,8 +144,8 @@ events! {
     2 BuffTrigger "ON_BUFF_TRIGGER" OWN Owner [] 0 Nothing None;
     3 OwnerKilled "ON_OWNER_KILLED" UNASKED Owner [MainTarget] 0 Nothing None;
     4 OwnerFinish "ON_OWNER_FINISH" UNASKED Owner [MainTarget] 0 Nothing None;
-    5 BeforeApplyingModifier "ON_BEFORE_APPLYING_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier Some("T5");
-    6 ApplyingModifier "ON_APPLYING_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier Some("T5");
+    5 BeforeApplyingModifier "ON_BEFORE_APPLYING_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier None;
+    6 ApplyingModifier "ON_APPLYING_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier None;
     7 AppliedModifier "ON_APPLIED_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier Some("T5");
     8 OutputModifier "ON_OUTPUT_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier Some("T5");
     9 TargetKilled "ON_TARGET_KILLED" ALWAYS Pushed [Target] 10 Nothing None;
@@ -180,7 +180,7 @@ events! {
     38 CollideWithHighland "ON_COLLIDE_WITH_HIGHLAND" ALWAYS Owner [] 0 Nothing Some("T12");
     39 BeforeExitUnbalancedState "ON_BEFORE_EXIT_UNBALANCED_STATE" ALWAYS Owner [] 0 Nothing Some("T6");
     40 CalculateCachedProjectileDamage "ON_CALCULATE_CACHED_PROJECTILE_DAMAGE" ALWAYS Pushed [Target, AtkInfo] 2 AtkInfo None;
-    41 ApplyingSkippedModifier "ON_APPLYING_SKIPPED_MODIFIER" HEARD Owner [Modifier] 2 Modifier Some("T5");
+    41 ApplyingSkippedModifier "ON_APPLYING_SKIPPED_MODIFIER" HEARD Owner [Modifier] 2 Modifier None;
     42 AbilityInterrupted "ON_ABILITY_INTERRUPTED" HEARD Owner [Ability] 0 Nothing None;
     43 BeforeAppear "ON_BEFORE_APPEAR" HEARD Owner [] 0 Nothing Some("T6");
     44 OwnerRootTileChanged "ON_OWNER_ROOT_TILE_CHANGED" HEARD Owner [Tile] 0 Nothing Some("T12");
@@ -200,7 +200,7 @@ events! {
     58 LegionModeRefreshCard "ON_LEGION_MODE_REFRESH_CARD" HEARD Pushed [] 0 Nothing Some("legion mode");
     59 MotionModeChanged "ON_MOTION_MODE_CHANGED" HEARD Owner [] 0 Nothing Some("T12");
     60 SandboxOwnerResChanged "ON_SANDBOX_OWNER_RES_CHANGED" NEVER Owner [] 0 Nothing Some("sandbox");
-    61 BeforeTargetApplyModifier "ON_BEFORE_TARGET_APPLY_MODIFIER" HEARD Owner [Modifier] 2 Modifier Some("T5");
+    61 BeforeTargetApplyModifier "ON_BEFORE_TARGET_APPLY_MODIFIER" HEARD Owner [Modifier] 2 Modifier None;
     62 EnterLevitateState "ON_ENTER_LEVITATE_STATE" HEARD Owner [] 0 Nothing Some("T12");
     63 BeforeExitLevitateState "ON_BEFORE_EXIT_LEVITATE_STATE" HEARD Owner [] 0 Nothing Some("T12");
     64 EntityWillOverlap "ON_ENTITY_WILL_OVERLAP" HEARD Pushed [Target] 0 Nothing Some("T11");

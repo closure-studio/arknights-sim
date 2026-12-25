@@ -265,6 +265,7 @@ fn a_row_that_no_battle_executes_is_refused_by_its_field() {
     for (entry, value) in [
         ("skill_max_trigger_time", json!({"value": 2})),
         ("skill_cost_min_sp", json!({"value": 5})),
+        ("INCREASE_WHEN_ATTACK", json!({"value": 2})),
     ] {
         let (_root, data) = row(|level| {
             let mut value = value.clone();

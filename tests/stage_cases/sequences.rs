@@ -328,7 +328,6 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
         (begin, "1._interruptSkillSelf", json!(true)),
         (begin, "1._resetAbilityCooldown", json!(true)),
         (begin, "1._resetAbilityCooldownIgnoreAffecting", json!(true)),
-        (begin, "3._forceFlag", json!(true)),
         (end, "2._targetType", json!("NOBODY")),
         (
             (stand_in, "ON_BUFF_START"),

@@ -5,7 +5,7 @@ use super::buff_service_tests::alone;
 use super::buff_tests::{buff, run_for};
 use super::event_tests::costs;
 use super::node_tests::{Act, act, run};
-use super::skill_tests::{alone as unhindered, only, skill};
+use super::skill_tests::{alone as unhindered, only};
 use super::talent_tests::neighbours;
 use super::{BattleController, Reason};
 use crate::engine::{BuffEvent, BuffId, FIXED_DELTA_TIME_FP, Fp, InstanceId};
@@ -378,8 +378,8 @@ fn a_new_range_is_read_at_once_only_on_request() {
 fn sp_come_at_the_new_rate_with_the_time_that_has_passed() {
     let mut b = unhindered("char_284_spot", &[], |_| {});
     let id = only(&b);
-    let sp = |b: &mut BattleController| skill(b, id).sp;
-    skill(&mut b, id).sp = Fp::from(0);
+    let sp = |b: &mut BattleController| b.unit(id).sp.value();
+    b.unit_mut(id).sp.set(Fp::from(0));
     while sp(&mut b) != Fp::from(1) {
         run_for(&mut b, 1);
     }

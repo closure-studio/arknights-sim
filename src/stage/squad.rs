@@ -10,7 +10,7 @@ use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage, n
 use crate::engine::{Attribute, BlackboardValue, Fp, Panel};
 use crate::entity::{
     ATTRIBUTES, AbilityBuff, AbilityGroup, AbilityId, Attack, AttributeRow, BuffTemplate, Casting,
-    Combat, Grouping, Reach, Selector, Skill, attack_time, sp_period,
+    Combat, Grouping, Reach, Selector, Skill, attack_time,
 };
 use crate::parts::NODES;
 use crate::parts::node::Templates;
@@ -404,7 +404,7 @@ impl Loader<'_> {
             let rate = Attribute::SpRecovery;
             panel.set(rate, rate.clamp(sp.rate()));
             let cast = casting(self, m, cast, beside, reach, &mut combat)?;
-            Ok(Skill::new(sp, cast, sp_period(|own| panel.get(own))))
+            Ok(Skill { config: sp, cast })
         });
         let skill = skill.transpose()?;
         resolved?;

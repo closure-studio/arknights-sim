@@ -4,7 +4,6 @@ use super::event_tests::pays;
 use super::flag_tests::masked;
 use super::node_tests::{act, always_next, area, consume, damage, give, named, new, run_as};
 use super::push_tests::held;
-use super::skill_tests::skill;
 use super::talent_tests::{keyed, neighbours, passive};
 use super::*;
 use crate::engine::action::{ALL, ActionList, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
@@ -44,7 +43,7 @@ impl<F: Fn(&mut BattleController, &mut Snapshot) + Send + Sync> ActionNode for D
 }
 
 /// Puts a buff on `id` that does this at `event`.
-fn does(
+pub(super) fn does(
     b: &mut BattleController,
     id: InstanceId,
     event: BuffEvent,
@@ -119,7 +118,8 @@ fn told(edit: Edit) -> (BattleController, [InstanceId; 3], Log) {
         automatic: false,
         enters: false,
     };
-    b.character_mut(target).skill = Some(Skill::new(sp, cast, Fp::from(1)));
+    b.unit_mut(target).start_sp(&sp);
+    b.character_mut(target).skill = Some(Skill { config: sp, cast });
     use BuffEvent::*;
     for (who, id) in ["T", "S", "O"].into_iter().zip(ids) {
         for event in [
@@ -358,7 +358,7 @@ fn a_hit_goes_through_every_step_that_its_state_allows() {
         assert_eq!(applied, expected.contains("eT7"), "{case}");
         assert_eq!(before - b.unit(target).hp, Fp::from(loss), "{case}");
         assert_eq!(hit.real_delta, -Fp::from(loss), "{case}");
-        assert_eq!(skill(&mut b, target).sp, Fp::from(sp), "{case}");
+        assert_eq!(b.unit(target).sp.value(), Fp::from(sp), "{case}");
     }
 }
 

@@ -69,8 +69,7 @@ fn words<'a>(story: &'a [(u32, String)], start: &str) -> Vec<&'a str> {
 }
 
 fn sp(b: &BattleController, uid: u32) -> i64 {
-    let skill = b.character(unit(b, uid)).skill.as_ref();
-    skill.unwrap().sp.raw_value()
+    b.unit(unit(b, uid)).sp.value().raw_value()
 }
 
 fn hide(b: &mut BattleController, uids: &[u32]) {
@@ -130,8 +129,9 @@ fn a_blocker_takes_those_it_holds_and_then_the_oldest_in_its_range() {
 fn a_cast_on_two_targets_gives_one_attack_sp() {
     let mut b = at(1445);
     let id = unit(&b, POPUKAR);
-    let skill = b.character_mut(id).skill.as_mut().unwrap();
-    (skill.config.source, skill.sp) = (SpSource::Attack, Fp::from(0));
+    let own = &mut b.unit_mut(id).sp;
+    own.kinds = SpSource::Attack as i32;
+    own.set(Fp::from(0));
     let mut alone = b.clone();
     run_to(&mut b, 1474);
     let hits = |b: &BattleController| story(b, POPUKAR, 1474);
@@ -151,8 +151,8 @@ fn a_cast_on_as_many_as_it_can_block_gives_one_attack_sp() {
     let mut b = at(1445);
     let id = unit(&b, POPUKAR);
     let c = b.character_mut(id);
-    let skill = c.skill.as_mut().unwrap();
-    (skill.config.source, skill.sp) = (SpSource::Attack, Fp::from(0));
+    c.unit.sp.kinds = SpSource::Attack as i32;
+    c.unit.sp.set(Fp::from(0));
     c.unit.overwrite(Attribute::BlockCnt, Fp::from(3));
     for trigger in &mut c.unit.triggers {
         assert!(trigger.selector.rules.limit == Limit::Blocks);
@@ -295,8 +295,7 @@ fn the_debuff_of_a_shot_weakens_its_own_target_before_the_damage() {
     let mut other = b.clone();
     let id = unit(&b, meteor);
     let found: Vec<_> = b.enemies().map(|(id, _)| id).take(2).collect();
-    let skill = other.character_mut(id).skill.as_mut().unwrap();
-    skill.refund();
+    other.refund_skill(id);
     assert_eq!(found.len(), 2);
     let (_, targets) = other.before_attack(id, crate::entity::AbilityId(0), found.clone());
     assert_eq!(targets, found[..1]);

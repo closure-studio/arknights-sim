@@ -226,7 +226,7 @@ fn an_evaded_hit_of_a_skill_gives_its_attacker_sp() {
         rows.filter(|r| matches!(r.event, Event::Cancel { reason: 2, .. }))
             .count()
     };
-    let sp = |b: &BattleController| b.character(steward).skill.as_ref().unwrap().sp;
+    let sp = |b: &BattleController| b.unit(steward).sp.value();
     for count in 1..=3 {
         assert_eq!(sp(&b), Fp::from(count - 1));
         advance_until(&mut b, |b| launches(b) == count as usize);

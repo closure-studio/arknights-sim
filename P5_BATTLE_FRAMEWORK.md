@@ -2471,7 +2471,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | 10 | 加 Buff 的能力停止生效：先归零冷却，再收回 Buff | 中断 → 收回 Buff → 归零冷却（`0x303B6A8`）。归零只属于这类能力，不是通用规则 | `engine/battle/attack.rs` `stop_affect` | T8 |
 | 11 | 因目标没了而结束，总是清冷却 | 还没有生效过才清，读的是结束那一刻的生效次数 | `engine/battle/attack.rs` `end_cast` | T8 |
 | 12 | 触发器搜到的整列目标直接成为施放目标 | 触发器只留一个“输入目标”；能力绑了选择器就按自己的中心再搜一次，再按开关补上输入目标 | `engine/battle/attack.rs` `find_attack`、`cast` | T8 |
-| 13 | 技力够不够施放，与技力回满，用同一个精确比较 | 施放前的检查带容差；自然回复判满仍是精确比较 | `entity/skill.rs` `charged`、`recover` | T10 |
+| 13 | 技力够不够施放，与技力回满，用同一个精确比较 | 施放前的检查带容差；自然回复判满仍是精确比较 | `entity/skill.rs` `charged`；`entity/sp.rs` `due` | T5（已改，随 46 一起） |
 | 14 | 天赋缩放乘全部数值 | 默认不乘 `"duration"` 和 `"stun"`；也可以只乘指定的键 | `engine/blackboard.rs` `scaled` | T10 |
 | 15 | 模组带来的天赋总在最前 | 按它在预制体层级里的位置 | `stage/assembly.rs` `new` | T10 |
 | 16 | 天赋给攻击黑板的 `attack@` 键，取自缩放后的表 | 取自天赋数据，不缩放（`0x2A87044`） | `stage/assembly.rs` `new` | T10 |
@@ -2504,7 +2504,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | 43 | Buff 只按加入先后排 | `onEventPriority` 大的在前，相同的才按加入先后 | `entity/buff.rs` `list` | T4 |
 | 44 | 清空 Buff 时，逐个先摘出列表再结束 | 先逐个结束，全部走完才清表 | `engine/battle/buff.rs` `clear_but` | T4 |
 | 45 | 眩晕抗性在一轮更新开始时算一次，只用于带眩晕的 Buff | 轮到每个 Buff 时现算；凡是可被抵抗的都算 | `engine/battle/buff.rs` `tick_buffs`；`entity/buff.rs` `tick` | T5 |
-| 46 | 技力、技力上限和“停止回复”都记在技能上 | 技力和上限在单位上；技能生效中不回技力，用的是同一个停止回复标志 | `entity/skill.rs` | T5 |
+| 46 | 技力、技力上限和“停止回复”都记在技能上 | 技力和上限在单位上；技能生效中不回技力，用的是同一个停止回复标志 | `entity/skill.rs` | T5（已改） |
 | 47 | 遍历单位一律按对象创建次序 | 有六张单位表，移除时用末尾填空位；遍历一般从尾到头，个别处按下标 | `engine/object.rs` `units`、`enemies` | T6 |
 | 48 | 离场入口不查是否已离场，靠各调用处先查 | 入口自己查，第一个原因生效 | `engine/battle/lifecycle.rs` `finish_by` | T6 |
 | 49 | 先写新状态，再做旧状态的退出动作 | 旧状态退出 → 写新状态 → 新状态进入 → 通知；请求可以被拒绝或排队 | `engine/battle/attack.rs` `tick_character`、`tick_enemy` | T6 |
@@ -2717,6 +2717,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 写生命的三个开关 `force`、`noSource`、`skipReborn`（`0x27BD484`、`0x27BD598`–`0x27BD62C`、`0x27C00F8`） | T5 没有加，三个都按假写 | T6 | 只有自杀和复活传真，随它们加上 |
 | 受击流程的第一句：目标已消失就尝试取消（原因 NONE），并离开整个伤害段；这时还没看 `force`（`0x27C461C`–`0x27C4654`）。跳过的有不可伤、未命中、受击技力、事件 10、游戏模式定值和单位事件，治疗和元素两段照走。带位 7 和位 15 的修正也查一次（`0x27C13B4`），“仍不能被选中”的判断里还有一次（`0x27B55BC`） | T5 没有这一步，代码里也没有空的占位 | T6 | “已消失”这个状态在 T6 才有 |
 | 受击流程的未命中 `_VerifyAbilityDamageMiss`（`0x27C431C`），和它要看的攻击类别 `attackType` | T5 没有这一步 | T8 | 弹道和能力上的“未命中”标志、攻击类别都随 T8 的能力和节点来；命中率小于 1 的数据到那时之前拒绝加载 |
+| 技能等级表里以 `SpTypeIndex` 的成员命名的黑板键（`0x452BA34`），各添一种回复方式和它自己的增量；同时有几种方式的技能；`spType` 8；`maxChargeTime` 大于 1 | T5 的单位已按位存回复方式，花费和上限分开存；这几种数据仍拒绝加载 | T10 | 随包数据没有这样的键。上限 = 次数 × 花费，要和多次施放一起做 |
 | 修正的原始来源 | T5 建了字段和目标类型 `MODIFIER_ORIGINAL_SOURCE`，没有东西写它，所以总是空 | P6 | 只有节点 `NoSourceDamage` 写（`0x32249F0`），随它加上 |
 | 修正的原始值 `originValue` 和附加数据 `extraData` | 不建 | 不做 | 只有界面读：暴击显示（`0x29CF0D0`）和飘字（`0x344F940`）。算原始值的第二次 T 73 照发 |
 | 构造伤害的入口 `ByAtkWithSourceOnCalDmg`（`0x2BF8DEC`）、`ByAtkWithSourceNoOnCalDmg`（`0x2BF8C44`） | T5 建了另外三个 | T8 | 目前没有调用者 |

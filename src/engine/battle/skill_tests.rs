@@ -24,7 +24,7 @@ pub(super) fn skill(b: &mut BattleController, id: InstanceId) -> &mut crate::ent
 }
 
 pub(super) fn sp(b: &BattleController, id: InstanceId) -> i64 {
-    b.character(id).skill.as_ref().unwrap().sp.raw_value()
+    b.unit(id).sp.value().raw_value()
 }
 
 pub(super) fn run_to(b: &mut BattleController, frame: u32) {
@@ -107,8 +107,8 @@ fn captured(cast: Option<(u32, &str)>) -> BattleController {
 }
 
 pub(super) fn fill(b: &mut BattleController, id: InstanceId) {
-    let skill = skill(b, id);
-    skill.sp = skill.cost();
+    let sp = &mut b.unit_mut(id).sp;
+    sp.set(Fp::from(sp.max));
 }
 
 /// The rows of `uid` from `frame` on, each behind its frame. Blocking, flights and panels are not
@@ -442,7 +442,7 @@ fn a_heal_of_oneself_ends_with_its_operator() {
 fn a_skill_that_still_runs_is_not_cast_again() {
     let mut b = alone(SPOT, &[(50, 2), (51, 2)], |run| {
         let skill = run.squad[0].skill.as_mut().unwrap();
-        (skill.config.cost, skill.sp) = (1, Fp::from(1));
+        (skill.config.cost, skill.config.initial) = (1, 1);
         skill.config.recovers_during_effect = true;
     });
     run_to(&mut b, 49);
@@ -563,7 +563,7 @@ fn an_attack_that_finds_its_mode_gone_does_nothing() {
 fn an_operator_casts_in_the_frame_of_its_deployment() {
     let mut b = alone(SPOT, &[(1, 2)], |run| {
         let skill = run.squad[0].skill.as_mut().unwrap();
-        skill.sp = skill.cost();
+        skill.config.initial = skill.config.cost;
     });
     let id = only(&b);
     let uid = b.instance_uid(id);
@@ -663,7 +663,7 @@ fn unit(b: &BattleController, uid: u32) -> InstanceId {
 }
 
 /// 80-p55 battle 2 after `frame`.
-fn replaced(frame: u32) -> BattleController {
+pub(super) fn replaced(frame: u32) -> BattleController {
     let mut b = captured_battle(REPLACED);
     run_to(&mut b, frame);
     b
@@ -1031,7 +1031,7 @@ fn stopped_sp_come_by_no_attack_and_no_hit_but_back_from_a_lost_cast() {
     for (stopped, points) in [(false, 1), (true, 0)] {
         let mut b = replaced(1502);
         let id = unit(&b, 607);
-        skill(&mut b, id).sp = Fp::from(0);
+        b.unit_mut(id).sp.set(Fp::from(0));
         if stopped {
             b.add_buff(id, None, stopping()).unwrap();
         }
@@ -1048,16 +1048,23 @@ fn stopped_sp_come_by_no_attack_and_no_hit_but_back_from_a_lost_cast() {
         struck(&mut b, None, id, Fp::from(300), DamageType::Physical);
         assert_eq!(sp(&b, id) >> 32, points);
     }
-    let mut b = replaced(1504);
-    let id = unit(&b, 607);
-    b.add_buff(id, None, stopping()).unwrap();
-    let target = unit(&b, 614);
-    struck(&mut b, None, target, Fp::from(1_000_000), DamageType::Arts);
-    run_to(&mut b, 1518);
-    assert_eq!(sp(&b, id), 0);
-    run_to(&mut b, 1519);
-    let paid = format!("1519 7 skill 607 {}", 5_i64 << 32);
-    assert!(rows(&b, 607, 1519).contains(&paid));
+    for (flag, again) in [
+        (Flag::SpRecoverStopped, true),
+        (Flag::SpModifyStopped, false),
+    ] {
+        let mut b = replaced(1504);
+        let id = unit(&b, 607);
+        b.add_buff(id, None, flagged("stop", flag)).unwrap();
+        let target = unit(&b, 614);
+        struck(&mut b, None, target, Fp::from(1_000_000), DamageType::Arts);
+        run_to(&mut b, 1518);
+        assert_eq!(sp(&b, id), 0);
+        run_to(&mut b, 1519);
+        // Paid for at once, unless nothing can be.
+        let paid = format!("1519 7 skill 607 {}", 5_i64 << 32);
+        assert_eq!(rows(&b, 607, 1519).contains(&paid), again);
+        assert_eq!(sp(&b, id), if again { 0 } else { 5 << 32 });
+    }
 }
 
 /// Hung with an increment that is no whole point, which no exported row has.
@@ -1260,7 +1267,7 @@ fn an_automatic_skill_casts_in_the_first_update_that_allows_it() {
     // It starts full and does not wait for the end of BORN.
     let mut born = alone(CROISSANT, &[], |run| {
         let skill = run.squad[0].skill.as_mut().unwrap();
-        skill.sp = skill.cost();
+        skill.config.initial = skill.config.cost;
     });
     run_to(&mut born, 3);
     let uid = born.instance_uid(only(&born));

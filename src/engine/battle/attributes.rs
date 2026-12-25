@@ -5,7 +5,7 @@ use crate::engine::context::Layer;
 use crate::engine::{BuffId, Fp, InstanceId, UnitEvent};
 use crate::entity::{
     Attribute, AttributeModifier, Attributes, Buffs, Character, Flag, Masks, Provider, Range,
-    flags_in, sp_period,
+    flags_in,
 };
 
 impl BattleController {
@@ -47,18 +47,31 @@ impl BattleController {
         self.show_buff(own);
     }
 
-    /// The modifier of UnbalanceState, whose only mask is BLOCK_FREE (2B97550).
-    pub(super) fn unbalance(&mut self, id: InstanceId, on: bool) {
+    /// The modifier `by`, which only gives a `flag`, comes or goes.
+    fn give_flag(&mut self, id: InstanceId, by: Provider, flag: Flag, on: bool) {
+        let flags = &mut self.unit_mut(id).attributes.flags;
+        if flags.holds(by) == on {
+            return;
+        }
         let masks = Masks {
-            flags: Flag::BlockFree.bit(),
+            flags: flag.bit(),
             ..Masks::default()
         };
-        let flags = &mut self.unit_mut(id).attributes.flags;
         match on {
-            true => flags.add(Provider::Unbalance, &masks),
-            false => flags.remove(Provider::Unbalance, &masks),
+            true => flags.add(by, &masks),
+            false => flags.remove(by, &masks),
         }
-        self.flag_changed(id, Flag::BlockFree);
+        self.flag_changed(id, flag);
+    }
+
+    /// The modifier of UnbalanceState (2B97550).
+    pub(super) fn unbalance(&mut self, id: InstanceId, on: bool) {
+        self.give_flag(id, Provider::Unbalance, Flag::BlockFree, on);
+    }
+
+    /// BasicSkill.set_registeredAsModifier 2A56300, of a skill that stops the SP of its operator (2A53A68).
+    pub(super) fn stop_sp(&mut self, id: InstanceId, on: bool) {
+        self.give_flag(id, Provider::Skill, Flag::SpRecoverStopped, on);
     }
 
     /// Entity._OnAbnormalFlagDirty 27C3D4C. The state machine asks for the flag by itself.
@@ -125,13 +138,12 @@ impl BattleController {
                     self.release(id);
                 }
             }
-            Attribute::SpRecovery | Attribute::SpRecoverRatio if !self.is_enemy(id) => {
-                let character = self.character_mut(id);
-                let stopped = character.unit.has(Flag::SpRecoverStopped);
-                let period = sp_period(|own| character.unit.get(own));
-                if let Some(skill) = &mut character.skill {
-                    skill.retime(period, stopped);
-                }
+            Attribute::SpRecovery | Attribute::SpRecoverRatio => {
+                // What is due at the old rate comes first (27C66E0).
+                self.recover_sp(id, Fp::from(0));
+                let unit = self.unit_mut(id);
+                let period = unit.sp_period();
+                unit.sp.retime(period);
             }
             _ => {}
         }

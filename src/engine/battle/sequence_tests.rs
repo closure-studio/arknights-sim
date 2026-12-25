@@ -6,7 +6,7 @@ use super::node_tests::{
 };
 use super::push_tests::held;
 use super::side_tests::advance_until;
-use super::skill_tests::{alone, fill, only, run_to, skill};
+use super::skill_tests::{alone, fill, only, run_to};
 use super::talent_tests::{edited_neighbours, neighbours, passive, uids};
 use super::*;
 use crate::engine::context::AttackInfo;
@@ -564,7 +564,7 @@ fn a_node_acts_only_if_the_list_reaches_it() {
             if b.unit(id).abilities[ability.0].cast.is_some() {
                 done.push("cast".into());
             }
-            if skill(&mut b, id).sp == Fp::from(0) {
+            if b.unit(id).sp.value() == Fp::from(0) {
                 done.push("no sp".into());
             }
             assert_eq!(b.character(id).state(), state);
@@ -1027,10 +1027,10 @@ fn a_skill_can_be_interrupted_and_lose_its_sp() {
     let id = only(&b);
     let interrupt = [interrupt()];
     fill(&mut b, id);
-    let sp = skill(&mut b, id).sp;
+    let sp = b.unit(id).sp.value();
     let rows = rows_of(&mut b, id, |b| assert!(run(b, id, 0, &interrupt)));
     assert_eq!(rows, []);
-    assert_eq!(skill(&mut b, id).sp, sp);
+    assert_eq!(b.unit(id).sp.value(), sp);
 
     assert!(b.use_skill(id));
     run_for(&mut b, 5);
@@ -1053,12 +1053,12 @@ fn a_skill_can_be_interrupted_and_lose_its_sp() {
         let clear = |b: &mut _| assert!(run(b, id, 0, &[clear_sp()]));
         let rows = rows_of(&mut b, id, clear);
         assert_eq!(texts(&rows), expected);
-        assert_eq!(skill(&mut b, id).sp, Fp::from(0));
+        assert_eq!(b.unit(id).sp.value(), Fp::from(0));
     }
     run_for(&mut b, 29);
-    assert_eq!(skill(&mut b, id).sp, Fp::from(0));
+    assert_eq!(b.unit(id).sp.value(), Fp::from(0));
     run_for(&mut b, 2);
-    assert_eq!(skill(&mut b, id).sp, Fp::from(1));
+    assert_eq!(b.unit(id).sp.value(), Fp::from(1));
 }
 
 /// 32F3D04: the mode at the moment of the event, by the first index that names it. The lethal hit of

@@ -413,8 +413,143 @@ impl ActionNode for CheckModifierContainsKey {
     }
 }
 
-/// The entry with a key that BattleUtil.AddCustomKeyFromBlackboard 2BF900C adds.
-const CUSTOM_KEY: &str = "modifier_custom_key";
+/// Gives a modifier the key of its node, then that of the board (BattleUtil.AddCustomKeyFromBlackboard
+/// 2BF900C).
+fn add_keys(
+    modifier: &mut Modifier,
+    own: Option<&str>,
+    battle: &BattleController,
+    board: Option<&BoardRef>,
+) {
+    let written = battle.board(board).text("modifier_custom_key");
+    let keys = own.into_iter().chain(written);
+    keys.filter(|key| !key.is_empty())
+        .for_each(|key| modifier.add_key(key));
+}
+
+/// SpType (cs 1043748).
+const SP_TYPES: [(&str, i32); 6] = [
+    ("NONE", 0),
+    ("INCREASE_WITH_TIME", 1),
+    ("INCREASE_WHEN_ATTACK", 2),
+    ("INCREASE_WHEN_TAKEN_DAMAGE", 4),
+    ("ATTACK_OR_DAMAGE", 6),
+    ("ALL", 7),
+];
+
+/// What a [`ModifySp`] changes the SP by, in the order in which it asks (31D6898-AF8).
+#[derive(Clone, Copy, Debug)]
+enum SpAmount {
+    /// `_modifyByRatio`: `_modifyRatio` of the maximum.
+    OfMax(f32),
+    /// `_modifyByRatioBasedOnCurSP`: a share of what there is.
+    OfCurrent,
+    /// `_modifyBySpCost`: the cost of the skill, whatever the board has.
+    Cost,
+    /// `_modifyValue`.
+    Fixed(i32),
+}
+
+/// ModifySp 31D6738.
+#[derive(Debug)]
+struct ModifySp {
+    target: ActionTargetType,
+    amount: SpAmount,
+    /// `_spString`: the entry that comes before the amount of the node.
+    key: Option<String>,
+    /// `_spMask`, which a unit has to meet unless `_dontCheckSpType`.
+    kinds: Option<i32>,
+    /// `_isMinis`.
+    minus: bool,
+    /// `_forceFlag`, unless the board has another.
+    force: bool,
+    /// `_customModifierKey`.
+    custom: Option<String>,
+}
+
+pub(in crate::parts) fn modify_sp(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    // Whether the number shows (31D69EC).
+    node.ignore(Unused::Battle, &["_dontShowSpUI"]);
+    let target = target(node, "_targetType");
+    let (of_max, of_current, cost) = (
+        node.bool("_modifyByRatio"),
+        node.bool("_modifyByRatioBasedOnCurSP"),
+        node.bool("_modifyBySpCost"),
+    );
+    let (ratio, fixed) = (node.float("_modifyRatio"), node.int("_modifyValue"));
+    let any = node.bool("_dontCheckSpType");
+    let rule = Data("require a member of SpType");
+    let kinds = one_of(node, "_spMask", &SP_TYPES, rule);
+    let (key, custom) = (
+        optional_key(node, "_spString"),
+        optional_key(node, "_customModifierKey"),
+    );
+    let (minus, force) = (node.bool("_isMinis"), node.bool("_forceFlag"));
+    let (of_max, of_current, cost) = (of_max?, of_current?, cost?);
+    let (ratio, fixed) = (ratio?, fixed?);
+    let kinds = kinds?;
+    Ok(Box::new(ModifySp {
+        target: target?,
+        amount: match () {
+            () if of_max => SpAmount::OfMax(ratio),
+            () if of_current => SpAmount::OfCurrent,
+            () if cost => SpAmount::Cost,
+            () => SpAmount::Fixed(fixed),
+        },
+        key: key?,
+        kinds: (!any?).then_some(kinds),
+        minus: minus?,
+        force: force?,
+        custom: custom?,
+    }))
+}
+
+impl ActionNode for ModifySp {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = battle.action_target(snapshot, self.target) else {
+            return false;
+        };
+        let sp = &battle.unit(id).sp;
+        if self.kinds.is_some_and(|kinds| kinds & sp.kinds == 0) {
+            return false;
+        }
+        let entries = battle.board(board);
+        let share = |whole: Fp, absent| {
+            let written = self.key.as_ref().and_then(|key| entries.number(key));
+            (whole * Fp::from_float(written.unwrap_or(absent)))
+                .round()
+                .as_int()
+        };
+        let amount = match self.amount {
+            SpAmount::OfMax(ratio) => share(Fp::from(sp.max), ratio),
+            SpAmount::OfCurrent => share(sp.value(), 0.),
+            SpAmount::Cost => sp.cost,
+            SpAmount::Fixed(fixed) => {
+                let written = self.key.as_ref().and_then(|key| entries.int(key));
+                written.unwrap_or(fixed)
+            }
+        };
+        let force = entries.truth("force_flag").unwrap_or(self.force);
+        let change = Fp::from(if self.minus { -amount } else { amount });
+        let source = snapshot.source.map(|id| ObjectPtr::new(battle, id));
+        let mut modifier = Modifier::sp(change, source, ObjectPtr::new(battle, id));
+        add_keys(&mut modifier, self.custom.as_deref(), battle, board);
+        battle.apply_modifier(id, &mut modifier, force)
+    }
+}
 
 /// AOEDamage 322E594: a hit of the operator on every enemy on the ground in the box around itself
 /// (322EE34).
@@ -531,12 +666,7 @@ impl ActionNode for AoeDamage {
             let atk = battle.unit(source).atk();
             let mut hit = battle.hit(Some(source), target, atk, &content);
             // 322F34C, then 322F360.
-            let own = battle.board(board).text(CUSTOM_KEY);
-            for key in self.custom.as_deref().into_iter().chain(own) {
-                if !key.is_empty() {
-                    hit.add_key(key);
-                }
-            }
+            add_keys(&mut hit, self.custom.as_deref(), battle, board);
             battle.apply_modifier(target, &mut hit, false);
         }
         true

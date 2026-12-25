@@ -9,6 +9,7 @@ use crate::entity::DamageType;
 pub enum TargetType {
     #[default]
     Hp = 0,
+    Sp = 1,
     /// Only the argument of ON_BEFORE_TRY_SET_HP_ZERO.
     TrySetHpZero = 8,
 }
@@ -141,6 +142,10 @@ impl Modifier {
             damage: Some(DamageType::Heal),
             ..Self::new(TargetType::Hp, DeltaType::Add, value, source, Some(target))
         }
+    }
+    /// NewSp 29D1CC8.
+    pub(crate) fn sp(change: Fp, source: Option<ObjectPtr>, target: ObjectPtr) -> Self {
+        Self::signed(TargetType::Sp, change, source, Some(target))
     }
     /// NewTrySetHpZero 29D258C: an attempt of `unit` to leave itself no HP, which has no target (29D26FC).
     pub(crate) fn zero_hp(change: Fp, unit: ObjectPtr) -> Self {

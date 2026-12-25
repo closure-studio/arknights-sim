@@ -1,7 +1,7 @@
 use super::{BattleController, HALF_FIXED_DELTA_TIME_FP, Reason};
 use crate::engine::context::{AbilityRef, Layer};
 use crate::engine::{
-    BattleEvent, BuffEvent, EnemyState, Flag, Fp, InstanceId, ObjectPtr, Routine, Step, UnitEvent,
+    BattleEvent, BuffEvent, EnemyState, Fp, InstanceId, ObjectPtr, Routine, Step, UnitEvent,
     wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
@@ -136,14 +136,7 @@ impl BattleController {
         }
         let frame = self.fixed_frame_cnt();
         self.recover_hp(id, dt);
-        if !self.is_enemy(id) {
-            let c = self.character_mut(id);
-            let stopped = c.unit.has(Flag::SpRecoverStopped);
-            // 27C684C, before the timer.
-            if let Some(skill) = c.skill.as_mut().filter(|_| !stopped) {
-                skill.recover(dt);
-            }
-        }
+        self.recover_sp(id, dt);
         for ability in self.unit(id).attached() {
             let a = &mut self.unit_mut(id).abilities[ability.0];
             a.tick(frame, dt);

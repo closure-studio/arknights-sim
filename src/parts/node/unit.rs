@@ -376,15 +376,19 @@ impl ActionNode for OnRallyPointLikeReborn {
 #[derive(Debug)]
 struct ClearCharacterSp {
     from: ActionTargetType,
+    /// `_forceFlag`.
+    force: bool,
 }
 
 pub(in crate::parts) fn clear_sp(
     node: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    let from = target(node, "_charFrom");
-    require(node, Skills, wants! { "_forceFlag": "false" });
-    Ok(Box::new(ClearCharacterSp { from: from? }))
+    let (from, force) = (target(node, "_charFrom"), node.bool("_forceFlag"));
+    Ok(Box::new(ClearCharacterSp {
+        from: from?,
+        force: force?,
+    }))
 }
 
 impl ActionNode for ClearCharacterSp {
@@ -402,7 +406,7 @@ impl ActionNode for ClearCharacterSp {
         let Some(id) = battle.operator(snapshot, self.from) else {
             return false;
         };
-        battle.clear_sp(id);
+        battle.clear_sp(id, self.force);
         true
     }
 }

@@ -14,7 +14,7 @@ use super::node::flow::{
     always_next, check_blocked, check_mode, if_else, if_not, if_target, verify_target,
 };
 use super::node::modifier::{
-    aoe_damage, atk_scale_up, check_key, consume, damage_scale, evade, heal, is_consumer,
+    aoe_damage, atk_scale_up, check_key, consume, damage_scale, evade, heal, is_consumer, modify_sp,
 };
 use super::node::query::{assign_board, assign_count, check_contains, filter_by_stack};
 use super::node::unit::{
@@ -57,6 +57,7 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("Knockback", knockback),
     ("ModifyAttributeDataRangeOverride", override_range),
     ("ModifyCost", modify_cost),
+    ("ModifySp", modify_sp),
     ("OnRallyPointLikeReborn", reborn),
     ("ResetAllBuffsTriggerTimer", reset_timers),
     ("SetBuffLifeTimeAndRemainingTime", set_time),

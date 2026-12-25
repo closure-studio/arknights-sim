@@ -293,6 +293,9 @@ impl BattleController {
         self.record(Event::Allocate { uid });
         let mut unit = self.new_unit(id, panel, BattleSide::Ally, Some(op.combat.clone()));
         unit.time_groups(again);
+        if let Some(skill) = &op.skill {
+            unit.start_sp(&skill.config);
+        }
         let granted = self.attach_talents(id, &mut unit, (&op.talents, op.member.card));
         self.record_panels(uid, &unit, preset);
         let mut character = Character {

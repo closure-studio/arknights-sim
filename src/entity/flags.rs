@@ -108,7 +108,9 @@ flags! {
     26 Durance "DURANCE" waits!("T11");
     27 NotWithdrawable "NOT_WITHDRAWABLE" waits!("T11");
     28 OutOfGround "OUT_OF_GROUND" None;
-    29 SpModifyStopped "SP_MODIFY_STOPPED" waits!("T5");
+    /// No modifier changes its SP but one that is forced (27C27A8), so a skill can not be paid for. What
+    /// comes by itself, from attacks or from hits, is none.
+    29 SpModifyStopped "SP_MODIFY_STOPPED" None;
     /// It takes no buff that a status resistance shortens (274E274).
     30 AntiStatusResistable "ANTI_STATUS_RESISTABLE" None;
     31 DisarmedCombat "DISARMED_COMBAT" waits!("T12");
@@ -227,6 +229,8 @@ impl<const N: usize> Counts<N> {
 pub(crate) enum Provider {
     /// By its UID.
     Buff(u32),
+    /// BasicSkill.registeredAsModifier: the skill of the operator.
+    Skill,
     /// Enemy.States.UnbalanceState.
     Unbalance,
 }
@@ -264,6 +268,9 @@ impl Flags {
         };
         new.count(own, 1);
         new
+    }
+    pub fn holds(&self, by: Provider) -> bool {
+        self.members.contains(&by)
     }
     /// The first part of AddModifier 26FD140 for `by`, which counts once.
     pub fn add(&mut self, by: Provider, own: &Masks) {

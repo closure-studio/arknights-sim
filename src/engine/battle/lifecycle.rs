@@ -95,12 +95,12 @@ impl BattleController {
                 self.release_all(id);
                 self.record(Event::Die { uid });
                 self.change_state(id, (Character::DEAD, Unit::FINISHED));
-                self.stop_skill(id);
+                self.finish_skill(id);
                 self.leave(id, reason, killer);
             }
             Reason::Withdraw => {
                 self.change_state(id, (from, Unit::FINISHED));
-                self.stop_skill(id);
+                self.finish_skill(id);
                 self.leave(id, reason, None);
                 self.release_all(id);
             }

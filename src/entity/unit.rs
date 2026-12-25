@@ -2,11 +2,12 @@ use super::ability::{
     Ability, AbilityData, AbilityGroup, AbilityId, Attack, DamageType, Grouping, Mode, Playing,
     Replacement, Selector, Trigger, TriggerId,
 };
-use super::attributes::{Attribute, Attributes, Panel, attack_time, hp_period};
+use super::attributes::{Attribute, Attributes, Panel, attack_time, hp_period, sp_period};
 use super::buff::Buffs;
 use super::flags::{Flag, Masks, Provider, SLEEPING, flags_in};
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
+use super::sp::Sp;
 use crate::engine::context::AttackInfo;
 use crate::engine::{
     BattleEvent, BuffId, EventPool, Fp, FrameTicker, InstanceId, Listener, ObjectPtr,
@@ -14,6 +15,7 @@ use crate::engine::{
 };
 use crate::math::{EPS, Vec2, norm};
 use crate::read::LoadError;
+use crate::stage::SpConfig;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -75,6 +77,7 @@ pub(crate) struct Unit {
     pub hp: Fp,
     /// Entity.m_hpRecoverTimer: a point of HP each time.
     pub recovery: PrecisePeriodicTimer,
+    pub sp: Sp,
     pub player_side: PlayerSide,
     pub side: BattleSide,
     /// `None` without a squad.
@@ -312,6 +315,13 @@ impl Unit {
             _ => {}
         }
     }
+    /// Gives it the SP of its skill as it is made, before it has any buff.
+    pub fn start_sp(&mut self, data: &SpConfig) {
+        self.sp = Sp::new(Some(data), self.sp_period());
+    }
+    pub fn sp_period(&self) -> Fp {
+        sp_period(|own| self.get(own))
+    }
     /// 27C3BB8-C38.
     fn retime_recovery(&mut self) {
         let period = hp_period(|own| self.get(own));
@@ -360,6 +370,7 @@ impl Unit {
         Self {
             hp: get(Attribute::MaxHp),
             recovery: PrecisePeriodicTimer::new(hp_period(get)),
+            sp: Sp::new(None, sp_period(get)),
             player_side,
             side,
             body,
