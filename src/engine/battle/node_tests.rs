@@ -16,7 +16,6 @@ use crate::entity::{
 use crate::parts::NODES;
 use crate::parts::buff::BuffTable;
 use crate::parts::node::{Castable, Own, Site, Subject, Templates, User};
-use crate::parts::target::ranges;
 use crate::read::{Failure, Log, Object, Result};
 use crate::stage::Run;
 use crate::trace::Event;
@@ -289,7 +288,7 @@ pub(super) fn area(scale: f32) -> Act {
         "_damageType": "MAGICAL",
         "_sourceApplyWay": "MELEE",
         "_excludeTarget": false,
-        "_rangeId": "around",
+        "_rangeId": "x-5",
         "_useRadius": false,
         "_useDynamicTreeForRadius": false,
         "_radius": 0.0,
@@ -604,14 +603,11 @@ fn attempt(lists: &[(BuffEvent, Vec<Act>)]) -> (Arc<Blackboard>, String, Vec<Fai
     }
     let name = unused("test");
     raw.insert(name.clone(), template(&name, lists));
-    let around = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)];
-    let around = around.map(|(col, row)| json!({ "col": col, "row": row }));
-    let ranges = ranges(&json!({ "around": { "direction": 1, "grids": around } }));
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
     let log = Log::default();
     let nodes = [NODES, &[("Echo", echo)]].concat();
     let (buffs, breaks) = (BuffTable::new(&data), BTreeMap::new());
-    let mut templates = Templates::new(&nodes, &raw, (&buffs, &breaks), &ranges, &data);
+    let mut templates = Templates::new(&nodes, &raw, (&buffs, &breaks), &data);
     let castable = |index| Castable {
         name: ability_name(index),
         buffs: true,

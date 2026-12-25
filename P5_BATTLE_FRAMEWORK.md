@@ -1306,7 +1306,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 截断发生在排序之前，所以排在前面的碰撞体先占名额。同一个碰撞体内截掉谁，取决于 Unity 的返回次序，待上设备核实。
 
-另有一套公共查询**不经过范围对象，也不经过 Unity**，供节点直接调用（`LitePhysicsUtil` `0x2AAB6E4`、`0x2AABE30`）：按我方、敌方、中立三张表的存储次序，用单位所在格或中心距离（容差 1e-5）判断，不排序，不截断。按格查时先比所在格；没中而对方是巨型首领，才逐个比它登记的子格（`0x2AABCE0`）。
+另有一套公共查询**不经过范围对象，也不经过 Unity**，供节点直接调用（`LitePhysicsUtil` `0x2AAB6E4`、`0x2AABE30`）：按我方、敌方、中立三张表的存储次序，用单位所在格或中心距离（容差 1e-5）判断，不查有效和存活，不排序，不截断；要不要活的由调用它的节点自己查。按格查时先比所在格；没中而对方是巨型首领，才逐个比它登记的子格（`0x2AABCE0`）。
 
 ### 用哪一个范围
 
@@ -2533,6 +2533,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | 62 | 牌组按输入的次序 | 默认模式按是否预置、是否助战、费用、职业、键排序 | `engine/battle/player.rs` `Player::new` | T11 |
 | 63 | 近身没有目标就立即回移动 | 到了脱离时刻才回 | `entity/enemy.rs` `tick_state`；`engine/battle/attack.rs` `act` | T12 |
 | 64 | `managedByScheduler` 缺字段时当作真 | 缺字段是假 | `stage/level.rs` `action`；`engine/battle/scheduler.rs` `spawn` | T13 |
+| 65 | `AOEDamage` 按身体重叠算，身体伸进范围就命中 | 按目标**所在格**查，中心在格外就不命中；不查存活，按单位表的次序（`0x322EE34` 调 `0x2AAB6E4`） | `parts/node/modifier.rs` `AoeDamage` | T7（已改） |
 
 `stage/prefab/combat.rs` 的注释按 `94-p56c` 第 4 局的行序，推测公共能力在第一次写 HP 之前生效，这不成立。那段采集的第一行 HP（序号 2528628）记的是一次设置**请求**：装天赋时上限变了，`OnAttributeDirty` `0x27C3B78` 去写生命，状态机还没运行，返回假。`Entity::Init` 在 `OnPostInit` 之后才直接写入初始生命（`0x27BD0E8`）；公共能力先拿到数据，到 `Unit::OnBorn` 登记单位后才装上（`0x2BCFA84`），晚于 T 12，早于 T 35。注释随 T8 改掉。
 
@@ -2783,7 +2784,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | T 27 的归零尝试，来源是受害者自己，没有目标 | `0x27BD584`、`0x29D26FC` | T5（已改） |
 | modifier 的来源和目标按 uid 核对，对象换了就取到空 | `0x29CF638`、`0x29CF6EC` | T5（已改） |
 | `IfTarget._checkTargetFree` 用公共的 `isTargetFree`：未落位也算，另有 TARGET_FREE、INVISIBLE、TOWER_TARGET_FREE，不只是无敌 | `0x32E4850`、`0x27B5184`–`52E0` | T7（已改） |
-| 选择器的 `_limitTargetNum` 为 0 时不读 `max_target`；`AOEDamage` 只读 `range_id` 和 `modifier_custom_key` 两个字符串项。选择器的拒绝过宽；`AOEDamage` 的已改，只剩 `range_id` 还不支持 | `0x2AB6D2C`–`DE4`、`0x322ED98`、`0x322F360` | T7（`AOEDamage` 的拒绝 T5 已改） |
+| 选择器的 `_limitTargetNum` 为 0 时不读 `max_target`；`AOEDamage` 只读 `range_id` 和 `modifier_custom_key` 两个字符串项。选择器的拒绝过宽；`AOEDamage` 的已改，`range_id` 也已支持 | `0x2AB6D2C`–`DE4`、`0x322ED98`、`0x322F360` | T7（`AOEDamage` 的拒绝 T5 已改） |
 | `ActiveBuffAbility` 出手只发能力自己的 ON_SPELL_ON，不发 T 18 | `0x303C144`–`3E4` | T8 |
 | 近战命中附带的 Buff 读黑板的 `buff_prob`，每个目标各抽一次；为 0 时伤害照常 | `0x3019D18`、`0x301A6E4`–`808`、`0x2691C60`–`CEC` | T8 |
 | 弹道命中先附 Buff，此时弹道和能力只作为 Buff 数据传入；之后执行动作才压入弹道、能力等五个字段 | `0x29EC340`、`0x29EF124`、`0x29EF4E4`–`5C8` | T8、T9 |

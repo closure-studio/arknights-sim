@@ -440,7 +440,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
   | `ModifySp` | 改变目标的 SP（`0x31D6738`）：依次看 `_modifyByRatio`（上限的一份）、`_modifyByRatioBasedOnCurSP`（现有的一份）、`_modifyBySpCost`（技能的花费）和 `_modifyValue`，除花费外黑板中 `_spString` 所指的值优先。目标回复 SP 的方式不在 `_spMask` 中时返回假，敌人和没有技能的干员没有任何方式。`_dontShowSpUI` 只给修正打上标志（`0x31D69EC`） | |
   | `CheckModifierContainsKey` | 正在处理的修正有 `_customKey` 这个键（`0x3279518`） | |
   | `SpShowBuff` | 只影响界面，有目标就为真（`0x31C03B4`；没有别的读者是推断） | |
-  | `AOEDamage` | 以本增益的来源为攻击者，对自己周围 `_rangeId` 范围内每个合乎 `_targetOptions` 的单位造成一次法术伤害，倍率取黑板中 `_damageScale` 所指的项，没有则为 1（`0x322E594`、`0x322F464`） | 不在干员自己给自己的增益上；其他选项。黑板有 `range_id` 时也拒绝，它会替换范围（`0x322ED98`）。`_modifierKey` 和黑板的 `modifier_custom_key` 是这次修正的键，供 `CheckModifierContainsKey` 询问（`0x322F34C`、`0x322F360`） |
+  | `AOEDamage` | 以本增益的来源为攻击者，对**所在格**在自己周围 `_rangeId` 范围内、合乎 `_targetOptions` 的每个单位造成一次法术伤害；黑板有 `range_id` 时用它代替；身体伸进范围而中心在格外的不算，不查存活，按单位表的次序，不截断（`0x322ED98`、`0x322EE34`、`0x2AAB6E4`），倍率取黑板中 `_damageScale` 所指的项，没有则为 1（`0x322E594`、`0x322F464`） | 不在干员自己给自己的增益上；其他选项。`_modifierKey` 和黑板的 `modifier_custom_key` 是这次修正的键，供 `CheckModifierContainsKey` 询问（`0x322F34C`、`0x322F360`） |
   | `Knockback` | 见「推动」。推力为 0 时返回假（`0x327A750`） | `_useSourceDirection` |
   | `InstantKill` | 结束目标，`_killSource` 时结束来源，并返回它是否仍存活（`0x322B0C8`）。依次看：`_noReason` 以原因 7 离场；`_markReachExit` 以原因 1 离场，`_switchState` 时先进入 REACH_EXIT，只有这样才继续往前走（`0x2B93DD0`）；否则自杀（`0x27B9380`），增益和 Undeadable 都救不了（`0x27BD5E4`、`0x27BD8C0`），`_noSource` 时原因是 8 | `_skipReborn`（等 T10）；`_withdrawIfRallyPoint`（等 T11） |
   | `SetDisappear` | 只对敌人（`0x334D858`）：先发 28 或 43，再改标志；消失时进入 DISAPPEAR，出现时强制转向路线（`0x273BBA8`、`0x2B87EFC`）。消失的单位不能被另一方选中、受伤或阻挡，走不动，游标的等待照常计时 | |

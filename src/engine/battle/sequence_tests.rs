@@ -621,8 +621,36 @@ fn an_area_hits_everyone_in_it() {
     );
     assert_eq!(run(&mut b, None), (vec![], false));
     assert_eq!(run(&mut b, Some(spot)), (vec![hit], true));
+    // Until it has left the table a dead one is hit too, which does nothing to it (2AAB6E4, 27A9F3C).
     b.finish_me(enemy, Reason::HpZero);
-    assert_eq!(run(&mut b, Some(spot)), (vec![], true));
+    let left = b.unit(enemy).hp;
+    assert_eq!(run(&mut b, Some(spot)), (vec![hit], true));
+    assert_eq!(b.unit(enemy).hp, left);
+}
+
+/// 322EE34 and 2AAB6E4: a target is in the range by its tile. The old query took whoever's body reached into
+/// it. The text `range_id` of the board replaces `_rangeId` (322ED98), and an unknown range has no one.
+#[test]
+fn an_area_takes_those_whose_tile_is_in_its_range() {
+    let hits = |x: f32, range: Option<&str>| {
+        let (mut b, spot, enemy) = held();
+        let (col, row) = b.character(spot).tile.center();
+        b.enemy_mut(enemy).slide_to((col + x, row));
+        let mut node = area(0.25);
+        if let Some(range) = range {
+            node = node.says("range_id", range);
+        }
+        let buff = b.put(spot, Some(spot), plain("around"));
+        let before = b.unit(enemy).hp;
+        assert!(run(&mut b, spot, buff, &[node]));
+        b.unit(enemy).hp < before
+    };
+    assert!(hits(1.45, None));
+    assert!(!hits(1.55, None));
+    assert!(!hits(1.45, Some("0-1")));
+    assert!(hits(0.45, Some("0-1")));
+    assert!(hits(-1.45, Some("x-4")));
+    assert!(!hits(0., Some("no-range")));
 }
 
 /// 2741ABC and 2741E60: as the end of a buff is marked, those end that it has derived. Each finishes

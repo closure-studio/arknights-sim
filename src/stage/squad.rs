@@ -146,6 +146,8 @@ pub struct Run {
     /// The entries of buff_table.json that the breaks of the elements bring, by key: those of every element that
     /// a node of the battle can hurt.
     pub(crate) breaks: BTreeMap<String, Arc<BuffData>>,
+    /// Empty without a squad, when no one looks for a target.
+    pub(crate) ranges: RangeTable,
     pub(crate) operations: Vec<Request>,
 }
 
@@ -458,12 +460,13 @@ impl Loader<'_> {
     }
 }
 
-/// One operator for each member of a squad, the templates of every buff that they can give, and the buffs of
-/// the breaks that they can bring about.
+/// One operator for each member of a squad, the templates of every buff that they can give, the buffs of the
+/// breaks that they can bring about, and the ranges.
 type Squad = (
     Vec<Result<Operator>>,
     BTreeMap<String, BuffTemplate>,
     BTreeMap<String, Arc<BuffData>>,
+    RangeTable,
 );
 
 /// Reads the rows of the `members`, collects what they name, and makes each of them.
@@ -505,13 +508,7 @@ fn squad(
         log,
         file,
         prefabs,
-        templates: Templates::new(
-            NODES,
-            &raw,
-            (&data.buffs, &data.breaks),
-            &ranges,
-            &data.root,
-        ),
+        templates: Templates::new(NODES, &raw, (&data.buffs, &data.breaks), &data.root),
         ranges: &ranges,
         battle_phases: battle_phases?,
     };
@@ -519,7 +516,7 @@ fn squad(
     let operators = operators.map(|(m, row)| loader.operator(m, row?));
     let operators = operators.collect();
     let Templates { read, breaks, .. } = loader.templates;
-    Ok((operators, read, breaks))
+    Ok((operators, read, breaks, ranges))
 }
 
 /// The command of `op`. Without its operator or the stage, only what does not need them is judged.
@@ -684,7 +681,7 @@ impl Run {
             true => highland(log, data, &level_id)?,
             false => 0.,
         };
-        let (squad, templates, breaks) = squad?;
+        let (squad, templates, breaks, ranges) = squad?;
         let mut operations = operations.into_iter().collect::<Result<Vec<_>>>()?;
         timed?;
         // ReplayController..ctor 270B604, by the time alone (27D723C).
@@ -703,6 +700,7 @@ impl Run {
             squad: squad.into_iter().collect::<Result<_>>()?,
             templates,
             breaks,
+            ranges,
             operations,
         })
     }

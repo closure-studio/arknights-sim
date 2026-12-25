@@ -14,9 +14,7 @@ pub(super) mod unit;
 use super::registry::find;
 use crate::engine::action::{ActionList, ActionNode, BoardRef};
 use crate::engine::context::ActionTargetType;
-use crate::engine::{
-    BattleController, Blackboard, BuffEvent, PUSH_FORCES, PUSH_ZERO_INDEX, RangeTable,
-};
+use crate::engine::{BattleController, Blackboard, BuffEvent, PUSH_FORCES, PUSH_ZERO_INDEX};
 use crate::entity::{BuffData, BuffTemplate, Element, ElementBreak, FLAGS, Flag};
 use crate::parts::buff::{BuffTable, EVENT_PRIORITY};
 use crate::read::Rule::{self, Abilities, Data, Enemies};
@@ -204,8 +202,6 @@ pub(crate) struct Templates<'a> {
     pub buffs: &'a BuffTable,
     /// What the break of each element brings.
     rows: &'a BTreeMap<Element, ElementBreak>,
-    /// The table of the ranges.
-    ranges: &'a RangeTable,
     /// The table with the forces of a push.
     constants: PathBuf,
     /// Of the member that is being read.
@@ -224,7 +220,6 @@ impl<'a> Templates<'a> {
         nodes: &'a [(&'static str, NodeReader)],
         raw: &'a BTreeMap<String, Value>,
         (buffs, rows): (&'a BuffTable, &'a BTreeMap<Element, ElementBreak>),
-        ranges: &'a RangeTable,
         data_root: &Path,
     ) -> Self {
         Self {
@@ -232,7 +227,6 @@ impl<'a> Templates<'a> {
             raw,
             buffs,
             rows,
-            ranges,
             constants: data_root.join("excel/gamedata_const.json"),
             own: Own {
                 abilities: Ok(Vec::new()),

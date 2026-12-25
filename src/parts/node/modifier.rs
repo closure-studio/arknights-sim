@@ -5,10 +5,9 @@ use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{
     BattleController, BlackboardValue, BuffEvent, BuffId, CancelReason, Fp, Modifier, ObjectPtr,
-    TargetType,
+    OptionsData, TargetOptions, TargetType,
 };
-use crate::entity::{Base, Content, DamageType, Flag, Limit, Reach, Rules, Selector};
-use crate::parts::sorts;
+use crate::entity::{Base, Content, DamageType, Flag};
 use crate::read::Rule::{Abilities, Data, Projectiles, Targets};
 use crate::read::{Object, Result, Unused};
 use std::sync::Arc;
@@ -651,10 +650,12 @@ impl ActionNode for ModifySp {
     }
 }
 
-/// AOEDamage 322E594: a hit of the operator on everyone in the box around itself (322EE34).
+/// AOEDamage 322E594: a hit of the source on everyone whose tile is in the range around the operator (322EE34).
 #[derive(Debug)]
 struct AoeDamage {
-    selector: Selector,
+    options: Arc<OptionsData>,
+    /// `_rangeId`.
+    range: Option<String>,
     /// `_damageScale`.
     key: String,
     /// `_modifierKey`.
@@ -665,7 +666,7 @@ pub(in crate::parts) fn aoe_damage(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    // The box turns with the operator that is being read (322EDAC).
+    // The range turns with the operator that is being read (322EDBC).
     if !site.to.own {
         node.reject("$type", Targets("require a buff on the operator itself"));
     }
@@ -702,30 +703,12 @@ pub(in crate::parts) fn aoe_damage(
     ];
     node.ignore(Unused::Battle, effects);
     let options = options(node);
-    let reach = key(node, "_rangeId").and_then(|range| {
-        let rule = Data("require a range with grids");
-        let row = site.t.ranges.get(range);
-        let row = row.ok_or_else(|| node.reject("_rangeId", rule))?;
-        Ok(Reach::Boxes(Arc::clone(&row.boxes)))
-    });
+    let range = optional_key(node, "_rangeId");
     let key = key(node, "_damageScale");
     let custom = optional_key(node, "_modifierKey");
-    // 322ED98.
-    if site.board.text("range_id").is_some() {
-        node.reject("blackboard[range_id]", Targets("require none"));
-    }
-    let rules = Rules {
-        blocked_first: false,
-        options: options?,
-        first: None,
-        sort: sorts(0).expect("ALL is a kind"),
-        limit: Limit::Most(128),
-    };
     Ok(Box::new(AoeDamage {
-        selector: Selector {
-            rules,
-            reach: reach?,
-        },
+        options: options?,
+        range: range?,
         key: key?.to_owned(),
         custom: custom?,
     }))
@@ -754,7 +737,12 @@ impl ActionNode for AoeDamage {
             scale: battle.fp(board, &self.key, 1.),
             buffs: Arc::new([]),
         };
-        for target in battle.select(around, &self.selector) {
+        // 322ED98.
+        let range = battle.board(board).text("range_id").map(str::to_owned);
+        let range = range.or_else(|| self.range.clone()).unwrap_or_default();
+        let (at, direction) = (battle.root_tile(around), battle.unit(around).direction);
+        let options = TargetOptions::bind(Arc::clone(&self.options), battle, source);
+        for target in battle.find_on_tiles(&range, at, direction, &options) {
             let atk = battle.unit(source).atk();
             let mut hit = battle.hit(Some(source), target, atk, &content);
             // 322F34C, then 322F360.

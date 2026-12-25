@@ -296,7 +296,7 @@ impl BattleController {
         }
     }
     /// Entity.rootTile: the tile under the unit.
-    pub(super) fn root_tile(&self, id: InstanceId) -> GridPosition {
+    pub(crate) fn root_tile(&self, id: InstanceId) -> GridPosition {
         if self.is_enemy(id) {
             let (x, y) = self.enemy(id).map_position();
             GridPosition::from_vector_position(x, y)

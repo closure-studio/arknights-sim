@@ -82,6 +82,13 @@ impl TargetOptions {
         live.map_or(self.walks, |source| battle.on_ground(source))
     }
 
+    /// The sides of m_targetSideMask, in the order of the tables of the units.
+    pub fn sides(&self) -> impl Iterator<Item = BattleSide> + use<> {
+        let mask = self.sides;
+        let sides = [BattleSide::Ally, BattleSide::Enemy, BattleSide::Neutral];
+        sides.into_iter().filter(move |side| mask & side.bit() != 0)
+    }
+
     /// VerifyTarget 2B18F14.
     pub fn verify(&self, battle: &BattleController, target: InstanceId) -> bool {
         self.sides & battle.unit(target).side.bit() != 0 && self.verify_any_side(battle, target)

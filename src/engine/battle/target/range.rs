@@ -1,4 +1,7 @@
 //! The ranges of a battle (chapter 20 of P5_BATTLE_FRAMEWORK.md): who and which tiles are within one.
+use super::super::BattleController;
+use super::TargetOptions;
+use crate::engine::InstanceId;
 use crate::math::{Vec2, within};
 use crate::stage::GridPosition;
 use std::collections::BTreeMap;
@@ -44,6 +47,7 @@ pub(crate) fn turned_up((x, y): Vec2, direction: u8) -> Vec2 {
 /// A row of range_table.json, as it lies for a unit that faces up.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RangeRow {
+    pub tiles: Vec<GridPosition>,
     /// ConstructBoundingBoxes 44392F0 of the tiles.
     pub boxes: Arc<[Shape]>,
 }
@@ -73,6 +77,7 @@ impl RangeRow {
             });
         }
         Self {
+            tiles,
             boxes: boxes.into(),
         }
     }
@@ -80,6 +85,33 @@ impl RangeRow {
 
 /// range_table.json, by `rangeId`.
 pub(crate) type RangeTable = BTreeMap<String, RangeRow>;
+
+impl BattleController {
+    /// LitePhysicsUtil.FindTargetsInBox_DISPOSE 2AAB6E4: whose tile is one of those of the range `id` around
+    /// `at`, by side and then in the order of their tables. It asks neither whether they are alive nor for a
+    /// limit, and an unknown range has no one. A giant boss (2AABCE0) comes with T12.
+    pub(crate) fn find_on_tiles(
+        &self,
+        id: &str,
+        at: GridPosition,
+        direction: u8,
+        options: &TargetOptions,
+    ) -> Vec<InstanceId> {
+        let run = &self.game().expect("units exist only in a game").run;
+        let Some(range) = run.ranges.get(id) else {
+            return Vec::new();
+        };
+        let within = |&id: &InstanceId| {
+            let to = self.root_tile(id);
+            let to = ((to.col - at.col) as f32, (to.row - at.row) as f32);
+            let (col, row) = turned_up(to, direction);
+            let (row, col) = (row as i32, col as i32);
+            range.tiles.contains(&GridPosition { row, col }) && options.verify(self, id)
+        };
+        let units = options.sides().flat_map(|side| self.tables().of_side(side));
+        units.copied().filter(within).collect()
+    }
+}
 
 #[test]
 fn the_tiles_of_a_range_make_boxes_that_can_overlap() {
