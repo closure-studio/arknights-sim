@@ -6,11 +6,11 @@ use super::parameters::{
 };
 use super::prefab::{ATK_SCALE, Loaded, PUSH};
 use super::skill::Beside;
-use super::talent::{ActiveTalent, Acts, EMPTY, SWITCH_MODE, Talents};
+use super::talent::{ActiveTalent, EMPTY, SWITCH_MODE, Talents};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage, no_attack};
 use crate::engine::{BlackboardValue, Fp, Panel};
 use crate::entity::{
-    AbilityGroup, AbilityId, Attack, Buff, Casting, Combat, Grouping, Lists, Passive, Reach,
+    AbilityBuff, AbilityGroup, AbilityId, Attack, Casting, Combat, Grouping, Lists, Reach,
     Selector, Skill,
 };
 use crate::parts::NODES;
@@ -93,9 +93,9 @@ pub(crate) struct Operator {
     /// What its talents do from each deployment on, in this order.
     pub talents: Vec<ActiveTalent>,
     /// What its common abilities and then its trait put on it, once it is on the field.
-    pub passives: Vec<Passive>,
+    pub passives: Vec<AbilityBuff>,
     /// What its trait puts on it while it blocks anyone.
-    pub blocking: Vec<Passive>,
+    pub blocking: Vec<AbilityBuff>,
     /// What share of the price it paid a withdrawal gives back.
     pub refund: f32,
     /// What a global aura asks for.
@@ -250,38 +250,35 @@ fn executes(log: &Log, combat: &Combat, mode: usize, path: &str, file: &Path) ->
     }
 }
 
-/// `cast` as the member casts it in a battle, with what its own buff and the one after it do, and
-/// what is `beside` it: its attack is added to `combat`. `reach` finds the range of the member
-/// without a range of its own.
+/// `cast` as the member casts it in a battle, with what is `beside` it: its attack is added to `combat`.
+/// `reach` finds the range of the member without a range of its own.
 fn casting(
     Loader { log, prefabs, .. }: &Loader<'_>,
     m: &Member,
     cast: SkillCast,
-    ([own, after], beside): ([Acts; 2], Beside),
+    beside: Beside,
     reach: impl Fn(Option<&str>) -> Result<Reach>,
     combat: &mut Combat,
 ) -> Result<Casting> {
     match cast {
         SkillCast::Buff(config) => {
-            let passive = |buff: Buff, (board, template): Acts| Passive {
-                group: Some(buff.group()),
-                buff,
-                board,
-                template: Some(template.into()),
+            let given = |data| AbilityBuff {
+                data,
+                board: Arc::clone(&beside.board),
             };
-            let after = beside.after.map(|buff| passive(buff, after));
+            let after = beside.after.map(given);
             let mut add = |attack| {
                 // One in a group has none.
                 let after = after.iter().cloned().collect();
                 combat.abilities.push(no_attack(attack, after));
                 AbilityId(combat.abilities.len() - 1)
             };
-            let buffs: Arc<[_]> = [passive(config.buff, own)].into();
+            let buffs: Arc<[_]> = [given(config.buff)].into();
             let lasts = beside.lasts;
             let mut strike = add(Attack::Buffs { buffs, lasts });
             if let Some(rules) = beside.mark {
                 let reach = reach(None)?;
-                let marks = beside.hits.into_iter().map(|(hit, ..)| hit.passive);
+                let marks = beside.hits.into_iter().map(|hit| hit.buff);
                 let mark = add(Attack::Mark {
                     selector: Selector { rules, reach },
                     buffs: marks.collect(),
@@ -404,7 +401,6 @@ impl Loader<'_> {
         let skill = unit.skill.map(|SkillConfig { sp, cast }| {
             let slot = Panel::SP_RECOVERY_PER_SEC;
             panel.0[slot] = Panel::clamp(slot, sp.rate()).raw_value();
-            let beside = ([talents.cast, talents.after], beside);
             let cast = casting(self, m, cast, beside, reach, &mut combat)?;
             Ok(Skill::new(sp, cast, &panel))
         });

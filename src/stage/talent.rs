@@ -2,19 +2,20 @@ use super::assembly::{Assembly, Parameters};
 use super::grant::{Grant, Holder};
 use super::parameters::{CandidateParameters, PartPrefab, PartPrefabs};
 use super::prefab::{
-    ActiveCast, ActivePrefab, Judged, Lifetime, ModulePart, PassivePrefab, PrefabData, SkillPrefab,
-    Start, TalentPrefab, TraitPrefab,
+    ActiveCast, ActivePrefab, Judged, ModulePart, PrefabData, SkillPrefab, Start, TalentPrefab,
+    TraitPrefab,
 };
-use super::skill::{Beside, REMAINING_TIME};
+use super::skill::Beside;
 use super::squad::Loader;
 use super::{Member, SkillCast, SkillConfig, no_attack};
-use crate::engine::{Blackboard, BlackboardValue, Fp};
+use crate::engine::Blackboard;
 use crate::entity::{
-    AbilityData, AbilityGroup, AbilityId, Attack, Buff, Group, Grouping, HitBuff, Passive, Reach,
+    AbilityBuff, AbilityData, AbilityGroup, AbilityId, Attack, BuffData, Grouping, HitBuff,
+    LifeType, Reach,
 };
-use crate::parts::buff::{DURATION, LIFETIME, modifiers, number};
-use crate::parts::node::{Castable, Comes, Created, MODE, Own, Subject, Templates, User, Whose};
-use crate::read::Rule::{self, Abilities, Buffs, Data, Skills};
+use crate::parts::buff::check;
+use crate::parts::node::{Castable, Comes, Created, Own, Subject, Templates, User, Whose};
+use crate::read::Rule::{self, Abilities, Data, Skills};
 use crate::read::{Faults, Log, Reported, Result, every};
 use std::path::Path;
 use std::sync::Arc;
@@ -23,7 +24,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub(crate) struct Aura {
     pub among: Among,
-    pub buffs: Vec<Passive>,
+    pub buffs: Vec<AbilityBuff>,
 }
 
 /// Whom an aura reaches.
@@ -41,7 +42,7 @@ pub(crate) struct ActiveTalent {
     /// The mode of its operator that it lasts with; `None` lasts as long as the deployment.
     pub mode: Option<usize>,
     /// What it puts on its own operator.
-    pub passives: Vec<Passive>,
+    pub passives: Vec<AbilityBuff>,
     pub aura: Option<Aura>,
 }
 
@@ -65,23 +66,16 @@ pub(super) struct Talents {
     pub active: Vec<ActiveTalent>,
     /// What its common abilities (Unit.InitCommonAbilities 2BCADEC, 94-p56c battle 4, seq
     /// 2528633-53) and then its trait (Unit.OnBorn, 94-p56c #1531574-78) put on it at each deployment.
-    pub passives: Vec<Passive>,
+    pub passives: Vec<AbilityBuff>,
     /// What its trait puts on it while it blocks anyone.
-    pub blocking: Vec<Passive>,
+    pub blocking: Vec<AbilityBuff>,
     /// What each of its heals puts on the target, in the order in which the talents attach it.
     pub attached: Vec<HitBuff>,
-    /// What the buff that a cast of its skill puts on it does.
-    pub cast: Acts,
-    /// What the one that follows each cast does.
-    pub after: Acts,
     /// Those that a node casts: the common ones, then those of the talents.
     pub abilities: Vec<AbilityData>,
     /// Every buff of these and of the skill.
     pub grants: Vec<Grant>,
 }
-
-/// The board of a buff, and its template.
-pub(super) type Acts = (Arc<Blackboard>, &'static str);
 
 /// What gives a member buffs: a row of a table, or abilities of its prefab.
 struct Origin<'a> {
@@ -125,17 +119,27 @@ impl<'a> Origin<'a> {
         self.log.refuse(self.file, path, rule)
     }
 
-    /// Adds to `grants` what the nodes that were read last can create, for a buff of `holder`.
-    fn created(&self, templates: &mut Templates<'_>, holder: Holder, grants: &mut Vec<Grant>) {
+    /// Reads the nodes of a buff on whoever is `to`, which is `holder`, and adds to `grants` what they can
+    /// create.
+    fn nodes(
+        &self,
+        AbilityBuff { data, board }: &AbilityBuff,
+        (holder, to): (Holder, Subject),
+        templates: &mut Templates<'_>,
+        grants: &mut Vec<Grant>,
+    ) -> Result<()> {
+        let name = data.template.as_deref().expect("one that is read has it");
+        let read = templates.read(&[(name, to)], &data.join(board), self.user());
         let created = std::mem::take(&mut templates.created).into_iter();
-        grants.extend(created.map(|Created { whose, buff, group }| {
+        grants.extend(created.map(|Created { whose, given }| {
             let holder = match whose {
                 Whose::Same => holder,
                 Whose::Enemies => Holder::Enemies,
                 Whose::Anyone => Holder::Anyone,
             };
-            Grant::new(&buff, group.as_ref(), holder, self.name.clone())
+            Grant::new(&given, holder, self.name.clone())
         }));
+        read
     }
 
     /// Reports what `check` finds in it.
@@ -239,63 +243,34 @@ impl Talents {
         &mut self,
         origin: &Origin<'_>,
         cast: &SkillCast,
-        Beside { after, hits, .. }: &Beside,
+        Beside {
+            board, after, hits, ..
+        }: &Beside,
         templates: &mut Templates<'_>,
     ) -> Result<()> {
+        let hits = every(hits.iter().map(|HitBuff { buff, .. }| {
+            self.grants.push(Grant::hit(buff, origin.name.clone()));
+            let to = Subject {
+                comes: Comes::Given,
+                whose: Whose::Enemies,
+                grouped: !buff.data.alone,
+            };
+            origin.nodes(buff, (Holder::Enemies, to), templates, &mut self.grants)
+        }));
         let first = match cast {
             SkillCast::Buff(cast) => Some(&cast.buff),
             SkillCast::Attack { .. } => None,
         };
-        let buffs = first.into_iter().chain(after);
-        let grants = buffs.map(|buff| Grant::skill(buff, origin.name.clone()));
-        self.grants.extend(grants);
-        let hits = every(hits.iter().map(|(hit, independent)| {
-            let Passive {
-                buff,
-                template,
-                group,
-                ..
-            } = &hit.passive;
-            let name = origin.name.clone();
-            let mut grant = if buff.is_over() {
-                Grant::push(&buff.key, name)
-            } else {
-                Grant::new(buff, group.as_ref(), Holder::Enemies, name)
+        let own = every(first.into_iter().chain(after).map(|data| {
+            let given = AbilityBuff {
+                data: Arc::clone(data),
+                board: Arc::clone(board),
             };
-            grant.independent = *independent;
-            self.grants.push(grant);
-            let to = Subject {
-                comes: Comes::Given,
-                whose: Whose::Enemies,
-                grouped: group.is_some(),
-            };
-            if let Some(template) = template {
-                templates.read(&[(template, to)], origin.board, origin.user())?;
-            }
-            origin.created(templates, Holder::Enemies, &mut self.grants);
-            Ok(())
+            self.grants.push(Grant::skill(&given, origin.name.clone()));
+            let to = (Holder::Own, subject(Comes::Given, true));
+            origin.nodes(&given, to, templates, &mut self.grants)
         }));
-        let mut own = |template, board: Blackboard| {
-            let to = subject(Comes::Given, true);
-            templates.read(&[(template, to)], &board, origin.user())?;
-            origin.created(templates, Holder::Own, &mut self.grants);
-            Ok((board.into(), template))
-        };
-        if let SkillCast::Buff(cast) = cast {
-            let mut board = origin.board.clone();
-            let template = match cast.mode {
-                Some(mode) => {
-                    board.put(MODE, BlackboardValue::Number(mode as f32));
-                    SWITCH_MODE
-                }
-                None => EMPTY,
-            };
-            self.cast = own(template, board)?;
-        }
-        if after.is_some() {
-            self.after = own(EMPTY, origin.board.clone())?;
-        }
-        hits.map(|_| ())
+        hits.and(own).map(|_| ())
     }
 
     /// Its common abilities: those that give it buffs, then those that a node casts.
@@ -345,7 +320,7 @@ impl Talents {
             Some(mode) if mode != self.default_mode => Comes::Given,
             _ => Comes::Own,
         };
-        let mut read = |prefabs: &[PassivePrefab], holder, comes| {
+        let mut read = |prefabs: &[Arc<BuffData>], holder, comes| {
             let to = (holder, comes);
             passives(prefabs, to, origin, templates, &mut self.grants)
         };
@@ -371,8 +346,8 @@ impl Talents {
         if aura.is_some() && auras.any(|other| other.mode == mode) {
             origin.reject("AuraAbility", Skills("require one aura per mode"));
         }
-        let attached = attached?.into_iter().map(|passive| HitBuff {
-            passive,
+        let attached = attached?.into_iter().map(|buff| HitBuff {
+            buff,
             attached: true,
         });
         self.attached.extend(attached);
@@ -406,7 +381,7 @@ impl Talents {
         if !own.blocking.is_empty() && origin.board.has("cnt") {
             origin.reject("blackboard[cnt]", Abilities("require no such entry"));
         }
-        let mut read = |prefabs: &[PassivePrefab], comes| {
+        let mut read = |prefabs: &[Arc<BuffData>], comes| {
             let to = (Holder::Own, comes);
             passives(prefabs, to, origin, templates, &mut self.grants)
         };
@@ -425,7 +400,7 @@ impl Talents {
         attacks: usize,
         templates: &mut Templates<'_>,
     ) -> Result<()> {
-        let mut read = |buffs: &[PassivePrefab]| -> Result<Arc<[Passive]>> {
+        let mut read = |buffs: &[Arc<BuffData>]| -> Result<Arc<[AbilityBuff]>> {
             let to = (Holder::Own, Comes::Given);
             Ok(passives(buffs, to, origin, templates, &mut self.grants)?.into())
         };
@@ -507,37 +482,35 @@ fn enters_state(prefabs: &PrefabData, skill: &SkillConfig) -> bool {
     }
 }
 
-/// The buffs of `prefabs` for `holder` from this `origin`. Whatever they can give goes to `grants`.
+/// The buffs `all` for `holder` from this `origin`. Whatever they can give goes to `grants`.
 fn passives(
-    prefabs: &[PassivePrefab],
+    all: &[Arc<BuffData>],
     (holder, comes): (Holder, Comes),
     origin: &Origin<'_>,
     templates: &mut Templates<'_>,
     grants: &mut Vec<Grant>,
-) -> Result<Vec<Passive>> {
-    let board = origin.board;
-    every(prefabs.iter().map(|p| {
-        let board = if p.addressed {
-            let mut addressed = board.talent(&p.buff.key);
-            addressed.assign(&p.board);
-            // Only the lifetime falls back to the whole board (273FC54-273FE7C).
-            if let (false, Some(value)) = (addressed.has(DURATION), board.number(DURATION)) {
-                addressed.put(DURATION, BlackboardValue::Number(value));
-            }
-            addressed
-        } else {
-            let mut joined = board.clone();
-            joined.assign(&p.board);
-            joined
+) -> Result<Vec<AbilityBuff>> {
+    let board = Arc::new(origin.board.clone());
+    every(all.iter().map(|data| {
+        let given = AbilityBuff {
+            data: Arc::clone(data),
+            board: Arc::clone(&board),
         };
-        let passive = passive(p, comes, &board, templates, origin)?;
-        let group = passive.group.as_ref();
-        let mut given = Grant::new(&passive.buff, group, holder, origin.name.clone());
-        given.independent = p.buff.independent;
-        given.named = p.named.is_some();
-        grants.push(given);
-        origin.created(templates, holder, grants);
-        Ok(passive)
+        let checked = origin.judge(|f| {
+            let own = data.join(&board);
+            // A heal would give that of its own board (268CBD8-FC, 273F790-7BC), and a skill has one.
+            let key = data.duration_key();
+            if data.life == LifeType::Limited && board.number(key).is_none() {
+                let field = format!("blackboard[{key}]");
+                return Err(f.reject(&field, Data("require the lifetime of the buff")));
+            }
+            check(f, data, &own)
+        });
+        let to = subject(comes, !data.alone);
+        origin.nodes(&given, (holder, to), templates, grants)?;
+        checked?;
+        grants.push(Grant::new(&given, holder, origin.name.clone()));
+        Ok(given)
     }))
 }
 
@@ -548,66 +521,6 @@ fn subject(comes: Comes, grouped: bool) -> Subject {
         whose: Whose::Same,
         grouped,
     }
-}
-
-/// The buff of `prefab` that `comes` so with its `board` (273F160).
-fn passive(
-    prefab: &PassivePrefab,
-    comes: Comes,
-    board: &Blackboard,
-    templates: &mut Templates<'_>,
-    origin: &Origin<'_>,
-) -> Result<Passive> {
-    let key = &prefab.buff.key;
-    let buff = origin.judge(|f| {
-        let rule = Buffs("require no such entry");
-        let field = format!("blackboard[{REMAINING_TIME}]");
-        f.check(board.number(REMAINING_TIME).is_none(), &field, rule);
-        let lifetime = match prefab.lifetime {
-            Lifetime::Instant => Ok(Some(Fp::from(0))),
-            // A heal would give that of its own board (268CBD8-FC, 273F790-7BC), and a skill has one.
-            Lifetime::Limited if board.number(DURATION).is_none() => {
-                let field = format!("blackboard[{DURATION}]");
-                Err(f.reject(&field, Data("require the lifetime of the buff")))
-            }
-            Lifetime::Limited => number(f, board, DURATION, 0.).map(Some),
-            Lifetime::Endless => Ok(None),
-        };
-        let modifiers = modifiers(f, &prefab.buff.modifiers, board);
-        let buff = Buff {
-            key: key.clone(),
-            lifetime: lifetime?,
-            modifiers: modifiers?,
-            flags: prefab.buff.flags.clone(),
-        };
-        let instant = prefab.lifetime == Lifetime::Instant;
-        f.check(instant || !buff.is_over(), DURATION, Data(LIFETIME));
-        Ok(buff)
-    });
-    // 2742DEC.
-    let sum = origin.judge(|f| {
-        let values = prefab.priority.iter().map(|key| number(f, board, key, 0.));
-        let sum = |sum, value: Fp| sum + value.max(-value);
-        Ok(every(values)?.into_iter().fold(Fp::from(0), sum))
-    });
-    let to = subject(comes, prefab.grouped);
-    templates.read(&[(&prefab.template, to)], board, origin.user())?;
-    let (buff, sum) = (buff?, sum?);
-    let mut group = buff.group();
-    if let Some(named) = &prefab.named {
-        group.key.clone_from(named);
-    }
-    if let Some(priority) = prefab.fixed {
-        group.priority = priority;
-    } else if !prefab.priority.is_empty() {
-        group.priority = Group::priority(sum);
-    }
-    Ok(Passive {
-        buff,
-        board: board.clone().into(),
-        template: Some(prefab.template.clone()),
-        group: prefab.grouped.then_some(group),
-    })
 }
 
 /// The template of a buff that a counter, the end or a hit of a skill, or a common ability creates.

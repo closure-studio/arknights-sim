@@ -1,6 +1,6 @@
-use super::{Lists, Panel, Passive};
+use super::{BuffData, Lists, Panel};
 use crate::engine::action::ActionList;
-use crate::engine::{BoardRef, BuffEvent, Call, Fp, ObjectPtr};
+use crate::engine::{Blackboard, BoardRef, BuffEvent, Call, Fp, ObjectPtr};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -130,57 +130,28 @@ impl Buff {
         let times = [Attribute::AttackSpeed, Attribute::BaseAttackTime];
         self.modifiers.iter().any(|m| times.contains(&m.attribute))
     }
-    /// The sum that Buff._CalculatePriority 2742CE0 makes of its modifiers.
-    pub(crate) fn weight(&self) -> Fp {
-        let sums = |m: &&Modifier| m.operation != Operation::FinalScaler;
-        let values = self.modifiers.iter().filter(sums).map(|m| m.value);
-        values.fold(Fp::from(0), |sum, value| sum + value)
-    }
-    /// The group of a buff whose data names neither a group nor a priority.
-    pub(crate) fn group(&self) -> Group {
-        Group {
-            key: self.key.clone(),
-            priority: Group::priority(self.weight()),
-            unique: false,
-        }
-    }
-    /// Those that it modifies, in ascending order.
-    fn slots(&self) -> Vec<usize> {
-        let slots = self.modifiers.iter().map(|m| m.attribute.slot());
-        slots.collect::<BTreeSet<_>>().into_iter().collect()
-    }
 }
 
-/// Where a buff competes with others (OverrideGroup, `disableOverride` 0): of those on a unit with one
-/// `key`, only one acts, that with the highest priority, and of those the first (273ED1C).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Group {
-    /// `overrideKey`, or the key of the buff (4354718).
-    pub key: String,
-    pub priority: i32,
-    /// `overrideType` UNIQUE: it takes no other buff until its only one has had its finish, as only that
-    /// takes one out of it (274C900-10, 274DA1C-70).
-    pub unique: bool,
-}
-
-impl Group {
-    /// That of a buff with a negative `priority` in its data (43546AC, 2742F5C-FC8).
-    pub fn priority(weight: Fp) -> i32 {
-        (weight * Fp::from(1000)).round().as_int()
-    }
-}
-
-/// A buff on its unit. Its lifetime is what is left of it.
+/// A buff on its unit.
 #[derive(Clone)]
-struct Active {
+pub(crate) struct BuffState {
     uid: u32,
     /// Whoever has put it on, who can be gone.
     source: Option<ObjectPtr>,
-    buff: Buff,
+    pub data: Arc<BuffData>,
     /// Buff.blackboard, which is its own from its creation on.
     board: BoardRef,
     lists: Lists,
-    group: Option<Group>,
+    /// m_lifeTime. Below zero it has no end.
+    pub lifetime: Fp,
+    /// m_remainingTime, which alone counts down, and only from zero up (2744640).
+    pub remaining: Fp,
+    /// 274015C.
+    modifiers: Vec<Modifier>,
+    /// Of those of one group, only that with the highest priority acts, and of those the first (273ED1C).
+    pub priority: i32,
+    /// Buff.overrideKey, if it has one: where it competes with others (OverrideGroup).
+    group: Option<String>,
     /// The buff that it is derived from and ends with, by its UID (Buff +270 of that one).
     parent: Option<u32>,
     /// Buff.isEnabled +200. Its modifiers, flags and nodes count only now, but a buff that waits for
@@ -207,20 +178,50 @@ enum Life {
     Ended,
 }
 
-impl Active {
-    fn change(&self) -> Change {
-        Change {
-            slots: self.buff.slots(),
-            flagged: !self.buff.flags.is_empty(),
+impl BuffState {
+    /// Buff.Reset 273F160 with the `lists` of its template. Whatever it is of its `data` and its own
+    /// `board`, it reads here, and nothing reads the board for it again.
+    pub fn reset(
+        uid: u32,
+        source: Option<ObjectPtr>,
+        data: &Arc<BuffData>,
+        (board, own): (&Blackboard, BoardRef),
+        lists: Lists,
+    ) -> Self {
+        let lifetime = data.lifetime(board);
+        let remaining = board.number(data.remaining_key()).map(Fp::from_float);
+        let modifiers = data.modifiers(board);
+        Self {
+            uid,
+            source,
+            data: Arc::clone(data),
+            board: own,
+            lists,
+            lifetime,
+            // 273F898-8A8.
+            remaining: remaining.unwrap_or(lifetime),
+            priority: data.priority(board, &modifiers),
+            modifiers,
+            group: data.group().map(str::to_owned),
+            parent: None,
+            enabled: false,
+            places: BTreeMap::new(),
+            life: Life::Starting,
+            running: Call::default(),
+        }
+    }
+    fn change(&self) -> Touched {
+        let slots = self.modifiers.iter().map(|m| m.attribute.slot());
+        let slots: BTreeSet<_> = slots.collect();
+        Touched {
+            slots: slots.into_iter().collect(),
+            flagged: !self.data.flags.is_empty(),
         }
     }
     /// Whether it comes before `other` in the group of both (Buff.CompareTo 273ED1C).
     fn leads(&self, other: &Self) -> bool {
-        let (Some(own), Some(group)) = (&self.group, &other.group) else {
-            return false;
-        };
-        let rank = |group: &Group, uid| (Reverse(group.priority), uid);
-        own.key == group.key && rank(own, self.uid) < rank(group, other.uid)
+        let rank = |buff: &Self| (Reverse(buff.priority), buff.uid);
+        self.group.is_some() && self.group == other.group && rank(self) < rank(other)
     }
 }
 
@@ -251,7 +252,7 @@ impl Modifying {
 
 /// What still has to follow once a buff has come into or gone from the sets.
 #[derive(Default)]
-pub(crate) struct Change {
+pub(crate) struct Touched {
     /// The slots to update, in ascending order.
     pub slots: Vec<usize>,
     /// Whether it has flags, each of which AddModifier and RemoveModifier report last (26FD7C4,
@@ -261,7 +262,7 @@ pub(crate) struct Change {
 
 /// What becomes of a buff after its start.
 pub(crate) enum Started {
-    Lasts(Change),
+    Lasts(Touched),
     /// Its finish follows at once (274D730, 274D7B4).
     Over,
     /// It has left with its unit, which its start has killed.
@@ -273,7 +274,7 @@ pub(crate) struct Ending {
     /// Whether it has lasted till now. Otherwise the row of its end is there, or it is still in its start
     /// and has no row at all.
     pub lasted: bool,
-    pub change: Change,
+    pub change: Touched,
     /// The key of its group.
     pub group: Option<String>,
 }
@@ -291,9 +292,9 @@ struct Walk {
 #[derive(Clone, Default)]
 pub(crate) struct Buffs {
     /// In the order of their UIDs.
-    list: Vec<Active>,
+    list: Vec<BuffState>,
     /// Those that have had their finish and are still objects.
-    finished: Vec<Active>,
+    finished: Vec<BuffState>,
     /// By slot.
     modifying: BTreeMap<usize, Modifying>,
     walk: Call<Walk>,
@@ -312,17 +313,17 @@ impl Buffs {
         self.walk.0.depth -= 1;
     }
     /// What a walk that began now would go over, as far as it is still in the list.
-    fn members(&self) -> impl Iterator<Item = &Active> {
+    fn members(&self) -> impl Iterator<Item = &BuffState> {
         let Walk { depth, copy } = &self.walk.0;
-        let walked = |active: &&Active| *depth == 0 || copy.contains(&active.uid);
+        let walked = |active: &&BuffState| *depth == 0 || copy.contains(&active.uid);
         self.list.iter().filter(walked)
     }
     /// This one, by its UID and whatever its state, until it is recycled.
-    fn find(&self, uid: u32) -> Option<&Active> {
+    fn find(&self, uid: u32) -> Option<&BuffState> {
         let mut all = self.list.iter().chain(&self.finished);
         all.find(|active| active.uid == uid)
     }
-    fn find_mut(&mut self, uid: u32) -> Option<&mut Active> {
+    fn find_mut(&mut self, uid: u32) -> Option<&mut BuffState> {
         let mut all = self.list.iter_mut().chain(&mut self.finished);
         all.find(|active| active.uid == uid)
     }
@@ -346,23 +347,20 @@ impl Buffs {
     }
     /// `statusResistable` AUTOMATIC holds for STUNNED (274A910, 27448A0).
     pub fn resistable(&self, uid: u32) -> bool {
-        let stuns = |active: &Active| active.buff.flags.contains(&Flag::Stunned);
+        let stuns = |active: &BuffState| active.data.flags.contains(&Flag::Stunned);
         self.find(uid).is_some_and(stuns)
     }
     /// RecycleBuffNextFrame 275AB44: it is no object any more.
     pub fn recycle(&mut self, uid: u32) {
         self.finished.retain(|active| active.uid != uid);
     }
-    fn enabled(&self) -> impl Iterator<Item = &Active> {
-        self.list.iter().filter(|active| active.enabled)
-    }
     /// Those that act.
-    pub fn iter(&self) -> impl Iterator<Item = &Buff> {
-        self.enabled().map(|active| &active.buff)
+    pub fn iter(&self) -> impl Iterator<Item = &BuffState> {
+        self.list.iter().filter(|active| active.enabled)
     }
     /// _CheckBuffsActionValid 275C270: whether one that acts has any node for `event`.
     pub fn hears(&self, event: BuffEvent) -> bool {
-        let nodes = |active: &Active| active.lists.get(&event).is_some_and(|n| !n.is_empty());
+        let nodes = |active: &BuffState| active.lists.get(&event).is_some_and(|n| !n.is_empty());
         self.members().any(|active| active.enabled && nodes(active))
     }
     /// The nodes of this one for `event`, until [`Self::leave`], unless its own nodes have brought the
@@ -392,13 +390,13 @@ impl Buffs {
     }
     /// Whether this one lasts and has this key.
     pub fn keyed(&self, uid: u32, key: &str) -> bool {
-        let keyed = |active: &Active| active.life == Life::Lasting && active.buff.key == key;
+        let keyed = |active: &BuffState| active.life == Life::Lasting && active.data.key == key;
         self.find(uid).is_some_and(keyed)
     }
     /// Whether this one is in the list with another key than these.
     pub fn other(&self, uid: u32, kept: &[String]) -> bool {
         let mut list = self.list.iter();
-        list.any(|active| active.uid == uid && !kept.contains(&active.buff.key))
+        list.any(|active| active.uid == uid && !kept.contains(&active.data.key))
     }
     /// The UIDs of those that last and are derived from this one, as the list is now.
     pub fn derived(&self, parent: u32) -> Vec<u32> {
@@ -414,36 +412,16 @@ impl Buffs {
     }
     /// Takes the first one with another key than these off the list, without an end (275A710-750,
     /// 275B480-574).
-    pub fn drop_other(&mut self, kept: &[String]) -> Option<Change> {
-        let other = |active: &Active| !kept.contains(&active.buff.key);
+    pub fn drop_other(&mut self, kept: &[String]) -> Option<Touched> {
+        let other = |active: &BuffState| !kept.contains(&active.data.key);
         let mut active = self.list.remove(self.list.iter().position(other)?);
         self.vacate(std::mem::take(&mut active.places));
         Some(active.change())
     }
     /// Lists the next buff for its start (274D6B8), which can bring others and does not find it
     /// enabled.
-    pub fn list(
-        &mut self,
-        uid: u32,
-        source: Option<ObjectPtr>,
-        board: BoardRef,
-        passive: Passive,
-        lists: Lists,
-    ) {
-        let Passive { buff, group, .. } = passive;
-        self.list.push(Active {
-            uid,
-            source,
-            buff,
-            board,
-            lists,
-            group,
-            parent: None,
-            enabled: false,
-            places: BTreeMap::new(),
-            life: Life::Starting,
-            running: Call::default(),
-        });
+    pub fn list(&mut self, next: BuffState) {
+        self.list.push(next);
     }
     /// What NewBuff does after the start of this one (274D724-B4). One without a lifetime is over now
     /// and leaves at once, as does one that its group does not take; any other acts or joins its group.
@@ -455,9 +433,9 @@ impl Buffs {
         let next = &self.list[at];
         let joined = self.list.iter().filter(|a| a.life != Life::Starting);
         let mut groups = joined.filter_map(|active| active.group.as_ref());
-        let refused = |group: &Group| group.unique && groups.any(|other| other.key == group.key);
+        let refused = |group| next.data.unique && groups.any(|other| other == group);
         // Its own start can have ended it (274D72C).
-        let over = next.life == Life::Ended || next.buff.is_over();
+        let over = next.life == Life::Ended || next.lifetime.near(Fp::from(0));
         if over || next.group.as_ref().is_some_and(refused) {
             let mut over = self.list.remove(at);
             over.life = Life::Ended;
@@ -465,8 +443,7 @@ impl Buffs {
             return Started::Over;
         }
         self.list[at].life = Life::Lasting;
-        let group = self.list[at].group.as_ref().map(|group| group.key.clone());
-        Started::Lasts(match group {
+        Started::Lasts(match self.list[at].group.clone() {
             Some(group) => self.enable_next(&group),
             None => self.enable(at),
         })
@@ -474,17 +451,17 @@ impl Buffs {
     /// OverrideGroup._DoUpdateInternal 274CB74 of the group with this key, after a buff was added to it
     /// or has ended: its first one acts, for what is left of it.
     #[must_use]
-    pub fn enable_next(&mut self, group: &str) -> Change {
-        let lasts = |active: &&Active| active.life == Life::Lasting;
-        let waits = |next: &Active| {
+    pub fn enable_next(&mut self, group: &str) -> Touched {
+        let lasts = |active: &&BuffState| active.life == Life::Lasting;
+        let waits = |next: &BuffState| {
             let mut lasting = self.list.iter().filter(lasts);
-            let within = next.group.as_ref().is_some_and(|own| own.key == group);
+            let within = next.group.as_deref() == Some(group);
             within && !next.enabled && lasts(&next) && !lasting.any(|other| other.leads(next))
         };
         let next = self.list.iter().position(waits);
-        next.map_or_else(Change::default, |next| self.enable(next))
+        next.map_or_else(Touched::default, |next| self.enable(next))
     }
-    fn enable(&mut self, at: usize) -> Change {
+    fn enable(&mut self, at: usize) -> Touched {
         let active = &mut self.list[at];
         active.enabled = true;
         let change = active.change();
@@ -497,8 +474,8 @@ impl Buffs {
     /// The rest of the same update: one that has acted so far, and that now has another one before it,
     /// waits for that (274CC30-48). It keeps counting down and has not ended.
     #[must_use]
-    pub fn displace(&mut self) -> Option<Change> {
-        let led = |active: &Active| self.enabled().any(|other| other.leads(active));
+    pub fn displace(&mut self) -> Option<Touched> {
+        let led = |active: &BuffState| self.iter().any(|other| other.leads(active));
         let led = self
             .list
             .iter()
@@ -524,10 +501,10 @@ impl Buffs {
         let change = if active.enabled {
             active.change()
         } else {
-            Change::default()
+            Touched::default()
         };
         (active.enabled, active.life) = (false, Life::Ending);
-        let group = active.group.as_ref().map(|group| group.key.clone());
+        let group = active.group.clone();
         let places = std::mem::take(&mut active.places);
         self.vacate(places);
         Some(Ending {
@@ -549,8 +526,8 @@ impl Buffs {
     /// Takes this one off the list, if it has ended, and returns what its finish updates. Its OnFinish
     /// 2744500 runs its nodes and then calls RemoveModifier again (27445D8), which finds nothing in the
     /// sets and updates the attributes all the same (26FF118-58).
-    pub fn finish(&mut self, uid: u32) -> Option<Change> {
-        let ended = |active: &Active| active.uid == uid && active.life == Life::Ended;
+    pub fn finish(&mut self, uid: u32) -> Option<Touched> {
+        let ended = |active: &BuffState| active.uid == uid && active.life == Life::Ended;
         let active = self.list.remove(self.list.iter().position(ended)?);
         let change = active.change();
         self.finished.push(active);
@@ -565,23 +542,26 @@ impl Buffs {
         else {
             return false;
         };
-        let status = active.buff.flags.contains(&Flag::Stunned);
-        let lifetime = &mut active.buff.lifetime;
-        *lifetime = lifetime.map(|left| left - if status { resisted } else { dt });
-        lifetime.is_some_and(|left| left <= Fp::from(0))
+        let status = active.data.flags.contains(&Flag::Stunned);
+        let zero = Fp::from(0);
+        if active.remaining < zero {
+            return false;
+        }
+        active.remaining = active.remaining - if status { resisted } else { dt };
+        active.remaining <= zero
     }
     /// Attributes._CalculateAttributeValue 26FFE48. The set enumerates its places in ascending order
     /// (8DB4E54-EB8), which shows where scalers are multiplied and truncated.
     pub fn effective(&self, base: Panel, slot: usize) -> Fp {
         let placed = self.list.iter();
-        let placed = placed.filter_map(|a| Some((*a.places.get(&slot)?, &a.buff)));
+        let placed = placed.filter_map(|a| Some((*a.places.get(&slot)?, &a.modifiers)));
         let buffs: BTreeMap<_, _> = placed.collect();
         let (zero, one) = (Fp::from(0), Fp::from(1));
         let (mut addition, mut multiplier, mut last, mut scale) = (zero, one, zero, one);
-        for buff in buffs.values() {
+        for modifiers in buffs.values() {
             // Buff._LoadAttributesModifier 274015C folds the scalers of one buff first.
             let mut own = one;
-            for m in buff.modifiers.iter().filter(|m| m.attribute.slot() == slot) {
+            for m in modifiers.iter().filter(|m| m.attribute.slot() == slot) {
                 let value = m.value;
                 match m.operation {
                     Operation::Addition => addition = addition + value,

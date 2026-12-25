@@ -10,7 +10,7 @@ use crate::stun::{Stun, find};
 use crate::talents::without_empty;
 use crate::unit_modes::{edited, read, record};
 use arknights_sim::engine::BattleController;
-use arknights_sim::stage::{GameData, Input, Operation, PrefabData, Run};
+use arknights_sim::stage::{GameData, Input, Operation, PrefabData, Run, UnitRef};
 use arknights_sim::trace::{Event, Record};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -272,14 +272,6 @@ fn a_strike_that_no_battle_executes_is_refused_by_its_field() {
             json!("switch_mode"),
             "RangedAttack._activeBuffs[0].templateKey",
         ),
-        // The number of targets, of which the board has no entry beside this one.
-        (
-            1,
-            ranged,
-            own("durationKey"),
-            json!("max_target"),
-            "RangedAttack._activeBuffs[0].durationKey",
-        ),
         // The attack speed.
         (
             0,
@@ -305,7 +297,7 @@ fn a_strike_that_no_battle_executes_is_refused_by_its_field() {
     let entry = json!([{"key": "max_target", "value": 2}]);
     for (pointer, value, field) in [
         ("/skillType", json!(2), "skillType Auto"),
-        ("/duration", json!(0.), "duration"),
+        ("/duration", json!(0.), "blackboard[duration]"),
         ("/blackboard", entry, "blackboard[max_target]"),
     ] {
         let id = "skchr_shotst_2";
@@ -394,7 +386,6 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
     let ranged = "Torappu.Battle.Abilities.RangedAttack";
     for (skill, class, path, value) in [
         (S2, MELEE, "lifeTimeType", json!(1)),
-        (S2, MELEE, "stripBlackboardParamsWithBuffKey", json!(1)),
         (S2, MELEE, "attributes.attributeModifiers", change),
         // An arrow would push from where its source is by then.
         (
@@ -418,8 +409,9 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
         let board = level["blackboard"].as_array_mut().unwrap();
         board.push(json!({ "key": "buff_remaining_time", "value": 1 }));
     });
-    let field = format!("{S2} level 1 blackboard[buff_remaining_time]");
-    refused(&data, &PREFABS, &member(CROISSANT, 1, 1, 1), &field);
+    // Without a lifetime it is over at its start, whatever it has left (273E858-8A4).
+    let unit = data.assemble(&PREFABS, UnitRef::Member(&member(CROISSANT, 1, 1, 1)));
+    assert!(unit.unwrap().skill.is_some());
 }
 
 /// The end of a push updates the group with its key (2741AD8), so that no buff that lasts may have it.

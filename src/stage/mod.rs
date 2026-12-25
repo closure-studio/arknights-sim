@@ -49,12 +49,11 @@ pub struct RouteNode {
 }
 
 use crate::engine::Fp;
-use crate::entity::Passive;
-use crate::entity::{AbilityData, Attack};
+use crate::entity::{AbilityBuff, AbilityData, Attack};
 use std::sync::Arc;
 
 /// An ability that is no attack: it has none of the settings of one.
-fn no_attack(attack: Attack, after: Arc<[Passive]>) -> AbilityData {
+fn no_attack(attack: Attack, after: Arc<[AbilityBuff]>) -> AbilityData {
     AbilityData {
         name: None,
         attack,

@@ -6,14 +6,12 @@ pub(super) mod flow;
 pub(super) mod modifier;
 pub(super) mod unit;
 
-pub(crate) use unit::MODE;
-
 use super::registry::find;
 use crate::engine::action::{ActionList, ActionNode};
 use crate::engine::buff_event::Aims;
 use crate::engine::context::ActionTargetType;
 use crate::engine::{Blackboard, BuffEvent, PUSH_FORCES, PUSH_ZERO_INDEX};
-use crate::entity::{Buff, Group, Lists};
+use crate::entity::{AbilityBuff, Lists};
 use crate::read::Rule::{self, Buffs, Data, Enemies, Targets};
 use crate::read::{Field, Log, Object, Result, Topic, Unused, every};
 use serde_json::Value;
@@ -83,8 +81,7 @@ pub(crate) struct Subject {
 /// A buff that a node can create, with the board that loading knows.
 pub(crate) struct Created {
     pub whose: Whose,
-    pub buff: Buff,
-    pub group: Option<Group>,
+    pub given: AbilityBuff,
 }
 
 /// Where the nodes that are being read are, and what they can refer to.

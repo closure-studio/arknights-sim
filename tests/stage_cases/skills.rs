@@ -9,7 +9,7 @@ use arknights_sim::engine::{
     Attribute, BattleController, Buff, Fp, Modifier, Operation as Op, Phase,
 };
 use arknights_sim::stage::{
-    Assembly, BuffCast, GameData, Input, Member, Operation, PrefabData, Run, SkillCast,
+    Assembly, GameData, Input, Member, Operation, Parameters, PrefabData, Run, SkillCast,
     SkillConfig, SpConfig, SpSource, UnitRef,
 };
 use arknights_sim::trace::{Event, Record};
@@ -48,6 +48,19 @@ fn load(data: &GameData, prefabs: &PrefabData, m: &Member) -> Result<Run, String
 
 fn assemble<'a>(data: &GameData, prefabs: &'a PrefabData, m: &Member) -> Assembly<'a> {
     data.assemble(prefabs, UnitRef::Member(m)).unwrap()
+}
+
+/// Whether the cast of its skill comes by itself, whether it enters SKILL, and the buff that it gives with
+/// the board of the level.
+pub(super) fn cast_of(unit: &Assembly<'_>) -> (bool, bool, Buff) {
+    let Parameters::Member(row) = &unit.parameters else {
+        panic!("a member");
+    };
+    let board = &row.skill.as_ref().unwrap().board.blackboard;
+    let SkillCast::Buff(cast) = &unit.skill.as_ref().unwrap().cast else {
+        panic!("it casts a buff");
+    };
+    (cast.automatic, cast.enters_state, cast.buff.with(board))
 }
 
 /// The mirror with an edited first level of Spot's skill.
@@ -136,39 +149,46 @@ fn a_skill_loads_from_its_row_and_its_prefab() {
         operation,
         value: Fp::from_float(value),
     };
-    // 71-p54c.0 #46343-46370: cost 40, state 4, mode 1 and 15 s, 64424509440 raw.
-    let heal = |initial, lifetime, atk| SkillConfig {
-        sp: sp(40, initial, SpSource::Time),
-        cast: SkillCast::Buff(BuffCast {
-            automatic: false,
-            enters_state: true,
-            buff: Buff {
-                key: "spot_s_1".into(),
-                lifetime: Some(Fp::from_raw(lifetime)),
-                modifiers: vec![
-                    modifier(Attribute::Atk, Op::Multiplier, atk),
-                    modifier(Attribute::BaseAttackTime, Op::Addition, 1.3),
-                ],
-                flags: vec![],
-            },
-            mode: Some(1),
-        }),
+    // 71-p54c.0 #46343-46370: cost 40, state 4 and 15 s, 64424509440 raw.
+    let heal = |initial, lifetime, atk| {
+        let buff = Buff {
+            key: "spot_s_1".into(),
+            lifetime: Some(Fp::from_raw(lifetime)),
+            modifiers: vec![
+                modifier(Attribute::Atk, Op::Multiplier, atk),
+                modifier(Attribute::BaseAttackTime, Op::Addition, 1.3),
+            ],
+            flags: vec![],
+        };
+        (sp(40, initial, SpSource::Time), (false, true, buff))
     };
     // 80-p55.2 #942403 and, automatic, #1009487-1009542.
-    let guard = |cost, automatic, key: &str, seconds: i32| SkillConfig {
-        sp: sp(cost, 0, SpSource::Time),
-        cast: SkillCast::Buff(BuffCast {
-            automatic,
-            enters_state: automatic,
-            buff: Buff {
-                key: key.into(),
-                lifetime: Some(Fp::from(seconds)),
-                modifiers: vec![modifier(Attribute::Def, Op::Multiplier, 0.2)],
-                flags: vec![],
-            },
-            mode: automatic.then_some(1),
-        }),
+    let guard = |cost, automatic, key: &str, seconds: i32| {
+        let buff = Buff {
+            key: key.into(),
+            lifetime: Some(Fp::from(seconds)),
+            modifiers: vec![modifier(Attribute::Def, Op::Multiplier, 0.2)],
+            flags: vec![],
+        };
+        (sp(cost, 0, SpSource::Time), (automatic, automatic, buff))
     };
+    let loaded = |m: &Member| {
+        let unit = assemble(&MIRROR, &PREFABS, m);
+        assert!(unit.unresolved.is_empty(), "{:?}", unit.unresolved);
+        load(&MIRROR, &PREFABS, m).unwrap();
+        unit
+    };
+    let moeshd = guard(30, true, "moeshd_s_1", 20);
+    for (m, expected) in [
+        (member(SPOT, 0, 0, 1), heal(15, 64_424_509_440, 0.15)),
+        (member(SPOT, 0, 0, 7), heal(25, 107_374_182_400, 0.45)),
+        (member(BUBBLE, 0, 0, 1), guard(45, false, "multi_def", 35)),
+        (member(CROISSANT, 0, 0, 1), moeshd),
+    ] {
+        let unit = loaded(&m);
+        let sp = unit.skill.as_ref().unwrap().sp;
+        assert_eq!((sp, cast_of(&unit)), expected);
+    }
     // #902328-902332, #985592-985605; the fourth level of each from the table alone.
     let attack = |sp, prefab: &str, scale, range: Option<&str>| SkillConfig {
         sp,
@@ -184,22 +204,12 @@ fn a_skill_loads_from_its_row_and_its_prefab() {
         attack(sp, MEND, scale, Some("x-4"))
     };
     for (m, expected) in [
-        (member(SPOT, 0, 0, 1), heal(15, 64_424_509_440, 0.15)),
-        (member(SPOT, 0, 0, 7), heal(25, 107_374_182_400, 0.45)),
-        (member(BUBBLE, 0, 0, 1), guard(45, false, "multi_def", 35)),
-        (
-            member(CROISSANT, 0, 0, 1),
-            guard(30, true, "moeshd_s_1", 20),
-        ),
         (member(STEWARD, 0, 0, 1), shot(5, 1.5)),
         (member(STEWARD, 0, 0, 4), shot(4, 1.7)),
         (member(HUNG, 0, 0, 1), mend(0, 1.)),
         (member(HUNG, 0, 0, 4), mend(1, 1.2)),
     ] {
-        let unit = assemble(&MIRROR, &PREFABS, &m);
-        assert!(unit.unresolved.is_empty(), "{:?}", unit.unresolved);
-        assert_eq!(unit.skill, Some(expected));
-        load(&MIRROR, &PREFABS, &m).unwrap();
+        assert_eq!(loaded(&m).skill, Some(expected));
     }
     assert_eq!(
         assemble(&MIRROR, &PREFABS, &member(SPOT, 0, -1, 0)).skill,
@@ -224,17 +234,13 @@ fn a_value_comes_from_the_board_and_otherwise_from_the_prefab() {
             {"key": "atk", "valueStr": "x"}, {"key": "ATK", "value": 0.5},
         ]);
     });
-    let skill = assemble(&data, &prefabs, &member(SPOT, 0, 0, 1))
-        .skill
-        .unwrap();
-    let SkillCast::Buff(cast) = skill.cast else {
-        panic!("Spot casts a buff");
-    };
-    let values = cast.buff.modifiers.iter().map(|m| m.value.raw_value());
+    let unit = assemble(&data, &prefabs, &member(SPOT, 0, 0, 1));
+    let (_, _, buff) = cast_of(&unit);
+    let values = buff.modifiers.iter().map(|m| m.value.raw_value());
     assert_eq!(values.collect::<Vec<_>>(), [1 << 31, 1 << 30]);
-    assert_eq!(cast.buff.lifetime, Some(Fp::from(2)));
+    assert_eq!(buff.lifetime, Some(Fp::from(2)));
     // No more SP than one charge holds.
-    assert_eq!(skill.sp.initial, 40);
+    assert_eq!(unit.skill.unwrap().sp.initial, 40);
 }
 
 #[test]
@@ -251,7 +257,7 @@ fn a_row_that_no_battle_executes_is_refused_by_its_field() {
         ("/spData/spCost", json!(0), "spData.spCost"),
         ("/spData/initSp", json!(-1), "spData.initSp"),
         ("/spData/increment", json!(-0.5), "spData.increment"),
-        ("/duration", json!(0.), "duration"),
+        ("/duration", json!(0.), "blackboard[duration]"),
         ("/prefabId", json!("other"), "prefab other"),
     ] {
         let (_root, data) = row(|level| *level.pointer_mut(pointer).unwrap() = value.clone());
@@ -296,8 +302,6 @@ fn a_prefab_that_no_battle_executes_is_refused_by_its_field() {
         (ACTIVE, own("templateKey"), json!("switch_mode_restart_fsm")),
         (ACTIVE, own("lifeTimeType"), json!(0)),
         (ACTIVE, own("overrideType"), json!(1)),
-        (ACTIVE, own("blackboard"), json!([])),
-        (ACTIVE, own("blackboard"), json!([["mode", "3fc00000", ""]])),
         (ACTIVE, own("attributes.abnormalFlags"), json!([0])),
         // Two flags are no null reference.
         (ACTIVE, own("attributes.abnormalFlags"), json!([11, 0])),
@@ -495,10 +499,8 @@ fn an_end_animation_after_the_attack_of_an_operator_is_refused() {
     let ends = |record, class| no_pre(record, class, ["Attack", "Attack", "Idle"]);
     let spot = member(SPOT, 0, 0, 1);
     let time = |m: &Modifier| m.attribute == Attribute::BaseAttackTime;
-    let SkillCast::Buff(cast) = assemble(&MIRROR, &PREFABS, &spot).skill.unwrap().cast else {
-        panic!("Spot casts a buff");
-    };
-    assert!(cast.mode == Some(1) && cast.buff.modifiers.iter().any(time));
+    let (_, _, buff) = cast_of(&assemble(&MIRROR, &PREFABS, &spot));
+    assert!(buff.modifiers.iter().any(time));
     let rule = "NoPreOneshotAnimation: require at most one, on an enemy";
     for class in [MELEE, "Torappu.Battle.Abilities.RangedHeal"] {
         let r = ends(record("character", SPOT), class);

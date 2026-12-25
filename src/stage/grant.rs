@@ -1,5 +1,5 @@
 use super::squad::Member;
-use crate::entity::{Buff, Group};
+use crate::entity::{AbilityBuff, LifeType};
 use crate::read::Log;
 use crate::read::Rule::Buffs;
 use std::path::Path;
@@ -55,41 +55,38 @@ pub(super) struct Grant {
 }
 
 impl Grant {
-    pub fn skill(buff: &Buff, source: String) -> Self {
+    pub fn skill(given: &AbilityBuff, source: String) -> Self {
         Self {
-            key: buff.key.clone(),
-            group: buff.key.clone(),
             named: false,
             independent: false,
-            holder: Holder::Own,
             rank: Rank::Skill,
-            source,
+            ..Self::new(given, Holder::Own, source)
         }
     }
 
-    pub fn push(key: &str, source: String) -> Self {
-        Self {
-            key: key.into(),
-            group: key.into(),
-            named: false,
-            independent: false,
-            holder: Holder::Enemies,
-            rank: Rank::Push,
-            source,
+    /// What a hit puts on its target.
+    pub fn hit(given: &AbilityBuff, source: String) -> Self {
+        let mut grant = Self::new(given, Holder::Enemies, source);
+        if given.data.life == LifeType::Immediately {
+            grant.rank = Rank::Push;
         }
+        grant
     }
 
-    pub fn new(buff: &Buff, group: Option<&Group>, holder: Holder, source: String) -> Self {
+    pub fn new(given: &AbilityBuff, holder: Holder, source: String) -> Self {
+        let AbilityBuff { data, board } = given;
+        let board = data.join(board);
+        let priority = data.priority(&board, &data.modifiers(&board));
         Self {
-            key: buff.key.clone(),
-            group: group.map_or(&buff.key, |group| &group.key).clone(),
-            named: false,
-            independent: false,
+            key: data.key.clone(),
+            group: data.group().unwrap_or(&data.key).into(),
+            named: data.named.is_some(),
+            independent: data.by_card,
             holder,
-            rank: match group {
-                None => Rank::Alone,
-                Some(group) if group.unique => Rank::Unique,
-                Some(group) => Rank::Grouped(group.priority),
+            rank: match data.unique {
+                _ if data.alone => Rank::Alone,
+                true => Rank::Unique,
+                false => Rank::Grouped(priority),
             },
             source,
         }

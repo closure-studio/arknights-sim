@@ -2,18 +2,15 @@ use super::ability_tests::{RANG, SPOT, captured_battle, input};
 use super::buff_tests::{buff, flagged, run_for, struck, stunning};
 use super::node_tests::{
     Act, New, always_next, atk_scale, consume, cost, create, damage_scale, evade, finish_buff,
-    give, heal, if_blocked, if_flies, if_not, is_consumer, lists_of, new, run_as, switch_mode,
-    with,
+    give, heal, if_blocked, if_flies, if_not, is_consumer, new, run_as, switch_mode, with,
 };
 use super::recovery_tests::hurt;
 use super::side_tests::{DATA, advance_until, start};
 use super::*;
 use crate::engine::action::{BUFF, SourceType};
 use crate::engine::context::{AttackInfo, HpChange, Modification, Snapshot};
-use crate::engine::{
-    Attribute, Blackboard, Buff, Flag, InstanceId, ObjectPtr, Operation as Op, Panel, TickEvent,
-};
-use crate::entity::{DamageType, Lists, Passive};
+use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, Panel, TickEvent};
+use crate::entity::{AbilityBuff, DamageType, Lists};
 use crate::stage::{GridPosition, Input, Member, Module, Operation};
 use crate::trace::{Event, Record};
 use std::collections::{BTreeMap, BTreeSet};
@@ -147,7 +144,7 @@ fn the_heals_of_spot_give_the_hits_and_draws_of_the_capture() {
 }
 
 /// A buff that does nothing but these nodes.
-pub(super) fn passive(key: &str, event: BuffEvent, acts: Vec<Act>) -> Passive {
+pub(super) fn passive(key: &str, event: BuffEvent, acts: Vec<Act>) -> AbilityBuff {
     with(buff(key, &[]), &[(event, acts)])
 }
 
@@ -333,11 +330,8 @@ fn a_passive_without_a_group_acts_beside_a_buff_with_its_key() {
         let (mut b, _, bubble) = heal_in_flight();
         let nodes = vec![if_flies(), atk_scale(1.)];
         let mut passive = passive("spot_t_1", BuffEvent::CalculateDamage, nodes);
-        passive.group = passive.group.filter(|_| grouped);
-        let own = ObjectPtr::new(&b, bubble);
-        let board = b.boards.insert(Blackboard::clone(&passive.board));
-        let lists = lists_of(&passive);
-        b.unit_mut(bubble).mount(100, own, board, passive, lists);
+        passive.edit().alone = !grouped;
+        b.put_silently(bubble, 100, &passive);
         run_for(&mut b, 10);
         assert_eq!(acting(&b, bubble).len(), count);
     }
@@ -528,7 +522,7 @@ fn an_aura_stays_away_from_an_ally_that_was_free_as_they_met() {
     };
     let has = |b: &BattleController| {
         let mut buffs = b.unit(rangers).buffs.iter();
-        buffs.any(|buff| buff.key == "moeshd_t_1[aura]")
+        buffs.any(|buff| buff.data.key == "moeshd_t_1[aura]")
     };
     // The one that has entered stays.
     let flag = free(&mut b);
@@ -644,7 +638,7 @@ fn the_ended_buffs_finish_before_the_attempt_writes_the_hp() {
     b.unit_mut(croissant).hp = Fp::from_raw(50000);
     assert!(b.remove_buff_by_key(croissant, "first"));
     let unit = b.unit(croissant);
-    assert!(unit.buffs.iter().any(|buff| buff.key == "next"));
+    assert!(unit.buffs.iter().any(|buff| buff.data.key == "next"));
     assert_eq!(unit.hp, Fp::from(1));
     let max = unit.max_hp();
     assert_ne!(unit.hp / max * max, unit.hp);
@@ -685,7 +679,7 @@ fn a_removal_by_key_ends_every_buff_with_it() {
     });
     assert_eq!(rows, ["off 114", "off 115"]);
     let mut buffs = b.unit(spot).buffs.iter();
-    assert!(buffs.all(|buff| buff.key != "spot_t_1"));
+    assert!(buffs.all(|buff| buff.data.key != "spot_t_1"));
 }
 
 /// The next one of the key acts between the two ends (2742010): its attributes come and go.
@@ -908,8 +902,11 @@ fn the_buffs_of_an_aura_and_of_a_mode_wait_for_others_with_their_key() {
         })
     };
     let other = |b: &mut BattleController, id, key: &str, seconds: Option<i32>| {
-        let mut other = passive(key, BuffEvent::TakeDamage, vec![evade("PHYSICAL", 1.)]);
-        other.buff.lifetime = seconds.map(Fp::from);
+        let other = passive(key, BuffEvent::TakeDamage, vec![evade("PHYSICAL", 1.)]);
+        let other = match seconds {
+            Some(seconds) => other.lasts(seconds as f32),
+            None => other,
+        };
         b.put(id, None, other);
     };
     let uids = ids.iter().map(|&id| b.instance_uid(id));
@@ -974,10 +971,7 @@ fn the_scales_of_the_output_follow_the_defence_in_the_order_of_the_buffs() {
             // Exact, as the raw value has only the bits of a binary32.
             let nodes = vec![damage_scale(scale as f32 / 2f32.powi(32))];
             let scale = passive(&format!("scale{uid}"), BuffEvent::OutputDamage, nodes);
-            let own = ObjectPtr::new(&b, spot);
-            let board = b.boards.insert(Blackboard::clone(&scale.board));
-            let lists = lists_of(&scale);
-            b.unit_mut(spot).mount(uid, own, board, scale, lists);
+            b.put_silently(spot, uid, &scale);
         }
         let def = b.unit(bubble).panel.0[crate::entity::Panel::DEF];
         (b, spot, bubble, def)
@@ -1038,10 +1032,7 @@ fn a_scale_on_the_blocked_counts_for_the_enemies_of_any_blocker() {
     let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();
     let nodes = vec![if_blocked(), atk_scale(2.)];
     let passive = passive("blocked", BuffEvent::CalculateDamage, nodes);
-    let own = ObjectPtr::new(&b, ids[1]);
-    let board = b.boards.insert(Blackboard::clone(&passive.board));
-    let lists = lists_of(&passive);
-    b.unit_mut(ids[1]).mount(1000, own, board, passive, lists);
+    b.put_silently(ids[1], 1000, &passive);
     let physical = DamageType::Physical;
     let free = b.enemies().next().unwrap().0;
     assert_eq!(b.enemy(free).blocker, None);
@@ -1365,7 +1356,7 @@ fn a_unique_buff_comes_again_only_after_the_first_has_gone() {
     let (mut b, croissant, rangers) = neighbours();
     let only = |key: &str| {
         let mut only = passive(key, BuffEvent::BuffStart, vec![]);
-        only.group.as_mut().unwrap().unique = true;
+        only.edit().unique = true;
         only
     };
     let give = |b: &mut BattleController, id, key: &str| {
@@ -1384,7 +1375,7 @@ fn a_unique_buff_comes_again_only_after_the_first_has_gone() {
     assert_eq!(give(&mut b, croissant, "only"), [first + 5]);
 
     let mut refused = passive("only", BuffEvent::BuffFinish, vec![create("finish")]);
-    refused.group.as_mut().unwrap().unique = true;
+    refused.edit().unique = true;
     let started = started(&mut b, |b| {
         b.put(croissant, None, refused);
     });

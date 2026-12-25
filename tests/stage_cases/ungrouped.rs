@@ -686,19 +686,9 @@ fn a_group_and_an_aimed_strike_that_no_battle_executes_are_refused_by_their_fiel
     let trait_buff = "char_464_cement.trait buff sp_recovery";
     for (name, value, path) in [
         (
-            "priority",
-            json!(-2),
-            &*format!("{at}priority: require -1 or a nonnegative integer"),
-        ),
-        (
             "overrideType",
             json!(1),
-            &format!("{at}overrideType: require"),
-        ),
-        (
-            "disableOverride",
-            json!(1),
-            &format!("{at}disableOverride: require"),
+            &*format!("{at}overrideType: require"),
         ),
         (
             "independentCharacterSource",

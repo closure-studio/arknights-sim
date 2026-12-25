@@ -863,7 +863,10 @@ fn an_attachment_that_no_run_executes_is_refused_by_its_field() {
     let (_root, data) = duel(NCBOW, 10, SPOT, &[("prob", 0.2), ("duration", 0.)]);
     let error = Run::load(&data, ID, &PREFABS, &input(&[BLOCKER])).err();
     let error = error.unwrap().to_string();
-    assert!(error.contains("candidates[0] duration: require"), "{error}");
+    assert!(
+        error.contains("candidates[0] blackboard[duration]: require"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -1082,25 +1085,29 @@ fn the_buff_of_a_counter_needs_its_template() {
     assert!(error.contains(&expected), "{expected}\n{error}");
 }
 
-/// B4 of review 1: native puts this entry in the place of the time that is left (273F6FC).
+/// B4 of review 1: native takes this entry for the time that is left (273F6FC, 273F898), also of a buff
+/// without an end. The loader once refused it.
 #[test]
-fn a_talent_may_not_set_the_remaining_time_of_its_buff() {
+fn a_talent_can_set_the_remaining_time_of_its_buff() {
     let entry = "buff_remaining_time";
-    let refused = |character: &str, prefabs: &PrefabData, board: &[(&str, f32)]| {
-        let (_root, data) = duel(WIZARD, 10, character, board);
-        let error = Run::load(&data, ID, prefabs, &bait(character)).err();
-        let error = error.expect("accepted").to_string();
-        let expected = format!("{character}.talents[0].candidates[0] blackboard[{entry}]: require");
-        assert!(error.contains(&expected), "{expected}\n{error}");
+    let ends = |prefabs: &PrefabData, board: &[(&str, f32)]| {
+        let (_root, data) = duel(WIZARD, 10, RANG, board);
+        let mut b = begin(&data, prefabs, &bait(RANG));
+        replay::advance_to(&mut b, 200);
+        let rows = b.trace().unwrap().iter();
+        let mut rows = rows.filter_map(|r| match r.event {
+            Event::BuffOff { buff: 1, .. } => Some(r.frame),
+            _ => None,
+        });
+        rows.next()
     };
     let (_export, prefabs) = with_passive(RANG, "one", "evade");
-    refused(RANG, &prefabs, &[("prob", 1.), (entry, 1.)]);
-    refused(RANG, &prefabs, &[("prob", 1.), ("Buff_Remaining_Time", 1.)]);
-    refused(
-        BUBBLE,
-        &prefabs,
-        &[("atk", -0.05), ("duration", 5.), (entry, 1.)],
-    );
+    assert_eq!(ends(&prefabs, &[("prob", 1.)]), None);
+    // 31 updates from its deployment in F1.
+    let second = ends(&prefabs, &[("prob", 1.), (entry, 1.)]);
+    assert_eq!(second, Some(32));
+    let other = [("prob", 1.), ("Buff_Remaining_Time", 1.)];
+    assert_eq!(ends(&prefabs, &other), second);
 
     // Only its own entries reach a buff that strips the board.
     let mut r = record("character", RANG);
@@ -1108,13 +1115,9 @@ fn a_talent_may_not_set_the_remaining_time_of_its_buff() {
     let strips = "_buffs.0.stripBlackboardParamsWithBuffKey";
     *nested(component(&mut r, PASSIVE), strips) = json!(1);
     let (_export, prefabs) = edited(&[WIZARD], "character", RANG, &r);
-    refused(
-        RANG,
-        &prefabs,
-        &[("one.prob", 1.), ("one.buff_remaining_time", 1.)],
-    );
-    let (_root, data) = duel(WIZARD, 10, RANG, &[("one.prob", 1.), (entry, 1.)]);
-    Run::load(&data, ID, &prefabs, &bait(RANG)).unwrap();
+    let own = [("one.prob", 1.), ("one.buff_remaining_time", 1.)];
+    assert_eq!(ends(&prefabs, &own), second);
+    assert_eq!(ends(&prefabs, &[("one.prob", 1.), (entry, 1.)]), None);
 }
 
 /// A buff that strips the board of its talent still takes the lifetime of the whole one if its key has

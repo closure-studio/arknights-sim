@@ -2,7 +2,7 @@
 //! operator that runs.
 use crate::common::{CHARS, ID, MIRROR, PREFABS, Root, SKILLS, SLIME, TEMPLATES, replay};
 use crate::modes::copy;
-use crate::skills::{component, member, nested, prefab_with, refused};
+use crate::skills::{cast_of, component, member, nested, prefab_with, refused};
 use crate::slots::{NCBOW, SPOT, arena, attack_time, input};
 use crate::stun::{BLOCKER, OPERATOR, find, stunning};
 use crate::talents::{passive, unlock};
@@ -10,7 +10,7 @@ use crate::unit_modes::{edited, read, record};
 use arknights_sim::engine::{
     Attribute, BattleController, Buff, Flag, Fp, Modifier, Operation as Op, Phase,
 };
-use arknights_sim::stage::{BuffCast, GameData, Operation, Run, SkillCast, UnitRef};
+use arknights_sim::stage::{GameData, Operation, Run, UnitRef};
 use arknights_sim::trace::{Event, Record};
 use serde_json::json;
 use std::sync::Arc;
@@ -230,24 +230,19 @@ fn the_skill_of_specter_loads_from_its_row_and_its_prefab() {
     for (level, cost, initial, seconds, atk) in [(1, 45, 20, 10, 0.4), (7, 43, 30, 12, 1.)] {
         let m = member("char_143_ghost", 1, 1, level);
         let unit = MIRROR.assemble(&PREFABS, UnitRef::Member(&m)).unwrap();
-        let skill = unit.skill.unwrap();
+        let skill = unit.skill.as_ref().unwrap();
         assert_eq!((skill.sp.cost, skill.sp.initial), (cost, initial));
-        let expected = BuffCast {
-            automatic: false,
-            enters_state: false,
-            buff: Buff {
-                key: PROTECTION.into(),
-                lifetime: Some(Fp::from(seconds)),
-                modifiers: vec![Modifier {
-                    attribute: Attribute::Atk,
-                    operation: Op::Multiplier,
-                    value: Fp::from_float(atk),
-                }],
-                flags: vec![Flag::Undeadable],
-            },
-            mode: None,
+        let buff = Buff {
+            key: PROTECTION.into(),
+            lifetime: Some(Fp::from(seconds)),
+            modifiers: vec![Modifier {
+                attribute: Attribute::Atk,
+                operation: Op::Multiplier,
+                value: Fp::from_float(atk),
+            }],
+            flags: vec![Flag::Undeadable],
         };
-        assert_eq!(skill.cast, SkillCast::Buff(expected));
+        assert_eq!(cast_of(&unit), (false, false, buff));
     }
 }
 
@@ -302,12 +297,7 @@ fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
     board.as_array_mut().unwrap().retain(|e| e["key"] != "stun");
     std::fs::write(root.0.join(SKILLS), skills.to_string()).unwrap();
     let data = GameData::open(&root.0).unwrap();
-    refused(
-        &data,
-        &PREFABS,
-        &m,
-        &format!("{GHOST} level 7 blackboard[stun]"),
-    );
+    refused(&data, &PREFABS, &m, &format!("{GHOST} level 7 lifeTime"));
 }
 
 /// The buff of the cast and the stun after it, each at its start.
@@ -328,9 +318,10 @@ fn each_buff_of_a_skill_does_what_its_template_lists() {
     assert_eq!(frames, [1, 30, 391]);
 }
 
-/// B4 of review 1: the protection would end after this time (273F6FC), and the hit of F68 kill.
+/// B4 of review 1: the protection ends after this time and not after its 12 s (273F6FC, 273F898), so that
+/// the hit of F68 kills. The loader once refused the entry.
 #[test]
-fn a_skill_may_not_set_the_remaining_time_of_its_buffs() {
+fn a_skill_can_set_the_remaining_time_of_its_buffs() {
     let (root, _) = arrange(SLIME, 500, 1);
     let mut skills = read(root.0.join(SKILLS).to_str().unwrap());
     let board = &mut skills[GHOST]["levels"][6]["blackboard"];
@@ -338,8 +329,21 @@ fn a_skill_may_not_set_the_remaining_time_of_its_buffs() {
     board.as_array_mut().unwrap().push(entry);
     std::fs::write(root.0.join(SKILLS), skills.to_string()).unwrap();
     let data = GameData::open(&root.0).unwrap();
-    let field = format!("{GHOST} level 7 blackboard[buff_remaining_time]");
-    refused(&data, &PREFABS, &member(SPOT, 0, 0, 7), &field);
+    let mut b = begin(&data, 7, &[(30, 2)]);
+    replay::advance_to(&mut b, 100);
+    let mut story = story(&b, 1);
+    story.retain(|(_, _, word)| word != "release" && word != "block");
+    let expected = [
+        (30, 5, "skill"),
+        (30, 7, "ghost_s_2 by 1"),
+        (37, 7, "300 to 1"),
+        (61, 3, "off 1"),
+        (68, 7, "zero"),
+        (68, 7, "finish 2"),
+        (68, 7, "1 to 0"),
+    ];
+    let expected = expected.map(|(frame, phase, word)| (frame, phase, word.to_owned()));
+    assert_eq!(story, expected);
 }
 
 #[test]

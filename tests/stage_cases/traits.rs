@@ -198,7 +198,6 @@ fn a_trait_that_no_run_executes_is_refused_by_its_field() {
         ),
         ("_ignoreIfOwnerDead", json!(1), "_ignoreIfOwnerDead"),
         ("_buffs", json!(0), "_buffs"),
-        ("_buffs.0.durationKey", json!("x"), "_buffs[0].durationKey"),
     ] {
         let mut r = record("module", PART);
         let mut objects = r.as_array_mut().unwrap().iter_mut();
@@ -274,7 +273,8 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
             MUSO,
             format!("{AFTER}/1/_buff/lifeTimeType"),
             json!("LIMITED"),
-            format!("{AFTER}[1]._buff.lifeTimeType"),
+            // Neither its `lifeTime` nor the board has one.
+            format!("{AFTER}[1]._buff.lifeTime"),
         ),
         // Native reads through it, unlike each of its lists (274DCD8-DC).
         (

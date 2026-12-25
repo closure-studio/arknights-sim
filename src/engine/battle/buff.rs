@@ -2,9 +2,9 @@ use super::{BattleController, Reason};
 use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
 use crate::engine::{
-    BattleEvent, Blackboard, Buff, Flag, Fp, InstanceId, Listener, ObjectPtr, Panel, UnitEvent,
+    BattleEvent, Buff, Flag, Fp, InstanceId, Listener, ObjectPtr, Panel, UnitEvent,
 };
-use crate::entity::{Change, Character, Lists, Passive, Reach, Started, Unit};
+use crate::entity::{AbilityBuff, BuffState, Character, Lists, Reach, Started, Touched, Unit};
 use crate::stage::{ActiveTalent, Among, Aura, Run};
 use crate::trace::{Event, token};
 use std::fmt;
@@ -78,7 +78,7 @@ impl BattleController {
                 "key",
                 "require no ^, behind which native puts the card of a source",
             ))
-        } else if unit.buffs.iter().any(|b| b.key == buff.key) {
+        } else if unit.buffs.iter().any(|b| b.data.key == buff.key) {
             Some(("key", "require a key that no buff of the target has"))
         } else if run.gives(member.map(|m| m.card), &buff.key) {
             Some(("key", "require a key that the squad gives to no such unit"))
@@ -94,21 +94,28 @@ impl BattleController {
             let key = buff.key;
             return Err(BuffError { key, field, rule });
         }
-        let passive = Passive {
-            group: Some(buff.group()),
-            buff,
+        let given = AbilityBuff {
+            data: Arc::new(buff.into()),
             board: Arc::default(),
-            template: None,
         };
-        let uid = self.new_buff(target, source, passive);
+        let uid = self.new_buff(target, source, &given);
         Ok(BuffId { target, uid })
     }
 
-    /// Buff._LoadActions, as Reset calls it (273FAF4): the nodes of the template of `passive`.
-    fn lists(&self, passive: &Passive) -> Lists {
+    /// The next buff of these data, with a board of its own and the nodes of its template (273FAF4).
+    pub(super) fn reset_buff(
+        &mut self,
+        uid: u32,
+        source: Option<ObjectPtr>,
+        given: &AbilityBuff,
+    ) -> BuffState {
+        let AbilityBuff { data, board } = given;
         let run = &self.game().expect("a unit is in a game").run;
-        let template = passive.template.as_ref();
-        template.map_or_else(Lists::default, |key| Lists::clone(&run.templates[key]))
+        let template = data.template.as_ref();
+        let lists = template.map_or_else(Lists::default, |key| Lists::clone(&run.templates[key]));
+        let own = self.boards.insert(data.join(board));
+        let board = (self.boards.get(&own), own.clone());
+        BuffState::reset(uid, source, data, board, lists)
     }
 
     /// The next UID. Buff.OnAllocate 27440F4 counts the buffs of all units together.
@@ -149,7 +156,7 @@ impl BattleController {
             for target in targets {
                 let entered = ObjectPtr::new(self, target);
                 for passive in &aura.buffs {
-                    let uid = self.new_buff(target, Some(id), passive.clone());
+                    let uid = self.new_buff(target, Some(id), passive);
                     granted.push((index, entered, BuffId { target, uid }));
                 }
             }
@@ -221,12 +228,11 @@ impl BattleController {
     }
 
     /// Puts `passive` on `unit`, which is not on the field yet, with the unit as the source.
-    pub(super) fn attach(&mut self, id: InstanceId, unit: &mut Unit, passive: &Passive) -> u32 {
+    pub(super) fn attach(&mut self, id: InstanceId, unit: &mut Unit, passive: &AbilityBuff) -> u32 {
         let uid = self.next_buff();
-        self.record(self.buff_on(id, uid, Some(id), passive.buff.key.clone()));
-        let board = self.boards.insert(Blackboard::clone(&passive.board));
-        let (own, lists) = (ObjectPtr::new(self, id), self.lists(passive));
-        unit.mount(uid, own, board, passive.clone(), lists);
+        self.record(self.buff_on(id, uid, Some(id), passive.data.key.clone()));
+        let own = ObjectPtr::new(self, id);
+        unit.mount(uid, self.reset_buff(uid, Some(own), passive));
         uid
     }
 
@@ -241,7 +247,7 @@ impl BattleController {
         let talents = run.squad[self.character(id).card].talents.iter();
         for (index, talent) in talents.enumerate().filter(|(_, t)| t.mode == Some(mode)) {
             for passive in &talent.passives {
-                let uid = self.new_buff(id, Some(id), passive.clone());
+                let uid = self.new_buff(id, Some(id), passive);
                 let granted = (index, ObjectPtr::new(self, id), BuffId { target: id, uid });
                 self.character_mut(id).granted.push(granted);
             }
@@ -288,7 +294,7 @@ impl BattleController {
             self.remove_buff(BuffId { target: id, uid });
         }
         for passive in buffs.iter().filter(|_| on) {
-            let uid = self.new_buff(id, Some(id), passive.clone());
+            let uid = self.new_buff(id, Some(id), passive);
             self.character_mut(id).toggled.push(uid);
         }
     }
@@ -385,7 +391,7 @@ impl BattleController {
     fn grant(&mut self, owner: InstanceId, talent: usize, aura: &Aura, target: InstanceId) {
         let entered = ObjectPtr::new(self, target);
         for passive in &aura.buffs {
-            let uid = self.new_buff(target, Some(owner), passive.clone());
+            let uid = self.new_buff(target, Some(owner), passive);
             let granted = &mut self.character_mut(owner).granted;
             granted.push((talent, entered, BuffId { target, uid }));
         }
@@ -409,16 +415,13 @@ impl BattleController {
         &mut self,
         target: InstanceId,
         source: Option<InstanceId>,
-        mut passive: Passive,
+        given: &AbilityBuff,
     ) -> u32 {
         let uid = self.make_buff(target);
-        let on = self.buff_on(target, uid, source, passive.buff.key.clone());
+        let on = self.buff_on(target, uid, source, given.data.key.clone());
         let from = source.map(|id| ObjectPtr::new(self, id));
-        let lists = self.lists(&passive);
-        let board = Arc::unwrap_or_clone(std::mem::take(&mut passive.board));
-        let board = self.boards.insert(board);
-        let buffs = &mut self.unit_mut(target).buffs;
-        buffs.list(uid, from, board, passive, lists);
+        let next = self.reset_buff(uid, from, given);
+        self.unit_mut(target).buffs.list(next);
         let own = BuffId { target, uid };
         self.run_buff(BuffEvent::BuffStart, own);
         self.raise_other_start(own);
@@ -457,7 +460,7 @@ impl BattleController {
     ///
     /// `on` is the row of a buff that starts so, which comes as NewBuff returns. Before a death it comes
     /// earlier, as the row of its end needs it.
-    fn retouch(&mut self, id: InstanceId, change: Change, mut on: Option<Event>) {
+    fn retouch(&mut self, id: InstanceId, change: Touched, mut on: Option<Event>) {
         let mut before = self.unit(id).hp;
         for slot in change.slots {
             let hp = self.unit_mut(id).update(slot);

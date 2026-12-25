@@ -7,7 +7,7 @@ use crate::read::Rule::{Abilities, Enemies, Skills};
 use crate::read::{Object, Result, Unused};
 
 /// The entry of a board that names a mode.
-pub(crate) const MODE: &str = "mode";
+const MODE: &str = "mode";
 /// The entry that Knockback reads (327A4BC).
 const FORCE: &str = "force";
 

@@ -1,14 +1,14 @@
 use super::parameters::{SkillParameters, SkillType};
-use super::prefab::{AttackSkill, Cast, HitPrefab, PUSH, PrefabData, SkillKind, Start, Template};
-use super::talent::EMPTY;
+use super::prefab::{AttackSkill, Cast, PrefabData, SkillKind, Start};
 use crate::engine::{Blackboard, Fp};
-use crate::entity::{Buff, HitBuff, Passive, Rules};
-use crate::parts::buff::{DURATION, LIFETIME, modifiers, number};
+use crate::entity::{AbilityBuff, BuffData, HitBuff, Rules};
+use crate::parts::buff::{check, number};
 use crate::read::Rule::{Data, Skills, Targets};
 use crate::read::{Faults, Result, every};
+use std::sync::Arc;
 
 /// The skill of one member as a battle casts it. Loading builds it and nothing changes it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SkillConfig {
     pub sp: SpConfig,
     pub cast: SkillCast,
@@ -50,7 +50,7 @@ pub enum SpSource {
 }
 
 /// What a cast does, by the class of the skill.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum SkillCast {
     /// CastSkill.
     Buff(BuffCast),
@@ -69,40 +69,32 @@ pub enum SkillCast {
 }
 
 /// The cast that puts one buff on the operator.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BuffCast {
     /// Whether it casts by itself as soon as it can, or by an operation.
     pub automatic: bool,
     /// Whether the cast ends a running attack and takes the operator into SKILL.
     pub enters_state: bool,
-    pub buff: Buff,
-    /// The mode that the operator is in while the buff lasts.
-    pub mode: Option<usize>,
+    /// The skill gives it the board of its level.
+    pub buff: Arc<BuffData>,
 }
 
-/// The entry that native takes for the time that a new buff has left, beside its nominal lifetime
-/// (273F6FC, 273F898).
-pub(super) const REMAINING_TIME: &str = "buff_remaining_time";
 /// Entries that native reads instead of a field of the prefab (2A51D2C, 2A51D58).
-const OVERRIDES: [&str; 3] = [
-    "skill_max_trigger_time",
-    "skill_cost_min_sp",
-    REMAINING_TIME,
-];
-
-/// What each hit of a skill puts on its target, in this order, with its `independentCharacterSource`.
-pub(super) type Hits = Vec<(HitBuff, bool)>;
+const OVERRIDES: [&str; 2] = ["skill_max_trigger_time", "skill_cost_min_sp"];
 
 /// What a skill has beside its [`SkillConfig`].
 #[derive(Default)]
 pub(super) struct Beside {
+    /// The board of its level, which all its buffs get.
+    pub board: Arc<Blackboard>,
     /// The buff that follows the effect of each cast.
-    pub after: Option<Buff>,
+    pub after: Option<Arc<BuffData>>,
     /// Whether the cast of the buff lasts as long as the buff.
     pub lasts: bool,
     /// How each cast finds whom it marks with its `hits`.
     pub mark: Option<Rules>,
-    pub hits: Hits,
+    /// What each of its hits puts on its target, in this order.
+    pub hits: Vec<HitBuff>,
 }
 
 impl SkillConfig {
@@ -128,7 +120,10 @@ impl SkillConfig {
         let prefab = prefabs.skill(key).ok_or_else(missing)?;
         let cast = prefab.cast.as_ref();
         let cast = cast.map_err(|broken| f.below(&format!("{path} ")).reject_all(broken))?;
-        let mut beside = Beside::default();
+        let mut beside = Beside {
+            board: board.clone().into(),
+            ..Beside::default()
+        };
         let kind = read_cast(f, skill, key, cast, &mut beside);
         let sp = SpConfig {
             cost: skill.sp.cost,
@@ -158,8 +153,9 @@ fn read_cast(
             after,
             mark,
         } => {
-            let cast = BuffCast::read(f, skill, *enters_state, buff);
-            let after = after.as_ref().map(|after| after.with(f, board));
+            let own = check(f, buff, &buff.join(board));
+            let next = after.as_ref();
+            let next = next.map_or(Ok(()), |after| check(f, after, &after.join(board)));
             if let Some((rules, buffs)) = mark {
                 // Its selector would read both: a range of its own and 2AB6D48-60.
                 let rule = Targets("require none for a mark");
@@ -168,14 +164,19 @@ fn read_cast(
                 let most = board.number("max_target").is_none();
                 f.check(most, "blackboard[max_target]", rule);
                 beside.mark = Some(rules.clone());
-                beside.hits = hits(f, buffs, board)?;
+                beside.hits = hits(f, buffs, &beside.board)?;
             }
-            beside.after = after.transpose()?;
+            own.and(next)?;
+            beside.after.clone_from(after);
             beside.lasts = *lasts;
-            Ok(SkillCast::Buff(cast?))
+            Ok(SkillCast::Buff(BuffCast {
+                automatic: skill.skill_type == SkillType::Auto,
+                enters_state: *enters_state,
+                buff: Arc::clone(buff),
+            }))
         }
         SkillKind::Attack(attack) => {
-            let hits = hits(f, &attack.buffs, board);
+            let hits = hits(f, &attack.buffs, &beside.board);
             let cast = SkillCast::attack(f, skill, key, attack);
             beside.hits = hits?;
             cast
@@ -183,53 +184,18 @@ fn read_cast(
     }
 }
 
-fn hits(f: &Faults<'_>, buffs: &[HitPrefab], board: &Blackboard) -> Result<Hits> {
-    every(buffs.iter().map(|hit| {
-        let (buff, template, data) = match hit {
-            HitPrefab::Push(data) => {
-                let buff = Buff {
-                    key: data.key.clone(),
-                    lifetime: Some(Fp::from(0)),
-                    modifiers: Vec::new(),
-                    flags: Vec::new(),
-                };
-                (buff, PUSH, data)
-            }
-            HitPrefab::Lasting(template) => (template.with(f, board)?, EMPTY, &template.buff),
+fn hits(f: &Faults<'_>, buffs: &[Arc<BuffData>], board: &Arc<Blackboard>) -> Result<Vec<HitBuff>> {
+    every(buffs.iter().map(|data| {
+        check(f, data, &data.join(board))?;
+        let buff = AbilityBuff {
+            data: Arc::clone(data),
+            board: Arc::clone(board),
         };
-        let passive = Passive {
-            group: Some(buff.group()),
+        Ok(HitBuff {
             buff,
-            board: board.clone().into(),
-            template: Some(template.into()),
-        };
-        let hit = HitBuff {
-            passive,
             attached: false,
-        };
-        Ok((hit, data.independent))
+        })
     }))
-}
-
-impl Template {
-    /// The buff with this `board`.
-    fn with(&self, f: &Faults<'_>, board: &Blackboard) -> Result<Buff> {
-        let key = self.duration;
-        let lifetime = number(f, board, key, self.lifetime);
-        let modifiers = modifiers(f, &self.buff.modifiers, board);
-        let buff = Buff {
-            key: self.buff.key.clone(),
-            lifetime: Some(lifetime?),
-            modifiers: modifiers?,
-            flags: self.buff.flags.clone(),
-        };
-        let field = match key {
-            DURATION => key.into(),
-            _ => format!("blackboard[{key}]"),
-        };
-        f.check(!buff.is_over(), &field, Data(LIFETIME));
-        Ok(buff)
-    }
 }
 
 fn kind(skill: &SkillParameters) -> String {
@@ -253,22 +219,6 @@ impl SpSource {
         let source = sources.find(|&s| s as i32 == sp.sp_type);
         let rule = Skills("require time (1), attacks (2) or damage taken (4)");
         source.ok_or_else(|| f.reject("spData.spType", rule))
-    }
-}
-
-impl BuffCast {
-    fn read(
-        f: &Faults<'_>,
-        skill: &SkillParameters,
-        enters_state: bool,
-        template: &Template,
-    ) -> Result<Self> {
-        Ok(Self {
-            automatic: skill.skill_type == SkillType::Auto,
-            enters_state,
-            buff: template.with(f, &skill.board.blackboard)?,
-            mode: template.mode,
-        })
     }
 }
 

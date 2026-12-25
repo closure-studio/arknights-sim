@@ -1,10 +1,11 @@
 use super::combat::{Class, awakes, cap};
 use super::search::rules;
-use super::skill::{ACTIVE, AFTER, EFFECTS, HitPrefab, active, hit_buffs, no_prefix};
+use super::skill::{ACTIVE, AFTER, EFFECTS, active, hit_buffs, no_prefix};
 use super::talent::{ABILITY, basic, buffs};
 use super::*;
 use crate::entity::Rules;
 use crate::read::Rule::{Abilities, Skills};
+use std::sync::Arc;
 
 const ACTION: &str = "Torappu.Battle.Abilities.AnimatedActionToOwnerAbility";
 const SEQUENCE: &str = "Torappu.Battle.Abilities.AbilitySequenceGroup";
@@ -90,12 +91,12 @@ pub(in crate::stage) struct ActivePrefab {
     pub name: Option<String>,
     pub cast: ActiveCast,
     /// The `_buffs` of the BuffAfterAffecting beside it.
-    pub after: Vec<PassivePrefab>,
+    pub after: Vec<Arc<BuffData>>,
 }
 
 pub(in crate::stage) enum ActiveCast {
     /// The `_buffs` of an ActiveBuffAbility.
-    Buffs(Vec<PassivePrefab>),
+    Buffs(Vec<Arc<BuffData>>),
     /// An AnimatedActionToOwnerAbility.
     Action {
         animation: String,
@@ -103,7 +104,7 @@ pub(in crate::stage) enum ActiveCast {
         /// `_waitForAttackEvent` 0.
         instant: bool,
         /// Its `_activeBuffs`.
-        buffs: Vec<PassivePrefab>,
+        buffs: Vec<Arc<BuffData>>,
     },
     /// An AbilitySequenceGroup.
     Sequence {
@@ -123,7 +124,7 @@ impl ActivePrefab {
     }
 
     /// Every buff that it names.
-    pub fn buffs(&self) -> impl Iterator<Item = &PassivePrefab> {
+    pub fn buffs(&self) -> impl Iterator<Item = &Arc<BuffData>> {
         let own = match &self.cast {
             ActiveCast::Buffs(buffs) | ActiveCast::Action { buffs, .. } => &**buffs,
             ActiveCast::Sequence { .. } => &[],
@@ -173,11 +174,11 @@ impl ActivePrefab {
             ACTIVE => {
                 d.flags(own, Abilities, &[("_waitForCasting", 0)]);
                 active(own, d);
-                buffs(f, ability, "_buffs", PassivePrefab::given).map(ActiveCast::Buffs)
+                buffs(f, ability, "_buffs", talent::given).map(ActiveCast::Buffs)
             }
             ACTION => {
                 let action = action(own, h, d, selects);
-                let buffs = buffs(f, ability, "_activeBuffs", PassivePrefab::given);
+                let buffs = buffs(f, ability, "_activeBuffs", talent::given);
                 action.and_then(|(animation, cap, instant)| {
                     Ok(ActiveCast::Action {
                         animation,
@@ -204,7 +205,7 @@ impl ActivePrefab {
             let flags = &[("m_Enabled", 1), ("_onlyCheckOnStopAffect", 0)];
             c.data
                 .flags(&f.below("BuffAfterAffecting."), Abilities, flags);
-            buffs(f, c, "_buffs", PassivePrefab::given)
+            buffs(f, c, "_buffs", talent::given)
         });
         let index = known.len();
         known.push(Self {
@@ -302,7 +303,7 @@ pub(super) fn mark(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     ability: &Component<'_>,
-) -> Checked<(Rules, Vec<HitPrefab>)> {
+) -> Checked<(Rules, Vec<Arc<BuffData>>)> {
     let f = &f.below("AnimatedActionToTargetAbility.");
     let d = &ability.data;
     animated(f, d, TO_TARGET);

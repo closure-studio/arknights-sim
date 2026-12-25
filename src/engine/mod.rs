@@ -15,7 +15,9 @@ mod random;
 mod timer;
 mod tween;
 
-pub use crate::entity::{Attribute, Buff, Enemy, EnemyState, Flag, Modifier, Operation, Panel};
+pub use crate::entity::{
+    Attribute, Buff, BuffData, Enemy, EnemyState, Flag, Modifier, Operation, Panel,
+};
 pub use crate::math::round4;
 pub(crate) use action::BoardRef;
 pub use battle::{

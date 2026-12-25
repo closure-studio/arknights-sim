@@ -231,14 +231,14 @@ fn the_board_of_a_buff_comes_after_that_of_its_source() {
 
     let refused = |prefabs: &PrefabData, rule: &str| {
         let error = beside(&data, prefabs).err().unwrap();
-        assert!(error.contains(&format!("blackboard: {rule}")), "{error}");
+        assert!(error.contains(&format!("blackboard{rule}")), "{error}");
     };
     let twice = json!([["atk", "3f000000", ""], ["ATK", "3f000000", ""]]);
     let (_export, prefabs) = stand_with("blackboard", twice);
-    refused(&prefabs, "require distinct ASCII keys");
-    let both = json!([["atk", "3f000000", "1"]]);
-    let (_export, prefabs) = stand_with("blackboard", both);
-    refused(&prefabs, "require a list of numbers and strings");
+    refused(&prefabs, ": require distinct ASCII keys");
+    let list = json!([["atk", "7f800000", ""]]);
+    let (_export, prefabs) = stand_with("blackboard", list);
+    refused(&prefabs, "[0].value: require a finite number");
 }
 
 /// Why no run executes each of her modes.

@@ -2,12 +2,11 @@ use super::ability::{
     Ability, AbilityData, AbilityGroup, AbilityId, Attack, DamageType, Grouping, Mode, Playing,
     Replacement, Selector, Trigger, TriggerId,
 };
-use super::buff::{Buffs, Flag, Started};
+use super::buff::{BuffState, Buffs, Flag, Started};
 use super::muzzle::{Graphic, Pose, Turn};
-use super::node::{Lists, Passive};
 use super::skill::Skill;
 use crate::engine::{
-    BattleEvent, BoardRef, BuffId, EventPool, Fp, FrameTicker, InstanceId, Listener, ObjectPtr,
+    BattleEvent, BuffId, EventPool, Fp, FrameTicker, InstanceId, Listener, ObjectPtr,
     PeriodicTicker, PlayerSide, PrecisePeriodicTimer, TweenId, UnitEvent, UnitTweens,
 };
 use crate::math::{EPS, Vec2, norm};
@@ -276,15 +275,8 @@ impl Unit {
     /// the last one (27BD0E8), those are the HP of its modified maximum: a unit with full HP keeps
     /// them full here, which is at least 1. So none is an attempt to leave it none. Loading lets none of
     /// these buffs have nodes for its start.
-    pub fn mount(
-        &mut self,
-        uid: u32,
-        source: ObjectPtr,
-        board: BoardRef,
-        passive: Passive,
-        lists: Lists,
-    ) {
-        self.buffs.list(uid, Some(source), board, passive, lists);
+    pub fn mount(&mut self, uid: u32, buff: BuffState) {
+        self.buffs.list(buff);
         let mut next = match self.buffs.started(uid) {
             Started::Lasts(change) => Some(change),
             Started::Over | Started::Gone => None,
@@ -301,7 +293,11 @@ impl Unit {
     }
     /// Attributes.GetAbnormalFlag 2700480: an immunity hides the flag, and its buff stays.
     pub fn has(&self, flag: Flag) -> bool {
-        let given = |flag| self.buffs.iter().any(|buff| buff.flags.contains(&flag));
+        let given = |flag| {
+            self.buffs
+                .iter()
+                .any(|buff| buff.data.flags.contains(&flag))
+        };
         let immune = || self.stun_immune || given(Flag::StunImmune);
         given(flag) && !(flag == Flag::Stunned && immune())
     }

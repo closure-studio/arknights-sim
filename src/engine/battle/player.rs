@@ -320,7 +320,7 @@ impl BattleController {
         self.listen_auras(id);
         self.raise_born(id);
         for passive in &op.passives {
-            self.new_buff(id, Some(id), passive.clone());
+            self.new_buff(id, Some(id), passive);
         }
         self.raise(BuffEvent::OwnerPostBorn, id, Layer::default());
         let c = self.character(id);

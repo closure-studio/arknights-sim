@@ -10,7 +10,7 @@ use super::*;
 use crate::engine::action::{ALL, ActionList, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::Snapshot;
 use crate::engine::{InstanceId, Listener, ObjectPtr, UnitEvent};
-use crate::entity::{Attribute, DamageType, Operation, Passive};
+use crate::entity::{AbilityBuff, Attribute, BuffData, DamageType, Operation};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
@@ -52,14 +52,17 @@ impl ActionNode for Pays {
 }
 
 /// A buff without a group that pays for each of these events.
-pub(super) fn pays(key: &str, events: &[(BuffEvent, i32)]) -> Passive {
+pub(super) fn pays(key: &str, events: &[(BuffEvent, i32)]) -> AbilityBuff {
     let events = events.iter();
     let lists = events.map(|&(event, by)| (event, ActionList::new(vec![Box::new(Pays(by))])));
-    Passive {
-        buff: buff(key, &[]),
-        group: None,
-        board: Arc::default(),
+    let data = BuffData {
+        alone: true,
         template: named(Arc::new(lists.collect())),
+        ..buff(key, &[]).into()
+    };
+    AbilityBuff {
+        data: data.into(),
+        board: Arc::default(),
     }
 }
 
@@ -200,17 +203,14 @@ fn the_other_buffs_hear_of_a_new_one() {
         let events = [(OtherBuffStart, by), (OtherResistableBuffStart, 2 * by)];
         pays(key, &events)
     };
-    let mut give = |new: Passive| {
+    let mut give = |new: AbilityBuff| {
         costs(&mut b, |b| {
             b.put(croissant, None, new);
         })
     };
     assert!(give(hears("one", 1)).is_empty());
     assert_eq!(give(hears("two", 10)), [1]);
-    let stun = Passive {
-        buff: stunning(),
-        ..pays("", &[])
-    };
+    let stun = pays("", &[]).like(stunning());
     assert_eq!(give(stun), [1, 2, 10, 20]);
 }
 
@@ -271,10 +271,8 @@ impl ActionNode for Breaks {
 fn a_panic_leaves_no_depth_behind() {
     let (mut b, _, rangers) = neighbours();
     let list = ActionList::new(vec![Box::new(Breaks(AtomicU32::new(3)))]);
-    let breaks = Passive {
-        template: named(Arc::new([(BuffEvent::TakeDamage, list)].into())),
-        ..pays("breaks", &[])
-    };
+    let mut breaks = pays("breaks", &[]);
+    breaks.edit().template = named(Arc::new([(BuffEvent::TakeDamage, list)].into()));
     b.put(rangers, None, breaks);
     for _ in 0..3 {
         assert!(catch_unwind(AssertUnwindSafe(|| hit(&mut b, rangers))).is_err());
@@ -413,10 +411,8 @@ fn a_change_of_state_goes_through_the_pool_and_then_the_buffs() {
         ],
         &[],
     );
-    let stun = Passive {
-        buff: stunning(),
-        ..pays("", &[(BuffEvent::BuffStart, 1), (BuffEvent::BuffFinish, 4)])
-    };
+    let stun = pays("", &[(BuffEvent::BuffStart, 1), (BuffEvent::BuffFinish, 4)]);
+    let stun = stun.like(stunning());
     let mut uid = 0;
     let start = costs(&mut b, |b| uid = b.put(croissant, None, stun));
     assert_eq!(start, [1, 12, 13, 3]);

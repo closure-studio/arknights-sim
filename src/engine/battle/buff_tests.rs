@@ -77,7 +77,7 @@ fn keys(b: &BattleController, id: InstanceId) -> Vec<&str> {
     b.unit(id)
         .buffs
         .iter()
-        .map(|buff| buff.key.as_str())
+        .map(|buff| buff.data.key.as_str())
         .collect()
 }
 
@@ -545,8 +545,8 @@ fn buffs_that_end_in_one_tick_leave_the_next_one_its_turn() {
     run_for(&mut b, 1);
     assert_eq!(keys(&b, id), ["c"]);
     assert_eq!(raw(&b, id, Panel::ATK), base + 4 * ONE);
-    let left = b.unit(id).buffs.iter().next().unwrap().lifetime;
-    assert_eq!(left, Some(Fp::from_raw(ONE - 4 * 143_165_440)));
+    let left = b.unit(id).buffs.iter().next().unwrap().remaining;
+    assert_eq!(left, Fp::from_raw(ONE - 4 * 143_165_440));
     // 4096 raw are left after 30 ticks: no tolerance, unlike the recovery.
     run_for(&mut b, 26);
     assert_eq!(keys(&b, id), ["c"]);
@@ -826,8 +826,8 @@ fn a_buff_goes_with_its_target_and_not_with_its_source() {
     // ends it (#448010-449973).
     for (ticks, left) in [(1, 4_151_801_856), (29, 4096)] {
         run_for(&mut b, ticks);
-        let lifetime = b.unit(ids[0]).buffs.iter().next().unwrap().lifetime;
-        assert_eq!(lifetime, Some(Fp::from_raw(left)));
+        let lifetime = b.unit(ids[0]).buffs.iter().next().unwrap().remaining;
+        assert_eq!(lifetime, Fp::from_raw(left));
     }
     assert_eq!(raw(&b, ids[0], Panel::ATK), base + 5 * ONE);
     run_for(&mut b, 1);
@@ -1656,8 +1656,8 @@ fn every_buff_ticks_once_whatever_the_end_of_another_takes_off_the_list() {
     }
     run_for(&mut b, 1);
     assert_eq!(keys(&b, id), ["last"]);
-    let left = b.unit(id).buffs.iter().next().unwrap().lifetime;
-    assert_eq!(left, Some(step * Fp::from(2)));
+    let left = b.unit(id).buffs.iter().next().unwrap().remaining;
+    assert_eq!(left, step * Fp::from(2));
 }
 
 #[test]

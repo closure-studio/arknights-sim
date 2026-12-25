@@ -6,13 +6,12 @@ use super::talent::{PASSIVE, TRAIT, TraitPrefab, buffs};
 use super::*;
 use crate::engine::{Fp, Panel};
 use crate::entity::{
-    AbilityData, AbilityId, Attack, Base, Body, Casting, Clip, Combat, Content, DamageType,
-    Graphic, Hit, HitBuff, Mode, ModeEntry, Muzzle, Parabola, Passive, Reach, Refusal, Replacement,
-    Rules, Selector, Shot, TriggerId,
+    AbilityBuff, AbilityData, AbilityId, Attack, Base, Body, Casting, Clip, Combat, Content,
+    DamageType, Graphic, Hit, HitBuff, Mode, ModeEntry, Muzzle, Parabola, Reach, Refusal,
+    Replacement, Rules, Selector, Shot, TriggerId,
 };
 use crate::read::Rule::{Attributes, Projectiles, Skills, Targets};
 use crate::read::{LoadError, Reported};
-use crate::stage::skill::Hits;
 use std::sync::Arc;
 /// The entry of the board that the hits of an attack multiply the attack with (3018F0C).
 pub(in crate::stage) const ATK_SCALE: &str = "atk_scale";
@@ -34,7 +33,7 @@ pub(super) struct FighterData {
     /// One for each talent of the graph; empty for an enemy.
     pub(super) talents: Vec<Judged<TalentPrefab>>,
     /// The buffs of the `_commonAbilities` of an operator.
-    pub(super) commons: Vec<PassivePrefab>,
+    pub(super) commons: Vec<Arc<BuffData>>,
     /// Those of them that a node of a buff casts, each group before its children.
     pub(super) actives: Vec<ActivePrefab>,
     /// Its `_traitAbility`.
@@ -741,19 +740,19 @@ fn common(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     ability: &Component<'_>,
-) -> Checked<Vec<PassivePrefab>> {
+) -> Checked<Vec<Arc<BuffData>>> {
     awakes(f, h, ability.owner);
     talent::basic(f, ability);
     buffs(f, ability, "_buffs", |f, d| {
-        let passive = PassivePrefab::passive(f, d, None);
+        let data = talent::passive(f, d, None);
         let rule = Skills("require empty on a common ability");
         d.text(f, "templateKey", "empty", rule);
         d.flags(f, Skills, &[("independentCharacterSource", 0)]);
-        let passive = passive?;
+        let data = data?;
         let rule = Attributes("require none on a common ability");
-        let none = passive.buff.modifiers.is_empty();
+        let none = data.changes.is_empty();
         f.check(none, "attributes.attributeModifiers", rule);
-        Ok(passive)
+        Ok(data)
     })
 }
 
@@ -1481,7 +1480,7 @@ impl PrefabData {
         log: &Log,
         key: &str,
         (skill, scale): (&str, Fp),
-        buffs: Hits,
+        buffs: Vec<HitBuff>,
         reach: Reach,
         combat: &mut Combat,
     ) -> Checked<Casting> {
@@ -1490,7 +1489,7 @@ impl PrefabData {
         let plays = self.check_plays(log, key, &[&attack.basic]);
         let (graphic, ..) = self.stand(log, key)?;
         plays?;
-        let buffs = buffs.into_iter().map(|(hit, ..)| hit).collect();
+        let buffs = buffs.into();
         let data = self.ability(log, key, graphic, skill, &attack.basic, (scale, &buffs));
         let f = &self.fighters[key];
         let runs = f.modes.iter().zip(&combat.modes);
@@ -1657,7 +1656,7 @@ impl PrefabData {
         log: &Log,
         key: &str,
         (animation, cap, instant): (&str, f32, bool),
-        buffs: Arc<[Passive]>,
+        buffs: Arc<[AbilityBuff]>,
     ) -> Checked<Attack> {
         let animations = &self.fighters[key].animations;
         let clip = self.played(log, key, animation)?;
