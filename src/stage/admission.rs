@@ -1,7 +1,7 @@
-use super::prefab::{Component, Enemy, Hierarchy, Kind, Node, Prefab, Rigidbody};
+use super::prefab::{Component, Enemy, Hierarchy, Judged, Kind, Node, Prefab, Rigidbody};
 use crate::entity::{BattleSide, Capsule};
 use crate::parts::unit::UNITS;
-use crate::read::Rule::{self, Levels};
+use crate::read::{Faults, Rule::Levels};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -109,21 +109,26 @@ impl Rejections {
     }
 }
 
-pub(super) fn tile(key: &str, h: &Hierarchy<'_>) -> Result<(), Rule> {
-    let mut others = h.components.values().filter(|c| c.name != "Transform");
-    let base = matches!(
-        others.next().map(|c| &c.kind),
-        Some(Kind::Tile { key: k, height: 0, offset: 0, forced_collider: 0 }) if *k == key
-    );
-    if h.nodes.len() != 1 || !base || others.next().is_some() {
-        let rule =
-            "require a single base Tile with matching key, zero heights and no forced collider";
-        return Err(Levels(rule));
-    }
-    if !WITNESSED_TILES.contains(&key) {
-        return Err(Levels("require a tile key witnessed at runtime"));
-    }
-    Ok(())
+pub(super) fn tile(key: &str, h: &Hierarchy<'_>) -> Judged<()> {
+    Faults::read(|f| {
+        let mut others = h.components.values().filter(|c| c.name != "Transform");
+        let base = others.next().filter(|c| {
+            matches!(
+                c.kind,
+                Kind::Tile { key: k, height: 0, offset: 0, forced_collider: 0 } if k == key
+            )
+        });
+        let base = base.filter(|_| h.nodes.len() == 1 && others.next().is_none());
+        let base = base.ok_or_else(|| {
+            let rule =
+                "require a single base Tile with matching key, zero heights and no forced collider";
+            f.reject("", Levels(rule))
+        })?;
+        let rule = Levels("require a tile key witnessed at runtime");
+        f.check(WITNESSED_TILES.contains(&key), "", rule);
+        base.close_tile(&f.below(" Tile."));
+        Ok(())
+    })
 }
 
 /// The only scripts on the root.

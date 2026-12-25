@@ -18,10 +18,10 @@ impl StateMachine {
     /// m_defaultStateId: IDLE of an operator, MOVE of an enemy.
     pub const DEFAULT: i32 = 1;
 
-    /// In `state`, or [`Self::STOPPED`] as before the unit is born.
-    pub fn new(state: i32) -> Self {
+    /// Of a unit that is not born yet.
+    pub fn new() -> Self {
         Self {
-            current: state,
+            current: Self::STOPPED,
             locked: false,
             pending: VecDeque::new(),
         }
@@ -41,9 +41,13 @@ impl StateMachine {
         }
         !std::mem::replace(&mut self.locked, true)
     }
-    /// 462C480, between the exit of the old state and the entry of the new one.
+    /// 462C480, between the exit of the old state and the entry of the new one. A machine that stops drops all
+    /// that waits (OnTerminate 462CAA0), also what the exit has asked for.
     pub fn enter(&mut self, next: i32) {
         self.current = next;
+        if next == Self::STOPPED {
+            self.pending.clear();
+        }
     }
     /// _FinishSwitchState 462CBE4: the request that has waited for the longest time comes next.
     pub fn end(&mut self) -> Option<(i32, bool)> {

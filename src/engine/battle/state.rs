@@ -18,12 +18,20 @@ impl BattleController {
     pub(crate) fn restart_state(&mut self, id: InstanceId) {
         let state = self.unit(id).machine.current();
         self.stop_state(id);
-        // Start 462C190.
+        self.start_state(id, state);
+    }
+    /// StateMachine.Start 462C190.
+    pub(super) fn start_state(&mut self, id: InstanceId, state: i32) {
         self.unit_mut(id).machine.forget();
         self.switch_state(id, state, true);
     }
-    /// _SwitchStateInternal 462C364.
+    /// _SwitchStateInternal 462C364. The state 0 means the default one (462C3B4).
     fn switch_state(&mut self, id: InstanceId, next: i32, force: bool) {
+        let next = if next == 0 {
+            StateMachine::DEFAULT
+        } else {
+            next
+        };
         if !self.unit_mut(id).machine.begin(next, force) {
             return;
         }
@@ -47,7 +55,8 @@ impl BattleController {
         let event = if self.is_enemy(id) {
             Event::enemy_state(uid, last, next)
         } else {
-            Some(Event::CharState {
+            // References hold no row for the state in which an operator is born.
+            (runs || self.borned(id)).then_some(Event::CharState {
                 uid,
                 from: last,
                 to: next,

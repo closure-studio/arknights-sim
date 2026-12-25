@@ -193,7 +193,7 @@ events! {
     51 GameOver "ON_GAME_OVER" UNASKED Owner [] 0 Nothing None;
     52 MakeEnemyUnbalanced "ON_MAKE_ENEMY_UNBALANCED" HEARD Pushed [Target] 0 Nothing Some("T12");
     53 EndPulling "ON_END_PULLING" HEARD Pushed [Target] 0 Nothing Some("T12");
-    54 BlockDamage "ON_BLOCK_DAMAGE" HEARD Owner [Modifier] 2 Modifier Some("P6");
+    54 BlockDamage "ON_BLOCK_DAMAGE" HEARD Owner [Modifier] 2 Modifier None;
     55 OwnerOverlapped "ON_OWNER_OVERLAPPED" HEARD Pushed [Target] 0 Nothing Some("T11");
     56 BossWaveWillStart "ON_BOSS_WAVE_WILL_START" HEARD Pushed [] 0 Nothing Some("boss rush");
     57 LegionModeDrawCard "ON_LEGION_MODE_DRAW_CARD" HEARD Pushed [] 0 Nothing Some("legion mode");
@@ -249,7 +249,7 @@ events! {
     107 ProjectileBorn "ON_PROJECTILE_BORN" HEARD Pushed [Projectile] 0 Nothing None;
     108 ProjectileHitTarget "ON_PROJECTILE_HIT_TARGET" HEARD Pushed [Projectile, Target] 0 Nothing None;
     109 OwnerBornExit "ON_OWNER_BORN_EXIT" ALWAYS Owner [] 0 Nothing None;
-    110 NightmareWake "ON_NIGHTMARE_WAKE" HEARD Owner [] 0 Nothing Some("P6");
+    110 NightmareWake "ON_NIGHTMARE_WAKE" HEARD Owner [] 0 Nothing Some("T10");
     111 BuffBeforeFinish "ON_BUFF_BEFORE_FINISH" OWN Owner [] 0 Nothing None;
 }
 

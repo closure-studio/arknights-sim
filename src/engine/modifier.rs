@@ -88,6 +88,7 @@ pub struct Modifier {
 
 impl Modifier {
     pub(crate) const IS_CONTINUOUS: u32 = 1;
+    pub(crate) const FORCE_NOT_TO_DISPLAY_SP: u32 = 1 << 2;
     pub(crate) const DAMAGE_IS_UNDEADABLE_THIS_TIME: u32 = 1 << 3;
     pub(crate) const SKIP_MODIFIER_EVENT: u32 = 1 << 7;
     pub(crate) const DAMAGE_CAN_HURT_SLEEPING_ENTITY: u32 = 1 << 8;
@@ -241,12 +242,16 @@ impl Modifier {
             DeltaType::Minus => -value,
         }
     }
+    /// CheckIgnoreCancel 29D040C.
+    pub(crate) fn ignores(&self, reason: CancelReason) -> bool {
+        let miss =
+            reason == CancelReason::Miss && self.ignore_miss & DamageType::mask(self.damage) != 0;
+        miss || self.ignore_cancel & (1 << reason as u32) != 0
+    }
     /// Cancel 29D0300. Returns whether this has cancelled it: neither one that is so already nor one that
     /// ignores the `reason` takes it.
     pub fn cancel(&mut self, reason: CancelReason) -> bool {
-        let miss =
-            reason == CancelReason::Miss && self.ignore_miss & DamageType::mask(self.damage) != 0;
-        if self.is_cancelled() || miss || self.ignore_cancel & (1 << reason as u32) != 0 {
+        if self.is_cancelled() || self.ignores(reason) {
             return false;
         }
         (self.delta, self.reason) = (DeltaType::Cancelled, reason);

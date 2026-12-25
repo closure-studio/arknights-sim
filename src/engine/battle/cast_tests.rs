@@ -1,8 +1,9 @@
 //! What a cast does as it starts (AbilityStandard.CastDirectly 268DC1C, Ability.StartCastingInternal 268C370).
 use super::BattleController;
 use super::ability_tests::input;
-use super::buff_tests::{buff, run_for, struck};
+use super::buff_tests::{buff, crowd, run_for, struck};
 use super::event_tests::{costs, pays};
+use super::lifecycle::Reason;
 use super::node_tests::{cost, finish_buff, named, trigger, with};
 use super::sequence_tests::{acts, gives, with_group};
 use super::side_tests::{DATA, start};
@@ -11,7 +12,7 @@ use super::talent_tests::neighbours;
 use crate::engine::action::{ALL, ActionList, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::Snapshot;
 use crate::engine::{BuffEvent, Fp, InstanceId};
-use crate::entity::{AbilityBuff, AbilityId, DamageType};
+use crate::entity::{AbilityBuff, AbilityId, DamageType, StateMachine};
 use crate::stage::Run;
 use crate::trace::Event;
 use std::sync::Arc;
@@ -166,6 +167,21 @@ fn a_cast_within_the_start_of_another_runs_beside_it() {
     assert_eq!(paid, [17, 18, 19, 17, 18, 19]);
     let a = &b.unit(id).abilities[own.0];
     assert!(a.cast.is_none() && a.routines.is_empty());
+}
+
+/// 268DB40 and 26FB5C8: an operator that is recycled as it enters ATTACK keeps the state until the change is
+/// over, so its cast goes on, but no coroutine starts on what is recycled.
+#[test]
+fn a_unit_that_is_recycled_as_it_casts_waits_for_nothing() {
+    let (mut b, spot) = crowd();
+    b.request_state(spot, StateMachine::DEFAULT);
+    let kills = meets(BuffEvent::AbilityStart, |b, id, _| {
+        b.finish_me(id, Reason::Other);
+        assert!(b.instance_uid(id) == 0 && b.unit(id).machine.is_running());
+    });
+    b.put(spot, None, kills);
+    run_for(&mut b, 200);
+    assert_eq!(b.operators().count(), 0);
 }
 
 /// A unit that leaves as a cast of it starts takes the cast with it.

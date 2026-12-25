@@ -3,13 +3,16 @@
 use super::BattleController;
 use crate::engine::context::Layer;
 use crate::engine::modifier::{CancelReason, Modifier};
-use crate::engine::{Blackboard, BlackboardValue, BuffEvent, Fp, InstanceId, ObjectPtr, UnitEvent};
+use crate::engine::{
+    Arg, Blackboard, BlackboardValue, BuffEvent, Fp, InstanceId, ObjectPtr, UnitEvent,
+};
 use crate::entity::{AbilityBuff, Attribute, BattleSide, ELEMENTS, Element, Flag, Provider};
 use std::sync::Arc;
 
 impl BattleController {
-    /// Character.UpdateMaxEs 2B6EF90: how much shield it can have, as a share of its maximum HP. No other unit
-    /// has any (3216E28). What it has stays until the next write.
+    /// Character.UpdateMaxEs 2B6EF90: how much shield it can have, as a share of its maximum HP, which it can
+    /// set for no other unit (3216E28). That of an EnemyGiantBoss is always all of them (2BA258C). What it has
+    /// stays until the next write.
     pub(crate) fn set_max_es(&mut self, id: InstanceId, ratio: Fp) -> bool {
         let operator = !self.is_enemy(id);
         if operator {
@@ -120,6 +123,7 @@ impl BattleController {
         // 27C7AA4.
         let ally = !self.is_enemy(id) && self.unit(id).side == BattleSide::Ally;
         let seconds = if ally { row.ally } else { row.other };
+        self.unit_mut(id).ep.element = Some(element);
         self.raise(BuffEvent::BeforeEpBreakStart, id, Layer::default());
         // _CreateBrokenBuff 27C746C: nobody is the source.
         let mut board = Blackboard::default();
@@ -158,7 +162,8 @@ impl BattleController {
             true => (UnitEvent::EpBreakStart, BuffEvent::EpBreakStart),
             false => (UnitEvent::EpBreakFinish, BuffEvent::EpBreakFinish),
         };
-        self.emit(all, id, Layer::default());
+        let element = self.unit(id).ep.element;
+        self.emit(all, id, element.map_or(Arg::Nothing, Arg::Element));
         self.raise(own, id, Layer::default());
         if !on {
             // They end by themselves.
@@ -189,14 +194,14 @@ impl BattleController {
 
     fn end_recovery(&mut self, id: InstanceId) {
         self.set_all_ep(id, self.max_ep(id));
-        self.stop_recovery(id);
+        self.unit_mut(id).ep.clear_times();
+        self.set_recovering(id, false);
     }
 
-    /// The end of a recovery, in time or as the unit leaves (EPController.OnFinish 27C6D48).
+    /// EPController.OnFinish 27C6D48. Its times are still there for those that hear of the end (27C6DC0).
     pub(super) fn stop_recovery(&mut self, id: InstanceId) {
-        let ep = &mut self.unit_mut(id).ep;
-        (ep.total, ep.elapsed) = (Fp::from(0), Fp::from(0));
         self.set_recovering(id, false);
+        self.unit_mut(id).ep.clear_times();
     }
 
     /// EPController.ReduceEpBreakCooldownDuration 27C7054: the buffs of the break lose the `seconds` too, the

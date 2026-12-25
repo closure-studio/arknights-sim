@@ -1,7 +1,7 @@
 use super::{BattleController, Reason, Written};
 use crate::engine::context::{AttackInfo, Layer};
 use crate::engine::modifier::{CancelReason, Modifier, TargetType};
-use crate::engine::{BattleEvent, BuffEvent, Flag, Fp, InstanceId, ObjectPtr, UnitEvent};
+use crate::engine::{Arg, BattleEvent, BuffEvent, Flag, Fp, InstanceId, ObjectPtr, UnitEvent};
 use crate::entity::{Base, Content, DamageType, HitBuff};
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -141,8 +141,9 @@ impl BattleController {
         if !self.alive(id) || modifier.is_cancelled() {
             return false;
         }
-        // Whoever takes its place meanwhile hears of nothing before the write (27AA068).
-        let source = modifier.source;
+        // Whoever takes its place meanwhile hears of nothing before the write, and it does even if it is
+        // recycled by then (27AA068).
+        let source = modifier.source(self);
         if modifier.has(Modifier::SKIP_MODIFIER_EVENT) {
             // OnApplyingSkippedModifer 27C12F8.
             if modifier.has(Modifier::SKIP_MODIFIER_CONSIDER_UNHURTABLE)
@@ -156,7 +157,7 @@ impl BattleController {
             if modifier.is_cancelled() && modifier.cancel_reason() == CancelReason::Interrupt {
                 return false;
             }
-            if let Some(source) = source.and_then(|source| source.lock(self)) {
+            if let Some(source) = source {
                 self.output_modifier(source, modifier);
             }
             // _OnApplyingModifier 27C10CC. What it is now counts, each time.
@@ -178,7 +179,7 @@ impl BattleController {
         if modifier.is_cancelled() {
             return false;
         }
-        if let Some(source) = source.and_then(|source| source.lock(self)) {
+        if let Some(source) = source {
             self.raise_modifier(BuffEvent::BeforeTargetApplyModifier, source, modifier);
         }
         let mode = Arc::clone(&self.mode);
@@ -214,7 +215,7 @@ impl BattleController {
     pub(super) fn is_unhurtable(&self, id: InstanceId, modifier: &Modifier) -> bool {
         let unit = self.unit(id);
         // IsStillTargetFreeWithImmuneFlag 27B5530.
-        let hidden = || !self.located(id) || unit.disappeared || unit.is_target_free_awake();
+        let hidden = || !unit.located || unit.disappeared || unit.is_target_free_awake();
         let hurts = modifier.has(Modifier::DAMAGE_CAN_HURT_SLEEPING_ENTITY);
         unit.invincible() && (!hurts || hidden())
     }
@@ -382,21 +383,13 @@ impl BattleController {
         };
         self.emit_modifier(unit, owner, modifier);
         if let Some(event) = all {
-            let given = Layer {
-                modifier: modifier.clone(),
-                ..Layer::default()
-            };
-            self.emit(event, owner, given);
+            self.emit(event, owner, Arg::Modifier(modifier.clone()));
         }
     }
 
     /// The pool of `owner` hears of `event` with a copy of the `modifier`.
     fn emit_modifier(&mut self, event: UnitEvent, owner: InstanceId, modifier: &Modifier) {
-        let given = Layer {
-            modifier: modifier.clone(),
-            ..Layer::default()
-        };
-        self.emit(event, owner, given);
+        self.emit(event, owner, Arg::Modifier(modifier.clone()));
     }
 
     /// Nothing for a unit that is not alive, unless `force`. An `hp` that leaves nothing is an attempt, of which its buffs hear first. One that is cancelled changes the HP of
@@ -458,8 +451,8 @@ impl BattleController {
         let least = Fp::from(i32::from(!force && (cancelled || undying || owes)));
         let max = unit.max_hp();
         unit.hp = hp.min(max).max(least);
-        // 27BDA20. It is a comparison of the ratio, for every write.
-        if (unit.hp / max).near(one) {
+        // 27BDA20. It is a comparison of the hpRatio 27B2FE4, for every write.
+        if (unit.hp / max).min(one).near(one) {
             self.raise(BuffEvent::OwnerHpFull, id, Layer::default());
         }
         let unit = self.unit(id);

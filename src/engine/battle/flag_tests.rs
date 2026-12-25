@@ -6,10 +6,13 @@ use super::buff_service_tests::alone;
 use super::buff_tests::{crowd, flagged, run_for};
 use super::event_tests::{costs, heard, pays};
 use super::lifecycle::Reason;
+use super::modifier_tests::brought;
 use super::node_tests::{act, run};
 use super::side_tests::advance_until;
 use super::talent_tests::neighbours;
-use crate::engine::{BuffEvent, EnemyState, FIXED_DELTA_TIME_FP, Flag, Fp, InstanceId, UnitEvent};
+use crate::engine::{
+    Arg, BuffEvent, EnemyState, FIXED_DELTA_TIME_FP, Flag, Fp, InstanceId, UnitEvent,
+};
 use crate::entity::{AbilityBuff, Attribute, Character, FLAGS, Flags, Masks, Provider};
 use serde_json::json;
 use std::sync::Arc;
@@ -140,6 +143,20 @@ fn each_flag_of_a_buff_is_heard_by_itself() {
     assert_eq!(start, expected);
     let end = costs(&mut b, |b| _ = b.end_buff(croissant, uid));
     assert_eq!(end, expected);
+}
+
+/// 27C3E00: the pool of the unit is told which flag it is, also as a buff goes and another one still gives it.
+#[test]
+fn the_unit_is_told_which_flag_has_changed() {
+    let (mut b, _, rangers) = neighbours();
+    let own = [Flag::BlockFree, Flag::Disarmed];
+    b.put(rangers, None, gives("other", &own[1..]));
+    let all = brought(&mut b, rangers, &[UnitEvent::AbnormalFlagDirty]);
+    let uid = b.put(rangers, None, gives("own", &own));
+    assert!(b.end_buff(rangers, uid));
+    assert!(b.unit(rangers).has(Flag::Disarmed));
+    let twice = [own, own].concat().into_iter().map(Arg::Flag);
+    assert_eq!(*all.lock().unwrap(), twice.collect::<Vec<_>>());
 }
 
 /// 2B97918, 2B97CEC and 2B97D10: UNBALANCE is a modifier with BLOCK_FREE like any other, whose end is heard
@@ -463,7 +480,9 @@ fn a_slow_unit_is_stunned_for_longer() {
     assert_eq!(updates(&b, rangers, own.clone()), 10);
     own.edit().resistable = None;
     let slowing = own.data.template.clone().unwrap();
-    Arc::make_mut(&mut b.running_game().run).stage.slowing = slowing;
+    let stage = &mut Arc::make_mut(&mut b.running_game().run).stage;
+    // `slowDownTemplateKey` of the table.
+    assert_eq!(std::mem::replace(&mut stage.slowing, slowing), "slow_down");
     assert_eq!(updates(&b, rangers, own), 10);
 }
 

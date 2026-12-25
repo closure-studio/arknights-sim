@@ -2,13 +2,13 @@
 use super::buff_service_tests::alone;
 use super::buff_tests::{buff, flagged, run_for};
 use super::lifecycle::Reason;
-use super::modifier_tests::{Log, does};
+use super::modifier_tests::{Log, brought, does};
 use super::node_tests::{Act, act, consume, learn, refused, run, run_refused, with};
 use super::talent_tests::{edited_neighbours, neighbours, passive};
 use super::*;
 use crate::engine::context::AttackInfo;
 use crate::engine::{
-    Attribute, BuffId, CancelReason, Flag, Listener, Modifier, ObjectPtr, Operation,
+    Arg, Attribute, BuffId, CancelReason, Flag, Listener, Modifier, ObjectPtr, Operation,
 };
 use crate::engine::{FIXED_DELTA_TIME_FP, UnitEvent};
 use crate::entity::{BattleSide, BuffData, DamageType, ELEMENTS, Element, ElementBreak, LifeType};
@@ -178,13 +178,34 @@ fn a_unit_that_leaves_recovers_no_longer() {
     assert!(hurt(&mut b, Some(source), id, 1000, false).0);
     let log = Log::default();
     hears(&mut b, "T", id, &BREAK, &log);
+    b.tick_break(id, Fp::from(3));
+    assert_eq!(log.take(), "");
+    let times = |b: &BattleController| [b.unit(id).ep.elapsed, b.unit(id).ep.total];
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let own = Arc::clone(&seen);
+    let finishes: Listener = Arc::new(move |b, (_, given)| {
+        own.lock()
+            .unwrap()
+            .push((given, [b.unit(id).ep.elapsed, b.unit(id).ep.total]));
+    });
+    b.unit_mut(id)
+        .events
+        .listen(UnitEvent::EpBreakFinish, false, &finishes);
     b.finish_me(id, Reason::HpZero);
     assert_eq!(log.take(), "eTfinish");
+    // 27C6DC0-E24: its times go after that.
+    let passed = [3, 8].map(Fp::from);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [(Arg::Element(Element::Water), passed)]
+    );
+    assert_eq!(times(&b), [Fp::from(0); 2]);
     let unit = b.unit(id);
     assert!(!unit.ep.recovering && !unit.has(Flag::ElementFreeAll));
     // SetEpInternal asks whether it is alive, unless it is forced (27BE0FC).
     b.set_ep(id, Element::Fire, Fp::from(7), false);
-    assert_eq!(b.unit(id).ep.left(Element::Fire), Fp::from(0));
+    // 3 of the 8 seconds have passed.
+    assert_eq!(b.unit(id).ep.left(Element::Fire), Fp::from(375));
     b.set_ep(id, Element::Fire, Fp::from(7), true);
     assert_eq!(b.unit(id).ep.left(Element::Fire), Fp::from(7));
 }
@@ -209,6 +230,24 @@ fn the_buffs_of_a_break_pass_with_the_recovery() {
         b.unit(id).ep.left(Element::Dark),
         Fp::from(1000) * (Fp::from(2) / Fp::from(10))
     );
+}
+
+/// 27C7974: which element breaks is known before anyone hears of it.
+#[test]
+fn a_break_names_its_element_from_the_first_event_on() {
+    let (mut b, id, source) = neighbours();
+    water(&mut b, [0., 8.]);
+    let first = Arc::new(Mutex::new(None));
+    let own = Arc::clone(&first);
+    does(&mut b, id, BuffEvent::BeforeEpBreakStart, move |b, _| {
+        *own.lock().unwrap() = b.unit(id).ep.element;
+    });
+    let events = [UnitEvent::EpBreakStart, UnitEvent::EpBreakFinish];
+    let all = brought(&mut b, id, &events);
+    assert!(hurt(&mut b, Some(source), id, 1000, false).0);
+    assert_eq!(*first.lock().unwrap(), Some(Element::Water));
+    let water = || Arg::Element(Element::Water);
+    assert_eq!(*all.lock().unwrap(), [water(), water()]);
 }
 
 /// ReduceEpBreakCooldownDuration 3301098 and 27C7054, 2743F54.
@@ -401,7 +440,7 @@ fn the_elements_recover_and_keep_their_share() {
         let id = b.enemies().next().unwrap().0;
         b.enemy_mut(id).extra_ep = Fp::from(extra);
         let most = b.max_ep(id);
-        b.unit_mut(id).ep.fill(most);
+        b.unit_mut(id).ep.left.fill(most);
         assert_eq!(b.unit(id).ep.left(Element::Fire), Fp::from(1000 + extra));
         b.unit_mut(id).ep.set(Element::Water, Fp::from(500));
         let less = [(Attribute::MaxEp, Operation::Addition, attribute)];

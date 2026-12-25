@@ -37,8 +37,6 @@ impl fmt::Display for Kind {
 pub enum Rule {
     Data(&'static str),
     Scope(&'static str),
-    /// Attributes, flags and immunities.
-    Attributes(&'static str),
     /// Triggers, selectors and ranges.
     Targets(&'static str),
     /// Abilities, their animations and the modes that hold them.
@@ -61,7 +59,6 @@ impl Rule {
         match self {
             Self::Data(text)
             | Self::Scope(text)
-            | Self::Attributes(text)
             | Self::Targets(text)
             | Self::Abilities(text)
             | Self::Projectiles(text)
@@ -321,10 +318,12 @@ impl Log {
 
     /// Reports what a check found in a record, now that `path` names who uses it.
     pub fn broken(&self, file: &Path, path: &str, broken: &[Broken]) -> Reported {
-        self.report_all(broken.iter().map(|(field, rule)| Failure::Refused {
-            file: file.into(),
-            path: format!("{path}{field}"),
-            rule: *rule,
+        self.report_all(broken.iter().map(|(field, rule)| {
+            let (file, path) = (file.into(), format!("{path}{field}"));
+            match *rule {
+                Some(rule) => Failure::Refused { file, path, rule },
+                None => Failure::Unread { file, path },
+            }
         }))
     }
 
@@ -372,8 +371,8 @@ pub(crate) fn every<T>(values: impl Iterator<Item = Result<T>>) -> Result<Vec<T>
 /// Makes the rule of one task out of its text.
 pub(crate) type Topic = fn(&'static str) -> Rule;
 
-/// A field below a stored record, and the rule that it breaks.
-pub(crate) type Broken = (String, Rule);
+/// A field below a stored record, and the rule that it breaks, or none if nobody reads it.
+pub(crate) type Broken = (String, Option<Rule>);
 
 /// The [`Log`] of a check whose user is not known yet: what it finds is below `path` in the record.
 pub(crate) struct Faults<'a> {
@@ -406,6 +405,15 @@ impl Faults<'_> {
     }
 
     pub fn reject(&self, field: &str, rule: Rule) -> Reported {
+        self.add(field, Some(rule))
+    }
+
+    /// Reports a field that nobody has read.
+    pub fn unread(&self, field: &str) -> Reported {
+        self.add(field, None)
+    }
+
+    fn add(&self, field: &str, rule: Option<Rule>) -> Reported {
         let broken = (format!("{}{field}", self.path), rule);
         let mut list = self.list.borrow_mut();
         if !list.contains(&broken) {
@@ -424,7 +432,7 @@ impl Faults<'_> {
     /// Takes over at least one that another check found.
     pub fn reject_all(&self, broken: &[Broken]) -> Reported {
         for (field, rule) in broken {
-            self.reject(field, *rule);
+            self.add(field, *rule);
         }
         Reported(())
     }
@@ -482,6 +490,15 @@ pub(crate) enum Unused {
     Native,
     /// It changes nothing in a battle: presentation, texts, rewards and the way to a stage.
     Battle,
+    /// The exporter has read it, for the bake record.
+    Baked,
+    /// Native reads it in a battle, and here a later task of P5_BATTLE_FRAMEWORK.md will: whoever does so
+    /// deletes the variant. Nothing that exists now would do anything else for its value.
+    P6,
+    T7,
+    T9,
+    T11,
+    T12,
 }
 
 /// The fields of one raw object, whichever kind of file has it: a prefab has the numbers of its enums and
@@ -791,6 +808,12 @@ impl<'a> Object<'a> {
         self.field
             .log
             .refuse(self.field.file, self.path(name), rule)
+    }
+
+    /// Reports what a check found in the record that the member `name` names.
+    pub fn broken(&self, name: &str, broken: &[Broken]) -> Reported {
+        let Field { log, file, .. } = self.field;
+        log.broken(file, &self.path(name), broken)
     }
 
     /// Reports what `check` finds below this object.

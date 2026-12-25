@@ -1,7 +1,7 @@
 use super::{BattleController, HALF_FIXED_DELTA_TIME_FP};
 use crate::engine::context::{AbilityRef, Layer};
 use crate::engine::{
-    BattleEvent, BuffEvent, EnemyState, Fp, InstanceId, ObjectPtr, Routine, Step,
+    Arg, BattleEvent, BuffEvent, EnemyState, Fp, InstanceId, ObjectPtr, Routine, Step,
     wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
@@ -132,7 +132,7 @@ impl BattleController {
         let (ability, targets) = self.before_attack(id, ability, targets);
         if !self.is_enemy(id) {
             // 2B6A9BC.
-            self.emit(BattleEvent::CharacterAtkOrCbt, id, Layer::default());
+            self.emit(BattleEvent::CharacterAtkOrCbt, id, Arg::Nothing);
         }
         // 276B3CC.
         self.raise(BuffEvent::BeforeAttack, id, Layer::default());
@@ -348,8 +348,9 @@ impl BattleController {
         self.do_cast(id, ability, (selector, input), (duration, instant));
         true
     }
-    /// AbilityStandard._DoCast 26961C4. It runs even if the cast has ended as it started (268DEEC), and
-    /// then finds whom it was cast on gone.
+    /// AbilityStandard._DoCast 26961C4, a coroutine of the unit. One that is recycled is inactive, and then it
+    /// does not start (26FB5C8), whatever state its machine still leaves for another. It runs even if the cast
+    /// has ended as it started (268DEEC), and then finds whom it was cast on gone.
     fn do_cast(
         &mut self,
         id: InstanceId,
@@ -357,6 +358,9 @@ impl BattleController {
         (selector, input): (Option<Selector>, Option<ObjectPtr>),
         (duration, instant): (Fp, bool),
     ) {
+        if self.instance_uid(id) == 0 {
+            return;
+        }
         let a = &mut self.unit_mut(id).abilities[ability.0];
         // BuffAfterAffecting.OnEvent hears of the start of the cast (31189C4).
         a.pending = !a.after.is_empty();
@@ -618,6 +622,8 @@ impl BattleController {
     }
     /// Unit.SwitchMode 2BC7690 without `force`, `isInit` and `restartFSM`, for an executable mode.
     pub(crate) fn change_mode(&mut self, id: InstanceId, mode: usize) {
+        let unit = self.unit(id);
+        let (to, direction) = (unit.face_to, unit.direction);
         // InactiveMode 2BCB9F4, Ability.DoDetach 268A328-50 and 268A40C.
         for ability in self.unit(id).slots().abilities() {
             let a = &self.unit(id).abilities[ability.0];
@@ -631,9 +637,9 @@ impl BattleController {
         self.detach_talents(id, true);
         self.unit_mut(id).attach(mode);
         self.attach_mode_talents(id);
-        // The forced FaceTo of the last direction (2BC78BC).
-        let to = self.unit(id).face_to;
+        // Both by force (2BC78BC-D4).
         self.face_to(id, to, true, false);
+        self.set_direction(id, direction);
     }
     /// CleanupForNextCast (268AEE8, 268E438) stops what this ability still has to do and forgets the cast
     /// and whom it was on. By itself it leaves the clip playing, and it never removes the listener.

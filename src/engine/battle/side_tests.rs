@@ -871,7 +871,14 @@ fn battle_side_is_independent_and_never_inherited() {
     let panel = battle.unit(respawned).attributes.raw;
     assert_eq!(battle.allocate(PlayerSide::SideA, Some(decoy)), decoy);
     let class = battle.unit(respawned).class.clone();
-    let unit = battle.new_unit(decoy, class, panel, BattleSide::Enemy, None);
+    let unit = battle.new_unit(
+        decoy,
+        class,
+        panel,
+        BattleSide::Enemy,
+        None,
+        crate::entity::Kept::default(),
+    );
     assert_eq!(
         (unit.player_side, unit.side),
         (PlayerSide::SideA, BattleSide::Enemy)

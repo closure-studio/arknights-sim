@@ -3,8 +3,8 @@
 use super::node::NodeReader;
 use super::node::buff::{clear_all_buffs, create_buff, finish_buff, finish_derived_buff};
 use super::node::change::{
-    override_range, reset_timers, set_modifier, set_priority, set_resistance, set_time,
-    stack_limit, trigger_buffs,
+    override_range, overwrite_raw, reset_timers, set_modifier, set_priority, set_resistance,
+    set_time, stack_limit, trigger_buffs,
 };
 use super::node::element::{
     element_damage, element_heal, reduce_break, set_max_es, set_max_minus_hp,
@@ -17,7 +17,8 @@ use super::node::flow::{
     always_next, check_blocked, check_mode, if_else, if_not, if_target, verify_target,
 };
 use super::node::modifier::{
-    aoe_damage, atk_scale_up, check_key, consume, damage_scale, evade, heal, is_consumer, modify_sp,
+    aoe_damage, atk_scale_up, block_damage, check_key, consume, damage_scale, evade, heal,
+    is_consumer, modify_sp,
 };
 use super::node::player::{
     add_temp_life_point, modify_character_limit, modify_cost, modify_life_point, modify_max_cost,
@@ -38,6 +39,7 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("AssignBuffBlackboard", assign_board),
     ("AssignBuffCountIntoBlackboard", assign_count),
     ("AtkScaleUp", atk_scale_up),
+    ("BlockDamage", block_damage),
     ("CheckBlocked", check_blocked),
     ("CheckContainsBuff", check_contains),
     ("CheckModifierContainsKey", check_key),
@@ -84,6 +86,7 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("TriggerAbility", trigger_ability),
     ("TriggerBuffsByKeys", trigger_buffs),
     ("UpdateAbnormalResistanceModifier", set_resistance),
+    ("UpdateAttributeRawData", overwrite_raw),
     ("UpdateBuffAttributeModifier", set_modifier),
     ("UpdateBuffPriorityBlackboardValues", set_priority),
     ("UpdateStackBuffMaxStackCnt", stack_limit),

@@ -1,6 +1,7 @@
 use super::buff::{Buffs, Operation};
 use super::flags::{Flags, Masks};
 use crate::engine::Fp;
+use crate::read::Rule;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -19,16 +20,16 @@ pub(crate) struct AttributeRow {
     range: (Option<f32>, Option<f32>),
     /// Why no buff can change it yet: whatever reads it comes with a later task of
     /// P5_BATTLE_FRAMEWORK.md.
-    pub missing: Option<&'static str>,
+    pub missing: Option<Rule>,
 }
 
 /// The rule that data break if they need what comes with this task.
 macro_rules! waits {
-    ($task:literal) => {
-        Some(concat!(
+    ($topic:ident $task:literal) => {
+        Some(Rule::$topic(concat!(
             "require another attribute, as nothing reads this one before ",
             $task
-        ))
+        )))
     };
 }
 
@@ -66,7 +67,7 @@ attributes! {
     /// last enemies go at once until the rest fits. None comes back before the operator next searches.
     /// It does nothing on an enemy.
     5 BlockCnt "block_cnt" "blockCnt" true Some(0.), None, None;
-    6 MoveSpeed "move_speed" "moveSpeed" false Some(0.1), None, waits!("T12");
+    6 MoveSpeed "move_speed" "moveSpeed" false Some(0.1), None, waits!(Enemies "T12");
     /// 100 is the normal speed. A change also rescales what is left of a cooldown.
     7 AttackSpeed "attack_speed" "attackSpeed" false Some(20.), None, None;
     /// Seconds per attack at speed 100. A change also rescales what is left of a cooldown.
@@ -77,8 +78,8 @@ attributes! {
     /// last point.
     14 SpRecovery "sp_recovery_per_sec" "spRecoveryPerSec" false Some(0.), None, None;
     15 RangeForwardExtend "ability_range_forward_extend" "abilityRangeForwardExtend" false
-        None, None, waits!("T7");
-    16 MaxDeployCount "max_deploy_count" "maxDeployCount" true Some(0.), None, waits!("T11");
+        None, None, waits!(Targets "T7");
+    16 MaxDeployCount "max_deploy_count" "maxDeployCount" true Some(0.), None, waits!(Cards "T11");
     17 DefPenetrate "def_penetrate" "defPenetrate" false Some(0.), Some(1.), None;
     18 ResPenetrate "magic_resist_penetrate" "magicResistPenetrate" false
         Some(0.), Some(1.), None;
@@ -87,8 +88,8 @@ attributes! {
         Some(0.), Some(1.), None;
     /// The taunt level, -2 to 2. Whoever chooses by hatred prefers the higher whole level.
     20 TauntLevel "taunt_level" "tauntLevel" true Some(-2.), Some(2.), None;
-    21 RespawnTime "respawn_time" "respawnTime" true Some(0.), None, waits!("T11");
-    22 MaxDeckStackCnt "max_deck_stack_cnt" "maxDeckStackCnt" true Some(0.), None, waits!("T11");
+    21 RespawnTime "respawn_time" "respawnTime" true Some(0.), None, waits!(Cards "T11");
+    22 MaxDeckStackCnt "max_deck_stack_cnt" "maxDeckStackCnt" true Some(0.), None, waits!(Cards "T11");
     /// How much of the force of a push it withstands.
     23 MassLevel "mass_level" "massLevel" true None, None, None;
     /// What it adds to the force of its pushes.
@@ -108,14 +109,14 @@ attributes! {
         Some(0.), Some(100.), None;
     32 EpResistance "ep_resistance" "epResistance" false Some(0.), Some(100.), None;
     33 HitratePhysical "damage_hitrate_physical" "damageHitratePhysical" false
-        Some(0.), Some(1.), waits!("T8");
+        Some(0.), Some(1.), waits!(Abilities "T8");
     34 HitrateMagical "damage_hitrate_magical" "damageHitrateMagical" false
-        Some(0.), Some(1.), waits!("T8");
+        Some(0.), Some(1.), waits!(Abilities "T8");
     /// How fast the unit recovers from the break of an element, and the buffs of that pass.
     35 EpBreakRecoverSpeed "ep_break_recover_speed" "epBreakRecoverSpeed" false
         Some(0.), None, None;
-    36 SlowDown "slow_down" "slowDown" false Some(0.), Some(1.), waits!("T12");
-    37 BlockRadiusScale "block_radius_scale" "blockRadiusScale" false Some(0.), None, waits!("T12");
+    36 SlowDown "slow_down" "slowDown" false Some(0.), Some(1.), waits!(Enemies "T12");
+    37 BlockRadiusScale "block_radius_scale" "blockRadiusScale" false Some(0.), None, waits!(Enemies "T12");
 }
 
 /// The lower and the upper end that a value is kept between.

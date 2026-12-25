@@ -179,7 +179,7 @@ fn the_lowest_share_of_hp_is_healed_first() {
     let (mut b, spot, bubble) = pair();
     let hp = Fp::from;
     // Bubble is still in BORN, which hides it from the other side only (2B25648-50).
-    assert!(!b.character(bubble).located);
+    assert!(!b.unit(bubble).located);
     set_hp(&mut b, spot, hp(2000), 2000);
     set_hp(&mut b, bubble, hp(999), 1000);
     assert_eq!(heal(&b, spot), Some(bubble));

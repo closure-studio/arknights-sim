@@ -95,6 +95,13 @@ impl Animations {
         let (name, plain) = row.plays.as_ref()?;
         Some((&self.clips[name], *plain))
     }
+    /// Whether the state BORN plays Start, once and at speed 1. An operator without a clip would be located as
+    /// it is born (2B5E1E8).
+    pub(super) fn starts(&self) -> bool {
+        let row = self.rows.get("Born").filter(|row| row.unique);
+        let plays = row.and_then(|row| row.plays.as_ref());
+        plays.is_some_and(|(name, plain)| name == "Start" && *plain)
+    }
     /// Whether one readable row answers to `key` and its clip exists without baked events.
     pub(super) fn eventless(&self, key: &str) -> bool {
         let plays = self.plays(key);
@@ -191,13 +198,13 @@ impl Animations {
             let text = |name| -> Result<String> {
                 Ok(row.get(name)?.typed("string")?.string()?.to_owned())
             };
+            let (name, looped, speed) = (text("animName"), row.flag("loop"), row.bits("speed"));
             // No ability can name a row whose key is malformed.
             let Ok(key) = text("animKey") else {
                 continue;
             };
             let plays = || -> Result<_> {
-                let name = text("animName")?;
-                let (looped, speed) = (row.flag("loop")?, f32::from_bits(row.bits("speed")?));
+                let (name, looped, speed) = (name?, looped?, f32::from_bits(speed?));
                 let plain = looped == 0 && speed == 1.;
                 // GetAnimName (26B041C).
                 Ok((if name.is_empty() { key.clone() } else { name }, plain))

@@ -1,6 +1,6 @@
 use super::{BattleController, Fp, Game, HALF_FIXED_DELTA_TIME_FP, PlayerSide, Reason};
 use crate::engine::{InstanceId, PeriodicTicker, PrecisePeriodicTimer};
-use crate::entity::{Attribute, BattleSide, Character, Flags, Panel};
+use crate::entity::{Attribute, BattleSide, Character, Flags, Kept, Panel};
 use crate::stage::{
     GridPosition, Member, Run,
     squad::{Command, Request},
@@ -30,8 +30,8 @@ struct Card {
     state: State,
     finishes: u32,
     period: Fp,
-    /// The HP that each pooled object of it has kept, as [`Game::pooled`].
-    pooled: Vec<Fp>,
+    /// As [`Game::pooled`].
+    pooled: Vec<Kept>,
 }
 
 #[derive(Clone)]
@@ -124,7 +124,7 @@ impl BattleController {
     }
 
     /// Loading makes the operator of each card as a dummy and recycles it (N1, uids 1-2n before F0), so the
-    /// first deployment finds the HP of that one until it has its own. This does it with a copy of the
+    /// first deployment finds what that one has [`Kept`]. This does it with a copy of the
     /// battle, whose counters begin after all that.
     pub(super) fn preload_cards(&mut self) {
         let run = Arc::clone(&self.running_game().run);
@@ -134,13 +134,13 @@ impl BattleController {
             let id = loading.allocate(PlayerSide::Default, None);
             let tile = GridPosition { row: 0, col: 0 };
             loading.init_character(id, i, op.panel, (tile, 0, true), true);
-            let hp = loading.unit(id).hp;
-            self.pool_character(i, hp);
+            let kept = loading.unit(id).kept();
+            self.pool_character(i, kept);
         }
     }
 
-    pub(crate) fn pool_character(&mut self, card: usize, hp: Fp) {
-        self.running_game().player.cards[card].pooled.push(hp);
+    pub(crate) fn pool_character(&mut self, card: usize, kept: Kept) {
+        self.running_game().player.cards[card].pooled.push(kept);
     }
 
     pub(super) fn prepare_cards(&mut self) {
@@ -310,7 +310,10 @@ impl BattleController {
             direction: c.unit.direction,
         });
         self.modify_cost(Some(id), -cost);
-        self.set_card(i, State::Using(id));
+        // One that is gone already leaves the card as it was (2787C04).
+        if self.alive_or_dying(id) {
+            self.set_card(i, State::Using(id));
+        }
         true
     }
 
@@ -330,10 +333,10 @@ impl BattleController {
         let run = Arc::clone(&game.run);
         let op = &run.squad[i];
         let card = &mut game.player.cards[i];
-        let (again, pooled) = (card.finishes > 0, card.pooled.pop());
+        let (again, kept) = (card.finishes > 0, card.pooled.pop().unwrap_or_default());
         let combat = Some(op.combat.clone());
-        let mut unit = self.new_unit(id, Arc::clone(&op.class), panel, BattleSide::Ally, combat);
-        unit.hp = pooled.unwrap_or(unit.hp);
+        let class = Arc::clone(&op.class);
+        let mut unit = self.new_unit(id, class, panel, BattleSide::Ally, combat, kept);
         unit.attributes.flags = Flags::new(&op.immunities);
         unit.direction = direction;
         unit.passives = op.commons.clone();
@@ -347,8 +350,7 @@ impl BattleController {
             built_at: now,
             built_hatred: Character::built_hatred(count, now),
             tile,
-            born_remaining: op.born,
-            located: false,
+            born_remaining: Fp::from(0),
             escape: Fp::from(0),
             blocked: Vec::new(),
             granted: Vec::new(),
@@ -382,9 +384,13 @@ impl BattleController {
         character.built_hatred = Character::built_hatred(count, character.built_at);
     }
 
+    /// Card.OnRecycle 278F09C. That of an operator which goes while it is built is not in use yet.
     pub(crate) fn return_card(&mut self, i: usize) {
-        let period = self.running_game().player.cards[i].period;
-        self.set_card(i, State::Respawning(period));
-        self.running_game().player.cards[i].finishes += 1;
+        let card = &self.running_game().player.cards[i];
+        if let State::Using(_) = card.state {
+            let period = card.period;
+            self.set_card(i, State::Respawning(period));
+            self.running_game().player.cards[i].finishes += 1;
+        }
     }
 }

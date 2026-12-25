@@ -557,7 +557,7 @@ fn an_attack_that_finds_its_mode_gone_does_nothing() {
     assert!(b.unit(id).hp == Fp::from(500));
 }
 
-/// `_canSwitchDuringBorn` is 1 (2A63114-4C) and the exit of BORN locates (2B71248): static evidence
+/// `_canSwitchDuringBorn` is 1 (2A63114-4C) and the exit of BORN locates too (2B71248): static evidence
 /// only, no exported skill starts full.
 #[test]
 fn an_operator_casts_in_the_frame_of_its_deployment() {
@@ -567,7 +567,7 @@ fn an_operator_casts_in_the_frame_of_its_deployment() {
     });
     let id = only(&b);
     let uid = b.instance_uid(id);
-    assert!(b.character(id).located);
+    assert!(b.unit(id).located);
     run_to(&mut b, 3);
     let expected = [
         format!("1 5 char_state {uid} 7 4"),

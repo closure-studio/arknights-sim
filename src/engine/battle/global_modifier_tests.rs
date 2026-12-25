@@ -5,7 +5,7 @@ use super::side_tests::advance_until;
 use super::skill_tests::{alone, only, run_to};
 use super::talent_tests::neighbours;
 use super::*;
-use crate::engine::{CancelReason, Listener, Modifier, ObjectPtr, TargetType, UnitEvent};
+use crate::engine::{Arg, CancelReason, Listener, Modifier, ObjectPtr, TargetType, UnitEvent};
 use serde_json::{Value, json};
 
 /// What a test does as the mode or one of the units hears of a modifier, by the name of the step.
@@ -69,8 +69,10 @@ fn told(edit: Edit, ends: bool) -> (BattleController, [InstanceId; 2], Log) {
         .listen(BattleEvent::AppliedModifier, false, &applied);
     let changed = log.clone();
     let changed: Listener = Arc::new(move |_, (_, given)| {
-        let change = given.modifier.final_delta().as_int();
-        changed.say(format!("life{change}"));
+        let Arg::Modifier(own) = given else {
+            panic!("a modifier");
+        };
+        changed.say(format!("life{}", own.final_delta().as_int()));
     });
     b.events
         .listen(BattleEvent::LifePointChanged, false, &changed);
@@ -431,6 +433,19 @@ fn a_loss_of_life_points_takes_the_temporary_ones_first() {
     }
 }
 
+/// 26ED968 and its like: the sums of whole numbers wrap, so too many life points are none. The highest number
+/// stayed before.
+#[test]
+fn too_many_life_points_are_lost() {
+    let (mut b, ..) = told(|_, _, _, _| {}, true);
+    b.running_game().player.life_point = 1;
+    for left in [(1 << 30) + 1, 0] {
+        assert!(b.modify_life_point(None, 1 << 30));
+        assert_eq!(b.game().unwrap().life_point(), left);
+    }
+    assert_eq!(b.game().unwrap().result(), Some(GameResult::Lose));
+}
+
 /// 26CDD04-DAC, 2D92FF8: the mode hears at once that nothing is left, before anyone hears of the change, and the
 /// rest still comes. If it does not end the battle, it hears so again.
 #[test]
@@ -458,7 +473,9 @@ fn an_enemy_that_leaves_through_the_exit_takes_life_points() {
     for event in [UnitEvent::OutputModifier, UnitEvent::AppliedModifier] {
         let log = log.clone();
         let hears: Listener = Arc::new(move |_, (_, given)| {
-            let own = &given.modifier;
+            let Arg::Modifier(own) = given else {
+                panic!("a modifier");
+            };
             assert_eq!(own.target_type(), TargetType::LifePoint);
             log.say(format!("E{}", own.real_delta.as_int()));
         });

@@ -5,7 +5,7 @@ use super::event_tests::{costs, pays};
 use super::flag_tests::{gives, masked};
 use super::lifecycle::Reason;
 use super::modifier::HpSwitches;
-use super::modifier_tests::{Log, does, doing};
+use super::modifier_tests::{Log, brought, does, doing};
 use super::node_tests::{Act, act, learn, refused, run, run_as, with};
 use super::push_tests::hound;
 use super::side_tests::{advance_until, start};
@@ -15,11 +15,12 @@ use crate::engine::action::ALL;
 use crate::engine::context::{AttackInfo, Snapshot};
 use crate::engine::modifier::{CancelReason, Modifier};
 use crate::engine::{
-    BattleEvent, BuffEvent, EnemyState, FIXED_DELTA_TIME_FP, Flag, Fp, InstanceId, Listener,
-    ObjectPtr, Operation, PeriodicTimer, UnitEvent,
+    Arg, BattleEvent, BuffEvent, EnemyState, FIXED_DELTA_TIME_FP, Flag, Fp, InstanceId, Listener,
+    ObjectPtr, Operation, PeriodicTimer, UnitClass, UnitEvent,
 };
 use crate::entity::Attribute::{MaxHp, RespawnTime};
-use crate::entity::{AbilityId, BattleSide, Character, DamageType, Masks, Trigger};
+use crate::entity::{AbilityId, BattleSide, Character, DamageType, Element, Masks, Trigger};
+use crate::parts::unit::enemy::EnemyClass;
 use crate::stage::squad::Request;
 use crate::stage::{ActiveTalent, SpConfig, SpSource};
 use crate::trace::Event;
@@ -384,7 +385,97 @@ fn the_pool_keeps_the_hp_of_an_enemy() {
     let left = b.unit(id).hp;
     b.reach_exit(id, true);
     advance_until(&mut b, |b| !pooled(b).is_empty());
-    assert_eq!((pooled(&b), b.instance_uid(id)), (vec![left], 0));
+    let hp = pooled(&b).iter().map(|kept| kept.hp).collect::<Vec<_>>();
+    assert_eq!((hp, b.instance_uid(id)), (vec![left], 0));
+}
+
+/// Neither 27BF880 nor 27BCA6C writes m_direction, so an enemy that comes from the pool looks where the last
+/// one did until 2B87558 turns it, and nobody hears of a turn to where it looks already (27B06E0).
+#[test]
+fn an_enemy_from_the_pool_looks_where_the_last_one_did() {
+    let mut b = start(load("main_00-01", &[]));
+    let log = Log::default();
+    let own = log.clone();
+    let hears: Listener = Arc::new(move |b, (id, _)| {
+        let id = id.unwrap();
+        own.say(format!("35:{}", b.unit(id).direction));
+        let own = own.clone();
+        does(b, id, BuffEvent::DirectionChanged, move |b, _| {
+            own.say(format!("66:{}", b.unit(id).direction));
+        });
+    });
+    b.events.listen(BattleEvent::UnitPostBorn, false, &hears);
+    let next = |b: &mut BattleController| {
+        advance_until(b, |b| b.enemies().next().is_some());
+        let (id, enemy) = b.enemies().next().unwrap();
+        (id, enemy.template())
+    };
+    let (first, template) = next(&mut b);
+    assert_eq!(log.take(), "35:0 66:3");
+    b.finish_me(first, Reason::Other);
+    assert_eq!(next(&mut b).1, template);
+    assert_eq!(log.take(), "35:3");
+}
+
+/// A class that says what there is of an element as its talents would attach, and what it has as the class is
+/// asked for the most of it.
+#[derive(Debug)]
+struct Asked(Log);
+
+impl UnitClass for Asked {
+    fn base(&self) -> Option<&dyn UnitClass> {
+        Some(&EnemyClass)
+    }
+    fn init_unit(&self, b: &mut BattleController, id: InstanceId, _: bool) {
+        self.0
+            .say(b.unit(id).ep.left(Element::Fire).as_int().to_string());
+    }
+    fn max_ep(&self, b: &BattleController, id: InstanceId) -> Fp {
+        let unit = b.unit(id);
+        if !unit.machine.is_running() {
+            self.0.say(format!("{}:{}", unit.hp.as_int(), unit.inited));
+        }
+        Fp::from(100)
+    }
+}
+
+/// 273BCA0-CCC and 27BD0B8-194: a new unit has nothing of any element until it is initialized, and then the
+/// class is asked for each one, after the first HP.
+#[test]
+fn a_unit_gets_each_of_its_elements_after_its_hp() {
+    let log = Log::default();
+    let mut run = load("main_00-01", &[]);
+    for enemy in &mut run.enemies {
+        enemy.class = Arc::new(Asked(log.clone()));
+        enemy.panel.set(MaxHp, Fp::from(7));
+    }
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    assert_eq!(log.take(), "0 7:true 7:true 7:true 7:true 7:true");
+    let (_, enemy) = b.enemies().next().unwrap();
+    assert_eq!(enemy.unit.ep.left(Element::Fire), Fp::from(100));
+}
+
+/// 27C09C0 and 27BF9A4: a unit that is recycled has no buff any more, also none that came after its end, but
+/// whoever listens to it still hears it.
+#[test]
+fn a_recycled_unit_has_no_buffs_but_still_tells() {
+    let (mut b, _, rangers) = neighbours();
+    let log = Log::default();
+    does(&mut b, rangers, BuffEvent::OwnerFinish, |b, snapshot| {
+        let id = snapshot.buff.unwrap().target;
+        b.put(id, None, pays("late", &[]));
+    });
+    let ends: Listener = Arc::new(move |b, _| b.finish_me(rangers, Reason::Withdraw));
+    let own = log.clone();
+    let hears: Listener = Arc::new(move |b, _| own.say(b.instance_uid(rangers).to_string()));
+    let events = &mut b.unit_mut(rangers).events;
+    events.listen(UnitEvent::BuffTrigger, false, &ends);
+    events.listen(UnitEvent::BuffTrigger, false, &hears);
+    b.emit(UnitEvent::BuffTrigger, rangers, Arg::Nothing);
+    assert_eq!(log.take(), "0");
+    let mapped = b.unit(rangers).buffs.listed().count();
+    assert_eq!(mapped, 0);
 }
 
 /// 27C3738: what an ability brings can end its owner at once, and then the later ones do not count down.
@@ -418,7 +509,7 @@ fn an_ability_that_ends_its_owner_is_the_last_to_count_down() {
     assert_eq!([false, true].map(counted), [[true, true], [true, false]]);
 }
 
-fn instant_kill() -> Act {
+pub(super) fn instant_kill() -> Act {
     let fields = json!({
         "_targetType": "TARGET",
         "_killSource": false,
@@ -486,6 +577,22 @@ fn each_switch_of_a_kill_has_its_own_end() {
     assert_eq!(waits("_skipReborn"), reborn);
     let rally = because("_withdrawIfRallyPoint", "require false before T11");
     assert_eq!(waits("_withdrawIfRallyPoint"), rally);
+}
+
+/// 27C06F8 and 27C0818: both events of the pool say whether the unit disappears.
+#[test]
+fn the_unit_is_told_whether_it_disappears() {
+    let (mut b, _, rangers) = neighbours();
+    let events = [
+        UnitEvent::BeforeAppearOrDisappear,
+        UnitEvent::AppearOrDisappear,
+    ];
+    let all = brought(&mut b, rangers, &events);
+    for on in [true, true, false] {
+        b.set_disappeared(rangers, on);
+    }
+    let expected = [true, true, false, false].map(Arg::On);
+    assert_eq!(*all.lock().unwrap(), expected);
 }
 
 /// N1, 273BBA8 and 27C0630: 28 and 43 still see the old value and the old state, and the same value again

@@ -3,7 +3,7 @@ use super::BattleController;
 use super::modifier::HpSwitches;
 use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
-use crate::engine::{BuffId, Fp, InstanceId, UnitEvent};
+use crate::engine::{Arg, BuffId, Fp, InstanceId, UnitEvent};
 use crate::entity::{
     Attribute, AttributeModifier, Attributes, Buffs, Flag, Masks, Provider, Range, flags_in,
 };
@@ -74,7 +74,7 @@ impl BattleController {
     /// Entity._OnAbnormalFlagDirty 27C3D4C. The state machine asks for the flag by itself.
     fn flag_changed(&mut self, id: InstanceId, flag: Flag) {
         self.unit_mut(id).attributes.flags.rank(flag);
-        self.emit(UnitEvent::AbnormalFlagDirty, id, Layer::default());
+        self.emit(UnitEvent::AbnormalFlagDirty, id, Arg::Flag(flag));
         self.combo_changed(id);
     }
 
@@ -92,25 +92,32 @@ impl BattleController {
             unit.attributes.mark(attribute);
         }
         for attribute in attributes {
-            self.attribute_changed(own.target, attribute, None);
+            // 2701064.
+            let old = self.unit(own.target).attributes.cached(attribute);
+            self.attribute_changed(own.target, attribute, old, None);
         }
     }
 
     /// Attributes.MarkAttributeDirty 26FCB8C. `by` is the buff that brings the change.
     fn mark_attribute(&mut self, id: InstanceId, attribute: Attribute, by: Option<BuffId>) {
-        self.unit_mut(id).attributes.mark(attribute);
-        self.attribute_changed(id, attribute, by);
+        let attributes = &mut self.unit_mut(id).attributes;
+        attributes.mark(attribute);
+        let old = attributes.cached(attribute);
+        self.attribute_changed(id, attribute, old, by);
     }
 
     pub(crate) fn common_attribute_changed(
         &mut self,
         id: InstanceId,
         attribute: Attribute,
+        old: Fp,
         by: Option<BuffId>,
     ) {
         match attribute {
             Attribute::MaxHp => {
-                let hp = self.unit(id).rescaled_hp();
+                // 27C3B28-78.
+                let unit = self.unit(id);
+                let hp = unit.hp / old * unit.max_hp();
                 // The row of a buff that has just come follows that of the HP, but comes before a death, as
                 // the row of its end needs it.
                 self.set_hp(id, hp, HpSwitches::default(), &mut |battle, before| {
@@ -122,7 +129,6 @@ impl BattleController {
             }
             Attribute::MaxEp => {
                 // The old one is without what the level of an enemy adds (27C3978).
-                let old = self.unit(id).attributes.cached(attribute);
                 let new = self.max_ep(id);
                 self.unit_mut(id).ep.rescale(old, new);
             }
@@ -159,6 +165,22 @@ impl BattleController {
         }
         let range = range.unwrap_or_default();
         self.unit_mut(id).attributes.set_range(own, range);
+        self.mark_attribute(id, own, None);
+        if refresh {
+            self.unit(id).get(own);
+        }
+    }
+
+    /// Attributes.OverwriteRawData 26FCA94, whatever the raw value was before. To `refresh` is to read the
+    /// value.
+    pub(crate) fn overwrite_raw(
+        &mut self,
+        id: InstanceId,
+        own: Attribute,
+        value: Fp,
+        refresh: bool,
+    ) {
+        self.unit_mut(id).attributes.raw.set(own, value);
         self.mark_attribute(id, own, None);
         if refresh {
             self.unit(id).get(own);

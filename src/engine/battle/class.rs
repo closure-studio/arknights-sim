@@ -94,13 +94,15 @@ steps! {
         set_hp(hp: Fp, switches: HpSwitches, written: Written<'_>) = BattleController::common_set_hp;
         /// SetSpInternal 27BDC7C.
         set_sp(sp: Fp) = BattleController::common_set_sp;
-        /// OnAttributeDirty 27C383C, though `attribute` can still have the same value. `by` is the buff that
-        /// brings the change.
-        attribute_changed(attribute: Attribute, by: Option<BuffId>) = BattleController::common_attribute_changed;
+        /// OnAttributeDirty 27C383C, though `attribute` can still have the same value. `old` is the one that was
+        /// read last before that, and `by` the buff that brings the change.
+        attribute_changed(attribute: Attribute, old: Fp, by: Option<BuffId>) = BattleController::common_attribute_changed;
         /// OnInit 27C0854, of a `dummy` too.
         init_unit(dummy: bool) = |_: &mut BattleController, _, _| ();
         /// OnBorn 2BCF9F0.
         bear_unit() = BattleController::common_born;
+        /// OnLocate 27BFF04: from now on others find it.
+        locate_unit() = BattleController::common_locate;
         /// OnTick 27C3530.
         tick_unit(dt: Fp) = BattleController::common_tick;
         /// The current state, which has just been entered from `last` (slot 116).

@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::context::Layer;
+use super::modifier::Modifier;
 use super::tween::Callback;
-use super::{BattleController, InstanceId};
+use super::{BattleController, BuffId, InstanceId};
+use crate::entity::{Element, Flag};
 
 /// Entity.Event (cs 490743): what the pool of one unit tells of, as far as something raises it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -57,9 +58,23 @@ pub(crate) enum BattleEvent {
     RallypointlikeSwitch,
 }
 
+/// What an event brings beside its unit.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Arg {
+    Nothing,
+    Modifier(Modifier),
+    Buff(BuffId),
+    /// Which one has changed (27C3E00).
+    Flag(Flag),
+    /// The one that breaks (27C6B6C, 27C6BD0).
+    Element(Element),
+    /// What begins or ends (27C06F8, 27C0818).
+    On(bool),
+}
+
 /// The `object arg` of an emission: the unit of the event, unless that belongs to none, and a copy of what it
 /// brings. Nothing that a listener does to it goes back (27C0F24-94).
-pub(crate) type Told = (Option<InstanceId>, Layer);
+pub(crate) type Told = (Option<InstanceId>, Arg);
 /// Who hears of an event. The same [`Arc`] is the same one, as an equal delegate is.
 pub(crate) type Listener = Callback<Told>;
 
@@ -164,11 +179,6 @@ impl<E: Ord> EventPool<E> {
             set.set(listener, false);
         }
     }
-
-    /// EventPoolBase.Reset 9A2CDE0: no one hears of anything any more, and every emission is over.
-    pub fn reset(&mut self) {
-        *self = Self::default();
-    }
 }
 
 /// The events of one kind of pool.
@@ -202,7 +212,7 @@ impl BattleController {
         &mut self,
         event: E,
         unit: impl Into<Option<InstanceId>>,
-        given: Layer,
+        given: Arg,
     ) {
         let unit = unit.into();
         for once in [false, true] {
@@ -282,7 +292,7 @@ mod tests {
     }
 
     fn born(battle: &mut BattleController, unit: InstanceId, log: &Log) -> Vec<&'static str> {
-        battle.emit(UnitBorn, unit, Layer::default());
+        battle.emit(UnitBorn, unit, Arg::Nothing);
         log.take()
     }
 
@@ -326,7 +336,7 @@ mod tests {
                     b.events.forget(UnitBorn, &leaves);
                     b.events.listen(UnitBorn, false, &comes);
                     // The emission within finds and leaves the same listeners.
-                    b.emit(UnitBorn, unit, Layer::default());
+                    b.emit(UnitBorn, unit, Arg::Nothing);
                 }
             })
         };
@@ -365,7 +375,7 @@ mod tests {
         let again = Arc::new(Mutex::new(true));
         let first = log.listener("first", move |b| {
             if std::mem::take(&mut *again.lock().unwrap()) {
-                b.emit(UnitBorn, unit, Layer::default());
+                b.emit(UnitBorn, unit, Arg::Nothing);
             }
         });
         let second = log.listener("second", |_| {});
@@ -373,26 +383,6 @@ mod tests {
         b.events.listen(UnitBorn, true, &second);
         assert_eq!(born(&mut b, unit, &log), ["first", "first", "second"]);
         assert!(born(&mut b, unit, &log).is_empty());
-    }
-
-    #[test]
-    fn a_reset_ends_the_emission() {
-        let (mut b, unit, log) = battle();
-        let next = log.listener("next", |_| {});
-        let resets = {
-            let next = Arc::clone(&next);
-            log.listener("resets", move |b| {
-                b.events.reset();
-                b.events.listen(UnitBorn, false, &next);
-            })
-        };
-        b.events.listen(UnitBorn, false, &resets);
-        b.events.listen(UnitBorn, false, &next);
-        b.events.listen(UnitFinish, false, &next);
-        assert_eq!(born(&mut b, unit, &log), ["resets"]);
-        assert_eq!(born(&mut b, unit, &log), ["next"]);
-        b.emit(UnitFinish, unit, Layer::default());
-        assert!(log.take().is_empty());
     }
 
     /// A clone that a listener makes is in no emission: who has come or gone has done so there.
@@ -412,7 +402,7 @@ mod tests {
             })
         };
         b.events.listen(UnitBorn, false, &clones);
-        let run = std::panic::AssertUnwindSafe(|| b.emit(UnitBorn, unit, Layer::default()));
+        let run = std::panic::AssertUnwindSafe(|| b.emit(UnitBorn, unit, Arg::Nothing));
         assert!(std::panic::catch_unwind(run).is_err());
         assert_eq!(log.take(), ["clones"]);
         let mut clone = copy.lock().unwrap().take().unwrap();

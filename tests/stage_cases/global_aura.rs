@@ -50,7 +50,8 @@ static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
             cut[SKILLS][skill] = skills[skill].clone();
         }
     }
-    cut[CHARS][RANG]["groupId"] = json!("abyssal");
+    // That of the row itself nobody reads (2BD9188-B8).
+    cut[CHARS][RANG]["mainPower"]["groupId"] = json!("abyssal");
     cut[CHARS][SPOT]["subPower"] =
         json!([{"nationId": null, "groupId": null, "teamId": "abyssal"}]);
     let (modules, levels) = (table(MODULES), table(MODULE_LEVELS));
@@ -362,7 +363,7 @@ fn a_global_aura_leaves_the_entries_of_the_aura_of_its_operator_alone() {
 fn a_shot_a_strike_and_a_skill_of_another_operator_are_scaled_after_the_defence() {
     let mut cut = FIXTURE.clone();
     tough(&mut cut);
-    cut[CHARS][CROISSANT]["nationId"] = json!("abyssal");
+    cut[CHARS][CROISSANT]["mainPower"]["nationId"] = json!("abyssal");
     for level in cut[SKILLS]["skchr_moeshd_2"]["levels"]
         .as_array_mut()
         .unwrap()
@@ -407,7 +408,7 @@ fn two_auras_act_once_by_the_higher_scale() {
     borrow_part(&mut input.squad[2]);
     let (mut cut, _export, prefabs) = borrowed(1.05);
     tough(&mut cut);
-    cut[CHARS][CROISSANT]["nationId"] = json!("abyssal");
+    cut[CHARS][CROISSANT]["mainPower"]["nationId"] = json!("abyssal");
     then(&mut input, 1, &[(700, 1)]);
     let mut b = start(&cut, &input, &prefabs);
     replay::advance_to(&mut b, 1500);
@@ -433,7 +434,7 @@ fn two_auras_act_once_by_the_higher_scale() {
     }
 
     let (mut cut, _export, prefabs) = borrowed(1.03);
-    cut[CHARS][CROISSANT]["nationId"] = json!("abyssal");
+    cut[CHARS][CROISSANT]["mainPower"]["nationId"] = json!("abyssal");
     tough(&mut cut);
     let mut b = start(&cut, &input, &prefabs);
     replay::advance_to(&mut b, 1500);

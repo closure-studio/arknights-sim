@@ -134,7 +134,7 @@ pub(super) fn is_range(class: &str) -> bool {
 }
 
 impl<'a> Slot<'a, '_> {
-    fn declares(&self, name: &str) -> bool {
+    pub(super) fn declares(&self, name: &str) -> bool {
         self.node[3]
             .as_array()
             .is_some_and(|fields| fields.iter().any(|f| f[1] == name))
@@ -242,7 +242,7 @@ impl Ability {
 }
 
 /// Exactly the 89 Ability subclasses in schema.json serialize `_metadata`.
-fn is_ability(c: &Component<'_>) -> bool {
+pub(super) fn is_ability(c: &Component<'_>) -> bool {
     c.data.declares("_metadata")
 }
 

@@ -108,6 +108,8 @@ pub(crate) struct BuffState {
     row: Option<Event>,
     /// Buff+280: the events whose nodes it runs just now, each within the one before it.
     running: Call<Vec<BuffEvent>>,
+    /// m_isBuffBeforeFinishInvoking: a MarkFinish has begun and not yet marked it.
+    finishing: Call<bool>,
 }
 
 /// Who gives a new buff, what it competes in, and what else of it depends on more than its data.
@@ -180,6 +182,7 @@ impl BuffState {
             stays: false,
             row: None,
             running: Call::default(),
+            finishing: Call::default(),
         }
     }
     /// Buff.isFinished 273E7E4.
@@ -405,10 +408,10 @@ impl Buffs {
         running.push(event);
         Some(lists)
     }
-    /// Whether this one runs its nodes for `event` just now.
-    pub fn runs(&self, uid: u32, event: BuffEvent) -> bool {
-        let runs = |buff: &BuffState| buff.running.0.contains(&event);
-        self.objects.get(&uid).is_some_and(runs)
+    /// Sets m_isBuffBeforeFinishInvoking until [`Self::mark`]. Returns whether it was not set.
+    pub fn begin_finish(&mut self, uid: u32) -> bool {
+        let buff = self.objects.get_mut(&uid);
+        buff.is_some_and(|buff| !std::mem::replace(&mut buff.finishing.0, true))
     }
     pub fn lists(&self, uid: u32) -> Option<&Lists> {
         Some(&self.objects.get(&uid)?.lists)
@@ -659,7 +662,7 @@ impl Buffs {
     /// 2741AAC.
     pub fn mark(&mut self, uid: u32) {
         if let Some(buff) = self.objects.get_mut(&uid) {
-            buff.finished = true;
+            (buff.finished, buff.finishing.0) = (true, false);
         }
     }
     /// Whether a sweep that began now would find any that has ended, or that is recycled.

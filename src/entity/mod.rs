@@ -35,7 +35,7 @@ pub(crate) use muzzle::Pose;
 pub(crate) use muzzle::{Graphic, Muzzle, Track};
 pub(crate) use node::{BuffTemplate, Lists};
 pub(crate) use skill::{Casting, Skill};
-pub(crate) use unit::{BattleSide, Body, Character, Combat, ModeEntry, Refusal, Unit};
+pub(crate) use unit::{BattleSide, Body, Character, Combat, Kept, ModeEntry, Refusal, Unit};
 mod move_controller;
 
 pub use enemy::{Enemy, EnemyState};

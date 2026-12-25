@@ -1,10 +1,9 @@
 use super::{BattleController, Reason};
 use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
-use crate::engine::{BattleEvent, Buff, Flag, Fp, InstanceId, Listener, ObjectPtr, UnitEvent};
+use crate::engine::{Arg, BattleEvent, Buff, Flag, Fp, InstanceId, Listener, ObjectPtr, UnitEvent};
 use crate::entity::{
-    AbilityBuff, BuffState, BuffTemplate, Buffs, FLAGS, Given, Joined, Limits, Reach, StateMachine,
-    Unit,
+    AbilityBuff, BuffState, BuffTemplate, Buffs, FLAGS, Given, Joined, Limits, Reach, Unit,
 };
 use crate::stage::{Among, Aura, Run};
 use crate::trace::{Event, token};
@@ -78,9 +77,9 @@ impl BattleController {
         let refusal = if token(&buff.key).is_none() {
             Some(("key", "require one word without control characters"))
         } else if let Some(rule) = unread {
-            Some(("modifiers", rule))
+            Some(("modifiers", rule.text()))
         } else if let Some(rule) = unheard {
-            Some(("flags", rule))
+            Some(("flags", rule.text()))
         } else if buff.changes_attack_time() && unit.has_end_animation() {
             let rule = "require no AttackSpeed or BaseAttackTime on a unit with an end animation";
             Some(("modifiers", rule))
@@ -222,16 +221,23 @@ impl BattleController {
     /// Its state machine starts, then Entity.OnBorn (27BFE2C-48), what its common abilities give (2BCFA84),
     /// BattleController.OnUnitBorn 26E6870 and the buffs again (2BCFAC4).
     pub(crate) fn common_born(&mut self, id: InstanceId) {
-        self.unit_mut(id).machine = StateMachine::new(self.first_state(id));
-        self.emit(UnitEvent::Born, id, Layer::default());
+        self.start_state(id, self.first_state(id));
+        self.emit(UnitEvent::Born, id, Arg::Nothing);
         self.raise(BuffEvent::OwnerBorn, id, Layer::default());
         self.register_unit(id);
         for passive in std::mem::take(&mut self.unit_mut(id).passives) {
             self.new_buff(id, Some(id), &passive);
         }
-        self.emit(BattleEvent::UnitBorn, id, Layer::default());
-        self.emit(BattleEvent::UnitPostBorn, id, Layer::default());
+        self.emit(BattleEvent::UnitBorn, id, Arg::Nothing);
+        self.emit(BattleEvent::UnitPostBorn, id, Arg::Nothing);
         self.raise(BuffEvent::OwnerPostBorn, id, Layer::default());
+    }
+
+    /// Once for each allocation. Its abilities hear of it first (T8).
+    pub(crate) fn common_locate(&mut self, id: InstanceId) {
+        if !std::mem::replace(&mut self.unit_mut(id).located, true) {
+            self.emit(UnitEvent::Locate, id, Arg::Nothing);
+        }
     }
 
     /// GlobalAuraAbility.VerityTarget 307F5E4 with a FilterGroupTagTargetValidator 2B4E5F0. For a
@@ -354,7 +360,7 @@ impl BattleController {
     /// buffs that they have given it, and enter it again with the next physics step. No block hears of the
     /// collider (100-p57-k, seq 87661-78).
     pub(crate) fn rejoin_auras(&mut self, id: InstanceId) {
-        self.emit(BattleEvent::RallypointReborn, id, Layer::default());
+        self.emit(BattleEvent::RallypointReborn, id, Arg::Nothing);
         let run = Arc::clone(&self.running_game().run);
         let others = self.units().map(|(id, _)| id);
         let others = others.filter(|&other| other != id && !self.is_enemy(other));
@@ -588,20 +594,19 @@ impl BattleController {
         self.remove_buffs(target, key, None)
     }
 
-    /// Buff.MarkFinish 274199C: its nodes for that come first, and an end that they bring goes through at
-    /// once (2741A34). Then it stops acting, which updates the attributes, and is marked only after that.
-    /// So whatever the update of the HP brings about finds a buff that neither acts nor has ended. Those
-    /// derived from it are marked with it (2741ABC), and then the next one of its group acts, unless
-    /// `updates` is false (2741AC0-D8). Its finish waits for [`Self::finish_buffs`]. Returns whether it
-    /// was not marked yet.
+    /// Buff.MarkFinish 274199C: its nodes for that come first, once, and an end that they or anything until the
+    /// mark brings goes through at once (2741A34-AB0). Then it stops acting, which updates the attributes, and
+    /// is marked only after that. So whatever the update of the HP brings about finds a buff that neither acts
+    /// nor has ended. Those derived from it are marked with it (2741ABC), and then the next one of its group
+    /// acts, unless `updates` is false (2741AC0-D8). Its finish waits for [`Self::finish_buffs`]. Returns
+    /// whether it was not marked yet.
     pub(crate) fn mark_finish(&mut self, own: BuffId, updates: bool) -> bool {
         let BuffId { target, uid } = own;
         if self.unit(target).buffs.is_marked(uid) {
             return false;
         }
-        let event = BuffEvent::BuffBeforeFinish;
-        if !self.unit(target).buffs.runs(uid, event) {
-            self.run_buff(event, own);
+        if self.unit_mut(target).buffs.begin_finish(uid) {
+            self.run_buff(BuffEvent::BuffBeforeFinish, own);
         }
         self.show_buff(own);
         if self.unit_mut(target).buffs.hide(uid) {
@@ -728,11 +733,7 @@ impl BattleController {
     /// Entity.OnBuffStart 27C2B18, OnBuffTrigger 27C2F78 or OnBuffFinish 27C2DF0, after the nodes of
     /// `buff` for it (27444F8, 27418C0, 2744620).
     fn emit_buff(&mut self, event: UnitEvent, buff: BuffId) {
-        let given = Layer {
-            buff: Some(buff),
-            ..Layer::default()
-        };
-        self.emit(event, buff.target, given);
+        self.emit(event, buff.target, Arg::Buff(buff));
     }
 
     /// _UpdateDelayToRecycleBuffContainer 26D9620.
@@ -856,16 +857,16 @@ impl BattleController {
                 };
                 self.raise(BuffEvent::TargetKilled, killer, given);
             }
-            self.emit(UnitEvent::Death, id, Layer::default());
+            self.emit(UnitEvent::Death, id, Arg::Nothing);
         }
         self.raise_finish(id, reason, killer);
         self.clear_buffs(id);
         self.detach_talents(id, false);
         // 27C03E4-41C.
         self.stop_recovery(id);
-        self.emit(UnitEvent::Finish, id, Layer::default());
+        self.emit(UnitEvent::Finish, id, Arg::Nothing);
         self.detach_talents(id, true);
         self.drop_casts(id);
-        self.emit(BattleEvent::UnitFinish, id, Layer::default());
+        self.emit(BattleEvent::UnitFinish, id, Arg::Nothing);
     }
 }

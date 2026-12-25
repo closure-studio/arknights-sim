@@ -17,8 +17,7 @@ const SELF: &str = "Torappu.Battle.SelfSelector";
 /// The classes that a node of a buff can cast from `_commonAbilities`; the first also from a talent.
 pub(super) const CAST: [&str; 3] = [ACTIVE, ACTION, SEQUENCE];
 
-/// Of an AnimatedActionToOwnerAbility and an AnimatedActionToTargetAbility. Not listed is what native
-/// reads only under a field listed here or below.
+/// Of an AnimatedActionToOwnerAbility and an AnimatedActionToTargetAbility.
 const ACTION_ABILITY: &[(&str, i32)] = &[
     ("_interuptIfTargetDead", 0),
     ("_resetCdStrategy", 1),
@@ -29,6 +28,7 @@ const ACTION_ABILITY: &[(&str, i32)] = &[
     ("_faceToFirstCastTarget", 0),
     ("_forceFaceToDirection", 0),
     ("_onlyPlayEndAnimWhenIsLastAbility", 0),
+    ("_checkFaceToFirstCastTargetDownAttack", 0),
     ("_ignorePalsyInterrupt", 0),
     ("_affectedBySlowDown", 0),
 ];
@@ -54,6 +54,8 @@ const TO_TARGET: &[(&str, i32)] = &[
     ("_allowNoTarget", 1),
     ("_faceToTarget", 0),
     ("_faceToDefault", 1),
+    ("_attackType", 1),
+    ("_useDynamicAttackType", 0),
 ];
 
 /// As [`ACTION_ABILITY`]. A run stops the effect of no such ability, so `_alsoStopSubAbilityAffect`
@@ -76,7 +78,6 @@ const SEQUENCE_GROUP: &[(&str, i32)] = &[
 ];
 
 const PARALLEL_GROUP: &[(&str, i32)] = &[
-    ("m_Enabled", 1),
     ("_alsoInterruptSubAbilities", 0),
     ("_useEscaptime", 0),
     ("_finishAllAbilitiesIfOneFinish", 0),
@@ -149,8 +150,6 @@ impl ActivePrefab {
             return Err(own.reject("m_PathID", rule));
         }
         awakes(own, h, ability.owner);
-        // A group passes over a child that is off (3068CA8).
-        d.flags(own, Abilities, &[("m_Enabled", 1)]);
         no_prefix(own, d);
         let selector = d.get("_selector").and_then(|s| s.pointer()).ok();
         let selects = |c: &Component<'_>| {
@@ -191,7 +190,9 @@ impl ActivePrefab {
             _ => {
                 d.flags(own, Abilities, ABILITY);
                 d.flags(own, Abilities, SEQUENCE_GROUP);
-                d.unset(own, Abilities, &["_selector", "_overrideSignalId"]);
+                // The validators of the loops get their data even without `_enableLoop` (306873C).
+                let unset = &["_selector", "_overrideSignalId", "_abilityLoopSettings"];
+                d.unset(own, Abilities, unset);
                 let always_next = d.on(own, Abilities, "_alwaysNext");
                 always_next.map(|always_next| ActiveCast::Sequence {
                     children: Vec::new(),
@@ -202,10 +203,12 @@ impl ActivePrefab {
         let mut followers = h.components.values();
         let after = followers.find(|c| c.owner == ability.owner && c.name == AFTER);
         let after = after.map(|c| {
-            let flags = &[("m_Enabled", 1), ("_onlyCheckOnStopAffect", 0)];
+            let own = &f.below("BuffAfterAffecting.");
             c.data
-                .flags(&f.below("BuffAfterAffecting."), Abilities, flags);
-            buffs(f, c, "_buffs", talent::given)
+                .flags(own, Abilities, &[("_onlyCheckOnStopAffect", 0)]);
+            let buffs = buffs(f, c, "_buffs", talent::given);
+            c.data.close(own);
+            buffs
         });
         let index = known.len();
         known.push(Self {
@@ -214,12 +217,14 @@ impl ActivePrefab {
             cast: cast?,
             after: after.transpose()?.unwrap_or_default(),
         });
+        let rule = Skills("require a list of at least one ability");
+        let list = || own.reject("_abilities", rule);
+        let slots = d.get("_abilities");
+        d.close(own);
         if ability.name != SEQUENCE {
             return Ok(());
         }
-        let rule = Skills("require a list of at least one ability");
-        let list = || own.reject("_abilities", rule);
-        let slots = d.get("_abilities").map_err(|_| list())?;
+        let slots = slots.map_err(|_| list())?;
         let slots = slots.elements().map_err(|_| list())?.enumerate();
         let found = every(slots.map(|(i, slot)| {
             let below = own.below(&format!("_abilities[{i}]."));
@@ -272,9 +277,12 @@ fn action(
     selects: impl Fn(&Component<'_>) -> bool,
 ) -> Checked<(String, f32, bool)> {
     animated(f, d, TO_OWNER);
-    let selected = h.components.values().any(selects);
+    let selected = h.components.values().find(|c| selects(c));
     let rule = Abilities("require a SelfSelector beside it");
-    f.check(selected, "_selector", rule);
+    f.check(selected.is_some(), "_selector", rule);
+    if let Some(selector) = selected {
+        selector.data.close(&f.below("SelfSelector."));
+    }
     let key = d.value("_animKey").and_then(Value::as_str);
     let key = key.filter(|key| !key.is_empty());
     let key = key.ok_or_else(|| f.reject("_animKey", Data("require an animation key")));
@@ -308,12 +316,14 @@ pub(super) fn mark(
     let d = &ability.data;
     animated(f, d, TO_TARGET);
     d.unset(f, Abilities, &["_animKey"]);
+    d.ignore(Unused::Native, &["_maxAnimScale"]);
     no_prefix(f, d);
     let class = Class::RangedAttack;
     let selector = d.get("_selector").and_then(|s| s.pointer()).ok();
     let selector = selector.filter(|&(file, _)| file == 0).map(|(_, id)| id);
     let rules = rules(&f.below("_selector."), h, selector, true, class, true);
     let buffs = hit_buffs(f, d);
+    d.close(f);
     Ok((rules?, buffs?))
 }
 
@@ -337,6 +347,7 @@ pub(super) fn parallel<'h, 'a>(
     d.unset(own, Abilities, &["_mainAbility"]);
     no_prefix(own, d);
     let slots = d.get("_abilities");
+    d.close(own);
     let slots = slots.as_ref().ok().and_then(|slots| slots.elements().ok());
     let child = |slot: Slot<'_, '_>| h.components.get(&slot.target(&h.ids).ok()??);
     let found: Option<Vec<_>> = slots.and_then(|slots| slots.map(child).collect());
@@ -349,9 +360,7 @@ pub(super) fn parallel<'h, 'a>(
     let rule = Skills("require them on other objects than its own");
     own.check(apart, "_abilities", rule);
     for child in children {
-        let own = &f.below(&format!("{}.", short(child.name)));
-        awakes(own, h, child.owner);
-        child.data.flags(own, Abilities, &[("m_Enabled", 1)]);
+        awakes(&f.below(&format!("{}.", short(child.name))), h, child.owner);
     }
     Ok(children)
 }

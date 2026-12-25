@@ -3,7 +3,7 @@
 use super::buff_group_tests::{looks, object};
 use super::buff_service_tests::alone;
 use super::buff_tests::{buff, run_for};
-use super::event_tests::costs;
+use super::event_tests::{costs, pays};
 use super::node_tests::{Act, act, run};
 use super::skill_tests::{alone as unhindered, only};
 use super::talent_tests::neighbours;
@@ -369,6 +369,61 @@ fn a_new_range_is_read_at_once_only_on_request() {
             b.put(rangers, None, heavier());
         };
         assert_eq!(looked(&mut b, act), seen, "{refresh}");
+    }
+}
+
+fn overwrite(attribute: &str) -> Act {
+    let fields = json!({
+        "_targetType": "BUFF_OWNER",
+        "_attributeType": attribute,
+        "_valueKey": "raw",
+    });
+    act("UpdateAttributeRawData", fields)
+}
+
+/// 321B050 and 26FCA94, as enemy_duskls_revive_listener does it: the HP follow each raw maximum at once, and
+/// the unit hears of each once, of one that was there already too. Without an entry the value is 1 (321B154).
+#[test]
+fn a_node_overwrites_the_raw_value_of_an_attribute() {
+    let (mut b, _, rangers) = neighbours();
+    let own = b.put(rangers, None, alone("own"));
+    b.unit_mut(rangers).overwrite(MaxHp, Fp::from(5000));
+    b.unit_mut(rangers).hp = get(&b, rangers, MaxHp);
+    // 27BDA20: it hears of every write that leaves it with all its HP.
+    b.put(rangers, None, pays("hears", &[(BuffEvent::OwnerHpFull, 1)]));
+    for (raw, hp) in [
+        (Some(5), 5),
+        (Some(5000), 5000),
+        (Some(5000), 5000),
+        (None, 1),
+    ] {
+        let mut node = overwrite("MAX_HP");
+        if let Some(raw) = raw {
+            node = node.with("raw", raw as f32);
+        }
+        let told = costs(&mut b, |b| assert!(run(b, rangers, own, &[node])));
+        assert_eq!((told, b.unit(rangers).hp), (vec![1], Fp::from(hp)));
+    }
+    // What modifies it comes on top.
+    b.put(rangers, None, changes("adds", &[(MaxHp, Addition, 600.)]));
+    let node = overwrite("MAX_HP").with("raw", 1400.);
+    assert!(run(&mut b, rangers, own, &[node]));
+    assert_eq!(b.unit(rangers).hp, Fp::from(2000));
+    let nobody = overwrite("MAX_HP").but("_targetType", json!("MAINBUFF_SOURCE"));
+    assert!(!run(&mut b, rangers, own, &[nobody]));
+}
+
+/// 26FCB5C-68.
+#[test]
+fn a_new_raw_value_is_read_at_once_only_on_request() {
+    for (refresh, seen) in [(true, 7), (false, 3)] {
+        let (mut b, _, rangers) = neighbours();
+        b.unit_mut(rangers).overwrite(MassLevel, Fp::from(3));
+        assert_eq!(get(&b, rangers, MassLevel), Fp::from(3));
+        b.overwrite_raw(rangers, MassLevel, Fp::from(7), refresh);
+        let last = b.unit(rangers).attributes.cached(MassLevel);
+        assert_eq!(last, Fp::from(seen), "{refresh}");
+        assert_eq!(get(&b, rangers, MassLevel), Fp::from(7));
     }
 }
 

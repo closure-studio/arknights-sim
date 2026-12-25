@@ -1315,6 +1315,20 @@ fn a_clip_that_replaces_an_attack_must_not_have_events() {
         let expected = format!("{SPOT}.{key}: {EVENTLESS}");
         assert_eq!(error.is_some_and(|e| e.contains(&expected)), rejected);
     }
+    // Without a clip of its birth it would be there at once (2B5E1E8).
+    for (change, refused) in [
+        (&drop("Born") as &dyn Fn(&mut Vec<Value>), true),
+        (&play("Born", "Idle"), true),
+        (&play("Born", "Start"), true),
+        (&|_| {}, false),
+    ] {
+        let (_export, data) = edit("skin", &skin, NCBOW, change);
+        let (_root, game) = arena(NCBOW, |_| {});
+        let run = Run::load(&game, ID, &data, &input(&[(SPOT, 1, (1, 1), 2)]));
+        let error = run.err().map(|e| e.to_string());
+        let rule = "require one Born row that plays Start without loop at speed 1";
+        assert_eq!(error.is_some_and(|e| e.contains(rule)), refused);
+    }
 
     // Nor may the clip that the end of a cast plays.
     for (class, slot) in [(MELEE, "_combat"), (RANGED, "_attack")] {

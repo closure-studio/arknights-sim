@@ -9,7 +9,7 @@ use crate::engine::{
 };
 use crate::entity::{Base, Content, DamageType, Flag, Limit, Order, Rules, Selector, TargetSide};
 use crate::parts::target::tiles;
-use crate::read::Rule::{Data, Projectiles, Targets};
+use crate::read::Rule::{Abilities, Data, Projectiles, Targets};
 use crate::read::{Object, Result, Unused};
 use std::sync::Arc;
 
@@ -43,8 +43,8 @@ pub(in crate::parts) fn evade(
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
     let mask = one_of(node, "_damageMask", &MASKS, Data(MASK));
-    // A hit does not know its applyWay.
-    require(node, Targets, wants! { "_applyWayFilter": "\"ALL\"" });
+    // A hit does not know its applyWay before T8.
+    require(node, Abilities, wants! { "_applyWayFilter": "\"ALL\"" });
     Ok(Box::new(Evade { mask: mask? }))
 }
 
@@ -96,7 +96,7 @@ pub(in crate::parts) fn atk_scale_up(
     node: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    require(node, Targets, wants! { "_filterApplyWay": "false" });
+    require(node, Abilities, wants! { "_filterApplyWay": "false" });
     require(node, Projectiles, wants! { "_filterProjectileKey": "\"\"" });
     // Only under `_filterApplyWay`.
     node.ignore(Unused::Native, &["_applyWay", "_filterNoneApplyWay"]);
@@ -173,7 +173,7 @@ pub(in crate::parts) fn damage_scale(
         "_filterApplyWay": "false",
         "_filterModifierKey": "false",
     };
-    require(node, Targets, wants);
+    require(node, Abilities, wants);
     // Each only under its flag above.
     node.ignore(Unused::Native, &["_applyWayFilter", "_modifierKey"]);
     let stacks = node.bool("_isStackable");
@@ -241,6 +241,101 @@ impl ActionNode for DamageScale {
 /// The entries that DamageScale reads without `_customKey` (322C360).
 const SCALE: &str = "damage_scale";
 const ONE_MINUS: &str = "damage_resistance";
+
+/// BlockDamage 322A580: takes a hit away, or what a shield has left of it.
+#[derive(Debug)]
+struct BlockDamage {
+    /// `_damageMask`, if it filters.
+    mask: Option<u32>,
+    /// The entry that says how much it can take: `dynamic` with `_useDynamicVar`, or `value` with
+    /// `_useFixedValue`. It takes everything without either.
+    most: Option<&'static str>,
+    /// `_allowNegativeDynamicVar`: what it could not take also counts as used.
+    below_zero: bool,
+    /// By `_showDamageNumber`.
+    reason: CancelReason,
+}
+
+/// The entry of what a shield has left, which one with a `value` writes as well (322A9B4).
+const DYNAMIC: &str = "dynamic";
+
+pub(in crate::parts) fn block_damage(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let mask = one_of(node, "_damageMask", &MASKS, Data(MASK));
+    let filters = node.bool("_filterDamageType");
+    require(node, Abilities, wants! { "_filterApplyWay": "false" });
+    // Only under the flag above.
+    node.ignore(Unused::Native, &["_applyWayFilter"]);
+    // An effect and where it starts.
+    let shown = &["_specifyBlockEffect", "_useSource", "_sourceType"];
+    node.ignore(Unused::Battle, shown);
+    // Whether FilterByShieldValue 32D1B0C counts it, like the bar over the unit (2741078).
+    node.ignore(Unused::P6, &["_showShieldUI"]);
+    let (dynamic, fixed) = (node.bool("_useDynamicVar"), node.bool("_useFixedValue"));
+    let below_zero = node.bool("_allowNegativeDynamicVar");
+    let numbered = node.bool("_showDamageNumber");
+    let (mask, dynamic, fixed) = (mask?, dynamic?, fixed?);
+    Ok(Box::new(BlockDamage {
+        mask: filters?.then_some(mask),
+        most: match () {
+            () if dynamic => Some(DYNAMIC),
+            () if fixed => Some("value"),
+            () => None,
+        },
+        below_zero: below_zero?,
+        reason: match numbered? {
+            true => CancelReason::BlockedWithDamageNumber,
+            false => CancelReason::Blocked,
+        },
+    }))
+}
+
+impl ActionNode for BlockDamage {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let hit = &mut snapshot.modifier;
+        let other = |mask| !within(mask, hit.damage);
+        if hit.is_cancelled()
+            || !hit.is_damage()
+            || self.mask.is_some_and(other)
+            || hit.ignores(self.reason)
+        {
+            return false;
+        }
+        let zero = Fp::from(0);
+        let mut taken = hit.value().max(zero);
+        if let Some(key) = self.most {
+            let most = battle.fp(board, key, 0.);
+            taken = taken.min(most);
+            let used = if self.below_zero { hit.value() } else { taken };
+            let left = BlackboardValue::Number((most - used).as_float());
+            battle.write(board, DYNAMIC, left);
+        }
+        let mut rest = hit.value() - taken;
+        if rest.at_most(zero) {
+            rest = zero;
+            // 322AB0C and 322AB84. Only the buffs hear of it (27C206C).
+            let target = hit.target.and_then(|target| target.lock(battle));
+            let target = target.filter(|_| hit.cancel(self.reason));
+            if let Some(target) = target {
+                battle.raise_modifier(BuffEvent::BlockDamage, target, hit);
+            }
+        }
+        hit.set_value(rest);
+        true
+    }
+}
 
 /// ConsumeTrySetHpZeroModifier 3279838.
 #[derive(Debug)]
@@ -463,6 +558,8 @@ struct ModifySp {
     minus: bool,
     /// `_forceFlag`, unless the board has another.
     force: bool,
+    /// `_dontShowSpUI`.
+    hidden: bool,
     /// `_customModifierKey`.
     custom: Option<String>,
 }
@@ -471,8 +568,6 @@ pub(in crate::parts) fn modify_sp(
     node: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    // Whether the number shows (31D69EC).
-    node.ignore(Unused::Battle, &["_dontShowSpUI"]);
     let target = target(node, "_targetType");
     let (of_max, of_current, cost) = (
         node.bool("_modifyByRatio"),
@@ -488,6 +583,7 @@ pub(in crate::parts) fn modify_sp(
         optional_key(node, "_customModifierKey"),
     );
     let (minus, force) = (node.bool("_isMinis"), node.bool("_forceFlag"));
+    let hidden = node.bool("_dontShowSpUI");
     let (of_max, of_current, cost) = (of_max?, of_current?, cost?);
     let (ratio, fixed) = (ratio?, fixed?);
     let kinds = kinds?;
@@ -503,6 +599,7 @@ pub(in crate::parts) fn modify_sp(
         kinds: (!any?).then_some(kinds),
         minus: minus?,
         force: force?,
+        hidden: hidden?,
         custom: custom?,
     }))
 }
@@ -546,6 +643,9 @@ impl ActionNode for ModifySp {
         let change = Fp::from(if self.minus { -amount } else { amount });
         let source = snapshot.source.map(|id| ObjectPtr::new(battle, id));
         let mut modifier = Modifier::sp(change, source, ObjectPtr::new(battle, id));
+        if self.hidden {
+            modifier.flags |= Modifier::FORCE_NOT_TO_DISPLAY_SP;
+        }
         add_keys(&mut modifier, self.custom.as_deref(), battle, board);
         battle.apply_modifier(id, &mut modifier, force)
     }
