@@ -83,6 +83,14 @@ fn a_failure_names_its_kind_its_place_and_its_user() {
             BadData,
             format!("{heal}.ON_NO_EVENT: require an event of a buff"),
         ),
+        // RunActions throws at it (3377290).
+        (
+            TEMPLATES,
+            format!("{START}/0"),
+            json!(null),
+            BadData,
+            format!("{heal}.ON_BUFF_START[0]: expected object"),
+        ),
         // The report names who will bring it.
         (
             TEMPLATES,
