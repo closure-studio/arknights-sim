@@ -4,13 +4,14 @@ use super::buff_tests::{crowd, strike};
 use super::event_tests::{costs, pays};
 use super::flag_tests::gives;
 use super::lifecycle::Reason;
-use super::modifier_tests::{Log, does};
+use super::modifier_tests::{Log, does, doing};
 use super::push_tests::hound;
 use super::side_tests::advance_until;
 use super::talent_tests::neighbours;
 use crate::engine::context::AttackInfo;
 use crate::engine::{BuffEvent, EnemyState, Flag, Fp, InstanceId, ObjectPtr};
-use crate::entity::DamageType;
+use crate::entity::{Character, DamageType, Trigger};
+use crate::stage::{SpConfig, SpSource};
 use crate::trace::Event;
 
 /// Has `id` leave while `killer` is on top of the sources.
@@ -186,4 +187,41 @@ fn the_questions_whether_a_unit_lives_differ() {
     assert_eq!(stopped, [1, 0, 0, 0, 0]);
     b.recycle_unit(id);
     assert_eq!(asked(&b, id), [0, 0, 0, 0, 0]);
+}
+
+/// 27C35FC-3644: a unit without HP that has not left, as one that is dying, still updates its state and its
+/// buffs. It is asked after them whether it is alive, so what gives it HP there lets it recover at once.
+#[test]
+fn an_operator_without_hp_goes_on_with_its_state_and_its_buffs() {
+    let updated = |hp: i32| {
+        let (mut b, id, _) = neighbours();
+        b.put(id, None, gives("own", &[Flag::Stunned]));
+        let log = Log::default();
+        let own = log.clone();
+        let mut buff = doing(BuffEvent::BuffTrigger, move |b, _| {
+            own.say(format!("state {}", b.character(id).state()));
+            b.unit_mut(id).hp = Fp::from(hp);
+        });
+        buff.edit().trigger = Some(Trigger {
+            count: 1,
+            interval: Fp::from(1),
+            waits: false,
+            first: Fp::from(0),
+        });
+        b.put(id, None, buff);
+        let zero = Fp::from(0);
+        b.unit_mut(id).hp = zero;
+        b.unit_mut(id).start_sp(&SpConfig {
+            cost: 9,
+            initial: 0,
+            source: SpSource::Time,
+            increment: Fp::from(1),
+            recovers_during_effect: false,
+        });
+        b.tick_unit(id, Fp::from(1));
+        (log.take(), b.unit(id).sp.value() > zero)
+    };
+    let stunned = format!("state {}", Character::STUN);
+    assert_eq!(updated(0), (stunned.clone(), false));
+    assert_eq!(updated(1), (stunned, true));
 }

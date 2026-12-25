@@ -462,8 +462,7 @@ impl BattleController {
         match &self.object_manager.instances[id.0].payload {
             Payload::Plain(_) => (),
             Payload::Projectile(p) => self.fly(id, p.clone(), dt),
-            Payload::Character(_) => self.tick_character(id, dt),
-            Payload::Enemy(_) => self.tick_enemy(id, dt),
+            Payload::Character(_) | Payload::Enemy(_) => self.tick_unit(id, dt),
         }
     }
 

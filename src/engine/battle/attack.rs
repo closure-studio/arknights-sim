@@ -31,18 +31,59 @@ pub(super) enum Aim {
 }
 
 impl BattleController {
-    pub(in crate::engine) fn tick_character(&mut self, id: InstanceId, dt: Fp) {
-        if self.unit(id).hp == Fp::from(0) {
-            return;
+    /// Entity.OnTick 27C3530 and what each type adds. The state and the buffs go on without HP: only what
+    /// follows asks whether the unit is alive.
+    pub(in crate::engine) fn tick_unit(&mut self, id: InstanceId, dt: Fp) {
+        let uid = self.instance_uid(id);
+        let enemy = self.is_enemy(id);
+        if enemy {
+            self.tick_enemy_state(id, dt);
+        } else {
+            self.tick_character_state(id, dt);
         }
-        self.tick_character_state(id, dt);
-        self.tick_entity(id, dt);
-        // 2B68C7C.
-        if !self.alive(id) {
-            return;
+        self.tick_buffs(id, dt);
+        // 2759FF0.
+        self.finish_buffs(id);
+        // 27C3644.
+        if self.alive(id) {
+            self.recover_hp(id, dt);
+            self.recover_ep(id, dt);
+            self.recover_sp(id, dt);
+            self.tick_break(id, dt);
+            self.tick_abilities(id, dt);
         }
+        if enemy {
+            self.tick_enemy(id, uid, dt);
+        } else if self.alive(id) {
+            self.tick_character(id);
+        }
+    }
+    /// 27C36AC-3738: the attached abilities and that of the skill count down, once each, as long as the
+    /// object is that unit.
+    fn tick_abilities(&mut self, id: InstanceId, dt: Fp) {
+        let frame = self.fixed_frame_cnt();
+        let uid = self.instance_uid(id);
+        for ability in self.unit(id).attached() {
+            let a = &mut self.unit_mut(id).abilities[ability.0];
+            a.tick(frame, dt);
+            // BuffAfterAffecting.OnTick 3118B08, which AbilityStandard.OnTick 26936AC calls after the
+            // timer.
+            if a.pending && !a.affects() {
+                a.pending = false;
+                let after = a.after.clone();
+                for passive in after.iter() {
+                    self.new_buff(id, Some(id), passive);
+                }
+            }
+            if self.instance_uid(id) != uid {
+                return;
+            }
+        }
+    }
+    /// Character.OnTick after 2B68C7C.
+    fn tick_character(&mut self, id: InstanceId) {
         self.toggle(id);
-        // Character.OnTick 2B68DA4–CC follows the flags, not the state.
+        // 2B68DA4-CC follow the flags, not the state.
         if self.unit(id).blocks_none() {
             self.release_all(id);
         }
@@ -51,11 +92,8 @@ impl BattleController {
         }
         self.tick_skill(id);
     }
-    pub(in crate::engine) fn tick_enemy(&mut self, id: InstanceId, dt: Fp) {
-        let uid = self.instance_uid(id);
-        self.tick_enemy_state(id, dt);
-        self.tick_entity(id, dt);
-        // 2B8D5D8.
+    /// Enemy.OnTick after 2B8D5D8.
+    fn tick_enemy(&mut self, id: InstanceId, uid: u32, dt: Fp) {
         if self.alive(id) {
             if self.enemy(id).block_free() {
                 self.release(id);
@@ -79,35 +117,6 @@ impl BattleController {
             position: (position.0.to_bits(), position.1.to_bits()),
             velocity: (velocity.0.to_bits(), velocity.1.to_bits()),
         });
-    }
-    /// What Entity.OnTick does after the state (27C3600-3738): the buffs count down and finish,
-    /// then the HP, the elements and the SP of a unit that is still alive recover and its attached abilities and that
-    /// of its skill count down, once each. The timer of any other one stands still.
-    fn tick_entity(&mut self, id: InstanceId, dt: Fp) {
-        self.tick_buffs(id, dt);
-        // 2759FF0.
-        self.finish_buffs(id);
-        if !self.alive(id) {
-            return;
-        }
-        let frame = self.fixed_frame_cnt();
-        self.recover_hp(id, dt);
-        self.recover_ep(id, dt);
-        self.recover_sp(id, dt);
-        self.tick_break(id, dt);
-        for ability in self.unit(id).attached() {
-            let a = &mut self.unit_mut(id).abilities[ability.0];
-            a.tick(frame, dt);
-            // BuffAfterAffecting.OnTick 3118B08, which AbilityStandard.OnTick 26936AC calls after the
-            // timer.
-            if a.pending && !a.affects() {
-                a.pending = false;
-                let after = a.after.clone();
-                for passive in after.iter() {
-                    self.new_buff(id, Some(id), passive);
-                }
-            }
-        }
     }
     /// The attack, if its ability is ready (AttackWrapper.get_isValid 2B9DF58), with the targets
     /// that its trigger finds. An ability that chooses its own as it is cast (2693EAC) does it with

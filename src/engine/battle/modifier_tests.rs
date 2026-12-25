@@ -49,11 +49,19 @@ pub(super) fn does(
     event: BuffEvent,
     act: impl Fn(&mut BattleController, &mut Snapshot) + Send + Sync + 'static,
 ) -> u32 {
+    b.put(id, None, doing(event, act))
+}
+
+/// A buff that does `act` at `event`.
+pub(super) fn doing(
+    event: BuffEvent,
+    act: impl Fn(&mut BattleController, &mut Snapshot) + Send + Sync + 'static,
+) -> AbilityBuff {
     let mut own = passive("does", BuffEvent::BuffStart, vec![]);
     let list = ActionList::new(vec![Box::new(Does(AssertUnwindSafe(act)))]);
     own.edit().template = named(Arc::new([(event, list)].into()));
     own.edit().alone = true;
-    b.put(id, None, own)
+    own
 }
 
 /// Every step that something hears of, in order: the number of a buff event with T for the target, S for
