@@ -95,7 +95,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 动作（`action`） | isValid；非 SPAWN 的 count、interval、routeIndex、autoPreviewRoute、autoDisplayEnemyInfo；类型 5 的 key |
 | 剧情行（`GameData::story`） | id、needCommit、videoResource、trigger、setProgress、setFlags、completedRewards |
 | `EnemyData`（`EnemyRow::read`） | name、description、levelType、numOfExtraDrops、viewRadius |
-| `attributes`（`EnemyRow::read`） | spRecoveryPerSec、silenceImmune、sleepImmune、frozenImmune、levitateImmune、disarmedCombatImmune、fearedImmune、palsyImmune、attractImmune、teleportImmune、groundBoundImmune、isolateImmune |
+| `attributes`（`EnemyRow::read`） | spRecoveryPerSec。其余 11 个免疫成员（`IMMUNITIES`）读取并检查类型，为真时目前不改变任何结果：还没有增益带它们遮住的标志 |
 
 **敌人数据的读取。** 每个数据库条目和 `overwrittenData` 只由 `EnemyRow::read` 读一次，`Stage::load`、`Run::load` 和 `GameData::assemble` 共用；`EnemyLayers` 是唯一的叠加规则：每个成员取最后一个已定义它的层，都未定义则保留 AttributesData 构造默认值。读取的成员缺失报 `Shape`，路径为 `<敌人 id>.value[i].enemyData.…` 或 `enemyDbRefs[i].overwrittenData.…`。数据库 2,522 个条目的成员全部齐全，故一律必需。5,725 份 `overwrittenData` 中，下列所读成员有缺省，缺省视为未定义：motion、notCountInTotal（各 103 份）、tauntLevel（8）、epDamageResistance、epResistance（各 103）、damageHitratePhysical、damageHitrateMagical（各 214）、epBreakRecoverSpeed（608）、blockVolume（1,388）；其余必需。
 
