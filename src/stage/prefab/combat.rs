@@ -1172,7 +1172,6 @@ impl FighterData {
         if let Some((c, class, refund)) = basic {
             (self.class, self.refund) = (Some(Arc::clone(class)), refund);
             let flags = &[
-                ("_clearProjectileWhenDead", 0),
                 ("_isFixedRotation", 0),
                 ("_motionMode", 0),
                 ("_blockMode", 0),
@@ -1182,6 +1181,8 @@ impl FighterData {
                 ("_preprocessData", 0),
             ];
             c.data.flags(f, Cards, flags);
+            c.data
+                .flags(f, Projectiles, &[("_clearProjectileWhenDead", 0)]);
             c.data.unset(f, Cards, &["_animator"]);
             // With it turns the range of a skill (2B6C898, 27B6C30).
             let turned = "_directionTransform";

@@ -3,7 +3,7 @@ use super::enemy::EnemyClass;
 use super::{UNITS, UnitKind, UnitReader};
 use crate::engine::context::AttackInfo;
 use crate::engine::{
-    BattleController, CancelReason, Fp, InstanceId, Modifier, ObjectPtr, UnitClass,
+    BattleController, CancelReason, Fp, InstanceId, Modifier, ObjectPtr, Reason, UnitClass,
     edited_neighbours,
 };
 use crate::entity::{DamageType, Element};
@@ -121,6 +121,54 @@ impl UnitClass for Clock {
         let unit = battle.unit_mut(id);
         unit.es = unit.es + Fp::from(1);
     }
+}
+
+/// A class of no game. It lives without HP until it leaves, which its shield counts, and stays for half a second.
+#[derive(Debug)]
+struct Idol;
+
+impl UnitClass for Idol {
+    fn base(&self) -> Option<&dyn UnitClass> {
+        Some(&EnemyClass)
+    }
+    fn alive(&self, battle: &BattleController, id: InstanceId) -> bool {
+        battle.unfinished(id)
+    }
+    fn finish_me(&self, battle: &mut BattleController, id: InstanceId, reason: Reason) {
+        let unit = battle.unit_mut(id);
+        unit.es = unit.es + Fp::from(1);
+        EnemyClass.finish_me(battle, id, reason);
+    }
+    fn recycle_delay(&self, _: &BattleController, _: InstanceId) -> f32 {
+        0.5
+    }
+}
+
+/// 2BA25F8, 27BE374 and slot 68: the common flow asks the class whether a unit lives, brings it to its end once and
+/// waits as long as the class says.
+#[test]
+fn a_class_decides_who_lives_and_how_it_leaves() {
+    let table: &[Row] = &[("Idol", UnitKind::Enemy, |_| Ok(Arc::new(Idol)))];
+    let run = |table, name| {
+        let (mut b, id) = battle(table, name, &json!({}));
+        let unit = b.unit_mut(id);
+        (unit.hp, unit.es) = (Fp::from(0), Fp::from(0));
+        let own = ObjectPtr::new(&b, id);
+        let info = AttackInfo::new(Fp::from(3), DamageType::Pure, Fp::from(1));
+        let mut modifier = Modifier::damage(Fp::from(3), &info, None, own);
+        let hit = (b.alive(id), b.apply_modifier(id, &mut modifier, false));
+        if !hit.1 {
+            b.finish_me(id, Reason::HpZero);
+        }
+        let (left, from) = (b.unit(id).es.as_int(), b.fixed_frame_cnt());
+        while b.instance_uid(id) != 0 {
+            b.on_tick(|_, _| {});
+        }
+        (hit, left, b.fixed_frame_cnt() - from)
+    };
+    assert_eq!(run(table, "Idol"), ((true, true), 1, 15));
+    let common = run(UNITS, "Torappu.Battle.Enemy");
+    assert_eq!(common, ((false, false), 0, 30));
 }
 
 /// Another class is an implementation and a line of the table.

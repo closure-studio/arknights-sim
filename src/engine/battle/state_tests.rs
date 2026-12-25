@@ -86,6 +86,47 @@ fn a_machine_that_has_stopped_takes_no_request() {
     assert!(!b.alive_or_reborn(id) && b.unit(id).has_hp());
 }
 
+/// CheckSwitchOut of each state: where a unit can go while the flag of its state holds, and anywhere once that has
+/// gone. None leaves DEAD or REACH_EXIT.
+#[test]
+fn a_state_lets_out_only_to_some_while_its_flag_holds() {
+    let lets_out = |(mut b, id): (BattleController, InstanceId), last: i32, flag: Option<Flag>| {
+        b.unit_mut(id).machine.enter(last);
+        let free = |b: &BattleController| -> Vec<i32> {
+            (1..=16)
+                .filter(|&next| b.lets_out(id, last, next))
+                .collect()
+        };
+        let Some(flag) = flag else {
+            return free(&b);
+        };
+        let uid = b.put(id, None, gives("own", &[flag]));
+        let held = free(&b);
+        b.end_buff(id, uid);
+        assert_eq!(free(&b).len(), 16);
+        held
+    };
+    let (frozen, stunned) = (Some(Flag::Frozen), Some(Flag::Stunned));
+    // 2B957B8, 2B967FC, 2B93848 and 2B94674.
+    for (last, flag, next) in [
+        (EnemyState::Stun, stunned, vec![5, 8, 9, 10, 14]),
+        (EnemyState::Frozen, frozen, vec![4, 5, 8, 9, 10, 14]),
+        (EnemyState::Dead, None, vec![]),
+        (EnemyState::ReachExit, None, vec![]),
+    ] {
+        assert_eq!(lets_out(hound(), last as i32, flag), next, "{last:?}");
+    }
+    // 2B74DE8, 2B75E08, 2B75564 and 2B72A24.
+    for (last, flag, next) in [
+        (Character::STUN, stunned, vec![6, 10, 11, 13]),
+        (Character::FROZEN, frozen, vec![5, 6, 10, 11, 13]),
+        (Character::DOZE, Some(Flag::Doze), vec![6, 10, 11]),
+        (Character::DEAD, None, vec![]),
+    ] {
+        assert_eq!(lets_out(crowd(), last, flag), next, "{last}");
+    }
+}
+
 /// 2B70AF4 and the masks of the states, 2B74FF4 and 2B75784.
 #[test]
 fn an_operator_sleeps_before_it_is_stunned_and_is_stunned_before_it_is_frozen() {

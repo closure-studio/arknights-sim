@@ -366,6 +366,27 @@ fn a_clear_keeps_the_durable_buffs_beside_those_with_a_key() {
     }
 }
 
+/// 275AB90, as a rebirth calls it (2BCE714): that no key is to stay is no matter of the service, so the durable ones
+/// do all the same.
+#[test]
+fn a_clear_without_a_key_to_keep_still_leaves_the_durable_buffs() {
+    let (mut b, _, rangers) = neighbours();
+    b.clear_buffs(rangers);
+    for key in ["gone", "durable"] {
+        let mut own = pays(key, &[]);
+        own.edit().durable = key == "durable";
+        b.put(rangers, None, own);
+    }
+    let mut all = b.clone();
+    b.clear_buffs_but(rangers, &[], false);
+    all.clear_buffs_but(rangers, &[], true);
+    for (mut b, left) in [(b, [0, 1]), (all, [0, 0])] {
+        b.finish_buffs(rangers);
+        let own = ["gone", "durable"].map(|key| keyed(&b, rangers, key).len());
+        assert_eq!(own, left);
+    }
+}
+
 /// 274C0B0-DC and 2759B6C: one that came within the clear is only marked, and goes with the next update.
 /// The first one of the list is never asked (274C03C), so an ended one stays there for the next sweep.
 #[test]
