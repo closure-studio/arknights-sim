@@ -13,6 +13,7 @@ use crate::entity::{
     AbilityGroup, AbilityId, Attack, Buff, Casting, Combat, Grouping, Passive, Reach, Selector,
     Skill,
 };
+use crate::parts::NODES;
 use crate::parts::node::Templates;
 use crate::parts::target::tiles;
 use crate::read::Rule::{self, Abilities, Attributes as Attribute, Cards, Data, Levels, Skills};
@@ -473,7 +474,7 @@ fn squad(
         log,
         file,
         prefabs,
-        templates: Templates::new(&raw, &ranges, &data.root),
+        templates: Templates::new(NODES, &raw, &ranges, &data.root),
         ranges: &ranges,
         battle_phases: battle_phases?,
     };

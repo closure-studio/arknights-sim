@@ -10,9 +10,10 @@ use crate::engine::context::Snapshot;
 use crate::engine::{InstanceId, Listener, ObjectPtr, UnitEvent};
 use crate::entity::{Attribute, DamageType, Operation, Passive};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// What `act` changes the cost by, one change after another. Only nodes do that here.
-fn costs(b: &mut BattleController, act: impl FnOnce(&mut BattleController)) -> Vec<i32> {
+pub(super) fn costs(b: &mut BattleController, act: impl FnOnce(&mut BattleController)) -> Vec<i32> {
     let from = b.trace().unwrap().len();
     act(b);
     let rows = b.trace().unwrap()[from..].iter();
@@ -49,7 +50,7 @@ impl ActionNode for Pays {
 }
 
 /// A buff without a group that pays for each of these events.
-fn pays(key: &str, events: &[(BuffEvent, i32)]) -> Passive {
+pub(super) fn pays(key: &str, events: &[(BuffEvent, i32)]) -> Passive {
     let events = events.iter();
     let lists = events.map(|&(event, by)| (event, ActionList::new(vec![Box::new(Pays(by))])));
     Passive {
@@ -239,6 +240,44 @@ fn a_panic_leaves_no_layer_and_a_clone_is_in_none() {
         b.walk(croissant, false, |_, uid| walked.push(uid));
         assert_eq!(walked.len(), old.len() + 1);
     }
+}
+
+/// A part of no class, which panics as long as this counts down, and then changes the cost.
+#[derive(Debug)]
+struct Breaks(AtomicU32);
+
+impl ActionNode for Breaks {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        _: &mut Snapshot,
+    ) -> bool {
+        assert_eq!(self.0.load(Relaxed), 0, "{}", self.0.fetch_sub(1, Relaxed));
+        battle.modify_cost(None, 1);
+        true
+    }
+}
+
+/// The depth of a buff in an event is given back too: twice is the limit of this one.
+#[test]
+fn a_panic_leaves_no_depth_behind() {
+    let (mut b, _, rangers) = neighbours();
+    let list = ActionList::new(vec![Box::new(Breaks(AtomicU32::new(3)))]);
+    let breaks = Passive {
+        lists: Arc::new([(BuffEvent::TakeDamage, list)].into()),
+        ..pays("breaks", &[])
+    };
+    b.new_buff(rangers, None, breaks);
+    for _ in 0..3 {
+        assert!(catch_unwind(AssertUnwindSafe(|| hit(&mut b, rangers))).is_err());
+    }
+    assert_eq!(costs(&mut b, |b| hit(b, rangers)), [1]);
 }
 
 /// Entity.OnFinish pushes the killer as the main target, a plain reference. A source with a UID is gone

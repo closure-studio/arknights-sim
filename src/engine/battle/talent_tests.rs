@@ -184,7 +184,7 @@ pub(super) fn uids(b: &BattleController, id: InstanceId) -> Vec<u32> {
 }
 
 /// Those that last and have this key.
-fn keyed(b: &BattleController, id: InstanceId, key: &str) -> Vec<u32> {
+pub(super) fn keyed(b: &BattleController, id: InstanceId, key: &str) -> Vec<u32> {
     let mut uids = uids(b, id);
     uids.retain(|&uid| b.unit(id).buffs.keyed(uid, key));
     uids
@@ -1050,7 +1050,7 @@ fn a_scale_on_the_blocked_counts_for_the_enemies_of_any_blocker() {
     assert!(counts_as(&mut b, (ids[1], ids[1]), physical, 100));
 }
 
-/// The nine rows for ActionUtil.RunActions 3377290 with nodes whose run shows: a chance too small for
+/// The rows for ActionUtil.RunActions 3377290 with nodes whose run shows: a chance too small for
 /// any draw but 0 draws and returns false, and a cost and a buff return true.
 #[test]
 fn a_list_of_nodes_runs_by_the_rules_of_run_actions() {
@@ -1088,8 +1088,8 @@ fn a_list_of_nodes_runs_by_the_rules_of_run_actions() {
         });
         (ran.collect::<Vec<_>>(), result)
     };
-    // SourceType.PROJECTILE, which CreateBuff does not allow.
-    let other = 2;
+    // SourceType.ABILITY, which CreateBuff does not allow. NONE has no bit to refuse (33774C0).
+    let (other, none) = (2, 0);
     for (nodes, source, ran, result) in [
         (vec![], BUFF, &[][..], true),
         (vec![if_not(), cost()], BUFF, &[], false),
@@ -1115,6 +1115,12 @@ fn a_list_of_nodes_runs_by_the_rules_of_run_actions() {
         ),
         (vec![cost(), if_not(), create()], BUFF, &["cost"], false),
         (vec![cost(), create(), cost()], other, &["cost"], false),
+        (
+            vec![cost(), create(), cost()],
+            none,
+            &["cost", "buff", "cost"],
+            true,
+        ),
         (
             vec![cost(), create(), cost()],
             BUFF,

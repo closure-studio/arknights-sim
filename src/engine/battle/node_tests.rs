@@ -1,12 +1,17 @@
 //! Nodes for the tests of a battle: raw data, which the readers of loading turn into parts.
 use super::BattleController;
+use super::buff_tests::{buff, struck};
+use super::event_tests::{costs, pays};
+use super::talent_tests::{keyed, neighbours, passive};
 use crate::engine::action::{ALL, ActionList, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
-use crate::engine::context::Snapshot;
+use crate::engine::context::{HpChange, Layer, Modification, Snapshot};
 use crate::engine::{Blackboard, BlackboardValue, BuffEvent, BuffId, Fp, InstanceId};
-use crate::entity::{AbilityId, Attribute, Buff, DamageType, Lists, Operation, Passive};
+use crate::entity::{AbilityId, Attribute, Buff, Cancel, DamageType, Lists, Operation, Passive};
+use crate::parts::NODES;
 use crate::parts::buff::ATTRIBUTES;
-use crate::parts::node::{Castable, Comes, Own, Subject, Templates, User, Whose};
-use crate::read::Log;
+use crate::parts::node::{Castable, Comes, Own, Site, Subject, Templates, User, Whose};
+use crate::read::{Log, Object, Result};
+use crate::trace::Event;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -478,7 +483,8 @@ pub(super) fn read(lists: &[(BuffEvent, Vec<Act>)]) -> (Arc<Blackboard>, Lists) 
     let ranges = json!({ "around": { "grids": around } });
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
     let log = Log::default();
-    let mut templates = Templates::new(&raw, &ranges, &data);
+    let nodes = [NODES, &[("Echo", echo)]].concat();
+    let mut templates = Templates::new(&nodes, &raw, &ranges, &data);
     let castable = |index| Castable {
         name: ability_name(index),
         buffs: true,
@@ -573,4 +579,337 @@ impl ActionNode for Strikes {
         let amount = battle.unit(target).calculate(atk, DamageType::Arts);
         battle.settle(Some(own), target, amount, DamageType::Arts)
     }
+}
+
+/// The key of the count of an [`Echo`].
+const COUNT: &str = "count";
+
+/// A part that only the table of the tests has. It counts its runs in the board of its buff and changes the
+/// cost by the count. Until the third it strikes its owner once more, first in a clone of the battle.
+#[derive(Debug)]
+struct Echo {
+    key: String,
+}
+
+fn echo(node: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+    let key = node.get("_key")?.string()?.to_owned();
+    Ok(Box::new(Echo { key }))
+}
+
+impl ActionNode for Echo {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let count = |b: &BattleController| b.board(board).int(&self.key).unwrap_or(0);
+        let runs = count(battle) + 1;
+        battle.write(board, &self.key, BlackboardValue::Number(runs as f32));
+        battle.modify_cost(None, runs);
+        if runs < 3 {
+            let own = snapshot.buff.unwrap().target;
+            let mut copy = battle.clone();
+            hit(&mut copy, own);
+            // Nothing runs in the clone, so that it counts as deep as it needs, and in a board of its own.
+            assert_eq!((count(&copy), count(battle)), (3, runs));
+            hit(battle, own);
+        }
+        true
+    }
+}
+
+fn hit(b: &mut BattleController, id: InstanceId) {
+    struck(b, None, id, Fp::from(100), DamageType::Physical);
+}
+
+/// Chapter 7: a class of its own takes one line in the table and changes neither the events nor what runs the
+/// nodes. The event reaches it, its board lasts, and it hears twice of its event within itself (2741C84).
+#[test]
+fn a_part_of_the_table_runs_as_every_other() {
+    let (mut b, _, rangers) = neighbours();
+    let echo = vec![act("Echo", json!({ "_key": COUNT }))];
+    b.new_buff(rangers, None, passive("echo", BuffEvent::TakeDamage, echo));
+    assert_eq!(costs(&mut b, |b| hit(b, rangers)), [1, 2]);
+    assert_eq!(costs(&mut b, |b| hit(b, rangers)), [3]);
+}
+
+/// Changes the cost by the entry `sum`.
+fn pay_sum() -> Act {
+    cost(0).but("_blackboardKey", "sum".into())
+}
+
+/// Half of the hit, with what that takes off added to the entry `sum`.
+fn halve() -> Act {
+    damage_scale(0.5).but("_cachedDeltaValueToBBKey", "sum".into())
+}
+
+/// 273F7A4: each buff has a board of its own, though the buffs of one template share the nodes. What a node
+/// writes is there for the next one and for the next event. A new buff takes the board as it is (31B15B4), and
+/// what is written afterwards stays apart.
+#[test]
+fn a_buff_keeps_what_its_nodes_write_to_itself() {
+    let (mut b, _, rangers) = neighbours();
+    let strike = |b: &mut BattleController| {
+        struck(b, None, rangers, Fp::from(4000), DamageType::Arts);
+        // It lives on.
+        b.unit_mut(rangers).hp = Fp::from(5000);
+    };
+    b.unit_mut(rangers).hp = Fp::from(5000);
+    let child = new("child", BuffEvent::BuffFinish, vec![pay_sum()]);
+    let nodes = vec![halve(), pay_sum(), give("BUFF_OWNER", child)];
+    let mut twice = passive("twice", BuffEvent::TakeDamage, nodes);
+    twice.group = None;
+    b.new_buff(rangers, None, twice.clone());
+    b.new_buff(rangers, None, twice);
+    assert_eq!(costs(&mut b, strike), [-2000, -1000]);
+    assert_eq!(costs(&mut b, strike), [-4000, -2000]);
+    // Each child has the sum of its time.
+    let children = keyed(&b, rangers, "child").into_iter().map(|child| {
+        costs(&mut b, |b| {
+            b.end_buff(rangers, child);
+            b.finish_buffs(rangers);
+        })
+    });
+    let children: Vec<_> = children.collect();
+    assert_eq!(children, [[-2000], [-1000], [-4000], [-2000]]);
+}
+
+/// Runs `acts` for `source` with a hit of 100 of the first of `neighbours` on the second.
+fn on_hit(
+    acts: &[Act],
+    source: SourceType,
+    edit: impl FnOnce(&mut HpChange),
+) -> (BattleController, Snapshot, usize) {
+    let (mut b, croissant, rangers) = neighbours();
+    let mut hit = HpChange {
+        source: Some(croissant),
+        target: rangers,
+        damage: DamageType::Physical,
+        change: Fp::from(-100),
+        cancelled: None,
+    };
+    edit(&mut hit);
+    let mut snapshot = Snapshot {
+        target: Some(rangers),
+        modifier: Some(Modification::Hp(hit)),
+        ..b.snapshot()
+    };
+    let from = b.trace().unwrap().len();
+    run_as(&mut b, acts, source, &mut snapshot);
+    let rows = b.trace().unwrap()[from..].iter();
+    let draws = rows.filter(|row| matches!(row.event, Event::Draw { .. }));
+    let draws = draws.count();
+    (b, snapshot, draws)
+}
+
+/// 32E3520: the condition runs whatever its source and its own condition say, here IfNot first in its list and
+/// a class for buffs only (32796BC). The branch shares the snapshot with the nodes after the IfElse, and an
+/// empty one is a success (33772D4).
+#[test]
+fn a_branch_shares_the_snapshot_and_its_condition_always_runs() {
+    let change = |acts: &[Act]| {
+        let (_, snapshot, _) = on_hit(acts, 2, |_| {});
+        let Some(Modification::Hp(hit)) = snapshot.modifier else {
+            panic!("the hit is still there");
+        };
+        hit.change
+    };
+    let half = || damage_scale(0.5);
+    let both = [if_else(if_not(), vec![half()], vec![]), half()];
+    assert_eq!(change(&both), Fp::from(-25));
+    let other = [if_else(is_consumer(), vec![], vec![half()]), half()];
+    assert_eq!(change(&other), Fp::from(-25));
+    assert_eq!(change(&[is_consumer(), half()]), Fp::from(-100));
+    let empty = [if_else(is_consumer(), vec![half()], vec![]), half()];
+    assert_eq!(change(&empty), Fp::from(-50));
+}
+
+/// Evade 31D8BF4 draws only for a hit that it can cancel, and Dice 3B38E30 only for a chance above 1e-5.
+#[test]
+fn an_evasion_that_cannot_be_draws_nothing() {
+    let draws = |act: Act, edit: fn(&mut HpChange)| on_hit(&[act], BUFF, edit).2;
+    let sure = || evade("PHYSICAL", 1.);
+    assert_eq!(draws(sure(), |_| {}), 1);
+    assert_eq!(draws(sure(), |hit| hit.cancelled = Some(Cancel::Miss)), 0);
+    assert_eq!(draws(sure(), |hit| hit.damage = DamageType::Arts), 0);
+    assert_eq!(draws(evade("PHYSICAL", 1.1e-5), |_| {}), 1);
+    assert_eq!(draws(evade("PHYSICAL", 0.), |_| {}), 0);
+    let mut absent = sure();
+    absent.board.clear();
+    assert_eq!(draws(absent, |_| {}), 0);
+}
+
+/// No node asks which event brings it: one that ends its buff does so in each, also with an IfElse around it.
+#[test]
+fn a_node_runs_in_any_event() {
+    use BuffEvent::{GameOver, OwnerLocate, ProjectileBorn, TargetKilled};
+    for event in [GameOver, OwnerLocate, ProjectileBorn, TargetKilled] {
+        let (mut b, _, rangers) = neighbours();
+        let ends = if_else(if_not(), vec![finish_buff()], vec![]);
+        b.new_buff(rangers, None, passive("ends", event, vec![ends]));
+        b.raise(event, rangers, Layer::default());
+        assert!(keyed(&b, rangers, "ends").is_empty(), "{event:?}");
+    }
+}
+
+/// A part of no class: its nodes run with another target, which the nodes after it do not see.
+#[derive(Debug)]
+struct For(Option<InstanceId>, ActionList);
+
+impl ActionNode for For {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        source: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let own = snapshot.target;
+        snapshot.target = self.0.or(own);
+        let result = battle.run_actions(&self.1, board, source, snapshot);
+        snapshot.target = own;
+        result
+    }
+}
+
+#[test]
+fn a_list_runs_for_another_unit_with_the_same_function() {
+    let (mut b, croissant, rangers) = neighbours();
+    let event = BuffEvent::TakeDamage;
+    let mark = give("TARGET", new("mark", event, vec![]));
+    let mut passive = passive("own", event, vec![mark]);
+    let marks = passive.lists[&event].clone();
+    let own = [Some(croissant), None]
+        .map(|id| -> Box<dyn ActionNode> { Box::new(For(id, marks.clone())) });
+    passive.lists = Arc::new([(event, ActionList::new(own.into()))].into());
+    b.new_buff(rangers, None, passive);
+    hit(&mut b, rangers);
+    let marked = [croissant, rangers].map(|id| keyed(&b, id, "mark").len());
+    assert_eq!(marked, [1, 1]);
+}
+
+/// A part of no class, which forgets the modifier.
+#[derive(Debug)]
+struct Forgets(ActionList);
+
+impl ActionNode for Forgets {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        source: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        snapshot.modifier = None;
+        battle.run_actions(&self.0, board, source, snapshot)
+    }
+}
+
+/// 2781E24: a node changes its snapshot and not the context. An event within it still has the modifier of the
+/// one outside, and ON_AFTER_OUTPUT_DAMAGE takes nothing back for the next buff (2749CB0).
+#[test]
+fn an_event_within_takes_the_context_and_not_the_snapshot() {
+    let (mut b, croissant, rangers) = neighbours();
+    let event = BuffEvent::AfterOutputDamage;
+    let mark = |key: &str| give("MODIFIER_TARGET", new(key, BuffEvent::TakeDamage, vec![]));
+    let within = new("within", BuffEvent::BuffStart, vec![mark("inner")]);
+    let nodes = vec![give("BUFF_OWNER", within), mark("lost")];
+    let mut first = passive("first", event, nodes);
+    let forgets = Forgets(first.lists[&event].clone());
+    first.lists = Arc::new([(event, ActionList::new(vec![Box::new(forgets)]))].into());
+    b.new_buff(rangers, None, first);
+    b.new_buff(rangers, None, passive("second", event, vec![mark("next")]));
+    struck(
+        &mut b,
+        Some(rangers),
+        croissant,
+        Fp::from(100),
+        DamageType::Physical,
+    );
+    let marked = ["lost", "inner", "next"].map(|key| keyed(&b, croissant, key).len());
+    assert_eq!(marked, [0, 1, 1]);
+}
+
+/// 27A9F3C: the ended buffs finish from the last to the first, each once, though an event within the finish of
+/// one asks for all of them again.
+#[test]
+fn the_ended_buffs_finish_backwards_and_once() {
+    let (mut b, _, rangers) = neighbours();
+    let finish = BuffEvent::BuffFinish;
+    let one = b.new_buff(rangers, None, pays("one", &[(finish, 1)]));
+    let two = b.new_buff(rangers, None, pays("two", &[(finish, 2)]));
+    let three = Passive {
+        lists: strikes(finish, None, 0.01),
+        ..pays("three", &[])
+    };
+    let three = b.new_buff(rangers, None, three);
+    let ended = |b: &BattleController, uids: &[u32]| {
+        let mut b = b.clone();
+        for &uid in uids {
+            b.end_buff(rangers, uid);
+        }
+        costs(&mut b, |b| b.finish_buffs(rangers))
+    };
+    assert_eq!(ended(&b, &[one, two]), [2, 1]);
+    assert_eq!(ended(&b, &[one, two, three]), [2, 1]);
+}
+
+/// 27C2D38: once a buff has ended the new one, nobody hears of that any more, not even of 45.
+#[test]
+fn the_other_buffs_hear_no_more_of_a_new_one_that_has_ended() {
+    use BuffEvent::{OtherBuffStart, OtherResistableBuffStart};
+    let (mut b, _, rangers) = neighbours();
+    let clears = [
+        (
+            OtherBuffStart,
+            vec![cost(1), clear_all(&["clears", "hears"])],
+        ),
+        (OtherResistableBuffStart, vec![cost(2)]),
+    ];
+    b.new_buff(rangers, None, with(buff("clears", &[]), &clears));
+    let hears = [(OtherBuffStart, 10), (OtherResistableBuffStart, 20)];
+    let paid = costs(&mut b, |b| {
+        b.new_buff(rangers, None, pays("hears", &hears));
+    });
+    // It is kept.
+    assert_eq!(paid, [1]);
+    let stun = Passive {
+        buff: super::buff_tests::stunning(),
+        ..pays("", &[])
+    };
+    let paid = costs(&mut b, |b| {
+        b.new_buff(rangers, None, stun);
+    });
+    assert_eq!(paid, [1]);
+}
+
+/// A lookup by UID takes the buffs as they are (275C98C), so that a buff that comes within an event can end
+/// itself in its start, and one by key takes its letters as they are.
+#[test]
+fn a_new_buff_can_end_itself_within_an_event() {
+    let (mut b, _, rangers) = neighbours();
+    let mut brief = new("brief", BuffEvent::BuffStart, vec![finish_buff()]);
+    brief.modifiers = vec![(Attribute::Atk, Operation::Multiplier, 1.)];
+    let nodes = vec![give("BUFF_OWNER", brief)];
+    b.new_buff(rangers, None, passive("own", BuffEvent::TakeDamage, nodes));
+    let atk = b.unit(rangers).atk();
+    hit(&mut b, rangers);
+    assert!(keyed(&b, rangers, "brief").is_empty());
+    assert_eq!(b.unit(rangers).atk(), atk);
+    assert!(!b.remove_buff_by_key(rangers, "OWN"));
+    assert!(b.remove_buff_by_key(rangers, "own"));
 }

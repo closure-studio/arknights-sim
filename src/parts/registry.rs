@@ -14,7 +14,7 @@ use super::node::unit::{
 };
 
 /// `Torappu.Battle.Action.Nodes+<class>, Assembly-CSharp`.
-pub(super) const NODES: &[(&str, NodeReader)] = &[
+pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("AOEDamage", aoe_damage),
     ("AlwaysNext", always_next),
     ("AtkScaleUp", atk_scale_up),

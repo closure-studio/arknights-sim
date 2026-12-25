@@ -8,7 +8,7 @@ pub(super) mod unit;
 
 pub(crate) use unit::MODE;
 
-use super::registry::{NODES, find};
+use super::registry::find;
 use crate::engine::action::{ActionList, ActionNode};
 use crate::engine::buff_event::Aims;
 use crate::engine::context::ActionTargetType;
@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 /// What reads a node of one class. It has read every field of the node, or named it as unused, before
 /// it returns: whoever calls it then reports the fields that are left.
-pub(super) type NodeReader = fn(&mut Object<'_>, &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>>;
+pub(crate) type NodeReader = fn(&mut Object<'_>, &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>>;
 
 /// How a unit gets a buff.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -88,7 +88,7 @@ pub(crate) struct Created {
 }
 
 /// Where the nodes that are being read are, and what they can refer to.
-pub(super) struct Site<'a, 't> {
+pub(crate) struct Site<'a, 't> {
     event: BuffEvent,
     to: Subject,
     board: &'a Blackboard,
@@ -191,6 +191,8 @@ pub(crate) struct Own {
 
 /// Makes nodes of the raw buff templates.
 pub(crate) struct Templates<'a> {
+    /// What reads each class of a node.
+    nodes: &'a [(&'static str, NodeReader)],
     /// By name: every one that the squad needs.
     raw: &'a BTreeMap<String, Value>,
     /// The table of the ranges.
@@ -206,8 +208,14 @@ pub(crate) struct Templates<'a> {
 }
 
 impl<'a> Templates<'a> {
-    pub fn new(raw: &'a BTreeMap<String, Value>, ranges: &'a Value, data_root: &Path) -> Self {
+    pub fn new(
+        nodes: &'a [(&'static str, NodeReader)],
+        raw: &'a BTreeMap<String, Value>,
+        ranges: &'a Value,
+        data_root: &Path,
+    ) -> Self {
         Self {
+            nodes,
             raw,
             ranges,
             constants: data_root.join("excel/gamedata_const.json"),
@@ -299,7 +307,7 @@ fn list(nodes: Field<'_>, site: &mut Site<'_, '_>) -> Result<ActionList> {
     Ok(ActionList::new(found))
 }
 
-/// The node of a class that the table of [`NODES`] has.
+/// The node of a class that the table of the classes has.
 fn node(field: Field<'_>, site: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
     let mut node = field.object()?;
     let class = node.get("$type")?;
@@ -307,7 +315,7 @@ fn node(field: Field<'_>, site: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>
     let short = name.strip_prefix("Torappu.Battle.Action.Nodes+");
     let short = short.and_then(|name| name.strip_suffix(", Assembly-CSharp"));
     let short = short.unwrap_or(name);
-    let read = find(NODES, short).ok_or_else(|| class.unregistered(short))?;
+    let read = find(site.t.nodes, short).ok_or_else(|| class.unregistered(short))?;
     let read = read(&mut node, site);
     node.close();
     read

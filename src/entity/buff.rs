@@ -451,7 +451,9 @@ impl Buffs {
         let joined = self.list.iter().filter(|a| a.life != Life::Starting);
         let mut groups = joined.filter_map(|active| active.group.as_ref());
         let refused = |group: &Group| group.unique && groups.any(|other| other.key == group.key);
-        if next.buff.is_over() || next.group.as_ref().is_some_and(refused) {
+        // Its own start can have ended it (274D72C).
+        let over = next.life == Life::Ended || next.buff.is_over();
+        if over || next.group.as_ref().is_some_and(refused) {
             let mut over = self.list.remove(at);
             over.life = Life::Ended;
             self.finished.push(over);
