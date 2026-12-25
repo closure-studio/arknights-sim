@@ -762,7 +762,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 按 ID 或键移除 | 调用时（274E910、274ED24） | 该单位的下一个收尾时机，见下表 |
 | 单位死亡、撤退或漏怪 | 停机之后（275AAD4），按添加顺序逐个 | 紧接各自的失效（275AAE4） |
 
-收尾只有一个入口（`BattleController::finish_buffs`，对应 `_CheckFinishedBuffs` 274D7E4）。原生有 100 处调用，下表是模型会运行的事件；其余见表后。
+收尾是 `BattleController::finish_buffs`（`_CheckFinishedBuffs` 274D7E4）。除前两行由引擎直接调用外，它由事件带来：`BattleController::raise` 按事件表（[buff_event.rs](../src/engine/buff_event.rs)）决定遍历之后总是做、有监听者才做还是不做，没有监听者也走这一步。下表是会影响结果的时机；其余见表后。
 
 | 时机 | 单位 | 原生调用 |
 |---|---|---|

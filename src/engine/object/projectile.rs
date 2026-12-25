@@ -1,5 +1,7 @@
 use super::*;
+use crate::engine::BuffEvent;
 use crate::engine::Fp;
+use crate::engine::context::Layer;
 use crate::entity::{Body, Content, Shot};
 use crate::math::{EPS, round4, within};
 
@@ -182,6 +184,12 @@ impl BattleController {
                 key: shot.key.into(),
             });
         }
+        // Projectile.OnProjectileBorn 29EB14C.
+        let given = Layer {
+            projectile: Some(ObjectPtr::new(self, id)),
+            ..Layer::default()
+        };
+        self.raise(BuffEvent::ProjectileBorn, owner, given);
     }
     pub(super) fn fly(&mut self, id: InstanceId, mut p: Projectile, dt: Fp) {
         let uid = self.instance_uid(id);
@@ -215,7 +223,21 @@ impl BattleController {
         if let Some(t) = hit {
             // A source that is no object any more is null, whose UID is 0.
             let source = p.source.lock(self);
-            self.deal(source, t, p.atk, &p.content);
+            let layer = Layer {
+                source: Some(p.source),
+                target: Some(ObjectPtr::new(self, t)),
+                projectile: Some(ObjectPtr::new(self, id)),
+                main_target: target,
+                ..Layer::default()
+            };
+            // Projectile.OnHitTarget 29EBE5C, before its actions.
+            if let Some(source) = source {
+                self.raise(BuffEvent::ProjectileHitTarget, source, layer);
+            }
+            self.within(
+                |top| *top = layer,
+                |battle| battle.deal(source, t, p.atk, &p.content),
+            );
         }
         let impact = hit.map(|t| Event::Impact {
             uid,

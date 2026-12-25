@@ -1,7 +1,7 @@
 use super::BattleController;
-use super::action::Operand;
-use crate::engine::{EnemyState, InstanceId, ObjectPtr};
-use crate::entity::{BuffEvent, Character, Unit};
+use crate::engine::context::Layer;
+use crate::engine::{BuffEvent, EnemyState, InstanceId, ObjectPtr};
+use crate::entity::{Character, Unit};
 use crate::trace::Event;
 
 #[derive(Clone, Copy)]
@@ -21,7 +21,7 @@ impl BattleController {
         if self.is_enemy(id) {
             self.finish_enemy(id, reason, killer);
         } else {
-            self.finish_character(id, reason);
+            self.finish_character(id, reason, killer);
         }
         self.destroy_entity(id, reason);
     }
@@ -43,11 +43,8 @@ impl BattleController {
                 self.release(id);
                 self.record(Event::Die { uid });
                 self.change_state(id, finished);
-                // Entity.OnFinish 27C0380, before the buffs leave. Only operators hear of it.
-                if let Some(killer) = killer {
-                    self.raise(BuffEvent::TargetKilled, killer, id, Operand::None);
-                }
-                self.clear_buffs(id);
+                self.tell_killer(id, killer);
+                self.clear_buffs(id, reason, killer);
                 self.on_unit_destroyed(id);
             }
             Reason::ReachExit => {
@@ -55,7 +52,7 @@ impl BattleController {
                 let (stage, enemy, _) = self.stage_and_enemy(id);
                 let exit = enemy.exit(stage);
                 self.change_state(id, exit);
-                self.clear_buffs(id);
+                self.clear_buffs(id, reason, None);
                 self.release(id);
                 self.on_unit_destroyed(id);
                 let enemy = self.enemy(id);
@@ -74,7 +71,18 @@ impl BattleController {
         }
     }
 
-    fn finish_character(&mut self, id: InstanceId, reason: Reason) {
+    /// Entity.OnFinish 27C0380, before the buffs of `id` hear of it and leave.
+    fn tell_killer(&mut self, id: InstanceId, killer: Option<InstanceId>) {
+        if let Some(killer) = killer {
+            let given = Layer {
+                target: Some(ObjectPtr::new(self, id)),
+                ..Layer::default()
+            };
+            self.raise(BuffEvent::TargetKilled, killer, given);
+        }
+    }
+
+    fn finish_character(&mut self, id: InstanceId, reason: Reason, killer: Option<InstanceId>) {
         let uid = self.instance_uid(id);
         self.record(Event::CharFinish {
             uid,
@@ -84,7 +92,7 @@ impl BattleController {
         // OnOwnerDying 275DE8C, before the state machine leaves for DEAD (2B64B54-C8): a mode that
         // goes back here drops its cast. A withdrawal has done this with its refund.
         if let Reason::Death = reason {
-            self.finish_buffs(id);
+            self.raise(BuffEvent::OwnerDying, id, Layer::default());
         }
         self.interrupt(id);
         let c = self.character(id);
@@ -100,12 +108,13 @@ impl BattleController {
                 self.record(Event::Die { uid });
                 self.change_state(id, (Character::DEAD, Unit::FINISHED));
                 self.stop_skill(id);
-                self.clear_buffs(id);
+                self.tell_killer(id, killer);
+                self.clear_buffs(id, reason, killer);
             }
             Reason::Withdraw => {
                 self.change_state(id, (from, Unit::FINISHED));
                 self.stop_skill(id);
-                self.clear_buffs(id);
+                self.clear_buffs(id, reason, None);
                 self.release_all(id);
             }
             Reason::ReachExit => unreachable!("only enemies reach the exit"),

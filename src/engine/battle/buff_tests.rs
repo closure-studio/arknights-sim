@@ -3,6 +3,7 @@ use super::push_tests::put;
 use super::recovery_tests::{gains, hurt};
 use super::side_tests::{advance_until, start};
 use super::*;
+use crate::engine::context::AttackInfo;
 use crate::engine::{
     Attribute, Buff, EnemyState, Flag, InstanceId, Modifier, Operation, Panel, TickEvent,
 };
@@ -25,6 +26,18 @@ pub(super) fn buff(key: &str, modifiers: &[(Attribute, Operation, f32)]) -> Buff
             .collect(),
         flags: vec![],
     }
+}
+
+/// A hit with this final attack.
+pub(super) fn struck(
+    b: &mut BattleController,
+    source: Option<InstanceId>,
+    id: InstanceId,
+    atk: Fp,
+    damage: DamageType,
+) {
+    let amount = b.unit(id).calculate(atk, damage);
+    b.settle(source, id, amount, damage);
 }
 
 pub(super) fn stunning() -> Buff {
@@ -664,7 +677,13 @@ fn a_removed_buff_that_waits_for_its_finish_does_not_end_again() {
     // Its lifetime would be over in this tick.
     run_for(&mut b, 2);
     assert_eq!(count(&b), 1);
-    dead.settle(None, id, Fp::from(1_000_000), DamageType::Physical);
+    struck(
+        &mut dead,
+        None,
+        id,
+        Fp::from(1_000_000),
+        DamageType::Physical,
+    );
     assert_eq!(count(&dead), 1);
 }
 
@@ -817,7 +836,13 @@ fn a_buff_goes_with_its_target_and_not_with_its_source() {
 
     // A dead unit still lies there.
     let late = add(&mut b, ids[0], atk());
-    b.settle(None, ids[0], Fp::from(1_000_000), DamageType::Physical);
+    struck(
+        &mut b,
+        None,
+        ids[0],
+        Fp::from(1_000_000),
+        DamageType::Physical,
+    );
     assert!(keys(&b, ids[0]).is_empty() && !b.remove_buff(late));
     assert_eq!(raw(&b, ids[0], Panel::ATK), base);
 }
@@ -952,7 +977,7 @@ fn an_undeadable_unit_never_gets_less_than_one_hp() {
     let keep = add(&mut b, id, flagged("keep", Flag::Undeadable));
     let other = add(&mut b, id, flagged("other", Flag::Undeadable));
     let hit = |b: &mut BattleController, amount: Fp| {
-        b.settle(None, id, amount, DamageType::Physical);
+        struck(b, None, id, amount, DamageType::Physical);
     };
     let half = Fp::from_float(0.5);
     for (hp, amount) in [
@@ -1033,7 +1058,7 @@ fn an_undeadable_enemy_keeps_its_place_until_the_flag_is_gone() {
     let (id, _) = b.enemies().next().unwrap();
     add(&mut b, id, lasting(1., flagged("keep", Flag::Undeadable)));
     let hit = |b: &mut BattleController| {
-        b.settle(None, id, Fp::from(1_000_000), DamageType::Arts);
+        struck(b, None, id, Fp::from(1_000_000), DamageType::Arts);
         b.valid_target(id)
     };
     assert!(hit(&mut b) && !deadly(&b));
@@ -1192,7 +1217,7 @@ fn a_hit_finishes_the_ended_buffs_of_its_target_first() {
         }
         speed_up(&mut b, id);
         let from = b.trace().unwrap().len();
-        b.settle(None, id, Fp::from(atk), DamageType::Physical);
+        struck(&mut b, None, id, Fp::from(atk), DamageType::Physical);
         assert_eq!(paid(&b, from, [id]), [paid_now]);
         let uid = b.instance_uid(id);
         // The row has the HP at the entry of ApplyModifier, before the finish.
@@ -1225,7 +1250,7 @@ fn an_amount_within_the_tolerance_of_zero_does_nothing() {
     ] {
         let (mut b, id) = hurt(&slots, 500);
         let from = b.trace().unwrap().len();
-        b.settle(None, id, Fp::from_raw(atk), DamageType::Physical);
+        struck(&mut b, None, id, Fp::from_raw(atk), DamageType::Physical);
         let uid = b.instance_uid(id);
         let before = 500 * ONE;
         let mut expected = vec![Event::Damage {
@@ -1246,7 +1271,7 @@ fn an_amount_within_the_tolerance_of_zero_does_nothing() {
     }
     // A heal of nothing too.
     let (mut b, id) = hurt(&slots, 500);
-    b.settle(None, id, Fp::from_raw(42_949), DamageType::Heal);
+    struck(&mut b, None, id, Fp::from_raw(42_949), DamageType::Heal);
     assert_eq!(b.unit(id).hp, Fp::from(500));
 }
 
@@ -1742,7 +1767,11 @@ fn damage_finishes_the_ended_buffs_of_its_source_in_the_calculation() {
         run_for(&mut b, 25);
         [spot, bubble].map(|id| speed_up(&mut b, id));
         let from = b.trace().unwrap().len();
-        let amount = b.final_atk(Some(spot), bubble, Fp::from(atk), Fp::from(1), damage);
+        let info = AttackInfo {
+            atk: Fp::from(atk),
+            atk_scale: Fp::from(1),
+        };
+        let amount = b.formula(Some(spot), bubble, info, damage);
         b.settle(Some(spot), bubble, amount, damage);
         let uids = [spot, bubble].map(|id| b.instance_uid(id));
         assert_eq!(

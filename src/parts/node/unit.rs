@@ -1,7 +1,7 @@
 //! Nodes that act on a unit, its skill or its abilities.
 use super::{Comes, Site, admit, key, require, wants};
-use crate::engine::Fp;
-use crate::entity::{BuffEvent, Node};
+use crate::engine::{BuffEvent, Fp};
+use crate::entity::Node;
 use crate::parts::buff::force;
 use crate::read::Rule::{Abilities, Nodes};
 use crate::read::{Object, Result, Unused};
@@ -66,7 +66,7 @@ pub(in crate::parts) fn switch_mode(
     require(node, wants! { "_targetType": "\"TARGET\"" });
     let restart = node.get("_restartFSM");
     let index = node.get("_modeIndex");
-    if site.event == BuffEvent::Finish {
+    if site.event == BuffEvent::BuffFinish {
         require(node, wants! { "_restoreDefault": "true" });
         // It restores the default mode.
         node.ignore(Unused::Native, &["_loadModeFromBlackboard"]);

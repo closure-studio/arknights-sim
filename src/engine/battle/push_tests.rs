@@ -1,9 +1,10 @@
 use super::ability_tests::{SPOT, load};
 use super::buff_tests::stunning;
 use super::side_tests::{advance_until, events, find, start};
+use super::talent_tests::uids;
 use super::*;
 use crate::engine::{Buff, EnemyState, InstanceId, Panel};
-use crate::entity::{BuffEvent, Node, Passive};
+use crate::entity::{Node, Passive};
 use crate::math::{Vec2, nds, round4};
 
 const HOUND: &str = "enemy_1000_gopro_2";
@@ -164,7 +165,7 @@ fn the_buff_of_a_push_takes_a_uid_and_does_not_stay() {
         ),
     ] {
         let mut b = b.clone();
-        let before = b.unit(id).buffs.uids();
+        let before = uids(&b, id);
         let from = b.trace().unwrap().len();
         let buff = Buff {
             key: "push".into(),
@@ -175,13 +176,13 @@ fn the_buff_of_a_push_takes_a_uid_and_does_not_stay() {
         let push = Passive {
             group: Some(buff.group()),
             buff,
-            lists: std::sync::Arc::new([(BuffEvent::Start, nodes)].into()),
+            lists: std::sync::Arc::new([(BuffEvent::BuffStart, nodes)].into()),
         };
         let uid = b.new_buff(id, Some(spot), push.clone());
         assert_eq!(b.new_buff(id, None, push), uid + 1);
         let moved = b.enemy(id).state() == Some(EnemyState::Unbalance);
         assert_eq!(moved, moves);
-        assert_eq!(b.unit(id).buffs.uids(), before);
+        assert_eq!(uids(&b, id), before);
         let mut rows = b.trace().unwrap()[from..].iter();
         let row = |e: &Event| matches!(e, Event::BuffOn { .. } | Event::BuffOff { .. });
         assert!(!rows.any(|r| row(&r.event)));

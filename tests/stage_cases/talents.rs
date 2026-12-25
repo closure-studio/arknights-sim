@@ -736,12 +736,6 @@ fn a_buff_template_that_no_run_executes_is_refused_by_its_field() {
             json!({ "ON_BUFF_TRIGGER": [evade] }),
             "eventToActions.ON_BUFF_TRIGGER".into(),
         ),
-        // What a cached shot raises in place of ON_CALCULATE_DAMAGE.
-        (
-            "/evade_physical/eventToActions".into(),
-            json!({ "ON_CALCULATE_CACHED_PROJECTILE_DAMAGE": [evade] }),
-            "eventToActions.ON_CALCULATE_CACHED_PROJECTILE_DAMAGE".into(),
-        ),
         // Of two events, that whose operand the node does not work on.
         (
             "/evade_physical/eventToActions".into(),

@@ -276,8 +276,8 @@ impl Unit {
     /// the last one (27BD0E8), those are the HP of its modified maximum: a unit with full HP keeps
     /// them full here, which is at least 1. So none is an attempt to leave it none. Loading lets none of
     /// these buffs have nodes for its start.
-    pub fn mount(&mut self, uid: u32, passive: Passive) {
-        self.buffs.list(uid, passive);
+    pub fn mount(&mut self, uid: u32, source: ObjectPtr, passive: Passive) {
+        self.buffs.list(uid, Some(source), passive);
         let mut next = match self.buffs.started(uid) {
             Started::Lasts(change) => Some(change),
             Started::Over | Started::Gone => None,

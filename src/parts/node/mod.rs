@@ -12,8 +12,8 @@ pub(crate) use unit::MODE;
 
 use super::buff::number;
 use super::registry::{NODES, find};
-use crate::engine::{Blackboard, Fp, PUSH_FORCES, PUSH_ZERO_INDEX};
-use crate::entity::{AbilityId, BuffEvent, Lists, Node};
+use crate::engine::{Blackboard, BuffEvent, Fp, PUSH_FORCES, PUSH_ZERO_INDEX};
+use crate::entity::{AbilityId, Lists, Node};
 use crate::read::Rule::{Buffs, Data, Nodes};
 use crate::read::{Field, Log, Object, Result, Unused, every};
 use serde_json::Value;
@@ -24,18 +24,6 @@ use std::sync::Arc;
 /// What reads a node of one class. It has read every field of the node, or named it as unused, before
 /// it returns: whoever calls it then reports the fields that are left.
 pub(super) type NodeReader = fn(&mut Object<'_>, &mut Site<'_, '_>) -> Result<Node>;
-
-/// The events whose nodes a run executes.
-const EVENTS: [(&str, BuffEvent); 8] = [
-    ("ON_BUFF_START", BuffEvent::Start),
-    ("ON_BUFF_FINISH", BuffEvent::Finish),
-    ("ON_TAKE_DAMAGE", BuffEvent::TakeDamage),
-    ("ON_CALCULATE_DAMAGE", BuffEvent::CalculateDamage),
-    ("ON_OUTPUT_DAMAGE", BuffEvent::OutputDamage),
-    ("ON_TARGET_KILLED", BuffEvent::TargetKilled),
-    ("ON_BEFORE_TRY_SET_HP_ZERO", BuffEvent::BeforeTrySetHpZero),
-    ("ON_POST_TRY_SET_HP_ZERO", BuffEvent::PostTrySetHpZero),
-];
 
 /// How a unit gets a buff. With the event it says which nodes the template of the buff can have.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,7 +50,10 @@ pub(crate) enum Comes {
 impl Comes {
     /// Whether a run brings it `event`. A finish also comes as the unit leaves.
     fn hears(self, event: BuffEvent) -> bool {
-        let (start, finish) = (event == BuffEvent::Start, event == BuffEvent::Finish);
+        let (start, finish) = (
+            event == BuffEvent::BuffStart,
+            event == BuffEvent::BuffFinish,
+        );
         match self {
             Self::Own => !start,
             Self::Foreign => !start && !finish,
@@ -103,17 +94,17 @@ impl Site<'_, '_> {
 
     /// Whether it starts or ends.
     fn edge(&self) -> bool {
-        matches!(self.event, BuffEvent::Start | BuffEvent::Finish)
+        matches!(self.event, BuffEvent::BuffStart | BuffEvent::BuffFinish)
     }
 
     /// Whether an ability gives it and it starts.
     fn given(&self) -> bool {
-        (self.event, self.comes) == (BuffEvent::Start, Comes::Given)
+        (self.event, self.comes) == (BuffEvent::BuffStart, Comes::Given)
     }
 
     /// Whether an ability or a node gives it and it starts.
     fn brought(&self) -> bool {
-        self.event == BuffEvent::Start && matches!(self.comes, Comes::Created | Comes::Given)
+        self.event == BuffEvent::BuffStart && matches!(self.comes, Comes::Created | Comes::Given)
     }
 
     /// This entry of the board, which `node` reads.
@@ -236,9 +227,9 @@ impl<'a> Templates<'a> {
         let events = template.get("eventToActions");
         template.close();
         let lists = every(events?.members()?.map(|(name, nodes)| {
-            let mut known = EVENTS.iter().filter(|(_, event)| comes.hears(*event));
-            let known = known.find(|(known, _)| *known == name);
-            let &(_, event) = known.ok_or_else(|| nodes.unwired(name))?;
+            let row = BuffEvent::named(name);
+            let wired = row.filter(|row| row.missing.is_none() && comes.hears(row.event));
+            let event = wired.ok_or_else(|| nodes.unwired(name))?.event;
             let mut site = Site {
                 event,
                 comes,

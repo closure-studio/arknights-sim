@@ -5,13 +5,14 @@ use crate::read::LoadError;
 use crate::stage::{Run, Stage};
 use crate::trace::{Event, Record};
 
+use super::context::{Call, Context, Layer};
 use super::coroutine::CoroutineSimulator;
 use super::event::FixedEvents;
 use super::object::ObjectManager;
 use super::random::{Dice, PrdCounter, PrdKey};
 use super::{
-    CoroutineHost, DefaultGameMode, Fp, GameMode, InstanceId, LegacyRandom, Phase, PlayerSide,
-    Tweens,
+    BuffEvent, CoroutineHost, DefaultGameMode, Fp, GameMode, InstanceId, LegacyRandom, Phase,
+    PlayerSide, Tweens,
 };
 
 #[cfg(test)]
@@ -22,6 +23,8 @@ mod block;
 mod buff;
 #[cfg(test)]
 mod buff_tests;
+#[cfg(test)]
+mod event_tests;
 #[cfg(test)]
 mod frame_tests;
 #[cfg(test)]
@@ -166,6 +169,9 @@ pub struct BattleController {
     pub(super) inactive_players: HashSet<PlayerSide>,
     /// The UID of the last buff, as Buff.OnAllocate 27440F4 counts them.
     buff_counter: u32,
+    /// The buffs that have had their finish, each with the frame of it, until they are recycled.
+    finished_buffs: Vec<(u32, BuffId)>,
+    pub(super) context: Call<Context>,
 }
 
 impl BattleController {
@@ -208,6 +214,8 @@ impl BattleController {
             fixed_events: FixedEvents::default(),
             inactive_players: HashSet::new(),
             buff_counter: 0,
+            finished_buffs: Vec::new(),
+            context: Call::default(),
         }
     }
 
@@ -306,10 +314,12 @@ impl BattleController {
             counts: game.counts(),
         };
         self.record(event);
-        // OnGameOver 275E214 of every unit, from _DoFinishGame 26D36F4.
+        // Unit.OnGameOver 2BCA348 of each that is alive, from _DoFinishGame 26D36F4.
         let units: Vec<_> = self.units().map(|(id, _)| id).collect();
         for id in units {
-            self.finish_buffs(id);
+            if self.valid_target(id) {
+                self.raise(BuffEvent::GameOver, id, Layer::default());
+            }
         }
     }
 

@@ -1,4 +1,6 @@
 use super::{BattleController, Fp, Game, HALF_FIXED_DELTA_TIME_FP, PlayerSide, Reason};
+use crate::engine::BuffEvent;
+use crate::engine::context::Layer;
 use crate::engine::{InstanceId, PeriodicTicker, PrecisePeriodicTimer, UnitTweens};
 use crate::entity::{Action, BattleSide, Character};
 use crate::stage::{
@@ -138,13 +140,13 @@ impl BattleController {
         self.record(Event::Cost { cost });
     }
 
-    /// ModifyCost 26D45A8, of which `source` is the source: OnOutputModifier 275F82C (26ED2F4).
+    /// ModifyCost 26D45A8, of which `source` is the source (26ED2F4).
     pub(super) fn modify_cost(&mut self, source: InstanceId, delta: i32) {
         // get_isPlaying (26D46AC): the frame in which the battle ends goes on without it.
         if self.running_game().result.is_some() {
             return;
         }
-        self.finish_buffs(source);
+        self.raise(BuffEvent::OutputModifier, source, Layer::default());
         // get_isCancelled 29CEE7C, before SetCost (26ED310-31C).
         if delta != 0 {
             self.add_cost(delta);
@@ -312,10 +314,14 @@ impl BattleController {
         let table = &mut self.tweens;
         character.face_born(starts, &mut UnitTweens { table, unit: id });
         self.born_character(id, character);
+        // Entity.OnBorn 27BFE48.
+        self.raise(BuffEvent::OwnerBorn, id, Layer::default());
         self.reach_born(id);
         for passive in &op.passives {
             self.new_buff(id, Some(id), passive.clone());
         }
+        // Unit.OnBorn 2BCFAC4.
+        self.raise(BuffEvent::OwnerPostBorn, id, Layer::default());
         let c = self.character(id);
         self.record(Event::Deploy {
             uid,

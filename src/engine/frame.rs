@@ -152,6 +152,7 @@ impl BattleController {
                 callback(battle, TickEvent::Tick(id));
             }),
             FrameStep::Operations if self.game().is_some() => self.replay_operations(),
+            FrameStep::RemovedBuffs => self.recycle_buffs(),
             FrameStep::Physics => self.simulate_physics(dt.as_float()),
             FrameStep::Coroutines => self.simulate_tick(),
             FrameStep::LateObjects => self.dispatch_objects(|battle, id| {
@@ -167,7 +168,6 @@ impl BattleController {
             | FrameStep::ParallelScripts
             | FrameStep::MainScripts
             | FrameStep::AntiCheat
-            | FrameStep::RemovedBuffs
             | FrameStep::Dialog
             | FrameStep::GlobalBuffs
             | FrameStep::Environment

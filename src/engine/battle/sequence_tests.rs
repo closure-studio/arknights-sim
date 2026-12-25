@@ -1,14 +1,13 @@
-use super::action::{Operand, Snapshot};
-use super::buff_tests::{buff, run_for, stunning};
+use super::buff_tests::{buff, run_for, struck, stunning};
 use super::side_tests::advance_until;
 use super::skill_tests::{alone, fill, only, run_to, skill};
-use super::talent_tests::{create, edited_neighbours, neighbours, passive};
+use super::talent_tests::{create, edited_neighbours, neighbours, passive, uids};
 use super::*;
+use crate::engine::context::Snapshot;
 use crate::engine::{Attribute, InstanceId, Operation as Op};
 use crate::entity::{
-    AbilityData, AbilityGroup, AbilityId, Attack, BUFF, Base, BuffEvent, Character, Clip, Content,
-    DamageType, Grouping, Hit, Limit, Node, Order, Passive, Reach, Replacement, Rules, Selector,
-    TargetSide,
+    AbilityData, AbilityGroup, AbilityId, Attack, BUFF, Base, Character, Clip, Content, DamageType,
+    Grouping, Hit, Limit, Node, Order, Passive, Reach, Replacement, Rules, Selector, TargetSide,
 };
 use crate::stage::{ActiveTalent, Among, Aura};
 use crate::trace::Event;
@@ -25,7 +24,7 @@ pub(super) const ENDLESS: i64 = 773_094_113_280_000;
 const TICK: i64 = 143_165_440;
 
 pub(super) fn plain(key: &str) -> Passive {
-    passive(key, BuffEvent::Start, vec![])
+    passive(key, BuffEvent::BuffStart, vec![])
 }
 
 fn trigger(ability: AbilityId) -> Node {
@@ -161,11 +160,13 @@ fn rows_of(
 /// What a list of nodes of a buff on `id` returns.
 fn run(b: &mut BattleController, id: InstanceId, buff: u32, nodes: &[Node]) -> bool {
     let mut snapshot = Snapshot {
-        buff,
-        owner: id,
+        buff: Some(BuffId {
+            target: id,
+            uid: buff,
+        }),
         source: Some(id),
-        target: id,
-        operand: Operand::None,
+        target: Some(id),
+        ..b.snapshot()
     };
     b.run_actions(nodes, BUFF, &mut snapshot)
 }
@@ -410,7 +411,7 @@ fn a_trigger_on_a_unit_that_leaves_comes_to_nothing() {
             let count = children.len();
             let (mut b, id, first) = with_group(children.clone(), true, vec![]);
             let trigger = trigger(AbilityId(first + count));
-            let ends = passive("ends", BuffEvent::Finish, vec![trigger, create("next")]);
+            let ends = passive("ends", BuffEvent::BuffFinish, vec![trigger, create("next")]);
             b.new_buff(id, None, ends);
             let mut dying = b.clone();
             dying.unit_mut(id).hp = Fp::from(0);
@@ -641,11 +642,13 @@ fn an_area_hits_everyone_in_it() {
     let run = |b: &mut BattleController, scale: f32, source| {
         let from = b.trace().unwrap().len();
         let mut snapshot = Snapshot {
-            buff: 0,
-            owner: croissant,
+            buff: Some(BuffId {
+                target: croissant,
+                uid: 0,
+            }),
             source,
-            target: croissant,
-            operand: Operand::None,
+            target: Some(croissant),
+            ..b.snapshot()
         };
         let result = b.run_actions(&[area(scale)], BUFF, &mut snapshot);
         let rows = b.trace().unwrap()[from..].iter();
@@ -675,7 +678,7 @@ fn an_area_hits_everyone_in_it() {
 fn derived_buffs_end_with_their_parent_and_alone() {
     let (mut b, id, _) = with_group(stand(), true, vec![]);
     let nested = |key: &str, finish: &str| {
-        let mut nested = passive(key, BuffEvent::Finish, vec![create(finish)]);
+        let mut nested = passive(key, BuffEvent::BuffFinish, vec![create(finish)]);
         nested.group = None;
         nested
     };
@@ -684,8 +687,8 @@ fn derived_buffs_end_with_their_parent_and_alone() {
         Node::CreateDerivedBuff(nested("two", "two ends")),
     ];
     let lists = [
-        (BuffEvent::Start, start),
-        (BuffEvent::Finish, vec![create("parent ends")]),
+        (BuffEvent::BuffStart, start),
+        (BuffEvent::BuffFinish, vec![create("parent ends")]),
     ];
     let mut parent = plain("parent");
     parent.lists = Arc::new(lists.into());
@@ -755,14 +758,14 @@ fn a_derived_buff_that_ends_in_a_walk_does_not_hear_of_its_event() {
             false => Node::AlwaysNext,
         };
         let lists = [
-            (BuffEvent::Start, vec![Node::CreateDerivedBuff(hears)]),
+            (BuffEvent::BuffStart, vec![Node::CreateDerivedBuff(hears)]),
             (BuffEvent::BeforeTrySetHpZero, vec![node]),
         ];
         let mut parent = plain("parent");
         parent.lists = Arc::new(lists.into());
         b.new_buff(id, Some(id), parent);
         let rows = rows_of(&mut b, id, |b| {
-            b.settle(None, id, Fp::from(100_000), DamageType::Physical);
+            struck(b, None, id, Fp::from(100_000), DamageType::Physical);
         });
         assert_eq!(texts(&rows).contains(&"on heard"), !ends);
         assert_eq!(texts(&rows)[0] == "off one", ends);
@@ -833,7 +836,7 @@ fn the_finish_of_a_buff_of_a_unit_that_leaves_has_what_the_later_ones_give() {
     b.new_buff(
         croissant,
         Some(croissant),
-        passive("first", BuffEvent::Finish, list),
+        passive("first", BuffEvent::BuffFinish, list),
     );
     let mut strong = plain("strong");
     let more = |attribute| (attribute, Op::Addition, 1000.);
@@ -864,9 +867,13 @@ fn the_finish_of_a_buff_of_a_unit_that_leaves_has_what_the_later_ones_give() {
 #[test]
 fn a_clear_ends_each_buff_that_is_not_kept() {
     let (mut b, id, _) = with_group(stand(), true, vec![]);
-    let own: Vec<_> = b.unit(id).buffs.uids();
+    let own = uids(&b, id);
     for key in ["a", "keep", "b"] {
-        let mut listed = passive(key, BuffEvent::Finish, vec![create(&format!("{key} ends"))]);
+        let mut listed = passive(
+            key,
+            BuffEvent::BuffFinish,
+            vec![create(&format!("{key} ends"))],
+        );
         listed.group = None;
         b.new_buff(id, None, listed);
     }
@@ -1151,7 +1158,7 @@ fn a_group_that_the_end_of_a_buff_casts_starts_in_the_same_frame() {
     ];
     let (mut b, id, first) = with_group(children, true, vec![]);
     let trigger = vec![trigger(AbilityId(first + 3))];
-    let mut stand = passive("stand", BuffEvent::Finish, trigger);
+    let mut stand = passive("stand", BuffEvent::BuffFinish, trigger);
     stand.buff.lifetime = Some(Fp::from_float(0.1));
     b.new_buff(id, Some(id), stand);
     let rows = rows_of(&mut b, id, |b| run_for(b, 80));

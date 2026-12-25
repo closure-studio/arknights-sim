@@ -5,8 +5,7 @@ use super::talent_tests::{edited_neighbours, passive};
 use super::*;
 use crate::engine::{InstanceId, TickEvent};
 use crate::entity::{
-    AbilityData, AbilityGroup, AbilityId, Attack, BuffEvent, Content, Grouping, Node, Reach,
-    Selector,
+    AbilityData, AbilityGroup, AbilityId, Attack, Content, Grouping, Node, Reach, Selector,
 };
 use crate::trace::Event;
 
@@ -253,7 +252,7 @@ fn a_unit_that_leaves_before_its_spells_or_between_them_marks_no_one() {
             let first = combat.abilities.len();
             let children = [first, first + 1].map(AbilityId);
             let hurts = Node::AoeDamage(Box::new(on(&[(0., 0.)], scale)));
-            let hurts = passive("first", BuffEvent::Start, vec![hurts]);
+            let hurts = passive("first", BuffEvent::BuffStart, vec![hurts]);
             let (selector, _) = on(&[(1., 0.), (-1., 0.), (0., 1.), (0., -1.)], 0.);
             let mark = Attack::Mark {
                 selector,

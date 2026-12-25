@@ -1,6 +1,7 @@
 //! Nodes that make buffs and end them.
 use super::{Comes, Site, admit, require, wants};
-use crate::entity::{Attribute, Buff, BuffEvent, Flag, Group, Node, Operation, Passive, Receiver};
+use crate::engine::BuffEvent;
+use crate::entity::{Attribute, Buff, Flag, Group, Node, Operation, Passive, Receiver};
 use crate::parts::buff::{ATTRIBUTES, Change, DURATION, LIFETIME, modifiers};
 use crate::read::Rule::{Attributes, Buffs, Data, Nodes};
 use crate::read::{Field, Object, Result, Unused, every};
@@ -116,7 +117,7 @@ pub(in crate::parts) fn create_buff(
     let names = [site.names, &[next]].concat();
     let lists = site.t.read(&names, comes, site.board, site.user)?;
     // It would join a group behind the buffs that its start brings (274D708, 274D7A4).
-    if group.is_some() && lists.contains_key(&BuffEvent::Start) {
+    if group.is_some() && lists.contains_key(&BuffEvent::BuffStart) {
         let rule = Buffs("require true for a buff with a start");
         node.reject("_buff.disableOverride", rule);
     }

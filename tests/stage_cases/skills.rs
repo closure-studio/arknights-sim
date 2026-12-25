@@ -219,8 +219,10 @@ fn a_value_comes_from_the_board_and_otherwise_from_the_prefab() {
     let (_cut, data) = row(|level| {
         level["duration"] = json!(-1.);
         level["spData"]["initSp"] = json!(400);
-        // The enum name is compared without case.
-        level["blackboard"] = json!([{"key": "ATK", "value": 0.5}]);
+        // The enum name is compared without case, and a string is no number (4351CA0).
+        level["blackboard"] = json!([
+            {"key": "atk", "valueStr": "x"}, {"key": "ATK", "value": 0.5},
+        ]);
     });
     let skill = assemble(&data, &prefabs, &member(SPOT, 0, 0, 1))
         .skill
@@ -258,7 +260,6 @@ fn a_row_that_no_battle_executes_is_refused_by_its_field() {
     for (entry, value) in [
         ("skill_max_trigger_time", json!({"value": 2})),
         ("skill_cost_min_sp", json!({"value": 5})),
-        ("atk", json!({"valueStr": "x"})),
     ] {
         let (_root, data) = row(|level| {
             let mut value = value.clone();

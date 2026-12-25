@@ -8,10 +8,10 @@ use super::prefab::{
 use super::skill::{Beside, REMAINING_TIME};
 use super::squad::Loader;
 use super::{Member, SkillCast, SkillConfig, no_attack};
-use crate::engine::{Blackboard, BlackboardValue, Fp};
+use crate::engine::{Blackboard, BlackboardValue, BuffEvent, Fp};
 use crate::entity::{
-    AbilityData, AbilityGroup, AbilityId, Attack, Buff, BuffEvent, Group, Grouping, HitBuff, Lists,
-    Node, Passive, Reach, Receiver,
+    AbilityData, AbilityGroup, AbilityId, Attack, Buff, Group, Grouping, HitBuff, Lists, Node,
+    Passive, Reach, Receiver,
 };
 use crate::parts::buff::{DURATION, LIFETIME, modifiers, number};
 use crate::parts::node::{Castable, Comes, MODE, OTHERWISE, Own, RETAINED, THEN, Templates, User};
@@ -611,7 +611,7 @@ fn passive(
         Ok(every(values)?.into_iter().fold(Fp::from(0), sum))
     });
     let lists = templates.read(&[&prefab.template], comes, board, origin.user())?;
-    if let Some(start) = lists.get(&BuffEvent::Start) {
+    if let Some(start) = lists.get(&BuffEvent::BuffStart) {
         let path = format!("template {}.eventToActions.ON_BUFF_START", prefab.template);
         let clears = |node: &Node| match node {
             Node::ClearAllBuffs(kept) if !kept.contains(key) => Some(RETAINED),

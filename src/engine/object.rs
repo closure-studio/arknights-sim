@@ -3,8 +3,8 @@ mod projectile;
 
 use super::{BattleController, Enemy, Fp, Game, UnitTweens};
 use crate::entity::{BattleSide, Character, Unit};
-use crate::stage::Stage;
 use crate::stage::map::TileMap;
+use crate::stage::{GridPosition, Stage};
 use crate::trace::Event;
 
 /// Stable BObject handle independent of allocation UID, valid only in the issuing controller and its clones.
@@ -273,10 +273,23 @@ impl BattleController {
         c
     }
     pub(super) fn unit(&self, id: InstanceId) -> &Unit {
+        self.any_unit(id).expect("expected a unit")
+    }
+    /// [`Self::unit`], unless `id` has none any more.
+    pub(super) fn any_unit(&self, id: InstanceId) -> Option<&Unit> {
         match &self.object_manager.instances[id.0].payload {
-            Payload::Character(c) => &c.unit,
-            Payload::Enemy(e) => &e.unit,
-            Payload::Plain(_) | Payload::Projectile(_) => unreachable!("expected a unit"),
+            Payload::Character(c) => Some(&c.unit),
+            Payload::Enemy(e) => Some(&e.unit),
+            Payload::Plain(_) | Payload::Projectile(_) => None,
+        }
+    }
+    /// Entity.rootTile: the tile under the unit.
+    pub(super) fn root_tile(&self, id: InstanceId) -> GridPosition {
+        if self.is_enemy(id) {
+            let (x, y) = self.enemy(id).map_position();
+            GridPosition::from_vector_position(x, y)
+        } else {
+            self.character(id).tile
         }
     }
     /// The rows of Entity.Init and Entity.OnBorn. Both show the panel without its buffs
@@ -379,9 +392,16 @@ impl BattleController {
 
     fn recycle_slot(&mut self, id: InstanceId) {
         self.unregister_b_object(id);
+        self.object_manager.instances[id.0].instance_uid = None;
+        self.leave_slot(id);
+    }
+
+    /// Drops what was in the slot, unless it has been allocated again.
+    pub(super) fn empty_slot(&mut self, id: InstanceId) {
         let object = &mut self.object_manager.instances[id.0];
-        object.instance_uid = None;
-        object.payload = Payload::Plain(object.player_side());
+        if object.instance_uid.is_none() {
+            object.payload = Payload::Plain(object.player_side());
+        }
     }
 
     /// BObject.instanceUid as read by CompareTo (RVA 0x273B9A0).

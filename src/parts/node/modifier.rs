@@ -1,10 +1,8 @@
 //! Nodes that change a hit or a heal, or make one.
 use super::flow::target_options;
 use super::{Site, admit, key, require, wants};
-use crate::engine::{BlackboardValue, Fp};
-use crate::entity::{
-    Base, BuffEvent, Content, DamageType, Limit, Node, Order, Rules, Selector, TargetSide,
-};
+use crate::engine::{BlackboardValue, BuffEvent, Fp};
+use crate::entity::{Base, Content, DamageType, Limit, Node, Order, Rules, Selector, TargetSide};
 use crate::parts::target::tiles;
 use crate::read::Rule::{Data, Nodes};
 use crate::read::{Object, Result, Unused};

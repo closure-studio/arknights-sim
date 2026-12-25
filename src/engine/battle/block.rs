@@ -1,4 +1,6 @@
 use super::BattleController;
+use crate::engine::BuffEvent;
+use crate::engine::context::Layer;
 use crate::engine::{Fp, InstanceId, Tween};
 use crate::math::{Vec2, norm};
 use crate::trace::Event;
@@ -174,8 +176,8 @@ impl BattleController {
     /// OnOwnerBlockeeChanged 276D36C of both, from Register- and UnregisterBlocker (2B8084C,
     /// 2B80EAC) and Character.OnBlockeeChanged (2B67FBC).
     fn finish_block(&mut self, blocker: InstanceId, enemy: InstanceId) {
-        self.finish_buffs(enemy);
-        self.finish_buffs(blocker);
+        self.raise(BuffEvent::OwnerBlockeeChanged, enemy, Layer::default());
+        self.raise(BuffEvent::OwnerBlockeeChanged, blocker, Layer::default());
     }
     pub(super) fn release_all(&mut self, id: InstanceId) {
         let blocked = std::mem::take(&mut self.character_mut(id).blocked);

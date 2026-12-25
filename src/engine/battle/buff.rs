@@ -1,6 +1,8 @@
-use super::BattleController;
+use super::{BattleController, Reason};
+use crate::engine::BuffEvent;
+use crate::engine::context::Layer;
 use crate::engine::{Buff, Flag, Fp, InstanceId, ObjectPtr, Panel};
-use crate::entity::{BuffEvent, Change, Character, Lists, Passive, Reach, Started, Unit};
+use crate::entity::{Change, Character, Lists, Passive, Reach, Started, Unit};
 use crate::stage::{ActiveTalent, Among, Aura, Run};
 use crate::trace::{Event, token};
 use std::fmt;
@@ -9,8 +11,8 @@ use std::sync::Arc;
 /// One buff on one unit. No other buff of the same controller ever has the same ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BuffId {
-    target: InstanceId,
-    uid: u32,
+    pub(crate) target: InstanceId,
+    pub(crate) uid: u32,
 }
 
 /// Why a buff cannot be added.
@@ -186,7 +188,7 @@ impl BattleController {
     pub(super) fn attach(&mut self, id: InstanceId, unit: &mut Unit, passive: &Passive) -> u32 {
         let uid = self.next_buff();
         self.record(self.buff_on(id, uid, Some(id), passive.buff.key.clone()));
-        unit.mount(uid, passive.clone());
+        unit.mount(uid, ObjectPtr::new(self, id), passive.clone());
         uid
     }
 
@@ -384,9 +386,11 @@ impl BattleController {
     ) -> u32 {
         let uid = self.make_buff(target);
         let on = self.buff_on(target, uid, source, passive.buff.key.clone());
-        let lists = passive.lists.clone();
-        self.unit_mut(target).buffs.list(uid, passive);
-        self.run_own(BuffEvent::Start, &lists, (target, uid), source);
+        let from = source.map(|id| ObjectPtr::new(self, id));
+        self.unit_mut(target).buffs.list(uid, from, passive);
+        let own = BuffId { target, uid };
+        self.run_buff(BuffEvent::BuffStart, own);
+        self.raise_other_start(own);
         match self.unit_mut(target).buffs.started(uid) {
             Started::Lasts(change) => {
                 self.retouch(target, change, Some(on));
@@ -394,10 +398,7 @@ impl BattleController {
                     self.retouch(target, change, None);
                 }
             }
-            Started::Over => {
-                self.end_derived(target, uid, true);
-                self.run_own(BuffEvent::Finish, &lists, (target, uid), source);
-            }
+            Started::Over => self.run_finish(own),
             Started::Gone => {}
         }
         uid
@@ -431,8 +432,12 @@ impl BattleController {
                 let character = self.character_mut(id);
                 character.built_hatred = Character::built_hatred(count, character.built_at);
             }
-            if slot == Panel::BLOCK && !self.is_enemy(id) {
-                self.release_excess(id);
+            if slot == Panel::BLOCK {
+                if !self.is_enemy(id) {
+                    self.release_excess(id);
+                }
+                // 2B6A6F4, 2B88770.
+                self.raise(BuffEvent::BlockCntChange, id, Layer::default());
             }
             // SetHpInternal 27BD47C writes none of a unit whose state machine has stopped.
             let Some(hp) = hp.filter(|_| self.on_field(id)) else {
@@ -455,7 +460,7 @@ impl BattleController {
         }
         self.record_recovery(id, before);
         if change.flagged {
-            self.finish_buffs(id);
+            self.raise(BuffEvent::AbnormalFlagDirty, id, Layer::default());
         }
         on.into_iter().for_each(|on| self.record(on));
     }
@@ -476,16 +481,16 @@ impl BattleController {
     /// through the exit.
     pub fn remove_buff_by_key(&mut self, target: InstanceId, key: &str) -> bool {
         self.require_on_field("remove_buff_by_key", target);
-        // RemoveBuffs 274EAF8 marks each one of a copy of the list (274EBCC, 274ED24-28). So one that
-        // comes meanwhile stays, and none is left if the unit dies.
-        let buffs = &mut self.unit_mut(target).buffs;
-        buffs.walk();
-        let keyed = buffs.keyed(key);
-        for &uid in &keyed {
-            self.end_buff(target, uid);
-        }
-        self.unit_mut(target).buffs.walk_over();
-        !keyed.is_empty()
+        // RemoveBuffs 274EAF8 marks each one of its walk (274EBCC, 274ED24-28). So one that comes
+        // meanwhile stays, and none is left if the unit dies.
+        let mut found = false;
+        self.walk(target, false, |battle, uid| {
+            if battle.unit(target).buffs.keyed(uid, key) {
+                found = true;
+                battle.end_buff(target, uid);
+            }
+        });
+        found
     }
 
     /// Buff.MarkFinish 274199C of this buff. Returns whether it had not ended.
@@ -522,33 +527,60 @@ impl BattleController {
     pub(super) fn tick_buffs(&mut self, id: InstanceId, dt: Fp) {
         // No unit has another resistance than this one, which its range keeps from zero (2744980).
         let share = Fp::from_raw(self.unit(id).panel.0[Panel::ONE_MINUS_STATUS_RESISTANCE]);
-        self.unit_mut(id).buffs.walk();
-        for buff in self.unit(id).buffs.uids() {
-            if self.unit_mut(id).buffs.tick(buff, dt, dt / share) {
-                self.end_buff(id, buff);
+        self.walk(id, false, |battle, buff| {
+            if battle.unit_mut(id).buffs.tick(buff, dt, dt / share) {
+                battle.end_buff(id, buff);
+            }
+        });
+    }
+
+    /// BuffContainer._CheckFinishedBuffs 274D7E4: those that have ended finish, the last one first
+    /// (8C9C8FC). The finish of one can bring a buff, before whose allocation the others finish.
+    pub(super) fn finish_buffs(&mut self, id: InstanceId) {
+        if self.unit(id).buffs.has_ended() {
+            self.walk(id, true, |battle, buff| battle.finish_buff(id, buff));
+        }
+    }
+
+    /// BuffContainer._FinishBuff 275AA18 of this one, if it has ended: its attributes are updated once
+    /// more after its nodes.
+    fn finish_buff(&mut self, id: InstanceId, buff: u32) {
+        if let Some(change) = self.unit_mut(id).buffs.finish(buff) {
+            self.run_finish(BuffId {
+                target: id,
+                uid: buff,
+            });
+            self.retouch(id, change, None);
+        }
+    }
+
+    /// Buff.OnFinish 2744500 of one that has left the list: those derived from it since its end go, and
+    /// its nodes run. It stays an object until [`Self::recycle_buffs`] of the next frame (275AB44).
+    fn run_finish(&mut self, buff: BuffId) {
+        self.end_derived(buff.target, buff.uid, true);
+        self.run_buff(BuffEvent::BuffFinish, buff);
+        self.finished_buffs.push((self.fixed_frame_cnt, buff));
+    }
+
+    /// _UpdateDelayToRecycleBuffContainer 26D9620.
+    pub(in crate::engine) fn recycle_buffs(&mut self) {
+        let now = self.fixed_frame_cnt;
+        let due = self
+            .finished_buffs
+            .iter()
+            .take_while(|(frame, _)| *frame != now);
+        let due = due.count();
+        for (_, BuffId { target, uid }) in self.finished_buffs.drain(..due).collect::<Vec<_>>() {
+            if self.any_unit(target).is_some() {
+                self.unit_mut(target).buffs.recycle(uid);
             }
         }
-        self.unit_mut(id).buffs.walk_over();
     }
 
-    /// Finishes the buffs of `id` that have ended. Every event for which the container of a unit
-    /// calls _CheckFinishedBuffs without an action of a buff comes here; docs/STAGE.md lists them.
-    /// The finish of one can bring a buff, before whose allocation the others finish.
-    pub(in crate::engine) fn finish_buffs(&mut self, id: InstanceId) {
-        for buff in self.unit(id).buffs.sweep() {
-            self.finish_buff(id, buff);
-        }
-    }
-
-    /// Buff.OnFinish 2744500 of this one, if it has ended: those derived from it since then end, its nodes
-    /// run, and its attributes are updated once more.
-    fn finish_buff(&mut self, id: InstanceId, buff: u32) {
-        let Some(finished) = self.unit_mut(id).buffs.finish(buff) else {
-            return;
-        };
-        self.end_derived(id, buff, true);
-        self.run_own(BuffEvent::Finish, &finished.lists, (id, buff), Some(id));
-        self.retouch(id, finished.change, None);
+    /// Whether `buff` is still an object.
+    pub(in crate::engine) fn has_buff(&self, buff: BuffId) -> bool {
+        let unit = self.any_unit(buff.target);
+        unit.is_some_and(|unit| unit.buffs.has(buff.uid))
     }
 
     /// Buff.ClearDerivedBuffsIfNot 2741E60: each one that is derived from `buff` ends.
@@ -562,10 +594,12 @@ impl BattleController {
     /// before the next one does (275AA18). None of a group acts in between (275B1DC). What comes meanwhile
     /// with another key goes without an end of its own (275B480-574, 275B6E0).
     pub(super) fn clear_but(&mut self, id: InstanceId, kept: &[String]) {
-        for buff in self.unit(id).buffs.others(kept) {
-            self.mark_finish(id, buff, false);
-            self.finish_buff(id, buff);
-        }
+        self.walk(id, false, |battle, buff| {
+            if battle.unit(id).buffs.other(buff, kept) {
+                battle.mark_finish(id, buff, false);
+                battle.finish_buff(id, buff);
+            }
+        });
         while let Some(change) = self.unit_mut(id).buffs.drop_other(kept) {
             self.retouch(id, change, None);
         }
@@ -577,8 +611,13 @@ impl BattleController {
     /// switches back, which puts the talents of the default mode on the unit until it is through. The
     /// abilities leave last, those of the operator before those of its mode (94-p56c #1442027-38), and
     /// the auras with them.
-    pub(super) fn clear_buffs(&mut self, id: InstanceId) {
-        self.finish_buffs(id);
+    pub(super) fn clear_buffs(
+        &mut self,
+        id: InstanceId,
+        reason: Reason,
+        killer: Option<InstanceId>,
+    ) {
+        self.raise_finish(id, reason, killer);
         self.clear_but(id, &[]);
         self.detach_talents(id, false);
         self.detach_talents(id, true);

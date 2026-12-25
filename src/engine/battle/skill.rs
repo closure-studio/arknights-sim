@@ -1,5 +1,7 @@
 use super::BattleController;
 use super::attack::{Aim, End};
+use crate::engine::BuffEvent;
+use crate::engine::context::Layer;
 use crate::engine::{Flag, InstanceId, ObjectPtr};
 use crate::entity::{AbilityId, Cancel, Casting, Character, Replacement, Skill};
 use crate::stage::SpSource;
@@ -38,8 +40,9 @@ impl BattleController {
     /// Pays for a cast, then puts the attack of a replacement in its place (ReplacementSkill.DoCast
     /// 2A70078, 2A70188), then stops the SP.
     fn commit_cast(&mut self, id: InstanceId) {
-        // The modifier that takes the SP finishes the ended buffs first (27AA09C, 27AA114).
-        self.finish_buffs(id);
+        // Of the modifier that takes the SP (27AA09C, 27AA114).
+        self.raise(BuffEvent::BeforeApplyingModifier, id, Layer::default());
+        self.raise(BuffEvent::OutputModifier, id, Layer::default());
         let c = self.character_mut(id);
         let skill = c.skill.as_mut().expect("only a skill is paid for");
         let sp = skill.pay().raw_value();
@@ -185,8 +188,7 @@ impl BattleController {
             }
         }
         if let Some(selector) = selector {
-            // OnAbilityStart 27652D0.
-            self.finish_buffs(id);
+            self.raise_ability(BuffEvent::AbilityStart, id, ability);
             if let Some(target) = input {
                 self.face_target(id, target);
             }
@@ -220,10 +222,10 @@ impl BattleController {
         }
     }
 
-    /// Nodes.ClearCharacterSp 3330C8C, whose modifier finishes the ended buffs first, as the one of
-    /// [`Self::commit_cast`] does.
+    /// Nodes.ClearCharacterSp 3330C8C, whose modifier has the events of that of [`Self::commit_cast`].
     pub(super) fn clear_sp(&mut self, id: InstanceId) {
-        self.finish_buffs(id);
+        self.raise(BuffEvent::BeforeApplyingModifier, id, Layer::default());
+        self.raise(BuffEvent::OutputModifier, id, Layer::default());
         if !self.skill(id).is_some_and(Skill::clear) {
             // The modifier changes nothing (100-p57-k #87667).
             let uid = self.instance_uid(id);

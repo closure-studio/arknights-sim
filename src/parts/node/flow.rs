@@ -1,6 +1,7 @@
 //! Nodes that only decide which nodes run after them.
 use super::{Site, admit, list, require, wants};
-use crate::entity::{BuffEvent, Node};
+use crate::engine::BuffEvent;
+use crate::entity::Node;
 use crate::read::Rule::Nodes;
 use crate::read::{Object, Result, Unused};
 

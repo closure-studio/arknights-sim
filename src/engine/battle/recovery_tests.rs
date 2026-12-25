@@ -1,4 +1,5 @@
 use super::ability_tests::{SPOT, load};
+use super::buff_tests::struck;
 use super::side_tests::start;
 use super::*;
 use crate::engine::{InstanceId, Panel};
@@ -63,7 +64,8 @@ fn the_share_of_the_maximum_adds_to_the_rate() {
 #[test]
 fn a_dead_unit_does_not_recover() {
     let (mut b, id) = hurt(&[(Panel::HP_RECOVERY_PER_SEC, Fp::from(150))], 10);
-    b.settle(
+    struck(
+        &mut b,
         None,
         id,
         Fp::from(10_000),

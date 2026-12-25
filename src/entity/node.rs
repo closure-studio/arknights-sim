@@ -1,39 +1,8 @@
 use super::ability::{AbilityId, Content, Selector};
 use super::buff::{Buff, Group};
-use crate::engine::Fp;
+use crate::engine::{BuffEvent, Fp};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-
-/// An event of a buff (Buff.Event) whose nodes a run executes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum BuffEvent {
-    /// This one and the next concern the buff itself, the others whichever buffs of a unit act.
-    Start,
-    Finish,
-    TakeDamage,
-    CalculateDamage,
-    OutputDamage,
-    TargetKilled,
-    BeforeTrySetHpZero,
-    PostTrySetHpZero,
-}
-
-impl BuffEvent {
-    /// How deep a buff runs its nodes for this event within themselves (2741C84-88, the limits of
-    /// 274B2E8).
-    pub fn depth(self) -> usize {
-        match self {
-            // Native has no limit for these two (2741C68), and each comes once.
-            Self::Start | Self::Finish => usize::MAX,
-            Self::TargetKilled => 10,
-            Self::TakeDamage
-            | Self::CalculateDamage
-            | Self::OutputDamage
-            | Self::BeforeTrySetHpZero
-            | Self::PostTrySetHpZero => 2,
-        }
-    }
-}
 
 /// A buff with what its template does.
 #[derive(Clone, Debug)]
