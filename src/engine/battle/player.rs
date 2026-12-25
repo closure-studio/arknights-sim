@@ -2,7 +2,7 @@ use super::{BattleController, Fp, Game, HALF_FIXED_DELTA_TIME_FP, PlayerSide, Re
 use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
 use crate::engine::{InstanceId, PeriodicTicker, PrecisePeriodicTimer, UnitTweens};
-use crate::entity::{Action, BattleSide, Character};
+use crate::entity::{Action, Attribute, BattleSide, Character};
 use crate::stage::{
     GridPosition, Member, Run,
     squad::{Command, Request},
@@ -54,7 +54,7 @@ impl Player {
                 .map(|op| Card {
                     state: State::Ready,
                     finishes: 0,
-                    period: op.panel.respawn(),
+                    period: op.panel.get(Attribute::RespawnTime),
                 })
                 .collect(),
             next: 0,
@@ -275,12 +275,13 @@ impl BattleController {
             return false;
         }
         let mut panel = op.panel;
-        let price = i64::from(panel.cost()) * (2 + i64::from(card.finishes.min(2))) / 2;
+        let price =
+            i64::from(panel.int(Attribute::Cost)) * (2 + i64::from(card.finishes.min(2))) / 2;
         let cost = price.clamp(0, i64::from(run.cap)) as i32;
         if g.player.cost < cost {
             return false;
         }
-        panel.0[crate::engine::Panel::COST] = Fp::from(cost).raw_value();
+        panel.set(Attribute::Cost, Fp::from(cost));
         let again = card.finishes > 0;
         let height = if ground { 0. } else { run.highland };
         self.build_count += 1;
@@ -338,11 +339,11 @@ impl BattleController {
 
     fn withdraw(&mut self, id: InstanceId) {
         let character = self.character(id);
-        let (price, card) = (character.unit.panel.cost(), character.card);
+        let (price, card) = (character.unit.int(Attribute::Cost), character.card);
         let op = &self.running_game().run.squad[card];
         // 2B60750-A8C, at most the cost of the first deployment.
         let refund = (price as f32 * op.refund).floor() as i32;
-        let refund = refund.min(op.panel.cost());
+        let refund = refund.min(op.panel.int(Attribute::Cost));
         self.modify_cost(Some(id), refund);
         self.finish_me(id, Reason::Withdraw);
     }

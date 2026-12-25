@@ -1,6 +1,6 @@
 use super::BattleController;
 use crate::engine::{Flag, Fp, InstanceId};
-use crate::entity::{Limit, Order, Panel, Preference, Reach, Selector, TargetSide};
+use crate::entity::{Attribute, Limit, Order, Preference, Reach, Selector, TargetSide};
 use crate::math::within;
 use std::cmp::Ordering;
 
@@ -30,7 +30,7 @@ impl BattleController {
         let rules = &selector.rules;
         let most = match rules.limit {
             Limit::Most(most) => most,
-            Limit::Blocks => self.unit(id).panel.block().max(1) as usize,
+            Limit::Blocks => self.unit(id).int(Attribute::BlockCnt).max(1) as usize,
         };
         // isTargetFree 27B5278 hides an invincible unit from another side, isHiddenToAlly 27B592C
         // from its own.
@@ -111,7 +111,7 @@ impl BattleController {
     fn prior(&self, id: InstanceId, order: Order) -> Fp {
         match order {
             Order::FlyerThenHatred => Fp::from(i32::from(self.on_ground(id))),
-            Order::DefenceThenHatred => -Fp::from_raw(self.unit(id).panel.0[Panel::DEF]),
+            Order::DefenceThenHatred => -self.unit(id).get(Attribute::Def),
             Order::MassThenHatred => -Fp::from(self.unit(id).mass_level()),
             Order::Hatred | Order::LowestHpRatio | Order::Oldest => Fp::from(0),
         }

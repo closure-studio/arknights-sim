@@ -1,29 +1,12 @@
 //! Reading a BuffData, whichever file has it, and checking it with a board.
 use crate::engine::{Blackboard, BlackboardValue, Fp};
 use crate::entity::{
-    Attribute, BuffData, Change, Flag, LifeType, Limits, Operation, OverrideType, Trigger,
+    ATTRIBUTES, AttributeRow, BuffData, Change, Flag, LifeType, Limits, Operation, OverrideType,
+    Trigger,
 };
 use crate::read::Rule::{self, Abilities, Attributes, Data};
 use crate::read::{Faults, Fields, Result, Unused};
 use crate::trace::token;
-
-/// AttributeType: the blackboard key of a modifier is the name of its enum member, in any case
-/// (2740418), and its number is the panel slot.
-pub(crate) const ATTRIBUTES: [(Attribute, &str); 10] = [
-    (Attribute::MaxHp, "max_hp"),
-    (Attribute::Atk, "atk"),
-    (Attribute::Def, "def"),
-    (Attribute::Res, "magic_resistance"),
-    (Attribute::AttackSpeed, "attack_speed"),
-    (Attribute::BaseAttackTime, "base_attack_time"),
-    (Attribute::HpRecovery, "hp_recovery_per_sec"),
-    (
-        Attribute::HpRecoveryByMaxHp,
-        "hp_recovery_per_sec_by_max_hp_ratio",
-    ),
-    (Attribute::TauntLevel, "taunt_level"),
-    (Attribute::BlockCnt, "block_cnt"),
-];
 
 const FLAGS: &str = "abnormalFlags";
 pub(crate) const IMMUNE: &str = "abnormalImmunes";
@@ -79,11 +62,12 @@ pub(crate) const EVENT_PRIORITY: &[(&str, i32)] = &[
     ("HIGH_PRIORITY", 1000),
     ("HIGHER_PRIORITY", 2000),
 ];
-const FORMULA_ITEM: &[(&str, i32)] = &[
-    ("ADDITION", 0),
-    ("MULTIPLIER", 1),
-    ("FINAL_ADDITION", 2),
-    ("FINAL_SCALER", 3),
+/// FormulaItemType.
+pub(crate) const OPERATIONS: [(&str, Operation); 4] = [
+    ("ADDITION", Operation::Addition),
+    ("MULTIPLIER", Operation::Multiplier),
+    ("FINAL_ADDITION", Operation::FinalAddition),
+    ("FINAL_SCALER", Operation::FinalScaler),
 ];
 
 /// What no buff of a run can be yet. The export of buff_table.json has numbers that no member of their
@@ -150,8 +134,9 @@ pub(crate) fn read(d: &mut dyn Fields, known: &[Known]) -> Result<BuffData> {
     let (alone, named) = (d.truth("disableOverride"), d.word("overrideKey"));
     let by_card = d.truth("independentCharacterSource");
     let limits = limits(d);
-    let (refills, empties) = (
+    let (refills, assigns, empties) = (
         d.truth("refreshRemainingTimeWhenStackMax"),
+        d.truth("takeSnapshotWhenExtend"),
         d.truth("clearAllStackCntWhenTimeUp"),
     );
     let priority = d.whole("priority");
@@ -184,6 +169,7 @@ pub(crate) fn read(d: &mut dyn Fields, known: &[Known]) -> Result<BuffData> {
         named: named?,
         limits: limits?,
         refills: refills?,
+        assigns: assigns?,
         empties: empties?,
         by_card: by_card?,
         priority: priority.map(|priority| (priority >= 0).then_some(priority))?,
@@ -205,15 +191,6 @@ fn limits(d: &mut dyn Fields) -> Result<Limits> {
             (Ok(1), Ok(-1))
         }
     };
-    let snapshot = "takeSnapshotWhenExtend";
-    match kind {
-        Ok(3) => {
-            if let Ok(true) = d.truth(snapshot) {
-                d.reject(snapshot, Attributes("require false"));
-            }
-        }
-        _ => d.ignore(Unused::Native, &[snapshot]),
-    }
     let kind = match kind? {
         0 => OverrideType::Default,
         1 => OverrideType::Stack,
@@ -303,32 +280,33 @@ fn flags(d: &mut dyn Fields, known: &[Known]) -> Result<Vec<Flag>> {
 }
 
 fn changes(d: &mut dyn Fields) -> Result<Vec<Change>> {
-    let names = ATTRIBUTES.map(|(attribute, key)| (key, attribute.slot() as i32));
+    let number = |row: &AttributeRow| row.attribute as i32;
+    let names: Vec<_> = ATTRIBUTES
+        .iter()
+        .map(|row| (row.name, number(row)))
+        .collect();
+    let operations = OPERATIONS.iter().zip(0..);
+    let operations: Vec<_> = operations.map(|(&(name, _), n)| (name, n)).collect();
     let mut changes = Vec::new();
     d.each("attributeModifiers", &mut |d| {
-        let source = "fetchBaseValueFromSourceEntity";
-        if let Ok(true) = d.truth(source) {
-            d.reject(source, Attributes("require false"));
-        }
-        let rule = Attributes("require an attribute that a modifier can change");
-        let slot = d.member("attributeType", &names, rule);
-        let rule = Data("require one of the four");
-        let operation = d.member("formulaItem", FORMULA_ITEM, rule);
-        let operation = operation.map(|item| match item {
-            0 => Operation::Addition,
-            1 => Operation::Multiplier,
-            2 => Operation::FinalAddition,
-            _ => Operation::FinalScaler,
+        let field = "attributeType";
+        let own = d.member(field, &names, Data("require an attribute"));
+        let own = own.and_then(|own| {
+            let row = ATTRIBUTES.iter().find(|row| number(row) == own);
+            let row = row.expect("the names are those of the table");
+            let missing = row.missing.map(|why| d.reject(field, Attributes(why)));
+            missing.map_or(Ok(row.attribute), Err)
         });
+        let rule = Data("require one of the four");
+        let operation = d.member("formulaItem", &operations, rule);
         let (from_board, value) = (d.truth("loadFromBlackboard"), fixed(d, "value"));
-        let slot = slot?;
-        let named = |(attribute, _): &(Attribute, _)| attribute.slot() as i32 == slot;
-        let (attribute, key) = ATTRIBUTES.into_iter().find(named).expect("a known slot");
+        let fetches = d.truth("fetchBaseValueFromSourceEntity");
         changes.push(Change {
-            attribute,
-            operation: operation?,
-            key: from_board?.then_some(key),
+            attribute: own?,
+            operation: OPERATIONS[operation? as usize].1,
+            from_board: from_board?,
             value: value?,
+            fetches: fetches?,
         });
         Ok(())
     })?;
@@ -339,7 +317,8 @@ fn changes(d: &mut dyn Fields) -> Result<Vec<Change>> {
 pub(crate) fn check(f: &Faults<'_>, data: &BuffData, board: &Blackboard) -> Result<()> {
     let field = |key: &str| format!("blackboard[{key}]");
     let times = [data.duration_key(), data.remaining_key()].into_iter();
-    let modifiers = data.changes.iter().filter_map(|change| change.key);
+    let modifiers = data.changes.iter().filter(|change| change.from_board);
+    let modifiers = modifiers.map(|change| change.attribute.row().name);
     let priority = data.priority_keys.iter().map(String::as_str);
     let triggers = ["interval", "first_trigger_interval"].into_iter();
     let triggers = triggers.filter(|_| data.trigger.is_some());

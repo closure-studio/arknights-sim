@@ -5,7 +5,7 @@ use super::side_tests::{advance_until, start};
 use super::*;
 use crate::engine::context::AttackInfo;
 use crate::engine::{
-    Attribute, Buff, EnemyState, Flag, InstanceId, Modifier, Operation, Panel, TickEvent,
+    Attribute, AttributeModifier, Buff, EnemyState, Flag, InstanceId, Operation, TickEvent,
 };
 use crate::entity::{AbilityId, Character, DamageType};
 use crate::math::nds;
@@ -18,7 +18,7 @@ pub(super) fn buff(key: &str, modifiers: &[(Attribute, Operation, f32)]) -> Buff
         key: key.into(),
         lifetime: None,
         modifiers: modifiers
-            .map(|&(attribute, operation, value)| Modifier {
+            .map(|&(attribute, operation, value)| AttributeModifier {
                 attribute,
                 operation,
                 value: Fp::from_float(value),
@@ -68,8 +68,8 @@ pub(super) fn run_for(b: &mut BattleController, ticks: u32) {
     }
 }
 
-fn raw(b: &BattleController, id: InstanceId, slot: usize) -> i64 {
-    b.unit(id).panel.0[slot]
+fn raw(b: &BattleController, id: InstanceId, attribute: Attribute) -> i64 {
+    b.unit(id).get(attribute).raw_value()
 }
 
 /// The buffs of `id` by key.
@@ -85,15 +85,15 @@ const ONE: i64 = 1 << 32;
 
 #[test]
 fn multipliers_add_up_in_binary32_and_leave_one_by_one() {
-    let (mut b, id) = hurt(&[(Panel::ATK, Fp::from(1000))], 10);
+    let (mut b, id) = hurt(&[(Attribute::Atk, Fp::from(1000))], 10);
     let half = add(&mut b, id, buff("half", &[(Atk, Multiplier, 0.5)]));
-    assert_eq!(raw(&b, id, Panel::ATK), 6_442_450_944_000);
+    assert_eq!(raw(&b, id, Attribute::Atk), 6_442_450_944_000);
     let rest = add(&mut b, id, buff("rest", &[(Atk, Multiplier, 0.3)]));
-    assert_eq!(raw(&b, id, Panel::ATK), 7_730_941_184_000);
+    assert_eq!(raw(&b, id, Attribute::Atk), 7_730_941_184_000);
     assert!(b.remove_buff(half));
-    assert_eq!(raw(&b, id, Panel::ATK), 5_583_457_536_000);
+    assert_eq!(raw(&b, id, Attribute::Atk), 5_583_457_536_000);
     assert!(b.remove_buff(rest) && !b.remove_buff(rest));
-    assert_eq!(raw(&b, id, Panel::ATK), 1000 * ONE);
+    assert_eq!(raw(&b, id, Attribute::Atk), 1000 * ONE);
 }
 
 #[test]
@@ -118,17 +118,17 @@ fn the_four_operations_apply_in_the_native_order() {
         // The sum of multipliers stops at zero, before the last addition.
         (&[(Atk, Multiplier, -3.), (Atk, FinalAddition, 7.)], 7 * ONE),
     ] {
-        let (mut b, id) = hurt(&[(Panel::ATK, Fp::from(100))], 10);
+        let (mut b, id) = hurt(&[(Attribute::Atk, Fp::from(100))], 10);
         add(&mut b, id, buff("all", modifiers));
-        assert_eq!(raw(&b, id, Panel::ATK), expected, "{modifiers:?}");
+        assert_eq!(raw(&b, id, Attribute::Atk), expected, "{modifiers:?}");
         assert!(b.remove_buff_by_key(id, "all"));
-        assert_eq!(raw(&b, id, Panel::ATK), 100 * ONE);
+        assert_eq!(raw(&b, id, Attribute::Atk), 100 * ONE);
     }
 }
 
 #[test]
 fn modified_attributes_keep_to_their_native_limits() {
-    let (mut b, id) = hurt(&[(Panel::BASE_ATTACK_TIME, Fp::from(1))], 1000);
+    let (mut b, id) = hurt(&[(Attribute::BaseAttackTime, Fp::from(1))], 1000);
     // 1 s at 20 and at 600; the panel keeps 1000.
     for (change, speed, period) in [(-95., 20, 21_474_836_485), (900., 1000, 715_827_883)] {
         let slow = add(
@@ -136,7 +136,7 @@ fn modified_attributes_keep_to_their_native_limits() {
             id,
             buff("speed", &[(AttackSpeed, Addition, change)]),
         );
-        assert_eq!(raw(&b, id, Panel::ATTACK_SPEED), speed * ONE);
+        assert_eq!(raw(&b, id, Attribute::AttackSpeed), speed * ONE);
         let cooldown = &b.unit(id).abilities[0].cooldown;
         assert_eq!(cooldown.period.raw_value(), period);
         assert!(b.remove_buff(slow));
@@ -168,7 +168,7 @@ fn healing(base: Fp) -> (BattleController, InstanceId) {
     let mut run = load("main_00-01", &[(SPOT, 1, (2, 2), 1)]);
     run.initial = run.cap;
     run.stage.waves[0][0].pre_delay = 1000.;
-    run.squad[0].panel.0[Panel::BASE_ATTACK_TIME] = base.raw_value();
+    run.squad[0].panel.set(Attribute::BaseAttackTime, base);
     let mut b = start(run);
     b.on_tick(|_, _| {});
     let (id, _) = b.operators().next().unwrap();
@@ -237,7 +237,7 @@ fn each_changed_attribute_rescales_the_cooldown_before_the_next_one_changes() {
 
 #[test]
 fn a_changed_rate_sees_the_old_share_until_that_changes_too() {
-    let slots = [(Panel::HP, Fp::from(100))];
+    let slots = [(Attribute::MaxHp, Fp::from(100))];
     let (mut b, id) = hurt(&slots, 10);
     add(
         &mut b,
@@ -260,8 +260,8 @@ fn a_changed_rate_sees_the_old_share_until_that_changes_too() {
 fn a_unit_that_is_not_alive_takes_no_hp_from_its_maximum() {
     // The ratio of 1 / 100000 is 42950 raw, which neither kills nor counts as alive.
     let slots = [
-        (Panel::HP, Fp::from(100_000)),
-        (Panel::HP_RECOVERY_PER_SEC, Fp::from(150)),
+        (Attribute::MaxHp, Fp::from(100_000)),
+        (Attribute::HpRecovery, Fp::from(150)),
     ];
     let (mut b, id) = hurt(&slots, 1);
     let min = lasting(0.01, buff("min", &[(MaxHp, Addition, -99_999.)]));
@@ -303,7 +303,7 @@ fn scalers_multiply_in_the_order_of_the_native_set() {
         ),
         (&[], &[], &[("a", a), ("b", b), ("c", c)], 7_370_164_061_000),
     ] {
-        let (mut battle, id) = hurt(&[(Panel::ATK, Fp::from(1000))], 10);
+        let (mut battle, id) = hurt(&[(Attribute::Atk, Fp::from(1000))], 10);
         for &(key, modifier) in first {
             add(&mut battle, id, buff(key, &[modifier]));
         }
@@ -313,7 +313,7 @@ fn scalers_multiply_in_the_order_of_the_native_set() {
         for &(key, modifier) in then {
             add(&mut battle, id, buff(key, &[modifier]));
         }
-        assert_eq!(raw(&battle, id, Panel::ATK), expected, "{first:?}");
+        assert_eq!(raw(&battle, id, Attribute::Atk), expected, "{first:?}");
     }
 }
 
@@ -374,31 +374,24 @@ fn a_buff_updates_only_what_depends_on_its_attributes() {
     let (mut b, id) = healing(Fp::from_float(0.9));
     run_for(&mut b, 1);
     let mut plain = b.clone();
-    let atk = raw(&b, id, Panel::ATK);
     add(&mut b, id, buff("atk", &[(Atk, Multiplier, 0.5)]));
     assert_eq!(cooldown(&b, id, 1), cooldown(&plain, id, 1));
-    // Nothing touches these again, or they would be computed anew.
-    let mark = |b: &mut BattleController| {
-        b.unit_mut(id).panel.0[Panel::ATK] = 7 * ONE;
-        b.unit_mut(id).panel.0[Panel::DEF] = 9 * ONE;
-    };
-    mark(&mut b);
-    mark(&mut plain);
+    // Both strike alike from here on.
+    b.unit_mut(id).overwrite(Attribute::Atk, Fp::from(4));
+    plain.unit_mut(id).overwrite(Attribute::Atk, Fp::from(6));
     let count = b.trace().unwrap().len();
     let from = plain.trace().unwrap().len();
     run_for(&mut b, 100);
     run_for(&mut plain, 100);
     assert_eq!(b.trace().unwrap()[count..], plain.trace().unwrap()[from..]);
-    assert_eq!(raw(&b, id, Panel::ATK), 7 * ONE);
-    // Its own attribute alone comes back from the base.
+    assert_eq!(raw(&b, id, Attribute::Atk), 6 * ONE);
     assert!(b.remove_buff_by_key(id, "atk"));
-    assert_eq!(raw(&b, id, Panel::ATK), atk);
-    assert_eq!(raw(&b, id, Panel::DEF), 9 * ONE);
+    assert_eq!(raw(&b, id, Attribute::Atk), 4 * ONE);
 }
 
 #[test]
 fn a_change_of_the_maximum_keeps_the_share_of_hp() {
-    let (mut b, id) = hurt(&[(Panel::HP, Fp::from(1000))], 250);
+    let (mut b, id) = hurt(&[(Attribute::MaxHp, Fp::from(1000))], 250);
     add(&mut b, id, buff("max", &[(MaxHp, Addition, 600.)]));
     assert_eq!(
         (b.unit(id).max_hp(), b.unit(id).hp),
@@ -426,7 +419,7 @@ fn events(b: &BattleController) -> impl Iterator<Item = &Event> {
 
 #[test]
 fn a_change_of_the_recovery_keeps_the_time_that_has_passed() {
-    const RATE: usize = Panel::HP_RECOVERY_PER_SEC;
+    const RATE: Attribute = Attribute::HpRecovery;
     let rate = |change| buff("rate", &[(HpRecovery, Addition, change)]);
     // 0.75 s are more than the half second of the new period, so the point comes with the next tick.
     let (mut b, id) = hurt(&[(RATE, Fp::from(1))], 10);
@@ -449,7 +442,7 @@ fn a_change_of_the_recovery_keeps_the_time_that_has_passed() {
     assert_eq!(gains(&mut b, id, 30), expected);
 
     // Each changed attribute takes what is due first (27C3BA0): the first one makes a point due.
-    let slots = [(Panel::HP, Fp::from(100)), (RATE, Fp::from(1))];
+    let slots = [(Attribute::MaxHp, Fp::from(100)), (RATE, Fp::from(1))];
     let (mut b, id) = hurt(&slots, 10);
     run_for(&mut b, 23);
     let both = [
@@ -459,7 +452,7 @@ fn a_change_of_the_recovery_keeps_the_time_that_has_passed() {
     add(&mut b, id, buff("both", &both));
     assert_eq!(b.unit(id).hp, Fp::from(11));
     // A share of the maximum is a rate too, and follows the maximum.
-    let (mut b, id) = hurt(&[(Panel::HP, Fp::from(100))], 10);
+    let (mut b, id) = hurt(&[(Attribute::MaxHp, Fp::from(100))], 10);
     add(
         &mut b,
         id,
@@ -478,11 +471,11 @@ fn a_change_of_the_recovery_keeps_the_time_that_has_passed() {
 fn one_buff_leaves_by_its_id_or_key_and_the_others_stay() {
     let (mut b, id) = hurt(&[], 10);
     let same = [(Atk, Addition, 5.)];
-    let atk = raw(&b, id, Panel::ATK);
+    let atk = raw(&b, id, Attribute::Atk);
     let [first, second] = ["a", "b"].map(|key| add(&mut b, id, buff(key, &same)));
     assert!(b.remove_buff(first));
     assert_eq!(
-        (keys(&b, id), raw(&b, id, Panel::ATK)),
+        (keys(&b, id), raw(&b, id, Attribute::Atk)),
         (vec!["b"], atk + 5 * ONE)
     );
     assert!(!b.remove_buff(first) && !b.remove_buff_by_key(id, "a"));
@@ -491,7 +484,7 @@ fn one_buff_leaves_by_its_id_or_key_and_the_others_stay() {
     assert!(b.remove_buff_by_key(id, "a") && !b.remove_buff(again));
     assert_eq!(keys(&b, id), ["b"]);
     assert!(b.remove_buff(second));
-    assert_eq!(raw(&b, id, Panel::ATK), atk);
+    assert_eq!(raw(&b, id, Attribute::Atk), atk);
 }
 
 #[test]
@@ -499,7 +492,7 @@ fn a_refused_buff_changes_nothing() {
     let (mut b, id) = hurt(&[], 10);
     add(&mut b, id, buff("held", &[(Atk, Addition, 5.)]));
     let count = b.trace().unwrap().len();
-    let atk = raw(&b, id, Panel::ATK);
+    let atk = raw(&b, id, Attribute::Atk);
     let change = [(Atk, Addition, 1.)];
     for (refused, message) in [
         (buff("", &change), "buff \"\": key: require one word"),
@@ -511,7 +504,10 @@ fn a_refused_buff_changes_nothing() {
         let error = b.add_buff(id, None, refused).unwrap_err().to_string();
         assert!(error.starts_with(message), "{error}");
     }
-    assert_eq!((keys(&b, id), raw(&b, id, Panel::ATK)), (vec!["held"], atk));
+    assert_eq!(
+        (keys(&b, id), raw(&b, id, Attribute::Atk)),
+        (vec!["held"], atk)
+    );
     assert_eq!(b.trace().unwrap().len(), count);
 }
 
@@ -519,7 +515,7 @@ fn a_refused_buff_changes_nothing() {
 fn buffs_that_end_in_one_tick_leave_the_next_one_its_turn() {
     let (mut b, id) = hurt(&[], 10);
     let atk = |key, change| buff(key, &[(Atk, Addition, change)]);
-    let base = raw(&b, id, Panel::ATK);
+    let base = raw(&b, id, Attribute::Atk);
     add(&mut b, id, lasting(0.1, atk("a", 1.)));
     add(&mut b, id, lasting(0.1, atk("b", 2.)));
     add(&mut b, id, lasting(1., atk("c", 4.)));
@@ -528,7 +524,7 @@ fn buffs_that_end_in_one_tick_leave_the_next_one_its_turn() {
     assert_eq!(keys(&b, id), ["a", "b", "c"]);
     run_for(&mut b, 1);
     assert_eq!(keys(&b, id), ["c"]);
-    assert_eq!(raw(&b, id, Panel::ATK), base + 4 * ONE);
+    assert_eq!(raw(&b, id, Attribute::Atk), base + 4 * ONE);
     let left = b.unit(id).buffs.iter().next().unwrap().remaining;
     assert_eq!(left, Fp::from_raw(ONE - 4 * 143_165_440));
     // 4096 raw are left after 30 ticks: no tolerance, unlike the recovery.
@@ -706,7 +702,7 @@ fn a_mode_switch_before_the_finish_keeps_what_the_first_pass_left() {
 fn the_finish_pays_the_point_that_the_first_pass_made_due() {
     // 23 ticks at 1 a second are more than the half second that comes back, but not more than the
     // second of the buff.
-    let slots = [(Panel::HP_RECOVERY_PER_SEC, Fp::from(2))];
+    let slots = [(Attribute::HpRecovery, Fp::from(2))];
     let (mut b, id) = hurt(&slots, 10);
     let slow = add(&mut b, id, buff("slow", &[(HpRecovery, Addition, -1.)]));
     run_for(&mut b, 23);
@@ -741,8 +737,8 @@ fn ended_buffs_finish_from_the_last_one_added_to_the_first() {
     // ticks at 1. The later one finishes first (GetInversedEnumerator 8C9C8FC, 86C471C). The first
     // pass leaves 300000001 raw. The ratio of 1.5 rounds it, with or without the point.
     let slots = [
-        (Panel::HP, Fp::from_float(1.5)),
-        (Panel::HP_RECOVERY_PER_SEC, Fp::from(2)),
+        (Attribute::MaxHp, Fp::from_float(1.5)),
+        (Attribute::HpRecovery, Fp::from(2)),
     ];
     let low = Fp::from_raw(200_000_001);
     for (keys, expected) in [
@@ -779,7 +775,7 @@ fn a_buff_goes_with_its_target_and_not_with_its_source() {
     advance_until(&mut b, |b| b.operators().count() == 2);
     let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();
     let uids = [b.instance_uid(ids[0]), b.instance_uid(ids[1])];
-    let base = raw(&b, ids[0], Panel::ATK);
+    let base = raw(&b, ids[0], Attribute::Atk);
     let atk = || lasting(1., buff("atk", &[(Atk, Addition, 5.)]));
     let kept = b.add_buff(ids[0], Some(ids[1]), atk()).unwrap().unwrap();
     let lost = add(&mut b, ids[1], atk());
@@ -813,9 +809,9 @@ fn a_buff_goes_with_its_target_and_not_with_its_source() {
         let lifetime = b.unit(ids[0]).buffs.iter().next().unwrap().remaining;
         assert_eq!(lifetime, Fp::from_raw(left));
     }
-    assert_eq!(raw(&b, ids[0], Panel::ATK), base + 5 * ONE);
+    assert_eq!(raw(&b, ids[0], Attribute::Atk), base + 5 * ONE);
     run_for(&mut b, 1);
-    assert_eq!(raw(&b, ids[0], Panel::ATK), base);
+    assert_eq!(raw(&b, ids[0], Attribute::Atk), base);
     assert!(!b.remove_buff(kept));
 
     // A dead unit still lies there.
@@ -828,7 +824,7 @@ fn a_buff_goes_with_its_target_and_not_with_its_source() {
         DamageType::Physical,
     );
     assert!(keys(&b, ids[0]).is_empty() && !b.remove_buff(late));
-    assert_eq!(raw(&b, ids[0], Panel::ATK), base);
+    assert_eq!(raw(&b, ids[0], Attribute::Atk), base);
 }
 
 #[test]
@@ -836,8 +832,8 @@ fn a_maximum_that_falls_can_kill_in_the_tick_of_the_unit() {
     // A 200000th of its HP is less than the tolerance once the maximum is 1 again.
     let (mut b, id) = hurt(
         &[
-            (Panel::HP, Fp::from(1)),
-            (Panel::HP_RECOVERY_PER_SEC, Fp::from(150)),
+            (Attribute::MaxHp, Fp::from(1)),
+            (Attribute::HpRecovery, Fp::from(150)),
         ],
         1,
     );
@@ -914,7 +910,7 @@ fn a_unit_at_the_tolerance_still_has_buffs_and_modes() {
 #[test]
 fn a_change_of_the_maximum_can_kill_in_the_call() {
     // A 200000th of the HP is no share of a maximum of 1.
-    let slots = [(Panel::HP, Fp::from(200_000))];
+    let slots = [(Attribute::MaxHp, Fp::from(200_000))];
     let (mut b, id) = hurt(&slots, 1);
     let kills = add(&mut b, id, buff("max", &[(MaxHp, FinalScaler, 0.)]));
     assert!(b.operators().count() == 0 && !b.remove_buff(kills));
@@ -928,7 +924,7 @@ fn a_change_of_the_maximum_can_kill_in_the_call() {
         .collect();
     assert_eq!(rows, ["on", "zero", "off"]);
 
-    let (mut b, id) = hurt(&[(Panel::HP, Fp::from(1))], 1);
+    let (mut b, id) = hurt(&[(Attribute::MaxHp, Fp::from(1))], 1);
     let grown = add(&mut b, id, buff("max", &[(MaxHp, Addition, 199_999.)]));
     b.unit_mut(id).hp = Fp::from(1);
     assert!(b.remove_buff(grown) && b.operators().count() == 0);
@@ -956,7 +952,10 @@ fn deadly(b: &BattleController) -> bool {
 /// SetHpInternal 27BD968-D8: each value below 1 becomes 1, whatever writes it.
 #[test]
 fn an_undeadable_unit_never_gets_less_than_one_hp() {
-    let slots = [(Panel::HP, Fp::from(300)), (Panel::DEF, Fp::from(0))];
+    let slots = [
+        (Attribute::MaxHp, Fp::from(300)),
+        (Attribute::Def, Fp::from(0)),
+    ];
     let (mut b, id) = hurt(&slots, 300);
     let keep = add(&mut b, id, flagged("keep", Flag::Undeadable));
     let other = add(&mut b, id, flagged("other", Flag::Undeadable));
@@ -1008,7 +1007,7 @@ fn a_change_of_the_maximum_leaves_one_hp_while_the_flag_is_there() {
     };
     // A 200th of the HP is half a point of a maximum of 100, and the ratio is truncated.
     let half = Fp::from_raw(2_147_483_600);
-    let (mut b, id) = hurt(&[(Panel::HP, Fp::from(100))], 1);
+    let (mut b, id) = hurt(&[(Attribute::MaxHp, Fp::from(100))], 1);
     let max = add(&mut b, id, maximum("max", 100., vec![]));
     let keep = add(&mut b, id, flagged("keep", Flag::Undeadable));
     b.unit_mut(id).hp = Fp::from(1);
@@ -1079,7 +1078,7 @@ fn a_buff_with_a_lifetime_within_the_tolerance_of_zero_does_not_stay() {
 /// Lets `id` recover a point each second instead of two, for the next 16 to 28 ticks. The end of
 /// that makes a point due, which only the finish of the buff pays ([`speed_up`]).
 fn slow_down(b: &mut BattleController, id: InstanceId) {
-    let base = 2. - Fp::from_raw(raw(b, id, Panel::HP_RECOVERY_PER_SEC)).as_float();
+    let base = 2. - Fp::from_raw(raw(b, id, Attribute::HpRecovery)).as_float();
     add(b, id, buff("base", &[(HpRecovery, Addition, base)]));
     add(b, id, buff("slow", &[(HpRecovery, Addition, -1.)]));
 }
@@ -1188,7 +1187,10 @@ fn a_hit_finishes_the_ended_buffs_of_its_target_first() {
         (0, true, 0, 0, Some(0)),
     ] {
         let (mut b, id) = hurt(
-            &[(Panel::DEF, Fp::from(0)), (Panel::HP, Fp::from(1000))],
+            &[
+                (Attribute::Def, Fp::from(0)),
+                (Attribute::MaxHp, Fp::from(1000)),
+            ],
             500,
         );
         slow_down(&mut b, id);
@@ -1232,7 +1234,10 @@ fn a_hit_finishes_the_ended_buffs_of_its_target_first() {
 #[test]
 fn an_amount_within_the_tolerance_of_zero_does_nothing() {
     // The floor of 5 % (raw factor 214748368) of 858993 raw is 42949 raw, of 859014 it is 42950.
-    let slots = [(Panel::DEF, Fp::from(500)), (Panel::HP, Fp::from(1000))];
+    let slots = [
+        (Attribute::Def, Fp::from(500)),
+        (Attribute::MaxHp, Fp::from(1000)),
+    ];
     for (atk, amount, delta, cancel) in [
         (858_993, 42_949, 0, Some(0)),
         (859_014, 42_950, -42_950, None),
@@ -1389,9 +1394,10 @@ fn a_block_that_begins_or_ends_finishes_the_ended_buffs_of_both() {
 fn a_block_count_out_of_range_releases_everyone() {
     let (mut b, spot) = crowd();
     let mut most = buff("most", &[(BlockCnt, Addition, 0.)]);
-    most.modifiers[0].value = Fp::from_raw(i64::MAX) - Fp::from(b.unit(spot).panel.block());
+    most.modifiers[0].value =
+        Fp::from_raw(i64::MAX) - Fp::from(b.unit(spot).int(Attribute::BlockCnt));
     b.add_buff(spot, None, most).unwrap();
-    assert!(b.unit(spot).panel.block() < 0);
+    assert!(b.unit(spot).int(Attribute::BlockCnt) < 0);
     assert!(b.character(spot).blocked.is_empty());
 }
 
@@ -1400,9 +1406,9 @@ fn crowd() -> (BattleController, InstanceId) {
     let mut run = load("main_00-01", &[(SPOT, 300, (2, 2), 1)]);
     let enemies = run.enemies.iter_mut().map(|enemy| &mut enemy.panel);
     for panel in enemies.chain([&mut run.squad[0].panel]) {
-        panel.0[Panel::HP] = Fp::from(100_000).raw_value();
+        panel.set(Attribute::MaxHp, Fp::from(100_000));
     }
-    run.squad[0].panel.0[Panel::BLOCK] = Fp::from(3).raw_value();
+    run.squad[0].panel.set(Attribute::BlockCnt, Fp::from(3));
     let mut b = start(run);
     advance_until(&mut b, |b| b.operators().next().is_some());
     let (spot, _) = b.operators().next().unwrap();
@@ -1527,13 +1533,11 @@ fn a_lower_block_count_releases_the_last_enemies_at_once() {
     run_for(&mut none, 3);
     assert_eq!(held(&none).len(), 3);
 
-    // The volume of an enemy is another number.
-    add(
-        &mut b,
-        all[2],
-        buff("count", &[(BlockCnt, FinalScaler, 0.)]),
-    );
+    // The volume of an enemy is another number, but one that can hold nobody itself is let go (2B887A0-C4).
+    add(&mut b, all[2], buff("more", &[(BlockCnt, Addition, 1.)]));
     assert_eq!(held(&b), all);
+    add(&mut b, all[1], buff("none", &[(BlockCnt, FinalScaler, 0.)]));
+    assert_eq!(held(&b), [all[0], all[2]]);
 }
 
 #[test]
@@ -1776,7 +1780,7 @@ fn damage_finishes_the_ended_buffs_of_its_source_in_the_calculation() {
 #[test]
 fn resistance_shortens_a_stun_and_no_other_buff() {
     for (share, ticks) in [(1., 60), (0.5, 30)] {
-        let slot = Panel::ONE_MINUS_STATUS_RESISTANCE;
+        let slot = Attribute::OneMinusStatusResistance;
         let (mut b, id) = hurt(&[(slot, Fp::from_float(share))], 10);
         add(&mut b, id, lasting(2., stunning()));
         add(

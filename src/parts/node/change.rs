@@ -3,8 +3,8 @@ use super::{Site, one_of, optional_key, target};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{BattleController, Fp};
-use crate::entity::{Attribute, Modifier, Operation};
-use crate::parts::buff::ATTRIBUTES;
+use crate::entity::{ATTRIBUTES, Attribute, AttributeModifier, AttributeRow};
+use crate::parts::buff::OPERATIONS;
 use crate::read::Rule::{Attributes, Data};
 use crate::read::{Fields, Object, Result, Unused};
 
@@ -234,7 +234,7 @@ impl ActionNode for UpdateBuffPriorityBlackboardValues {
 #[derive(Debug)]
 struct UpdateBuffAttributeModifier {
     /// With its `_value`.
-    new: Modifier,
+    new: AttributeModifier,
     /// `_useBlackboard`: the entry with the name of the attribute comes first, if there is one (31C0F00).
     key: Option<&'static str>,
 }
@@ -243,34 +243,20 @@ pub(in crate::parts) fn set_modifier(
     node: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    // As in `add_buff`, an end animation could start before the event of its attack.
-    let timed = [Attribute::AttackSpeed, Attribute::BaseAttackTime];
-    let changed = node.get("_attributeType").and_then(|field| {
-        let name = field.string()?;
-        let named =
-            |(own, key): &(Attribute, &str)| key.eq_ignore_ascii_case(name) && !timed.contains(own);
-        let rule = "require an attribute that a modifier can change, but none of the attack time";
-        let found = ATTRIBUTES.into_iter().find(named);
-        found.ok_or_else(|| field.reject(Attributes(rule)))
-    });
-    let operations = [
-        ("ADDITION", Operation::Addition),
-        ("MULTIPLIER", Operation::Multiplier),
-        ("FINAL_ADDITION", Operation::FinalAddition),
-    ];
-    // Native takes that one as it is, and not as 1 - x (2742680).
-    let rule = Attributes("require another than FINAL_SCALER");
-    let operation = one_of(node, "_formulaType", &operations, rule);
+    let attribute = attribute(node);
+    // It takes a FINAL_SCALER as it is, and not as 1 - x (2742680).
+    let rule = Data("require one of the four");
+    let operation = one_of(node, "_formulaType", &OPERATIONS, rule);
     let value = node.float("_value");
     let from_board = node.bool("_useBlackboard")?;
-    let (attribute, key) = changed?;
+    let attribute = attribute?;
     Ok(Box::new(UpdateBuffAttributeModifier {
-        new: Modifier {
+        new: AttributeModifier {
             attribute,
             operation: operation?,
             value: Fp::from_float(value?),
         },
-        key: from_board.then_some(key),
+        key: from_board.then_some(attribute.row().name),
     }))
 }
 
@@ -291,7 +277,88 @@ impl ActionNode for UpdateBuffAttributeModifier {
         };
         let written = self.key.and_then(|key| battle.board(board).number(key));
         let value = written.map_or(self.new.value, Fp::from_float);
-        battle.set_modifier(own, Modifier { value, ..self.new });
+        battle.set_modifier(own, AttributeModifier { value, ..self.new });
         true
     }
 }
+
+/// ModifyAttributeDataRangeOverride 321B2C0.
+#[derive(Debug)]
+struct ModifyAttributeDataRangeOverride {
+    target: ActionTargetType,
+    attribute: Attribute,
+    /// `_minValueKey` and `_maxValueKey`, unless it is one with `_doClear`.
+    keys: Option<[Option<String>; 2]>,
+    /// `_refresh`: the value is computed at once, as if someone read it.
+    refresh: bool,
+}
+
+pub(in crate::parts) fn override_range(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let (target, attribute) = (target(node, "_targetType"), attribute(node));
+    let keys = ["_minValueKey", "_maxValueKey"];
+    let keys = match node.bool("_doClear") {
+        Ok(true) => {
+            node.ignore(Unused::Native, &keys);
+            None
+        }
+        clears => {
+            let own = keys.map(|key| optional_key(node, key));
+            clears?;
+            let [min, max] = own;
+            Some([min?, max?])
+        }
+    };
+    let refresh = node.bool("_refresh");
+    Ok(Box::new(ModifyAttributeDataRangeOverride {
+        target: target?,
+        attribute: attribute?,
+        keys,
+        refresh: refresh?,
+    }))
+}
+
+impl ActionNode for ModifyAttributeDataRangeOverride {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(target) = battle.action_target(snapshot, self.target) else {
+            return false;
+        };
+        let end = |key: &Option<String>| battle.board(board).number(key.as_deref()?);
+        let range = self.keys.as_ref().map(|[min, max]| {
+            let float = |key| end(key).map(Fp::from_float);
+            (float(min), float(max))
+        });
+        battle.override_range(target, self.attribute, range, self.refresh);
+        true
+    }
+}
+
+/// The attribute that a node changes.
+fn attribute(node: &mut Object<'_>) -> Result<Attribute> {
+    // As in `add_buff`, an end animation could start before the event of its attack.
+    let timed = [Attribute::AttackSpeed, Attribute::BaseAttackTime];
+    let field = node.get("_attributeType")?;
+    let name = field.string()?;
+    let named = |row: &&AttributeRow| row.name.eq_ignore_ascii_case(name);
+    let row = ATTRIBUTES.iter().find(named);
+    let row = row.ok_or_else(|| field.reject(Data("require an attribute")))?;
+    let late = timed.contains(&row.attribute).then_some(TIMED);
+    let refused = row
+        .missing
+        .or(late)
+        .map(|why| field.reject(Attributes(why)));
+    refused.map_or(Ok(row.attribute), Err)
+}
+const TIMED: &str = "require none of the attack time, which changes with an animation (T8)";

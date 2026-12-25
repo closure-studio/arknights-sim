@@ -6,7 +6,7 @@ use super::parameters::{
 use super::prefab::Prefab;
 use super::route::{self, Checkpoint, Route, Tables};
 use super::{GridPosition, LoadError, PrefabData};
-use crate::engine::{FIXED_DELTA_TIME_FP, Fp, Panel};
+use crate::engine::{Attribute, FIXED_DELTA_TIME_FP, Fp};
 use crate::read::Rule::{self, Abilities, Data, Enemies, Levels, Scope, Waves};
 use crate::read::{Dict, Failure, Field, Log, Object, Reported, Result, Unused, every};
 use serde_json::{Map, Value};
@@ -680,7 +680,7 @@ fn spawned(
 ) -> Result<EnemyData> {
     let mut enemy = admit(id, row, layers)?;
     // Entity.moveSpeed 27B4430.
-    let speed = Panel::clamp(Panel::MOVE_SPEED, Fp::from_float(enemy.move_speed));
+    let speed = Attribute::MoveSpeed.clamp(Fp::from_float(enemy.move_speed));
     enemy.move_speed = (speed * Fp::from_float(multiplier)).as_float();
     if enemy.move_speed * FIXED_DELTA_TIME_FP.as_float() > 0.05 {
         let rule = "require movement per tick of at most 0.05";
@@ -1287,7 +1287,7 @@ fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<Enemy
             ("notCountInTotal", layer.not_count_in_total.is_some()),
             (
                 "attributes.moveSpeed",
-                layer.attributes[Panel::MOVE_SPEED].is_some(),
+                layer.attributes[Attribute::MoveSpeed as usize].is_some(),
             ),
         ] {
             if defined {
@@ -1305,12 +1305,13 @@ fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<Enemy
     let motion = row
         .motion
         .ok_or_else(|| row.reject("motion", Data("require defined motion")));
-    let move_speed = row.attributes[Panel::MOVE_SPEED].filter(|&v| v > 0.);
+    let move_speed = row.attributes[Attribute::MoveSpeed as usize].filter(|&v| v > 0.);
     let move_speed = move_speed.ok_or_else(|| {
         let rule = "require defined positive speed";
         row.reject("attributes.moveSpeed", Data(rule))
     });
-    for (slot, name) in HIT_RATES {
+    for rate in HIT_RATES {
+        let slot = rate as usize;
         let mut defined = layers
             .0
             .iter()
@@ -1320,7 +1321,8 @@ fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<Enemy
             .next()
             .filter(|layer| layer.attributes[slot] != Some(1.));
         if let Some(layer) = last {
-            layer.reject(&format!("attributes.{name}"), Abilities(HIT_RATE_RULE));
+            let name = format!("attributes.{}", rate.row().field);
+            layer.reject(&name, Abilities(HIT_RATE_RULE));
         }
     }
     if row.prefab_key != Some(id) {

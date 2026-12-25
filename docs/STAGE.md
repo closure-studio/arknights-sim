@@ -365,13 +365,12 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **天赋部件。** TALENT 部件按 `resKey` 从 `module/<键>.json` 取一个天赋，加在干员自己的天赋之前（`0x2FDBF7C`、`0x2BD0520`；94-p56c 第 1 局 seq 1050651–1050658）。检查与干员自己的天赋相同，另要求：至多一个；`_defaultModeIndex` 为负；有数据的候选，且其 `prefabKey` 与组件的键相同；键与干员已有的天赋都不同，否则原生以它代替那个天赋（`0x2FDBE6C`）；黑板没有 `attack@` 条目。不符合的按 `<模组>.phases[i].parts[j].resKey <键> <字段>` 拒绝。
 
-导出的 26 个部件中，幽灵鲨的 5 个、缠丸的 3 个和 `shotst_equip_1_*_p1` 可以执行，其余 15 个由 [traits.rs](../tests/stage_cases/traits.rs) 固定首个原因：
+导出的 26 个部件中，幽灵鲨的 5 个、缠丸的 3 个、`shotst_equip_1_*_p1` 和 `cement_equip_1_*_p1` 可以执行，其余 12 个由 [traits.rs](../tests/stage_cases/traits.rs) 固定首个原因：
 
 | 部件 | 原因 |
 |---|---|
 | `bubble_equip_1_1_p1`、`bubble_equip_1_2_p1`、`bubble_equip_1_3_p1` | 能力类 ToggleablePassiveBuffAbility |
 | `hmau_equip_1_1_p1`、`hmau_equip_1_2_p1`、`hmau_equip_1_3_p1` | 模板 `damage_resistance[IncludePure]` 的 `ON_TAKE_DAMAGE[0].$type`（受击时的 DamageScale） |
-| `cement_equip_1_1_p1`、`cement_equip_1_2_p1`、`cement_equip_1_3_p1` | `PassiveBuffAbility._buffs[0].attributeType`（30）；它是 AbilityParallelGroup 的第一个子能力 |
 | `toddi_equip_1_1_p1`、`toddi_equip_1_2_p1`、`toddi_equip_1_3_p1` | 模板 `toddi_e_002[atk]` 的 `ON_CALCULATE_DAMAGE[0].$type` |
 | `tuye_equip_1_1_p1`、`tuye_equip_1_2_p1`、`tuye_equip_1_3_p1` | 模板 `heal_scale_up[hpratio][LE]` 的事件 `ON_OUTPUT_MODIFIER` |
 
@@ -524,7 +523,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 运行时采集（2.8.01，8 场固定对局）已证实：`attack@`、`.`、`duration` 三个字面量，槽位黑板的内容，SetData 的顺序（模式升序，先 `_combat` 后 `_attack`），技能模式门槛，以及同键敌人不共享能力对象。只有静态依据的是：前缀不分大小写、`enemy_talent_disabled` 为真的效果（只见到查询该键）、`_extraAttackBlackboardModeIndices`、非空的 `blackboardPrefix`，以及技能与天赋黑板的互相影响。
 
-**面板。** 数值取 AttributesData 构造默认值（0x434EC74），敌人逐字段应用数据库等级 0 和关卡中 m_defined 的覆盖；面板移速不乘移动控制器倍率。干员从 character_table 取阶段等级帧，按 favor_table 的最大不超过信赖点的阈值取 battlePhase，再查信赖属性帧。两次线性插值分别用 binary32 减、乘、加，整数属性分别中点取偶再相加（0x44287CC、0x434E990、0x434E7C4）。随后一次加上潜能和模组的增量：客户端先加潜能、再乘倍率、最后加模组（3B34D30、3B35F10），而准入的潜能没有倍率，所以两者是同一个和；和以 Q32.32 累加，每个改变的属性只取整一次。槽位见 [src/entity/unit.rs](../src/entity/unit.rs) 的 `Panel`。`SP_RECOVERY_PER_SEC` 取技能的 `spData.increment`，没有技能时为 1；客户端中 `spType` 不含时间位的技能也为 1（`0x452BB78`–`D4`）。`SP_RECOVER_RATIO` 为 1。各槽转 Q32.32 时截断，再按字段的 AttributeMeta 限制在原生范围内（26FC2E8，`Panel::clamp`）：最大生命至少 1，移速至少 0.1，攻速至少 20，法抗和两项元素抗性 0–100，嘲讽等级 −2–2，重量和推力等级不限，其余至少 0。敌人的移动用限制后的移速（27B4430）；不大于 0 的原始移速仍在加载时拒绝。初始 HP 取 `HP`，实付费用写 `COST`。
+**面板。** 数值取 AttributesData 构造默认值（0x434EC74），敌人逐字段应用数据库等级 0 和关卡中 m_defined 的覆盖；面板移速不乘移动控制器倍率。干员从 character_table 取阶段等级帧，按 favor_table 的最大不超过信赖点的阈值取 battlePhase，再查信赖属性帧。两次线性插值分别用 binary32 减、乘、加，整数属性分别中点取偶再相加（0x44287CC、0x434E990、0x434E7C4）。随后一次加上潜能和模组的增量：客户端先加潜能、再乘倍率、最后加模组（3B34D30、3B35F10），而准入的潜能没有倍率，所以两者是同一个和；和以 Q32.32 累加，每个改变的属性只取整一次。槽位见 [src/entity/attributes.rs](../src/entity/attributes.rs) 的 `Attribute`。`SP_RECOVERY_PER_SEC` 取技能的 `spData.increment`，没有技能时为 1；客户端中 `spType` 不含时间位的技能也为 1（`0x452BB78`–`D4`）。`SP_RECOVER_RATIO` 为 1。各槽转 Q32.32 时截断，再按字段的 AttributeMeta 限制在原生范围内（26FC2E8，`Attribute::clamp`），范围见 `P5_BATTLE_FRAMEWORK.md` 附录 C.1。敌人的移动用限制后的移速（27B4430）；不大于 0 的原始移速仍在加载时拒绝。初始 HP 取 `HP`，实付费用写 `COST`。
 
 潜能增量与设备记录一致。回放用的等级、潜能和信赖来自任务阵容，不是关卡日志中的阵容，下表的等级、潜能和信赖是由面板反推的；生命、攻击、防御、费用、阻挡数和再部署时间依次列出（`.agent-tools/probe/p55-native/raw/30-p50`）：
 
@@ -736,19 +735,22 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **增益。** `BattleController::add_buff(目标, 来源, Buff)` 给在场干员或存活敌人加一个增益，返回 `BuffId`；`remove_buff` 按 ID 移除一个，`remove_buff_by_key` 按添加顺序移除目标上有这个键的全部增益（RemoveBuffs 274EAF8，274ED24–28），都返回当时是否存在。同键的一个失效后下一个就生效（2742010），轮到它时才失效，所以其间属性、HP 和冷却随它改变一次，HP 的改变写 `recover`；93-p56b 第 0 局 F4499 的斑点（128）有两个 `spot_t_1`，一次都移除。遍历开始后才加上的同键增益留下；单位死在其中时，其余的由 Clear 失效。`BattleController::operators` 列出在场干员的 ID 和所属成员。实现见 [buff.rs](../src/entity/buff.rs)（类型和公式）、[battle/buff.rs](../src/engine/battle/buff.rs)（增减和计时）。技能自己的增益也走这里，见「技能」；天赋的增益见「天赋」。
 
-*有效值。* 单位保存出生面板和有效面板，战斗只读后者。某项的有效值为 clamp(((出生值 + ΣADDITION) × max(0, 1 + ΣMULTIPLIER) + ΣFINAL_ADDITION) × ΠFINAL_SCALER)（26FFE48），全程 Q32.32，限制与加载时相同（`Panel::clamp`）。FINAL_SCALER 的值不小于 0 时就是因子，小于 0 时因子为 1 加该值（41559CC）；同一增益的因子先相乘，再乘进总积（274015C）。乘法每步截断，所以各增益的次序有影响：原生为每个属性保存一个增益的 HashSet，按位置从小到大枚举（26FFFB4、8DB4E54–EB8）。移除空出的位置由后加的增益占用，最后空出的先用（6EE2C7C–CB0、6EE5338–5364）；集合清空后从头开始；扩容不改变位置（6EE50AC–C4）。`Modifying` 重现这一次序，时长仍按添加顺序递减。倍率来自 binary32，因此攻击 1000 加 0.5 和 0.3 得 1800.0000119。
+*有效值。* 单位的 `Attributes`（[attributes.rs](../src/entity/attributes.rs)）保存出生面板 `raw`、修正者和缓存；战斗经 `Unit::get` 读有效值，它变脏后第一次有人读才重算（26F537C）。某项的有效值为 clamp(((出生值 + ΣADDITION) × max(0, 1 + ΣMULTIPLIER) + ΣFINAL_ADDITION) × ΠFINAL_SCALER)（26FFE48），全程 Q32.32，限制与加载时相同；`ModifyAttributeDataRangeOverride` 可以换掉一项的上下限，没有给出的一端取回 C.1 的值（26FCC70），清除后恢复（26FCE20）。FINAL_SCALER 的值不小于 0 时就是因子，小于 0 时因子为 1 加该值（41559CC）；同一增益的因子先相乘，再乘进总积（274015C）。乘法每步截断，所以各增益的次序有影响：原生为每个属性保存一个增益的 HashSet，按位置从小到大枚举（26FFFB4、8DB4E54–EB8）。移除空出的位置由后加的增益占用，最后空出的先用（6EE2C7C–CB0、6EE5338–5364）；集合清空后从头开始；扩容不改变位置（6EE50AC–C4）。`Modifying` 重现这一次序，时长仍按添加顺序递减。倍率来自 binary32，因此攻击 1000 加 0.5 和 0.3 得 1800.0000119。
 
-*更新范围。* 增减一个增益只处理它涉及的项：先登记或注销全部项，再按槽号从小到大逐项重算并立即执行该项的依赖更新，然后才轮到下一项（26FD710–7A0、26FF0C8–158、26FCB8C、27C383C）。因此依赖更新看到的是后面各项的旧值。例如同时改变攻速和基础攻击时间时，剩余冷却先换算到新攻速的周期，再换算到最后的周期。数值没变也执行。没有增减时不重算。
+*更新范围。* 增减一个增益只处理它涉及的项：先登记或注销全部项，再按槽号从小到大逐项标脏并立即执行该项的依赖更新，然后才轮到下一项（26FD710–7A0、26FF0C8–158、26FCB8C、27C383C）。因此依赖更新读后面各项时，干净的得到旧值，早先已脏又没人读过的得到新值。层数改变时先全部标脏，再逐项执行依赖更新（2700FB0）。例如同时改变攻速和基础攻击时间时，剩余冷却先换算到新攻速的周期，再换算到最后的周期。数值没变也执行。没有增减时不重算。
 
 | 属性 | 依赖更新 |
 |---|---|
 | 最大生命 | HP 改为 HP ÷ 旧最大值 × 新最大值（27C3B24–78），归零则当场死亡，有 `Flag::Undeadable` 则至少为 1；再按恢复量处理。HP 不大于 42950 raw 的单位不算存活，既不按比例改变，也不恢复（27BD47C–48C）；恰好 42950 raw 不算死亡（27BDA70），单位仍在场，可以加减增益和切换模式。 |
 | 攻击、防御、法抗 | 无，用到时读取。 |
 | 嘲讽 | 敌人无，用到时读取；干员重算仇恨，见「选敌」（2B6A6BC）。 |
+| 阻挡数 | 干员当场放开超出的敌人；增益收到 `ON_BLOCK_CNT_CHANGE`（2B6A6F4、2B88770）；敌人自己的阻挡数为 0 时脱离阻挡（2B887A0–C4）。 |
 | 攻速、基础攻击时间 | 已装上的能力更新周期和播放速度，剩余冷却按进度换算：进度 p = clamp(1 − 剩余 ÷ 旧周期, 0, 1)，新剩余 = 新周期 − p × 新周期（306ADD0、3E6EDCC）。不论是否正在施放；已就绪的仍就绪。没有装上的能力不变，装上时才用新周期（268AEE0、306B2DC）。 |
 | 每秒恢复、按最大生命的恢复 | 先结算已到期的恢复，再保留已过时间换成新周期：新剩余 = max(0, 新周期 − 已过时间)（27C3B7C–C38、3E6ED00）。恢复量不大于 0 时计时器失效，再次为正时等满一个周期。 |
+| 技力恢复、技力恢复倍率 | 保留已过时间换成新周期（27C3ADC–B10、27C6624）。 |
+| 重量、推力、费用、状态抗性 | 无，用到时读取。 |
 
-其他属性没有完整的读取处，不在 `Attribute` 中。
+还没有读取处的属性不能由增益修改，`ATTRIBUTES` 的 `missing` 写明等哪个任务。
 
 *施放中改变攻击时间。* 本次施放的时长在开始时存下（+140，306B4C8）：正在播放的片段、待到的事件和结束帧都不变，下一次施放才用新值。结束时的半帧清零比较的是存下的时长和当前周期（306E368–B8）。
 

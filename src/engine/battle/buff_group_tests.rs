@@ -8,7 +8,7 @@ use super::talent_tests::{keyed, neighbours, passive, uids};
 use super::{BattleController, Layer};
 use crate::engine::action::{ALL, ActionList, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{HpChange, Modification, Snapshot};
-use crate::engine::{BlackboardValue, BuffEvent, BuffId, Fp, InstanceId, Panel};
+use crate::engine::{BlackboardValue, BuffEvent, BuffId, Fp, InstanceId};
 use crate::entity::{
     AbilityBuff, Attribute, BuffState, DamageType, LifeType, Limits, Operation, OverrideType,
 };
@@ -44,7 +44,11 @@ impl ActionNode for Looks {
     }
 }
 
-fn looks(key: &str, event: BuffEvent, look: fn(&mut BattleController, BuffId)) -> AbilityBuff {
+pub(super) fn looks(
+    key: &str,
+    event: BuffEvent,
+    look: fn(&mut BattleController, BuffId),
+) -> AbilityBuff {
     let list = ActionList::new(vec![Box::new(Looks(look))]);
     let mut looks = pays(key, &[]);
     looks.edit().template = named(Arc::new([(event, list)].into()));
@@ -68,7 +72,7 @@ fn grouped(kind: OverrideType) -> AbilityBuff {
 fn state(b: &BattleController, id: InstanceId, uid: u32) -> (Fp, Fp, Option<i32>) {
     let mut plain = b.unit(id).clone();
     plain.buffs = Default::default();
-    let _ = plain.update(Panel::ATK);
+    plain.attributes.mark(Attribute::Atk);
     let added = b.unit(id).atk() - plain.atk();
     (
         added,
@@ -77,7 +81,7 @@ fn state(b: &BattleController, id: InstanceId, uid: u32) -> (Fp, Fp, Option<i32>
     )
 }
 
-fn object(b: &BattleController, id: InstanceId, uid: u32) -> &BuffState {
+pub(super) fn object(b: &BattleController, id: InstanceId, uid: u32) -> &BuffState {
     let mut buffs = b.unit(id).buffs.iter();
     buffs.find(|buff| buff.uid == uid).unwrap()
 }

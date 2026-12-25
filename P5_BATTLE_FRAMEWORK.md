@@ -2710,6 +2710,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 扣减剩余时间 `SubtractRemainingTime` `0x2743F54` | T4 没有建 | T5 | 只有元素爆发调用（`0x27C7188`） |
 | 强制收尾 `ForceRefreshFinishedBuffs` `0x27506F4` | T4 没有建 | P6，在 T10 之后 | 只有技能类 `CastSkillWithSuspendable` 调用（`0x2A69190`） |
 | Buff 的 `triggerable` 标志 | T4 没有建 | P6 | 只有节点 `CheckTriggerableBuffsByKeys` 读，随它加上 |
+| Buff 的属性快照 `m_runtimeAttributesSnapshot`（`0x273DA28`） | T5 只接 EXTEND 时把新黑板写进旧黑板的那一半（`0x274CB10`） | P6 | 只有节点 `ApplyCacheAtkDamageFromBuff`（`0x3223000`）和 `ApplyCacheAtkDamageByBuffBlackBoardCnt`（`0x32233D4`）读，随它们加上 |
 | `loadFromDB` 为真的 Buff | 继续拒绝 | 数据重新导出后 | `buff_table.json` 把一个字节的枚举当四个字节导出（`lifeTimeType` 出现 257、−2147483646），只有低字节可信 |
 | 归零之后的处理 `settle_zero` | T5 统一写生命、归零检查和“消费者”通知，归零后仍当场进入现有的离场流程 | T6 | 死亡分流、凶手和离场在 T6 才重写。`deal` 里读旧内容的部分留到 T8 |
 | 天赋 `ActiveTalent` | T8 把光环的登记、进出、重试和收回全部移走，也删掉回放测试里补偿旧扫描次序的 `REORDERED` | T10 | 天赋挂在哪一层、怎样取数据在 T10 才重写 |

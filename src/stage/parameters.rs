@@ -1,7 +1,8 @@
 use super::{GameData, Member};
-use crate::engine::{Blackboard, BlackboardValue, Fp, Panel};
+use crate::engine::{Attribute, Blackboard, BlackboardValue, Fp, Panel};
+use crate::entity::{ATTRIBUTES, AttributeRow};
 use crate::math::round_int;
-use crate::read::Rule::{self, Attributes as Attribute, Data, Skills};
+use crate::read::Rule::{self, Data, Skills};
 use crate::read::{Field, Log, Object, Reported, Result, Unused, every};
 use serde_json::Value;
 use std::cmp::Reverse;
@@ -219,93 +220,104 @@ pub struct EnemySkill {
     pub board: Option<Board>,
 }
 
-/// AttributesData by Panel slot.
+/// AttributesData, by the number of the AttributeType.
 pub(super) type Attributes = [f32; Panel::LEN];
 
-const FIELDS: &[(usize, &str)] = &[
-    (Panel::HP, "maxHp"),
-    (Panel::ATK, "atk"),
-    (Panel::DEF, "def"),
-    (Panel::RES, "magicResistance"),
-    (Panel::COST, "cost"),
-    (Panel::BLOCK, "blockCnt"),
-    (Panel::MOVE_SPEED, "moveSpeed"),
-    (Panel::ATTACK_SPEED, "attackSpeed"),
-    (Panel::BASE_ATTACK_TIME, "baseAttackTime"),
-    (Panel::HP_RECOVERY_PER_SEC, "hpRecoveryPerSec"),
-    // Entity.Init (27BCC18) replaces SP_RECOVERY_PER_SEC with the increment of the SpData, which is
-    // 1 without a skill.
-    (Panel::MAX_DEPLOY_COUNT, "maxDeployCount"),
-    (Panel::TAUNT, "tauntLevel"),
-    (Panel::RESPAWN, "respawnTime"),
-    (Panel::MASS_LEVEL, "massLevel"),
-    (Panel::BASE_FORCE_LEVEL, "baseForceLevel"),
-    (Panel::EP_DAMAGE_RESISTANCE, "epDamageResistance"),
-    (Panel::EP_RESISTANCE, "epResistance"),
-    (Panel::DAMAGE_HITRATE_PHYSICAL, "damageHitratePhysical"),
-    (Panel::DAMAGE_HITRATE_MAGICAL, "damageHitrateMagical"),
-    (Panel::EP_BREAK_RECOVER_SPEED, "epBreakRecoverSpeed"),
+/// The attributes that data have. Entity.Init 27BCC18 replaces that of the recovery of SP with the increment
+/// of the SpData, which is 1 without a skill.
+fn attribute_fields() -> impl Iterator<Item = (usize, &'static AttributeRow)> {
+    let rows = ATTRIBUTES.iter();
+    let rows = rows.filter(|row| row.attribute != Attribute::SpRecovery);
+    rows.map(|row| (row.attribute as usize, row))
+}
+
+/// Those of them that every row of a character or an enemy lists. That of a character also has its
+/// MaxDeckStackCnt. The constructor of AttributesData gives the others.
+const LISTED: [Attribute; 15] = [
+    Attribute::MaxHp,
+    Attribute::Atk,
+    Attribute::Def,
+    Attribute::Res,
+    Attribute::Cost,
+    Attribute::BlockCnt,
+    Attribute::MoveSpeed,
+    Attribute::AttackSpeed,
+    Attribute::BaseAttackTime,
+    Attribute::HpRecovery,
+    Attribute::MaxDeployCount,
+    Attribute::RespawnTime,
+    Attribute::MassLevel,
+    Attribute::BaseForceLevel,
+    Attribute::TauntLevel,
+];
+/// Those that every entry of the enemy database lists beside them.
+const LISTED_OF_ENEMIES: [Attribute; 5] = [
+    Attribute::EpDamageResistance,
+    Attribute::EpResistance,
+    Attribute::HitratePhysical,
+    Attribute::HitrateMagical,
+    Attribute::EpBreakRecoverSpeed,
 ];
 
 /// An attack that can miss draws from `randomImp` (3019670), which no run models.
-pub(super) const HIT_RATES: [(usize, &str); 2] = [
-    (Panel::DAMAGE_HITRATE_PHYSICAL, "damageHitratePhysical"),
-    (Panel::DAMAGE_HITRATE_MAGICAL, "damageHitrateMagical"),
-];
+pub(super) const HIT_RATES: [Attribute; 2] =
+    [Attribute::HitratePhysical, Attribute::HitrateMagical];
 pub(super) const HIT_RATE_RULE: &str = "require a hit rate of 1";
 
 /// AttributesData constructor (434EC74).
 fn constructed() -> Attributes {
     let mut a = [0.; Panel::LEN];
-    for i in [
-        Panel::COST,
-        Panel::BLOCK,
-        Panel::MOVE_SPEED,
-        Panel::BASE_ATTACK_TIME,
-        Panel::SP_RECOVERY_PER_SEC,
-        Panel::MAX_DEPLOY_COUNT,
-        Panel::ONE_MINUS_STATUS_RESISTANCE,
-        Panel::SP_RECOVER_RATIO,
-        Panel::DAMAGE_HITRATE_PHYSICAL,
-        Panel::DAMAGE_HITRATE_MAGICAL,
-        Panel::EP_BREAK_RECOVER_SPEED,
-        Panel::SLOW_DOWN,
-        Panel::BLOCK_RADIUS_SCALE,
+    for (attribute, value) in [
+        (Attribute::MaxHp, 100.),
+        (Attribute::Cost, 1.),
+        (Attribute::BlockCnt, 1.),
+        (Attribute::MoveSpeed, 1.),
+        (Attribute::AttackSpeed, 100.),
+        (Attribute::BaseAttackTime, 1.),
+        (Attribute::SpRecovery, 1.),
+        (Attribute::MaxDeployCount, 1.),
+        (Attribute::RespawnTime, 60.),
+        (Attribute::OneMinusStatusResistance, 1.),
+        (Attribute::MaxEp, 1000.),
+        (Attribute::SpRecoverRatio, 1.),
+        (Attribute::HitratePhysical, 1.),
+        (Attribute::HitrateMagical, 1.),
+        (Attribute::EpBreakRecoverSpeed, 1.),
+        (Attribute::SlowDown, 1.),
+        (Attribute::BlockRadiusScale, 1.),
     ] {
-        a[i] = 1.;
+        a[attribute as usize] = value;
     }
-    a[Panel::HP] = 100.;
-    a[Panel::ATTACK_SPEED] = 100.;
-    a[Panel::RESPAWN] = 60.;
-    a[Panel::MAX_EP] = 1000.;
     a
 }
 
 /// The attributes that a potential rank or a module adds to, with their module keys.
-const ADDITIONS: [(usize, &str); 8] = [
-    (Panel::HP, "max_hp"),
-    (Panel::ATK, "atk"),
-    (Panel::DEF, "def"),
-    (Panel::RES, "magic_resistance"),
-    (Panel::COST, "cost"),
-    (Panel::BLOCK, "block_cnt"),
-    (Panel::ATTACK_SPEED, "attack_speed"),
-    (Panel::RESPAWN, "respawn_time"),
+const ADDITIONS: [Attribute; 8] = [
+    Attribute::MaxHp,
+    Attribute::Atk,
+    Attribute::Def,
+    Attribute::Res,
+    Attribute::Cost,
+    Attribute::BlockCnt,
+    Attribute::AttackSpeed,
+    Attribute::RespawnTime,
 ];
 const ADDITION_RULE: &str = "require an addition to max HP, ATK, DEF, resistance, cost, block count, attack speed or redeploy time";
 
-/// Slots with what is added to them.
-type Additions = Vec<(usize, f32)>;
+/// Attributes with what is added to them.
+type Additions = Vec<(Attribute, f32)>;
 
 /// `a` after its additions (3B34D30). Native adds the ranks before their multiplier and the module
 /// after it (3B35F10); without a multiplier that is one sum, written to each changed attribute once.
 /// Its clamp to the range of the attribute is the one that every panel gets.
 pub(super) fn add(mut a: Attributes, additions: &Additions) -> Attributes {
     let mut sums = a.map(Fp::from_float);
-    for &(slot, value) in additions {
-        sums[slot] = sums[slot] + Fp::from_float(value);
+    for &(attribute, value) in additions {
+        let sum = &mut sums[attribute as usize];
+        *sum = *sum + Fp::from_float(value);
     }
-    for &(slot, _) in additions {
+    for &(attribute, _) in additions {
+        let slot = attribute as usize;
         a[slot] = write(slot, sums[slot].as_float());
     }
     a
@@ -313,17 +325,9 @@ pub(super) fn add(mut a: Attributes, additions: &Additions) -> Attributes {
 
 /// The value an attribute stores; integer attributes round.
 pub(super) fn write(slot: usize, v: f32) -> f32 {
-    match slot {
-        Panel::HP
-        | Panel::ATK
-        | Panel::DEF
-        | Panel::COST
-        | Panel::BLOCK
-        | Panel::MAX_DEPLOY_COUNT
-        | Panel::TAUNT
-        | Panel::RESPAWN
-        | Panel::MASS_LEVEL
-        | Panel::BASE_FORCE_LEVEL => round_int(v) as f32,
+    let row = ATTRIBUTES.iter().find(|row| row.attribute as usize == slot);
+    match row {
+        Some(row) if row.whole => round_int(v) as f32,
         _ => v,
     }
 }
@@ -364,15 +368,17 @@ pub(super) fn keyframes<'a, T>(
 fn frame_attributes(data: Field<'_>, absent: Attributes) -> Result<Attributes> {
     let mut data = data.object()?;
     let mut a = absent;
-    let values = every(FIELDS.iter().map(|&(slot, name)| {
-        let value = data.member(name, slot < Panel::EP_DAMAGE_RESISTANCE)?;
+    let values = every(attribute_fields().map(|(slot, row)| {
+        let own = row.attribute;
+        let listed = LISTED.contains(&own) || own == Attribute::MaxDeckStackCnt;
+        let value = data.member(row.field, listed)?;
         Ok((slot, value.map(|value| fp_value(&value)).transpose()?))
     }));
     data.verify(
         "stunImmune",
         Field::bool,
         |value| !value,
-        Attribute("require false on a character"),
+        Rule::Attributes("require false on a character"),
     );
     for (slot, value) in values? {
         a[slot] = value.unwrap_or(a[slot]);
@@ -750,10 +756,10 @@ impl ModuleLevel {
         let additions = row.get("attributeBlackboard").and_then(|board| {
             let entries = Blackboard::read(&board)?;
             every(entries.entries().iter().map(|(key, value)| {
-                let slot = ADDITIONS.iter().find(|(_, name)| name == key);
+                let slot = ADDITIONS.iter().find(|own| own.row().name == key);
                 match (slot, value) {
-                    (Some(&(slot, _)), &BlackboardValue::Number(n)) if n.abs() < 2147483648. => {
-                        Ok((slot, n))
+                    (Some(&own), &BlackboardValue::Number(n)) if n.abs() < 2147483648. => {
+                        Ok((own, n))
                     }
                     _ => {
                         let path = format!("{}[{key}]", board.path);
@@ -890,13 +896,13 @@ fn rank_additions(ranks: &Field<'_>, m: &Member) -> Result<Additions> {
 }
 
 /// An AttributeModifier of a potential rank.
-fn addition(modifier: Field<'_>) -> Result<(usize, f32)> {
+fn addition(modifier: Field<'_>) -> Result<(Attribute, f32)> {
     let mut modifier = modifier.object()?;
     let slot = modifier.get("attributeType").and_then(|ty| {
         let n = ty.int()?;
-        let slot = ADDITIONS.iter().find(|&&(slot, _)| slot as i32 == n);
-        let slot = slot.ok_or_else(|| ty.reject(Skills(ADDITION_RULE)))?;
-        Ok(slot.0)
+        let slot = ADDITIONS.iter().find(|&&own| own as i32 == n);
+        slot.copied()
+            .ok_or_else(|| ty.reject(Skills(ADDITION_RULE)))
     });
     modifier.verify(
         "formulaItem",
@@ -1053,9 +1059,12 @@ impl<'a> EnemyRow<'a> {
             .get("attributes")
             .and_then(Field::object)
             .and_then(|mut a| {
-                let values = every(FIELDS.iter().map(|&(slot, name)| {
-                    let listed = slot != Panel::TAUNT && slot < Panel::EP_DAMAGE_RESISTANCE;
-                    let value = defined(a.member(name, database || listed)?, fp_value)?;
+                let values = every(attribute_fields().map(|(slot, row)| {
+                    let own = row.attribute;
+                    let listed = LISTED.contains(&own) && own != Attribute::TauntLevel;
+                    let listed = listed || database && LISTED.contains(&own);
+                    let listed = listed || database && LISTED_OF_ENEMIES.contains(&own);
+                    let value = defined(a.member(row.field, listed)?, fp_value)?;
                     Ok((slot, value.map(|v| write(slot, v))))
                 }));
                 let block_volume = a.member("blockVolume", database);

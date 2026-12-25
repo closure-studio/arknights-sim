@@ -2,7 +2,7 @@
 //! which differ: one that has ended or does not act counts for some of them.
 use super::BattleController;
 use crate::engine::{BlackboardValue, BoardRef, BuffId, Fp, InstanceId};
-use crate::entity::{Flag, Modifier};
+use crate::entity::Flag;
 
 /// From whom the buffs are that a service means.
 #[derive(Clone, Copy, Debug)]
@@ -249,12 +249,5 @@ impl BattleController {
         if let Some(group) = group {
             self.update_group(target, &group);
         }
-    }
-
-    /// [`Buffs::set_modifier`](crate::entity::Buffs::set_modifier), after which its unit updates the attribute.
-    pub(crate) fn set_modifier(&mut self, own: BuffId, new: Modifier) {
-        let buffs = &mut self.unit_mut(own.target).buffs;
-        let change = buffs.set_modifier(own.uid, new);
-        self.retouch(own.target, change, None);
     }
 }

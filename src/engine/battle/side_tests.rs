@@ -1,7 +1,7 @@
 use super::buff_tests::{buff, flagged};
 use super::node_tests::learn;
 use super::*;
-use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, Panel};
+use crate::engine::{Attribute, Flag, InstanceId, Operation as Op};
 use crate::entity::{
     BattleSide, Character, Limit, Order, Preference, Reach, Rules, Selector, TargetSide, TriggerId,
 };
@@ -80,7 +80,7 @@ pub(super) fn load(
     let decoy_index = template(&run, DECOY);
     let spec = &mut run.enemies[decoy_index];
     spec.side = decoy;
-    spec.panel.0[Panel::TAUNT] = Fp::from(1).raw_value();
+    spec.panel.set(Attribute::TauntLevel, Fp::from(1));
     run
 }
 
@@ -147,10 +147,12 @@ pub(super) fn mixed(decoy: BattleSide) -> Run {
         &[(1, 0, 1), (2, 0, 2)],
         decoy,
     );
-    run.squad[0].panel.0[Panel::BLOCK] = Fp::from(1).raw_value();
+    run.squad[0].panel.set(Attribute::BlockCnt, Fp::from(1));
     // Even an incorrectly targeted decoy must survive to the exit.
     let decoy_index = template(&run, DECOY);
-    run.enemies[decoy_index].panel.0[Panel::HP] = Fp::from(100_000).raw_value();
+    run.enemies[decoy_index]
+        .panel
+        .set(Attribute::MaxHp, Fp::from(100_000));
     run
 }
 
@@ -340,9 +342,9 @@ fn arm(run: &mut Run) {
         combat.triggers.push(circle(1.5));
         let mode = combat.modes[0].slots.as_mut().unwrap();
         mode.attack = mode.combat.map(|ability| (ability, TriggerId(0)));
-        spec.panel.0[Panel::HP] = Fp::from(100_000).raw_value();
+        spec.panel.set(Attribute::MaxHp, Fp::from(100_000));
     }
-    run.squad[0].panel.0[Panel::HP] = Fp::from(100_000).raw_value();
+    run.squad[0].panel.set(Attribute::MaxHp, Fp::from(100_000));
 }
 
 #[test]
@@ -429,7 +431,9 @@ fn four() -> (BattleController, [InstanceId; 2], [InstanceId; 2]) {
 }
 
 fn set_taunt(battle: &mut BattleController, id: InstanceId, taunt: i32) {
-    battle.unit_mut(id).panel.0[Panel::TAUNT] = Fp::from(taunt).raw_value();
+    battle
+        .unit_mut(id)
+        .overwrite(Attribute::TauntLevel, Fp::from(taunt));
 }
 
 #[test]
@@ -565,7 +569,7 @@ fn siege() -> (BattleController, InstanceId, [InstanceId; 2]) {
         BattleSide::Enemy,
     );
     for spec in &mut run.enemies {
-        spec.panel.0[Panel::HP] = Fp::from(100_000).raw_value();
+        spec.panel.set(Attribute::MaxHp, Fp::from(100_000));
     }
     for (data, _) in run.stage.enemies.values_mut() {
         data.move_speed = 0.25;
@@ -578,7 +582,9 @@ fn siege() -> (BattleController, InstanceId, [InstanceId; 2]) {
 }
 
 fn set_mass(battle: &mut BattleController, id: InstanceId, mass: f32) {
-    battle.unit_mut(id).panel.0[Panel::MASS_LEVEL] = Fp::from_float(mass).raw_value();
+    battle
+        .unit_mut(id)
+        .overwrite(Attribute::MassLevel, Fp::from_float(mass));
 }
 
 /// _Filter_MassDes 2B08048: by the rounded mass level, then by hatred.
@@ -686,7 +692,13 @@ fn hatred_decides_with_the_native_weights() {
     set_taunt(&mut b, first, 1);
     assert_eq!(pick(&b), Some(first));
     set_taunt(&mut b, first, 0);
-    // An enemy gets 1e8 for a level, an operator 3e8.
+    // An enemy gets 1e8 for a level, an operator 3e8. No level is above 2 in the range of the data.
+    b.override_range(
+        decoy,
+        Attribute::TauntLevel,
+        Some((None, Some(4.into()))),
+        false,
+    );
     for (operator, neutral, expected) in
         [(0, 1, decoy), (1, 2, second), (1, 3, second), (1, 4, decoy)]
     {
@@ -694,10 +706,12 @@ fn hatred_decides_with_the_native_weights() {
         set_taunt(&mut b, decoy, neutral);
         assert_eq!(pick(&b), Some(expected), "{operator} {neutral}");
     }
+    b.override_range(decoy, Attribute::TauntLevel, None, false);
     // The level is the nearest integer, and of two the even one (99E9BB8).
     let levels = [(0.75, 1), (0.5, 0), (1.5, 2), (2.5, 2)];
     for (taunt, level) in levels {
-        b.unit_mut(decoy).panel.0[Panel::TAUNT] = Fp::from_float(taunt).raw_value();
+        b.unit_mut(decoy)
+            .overwrite(Attribute::TauntLevel, Fp::from_float(taunt));
         assert_eq!(b.unit(decoy).taunt(), level);
     }
     // Equal weights leave the lower UID, also of operators.
@@ -739,7 +753,9 @@ fn a_change_of_the_taunt_level_counts_the_operators_of_its_own_frame() {
 fn of_two_enemies_in_one_step_of_distance_the_older_comes_first() {
     let mut run = mixed(BattleSide::Enemy);
     let decoy_index = template(&run, DECOY);
-    run.enemies[decoy_index].panel.0[Panel::TAUNT] = 0;
+    run.enemies[decoy_index]
+        .panel
+        .set(Attribute::TauntLevel, Fp::from(0));
     // It overtakes the decoy before they reach an operator.
     run.stage.enemies.get_mut(ENEMY).unwrap().0.move_speed = 1.5;
     run.operations.truncate(0);
@@ -793,7 +809,7 @@ fn battle_side_is_independent_and_never_inherited() {
         &[(1, 0, 1), (10, 1, 1), (50, 0, 1)],
         BattleSide::Neutral,
     );
-    run.squad[0].panel.0[Panel::RESPAWN] = Fp::from(1).raw_value();
+    run.squad[0].panel.set(Attribute::RespawnTime, Fp::from(1));
     let mut battle = start(run);
     let deployed = |b: &BattleController| b.game().unwrap().deployed().next();
 
@@ -848,7 +864,7 @@ fn battle_side_is_independent_and_never_inherited() {
     assert_eq!(side(&battle, respawned), BattleSide::Neutral);
 
     // Reusing the recycled object sets both facts anew.
-    let panel = battle.unit(respawned).panel;
+    let panel = battle.unit(respawned).attributes.raw;
     assert_eq!(battle.allocate(PlayerSide::SideA, Some(decoy)), decoy);
     let unit = battle.new_unit(decoy, panel, BattleSide::Enemy, None);
     assert_eq!(

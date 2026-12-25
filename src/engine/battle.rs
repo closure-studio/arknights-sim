@@ -20,6 +20,9 @@ use super::{
 pub(super) mod ability_tests;
 mod action;
 mod attack;
+#[cfg(test)]
+mod attribute_tests;
+mod attributes;
 mod block;
 mod buff;
 #[cfg(test)]

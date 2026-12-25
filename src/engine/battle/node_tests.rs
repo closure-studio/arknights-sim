@@ -8,10 +8,9 @@ use crate::engine::context::{HpChange, Layer, Modification, Snapshot};
 use crate::engine::{Blackboard, BlackboardValue, BuffEvent, BuffId, Fp, InstanceId};
 use crate::entity::{
     AbilityBuff, AbilityId, Attribute, Buff, BuffData, BuffTemplate, Cancel, DamageType, LifeType,
-    Lists, Operation,
+    Lists, Operation, Unit,
 };
 use crate::parts::NODES;
-use crate::parts::buff::ATTRIBUTES;
 use crate::parts::node::{Castable, Own, Site, Subject, Templates, User};
 use crate::read::{Failure, Log, Object, Result};
 use crate::stage::Run;
@@ -424,12 +423,8 @@ pub(super) fn give(owner: &str, new: New) -> Act {
 }
 
 fn modifier(&(attribute, operation, value): &(Attribute, Operation, f32)) -> Value {
-    let (_, name) = ATTRIBUTES
-        .into_iter()
-        .find(|(own, _)| *own == attribute)
-        .unwrap();
     json!({
-        "attributeType": name.to_uppercase(),
+        "attributeType": attribute.row().name.to_uppercase(),
         "formulaItem": match operation {
             Operation::Addition => "ADDITION",
             Operation::Multiplier => "MULTIPLIER",
@@ -541,6 +536,14 @@ impl BattleController {
     }
     pub(super) fn end_buff(&mut self, target: InstanceId, uid: u32) -> bool {
         self.mark_finish(BuffId { target, uid }, true)
+    }
+}
+
+impl Unit {
+    /// Attributes.OverwriteRawData 26FCA94, of which nobody hears.
+    pub(super) fn overwrite(&mut self, attribute: Attribute, value: Fp) {
+        self.attributes.raw.set(attribute, value);
+        self.attributes.mark(attribute);
     }
 }
 

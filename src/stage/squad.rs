@@ -7,15 +7,15 @@ use super::prefab::{ATK_SCALE, Loaded};
 use super::skill::Beside;
 use super::talent::{ActiveTalent, Talents};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage, no_attack};
-use crate::engine::{BlackboardValue, Fp, Panel};
+use crate::engine::{Attribute, BlackboardValue, Fp, Panel};
 use crate::entity::{
-    AbilityBuff, AbilityGroup, AbilityId, Attack, BuffTemplate, Casting, Combat, Grouping, Reach,
-    Selector, Skill,
+    ATTRIBUTES, AbilityBuff, AbilityGroup, AbilityId, Attack, AttributeRow, BuffTemplate, Casting,
+    Combat, Grouping, Reach, Selector, Skill, attack_time, sp_period,
 };
 use crate::parts::NODES;
 use crate::parts::node::Templates;
 use crate::parts::target::tiles;
-use crate::read::Rule::{self, Abilities, Attributes as Attribute, Cards, Data, Levels, Skills};
+use crate::read::Rule::{self, Abilities, Cards, Data, Levels, Skills};
 use crate::read::{Field, LoadError, Log, Reported, Result, every};
 use crate::sort::legacy_sort;
 use serde_json::Value;
@@ -142,9 +142,12 @@ pub struct Run {
 
 /// Attributes.Reset 26FC2E8.
 fn panel(a: Attributes) -> Panel {
-    Panel(std::array::from_fn(|slot| {
-        Panel::clamp(slot, Fp::from_float(a[slot])).raw_value()
-    }))
+    let mut panel = Panel([0; Panel::LEN]);
+    for &AttributeRow { attribute, .. } in ATTRIBUTES {
+        let value = Fp::from_float(a[attribute as usize]);
+        panel.set(attribute, attribute.clamp(value));
+    }
+    panel
 }
 
 /// The option `name` of a level.
@@ -345,13 +348,13 @@ impl Loader<'_> {
             fail("favor", Data("require nonnegative trust points"));
         }
         let a = attributes_at(m, &row, &self.battle_phases);
-        for (slot, name) in HIT_RATES {
-            if a[slot] != 1. {
-                fail(name, Attribute(HIT_RATE_RULE));
+        for rate in HIT_RATES {
+            if a[rate as usize] != 1. {
+                fail(rate.row().field, Rule::Attributes(HIT_RATE_RULE));
             }
         }
         // Only a sum of additions gets here. A point of recovery still fits above any other number.
-        if a[Panel::HP] >= 2147483648. {
+        if a[Attribute::MaxHp as usize] >= 2147483648. {
             fail("maxHp", Data("require binary32 within FP range"));
         }
         let own = row.range_id;
@@ -398,10 +401,10 @@ impl Loader<'_> {
         combat.commons = (first..combat.abilities.len()).map(AbilityId).collect();
         let mut panel = panel(a);
         let skill = unit.skill.map(|SkillConfig { sp, cast }| {
-            let slot = Panel::SP_RECOVERY_PER_SEC;
-            panel.0[slot] = Panel::clamp(slot, sp.rate()).raw_value();
+            let rate = Attribute::SpRecovery;
+            panel.set(rate, rate.clamp(sp.rate()));
             let cast = casting(self, m, cast, beside, reach, &mut combat)?;
-            Ok(Skill::new(sp, cast, &panel))
+            Ok(Skill::new(sp, cast, sp_period(|own| panel.get(own))))
         });
         let skill = skill.transpose()?;
         resolved?;
@@ -559,7 +562,8 @@ fn enemies(log: &Log, stage: &Stage, prefabs: &PrefabData, fight: bool) -> Resul
     every(stage.enemies.iter().map(|(key, (enemy, prefab))| {
         let panel = panel(enemy.attributes);
         let combat = fight.then(|| {
-            let admit = |log: &Log, _, mode: &Loaded| prefabs.check_end(log, key, mode, panel);
+            let time = attack_time(|own| panel.get(own));
+            let admit = |log: &Log, _, mode: &Loaded| prefabs.check_end(log, key, mode, time);
             let radius = enemy.range_radius.filter(|&v| v > 0.);
             prefabs.combat(log, key, false, |_| radius.map(Reach::Circle), admit)
         });

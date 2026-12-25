@@ -1,5 +1,5 @@
+use super::Unit;
 use super::ability::{AbilityId, Replacement, Selector};
-use super::{Panel, Unit};
 use crate::engine::{Fp, PrecisePeriodicTimer};
 use crate::stage::{SpConfig, SpSource};
 
@@ -40,10 +40,10 @@ pub(crate) enum Casting {
 }
 
 impl Skill {
-    pub fn new(config: SpConfig, cast: Casting, panel: &Panel) -> Self {
+    pub fn new(config: SpConfig, cast: Casting, period: Fp) -> Self {
         Self {
             sp: Fp::from(config.initial),
-            recovery: PrecisePeriodicTimer::new(panel.sp_period()),
+            recovery: PrecisePeriodicTimer::new(period),
             stopped: false,
             config,
             cast,
@@ -55,6 +55,13 @@ impl Skill {
     /// BasicSkill.get_spEnough 2A55FEC.
     pub fn charged(&self) -> bool {
         self.sp >= self.cost()
+    }
+    /// SpController.UpdateSpRecoveryPerSec 27C6624: what is due at the old rate comes first.
+    pub fn retime(&mut self, period: Fp, stopped: bool) {
+        if !stopped {
+            self.recover(Fp::from(0));
+        }
+        self.recovery.retime(period);
     }
     /// SpController.OnTick 27C67AC. While the SP is full or stopped, the timer keeps the time that
     /// has passed.

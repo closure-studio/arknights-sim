@@ -4,7 +4,7 @@ use super::search::search;
 use super::skill::Start;
 use super::talent::{PASSIVE, TRAIT, TraitPrefab, buffs};
 use super::*;
-use crate::engine::{Fp, Panel};
+use crate::engine::Fp;
 use crate::entity::{
     AbilityBuff, AbilityData, AbilityId, Attack, Base, Body, Casting, Clip, Combat, Content,
     DamageType, Graphic, Hit, HitBuff, Mode, ModeEntry, Muzzle, Parabola, Reach, Refusal,
@@ -1522,19 +1522,19 @@ impl PrefabData {
         })
     }
 
-    /// Whether `mode` plays each event before its end animation at the attack time of `panel`. Nothing
-    /// scales the hits of an enemy.
+    /// Whether `mode` plays each event before its end animation at this `attack_time`. Nothing scales
+    /// the hits of an enemy.
     pub(in crate::stage) fn check_end(
         &self,
         log: &Log,
         key: &str,
         mode: &Loaded,
-        panel: Panel,
+        attack_time: Fp,
     ) -> Checked<Fp> {
         self.judge(log, key, "", |f| {
             for (slot, ability) in [("_attack", &mode.attack), ("_combat", &mode.combat)] {
                 let mut ability = ability.iter();
-                let late = ability.any(|(_, a)| a.attack.ends_before_event(panel));
+                let late = ability.any(|(_, a)| a.attack.ends_before_event(attack_time));
                 let rule = "require OnAttack before the end animation starts at this attack time";
                 f.check(!late, &format!("{slot}._endAnim"), Abilities(rule));
             }

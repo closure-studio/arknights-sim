@@ -6,7 +6,7 @@ use super::node_tests::{cost, finish_buff, learn, with};
 use super::talent_tests::{edited_neighbours, neighbours, passive};
 use crate::engine::{
     Blackboard, BlackboardValue, Buff, BuffEvent, FIXED_DELTA_TIME_FP, Flag, Fp, InstanceId,
-    Listener, Panel, UnitEvent,
+    Listener, UnitEvent,
 };
 use crate::entity::{AbilityBuff, Attribute, LifeType, Operation, Trigger};
 use crate::stage::ActiveTalent;
@@ -220,8 +220,8 @@ fn a_buff_that_does_not_act_keeps_its_timer_and_loses_its_time() {
 #[test]
 fn resistance_shortens_the_interval_of_a_status_as_well() {
     let (mut b, _, rangers) = neighbours();
-    let share = Fp::from_float(0.5).raw_value();
-    b.unit_mut(rangers).panel.0[Panel::ONE_MINUS_STATUS_RESISTANCE] = share;
+    let unit = b.unit_mut(rangers);
+    unit.overwrite(Attribute::OneMinusStatusResistance, Fp::from_float(0.5));
     let trigger = Trigger {
         interval: steps(6),
         ..EACH_THIRD()

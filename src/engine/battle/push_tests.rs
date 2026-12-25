@@ -6,7 +6,7 @@ use super::talent_tests::uids;
 use super::*;
 use crate::engine::action::BUFF;
 use crate::engine::context::Snapshot;
-use crate::engine::{Buff, EnemyState, InstanceId, Panel};
+use crate::engine::{Attribute, Buff, EnemyState, InstanceId};
 
 use crate::math::{Vec2, nds, round4};
 
@@ -110,8 +110,10 @@ fn the_force_level_less_the_mass_level_picks_the_force() {
         (3, 1, 0, 5.3303, 34),
     ] {
         let mut b = b.clone();
-        b.unit_mut(spot).panel.0[Panel::BASE_FORCE_LEVEL] = Fp::from(base).raw_value();
-        b.unit_mut(id).panel.0[Panel::MASS_LEVEL] = Fp::from(mass).raw_value();
+        b.unit_mut(spot)
+            .overwrite(Attribute::BaseForceLevel, Fp::from(base));
+        b.unit_mut(id)
+            .overwrite(Attribute::MassLevel, Fp::from(mass));
         b.unit_mut(id).left = false;
         b.push(spot, id, force);
         assert!(b.unit(id).left, "it faces what pushes it");
@@ -141,7 +143,7 @@ pub(super) fn held() -> (BattleController, InstanceId, InstanceId) {
 #[test]
 fn a_push_without_force_changes_nothing() {
     let (mut b, spot, id) = held();
-    b.unit_mut(id).panel.0[Panel::MASS_LEVEL] = Fp::from(4).raw_value();
+    b.unit_mut(id).overwrite(Attribute::MassLevel, Fp::from(4));
     b.push(spot, id, 1);
     assert_eq!(b.enemy(id).state(), Some(EnemyState::Combat));
     assert_eq!(b.enemy(id).blocker, Some(spot));
@@ -158,12 +160,13 @@ fn an_enemy_can_push_as_well() {
     let (id, other) = (ids[0], ids[1]);
     put(&mut b, id, (5., 3.));
     put(&mut b, other, (7., 3.));
-    b.unit_mut(id).panel.0[Panel::MASS_LEVEL] = Fp::from(2).raw_value();
+    b.unit_mut(id).overwrite(Attribute::MassLevel, Fp::from(2));
     let from = b.enemy(id).map_position().0;
     // How far it goes along the row.
     let pushed = |source, base| {
         let mut b = b.clone();
-        b.unit_mut(source).panel.0[Panel::BASE_FORCE_LEVEL] = Fp::from(base).raw_value();
+        b.unit_mut(source)
+            .overwrite(Attribute::BaseForceLevel, Fp::from(base));
         let mut snapshot = Snapshot {
             source: Some(source),
             target: Some(id),

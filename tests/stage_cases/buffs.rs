@@ -2,7 +2,7 @@
 use crate::common::{ID, PREFABS, replay};
 use crate::slots::{DEMON, NCBOW, arena, input};
 use crate::stun::{BLOCKER, ENEMY, OPERATOR, assert_log, find, stunning};
-use arknights_sim::engine::{Attribute, BattleController, Buff, Fp, Modifier, Operation};
+use arknights_sim::engine::{Attribute, AttributeModifier, BattleController, Buff, Fp, Operation};
 use arknights_sim::stage::{GameData, Run};
 use arknights_sim::trace::Event;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ pub(super) fn adding(key: &str, attribute: Attribute, value: f32) -> Buff {
     Buff {
         key: key.into(),
         lifetime: None,
-        modifiers: vec![Modifier {
+        modifiers: vec![AttributeModifier {
             attribute,
             operation: Operation::Addition,
             value: Fp::from_float(value),

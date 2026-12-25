@@ -9,7 +9,7 @@ use super::side_tests::{DATA, advance_until, start};
 use super::*;
 use crate::engine::action::{BUFF, SourceType};
 use crate::engine::context::{AttackInfo, HpChange, Modification, Snapshot};
-use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, Panel, TickEvent};
+use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, TickEvent};
 use crate::entity::{AbilityBuff, DamageType, Lists, OverrideType};
 use crate::stage::{GridPosition, Input, Member, Operation};
 use crate::trace::{Event, Record};
@@ -933,7 +933,7 @@ fn the_scales_of_the_output_follow_the_defence_in_the_order_of_the_buffs() {
             let scale = passive(&format!("scale{at}"), BuffEvent::OutputDamage, nodes);
             b.put(spot, Some(spot), scale);
         }
-        let def = b.unit(bubble).panel.0[crate::entity::Panel::DEF];
+        let def = b.unit(bubble).get(Attribute::Def).raw_value();
         (b, spot, bubble, def)
     };
     use DamageType::{Arts, Heal, Physical};
@@ -1429,7 +1429,7 @@ fn an_attempt_within_the_tolerance_is_cancelled_whoever_consumes_it() {
         (vec![bystander(), consumer()], false),
         (vec![consumer(), bystander()], true),
     ] {
-        let (mut b, id) = hurt(&[(Panel::HP, Fp::from(2))], 2);
+        let (mut b, id) = hurt(&[(Attribute::MaxHp, Fp::from(2))], 2);
         let uids: Vec<_> = buffs
             .into_iter()
             .map(|(buff, lists)| b.put(id, None, with(buff, &lists)))
@@ -1474,7 +1474,7 @@ fn each_buff_has_its_own_depth_for_each_event() {
 /// that has averted the last. That one consumes the third as well, but does not hear of it any more.
 #[test]
 fn a_buff_hears_only_twice_of_attempts_within_its_own_nodes() {
-    let (mut b, id) = hurt(&[(Panel::HP, Fp::from(1_500_000_000))], 1);
+    let (mut b, id) = hurt(&[(Attribute::MaxHp, Fp::from(1_500_000_000))], 1);
     let lists = outliving("next", vec![heal(1.), heal(1.)]);
     let kept = b.put(id, None, with(buff("kept", &[]), &lists));
     let rows = lethal(&mut b, id);
@@ -1489,7 +1489,7 @@ fn a_buff_hears_only_twice_of_attempts_within_its_own_nodes() {
 /// a heal, so the nodes after it run.
 #[test]
 fn a_heal_that_wraps_changes_nothing() {
-    let (mut b, id) = hurt(&[(Panel::HP, Fp::from(1_500_000_000))], 7);
+    let (mut b, id) = hurt(&[(Attribute::MaxHp, Fp::from(1_500_000_000))], 7);
     let outer = passive("outer", BuffEvent::BuffStart, vec![heal(2.), create("a")]);
     let rows = changes(&mut b, id, |b| {
         b.put(id, None, outer);

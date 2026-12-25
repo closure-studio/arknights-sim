@@ -2,8 +2,8 @@ use super::ability_tests::{SPOT, captured_battle, input};
 use super::buff_tests::{buff, flagged, struck, stunning};
 use super::side_tests::{DATA, advance_until, events, start};
 use super::*;
-use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, Panel, PlayerSide, TickEvent};
-use crate::entity::{AbilityId, Casting, DamageType, Replacement};
+use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, PlayerSide, TickEvent};
+use crate::entity::{ATTRIBUTES, AbilityId, AttributeRow, Casting, DamageType, Replacement};
 use crate::stage::{Input, Operation, SpSource};
 use crate::trace::{Header, Trace};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -299,7 +299,7 @@ fn a_withdrawal_or_a_death_leaves_nothing_of_the_skill() {
     // 5 s into the skill, and the card is ready again after 1 s.
     let ops = [(50, 2), (200, 1), (240, 0)];
     let mut b = alone(SPOT, &ops, |run| {
-        run.squad[0].panel.0[Panel::RESPAWN] = Fp::from(1).raw_value();
+        run.squad[0].panel.set(Attribute::RespawnTime, Fp::from(1));
     });
     run_to(&mut b, 49);
     let id = only(&b);
@@ -468,7 +468,7 @@ fn a_skill_without_its_state_leaves_a_running_attack_alone() {
             && bubble(b).is_some_and(|id| b.unit(id).abilities[0].cast.is_some())
     });
     let id = bubble(&control).unwrap();
-    let base = control.unit(id).panel.0[Panel::DEF];
+    let base = control.unit(id).get(Attribute::Def).raw_value();
     let cast = control.fixed_frame_cnt() + 1;
     let mut b = captured(Some((cast, "2147483784")));
     for battle in [&mut control, &mut b] {
@@ -476,7 +476,10 @@ fn a_skill_without_its_state_leaves_a_running_attack_alone() {
     }
     assert_eq!(sp(&b, id), 0);
     let raised = Fp::from_raw(base) * (Fp::from(1) + Fp::from_float(f32::from_bits(1_045_220_557)));
-    assert_eq!(b.unit(id).panel.0[Panel::DEF], raised.raw_value());
+    assert_eq!(
+        b.unit(id).get(Attribute::Def).raw_value(),
+        raised.raw_value()
+    );
     let extra = [
         format!("{cast} 5 skill 19 193273528320"),
         format!("{cast} 7 buff_on 19 1 19 multi_def"),
@@ -501,10 +504,14 @@ fn a_skill_without_its_state_leaves_a_running_attack_alone() {
 #[test]
 fn a_removed_buff_gives_the_mode_back_and_the_skill_still_counts() {
     let (mut b, id) = charged(SPOT, &[(50, 2)]);
-    let base = b.unit(id).panel;
+    let panel = |b: &BattleController| {
+        let own = |row: &AttributeRow| b.unit(id).get(row.attribute);
+        ATTRIBUTES.iter().map(own).collect::<Vec<_>>()
+    };
+    let base = panel(&b);
     run_to(&mut b, 100);
     assert!(b.remove_buff_by_key(id, "spot_s_1"));
-    assert_eq!((b.unit(id).mode, b.unit(id).panel), (1, base));
+    assert_eq!((b.unit(id).mode, panel(&b)), (1, base));
     run_to(&mut b, 101);
     assert_eq!(b.unit(id).mode, 0);
     // 451 ticks, and a second.

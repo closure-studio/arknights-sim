@@ -3,7 +3,7 @@
 use super::node::NodeReader;
 use super::node::buff::{clear_all_buffs, create_buff, finish_buff, finish_derived_buff};
 use super::node::change::{
-    reset_timers, set_modifier, set_priority, set_time, stack_limit, trigger_buffs,
+    override_range, reset_timers, set_modifier, set_priority, set_time, stack_limit, trigger_buffs,
 };
 use super::node::finish::{
     finish_buffs, finish_buffs_by_source, finish_derived_by_id, finish_flagged, finish_one,
@@ -53,6 +53,7 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("InterruptCharacterSkill", interrupt_skill),
     ("IsConsumerOfTrySetHpZeroModifier", is_consumer),
     ("Knockback", knockback),
+    ("ModifyAttributeDataRangeOverride", override_range),
     ("ModifyCost", modify_cost),
     ("OnRallyPointLikeReborn", reborn),
     ("ResetAllBuffsTriggerTimer", reset_timers),

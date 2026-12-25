@@ -2,7 +2,8 @@ use super::ability::{
     Ability, AbilityData, AbilityGroup, AbilityId, Attack, DamageType, Grouping, Mode, Playing,
     Replacement, Selector, Trigger, TriggerId,
 };
-use super::buff::{Buffs, Flag, Touched};
+use super::attributes::{Attribute, Attributes, Panel, attack_time, hp_period};
+use super::buff::{Buffs, Flag};
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
 use crate::engine::{
@@ -13,96 +14,6 @@ use crate::math::{EPS, Vec2, norm};
 use crate::read::LoadError;
 use std::cmp::Ordering;
 use std::sync::Arc;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Panel(pub [i64; Panel::LEN]);
-
-impl Panel {
-    pub const LEN: usize = 38;
-    pub(crate) const HP: usize = 0;
-    pub(crate) const ATK: usize = 1;
-    pub(crate) const DEF: usize = 2;
-    pub(crate) const RES: usize = 3;
-    pub(crate) const COST: usize = 4;
-    pub(crate) const BLOCK: usize = 5;
-    pub(crate) const MOVE_SPEED: usize = 6;
-    pub(crate) const ATTACK_SPEED: usize = 7;
-    pub(crate) const BASE_ATTACK_TIME: usize = 8;
-    pub(crate) const HP_RECOVERY_PER_SEC: usize = 13;
-    pub(crate) const SP_RECOVERY_PER_SEC: usize = 14;
-    pub(crate) const MAX_DEPLOY_COUNT: usize = 16;
-    pub(crate) const HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO: usize = 19;
-    pub(crate) const TAUNT: usize = 20;
-    pub(crate) const RESPAWN: usize = 21;
-
-    pub(crate) const MASS_LEVEL: usize = 23;
-    pub(crate) const BASE_FORCE_LEVEL: usize = 24;
-    pub(crate) const ONE_MINUS_STATUS_RESISTANCE: usize = 26;
-    pub(crate) const MAX_EP: usize = 28;
-    pub(crate) const SP_RECOVER_RATIO: usize = 30;
-    pub(crate) const EP_DAMAGE_RESISTANCE: usize = 31;
-    pub(crate) const EP_RESISTANCE: usize = 32;
-    pub(crate) const DAMAGE_HITRATE_PHYSICAL: usize = 33;
-    pub(crate) const DAMAGE_HITRATE_MAGICAL: usize = 34;
-    pub(crate) const EP_BREAK_RECOVER_SPEED: usize = 35;
-    pub(crate) const SLOW_DOWN: usize = 36;
-    pub(crate) const BLOCK_RADIUS_SCALE: usize = 37;
-
-    /// The range that native keeps the attribute of a slot in: the AttributeMeta of its field
-    /// (cs 219547-219640), applied to raw values (26FC51C) and to modified ones (26FFE48). A slot
-    /// without a constant above is always 0.
-    pub(crate) fn clamp(slot: usize, value: Fp) -> Fp {
-        let (min, max) = match slot {
-            Self::HP => (Fp::from(1), None),
-            Self::MOVE_SPEED => (Fp::from_float(0.1), None),
-            Self::ATTACK_SPEED => (Fp::from(20), None),
-            Self::TAUNT => (Fp::from(-2), Some(2)),
-            Self::RES | Self::EP_DAMAGE_RESISTANCE | Self::EP_RESISTANCE => {
-                (Fp::from(0), Some(100))
-            }
-            Self::HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO
-            | Self::DAMAGE_HITRATE_PHYSICAL
-            | Self::DAMAGE_HITRATE_MAGICAL
-            | Self::SLOW_DOWN => (Fp::from(0), Some(1)),
-            Self::ONE_MINUS_STATUS_RESISTANCE => (Fp::from_float(0.001), Some(1000)),
-            Self::MAX_EP => (Fp::from(0), Some(1000)),
-            Self::MASS_LEVEL | Self::BASE_FORCE_LEVEL => return value,
-            _ => (Fp::from(0), None),
-        };
-        let value = value.max(min);
-        max.map_or(value, |max| value.min(Fp::from(max)))
-    }
-    /// How long a point of HP takes.
-    fn recovery_period(&self) -> Fp {
-        let slot = |slot: usize| Fp::from_raw(self.0[slot]);
-        // Entity.sumUpHpRecoveryPerSec 27B0EA0.
-        let share = slot(Self::HP) * slot(Self::HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO);
-        Self::period(slot(Self::HP_RECOVERY_PER_SEC) + share)
-    }
-    /// How long one SP takes (27B1114-58).
-    pub(crate) fn sp_period(&self) -> Fp {
-        let slot = |slot: usize| Fp::from_raw(self.0[slot]);
-        Self::period(slot(Self::SP_RECOVERY_PER_SEC) * slot(Self::SP_RECOVER_RATIO))
-    }
-    /// Of one point at `rate`. Without a positive rate no timer accepts it (27BCFC0-D028, 27B0FA0).
-    fn period(rate: Fp) -> Fp {
-        if rate.above(Fp::from(0)) {
-            Fp::from(1) / rate
-        } else {
-            Fp::from(-1)
-        }
-    }
-    /// 27B43A4, 2700408.
-    pub(crate) fn block(self) -> i32 {
-        Fp::from_raw(self.0[Self::BLOCK]).round().as_int()
-    }
-    pub(crate) fn cost(&self) -> i32 {
-        Fp::from_raw(self.0[Self::COST]).as_int()
-    }
-    pub(crate) fn respawn(&self) -> Fp {
-        Fp::from_raw(self.0[Self::RESPAWN])
-    }
-}
 
 /// What a unit needs to be found and hit.
 #[derive(Clone, Copy)]
@@ -169,10 +80,7 @@ pub(crate) enum BattleSide {
 }
 #[derive(Clone)]
 pub(crate) struct Unit {
-    /// The panel it was made with.
-    pub base: Panel,
-    /// `base` as its buffs modify it.
-    pub panel: Panel,
+    pub attributes: Attributes,
     pub hp: Fp,
     /// Entity.m_hpRecoverTimer: a point of HP each time.
     recovery: PrecisePeriodicTimer,
@@ -213,19 +121,30 @@ pub(crate) struct Unit {
 impl Unit {
     pub(crate) const FINISHED: i32 = -1;
 
+    /// What it has of `attribute` now.
+    pub fn get(&self, attribute: Attribute) -> Fp {
+        self.attributes.get(attribute, &self.buffs)
+    }
+    /// Attributes.GetValueRoundToInt 2700408.
+    pub fn int(&self, attribute: Attribute) -> i32 {
+        self.get(attribute).round().as_int()
+    }
+    pub fn attack_time(&self) -> Fp {
+        attack_time(|own| self.get(own))
+    }
     pub fn max_hp(&self) -> Fp {
-        Fp::from_raw(self.panel.0[Panel::HP])
+        self.get(Attribute::MaxHp)
     }
     pub fn atk(&self) -> Fp {
-        Fp::from_raw(self.panel.0[Panel::ATK])
+        self.get(Attribute::Atk)
     }
     /// How a hit changes the HP by the formula.
     pub fn calculate(&self, atk: Fp, damage: DamageType) -> Fp {
         let floor = atk * Fp::from_float(0.05);
         match damage {
-            DamageType::Physical => -(atk - Fp::from_raw(self.panel.0[Panel::DEF])).max(floor),
+            DamageType::Physical => -(atk - self.get(Attribute::Def)).max(floor),
             DamageType::Arts => {
-                let rest = Fp::from(100) - Fp::from_raw(self.panel.0[Panel::RES]);
+                let rest = Fp::from(100) - self.get(Attribute::Res);
                 -(atk * rest * Fp::from_float(0.01)).max(floor)
             }
             // Nothing of the target reduces it (27350CC).
@@ -286,20 +205,43 @@ impl Unit {
     fn enable(&mut self, uid: u32, on: bool) {
         let stunned = self.has(Flag::Stunned);
         // Its nodes would not find the unit yet, so loading refuses them.
-        if let Some((_, change)) = self.buffs.enable(uid, on, stunned) {
-            self.modify(change);
+        if let Some(on) = self.buffs.enable(uid, on, stunned) {
+            self.modify(uid, on);
         }
     }
-    /// A `change` of the buffs before the unit is on the field. Entity.Init 27BCA6C writes the HP only
-    /// after the last one (27BD0E8), as those of its modified maximum: a unit with full HP keeps them full
-    /// here, which is at least 1. So none is an attempt to leave it none.
-    pub fn modify(&mut self, change: Touched) {
-        for slot in change.slots {
-            if let Some(hp) = self.update(slot) {
-                self.set_hp(hp, false);
-                self.retime_recovery();
+    /// The buff `uid` acts from now on, or does so no more: whatever it modifies changes. The unit is not
+    /// on the field yet. Entity.Init 27BCA6C writes the HP only after the last change (27BD0E8), as those of
+    /// its modified maximum: a unit with full HP keeps them full here, which is at least 1. So none is an
+    /// attempt to leave it none.
+    fn modify(&mut self, uid: u32, on: bool) {
+        let attributes = self.buffs.attributes(uid);
+        for &attribute in &attributes {
+            match on {
+                true => self.attributes.add(attribute, uid),
+                false => self.attributes.remove(attribute, uid),
             }
         }
+        for attribute in attributes {
+            self.attributes.mark(attribute);
+            self.changed(attribute);
+        }
+    }
+    /// The stack of the buff `uid` has changed, before the unit is on the field.
+    pub fn restacked(&mut self, uid: u32) {
+        let attributes = self.buffs.attributes(uid);
+        for &attribute in &attributes {
+            self.attributes.mark(attribute);
+        }
+        for attribute in attributes {
+            self.changed(attribute);
+        }
+    }
+    /// What follows for a unit that is not on the field yet.
+    fn changed(&mut self, attribute: Attribute) {
+        if attribute == Attribute::MaxHp {
+            self.set_hp(self.rescaled_hp(), false);
+        }
+        self.react(attribute);
     }
     /// Attributes.GetAbnormalFlag 2700480: an immunity hides the flag, and its buff stays.
     pub fn has(&self, flag: Flag) -> bool {
@@ -323,32 +265,33 @@ impl Unit {
     pub fn blocks_none(&self) -> bool {
         self.has(Flag::BlockFree) || self.stunned()
     }
-    /// Attributes.MarkAttributeDirty 26FCB8C and Entity.OnAttributeDirty 27C383C for one slot that a
-    /// change of the buffs returns. It comes even for one that keeps its value. Returns the HP that a
-    /// change of the maximum still has to write, before [`Self::retime_recovery`].
-    #[must_use]
-    pub fn update(&mut self, slot: usize) -> Option<Fp> {
-        let max = self.max_hp();
-        self.panel.0[slot] = self.buffs.effective(self.base, slot).raw_value();
-        match slot {
-            Panel::HP => return Some(self.hp / max * self.max_hp()),
-            Panel::HP_RECOVERY_PER_SEC | Panel::HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO => {
+    /// The HP that keep their share of the maximum that was read last (27C3B28-78).
+    pub fn rescaled_hp(&self) -> Fp {
+        let old = self.attributes.cached(Attribute::MaxHp);
+        self.hp / old * self.max_hp()
+    }
+    /// The part of Entity.OnAttributeDirty 27C383C that concerns nobody else, after a change of
+    /// `attribute`, even to the same value.
+    pub fn react(&mut self, attribute: Attribute) {
+        match attribute {
+            Attribute::MaxHp | Attribute::HpRecovery | Attribute::HpRecoveryByMaxHp => {
                 self.retime_recovery();
             }
-            Panel::ATTACK_SPEED | Panel::BASE_ATTACK_TIME => {
+            Attribute::AttackSpeed | Attribute::BaseAttackTime => {
                 for ability in self.attached() {
-                    self.abilities[ability.0].retime(self.panel);
+                    let attack_time = self.attack_time();
+                    self.abilities[ability.0].retime(attack_time);
                 }
             }
             // Read where they are used.
             _ => {}
         }
-        None
     }
     /// 27C3B7C-C38: what is due at the old rate comes first.
-    pub fn retime_recovery(&mut self) {
+    fn retime_recovery(&mut self) {
         self.recover(Fp::from(0));
-        self.recovery.retime(self.panel.recovery_period());
+        let period = hp_period(|own| self.get(own));
+        self.recovery.retime(period);
     }
     /// Whether an end animation follows the clips of an attack in a mode that can become current.
     pub fn has_end_animation(&self) -> bool {
@@ -388,15 +331,16 @@ impl Unit {
             selector,
             ticker: FrameTicker::new(Trigger::SEARCH_TARGET_TICK),
         };
+        let get = |own| panel.get(own);
+        let attack_time = attack_time(get);
         Self {
-            hp: Fp::from_raw(panel.0[Panel::HP]),
-            recovery: PrecisePeriodicTimer::new(panel.recovery_period()),
-            base: panel,
-            panel,
+            hp: get(Attribute::MaxHp),
+            recovery: PrecisePeriodicTimer::new(hp_period(get)),
             player_side,
             side,
             body,
-            abilities: abilities.map(|a| Ability::new(a, panel)).collect(),
+            abilities: abilities.map(|a| Ability::new(a, attack_time)).collect(),
+            attributes: Attributes::new(panel),
             triggers: triggers.into_iter().map(trigger).collect(),
             modes,
             mode,
@@ -576,8 +520,9 @@ impl Unit {
     pub fn replace_attack(&mut self, by: Replacement) {
         let (current, _) = self.attack().expect("every mode of an operator attacks");
         let left = self.abilities[current.0].cooldown.remaining;
+        let attack_time = self.attack_time();
         let ability = &mut self.abilities[by.ability.0];
-        ability.attach(self.panel);
+        ability.attach(attack_time);
         ability.cooldown.remaining = left;
         self.replacement = Some(by);
     }
@@ -595,8 +540,9 @@ impl Unit {
     /// Each timer is at zero then, whatever was left. The triggers are not reset.
     pub fn attach(&mut self, mode: usize) {
         self.mode = mode;
+        let attack_time = self.attack_time();
         for ability in self.slots().abilities() {
-            self.abilities[ability.0].attach(self.panel);
+            self.abilities[ability.0].attach(attack_time);
         }
     }
     /// The attack, if its ability is ready, with its trigger if that searches now. It does not
@@ -612,19 +558,15 @@ impl Unit {
     }
     /// Entity.baseForceLevel 27B4A7C.
     pub(crate) fn force_level(&self) -> i32 {
-        Fp::from_raw(self.panel.0[Panel::BASE_FORCE_LEVEL])
-            .round()
-            .as_int()
+        self.int(Attribute::BaseForceLevel)
     }
     /// Enemy.massLevel 2B7A954.
     pub(crate) fn mass_level(&self) -> i32 {
-        Fp::from_raw(self.panel.0[Panel::MASS_LEVEL])
-            .round()
-            .as_int()
+        self.int(Attribute::MassLevel)
     }
     /// Entity.tauntLevel 27B49F0.
     pub fn taunt(&self) -> i32 {
-        Fp::from_raw(self.panel.0[Panel::TAUNT]).round().as_int()
+        self.int(Attribute::TauntLevel)
     }
 }
 
@@ -849,7 +791,7 @@ mod tests {
     #[test]
     fn hp_zero_uses_strict_epsilon() {
         let mut panel = Panel([0; Panel::LEN]);
-        panel.0[Panel::HP] = Fp::from(2).raw_value();
+        panel.set(Attribute::MaxHp, Fp::from(2));
         let mut u = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
         for (residue, expected) in [(42_949, 0), (42_950, 42_950)] {
             u.hp = Fp::from(1) + Fp::from_raw(residue);
@@ -861,8 +803,8 @@ mod tests {
     #[test]
     fn arts_applies_resistance_before_the_binary32_percent_factor() {
         let mut panel = Panel([0; Panel::LEN]);
-        panel.0[Panel::HP] = Fp::from(1200).raw_value();
-        panel.0[Panel::RES] = Fp::from(30).raw_value();
+        panel.set(Attribute::MaxHp, Fp::from(1200));
+        panel.set(Attribute::Res, Fp::from(30));
         let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
         let change = unit.calculate(Fp::from(500), DamageType::Arts);
         take(&mut unit, change);
@@ -871,8 +813,8 @@ mod tests {
     #[test]
     fn a_heal_ignores_defences_and_stops_at_full_hp() {
         let mut panel = Panel([0; Panel::LEN]);
-        for slot in [Panel::HP, Panel::DEF, Panel::RES] {
-            panel.0[slot] = Fp::from(1000).raw_value();
+        for attribute in [Attribute::MaxHp, Attribute::Def, Attribute::Res] {
+            panel.set(attribute, Fp::from(1000));
         }
         let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Ally, None);
         unit.hp = Fp::from(500);
@@ -888,8 +830,8 @@ mod tests {
     #[test]
     fn minimum_damage_and_overkill() {
         let mut panel = Panel([0; Panel::LEN]);
-        panel.0[Panel::HP] = Fp::from(10).raw_value();
-        panel.0[Panel::DEF] = Fp::from(227).raw_value();
+        panel.set(Attribute::MaxHp, Fp::from(10));
+        panel.set(Attribute::Def, Fp::from(227));
         let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
         let floor = Fp::from_raw(27_917_287_840);
         let mut hit = |atk| {

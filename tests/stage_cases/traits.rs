@@ -7,7 +7,7 @@ use crate::operators::{self, MATOIMARU, PLUME, changes, input};
 use crate::skills::{component, nested};
 use crate::unit_modes::{self, edited, record};
 use arknights_sim::engine::{
-    Attribute, BattleController, Buff, Fp, InstanceId, Modifier, Operation,
+    Attribute, AttributeModifier, BattleController, Buff, Fp, InstanceId, Operation,
 };
 use arknights_sim::stage::{GameData, GridPosition, Input, Module, PrefabData, Run};
 use arknights_sim::trace::Event;
@@ -317,7 +317,7 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
 /// Leaves the only operator so few HP that the first slime, at F325, takes them all.
 fn weaken(b: &mut BattleController) -> InstanceId {
     let (id, _) = b.operators().next().unwrap();
-    let lower = Modifier {
+    let lower = AttributeModifier {
         attribute: Attribute::MaxHp,
         operation: Operation::FinalScaler,
         value: Fp::from_float(0.001),
@@ -419,7 +419,7 @@ fn of_two_unique_buffs_with_one_key_only_the_first_comes() {
     play(&run(&nodes), &with_module(1), 300);
 }
 
-/// The first thing in each of the 12 that no run executes yet, of the 26 exported parts. All are read
+/// The first thing in each of the 9 that no run executes yet, of the 26 exported parts. All are read
 /// on the module of Matoimaru, as something else of their own operator may be refused before them.
 #[test]
 fn the_other_exported_module_parts_are_refused_by_their_first_field() {
@@ -431,10 +431,6 @@ fn the_other_exported_module_parts_are_refused_by_their_first_field() {
         (
             "bubble",
             "resKey bubble_equip_1_{}_p1 Torappu.Battle.Abilities.ToggleablePassiveBuffAbility",
-        ),
-        (
-            "cement",
-            "resKey cement_equip_1_{}_p1 PassiveBuffAbility._buffs[0].attributes.attributeModifiers[0].attributeType",
         ),
         (
             "toddi",
@@ -457,6 +453,25 @@ fn the_other_exported_module_parts_are_refused_by_their_first_field() {
             let path = format!("{MODULE}.phases[0].parts[0].{field}: ");
             assert!(error.contains(&path), "{path}\n{error}");
         }
+    }
+}
+
+/// 27C3ADC-B10: `sp_e_recovery_stopped` of Cement lowers the ratio at which SP come, which no buff could
+/// change.
+#[test]
+fn a_module_can_lower_the_ratio_at_which_sp_come() {
+    let table: Value =
+        serde_json::from_slice(&std::fs::read(format!("data/{MODULE_LEVELS}")).unwrap()).unwrap();
+    let after = |level: usize| {
+        let mut cut = FIXTURE.clone();
+        let parts = &table["uniequip_002_cement"]["phases"][level]["parts"];
+        let mut parts = parts.as_array().unwrap().iter();
+        let part = parts.find(|part| part["resKey"].is_string()).unwrap();
+        cut[MODULE_LEVELS][MODULE]["phases"][0]["parts"][0] = part.clone();
+        play(&cut, &with_module(1), 2)
+    };
+    for level in 0..3 {
+        assert!(started(&after(level)).contains(&"sp_e_recovery_stopped"));
     }
 }
 

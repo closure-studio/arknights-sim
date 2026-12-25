@@ -1,4 +1,5 @@
-use super::{BuffData, BuffTemplate, LifeType, Limits, Lists, OverrideType, Panel};
+use super::attributes::{Attribute, Terms};
+use super::{BuffData, BuffTemplate, LifeType, Limits, Lists, OverrideType};
 use crate::engine::action::ActionList;
 use crate::engine::{
     Blackboard, BoardRef, BuffEvent, BuffId, Call, Fp, ObjectPtr, PrecisePeriodicTimer,
@@ -7,48 +8,6 @@ use crate::trace::Event;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-
-/// An attribute that a [`Modifier`] can change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Attribute {
-    /// A change keeps the share of HP that the unit has. A unit dies if that rounds to no HP.
-    MaxHp,
-    Atk,
-    Def,
-    /// Magic resistance, 0 to 100.
-    Res,
-    /// 100 is the normal speed. A change also rescales what is left of a cooldown.
-    AttackSpeed,
-    /// Seconds per attack at speed 100. A change also rescales what is left of a cooldown.
-    BaseAttackTime,
-    /// HP per second. A change keeps the time that has passed since the last point.
-    HpRecovery,
-    /// The share of the maximum HP that is added to [`Self::HpRecovery`].
-    HpRecoveryByMaxHp,
-    /// The taunt level, -2 to 2. Whoever chooses by hatred prefers the higher whole level.
-    TauntLevel,
-    /// How much volume of enemies an operator can block. If it falls below what the operator blocks, the
-    /// last enemies go at once until the rest fits. None comes back before the operator next searches.
-    /// It does nothing on an enemy.
-    BlockCnt,
-}
-
-impl Attribute {
-    pub(crate) fn slot(self) -> usize {
-        match self {
-            Self::MaxHp => Panel::HP,
-            Self::Atk => Panel::ATK,
-            Self::Def => Panel::DEF,
-            Self::Res => Panel::RES,
-            Self::AttackSpeed => Panel::ATTACK_SPEED,
-            Self::BaseAttackTime => Panel::BASE_ATTACK_TIME,
-            Self::HpRecovery => Panel::HP_RECOVERY_PER_SEC,
-            Self::HpRecoveryByMaxHp => Panel::HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO,
-            Self::TauntLevel => Panel::TAUNT,
-            Self::BlockCnt => Panel::BLOCK,
-        }
-    }
-}
 
 /// FormulaItemType: where the value enters
 /// `((base + additions) * max(0, 1 + multipliers) + final additions) * final scalers`.
@@ -62,7 +21,7 @@ pub enum Operation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Modifier {
+pub struct AttributeModifier {
     pub attribute: Attribute,
     pub operation: Operation,
     pub value: Fp,
@@ -121,7 +80,7 @@ pub struct Buff {
     pub key: String,
     /// Seconds from the next update of the unit on; `None` lasts until the buff is removed.
     pub lifetime: Option<Fp>,
-    pub modifiers: Vec<Modifier>,
+    pub modifiers: Vec<AttributeModifier>,
     pub flags: Vec<Flag>,
 }
 
@@ -157,8 +116,8 @@ pub(crate) struct BuffState {
     stack: i32,
     /// m_maxValidStackCnt, how much of `stack` counts. Below zero all of it does. A group sets it.
     most_valid: i32,
-    /// 274015C, for its `stack`.
-    modifiers: Vec<Modifier>,
+    /// 274015C, for its `stack`. The attributes that it has are its attributeMask.
+    terms: BTreeMap<Attribute, Terms>,
     /// Of those of one group, only that with the highest priority acts, and of those the first (273ED1C).
     pub priority: i32,
     /// Buff.overrideKey, if it has one: where it competes with others.
@@ -185,8 +144,6 @@ pub(crate) struct BuffState {
     stays: bool,
     /// Its row in the trace, until it is there. One that does not stay has none.
     row: Option<Event>,
-    /// Its place in the set of each slot that it modifies, while it is enabled.
-    places: BTreeMap<usize, usize>,
     /// Buff+280: the events whose nodes it runs just now, each within the one before it.
     running: Call<Vec<BuffEvent>>,
 }
@@ -199,17 +156,23 @@ pub(crate) struct Given {
 
 impl BuffState {
     /// Buff.Reset 273F160 with the nodes of its `template`. Whatever it is of its `data` and its own
-    /// `board`, it reads here, and only its stack reads the board for it again.
+    /// `board`, it reads here, and only its stack reads the board for it again. `source` tells what
+    /// its source has of an attribute, if that is there.
     pub fn reset(
         uid: u32,
         given: Given,
         data: &Arc<BuffData>,
         (board, own): (&Blackboard, BoardRef),
+        source: impl Fn(Attribute) -> Option<Fp>,
         template: &BuffTemplate,
     ) -> Self {
         let lifetime = data.lifetime(board);
         let remaining = board.number(data.remaining_key()).map(Fp::from_float);
-        let modifiers = data.modifiers(board, 1);
+        let mut terms = BTreeMap::new();
+        for change in &data.changes {
+            let source = change.fetches.then(|| source(change.attribute)).flatten();
+            change.load(&mut terms, board, 1, source);
+        }
         let (triggers, timer) = data.trigger(board);
         Self {
             uid,
@@ -227,8 +190,8 @@ impl BuffState {
             timer,
             stack: 1,
             most_valid: -1,
-            priority: data.priority(board, &modifiers),
-            modifiers,
+            priority: data.priority(board, &terms),
+            terms,
             group: given.group,
             derived: Vec::new(),
             started: false,
@@ -240,7 +203,6 @@ impl BuffState {
             unwanted: false,
             stays: false,
             row: None,
-            places: BTreeMap::new(),
             running: Call::default(),
         }
     }
@@ -248,56 +210,10 @@ impl BuffState {
     fn is_finished(&self) -> bool {
         self.finished || self.started && self.lifetime.near(Fp::from(0))
     }
-    /// The slots that it modifies, as Attributes.AddModifier and RemoveModifier mark them.
-    fn slots(&self) -> Vec<usize> {
-        let slots = self.modifiers.iter().map(|m| m.attribute.slot());
-        slots.collect::<BTreeSet<_>>().into_iter().collect()
-    }
-    fn change(&self) -> Touched {
-        Touched {
-            slots: self.slots(),
-            flagged: !self.data.flags.is_empty(),
-        }
-    }
     /// Its place in its group, the first one first (Buff.CompareTo 273ED1C).
     fn rank(&self) -> (Reverse<i32>, u32) {
         (Reverse(self.priority), self.uid)
     }
-}
-
-/// The places of the buffs that modify one attribute, which has a HashSet of them (cs 219337).
-#[derive(Clone, Default)]
-struct Modifying {
-    len: usize,
-    /// The empty places, the one that was freed last at the end.
-    free: Vec<usize>,
-}
-
-impl Modifying {
-    /// 6EE5338-6EE53E8.
-    fn add(&mut self) -> usize {
-        self.free.pop().unwrap_or_else(|| {
-            self.len += 1;
-            self.len - 1
-        })
-    }
-    /// 6EE2C7C-CB0: without its last buff it forgets the free places.
-    fn remove(&mut self, place: usize) {
-        self.free.push(place);
-        if self.free.len() == self.len {
-            *self = Self::default();
-        }
-    }
-}
-
-/// What still has to follow once a buff has come into or gone from the sets.
-#[derive(Default)]
-pub(crate) struct Touched {
-    /// The slots to update, in ascending order.
-    pub slots: Vec<usize>,
-    /// Whether it has flags, each of which AddModifier and RemoveModifier report last (26FD7C4,
-    /// 26FF17C, 26FE1F0).
-    pub flagged: bool,
 }
 
 /// OverrideGroup (cs 288909): the buffs of one unit of which one acts. It lasts without any.
@@ -353,6 +269,8 @@ pub(crate) enum Joined {
     Stays,
     /// It has gone into the stack of this one, whose modifiers can change with it.
     Stacks(u32),
+    /// This one goes on instead and takes the entries of its board.
+    Assigns(u32),
     Leaves,
 }
 
@@ -384,8 +302,6 @@ pub(crate) struct Buffs {
     /// m_buffUidMap, which [`Self::mapped`] asks.
     uids: BTreeSet<u32>,
     groups: Groups,
-    /// By slot.
-    modifying: BTreeMap<usize, Modifying>,
     walk: Call<Walk>,
 }
 
@@ -636,6 +552,9 @@ impl Buffs {
                     false => lifetime.max(first.remaining),
                 };
                 first.existing = first.existing + existing;
+                if first.data.assigns {
+                    return Joined::Assigns(first.uid);
+                }
             }
             // _ExtendRemainingTime 274A71C.
             OverrideType::ExtendTime => {
@@ -659,24 +578,48 @@ impl Buffs {
             buff.stack.min(most)
         })
     }
-    /// Its stack, if that decides its modifiers (Buff._DoUpdateStack 274227C-88).
-    pub fn counted(&self, uid: u32) -> Option<i32> {
-        let buff = self.objects.get(&uid)?;
-        (buff.most_valid < 0 || buff.stack <= buff.most_valid).then_some(buff.stack)
+    /// Buff.GetValue 27410F4: what this one adds to `attribute`, unless it does not act.
+    pub fn terms(&self, uid: u32, attribute: Attribute) -> Option<&Terms> {
+        let buff = self.objects.get(&uid).filter(|buff| buff.enabled)?;
+        buff.terms.get(&attribute)
     }
-    /// Replaces the modifiers of this one, whether or not they count now (27422A0-D4).
-    pub fn reload(&mut self, uid: u32, modifiers: Vec<Modifier>) -> Touched {
+    /// The attributes that this one modifies, in ascending order.
+    pub fn attributes(&self, uid: u32) -> Vec<Attribute> {
+        let buff = self.objects.get(&uid);
+        buff.map_or_else(Vec::new, |buff| buff.terms.keys().copied().collect())
+    }
+    /// Whether this one gives any flag.
+    pub fn flagged(&self, uid: u32) -> bool {
+        let flagged = |buff: &BuffState| !buff.data.flags.is_empty();
+        self.objects.get(&uid).is_some_and(flagged)
+    }
+    /// Buff._LoadAttributesModifier 274015C once more with its `board`, whether or not it acts, as long as
+    /// its whole stack counts (Buff._DoUpdateStack 274227C-88). Returns whether that is so. `source` tells
+    /// what its source has of an attribute, if that is there: its own unit can ask it for what is loaded so
+    /// far.
+    pub fn reload(
+        &mut self,
+        uid: u32,
+        board: &Blackboard,
+        source: impl Fn(&Self, Attribute) -> Option<Fp>,
+    ) -> bool {
         let Some(buff) = self.objects.get_mut(&uid) else {
-            return Touched::default();
+            return false;
         };
-        buff.modifiers = modifiers;
-        Touched {
-            slots: buff.slots(),
-            flagged: false,
+        let (stack, most) = (buff.stack, buff.most_valid);
+        if most >= 0 && stack > most {
+            return false;
         }
+        buff.terms.clear();
+        for change in &Arc::clone(&buff.data).changes {
+            let source = change.fetches.then(|| source(self, change.attribute));
+            let buff = self.objects.get_mut(&uid).expect("it was there");
+            change.load(&mut buff.terms, board, stack, source.flatten());
+        }
+        true
     }
     /// Buff.set_isEnabled 273E4EC. One that is marked as finished is not enabled again.
-    pub fn enable(&mut self, uid: u32, on: bool, stunned: bool) -> Option<(BuffEvent, Touched)> {
+    pub fn enable(&mut self, uid: u32, on: bool, stunned: bool) -> Option<bool> {
         let buff = self.objects.get_mut(&uid)?;
         if on && buff.finished {
             return None;
@@ -689,9 +632,9 @@ impl Buffs {
         let stoppable = |buff: &BuffState| buff.data.stunnable;
         self.objects.get(&uid).is_some_and(stoppable)
     }
-    /// Buff._UpdateIsEnabledIfNotFinished 273E59C, whether its unit is `stunned` or not: the event of the
-    /// change, if there is one, and what its unit has to update before that.
-    pub fn reconsider(&mut self, uid: u32, stunned: bool) -> Option<(BuffEvent, Touched)> {
+    /// Buff._UpdateIsEnabledIfNotFinished 273E59C, whether its unit is `stunned` or not. Returns whether it
+    /// acts now, if that has changed.
+    pub fn reconsider(&mut self, uid: u32, stunned: bool) -> Option<bool> {
         let buff = self.objects.get_mut(&uid)?;
         let on = buff.wanted && !(buff.data.stunnable && stunned);
         if buff.enabled == on {
@@ -699,22 +642,7 @@ impl Buffs {
         }
         buff.enabled = on;
         buff.late |= on;
-        let change = buff.change();
-        if on {
-            for &slot in &change.slots {
-                let place = self.modifying.entry(slot).or_default().add();
-                buff.places.insert(slot, place);
-            }
-        } else {
-            for (slot, place) in std::mem::take(&mut buff.places) {
-                self.modifying.entry(slot).or_default().remove(place);
-            }
-        }
-        let event = match on {
-            true => BuffEvent::BuffEnable,
-            false => BuffEvent::BuffDisable,
-        };
-        Some((event, change))
+        Some(on)
     }
     /// 2744BC4-BFC: whether the late notice of this one is due, which comes once.
     pub fn is_late(&mut self, uid: u32) -> bool {
@@ -751,12 +679,6 @@ impl Buffs {
     pub fn has_left(&self, uid: u32) -> bool {
         self.objects.get(&uid).is_none_or(|buff| buff.left)
     }
-    /// Attributes.RemoveModifier of one that is in no set any more: it updates the attributes all the
-    /// same (26FF118-58).
-    pub fn change(&self, uid: u32) -> Touched {
-        let buff = self.objects.get(&uid);
-        buff.map_or_else(Touched::default, BuffState::change)
-    }
     /// OverrideGroup.Remove 274CC70: its group, if that had it.
     pub fn quit(&mut self, uid: u32) -> Option<String> {
         let key = self.objects.get(&uid)?.group.clone()?;
@@ -764,10 +686,10 @@ impl Buffs {
         queue.remove(queue.iter().position(|&other| other == uid)?);
         Some(key)
     }
-    /// Buff._CalculatePriority 2742CE0 with its `board` and its modifiers as they are now.
+    /// Buff._CalculatePriority 2742CE0 with its `board` and what it adds by now.
     pub fn priority(&self, uid: u32, board: &Blackboard) -> Option<i32> {
         let buff = self.objects.get(&uid)?;
-        Some(buff.data.priority(board, &buff.modifiers))
+        Some(buff.data.priority(board, &buff.terms))
     }
     /// OverrideGroup.RefreshPriority 274CCE4: gives it this priority, by which it moves in its group.
     /// Returns that, if it has it.
@@ -796,32 +718,22 @@ impl Buffs {
             (buff.lifetime, buff.remaining) = (time, time);
         }
     }
-    /// Buff.TryUpdateAttributeModifier 274327C: `new` takes the place of all that it adds to this attribute
-    /// in this way, whatever its stack, until that changes (27402D0-7C). Nothing happens if it adds as much
-    /// already (27434A8), and its unit has nothing to update while it does not act (274254C).
-    pub fn set_modifier(&mut self, uid: u32, new: Modifier) -> Touched {
+    /// Buff.TryUpdateAttributeModifier 274327C: `new` takes the place of what it adds to this attribute in
+    /// this way, whatever its stack, until that changes (27402D0-7C). It is taken as it is, a scaler as a
+    /// factor (2742680). Nothing happens if it adds as much already (27434A8). Returns whether its unit has
+    /// anything to update, which it has not while the buff does not act (274254C).
+    pub fn set_term(&mut self, uid: u32, new: AttributeModifier) -> bool {
         let Some(buff) = self.objects.get_mut(&uid) else {
-            return Touched::default();
+            return false;
         };
-        let same = |m: &&Modifier| (m.attribute, m.operation) == (new.attribute, new.operation);
-        let values = buff.modifiers.iter().filter(same).map(|m| m.value);
-        let sum = values.fold(Fp::from(0), |sum, value| sum + value);
-        if sum.near(new.value) {
-            return Touched::default();
+        let mut terms = buff.terms.get(&new.attribute).copied().unwrap_or_default();
+        let own = terms.of(new.operation);
+        if own.near(new.value) {
+            return false;
         }
-        buff.modifiers.retain(|m| !same(&m));
-        buff.modifiers.push(new);
-        if !buff.enabled {
-            return Touched::default();
-        }
-        // AddModifierToSingleAttribute 26FFB24.
-        let slot = new.attribute.slot();
-        let place = || self.modifying.entry(slot).or_default().add();
-        buff.places.entry(slot).or_insert_with(place);
-        Touched {
-            slots: vec![slot],
-            flagged: false,
-        }
+        *own = new.value;
+        buff.terms.insert(new.attribute, terms);
+        buff.enabled
     }
     /// ClearInvalidElementsIfNotLoop 274BE3C.
     pub fn forget_recycled(&mut self) {
@@ -914,33 +826,5 @@ impl Buffs {
         let left = buff.stack > 0;
         buff.remaining = if left { buff.lifetime } else { Fp::from(0) };
         left
-    }
-    /// Attributes._CalculateAttributeValue 26FFE48. The set enumerates its places in ascending order
-    /// (8DB4E54-EB8), which shows where scalers are multiplied and truncated.
-    pub fn effective(&self, base: Panel, slot: usize) -> Fp {
-        let placed = self.objects.values();
-        let placed = placed.filter_map(|a| Some((*a.places.get(&slot)?, &a.modifiers)));
-        let buffs: BTreeMap<_, _> = placed.collect();
-        let (zero, one) = (Fp::from(0), Fp::from(1));
-        let (mut addition, mut multiplier, mut last, mut scale) = (zero, one, zero, one);
-        for modifiers in buffs.values() {
-            // Buff._LoadAttributesModifier 274015C folds the scalers of one buff first.
-            let mut own = one;
-            for m in modifiers.iter().filter(|m| m.attribute.slot() == slot) {
-                let value = m.value;
-                match m.operation {
-                    Operation::Addition => addition = addition + value,
-                    Operation::Multiplier => multiplier = multiplier + value,
-                    Operation::FinalAddition => last = last + value,
-                    // SharedUtils.ProcessFinalScaler 41559CC.
-                    Operation::FinalScaler if value < zero => own = own * (one + value),
-                    Operation::FinalScaler => own = own * value,
-                }
-            }
-            scale = scale * own;
-        }
-        let raw = Fp::from_raw(base.0[slot]);
-        let value = ((raw + addition) * multiplier.max(zero) + last) * scale;
-        Panel::clamp(slot, value)
     }
 }

@@ -7,7 +7,7 @@ use crate::slots::{NCBOW, SPOT, arena, attack_time, input};
 use crate::stun::{BLOCKER, OPERATOR, find};
 use crate::unit_modes::{edited, read, record};
 use arknights_sim::engine::{
-    Attribute, BattleController, Buff, Flag, Fp, Modifier, Operation as Op, Phase,
+    Attribute, AttributeModifier, BattleController, Buff, Flag, Fp, Operation as Op, Phase,
 };
 use arknights_sim::stage::{GameData, Operation, PrefabData, Run, UnitRef};
 use arknights_sim::trace::{Event, Record};
@@ -261,7 +261,7 @@ fn the_skill_of_specter_loads_from_its_row_and_its_prefab() {
         let buff = Buff {
             key: PROTECTION.into(),
             lifetime: Some(Fp::from(seconds)),
-            modifiers: vec![Modifier {
+            modifiers: vec![AttributeModifier {
                 attribute: Attribute::Atk,
                 operation: Op::Multiplier,
                 value: Fp::from_float(atk),
