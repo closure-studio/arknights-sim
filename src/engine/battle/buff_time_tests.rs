@@ -3,17 +3,20 @@ use super::BattleController;
 use super::buff_tests::{buff, flagged, run_for};
 use super::event_tests::{costs, pays};
 use super::node_tests::{cost, finish_buff, learn, with};
-use super::talent_tests::{edited_neighbours, neighbours};
+use super::talent_tests::{edited_neighbours, neighbours, passive};
 use crate::engine::{
-    Blackboard, BlackboardValue, BuffEvent, FIXED_DELTA_TIME_FP, Flag, Fp, InstanceId, Listener,
-    Panel, UnitEvent,
+    Blackboard, BlackboardValue, Buff, BuffEvent, FIXED_DELTA_TIME_FP, Flag, Fp, InstanceId,
+    Listener, Panel, UnitEvent,
 };
-use crate::entity::{AbilityBuff, LifeType, Trigger};
+use crate::entity::{AbilityBuff, Attribute, LifeType, Operation, Trigger};
 use crate::stage::ActiveTalent;
 use crate::trace::Event;
 use std::sync::Arc;
 
-use BuffEvent::{BuffFinish, BuffStart, BuffTrigger, OtherBuffStart};
+use BuffEvent::{
+    BuffDisable, BuffEnable, BuffFinish, BuffLateEnable, BuffStart, BuffTrigger,
+    OtherBuffLateEnable, OtherBuffStart,
+};
 
 /// So many updates.
 fn steps(count: i32) -> Fp {
@@ -295,9 +298,82 @@ fn a_buff_of_a_talent_starts_in_the_first_update_of_its_unit() {
         (691, "2"),
         (691, "10"),
         (691, "3"),
+        // Nothing has marked it yet (2767C8C).
+        (691, "10"),
         (691, "off"),
         (691, "4"),
     ];
     let expected = expected.map(|(frame, row)| (frame, row.to_owned()));
     assert_eq!(rows.collect::<Vec<_>>(), expected);
+}
+
+/// 2744700-28 and 273E670-AC: with `isStunnable` a buff finds in its own update that its unit is stunned,
+/// or no longer is. It stops acting meanwhile, but its time goes on. Loading refused the field.
+#[test]
+fn a_stun_stops_a_stunnable_buff_but_not_its_time() {
+    let (base, _, rangers) = neighbours();
+    let modifiers = [(Attribute::Atk, Operation::Addition, 10.)];
+    let events = [(BuffEnable, 1), (BuffDisable, 2), (BuffFinish, 3)];
+    let own = pays("own", &events).like(buff("own", &modifiers));
+    for (stunnable, expected) in [
+        // The stun leaves after it in the third update, so that it acts again in the fourth.
+        (true, vec![(1, 2), (4, 1), (6, 2), (6, 3)]),
+        (false, vec![(6, 2), (6, 3)]),
+    ] {
+        let mut b = base.clone();
+        let mut own = own.clone().lasts(5.5 / 30.);
+        own.edit().stunnable = stunnable;
+        let plain = b.unit(rangers).atk();
+        assert_eq!(costs(&mut b, |b| _ = b.put(rangers, None, own)), [1]);
+        let stun = Buff {
+            lifetime: Some(steps(3)),
+            ..flagged("stun", Flag::Stunned)
+        };
+        b.add_buff(rangers, None, stun).unwrap();
+        // Nothing asks before the update.
+        assert_eq!(b.unit(rangers).atk(), plain + Fp::from(10));
+        let mut stopped = b.clone();
+        run_for(&mut stopped, 1);
+        let adds = Fp::from(if stunnable { 0 } else { 10 });
+        assert_eq!(stopped.unit(rangers).atk(), plain + adds);
+        assert_eq!(paid(&mut b, 7), expected);
+    }
+}
+
+/// 2759E30-F58 and 2744B54: the second pass of an update tells each buff that it has come to act, and
+/// then the others, also of one that has come in the first pass. No update had a second pass.
+#[test]
+fn a_buff_and_then_the_others_hear_late_that_it_acts() {
+    let (mut b, _, rangers) = neighbours();
+    run_for(&mut b, 1);
+    let events = [(BuffLateEnable, 1), (OtherBuffLateEnable, 10)];
+    let first = b.put(rangers, None, pays("first", &events));
+    let next = passive("next", BuffLateEnable, vec![cost(2)]);
+    let listener: Listener = Arc::new(move |b, _| _ = b.new_buff(rangers, None, &next));
+    let mut brings = triggering(Trigger {
+        count: 1,
+        ..EACH_THIRD()
+    });
+    brings.edit().template = pays("own", &[]).data.template.clone();
+    b.put(rangers, None, brings);
+    let own = &mut b.unit_mut(rangers).events;
+    own.listen(UnitEvent::BuffTrigger, false, &listener);
+    // `first` hears of itself, of "own" and in the third update of "next".
+    assert_eq!(paid(&mut b, 5), [(1, 1), (1, 10), (3, 2), (3, 10)]);
+
+    // One that does not act by then is told only once it does.
+    let mut high = pays("high", &[(BuffLateEnable, 4)]);
+    high.edit().alone = false;
+    high.edit().named = Some("group".into());
+    let mut low = high.clone().like(buff("low", &[]));
+    low.edit().template = pays("low", &[(BuffLateEnable, 5)]).data.template.clone();
+    low.edit().alone = false;
+    low.edit().named = Some("group".into());
+    high.edit().priority = Some(1);
+    b.end_buff(rangers, first);
+    b.put(rangers, None, low);
+    let high = b.put(rangers, None, high);
+    assert_eq!(paid(&mut b, 2), [(1, 4)]);
+    b.end_buff(rangers, high);
+    assert_eq!(paid(&mut b, 2), [(1, 5)]);
 }

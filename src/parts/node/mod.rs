@@ -37,6 +37,9 @@ pub(crate) struct Subject {
     /// Whether it is on the operator that is being read, whose abilities and place its nodes mean. One
     /// of an aura is on another operator, that of a hit on an enemy (322EDAC).
     pub own: bool,
+    /// Whether it comes before its unit is on the field, as those of a talent do. Nothing finds the unit
+    /// as such a buff is enabled.
+    pub early: bool,
 }
 
 /// Where the nodes that are being read are, and what they can refer to.
@@ -209,10 +212,10 @@ impl<'a> Templates<'a> {
         let lists = every(events?.members()?.map(|(name, nodes)| {
             let rule = Data("require an event of a buff");
             let row = BuffEvent::named(name).ok_or_else(|| nodes.reject(rule))?;
-            let wired = row
-                .missing
-                .map_or(Ok(()), |owner| Err(nodes.unwired(name, owner)));
             let event = row.event;
+            let enables = matches!(event, BuffEvent::BuffEnable | BuffEvent::BuffDisable);
+            let missing = row.missing.or((to.early && enables).then_some("T6"));
+            let wired = missing.map_or(Ok(()), |owner| Err(nodes.unwired(name, owner)));
             let mut site = Site {
                 event,
                 to,

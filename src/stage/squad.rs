@@ -3,9 +3,9 @@ use super::collect;
 use super::parameters::{
     Attributes, CharacterRow, HIT_RATE_RULE, HIT_RATES, KeyFrames, add, keyframes, write,
 };
-use super::prefab::{ATK_SCALE, Loaded, PUSH};
+use super::prefab::{ATK_SCALE, Loaded};
 use super::skill::Beside;
-use super::talent::{ActiveTalent, EMPTY, SWITCH_MODE, Talents};
+use super::talent::{ActiveTalent, Talents};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage, no_attack};
 use crate::engine::{BlackboardValue, Fp, Panel};
 use crate::entity::{
@@ -454,12 +454,8 @@ fn squad(
     let known = rows
         .iter()
         .filter_map(|(m, row)| Some((m, row.as_ref().ok()?)));
-    let names = known.flat_map(|(m, row)| {
-        let skill = row.parameters.skill.as_ref();
-        let skill = skill.map(|_| [EMPTY, SWITCH_MODE, PUSH]);
-        let own = prefabs.templates(&m.character, &row.parameters, &row.prefabs);
-        own.chain(skill.into_iter().flatten())
-    });
+    let names =
+        known.flat_map(|(m, row)| prefabs.templates(&m.character, &row.parameters, &row.prefabs));
     let raw = collect::templates(log, data, names);
     let ranges = log.json(&data.root.join("excel/range_table.json"));
     let favor_file = data.root.join("excel/favor_table.json");

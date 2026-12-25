@@ -3,9 +3,9 @@ use super::common::{MARK, PARALLEL, mark, parallel, short};
 use super::modes::ModeIndices;
 use super::search::{rules, search};
 use super::*;
-use crate::entity::{Attribute, Flag, LifeType, Rules};
+use crate::entity::{Attribute, Flag, Rules};
 use crate::parts::buff::gives;
-use crate::read::Rule::{Attributes, Buffs, Skills, Targets};
+use crate::read::Rule::{Attributes, Skills, Targets};
 use std::sync::Arc;
 
 /// What BasicSkill must have, whatever the class of the skill. Not listed here and below is what only
@@ -87,9 +87,6 @@ pub(in crate::stage) struct AttackSkill {
     pub(in crate::stage) start: Start,
 }
 
-/// The template of a buff that pushes who gets it away from its source.
-pub(in crate::stage) const PUSH: &str = "knockback[relative]";
-
 /// What starts the ability of an [`AttackSkill`].
 #[derive(Clone)]
 pub(in crate::stage) enum Start {
@@ -144,6 +141,24 @@ impl SkillPrefab {
             }) => Some(attack),
             _ => None,
         }
+    }
+
+    /// Every buff that its cast names.
+    pub(super) fn buffs(&self) -> impl Iterator<Item = &Arc<BuffData>> {
+        let (first, after, hits) = match self.cast.as_ref().map(|cast| &cast.kind) {
+            Ok(SkillKind::Buff {
+                buff, after, mark, ..
+            }) => {
+                let hits = mark.as_ref().map(|(_, buffs)| buffs);
+                (Some(buff), after.as_ref(), hits)
+            }
+            Ok(SkillKind::Attack(attack)) => (None, None, Some(&attack.buffs)),
+            Err(_) => (None, None, None),
+        };
+        first
+            .into_iter()
+            .chain(after)
+            .chain(hits.into_iter().flatten())
     }
 
     pub(in crate::stage) fn feeds(&self, mode: usize) -> bool {
@@ -284,7 +299,7 @@ fn buff_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Check
     own.check(second.is_none() || lasts, "_waitForCasting", rule);
     no_prefix(own, ability);
     let undeadable = &[gives(6, Flag::Undeadable)];
-    let buff = only_buff(own, ability, |f, d| lasting(f, d, undeadable));
+    let buff = only_buff(own, ability, |f, d| Ok(buff_data(f, d, undeadable)?.into()));
     let mark = second.map(|second| mark(f, h, second)).transpose();
     let buff = buff?;
     let after = after.transpose()?.map(|c| {
@@ -336,18 +351,16 @@ fn only_buff(
     read(&f.below("_buffs[0]."), &buff)
 }
 
-/// The buff that comes after the one with the key `first`, which may last one update longer. A
-/// stunned operator casts nothing, so it is gone before the next one comes.
+/// The buff that comes after the one of the cast, which may last one update longer. A stunned operator
+/// casts nothing, so it is gone before the next one comes.
 fn stun(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
-    let data = lasting(f, d, &[gives(0, Flag::Stunned)])?;
-    let empty = data.template.as_deref() == Some("empty");
-    f.check(empty, "templateKey", Skills("require empty"));
+    let data = buff_data(f, d, &[gives(0, Flag::Stunned)])?;
     let rule = Attributes("require none");
     let list = "attributes.attributeModifiers";
     f.check(data.changes.is_empty(), list, rule);
     let rule = Attributes("require STUNNED (0)");
     f.check(!data.flags.is_empty(), "attributes.abnormalFlags", rule);
-    Ok(data)
+    Ok(data.into())
 }
 
 const MELEE_ATTACK: &str = "Torappu.Battle.Abilities.MeleeAttack";
@@ -467,39 +480,22 @@ fn attack(
     awakes(f, h, ability.owner);
     no_prefix(f, d);
     let basic = Basic::read(f, h, ability, class, owner);
-    let buffs = hit_buffs(f, d, class);
+    let buffs = hit_buffs(f, d);
     Ok((basic?, buffs?))
 }
 
-/// The `_activeBuffs` of the ability `d`, which has the effect of one of this `class`.
-pub(super) fn hit_buffs(
-    f: &Faults<'_>,
-    d: &Slot<'_, '_>,
-    class: Class,
-) -> Checked<Vec<Arc<BuffData>>> {
+/// The `_activeBuffs` of the ability `d`.
+pub(super) fn hit_buffs(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Vec<Arc<BuffData>>> {
     let name = "_activeBuffs";
     let list = || f.reject(name, Data("require a list of buffs"));
     let buffs = d.get(name).map_err(|_| list())?;
     let buffs = buffs.elements().map_err(|_| list())?.enumerate();
-    every(buffs.map(|(i, buff)| hit_buff(&f.below(&format!("{name}[{i}].")), &buff, class)))
+    every(buffs.map(|(i, buff)| hit_buff(&f.below(&format!("{name}[{i}].")), &buff)))
 }
 
-/// A buff that a hit of an attack of this `class` puts on its target.
-fn hit_buff(f: &Faults<'_>, d: &Slot<'_, '_>, class: Class) -> Checked<Arc<BuffData>> {
-    let name = d.value("templateKey").and_then(Value::as_str);
-    let list = "attributes.attributeModifiers";
-    if let (Some(PUSH), Class::MeleeAttack) = (name, class) {
-        let data = buff_data(f, d, &[])?;
-        // IMMEDIATELY: it ends as soon as it has started (273E858-8A4).
-        let instant = data.life == LifeType::Immediately;
-        f.check(instant, "lifeTimeType", Buffs("require IMMEDIATELY"));
-        let rule = Attributes("require none on a push");
-        f.check(data.changes.is_empty(), list, rule);
-        return Ok(data.into());
-    }
-    let rule = "require empty, or knockback[relative] on a MeleeAttack";
-    d.text(f, "templateKey", "empty", Buffs(rule));
-    let data = lasting(f, d, &[gives(0, Flag::Stunned)])?;
+/// A buff that a hit puts on its target.
+fn hit_buff(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
+    let data = buff_data(f, d, &[gives(0, Flag::Stunned)])?;
     let known = [
         Attribute::Atk,
         Attribute::Def,
@@ -509,8 +505,8 @@ fn hit_buff(f: &Faults<'_>, d: &Slot<'_, '_>, class: Class) -> Checked<Arc<BuffD
     let mut changes = data.changes.iter();
     let all = changes.all(|change| known.contains(&change.attribute));
     let rule = "require only changes of ATK, DEF, RES or the taunt level by a hit";
-    f.check(all, list, Attributes(rule));
-    Ok(data)
+    f.check(all, "attributes.attributeModifiers", Attributes(rule));
+    Ok(data.into())
 }
 
 fn attack_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<SkillKind> {
@@ -563,20 +559,4 @@ fn attack_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Che
         buffs,
         start: Start::Replace(search),
     }))
-}
-
-/// The BuffData `d` of a skill, which acts for a time in the group of its key.
-fn lasting(f: &Faults<'_>, d: &Slot<'_, '_>, known: &[Known]) -> Checked<Arc<BuffData>> {
-    let data = buff_data(f, d, known)?;
-    let limited = data.life == LifeType::Limited;
-    f.check(limited, "lifeTimeType", Buffs("require LIMITED"));
-    f.check(!data.alone, "disableOverride", Buffs("require 0"));
-    let known = ["empty", "switch_mode"].map(Some);
-    let rule = Buffs("require empty or switch_mode");
-    f.check(
-        known.contains(&data.template.as_deref()),
-        "templateKey",
-        rule,
-    );
-    Ok(data.into())
 }

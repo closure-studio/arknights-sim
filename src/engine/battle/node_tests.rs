@@ -589,7 +589,10 @@ pub(super) fn read(lists: &[(BuffEvent, Vec<Act>)]) -> (Arc<Blackboard>, String)
         abilities: Ok((0..64).map(castable).collect()),
         enters_state: false,
     };
-    let to = Subject { own: true };
+    let to = Subject {
+        own: true,
+        early: false,
+    };
     let user = User {
         log: &log,
         file: Path::new("test"),

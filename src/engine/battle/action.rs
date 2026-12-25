@@ -97,22 +97,26 @@ impl BattleController {
     }
 
     /// Entity.OnOtherBuffStart 27C2D38 and 27C2D48: the other buffs hear of `new`, which has just had its
-    /// start, until one of them has ended it.
+    /// start.
     pub(super) fn raise_other_start(&mut self, new: BuffId) {
         use BuffEvent::{OtherBuffStart, OtherResistableBuffStart};
+        let unit = self.any_unit(new.target);
+        let resistable = unit.is_some_and(|unit| unit.buffs.resistable(new.uid));
+        let events = &[OtherBuffStart, OtherResistableBuffStart][..1 + usize::from(resistable)];
+        self.raise_other(new, events);
+    }
+
+    /// Brings `events` of `new` to the other buffs of its unit, until one of them has marked it as finished.
+    pub(super) fn raise_other(&mut self, new: BuffId, events: &[BuffEvent]) {
         let BuffId { target: owner, uid } = new;
         let Some(unit) = self.any_unit(owner) else {
             return;
         };
-        let events: &[_] = if unit.buffs.resistable(uid) {
-            &[OtherBuffStart, OtherResistableBuffStart]
-        } else {
-            &[OtherBuffStart]
-        };
         if !events.iter().any(|&event| unit.buffs.hears(event)) {
             return;
         }
-        // Each is asked once whether it acts (27680D0), and `new` before every event (27680DC, 27680F4). No
+        // Each is asked once whether it acts (27680D0), and `new` before every event for its mark alone, so
+        // that all hear of one without a lifetime too (2767C8C, 27680DC, 27680F4, 2768538). No
         // other walk brings two events but OnOwnerFinish 27451A8, which asks nothing.
         let visit = |battle: &mut Self, other| {
             if other == uid || !battle.unit(owner).buffs.acts(other) {
@@ -123,7 +127,7 @@ impl BattleController {
                 uid: other,
             };
             for &event in events {
-                if battle.unit(owner).buffs.is_finished(uid) {
+                if battle.unit(owner).buffs.is_marked(uid) {
                     return;
                 }
                 battle.run_buff(event, other);

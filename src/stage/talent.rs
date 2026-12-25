@@ -290,7 +290,15 @@ impl Talents {
         }
         let mut read = |prefabs: &[Arc<BuffData>], to| passives(prefabs, to, origin, templates);
         let attached = read(&prefab.attached, OTHER);
-        let passives = read(&prefab.passives, OPERATOR);
+        for data in &prefab.attached {
+            let key = data.duration_key();
+            if data.life == LifeType::Limited && origin.board.number(key).is_none() {
+                // The heal has it on its own board, which comes first there (268CBD8-FC, 273F790-7BC).
+                let rule = Data("require the lifetime of the buff");
+                origin.reject(&format!("blackboard[{key}]"), rule);
+            }
+        }
+        let passives = read(&prefab.passives, EARLY);
         let aura = aura.map(|aura| {
             let missing = || origin.reject("rangeId", Data("require a range key"));
             let among = match &aura.tags {
@@ -456,16 +464,7 @@ fn passives(
             data: Arc::clone(data),
             board: Arc::clone(&board),
         };
-        let checked = origin.judge(|f| {
-            let own = data.join(&board);
-            // A heal would give that of its own board (268CBD8-FC, 273F790-7BC), and a skill has one.
-            let key = data.duration_key();
-            if data.life == LifeType::Limited && board.number(key).is_none() {
-                let field = format!("blackboard[{key}]");
-                return Err(f.reject(&field, Data("require the lifetime of the buff")));
-            }
-            check(f, data, &own)
-        });
+        let checked = origin.judge(|f| check(f, data, &data.join(&board)));
         origin.nodes(&given, to, templates)?;
         checked?;
         Ok(given)
@@ -473,11 +472,17 @@ fn passives(
 }
 
 /// On the operator that is being read.
-const OPERATOR: Subject = Subject { own: true };
+const OPERATOR: Subject = Subject {
+    own: true,
+    early: false,
+};
+/// The same, as a talent puts it there.
+const EARLY: Subject = Subject {
+    own: true,
+    early: true,
+};
 /// On an enemy or another operator.
-const OTHER: Subject = Subject { own: false };
-
-/// The template of a buff that a counter, the end or a hit of a skill, or a common ability creates.
-pub(super) const EMPTY: &str = "empty";
-/// That of a buff that a skill puts on its operator and that holds a mode.
-pub(super) const SWITCH_MODE: &str = "switch_mode";
+const OTHER: Subject = Subject {
+    own: false,
+    early: false,
+};

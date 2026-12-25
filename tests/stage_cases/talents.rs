@@ -697,7 +697,6 @@ fn a_talent_prefab_that_no_run_executes_is_refused_by_its_field() {
         ("_forceAsDmgOrHealAbility", json!(1)),
         ("_selector", json!([0, 1])),
         ("_buffs.0.buffKey", json!("")),
-        ("_buffs.0.lifeTimeType", json!(1)),
         ("_buffs.0.triggerLifeType", json!(3)),
         ("_buffs.0.overrideType", json!(5)),
         ("_buffs.0.loadFromDB", json!(1)),
@@ -842,12 +841,6 @@ fn an_attachment_that_no_run_executes_is_refused_by_its_field() {
         (ATTACHMENT, "_probKey", json!("prob")),
         (
             ATTACHMENT,
-            "_additiveActiveBuffs.0.disableOverride",
-            json!(1),
-        ),
-        (ATTACHMENT, "_additiveActiveBuffs.0.lifeTimeType", json!(2)),
-        (
-            ATTACHMENT,
             "_additiveActiveBuffs.0.attributes.attributeModifiers",
             json!([[1, 1, "00000000", 0, 0]]),
         ),
@@ -869,15 +862,6 @@ fn an_attachment_that_no_run_executes_is_refused_by_its_field() {
     let error = load(&|r| *nested(component(r, ATTACHMENT), "_targetValidator") = json!([0, 0]));
     let expected = format!("{VALIDATOR}: require only its ability");
     assert!(error.err().unwrap().contains(&expected));
-
-    // The lifetime comes from the board of the talent.
-    let (_root, data) = duel(NCBOW, 10, SPOT, &[("prob", 0.2), ("duration", 0.)]);
-    let error = Run::load(&data, ID, &PREFABS, &input(&[BLOCKER])).err();
-    let error = error.unwrap().to_string();
-    assert!(
-        error.contains("candidates[0] blackboard[duration]: require"),
-        "{error}"
-    );
 }
 
 #[test]

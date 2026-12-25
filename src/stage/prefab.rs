@@ -147,7 +147,7 @@ pub(in crate::stage) use combat::Loaded;
 pub(in crate::stage) use common::{ActiveCast, ActivePrefab};
 pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
-pub(in crate::stage) use skill::{AttackSkill, Cast, PUSH, SkillKind, SkillPrefab, Start};
+pub(in crate::stage) use skill::{AttackSkill, Cast, SkillKind, SkillPrefab, Start};
 pub(in crate::stage) use talent::{ModulePart, TalentPrefab, TraitPrefab};
 impl PrefabData {
     pub fn open(dir: &Path) -> std::result::Result<Self, read::LoadError> {
@@ -431,7 +431,7 @@ impl PrefabData {
     }
 
     /// The template of every buff that the abilities of `character` name, its trait, the talents that
-    /// these `parameters` unlock and these `parts` of its module.
+    /// these `parameters` unlock, their skill and these `parts` of its module.
     pub(super) fn templates<'a>(
         &'a self,
         character: &str,
@@ -457,7 +457,10 @@ impl PrefabData {
             f.commons.iter().chain(actives)
         });
         let buffs = talents.chain(own_trait).chain(commons);
+        let skill = parameters.skill.as_ref();
+        let skill = skill.and_then(|skill| self.skill(skill.prefab_key.as_deref()?));
         let buffs = buffs.chain(parts.flat_map(ModulePart::buffs));
+        let buffs = buffs.chain(skill.into_iter().flat_map(SkillPrefab::buffs));
         buffs.filter_map(|buff| buff.template.as_deref())
     }
 

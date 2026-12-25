@@ -317,7 +317,6 @@ fn an_aura_that_no_run_executes_is_refused_by_its_field() {
         (AURA, "_removeBuffWhenAbilityDetached", json!(0)),
         (AURA, "_onlyAddBuffOnceForEachTarget", json!(1)),
         (AURA, "_ignoreOwnerFakeDeath", json!(1)),
-        (AURA, "_buffs.0.lifeTimeType", json!(1)),
         (AURA, "_passiveBuffs.0.overrideType", json!(5)),
         (VALIDATOR, "_targetOptions.targetSide", json!(2)),
         (VALIDATOR, "_targetOptions.targetMotion", json!(1)),

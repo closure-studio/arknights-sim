@@ -171,9 +171,14 @@ pub(crate) struct BuffState {
     derived: Vec<BuffId>,
     /// m_started. The nodes of its start have run.
     started: bool,
+    /// m_isManuallyEnabled: whether it would act but for the state of its unit.
+    wanted: bool,
     /// m_isActuallyEnabled. Its modifiers, flags and nodes count only now, but it counts down all the
     /// same. The nodes for its start and its finish never ask for it.
     enabled: bool,
+    /// m_isLateEnabled: the second pass of an update has still to tell that it is enabled. It stays so
+    /// while the buff does not act.
+    late: bool,
     /// m_isFinished, which [`Self::is_finished`] asks beside its lifetime.
     finished: bool,
     /// m_isActuallyFinished: its finish has come.
@@ -231,7 +236,9 @@ impl BuffState {
             group: given.group,
             derived: Vec::new(),
             started: false,
+            wanted: false,
             enabled: false,
+            late: false,
             finished: false,
             left: false,
             unwanted: false,
@@ -467,6 +474,11 @@ impl Buffs {
         running.push(event);
         Some(lists)
     }
+    /// Whether this one runs its nodes for `event` just now.
+    pub fn runs(&self, uid: u32, event: BuffEvent) -> bool {
+        let runs = |buff: &BuffState| buff.running.0.contains(&event);
+        self.objects.get(&uid).is_some_and(runs)
+    }
     pub fn lists(&self, uid: u32) -> Option<&Lists> {
         Some(&self.objects.get(&uid)?.lists)
     }
@@ -661,14 +673,30 @@ impl Buffs {
             flagged: false,
         }
     }
-    /// Buff.set_isEnabled 273E4EC: what its unit has to update, if that changes anything. One that is
-    /// marked as finished is not enabled again.
-    pub fn enable(&mut self, uid: u32, on: bool) -> Option<Touched> {
+    /// Buff.set_isEnabled 273E4EC. One that is marked as finished is not enabled again.
+    pub fn enable(&mut self, uid: u32, on: bool, stunned: bool) -> Option<(BuffEvent, Touched)> {
         let buff = self.objects.get_mut(&uid)?;
-        if buff.enabled == on || on && buff.finished {
+        if on && buff.finished {
+            return None;
+        }
+        buff.wanted = on;
+        self.reconsider(uid, stunned)
+    }
+    /// Whether the state of its unit can stop this one (2744700-20).
+    pub fn is_stoppable(&self, uid: u32) -> bool {
+        let stoppable = |buff: &BuffState| buff.data.stunnable;
+        self.objects.get(&uid).is_some_and(stoppable)
+    }
+    /// Buff._UpdateIsEnabledIfNotFinished 273E59C, whether its unit is `stunned` or not: the event of the
+    /// change, if there is one, and what its unit has to update before that.
+    pub fn reconsider(&mut self, uid: u32, stunned: bool) -> Option<(BuffEvent, Touched)> {
+        let buff = self.objects.get_mut(&uid)?;
+        let on = buff.wanted && !(buff.data.stunnable && stunned);
+        if buff.enabled == on {
             return None;
         }
         buff.enabled = on;
+        buff.late |= on;
         let change = buff.change();
         if on {
             for &slot in &change.slots {
@@ -680,7 +708,17 @@ impl Buffs {
                 self.modifying.entry(slot).or_default().remove(place);
             }
         }
-        Some(change)
+        let event = match on {
+            true => BuffEvent::BuffEnable,
+            false => BuffEvent::BuffDisable,
+        };
+        Some((event, change))
+    }
+    /// 2744BC4-BFC: whether the late notice of this one is due, which comes once.
+    pub fn is_late(&mut self, uid: u32) -> bool {
+        let buff = self.objects.get_mut(&uid);
+        let buff = buff.filter(|buff| buff.enabled && !buff.is_finished());
+        buff.is_some_and(|buff| std::mem::take(&mut buff.late))
     }
     /// The first half of Buff.MarkFinish 274199C asks this: whether it is not marked yet.
     pub fn is_marked(&self, uid: u32) -> bool {

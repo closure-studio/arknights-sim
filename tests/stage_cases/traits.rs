@@ -268,14 +268,6 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
             json!("MODIFIER_ORIGINAL_SOURCE"),
             format!("{AFTER}[1]._buffOwner"),
         ),
-        (
-            &matoimaru,
-            MUSO,
-            format!("{AFTER}/1/_buff/lifeTimeType"),
-            json!("LIMITED"),
-            // Neither its `lifeTime` nor the board has one.
-            format!("{AFTER}[1]._buff.lifeTime"),
-        ),
         // Native reads through it, unlike each of its lists (274DCD8-DC).
         (
             &matoimaru,

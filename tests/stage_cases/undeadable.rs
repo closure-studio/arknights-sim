@@ -274,7 +274,7 @@ fn the_skill_of_specter_loads_from_its_row_and_its_prefab() {
 
 #[test]
 fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
-    let (root, data) = arrange(SLIME, 0, 1);
+    let (_root, data) = arrange(SLIME, 0, 1);
     let m = member(SPOT, 0, 0, 7);
     let prefab = format!("{GHOST} level 7 prefab {GHOST}");
     let mut r = record("skill", GHOST);
@@ -287,8 +287,6 @@ fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
         (AFTER, "_onlyCheckOnStopAffect".to_owned(), json!(1)),
         (AFTER, "_buffs".into(), json!([])),
         (AFTER, "_buffs".into(), json!([buff, buff])),
-        (AFTER, own("templateKey"), json!("evade")),
-        (AFTER, own("lifeTimeType"), json!(2)),
         (AFTER, own("overrideType"), json!(5)),
         (AFTER, own(modifiers), modifier),
         (AFTER, own(flags), json!([])),
@@ -302,27 +300,26 @@ fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
         refused(&data, &prefabs, &m, &format!("{prefab} {class}.{path}"));
     }
 
-    // A mode that the unit has, but nothing would hold it here.
-    let mut held = r.clone();
-    let after = component(&mut held, AFTER);
-    *nested(after, "_buffs.0.templateKey") = json!("switch_mode");
-    *nested(after, "_buffs.0.blackboard") = json!([["mode", "3f800000", ""]]);
-    let (_export, prefabs) = edited(&[SLIME], "skill", GHOST, &held);
-    let field = "BuffAfterAffecting._buffs[0].templateKey";
-    refused(&data, &prefabs, &m, &format!("{prefab} {field}"));
-
     let first = component(&mut r, AFTER)[0].as_i64().unwrap();
     copy(&mut r, first, 70);
     let (_export, prefabs) = edited(&[SLIME], "skill", GHOST, &r);
     refused(&data, &prefabs, &m, &format!("{prefab} {AFTER}"));
+}
 
-    // Without its entry the stun has the `lifeTime` of the prefab, which is 0.
+/// 273E858-8A4: without its entry the stun has the `lifeTime` of the prefab, which is 0, so that it is over
+/// at its start and stuns no one. Loading refused it.
+#[test]
+fn a_stun_without_a_lifetime_is_over_at_its_start() {
+    let (root, _) = arrange(SLIME, 0, 1);
     let mut skills = read(root.0.join(SKILLS).to_str().unwrap());
     let board = &mut skills[GHOST]["levels"][6]["blackboard"];
     board.as_array_mut().unwrap().retain(|e| e["key"] != "stun");
     std::fs::write(root.0.join(SKILLS), skills.to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
-    refused(&data, &PREFABS, &m, &format!("{GHOST} level 7 lifeTime"));
+    let mut b = begin(&GameData::open(&root.0).unwrap(), 7, &[(30, 2)]);
+    replay::advance_to(&mut b, 420);
+    let mut story = story(&b, 100);
+    story.retain(|(_, _, word)| !word.contains(" to "));
+    assert_eq!(story, [(391, 3, "off 1".to_owned())]);
 }
 
 /// The buff of the cast and the stun after it, each at its start.

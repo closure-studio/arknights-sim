@@ -284,7 +284,9 @@ impl Unit {
         }
     }
     fn enable(&mut self, uid: u32, on: bool) {
-        if let Some(change) = self.buffs.enable(uid, on) {
+        let stunned = self.has(Flag::Stunned);
+        // Its nodes would not find the unit yet, so loading refuses them.
+        if let Some((_, change)) = self.buffs.enable(uid, on, stunned) {
             self.modify(change);
         }
     }

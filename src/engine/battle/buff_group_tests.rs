@@ -16,7 +16,7 @@ use crate::trace::Event;
 use OverrideType::{Default as Each, Extend, ExtendTime, Stack, Unique};
 use std::sync::Arc;
 
-use BuffEvent::{BuffFinish, BuffStart, TakeDamage};
+use BuffEvent::{BuffBeforeFinish, BuffDisable, BuffEnable, BuffFinish, BuffStart, TakeDamage};
 
 /// A part of no class, which lets the test look at the battle as the buff of the context.
 struct Looks(fn(&mut BattleController, BuffId));
@@ -596,4 +596,58 @@ fn a_group_goes_by_the_uid_among_equal_priorities() {
     });
     // The rows come as each NewBuff returns.
     assert_eq!(on.take(2).collect::<Vec<_>>(), [uid, uid + 1]);
+}
+
+/// 274CB74, 2744224 and 2744318: the one that is to act is enabled before the other one of its group stops.
+/// No event told of either.
+#[test]
+fn a_group_enables_the_next_before_the_last_one_stops() {
+    let (mut b, _, rangers) = neighbours();
+    let adds = |add: f32, events: &[(BuffEvent, i32)]| {
+        let modifiers = [(Attribute::Atk, Operation::Addition, add)];
+        let mut own = pays("own", events).like(buff("own", &modifiers));
+        own.edit().alone = false;
+        own
+    };
+    let low = adds(10., &[(BuffEnable, 1), (BuffDisable, 2)]);
+    let high = adds(
+        20.,
+        &[
+            (BuffStart, 3),
+            (BuffEnable, 4),
+            (BuffDisable, 5),
+            (BuffFinish, 6),
+        ],
+    );
+    assert_eq!(costs(&mut b, |b| _ = b.put(rangers, None, low)), [1]);
+    let mut uid = 0;
+    let paid = costs(&mut b, |b| uid = b.put(rangers, None, high));
+    assert_eq!(paid, [3, 4, 2]);
+    // It is marked, and the next one acts, before it finishes.
+    assert_eq!(costs(&mut b, |b| _ = b.end_buff(rangers, uid)), [5, 1]);
+    assert_eq!(costs(&mut b, |b| b.finish_buffs(rangers)), [6]);
+}
+
+/// 2741A2C-2741AAC: the nodes for ON_BUFF_BEFORE_FINISH find their buff as it was, and an end that they
+/// bring goes through at once. No event came before the mark.
+#[test]
+fn a_buff_hears_of_its_end_while_it_still_acts() {
+    let look = |b: &mut BattleController, own: BuffId| {
+        let state = |b: &BattleController| {
+            let buffs = &b.unit(own.target).buffs;
+            10 * i32::from(buffs.acts(own.uid)) + i32::from(buffs.is_marked(own.uid))
+        };
+        let before = state(b);
+        assert!(b.mark_finish(own, true));
+        let after = state(b);
+        b.modify_cost(None, 100 * before + after);
+    };
+    let (mut b, _, rangers) = neighbours();
+    let uid = b.put(rangers, None, looks("own", BuffBeforeFinish, look));
+    let from = b.trace().unwrap().len();
+    assert_eq!(costs(&mut b, |b| _ = b.end_buff(rangers, uid)), [1001]);
+    let rows = b.trace().unwrap()[from..].iter();
+    let off = rows.filter(|r| matches!(r.event, Event::BuffOff { buff, .. } if buff == uid));
+    assert_eq!(off.count(), 1);
+    assert!(costs(&mut b, |b| assert!(!b.end_buff(rangers, uid))).is_empty());
 }

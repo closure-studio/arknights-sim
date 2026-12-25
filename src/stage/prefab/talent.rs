@@ -408,21 +408,13 @@ fn strings(f: &Faults<'_>, d: &Slot<'_, '_>, field: &'static str) -> Checked<Vec
 
 const MODIFIERS: &str = "attributes.attributeModifiers";
 
-/// Of a talent below `mode`: those come and go within a switch, where only the attack may follow, and
-/// can have a lifetime of their own.
+/// Of a talent below `mode`: those come and go within a switch, where only the attack may follow.
 pub(super) fn passive(
     f: &Faults<'_>,
     d: &Slot<'_, '_>,
     mode: Option<usize>,
 ) -> Checked<Arc<BuffData>> {
     let data = buff_data(f, d, OWN)?;
-    match data.life {
-        LifeType::Infinity => {}
-        LifeType::Limited if mode.is_some() => {}
-        _ => {
-            f.reject("lifeTimeType", Buffs("require INFINITY"));
-        }
-    }
     let mut changes = data.changes.iter();
     let attack = changes.all(|change| change.attribute == Attribute::Atk);
     let rule = "require only ATK on a talent below the object of a mode";
@@ -433,8 +425,6 @@ pub(super) fn passive(
 /// Without modifiers, so that none changes the HP or the attack of others in the middle of a tick.
 fn reaching(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
     let data = buff_data(f, d, STOPPED)?;
-    let endless = data.life == LifeType::Infinity;
-    f.check(endless, "lifeTimeType", Buffs("require INFINITY"));
     let rule = Attributes("require none on an aura");
     f.check(data.changes.is_empty(), MODIFIERS, rule);
     Ok(data.into())
@@ -443,9 +433,6 @@ fn reaching(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
 /// Without modifiers, so that none changes the HP of a target whose heal is still to come.
 fn attached(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
     let data = buff_data(f, d, &[])?;
-    let limited = data.life == LifeType::Limited;
-    f.check(limited, "lifeTimeType", Buffs("require LIMITED"));
-    f.check(!data.alone, "disableOverride", Buffs("require 0"));
     let rule = Attributes("require none");
     f.check(data.changes.is_empty(), MODIFIERS, rule);
     Ok(data.into())

@@ -511,8 +511,18 @@ impl BattleController {
 
     /// Buff.set_isEnabled 273E4EC.
     fn enable_buff(&mut self, own: BuffId, on: bool) {
-        if let Some(change) = self.unit_mut(own.target).buffs.enable(own.uid, on) {
+        let stunned = self.unit(own.target).has(Flag::Stunned);
+        let buffs = &mut self.unit_mut(own.target).buffs;
+        let switched = buffs.enable(own.uid, on, stunned);
+        self.switch_buff(own, switched);
+    }
+
+    /// Buff.OnEnable 2744224 or OnDisable 2744318, if `own` has `switched`: the attributes of its unit
+    /// change before its nodes run.
+    fn switch_buff(&mut self, own: BuffId, switched: Option<(BuffEvent, Touched)>) {
+        if let Some((event, change)) = switched {
             self.retouch(own.target, change, Some(own));
+            self.run_buff(event, own);
         }
     }
 
@@ -636,7 +646,8 @@ impl BattleController {
         found
     }
 
-    /// Buff.MarkFinish 274199C: it stops acting, which updates the attributes, and is marked only then.
+    /// Buff.MarkFinish 274199C: its nodes for that come first, and an end that they bring goes through at
+    /// once (2741A34). Then it stops acting, which updates the attributes, and is marked only after that.
     /// So whatever the update of the HP brings about finds a buff that neither acts nor has ended. Those
     /// derived from it are marked with it (2741ABC), and then the next one of its group acts, unless
     /// `updates` is false (2741AC0-D8). Its finish waits for [`Self::finish_buffs`]. Returns whether it
@@ -645,6 +656,10 @@ impl BattleController {
         let BuffId { target, uid } = own;
         if self.unit(target).buffs.is_marked(uid) {
             return false;
+        }
+        let event = BuffEvent::BuffBeforeFinish;
+        if !self.unit(target).buffs.runs(uid, event) {
+            self.run_buff(event, own);
         }
         self.show_buff(own);
         if self.unit_mut(target).buffs.hide(uid) {
@@ -674,9 +689,10 @@ impl BattleController {
         }
     }
 
-    /// The first pass of BuffContainer.Tick 2759B6C, in the order of the list. One that is over ends at
-    /// once (274199C), before the next one counts down. The pass walks a copy of the list
-    /// (8C9C588-61C), because the end of one can take others off it, all of them if the unit dies.
+    /// The two passes of BuffContainer.Tick 2759B6C, in the order of the list. One that is over ends at
+    /// once (274199C), before the next one counts down. A pass walks a copy of the list
+    /// (8C9C588-61C), because the end of one can take others off it, all of them if the unit dies. The
+    /// second one finds those that have come in the first.
     pub(super) fn tick_buffs(&mut self, id: InstanceId, dt: Fp) {
         self.walk(id, false, |battle, uid| {
             let own = BuffId { target: id, uid };
@@ -684,6 +700,14 @@ impl BattleController {
                 battle.remove_finished(own);
             } else {
                 battle.tick_buff(own, dt);
+            }
+        });
+        self.walk(id, false, |battle, uid| {
+            // Buff.OnLateTick 2744B54.
+            if battle.unit_mut(id).buffs.is_late(uid) {
+                let own = BuffId { target: id, uid };
+                battle.run_buff(BuffEvent::BuffLateEnable, own);
+                battle.raise_other(own, &[BuffEvent::OtherBuffLateEnable]);
             }
         });
     }
@@ -703,6 +727,11 @@ impl BattleController {
             // 27448A0. No unit has another resistance than this one, which its range keeps from zero
             // (2744980).
             dt = dt / Fp::from_raw(unit.panel.0[Panel::ONE_MINUS_STATUS_RESISTANCE]);
+        }
+        if unit.buffs.is_stoppable(uid) {
+            let stunned = unit.has(Flag::Stunned);
+            let switched = self.unit_mut(target).buffs.reconsider(uid, stunned);
+            self.switch_buff(buff, switched);
         }
         if self.unit_mut(target).buffs.triggers(uid, dt) {
             self.trigger_buff(buff);
@@ -868,8 +897,8 @@ impl BattleController {
         self.walk(id, false, |battle, uid| {
             if !battle.unit(id).buffs.has_left(uid) && goes(battle, uid) {
                 let buffs = &mut battle.unit_mut(id).buffs;
-                let change = buffs.enable(uid, false);
-                let change = change.unwrap_or_else(|| buffs.change(uid));
+                let switched = buffs.enable(uid, false, false);
+                let change = switched.map_or_else(|| buffs.change(uid), |(_, change)| change);
                 battle.retouch(id, change, None);
                 battle.unit_mut(id).buffs.recycle(uid);
             }

@@ -76,11 +76,10 @@ const FORMULA_ITEM: &[(&str, i32)] = &[
 ];
 
 /// What no buff of a run can be yet.
-const OFF: [&str; 8] = [
+const OFF: [&str; 7] = [
     "loadFromDB",
     "isDamageMissable",
     "isSilenceable",
-    "isStunnable",
     "isFreezable",
     "isLevitatable",
     "isGroundBoundable",
@@ -147,7 +146,7 @@ pub(crate) fn read(d: &mut dyn Fields, known: &[Known]) -> Result<BuffData> {
     let priority = d.whole("priority");
     let priority_keys = d.words("priorityBBKeys");
     let event_priority = event_priority(d);
-    let durable = d.truth("isDurableBuff");
+    let (durable, stunnable) = (d.truth("isDurableBuff"), d.truth("isStunnable"));
     d.ignore(Unused::Battle, &["audioSignal", "overrideEffectKey"]);
     resistable?;
     below?;
@@ -174,6 +173,7 @@ pub(crate) fn read(d: &mut dyn Fields, known: &[Known]) -> Result<BuffData> {
         priority_keys: priority_keys?,
         event_priority: event_priority?,
         durable: durable?,
+        stunnable: stunnable?,
     })
 }
 
@@ -331,14 +331,6 @@ pub(crate) fn check(f: &Faults<'_>, data: &BuffData, board: &Blackboard) -> Resu
             let rule = Data("require binary32 within FP range");
             return Err(f.reject(&field(key), rule));
         }
-    }
-    if data.life == LifeType::Limited && data.lifetime(board) < Fp::EN5 {
-        let key = data.duration_key();
-        let field = match board.number(key) {
-            Some(_) => field(key),
-            None => "lifeTime".into(),
-        };
-        return Err(f.reject(&field, Data("require at least 42950 raw (10 us)")));
     }
     Ok(())
 }

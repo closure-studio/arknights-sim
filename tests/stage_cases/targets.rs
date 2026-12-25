@@ -57,6 +57,10 @@ fn data(delay: i32, mass: i32) -> (Root, GameData) {
 /// Croissant on (1,4), beside the turn of the route, with `ops`, each a frame and a code. Her range is
 /// a cross.
 fn battle(data: &GameData, ops: &[(u32, u8)]) -> BattleController {
+    battle_with((data, &PREFABS), ops)
+}
+
+fn battle_with((data, prefabs): (&GameData, &PrefabData), ops: &[(u32, u8)]) -> BattleController {
     let mut input = input(&[(CROISSANT, 1, (1, 4), 1)]);
     (input.squad[0].skill, input.squad[0].skill_level) = (1, 1);
     let deploy = input.operations[0];
@@ -66,7 +70,7 @@ fn battle(data: &GameData, ops: &[(u32, u8)]) -> BattleController {
         ..deploy
     };
     input.operations.extend(ops.iter().map(op));
-    let run = Run::load(data, ID, &PREFABS, &input).unwrap();
+    let run = Run::load(data, ID, prefabs, &input).unwrap();
     replay::recorded(Arc::new(run), 0)
 }
 
@@ -251,27 +255,6 @@ fn a_strike_that_no_battle_executes_is_refused_by_its_field() {
             json!(1),
             "RangedAttack._selectTargetTiming",
         ),
-        (
-            0,
-            ranged,
-            own("lifeTimeType"),
-            json!(0),
-            "RangedAttack._activeBuffs[0].lifeTimeType",
-        ),
-        (
-            0,
-            ranged,
-            own("disableOverride"),
-            json!(1),
-            "RangedAttack._activeBuffs[0].disableOverride",
-        ),
-        (
-            0,
-            ranged,
-            own("templateKey"),
-            json!("switch_mode"),
-            "RangedAttack._activeBuffs[0].templateKey",
-        ),
         // The attack speed.
         (
             0,
@@ -297,7 +280,6 @@ fn a_strike_that_no_battle_executes_is_refused_by_its_field() {
     let entry = json!([{"key": "max_target", "value": 2}]);
     for (pointer, value, field) in [
         ("/skillType", json!(2), "skillType Auto"),
-        ("/duration", json!(0.), "blackboard[duration]"),
         ("/blackboard", entry, "blackboard[max_target]"),
     ] {
         let id = "skchr_shotst_2";
@@ -381,30 +363,6 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
         std::fs::write(&path, original.to_string()).unwrap();
     }
 
-    let own = |path: &str| format!("_activeBuffs.0.{path}");
-    let change = json!([[1, 0, "00000000", 0, 0]]);
-    let ranged = "Torappu.Battle.Abilities.RangedAttack";
-    for (skill, class, path, value) in [
-        (S2, MELEE, "lifeTimeType", json!(1)),
-        (S2, MELEE, "attributes.attributeModifiers", change),
-        // An arrow would push from where its source is by then.
-        (
-            "skchr_shotst_1",
-            ranged,
-            "templateKey",
-            json!("knockback[relative]"),
-        ),
-    ] {
-        let (_root, prefabs) = prefab_with(skill, class, &own(path), value);
-        let (character, slot) = if skill == S2 {
-            (CROISSANT, 1)
-        } else {
-            (METEOR, 0)
-        };
-        let class = class.rsplit('.').next().unwrap();
-        let field = format!("{skill} level 1 prefab {skill} {class}._activeBuffs[0].{path}");
-        refused(&MIRROR, &prefabs, &member(character, 1, slot, 1), &field);
-    }
     let (_root, data) = row_of(S2, |level| {
         let board = level["blackboard"].as_array_mut().unwrap();
         board.push(json!({ "key": "buff_remaining_time", "value": 1 }));
@@ -414,22 +372,41 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
     assert!(unit.unwrap().skill.is_some());
 }
 
+/// The hit of any attack gives a buff of any template and lifetime: a push that lasts stays on its target,
+/// and so does one of a group of its own. Loading refused both fields and the template.
+#[test]
+fn a_push_can_last_and_need_no_group() {
+    let (_root, data) = data(2, 0);
+    let mut r = record("skill", S2);
+    let ability = component(&mut r, MELEE);
+    let push = nested(ability, "_activeBuffs.0.templateKey").clone();
+    for (path, value) in [
+        ("0.lifeTimeType", json!(2)),
+        ("1.disableOverride", json!(1)),
+        ("1.templateKey", push),
+    ] {
+        *nested(ability, &format!("_activeBuffs.{path}")) = value;
+    }
+    let (_export, prefabs) = edited(&[SLIME, SABER], "skill", S2, &r);
+    let mut b = battle_with((&data, &prefabs), &[(142, 2)]);
+    replay::advance_to(&mut b, 142 + EVENT + 76);
+    let mut story = story(&b);
+    story.retain(|(_, word)| word.contains(" on ") || word.starts_with("off"));
+    let expected = [
+        (142 + EVENT, format!("moeshd_s_2 on {FIRST}")),
+        (142 + EVENT, format!("stun on {FIRST}")),
+        (142 + EVENT + 76, format!("off {FIRST}")),
+    ];
+    assert_eq!(story, expected);
+}
+
 /// A push is over at its start and never comes into a group (274D45C), so that a stun with its key acts as
 /// one with its own.
 #[test]
 fn a_stun_with_the_key_of_the_push_before_it_acts() {
     let (_root, data) = data(2, 0);
-    let mut input = input(&[(CROISSANT, 1, (1, 4), 1)]);
-    (input.squad[0].skill, input.squad[0].skill_level) = (1, 1);
-    let cast = Operation {
-        stamp: (152f32 / 30.).to_bits(),
-        op: 2,
-        ..input.operations[0]
-    };
-    input.operations.push(cast);
     let told = |prefabs: &PrefabData| {
-        let run = Run::load(&data, ID, prefabs, &input).unwrap();
-        let mut b = replay::recorded(Arc::new(run), 0);
+        let mut b = battle_with((&data, prefabs), &[(152, 2)]);
         replay::advance_to(&mut b, 152 + EVENT + 76);
         story(&b)
     };

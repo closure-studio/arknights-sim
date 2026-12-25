@@ -102,6 +102,8 @@ pub struct BuffData {
     pub(crate) event_priority: Option<i32>,
     /// `isDurableBuff`.
     pub(crate) durable: bool,
+    /// `isStunnable`: it does not act while its unit is stunned.
+    pub(crate) stunnable: bool,
 }
 
 impl BuffData {
@@ -265,6 +267,7 @@ impl From<Buff> for BuffData {
             priority_keys: Vec::new(),
             event_priority: None,
             durable: false,
+            stunnable: false,
             key: buff.key,
         }
     }

@@ -257,7 +257,6 @@ fn a_row_that_no_battle_executes_is_refused_by_its_field() {
         ("/spData/spCost", json!(0), "spData.spCost"),
         ("/spData/initSp", json!(-1), "spData.initSp"),
         ("/spData/increment", json!(-0.5), "spData.increment"),
-        ("/duration", json!(0.), "blackboard[duration]"),
         ("/prefabId", json!("other"), "prefab other"),
     ] {
         let (_root, data) = row(|level| *level.pointer_mut(pointer).unwrap() = value.clone());
@@ -299,8 +298,6 @@ fn a_prefab_that_no_battle_executes_is_refused_by_its_field() {
         (ACTIVE, "_preDelay".into(), json!("3f800000")),
         (ACTIVE, "_metadata.blackboardPrefix".into(), json!("x.")),
         (ACTIVE, "_buffs".into(), json!([buff, buff])),
-        (ACTIVE, own("templateKey"), json!("switch_mode_restart_fsm")),
-        (ACTIVE, own("lifeTimeType"), json!(0)),
         (ACTIVE, own("overrideType"), json!(5)),
         (ACTIVE, own("attributes.abnormalFlags"), json!([0])),
         // Two flags are no null reference.

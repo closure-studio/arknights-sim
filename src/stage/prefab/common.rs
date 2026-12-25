@@ -313,7 +313,7 @@ pub(super) fn mark(
     let selector = d.get("_selector").and_then(|s| s.pointer()).ok();
     let selector = selector.filter(|&(file, _)| file == 0).map(|(_, id)| id);
     let rules = rules(&f.below("_selector."), h, selector, true, class, true);
-    let buffs = hit_buffs(f, d, class);
+    let buffs = hit_buffs(f, d);
     Ok((rules?, buffs?))
 }
 

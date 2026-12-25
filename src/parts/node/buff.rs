@@ -240,6 +240,7 @@ fn new_buff(
                 ActionTargetType::Target => site.event.row().aims == Aims::Owner,
                 _ => false,
             },
+        early: false,
     };
     // One that creates itself is known from here on.
     if !site.names.contains(&(next, to)) {
