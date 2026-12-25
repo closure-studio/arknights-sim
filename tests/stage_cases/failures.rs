@@ -1,9 +1,11 @@
 //! What a load that fails reports: everything that is wrong, each thing once, in the order in which the
 //! data is read, and of which kind it is.
-use crate::common::{CHARS, DB, ID, MODULE_LEVELS, PREFABS, Root, SABER, SLIME, STAGES, TEMPLATES};
-use crate::operators::PLUME;
+use crate::common::{
+    CHARS, DB, ID, MODULE_LEVELS, PREFABS, Root, SABER, SLIME, STAGES, TEMPLATES, export, fnv1a64,
+};
+use crate::operators::{MATOIMARU, PLUME};
 use crate::traits::{FIXTURE, with_module};
-use crate::unit_modes::{edited, field, mode0, record};
+use crate::unit_modes::{edited, exported, field, mode0, read, record};
 use arknights_sim::stage::Kind::{self, BadData, MissingPart, OutOfScope};
 use arknights_sim::stage::{GameData, Input, Operation, PrefabData, Run};
 use serde_json::{Value, json};
@@ -174,6 +176,73 @@ fn a_load_reports_what_is_wrong_with_the_stage_an_enemy_and_two_operators_at_onc
         assert!(text.starts_with(expected), "{expected}\n{text}");
     }
     assert_eq!(first, told(&cut, &PREFABS, &pair()));
+}
+
+/// An export after an update of the game has given a class one more field.
+#[test]
+fn a_field_of_a_component_that_nobody_reads_is_reported() {
+    let load = |class: &str| {
+        let root = exported(&[SLIME, SABER], |kind, key| {
+            let hers = kind == "character" && key == MATOIMARU;
+            if !(hers || kind == "enemy" || key == "tile_road") {
+                return None;
+            }
+            let mut r = record(kind, key);
+            let objects = r.as_array_mut().unwrap().iter_mut();
+            for object in objects.filter(|object| object[1] == class) {
+                object[2].as_array_mut().unwrap().push(json!(0));
+            }
+            Some(r)
+        });
+        let path = |name: &str| root.0.join(name).to_str().unwrap().to_owned();
+        let (mut schema, mut manifest) = (read(&path("schema.json")), read(&path("manifest.json")));
+        let mut types = schema.as_array_mut().unwrap().iter_mut();
+        let ty = types.find(|ty| ty["type"] == class).unwrap();
+        let fields = ty["tree"][3].as_array_mut().unwrap();
+        fields.push(json!(["int", "_future", 0, []]));
+        let schema = schema.to_string();
+        std::fs::write(path("schema.json"), &schema).unwrap();
+        manifest["schema"] = json!(format!("{:016x}", fnv1a64(schema.as_bytes())));
+        export::save(&root, &manifest);
+        told(
+            &FIXTURE,
+            &PrefabData::open(&root.0).unwrap(),
+            &with_module(1),
+        )
+    };
+    let place = |owner: &str, path: &str| {
+        let text = format!("{owner}{path}._future: expected known field");
+        (MissingPart, text)
+    };
+    let mode = |owner| place(owner, "._modes[0]");
+    let all = [mode(SLIME), mode(SABER), mode(MATOIMARU)];
+    assert_eq!(load("Torappu.Battle.UnitMode"), all);
+    let all = [SLIME, SABER].map(|enemy| place(enemy, ""));
+    assert_eq!(load("Torappu.Battle.Enemy"), all);
+    let tile = place("mapData.tiles[].tileKey tile_road Tile", "");
+    assert_eq!(load("Torappu.Battle.Tile"), [tile]);
+}
+
+#[test]
+fn a_field_of_an_operator_that_nobody_reads_is_reported() {
+    let own = format!("/{MATOIMARU}");
+    for path in [
+        "",
+        "/mainPower",
+        "/phases/2",
+        "/phases/2/attributesKeyFrames/0",
+        "/phases/2/attributesKeyFrames/0/data",
+        "/talents/0",
+        "/talents/0/candidates/0",
+    ] {
+        let mut cut = FIXTURE.clone();
+        set(&mut cut, CHARS, &format!("{own}{path}/_future"), json!(0));
+        let told = told(&cut, &PREFABS, &with_module(1));
+        let [(MissingPart, text)] = &told[..] else {
+            panic!("{path}: {told:#?}");
+        };
+        assert!(text.ends_with("_future: expected known field"), "{text}");
+    }
 }
 
 #[test]

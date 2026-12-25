@@ -842,9 +842,9 @@ fn level_rules(level: &mut Object<'_>) {
 fn read_tile(t: Field<'_>, prefabs: &PrefabData) -> Result<Tile> {
     let mut tile = t.object()?;
     if let Ok(name) = tile.string("tileKey") {
-        let missing = Err(Data("require a tile prefab"));
-        if let Err(rule) = prefabs.tile(name).unwrap_or(missing) {
-            tile.reject(&format!("tileKey {name}"), rule);
+        let missing = Err(vec![(String::new(), Some(Data("require a tile prefab")))]);
+        if let Err(broken) = prefabs.tile(name).unwrap_or(&missing) {
+            tile.broken(&format!("tileKey {name}"), broken);
         }
     }
     tile.neutral(&["blackboard", "effects"], Neutral::Null, Levels);

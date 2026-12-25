@@ -15,6 +15,60 @@ const SKILLS: &str = "excel/skill_table.json";
 const MODULES: &str = "excel/uniequip_table.json";
 const MODULE_LEVELS: &str = "excel/battle_equip_table.json";
 
+/// What a squad member does not bring into a battle (`_ConvertInternal` 2BD83AC), and its two names.
+const CHARACTER_SHOWN: &[&str] = &[
+    "name",
+    "appellation",
+    "description",
+    "sortIndex",
+    "spTargetType",
+    "spTargetId",
+    "canUseGeneralPotentialItem",
+    "canUseActivityPotentialItem",
+    "potentialItemId",
+    "activityPotentialItemId",
+    "classicPotentialItemId",
+    // Those of `mainPower` count.
+    "nationId",
+    "groupId",
+    "teamId",
+    "displayNumber",
+    "displayTokenDict",
+    "tagList",
+    "itemUsage",
+    "itemDesc",
+    "itemObtainApproach",
+    "isNotObtainable",
+    "isSpChar",
+    "allSkillLvlup",
+];
+const MODULE_SHOWN: &[&str] = &[
+    "uniEquipId",
+    "uniEquipName",
+    "uniEquipIcon",
+    "uniEquipDesc",
+    "typeIcon",
+    "typeName1",
+    "typeName2",
+    "equipShiningColor",
+    "showEvolvePhase",
+    "showLevel",
+    "missionList",
+    "unlockFavors",
+    "itemCost",
+    "type",
+    "uniEquipGetTime",
+    "uniEquipShowEnd",
+    "charEquipOrder",
+    "hasUnlockMission",
+    "isSpecialEquip",
+    "charColor",
+    "specialEquipDesc",
+    "specialEquipColor",
+    // Whose it is, if `tmplId` does not say it.
+    "charId",
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnemyLayer {
     /// The enemy database entry of this level.
@@ -357,6 +411,7 @@ pub(super) fn keyframes<'a, T>(
             Ok(n)
         });
         let data = row.get("data").and_then(&read);
+        row.close();
         Ok((level?, data?))
     });
     let frames = every(frames)?;
@@ -390,6 +445,9 @@ fn frame(data: Field<'_>, absent: Attributes) -> Result<Frame> {
         Ok((slot, value.map(|value| fp_value(&value)).transpose()?))
     }));
     let immunities = every(IMMUNITIES.iter().map(|(name, _)| data.bool(name)));
+    // Entity.Init replaces the first (27BCC18), and only an enemy reads the other (2B86924).
+    data.ignore(Unused::Native, &["spRecoveryPerSec", "blockVolume"]);
+    data.close();
     for (slot, value) in values? {
         a[slot] = value.unwrap_or(a[slot]);
     }
@@ -483,7 +541,7 @@ impl MemberTables {
                 .ok_or_else(|| fail("phase", "require an existing evolution phase"))?
                 .object()
         });
-        let mut phase = phase.map(|mut phase| {
+        let phase = phase.map(|mut phase| {
             let level = phase.int("maxLevel").and_then(|max| {
                 let known = (1..=max).contains(&m.level).then_some(());
                 known.ok_or_else(|| fail("level", "require 1 through phase maxLevel"))
@@ -499,7 +557,7 @@ impl MemberTables {
         let module = self.module(log, m, placed, file);
         let bundle = |bundle: Field<'_>, source: &dyn Fn(usize) -> Source| {
             placed?;
-            selected(&mut bundle.object()?, m, source)
+            selected(bundle.object()?, m, source)
         };
         let talents = row.get("talents").and_then(|list| {
             if list.value.is_null() {
@@ -532,11 +590,16 @@ impl MemberTables {
                 tags.extend(tag.map(str::to_owned));
             }
         };
-        add(&mut row);
+        let main = row.get("mainPower").and_then(Field::object);
         let others = row.optional("subPower");
+        let others = others.filter(|others| !others.value.is_null());
         let others = others.and_then(|others| others.indexed().ok());
-        let others = others.into_iter().flatten().flat_map(Field::object);
-        others.for_each(|mut power| add(&mut power));
+        let others = others.into_iter().flatten().map(Field::object);
+        let powers = main.into_iter().map(Ok).chain(others);
+        for mut power in powers.flatten() {
+            add(&mut power);
+            power.close();
+        }
         let (profession, sub_profession) =
             (row.string("profession"), row.string("subProfessionId"));
         let favor = row.get("favorKeyFrames").and_then(|favor| {
@@ -546,11 +609,23 @@ impl MemberTables {
             let read = |data| frame(data, [0.; Panel::LEN]);
             keyframes(&favor, read).map(Some)
         });
-        let own = phase.as_mut().map_err(|e| *e).map(|(phase, _)| {
+        row.leave(&["skills"]); // Read with the skill that the member brings.
+        row.ignore(Unused::Battle, CHARACTER_SHOWN);
+        // The validators and card filters that ask for them (2B4B988, 2B4BA34, 31CFAF4, 31CBDC0).
+        row.ignore(Unused::P6, &["position", "rarity"]);
+        row.close();
+        let own = phase.map(|(mut phase, _)| {
             let range = phase.get("rangeId").and_then(|id| id.nullable_string());
             let frames = phase
                 .get("attributesKeyFrames")
                 .and_then(|frames| keyframes(&frames, |data| frame(data, constructed())));
+            // 2BD9068.
+            let own =
+                |key: Option<&str>| key.is_none_or(|key| key.is_empty() || key == m.character);
+            let rule = Skills("require the prefab with the ID of the character");
+            phase.verify("characterPrefabKey", Field::nullable_string, own, rule);
+            phase.ignore(Unused::Battle, &["evolveCost"]);
+            phase.close();
             (range, frames)
         });
         placed?;
@@ -617,6 +692,8 @@ impl MemberTables {
                 fail("module.id", rule);
             }
         }
+        row.ignore(Unused::Battle, MODULE_SHOWN);
+        row.close();
         // The badge that every operator has is in no level table and gives nothing (2FD8D88).
         let Some(value) = self.module_levels.get(&module.id) else {
             if module.level == 1 {
@@ -625,12 +702,14 @@ impl MemberTables {
             let rule = "require 1 for a module without levels";
             return Err(fail("module.level", rule));
         };
-        let levels = Field {
+        let mut row = Field {
             path: module.id.clone(),
             ..Field::root(log, &self.module_level_file, value)
         }
-        .object()?
-        .get("phases")?;
+        .object()?;
+        let levels = row.get("phases");
+        row.close();
+        let levels = levels?;
         for (phase, row) in levels.indexed()?.enumerate() {
             let mut row = row.object()?;
             if row.int("equipLevel")? == module.level {
@@ -676,7 +755,12 @@ impl MemberTables {
                 slot.get("unlockCond")?
             } else {
                 let last = rank.min(mastery.len()) - 1;
-                mastery.swap_remove(last).object()?.get("unlockCond")?
+                slot.leave(&["unlockCond"]);
+                let mut mastery = mastery.swap_remove(last).object()?;
+                let condition = mastery.get("unlockCond");
+                mastery.ignore(Unused::Battle, &["lvlUpTime", "levelUpCost"]);
+                mastery.close();
+                condition?
             };
             threshold(&condition)
         });
@@ -688,6 +772,8 @@ impl MemberTables {
         let prefab = slot
             .get("overridePrefabKey")
             .and_then(|key| key.nullable_string());
+        slot.ignore(Unused::T11, &["overrideTokenKey"]);
+        slot.close();
         self.skill(log, m, id?, prefab, file).map(Some)
     }
 
@@ -791,7 +877,7 @@ impl ModuleLevel {
                 level.part(part.object()?, m, placed, source)
             }))
         });
-        row.ignore(Unused::Battle, &["tokenAttributeBlackboard"]);
+        row.ignore(Unused::T11, &["tokenAttributeBlackboard"]);
         row.close();
         parts?;
         level.additions = additions?;
@@ -828,9 +914,7 @@ impl ModuleLevel {
         placed?;
         let candidate = |bundle: Field<'_>, of_trait| {
             let place = bundle.clone();
-            let data = selected(&mut bundle.object()?, m, |candidate| {
-                source(of_trait, candidate)
-            })?;
+            let data = selected(bundle.object()?, m, |candidate| source(of_trait, candidate))?;
             let rule = "require a candidate that the member unlocks for a prefab";
             place.require(data.is_some() || !brings, Skills(rule))?;
             Ok(data)
@@ -954,11 +1038,13 @@ fn nonnegative(field: &Field<'_>) -> Result<i64> {
 /// sorts by descending (phase, level, rank) and takes the first unlocked candidate. Its sort is
 /// unstable, so equal conditions have no defined winner.
 fn selected(
-    bundle: &mut Object<'_>,
+    mut bundle: Object<'_>,
     m: &Member,
     source: impl FnOnce(usize) -> Source,
 ) -> Result<Option<CandidateParameters>> {
-    let list = bundle.get("candidates")?;
+    let list = bundle.get("candidates");
+    bundle.close();
+    let list = list?;
     if list.value.is_null() {
         return Ok(None);
     }
@@ -999,6 +1085,7 @@ impl CandidateParameters {
             .get("blackboard")
             .and_then(|board| Blackboard::read(&board));
         row.leave(&["unlockCondition", "requiredPotentialRank"]);
+        row.ignore(Unused::T11, &["tokenKey"]);
         row.ignore(
             Unused::Battle,
             &[
@@ -1006,7 +1093,6 @@ impl CandidateParameters {
                 "description",
                 "overrideDescripton",
                 "isHideTalent",
-                "tokenKey",
                 "additionalDescription",
                 "displayRangeId",
                 "upgradeDescription",
@@ -1122,10 +1208,8 @@ impl<'a> EnemyRow<'a> {
             .and_then(|f| defined(Some(f), fp_value));
         let (talent, skills) = (o.get("talentBlackboard"), o.get("skills"));
         let sp_data = o.get("spData");
-        o.ignore(
-            Unused::Battle,
-            &["name", "description", "numOfExtraDrops", "viewRadius"],
-        );
+        o.ignore(Unused::Battle, &["name", "description", "numOfExtraDrops"]);
+        o.ignore(Unused::T12, &["viewRadius"]);
         o.close_enemy();
         let (attributes, block_volume, immunities) = listed?;
         Ok(Self {

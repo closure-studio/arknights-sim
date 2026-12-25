@@ -8,8 +8,7 @@ use crate::entity::Rules;
 use crate::read::Rule::{Skills, Targets};
 use std::sync::Arc;
 
-/// What BasicSkill must have, whatever the class of the skill. Not listed here and below is what only
-/// the interface, sounds or silence read, and what native reads only under a listed field.
+/// What BasicSkill must have, whatever the class of the skill.
 const BASIC_SKILL: &[(&str, i32)] = &[
     ("_maxTriggerTime", -1),
     ("_limitGlobalTriggerTime", 0),
@@ -22,6 +21,7 @@ const BASIC_SKILL: &[(&str, i32)] = &[
     ("_earlySkillFinishAtAttackFinished", 0),
     ("_stopAffectOnInterrupt", 0),
     ("_playSkillBeginAnim", 0),
+    ("_canSilenced", 0),
 ];
 const BASIC_SKILL_UNSET: &[&str] = &["_extraAbilities", "_availableValidator"];
 const CAST_SKILL: &[(&str, i32)] = &[
@@ -186,9 +186,11 @@ fn cast(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Cas
     let kind = read(f, h, skill);
     let recovers = "_allowSpRecoveryWhenAffecting";
     let recovers = flag(&f.below("BasicSkill."), &skill.data, recovers);
+    let kind = kind?;
+    skill.data.close(&f.below("BasicSkill."));
     Ok(Cast {
         recovers_sp: recovers?,
-        kind: kind?,
+        kind,
     })
 }
 
@@ -299,13 +301,16 @@ fn buff_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Check
     own.check(second.is_none() || lasts, "_waitForCasting", rule);
     no_prefix(own, ability);
     let buff = only_buff(own, ability, |f, d| Ok(buff_data(f, d)?.into()));
+    ability.close(own);
     let mark = second.map(|second| mark(f, h, second)).transpose();
     let buff = buff?;
     let after = after.transpose()?.map(|c| {
         let f = &f.below("BuffAfterAffecting.");
         let flags = &[("_onlyCheckOnStopAffect", 0)];
         c.data.flags(f, Abilities, flags);
-        only_buff(f, &c.data, |f, d| Ok(buff_data(f, d)?.into()))
+        let buff = only_buff(f, &c.data, |f, d| Ok(buff_data(f, d)?.into()));
+        c.data.close(f);
+        buff
     });
     Ok(SkillKind::Buff {
         enters_state,
@@ -331,6 +336,8 @@ fn cast_skill(f: &Faults<'_>, d: &Slot<'_, '_>, aimed: bool) -> Checked<bool> {
         d.flags(f, Skills, &[("_useTriggerInManualMode", 1)]);
     } else {
         d.unset(f, Skills, &["_trigger"]);
+        // Only with a trigger (2A62A7C).
+        d.ignore(Unused::Native, &["_useTriggerInManualMode"]);
     }
     flag(f, d, "_switchToState")
 }
@@ -380,8 +387,16 @@ fn heal_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Check
     let selector = basic
         .selector
         .and_then(|id| h.components.get(h.ids.get(&id)?));
-    let itself = selector.is_some_and(|c| c.name == SELF);
-    own.check(itself, "_selector", Targets("require a SelfSelector"));
+    let itself = selector.filter(|c| c.name == SELF);
+    own.check(
+        itself.is_some(),
+        "_selector",
+        Targets("require a SelfSelector"),
+    );
+    if let Some(selector) = itself {
+        selector.data.close(&f.below("SelfSelector."));
+    }
+    basic.close(own, ability);
     Ok(SkillKind::Attack(AttackSkill {
         basic,
         scale: "heal_scale",
@@ -468,7 +483,9 @@ fn attack(
     no_prefix(f, d);
     let basic = Basic::read(f, h, ability, class, owner);
     let buffs = hit_buffs(f, d);
-    Ok((basic?, buffs?))
+    let basic = basic?;
+    basic.close(f, ability);
+    Ok((basic, buffs?))
 }
 
 /// The `_activeBuffs` of the ability `d`.
@@ -513,6 +530,9 @@ fn attack_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Che
         awakes(below, h, ability.owner);
         no_prefix(below, &ability.data);
         let basic = Basic::read(below, h, ability, class, Owner::Skill);
+        if let Ok(basic) = &basic {
+            basic.close(below, ability);
+        }
         (class, "heal_scale", basic.map(|basic| (basic, Vec::new())))
     };
     // Without a trigger it takes the target of the attack, which a heal cannot.

@@ -188,13 +188,13 @@ impl Animations {
             let text = |name| -> Result<String> {
                 Ok(row.get(name)?.typed("string")?.string()?.to_owned())
             };
+            let (name, looped, speed) = (text("animName"), row.flag("loop"), row.bits("speed"));
             // No ability can name a row whose key is malformed.
             let Ok(key) = text("animKey") else {
                 continue;
             };
             let plays = || -> Result<_> {
-                let name = text("animName")?;
-                let (looped, speed) = (row.flag("loop")?, f32::from_bits(row.bits("speed")?));
+                let (name, looped, speed) = (name?, looped?, f32::from_bits(speed?));
                 let plain = looped == 0 && speed == 1.;
                 // GetAnimName (26B041C).
                 Ok((if name.is_empty() { key.clone() } else { name }, plain))

@@ -1056,6 +1056,52 @@ fn a_range_needs_the_one_geometry_that_the_search_assumes() {
 }
 
 #[test]
+fn a_component_is_refused_by_each_field_that_no_run_executes() {
+    const SHOOT: &str = "Torappu.Battle.Abilities.RangedAttack";
+    const SPINE: &str = "Spine.Unity.SkeletonAnimation";
+    let wrong = unexpected(&[
+        (
+            "a disabled ability",
+            NCBOW,
+            &|r| *field(component(r, SHOOT), "m_Enabled") = json!(0),
+            Some("_attack.m_Enabled"),
+        ),
+        (
+            "a face towards whoever was the target at the start",
+            NCBOW,
+            &|r| {
+                let name = "_checkFaceToFirstCastTargetDownAttack";
+                *field(component(r, SHOOT), name) = json!(1);
+            },
+            Some("_attack._checkFaceToFirstCastTargetDownAttack"),
+        ),
+        // The range would not turn with the operator.
+        (
+            "a body beside the range",
+            RANG,
+            &|r| {
+                let other = transform(r, "Torappu.Battle.ShadowController")[0].clone();
+                *field(mode0(r), "_bodyTransform") = json!([0, other]);
+            },
+            Some("_bodyTransform"),
+        ),
+        // Its own object is the body then, which is above the range (2BD0FEC).
+        (
+            "no other body",
+            RANG,
+            &|r| *field(mode0(r), "_bodyTransform") = json!([0, 0]),
+            None,
+        ),
+    ]);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // It would mirror the mount points.
+    let mirrored = |r: &mut Value| *field(component(r, SPINE), "initialFlipX") = json!(1);
+    let error = refusal(SPOT, NCBOW, mirrored).unwrap();
+    let expected = format!("{NCBOW}.SkeletonAnimation.initialFlipX: require 0");
+    assert!(error.contains(&expected), "{error}");
+}
+
+#[test]
 fn a_trigger_and_an_ability_must_awake_with_the_prefab() {
     const SHOOT: &str = "Torappu.Battle.Abilities.RangedAttack";
     let wrong = unexpected(&[

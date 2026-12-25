@@ -20,8 +20,7 @@ pub(super) const TRAIT: [&str; 2] = [PASSIVE, PARALLEL];
 const VALIDATOR: &str = "Torappu.Battle.TargetValidator";
 const TAG_VALIDATOR: &str = "Torappu.Battle.FilterGroupTagTargetValidator";
 
-/// What a talent must have. Not listed are what only previews read (`_attachInDummy`), what
-/// `modes::Talent` holds, and the lists that native reads only under a flag listed here.
+/// What a talent must have, besides what `modes::Talent` holds.
 const FLAGS: &[(&str, i32)] = &[
     ("_overwriteParentRangeId", 0),
     ("_overrideDefaultRangeId", 0),
@@ -64,19 +63,33 @@ const GLOBAL_AURA_ABILITY: &[(&str, i32)] = &[
     ("_clearBuffsWhenDisappear", 0),
 ];
 
-/// The options of a validator that takes allies on the ground and in the air (2B18F14, 2B25538).
-const ALLIES: &[(&str, i32)] = &[("targetSide", 1), ("targetMotion", 3)];
-/// Those of an attachment, for whom a heal can reach. Without the advanced ones it reads no others
-/// (2B255AC).
+/// The options of a validator that takes allies on the ground and in the air (2B18F14, 2B25538). The third
+/// lets every side pass, with or without the advanced ones (2B251FC).
+const ALLIES: &[(&str, i32)] = &[
+    ("targetSide", 1),
+    ("targetMotion", 3),
+    ("ignoreTargetSide", 0),
+];
+/// Those of an attachment, for whom a heal can reach.
 const HEALED: &[(&str, i32)] = &[("targetCategory", 3), ("enableAdvancedOptions", 0)];
+/// What native then does not read (2B255AC).
+const ADVANCED: &[&str] = &[
+    "checkUnitType",
+    "containSomeAbnormalFlags",
+    "excludeSomeAbnormalFlags",
+    "excludedBuffKeys",
+    "ignoreAllyTargetFree",
+    "ignoreTargetFree",
+    "professionMask",
+    "purposeMask",
+];
 /// Those of an aura, for every operator. Without the advanced ones it would ask for no flag (2B255AC), and
-/// with `ignoreAllyTargetFree` not for that one (2B25728). Not listed are the values that native reads only
-/// under a flag listed here.
+/// with `ignoreAllyTargetFree` not for that one (2B25728).
 const OPERATORS: &[(&str, i32)] = &[
     ("enableAdvancedOptions", 1),
     ("ignoreAllyTargetFree", 0),
+    ("ignoreTargetFree", 0),
     ("targetCategory", 1),
-    ("ignoreTargetSide", 0),
     ("purposeMask", 0),
     ("professionMask", 0),
     ("excludeSomeAbnormalFlags", 0),
@@ -190,7 +203,9 @@ impl TraitPrefab {
             awakes(own, h, ability.owner);
             basic(own, ability);
             no_prefix(own, &ability.data);
-            buffs(f, ability, "_buffs", |f, d| self::passive(f, d, None))
+            let buffs = buffs(f, ability, "_buffs", |f, d| self::passive(f, d, None));
+            ability.data.close(own);
+            buffs
         };
         let (passives, blocking) = (read(passive), toggle.map(read).transpose());
         Ok(Self {
@@ -214,11 +229,11 @@ fn checker(f: &Faults<'_>, h: &Hierarchy<'_>, toggle: &Component<'_>) -> Checked
     let checker = checker.filter(|c| c.name == CHECKER && c.owner == toggle.owner);
     let rule = Skills("require a BlockedToggleChecker beside it");
     let checker = checker.ok_or_else(|| own.reject("_checker", rule))?;
-    // `_useBlockAsMin` only names the bound that an entry `cnt` of the board replaces (309C5C4).
     let f = &f.below("BlockedToggleChecker.");
-    let flags = &[("m_Enabled", 1), ("_blockMinCnt", 1), ("_blockMaxCnt", -1)];
+    let flags = &[("_blockMinCnt", 1), ("_blockMaxCnt", -1)];
     checker.data.flags(f, Skills, flags);
     checker.data.unset(f, Skills, &["_buffsToBlockee"]);
+    checker.data.close(f);
     Ok(checker.id)
 }
 
@@ -309,6 +324,7 @@ impl TalentPrefab {
         }
         awakes(own, h, talent.owner);
         talent.data.flags(own, Skills, FLAGS);
+        talent.data.close(own);
         if ability.name == ACTIVE {
             let mut known = Vec::new();
             ActivePrefab::read(f, h, ability, Some(talent.id), &mut known)?;
@@ -345,14 +361,18 @@ impl TalentPrefab {
                 d.unset(own, Skills, &["_probKey"]);
                 let valid = allies(HEALED, &[]);
                 attached = buffs(f, ability, "_additiveActiveBuffs", untimed);
-                valid?;
+                let valid = valid?;
+                if let Ok(options) = valid.get("_targetOptions") {
+                    options.ignore(Unused::Native, ADVANCED);
+                }
+                valid.close(&f.below("TargetValidator."));
             }
             AURA => {
                 d.flags(own, Skills, AURA_ABILITY);
                 let valid = allies(OPERATORS, &["excludedBuffKeys"]);
                 range(own, h, ability.owner, true);
                 aura = reaching().and_then(|buffs| {
-                    valid?;
+                    valid?.close(&f.below("TargetValidator."));
                     Ok(Some(AuraPrefab { tags: None, buffs }))
                 });
                 field = "_passiveBuffs";
@@ -361,7 +381,11 @@ impl TalentPrefab {
                 d.flags(own, Skills, GLOBAL_AURA_ABILITY);
                 let validator = allies(OPERATORS, &["excludedBuffKeys"]);
                 let f = &f.below("FilterGroupTagTargetValidator.");
-                let tags = validator.and_then(|validator| strings(f, validator, "_tags"));
+                let tags = validator.and_then(|validator| {
+                    let tags = strings(f, validator, "_tags");
+                    validator.close(f);
+                    tags
+                });
                 aura = reaching().and_then(|buffs| {
                     let tags = Some(tags?);
                     Ok(Some(AuraPrefab { tags, buffs }))
@@ -371,6 +395,7 @@ impl TalentPrefab {
             _ => {}
         }
         let passives = buffs(f, ability, field, |f, d| passive(f, d, mode));
+        d.close(own);
         Ok(Self {
             passives: passives?,
             attached: attached?,
