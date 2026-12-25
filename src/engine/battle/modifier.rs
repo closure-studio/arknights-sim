@@ -1,4 +1,4 @@
-use super::{BattleController, Reason};
+use super::{BattleController, Reason, Written};
 use crate::engine::context::{AttackInfo, Layer};
 use crate::engine::modifier::{CancelReason, Modifier, TargetType};
 use crate::engine::{BattleEvent, BuffEvent, Flag, Fp, InstanceId, ObjectPtr, UnitEvent};
@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 /// What a write of the HP (27BD378) leaves out.
 #[derive(Clone, Copy, Default)]
-pub(super) struct HpSwitches {
+pub(crate) struct HpSwitches {
     /// Nothing can keep the unit alive, neither a buff nor a flag.
     pub force: bool,
     /// Its end tells of no killer (27C0110).
@@ -185,9 +185,13 @@ impl BattleController {
         mode.on_entity_apply_modifier(self, id, modifier)
     }
 
-    /// OnTakeDamage 27C4568. It goes on for one that something has cancelled, but not for a target that has
-    /// disappeared (27C461C).
-    fn take_damage(&mut self, id: InstanceId, modifier: &mut Modifier, force: bool) {
+    /// It goes on for one that something has cancelled, but not for a target that has disappeared (27C461C).
+    pub(super) fn common_take_damage(
+        &mut self,
+        id: InstanceId,
+        modifier: &mut Modifier,
+        force: bool,
+    ) {
         if self.unit(id).disappeared {
             modifier.cancel(CancelReason::None);
             return;
@@ -215,8 +219,12 @@ impl BattleController {
         unit.invincible() && (!hurts || hidden())
     }
 
-    /// DoApplyModifier 27C2260. Returns whether it is one for a unit that takes it.
-    fn write_modifier(&mut self, id: InstanceId, modifier: &mut Modifier, force: bool) -> bool {
+    pub(super) fn common_write_modifier(
+        &mut self,
+        id: InstanceId,
+        modifier: &mut Modifier,
+        force: bool,
+    ) -> bool {
         match modifier.target_type() {
             TargetType::Hp => {
                 let zero = Fp::from(0);
@@ -240,7 +248,7 @@ impl BattleController {
                 if modifier.has(Modifier::DAMAGE_IS_UNDEADABLE_THIS_TIME) {
                     hp = hp.max(Fp::from(1));
                 }
-                self.set_hp(id, hp, HpSwitches::default(), |_, _| {});
+                self.set_hp(id, hp, HpSwitches::default(), &mut |_, _| {});
                 // With what a buff that has kept it alive has done since (94-p56c #1597980).
                 let unit = self.unit(id);
                 modifier.real_delta = unit.hp - before + unit.es - es;
@@ -391,16 +399,15 @@ impl BattleController {
         self.emit(event, owner, given);
     }
 
-    /// SetHpInternal 27BD378: nothing for a unit that is not alive, unless `force`. An `hp` that
-    /// leaves nothing is an attempt, of which its buffs hear first. One that is cancelled changes the HP of
+    /// Nothing for a unit that is not alive, unless `force`. An `hp` that leaves nothing is an attempt, of which its buffs hear first. One that is cancelled changes the HP of
     /// that moment by its real delta alone and leaves 1 at least (27BD5E8-610, 27BD974). Then a unit without
     /// HP dies. `written` finds the HP before the write.
-    pub(super) fn set_hp(
+    pub(super) fn common_set_hp(
         &mut self,
         id: InstanceId,
         mut hp: Fp,
         HpSwitches { force, no_source }: HpSwitches,
-        written: impl FnOnce(&mut Self, Fp),
+        written: Written<'_>,
     ) {
         if !force && !self.alive(id) {
             return;
@@ -489,13 +496,13 @@ impl BattleController {
         self.unit_mut(id).recovery.update(dt);
         while self.unit_mut(id).recovery.next() {
             let hp = self.unit(id).hp + Fp::from(1);
-            self.set_hp(id, hp, HpSwitches::default(), |_, _| {});
+            self.set_hp(id, hp, HpSwitches::default(), &mut |_, _| {});
         }
         self.record_recovery(id, before);
     }
 
-    /// SetSpInternal 27BDC7C without its switch: nothing for a unit that is not alive.
-    fn set_sp(&mut self, id: InstanceId, sp: Fp) {
+    /// Without its switch: nothing for a unit that is not alive.
+    pub(super) fn common_set_sp(&mut self, id: InstanceId, sp: Fp) {
         if self.alive(id) {
             self.unit_mut(id).sp.set(sp);
         }

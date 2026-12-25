@@ -105,7 +105,7 @@ impl Listeners {
     }
 
     /// The end of one emission (9A2D8D4-980).
-    fn leave(&mut self) {
+    pub(crate) fn leave(&mut self) {
         self.depth -= 1;
         if self.depth == 0 {
             for (listener, hears) in std::mem::take(&mut self.later) {

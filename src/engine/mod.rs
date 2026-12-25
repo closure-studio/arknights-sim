@@ -22,12 +22,15 @@ pub use crate::entity::{
 };
 pub use crate::math::round4;
 pub(crate) use action::BoardRef;
+#[cfg(test)]
+pub(crate) use battle::talent_tests::edited_neighbours;
 pub use battle::{
     BattleController, BuffError, BuffId, CostLockReason, Game, GameResult, SchedulerCounts,
     UserTime,
 };
 pub(crate) use battle::{
-    By, FIXED_DELTA_TIME_FP, FORCES as PUSH_FORCES, Reason, ZERO_INDEX as PUSH_ZERO_INDEX,
+    By, FIXED_DELTA_TIME_FP, FORCES as PUSH_FORCES, HpSwitches, Reason, UnitClass,
+    ZERO_INDEX as PUSH_ZERO_INDEX,
 };
 pub(crate) use blackboard::{Blackboard, BlackboardValue};
 pub(crate) use buff_event::BuffEvent;

@@ -83,7 +83,7 @@ impl BattleController {
     }
 
     /// BasicSkill.Tick 2A56FA8, which ends the update of an operator, in BORN and in STUN too.
-    pub(super) fn tick_skill(&mut self, id: InstanceId) {
+    pub(crate) fn tick_skill(&mut self, id: InstanceId) {
         if self.character(id).skill.is_none() {
             return;
         }
@@ -216,7 +216,7 @@ impl BattleController {
     }
 
     /// SkillState._DoStartSkill 2B74818, as the operator enters SKILL. A cast that fails ends the state.
-    pub(super) fn start_skill(&mut self, id: InstanceId) {
+    pub(crate) fn start_skill(&mut self, id: InstanceId) {
         if !self.cast_skill(id) {
             self.request_state(id, StateMachine::DEFAULT);
         }
@@ -255,13 +255,13 @@ impl BattleController {
     }
 
     /// BasicSkill.OnOwnerFinish 2A511D4.
-    pub(super) fn finish_skill(&mut self, id: InstanceId) {
+    pub(crate) fn finish_skill(&mut self, id: InstanceId) {
         self.stop_skill(id);
         self.stop_sp(id, false);
     }
 
     /// Ends the cast, if one still runs. The effect goes on (`_stopAffectOnInterrupt` is 0).
-    pub(super) fn stop_skill(&mut self, id: InstanceId) {
+    pub(crate) fn stop_skill(&mut self, id: InstanceId) {
         if let Some(ability) = self.unit(id).strike {
             self.interrupt_cast(id, ability);
         }

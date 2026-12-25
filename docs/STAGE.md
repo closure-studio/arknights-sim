@@ -188,7 +188,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **天赋组件。** 同一次解析按层级顺序读出全部 BasicTalent 子类组件：键（`_overwriteTalentKey`，空则取节点名，`0x2A777EC`）、所在模式（位于某模式节点之下，`0x2BD5C44`；否则为根天赋）和接收其攻击参数的模式。只有 Talent 及其子类提供攻击参数，`_attackBlackboardModeIndex` 为负时不限模式，否则只限该下标和 `_extraAttackBlackboardModeIndices`（`0x2A87044`）。收集顺序按 `GetComponentsInChildren` 推断，被调函数没有符号。
 
-**列名与 JSON 字段。** 下节规则表的「列」沿用 P3 表的列名，也是拒绝路径中的列名。根指记录首个 GameObject 及其 Transform；`Enemy`、`MoveController` 指根上的 `Torappu.Battle.` 同名脚本。
+**列名与 JSON 字段。** 下节规则表的「列」沿用 P3 表的列名，也是拒绝路径中的列名。根指记录首个 GameObject 及其 Transform；`MoveController` 指根上的 `Torappu.Battle.` 同名脚本，`Enemy` 指根上的单位类，见「单位类」。
 
 | 列 | JSON 来源（`src/stage/prefab.rs` 的 `PrefabObject::kind`、`Objects::node`；`src/stage/admission.rs` 的 `root`、`mount`、`signature`） |
 |---|---|
@@ -211,29 +211,39 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 | 规则 | 列 | 通过条件 | 首错 |
 |---:|---|---|---:|
-| 1 | rootScripts | 恰为 `Torappu.Battle.Enemy,Torappu.Battle.MoveController` | 317 |
+| 1 | rootScripts | 恰为一个已登记的敌人类（见「单位类」）和 `Torappu.Battle.MoveController` | 278 |
 | 2 | rootComponents | 恰为 `CircleCollider2D,Rigidbody2D` | 7 |
 | 3 | rootActive | 1 | 7 |
 | 4 | rootRotation | x、y、z 为正零或负零，w 为 `3f800000` | 3 |
 | 5 | rootScale | 三轴均为 `3f800000` | 0 |
-| 6 | delayToBorn | `00000000` | 145 |
+| 6 | delayToBorn | `00000000` | 148 |
 | 7 | onlyDelayToBornOnTileStart | 0 | 0 |
 | 8 | idleWhenBorn | 0 | 4 |
-| 9 | canNotExit | 0 | 40 |
+| 9 | canNotExit | 0 | 42 |
 | 10 | useSpecificReachExitAnim | 0 | 9 |
 | 11 | alwaysCheckCurrentPoint | 0 | 3 |
 | 12 | useSpineLikeHeightUpdate | 0 | 17 |
-| 13 | animator | `SingleSpineAnimator` | 47 |
+| 13 | animator | `SingleSpineAnimator` | 54 |
 | 14 | mount | `Graphic/FaceSwitcher/Spine` | 11 |
 | 15 | holder | `Graphic` | 0 |
 | 16 | belowHolder | FaceSwitcher、Spine 的位置三轴为正零或负零，旋转按值为 (0,0,0,1)，缩放为 `3f800000`。P3 表中脚点就是挂点的 68 行也都不符合规则 14 | 1 |
-| 17 | signature | 常量组合是 `REPLAYED_SIGNATURES` 中的一项 | 219 |
-| 18 | components | 类集合为 `REPLAYED_CLASSES` 的子集 | 1,286 |
+| 17 | signature | 常量组合是 `REPLAYED_SIGNATURES` 中的一项 | 233 |
+| 18 | components | 除单位类外，类集合为 `REPLAYED_CLASSES` 的子集 | 1,293 |
 | 19 | _sideTypeIndex | 初始战斗阵营为敌方（索引 1） | 0 |
 | 20 | _specialBlockCondition、_ignoreBlockMode、_specificBlockMask | 特殊阻挡配置均为默认值：`[0, [], []]`、0、0；类型 0 带残留列表也不通过 | 0 |
-| 21 | m_Simulated、m_UseAutoMass、m_LinearDrag、m_GravityScale、m_Interpolate、m_Constraints、CapsuleCollider2D | 被推动时只按速度移动的刚体，见「推动」。依次为 1、0、`00000000`、`00000000`、0、4（锁定旋转）。动力学刚体恰有一个非触发器碰撞体，即 `CAPSULES` 所列三种尺寸之一的纵向胶囊，所在节点相对根无位移、旋转和缩放；运动学刚体没有 | 0 |
+| 21 | m_Simulated、m_UseAutoMass、m_LinearDrag、m_GravityScale、m_Interpolate、m_Constraints、CapsuleCollider2D | 被推动时只按速度移动的刚体，见「推动」。依次为 1、0、`00000000`、`00000000`、0、4（锁定旋转）。动力学刚体恰有一个非触发器碰撞体，即 `CAPSULES` 所列三种尺寸之一的纵向胶囊，所在节点相对根无位移、旋转和缩放；运动学刚体没有 | 6 |
 
-按 schema 字段名读取 `Torappu.Battle.Enemy._sideTypeIndex`，整数索引 0、1、2 分别表示友方、敌方、中立。缺字段、类型错误或索引越界在导入时报 `Shape`；友方和中立可解析，但不准入。规则 20 的三个字段同样按名读取，缺失或类型错误报 `Shape`；不模拟其阻挡条件。
+**单位类。** 单位根上的脚本按类名选一个实现，登记在 [src/parts/unit/mod.rs](../src/parts/unit/mod.rs) 的 `UNITS`；没有登记的类按规则 1 和 18 拒绝，规则 18 报出类名。公共流程的每一步在 [class.rs](../src/engine/battle/class.rs) 的 `UnitClass` 中有一行：原版的函数、方法名和公共做法。类可以换掉一步，也可以在公共做法前后加自己的；没有写的步骤用它所继承的类的，最后是公共做法。引擎只从这一个入口调用这些步骤。现在登记了三个类：
+
+| 类 | 内容 |
+|---|---|
+| `Torappu.Battle.Character` | 干员：状态、更新、离场、护盾上限、图形的正反面 |
+| `Torappu.Battle.Enemy` | 敌人：状态、更新、离场、等级带来的元素上限、身体朝向 |
+| `Torappu.Battle.PropLikeEnemy` | 继承敌人，只换“写入修正”（2BB6AF8）：受到的伤害不论大小都扣 1 点生命，实际变化记 −1；治疗不起作用。`_acceptSpecificDamageType` 为真时只认 `_acceptDamageType` 和真实伤害，别的修正（治疗也算）写入失败；`_hasSp` 为假时技力修正写入失败；`_onlyAffectSpecificModeIndex` 为真时只在 `_specificModeIndex` 模式下如此，别的模式同普通敌人。`_basicEffects` 只是特效 |
+
+39 个 `PropLikeEnemy` 预制体现在都因别的规则被拒绝，没有一个准入。
+
+按 schema 字段名读取敌人类的 `_sideTypeIndex`，整数索引 0、1、2 分别表示友方、敌方、中立。缺字段、类型错误或索引越界在导入时报 `Shape`；友方和中立可解析，但不准入。规则 20 的三个字段同样按名读取，缺失或类型错误报 `Shape`；不模拟其阻挡条件。
 
 缺记录报 `Refused`，文件为 `<dir>/manifest.json`，路径 `enemy <prefabKey>`，规则为 `SPAWN requires an enemy prefab`。其余拒绝报 `Failure::Admission { file, path, rule, text }`：文件为 `<dir>/enemy/<prefabKey>.json`，`rule` 是上表的规则号，`text` 取自 `stage::ADMISSION_RULES`；规则 1–16 在路径后追加列名，17 追加 `signature`，18 按 ASCII 次序对每个未见的类各报一条，追加 `components <类>`，19 追加 `_sideTypeIndex`，20、21 追加上表所列字段中首个不符的字段名（`src/stage/admission.rs` 的 `ADMISSION_RULES`；`src/stage/prefab.rs` 的 `PrefabData::enemy`）。
 

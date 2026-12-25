@@ -36,6 +36,7 @@ mod buff_tests;
 mod buff_time_tests;
 #[cfg(test)]
 mod cast_tests;
+mod class;
 mod element;
 #[cfg(test)]
 mod element_tests;
@@ -82,7 +83,7 @@ mod state;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]
-mod talent_tests;
+pub(super) mod talent_tests;
 #[cfg(test)]
 mod target_tests;
 #[cfg(test)]
@@ -91,7 +92,9 @@ mod trait_tests;
 mod turn_tests;
 pub use buff::{BuffError, BuffId};
 pub(crate) use buff_service::By;
+pub(crate) use class::{UnitClass, Written};
 pub(crate) use lifecycle::Reason;
+pub(crate) use modifier::HpSwitches;
 pub(crate) use push::{FORCES, ZERO_INDEX};
 
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.
@@ -131,7 +134,7 @@ pub struct SchedulerCounts {
 
 #[derive(Clone)]
 pub struct Game {
-    run: Arc<Run>,
+    pub(crate) run: Arc<Run>,
     player: player::Player,
     /// BattleCostManager.m_costLockReason, one for all players.
     cost_lock: i32,
@@ -248,7 +251,7 @@ impl BattleController {
         self.records.as_deref()
     }
 
-    pub(super) fn record(&mut self, event: Event) {
+    pub(crate) fn record(&mut self, event: Event) {
         if let Some(records) = &mut self.records {
             records.push(Record {
                 frame: self.fixed_frame_cnt,
@@ -300,13 +303,13 @@ impl BattleController {
         Some((self.game.as_ref()?.stage(), &mut self.object_manager))
     }
 
-    pub(super) fn pool_enemy(&mut self, template: usize, hp: Fp) -> SchedulerCounts {
+    pub(crate) fn pool_enemy(&mut self, template: usize, hp: Fp) -> SchedulerCounts {
         let game = self.running_game();
         game.pooled[template].push(hp);
         game.counts()
     }
 
-    fn running_game(&mut self) -> &mut Game {
+    pub(crate) fn running_game(&mut self) -> &mut Game {
         self.game
             .as_mut()
             .expect("game routines run only after start_game")

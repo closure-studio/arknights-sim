@@ -1,7 +1,9 @@
 use super::prefab::{Component, Enemy, Hierarchy, Kind, Node, Prefab, Rigidbody};
 use crate::entity::{BattleSide, Capsule};
+use crate::parts::unit::UNITS;
 use crate::read::Rule::{self, Levels};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 // Signed zeros distinguish signatures, unlike the identity checks on transforms.
 // steering, force, holder x/y, height, body type; shared fields are checked alongside.
@@ -60,7 +62,7 @@ const WITNESSED_TILES: [&str; 9] = [
 
 /// Enemy admission rules in check order. A rejection names one by its 1-based id.
 pub const ADMISSION_RULES: [&str; 21] = [
-    "require Enemy and MoveController only",
+    "require a registered class of enemies and MoveController only",
     "require CircleCollider2D and Rigidbody2D only",
     "root must be active",
     "rotation must be (0,0,0,1)",
@@ -148,26 +150,31 @@ fn root<'a>(h: &'a Hierarchy<'_>) -> (Option<Scripts<'a>>, Option<Physics<'a>>) 
         .partition(|c| c.mono);
     scripts.sort_unstable_by_key(|c| c.name);
     let scripts = match scripts.as_slice() {
-        [
-            Component {
-                kind: Kind::Enemy(unit),
-                ..
-            },
-            Component {
-                kind:
-                    Kind::MoveController {
-                        steering,
-                        force,
-                        width,
-                    },
-                ..
-            },
-        ] => Some(Scripts {
-            unit,
-            steering: *steering,
-            force: *force,
-            width: *width,
-        }),
+        // By name, one class of enemies comes before it and another after it.
+        [a, b] => match (&a.kind, &b.kind) {
+            (
+                Kind::Enemy(unit),
+                &Kind::MoveController {
+                    steering,
+                    force,
+                    width,
+                },
+            )
+            | (
+                &Kind::MoveController {
+                    steering,
+                    force,
+                    width,
+                },
+                Kind::Enemy(unit),
+            ) => Some(Scripts {
+                unit,
+                steering,
+                force,
+                width,
+            }),
+            _ => None,
+        },
         _ => None,
     };
     native.sort_unstable_by_key(|c| c.name);
@@ -326,6 +333,7 @@ pub(super) fn enemy(h: &Hierarchy<'_>) -> Result<Prefab, Vec<Rejection>> {
         found.check(signature(r, p, holder.position), "signature", 17);
         let [x, y, _] = holder.position.map(f32::from_bits);
         Prefab {
+            class: Arc::clone(&r.unit.class),
             side: r.unit.side,
             volume: r.unit.block,
             steering_factor: f32::from_bits(r.steering),
@@ -340,7 +348,8 @@ pub(super) fn enemy(h: &Hierarchy<'_>) -> Result<Prefab, Vec<Rejection>> {
     });
     let classes: BTreeSet<_> = h.components.values().map(|c| c.name).collect();
     for class in classes {
-        let known = REPLAYED_CLASSES.contains(&class);
+        // That of the unit is what rule 1 asks for.
+        let known = REPLAYED_CLASSES.contains(&class) || UNITS.iter().any(|unit| unit.0 == class);
         found.check(known, &format!("components {class}"), 18);
     }
     if let Some(Scripts { unit, .. }) = scripts {

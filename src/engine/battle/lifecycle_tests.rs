@@ -189,7 +189,7 @@ fn the_questions_whether_a_unit_lives_differ() {
     };
     let written = |raw| {
         let (mut b, id, _) = neighbours();
-        b.set_hp(id, Fp::from_raw(raw), HpSwitches::default(), |_, _| {});
+        b.set_hp(id, Fp::from_raw(raw), HpSwitches::default(), &mut |_, _| {});
         (asked(&b, id), b, id)
     };
     assert_eq!(written(42_951).0, [1, 1, 1, 1, 1]);

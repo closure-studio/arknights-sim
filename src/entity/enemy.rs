@@ -57,6 +57,8 @@ pub struct Enemy {
     pub(crate) slide: Option<(TweenId, Vec2)>,
     /// See `EnemySpec::die`.
     pub(crate) die: Option<f32>,
+    /// Consts.ENEMY_EXTRA_EP by its level, which its attribute does not have (2B7AADC).
+    pub(crate) extra_ep: Fp,
     /// See `Prefab::capsule`.
     capsule: Option<Capsule>,
     /// See `Prefab::sideways`.
@@ -104,6 +106,7 @@ impl Enemy {
             tags: data.tags.clone(),
             slide: None,
             die: run.enemies[template].die,
+            extra_ep: Fp::from(data.extra_ep),
             capsule: prefab.capsule,
             sideways: prefab.sideways,
             prefab_key: key.clone(),
@@ -125,7 +128,6 @@ impl Enemy {
         };
         enemy.unit.attributes.flags = Flags::new(&data.immunities);
         enemy.unit.fixed = prefab.fixed;
-        enemy.unit.extend_ep(data.extra_ep);
         enemy
     }
 

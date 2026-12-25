@@ -399,7 +399,9 @@ fn the_elements_recover_and_keep_their_share() {
     for (extra, attribute, expected) in [(0, -600., 200), (1000, -500., 750)] {
         let (mut b, _, _) = neighbours();
         let id = b.enemies().next().unwrap().0;
-        b.unit_mut(id).extend_ep(extra);
+        b.enemy_mut(id).extra_ep = Fp::from(extra);
+        let most = b.max_ep(id);
+        b.unit_mut(id).ep.fill(most);
         assert_eq!(b.unit(id).ep.left(Element::Fire), Fp::from(1000 + extra));
         b.unit_mut(id).ep.set(Element::Water, Fp::from(500));
         let less = [(Attribute::MaxEp, Operation::Addition, attribute)];
@@ -477,7 +479,7 @@ fn a_node_sets_how_much_shield_an_operator_can_have() {
     let (mut b, id, _) = shielded(100, 40);
     let enemy = b.enemies().next().unwrap().0;
     assert!(!run(&mut b, enemy, 0, &[node("")]));
-    let max = |b: &BattleController| b.unit(id).max_es();
+    let max = |b: &BattleController| b.max_es(id);
     assert_eq!(max(&b), Fp::from(100));
     assert!(run(&mut b, id, 0, &[node("").with("max_es_ratio", 0.5)]));
     assert_eq!(max(&b), Fp::from(50));

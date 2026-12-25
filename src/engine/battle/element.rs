@@ -28,8 +28,9 @@ impl BattleController {
         if !self.alive(id) {
             return;
         }
+        let most = self.max_es(id);
         let unit = self.unit_mut(id);
-        unit.es = es.min(unit.max_es()).max(Fp::from(0));
+        unit.es = es.min(most).max(Fp::from(0));
         if unit.es.above(Fp::from(0)) {
             self.raise(BuffEvent::EsOverZero, id, Layer::default());
         }
@@ -80,8 +81,8 @@ impl BattleController {
         if ep.at_most(zero) {
             self.raise(BuffEvent::BeforeTrySetEpZero, id, Layer::default());
         }
+        let ep = ep.min(self.max_ep(id)).max(zero);
         let unit = self.unit_mut(id);
-        let ep = ep.min(unit.max_ep()).max(zero);
         unit.ep.set(element, ep);
         if ep.at_most(zero) {
             unit.ep.set(element, zero);
@@ -178,17 +179,16 @@ impl BattleController {
 
     /// 27C6F9C-704C, and _RefreshEpRecoverAfterCooldownReduced 27C725C.
     fn refresh_recovery(&mut self, id: InstanceId) {
-        let unit = self.unit(id);
-        let ep = &unit.ep;
+        let ep = &self.unit(id).ep;
         if ep.elapsed < ep.total {
-            self.set_all_ep(id, unit.max_ep() * (ep.elapsed / ep.total));
+            self.set_all_ep(id, self.max_ep(id) * (ep.elapsed / ep.total));
         } else {
             self.end_recovery(id);
         }
     }
 
     fn end_recovery(&mut self, id: InstanceId) {
-        self.set_all_ep(id, self.unit(id).max_ep());
+        self.set_all_ep(id, self.max_ep(id));
         self.stop_recovery(id);
     }
 

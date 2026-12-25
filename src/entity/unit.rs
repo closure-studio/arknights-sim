@@ -1,3 +1,4 @@
+use super::AbilityBuff;
 use super::ability::{
     Ability, AbilityData, AbilityGroup, AbilityId, Attack, DamageType, Grouping, Mode, Playing,
     Replacement, Selector, Trigger, TriggerId,
@@ -15,7 +16,8 @@ use super::sp::Sp;
 use crate::engine::context::AttackInfo;
 use crate::engine::{
     BattleEvent, BuffId, EventPool, Fp, FrameTicker, InstanceId, Listener, ObjectPtr,
-    PeriodicTicker, PlayerSide, PrecisePeriodicTimer, Reason, TweenId, UnitEvent, UnitTweens,
+    PeriodicTicker, PlayerSide, PrecisePeriodicTimer, Reason, TweenId, UnitClass, UnitEvent,
+    UnitTweens,
 };
 use crate::math::{EPS, Vec2, norm};
 use crate::read::LoadError;
@@ -90,6 +92,7 @@ impl BattleSide {
 
 #[derive(Clone)]
 pub(crate) struct Unit {
+    pub class: Arc<dyn UnitClass>,
     pub attributes: Attributes,
     /// Entity.inited: Entity.Init has written its HP.
     pub inited: bool,
@@ -104,8 +107,6 @@ pub(crate) struct Unit {
     pub minus_hp: Fp,
     pub max_minus_hp_ratio: Fp,
     pub ep: Elements,
-    /// Consts.ENEMY_EXTRA_EP by the level of the enemy, which its attribute does not have (2B7AADC).
-    extra_ep: Fp,
     pub sp: Sp,
     pub player_side: PlayerSide,
     pub side: BattleSide,
@@ -125,6 +126,8 @@ pub(crate) struct Unit {
     pub strike: Option<AbilityId>,
     /// As [`Combat::commons`].
     pub commons: Vec<AbilityId>,
+    /// What the others of its common abilities put on it at its birth.
+    pub passives: Vec<AbilityBuff>,
     pub buffs: Buffs,
     /// Entity.m_eventPool.
     pub events: EventPool<UnitEvent>,
@@ -172,22 +175,9 @@ impl Unit {
     pub fn atk(&self) -> Fp {
         self.get(Attribute::Atk)
     }
-    /// Character.maxEs 2B5AC84. Any other unit has no ratio, and none (27B3C58).
-    pub fn max_es(&self) -> Fp {
-        self.max_hp() * self.max_es_ratio.max(Fp::from(0))
-    }
     /// Entity.maxMinusHp 27B35BC.
     pub fn max_minus_hp(&self) -> Fp {
         self.max_hp() * self.max_minus_hp_ratio
-    }
-    /// Entity.maxEp 27B39F4, Enemy 2B7A9E4: the most that there can be of each element.
-    pub fn max_ep(&self) -> Fp {
-        self.get(Attribute::MaxEp) + self.extra_ep
-    }
-    /// Gives an enemy the `extra` of its level as it is made.
-    pub fn extend_ep(&mut self, extra: i32) {
-        self.extra_ep = Fp::from(extra);
-        self.ep.fill(self.max_ep());
     }
     /// CalculateElementDamage 2735870: what is left of a damage to an element.
     pub fn resisted_element(&self, damage: Fp) -> Fp {
@@ -374,6 +364,7 @@ impl Unit {
         })
     }
     pub fn new(
+        class: Arc<dyn UnitClass>,
         panel: Panel,
         player_side: PlayerSide,
         side: BattleSide,
@@ -406,6 +397,7 @@ impl Unit {
         let get = |own| panel.get(own);
         let attack_time = attack_time(get);
         Self {
+            class,
             inited: false,
             hp: Fp::from(0),
             recovery: PrecisePeriodicTimer::new(hp_period(get)),
@@ -414,7 +406,6 @@ impl Unit {
             minus_hp: Fp::from(0),
             max_minus_hp_ratio: Fp::from(0),
             ep: Elements::new(get(Attribute::MaxEp), ep_period(get)),
-            extra_ep: Fp::from(0),
             sp: Sp::new(None, sp_period(get)),
             player_side,
             side,
@@ -428,6 +419,7 @@ impl Unit {
             replacement: None,
             strike,
             commons,
+            passives: Vec::new(),
             buffs: Buffs::default(),
             events: EventPool::default(),
             playing: None,
@@ -784,7 +776,8 @@ mod tests {
         for &(attribute, value) in own {
             panel.set(attribute, Fp::from(value));
         }
-        Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None)
+        let class = Arc::new(crate::parts::unit::enemy::EnemyClass);
+        Unit::new(class, panel, PlayerSide::Default, BattleSide::Enemy, None)
     }
     /// What an attack of `atk` comes to, times 42949672 for the types with a percentage.
     #[test]

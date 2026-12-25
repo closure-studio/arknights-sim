@@ -1,9 +1,8 @@
 use super::{BattleController, Game, GameResult, PlayerSide, SchedulerCounts};
 use crate::engine::{
-    BattleEvent, Enemy, EnemyState, InstanceId, Listener, Routine, Step, wait_for_fixed_seconds,
+    BattleEvent, Enemy, InstanceId, Listener, Routine, Step, wait_for_fixed_seconds,
     wait_while_fixed,
 };
-use crate::entity::StateMachine;
 use crate::sort::legacy_sort;
 use crate::stage::Stage;
 use crate::stage::level::{ActionKind, Fragment};
@@ -305,8 +304,9 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
     battle.running_game().scheduler.spawned_enemies_cnt += 1;
     let id = battle.allocate(PlayerSide::Default, None);
     let spec = &battle.running_game().run.enemies[template];
-    let (panel, side, combat) = (spec.panel, spec.side, spec.combat.clone());
-    let mut unit = battle.new_unit(id, panel, side, combat);
+    let (class, combat) = (Arc::clone(&spec.class), spec.combat.clone());
+    let (panel, side) = (spec.panel, spec.side);
+    let mut unit = battle.new_unit(id, class, panel, side, combat);
     let game = battle.running_game();
     // SB11: the scheduler runs before the pool, so this frame's recycles are not available yet.
     let pooled = game.pooled[template].pop();
@@ -322,19 +322,12 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
     let ((x, y), foot) = (enemy.map_position(), enemy.foot_offset());
     let prefab_key = battle.trace().map(|_| enemy.prefab_key().to_owned());
     battle.place_enemy(id, enemy);
-    battle.finish_init(id, None);
+    battle.init(id, false, None);
     battle.record(Event::Foot {
         uid: battle.instance_uid(id),
         offset: (foot.0.to_bits(), foot.1.to_bits()),
     });
-    battle.born(id, |battle, id| {
-        battle.unit_mut(id).machine = StateMachine::new(EnemyState::Born as i32);
-        battle.raise_born(id, &[]);
-        // InitFaceTo 2B87800.
-        let (stage, enemy) = battle.stage_and_enemy(id);
-        let to = enemy.next_direction(stage);
-        battle.face_to(id, to, true, false);
-    });
+    battle.born(id, BattleController::bear_unit);
     let scheduler = &mut battle.running_game().scheduler;
     scheduler.wave_enemies.push(id);
     scheduler.final_enemies.push(id);

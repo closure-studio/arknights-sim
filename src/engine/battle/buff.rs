@@ -3,7 +3,8 @@ use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
 use crate::engine::{BattleEvent, Buff, Flag, Fp, InstanceId, Listener, ObjectPtr, UnitEvent};
 use crate::entity::{
-    AbilityBuff, BuffState, BuffTemplate, Buffs, FLAGS, Given, Joined, Limits, Reach, Unit,
+    AbilityBuff, BuffState, BuffTemplate, Buffs, FLAGS, Given, Joined, Limits, Reach, StateMachine,
+    Unit,
 };
 use crate::stage::{Among, Aura, Run};
 use crate::trace::{Event, token};
@@ -143,7 +144,7 @@ impl BattleController {
     /// (2B694A0-C4). Each puts its buffs on it with the operator as the source, and a global aura then
     /// reaches those that are on the field already (GlobalAuraAbility.DoAttach 307D898-8F8). `granted`
     /// has what goes with the mode or the aura.
-    pub(super) fn attach_talents(&mut self, id: InstanceId, dummy: bool) {
+    pub(crate) fn attach_talents(&mut self, id: InstanceId, dummy: bool) {
         let run = Arc::clone(&self.running_game().run);
         let talents = &run.squad[self.character(id).card].talents;
         for (index, talent) in talents.iter().enumerate() {
@@ -175,7 +176,7 @@ impl BattleController {
     /// GlobalAuraAbility.DoAttach 307D964-DACC: each global aura of the operator `id` listens until it
     /// leaves (307DE98-E010), its own birth included. None asks again later: `_forceTick` is off, and the
     /// ticker runs only online (3080350).
-    pub(super) fn listen_auras(&mut self, id: InstanceId) {
+    pub(crate) fn listen_auras(&mut self, id: InstanceId) {
         let run = Arc::clone(&self.running_game().run);
         let talents = run.squad[self.character(id).card].talents.iter();
         for (index, _) in talents
@@ -218,14 +219,15 @@ impl BattleController {
         }
     }
 
-    /// Unit.OnBorn 2BCF9F0: Entity.OnBorn (27BFE2C-48), the `commons` that its common abilities give
-    /// (2BCFA84), then BattleController.OnUnitBorn 26E6870 and the buffs again (2BCFAC4).
-    pub(super) fn raise_born(&mut self, id: InstanceId, commons: &[AbilityBuff]) {
+    /// Its state machine starts, then Entity.OnBorn (27BFE2C-48), what its common abilities give (2BCFA84),
+    /// BattleController.OnUnitBorn 26E6870 and the buffs again (2BCFAC4).
+    pub(crate) fn common_born(&mut self, id: InstanceId) {
+        self.unit_mut(id).machine = StateMachine::new(self.first_state(id));
         self.emit(UnitEvent::Born, id, Layer::default());
         self.raise(BuffEvent::OwnerBorn, id, Layer::default());
         self.register_unit(id);
-        for passive in commons {
-            self.new_buff(id, Some(id), passive);
+        for passive in std::mem::take(&mut self.unit_mut(id).passives) {
+            self.new_buff(id, Some(id), &passive);
         }
         self.emit(BattleEvent::UnitBorn, id, Layer::default());
         self.emit(BattleEvent::UnitPostBorn, id, Layer::default());
@@ -291,7 +293,7 @@ impl BattleController {
 
     /// The ToggleablePassiveBuffAbility of a trait: BlockedToggleChecker.OnTick 309C694 asks only here,
     /// after the SP of the update (100-p57-c #30513-30514), and only a change does anything (30A6100).
-    pub(super) fn toggle(&mut self, id: InstanceId) {
+    pub(crate) fn toggle(&mut self, id: InstanceId) {
         let run = Arc::clone(&self.running_game().run);
         let operator = self.character_mut(id);
         let buffs = &run.squad[operator.card].blocking;
@@ -842,7 +844,7 @@ impl BattleController {
     /// switches back, which puts the talents of the default mode on the unit until it is through. The
     /// abilities leave last, those of the operator before those of its mode (94-p56c #1442027-38), and
     /// the auras with them. Then the battle hears of it (26E6AAC).
-    pub(super) fn leave(&mut self, id: InstanceId, reason: Reason) {
+    pub(crate) fn leave(&mut self, id: InstanceId, reason: Reason) {
         // Whoever is on top (27C0220), whatever the modifier says.
         let killer = self.context.0.top.source;
         let killer = killer.and_then(|killer| killer.lock(self));

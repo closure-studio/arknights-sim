@@ -5,8 +5,7 @@ use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
 use crate::engine::{BuffId, Fp, InstanceId, UnitEvent};
 use crate::entity::{
-    Attribute, AttributeModifier, Attributes, Buffs, Character, Flag, Masks, Provider, Range,
-    flags_in,
+    Attribute, AttributeModifier, Attributes, Buffs, Flag, Masks, Provider, Range, flags_in,
 };
 
 impl BattleController {
@@ -49,7 +48,7 @@ impl BattleController {
     }
 
     /// The modifier `by`, which only gives these `flags`, comes or goes.
-    pub(super) fn give_flags(&mut self, id: InstanceId, by: Provider, flags: &[Flag], on: bool) {
+    pub(crate) fn give_flags(&mut self, id: InstanceId, by: Provider, flags: &[Flag], on: bool) {
         let own = &mut self.unit_mut(id).attributes.flags;
         if own.holds(by) == on {
             return;
@@ -103,15 +102,18 @@ impl BattleController {
         self.attribute_changed(id, attribute, by);
     }
 
-    /// Entity.OnAttributeDirty 27C383C and what overrides it, though `attribute` can still have the same
-    /// value.
-    fn attribute_changed(&mut self, id: InstanceId, attribute: Attribute, by: Option<BuffId>) {
+    pub(crate) fn common_attribute_changed(
+        &mut self,
+        id: InstanceId,
+        attribute: Attribute,
+        by: Option<BuffId>,
+    ) {
         match attribute {
             Attribute::MaxHp => {
                 let hp = self.unit(id).rescaled_hp();
                 // The row of a buff that has just come follows that of the HP, but comes before a death, as
                 // the row of its end needs it.
-                self.set_hp(id, hp, HpSwitches::default(), |battle, before| {
+                self.set_hp(id, hp, HpSwitches::default(), &mut |battle, before| {
                     battle.record_recovery(id, before);
                     if battle.unit(id).hp == Fp::from(0) {
                         by.into_iter().for_each(|by| battle.show_buff(by));
@@ -120,27 +122,9 @@ impl BattleController {
             }
             Attribute::MaxEp => {
                 // The old one is without what the level of an enemy adds (27C3978).
-                let unit = self.unit_mut(id);
-                let old = unit.attributes.cached(attribute);
-                unit.ep.rescale(old, unit.max_ep());
-            }
-            // Whatever the new level is (2B6A628, 2B6A6BC).
-            Attribute::TauntLevel if !self.is_enemy(id) => {
-                let count = self.build_count;
-                let character = self.character_mut(id);
-                character.built_hatred = Character::built_hatred(count, character.built_at);
-            }
-            Attribute::BlockCnt => {
-                let enemy = self.is_enemy(id);
-                if !enemy {
-                    self.release_excess(id);
-                }
-                // 2B6A6F4, 2B88770.
-                self.raise(BuffEvent::BlockCntChange, id, Layer::default());
-                // 2B887A0-C4.
-                if enemy && self.unit(id).int(Attribute::BlockCnt) == 0 {
-                    self.release(id);
-                }
+                let old = self.unit(id).attributes.cached(attribute);
+                let new = self.max_ep(id);
+                self.unit_mut(id).ep.rescale(old, new);
             }
             Attribute::SpRecovery | Attribute::SpRecoverRatio => {
                 // What is due at the old rate comes first (27C66E0).

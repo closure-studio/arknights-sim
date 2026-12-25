@@ -30,7 +30,7 @@ impl BattleController {
         let rules = &selector.rules;
         let most = match rules.limit {
             Limit::Most(most) => most,
-            Limit::Blocks => self.unit(id).int(Attribute::BlockCnt).max(1) as usize,
+            Limit::Blocks => self.block_cnt(id).max(1) as usize,
         };
         // Native takes blocked enemies without re-checking side or range (2AC5EC0, 2B2608C), but
         // skips an invincible one (2ABDF1C). The rest comes from the range (2AC66A4-6794). An enemy

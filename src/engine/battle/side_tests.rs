@@ -870,7 +870,8 @@ fn battle_side_is_independent_and_never_inherited() {
     // Reusing the recycled object sets both facts anew.
     let panel = battle.unit(respawned).attributes.raw;
     assert_eq!(battle.allocate(PlayerSide::SideA, Some(decoy)), decoy);
-    let unit = battle.new_unit(decoy, panel, BattleSide::Enemy, None);
+    let class = battle.unit(respawned).class.clone();
+    let unit = battle.new_unit(decoy, class, panel, BattleSide::Enemy, None);
     assert_eq!(
         (unit.player_side, unit.side),
         (PlayerSide::SideA, BattleSide::Enemy)

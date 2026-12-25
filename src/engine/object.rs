@@ -2,12 +2,12 @@ use std::num::NonZeroU32;
 mod projectile;
 mod tables;
 
-use super::context::Layer;
-use super::{BattleController, BattleEvent, Enemy, Fp, UnitTweens};
+use super::{BattleController, Enemy, Fp, UnitClass, UnitTweens};
 use crate::entity::{BattleSide, Character, Unit};
 use crate::stage::map::TileMap;
 use crate::stage::{GridPosition, Stage};
 use crate::trace::Event;
+use std::sync::Arc;
 use tables::UnitTables;
 
 /// Stable BObject handle independent of allocation UID, valid only in the issuing controller and its clones.
@@ -192,21 +192,22 @@ impl BattleController {
     pub(super) fn new_unit(
         &self,
         id: InstanceId,
+        class: Arc<dyn UnitClass>,
         panel: super::Panel,
         side: BattleSide,
         combat: Option<crate::entity::Combat>,
     ) -> Unit {
         let player_side = self.object_manager.instances[id.0].player_side();
-        Unit::new(panel, player_side, side, combat)
+        Unit::new(class, panel, player_side, side, combat)
     }
 
-    pub(super) fn enemy_mut(&mut self, id: InstanceId) -> &mut Enemy {
+    pub(crate) fn enemy_mut(&mut self, id: InstanceId) -> &mut Enemy {
         let Payload::Enemy(e) = &mut self.object_manager.instances[id.0].payload else {
             unreachable!("expected enemy")
         };
         e
     }
-    pub(super) fn stage_and_enemy(&mut self, id: InstanceId) -> (&Stage, &mut Enemy) {
+    pub(crate) fn stage_and_enemy(&mut self, id: InstanceId) -> (&Stage, &mut Enemy) {
         let (stage, objects) = self
             .stage_and_objects()
             .expect("enemies exist only in a game");
@@ -215,13 +216,13 @@ impl BattleController {
         };
         (stage, e)
     }
-    pub(super) fn character_mut(&mut self, id: InstanceId) -> &mut Character {
+    pub(crate) fn character_mut(&mut self, id: InstanceId) -> &mut Character {
         let Payload::Character(c) = &mut self.object_manager.instances[id.0].payload else {
             unreachable!("expected character")
         };
         c
     }
-    pub(super) fn unit_mut(&mut self, id: InstanceId) -> &mut Unit {
+    pub(crate) fn unit_mut(&mut self, id: InstanceId) -> &mut Unit {
         self.any_unit_mut(id).expect("expected a unit")
     }
     /// [`Self::unit_mut`], unless `id` has none any more.
@@ -232,7 +233,7 @@ impl BattleController {
             Payload::Plain(_) | Payload::Projectile(_) => None,
         }
     }
-    pub(super) fn character_and_tweens(
+    pub(crate) fn character_and_tweens(
         &mut self,
         id: InstanceId,
     ) -> (&mut Character, UnitTweens<'_>) {
@@ -251,8 +252,7 @@ impl BattleController {
         let table = &mut self.tweens;
         (unit, UnitTweens { table, unit: id })
     }
-    /// Entity.alive 27AEE6C: what blocking (2B80204), effects and damage (27AA010) ask of a target.
-    pub(crate) fn alive(&self, id: InstanceId) -> bool {
+    pub(super) fn common_alive(&self, id: InstanceId) -> bool {
         self.alive_or_reborn(id) && self.unit(id).has_hp()
     }
     /// Entity.aliveOrDying 27AEF74, Character 2B5A4D8. An operator is dying only in the cooperate mode.
@@ -303,16 +303,18 @@ impl BattleController {
             self.character(id).tile
         }
     }
-    /// The end of Entity.Init 27BCA6C (27BD0E8-194), after its talents and before its birth: only now a unit gets
-    /// its HP. The rows of Entity.Init and Entity.OnBorn follow, both with the panel without its buffs
-    /// (Attributes.m_rawData), beside the HP that the unit has with them.
-    pub(super) fn finish_init(&mut self, id: InstanceId, preset: Option<String>) {
+    /// Entity.Init 27BCA6C from 27BD0B8 on, of the unit that has just been placed: only after its talents and
+    /// before its birth it gets its HP (27BD0E8-194). The rows of Entity.Init and Entity.OnBorn follow, both
+    /// with the panel without its buffs (Attributes.m_rawData), beside the HP that the unit has with them.
+    pub(super) fn init(&mut self, id: InstanceId, dummy: bool, preset: Option<String>) {
+        self.init_unit(id, dummy);
         let zero = Fp::from(0);
+        let (hp, ep) = (self.init_hp(id), self.max_ep(id));
         let unit = self.unit_mut(id);
         unit.inited = true;
-        unit.hp = unit.max_hp();
+        unit.hp = hp;
         (unit.es, unit.minus_hp, unit.max_minus_hp_ratio) = (zero, zero, zero);
-        unit.ep.fill(unit.max_ep());
+        unit.ep.fill(ep);
         if self.trace().is_none() {
             return;
         }
@@ -379,26 +381,14 @@ impl BattleController {
         self.recycle_slot(id);
     }
 
-    /// The pool keeps of a unit what neither Reset 27BF880 nor Entity.Init writes before something can read it:
-    /// its HP.
-    pub(super) fn recycle_unit(&mut self, id: InstanceId) {
+    pub(crate) fn common_recycle(&mut self, id: InstanceId) {
         // FaceSwitcher.Reset 26A5BA8.
         let (unit, mut tweens) = self.unit_and_tweens(id);
         unit.stop_turn(&mut tweens);
         // Entity.OnReset 27BF9A4.
         unit.events.reset();
-        let hp = unit.hp;
         self.unregister_unit(id);
-        let uid = self.instance_uid(id);
         self.recycle_slot(id);
-        if !self.is_enemy(id) {
-            self.pool_character(self.character(id).card, hp);
-            self.record(Event::CharRecycle { uid });
-            return;
-        }
-        self.emit(BattleEvent::EnemyRecycled, id, Layer::default());
-        let counts = self.pool_enemy(self.enemy(id).template(), hp);
-        self.record(Event::Recycle { uid, counts });
     }
 
     fn recycle_slot(&mut self, id: InstanceId) {
@@ -425,6 +415,15 @@ impl BattleController {
     /// BObject.borned as set by Born (RVA 0x273BB64).
     pub fn borned(&self, id: InstanceId) -> bool {
         self.object_manager.instances[id.0].borned
+    }
+
+    /// The enemy `id` has entered UNBALANCE, or leaves it.
+    pub(crate) fn register_physics(&mut self, id: InstanceId) {
+        self.object_manager.physic_objects.push(id);
+    }
+    pub(crate) fn unregister_physics(&mut self, id: InstanceId) {
+        let registered = &mut self.object_manager.physic_objects;
+        registered.retain(|&other| other != id);
     }
 
     /// Physics2D.Simulate and OnAfterPhysicSimulate (0x26D9628–0x26D9724).

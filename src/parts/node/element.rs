@@ -225,7 +225,7 @@ impl ActionNode for ApplyElementHeal {
             return false;
         };
         let value = if self.whole {
-            battle.unit(target).max_ep()
+            battle.max_ep(target)
         } else {
             battle.unit(source).atk() * battle.fp(board, "ep_heal_ratio", 1.)
         };

@@ -462,7 +462,7 @@ pub(super) fn neighbours() -> (BattleController, InstanceId, InstanceId) {
     edited_neighbours(|_| {})
 }
 
-pub(super) fn edited_neighbours(
+pub(crate) fn edited_neighbours(
     edit: impl FnOnce(&mut Run),
 ) -> (BattleController, InstanceId, InstanceId) {
     let mut input = input(&[("char_201_moeshd", 330, (3, 5), 3), (RANG, 690, (4, 5), 2)]);

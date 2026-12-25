@@ -31,16 +31,9 @@ pub(super) enum Aim {
 }
 
 impl BattleController {
-    /// Entity.OnTick 27C3530 and what each type adds. The state and the buffs go on without HP: only what
-    /// follows asks whether the unit is alive.
-    pub(in crate::engine) fn tick_unit(&mut self, id: InstanceId, dt: Fp) {
-        let uid = self.instance_uid(id);
-        let enemy = self.is_enemy(id);
-        if enemy {
-            self.tick_enemy_state(id, dt);
-        } else {
-            self.tick_character_state(id, dt);
-        }
+    /// The state and the buffs go on without HP: only what follows asks whether the unit is alive.
+    pub(crate) fn common_tick(&mut self, id: InstanceId, dt: Fp) {
+        self.tick_state(id, dt);
         self.tick_buffs(id, dt);
         // 2759FF0.
         self.finish_buffs(id);
@@ -51,11 +44,6 @@ impl BattleController {
             self.recover_sp(id, dt);
             self.tick_break(id, dt);
             self.tick_abilities(id, dt);
-        }
-        if enemy {
-            self.tick_enemy(id, uid, dt);
-        } else if self.alive(id) {
-            self.tick_character(id);
         }
     }
     /// 27C36AC-3738: the attached abilities and that of the skill count down, once each, as long as the
@@ -80,44 +68,6 @@ impl BattleController {
             }
         }
     }
-    /// Character.OnTick after 2B68C7C.
-    fn tick_character(&mut self, id: InstanceId) {
-        self.toggle(id);
-        // 2B68DA4-CC follow the flags, not the state.
-        if self.unit(id).blocks_none() {
-            self.release_all(id);
-        }
-        if self.character_mut(id).search.due() {
-            self.search(id);
-        }
-        self.tick_skill(id);
-    }
-    /// Enemy.OnTick after 2B8D5D8.
-    fn tick_enemy(&mut self, id: InstanceId, uid: u32, dt: Fp) {
-        if self.alive(id) {
-            if self.unit(id).block_free() {
-                self.release(id);
-            }
-            let (stage, enemy) = self.stage_and_enemy(id);
-            if enemy.tick_cursor(stage, dt) {
-                self.reach_exit(id, true);
-            }
-        } else {
-            let (stage, enemy) = self.stage_and_enemy(id);
-            enemy.tick_after_dead(stage, dt);
-        }
-        let enemy = self.enemy(id);
-        let (position, velocity) = (enemy.map_position(), enemy.velocity());
-        let cursor_index = enemy.cursor_index();
-        self.record(Event::Tick {
-            uid,
-            // FinishMe stops the native state machine, which then reads -1.
-            state: self.unit(id).machine.current(),
-            cursor_index,
-            position: (position.0.to_bits(), position.1.to_bits()),
-            velocity: (velocity.0.to_bits(), velocity.1.to_bits()),
-        });
-    }
     /// The attack, if its ability is ready (AttackWrapper.get_isValid 2B9DF58), with the targets
     /// that its trigger finds. An ability that chooses its own as it is cast (2693EAC) does it with
     /// the same selector, which loading checks, so they are the same.
@@ -129,7 +79,7 @@ impl BattleController {
         Some((ability, targets.unwrap_or_default()))
     }
     /// The search of IDLE or MOVE. What it finds is for the state ATTACK. Returns whether it has found any.
-    pub(super) fn seek(&mut self, id: InstanceId) -> bool {
+    pub(crate) fn seek(&mut self, id: InstanceId) -> bool {
         let found = self.find_attack(id);
         let found = found.filter(|(_, targets)| !targets.is_empty());
         let any = found.is_some();
@@ -141,7 +91,7 @@ impl BattleController {
     }
     /// The next cast of a unit that is in COMBAT, or the first one as an enemy enters it, or of an operator that
     /// is in ATTACK: _NextAttackOrExit 2B73AF0. Any other one does nothing (2B740B8).
-    pub(super) fn act(&mut self, id: InstanceId, first: bool) {
+    pub(crate) fn act(&mut self, id: InstanceId, first: bool) {
         if self.is_enemy(id) {
             let e = self.enemy(id);
             // CombatWrapper picks nothing for one that cannot attack (2B9EE04, 27B167C).
@@ -635,7 +585,7 @@ impl BattleController {
     }
     /// The unit itself ends its running attacks. The ability of its skill ends with the skill, and a
     /// common one goes on (100-p57-k, seq 87650-87794).
-    pub(super) fn interrupt(&mut self, id: InstanceId) {
+    pub(crate) fn interrupt(&mut self, id: InstanceId) {
         for ability in self.unit(id).attacks() {
             self.interrupt_cast(id, ability);
         }

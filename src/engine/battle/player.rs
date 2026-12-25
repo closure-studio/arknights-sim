@@ -1,6 +1,6 @@
 use super::{BattleController, Fp, Game, HALF_FIXED_DELTA_TIME_FP, PlayerSide, Reason};
 use crate::engine::{InstanceId, PeriodicTicker, PrecisePeriodicTimer};
-use crate::entity::{Attribute, BattleSide, Character, Flags, Panel, StateMachine};
+use crate::entity::{Attribute, BattleSide, Character, Flags, Panel};
 use crate::stage::{
     GridPosition, Member, Run,
     squad::{Command, Request},
@@ -139,7 +139,7 @@ impl BattleController {
         }
     }
 
-    pub(in crate::engine) fn pool_character(&mut self, card: usize, hp: Fp) {
+    pub(crate) fn pool_character(&mut self, card: usize, hp: Fp) {
         self.running_game().player.cards[card].pooled.push(hp);
     }
 
@@ -300,18 +300,7 @@ impl BattleController {
         let uid = self.instance_uid(id);
         self.record(Event::Allocate { uid });
         self.init_character(id, i, panel, (tile, direction, ground), false);
-        let starts = run.stage.starts_beside(tile.col);
-        let to = self.character(id).born_facing(starts);
-        self.face_to(id, to, true, false);
-        self.born(id, |battle, id| {
-            battle.unit_mut(id).machine = StateMachine::new(Character::BORN);
-            battle.listen_auras(id);
-            battle.raise_born(id, &op.commons);
-            // Its trait comes last (Character.OnBorn 2B699FC-A3C).
-            for passive in &op.own_trait {
-                battle.new_buff(id, Some(id), passive);
-            }
-        });
+        self.born(id, Self::bear_unit);
         let c = self.character(id);
         self.record(Event::Deploy {
             uid,
@@ -342,10 +331,12 @@ impl BattleController {
         let op = &run.squad[i];
         let card = &mut game.player.cards[i];
         let (again, pooled) = (card.finishes > 0, card.pooled.pop());
-        let mut unit = self.new_unit(id, panel, BattleSide::Ally, Some(op.combat.clone()));
+        let combat = Some(op.combat.clone());
+        let mut unit = self.new_unit(id, Arc::clone(&op.class), panel, BattleSide::Ally, combat);
         unit.hp = pooled.unwrap_or(unit.hp);
         unit.attributes.flags = Flags::new(&op.immunities);
         unit.direction = direction;
+        unit.passives = op.commons.clone();
         unit.time_groups(again);
         if let Some(skill) = &op.skill {
             unit.start_sp(&skill.config);
@@ -369,9 +360,8 @@ impl BattleController {
             skill: op.skill.clone(),
         };
         self.place_character(id, character);
-        self.attach_talents(id, dummy);
         let preset = self.trace().map(|_| op.member.character.clone());
-        self.finish_init(id, preset);
+        self.init(id, dummy, preset);
     }
 
     fn withdraw(&mut self, id: InstanceId) {
@@ -385,7 +375,14 @@ impl BattleController {
         self.finish_me(id, Reason::Withdraw);
     }
 
-    pub(super) fn return_card(&mut self, i: usize) {
+    /// Character.UpdateHatred 2B65E74, as of now.
+    pub(crate) fn update_hatred(&mut self, id: InstanceId) {
+        let count = self.build_count;
+        let character = self.character_mut(id);
+        character.built_hatred = Character::built_hatred(count, character.built_at);
+    }
+
+    pub(crate) fn return_card(&mut self, i: usize) {
         let period = self.running_game().player.cards[i].period;
         self.set_card(i, State::Respawning(period));
         self.running_game().player.cards[i].finishes += 1;

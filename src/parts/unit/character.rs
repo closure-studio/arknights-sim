@@ -1,0 +1,275 @@
+//! Torappu.Battle.Character, the class of an operator.
+use crate::engine::context::Layer;
+use crate::engine::{
+    BattleController, BattleEvent, BuffEvent, BuffId, Fp, InstanceId, Reason, UnitClass, UnitEvent,
+};
+use crate::entity::{Attribute, Character, Flag, Provider, StateMachine};
+use crate::math::Vec2;
+use crate::trace::Event;
+use std::sync::Arc;
+
+#[derive(Debug)]
+pub(crate) struct CharacterClass;
+
+impl CharacterClass {
+    /// The abnormalFlagMask of a state, which is itself a modifier of the unit (2B75784, 2B74FF4).
+    fn flags(state: i32) -> &'static [Flag] {
+        match state {
+            Character::DOZE => &[Flag::BlockFree, Flag::Invincible, Flag::Disarmed],
+            _ => &[Flag::Disarmed],
+        }
+    }
+}
+
+impl UnitClass for CharacterClass {
+    /// 2B5AC84.
+    fn max_es(&self, battle: &BattleController, id: InstanceId) -> Fp {
+        let unit = battle.unit(id);
+        unit.max_hp() * unit.max_es_ratio.max(Fp::from(0))
+    }
+
+    /// 2B5D1D8.
+    fn first_state(&self, _: &BattleController, _: InstanceId) -> i32 {
+        Character::BORN
+    }
+
+    /// The states that each lets in are by number, also those that nothing enters yet.
+    fn lets_out(&self, battle: &BattleController, id: InstanceId, last: i32, next: i32) -> bool {
+        let unit = battle.unit(id);
+        match last {
+            // 2B72A24.
+            Character::DEAD => false,
+            // 2B74DE8.
+            Character::STUN => !unit.stunned() || [6, 10, 11, 13].contains(&next),
+            // 2B75E08.
+            Character::FROZEN => !unit.has(Flag::Frozen) || [5, 6, 10, 11, 13].contains(&next),
+            // 2B75564.
+            Character::DOZE => !unit.has(Flag::Doze) || [6, 10, 11].contains(&next),
+            _ => true,
+        }
+    }
+
+    /// 2B6A588.
+    fn attribute_changed(
+        &self,
+        battle: &mut BattleController,
+        id: InstanceId,
+        attribute: Attribute,
+        by: Option<BuffId>,
+    ) {
+        battle.common_attribute_changed(id, attribute, by);
+        match attribute {
+            // Whatever the new level is (2B6A628, 2B6A6BC).
+            Attribute::TauntLevel => battle.update_hatred(id),
+            Attribute::BlockCnt => {
+                battle.release_excess(id);
+                // 2B6A6F4.
+                battle.raise(BuffEvent::BlockCntChange, id, Layer::default());
+            }
+            _ => {}
+        }
+    }
+
+    /// 2B6926C.
+    fn init_unit(&self, battle: &mut BattleController, id: InstanceId, dummy: bool) {
+        battle.attach_talents(id, dummy);
+    }
+
+    /// 2B697B4.
+    fn bear_unit(&self, battle: &mut BattleController, id: InstanceId) {
+        let run = Arc::clone(&battle.running_game().run);
+        let character = battle.character(id);
+        let op = &run.squad[character.card];
+        let to = character.born_facing(run.stage.starts_beside(character.tile.col));
+        battle.face_to(id, to, true, false);
+        battle.listen_auras(id);
+        battle.common_born(id);
+        // Its trait comes last (2B699FC-A3C).
+        for passive in &op.own_trait {
+            battle.new_buff(id, Some(id), passive);
+        }
+    }
+
+    /// 2B68BAC.
+    fn tick_unit(&self, battle: &mut BattleController, id: InstanceId, dt: Fp) {
+        battle.common_tick(id, dt);
+        // 2B68C7C.
+        if !battle.alive(id) {
+            return;
+        }
+        battle.toggle(id);
+        // 2B68DA4-CC follow the flags, not the state.
+        if battle.unit(id).blocks_none() {
+            battle.release_all(id);
+        }
+        if battle.character_mut(id).search.due() {
+            battle.search(id);
+        }
+        battle.tick_skill(id);
+    }
+
+    fn enter_state(&self, battle: &mut BattleController, id: InstanceId, last: i32) {
+        let state = battle.character(id).state();
+        // What the state plays takes the place of the clip of an attack by one without events, which loading
+        // checks (`FighterData::check_replacements`). ATTACK plays nothing before its cast, and SKILL nothing
+        // at all (2B74160), so there the clip of a cast that plays no end animation goes on.
+        if state != Character::SKILL {
+            battle.unit_mut(id).playing = None;
+        }
+        match state {
+            // 2B70D78.
+            Character::BORN => {
+                let card = battle.character(id).card;
+                let born = battle.running_game().run.squad[card].born;
+                battle.character_mut(id).born_remaining = born;
+            }
+            // 2B712A4.
+            Character::IDLE if battle.character(id).blocked.is_empty() => {
+                // 2B71340, 2B67C44.
+                let to = battle.character(id).deployment();
+                battle.face_to(id, to, false, true);
+            }
+            // 2B733B8.
+            Character::ATTACK => battle.enter_attack(id, last),
+            // 2B74160.
+            Character::SKILL => battle.start_skill(id),
+            // 2B74A40. Only the front has the clip, which loading checks.
+            Character::STUN => battle.show_front(id),
+            // 2B7597C, 2B751EC.
+            Character::FROZEN | Character::DOZE => {
+                battle.give_flags(id, Provider::State, Self::flags(state), true);
+            }
+            // 2B7209C.
+            Character::DEAD => {
+                battle.face_front(id);
+                battle.release_all(id);
+                let uid = battle.instance_uid(id);
+                battle.record(Event::Die { uid });
+            }
+            _ => {}
+        }
+    }
+
+    fn leave_state(&self, battle: &mut BattleController, id: InstanceId, next: i32) {
+        let state = battle.character(id).state();
+        match state {
+            // 2B711B0, whatever comes next, but its buffs do not hear of the end of the unit.
+            Character::BORN => {
+                battle.character_mut(id).located = true;
+                if ![StateMachine::STOPPED, Character::DEAD, 11].contains(&next) {
+                    battle.raise(BuffEvent::OwnerBornExit, id, Layer::default());
+                }
+            }
+            // 2B73C34.
+            Character::ATTACK => battle.interrupt(id),
+            // 2B74540.
+            Character::SKILL => battle.stop_skill(id),
+            // 2B75C8C, 2B7547C.
+            Character::FROZEN | Character::DOZE => {
+                battle.give_flags(id, Provider::State, Self::flags(state), false);
+            }
+            _ => {}
+        }
+    }
+
+    fn tick_state(&self, battle: &mut BattleController, id: InstanceId, dt: Fp) {
+        let c = battle.character_mut(id);
+        let abnormal = c.abnormal_state();
+        let next = abnormal.unwrap_or(StateMachine::DEFAULT);
+        match c.state() {
+            // 2B70F14, _OnLocate 2B71094.
+            Character::BORN => {
+                c.born_remaining = c.born_remaining - dt;
+                if c.born_remaining > Fp::from(0) {
+                    return;
+                }
+                // Character.OnLocate 2B6A19C. The operator is located only as it leaves the state.
+                battle.emit(UnitEvent::Locate, id, Layer::default());
+                battle.raise(BuffEvent::OwnerLocate, id, Layer::default());
+                battle.emit(BattleEvent::CharacterLocate, id, Layer::default());
+                let abnormal = battle.character(id).abnormal_state();
+                battle.request_state(id, abnormal.unwrap_or(StateMachine::DEFAULT));
+            }
+            // 2B713B0, 2B737E8.
+            Character::IDLE | Character::ATTACK if abnormal.is_some() => {
+                battle.request_state(id, next);
+            }
+            Character::IDLE => {
+                battle.seek(id);
+            }
+            Character::ATTACK if !c.unit.can_attack() => {
+                battle.request_state(id, StateMachine::DEFAULT);
+            }
+            Character::ATTACK => battle.act(id, false),
+            // 2B742E8. Any flag that stops it comes with the next update.
+            Character::SKILL if !c.unit.can_use_ability() => {
+                battle.request_state(id, StateMachine::DEFAULT);
+            }
+            // 2B74C04, 2B75B88, 2B75378. What holds the state asks for the same one, which changes nothing.
+            Character::STUN | Character::FROZEN | Character::DOZE => battle.request_state(id, next),
+            // 2B74EB8.
+            Character::DISAPPEAR if !c.unit.disappeared => {
+                battle.request_state(id, StateMachine::DEFAULT);
+            }
+            _ => {}
+        }
+    }
+
+    /// 2B649EC.
+    fn finish_me(&self, battle: &mut BattleController, id: InstanceId, reason: Reason) {
+        // The capture has each request.
+        battle.record(Event::CharFinish {
+            uid: battle.instance_uid(id),
+            reason: reason as i32,
+            hp: battle.unit(id).hp.raw_value(),
+        });
+        if reason.is_death() {
+            // A mode that goes back here drops its cast (275DE8C).
+            if reason.is_hp_zero() {
+                battle.raise(BuffEvent::OwnerDying, id, Layer::default());
+            }
+            battle.request_state(id, Character::DEAD);
+        }
+        battle.common_finish_me(id, reason);
+    }
+
+    /// 2B6A2D0. Its skill leaves before its buffs do (2A511D4).
+    fn on_finish(&self, battle: &mut BattleController, id: InstanceId, reason: Reason) {
+        battle.finish_skill(id);
+        battle.leave(id, reason);
+        battle.release_all(id);
+        if reason.returns_card() {
+            battle.return_card(battle.character(id).card);
+        }
+    }
+
+    /// 2B686B0. The pool keeps what neither Reset 27BF880 nor Entity.Init writes before something can read it:
+    /// the HP.
+    fn recycle_unit(&self, battle: &mut BattleController, id: InstanceId) {
+        let uid = battle.instance_uid(id);
+        battle.common_recycle(id);
+        battle.pool_character(battle.character(id).card, battle.unit(id).hp);
+        battle.record(Event::CharRecycle { uid });
+    }
+
+    /// 2B6A700.
+    fn disappear_changed(&self, battle: &mut BattleController, id: InstanceId, on: bool) {
+        battle.common_disappear_changed(id, on);
+        if on {
+            battle.request_state(id, Character::DISAPPEAR);
+        }
+    }
+
+    /// Its graphic has a front and a back (CharacterAnimator.OnFaceChanged 26A5E8C).
+    fn face_changed(
+        &self,
+        battle: &mut BattleController,
+        id: InstanceId,
+        to: Vec2,
+        forced: bool,
+        idle: bool,
+    ) {
+        let (character, mut tweens) = battle.character_and_tweens(id);
+        character.look(to, forced, idle, &mut tweens);
+    }
+}

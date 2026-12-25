@@ -6,7 +6,7 @@ use crate::engine::context::{AttackInfo, Layer, Snapshot};
 use crate::engine::{BuffEvent, BuffId, InstanceId, Modifier, ObjectPtr};
 
 /// What an event leaves for whoever has raised it.
-pub(in crate::engine) struct Raised {
+pub(crate) struct Raised {
     pub modifier: Modifier,
     pub atk_info: AttackInfo,
     /// The first buff of the walk at whose turn the attempt to leave no HP is cancelled (276BB90-A0).
@@ -18,12 +18,7 @@ impl BattleController {
     /// `given`. Each buff finds the modifier or the attack as the one before has left it, and what its
     /// list returns is dropped (2749CB0). Those that have ended finish after the walk, for most events
     /// also if there was none.
-    pub(in crate::engine) fn raise(
-        &mut self,
-        event: BuffEvent,
-        owner: InstanceId,
-        given: Layer,
-    ) -> Raised {
+    pub(crate) fn raise(&mut self, event: BuffEvent, owner: InstanceId, given: Layer) -> Raised {
         let row = event.row();
         let mut raised = Raised {
             modifier: given.modifier.clone(),

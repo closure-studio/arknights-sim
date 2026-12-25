@@ -2,7 +2,6 @@ use super::BattleController;
 use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
 use crate::engine::{Fp, InstanceId, Tween, UnitEvent};
-use crate::entity::Attribute;
 use crate::math::{Vec2, norm};
 use crate::trace::Event;
 
@@ -71,12 +70,12 @@ impl BattleController {
             .map(|&e| self.enemy(e).volume)
             .sum()
     }
-    pub(super) fn search(&mut self, id: InstanceId) {
+    pub(crate) fn search(&mut self, id: InstanceId) {
         let c = self.character(id);
         let origin = c.tile.center();
         let uid = self.instance_uid(id);
         let mut volume = self.used(id);
-        let free = c.unit.int(Attribute::BlockCnt) - volume;
+        let free = self.block_cnt(id) - volume;
         // Its search period runs on (2BB14B0).
         if !c.unit.blocks_none() && free > 0 {
             let blocks = c.blocks;
@@ -154,7 +153,7 @@ impl BattleController {
         }
         self.enemy_mut(enemy).blocker.take()
     }
-    pub(super) fn release(&mut self, enemy: InstanceId) {
+    pub(crate) fn release(&mut self, enemy: InstanceId) {
         if let Some(id) = self.let_go(enemy) {
             self.character_mut(id).blocked.retain(|&e| e != enemy);
             self.record(Event::Unblock {
@@ -167,8 +166,8 @@ impl BattleController {
     }
     /// BlockManager.UpdateBlockees 2BB24D0, which Character.OnAttributeDirty 2B6A588 calls: the last enemy
     /// goes (2BB10CC) as long as the rest is too much. Nothing searches for others.
-    pub(super) fn release_excess(&mut self, id: InstanceId) {
-        let most = self.unit(id).int(Attribute::BlockCnt);
+    pub(crate) fn release_excess(&mut self, id: InstanceId) {
+        let most = self.block_cnt(id);
         while let Some(&last) = self.character(id).blocked.last() {
             if self.used(id) <= most {
                 break;
@@ -184,7 +183,7 @@ impl BattleController {
             self.raise(BuffEvent::OwnerBlockeeChanged, id, Layer::default());
         }
     }
-    pub(super) fn release_all(&mut self, id: InstanceId) {
+    pub(crate) fn release_all(&mut self, id: InstanceId) {
         let blocked = std::mem::take(&mut self.character_mut(id).blocked);
         if !blocked.is_empty() && self.trace().is_some() {
             let enemies = blocked.iter().map(|&e| self.instance_uid(e)).collect();
