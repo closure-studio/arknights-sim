@@ -239,7 +239,7 @@ fn silverash_names_both_missing_prefabs() {
         panic!("Silverash is a member");
     };
     let board = &p.skill.as_ref().unwrap().board.blackboard;
-    assert_eq!(board.get("attack@max_target"), Some(&V::Number(6.)));
+    assert_eq!(board.number("attack@max_target"), Some(6.));
     let [unit, skill] = &unit.unresolved[..] else {
         panic!("{:?}", unit.unresolved);
     };
@@ -305,7 +305,7 @@ fn the_skill_prefab_decides_which_modes_receive_its_attack_entries() {
         let error = load(data, &spot(0, 1, 1)).err().unwrap();
         let mode = format!("{SPOT}._modes[1]._attack[max_target] from {SKILL} level 1");
         assert!(
-            error.contains("squad[1].skill mode 1:") && error.contains(&mode),
+            error.contains("ON_BUFF_START[0]._modeIndex mode 1:") && error.contains(&mode),
             "{error}"
         );
     });
@@ -608,17 +608,10 @@ fn skill_levels_change_parameters_but_not_the_shared_definitions() {
     let (low, high) = (spot(0, 1, 1), spot(0, 1, 7));
     let units = [&low, &high].map(|m| assemble(&MIRROR, m));
     let atk = units.each_ref().map(|unit| match &unit.parameters {
-        Parameters::Member(p) => p
-            .skill
-            .as_ref()
-            .unwrap()
-            .board
-            .blackboard
-            .get("atk")
-            .cloned(),
+        Parameters::Member(p) => p.skill.as_ref().unwrap().board.blackboard.number("atk"),
         Parameters::Enemy(_) => None,
     });
-    assert_eq!(atk, [Some(V::Number(0.15)), Some(V::Number(0.45))]);
+    assert_eq!(atk, [Some(0.15), Some(0.45)]);
     let [a, b] = units
         .each_ref()
         .map(|u| u.modes[0].definition.attack.as_ref().unwrap());

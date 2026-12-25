@@ -1,19 +1,22 @@
-use super::action::{Operand, Snapshot};
-use super::buff_tests::{buff, run_for, stunning};
+use super::buff_tests::{buff, run_for, struck, stunning};
+use super::node_tests::{
+    Act, ability_name, always_next, area, atk_scale, clear_all, clear_sp, create, derive,
+    finish_derived, if_mode, if_not, interrupt, new, rally, run, show_sp, strikes, switch_mode,
+    trigger, with,
+};
+use super::push_tests::held;
 use super::side_tests::advance_until;
 use super::skill_tests::{alone, fill, only, run_to, skill};
-use super::talent_tests::{create, edited_neighbours, neighbours, passive};
+use super::talent_tests::{edited_neighbours, neighbours, passive, uids};
 use super::*;
 use crate::engine::{Attribute, InstanceId, Operation as Op};
 use crate::entity::{
-    AbilityData, AbilityGroup, AbilityId, Attack, BUFF, Base, BuffEvent, Character, Clip, Content,
-    DamageType, Grouping, Hit, Limit, Node, Order, Passive, Reach, Replacement, Rules, Selector,
-    TargetSide,
+    AbilityData, AbilityGroup, AbilityId, Attack, Character, Clip, DamageType, Grouping, Hit,
+    Passive, Replacement,
 };
 use crate::stage::{ActiveTalent, Among, Aura};
 use crate::trace::Event;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 const CARDIGAN: &str = "char_209_ardign";
 const CROISSANT: &str = "char_201_moeshd";
@@ -25,18 +28,12 @@ pub(super) const ENDLESS: i64 = 773_094_113_280_000;
 const TICK: i64 = 143_165_440;
 
 pub(super) fn plain(key: &str) -> Passive {
-    passive(key, BuffEvent::Start, vec![])
-}
-
-fn trigger(ability: AbilityId) -> Node {
-    Node::TriggerAbility {
-        ability,
-        directly: true,
-    }
+    passive(key, BuffEvent::BuffStart, vec![])
 }
 
 fn ability(attack: Attack, after: &[&str]) -> AbilityData {
     AbilityData {
+        name: None,
         attack,
         interrupt_on_detach: false,
         end_anim: false,
@@ -101,6 +98,9 @@ fn with_group(
         combat.abilities.push(group);
         combat.abilities.extend(others);
         combat.commons = (first..combat.abilities.len()).map(AbilityId).collect();
+        for (index, ability) in combat.abilities.iter_mut().enumerate() {
+            ability.name = ability_name(index);
+        }
     });
     run_to(&mut b, FROM);
     let id = only(&b);
@@ -158,18 +158,6 @@ fn rows_of(
     rows(b, own, from)
 }
 
-/// What a list of nodes of a buff on `id` returns.
-fn run(b: &mut BattleController, id: InstanceId, buff: u32, nodes: &[Node]) -> bool {
-    let mut snapshot = Snapshot {
-        buff,
-        owner: id,
-        source: Some(id),
-        target: id,
-        operand: Operand::None,
-    };
-    b.run_actions(nodes, BUFF, &mut snapshot)
-}
-
 fn texts(rows: &[(u32, String)]) -> Vec<&str> {
     rows.iter().map(|(_, row)| &**row).collect()
 }
@@ -182,7 +170,7 @@ fn texts(rows: &[(u32, String)]) -> Vec<&str> {
 fn a_group_casts_its_children_one_after_another() {
     let (mut b, id, first) = with_group(stand(), true, vec![]);
     let rows = rows_of(&mut b, id, |b| {
-        assert!(run(b, id, 0, &[trigger(AbilityId(first + 3))]));
+        assert!(run(b, id, 0, &[trigger(AbilityId(first + 3), true)]));
         let group = &b.unit(id).abilities[first + 3];
         assert_eq!(group.cooldown.remaining.raw_value(), ENDLESS);
         run_for(b, 70);
@@ -253,7 +241,7 @@ fn a_refused_child_refuses_or_ends_the_group() {
     });
     assert_eq!(rows, []);
     // Without `_useCastResult` the node goes on whatever becomes of its cast.
-    let trigger = trigger(AbilityId(first + 1));
+    let trigger = trigger(AbilityId(first + 1), true);
     assert!(run(&mut b, id, 0, &[trigger]));
     let abilities = &b.unit(id).abilities[first..];
     assert!(
@@ -281,7 +269,7 @@ fn only_a_cast_on_a_target_asks_whether_the_ability_is_ready() {
     let (mut b, id, first) = with_group(vec![gives("one")], true, vec![]);
     let mut cast = |directly, frames| {
         let ability = AbilityId(first);
-        let node = Node::TriggerAbility { ability, directly };
+        let node = trigger(ability, directly);
         let rows = rows_of(&mut b, id, |b| {
             assert!(run(b, id, 0, &[node.clone(), node]));
             run_for(b, frames);
@@ -409,8 +397,8 @@ fn a_trigger_on_a_unit_that_leaves_comes_to_nothing() {
         for reason in [Reason::Withdraw, Reason::Death] {
             let count = children.len();
             let (mut b, id, first) = with_group(children.clone(), true, vec![]);
-            let trigger = trigger(AbilityId(first + count));
-            let ends = passive("ends", BuffEvent::Finish, vec![trigger, create("next")]);
+            let trigger = trigger(AbilityId(first + count), true);
+            let ends = passive("ends", BuffEvent::BuffFinish, vec![trigger, create("next")]);
             b.new_buff(id, None, ends);
             let mut dying = b.clone();
             dying.unit_mut(id).hp = Fp::from(0);
@@ -527,50 +515,36 @@ fn a_node_acts_only_if_the_list_reaches_it() {
     let others = vec![acts("other", Some(0.28), &[])];
     let (mut b, id, first) = with_group(stand(), true, others);
     let (ability, uid) = (AbilityId(first + 4), b.instance_uid(id));
-    let kept: Arc<[String]> = Arc::new(["outer".to_owned()]);
     fill(&mut b, id);
     b.unit_mut(id).hp = b.unit(id).max_hp();
     let outer = b.new_buff(id, Some(id), plain("outer"));
     let derived = b.new_buff(id, Some(id), plain("derived"));
     b.unit_mut(id).buffs.derive(derived, outer);
-    let mode = |mode, then: &str| Node::IfMode {
-        mode,
-        then: vec![create(then)],
-        otherwise: vec![create("otherwise")],
-    };
+    let mode = |mode, then: &str| if_mode(mode, vec![create(then)], vec![create("otherwise")]);
     let created = |key| vec![format!("on {key}")];
     let state = b.character(id).state();
-    let aimed = Node::TriggerAbility {
-        ability,
-        directly: false,
-    };
     for (node, does) in [
-        (trigger(ability), vec!["cast".to_owned()]),
-        (aimed, vec!["cast".into(), "to itself".into()]),
-        (Node::CreateDerivedBuff(plain("new")), created("new")),
-        (Node::FinishDerivedBuff, vec!["off derived".into()]),
-        (Node::ClearAllBuffs(kept), vec!["off derived".into()]),
-        (Node::InterruptCharacterSkill, vec![]),
-        (Node::OnRallyPointLikeReborn, vec![]),
-        (Node::ClearCharacterSp, vec!["no sp".into()]),
+        (trigger(ability, true), vec!["cast".to_owned()]),
         (
-            Node::SwitchMode {
-                mode: Some(1),
-                restart: true,
-            },
-            vec![],
+            trigger(ability, false),
+            vec!["cast".into(), "to itself".into()],
         ),
-        (Node::SpShowBuff, vec![]),
-        (area(1.), vec!["hp".into()]),
+        (
+            derive(new("new", BuffEvent::BuffStart, vec![])),
+            created("new"),
+        ),
+        (finish_derived(), vec!["off derived".into()]),
+        (clear_all(&["outer"]), vec!["off derived".into()]),
+        (interrupt(), vec![]),
+        (rally(), vec![]),
+        (clear_sp(), vec!["no sp".into()]),
+        (switch_mode(Some(1), true), vec![]),
+        (show_sp(), vec![]),
         (mode(0, "then"), created("then")),
         (mode(1, "then"), created("otherwise")),
     ] {
-        let fails = Node::IfMode {
-            mode: 0,
-            then: vec![Node::IfNot],
-            otherwise: vec![Node::IfNot],
-        };
-        for (reached, before) in [(true, Node::AlwaysNext), (false, fails)] {
+        let fails = if_mode(0, vec![if_not()], vec![if_not()]);
+        for (reached, before) in [(true, always_next()), (false, fails)] {
             let mut b = b.clone();
             let from = b.trace().unwrap().len();
             let nodes = [before, node.clone(), create("after")];
@@ -605,67 +579,40 @@ fn a_node_acts_only_if_the_list_reaches_it() {
     }
 }
 
-/// AOEDamage with this scale, which here finds the operators within a tile of the owner of the buff.
-pub(super) fn area(scale: f32) -> Node {
-    let selector = Selector {
-        rules: Rules {
-            blocked_first: false,
-            side: TargetSide::Same,
-            ground_only: true,
-            first: None,
-            order: Order::Oldest,
-            limit: Limit::Most(128),
-        },
-        reach: Reach::Tiles([(0., 0.), (1., 0.), (-1., 0.), (0., 1.), (0., -1.)].into()),
-    };
-    let content = Content {
-        damage: DamageType::Arts,
-        base: Base::Current,
-        scale: Fp::from_float(scale),
-        buffs: Arc::new([]),
-    };
-    Node::AoeDamage(Box::new((selector, content)))
-}
-
-/// 322E594: the attack of the source by the scale, with what its buffs do to a hit, on everyone there,
-/// one after another; true even if there is no one, and false without a source.
+/// 322E594: the attack of the source by the scale, with what its buffs do to a hit, on every enemy there;
+/// true even if there is no one, and false without a source.
 #[test]
 fn an_area_hits_everyone_in_it() {
-    let (mut b, croissant, rangers) = neighbours();
-    let twice = vec![Node::AtkScaleUp(Fp::from(2))];
-    b.new_buff(
-        croissant,
-        None,
-        passive("twice", BuffEvent::CalculateDamage, twice),
-    );
-    let run = |b: &mut BattleController, scale: f32, source| {
+    let (mut b, spot, enemy) = held();
+    let twice = passive("twice", BuffEvent::CalculateDamage, vec![atk_scale(2.)]);
+    b.new_buff(spot, None, twice);
+    let run = |b: &mut BattleController, source| {
+        let buff = b.new_buff(spot, source, plain("around"));
         let from = b.trace().unwrap().len();
-        let mut snapshot = Snapshot {
-            buff: 0,
-            owner: croissant,
-            source,
-            target: croissant,
-            operand: Operand::None,
-        };
-        let result = b.run_actions(&[area(scale)], BUFF, &mut snapshot);
+        let result = run(b, spot, buff, &[area(0.25)]);
         let rows = b.trace().unwrap()[from..].iter();
         let hits = rows.filter_map(|r| match r.event {
             Event::Damage {
-                uid, source, delta, ..
-            } => Some((uid, source, delta)),
+                uid,
+                source,
+                amount,
+                ..
+            } => Some((uid, source, amount)),
             _ => None,
         });
         (hits.collect::<Vec<_>>(), result)
     };
-    let (one, other) = (b.instance_uid(croissant), b.instance_uid(rangers));
-    let atk = b.unit(croissant).atk() * Fp::from_float(0.5);
-    let taken = [croissant, rangers].map(|id| -b.unit(id).calculate(atk, DamageType::Arts));
-    let taken = taken.map(|taken| -taken.raw_value().abs());
-    let hits = vec![(one, one, taken[0]), (other, one, taken[1])];
-    assert_eq!(run(&mut b, 0.25, Some(croissant)), (hits, true));
-    assert_eq!(run(&mut b, 0.25, None), (vec![], false));
-    b.finish_me(rangers, Reason::Withdraw);
-    assert_eq!(run(&mut b, 0.25, Some(croissant)).0.len(), 1);
+    let atk = b.unit(spot).atk() * Fp::from_float(0.5);
+    let amount = b.unit(enemy).calculate(atk, DamageType::Arts);
+    let hit = (
+        b.instance_uid(enemy),
+        b.instance_uid(spot),
+        amount.raw_value().abs(),
+    );
+    assert_eq!(run(&mut b, None), (vec![], false));
+    assert_eq!(run(&mut b, Some(spot)), (vec![hit], true));
+    b.finish_me(enemy, Reason::Death);
+    assert_eq!(run(&mut b, Some(spot)), (vec![], true));
 }
 
 /// 2741ABC and 2741E60: as the end of a buff is marked, those end that it has derived. Each finishes
@@ -674,22 +621,14 @@ fn an_area_hits_everyone_in_it() {
 #[test]
 fn derived_buffs_end_with_their_parent_and_alone() {
     let (mut b, id, _) = with_group(stand(), true, vec![]);
-    let nested = |key: &str, finish: &str| {
-        let mut nested = passive(key, BuffEvent::Finish, vec![create(finish)]);
-        nested.group = None;
-        nested
-    };
-    let start = vec![
-        Node::CreateDerivedBuff(nested("one", "one ends")),
-        Node::CreateDerivedBuff(nested("two", "two ends")),
-    ];
+    let nested =
+        |key: &str, finish: &str| derive(new(key, BuffEvent::BuffFinish, vec![create(finish)]));
+    let start = vec![nested("one", "one_ends"), nested("two", "two_ends")];
     let lists = [
-        (BuffEvent::Start, start),
-        (BuffEvent::Finish, vec![create("parent ends")]),
+        (BuffEvent::BuffStart, start),
+        (BuffEvent::BuffFinish, vec![create("parent_ends")]),
     ];
-    let mut parent = plain("parent");
-    parent.lists = Arc::new(lists.into());
-    let uid = b.new_buff(id, Some(id), parent);
+    let uid = b.new_buff(id, Some(id), with(buff("parent", &[]), &lists));
     let ends = |b: &mut BattleController, act: &dyn Fn(&mut BattleController)| {
         let rows = rows_of(b, id, |b| {
             act(b);
@@ -710,21 +649,21 @@ fn derived_buffs_end_with_their_parent_and_alone() {
             "off parent",
             "off one",
             "off two",
-            "on parent ends",
-            "on one ends",
-            "on two ends"
+            "on parent_ends",
+            "on one_ends",
+            "on two_ends"
         ]
     );
     let mut alone = b.clone();
     let one = ends(&mut alone, &|b| {
         assert!(b.remove_buff_by_key(id, "one"));
     });
-    assert_eq!(one, ["off one", "on one ends"]);
+    assert_eq!(one, ["off one", "on one_ends"]);
     let nodes = ends(&mut alone, &|b| {
-        assert!(run(b, id, uid, &[Node::FinishDerivedBuff]));
-        assert!(run(b, id, uid, &[Node::FinishDerivedBuff]));
+        assert!(run(b, id, uid, &[finish_derived()]));
+        assert!(run(b, id, uid, &[finish_derived()]));
     });
-    assert_eq!(nodes, ["off two", "on two ends"]);
+    assert_eq!(nodes, ["off two", "on two_ends"]);
     assert!(alone.unit(id).buffs.iter().any(|buff| buff.key == "parent"));
 
     // Of a unit that leaves, each ends once, and with the parent. What comes of it has no end.
@@ -736,9 +675,9 @@ fn derived_buffs_end_with_their_parent_and_alone() {
             "off parent",
             "off one",
             "off two",
-            "on one ends",
-            "on two ends",
-            "on parent ends"
+            "on one_ends",
+            "on two_ends",
+            "on parent_ends"
         ]
     );
 }
@@ -749,20 +688,20 @@ fn derived_buffs_end_with_their_parent_and_alone() {
 fn a_derived_buff_that_ends_in_a_walk_does_not_hear_of_its_event() {
     for ends in [true, false] {
         let (mut b, id, _) = with_group(stand(), true, vec![]);
-        let hears = passive("one", BuffEvent::BeforeTrySetHpZero, vec![create("heard")]);
+        let event = BuffEvent::BeforeTrySetHpZero;
+        let mut hears = new("one", event, vec![create("heard")]);
+        hears.grouped = true;
         let node = match ends {
-            true => Node::FinishDerivedBuff,
-            false => Node::AlwaysNext,
+            true => finish_derived(),
+            false => always_next(),
         };
         let lists = [
-            (BuffEvent::Start, vec![Node::CreateDerivedBuff(hears)]),
-            (BuffEvent::BeforeTrySetHpZero, vec![node]),
+            (BuffEvent::BuffStart, vec![derive(hears)]),
+            (event, vec![node]),
         ];
-        let mut parent = plain("parent");
-        parent.lists = Arc::new(lists.into());
-        b.new_buff(id, Some(id), parent);
+        b.new_buff(id, Some(id), with(buff("parent", &[]), &lists));
         let rows = rows_of(&mut b, id, |b| {
-            b.settle(None, id, Fp::from(100_000), DamageType::Physical);
+            struck(b, None, id, Fp::from(100_000), DamageType::Physical);
         });
         assert_eq!(texts(&rows).contains(&"on heard"), !ends);
         assert_eq!(texts(&rows)[0] == "off one", ends);
@@ -829,12 +768,9 @@ fn a_clear_lets_none_that_waits_act() {
 #[test]
 fn the_finish_of_a_buff_of_a_unit_that_leaves_has_what_the_later_ones_give() {
     let (mut b, croissant, rangers) = neighbours();
-    let list = vec![area(1.)];
-    b.new_buff(
-        croissant,
-        Some(croissant),
-        passive("first", BuffEvent::Finish, list),
-    );
+    let mut first = plain("first");
+    first.lists = strikes(BuffEvent::BuffFinish, Some(rangers), 1.);
+    b.new_buff(croissant, Some(croissant), first);
     let mut strong = plain("strong");
     let more = |attribute| (attribute, Op::Addition, 1000.);
     strong.buff = buff("strong", &[more(Attribute::Atk), more(Attribute::MaxHp)]);
@@ -864,20 +800,23 @@ fn the_finish_of_a_buff_of_a_unit_that_leaves_has_what_the_later_ones_give() {
 #[test]
 fn a_clear_ends_each_buff_that_is_not_kept() {
     let (mut b, id, _) = with_group(stand(), true, vec![]);
-    let own: Vec<_> = b.unit(id).buffs.uids();
+    let own = uids(&b, id);
     for key in ["a", "keep", "b"] {
-        let mut listed = passive(key, BuffEvent::Finish, vec![create(&format!("{key} ends"))]);
+        let mut listed = passive(
+            key,
+            BuffEvent::BuffFinish,
+            vec![create(&format!("{key}_ends"))],
+        );
         listed.group = None;
         b.new_buff(id, None, listed);
     }
-    let kept: Arc<[String]> = Arc::new(["keep".to_owned(), "b ends".to_owned()]);
     let rows = rows_of(&mut b, id, |b| {
-        assert!(run(b, id, 0, &[Node::ClearAllBuffs(kept)]));
+        assert!(run(b, id, 0, &[clear_all(&["keep", "b_ends"])]));
     });
     let rows = texts(&rows);
     assert_eq!(
         rows[own.len()..],
-        ["off a", "on a ends", "off b", "on b ends"]
+        ["off a", "on a_ends", "off b", "on b_ends"]
     );
     let keys: Vec<_> = b
         .unit(id)
@@ -885,12 +824,7 @@ fn a_clear_ends_each_buff_that_is_not_kept() {
         .iter()
         .map(|buff| buff.key.clone())
         .collect();
-    assert_eq!(keys, ["keep", "b ends"]);
-}
-
-fn switch(mode: usize, restart: bool) -> Node {
-    let mode = Some(mode);
-    Node::SwitchMode { mode, restart }
+    assert_eq!(keys, ["keep", "b_ends"]);
 }
 
 /// Unit.OnSwitchMode 2BCEE24: with `_restartFSM` the state ends and starts again, once the mode has
@@ -898,7 +832,7 @@ fn switch(mode: usize, restart: bool) -> Node {
 /// the born time and the stun start again. A switch to the current mode does nothing at all.
 #[test]
 fn a_switch_can_start_the_state_again() {
-    let states = |b: &mut BattleController, id, nodes: &[Node]| {
+    let states = |b: &mut BattleController, id, nodes: &[Act]| {
         let rows = rows_of(b, id, |b| assert!(run(b, id, 0, nodes)));
         let rows = texts(&rows).into_iter();
         rows.filter(|row| row.contains("->"))
@@ -909,18 +843,21 @@ fn a_switch_can_start_the_state_again() {
     let mut idle = battle.clone();
     advance_until(&mut idle, |b| b.character(croissant).state() == IDLE);
     assert_eq!(
-        states(&mut idle.clone(), croissant, &[switch(1, true)]),
+        states(&mut idle.clone(), croissant, &[switch_mode(Some(1), true)]),
         ["1 -> -1", "-1 -> 1"]
     );
-    assert!(states(&mut idle.clone(), croissant, &[switch(1, false)]).is_empty());
-    assert!(states(&mut idle, croissant, &[switch(0, true)]).is_empty());
+    assert!(states(&mut idle.clone(), croissant, &[switch_mode(Some(1), false)]).is_empty());
+    assert!(states(&mut idle, croissant, &[switch_mode(Some(0), true)]).is_empty());
 
     let mut stunned = battle.clone();
     stunned.add_buff(croissant, None, stunning()).unwrap();
     run_for(&mut stunned, 1);
     let state = Character::STUN;
     let again = [format!("{state} -> -1"), format!("-1 -> {state}")];
-    assert_eq!(states(&mut stunned, croissant, &[switch(1, true)]), again);
+    assert_eq!(
+        states(&mut stunned, croissant, &[switch_mode(Some(1), true)]),
+        again
+    );
 
     let mut attack = battle;
     advance_until(&mut attack, |b| {
@@ -930,7 +867,7 @@ fn a_switch_can_start_the_state_again() {
             && slots.any(|ability| unit.abilities[ability.0].cast.is_some())
     });
     let mut alone = attack.clone();
-    let rows = states(&mut attack, croissant, &[switch(1, true)]);
+    let rows = states(&mut attack, croissant, &[switch_mode(Some(1), true)]);
     assert_eq!(rows, ["2 -> -1", "-1 -> 2"]);
     let casts = |b: &BattleController| {
         let unit = b.unit(croissant);
@@ -946,7 +883,7 @@ fn a_switch_can_start_the_state_again() {
     for enemy in enemies {
         alone.finish_me(enemy, Reason::Death);
     }
-    let rows = states(&mut alone, croissant, &[switch(1, true)]);
+    let rows = states(&mut alone, croissant, &[switch_mode(Some(1), true)]);
     assert_eq!(rows, ["2 -> -1", "-1 -> 2", "2 -> 1"]);
     assert!(!casts(&alone));
 }
@@ -972,7 +909,7 @@ fn a_restart_ends_the_attack_of_a_replacement() {
     for (restart, runs) in [(false, true), (true, false)] {
         let mut b = b.clone();
         let rows = rows_of(&mut b, croissant, |b| {
-            assert!(run(b, croissant, 0, &[switch(1, restart)]));
+            assert!(run(b, croissant, 0, &[switch_mode(Some(1), restart)]));
         });
         assert_eq!(b.unit(croissant).abilities[extra.0].cast.is_some(), runs);
         let ended = texts(&rows).iter().any(|row| row.starts_with("end 1"));
@@ -989,7 +926,7 @@ fn a_restart_in_born_takes_the_whole_time_again() {
         run_for(&mut b, 9);
         assert_eq!(b.character(id).state(), Character::BORN);
         if restart {
-            assert!(run(&mut b, id, 0, &[switch(1, true)]));
+            assert!(run(&mut b, id, 0, &[switch_mode(Some(1), true)]));
         }
         let from = b.fixed_frame_cnt();
         advance_until(&mut b, |b| b.character(id).state() != Character::BORN);
@@ -1017,14 +954,13 @@ fn a_rally_leaves_and_enters_the_auras() {
             aura: Some(aura),
         });
     });
-    let rally = |b: &BattleController, id, clear: bool| {
+    let rallied = |b: &BattleController, id, clear: bool| {
         let mut b = b.clone();
         if clear {
-            let none: Arc<[String]> = Arc::new([]);
-            assert!(run(&mut b, id, 0, &[Node::ClearAllBuffs(none)]));
+            assert!(run(&mut b, id, 0, &[clear_all(&[])]));
         }
         let rows = rows_of(&mut b, id, |b| {
-            assert!(run(b, id, 0, &[Node::OnRallyPointLikeReborn]));
+            assert!(run(b, id, 0, &[rally()]));
             run_for(b, 2);
         });
         let shown = rows.into_iter().map(|(frame, row)| (frame + FROM, row));
@@ -1035,12 +971,12 @@ fn a_rally_leaves_and_enters_the_auras() {
     let left = row(700, "off moeshd_t_1[aura]");
     let entered = row(701, "on moeshd_t_1[aura]");
     let expected = [left, off.clone(), on.clone(), entered.clone()];
-    assert_eq!(rally(&b, rangers, false), expected);
-    assert_eq!(rally(&b, rangers, true), [on.clone(), entered]);
-    assert_eq!(rally(&b, croissant, false), [off, on]);
+    assert_eq!(rallied(&b, rangers, false), expected);
+    assert_eq!(rallied(&b, rangers, true), [on.clone(), entered]);
+    assert_eq!(rallied(&b, croissant, false), [off, on]);
     // The rally of the owner leaves its own aura on the other one.
     let rows = rows_of(&mut b, rangers, |b| {
-        assert!(run(b, croissant, 0, &[Node::OnRallyPointLikeReborn]));
+        assert!(run(b, croissant, 0, &[rally()]));
         run_for(b, 2);
     });
     assert_eq!(rows, []);
@@ -1054,7 +990,7 @@ fn a_skill_can_be_interrupted_and_lose_its_sp() {
     let mut b = alone(CROISSANT, &[], |_| {});
     run_to(&mut b, FROM);
     let id = only(&b);
-    let interrupt = [Node::InterruptCharacterSkill];
+    let interrupt = [interrupt()];
     fill(&mut b, id);
     let sp = skill(&mut b, id).sp;
     let rows = rows_of(&mut b, id, |b| assert!(run(b, id, 0, &interrupt)));
@@ -1079,7 +1015,7 @@ fn a_skill_can_be_interrupted_and_lose_its_sp() {
 
     fill(&mut b, id);
     for expected in [&[][..], &["unchanged"]] {
-        let clear = |b: &mut _| assert!(run(b, id, 0, &[Node::ClearCharacterSp]));
+        let clear = |b: &mut _| assert!(run(b, id, 0, &[clear_sp()]));
         let rows = rows_of(&mut b, id, clear);
         assert_eq!(texts(&rows), expected);
         assert_eq!(skill(&mut b, id).sp, Fp::from(0));
@@ -1095,10 +1031,9 @@ fn a_skill_can_be_interrupted_and_lose_its_sp() {
 #[test]
 fn a_branch_follows_the_mode_of_its_moment() {
     let (mut b, croissant, _) = neighbours();
-    let branch = |mode| Node::IfMode {
-        mode,
-        then: vec![create("then")],
-        otherwise: vec![create("otherwise"), Node::IfNot],
+    let branch = |mode| {
+        let otherwise = vec![create("otherwise"), if_not()];
+        if_mode(mode, vec![create("then")], otherwise)
     };
     let taken = |b: &mut BattleController, mode| {
         let mut result = false;
@@ -1110,7 +1045,7 @@ fn a_branch_follows_the_mode_of_its_moment() {
     let (then, otherwise) = (("on then".into(), true), ("on otherwise".into(), false));
     assert_eq!(taken(&mut b, 1), otherwise);
     assert_eq!(taken(&mut b, 0), then);
-    assert!(run(&mut b, croissant, 0, &[switch(1, false)]));
+    assert!(run(&mut b, croissant, 0, &[switch_mode(Some(1), false)]));
     assert_eq!(taken(&mut b, 1), then);
     let first = b.unit(croissant).modes[0].path_id;
     b.unit_mut(croissant).modes[1].path_id = first;
@@ -1150,8 +1085,8 @@ fn a_group_that_the_end_of_a_buff_casts_starts_in_the_same_frame() {
         acts("born", Some(f32::INFINITY), &["end"]),
     ];
     let (mut b, id, first) = with_group(children, true, vec![]);
-    let trigger = vec![trigger(AbilityId(first + 3))];
-    let mut stand = passive("stand", BuffEvent::Finish, trigger);
+    let trigger = vec![trigger(AbilityId(first + 3), true)];
+    let mut stand = passive("stand", BuffEvent::BuffFinish, trigger);
     stand.buff.lifetime = Some(Fp::from_float(0.1));
     b.new_buff(id, Some(id), stand);
     let rows = rows_of(&mut b, id, |b| run_for(b, 80));

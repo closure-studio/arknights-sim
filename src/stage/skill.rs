@@ -3,8 +3,8 @@ use super::prefab::{AttackSkill, Cast, HitPrefab, PUSH, PrefabData, SkillKind, S
 use super::talent::EMPTY;
 use crate::engine::{Blackboard, Fp};
 use crate::entity::{Buff, HitBuff, Lists, Passive, Rules};
-use crate::parts::buff::{DURATION, FORCE, LIFETIME, force, modifiers, number};
-use crate::read::Rule::{Data, Nodes, Skills};
+use crate::parts::buff::{DURATION, LIFETIME, modifiers, number};
+use crate::read::Rule::{Data, Skills, Targets};
 use crate::read::{Faults, Result, every};
 
 /// The skill of one member as a battle casts it. Loading builds it and nothing changes it.
@@ -121,7 +121,7 @@ impl SkillConfig {
         for key in OVERRIDES {
             let field = format!("blackboard[{key}]");
             let rule = Skills("require no such entry");
-            f.check(board.get(key).is_none(), &field, rule);
+            f.check(!board.has(key), &field, rule);
         }
         let key = skill.prefab_key.as_deref().unwrap_or("null");
         let path = format!("prefab {key}");
@@ -163,10 +163,10 @@ fn read_cast(
             let after = after.as_ref().map(|after| after.with(f, board));
             if let Some((rules, buffs)) = mark {
                 // Its selector would read both: a range of its own and 2AB6D48-60.
-                let rule = Nodes("require none for a mark");
+                let rule = Targets("require none for a mark");
                 let range = skill.range_id.as_deref().is_none_or(str::is_empty);
                 f.check(range, "rangeId", rule);
-                let most = board.get("max_target").is_none();
+                let most = board.number("max_target").is_none();
                 f.check(most, "blackboard[max_target]", rule);
                 beside.mark = Some(rules.clone());
                 beside.hits = hits(f, buffs, board)?;
@@ -188,7 +188,6 @@ fn hits(f: &Faults<'_>, buffs: &[HitPrefab], board: &Blackboard) -> Result<Hits>
     every(buffs.iter().map(|hit| {
         let (buff, template, data) = match hit {
             HitPrefab::Push(data) => {
-                force(f, board)?;
                 let buff = Buff {
                     key: data.key.clone(),
                     lifetime: Some(Fp::from(0)),
@@ -202,6 +201,7 @@ fn hits(f: &Faults<'_>, buffs: &[HitPrefab], board: &Blackboard) -> Result<Hits>
         let passive = Passive {
             group: Some(buff.group()),
             buff,
+            board: board.clone().into(),
             lists: Lists::default(),
         };
         let hit = HitBuff {
@@ -232,9 +232,6 @@ impl Template {
         Ok(buff)
     }
 }
-
-/// The number of charges in the description, which no battle code names: SpData has its own.
-const SHOWN: &str = "cnt";
 
 fn kind(skill: &SkillParameters) -> String {
     format!("skillType {:?}", skill.skill_type)
@@ -296,28 +293,11 @@ impl SkillCast {
             }
         };
         f.check(skill.skill_type == kind_of, &kind(skill), Skills(rule));
-        let read = |key: &str| {
-            attack.buffs.iter().any(|hit| match hit {
-                HitPrefab::Push(_) => FORCE.eq_ignore_ascii_case(key),
-                HitPrefab::Lasting(Template { buff, duration, .. }) => {
-                    let mut keys = buff.modifiers.iter().filter_map(|change| change.key);
-                    duration.eq_ignore_ascii_case(key) || keys.any(|k| k.eq_ignore_ascii_case(key))
-                }
-            })
-        };
-        // The ability does not read it as its cooldown (`_cooldownKey`): only LOAD_FROM_BLACKBOARD
-        // does (306B260-84).
-        if !read(DURATION) {
-            let rule = Nodes("require 0 without a buff that lasts so long");
-            let duration = number(f, board, DURATION, 0.);
-            f.check(!duration.is_ok_and(|n| n != Fp::from(0)), DURATION, rule);
-        }
-        for (key, _) in board.entries() {
-            let own = [DURATION, attack.scale, SHOWN];
-            let known = read(key) || own.iter().any(|k| k.eq_ignore_ascii_case(key));
-            let rule = Nodes("require no other entry than those of the attack and its buffs");
-            f.check(known, &format!("blackboard[{key}]"), rule);
-        }
+        // Every selector of the skill takes it for its limit (2AB6D48-60). No one asks for any other entry
+        // that neither the attack nor the nodes of its buffs read.
+        let rule = Targets("require no limit of the targets of an attack");
+        let limit = "max_target";
+        f.check(!board.has(limit), &format!("blackboard[{limit}]"), rule);
         let range_id = skill.range_id.clone();
         let range_id = range_id.filter(|id| searches != Some(false) && !id.is_empty());
         let found = searches != Some(true) || range_id.is_some();

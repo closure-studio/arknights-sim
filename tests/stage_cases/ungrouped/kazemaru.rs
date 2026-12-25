@@ -213,27 +213,26 @@ fn neither_a_hit_nor_a_stun_reaches_her_during_her_switch() {
 fn the_board_of_a_buff_comes_after_that_of_its_source() {
     let (_root, data) = way(|row| *entry(row, "atk") = json!(2));
     let half = json!([["ATK", "3f000000", ""], ["text", "00000000", "1"]]);
-    let (_export, prefabs) = stand_with("blackboard", half.clone());
-    let b = standing(&data, &prefabs, 701);
+    let (_export, joined) = stand_with("blackboard", half.clone());
+    // Without the entries of the source that do not name the buff (273FC54).
+    let (_stripped, stripped) = stand(|r| {
+        let ability = object(r, STAND);
+        *nested(ability, "_buffs.0.blackboard") = half.clone();
+        *nested(ability, "_buffs.0.stripBlackboardParamsWithBuffKey") = json!(1);
+    });
     // The lifetime is still that of the source.
     let mut expected = vec![(100, "on kazema_standin[switch]")];
     expected.extend((114..700).step_by(36).map(|frame| (frame, "469")));
     expected.extend([(701, "off"), (701, "on kazema_switchbegin")]);
-    assert_eq!(dealt(&b), told(&expected));
+    for prefabs in [joined, stripped] {
+        let b = standing(&data, &prefabs, 701);
+        assert_eq!(dealt(&b), told(&expected));
+    }
 
     let refused = |prefabs: &PrefabData, rule: &str| {
         let error = beside(&data, prefabs).err().unwrap();
         assert!(error.contains(&format!("blackboard: {rule}")), "{error}");
     };
-    let (_export, prefabs) = stand(|r| {
-        let ability = object(r, STAND);
-        *nested(ability, "_buffs.0.blackboard") = half.clone();
-        *nested(ability, "_buffs.0.stripBlackboardParamsWithBuffKey") = json!(1);
-    });
-    refused(
-        &prefabs,
-        "require none with stripBlackboardParamsWithBuffKey",
-    );
     let twice = json!([["atk", "3f000000", ""], ["ATK", "3f000000", ""]]);
     let (_export, prefabs) = stand_with("blackboard", twice);
     refused(&prefabs, "require distinct ASCII keys");

@@ -56,6 +56,7 @@ use std::sync::Arc;
 /// An ability that is no attack: it has none of the settings of one.
 fn no_attack(attack: Attack, after: Arc<[Passive]>) -> AbilityData {
     AbilityData {
+        name: None,
         attack,
         interrupt_on_detach: false,
         end_anim: false,

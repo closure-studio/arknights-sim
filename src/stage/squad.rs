@@ -6,18 +6,17 @@ use super::parameters::{
 };
 use super::prefab::{ATK_SCALE, Loaded, PUSH};
 use super::skill::Beside;
-use super::talent::{ActiveTalent, EMPTY, SWITCH_MODE, Talents};
+use super::talent::{ActiveTalent, Acts, EMPTY, SWITCH_MODE, Talents};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage, no_attack};
 use crate::engine::{BlackboardValue, Fp, Panel};
 use crate::entity::{
-    AbilityGroup, AbilityId, Attack, Buff, Casting, Combat, Grouping, Lists, Passive, Reach,
-    Selector, Skill,
+    AbilityGroup, AbilityId, Attack, Buff, Casting, Combat, Grouping, Passive, Reach, Selector,
+    Skill,
 };
+use crate::parts::NODES;
 use crate::parts::node::Templates;
 use crate::parts::target::tiles;
-use crate::read::Rule::{
-    self, Abilities, Attributes as Attribute, Cards, Data, Levels, Nodes, Skills,
-};
+use crate::read::Rule::{self, Abilities, Attributes as Attribute, Cards, Data, Levels, Skills};
 use crate::read::{Field, LoadError, Log, Reported, Result, every};
 use crate::sort::legacy_sort;
 use serde_json::Value;
@@ -208,7 +207,7 @@ fn attack_scale(
             scale = scale.and(match p.value {
                 _ if !known => {
                     let rule = "require only atk_scale, for an attack that no other mode has";
-                    fail(Nodes(rule))
+                    fail(Abilities(rule))
                 }
                 BlackboardValue::Number(n) if (0. ..2147483648.).contains(&n) => {
                     Ok(Fp::from_float(n))
@@ -231,60 +230,47 @@ fn attributes_at(m: &Member, row: &CharacterRow<'_>, battle_phases: &KeyFrames<i
     add(a, &row.additions)
 }
 
-/// Whether a run executes `mode`, which `user` puts the member in.
-fn executes(
-    log: &Log,
-    m: &Member,
-    combat: &Combat,
-    mode: usize,
-    user: &str,
-    file: &Path,
-) -> Result<()> {
+/// Whether a run executes `mode`, which what is at `path` puts its member in.
+fn executes(log: &Log, combat: &Combat, mode: usize, path: &str, file: &Path) -> Result<()> {
+    let refuse = |rule| log.refuse(file, format!("{path} mode {mode}"), rule);
     match combat.modes.get(mode).map(|mode| &mode.slots) {
         Some(Ok(_)) => Ok(()),
         Some(Err(refusal)) => {
             let rule = Abilities("require a mode that a run executes");
-            m.reject(log, file, &format!("{user} mode {mode}"), rule);
+            refuse(rule);
             Err(log.report_all(refusal.0.failures().iter().cloned()))
         }
-        None => {
-            let field = format!("{user} mode {mode}");
-            Err(m.reject(log, file, &field, Data("require a mode of the operator")))
-        }
+        None => Err(refuse(Data("require a mode of the operator"))),
     }
 }
 
-/// `cast` as the member casts it in a battle, with the nodes of its own buff and what is `beside` it:
-/// its mode is one of `combat`, to which its attack is added. `reach` finds the range of the member
+/// `cast` as the member casts it in a battle, with what its own buff and the one after it do, and
+/// what is `beside` it: its attack is added to `combat`. `reach` finds the range of the member
 /// without a range of its own.
 fn casting(
-    Loader {
-        log, file, prefabs, ..
-    }: &Loader<'_>,
+    Loader { log, prefabs, .. }: &Loader<'_>,
     m: &Member,
     cast: SkillCast,
-    (lists, beside): (Lists, Beside),
+    ([own, after], beside): ([Acts; 2], Beside),
     reach: impl Fn(Option<&str>) -> Result<Reach>,
     combat: &mut Combat,
 ) -> Result<Casting> {
     match cast {
         SkillCast::Buff(config) => {
-            if let Some(mode) = config.mode {
-                executes(log, m, combat, mode, "skill", file)?;
-            }
-            let passive = |buff: Buff, lists| Passive {
+            let passive = |buff: Buff, (board, lists)| Passive {
                 group: Some(buff.group()),
                 buff,
+                board,
                 lists,
             };
-            let after = beside.after.map(|buff| passive(buff, Lists::default()));
+            let after = beside.after.map(|buff| passive(buff, after));
             let mut add = |attack| {
                 // One in a group has none.
                 let after = after.iter().cloned().collect();
                 combat.abilities.push(no_attack(attack, after));
                 AbilityId(combat.abilities.len() - 1)
             };
-            let buffs: Arc<[_]> = [passive(config.buff, lists)].into();
+            let buffs: Arc<[_]> = [passive(config.buff, own)].into();
             let lasts = beside.lasts;
             let mut strike = add(Attack::Buffs { buffs, lasts });
             if let Some(rules) = beside.mark {
@@ -399,10 +385,11 @@ impl Loader<'_> {
         let modes = std::mem::take(&mut self.templates.modes);
         let mut combat = combat?;
         for (place, mode) in &modes {
-            executes(log, m, &combat, *mode, place, file)?;
+            executes(log, &combat, *mode, place, file)?;
         }
         let talents = talents?;
-        executes(log, m, &combat, talents.default_mode, "default", file)?;
+        let place = format!("squad[{}].default", m.card);
+        executes(log, &combat, talents.default_mode, &place, file)?;
         combat.default_mode = talents.default_mode;
         let first = combat.abilities.len();
         combat.abilities.extend(talents.abilities);
@@ -411,7 +398,7 @@ impl Loader<'_> {
         let skill = unit.skill.map(|SkillConfig { sp, cast }| {
             let slot = Panel::SP_RECOVERY_PER_SEC;
             panel.0[slot] = Panel::clamp(slot, sp.rate()).raw_value();
-            let beside = (talents.cast, beside);
+            let beside = ([talents.cast, talents.after], beside);
             let cast = casting(self, m, cast, beside, reach, &mut combat)?;
             Ok(Skill::new(sp, cast, &panel))
         });
@@ -487,7 +474,7 @@ fn squad(
         log,
         file,
         prefabs,
-        templates: Templates::new(&raw, &ranges, &data.root),
+        templates: Templates::new(NODES, &raw, &ranges, &data.root),
         ranges: &ranges,
         battle_phases: battle_phases?,
     };

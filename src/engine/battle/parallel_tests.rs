@@ -1,12 +1,13 @@
 use super::buff_tests::stunning;
-use super::sequence_tests::{ENDLESS, acts, area, buffs, gives, plain};
+use super::node_tests::strikes;
+use super::sequence_tests::{ENDLESS, acts, buffs, gives, plain};
 use super::skill_tests::{alone_on, fill, only, rows, run_to, sp};
 use super::talent_tests::{edited_neighbours, passive};
 use super::*;
 use crate::engine::{InstanceId, TickEvent};
 use crate::entity::{
-    AbilityData, AbilityGroup, AbilityId, Attack, BuffEvent, Content, Grouping, Node, Reach,
-    Selector,
+    AbilityData, AbilityGroup, AbilityId, Attack, Grouping, Limit, Order, Reach, Rules, Selector,
+    TargetSide,
 };
 use crate::trace::Event;
 
@@ -233,14 +234,6 @@ fn a_unit_that_leaves_ends_the_group_and_drops_its_children() {
 /// ends the group, and the spell of the second does not come.
 #[test]
 fn a_unit_that_leaves_before_its_spells_or_between_them_marks_no_one() {
-    let on = |tiles: &[(f32, f32)], scale| -> (Selector, Content) {
-        let Node::AoeDamage(own) = area(scale) else {
-            unreachable!("it is one");
-        };
-        let (selector, content) = *own;
-        let reach = Reach::Tiles(tiles.into());
-        (Selector { reach, ..selector }, content)
-    };
     for (scale, leaves, ends, marks) in [
         (0.25, None, &[0, 0, 0][..], 1),
         (0.25, Some(Reason::Withdraw), &[1], 0),
@@ -252,9 +245,19 @@ fn a_unit_that_leaves_before_its_spells_or_between_them_marks_no_one() {
             let combat = &mut run.squad[0].combat;
             let first = combat.abilities.len();
             let children = [first, first + 1].map(AbilityId);
-            let hurts = Node::AoeDamage(Box::new(on(&[(0., 0.)], scale)));
-            let hurts = passive("first", BuffEvent::Start, vec![hurts]);
-            let (selector, _) = on(&[(1., 0.), (-1., 0.), (0., 1.), (0., -1.)], 0.);
+            let mut hurts = passive("first", BuffEvent::BuffStart, vec![]);
+            hurts.lists = strikes(BuffEvent::BuffStart, None, scale);
+            let selector = Selector {
+                rules: Rules {
+                    blocked_first: false,
+                    side: TargetSide::Same,
+                    ground_only: true,
+                    first: None,
+                    order: Order::Oldest,
+                    limit: Limit::Most(128),
+                },
+                reach: Reach::Tiles([(1., 0.), (-1., 0.), (0., 1.), (0., -1.)].into()),
+            };
             let mark = Attack::Mark {
                 selector,
                 buffs: [plain("mark")].into(),

@@ -1,7 +1,7 @@
 //! What the data of a buff makes of the board of its source.
-use crate::engine::{Blackboard, BlackboardValue, Fp};
+use crate::engine::{Blackboard, Fp};
 use crate::entity::{Attribute, Modifier, Operation};
-use crate::read::Rule::{Data, Nodes};
+use crate::read::Rule::Data;
 use crate::read::{Faults, Result, every};
 
 /// AttributeType: the blackboard key of a modifier is the name of its enum member, in any case
@@ -29,6 +29,7 @@ pub(crate) const LIFETIME: &str = "require at least 42950 raw (10 us)";
 pub(crate) const DURATION: &str = "duration";
 
 /// One AttributeModifier.
+#[derive(Debug)]
 pub(crate) struct Change {
     pub attribute: Attribute,
     pub operation: Operation,
@@ -40,18 +41,24 @@ pub(crate) struct Change {
 /// The number under `key`, or `absent` without such an entry.
 pub(crate) fn number(f: &Faults<'_>, board: &Blackboard, key: &str, absent: f32) -> Result<Fp> {
     let field = format!("blackboard[{key}]");
-    let value = match board.get(key) {
-        Some(BlackboardValue::Number(n)) => *n,
-        Some(BlackboardValue::String(_)) => {
-            return Err(f.reject(&field, Data("require a number")));
-        }
-        None => absent,
-    };
+    let value = board.number(key).unwrap_or(absent);
     if value.abs() < 2147483648. {
         Ok(Fp::from_float(value))
     } else {
         let rule = Data("require binary32 within FP range");
         Err(f.reject(&field, rule))
+    }
+}
+
+impl Change {
+    /// 27403D4-46C.
+    pub fn modifier(&self, board: &Blackboard) -> Modifier {
+        let written = self.key.and_then(|key| board.number(key));
+        Modifier {
+            attribute: self.attribute,
+            operation: self.operation,
+            value: Fp::from_float(written.unwrap_or(self.value)),
+        }
     }
 }
 
@@ -62,29 +69,9 @@ pub(crate) fn modifiers(
     board: &Blackboard,
 ) -> Result<Vec<Modifier>> {
     every(changes.iter().map(|change| {
-        let value = match change.key {
-            Some(key) => number(f, board, key, change.value)?,
-            None => Fp::from_float(change.value),
-        };
-        Ok(Modifier {
-            attribute: change.attribute,
-            operation: change.operation,
-            value,
-        })
+        if let Some(key) = change.key {
+            number(f, board, key, change.value)?;
+        }
+        Ok(change.modifier(board))
     }))
-}
-
-/// The entry that the action Knockback reads (327A4BC).
-pub(crate) const FORCE: &str = "force";
-
-/// The level of a push: none without an entry.
-pub(crate) fn force(f: &Faults<'_>, board: &Blackboard) -> Result<i32> {
-    let level = number(f, board, FORCE, 0.)?;
-    let force = level.as_float() as i32;
-    if Fp::from(force) == level {
-        Ok(force)
-    } else {
-        let field = format!("blackboard[{FORCE}]");
-        Err(f.reject(&field, Nodes("require a whole number")))
-    }
 }

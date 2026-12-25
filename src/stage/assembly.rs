@@ -102,7 +102,7 @@ fn receive(boards: &[Board], prefix: &str) -> Vec<Parameter> {
     let parameter = |(key, value): &(String, BlackboardValue)| {
         let full = format!("{prefix}{key}");
         let mut last = boards.iter().rev();
-        let board = last.find(|b| b.blackboard.get(&full).is_some());
+        let board = last.find(|b| b.blackboard.has(&full));
         Parameter {
             key: key.clone(),
             value: value.clone(),
@@ -124,15 +124,12 @@ fn attack(board: &Board) -> Board {
 fn skill_attack(skill: &SkillParameters, prefab: &SkillPrefab) -> Board {
     let own = &skill.board.blackboard;
     let mut board = attack(&skill.board);
-    if let (true, Some(BlackboardValue::Number(n)), None) = (
-        prefab.writes_duration,
-        own.get("duration"),
-        own.get("attack@duration"),
-    ) {
-        let value = Fp::from_float(*n);
+    let missing = prefab.writes_duration && !own.has("attack@duration");
+    if let Some(n) = own.number("duration").filter(|_| missing) {
+        let value = Fp::from_float(n);
         if value > Fp::from(0) {
             let value = BlackboardValue::Number(value.as_float());
-            board.blackboard.put("duration".into(), value);
+            board.blackboard.put("duration", value);
         }
     }
     board
@@ -141,8 +138,8 @@ fn skill_attack(skill: &SkillParameters, prefab: &SkillPrefab) -> Board {
 impl CandidateParameters {
     /// Its `rangeId`, if the mode above the talent takes it for its own (2A78B54).
     pub(super) fn attack_range(&self) -> Option<&str> {
-        let flag = self.board.blackboard.get("talent_override_rangeid_flag");
-        let set = matches!(flag, Some(BlackboardValue::Number(n)) if *n > 0.);
+        let flag = self.board.blackboard.number("talent_override_rangeid_flag");
+        let set = flag.is_some_and(|n| n > 0.);
         self.range_id.as_deref().filter(|id| set && !id.is_empty())
     }
 }
@@ -175,9 +172,9 @@ impl Parameters {
                 let mut board = candidates.next().filter(|_| on)?.board.clone();
                 // BasicTalent._CreateBlackboard (2A77F20, 2A78C5C); without the key it is 1.
                 let skill = p.skill.as_ref().filter(|_| talent.scaled);
-                let scale = skill.and_then(|s| s.board.blackboard.get("talent_scale"));
-                if let Some(BlackboardValue::Number(scale)) = scale {
-                    board.blackboard = board.blackboard.scaled(*scale);
+                let scale = skill.and_then(|s| s.board.blackboard.number("talent_scale"));
+                if let Some(scale) = scale {
+                    board.blackboard = board.blackboard.scaled(scale);
                 }
                 Some(board)
             }
@@ -185,10 +182,8 @@ impl Parameters {
             Self::Enemy(p) => {
                 let blackboard = p.talent.blackboard.talent(&talent.key);
                 let source = p.talent.source.clone();
-                match blackboard.get(DISABLED) {
-                    Some(BlackboardValue::Number(n)) if *n != 0. => None,
-                    _ => Some(Board { source, blackboard }),
-                }
+                let disabled = blackboard.truth(DISABLED) == Some(true);
+                (!disabled).then_some(Board { source, blackboard })
             }
         }
     }
@@ -252,7 +247,7 @@ impl<'a> Assembly<'a> {
                     fail(switch, "require 0 beside a skill");
                 }
                 // The key that 2A78C5C prefers scales the distance to one.
-                let delta = skill.and_then(|s| s.board.blackboard.get("scale_delta_to_one"));
+                let delta = skill.and_then(|s| s.board.blackboard.number("scale_delta_to_one"));
                 if talent.scaled && delta.is_some() {
                     fail(
                         "_applyTalentScale",

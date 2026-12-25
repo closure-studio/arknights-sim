@@ -1,6 +1,10 @@
-use super::BattleController;
-use crate::engine::{Buff, Flag, Fp, InstanceId, ObjectPtr, Panel};
-use crate::entity::{BuffEvent, Change, Character, Lists, Passive, Reach, Started, Unit};
+use super::{BattleController, Reason};
+use crate::engine::BuffEvent;
+use crate::engine::context::Layer;
+use crate::engine::{
+    BattleEvent, Blackboard, Buff, Flag, Fp, InstanceId, Listener, ObjectPtr, Panel, UnitEvent,
+};
+use crate::entity::{Change, Character, Lists, Passive, Reach, Started, Unit};
 use crate::stage::{ActiveTalent, Among, Aura, Run};
 use crate::trace::{Event, token};
 use std::fmt;
@@ -9,8 +13,8 @@ use std::sync::Arc;
 /// One buff on one unit. No other buff of the same controller ever has the same ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BuffId {
-    target: InstanceId,
-    uid: u32,
+    pub(crate) target: InstanceId,
+    pub(crate) uid: u32,
 }
 
 /// Why a buff cannot be added.
@@ -90,7 +94,13 @@ impl BattleController {
             let key = buff.key;
             return Err(BuffError { key, field, rule });
         }
-        let uid = self.start_buff(target, source, buff, Lists::default());
+        let passive = Passive {
+            group: Some(buff.group()),
+            buff,
+            board: Arc::default(),
+            lists: Lists::default(),
+        };
+        let uid = self.new_buff(target, source, passive);
         Ok(BuffId { target, uid })
     }
 
@@ -140,36 +150,57 @@ impl BattleController {
         granted
     }
 
-    /// ON_UNIT_BORN for the operator `id`, for which every global aura on the field listens, its own
-    /// too (307F804). That of an operator that has died no longer does (307DE98-EA8). It comes before
-    /// the common abilities and the trait (94-p56c #1050670-79). None asks again later: `_forceTick`
-    /// is off, and the ticker runs only online (3080350).
-    pub(super) fn reach_born(&mut self, id: InstanceId) {
-        self.deal_global_auras(id, false);
-    }
-
-    /// Every global aura gives its buffs to the operator `id`, and takes those that it has given it off
-    /// first, if `again`.
-    fn deal_global_auras(&mut self, id: InstanceId, again: bool) {
+    /// GlobalAuraAbility.DoAttach 307D964-DACC: each global aura of the operator `id` listens until it
+    /// leaves (307DE98-E010), its own birth included. None asks again later: `_forceTick` is off, and the
+    /// ticker runs only online (3080350).
+    pub(super) fn listen_auras(&mut self, id: InstanceId) {
         let run = Arc::clone(&self.running_game().run);
-        let owners: Vec<_> = self.units().map(|(id, _)| id).collect();
-        for owner in owners {
-            if self.is_enemy(owner) || !self.on_field(owner) {
-                continue;
-            }
-            let talents = &run.squad[self.character(owner).card].talents;
-            for (index, talent) in talents.iter().enumerate() {
-                let Some((aura, tags)) = talent.global_aura() else {
-                    continue;
-                };
-                if again {
-                    self.leave_auras(owner, id, |by| by == index);
-                }
-                if self.tagged(&run, id, tags) {
-                    self.grant(owner, index, aura, id);
-                }
+        let talents = run.squad[self.character(id).card].talents.iter();
+        for (index, _) in talents
+            .enumerate()
+            .filter(|(_, t)| t.global_aura().is_some())
+        {
+            // _OnUnitBornOrRallyPointReborn 307F804.
+            let born: Listener =
+                Arc::new(move |battle, (unit, _)| battle.deal_global_aura(id, index, unit));
+            // _OnRallyPointLikeSwitch 307FCF0.
+            let switched: Listener = Arc::new(move |battle, (unit, _)| {
+                battle.leave_auras(id, unit, |by| by == index);
+                battle.deal_global_aura(id, index, unit);
+            });
+            for (event, listener) in [
+                (BattleEvent::UnitBorn, &born),
+                (BattleEvent::RallypointReborn, &born),
+                (BattleEvent::RallypointlikeSwitch, &switched),
+            ] {
+                self.events.listen(event, false, listener);
+                let listener = Arc::clone(listener);
+                self.character_mut(id).listeners.push((event, listener));
             }
         }
+    }
+
+    /// GlobalAuraAbility.DealTarget 307F2A8: the aura gives its buffs to the unit `id`, unless it has
+    /// already.
+    fn deal_global_aura(&mut self, owner: InstanceId, talent: usize, id: InstanceId) {
+        let run = Arc::clone(&self.running_game().run);
+        let operator = self.character(owner);
+        let aura = run.squad[operator.card].talents[talent].global_aura();
+        let (aura, tags) = aura.expect("only a global aura listens");
+        let mut granted = operator.granted.iter();
+        let has = granted.any(|&(by, unit, _)| by == talent && unit.lock(self) == Some(id));
+        if !has && self.tagged(&run, id, tags) {
+            self.grant(owner, talent, aura, id);
+        }
+    }
+
+    /// Entity.OnBorn 27BFE2C-48 and BattleController.OnUnitBorn 26E6870. The battle hears of it before
+    /// the common abilities and the trait act (94-p56c #1050670-79).
+    pub(super) fn raise_born(&mut self, id: InstanceId) {
+        self.emit(UnitEvent::Born, id, Layer::default());
+        self.raise(BuffEvent::OwnerBorn, id, Layer::default());
+        self.emit(BattleEvent::UnitBorn, id, Layer::default());
+        self.emit(BattleEvent::UnitPostBorn, id, Layer::default());
     }
 
     /// GlobalAuraAbility.VerityTarget 307F5E4 with a FilterGroupTagTargetValidator 2B4E5F0. For a
@@ -186,7 +217,8 @@ impl BattleController {
     pub(super) fn attach(&mut self, id: InstanceId, unit: &mut Unit, passive: &Passive) -> u32 {
         let uid = self.next_buff();
         self.record(self.buff_on(id, uid, Some(id), passive.buff.key.clone()));
-        unit.mount(uid, passive.clone());
+        let board = self.boards.insert(Blackboard::clone(&passive.board));
+        unit.mount(uid, ObjectPtr::new(self, id), board, passive.clone());
         uid
     }
 
@@ -226,6 +258,11 @@ impl BattleController {
         granted.sort_by_key(|&(talent, ..)| talent);
         for (.., buff) in granted {
             self.remove_buff(buff);
+        }
+        if !modal {
+            for (event, listener) in std::mem::take(&mut self.character_mut(id).listeners) {
+                self.events.forget(event, &listener);
+            }
         }
     }
 
@@ -291,10 +328,11 @@ impl BattleController {
     }
 
     /// Character.OnRallyPointLikeReborn 2B6E798 switches the collider of the operator `id` off and on
-    /// (2B6E8C0). The auras of others lose it at once, with the buffs that they have given it, and enter
-    /// it again with the next physics step. No block hears of the collider (100-p57-k, seq 87661-78).
-    /// Then every global aura takes its buffs off it and gives them again (307FCF0).
-    pub(super) fn rejoin_auras(&mut self, id: InstanceId) {
+    /// (2B6E8C0), once the battle has heard of it (2B6E89C). The auras of others lose it at once, with the
+    /// buffs that they have given it, and enter it again with the next physics step. No block hears of the
+    /// collider (100-p57-k, seq 87661-78).
+    pub(crate) fn rejoin_auras(&mut self, id: InstanceId) {
+        self.emit(BattleEvent::RallypointReborn, id, Layer::default());
         let run = Arc::clone(&self.running_game().run);
         let others = self.units().map(|(id, _)| id);
         let others = others.filter(|&other| other != id && !self.is_enemy(other));
@@ -305,7 +343,6 @@ impl BattleController {
                 aura.is_some_and(|aura| matches!(aura.among, Among::Others(_)))
             });
         }
-        self.deal_global_auras(id, true);
     }
 
     /// The auras of the talents `which` of the operator `owner` take their buffs off `id`.
@@ -346,22 +383,6 @@ impl BattleController {
         }
     }
 
-    /// [`Self::new_buff`] for one with these nodes that shares its key.
-    pub(super) fn start_buff(
-        &mut self,
-        target: InstanceId,
-        source: Option<InstanceId>,
-        buff: Buff,
-        lists: Lists,
-    ) -> u32 {
-        let passive = Passive {
-            group: Some(buff.group()),
-            buff,
-            lists,
-        };
-        self.new_buff(target, source, passive)
-    }
-
     /// What NewBuff does before it lists a buff: others finish (274D540), which can bring the talents
     /// of a mode, and only then it is allocated (274D5F4-608). Returns its UID.
     fn make_buff(&mut self, target: InstanceId) -> u32 {
@@ -376,17 +397,22 @@ impl BattleController {
     ///
     /// One that is gone after its start, as a push always is, has a UID and no row (274D730, 2744184;
     /// 92-p56a battle 0, seq 125368-125384). If it is over, its finish follows at once.
-    pub(super) fn new_buff(
+    pub(crate) fn new_buff(
         &mut self,
         target: InstanceId,
         source: Option<InstanceId>,
-        passive: Passive,
+        mut passive: Passive,
     ) -> u32 {
         let uid = self.make_buff(target);
         let on = self.buff_on(target, uid, source, passive.buff.key.clone());
-        let lists = passive.lists.clone();
-        self.unit_mut(target).buffs.list(uid, passive);
-        self.run_own(BuffEvent::Start, &lists, (target, uid), source);
+        let from = source.map(|id| ObjectPtr::new(self, id));
+        let board = Arc::unwrap_or_clone(std::mem::take(&mut passive.board));
+        let board = self.boards.insert(board);
+        self.unit_mut(target).buffs.list(uid, from, board, passive);
+        let own = BuffId { target, uid };
+        self.run_buff(BuffEvent::BuffStart, own);
+        self.raise_other_start(own);
+        self.emit_buff(UnitEvent::BuffStart, own);
         match self.unit_mut(target).buffs.started(uid) {
             Started::Lasts(change) => {
                 self.retouch(target, change, Some(on));
@@ -395,8 +421,8 @@ impl BattleController {
                 }
             }
             Started::Over => {
-                self.end_derived(target, uid, true);
-                self.run_own(BuffEvent::Finish, &lists, (target, uid), source);
+                self.run_finish(own);
+                self.emit_buff(UnitEvent::BuffFinish, own);
             }
             Started::Gone => {}
         }
@@ -431,8 +457,12 @@ impl BattleController {
                 let character = self.character_mut(id);
                 character.built_hatred = Character::built_hatred(count, character.built_at);
             }
-            if slot == Panel::BLOCK && !self.is_enemy(id) {
-                self.release_excess(id);
+            if slot == Panel::BLOCK {
+                if !self.is_enemy(id) {
+                    self.release_excess(id);
+                }
+                // 2B6A6F4, 2B88770.
+                self.raise(BuffEvent::BlockCntChange, id, Layer::default());
             }
             // SetHpInternal 27BD47C writes none of a unit whose state machine has stopped.
             let Some(hp) = hp.filter(|_| self.on_field(id)) else {
@@ -455,9 +485,15 @@ impl BattleController {
         }
         self.record_recovery(id, before);
         if change.flagged {
-            self.finish_buffs(id);
+            self.raise_flags(id);
         }
         on.into_iter().for_each(|on| self.record(on));
+    }
+
+    /// Entity._OnAbnormalFlagDirty 27C3D4C.
+    pub(super) fn raise_flags(&mut self, id: InstanceId) {
+        self.emit(UnitEvent::AbnormalFlagDirty, id, Layer::default());
+        self.raise(BuffEvent::AbnormalFlagDirty, id, Layer::default());
     }
 
     /// Takes one buff off its unit. Returns whether it was still there. As the end of any buff, this
@@ -476,16 +512,16 @@ impl BattleController {
     /// through the exit.
     pub fn remove_buff_by_key(&mut self, target: InstanceId, key: &str) -> bool {
         self.require_on_field("remove_buff_by_key", target);
-        // RemoveBuffs 274EAF8 marks each one of a copy of the list (274EBCC, 274ED24-28). So one that
-        // comes meanwhile stays, and none is left if the unit dies.
-        let buffs = &mut self.unit_mut(target).buffs;
-        buffs.walk();
-        let keyed = buffs.keyed(key);
-        for &uid in &keyed {
-            self.end_buff(target, uid);
-        }
-        self.unit_mut(target).buffs.walk_over();
-        !keyed.is_empty()
+        // RemoveBuffs 274EAF8 marks each one of its walk (274EBCC, 274ED24-28). So one that comes
+        // meanwhile stays, and none is left if the unit dies.
+        let mut found = false;
+        self.walk(target, false, |battle, uid| {
+            if battle.unit(target).buffs.keyed(uid, key) {
+                found = true;
+                battle.end_buff(target, uid);
+            }
+        });
+        found
     }
 
     /// Buff.MarkFinish 274199C of this buff. Returns whether it had not ended.
@@ -495,7 +531,7 @@ impl BattleController {
 
     /// Those derived from it end with it (2741ABC), and only then the next one of its group acts, unless
     /// `updates` is false (2741AC0-D8).
-    fn mark_finish(&mut self, id: InstanceId, buff: u32, updates: bool) -> bool {
+    pub(crate) fn mark_finish(&mut self, id: InstanceId, buff: u32, updates: bool) -> bool {
         let Some(ending) = self.unit_mut(id).buffs.end(buff) else {
             return false;
         };
@@ -522,37 +558,86 @@ impl BattleController {
     pub(super) fn tick_buffs(&mut self, id: InstanceId, dt: Fp) {
         // No unit has another resistance than this one, which its range keeps from zero (2744980).
         let share = Fp::from_raw(self.unit(id).panel.0[Panel::ONE_MINUS_STATUS_RESISTANCE]);
-        self.unit_mut(id).buffs.walk();
-        for buff in self.unit(id).buffs.uids() {
-            if self.unit_mut(id).buffs.tick(buff, dt, dt / share) {
-                self.end_buff(id, buff);
+        self.walk(id, false, |battle, buff| {
+            if battle.unit_mut(id).buffs.tick(buff, dt, dt / share) {
+                battle.end_buff(id, buff);
+            }
+        });
+    }
+
+    /// BuffContainer._CheckFinishedBuffs 274D7E4: those that have ended finish, the last one first
+    /// (8C9C8FC). The finish of one can bring a buff, before whose allocation the others finish.
+    pub(super) fn finish_buffs(&mut self, id: InstanceId) {
+        if self.unit(id).buffs.has_ended() {
+            self.walk(id, true, |battle, buff| battle.finish_buff(id, buff));
+        }
+    }
+
+    /// BuffContainer._FinishBuff 275AA18 of this one, if it has ended: its attributes are updated once
+    /// more after its nodes.
+    fn finish_buff(&mut self, id: InstanceId, buff: u32) {
+        if let Some(change) = self.unit_mut(id).buffs.finish(buff) {
+            let buff = BuffId {
+                target: id,
+                uid: buff,
+            };
+            self.run_finish(buff);
+            self.retouch(id, change, None);
+            self.emit_buff(UnitEvent::BuffFinish, buff);
+        }
+    }
+
+    /// Entity.OnBuffStart 27C2B18 or OnBuffFinish 27C2DF0, the last that `buff` does then (27444F8,
+    /// 2744620).
+    fn emit_buff(&mut self, event: UnitEvent, buff: BuffId) {
+        let given = Layer {
+            buff: Some(buff),
+            ..Layer::default()
+        };
+        self.emit(event, buff.target, given);
+    }
+
+    /// Buff.OnFinish 2744500 of one that has left the list: those derived from it since its end go, and
+    /// its nodes run. It stays an object until [`Self::recycle_buffs`] of the next frame (275AB44).
+    fn run_finish(&mut self, buff: BuffId) {
+        self.end_derived(buff.target, buff.uid, true);
+        self.run_buff(BuffEvent::BuffFinish, buff);
+        self.finished_buffs.push((self.fixed_frame_cnt, buff));
+    }
+
+    /// _UpdateDelayToRecycleBuffContainer 26D9620.
+    pub(in crate::engine) fn recycle_buffs(&mut self) {
+        let now = self.fixed_frame_cnt;
+        let due = self
+            .finished_buffs
+            .iter()
+            .take_while(|(frame, _)| *frame != now);
+        let due = due.count();
+        for (_, BuffId { target, uid }) in self.finished_buffs.drain(..due).collect::<Vec<_>>() {
+            if self.any_unit(target).is_some() {
+                self.unit_mut(target).buffs.recycle(uid);
             }
         }
-        self.unit_mut(id).buffs.walk_over();
     }
 
-    /// Finishes the buffs of `id` that have ended. Every event for which the container of a unit
-    /// calls _CheckFinishedBuffs without an action of a buff comes here; docs/STAGE.md lists them.
-    /// The finish of one can bring a buff, before whose allocation the others finish.
-    pub(in crate::engine) fn finish_buffs(&mut self, id: InstanceId) {
-        for buff in self.unit(id).buffs.sweep() {
-            self.finish_buff(id, buff);
+    /// Whether `buff` is still an object.
+    pub(in crate::engine) fn has_buff(&self, buff: BuffId) -> bool {
+        let unit = self.any_unit(buff.target);
+        unit.is_some_and(|unit| unit.buffs.has(buff.uid))
+    }
+
+    /// Buff.AddDerivedBuffSafe 2743B60. One that comes after the end of `parent` is not derived from it,
+    /// and ends at once if it `ends` with it (2743BFC-C24).
+    pub(crate) fn derive(&mut self, new: BuffId, parent: BuffId, ends: bool) {
+        if !self.unit(parent.target).buffs.is_finished(parent.uid) {
+            self.unit_mut(new.target).buffs.derive(new.uid, parent.uid);
+        } else if ends {
+            self.end_buff(new.target, new.uid);
         }
-    }
-
-    /// Buff.OnFinish 2744500 of this one, if it has ended: those derived from it since then end, its nodes
-    /// run, and its attributes are updated once more.
-    fn finish_buff(&mut self, id: InstanceId, buff: u32) {
-        let Some(finished) = self.unit_mut(id).buffs.finish(buff) else {
-            return;
-        };
-        self.end_derived(id, buff, true);
-        self.run_own(BuffEvent::Finish, &finished.lists, (id, buff), Some(id));
-        self.retouch(id, finished.change, None);
     }
 
     /// Buff.ClearDerivedBuffsIfNot 2741E60: each one that is derived from `buff` ends.
-    pub(super) fn end_derived(&mut self, id: InstanceId, buff: u32, updates: bool) {
+    pub(crate) fn end_derived(&mut self, id: InstanceId, buff: u32, updates: bool) {
         for derived in self.unit(id).buffs.derived(buff) {
             self.mark_finish(id, derived, updates);
         }
@@ -561,27 +646,42 @@ impl BattleController {
     /// BuffContainer.ClearWithWhiteList 275AB90: every buff with another key than these ends and finishes
     /// before the next one does (275AA18). None of a group acts in between (275B1DC). What comes meanwhile
     /// with another key goes without an end of its own (275B480-574, 275B6E0).
-    pub(super) fn clear_but(&mut self, id: InstanceId, kept: &[String]) {
-        for buff in self.unit(id).buffs.others(kept) {
-            self.mark_finish(id, buff, false);
-            self.finish_buff(id, buff);
-        }
+    pub(crate) fn clear_but(&mut self, id: InstanceId, kept: &[String]) {
+        self.walk(id, false, |battle, buff| {
+            if battle.unit(id).buffs.other(buff, kept) {
+                battle.mark_finish(id, buff, false);
+                battle.finish_buff(id, buff);
+            }
+        });
         while let Some(change) = self.unit_mut(id).buffs.drop_other(kept) {
             self.retouch(id, change, None);
         }
     }
 
-    /// Entity.OnFinish 27C03A8-C0, once the state machine has stopped and before the block ends. After
-    /// OnOwnerFinish 275D778, Clear 275A30C does to all buffs what [`Self::clear_but`] does. So the
+    /// Unit.OnFinish 2BCEC0C, once the state machine has stopped and before the block of a unit that does
+    /// not die ends. Entity.OnFinish 27C0148 comes first: the killer and the pool hear of a death, then
+    /// the buffs of the end. Clear 275A30C does to all of them what [`Self::clear_but`] does. So the
     /// finish of one finds what the later ones still give, and the end of one that held a mode still
     /// switches back, which puts the talents of the default mode on the unit until it is through. The
     /// abilities leave last, those of the operator before those of its mode (94-p56c #1442027-38), and
-    /// the auras with them.
-    pub(super) fn clear_buffs(&mut self, id: InstanceId) {
-        self.finish_buffs(id);
+    /// the auras with them. Then the battle hears of it (26E6AAC).
+    pub(super) fn leave(&mut self, id: InstanceId, reason: Reason, killer: Option<InstanceId>) {
+        if let Reason::Death = reason {
+            if let Some(killer) = killer {
+                let given = Layer {
+                    target: Some(ObjectPtr::new(self, id)),
+                    ..Layer::default()
+                };
+                self.raise(BuffEvent::TargetKilled, killer, given);
+            }
+            self.emit(UnitEvent::Death, id, Layer::default());
+        }
+        self.raise_finish(id, reason, killer);
         self.clear_but(id, &[]);
         self.detach_talents(id, false);
+        self.emit(UnitEvent::Finish, id, Layer::default());
         self.detach_talents(id, true);
         self.drop_casts(id);
+        self.emit(BattleEvent::UnitFinish, id, Layer::default());
     }
 }

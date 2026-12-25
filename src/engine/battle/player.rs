@@ -1,4 +1,6 @@
 use super::{BattleController, Fp, Game, HALF_FIXED_DELTA_TIME_FP, PlayerSide, Reason};
+use crate::engine::BuffEvent;
+use crate::engine::context::Layer;
 use crate::engine::{InstanceId, PeriodicTicker, PrecisePeriodicTimer, UnitTweens};
 use crate::entity::{Action, BattleSide, Character};
 use crate::stage::{
@@ -138,18 +140,20 @@ impl BattleController {
         self.record(Event::Cost { cost });
     }
 
-    /// ModifyCost 26D45A8, of which `source` is the source: OnOutputModifier 275F82C (26ED2F4).
-    pub(super) fn modify_cost(&mut self, source: InstanceId, delta: i32) {
+    /// ModifyCost 26D45A8, of which `source` is the source (26ED2F4).
+    pub(crate) fn modify_cost(&mut self, source: Option<InstanceId>, delta: i32) {
         // get_isPlaying (26D46AC): the frame in which the battle ends goes on without it.
         if self.running_game().result.is_some() {
             return;
         }
-        self.finish_buffs(source);
+        if let Some(source) = source {
+            self.raise_modifier(BuffEvent::OutputModifier, source, Layer::default());
+        }
         // get_isCancelled 29CEE7C, before SetCost (26ED310-31C).
         if delta != 0 {
             self.add_cost(delta);
         }
-        let uid = self.instance_uid(source);
+        let uid = source.map_or(0, |id| self.instance_uid(id));
         self.record(Event::CostMod { uid, delta });
     }
 
@@ -300,6 +304,7 @@ impl BattleController {
             escape: Fp::from(0),
             blocked: Vec::new(),
             granted,
+            listeners: Vec::new(),
             toggled: Vec::new(),
             search: PeriodicTicker::new(3),
             blocks: ground.then_some(BattleSide::Enemy),
@@ -312,10 +317,12 @@ impl BattleController {
         let table = &mut self.tweens;
         character.face_born(starts, &mut UnitTweens { table, unit: id });
         self.born_character(id, character);
-        self.reach_born(id);
+        self.listen_auras(id);
+        self.raise_born(id);
         for passive in &op.passives {
             self.new_buff(id, Some(id), passive.clone());
         }
+        self.raise(BuffEvent::OwnerPostBorn, id, Layer::default());
         let c = self.character(id);
         self.record(Event::Deploy {
             uid,
@@ -324,7 +331,7 @@ impl BattleController {
             col: c.tile.col,
             direction: c.direction,
         });
-        self.modify_cost(id, -cost);
+        self.modify_cost(Some(id), -cost);
         self.set_card(i, State::Using(id));
         true
     }
@@ -336,7 +343,7 @@ impl BattleController {
         // 2B60750-A8C, at most the cost of the first deployment.
         let refund = (price as f32 * op.refund).floor() as i32;
         let refund = refund.min(op.panel.cost());
-        self.modify_cost(id, refund);
+        self.modify_cost(Some(id), refund);
         self.finish_me(id, Reason::Withdraw);
     }
 

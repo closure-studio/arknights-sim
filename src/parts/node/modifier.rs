@@ -1,125 +1,394 @@
 //! Nodes that change a hit or a heal, or make one.
-use super::flow::target_options;
-use super::{Site, admit, key, require, wants};
-use crate::engine::{BlackboardValue, Fp};
+use super::flow::TargetOptions;
+use super::{Site, key, one_of, optional_key, require, target, wants};
+use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
+use crate::engine::context::{ActionTargetType, HpChange, Modification, Snapshot};
+use crate::engine::{BattleController, BlackboardValue, BuffEvent, Fp};
 use crate::entity::{
-    Base, BuffEvent, Content, DamageType, Limit, Node, Order, Rules, Selector, TargetSide,
+    Base, Cancel, Content, DamageType, Flag, Limit, Order, Rules, Selector, TargetSide,
 };
 use crate::parts::target::tiles;
-use crate::read::Rule::{Data, Nodes};
+use crate::read::Rule::{Attributes, Buffs, Data, Projectiles, Targets};
 use crate::read::{Object, Result, Unused};
 use std::sync::Arc;
 
-/// Evade 31D8BF4.
-pub(in crate::parts) fn evade(node: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Node> {
-    let admitted = site.event == BuffEvent::TakeDamage;
-    admit(node, admitted, "require ON_TAKE_DAMAGE");
-    require(node, wants! { "_applyWayFilter": "\"ALL\"" });
-    let mask = node.get("_damageMask")?;
-    let probability = site.entry(node, "prob", 0.);
-    let (physical, arts) = match mask.string()? {
-        "PHYSICAL" => (true, false),
-        "MAGICAL" => (false, true),
-        "PHYSICAL_AND_MAGICAL" => (true, true),
-        _ => {
-            let rule = "require PHYSICAL, MAGICAL or PHYSICAL_AND_MAGICAL";
-            return Err(mask.reject(Nodes(rule)));
-        }
+/// DamageTypeMask (cs 426162).
+const MASKS: [(&str, u32); 9] = [
+    ("NONE", 0),
+    ("PHYSICAL", 2),
+    ("MAGICAL", 4),
+    ("PHYSICAL_AND_MAGICAL", 6),
+    ("PURE", 8),
+    ("ANY_ATTACK_EXCEPT_ELEMENT", 14),
+    ("HEAL", 16),
+    ("ELEMENT", 32),
+    ("ANY_ATTACK", 46),
+];
+const MASK: &str = "require a member of DamageTypeMask";
+
+/// Whether the DamageType (cs 426126) of `hit` is in `mask`.
+fn within(mask: u32, hit: &HpChange) -> bool {
+    let bit = match hit.damage {
+        DamageType::Physical => 1,
+        DamageType::Arts => 2,
+        DamageType::Heal => 4,
     };
-    Ok(Node::Evade {
-        physical,
-        arts,
-        probability: probability?,
-    })
+    mask & (1 << bit) != 0
+}
+
+/// Evade 31D8BF4: a share of the damage of these types misses.
+#[derive(Debug)]
+struct Evade {
+    mask: u32,
+}
+
+pub(in crate::parts) fn evade(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let mask = one_of(node, "_damageMask", &MASKS, Data(MASK));
+    // A hit does not know its applyWay.
+    require(node, Targets, wants! { "_applyWayFilter": "\"ALL\"" });
+    Ok(Box::new(Evade { mask: mask? }))
+}
+
+impl ActionNode for Evade {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(Modification::Hp(mut hit)) = snapshot.modifier else {
+            return false;
+        };
+        // It draws nothing for a hit that is cancelled (31D8CDC) or of another type (31D8CFC).
+        if hit.is_cancelled() || hit.damage == DamageType::Heal || !within(self.mask, &hit) {
+            return false;
+        }
+        let share = battle.fp(board, "prob", 0.);
+        if !battle.dice(share.as_float(), "evade") {
+            return false;
+        }
+        hit.cancelled = Some(Cancel::Miss);
+        // 31D8EAC.
+        if let Some(target) = snapshot.target {
+            battle.raise_hit(BuffEvent::EvadeDamage, target, &mut hit);
+        }
+        snapshot.modifier = Some(Modification::Hp(hit));
+        true
+    }
 }
 
 /// AtkScaleUp 32285D8.
-pub(in crate::parts) fn atk_scale_up(
-    node: &mut Object<'_>,
-    site: &mut Site<'_, '_>,
-) -> Result<Node> {
-    let admitted = site.event == BuffEvent::CalculateDamage;
-    admit(node, admitted, "require ON_CALCULATE_DAMAGE");
-    let wants = wants! {
-        "_filterApplyWay": "false",
-        "_filterProjectileKey": "\"\"",
-        "_cancelIfAtkScaleZero": "false",
-        "_overwriteAtkScale": "false",
-    };
-    require(node, wants);
-    // Only under `_filterApplyWay`.
-    node.ignore(Unused::Native, &["_applyWay", "_filterNoneApplyWay"]);
-    let (key, absent) = (key(node, "_atkScaleKey"), node.float("_defaultValue"));
-    Ok(Node::AtkScaleUp(site.entry(node, key?, absent?)?))
+#[derive(Debug)]
+struct AtkScaleUp {
+    /// Without one it does nothing (3228680).
+    key: Option<String>,
+    absent: f32,
+    /// `_cancelIfAtkScaleZero`.
+    cancels: bool,
+    /// `_overwriteAtkScale`.
+    overwrites: bool,
 }
 
-/// DamageScale 322C0B4. A smaller scale could leave a change that native takes for none, after the
-/// events that come before one.
+pub(in crate::parts) fn atk_scale_up(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    require(node, Targets, wants! { "_filterApplyWay": "false" });
+    require(node, Projectiles, wants! { "_filterProjectileKey": "\"\"" });
+    // Only under `_filterApplyWay`.
+    node.ignore(Unused::Native, &["_applyWay", "_filterNoneApplyWay"]);
+    let (key, absent) = (
+        optional_key(node, "_atkScaleKey"),
+        node.float("_defaultValue"),
+    );
+    let (cancels, overwrites) = (
+        node.bool("_cancelIfAtkScaleZero"),
+        node.bool("_overwriteAtkScale"),
+    );
+    Ok(Box::new(AtkScaleUp {
+        key: key?,
+        absent: absent?,
+        cancels: cancels?,
+        overwrites: overwrites?,
+    }))
+}
+
+impl ActionNode for AtkScaleUp {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let (Some(key), Some(info)) = (&self.key, &mut snapshot.atk_info) else {
+            return false;
+        };
+        if self.cancels && info.atk_scale == Fp::from(0) {
+            return false;
+        }
+        let by = battle.fp(board, key, self.absent);
+        info.atk_scale = if self.overwrites {
+            by
+        } else {
+            // BattleUtil.MergeScale 2BF7F8C.
+            (info.atk_scale * by).max(Fp::from(0))
+        };
+        true
+    }
+}
+
+/// DamageScale 322C0B4.
+#[derive(Debug)]
+struct DamageScale {
+    /// `_damageMask`, if it filters.
+    mask: Option<u32>,
+    one_minus: bool,
+    key: Option<String>,
+    /// `_cachedDeltaValueToBBKey`: the entry that adds up what it has changed.
+    cached: Option<String>,
+}
+
 pub(in crate::parts) fn damage_scale(
     node: &mut Object<'_>,
-    site: &mut Site<'_, '_>,
-) -> Result<Node> {
-    let admitted = site.event == BuffEvent::OutputDamage;
-    admit(node, admitted, "require ON_OUTPUT_DAMAGE");
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let mask = one_of(node, "_damageMask", &MASKS, Data(MASK));
+    let mask = match node.bool("_filterDamageType")? {
+        true => Some(mask?),
+        false => None,
+    };
+    // A hit knows neither its applyWay nor a key.
     let wants = wants! {
-        "_filterDamageType": "true",
-        "_damageMask": "\"ANY_ATTACK_EXCEPT_ELEMENT\"",
         "_filterApplyWay": "false",
         "_filterModifierKey": "false",
-        "_isOneMinus": "false",
-        "_isStackable": "false",
-        "_cachedDeltaValueToBBKey": "\"\"",
-        "_customKey": "\"\"",
     };
-    require(node, wants);
+    require(node, Targets, wants);
+    require(node, Buffs, wants! { "_isStackable": "false" });
     // Each only under its flag above.
     let unused = &["_applyWayFilter", "_modifierKey", "_isValidStackCnt"];
     node.ignore(Unused::Native, unused);
-    let scale = site.entry(node, "damage_scale", 1.)?;
-    if scale < Fp::from(1) {
-        let rule = Nodes("require at least 1");
-        return Err(node.reject("blackboard[damage_scale]", rule));
-    }
-    Ok(Node::DamageScale(scale))
+    let one_minus = node.bool("_isOneMinus");
+    let (key, cached) = (
+        optional_key(node, "_customKey"),
+        optional_key(node, "_cachedDeltaValueToBBKey"),
+    );
+    Ok(Box::new(DamageScale {
+        mask,
+        one_minus: one_minus?,
+        key: key?,
+        cached: cached?,
+    }))
 }
+
+impl ActionNode for DamageScale {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(Modification::Hp(hit)) = &mut snapshot.modifier else {
+            return false;
+        };
+        // 322C1DC-1FC: a heal that is cancelled goes on.
+        let gone = hit.is_cancelled() && hit.damage != DamageType::Heal;
+        if gone || self.mask.is_some_and(|mask| !within(mask, hit)) {
+            return false;
+        }
+        let own = if self.one_minus { ONE_MINUS } else { SCALE };
+        let by = battle.fp(board, self.key.as_deref().unwrap_or(own), 1.);
+        let before = hit.value();
+        hit.set_value(if self.one_minus {
+            before * (Fp::from(1) - by).max(Fp::from(0))
+        } else {
+            before * by
+        });
+        if let Some(key) = &self.cached {
+            let sum = hit.value() - before + battle.fp(board, key, 0.);
+            battle.write(board, key, BlackboardValue::Number(sum.as_float()));
+        }
+        true
+    }
+}
+
+/// The entries that DamageScale reads without `_customKey` (322C360).
+const SCALE: &str = "damage_scale";
+const ONE_MINUS: &str = "damage_resistance";
 
 /// ConsumeTrySetHpZeroModifier 3279838.
-pub(in crate::parts) fn consume(node: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Node> {
-    let admitted = site.event == BuffEvent::BeforeTrySetHpZero;
-    admit(node, admitted, "require ON_BEFORE_TRY_SET_HP_ZERO");
-    let wants = wants! {
-        "_blockThisHpSet": "false",
-        "_dontConsumeWhenUndeadable": "true",
-    };
-    require(node, wants);
-    Ok(Node::ConsumeTrySetHpZeroModifier)
+#[derive(Debug)]
+struct ConsumeTrySetHpZeroModifier {
+    /// `_blockThisHpSet`: the HP stay as they are.
+    blocks: bool,
+    /// `_dontConsumeWhenUndeadable`.
+    spares: bool,
 }
 
-/// HealViaMaxHpRatio 3260210. Without `_skipModifierEvent` the heal would have the events of any
-/// other.
-pub(in crate::parts) fn heal(node: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Node> {
-    let rule = "require the start of a buff that an ability or a node gives";
-    admit(node, site.brought(), rule);
-    let wants = wants! {
-        "_healTarget": "\"BUFF_OWNER\"",
-        "_getMaxHpFromTarget": "false",
-        "_ignoreHealFree": "false",
-        "_skipModifierEvent": "true",
-    };
-    require(node, wants);
-    let share = site.entry(node, "hp_ratio", 0.)?;
-    if share < Fp::from(0) {
-        let rule = Data("require a nonnegative number");
-        return Err(node.reject("blackboard[hp_ratio]", rule));
+pub(in crate::parts) fn consume(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let (blocks, spares) = (
+        node.bool("_blockThisHpSet"),
+        node.bool("_dontConsumeWhenUndeadable"),
+    );
+    Ok(Box::new(ConsumeTrySetHpZeroModifier {
+        blocks: blocks?,
+        spares: spares?,
+    }))
+}
+
+impl ActionNode for ConsumeTrySetHpZeroModifier {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
     }
-    Ok(Node::HealViaMaxHpRatio(share))
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let owner = battle.action_target(snapshot, ActionTargetType::BuffOwner);
+        let undeadable = owner.is_some_and(|id| battle.unit(id).has(Flag::Undeadable));
+        let Some(Modification::ZeroHp(attempt)) = &mut snapshot.modifier else {
+            return false;
+        };
+        if attempt.cancelled || self.spares && undeadable {
+            return false;
+        }
+        attempt.delta = if self.blocks {
+            Fp::from(0)
+        } else {
+            attempt.change
+        };
+        attempt.cancelled = true;
+        true
+    }
+}
+
+/// IsConsumerOfTrySetHpZeroModifier 32796BC.
+#[derive(Debug)]
+struct IsConsumer;
+
+pub(in crate::parts) fn is_consumer(
+    _: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(IsConsumer))
+}
+
+impl ActionNode for IsConsumer {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        _: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        snapshot.buff.is_some() && snapshot.main_buff == snapshot.buff
+    }
+}
+
+/// HealViaMaxHpRatio 3260210.
+#[derive(Debug)]
+struct HealViaMaxHpRatio {
+    target: ActionTargetType,
+    /// `_getMaxHpFromTarget`: the share is one of the maximum of the source of the list (3260338).
+    of_source: bool,
+    /// `_skipModifierEvent`: no buff hears of it.
+    silent: bool,
+}
+
+pub(in crate::parts) fn heal(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let target = target(node, "_healTarget");
+    let (of_source, silent) = (
+        node.bool("_getMaxHpFromTarget"),
+        node.bool("_skipModifierEvent"),
+    );
+    let forced = node.get("_ignoreHealFree")?;
+    let silent = silent?;
+    // The flag never counts for one without events (27AA080-90).
+    let rule = Attributes("require false with the events of a heal");
+    forced.check(silent || !forced.bool()?, rule);
+    Ok(Box::new(HealViaMaxHpRatio {
+        target: target?,
+        of_source: of_source?,
+        silent,
+    }))
+}
+
+impl ActionNode for HealViaMaxHpRatio {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(target) = battle.action_target(snapshot, self.target) else {
+            return false;
+        };
+        let of = if self.of_source {
+            snapshot.source
+        } else {
+            Some(target)
+        };
+        let Some(of) = of else {
+            return false;
+        };
+        let amount = battle.fp(board, "hp_ratio", 0.) * battle.unit(of).max_hp();
+        battle.heal(snapshot.source, target, amount, self.silent)
+    }
 }
 
 /// AOEDamage 322E594: a hit of the operator on every enemy on the ground in the box around itself
 /// (322EE34).
-pub(in crate::parts) fn aoe_damage(node: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Node> {
-    let rule = "require the start or the end of a buff on the operator itself";
-    admit(node, site.own() && site.edge(), rule);
+#[derive(Debug)]
+struct AoeDamage {
+    selector: Selector,
+    /// `_damageScale`.
+    key: String,
+}
+
+pub(in crate::parts) fn aoe_damage(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    // The box turns with the operator that is being read (322EDAC).
+    if !site.own() {
+        node.reject("$type", Targets("require a buff on the operator itself"));
+    }
     let wants = wants! {
         "_useAbilitySourceSide": "true",
         "_sourceType": "\"BUFF_SOURCE\"",
@@ -138,7 +407,7 @@ pub(in crate::parts) fn aoe_damage(node: &mut Object<'_>, site: &mut Site<'_, '_
         "_maxTargetCountKey": "\"\"",
         "_filterType": "\"ALL\"",
     };
-    require(node, wants);
+    require(node, Targets, wants);
     // Each only under its flag above.
     let unused = &[
         "_abilityName",
@@ -153,42 +422,73 @@ pub(in crate::parts) fn aoe_damage(node: &mut Object<'_>, site: &mut Site<'_, '_
         "_hitEffectUseSourceFaceTo",
     ];
     node.ignore(Unused::Battle, effects);
-    let options = target_options(node, wants! { "targetMotion": "\"WALK_ONLY\"" });
+    let options = TargetOptions::read(node).and_then(|options| {
+        let known = matches!(options.side, TargetSide::Opposite) && options.motion == (true, false);
+        let rule = Targets("require ENEMY and WALK_ONLY");
+        node.judge(|f| {
+            f.check(known, "_targetOptions", rule);
+            Ok(())
+        })
+    });
     let reach = key(node, "_rangeId").and_then(|range| {
         let rule = Data("require a range with grids");
         tiles(site.t.ranges, range).ok_or_else(|| node.reject("_rangeId", rule))
     });
-    let scale = key(node, "_damageScale").and_then(|key| {
-        if site.board.get(key).is_none() {
-            let rule = Nodes("require the scale");
-            return Err(node.reject(&format!("blackboard[{key}]"), rule));
-        }
-        site.entry(node, key, 0.)
-    });
+    let key = key(node, "_damageScale");
     // One of its keys replaces the range (322ED98), whose name is not known.
     for (key, value) in site.board.entries() {
         if let BlackboardValue::String(_) = value {
-            let rule = Nodes("require only numbers");
+            let rule = Targets("require only numbers");
             node.reject(&format!("blackboard[{key}]"), rule);
         }
     }
     options?;
-    let selector = Selector {
-        rules: Rules {
-            blocked_first: false,
-            side: TargetSide::Opposite,
-            ground_only: true,
-            first: None,
-            order: Order::Oldest,
-            limit: Limit::Most(128),
+    let rules = Rules {
+        blocked_first: false,
+        side: TargetSide::Opposite,
+        ground_only: true,
+        first: None,
+        order: Order::Oldest,
+        limit: Limit::Most(128),
+    };
+    Ok(Box::new(AoeDamage {
+        selector: Selector {
+            rules,
+            reach: reach?,
         },
-        reach: reach?,
-    };
-    let content = Content {
-        damage: DamageType::Arts,
-        base: Base::Current,
-        scale: scale?,
-        buffs: Arc::new([]),
-    };
-    Ok(Node::AoeDamage(Box::new((selector, content))))
+        key: key?.to_owned(),
+    }))
+}
+
+impl ActionNode for AoeDamage {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let source = battle.action_target(snapshot, ActionTargetType::BuffSource);
+        let around = battle.action_target(snapshot, ActionTargetType::BuffOwner);
+        let Some((source, around)) = source.zip(around) else {
+            return false;
+        };
+        let content = Content {
+            damage: DamageType::Arts,
+            base: Base::Current,
+            scale: battle.fp(board, &self.key, 1.),
+            buffs: Arc::new([]),
+        };
+        for target in battle.select(around, &self.selector) {
+            if battle.valid_target(target) {
+                let atk = battle.unit(source).atk();
+                battle.deal(Some(source), target, atk, &content);
+            }
+        }
+        true
+    }
 }

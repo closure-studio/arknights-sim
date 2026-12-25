@@ -106,8 +106,8 @@ pub(super) fn rules(
     let known = motion.is_some_and(|m| *m == 1 || *m == 3);
     let rule = Targets("require ground (1) or all (3)");
     f.check(known, "_targetMotion", rule);
-    // No board has another number under this key (2AB6D48-60): that of a slot is empty, and that of
-    // a skill has only the entries that its attack and its buffs read.
+    // No board has an entry with this key (2AB6D48-60): that of a slot is empty, and that of a skill is
+    // refused with it.
     let rule = Targets("require max_target");
     d.text(f, "_maxTargetKey", "max_target", rule);
     let rule = Targets("require an empty string");

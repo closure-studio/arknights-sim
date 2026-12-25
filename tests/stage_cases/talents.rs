@@ -736,19 +736,6 @@ fn a_buff_template_that_no_run_executes_is_refused_by_its_field() {
             json!({ "ON_BUFF_TRIGGER": [evade] }),
             "eventToActions.ON_BUFF_TRIGGER".into(),
         ),
-        // What a cached shot raises in place of ON_CALCULATE_DAMAGE.
-        (
-            "/evade_physical/eventToActions".into(),
-            json!({ "ON_CALCULATE_CACHED_PROJECTILE_DAMAGE": [evade] }),
-            "eventToActions.ON_CALCULATE_CACHED_PROJECTILE_DAMAGE".into(),
-        ),
-        // Of two events, that whose operand the node does not work on.
-        (
-            "/evade_physical/eventToActions".into(),
-            json!({ "ON_OUTPUT_DAMAGE": [evade], "ON_TAKE_DAMAGE": [evade] }),
-            "eventToActions.ON_OUTPUT_DAMAGE[0].$type".into(),
-        ),
-        (nodes.into(), json!(null), events.into()),
         (nodes.into(), json!([null]), format!("{events}[0]")),
         (
             nodes.into(),
@@ -762,7 +749,7 @@ fn a_buff_template_that_no_run_executes_is_refused_by_its_field() {
         ),
         (
             format!("{nodes}/0/_damageMask"),
-            json!("PURE"),
+            json!("NO_MASK"),
             format!("{events}[0]._damageMask"),
         ),
         (
@@ -783,17 +770,6 @@ fn a_buff_template_that_no_run_executes_is_refused_by_its_field() {
         let expected = format!("{RANG}.talents[0].candidates[0] template evade_physical.{field}: ");
         assert!(error.contains(&expected), "{expected}\n{error}");
     }
-}
-
-#[test]
-fn a_class_in_another_place_is_refused_by_its_own() {
-    let (root, _) = duel(NCBOW, 10, RANG, &[("prob", 1.)]);
-    let (_export, prefabs) = with_passive(RANG, "rang_t_1", "evade_physical");
-    let other = node("evade_physical", "ON_TAKE_DAMAGE", 0);
-    let events = json!({ "ON_BEFORE_TRY_SET_HP_ZERO": [other] }).to_string();
-    let error = refusal(&act(&root, "evade_physical", &events), &prefabs);
-    let rule = "ON_BEFORE_TRY_SET_HP_ZERO[0].$type: require ON_TAKE_DAMAGE";
-    assert!(error.ends_with(rule), "{error}");
 }
 
 #[test]
@@ -900,14 +876,14 @@ fn a_node_that_no_run_executes_is_refused_by_its_field() {
             "airforce_enhance",
             "ON_CALCULATE_DAMAGE",
             0,
-            "_motionMask",
-            json!("ALL"),
+            "_checkMotionTargetFree",
+            json!(true),
         ),
         (
             "airforce_enhance",
             "ON_CALCULATE_DAMAGE",
             1,
-            "_overwriteAtkScale",
+            "_filterApplyWay",
             json!(true),
         ),
         (
@@ -922,14 +898,14 @@ fn a_node_that_no_run_executes_is_refused_by_its_field() {
             "ON_TAKE_DAMAGE",
             0,
             "_targetOptions.targetSide",
-            json!("ALLY"),
+            json!("ALL"),
         ),
         (
             "bubble_t_1",
             "ON_TAKE_DAMAGE",
             1,
             "_buffOwner",
-            json!("MODIFIER_TARGET"),
+            json!("MODIFIER_ORIGINAL_SOURCE"),
         ),
         (
             "bubble_t_1",
@@ -1068,9 +1044,8 @@ fn a_heal_may_not_give_the_key_of_the_skill_of_another() {
     assert!(error.contains(&expected), "{expected}\n{error}");
 }
 
-/// B2 of review 1: native takes the source of the counter from that of its parent (2749B78).
 #[test]
-fn a_buff_for_another_unit_may_not_give_a_counter() {
+fn a_buff_for_another_unit_may_give_a_counter() {
     let aura = "Torappu.Battle.Abilities.AuraAbility";
     let board = [
         ("atk", -0.05),
@@ -1088,46 +1063,31 @@ fn a_buff_for_another_unit_may_not_give_a_counter() {
         let (_export, prefabs) = edited(&[NCBOW], "character", character, &r);
         let (_root, data) = duel(NCBOW, 10, character, &board);
         let input = input(&[(character, 1, (1, 1), 1)]);
-        let error = Run::load(&data, ID, &prefabs, &input).err();
-        let error = error.expect("accepted").to_string();
-        let expected = format!(
-            "{character}.talents[0].candidates[0] template bubble_t_1.eventToActions.\
-             ON_TAKE_DAMAGE[1].$type: require no CreateBuff on a buff for another unit"
-        );
-        assert!(error.contains(&expected), "{expected}\n{error}");
+        Run::load(&data, ID, &prefabs, &input).unwrap();
     }
 }
 
-/// Writes the table without `empty`, or with an action in it, and returns the two errors.
-pub(super) fn acting_empty(root: &Root, load: impl Fn(&GameData) -> Option<String>) -> [String; 2] {
+/// Writes the table without `empty` and returns the error.
+pub(super) fn without_empty(root: &Root, load: impl Fn(&GameData) -> Option<String>) -> String {
     let file = root.0.join(TEMPLATES);
-    let original = read(file.to_str().unwrap());
-    let mut acting = original.clone();
-    acting["empty"]["eventToActions"] = original["evade_physical"]["eventToActions"].clone();
-    let mut missing = original;
-    missing.as_object_mut().unwrap().remove("empty");
-    [acting, missing].map(|table| {
-        std::fs::write(&file, table.to_string()).unwrap();
-        load(&GameData::open(&root.0).unwrap()).expect("accepted")
-    })
+    let mut table = read(file.to_str().unwrap());
+    table.as_object_mut().unwrap().remove("empty");
+    std::fs::write(&file, table.to_string()).unwrap();
+    load(&GameData::open(&root.0).unwrap()).expect("accepted")
 }
 
-/// B3 of review 1.
 #[test]
-fn the_buff_of_a_counter_needs_a_template_without_actions() {
+fn the_buff_of_a_counter_needs_its_template() {
     let board = [("atk", -0.05), ("duration", 5.), ("prob", 1.)];
     let (root, _) = duel(SLIME, 300, BUBBLE, &board);
     let input = input(&[(BUBBLE, 1, (1, 1), 1)]);
     let load = |data: &GameData| Run::load(data, ID, &PREFABS, &input).err();
-    let errors = acting_empty(&root, |data| load(data).map(|e| e.to_string()));
-    let source = format!("{BUBBLE}.talents[0].candidates[0] template ");
-    for (error, field) in errors.iter().zip([
-        "bubble_t_1 creates empty.eventToActions.ON_TAKE_DAMAGE: nothing brings",
-        "bubble_t_1.eventToActions.ON_TAKE_DAMAGE[1]._buff.templateKey empty: \
-         require a template of this name",
-    ]) {
-        assert!(error.contains(&format!("{source}{field}")), "{error}");
-    }
+    let error = without_empty(&root, |data| load(data).map(|e| e.to_string()));
+    let expected = format!(
+        "{BUBBLE}.talents[0].candidates[0] template bubble_t_1.eventToActions.ON_TAKE_DAMAGE[1]\
+         ._buff.templateKey empty: require a template of this name"
+    );
+    assert!(error.contains(&expected), "{expected}\n{error}");
 }
 
 /// B4 of review 1: native puts this entry in the place of the time that is left (273F6FC).

@@ -1,12 +1,12 @@
-use super::action::{Attempt, HpChange, Operand};
 use super::{BattleController, HALF_FIXED_DELTA_TIME_FP, Reason};
+use crate::engine::context::{AbilityRef, AttackInfo, Attempt, HpChange, Layer, Modification};
 use crate::engine::{
-    EnemyState, Flag, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
-    wait_while_for_fixed_seconds_fp,
+    BattleEvent, BuffEvent, BuffId, EnemyState, Flag, Fp, InstanceId, ObjectPtr, Routine, Step,
+    UnitEvent, wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
-    Ability, AbilityGroup, AbilityId, Attack, Base, BuffEvent, Cancel, Cast, Character, Content,
-    DamageType, Grouping, Hit, HitBuff, Passive, Playing, Selector, TriggerId, Unit,
+    Ability, AbilityGroup, AbilityId, Attack, Base, Cancel, Cast, Character, Content, DamageType,
+    Grouping, Hit, HitBuff, Passive, Playing, Selector, TriggerId, Unit,
 };
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -47,8 +47,11 @@ impl BattleController {
                 self.stop_skill(id);
             }
             if change.0 == Character::BORN {
-                // OnOwnerLocate 275D01C, OnOwnerBornExit 275D3D0.
-                self.finish_buffs(id);
+                // Character.OnLocate 2B6A19C, then BornState.OnExit 2B7129C.
+                self.emit(UnitEvent::Locate, id, Layer::default());
+                self.raise(BuffEvent::OwnerLocate, id, Layer::default());
+                self.emit(BattleEvent::CharacterLocate, id, Layer::default());
+                self.raise(BuffEvent::OwnerBornExit, id, Layer::default());
             }
             self.change_state(id, change);
         } else if c.acts() {
@@ -80,9 +83,9 @@ impl BattleController {
         let beside = enemy.beside_highland(&stage.map);
         let transition = enemy.tick_state(stage, (now, dt), attack.is_some(), &mut tweens);
         if let Some(change) = transition {
-            // OnBeforeExitUnbalancedState 276DBE0.
+            // 276DBE0.
             if change.0 == EnemyState::Unbalance as i32 {
-                self.finish_buffs(id);
+                self.raise(BuffEvent::BeforeExitUnbalancedState, id, Layer::default());
             }
             // As the exits of ATTACK and COMBAT do (2B92DB4–E2C, 2B95448–CC).
             if change.1 == EnemyState::Stun as i32 {
@@ -90,8 +93,8 @@ impl BattleController {
             }
             self.change_state(id, change);
         } else if beside {
-            // OnCollideWithHighLand 276D82C, which no buff here listens to.
-            self.finish_buffs(id);
+            // 276D82C.
+            self.raise(BuffEvent::CollideWithHighland, id, Layer::default());
         }
         if let Some((ability, targets)) = attack {
             self.cast(id, ability, targets, true);
@@ -220,8 +223,12 @@ impl BattleController {
         let mode = self.unit(id).mode;
         // Character.OnBeforeAttack 2B6A874 asks the skill first.
         let (ability, targets) = self.before_attack(id, ability, targets);
-        // OnBeforeAttack 276B3CC, OnAbilityStart 27652D0.
-        self.finish_buffs(id);
+        if !self.is_enemy(id) {
+            // 2B6A9BC.
+            self.emit(BattleEvent::CharacterAtkOrCbt, id, Layer::default());
+        }
+        // 276B3CC.
+        self.raise(BuffEvent::BeforeAttack, id, Layer::default());
         // An attack does not start if that has switched the mode (2B736E8). ATTACK stays.
         if self.unit(id).mode != mode {
             return;
@@ -235,6 +242,7 @@ impl BattleController {
             let chosen = targets.iter().map(|&target| ObjectPtr::new(self, target));
             Aim::Chosen(chosen.collect())
         };
+        self.raise_ability(BuffEvent::AbilityStart, id, ability);
         self.start_cast(id, ability, aim, first, None);
         self.record(Event::Cast {
             uid: self.instance_uid(id),
@@ -250,8 +258,8 @@ impl BattleController {
     /// its end. Returns whether it is accepted: an animated action needs an owner that is alive, as it
     /// does not `_allowNoTarget`, a sequence its first child and a parallel group any of them.
     ///
-    /// A unit that is leaving can cast until [`Self::clear_buffs`] drops all that it casts.
-    pub(super) fn cast_directly(
+    /// A unit that is leaving can cast until [`Self::leave`] drops all that it casts.
+    pub(crate) fn cast_directly(
         &mut self,
         id: InstanceId,
         ability: AbilityId,
@@ -268,9 +276,9 @@ impl BattleController {
             _ if self.valid_target(id) => vec![id],
             _ => return false,
         };
-        // OnAbilityStart 27652D0. If that has ended the unit, its abilities are gone.
+        // If that has ended the unit, its abilities are gone.
         let stays = self.on_field(id);
-        self.finish_buffs(id);
+        self.raise_ability(BuffEvent::AbilityStart, id, ability);
         if stays && !self.on_field(id) {
             return false;
         }
@@ -287,6 +295,22 @@ impl BattleController {
         let targets = targets.map(|target| ObjectPtr::new(self, target));
         let aim = Aim::Chosen(targets.collect());
         self.start_cast(id, ability, aim, first, by);
+        true
+    }
+    /// AbilityStandard.CastToTarget 268D79C on the unit itself: only an ability that is ready takes it.
+    pub(crate) fn cast_on_itself(&mut self, id: InstanceId, ability: AbilityId) -> bool {
+        if !self.unit(id).ready(ability) || !self.cast_directly(id, ability, true, None) {
+            return false;
+        }
+        let uid = self.instance_uid(id);
+        self.record(Event::Cast {
+            uid,
+            target: uid,
+            cooldown: self.unit(id).abilities[ability.0]
+                .cooldown
+                .remaining
+                .raw_value(),
+        });
         true
     }
     /// The children start before the group itself does.
@@ -315,7 +339,7 @@ impl BattleController {
             return false;
         }
         // As that of each child.
-        self.finish_buffs(id);
+        self.raise_ability(BuffEvent::AbilityStart, id, ability);
         if stays && !self.on_field(id) {
             return false;
         }
@@ -415,10 +439,8 @@ impl BattleController {
                 }
                 Phase::Spell => {
                     battle.unit_mut(id).abilities[ability.0].listening = false;
-                    // OnBeforeAbilitySpellOn 2768F54 and OnAbilitySpellOn 2769374. If it switches the
-                    // mode, the ability is detached and its targets are gone (268E4A4-CC).
-                    battle.finish_buffs(id);
-                    let lost = !battle.spell(id, ability, &mut aim);
+                    battle.raise_ability(BuffEvent::BeforeAbilitySpellOn, id, ability);
+                    let lost = !battle.execute_spell(id, ability, &mut aim);
                     if battle.unit(id).abilities[ability.0].cast.is_none() {
                         return Step::Done;
                     }
@@ -460,8 +482,51 @@ impl BattleController {
             c.show_front(&mut tweens);
         }
     }
+    /// The buffs of `owner` hear of `event` of its `ability`.
+    pub(super) fn raise_ability(
+        &mut self,
+        event: BuffEvent,
+        owner: InstanceId,
+        ability: AbilityId,
+    ) {
+        let given = Layer {
+            ability: Some(AbilityRef { owner, ability }),
+            ..Layer::default()
+        };
+        self.raise(event, owner, given);
+    }
+    /// AbilityStandard.ExecuteSpell 269225C: all that it brings about finds the ability and its owner in
+    /// the context. If the buffs that hear of it first switch the mode, the ability is detached and its
+    /// targets are gone (268E4A4-CC).
+    fn execute_spell(&mut self, id: InstanceId, ability: AbilityId, aim: &mut Aim) -> bool {
+        let own = ObjectPtr::new(self, id);
+        let input = match aim {
+            Aim::Chosen(targets) => targets.first().copied(),
+            Aim::AtEvent(_, input) => *input,
+        };
+        let input = input.and_then(|input| input.lock(self));
+        self.within(
+            |top| {
+                top.ability = Some(AbilityRef { owner: id, ability });
+                top.source = Some(own);
+            },
+            |battle| {
+                battle.within(
+                    |top| top.main_target = input,
+                    |battle| battle.raise_ability(BuffEvent::AbilitySpellOn, id, ability),
+                );
+                battle.spell(id, ability, aim, input)
+            },
+        )
+    }
     /// What the event of a cast brings about. Returns false if the cast is lost for want of a target.
-    fn spell(&mut self, id: InstanceId, ability: AbilityId, aim: &mut Aim) -> bool {
+    fn spell(
+        &mut self,
+        id: InstanceId,
+        ability: AbilityId,
+        aim: &mut Aim,
+        input: Option<InstanceId>,
+    ) -> bool {
         // ActiveBuffAbility.DoOnSpellStart 303C144, which ends with the timer (303C3D0).
         if let Attack::Buffs { buffs, .. } = &self.unit(id).abilities[ability.0].attack {
             let buffs = buffs.clone();
@@ -493,21 +558,30 @@ impl BattleController {
                 (targets.collect(), input.is_some())
             }
         };
-        if !self.reach(id, ability, &targets) && needed {
+        if !self.reach(id, ability, &targets, input) && needed {
             return false;
         }
         // OnOutputAttackOrHeal 2695440, for the first spell of a cast (2692534-90), if the ability deals
-        // or heals (2694D04).
+        // or heals (2694D04). Here a cast has one spell.
         if !self.unit(id).commons.contains(&ability) {
+            self.raise_ability(BuffEvent::OutputAtkOrHeal, id, ability);
             self.gain_sp(id, SpSource::Attack);
+            self.raise_ability(BuffEvent::OutputAtkOrHealEachSpell, id, ability);
         }
         true
     }
     /// AbilityStandard.DoCastOnTargets 2693824: one after another, each judged when its turn comes,
     /// wherever it is by then, until the cast has ended. Returns whether there was one.
-    fn reach(&mut self, id: InstanceId, ability: AbilityId, targets: &[ObjectPtr]) -> bool {
+    fn reach(
+        &mut self,
+        id: InstanceId,
+        ability: AbilityId,
+        targets: &[ObjectPtr],
+        input: Option<InstanceId>,
+    ) -> bool {
+        let own = ObjectPtr::new(self, id);
         let mut reached = false;
-        for target in targets {
+        for &aimed in targets {
             let Ability {
                 attack,
                 playback,
@@ -525,7 +599,7 @@ impl BattleController {
                     motion.and_then(|motion| motion.hit.clone())
                 }
             };
-            let Some(target) = target.lock(self).filter(|&t| self.valid_target(t)) else {
+            let Some(target) = aimed.lock(self).filter(|&t| self.valid_target(t)) else {
                 continue;
             };
             reached = true;
@@ -533,23 +607,39 @@ impl BattleController {
                 uid: self.instance_uid(id),
                 target: self.instance_uid(target),
             });
-            let unit = self.unit(id);
-            match hit {
-                Some(Hit::Shot(shot)) => {
-                    // Its mount points are those of the last P9.
-                    let time = unit.playing.expect("a shot plays its clip").elapsed;
-                    self.launch(id, target, shot, time);
-                }
-                Some(Hit::Strike(content)) => self.deal(Some(id), target, unit.atk(), &content),
-                Some(Hit::Buffs(buffs)) => {
-                    for passive in buffs.iter() {
-                        self.new_buff(target, Some(id), passive.clone());
-                    }
-                }
-                None => {}
+            // OnCastOnTarget 2691904.
+            let layer = |top: &mut Layer| {
+                top.target = Some(aimed);
+                top.main_target = input;
+            };
+            self.within(layer, |battle| battle.strike(id, target, hit));
+            if own.lock(self).is_some() {
+                let given = Layer {
+                    ability: Some(AbilityRef { owner: id, ability }),
+                    target: Some(aimed),
+                    ..Layer::default()
+                };
+                self.raise(BuffEvent::AbilityCastOnTarget, id, given);
             }
         }
         reached
+    }
+    fn strike(&mut self, id: InstanceId, target: InstanceId, hit: Option<Hit>) {
+        let unit = self.unit(id);
+        match hit {
+            Some(Hit::Shot(shot)) => {
+                // Its mount points are those of the last P9.
+                let time = unit.playing.expect("a shot plays its clip").elapsed;
+                self.launch(id, target, shot, time);
+            }
+            Some(Hit::Strike(content)) => self.deal(Some(id), target, unit.atk(), &content),
+            Some(Hit::Buffs(buffs)) => {
+                for passive in buffs.iter() {
+                    self.new_buff(target, Some(id), passive.clone());
+                }
+            }
+            None => {}
+        }
     }
     /// The unit itself ends its running attacks. The ability of its skill ends with the skill, and a
     /// common one goes on (100-p57-k, seq 87650-87794).
@@ -588,7 +678,7 @@ impl BattleController {
     }
     /// Unit.OnSwitchMode 2BCEE24 with `restartFSM`: the state of the operator `id`, which is not SKILL,
     /// starts again (462C6D0, 462C190).
-    pub(super) fn restart_state(&mut self, id: InstanceId) {
+    pub(crate) fn restart_state(&mut self, id: InstanceId) {
         let state = self.character(id).state();
         // AttackState.OnExit 2B73C34 ends the attack of a replacement, which the mode has not dropped.
         if state == Character::ATTACK {
@@ -617,7 +707,7 @@ impl BattleController {
         }
     }
     /// Unit.SwitchMode 2BC7690 without `force`, `isInit` and `restartFSM`, for an executable mode.
-    pub(super) fn change_mode(&mut self, id: InstanceId, mode: usize) {
+    pub(crate) fn change_mode(&mut self, id: InstanceId, mode: usize) {
         // InactiveMode 2BCB9F4, Ability.DoDetach 268A328-50 and 268A40C.
         for ability in self.unit(id).slots().abilities() {
             let a = &self.unit(id).abilities[ability.0];
@@ -663,8 +753,11 @@ impl BattleController {
             .cooldown
             .remaining
             .raw_value();
-        // OnAbilityFinish 2768A28, called by the first of the OnCastEnd overrides (2693114).
-        self.finish_buffs(id);
+        // Entity.OnAbilityFinish 27C326C, called by the first of the OnCastEnd overrides (2693114).
+        self.raise_ability(BuffEvent::AbilityFinish, id, ability);
+        if reason == End::Owner {
+            self.raise_ability(BuffEvent::AbilityInterrupted, id, ability);
+        }
         let unit = self.unit_mut(id);
         let stunned = unit.stunned();
         let a = &mut unit.abilities[ability.0];
@@ -704,6 +797,8 @@ impl BattleController {
                 self.character_mut(id).escape = self.fixed_play_time() + escape;
                 self.after_attack(id, ability, reason);
             }
+            // 2B6AD48, 2B8E014.
+            self.raise_ability(BuffEvent::AfterAttack, id, ability);
             // ATTACK.OnTick exits next P3; only COMBAT chains on enemy finish (2B92CCC, 2B9F600).
             if reason != End::Owner {
                 self.act(id, false);
@@ -721,7 +816,7 @@ impl BattleController {
     }
     /// A hit on `target`. `source` is `None` for a unit that is no object any more, and `atk` the
     /// attack that it had when it struck or launched.
-    pub(in crate::engine) fn deal(
+    pub(crate) fn deal(
         &mut self,
         source: Option<InstanceId>,
         target: InstanceId,
@@ -740,88 +835,207 @@ impl BattleController {
             Base::Launch { .. } => atk,
             Base::TargetMaxHp => self.unit(target).max_hp(),
         };
-        if let (Base::Launch { sourced }, DamageType::Physical | DamageType::Arts) =
-            (content.base, content.damage)
-        {
-            // 2BF8A2C calls OnCalculateCachedProjectileDamage (2763D90), which no buff here listens to,
-            // in place of OnCalculateDamage, and forgets the source only then.
+        let mut info = AttackInfo {
+            atk,
+            atk_scale: content.scale,
+        };
+        let damage = content.damage;
+        if let (Base::Launch { sourced }, true) = (content.base, damage != DamageType::Heal) {
+            // CalculateCachedAtkDamageFromProjectile 2BF8A2C forgets the source only after its event.
             if let Some(source) = source {
-                self.finish_buffs(source);
+                let event = BuffEvent::CalculateCachedProjectileDamage;
+                self.raise_attack(event, source, target, &mut info);
             }
-            let source = source.filter(|_| sourced);
-            return self.settle(source, target, atk * content.scale, content.damage);
+            let amount = self.formula(None, target, info, damage);
+            self.settle(source.filter(|_| sourced), target, amount, damage);
+            return;
         }
-        let atk = self.final_atk(source, target, atk, content.scale, content.damage);
-        self.settle(source, target, atk, content.damage);
+        let amount = self.formula(source, target, info, damage);
+        self.settle(source, target, amount, damage);
     }
-    /// AttackInfo.GetFinalAtk 27354B4 and CalculateHeal 2735C0C, for an attack that brings `scale`.
-    /// `source` is `None` for a unit that is no object any more.
-    pub(super) fn final_atk(
+    /// BattleFormula.CalculateDamage 2734A9C, and CalculateHeal 2735C0C, which calls none of the events
+    /// (2735BE8-F0). `source` is whoever hears of it.
+    pub(super) fn formula(
         &mut self,
         source: Option<InstanceId>,
         target: InstanceId,
-        atk: Fp,
-        mut scale: Fp,
+        mut info: AttackInfo,
         damage: DamageType,
     ) -> Fp {
-        // CalculateHeal calls none of its events (2735BE8-F0).
-        if let (Some(source), DamageType::Physical | DamageType::Arts) = (source, damage) {
-            let operand = Operand::Scale(&mut scale);
-            self.raise(BuffEvent::CalculateDamage, source, target, operand);
+        let damages = damage != DamageType::Heal;
+        let source = source.filter(|_| damages);
+        if let Some(source) = source {
+            self.raise_attack(BuffEvent::CalculateDamage, source, target, &mut info);
         }
-        atk * scale
+        if damages {
+            self.raise_attack(BuffEvent::BeingCalculateDamage, target, target, &mut info);
+        }
+        let amount = self
+            .unit(target)
+            .calculate(info.atk * info.atk_scale, damage);
+        if let Some(source) = source {
+            self.raise_attack(BuffEvent::AfterCalculateDamage, source, target, &mut info);
+        }
+        amount
     }
-    /// What a hit with this final attack does to `target`.
+    /// The buffs of `owner` hear of `event` of an attack on `target`, which can change `info`.
+    fn raise_attack(
+        &mut self,
+        event: BuffEvent,
+        owner: InstanceId,
+        target: InstanceId,
+        info: &mut AttackInfo,
+    ) {
+        let given = Layer {
+            target: Some(ObjectPtr::new(self, target)),
+            atk_info: Some(*info),
+            ..Layer::default()
+        };
+        if let Some(changed) = self.raise(event, owner, given).atk_info {
+            *info = changed;
+        }
+    }
+    /// What a change of the HP of `target` by this `amount` does. Returns whether it counts.
     pub(super) fn settle(
         &mut self,
         source: Option<InstanceId>,
         target: InstanceId,
-        atk: Fp,
+        amount: Fp,
         damage: DamageType,
-    ) {
+    ) -> bool {
         let before = self.unit(target).hp;
-        // The sweeps below leave it alone: a buff that has ended is out of the attributes already.
-        let amount = self.unit(target).calculate(atk, damage);
         let mut hit = HpChange {
             source,
+            target,
             damage,
             change: amount,
             cancelled: None,
         };
-        // ApplyModifier returns before it asks the target for what MathUtil.IsZero accepts (27AA040).
-        if !amount.near(Fp::from(0)) {
-            // OnBeforeApplyingModifier 275E61C from 27AA09C and OnOutputModifier 275F82C from
-            // 27AA114, before any flag or the HP.
-            self.finish_buffs(target);
+        // ApplyModifier returns for an amount of zero before anyone hears of it (27AA040).
+        if !hit.is_cancelled() {
+            // 275E61C from 27AA09C and 275F82C from 27AA114, before any flag or the HP.
+            self.raise_hit(BuffEvent::BeforeApplyingModifier, target, &mut hit);
             if let Some(source) = source {
-                self.finish_buffs(source);
+                self.raise_hit(BuffEvent::OutputModifier, source, &mut hit);
                 // 27C10B0, for no heal.
                 if damage != DamageType::Heal {
-                    let operand = Operand::Hit(&mut hit);
-                    self.raise(BuffEvent::OutputDamage, source, source, operand);
+                    self.raise_hit(BuffEvent::OutputDamage, source, &mut hit);
                 }
             }
-        }
-        hit.cancelled = self.unit(target).cancels(hit.change, damage);
-        // OnTakeDamage 27C4568, before the HP is written: for the last hit as well, but not for an
-        // amount of zero, for which ApplyModifier has returned.
-        if damage != DamageType::Heal && hit.cancelled != Some(Cancel::None) {
-            // 27C46DC: also for a hit that a buff then evades (27C46FC).
-            if hit.cancelled.is_none() {
-                self.gain_sp(target, SpSource::Hit);
+            if let Some(reason) = self.unit(target).cancels(damage) {
+                hit.cancelled = Some(reason);
             }
-            let operand = Operand::Hit(&mut hit);
-            self.raise(BuffEvent::TakeDamage, target, target, operand);
+            // OnTakeDamage 27C4568, before the HP is written: for the last hit as well.
+            if damage != DamageType::Heal {
+                // 27C46DC, 27C6354: also for a hit that a buff then evades (27C46FC).
+                if !hit.is_cancelled() {
+                    self.gain_sp(target, SpSource::Hit);
+                }
+                self.raise_hit(BuffEvent::TakeDamage, target, &mut hit);
+            } else {
+                // OnTakeHeal 27C1960: no buff hears of it.
+                let given = Layer {
+                    modifier: Some(Modification::Hp(hit)),
+                    ..Layer::default()
+                };
+                self.emit(UnitEvent::TakeHeal, target, given);
+            }
         }
         self.apply(target, before, amount, &hit);
+        // Entity.OnAppliedModifier 27C14C8.
+        if !hit.is_cancelled() {
+            self.raise_hit(BuffEvent::AppliedModifier, target, &mut hit);
+            if let Some(source) = source {
+                let event = match damage {
+                    DamageType::Heal => BuffEvent::AfterOutputHeal,
+                    _ => BuffEvent::AfterOutputDamage,
+                };
+                self.raise_hit(event, source, &mut hit);
+            }
+        }
+        !hit.is_cancelled()
     }
+
+    /// The heal of a node. The flag SKIP_MODIFIER_EVENT of a `silent` one takes it past every event of
+    /// ApplyModifier (27AA080-90): HEAL_FREE does not cancel it, and no buff finishes for it. The two
+    /// events that remain, 275F0A8 and 275F9B0, finish some only after an action, which none has.
+    /// Returns whether it counts.
+    pub(crate) fn heal(
+        &mut self,
+        source: Option<InstanceId>,
+        target: InstanceId,
+        amount: Fp,
+        silent: bool,
+    ) -> bool {
+        let unit = self.unit(target);
+        if !unit.has_hp() {
+            return false;
+        }
+        if !silent {
+            return self.settle(source, target, amount, DamageType::Heal);
+        }
+        let hit = HpChange {
+            source,
+            target,
+            damage: DamageType::Heal,
+            change: amount,
+            cancelled: None,
+        };
+        self.apply(target, unit.hp, amount, &hit);
+        !hit.is_cancelled()
+    }
+
+    /// The buffs of `owner` hear of `event`, which can change `hit`.
+    pub(crate) fn raise_hit(&mut self, event: BuffEvent, owner: InstanceId, hit: &mut HpChange) {
+        let given = Layer {
+            modifier: Some(Modification::Hp(*hit)),
+            ..Layer::default()
+        };
+        if let Some(Modification::Hp(changed)) = self.raise_modifier(event, owner, given) {
+            *hit = changed;
+        }
+    }
+
+    /// The buffs of `owner` hear of `event`, then its pool, and for some events that of the battle
+    /// (27C0E4C, 27C0FB0, 27C14C8, 27C1C94, 27C1F7C, 27C4568). Returns the modifier as the buffs leave
+    /// it.
+    pub(super) fn raise_modifier(
+        &mut self,
+        event: BuffEvent,
+        owner: InstanceId,
+        given: Layer,
+    ) -> Option<Modification> {
+        let modifier = self.raise(event, owner, given).modifier;
+        let (unit, all) = match event {
+            BuffEvent::BeforeApplyingModifier => (
+                UnitEvent::BeforeApplyingModifier,
+                Some(BattleEvent::BeforeApplyingModifier),
+            ),
+            BuffEvent::AppliedModifier => (
+                UnitEvent::AppliedModifier,
+                Some(BattleEvent::AppliedModifier),
+            ),
+            BuffEvent::OutputModifier => (UnitEvent::OutputModifier, None),
+            BuffEvent::OutputDamage => (UnitEvent::OutputDamage, None),
+            BuffEvent::TakeDamage => (UnitEvent::TakeDamage, None),
+            BuffEvent::EvadeDamage => (UnitEvent::EvadeDamage, None),
+            _ => return modifier,
+        };
+        let given = Layer { modifier, ..given };
+        self.emit(unit, owner, given);
+        if let Some(event) = all {
+            self.emit(event, owner, given);
+        }
+        modifier
+    }
+
     /// ApplyModifier 27A9F3C from 27AA128 on: what `hit` does to the HP that was `before`, unless
     /// something has cancelled it. `amount` is what was asked for.
     pub(super) fn apply(&mut self, target: InstanceId, before: Fp, amount: Fp, hit: &HpChange) {
         let uid = self.instance_uid(target);
         let source = hit.source.map_or(0, |id| self.instance_uid(id));
         let kept = self.unit(target).hp;
-        if hit.cancelled.is_none() {
+        if !hit.is_cancelled() {
             // get_finalDelta 29D0010: a value that has wrapped below zero changes nothing.
             let change = match hit.damage {
                 DamageType::Heal => hit.change.max(Fp::from(0)),
@@ -842,11 +1056,11 @@ impl BattleController {
             delta: taken.raw_value(),
             after,
         });
-        if let Some(reason) = hit.cancelled {
+        if hit.is_cancelled() {
             self.record(Event::Cancel {
                 uid,
                 source,
-                reason: reason as i32,
+                reason: hit.cancelled.unwrap_or(Cancel::None) as i32,
             });
         }
     }
@@ -854,30 +1068,34 @@ impl BattleController {
     /// attempt, of which its buffs hear first (27BD514-B4). One that is cancelled changes the HP of that
     /// moment by its real delta alone (27BD5E8-610) and leaves 1 at least (27BD974); any other writes
     /// `hp`. Returns the HP before the write, and the consumer for [`Self::settle_zero`].
-    pub(super) fn write_hp(&mut self, id: InstanceId, mut hp: Fp) -> (Fp, Option<u32>) {
+    pub(super) fn write_hp(&mut self, id: InstanceId, mut hp: Fp) -> (Fp, Option<BuffId>) {
         let unit = self.unit(id);
         let change = hp - unit.hp;
         let mut attempt = Attempt {
+            target: id,
             change,
             cancelled: false,
             delta: Fp::from(0),
-            consumer: None,
         };
+        let mut consumer = None;
         if unit.has_hp() && hp.at_most(Fp::from(0)) {
-            let event = BuffEvent::BeforeTrySetHpZero;
-            if change.near(Fp::from(0)) {
-                attempt.cancelled = true;
-                // The walk comes to it first, whether it listens or not.
-                attempt.consumer = unit.buffs.first().filter(|_| unit.buffs.hears(event));
+            attempt.cancelled = change.near(Fp::from(0));
+            let given = Layer {
+                modifier: Some(Modification::ZeroHp(attempt)),
+                ..Layer::default()
+            };
+            let raised = self.raise(BuffEvent::BeforeTrySetHpZero, id, given);
+            if let Some(Modification::ZeroHp(changed)) = raised.modifier {
+                attempt = changed;
             }
-            self.raise(event, id, id, Operand::Attempt(&mut attempt));
+            consumer = raised.consumer;
             if attempt.cancelled {
                 hp = self.unit(id).hp + attempt.delta;
             }
         }
         let before = self.unit(id).hp;
         self.unit_mut(id).set_hp(hp, attempt.cancelled);
-        (before, attempt.consumer)
+        (before, consumer)
     }
     /// What it does after the write: it ends a unit whose HP it has set to zero, by the hand of
     /// `killer` if that is what has done it, or lets the buffs hear of the `consumer` of the attempt
@@ -886,17 +1104,23 @@ impl BattleController {
         &mut self,
         id: InstanceId,
         killer: Option<InstanceId>,
-        consumer: Option<u32>,
+        consumer: Option<BuffId>,
     ) {
-        if let Some(consumer) = consumer {
-            let operand = Operand::Consumer(consumer);
-            return self.raise(BuffEvent::PostTrySetHpZero, id, id, operand);
+        if consumer.is_some() {
+            let given = Layer {
+                main_buff: consumer,
+                ..Layer::default()
+            };
+            self.raise(BuffEvent::PostTrySetHpZero, id, given);
+            return;
         }
         let dead = self.is_enemy(id) && self.enemy(id).state().is_none();
         if self.unit(id).hp == Fp::from(0) && !dead {
             self.record(Event::HpZero {
                 uid: self.instance_uid(id),
             });
+            // Entity.OnHpZero 27C00E8.
+            self.raise(BuffEvent::OwnerBeforeDead, id, Layer::default());
             self.finish_by(id, Reason::Death, killer);
         }
     }

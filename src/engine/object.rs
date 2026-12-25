@@ -1,10 +1,11 @@
 use std::num::NonZeroU32;
 mod projectile;
 
-use super::{BattleController, Enemy, Fp, Game, UnitTweens};
+use super::context::Layer;
+use super::{BattleController, BattleEvent, Enemy, Fp, Game, UnitTweens};
 use crate::entity::{BattleSide, Character, Unit};
-use crate::stage::Stage;
 use crate::stage::map::TileMap;
+use crate::stage::{GridPosition, Stage};
 use crate::trace::Event;
 
 /// Stable BObject handle independent of allocation UID, valid only in the issuing controller and its clones.
@@ -216,10 +217,14 @@ impl BattleController {
         c
     }
     pub(super) fn unit_mut(&mut self, id: InstanceId) -> &mut Unit {
+        self.any_unit_mut(id).expect("expected a unit")
+    }
+    /// [`Self::unit_mut`], unless `id` has none any more.
+    pub(super) fn any_unit_mut(&mut self, id: InstanceId) -> Option<&mut Unit> {
         match &mut self.object_manager.instances[id.0].payload {
-            Payload::Character(c) => &mut c.unit,
-            Payload::Enemy(e) => &mut e.unit,
-            Payload::Plain(_) | Payload::Projectile(_) => unreachable!("expected unit"),
+            Payload::Character(c) => Some(&mut c.unit),
+            Payload::Enemy(e) => Some(&mut e.unit),
+            Payload::Plain(_) | Payload::Projectile(_) => None,
         }
     }
     pub(super) fn character_and_tweens(
@@ -242,41 +247,54 @@ impl BattleController {
         (unit, UnitTweens { table, unit: id })
     }
     /// Entity.alive 27AEE6C: what blocking (2B80204), effects and damage (27AA010) ask of a target.
-    pub(super) fn valid_target(&self, id: InstanceId) -> bool {
+    pub(crate) fn valid_target(&self, id: InstanceId) -> bool {
         self.unit(id).has_hp() && self.on_field(id)
     }
     /// Whether `id` names a unit that has not died, withdrawn or left through the exit. One with
     /// exactly the tolerance of HP has not, although it is no target.
-    pub(super) fn on_field(&self, id: InstanceId) -> bool {
+    pub(crate) fn on_field(&self, id: InstanceId) -> bool {
         match &self.object_manager.instances[id.0].payload {
             Payload::Character(c) => !c.stopped && c.unit.hp != super::Fp::from(0),
             Payload::Enemy(e) => e.state().is_some(),
             Payload::Plain(_) | Payload::Projectile(_) => false,
         }
     }
-    pub(super) fn is_enemy(&self, id: InstanceId) -> bool {
+    pub(crate) fn is_enemy(&self, id: InstanceId) -> bool {
         matches!(
             self.object_manager.instances[id.0].payload,
             Payload::Enemy(_)
         )
     }
-    pub(super) fn enemy(&self, id: InstanceId) -> &Enemy {
+    pub(crate) fn enemy(&self, id: InstanceId) -> &Enemy {
         let Payload::Enemy(e) = &self.object_manager.instances[id.0].payload else {
             unreachable!("exit requires an enemy")
         };
         e
     }
-    pub(super) fn character(&self, id: InstanceId) -> &Character {
+    pub(crate) fn character(&self, id: InstanceId) -> &Character {
         let Payload::Character(c) = &self.object_manager.instances[id.0].payload else {
             unreachable!("using card owns a character")
         };
         c
     }
-    pub(super) fn unit(&self, id: InstanceId) -> &Unit {
+    pub(crate) fn unit(&self, id: InstanceId) -> &Unit {
+        self.any_unit(id).expect("expected a unit")
+    }
+    /// [`Self::unit`], unless `id` has none any more.
+    pub(super) fn any_unit(&self, id: InstanceId) -> Option<&Unit> {
         match &self.object_manager.instances[id.0].payload {
-            Payload::Character(c) => &c.unit,
-            Payload::Enemy(e) => &e.unit,
-            Payload::Plain(_) | Payload::Projectile(_) => unreachable!("expected a unit"),
+            Payload::Character(c) => Some(&c.unit),
+            Payload::Enemy(e) => Some(&e.unit),
+            Payload::Plain(_) | Payload::Projectile(_) => None,
+        }
+    }
+    /// Entity.rootTile: the tile under the unit.
+    pub(super) fn root_tile(&self, id: InstanceId) -> GridPosition {
+        if self.is_enemy(id) {
+            let (x, y) = self.enemy(id).map_position();
+            GridPosition::from_vector_position(x, y)
+        } else {
+            self.character(id).tile
         }
     }
     /// The rows of Entity.Init and Entity.OnBorn. Both show the panel without its buffs
@@ -361,6 +379,8 @@ impl BattleController {
         // FaceSwitcher.Reset 26A5BA8.
         let (unit, mut tweens) = self.unit_and_tweens(id);
         unit.stop_turn(&mut tweens);
+        // Entity.OnReset 27BF9A4.
+        unit.events.reset();
         let object = &self.object_manager.instances[id.0];
         let Payload::Enemy(enemy) = &object.payload else {
             self.record(Event::CharRecycle {
@@ -372,16 +392,23 @@ impl BattleController {
         let uid = object.instance_uid();
         let template = enemy.template();
         self.recycle_slot(id);
-        self.on_enemy_recycled(id);
+        self.emit(BattleEvent::EnemyRecycled, id, Layer::default());
         let counts = Game::return_recycled(self, template);
         self.record(Event::Recycle { uid, counts });
     }
 
     fn recycle_slot(&mut self, id: InstanceId) {
         self.unregister_b_object(id);
+        self.object_manager.instances[id.0].instance_uid = None;
+        self.leave_slot(id);
+    }
+
+    /// Drops what was in the slot, unless it has been allocated again.
+    pub(super) fn empty_slot(&mut self, id: InstanceId) {
         let object = &mut self.object_manager.instances[id.0];
-        object.instance_uid = None;
-        object.payload = Payload::Plain(object.player_side());
+        if object.instance_uid.is_none() {
+            object.payload = Payload::Plain(object.player_side());
+        }
     }
 
     /// BObject.instanceUid as read by CompareTo (RVA 0x273B9A0).

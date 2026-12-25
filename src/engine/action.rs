@@ -1,0 +1,130 @@
+use super::context::Snapshot;
+use super::heap::Handle;
+use super::{BattleController, Blackboard, BlackboardValue, Fp};
+use std::fmt::Debug;
+use std::panic::{RefUnwindSafe, UnwindSafe};
+use std::sync::Arc;
+
+/// A blackboard at run time. Whoever has the same handle shares it.
+pub(crate) type BoardRef = Handle<Blackboard>;
+
+/// ActionNode.SourceType (cs 152553): what runs a list, as bits.
+pub(crate) type SourceType = u32;
+/// FROM_BUFF.
+pub(crate) const BUFF: SourceType = 1;
+/// Everything that can run a list.
+pub(crate) const ALL: SourceType = 63;
+
+/// ActionNode.ExecuteCondition: which result of the node before it lets a node run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExecuteCondition {
+    Always,
+    PreviousSucceed,
+    PreviousFailed,
+}
+
+/// ActionNode (cs 152553). A node has the fields of the data and no state: the buffs of one template
+/// share it, and what it reads by a key it reads each time that it runs.
+pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
+    /// What may run it.
+    fn allowed_source(&self) -> SourceType;
+
+    /// 315C9FC.
+    fn execute_condition(&self) -> ExecuteCondition {
+        ExecuteCondition::PreviousSucceed
+    }
+
+    /// Does all of its work at once. `me` is its place, `board` that of whatever runs the list, and
+    /// `snapshot` what the nodes of the list share.
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        me: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        source: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool;
+}
+
+/// The nodes of one event, or of one branch of a node.
+#[derive(Clone, Debug)]
+pub(crate) struct ActionList(Arc<[Box<dyn ActionNode>]>);
+
+impl ActionList {
+    pub fn new(nodes: Vec<Box<dyn ActionNode>>) -> Self {
+        Self(nodes.into())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The node at `index`, which is there.
+    pub fn node(&self, index: usize) -> NodeRef<'_> {
+        NodeRef { list: self, index }
+    }
+}
+
+/// One node by its place in its list, which is what tells it from an equal one.
+#[derive(Clone, Copy)]
+pub(crate) struct NodeRef<'a> {
+    list: &'a ActionList,
+    index: usize,
+}
+
+impl NodeRef<'_> {
+    /// Runs the node as a condition of another one: nothing asks for its source or its condition.
+    pub fn execute(
+        self,
+        battle: &mut BattleController,
+        board: Option<&BoardRef>,
+        source: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        self.list.0[self.index].execute(battle, self, board, source, snapshot)
+    }
+}
+
+impl BattleController {
+    /// The board of the list that runs. Native lists with a node that reads always have one.
+    pub(crate) fn board(&self, board: Option<&BoardRef>) -> &Blackboard {
+        self.boards
+            .get(board.expect("a node that reads has a board"))
+    }
+
+    /// Blackboard.GetFpOrDefault: the number under `key`.
+    pub(crate) fn fp(&self, board: Option<&BoardRef>, key: &str, absent: f32) -> Fp {
+        Fp::from_float(self.board(board).number(key).unwrap_or(absent))
+    }
+
+    pub(crate) fn write(&mut self, board: Option<&BoardRef>, key: &str, value: BlackboardValue) {
+        let board = board.expect("a node that writes has a board");
+        self.boards.get_mut(board).put(key, value);
+    }
+
+    /// ActionUtil.RunActions 3377290, for every source. A node that may not run ends the list with
+    /// false, whatever comes after it: for want of a bit of `source`, which native also logs
+    /// (33774C0-33775AC), or by its condition (CheckExecute 33771BC, 33774D4). One that runs and returns
+    /// false does not end it, and the last result counts (3377504).
+    pub(crate) fn run_actions(
+        &mut self,
+        list: &ActionList,
+        board: Option<&BoardRef>,
+        source: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let mut previous = true;
+        for (index, node) in list.0.iter().enumerate() {
+            let runs = match node.execute_condition() {
+                ExecuteCondition::Always => true,
+                ExecuteCondition::PreviousSucceed => previous,
+                ExecuteCondition::PreviousFailed => !previous,
+            };
+            if source & !node.allowed_source() != 0 || !runs {
+                return false;
+            }
+            previous = list.node(index).execute(self, board, source, snapshot);
+        }
+        previous
+    }
+}

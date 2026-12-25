@@ -1,5 +1,5 @@
 use super::ability_tests::{RANG, input};
-use super::buff_tests::{buff, flagged, run_for};
+use super::buff_tests::{buff, flagged, run_for, struck};
 use super::side_tests::{DATA, advance_until, start};
 use super::*;
 use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, Panel};
@@ -83,7 +83,7 @@ fn told(b: &mut BattleController, act: impl FnOnce(&mut BattleController)) -> Ve
 
 fn hit(b: &mut BattleController, enemy: InstanceId, target: InstanceId) -> Vec<String> {
     told(b, |b| {
-        b.settle(Some(enemy), target, ATK, DamageType::Physical)
+        struck(b, Some(enemy), target, ATK, DamageType::Physical)
     })
 }
 
@@ -182,7 +182,7 @@ fn heal_free_does_not_cancel_the_heal_of_the_attempt() {
     );
     assert_eq!(b.unit(id).hp.raw_value(), 7211422014044);
     let other =
-        |b: &mut BattleController| told(b, |b| b.settle(None, id, Fp::from(1), DamageType::Heal));
+        |b: &mut BattleController| told(b, |b| struck(b, None, id, Fp::from(1), DamageType::Heal));
     assert_eq!(other(&mut b).last().unwrap(), "cancel 0");
 }
 
@@ -233,9 +233,9 @@ fn a_buff_whose_end_brings_the_attempt_outlasts_it() {
     let write = "share 50000 4294967296";
     assert_eq!(rows, ["off", write, HEAL, LOWER, REBORN, "off"]);
     assert_eq!(b.unit(id).abilities[attack.0].cooldown.remaining, native);
-    assert!(!b.unit(id).buffs.sweep().is_empty());
+    assert!(b.unit(id).buffs.has_ended());
     assert!(told(&mut b, |b| b.finish_buffs(id)).is_empty());
-    assert!(b.unit(id).buffs.sweep().is_empty());
+    assert!(!b.unit(id).buffs.has_ended());
 }
 
 /// NewBuff returns, which is the row of its buff, once all that its start brings about is over.
@@ -297,9 +297,9 @@ fn a_change_of_zero_only_asks_the_source_and_none_does_after_the_end() {
         }
         let over = b.add_buff(id, None, buff("over", &[])).unwrap();
         assert!(b.remove_buff(over));
-        let rows = told(&mut b, |b| b.modify_cost(id, delta));
+        let rows = told(&mut b, |b| b.modify_cost(Some(id), delta));
         // Whether the buff that has ended still waits for the next event of its unit.
-        (rows, !b.unit(id).buffs.sweep().is_empty())
+        (rows, b.unit(id).buffs.has_ended())
     };
     let cost = base.game().unwrap().cost();
     assert_eq!(change(false, 0), (vec!["change 0".into()], false));
@@ -327,7 +327,7 @@ fn only_a_kill_of_plume_brings_cost_after_the_end_of_the_enemy() {
     let enemy = b.enemies().next().unwrap().0;
     let strike = |b: &mut BattleController, source, atk| {
         told(b, |b| {
-            b.settle(source, enemy, Fp::from(atk), DamageType::Physical);
+            struck(b, source, enemy, Fp::from(atk), DamageType::Physical);
         })
     };
     assert_eq!(strike(&mut b, Some(units[0]), 1).len(), 1);

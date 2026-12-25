@@ -5,13 +5,15 @@ use crate::read::LoadError;
 use crate::stage::{Run, Stage};
 use crate::trace::{Event, Record};
 
+use super::context::{Call, Context, Layer};
 use super::coroutine::CoroutineSimulator;
 use super::event::FixedEvents;
+use super::heap::Heap;
 use super::object::ObjectManager;
 use super::random::{Dice, PrdCounter, PrdKey};
 use super::{
-    CoroutineHost, DefaultGameMode, Fp, GameMode, InstanceId, LegacyRandom, Phase, PlayerSide,
-    Tweens,
+    BattleEvent, BuffEvent, CoroutineHost, DefaultGameMode, EventPool, Fp, GameMode, InstanceId,
+    LegacyRandom, Phase, PlayerSide, Tweens,
 };
 
 #[cfg(test)]
@@ -23,10 +25,14 @@ mod buff;
 #[cfg(test)]
 mod buff_tests;
 #[cfg(test)]
+mod event_tests;
+#[cfg(test)]
 mod frame_tests;
 #[cfg(test)]
 mod heal_tests;
 mod lifecycle;
+#[cfg(test)]
+mod node_tests;
 #[cfg(test)]
 mod parallel_tests;
 mod player;
@@ -166,6 +172,13 @@ pub struct BattleController {
     pub(super) inactive_players: HashSet<PlayerSide>,
     /// The UID of the last buff, as Buff.OnAllocate 27440F4 counts them.
     buff_counter: u32,
+    /// The buffs that have had their finish, each with the frame of it, until they are recycled.
+    finished_buffs: Vec<(u32, BuffId)>,
+    pub(super) context: Call<Context>,
+    /// BattleController.eventPool.
+    pub(super) events: EventPool<BattleEvent>,
+    /// The blackboards at run time, which more than one owner can share.
+    pub(super) boards: Heap<super::Blackboard>,
 }
 
 impl BattleController {
@@ -208,6 +221,10 @@ impl BattleController {
             fixed_events: FixedEvents::default(),
             inactive_players: HashSet::new(),
             buff_counter: 0,
+            finished_buffs: Vec::new(),
+            context: Call::default(),
+            events: EventPool::default(),
+            boards: Heap::default(),
         }
     }
 
@@ -261,6 +278,7 @@ impl BattleController {
             pool_host: self.create_coroutine_host(true),
         });
         self.prepare_cards();
+        self.init_scheduler();
         self.start_battle_coroutine(Some(scheduler_host), scheduler::do_schedule());
     }
 
@@ -306,10 +324,12 @@ impl BattleController {
             counts: game.counts(),
         };
         self.record(event);
-        // OnGameOver 275E214 of every unit, from _DoFinishGame 26D36F4.
+        // Unit.OnGameOver 2BCA348 of each that is alive, from _DoFinishGame 26D36F4.
         let units: Vec<_> = self.units().map(|(id, _)| id).collect();
         for id in units {
-            self.finish_buffs(id);
+            if self.valid_target(id) {
+                self.raise(BuffEvent::GameOver, id, Layer::default());
+            }
         }
     }
 
@@ -443,7 +463,7 @@ impl BattleController {
     }
 
     /// [`LegacyRandom::dice`] with `randomImp`. `consumer` names what asks.
-    fn dice(&mut self, probability: f32, consumer: &str) -> bool {
+    pub(crate) fn dice(&mut self, probability: f32, consumer: &str) -> bool {
         let dice = self.random_imp.dice(probability);
         self.record_draw(dice, consumer)
     }

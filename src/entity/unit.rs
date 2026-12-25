@@ -7,8 +7,8 @@ use super::muzzle::{Graphic, Pose, Turn};
 use super::node::Passive;
 use super::skill::Skill;
 use crate::engine::{
-    BuffId, Fp, FrameTicker, InstanceId, ObjectPtr, PeriodicTicker, PlayerSide,
-    PrecisePeriodicTimer, TweenId, UnitTweens,
+    BattleEvent, BoardRef, BuffId, EventPool, Fp, FrameTicker, InstanceId, Listener, ObjectPtr,
+    PeriodicTicker, PlayerSide, PrecisePeriodicTimer, TweenId, UnitEvent, UnitTweens,
 };
 use crate::math::{EPS, Vec2, norm};
 use crate::read::LoadError;
@@ -196,6 +196,8 @@ pub(crate) struct Unit {
     /// As [`Combat::commons`].
     pub commons: Vec<AbilityId>,
     pub buffs: Buffs,
+    /// Entity.m_eventPool.
+    pub events: EventPool<UnitEvent>,
     /// `stunImmune` of its data.
     pub stun_immune: bool,
     pub playing: Option<Playing>,
@@ -231,12 +233,10 @@ impl Unit {
             DamageType::Heal => atk,
         }
     }
-    /// Why Entity.ApplyModifier 27A9F3C leaves the HP of a unit that is alive alone, if it does, for
-    /// the `change` that [`Self::calculate`] gives.
-    pub fn cancels(&self, change: Fp, damage: DamageType) -> Option<Cancel> {
-        // OnTakeHeal 27C1908-34, OnTakeDamage 27C4670-94.
+    /// Why a flag of the unit cancels a change of its HP, if one does (OnTakeHeal 27C1908-34,
+    /// OnTakeDamage 27C4670-94).
+    pub fn cancels(&self, damage: DamageType) -> Option<Cancel> {
         match damage {
-            _ if change.near(Fp::from(0)) => Some(Cancel::None),
             DamageType::Heal => self.has(Flag::HealFree).then_some(Cancel::None),
             DamageType::Physical | DamageType::Arts => {
                 self.has(Flag::Invincible).then_some(Cancel::Unhurtable)
@@ -276,8 +276,8 @@ impl Unit {
     /// the last one (27BD0E8), those are the HP of its modified maximum: a unit with full HP keeps
     /// them full here, which is at least 1. So none is an attempt to leave it none. Loading lets none of
     /// these buffs have nodes for its start.
-    pub fn mount(&mut self, uid: u32, passive: Passive) {
-        self.buffs.list(uid, passive);
+    pub fn mount(&mut self, uid: u32, source: ObjectPtr, board: BoardRef, passive: Passive) {
+        self.buffs.list(uid, Some(source), board, passive);
         let mut next = match self.buffs.started(uid) {
             Started::Lasts(change) => Some(change),
             Started::Over | Started::Gone => None,
@@ -392,6 +392,7 @@ impl Unit {
             strike,
             commons,
             buffs: Buffs::default(),
+            events: EventPool::default(),
             stun_immune: false,
             playing: None,
             left,
@@ -525,6 +526,11 @@ impl Unit {
         let replacement = self.replacement.map(|by| by.ability);
         self.slots().abilities().chain(replacement)
     }
+    /// Unit.TryFindFirstAttachedAbility: loading gives a name to one ability only.
+    pub fn named(&self, name: &str) -> Option<AbilityId> {
+        let named = |ability: &Ability| ability.name.as_deref() == Some(name);
+        self.abilities.iter().position(named).map(AbilityId)
+    }
     /// Ability.get_isAffecting. A parallel group with `_alsoCheckChildrenAffecting` has an effect as long
     /// as any child does (306303C).
     pub fn affects(&self, ability: AbilityId) -> bool {
@@ -630,6 +636,8 @@ pub(crate) struct Character {
     /// as natively, and is left alone. A unit that an aura has met while it was `AllyTargetFree` is
     /// listed with the UID 0, which no buff has.
     pub granted: Vec<(usize, ObjectPtr, BuffId)>,
+    /// How its global auras listen to the pool of the battle.
+    pub listeners: Vec<(BattleEvent, Listener)>,
     /// The buffs that the ToggleablePassiveBuffAbility of its trait has put on it, by their UIDs. None
     /// while that is off.
     pub toggled: Vec<u32>,
@@ -860,7 +868,7 @@ mod tests {
         for (taken, hp) in [(atk, 964), (missing, 1000), (Fp::from(0), 1000)] {
             let change = unit.calculate(atk, DamageType::Heal);
             assert_eq!(change, atk);
-            assert_eq!(unit.cancels(change, DamageType::Heal), None);
+            assert_eq!(unit.cancels(DamageType::Heal), None);
             assert_eq!(take(&mut unit, change), taken);
             assert_eq!(unit.hp, Fp::from(hp));
         }
@@ -874,7 +882,7 @@ mod tests {
         let floor = Fp::from_raw(27_917_287_840);
         let mut hit = |atk| {
             let change = unit.calculate(Fp::from(atk), DamageType::Physical);
-            assert_eq!(unit.cancels(change, DamageType::Physical), None);
+            assert_eq!(unit.cancels(DamageType::Physical), None);
             (change, take(&mut unit, change))
         };
         assert_eq!(hit(130), (-floor, -floor));

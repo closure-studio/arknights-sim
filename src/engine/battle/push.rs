@@ -11,7 +11,7 @@ impl BattleController {
     /// Nodes.Knockback 327A3D8 without `_useSourceDirection`: `source` pushes `target` straight away
     /// from itself, wherever it looks. `force` is the level that the buff gives, and a mass level three
     /// above the sum moves nothing. Returns what the node does: whether there is any force (327A750).
-    pub(super) fn push(&mut self, source: InstanceId, target: InstanceId, force: i32) -> bool {
+    pub(crate) fn push(&mut self, source: InstanceId, target: InstanceId, force: i32) -> bool {
         // BattleFormula.CalculatePushForce 2735E20.
         let level = force + self.unit(source).force_level() - self.unit(target).mass_level();
         let force = FORCES[(ZERO_INDEX + level).clamp(0, FORCES.len() as i32 - 1) as usize];
@@ -39,8 +39,8 @@ impl BattleController {
         self.interrupt(target);
         self.change_state(target, change);
         // UnbalanceState.OnEnter 2B9783C: ReleaseBlock, then the modifier with BLOCK_FREE, whose flag
-        // finishes the ended buffs (26FE1F0, 276CFB8). Its event 276DF94 does so for an action only.
+        // all buffs hear of (26FE1F0, 276CFB8). Its event 276DF94 finishes some for an action only.
         self.release(target);
-        self.finish_buffs(target);
+        self.raise_flags(target);
     }
 }

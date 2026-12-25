@@ -1,145 +1,252 @@
 //! Nodes that make buffs and end them.
-use super::{Comes, Site, admit, require, wants};
-use crate::entity::{Attribute, Buff, BuffEvent, Flag, Group, Node, Operation, Passive, Receiver};
-use crate::parts::buff::{ATTRIBUTES, Change, DURATION, LIFETIME, modifiers};
-use crate::read::Rule::{Attributes, Buffs, Data, Nodes};
+use super::{Comes, Created, Site, Subject, require, target, wants};
+use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
+use crate::engine::context::{ActionTargetType, Snapshot};
+use crate::engine::{BattleController, Blackboard, BuffEvent, BuffId, Fp};
+use crate::entity::{Attribute, Buff, Flag, Group, Lists, Operation, Passive};
+use crate::parts::buff::{ATTRIBUTES, Change, DURATION, LIFETIME, modifiers, number};
+use crate::read::Rule::{Attributes, Buffs, Data, Projectiles};
 use crate::read::{Field, Object, Result, Unused, every};
 use crate::trace::token;
 
-/// The keys that ClearAllBuffs keeps.
-pub(crate) const RETAINED: &str = "_retainedBuffsWhenClear";
+/// FinishBuff 31AF574: the buff that runs it ends.
+#[derive(Debug)]
+struct FinishBuff {
+    /// `_updateOverrideMap`: the next one of its group acts at once.
+    updates: bool,
+}
 
-/// FinishBuff 31AF574.
 pub(in crate::parts) fn finish_buff(
     node: &mut Object<'_>,
-    site: &mut Site<'_, '_>,
-) -> Result<Node> {
-    let admitted = site.event == BuffEvent::PostTrySetHpZero;
-    admit(node, admitted, "require ON_POST_TRY_SET_HP_ZERO");
-    let wants = wants! {
-        "_decCntIfStack": "false",
-        "_updateOverrideMap": "true",
-    };
-    require(node, wants);
-    Ok(Node::FinishBuff)
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    // Without a stack its one count goes to zero, which ends it just so (27421A8-220C).
+    node.ignore(Unused::Native, &["_decCntIfStack"]);
+    let updates = node.bool("_updateOverrideMap")?;
+    Ok(Box::new(FinishBuff { updates }))
+}
+
+impl ActionNode for FinishBuff {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(BuffId { target, uid }) = snapshot.buff else {
+            return false;
+        };
+        battle.mark_finish(target, uid, self.updates);
+        true
+    }
 }
 
 /// FinishDerivedBuff 31B0C64.
+#[derive(Debug)]
+struct FinishDerivedBuff {
+    /// `_updateOverrideMap`.
+    updates: bool,
+}
+
 pub(in crate::parts) fn finish_derived_buff(
     node: &mut Object<'_>,
-    site: &mut Site<'_, '_>,
-) -> Result<Node> {
-    let admitted = site.own() && (site.edge() || site.event == BuffEvent::BeforeTrySetHpZero);
-    let rule =
-        "require the start, the end or ON_BEFORE_TRY_SET_HP_ZERO of a buff on the operator itself";
-    admit(node, admitted, rule);
-    require(node, wants! { "_updateOverrideMap": "true" });
-    Ok(Node::FinishDerivedBuff)
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let updates = node.bool("_updateOverrideMap")?;
+    Ok(Box::new(FinishDerivedBuff { updates }))
+}
+
+impl ActionNode for FinishDerivedBuff {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(BuffId { target, uid }) = snapshot.buff else {
+            return false;
+        };
+        battle.end_derived(target, uid, self.updates);
+        true
+    }
 }
 
 /// ClearAllBuffs 31BFEF8.
+#[derive(Debug)]
+struct ClearAllBuffs {
+    target: ActionTargetType,
+    /// The keys that stay.
+    kept: Vec<String>,
+}
+
 pub(in crate::parts) fn clear_all_buffs(
     node: &mut Object<'_>,
-    site: &mut Site<'_, '_>,
-) -> Result<Node> {
-    let rule = "require the start of a buff that an ability gives";
-    admit(node, site.given(), rule);
-    let wants = wants! {
-        "_targetType": "\"TARGET\"",
-        "_alsoRemoveDurableBuff": "false",
-    };
-    require(node, wants);
-    let kept = node.get(RETAINED)?;
-    let keys = kept.nonempty()?.map(|key| key.string().map(str::to_owned));
-    Ok(Node::ClearAllBuffs(every(keys)?.into()))
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    // No buff here is durable.
+    node.ignore(Unused::Native, &["_alsoRemoveDurableBuff"]);
+    let target = target(node, "_targetType");
+    let kept = node.get("_retainedBuffsWhenClear")?;
+    let mut keys = Vec::new();
+    if !kept.value.is_null() {
+        keys = every(kept.items()?.map(|key| key.string().map(str::to_owned)))?;
+    }
+    Ok(Box::new(ClearAllBuffs {
+        target: target?,
+        kept: keys,
+    }))
+}
+
+impl ActionNode for ClearAllBuffs {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let target = battle.action_target(snapshot, self.target);
+        let Some(target) = target.filter(|&id| battle.valid_target(id)) else {
+            return false;
+        };
+        battle.clear_but(target, &self.kept);
+        true
+    }
 }
 
 /// CreateBuff 31B13F0.
+#[derive(Debug)]
+struct CreateBuff {
+    owner: ActionTargetType,
+    /// `_specialBuffSource`, if it counts. Any other new buff has the source of the one that runs the
+    /// node (31B14FC).
+    source: Option<ActionTargetType>,
+    /// `_finishDerivedBuffIfParentFinish` of one with `_isDerivedBuff`, which ends with the one that
+    /// runs the node.
+    derived: Option<bool>,
+    data: BuffData,
+}
+
 pub(in crate::parts) fn create_buff(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
-) -> Result<Node> {
-    use BuffEvent::{BeforeTrySetHpZero, PostTrySetHpZero, TakeDamage};
-    let struck = [TakeDamage, BeforeTrySetHpZero, PostTrySetHpZero].contains(&site.event);
-    // The source of a new buff is that of the one that creates it (2749B78), which a run does not keep.
-    let foreign = site.comes == Comes::Foreign;
-    let rule = "require no CreateBuff on a buff for another unit";
-    admit(node, !(foreign && struck), rule);
-    let rule = "require the start of a buff that an ability or a node gives, ON_TAKE_DAMAGE, ON_BEFORE_TRY_SET_HP_ZERO or ON_POST_TRY_SET_HP_ZERO";
-    admit(node, site.brought() || struck, rule);
-    let receiver = match site.event {
-        TakeDamage => Receiver::HitSource,
-        _ => Receiver::BuffOwner,
+) -> Result<Box<dyn ActionNode>> {
+    let owner = target(node, "_buffOwner");
+    let special = target(node, "_specialBuffSource");
+    let source = match node.bool("_useSpecialBuffSource")? {
+        true => Some(special?),
+        false => None,
     };
-    require(
-        node,
-        wants! {
-            "_useSpecialBuffSource": "false",
-            "_inherateSourceProjectileFromParentBuff": "false",
-        },
-    );
-    require(
-        node,
-        match receiver {
-            Receiver::BuffOwner => wants! { "_buffOwner": "\"BUFF_OWNER\"" },
-            Receiver::HitSource => wants! { "_buffOwner": "\"MODIFIER_SOURCE\"" },
-        },
-    );
-    // Only under `_useSpecialBuffSource`.
-    node.ignore(Unused::Native, &["_specialBuffSource"]);
+    let wants = wants! { "_inherateSourceProjectileFromParentBuff": "false" };
+    require(node, Projectiles, wants);
     node.ignore(Unused::Battle, &["_hookEffectKeyFromSourceProjectile"]);
+    let owner = owner?;
     let derived = node.get("_isDerivedBuff").and_then(|derived| {
         let flag = derived.bool()?;
-        let owner = receiver == Receiver::BuffOwner;
-        derived.check(!flag || owner, Nodes("require false"));
+        // Those of one buff are on its own unit.
+        let rule = Buffs("require false for a buff on another unit");
+        derived.check(!flag || owner == ActionTargetType::BuffOwner, rule);
         Ok(flag)
     });
-    match derived {
-        Ok(true) => require(node, wants! { "_finishDerivedBuffIfParentFinish": "true" }),
-        _ => node.ignore(Unused::Native, &["_finishDerivedBuffIfParentFinish"]),
+    let ends = node.bool("_finishDerivedBuffIfParentFinish");
+    // It would join a group behind the buffs that its start brings (274D708, 274D7A4).
+    if site.event == BuffEvent::BuffStart && site.to.grouped {
+        let rule = "require no CreateBuff in the start of a buff that shares its key";
+        node.reject("$type", Buffs(rule));
     }
     let new = node.get("_buff").and_then(Field::object);
-    let (buff, group, template) = new_buff(node, new?, receiver, site)?;
-    let next = template.string()?;
-    if site.names.contains(&next) {
-        let rule = Buffs("require a template that does not create itself");
-        return Err(template.reject(rule));
-    }
-    if !site.t.has(next) {
-        let field = format!("_buff.templateKey {next}");
-        return Err(node.reject(&field, Data("require a template of this name")));
-    }
-    let comes = match receiver {
-        Receiver::HitSource => Comes::Inert,
-        Receiver::BuffOwner => Comes::Created,
-    };
-    let names = [site.names, &[next]].concat();
-    let lists = site.t.read(&names, comes, site.board, site.user)?;
-    // It would join a group behind the buffs that its start brings (274D708, 274D7A4).
-    if group.is_some() && lists.contains_key(&BuffEvent::Start) {
-        let rule = Buffs("require true for a buff with a start");
-        node.reject("_buff.disableOverride", rule);
-    }
-    // With a modifier it can bring others in its finish, before it leaves the group.
-    if group.as_ref().is_some_and(|group| group.unique) && !buff.modifiers.is_empty() {
-        let rule = Buffs("require DEFAULT for a buff with modifiers");
-        node.reject("_buff.overrideType", rule);
-    }
-    let passive = Passive { buff, lists, group };
-    Ok(if derived? {
-        Node::CreateDerivedBuff(passive)
-    } else {
-        Node::CreateBuff(receiver, passive)
-    })
+    let data = new_buff(node, new?, owner, site)?;
+    Ok(Box::new(CreateBuff {
+        owner,
+        source,
+        derived: if derived? { Some(ends?) } else { None },
+        data,
+    }))
 }
 
-/// The BuffData `new` that `node` gives this `receiver`: the buff, its group and its `templateKey`.
-fn new_buff<'a>(
+impl ActionNode for CreateBuff {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(owner) = battle.action_target(snapshot, self.owner) else {
+            return false;
+        };
+        let source = self.source.unwrap_or(ActionTargetType::BuffSource);
+        let source = battle.action_target(snapshot, source);
+        // 31B15B4: with a copy of the board as it is now.
+        let passive = self.data.passive(battle.board(board));
+        let uid = battle.new_buff(owner, source, passive);
+        if let Some((parent, ends)) = snapshot.buff.zip(self.derived) {
+            battle.derive(BuffId { target: owner, uid }, parent, ends);
+        }
+        true
+    }
+}
+
+/// The BuffData of a node. Its board decides the rest each time (273F160).
+#[derive(Debug)]
+struct BuffData {
+    key: String,
+    /// `lifeTime`, or that of its board, if it has an end.
+    lifetime: Option<f32>,
+    changes: Vec<Change>,
+    flags: Vec<Flag>,
+    lists: Lists,
+    /// `None` acts beside any other, `Some(true)` is UNIQUE.
+    unique: Option<bool>,
+}
+
+impl BuffData {
+    fn passive(&self, board: &Blackboard) -> Passive {
+        let lifetime = |own| Fp::from_float(board.number(DURATION).unwrap_or(own));
+        let buff = Buff {
+            key: self.key.clone(),
+            lifetime: self.lifetime.map(lifetime),
+            modifiers: self.changes.iter().map(|c| c.modifier(board)).collect(),
+            flags: self.flags.clone(),
+        };
+        let group = self.unique.map(|unique| Group {
+            unique,
+            ..buff.group()
+        });
+        Passive {
+            buff,
+            board: board.clone().into(),
+            lists: self.lists.clone(),
+            group,
+        }
+    }
+}
+
+/// The BuffData `new` that `node` gives this `owner`, for which `site` learns what a run can create.
+fn new_buff(
     node: &Object<'_>,
-    mut new: Object<'a>,
-    receiver: Receiver,
-    site: &Site<'_, '_>,
-) -> Result<(Buff, Option<Group>, Field<'a>)> {
+    mut new: Object<'_>,
+    owner: ActionTargetType,
+    site: &mut Site<'_, '_>,
+) -> Result<BuffData> {
     let wants = wants! {
         "loadFromDB": "false",
         "isDurableBuff": "false",
@@ -162,7 +269,7 @@ fn new_buff<'a>(
         "takeSnapshotWhenExtend": "false",
         "enableInitDirectionFromSource": "false",
     };
-    require(&mut new, wants);
+    require(&mut new, Buffs, wants);
     // Only under `overrideOnEventPriority`.
     new.ignore(Unused::Native, &["onEventPriority"]);
     new.ignore(Unused::Battle, &["audioSignal", "overrideEffectKey"]);
@@ -178,7 +285,7 @@ fn new_buff<'a>(
     if let (Ok(life), Ok(interval)) = (life, interval) {
         let once = life.value == "IMMEDIATELY" && interval == -1.;
         let rule = "require INFINITY, or IMMEDIATELY with a triggerInterval of -1";
-        life.check(once || life.value == "INFINITY", Nodes(rule));
+        life.check(once || life.value == "INFINITY", Buffs(rule));
     }
     let alone = new.bool("disableOverride");
     let kind = new.get("overrideType");
@@ -190,7 +297,7 @@ fn new_buff<'a>(
             "priority": "-1",
             "priorityBBKeys": "[]",
         };
-        require(&mut new, wants);
+        require(&mut new, Buffs, wants);
         if let Ok(kind) = kind {
             let known = unique || kind.value == "DEFAULT";
             kind.check(known, Buffs("require DEFAULT or UNIQUE"));
@@ -205,15 +312,13 @@ fn new_buff<'a>(
         word.ok_or_else(|| key.reject(Data("require one word")))
     });
     let own = new.float("lifeTime");
-    let lifetime = new.get("lifeTimeType").and_then(|kind| {
-        let endless = receiver == Receiver::BuffOwner;
-        match kind.string()? {
-            "INFINITY" if endless => Ok(None),
-            "LIMITED" => site.entry(node, DURATION, own?).map(Some),
-            _ if endless => Err(kind.reject(Attributes("require LIMITED or INFINITY"))),
-            _ => Err(kind.reject(Attributes("require LIMITED"))),
-        }
-    });
+    let lifetime = new
+        .get("lifeTimeType")
+        .and_then(|kind| match kind.string()? {
+            "INFINITY" => Ok(None),
+            "LIMITED" => own.map(Some),
+            _ => Err(kind.reject(Buffs("require LIMITED or INFINITY"))),
+        });
     let template = new.get("templateKey").and_then(|template| {
         let named = !template.string()?.is_empty();
         template.require(named, Data("require a key"))?;
@@ -221,16 +326,27 @@ fn new_buff<'a>(
     });
     let attributes = new.get("attributes").and_then(Field::object);
     new.close();
-    let (changes, flags) = attributes_of(attributes?, receiver)?;
-    let modifiers = node.judge(|f| modifiers(f, &changes, site.board));
-    let buff = Buff {
-        key: key?.into(),
-        lifetime: lifetime?,
-        modifiers: modifiers?,
+    let (changes, flags) = attributes_of(attributes?)?;
+    let (key, lifetime, unique) = (key?, lifetime?, (!alone?).then_some(unique));
+    // With the board that it has as far as loading knows.
+    let checked = node.judge(|f| {
+        if let Some(own) = lifetime {
+            number(f, site.board, DURATION, own)?;
+        }
+        modifiers(f, &changes, site.board)
+    });
+    checked?;
+    let mut data = BuffData {
+        key: key.into(),
+        lifetime,
+        changes,
         flags,
+        lists: Lists::default(),
+        unique,
     };
-    if buff.is_over() {
-        return Err(match site.board.get(DURATION) {
+    let first = data.passive(site.board);
+    if first.buff.is_over() {
+        return Err(match site.board.number(DURATION) {
             Some(_) => node.reject(&format!("blackboard[{DURATION}]"), Data(LIFETIME)),
             None => {
                 let rule = Data("require INFINITY, or a lifetime");
@@ -238,24 +354,47 @@ fn new_buff<'a>(
             }
         });
     }
-    let group = Group {
-        unique,
-        ..buff.group()
+    let template = template?;
+    let next = template.string()?;
+    if site.names.contains(&next) {
+        let rule = Buffs("require a template that does not create itself");
+        return Err(template.reject(rule));
+    }
+    if !site.t.has(next) {
+        let field = format!("_buff.templateKey {next}");
+        return Err(node.reject(&field, Data("require a template of this name")));
+    }
+    let to = Subject {
+        comes: match site.to.comes {
+            Comes::Own => Comes::Given,
+            comes => comes,
+        },
+        whose: site.to.whose.of(owner, site.event),
+        grouped: unique.is_some(),
     };
-    Ok((buff, (!alone?).then_some(group), template?))
+    site.t.created.push(Created {
+        whose: to.whose,
+        buff: first.buff,
+        group: first.group,
+    });
+    let names = [site.names, &[next]].concat();
+    data.lists = site.t.read(&names, to, site.board, site.user)?;
+    // With a modifier it can bring others in its finish, before it leaves the group.
+    if unique == Some(true) && !data.changes.is_empty() {
+        let rule = Buffs("require DEFAULT for a buff with modifiers");
+        node.reject("_buff.overrideType", rule);
+    }
+    Ok(data)
 }
 
-/// The modifiers and the flags of a new buff for this `receiver`.
-fn attributes_of(
-    mut attributes: Object<'_>,
-    receiver: Receiver,
-) -> Result<(Vec<Change>, Vec<Flag>)> {
+/// The modifiers and the flags of a new buff.
+fn attributes_of(mut attributes: Object<'_>) -> Result<(Vec<Change>, Vec<Flag>)> {
     let flags = attributes.get("abnormalFlags").and_then(|flags| {
         let undeadable = flags.value == &serde_json::json!(["UNDEADABLE"]);
-        if undeadable && receiver == Receiver::BuffOwner {
+        if undeadable {
             return Ok(vec![Flag::Undeadable]);
         }
-        let rule = Attributes("require none, or UNDEADABLE on the owner of the buff");
+        let rule = Attributes("require none, or UNDEADABLE");
         flags.check(elements(&flags)?.is_empty(), rule);
         Ok(Vec::new())
     });
@@ -280,18 +419,6 @@ fn attributes_of(
             read
         }))?;
     }
-    // It changes only the attack of an enemy, which its hit has read already.
-    let weakens = matches!(
-        &*changes,
-        [Change {
-            attribute: Attribute::Atk,
-            operation: Operation::FinalScaler,
-            key: Some(_),
-            ..
-        }]
-    );
-    let rule = "require one FINAL_SCALER of ATK from the board on the source of a hit";
-    modifiers.check(weakens || receiver == Receiver::BuffOwner, Attributes(rule));
     Ok((changes, flags?))
 }
 
@@ -305,7 +432,11 @@ fn elements<'a>(list: &Field<'a>) -> Result<&'a [serde_json::Value]> {
 
 /// One AttributeModifier.
 fn change(change: &mut Object<'_>) -> Result<Change> {
-    require(change, wants! { "fetchBaseValueFromSourceEntity": "false" });
+    require(
+        change,
+        Attributes,
+        wants! { "fetchBaseValueFromSourceEntity": "false" },
+    );
     let attribute = change.get("attributeType").and_then(|attribute| {
         let name = attribute.string()?;
         let named = |(_, key): &(Attribute, &str)| key.eq_ignore_ascii_case(name);

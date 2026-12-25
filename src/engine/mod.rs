@@ -1,10 +1,15 @@
+pub(crate) mod action;
 mod battle;
 pub(crate) mod blackboard;
+pub(crate) mod buff_event;
+pub(crate) mod context;
 mod coroutine;
 mod event;
+pub(crate) mod event_pool;
 mod fixed;
 mod frame;
 mod game_mode;
+mod heap;
 mod object;
 mod random;
 mod timer;
@@ -12,6 +17,7 @@ mod tween;
 
 pub use crate::entity::{Attribute, Buff, Enemy, EnemyState, Flag, Modifier, Operation, Panel};
 pub use crate::math::round4;
+pub(crate) use action::BoardRef;
 pub use battle::{
     BattleController, BuffError, BuffId, CostLockReason, Game, GameResult, SchedulerCounts,
     UserTime,
@@ -20,11 +26,14 @@ pub(crate) use battle::{
     FIXED_DELTA_TIME_FP, FORCES as PUSH_FORCES, ZERO_INDEX as PUSH_ZERO_INDEX,
 };
 pub(crate) use blackboard::{Blackboard, BlackboardValue};
+pub(crate) use buff_event::BuffEvent;
+pub(crate) use context::Call;
 pub use coroutine::{
     CoroutineHost, CoroutineId, Routine, Step, wait_for_conditional_fixed_seconds,
     wait_for_fixed_seconds, wait_for_fixed_seconds_fp, wait_while_fixed,
     wait_while_for_fixed_seconds, wait_while_for_fixed_seconds_fp,
 };
+pub(crate) use event_pool::{BattleEvent, EventPool, Listener, UnitEvent};
 pub use fixed::Fp;
 pub use frame::{Phase, TickEvent};
 pub use game_mode::{DefaultGameMode, GameMode};

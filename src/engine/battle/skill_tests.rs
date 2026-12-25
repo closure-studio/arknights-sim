@@ -1,5 +1,5 @@
 use super::ability_tests::{SPOT, captured_battle, input};
-use super::buff_tests::{buff, flagged, stunning};
+use super::buff_tests::{buff, flagged, struck, stunning};
 use super::side_tests::{DATA, advance_until, events, start};
 use super::*;
 use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, Panel, PlayerSide, TickEvent};
@@ -327,7 +327,13 @@ fn a_withdrawal_or_a_death_leaves_nothing_of_the_skill() {
     assert_eq!(sp(&b, next), 16 << 32);
 
     run_to(&mut dead, 199);
-    dead.settle(None, id, Fp::from(1_000_000), DamageType::Physical);
+    struck(
+        &mut dead,
+        None,
+        id,
+        Fp::from(1_000_000),
+        DamageType::Physical,
+    );
     let count = dead.units().count();
     run_to(&mut dead, 229);
     let left = [
@@ -942,7 +948,7 @@ fn nothing_of_a_replaced_attack_outlives_its_operator() {
         let id = unit(&b, 607);
         let paid = sp(&b, id);
         if let Reason::Death = reason {
-            b.settle(None, id, Fp::from(1_000_000), DamageType::Physical);
+            struck(&mut b, None, id, Fp::from(1_000_000), DamageType::Physical);
         } else {
             b.finish_me(id, reason);
         }
@@ -961,7 +967,8 @@ fn nothing_of_a_replaced_attack_outlives_its_operator() {
 fn a_target_that_dies_before_the_launch_gives_the_sp_back() {
     let mut b = replaced(1504);
     let id = unit(&b, 607);
-    b.settle(None, unit(&b, 614), Fp::from(1_000_000), DamageType::Arts);
+    let target = unit(&b, 614);
+    struck(&mut b, None, target, Fp::from(1_000_000), DamageType::Arts);
     let mut alone = b.clone();
     run_to(&mut b, 1518);
     assert_eq!(sp(&b, id), 0);
@@ -1007,7 +1014,7 @@ fn only_a_hit_that_counts_gives_sp() {
         if let Some(flag) = flag {
             b.add_buff(id, None, flagged("shield", flag)).unwrap();
         }
-        b.settle(None, id, Fp::from(atk), damage);
+        struck(&mut b, None, id, Fp::from(atk), damage);
         sp(&b, id) >> 32
     };
     assert_eq!(hit(DamageType::Physical, 300, None), 1);
@@ -1041,13 +1048,14 @@ fn stopped_sp_come_by_no_attack_and_no_hit_but_back_from_a_lost_cast() {
         if stopped {
             b.add_buff(id, None, stopping()).unwrap();
         }
-        b.settle(None, id, Fp::from(300), DamageType::Physical);
+        struck(&mut b, None, id, Fp::from(300), DamageType::Physical);
         assert_eq!(sp(&b, id) >> 32, points);
     }
     let mut b = replaced(1504);
     let id = unit(&b, 607);
     b.add_buff(id, None, stopping()).unwrap();
-    b.settle(None, unit(&b, 614), Fp::from(1_000_000), DamageType::Arts);
+    let target = unit(&b, 614);
+    struck(&mut b, None, target, Fp::from(1_000_000), DamageType::Arts);
     run_to(&mut b, 1518);
     assert_eq!(sp(&b, id), 0);
     run_to(&mut b, 1519);
@@ -1065,7 +1073,7 @@ fn a_hit_gives_the_increment_of_the_row() {
     run_to(&mut b, 40);
     let id = only(&b);
     for total in [6_442_450_944, 12_884_901_888, 19_327_352_832, 6 << 32] {
-        b.settle(None, id, Fp::from(300), DamageType::Physical);
+        struck(&mut b, None, id, Fp::from(300), DamageType::Physical);
         assert_eq!(sp(&b, id), total);
     }
 }
@@ -1102,7 +1110,7 @@ fn a_charged_heal_waits_for_a_wounded_ally_and_pays_ahead() {
         run_to(&mut b, wounded);
         // Static evidence only: with no one to heal it keeps the SP, and no hit adds to them.
         assert_eq!(sp(&b, id), 6 << 32);
-        b.settle(None, id, Fp::from(300), DamageType::Physical);
+        struck(&mut b, None, id, Fp::from(300), DamageType::Physical);
         assert_eq!(sp(&b, id), 6 << 32);
         let mut healed = b.clone();
         run_to(&mut b, paid + 3);
@@ -1126,7 +1134,7 @@ fn a_charged_heal_waits_for_a_wounded_ally_and_pays_ahead() {
     for (frame, gain) in [(101, 0), (102, 1), (103, 1), (104, 0)] {
         let mut b = b.clone();
         run_to(&mut b, frame);
-        b.settle(None, id, Fp::from(300), DamageType::Physical);
+        struck(&mut b, None, id, Fp::from(300), DamageType::Physical);
         assert_eq!(sp(&b, id), gain << 32, "F{frame}");
     }
 }

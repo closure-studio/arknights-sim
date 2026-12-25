@@ -236,7 +236,6 @@ fn a_trait_without_data_loads_with_its_buff() {
 fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
     const HEAL: &str = "gyuki_e_muso[heal]";
     const KILL: &str = "kill_to_add_cost";
-    const BEFORE: &str = "ON_BEFORE_TRY_SET_HP_ZERO";
     let (matoimaru, plume) = (with_module(1), at(PLUME, (0, 1), &[(1, 0, 1)]));
     let creates = |template: &str| {
         let mut node = FIXTURE[TEMPLATES][MUSO]["eventToActions"][AFTER][1].clone();
@@ -244,20 +243,6 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
         node
     };
     for (input, template, path, value, refused) in [
-        (
-            &matoimaru,
-            MUSO,
-            format!("{BEFORE}/0/_blockThisHpSet"),
-            json!(true),
-            format!("{BEFORE}[0]._blockThisHpSet"),
-        ),
-        (
-            &matoimaru,
-            MUSO,
-            format!("{BEFORE}/0/_dontConsumeWhenUndeadable"),
-            json!(false),
-            format!("{BEFORE}[0]._dontConsumeWhenUndeadable"),
-        ),
         (
             &matoimaru,
             MUSO,
@@ -269,7 +254,7 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
             &matoimaru,
             MUSO,
             format!("{AFTER}/1/_buffOwner"),
-            json!("BUFF_SOURCE"),
+            json!("MODIFIER_ORIGINAL_SOURCE"),
             format!("{AFTER}[1]._buffOwner"),
         ),
         (
@@ -296,31 +281,10 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
         ),
         (
             &matoimaru,
-            MUSO,
-            format!("{AFTER}/2/_decCntIfStack"),
-            json!(true),
-            format!("{AFTER}[2]._decCntIfStack"),
-        ),
-        (
-            &matoimaru,
             HEAL,
-            "ON_BUFF_START/0/_ignoreHealFree".into(),
-            json!(true),
-            "ON_BUFF_START[0]._ignoreHealFree".into(),
-        ),
-        (
-            &matoimaru,
-            HEAL,
-            "ON_BUFF_START/0/_skipModifierEvent".into(),
-            json!(false),
-            "ON_BUFF_START[0]._skipModifierEvent".into(),
-        ),
-        (
-            &matoimaru,
-            HEAL,
-            "ON_BUFF_START/0/_getMaxHpFromTarget".into(),
-            json!(true),
-            "ON_BUFF_START[0]._getMaxHpFromTarget".into(),
+            "ON_BUFF_START/0/_healTarget".into(),
+            json!("MODIFIER_ORIGINAL_SOURCE"),
+            "ON_BUFF_START[0]._healTarget".into(),
         ),
         // It creates itself.
         (
@@ -338,24 +302,11 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
             creates(MUSO),
             "ON_BUFF_START[0]._buff.templateKey".into(),
         ),
-        // Its start could bring others into the group before it.
-        (
-            &matoimaru,
-            MUSO,
-            format!("{AFTER}/1/_buff"),
-            {
-                let mut buff =
-                    FIXTURE[TEMPLATES][HORN]["eventToActions"]["ON_BUFF_START"][3]["_buff"].clone();
-                buff["templateKey"] = json!(HEAL);
-                buff
-            },
-            format!("{AFTER}[1]._buff.disableOverride"),
-        ),
         (
             &plume,
             KILL,
             "ON_TARGET_KILLED/0/_sourceType".into(),
-            json!("BUFF_SOURCE"),
+            json!("MODIFIER_ORIGINAL_SOURCE"),
             "ON_TARGET_KILLED[0]._sourceType".into(),
         ),
         (
@@ -372,25 +323,6 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
         let error = refusal(&cut, input, &PREFABS);
         let expected = format!(" {template}.eventToActions.{refused}: ");
         assert!(error.contains(&expected), "{expected}\n{error}");
-    }
-    for (input, table, pointer, refused) in [
-        (
-            &matoimaru,
-            MODULE_LEVELS,
-            "/uniequip_002_gyuki/phases/0/parts/0/overrideTraitDataBundle/candidates/0/blackboard/2/value",
-            "gyuki_e_muso[heal].eventToActions.ON_BUFF_START[0].blackboard[hp_ratio]",
-        ),
-        (
-            &plume,
-            CHARS,
-            "/char_192_falco/trait/candidates/0/blackboard/0/value",
-            "kill_to_add_cost.eventToActions.ON_TARGET_KILLED[0].blackboard[cost]",
-        ),
-    ] {
-        let mut cut = FIXTURE.clone();
-        *cut[table].pointer_mut(pointer).unwrap() = json!(-0.5);
-        let error = refusal(&cut, input, &PREFABS);
-        assert!(error.contains(&format!(" {refused}: require")), "{error}");
     }
 }
 
@@ -504,7 +436,7 @@ fn of_two_unique_buffs_with_one_key_only_the_first_comes() {
     play(&run(&nodes), &with_module(1), 300);
 }
 
-/// The first thing in each of the 15 that no run executes yet, of the 26 exported parts. All are read
+/// The first thing in each of the 12 that no run executes yet, of the 26 exported parts. All are read
 /// on the module of Matoimaru, as something else of their own operator may be refused before them.
 #[test]
 fn the_other_exported_module_parts_are_refused_by_their_first_field() {
@@ -516,10 +448,6 @@ fn the_other_exported_module_parts_are_refused_by_their_first_field() {
         (
             "bubble",
             "resKey bubble_equip_1_{}_p1 Torappu.Battle.Abilities.ToggleablePassiveBuffAbility",
-        ),
-        (
-            "hmau",
-            "overrideTraitDataBundle.candidates[0] template damage_resistance[IncludePure].eventToActions.ON_TAKE_DAMAGE[0].$type",
         ),
         (
             "cement",
