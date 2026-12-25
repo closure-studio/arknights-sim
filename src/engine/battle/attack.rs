@@ -6,7 +6,7 @@ use crate::engine::{
 };
 use crate::entity::{
     Ability, AbilityGroup, AbilityId, Attack, Base, BuffEvent, Cancel, Cast, Character, Content,
-    DamageType, Grouping, Hit, HitBuff, Playback, Playing, Selector, TriggerId, Unit,
+    DamageType, Grouping, Hit, HitBuff, Playing, Selector, TriggerId, Unit,
 };
 use crate::stage::{Passive, SpSource};
 use crate::trace::Event;
@@ -30,15 +30,6 @@ pub(super) enum Aim {
     AtEvent(Selector, Option<ObjectPtr>),
 }
 
-fn due(in_frames: &mut u8) -> bool {
-    if *in_frames == 0 {
-        *in_frames = 2;
-        true
-    } else {
-        *in_frames -= 1;
-        false
-    }
-}
 impl BattleController {
     pub(in crate::engine) fn tick_character(&mut self, id: InstanceId) {
         if self.unit(id).hp == Fp::from(0) {
@@ -74,7 +65,7 @@ impl BattleController {
         if self.unit(id).blocks_none() {
             self.release_all(id);
         }
-        if due(&mut self.character_mut(id).search_in) {
+        if self.character_mut(id).search.due() {
             self.search(id);
         }
         self.tick_skill(id);
@@ -248,7 +239,10 @@ impl BattleController {
         self.record(Event::Cast {
             uid: self.instance_uid(id),
             target: self.instance_uid(targets[0]),
-            cooldown: self.unit(id).abilities[ability.0].cooldown.raw_value(),
+            cooldown: self.unit(id).abilities[ability.0]
+                .cooldown
+                .remaining
+                .raw_value(),
         });
     }
     /// AbilityStandard.CastDirectly 268DC1C and those of the groups, 3068EEC and 3063D94: a cast of the
@@ -341,8 +335,7 @@ impl BattleController {
             Grouping::Parallel => &[],
         };
         for ability in renewed.iter().chain([&ability]) {
-            let a = &mut abilities[ability.0];
-            a.cooldown = a.playback.period;
+            abilities[ability.0].cooldown.restart();
         }
         true
     }
@@ -392,10 +385,8 @@ impl BattleController {
         by: Option<AbilityId>,
     ) {
         let a = &mut self.unit_mut(id).abilities[ability.0];
-        let Playback {
-            period, duration, ..
-        } = a.playback;
-        a.cooldown = period;
+        let duration = a.playback.duration;
+        a.cooldown.restart();
         // BuffAfterAffecting.OnEvent hears of the start of the cast (31189C4).
         a.pending = !a.after.is_empty();
         let instant = a.attack.instant();
@@ -475,7 +466,8 @@ impl BattleController {
             let put = |passive: &Passive| self.new_buff(id, Some(id), passive.clone());
             let given = buffs.iter().map(put).collect();
             let a = &mut self.unit_mut(id).abilities[ability.0];
-            (a.given, a.cooldown) = (given, a.playback.period);
+            a.given = given;
+            a.cooldown.restart();
             return true;
         }
         let (targets, needed) = match aim {
@@ -575,7 +567,7 @@ impl BattleController {
         self.interrupt_cast(id, ability);
         let a = &mut self.unit_mut(id).abilities[ability.0];
         if let Attack::Buffs { .. } = a.attack {
-            a.cooldown = Fp::from(0);
+            a.cooldown.make_ready();
             for buff in std::mem::take(&mut a.given) {
                 self.end_buff(id, buff);
             }
@@ -661,7 +653,10 @@ impl BattleController {
     fn end_cast(&mut self, id: InstanceId, ability: AbilityId, reason: End) {
         // FinishIfNot 268B8A8.
         let Cast { duration, by, .. } = self.cleanup(id, ability);
-        let before = self.unit(id).abilities[ability.0].cooldown.raw_value();
+        let before = self.unit(id).abilities[ability.0]
+            .cooldown
+            .remaining
+            .raw_value();
         // OnAbilityFinish 2768A28, called by the first of the OnCastEnd overrides (2693114).
         self.finish_buffs(id);
         let half_frame = Fp::from_raw(self.delta_play_time_fp().raw_value() / 2);
@@ -670,8 +665,8 @@ impl BattleController {
         let a = &mut unit.abilities[ability.0];
         // EasyToStartAbility 306E2D8: HALF_FRAME, IsInHalfFrame 99EA408, applies only to a cast as
         // long as the current period.
-        if duration.near(a.playback.period) && a.cooldown.below(half_frame) {
-            a.cooldown = Fp::from(0);
+        if duration.near(a.cooldown.period) && a.cooldown.remaining.below(half_frame) {
+            a.cooldown.make_ready();
         }
         // A stunned unit does not play it (get_canUseAbility 27B12D8).
         if a.plays_end() && !stunned {
@@ -679,12 +674,12 @@ impl BattleController {
         }
         // UpdateCooldownWhenFinish 268AC50 comes after OnCastEnd (268B8D0-E4).
         if reason == End::Lost {
-            a.cooldown = Fp::from(0);
+            a.cooldown.make_ready();
         }
         // OnCastEnd of a group, 30694C0 and 30641EC: ResetCooldown(false) of each child.
         if let Attack::Group(group) = &a.attack {
             for child in group.children.clone().iter() {
-                self.unit_mut(id).abilities[child.0].cooldown = Fp::from(0);
+                self.unit_mut(id).abilities[child.0].cooldown.make_ready();
             }
         }
         if self.unit(id).strike == Some(ability) {
@@ -712,7 +707,10 @@ impl BattleController {
             uid: self.instance_uid(id),
             reason: reason as i32,
             before,
-            after: self.unit(id).abilities[ability.0].cooldown.raw_value(),
+            after: self.unit(id).abilities[ability.0]
+                .cooldown
+                .remaining
+                .raw_value(),
         });
     }
     /// A hit on `target`. `source` is `None` for a unit that is no object any more, and `atk` the

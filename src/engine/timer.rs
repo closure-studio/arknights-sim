@@ -1,13 +1,60 @@
 use super::Fp;
 
+/// PeriodicTimer (cs 769476): what an update takes beyond the period is lost.
+#[derive(Clone, Copy)]
+pub(crate) struct PeriodicTimer {
+    pub period: Fp,
+    pub remaining: Fp,
+}
+
+impl PeriodicTimer {
+    /// Is ready at once (3E6EB58).
+    pub fn new(period: Fp) -> Self {
+        Self {
+            period,
+            remaining: Fp::from(0),
+        }
+    }
+    /// Reset(true) 3E6EBD4 and Next 3E6F188.
+    pub fn restart(&mut self) {
+        self.remaining = self.period;
+    }
+    /// Reset(false) 3E6EBD4.
+    pub fn make_ready(&mut self) {
+        self.remaining = Fp::from(0);
+    }
+    /// 3E6EF8C: stops at zero, which it asks for without a tolerance.
+    pub fn update(&mut self, dt: Fp) {
+        self.remaining = (self.remaining - dt).max(Fp::from(0));
+    }
+    /// IsZero, with the tolerance (3E6E984).
+    pub fn ready(&self) -> bool {
+        self.remaining.near(Fp::from(0))
+    }
+    /// 3E6E9F0.
+    pub fn progress(&self) -> Fp {
+        let one = Fp::from(1);
+        if self.period == Fp::from(0) {
+            return one;
+        }
+        (one - self.remaining / self.period).clamp(Fp::from(0), one)
+    }
+    /// ResetButKeepProgress 3E6EDCC.
+    pub fn retime(&mut self, period: Fp) {
+        let progress = self.progress();
+        self.period = period;
+        self.remaining = period - progress * period;
+    }
+}
+
 /// PrecisePeriodicTimer (cs 792076): what an update takes beyond the period counts for the next one.
 #[derive(Clone, Copy)]
-pub(crate) struct Timer {
+pub(crate) struct PrecisePeriodicTimer {
     period: Fp,
     remaining: Fp,
 }
 
-impl Timer {
+impl PrecisePeriodicTimer {
     /// Waits a first period (3E6EC4C). With a period not above zero it never expires.
     pub fn new(period: Fp) -> Self {
         Self {
@@ -66,6 +113,52 @@ impl Timer {
     }
 }
 
+/// PeriodicTicker (cs 769431): counts its own calls.
+#[derive(Clone, Copy)]
+pub(crate) struct PeriodicTicker {
+    period: u8,
+    count: u8,
+}
+
+impl PeriodicTicker {
+    /// Is ready at the first call (3E6E840).
+    pub const fn new(period: u8) -> Self {
+        Self { period, count: 0 }
+    }
+    /// Tick 3E6E8AC and, if it is ready then, Next 3E6E8CC.
+    pub fn due(&mut self) -> bool {
+        self.count = self.count.saturating_sub(1);
+        let ready = self.count == 0;
+        if ready {
+            self.count = self.period;
+        }
+        ready
+    }
+}
+
+/// PeriodicTickerNoUpdateNeeded (cs 769453): waits for a frame number.
+#[derive(Clone, Copy)]
+pub(crate) struct FrameTicker {
+    period: u32,
+    pub next: u32,
+}
+
+impl FrameTicker {
+    /// Is ready in any frame (29CD5E4).
+    pub const fn new(period: u32) -> Self {
+        Self { period, next: 0 }
+    }
+    /// Next 29CD660: the period starts with the frame that asks, not with the one that it was ready
+    /// in. While it is not ready nothing changes.
+    pub fn due(&mut self, frame: u32) -> bool {
+        let ready = frame >= self.next;
+        if ready {
+            self.next = frame.wrapping_add(self.period);
+        }
+        ready
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,7 +166,7 @@ mod tests {
     #[track_caller]
     fn check(period: i64, remaining: i64, ticks: &[(u32, i64)]) {
         let [period, remaining] = [period, remaining].map(Fp::from_raw);
-        let mut timer = Timer { period, remaining };
+        let mut timer = PrecisePeriodicTimer { period, remaining };
         for &expected in ticks {
             timer.update(crate::engine::FIXED_DELTA_TIME_FP);
             let mut expiries = 0;
@@ -90,12 +183,12 @@ mod tests {
     fn only_the_first_expiry_of_an_update_comes_by_the_tolerance() {
         let period = Fp::from(1) / Fp::from(80);
         assert_eq!(period.raw_value(), 53_687_091);
-        let mut timer = Timer::new(period);
+        let mut timer = PrecisePeriodicTimer::new(period);
         for expected in [(2, 17_895_833), (3, 35_791_666), (2, 408), (3, 17_896_241)] {
             let count = timer.update_multiple(crate::engine::FIXED_DELTA_TIME_FP);
             assert_eq!((count, timer.remaining.raw_value()), expected);
         }
-        let mut timer = Timer::new(Fp::from_raw(143_165_440 + 42_949));
+        let mut timer = PrecisePeriodicTimer::new(Fp::from_raw(143_165_440 + 42_949));
         let dt = crate::engine::FIXED_DELTA_TIME_FP;
         assert_eq!(timer.update_multiple(dt), 1);
         assert_eq!(timer.remaining.raw_value(), 143_165_440 + 2 * 42_949);
@@ -107,5 +200,79 @@ mod tests {
         check(28_633_115, 28_637_030, &[(5, 28_637_165)]);
         let ticks = [(7, 14_323_624), (7, 21_482_036), (6, 7_165_612)];
         check(21_474_836, 7_165_212, &ticks);
+    }
+
+    /// Of 1.5 steps: what the second update takes too much is lost here and kept there.
+    #[test]
+    fn only_the_precise_timer_keeps_what_an_update_takes_too_much() {
+        let dt = crate::engine::FIXED_DELTA_TIME_FP;
+        let period = Fp::from_raw(dt.raw_value() / 2 * 3);
+        let mut plain = PeriodicTimer::new(period);
+        assert!(plain.ready());
+        plain.restart();
+        let mut precise = PrecisePeriodicTimer::new(period);
+        let mut seen = [String::new(), String::new()];
+        for _ in 0..6 {
+            plain.update(dt);
+            let ready = plain.ready();
+            if ready {
+                plain.restart();
+            }
+            precise.update(dt);
+            seen[0].push(if ready { 'x' } else { '.' });
+            seen[1].push(if precise.next() { 'x' } else { '.' });
+        }
+        assert_eq!(seen, [".x.x.x", ".xx.xx"]);
+    }
+
+    /// 30 steps are 4096 raw short of a second.
+    #[test]
+    fn a_second_is_over_after_30_steps_by_the_tolerance_and_after_31_without() {
+        let dt = crate::engine::FIXED_DELTA_TIME_FP;
+        let mut timer = PeriodicTimer::new(Fp::from(1));
+        timer.restart();
+        let mut left = Vec::new();
+        for step in 1..=31 {
+            timer.update(dt);
+            if step >= 29 {
+                left.push((step, timer.ready(), timer.remaining.raw_value()));
+            }
+        }
+        assert_eq!(
+            left,
+            [(29, false, 143_169_536), (30, true, 4096), (31, true, 0)]
+        );
+    }
+
+    #[test]
+    fn a_new_period_keeps_the_progress() {
+        let mut timer = PeriodicTimer::new(Fp::from(4));
+        timer.remaining = Fp::from(1);
+        timer.retime(Fp::from(8));
+        assert_eq!((timer.period, timer.remaining), (Fp::from(8), Fp::from(2)));
+        // Without a period it is done, and stays so.
+        let mut none = PeriodicTimer::new(Fp::from(0));
+        assert_eq!(none.progress(), Fp::from(1));
+        none.retime(Fp::from(8));
+        assert_eq!(none.remaining, Fp::from(0));
+    }
+
+    #[test]
+    fn a_ticker_counts_its_calls_or_waits_for_a_frame() {
+        let mut calls = PeriodicTicker::new(3);
+        assert_eq!(
+            [(); 7].map(|()| calls.due()),
+            [true, false, false, true, false, false, true]
+        );
+        let mut frames = FrameTicker::new(3);
+        let asked = [10, 12, 13, 20, 22, 23];
+        assert_eq!(
+            asked.map(|frame| frames.due(frame)),
+            [true, false, true, true, false, true]
+        );
+        // As unsigned numbers, also past the last one.
+        frames.next = u32::MAX;
+        assert!(!frames.due(u32::MAX - 1) && frames.due(u32::MAX));
+        assert_eq!(frames.next, 2);
     }
 }

@@ -5,7 +5,10 @@ use super::ability::{
 use super::buff::{Buffs, Flag, Started};
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
-use crate::engine::{BuffId, Fp, InstanceId, ObjectPtr, PlayerSide, Timer};
+use crate::engine::{
+    BuffId, Fp, FrameTicker, InstanceId, ObjectPtr, PeriodicTicker, PlayerSide,
+    PrecisePeriodicTimer,
+};
 use crate::math::{EPS, Vec2, norm};
 use crate::stage::{LoadError, Passive};
 use std::cmp::Ordering;
@@ -172,7 +175,7 @@ pub(crate) struct Unit {
     pub panel: Panel,
     pub hp: Fp,
     /// Entity.m_hpRecoverTimer: a point of HP each time.
-    recovery: Timer,
+    recovery: PrecisePeriodicTimer,
     pub player_side: PlayerSide,
     pub side: BattleSide,
     /// `None` without a squad.
@@ -369,11 +372,11 @@ impl Unit {
         let abilities = abilities.into_iter();
         let trigger = |selector| Trigger {
             selector,
-            next_search: 0,
+            ticker: FrameTicker::new(Trigger::SEARCH_TARGET_TICK),
         };
         Self {
             hp: Fp::from_raw(panel.0[Panel::HP]),
-            recovery: Timer::new(panel.recovery_period()),
+            recovery: PrecisePeriodicTimer::new(panel.recovery_period()),
             base: panel,
             panel,
             player_side,
@@ -406,12 +409,12 @@ impl Unit {
             if let Attack::Group(group) = &self.abilities[i].attack {
                 let children = group.children.iter().map(|child| &self.abilities[child.0]);
                 let known = children.filter(|a| again || matches!(a.attack, Attack::Buffs { .. }));
-                let periods = known.map(|a| a.playback.period);
+                let periods = known.map(|a| a.cooldown.period);
                 let period = match group.kind {
                     Grouping::Sequence { .. } => periods.fold(Fp::from(0), |sum, own| sum + own),
                     Grouping::Parallel => periods.fold(Fp::from(0), Fp::max),
                 };
-                self.abilities[i].playback.period = period;
+                self.abilities[i].cooldown.period = period;
             }
         }
     }
@@ -508,7 +511,7 @@ impl Unit {
     }
     /// Ability.get_isReady 2688E94 of an attached ability: it is cooled down and has no effect.
     pub fn ready(&self, ability: AbilityId) -> bool {
-        self.abilities[ability.0].cooldown.near(Fp::from(0)) && !self.affects(ability)
+        self.abilities[ability.0].cooldown.ready() && !self.affects(ability)
     }
     /// Character.attack and attackTrigger 2B5B4F4: those of the replacement, if there is one. Without
     /// a trigger of its own it takes the target of the other.
@@ -523,10 +526,10 @@ impl Unit {
     /// over what is left of the cooldown.
     pub fn replace_attack(&mut self, by: Replacement) {
         let (current, _) = self.attack().expect("every mode of an operator attacks");
-        let left = self.abilities[current.0].cooldown;
+        let left = self.abilities[current.0].cooldown.remaining;
         let ability = &mut self.abilities[by.ability.0];
         ability.attach(self.panel);
-        ability.cooldown = left;
+        ability.cooldown.remaining = left;
         self.replacement = Some(by);
     }
     /// Character.ClearReplacement 2B671B0: the attack of the mode takes the cooldown back.
@@ -535,9 +538,9 @@ impl Unit {
             .replacement
             .take()
             .expect("only a replaced attack is restored");
-        let left = self.abilities[by.ability.0].cooldown;
+        let left = self.abilities[by.ability.0].cooldown.remaining;
         let (own, _) = self.attack().expect("every mode of an operator attacks");
-        self.abilities[own.0].cooldown = left;
+        self.abilities[own.0].cooldown.remaining = left;
     }
     /// ActivateMode 2BCBB8C attaches the abilities of the next mode, none of which is casting.
     /// Each timer is at zero then, whatever was left. The triggers are not reset.
@@ -555,7 +558,7 @@ impl Unit {
         if !self.ready(ability) {
             return None;
         }
-        let searches = self.can_attack() && self.triggers[trigger.0].due(frame);
+        let searches = self.can_attack() && self.triggers[trigger.0].ticker.due(frame);
         Some((ability, searches.then_some(trigger)))
     }
     /// Entity.baseForceLevel 27B4A7C.
@@ -600,7 +603,7 @@ pub(crate) struct Character {
     /// The buffs that the ToggleablePassiveBuffAbility of its trait has put on it, by their UIDs. None
     /// while that is off.
     pub toggled: Vec<u32>,
-    pub search_in: u8,
+    pub search: PeriodicTicker,
     /// The side it blocks (blockSideMask 2B5C934), whichever it attacks. `None` on a tile where it
     /// blocks no one.
     pub blocks: Option<BattleSide>,

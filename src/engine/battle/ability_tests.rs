@@ -161,7 +161,7 @@ fn a_shared_ability_counts_down_once_per_frame() {
         let [ability] = &b.unit(id).abilities[..] else {
             panic!("mocock has one ability");
         };
-        (ability.cooldown, ability.cast.map(|c| c.frame))
+        (ability.cooldown.remaining, ability.cast.map(|c| c.frame))
     };
     let casting = |b: &BattleController| {
         find(b, MOCOCK).filter(|&id| ability(b, id).1 == Some(b.fixed_frame_cnt()))
@@ -169,7 +169,7 @@ fn a_shared_ability_counts_down_once_per_frame() {
     advance_until(&mut battle, |b| casting(b).is_some());
     let id = casting(&battle).unwrap();
     // The cast frame itself does not count.
-    let period = battle.unit(id).abilities[0].playback.period;
+    let period = battle.unit(id).abilities[0].cooldown.period;
     let (mut left, _) = ability(&battle, id);
     assert_eq!(left, period);
     while left >= Fp::EN5 {
@@ -289,7 +289,7 @@ fn only_the_abilities_of_the_current_mode_count_down() {
     advance_until(&mut battle, |b| casting(b).is_some());
     let id = casting(&battle).unwrap();
     battle.on_tick(|_, _| {});
-    let left = |b: &BattleController| b.unit(id).abilities[0].cooldown;
+    let left = |b: &BattleController| b.unit(id).abilities[0].cooldown.remaining;
 
     let mut idle = battle.clone();
     assert!(idle.switch_mode(id, 1).unwrap());
@@ -312,7 +312,7 @@ fn only_the_abilities_of_the_current_mode_count_down() {
         ability.cast.map(|c| (c.frame, c.first)),
         Some((frame, false))
     );
-    let period = ability.playback.period;
+    let period = ability.cooldown.period;
     battle.on_tick(|_, _| {});
     assert_eq!(left(&battle), period - FIXED_DELTA_TIME_FP);
 }

@@ -1,12 +1,12 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::math::EPS;
 use crate::stage::{LoadError, Run, Stage};
 use crate::trace::{Event, Record};
 
 use super::coroutine::CoroutineSimulator;
 use super::object::ObjectManager;
+use super::random::{Dice, PrdCounter, PrdKey};
 use super::{CoroutineHost, Fp, InstanceId, LegacyRandom, Phase, PlayerSide};
 
 #[cfg(test)]
@@ -126,6 +126,7 @@ pub struct BattleController {
     delta_play_time_fp: Fp,
     random_imp: LegacyRandom,
     random_trivial: LegacyRandom,
+    prd_counter: PrdCounter,
     pub(super) object_manager: ObjectManager,
     pub(super) coroutine_simulator: CoroutineSimulator,
     pub(super) inactive_players: HashSet<PlayerSide>,
@@ -151,6 +152,7 @@ impl BattleController {
             delta_play_time_fp: FIXED_DELTA_TIME_FP,
             random_imp: LegacyRandom::new(random_seed),
             random_trivial: LegacyRandom::new(random_seed),
+            prd_counter: PrdCounter::default(),
             object_manager: ObjectManager::new(global_counter),
             coroutine_simulator: CoroutineSimulator::default(),
             inactive_players: HashSet::new(),
@@ -343,20 +345,34 @@ impl BattleController {
         &mut self.random_imp
     }
 
-    /// RandomExtensions.Dice 3B38E30 with `randomImp`, whose comparisons 99EA740 and 99E095C both
-    /// allow for the tolerance. A chance within it of 0 draws nothing. `consumer` names what asks.
+    /// [`LegacyRandom::dice`] with `randomImp`. `consumer` names what asks.
     fn dice(&mut self, probability: f32, consumer: &str) -> bool {
-        if probability <= EPS {
-            return false;
+        let dice = self.random_imp.dice(probability);
+        self.record_draw(dice, consumer)
+    }
+
+    /// [`LegacyRandom::dice_prd`] with `randomImp` and the failures of this battle.
+    pub fn dice_prd(
+        &mut self,
+        key: PrdKey,
+        base: f32,
+        max_multiplier: i32,
+        consumer: &str,
+    ) -> bool {
+        let random = &mut self.random_imp;
+        let dice = random.dice_prd(&mut self.prd_counter, key, base, max_multiplier);
+        self.record_draw(dice, consumer)
+    }
+
+    fn record_draw(&mut self, dice: Dice, consumer: &str) -> bool {
+        if let Some(value) = dice.drawn {
+            self.record(Event::Draw {
+                index: self.random_imp.drawn - 1,
+                value: value.to_bits(),
+                consumer: consumer.into(),
+            });
         }
-        let index = self.random_imp.drawn;
-        let value = self.random_imp.range_float(0., 1.);
-        self.record(Event::Draw {
-            index,
-            value: value.to_bits(),
-            consumer: consumer.into(),
-        });
-        value <= probability + EPS
+        dice.hit
     }
 
     /// BattleController.get_randomTrivial (RVA 0x26C8A44).

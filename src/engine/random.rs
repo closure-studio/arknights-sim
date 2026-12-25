@@ -1,4 +1,7 @@
+use std::collections::HashMap;
+
 use super::Fp;
+use crate::math::EPS;
 
 const MBIG: i32 = i32::MAX;
 const MSEED: i32 = 161_803_398;
@@ -95,4 +98,104 @@ impl LegacyRandom {
     pub fn range_fp(&mut self, min: Fp, max: Fp) -> Fp {
         min + (max - min) * Fp::from_float(self.value())
     }
+
+    /// RandomExtensions.RandomVector2 (RVA 0x3B38B38): within `x` and then `y` of zero, two draws.
+    pub fn vector2(&mut self, (x, y): (f32, f32)) -> (f32, f32) {
+        (self.range_float(-x, x), self.range_float(-y, y))
+    }
+
+    /// RandomExtensions.Dice (RVA 0x3B38E30), whose comparisons 99EA740 and 99E095C both allow for the
+    /// tolerance. A chance within it of 0 draws nothing, a certain one does.
+    pub fn dice(&mut self, probability: f32) -> Dice {
+        if probability <= EPS {
+            return Dice {
+                hit: false,
+                drawn: None,
+            };
+        }
+        let value = self.range_float(0., 1.);
+        Dice {
+            hit: value <= probability + EPS,
+            drawn: Some(value),
+        }
+    }
+
+    /// RandomExtensions.DicePRD (RVA 0x3B38FA8): the chance grows by `base` with each failure in a row.
+    /// The `max_multiplier`-th try hits without a draw; below 1 there is no such limit.
+    pub fn dice_prd(
+        &mut self,
+        counter: &mut PrdCounter,
+        key: PrdKey,
+        base: f32,
+        max_multiplier: i32,
+    ) -> Dice {
+        let tries = counter.0.get(&key).map_or(1, |failures| failures + 1);
+        let dice = if max_multiplier >= 1 && tries >= max_multiplier {
+            Dice {
+                hit: true,
+                drawn: None,
+            }
+        } else {
+            self.dice(tries as f32 * base)
+        };
+        counter.0.insert(key, if dice.hit { 0 } else { tries });
+        dice
+    }
+
+    /// RandomExtensions.Uniform (RVA 0x68E4C20): a single candidate draws nothing.
+    pub fn uniform<'a, T>(&mut self, items: &'a [T]) -> Option<&'a T> {
+        items.get(self.range_int(0, items.len() as i32) as usize)
+    }
+
+    /// RandomExtensions.UniformWithWeight (RVA 0x68E6788): the index of one of the `weights`. A single
+    /// candidate draws too, and what rounding leaves over goes to the last.
+    pub fn uniform_with_weight(&mut self, weights: &[f32]) -> Option<usize> {
+        let last = weights.len().checked_sub(1)?;
+        let total = weights.iter().fold(0., |sum, weight| sum + weight);
+        let mut rest = self.range_float(0., total);
+        for (index, &weight) in weights.iter().enumerate() {
+            if rest <= weight + EPS {
+                return Some(index);
+            }
+            rest -= weight;
+        }
+        Some(last)
+    }
+
+    /// RandomExtensions.Shuffle (RVA 0x68E4118): settles the first `count` places, one draw each but
+    /// for the last item of all. AdvancedShuffle 68E20FC does this to a part of the list.
+    pub fn shuffle<T>(&mut self, items: &mut [T], count: usize) {
+        for index in 0..count.min(items.len()) {
+            let other = self.range_int(index as i32, items.len() as i32);
+            items.swap(index, other as usize);
+        }
+    }
+
+    /// RandomExtensions.SortByWeight (RVA 0x68E4528): the indices of the `weights` by a draw for each
+    /// times its weight, the highest first. Equal ones keep their order.
+    pub fn sort_by_weight(&mut self, weights: &[f32]) -> Vec<usize> {
+        let draw = |(index, &weight): (usize, &f32)| (self.sample() * f64::from(weight), index);
+        let mut keys: Vec<_> = weights.iter().enumerate().map(draw).collect();
+        keys.sort_by(|a, b| b.0.total_cmp(&a.0));
+        keys.into_iter().map(|(_, index)| index).collect()
+    }
 }
+
+/// What [`LegacyRandom::dice`] has drawn, if anything, and whether it is a hit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dice {
+    pub hit: bool,
+    pub drawn: Option<f32>,
+}
+
+/// RandomExtensions.PRDEntityHash (cs 839907): whose failures count together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PrdKey {
+    pub category: i32,
+    pub p1: i32,
+    pub p2: i32,
+}
+
+/// RandomExtensions.s_prdMultiplierDict: the failures in a row, which last for one battle (3B392D0).
+#[derive(Clone, Default)]
+pub struct PrdCounter(HashMap<PrdKey, i32>);

@@ -1,5 +1,5 @@
 use super::{BattleController, Fp, Game, PlayerSide, Reason};
-use crate::engine::{InstanceId, Timer};
+use crate::engine::{InstanceId, PeriodicTicker, PrecisePeriodicTimer};
 use crate::entity::{Action, BattleSide, Character};
 use crate::stage::{
     GridPosition, Member, Run,
@@ -35,7 +35,7 @@ struct Card {
 #[derive(Clone)]
 pub(super) struct Player {
     cost: i32,
-    timer: Timer,
+    timer: PrecisePeriodicTimer,
     cards: Vec<Card>,
     next: usize,
     retry: Vec<Request>,
@@ -47,7 +47,7 @@ impl Player {
     pub(super) fn new(run: &Run) -> Self {
         Self {
             cost: run.initial.clamp(0, run.cap),
-            timer: Timer::new(run.period),
+            timer: PrecisePeriodicTimer::new(run.period),
             cards: run
                 .squad
                 .iter()
@@ -297,7 +297,7 @@ impl BattleController {
             blocked: Vec::new(),
             granted,
             toggled: Vec::new(),
-            search_in: 0,
+            search: PeriodicTicker::new(3),
             blocks: ground.then_some(BattleSide::Enemy),
             height,
             action: Action::Idle,

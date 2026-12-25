@@ -183,7 +183,7 @@ fn a_group_casts_its_children_one_after_another() {
     let rows = rows_of(&mut b, id, |b| {
         assert!(run(b, id, 0, &[trigger(AbilityId(first + 3))]));
         let group = &b.unit(id).abilities[first + 3];
-        assert_eq!(group.cooldown.raw_value(), ENDLESS);
+        assert_eq!(group.cooldown.remaining.raw_value(), ENDLESS);
         run_for(b, 70);
     });
     let (begin, group) = (ENDLESS - TICK, ENDLESS - 62 * TICK);
@@ -203,7 +203,9 @@ fn a_group_casts_its_children_one_after_another() {
     let abilities = &b.unit(id).abilities[first..];
     assert!(abilities.iter().all(|a| a.cast.is_none() && !a.pending));
     // ResetCooldown(false) of every child with the end of the group (seq 93619-93621).
-    let ready = abilities[..3].iter().all(|a| a.cooldown == Fp::from(0));
+    let ready = abilities[..3]
+        .iter()
+        .all(|a| a.cooldown.remaining == Fp::from(0));
     assert!(ready);
 }
 
@@ -256,7 +258,7 @@ fn a_refused_child_refuses_or_ends_the_group() {
     assert!(
         abilities
             .iter()
-            .all(|a| a.cast.is_none() && a.cooldown == Fp::from(0))
+            .all(|a| a.cast.is_none() && a.cooldown.remaining == Fp::from(0))
     );
     assert_eq!(rows_of(&mut b, id, |b| run_for(b, 40)), []);
 

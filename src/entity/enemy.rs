@@ -94,8 +94,7 @@ impl Enemy {
         } else {
             prefab.holder
         };
-        let (x, y) = route.spawn_random_range;
-        let offset = (random.range_float(-x, x), random.range_float(-y, y));
+        let offset = random.vector2(route.spawn_random_range);
         let start = route.start.center();
         let position = store((start.0 + offset.0, start.1 + offset.1));
         let mut enemy = Self {

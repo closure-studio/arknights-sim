@@ -78,7 +78,9 @@ impl BattleController {
         let Some(trigger) = by.trigger else {
             return;
         };
-        if unit.abilities[by.ability.0].cast.is_some() || !unit.triggers[trigger.0].due(frame) {
+        if unit.abilities[by.ability.0].cast.is_some()
+            || !unit.triggers[trigger.0].ticker.due(frame)
+        {
             return;
         }
         let found = self.select(id, &self.unit(id).triggers[trigger.0].selector);
@@ -110,7 +112,9 @@ impl BattleController {
         }
         if let Some(trigger) = by.trigger {
             let frame = self.fixed_frame_cnt();
-            self.unit_mut(id).triggers[trigger.0].search(frame);
+            // Search(true) 2B47030 asks the ticker for its next period, which that refuses while it
+            // is not ready (29CD694).
+            self.unit_mut(id).triggers[trigger.0].ticker.due(frame);
             let own = self.select(id, &self.unit(id).triggers[trigger.0].selector);
             if own.is_empty() {
                 return (ability, targets);
@@ -141,7 +145,7 @@ impl BattleController {
             skill.update_recovery(&c.unit);
         }
         // So one that waits for the end of this attack follows it at once.
-        c.unit.abilities[by.ability.0].cooldown = crate::engine::Fp::from(0);
+        c.unit.abilities[by.ability.0].cooldown.make_ready();
     }
 
     /// CastSkill.UseSkill 2A63028, by an operation (26DD0A0, 2B5FE18) or by itself. Returns whether that

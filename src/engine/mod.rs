@@ -14,11 +14,12 @@ pub(crate) use battle::{
     FIXED_DELTA_TIME_FP, FORCES as PUSH_FORCES, ZERO_INDEX as PUSH_ZERO_INDEX,
 };
 pub use coroutine::{
-    CoroutineHost, CoroutineId, Routine, Step, wait_for_fixed_seconds, wait_for_fixed_seconds_fp,
-    wait_while_fixed, wait_while_for_fixed_seconds, wait_while_for_fixed_seconds_fp,
+    CoroutineHost, CoroutineId, Routine, Step, wait_for_conditional_fixed_seconds,
+    wait_for_fixed_seconds, wait_for_fixed_seconds_fp, wait_while_fixed,
+    wait_while_for_fixed_seconds, wait_while_for_fixed_seconds_fp,
 };
 pub use fixed::Fp;
 pub use frame::{Phase, TickEvent};
 pub use object::{InstanceId, ObjectPtr, PlayerSide};
-pub use random::LegacyRandom;
-pub(crate) use timer::Timer;
+pub use random::{Dice, LegacyRandom, PrdCounter, PrdKey};
+pub(crate) use timer::{FrameTicker, PeriodicTicker, PeriodicTimer, PrecisePeriodicTimer};

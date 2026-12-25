@@ -3,5 +3,6 @@
 pub mod engine;
 mod entity;
 mod math;
+mod sort;
 pub mod stage;
 pub mod trace;

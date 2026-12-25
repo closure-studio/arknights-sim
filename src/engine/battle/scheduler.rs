@@ -1,5 +1,6 @@
 use super::{BattleController, Game, GameResult, PlayerSide, SchedulerCounts};
 use crate::engine::{Enemy, InstanceId, Routine, Step, wait_for_fixed_seconds, wait_while_fixed};
+use crate::sort::legacy_sort;
 use crate::stage::Stage;
 use crate::stage::level::{ActionKind, Fragment};
 use crate::trace::Event;
@@ -208,41 +209,13 @@ fn action_queue(stage: &Stage, fragment: &Fragment) -> Vec<Entry> {
             }),
         }
     }
-    if queue.len() >= 2 {
-        let right = queue.len() as isize - 1;
-        legacy_qsort(&mut queue, 0, right);
-    }
+    // Swaps of equal times determine spawn and Map draw order.
+    legacy_sort(&mut queue, |a, b| {
+        a.time
+            .partial_cmp(&b.time)
+            .expect("loading rejects non-finite times")
+    });
     queue
-}
-
-// LegacySortUtil (0x682693C): swaps of equal times determine spawn and Map draw order.
-fn legacy_qsort(queue: &mut [Entry], mut left: isize, right: isize) {
-    while left < right {
-        let (mut i, mut j) = (left, right);
-        let pivot = queue[(left + ((right - left) >> 1)) as usize];
-        loop {
-            // The loader's float() rejects non-finite inputs, so < agrees with Single.CompareTo.
-            while i < right && queue[i as usize].time < pivot.time {
-                i += 1;
-            }
-            while j > left && pivot.time < queue[j as usize].time {
-                j -= 1;
-            }
-            if i > j {
-                break;
-            }
-            queue.swap(i as usize, j as usize);
-            i += 1;
-            j -= 1;
-        }
-        if left < j {
-            legacy_qsort(queue, left, j);
-        }
-        if i >= right {
-            return;
-        }
-        left = i;
-    }
 }
 
 /// ExecuteActionQueue (0x2A39768). A wait is relative to the preceding item's offset.
