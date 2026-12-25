@@ -7,9 +7,8 @@ use crate::engine::{
     BattleController, BlackboardValue, BuffEvent, BuffId, CancelReason, Fp, Modifier, ObjectPtr,
     TargetType,
 };
-use crate::entity::{Base, Content, DamageType, Flag, Limit, Rules, Selector};
+use crate::entity::{Base, Content, DamageType, Flag, Limit, Reach, Rules, Selector};
 use crate::parts::sorts;
-use crate::parts::target::tiles;
 use crate::read::Rule::{Abilities, Data, Projectiles, Targets};
 use crate::read::{Object, Result, Unused};
 use std::sync::Arc;
@@ -705,7 +704,9 @@ pub(in crate::parts) fn aoe_damage(
     let options = options(node);
     let reach = key(node, "_rangeId").and_then(|range| {
         let rule = Data("require a range with grids");
-        tiles(site.t.ranges, range).ok_or_else(|| node.reject("_rangeId", rule))
+        let row = site.t.ranges.get(range);
+        let row = row.ok_or_else(|| node.reject("_rangeId", rule))?;
+        Ok(Reach::Boxes(Arc::clone(&row.boxes)))
     });
     let key = key(node, "_damageScale");
     let custom = optional_key(node, "_modifierKey");

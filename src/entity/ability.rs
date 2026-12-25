@@ -1,7 +1,7 @@
 use super::{AbilityBuff, Muzzle};
 use crate::engine::{
     BuffId, CoroutineId, FIXED_DELTA_TIME_FP, Fp, FrameTicker, ObjectPtr, OptionsData,
-    PeriodicTimer, Sort,
+    PeriodicTimer, Shape, Sort,
 };
 use crate::math::round_int;
 use std::sync::Arc;
@@ -498,8 +498,8 @@ pub(crate) struct Rules {
 /// Where a target may stand; its body must overlap this.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Reach {
-    /// AutoLoadBoxRange: the `(col, row)` offsets of the operator's range, facing right.
-    Tiles(Arc<[(f32, f32)]>),
+    /// AutoLoadBoxRange: the boxes of the range of an operator that faces up.
+    Boxes(Arc<[Shape]>),
     /// CircleRange: the radius around the enemy.
     Circle(f32),
 }

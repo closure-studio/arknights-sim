@@ -255,7 +255,14 @@ fn a_unit_that_leaves_before_its_spells_or_between_them_marks_no_one() {
                     sort: sorts(0).unwrap(),
                     limit: Limit::Most(128),
                 },
-                reach: Reach::Tiles([(1., 0.), (-1., 0.), (0., 1.), (0., -1.)].into()),
+                reach: Reach::Boxes(
+                    [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)]
+                        .map(|center| Shape::Box {
+                            center,
+                            size: (1., 1.),
+                        })
+                        .into(),
+                ),
             };
             let mark = Attack::Mark {
                 selector,

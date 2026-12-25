@@ -2,7 +2,7 @@ use super::ability_tests::{SPOT, input, load};
 use super::buff_tests::{buff, flagged, stunning};
 use super::side_tests::{DATA, advance_until, start, targets};
 use super::*;
-use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation};
+use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation, Shape};
 use crate::entity::Reach;
 use crate::trace::Trace;
 
@@ -38,10 +38,11 @@ fn a_heal_reaches_the_range_of_the_skill_in_its_mode_only() {
         let max = b.unit(bubble).max_hp();
         b.unit_mut(bubble).hp = Fp::from_raw(max.raw_value() / 2);
         assert_eq!(heal(&b, spot), reached.then_some(bubble), "{tile:?}");
-        let Reach::Tiles(tiles) = &b.unit(spot).triggers[0].selector.reach else {
-            panic!("an operator reaches tiles");
+        let Reach::Boxes(boxes) = &b.unit(spot).triggers[0].selector.reach else {
+            panic!("an operator reaches boxes");
         };
-        assert_eq!(**tiles, [(0., 0.)]);
+        let (center, size) = ((0., 0.), (1., 1.));
+        assert_eq!(**boxes, [Shape::Box { center, size }]);
     }
 }
 

@@ -2,11 +2,12 @@
 use super::BattleController;
 use crate::engine::{Flag, Fp, InstanceId};
 use crate::entity::{Limit, Preference, Reach, Selector, Spared};
-use crate::math::within;
 
 mod options;
+mod range;
 mod sort;
 pub(crate) use options::{OptionsData, TargetOptions};
+pub(crate) use range::{RangeRow, RangeTable, Shape, turned_up};
 pub(crate) use sort::{Sort, Weights};
 
 impl BattleController {
@@ -105,25 +106,17 @@ impl BattleController {
         let [a, b, _] = self.root_position(target);
         let body = self.unit(target).body;
         let radius = body.expect("a run with a squad loads every body").radius;
-        match reach {
-            Reach::Circle(reach) => within((x, y), (a, b), reach + radius),
-            Reach::Tiles(tiles) => {
-                let (dx, dy) = (a - x, b - y);
-                let (col, row) = match self.unit(id).direction {
-                    0 => (dy, -dx),
-                    1 => (dx, dy),
-                    2 => (-dy, dx),
-                    3 => (-dx, -dy),
-                    _ => unreachable!(),
-                };
-                // Box2D polygon skin expands each box by twice linearSlop.
-                let r = radius + 0.01;
-                tiles.iter().any(|&(i, j)| {
-                    let a = ((i - col).abs() - 0.5).max(0.);
-                    let b = ((j - row).abs() - 0.5).max(0.);
-                    a * a + b * b <= r * r
-                })
+        let at = turned_up((a - x, b - y), self.unit(id).direction);
+        match *reach {
+            Reach::Circle(reach) => {
+                let center = (0., 0.);
+                Shape::Circle {
+                    center,
+                    radius: reach,
+                }
+                .touches(at, radius)
             }
+            Reach::Boxes(ref boxes) => boxes.iter().any(|shape| shape.touches(at, radius)),
         }
     }
 }

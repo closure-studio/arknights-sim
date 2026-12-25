@@ -495,10 +495,12 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
     b.unit_mut(operator).hp = Fp::from(1);
     set_taunt(&mut b, enemy, 1);
     let all = Selector {
-        reach: Reach::Tiles(
-            (-9..=9)
-                .flat_map(|i| (-9..=9).map(move |j| (i as f32, j as f32)))
-                .collect(),
+        reach: Reach::Boxes(
+            [Shape::Box {
+                center: (0., 0.),
+                size: (19., 19.),
+            }]
+            .into(),
         ),
         ..all
     };

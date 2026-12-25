@@ -99,7 +99,9 @@ pub(crate) use class::{UnitClass, Written};
 pub(crate) use lifecycle::Reason;
 pub(crate) use modifier::HpSwitches;
 pub(crate) use push::{FORCES, ZERO_INDEX};
-pub(crate) use target::{OptionsData, Sort, TargetOptions, Weights};
+pub(crate) use target::{
+    OptionsData, RangeRow, RangeTable, Shape, Sort, TargetOptions, Weights, turned_up,
+};
 
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.
 pub(crate) const FIXED_DELTA_TIME_FP: Fp = Fp::from_float(f32::from_bits(0x3D08_8880));

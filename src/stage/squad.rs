@@ -7,7 +7,7 @@ use super::prefab::{ATK_SCALE, Loaded};
 use super::skill::Beside;
 use super::talent::{ActiveTalent, Talents};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage, no_attack};
-use crate::engine::{Attribute, BlackboardValue, Fp, Panel, UnitClass};
+use crate::engine::{Attribute, BlackboardValue, Fp, Panel, RangeTable, UnitClass};
 use crate::entity::{
     ATTRIBUTES, AbilityBuff, AbilityGroup, AbilityId, Attack, AttributeRow, BuffData, BuffTemplate,
     Casting, Combat, Grouping, Masks, Reach, Selector, Skill, attack_time,
@@ -15,7 +15,7 @@ use crate::entity::{
 use crate::parts::NODES;
 use crate::parts::node::Templates;
 use crate::parts::target::options::PROFESSIONS;
-use crate::parts::target::tiles;
+use crate::parts::target::ranges;
 use crate::read::Rule::{self, Abilities, Cards, Data, Levels, Skills};
 use crate::read::{Field, LoadError, Log, Reported, Result, every};
 use crate::sort::legacy_sort;
@@ -329,7 +329,7 @@ pub(super) struct Loader<'a> {
     pub file: &'a Path,
     pub prefabs: &'a PrefabData,
     pub templates: Templates<'a>,
-    ranges: &'a Value,
+    ranges: &'a RangeTable,
     battle_phases: KeyFrames<i32>,
 }
 
@@ -375,10 +375,10 @@ impl Loader<'_> {
         }
         let own = row.range_id;
         let own = own.ok_or_else(|| fail("rangeId", Data("require a range key")));
-        let ranges = self.ranges;
         let reach = |range: Option<&str>| -> Result<Reach> {
-            let reach = tiles(ranges, range.map_or(own, Ok)?);
-            reach.ok_or_else(|| fail("rangeId", Data("require nonempty grids")))
+            let row = self.ranges.get(range.map_or(own, Ok)?);
+            let row = row.ok_or_else(|| fail("rangeId", Data("require nonempty grids")))?;
+            Ok(Reach::Boxes(Arc::clone(&row.boxes)))
         };
         let parts = row.prefabs;
         let (mut unit, beside) = Assembly::member(
@@ -492,7 +492,7 @@ fn squad(
     let requests =
         known.flat_map(|(m, row)| prefabs.requests(&m.character, &row.parameters, &row.prefabs));
     let raw = collect::templates(log, data, requests);
-    let ranges = log.json(&data.root.join("excel/range_table.json"));
+    let table = log.json(&data.root.join("excel/range_table.json"));
     let favor_file = data.root.join("excel/favor_table.json");
     let favor = log.json(&favor_file);
     let phase = |data: Field<'_>| data.object()?.get("battlePhase")?.int();
@@ -500,7 +500,7 @@ fn squad(
         let mut favor = Field::root(log, &favor_file, &favor).object()?;
         keyframes(&favor.get("favorFrames")?, phase)
     });
-    let (raw, ranges) = (raw?, ranges?);
+    let (raw, ranges) = (raw?, ranges(&table?));
     let mut loader = Loader {
         log,
         file,

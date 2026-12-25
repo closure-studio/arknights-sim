@@ -1,14 +1,28 @@
 //! Whom an effect can reach.
-use crate::entity::Reach;
+use crate::engine::{RangeRow, RangeTable, turned_up};
+use crate::stage::GridPosition;
 use serde_json::Value;
 
 pub(crate) mod options;
 pub(super) mod sort;
 
-/// The range `id` of the table `ranges`, if it has one with grids.
-pub(crate) fn tiles(ranges: &Value, id: &str) -> Option<Reach> {
-    let grids = ranges[id]["grids"].as_array();
-    let grids = grids.filter(|grids| !grids.is_empty())?.iter();
-    let tile = |g: &Value| Some((g["col"].as_i64()? as f32, g["row"].as_i64()? as f32));
-    Some(Reach::Tiles(grids.map(tile).collect::<Option<_>>()?))
+/// The rows of range_table.json with grids that can be read. A row gives them for the direction it names.
+pub(crate) fn ranges(table: &Value) -> RangeTable {
+    let row = |row: &Value| {
+        let direction = row["direction"].as_u64().filter(|&d| d < 4)? as u8;
+        let grids = row["grids"].as_array().filter(|grids| !grids.is_empty())?;
+        let tile = |g: &Value| {
+            let at = (g["col"].as_i64()? as f32, g["row"].as_i64()? as f32);
+            let (col, row) = turned_up(at, direction);
+            Some(GridPosition {
+                row: row as i32,
+                col: col as i32,
+            })
+        };
+        let tiles = grids.iter().map(tile).collect::<Option<_>>()?;
+        Some(RangeRow::new(tiles))
+    };
+    let rows = table.as_object().into_iter().flatten();
+    rows.filter_map(|(id, value)| Some((id.clone(), row(value)?)))
+        .collect()
 }
