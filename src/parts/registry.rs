@@ -6,6 +6,9 @@ use super::node::change::{
     override_range, reset_timers, set_modifier, set_priority, set_resistance, set_time,
     stack_limit, trigger_buffs,
 };
+use super::node::element::{
+    element_damage, element_heal, reduce_break, set_max_es, set_max_minus_hp,
+};
 use super::node::finish::{
     finish_buffs, finish_buffs_by_source, finish_derived_by_id, finish_flagged, finish_one,
     finish_resistable,
@@ -29,6 +32,8 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("AOEDamage", aoe_damage),
     ("AddTempLifePoint", add_temp_life_point),
     ("AlwaysNext", always_next),
+    ("ApplyElementHeal", element_heal),
+    ("ApplyFixedElementDamage", element_damage),
     ("AssignBuffBlackboard", assign_board),
     ("AssignBuffCountIntoBlackboard", assign_count),
     ("AtkScaleUp", atk_scale_up),
@@ -65,8 +70,11 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("ModifyMaxCost", modify_max_cost),
     ("ModifySp", modify_sp),
     ("OnRallyPointLikeReborn", reborn),
+    ("ReduceEpBreakCooldownDuration", reduce_break),
     ("ResetAllBuffsTriggerTimer", reset_timers),
     ("SetBuffLifeTimeAndRemainingTime", set_time),
+    ("SetCharacterMaxEs", set_max_es),
+    ("SetMaxMinusHpRatio", set_max_minus_hp),
     ("SpShowBuff", sp_show_buff),
     ("SwitchMode", switch_mode),
     ("TriggerAbility", trigger_ability),

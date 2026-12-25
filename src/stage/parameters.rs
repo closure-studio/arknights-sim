@@ -1035,6 +1035,7 @@ pub(super) struct EnemyRow<'a> {
     pub(super) ranged: Option<bool>,
     pub(super) tags: Option<Arc<[String]>>,
     pub(super) life_reduction: Option<i32>,
+    pub(super) level_type: Option<i32>,
     pub(super) not_count_in_total: Option<bool>,
     pub(super) range_radius: Option<f32>,
     pub(super) block_volume: Option<i32>,
@@ -1098,6 +1099,9 @@ impl<'a> EnemyRow<'a> {
             .and_then(|f| defined(f, tags));
         let life_reduction = o.get("lifePointReduce");
         let life_reduction = life_reduction.and_then(|f| defined(Some(f), |f| f.int()));
+        let level_type = o
+            .member("levelType", database)
+            .and_then(|f| defined(f, |f| f.int()));
         let not_count = o.member("notCountInTotal", database);
         let not_count = not_count.and_then(|f| defined(f, |f| f.bool()));
         let range_radius = o
@@ -1107,13 +1111,7 @@ impl<'a> EnemyRow<'a> {
         let sp_data = o.get("spData");
         o.ignore(
             Unused::Battle,
-            &[
-                "name",
-                "description",
-                "levelType",
-                "numOfExtraDrops",
-                "viewRadius",
-            ],
+            &["name", "description", "numOfExtraDrops", "viewRadius"],
         );
         o.close_enemy();
         let (attributes, block_volume, immunities) = listed?;
@@ -1125,6 +1123,7 @@ impl<'a> EnemyRow<'a> {
             ranged: ranged?,
             tags: tags?,
             life_reduction: life_reduction?,
+            level_type: level_type?,
             not_count_in_total: not_count?,
             range_radius: range_radius?,
             block_volume,

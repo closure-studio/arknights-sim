@@ -162,6 +162,9 @@ impl BattleController {
                 }
                 self.emit_modifier(UnitEvent::TakeHeal, id, modifier);
             }
+            if modifier.is_element_damage() {
+                self.take_element_damage(id, modifier, force);
+            }
         }
         if modifier.is_cancelled() {
             return false;
@@ -190,7 +193,7 @@ impl BattleController {
 
     /// IsUnhurtableWithModifier 27C0D44: only one that is invincible can be, but not by its sleep alone if
     /// the modifier hurts a sleeper.
-    fn is_unhurtable(&self, id: InstanceId, modifier: &Modifier) -> bool {
+    pub(super) fn is_unhurtable(&self, id: InstanceId, modifier: &Modifier) -> bool {
         let unit = self.unit(id);
         // IsStillTargetFreeWithImmuneFlag 27B5530.
         let hidden = || !self.located(id) || unit.is_target_free_awake();
@@ -202,15 +205,47 @@ impl BattleController {
     fn write_modifier(&mut self, id: InstanceId, modifier: &mut Modifier, force: bool) -> bool {
         match modifier.target_type() {
             TargetType::Hp => {
-                let before = self.unit(id).hp;
-                let mut hp = before + modifier.final_delta();
+                let zero = Fp::from(0);
+                let unit = self.unit(id);
+                let (before, es, mut change) = (unit.hp, unit.es, modifier.final_delta());
+                let over = before + change - unit.max_hp();
+                if change < zero && es > zero {
+                    // 27C2554-F4.
+                    let left = es + change;
+                    self.set_es(id, left);
+                    change = left.min(zero);
+                } else if change >= zero
+                    && over > zero
+                    && modifier.has(Modifier::HEAL_CAN_GENERAL_SHIELD)
+                {
+                    // All of it still goes on to the HP (27C24C0).
+                    self.set_es(id, es + over);
+                }
+                // Whoever hears of the shield can have changed them (27C2720).
+                let mut hp = self.unit(id).hp + change;
                 if modifier.has(Modifier::DAMAGE_IS_UNDEADABLE_THIS_TIME) {
                     hp = hp.max(Fp::from(1));
                 }
                 let killer = modifier.source(self);
                 self.set_hp(id, hp, killer, |_, _| {});
                 // With what a buff that has kept it alive has done since (94-p56c #1597980).
-                modifier.real_delta = self.unit(id).hp - before;
+                let unit = self.unit(id);
+                modifier.real_delta = unit.hp - before + unit.es - es;
+                true
+            }
+            // 27C267C-2704, 27C28B8-930. To force it does not help.
+            TargetType::Ep => {
+                let elements = modifier.elements();
+                if self.unit(id).has(Flag::ElementFreeAll) || elements.is_empty() {
+                    return false;
+                }
+                for element in elements {
+                    // _DoApplyEPModifierInternal 27C2950.
+                    let before = self.unit(id).ep.left(element);
+                    self.set_ep(id, element, before + modifier.final_delta(), force);
+                    let change = self.unit(id).ep.left(element) - before;
+                    modifier.real_delta = modifier.real_delta + change;
+                }
                 true
             }
             // 27C2708-289C.
@@ -288,6 +323,9 @@ impl BattleController {
         if modifier.is_heal() {
             self.raise_modifier(BuffEvent::AfterOutputHeal, source, modifier);
         }
+        if modifier.is_element_damage() {
+            self.raise_modifier(BuffEvent::AfterOutputElementDamage, source, modifier);
+        }
     }
 
     /// The buffs of `owner` hear of `event`, which can change the `modifier` in some, then its pool, and
@@ -354,35 +392,61 @@ impl BattleController {
         if !self.valid_target(id) {
             return;
         }
-        let zero = Fp::from(0);
+        let (zero, one) = (Fp::from(0), Fp::from(1));
+        // 27BD4F4: whether it can owe HP instead, which holds for the whole write.
+        let owes = !self.unit(id).max_minus_hp().near(zero);
         let (mut cancelled, mut consumer) = (false, None);
         if hp.at_most(zero) {
-            let change = hp - self.unit(id).hp;
-            let given = Layer {
-                modifier: Modifier::zero_hp(change, ObjectPtr::new(self, id)),
-                ..Layer::default()
-            };
-            let raised = self.raise(BuffEvent::BeforeTrySetHpZero, id, given);
-            // A buff has finished it meanwhile.
-            if !self.on_field(id) {
-                return;
+            let attempt = Modifier::zero_hp(hp - self.unit(id).hp, ObjectPtr::new(self, id));
+            let unit = self.unit_mut(id);
+            if owes {
+                // 27BD630-734.
+                let owed = match unit.hp.above(one) {
+                    true => -unit.hp,
+                    false => unit.minus_hp,
+                };
+                unit.minus_hp = owed + attempt.value();
             }
-            consumer = raised.consumer;
-            cancelled = raised.modifier.is_cancelled();
-            if cancelled {
-                hp = self.unit(id).hp + raised.modifier.real_delta;
+            if !owes || unit.minus_hp >= unit.max_minus_hp() {
+                let given = Layer {
+                    modifier: attempt,
+                    ..Layer::default()
+                };
+                let raised = self.raise(BuffEvent::BeforeTrySetHpZero, id, given);
+                // A buff has finished it meanwhile.
+                if !self.on_field(id) {
+                    return;
+                }
+                consumer = raised.consumer;
+                // It saves nobody who owes too much (27BD790).
+                cancelled = !owes && raised.modifier.is_cancelled();
+                if cancelled {
+                    hp = self.unit(id).hp + raised.modifier.real_delta;
+                }
             }
         }
         let unit = self.unit_mut(id);
+        let undying = unit.has(Flag::Undeadable);
+        if owes {
+            // 27BD794-950: what it gets pays the debt first.
+            if hp.above(unit.hp) {
+                let gain = hp - unit.hp;
+                hp = unit.hp + (gain - unit.minus_hp).max(zero);
+                unit.minus_hp = (unit.minus_hp - gain).max(zero);
+            }
+            let most = unit.max_minus_hp() - Fp::from(i32::from(undying));
+            unit.minus_hp = unit.minus_hp.min(most).max(zero);
+        }
         let before = unit.hp;
-        let least = Fp::from(i32::from(cancelled || unit.has(Flag::Undeadable)));
+        let least = Fp::from(i32::from(cancelled || undying || owes));
         let max = unit.max_hp();
         unit.hp = hp.min(max).max(least);
         // 27BDA20. It is a comparison of the ratio, for every write.
-        if (unit.hp / max).near(Fp::from(1)) {
+        if (unit.hp / max).near(one) {
             self.raise(BuffEvent::OwnerHpFull, id, Layer::default());
         }
-        let dies = self.unit(id).hp.at_most(zero);
+        let unit = self.unit(id);
+        let dies = unit.hp.at_most(zero) || owes && unit.minus_hp >= unit.max_minus_hp();
         if dies {
             self.unit_mut(id).hp = zero;
         }

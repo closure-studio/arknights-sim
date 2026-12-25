@@ -113,7 +113,9 @@ impl BattleController {
                 (player.life_point, self.change_life_point(change, temporary))
             }
             // 26ED594.
-            TargetType::Hp | TargetType::Sp | TargetType::TrySetHpZero => return false,
+            TargetType::Hp | TargetType::Sp | TargetType::Ep | TargetType::TrySetHpZero => {
+                return false;
+            }
         };
         modifier.real_delta = Fp::from(after - before);
         match modifier.source(self) {

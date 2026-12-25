@@ -668,8 +668,33 @@ pub(super) fn run_as(
     source: SourceType,
     snapshot: &mut Snapshot,
 ) -> bool {
+    let made = read(&[(BuffEvent::TakeDamage, acts.to_vec())]);
+    execute(b, made, source, snapshot)
+}
+
+/// [`run`] of a node that loading reads in full but refuses by its class.
+pub(super) fn run_refused(b: &mut BattleController, id: InstanceId, act: &Act) -> bool {
+    let (board, template, failures) = attempt(&[(BuffEvent::TakeDamage, vec![act.clone()])]);
+    let [Failure::Refused { path, .. }] = &failures[..] else {
+        panic!("{failures:?}");
+    };
+    assert!(path.ends_with("$type"), "{path}");
+    let mut snapshot = Snapshot {
+        buff: Some(BuffId { target: id, uid: 0 }),
+        source: Some(id),
+        target: Some(id),
+        ..b.snapshot()
+    };
+    execute(b, (board, template), BUFF, &mut snapshot)
+}
+
+fn execute(
+    b: &mut BattleController,
+    (board, template): (Arc<Blackboard>, String),
+    source: SourceType,
+    snapshot: &mut Snapshot,
+) -> bool {
     let event = BuffEvent::TakeDamage;
-    let (board, template) = read(&[(event, acts.to_vec())]);
     let board = b.boards.insert(Blackboard::clone(&board));
     let run = Arc::make_mut(&mut b.running_game().run);
     learn(run);

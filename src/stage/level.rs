@@ -7,7 +7,7 @@ use super::prefab::Prefab;
 use super::route::{self, Checkpoint, Route, Tables};
 use super::{GridPosition, LoadError, PrefabData};
 use crate::engine::{Attribute, FIXED_DELTA_TIME_FP, Fp};
-use crate::entity::Masks;
+use crate::entity::{Element, ElementBreak, Masks};
 use crate::read::Rule::{self, Abilities, Data, Enemies, Levels, Scope, Waves};
 use crate::read::{Dict, Failure, Field, Log, Object, Reported, Result, Unused, every};
 use serde_json::{Map, Value};
@@ -484,6 +484,8 @@ pub struct Stage {
     /// `slowDownTemplateKey`: the buff with this template lasts as long as it says on a unit that is slowed
     /// down.
     pub(crate) slowing: String,
+    /// `battle/ep_breakbuff_table.json`. It stays empty as long as every node that hurts an element is refused.
+    pub(crate) breaks: BTreeMap<Element, ElementBreak>,
 }
 
 #[derive(Clone)]
@@ -516,6 +518,8 @@ pub(crate) struct EnemyData {
     pub(crate) motion: i32,
     pub(crate) move_speed: f32,
     pub(crate) life_reduction: i32,
+    /// What its level adds to its maximum of each element.
+    pub(crate) extra_ep: i32,
     pub(super) attributes: Attributes,
     pub(super) range_radius: Option<f32>,
     pub(super) block_volume: Option<i32>,
@@ -617,6 +621,7 @@ impl Stage {
             map: map?,
             waves: waves?,
             slowing: data.slowing.clone(),
+            breaks: BTreeMap::new(),
         })
     }
 }
@@ -1297,6 +1302,11 @@ fn checkpoint(
     point
 }
 
+/// Consts.ENEMY_EXTRA_EP (26860A8), by EnemyLevelType.
+pub(crate) fn extra_ep(level: i32) -> Option<i32> {
+    [0, 0, 1000].get(usize::try_from(level).ok()?).copied()
+}
+
 /// A spawned enemy is its database entry `row`; the stage may only change what a run reads into
 /// the panel, the block volume, the search radius and the immunity to stuns.
 fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<EnemyData> {
@@ -1326,6 +1336,10 @@ fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<Enemy
         let rule = "require defined non-negative integer life reduction";
         row.reject("lifePointReduce", Data(rule))
     });
+    // An undefined one is NORMAL.
+    let extra_ep = extra_ep(layers.last(|layer| layer.level_type).unwrap_or(0));
+    let extra_ep =
+        extra_ep.ok_or_else(|| row.reject("levelType", Data("require NORMAL, ELITE or BOSS")));
     if row.not_count_in_total == Some(true) {
         row.reject("notCountInTotal", Waves("require false or undefined"));
     }
@@ -1360,6 +1374,7 @@ fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<Enemy
         motion: motion?,
         move_speed: move_speed?,
         life_reduction: life_reduction?,
+        extra_ep: extra_ep?,
         attributes: layers.attributes(),
         range_radius: layers.last(|layer| layer.range_radius),
         block_volume: layers.last(|layer| layer.block_volume),

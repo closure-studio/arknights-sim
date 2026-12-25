@@ -78,6 +78,8 @@ pub(crate) struct BuffState {
     resistances: BTreeMap<Flag, Fp>,
     /// m_canSlowDown.
     slows: bool,
+    /// m_isEpBreakBuff.
+    breaks: bool,
     /// Of those of one group, only that with the highest priority acts, and of those the first (273ED1C).
     pub priority: i32,
     /// Buff.overrideKey, if it has one: where it competes with others.
@@ -117,6 +119,8 @@ pub(crate) struct Given {
     pub heavy: bool,
     /// _InitCanSlowDown 2740A64.
     pub slows: bool,
+    /// _InitIsEpBreakBuff 2740B48: whether the break of an element brings a buff with its key.
+    pub breaks: bool,
 }
 
 impl BuffState {
@@ -163,6 +167,7 @@ impl BuffState {
             terms,
             resistances: BTreeMap::new(),
             slows: given.slows,
+            breaks: given.breaks,
             group: given.group,
             derived: Vec::new(),
             started: false,
@@ -336,6 +341,10 @@ impl Buffs {
     /// Whether what slows its unit down also slows its time down.
     pub fn slows(&self, uid: u32) -> bool {
         self.objects.get(&uid).is_some_and(|buff| buff.slows)
+    }
+    /// Whether its time passes with the recovery from the break of an element.
+    pub fn breaks(&self, uid: u32) -> bool {
+        self.objects.get(&uid).is_some_and(|buff| buff.breaks)
     }
     /// Attributes.GetAbnormalResistance 2700A14: the sum over those that act. Native keeps it until one of them
     /// changes, which leaves nothing to see.
@@ -796,6 +805,17 @@ impl Buffs {
             return false;
         };
         buff.remaining = buff.remaining - dt;
+        buff.remaining <= zero
+    }
+    /// Buff.SubtractRemainingTime 2743F54, of one that lasts for a time. Returns whether that is over now.
+    pub fn shorten(&mut self, uid: u32, by: Fp) -> bool {
+        let zero = Fp::from(0);
+        let buff = self.objects.get_mut(&uid);
+        let limited = |buff: &&mut BuffState| matches!(buff.data.life, LifeType::Limited);
+        let Some(buff) = buff.filter(limited) else {
+            return false;
+        };
+        buff.remaining = (buff.remaining - by).max(zero);
         buff.remaining <= zero
     }
     /// 2744888, the last of its update.

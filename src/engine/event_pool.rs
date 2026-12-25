@@ -25,6 +25,8 @@ pub(crate) enum UnitEvent {
     BuffFinish,
     BlockeeChanged,
     AbnormalFlagDirty,
+    EpBreakStart,
+    EpBreakFinish,
 }
 
 /// BattleEvent (cs 270702): what the pool of the battle tells of, as far as something raises it.

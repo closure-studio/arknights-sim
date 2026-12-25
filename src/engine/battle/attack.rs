@@ -125,7 +125,7 @@ impl BattleController {
         });
     }
     /// What Entity.OnTick does after the state (27C3600-3738): the buffs count down and finish,
-    /// then the HP and the SP of a unit that is still alive recover and its attached abilities and that
+    /// then the HP, the elements and the SP of a unit that is still alive recover and its attached abilities and that
     /// of its skill count down, once each. The timer of any other one stands still.
     fn tick_entity(&mut self, id: InstanceId, dt: Fp) {
         self.tick_buffs(id, dt);
@@ -136,7 +136,9 @@ impl BattleController {
         }
         let frame = self.fixed_frame_cnt();
         self.recover_hp(id, dt);
+        self.recover_ep(id, dt);
         self.recover_sp(id, dt);
+        self.tick_break(id, dt);
         for ability in self.unit(id).attached() {
             let a = &mut self.unit_mut(id).abilities[ability.0];
             a.tick(frame, dt);

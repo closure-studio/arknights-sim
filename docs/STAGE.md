@@ -94,7 +94,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 地块、波次和片段（`tile_map`、`waves`） | 地块的 buildableType；波次和片段的 name |
 | 动作（`action`） | isValid；非 SPAWN 的 count、interval、routeIndex、autoPreviewRoute、autoDisplayEnemyInfo；类型 5 的 key |
 | 剧情行（`GameData::story`） | id、needCommit、videoResource、trigger、setProgress、setFlags、completedRewards |
-| `EnemyData`（`EnemyRow::read`） | name、description、levelType、numOfExtraDrops、viewRadius |
+| `EnemyData`（`EnemyRow::read`） | name、description、numOfExtraDrops、viewRadius |
 | `attributes`（`EnemyRow::read`） | spRecoveryPerSec。12 个免疫成员（`IMMUNITIES`，`src/entity/flags.rs`）为真时各记一次永久的免疫计数，见「免疫」 |
 
 **敌人数据的读取。** 每个数据库条目和 `overwrittenData` 只由 `EnemyRow::read` 读一次，`Stage::load`、`Run::load` 和 `GameData::assemble` 共用；`EnemyLayers` 是唯一的叠加规则：每个成员取最后一个已定义它的层，都未定义则保留 AttributesData 构造默认值。读取的成员缺失报 `Shape`，路径为 `<敌人 id>.value[i].enemyData.…` 或 `enemyDbRefs[i].overwrittenData.…`。数据库 2,522 个条目的成员全部齐全，故一律必需。5,725 份 `overwrittenData` 中，下列所读成员有缺省，缺省视为未定义：motion、notCountInTotal（各 103 份）、tauntLevel（8）、epDamageResistance、epResistance（各 103）、damageHitratePhysical、damageHitrateMagical（各 214）、epBreakRecoverSpeed（608）、blockVolume（1,388）；其余必需。
@@ -141,7 +141,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `checkpoints[]` | 可无检查点。只接受 MOVE（0）和 WAIT_FOR_SECONDS（1）；后者不能是第一项，time 转 `Fp` 后须为正。分别用 position 和 time，另一个只查类型。reachOffset 为 (0,0)，reachDistance 为 0，randomizeReachOffset 为假。 |
 | 全部 `enemyDbRefs[]` | 解析出的预制体键两两不同。依次取已定义的 overwrittenData.prefabKey、该 ID 的数据库等级 0 的 prefabKey、ID 自身。未使用的引用仍查键冲突和脚本；其余仅查结构，未用路线也只查结构；占位以外的路线不论是否使用，都留下起点列给干员的初始朝向。 |
 | SPAWN 所用引用 | useDb 为真，level 为 0，数据库有该等级。overwrittenData 为 `null` 或 prefabKey、motion、lifePointReduce、notCountInTotal、attributes.moveSpeed 均未定义。覆盖和数据库中的 skills、talentBlackboard、spData 都须为 `null`。 |
-| `enemy_database.enemies[]` | key 唯一，读 value 中等级 0 的 enemyData。prefabKey 已定义且等于 ID，lifePointReduce 已定义且为非负整数，notCountInTotal 为假或未定义，motion 等于该键每次 SPAWN 所用的 motionMode。设 `v=attributes.moveSpeed`，须 `v > 0` 且 `(max(Fp(v), Fp(0.1f)) × Fp(0.5)).as_float() × dt ≤ 0.05`。与覆盖叠加后的两项命中率须为 1，见「命中率」。 |
+| `enemy_database.enemies[]` | key 唯一，读 value 中等级 0 的 enemyData。prefabKey 已定义且等于 ID，lifePointReduce 已定义且为非负整数，levelType 为普通（0）、精英（1）、首领（2）或未定义（算普通；首领的元素上限加 1000，`0x26860A8`），notCountInTotal 为假或未定义，motion 等于该键每次 SPAWN 所用的 motionMode。设 `v=attributes.moveSpeed`，须 `v > 0` 且 `(max(Fp(v), Fp(0.1f)) × Fp(0.5)).as_float() × dt ≤ 0.05`。与覆盖叠加后的两项命中率须为 1，见「命中率」。 |
 | 每个 SPAWN 预制体 | `prefab_data/` 中有对应敌人记录，且依次通过下节所有规则。 |
 
 ## 预制体数据
@@ -410,6 +410,11 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
   | `ModifyCharacterLimit` | 部署人数上限加上 `_blackboardKey` 所指的整数，`_isMins` 时减去，结果夹到 0 至 99（`0x31D5D70`、`0x26CC1F8`）。没有给键时返回假 | |
   | `ModifyLifePoint` | 普通生命加上 `_blackboardKey` 所指的整数，`_isSub` 时减去；减少时先用临时生命抵扣，增加没有上限（`0x31D615C`） | |
   | `AddTempLifePoint` | 临时生命加上黑板的 `life_point`；小于 1 时什么也不做，返回假（`0x31D6478`、`0x26D5710`） | |
+  | `SetCharacterMaxEs` | 干员的元素护盾上限改成最大生命的一份：黑板中 `_blackboardKey`（为空则 `max_es_ratio`）所指的值，没有则为 `_maxEsRatio`（`0x3216CD4`）。负数按 0 算（`0x2B5AC84`）；已有的护盾到下次写入才夹取。目标不是干员时返回假 | |
+  | `SetMaxMinusHpRatio` | 目标最多能欠的生命改成最大生命的一份：黑板的 `max_minus_hp_ratio`，没有则为 `_value`（`0x3332824`） | |
+  | `ApplyElementHeal` | 回复目标的五种元素，每种的量是增益来源的攻击力乘 `ep_heal_ratio`，`_maxEpHeal` 时为元素上限（`0x326152C`）。没有来源时返回假 | 没有 `_maxEpHeal` 又没有 `ep_heal_ratio`：原生会沿用上一个执行它的增益的比例（`0x32616FC`） |
+  | `ReduceEpBreakCooldownDuration` | 元素爆发的恢复期缩短 `_durationSecondsKey` 所指的秒数，不在恢复期时返回假（`0x3301098`、`0x27C7054`） | |
+  | `ApplyFixedElementDamage` | 一种元素减去 `_damageValueKey` 乘 `_damageScaleKey` 所指的值，`_calculateDamage` 时先算抗性（`0x32357C0`） | 总是按类名拒绝：元素减到 0 时要加的增益在 `buff_table.json` 中，它须重新导出 |
   | `CreateBuff` | 给 `_buffOwner` 加增益，每次用执行它的增益此刻的黑板的副本算出数值和时长（`0x31B15B4`）。来源是父增益的来源（`0x2749B78`），或 `_specialBuffSource`。随包模板 `bubble_t_1` 只在它前面放 `VertifyTarget`，所以被闪避或因无敌取消的命中也算（`0x27C46FC`），触发它的这次命中不受影响；攻击者已回收则不加，已死亡而未回收仍加（95-p56d 第 1 局：F1677 死亡，F1680 加上，seq 412389、412740）。`_isDerivedBuff` 为真时是派生的，见「开始和收尾」 | 不在 BUFF_OWNER 上的派生增益；`_inherateSourceProjectileFromParentBuff`；叠加、触发、来自数据库和按键取时长的增益；没有读取者的标志；入组的增益在自己的 `ON_BUFF_START` 中创建增益：它随后才入组（`0x274D708`、`0x274D7A4`） |
   | `FinishBuff`、`FinishDerivedBuff` | 结束本增益（`0x31AF574`）；结束由它派生的增益（`0x31B0C64`）。`_updateOverrideMap` 为真时同组的下一个当场接上 | |
   | `ClearAllBuffs` | 按加上的次序逐个结束并收尾键不在 `_retainedBuffsWhenClear` 中的增益，前一个收尾之后才轮到下一个（`0x275AB90`）。其间各组不更新，等待中的增益不会接上（`0x275B1DC`）；最后，收尾带来的增益若键不在名单中也离开，没有 `buff_off`，也不收尾（`0x275B480`–`574`、`0x275B6E0`–`F8`） | |

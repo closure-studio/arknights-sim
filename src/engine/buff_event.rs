@@ -185,8 +185,8 @@ events! {
     43 BeforeAppear "ON_BEFORE_APPEAR" HEARD Owner [] 0 Nothing Some("T6");
     44 OwnerRootTileChanged "ON_OWNER_ROOT_TILE_CHANGED" HEARD Owner [Tile] 0 Nothing Some("T12");
     45 OtherResistableBuffStart "ON_OTHER_RESISTABLE_BUFF_START" HEARD Owner [MainBuff] 0 Nothing None;
-    46 BeforeTrySetEpZero "ON_BEFORE_TRY_SET_EP_ZERO" NEVER Owner [] 2 Nothing Some("T5");
-    47 EsOverZero "ON_ES_OVER_ZERO" NEVER Owner [] 0 Nothing Some("T5");
+    46 BeforeTrySetEpZero "ON_BEFORE_TRY_SET_EP_ZERO" NEVER Owner [] 2 Nothing None;
+    47 EsOverZero "ON_ES_OVER_ZERO" NEVER Owner [] 0 Nothing None;
     48 EnterMagiccircuit "ON_ENTER_MAGICCIRCUIT" ALWAYS Owner [] 0 Nothing Some("T14");
     49 LeaveMagiccircuit "ON_LEAVE_MAGICCIRCUIT" ALWAYS Owner [] 0 Nothing Some("T14");
     50 OwnerDying "ON_OWNER_DYING" UNASKED Owner [] 0 Nothing None;
@@ -207,9 +207,9 @@ events! {
     65 SkillCastSucceed "ON_SKILL_CAST_SUCCEED" HEARD Owner [Ability] 0 Nothing Some("T10");
     66 DirectionChanged "ON_DIRECTION_CHANGED" HEARD Owner [] 0 Nothing Some("T6");
     67 BeforeDirectionChange "ON_BEFORE_DIRECTION_CHANGE" HEARD Owner [] 0 Nothing Some("T6");
-    68 TakeEpDamage "ON_TAKE_EP_DAMAGE" HEARD Owner [Modifier] 2 Modifier Some("T5");
-    69 EpBreakStart "ON_EP_BREAK_START" HEARD Owner [] 2 Nothing Some("T5");
-    70 EpBreakFinish "ON_EP_BREAK_FINISH" HEARD Owner [] 2 Nothing Some("T5");
+    68 TakeEpDamage "ON_TAKE_EP_DAMAGE" HEARD Owner [Modifier] 2 Modifier None;
+    69 EpBreakStart "ON_EP_BREAK_START" HEARD Owner [] 2 Nothing None;
+    70 EpBreakFinish "ON_EP_BREAK_FINISH" HEARD Owner [] 2 Nothing None;
     71 BeforeFalldown "ON_BEFORE_FALLDOWN" HEARD Pushed [] 0 Nothing Some("T12");
     72 OwnerBeforeDead "ON_OWNER_BEFORE_DEAD" UNFILTERED Owner [] 0 Nothing None;
     73 BeingCalculateDamage "ON_BEING_CALCULATE_DAMAGE" HEARD Owner [AtkInfo] 2 AtkInfo None;
@@ -218,11 +218,11 @@ events! {
     76 CooperatePlayerDying "COOPERATE_PLAYER_DYING" HEARD Pushed [] 0 Nothing Some("cooperate mode");
     77 CooperatePlayerRevive "COOPERATE_PLAYER_REVIVE" HEARD Pushed [] 0 Nothing Some("cooperate mode");
     78 EnterUnbalancedState "ON_ENTER_UNBALANCED_STATE" HEARD Owner [] 0 Nothing Some("T12");
-    79 BeforeEpBreakFinish "ON_BEFORE_EP_BREAK_FINISH" HEARD Owner [] 2 Nothing Some("T5");
+    79 BeforeEpBreakFinish "ON_BEFORE_EP_BREAK_FINISH" HEARD Owner [] 2 Nothing None;
     80 ToggleSkillStart "ON_TOGGLE_SKILL_START" ALWAYS Owner [Ability] 0 Nothing Some("T10");
-    81 BeforeEpBreakStart "ON_BEFORE_EP_BREAK_START" HEARD Owner [] 2 Nothing Some("T5");
+    81 BeforeEpBreakStart "ON_BEFORE_EP_BREAK_START" HEARD Owner [] 2 Nothing None;
     82 PostTrySetHpZero "ON_POST_TRY_SET_HP_ZERO" HEARD Owner [MainBuff] 2 Nothing None;
-    83 AfterOutputElementDamage "ON_AFTER_OUTPUT_ELEMENT_DAMAGE" HEARD Owner [Modifier] 2 Nothing Some("T5");
+    83 AfterOutputElementDamage "ON_AFTER_OUTPUT_ELEMENT_DAMAGE" HEARD Owner [Modifier] 2 Nothing None;
     84 BeforeAbilitySpellOn "ON_BEFORE_ABILITY_SPELL_ON" HEARD Owner [Ability] 0 Nothing None;
     85 AfterOutputHeal "ON_AFTER_OUTPUT_HEAL" HEARD Owner [Modifier] 2 Nothing None;
     86 LegionModeDangerLevelRefresh "ON_LEGION_MODE_DANGER_LEVEL_REFRESH" HEARD Pushed [] 0 Nothing Some("legion mode");

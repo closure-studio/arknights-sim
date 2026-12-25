@@ -2,8 +2,11 @@ use super::ability::{
     Ability, AbilityData, AbilityGroup, AbilityId, Attack, DamageType, Grouping, Mode, Playing,
     Replacement, Selector, Trigger, TriggerId,
 };
-use super::attributes::{Attribute, Attributes, Panel, attack_time, hp_period, sp_period};
+use super::attributes::{
+    Attribute, Attributes, Panel, attack_time, ep_period, hp_period, sp_period,
+};
 use super::buff::Buffs;
+use super::element::Elements;
 use super::flags::{Flag, Masks, Provider, SLEEPING, flags_in};
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
@@ -77,6 +80,16 @@ pub(crate) struct Unit {
     pub hp: Fp,
     /// Entity.m_hpRecoverTimer: a point of HP each time.
     pub recovery: PrecisePeriodicTimer,
+    /// Entity.m_es: the shield, which takes a loss of HP first.
+    pub es: Fp,
+    /// Character.m_maxEsRatio: how much of the maximum HP that can be.
+    pub max_es_ratio: Fp,
+    /// Entity.minusHp: how much it owes beyond its last point of HP, up to this share of the maximum.
+    pub minus_hp: Fp,
+    pub max_minus_hp_ratio: Fp,
+    pub ep: Elements,
+    /// Consts.ENEMY_EXTRA_EP by the level of the enemy, which its attribute does not have (2B7AADC).
+    extra_ep: Fp,
     pub sp: Sp,
     pub player_side: PlayerSide,
     pub side: BattleSide,
@@ -129,6 +142,30 @@ impl Unit {
     }
     pub fn atk(&self) -> Fp {
         self.get(Attribute::Atk)
+    }
+    /// Character.maxEs 2B5AC84. Any other unit has no ratio, and none (27B3C58).
+    pub fn max_es(&self) -> Fp {
+        self.max_hp() * self.max_es_ratio.max(Fp::from(0))
+    }
+    /// Entity.maxMinusHp 27B35BC.
+    pub fn max_minus_hp(&self) -> Fp {
+        self.max_hp() * self.max_minus_hp_ratio
+    }
+    /// Entity.maxEp 27B39F4, Enemy 2B7A9E4: the most that there can be of each element.
+    pub fn max_ep(&self) -> Fp {
+        self.get(Attribute::MaxEp) + self.extra_ep
+    }
+    /// Gives an enemy the `extra` of its level as it is made.
+    pub fn extend_ep(&mut self, extra: i32) {
+        self.extra_ep = Fp::from(extra);
+        self.ep.fill(self.max_ep());
+    }
+    /// CalculateElementDamage 2735870: what is left of a damage to an element.
+    pub fn resisted_element(&self, damage: Fp) -> Fp {
+        let (zero, one) = (Fp::from(0), Fp::from(1));
+        let resistance = self.get(Attribute::EpResistance).max(zero);
+        let rest = one - resistance * Fp::from_float(0.01);
+        (damage * rest.max(zero)).max(damage * Fp::from_float(0.05))
     }
     /// CalculateDamageInternal 2735018 with what `source` penetrates (2734E08, 2734F10).
     pub fn calculate(&self, info: &AttackInfo, source: Option<&Self>) -> Fp {
@@ -212,20 +249,21 @@ impl Unit {
     }
     /// Buff._PreprocessDeltaTime 27448A0: how much of its time the buff `uid` loses in an update of `dt`. The
     /// highest resistance to any of its own flags counts (274AA64), and below zero none.
-    pub fn buff_time(&self, uid: u32, dt: Fp) -> Fp {
-        if !self.buffs.resistable(uid) {
-            return dt;
+    pub fn buff_time(&self, uid: u32, mut dt: Fp) -> Fp {
+        if self.buffs.resistable(uid) {
+            let flags = flags_in(self.buffs.masks(uid).flags);
+            let resistances = flags.map(|flag| self.buffs.resistance(flag));
+            let rest = Fp::from(1) - resistances.fold(Fp::from(0), Fp::max);
+            let rest = self.get(Attribute::OneMinusStatusResistance) * rest;
+            dt = dt / rest.max(Fp::from_float(0.001));
         }
-        let flags = flags_in(self.buffs.masks(uid).flags);
-        let resistances = flags.map(|flag| self.buffs.resistance(flag));
-        let rest = Fp::from(1) - resistances.fold(Fp::from(0), Fp::max);
-        let rest = self.get(Attribute::OneMinusStatusResistance) * rest;
-        let dt = dt / rest.max(Fp::from_float(0.001));
+        if self.buffs.breaks(uid) {
+            dt = dt * self.get(Attribute::EpBreakRecoverSpeed);
+        }
         if self.buffs.slows(uid) {
-            dt * self.get(Attribute::SlowDown)
-        } else {
-            dt
+            dt = dt * self.get(Attribute::SlowDown);
         }
+        dt
     }
     /// The buff `uid` acts from now on, or does so no more: whatever it modifies changes. The unit is not
     /// on the field yet. Entity.Init 27BCA6C writes the HP only after the last change (27BD0E8), as those of
@@ -260,8 +298,10 @@ impl Unit {
     }
     /// What follows for a unit that is not on the field yet.
     fn changed(&mut self, attribute: Attribute) {
-        if attribute == Attribute::MaxHp {
-            self.hp = self.rescaled_hp();
+        match attribute {
+            Attribute::MaxHp => self.hp = self.rescaled_hp(),
+            Attribute::MaxEp => self.ep.fill(self.max_ep()),
+            _ => {}
         }
         self.react(attribute);
     }
@@ -304,6 +344,11 @@ impl Unit {
         match attribute {
             Attribute::MaxHp | Attribute::HpRecovery | Attribute::HpRecoveryByMaxHp => {
                 self.retime_recovery();
+            }
+            // One goes on into the other (27C39CC).
+            Attribute::MaxEp | Attribute::EpRecovery => {
+                let period = ep_period(|own| self.get(own));
+                self.ep.timer.retime(period);
             }
             Attribute::AttackSpeed | Attribute::BaseAttackTime => {
                 for ability in self.attached() {
@@ -370,6 +415,12 @@ impl Unit {
         Self {
             hp: get(Attribute::MaxHp),
             recovery: PrecisePeriodicTimer::new(hp_period(get)),
+            es: Fp::from(0),
+            max_es_ratio: Fp::from(0),
+            minus_hp: Fp::from(0),
+            max_minus_hp_ratio: Fp::from(0),
+            ep: Elements::new(get(Attribute::MaxEp), ep_period(get)),
+            extra_ep: Fp::from(0),
             sp: Sp::new(None, sp_period(get)),
             player_side,
             side,

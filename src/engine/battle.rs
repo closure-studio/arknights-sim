@@ -36,6 +36,9 @@ mod buff_tests;
 mod buff_time_tests;
 #[cfg(test)]
 mod cast_tests;
+mod element;
+#[cfg(test)]
+mod element_tests;
 #[cfg(test)]
 mod event_tests;
 #[cfg(test)]

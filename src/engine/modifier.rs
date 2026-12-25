@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use super::context::AttackInfo;
 use super::{BattleController, Fp, InstanceId, ObjectPtr};
-use crate::entity::DamageType;
+use crate::entity::{DamageType, ELEMENTS, Element};
 
 /// Modifier.TargetType (cs 682692): what a modifier changes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -13,6 +13,8 @@ pub enum TargetType {
     Cost = 2,
     CharacterLimit = 3,
     LifePoint = 4,
+    /// The elements, which recover from a break.
+    Ep = 5,
     MaxCost = 6,
     /// Only the argument of ON_BEFORE_TRY_SET_HP_ZERO.
     TrySetHpZero = 8,
@@ -63,6 +65,8 @@ pub struct Modifier {
     delta: DeltaType,
     /// `None` is the DamageType NONE.
     pub(crate) damage: Option<DamageType>,
+    /// `None` is the ElementType NONE.
+    pub(crate) element: Option<Element>,
     pub(crate) source: Option<ObjectPtr>,
     pub(crate) target: Option<ObjectPtr>,
     pub(crate) original_source: Option<ObjectPtr>,
@@ -83,10 +87,13 @@ pub struct Modifier {
 }
 
 impl Modifier {
+    pub(crate) const IS_CONTINUOUS: u32 = 1;
     pub(crate) const DAMAGE_IS_UNDEADABLE_THIS_TIME: u32 = 1 << 3;
     pub(crate) const SKIP_MODIFIER_EVENT: u32 = 1 << 7;
     pub(crate) const DAMAGE_CAN_HURT_SLEEPING_ENTITY: u32 = 1 << 8;
+    pub(crate) const HEAL_CAN_GENERAL_SHIELD: u32 = 1 << 10;
     pub(crate) const ALLOW_ADD_TEMP_LIFE_POINT: u32 = 1 << 12;
+    pub(crate) const IS_ENVIRONMENT_ELEMENT_DAMAGE: u32 = 1 << 14;
     pub(crate) const SKIP_MODIFIER_CONSIDER_UNHURTABLE: u32 = 1 << 15;
     pub(crate) const IS_NOT_CHANGEABLE_VALUE_MODIFIER: u32 = 1 << 16;
 
@@ -148,6 +155,24 @@ impl Modifier {
             ..Self::new(TargetType::Hp, DeltaType::Add, value, source, Some(target))
         }
     }
+    /// NewElementDamageModifierAfterCalculate 29D17B8, but for its last question.
+    pub(crate) fn element_damage(
+        value: Fp,
+        element: Element,
+        source: Option<ObjectPtr>,
+        target: ObjectPtr,
+    ) -> Self {
+        let (kind, minus) = (TargetType::Ep, DeltaType::Minus);
+        Self {
+            element: Some(element),
+            ..Self::new(kind, minus, value, source, Some(target))
+        }
+    }
+    /// NewElementHeal 29D1A24.
+    pub(crate) fn element_heal(value: Fp, source: Option<ObjectPtr>, target: ObjectPtr) -> Self {
+        let (kind, add) = (TargetType::Ep, DeltaType::Add);
+        Self::new(kind, add, value, source, Some(target))
+    }
     /// NewSp 29D1CC8.
     pub(crate) fn sp(change: Fp, source: Option<ObjectPtr>, target: ObjectPtr) -> Self {
         Self::signed(TargetType::Sp, change, source, Some(target))
@@ -181,6 +206,17 @@ impl Modifier {
     /// isHeal 29CF334.
     pub fn is_heal(&self) -> bool {
         self.damage == Some(DamageType::Heal)
+    }
+    /// isElementDamage 29CF3E0.
+    pub(crate) fn is_element_damage(&self) -> bool {
+        self.target_type == TargetType::Ep && self.delta == DeltaType::Minus
+    }
+    /// The elements that it changes: each, if it adds (27C26A8, 27C28D8-8FC).
+    pub(crate) fn elements(&self) -> Vec<Element> {
+        match self.delta {
+            DeltaType::Add => ELEMENTS.into(),
+            _ => self.element.into_iter().collect(),
+        }
     }
     /// The amount, without its direction.
     pub fn value(&self) -> Fp {

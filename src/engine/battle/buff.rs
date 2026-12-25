@@ -115,6 +115,10 @@ impl BattleController {
             group,
             heavy: self.is_enemy(target) && self.unit(target).mass_level() >= 4,
             slows: data.is_resistable() && data.template.as_ref() != Some(&run.stage.slowing),
+            breaks: {
+                let mut buffs = run.stage.breaks.values().flat_map(|row| &row.buffs);
+                buffs.any(|own| own.key == data.key)
+            },
         };
         let none = BuffTemplate::default();
         let template = data.template.as_ref();
@@ -902,6 +906,8 @@ impl BattleController {
         self.raise_finish(id, reason, killer);
         self.clear_buffs(id);
         self.detach_talents(id, false);
+        // 27C03E4-41C.
+        self.stop_recovery(id);
         self.emit(UnitEvent::Finish, id, Layer::default());
         self.detach_talents(id, true);
         self.drop_casts(id);

@@ -99,7 +99,7 @@ flags! {
     /// It counts as [`Self::Stunned`] wherever that is read (27B1394), with an immunity of its own.
     19 StunnedNoAmplifyDamage "STUNNED_NO_AMPLIFY_DAMAGE" None;
     20 DisableCombat "DISABLE_COMBAT" waits!("T8");
-    21 ElementFreeAll "ELEMENT_FREE_ALL" waits!("T5");
+    21 ElementFreeAll "ELEMENT_FREE_ALL" None;
     22 UnmovablePrivate "UNMOVABLE_PRIVATE" waits!("T12");
     /// It does nothing by itself: the data slow the unit down with an attribute.
     23 Cold "COLD" None;
@@ -233,6 +233,8 @@ pub(crate) enum Provider {
     Skill,
     /// Enemy.States.UnbalanceState.
     Unbalance,
+    /// EPController, as the unit recovers from the break of an element.
+    EpBreak,
 }
 
 /// The part of Attributes (cs 219327) that is about flags and combinations.

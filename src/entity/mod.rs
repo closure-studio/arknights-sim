@@ -4,6 +4,7 @@ mod buff;
 mod buff_data;
 mod contact;
 mod cursor;
+mod element;
 mod enemy;
 mod flags;
 mod muzzle;
@@ -24,6 +25,7 @@ pub(crate) use buff::{BuffState, Buffs, Given, Joined};
 pub use buff_data::BuffData;
 pub(crate) use buff_data::{AbilityBuff, Change, LifeType, Limits, OverrideType, Trigger};
 pub(crate) use contact::Capsule;
+pub(crate) use element::{ELEMENTS, Element, ElementBreak};
 pub use flags::Flag;
 pub(crate) use flags::{COMBOS, FLAGS, IMMUNITIES, Masks, Provider, flags_in};
 #[cfg(test)]

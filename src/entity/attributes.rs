@@ -99,19 +99,21 @@ attributes! {
         Some(0.001), Some(1000.), None;
     27 ResPenetrateFixed "magic_resist_penetrate_fixed" "magicResistPenetrateFixed" false
         Some(0.), None, None;
-    28 MaxEp "max_ep" "maxEp" true Some(0.), Some(1000.), waits!("T5");
-    29 EpRecovery "ep_recovery_per_sec" "epRecoveryPerSec" false Some(0.), None, waits!("T5");
+    28 MaxEp "max_ep" "maxEp" true Some(0.), Some(1000.), None;
+    /// How many points of each element come back in a second.
+    29 EpRecovery "ep_recovery_per_sec" "epRecoveryPerSec" false Some(0.), None, None;
     /// What [`Self::SpRecovery`] is multiplied by.
     30 SpRecoverRatio "sp_recover_ratio" "spRecoverRatio" false Some(0.), None, None;
     31 EpDamageResistance "ep_damage_resistance" "epDamageResistance" false
         Some(0.), Some(100.), None;
-    32 EpResistance "ep_resistance" "epResistance" false Some(0.), Some(100.), waits!("T5");
+    32 EpResistance "ep_resistance" "epResistance" false Some(0.), Some(100.), None;
     33 HitratePhysical "damage_hitrate_physical" "damageHitratePhysical" false
         Some(0.), Some(1.), waits!("T8");
     34 HitrateMagical "damage_hitrate_magical" "damageHitrateMagical" false
         Some(0.), Some(1.), waits!("T8");
+    /// How fast the unit recovers from the break of an element, and the buffs of that pass.
     35 EpBreakRecoverSpeed "ep_break_recover_speed" "epBreakRecoverSpeed" false
-        Some(0.), None, waits!("T5");
+        Some(0.), None, None;
     36 SlowDown "slow_down" "slowDown" false Some(0.), Some(1.), waits!("T12");
     37 BlockRadiusScale "block_radius_scale" "blockRadiusScale" false Some(0.), None, waits!("T12");
 }
@@ -335,6 +337,11 @@ pub(crate) fn hp_period(get: impl Fn(Attribute) -> Fp) -> Fp {
 /// How long one SP takes (27B1114-58).
 pub(crate) fn sp_period(get: impl Fn(Attribute) -> Fp) -> Fp {
     period(get(Attribute::SpRecovery) * get(Attribute::SpRecoverRatio))
+}
+
+/// How long one point of each element takes (27BD05C, 27B1218).
+pub(crate) fn ep_period(get: impl Fn(Attribute) -> Fp) -> Fp {
+    period(get(Attribute::EpRecovery))
 }
 
 /// How long one point takes at this `rate`. Without a positive one no timer accepts it (27BCFC0-D028,

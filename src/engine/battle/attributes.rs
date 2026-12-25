@@ -48,7 +48,7 @@ impl BattleController {
     }
 
     /// The modifier `by`, which only gives a `flag`, comes or goes.
-    fn give_flag(&mut self, id: InstanceId, by: Provider, flag: Flag, on: bool) {
+    pub(super) fn give_flag(&mut self, id: InstanceId, by: Provider, flag: Flag, on: bool) {
         let flags = &mut self.unit_mut(id).attributes.flags;
         if flags.holds(by) == on {
             return;
@@ -120,6 +120,12 @@ impl BattleController {
                     }
                 });
             }
+            Attribute::MaxEp => {
+                // The old one is without what the level of an enemy adds (27C3978).
+                let unit = self.unit_mut(id);
+                let old = unit.attributes.cached(attribute);
+                unit.ep.rescale(old, unit.max_ep());
+            }
             // Whatever the new level is (2B6A628, 2B6A6BC).
             Attribute::TauntLevel if !self.is_enemy(id) => {
                 let count = self.build_count;
@@ -150,6 +156,9 @@ impl BattleController {
         if let Attribute::MaxHp | Attribute::HpRecovery | Attribute::HpRecoveryByMaxHp = attribute {
             // What is due at the old rate comes first (27C3B7C-C38).
             self.recover_hp(id, Fp::from(0));
+        }
+        if let Attribute::MaxEp | Attribute::EpRecovery = attribute {
+            self.recover_ep(id, Fp::from(0));
         }
         self.unit_mut(id).react(attribute);
     }

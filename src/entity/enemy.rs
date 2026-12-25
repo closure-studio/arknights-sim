@@ -127,6 +127,7 @@ impl Enemy {
             ),
         };
         enemy.unit.attributes.flags = Flags::new(&data.immunities);
+        enemy.unit.extend_ep(data.extra_ep);
         // InitFaceTo (0x2B87800) asks the cursor, which may already pass its first node.
         let locator = enemy.cursor.locator(position);
         let direction = enemy.cursor.next_direction(stage, locator);
