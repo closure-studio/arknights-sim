@@ -45,6 +45,9 @@ mod frame_tests;
 #[cfg(test)]
 mod heal_tests;
 mod lifecycle;
+mod modifier;
+#[cfg(test)]
+mod modifier_tests;
 #[cfg(test)]
 mod node_tests;
 #[cfg(test)]

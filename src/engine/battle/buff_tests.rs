@@ -6,9 +6,10 @@ use super::side_tests::{advance_until, start};
 use super::*;
 use crate::engine::context::AttackInfo;
 use crate::engine::{
-    Attribute, AttributeModifier, Buff, EnemyState, Flag, InstanceId, Operation, TickEvent,
+    Attribute, AttributeModifier, Buff, EnemyState, Flag, InstanceId, Modifier, ObjectPtr,
+    Operation, TickEvent,
 };
-use crate::entity::{AbilityId, Character, DamageType};
+use crate::entity::{AbilityId, Base, Character, Content, DamageType};
 use crate::math::nds;
 use Attribute::*;
 use Operation::*;
@@ -37,8 +38,24 @@ pub(super) fn struck(
     atk: Fp,
     damage: DamageType,
 ) {
-    let amount = b.unit(id).calculate(atk, damage);
-    b.settle(source, id, amount, damage);
+    strike(b, source, id, &AttackInfo::new(atk, damage, Fp::from(1)));
+}
+
+/// A hit or a heal with this attack and without its calculation events.
+pub(super) fn strike(
+    b: &mut BattleController,
+    source: Option<InstanceId>,
+    id: InstanceId,
+    info: &AttackInfo,
+) -> bool {
+    let value = b.unit(id).calculate(info, None);
+    let source = source.map(|id| ObjectPtr::new(b, id));
+    let target = ObjectPtr::new(b, id);
+    let mut modifier = match info.damage {
+        Some(DamageType::Heal) => Modifier::heal(value, source, target),
+        _ => Modifier::damage(value, info, source, target),
+    };
+    b.apply_modifier(id, &mut modifier, false)
 }
 
 pub(super) fn stunning() -> Buff {
@@ -142,7 +159,10 @@ fn modified_attributes_keep_to_their_native_limits() {
         assert_eq!(cooldown.period.raw_value(), period);
         assert!(b.remove_buff(slow));
     }
-    let hit = |b: &BattleController, damage| -b.unit(id).calculate(Fp::from(100), damage);
+    let hit = |b: &BattleController, damage| {
+        let info = AttackInfo::new(Fp::from(100), damage, Fp::from(1));
+        b.unit(id).calculate(&info, None)
+    };
     let floor = Fp::from(100) * Fp::from_float(0.05);
     for (key, change, physical, arts) in [
         ("more", 1e6, floor, floor),
@@ -1763,12 +1783,13 @@ fn damage_finishes_the_ended_buffs_of_its_source_in_the_calculation() {
         run_for(&mut b, 25);
         [spot, bubble].map(|id| speed_up(&mut b, id));
         let from = b.trace().unwrap().len();
-        let info = AttackInfo {
-            atk: Fp::from(atk),
-            atk_scale: Fp::from(1),
+        let content = Content {
+            damage,
+            base: Base::Launch { sourced: true },
+            scale: Fp::from(1),
+            buffs: [].into(),
         };
-        let amount = b.formula(Some(spot), bubble, info, damage);
-        b.settle(Some(spot), bubble, amount, damage);
+        b.deal(Some(spot), bubble, Fp::from(atk), &content);
         let uids = [spot, bubble].map(|id| b.instance_uid(id));
         assert_eq!(
             payers(&b, from),

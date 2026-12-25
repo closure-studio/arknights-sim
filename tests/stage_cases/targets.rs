@@ -342,8 +342,8 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
         ),
         (event("ON_STAGE_END"), json!({ "ON_STAGE_END": [] })),
         (node("$type"), json!("Other")),
-        (node("_source"), json!("MODIFIER_ORIGINAL_SOURCE")),
-        (node("_target"), json!("MODIFIER_ORIGINAL_SOURCE")),
+        (node("_source"), json!("NOBODY")),
+        (node("_target"), json!("NOBODY")),
         (node("_useSourceDirection"), json!(true)),
         (constant("/pushForces/4", "pushForces"), json!(451.)),
         (

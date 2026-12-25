@@ -5,12 +5,21 @@ use crate::engine::{
 use crate::math::round_int;
 use std::sync::Arc;
 
-/// What a hit does to the HP of its target, as BattleFormula tells them apart (27350F4-2C).
+/// DamageType (cs 426126) but for NONE, which an `Option` tells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DamageType {
-    Physical,
-    Arts,
-    Heal,
+pub enum DamageType {
+    Physical = 1,
+    Arts = 2,
+    Pure = 3,
+    Heal = 4,
+    Element = 5,
+}
+
+impl DamageType {
+    /// The bit of a DamageTypeMask.
+    pub(crate) fn mask(own: Option<Self>) -> u32 {
+        1 << own.map_or(0, |own| own as u32)
+    }
 }
 #[derive(Clone)]
 pub(crate) struct Shot {

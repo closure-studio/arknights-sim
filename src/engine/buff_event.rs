@@ -80,7 +80,7 @@ impl Field {
         match self {
             Self::Target => top.target = given.target,
             Self::Ability => top.ability = given.ability,
-            Self::Modifier => top.modifier = given.modifier,
+            Self::Modifier => top.modifier = given.modifier.clone(),
             Self::Projectile => top.projectile = given.projectile,
             Self::Tile => top.tile = given.tile,
             Self::MainTarget => top.main_target = given.main_target,
@@ -237,7 +237,7 @@ events! {
     95 SkillRetriggered "ON_SKILL_RETRIGGERED" ALWAYS Owner [Ability] 0 Nothing Some("T10");
     96 AutoChessModeChanged "ON_AUTO_CHESS_MODE_CHANGED" NEVER Owner [] 0 Nothing Some("auto chess mode");
     97 OwnerBlockModeChanged "ON_OWNER_BLOCK_MODE_CHANGED" ALWAYS Owner [] 0 Nothing Some("T12");
-    98 OwnerHpFull "ON_OWNER_HP_FULL" HEARD Owner [] 2 Nothing Some("T5");
+    98 OwnerHpFull "ON_OWNER_HP_FULL" HEARD Owner [] 2 Nothing None;
     99 ProjectileSelectTargets "ON_PROJECTILE_SELECT_TARGETS" ALWAYS Owner [Projectile] 0 Nothing Some("T9");
     100 OwnerReborn "ON_OWNER_REBORN" UNASKED Owner [] 0 Nothing Some("T14");
     101 SandboxV3ResourceCntChange "ON_SANDBOX_V3_RESOURCE_CNT_CHANGE" HEARD Owner [] 0 Nothing Some("sandbox V3");

@@ -1,14 +1,17 @@
 //! Nodes for the tests of a battle: raw data, which the readers of loading turn into parts.
 use super::BattleController;
-use super::buff_tests::{buff, run_for, struck};
+use super::buff_tests::{buff, run_for, strike, struck};
 use super::event_tests::{costs, pays};
 use super::talent_tests::{keyed, neighbours, passive};
 use crate::engine::action::{ALL, ActionList, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
-use crate::engine::context::{HpChange, Layer, Modification, Snapshot};
-use crate::engine::{Blackboard, BlackboardValue, BuffEvent, BuffId, Fp, InstanceId};
+use crate::engine::context::{AttackInfo, Layer, Snapshot};
+use crate::engine::{
+    Blackboard, BlackboardValue, BuffEvent, BuffId, CancelReason, Fp, InstanceId, Modifier,
+    ObjectPtr,
+};
 use crate::entity::{
-    AbilityBuff, AbilityId, Attribute, Buff, BuffData, BuffTemplate, Cancel, DamageType, LifeType,
-    Lists, Operation, Unit,
+    AbilityBuff, AbilityId, Attribute, Buff, BuffData, BuffTemplate, DamageType, LifeType, Lists,
+    Operation, Unit,
 };
 use crate::parts::NODES;
 use crate::parts::node::{Castable, Own, Site, Subject, Templates, User};
@@ -541,7 +544,7 @@ impl BattleController {
 
 impl Unit {
     /// Attributes.OverwriteRawData 26FCA94, of which nobody hears.
-    pub(super) fn overwrite(&mut self, attribute: Attribute, value: Fp) {
+    pub(crate) fn overwrite(&mut self, attribute: Attribute, value: Fp) {
         self.attributes.raw.set(attribute, value);
         self.attributes.mark(attribute);
     }
@@ -703,8 +706,8 @@ impl ActionNode for Strikes {
         let own = snapshot.buff.unwrap().target;
         let target = self.on.unwrap_or(own);
         let atk = battle.unit(own).atk() * self.scale;
-        let amount = battle.unit(target).calculate(atk, DamageType::Arts);
-        battle.settle(Some(own), target, amount, DamageType::Arts)
+        let info = AttackInfo::new(atk, DamageType::Arts, Fp::from(1));
+        strike(battle, Some(own), target, &info)
     }
 }
 
@@ -834,24 +837,30 @@ fn two_templates_can_create_each_other() {
     }
 }
 
+/// The modifier of a hit of 100, which nothing reduces.
+pub(super) fn damage(
+    b: &BattleController,
+    source: Option<InstanceId>,
+    target: InstanceId,
+    damage: DamageType,
+) -> Modifier {
+    let info = AttackInfo::new(Fp::from(100), damage, Fp::from(1));
+    let source = source.map(|id| ObjectPtr::new(b, id));
+    Modifier::damage(Fp::from(100), &info, source, ObjectPtr::new(b, target))
+}
+
 /// Runs `acts` for `source` with a hit of 100 of the first of `neighbours` on the second.
 fn on_hit(
     acts: &[Act],
     source: SourceType,
-    edit: impl FnOnce(&mut HpChange),
+    edit: impl FnOnce(&mut Modifier),
 ) -> (BattleController, Snapshot, usize) {
     let (mut b, croissant, rangers) = neighbours();
-    let mut hit = HpChange {
-        source: Some(croissant),
-        target: rangers,
-        damage: DamageType::Physical,
-        change: Fp::from(-100),
-        cancelled: None,
-    };
+    let mut hit = damage(&b, Some(croissant), rangers, DamageType::Physical);
     edit(&mut hit);
     let mut snapshot = Snapshot {
         target: Some(rangers),
-        modifier: Modification::Hp(hit),
+        modifier: hit,
         ..b.snapshot()
     };
     let from = b.trace().unwrap().len();
@@ -869,10 +878,7 @@ fn on_hit(
 fn a_branch_shares_the_snapshot_and_its_condition_always_runs() {
     let change = |acts: &[Act]| {
         let (_, snapshot, _) = on_hit(acts, 2, |_| {});
-        let Modification::Hp(hit) = snapshot.modifier else {
-            panic!("the hit is still there");
-        };
-        hit.change
+        snapshot.modifier.final_delta()
     };
     let half = || damage_scale(0.5);
     let both = [if_else(if_not(), vec![half()], vec![]), half()];
@@ -887,11 +893,12 @@ fn a_branch_shares_the_snapshot_and_its_condition_always_runs() {
 /// Evade 31D8BF4 draws only for a hit that it can cancel, and Dice 3B38E30 only for a chance above 1e-5.
 #[test]
 fn an_evasion_that_cannot_be_draws_nothing() {
-    let draws = |act: Act, edit: fn(&mut HpChange)| on_hit(&[act], BUFF, edit).2;
+    let draws = |act: Act, edit: fn(&mut Modifier)| on_hit(&[act], BUFF, edit).2;
     let sure = || evade("PHYSICAL", 1.);
     assert_eq!(draws(sure(), |_| {}), 1);
-    assert_eq!(draws(sure(), |hit| hit.cancelled = Some(Cancel::Miss)), 0);
-    assert_eq!(draws(sure(), |hit| hit.damage = DamageType::Arts), 0);
+    let cancel = |hit: &mut Modifier| assert!(hit.cancel(CancelReason::Miss));
+    assert_eq!(draws(sure(), cancel), 0);
+    assert_eq!(draws(sure(), |hit| hit.damage = Some(DamageType::Arts)), 0);
     assert_eq!(draws(evade("PHYSICAL", 1.1e-5), |_| {}), 1);
     assert_eq!(draws(evade("PHYSICAL", 0.), |_| {}), 0);
     let mut absent = sure();
@@ -968,7 +975,7 @@ impl ActionNode for Forgets {
         source: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        snapshot.modifier = Modification::Empty;
+        snapshot.modifier = Modifier::default();
         battle.run_actions(&self.0, board, source, snapshot)
     }
 }

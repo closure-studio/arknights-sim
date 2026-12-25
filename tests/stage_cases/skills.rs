@@ -697,7 +697,7 @@ fn a_template_that_switches_modes_otherwise_is_refused_by_its_field() {
         ("ON_BUFF_START", json!([node, null]), "ON_BUFF_START[1]"),
         (
             "ON_BUFF_START/0/_targetType",
-            json!("MODIFIER_ORIGINAL_SOURCE"),
+            json!("NOBODY"),
             "ON_BUFF_START[0]._targetType",
         ),
         (
@@ -707,7 +707,7 @@ fn a_template_that_switches_modes_otherwise_is_refused_by_its_field() {
         ),
         (
             "ON_BUFF_FINISH/0/_targetType",
-            json!("MODIFIER_ORIGINAL_SOURCE"),
+            json!("NOBODY"),
             "ON_BUFF_FINISH[0]._targetType",
         ),
         (

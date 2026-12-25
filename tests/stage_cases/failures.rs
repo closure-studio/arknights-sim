@@ -10,8 +10,6 @@ use serde_json::{Value, json};
 
 const START: &str = "/gyuki_e_muso[heal]/eventToActions/ON_BUFF_START";
 const AFTER: &str = "/gyuki_e_muso/eventToActions/ON_POST_TRY_SET_HP_ZERO";
-/// The rule for whom a node can mean.
-const OTHER: &str = "require another than MODIFIER_ORIGINAL_SOURCE";
 const MODULE: &str =
     "squad[1].uniequip_002_gyuki.phases[0].parts[0].overrideTraitDataBundle.candidates[0]";
 
@@ -111,9 +109,16 @@ fn a_failure_names_its_kind_its_place_and_its_user() {
         (
             TEMPLATES,
             format!("{START}/0/_healTarget"),
-            json!("MODIFIER_ORIGINAL_SOURCE"),
+            json!("NOBODY"),
+            BadData,
+            format!("{heal}.ON_BUFF_START[0]._healTarget: require an ActionTargetType"),
+        ),
+        (
+            TEMPLATES,
+            format!("{AFTER}/1/_buff/isDamageMissable"),
+            json!(true),
             MissingPart,
-            format!("{heal}.ON_BUFF_START[0]._healTarget: {OTHER}"),
+            format!("{muso}[1]._buff.isDamageMissable: require false"),
         ),
         (
             TEMPLATES,
@@ -151,25 +156,15 @@ fn a_load_reports_what_is_wrong_with_the_stage_an_enemy_and_two_operators_at_onc
     set(&mut cut, STAGES, row, json!(true));
     let skills = "/enemies/0/value/0/enemyData/skills";
     set(&mut cut, DB, skills, json!([]));
-    set(
-        &mut cut,
-        TEMPLATES,
-        &format!("{START}/0/_healTarget"),
-        json!("MODIFIER_ORIGINAL_SOURCE"),
-    );
+    set(&mut cut, TEMPLATES, &format!("{START}/0/_future"), json!(0));
     let source = "/kill_to_add_cost/eventToActions/ON_TARGET_KILLED/0/_sourceType";
-    set(
-        &mut cut,
-        TEMPLATES,
-        source,
-        json!("MODIFIER_ORIGINAL_SOURCE"),
-    );
+    set(&mut cut, TEMPLATES, source, json!("NOBODY"));
     let first = told(&cut, &PREFABS, &pair());
     let heal = "template gyuki_e_muso creates gyuki_e_muso[heal].eventToActions.ON_BUFF_START[0]";
     let expected = [
         "stages[main_00-01].isStoryOnly: require false".to_owned(),
         format!("{SLIME}.value[0].enemyData.skills: require null"),
-        format!("{MODULE} {heal}._healTarget: {OTHER}"),
+        format!("{MODULE} {heal}._future: expected known field"),
         format!(
             "squad[2].{PLUME}.trait.candidates[0] template kill_to_add_cost.eventToActions.ON_TARGET_KILLED[0]._sourceType: "
         ),
@@ -207,14 +202,9 @@ fn one_cause_is_reported_once_for_each_user() {
     let list = cut[TEMPLATES].pointer_mut(AFTER).unwrap();
     // Matoimaru gets the template from both nodes.
     list.as_array_mut().unwrap().insert(1, create);
-    set(
-        &mut cut,
-        TEMPLATES,
-        &format!("{START}/0/_healTarget"),
-        json!("MODIFIER_ORIGINAL_SOURCE"),
-    );
+    set(&mut cut, TEMPLATES, &format!("{START}/0/_future"), json!(0));
     let heal = "template gyuki_e_muso creates gyuki_e_muso[heal].eventToActions.ON_BUFF_START[0]";
-    let hers = format!("{MODULE} {heal}._healTarget: {OTHER}");
+    let hers = format!("{MODULE} {heal}._future: expected known field");
     let expected = [(MissingPart, hers.clone())];
     assert_eq!(told(&cut, &PREFABS, &with_module(1)), expected);
 
@@ -230,7 +220,7 @@ fn one_cause_is_reported_once_for_each_user() {
     let board = cut[MODULE_LEVELS].pointer(board).unwrap().clone();
     let own = format!("/{PLUME}/trait/candidates/0/blackboard");
     set(&mut cut, CHARS, &own, board);
-    let its = format!("squad[2].{PLUME}.trait.candidates[0] {heal}._healTarget: {OTHER}");
+    let its = format!("squad[2].{PLUME}.trait.candidates[0] {heal}._future: expected known field");
     let expected = [(MissingPart, hers), (MissingPart, its)];
     assert_eq!(told(&cut, &prefabs, &pair()), expected);
 }

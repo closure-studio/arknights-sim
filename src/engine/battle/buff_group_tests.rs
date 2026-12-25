@@ -2,12 +2,13 @@
 use super::buff_tests::{buff, run_for, struck};
 use super::event_tests::{costs, pays};
 use super::node_tests::{
-    clear_all, cost, damage_scale, derive, finish_buff, give, named, new, prefer, run_as, with,
+    clear_all, cost, damage, damage_scale, derive, finish_buff, give, named, new, prefer, run_as,
+    with,
 };
 use super::talent_tests::{keyed, neighbours, passive, uids};
 use super::{BattleController, Layer};
 use crate::engine::action::{ALL, ActionList, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
-use crate::engine::context::{HpChange, Modification, Snapshot};
+use crate::engine::context::Snapshot;
 use crate::engine::{BlackboardValue, BuffEvent, BuffId, Fp, InstanceId};
 use crate::entity::{
     AbilityBuff, Attribute, BuffState, DamageType, LifeType, Limits, Operation, OverrideType,
@@ -480,16 +481,9 @@ fn a_damage_scale_can_count_the_stack_of_its_buff() {
             target: rangers,
             uid: first,
         });
-        let hit = HpChange {
-            source: None,
-            target: rangers,
-            damage: DamageType::Arts,
-            change: Fp::from(-100),
-            cancelled: None,
-        };
         let mut snapshot = Snapshot {
             buff,
-            modifier: Modification::Hp(hit),
+            modifier: damage(&b, None, rangers, DamageType::Arts),
             ..b.snapshot()
         };
         let before = snapshot.modifier.value();

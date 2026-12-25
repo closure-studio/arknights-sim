@@ -1,7 +1,7 @@
 use super::{BattleController, Fp, Game, HALF_FIXED_DELTA_TIME_FP, PlayerSide, Reason};
-use crate::engine::BuffEvent;
-use crate::engine::context::Layer;
-use crate::engine::{InstanceId, PeriodicTicker, PrecisePeriodicTimer, UnitTweens};
+use crate::engine::{
+    BuffEvent, InstanceId, Modifier, PeriodicTicker, PrecisePeriodicTimer, UnitTweens,
+};
 use crate::entity::{Action, Attribute, BattleSide, Character};
 use crate::stage::{
     GridPosition, Member, Run,
@@ -147,7 +147,8 @@ impl BattleController {
             return;
         }
         if let Some(source) = source {
-            self.raise_modifier(BuffEvent::OutputModifier, source, Layer::default());
+            let event = BuffEvent::OutputModifier;
+            self.raise_modifier(event, source, &mut Modifier::default());
         }
         // get_isCancelled 29CEE7C, before SetCost (26ED310-31C).
         if delta != 0 {

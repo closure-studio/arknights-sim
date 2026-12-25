@@ -10,10 +10,11 @@ mod muzzle;
 mod node;
 mod skill;
 mod unit;
+pub use ability::DamageType;
 pub(crate) use ability::{
-    Ability, AbilityData, AbilityGroup, AbilityId, Attack, Base, Cast, Clip, Content, DamageType,
-    Grouping, Hit, HitBuff, Limit, Mode, Order, Parabola, Playing, Preference, Reach, Replacement,
-    Rules, Selector, Shot, TargetSide, TriggerId,
+    Ability, AbilityData, AbilityGroup, AbilityId, Attack, Base, Cast, Clip, Content, Grouping,
+    Hit, HitBuff, Limit, Mode, Order, Parabola, Playing, Preference, Reach, Replacement, Rules,
+    Selector, Shot, TargetSide, TriggerId,
 };
 pub(crate) use attributes::{ATTRIBUTES, AttributeRow, Attributes, Range, attack_time, sp_period};
 pub use attributes::{Attribute, Panel};
@@ -29,9 +30,7 @@ pub(crate) use muzzle::Pose;
 pub(crate) use muzzle::{Graphic, Muzzle, Track};
 pub(crate) use node::{BuffTemplate, Lists};
 pub(crate) use skill::{Casting, Skill};
-pub(crate) use unit::{
-    Action, BattleSide, Body, Cancel, Character, Combat, ModeEntry, Refusal, Unit,
-};
+pub(crate) use unit::{Action, BattleSide, Body, Character, Combat, ModeEntry, Refusal, Unit};
 mod move_controller;
 
 pub use enemy::{Enemy, EnemyState};

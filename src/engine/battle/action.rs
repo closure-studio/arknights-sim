@@ -2,12 +2,12 @@ use super::BattleController;
 use super::lifecycle::Reason;
 use crate::engine::action::BUFF;
 use crate::engine::buff_event::{Aims, Returns, Sweeps};
-use crate::engine::context::{AttackInfo, Layer, Modification, Snapshot};
-use crate::engine::{BuffEvent, BuffId, InstanceId, ObjectPtr};
+use crate::engine::context::{AttackInfo, Layer, Snapshot};
+use crate::engine::{BuffEvent, BuffId, InstanceId, Modifier, ObjectPtr};
 
 /// What an event leaves for whoever has raised it.
 pub(in crate::engine) struct Raised {
-    pub modifier: Modification,
+    pub modifier: Modifier,
     pub atk_info: AttackInfo,
     /// The first buff of the walk at whose turn the attempt to leave no HP is cancelled (276BB90-A0).
     pub consumer: Option<BuffId>,
@@ -26,7 +26,7 @@ impl BattleController {
     ) -> Raised {
         let row = event.row();
         let mut raised = Raised {
-            modifier: given.modifier,
+            modifier: given.modifier.clone(),
             atk_info: given.atk_info,
             consumer: None,
         };
@@ -45,7 +45,7 @@ impl BattleController {
                 let top = &mut battle.context.0.top;
                 match row.returns {
                     Returns::Nothing => {}
-                    Returns::Modifier => top.modifier = raised.modifier,
+                    Returns::Modifier => top.modifier = raised.modifier.clone(),
                     Returns::AtkInfo => top.atk_info = raised.atk_info,
                 }
                 if let Some(after) = battle.run_buff(event, buff) {
@@ -55,8 +55,7 @@ impl BattleController {
                         Returns::AtkInfo => raised.atk_info = after.atk_info,
                     }
                 }
-                let modifier = &raised.modifier;
-                if matches!(modifier, Modification::ZeroHp(attempt) if attempt.is_cancelled()) {
+                if event == BuffEvent::BeforeTrySetHpZero && raised.modifier.is_cancelled() {
                     raised.consumer.get_or_insert(buff);
                 }
             };

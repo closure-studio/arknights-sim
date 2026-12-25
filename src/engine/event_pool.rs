@@ -13,6 +13,7 @@ pub(crate) enum UnitEvent {
     Finish,
     Locate,
     BeforeApplyingModifier,
+    ApplyingModifier,
     AppliedModifier,
     OutputModifier,
     TakeDamage,
@@ -36,6 +37,7 @@ pub(crate) enum BattleEvent {
     EnemyRecycled,
     CharacterLocate,
     BeforeApplyingModifier,
+    ApplyingModifier,
     AppliedModifier,
     CharacterAtkOrCbt,
     RallypointReborn,
@@ -189,7 +191,7 @@ impl BattleController {
                 while let Some(listener) = slot(battle, at) {
                     at += 1;
                     if let Some(listener) = listener {
-                        listener(battle, (unit, given));
+                        listener(battle, (unit, given.clone()));
                     }
                 }
             };

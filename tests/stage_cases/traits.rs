@@ -265,7 +265,7 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
             &matoimaru,
             MUSO,
             format!("{AFTER}/1/_buffOwner"),
-            json!("MODIFIER_ORIGINAL_SOURCE"),
+            json!("NOBODY"),
             format!("{AFTER}[1]._buffOwner"),
         ),
         // Native reads through it, unlike each of its lists (274DCD8-DC).
@@ -287,14 +287,14 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
             &matoimaru,
             HEAL,
             "ON_BUFF_START/0/_healTarget".into(),
-            json!("MODIFIER_ORIGINAL_SOURCE"),
+            json!("NOBODY"),
             "ON_BUFF_START[0]._healTarget".into(),
         ),
         (
             &plume,
             KILL,
             "ON_TARGET_KILLED/0/_sourceType".into(),
-            json!("MODIFIER_ORIGINAL_SOURCE"),
+            json!("NOBODY"),
             "ON_TARGET_KILLED[0]._sourceType".into(),
         ),
         (

@@ -25,7 +25,7 @@ fn gives(key: &str, flags: &[Flag]) -> AbilityBuff {
     own
 }
 
-fn masked(key: &str, masks: Masks) -> AbilityBuff {
+pub(super) fn masked(key: &str, masks: Masks) -> AbilityBuff {
     let mut own = alone(key);
     own.edit().masks = masks;
     own

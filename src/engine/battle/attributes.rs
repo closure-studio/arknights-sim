@@ -98,10 +98,14 @@ impl BattleController {
         match attribute {
             Attribute::MaxHp => {
                 let hp = self.unit(id).rescaled_hp();
-                // SetHpInternal 27BD47C writes none of a unit whose state machine has stopped.
-                if self.on_field(id) {
-                    self.rescale_hp(id, hp, by);
-                }
+                // The row of a buff that has just come follows that of the HP, but comes before a death, as
+                // the row of its end needs it.
+                self.set_hp(id, hp, None, |battle, before| {
+                    battle.record_recovery(id, before);
+                    if battle.unit(id).hp == Fp::from(0) {
+                        by.into_iter().for_each(|by| battle.show_buff(by));
+                    }
+                });
             }
             // Whatever the new level is (2B6A628, 2B6A6BC).
             Attribute::TauntLevel if !self.is_enemy(id) => {
@@ -131,24 +135,11 @@ impl BattleController {
             }
             _ => {}
         }
-        let before = self.unit(id).hp;
-        self.unit_mut(id).react(attribute);
-        self.record_recovery(id, before);
-    }
-
-    /// The HP of a unit after a change of its maximum, which can leave it none. SetHpInternal lets the ended
-    /// buffs finish before it writes no HP (276BC5C, 27BD9DC). The row of a buff `by` that has just come
-    /// follows that of the HP, but comes before a death, as the row of its end needs it.
-    fn rescale_hp(&mut self, id: InstanceId, hp: Fp, by: Option<BuffId>) {
-        let lethal = self.unit(id).has_hp() && hp.at_most(Fp::from(0));
-        let (before, consumer) = self.write_hp(id, hp);
-        self.record_recovery(id, before);
-        if lethal {
-            if self.unit(id).hp == Fp::from(0) {
-                by.into_iter().for_each(|by| self.show_buff(by));
-            }
-            self.settle_zero(id, None, consumer);
+        if let Attribute::MaxHp | Attribute::HpRecovery | Attribute::HpRecoveryByMaxHp = attribute {
+            // What is due at the old rate comes first (27C3B7C-C38).
+            self.recover_hp(id, Fp::from(0));
         }
+        self.unit_mut(id).react(attribute);
     }
 
     /// OverrideDataRange 26FCC70, or ClearDataRangeOverride 26FCE20 without a `range`. An override without

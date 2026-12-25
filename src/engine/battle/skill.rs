@@ -1,9 +1,7 @@
 use super::BattleController;
 use super::attack::{Aim, End};
-use crate::engine::BuffEvent;
-use crate::engine::context::Layer;
-use crate::engine::{Flag, InstanceId, ObjectPtr};
-use crate::entity::{AbilityId, Cancel, Casting, Character, Replacement, Skill};
+use crate::engine::{BuffEvent, CancelReason, Flag, InstanceId, Modifier, ObjectPtr};
+use crate::entity::{AbilityId, Casting, Character, Replacement, Skill};
 use crate::stage::SpSource;
 use crate::trace::Event;
 
@@ -41,8 +39,9 @@ impl BattleController {
     /// 2A70078, 2A70188), then stops the SP.
     fn commit_cast(&mut self, id: InstanceId) {
         // Of the modifier that takes the SP (27AA09C, 27AA114).
-        self.raise_modifier(BuffEvent::BeforeApplyingModifier, id, Layer::default());
-        self.raise_modifier(BuffEvent::OutputModifier, id, Layer::default());
+        let mut modifier = Modifier::default();
+        self.raise_modifier(BuffEvent::BeforeApplyingModifier, id, &mut modifier);
+        self.raise_modifier(BuffEvent::OutputModifier, id, &mut modifier);
         let c = self.character_mut(id);
         let skill = c.skill.as_mut().expect("only a skill is paid for");
         let sp = skill.pay().raw_value();
@@ -223,15 +222,16 @@ impl BattleController {
 
     /// Nodes.ClearCharacterSp 3330C8C, whose modifier has the events of that of [`Self::commit_cast`].
     pub(crate) fn clear_sp(&mut self, id: InstanceId) {
-        self.raise_modifier(BuffEvent::BeforeApplyingModifier, id, Layer::default());
-        self.raise_modifier(BuffEvent::OutputModifier, id, Layer::default());
+        let mut modifier = Modifier::default();
+        self.raise_modifier(BuffEvent::BeforeApplyingModifier, id, &mut modifier);
+        self.raise_modifier(BuffEvent::OutputModifier, id, &mut modifier);
         if !self.skill(id).is_some_and(Skill::clear) {
             // The modifier changes nothing (100-p57-k #87667).
             let uid = self.instance_uid(id);
             self.record(Event::Cancel {
                 uid,
                 source: uid,
-                reason: Cancel::None as i32,
+                reason: CancelReason::None as i32,
             });
         }
     }

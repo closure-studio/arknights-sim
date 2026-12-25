@@ -79,9 +79,9 @@ attributes! {
     15 RangeForwardExtend "ability_range_forward_extend" "abilityRangeForwardExtend" false
         None, None, waits!("T7");
     16 MaxDeployCount "max_deploy_count" "maxDeployCount" true Some(0.), None, waits!("T11");
-    17 DefPenetrate "def_penetrate" "defPenetrate" false Some(0.), Some(1.), waits!("T5");
+    17 DefPenetrate "def_penetrate" "defPenetrate" false Some(0.), Some(1.), None;
     18 ResPenetrate "magic_resist_penetrate" "magicResistPenetrate" false
-        Some(0.), Some(1.), waits!("T5");
+        Some(0.), Some(1.), None;
     /// The share of the maximum HP that is added to [`Self::HpRecovery`].
     19 HpRecoveryByMaxHp "hp_recovery_per_sec_by_max_hp_ratio" "hpRecoveryPerSecByMaxHpRatio" false
         Some(0.), Some(1.), None;
@@ -93,18 +93,18 @@ attributes! {
     23 MassLevel "mass_level" "massLevel" true None, None, None;
     /// What it adds to the force of its pushes.
     24 BaseForceLevel "base_force_level" "baseForceLevel" true None, None, None;
-    25 DefPenetrateFixed "def_penetrate_fixed" "defPenetrateFixed" false Some(0.), None, waits!("T5");
+    25 DefPenetrateFixed "def_penetrate_fixed" "defPenetrateFixed" false Some(0.), None, None;
     /// What the time that a resistable buff has left is multiplied by.
     26 OneMinusStatusResistance "one_minus_status_resistance" "oneMinusStatusResistance" false
         Some(0.001), Some(1000.), None;
     27 ResPenetrateFixed "magic_resist_penetrate_fixed" "magicResistPenetrateFixed" false
-        Some(0.), None, waits!("T5");
+        Some(0.), None, None;
     28 MaxEp "max_ep" "maxEp" true Some(0.), Some(1000.), waits!("T5");
     29 EpRecovery "ep_recovery_per_sec" "epRecoveryPerSec" false Some(0.), None, waits!("T5");
     /// What [`Self::SpRecovery`] is multiplied by.
     30 SpRecoverRatio "sp_recover_ratio" "spRecoverRatio" false Some(0.), None, None;
     31 EpDamageResistance "ep_damage_resistance" "epDamageResistance" false
-        Some(0.), Some(100.), waits!("T5");
+        Some(0.), Some(100.), None;
     32 EpResistance "ep_resistance" "epResistance" false Some(0.), Some(100.), waits!("T5");
     33 HitratePhysical "damage_hitrate_physical" "damageHitratePhysical" false
         Some(0.), Some(1.), waits!("T8");

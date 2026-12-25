@@ -14,7 +14,7 @@ use super::node::flow::{
     always_next, check_blocked, check_mode, if_else, if_not, if_target, verify_target,
 };
 use super::node::modifier::{
-    aoe_damage, atk_scale_up, consume, damage_scale, evade, heal, is_consumer,
+    aoe_damage, atk_scale_up, check_key, consume, damage_scale, evade, heal, is_consumer,
 };
 use super::node::query::{assign_board, assign_count, check_contains, filter_by_stack};
 use super::node::unit::{
@@ -31,6 +31,7 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("AtkScaleUp", atk_scale_up),
     ("CheckBlocked", check_blocked),
     ("CheckContainsBuff", check_contains),
+    ("CheckModifierContainsKey", check_key),
     ("CheckUnitCurrentMode", check_mode),
     ("ClearAllBuffs", clear_all_buffs),
     ("ClearCharacterSp", clear_sp),

@@ -1,16 +1,17 @@
 use super::ability_tests::{RANG, SPOT, captured_battle, input};
 use super::buff_tests::{buff, flagged, run_for, struck, stunning};
 use super::node_tests::{
-    Act, New, always_next, atk_scale, consume, cost, create, damage_scale, evade, finish_buff,
-    give, heal, if_blocked, if_flies, if_not, is_consumer, new, run_as, switch_mode, with,
+    Act, New, always_next, atk_scale, consume, cost, create, damage, damage_scale, evade,
+    finish_buff, give, heal, if_blocked, if_flies, if_not, is_consumer, new, run_as, switch_mode,
+    with,
 };
 use super::recovery_tests::hurt;
 use super::side_tests::{DATA, advance_until, start};
 use super::*;
 use crate::engine::action::{BUFF, SourceType};
-use crate::engine::context::{AttackInfo, HpChange, Modification, Snapshot};
+use crate::engine::context::{AttackInfo, Snapshot};
 use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, TickEvent};
-use crate::entity::{AbilityBuff, DamageType, Lists, OverrideType};
+use crate::entity::{AbilityBuff, Base, Content, DamageType, Lists, OverrideType};
 use crate::stage::{GridPosition, Input, Member, Operation};
 use crate::trace::{Event, Record};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1016,13 +1017,6 @@ fn a_list_of_nodes_runs_by_the_rules_of_run_actions() {
     let run = |nodes: &[Act], source: SourceType| {
         let mut b = battle.clone();
         let from = b.trace().unwrap().len();
-        let hit = HpChange {
-            source: Some(rangers),
-            target: croissant,
-            damage: DamageType::Physical,
-            change: Fp::from(-1),
-            cancelled: None,
-        };
         let mut snapshot = Snapshot {
             buff: Some(BuffId {
                 target: croissant,
@@ -1030,7 +1024,7 @@ fn a_list_of_nodes_runs_by_the_rules_of_run_actions() {
             }),
             source: Some(croissant),
             target: Some(croissant),
-            modifier: Modification::Hp(hit),
+            modifier: damage(&b, Some(rangers), croissant, DamageType::Physical),
             ..b.snapshot()
         };
         let result = run_as(&mut b, nodes, source, &mut snapshot);
@@ -1094,12 +1088,16 @@ fn counts_as(
     damage: DamageType,
     atk: i32,
 ) -> bool {
-    let info = AttackInfo {
-        atk: Fp::from(100),
-        atk_scale: Fp::from(1),
+    b.unit_mut(source).overwrite(Attribute::Atk, Fp::from(100));
+    let content = Content {
+        damage,
+        base: Base::Current,
+        scale: Fp::from(1),
+        buffs: [].into(),
     };
-    let amount = b.formula(Some(source), target, info, damage);
-    amount == b.unit(target).calculate(Fp::from(atk), damage)
+    let hit = b.hit(Some(source), target, Fp::from(0), &content);
+    let info = AttackInfo::new(Fp::from(atk), damage, Fp::from(1));
+    hit.value() == b.unit(target).calculate(&info, None)
 }
 
 /// Each node finds the scale as the one before has left it, and each hit starts with its own.

@@ -903,7 +903,7 @@ fn a_node_that_no_run_executes_is_refused_by_its_field() {
             "ON_TAKE_DAMAGE",
             1,
             "_buffOwner",
-            json!("MODIFIER_ORIGINAL_SOURCE"),
+            json!("NOBODY"),
         ),
         (
             "bubble_t_1",

@@ -144,7 +144,7 @@ pub(crate) static COMBOS: [(&str, u64); 4] = [
     ("NIGHTMARE", STUNS),
 ];
 const STUNS: u64 = Flag::StunnedNoAmplifyDamage.bit();
-const SLEEPING: u64 = 1;
+pub(super) const SLEEPING: u64 = 1;
 const ISOLATE: u64 = 1 << 2;
 const HIDES: u64 = Flag::BlockFree.bit() | Flag::Invincible.bit();
 
@@ -286,12 +286,16 @@ impl Flags {
     }
     /// GetAbnormalFlag 2700480: an immunity to a flag does not hide one that a combination brings.
     pub fn has(&self, flag: Flag) -> bool {
+        self.has_beside(flag, 0)
+    }
+    /// GetAbnormalFlagWithImmuneCombo 2700E24: the same without what these combinations bring.
+    pub fn has_beside(&self, flag: Flag, spared: u64) -> bool {
         let own = flag.bit();
         let combos = COMBOS.iter().enumerate();
         let mut combos = combos.filter(|(_, (_, brings))| brings & own != 0);
         let holds = |number: usize| {
             let combo = 1 << number;
-            self.combos.any(combo) && !self.combo_immunes.any(combo)
+            spared & combo == 0 && self.combos.any(combo) && !self.combo_immunes.any(combo)
         };
         self.flags.any(own) && !self.immunes.any(own) || combos.any(|(number, _)| holds(number))
     }

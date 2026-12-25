@@ -4,9 +4,10 @@ use super::ability::{
 };
 use super::attributes::{Attribute, Attributes, Panel, attack_time, hp_period};
 use super::buff::Buffs;
-use super::flags::{Flag, Masks, Provider, flags_in};
+use super::flags::{Flag, Masks, Provider, SLEEPING, flags_in};
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
+use crate::engine::context::AttackInfo;
 use crate::engine::{
     BattleEvent, BuffId, EventPool, Fp, FrameTicker, InstanceId, Listener, ObjectPtr,
     PeriodicTicker, PlayerSide, PrecisePeriodicTimer, TweenId, UnitEvent, UnitTweens,
@@ -61,17 +62,6 @@ pub(crate) struct Refusal(pub Arc<LoadError>);
 impl std::panic::UnwindSafe for Refusal {}
 impl std::panic::RefUnwindSafe for Refusal {}
 
-/// Modifier.CancelReason, of the hits that can be cancelled here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Cancel {
-    /// NONE: a heal on a heal-free unit gets no other (27C192C), nor does an amount of zero, which
-    /// counts as cancelled from the start (29CEF28-78).
-    None = 0,
-    Unhurtable = 1,
-    /// An evasion (31D8BF4).
-    Miss = 2,
-}
-
 /// BObject.sideType: one side, never a selector or block mask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BattleSide {
@@ -84,7 +74,7 @@ pub(crate) struct Unit {
     pub attributes: Attributes,
     pub hp: Fp,
     /// Entity.m_hpRecoverTimer: a point of HP each time.
-    recovery: PrecisePeriodicTimer,
+    pub recovery: PrecisePeriodicTimer,
     pub player_side: PlayerSide,
     pub side: BattleSide,
     /// `None` without a squad.
@@ -137,57 +127,32 @@ impl Unit {
     pub fn atk(&self) -> Fp {
         self.get(Attribute::Atk)
     }
-    /// How a hit changes the HP by the formula.
-    pub fn calculate(&self, atk: Fp, damage: DamageType) -> Fp {
+    /// CalculateDamageInternal 2735018 with what `source` penetrates (2734E08, 2734F10).
+    pub fn calculate(&self, info: &AttackInfo, source: Option<&Self>) -> Fp {
+        let (zero, one) = (Fp::from(0), Fp::from(1));
+        let atk = info.final_atk();
         let floor = atk * Fp::from_float(0.05);
-        match damage {
-            DamageType::Physical => -(atk - self.get(Attribute::Def)).max(floor),
-            DamageType::Arts => {
-                let rest = Fp::from(100) - self.get(Attribute::Res);
-                -(atk * rest * Fp::from_float(0.01)).max(floor)
-            }
+        let of_source = |own| source.map_or(zero, |source| source.get(own));
+        let left = |own, fixed, share| {
+            (self.get(own) - of_source(fixed)).max(zero) * (one - of_source(share))
+        };
+        let percent = |resistance| {
+            let rest = (Fp::from(100) - resistance).max(zero);
+            (atk * rest * Fp::from_float(0.01)).max(floor)
+        };
+        use Attribute::*;
+        match info.damage.expect("the attack has a DamageType (2735474)") {
+            DamageType::Physical => (atk - left(Def, DefPenetrateFixed, DefPenetrate)).max(floor),
+            DamageType::Arts => percent(left(Res, ResPenetrateFixed, ResPenetrate)),
+            DamageType::Element => percent(self.get(EpDamageResistance).max(zero)),
             // Nothing of the target reduces it (27350CC).
-            DamageType::Heal => atk,
-        }
-    }
-    /// Why a flag of the unit cancels a change of its HP, if one does (OnTakeHeal 27C1908-34,
-    /// OnTakeDamage 27C4670-94).
-    pub fn cancels(&self, damage: DamageType) -> Option<Cancel> {
-        match damage {
-            DamageType::Heal => self.has(Flag::HealFree).then_some(Cancel::None),
-            DamageType::Physical | DamageType::Arts => {
-                self.has(Flag::Invincible).then_some(Cancel::Unhurtable)
-            }
+            DamageType::Pure | DamageType::Heal => atk,
         }
     }
     /// The part of Entity.alive that asks for HP (27AEF5C). It is more than what kills: exactly the
     /// tolerance is neither dead nor alive.
     pub fn has_hp(&self) -> bool {
         self.hp.above(Fp::from(0))
-    }
-    /// SetHpInternal 27BD968-D8, 27BDA70, without `force`, which nothing here sets. A unit that is
-    /// not alive takes none (27BD47C-8C). It is the only place that keeps HP from zero: by the flag,
-    /// or if the attempt is `cancelled`, about which `BattleController::write_hp` asks before an HP that
-    /// can be zero. Both leave 1 HP at least (27BD970-98).
-    pub fn set_hp(&mut self, hp: Fp, cancelled: bool) {
-        if !self.has_hp() {
-            return;
-        }
-        let kept = cancelled || self.has(Flag::Undeadable);
-        let least = Fp::from(i32::from(kept));
-        self.hp = hp.min(self.max_hp()).max(least);
-        if self.hp.at_most(Fp::from(0)) {
-            self.hp = Fp::from(0);
-        }
-    }
-    /// Entity._UpdateHpRecovery 27BF374. At full HP the points are lost. A point more than the HP of a
-    /// unit that is alive is no attempt to leave it none (27BD514), as loading keeps the maximum where
-    /// it does not wrap.
-    pub fn recover(&mut self, dt: Fp) {
-        self.recovery.update(dt);
-        while self.recovery.next() {
-            self.set_hp(self.hp + Fp::from(1), false);
-        }
     }
     /// Lets the buff of a talent, which has just come, act, or whichever of its group does instead.
     pub fn mount(&mut self, uid: u32) {
@@ -293,7 +258,7 @@ impl Unit {
     /// What follows for a unit that is not on the field yet.
     fn changed(&mut self, attribute: Attribute) {
         if attribute == Attribute::MaxHp {
-            self.set_hp(self.rescaled_hp(), false);
+            self.hp = self.rescaled_hp();
         }
         self.react(attribute);
     }
@@ -312,6 +277,14 @@ impl Unit {
     /// Entity.canUseAtkOrCbt 27B167C.
     pub fn can_attack(&self) -> bool {
         !self.stunned() && !self.disarmed()
+    }
+    /// isTargetFreeWithImmuneFlag 27B51B8 for one that does not sleep.
+    pub fn is_target_free_awake(&self) -> bool {
+        use Flag::{Invincible, Invisible, TargetFree, TowerTargetFree};
+        let hides = |flag| self.attributes.flags.has_beside(flag, SLEEPING);
+        [TargetFree, Invincible, Invisible, TowerTargetFree]
+            .into_iter()
+            .any(hides)
     }
     /// Whether it holds no enemy: Character.OnTick 2B68DA4-B8, SearchBlockee 2BB1640-64.
     pub fn blocks_none(&self) -> bool {
@@ -339,9 +312,8 @@ impl Unit {
             _ => {}
         }
     }
-    /// 27C3B7C-C38: what is due at the old rate comes first.
+    /// 27C3BB8-C38.
     fn retime_recovery(&mut self) {
-        self.recover(Fp::from(0));
         let period = hp_period(|own| self.get(own));
         self.recovery.retime(period);
     }
@@ -833,65 +805,74 @@ impl Character {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// What the HP of `unit` take of this change.
-    fn take(unit: &mut Unit, change: Fp) -> Fp {
-        let before = unit.hp;
-        unit.set_hp(before + change, false);
-        unit.hp - before
-    }
-    #[test]
-    fn hp_zero_uses_strict_epsilon() {
+    /// A unit with these attributes.
+    fn unit(own: &[(Attribute, i32)]) -> Unit {
         let mut panel = Panel([0; Panel::LEN]);
-        panel.set(Attribute::MaxHp, Fp::from(2));
-        let mut u = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
-        for (residue, expected) in [(42_949, 0), (42_950, 42_950)] {
-            u.hp = Fp::from(1) + Fp::from_raw(residue);
-            let change = u.calculate(Fp::from(1), DamageType::Physical);
-            take(&mut u, change);
-            assert_eq!(u.hp, Fp::from_raw(expected));
+        panel.set(Attribute::MaxHp, Fp::from(1));
+        for &(attribute, value) in own {
+            panel.set(attribute, Fp::from(value));
         }
+        Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None)
     }
+    /// What an attack of `atk` comes to, times 42949672 for the types with a percentage.
     #[test]
-    fn arts_applies_resistance_before_the_binary32_percent_factor() {
-        let mut panel = Panel([0; Panel::LEN]);
-        panel.set(Attribute::MaxHp, Fp::from(1200));
-        panel.set(Attribute::Res, Fp::from(30));
-        let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
-        let change = unit.calculate(Fp::from(500), DamageType::Arts);
-        take(&mut unit, change);
-        assert_eq!(unit.hp.raw_value(), 3_650_722_235_200);
-    }
-    #[test]
-    fn a_heal_ignores_defences_and_stops_at_full_hp() {
-        let mut panel = Panel([0; Panel::LEN]);
-        for attribute in [Attribute::MaxHp, Attribute::Def, Attribute::Res] {
-            panel.set(attribute, Fp::from(1000));
+    fn each_damage_type_has_its_formula() {
+        use Attribute::*;
+        use DamageType::*;
+        let foe = unit(&[(Def, 80), (Res, 80), (EpDamageResistance, 15)]);
+        let by = unit(&[(DefPenetrateFixed, 20), (ResPenetrateFixed, 20)]);
+        let mut sharp = by.clone();
+        sharp.overwrite(DefPenetrate, Fp::from_float(0.25));
+        sharp.overwrite(ResPenetrate, Fp::from_float(0.25));
+        let info = |damage| AttackInfo::new(Fp::from(190), damage, Fp::from(1));
+        let percent = |rest: i64| Fp::from_raw(190 * rest * 42_949_672);
+        // The fixed part goes first (2735190-27351F0).
+        for (damage, by, expected) in [
+            (Physical, None, Fp::from(110)),
+            (Physical, Some(&by), Fp::from(130)),
+            (Physical, Some(&sharp), Fp::from(145)),
+            (Arts, None, percent(20)),
+            (Arts, Some(&sharp), percent(55)),
+            (Element, Some(&sharp), percent(85)),
+            (Pure, Some(&sharp), Fp::from(190)),
+            (Heal, Some(&sharp), Fp::from(190)),
+        ] {
+            assert_eq!(foe.calculate(&info(damage), by), expected, "{damage:?}");
         }
-        let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Ally, None);
-        unit.hp = Fp::from(500);
-        let (atk, missing) = (Fp::from(464), Fp::from(36));
-        for (taken, hp) in [(atk, 964), (missing, 1000), (Fp::from(0), 1000)] {
-            let change = unit.calculate(atk, DamageType::Heal);
-            assert_eq!(change, atk);
-            assert_eq!(unit.cancels(DamageType::Heal), None);
-            assert_eq!(take(&mut unit, change), taken);
-            assert_eq!(unit.hp, Fp::from(hp));
-        }
+        // More than there is heals nobody.
+        let bare = unit(&[(Def, 10), (Res, 10)]);
+        assert_eq!(bare.calculate(&info(Physical), Some(&by)), Fp::from(190));
+        assert_eq!(bare.calculate(&info(Arts), Some(&by)), percent(100));
     }
+    /// 100-p57-t battle 0, #16384 and #16501, and prep M2: 5 percent at least, of the types that something
+    /// reduces.
     #[test]
-    fn minimum_damage_and_overkill() {
-        let mut panel = Panel([0; Panel::LEN]);
-        panel.set(Attribute::MaxHp, Fp::from(10));
-        panel.set(Attribute::Def, Fp::from(227));
-        let mut unit = Unit::new(panel, PlayerSide::Default, BattleSide::Enemy, None);
-        let floor = Fp::from_raw(27_917_287_840);
-        let mut hit = |atk| {
-            let change = unit.calculate(Fp::from(atk), DamageType::Physical);
-            assert_eq!(unit.cancels(DamageType::Physical), None);
-            (change, take(&mut unit, change))
+    fn a_hit_does_a_twentieth_at_least() {
+        let raw = |atk: i32, damage, own: &[(Attribute, i32)]| {
+            let info = AttackInfo::new(Fp::from(atk), damage, Fp::from(1));
+            unit(own).calculate(&info, None).raw_value()
         };
-        assert_eq!(hit(130), (-floor, -floor));
-        assert_eq!(hit(400), (Fp::from(-173), floor - Fp::from(10)));
-        assert_eq!(unit.hp, Fp::from(0));
+        use Attribute::{Def, Res};
+        use DamageType::{Arts, Physical};
+        assert_eq!(raw(251, Physical, &[]), 1_078_036_791_296);
+        assert_eq!(raw(190, Physical, &[(Def, 347)]), 40_802_189_920);
+        assert_eq!(raw(130, Physical, &[(Def, 227)]), 27_917_287_840);
+        assert_eq!(raw(190, Arts, &[(Res, 20)]), 652_835_014_400);
+        assert_eq!(raw(190, Arts, &[(Res, 100)]), 40_802_189_920);
+        assert_eq!(raw(500, Arts, &[(Res, 30)]), 1_503_238_520_000);
+    }
+    /// GetFinalAtk 27354B4: the addition counts from a scale above the tolerance on, and nothing goes below
+    /// zero.
+    #[test]
+    fn an_addition_needs_a_scale() {
+        for (scale, addition, expected) in [(42_949, 7, 0), (42_950, 7, 0), (42_951, 7, 7)] {
+            let info = AttackInfo {
+                addition: Fp::from(addition),
+                ..AttackInfo::new(Fp::from(0), DamageType::Pure, Fp::from_raw(scale))
+            };
+            assert_eq!(info.final_atk(), Fp::from(expected), "{scale}");
+        }
+        let info = AttackInfo::new(Fp::from(-5), DamageType::Pure, Fp::from(1));
+        assert_eq!(info.final_atk(), Fp::from(0));
     }
 }

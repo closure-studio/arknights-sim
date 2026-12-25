@@ -15,7 +15,7 @@ use crate::engine::context::ActionTargetType;
 use crate::engine::{BattleController, Blackboard, BuffEvent, PUSH_FORCES, PUSH_ZERO_INDEX};
 use crate::entity::{BuffTemplate, FLAGS, Flag};
 use crate::parts::buff::EVENT_PRIORITY;
-use crate::read::Rule::{self, Abilities, Data, Enemies, Targets};
+use crate::read::Rule::{self, Abilities, Data, Enemies};
 use crate::read::{Field, Fields, Log, Object, Result, Topic, Unused, every};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -75,7 +75,7 @@ fn require(object: &mut Object<'_>, topic: Topic, wants: &[Want]) {
     }
 }
 
-const TARGETS: [(&str, ActionTargetType); 11] = [
+const TARGETS: [(&str, ActionTargetType); 12] = [
     ("TARGET", ActionTargetType::Target),
     ("SOURCE", ActionTargetType::Source),
     ("BUFF_SOURCE", ActionTargetType::BuffSource),
@@ -90,13 +90,15 @@ const TARGETS: [(&str, ActionTargetType); 11] = [
         ActionTargetType::ProjectileTraceTarget,
     ),
     ("ABILITY_OWNER", ActionTargetType::AbilityOwner),
+    (
+        "MODIFIER_ORIGINAL_SOURCE",
+        ActionTargetType::ModifierOriginalSource,
+    ),
 ];
 
 /// Whom the field `name` means.
 fn target(node: &mut Object<'_>, name: &str) -> Result<ActionTargetType> {
-    // A modifier knows only the source that it has now.
-    let rule = Targets("require another than MODIFIER_ORIGINAL_SOURCE");
-    one_of(node, name, &TARGETS, rule)
+    one_of(node, name, &TARGETS, Data("require an ActionTargetType"))
 }
 
 /// What `known` has for the member of an enum that the field `name` is, or the `rule` that it breaks.

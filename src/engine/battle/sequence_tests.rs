@@ -9,6 +9,7 @@ use super::side_tests::advance_until;
 use super::skill_tests::{alone, fill, only, run_to, skill};
 use super::talent_tests::{edited_neighbours, neighbours, passive, uids};
 use super::*;
+use crate::engine::context::AttackInfo;
 use crate::engine::{Attribute, InstanceId, Operation as Op};
 use crate::entity::{
     AbilityBuff, AbilityData, AbilityGroup, AbilityId, Attack, Character, Clip, DamageType,
@@ -611,12 +612,12 @@ fn an_area_hits_everyone_in_it() {
         });
         (hits.collect::<Vec<_>>(), result)
     };
-    let atk = b.unit(spot).atk() * Fp::from_float(0.5);
-    let amount = b.unit(enemy).calculate(atk, DamageType::Arts);
+    let info = AttackInfo::new(b.unit(spot).atk(), DamageType::Arts, Fp::from_float(0.5));
+    let amount = b.unit(enemy).calculate(&info, None);
     let hit = (
         b.instance_uid(enemy),
         b.instance_uid(spot),
-        amount.raw_value().abs(),
+        amount.raw_value(),
     );
     assert_eq!(run(&mut b, None), (vec![], false));
     assert_eq!(run(&mut b, Some(spot)), (vec![hit], true));
@@ -810,8 +811,8 @@ fn the_finish_of_a_buff_of_a_unit_that_leaves_has_what_the_later_ones_give() {
     let strong = buff("strong", &[more(Attribute::Atk), more(Attribute::MaxHp)]);
     let strong = plain("strong").like(strong);
     b.put(croissant, Some(croissant), strong);
-    let atk = b.unit(croissant).atk();
-    let hit = b.unit(rangers).calculate(atk, DamageType::Arts);
+    let info = AttackInfo::new(b.unit(croissant).atk(), DamageType::Arts, Fp::from(1));
+    let hit = b.unit(rangers).calculate(&info, None);
     let (from, other) = (b.trace().unwrap().len(), b.instance_uid(rangers));
     let own = b.instance_uid(croissant);
     b.finish_me(croissant, Reason::Withdraw);
@@ -822,7 +823,7 @@ fn the_finish_of_a_buff_of_a_unit_that_leaves_has_what_the_later_ones_give() {
             _ => None,
         })
         .collect();
-    assert_eq!(hits, [-hit]);
+    assert_eq!(hits, [hit]);
     // SetHpInternal 27BD47C writes no HP of a unit that is not alive, whose maximum goes back all the same.
     let mut rows = b.trace().unwrap()[from..].iter();
     assert!(!rows.any(|r| matches!(r.event, Event::Recover { uid, .. } if uid == own)));

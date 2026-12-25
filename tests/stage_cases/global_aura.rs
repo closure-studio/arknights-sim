@@ -629,13 +629,7 @@ fn a_template_of_her_module_that_no_run_executes_is_refused_by_its_field() {
     for (template, event, node, field, value) in [
         (AURA, output, 0, "_filterApplyWay", json!(true)),
         (AURA, output, 0, "_filterModifierKey", json!(true)),
-        (
-            attacker,
-            calculate,
-            0,
-            "_targetType",
-            json!("MODIFIER_ORIGINAL_SOURCE"),
-        ),
+        (attacker, calculate, 0, "_targetType", json!("NOBODY")),
         (
             attacker,
             calculate,

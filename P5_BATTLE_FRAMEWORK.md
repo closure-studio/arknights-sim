@@ -2713,8 +2713,14 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | Buff 的 `triggerable` 标志 | T4 没有建 | P6 | 只有节点 `CheckTriggerableBuffsByKeys` 读，随它加上 |
 | 存下 Buff 的属性快照 `m_runtimeAttributesSnapshot`（`0x273DA28`） | T5 只接取快照时的那次读取，和 EXTEND 时把新黑板写进旧黑板（`0x274CB10`） | P6 | 只有节点 `ApplyCacheAtkDamageFromBuff`（`0x3223000`）和 `ApplyCacheAtkDamageByBuffBlackBoardCnt`（`0x32233D4`）读，随它们加上 |
 | `loadFromDB` 为真的 Buff | 继续拒绝 | 数据重新导出后 | `buff_table.json` 把一个字节的枚举当四个字节导出（`lifeTimeType` 出现 257、−2147483646），只有低字节可信 |
-| 归零之后的处理 `settle_zero` | T5 统一写生命、归零检查和“消费者”通知，归零后仍当场进入现有的离场流程 | T6 | 死亡分流、凶手和离场在 T6 才重写。`deal` 里读旧内容的部分留到 T8 |
-| 组合的三种查询（`0x270063C`、`0x2700748`、多一个免疫的） | T5 只有计数，以及组合推出标志的判断 | 随第一个调用者：`isSleeping`、`isIsolate` 和选择器 T7，节点 `CheckAbnormalCombo`、`CheckAbnormalCombos` P6 | 目前没有调用者 |
+| 归零之后的处理 | T5 已把写生命、归零检查和“消费者”通知收在 `set_hp` 一处，归零后仍当场进入现有的离场流程，凶手由它传入 | T6 | 死亡分流、凶手和离场在 T6 才重写。`hit` 里读旧内容的部分留到 T8 |
+| 写生命的三个开关 `force`、`noSource`、`skipReborn`（`0x27BD484`、`0x27BD598`–`0x27BD62C`、`0x27C00F8`） | T5 没有加，三个都按假写 | T6 | 只有自杀和复活传真，随它们加上 |
+| 受击流程的第一句：目标已消失就尝试取消（原因 NONE），并离开整个伤害段；这时还没看 `force`（`0x27C461C`–`0x27C4654`）。跳过的有不可伤、未命中、受击技力、事件 10、游戏模式定值和单位事件，治疗和元素两段照走。带位 7 和位 15 的修正也查一次（`0x27C13B4`），“仍不能被选中”的判断里还有一次（`0x27B55BC`） | T5 没有这一步，代码里也没有空的占位 | T6 | “已消失”这个状态在 T6 才有 |
+| 受击流程的未命中 `_VerifyAbilityDamageMiss`（`0x27C431C`），和它要看的攻击类别 `attackType` | T5 没有这一步 | T8 | 弹道和能力上的“未命中”标志、攻击类别都随 T8 的能力和节点来；命中率小于 1 的数据到那时之前拒绝加载 |
+| 修正的原始来源 | T5 建了字段和目标类型 `MODIFIER_ORIGINAL_SOURCE`，没有东西写它，所以总是空 | P6 | 只有节点 `NoSourceDamage` 写（`0x32249F0`），随它加上 |
+| 修正的原始值 `originValue` 和附加数据 `extraData` | 不建 | 不做 | 只有界面读：暴击显示（`0x29CF0D0`）和飘字（`0x344F940`）。算原始值的第二次 T 73 照发 |
+| 构造伤害的入口 `ByAtkWithSourceOnCalDmg`（`0x2BF8DEC`）、`ByAtkWithSourceNoOnCalDmg`（`0x2BF8C44`） | T5 建了另外三个 | T8 | 目前没有调用者 |
+| 组合自己的两种查询（`0x270063C`、`0x2700748`） | T5 有计数、组合推出标志的判断，和“假设多一个组合免疫”的查询（`0x2700E24`，不可伤要用） | 随第一个调用者：`isSleeping`、`isIsolate` 和选择器 T7，节点 `CheckAbnormalCombo`、`CheckAbnormalCombos` P6 | 目前没有调用者 |
 | 自然回费的锁、禁止加费和周期修正，费用为负时的步长倍率（初值 0.5，`BattleCostManager` 的构造函数 `0x273242C`），费用下限（开局取自牌组，`InitCostForSide` `0x27345F8`） | T5 只收拢费用的写入口，下限取 0 | T11 | 之前没有东西能改这些状态 |
 | 修正的出手方式 `applyWay`，`DamageScale` 按自定义键和出手方式的过滤 | T5 只建自定义键 | T8 | 出手方式由能力给出。过滤器遇到没有键的修正会抛异常（`0x322C294`） |
 | 事件 39 在死亡时也要发 | T5 已随失衡状态的移除一起，在离开失衡的唯一入口发 | T6 | 离场流程的其余次序在 T6 核对，核对后去掉 `buff_event.rs` 里的标记 |
@@ -2734,10 +2740,10 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | Buff 的首次间隔可以不同于周期，不要求先等的第一次更新就到点；`interval`、`trig_cnt`、`first_trigger_interval` 在重置时读黑板 | `0x273F998`–`FA2C`、`0x3E6EC04`–`38` | T4（已改） |
 | 运行中新建的 Buff，剩余时间读当时黑板的 `buff_remaining_time`，与总时长分开 | `0x31B15B4`、`0x273F7F0`–`8A8` | T4（已改） |
 | `disableOverride` 为真也照常算 `priority` 和 `priorityBBKeys`；`onEventPriority` 要看 `overrideOnEventPriority` | `0x273FB00`–`B5C`、`0x2742DE8`–`2F10`、`0x2BEE4AC` | T4（已改） |
-| T 27 的归零尝试，来源是受害者自己，没有目标 | `0x27BD584`、`0x29D26FC` | T5 |
-| modifier 的来源和目标按 uid 核对，对象换了就取到空 | `0x29CF638`、`0x29CF6EC` | T5 |
+| T 27 的归零尝试，来源是受害者自己，没有目标 | `0x27BD584`、`0x29D26FC` | T5（已改） |
+| modifier 的来源和目标按 uid 核对，对象换了就取到空 | `0x29CF638`、`0x29CF6EC` | T5（已改） |
 | `IfTarget._checkTargetFree` 用公共的 `isTargetFree`：未落位也算，另有 TARGET_FREE、INVISIBLE、TOWER_TARGET_FREE，不只是无敌 | `0x32E4850`、`0x27B5184`–`52E0` | T7 |
-| 选择器的 `_limitTargetNum` 为 0 时不读 `max_target`；`AOEDamage` 只读 `range_id` 和 `modifier_custom_key` 两个字符串项。现有的拒绝过宽 | `0x2AB6D2C`–`DE4`、`0x322ED98`、`0x322F360` | T7（后一项 T5） |
+| 选择器的 `_limitTargetNum` 为 0 时不读 `max_target`；`AOEDamage` 只读 `range_id` 和 `modifier_custom_key` 两个字符串项。选择器的拒绝过宽；`AOEDamage` 的已改，只剩 `range_id` 还不支持 | `0x2AB6D2C`–`DE4`、`0x322ED98`、`0x322F360` | T7（`AOEDamage` 的拒绝 T5 已改） |
 | `ActiveBuffAbility` 出手只发能力自己的 ON_SPELL_ON，不发 T 18 | `0x303C144`–`3E4` | T8 |
 | 近战命中附带的 Buff 读黑板的 `buff_prob`，每个目标各抽一次；为 0 时伤害照常 | `0x3019D18`、`0x301A6E4`–`808`、`0x2691C60`–`CEC` | T8 |
 | 弹道命中先附 Buff，此时弹道和能力只作为 Buff 数据传入；之后执行动作才压入弹道、能力等五个字段 | `0x29EC340`、`0x29EF124`、`0x29EF4E4`–`5C8` | T8、T9 |
