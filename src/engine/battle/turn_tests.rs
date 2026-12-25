@@ -166,7 +166,7 @@ fn what_forces_a_direction_shows_it_at_once() {
 fn a_mode_switch_ends_the_turn_of_an_enemy_that_looks_sideways() {
     let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 1)]);
     let slime = template(&run, SLIME);
-    let modes = &mut run.enemies[slime].combat.as_mut().unwrap().modes;
+    let modes = &mut run.enemies[slime].combat.modes;
     modes.push(ModeEntry {
         path_id: 1,
         slots: Ok(Default::default()),

@@ -651,7 +651,7 @@ impl Basic {
         keys.chain(self.end.as_ref().ok()).map(String::as_str)
     }
 
-    /// Whether what a run with a squad plays can end.
+    /// Whether what a run plays can end.
     fn check_play(&self, f: &Faults<'_>, animations: &Animations) {
         match &self.play {
             Ok(None) => {}
@@ -1297,7 +1297,7 @@ impl FighterData {
     }
 }
 impl PrefabData {
-    /// What every run requires of a mode; one without a squad requires no more.
+    /// The checks shared by stage admission and combat assembly.
     pub(in crate::stage) fn check_combat(
         &self,
         log: &Log,
@@ -1425,7 +1425,7 @@ impl PrefabData {
         }
     }
 
-    /// All modes as a run with a squad executes them. A run starts in mode 0 and rejects the unit
+    /// All modes as a run executes them. A run starts in mode 0 and rejects the unit
     /// if it lacks something for it; for a later mode it keeps the reasons. The trigger of a mode
     /// searches within its `reach`, which an enemy may lack. `admit` judges what depends on the
     /// unit's own settings, and returns what the hits of the `_attack` multiply the attack with.
@@ -1501,7 +1501,7 @@ impl PrefabData {
         })
     }
 
-    /// Every component and resource that `mode` lacks for a run with a squad.
+    /// Every component and resource that `mode` lacks for a run.
     pub(in crate::stage) fn check_mode(
         &self,
         key: &str,
@@ -1543,7 +1543,7 @@ impl PrefabData {
         Ok((graphic, body, facing.left))
     }
 
-    /// The slots of `mode`, if a run with a squad casts from them.
+    /// The slots of `mode`, if a run casts from them.
     fn slots_of(&self, log: &Log, key: &str, mode: usize, character: bool) -> Checked<&Slots> {
         if !character {
             return self.check_combat(log, key, mode);

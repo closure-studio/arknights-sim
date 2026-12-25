@@ -170,10 +170,9 @@ pub(crate) struct EnemySpec {
     pub class: Arc<dyn UnitClass>,
     pub side: crate::entity::BattleSide,
     pub panel: Panel,
-    /// `None` without a squad.
-    pub combat: Option<Combat>,
+    pub combat: Combat,
     pub volume: i32,
-    /// See [`PrefabData::die_time`]. No enemy dies without a squad.
+    /// See [`PrefabData::die_time`].
     pub die: Option<f32>,
 }
 // FavorDB uses a step lookup.
@@ -588,25 +587,27 @@ fn highland(log: &Log, data: &GameData, level_id: &str) -> Result<f32> {
     Ok(height)
 }
 
-/// The enemies of a `stage`. Without operators none of them has anyone to fight.
-fn enemies(log: &Log, stage: &Stage, prefabs: &PrefabData, fight: bool) -> Result<Vec<EnemySpec>> {
+/// Enemy._AssignData (2B86B0C) sets up its components independently of the player's deck.
+fn enemies(log: &Log, stage: &Stage, prefabs: &PrefabData) -> Result<Vec<EnemySpec>> {
     every(stage.enemies.iter().map(|(key, (enemy, prefab))| {
         let panel = panel(enemy.attributes);
-        let combat = fight.then(|| {
-            let time = attack_time(|own| panel.get(own));
-            let admit = |log: &Log, _, mode: &Loaded| prefabs.check_end(log, key, mode, time);
-            let radius = enemy.range_radius.filter(|&v| v > 0.);
-            prefabs.combat(log, key, false, |_| radius.map(Reach::Circle), admit)
-        });
+        let time = attack_time(|own| panel.get(own));
+        let admit = |log: &Log, _, mode: &Loaded| prefabs.check_end(log, key, mode, time);
+        let radius = enemy.range_radius.filter(|&v| v > 0.);
+        let combat = prefabs.combat(log, key, false, |_| radius.map(Reach::Circle), admit);
         let volume = enemy.block_volume.filter(|&v| v >= 0);
-        let die = (fight && prefab.specific_dead).then(|| prefabs.die_time(log, key));
+        let die = if prefab.specific_dead {
+            prefabs.die_time(log, key)?
+        } else {
+            None
+        };
         Ok(EnemySpec {
             class: Arc::clone(&prefab.class),
             side: prefab.side,
             panel,
             volume: volume.unwrap_or(prefab.volume),
-            combat: combat.transpose()?,
-            die: die.transpose()?.flatten(),
+            combat: combat?,
+            die,
         })
     }))
 }
@@ -643,7 +644,7 @@ impl Run {
         let period = options("costIncreaseTime").float();
         let squad = squad(log, data, prefabs, &input.squad, &file);
         let level = stage.as_ref().map_err(|&e| e);
-        let enemies = level.and_then(|s| enemies(log, s, prefabs, !input.squad.is_empty()));
+        let enemies = level.and_then(|s| enemies(log, s, prefabs));
         let mut timed = Ok(());
         let operations = input.operations.iter().map(|op| {
             let refuse = |field, rule| log.refuse(&file, field, Data(rule));

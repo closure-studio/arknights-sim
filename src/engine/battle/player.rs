@@ -334,7 +334,7 @@ impl BattleController {
         let op = &run.squad[i];
         let card = &mut game.player.cards[i];
         let (again, kept) = (card.finishes > 0, card.pooled.pop().unwrap_or_default());
-        let combat = Some(op.combat.clone());
+        let combat = op.combat.clone();
         let class = Arc::clone(&op.class);
         let mut unit = self.new_unit(id, class, panel, BattleSide::Ally, combat, kept);
         unit.attributes.flags = Flags::new(&op.immunities);

@@ -123,11 +123,9 @@ pub(crate) struct Unit {
     pub sp: Sp,
     pub player_side: PlayerSide,
     pub side: BattleSide,
-    /// `None` without a squad.
     pub body: Option<Body>,
     pub abilities: Vec<Ability>,
     pub triggers: Vec<Trigger>,
-    /// Without a squad, only an empty mode 0.
     pub modes: Vec<ModeEntry>,
     /// Index of the current mode. Its abilities are attached, and `replacement`.
     pub mode: usize,
@@ -388,29 +386,10 @@ impl Unit {
         panel: Panel,
         player_side: PlayerSide,
         side: BattleSide,
-        combat: Option<Combat>,
+        combat: Combat,
         kept: Kept,
     ) -> Self {
-        let (body, abilities, triggers, modes, mode, strike, commons, left) = match combat {
-            Some(c) => (
-                Some(c.body),
-                c.abilities,
-                c.triggers,
-                c.modes,
-                c.default_mode,
-                c.strike,
-                c.commons,
-                c.left,
-            ),
-            None => {
-                let empty = ModeEntry {
-                    path_id: 0,
-                    slots: Ok(Mode::default()),
-                };
-                (None, vec![], vec![], vec![empty], 0, None, vec![], false)
-            }
-        };
-        let abilities = abilities.into_iter();
+        let abilities = combat.abilities.into_iter();
         let trigger = |selector| Trigger {
             selector,
             ticker: FrameTicker::new(Trigger::SEARCH_TARGET_TICK),
@@ -430,16 +409,16 @@ impl Unit {
             sp: Sp::new(None, sp_period(get)),
             player_side,
             side,
-            body,
+            body: Some(combat.body),
             abilities: abilities.map(|a| Ability::new(a, attack_time)).collect(),
             attributes: Attributes::new(panel),
-            triggers: triggers.into_iter().map(trigger).collect(),
-            modes,
-            mode,
-            default_mode: mode,
+            triggers: combat.triggers.into_iter().map(trigger).collect(),
+            modes: combat.modes,
+            mode: combat.default_mode,
+            default_mode: combat.default_mode,
             replacement: None,
-            strike,
-            commons,
+            strike: combat.strike,
+            commons: combat.commons,
             passives: Vec::new(),
             buffs: Buffs::default(),
             events: EventPool::default(),
@@ -449,7 +428,7 @@ impl Unit {
             // 2B87378, 2B69F68.
             recycle_delay: 1.,
             found: None,
-            left,
+            left: combat.left,
             back: false,
             unturned: true,
             face_to: kept.face_to,
@@ -797,14 +776,37 @@ mod tests {
             panel.set(attribute, Fp::from(value));
         }
         let class = Arc::new(crate::parts::unit::enemy::EnemyClass);
-        let kept = Kept::default();
+        let combat = Combat {
+            body: Body {
+                radius: 0.1,
+                graphic: Graphic {
+                    holder_tilt: None,
+                    offset: [0.; 3],
+                    scale: 1.,
+                    roll: 0.,
+                    height: 0.,
+                },
+                half_turn: Fp::from(1),
+                hit: [[0.; 3]; 2],
+            },
+            abilities: vec![],
+            triggers: vec![],
+            modes: vec![ModeEntry {
+                path_id: 1,
+                slots: Ok(Mode::default()),
+            }],
+            default_mode: 0,
+            strike: None,
+            commons: vec![],
+            left: false,
+        };
         Unit::new(
             class,
             panel,
             PlayerSide::Default,
             BattleSide::Enemy,
-            None,
-            kept,
+            combat,
+            Kept::default(),
         )
     }
     /// What an attack of `atk` comes to, times 42949672 for the types with a percentage.

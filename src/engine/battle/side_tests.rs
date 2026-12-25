@@ -205,7 +205,7 @@ fn operators_ignore_non_enemy_decoys_and_block_and_attack_the_enemy() {
     ] {
         let mut run = mixed(side);
         let decoy_index = template(&run, DECOY);
-        let combat = run.enemies[decoy_index].combat.as_mut().unwrap();
+        let combat = &mut run.enemies[decoy_index].combat;
         if !armed {
             combat.abilities.clear();
             combat.modes[0].slots = Ok(Default::default());
@@ -233,7 +233,7 @@ fn operators_ignore_non_enemy_decoys_and_block_and_attack_the_enemy() {
 fn ghost() -> Run {
     let mut run = mixed(BattleSide::Enemy);
     let index = template(&run, DECOY);
-    let modes = &mut run.enemies[index].combat.as_mut().unwrap().modes;
+    let modes = &mut run.enemies[index].combat.modes;
     let mut second = modes[0].clone();
     second.path_id += 1;
     modes[0].slots = Ok(Default::default());
@@ -338,7 +338,7 @@ fn circle(radius: f32) -> Selector {
 /// Both enemies only have a Combat slot; this puts its ability in the Attack slot too.
 fn arm(run: &mut Run) {
     for spec in &mut run.enemies {
-        let combat = spec.combat.as_mut().unwrap();
+        let combat = &mut spec.combat;
         combat.triggers.push(circle(1.5));
         let mode = combat.modes[0].slots.as_mut().unwrap();
         mode.attack = mode.combat.map(|ability| (ability, TriggerId(0)));
@@ -810,6 +810,7 @@ fn battle_side_is_independent_and_never_inherited() {
         BattleSide::Neutral,
     );
     run.squad[0].panel.set(Attribute::RespawnTime, Fp::from(1));
+    let combat = run.enemies[template(&run, DECOY)].combat.clone();
     let mut battle = start(run);
     let deployed = |b: &BattleController| b.game().unwrap().deployed().next();
 
@@ -876,7 +877,7 @@ fn battle_side_is_independent_and_never_inherited() {
         class,
         panel,
         BattleSide::Enemy,
-        None,
+        combat,
         crate::entity::Kept::default(),
     );
     assert_eq!(

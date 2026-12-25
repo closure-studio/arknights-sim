@@ -375,8 +375,6 @@ impl BattleController {
     /// a target, otherwise it returns to IDLE once the escape time of the last cast that ended has
     /// passed.
     ///
-    /// In a run without a squad enemies have only mode 0.
-    ///
     /// # Errors
     ///
     /// The reason why the simulator cannot execute the mode, where the client would switch. The

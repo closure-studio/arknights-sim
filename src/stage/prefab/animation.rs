@@ -161,8 +161,8 @@ impl Animations {
         faces.map(|&face| clip.muzzle.get(face)?.clone()).collect()
     }
 
-    /// Every run rejects a contradiction in what exists for `key`; only one with a squad needs it
-    /// to exist ([`Self::plays`]). A clip that passes has its event if there is a bake record.
+    /// Stage admission checks consistency; a run also requires the resources it plays.
+    /// A clip that passes has its event if there is a bake record.
     pub(super) fn check(&self, f: &Faults<'_>, key: &str) {
         let Some(row) = self.rows.get(key) else {
             return;

@@ -195,7 +195,7 @@ impl BattleController {
         class: Arc<dyn UnitClass>,
         panel: super::Panel,
         side: BattleSide,
-        combat: Option<crate::entity::Combat>,
+        combat: crate::entity::Combat,
         kept: Kept,
     ) -> Unit {
         let player_side = self.object_manager.instances[id.0].player_side();

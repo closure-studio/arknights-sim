@@ -49,6 +49,69 @@ pub(super) fn input(squad: &[(&str, u32, (i32, i32), u8)]) -> Input {
     }
 }
 
+/// Enemy initialization (2B86B0C, 2B8CB60) uses its own components, even with no cards.
+#[test]
+fn main_06_01_attaches_the_same_enemy_abilities_with_or_without_a_squad() {
+    use crate::stage::level::{Action, ActionKind, Fragment};
+
+    let bindings = |mut run: Run| {
+        // Spawn one of each before the stage can end or the first card is deployed.
+        let actions = run
+            .stage
+            .enemies
+            .keys()
+            .map(|key| Action {
+                pre_delay: 0.,
+                kind: ActionKind::Spawn {
+                    key: key.clone(),
+                    route_index: 0,
+                    count: 1,
+                    interval: 0.,
+                    auto_preview_route: false,
+                },
+            })
+            .collect();
+        run.stage.waves = vec![vec![Fragment {
+            pre_delay: 0.,
+            actions,
+        }]];
+        let mut b = BattleController::with_global_counter(78182649, 136);
+        b.start_game(Arc::new(run));
+        advance_until(&mut b, |b| b.enemies().count() == 6);
+        assert!(b.game().unwrap().deployed().next().is_none());
+        let bindings = b.enemies().map(|(id, enemy)| {
+            let unit = b.unit(id);
+            let key = enemy.prefab_key();
+            let mut attached = unit.attached();
+            let ability = attached
+                .next()
+                .unwrap_or_else(|| panic!("{key} is unarmed"));
+            assert!(attached.next().is_none(), "{key}");
+            let Attack::Own { clip, .. } = &unit.abilities[ability.0].attack else {
+                panic!("{key} has no attack clip");
+            };
+            let shot = match &clip.hit {
+                Some(Hit::Strike(_)) => None,
+                Some(Hit::Shot(shot)) => Some(shot.key),
+                _ => panic!("{key} has no damaging hit"),
+            };
+            let slots = unit.slots();
+            (
+                key.to_owned(),
+                slots.combat.is_some(),
+                slots.attack.is_some(),
+                shot,
+                clip.duration,
+                clip.event,
+            )
+        });
+        bindings.collect::<Vec<_>>()
+    };
+    let stage = "main_06-01";
+    let squad = [("char_120_hibisc", 300, (1, 3), 1)];
+    assert_eq!(bindings(load(stage, &[])), bindings(load(stage, &squad)));
+}
+
 #[test]
 fn slots_of_one_component_share_an_ability_and_the_selector_sets_the_rules() {
     let run = load(
@@ -59,7 +122,7 @@ fn slots_of_one_component_share_an_ability_and_the_selector_sets_the_rules() {
             (DURIN, 900, (4, 6), 3),
         ],
     );
-    let enemy = |run: &Run, key| run.enemies[template(run, key)].combat.clone().unwrap();
+    let enemy = |run: &Run, key| run.enemies[template(run, key)].combat.clone();
     let slime = enemy(&load("main_00-01", &[(SPOT, 160, (2, 2), 1)]), SLIME);
     assert_eq!(slime.abilities.len(), 1);
     let mode = |combat: &crate::entity::Combat| *combat.modes[0].slots.as_ref().unwrap();
@@ -275,7 +338,7 @@ fn a_stunned_operator_that_loses_its_target_goes_idle_and_leaves_its_trigger_alo
 fn only_the_abilities_of_the_current_mode_count_down() {
     let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 1)]);
     let slime = template(&run, SLIME);
-    let modes = &mut run.enemies[slime].combat.as_mut().unwrap().modes;
+    let modes = &mut run.enemies[slime].combat.modes;
     // The second mode has nothing, the third the same ability as the first.
     let first = modes[0].slots.clone();
     let entry = |path_id, slots| ModeEntry { path_id, slots };
@@ -402,7 +465,7 @@ fn an_operator_goes_idle_the_way_it_was_deployed_unless_it_blocks() {
 fn a_cast_that_has_waited_in_vain_no_longer_listens() {
     let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 1)]);
     let slime = template(&run, SLIME);
-    let abilities = &mut run.enemies[slime].combat.as_mut().unwrap().abilities;
+    let abilities = &mut run.enemies[slime].combat.abilities;
     // The event comes with the end of the cast, a tick after the wait for it has run out.
     let Attack::Own { clip, .. } = &mut abilities[0].attack else {
         panic!("the slime plays its own clip");
@@ -434,7 +497,7 @@ fn a_cut_cast_plays_its_end_animation_unless_it_could_be_followed_at_once() {
         spec.panel
             .set(Attribute::BaseAttackTime, Fp::from_float(period / 30.));
         spec.panel.set(Attribute::AttackSpeed, Fp::from(100));
-        let combat = spec.combat.as_mut().unwrap();
+        let combat = &mut spec.combat;
         let data = &mut combat.abilities[0];
         (data.interrupt_on_detach, data.end_anim) = (true, end_anim);
         let Attack::Own { clip, cap, .. } = &mut data.attack else {
