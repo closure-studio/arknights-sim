@@ -1,8 +1,8 @@
 //! What anyone can ask of the buffs of a unit, or do to them. Each service has the filters of the original,
 //! which differ: one that has ended or does not act counts for some of them.
 use super::BattleController;
-use crate::engine::{BuffId, InstanceId};
-use crate::entity::Flag;
+use crate::engine::{BlackboardValue, BoardRef, BuffId, Fp, InstanceId};
+use crate::entity::{Flag, Modifier};
 
 /// From whom the buffs are that a service means.
 #[derive(Clone, Copy, Debug)]
@@ -176,5 +176,85 @@ impl BattleController {
             }
             at += 1;
         }
+    }
+
+    /// BuffContainer.TriggerBuffByKeys 2753B24: the first of the buffs with one of these keys that can
+    /// trigger does so, or with `all` each of them (TriggerAllBuffsByKeys 2753F40). `force` also takes one
+    /// that has triggered often enough. Returns whether any has.
+    pub(crate) fn trigger_buffs(
+        &mut self,
+        id: InstanceId,
+        keys: &[String],
+        except: Option<BuffId>,
+        (all, force): (bool, bool),
+    ) -> bool {
+        let mut found = false;
+        self.walk(id, false, |battle, uid| {
+            let own = BuffId { target: id, uid };
+            let buffs = &battle.unit(id).buffs;
+            let named = buffs.data(uid).is_some_and(|data| keys.contains(&data.key));
+            let goes = named && Some(own) != except && buffs.can_trigger(uid, force);
+            if goes && (all || !found) {
+                found = true;
+                battle.trigger_buff(own);
+            }
+        });
+        found
+    }
+
+    /// BuffContainer.ResetAllBuffsTriggerTimer 275075C.
+    pub(crate) fn reset_trigger_timers(&mut self, id: InstanceId) {
+        self.walk(id, false, |battle, uid| {
+            battle.unit_mut(id).buffs.reset_timer(uid);
+        });
+    }
+
+    /// Buff.ForceSetLifeTimeAndRemainingTime_Unsafe 2743E60, only of one with a limited time.
+    pub(crate) fn set_buff_time(&mut self, BuffId { target, uid }: BuffId, time: Fp) {
+        self.unit_mut(target).buffs.set_time(uid, time);
+    }
+
+    /// The group of `own`, but among the buffs of `id`, takes `most` into its stack from now on
+    /// (31B1070-10AC). Returns whether there is one.
+    pub(crate) fn set_max_stack(&mut self, id: InstanceId, own: BuffId, most: i32) -> bool {
+        let group = self.unit(own.target).buffs.group(own.uid);
+        let Some(group) = group.map(str::to_owned) else {
+            return false;
+        };
+        self.unit_mut(id).buffs.set_most(&group, most)
+    }
+
+    /// Buff.TryUpdatePriorityBlackboardValue 2742B24: takes these entries over from the board `from`, if that
+    /// has a number for each, and works its priority out again. The first of its group acts then.
+    pub(crate) fn set_priority_entries(&mut self, own: BuffId, keys: &[String], from: &BoardRef) {
+        let BuffId { target, uid } = own;
+        let buffs = &self.unit(target).buffs;
+        let Some(to) = buffs.board(uid).filter(|_| !buffs.is_marked(uid)).cloned() else {
+            return;
+        };
+        let given = self.boards.get(from);
+        let entry = |key: &String| Some((key.clone(), given.number(key)?));
+        let Some(entries) = keys.iter().map(entry).collect::<Option<Vec<_>>>() else {
+            return;
+        };
+        for (key, value) in entries {
+            self.boards
+                .get_mut(&to)
+                .put(&key, BlackboardValue::Number(value));
+        }
+        // _RefreshPriorityAfterBlackboardChange 2742A48.
+        let priority = self.unit(target).buffs.priority(uid, self.boards.get(&to));
+        let priority = priority.expect("it has a board");
+        let group = self.unit_mut(target).buffs.set_priority(uid, priority);
+        if let Some(group) = group {
+            self.update_group(target, &group);
+        }
+    }
+
+    /// [`Buffs::set_modifier`](crate::entity::Buffs::set_modifier), after which its unit updates the attribute.
+    pub(crate) fn set_modifier(&mut self, own: BuffId, new: Modifier) {
+        let buffs = &mut self.unit_mut(own.target).buffs;
+        let change = buffs.set_modifier(own.uid, new);
+        self.retouch(own.target, change, None);
     }
 }

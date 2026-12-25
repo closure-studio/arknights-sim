@@ -1,0 +1,297 @@
+//! Nodes that trigger buffs that are there, or change them.
+use super::{Site, one_of, optional_key, target};
+use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
+use crate::engine::context::{ActionTargetType, Snapshot};
+use crate::engine::{BattleController, Fp};
+use crate::entity::{Attribute, Modifier, Operation};
+use crate::parts::buff::ATTRIBUTES;
+use crate::read::Rule::{Attributes, Data};
+use crate::read::{Fields, Object, Result, Unused};
+
+/// TriggerBuffsByKeys 31BD308.
+#[derive(Debug)]
+struct TriggerBuffsByKeys {
+    target: ActionTargetType,
+    keys: Vec<String>,
+    /// Whether the one that runs the node stays out: `_excludeThisBuff`, or `_excludeInTriggerAll`.
+    spares: bool,
+    /// `_triggerAllBuffs`, but not beside `_excludeThisBuff` (31BD418).
+    all: bool,
+    /// `_forceTrigger`.
+    force: bool,
+}
+
+pub(in crate::parts) fn trigger_buffs(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let (target, keys) = (target(node, "_targetType"), node.words("_buffKeys"));
+    let force = node.bool("_forceTrigger");
+    let (every, but) = ("_triggerAllBuffs", "_excludeInTriggerAll");
+    let (spares, all) = if let Ok(true) = node.bool("_excludeThisBuff") {
+        node.ignore(Unused::Native, &[every, but]);
+        (Ok(true), Ok(false))
+    } else if let Ok(true) = node.bool(every) {
+        (node.bool(but), Ok(true))
+    } else {
+        node.ignore(Unused::Native, &[but]);
+        (Ok(false), Ok(false))
+    };
+    Ok(Box::new(TriggerBuffsByKeys {
+        target: target?,
+        keys: keys?,
+        spares: spares?,
+        all: all?,
+        force: force?,
+    }))
+}
+
+impl ActionNode for TriggerBuffsByKeys {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let target = battle.action_target(snapshot, self.target);
+        let except = snapshot.buff.filter(|_| self.spares);
+        let how = (self.all, self.force);
+        target.is_some_and(|target| battle.trigger_buffs(target, &self.keys, except, how))
+    }
+}
+
+/// ResetAllBuffsTriggerTimer 31C01A8.
+#[derive(Debug)]
+struct ResetAllBuffsTriggerTimer(ActionTargetType);
+
+pub(in crate::parts) fn reset_timers(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let target = target(node, "_targetType")?;
+    Ok(Box::new(ResetAllBuffsTriggerTimer(target)))
+}
+
+impl ActionNode for ResetAllBuffsTriggerTimer {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let target = battle.action_target(snapshot, self.0);
+        let Some(target) = target.filter(|&id| battle.valid_target(id)) else {
+            return false;
+        };
+        battle.reset_trigger_timers(target);
+        true
+    }
+}
+
+/// SetBuffLifeTimeAndRemainingTime 333A808.
+#[derive(Debug)]
+struct SetBuffLifeTimeAndRemainingTime {
+    /// Whether `_buffType` is MAIN_BUFF, and not the one that runs the node.
+    main: bool,
+    /// `_lifeTimeKey`.
+    key: Option<String>,
+}
+
+pub(in crate::parts) fn set_time(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let key = optional_key(node, "_lifeTimeKey");
+    let buffs = [("BUFF", false), ("MAIN_BUFF", true)];
+    let main = one_of(node, "_buffType", &buffs, Data("require BUFF or MAIN_BUFF"));
+    Ok(Box::new(SetBuffLifeTimeAndRemainingTime {
+        main: main?,
+        key: key?,
+    }))
+}
+
+impl ActionNode for SetBuffLifeTimeAndRemainingTime {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// It fails without a time above zero (333A8E4), but not for a buff that has no end (2743F4C).
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let own = match self.main {
+            true => snapshot.main_buff,
+            false => snapshot.buff,
+        };
+        let key = self.key.as_ref();
+        let time = key.and_then(|key| battle.board(board).number(key));
+        let Some((own, time)) = own.zip(time.filter(|&time| time > 0.)) else {
+            return false;
+        };
+        battle.set_buff_time(own, Fp::from_float(time));
+        true
+    }
+}
+
+/// UpdateStackBuffMaxStackCnt 31B0F84.
+#[derive(Debug)]
+struct UpdateStackBuffMaxStackCnt {
+    owner: ActionTargetType,
+    /// `_maxStackCntKey`, without whose entry it is `absent`.
+    key: Option<String>,
+    absent: i32,
+}
+
+pub(in crate::parts) fn stack_limit(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let (owner, key) = (
+        target(node, "_buffOwner"),
+        optional_key(node, "_maxStackCntKey"),
+    );
+    let absent = node.int("_defaultMaxStackCnt")?;
+    Ok(Box::new(UpdateStackBuffMaxStackCnt {
+        owner: owner?,
+        key: key?,
+        absent,
+    }))
+}
+
+impl ActionNode for UpdateStackBuffMaxStackCnt {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let owner = battle.action_target(snapshot, self.owner);
+        let Some((owner, own)) = owner.zip(snapshot.buff) else {
+            return false;
+        };
+        let key = self.key.as_ref();
+        let most = key.and_then(|key| battle.board(board).int(key));
+        battle.set_max_stack(owner, own, most.unwrap_or(self.absent))
+    }
+}
+
+/// UpdateBuffPriorityBlackboardValues 31C1030, with its `_blackboardKeys`.
+#[derive(Debug)]
+struct UpdateBuffPriorityBlackboardValues(Vec<String>);
+
+pub(in crate::parts) fn set_priority(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let keys = node.words("_blackboardKeys")?;
+    Ok(Box::new(UpdateBuffPriorityBlackboardValues(keys)))
+}
+
+impl ActionNode for UpdateBuffPriorityBlackboardValues {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    /// It fails only without keys, not if the board lacks one of them (31C10F8).
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some((board, own)) = board.zip(snapshot.buff) else {
+            return false;
+        };
+        if self.0.is_empty() {
+            return false;
+        }
+        battle.set_priority_entries(own, &self.0, board);
+        true
+    }
+}
+
+/// UpdateBuffAttributeModifier 31C0DCC.
+#[derive(Debug)]
+struct UpdateBuffAttributeModifier {
+    /// With its `_value`.
+    new: Modifier,
+    /// `_useBlackboard`: the entry with the name of the attribute comes first, if there is one (31C0F00).
+    key: Option<&'static str>,
+}
+
+pub(in crate::parts) fn set_modifier(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    // As in `add_buff`, an end animation could start before the event of its attack.
+    let timed = [Attribute::AttackSpeed, Attribute::BaseAttackTime];
+    let changed = node.get("_attributeType").and_then(|field| {
+        let name = field.string()?;
+        let named =
+            |(own, key): &(Attribute, &str)| key.eq_ignore_ascii_case(name) && !timed.contains(own);
+        let rule = "require an attribute that a modifier can change, but none of the attack time";
+        let found = ATTRIBUTES.into_iter().find(named);
+        found.ok_or_else(|| field.reject(Attributes(rule)))
+    });
+    let operations = [
+        ("ADDITION", Operation::Addition),
+        ("MULTIPLIER", Operation::Multiplier),
+        ("FINAL_ADDITION", Operation::FinalAddition),
+    ];
+    // Native takes that one as it is, and not as 1 - x (2742680).
+    let rule = Attributes("require another than FINAL_SCALER");
+    let operation = one_of(node, "_formulaType", &operations, rule);
+    let value = node.float("_value");
+    let from_board = node.bool("_useBlackboard")?;
+    let (attribute, key) = changed?;
+    Ok(Box::new(UpdateBuffAttributeModifier {
+        new: Modifier {
+            attribute,
+            operation: operation?,
+            value: Fp::from_float(value?),
+        },
+        key: from_board.then_some(key),
+    }))
+}
+
+impl ActionNode for UpdateBuffAttributeModifier {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(own) = snapshot.buff else {
+            return false;
+        };
+        let written = self.key.and_then(|key| battle.board(board).number(key));
+        let value = written.map_or(self.new.value, Fp::from_float);
+        battle.set_modifier(own, Modifier { value, ..self.new });
+        true
+    }
+}

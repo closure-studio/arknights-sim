@@ -2,6 +2,9 @@
 //! part. A class without a line is a missing part.
 use super::node::NodeReader;
 use super::node::buff::{clear_all_buffs, create_buff, finish_buff, finish_derived_buff};
+use super::node::change::{
+    reset_timers, set_modifier, set_priority, set_time, stack_limit, trigger_buffs,
+};
 use super::node::finish::{
     finish_buffs, finish_buffs_by_source, finish_derived_by_id, finish_flagged, finish_one,
     finish_resistable,
@@ -52,9 +55,15 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("Knockback", knockback),
     ("ModifyCost", modify_cost),
     ("OnRallyPointLikeReborn", reborn),
+    ("ResetAllBuffsTriggerTimer", reset_timers),
+    ("SetBuffLifeTimeAndRemainingTime", set_time),
     ("SpShowBuff", sp_show_buff),
     ("SwitchMode", switch_mode),
     ("TriggerAbility", trigger_ability),
+    ("TriggerBuffsByKeys", trigger_buffs),
+    ("UpdateBuffAttributeModifier", set_modifier),
+    ("UpdateBuffPriorityBlackboardValues", set_priority),
+    ("UpdateStackBuffMaxStackCnt", stack_limit),
     ("VertifyTarget", verify_target),
 ];
 

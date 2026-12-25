@@ -1,4 +1,4 @@
-use super::{BuffData, BuffTemplate, Limits, Lists, OverrideType, Panel};
+use super::{BuffData, BuffTemplate, LifeType, Limits, Lists, OverrideType, Panel};
 use crate::engine::action::ActionList;
 use crate::engine::{
     Blackboard, BoardRef, BuffEvent, BuffId, Call, Fp, ObjectPtr, PrecisePeriodicTimer,
@@ -360,6 +360,13 @@ pub(crate) enum Joined {
     Leaves,
 }
 
+/// PriorityQueue.Add 800DCF0 with Buff.CompareTo 273ED1C.
+fn enqueue(queue: &mut Vec<u32>, objects: &BTreeMap<u32, BuffState>, new: u32) {
+    let rank = |uid: &u32| objects[uid].rank();
+    let at = queue.partition_point(|other| rank(other) < rank(&new));
+    queue.insert(at, new);
+}
+
 /// The walks over the list that are under way, each within the one before it.
 #[derive(Default)]
 struct Walk {
@@ -599,11 +606,7 @@ impl Buffs {
         // 274C82C.
         let first = match (limits.kind, group.queue.first()) {
             (OverrideType::Default, _) | (_, None) => {
-                let rank = |uid: &u32| self.objects[uid].rank();
-                let at = group
-                    .queue
-                    .partition_point(|other| rank(other) < new.rank());
-                group.queue.insert(at, uid);
+                enqueue(&mut group.queue, &self.objects, uid);
                 if limits.kind == OverrideType::Stack {
                     let new = self.objects.get_mut(&uid).expect("it is new");
                     new.most_valid = limits.valid;
@@ -765,6 +768,65 @@ impl Buffs {
         queue.remove(queue.iter().position(|&other| other == uid)?);
         Some(key)
     }
+    /// Buff._CalculatePriority 2742CE0 with its `board` and its modifiers as they are now.
+    pub fn priority(&self, uid: u32, board: &Blackboard) -> Option<i32> {
+        let buff = self.objects.get(&uid)?;
+        Some(buff.data.priority(board, &buff.modifiers))
+    }
+    /// OverrideGroup.RefreshPriority 274CCE4: gives it this priority, by which it moves in its group.
+    /// Returns that, if it has it.
+    pub fn set_priority(&mut self, uid: u32, priority: i32) -> Option<String> {
+        self.objects.get_mut(&uid)?.priority = priority;
+        let key = self.quit(uid)?;
+        let group = self.groups.get_mut(&key)?;
+        enqueue(&mut group.queue, &self.objects, uid);
+        Some(key)
+    }
+    /// OverrideGroup.SetMaxStackCnt 274CE4C: how many a stack takes from now on. Whatever it has stays.
+    /// Returns whether there is such a group, though only one of stacks has a limit.
+    pub fn set_most(&mut self, group: &str, most: i32) -> bool {
+        let Some(group) = self.groups.get_mut(group) else {
+            return false;
+        };
+        if group.limits.kind == OverrideType::Stack {
+            group.limits.most = most;
+        }
+        true
+    }
+    /// Its lifetime starts anew and is this one, if it is limited (2743F00).
+    pub fn set_time(&mut self, uid: u32, time: Fp) {
+        let buff = self.objects.get_mut(&uid);
+        if let Some(buff) = buff.filter(|buff| buff.data.life == LifeType::Limited) {
+            (buff.lifetime, buff.remaining) = (time, time);
+        }
+    }
+    /// Buff.TryUpdateAttributeModifier 274327C: `new` takes the place of all that it adds to this attribute
+    /// in this way, whatever its stack, until that changes (27402D0-7C). Nothing happens if it adds as much
+    /// already (27434A8), and its unit has nothing to update while it does not act (274254C).
+    pub fn set_modifier(&mut self, uid: u32, new: Modifier) -> Touched {
+        let Some(buff) = self.objects.get_mut(&uid) else {
+            return Touched::default();
+        };
+        let same = |m: &&Modifier| (m.attribute, m.operation) == (new.attribute, new.operation);
+        let values = buff.modifiers.iter().filter(same).map(|m| m.value);
+        let sum = values.fold(Fp::from(0), |sum, value| sum + value);
+        if sum.near(new.value) {
+            return Touched::default();
+        }
+        buff.modifiers.retain(|m| !same(&m));
+        buff.modifiers.push(new);
+        if !buff.enabled {
+            return Touched::default();
+        }
+        // AddModifierToSingleAttribute 26FFB24.
+        let slot = new.attribute.slot();
+        let place = || self.modifying.entry(slot).or_default().add();
+        buff.places.entry(slot).or_insert_with(place);
+        Touched {
+            slots: vec![slot],
+            flagged: false,
+        }
+    }
     /// ClearInvalidElementsIfNotLoop 274BE3C.
     pub fn forget_recycled(&mut self) {
         if self.walk.0.depth == 0 {
@@ -808,6 +870,18 @@ impl Buffs {
         };
         buff.timer.update(dt);
         buff.timer.next()
+    }
+    /// Buff.Trigger 274174C: whether a trigger from outside takes effect. One without any left needs
+    /// `force`.
+    pub fn can_trigger(&self, uid: u32, force: bool) -> bool {
+        let left = |buff: &BuffState| buff.triggers != 0;
+        self.acts(uid) && (force || self.objects.get(&uid).is_some_and(left))
+    }
+    /// Buff._ResetTriggerTimer 27416A4: its next update triggers it.
+    pub fn reset_timer(&mut self, uid: u32) {
+        if let Some(buff) = self.objects.get_mut(&uid) {
+            buff.timer.make_ready();
+        }
     }
     /// It has triggered (27418CC).
     pub fn triggered(&mut self, uid: u32) {

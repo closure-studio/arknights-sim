@@ -498,7 +498,7 @@ impl BattleController {
 
     /// OverrideGroup._DoUpdateInternal 274CB74: the first one of the group that has not ended acts, and
     /// each other one stops. Whatever that brings about finds those behind it as they were.
-    fn update_group(&mut self, id: InstanceId, group: &str) {
+    pub(super) fn update_group(&mut self, id: InstanceId, group: &str) {
         let mut found = false;
         let mut at = 0;
         while let Some(uid) = self.unit(id).buffs.queued(group, at) {
@@ -567,7 +567,7 @@ impl BattleController {
     ///
     /// `by` is the buff that brings the change. The row of a new one comes behind those of the HP, but
     /// before a death, as the row of its end needs it.
-    fn retouch(&mut self, id: InstanceId, change: Touched, by: Option<BuffId>) {
+    pub(super) fn retouch(&mut self, id: InstanceId, change: Touched, by: Option<BuffId>) {
         let mut before = self.unit(id).hp;
         for slot in change.slots {
             let hp = self.unit_mut(id).update(slot);
@@ -735,7 +735,7 @@ impl BattleController {
     }
 
     /// Buff.OnTrigger 2741800.
-    fn trigger_buff(&mut self, buff: BuffId) {
+    pub(super) fn trigger_buff(&mut self, buff: BuffId) {
         self.run_buff(BuffEvent::BuffTrigger, buff);
         self.emit_buff(UnitEvent::BuffTrigger, buff);
         self.unit_mut(buff.target).buffs.triggered(buff.uid);

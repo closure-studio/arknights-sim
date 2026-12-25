@@ -1,14 +1,18 @@
 //! What the nodes ask of the buffs of a unit and do to them, each by its own filters. Loading refused every
 //! node here as a missing part, and none of these services was there.
 use super::BattleController;
-use super::buff_tests::{flagged, run_for, struck, stunning};
+use super::buff_tests::{buff, flagged, run_for, struck, stunning};
 use super::event_tests::{costs, pays};
 use super::node_tests::{Act, act, cost, derive, new, refused, run, run_as};
 use super::talent_tests::{keyed, neighbours, passive, uids};
 use crate::engine::action::BUFF;
 use crate::engine::context::Snapshot;
-use crate::engine::{BlackboardValue, BuffEvent, BuffId, Fp, InstanceId};
-use crate::entity::{AbilityBuff, DamageType, Flag, Limits, OverrideType};
+use crate::engine::{
+    BlackboardValue, BuffEvent, BuffId, FIXED_DELTA_TIME_FP, Fp, InstanceId, Panel,
+};
+use crate::entity::{
+    AbilityBuff, Attribute, DamageType, Flag, Limits, Operation, OverrideType, Trigger,
+};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -665,5 +669,298 @@ fn a_node_writes_to_the_board_of_a_buff() {
     for key in ["Mode", "ability_name"] {
         let refusal = refused(node().but("_blackboardKey", key.into()));
         assert_eq!(refusal.0, "_blackboardKey");
+    }
+}
+
+/// 31BD308, 2753B24 and 274174C: the first one that can trigger does, or each of them. One that has no trigger
+/// left needs `_forceTrigger`, and one that does not act never triggers.
+#[test]
+fn a_node_triggers_buffs() {
+    let node = |keys: &[&str]| {
+        let fields = json!({
+            "_targetType": OWN,
+            "_buffKeys": keys,
+            "_forceTrigger": false,
+            "_excludeThisBuff": false,
+            "_triggerAllBuffs": false,
+            "_excludeInTriggerAll": false,
+        });
+        act("TriggerBuffsByKeys", fields)
+    };
+    let with = |node: Act, fields: &[&str]| {
+        let set = |node: Act, field: &&str| node.but(field, true.into());
+        fields.iter().fold(node, set)
+    };
+    let (mut b, _, rangers) = neighbours();
+    let triggers = |key: &str, pay: i32, count: i32| {
+        let mut own = pays(key, &[(BuffEvent::BuffTrigger, pay)]);
+        own.edit().trigger = Some(Trigger {
+            count,
+            interval: Fp::from(9),
+            first: Fp::from(-1),
+            waits: true,
+        });
+        own
+    };
+    let first = b.put(rangers, None, triggers("own", 1, 0));
+    b.put(rangers, None, triggers("own", 2, 1));
+    b.put(rangers, None, triggers("other", 4, -1));
+    let mut hidden = triggers("own", 8, -1);
+    (hidden.edit().alone, hidden.edit().named) = (false, Some("group".into()));
+    let mut before = hidden.clone();
+    before.edit().key = "before".into();
+    b.put(rangers, None, before);
+    b.put(rangers, None, hidden);
+    let base = b;
+    let (all, force) = ("_triggerAllBuffs", "_forceTrigger");
+    let own = || node(&["own"]);
+    for (node, expected) in [
+        (own(), vec![2]),
+        (with(own(), &[force]), vec![1]),
+        (with(own(), &[all]), vec![2]),
+        (with(own(), &[all, force]), vec![1, 2]),
+        (with(node(&["other", "own"]), &[all]), vec![2, 4]),
+        // The first one runs the node. `_excludeThisBuff` leaves the other two flags without effect.
+        (with(own(), &["_excludeThisBuff", force, all]), vec![2]),
+        (with(own(), &["_excludeInTriggerAll", force]), vec![1]),
+        (with(own(), &["_excludeInTriggerAll", force, all]), vec![2]),
+        (node(&["none"]), vec![]),
+        (node(&[]), vec![]),
+        (own().but("_targetType", NOBODY.into()), vec![]),
+    ] {
+        let mut b = base.clone();
+        let mut succeeds = false;
+        let paid = costs(&mut b, |b| {
+            succeeds = run(b, rangers, first, &[node.clone()]);
+        });
+        assert_eq!(paid, expected, "{node:?}");
+        assert_eq!(succeeds, !expected.is_empty(), "{node:?}");
+    }
+    // It has triggered once, which was all.
+    let mut b = base;
+    for expected in [true, false] {
+        assert_eq!(run(&mut b, rangers, first, &[own()]), expected);
+    }
+}
+
+/// 27416A4: a timer that is reset is ready in the next update, which counts for the next interval.
+#[test]
+fn a_node_resets_the_triggers_of_a_unit() {
+    let updates = |resets: bool, target: &str| {
+        let (mut b, _, rangers) = neighbours();
+        let mut own = pays("own", &[(BuffEvent::BuffTrigger, 1)]);
+        own.edit().trigger = Some(Trigger {
+            count: -1,
+            interval: FIXED_DELTA_TIME_FP * Fp::from(5),
+            first: Fp::from(-1),
+            waits: true,
+        });
+        let uid = b.put(rangers, None, own);
+        run_for(&mut b, 1);
+        if resets {
+            let node = act(
+                "ResetAllBuffsTriggerTimer",
+                json!({ "_targetType": target }),
+            );
+            assert_eq!(run(&mut b, rangers, uid, &[node]), target == OWN);
+        }
+        let paid = (1..=9).filter(|_| costs(&mut b, |b| run_for(b, 1)) == [1]);
+        paid.collect::<Vec<_>>()
+    };
+    assert_eq!(updates(false, OWN), [4, 9]);
+    assert_eq!(updates(true, OWN), [1, 5]);
+    assert_eq!(updates(true, NOBODY), [4, 9]);
+}
+
+/// 333A808 and 2743E60.
+#[test]
+fn a_node_sets_the_time_of_a_buff() {
+    let (base, _, rangers) = neighbours();
+    let node = |main: bool| {
+        let buff = if main { "MAIN_BUFF" } else { "BUFF" };
+        let fields = json!({ "_buffType": buff, "_lifeTimeKey": "x" });
+        act("SetBuffLifeTimeAndRemainingTime", fields)
+    };
+    let time = |node: Act, main: bool, lasts: Option<f32>| {
+        let mut b = base.clone();
+        let own = alone("own");
+        let own = lasts.map_or(own.clone(), |seconds| own.lasts(seconds));
+        let uid = b.put(rangers, None, own);
+        run_for(&mut b, 15);
+        let own = BuffId {
+            target: rangers,
+            uid,
+        };
+        let mut snapshot = Snapshot {
+            buff: (!main).then_some(own),
+            main_buff: main.then_some(own),
+            ..b.snapshot()
+        };
+        let succeeds = run_as(&mut b, &[node], BUFF, &mut snapshot);
+        let mut buffs = b.unit(rangers).buffs.iter();
+        let own = buffs.find(|buff| buff.uid == uid).unwrap();
+        (succeeds, own.lifetime.as_float(), own.remaining.as_float())
+    };
+    let half = Fp::from(1) - FIXED_DELTA_TIME_FP * Fp::from(15);
+    let kept = |succeeds: bool| (succeeds, 1., half.as_float());
+    for main in [false, true] {
+        let limited = |node: Act| time(node, main, Some(1.));
+        assert_eq!(limited(node(main).with("x", 3.)), (true, 3., 3.));
+        assert_eq!(limited(node(main)), kept(false));
+        assert_eq!(limited(node(main).with("x", -3.)), kept(false));
+        assert_eq!(limited(node(!main).with("x", 3.)), kept(false));
+        // One without an end only has a message in the log (2743F4C).
+        let endless = time(node(main).with("x", 3.), main, None);
+        assert_eq!(endless, (true, -1., -1.));
+    }
+}
+
+/// 31B0F84 and 274CE4C: the group of the buff takes more from now on, but loses none.
+#[test]
+fn a_node_sets_how_much_a_stack_takes() {
+    let (base, _, rangers) = neighbours();
+    let node = |entry: Option<f32>| {
+        let fields = json!({
+            "_buffOwner": OWN,
+            "_maxStackCntKey": "most",
+            "_defaultMaxStackCnt": 1,
+        });
+        let node = act("UpdateStackBuffMaxStackCnt", fields);
+        entry.map_or(node.clone(), |most| node.with("most", most))
+    };
+    let own = || {
+        let mut own = stacking("own");
+        own.edit().limits.most = 2;
+        own
+    };
+    for (entry, expected) in [(Some(4.), 4), (None, 2), (Some(-1.), 6)] {
+        let mut b = base.clone();
+        let first = b.put(rangers, None, own());
+        assert_eq!(b.put(rangers, None, own()), 0);
+        assert!(run(&mut b, rangers, first, &[node(entry)]));
+        (0..4).for_each(|_| assert_eq!(b.put(rangers, None, own()), 0));
+        let stack = b.unit(rangers).buffs.stack(first, false);
+        assert_eq!(stack, Some(expected), "{entry:?}");
+    }
+    let mut b = base;
+    // Another group has no limit (274CEA4), and one without any fails.
+    let mut each = alone("each");
+    each.edit().alone = false;
+    let first = b.put(rangers, None, each.clone());
+    assert!(run(&mut b, rangers, first, &[node(Some(1.))]));
+    assert_eq!(b.put(rangers, None, each), first + 1);
+    let alone = b.put(rangers, None, alone("own"));
+    assert!(!run(&mut b, rangers, alone, &[node(Some(4.))]));
+    let nobody = node(Some(4.)).but("_buffOwner", NOBODY.into());
+    assert!(!run(&mut b, rangers, first, &[nobody]));
+}
+
+/// 2742B24 and 274CCE4: with new entries a buff has another priority, and another one of its group can act.
+#[test]
+fn a_node_sets_the_priority_of_a_buff() {
+    let (mut b, _, rangers) = neighbours();
+    let own = |x: f32| {
+        let mut own = alone("own");
+        (own.edit().alone, own.edit().priority_keys) = (false, vec!["x".into()]);
+        let entry = ("x".to_owned(), BlackboardValue::Number(x));
+        own.board = Arc::new([entry].into_iter().collect());
+        own
+    };
+    let [one, two, three] = [3., 2., 1.].map(|x| b.put(rangers, None, own(x)));
+    let acts = |b: &BattleController| [one, two, three].map(|uid| b.unit(rangers).buffs.acts(uid));
+    let node = |keys: &[&str]| {
+        let fields = json!({ "_blackboardKeys": keys });
+        act("UpdateBuffPriorityBlackboardValues", fields)
+    };
+    assert_eq!(acts(&b), [true, false, false]);
+    assert!(run(&mut b, rangers, three, &[node(&["x"]).with("x", 5.)]));
+    assert_eq!(acts(&b), [false, false, true]);
+    // An equal one goes by the UID.
+    assert!(run(&mut b, rangers, three, &[node(&["x"]).with("x", 2.)]));
+    assert_eq!(acts(&b), [true, false, false]);
+    assert!(run(&mut b, rangers, one, &[node(&["x"]).with("x", 2.)]));
+    assert_eq!(acts(&b), [true, false, false]);
+    assert!(run(&mut b, rangers, one, &[node(&["x"]).with("x", 0.)]));
+    assert_eq!(acts(&b), [false, true, false]);
+    // Without a number for each of them nothing changes (2742C58), yet only no key at all fails.
+    let lacks = node(&["x", "y"]).with("x", 9.);
+    assert!(run(&mut b, rangers, one, &[lacks]));
+    assert!(!run(&mut b, rangers, one, &[node(&[])]));
+    assert_eq!(acts(&b), [false, true, false]);
+    // One that is marked keeps its place (2742BF8).
+    b.end_buff(rangers, one);
+    assert!(run(&mut b, rangers, one, &[node(&["x"]).with("x", 9.)]));
+    assert_eq!(b.unit(rangers).buffs.queued("own", 2), Some(one));
+}
+
+/// 274327C, 2742598 and 274248C: the new value takes the place of the old one, whatever the stack, until the
+/// stack changes.
+#[test]
+fn a_node_sets_a_modifier_of_a_buff() {
+    let (mut b, _, rangers) = neighbours();
+    let node = |attribute: &str, formula: &str, value: f32, from_board: bool| {
+        let fields = json!({
+            "_attributeType": attribute,
+            "_formulaType": formula,
+            "_value": value,
+            "_useBlackboard": from_board,
+        });
+        act("UpdateBuffAttributeModifier", fields)
+    };
+    let atk = |value: f32, from_board: bool| node("ATK", "ADDITION", value, from_board);
+    let own = || {
+        let modifiers = [(Attribute::Atk, Operation::Addition, 10.)];
+        let mut own = stacking("own").like(buff("own", &modifiers));
+        let data = own.edit();
+        data.alone = false;
+        data.limits.kind = OverrideType::Stack;
+        data.limits.most = -1;
+        own
+    };
+    let plain = b.unit(rangers).atk();
+    let defence = b.unit(rangers).panel.0[Panel::DEF];
+    let first = b.put(rangers, None, own());
+    b.put(rangers, None, own());
+    let added = |b: &BattleController| b.unit(rangers).atk() - plain;
+    assert_eq!(added(&b), Fp::from(20));
+    let set = |b: &mut BattleController, node: Act| {
+        assert!(run(b, rangers, first, &[node]));
+        added(b)
+    };
+    assert_eq!(set(&mut b, atk(50., false)), Fp::from(50));
+    assert_eq!(set(&mut b, atk(7., true)), Fp::from(7));
+    assert_eq!(set(&mut b, atk(7., true).with("atk", 9.)), Fp::from(9));
+    // Another way beside it, and an attribute that the data do not have.
+    let last = node("ATK", "FINAL_ADDITION", 100., false);
+    assert_eq!(set(&mut b, last), Fp::from(109));
+    set(&mut b, node("DEF", "ADDITION", 5., false));
+    let now = Fp::from_raw(b.unit(rangers).panel.0[Panel::DEF]);
+    assert_eq!(now, Fp::from_raw(defence) + Fp::from(5));
+    // 27402D0-7C: a new stack reads the data again.
+    b.put(rangers, None, own());
+    assert_eq!(added(&b), Fp::from(30));
+
+    // One that does not act keeps it for later.
+    let mut better = alone("better");
+    let data = better.edit();
+    (data.alone, data.named, data.priority) = (false, Some("mixed".into()), Some(1));
+    let mut last = alone("last");
+    (last.edit().alone, last.edit().named) = (false, Some("mixed".into()));
+    let better = b.put(rangers, None, better);
+    let last = b.put(rangers, None, last);
+    assert!(run(&mut b, rangers, last, &[atk(1000., false)]));
+    assert_eq!(added(&b), Fp::from(30));
+    b.end_buff(rangers, better);
+    assert_eq!(added(&b), Fp::from(1030));
+
+    for (node, field) in [
+        (node("ATK", "FINAL_SCALER", 1., false), "_formulaType"),
+        (node("MOVE_SPEED", "ADDITION", 1., false), "_attributeType"),
+        (
+            node("ATTACK_SPEED", "ADDITION", 1., false),
+            "_attributeType",
+        ),
+    ] {
+        assert_eq!(refused(node).0, field);
     }
 }

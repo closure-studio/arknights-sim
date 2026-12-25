@@ -2,6 +2,7 @@
 //! of the board of the buff, and says where a run can execute it.
 
 pub(super) mod buff;
+pub(super) mod change;
 pub(super) mod finish;
 pub(super) mod flow;
 pub(super) mod modifier;
