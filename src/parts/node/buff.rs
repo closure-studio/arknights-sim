@@ -1,11 +1,11 @@
 //! Nodes that make buffs and end them.
-use super::{Site, Subject, require, target, wants};
+use super::{Site, Subject, User, require, target, wants};
 use crate::engine::BattleController;
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::buff_event::Aims;
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::entity::{AbilityBuff, BuffData};
-use crate::parts::buff::{check, read};
+use crate::parts::buff::{check, request};
 use crate::read::Rule::{Data, Projectiles};
 use crate::read::{Field, Object, Result, Unused, every};
 use std::sync::Arc;
@@ -219,11 +219,17 @@ fn new_buff(
     owner: ActionTargetType,
     site: &mut Site<'_, '_>,
 ) -> Result<Arc<BuffData>> {
-    let data = read(&mut new).map(|data| {
+    let user = User {
+        path: &new.field.path.clone(),
+        ..site.user
+    };
+    let request = request(&mut new, |_, _| ());
+    let data = request.and_then(|request| site.t.buffs.resolve(user, &request));
+    let data = data.map(|data| {
         // With the board that it has as far as loading knows.
         let board = data.join(site.board);
         let checked = new.judge(|f| check(f, &data, &board));
-        (Arc::new(data), board, checked)
+        (data, board, checked)
     });
     new.close();
     let (data, board, checked) = data?;

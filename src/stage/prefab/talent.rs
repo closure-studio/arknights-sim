@@ -6,7 +6,6 @@ use super::skill::{ACTIVE, EFFECTS, flag, no_prefix};
 use super::*;
 use crate::entity::{Attribute, LifeType};
 use crate::read::Rule::{Abilities, Skills, Targets};
-use std::sync::Arc;
 
 const TALENT: &str = "Torappu.Battle.Talent";
 pub(super) const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
@@ -104,10 +103,10 @@ pub(in crate::stage) struct TalentPrefab {
     pub dummy: bool,
     /// The `_buffs` of its PassiveBuffAbility or the `_passiveBuffs` of its AuraAbility, in order.
     /// They stay until the talent leaves.
-    pub passives: Vec<Arc<BuffData>>,
+    pub passives: Vec<Request>,
     /// The `_additiveActiveBuffs` of a PassiveAttachmentAbility, in order, which every heal of the
     /// operator puts on its target. Each has a lifetime.
-    pub attached: Vec<Arc<BuffData>>,
+    pub attached: Vec<Request>,
     pub aura: Option<AuraPrefab>,
     /// Its ActiveBuffAbility, which waits for a node to cast it.
     pub active: Option<ActivePrefab>,
@@ -118,7 +117,7 @@ pub(in crate::stage) struct AuraPrefab {
     /// The `_tags` of a global one, which reaches whoever has one of them. The other reaches by range.
     pub tags: Option<Vec<String>>,
     /// Its `_buffs`, in order.
-    pub buffs: Vec<Arc<BuffData>>,
+    pub buffs: Vec<Request>,
 }
 
 pub(in crate::stage) enum ModulePart {
@@ -151,7 +150,7 @@ impl ModulePart {
         Ok(own.map(Self::Trait))
     }
 
-    pub fn buffs(&self) -> Box<dyn Iterator<Item = &Arc<BuffData>> + '_> {
+    pub fn buffs(&self) -> Box<dyn Iterator<Item = &Request> + '_> {
         match self {
             Self::Trait(this) => Box::new(this.buffs()),
             Self::Talent(_, talent) => Box::new(talent.buffs()),
@@ -163,14 +162,14 @@ impl ModulePart {
 #[derive(Default)]
 pub(in crate::stage) struct TraitPrefab {
     /// The `_buffs` of its PassiveBuffAbility, which stay.
-    pub passives: Vec<Arc<BuffData>>,
+    pub passives: Vec<Request>,
     /// Those of its ToggleablePassiveBuffAbility, which stay as long as the operator blocks anyone.
-    pub blocking: Vec<Arc<BuffData>>,
+    pub blocking: Vec<Request>,
 }
 
 impl TraitPrefab {
     /// Every buff that it names.
-    pub fn buffs(&self) -> impl Iterator<Item = &Arc<BuffData>> {
+    pub fn buffs(&self) -> impl Iterator<Item = &Request> {
         self.passives.iter().chain(&self.blocking)
     }
 
@@ -206,7 +205,7 @@ impl TraitPrefab {
             awakes(own, h, ability.owner);
             basic(own, ability);
             no_prefix(own, &ability.data);
-            let buffs = buffs(f, ability, "_buffs", |f, d| self::passive(f, d, None));
+            let buffs = buffs(f, ability, "_buffs", anywhere);
             ability.data.close(own);
             buffs
         };
@@ -254,23 +253,23 @@ pub(super) fn basic(f: &Faults<'_>, ability: &Component<'_>) {
     ability.data.unset(f, Abilities, unset);
 }
 
-/// What `read` makes of each buff in a list of `ability`.
+/// Each buff in a list of `ability`, which gives it in this `place`.
 pub(super) fn buffs(
     f: &Faults<'_>,
     ability: &Component<'_>,
     field: &'static str,
-    read: impl Fn(&Faults<'_>, &Slot<'_, '_>) -> Checked<Arc<BuffData>>,
-) -> Checked<Vec<Arc<BuffData>>> {
+    place: Place,
+) -> Checked<Vec<Request>> {
     let f = &f.below(&format!("{}.", short(ability.name)));
     let list = || f.reject(field, Data("require a list"));
     let buffs = ability.data.get(field).map_err(|_| list())?;
     let buffs = buffs.elements().map_err(|_| list())?.enumerate();
-    every(buffs.map(|(i, d)| read(&f.below(&format!("{field}[{i}].")), &d)))
+    every(buffs.map(|(i, d)| request(&f.below(&format!("{field}[{i}].")), &d, place)))
 }
 
 impl TalentPrefab {
     /// Every buff that it names.
-    pub fn buffs(&self) -> impl Iterator<Item = &Arc<BuffData>> {
+    pub fn buffs(&self) -> impl Iterator<Item = &Request> {
         let aura = self.aura.iter().flat_map(|aura| &aura.buffs);
         let active = self.active.iter().flat_map(ActivePrefab::buffs);
         let buffs = self.passives.iter().chain(&self.attached);
@@ -358,7 +357,7 @@ impl TalentPrefab {
             data.unset(f, Targets, unset);
             Ok(validator)
         };
-        let reaching = || buffs(f, ability, "_buffs", self::reaching);
+        let reaching = || buffs(f, ability, "_buffs", reaching);
         let (mut attached, mut aura) = (Ok(Vec::new()), Ok(None));
         let mut field = "_buffs";
         match ability.name {
@@ -400,7 +399,11 @@ impl TalentPrefab {
             }
             _ => {}
         }
-        let passives = buffs(f, ability, field, |f, d| passive(f, d, mode));
+        let place = match mode {
+            Some(_) => untimed,
+            None => anywhere,
+        };
+        let passives = buffs(f, ability, field, place);
         d.close(own);
         Ok(Self {
             dummy,
@@ -418,43 +421,28 @@ fn strings(f: &Faults<'_>, d: &Slot<'_, '_>, field: &'static str) -> Checked<Vec
     strings.ok_or_else(|| f.reject(field, Data("require a list of strings")))
 }
 
-const MODIFIERS: &str = "attributes.attributeModifiers";
+pub(super) const MODIFIERS: &str = "attributes.attributeModifiers";
 
 /// One that comes or goes while an ability of its unit is cast, or within a switch of its mode.
-pub(super) fn untimed(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
-    let data = buff_data(f, d)?;
+pub(super) fn untimed(f: &Faults<'_>, data: &BuffData) {
     let timed = [Attribute::AttackSpeed, Attribute::BaseAttackTime];
     let mut changes = data.changes.iter();
     let none = !changes.any(|change| timed.contains(&change.attribute));
     let rule = "require none of the attack time, which changes with an animation (T8)";
     f.check(none, MODIFIERS, Abilities(rule));
-    Ok(data.into())
 }
 
-/// Of a talent below `mode`, if there is one.
-pub(super) fn passive(
-    f: &Faults<'_>,
-    d: &Slot<'_, '_>,
-    mode: Option<usize>,
-) -> Checked<Arc<BuffData>> {
-    match mode {
-        Some(_) => untimed(f, d),
-        None => Ok(buff_data(f, d)?.into()),
-    }
-}
+/// Of a place that takes any.
+pub(super) fn anywhere(_: &Faults<'_>, _: &BuffData) {}
 
 /// Without modifiers, so that none changes the HP or the attack of others in the middle of a tick.
-fn reaching(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
-    let data = buff_data(f, d)?;
+fn reaching(f: &Faults<'_>, data: &BuffData) {
     let rule = Abilities("require none on an aura before T8");
     f.check(data.changes.is_empty(), MODIFIERS, rule);
-    Ok(data.into())
 }
 
 /// Of an ability of `_commonAbilities` that is cast.
-pub(super) fn given(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
-    let data = buff_data(f, d)?;
+pub(super) fn given(f: &Faults<'_>, data: &BuffData) {
     let rule = Abilities("require IMMEDIATELY or INFINITY");
     f.check(data.life != LifeType::Limited, "lifeTimeType", rule);
-    Ok(data.into())
 }

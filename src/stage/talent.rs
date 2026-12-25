@@ -9,10 +9,9 @@ use super::squad::Loader;
 use super::{Member, SkillCast, SkillConfig, no_attack};
 use crate::engine::Blackboard;
 use crate::entity::{
-    AbilityBuff, AbilityData, AbilityGroup, AbilityId, Attack, BuffData, Grouping, HitBuff,
-    LifeType, Reach,
+    AbilityBuff, AbilityData, AbilityGroup, AbilityId, Attack, Grouping, HitBuff, LifeType, Reach,
 };
-use crate::parts::buff::check;
+use crate::parts::buff::{Request, check};
 use crate::parts::node::{Castable, Own, Subject, Templates, User};
 use crate::read::Rule::{self, Abilities, Data, Skills};
 use crate::read::{Faults, Log, Reported, Result, every};
@@ -290,9 +289,9 @@ impl Talents {
         if let Some(active) = &prefab.active {
             return self.castable(origin, prefabs, active, attacks, templates);
         }
-        let mut read = |prefabs: &[Arc<BuffData>], to| passives(prefabs, to, origin, templates);
+        let mut read = |requests: &[Request], to| passives(requests, to, origin, templates);
         let attached = read(&prefab.attached, OTHER);
-        for data in &prefab.attached {
+        for AbilityBuff { data, .. } in attached.iter().flatten() {
             let key = data.duration_key();
             if data.life == LifeType::Limited && origin.board.number(key).is_none() {
                 // The heal has it on its own board, which comes first there (268CBD8-FC, 273F790-7BC).
@@ -357,7 +356,7 @@ impl Talents {
         if !own.blocking.is_empty() && origin.board.has("cnt") {
             origin.reject("blackboard[cnt]", Abilities("require no such entry"));
         }
-        let mut read = |prefabs: &_| passives(prefabs, OPERATOR, origin, templates);
+        let mut read = |requests: &_| passives(requests, OPERATOR, origin, templates);
         let passives = read(&own.passives);
         self.blocking = read(&own.blocking)?;
         self.own_trait = passives?;
@@ -373,7 +372,7 @@ impl Talents {
         attacks: usize,
         templates: &mut Templates<'_>,
     ) -> Result<()> {
-        let mut read = |buffs: &[Arc<BuffData>]| -> Result<Arc<[AbilityBuff]>> {
+        let mut read = |buffs: &[Request]| -> Result<Arc<[AbilityBuff]>> {
             Ok(passives(buffs, OPERATOR, origin, templates)?.into())
         };
         let character = &origin.m.character;
@@ -456,18 +455,19 @@ fn enters_state(prefabs: &PrefabData, skill: &SkillConfig) -> bool {
 
 /// The buffs `all` from this `origin`, each on whoever is `to`.
 fn passives(
-    all: &[Arc<BuffData>],
+    all: &[Request],
     to: Subject,
     origin: &Origin<'_>,
     templates: &mut Templates<'_>,
 ) -> Result<Vec<AbilityBuff>> {
     let board = Arc::new(origin.board.clone());
-    every(all.iter().map(|data| {
+    every(all.iter().map(|request| {
+        let data = templates.buffs.resolve(origin.user(), request)?;
+        let checked = origin.judge(|f| check(f, &data, &data.join(&board)));
         let given = AbilityBuff {
-            data: Arc::clone(data),
+            data,
             board: Arc::clone(&board),
         };
-        let checked = origin.judge(|f| check(f, data, &data.join(&board)));
         origin.nodes(&given, to, templates)?;
         checked?;
         Ok(given)

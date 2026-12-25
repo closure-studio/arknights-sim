@@ -26,7 +26,7 @@ pub(crate) use buff::{BuffState, Buffs, Given, Joined};
 pub use buff_data::BuffData;
 pub(crate) use buff_data::{AbilityBuff, Change, LifeType, Limits, OverrideType, Trigger};
 pub(crate) use contact::Capsule;
-pub(crate) use element::{ELEMENTS, Element, ElementBreak};
+pub(crate) use element::{ELEMENT_NAMES, ELEMENTS, Element, ElementBreak};
 pub use flags::Flag;
 pub(crate) use flags::{COMBOS, FLAGS, Flags, IMMUNITIES, Masks, Provider, Spared, flags_in};
 pub(crate) use machine::StateMachine;

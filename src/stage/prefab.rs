@@ -2,6 +2,7 @@ use super::admission::{self, Rejection};
 use super::parameters::{MemberParameters, PartPrefab, PartPrefabs};
 use crate::engine::UnitClass;
 use crate::entity::{BattleSide, BuffData, Capsule};
+use crate::parts::buff::{Place, Request};
 use crate::parts::unit::{UNITS, UnitKind};
 use crate::read::Rule::{Abilities, Cards, Data, Enemies};
 use crate::read::{
@@ -370,6 +371,10 @@ impl PrefabData {
         self.enemies.keys().map(String::as_str)
     }
 
+    pub(super) fn manifest(&self) -> &Path {
+        &self.manifest
+    }
+
     pub fn admit_enemy(&self, prefab_key: &str) -> std::result::Result<(), read::LoadError> {
         Log::load(|log| self.enemy(log, prefab_key).map(|_| ()))
     }
@@ -396,7 +401,7 @@ impl PrefabData {
 
     /// What the common abilities of an operator put on it at each deployment, in order. Only for one
     /// that [`Self::combat`] accepts.
-    pub(super) fn commons(&self, character: &str) -> &[Arc<BuffData>] {
+    pub(super) fn commons(&self, character: &str) -> &[Request] {
         &self.fighters[character].commons
     }
 
@@ -445,14 +450,14 @@ impl PrefabData {
         }
     }
 
-    /// The template of every buff that the abilities of `character` name, its trait, the talents that
+    /// Every buff that the abilities of `character` name, its trait, the talents that
     /// these `parameters` unlock, their skill and these `parts` of its module.
-    pub(super) fn templates<'a>(
+    pub(super) fn requests<'a>(
         &'a self,
         character: &str,
         parameters: &MemberParameters,
         parts: &PartPrefabs,
-    ) -> impl Iterator<Item = &'a str> {
+    ) -> impl Iterator<Item = &'a Request> {
         let known = self
             .units
             .get(character)
@@ -475,8 +480,7 @@ impl PrefabData {
         let skill = parameters.skill.as_ref();
         let skill = skill.and_then(|skill| self.skill(skill.prefab_key.as_deref()?));
         let buffs = buffs.chain(parts.flat_map(ModulePart::buffs));
-        let buffs = buffs.chain(skill.into_iter().flat_map(SkillPrefab::buffs));
-        buffs.filter_map(|buff| buff.template.as_deref())
+        buffs.chain(skill.into_iter().flat_map(SkillPrefab::buffs))
     }
 
     pub fn enemy_record(&self, key: &str) -> Option<&str> {
@@ -810,8 +814,13 @@ impl Fields for Raw<'_> {
     }
 }
 
-fn buff_data(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<BuffData> {
-    crate::parts::buff::read(&mut Raw(f, d))
+/// The BuffData of whatever gives a buff in this `place`.
+fn request(f: &Faults<'_>, d: &Slot<'_, '_>, place: Place) -> Checked<Request> {
+    let request = crate::parts::buff::request(&mut Raw(f, d), place)?;
+    if let Request::Own(data) = &request {
+        place(f, data);
+    }
+    Ok(request)
 }
 
 pub(super) struct Enemy {

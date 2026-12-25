@@ -1,5 +1,7 @@
 //! Talents: what loading takes and refuses, the passive buffs, evasion and the default mode.
-use crate::common::{CHARS, DB, ID, MIRROR, PREFABS, Root, SKILLS, SLIME, TEMPLATES, replay};
+use crate::common::{
+    BREAKS, BUFFS, CHARS, DB, ID, MIRROR, PREFABS, Root, SKILLS, SLIME, TEMPLATES, replay,
+};
 use crate::members::CROISSANT;
 use crate::modes::{add, object};
 use crate::skills::{component, nested};
@@ -699,7 +701,6 @@ fn a_talent_prefab_that_no_run_executes_is_refused_by_its_field() {
         ("_buffs.0.buffKey", json!("")),
         ("_buffs.0.triggerLifeType", json!(3)),
         ("_buffs.0.overrideType", json!(5)),
-        ("_buffs.0.loadFromDB", json!(1)),
         ("_buffs.0.blackboard", json!([["", "3f800000", ""]])),
     ] {
         let edit = |r: &mut Value| *nested(component(r, PASSIVE), path) = value.clone();
@@ -1145,4 +1146,154 @@ fn a_heal_that_prefers_ranged_units_is_refused_by_its_field() {
         }
         replay::advance_to(&mut b, 130);
     }
+}
+
+/// The export with Rangers, whose talent asks for the entry `one` with this board.
+fn asking(board: &[(&str, f32)]) -> (Root, PrefabData) {
+    let mut r = record("character", RANG);
+    // Nobody reads its template (2BFC264-70).
+    passive(&mut r, &[("one", "no_such_template")]);
+    let ability = component(&mut r, PASSIVE);
+    *nested(ability, "_buffs.0.loadFromDB") = json!(1);
+    let entry = |&(key, value): &(&str, f32)| json!([key, format!("{:08x}", value.to_bits()), ""]);
+    *nested(ability, "_buffs.0.blackboard") = board.iter().map(entry).collect();
+    edited(&[WIZARD], "character", RANG, &r)
+}
+
+/// The entry `one` of buff_table.json: that of a break without an end, but for these fields. The entry
+/// beside it is broken, of which nobody hears.
+fn entries(fields: Value) -> Value {
+    let real = read(&format!("data/{BUFFS}"))["ep_break_water"].take();
+    let mut one = real.clone();
+    one["buffKey"] = json!("one");
+    one["templateKey"] = json!("evade");
+    one["lifeTimeType"] = json!(2);
+    let own = one.as_object_mut().unwrap();
+    own.extend(fields.as_object().unwrap().clone());
+    let mut other = real;
+    other["lifeTimeType"] = json!(258);
+    json!({ "one": one, "other": other })
+}
+
+fn pays(key: &str) -> Value {
+    json!({
+        "$type": "Torappu.Battle.Action.Nodes+ModifyCost, Assembly-CSharp",
+        "_sourceType": "BUFF_OWNER",
+        "_forceToDisplayNumber": false,
+        "_forceToDisplayNegativeNumber": false,
+        "_blackboardKey": key,
+    })
+}
+
+fn listed(fields: Value, events: Value) -> (Root, GameData) {
+    let (root, _) = duel(WIZARD, 10, RANG, &[]);
+    std::fs::write(root.0.join(BUFFS), entries(fields).to_string()).unwrap();
+    let data = act(&root, "evade", &events.to_string());
+    (root, data)
+}
+
+/// 2BFBF70 and 4351760: the board of the request goes into that of the copy, and replaces what has the same
+/// key in any case.
+#[test]
+fn the_board_of_a_request_wins_over_that_of_the_entry() {
+    let board = json!([
+        { "key": "pay", "value": 3. },
+        { "key": "own", "value": 5. },
+    ]);
+    let events = json!({ "ON_BUFF_START": [pays("pay"), pays("own"), pays("more")] });
+    let (_root, data) = listed(json!({ "blackboard": board }), events);
+    let (_export, prefabs) = asking(&[("PAY", 7.), ("more", 11.)]);
+    let mut b = begin(&data, &prefabs, &bait(RANG));
+    replay::advance_to(&mut b, 20);
+    assert_eq!(buffs(&b)[0].3, "one");
+    let rows = b.trace().unwrap().iter();
+    let paid = rows.filter_map(|r| match r.event {
+        Event::CostMod { delta, .. } if delta > 0 => Some(delta),
+        _ => None,
+    });
+    assert_eq!(paid.collect::<Vec<_>>(), [7, 5, 11]);
+}
+
+/// 4354A7C leaves `remainingTimeKey` out of the copy of an entry, so `buff_remaining_time` counts in its place.
+#[test]
+fn the_copy_of_an_entry_forgets_its_key_of_the_remaining_time() {
+    let ends = |board: &[(&str, f32)]| {
+        let (_root, data) = listed(json!({ "remainingTimeKey": "left" }), json!({}));
+        let (_export, prefabs) = asking(board);
+        let mut b = begin(&data, &prefabs, &bait(RANG));
+        replay::advance_to(&mut b, 100);
+        let mut rows = b.trace().unwrap().iter();
+        rows.find(|r| matches!(r.event, Event::BuffOff { .. }))
+            .map(|r| r.frame)
+    };
+    assert_eq!(ends(&[("left", 1.)]), None);
+    assert_eq!(ends(&[("buff_remaining_time", 1.)]), Some(32));
+}
+
+/// Without an entry native throws as it adds the buff (27B7400). A number that no member of its enum has is
+/// bad data, as in any other BuffData.
+#[test]
+fn a_request_without_a_good_entry_is_refused() {
+    let (root, data) = listed(json!({ "lifeTimeType": 258 }), json!({}));
+    let (_export, prefabs) = asking(&[]);
+    let place = format!("{RANG}.talents[0].candidates[0] {BUFFS} one");
+    let error = refusal(&data, &prefabs);
+    let rule = "require IMMEDIATELY, LIMITED or INFINITY";
+    let expected = format!("{place}.lifeTimeType: {rule}");
+    assert!(error.contains(&expected), "{expected}\n{error}");
+    std::fs::write(root.0.join(BUFFS), "{}").unwrap();
+    let error = refusal(&GameData::open(&root.0).unwrap(), &prefabs);
+    let expected = format!("{place}: require an entry with this key");
+    assert!(error.contains(&expected), "{expected}\n{error}");
+}
+
+/// The shipped row of WATER: its buff comes from buff_table.json for the 10 seconds of an operator, and
+/// brings that of an operator, which ends with it (27C746C).
+#[test]
+fn the_break_of_an_element_brings_the_buffs_of_the_tables() {
+    let (root, _) = duel(WIZARD, 10, RANG, &[("value", 1000.)]);
+    for file in [BUFFS, BREAKS, TEMPLATES] {
+        std::fs::copy(format!("data/{file}"), root.0.join(file)).unwrap();
+    }
+    // Of the shipped templates the nodes that have a part: for an operator they do as the others would.
+    let file = root.0.join(TEMPLATES);
+    let mut table = read(file.to_str().unwrap());
+    let start = "eventToActions";
+    let first = &mut table["ep_break_water"][start]["ON_BUFF_START"];
+    *first = json!([first[0]["_succeedNodes"][0]["_succeedNodes"][0]]);
+    let then = &mut table["ep_break_water_char"][start]["ON_BUFF_START"];
+    *then = json!([then[1]]);
+    std::fs::write(&file, table.to_string()).unwrap();
+    let hurts = json!({ "ON_BUFF_START": [{
+        "$type": "Torappu.Battle.Action.Nodes+ApplyFixedElementDamage, Assembly-CSharp",
+        "_elementType": "WATER",
+        "_sourceType": "BUFF_OWNER",
+        "_targetType": "BUFF_OWNER",
+        "_damageValueKey": "value",
+        "_damageScaleKey": "",
+        "_allowNoSourceDamage": false,
+        "_isEnvDamage": false,
+        "_calculateDamage": false,
+    }] });
+    let data = act(&root, "evade", &hurts.to_string());
+    let (_export, prefabs) = with_passive(RANG, "one", "evade");
+    let mut b = begin(&data, &prefabs, &bait(RANG));
+    replay::advance_to(&mut b, 400);
+    // Each is written after those that its start brings.
+    let mut on = buffs(&b);
+    on.sort_by_key(|on| on.1);
+    let keys: Vec<_> = on.iter().map(|on| on.3).collect();
+    let expected = [
+        "one",
+        "ep_break_water",
+        "ep_break_water_char",
+        "ep_water_def_down",
+    ];
+    assert_eq!(keys, expected);
+    let rows = b.trace().unwrap().iter();
+    let off = rows.filter_map(|r| match r.event {
+        Event::BuffOff { buff, .. } => Some((buff, r.frame)),
+        _ => None,
+    });
+    assert_eq!(off.collect::<Vec<_>>(), [(on[1].1, 303), (on[2].1, 303)]);
 }

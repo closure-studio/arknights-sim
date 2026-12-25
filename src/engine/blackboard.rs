@@ -76,6 +76,14 @@ impl Blackboard {
         }
     }
 
+    /// MergeTo(ref List, List) 4351760, one after another like [`Self::assign`], but an empty board gets no
+    /// key twice either.
+    pub(crate) fn merge(&mut self, other: &Self) {
+        for entry in &other.0 {
+            self.replace(entry.clone());
+        }
+    }
+
     /// RemoveKey 43510D0: the last entry that has the key.
     pub fn remove(&mut self, key: &str) {
         if let Some(last) = self.0.iter().rposition(|(k, _)| same(k, key)) {
