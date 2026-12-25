@@ -247,14 +247,18 @@ impl BattleController {
         (unit, UnitTweens { table, unit: id })
     }
     /// Entity.alive 27AEE6C: what blocking (2B80204), effects and damage (27AA010) ask of a target.
-    pub(crate) fn valid_target(&self, id: InstanceId) -> bool {
-        self.unit(id).has_hp() && self.on_field(id)
+    pub(crate) fn alive(&self, id: InstanceId) -> bool {
+        self.unit(id).has_hp() && self.alive_or_reborn(id)
     }
-    /// Whether `id` names a unit that has not died, withdrawn or left through the exit. One with
-    /// exactly the tolerance of HP has not, although it is no target.
-    pub(crate) fn on_field(&self, id: InstanceId) -> bool {
+    /// Entity.aliveOrDying 27AEF74, Character 2B5A4D8. An operator is dying only in the cooperate mode.
+    pub(crate) fn alive_or_dying(&self, id: InstanceId) -> bool {
+        self.alive(id)
+    }
+    /// Entity.aliveOrReborn 27AF010: whether the state machine of the unit `id` runs, whatever its HP. It
+    /// stops as the unit leaves.
+    pub(crate) fn alive_or_reborn(&self, id: InstanceId) -> bool {
         match &self.object_manager.instances[id.0].payload {
-            Payload::Character(c) => !c.stopped && c.unit.hp != super::Fp::from(0),
+            Payload::Character(c) => !c.stopped,
             Payload::Enemy(e) => e.state().is_some(),
             Payload::Plain(_) | Payload::Projectile(_) => false,
         }

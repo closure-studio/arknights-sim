@@ -245,7 +245,7 @@ impl BattleController {
     /// GlobalAuraAbility.VerityTarget 307F5E4 with a FilterGroupTagTargetValidator 2B4E5F0. For a
     /// target of its own side that skips isTargetFree (2B25650), but not isAllyTargetFree (2B2573C).
     fn tagged(&self, run: &Run, id: InstanceId, tags: &[String]) -> bool {
-        if self.is_enemy(id) || !self.valid_target(id) || self.unit(id).has(Flag::AllyTargetFree) {
+        if self.is_enemy(id) || !self.alive(id) || self.unit(id).has(Flag::AllyTargetFree) {
             return false;
         }
         let operator = &run.squad[self.character(id).card];
@@ -318,8 +318,9 @@ impl BattleController {
 
     /// The talents of the current mode (`modal`) leave with it, once its casts have ended, and a
     /// global aura with its operator. Each takes its buffs off its operator (Ability.DoDetach
-    /// 268A3E8), unless that is leaving (268A4E4; 93-p56b battle 4, F1650), then off those that its aura
-    /// has reached, in the order in which it has (3070944-9E0, 307E690-758).
+    /// 268A3E8), then off those that its aura has reached, in the order in which it has (3070944-9E0,
+    /// 307E690-758). One that is leaving keeps them for its own end (268A4E4, 30709B8; 93-p56b battle 4,
+    /// F1650).
     pub(super) fn detach_talents(&mut self, id: InstanceId, modal: bool) {
         if self.is_enemy(id) {
             return;
@@ -333,7 +334,9 @@ impl BattleController {
         operator.granted = kept;
         granted.sort_by_key(|&(talent, ..)| talent);
         for buff in granted.into_iter().filter_map(|(.., buff)| buff) {
-            self.remove_buff(buff);
+            if self.alive_or_dying(buff.target) {
+                self.remove_buff(buff);
+            }
         }
         if !modal {
             for (event, listener) in std::mem::take(&mut self.character_mut(id).listeners) {
@@ -440,8 +443,8 @@ impl BattleController {
         };
         target != owner
             && !self.is_enemy(target)
-            && self.valid_target(owner)
-            && self.valid_target(target)
+            && self.alive(owner)
+            && self.alive(target)
             && !granted.any(entered)
             && self.reaches(owner, reach, target)
     }
@@ -618,8 +621,8 @@ impl BattleController {
     /// can kill the unit, see [`Self::add_buff`].
     pub fn remove_buff(&mut self, buff: BuffId) -> bool {
         // BuffContainer.RemoveBuff 274E864.
-        let there = |battle: &Self| battle.unit(buff.target).buffs.mapped(buff.uid);
-        self.on_field(buff.target) && there(self) && self.mark_finish(buff, true)
+        let unit = self.any_unit(buff.target);
+        unit.is_some_and(|unit| unit.buffs.mapped(buff.uid)) && self.mark_finish(buff, true)
     }
 
     /// Takes every buff with this key off `target`, as [`Self::remove_buff`] does, in the order of the

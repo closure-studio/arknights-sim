@@ -538,7 +538,7 @@ fn a_unit_with_no_more_than_the_tolerance_left_is_no_target() {
     // Entity.alive asks for GT (27AEF5C, 99E95BC); a hit leaves 42,950 (27BDA70).
     for (left, alive) in [(42_950, false), (42_951, true)] {
         battle.unit_mut(id).hp = Fp::from_raw(left);
-        assert_eq!(battle.valid_target(id), alive);
+        assert_eq!(battle.alive(id), alive);
     }
 }
 
@@ -584,7 +584,7 @@ fn a_shooter_that_lies_dead_is_still_an_object() {
         b.unit_mut(id).hp = Fp::from(0);
         b.finish_me(id, Reason::Death);
         run_for(&mut b, 20);
-        assert_eq!((b.instance_uid(id), b.on_field(id)), (uid, false));
+        assert_eq!((b.instance_uid(id), b.alive_or_reborn(id)), (uid, false));
         let hits = events(&b).filter_map(|e| match *e {
             Event::Damage { source, amount, .. } => Some((source, amount)),
             _ => None,

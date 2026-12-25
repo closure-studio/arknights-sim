@@ -192,7 +192,7 @@ impl BattleController {
     /// SKILL and ended the attack, but it casts and costs nothing.
     pub(super) fn use_skill(&mut self, id: InstanceId) -> bool {
         // 26DD1C8, 2A53308, 2A53820.
-        if !self.valid_target(id) || !self.skill_available(id) {
+        if !self.alive(id) || !self.skill_available(id) {
             return false;
         }
         let c = self.character(id);

@@ -846,7 +846,7 @@ fn a_modifier_within_another_one_goes_through_on_its_own() {
             inner.flags = Modifier::SKIP_MODIFIER_EVENT;
             assert!(b.apply_modifier(ids[0], &mut inner, false));
             assert_eq!(inner.real_delta, Fp::from(-5));
-            assert!(!b.on_field(ids[0]));
+            assert!(!b.alive_or_reborn(ids[0]));
         }
     });
     b.unit_mut(target).hp = Fp::from(5);
@@ -861,7 +861,7 @@ fn a_modifier_within_another_one_goes_through_on_its_own() {
     let whole = |value: i32| Fp::from(value).raw_value();
     assert_eq!(rows, [(whole(8), whole(-5)), (whole(2), 0)]);
     assert_eq!(outer.real_delta, Fp::from(0));
-    assert!(b.on_field(other));
+    assert!(b.alive_or_reborn(other));
 }
 
 /// 29EC340: a hit first gives its buffs, whatever they change, and reads its target after that. Loading let one
@@ -972,7 +972,7 @@ fn the_state_at_the_end_decides_and_the_first_consumer_stays() {
         let mut hit = eight(&b, None, target);
         hit.set_value(Fp::from(5000));
         b.apply_modifier(target, &mut hit, false);
-        assert_eq!(b.on_field(target), !revives);
+        assert_eq!(b.alive_or_reborn(target), !revives);
         let heard = if revives { vec![] } else { vec![first] };
         assert_eq!(*seen.lock().unwrap(), heard);
     }

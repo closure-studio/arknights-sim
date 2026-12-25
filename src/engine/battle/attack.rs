@@ -59,7 +59,7 @@ impl BattleController {
         }
         self.tick_entity(id, dt);
         // 2B68C7C.
-        if !self.valid_target(id) {
+        if !self.alive(id) {
             return;
         }
         self.toggle(id);
@@ -100,7 +100,7 @@ impl BattleController {
         }
         self.tick_entity(id, dt);
         // 2B8D5D8.
-        if self.valid_target(id) {
+        if self.alive(id) {
             if self.enemy(id).block_free() {
                 self.release(id);
             }
@@ -131,7 +131,7 @@ impl BattleController {
         self.tick_buffs(id, dt);
         // 2759FF0.
         self.finish_buffs(id);
-        if !self.valid_target(id) {
+        if !self.alive(id) {
             return;
         }
         let frame = self.fixed_frame_cnt();
@@ -252,7 +252,7 @@ impl BattleController {
             }
             Attack::Mark { selector, .. } => self.select(id, selector),
             Attack::Buffs { .. } => vec![id],
-            _ if self.valid_target(id) => vec![id],
+            _ if self.alive(id) => vec![id],
             _ => return false,
         };
         let targets = targets.into_iter();
@@ -285,11 +285,11 @@ impl BattleController {
         first: bool,
         by: Option<AbilityId>,
     ) -> bool {
-        let stays = self.on_field(id);
+        let stays = self.alive_or_reborn(id);
         let mut starts = |&child: &AbilityId| {
             // 3063E38-3F48 counts the children that are ready before it starts any, which makes no other
             // one ready or unready. None is attached to a unit that has left meanwhile.
-            let ready = || self.on_field(id) == stays && self.unit(id).ready(child);
+            let ready = || self.alive_or_reborn(id) == stays && self.unit(id).ready(child);
             let casts = matches!(kind, Grouping::Sequence { .. }) || ready();
             casts && self.cast_directly(id, child, first, Some(ability))
         };
@@ -362,7 +362,7 @@ impl BattleController {
         by: Option<AbilityId>,
         left: usize,
     ) -> bool {
-        let stays = self.on_field(id);
+        let stays = self.alive_or_reborn(id);
         let frame = self.fixed_frame_cnt();
         let a = &mut self.unit_mut(id).abilities[ability.0];
         a.first = first;
@@ -373,7 +373,7 @@ impl BattleController {
             left,
         });
         self.raise_ability(BuffEvent::AbilityStart, id, ability);
-        !stays || self.on_field(id)
+        !stays || self.alive_or_reborn(id)
     }
     /// The common end of CastToTarget 268D79C and CastDirectly 268DC1C, once the targets are known. The
     /// one that `by` names hears of its end. Returns whether the unit is still there.
@@ -541,7 +541,7 @@ impl BattleController {
         let mut targets = self.select(id, selector);
         // It takes the place of the last one (2694688-2694824).
         let kept = input.and_then(|input| input.lock(self));
-        let kept = kept.filter(|&kept| self.valid_target(kept));
+        let kept = kept.filter(|&kept| self.alive(kept));
         if let Some(kept) = kept.filter(|kept| !targets.contains(kept)) {
             targets.pop();
             targets.push(kept);
@@ -607,7 +607,7 @@ impl BattleController {
                     motion.and_then(|motion| motion.hit.clone())
                 }
             };
-            let Some(target) = aimed.lock(self).filter(|&t| self.valid_target(t)) else {
+            let Some(target) = aimed.lock(self).filter(|&t| self.alive(t)) else {
                 continue;
             };
             reached = true;

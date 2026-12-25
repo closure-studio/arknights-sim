@@ -225,14 +225,15 @@ impl BattleController {
                 .game()
                 .unwrap()
                 .deployed()
-                .find(|&id| self.character(id).tile == tile);
+                .find(|&id| self.character(id).tile == tile && self.alive(id));
             if let Some(id) = occupant {
                 self.withdraw(id);
             }
         }
         let i = req.index;
         match (req.command, self.running_game().player.cards[i].state) {
-            (Command::Withdraw, State::Using(id)) => {
+            // 26DD030.
+            (Command::Withdraw, State::Using(id)) if self.alive_or_dying(id) => {
                 self.withdraw(id);
                 true
             }

@@ -226,7 +226,7 @@ impl BattleController {
             self.record(Event::ProjReached { uid });
         }
         // Wherever it is (29EB4B4, 29EC6F4; 40-p51-a battle 4, seq 782992-783009).
-        let hit = target.filter(|&t| self.valid_target(t));
+        let hit = target.filter(|&t| self.alive(t));
         if let Some(t) = hit {
             // A source that is no object any more is null, whose UID is 0.
             let source = p.source.lock(self);

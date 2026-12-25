@@ -524,7 +524,7 @@ fn a_unit_can_owe_hp() {
             "{hp} {debt} {by}"
         );
         assert_eq!(log.take(), heard, "{hp} {debt} {by}");
-        assert_eq!(b.on_field(id), expected[0] > 0, "{hp} {debt} {by}");
+        assert_eq!(b.alive_or_reborn(id), expected[0] > 0, "{hp} {debt} {by}");
     }
     let (mut b, id, log) = owing(1, 99, one);
     let own = flagged("undead", Flag::Undeadable);
@@ -544,7 +544,7 @@ fn a_unit_can_owe_hp() {
             passive("consumes", BuffEvent::BeforeTrySetHpZero, vec![node]),
         );
         changed(&mut b, id, -13, 0);
-        assert_eq!(b.on_field(id), survives, "{ratio}");
+        assert_eq!(b.alive_or_reborn(id), survives, "{ratio}");
     }
 }
 

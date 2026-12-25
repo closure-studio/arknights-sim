@@ -132,7 +132,7 @@ impl ActionNode for SwitchMode {
         if let Some(mode) = mode.filter(|&mode| battle.unit(target).other_mode(mode).is_some()) {
             battle.change_mode(target, mode);
             // One that leaves has no state any more (2BCEEB4).
-            if self.restart && battle.on_field(target) {
+            if self.restart && battle.alive_or_reborn(target) {
                 battle.restart_state(target);
             }
         }

@@ -52,7 +52,7 @@ impl BattleController {
         let found = self.units().filter(|&(target, unit)| {
             rules.side.admits(source, unit.side)
                 && !targets.contains(&target)
-                && self.valid_target(target)
+                && self.alive(target)
                 && !invincible(target)
                 // 2B25728-50.
                 && !(unit.side == source && unit.has(Flag::AllyTargetFree))

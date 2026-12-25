@@ -27,7 +27,7 @@ impl BattleController {
     /// Enemy.KnockBack 2B80F48.
     pub(super) fn knock_back(&mut self, target: InstanceId, direction: Vec2, force: f32) {
         // 2B81054. No buff can give the flag UNBALANCE_IMMUNE yet, which 2B81064 asks for.
-        if !self.valid_target(target) {
+        if !self.alive(target) {
             return;
         }
         let now = self.fixed_play_time();

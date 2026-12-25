@@ -243,7 +243,7 @@ impl ActionNode for IfTarget {
         let moves = if battle.on_ground(id) { walks } else { flies };
         moves
             && !(self.free && battle.unit(id).has(Flag::Invincible))
-            && (!self.alive || battle.valid_target(id))
+            && (!self.alive || battle.alive(id))
             && self.enemy.is_none_or(|enemy| enemy == battle.is_enemy(id))
     }
 }

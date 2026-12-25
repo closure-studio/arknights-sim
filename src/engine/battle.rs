@@ -335,7 +335,7 @@ impl BattleController {
         // Unit.OnGameOver 2BCA348 of each that is alive, from _DoFinishGame 26D36F4.
         let units: Vec<_> = self.units().map(|(id, _)| id).collect();
         for id in units {
-            if self.valid_target(id) {
+            if self.alive(id) {
                 self.raise(BuffEvent::GameOver, id, Layer::default());
             }
         }
@@ -404,7 +404,7 @@ impl BattleController {
 
     fn require_on_field(&self, call: &str, id: InstanceId) {
         assert!(
-            self.on_field(id),
+            self.alive_or_reborn(id),
             "caller bug: {call}({id:?}) requires a deployed operator or a living enemy"
         );
     }

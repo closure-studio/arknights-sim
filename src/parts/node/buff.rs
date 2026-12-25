@@ -131,7 +131,7 @@ impl ActionNode for ClearAllBuffs {
         snapshot: &mut Snapshot,
     ) -> bool {
         let target = battle.action_target(snapshot, self.target);
-        let Some(target) = target.filter(|&id| battle.valid_target(id)) else {
+        let Some(target) = target.filter(|&id| battle.alive(id)) else {
             return false;
         };
         if self.kept.is_empty() {

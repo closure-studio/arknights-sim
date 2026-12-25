@@ -18,7 +18,7 @@ impl BattleController {
         content: &Content,
     ) {
         // The list of the attachments of a source that has left is empty (93-p56b battle 0, F1699).
-        let left = source.is_none_or(|id| !self.on_field(id));
+        let left = source.is_none_or(|id| !self.alive_or_reborn(id));
         for HitBuff { buff, attached } in content.buffs.iter() {
             if !(*attached && left) {
                 self.new_buff(target, source, buff);
@@ -129,7 +129,7 @@ impl BattleController {
 
     /// What it does before the write. Returns whether it comes to that.
     fn admit_modifier(&mut self, id: InstanceId, modifier: &mut Modifier, force: bool) -> bool {
-        if !self.valid_target(id) || modifier.is_cancelled() {
+        if !self.alive(id) || modifier.is_cancelled() {
             return false;
         }
         // Whoever takes its place meanwhile hears of nothing before the write (27AA068).
@@ -389,7 +389,7 @@ impl BattleController {
         killer: Option<InstanceId>,
         written: impl FnOnce(&mut Self, Fp),
     ) {
-        if !self.valid_target(id) {
+        if !self.alive(id) {
             return;
         }
         let (zero, one) = (Fp::from(0), Fp::from(1));
@@ -414,7 +414,7 @@ impl BattleController {
                 };
                 let raised = self.raise(BuffEvent::BeforeTrySetHpZero, id, given);
                 // A buff has finished it meanwhile.
-                if !self.on_field(id) {
+                if !self.alive_or_reborn(id) {
                     return;
                 }
                 consumer = raised.consumer;
@@ -459,7 +459,7 @@ impl BattleController {
             self.finish_by(id, Reason::Death, killer);
         }
         // 27BDB24.
-        if consumer.is_some() && self.on_field(id) {
+        if consumer.is_some() && self.alive_or_reborn(id) {
             let given = Layer {
                 main_buff: consumer,
                 ..Layer::default()
@@ -481,7 +481,7 @@ impl BattleController {
 
     /// SetSpInternal 27BDC7C without its switch: nothing for a unit that is not alive.
     fn set_sp(&mut self, id: InstanceId, sp: Fp) {
-        if self.valid_target(id) {
+        if self.alive(id) {
             self.unit_mut(id).sp.set(sp);
         }
     }

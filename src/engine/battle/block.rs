@@ -89,7 +89,7 @@ impl BattleController {
                     }
                     let distance = sq(sub(e.map_position(), origin));
                     let blockable = distance <= f32::from_bits(0x3eff_febd)
-                        && self.valid_target(enemy)
+                        && self.alive(enemy)
                         // Enemy.hasCombat 2B7BA98, of the current mode.
                         && e.unit.slots().combat.is_some()
                         && !e.block_free()

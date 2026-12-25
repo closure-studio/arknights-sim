@@ -25,7 +25,7 @@ impl BattleController {
 
     /// SetEsInternal 27B2E28. Whatever it writes, less than before too, is told if any is there.
     pub(super) fn set_es(&mut self, id: InstanceId, es: Fp) {
-        if !self.valid_target(id) {
+        if !self.alive(id) {
             return;
         }
         let unit = self.unit_mut(id);
@@ -73,7 +73,7 @@ impl BattleController {
     /// SetEpInternal 27BDFF4. The buffs only hear that nothing is to be left (27BE174), whether or not the unit
     /// recovers from a break.
     pub(super) fn set_ep(&mut self, id: InstanceId, element: Element, ep: Fp, force: bool) {
-        if !force && !self.valid_target(id) {
+        if !force && !self.alive(id) {
             return;
         }
         let zero = Fp::from(0);

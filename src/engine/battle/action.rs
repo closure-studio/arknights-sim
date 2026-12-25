@@ -171,7 +171,7 @@ impl BattleController {
         let (source, board) = (buffs.source(uid), buffs.board(uid).cloned());
         let own = ObjectPtr::new(self, owner);
         // 2749BEC: one that is not alive leaves the tile of the layer outside.
-        let tile = self.valid_target(owner).then(|| self.root_tile(owner));
+        let tile = self.alive(owner).then(|| self.root_tile(owner));
         let push = |top: &mut Layer| {
             top.buff = Some(buff);
             top.source = source;

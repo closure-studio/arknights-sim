@@ -292,7 +292,7 @@ fn a_unit_that_is_not_alive_takes_no_hp_from_its_maximum() {
     assert!(keys(&b, id).is_empty());
     assert_eq!(b.unit(id).max_hp(), Fp::from(100_000));
     assert_eq!(b.unit(id).hp, Fp::EN5);
-    assert!(!b.valid_target(id) && b.operators().count() == 1);
+    assert!(!b.alive(id) && b.operators().count() == 1);
 }
 
 #[test]
@@ -921,7 +921,7 @@ fn a_unit_at_the_tolerance_still_has_buffs_and_modes() {
     let (mut b, id) = hurt(&[], 10);
     let held = add(&mut b, id, buff("held", &[]));
     b.unit_mut(id).hp = Fp::EN5;
-    assert!(!b.valid_target(id));
+    assert!(!b.alive(id));
     add(&mut b, id, buff("more", &[(MaxHp, Addition, 100.)]));
     assert!(b.remove_buff(held) && b.remove_buff_by_key(id, "more"));
     assert!(b.switch_mode(id, 1).unwrap());
@@ -1063,7 +1063,7 @@ fn an_undeadable_enemy_keeps_its_place_until_the_flag_is_gone() {
     add(&mut b, id, lasting(1., flagged("keep", Flag::Undeadable)));
     let hit = |b: &mut BattleController| {
         struck(b, None, id, Fp::from(1_000_000), DamageType::Arts);
-        b.valid_target(id)
+        b.alive(id)
     };
     assert!(hit(&mut b) && !deadly(&b));
     run_for(&mut b, 30);
