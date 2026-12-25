@@ -91,7 +91,7 @@ struct ClearAllBuffs {
 
 pub(in crate::parts) fn clear_all_buffs(
     node: &mut Object<'_>,
-    site: &mut Site<'_, '_>,
+    _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
     // No buff here is durable.
     node.ignore(Unused::Native, &["_alsoRemoveDurableBuff"]);
@@ -100,12 +100,6 @@ pub(in crate::parts) fn clear_all_buffs(
     let mut keys = Vec::new();
     if !kept.value.is_null() {
         keys = every(kept.items()?.map(|key| key.string().map(str::to_owned)))?;
-    }
-    let own = site.to.key;
-    if site.event == BuffEvent::BuffStart && !keys.iter().any(|key| key == own) {
-        kept.reject(Buffs(
-            "require ClearAllBuffs to retain the buff that runs it",
-        ));
     }
     Ok(Box::new(ClearAllBuffs {
         target: target?,
@@ -376,7 +370,6 @@ fn new_buff(
             comes => comes,
         },
         whose: site.to.whose.of(owner, site.event),
-        key: &data.key,
         grouped: unique.is_some(),
     };
     site.t.created.push(Created {

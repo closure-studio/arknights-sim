@@ -37,8 +37,6 @@ impl fmt::Display for Kind {
 pub enum Rule {
     Data(&'static str),
     Scope(&'static str),
-    /// Action nodes, events and the blackboards that they read.
-    Nodes(&'static str),
     /// How buffs start, stack, share a key and end.
     Buffs(&'static str),
     /// Attributes, flags and immunities.
@@ -65,7 +63,6 @@ impl Rule {
         match self {
             Self::Data(text)
             | Self::Scope(text)
-            | Self::Nodes(text)
             | Self::Buffs(text)
             | Self::Attributes(text)
             | Self::Targets(text)
@@ -128,11 +125,13 @@ pub enum Failure {
         path: String,
         class: String,
     },
-    /// Nothing in a battle brings this event.
+    /// Nothing in a battle brings this event yet. The `owner` that will is a task of
+    /// P5_BATTLE_FRAMEWORK.md or a game mode.
     Unwired {
         file: PathBuf,
         path: String,
         event: String,
+        owner: &'static str,
     },
     /// No reader reads this field.
     Unread {
@@ -201,9 +200,14 @@ impl fmt::Display for Failure {
                 at(f, file, path)?;
                 write!(f, "no part is registered for {class}")
             }
-            Self::Unwired { file, path, event } => {
+            Self::Unwired {
+                file,
+                path,
+                event,
+                owner,
+            } => {
                 at(f, file, path)?;
-                write!(f, "nothing brings the event {event}")
+                write!(f, "nothing brings the event {event} yet ({owner})")
             }
             Self::Unread { file, path } => {
                 at(f, file, path)?;
@@ -619,12 +623,13 @@ impl<'a> Field<'a> {
         })
     }
 
-    /// Refuses the actions for an event that nothing brings.
-    pub fn unwired(&self, event: &str) -> Reported {
+    /// Refuses the actions for an event that nothing brings before `owner` does.
+    pub fn unwired(&self, event: &str, owner: &'static str) -> Reported {
         self.log.report(Failure::Unwired {
             file: self.file.into(),
             path: self.path.clone(),
             event: event.into(),
+            owner,
         })
     }
 

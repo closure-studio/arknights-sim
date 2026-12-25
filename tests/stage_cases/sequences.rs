@@ -328,7 +328,6 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
         (lethal, "0._failNodes.2._ownerType", json!("TARGET")),
         (lethal, "0._failNodes.2._castDirectly", json!(false)),
         (lethal, "0._failNodes.2._useFirstActiveAbility", json!(true)),
-        (begin, "0._retainedBuffsWhenClear", json!([])),
         (begin, "1._switchOutFromSkillState", json!(true)),
         (begin, "1._interruptSkillSelf", json!(true)),
         (begin, "1._resetAbilityCooldown", json!(true)),
@@ -366,29 +365,13 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
         refused(&edit, &place);
     }
 
-    // A clear in a start that would end the buff itself, there and in a branch, and a buff that the start of
-    // one in a group brings.
-    let place = format!("{}.eventToActions.{}", begin.0, begin.1);
-    let clear = |templates: &mut Value| {
-        let clear = &mut templates[begin.0]["eventToActions"][begin.1][0];
-        clear["_retainedBuffsWhenClear"] = json!(["kazema_tr"]);
-    };
-    refused(&clear, &format!("{place}[0]._retainedBuffsWhenClear"));
-    let branch = |templates: &mut Value| {
-        clear(templates);
-        let mut choice = templates[lethal.0]["eventToActions"][lethal.1][0].clone();
-        let node = &mut templates[begin.0]["eventToActions"][begin.1][0];
-        choice["_succeedNodes"] = json!([]);
-        choice["_failNodes"] = json!([node.clone()]);
-        *node = choice;
-    };
-    let field = "[0]._failNodes[0]._retainedBuffsWhenClear";
-    refused(&branch, &format!("{place}{field}"));
+    // A buff that the start of one in a group brings.
     let brings = |templates: &mut Value| {
         let create = &templates[lethal.0]["eventToActions"][lethal.1][0]["_failNodes"][1];
         let create = create.clone();
         templates[begin.0]["eventToActions"][begin.1][3] = create;
     };
+    let place = format!("{}.eventToActions.{}", begin.0, begin.1);
     refused(&brings, &format!("{place}[3].$type"));
 
     // An event that no template knows, and a priority that none has.

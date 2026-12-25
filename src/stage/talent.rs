@@ -15,7 +15,7 @@ use crate::entity::{
 };
 use crate::parts::buff::{DURATION, LIFETIME, modifiers, number};
 use crate::parts::node::{Castable, Comes, Created, MODE, Own, Subject, Templates, User, Whose};
-use crate::read::Rule::{self, Data, Nodes, Skills};
+use crate::read::Rule::{self, Abilities, Buffs, Data, Skills};
 use crate::read::{Faults, Log, Reported, Result, every};
 use std::path::Path;
 use std::sync::Arc;
@@ -262,15 +262,14 @@ impl Talents {
             let to = Subject {
                 comes: Comes::Given,
                 whose: Whose::Enemies,
-                key: &buff.key,
                 grouped: group.is_some(),
             };
             *lists = templates.read(&[template], to, origin.board, origin.user())?;
             origin.created(templates, Holder::Enemies, &mut self.grants);
             Ok(())
         }));
-        let mut own = |buff: &Buff, template, board: Blackboard| {
-            let to = subject(Comes::Given, &buff.key, true);
+        let mut own = |template, board: Blackboard| {
+            let to = subject(Comes::Given, true);
             let lists = templates.read(&[template], to, &board, origin.user())?;
             origin.created(templates, Holder::Own, &mut self.grants);
             Ok((board.into(), lists))
@@ -284,10 +283,10 @@ impl Talents {
                 }
                 None => EMPTY,
             };
-            self.cast = own(&cast.buff, template, board)?;
+            self.cast = own(template, board)?;
         }
-        if let Some(after) = after {
-            self.after = own(after, EMPTY, origin.board.clone())?;
+        if after.is_some() {
+            self.after = own(EMPTY, origin.board.clone())?;
         }
         hits.map(|_| ())
     }
@@ -329,7 +328,7 @@ impl Talents {
             && aura.is_none_or(|aura| aura.tags.is_some())
         {
             let rule = "require none, or talent_override_rangeid_flag for its mode";
-            origin.reject("rangeId", Nodes(rule));
+            origin.reject("rangeId", Skills(rule));
         }
         if let Some(active) = &prefab.active {
             return self.castable(origin, prefabs, active, attacks, templates);
@@ -398,7 +397,7 @@ impl Talents {
         }
         // The BlockedToggleChecker takes it for one of its bounds (309C5C4).
         if !own.blocking.is_empty() && origin.board.has("cnt") {
-            origin.reject("blackboard[cnt]", Nodes("require no such entry"));
+            origin.reject("blackboard[cnt]", Abilities("require no such entry"));
         }
         let mut read = |prefabs: &[PassivePrefab], comes| {
             let to = (Holder::Own, comes);
@@ -513,8 +512,9 @@ fn passives(
     every(prefabs.iter().map(|p| {
         let board = if p.addressed {
             let mut addressed = board.talent(&p.buff.key);
-            // Only the lifetime falls back to the whole board (273FC58-273FE7C).
-            if let (None, Some(value)) = (addressed.number(DURATION), board.number(DURATION)) {
+            addressed.assign(&p.board);
+            // Only the lifetime falls back to the whole board (273FC54-273FE7C).
+            if let (false, Some(value)) = (addressed.has(DURATION), board.number(DURATION)) {
                 addressed.put(DURATION, BlackboardValue::Number(value));
             }
             addressed
@@ -534,12 +534,11 @@ fn passives(
     }))
 }
 
-/// The buff with this `key`, which is the first that its template is read for.
-fn subject(comes: Comes, key: &str, grouped: bool) -> Subject<'_> {
+/// A buff on the operator that is being read.
+fn subject(comes: Comes, grouped: bool) -> Subject {
     Subject {
         comes,
         whose: Whose::Same,
-        key,
         grouped,
     }
 }
@@ -554,7 +553,7 @@ fn passive(
 ) -> Result<Passive> {
     let key = &prefab.buff.key;
     let buff = origin.judge(|f| {
-        let rule = Nodes("require no such entry");
+        let rule = Buffs("require no such entry");
         let field = format!("blackboard[{REMAINING_TIME}]");
         f.check(board.number(REMAINING_TIME).is_none(), &field, rule);
         let lifetime = match prefab.lifetime {
@@ -584,7 +583,7 @@ fn passive(
         let sum = |sum, value: Fp| sum + value.max(-value);
         Ok(every(values)?.into_iter().fold(Fp::from(0), sum))
     });
-    let to = subject(comes, key, prefab.grouped);
+    let to = subject(comes, prefab.grouped);
     let lists = templates.read(&[&prefab.template], to, board, origin.user())?;
     let (buff, sum) = (buff?, sum?);
     let mut group = buff.group();

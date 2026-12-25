@@ -73,10 +73,9 @@ impl Whose {
 
 /// The buff whose template is read.
 #[derive(Clone, Copy)]
-pub(crate) struct Subject<'a> {
+pub(crate) struct Subject {
     pub comes: Comes,
     pub whose: Whose,
-    pub key: &'a str,
     /// Whether it shares its key with others.
     pub grouped: bool,
 }
@@ -91,7 +90,7 @@ pub(crate) struct Created {
 /// Where the nodes that are being read are, and what they can refer to.
 pub(super) struct Site<'a, 't> {
     event: BuffEvent,
-    to: Subject<'a>,
+    to: Subject,
     board: &'a Blackboard,
     user: User<'a>,
     /// Its template, behind those that create it.
@@ -231,7 +230,7 @@ impl<'a> Templates<'a> {
     pub fn read(
         &mut self,
         names: &[&str],
-        to: Subject<'_>,
+        to: Subject,
         board: &Blackboard,
         user: User<'_>,
     ) -> Result<Lists> {
@@ -257,12 +256,14 @@ impl<'a> Templates<'a> {
         let events = template.get("eventToActions");
         template.close();
         let lists = every(events?.members()?.map(|(name, nodes)| {
-            let row = BuffEvent::named(name);
-            let wired = row.filter(|row| {
-                let starts = to.comes == Comes::Own && row.event == BuffEvent::BuffStart;
-                row.missing.is_none() && !starts
-            });
-            let event = wired.ok_or_else(|| nodes.unwired(name))?.event;
+            let rule = Data("require an event of a buff");
+            let row = BuffEvent::named(name).ok_or_else(|| nodes.reject(rule))?;
+            // The start of a buff that comes before its unit is born waits for the first update.
+            let waits = to.comes == Comes::Own && row.event == BuffEvent::BuffStart;
+            if let Some(owner) = row.missing.or(waits.then_some("T4")) {
+                return Err(nodes.unwired(name, owner));
+            }
+            let event = row.event;
             let mut site = Site {
                 event,
                 to,

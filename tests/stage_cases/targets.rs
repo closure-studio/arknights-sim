@@ -302,11 +302,11 @@ fn a_strike_that_no_battle_executes_is_refused_by_its_field() {
         let field = format!("{id} level 1 prefab {id} {field}");
         refused(&MIRROR, &prefabs, &member(METEOR, 1, skill, 1), &field);
     }
-    let entry = json!([{"key": "times", "value": 2}]);
+    let entry = json!([{"key": "max_target", "value": 2}]);
     for (pointer, value, field) in [
         ("/skillType", json!(2), "skillType Auto"),
         ("/duration", json!(0.), "duration"),
-        ("/blackboard", entry, "blackboard[times]"),
+        ("/blackboard", entry, "blackboard[max_target]"),
     ] {
         let id = "skchr_shotst_2";
         let (_root, data) = row_of(id, |l| *l.pointer_mut(pointer).unwrap() = value.clone());
@@ -414,15 +414,12 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
         let field = format!("{skill} level 1 prefab {skill} {class}._activeBuffs[0].{path}");
         refused(&MIRROR, &prefabs, &member(character, 1, slot, 1), &field);
     }
-    for (key, value) in [("force", 1.5), ("buff_remaining_time", 1.)] {
-        let (_root, data) = row_of(S2, |level| {
-            let board = level["blackboard"].as_array_mut().unwrap();
-            board.retain(|entry| entry["key"] != key);
-            board.push(json!({ "key": key, "value": value }));
-        });
-        let field = format!("{S2} level 1 blackboard[{key}]");
-        refused(&data, &PREFABS, &member(CROISSANT, 1, 1, 1), &field);
-    }
+    let (_root, data) = row_of(S2, |level| {
+        let board = level["blackboard"].as_array_mut().unwrap();
+        board.push(json!({ "key": "buff_remaining_time", "value": 1 }));
+    });
+    let field = format!("{S2} level 1 blackboard[buff_remaining_time]");
+    refused(&data, &PREFABS, &member(CROISSANT, 1, 1, 1), &field);
 }
 
 /// The end of a push updates the group with its key (2741AD8), so that no buff that lasts may have it.

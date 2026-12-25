@@ -9,7 +9,7 @@ use super::*;
 use crate::engine::{Blackboard, BlackboardValue};
 use crate::entity::{Attribute, Flag};
 use crate::parts::buff::DURATION;
-use crate::read::Rule::{Attributes, Buffs, Nodes, Skills, Targets};
+use crate::read::Rule::{Attributes, Buffs, Skills, Targets};
 
 const TALENT: &str = "Torappu.Battle.Talent";
 pub(super) const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
@@ -521,10 +521,6 @@ impl PassivePrefab {
         };
         let alone = flag("disableOverride");
         let addressed = flag("stripBlackboardParamsWithBuffKey");
-        if let (Ok(true), Ok(board)) = (addressed, &board) {
-            let rule = Nodes("require none with stripBlackboardParamsWithBuffKey");
-            f.check(board.entries().is_empty(), "blackboard", rule);
-        }
         let named = d.value("overrideKey").and_then(Value::as_str);
         let named = named.ok_or_else(|| f.reject("overrideKey", Data("require a string")));
         let named = named.map(|named| (!named.is_empty()).then(|| named.to_owned()));

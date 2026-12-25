@@ -2,13 +2,13 @@
 use super::ability_tests::{MAIN_01_01, captured_battle};
 use super::buff_tests::{buff, struck, stunning};
 use super::lifecycle::Reason;
-use super::node_tests::{Act, clear_all, cost, create, damage_scale, evade, give, new};
+use super::node_tests::{Act, clear_all, cost, create, damage_scale, evade, give, new, with};
 use super::talent_tests::{neighbours, passive, uids};
 use super::*;
 use crate::engine::action::{ALL, ActionList, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::Snapshot;
 use crate::engine::{InstanceId, Listener, ObjectPtr, UnitEvent};
-use crate::entity::{DamageType, Passive};
+use crate::entity::{Attribute, DamageType, Operation, Passive};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// What `act` changes the cost by, one change after another. Only nodes do that here.
@@ -108,6 +108,39 @@ fn a_walk_within_an_event_goes_over_the_buffs_of_the_event() {
     // Outside an event the same clear ends it.
     b.new_buff(croissant, None, pays("new", &[(event, 5)]));
     assert_eq!(costs(&mut b, |b| b.clear_but(croissant, &[])), [5]);
+}
+
+/// 275AB90 spares only the keys that it is given, so a buff can end itself in its own start. The rest of
+/// its list still runs, and it never acts (274D730).
+#[test]
+fn a_buff_that_clears_itself_in_its_start_is_gone_after_it() {
+    let (mut b, croissant, _) = neighbours();
+    let old = uids(&b, croissant);
+    let lists = [
+        (
+            BuffEvent::BuffStart,
+            vec![cost(1), clear_all(&["old"]), cost(2)],
+        ),
+        (BuffEvent::BuffFinish, vec![cost(3)]),
+    ];
+    let atk = b.unit(croissant).atk();
+    let kept = b.new_buff(
+        croissant,
+        None,
+        pays("old", &[(BuffEvent::OtherBuffStart, 9)]),
+    );
+    let from = b.trace().unwrap().len();
+    let doubles = buff("clears", &[(Attribute::Atk, Operation::Multiplier, 1.)]);
+    let given = costs(&mut b, |b| {
+        b.new_buff(croissant, None, with(doubles, &lists));
+    });
+    assert_eq!(given, [1, 3, 2]);
+    assert_eq!(uids(&b, croissant), [kept]);
+    assert!(!old.is_empty());
+    assert_eq!(b.unit(croissant).atk(), atk);
+    let mut rows = b.trace().unwrap()[from..].iter();
+    let clears = |row: &Record| matches!(&row.event, Event::BuffOn { key, .. } if key == "clears");
+    assert!(!rows.any(clears));
 }
 
 /// 275AB44 and 26D9620: a buff that has had its finish is an object until the next frame.

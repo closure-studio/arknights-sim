@@ -490,7 +490,6 @@ pub(super) fn read(lists: &[(BuffEvent, Vec<Act>)]) -> (Arc<Blackboard>, Lists) 
     let to = Subject {
         comes: Comes::Given,
         whose: Whose::Same,
-        key: "test",
         grouped: false,
     };
     let user = User {

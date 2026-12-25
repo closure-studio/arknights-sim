@@ -4,7 +4,7 @@ use super::skill::{ACTIVE, AFTER, EFFECTS, HitPrefab, active, hit_buffs, no_pref
 use super::talent::{ABILITY, basic, buffs};
 use super::*;
 use crate::entity::Rules;
-use crate::read::Rule::{Nodes, Skills};
+use crate::read::Rule::{Abilities, Skills};
 
 const ACTION: &str = "Torappu.Battle.Abilities.AnimatedActionToOwnerAbility";
 const SEQUENCE: &str = "Torappu.Battle.Abilities.AbilitySequenceGroup";
@@ -292,7 +292,7 @@ fn animated(f: &Faults<'_>, d: &Slot<'_, '_>, own: &[(&'static str, i32)]) {
     let actions = d.get("_actions").ok();
     let actions = actions.as_ref().and_then(|s| s.value("SerializedState"));
     let none = actions.is_some_and(|s| *s == "null" || *s == "[]");
-    let rule = Nodes("require no action");
+    let rule = Abilities("require no action");
     f.check(none, "_actions.SerializedState", rule);
 }
 

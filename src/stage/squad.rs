@@ -15,9 +15,7 @@ use crate::entity::{
 };
 use crate::parts::node::Templates;
 use crate::parts::target::tiles;
-use crate::read::Rule::{
-    self, Abilities, Attributes as Attribute, Cards, Data, Levels, Nodes, Skills,
-};
+use crate::read::Rule::{self, Abilities, Attributes as Attribute, Cards, Data, Levels, Skills};
 use crate::read::{Field, LoadError, Log, Reported, Result, every};
 use crate::sort::legacy_sort;
 use serde_json::Value;
@@ -208,7 +206,7 @@ fn attack_scale(
             scale = scale.and(match p.value {
                 _ if !known => {
                     let rule = "require only atk_scale, for an attack that no other mode has";
-                    fail(Nodes(rule))
+                    fail(Abilities(rule))
                 }
                 BlackboardValue::Number(n) if (0. ..2147483648.).contains(&n) => {
                     Ok(Fp::from_float(n))

@@ -316,26 +316,41 @@ fn a_prefab_that_no_battle_executes_is_refused_by_its_field() {
     }
 }
 
+/// The times of MultiRangedAttack (302FDB4), the scale of the other ability and a cooldown that only
+/// LOAD_FROM_BLACKBOARD takes (306B260-84).
+#[test]
+fn an_entry_that_neither_the_attack_nor_a_node_reads_changes_nothing() {
+    for (character, id) in [(STEWARD, SHOT), (HUNG, MEND)] {
+        let m = member(character, 0, 0, 1);
+        let plain = assemble(&MIRROR, &PREFABS, &m).skill;
+        assert!(plain.is_some());
+        let scale = if id == SHOT {
+            "heal_scale"
+        } else {
+            "atk_scale"
+        };
+        for key in ["times", "duration", scale] {
+            let (_root, data) = row_of(id, |level| {
+                let board = level["blackboard"].as_array_mut().unwrap();
+                board.push(json!({ "key": key, "value": 2 }));
+            });
+            assert_eq!(load(&data, &PREFABS, &m).err(), None, "{key}");
+            assert_eq!(assemble(&data, &PREFABS, &m).skill, plain, "{key}");
+        }
+    }
+}
+
 #[test]
 fn a_replacement_row_or_prefab_that_no_battle_executes_is_refused_by_its_field() {
     let entry = |key: &str, value: Value| json!([{"key": key, "value": value}]);
     let row_cases = [
         (STEWARD, SHOT, "/skillType", json!(1), "skillType Manual"),
-        (STEWARD, SHOT, "/duration", json!(1.), "duration"),
         (
             STEWARD,
             SHOT,
             "/blackboard",
-            entry("times", json!(2)),
-            "blackboard[times]",
-        ),
-        // The scale of the other ability.
-        (
-            HUNG,
-            MEND,
-            "/blackboard",
-            entry("atk_scale", json!(2)),
-            "blackboard[atk_scale]",
+            entry("max_target", json!(2)),
+            "blackboard[max_target]",
         ),
         (
             HUNG,

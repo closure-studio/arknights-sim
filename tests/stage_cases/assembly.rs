@@ -305,7 +305,7 @@ fn the_skill_prefab_decides_which_modes_receive_its_attack_entries() {
         let error = load(data, &spot(0, 1, 1)).err().unwrap();
         let mode = format!("{SPOT}._modes[1]._attack[max_target] from {SKILL} level 1");
         assert!(
-            error.contains("squad[1].skill mode 1:") && error.contains(&mode),
+            error.contains("ON_BUFF_START[0]._modeIndex mode 1:") && error.contains(&mode),
             "{error}"
         );
     });

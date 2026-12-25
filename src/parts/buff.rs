@@ -1,7 +1,7 @@
 //! What the data of a buff makes of the board of its source.
 use crate::engine::{Blackboard, Fp};
 use crate::entity::{Attribute, Modifier, Operation};
-use crate::read::Rule::{Data, Nodes};
+use crate::read::Rule::Data;
 use crate::read::{Faults, Result, every};
 
 /// AttributeType: the blackboard key of a modifier is the name of its enum member, in any case
@@ -74,19 +74,4 @@ pub(crate) fn modifiers(
         }
         Ok(change.modifier(board))
     }))
-}
-
-/// The entry that the action Knockback reads (327A4BC).
-pub(crate) const FORCE: &str = "force";
-
-/// The level of a push: none without an entry.
-pub(crate) fn force(f: &Faults<'_>, board: &Blackboard) -> Result<i32> {
-    let level = number(f, board, FORCE, 0.)?;
-    let force = level.as_float() as i32;
-    if Fp::from(force) == level {
-        Ok(force)
-    } else {
-        let field = format!("blackboard[{FORCE}]");
-        Err(f.reject(&field, Nodes("require a whole number")))
-    }
 }

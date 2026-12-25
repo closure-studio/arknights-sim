@@ -80,8 +80,16 @@ fn a_failure_names_its_kind_its_place_and_its_user() {
             TEMPLATES,
             "/gyuki_e_muso[heal]/eventToActions/ON_NO_EVENT".into(),
             json!([]),
+            BadData,
+            format!("{heal}.ON_NO_EVENT: require an event of a buff"),
+        ),
+        // The report names who will bring it.
+        (
+            TEMPLATES,
+            "/gyuki_e_muso[heal]/eventToActions/ON_BUFF_TRIGGER".into(),
+            json!([]),
             MissingPart,
-            format!("{heal}.ON_NO_EVENT: nothing brings the event ON_NO_EVENT"),
+            format!("{heal}.ON_BUFF_TRIGGER: nothing brings the event ON_BUFF_TRIGGER yet (T4)"),
         ),
         (
             TEMPLATES,
