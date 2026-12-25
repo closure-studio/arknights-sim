@@ -217,7 +217,7 @@ fn every_way_to_choose_takes_its_own_number_of_draws() {
     assert_eq!(draws(|rng| rng.uniform(&[7, 8]).copied()), (Some(8), 1));
 
     let weighted = |weights: &[f32]| draws(|rng| rng.uniform_with_weight(weights));
-    assert_eq!(weighted(&[]), (None, 0));
+    assert_eq!(weighted(&[]), (None, 1));
     assert_eq!(weighted(&[3.]), (Some(0), 1));
     // 0.92 of the whole weight.
     assert_eq!(weighted(&[93., 7.]), (Some(0), 1));

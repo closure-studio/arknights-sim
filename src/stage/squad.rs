@@ -90,8 +90,9 @@ pub(crate) struct Operator {
     pub skill: Option<Skill>,
     /// What its talents do from each deployment on, in this order.
     pub talents: Vec<ActiveTalent>,
-    /// What its common abilities and then its trait put on it, once it is on the field.
-    pub passives: Vec<Passive>,
+    /// What its common abilities put on it, once it is on the field, and then what its trait does.
+    pub commons: Vec<Passive>,
+    pub own_trait: Vec<Passive>,
     /// What its trait puts on it while it blocks anyone.
     pub blocking: Vec<Passive>,
     /// What share of the price it paid a withdrawal gives back.
@@ -416,7 +417,8 @@ impl Loader<'_> {
             born: Fp::from(1),
             skill,
             talents: talents.active,
-            passives: talents.passives,
+            commons: talents.commons,
+            own_trait: talents.own_trait,
             blocking: talents.blocking,
             refund: p.refund(&m.character),
             tags: row.tags,
@@ -613,6 +615,7 @@ impl Run {
         let squad = squad(log, data, prefabs, &input.squad, &file);
         let level = stage.as_ref().map_err(|&e| e);
         let enemies = level.and_then(|s| enemies(log, s, prefabs, !input.squad.is_empty()));
+        let mut timed = Ok(());
         let operations = input.operations.iter().map(|op| {
             let refuse = |field, rule| log.refuse(&file, field, Data(rule));
             let index = input.squad.iter().position(|m| m.card == op.card);
@@ -620,7 +623,7 @@ impl Run {
             let stamp = f32::from_bits(op.stamp);
             if !(0.0..2147483648.).contains(&stamp) {
                 let rule = "require nonnegative FP-representable f32 times";
-                refuse("operation.stamp", rule);
+                timed = Err(refuse("operation.stamp", rule));
             }
             let operator = index.and_then(|index| {
                 let (operators, _) = squad.as_ref().map_err(|&e| e)?;
@@ -646,6 +649,7 @@ impl Run {
         };
         let (squad, grants) = squad?;
         let mut operations = operations.into_iter().collect::<Result<Vec<_>>>()?;
+        timed?;
         // ReplayController..ctor 270B604, by the time alone (27D723C).
         legacy_sort(&mut operations, |a, b| {
             let order = a.stamp.partial_cmp(&b.stamp);

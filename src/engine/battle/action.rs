@@ -7,8 +7,8 @@ use crate::engine::{BuffEvent, BuffId, InstanceId, ObjectPtr};
 
 /// What an event leaves for whoever has raised it.
 pub(in crate::engine) struct Raised {
-    pub modifier: Option<Modification>,
-    pub atk_info: Option<AttackInfo>,
+    pub modifier: Modification,
+    pub atk_info: AttackInfo,
     /// The first buff of the walk at whose turn the attempt to leave no HP is cancelled (276BB90-A0).
     pub consumer: Option<BuffId>,
 }
@@ -56,7 +56,7 @@ impl BattleController {
                     }
                 }
                 let modifier = &raised.modifier;
-                if matches!(modifier, Some(Modification::ZeroHp(attempt)) if attempt.cancelled) {
+                if matches!(modifier, Modification::ZeroHp(attempt) if attempt.is_cancelled()) {
                     raised.consumer.get_or_insert(buff);
                 }
             };
@@ -112,16 +112,21 @@ impl BattleController {
         if !events.iter().any(|&event| unit.buffs.hears(event)) {
             return;
         }
+        // Each is asked once whether it acts (27680D0), and `new` before every event (27680DC, 27680F4). No
+        // other walk brings two events but OnOwnerFinish 27451A8, which asks nothing.
         let visit = |battle: &mut Self, other| {
+            if other == uid || !battle.unit(owner).buffs.acts(other) {
+                return;
+            }
+            let other = BuffId {
+                target: owner,
+                uid: other,
+            };
             for &event in events {
-                let buffs = &battle.unit(owner).buffs;
-                if other != uid && buffs.acts(other) && !buffs.is_finished(uid) {
-                    let other = BuffId {
-                        target: owner,
-                        uid: other,
-                    };
-                    battle.run_buff(event, other);
+                if battle.unit(owner).buffs.is_finished(uid) {
+                    return;
                 }
+                battle.run_buff(event, other);
             }
         };
         let push = |top: &mut Layer| top.main_buff = Some(new);

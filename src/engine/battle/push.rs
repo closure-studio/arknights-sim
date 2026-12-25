@@ -8,8 +8,8 @@ pub(crate) const FORCES: [f32; 7] = [0., 100., 200., 400., 450., 530., 580.];
 pub(crate) const ZERO_INDEX: i32 = 3;
 
 impl BattleController {
-    /// Nodes.Knockback 327A3D8 without `_useSourceDirection`: `source` pushes `target` straight away
-    /// from itself, wherever it looks. `force` is the level that the buff gives, and a mass level three
+    /// Nodes.Knockback 327A3D8 without `_useSourceDirection`: `source` pushes the enemy `target` straight
+    /// away from itself, wherever it looks. `force` is the level that the buff gives, and a mass level three
     /// above the sum moves nothing. Returns what the node does: whether there is any force (327A750).
     pub(crate) fn push(&mut self, source: InstanceId, target: InstanceId, force: i32) -> bool {
         // BattleFormula.CalculatePushForce 2735E20.
@@ -18,9 +18,9 @@ impl BattleController {
         if force <= EPS {
             return false;
         }
-        let from = self.character(source).tile.center();
-        let to = self.enemy(target).map_position();
-        self.knock_back(target, nds((to.0 - from.0, to.1 - from.1)), force);
+        // 327A5E4-F8, of any unit.
+        let [from, to] = [source, target].map(|id| self.root_position(id));
+        self.knock_back(target, nds((to[0] - from[0], to[1] - from[1])), force);
         true
     }
 

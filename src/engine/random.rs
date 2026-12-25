@@ -148,9 +148,9 @@ impl LegacyRandom {
     }
 
     /// RandomExtensions.UniformWithWeight (RVA 0x68E6788): the index of one of the `weights`. A single
-    /// candidate draws too, and what rounding leaves over goes to the last.
+    /// candidate draws too, and so does an empty list, which has none to give (68E6878, 68E693C). What
+    /// rounding leaves over goes to the last.
     pub fn uniform_with_weight(&mut self, weights: &[f32]) -> Option<usize> {
-        let last = weights.len().checked_sub(1)?;
         let total = weights.iter().fold(0., |sum, weight| sum + weight);
         let mut rest = self.range_float(0., total);
         for (index, &weight) in weights.iter().enumerate() {
@@ -159,7 +159,7 @@ impl LegacyRandom {
             }
             rest -= weight;
         }
-        Some(last)
+        weights.len().checked_sub(1)
     }
 
     /// RandomExtensions.Shuffle (RVA 0x68E4118): settles the first `count` places, one draw each but

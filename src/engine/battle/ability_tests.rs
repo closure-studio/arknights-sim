@@ -309,7 +309,7 @@ fn only_the_abilities_of_the_current_mode_count_down() {
     let ability = &battle.unit(id).abilities[0];
     let frame = battle.fixed_frame_cnt();
     assert_eq!(
-        ability.cast.map(|c| (c.frame, c.first)),
+        ability.cast.map(|c| (c.frame, ability.first)),
         Some((frame, false))
     );
     let period = ability.cooldown.period;

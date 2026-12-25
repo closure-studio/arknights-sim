@@ -556,9 +556,9 @@ impl PassivePrefab {
 fn own_board(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Blackboard> {
     let rule = Data("require a list of numbers and strings");
     let broken = || f.reject("blackboard", rule);
-    let mut board = Blackboard::default();
     let entries = d.get("blackboard").map_err(|_| broken())?;
-    for entry in entries.elements().map_err(|_| broken())? {
+    let entries = entries.elements().map_err(|_| broken())?;
+    let entries = entries.into_iter().map(|entry| {
         let text = |name| {
             let text = entry.value(name).and_then(Value::as_str);
             text.ok_or_else(broken)
@@ -570,10 +570,10 @@ fn own_board(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Blackboard> {
             string if number == 0. => BlackboardValue::String(string.into()),
             _ => return Err(broken()),
         };
-        if key.is_empty() || !key.is_ascii() || board.has(key) {
-            return Err(f.reject("blackboard", Data("require distinct ASCII keys")));
+        if key.is_empty() || !key.is_ascii() {
+            return Err(f.reject("blackboard", Data("require ASCII keys")));
         }
-        board.put(key, value);
-    }
-    Ok(board)
+        Ok((key.to_owned(), value))
+    });
+    entries.collect()
 }

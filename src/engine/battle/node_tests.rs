@@ -697,7 +697,7 @@ fn on_hit(
     edit(&mut hit);
     let mut snapshot = Snapshot {
         target: Some(rangers),
-        modifier: Some(Modification::Hp(hit)),
+        modifier: Modification::Hp(hit),
         ..b.snapshot()
     };
     let from = b.trace().unwrap().len();
@@ -715,7 +715,7 @@ fn on_hit(
 fn a_branch_shares_the_snapshot_and_its_condition_always_runs() {
     let change = |acts: &[Act]| {
         let (_, snapshot, _) = on_hit(acts, 2, |_| {});
-        let Some(Modification::Hp(hit)) = snapshot.modifier else {
+        let Modification::Hp(hit) = snapshot.modifier else {
             panic!("the hit is still there");
         };
         hit.change
@@ -814,7 +814,7 @@ impl ActionNode for Forgets {
         source: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        snapshot.modifier = None;
+        snapshot.modifier = Modification::Empty;
         battle.run_actions(&self.0, board, source, snapshot)
     }
 }
@@ -912,4 +912,68 @@ fn a_new_buff_can_end_itself_within_an_event() {
     assert_eq!(b.unit(rangers).atk(), atk);
     assert!(!b.remove_buff_by_key(rangers, "OWN"));
     assert!(b.remove_buff_by_key(rangers, "own"));
+}
+
+/// 2781F7C and 2782024: a snapshot always has a modifier and an attack. Outside their events both are zero, and a
+/// node works on them as on any other: only what filters or cancels fails.
+#[test]
+fn a_modifier_and_an_attack_without_an_event_are_zero() {
+    let (battle, _, rangers) = neighbours();
+    let any = || damage_scale(0.5).but("_filterDamageType", false.into());
+    let on_cost = |act: Act| {
+        let nodes = vec![act, cost(1)];
+        let mut b = battle.clone();
+        b.new_buff(rangers, None, passive("own", BuffEvent::OwnerBorn, nodes));
+        let raise = |b: &mut BattleController| {
+            b.raise(BuffEvent::OwnerBorn, rangers, Layer::default());
+        };
+        !costs(&mut b, raise).is_empty()
+    };
+    for (act, goes_on) in [
+        (atk_scale(2.), true),
+        (
+            atk_scale(2.).but("_cancelIfAtkScaleZero", true.into()),
+            false,
+        ),
+        (any(), true),
+        (any().but("_isOneMinus", true.into()), true),
+        // The DamageType NONE is in no mask (322C22C).
+        (damage_scale(0.5), false),
+        (evade("PHYSICAL_AND_MAGICAL", 1.), false),
+        (consume(), false),
+    ] {
+        assert_eq!(on_cost(act.clone()), goes_on, "{act:?}");
+    }
+    let mut snapshot = battle.snapshot();
+    let own = atk_scale(2.).but("_overwriteAtkScale", true.into());
+    assert!(run_as(
+        &mut battle.clone(),
+        &[own, any()],
+        BUFF,
+        &mut snapshot
+    ));
+    assert_eq!(snapshot.atk_info.atk_scale, Fp::from(2));
+    assert_eq!(snapshot.modifier.value(), Fp::from(0));
+}
+
+/// 322C598: an attempt to leave no HP is a modifier too, of the DamageType NONE (29D26FC). Consumed, it takes what
+/// is left of it (32799EC), and one of no value is cancelled for the buff that has made it so (276BB90).
+#[test]
+fn an_attempt_is_scaled_like_any_modifier() {
+    let (battle, _, rangers) = neighbours();
+    let left = |acts: Vec<Act>| {
+        let mut b = battle.clone();
+        b.unit_mut(rangers).hp = Fp::from(100);
+        let own = passive("own", BuffEvent::BeforeTrySetHpZero, acts);
+        b.new_buff(rangers, None, own);
+        struck(&mut b, None, rangers, Fp::from(4000), DamageType::Arts);
+        b.any_unit(rangers).map(|unit| unit.hp)
+    };
+    let scale = |by| damage_scale(by).but("_filterDamageType", false.into());
+    let whole = left(vec![consume()]).unwrap();
+    assert_eq!(whole, Fp::from(1));
+    let nothing = left(vec![scale(0.)]).unwrap();
+    assert_eq!(nothing, Fp::from(100));
+    let part = left(vec![scale(0.001), consume()]).unwrap();
+    assert!(part > Fp::from(90) && part < Fp::from(100), "{part:?}");
 }

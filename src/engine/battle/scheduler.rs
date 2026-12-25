@@ -1,6 +1,4 @@
 use super::{BattleController, Game, GameResult, PlayerSide, SchedulerCounts};
-use crate::engine::BuffEvent;
-use crate::engine::context::Layer;
 use crate::engine::{
     BattleEvent, Enemy, InstanceId, Listener, Routine, Step, UnitTweens, wait_for_fixed_seconds,
     wait_while_fixed,
@@ -327,8 +325,7 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
     let (x, y) = enemy.map_position();
     let prefab_key = battle.trace().map(|_| enemy.prefab_key().to_owned());
     battle.born_enemy(id, enemy);
-    battle.raise_born(id);
-    battle.raise(BuffEvent::OwnerPostBorn, id, Layer::default());
+    battle.raise_born(id, &[]);
     let scheduler = &mut battle.running_game().scheduler;
     scheduler.wave_enemies.push(id);
     scheduler.final_enemies.push(id);

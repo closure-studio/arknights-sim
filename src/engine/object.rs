@@ -25,7 +25,7 @@ pub enum PlayerSide {
 }
 
 /// ObjectPtr (RVA 0x7F99164) is null or captures one allocation valid only in the issuing controller and its clones.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ObjectPtr(Option<(InstanceId, NonZeroU32)>);
 
 impl ObjectPtr {

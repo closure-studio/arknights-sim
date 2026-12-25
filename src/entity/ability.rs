@@ -1,5 +1,5 @@
 use super::{BattleSide, Muzzle, Panel, Passive};
-use crate::engine::{CoroutineId, FIXED_DELTA_TIME_FP, Fp, FrameTicker, PeriodicTimer};
+use crate::engine::{CoroutineId, FIXED_DELTA_TIME_FP, Fp, FrameTicker, ObjectPtr, PeriodicTimer};
 use crate::math::round_int;
 use std::sync::Arc;
 
@@ -336,6 +336,14 @@ pub(crate) struct Ability {
     /// +70. Its period is that of `attack` at the same attack time.
     pub cooldown: PeriodicTimer,
     pub cast: Option<Cast>,
+    /// Native firstAttack of the last cast, which picks the [`Motion`].
+    pub first: bool,
+    /// m_castTargets: whom the last cast is on.
+    pub targets: Vec<ObjectPtr>,
+    /// What runs for it. An [`AbilityGroup`] has none, as its last child ends it: its own wait, of
+    /// 3600 s in a sequence (306A258), is longer than any of them. There is more than one if a cast
+    /// starts within the start of another (268DEE4-F14).
+    pub routines: Vec<CoroutineId>,
     /// Whether its `_OnReceiveEvent` waits in the unit's `onceEventsMap`. A cast registers it
     /// (306ED34) and the event or the end of the wait removes it (306ECD8), but nothing that stops
     /// the routine does (306EB94). The map is a set (9A2D5BC), so it waits once at most.
@@ -346,14 +354,10 @@ pub(crate) struct Ability {
     /// The buffs that the last spell of an ActiveBuffAbility has put on, by their UIDs (+1A8).
     pub given: Vec<u32>,
 }
-/// Exists from DoCast to CleanupForNextCast (268AEE8), like native m_isCasting +60.
+/// Exists from StartCastingInternal (268C370) to CleanupForNextCast (268AEE8), like native
+/// m_isCasting +60.
 #[derive(Clone, Copy)]
 pub(crate) struct Cast {
-    /// `None` for an [`AbilityGroup`], which its last child ends: its own wait, of 3600 s in a sequence
-    /// (306A258), is longer than any of them.
-    pub routine: Option<CoroutineId>,
-    /// Native firstAttack, which picks the [`Motion`].
-    pub first: bool,
     /// Native m_castStartFrameCnt +64.
     pub frame: u32,
     /// m_cachedDuration +140: a change of the attack time leaves the cast as it is (306B4C8).
@@ -400,6 +404,9 @@ impl Ability {
             at_event: data.at_event,
             cooldown: PeriodicTimer::new(period),
             cast: None,
+            first: false,
+            targets: Vec::new(),
+            routines: Vec::new(),
             listening: false,
             after: data.after,
             pending: false,

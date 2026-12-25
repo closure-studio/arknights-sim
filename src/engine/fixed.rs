@@ -6,7 +6,7 @@ const MAX_VALUE: i64 = i64::MAX - 1;
 const MIN_VALUE: i64 = -MAX_VALUE;
 
 /// Torappu.FP._serializedValue (offset 0x00), compared as signed Q32.32 (RVAs 0x99EEC70–0x99EECAC).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Fp {
     serialized_value: i64,
 }
