@@ -3,6 +3,7 @@ use super::ability_tests::{MAIN_01_01, SLIME, SPOT, captured_battle, load};
 use super::buff_tests::crowd;
 use super::flag_tests::gives;
 use super::modifier_tests::{Log as Told, does};
+use super::push_tests::hound;
 use super::side_tests::{advance_until, start, template};
 use crate::engine::{
     BattleController, BuffEvent, FIXED_DELTA_TIME_FP, Flag, InstanceId, Listener, UnitEvent,
@@ -223,6 +224,24 @@ fn an_operator_turns_to_die_after_it_has_let_go() {
     };
     assert_eq!(dies(false), ("true".to_owned(), false));
     assert_eq!(dies(true), ("true".to_owned(), true));
+}
+
+/// 2BC7820 and 2BC78BC-D4: a switch of the mode turns the graphic to where the unit was last told to look and
+/// then its body to where that did look, which differs for one that was stunned meanwhile.
+#[test]
+fn a_switch_of_the_mode_leaves_the_direction_of_the_body() {
+    let (mut b, id) = hound();
+    b.face_to(id, LEFT, true, false);
+    let stun = b.put(id, None, gives("held", &[Flag::Stunned]));
+    b.face_to(id, UP, true, false);
+    b.end_buff(id, stun);
+    let log = Told::default();
+    let own = log.clone();
+    does(&mut b, id, BuffEvent::DirectionChanged, move |b, _| {
+        own.say(b.unit(id).direction.to_string());
+    });
+    b.change_mode(id, 0);
+    assert_eq!(log.take(), "0 3");
 }
 
 /// N2, 27B0660: 67 still sees the old direction of the body and 66 the new one, and the same one tells nothing

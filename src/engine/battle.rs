@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use crate::entity::Kept;
 use crate::read::LoadError;
 use crate::stage::{Run, Stage};
 use crate::trace::{Event, Record};
@@ -142,9 +143,8 @@ pub struct Game {
     retry_failed_logs: bool,
     result: Option<GameResult>,
     map_random: LegacyRandom,
-    /// By enemy template, the HP that each pooled object has kept. The last one to come is the first to go
-    /// (49FD008, 49FC54C).
-    pooled: Vec<Vec<Fp>>,
+    /// By enemy template, the pooled objects. The last one to come is the first to go (49FD008, 49FC54C).
+    pooled: Vec<Vec<Kept>>,
     scheduler: scheduler::Scheduler,
     scheduler_host: CoroutineHost,
     // Recycle waits outlive the scheduler host stopped by finish_game.
@@ -279,7 +279,7 @@ impl BattleController {
         self.game = Some(Game {
             map_random,
             // Loading has recycled one of each without Entity.Init (_CreateEnemyItem 2A2DCA0).
-            pooled: vec![vec![Fp::from(0)]; stage.enemies.len()],
+            pooled: vec![vec![Kept::default()]; stage.enemies.len()],
             player: player::Player::new(&run),
             cost_lock: 0,
             retry_failed_logs,
@@ -303,9 +303,9 @@ impl BattleController {
         Some((self.game.as_ref()?.stage(), &mut self.object_manager))
     }
 
-    pub(crate) fn pool_enemy(&mut self, template: usize, hp: Fp) -> SchedulerCounts {
+    pub(crate) fn pool_enemy(&mut self, template: usize, kept: Kept) -> SchedulerCounts {
         let game = self.running_game();
-        game.pooled[template].push(hp);
+        game.pooled[template].push(kept);
         game.counts()
     }
 

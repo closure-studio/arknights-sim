@@ -7,7 +7,7 @@ use super::attributes::{
     Attribute, Attributes, Panel, attack_time, ep_period, hp_period, sp_period,
 };
 use super::buff::Buffs;
-use super::element::Elements;
+use super::element::{ELEMENTS, Elements};
 use super::flags::{Flag, Masks, SLEEPING, flags_in};
 use super::machine::StateMachine;
 use super::muzzle::{Graphic, Pose, Turn};
@@ -90,6 +90,19 @@ impl BattleSide {
     }
 }
 
+/// What the object of a unit keeps for the next time that it comes from its pool: neither Entity.OnReset
+/// 27BF880 nor Entity.Init writes these before a talent or the birth can read them. The unit itself has another
+/// ID then, as no plain reference to it lasts that long.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Kept {
+    pub hp: Fp,
+    pub es: Fp,
+    pub ep: [Fp; ELEMENTS.len()],
+    pub max_es_ratio: Fp,
+    pub face_to: Vec2,
+    pub direction: u8,
+}
+
 #[derive(Clone)]
 pub(crate) struct Unit {
     pub class: Arc<dyn UnitClass>,
@@ -160,6 +173,16 @@ pub(crate) struct Unit {
 }
 
 impl Unit {
+    pub fn kept(&self) -> Kept {
+        Kept {
+            hp: self.hp,
+            es: self.es,
+            ep: self.ep.left,
+            max_es_ratio: self.max_es_ratio,
+            face_to: self.face_to,
+            direction: self.direction,
+        }
+    }
     /// What it has of `attribute` now.
     pub fn get(&self, attribute: Attribute) -> Fp {
         self.attributes.get(attribute, &self.buffs)
@@ -371,6 +394,7 @@ impl Unit {
         player_side: PlayerSide,
         side: BattleSide,
         combat: Option<Combat>,
+        kept: Kept,
     ) -> Self {
         let (body, abilities, triggers, modes, mode, strike, commons, left) = match combat {
             Some(c) => (
@@ -401,13 +425,13 @@ impl Unit {
         Self {
             class,
             inited: false,
-            hp: Fp::from(0),
+            hp: kept.hp,
             recovery: PrecisePeriodicTimer::new(hp_period(get)),
-            es: Fp::from(0),
-            max_es_ratio: Fp::from(0),
+            es: kept.es,
+            max_es_ratio: kept.max_es_ratio,
             minus_hp: Fp::from(0),
             max_minus_hp_ratio: Fp::from(0),
-            ep: Elements::new(get(Attribute::MaxEp), ep_period(get)),
+            ep: Elements::new(kept.ep, ep_period(get)),
             sp: Sp::new(None, sp_period(get)),
             player_side,
             side,
@@ -433,8 +457,8 @@ impl Unit {
             left,
             back: false,
             unturned: true,
-            face_to: Default::default(),
-            direction: 0,
+            face_to: kept.face_to,
+            direction: kept.direction,
             fixed: false,
             disappeared: false,
             located: false,
@@ -778,7 +802,15 @@ mod tests {
             panel.set(attribute, Fp::from(value));
         }
         let class = Arc::new(crate::parts::unit::enemy::EnemyClass);
-        Unit::new(class, panel, PlayerSide::Default, BattleSide::Enemy, None)
+        let kept = Kept::default();
+        Unit::new(
+            class,
+            panel,
+            PlayerSide::Default,
+            BattleSide::Enemy,
+            None,
+            kept,
+        )
     }
     /// What an attack of `atk` comes to, times 42949672 for the types with a percentage.
     #[test]

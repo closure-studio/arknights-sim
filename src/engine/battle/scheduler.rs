@@ -306,11 +306,11 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
     let spec = &battle.running_game().run.enemies[template];
     let (class, combat) = (Arc::clone(&spec.class), spec.combat.clone());
     let (panel, side) = (spec.panel, spec.side);
-    let mut unit = battle.new_unit(id, class, panel, side, combat);
-    let game = battle.running_game();
     // SB11: the scheduler runs before the pool, so this frame's recycles are not available yet.
-    let pooled = game.pooled[template].pop();
-    unit.hp = pooled.unwrap_or(unit.hp);
+    let pooled = battle.running_game().pooled[template].pop();
+    let kept = pooled.unwrap_or_default();
+    let unit = battle.new_unit(id, class, panel, side, combat, kept);
+    let game = battle.running_game();
     let enemy = Enemy::spawn(
         &game.run,
         template,

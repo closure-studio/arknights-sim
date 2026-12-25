@@ -3,7 +3,7 @@ mod projectile;
 mod tables;
 
 use super::{BattleController, Enemy, Fp, UnitClass, UnitTweens};
-use crate::entity::{BattleSide, Character, Unit};
+use crate::entity::{BattleSide, Character, ELEMENTS, Kept, Unit};
 use crate::stage::map::TileMap;
 use crate::stage::{GridPosition, Stage};
 use crate::trace::Event;
@@ -134,7 +134,6 @@ impl BattleController {
     /// BObject.OnAllocate (RVA 0x273C1C8) and Reset (RVA 0x273BDD8).
     pub fn allocate(&mut self, player_side: PlayerSide, reuse: Option<InstanceId>) -> InstanceId {
         let manager = &mut self.object_manager;
-        // shortcut: the caller selects reuse; stage-created objects never reuse a slot, upgrade when a consumer of object identity across reuse appears.
         if let Some(id) = reuse {
             assert!(
                 manager.instances[id.0].instance_uid.is_none(),
@@ -163,9 +162,8 @@ impl BattleController {
         id
     }
 
-    /// BattleController.RegisterBObject (RVA 0x26D9EA0) → ObjectManager.Register (RVA 0x29D5F58) → PriorityQueue.Add (RVA 0x800DCF0).
+    /// BattleController.RegisterBObject (RVA 0x26D9EA0) → ObjectManager.Register (RVA 0x29D5F58) → PriorityQueue.Add (RVA 0x800DCF0). Only what loading makes comes before the state that this asks for, and that never gets into a battle ([`Self::preload_cards`]).
     pub fn register_b_object(&mut self, id: InstanceId) {
-        // shortcut: always forward registry changes, restore the state gate with battle loading.
         let uid = self.instance_uid(id);
         let objects = &self.object_manager.objects;
         let index = objects
@@ -196,9 +194,10 @@ impl BattleController {
         panel: super::Panel,
         side: BattleSide,
         combat: Option<crate::entity::Combat>,
+        kept: Kept,
     ) -> Unit {
         let player_side = self.object_manager.instances[id.0].player_side();
-        Unit::new(class, panel, player_side, side, combat)
+        Unit::new(class, panel, player_side, side, combat, kept)
     }
 
     pub(crate) fn enemy_mut(&mut self, id: InstanceId) -> &mut Enemy {
@@ -304,17 +303,19 @@ impl BattleController {
         }
     }
     /// Entity.Init 27BCA6C from 27BD0B8 on, of the unit that has just been placed: only after its talents and
-    /// before its birth it gets its HP (27BD0E8-194). The rows of Entity.Init and Entity.OnBorn follow, both
+    /// before its birth it gets its HP, and then, each by itself, its elements (27BD0E8-194). The rows of Entity.Init and Entity.OnBorn follow, both
     /// with the panel without its buffs (Attributes.m_rawData), beside the HP that the unit has with them.
     pub(super) fn init(&mut self, id: InstanceId, dummy: bool, preset: Option<String>) {
         self.init_unit(id, dummy);
-        let zero = Fp::from(0);
-        let (hp, ep) = (self.init_hp(id), self.max_ep(id));
+        self.unit_mut(id).inited = true;
+        let (zero, hp) = (Fp::from(0), self.init_hp(id));
         let unit = self.unit_mut(id);
-        unit.inited = true;
         unit.hp = hp;
         (unit.es, unit.minus_hp, unit.max_minus_hp_ratio) = (zero, zero, zero);
-        unit.ep.fill(ep);
+        for element in ELEMENTS {
+            let ep = self.max_ep(id);
+            self.unit_mut(id).ep.set(element, ep);
+        }
         if self.trace().is_none() {
             return;
         }
@@ -382,12 +383,12 @@ impl BattleController {
     }
 
     pub(crate) fn common_recycle(&mut self, id: InstanceId) {
-        // FaceSwitcher.Reset 26A5BA8.
+        // The FaceSwitcher.Reset 26A5BA8 of the next time.
         let (unit, mut tweens) = self.unit_and_tweens(id);
         unit.stop_turn(&mut tweens);
-        // Entity.OnReset 27BF9A4.
-        unit.events.reset();
         self.unregister_unit(id);
+        // ClearOnRecycle 275A1D4. Those that still listen to the unit do so until the next time (27BF9A4).
+        self.unit_mut(id).buffs.clear();
         self.recycle_slot(id);
     }
 

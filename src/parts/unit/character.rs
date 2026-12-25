@@ -274,12 +274,11 @@ impl UnitClass for CharacterClass {
         }
     }
 
-    /// 2B686B0. The pool keeps what neither Reset 27BF880 nor Entity.Init writes before something can read it:
-    /// the HP.
+    /// 2B686B0.
     fn recycle_unit(&self, battle: &mut BattleController, id: InstanceId) {
         let uid = battle.instance_uid(id);
         battle.common_recycle(id);
-        battle.pool_character(battle.character(id).card, battle.unit(id).hp);
+        battle.pool_character(battle.character(id).card, battle.unit(id).kept());
         battle.record(Event::CharRecycle { uid });
     }
 

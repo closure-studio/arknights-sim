@@ -401,7 +401,7 @@ fn the_elements_recover_and_keep_their_share() {
         let id = b.enemies().next().unwrap().0;
         b.enemy_mut(id).extra_ep = Fp::from(extra);
         let most = b.max_ep(id);
-        b.unit_mut(id).ep.fill(most);
+        b.unit_mut(id).ep.left.fill(most);
         assert_eq!(b.unit(id).ep.left(Element::Fire), Fp::from(1000 + extra));
         b.unit_mut(id).ep.set(Element::Water, Fp::from(500));
         let less = [(Attribute::MaxEp, Operation::Addition, attribute)];

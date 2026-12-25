@@ -285,14 +285,13 @@ impl UnitClass for EnemyClass {
         battle.record(event);
     }
 
-    /// 2B8D364. The pool keeps what neither Reset 27BF880 nor Entity.Init writes before something can read it:
-    /// the HP.
+    /// 2B8D364.
     fn recycle_unit(&self, battle: &mut BattleController, id: InstanceId) {
         let uid = battle.instance_uid(id);
         battle.common_recycle(id);
         battle.emit(BattleEvent::EnemyRecycled, id, Layer::default());
-        let (template, hp) = (battle.enemy(id).template(), battle.unit(id).hp);
-        let counts = battle.pool_enemy(template, hp);
+        let (template, kept) = (battle.enemy(id).template(), battle.unit(id).kept());
+        let counts = battle.pool_enemy(template, kept);
         battle.record(Event::Recycle { uid, counts });
     }
 

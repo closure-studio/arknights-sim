@@ -33,7 +33,7 @@ pub(crate) struct ElementBreak {
 /// Entity.m_epArray and m_epRecoverTimer with the EPController (cs 490622) of the unit.
 #[derive(Clone)]
 pub(crate) struct Elements {
-    left: [Fp; ELEMENTS.len()],
+    pub left: [Fp; ELEMENTS.len()],
     /// A point of each element at a time.
     pub timer: PrecisePeriodicTimer,
     /// m_isInBreakRecovery.
@@ -46,9 +46,9 @@ pub(crate) struct Elements {
 }
 
 impl Elements {
-    pub fn new(max: Fp, period: Fp) -> Self {
+    pub fn new(left: [Fp; ELEMENTS.len()], period: Fp) -> Self {
         Self {
-            left: [max; ELEMENTS.len()],
+            left,
             timer: PrecisePeriodicTimer::new(period),
             recovering: false,
             total: Fp::from(0),
@@ -62,10 +62,6 @@ impl Elements {
     }
     pub fn set(&mut self, element: Element, left: Fp) {
         self.left[element as usize - 1] = left;
-    }
-    /// All of them as the unit comes on the field (27BD158-94).
-    pub fn fill(&mut self, max: Fp) {
-        self.left = [max; ELEMENTS.len()];
     }
     /// 27C393C-CC: each keeps its share of the `old` maximum. Nobody hears of it.
     pub fn rescale(&mut self, old: Fp, max: Fp) {

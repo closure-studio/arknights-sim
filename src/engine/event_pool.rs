@@ -164,11 +164,6 @@ impl<E: Ord> EventPool<E> {
             set.set(listener, false);
         }
     }
-
-    /// EventPoolBase.Reset 9A2CDE0: no one hears of anything any more, and every emission is over.
-    pub fn reset(&mut self) {
-        *self = Self::default();
-    }
 }
 
 /// The events of one kind of pool.
@@ -373,26 +368,6 @@ mod tests {
         b.events.listen(UnitBorn, true, &second);
         assert_eq!(born(&mut b, unit, &log), ["first", "first", "second"]);
         assert!(born(&mut b, unit, &log).is_empty());
-    }
-
-    #[test]
-    fn a_reset_ends_the_emission() {
-        let (mut b, unit, log) = battle();
-        let next = log.listener("next", |_| {});
-        let resets = {
-            let next = Arc::clone(&next);
-            log.listener("resets", move |b| {
-                b.events.reset();
-                b.events.listen(UnitBorn, false, &next);
-            })
-        };
-        b.events.listen(UnitBorn, false, &resets);
-        b.events.listen(UnitBorn, false, &next);
-        b.events.listen(UnitFinish, false, &next);
-        assert_eq!(born(&mut b, unit, &log), ["resets"]);
-        assert_eq!(born(&mut b, unit, &log), ["next"]);
-        b.emit(UnitFinish, unit, Layer::default());
-        assert!(log.take().is_empty());
     }
 
     /// A clone that a listener makes is in no emission: who has come or gone has done so there.

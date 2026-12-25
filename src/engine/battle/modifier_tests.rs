@@ -68,7 +68,7 @@ pub(super) fn doing(
 /// Every step that something hears of, in order: the number of a buff event with T for the target, S for
 /// the source and O for another unit, `e` before one of the pool of the unit and `g` before one of that of
 /// the battle, and the two questions to the mode.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Log(Arc<Mutex<Vec<String>>>);
 
 impl Log {
