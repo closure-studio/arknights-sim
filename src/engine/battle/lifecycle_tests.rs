@@ -418,7 +418,7 @@ fn an_ability_that_ends_its_owner_is_the_last_to_count_down() {
     assert_eq!([false, true].map(counted), [[true, true], [true, false]]);
 }
 
-fn instant_kill() -> Act {
+pub(super) fn instant_kill() -> Act {
     let fields = json!({
         "_targetType": "TARGET",
         "_killSource": false,

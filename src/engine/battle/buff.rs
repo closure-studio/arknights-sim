@@ -3,8 +3,7 @@ use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
 use crate::engine::{BattleEvent, Buff, Flag, Fp, InstanceId, Listener, ObjectPtr, UnitEvent};
 use crate::entity::{
-    AbilityBuff, BuffState, BuffTemplate, Buffs, FLAGS, Given, Joined, Limits, Reach, StateMachine,
-    Unit,
+    AbilityBuff, BuffState, BuffTemplate, Buffs, FLAGS, Given, Joined, Limits, Reach, Unit,
 };
 use crate::stage::{Among, Aura, Run};
 use crate::trace::{Event, token};
@@ -222,7 +221,7 @@ impl BattleController {
     /// Its state machine starts, then Entity.OnBorn (27BFE2C-48), what its common abilities give (2BCFA84),
     /// BattleController.OnUnitBorn 26E6870 and the buffs again (2BCFAC4).
     pub(crate) fn common_born(&mut self, id: InstanceId) {
-        self.unit_mut(id).machine = StateMachine::new(self.first_state(id));
+        self.start_state(id, self.first_state(id));
         self.emit(UnitEvent::Born, id, Layer::default());
         self.raise(BuffEvent::OwnerBorn, id, Layer::default());
         self.register_unit(id);
@@ -232,6 +231,13 @@ impl BattleController {
         self.emit(BattleEvent::UnitBorn, id, Layer::default());
         self.emit(BattleEvent::UnitPostBorn, id, Layer::default());
         self.raise(BuffEvent::OwnerPostBorn, id, Layer::default());
+    }
+
+    /// Once for each allocation. Its abilities hear of it first (T8).
+    pub(crate) fn common_locate(&mut self, id: InstanceId) {
+        if !std::mem::replace(&mut self.unit_mut(id).located, true) {
+            self.emit(UnitEvent::Locate, id, Layer::default());
+        }
     }
 
     /// GlobalAuraAbility.VerityTarget 307F5E4 with a FilterGroupTagTargetValidator 2B4E5F0. For a

@@ -25,9 +25,11 @@ type UnitReader = fn(&mut dyn Fields) -> Result<Arc<dyn UnitClass>>;
 
 /// One line for each class. A unit of any other cannot be loaded.
 pub(crate) const UNITS: &[(&str, UnitKind, UnitReader)] = &[
-    ("Torappu.Battle.Character", UnitKind::Character, |_| {
-        Ok(Arc::new(CharacterClass))
-    }),
+    (
+        "Torappu.Battle.Character",
+        UnitKind::Character,
+        CharacterClass::read,
+    ),
     ("Torappu.Battle.Enemy", UnitKind::Enemy, |_| {
         Ok(Arc::new(EnemyClass))
     }),

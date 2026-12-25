@@ -154,6 +154,8 @@ pub(crate) struct Unit {
     pub fixed: bool,
     /// BObject.isDisappeared.
     pub disappeared: bool,
+    /// m_isLocated.
+    pub located: bool,
     turn: Option<(Turn, TweenId)>,
 }
 
@@ -423,7 +425,7 @@ impl Unit {
             buffs: Buffs::default(),
             events: EventPool::default(),
             playing: None,
-            machine: StateMachine::new(StateMachine::STOPPED),
+            machine: StateMachine::new(),
             finish_reason: None,
             // 2B87378, 2B69F68.
             recycle_delay: 1.,
@@ -435,6 +437,7 @@ impl Unit {
             direction: 0,
             fixed: false,
             disappeared: false,
+            located: false,
             turn: None,
         }
     }
@@ -659,8 +662,6 @@ pub(crate) struct Character {
     pub tile: crate::stage::GridPosition,
     /// BornState.m_remainingTime.
     pub born_remaining: Fp,
-    /// m_isLocated: set for good as it leaves BORN (2B71248).
-    pub located: bool,
     /// Until when it stays in ATTACK without a target (AttackState +18): `_escapeTime` after the
     /// end of its last cast.
     pub escape: Fp,

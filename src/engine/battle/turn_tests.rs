@@ -1,11 +1,19 @@
 use super::Reason;
 use super::ability_tests::{MAIN_01_01, SLIME, SPOT, captured_battle, load};
+use super::buff_tests::crowd;
 use super::flag_tests::gives;
-use super::modifier_tests::{Log, does};
+use super::modifier_tests::{Log as Told, does};
 use super::side_tests::{advance_until, start, template};
-use crate::engine::{BattleController, BuffEvent, FIXED_DELTA_TIME_FP, Flag, InstanceId};
+use crate::engine::{
+    BattleController, BuffEvent, FIXED_DELTA_TIME_FP, Flag, InstanceId, Listener, UnitEvent,
+};
 use crate::entity::ModeEntry;
 use crate::math::Vec2;
+use crate::parts::unit::UNITS;
+use crate::read::{Field, Log};
+use serde_json::json;
+use std::path::Path;
+use std::sync::Arc;
 
 const LEFT: Vec2 = (-1., 0.);
 const RIGHT: Vec2 = (1., 0.);
@@ -187,6 +195,36 @@ fn a_mode_switch_ends_the_turn_of_an_enemy_that_looks_sideways() {
     assert!(pose.left && pose.turn.is_some());
 }
 
+/// 2B7215C-94: whoever it blocked hears of the release before an operator turns to the front to die, which
+/// `_disableRotateWhenDead` keeps it from.
+#[test]
+fn an_operator_turns_to_die_after_it_has_let_go() {
+    let dies = |fixed: bool| {
+        let (mut b, spot) = crowd();
+        let (.., read) = UNITS[0];
+        let fields = json!({ "_disableRotateWhenDead": fixed });
+        let class = Log::load(|log| {
+            let mut object = Field::root(log, Path::new("test"), &fields).object()?;
+            let class = read(&mut object)?;
+            object.close();
+            Ok(class)
+        });
+        b.unit_mut(spot).class = class.unwrap();
+        b.face_to(spot, UP, true, false);
+        let told = Told::default();
+        let own = told.clone();
+        let hears: Listener = Arc::new(move |b, _| own.say(b.unit(spot).back.to_string()));
+        let held = b.character(spot).blocked[0];
+        b.unit_mut(held)
+            .events
+            .listen(UnitEvent::BlockeeChanged, false, &hears);
+        b.finish_me(spot, Reason::HpZero);
+        (told.take(), b.unit(spot).back)
+    };
+    assert_eq!(dies(false), ("true".to_owned(), false));
+    assert_eq!(dies(true), ("true".to_owned(), true));
+}
+
 /// N2, 27B0660: 67 still sees the old direction of the body and 66 the new one, and the same one tells nothing
 /// though it is forced. 27B634C and 2B87E8C: one that is frozen turns only by force, one that is stunned not at
 /// all. 2B87B48: a body can follow the side of its graphic alone.
@@ -202,7 +240,7 @@ fn a_body_tells_of_its_direction_before_and_after_it_turns() {
         if let Some(flag) = given {
             b.put(id, None, gives("held", &[flag]));
         }
-        let log = Log::default();
+        let log = Told::default();
         for (event, number) in [
             (BuffEvent::BeforeDirectionChange, 67),
             (BuffEvent::DirectionChanged, 66),

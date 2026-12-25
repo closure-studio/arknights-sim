@@ -214,7 +214,7 @@ impl BattleController {
     pub(super) fn is_unhurtable(&self, id: InstanceId, modifier: &Modifier) -> bool {
         let unit = self.unit(id);
         // IsStillTargetFreeWithImmuneFlag 27B5530.
-        let hidden = || !self.located(id) || unit.disappeared || unit.is_target_free_awake();
+        let hidden = || !unit.located || unit.disappeared || unit.is_target_free_awake();
         let hurts = modifier.has(Modifier::DAMAGE_CAN_HURT_SLEEPING_ENTITY);
         unit.invincible() && (!hurts || hidden())
     }

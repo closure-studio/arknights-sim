@@ -349,6 +349,10 @@ impl PrefabData {
             let rule = "require basic character prefab with normalized birth, refund within the price and default skin";
             return Err(log.refuse(&self.manifest, id, Cards(rule)));
         }
+        if !self.fighters[id].animations.starts() {
+            let rule = "require one Born row that plays Start without loop at speed 1";
+            return Err(log.refuse(&self.manifest, skin, Abilities(rule)));
+        }
         match self.skins[&skin].as_slice() {
             [a, b] if a != b && [a, b].iter().all(|id| self.starts.get(id) == Some(&true)) => {
                 Ok(())

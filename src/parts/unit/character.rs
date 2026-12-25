@@ -5,13 +5,22 @@ use crate::engine::{
 };
 use crate::entity::{Attribute, Character, Flag, Provider, StateMachine};
 use crate::math::Vec2;
+use crate::read::{Fields, Result};
 use crate::trace::Event;
 use std::sync::Arc;
 
 #[derive(Debug)]
-pub(crate) struct CharacterClass;
+pub(crate) struct CharacterClass {
+    /// `_disableRotateWhenDead`: it does not turn to the front as it dies.
+    fixed_dead: bool,
+}
 
 impl CharacterClass {
+    pub fn read(d: &mut dyn Fields) -> Result<Arc<dyn UnitClass>> {
+        let fixed_dead = d.truth("_disableRotateWhenDead")?;
+        Ok(Arc::new(Self { fixed_dead }))
+    }
+
     /// The abnormalFlagMask of a state, which is itself a modifier of the unit (2B75784, 2B74FF4).
     fn flags(state: i32) -> &'static [Flag] {
         match state {
@@ -90,6 +99,13 @@ impl UnitClass for CharacterClass {
         }
     }
 
+    /// 2B6A19C.
+    fn locate_unit(&self, battle: &mut BattleController, id: InstanceId) {
+        battle.common_locate(id);
+        battle.raise(BuffEvent::OwnerLocate, id, Layer::default());
+        battle.emit(BattleEvent::CharacterLocate, id, Layer::default());
+    }
+
     /// 2B68BAC.
     fn tick_unit(&self, battle: &mut BattleController, id: InstanceId, dt: Fp) {
         battle.common_tick(id, dt);
@@ -117,7 +133,7 @@ impl UnitClass for CharacterClass {
             battle.unit_mut(id).playing = None;
         }
         match state {
-            // 2B70D78.
+            // 2B70D78, for the clip that each has (2B5E158). It takes this time at any length.
             Character::BORN => {
                 let card = battle.character(id).card;
                 let born = battle.running_game().run.squad[card].born;
@@ -149,8 +165,11 @@ impl UnitClass for CharacterClass {
             }
             // 2B7209C.
             Character::DEAD => {
-                battle.face_front(id);
                 battle.release_all(id);
+                // 2B72174.
+                if !self.fixed_dead {
+                    battle.face_front(id);
+                }
                 let uid = battle.instance_uid(id);
                 battle.record(Event::Die { uid });
             }
@@ -163,7 +182,7 @@ impl UnitClass for CharacterClass {
         match state {
             // 2B711B0, whatever comes next, but its buffs do not hear of the end of the unit.
             Character::BORN => {
-                battle.character_mut(id).located = true;
+                battle.unit_mut(id).located = true;
                 if ![StateMachine::STOPPED, Character::DEAD, 11].contains(&next) {
                     battle.raise(BuffEvent::OwnerBornExit, id, Layer::default());
                 }
@@ -198,10 +217,7 @@ impl UnitClass for CharacterClass {
                 if c.born_remaining > Fp::from(0) {
                     return;
                 }
-                // Character.OnLocate 2B6A19C. The operator is located only as it leaves the state.
-                battle.emit(UnitEvent::Locate, id, Layer::default());
-                battle.raise(BuffEvent::OwnerLocate, id, Layer::default());
-                battle.emit(BattleEvent::CharacterLocate, id, Layer::default());
+                battle.locate_unit(id);
                 let abnormal = battle.character(id).abnormal_state();
                 battle.request_state(id, abnormal.unwrap_or(StateMachine::DEFAULT));
             }

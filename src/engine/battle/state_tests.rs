@@ -1,14 +1,23 @@
 //! Chapter 14 of P5_BATTLE_FRAMEWORK.md: the state machines of the units.
 use super::BattleController;
-use super::ability_tests::SPOT;
+use super::ability_tests::{SPOT, load};
 use super::buff_tests::{crowd, run_for};
 use super::event_tests::{costs, pays};
 use super::flag_tests::gives;
+use super::lifecycle::Reason;
+use super::lifecycle_tests::instant_kill;
+use super::modifier_tests::{Log, does};
 use super::push_tests::hound;
-use super::side_tests::advance_until;
+use super::side_tests::{advance_until, start};
 use super::skill_tests::alone;
-use crate::engine::{BuffEvent, EnemyState, Flag, InstanceId, Listener, UnitEvent};
-use crate::entity::{Character, StateMachine};
+use super::talent_tests::passive;
+use crate::engine::{
+    BattleEvent, BuffEvent, EnemyState, Flag, InstanceId, Listener, UnitClass, UnitEvent,
+};
+use crate::entity::{Attribute, Character, StateMachine};
+use crate::parts::unit::enemy::EnemyClass;
+use crate::trace::{Event, Record};
+use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 fn state(b: &BattleController, id: InstanceId) -> i32 {
@@ -184,11 +193,45 @@ fn a_frozen_operator_goes_on_blocking() {
     assert_eq!(b.character(spot).blocked, blocked);
 }
 
-/// 2B71148 comes before the exit of BORN, 2B71248: whatever hears that an operator is there finds it not yet
-/// located. The exit has an event of its own for any state but the end (2B7124C-5C), so also as a skill
-/// starts, which had none.
+/// A class whose machine starts in what is no state. It says from which it enters one, and whether the battle
+/// has the unit in its tables by then.
+#[derive(Debug, Default)]
+struct Still(Mutex<Vec<(i32, i32, bool)>>);
+
+impl UnitClass for Still {
+    fn base(&self) -> Option<&dyn UnitClass> {
+        Some(&EnemyClass)
+    }
+    fn first_state(&self, _: &BattleController, _: InstanceId) -> i32 {
+        0
+    }
+    fn enter_state(&self, b: &mut BattleController, id: InstanceId, last: i32) {
+        let known = b.tables().all().contains(&id);
+        self.0.lock().unwrap().push((last, state(b, id), known));
+        EnemyClass.enter_state(b, id, last);
+    }
+}
+
+/// 27BFE20 and 462C1F4: a unit enters its first state as any other, before its birth is told. 0 is the default
+/// one (462C3B4-BC).
 #[test]
-fn an_operator_is_located_as_it_leaves_its_birth() {
+fn a_unit_enters_its_first_state_before_its_birth_is_told() {
+    let class = Arc::new(Still::default());
+    let mut run = load("main_00-01", &[]);
+    for enemy in &mut run.enemies {
+        enemy.class = Arc::clone(&class) as Arc<dyn UnitClass>;
+    }
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    assert_eq!(*class.0.lock().unwrap(), [(-1, 1, false)]);
+}
+
+/// 27BFF98 and 2B6A19C: a unit is located before anybody hears of it, an operator at the end of its birth and
+/// an enemy after 35 (2B87538). An operator that leaves the state before that is located too (2B71248), and
+/// nobody hears of it. The exit has an event of its own for any state but the end (2B7124C-5C), so also as a
+/// skill starts, which had none.
+#[test]
+fn a_unit_is_located_before_it_is_heard_of() {
     let born = || {
         let mut b = alone(SPOT, &[], |_| {});
         advance_until(&mut b, |b| b.operators().next().is_some());
@@ -199,10 +242,14 @@ fn an_operator_is_located_as_it_leaves_its_birth() {
     };
     let (mut b, id) = born();
     let told = states(&mut b, id, UnitEvent::Locate, |b, id, _| {
-        assert!(!b.character(id).located);
+        assert!(b.unit(id).located);
+    });
+    does(&mut b, id, BuffEvent::OwnerLocate, move |b, _| {
+        assert!(b.unit(id).located);
+        b.common_locate(id);
     });
     assert_eq!(
-        costs(&mut b, |b| advance_until(b, |b| b.character(id).located)),
+        costs(&mut b, |b| advance_until(b, |b| b.unit(id).located)),
         [5]
     );
     assert_eq!(*told.lock().unwrap(), [Character::BORN]);
@@ -210,6 +257,64 @@ fn an_operator_is_located_as_it_leaves_its_birth() {
     for (next, expected) in [(Character::SKILL, &[5][..]), (Character::DEAD, &[])] {
         let (mut b, id) = born();
         assert_eq!(costs(&mut b, |b| b.request_state(id, next)), expected);
-        assert!(b.character(id).located);
+        assert!(b.unit(id).located);
     }
+
+    let mut b = start(load("main_00-01", &[]));
+    let log = Log::default();
+    let own = log.clone();
+    let hears: Listener = Arc::new(move |b, (id, _)| {
+        let id = id.unwrap();
+        own.say(format!("35 {}", b.unit(id).located));
+        let own = own.clone();
+        let located: Listener = Arc::new(move |b, _| own.say(b.unit(id).located.to_string()));
+        b.unit_mut(id)
+            .events
+            .listen(UnitEvent::Locate, false, &located);
+    });
+    b.events.listen(BattleEvent::UnitPostBorn, false, &hears);
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    assert_eq!(log.take(), "35 false true");
+}
+
+/// 462C4EC-50C and 462CAA0: what the exit of the last state asks for is dropped with the machine. Withdrawn
+/// out of FROZEN, the operator hears of the end of DISARMED (30) and starts its machine again.
+#[test]
+fn a_machine_that_stops_forgets_what_its_last_state_asks_for() {
+    let (mut b, spot) = crowd();
+    b.put(spot, None, gives("own", &[Flag::Frozen]));
+    advance_until(&mut b, |b| state(b, spot) == Character::FROZEN);
+    let log = Log::default();
+    does(&mut b, spot, BuffEvent::AbnormalFlagDirty, move |b, _| {
+        b.restart_state(spot);
+    });
+    let own = log.clone();
+    does(&mut b, spot, BuffEvent::OwnerFinish, move |b, _| {
+        own.say(state(b, spot).to_string());
+    });
+    b.finish_me(spot, Reason::Withdraw);
+    assert_eq!(log.take(), "-1");
+}
+
+/// 2787C04 and 278F09C: an operator that dies while it is built never has its card in use, so that is ready at
+/// once. It has been paid for.
+#[test]
+fn an_operator_that_dies_at_its_birth_leaves_its_card_ready() {
+    let mut run = load("main_00-01", &[(SPOT, 60, (2, 6), 1)]);
+    let kill = instant_kill().but("_targetType", json!("BUFF_OWNER"));
+    run.squad[0].commons = vec![passive("kills", BuffEvent::OwnerPostBorn, vec![kill])];
+    run.initial = run.cap;
+    let cost = run.squad[0].panel.int(Attribute::Cost);
+    let mut b = start(run);
+    let paid = costs(&mut b, |b| advance_until(b, |b| b.fixed_frame_cnt() == 120));
+    assert_eq!(paid, [-cost]);
+    let rows = b.trace().unwrap().iter();
+    let dead = |row: &&Record| matches!(row.event, Event::Die { .. });
+    assert_eq!(rows.clone().filter(dead).count(), 1);
+    assert!(
+        !rows
+            .skip(1)
+            .any(|row| matches!(row.event, Event::Card { .. }))
+    );
+    assert_eq!(b.operators().count(), 0);
 }

@@ -81,6 +81,7 @@ impl UnitClass for EnemyClass {
     /// 2B87424.
     fn bear_unit(&self, battle: &mut BattleController, id: InstanceId) {
         battle.common_born(id);
+        battle.locate_unit(id);
         // InitFaceTo 2B87800.
         let (stage, enemy) = battle.stage_and_enemy(id);
         let to = enemy.next_direction(stage);

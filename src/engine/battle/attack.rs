@@ -348,7 +348,8 @@ impl BattleController {
         self.do_cast(id, ability, (selector, input), (duration, instant));
         true
     }
-    /// AbilityStandard._DoCast 26961C4. It runs even if the cast has ended as it started (268DEEC), and
+    /// AbilityStandard._DoCast 26961C4, a coroutine of the unit. One that is recycled is inactive, and then it
+    /// does not start (26FB5C8), whatever state its machine still leaves for another. It runs even if the cast has ended as it started (268DEEC), and
     /// then finds whom it was cast on gone.
     fn do_cast(
         &mut self,
@@ -357,6 +358,9 @@ impl BattleController {
         (selector, input): (Option<Selector>, Option<ObjectPtr>),
         (duration, instant): (Fp, bool),
     ) {
+        if self.instance_uid(id) == 0 {
+            return;
+        }
         let a = &mut self.unit_mut(id).abilities[ability.0];
         // BuffAfterAffecting.OnEvent hears of the start of the cast (31189C4).
         a.pending = !a.after.is_empty();

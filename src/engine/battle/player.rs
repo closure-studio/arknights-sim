@@ -310,7 +310,10 @@ impl BattleController {
             direction: c.unit.direction,
         });
         self.modify_cost(Some(id), -cost);
-        self.set_card(i, State::Using(id));
+        // One that is gone already leaves the card as it was (2787C04).
+        if self.alive_or_dying(id) {
+            self.set_card(i, State::Using(id));
+        }
         true
     }
 
@@ -347,8 +350,7 @@ impl BattleController {
             built_at: now,
             built_hatred: Character::built_hatred(count, now),
             tile,
-            born_remaining: op.born,
-            located: false,
+            born_remaining: Fp::from(0),
             escape: Fp::from(0),
             blocked: Vec::new(),
             granted: Vec::new(),
@@ -382,9 +384,13 @@ impl BattleController {
         character.built_hatred = Character::built_hatred(count, character.built_at);
     }
 
+    /// Card.OnRecycle 278F09C. That of an operator which goes while it is built is not in use yet.
     pub(crate) fn return_card(&mut self, i: usize) {
-        let period = self.running_game().player.cards[i].period;
-        self.set_card(i, State::Respawning(period));
-        self.running_game().player.cards[i].finishes += 1;
+        let card = &self.running_game().player.cards[i];
+        if let State::Using(_) = card.state {
+            let period = card.period;
+            self.set_card(i, State::Respawning(period));
+            self.running_game().player.cards[i].finishes += 1;
+        }
     }
 }

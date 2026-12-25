@@ -98,13 +98,9 @@ impl BattleController {
         targets.extend(found.into_iter().map(|(.., target)| target).take(free));
         targets
     }
-    /// m_isLocated, from OnLocate on. Enemies are located at birth (2B87424).
-    pub(super) fn located(&self, id: InstanceId) -> bool {
-        self.is_enemy(id) || self.character(id).located
-    }
     /// Entity.isTargetFree 27B5118, without the flags of 27B51B8 that wait for T7.
     pub(crate) fn target_free(&self, id: InstanceId) -> bool {
-        !self.located(id) || self.unit(id).invincible()
+        !self.unit(id).located || self.unit(id).invincible()
     }
     /// An operator's motion mode is WALK.
     pub(crate) fn on_ground(&self, id: InstanceId) -> bool {

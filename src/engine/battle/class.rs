@@ -101,6 +101,8 @@ steps! {
         init_unit(dummy: bool) = |_: &mut BattleController, _, _| ();
         /// OnBorn 2BCF9F0.
         bear_unit() = BattleController::common_born;
+        /// OnLocate 27BFF04: from now on others find it.
+        locate_unit() = BattleController::common_locate;
         /// OnTick 27C3530.
         tick_unit(dt: Fp) = BattleController::common_tick;
         /// The current state, which has just been entered from `last` (slot 116).
