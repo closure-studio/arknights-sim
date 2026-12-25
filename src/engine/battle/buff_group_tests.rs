@@ -2,13 +2,14 @@
 use super::buff_tests::{buff, run_for, struck};
 use super::event_tests::{costs, pays};
 use super::node_tests::{
-    clear_all, cost, damage_scale, derive, finish_buff, give, named, new, prefer, run_as, with,
+    clear_all, cost, damage, damage_scale, derive, finish_buff, give, named, new, prefer, run_as,
+    with,
 };
 use super::talent_tests::{keyed, neighbours, passive, uids};
 use super::{BattleController, Layer};
 use crate::engine::action::{ALL, ActionList, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
-use crate::engine::context::{HpChange, Modification, Snapshot};
-use crate::engine::{BlackboardValue, BuffEvent, BuffId, Fp, InstanceId, Panel};
+use crate::engine::context::Snapshot;
+use crate::engine::{BlackboardValue, BuffEvent, BuffId, Fp, InstanceId};
 use crate::entity::{
     AbilityBuff, Attribute, BuffState, DamageType, LifeType, Limits, Operation, OverrideType,
 };
@@ -44,7 +45,11 @@ impl ActionNode for Looks {
     }
 }
 
-fn looks(key: &str, event: BuffEvent, look: fn(&mut BattleController, BuffId)) -> AbilityBuff {
+pub(super) fn looks(
+    key: &str,
+    event: BuffEvent,
+    look: fn(&mut BattleController, BuffId),
+) -> AbilityBuff {
     let list = ActionList::new(vec![Box::new(Looks(look))]);
     let mut looks = pays(key, &[]);
     looks.edit().template = named(Arc::new([(event, list)].into()));
@@ -68,7 +73,7 @@ fn grouped(kind: OverrideType) -> AbilityBuff {
 fn state(b: &BattleController, id: InstanceId, uid: u32) -> (Fp, Fp, Option<i32>) {
     let mut plain = b.unit(id).clone();
     plain.buffs = Default::default();
-    let _ = plain.update(Panel::ATK);
+    plain.attributes.mark(Attribute::Atk);
     let added = b.unit(id).atk() - plain.atk();
     (
         added,
@@ -77,7 +82,7 @@ fn state(b: &BattleController, id: InstanceId, uid: u32) -> (Fp, Fp, Option<i32>
     )
 }
 
-fn object(b: &BattleController, id: InstanceId, uid: u32) -> &BuffState {
+pub(super) fn object(b: &BattleController, id: InstanceId, uid: u32) -> &BuffState {
     let mut buffs = b.unit(id).buffs.iter();
     buffs.find(|buff| buff.uid == uid).unwrap()
 }
@@ -476,16 +481,9 @@ fn a_damage_scale_can_count_the_stack_of_its_buff() {
             target: rangers,
             uid: first,
         });
-        let hit = HpChange {
-            source: None,
-            target: rangers,
-            damage: DamageType::Arts,
-            change: Fp::from(-100),
-            cancelled: None,
-        };
         let mut snapshot = Snapshot {
             buff,
-            modifier: Modification::Hp(hit),
+            modifier: damage(&b, None, rangers, DamageType::Arts),
             ..b.snapshot()
         };
         let before = snapshot.modifier.value();

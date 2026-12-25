@@ -1,5 +1,8 @@
-use super::buff::{Attribute, Buff, Flag, Modifier, Operation};
+use super::attributes::{Attribute, Terms};
+use super::buff::{AttributeModifier, Buff, Operation};
+use super::flags::{Flag, Masks, flags_in};
 use crate::engine::{Blackboard, BlackboardValue, Fp, PrecisePeriodicTimer};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The entry of the board that has the remaining time of a buff whose data name no other.
@@ -19,9 +22,53 @@ pub(crate) enum LifeType {
 pub(crate) struct Change {
     pub attribute: Attribute,
     pub operation: Operation,
-    /// The entry of the board that replaces `value`, for `loadFromBlackboard` (27403D4-46C).
-    pub key: Option<&'static str>,
+    /// `loadFromBlackboard`: the entry of the board with the name of the attribute replaces `value`
+    /// (27403D4-46C).
+    pub from_board: bool,
     pub value: Fp,
+    /// `fetchBaseValueFromSourceEntity`: what the source has of the attribute counts, and `value` only
+    /// changes that.
+    pub fetches: bool,
+}
+
+impl Change {
+    /// One turn of the loop in Buff._LoadAttributesModifier 274015C over `all` that a buff with this `board`
+    /// and `stack` adds. One that fetches takes what the `source` has, whatever modifies that there, and
+    /// counts for nothing without one (27404F0).
+    pub fn load(
+        &self,
+        all: &mut BTreeMap<Attribute, Terms>,
+        board: &Blackboard,
+        stack: i32,
+        source: Option<Fp>,
+    ) {
+        if self.fetches && source.is_none() {
+            return;
+        }
+        let (zero, one) = (Fp::from(0), Fp::from(1));
+        // SharedUtils.ProcessFinalScaler 41559CC.
+        let scaler = |value: Fp| if value < zero { one + value } else { value };
+        let value = self.number(board) * Fp::from(stack);
+        let terms = all.entry(self.attribute).or_default();
+        let (sum, value) = match (self.operation, source) {
+            (Operation::Addition, None) => (&mut terms.addition, value),
+            (Operation::Multiplier, None) => (&mut terms.multiplier, value),
+            (Operation::FinalAddition, None) => (&mut terms.final_addition, value),
+            (Operation::FinalScaler, None) => {
+                terms.final_scaler = terms.final_scaler * scaler(value);
+                return;
+            }
+            (Operation::Addition, Some(own)) => (&mut terms.addition, own + value),
+            (Operation::Multiplier, Some(own)) => (&mut terms.addition, own * value),
+            (Operation::FinalAddition, Some(own)) => (&mut terms.final_addition, own + value),
+            (Operation::FinalScaler, Some(own)) => (&mut terms.final_addition, own * scaler(value)),
+        };
+        *sum = *sum + value;
+    }
+    fn number(&self, board: &Blackboard) -> Fp {
+        let own = self.from_board.then(|| self.attribute.row().name);
+        own.and_then(|key| number(board, key)).unwrap_or(self.value)
+    }
 }
 
 /// BuffData.OverrideType (cs 290020): what a group does with the next buff.
@@ -81,7 +128,9 @@ pub struct BuffData {
     /// Its own `blackboard`.
     pub(crate) board: Blackboard,
     pub(crate) changes: Vec<Change>,
-    pub(crate) flags: Vec<Flag>,
+    pub(crate) masks: Masks,
+    /// `statusResistable`, or none for AUTOMATIC.
+    pub(crate) resistable: Option<bool>,
     /// `disableOverride`: it acts beside any other.
     pub(crate) alone: bool,
     /// `overrideKey`: its group, if that is not its key.
@@ -90,6 +139,9 @@ pub struct BuffData {
     pub(crate) limits: Limits,
     /// `refreshRemainingTimeWhenStackMax`.
     pub(crate) refills: bool,
+    /// `takeSnapshotWhenExtend`: one that another one extends takes the entries of its board (274CB10). Its
+    /// snapshot of its source is for two nodes alone, which no table of parts has (3223000, 32233D4).
+    pub(crate) assigns: bool,
     /// `clearAllStackCntWhenTimeUp`.
     pub(crate) empties: bool,
     /// `independentCharacterSource`.
@@ -102,8 +154,9 @@ pub struct BuffData {
     pub(crate) event_priority: Option<i32>,
     /// `isDurableBuff`.
     pub(crate) durable: bool,
-    /// `isStunnable`: it does not act while its unit is stunned.
-    pub(crate) stunnable: bool,
+    /// The flags of its unit with which it does not act: `isSilenceable`, `isStunnable`, `isFreezable`,
+    /// `isLevitatable` and `isGroundBoundable`.
+    pub(crate) stoppers: u64,
 }
 
 impl BuffData {
@@ -135,15 +188,24 @@ impl BuffData {
         board
     }
 
-    /// What a buff of these data is if whoever gives it has this board.
+    /// _InitIsStatusResistable 27409B4. By itself it counts only its own flags, and not those that a combination
+    /// brings (274A910).
+    pub(crate) fn is_resistable(&self) -> bool {
+        let known = [Flag::Stunned, Flag::Frozen, Flag::Doze, Flag::Attracted];
+        let own = || known.iter().any(|&flag| self.masks.has(flag));
+        self.resistable.unwrap_or_else(own)
+    }
+
+    /// What a buff of these data is if whoever gives it has this board. It has no more of its masks than the
+    /// flags.
     pub fn with(&self, given: &Blackboard) -> Buff {
         let board = self.join(given);
         let lifetime = self.lifetime(&board);
         Buff {
             key: self.key.clone(),
             lifetime: (lifetime >= Fp::from(0)).then_some(lifetime),
-            modifiers: self.modifiers(&board, 1),
-            flags: self.flags.clone(),
+            modifiers: self.modifiers(&board),
+            flags: flags_in(self.masks.flags).collect(),
         }
     }
 
@@ -173,30 +235,26 @@ impl BuffData {
         (board.int("trig_cnt").unwrap_or(trigger.count), timer)
     }
 
-    /// 274015C: each counts as often as the `stack` says.
-    pub(crate) fn modifiers(&self, board: &Blackboard, stack: i32) -> Vec<Modifier> {
-        let modifier = |change: &Change| {
-            let own = change.key.and_then(|key| number(board, key));
-            Modifier {
-                attribute: change.attribute,
-                operation: change.operation,
-                value: own.unwrap_or(change.value) * Fp::from(stack),
-            }
+    /// Its AttributeModifiers with the numbers of the `board`.
+    fn modifiers(&self, board: &Blackboard) -> Vec<AttributeModifier> {
+        let modifier = |change: &Change| AttributeModifier {
+            attribute: change.attribute,
+            operation: change.operation,
+            value: change.number(board),
         };
         self.changes.iter().map(modifier).collect()
     }
 
     /// Buff._CalculatePriority 2742CE0, whether or not it can meet others. Without a `priority` it is the
-    /// sum of the sizes of the entries that the data name, or else that of the `modifiers`.
-    pub(crate) fn priority(&self, board: &Blackboard, modifiers: &[Modifier]) -> i32 {
+    /// sum of the sizes of the entries that the data name, or else that of its `terms` but the scalers.
+    pub(crate) fn priority(&self, board: &Blackboard, terms: &BTreeMap<Attribute, Terms>) -> i32 {
         if let Some(priority) = self.priority {
             return priority;
         }
         let zero = Fp::from(0);
         let sum = if self.priority_keys.is_empty() {
-            let sums = |m: &&Modifier| m.operation != Operation::FinalScaler;
-            let values = modifiers.iter().filter(sums).map(|m| m.value);
-            values.fold(zero, |sum, value| sum + value)
+            let own = |t: &Terms| t.addition + t.multiplier + t.final_addition;
+            terms.values().fold(zero, |sum, terms| sum + own(terms))
         } else {
             let values = self.priority_keys.iter();
             let values = values.map(|key| number(board, key).unwrap_or(zero));
@@ -233,11 +291,12 @@ fn number(board: &Blackboard, key: &str) -> Option<Fp> {
 /// One of `add_buff`, which names neither a group nor a priority.
 impl From<Buff> for BuffData {
     fn from(buff: Buff) -> Self {
-        let change = |m: &Modifier| Change {
+        let change = |m: &AttributeModifier| Change {
             attribute: m.attribute,
             operation: m.operation,
-            key: None,
+            from_board: false,
             value: m.value,
+            fetches: false,
         };
         Self {
             template: None,
@@ -252,7 +311,11 @@ impl From<Buff> for BuffData {
             strips: false,
             board: Blackboard::default(),
             changes: buff.modifiers.iter().map(change).collect(),
-            flags: buff.flags,
+            masks: Masks {
+                flags: buff.flags.iter().fold(0, |all, flag| all | flag.bit()),
+                ..Masks::default()
+            },
+            resistable: None,
             alone: false,
             named: None,
             limits: Limits {
@@ -261,13 +324,14 @@ impl From<Buff> for BuffData {
                 valid: -1,
             },
             refills: false,
+            assigns: false,
             empties: false,
             by_card: false,
             priority: None,
             priority_keys: Vec::new(),
             event_priority: None,
             durable: false,
-            stunnable: false,
+            stoppers: 0,
             key: buff.key,
         }
     }

@@ -194,8 +194,8 @@ fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
         ("m_Enabled", json!(0)),
         ("_waitForAttackEvent", json!(0)),
         ("_waitForCasting", json!(1)),
-        ("_buffs.0.attributes.abnormalFlags", json!([5, 0])),
-        ("_buffs.0.attributes.abnormalImmunes", json!([5])),
+        ("_buffs.0.attributes.abnormalFlags", json!([5, 16])),
+        ("_buffs.0.attributes.abnormalImmunes", json!([46])),
         ("_buffs.0.lifeTimeType", json!(1)),
     ] {
         let place = path.replace(".0.", "[0].");
@@ -313,11 +313,7 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
             "0._conditionNode.$type",
             json!("Nodes+Other, Assembly-CSharp"),
         ),
-        (
-            lethal,
-            "0._conditionNode._targetType",
-            json!("MODIFIER_ORIGINAL_SOURCE"),
-        ),
+        (lethal, "0._conditionNode._targetType", json!("NOBODY")),
         (lethal, "0._failNodes.1._buff.overrideType", json!("OTHER")),
         (lethal, "0._failNodes.1._buff.priority", json!("HIGH")),
         (
@@ -332,12 +328,11 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
         (begin, "1._interruptSkillSelf", json!(true)),
         (begin, "1._resetAbilityCooldown", json!(true)),
         (begin, "1._resetAbilityCooldownIgnoreAffecting", json!(true)),
-        (begin, "3._forceFlag", json!(true)),
-        (end, "2._targetType", json!("MODIFIER_ORIGINAL_SOURCE")),
+        (end, "2._targetType", json!("NOBODY")),
         (
             (stand_in, "ON_BUFF_START"),
             "0._targetType",
-            json!("MODIFIER_ORIGINAL_SOURCE"),
+            json!("NOBODY"),
         ),
         ((stand_in, "ON_BUFF_FINISH"), "0._abilityName", json!("no")),
     ] {
@@ -377,7 +372,7 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
 }
 
 /// AOEDamage reads its scale from the board, which is that of her talent, and refuses what it does not
-/// execute, a text there too: one of the keys would replace its range (322ED98).
+/// execute, a range there too, which would replace its own (322ED98). Any other text does nothing.
 #[test]
 fn an_area_loads_with_the_scale_of_its_board_only() {
     let loaded = |board: Value, edit: &dyn Fn(&mut Value)| {
@@ -419,11 +414,16 @@ fn an_area_loads_with_the_scale_of_its_board_only() {
     }
     let motion = "_targetOptions.targetMotion";
     refused(&scale, motion, json!("ALL"), "_targetOptions");
-    let text = json!([
-        { "key": "damage_scale", "value": 1.5 },
-        { "key": "range", "value": 0.0, "valueStr": "x-1" }
-    ]);
-    refused(&text, "", Value::Null, "blackboard[range]");
+    let text = |key: &str| {
+        json!([
+            { "key": "damage_scale", "value": 1.5 },
+            { "key": key, "value": 0.0, "valueStr": "x-1" }
+        ])
+    };
+    refused(&text("range_id"), "", Value::Null, "blackboard[range_id]");
+    for key in ["range", "modifier_custom_key"] {
+        assert_eq!(loaded(text(key), &|_| {}), None);
+    }
 }
 
 /// A skill that enters SKILL would have to be left, or to start again, by a node: no run does that.

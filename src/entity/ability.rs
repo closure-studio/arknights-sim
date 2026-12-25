@@ -1,16 +1,25 @@
-use super::{AbilityBuff, BattleSide, Muzzle, Panel};
+use super::{AbilityBuff, BattleSide, Muzzle};
 use crate::engine::{
     BuffId, CoroutineId, FIXED_DELTA_TIME_FP, Fp, FrameTicker, ObjectPtr, PeriodicTimer,
 };
 use crate::math::round_int;
 use std::sync::Arc;
 
-/// What a hit does to the HP of its target, as BattleFormula tells them apart (27350F4-2C).
+/// DamageType (cs 426126) but for NONE, which an `Option` tells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DamageType {
-    Physical,
-    Arts,
-    Heal,
+pub enum DamageType {
+    Physical = 1,
+    Arts = 2,
+    Pure = 3,
+    Heal = 4,
+    Element = 5,
+}
+
+impl DamageType {
+    /// The bit of a DamageTypeMask.
+    pub(crate) fn mask(own: Option<Self>) -> u32 {
+        1 << own.map_or(0, |own| own as u32)
+    }
 }
 #[derive(Clone)]
 pub(crate) struct Shot {
@@ -237,7 +246,7 @@ impl Attack {
     /// Whether the end animation would replace a clip whose event has not fired. It starts in the
     /// P7 where a float wait of the scaled clip runs out (31128CC–D4, 26F9884); that wait counts
     /// the P7 of the cast frame, so the animation has made one step less.
-    pub fn ends_before_event(&self, panel: Panel) -> bool {
+    pub fn ends_before_event(&self, attack_time: Fp) -> bool {
         let Self::NoPre {
             first,
             next,
@@ -247,7 +256,7 @@ impl Attack {
         else {
             return false;
         };
-        let (_, playback) = self.playback(panel);
+        let (_, playback) = self.playback(attack_time);
         let dt = FIXED_DELTA_TIME_FP.as_float();
         [first, next]
             .into_iter()
@@ -258,11 +267,8 @@ impl Attack {
                 elapsed <= motion.event
             })
     }
-    /// The period of the cooldown, and what a cast plays. Unit attackTime 2735DA4–5E1C.
-    fn playback(&self, panel: Panel) -> (Fp, Playback) {
-        let rate = Fp::from_raw(panel.0[Panel::ATTACK_SPEED]).clamp(Fp::from(10), Fp::from(600))
-            / Fp::from(100);
-        let period = Fp::from_raw(panel.0[Panel::BASE_ATTACK_TIME]) / rate;
+    /// The period of the cooldown, and what a cast plays, at this attack time of the unit.
+    fn playback(&self, period: Fp) -> (Fp, Playback) {
         match self {
             // The empty key plays nothing (306B2E4, 306B3C0) and leaves the period (306C37C).
             Self::NoClip | Self::Instant(_) => {
@@ -395,8 +401,8 @@ impl Playing {
     }
 }
 impl Ability {
-    pub fn new(data: AbilityData, panel: Panel) -> Self {
-        let (period, playback) = data.attack.playback(panel);
+    pub fn new(data: AbilityData, attack_time: Fp) -> Self {
+        let (period, playback) = data.attack.playback(attack_time);
         Self {
             name: data.name,
             playback,
@@ -424,14 +430,14 @@ impl Ability {
     }
     /// DoAttach 306B1A8 resets the timer to zero with the current period (268AEE0), which
     /// ResetButKeepPastTime then keeps, and OnAttached 2687904 updates the playback.
-    pub fn attach(&mut self, panel: Panel) {
-        let (period, playback) = self.attack.playback(panel);
+    pub fn attach(&mut self, attack_time: Fp) {
+        let (period, playback) = self.attack.playback(attack_time);
         self.playback = playback;
         self.cooldown = PeriodicTimer::new(period);
     }
     /// AbstractAnimatedAbility.OnAttackTimeChanged 306ADD0, casting or not. Only `_timeMode`
     /// FROM_ATTACK_SPEED hears of it.
-    pub fn retime(&mut self, panel: Panel) {
+    pub fn retime(&mut self, attack_time: Fp) {
         if let Attack::Buffs { .. }
         | Attack::Mark { .. }
         | Attack::Group(_)
@@ -439,7 +445,7 @@ impl Ability {
         {
             return;
         }
-        let (period, playback) = self.attack.playback(panel);
+        let (period, playback) = self.attack.playback(attack_time);
         self.playback = playback;
         self.cooldown.retime(period);
     }

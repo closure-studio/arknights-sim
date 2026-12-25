@@ -501,6 +501,7 @@ fn rejects_unsupported_enemy_data_and_speed_regimes() {
             ("talentBlackboard", json!([])),
             ("spData", json!({})),
             ("lifePointReduce", json!({"m_defined":true,"m_value":-1})),
+            ("levelType", json!({"m_defined":true,"m_value":3})),
             ("lifePointReduce", json!({"m_defined":false,"m_value":1})),
             ("notCountInTotal", json!({"m_defined":true,"m_value":true})),
             ("motion", json!({"m_defined":true,"m_value":1})),

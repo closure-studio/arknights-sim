@@ -1,21 +1,21 @@
 use super::assembly::{AssembledMode, Assembly};
 use super::collect;
 use super::parameters::{
-    Attributes, CharacterRow, HIT_RATE_RULE, HIT_RATES, KeyFrames, add, keyframes, write,
+    Attributes, CharacterRow, Frame, HIT_RATE_RULE, HIT_RATES, KeyFrames, add, keyframes, write,
 };
 use super::prefab::{ATK_SCALE, Loaded};
 use super::skill::Beside;
 use super::talent::{ActiveTalent, Talents};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage, no_attack};
-use crate::engine::{BlackboardValue, Fp, Panel};
+use crate::engine::{Attribute, BlackboardValue, Fp, Panel};
 use crate::entity::{
-    AbilityBuff, AbilityGroup, AbilityId, Attack, BuffTemplate, Casting, Combat, Grouping, Reach,
-    Selector, Skill,
+    ATTRIBUTES, AbilityBuff, AbilityGroup, AbilityId, Attack, AttributeRow, BuffTemplate, Casting,
+    Combat, Grouping, Masks, Reach, Selector, Skill, attack_time,
 };
 use crate::parts::NODES;
 use crate::parts::node::Templates;
 use crate::parts::target::tiles;
-use crate::read::Rule::{self, Abilities, Attributes as Attribute, Cards, Data, Levels, Skills};
+use crate::read::Rule::{self, Abilities, Cards, Data, Levels, Skills};
 use crate::read::{Field, LoadError, Log, Reported, Result, every};
 use crate::sort::legacy_sort;
 use serde_json::Value;
@@ -85,6 +85,8 @@ pub struct Operation {
 pub(crate) struct Operator {
     pub member: Member,
     pub panel: Panel,
+    /// What it is immune to by its data.
+    pub immunities: Masks,
     pub born: Fp,
     pub combat: Combat,
     /// As each deployment starts with it. An attack that it casts is among the abilities of `combat`.
@@ -142,9 +144,12 @@ pub struct Run {
 
 /// Attributes.Reset 26FC2E8.
 fn panel(a: Attributes) -> Panel {
-    Panel(std::array::from_fn(|slot| {
-        Panel::clamp(slot, Fp::from_float(a[slot])).raw_value()
-    }))
+    let mut panel = Panel([0; Panel::LEN]);
+    for &AttributeRow { attribute, .. } in ATTRIBUTES {
+        let value = Fp::from_float(a[attribute as usize]);
+        panel.set(attribute, attribute.clamp(value));
+    }
+    panel
 }
 
 /// The option `name` of a level.
@@ -180,8 +185,8 @@ fn bracket<T>(frames: &KeyFrames<T>, level: i32) -> (&T, &T, f32) {
     (lo, hi, t)
 }
 
-fn interpolate(frames: &KeyFrames<Attributes>, level: i32) -> Attributes {
-    let (lo, hi, t) = bracket(frames, level);
+fn interpolate(frames: &KeyFrames<Frame>, level: i32) -> Attributes {
+    let ((lo, _), (hi, _), t) = bracket(frames, level);
     std::array::from_fn(|slot| write(slot, lo[slot] + (hi[slot] - lo[slot]) * t))
 }
 
@@ -226,7 +231,7 @@ fn attack_scale(
 
 // Both interpolations round integer attributes before the addition.
 fn attributes_at(m: &Member, row: &CharacterRow<'_>, battle_phases: &KeyFrames<i32>) -> Attributes {
-    let a = interpolate(&row.attributes, m.level);
+    let a = interpolate(&row.frames, m.level);
     let a = row.favor.as_ref().map_or(a, |favor| {
         let (&trust, _, _) = bracket(battle_phases, m.favor);
         let delta = interpolate(favor, trust);
@@ -345,13 +350,13 @@ impl Loader<'_> {
             fail("favor", Data("require nonnegative trust points"));
         }
         let a = attributes_at(m, &row, &self.battle_phases);
-        for (slot, name) in HIT_RATES {
-            if a[slot] != 1. {
-                fail(name, Attribute(HIT_RATE_RULE));
+        for rate in HIT_RATES {
+            if a[rate as usize] != 1. {
+                fail(rate.row().field, Rule::Attributes(HIT_RATE_RULE));
             }
         }
         // Only a sum of additions gets here. A point of recovery still fits above any other number.
-        if a[Panel::HP] >= 2147483648. {
+        if a[Attribute::MaxHp as usize] >= 2147483648. {
             fail("maxHp", Data("require binary32 within FP range"));
         }
         let own = row.range_id;
@@ -396,12 +401,14 @@ impl Loader<'_> {
         let first = combat.abilities.len();
         combat.abilities.extend(talents.abilities);
         combat.commons = (first..combat.abilities.len()).map(AbilityId).collect();
+        // Lerp 434E990 takes them from the lower frame, and ApplyDelta 434E7C4 none from the trust.
+        let ((_, immunities), ..) = bracket(&row.frames, m.level);
         let mut panel = panel(a);
         let skill = unit.skill.map(|SkillConfig { sp, cast }| {
-            let slot = Panel::SP_RECOVERY_PER_SEC;
-            panel.0[slot] = Panel::clamp(slot, sp.rate()).raw_value();
+            let rate = Attribute::SpRecovery;
+            panel.set(rate, rate.clamp(sp.rate()));
             let cast = casting(self, m, cast, beside, reach, &mut combat)?;
-            Ok(Skill::new(sp, cast, &panel))
+            Ok(Skill { config: sp, cast })
         });
         let skill = skill.transpose()?;
         resolved?;
@@ -412,6 +419,7 @@ impl Loader<'_> {
         Ok(Operator {
             member: m.clone(),
             panel,
+            immunities: *immunities,
             combat,
             // BornState normalizes clip length by its own speed.
             born: Fp::from(1),
@@ -559,7 +567,8 @@ fn enemies(log: &Log, stage: &Stage, prefabs: &PrefabData, fight: bool) -> Resul
     every(stage.enemies.iter().map(|(key, (enemy, prefab))| {
         let panel = panel(enemy.attributes);
         let combat = fight.then(|| {
-            let admit = |log: &Log, _, mode: &Loaded| prefabs.check_end(log, key, mode, panel);
+            let time = attack_time(|own| panel.get(own));
+            let admit = |log: &Log, _, mode: &Loaded| prefabs.check_end(log, key, mode, time);
             let radius = enemy.range_radius.filter(|&v| v > 0.);
             prefabs.combat(log, key, false, |_| radius.map(Reach::Circle), admit)
         });

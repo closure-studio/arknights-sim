@@ -1,11 +1,10 @@
 //! Nodes that end the buffs of a unit by their key, their source or what they do.
-use super::{BuffKey, Site, one_of, optional_key, require, target, wants};
+use super::{BuffKey, Site, flag, optional_key, require, target, wants};
 use crate::engine::BattleController;
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::entity::Flag;
-use crate::parts::buff::FLAG_NAMES;
-use crate::read::Rule::{Attributes, Cards};
+use crate::read::Rule::Cards;
 use crate::read::{Object, Result, Unused};
 
 /// Which buffs with its key a FinishBuffsById ends, and how.
@@ -304,8 +303,7 @@ pub(in crate::parts) fn finish_flagged(
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
     let target = target(node, "_targetType");
-    let rule = Attributes("require a flag that a buff can give");
-    let flag = one_of(node, "_abnormalFlag", &FLAG_NAMES, rule)?;
+    let flag = flag(node)?;
     Ok(Box::new(FinishAllBuffsWithCertainAbnormalFlag {
         target: target?,
         flag,

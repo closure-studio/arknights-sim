@@ -3,7 +3,11 @@
 use super::node::NodeReader;
 use super::node::buff::{clear_all_buffs, create_buff, finish_buff, finish_derived_buff};
 use super::node::change::{
-    reset_timers, set_modifier, set_priority, set_time, stack_limit, trigger_buffs,
+    override_range, reset_timers, set_modifier, set_priority, set_resistance, set_time,
+    stack_limit, trigger_buffs,
+};
+use super::node::element::{
+    element_damage, element_heal, reduce_break, set_max_es, set_max_minus_hp,
 };
 use super::node::finish::{
     finish_buffs, finish_buffs_by_source, finish_derived_by_id, finish_flagged, finish_one,
@@ -13,23 +17,29 @@ use super::node::flow::{
     always_next, check_blocked, check_mode, if_else, if_not, if_target, verify_target,
 };
 use super::node::modifier::{
-    aoe_damage, atk_scale_up, consume, damage_scale, evade, heal, is_consumer,
+    aoe_damage, atk_scale_up, check_key, consume, damage_scale, evade, heal, is_consumer, modify_sp,
+};
+use super::node::player::{
+    add_temp_life_point, modify_character_limit, modify_cost, modify_life_point, modify_max_cost,
 };
 use super::node::query::{assign_board, assign_count, check_contains, filter_by_stack};
 use super::node::unit::{
-    clear_sp, interrupt_skill, knockback, modify_cost, reborn, sp_show_buff, switch_mode,
-    trigger_ability,
+    clear_sp, interrupt_skill, knockback, reborn, sp_show_buff, switch_mode, trigger_ability,
 };
 
 /// `Torappu.Battle.Action.Nodes+<class>, Assembly-CSharp`.
 pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("AOEDamage", aoe_damage),
+    ("AddTempLifePoint", add_temp_life_point),
     ("AlwaysNext", always_next),
+    ("ApplyElementHeal", element_heal),
+    ("ApplyFixedElementDamage", element_damage),
     ("AssignBuffBlackboard", assign_board),
     ("AssignBuffCountIntoBlackboard", assign_count),
     ("AtkScaleUp", atk_scale_up),
     ("CheckBlocked", check_blocked),
     ("CheckContainsBuff", check_contains),
+    ("CheckModifierContainsKey", check_key),
     ("CheckUnitCurrentMode", check_mode),
     ("ClearAllBuffs", clear_all_buffs),
     ("ClearCharacterSp", clear_sp),
@@ -53,14 +63,23 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("InterruptCharacterSkill", interrupt_skill),
     ("IsConsumerOfTrySetHpZeroModifier", is_consumer),
     ("Knockback", knockback),
+    ("ModifyAttributeDataRangeOverride", override_range),
+    ("ModifyCharacterLimit", modify_character_limit),
     ("ModifyCost", modify_cost),
+    ("ModifyLifePoint", modify_life_point),
+    ("ModifyMaxCost", modify_max_cost),
+    ("ModifySp", modify_sp),
     ("OnRallyPointLikeReborn", reborn),
+    ("ReduceEpBreakCooldownDuration", reduce_break),
     ("ResetAllBuffsTriggerTimer", reset_timers),
     ("SetBuffLifeTimeAndRemainingTime", set_time),
+    ("SetCharacterMaxEs", set_max_es),
+    ("SetMaxMinusHpRatio", set_max_minus_hp),
     ("SpShowBuff", sp_show_buff),
     ("SwitchMode", switch_mode),
     ("TriggerAbility", trigger_ability),
     ("TriggerBuffsByKeys", trigger_buffs),
+    ("UpdateAbnormalResistanceModifier", set_resistance),
     ("UpdateBuffAttributeModifier", set_modifier),
     ("UpdateBuffPriorityBlackboardValues", set_priority),
     ("UpdateStackBuffMaxStackCnt", stack_limit),

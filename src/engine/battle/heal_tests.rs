@@ -2,7 +2,7 @@ use super::ability_tests::{SPOT, input, load};
 use super::buff_tests::{buff, flagged, stunning};
 use super::side_tests::{DATA, advance_until, start, targets};
 use super::*;
-use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation, Panel};
+use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation};
 use crate::entity::Reach;
 use crate::trace::Trace;
 
@@ -48,7 +48,7 @@ fn a_heal_reaches_the_range_of_the_skill_in_its_mode_only() {
 /// Sets the HP of a unit whose maximum is `max`.
 fn set_hp(battle: &mut BattleController, id: InstanceId, hp: Fp, max: i32) {
     let unit = battle.unit_mut(id);
-    unit.panel.0[Panel::HP] = Fp::from(max).raw_value();
+    unit.overwrite(Attribute::MaxHp, Fp::from(max));
     unit.hp = hp;
 }
 
@@ -89,10 +89,10 @@ fn heals_follow_the_captured_ones() {
     let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 1)]);
     run.stage.waves[0][0].pre_delay = 1000.;
     let (atk, max) = (1_992_864_808_960, 7_872_675_053_568);
-    let panel = &mut run.squad[0].panel.0;
-    panel[Panel::HP] = max;
-    panel[Panel::ATK] = atk;
-    panel[Panel::BASE_ATTACK_TIME] = Fp::from_float(2.5).raw_value();
+    let panel = &mut run.squad[0].panel;
+    panel.set(Attribute::MaxHp, Fp::from_raw(max));
+    panel.set(Attribute::Atk, Fp::from_raw(atk));
+    panel.set(Attribute::BaseAttackTime, Fp::from_float(2.5));
     let mut b = start(run);
     advance_until(&mut b, |b| b.operators().count() == 1);
     let (id, _) = b.operators().next().unwrap();
@@ -204,7 +204,8 @@ fn the_lowest_share_of_hp_is_healed_first() {
     ] {
         for taunt in [[0, 0], [1, 0], [0, 1]] {
             for (id, taunt) in [spot, bubble].into_iter().zip(taunt) {
-                b.unit_mut(id).panel.0[Panel::TAUNT] = Fp::from(taunt).raw_value();
+                b.unit_mut(id)
+                    .overwrite(Attribute::TauntLevel, Fp::from(taunt));
             }
             set_hp(&mut b, spot, own, own_max);
             set_hp(&mut b, bubble, other, other_max);
@@ -347,7 +348,9 @@ fn an_operator_turns_from_attack_to_heal_and_back_and_blocks_all_along() {
     });
     let enemy = held(&battle).unwrap();
     // It must outlive the strikes of this test.
-    battle.unit_mut(enemy).panel.0[Panel::HP] = Fp::from(100_000).raw_value();
+    battle
+        .unit_mut(enemy)
+        .overwrite(Attribute::MaxHp, Fp::from(100_000));
     battle.unit_mut(enemy).hp = Fp::from(100_000);
     let enemy_uid = battle.instance_uid(enemy);
     assert_eq!(targets(&battle, uid)[0], enemy_uid);

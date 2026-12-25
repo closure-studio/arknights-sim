@@ -305,7 +305,7 @@ impl BattleController {
         }
         self.record(Event::Init {
             uid,
-            slots: Box::new(unit.base),
+            slots: Box::new(unit.attributes.raw),
         });
         if let Some(character) = preset {
             self.record(Event::Preset { uid, character });
@@ -313,7 +313,7 @@ impl BattleController {
         self.record(Event::Panel {
             uid,
             hp: unit.hp.raw_value(),
-            slots: Box::new(unit.base),
+            slots: Box::new(unit.attributes.raw),
         });
     }
 

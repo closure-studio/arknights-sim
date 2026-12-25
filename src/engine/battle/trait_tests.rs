@@ -2,7 +2,7 @@ use super::ability_tests::{RANG, input};
 use super::buff_tests::{buff, flagged, run_for, struck};
 use super::side_tests::{DATA, advance_until, start};
 use super::*;
-use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, Panel};
+use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op};
 use crate::entity::DamageType;
 use crate::stage::{Module, Operation};
 
@@ -31,7 +31,7 @@ fn matoimaru(redeployed: bool) -> (BattleController, InstanceId) {
     let (data, prefabs) = &*DATA;
     let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
     run.initial = run.cap;
-    run.squad[0].panel.0[Panel::RESPAWN] = Fp::from(1).raw_value();
+    run.squad[0].panel.set(Attribute::RespawnTime, Fp::from(1));
     let mut b = start(run);
     advance_until(&mut b, |b| {
         b.operators().count() == 1 && b.enemies().count() > 0
@@ -138,7 +138,7 @@ fn matoimaru_outlives_one_lethal_hit_of_each_deployment_as_captured() {
                 let unit = b.unit(id);
                 let ability = &unit.abilities[attack.0];
                 assert_eq!(unit.max_hp().raw_value(), 7211422014044);
-                assert_eq!(unit.panel.0[Panel::ATTACK_SPEED], 130 << 32);
+                assert_eq!(unit.get(Attribute::AttackSpeed), Fp::from(130));
                 assert_eq!(ability.cooldown.period.raw_value(), 4955731495);
                 assert_eq!(ability.cooldown.remaining.raw_value(), 2753186265);
             }
@@ -218,12 +218,11 @@ fn a_buff_whose_end_brings_the_attempt_outlasts_it() {
     b.unit_mut(id).abilities[attack.0].cooldown.remaining = Fp::from_raw(1234567891);
     b.unit_mut(id).hp = Fp::from_raw(50000);
     let ability = b.unit(id).abilities[attack.0].clone();
-    let mut panel = b.unit(id).panel;
-    let mut after = |speeds: &[i32]| {
+    let base = b.unit(id).get(Attribute::BaseAttackTime);
+    let after = |speeds: &[i32]| {
         let mut ability = ability.clone();
         for &speed in speeds {
-            panel.0[Panel::ATTACK_SPEED] = Fp::from(speed).raw_value();
-            ability.retime(panel);
+            ability.retime(base / (Fp::from(speed) / Fp::from(100)));
         }
         ability.cooldown.remaining
     };
@@ -296,7 +295,7 @@ fn a_change_of_zero_only_asks_the_source_and_none_does_after_the_end() {
     let change = |ended: bool, delta| {
         let mut b = base.clone();
         if ended {
-            b.reduce_life_point(i32::MAX);
+            b.modify_life_point(None, -i32::MAX);
         }
         let over = b.add_buff(id, None, buff("over", &[])).unwrap().unwrap();
         assert!(b.remove_buff(over));
@@ -341,7 +340,7 @@ fn only_a_kill_of_plume_brings_cost_after_the_end_of_the_enemy() {
     }
     // The frame goes on after the end of the battle, and a kill in it still settles.
     let mut lost = b.clone();
-    lost.reduce_life_point(i32::MAX);
+    lost.modify_life_point(None, -i32::MAX);
     let rows = strike(&mut lost, Some(units[0]), 9999);
     assert_eq!(rows[..4], ["zero", "state 5", "die", "state -1"]);
     assert!(rows.len() == 5 && rows[4].starts_with("own"), "{rows:?}");

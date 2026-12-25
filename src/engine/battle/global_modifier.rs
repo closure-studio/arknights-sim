@@ -1,0 +1,189 @@
+use super::BattleController;
+use crate::engine::context::Layer;
+use crate::engine::modifier::{Modifier, TargetType};
+use crate::engine::{BattleEvent, Fp, InstanceId, ObjectPtr};
+use crate::trace::Event;
+use std::sync::Arc;
+
+/// The modifiers of what belongs to no unit: the cost and its maximum, the places for operators and the life
+/// points. `source` is the unit that is their source, and hears of them.
+impl BattleController {
+    /// get_isPlaying: the frame in which the battle ends goes on without any of them.
+    fn is_playing(&self) -> bool {
+        self.game().is_some_and(|game| game.result.is_none())
+    }
+
+    /// ModifyCost 26D45A8. A change of zero still comes to the source, and leaves its row.
+    pub(crate) fn modify_cost(&mut self, source: Option<InstanceId>, change: i32) {
+        self.modify_global(TargetType::Cost, source, change, 0);
+        if self.is_playing() {
+            let uid = source.map_or(0, |id| self.instance_uid(id));
+            self.record(Event::CostMod { uid, delta: change });
+        }
+    }
+
+    /// ModifyMaxCost 26D4DF8. `ensure` writes the cost again, once it is all over.
+    pub(crate) fn modify_max_cost(&mut self, source: Option<InstanceId>, by: i32, ensure: bool) {
+        if self.modify_global(TargetType::MaxCost, source, by, 0) && ensure {
+            self.set_cost(self.player().cost);
+        }
+    }
+
+    /// ModifyCharacterLimit 26D5218.
+    pub(crate) fn modify_character_limit(&mut self, source: Option<InstanceId>, by: i32) -> bool {
+        self.modify_global(TargetType::CharacterLimit, source, by, 0)
+    }
+
+    /// ModifyLifePoint 26D536C.
+    pub(crate) fn modify_life_point(&mut self, source: Option<InstanceId>, by: i32) -> bool {
+        let mut modifier = self.global_modifier(TargetType::LifePoint, source, by, 0);
+        let applied = self.is_playing() && self.apply_global_modifier(&mut modifier);
+        if applied {
+            // Whether or not the battle has ended of it. It tells what was to change (26D5534).
+            let given = Layer {
+                modifier,
+                ..Layer::default()
+            };
+            self.emit(BattleEvent::LifePointChanged, source, given);
+        }
+        applied
+    }
+
+    /// AddTempLifePoint 26D5658, of which no one hears as a change of the life points.
+    pub(crate) fn add_temp_life_point(&mut self, source: Option<InstanceId>, by: i32) -> bool {
+        let flag = Modifier::ALLOW_ADD_TEMP_LIFE_POINT;
+        by >= 1 && self.modify_global(TargetType::LifePoint, source, by, flag)
+    }
+
+    fn global_modifier(
+        &self,
+        target: TargetType,
+        source: Option<InstanceId>,
+        change: i32,
+        flags: u32,
+    ) -> Modifier {
+        let source = source.map(|id| ObjectPtr::new(self, id));
+        let mut modifier = Modifier::global(target, change, source);
+        modifier.flags = flags;
+        modifier
+    }
+
+    fn modify_global(
+        &mut self,
+        target: TargetType,
+        source: Option<InstanceId>,
+        change: i32,
+        flags: u32,
+    ) -> bool {
+        let mut modifier = self.global_modifier(target, source, change, flags);
+        self.is_playing() && self.apply_global_modifier(&mut modifier)
+    }
+
+    /// _ApplyGlobalModifier 26CEF0C and _DoApplyGlobalModifier 26ED144. Returns whether nothing has cancelled it.
+    fn apply_global_modifier(&mut self, modifier: &mut Modifier) -> bool {
+        let mode = Arc::clone(&self.mode);
+        mode.on_applying_global_modifier(self, modifier);
+        if !self.is_playing() {
+            return false;
+        }
+        // It hears of one that is cancelled too (26ED2F4).
+        if let Some(source) = modifier.source(self) {
+            self.output_modifier(source, modifier);
+        }
+        if modifier.is_cancelled() {
+            return false;
+        }
+        let change = modifier.final_delta().round().as_int();
+        let player = self.player();
+        let (before, after) = match modifier.target_type() {
+            TargetType::Cost => (
+                player.cost,
+                self.set_cost(player.cost.saturating_add(change)),
+            ),
+            TargetType::MaxCost => (
+                player.max_cost,
+                self.set_max_cost(player.max_cost.saturating_add(change)),
+            ),
+            TargetType::CharacterLimit => (
+                player.limit,
+                self.set_limit(player.limit.saturating_add(change)),
+            ),
+            TargetType::LifePoint => {
+                let temporary = modifier.has(Modifier::ALLOW_ADD_TEMP_LIFE_POINT);
+                (player.life_point, self.change_life_point(change, temporary))
+            }
+            // 26ED594.
+            TargetType::Hp | TargetType::Sp | TargetType::Ep | TargetType::TrySetHpZero => {
+                return false;
+            }
+        };
+        modifier.real_delta = Fp::from(after - before);
+        match modifier.source(self) {
+            Some(source) => self.applied_modifier(source, modifier),
+            None => {
+                let given = Layer {
+                    modifier: modifier.clone(),
+                    ..Layer::default()
+                };
+                self.emit(BattleEvent::AppliedModifier, None::<InstanceId>, given);
+            }
+        }
+        true
+    }
+
+    /// BattleCostManager.SetCost 2732A30. At the maximum the next point takes a whole period.
+    pub(super) fn set_cost(&mut self, cost: i32) -> i32 {
+        if self.is_playing() {
+            let player = &mut self.running_game().player;
+            player.cost = cost.min(player.max_cost).max(0);
+            if player.cost >= player.max_cost {
+                player.timer.restart();
+            }
+            let cost = player.cost;
+            self.record(Event::Cost { cost });
+        }
+        self.player().cost
+    }
+
+    /// BattleCostManager.SetMaxCost 2732DE8: not above MAX_COST_CEIL, which is that of the level (26854B4).
+    fn set_max_cost(&mut self, max: i32) -> i32 {
+        if self.is_playing() {
+            let game = self.running_game();
+            game.player.max_cost = max.min(game.run.cap);
+        }
+        self.player().max_cost
+    }
+
+    /// _SetNumCharacterLimit 26CC0F8.
+    fn set_limit(&mut self, limit: i32) -> i32 {
+        if self.is_playing() {
+            self.running_game().player.limit = limit.clamp(0, 99);
+        }
+        self.player().limit
+    }
+
+    /// 26ED41C-9B8: one that may be `temporary` adds nothing else, and what is lost takes the temporary points
+    /// first. Returns the others that are left.
+    fn change_life_point(&mut self, mut change: i32, temporary: bool) -> i32 {
+        if self.is_playing() {
+            let player = &mut self.running_game().player;
+            if temporary && change > 0 {
+                player.temp_life_point = player.temp_life_point.saturating_add(change);
+                change = 0;
+            }
+            if change < 0 {
+                let left = player.temp_life_point + change;
+                player.temp_life_point = left.max(0);
+                change = left.min(0);
+            }
+            // SetLifePoint 26CDB7C.
+            player.life_point = player.life_point.saturating_add(change);
+            if player.life_point <= 0 {
+                player.life_point = 0;
+                let mode = Arc::clone(&self.mode);
+                mode.on_player_life_to_zero(self);
+            }
+        }
+        self.player().life_point
+    }
+}

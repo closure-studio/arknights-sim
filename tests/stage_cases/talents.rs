@@ -819,7 +819,7 @@ fn the_other_exported_talent_is_refused_by_its_first_field() {
     let mut input = input(&[("char_226_hmau", 150, (2, 2), 1)]);
     (input.squad[0].phase, input.squad[0].level) = (1, 1);
     let error = Run::load(&MIRROR, ID, &PREFABS, &input).err().unwrap();
-    let field = "template hmau_t_1.eventToActions.ON_OUTPUT_MODIFIER: nothing brings";
+    let field = "template hmau_t_1.eventToActions.ON_OUTPUT_MODIFIER[0].$type: no part is registered for CheckTargetInRange";
     let expected = format!("char_226_hmau.talents[0].candidates[0] {field}");
     let error = error.to_string();
     assert!(error.contains(&expected), "{expected}\n{error}");
@@ -835,15 +835,15 @@ fn an_attachment_that_no_run_executes_is_refused_by_its_field() {
         let (_export, prefabs) = edited(&[NCBOW], "character", SPOT, &r);
         Run::load(&data, ID, &prefabs, &input(&[BLOCKER])).map_err(|e| e.to_string())
     };
+    let modifiers = "_additiveActiveBuffs.0.attributes.attributeModifiers";
     load(&|_| {}).unwrap();
+    load(&|r| *nested(component(r, ATTACHMENT), modifiers) = json!([[0, 1, "3f000000", 0, 0]]))
+        .unwrap();
     for (class, path, value) in [
         (ATTACHMENT, "_targetFamilyMask", json!(1)),
         (ATTACHMENT, "_probKey", json!("prob")),
-        (
-            ATTACHMENT,
-            "_additiveActiveBuffs.0.attributes.attributeModifiers",
-            json!([[1, 1, "00000000", 0, 0]]),
-        ),
+        // The attack speed.
+        (ATTACHMENT, modifiers, json!([[7, 1, "00000000", 0, 0]])),
         (VALIDATOR, "_targetOptions.targetSide", json!(2)),
         (VALIDATOR, "_targetOptions.targetMotion", json!(1)),
         (VALIDATOR, "_targetOptions.targetCategory", json!(1)),
@@ -903,7 +903,7 @@ fn a_node_that_no_run_executes_is_refused_by_its_field() {
             "ON_TAKE_DAMAGE",
             1,
             "_buffOwner",
-            json!("MODIFIER_ORIGINAL_SOURCE"),
+            json!("NOBODY"),
         ),
         (
             "bubble_t_1",

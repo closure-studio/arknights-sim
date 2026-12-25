@@ -7,9 +7,7 @@ use super::node_tests::{Act, act, cost, derive, new, refused, run, run_as};
 use super::talent_tests::{keyed, neighbours, passive, uids};
 use crate::engine::action::BUFF;
 use crate::engine::context::Snapshot;
-use crate::engine::{
-    BlackboardValue, BuffEvent, BuffId, FIXED_DELTA_TIME_FP, Fp, InstanceId, Panel,
-};
+use crate::engine::{BlackboardValue, BuffEvent, BuffId, FIXED_DELTA_TIME_FP, Fp, InstanceId};
 use crate::entity::{
     AbilityBuff, Attribute, DamageType, Flag, Limits, Operation, OverrideType, Trigger,
 };
@@ -40,7 +38,7 @@ fn finish(target: &str, key: &str) -> Act {
 }
 
 /// A buff without a group.
-fn alone(key: &str) -> AbilityBuff {
+pub(super) fn alone(key: &str) -> AbilityBuff {
     pays(key, &[])
 }
 
@@ -319,11 +317,9 @@ fn a_node_ends_the_buffs_of_a_kind() {
     assert_eq!(left(class, Some("STUNNED")), [false, false, true]);
     assert_eq!(left(class, Some("HEAL_FREE")), [true, true, false]);
     assert_eq!(left(class, Some("INVINCIBLE")), [true; 3]);
-    let node = act(
-        class,
-        json!({ "_targetType": OWN, "_abnormalFlag": "DOZE" }),
-    );
-    let rule = "require a flag that a buff can give";
+    assert_eq!(left(class, Some("DOZE")), [true; 3]);
+    let fields = json!({ "_targetType": OWN, "_abnormalFlag": "E_NUM" });
+    let (node, rule) = (act(class, fields), "require a flag");
     assert_eq!(refused(node), ("_abnormalFlag".into(), rule.into()));
 }
 
@@ -918,7 +914,7 @@ fn a_node_sets_a_modifier_of_a_buff() {
         own
     };
     let plain = b.unit(rangers).atk();
-    let defence = b.unit(rangers).panel.0[Panel::DEF];
+    let defence = b.unit(rangers).get(Attribute::Def).raw_value();
     let first = b.put(rangers, None, own());
     b.put(rangers, None, own());
     let added = |b: &BattleController| b.unit(rangers).atk() - plain;
@@ -934,7 +930,7 @@ fn a_node_sets_a_modifier_of_a_buff() {
     let last = node("ATK", "FINAL_ADDITION", 100., false);
     assert_eq!(set(&mut b, last), Fp::from(109));
     set(&mut b, node("DEF", "ADDITION", 5., false));
-    let now = Fp::from_raw(b.unit(rangers).panel.0[Panel::DEF]);
+    let now = b.unit(rangers).get(Attribute::Def);
     assert_eq!(now, Fp::from_raw(defence) + Fp::from(5));
     // 27402D0-7C: a new stack reads the data again.
     b.put(rangers, None, own());
@@ -953,14 +949,17 @@ fn a_node_sets_a_modifier_of_a_buff() {
     b.end_buff(rangers, better);
     assert_eq!(added(&b), Fp::from(1030));
 
-    for (node, field) in [
-        (node("ATK", "FINAL_SCALER", 1., false), "_formulaType"),
-        (node("MOVE_SPEED", "ADDITION", 1., false), "_attributeType"),
-        (
-            node("ATTACK_SPEED", "ADDITION", 1., false),
-            "_attributeType",
-        ),
-    ] {
-        assert_eq!(refused(node).0, field);
+    // 2742680: a scaler is a factor here, and -0.25 is not 1 - 0.25.
+    assert!(run(
+        &mut b,
+        rangers,
+        last,
+        &[node("ATK", "FINAL_SCALER", -0.25, false)]
+    ));
+    assert_eq!(b.unit(rangers).atk(), Fp::from(0));
+
+    for attribute in ["MOVE_SPEED", "ATTACK_SPEED", "SLOW_DOWN"] {
+        let node = node(attribute, "ADDITION", 1., false);
+        assert_eq!(refused(node).0, "_attributeType");
     }
 }

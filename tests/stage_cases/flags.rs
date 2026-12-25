@@ -1,7 +1,7 @@
 //! The heal-free, block-free and invincible flags and `stunImmune` in fights, on edited data
 //! through the production loader. Heals are in `src/engine/battle/heal_tests.rs`.
 use crate::buffs::adding;
-use crate::common::{CHARS, CUT, ID, LEVEL, PREFABS, Root, SLIME, replay};
+use crate::common::{CHARS, CUT, ID, LEVEL, PREFABS, SLIME, replay};
 use crate::slots::{BAIT, Deploy, NCBOW, SPOT, arena, input, stage};
 use crate::stun::{BLOCKER, ENEMY, OPERATOR, assert_log, find, stunning};
 use crate::unit_modes::squad_cut;
@@ -9,6 +9,7 @@ use arknights_sim::engine::{Attribute, BattleController, Buff, Flag, Fp};
 use arknights_sim::stage::{GameData, Run};
 use arknights_sim::trace::Event;
 use serde_json::{Value, json};
+use std::fs;
 use std::sync::Arc;
 
 fn begin(data: &GameData, squad: &[Deploy<'_>]) -> BattleController {
@@ -273,7 +274,7 @@ fn a_stun_leaves_an_immune_enemy_alone_but_its_buff_runs() {
 }
 
 #[test]
-fn an_immunity_to_what_no_buff_can_do_changes_nothing() {
+fn an_immunity_hides_no_other_flag() {
     let others = [
         "silenceImmune",
         "sleepImmune",
@@ -309,15 +310,39 @@ fn an_immunity_to_what_no_buff_can_do_changes_nothing() {
     assert_eq!(play(true), play(false));
 }
 
+/// 434EB8C-EC3C, 434E8D4: the lower one of the two frames that its level is between decides, and those of the
+/// trust do not. Loading refused an operator with one.
 #[test]
-fn a_stun_immunity_of_an_operator_is_refused_by_name() {
-    let mut cut = squad_cut();
-    let frames = &mut cut[CHARS][SPOT]["phases"][0]["attributesKeyFrames"];
-    frames[0]["data"]["stunImmune"] = json!(true);
-    let root = Root::write(&cut);
-    let data = GameData::open(&root.0).unwrap();
-    let run = Run::load(&data, ID, &PREFABS, &input(&[(SPOT, 30, (2, 2), 1)]));
-    let error = run.err().unwrap().to_string();
-    let rule = "attributesKeyFrames[0].data.stunImmune: require false on a character";
-    assert!(error.contains(rule), "{error}");
+fn a_stun_leaves_an_operator_alone_that_is_immune_by_its_frame() {
+    const PHASE: &str = "/phases/0/attributesKeyFrames";
+    for (frames, at, level, immune) in [
+        (PHASE, 0, 1, true),
+        (PHASE, 0, 39, true),
+        (PHASE, 0, 40, false),
+        (PHASE, 1, 39, false),
+        (PHASE, 1, 40, true),
+        ("/favorKeyFrames", 0, 1, false),
+    ] {
+        let (root, _) = arena(NCBOW, |_| {});
+        let mut table = squad_cut()[CHARS].clone();
+        let frames = table[SPOT].pointer_mut(frames).unwrap();
+        frames[at]["data"]["stunImmune"] = json!(true);
+        fs::write(root.0.join(CHARS), table.to_string()).unwrap();
+        let data = GameData::open(&root.0).unwrap();
+        let mut input = input(&[BLOCKER]);
+        input.squad[0].level = level;
+        let run = Arc::new(Run::load(&data, ID, &PREFABS, &input).unwrap());
+        let play = |stunned| {
+            let mut b = replay::recorded(Arc::clone(&run), 0);
+            replay::advance_to(&mut b, 99);
+            if stunned {
+                let id = find(&b, OPERATOR);
+                let stun = stunning("stun", Some(Fp::from(1)));
+                b.add_buff(id, None, stun).unwrap();
+            }
+            replay::advance_to(&mut b, 200);
+            rows(&b, 99)
+        };
+        assert_eq!(play(true) == play(false), immune, "{at} {level}");
+    }
 }

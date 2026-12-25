@@ -6,9 +6,10 @@ use super::node_tests::{
 };
 use super::push_tests::held;
 use super::side_tests::advance_until;
-use super::skill_tests::{alone, fill, only, run_to, skill};
+use super::skill_tests::{alone, fill, only, run_to};
 use super::talent_tests::{edited_neighbours, neighbours, passive, uids};
 use super::*;
+use crate::engine::context::AttackInfo;
 use crate::engine::{Attribute, InstanceId, Operation as Op};
 use crate::entity::{
     AbilityBuff, AbilityData, AbilityGroup, AbilityId, Attack, Character, Clip, DamageType,
@@ -563,7 +564,7 @@ fn a_node_acts_only_if_the_list_reaches_it() {
             if b.unit(id).abilities[ability.0].cast.is_some() {
                 done.push("cast".into());
             }
-            if skill(&mut b, id).sp == Fp::from(0) {
+            if b.unit(id).sp.value() == Fp::from(0) {
                 done.push("no sp".into());
             }
             assert_eq!(b.character(id).state(), state);
@@ -611,12 +612,12 @@ fn an_area_hits_everyone_in_it() {
         });
         (hits.collect::<Vec<_>>(), result)
     };
-    let atk = b.unit(spot).atk() * Fp::from_float(0.5);
-    let amount = b.unit(enemy).calculate(atk, DamageType::Arts);
+    let info = AttackInfo::new(b.unit(spot).atk(), DamageType::Arts, Fp::from_float(0.5));
+    let amount = b.unit(enemy).calculate(&info, None);
     let hit = (
         b.instance_uid(enemy),
         b.instance_uid(spot),
-        amount.raw_value().abs(),
+        amount.raw_value(),
     );
     assert_eq!(run(&mut b, None), (vec![], false));
     assert_eq!(run(&mut b, Some(spot)), (vec![hit], true));
@@ -810,8 +811,8 @@ fn the_finish_of_a_buff_of_a_unit_that_leaves_has_what_the_later_ones_give() {
     let strong = buff("strong", &[more(Attribute::Atk), more(Attribute::MaxHp)]);
     let strong = plain("strong").like(strong);
     b.put(croissant, Some(croissant), strong);
-    let atk = b.unit(croissant).atk();
-    let hit = b.unit(rangers).calculate(atk, DamageType::Arts);
+    let info = AttackInfo::new(b.unit(croissant).atk(), DamageType::Arts, Fp::from(1));
+    let hit = b.unit(rangers).calculate(&info, None);
     let (from, other) = (b.trace().unwrap().len(), b.instance_uid(rangers));
     let own = b.instance_uid(croissant);
     b.finish_me(croissant, Reason::Withdraw);
@@ -822,7 +823,7 @@ fn the_finish_of_a_buff_of_a_unit_that_leaves_has_what_the_later_ones_give() {
             _ => None,
         })
         .collect();
-    assert_eq!(hits, [-hit]);
+    assert_eq!(hits, [hit]);
     // SetHpInternal 27BD47C writes no HP of a unit that is not alive, whose maximum goes back all the same.
     let mut rows = b.trace().unwrap()[from..].iter();
     assert!(!rows.any(|r| matches!(r.event, Event::Recover { uid, .. } if uid == own)));
@@ -1026,10 +1027,10 @@ fn a_skill_can_be_interrupted_and_lose_its_sp() {
     let id = only(&b);
     let interrupt = [interrupt()];
     fill(&mut b, id);
-    let sp = skill(&mut b, id).sp;
+    let sp = b.unit(id).sp.value();
     let rows = rows_of(&mut b, id, |b| assert!(run(b, id, 0, &interrupt)));
     assert_eq!(rows, []);
-    assert_eq!(skill(&mut b, id).sp, sp);
+    assert_eq!(b.unit(id).sp.value(), sp);
 
     assert!(b.use_skill(id));
     run_for(&mut b, 5);
@@ -1052,12 +1053,12 @@ fn a_skill_can_be_interrupted_and_lose_its_sp() {
         let clear = |b: &mut _| assert!(run(b, id, 0, &[clear_sp()]));
         let rows = rows_of(&mut b, id, clear);
         assert_eq!(texts(&rows), expected);
-        assert_eq!(skill(&mut b, id).sp, Fp::from(0));
+        assert_eq!(b.unit(id).sp.value(), Fp::from(0));
     }
     run_for(&mut b, 29);
-    assert_eq!(skill(&mut b, id).sp, Fp::from(0));
+    assert_eq!(b.unit(id).sp.value(), Fp::from(0));
     run_for(&mut b, 2);
-    assert_eq!(skill(&mut b, id).sp, Fp::from(1));
+    assert_eq!(b.unit(id).sp.value(), Fp::from(1));
 }
 
 /// 32F3D04: the mode at the moment of the event, by the first index that names it. The lethal hit of

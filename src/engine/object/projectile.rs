@@ -239,7 +239,7 @@ impl BattleController {
             };
             // Projectile.OnHitTarget 29EBE5C, before its actions.
             if let Some(source) = source {
-                self.raise(BuffEvent::ProjectileHitTarget, source, layer);
+                self.raise(BuffEvent::ProjectileHitTarget, source, layer.clone());
             }
             self.within(
                 |top| *top = layer,

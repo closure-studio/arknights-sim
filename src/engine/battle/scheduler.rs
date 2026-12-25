@@ -37,8 +37,10 @@ impl Game {
 impl BattleController {
     /// Scheduler.InitOrNot 2A2ED6C.
     pub(super) fn init_scheduler(&mut self) {
-        let destroyed: Listener = Arc::new(|battle, (id, _)| battle.on_unit_destroyed(id));
-        let recycled: Listener = Arc::new(|battle, (id, _)| battle.on_enemy_recycled(id));
+        let destroyed: Listener =
+            Arc::new(|battle, (id, _)| battle.on_unit_destroyed(id.expect("it has a unit")));
+        let recycled: Listener =
+            Arc::new(|battle, (id, _)| battle.on_enemy_recycled(id.expect("it has a unit")));
         self.events
             .listen(BattleEvent::UnitFinish, false, &destroyed);
         self.events

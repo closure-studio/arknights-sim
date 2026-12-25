@@ -20,6 +20,9 @@ use super::{
 pub(super) mod ability_tests;
 mod action;
 mod attack;
+#[cfg(test)]
+mod attribute_tests;
+mod attributes;
 mod block;
 mod buff;
 #[cfg(test)]
@@ -33,13 +36,24 @@ mod buff_tests;
 mod buff_time_tests;
 #[cfg(test)]
 mod cast_tests;
+mod element;
+#[cfg(test)]
+mod element_tests;
 #[cfg(test)]
 mod event_tests;
 #[cfg(test)]
+mod flag_tests;
+#[cfg(test)]
 mod frame_tests;
+mod global_modifier;
+#[cfg(test)]
+mod global_modifier_tests;
 #[cfg(test)]
 mod heal_tests;
 mod lifecycle;
+mod modifier;
+#[cfg(test)]
+mod modifier_tests;
 #[cfg(test)]
 mod node_tests;
 #[cfg(test)]
@@ -59,6 +73,8 @@ mod side_tests;
 mod skill;
 #[cfg(test)]
 mod skill_tests;
+#[cfg(test)]
+mod sp_tests;
 #[cfg(test)]
 mod talent_tests;
 #[cfg(test)]
@@ -115,7 +131,6 @@ pub struct Game {
     cost_lock: i32,
     /// ReplayController.Options.retryFailedLogs.
     retry_failed_logs: bool,
-    life_point: i32,
     result: Option<GameResult>,
     map_random: LegacyRandom,
     recycled: Vec<u32>,
@@ -132,10 +147,6 @@ impl Game {
 
     pub fn result(&self) -> Option<GameResult> {
         self.result
-    }
-
-    pub fn life_point(&self) -> i32 {
-        self.life_point
     }
 
     // The recycled holders are always on top of the native LIFO pool.
@@ -274,7 +285,6 @@ impl BattleController {
         self.mode
             .on_map_random_reset(stage.random_seed, &mut map_random);
         self.game = Some(Game {
-            life_point: stage.max_life_point,
             map_random,
             // One temporary per template has already been recycled during loading.
             recycled: vec![1; stage.enemies.len()],
@@ -309,19 +319,7 @@ impl BattleController {
             .expect("game routines run only after start_game")
     }
 
-    pub(super) fn reduce_life_point(&mut self, amount: i32) {
-        let game = self.running_game();
-        // SB9: later leaks in the lethal frame change the wave list and count, not life.
-        if game.result.is_some() {
-            return;
-        }
-        game.life_point = (game.life_point - amount).max(0);
-        if game.life_point == 0 {
-            self.finish_game(GameResult::Lose);
-        }
-    }
-
-    fn finish_game(&mut self, result: GameResult) {
+    pub(in crate::engine) fn finish_game(&mut self, result: GameResult) {
         let game = self.running_game();
         assert!(game.result.is_none(), "game already finished");
         let host = game.scheduler_host;
@@ -330,7 +328,7 @@ impl BattleController {
         game.result = Some(result);
         let event = Event::FinishGame {
             result,
-            life: game.life_point,
+            life: game.life_point(),
             counts: game.counts(),
         };
         self.record(event);

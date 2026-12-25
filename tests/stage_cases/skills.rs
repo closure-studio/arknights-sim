@@ -6,7 +6,7 @@ use crate::common::{
 use crate::slots::{MELEE, RANG, SPOT, input, no_pre};
 use crate::unit_modes::{edited, field, mode0, read, record, squad_cut};
 use arknights_sim::engine::{
-    Attribute, BattleController, Buff, Fp, Modifier, Operation as Op, Phase,
+    Attribute, AttributeModifier, BattleController, Buff, Fp, Operation as Op, Phase,
 };
 use arknights_sim::stage::{
     Assembly, GameData, Input, Member, Operation, Parameters, PrefabData, Run, SkillCast,
@@ -144,7 +144,7 @@ fn sp(cost: i32, initial: i32, source: SpSource) -> SpConfig {
 
 #[test]
 fn a_skill_loads_from_its_row_and_its_prefab() {
-    let modifier = |attribute, operation, value| Modifier {
+    let modifier = |attribute, operation, value| AttributeModifier {
         attribute,
         operation,
         value: Fp::from_float(value),
@@ -265,6 +265,7 @@ fn a_row_that_no_battle_executes_is_refused_by_its_field() {
     for (entry, value) in [
         ("skill_max_trigger_time", json!({"value": 2})),
         ("skill_cost_min_sp", json!({"value": 5})),
+        ("INCREASE_WHEN_ATTACK", json!({"value": 2})),
     ] {
         let (_root, data) = row(|level| {
             let mut value = value.clone();
@@ -299,15 +300,10 @@ fn a_prefab_that_no_battle_executes_is_refused_by_its_field() {
         (ACTIVE, "_metadata.blackboardPrefix".into(), json!("x.")),
         (ACTIVE, "_buffs".into(), json!([buff, buff])),
         (ACTIVE, own("overrideType"), json!(5)),
-        (ACTIVE, own("attributes.abnormalFlags"), json!([0])),
+        (ACTIVE, own("attributes.abnormalFlags"), json!([16])),
         // Two flags are no null reference.
-        (ACTIVE, own("attributes.abnormalFlags"), json!([11, 0])),
-        (ACTIVE, format!("{first}.attributeType"), json!(23)),
-        (
-            ACTIVE,
-            format!("{first}.fetchBaseValueFromSourceEntity"),
-            json!(1),
-        ),
+        (ACTIVE, own("attributes.abnormalFlags"), json!([16, 0])),
+        (ACTIVE, format!("{first}.attributeType"), json!(6)),
     ] {
         let (_root, prefabs) = skill_with(class, &path, value);
         let class = class.rsplit('.').next().unwrap();
@@ -495,7 +491,7 @@ fn a_replacement_row_or_prefab_that_no_battle_executes_is_refused_by_its_field()
 fn an_end_animation_after_the_attack_of_an_operator_is_refused() {
     let ends = |record, class| no_pre(record, class, ["Attack", "Attack", "Idle"]);
     let spot = member(SPOT, 0, 0, 1);
-    let time = |m: &Modifier| m.attribute == Attribute::BaseAttackTime;
+    let time = |m: &AttributeModifier| m.attribute == Attribute::BaseAttackTime;
     let (_, _, buff) = cast_of(&assemble(&MIRROR, &PREFABS, &spot));
     assert!(buff.modifiers.iter().any(time));
     let rule = "NoPreOneshotAnimation: require at most one, on an enemy";
@@ -702,7 +698,7 @@ fn a_template_that_switches_modes_otherwise_is_refused_by_its_field() {
         ("ON_BUFF_START", json!([node, null]), "ON_BUFF_START[1]"),
         (
             "ON_BUFF_START/0/_targetType",
-            json!("MODIFIER_ORIGINAL_SOURCE"),
+            json!("NOBODY"),
             "ON_BUFF_START[0]._targetType",
         ),
         (
@@ -712,7 +708,7 @@ fn a_template_that_switches_modes_otherwise_is_refused_by_its_field() {
         ),
         (
             "ON_BUFF_FINISH/0/_targetType",
-            json!("MODIFIER_ORIGINAL_SOURCE"),
+            json!("NOBODY"),
             "ON_BUFF_FINISH[0]._targetType",
         ),
         (

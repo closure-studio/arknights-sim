@@ -3,8 +3,7 @@ use super::side_tests::{DATA, advance_until, events, find, mixed, start, targets
 use super::*;
 use crate::engine::{Attribute, EnemyState, InstanceId, Operation as Op, TickEvent};
 use crate::entity::{
-    AbilityId, Action, Attack, Base, BattleSide, Content, DamageType, Hit, ModeEntry, Panel,
-    Preference,
+    AbilityId, Action, Attack, Base, BattleSide, Content, DamageType, Hit, ModeEntry, Preference,
 };
 use crate::stage::{GridPosition, Input, Member, Operation};
 
@@ -432,8 +431,9 @@ fn a_cut_cast_plays_its_end_animation_unless_it_could_be_followed_at_once() {
         let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 1)]);
         let slime = template(&run, SLIME);
         let spec = &mut run.enemies[slime];
-        spec.panel.0[Panel::BASE_ATTACK_TIME] = Fp::from_float(period / 30.).raw_value();
-        spec.panel.0[Panel::ATTACK_SPEED] = Fp::from(100).raw_value();
+        spec.panel
+            .set(Attribute::BaseAttackTime, Fp::from_float(period / 30.));
+        spec.panel.set(Attribute::AttackSpeed, Fp::from(100));
         let combat = spec.combat.as_mut().unwrap();
         let data = &mut combat.abilities[0];
         (data.interrupt_on_detach, data.end_anim) = (true, end_anim);
@@ -546,10 +546,10 @@ fn a_unit_with_no_more_than_the_tolerance_left_is_no_target() {
 fn shooting(base: Base) -> (BattleController, InstanceId) {
     let mut run = load("main_00-01", &[(RANG, 1, (1, 6), 0)]);
     run.initial = run.cap;
-    run.squad[0].panel.0[Panel::HP_RECOVERY_PER_SEC] = Fp::from(2).raw_value();
+    run.squad[0].panel.set(Attribute::HpRecovery, Fp::from(2));
     for spec in &mut run.enemies {
-        spec.panel.0[Panel::DEF] = 0;
-        spec.panel.0[Panel::HP] = Fp::from(100_000).raw_value();
+        spec.panel.set(Attribute::Def, Fp::from(0));
+        spec.panel.set(Attribute::MaxHp, Fp::from(100_000));
     }
     let Attack::Own { clip, .. } = &mut run.squad[0].combat.abilities[0].attack else {
         panic!("he plays a clip");

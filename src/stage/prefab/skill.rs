@@ -2,10 +2,10 @@ use super::combat::{ATK_SCALE, Basic, Class, Owner, awakes};
 use super::common::{MARK, PARALLEL, mark, parallel, short};
 use super::modes::ModeIndices;
 use super::search::{rules, search};
+use super::talent::untimed;
 use super::*;
-use crate::entity::{Attribute, Flag, Rules};
-use crate::parts::buff::gives;
-use crate::read::Rule::{Attributes, Skills, Targets};
+use crate::entity::Rules;
+use crate::read::Rule::{Skills, Targets};
 use std::sync::Arc;
 
 /// What BasicSkill must have, whatever the class of the skill. Not listed here and below is what only
@@ -298,15 +298,14 @@ fn buff_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Check
     let rule = Skills("require 1 in a group");
     own.check(second.is_none() || lasts, "_waitForCasting", rule);
     no_prefix(own, ability);
-    let undeadable = &[gives(6, Flag::Undeadable)];
-    let buff = only_buff(own, ability, |f, d| Ok(buff_data(f, d, undeadable)?.into()));
+    let buff = only_buff(own, ability, |f, d| Ok(buff_data(f, d)?.into()));
     let mark = second.map(|second| mark(f, h, second)).transpose();
     let buff = buff?;
     let after = after.transpose()?.map(|c| {
         let f = &f.below("BuffAfterAffecting.");
         let flags = &[("_onlyCheckOnStopAffect", 0)];
         c.data.flags(f, Abilities, flags);
-        only_buff(f, &c.data, stun)
+        only_buff(f, &c.data, |f, d| Ok(buff_data(f, d)?.into()))
     });
     Ok(SkillKind::Buff {
         enters_state,
@@ -349,18 +348,6 @@ fn only_buff(
         return Err(one());
     };
     read(&f.below("_buffs[0]."), &buff)
-}
-
-/// The buff that comes after the one of the cast, which may last one update longer. A stunned operator
-/// casts nothing, so it is gone before the next one comes.
-fn stun(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
-    let data = buff_data(f, d, &[gives(0, Flag::Stunned)])?;
-    let rule = Attributes("require none");
-    let list = "attributes.attributeModifiers";
-    f.check(data.changes.is_empty(), list, rule);
-    let rule = Attributes("require STUNNED (0)");
-    f.check(!data.flags.is_empty(), "attributes.abnormalFlags", rule);
-    Ok(data.into())
 }
 
 const MELEE_ATTACK: &str = "Torappu.Battle.Abilities.MeleeAttack";
@@ -490,23 +477,7 @@ pub(super) fn hit_buffs(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Vec<Arc<Buf
     let list = || f.reject(name, Data("require a list of buffs"));
     let buffs = d.get(name).map_err(|_| list())?;
     let buffs = buffs.elements().map_err(|_| list())?.enumerate();
-    every(buffs.map(|(i, buff)| hit_buff(&f.below(&format!("{name}[{i}].")), &buff)))
-}
-
-/// A buff that a hit puts on its target.
-fn hit_buff(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Arc<BuffData>> {
-    let data = buff_data(f, d, &[gives(0, Flag::Stunned)])?;
-    let known = [
-        Attribute::Atk,
-        Attribute::Def,
-        Attribute::Res,
-        Attribute::TauntLevel,
-    ];
-    let mut changes = data.changes.iter();
-    let all = changes.all(|change| known.contains(&change.attribute));
-    let rule = "require only changes of ATK, DEF, RES or the taunt level by a hit";
-    f.check(all, "attributes.attributeModifiers", Attributes(rule));
-    Ok(data.into())
+    every(buffs.map(|(i, buff)| untimed(&f.below(&format!("{name}[{i}].")), &buff)))
 }
 
 fn attack_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<SkillKind> {

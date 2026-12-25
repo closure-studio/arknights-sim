@@ -80,7 +80,7 @@ impl Field {
         match self {
             Self::Target => top.target = given.target,
             Self::Ability => top.ability = given.ability,
-            Self::Modifier => top.modifier = given.modifier,
+            Self::Modifier => top.modifier = given.modifier.clone(),
             Self::Projectile => top.projectile = given.projectile,
             Self::Tile => top.tile = given.tile,
             Self::MainTarget => top.main_target = given.main_target,
@@ -144,10 +144,10 @@ events! {
     2 BuffTrigger "ON_BUFF_TRIGGER" OWN Owner [] 0 Nothing None;
     3 OwnerKilled "ON_OWNER_KILLED" UNASKED Owner [MainTarget] 0 Nothing None;
     4 OwnerFinish "ON_OWNER_FINISH" UNASKED Owner [MainTarget] 0 Nothing None;
-    5 BeforeApplyingModifier "ON_BEFORE_APPLYING_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier Some("T5");
-    6 ApplyingModifier "ON_APPLYING_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier Some("T5");
-    7 AppliedModifier "ON_APPLIED_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier Some("T5");
-    8 OutputModifier "ON_OUTPUT_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier Some("T5");
+    5 BeforeApplyingModifier "ON_BEFORE_APPLYING_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier None;
+    6 ApplyingModifier "ON_APPLYING_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier None;
+    7 AppliedModifier "ON_APPLIED_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier None;
+    8 OutputModifier "ON_OUTPUT_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier None;
     9 TargetKilled "ON_TARGET_KILLED" ALWAYS Pushed [Target] 10 Nothing None;
     10 TakeDamage "ON_TAKE_DAMAGE" ALWAYS Owner [Modifier] 2 Modifier None;
     11 OutputDamage "ON_OUTPUT_DAMAGE" ALWAYS Owner [Modifier] 2 Modifier None;
@@ -169,7 +169,7 @@ events! {
     27 BeforeTrySetHpZero "ON_BEFORE_TRY_SET_HP_ZERO" ALWAYS Owner [Modifier] 2 Modifier None;
     28 BeforeDisappear "ON_BEFORE_DISAPPEAR" ALWAYS Owner [] 0 Nothing Some("T6");
     29 OwnerKilledByMainTarget "ON_OWNER_KILLED_BY_MAIN_TARGET" UNASKED Owner [MainTarget] 0 Nothing None;
-    30 AbnormalFlagDirty "ON_ABNORMAL_FLAG_DIRTY" ALWAYS Owner [] 0 Nothing Some("T5");
+    30 AbnormalFlagDirty "ON_ABNORMAL_FLAG_DIRTY" ALWAYS Owner [] 0 Nothing None;
     31 AfterCalculateDamage "ON_AFTER_CALCULATE_DAMAGE" ALWAYS Pushed [Target] 2 Nothing None;
     32 BuffLateEnable "ON_BUFF_LATE_ENABLE" OWN Owner [] 0 Nothing None;
     33 SkillStart "ON_SKILL_START" ALWAYS Owner [Ability] 0 Nothing Some("T10");
@@ -180,13 +180,13 @@ events! {
     38 CollideWithHighland "ON_COLLIDE_WITH_HIGHLAND" ALWAYS Owner [] 0 Nothing Some("T12");
     39 BeforeExitUnbalancedState "ON_BEFORE_EXIT_UNBALANCED_STATE" ALWAYS Owner [] 0 Nothing Some("T6");
     40 CalculateCachedProjectileDamage "ON_CALCULATE_CACHED_PROJECTILE_DAMAGE" ALWAYS Pushed [Target, AtkInfo] 2 AtkInfo None;
-    41 ApplyingSkippedModifier "ON_APPLYING_SKIPPED_MODIFIER" HEARD Owner [Modifier] 2 Modifier Some("T5");
+    41 ApplyingSkippedModifier "ON_APPLYING_SKIPPED_MODIFIER" HEARD Owner [Modifier] 2 Modifier None;
     42 AbilityInterrupted "ON_ABILITY_INTERRUPTED" HEARD Owner [Ability] 0 Nothing None;
     43 BeforeAppear "ON_BEFORE_APPEAR" HEARD Owner [] 0 Nothing Some("T6");
     44 OwnerRootTileChanged "ON_OWNER_ROOT_TILE_CHANGED" HEARD Owner [Tile] 0 Nothing Some("T12");
     45 OtherResistableBuffStart "ON_OTHER_RESISTABLE_BUFF_START" HEARD Owner [MainBuff] 0 Nothing None;
-    46 BeforeTrySetEpZero "ON_BEFORE_TRY_SET_EP_ZERO" NEVER Owner [] 2 Nothing Some("T5");
-    47 EsOverZero "ON_ES_OVER_ZERO" NEVER Owner [] 0 Nothing Some("T5");
+    46 BeforeTrySetEpZero "ON_BEFORE_TRY_SET_EP_ZERO" NEVER Owner [] 2 Nothing None;
+    47 EsOverZero "ON_ES_OVER_ZERO" NEVER Owner [] 0 Nothing None;
     48 EnterMagiccircuit "ON_ENTER_MAGICCIRCUIT" ALWAYS Owner [] 0 Nothing Some("T14");
     49 LeaveMagiccircuit "ON_LEAVE_MAGICCIRCUIT" ALWAYS Owner [] 0 Nothing Some("T14");
     50 OwnerDying "ON_OWNER_DYING" UNASKED Owner [] 0 Nothing None;
@@ -200,16 +200,16 @@ events! {
     58 LegionModeRefreshCard "ON_LEGION_MODE_REFRESH_CARD" HEARD Pushed [] 0 Nothing Some("legion mode");
     59 MotionModeChanged "ON_MOTION_MODE_CHANGED" HEARD Owner [] 0 Nothing Some("T12");
     60 SandboxOwnerResChanged "ON_SANDBOX_OWNER_RES_CHANGED" NEVER Owner [] 0 Nothing Some("sandbox");
-    61 BeforeTargetApplyModifier "ON_BEFORE_TARGET_APPLY_MODIFIER" HEARD Owner [Modifier] 2 Modifier Some("T5");
+    61 BeforeTargetApplyModifier "ON_BEFORE_TARGET_APPLY_MODIFIER" HEARD Owner [Modifier] 2 Modifier None;
     62 EnterLevitateState "ON_ENTER_LEVITATE_STATE" HEARD Owner [] 0 Nothing Some("T12");
     63 BeforeExitLevitateState "ON_BEFORE_EXIT_LEVITATE_STATE" HEARD Owner [] 0 Nothing Some("T12");
     64 EntityWillOverlap "ON_ENTITY_WILL_OVERLAP" HEARD Pushed [Target] 0 Nothing Some("T11");
     65 SkillCastSucceed "ON_SKILL_CAST_SUCCEED" HEARD Owner [Ability] 0 Nothing Some("T10");
     66 DirectionChanged "ON_DIRECTION_CHANGED" HEARD Owner [] 0 Nothing Some("T6");
     67 BeforeDirectionChange "ON_BEFORE_DIRECTION_CHANGE" HEARD Owner [] 0 Nothing Some("T6");
-    68 TakeEpDamage "ON_TAKE_EP_DAMAGE" HEARD Owner [Modifier] 2 Modifier Some("T5");
-    69 EpBreakStart "ON_EP_BREAK_START" HEARD Owner [] 2 Nothing Some("T5");
-    70 EpBreakFinish "ON_EP_BREAK_FINISH" HEARD Owner [] 2 Nothing Some("T5");
+    68 TakeEpDamage "ON_TAKE_EP_DAMAGE" HEARD Owner [Modifier] 2 Modifier None;
+    69 EpBreakStart "ON_EP_BREAK_START" HEARD Owner [] 2 Nothing None;
+    70 EpBreakFinish "ON_EP_BREAK_FINISH" HEARD Owner [] 2 Nothing None;
     71 BeforeFalldown "ON_BEFORE_FALLDOWN" HEARD Pushed [] 0 Nothing Some("T12");
     72 OwnerBeforeDead "ON_OWNER_BEFORE_DEAD" UNFILTERED Owner [] 0 Nothing None;
     73 BeingCalculateDamage "ON_BEING_CALCULATE_DAMAGE" HEARD Owner [AtkInfo] 2 AtkInfo None;
@@ -218,11 +218,11 @@ events! {
     76 CooperatePlayerDying "COOPERATE_PLAYER_DYING" HEARD Pushed [] 0 Nothing Some("cooperate mode");
     77 CooperatePlayerRevive "COOPERATE_PLAYER_REVIVE" HEARD Pushed [] 0 Nothing Some("cooperate mode");
     78 EnterUnbalancedState "ON_ENTER_UNBALANCED_STATE" HEARD Owner [] 0 Nothing Some("T12");
-    79 BeforeEpBreakFinish "ON_BEFORE_EP_BREAK_FINISH" HEARD Owner [] 2 Nothing Some("T5");
+    79 BeforeEpBreakFinish "ON_BEFORE_EP_BREAK_FINISH" HEARD Owner [] 2 Nothing None;
     80 ToggleSkillStart "ON_TOGGLE_SKILL_START" ALWAYS Owner [Ability] 0 Nothing Some("T10");
-    81 BeforeEpBreakStart "ON_BEFORE_EP_BREAK_START" HEARD Owner [] 2 Nothing Some("T5");
+    81 BeforeEpBreakStart "ON_BEFORE_EP_BREAK_START" HEARD Owner [] 2 Nothing None;
     82 PostTrySetHpZero "ON_POST_TRY_SET_HP_ZERO" HEARD Owner [MainBuff] 2 Nothing None;
-    83 AfterOutputElementDamage "ON_AFTER_OUTPUT_ELEMENT_DAMAGE" HEARD Owner [Modifier] 2 Nothing Some("T5");
+    83 AfterOutputElementDamage "ON_AFTER_OUTPUT_ELEMENT_DAMAGE" HEARD Owner [Modifier] 2 Nothing None;
     84 BeforeAbilitySpellOn "ON_BEFORE_ABILITY_SPELL_ON" HEARD Owner [Ability] 0 Nothing None;
     85 AfterOutputHeal "ON_AFTER_OUTPUT_HEAL" HEARD Owner [Modifier] 2 Nothing None;
     86 LegionModeDangerLevelRefresh "ON_LEGION_MODE_DANGER_LEVEL_REFRESH" HEARD Pushed [] 0 Nothing Some("legion mode");
@@ -232,12 +232,12 @@ events! {
     90 HalfIdleGainEquip "HALF_IDLE_GAIN_EQUIP" HEARD Owner [MainTarget] 0 Nothing Some("half idle mode");
     91 HalfIdleGainTrap "HALF_IDLE_GAIN_TRAP" HEARD Owner [MainTarget] 0 Nothing Some("half idle mode");
     92 OutputAtkOrHealEachSpell "ON_OUTPUT_ATK_OR_HEAL_EACH_SPELL" ALWAYS Owner [Ability] 2 Nothing None;
-    93 PalsyOverflow "ON_PALSY_OVERFLOW" HEARD Pushed [] 0 Nothing Some("T5");
-    94 TriggerPalsy "ON_TRIGGER_PALSY" HEARD Pushed [] 0 Nothing Some("T5");
+    93 PalsyOverflow "ON_PALSY_OVERFLOW" HEARD Pushed [] 0 Nothing Some("T12");
+    94 TriggerPalsy "ON_TRIGGER_PALSY" HEARD Pushed [] 0 Nothing Some("T12");
     95 SkillRetriggered "ON_SKILL_RETRIGGERED" ALWAYS Owner [Ability] 0 Nothing Some("T10");
     96 AutoChessModeChanged "ON_AUTO_CHESS_MODE_CHANGED" NEVER Owner [] 0 Nothing Some("auto chess mode");
     97 OwnerBlockModeChanged "ON_OWNER_BLOCK_MODE_CHANGED" ALWAYS Owner [] 0 Nothing Some("T12");
-    98 OwnerHpFull "ON_OWNER_HP_FULL" HEARD Owner [] 2 Nothing Some("T5");
+    98 OwnerHpFull "ON_OWNER_HP_FULL" HEARD Owner [] 2 Nothing None;
     99 ProjectileSelectTargets "ON_PROJECTILE_SELECT_TARGETS" ALWAYS Owner [Projectile] 0 Nothing Some("T9");
     100 OwnerReborn "ON_OWNER_REBORN" UNASKED Owner [] 0 Nothing Some("T14");
     101 SandboxV3ResourceCntChange "ON_SANDBOX_V3_RESOURCE_CNT_CHANGE" HEARD Owner [] 0 Nothing Some("sandbox V3");

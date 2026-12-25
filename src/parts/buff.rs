@@ -1,66 +1,23 @@
 //! Reading a BuffData, whichever file has it, and checking it with a board.
 use crate::engine::{Blackboard, BlackboardValue, Fp};
 use crate::entity::{
-    Attribute, BuffData, Change, Flag, LifeType, Limits, Operation, OverrideType, Trigger,
+    ATTRIBUTES, AttributeRow, BuffData, COMBOS, Change, FLAGS, Flag, LifeType, Limits, Masks,
+    Operation, OverrideType, Trigger, flags_in,
 };
 use crate::read::Rule::{self, Abilities, Attributes, Data};
-use crate::read::{Faults, Fields, Result, Unused};
+use crate::read::{Faults, Fields, Result, Unused, every};
 use crate::trace::token;
 
-/// AttributeType: the blackboard key of a modifier is the name of its enum member, in any case
-/// (2740418), and its number is the panel slot.
-pub(crate) const ATTRIBUTES: [(Attribute, &str); 10] = [
-    (Attribute::MaxHp, "max_hp"),
-    (Attribute::Atk, "atk"),
-    (Attribute::Def, "def"),
-    (Attribute::Res, "magic_resistance"),
-    (Attribute::AttackSpeed, "attack_speed"),
-    (Attribute::BaseAttackTime, "base_attack_time"),
-    (Attribute::HpRecovery, "hp_recovery_per_sec"),
-    (
-        Attribute::HpRecoveryByMaxHp,
-        "hp_recovery_per_sec_by_max_hp_ratio",
-    ),
-    (Attribute::TauntLevel, "taunt_level"),
-    (Attribute::BlockCnt, "block_cnt"),
+/// The conditions of a unit under which a buff does not act, each by a field of its own.
+const STOPPERS: [(&str, Flag); 5] = [
+    ("isSilenceable", Flag::Silenced),
+    ("isStunnable", Flag::Stunned),
+    ("isFreezable", Flag::Frozen),
+    ("isLevitatable", Flag::Levitate),
+    ("isGroundBoundable", Flag::GroundBound),
 ];
-
-const FLAGS: &str = "abnormalFlags";
-pub(crate) const IMMUNE: &str = "abnormalImmunes";
-pub(crate) const COMBO_IMMUNE: &str = "abnormalComboImmunes";
-/// An entry that a buff can have in one of these lists, and what it does in a run.
-pub(crate) type Known = (&'static str, i32, Option<Flag>);
-/// The flag `number` of a buff.
-pub(crate) const fn gives(number: i32, flag: Flag) -> Known {
-    (FLAGS, number, Some(flag))
-}
-
-/// The members of AbnormalFlag that some [`Known`] has.
-const ABNORMAL_FLAG: &[(&str, i32)] = &[
-    ("STUNNED", 0),
-    ("SP_RECOVER_STOPPED", 1),
-    ("BLOCK_FREE", 3),
-    ("INVINCIBLE", 5),
-    ("UNDEADABLE", 6),
-    ("HEAL_FREE", 7),
-    ("ALLY_TARGET_FREE", 15),
-    ("FROZEN", 16),
-    ("FORCE_DISARMED", 18),
-    ("STUNNED_NO_AMPLIFY_DAMAGE", 19),
-];
-/// The flags of a unit that a buff can give, by their names there.
-pub(crate) const FLAG_NAMES: [(&str, Flag); 8] = [
-    ("STUNNED", Flag::Stunned),
-    ("SP_RECOVER_STOPPED", Flag::SpRecoverStopped),
-    ("BLOCK_FREE", Flag::BlockFree),
-    ("INVINCIBLE", Flag::Invincible),
-    ("UNDEADABLE", Flag::Undeadable),
-    ("HEAL_FREE", Flag::HealFree),
-    ("ALLY_TARGET_FREE", Flag::AllyTargetFree),
-    ("FORCE_DISARMED", Flag::ForceDisarmed),
-];
-/// Those of AbnormalCombo.
-const ABNORMAL_COMBO: &[(&str, i32)] = &[("SLEEPING", 0)];
+/// StatusResistable (cs 290029).
+const RESISTABLE: &[(&str, i32)] = &[("NO", 0), ("YES", 1), ("AUTOMATIC", 2)];
 const LIFE_TYPE: &[(&str, i32)] = &[("IMMEDIATELY", 0), ("LIMITED", 1), ("INFINITY", 2)];
 const OVERRIDE_TYPE: &[(&str, i32)] = &[
     ("DEFAULT", 0),
@@ -79,22 +36,19 @@ pub(crate) const EVENT_PRIORITY: &[(&str, i32)] = &[
     ("HIGH_PRIORITY", 1000),
     ("HIGHER_PRIORITY", 2000),
 ];
-const FORMULA_ITEM: &[(&str, i32)] = &[
-    ("ADDITION", 0),
-    ("MULTIPLIER", 1),
-    ("FINAL_ADDITION", 2),
-    ("FINAL_SCALER", 3),
+/// FormulaItemType.
+pub(crate) const OPERATIONS: [(&str, Operation); 4] = [
+    ("ADDITION", Operation::Addition),
+    ("MULTIPLIER", Operation::Multiplier),
+    ("FINAL_ADDITION", Operation::FinalAddition),
+    ("FINAL_SCALER", Operation::FinalScaler),
 ];
 
 /// What no buff of a run can be yet. The export of buff_table.json has numbers that no member of their
 /// enums has.
-const OFF: [(&str, Rule); 6] = [
+const OFF: [(&str, Rule); 2] = [
     ("loadFromDB", Data("require false")),
     ("isDamageMissable", Abilities("require false")),
-    ("isSilenceable", Attributes("require false")),
-    ("isFreezable", Attributes("require false")),
-    ("isLevitatable", Attributes("require false")),
-    ("isGroundBoundable", Attributes("require false")),
 ];
 
 /// A number that the original converts to FP.
@@ -111,8 +65,8 @@ fn in_range(value: f32) -> bool {
     value.abs() < 2147483648.
 }
 
-/// Reads a BuffData, whose flags and immunities must be `known` where it is.
-pub(crate) fn read(d: &mut dyn Fields, known: &[Known]) -> Result<BuffData> {
+/// Reads a BuffData.
+pub(crate) fn read(d: &mut dyn Fields) -> Result<BuffData> {
     for (name, rule) in OFF {
         if let Ok(true) = d.truth(name) {
             d.reject(name, rule);
@@ -126,8 +80,8 @@ pub(crate) fn read(d: &mut dyn Fields, known: &[Known]) -> Result<BuffData> {
         let missing = || d.reject("templateKey", Data("require a key"));
         template.ok_or_else(missing).map(Some)
     });
-    let rule = Attributes("require AUTOMATIC");
-    let resistable = d.member("statusResistable", &[("AUTOMATIC", 2)], rule);
+    let rule = Data("require NO, YES or AUTOMATIC");
+    let resistable = d.member("statusResistable", RESISTABLE, rule);
     let rule = Data("require IMMEDIATELY, LIMITED or INFINITY");
     let life = d.member("lifeTimeType", LIFE_TYPE, rule);
     let life = life.map(|life| match life {
@@ -142,22 +96,25 @@ pub(crate) fn read(d: &mut dyn Fields, known: &[Known]) -> Result<BuffData> {
     let board = own_board(d);
     let mut attributes = None;
     let below = d.below("attributes", &mut |d| {
-        let (flags, changes) = (flags(d, known), changes(d));
-        attributes = Some((flags?, changes?));
+        let (masks, changes) = (masks(d), changes(d));
+        attributes = Some((masks?, changes?));
         Ok(())
     });
 
     let (alone, named) = (d.truth("disableOverride"), d.word("overrideKey"));
     let by_card = d.truth("independentCharacterSource");
     let limits = limits(d);
-    let (refills, empties) = (
+    let (refills, assigns, empties) = (
         d.truth("refreshRemainingTimeWhenStackMax"),
+        d.truth("takeSnapshotWhenExtend"),
         d.truth("clearAllStackCntWhenTimeUp"),
     );
     let priority = d.whole("priority");
     let priority_keys = d.words("priorityBBKeys");
     let event_priority = event_priority(d);
-    let (durable, stunnable) = (d.truth("isDurableBuff"), d.truth("isStunnable"));
+    let durable = d.truth("isDurableBuff");
+    let stoppers = STOPPERS.map(|(name, flag)| Ok(u64::from(d.truth(name)?) * flag.bit()));
+    let stoppers = every(stoppers.into_iter());
     // Only Entity.AddBuffEffect reads the last one (27BE854).
     let shown = [
         "audioSignal",
@@ -165,9 +122,8 @@ pub(crate) fn read(d: &mut dyn Fields, known: &[Known]) -> Result<BuffData> {
         "enableInitDirectionFromSource",
     ];
     d.ignore(Unused::Battle, &shown);
-    resistable?;
     below?;
-    let (flags, changes) = attributes.expect("the attributes were read");
+    let (masks, changes) = attributes.expect("the attributes were read");
     Ok(BuffData {
         key: key?,
         template: template?,
@@ -179,18 +135,24 @@ pub(crate) fn read(d: &mut dyn Fields, known: &[Known]) -> Result<BuffData> {
         strips: strips?,
         board: board?,
         changes,
-        flags,
+        masks,
+        resistable: match resistable? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        },
         alone: alone?,
         named: named?,
         limits: limits?,
         refills: refills?,
+        assigns: assigns?,
         empties: empties?,
         by_card: by_card?,
         priority: priority.map(|priority| (priority >= 0).then_some(priority))?,
         priority_keys: priority_keys?,
         event_priority: event_priority?,
         durable: durable?,
-        stunnable: stunnable?,
+        stoppers: stoppers?.iter().fold(0, |all, own| all | own),
     })
 }
 
@@ -205,15 +167,6 @@ fn limits(d: &mut dyn Fields) -> Result<Limits> {
             (Ok(1), Ok(-1))
         }
     };
-    let snapshot = "takeSnapshotWhenExtend";
-    match kind {
-        Ok(3) => {
-            if let Ok(true) = d.truth(snapshot) {
-                d.reject(snapshot, Attributes("require false"));
-            }
-        }
-        _ => d.ignore(Unused::Native, &[snapshot]),
-    }
     let kind = match kind? {
         0 => OverrideType::Default,
         1 => OverrideType::Stack,
@@ -281,54 +234,63 @@ fn own_board(d: &mut dyn Fields) -> Result<Blackboard> {
     entries.collect()
 }
 
-fn flags(d: &mut dyn Fields, known: &[Known]) -> Result<Vec<Flag>> {
-    let lists = [
-        (FLAGS, ABNORMAL_FLAG),
-        (IMMUNE, ABNORMAL_FLAG),
-        ("abnormalAntis", ABNORMAL_FLAG),
-        ("abnormalCombos", ABNORMAL_COMBO),
-        (COMBO_IMMUNE, ABNORMAL_COMBO),
-    ];
-    let lists = lists.map(|(list, names)| {
-        let own = |number: i32| known.iter().find(|k| k.0 == list && k.1 == number);
-        let names = names.iter().filter(|(_, number)| own(*number).is_some());
-        let names: Vec<_> = names.copied().collect();
-        let rule = Attributes("require only what this buff can give");
-        let numbers = d.members(list, &names, rule)?;
-        let flags = numbers.into_iter().filter_map(|number| own(number)?.2);
-        Ok(flags.collect::<Vec<_>>())
-    });
-    let lists: Vec<_> = lists.into_iter().collect::<Result<_>>()?;
-    Ok(lists.concat())
+/// Buff._CalcAbnormalMask and _CalcAbnormalCombo of its five lists (274024C-B8).
+fn masks(d: &mut dyn Fields) -> Result<Masks> {
+    let flags = FLAGS.each_ref().map(|row| (row.name, row.flag as i32));
+    let combos: Vec<_> = COMBOS.iter().zip(0..).map(|(own, n)| (own.0, n)).collect();
+    let mut mask = |list, names: &[(&str, i32)]| {
+        let own = d.members(list, names, Data("require members of the enum"))?;
+        Ok(own.iter().fold(0, |all, number| all | (1 << number)))
+    };
+    let own = mask("abnormalFlags", &flags);
+    let (immunes, antis) = (
+        mask("abnormalImmunes", &flags),
+        mask("abnormalAntis", &flags),
+    );
+    let brought = mask("abnormalCombos", &combos);
+    let combo_immunes = mask("abnormalComboImmunes", &combos);
+    let own = own?;
+    let missing = flags_in(own).find_map(|flag| FLAGS[flag as usize].missing);
+    if let Some(why) = missing {
+        return Err(d.reject("abnormalFlags", Attributes(why)));
+    }
+    Ok(Masks {
+        flags: own,
+        immunes: immunes?,
+        antis: antis?,
+        combos: brought?,
+        combo_immunes: combo_immunes?,
+    })
 }
 
 fn changes(d: &mut dyn Fields) -> Result<Vec<Change>> {
-    let names = ATTRIBUTES.map(|(attribute, key)| (key, attribute.slot() as i32));
+    let number = |row: &AttributeRow| row.attribute as i32;
+    let names: Vec<_> = ATTRIBUTES
+        .iter()
+        .map(|row| (row.name, number(row)))
+        .collect();
+    let operations = OPERATIONS.iter().zip(0..);
+    let operations: Vec<_> = operations.map(|(&(name, _), n)| (name, n)).collect();
     let mut changes = Vec::new();
     d.each("attributeModifiers", &mut |d| {
-        let source = "fetchBaseValueFromSourceEntity";
-        if let Ok(true) = d.truth(source) {
-            d.reject(source, Attributes("require false"));
-        }
-        let rule = Attributes("require an attribute that a modifier can change");
-        let slot = d.member("attributeType", &names, rule);
-        let rule = Data("require one of the four");
-        let operation = d.member("formulaItem", FORMULA_ITEM, rule);
-        let operation = operation.map(|item| match item {
-            0 => Operation::Addition,
-            1 => Operation::Multiplier,
-            2 => Operation::FinalAddition,
-            _ => Operation::FinalScaler,
+        let field = "attributeType";
+        let own = d.member(field, &names, Data("require an attribute"));
+        let own = own.and_then(|own| {
+            let row = ATTRIBUTES.iter().find(|row| number(row) == own);
+            let row = row.expect("the names are those of the table");
+            let missing = row.missing.map(|why| d.reject(field, Attributes(why)));
+            missing.map_or(Ok(row.attribute), Err)
         });
+        let rule = Data("require one of the four");
+        let operation = d.member("formulaItem", &operations, rule);
         let (from_board, value) = (d.truth("loadFromBlackboard"), fixed(d, "value"));
-        let slot = slot?;
-        let named = |(attribute, _): &(Attribute, _)| attribute.slot() as i32 == slot;
-        let (attribute, key) = ATTRIBUTES.into_iter().find(named).expect("a known slot");
+        let fetches = d.truth("fetchBaseValueFromSourceEntity");
         changes.push(Change {
-            attribute,
-            operation: operation?,
-            key: from_board?.then_some(key),
+            attribute: own?,
+            operation: OPERATIONS[operation? as usize].1,
+            from_board: from_board?,
             value: value?,
+            fetches: fetches?,
         });
         Ok(())
     })?;
@@ -339,7 +301,8 @@ fn changes(d: &mut dyn Fields) -> Result<Vec<Change>> {
 pub(crate) fn check(f: &Faults<'_>, data: &BuffData, board: &Blackboard) -> Result<()> {
     let field = |key: &str| format!("blackboard[{key}]");
     let times = [data.duration_key(), data.remaining_key()].into_iter();
-    let modifiers = data.changes.iter().filter_map(|change| change.key);
+    let modifiers = data.changes.iter().filter(|change| change.from_board);
+    let modifiers = modifiers.map(|change| change.attribute.row().name);
     let priority = data.priority_keys.iter().map(String::as_str);
     let triggers = ["interval", "first_trigger_interval"].into_iter();
     let triggers = triggers.filter(|_| data.trigger.is_some());

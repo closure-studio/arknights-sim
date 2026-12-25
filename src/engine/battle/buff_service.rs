@@ -2,7 +2,7 @@
 //! which differ: one that has ended or does not act counts for some of them.
 use super::BattleController;
 use crate::engine::{BlackboardValue, BoardRef, BuffId, Fp, InstanceId};
-use crate::entity::{Flag, Modifier};
+use crate::entity::Flag;
 
 /// From whom the buffs are that a service means.
 #[derive(Clone, Copy, Debug)]
@@ -150,10 +150,17 @@ impl BattleController {
     /// BuffContainer.RemoveAllBuffsWithCertainAbnormalFlag 274FF5C: those that give this flag end, whether
     /// or not they act.
     pub(crate) fn remove_flagged_buffs(&mut self, id: InstanceId, flag: Flag) {
-        self.end_each(id, |battle, own| {
-            let data = battle.unit(id).buffs.data(own.uid);
-            data.is_some_and(|data| data.flags.contains(&flag))
-        });
+        self.ward_off(id, flag.bit());
+    }
+
+    /// BuffContainer._FilterBuffAbnormalAnti 274E29C: every buff that gives any of these flags ends, whether or
+    /// not it acts, and the new one too that brings the antis.
+    pub(super) fn ward_off(&mut self, id: InstanceId, flags: u64) {
+        if flags != 0 {
+            self.end_each(id, |battle, own| {
+                battle.unit(id).buffs.masks(own.uid).flags & flags != 0
+            });
+        }
     }
 
     /// Buff.FinishDerivedBuff 274AC20: those derived from `parent` that have this key end, or with a
@@ -209,6 +216,13 @@ impl BattleController {
         });
     }
 
+    /// Buff.TryUpdateAbnormalResistance 274145C: what each of the stack of `own` gives its unit against buffs with
+    /// this flag, as long as it acts.
+    pub(crate) fn set_resistance(&mut self, own: BuffId, flag: Flag, value: Fp) {
+        let buffs = &mut self.unit_mut(own.target).buffs;
+        buffs.set_resistance(own.uid, flag, value);
+    }
+
     /// Buff.ForceSetLifeTimeAndRemainingTime_Unsafe 2743E60, only of one with a limited time.
     pub(crate) fn set_buff_time(&mut self, BuffId { target, uid }: BuffId, time: Fp) {
         self.unit_mut(target).buffs.set_time(uid, time);
@@ -249,12 +263,5 @@ impl BattleController {
         if let Some(group) = group {
             self.update_group(target, &group);
         }
-    }
-
-    /// [`Buffs::set_modifier`](crate::entity::Buffs::set_modifier), after which its unit updates the attribute.
-    pub(crate) fn set_modifier(&mut self, own: BuffId, new: Modifier) {
-        let buffs = &mut self.unit_mut(own.target).buffs;
-        let change = buffs.set_modifier(own.uid, new);
-        self.retouch(own.target, change, None);
     }
 }

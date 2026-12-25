@@ -3,9 +3,11 @@
 
 pub(super) mod buff;
 pub(super) mod change;
+pub(super) mod element;
 pub(super) mod finish;
 pub(super) mod flow;
 pub(super) mod modifier;
+pub(super) mod player;
 pub(super) mod query;
 pub(super) mod unit;
 
@@ -13,9 +15,9 @@ use super::registry::find;
 use crate::engine::action::{ActionList, ActionNode, BoardRef};
 use crate::engine::context::ActionTargetType;
 use crate::engine::{BattleController, Blackboard, BuffEvent, PUSH_FORCES, PUSH_ZERO_INDEX};
-use crate::entity::BuffTemplate;
+use crate::entity::{BuffTemplate, FLAGS, Flag};
 use crate::parts::buff::EVENT_PRIORITY;
-use crate::read::Rule::{self, Abilities, Data, Enemies, Targets};
+use crate::read::Rule::{self, Abilities, Data, Enemies};
 use crate::read::{Field, Fields, Log, Object, Result, Topic, Unused, every};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -75,7 +77,7 @@ fn require(object: &mut Object<'_>, topic: Topic, wants: &[Want]) {
     }
 }
 
-const TARGETS: [(&str, ActionTargetType); 11] = [
+const TARGETS: [(&str, ActionTargetType); 12] = [
     ("TARGET", ActionTargetType::Target),
     ("SOURCE", ActionTargetType::Source),
     ("BUFF_SOURCE", ActionTargetType::BuffSource),
@@ -90,13 +92,15 @@ const TARGETS: [(&str, ActionTargetType); 11] = [
         ActionTargetType::ProjectileTraceTarget,
     ),
     ("ABILITY_OWNER", ActionTargetType::AbilityOwner),
+    (
+        "MODIFIER_ORIGINAL_SOURCE",
+        ActionTargetType::ModifierOriginalSource,
+    ),
 ];
 
 /// Whom the field `name` means.
 fn target(node: &mut Object<'_>, name: &str) -> Result<ActionTargetType> {
-    // A modifier knows only the source that it has now.
-    let rule = Targets("require another than MODIFIER_ORIGINAL_SOURCE");
-    one_of(node, name, &TARGETS, rule)
+    one_of(node, name, &TARGETS, Data("require an ActionTargetType"))
 }
 
 /// What `known` has for the member of an enum that the field `name` is, or the `rule` that it breaks.
@@ -108,6 +112,12 @@ fn one_of<T: Copy>(
 ) -> Result<T> {
     let field = node.get(name)?;
     find(known, field.string()?).ok_or_else(|| field.reject(rule))
+}
+
+/// The `_abnormalFlag` of a node.
+fn flag(node: &mut Object<'_>) -> Result<Flag> {
+    let names = FLAGS.each_ref().map(|row| (row.name, row.flag));
+    one_of(node, "_abnormalFlag", &names, Data("require a flag"))
 }
 
 /// The key of an entry, or none for an empty one.

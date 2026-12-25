@@ -1,5 +1,5 @@
-use super::{BattleController, BuffId, Fp, InstanceId, ObjectPtr};
-use crate::entity::{AbilityId, Cancel, DamageType};
+use super::{BattleController, BuffId, Fp, InstanceId, Modifier, ObjectPtr};
+use crate::entity::{AbilityId, DamageType};
 use crate::stage::GridPosition;
 
 /// What belongs to the calls that run just now, and not to the battle. A clone of the battle that one of
@@ -21,136 +21,47 @@ pub(crate) struct AbilityRef {
     pub ability: AbilityId,
 }
 
-/// BattleFormula.AttackInfo (cs 273414). Without an attack its values are zero (2782024).
+/// BattleFormula.AttackInfo (cs 273414). Without an attack its values are zero (2782024), and `None` is the
+/// DamageType NONE.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct AttackInfo {
+    pub damage: Option<DamageType>,
     pub atk: Fp,
     pub atk_scale: Fp,
+    /// atkAddition, which counts only with a scale above zero.
+    pub addition: Fp,
 }
 
-/// Modifier: a change of a unit that is not written yet.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) enum Modification {
-    /// All zero, as without any change (2781F7C): of no one, of the DamageType NONE and of no value, so
-    /// cancelled.
-    #[default]
-    Empty,
-    Hp(HpChange),
-    ZeroHp(Attempt),
-}
-
-impl Modification {
-    /// The change of the HP of a unit, if it is one.
-    pub fn hit(&self) -> Option<&HpChange> {
-        match self {
-            Self::Hp(hit) => Some(hit),
-            Self::Empty | Self::ZeroHp(_) => None,
-        }
-    }
-    /// `None` is the DamageType NONE, that of an attempt as well (29D258C).
-    pub fn damage(&self) -> Option<DamageType> {
-        self.hit().map(|hit| hit.damage)
-    }
-    pub fn is_cancelled(&self) -> bool {
-        match self {
-            Self::Empty => true,
-            Self::Hp(hit) => hit.is_cancelled(),
-            Self::ZeroHp(attempt) => attempt.is_cancelled(),
-        }
-    }
-    pub fn value(&self) -> Fp {
-        match self {
-            Self::Empty => Fp::from(0),
-            Self::Hp(hit) => hit.value(),
-            Self::ZeroHp(attempt) => attempt.value,
-        }
-    }
-    /// A new `value`, which nodes only make by multiplying the one before: that of [`Self::Empty`] stays
-    /// zero.
-    pub fn set_value(&mut self, value: Fp) {
-        match self {
-            Self::Empty => {}
-            Self::Hp(hit) => hit.set_value(value),
-            Self::ZeroHp(attempt) => attempt.value = value,
-        }
-    }
-}
-
-/// A change of the HP of a unit.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct HpChange {
-    /// `None` is a unit that is no object any more.
-    pub source: Option<InstanceId>,
-    pub target: InstanceId,
-    pub damage: DamageType,
-    pub change: Fp,
-    pub cancelled: Option<Cancel>,
-}
-
-impl HpChange {
-    /// Modifier.isCancelled 29CEE7C, which holds for a value of zero as well.
-    pub fn is_cancelled(&self) -> bool {
-        self.cancelled.is_some() || self.change.near(Fp::from(0))
-    }
-    /// Modifier.value, which is positive for damage too.
-    pub fn value(&self) -> Fp {
-        match self.damage {
-            DamageType::Heal => self.change,
-            DamageType::Physical | DamageType::Arts => -self.change,
-        }
-    }
-    pub fn set_value(&mut self, value: Fp) {
-        self.change = match self.damage {
-            DamageType::Heal => value,
-            DamageType::Physical | DamageType::Arts => -value,
-        };
-    }
-}
-
-/// Modifier.NewTrySetHpZero 29D258C: an attempt to leave a unit no HP.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Attempt {
-    pub target: InstanceId,
-    pub value: Fp,
-    /// Whether its deltaType is ADD, which a change that has wrapped brings.
-    pub adds: bool,
-    /// Whether a node has cancelled it.
-    pub cancelled: bool,
-    /// realDelta: what it changes the HP by if it is cancelled. Only a node sets it (32799F0).
-    pub delta: Fp,
-}
-
-impl Attempt {
-    pub fn new(target: InstanceId, change: Fp) -> Self {
-        let adds = change >= Fp::from(0);
+impl AttackInfo {
+    pub fn new(atk: Fp, damage: DamageType, atk_scale: Fp) -> Self {
         Self {
-            target,
-            value: if adds { change } else { -change },
-            adds,
-            cancelled: false,
-            delta: Fp::from(0),
+            damage: Some(damage),
+            atk,
+            atk_scale,
+            addition: Fp::from(0),
         }
     }
-    /// isCancelled 29CEE7C, which holds from the start for a change within the tolerance.
-    pub fn is_cancelled(&self) -> bool {
-        self.cancelled || self.value.near(Fp::from(0))
-    }
-    /// finalDelta 29D0010: what it would change the HP by.
-    pub fn change(&self) -> Fp {
-        let value = self.value.max(Fp::from(0));
-        if self.adds { value } else { -value }
+    /// GetFinalAtk 27354B4.
+    pub fn final_atk(&self) -> Fp {
+        let zero = Fp::from(0);
+        let addition = if self.atk_scale.above(zero) {
+            self.addition
+        } else {
+            zero
+        };
+        (self.atk * self.atk_scale + addition).max(zero)
     }
 }
 
 /// The tops of the ten stacks of Context (cs 388446). Those with a UID there are empty once their object
 /// is gone; the ability and the main target are plain references.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Layer {
     pub source: Option<ObjectPtr>,
     pub target: Option<ObjectPtr>,
     pub buff: Option<BuffId>,
     pub ability: Option<AbilityRef>,
-    pub modifier: Modification,
+    pub modifier: Modifier,
     pub projectile: Option<ObjectPtr>,
     pub tile: Option<GridPosition>,
     pub main_target: Option<InstanceId>,
@@ -169,13 +80,13 @@ pub(crate) struct Context {
 
 /// Context.Snapshot: what the tops of the stacks referred to when a list began. Its nodes change it for
 /// each other and never the stacks.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Snapshot {
     pub source: Option<InstanceId>,
     pub target: Option<InstanceId>,
     pub buff: Option<BuffId>,
     pub ability: Option<AbilityRef>,
-    pub modifier: Modification,
+    pub modifier: Modifier,
     pub projectile: Option<InstanceId>,
     pub tile: Option<GridPosition>,
     pub main_target: Option<InstanceId>,
@@ -192,6 +103,7 @@ pub(crate) enum ActionTargetType {
     BuffOwner,
     ModifierTarget,
     ModifierSource,
+    ModifierOriginalSource,
     MainTarget,
     MainBuffSource,
     ProjectileSource,
@@ -226,7 +138,7 @@ impl BattleController {
         run: impl FnOnce(&mut Self) -> R,
     ) -> R {
         let context = &mut self.context.0;
-        let outer = context.top;
+        let outer = context.top.clone();
         change(&mut context.top);
         context.depth += 1;
         self.scoped(run, move |battle| {
@@ -267,12 +179,9 @@ impl BattleController {
             Source => snapshot.source,
             BuffSource => source(snapshot.buff),
             BuffOwner => Some(snapshot.buff?.target),
-            ModifierTarget => match snapshot.modifier {
-                Modification::Empty => None,
-                Modification::Hp(hit) => Some(hit.target),
-                Modification::ZeroHp(attempt) => Some(attempt.target),
-            },
-            ModifierSource => snapshot.modifier.hit()?.source,
+            ModifierTarget => snapshot.modifier.target?.lock(self),
+            ModifierSource => snapshot.modifier.source(self),
+            ModifierOriginalSource => snapshot.modifier.original_source?.lock(self),
             MainTarget => snapshot.main_target,
             MainBuffSource => source(snapshot.main_buff),
             ProjectileSource => self.shot_ends(snapshot.projectile?).0.lock(self),
@@ -301,7 +210,7 @@ impl BattleController {
             target: lock(top.target),
             buff: buff(top.buff),
             ability: top.ability,
-            modifier: top.modifier,
+            modifier: top.modifier.clone(),
             projectile: lock(top.projectile),
             tile: top.tile,
             main_target: top.main_target,

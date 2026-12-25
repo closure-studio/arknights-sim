@@ -263,12 +263,12 @@ fn a_strike_that_no_battle_executes_is_refused_by_its_field() {
             json!(7),
             "RangedAttack._activeBuffs[0].attributes.attributeModifiers",
         ),
-        // Only a stun is resisted as this one is.
+        // Nothing freezes a unit yet.
         (
             0,
             ranged,
             own("attributes.abnormalFlags"),
-            json!([6]),
+            json!([16]),
             "RangedAttack._activeBuffs[0].attributes.abnormalFlags",
         ),
     ] {
@@ -342,8 +342,8 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
         ),
         (event("ON_STAGE_END"), json!({ "ON_STAGE_END": [] })),
         (node("$type"), json!("Other")),
-        (node("_source"), json!("MODIFIER_ORIGINAL_SOURCE")),
-        (node("_target"), json!("MODIFIER_ORIGINAL_SOURCE")),
+        (node("_source"), json!("NOBODY")),
+        (node("_target"), json!("NOBODY")),
         (node("_useSourceDirection"), json!(true)),
         (constant("/pushForces/4", "pushForces"), json!(451.)),
         (

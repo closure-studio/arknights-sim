@@ -10,13 +10,15 @@ mod fixed;
 mod frame;
 mod game_mode;
 mod heap;
+mod modifier;
 mod object;
 mod random;
 mod timer;
 mod tween;
 
 pub use crate::entity::{
-    Attribute, Buff, BuffData, Enemy, EnemyState, Flag, Modifier, Operation, Panel,
+    Attribute, AttributeModifier, Buff, BuffData, DamageType, Enemy, EnemyState, Flag, Operation,
+    Panel,
 };
 pub use crate::math::round4;
 pub(crate) use action::BoardRef;
@@ -39,6 +41,7 @@ pub(crate) use event_pool::{BattleEvent, EventPool, Listener, UnitEvent};
 pub use fixed::Fp;
 pub use frame::{Phase, TickEvent};
 pub use game_mode::{DefaultGameMode, GameMode};
+pub use modifier::{CancelReason, Modifier, TargetType};
 pub use object::{InstanceId, ObjectPtr, PlayerSide};
 pub use random::{Dice, LegacyRandom, PrdCounter, PrdKey};
 pub(crate) use timer::{FrameTicker, PeriodicTicker, PeriodicTimer, PrecisePeriodicTimer};

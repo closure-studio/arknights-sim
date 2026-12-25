@@ -26,7 +26,7 @@ impl BattleController {
 
     /// Enemy.KnockBack 2B80F48.
     pub(super) fn knock_back(&mut self, target: InstanceId, direction: Vec2, force: f32) {
-        // 2B81054. No buff here can give the flag UNBALANCE_IMMUNE, which 2B81064 asks for.
+        // 2B81054. No buff can give the flag UNBALANCE_IMMUNE yet, which 2B81064 asks for.
         if !self.valid_target(target) {
             return;
         }
@@ -38,9 +38,8 @@ impl BattleController {
         // As the exits of ATTACK and COMBAT do (2B92DB4-E2C, 2B95448-CC).
         self.interrupt(target);
         self.change_state(target, change);
-        // UnbalanceState.OnEnter 2B9783C: ReleaseBlock, then the modifier with BLOCK_FREE, whose flag
-        // all buffs hear of (26FE1F0, 276CFB8). Its event 276DF94 finishes some for an action only.
+        // UnbalanceState.OnEnter 2B9783C. Its event 276DF94 finishes some for an action only.
         self.release(target);
-        self.raise_flags(target);
+        self.unbalance(target, true);
     }
 }

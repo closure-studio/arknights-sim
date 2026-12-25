@@ -4,8 +4,8 @@ use crate::engine::BattleController;
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::buff_event::Aims;
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::entity::{AbilityBuff, BuffData, Flag};
-use crate::parts::buff::{check, gives, read};
+use crate::entity::{AbilityBuff, BuffData};
+use crate::parts::buff::{check, read};
 use crate::read::Rule::{Data, Projectiles};
 use crate::read::{Field, Object, Result, Unused, every};
 use std::sync::Arc;
@@ -219,7 +219,7 @@ fn new_buff(
     owner: ActionTargetType,
     site: &mut Site<'_, '_>,
 ) -> Result<Arc<BuffData>> {
-    let data = read(&mut new, &[gives(6, Flag::Undeadable)]).map(|data| {
+    let data = read(&mut new).map(|data| {
         // With the board that it has as far as loading knows.
         let board = data.join(site.board);
         let checked = new.judge(|f| check(f, &data, &board));

@@ -2,8 +2,8 @@ use super::ability_tests::{SPOT, captured_battle, input};
 use super::buff_tests::{buff, flagged, struck, stunning};
 use super::side_tests::{DATA, advance_until, events, start};
 use super::*;
-use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, Panel, PlayerSide, TickEvent};
-use crate::entity::{AbilityId, Casting, DamageType, Replacement};
+use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, PlayerSide, TickEvent};
+use crate::entity::{ATTRIBUTES, AbilityId, AttributeRow, Casting, DamageType, Replacement};
 use crate::stage::{Input, Operation, SpSource};
 use crate::trace::{Header, Trace};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -24,7 +24,7 @@ pub(super) fn skill(b: &mut BattleController, id: InstanceId) -> &mut crate::ent
 }
 
 pub(super) fn sp(b: &BattleController, id: InstanceId) -> i64 {
-    b.character(id).skill.as_ref().unwrap().sp.raw_value()
+    b.unit(id).sp.value().raw_value()
 }
 
 pub(super) fn run_to(b: &mut BattleController, frame: u32) {
@@ -107,8 +107,8 @@ fn captured(cast: Option<(u32, &str)>) -> BattleController {
 }
 
 pub(super) fn fill(b: &mut BattleController, id: InstanceId) {
-    let skill = skill(b, id);
-    skill.sp = skill.cost();
+    let sp = &mut b.unit_mut(id).sp;
+    sp.set(Fp::from(sp.max));
 }
 
 /// The rows of `uid` from `frame` on, each behind its frame. Blocking, flights and panels are not
@@ -299,7 +299,7 @@ fn a_withdrawal_or_a_death_leaves_nothing_of_the_skill() {
     // 5 s into the skill, and the card is ready again after 1 s.
     let ops = [(50, 2), (200, 1), (240, 0)];
     let mut b = alone(SPOT, &ops, |run| {
-        run.squad[0].panel.0[Panel::RESPAWN] = Fp::from(1).raw_value();
+        run.squad[0].panel.set(Attribute::RespawnTime, Fp::from(1));
     });
     run_to(&mut b, 49);
     let id = only(&b);
@@ -442,7 +442,7 @@ fn a_heal_of_oneself_ends_with_its_operator() {
 fn a_skill_that_still_runs_is_not_cast_again() {
     let mut b = alone(SPOT, &[(50, 2), (51, 2)], |run| {
         let skill = run.squad[0].skill.as_mut().unwrap();
-        (skill.config.cost, skill.sp) = (1, Fp::from(1));
+        (skill.config.cost, skill.config.initial) = (1, 1);
         skill.config.recovers_during_effect = true;
     });
     run_to(&mut b, 49);
@@ -468,7 +468,7 @@ fn a_skill_without_its_state_leaves_a_running_attack_alone() {
             && bubble(b).is_some_and(|id| b.unit(id).abilities[0].cast.is_some())
     });
     let id = bubble(&control).unwrap();
-    let base = control.unit(id).panel.0[Panel::DEF];
+    let base = control.unit(id).get(Attribute::Def).raw_value();
     let cast = control.fixed_frame_cnt() + 1;
     let mut b = captured(Some((cast, "2147483784")));
     for battle in [&mut control, &mut b] {
@@ -476,7 +476,10 @@ fn a_skill_without_its_state_leaves_a_running_attack_alone() {
     }
     assert_eq!(sp(&b, id), 0);
     let raised = Fp::from_raw(base) * (Fp::from(1) + Fp::from_float(f32::from_bits(1_045_220_557)));
-    assert_eq!(b.unit(id).panel.0[Panel::DEF], raised.raw_value());
+    assert_eq!(
+        b.unit(id).get(Attribute::Def).raw_value(),
+        raised.raw_value()
+    );
     let extra = [
         format!("{cast} 5 skill 19 193273528320"),
         format!("{cast} 7 buff_on 19 1 19 multi_def"),
@@ -501,10 +504,14 @@ fn a_skill_without_its_state_leaves_a_running_attack_alone() {
 #[test]
 fn a_removed_buff_gives_the_mode_back_and_the_skill_still_counts() {
     let (mut b, id) = charged(SPOT, &[(50, 2)]);
-    let base = b.unit(id).panel;
+    let panel = |b: &BattleController| {
+        let own = |row: &AttributeRow| b.unit(id).get(row.attribute);
+        ATTRIBUTES.iter().map(own).collect::<Vec<_>>()
+    };
+    let base = panel(&b);
     run_to(&mut b, 100);
     assert!(b.remove_buff_by_key(id, "spot_s_1"));
-    assert_eq!((b.unit(id).mode, b.unit(id).panel), (1, base));
+    assert_eq!((b.unit(id).mode, panel(&b)), (1, base));
     run_to(&mut b, 101);
     assert_eq!(b.unit(id).mode, 0);
     // 451 ticks, and a second.
@@ -556,7 +563,7 @@ fn an_attack_that_finds_its_mode_gone_does_nothing() {
 fn an_operator_casts_in_the_frame_of_its_deployment() {
     let mut b = alone(SPOT, &[(1, 2)], |run| {
         let skill = run.squad[0].skill.as_mut().unwrap();
-        skill.sp = skill.cost();
+        skill.config.initial = skill.config.cost;
     });
     let id = only(&b);
     let uid = b.instance_uid(id);
@@ -656,7 +663,7 @@ fn unit(b: &BattleController, uid: u32) -> InstanceId {
 }
 
 /// 80-p55 battle 2 after `frame`.
-fn replaced(frame: u32) -> BattleController {
+pub(super) fn replaced(frame: u32) -> BattleController {
     let mut b = captured_battle(REPLACED);
     run_to(&mut b, frame);
     b
@@ -1024,7 +1031,7 @@ fn stopped_sp_come_by_no_attack_and_no_hit_but_back_from_a_lost_cast() {
     for (stopped, points) in [(false, 1), (true, 0)] {
         let mut b = replaced(1502);
         let id = unit(&b, 607);
-        skill(&mut b, id).sp = Fp::from(0);
+        b.unit_mut(id).sp.set(Fp::from(0));
         if stopped {
             b.add_buff(id, None, stopping()).unwrap();
         }
@@ -1041,16 +1048,23 @@ fn stopped_sp_come_by_no_attack_and_no_hit_but_back_from_a_lost_cast() {
         struck(&mut b, None, id, Fp::from(300), DamageType::Physical);
         assert_eq!(sp(&b, id) >> 32, points);
     }
-    let mut b = replaced(1504);
-    let id = unit(&b, 607);
-    b.add_buff(id, None, stopping()).unwrap();
-    let target = unit(&b, 614);
-    struck(&mut b, None, target, Fp::from(1_000_000), DamageType::Arts);
-    run_to(&mut b, 1518);
-    assert_eq!(sp(&b, id), 0);
-    run_to(&mut b, 1519);
-    let paid = format!("1519 7 skill 607 {}", 5_i64 << 32);
-    assert!(rows(&b, 607, 1519).contains(&paid));
+    for (flag, again) in [
+        (Flag::SpRecoverStopped, true),
+        (Flag::SpModifyStopped, false),
+    ] {
+        let mut b = replaced(1504);
+        let id = unit(&b, 607);
+        b.add_buff(id, None, flagged("stop", flag)).unwrap();
+        let target = unit(&b, 614);
+        struck(&mut b, None, target, Fp::from(1_000_000), DamageType::Arts);
+        run_to(&mut b, 1518);
+        assert_eq!(sp(&b, id), 0);
+        run_to(&mut b, 1519);
+        // Paid for at once, unless nothing can be.
+        let paid = format!("1519 7 skill 607 {}", 5_i64 << 32);
+        assert_eq!(rows(&b, 607, 1519).contains(&paid), again);
+        assert_eq!(sp(&b, id), if again { 0 } else { 5 << 32 });
+    }
 }
 
 /// Hung with an increment that is no whole point, which no exported row has.
@@ -1253,7 +1267,7 @@ fn an_automatic_skill_casts_in_the_first_update_that_allows_it() {
     // It starts full and does not wait for the end of BORN.
     let mut born = alone(CROISSANT, &[], |run| {
         let skill = run.squad[0].skill.as_mut().unwrap();
-        skill.sp = skill.cost();
+        skill.config.initial = skill.config.cost;
     });
     run_to(&mut born, 3);
     let uid = born.instance_uid(only(&born));

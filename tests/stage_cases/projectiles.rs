@@ -5,7 +5,7 @@ use crate::skills::component;
 use crate::slots::{Deploy, RANG, arena, fight, input};
 use crate::talents::{act, begin, duel, node, passive};
 use crate::unit_modes::{edited, field, read, record};
-use arknights_sim::engine::{Attribute, Buff, Fp, Modifier, Operation as Op, PlayerSide};
+use arknights_sim::engine::{Attribute, AttributeModifier, Buff, Fp, Operation as Op, PlayerSide};
 use arknights_sim::stage::{GameData, Operation, PrefabData, Run};
 use arknights_sim::trace::{Event, Record};
 use serde_json::{Value, json};
@@ -198,7 +198,7 @@ fn first_hit(data: &GameData, prefabs: &PrefabData, turns: &[(u32, Turn)]) -> (b
                 let more = Buff {
                     key: "more".into(),
                     lifetime: ticks.map(|n| Fp::from_raw(n * TICK)),
-                    modifiers: vec![Modifier {
+                    modifiers: vec![AttributeModifier {
                         attribute: Attribute::Atk,
                         operation: Op::Addition,
                         value: Fp::from(1000),

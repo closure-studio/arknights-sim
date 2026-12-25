@@ -6,7 +6,8 @@ use super::parameters::{
 use super::prefab::Prefab;
 use super::route::{self, Checkpoint, Route, Tables};
 use super::{GridPosition, LoadError, PrefabData};
-use crate::engine::{FIXED_DELTA_TIME_FP, Fp, Panel};
+use crate::engine::{Attribute, FIXED_DELTA_TIME_FP, Fp};
+use crate::entity::{Element, ElementBreak, Masks};
 use crate::read::Rule::{self, Abilities, Data, Enemies, Levels, Scope, Waves};
 use crate::read::{Dict, Failure, Field, Log, Object, Reported, Result, Unused, every};
 use serde_json::{Map, Value};
@@ -101,6 +102,7 @@ pub struct GameData {
     custom: BTreeSet<String>,
     conditions: BTreeSet<String>,
     scenes: BTreeSet<String>,
+    slowing: String,
     level_scripts: BTreeSet<String>,
     enemy_scripts: BTreeSet<String>,
     stories: Dict,
@@ -213,24 +215,43 @@ fn enemy_table(log: &Log, file: &Path) -> Result<BTreeMap<String, Value>> {
     Ok(enemies)
 }
 
-/// The levels, in lower case, that load the scene of another one.
-fn scene_pairs(log: &Log, root: &Path) -> Result<BTreeSet<String>> {
+/// The levels, in lower case, that load the scene of another one, and the template of the buff that slows a unit
+/// down.
+fn misc(log: &Log, root: &Path) -> Result<(BTreeSet<String>, String)> {
     let file = root.join(MISC);
     let data = log.json(&file)?;
     let mut table = Field::root(log, &file, &data).object()?;
     let pairs = table.get("levelScenePairs").and_then(keys);
+    let slowing = table.get("miscConfig").and_then(|config| {
+        let mut config = config.object()?;
+        let slowing = config.get("slowDownTemplateKey");
+        // Animations, another game mode, and the palsies and random hits that no unit can have yet.
+        config.ignore(
+            Unused::Battle,
+            &[
+                "palsyLimitedStackCnt",
+                "palsyOverflowEffect",
+                "defaultDozeAnimPlaybackSpeed",
+                "defaultDozeAnim",
+                "AUTOCHESS",
+                "prdBaseProbs",
+            ],
+        );
+        config.close();
+        Ok(slowing?.string()?.to_owned())
+    });
     // Rendering only; tile classes come from prefab data.
     table.ignore(
         Unused::Battle,
         &[
             "effectBlacklist",
-            "miscConfig",
             "particleEffectManagerConfigs",
             "tileTypeDict",
         ],
     );
     table.close();
-    Ok(pairs?.iter().map(|key| key.to_lowercase()).collect())
+    let pairs = pairs?.iter().map(|key| key.to_lowercase()).collect();
+    Ok((pairs, slowing?))
 }
 
 /// The levels and the enemies that have scripts.
@@ -281,18 +302,20 @@ impl GameData {
             Value::Object(stories) => Ok(stories),
             _ => Err(log.shape(&file, String::new(), "story dictionary")),
         });
-        let scenes = scene_pairs(log, root);
+        let misc = misc(log, root);
         let scripts = scripts(log, root);
         let members = MemberTables::open(log, root);
         let table = table?;
         let [level_scripts, enemy_scripts] = scripts?;
+        let (scenes, slowing) = misc?;
         Ok(Self {
             root: root.into(),
             stages: table.stages,
             four_star: table.four_star,
             custom: table.custom,
             conditions: table.conditions,
-            scenes: scenes?,
+            scenes,
+            slowing,
             level_scripts,
             enemy_scripts,
             stories: stories?,
@@ -458,6 +481,11 @@ pub struct Stage {
     pub(super) starts: Vec<i32>,
     pub(super) tables: Tables,
     pub(crate) enemies: BTreeMap<String, (EnemyData, Prefab)>,
+    /// `slowDownTemplateKey`: the buff with this template lasts as long as it says on a unit that is slowed
+    /// down.
+    pub(crate) slowing: String,
+    /// `battle/ep_breakbuff_table.json`. It stays empty as long as every node that hurts an element is refused.
+    pub(crate) breaks: BTreeMap<Element, ElementBreak>,
 }
 
 #[derive(Clone)]
@@ -490,10 +518,12 @@ pub(crate) struct EnemyData {
     pub(crate) motion: i32,
     pub(crate) move_speed: f32,
     pub(crate) life_reduction: i32,
+    /// What its level adds to its maximum of each element.
+    pub(crate) extra_ep: i32,
     pub(super) attributes: Attributes,
     pub(super) range_radius: Option<f32>,
     pub(super) block_volume: Option<i32>,
-    pub(crate) stun_immune: bool,
+    pub(crate) immunities: Masks,
     /// Whether its apply way has RANGED. An undefined one is NONE.
     pub(crate) ranged: bool,
     pub(crate) tags: Arc<[String]>,
@@ -590,6 +620,8 @@ impl Stage {
             tables,
             map: map?,
             waves: waves?,
+            slowing: data.slowing.clone(),
+            breaks: BTreeMap::new(),
         })
     }
 }
@@ -680,7 +712,7 @@ fn spawned(
 ) -> Result<EnemyData> {
     let mut enemy = admit(id, row, layers)?;
     // Entity.moveSpeed 27B4430.
-    let speed = Panel::clamp(Panel::MOVE_SPEED, Fp::from_float(enemy.move_speed));
+    let speed = Attribute::MoveSpeed.clamp(Fp::from_float(enemy.move_speed));
     enemy.move_speed = (speed * Fp::from_float(multiplier)).as_float();
     if enemy.move_speed * FIXED_DELTA_TIME_FP.as_float() > 0.05 {
         let rule = "require movement per tick of at most 0.05";
@@ -1270,6 +1302,11 @@ fn checkpoint(
     point
 }
 
+/// Consts.ENEMY_EXTRA_EP (26860A8), by EnemyLevelType.
+pub(crate) fn extra_ep(level: i32) -> Option<i32> {
+    [0, 0, 1000].get(usize::try_from(level).ok()?).copied()
+}
+
 /// A spawned enemy is its database entry `row`; the stage may only change what a run reads into
 /// the panel, the block volume, the search radius and the immunity to stuns.
 fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<EnemyData> {
@@ -1287,7 +1324,7 @@ fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<Enemy
             ("notCountInTotal", layer.not_count_in_total.is_some()),
             (
                 "attributes.moveSpeed",
-                layer.attributes[Panel::MOVE_SPEED].is_some(),
+                layer.attributes[Attribute::MoveSpeed as usize].is_some(),
             ),
         ] {
             if defined {
@@ -1299,18 +1336,23 @@ fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<Enemy
         let rule = "require defined non-negative integer life reduction";
         row.reject("lifePointReduce", Data(rule))
     });
+    // An undefined one is NORMAL.
+    let extra_ep = extra_ep(layers.last(|layer| layer.level_type).unwrap_or(0));
+    let extra_ep =
+        extra_ep.ok_or_else(|| row.reject("levelType", Data("require NORMAL, ELITE or BOSS")));
     if row.not_count_in_total == Some(true) {
         row.reject("notCountInTotal", Waves("require false or undefined"));
     }
     let motion = row
         .motion
         .ok_or_else(|| row.reject("motion", Data("require defined motion")));
-    let move_speed = row.attributes[Panel::MOVE_SPEED].filter(|&v| v > 0.);
+    let move_speed = row.attributes[Attribute::MoveSpeed as usize].filter(|&v| v > 0.);
     let move_speed = move_speed.ok_or_else(|| {
         let rule = "require defined positive speed";
         row.reject("attributes.moveSpeed", Data(rule))
     });
-    for (slot, name) in HIT_RATES {
+    for rate in HIT_RATES {
+        let slot = rate as usize;
         let mut defined = layers
             .0
             .iter()
@@ -1320,7 +1362,8 @@ fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<Enemy
             .next()
             .filter(|layer| layer.attributes[slot] != Some(1.));
         if let Some(layer) = last {
-            layer.reject(&format!("attributes.{name}"), Abilities(HIT_RATE_RULE));
+            let name = format!("attributes.{}", rate.row().field);
+            layer.reject(&name, Abilities(HIT_RATE_RULE));
         }
     }
     if row.prefab_key != Some(id) {
@@ -1331,10 +1374,11 @@ fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<Enemy
         motion: motion?,
         move_speed: move_speed?,
         life_reduction: life_reduction?,
+        extra_ep: extra_ep?,
         attributes: layers.attributes(),
         range_radius: layers.last(|layer| layer.range_radius),
         block_volume: layers.last(|layer| layer.block_volume),
-        stun_immune: layers.last(|layer| layer.stun_immune).unwrap_or(false),
+        immunities: layers.immunities(),
         ranged: layers.last(|layer| layer.ranged).unwrap_or(false),
         tags: layers.last(|layer| layer.tags.clone()).unwrap_or_default(),
     })

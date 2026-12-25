@@ -1,17 +1,18 @@
 use super::ability_tests::{RANG, SPOT, captured_battle, input};
 use super::buff_tests::{buff, flagged, run_for, struck, stunning};
 use super::node_tests::{
-    Act, New, always_next, atk_scale, consume, cost, create, damage_scale, evade, finish_buff,
-    give, heal, if_blocked, if_flies, if_not, is_consumer, new, run_as, switch_mode, with,
+    Act, New, always_next, atk_scale, consume, cost, create, damage, damage_scale, evade,
+    finish_buff, give, heal, if_blocked, if_flies, if_not, is_consumer, learn, new, run_as,
+    switch_mode, with,
 };
 use super::recovery_tests::hurt;
 use super::side_tests::{DATA, advance_until, start};
 use super::*;
 use crate::engine::action::{BUFF, SourceType};
-use crate::engine::context::{AttackInfo, HpChange, Modification, Snapshot};
-use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, Panel, TickEvent};
-use crate::entity::{AbilityBuff, DamageType, Lists, OverrideType};
-use crate::stage::{GridPosition, Input, Member, Operation};
+use crate::engine::context::{AttackInfo, Snapshot};
+use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, TickEvent};
+use crate::entity::{AbilityBuff, Base, Content, DamageType, Lists, OverrideType};
+use crate::stage::{ActiveTalent, GridPosition, Input, Member, Operation};
 use crate::trace::{Event, Record};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -225,7 +226,7 @@ fn an_evaded_hit_of_a_skill_gives_its_attacker_sp() {
         rows.filter(|r| matches!(r.event, Event::Cancel { reason: 2, .. }))
             .count()
     };
-    let sp = |b: &BattleController| b.character(steward).skill.as_ref().unwrap().sp;
+    let sp = |b: &BattleController| b.unit(steward).sp.value();
     for count in 1..=3 {
         assert_eq!(sp(&b), Fp::from(count - 1));
         advance_until(&mut b, |b| launches(b) == count as usize);
@@ -488,6 +489,32 @@ fn started(
         _ => None,
     });
     rows.collect()
+}
+
+/// 2BCB9F4: what the talents of a mode change goes and comes with it, whatever attribute it is, and the HP keep their
+/// share. Loading let them change only ATK (stage/prefab/talent.rs `passive`).
+#[test]
+fn a_talent_of_a_mode_can_change_the_hp() {
+    let more = |key: &str, by| buff(key, &[(Attribute::MaxHp, Op::Multiplier, by)]);
+    let (mut b, id, _) = edited_neighbours(|run| {
+        for (mode, own) in [(0, more("double", 1.)), (1, more("more", 0.5))] {
+            run.squad[0].talents.push(ActiveTalent {
+                mode: Some(mode),
+                passives: vec![with(own, &[])],
+                aura: None,
+            });
+        }
+        learn(run);
+    });
+    let hp = |b: &BattleController| (b.unit(id).hp, b.unit(id).max_hp());
+    let (_, double) = hp(&b);
+    let share = |by| double * by / Fp::from(4);
+    assert_eq!(b.unit(id).mode, 0);
+    b.unit_mut(id).hp = share(Fp::from(1));
+    b.change_mode(id, 1);
+    assert_eq!(hp(&b), (share(Fp::from_float(0.75)), share(Fp::from(3))));
+    b.change_mode(id, 0);
+    assert_eq!(hp(&b), (share(Fp::from(1)), double));
 }
 
 /// It knows whom it has entered by the allocation (7F997A4), so another in the same place is new.
@@ -933,7 +960,7 @@ fn the_scales_of_the_output_follow_the_defence_in_the_order_of_the_buffs() {
             let scale = passive(&format!("scale{at}"), BuffEvent::OutputDamage, nodes);
             b.put(spot, Some(spot), scale);
         }
-        let def = b.unit(bubble).panel.0[crate::entity::Panel::DEF];
+        let def = b.unit(bubble).get(Attribute::Def).raw_value();
         (b, spot, bubble, def)
     };
     use DamageType::{Arts, Heal, Physical};
@@ -1016,13 +1043,6 @@ fn a_list_of_nodes_runs_by_the_rules_of_run_actions() {
     let run = |nodes: &[Act], source: SourceType| {
         let mut b = battle.clone();
         let from = b.trace().unwrap().len();
-        let hit = HpChange {
-            source: Some(rangers),
-            target: croissant,
-            damage: DamageType::Physical,
-            change: Fp::from(-1),
-            cancelled: None,
-        };
         let mut snapshot = Snapshot {
             buff: Some(BuffId {
                 target: croissant,
@@ -1030,7 +1050,7 @@ fn a_list_of_nodes_runs_by_the_rules_of_run_actions() {
             }),
             source: Some(croissant),
             target: Some(croissant),
-            modifier: Modification::Hp(hit),
+            modifier: damage(&b, Some(rangers), croissant, DamageType::Physical),
             ..b.snapshot()
         };
         let result = run_as(&mut b, nodes, source, &mut snapshot);
@@ -1094,12 +1114,16 @@ fn counts_as(
     damage: DamageType,
     atk: i32,
 ) -> bool {
-    let info = AttackInfo {
-        atk: Fp::from(100),
-        atk_scale: Fp::from(1),
+    b.unit_mut(source).overwrite(Attribute::Atk, Fp::from(100));
+    let content = Content {
+        damage,
+        base: Base::Current,
+        scale: Fp::from(1),
+        buffs: [].into(),
     };
-    let amount = b.formula(Some(source), target, info, damage);
-    amount == b.unit(target).calculate(Fp::from(atk), damage)
+    let hit = b.hit(Some(source), target, Fp::from(0), &content);
+    let info = AttackInfo::new(Fp::from(atk), damage, Fp::from(1));
+    hit.value() == b.unit(target).calculate(&info, None)
 }
 
 /// Each node finds the scale as the one before has left it, and each hit starts with its own.
@@ -1429,7 +1453,7 @@ fn an_attempt_within_the_tolerance_is_cancelled_whoever_consumes_it() {
         (vec![bystander(), consumer()], false),
         (vec![consumer(), bystander()], true),
     ] {
-        let (mut b, id) = hurt(&[(Panel::HP, Fp::from(2))], 2);
+        let (mut b, id) = hurt(&[(Attribute::MaxHp, Fp::from(2))], 2);
         let uids: Vec<_> = buffs
             .into_iter()
             .map(|(buff, lists)| b.put(id, None, with(buff, &lists)))
@@ -1474,7 +1498,7 @@ fn each_buff_has_its_own_depth_for_each_event() {
 /// that has averted the last. That one consumes the third as well, but does not hear of it any more.
 #[test]
 fn a_buff_hears_only_twice_of_attempts_within_its_own_nodes() {
-    let (mut b, id) = hurt(&[(Panel::HP, Fp::from(1_500_000_000))], 1);
+    let (mut b, id) = hurt(&[(Attribute::MaxHp, Fp::from(1_500_000_000))], 1);
     let lists = outliving("next", vec![heal(1.), heal(1.)]);
     let kept = b.put(id, None, with(buff("kept", &[]), &lists));
     let rows = lethal(&mut b, id);
@@ -1489,7 +1513,7 @@ fn a_buff_hears_only_twice_of_attempts_within_its_own_nodes() {
 /// a heal, so the nodes after it run.
 #[test]
 fn a_heal_that_wraps_changes_nothing() {
-    let (mut b, id) = hurt(&[(Panel::HP, Fp::from(1_500_000_000))], 7);
+    let (mut b, id) = hurt(&[(Attribute::MaxHp, Fp::from(1_500_000_000))], 7);
     let outer = passive("outer", BuffEvent::BuffStart, vec![heal(2.), create("a")]);
     let rows = changes(&mut b, id, |b| {
         b.put(id, None, outer);

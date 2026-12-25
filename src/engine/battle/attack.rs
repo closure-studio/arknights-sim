@@ -1,12 +1,12 @@
 use super::{BattleController, HALF_FIXED_DELTA_TIME_FP, Reason};
-use crate::engine::context::{AbilityRef, AttackInfo, Attempt, HpChange, Layer, Modification};
+use crate::engine::context::{AbilityRef, Layer};
 use crate::engine::{
-    BattleEvent, BuffEvent, BuffId, EnemyState, Flag, Fp, InstanceId, ObjectPtr, Routine, Step,
-    UnitEvent, wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
+    BattleEvent, BuffEvent, EnemyState, Fp, InstanceId, ObjectPtr, Routine, Step, UnitEvent,
+    wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
-    Ability, AbilityBuff, AbilityGroup, AbilityId, Attack, Base, Cancel, Cast, Character, Content,
-    DamageType, Grouping, Hit, HitBuff, Playing, Selector, TriggerId, Unit,
+    Ability, AbilityBuff, AbilityGroup, AbilityId, Attack, Cast, Character, Grouping, Hit, Playing,
+    Selector, TriggerId, Unit,
 };
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -83,10 +83,6 @@ impl BattleController {
         let beside = enemy.beside_highland(&stage.map);
         let transition = enemy.tick_state(stage, (now, dt), attack.is_some(), &mut tweens);
         if let Some(change) = transition {
-            // 276DBE0.
-            if change.0 == EnemyState::Unbalance as i32 {
-                self.raise(BuffEvent::BeforeExitUnbalancedState, id, Layer::default());
-            }
             // As the exits of ATTACK and COMBAT do (2B92DB4–E2C, 2B95448–CC).
             if change.1 == EnemyState::Stun as i32 {
                 self.interrupt(id);
@@ -129,7 +125,7 @@ impl BattleController {
         });
     }
     /// What Entity.OnTick does after the state (27C3600-3738): the buffs count down and finish,
-    /// then the HP and the SP of a unit that is still alive recover and its attached abilities and that
+    /// then the HP, the elements and the SP of a unit that is still alive recover and its attached abilities and that
     /// of its skill count down, once each. The timer of any other one stands still.
     fn tick_entity(&mut self, id: InstanceId, dt: Fp) {
         self.tick_buffs(id, dt);
@@ -139,18 +135,10 @@ impl BattleController {
             return;
         }
         let frame = self.fixed_frame_cnt();
-        let unit = self.unit_mut(id);
-        let before = unit.hp;
-        unit.recover(dt);
-        self.record_recovery(id, before);
-        if !self.is_enemy(id) {
-            let c = self.character_mut(id);
-            let stopped = c.unit.has(Flag::SpRecoverStopped);
-            // 27C684C, before the timer.
-            if let Some(skill) = c.skill.as_mut().filter(|_| !stopped) {
-                skill.recover(dt);
-            }
-        }
+        self.recover_hp(id, dt);
+        self.recover_ep(id, dt);
+        self.recover_sp(id, dt);
+        self.tick_break(id, dt);
         for ability in self.unit(id).attached() {
             let a = &mut self.unit_mut(id).abilities[ability.0];
             a.tick(frame, dt);
@@ -163,16 +151,6 @@ impl BattleController {
                     self.new_buff(id, Some(id), passive);
                 }
             }
-        }
-    }
-    pub(super) fn record_recovery(&mut self, id: InstanceId, before: Fp) {
-        let after = self.unit(id).hp;
-        if after != before {
-            self.record(Event::Recover {
-                uid: self.instance_uid(id),
-                before: before.raw_value(),
-                after: after.raw_value(),
-            });
         }
     }
     /// The attack, if its ability is ready (AttackWrapper.get_isValid 2B9DF58), with the targets
@@ -846,307 +824,5 @@ impl BattleController {
                 .remaining
                 .raw_value(),
         });
-    }
-    /// A hit on `target`. `source` is `None` for a unit that is no object any more, and `atk` the
-    /// attack that it had when it struck or launched.
-    pub(crate) fn deal(
-        &mut self,
-        source: Option<InstanceId>,
-        target: InstanceId,
-        atk: Fp,
-        content: &Content,
-    ) {
-        // The list of the attachments of a source that has left is empty (93-p56b battle 0, F1699).
-        let left = source.is_none_or(|id| !self.on_field(id));
-        for HitBuff { buff, attached } in content.buffs.iter() {
-            if !(*attached && left) {
-                self.new_buff(target, source, buff);
-            }
-        }
-        let atk = match content.base {
-            Base::Current => source.map_or(atk, |id| self.unit(id).atk()),
-            Base::Launch { .. } => atk,
-            Base::TargetMaxHp => self.unit(target).max_hp(),
-        };
-        let mut info = AttackInfo {
-            atk,
-            atk_scale: content.scale,
-        };
-        let damage = content.damage;
-        if let (Base::Launch { sourced }, true) = (content.base, damage != DamageType::Heal) {
-            // CalculateCachedAtkDamageFromProjectile 2BF8A2C forgets the source only after its event.
-            if let Some(source) = source {
-                let event = BuffEvent::CalculateCachedProjectileDamage;
-                self.raise_attack(event, source, target, &mut info);
-            }
-            let amount = self.formula(None, target, info, damage);
-            self.settle(source.filter(|_| sourced), target, amount, damage);
-            return;
-        }
-        let amount = self.formula(source, target, info, damage);
-        self.settle(source, target, amount, damage);
-    }
-    /// BattleFormula.CalculateDamage 2734A9C, and CalculateHeal 2735C0C, which calls none of the events
-    /// (2735BE8-F0). `source` is whoever hears of it.
-    pub(super) fn formula(
-        &mut self,
-        source: Option<InstanceId>,
-        target: InstanceId,
-        mut info: AttackInfo,
-        damage: DamageType,
-    ) -> Fp {
-        let damages = damage != DamageType::Heal;
-        let source = source.filter(|_| damages);
-        if let Some(source) = source {
-            self.raise_attack(BuffEvent::CalculateDamage, source, target, &mut info);
-        }
-        if damages {
-            self.raise_attack(BuffEvent::BeingCalculateDamage, target, target, &mut info);
-        }
-        let amount = self
-            .unit(target)
-            .calculate(info.atk * info.atk_scale, damage);
-        if let Some(source) = source {
-            self.raise_attack(BuffEvent::AfterCalculateDamage, source, target, &mut info);
-        }
-        amount
-    }
-    /// The buffs of `owner` hear of `event` of an attack on `target`, which can change `info`.
-    fn raise_attack(
-        &mut self,
-        event: BuffEvent,
-        owner: InstanceId,
-        target: InstanceId,
-        info: &mut AttackInfo,
-    ) {
-        let given = Layer {
-            target: Some(ObjectPtr::new(self, target)),
-            atk_info: *info,
-            ..Layer::default()
-        };
-        *info = self.raise(event, owner, given).atk_info;
-    }
-    /// What a change of the HP of `target` by this `amount` does. Returns whether it counts.
-    pub(super) fn settle(
-        &mut self,
-        source: Option<InstanceId>,
-        target: InstanceId,
-        amount: Fp,
-        damage: DamageType,
-    ) -> bool {
-        let before = self.unit(target).hp;
-        let mut hit = HpChange {
-            source,
-            target,
-            damage,
-            change: amount,
-            cancelled: None,
-        };
-        // ApplyModifier returns for an amount of zero before anyone hears of it (27AA040).
-        if !hit.is_cancelled() {
-            // 275E61C from 27AA09C and 275F82C from 27AA114, before any flag or the HP.
-            self.raise_hit(BuffEvent::BeforeApplyingModifier, target, &mut hit);
-            if let Some(source) = source {
-                self.raise_hit(BuffEvent::OutputModifier, source, &mut hit);
-                // 27C10B0, for no heal.
-                if damage != DamageType::Heal {
-                    self.raise_hit(BuffEvent::OutputDamage, source, &mut hit);
-                }
-            }
-            if let Some(reason) = self.unit(target).cancels(damage) {
-                hit.cancelled = Some(reason);
-            }
-            // OnTakeDamage 27C4568, before the HP is written: for the last hit as well.
-            if damage != DamageType::Heal {
-                // 27C46DC, 27C6354: also for a hit that a buff then evades (27C46FC).
-                if !hit.is_cancelled() {
-                    self.gain_sp(target, SpSource::Hit);
-                }
-                self.raise_hit(BuffEvent::TakeDamage, target, &mut hit);
-            } else {
-                // OnTakeHeal 27C1960: no buff hears of it.
-                let given = Layer {
-                    modifier: Modification::Hp(hit),
-                    ..Layer::default()
-                };
-                self.emit(UnitEvent::TakeHeal, target, given);
-            }
-        }
-        self.apply(target, before, amount, &hit);
-        // Entity.OnAppliedModifier 27C14C8.
-        if !hit.is_cancelled() {
-            self.raise_hit(BuffEvent::AppliedModifier, target, &mut hit);
-            if let Some(source) = source {
-                let event = match damage {
-                    DamageType::Heal => BuffEvent::AfterOutputHeal,
-                    _ => BuffEvent::AfterOutputDamage,
-                };
-                self.raise_hit(event, source, &mut hit);
-            }
-        }
-        !hit.is_cancelled()
-    }
-
-    /// The heal of a node. The flag SKIP_MODIFIER_EVENT of a `silent` one takes it past every event of
-    /// ApplyModifier (27AA080-90): HEAL_FREE does not cancel it, and no buff finishes for it. The two
-    /// events that remain, 275F0A8 and 275F9B0, finish some only after an action, which none has.
-    /// Returns whether it counts.
-    pub(crate) fn heal(
-        &mut self,
-        source: Option<InstanceId>,
-        target: InstanceId,
-        amount: Fp,
-        silent: bool,
-    ) -> bool {
-        let unit = self.unit(target);
-        if !unit.has_hp() {
-            return false;
-        }
-        if !silent {
-            return self.settle(source, target, amount, DamageType::Heal);
-        }
-        let hit = HpChange {
-            source,
-            target,
-            damage: DamageType::Heal,
-            change: amount,
-            cancelled: None,
-        };
-        self.apply(target, unit.hp, amount, &hit);
-        !hit.is_cancelled()
-    }
-
-    /// The buffs of `owner` hear of `event`, which can change `hit`.
-    pub(crate) fn raise_hit(&mut self, event: BuffEvent, owner: InstanceId, hit: &mut HpChange) {
-        let given = Layer {
-            modifier: Modification::Hp(*hit),
-            ..Layer::default()
-        };
-        if let Modification::Hp(changed) = self.raise_modifier(event, owner, given) {
-            *hit = changed;
-        }
-    }
-
-    /// The buffs of `owner` hear of `event`, then its pool, and for some events that of the battle
-    /// (27C0E4C, 27C0FB0, 27C14C8, 27C1C94, 27C1F7C, 27C4568). Returns the modifier as the buffs leave
-    /// it.
-    pub(super) fn raise_modifier(
-        &mut self,
-        event: BuffEvent,
-        owner: InstanceId,
-        given: Layer,
-    ) -> Modification {
-        let modifier = self.raise(event, owner, given).modifier;
-        let (unit, all) = match event {
-            BuffEvent::BeforeApplyingModifier => (
-                UnitEvent::BeforeApplyingModifier,
-                Some(BattleEvent::BeforeApplyingModifier),
-            ),
-            BuffEvent::AppliedModifier => (
-                UnitEvent::AppliedModifier,
-                Some(BattleEvent::AppliedModifier),
-            ),
-            BuffEvent::OutputModifier => (UnitEvent::OutputModifier, None),
-            BuffEvent::OutputDamage => (UnitEvent::OutputDamage, None),
-            BuffEvent::TakeDamage => (UnitEvent::TakeDamage, None),
-            BuffEvent::EvadeDamage => (UnitEvent::EvadeDamage, None),
-            _ => return modifier,
-        };
-        let given = Layer { modifier, ..given };
-        self.emit(unit, owner, given);
-        if let Some(event) = all {
-            self.emit(event, owner, given);
-        }
-        modifier
-    }
-
-    /// ApplyModifier 27A9F3C from 27AA128 on: what `hit` does to the HP that was `before`, unless
-    /// something has cancelled it. `amount` is what was asked for.
-    pub(super) fn apply(&mut self, target: InstanceId, before: Fp, amount: Fp, hit: &HpChange) {
-        let uid = self.instance_uid(target);
-        let source = hit.source.map_or(0, |id| self.instance_uid(id));
-        let kept = self.unit(target).hp;
-        if !hit.is_cancelled() {
-            // get_finalDelta 29D0010: a value that has wrapped below zero changes nothing.
-            let change = match hit.damage {
-                DamageType::Heal => hit.change.max(Fp::from(0)),
-                _ => hit.change.min(Fp::from(0)),
-            };
-            // DoApplyModifier 27C2754.
-            let (_, consumer) = self.write_hp(target, kept + change);
-            self.settle_zero(target, hit.source, consumer);
-        }
-        // With what a buff that has kept it alive has done since (94-p56c #1597980).
-        let hp = self.unit(target).hp;
-        let (after, taken) = (hp.raw_value(), hp - kept);
-        self.record(Event::Damage {
-            uid,
-            source,
-            before: before.raw_value(),
-            amount: amount.max(-amount).raw_value(),
-            delta: taken.raw_value(),
-            after,
-        });
-        if hit.is_cancelled() {
-            self.record(Event::Cancel {
-                uid,
-                source,
-                reason: hit.cancelled.unwrap_or(Cancel::None) as i32,
-            });
-        }
-    }
-    /// SetHpInternal 27BD378 up to its write. An `hp` that leaves nothing of a unit that is alive is an
-    /// attempt, of which its buffs hear first (27BD514-B4). One that is cancelled changes the HP of that
-    /// moment by its real delta alone (27BD5E8-610) and leaves 1 at least (27BD974); any other writes
-    /// `hp`. Returns the HP before the write, and the consumer for [`Self::settle_zero`].
-    pub(super) fn write_hp(&mut self, id: InstanceId, mut hp: Fp) -> (Fp, Option<BuffId>) {
-        let unit = self.unit(id);
-        let mut attempt = Attempt::new(id, hp - unit.hp);
-        let (mut cancelled, mut consumer) = (false, None);
-        if unit.has_hp() && hp.at_most(Fp::from(0)) {
-            let given = Layer {
-                modifier: Modification::ZeroHp(attempt),
-                ..Layer::default()
-            };
-            let raised = self.raise(BuffEvent::BeforeTrySetHpZero, id, given);
-            if let Modification::ZeroHp(changed) = raised.modifier {
-                attempt = changed;
-            }
-            consumer = raised.consumer;
-            cancelled = attempt.is_cancelled();
-            if cancelled {
-                hp = self.unit(id).hp + attempt.delta;
-            }
-        }
-        let before = self.unit(id).hp;
-        self.unit_mut(id).set_hp(hp, cancelled);
-        (before, consumer)
-    }
-    /// What it does after the write: it ends a unit whose HP it has set to zero, by the hand of
-    /// `killer` if that is what has done it, or lets the buffs hear of the `consumer` of the attempt
-    /// (27BDB0C-3C). A buff of an enemy that has died sets none.
-    pub(super) fn settle_zero(
-        &mut self,
-        id: InstanceId,
-        killer: Option<InstanceId>,
-        consumer: Option<BuffId>,
-    ) {
-        if consumer.is_some() {
-            let given = Layer {
-                main_buff: consumer,
-                ..Layer::default()
-            };
-            self.raise(BuffEvent::PostTrySetHpZero, id, given);
-            return;
-        }
-        let dead = self.is_enemy(id) && self.enemy(id).state().is_none();
-        if self.unit(id).hp == Fp::from(0) && !dead {
-            self.record(Event::HpZero {
-                uid: self.instance_uid(id),
-            });
-            // Entity.OnHpZero 27C00E8.
-            self.raise(BuffEvent::OwnerBeforeDead, id, Layer::default());
-            self.finish_by(id, Reason::Death, killer);
-        }
     }
 }

@@ -1,13 +1,13 @@
 //! The flag that keeps 1 HP and the stun after a skill, by the skill `skchr_ghost_2` in the row of an
 //! operator that runs.
-use crate::common::{CHARS, ID, MIRROR, PREFABS, Root, SKILLS, SLIME, TEMPLATES, replay};
+use crate::common::{CHARS, ID, MIRROR, PREFABS, Root, SABER, SKILLS, SLIME, TEMPLATES, replay};
 use crate::modes::copy;
 use crate::skills::{cast_of, component, member, nested, prefab_with, refused};
 use crate::slots::{NCBOW, SPOT, arena, attack_time, input};
 use crate::stun::{BLOCKER, OPERATOR, find};
 use crate::unit_modes::{edited, read, record};
 use arknights_sim::engine::{
-    Attribute, BattleController, Buff, Flag, Fp, Modifier, Operation as Op, Phase,
+    Attribute, AttributeModifier, BattleController, Buff, Flag, Fp, Operation as Op, Phase,
 };
 use arknights_sim::stage::{GameData, Operation, PrefabData, Run, UnitRef};
 use arknights_sim::trace::{Event, Record};
@@ -261,7 +261,7 @@ fn the_skill_of_specter_loads_from_its_row_and_its_prefab() {
         let buff = Buff {
             key: PROTECTION.into(),
             lifetime: Some(Fp::from(seconds)),
-            modifiers: vec![Modifier {
+            modifiers: vec![AttributeModifier {
                 attribute: Attribute::Atk,
                 operation: Op::Multiplier,
                 value: Fp::from_float(atk),
@@ -280,19 +280,14 @@ fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
     let mut r = record("skill", GHOST);
     let buff = nested(component(&mut r, AFTER), "_buffs.0").clone();
     let flags = "attributes.abnormalFlags";
-    let modifiers = "attributes.attributeModifiers";
-    let modifier = json!([[1, 1, "3f800000", 0, 0]]);
     let own = |path: &str| format!("_buffs.0.{path}");
     for (class, path, value) in [
         (AFTER, "_onlyCheckOnStopAffect".to_owned(), json!(1)),
         (AFTER, "_buffs".into(), json!([])),
         (AFTER, "_buffs".into(), json!([buff, buff])),
         (AFTER, own("overrideType"), json!(5)),
-        (AFTER, own(modifiers), modifier),
-        (AFTER, own(flags), json!([])),
-        (AFTER, own(flags), json!([6])),
-        (AFTER, own(flags), json!([0, 11])),
-        (ACTIVE, own(flags), json!([6, 0])),
+        (AFTER, own(flags), json!([0, 16])),
+        (ACTIVE, own(flags), json!([6, 16])),
     ] {
         let (_root, prefabs) = prefab_with(GHOST, class, &path, value);
         let class = class.rsplit('.').next().unwrap();
@@ -308,6 +303,29 @@ fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
 
 /// 273E858-8A4: without its entry the stun has the `lifeTime` of the prefab, which is 0, so that it is over
 /// at its start and stuns no one. Loading refused it.
+/// What follows a skill can be any buff, here one with DEF for the ten seconds and without the stun. Loading asked
+/// for STUNNED and for no modifier (stage/prefab/skill.rs `stun`).
+#[test]
+fn what_follows_a_skill_can_change_an_attribute_instead() {
+    let (_root, data) = arrange(SLIME, 20, 12);
+    let mut r = record("skill", GHOST);
+    let own = component(&mut r, AFTER);
+    *nested(own, "_buffs.0.attributes.abnormalFlags") = json!([]);
+    *nested(own, "_buffs.0.attributes.attributeModifiers") = json!([[2, 0, "40a00000", 0, 0]]);
+    let (_export, prefabs) = edited(&[SLIME, SABER], "skill", GHOST, &r);
+    let mut b = begin_with((&data, &prefabs), 1, &[(30, 2)]);
+    replay::advance_to(&mut b, 380);
+    let mut story = story(&b, 300);
+    story.retain(|(_, _, word)| word.contains("to") || word.contains("by") || word.contains('5'));
+    let expected = [
+        (316, 7, "120 to 100".into()),
+        (330, 3, "stun by 1".into()),
+        (347, 7, "100 to 85".into()),
+        (378, 7, "85 to 70".into()),
+    ];
+    assert_eq!(story, expected);
+}
+
 #[test]
 fn a_stun_without_a_lifetime_is_over_at_its_start() {
     let (root, _) = arrange(SLIME, 0, 1);

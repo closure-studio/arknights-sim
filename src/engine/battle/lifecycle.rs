@@ -54,7 +54,8 @@ impl BattleController {
                 self.release(id);
                 let enemy = self.enemy(id);
                 let (x, y) = enemy.map_position();
-                self.reduce_life_point(enemy.life_reduction);
+                // OnEnemyReachExit 2D930A4.
+                self.modify_life_point(Some(id), -enemy.life_reduction);
                 // 26E7B90.
                 self.emit(BattleEvent::EnemyReachedExit, id, Layer::default());
                 let g = self.running_game();
@@ -95,12 +96,12 @@ impl BattleController {
                 self.release_all(id);
                 self.record(Event::Die { uid });
                 self.change_state(id, (Character::DEAD, Unit::FINISHED));
-                self.stop_skill(id);
+                self.finish_skill(id);
                 self.leave(id, reason, killer);
             }
             Reason::Withdraw => {
                 self.change_state(id, (from, Unit::FINISHED));
-                self.stop_skill(id);
+                self.finish_skill(id);
                 self.leave(id, reason, None);
                 self.release_all(id);
             }
@@ -116,10 +117,15 @@ impl BattleController {
     pub(super) fn change_state(&mut self, id: InstanceId, (from, to): (i32, i32)) {
         if self.is_enemy(id) {
             const UNBALANCE: i32 = EnemyState::Unbalance as i32;
-            let registered = &mut self.object_manager.physic_objects;
             match (from, to) {
-                (UNBALANCE, _) => registered.retain(|&other| other != id),
-                (_, UNBALANCE) => registered.push(id),
+                // UnbalanceState.OnExit 2B97BEC, whatever comes next.
+                (UNBALANCE, _) => {
+                    self.unbalance(id, false);
+                    self.raise(BuffEvent::BeforeExitUnbalancedState, id, Layer::default());
+                    let registered = &mut self.object_manager.physic_objects;
+                    registered.retain(|&other| other != id);
+                }
+                (_, UNBALANCE) => self.object_manager.physic_objects.push(id),
                 _ => {}
             }
         }
