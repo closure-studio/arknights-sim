@@ -743,6 +743,28 @@ fn an_attempt_comes_from_its_unit_and_has_no_target() {
     assert_eq!(b.unit(target).hp, Fp::from(1));
 }
 
+/// 29CF6F0: whom a modifier comes from at first is another entry than its source, and nobody unless something
+/// has written it. No part does so yet.
+#[test]
+fn a_node_can_mean_whom_a_modifier_came_from_at_first() {
+    let (mut b, target, source) = neighbours();
+    let first = give(
+        "MODIFIER_ORIGINAL_SOURCE",
+        new("first", BuffEvent::TakeDamage, vec![]),
+    );
+    let marks = passive("marks", BuffEvent::AppliedModifier, vec![first]);
+    b.put(target, None, marks);
+    for (original, marked) in [(None, [0, 0]), (Some(source), [0, 1])] {
+        let mut hit = eight(&b, Some(target), target);
+        hit.original_source = original.map(|id| ObjectPtr::new(&b, id));
+        assert!(b.apply_modifier(target, &mut hit, false));
+        assert_eq!(
+            [target, source].map(|id| keyed(&b, id, "first").len()),
+            marked
+        );
+    }
+}
+
 /// Finding 16 and 29CF638: a source that is no object any more is nobody. The number of the unit once stayed
 /// in the modifier.
 #[test]

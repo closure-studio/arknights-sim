@@ -89,7 +89,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 |---|---|
 | 关卡表顶层（`GameData::open`） | mapThemes、tileInfo、forceOpenTable、timelyStageDropInfo、overrideDropInfo、overrideUnlockInfo、timelyTable、stageValidInfo、stageFogInfo、diffGroupTable、storyStageShowGroup、specialBattleFinishStageData、recordRewardData、apProtectZoneInfo、antiSpoilerDict、storylines、storylineStorySets、storylineTags、storylineConst、cgGalleryDisplays、cgGalleryGroups、cgGalleryCgs、sixStarRuneData、sixStarMilestoneInfo、sixStarCompatibleInfo、conditionalDropInfo |
 | 关卡行（`GameData::read_level`） | unlockCondition、zoneId、code、name、description、hardStagedId、sixStarStageId、dangerLevel、dangerPoint、loadingPicId、canPractice、apCost、apFailReturn、etItemId、etCost、etFailReturn、etButtonStyle、apProtectTimes、diamondOnceDrop、practiceTicketCost、dailyStageDifficulty、expGain、goldGain、loseExpGain、loseGoldGain、passFavor、completeFavor、slProgress、displayMainItem、hilightMark、bossMark、appearanceStyle、stageDropInfo、levelMapId、canMultipleBattle、startButtonOverrideId、mainStageId、sixStarDisplayRewardList |
-| `battle_misc_table`（`GameData::open`） | effectBlacklist、miscConfig、particleEffectManagerConfigs、tileTypeDict |
+| `battle_misc_table`（`misc`） | effectBlacklist、particleEffectManagerConfigs；格子的类别 tileTypeDict 等 T7。`miscConfig` 只读 slowDownTemplateKey，忽略 palsyOverflowEffect、defaultDozeAnimPlaybackSpeed、defaultDozeAnim、AUTOCHESS；palsyLimitedStackCnt 等 T12，prdBaseProbs 等 P6 |
 | 关卡根、`options`（`level_rules`、`options`） | 根的 levelId、bgmEvent、environmentSe；选项的 characterLimit、initialCost、maxCost、costIncreaseTime |
 | 地块、波次和片段（`tile_map`、`waves`） | 地块的 buildableType；波次和片段的 name |
 | 动作（`action`） | isValid；非 SPAWN 的 count、interval、routeIndex、autoPreviewRoute、autoDisplayEnemyInfo；类型 5 的 key |

@@ -463,7 +463,9 @@ fn a_slow_unit_is_stunned_for_longer() {
     assert_eq!(updates(&b, rangers, own.clone()), 10);
     own.edit().resistable = None;
     let slowing = own.data.template.clone().unwrap();
-    Arc::make_mut(&mut b.running_game().run).stage.slowing = slowing;
+    let stage = &mut Arc::make_mut(&mut b.running_game().run).stage;
+    // `slowDownTemplateKey` of the table.
+    assert_eq!(std::mem::replace(&mut stage.slowing, slowing), "slow_down");
     assert_eq!(updates(&b, rangers, own), 10);
 }
 

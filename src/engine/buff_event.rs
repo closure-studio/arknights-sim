@@ -249,7 +249,7 @@ events! {
     107 ProjectileBorn "ON_PROJECTILE_BORN" HEARD Pushed [Projectile] 0 Nothing None;
     108 ProjectileHitTarget "ON_PROJECTILE_HIT_TARGET" HEARD Pushed [Projectile, Target] 0 Nothing None;
     109 OwnerBornExit "ON_OWNER_BORN_EXIT" ALWAYS Owner [] 0 Nothing None;
-    110 NightmareWake "ON_NIGHTMARE_WAKE" HEARD Owner [] 0 Nothing Some("P6");
+    110 NightmareWake "ON_NIGHTMARE_WAKE" HEARD Owner [] 0 Nothing Some("T10");
     111 BuffBeforeFinish "ON_BUFF_BEFORE_FINISH" OWN Owner [] 0 Nothing None;
 }
 
