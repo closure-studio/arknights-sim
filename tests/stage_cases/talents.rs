@@ -819,7 +819,7 @@ fn the_other_exported_talent_is_refused_by_its_first_field() {
     let mut input = input(&[("char_226_hmau", 150, (2, 2), 1)]);
     (input.squad[0].phase, input.squad[0].level) = (1, 1);
     let error = Run::load(&MIRROR, ID, &PREFABS, &input).err().unwrap();
-    let field = "template hmau_t_1.eventToActions.ON_OUTPUT_MODIFIER: nothing brings";
+    let field = "template hmau_t_1.eventToActions.ON_OUTPUT_MODIFIER[0].$type: no part is registered for CheckTargetInRange";
     let expected = format!("char_226_hmau.talents[0].candidates[0] {field}");
     let error = error.to_string();
     assert!(error.contains(&expected), "{expected}\n{error}");

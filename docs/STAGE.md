@@ -299,7 +299,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **出口在本次移动之后。** 阶段 3 的同一次 `Enemy.OnTick` 内先移动、再更新增益和能力，然后仍存活的才更新游标并检查出口（2B8D5D8、2B8D6D0）；在自己的更新中因增益死亡的敌人游标不动。L 必须落在终点格且到格心距离平方 ≤ `0.05f²`。支持集的 visitEveryCheckPoint 为假，指令不要求游标已走完；但参考局的出口样本都已走完。样本中的出口均为 `tile_end`，但这不是扣命条件。默认模式的有害离场路径没有按地块键判断是否扣命（RVA `0x2B8D17C–0x2B8D1B0`、`0x2D93140`），不能从样本推出任意地块的行为。满足退出条件则进入 REACH_EXIT，`FinishMe(1)` 停止状态机（RVA `0x2B8D6D0–0x2B8D790`、`0x2975ACC`、`0x2982CAC–0x2982DBC`、`0x99EBEA4`）。状态和冷却先更新，因此 ATTACK、COMBAT 中离场时，先以原因 1 结束施放，再由 2 或 3 到 7，然后解除阻挡（`0x2B92DB4`、`0x2B95448`、`0x2B93BA8`）；STUN 拒绝状态 7，由 FinishMe 强制停机，直接由 4 到 −1（`0x2B95848–88`、`0x27BE424`、`0x462C6D0`）。未走完的阻挡位移就地终止（`0x2B89CD4–D1C`）。这三种离场只有静态依据和场景测试，采集中只有从 MOVE 离场的样本。
 
-**战斗中漏怪按该敌人的 lifePointReduce 扣生命，最低为 0。** 先移出波次名单、增加完成数，再扣生命。扣量为 0 也照常结算，不改变波次等待和总数统计，也不能据此推断死亡惩罚。非 1 扣量只有静态依据（RVA `0x2D93128–0x2D9316C`、`0x26CDD00–0x26CDD60`）和场景测试，尚无原生参考。加载器保证初始生命至少 1、敌人 lifePointReduce 未覆盖、isUnharmfulAndAlwaysCountAsKilled 为假、没有全局增益或含 NORMAL 位的符文。不模拟生命修正和临时生命。`alwaysWinWhenFinish` 不建模，按假处理；已知置位路径 CAMPAIGN、主线 15 的类型 9 动作和 Act7Fun 活动模式都被加载条件排除。参考局未见败北改判（RVA `0x2A361CC`、`0x2D93140`、`0x26D31C4`；[docs/BATTLE_FINISH.md](BATTLE_FINISH.md)）。
+**战斗中漏怪按该敌人的 lifePointReduce 扣生命，最低为 0。** 先移出波次名单、增加完成数，再扣生命。扣量为 0 也照常结算，不改变波次等待和总数统计，也不能据此推断死亡惩罚。非 1 扣量只有静态依据（RVA `0x2D93128–0x2D9316C`、`0x26CDD00–0x26CDD60`）和场景测试，尚无原生参考。加载器保证初始生命至少 1、敌人 lifePointReduce 未覆盖、isUnharmfulAndAlwaysCountAsKilled 为假、没有全局增益或含 NORMAL 位的符文。扣量作为以该敌人为来源的修正，游戏模式和来源的增益可以改它或取消它；先扣临时生命，再扣普通生命（`0x26CEF0C`、`0x26ED41C`–`0x26ED9B8`）。`alwaysWinWhenFinish` 不建模，按假处理；已知置位路径 CAMPAIGN、主线 15 的类型 9 动作和 Act7Fun 活动模式都被加载条件排除。参考局未见败北改判（RVA `0x2A361CC`、`0x2D93140`、`0x26D31C4`；[docs/BATTLE_FINISH.md](BATTLE_FINISH.md)）。
 
 **失败发生在致命敌人自己的阶段 3 更新内。** 生命写为 0，默认模式同步执行 `FinishGame(LOSE) → _DoFinishGame`。记录依次为 `finish_game`、该敌人的 `finish` 和 `tick`。**当帧继续跑完**：后面的敌人照常移动，物理回写、阶段 7 和晚更新照常执行。只停调度器宿主，不停池的回收等待。同帧再漏怪和回收到期的后果只有静态依据，见 SB9、SB12。终局帧后不再推进（RVA `0x26CDD20`、`0x2D93088`、`0x26D345C`、`0x2A42568`）。
 
@@ -372,7 +372,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `bubble_equip_1_1_p1`、`bubble_equip_1_2_p1`、`bubble_equip_1_3_p1` | 能力类 ToggleablePassiveBuffAbility |
 | `hmau_equip_1_1_p1`、`hmau_equip_1_2_p1`、`hmau_equip_1_3_p1` | 模板 `damage_resistance[IncludePure]` 的 `ON_TAKE_DAMAGE[0].$type`（受击时的 DamageScale） |
 | `toddi_equip_1_1_p1`、`toddi_equip_1_2_p1`、`toddi_equip_1_3_p1` | 模板 `toddi_e_002[atk]` 的 `ON_CALCULATE_DAMAGE[0].$type` |
-| `tuye_equip_1_1_p1`、`tuye_equip_1_2_p1`、`tuye_equip_1_3_p1` | 模板 `heal_scale_up[hpratio][LE]` 的事件 `ON_OUTPUT_MODIFIER` |
+| `tuye_equip_1_1_p1`、`tuye_equip_1_2_p1`、`tuye_equip_1_3_p1` | 模板 `heal_scale_up[hpratio][LE]` 的 `ON_OUTPUT_MODIFIER[0].$type`（IsHeal） |
 
 **单位装配。** `GameData::assemble`（[assembly.rs](../src/stage/assembly.rs)）是唯一入口，接受阵容成员、敌人键加等级，或关卡中的敌人引用，返回参数、按序的模式、启用的天赋组件和 `unresolved`。每个参数带来源；`unresolved` 列出缺失的资源、不支持的设置和没有接收者的参数，各带位置，非空即装配不完整。单位或其默认皮肤引用的 SkeletonDataAsset 没有记录时，按引用它的 SkeletonAnimation 组件逐个列出；单位没有烘焙记录时列出 `BakeMuzzleData`。各模式的 `unsupported` 给出全部不能执行的组件和缺少的资源，只看组件和资源时，它为空与否同带阵容的运行是否准入该模式一致；无阵容的运行要求较少，可以加载其中一部分。`unsupported` 只涉及组件和资源，成员的潜能、已解锁天赋和槽位黑板，以及敌人的攻击时间和 `rangeRadius` 由 `Run::load` 判断，因此它为空时仍可能被拒绝。敌人的预制体键取最后定义的 `prefabKey`，未定义时为敌人 id。敌人技能的黑板交给同键 EnemySkill 组件的能力（`0x27AB648`），该组件不解析，逐个列入 `unresolved`。敌人 `talentBlackboard` 的条目若没有以任何天赋组件的键加点开头（不分大小写），也列入 `unresolved`。没有 `prefabKey` 的特性，其黑板经根天赋的 `ProcessTraitBlackboard` 改写后只交给 `_traitAbility`（`0x2B6D520`）；该引用为空则无接收者，不为空则列在 `abilities` 中。
 
@@ -406,6 +406,10 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
   | `ConsumeTrySetHpZeroModifier`、`IsConsumerOfTrySetHpZeroModifier` | 见「抵消致命」 | |
   | `HealViaMaxHpRatio` | 按目标或来源当时最大生命的 `hp_ratio` 治疗目标（`0x3260210`），治疗为 0 时返回假，见「抵消致命」 | |
   | `ModifyCost` | 费用加上 `_blackboardKey` 所指的整数（`0x31D48D8`），见「击杀费用」 | |
+  | `ModifyMaxCost` | 费用上限加上黑板的 `max_cost`，`_isMinus` 时减去，不超过关卡的费用上限（`0x31D5890`、`0x2732DE8`）。减去且 `_ensureCurCostNotExceedMax` 时，修正整个完成后再把当前费用写一次，使它不超过新上限（`0x26D4F74`–`A0`） | |
+  | `ModifyCharacterLimit` | 部署人数上限加上 `_blackboardKey` 所指的整数，`_isMins` 时减去，结果夹到 0 至 99（`0x31D5D70`、`0x26CC1F8`）。没有给键时返回假 | |
+  | `ModifyLifePoint` | 普通生命加上 `_blackboardKey` 所指的整数，`_isSub` 时减去；减少时先用临时生命抵扣，增加没有上限（`0x31D615C`） | |
+  | `AddTempLifePoint` | 临时生命加上黑板的 `life_point`；小于 1 时什么也不做，返回假（`0x31D6478`、`0x26D5710`） | |
   | `CreateBuff` | 给 `_buffOwner` 加增益，每次用执行它的增益此刻的黑板的副本算出数值和时长（`0x31B15B4`）。来源是父增益的来源（`0x2749B78`），或 `_specialBuffSource`。随包模板 `bubble_t_1` 只在它前面放 `VertifyTarget`，所以被闪避或因无敌取消的命中也算（`0x27C46FC`），触发它的这次命中不受影响；攻击者已回收则不加，已死亡而未回收仍加（95-p56d 第 1 局：F1677 死亡，F1680 加上，seq 412389、412740）。`_isDerivedBuff` 为真时是派生的，见「开始和收尾」 | 不在 BUFF_OWNER 上的派生增益；`_inherateSourceProjectileFromParentBuff`；叠加、触发、来自数据库和按键取时长的增益；没有读取者的标志；入组的增益在自己的 `ON_BUFF_START` 中创建增益：它随后才入组（`0x274D708`、`0x274D7A4`） |
   | `FinishBuff`、`FinishDerivedBuff` | 结束本增益（`0x31AF574`）；结束由它派生的增益（`0x31B0C64`）。`_updateOverrideMap` 为真时同组的下一个当场接上 | |
   | `ClearAllBuffs` | 按加上的次序逐个结束并收尾键不在 `_retainedBuffsWhenClear` 中的增益，前一个收尾之后才轮到下一个（`0x275AB90`）。其间各组不更新，等待中的增益不会接上（`0x275B1DC`）；最后，收尾带来的增益若键不在名单中也离开，没有 `buff_off`，也不收尾（`0x275B480`–`574`、`0x275B6E0`–`F8`） | |
@@ -498,9 +502,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 |---|---|---|
 | `char_381_bubble` | 二技能，每一级 | `prefab skchr_bubble_2` 的 `Torappu.Battle.Abilities.ThreePartChannelingAnimation` |
 | | 模组 `uniequip_002_bubble`，1 至 3 级 | `phases[i].parts[0].resKey bubble_equip_1_<级>_p1` 的 ToggleablePassiveBuffAbility |
-| `char_226_hmau` | 精英一起，不论技能 | `talents[0].candidates[j]` 的模板 `hmau_t_1` 的 `ON_OUTPUT_MODIFIER` |
+| `char_226_hmau` | 精英一起，不论技能 | `talents[0].candidates[j]` 的模板 `hmau_t_1` 的 `ON_OUTPUT_MODIFIER[0].$type`（CheckTargetInRange） |
 | | 二技能，每一级 | `prefab skchr_hmau_2` 的 `ActiveBuffAbility._waitForAttackEvent` |
-| | 模组 `uniequip_002_hmau`，2、3 级 | `phases[i].parts[1].addOrOverrideTalentDataBundle.candidates[j]` 的模板 `hmau_t_1` 的 `ON_OUTPUT_MODIFIER` |
+| | 模组 `uniequip_002_hmau`，2、3 级 | `phases[i].parts[1].addOrOverrideTalentDataBundle.candidates[j]` 的模板 `hmau_t_1` 的 `ON_OUTPUT_MODIFIER[0].$type`（CheckTargetInRange） |
 | | 同一模组，1 至 3 级 | `hmau_equip_1_<级>_p1` 的 `ON_TAKE_DAMAGE[0].$type`，见「天赋部件」；天赋的拒绝在前，所以只有构造数据走到这里 |
 | `char_402_tuye` | 精英一起，不带技能 | `talents[0].candidates[j]` 的 ToggleablePassiveBuffAbility |
 | | 一技能，每一级 | `prefab skchr_tuye_1` 的 RangedHeal，放在 CastSkill 中 |
@@ -882,7 +886,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **击杀费用。** 干员的一次结算使敌人 HP 归零时，敌人死亡并离开状态机之后、它的增益清除之前，来源身上每个 `ModifyCost` 节点各改变一次费用（27C0380、2763964），`cost`、`cost_mod` 两行早于这次命中的 `damage` 行（93-p56b 第 1 局 F1638，seq 516529–516561）。没有来源、来源已回收、非致命的命中和别人的击杀都不给。
 
-**不改变余额的费用变化。** 部署、撤退和击杀都经 ModifyCost。战斗已结束时它立即返回（`0x26D46AC`），所以终局帧里随后的击杀、撤退和部署不改变费用，它也不使来源的增益收尾（击杀事件自己的遍历仍会，`0x2763C80`），也没有 `cost`、`cost_mod` 行；这一帧的其他结算照常。变化为 0 时来源照常收尾，但不调用 SetCost（`0x26ED310`–`0x26ED31C`），只有 `cost_mod` 行。自然回费直接调用 SetCost（`0x27343F0`），它在每帧中早于任何能结束战斗的步骤。以上只有静态依据和测试，没有录像。
+**不改变余额的费用变化。** 部署、撤退和击杀都经 ModifyCost。战斗已结束时它立即返回（`0x26D46AC`），所以终局帧里随后的击杀、撤退和部署不改变费用，它也不使来源的增益收尾（击杀事件自己的遍历仍会，`0x2763C80`），也没有 `cost`、`cost_mod` 行；这一帧的其他结算照常。变化为 0 时来源照常收到事件 8 并收尾，但不调用 SetCost，也没有事件 7（`0x26ED310`–`0x26ED31C`），只有 `cost_mod` 行；游戏模式或来源取消的也一样。自然回费直接调用 SetCost（`0x27343F0`），它在每帧中早于任何能结束战斗的步骤。以上只有静态依据和测试，没有录像。
 
 **不死。** 单位的任一增益带 `Flag::Undeadable`（6，27B59DC）时，写入的 HP 至少为 1。原生的 `set_hp` 一律进入 SetHpInternal（27BD378），它把请求限制在 [有标志则为 1，否则为 0；最大生命] 内（27BD968–D8），模型中只有 `Unit::set_hp` 做这件事：
 

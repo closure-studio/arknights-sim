@@ -54,7 +54,8 @@ impl BattleController {
                 self.release(id);
                 let enemy = self.enemy(id);
                 let (x, y) = enemy.map_position();
-                self.reduce_life_point(enemy.life_reduction);
+                // OnEnemyReachExit 2D930A4.
+                self.modify_life_point(Some(id), -enemy.life_reduction);
                 // 26E7B90.
                 self.emit(BattleEvent::EnemyReachedExit, id, Layer::default());
                 let g = self.running_game();

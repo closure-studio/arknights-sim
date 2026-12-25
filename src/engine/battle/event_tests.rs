@@ -10,7 +10,8 @@ use super::talent_tests::{neighbours, passive, uids};
 use super::*;
 use crate::engine::action::{ALL, ActionList, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{AbilityRef, ActionTargetType, Snapshot};
-use crate::engine::{InstanceId, Listener, ObjectPtr, UnitEvent};
+use crate::engine::event_pool::Told;
+use crate::engine::{InstanceId, Listener, ObjectPtr, TargetType, UnitEvent};
 use crate::entity::{AbilityBuff, AbilityId, Attribute, BuffData, DamageType, Operation};
 use crate::stage::ActiveTalent;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -364,9 +365,13 @@ fn a_hit_that_its_output_has_cancelled_changes_nothing() {
     assert_eq!(heard(evade("PHYSICAL", 1.)), (vec![10], false));
 }
 
-/// One that changes the cost by this much when it hears of an event.
+/// One that changes the cost by this much when it hears of an event, but not of such a change.
 fn paid(by: i32) -> Listener {
-    Arc::new(move |battle: &mut BattleController, _| battle.modify_cost(None, by))
+    Arc::new(move |battle: &mut BattleController, (_, given): Told| {
+        if given.modifier.target_type() != TargetType::Cost {
+            battle.modify_cost(None, by);
+        }
+    })
 }
 
 /// `buffs` of `id` pay as they stand here, its pool ten more and the pool of the battle a hundred.

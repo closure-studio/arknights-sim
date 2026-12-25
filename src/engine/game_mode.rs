@@ -1,6 +1,6 @@
 use std::panic::{RefUnwindSafe, UnwindSafe};
 
-use super::{BattleController, InstanceId, LegacyRandom, Modifier, Routine, Step};
+use super::{BattleController, GameResult, InstanceId, LegacyRandom, Modifier, Routine, Step};
 
 /// IGameMode (cs 598881). What a method does by itself is what DefaultGameMode (cs 543573) does. The
 /// battle and its clones share one mode, so its state belongs in the battle.
@@ -39,6 +39,20 @@ pub trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
         _modifier: &mut Modifier,
     ) -> bool {
         true
+    }
+
+    /// OnApplyingGlobalModifier (0x2D88184), before anyone else hears of one that belongs to no unit. It may
+    /// change it or cancel it.
+    fn on_applying_global_modifier(
+        &self,
+        _battle: &mut BattleController,
+        _modifier: &mut Modifier,
+    ) {
+    }
+
+    /// OnPlayerLifeToZero (0x2D92FF8), at once when no life point is left.
+    fn on_player_life_to_zero(&self, battle: &mut BattleController) {
+        battle.finish_game(GameResult::Lose);
     }
 
     /// FinalSchedule (0x2A3A184), after the last wave.

@@ -10,6 +10,10 @@ pub enum TargetType {
     #[default]
     Hp = 0,
     Sp = 1,
+    Cost = 2,
+    CharacterLimit = 3,
+    LifePoint = 4,
+    MaxCost = 6,
     /// Only the argument of ON_BEFORE_TRY_SET_HP_ZERO.
     TrySetHpZero = 8,
 }
@@ -82,6 +86,7 @@ impl Modifier {
     pub(crate) const DAMAGE_IS_UNDEADABLE_THIS_TIME: u32 = 1 << 3;
     pub(crate) const SKIP_MODIFIER_EVENT: u32 = 1 << 7;
     pub(crate) const DAMAGE_CAN_HURT_SLEEPING_ENTITY: u32 = 1 << 8;
+    pub(crate) const ALLOW_ADD_TEMP_LIFE_POINT: u32 = 1 << 12;
     pub(crate) const SKIP_MODIFIER_CONSIDER_UNHURTABLE: u32 = 1 << 15;
     pub(crate) const IS_NOT_CHANGEABLE_VALUE_MODIFIER: u32 = 1 << 16;
 
@@ -146,6 +151,11 @@ impl Modifier {
     /// NewSp 29D1CC8.
     pub(crate) fn sp(change: Fp, source: Option<ObjectPtr>, target: ObjectPtr) -> Self {
         Self::signed(TargetType::Sp, change, source, Some(target))
+    }
+    /// NewCost 29D1E3C, NewMaxCost 29D1FB0, NewCharacterLimitDelta 29D2298 and NewLifePointDelta 29D2404, of what
+    /// has no unit.
+    pub(crate) fn global(target: TargetType, change: i32, source: Option<ObjectPtr>) -> Self {
+        Self::signed(target, Fp::from(change), source, None)
     }
     /// NewTrySetHpZero 29D258C: an attempt of `unit` to leave itself no HP, which has no target (29D26FC).
     pub(crate) fn zero_hp(change: Fp, unit: ObjectPtr) -> Self {

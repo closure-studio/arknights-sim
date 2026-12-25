@@ -1,5 +1,5 @@
 //! Nodes that act on a unit, its skill or its abilities.
-use super::{ABILITY, MODE, Site, optional_key, require, target, wants};
+use super::{ABILITY, MODE, Site, require, target, wants};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Layer, Snapshot};
 use crate::engine::{BattleController, BattleEvent};
@@ -53,52 +53,6 @@ impl ActionNode for Knockback {
         };
         let force = battle.board(board).int(FORCE).unwrap_or(0);
         battle.push(source, target, force)
-    }
-}
-
-/// ModifyCost 31D48D8.
-#[derive(Debug)]
-struct ModifyCost {
-    source: ActionTargetType,
-    key: Option<String>,
-}
-
-pub(in crate::parts) fn modify_cost(
-    node: &mut Object<'_>,
-    _: &mut Site<'_, '_>,
-) -> Result<Box<dyn ActionNode>> {
-    // Whether the number shows.
-    let shows = &["_forceToDisplayNumber", "_forceToDisplayNegativeNumber"];
-    node.ignore(Unused::Battle, shows);
-    let (source, key) = (
-        target(node, "_sourceType"),
-        optional_key(node, "_blackboardKey"),
-    );
-    Ok(Box::new(ModifyCost {
-        source: source?,
-        key: key?,
-    }))
-}
-
-impl ActionNode for ModifyCost {
-    fn allowed_source(&self) -> SourceType {
-        ALL
-    }
-    fn execute(
-        &self,
-        battle: &mut BattleController,
-        _: NodeRef<'_>,
-        board: Option<&BoardRef>,
-        _: SourceType,
-        snapshot: &mut Snapshot,
-    ) -> bool {
-        let source = battle.action_target(snapshot, self.source);
-        let written = self
-            .key
-            .as_ref()
-            .and_then(|key| battle.board(board).int(key));
-        battle.modify_cost(source, written.unwrap_or(0));
-        true
     }
 }
 

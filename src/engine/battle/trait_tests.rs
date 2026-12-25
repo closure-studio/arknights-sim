@@ -295,7 +295,7 @@ fn a_change_of_zero_only_asks_the_source_and_none_does_after_the_end() {
     let change = |ended: bool, delta| {
         let mut b = base.clone();
         if ended {
-            b.reduce_life_point(i32::MAX);
+            b.modify_life_point(None, -i32::MAX);
         }
         let over = b.add_buff(id, None, buff("over", &[])).unwrap().unwrap();
         assert!(b.remove_buff(over));
@@ -340,7 +340,7 @@ fn only_a_kill_of_plume_brings_cost_after_the_end_of_the_enemy() {
     }
     // The frame goes on after the end of the battle, and a kill in it still settles.
     let mut lost = b.clone();
-    lost.reduce_life_point(i32::MAX);
+    lost.modify_life_point(None, -i32::MAX);
     let rows = strike(&mut lost, Some(units[0]), 9999);
     assert_eq!(rows[..4], ["zero", "state 5", "die", "state -1"]);
     assert!(rows.len() == 5 && rows[4].starts_with("own"), "{rows:?}");

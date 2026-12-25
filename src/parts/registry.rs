@@ -16,15 +16,18 @@ use super::node::flow::{
 use super::node::modifier::{
     aoe_damage, atk_scale_up, check_key, consume, damage_scale, evade, heal, is_consumer, modify_sp,
 };
+use super::node::player::{
+    add_temp_life_point, modify_character_limit, modify_cost, modify_life_point, modify_max_cost,
+};
 use super::node::query::{assign_board, assign_count, check_contains, filter_by_stack};
 use super::node::unit::{
-    clear_sp, interrupt_skill, knockback, modify_cost, reborn, sp_show_buff, switch_mode,
-    trigger_ability,
+    clear_sp, interrupt_skill, knockback, reborn, sp_show_buff, switch_mode, trigger_ability,
 };
 
 /// `Torappu.Battle.Action.Nodes+<class>, Assembly-CSharp`.
 pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("AOEDamage", aoe_damage),
+    ("AddTempLifePoint", add_temp_life_point),
     ("AlwaysNext", always_next),
     ("AssignBuffBlackboard", assign_board),
     ("AssignBuffCountIntoBlackboard", assign_count),
@@ -56,7 +59,10 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("IsConsumerOfTrySetHpZeroModifier", is_consumer),
     ("Knockback", knockback),
     ("ModifyAttributeDataRangeOverride", override_range),
+    ("ModifyCharacterLimit", modify_character_limit),
     ("ModifyCost", modify_cost),
+    ("ModifyLifePoint", modify_life_point),
+    ("ModifyMaxCost", modify_max_cost),
     ("ModifySp", modify_sp),
     ("OnRallyPointLikeReborn", reborn),
     ("ResetAllBuffsTriggerTimer", reset_timers),

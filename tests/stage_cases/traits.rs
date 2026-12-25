@@ -438,7 +438,7 @@ fn the_other_exported_module_parts_are_refused_by_their_first_field() {
         ),
         (
             "tuye",
-            "overrideTraitDataBundle.candidates[0] template heal_scale_up[hpratio][LE].eventToActions.ON_OUTPUT_MODIFIER",
+            "overrideTraitDataBundle.candidates[0] template heal_scale_up[hpratio][LE].eventToActions.ON_OUTPUT_MODIFIER[0].$type",
         ),
     ] {
         for level in 1..=3 {
@@ -494,7 +494,7 @@ fn the_trait_of_a_module_is_the_ability_of_its_root_in_any_order() {
 /// The module of each exported operator that has one, at each level, on a member of phase 2.
 #[test]
 fn every_module_loads_or_is_refused_by_its_first_field() {
-    const TALENT: &str = "template hmau_t_1.eventToActions.ON_OUTPUT_MODIFIER: nothing brings";
+    const TALENT: &str = "template hmau_t_1.eventToActions.ON_OUTPUT_MODIFIER[0].$type: no part is registered for CheckTargetInRange";
     const TOGGLE: &str = "Torappu.Battle.Abilities.ToggleablePassiveBuffAbility: require";
     for (operator, top, refusal) in [
         ("126_shotst", 70, ""),

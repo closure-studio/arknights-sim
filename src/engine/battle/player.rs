@@ -1,7 +1,5 @@
 use super::{BattleController, Fp, Game, HALF_FIXED_DELTA_TIME_FP, PlayerSide, Reason};
-use crate::engine::{
-    BuffEvent, InstanceId, Modifier, PeriodicTicker, PrecisePeriodicTimer, UnitTweens,
-};
+use crate::engine::{InstanceId, PeriodicTicker, PrecisePeriodicTimer, UnitTweens};
 use crate::entity::{Action, Attribute, BattleSide, Character};
 use crate::stage::{
     GridPosition, Member, Run,
@@ -36,8 +34,14 @@ struct Card {
 
 #[derive(Clone)]
 pub(super) struct Player {
-    cost: i32,
-    timer: PrecisePeriodicTimer,
+    pub cost: i32,
+    /// CostStatus.maxCost.
+    pub max_cost: i32,
+    pub timer: PrecisePeriodicTimer,
+    /// How many operators there can be (m_characterLimitDict).
+    pub limit: i32,
+    pub life_point: i32,
+    pub temp_life_point: i32,
     cards: Vec<Card>,
     next: usize,
     retry: Vec<Request>,
@@ -47,6 +51,10 @@ impl Player {
     pub(super) fn new(run: &Run) -> Self {
         Self {
             cost: run.initial.clamp(0, run.cap),
+            max_cost: run.cap,
+            limit: run.limit as i32,
+            life_point: run.stage.max_life_point,
+            temp_life_point: 0,
             timer: PrecisePeriodicTimer::new(run.period),
             cards: run
                 .squad
@@ -73,6 +81,9 @@ impl Game {
     pub fn cost(&self) -> i32 {
         self.player.cost
     }
+    pub fn life_point(&self) -> i32 {
+        self.player.life_point
+    }
 
     fn card_event(&self, index: usize, from: u8) -> Event {
         let op = &self.run.squad[index];
@@ -92,10 +103,11 @@ impl BattleController {
     /// (2BD4668) to its recycle (2BD48BC), so a dead one keeps its place until then. All are of
     /// the one player that has a squad.
     fn full(&self) -> bool {
-        let run = &self.game().expect("only a game deploys").run;
+        let game = self.game().expect("only a game deploys");
+        let run = &game.run;
         let characters = self.units().filter(|&(id, _)| !self.is_enemy(id));
         let taken = characters.filter(|&(id, _)| run.squad[self.character(id).card].occupies);
-        taken.count() >= run.limit
+        taken.count() as i32 >= game.player.limit
     }
 
     /// The deployed operators with the squad member each came from. An operator leaves the list
@@ -121,6 +133,10 @@ impl BattleController {
         self.record(start);
     }
 
+    pub(super) fn player(&self) -> &Player {
+        &self.game().expect("only a game has a player").player
+    }
+
     fn set_card(&mut self, index: usize, state: State) {
         let game = self.running_game();
         let card = &mut game.player.cards[index];
@@ -130,43 +146,15 @@ impl BattleController {
         self.record(event);
     }
 
-    fn add_cost(&mut self, delta: i32) {
-        let g = self.running_game();
-        let cost = g.player.cost.saturating_add(delta).clamp(0, g.run.cap);
-        g.player.cost = cost;
-        if cost == g.run.cap {
-            g.player.timer.restart();
-        }
-        self.record(Event::Cost { cost });
-    }
-
-    /// ModifyCost 26D45A8, of which `source` is the source (26ED2F4).
-    pub(crate) fn modify_cost(&mut self, source: Option<InstanceId>, delta: i32) {
-        // get_isPlaying (26D46AC): the frame in which the battle ends goes on without it.
-        if self.running_game().result.is_some() {
-            return;
-        }
-        if let Some(source) = source {
-            let event = BuffEvent::OutputModifier;
-            self.raise_modifier(event, source, &mut Modifier::default());
-        }
-        // get_isCancelled 29CEE7C, before SetCost (26ED310-31C).
-        if delta != 0 {
-            self.add_cost(delta);
-        }
-        let uid = source.map_or(0, |id| self.instance_uid(id));
-        self.record(Event::CostMod { uid, delta });
-    }
-
     /// BattleCostManager.UpdateCost 2734274.
     pub(in crate::engine) fn update_cost(&mut self, dt: Fp) {
         let g = self.running_game();
-        if g.cost_lock != 0 || g.player.cost >= g.run.cap {
+        if g.cost_lock != 0 || g.player.cost >= g.player.max_cost {
             return;
         }
         g.player.timer.update(dt);
         while self.running_game().player.timer.next() {
-            self.add_cost(1);
+            self.set_cost(self.player().cost + 1);
         }
     }
 

@@ -60,13 +60,13 @@ pub(super) fn does(
 /// the source and O for another unit, `e` before one of the pool of the unit and `g` before one of that of
 /// the battle, and the two questions to the mode.
 #[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<String>>>);
+pub(super) struct Log(Arc<Mutex<Vec<String>>>);
 
 impl Log {
-    fn say(&self, what: String) {
+    pub(super) fn say(&self, what: String) {
         self.0.lock().unwrap().push(what);
     }
-    fn take(&self) -> String {
+    pub(super) fn take(&self) -> String {
         std::mem::take(&mut *self.0.lock().unwrap()).join(" ")
     }
 }

@@ -146,8 +146,8 @@ events! {
     4 OwnerFinish "ON_OWNER_FINISH" UNASKED Owner [MainTarget] 0 Nothing None;
     5 BeforeApplyingModifier "ON_BEFORE_APPLYING_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier None;
     6 ApplyingModifier "ON_APPLYING_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier None;
-    7 AppliedModifier "ON_APPLIED_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier Some("T5");
-    8 OutputModifier "ON_OUTPUT_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier Some("T5");
+    7 AppliedModifier "ON_APPLIED_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier None;
+    8 OutputModifier "ON_OUTPUT_MODIFIER" ALWAYS Owner [Modifier] 2 Modifier None;
     9 TargetKilled "ON_TARGET_KILLED" ALWAYS Pushed [Target] 10 Nothing None;
     10 TakeDamage "ON_TAKE_DAMAGE" ALWAYS Owner [Modifier] 2 Modifier None;
     11 OutputDamage "ON_OUTPUT_DAMAGE" ALWAYS Owner [Modifier] 2 Modifier None;

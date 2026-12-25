@@ -39,14 +39,15 @@ pub(crate) enum BattleEvent {
     BeforeApplyingModifier,
     ApplyingModifier,
     AppliedModifier,
+    LifePointChanged,
     CharacterAtkOrCbt,
     RallypointReborn,
     RallypointlikeSwitch,
 }
 
-/// The `object arg` of an emission: the unit of the event, and a copy of what it brings. Nothing that a
-/// listener does to it goes back (27C0F24-94).
-pub(crate) type Told = (InstanceId, Layer);
+/// The `object arg` of an emission: the unit of the event, unless that belongs to none, and a copy of what it
+/// brings. Nothing that a listener does to it goes back (27C0F24-94).
+pub(crate) type Told = (Option<InstanceId>, Layer);
 /// Who hears of an event. The same [`Arc`] is the same one, as an equal delegate is.
 pub(crate) type Listener = Callback<Told>;
 
@@ -161,17 +162,23 @@ impl<E: Ord> EventPool<E> {
 /// The events of one kind of pool.
 pub(crate) trait Pooled: Copy + Ord + 'static {
     /// The pool that tells of what happens to `unit`, unless that has gone.
-    fn pool(battle: &mut BattleController, unit: InstanceId) -> Option<&mut EventPool<Self>>;
+    fn pool(
+        battle: &mut BattleController,
+        unit: Option<InstanceId>,
+    ) -> Option<&mut EventPool<Self>>;
 }
 
 impl Pooled for UnitEvent {
-    fn pool(battle: &mut BattleController, unit: InstanceId) -> Option<&mut EventPool<Self>> {
-        Some(&mut battle.any_unit_mut(unit)?.events)
+    fn pool(
+        battle: &mut BattleController,
+        unit: Option<InstanceId>,
+    ) -> Option<&mut EventPool<Self>> {
+        Some(&mut battle.any_unit_mut(unit?)?.events)
     }
 }
 
 impl Pooled for BattleEvent {
-    fn pool(battle: &mut BattleController, _: InstanceId) -> Option<&mut EventPool<Self>> {
+    fn pool(battle: &mut BattleController, _: Option<InstanceId>) -> Option<&mut EventPool<Self>> {
         Some(&mut battle.events)
     }
 }
@@ -179,7 +186,13 @@ impl Pooled for BattleEvent {
 impl BattleController {
     /// Emit 6DDCE94: those that listen to `event` hear of it at once, one after the other, and those
     /// that do so once come last and are gone then, whoever has come meanwhile (9A2D2E8).
-    pub(crate) fn emit<E: Pooled>(&mut self, event: E, unit: InstanceId, given: Layer) {
+    pub(crate) fn emit<E: Pooled>(
+        &mut self,
+        event: E,
+        unit: impl Into<Option<InstanceId>>,
+        given: Layer,
+    ) {
+        let unit = unit.into();
         for once in [false, true] {
             let Some(listeners) = self.listeners(event, unit, once) else {
                 continue;
@@ -210,7 +223,7 @@ impl BattleController {
     fn listeners<E: Pooled>(
         &mut self,
         event: E,
-        unit: InstanceId,
+        unit: Option<InstanceId>,
         once: bool,
     ) -> Option<&mut Listeners> {
         E::pool(self, unit)?.sets[usize::from(once)].get_mut(&event)

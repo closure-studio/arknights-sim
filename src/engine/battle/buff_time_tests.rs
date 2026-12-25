@@ -240,7 +240,7 @@ fn resistance_shortens_the_interval_of_a_status_as_well() {
 fn the_owner_hears_of_a_trigger_after_its_nodes() {
     let (mut b, _, rangers) = neighbours();
     let listener: Listener = Arc::new(move |b, (unit, given)| {
-        assert_eq!((unit, given.buff.unwrap().target), (rangers, rangers));
+        assert_eq!((unit, given.buff.unwrap().target), (Some(rangers), rangers));
         b.modify_cost(None, 5);
     });
     let own = &mut b.unit_mut(rangers).events;

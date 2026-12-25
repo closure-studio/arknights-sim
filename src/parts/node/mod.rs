@@ -6,6 +6,7 @@ pub(super) mod change;
 pub(super) mod finish;
 pub(super) mod flow;
 pub(super) mod modifier;
+pub(super) mod player;
 pub(super) mod query;
 pub(super) mod unit;
 

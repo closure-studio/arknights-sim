@@ -190,10 +190,12 @@ impl BattleController {
             .filter(|(_, t)| t.global_aura().is_some())
         {
             // _OnUnitBornOrRallyPointReborn 307F804.
-            let born: Listener =
-                Arc::new(move |battle, (unit, _)| battle.deal_global_aura(id, index, unit));
+            let born: Listener = Arc::new(move |battle, (unit, _)| {
+                battle.deal_global_aura(id, index, unit.expect("it has a unit"));
+            });
             // _OnRallyPointLikeSwitch 307FCF0.
             let switched: Listener = Arc::new(move |battle, (unit, _)| {
+                let unit = unit.expect("it has a unit");
                 battle.leave_auras(id, unit, |by| by == index);
                 battle.deal_global_aura(id, index, unit);
             });

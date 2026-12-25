@@ -147,12 +147,8 @@ impl BattleController {
             if modifier.is_cancelled() && modifier.cancel_reason() == CancelReason::Interrupt {
                 return false;
             }
-            // OnOutputModifier 27C0FB0.
             if let Some(source) = source.and_then(|source| source.lock(self)) {
-                self.raise_modifier(BuffEvent::OutputModifier, source, modifier);
-                if modifier.is_damage() {
-                    self.raise_modifier(BuffEvent::OutputDamage, source, modifier);
-                }
+                self.output_modifier(source, modifier);
             }
             // _OnApplyingModifier 27C10CC. What it is now counts, each time.
             self.raise_modifier(BuffEvent::ApplyingModifier, id, modifier);
@@ -230,7 +226,19 @@ impl BattleController {
                 modifier.real_delta = self.unit(id).sp.value() - before;
                 true
             }
-            TargetType::TrySetHpZero => false,
+            TargetType::Cost
+            | TargetType::CharacterLimit
+            | TargetType::LifePoint
+            | TargetType::MaxCost
+            | TargetType::TrySetHpZero => false,
+        }
+    }
+
+    /// OnOutputModifier 27C0FB0, of the `source`.
+    pub(super) fn output_modifier(&mut self, source: InstanceId, modifier: &mut Modifier) {
+        self.raise_modifier(BuffEvent::OutputModifier, source, modifier);
+        if modifier.is_damage() {
+            self.raise_modifier(BuffEvent::OutputDamage, source, modifier);
         }
     }
 
@@ -267,8 +275,9 @@ impl BattleController {
         }
     }
 
-    /// OnAppliedModifier 27C14C8. Whoever is the source now hears of it.
-    fn applied_modifier(&mut self, id: InstanceId, modifier: &mut Modifier) {
+    /// OnAppliedModifier 27C14C8 of the unit `id`: its target, or the source of one that has no unit. Whoever is
+    /// the source now hears of it.
+    pub(super) fn applied_modifier(&mut self, id: InstanceId, modifier: &mut Modifier) {
         self.raise_modifier(BuffEvent::AppliedModifier, id, modifier);
         let Some(source) = modifier.source(self) else {
             return;
