@@ -1,5 +1,5 @@
 use super::BattleController;
-use crate::engine::InstanceId;
+use crate::engine::{EnemyState, InstanceId};
 use crate::math::{EPS, Vec2, nds};
 
 /// `pushForces` of data/excel/gamedata_const.json, and its `pushForceZeroIndex`. Loading a skill that
@@ -32,14 +32,7 @@ impl BattleController {
         }
         let now = self.fixed_play_time();
         let (_, enemy, mut tweens) = self.stage_and_enemy(target);
-        let Some(change) = enemy.push(direction, force, now, &mut tweens) else {
-            return;
-        };
-        // As the exits of ATTACK and COMBAT do (2B92DB4-E2C, 2B95448-CC).
-        self.interrupt(target);
-        self.change_state(target, change);
-        // UnbalanceState.OnEnter 2B9783C. Its event 276DF94 finishes some for an action only.
-        self.release(target);
-        self.unbalance(target, true);
+        enemy.push(direction, force, now, &mut tweens);
+        self.request_state(target, EnemyState::Unbalance as i32);
     }
 }

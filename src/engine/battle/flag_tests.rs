@@ -19,7 +19,7 @@ fn bits(flags: &[Flag]) -> u64 {
 }
 
 /// A buff without a group and with these flags.
-fn gives(key: &str, flags: &[Flag]) -> AbilityBuff {
+pub(super) fn gives(key: &str, flags: &[Flag]) -> AbilityBuff {
     let mut own = alone(key);
     own.edit().masks.flags = bits(flags);
     own
@@ -471,8 +471,8 @@ fn a_slow_unit_is_stunned_for_longer() {
 #[test]
 fn a_buff_has_no_flag_that_nothing_reads() {
     let (mut b, _, rangers) = neighbours();
-    let frozen = flagged("own", Flag::Frozen);
-    let error = b.add_buff(rangers, None, frozen).unwrap_err();
-    let rule = "require another flag, as nothing reads this one before T6";
+    let hidden = flagged("own", Flag::Hidden);
+    let error = b.add_buff(rangers, None, hidden).unwrap_err();
+    let rule = "require another flag, as nothing reads this one before T7";
     assert_eq!((error.field, error.rule), ("flags", rule));
 }

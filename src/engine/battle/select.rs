@@ -90,7 +90,7 @@ impl BattleController {
     }
     /// `isTargetFree` 27B5118 hides a unit until OnLocate. Enemies are located at birth (2B87424).
     pub(super) fn located(&self, id: InstanceId) -> bool {
-        self.is_enemy(id) || self.character(id).located()
+        self.is_enemy(id) || self.character(id).located
     }
     /// An operator's motion mode is WALK.
     pub(crate) fn on_ground(&self, id: InstanceId) -> bool {

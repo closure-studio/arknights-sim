@@ -1,6 +1,6 @@
 use super::{BattleController, Fp, Game, HALF_FIXED_DELTA_TIME_FP, PlayerSide, Reason};
 use crate::engine::{InstanceId, PeriodicTicker, PrecisePeriodicTimer, UnitTweens};
-use crate::entity::{Action, Attribute, BattleSide, Character, Flags};
+use crate::entity::{Attribute, BattleSide, Character, Flags, StateMachine};
 use crate::stage::{
     GridPosition, Member, Run,
     squad::{Command, Request},
@@ -282,6 +282,7 @@ impl BattleController {
         self.record(Event::Allocate { uid });
         let mut unit = self.new_unit(id, panel, BattleSide::Ally, Some(op.combat.clone()));
         unit.attributes.flags = Flags::new(&op.immunities);
+        unit.machine = StateMachine::new(Character::BORN);
         unit.time_groups(again);
         if let Some(skill) = &op.skill {
             unit.start_sp(&skill.config);
@@ -296,6 +297,7 @@ impl BattleController {
             tile,
             direction,
             born_remaining: op.born,
+            located: false,
             escape: Fp::from(0),
             blocked: Vec::new(),
             granted,
@@ -304,8 +306,6 @@ impl BattleController {
             search: PeriodicTicker::new(3),
             blocks: ground.then_some(BattleSide::Enemy),
             height,
-            action: Action::Idle,
-            stopped: false,
             skill: op.skill.clone(),
         };
         let starts = run.stage.starts_beside(tile.col);

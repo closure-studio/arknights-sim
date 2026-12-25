@@ -47,31 +47,28 @@ impl BattleController {
         self.show_buff(own);
     }
 
-    /// The modifier `by`, which only gives a `flag`, comes or goes.
-    pub(super) fn give_flag(&mut self, id: InstanceId, by: Provider, flag: Flag, on: bool) {
-        let flags = &mut self.unit_mut(id).attributes.flags;
-        if flags.holds(by) == on {
+    /// The modifier `by`, which only gives these `flags`, comes or goes.
+    pub(super) fn give_flags(&mut self, id: InstanceId, by: Provider, flags: &[Flag], on: bool) {
+        let own = &mut self.unit_mut(id).attributes.flags;
+        if own.holds(by) == on {
             return;
         }
         let masks = Masks {
-            flags: flag.bit(),
+            flags: flags.iter().fold(0, |mask, flag| mask | flag.bit()),
             ..Masks::default()
         };
         match on {
-            true => flags.add(by, &masks),
-            false => flags.remove(by, &masks),
+            true => own.add(by, &masks),
+            false => own.remove(by, &masks),
         }
-        self.flag_changed(id, flag);
-    }
-
-    /// The modifier of UnbalanceState (2B97550).
-    pub(super) fn unbalance(&mut self, id: InstanceId, on: bool) {
-        self.give_flag(id, Provider::Unbalance, Flag::BlockFree, on);
+        for &flag in flags {
+            self.flag_changed(id, flag);
+        }
     }
 
     /// BasicSkill.set_registeredAsModifier 2A56300, of a skill that stops the SP of its operator (2A53A68).
     pub(super) fn stop_sp(&mut self, id: InstanceId, on: bool) {
-        self.give_flag(id, Provider::Skill, Flag::SpRecoverStopped, on);
+        self.give_flags(id, Provider::Skill, &[Flag::SpRecoverStopped], on);
     }
 
     /// Entity._OnAbnormalFlagDirty 27C3D4C. The state machine asks for the flag by itself.

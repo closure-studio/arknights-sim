@@ -1,7 +1,7 @@
 use super::BattleController;
 use crate::engine::context::Layer;
 use crate::engine::{BattleEvent, BuffEvent, EnemyState, InstanceId, ObjectPtr};
-use crate::entity::{Character, Unit};
+use crate::entity::Character;
 use crate::trace::Event;
 
 #[derive(Clone, Copy)]
@@ -37,19 +37,15 @@ impl BattleController {
                     position: (x.to_bits(), y.to_bits()),
                     counts,
                 });
-                self.interrupt(id);
-                let [dead, finished] = self.enemy_mut(id).die();
-                self.change_state(id, dead);
-                self.release(id);
-                self.record(Event::Die { uid });
-                self.change_state(id, finished);
+                self.request_state(id, EnemyState::Dead as i32);
+                self.stop_state(id);
                 self.leave(id, reason, killer);
             }
             Reason::ReachExit => {
-                self.interrupt(id);
                 let (stage, enemy, _) = self.stage_and_enemy(id);
-                let exit = enemy.exit(stage);
-                self.change_state(id, exit);
+                enemy.pass_exit(stage);
+                self.request_state(id, EnemyState::ReachExit as i32);
+                self.stop_state(id);
                 self.leave(id, reason, None);
                 self.release(id);
                 let enemy = self.enemy(id);
@@ -83,24 +79,17 @@ impl BattleController {
         if let Reason::Death = reason {
             self.raise(BuffEvent::OwnerDying, id, Layer::default());
         }
-        self.interrupt(id);
-        let c = self.character(id);
-        let (card, from) = (c.card, c.state());
-        if from == Character::SKILL {
-            self.stop_skill(id);
-        }
+        let card = self.character(id).card;
         // The skill leaves after the state machine has stopped (2A511D4), before the buffs do.
         match reason {
             Reason::Death => {
-                self.change_state(id, (from, Character::DEAD));
-                self.release_all(id);
-                self.record(Event::Die { uid });
-                self.change_state(id, (Character::DEAD, Unit::FINISHED));
+                self.request_state(id, Character::DEAD);
+                self.stop_state(id);
                 self.finish_skill(id);
                 self.leave(id, reason, killer);
             }
             Reason::Withdraw => {
-                self.change_state(id, (from, Unit::FINISHED));
+                self.stop_state(id);
                 self.finish_skill(id);
                 self.leave(id, reason, None);
                 self.release_all(id);
@@ -108,50 +97,6 @@ impl BattleController {
             Reason::ReachExit => unreachable!("only enemies reach the exit"),
         }
         self.return_card(card);
-    }
-
-    /// Every state change passes here; `to` = -1 once finished. The state entered replaces the
-    /// attack clip by one without events, which loading checks (`FighterData::check_replacements`).
-    /// ATTACK plays nothing before its cast, and SKILL nothing at all (2B74160), so there the clip of
-    /// a cast that plays no end animation goes on.
-    pub(super) fn change_state(&mut self, id: InstanceId, (from, to): (i32, i32)) {
-        if self.is_enemy(id) {
-            const UNBALANCE: i32 = EnemyState::Unbalance as i32;
-            match (from, to) {
-                // UnbalanceState.OnExit 2B97BEC, whatever comes next.
-                (UNBALANCE, _) => {
-                    self.unbalance(id, false);
-                    self.raise(BuffEvent::BeforeExitUnbalancedState, id, Layer::default());
-                    let registered = &mut self.object_manager.physic_objects;
-                    registered.retain(|&other| other != id);
-                }
-                (_, UNBALANCE) => self.object_manager.physic_objects.push(id),
-                _ => {}
-            }
-        }
-        if self.is_enemy(id) || to != Character::SKILL {
-            self.unit_mut(id).playing = None;
-        }
-        // Only the front has the clip of either, which loading checks. DEAD turns to it in any case
-        // (2B72194).
-        if !self.is_enemy(id) {
-            let (c, mut tweens) = self.character_and_tweens(id);
-            c.stopped = to == Unit::FINISHED;
-            match to {
-                Character::STUN => c.show_front(&mut tweens),
-                Character::DEAD => c.face_front(&mut tweens),
-                _ => {}
-            }
-        }
-        let uid = self.instance_uid(id);
-        let event = if self.is_enemy(id) {
-            Event::enemy_state(uid, from, to)
-        } else {
-            Some(Event::CharState { uid, from, to })
-        };
-        if let Some(event) = event {
-            self.record(event);
-        }
     }
 
     // DestroyEntity 2D8DFFC–2D8E034; Enemy.OnReset 2B87378 sets the delay.

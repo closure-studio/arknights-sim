@@ -8,6 +8,7 @@ use super::attributes::{
 use super::buff::Buffs;
 use super::element::Elements;
 use super::flags::{Flag, Masks, Provider, SLEEPING, flags_in};
+use super::machine::StateMachine;
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
 use super::sp::Sp;
@@ -113,6 +114,11 @@ pub(crate) struct Unit {
     /// Entity.m_eventPool.
     pub events: EventPool<UnitEvent>,
     pub playing: Option<Playing>,
+    /// m_stateMachine.
+    pub machine: StateMachine,
+    /// The ability and the targets that its last search has found for ATTACK, which takes them as it is
+    /// entered.
+    pub found: Option<(AbilityId, Vec<InstanceId>)>,
     /// Where it was last told to face (m_currentLOrR, m_currentUOrD); [`Self::pose`] is what shows.
     pub left: bool,
     pub back: bool,
@@ -124,8 +130,6 @@ pub(crate) struct Unit {
 }
 
 impl Unit {
-    pub(crate) const FINISHED: i32 = -1;
-
     /// What it has of `attribute` now.
     pub fn get(&self, attribute: Attribute) -> Fp {
         self.attributes.get(attribute, &self.buffs)
@@ -317,9 +321,13 @@ impl Unit {
     fn disarmed(&self) -> bool {
         self.has(Flag::ForceDisarmed) || self.has(Flag::Disarmed) && !self.has(Flag::Invincible)
     }
+    /// Entity.canUseAbility 27B12D8.
+    pub fn can_use_ability(&self) -> bool {
+        !self.stunned() && !self.has(Flag::Frozen) && !self.has(Flag::Doze)
+    }
     /// Entity.canUseAtkOrCbt 27B167C.
     pub fn can_attack(&self) -> bool {
-        !self.stunned() && !self.disarmed()
+        self.can_use_ability() && !self.disarmed()
     }
     /// isTargetFreeWithImmuneFlag 27B51B8 for one that does not sleep.
     pub fn is_target_free_awake(&self) -> bool {
@@ -437,6 +445,8 @@ impl Unit {
             buffs: Buffs::default(),
             events: EventPool::default(),
             playing: None,
+            machine: StateMachine::new(StateMachine::STOPPED),
+            found: None,
             left,
             back: false,
             unturned: true,
@@ -665,7 +675,10 @@ pub(crate) struct Character {
     pub built_hatred: Fp,
     pub tile: crate::stage::GridPosition,
     pub direction: u8,
+    /// BornState.m_remainingTime.
     pub born_remaining: Fp,
+    /// m_isLocated: set for good as it leaves BORN (2B71248).
+    pub located: bool,
     /// Until when it stays in ATTACK without a target (AttackState +18): `_escapeTime` after the
     /// end of its last cast.
     pub escape: Fp,
@@ -685,22 +698,9 @@ pub(crate) struct Character {
     /// blocks no one.
     pub blocks: Option<BattleSide>,
     pub height: f32,
-    pub action: Action,
-    /// Whether its state machine has stopped (StateMachine.isRunning 462C088): it leaves, and is no longer
-    /// alive whatever its HP.
-    pub stopped: bool,
     /// `None` for a member without one.
     pub skill: Option<Skill>,
 }
-/// Character.States.State once deployed.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Action {
-    Idle = 1,
-    Attack = 2,
-    Skill = 4,
-    Stun = 5,
-}
-
 /// MapUtil.ParseDirection (2BFEB54): 0 up, 1 right, 2 down or 3 left, the first of the nearest.
 /// `sideways` favours right and left.
 fn parse_direction(to: Vec2, sideways: f32) -> u8 {
@@ -715,11 +715,15 @@ fn parse_direction(to: Vec2, sideways: f32) -> u8 {
 }
 
 impl Character {
-    pub(crate) const ATTACK: i32 = Action::Attack as i32;
-    pub(crate) const SKILL: i32 = Action::Skill as i32;
-    pub(crate) const STUN: i32 = Action::Stun as i32;
+    /// Character.States.State.
+    pub(crate) const IDLE: i32 = 1;
+    pub(crate) const ATTACK: i32 = 2;
+    pub(crate) const SKILL: i32 = 4;
+    pub(crate) const STUN: i32 = 5;
     pub(crate) const DEAD: i32 = 6;
     pub(crate) const BORN: i32 = 7;
+    pub(crate) const FROZEN: i32 = 9;
+    pub(crate) const DOZE: i32 = 13;
 
     /// Character.UpdateHatred 2B65E74, constants 2B6FD9C-CC: a later one has more, and each taunt
     /// level outweighs that. `count` is how many have been built in this frame so far.
@@ -731,68 +735,19 @@ impl Character {
         self.built_hatred + Fp::from(self.unit.taunt()) * Self::TAUNT_GAP
     }
 
-    /// The state poll. BORN ends in STUN when the flag is set (2B71154); clearing leads to IDLE. So
-    /// does the flag in SKILL (2B743B0, 2B74538), and the next poll goes on to STUN. ATTACK leads there
-    /// without it, if the operator cannot attack any more (2B738C8).
-    pub fn tick(&mut self, dt: Fp, tweens: &mut UnitTweens) -> Option<(i32, i32)> {
-        let from = self.state();
-        if !self.located() {
-            self.born_remaining = self.born_remaining - dt;
-        }
-        match (self.unit.stunned(), self.action) {
-            (true, Action::Skill) | (false, Action::Stun) => self.idle(tweens),
-            (true, _) => self.action = Action::Stun,
-            (false, Action::Attack) if !self.unit.can_attack() => self.idle(tweens),
-            (false, _) => {}
-        }
-        let to = self.state();
-        (from != to).then_some((from, to))
-    }
-    /// The state change after a target search at `now` found `attacking` (2B73AF0).
-    pub fn engage(
-        &mut self,
-        attacking: bool,
-        now: Fp,
-        tweens: &mut UnitTweens,
-    ) -> Option<(i32, i32)> {
-        let from = self.state();
-        if attacking {
-            self.action = Action::Attack;
-        } else if self.action != Action::Idle && now >= self.escape {
-            self.idle(tweens);
-        }
-        let to = self.state();
-        (from != to).then_some((from, to))
-    }
-    /// Whether the state is IDLE or ATTACK, which choose attacks.
-    pub fn acts(&self) -> bool {
-        self.located() && matches!(self.action, Action::Idle | Action::Attack)
-    }
-    /// SwitchToSkillState 2B603C4. From BORN it locates the operator, as any exit of BORN does
-    /// (2B71248).
-    pub fn enter_skill(&mut self) -> (i32, i32) {
-        let from = self.state();
-        self.born_remaining = self.born_remaining.min(Fp::from(0));
-        self.action = Action::Skill;
-        (from, Self::SKILL)
-    }
-    /// The end of the cast that SKILL waits for (2B74A28).
-    pub fn leave_skill(&mut self, tweens: &mut UnitTweens) -> (i32, i32) {
-        self.idle(tweens);
-        (Self::SKILL, self.state())
-    }
-    /// The current state starts again, as if it had just been entered. BORN then takes `born` again.
-    pub fn restart(&mut self, born: Fp, tweens: &mut UnitTweens) {
-        match self.state() {
-            Self::BORN => self.born_remaining = born,
-            Self::ATTACK => self.escape = Fp::from(0),
-            Self::STUN | Self::SKILL => {}
-            _ => self.idle(tweens),
+    /// ShouldSwitchToAbnormalState 2B70AF4: the state that its flags ask for. It is the same one while it
+    /// holds.
+    pub fn abnormal_state(&self) -> Option<i32> {
+        if self.unit.has(Flag::Doze) {
+            Some(Self::DOZE)
+        } else if self.unit.stunned() {
+            Some(Self::STUN)
+        } else {
+            self.unit.has(Flag::Frozen).then_some(Self::FROZEN)
         }
     }
     /// IDLE turns to the deployment direction unless it blocks (2B71340, 2B67C44).
-    fn idle(&mut self, tweens: &mut UnitTweens) {
-        self.action = Action::Idle;
+    pub fn face_idle(&mut self, tweens: &mut UnitTweens) {
         if self.blocked.is_empty() {
             self.look(self.deployment(), false, true, tweens);
         }
@@ -852,16 +807,8 @@ impl Character {
         self.face((side, -1.), true, tweens);
     }
 
-    /// Set for good when the BORN state ends (2B70F14).
-    pub fn located(&self) -> bool {
-        self.born_remaining <= Fp::from(0)
-    }
     pub fn state(&self) -> i32 {
-        if !self.located() {
-            Self::BORN
-        } else {
-            self.action as i32
-        }
+        self.unit.machine.current()
     }
 }
 #[cfg(test)]

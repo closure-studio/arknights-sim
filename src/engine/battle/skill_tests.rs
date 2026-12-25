@@ -567,7 +567,7 @@ fn an_operator_casts_in_the_frame_of_its_deployment() {
     });
     let id = only(&b);
     let uid = b.instance_uid(id);
-    assert!(b.character(id).located());
+    assert!(b.character(id).located);
     run_to(&mut b, 3);
     let expected = [
         format!("1 5 char_state {uid} 7 4"),

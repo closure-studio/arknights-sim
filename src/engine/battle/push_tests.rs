@@ -17,7 +17,7 @@ const RIGHT: Vec2 = (1., 0.);
 const UP: Vec2 = (0., 1.);
 
 /// The first hound of main_01-01, on its start tile at x = 0 and y = 3, before its first update.
-fn hound() -> (BattleController, InstanceId) {
+pub(super) fn hound() -> (BattleController, InstanceId) {
     let mut b = start(load("main_01-01", &[]));
     advance_until(&mut b, |b| find(b, HOUND).is_some());
     let id = find(&b, HOUND).unwrap();

@@ -225,19 +225,24 @@ fn misc(log: &Log, root: &Path) -> Result<(BTreeSet<String>, String)> {
     let slowing = table.get("miscConfig").and_then(|config| {
         let mut config = config.object()?;
         let slowing = config.get("slowDownTemplateKey");
-        // Animations, another game mode, and the palsies and random hits that no unit can have yet.
+        // DOZE plays it (2B75304). A unit that attacks has no events in it (`check_replacements`).
+        let doze = config.get("defaultDozeAnim").and_then(|doze| {
+            doze.check(doze.string()? == "Idle", Abilities("require Idle"));
+            Ok(())
+        });
+        // Rendering, another game mode, and the palsies and random hits that no unit can have yet.
         config.ignore(
             Unused::Battle,
             &[
                 "palsyLimitedStackCnt",
                 "palsyOverflowEffect",
                 "defaultDozeAnimPlaybackSpeed",
-                "defaultDozeAnim",
                 "AUTOCHESS",
                 "prdBaseProbs",
             ],
         );
         config.close();
+        doze?;
         Ok(slowing?.string()?.to_owned())
     });
     // Rendering only; tile classes come from prefab data.

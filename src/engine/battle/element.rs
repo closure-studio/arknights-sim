@@ -152,7 +152,7 @@ impl BattleController {
             self.raise(BuffEvent::BeforeEpBreakFinish, id, Layer::default());
         }
         self.unit_mut(id).ep.recovering = on;
-        self.give_flag(id, Provider::EpBreak, Flag::ElementFreeAll, on);
+        self.give_flags(id, Provider::EpBreak, &[Flag::ElementFreeAll], on);
         let (all, own) = match on {
             true => (UnitEvent::EpBreakStart, BuffEvent::EpBreakStart),
             false => (UnitEvent::EpBreakFinish, BuffEvent::EpBreakFinish),

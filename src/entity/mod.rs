@@ -7,6 +7,7 @@ mod cursor;
 mod element;
 mod enemy;
 mod flags;
+mod machine;
 mod muzzle;
 mod node;
 mod skill;
@@ -28,12 +29,13 @@ pub(crate) use contact::Capsule;
 pub(crate) use element::{ELEMENTS, Element, ElementBreak};
 pub use flags::Flag;
 pub(crate) use flags::{COMBOS, FLAGS, Flags, IMMUNITIES, Masks, Provider, flags_in};
+pub(crate) use machine::StateMachine;
 #[cfg(test)]
 pub(crate) use muzzle::Pose;
 pub(crate) use muzzle::{Graphic, Muzzle, Track};
 pub(crate) use node::{BuffTemplate, Lists};
 pub(crate) use skill::{Casting, Skill};
-pub(crate) use unit::{Action, BattleSide, Body, Character, Combat, ModeEntry, Refusal, Unit};
+pub(crate) use unit::{BattleSide, Body, Character, Combat, ModeEntry, Refusal, Unit};
 mod move_controller;
 
 pub use enemy::{Enemy, EnemyState};

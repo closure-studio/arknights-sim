@@ -248,7 +248,7 @@ impl BattleController {
     }
     /// Entity.alive 27AEE6C: what blocking (2B80204), effects and damage (27AA010) ask of a target.
     pub(crate) fn alive(&self, id: InstanceId) -> bool {
-        self.unit(id).has_hp() && self.alive_or_reborn(id)
+        self.alive_or_reborn(id) && self.unit(id).has_hp()
     }
     /// Entity.aliveOrDying 27AEF74, Character 2B5A4D8. An operator is dying only in the cooperate mode.
     pub(crate) fn alive_or_dying(&self, id: InstanceId) -> bool {
@@ -257,11 +257,8 @@ impl BattleController {
     /// Entity.aliveOrReborn 27AF010: whether the state machine of the unit `id` runs, whatever its HP. It
     /// stops as the unit leaves.
     pub(crate) fn alive_or_reborn(&self, id: InstanceId) -> bool {
-        match &self.object_manager.instances[id.0].payload {
-            Payload::Character(c) => !c.stopped,
-            Payload::Enemy(e) => e.state().is_some(),
-            Payload::Plain(_) | Payload::Projectile(_) => false,
-        }
+        self.any_unit(id)
+            .is_some_and(|unit| unit.machine.is_running())
     }
     pub(crate) fn is_enemy(&self, id: InstanceId) -> bool {
         matches!(

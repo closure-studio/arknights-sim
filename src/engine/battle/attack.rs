@@ -1,12 +1,12 @@
 use super::{BattleController, HALF_FIXED_DELTA_TIME_FP, Reason};
 use crate::engine::context::{AbilityRef, Layer};
 use crate::engine::{
-    BattleEvent, BuffEvent, EnemyState, Fp, InstanceId, ObjectPtr, Routine, Step, UnitEvent,
+    BattleEvent, BuffEvent, EnemyState, Fp, InstanceId, ObjectPtr, Routine, Step,
     wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
     Ability, AbilityBuff, AbilityGroup, AbilityId, Attack, Cast, Character, Grouping, Hit, Playing,
-    Selector, TriggerId, Unit,
+    Selector, StateMachine, TriggerId,
 };
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -35,28 +35,7 @@ impl BattleController {
         if self.unit(id).hp == Fp::from(0) {
             return;
         }
-        let (c, mut tweens) = self.character_and_tweens(id);
-        let change = c.tick(dt, &mut tweens);
-        if let Some(change) = change {
-            // The exit of ATTACK interrupts the cast (2B73D54–5C), before the state changes.
-            if change.1 == Character::STUN || change.0 == Character::ATTACK {
-                self.interrupt(id);
-            }
-            // As that of SKILL does (2B74540).
-            if change.0 == Character::SKILL {
-                self.stop_skill(id);
-            }
-            if change.0 == Character::BORN {
-                // Character.OnLocate 2B6A19C, then BornState.OnExit 2B7129C.
-                self.emit(UnitEvent::Locate, id, Layer::default());
-                self.raise(BuffEvent::OwnerLocate, id, Layer::default());
-                self.emit(BattleEvent::CharacterLocate, id, Layer::default());
-                self.raise(BuffEvent::OwnerBornExit, id, Layer::default());
-            }
-            self.change_state(id, change);
-        } else if c.acts() {
-            self.act(id, false);
-        }
+        self.tick_character_state(id, dt);
         self.tick_entity(id, dt);
         // 2B68C7C.
         if !self.alive(id) {
@@ -74,30 +53,7 @@ impl BattleController {
     }
     pub(in crate::engine) fn tick_enemy(&mut self, id: InstanceId, dt: Fp) {
         let uid = self.instance_uid(id);
-        let e = self.enemy(id);
-        let searches = e.state() == Some(EnemyState::Move) && e.blocker.is_none();
-        let attack = searches.then(|| self.find_attack(id)).flatten();
-        let attack = attack.filter(|(_, targets)| !targets.is_empty());
-        let now = self.fixed_play_time();
-        let (stage, enemy, mut tweens) = self.stage_and_enemy(id);
-        let beside = enemy.beside_highland(&stage.map);
-        let transition = enemy.tick_state(stage, (now, dt), attack.is_some(), &mut tweens);
-        if let Some(change) = transition {
-            // As the exits of ATTACK and COMBAT do (2B92DB4–E2C, 2B95448–CC).
-            if change.1 == EnemyState::Stun as i32 {
-                self.interrupt(id);
-            }
-            self.change_state(id, change);
-        } else if beside {
-            // 276D82C.
-            self.raise(BuffEvent::CollideWithHighland, id, Layer::default());
-        }
-        if let Some((ability, targets)) = attack {
-            self.cast(id, ability, targets, true);
-        } else {
-            let entered = transition.map(|(_, to)| to) == Some(EnemyState::Combat as i32);
-            self.act(id, entered);
-        }
+        self.tick_enemy_state(id, dt);
         self.tick_entity(id, dt);
         // 2B8D5D8.
         if self.alive(id) {
@@ -114,11 +70,11 @@ impl BattleController {
         }
         let enemy = self.enemy(id);
         let (position, velocity) = (enemy.map_position(), enemy.velocity());
-        let (state, cursor_index) = (enemy.state(), enemy.cursor_index());
+        let cursor_index = enemy.cursor_index();
         self.record(Event::Tick {
             uid,
             // FinishMe stops the native state machine, which then reads -1.
-            state: state.map_or(-1, |state| state as i32),
+            state: self.unit(id).machine.current(),
             cursor_index,
             position: (position.0.to_bits(), position.1.to_bits()),
             velocity: (velocity.0.to_bits(), velocity.1.to_bits()),
@@ -156,20 +112,29 @@ impl BattleController {
     /// The attack, if its ability is ready (AttackWrapper.get_isValid 2B9DF58), with the targets
     /// that its trigger finds. An ability that chooses its own as it is cast (2693EAC) does it with
     /// the same selector, which loading checks, so they are the same.
-    fn find_attack(&mut self, id: InstanceId) -> Option<(AbilityId, Vec<InstanceId>)> {
+    pub(super) fn find_attack(&mut self, id: InstanceId) -> Option<(AbilityId, Vec<InstanceId>)> {
         let frame = self.fixed_frame_cnt();
         let (ability, trigger) = self.unit_mut(id).poll_attack(frame)?;
         let selector = |t: TriggerId| &self.unit(id).triggers[t.0].selector;
         let targets = trigger.map(|t| self.select(id, selector(t)));
         Some((ability, targets.unwrap_or_default()))
     }
-    /// The state picks a ready ability and its target: an enemy in COMBAT the Combat slot and its
-    /// blocker, an operator the Attack slot and the search of its trigger. `entered` marks the tick
-    /// that enters COMBAT: only OnEnter passes `firstAttack` (2B94CF8), OnTick and the finish
-    /// callback do not (2B95380, 2B9F600).
-    fn act(&mut self, id: InstanceId, entered: bool) {
-        let (ability, targets, change) = if self.is_enemy(id) {
-            let e = self.enemy_mut(id);
+    /// The search of IDLE or MOVE. What it finds is for the state ATTACK. Returns whether it has found any.
+    pub(super) fn seek(&mut self, id: InstanceId) -> bool {
+        let found = self.find_attack(id);
+        let found = found.filter(|(_, targets)| !targets.is_empty());
+        let any = found.is_some();
+        if any {
+            self.unit_mut(id).found = found;
+            self.request_state(id, Character::ATTACK);
+        }
+        any
+    }
+    /// The next cast of a unit that is in COMBAT, or the first one as an enemy enters it, or of an operator that
+    /// is in ATTACK: _NextAttackOrExit 2B73AF0. Any other one does nothing (2B740B8).
+    pub(super) fn act(&mut self, id: InstanceId, first: bool) {
+        if self.is_enemy(id) {
+            let e = self.enemy(id);
             // CombatWrapper picks nothing for one that cannot attack (2B9EE04, 27B167C).
             if e.state() != Some(EnemyState::Combat) || !e.unit.can_attack() {
                 return;
@@ -178,27 +143,31 @@ impl BattleController {
             let Some(ability) = e.unit.slots().combat.filter(ready) else {
                 return;
             };
-            let targets = Vec::from_iter(e.blocker);
-            let change = targets.is_empty().then(|| e.resume_move());
-            (ability, targets, change)
-        } else {
-            let Some((ability, targets)) = self.find_attack(id) else {
-                return;
+            return match e.blocker {
+                Some(blocker) => self.cast(id, ability, vec![blocker], first),
+                None => self.request_state(id, StateMachine::DEFAULT),
             };
-            let now = self.fixed_play_time();
-            let (c, mut tweens) = self.character_and_tweens(id);
-            let change = c.engage(!targets.is_empty(), now, &mut tweens);
-            (ability, targets, change)
-        };
-        if let Some(change) = change {
-            self.change_state(id, change);
         }
+        if self.character(id).state() != Character::ATTACK {
+            return;
+        }
+        let Some((ability, targets)) = self.find_attack(id) else {
+            return;
+        };
         if !targets.is_empty() {
-            self.cast(id, ability, targets, entered);
+            self.cast(id, ability, targets, first);
+        } else if self.fixed_play_time() >= self.character(id).escape {
+            self.request_state(id, StateMachine::DEFAULT);
         }
     }
     /// An attack on `targets`, of which there is one at least. It turns to the first.
-    fn cast(&mut self, id: InstanceId, ability: AbilityId, targets: Vec<InstanceId>, first: bool) {
+    pub(super) fn cast(
+        &mut self,
+        id: InstanceId,
+        ability: AbilityId,
+        targets: Vec<InstanceId>,
+        first: bool,
+    ) {
         let mode = self.unit(id).mode;
         // Character.OnBeforeAttack 2B6A874 asks the skill first.
         let (ability, targets) = self.before_attack(id, ability, targets);
@@ -689,36 +658,6 @@ impl BattleController {
             self.cleanup(id, AbilityId(index));
         }
     }
-    /// Unit.OnSwitchMode 2BCEE24 with `restartFSM`: the state of the operator `id`, which is not SKILL,
-    /// starts again (462C6D0, 462C190).
-    pub(crate) fn restart_state(&mut self, id: InstanceId) {
-        let state = self.character(id).state();
-        // AttackState.OnExit 2B73C34 ends the attack of a replacement, which the mode has not dropped.
-        if state == Character::ATTACK {
-            self.interrupt(id);
-        }
-        self.change_state(id, (state, Unit::FINISHED));
-        self.change_state(id, (Unit::FINISHED, state));
-        let card = self.character(id).card;
-        let born = self.running_game().run.squad[card].born;
-        let (c, mut tweens) = self.character_and_tweens(id);
-        c.restart(born, &mut tweens);
-        if state != Character::ATTACK {
-            return;
-        }
-        // 2B733B8: without an attack that is ready and a target for it, it goes on to IDLE.
-        let attack = self.find_attack(id);
-        match attack.filter(|(_, targets)| !targets.is_empty()) {
-            Some((ability, targets)) => self.cast(id, ability, targets, true),
-            None => {
-                let now = self.fixed_play_time();
-                let (c, mut tweens) = self.character_and_tweens(id);
-                if let Some(change) = c.engage(false, now, &mut tweens) {
-                    self.change_state(id, change);
-                }
-            }
-        }
-    }
     /// Unit.SwitchMode 2BC7690 without `force`, `isInit` and `restartFSM`, for an executable mode.
     pub(crate) fn change_mode(&mut self, id: InstanceId, mode: usize) {
         // InactiveMode 2BCB9F4, Ability.DoDetach 268A328-50 and 268A40C.
@@ -770,7 +709,7 @@ impl BattleController {
             self.raise_ability(BuffEvent::AbilityInterrupted, id, ability);
         }
         let unit = self.unit_mut(id);
-        let stunned = unit.stunned();
+        let able = unit.can_use_ability();
         let a = &mut unit.abilities[ability.0];
         // EasyToStartAbility 306E2D8: HALF_FRAME, IsInHalfFrame 99EA408, applies only to a cast as
         // long as the current period.
@@ -778,8 +717,8 @@ impl BattleController {
         {
             a.cooldown.make_ready();
         }
-        // A stunned unit does not play it (get_canUseAbility 27B12D8).
-        if a.plays_end() && !stunned {
+        // One that can use no ability does not play it (27B12D8).
+        if a.plays_end() && able {
             unit.playing = None;
         }
         // UpdateCooldownWhenFinish 268AC50 comes after OnCastEnd (268B8D0-E4).
@@ -798,7 +737,13 @@ impl BattleController {
             if reason == End::Lost {
                 self.refund_skill(id);
             }
-            self.leave_skill(id, reason);
+            // SKILL ends with it (2B74914), unless it ends with SKILL.
+            if reason != End::Owner
+                && !self.is_enemy(id)
+                && self.character(id).state() == Character::SKILL
+            {
+                self.request_state(id, StateMachine::DEFAULT);
+            }
         } else if let Some(group) = by {
             self.advance(id, group, reason);
         } else if !self.unit(id).commons.contains(&ability) {

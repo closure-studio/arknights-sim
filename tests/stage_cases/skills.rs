@@ -300,9 +300,9 @@ fn a_prefab_that_no_battle_executes_is_refused_by_its_field() {
         (ACTIVE, "_metadata.blackboardPrefix".into(), json!("x.")),
         (ACTIVE, "_buffs".into(), json!([buff, buff])),
         (ACTIVE, own("overrideType"), json!(5)),
-        (ACTIVE, own("attributes.abnormalFlags"), json!([16])),
+        (ACTIVE, own("attributes.abnormalFlags"), json!([4])),
         // Two flags are no null reference.
-        (ACTIVE, own("attributes.abnormalFlags"), json!([16, 0])),
+        (ACTIVE, own("attributes.abnormalFlags"), json!([4, 0])),
         (ACTIVE, format!("{first}.attributeType"), json!(6)),
     ] {
         let (_root, prefabs) = skill_with(class, &path, value);

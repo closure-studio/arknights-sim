@@ -3,7 +3,7 @@ use super::side_tests::{DATA, advance_until, events, find, mixed, start, targets
 use super::*;
 use crate::engine::{Attribute, EnemyState, InstanceId, Operation as Op, TickEvent};
 use crate::entity::{
-    AbilityId, Action, Attack, Base, BattleSide, Content, DamageType, Hit, ModeEntry, Preference,
+    AbilityId, Attack, Base, BattleSide, Character, Content, DamageType, Hit, ModeEntry, Preference,
 };
 use crate::stage::{GridPosition, Input, Member, Operation};
 
@@ -344,7 +344,7 @@ fn a_switch_shows_the_front_of_an_operator_that_last_looked_sideways() {
     assert!(!back(&battle) && battle.unit(id).left == left);
 
     // IDLE turns it back up.
-    advance_until(&mut battle, |b| b.character(id).action == Action::Idle);
+    advance_until(&mut battle, |b| b.character(id).state() == Character::IDLE);
     assert!(back(&battle));
 }
 
@@ -384,7 +384,7 @@ fn an_operator_goes_idle_the_way_it_was_deployed_unless_it_blocks() {
     let first = held.character(id).blocked[0];
     assert!(held.switch_mode(id, 2).unwrap());
     held.on_tick(|_, _| {});
-    assert!(held.character(id).action == Action::Idle && !held.unit(id).left);
+    assert!(held.character(id).state() == Character::IDLE && !held.unit(id).left);
     assert_eq!(held.character(id).blocked[0], first);
 
     // Once its cast ends with nothing left to hold it turns back.
@@ -392,7 +392,7 @@ fn an_operator_goes_idle_the_way_it_was_deployed_unless_it_blocks() {
         battle.finish_me(enemy, Reason::Death);
     }
     assert!(!battle.unit(id).left);
-    advance_until(&mut battle, |b| b.character(id).action == Action::Idle);
+    advance_until(&mut battle, |b| b.character(id).state() == Character::IDLE);
     assert!(battle.character(id).blocked.is_empty() && battle.unit(id).left);
     // Without force (2B67C78), so the right still shows.
     assert!(!battle.unit(id).pose().left);
