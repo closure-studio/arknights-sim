@@ -3,7 +3,7 @@
 use super::BattleController;
 use super::buff_tests::{buff, flagged, run_for, struck, stunning};
 use super::event_tests::{costs, pays};
-use super::node_tests::{Act, act, cost, derive, new, refused, run, run_as};
+use super::node_tests::{Act, act, cost, derive, finish_buff, new, refused, run, run_as, with};
 use super::talent_tests::{keyed, neighbours, passive, uids};
 use crate::engine::action::BUFF;
 use crate::engine::context::Snapshot;
@@ -18,6 +18,23 @@ use std::sync::Arc;
 const NOBODY: &str = "PROJECTILE_SOURCE";
 /// Rangers, as [`run`] has it.
 const OWN: &str = "BUFF_OWNER";
+
+/// 2741A34-AB0: a buff that ends itself as it stops acting (25) does not hear of its end (111) again. Its guard
+/// went with the nodes of 111 before, which came twice.
+#[test]
+fn a_buff_hears_of_its_end_only_once() {
+    let (mut b, _, id) = neighbours();
+    let own = with(
+        buff("own", &[]),
+        &[
+            (BuffEvent::BuffBeforeFinish, vec![cost(1)]),
+            (BuffEvent::BuffDisable, vec![finish_buff()]),
+        ],
+    );
+    let uid = b.put(id, None, own);
+    assert_eq!(costs(&mut b, |b| assert!(b.end_buff(id, uid))), [1]);
+    assert!(keyed(&b, id, "own").is_empty());
+}
 
 fn finish(target: &str, key: &str) -> Act {
     let fields = json!({

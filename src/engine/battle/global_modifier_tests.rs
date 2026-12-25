@@ -431,6 +431,19 @@ fn a_loss_of_life_points_takes_the_temporary_ones_first() {
     }
 }
 
+/// 26ED968 and its like: the sums of whole numbers wrap, so too many life points are none. The highest number
+/// stayed before.
+#[test]
+fn too_many_life_points_are_lost() {
+    let (mut b, ..) = told(|_, _, _, _| {}, true);
+    b.running_game().player.life_point = 1;
+    for left in [(1 << 30) + 1, 0] {
+        assert!(b.modify_life_point(None, 1 << 30));
+        assert_eq!(b.game().unwrap().life_point(), left);
+    }
+    assert_eq!(b.game().unwrap().result(), Some(GameResult::Lose));
+}
+
 /// 26CDD04-DAC, 2D92FF8: the mode hears at once that nothing is left, before anyone hears of the change, and the
 /// rest still comes. If it does not end the battle, it hears so again.
 #[test]

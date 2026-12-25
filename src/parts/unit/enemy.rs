@@ -65,9 +65,10 @@ impl UnitClass for EnemyClass {
         battle: &mut BattleController,
         id: InstanceId,
         attribute: Attribute,
+        old: Fp,
         by: Option<BuffId>,
     ) {
-        battle.common_attribute_changed(id, attribute, by);
+        battle.common_attribute_changed(id, attribute, old, by);
         if attribute == Attribute::BlockCnt {
             // 2B88770.
             battle.raise(BuffEvent::BlockCntChange, id, Layer::default());

@@ -96,17 +96,14 @@ impl BattleController {
         let change = modifier.final_delta().round().as_int();
         let player = self.player();
         let (before, after) = match modifier.target_type() {
-            TargetType::Cost => (
-                player.cost,
-                self.set_cost(player.cost.saturating_add(change)),
-            ),
+            TargetType::Cost => (player.cost, self.set_cost(player.cost.wrapping_add(change))),
             TargetType::MaxCost => (
                 player.max_cost,
-                self.set_max_cost(player.max_cost.saturating_add(change)),
+                self.set_max_cost(player.max_cost.wrapping_add(change)),
             ),
             TargetType::CharacterLimit => (
                 player.limit,
-                self.set_limit(player.limit.saturating_add(change)),
+                self.set_limit(player.limit.wrapping_add(change)),
             ),
             TargetType::LifePoint => {
                 let temporary = modifier.has(Modifier::ALLOW_ADD_TEMP_LIFE_POINT);
@@ -117,7 +114,7 @@ impl BattleController {
                 return false;
             }
         };
-        modifier.real_delta = Fp::from(after - before);
+        modifier.real_delta = Fp::from(after.wrapping_sub(before));
         match modifier.source(self) {
             Some(source) => self.applied_modifier(source, modifier),
             None => {
@@ -168,16 +165,16 @@ impl BattleController {
         if self.is_playing() {
             let player = &mut self.running_game().player;
             if temporary && change > 0 {
-                player.temp_life_point = player.temp_life_point.saturating_add(change);
+                player.temp_life_point = player.temp_life_point.wrapping_add(change);
                 change = 0;
             }
-            if change < 0 {
+            if change < 0 && player.temp_life_point > 0 {
                 let left = player.temp_life_point + change;
                 player.temp_life_point = left.max(0);
                 change = left.min(0);
             }
             // SetLifePoint 26CDB7C.
-            player.life_point = player.life_point.saturating_add(change);
+            player.life_point = player.life_point.wrapping_add(change);
             if player.life_point <= 0 {
                 player.life_point = 0;
                 let mode = Arc::clone(&self.mode);

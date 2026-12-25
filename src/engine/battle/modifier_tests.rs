@@ -1,5 +1,5 @@
 //! What a modifier goes through: ApplyModifier 27A9F3C, SetHpInternal 27BD378 and the services that make it.
-use super::buff_tests::{buff, flagged, run_for};
+use super::buff_tests::{buff, flagged, run_for, strike};
 use super::event_tests::pays;
 use super::flag_tests::masked;
 use super::modifier::HpSwitches;
@@ -8,7 +8,7 @@ use super::push_tests::held;
 use super::talent_tests::{keyed, neighbours, passive};
 use super::*;
 use crate::engine::action::{ALL, ActionList, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
-use crate::engine::context::Snapshot;
+use crate::engine::context::{AttackInfo, Snapshot};
 use crate::engine::modifier::{CancelReason, Modifier, TargetType};
 use crate::engine::{Attribute, Flag, Listener, ObjectPtr, Operation, UnitEvent};
 use crate::entity::{AbilityBuff, Base, Casting, Content, DamageType, HitBuff, Masks, Skill};
@@ -531,6 +531,54 @@ fn a_heal_can_be_forced_on_whom_nobody_heals() {
         b.put(target, None, own);
         assert_eq!(log.take(), expected);
     }
+}
+
+/// 27AA068-178: the source is asked for once. One that is recycled as the target hears of the modifier (5) still
+/// tells that it puts it out, but is nobody any more once that has been written (27C170C).
+#[test]
+fn a_source_that_is_recycled_still_tells_of_its_modifier() {
+    let (mut b, croissant, rangers) = neighbours();
+    let log = Log::default();
+    for event in [UnitEvent::OutputModifier, UnitEvent::OutputDamage] {
+        let own = log.clone();
+        let hears: Listener = Arc::new(move |b, _| {
+            own.say(format!("{event:?}:{}", b.instance_uid(rangers)));
+        });
+        b.unit_mut(rangers).events.listen(event, false, &hears);
+    }
+    does(&mut b, rangers, BuffEvent::AfterOutputDamage, {
+        let own = log.clone();
+        move |_, _| own.say("21".to_owned())
+    });
+    does(
+        &mut b,
+        croissant,
+        BuffEvent::BeforeApplyingModifier,
+        move |b, _| {
+            b.finish_me(rangers, Reason::Other);
+        },
+    );
+    let hp = b.unit(croissant).hp;
+    let info = AttackInfo::new(Fp::from(5000), DamageType::Physical, Fp::from(1));
+    strike(&mut b, Some(rangers), croissant, &info);
+    assert_eq!(log.take(), "OutputModifier:0 OutputDamage:0");
+    assert!(b.unit(croissant).hp < hp);
+}
+
+/// 27B30E4: the share of the HP is 1 at most, so one HP of a maximum of a half is full. It was 2, which is not.
+#[test]
+fn more_hp_than_the_maximum_are_full() {
+    let (mut b, _, rangers) = neighbours();
+    b.add_buff(rangers, None, flagged("undeadable", Flag::Undeadable))
+        .unwrap();
+    let log = Log::default();
+    let own = log.clone();
+    does(&mut b, rangers, BuffEvent::OwnerHpFull, move |b, _| {
+        own.say(b.unit(rangers).hp.as_int().to_string());
+    });
+    let half = Some((None, Some(Fp::from_float(0.5))));
+    b.override_range(rangers, Attribute::MaxHp, half, true);
+    assert_eq!(log.take(), "1");
 }
 
 /// The first reason stays, and a modifier can ignore one: bits by the CancelReason and, for a miss, by the

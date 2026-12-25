@@ -1,7 +1,7 @@
 //! Chapter 14 of P5_BATTLE_FRAMEWORK.md: the state machines of the units.
 use super::BattleController;
 use super::ability_tests::{SPOT, load};
-use super::buff_tests::{crowd, run_for};
+use super::buff_tests::{buff, crowd, run_for};
 use super::event_tests::{costs, pays};
 use super::flag_tests::gives;
 use super::lifecycle::Reason;
@@ -12,9 +12,10 @@ use super::side_tests::{advance_until, start};
 use super::skill_tests::alone;
 use super::talent_tests::passive;
 use crate::engine::{
-    BattleEvent, BuffEvent, EnemyState, Flag, InstanceId, Listener, UnitClass, UnitEvent,
+    BattleEvent, BuffEvent, BuffId, EnemyState, Flag, Fp, InstanceId, Listener, UnitClass,
+    UnitEvent,
 };
-use crate::entity::{Attribute, Character, StateMachine};
+use crate::entity::{Attribute, Character, Operation, StateMachine};
 use crate::parts::unit::enemy::EnemyClass;
 use crate::trace::{Event, Record};
 use serde_json::json;
@@ -224,6 +225,47 @@ fn a_unit_enters_its_first_state_before_its_birth_is_told() {
     let mut b = start(run);
     advance_until(&mut b, |b| b.enemies().next().is_some());
     assert_eq!(*class.0.lock().unwrap(), [(-1, 1, false)]);
+}
+
+/// A class that looks at its maximum before the common step does.
+#[derive(Debug)]
+struct Eager;
+
+impl UnitClass for Eager {
+    fn base(&self) -> Option<&dyn UnitClass> {
+        Some(&EnemyClass)
+    }
+    fn attribute_changed(
+        &self,
+        b: &mut BattleController,
+        id: InstanceId,
+        attribute: Attribute,
+        old: Fp,
+        by: Option<BuffId>,
+    ) {
+        b.unit(id).max_hp();
+        EnemyClass.attribute_changed(b, id, attribute, old, by);
+    }
+}
+
+/// 26FCC50 and 27C3B78: the old maximum comes with the call, whatever has read the new one since. 50 of 100 are
+/// 100 of 200.
+#[test]
+fn the_old_value_of_an_attribute_comes_with_its_change() {
+    let (mut b, id) = hound();
+    let unit = b.unit_mut(id);
+    unit.class = Arc::new(Eager);
+    unit.attributes.raw.set(Attribute::MaxHp, Fp::from(100));
+    unit.attributes.mark(Attribute::MaxHp);
+    b.unit(id).max_hp();
+    b.unit_mut(id).hp = Fp::from(50);
+    b.add_buff(
+        id,
+        None,
+        buff("more", &[(Attribute::MaxHp, Operation::Addition, 100.)]),
+    )
+    .unwrap();
+    assert_eq!(b.unit(id).hp, Fp::from(100));
 }
 
 /// 27BFF98 and 2B6A19C: a unit is located before anybody hears of it, an operator at the end of its birth and

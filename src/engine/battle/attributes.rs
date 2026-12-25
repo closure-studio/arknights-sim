@@ -92,25 +92,32 @@ impl BattleController {
             unit.attributes.mark(attribute);
         }
         for attribute in attributes {
-            self.attribute_changed(own.target, attribute, None);
+            // 2701064.
+            let old = self.unit(own.target).attributes.cached(attribute);
+            self.attribute_changed(own.target, attribute, old, None);
         }
     }
 
     /// Attributes.MarkAttributeDirty 26FCB8C. `by` is the buff that brings the change.
     fn mark_attribute(&mut self, id: InstanceId, attribute: Attribute, by: Option<BuffId>) {
-        self.unit_mut(id).attributes.mark(attribute);
-        self.attribute_changed(id, attribute, by);
+        let attributes = &mut self.unit_mut(id).attributes;
+        attributes.mark(attribute);
+        let old = attributes.cached(attribute);
+        self.attribute_changed(id, attribute, old, by);
     }
 
     pub(crate) fn common_attribute_changed(
         &mut self,
         id: InstanceId,
         attribute: Attribute,
+        old: Fp,
         by: Option<BuffId>,
     ) {
         match attribute {
             Attribute::MaxHp => {
-                let hp = self.unit(id).rescaled_hp();
+                // 27C3B28-78.
+                let unit = self.unit(id);
+                let hp = unit.hp / old * unit.max_hp();
                 // The row of a buff that has just come follows that of the HP, but comes before a death, as
                 // the row of its end needs it.
                 self.set_hp(id, hp, HpSwitches::default(), &mut |battle, before| {
@@ -122,7 +129,6 @@ impl BattleController {
             }
             Attribute::MaxEp => {
                 // The old one is without what the level of an enemy adds (27C3978).
-                let old = self.unit(id).attributes.cached(attribute);
                 let new = self.max_ep(id);
                 self.unit_mut(id).ep.rescale(old, new);
             }

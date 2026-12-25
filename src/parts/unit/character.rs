@@ -64,9 +64,10 @@ impl UnitClass for CharacterClass {
         battle: &mut BattleController,
         id: InstanceId,
         attribute: Attribute,
+        old: Fp,
         by: Option<BuffId>,
     ) {
-        battle.common_attribute_changed(id, attribute, by);
+        battle.common_attribute_changed(id, attribute, old, by);
         match attribute {
             // Whatever the new level is (2B6A628, 2B6A6BC).
             Attribute::TauntLevel => battle.update_hatred(id),

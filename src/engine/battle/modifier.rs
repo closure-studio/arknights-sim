@@ -141,8 +141,9 @@ impl BattleController {
         if !self.alive(id) || modifier.is_cancelled() {
             return false;
         }
-        // Whoever takes its place meanwhile hears of nothing before the write (27AA068).
-        let source = modifier.source;
+        // Whoever takes its place meanwhile hears of nothing before the write, and it does even if it is recycled
+        // by then (27AA068).
+        let source = modifier.source(self);
         if modifier.has(Modifier::SKIP_MODIFIER_EVENT) {
             // OnApplyingSkippedModifer 27C12F8.
             if modifier.has(Modifier::SKIP_MODIFIER_CONSIDER_UNHURTABLE)
@@ -156,7 +157,7 @@ impl BattleController {
             if modifier.is_cancelled() && modifier.cancel_reason() == CancelReason::Interrupt {
                 return false;
             }
-            if let Some(source) = source.and_then(|source| source.lock(self)) {
+            if let Some(source) = source {
                 self.output_modifier(source, modifier);
             }
             // _OnApplyingModifier 27C10CC. What it is now counts, each time.
@@ -178,7 +179,7 @@ impl BattleController {
         if modifier.is_cancelled() {
             return false;
         }
-        if let Some(source) = source.and_then(|source| source.lock(self)) {
+        if let Some(source) = source {
             self.raise_modifier(BuffEvent::BeforeTargetApplyModifier, source, modifier);
         }
         let mode = Arc::clone(&self.mode);
@@ -458,8 +459,8 @@ impl BattleController {
         let least = Fp::from(i32::from(!force && (cancelled || undying || owes)));
         let max = unit.max_hp();
         unit.hp = hp.min(max).max(least);
-        // 27BDA20. It is a comparison of the ratio, for every write.
-        if (unit.hp / max).near(one) {
+        // 27BDA20. It is a comparison of the hpRatio 27B2FE4, for every write.
+        if (unit.hp / max).min(one).near(one) {
             self.raise(BuffEvent::OwnerHpFull, id, Layer::default());
         }
         let unit = self.unit(id);

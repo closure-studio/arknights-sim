@@ -594,8 +594,8 @@ impl BattleController {
         self.remove_buffs(target, key, None)
     }
 
-    /// Buff.MarkFinish 274199C: its nodes for that come first, and an end that they bring goes through at
-    /// once (2741A34). Then it stops acting, which updates the attributes, and is marked only after that.
+    /// Buff.MarkFinish 274199C: its nodes for that come first, once, and an end that they or anything until the
+    /// mark brings goes through at once (2741A34-AB0). Then it stops acting, which updates the attributes, and is marked only after that.
     /// So whatever the update of the HP brings about finds a buff that neither acts nor has ended. Those
     /// derived from it are marked with it (2741ABC), and then the next one of its group acts, unless
     /// `updates` is false (2741AC0-D8). Its finish waits for [`Self::finish_buffs`]. Returns whether it
@@ -605,9 +605,8 @@ impl BattleController {
         if self.unit(target).buffs.is_marked(uid) {
             return false;
         }
-        let event = BuffEvent::BuffBeforeFinish;
-        if !self.unit(target).buffs.runs(uid, event) {
-            self.run_buff(event, own);
+        if self.unit_mut(target).buffs.begin_finish(uid) {
+            self.run_buff(BuffEvent::BuffBeforeFinish, own);
         }
         self.show_buff(own);
         if self.unit_mut(target).buffs.hide(uid) {

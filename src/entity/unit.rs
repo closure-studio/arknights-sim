@@ -341,11 +341,6 @@ impl Unit {
     pub fn blocks_none(&self) -> bool {
         self.block_free() || self.stunned()
     }
-    /// The HP that keep their share of the maximum that was read last (27C3B28-78).
-    pub fn rescaled_hp(&self) -> Fp {
-        let old = self.attributes.cached(Attribute::MaxHp);
-        self.hp / old * self.max_hp()
-    }
     /// The part of Entity.OnAttributeDirty 27C383C that concerns nobody else, after a change of
     /// `attribute`, even to the same value.
     pub fn react(&mut self, attribute: Attribute) {
