@@ -1,7 +1,7 @@
 use super::{BattleController, HALF_FIXED_DELTA_TIME_FP};
 use crate::engine::context::{AbilityRef, Layer};
 use crate::engine::{
-    BattleEvent, BuffEvent, EnemyState, Fp, InstanceId, ObjectPtr, Routine, Step,
+    Arg, BattleEvent, BuffEvent, EnemyState, Fp, InstanceId, ObjectPtr, Routine, Step,
     wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
@@ -132,7 +132,7 @@ impl BattleController {
         let (ability, targets) = self.before_attack(id, ability, targets);
         if !self.is_enemy(id) {
             // 2B6A9BC.
-            self.emit(BattleEvent::CharacterAtkOrCbt, id, Layer::default());
+            self.emit(BattleEvent::CharacterAtkOrCbt, id, Arg::Nothing);
         }
         // 276B3CC.
         self.raise(BuffEvent::BeforeAttack, id, Layer::default());

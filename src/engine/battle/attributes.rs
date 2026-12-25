@@ -3,7 +3,7 @@ use super::BattleController;
 use super::modifier::HpSwitches;
 use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
-use crate::engine::{BuffId, Fp, InstanceId, UnitEvent};
+use crate::engine::{Arg, BuffId, Fp, InstanceId, UnitEvent};
 use crate::entity::{
     Attribute, AttributeModifier, Attributes, Buffs, Flag, Masks, Provider, Range, flags_in,
 };
@@ -74,7 +74,7 @@ impl BattleController {
     /// Entity._OnAbnormalFlagDirty 27C3D4C. The state machine asks for the flag by itself.
     fn flag_changed(&mut self, id: InstanceId, flag: Flag) {
         self.unit_mut(id).attributes.flags.rank(flag);
-        self.emit(UnitEvent::AbnormalFlagDirty, id, Layer::default());
+        self.emit(UnitEvent::AbnormalFlagDirty, id, Arg::Flag(flag));
         self.combo_changed(id);
     }
 

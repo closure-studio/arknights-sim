@@ -12,7 +12,7 @@ use super::*;
 use crate::engine::action::{ALL, ActionList, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{AttackInfo, Snapshot};
 use crate::engine::modifier::{CancelReason, Modifier, TargetType};
-use crate::engine::{Attribute, Flag, Listener, ObjectPtr, Operation, UnitEvent};
+use crate::engine::{Arg, Attribute, Flag, Listener, ObjectPtr, Operation, UnitEvent};
 use crate::entity::{AbilityBuff, Base, Casting, Content, DamageType, HitBuff, Masks, Skill};
 use crate::stage::{SpConfig, SpSource};
 use serde_json::json;
@@ -65,6 +65,21 @@ pub(super) fn doing(
     own.edit().template = named(Arc::new([(event, list)].into()));
     own.edit().alone = true;
     own
+}
+
+/// What these events of the pool of `id` bring from now on.
+pub(super) fn brought(
+    b: &mut BattleController,
+    id: InstanceId,
+    events: &[UnitEvent],
+) -> Arc<Mutex<Vec<Arg>>> {
+    let all = Arc::new(Mutex::new(Vec::new()));
+    let own = Arc::clone(&all);
+    let hears: Listener = Arc::new(move |_, (_, given)| own.lock().unwrap().push(given));
+    for &event in events {
+        b.unit_mut(id).events.listen(event, false, &hears);
+    }
+    all
 }
 
 /// Every step that something hears of, in order: the number of a buff event with T for the target, S for

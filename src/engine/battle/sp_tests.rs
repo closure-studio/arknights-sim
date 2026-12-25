@@ -1,13 +1,13 @@
 //! The SP of a unit: SpController (cs 490560), DoApplyModifier 27C2708 and what makes such a modifier.
 use super::buff_tests::{flagged, run_for};
 use super::flag_tests::masked;
-use super::modifier_tests::does;
+use super::modifier_tests::{brought, does};
 use super::node_tests::{Act, act, clear_sp, give, new, run};
 use super::skill_tests::{alone, fill, only, replaced, run_to, sp};
 use super::talent_tests::{keyed, neighbours, passive};
 use super::*;
 use crate::engine::modifier::{Modifier, TargetType};
-use crate::engine::{Flag, ObjectPtr};
+use crate::engine::{Arg, Flag, ObjectPtr, UnitEvent};
 use crate::entity::{AbilityId, Masks};
 use crate::stage::SpSource;
 use serde_json::{Value, json};
@@ -47,6 +47,21 @@ fn with_ten() -> (BattleController, InstanceId) {
     (own.max, own.cost) = (40, 8);
     own.set(Fp::from(10));
     (b, id)
+}
+
+/// 31D69EC: `_dontShowSpUI` marks the modifier, for whoever hears of it.
+#[test]
+fn a_node_can_hide_the_sp_that_it_gives() {
+    let (mut b, id) = with_ten();
+    let all = brought(&mut b, id, &[UnitEvent::AppliedModifier]);
+    for hides in [false, true] {
+        let node = modify(&[("_modifyValue", json!(3)), ("_dontShowSpUI", json!(hides))]);
+        assert!(run(&mut b, id, 0, &[node]));
+        let Some(Arg::Modifier(own)) = all.lock().unwrap().pop() else {
+            panic!("a modifier");
+        };
+        assert_eq!(own.has(Modifier::FORCE_NOT_TO_DISPLAY_SP), hides);
+    }
 }
 
 /// 31D6898-AF8: which amount counts, that the entry of the board comes before it, and how each is rounded.

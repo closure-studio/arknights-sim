@@ -38,6 +38,8 @@ pub(crate) struct Elements {
     pub timer: PrecisePeriodicTimer,
     /// m_isInBreakRecovery.
     pub recovering: bool,
+    /// recoveryType, the last one that has broken.
+    pub element: Option<Element>,
     /// m_epRecoverTotal and m_epRecoverElapsed.
     pub total: Fp,
     pub elapsed: Fp,
@@ -51,10 +53,14 @@ impl Elements {
             left,
             timer: PrecisePeriodicTimer::new(period),
             recovering: false,
+            element: None,
             total: Fp::from(0),
             elapsed: Fp::from(0),
             buffs: Vec::new(),
         }
+    }
+    pub fn clear_times(&mut self) {
+        (self.total, self.elapsed) = (Fp::from(0), Fp::from(0));
     }
     /// What is left before `element` breaks.
     pub fn left(&self, element: Element) -> Fp {

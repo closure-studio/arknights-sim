@@ -1,7 +1,7 @@
 use super::{BattleController, Reason, Written};
 use crate::engine::context::{AttackInfo, Layer};
 use crate::engine::modifier::{CancelReason, Modifier, TargetType};
-use crate::engine::{BattleEvent, BuffEvent, Flag, Fp, InstanceId, ObjectPtr, UnitEvent};
+use crate::engine::{Arg, BattleEvent, BuffEvent, Flag, Fp, InstanceId, ObjectPtr, UnitEvent};
 use crate::entity::{Base, Content, DamageType, HitBuff};
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -383,21 +383,13 @@ impl BattleController {
         };
         self.emit_modifier(unit, owner, modifier);
         if let Some(event) = all {
-            let given = Layer {
-                modifier: modifier.clone(),
-                ..Layer::default()
-            };
-            self.emit(event, owner, given);
+            self.emit(event, owner, Arg::Modifier(modifier.clone()));
         }
     }
 
     /// The pool of `owner` hears of `event` with a copy of the `modifier`.
     fn emit_modifier(&mut self, event: UnitEvent, owner: InstanceId, modifier: &Modifier) {
-        let given = Layer {
-            modifier: modifier.clone(),
-            ..Layer::default()
-        };
-        self.emit(event, owner, given);
+        self.emit(event, owner, Arg::Modifier(modifier.clone()));
     }
 
     /// Nothing for a unit that is not alive, unless `force`. An `hp` that leaves nothing is an attempt, of which its buffs hear first. One that is cancelled changes the HP of

@@ -88,6 +88,7 @@ pub struct Modifier {
 
 impl Modifier {
     pub(crate) const IS_CONTINUOUS: u32 = 1;
+    pub(crate) const FORCE_NOT_TO_DISPLAY_SP: u32 = 1 << 2;
     pub(crate) const DAMAGE_IS_UNDEADABLE_THIS_TIME: u32 = 1 << 3;
     pub(crate) const SKIP_MODIFIER_EVENT: u32 = 1 << 7;
     pub(crate) const DAMAGE_CAN_HURT_SLEEPING_ENTITY: u32 = 1 << 8;

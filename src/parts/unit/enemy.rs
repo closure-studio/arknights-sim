@@ -1,7 +1,7 @@
 //! Torappu.Battle.Enemy, which most of the other classes of enemies extend.
 use crate::engine::context::Layer;
 use crate::engine::{
-    BattleController, BattleEvent, BuffEvent, BuffId, EnemyState, Fp, InstanceId, Reason,
+    Arg, BattleController, BattleEvent, BuffEvent, BuffId, EnemyState, Fp, InstanceId, Reason,
     UnitClass, UnitEvent,
 };
 use crate::entity::{Attribute, Flag, Provider, StateMachine};
@@ -133,7 +133,7 @@ impl UnitClass for EnemyClass {
             // 2B96310, 2B99970. Its coroutine only fades the graphic.
             Some(EnemyState::Frozen | EnemyState::Disappear) => {
                 if state == Some(EnemyState::Frozen) {
-                    battle.emit(UnitEvent::Frozen(true), id, Layer::default());
+                    battle.emit(UnitEvent::Frozen(true), id, Arg::Nothing);
                 }
                 battle.give_flags(id, Provider::State, Self::flags(state), true);
             }
@@ -170,7 +170,7 @@ impl UnitClass for EnemyClass {
             // 2B96670, 2B99B5C.
             Some(EnemyState::Frozen | EnemyState::Disappear) => {
                 if state == Some(EnemyState::Frozen) {
-                    battle.emit(UnitEvent::Frozen(false), id, Layer::default());
+                    battle.emit(UnitEvent::Frozen(false), id, Arg::Nothing);
                 }
                 battle.give_flags(id, Provider::State, Self::flags(state), false);
             }
@@ -274,7 +274,7 @@ impl UnitClass for EnemyClass {
         // OnEnemyReachExit 2D930A4.
         battle.modify_life_point(Some(id), -enemy.life_reduction);
         // 26E7B90.
-        battle.emit(BattleEvent::EnemyReachedExit, id, Layer::default());
+        battle.emit(BattleEvent::EnemyReachedExit, id, Arg::Nothing);
         let uid = battle.instance_uid(id);
         let g = battle.running_game();
         let event = Event::Finish {
@@ -290,7 +290,7 @@ impl UnitClass for EnemyClass {
     fn recycle_unit(&self, battle: &mut BattleController, id: InstanceId) {
         let uid = battle.instance_uid(id);
         battle.common_recycle(id);
-        battle.emit(BattleEvent::EnemyRecycled, id, Layer::default());
+        battle.emit(BattleEvent::EnemyRecycled, id, Arg::Nothing);
         let (template, kept) = (battle.enemy(id).template(), battle.unit(id).kept());
         let counts = battle.pool_enemy(template, kept);
         battle.record(Event::Recycle { uid, counts });

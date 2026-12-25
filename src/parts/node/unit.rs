@@ -1,10 +1,10 @@
 //! Nodes that act on a unit, its skill or its abilities.
 use super::{ABILITY, MODE, Site, one_of, require, target, wants};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
-use crate::engine::context::{ActionTargetType, Layer, Snapshot};
-use crate::engine::{BattleController, BattleEvent, Reason};
+use crate::engine::context::{ActionTargetType, Snapshot};
+use crate::engine::{Arg, BattleController, BattleEvent, Reason};
 use crate::entity::BattleSide;
-use crate::read::Rule::{Abilities, Cards, Data, Enemies, Skills};
+use crate::read::Rule::{Abilities, Cards, Data, Enemies, Skills, Waves};
 use crate::read::{Object, Result, Unused};
 
 /// The entry that Knockback reads (327A4BC).
@@ -322,7 +322,7 @@ impl ActionNode for OnRallyPointLikeReborn {
         };
         battle.rejoin_auras(id);
         // 3341D6C.
-        battle.emit(BattleEvent::RallypointlikeSwitch, id, Layer::default());
+        battle.emit(BattleEvent::RallypointlikeSwitch, id, Arg::Nothing);
         true
     }
 }
@@ -451,7 +451,7 @@ pub(in crate::parts) fn instant_kill(
         node.ignore(Unused::Native, &["_switchState"]);
         let [no_source, skips] = suicide;
         let skips = node.get(skips)?;
-        skips.check(!skips.bool()?, Abilities("require false before T10"));
+        skips.check(!skips.bool()?, Skills("require false before T10"));
         End::Suicide(node.bool(no_source)?)
     };
     Ok(Box::new(InstantKill { target, end }))
@@ -551,7 +551,7 @@ pub(in crate::parts) fn switch_side(
     let rule = "require false before T13";
     for name in ["_alwaysShowEnemyHp", "_markEnemyKilled"] {
         if let Ok(field) = node.get(name) {
-            field.check(field.value == false, Enemies(rule));
+            field.check(field.value == false, Waves(rule));
         }
     }
     let written = site.board.int(SIDE);

@@ -1,7 +1,8 @@
 //! Torappu.Battle.Character, the class of an operator.
 use crate::engine::context::Layer;
 use crate::engine::{
-    BattleController, BattleEvent, BuffEvent, BuffId, Fp, InstanceId, Reason, UnitClass, UnitEvent,
+    Arg, BattleController, BattleEvent, BuffEvent, BuffId, Fp, InstanceId, Reason, UnitClass,
+    UnitEvent,
 };
 use crate::entity::{Attribute, Character, Flag, Provider, StateMachine};
 use crate::math::Vec2;
@@ -104,7 +105,7 @@ impl UnitClass for CharacterClass {
     fn locate_unit(&self, battle: &mut BattleController, id: InstanceId) {
         battle.common_locate(id);
         battle.raise(BuffEvent::OwnerLocate, id, Layer::default());
-        battle.emit(BattleEvent::CharacterLocate, id, Layer::default());
+        battle.emit(BattleEvent::CharacterLocate, id, Arg::Nothing);
     }
 
     /// 2B68BAC.
@@ -153,7 +154,7 @@ impl UnitClass for CharacterClass {
             // 2B74A40. Only the front has the clip, which loading checks.
             Character::STUN => {
                 battle.show_front(id);
-                battle.emit(UnitEvent::Stunned(true), id, Layer::default());
+                battle.emit(UnitEvent::Stunned(true), id, Arg::Nothing);
             }
             // 2B7597C, 2B751EC.
             Character::FROZEN | Character::DOZE => {
@@ -161,7 +162,7 @@ impl UnitClass for CharacterClass {
                     Character::FROZEN => UnitEvent::Frozen(true),
                     _ => UnitEvent::DozeChanged,
                 };
-                battle.emit(event, id, Layer::default());
+                battle.emit(event, id, Arg::Nothing);
                 battle.give_flags(id, Provider::State, Self::flags(state), true);
             }
             // 2B7209C.
@@ -193,14 +194,14 @@ impl UnitClass for CharacterClass {
             // 2B74540.
             Character::SKILL => battle.stop_skill(id),
             // 2B74CEC.
-            Character::STUN => battle.emit(UnitEvent::Stunned(false), id, Layer::default()),
+            Character::STUN => battle.emit(UnitEvent::Stunned(false), id, Arg::Nothing),
             // 2B75C8C, 2B7547C.
             Character::FROZEN | Character::DOZE => {
                 let event = match state {
                     Character::FROZEN => UnitEvent::Frozen(false),
                     _ => UnitEvent::DozeChanged,
                 };
-                battle.emit(event, id, Layer::default());
+                battle.emit(event, id, Arg::Nothing);
                 battle.give_flags(id, Provider::State, Self::flags(state), false);
             }
             _ => {}

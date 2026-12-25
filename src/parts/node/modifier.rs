@@ -558,6 +558,8 @@ struct ModifySp {
     minus: bool,
     /// `_forceFlag`, unless the board has another.
     force: bool,
+    /// `_dontShowSpUI`.
+    hidden: bool,
     /// `_customModifierKey`.
     custom: Option<String>,
 }
@@ -566,8 +568,6 @@ pub(in crate::parts) fn modify_sp(
     node: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    // Whether the number shows (31D69EC).
-    node.ignore(Unused::Battle, &["_dontShowSpUI"]);
     let target = target(node, "_targetType");
     let (of_max, of_current, cost) = (
         node.bool("_modifyByRatio"),
@@ -583,6 +583,7 @@ pub(in crate::parts) fn modify_sp(
         optional_key(node, "_customModifierKey"),
     );
     let (minus, force) = (node.bool("_isMinis"), node.bool("_forceFlag"));
+    let hidden = node.bool("_dontShowSpUI");
     let (of_max, of_current, cost) = (of_max?, of_current?, cost?);
     let (ratio, fixed) = (ratio?, fixed?);
     let kinds = kinds?;
@@ -598,6 +599,7 @@ pub(in crate::parts) fn modify_sp(
         kinds: (!any?).then_some(kinds),
         minus: minus?,
         force: force?,
+        hidden: hidden?,
         custom: custom?,
     }))
 }
@@ -641,6 +643,9 @@ impl ActionNode for ModifySp {
         let change = Fp::from(if self.minus { -amount } else { amount });
         let source = snapshot.source.map(|id| ObjectPtr::new(battle, id));
         let mut modifier = Modifier::sp(change, source, ObjectPtr::new(battle, id));
+        if self.hidden {
+            modifier.flags |= Modifier::FORCE_NOT_TO_DISPLAY_SP;
+        }
         add_keys(&mut modifier, self.custom.as_deref(), battle, board);
         battle.apply_modifier(id, &mut modifier, force)
     }

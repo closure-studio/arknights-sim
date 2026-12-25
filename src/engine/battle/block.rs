@@ -1,7 +1,7 @@
 use super::BattleController;
 use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
-use crate::engine::{Fp, InstanceId, Tween, UnitEvent};
+use crate::engine::{Arg, Fp, InstanceId, Tween, UnitEvent};
 use crate::math::{Vec2, norm};
 use crate::trace::Event;
 
@@ -179,7 +179,7 @@ impl BattleController {
     /// 2B67F28: the pool and then the buffs of both.
     fn finish_block(&mut self, blocker: InstanceId, enemy: InstanceId) {
         for id in [enemy, blocker] {
-            self.emit(UnitEvent::BlockeeChanged, id, Layer::default());
+            self.emit(UnitEvent::BlockeeChanged, id, Arg::Nothing);
             self.raise(BuffEvent::OwnerBlockeeChanged, id, Layer::default());
         }
     }

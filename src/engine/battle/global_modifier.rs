@@ -1,7 +1,6 @@
 use super::BattleController;
-use crate::engine::context::Layer;
 use crate::engine::modifier::{Modifier, TargetType};
-use crate::engine::{BattleEvent, Fp, InstanceId, ObjectPtr};
+use crate::engine::{Arg, BattleEvent, Fp, InstanceId, ObjectPtr};
 use crate::trace::Event;
 use std::sync::Arc;
 
@@ -40,11 +39,11 @@ impl BattleController {
         let applied = self.is_playing() && self.apply_global_modifier(&mut modifier);
         if applied {
             // Whether or not the battle has ended of it. It tells what was to change (26D5534).
-            let given = Layer {
-                modifier,
-                ..Layer::default()
-            };
-            self.emit(BattleEvent::LifePointChanged, source, given);
+            self.emit(
+                BattleEvent::LifePointChanged,
+                source,
+                Arg::Modifier(modifier),
+            );
         }
         applied
     }
@@ -118,10 +117,7 @@ impl BattleController {
         match modifier.source(self) {
             Some(source) => self.applied_modifier(source, modifier),
             None => {
-                let given = Layer {
-                    modifier: modifier.clone(),
-                    ..Layer::default()
-                };
+                let given = Arg::Modifier(modifier.clone());
                 self.emit(BattleEvent::AppliedModifier, None::<InstanceId>, given);
             }
         }

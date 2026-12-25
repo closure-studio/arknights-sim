@@ -2,7 +2,7 @@
 use super::BattleController;
 use super::modifier::HpSwitches;
 use crate::engine::context::Layer;
-use crate::engine::{BattleEvent, BuffEvent, Fp, InstanceId, ObjectPtr, UnitEvent};
+use crate::engine::{Arg, BattleEvent, BuffEvent, Fp, InstanceId, ObjectPtr, UnitEvent};
 use crate::entity::BattleSide;
 use crate::math::EPS;
 
@@ -118,7 +118,7 @@ impl BattleController {
             return;
         }
         // Entity.OnBeforeDisappearChanged 27C0630.
-        self.emit(UnitEvent::BeforeAppearOrDisappear, id, Layer::default());
+        self.emit(UnitEvent::BeforeAppearOrDisappear, id, Arg::On(on));
         let event = match on {
             true => BuffEvent::BeforeDisappear,
             false => BuffEvent::BeforeAppear,
@@ -128,8 +128,8 @@ impl BattleController {
         self.disappear_changed(id, on);
     }
 
-    pub(crate) fn common_disappear_changed(&mut self, id: InstanceId, _: bool) {
-        self.emit(UnitEvent::AppearOrDisappear, id, Layer::default());
+    pub(crate) fn common_disappear_changed(&mut self, id: InstanceId, on: bool) {
+        self.emit(UnitEvent::AppearOrDisappear, id, Arg::On(on));
     }
 
     /// Unit.SwitchSide 2BCF81C.
@@ -137,8 +137,8 @@ impl BattleController {
         self.unregister_unit(id);
         // Entity.SwitchSide 27BAF30.
         self.unit_mut(id).side = side;
-        self.emit(UnitEvent::SideSwitch, id, Layer::default());
-        self.emit(BattleEvent::UnitSwitchSide, id, Layer::default());
+        self.emit(UnitEvent::SideSwitch, id, Arg::Nothing);
+        self.emit(BattleEvent::UnitSwitchSide, id, Arg::Nothing);
         self.register_unit(id);
     }
 

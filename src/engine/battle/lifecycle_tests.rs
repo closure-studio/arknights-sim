@@ -5,17 +5,17 @@ use super::event_tests::{costs, pays};
 use super::flag_tests::{gives, masked};
 use super::lifecycle::Reason;
 use super::modifier::HpSwitches;
-use super::modifier_tests::{Log, does, doing};
+use super::modifier_tests::{Log, brought, does, doing};
 use super::node_tests::{Act, act, learn, refused, run, run_as, with};
 use super::push_tests::hound;
 use super::side_tests::{advance_until, start};
 use super::talent_tests::neighbours;
 use super::{BattleController, GameResult};
 use crate::engine::action::ALL;
-use crate::engine::context::{AttackInfo, Layer, Snapshot};
+use crate::engine::context::{AttackInfo, Snapshot};
 use crate::engine::modifier::{CancelReason, Modifier};
 use crate::engine::{
-    BattleEvent, BuffEvent, EnemyState, FIXED_DELTA_TIME_FP, Flag, Fp, InstanceId, Listener,
+    Arg, BattleEvent, BuffEvent, EnemyState, FIXED_DELTA_TIME_FP, Flag, Fp, InstanceId, Listener,
     ObjectPtr, Operation, PeriodicTimer, UnitClass, UnitEvent,
 };
 use crate::entity::Attribute::{MaxHp, RespawnTime};
@@ -472,7 +472,7 @@ fn a_recycled_unit_has_no_buffs_but_still_tells() {
     let events = &mut b.unit_mut(rangers).events;
     events.listen(UnitEvent::BuffTrigger, false, &ends);
     events.listen(UnitEvent::BuffTrigger, false, &hears);
-    b.emit(UnitEvent::BuffTrigger, rangers, Layer::default());
+    b.emit(UnitEvent::BuffTrigger, rangers, Arg::Nothing);
     assert_eq!(log.take(), "0");
     let mapped = b.unit(rangers).buffs.listed().count();
     assert_eq!(mapped, 0);
@@ -577,6 +577,22 @@ fn each_switch_of_a_kill_has_its_own_end() {
     assert_eq!(waits("_skipReborn"), reborn);
     let rally = because("_withdrawIfRallyPoint", "require false before T11");
     assert_eq!(waits("_withdrawIfRallyPoint"), rally);
+}
+
+/// 27C06F8 and 27C0818: both events of the pool say whether the unit disappears.
+#[test]
+fn the_unit_is_told_whether_it_disappears() {
+    let (mut b, _, rangers) = neighbours();
+    let events = [
+        UnitEvent::BeforeAppearOrDisappear,
+        UnitEvent::AppearOrDisappear,
+    ];
+    let all = brought(&mut b, rangers, &events);
+    for on in [true, true, false] {
+        b.set_disappeared(rangers, on);
+    }
+    let expected = [true, true, false, false].map(Arg::On);
+    assert_eq!(*all.lock().unwrap(), expected);
 }
 
 /// N1, 273BBA8 and 27C0630: 28 and 43 still see the old value and the old state, and the same value again

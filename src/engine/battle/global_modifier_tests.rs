@@ -5,7 +5,7 @@ use super::side_tests::advance_until;
 use super::skill_tests::{alone, only, run_to};
 use super::talent_tests::neighbours;
 use super::*;
-use crate::engine::{CancelReason, Listener, Modifier, ObjectPtr, TargetType, UnitEvent};
+use crate::engine::{Arg, CancelReason, Listener, Modifier, ObjectPtr, TargetType, UnitEvent};
 use serde_json::{Value, json};
 
 /// What a test does as the mode or one of the units hears of a modifier, by the name of the step.
@@ -69,8 +69,10 @@ fn told(edit: Edit, ends: bool) -> (BattleController, [InstanceId; 2], Log) {
         .listen(BattleEvent::AppliedModifier, false, &applied);
     let changed = log.clone();
     let changed: Listener = Arc::new(move |_, (_, given)| {
-        let change = given.modifier.final_delta().as_int();
-        changed.say(format!("life{change}"));
+        let Arg::Modifier(own) = given else {
+            panic!("a modifier");
+        };
+        changed.say(format!("life{}", own.final_delta().as_int()));
     });
     b.events
         .listen(BattleEvent::LifePointChanged, false, &changed);
@@ -471,7 +473,9 @@ fn an_enemy_that_leaves_through_the_exit_takes_life_points() {
     for event in [UnitEvent::OutputModifier, UnitEvent::AppliedModifier] {
         let log = log.clone();
         let hears: Listener = Arc::new(move |_, (_, given)| {
-            let own = &given.modifier;
+            let Arg::Modifier(own) = given else {
+                panic!("a modifier");
+            };
             assert_eq!(own.target_type(), TargetType::LifePoint);
             log.say(format!("E{}", own.real_delta.as_int()));
         });
