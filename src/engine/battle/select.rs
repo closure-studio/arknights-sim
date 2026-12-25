@@ -1,6 +1,6 @@
 use super::BattleController;
 use crate::engine::{Flag, Fp, InstanceId};
-use crate::entity::{Attribute, Limit, Order, Preference, Reach, Selector, TargetSide};
+use crate::entity::{Attribute, Limit, Order, Preference, Reach, Selector, Spared, TargetSide};
 use crate::math::within;
 use std::cmp::Ordering;
 
@@ -56,7 +56,10 @@ impl BattleController {
             let unit = self.unit(target);
             match unit.side == source {
                 true => unit.has(Flag::Invincible) && !unit.has(Flag::Doze),
-                false => self.target_free(target),
+                false => {
+                    unit.is_target_free(Spared::NONE)
+                        || self.is_motion_target_free(target, Spared::NONE, self.on_ground(id))
+                }
             }
         };
         let found = self.tables().all().iter().copied().filter(|&target| {
@@ -98,11 +101,18 @@ impl BattleController {
         targets.extend(found.into_iter().map(|(.., target)| target).take(free));
         targets
     }
-    /// Entity.isTargetFree 27B5118, without the flags of 27B51B8 that wait for T7.
-    pub(crate) fn target_free(&self, id: InstanceId) -> bool {
-        !self.unit(id).located || self.unit(id).invincible()
+    /// isStillMotionTargetFreeWithImmuneFlag 27B55F0 for a source that `walks`. An operator compares its block
+    /// mode, which is WALK (2B67C98).
+    pub(crate) fn is_motion_target_free(
+        &self,
+        id: InstanceId,
+        spared: Spared,
+        walks: bool,
+    ) -> bool {
+        let flags = &self.unit(id).attributes.flags;
+        flags.has_beside(Flag::MotionTargetFree, spared) && self.on_ground(id) != walks
     }
-    /// An operator's motion mode is WALK.
+    /// Whether Entity.changeableMotionMode is WALK, as that of an operator is.
     pub(crate) fn on_ground(&self, id: InstanceId) -> bool {
         !self.is_enemy(id) || self.enemy(id).ground
     }

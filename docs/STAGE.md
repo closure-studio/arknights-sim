@@ -408,7 +408,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
   | `AlwaysNext`、`IfNot` | 见「节点的执行」 | |
   | `IfElse` | 按 `_conditionNode` 的结果执行 `_succeedNodes` 或 `_failNodes`，结果取所选列表的；没有条件节点时两边都不执行，返回假（`0x32E3520`）。条件节点直接执行，不查来源和执行条件 | |
   | `CheckUnitCurrentMode` | 当前模式的下标等于 `_checkCurModeIndex`，或黑板中 `_loadCurModeBbKey` 所指的值（`0x32F3D04`）。`_modes` 中重复的模式取第一个下标（`0x2BC38C0`） | |
-  | `IfTarget` | 目标的移动方式、阵营、存活和是否可选（`0x32E4734`） | `_checkApplyWay`、`_checkMotionTargetFree` |
+  | `IfTarget` | 目标的移动方式、阵营、存活和是否可选（`0x32E4734`） | `_checkApplyWay` |
   | `CheckBlocked` | 目标被阻挡，或正阻挡着敌人（`isInCombat`，`0x2B7BBE8`、`0x2B5AB7C`），再按字段查是谁和 `min_cnt`、`max_cnt`（`0x32EFBF8`）。在命中生效时判断。采集中的目标都由攻击者自己阻挡，由别人阻挡只有静态依据 | `_checkBlockedBySourceToken` |
   | `VertifyTarget` | 目标合乎 `_targetOptions`，见「免治疗、免阻挡和无敌」 | 除 `targetSide`、`targetMotion` 和 `enableAdvancedOptions` 以外的选项 |
   | `Evade` | 按 `prob` 取消命中；已被取消的、类型不符的命中和不是命中的修改不抽随机数（`0x31D8CDC`、`0x31D8CFC`） | `_applyWayFilter` 不为 ALL |

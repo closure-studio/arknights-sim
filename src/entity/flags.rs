@@ -60,7 +60,9 @@ flags! {
     /// (27C684C, 27C6484). The time that has passed towards the next point stays, and what a cast
     /// without a target gives back comes all the same (27C270C).
     1 SpRecoverStopped "SP_RECOVER_STOPPED" None;
-    2 TargetFree "TARGET_FREE" waits!(Targets "T7");
+    /// No search of another side selects it (2B2565C), nor does one of its own that only makes an exception for
+    /// something else.
+    2 TargetFree "TARGET_FREE" None;
     /// An enemy with it is not blocked. The first update that finds it blocked releases it, after
     /// its state and the end of its buffs; it stops where it is and moves on once its cast has
     /// ended. An operator with it releases every enemy it holds and blocks none, as with
@@ -79,7 +81,8 @@ flags! {
     /// own HP recovery goes on.
     7 HealFree "HEAL_FREE" None;
     8 UnbalanceImmune "UNBALANCE_IMMUNE" waits!(Enemies "T12");
-    9 Invisible "INVISIBLE" waits!(Targets "T7");
+    /// As [`Self::TargetFree`] (27B529C).
+    9 Invisible "INVISIBLE" None;
     /// Native has no use for it either.
     10 UnusedPlaceholder1 "UNUSED_PLACEHOLDER_1" None;
     /// As [`Self::ForceDisarmed`], but not while it is [`Self::Invincible`] (27B1714).
@@ -117,10 +120,12 @@ flags! {
     /// It takes no buff that a status resistance shortens (274E274).
     30 AntiStatusResistable "ANTI_STATUS_RESISTABLE" None;
     31 DisarmedCombat "DISARMED_COMBAT" waits!(Enemies "T12");
-    32 TowerTargetFree "TOWER_TARGET_FREE" waits!(Targets "T7");
+    /// As [`Self::TargetFree`] (27B52E0).
+    32 TowerTargetFree "TOWER_TARGET_FREE" None;
     33 Feared "FEARED" waits!(Enemies "T12");
     34 SkillActivableInAbnormal "SKILL_ACTIVABLE_IN_ABNORMAL" waits!(Skills "T10");
-    35 MotionTargetFree "MOTION_TARGET_FREE" waits!(Targets "T7");
+    /// As [`Self::TargetFree`], but only for a unit that moves in the other way (27B55F0).
+    35 MotionTargetFree "MOTION_TARGET_FREE" None;
     36 ForceLevitate "FORCE_LEVITATE" waits!(Enemies "T12");
     /// No unit with [`Self::DefenseBuffAddIfCancelableBuff`] takes a buff from it (274D5BC).
     37 BuffAddCanBeCanceledIfDefense "BUFF_ADD_CAN_BE_CANCELED_IF_DEFENSE" None;
@@ -151,7 +156,7 @@ pub(crate) static COMBOS: [(&str, u64); 4] = [
     ("NIGHTMARE", STUNS),
 ];
 const STUNS: u64 = Flag::StunnedNoAmplifyDamage.bit();
-pub(super) const SLEEPING: u64 = 1;
+const SLEEPING: u64 = 1;
 const ISOLATE: u64 = 1 << 2;
 const HIDES: u64 = Flag::BlockFree.bit() | Flag::Invincible.bit();
 
@@ -188,6 +193,26 @@ impl Masks {
     pub fn has(&self, flag: Flag) -> bool {
         self.flags & flag.bit() != 0
     }
+}
+
+/// What a check takes a unit to be immune to, beside what it is: `_abnormalFlag` and `_abnormalCombo` of a
+/// selector.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Spared {
+    pub flag: Option<Flag>,
+    /// One bit for each combination.
+    pub combos: u64,
+}
+
+impl Spared {
+    pub const NONE: Self = Self {
+        flag: None,
+        combos: 0,
+    };
+    pub const SLEEP: Self = Self {
+        flag: None,
+        combos: SLEEPING,
+    };
 }
 
 /// The fields of AttributesData that make a unit immune for good (cs 219632-219655).
@@ -300,18 +325,23 @@ impl Flags {
     }
     /// GetAbnormalFlag 2700480: an immunity to a flag does not hide one that a combination brings.
     pub fn has(&self, flag: Flag) -> bool {
-        self.has_beside(flag, 0)
+        self.has_beside(flag, Spared::NONE)
     }
-    /// GetAbnormalFlagWithImmuneCombo 2700E24: the same without what these combinations bring.
-    pub fn has_beside(&self, flag: Flag, spared: u64) -> bool {
+    /// GetAbnormalFlagWithImmune 2700D20: it must hold without the flag, and again without the combinations.
+    pub fn has_beside(&self, flag: Flag, spared: Spared) -> bool {
         let own = flag.bit();
-        let combos = COMBOS.iter().enumerate();
-        let mut combos = combos.filter(|(_, (_, brings))| brings & own != 0);
-        let holds = |number: usize| {
-            let combo = 1 << number;
-            spared & combo == 0 && self.combos.any(combo) && !self.combo_immunes.any(combo)
+        let combos = |spared: u64| {
+            let mut combos = COMBOS.iter().enumerate();
+            combos.any(|(number, (_, brings))| {
+                let combo = 1 << number;
+                brings & own != 0
+                    && spared & combo == 0
+                    && self.combos.any(combo)
+                    && !self.combo_immunes.any(combo)
+            })
         };
-        self.flags.any(own) && !self.immunes.any(own) || combos.any(|(number, _)| holds(number))
+        let alone = self.flags.any(own) && !self.immunes.any(own);
+        (alone && spared.flag != Some(flag) || combos(0)) && (alone || combos(spared.combos))
     }
     /// GetAbnormalAnti 2700760 for any of these flags.
     pub fn wards_off(&self, flags: u64) -> bool {

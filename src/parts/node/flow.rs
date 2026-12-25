@@ -5,7 +5,7 @@ use crate::engine::action::{
 };
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{BattleController, InstanceId};
-use crate::entity::{Flag, TargetSide};
+use crate::entity::{Flag, Spared, TargetSide};
 use crate::read::Rule::{Data, Targets};
 use crate::read::{Object, Result, Unused};
 
@@ -174,6 +174,8 @@ struct IfTarget {
     /// Whether it takes a unit that walks, and one that flies (32E483C).
     motion: (bool, bool),
     free: bool,
+    /// `_checkMotionTargetFree`.
+    motion_free: bool,
     alive: bool,
     /// Whether it asks for an enemy, or for an operator.
     enemy: Option<bool>,
@@ -196,11 +198,10 @@ pub(in crate::parts) fn if_target(
         node.bool("_checkTargetAlive"),
         node.bool("_checkTargetFree"),
     );
+    let motion_free = node.bool("_checkMotionTargetFree");
     let wants = wants! {
         // No unit here has an applyWay that a node can ask for.
         "_checkApplyWay": "false",
-        // Nor a target that is free of one motion alone.
-        "_checkMotionTargetFree": "false",
     };
     require(node, Targets, wants);
     node.ignore(Unused::Native, &["_applyWay"]);
@@ -219,6 +220,7 @@ pub(in crate::parts) fn if_target(
         target: target?,
         motion: motion?,
         free: free?,
+        motion_free: motion_free?,
         alive: alive?,
         enemy,
     }))
@@ -241,8 +243,10 @@ impl ActionNode for IfTarget {
         };
         let (walks, flies) = self.motion;
         let moves = if battle.on_ground(id) { walks } else { flies };
+        let unit = battle.unit(id);
         moves
-            && !(self.free && battle.target_free(id))
+            && !(self.free && unit.is_target_free(Spared::NONE))
+            && !(self.motion_free && unit.has(Flag::MotionTargetFree))
             && (!self.alive || battle.alive(id))
             && self.enemy.is_none_or(|enemy| enemy == battle.is_enemy(id))
     }
@@ -432,7 +436,10 @@ impl TargetOptions {
         // isTargetFree hides it from another side (2B25650-60), isAllyTargetFree from its own.
         let hidden = || match from == to {
             true => battle.unit(target).has(Flag::AllyTargetFree),
-            false => battle.target_free(target),
+            false => {
+                battle.unit(target).is_target_free(Spared::NONE)
+                    || battle.is_motion_target_free(target, Spared::NONE, battle.on_ground(source))
+            }
         };
         self.side.admits(from, to) && moves && !(self.advanced && hidden())
     }

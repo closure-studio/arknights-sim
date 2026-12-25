@@ -8,7 +8,7 @@ use super::attributes::{
 };
 use super::buff::Buffs;
 use super::element::{ELEMENTS, Elements};
-use super::flags::{Flag, Masks, SLEEPING, flags_in};
+use super::flags::{Flag, Masks, Spared, flags_in};
 use super::machine::StateMachine;
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
@@ -329,13 +329,12 @@ impl Unit {
     pub fn block_free(&self) -> bool {
         self.has(Flag::BlockFree) || self.disappeared
     }
-    /// isTargetFreeWithImmuneFlag 27B51B8 for one that does not sleep.
-    pub fn is_target_free_awake(&self) -> bool {
+    /// Entity.isTargetFree 27B5118, and IsStillTargetFreeWithImmuneFlag 27B5530 if anything is spared.
+    pub fn is_target_free(&self, spared: Spared) -> bool {
         use Flag::{Invincible, Invisible, TargetFree, TowerTargetFree};
-        let hides = |flag| self.attributes.flags.has_beside(flag, SLEEPING);
-        [TargetFree, Invincible, Invisible, TowerTargetFree]
-            .into_iter()
-            .any(hides)
+        let hides = |flag| self.attributes.flags.has_beside(flag, spared);
+        let mut hiding = [TargetFree, Invincible, Invisible, TowerTargetFree].into_iter();
+        !self.located || self.disappeared || hiding.any(hides)
     }
     /// Whether it holds no enemy: Character.OnTick 2B68DA4-B8, SearchBlockee 2BB1640-64.
     pub fn blocks_none(&self) -> bool {

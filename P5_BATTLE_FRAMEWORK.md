@@ -2503,7 +2503,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | 32 | 攻击前的强制搜索总是改下次搜索的时刻，开技能的强制搜索从不改 | 没到时间的强制搜索不改，到了时间的才改 | `engine/battle/skill.rs` `use_skill`（`before_attack` 已在 T2 改好） | T7 |
 | 33 | 每次搜索都按宿主当前阵营判断目标阵营 | 装配时换算成掩码存下；换阵营后不自动更新，等选择器下次重置 | `engine/battle/select.rs` `select`；`entity/ability.rs` `admits` | T7 |
 | 34 | 选同阵营目标就当作治疗，排除免治疗的单位 | 看能力的用途，与选哪个阵营无关 | `engine/battle/select.rs` `select` | T7 |
-| 35 | 敌人一律算已落位，干员一律算地面单位 | 读目标当前的落位状态和可变的移动方式 | `engine/battle/select.rs` `located`、`on_ground` | T7 |
+| 35 | 敌人一律算已落位，干员一律算地面单位 | 读目标当前的落位状态和可变的移动方式 | `entity/unit.rs` `is_target_free`；`engine/battle/select.rs` `on_ground` | T7（已改） |
 | 36 | 光环在物理模拟之后统一扫描一遍 | 接触时当场回调，发生在模拟过程中 | `engine/battle/buff.rs` `enter_auras` | T2 开接触入口，T8 接光环 |
 | 37 | 施放协程挂在全局 | 挂在能力自己身上；每次恢复前查它是否激活，停用就终止，不算正常结束 | `engine/battle/attack.rs` `start_cast` | T8 |
 | 38 | 失败的操作一律留到下一帧；同一时刻的操作在加载时拒绝 | 只有开了重试选项才留；同一时刻的按 `LegacySort` 排。半个步长用常量是对的，见[“十九步”](#十九步) | `engine/battle/player.rs` `replay_operations` | T2 |
@@ -2741,7 +2741,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 伪随机的基础概率 `miscConfig.prdBaseProbs`（`0x3285E08`） | 没有读，标成 `Unused::P6` | P6 | 只有节点 `DicePRD` 读 |
 | 修正的原始值 `originValue` 和附加数据 `extraData` | 不建 | 不做 | 只有界面读：暴击显示（`0x29CF0D0`）和飘字（`0x344F940`）。算原始值的第二次 T 73 照发 |
 | 构造伤害的入口 `ByAtkWithSourceOnCalDmg`（`0x2BF8DEC`）、`ByAtkWithSourceNoOnCalDmg`（`0x2BF8C44`） | T5 建了另外三个 | T8 | 目前没有调用者 |
-| 组合自己的两种查询（`0x270063C`、`0x2700748`） | T5 有计数、组合推出标志的判断，和“假设多一个组合免疫”的查询（`0x2700E24`，不可伤要用） | 随第一个调用者：`isSleeping`、`isIsolate` 和选择器 T7，节点 `CheckAbnormalCombo`、`CheckAbnormalCombos` P6 | 目前没有调用者 |
+| 组合自己的两种查询（`0x270063C`、`0x2700748`） | T5 有计数、组合推出标志的判断，和“假设多一个组合免疫”的查询（`0x2700E24`，不可伤要用） | 随第一个调用者：`isSleeping`、`isIsolate` 只有能力 `DurbusAbility` 读（`0x308A04C`、`0x308A060`），P6；节点 `CheckAbnormalCombo`、`CheckAbnormalCombos` P6 | 目前没有调用者 |
 | 生命点的两类损失累计（`0x26ED9F0`–`0x26EDC18`）和漏怪的标志 512（节点 `_isReachExit`） | T5 没有建 | T13 | 只有 `HalfIdleGameMode`（`0x2D95400`、`0x2D954A0`）和界面读，随那个模式加上 |
 | 费用、上限、生命点按玩家侧分开；`ModifyCharacterLimit._getPlayerSideSource` | T5 收进唯一的玩家，节点不看是哪一侧 | T11 | 现在只有一个玩家；玩家表在 T11 才有 |
 | 自然回费的锁、禁止加费和周期修正，费用为负时的步长倍率（初值 0.5，`BattleCostManager` 的构造函数 `0x273242C`），费用下限（开局取自牌组，`InitCostForSide` `0x27345F8`） | T5 只收拢费用的写入口，下限取 0 | T11 | 之前没有东西能改这些状态 |
@@ -2782,7 +2782,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | `disableOverride` 为真也照常算 `priority` 和 `priorityBBKeys`；`onEventPriority` 要看 `overrideOnEventPriority` | `0x273FB00`–`B5C`、`0x2742DE8`–`2F10`、`0x2BEE4AC` | T4（已改） |
 | T 27 的归零尝试，来源是受害者自己，没有目标 | `0x27BD584`、`0x29D26FC` | T5（已改） |
 | modifier 的来源和目标按 uid 核对，对象换了就取到空 | `0x29CF638`、`0x29CF6EC` | T5（已改） |
-| `IfTarget._checkTargetFree` 用公共的 `isTargetFree`：未落位也算，另有 TARGET_FREE、INVISIBLE、TOWER_TARGET_FREE，不只是无敌 | `0x32E4850`、`0x27B5184`–`52E0` | T7 |
+| `IfTarget._checkTargetFree` 用公共的 `isTargetFree`：未落位也算，另有 TARGET_FREE、INVISIBLE、TOWER_TARGET_FREE，不只是无敌 | `0x32E4850`、`0x27B5184`–`52E0` | T7（已改） |
 | 选择器的 `_limitTargetNum` 为 0 时不读 `max_target`；`AOEDamage` 只读 `range_id` 和 `modifier_custom_key` 两个字符串项。选择器的拒绝过宽；`AOEDamage` 的已改，只剩 `range_id` 还不支持 | `0x2AB6D2C`–`DE4`、`0x322ED98`、`0x322F360` | T7（`AOEDamage` 的拒绝 T5 已改） |
 | `ActiveBuffAbility` 出手只发能力自己的 ON_SPELL_ON，不发 T 18 | `0x303C144`–`3E4` | T8 |
 | 近战命中附带的 Buff 读黑板的 `buff_prob`，每个目标各抽一次；为 0 时伤害照常 | `0x3019D18`、`0x301A6E4`–`808`、`0x2691C60`–`CEC` | T8 |
@@ -3403,7 +3403,7 @@ N2（`110-p5x-witness`，# 为全局序号）两局的卡片内部隐藏都按�
 | 1 | SP_RECOVER_STOPPED | `spRecoverStopped` `0x27B4ED0` → SpController 三种回复都停（27C6484；自然回复另在 27C6848 停计时）；ApplyModifier 的**非负** SP 改动被吞（27C27C0） |
 | 2 | TARGET_FREE | `isTargetFreeWithImmuneFlag` `0x27B51B8`：2、5、9、32 任一 → 敌对选择器不选（`TargetOptions::_VerifyAdvanced` 2B2565C） |
 | 3 | BLOCK_FREE | `isBlockFree` `0x27B56C0` = 3、33、41 或已消失 → 不能被阻挡（Enemy 2B802DC）、不能阻挡（Character::OnTick 2B68DA4） |
-| 4 | HIDDEN | `isHidden` `0x27B57A0` = 4 或 5；`isHiddenToAlly` `0x27B5858` = 4，或（非 43 且 5）→ SelectorTrigger::Validator `0x2B49858` |
+| 4 | HIDDEN | `isHidden`：单位近身中为假（`Unit` 覆盖，`0x2BC4350`），否则 = 4 或 5；`isHiddenToAlly` `0x27B5858` = 4，或（非 43 且 5），没有近身的例外 → SelectorTrigger::Validator `0x2B49858` |
 | 5 | INVINCIBLE | `isInvincible` `0x27B5934` = 5 或已消失 → 伤害取消；也算 TARGET_FREE、HIDDEN；BlockManager::TryGetCombatTarget 跳过（2BB2CF4）；使 DISARMED 不生效 |
 | 6 | UNDEADABLE | `isUndeadable` `0x27B59DC` → HP 下限 1 |
 | 7 | HEAL_FREE | `isHealFree` `0x27B5A68` → 治疗取消（27C1910）；治疗目的的选择器不选（2B25820） |

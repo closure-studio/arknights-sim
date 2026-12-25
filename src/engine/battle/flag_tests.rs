@@ -13,7 +13,7 @@ use super::talent_tests::neighbours;
 use crate::engine::{
     Arg, BuffEvent, EnemyState, FIXED_DELTA_TIME_FP, Flag, Fp, InstanceId, UnitEvent,
 };
-use crate::entity::{AbilityBuff, Attribute, Character, FLAGS, Flags, Masks, Provider};
+use crate::entity::{AbilityBuff, Attribute, Character, FLAGS, Flags, Masks, Provider, Spared};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -301,6 +301,80 @@ fn a_unit_off_the_ground_can_be_bound_to_it_and_leave_it_again() {
     assert!(bound != 0 && put(&mut b, slime, up) != 0);
 }
 
+/// 2700D20 and 27B5530: what is spared hides nothing, but the flag still comes from a combination and the
+/// combination from another.
+#[test]
+fn what_is_spared_does_not_hide() {
+    let (b, spot) = crowd();
+    let slime = b.character(spot).blocked[0];
+    let hides = |masks: Masks, spared| {
+        let mut b = b.clone();
+        b.put(slime, None, masked("own", masks));
+        b.unit(slime).is_target_free(spared)
+    };
+    let flag = |flag: Flag| Masks {
+        flags: flag.bit(),
+        ..Masks::default()
+    };
+    let combo = |combos| Masks {
+        combos,
+        ..Masks::default()
+    };
+    let but = |flag, combos| Spared { flag, combos };
+    let free = Some(Flag::TargetFree);
+    let invincible = Some(Flag::Invincible);
+    for (masks, spared, expected) in [
+        (flag(Flag::TargetFree), Spared::NONE, true),
+        (flag(Flag::Invisible), Spared::NONE, true),
+        (flag(Flag::TowerTargetFree), Spared::NONE, true),
+        (flag(Flag::Hidden), Spared::NONE, false),
+        (flag(Flag::TargetFree), but(free, 0), false),
+        (flag(Flag::TargetFree), but(invincible, SLEEPING), true),
+        (combo(SLEEPING), Spared::NONE, true),
+        (combo(SLEEPING), Spared::SLEEP, false),
+        (combo(SLEEPING), but(invincible, 0), true),
+        (combo(SLEEPING | SHELTERING), Spared::SLEEP, true),
+    ] {
+        // Nothing gives HIDDEN yet, but it can be asked for.
+        assert_eq!(hides(masks, spared), expected, "{masks:?} {spared:?}");
+    }
+}
+
+/// 32E4850 asks isTargetFree 27B5118 and 32E4870 isMotionTargetFree. Before, only an invincible unit was free
+/// for the node, and an enemy always counted as located.
+#[test]
+fn a_node_asks_for_everything_that_makes_a_target_free() {
+    let (b, spot) = crowd();
+    let slime = b.character(spot).blocked[0];
+    let takes = |b: &BattleController, free: bool, motion_free: bool| {
+        let fields = json!({
+            "_targetType": "TARGET",
+            "_motionMask": "ALL",
+            "_checkTargetAlive": false,
+            "_checkApplyWay": false,
+            "_checkTargetUnitType": false,
+            "_unitType": "ENEMY",
+            "_applyWay": "NONE",
+            "_checkTargetFree": free,
+            "_checkMotionTargetFree": motion_free,
+        });
+        run(&mut b.clone(), slime, 0, &[act("IfTarget", fields)])
+    };
+    let checks = |b: &BattleController| [takes(b, true, false), takes(b, false, true)];
+    let with = |flag| {
+        let mut b = b.clone();
+        b.put(slime, None, gives("own", &[flag]));
+        checks(&b)
+    };
+    assert_eq!(checks(&b), [true, true]);
+    assert_eq!(with(Flag::TargetFree), [false, true]);
+    assert_eq!(with(Flag::Invincible), [false, true]);
+    assert_eq!(with(Flag::MotionTargetFree), [true, false]);
+    let mut absent = b.clone();
+    absent.unit_mut(slime).located = false;
+    assert_eq!(checks(&absent), [false, true]);
+}
+
 /// 273FF20: an enemy with a mass level of 4 or more is off the ground for half the time.
 #[test]
 fn a_heavy_enemy_comes_down_after_half_the_time() {
@@ -490,8 +564,8 @@ fn a_slow_unit_is_stunned_for_longer() {
 #[test]
 fn a_buff_has_no_flag_that_nothing_reads() {
     let (mut b, _, rangers) = neighbours();
-    let hidden = flagged("own", Flag::Hidden);
-    let error = b.add_buff(rangers, None, hidden).unwrap_err();
-    let rule = "require another flag, as nothing reads this one before T7";
+    let disabled = flagged("own", Flag::DisableCombat);
+    let error = b.add_buff(rangers, None, disabled).unwrap_err();
+    let rule = "require another flag, as nothing reads this one before T8";
     assert_eq!((error.field, error.rule), ("flags", rule));
 }

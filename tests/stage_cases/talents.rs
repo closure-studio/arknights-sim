@@ -874,7 +874,7 @@ fn a_node_that_no_run_executes_is_refused_by_its_field() {
             "airforce_enhance",
             "ON_CALCULATE_DAMAGE",
             0,
-            "_checkMotionTargetFree",
+            "_checkApplyWay",
             json!(true),
         ),
         (
