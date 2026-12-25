@@ -136,7 +136,6 @@ impl RuntimeHandler {
     }
 }
 
-// shortcut: no simulator reset, preserve cached handlers independently when reset during traversal is modeled.
 #[derive(Clone, Default)]
 pub(super) struct CoroutineSimulator {
     uid_counter: u64,
@@ -160,7 +159,6 @@ impl CoroutineSimulator {
 impl BattleController {
     /// GameObject.activeInHierarchy (RVA 0x26FB5C8) is independent of allocation identity.
     pub fn create_coroutine_host(&mut self, active_in_hierarchy: bool) -> CoroutineHost {
-        // shortcut: caller supplies effective activity, derive it when GameObject hierarchies are modeled.
         let hosts = &mut self.coroutine_simulator.host_active;
         let host = CoroutineHost(hosts.len());
         hosts.push(active_in_hierarchy);
@@ -307,7 +305,7 @@ pub fn wait_while_for_fixed_seconds(
     + 'static,
     time: f32,
 ) -> Routine {
-    timed_wait(predicate, move |delta| crate::math::round_int(time / delta))
+    timed_wait(predicate, move |delta| resumes(time, delta))
 }
 
 /// AsyncUtil.WaitWhileForFixedSeconds(FP) (RVA 0x26FA3EC).
@@ -322,7 +320,8 @@ pub fn wait_while_for_fixed_seconds_fp(
     time: Fp,
 ) -> Routine {
     timed_wait(predicate, move |delta| {
-        (time / Fp::from_float(delta)).round().as_int()
+        let count = (time / Fp::from_float(delta)).round().as_int();
+        count.max(1)
     })
 }
 
@@ -333,7 +332,7 @@ fn timed_wait(
     let mut remaining = None;
     Routine::new(move |battle| {
         let Some(n) = &mut remaining else {
-            remaining = Some(count(battle.delta_play_time()).max(1));
+            remaining = Some(count(battle.delta_play_time()));
             return Step::Yield;
         };
         if !predicate(battle) {
@@ -342,6 +341,34 @@ fn timed_wait(
         *n -= 1;
         if *n == 0 { Step::Done } else { Step::Yield }
     })
+}
+
+/// AsyncUtil.WaitForConditionalFixedSeconds (RVA 0x26F9EDC): counts only the resumes at which the
+/// `condition` holds. Any other neither counts nor ends the wait, unlike [`wait_while_for_fixed_seconds`].
+pub fn wait_for_conditional_fixed_seconds(
+    time: f32,
+    mut condition: impl FnMut(&mut BattleController) -> bool
+    + Clone
+    + Send
+    + Sync
+    + UnwindSafe
+    + RefUnwindSafe
+    + 'static,
+) -> Routine {
+    let mut remaining = None;
+    Routine::new(move |battle| {
+        let Some(n) = &mut remaining else {
+            remaining = Some(resumes(time, battle.delta_play_time()));
+            return Step::Yield;
+        };
+        *n -= i32::from(condition(battle));
+        if *n == 0 { Step::Done } else { Step::Yield }
+    })
+}
+
+/// How often a float wait of `time` resumes, whatever the step becomes later (26F9928-26F99E8).
+fn resumes(time: f32, delta: f32) -> i32 {
+    crate::math::round_int(time / delta).max(1)
 }
 
 /// AsyncUtil.WaitWhileFixed (RVA 0x26FA110) yields before the first predicate check.

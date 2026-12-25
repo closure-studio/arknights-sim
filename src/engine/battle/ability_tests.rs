@@ -161,7 +161,7 @@ fn a_shared_ability_counts_down_once_per_frame() {
         let [ability] = &b.unit(id).abilities[..] else {
             panic!("mocock has one ability");
         };
-        (ability.cooldown, ability.cast.map(|c| c.frame))
+        (ability.cooldown.remaining, ability.cast.map(|c| c.frame))
     };
     let casting = |b: &BattleController| {
         find(b, MOCOCK).filter(|&id| ability(b, id).1 == Some(b.fixed_frame_cnt()))
@@ -169,7 +169,7 @@ fn a_shared_ability_counts_down_once_per_frame() {
     advance_until(&mut battle, |b| casting(b).is_some());
     let id = casting(&battle).unwrap();
     // The cast frame itself does not count.
-    let period = battle.unit(id).abilities[0].playback.period;
+    let period = battle.unit(id).abilities[0].cooldown.period;
     let (mut left, _) = ability(&battle, id);
     assert_eq!(left, period);
     while left >= Fp::EN5 {
@@ -289,7 +289,7 @@ fn only_the_abilities_of_the_current_mode_count_down() {
     advance_until(&mut battle, |b| casting(b).is_some());
     let id = casting(&battle).unwrap();
     battle.on_tick(|_, _| {});
-    let left = |b: &BattleController| b.unit(id).abilities[0].cooldown;
+    let left = |b: &BattleController| b.unit(id).abilities[0].cooldown.remaining;
 
     let mut idle = battle.clone();
     assert!(idle.switch_mode(id, 1).unwrap());
@@ -312,7 +312,7 @@ fn only_the_abilities_of_the_current_mode_count_down() {
         ability.cast.map(|c| (c.frame, c.first)),
         Some((frame, false))
     );
-    let period = ability.playback.period;
+    let period = ability.cooldown.period;
     battle.on_tick(|_, _| {});
     assert_eq!(left(&battle), period - FIXED_DELTA_TIME_FP);
 }
@@ -500,7 +500,8 @@ fn an_enemy_does_not_turn_in_the_last_quarter_tile_before_its_target() {
         advance_until(&mut battle, |b| b.fixed_frame_cnt() == from);
         let id = find(&battle, SLIME).unwrap();
         assert!((battle.enemy(id).map_position().0 - x).abs() < 1e-4 && battle.unit(id).left);
-        battle.unit_mut(id).face((1., 0.), false);
+        let (unit, mut tweens) = battle.unit_and_tweens(id);
+        unit.face((1., 0.), false, &mut tweens);
         advance_until(&mut battle, |b| b.unit(id).left);
         battle.enemy(id).map_position().0
     };
@@ -515,9 +516,9 @@ fn an_operator_turns_left_or_right_as_the_direction_to_its_target_says() {
     advance_until(&mut battle, |b| b.operators().next().is_some());
     let (id, _) = battle.operators().next().unwrap();
     let mut left_after = |to| {
-        let c = battle.character_mut(id);
+        let (c, mut tweens) = battle.character_and_tweens(id);
         c.unit.left = false;
-        c.face(to, false);
+        c.face(to, false, &mut tweens);
         c.unit.left
     };
     // More sideways than not, it turns however near the target is (MapUtil.ParseDirection 2BFEB54).

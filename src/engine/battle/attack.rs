@@ -1,12 +1,12 @@
 use super::action::{Attempt, HpChange, Operand};
-use super::{BattleController, Reason};
+use super::{BattleController, HALF_FIXED_DELTA_TIME_FP, Reason};
 use crate::engine::{
     EnemyState, Flag, Fp, InstanceId, ObjectPtr, Routine, Step, wait_for_fixed_seconds_fp,
     wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
     Ability, AbilityGroup, AbilityId, Attack, Base, BuffEvent, Cancel, Cast, Character, Content,
-    DamageType, Grouping, Hit, HitBuff, Passive, Playback, Playing, Selector, TriggerId, Unit,
+    DamageType, Grouping, Hit, HitBuff, Passive, Playing, Selector, TriggerId, Unit,
 };
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -30,23 +30,13 @@ pub(super) enum Aim {
     AtEvent(Selector, Option<ObjectPtr>),
 }
 
-fn due(in_frames: &mut u8) -> bool {
-    if *in_frames == 0 {
-        *in_frames = 2;
-        true
-    } else {
-        *in_frames -= 1;
-        false
-    }
-}
 impl BattleController {
-    pub(in crate::engine) fn tick_character(&mut self, id: InstanceId) {
+    pub(in crate::engine) fn tick_character(&mut self, id: InstanceId, dt: Fp) {
         if self.unit(id).hp == Fp::from(0) {
             return;
         }
-        let dt = self.delta_play_time_fp();
-        let c = self.character_mut(id);
-        let change = c.tick(dt);
+        let (c, mut tweens) = self.character_and_tweens(id);
+        let change = c.tick(dt, &mut tweens);
         if let Some(change) = change {
             // The exit of ATTACK interrupts the cast (2B73D54–5C), before the state changes.
             if change.1 == Character::STUN || change.0 == Character::ATTACK {
@@ -64,7 +54,7 @@ impl BattleController {
         } else if c.acts() {
             self.act(id, false);
         }
-        self.tick_entity(id);
+        self.tick_entity(id, dt);
         // 2B68C7C.
         if !self.valid_target(id) {
             return;
@@ -74,21 +64,21 @@ impl BattleController {
         if self.unit(id).blocks_none() {
             self.release_all(id);
         }
-        if due(&mut self.character_mut(id).search_in) {
+        if self.character_mut(id).search.due() {
             self.search(id);
         }
         self.tick_skill(id);
     }
-    pub(in crate::engine) fn tick_enemy(&mut self, id: InstanceId) {
+    pub(in crate::engine) fn tick_enemy(&mut self, id: InstanceId, dt: Fp) {
         let uid = self.instance_uid(id);
         let e = self.enemy(id);
         let searches = e.state() == Some(EnemyState::Move) && e.blocker.is_none();
         let attack = searches.then(|| self.find_attack(id)).flatten();
         let attack = attack.filter(|(_, targets)| !targets.is_empty());
-        let (now, dt) = (self.fixed_play_time(), self.delta_play_time_fp());
-        let (stage, enemy) = self.stage_and_enemy(id);
+        let now = self.fixed_play_time();
+        let (stage, enemy, mut tweens) = self.stage_and_enemy(id);
         let beside = enemy.beside_highland(&stage.map);
-        let transition = enemy.tick_state(stage, (now, dt), attack.is_some());
+        let transition = enemy.tick_state(stage, (now, dt), attack.is_some(), &mut tweens);
         if let Some(change) = transition {
             // OnBeforeExitUnbalancedState 276DBE0.
             if change.0 == EnemyState::Unbalance as i32 {
@@ -109,18 +99,18 @@ impl BattleController {
             let entered = transition.map(|(_, to)| to) == Some(EnemyState::Combat as i32);
             self.act(id, entered);
         }
-        self.tick_entity(id);
+        self.tick_entity(id, dt);
         // 2B8D5D8.
         if self.valid_target(id) {
             if self.enemy(id).block_free() {
                 self.release(id);
             }
-            let (stage, enemy) = self.stage_and_enemy(id);
+            let (stage, enemy, _) = self.stage_and_enemy(id);
             if enemy.tick_cursor(stage, dt) {
                 self.finish_me(id, Reason::ReachExit);
             }
         } else {
-            let (stage, enemy) = self.stage_and_enemy(id);
+            let (stage, enemy, _) = self.stage_and_enemy(id);
             enemy.tick_after_dead(stage, dt);
         }
         let enemy = self.enemy(id);
@@ -138,14 +128,14 @@ impl BattleController {
     /// What Entity.OnTick does after the state (27C3600-3738): the buffs count down and finish,
     /// then the HP and the SP of a unit that is still alive recover and its attached abilities and that
     /// of its skill count down, once each. The timer of any other one stands still.
-    fn tick_entity(&mut self, id: InstanceId) {
-        self.tick_buffs(id);
+    fn tick_entity(&mut self, id: InstanceId, dt: Fp) {
+        self.tick_buffs(id, dt);
         // 2759FF0.
         self.finish_buffs(id);
         if !self.valid_target(id) {
             return;
         }
-        let (frame, dt) = (self.fixed_frame_cnt(), self.delta_play_time_fp());
+        let frame = self.fixed_frame_cnt();
         let unit = self.unit_mut(id);
         let before = unit.hp;
         unit.recover(dt);
@@ -214,7 +204,8 @@ impl BattleController {
                 return;
             };
             let now = self.fixed_play_time();
-            let change = self.character_mut(id).engage(!targets.is_empty(), now);
+            let (c, mut tweens) = self.character_and_tweens(id);
+            let change = c.engage(!targets.is_empty(), now, &mut tweens);
             (ability, targets, change)
         };
         if let Some(change) = change {
@@ -248,7 +239,10 @@ impl BattleController {
         self.record(Event::Cast {
             uid: self.instance_uid(id),
             target: self.instance_uid(targets[0]),
-            cooldown: self.unit(id).abilities[ability.0].cooldown.raw_value(),
+            cooldown: self.unit(id).abilities[ability.0]
+                .cooldown
+                .remaining
+                .raw_value(),
         });
     }
     /// AbilityStandard.CastDirectly 268DC1C and those of the groups, 3068EEC and 3063D94: a cast of the
@@ -286,7 +280,8 @@ impl BattleController {
         }
         if let Attack::Mark { .. } = self.unit(id).abilities[ability.0].attack {
             // `_faceToDefault`, although it plays nothing (306B374-7C, 306B614-30).
-            self.character_mut(id).face_deployment();
+            let (c, mut tweens) = self.character_and_tweens(id);
+            c.face_deployment(&mut tweens);
         }
         let targets = targets.into_iter();
         let targets = targets.map(|target| ObjectPtr::new(self, target));
@@ -341,8 +336,7 @@ impl BattleController {
             Grouping::Parallel => &[],
         };
         for ability in renewed.iter().chain([&ability]) {
-            let a = &mut abilities[ability.0];
-            a.cooldown = a.playback.period;
+            abilities[ability.0].cooldown.restart();
         }
         true
     }
@@ -392,10 +386,8 @@ impl BattleController {
         by: Option<AbilityId>,
     ) {
         let a = &mut self.unit_mut(id).abilities[ability.0];
-        let Playback {
-            period, duration, ..
-        } = a.playback;
-        a.cooldown = period;
+        let duration = a.playback.duration;
+        a.cooldown.restart();
         // BuffAfterAffecting.OnEvent hears of the start of the cast (31189C4).
         a.pending = !a.after.is_empty();
         let instant = a.attack.instant();
@@ -464,7 +456,8 @@ impl BattleController {
         let front = motion.front;
         unit.playing = Some(Playing::start(motion));
         if front {
-            self.character_mut(id).show_front();
+            let (c, mut tweens) = self.character_and_tweens(id);
+            c.show_front(&mut tweens);
         }
     }
     /// What the event of a cast brings about. Returns false if the cast is lost for want of a target.
@@ -475,7 +468,8 @@ impl BattleController {
             let put = |passive: &Passive| self.new_buff(id, Some(id), passive.clone());
             let given = buffs.iter().map(put).collect();
             let a = &mut self.unit_mut(id).abilities[ability.0];
-            (a.given, a.cooldown) = (given, a.playback.period);
+            a.given = given;
+            a.cooldown.restart();
             return true;
         }
         let (targets, needed) = match aim {
@@ -575,7 +569,7 @@ impl BattleController {
         self.interrupt_cast(id, ability);
         let a = &mut self.unit_mut(id).abilities[ability.0];
         if let Attack::Buffs { .. } = a.attack {
-            a.cooldown = Fp::from(0);
+            a.cooldown.make_ready();
             for buff in std::mem::take(&mut a.given) {
                 self.end_buff(id, buff);
             }
@@ -604,7 +598,8 @@ impl BattleController {
         self.change_state(id, (Unit::FINISHED, state));
         let card = self.character(id).card;
         let born = self.running_game().run.squad[card].born;
-        self.character_mut(id).restart(born);
+        let (c, mut tweens) = self.character_and_tweens(id);
+        c.restart(born, &mut tweens);
         if state != Character::ATTACK {
             return;
         }
@@ -614,7 +609,8 @@ impl BattleController {
             Some((ability, targets)) => self.cast(id, ability, targets, true),
             None => {
                 let now = self.fixed_play_time();
-                if let Some(change) = self.character_mut(id).engage(false, now) {
+                let (c, mut tweens) = self.character_and_tweens(id);
+                if let Some(change) = c.engage(false, now, &mut tweens) {
                     self.change_state(id, change);
                 }
             }
@@ -639,9 +635,11 @@ impl BattleController {
         // The forced FaceTo of the last direction (2BC78BC).
         let to = self.unit(id).face_to;
         if self.is_enemy(id) {
-            self.unit_mut(id).face(to, true);
+            let (unit, mut tweens) = self.unit_and_tweens(id);
+            unit.face(to, true, &mut tweens);
         } else {
-            self.character_mut(id).face(to, true);
+            let (c, mut tweens) = self.character_and_tweens(id);
+            c.face(to, true, &mut tweens);
         }
     }
     /// CleanupForNextCast (268AEE8) stops this ability's sole routine and forgets the cast. By
@@ -661,17 +659,20 @@ impl BattleController {
     fn end_cast(&mut self, id: InstanceId, ability: AbilityId, reason: End) {
         // FinishIfNot 268B8A8.
         let Cast { duration, by, .. } = self.cleanup(id, ability);
-        let before = self.unit(id).abilities[ability.0].cooldown.raw_value();
+        let before = self.unit(id).abilities[ability.0]
+            .cooldown
+            .remaining
+            .raw_value();
         // OnAbilityFinish 2768A28, called by the first of the OnCastEnd overrides (2693114).
         self.finish_buffs(id);
-        let half_frame = Fp::from_raw(self.delta_play_time_fp().raw_value() / 2);
         let unit = self.unit_mut(id);
         let stunned = unit.stunned();
         let a = &mut unit.abilities[ability.0];
         // EasyToStartAbility 306E2D8: HALF_FRAME, IsInHalfFrame 99EA408, applies only to a cast as
         // long as the current period.
-        if duration.near(a.playback.period) && a.cooldown.below(half_frame) {
-            a.cooldown = Fp::from(0);
+        if duration.near(a.cooldown.period) && a.cooldown.remaining.below(HALF_FIXED_DELTA_TIME_FP)
+        {
+            a.cooldown.make_ready();
         }
         // A stunned unit does not play it (get_canUseAbility 27B12D8).
         if a.plays_end() && !stunned {
@@ -679,12 +680,12 @@ impl BattleController {
         }
         // UpdateCooldownWhenFinish 268AC50 comes after OnCastEnd (268B8D0-E4).
         if reason == End::Lost {
-            a.cooldown = Fp::from(0);
+            a.cooldown.make_ready();
         }
         // OnCastEnd of a group, 30694C0 and 30641EC: ResetCooldown(false) of each child.
         if let Attack::Group(group) = &a.attack {
             for child in group.children.clone().iter() {
-                self.unit_mut(id).abilities[child.0].cooldown = Fp::from(0);
+                self.unit_mut(id).abilities[child.0].cooldown.make_ready();
             }
         }
         if self.unit(id).strike == Some(ability) {
@@ -712,7 +713,10 @@ impl BattleController {
             uid: self.instance_uid(id),
             reason: reason as i32,
             before,
-            after: self.unit(id).abilities[ability.0].cooldown.raw_value(),
+            after: self.unit(id).abilities[ability.0]
+                .cooldown
+                .remaining
+                .raw_value(),
         });
     }
     /// A hit on `target`. `source` is `None` for a unit that is no object any more, and `atk` the

@@ -1,4 +1,4 @@
-use super::{BattleController, InstanceId, PlayerSide};
+use super::{BattleController, Fp, InstanceId, PlayerSide};
 
 /// Trace boundaries in BattleController.OnTick (RVA 0x26D921C).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +38,75 @@ impl Phase {
     ];
 }
 
+/// The steps of BattleController.OnTick (RVA 0x26D921C). Each comes in every frame, also one that has
+/// nothing to do, and each walks its table in its own way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameStep {
+    /// BattleTweenMgr.Tick (0x26D9468).
+    Tweens,
+    /// UpdateCost of each active player (0x26D94EC).
+    Cost,
+    /// _UpdateGameInfo adds up the time without enemies, which no rule reads.
+    GameInfo,
+    /// Deck.OnFixedUpdate of each active player (0x26D9560).
+    Decks,
+    /// ObjectManager.OnFixedUpdate (0x26D9588).
+    Objects,
+    /// UIController.OnFixedUpdate (0x26D95BC), which only the UI of some game modes has.
+    Ui,
+    /// Map.OnFixedUpdate: the tiles that asked for it, whose number it reads each time.
+    Map,
+    /// ActionExecutorManager.Tick: backwards, and what is over leaves the table at once.
+    ParallelScripts,
+    /// LevelScriptEventManager.OnTick, which walks like the step before it.
+    MainScripts,
+    /// ClientAntiCheatChecker.OnFixedUpdate (0x26D9610) has no part in the battle.
+    AntiCheat,
+    /// _UpdatePlayerOrReplayInput (0x26D9618).
+    Operations,
+    /// _UpdateDelayToRecycleBuffContainer (0x26D9620): only what is due in this very frame.
+    RemovedBuffs,
+    /// Physics2D.Simulate and OnAfterPhysicSimulate (0x26D9628–0x26D9724).
+    Physics,
+    /// DialogController.OnTick (0x26D973C).
+    Dialog,
+    /// CoroutineSimulator.SimulateTick (0x26D9750–0x26D9764).
+    Coroutines,
+    /// GlobalBuff.OnTick (0x26D97B4) of each, whose number it reads each time.
+    GlobalBuffs,
+    /// GlobalEnvSystemController.Tick (0x26D97D8) of a copy of its list.
+    Environment,
+    /// ObjectManager.OnLateFixedUpdate (0x26D97F0).
+    LateObjects,
+    /// SpineAnimatorBatchUpdater.FlushPose (0x26D9810), which the default game mode does not enable.
+    Poses,
+}
+
+impl FrameStep {
+    /// Each step in its order, with the phase that begins with it.
+    const ALL: [(Self, Option<Phase>); 19] = [
+        (Self::Tweens, Some(Phase::Clock)),
+        (Self::Cost, Some(Phase::ActivePlayers)),
+        (Self::GameInfo, None),
+        (Self::Decks, None),
+        (Self::Objects, Some(Phase::ObjectFixedUpdate)),
+        (Self::Ui, Some(Phase::BattleSystems)),
+        (Self::Map, None),
+        (Self::ParallelScripts, None),
+        (Self::MainScripts, None),
+        (Self::AntiCheat, None),
+        (Self::Operations, Some(Phase::PlayerOrReplayInput)),
+        (Self::RemovedBuffs, None),
+        (Self::Physics, Some(Phase::PhysicsAndDialog)),
+        (Self::Dialog, None),
+        (Self::Coroutines, Some(Phase::CoroutineSimulateTick)),
+        (Self::GlobalBuffs, Some(Phase::GlobalBuffAndEnv)),
+        (Self::Environment, None),
+        (Self::LateObjects, Some(Phase::ObjectLateFixedUpdate)),
+        (Self::Poses, None),
+    ];
+}
+
 /// BattleController.OnTick (RVA 0x26D921C) phase boundaries and object calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TickEvent {
@@ -56,46 +125,67 @@ impl BattleController {
             "on_tick called after the game finished at frame {}",
             self.fixed_frame_cnt()
         );
-        let mut callback = |battle: &mut Self, event| {
-            if let TickEvent::Phase(phase) = event {
-                battle.phase = Some(phase);
-                if phase == Phase::Clock {
-                    battle.advance_clock();
-                }
+        let dt = self.advance_clock();
+        for (step, phase) in FrameStep::ALL {
+            if let Some(phase) = phase {
+                self.phase = Some(phase);
+                callback(self, TickEvent::Phase(phase));
             }
-            callback(battle, event);
-        };
-        callback(self, TickEvent::Phase(Phase::Clock));
-        self.tick_tweens();
-        callback(self, TickEvent::Phase(Phase::ActivePlayers));
-        // Only for m_sortedActivePlayers (0x26D946C, 0x26D950C). The one deck is that of Default.
-        if self.game().is_some() && !self.inactive_players.contains(&PlayerSide::Default) {
-            self.update_player();
+            self.run_step(step, dt, &mut callback);
         }
-        callback(self, TickEvent::Phase(Phase::ObjectFixedUpdate));
-        self.dispatch_objects(|battle, id| {
-            battle.tick_payload(id);
-            callback(battle, TickEvent::Tick(id));
-        });
-        callback(self, TickEvent::Phase(Phase::BattleSystems));
-        callback(self, TickEvent::Phase(Phase::PlayerOrReplayInput));
-        if self.game().is_some() {
-            self.replay_operations();
-        }
-        callback(self, TickEvent::Phase(Phase::PhysicsAndDialog));
-        let dt = self.delta_play_time();
-        if let Some((stage, objects)) = self.stage_and_objects() {
-            objects.simulate_physics(&stage.map, dt);
-            self.enter_auras();
-        }
-        callback(self, TickEvent::Phase(Phase::CoroutineSimulateTick));
-        self.simulate_tick();
-        callback(self, TickEvent::Phase(Phase::GlobalBuffAndEnv));
-        callback(self, TickEvent::Phase(Phase::ObjectLateFixedUpdate));
-        self.dispatch_objects(|battle, id| {
-            battle.late_tick(id);
-            callback(battle, TickEvent::LateTick(id));
-        });
         self.phase = None;
     }
+
+    /// `dt` is the step that the frame took at its head. An object may scale its own copy of it.
+    fn run_step(
+        &mut self,
+        step: FrameStep,
+        dt: Fp,
+        callback: &mut impl FnMut(&mut Self, TickEvent),
+    ) {
+        match step {
+            FrameStep::Tweens => self.tick_tweens(dt),
+            FrameStep::Cost if self.plays() => self.update_cost(dt),
+            FrameStep::Decks if self.plays() => self.update_deck(dt),
+            FrameStep::Objects => self.dispatch_objects(|battle, id| {
+                battle.tick_payload(id, dt);
+                callback(battle, TickEvent::Tick(id));
+            }),
+            FrameStep::Operations if self.game().is_some() => self.replay_operations(),
+            FrameStep::Physics => self.simulate_physics(dt.as_float()),
+            FrameStep::Coroutines => self.simulate_tick(),
+            FrameStep::LateObjects => self.dispatch_objects(|battle, id| {
+                battle.late_tick(id, dt.as_float());
+                callback(battle, TickEvent::LateTick(id));
+            }),
+            // Without a game nobody plays.
+            FrameStep::Cost | FrameStep::Decks | FrameStep::Operations => {}
+            // Loading refuses all that would be in the tables of these.
+            FrameStep::GameInfo
+            | FrameStep::Ui
+            | FrameStep::Map
+            | FrameStep::ParallelScripts
+            | FrameStep::MainScripts
+            | FrameStep::AntiCheat
+            | FrameStep::RemovedBuffs
+            | FrameStep::Dialog
+            | FrameStep::GlobalBuffs
+            | FrameStep::Environment
+            | FrameStep::Poses => {}
+        }
+    }
+
+    /// Whether m_sortedActivePlayers (0x26D946C, 0x26D950C) has anyone: the one player is Default.
+    fn plays(&self) -> bool {
+        self.game().is_some() && !self.inactive_players.contains(&PlayerSide::Default)
+    }
+}
+
+#[test]
+fn each_of_the_nineteen_steps_has_its_place_and_each_phase_begins_with_one() {
+    for (index, (step, _)) in FrameStep::ALL.into_iter().enumerate() {
+        assert_eq!(step as usize, index);
+    }
+    let phases = FrameStep::ALL.into_iter().filter_map(|(_, phase)| phase);
+    assert_eq!(phases.collect::<Vec<_>>(), Phase::ALL);
 }

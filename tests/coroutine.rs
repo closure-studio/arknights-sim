@@ -576,6 +576,7 @@ fn wait_counts_preserve_quotient_precision_and_even_ties() {
         check_wait(wait_for_fixed_seconds(f), nf);
         check_wait(wait_for_fixed_seconds_fp(p), np);
         check_wait(wait_while_for_fixed_seconds(|_| true, f), nf);
+        check_wait(wait_for_conditional_fixed_seconds(f, |_| true), nf);
         check_wait(wait_while_for_fixed_seconds_fp(|_| true, p), np);
     }
     for (raw, n) in [
@@ -726,6 +727,32 @@ fn timed_predicates_poll_through_last_turn_but_not_at_start() {
             expected.push((end, P7, "done"));
             log.check(&expected);
         }
+    }
+}
+
+/// The same condition, which fails every other time, ends a wait of three resumes at once and only
+/// holds up the one that adds them up (26F9FE0-26FA064).
+#[test]
+fn a_conditional_wait_adds_up_the_resumes_at_which_it_holds() {
+    let alternating = || {
+        let mut holds = false;
+        move |_: &mut BattleController| {
+            holds = !holds;
+            holds
+        }
+    };
+    let waits = [
+        (wait_while_for_fixed_seconds(alternating(), 0.1), 2),
+        (wait_for_conditional_fixed_seconds(0.1, alternating()), 5),
+        // Never less than once.
+        (wait_for_conditional_fixed_seconds(0., alternating()), 1),
+    ];
+    for (wait, end) in waits {
+        let mut b = BattleController::new(0);
+        let log = Log::default();
+        b.start_battle_coroutine(None, log.parent(wait, "done"));
+        log.through(&mut b, 8);
+        log.check(&[(end, P7, "done")]);
     }
 }
 

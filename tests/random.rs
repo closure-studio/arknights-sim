@@ -1,4 +1,4 @@
-use arknights_sim::engine::{Fp, LegacyRandom};
+use arknights_sim::engine::{Fp, LegacyRandom, PrdCounter, PrdKey};
 
 const FIRST: i32 = 1_976_681_210;
 const SECOND: i32 = 551_155_468;
@@ -143,4 +143,102 @@ fn clone_preserves_the_partially_consumed_stream_across_mixed_draws() {
     for round in 1..=10 {
         assert_eq!(mixed(&mut rng), mixed(&mut copy), "round {round}");
     }
+}
+
+/// How many numbers `call` takes from the stream.
+fn draws<R>(call: impl FnOnce(&mut LegacyRandom) -> R) -> (R, usize) {
+    let mut rng = LegacyRandom::new(0);
+    let mut plain = LegacyRandom::new(0);
+    let result = call(&mut rng);
+    let next = rng.next();
+    let taken = (0..32).position(|_| plain.next() == next);
+    (result, taken.expect("no call here takes 32 draws"))
+}
+
+/// Dice 3B38E30. The first value of seed 0 is 0.9204..., `FIRST` of 2^31 - 1.
+#[test]
+fn a_dice_draws_for_every_chance_above_the_tolerance() {
+    let (value, _) = draws(|rng| rng.value());
+    for (chance, hit, taken) in [
+        (-1., false, 0),
+        (0., false, 0),
+        (1e-5, false, 0),
+        (2e-5, false, 1),
+        (value - 2e-5, false, 1),
+        (value - 0.5e-5, true, 1),
+        (1., true, 1),
+        (2., true, 1),
+    ] {
+        let (dice, count) = draws(|rng| rng.dice(chance));
+        assert_eq!((dice.hit, count), (hit, taken), "{chance}");
+        assert_eq!(dice.drawn, (taken == 1).then_some(value), "{chance}");
+    }
+}
+
+/// DicePRD 3B38FA8.
+#[test]
+fn a_pseudo_random_dice_counts_the_failures_in_a_row_of_each_key() {
+    let key = |p1| PrdKey {
+        category: 1,
+        p1,
+        p2: 0,
+    };
+    let mut counter = PrdCounter::default();
+    let mut rng = LegacyRandom::new(0);
+    let mut roll = |p1, base, most| {
+        let dice = rng.dice_prd(&mut counter, key(p1), base, most);
+        (dice.hit, dice.drawn.is_some())
+    };
+    // Without any chance the third try hits all the same, and draws nothing. Then it starts again.
+    for _ in 0..2 {
+        assert_eq!(
+            [(); 3].map(|()| roll(1, 0., 3)),
+            [(false, false), (false, false), (true, false)]
+        );
+    }
+    // The draws are 0.920, 0.257 and 0.999: a chance of 0.13 fails, and hits at twice that. The other
+    // key and the lost count do not add to it.
+    assert_eq!(roll(2, 0.13, -1), (false, true));
+    assert_eq!(roll(2, 0.13, -1), (true, true));
+    assert_eq!(roll(2, 0.13, -1), (false, true));
+}
+
+/// The table of draws: 3B38B38, 68E4C20, 68E6788, 68E4118, 68E4528.
+#[test]
+fn every_way_to_choose_takes_its_own_number_of_draws() {
+    let (first, second) = (0.920_463_9, 0.256_651_5);
+    let ((x, y), count) = draws(|rng| rng.vector2((1., 2.)));
+    assert_eq!(count, 2);
+    assert!((x - (2. * first - 1.)).abs() < 1e-5 && (y - (4. * second - 2.)).abs() < 1e-5);
+    assert_eq!(draws(|rng| rng.vector2((0., 0.))), ((0., 0.), 2));
+
+    assert_eq!(draws(|rng| rng.uniform::<u8>(&[]).copied()), (None, 0));
+    assert_eq!(draws(|rng| rng.uniform(&[7]).copied()), (Some(7), 0));
+    assert_eq!(draws(|rng| rng.uniform(&[7, 8]).copied()), (Some(8), 1));
+
+    let weighted = |weights: &[f32]| draws(|rng| rng.uniform_with_weight(weights));
+    assert_eq!(weighted(&[]), (None, 0));
+    assert_eq!(weighted(&[3.]), (Some(0), 1));
+    // 0.92 of the whole weight.
+    assert_eq!(weighted(&[93., 7.]), (Some(0), 1));
+    assert_eq!(weighted(&[92., 8.]), (Some(1), 1));
+
+    for (count, taken) in [(0, 0), (1, 1), (2, 2), (3, 2), (9, 2)] {
+        let mut items = [0, 1, 2];
+        assert_eq!(
+            draws(|rng| rng.shuffle(&mut items, count)).1,
+            taken,
+            "{count}"
+        );
+        items.sort_unstable();
+        assert_eq!(items, [0, 1, 2]);
+    }
+    let mut items = ['a', 'b', 'c'];
+    LegacyRandom::new(0).shuffle(&mut items, 2);
+    assert_eq!(items, ['c', 'b', 'a']);
+
+    // 0.92, 0.51 and 1.00; equal ones stay as they are.
+    let sorted = |weights: &[f32]| draws(|rng| rng.sort_by_weight(weights));
+    assert_eq!(sorted(&[1., 2., 1.]), (vec![2, 0, 1], 3));
+    assert_eq!(sorted(&[0., 0., 0.]), (vec![0, 1, 2], 3));
 }

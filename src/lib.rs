@@ -5,5 +5,6 @@ mod entity;
 mod math;
 mod parts;
 mod read;
+mod sort;
 pub mod stage;
 pub mod trace;

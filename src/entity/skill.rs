@@ -1,6 +1,6 @@
 use super::ability::{AbilityId, Replacement, Selector};
 use super::{Panel, Unit};
-use crate::engine::{Fp, Timer};
+use crate::engine::{Fp, PrecisePeriodicTimer};
 use crate::stage::{SpConfig, SpSource};
 
 /// The skill of an operator. Each deployment starts with a copy of the one that loading makes.
@@ -9,7 +9,7 @@ pub(crate) struct Skill {
     pub config: SpConfig,
     pub sp: Fp,
     /// SpController +40: one SP for each expiry, whatever the rate (27C67AC).
-    recovery: Timer,
+    recovery: PrecisePeriodicTimer,
     /// Whether the skill holds the flag SP_RECOVER_STOPPED (BasicSkill +C8), which every gain asks
     /// for (27C6484, 27C684C). Only [`Self::stop`] and [`Self::update_recovery`]
     /// change it.
@@ -43,7 +43,7 @@ impl Skill {
     pub fn new(config: SpConfig, cast: Casting, panel: &Panel) -> Self {
         Self {
             sp: Fp::from(config.initial),
-            recovery: Timer::new(panel.sp_period()),
+            recovery: PrecisePeriodicTimer::new(panel.sp_period()),
             stopped: false,
             config,
             cast,

@@ -130,9 +130,10 @@ fn a_group_starts_with_the_children_that_are_ready() {
     ] {
         let mut b = b.clone();
         run_to(&mut b, 49);
-        b.character_mut(id).face((0., -1.), false);
+        let (c, mut tweens) = b.character_and_tweens(id);
+        c.face((0., -1.), false, &mut tweens);
         for ability in late {
-            b.unit_mut(id).abilities[ability.0].cooldown = Fp::from_raw(6 * STEP - 1);
+            b.unit_mut(id).abilities[ability.0].cooldown.remaining = Fp::from_raw(6 * STEP - 1);
         }
         run_to(&mut b, frame - 1);
         assert_eq!((sp(&b, id), rows(&b, uid, 50)), (COST, vec![]));

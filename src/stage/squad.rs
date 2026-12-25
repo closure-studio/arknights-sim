@@ -19,6 +19,7 @@ use crate::read::Rule::{
     self, Abilities, Attributes as Attribute, Cards, Data, Levels, Nodes, Skills,
 };
 use crate::read::{Field, LoadError, Log, Reported, Result, every};
+use crate::sort::legacy_sort;
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
@@ -118,7 +119,7 @@ pub(crate) enum Command {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Request {
-    pub stamp: Fp,
+    pub stamp: f32,
     pub index: usize,
     pub command: Command,
 }
@@ -625,17 +626,13 @@ impl Run {
         let squad = squad(log, data, prefabs, &input.squad, &file);
         let level = stage.as_ref().map_err(|&e| e);
         let enemies = level.and_then(|s| enemies(log, s, prefabs, !input.squad.is_empty()));
-        let mut previous = Fp::from(0);
         let operations = input.operations.iter().map(|op| {
             let refuse = |field, rule| log.refuse(&file, field, Data(rule));
             let index = input.squad.iter().position(|m| m.card == op.card);
             let index = index.ok_or_else(|| refuse("operation.card", "require a squad card"));
-            let seconds = f32::from_bits(op.stamp);
-            let stamp = Fp::from_float(seconds);
-            if (0.0..2147483648.).contains(&seconds) && stamp > previous {
-                previous = stamp;
-            } else {
-                let rule = "require strictly increasing positive FP-representable f32 times";
+            let stamp = f32::from_bits(op.stamp);
+            if !(0.0..2147483648.).contains(&stamp) {
+                let rule = "require nonnegative FP-representable f32 times";
                 refuse("operation.stamp", rule);
             }
             let operator = index.and_then(|index| {
@@ -661,6 +658,12 @@ impl Run {
             false => 0.,
         };
         let (squad, grants) = squad?;
+        let mut operations = operations.into_iter().collect::<Result<Vec<_>>>()?;
+        // ReplayController..ctor 270B604, by the time alone (27D723C).
+        legacy_sort(&mut operations, |a, b| {
+            let order = a.stamp.partial_cmp(&b.stamp);
+            order.expect("a request has a finite time")
+        });
         Ok(Self {
             highland,
             stage: stage?,
@@ -671,7 +674,7 @@ impl Run {
             enemies: enemies?,
             squad: squad.into_iter().collect::<Result<_>>()?,
             grants,
-            operations: operations.into_iter().collect::<Result<_>>()?,
+            operations,
         })
     }
 

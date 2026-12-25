@@ -272,7 +272,10 @@ impl BattleController {
                     self.record(Event::Cast {
                         uid,
                         target: uid,
-                        cooldown: self.unit(owner).abilities[ability.0].cooldown.raw_value(),
+                        cooldown: self.unit(owner).abilities[ability.0]
+                            .cooldown
+                            .remaining
+                            .raw_value(),
                     });
                 }
                 true

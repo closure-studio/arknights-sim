@@ -909,7 +909,7 @@ fn a_replaced_attack_that_is_cut_is_lost_and_the_next_one_is_plain() {
     assert_eq!(rows(&cut, steward, 1505), expected);
     assert!(cut.unit(id).replacement.is_none());
     assert_eq!(
-        cut.unit(id).abilities[own].cooldown.raw_value(),
+        cut.unit(id).abilities[own].cooldown.remaining.raw_value(),
         left - 143_165_440
     );
     assert_eq!(sp(&cut, id), 0);
@@ -978,7 +978,7 @@ fn a_target_that_dies_before_the_launch_gives_the_sp_back() {
     assert_eq!(launches(&b, 607, 1504), []);
 
     // Without another target it keeps them for the next attack.
-    alone.unit_mut(id).triggers[0].next_search = 1550;
+    alone.unit_mut(id).triggers[0].ticker.next = 1550;
     run_to(&mut alone, 1519);
     assert_eq!(sp(&alone, id), 5 << 32);
     assert!(alone.unit(id).replacement.is_none());
@@ -1138,7 +1138,7 @@ fn an_attack_that_starts_asks_the_trigger_of_the_skill_at_once() {
     let mut b = replaced(2212);
     let id = unit(&b, hung);
     let trigger = b.unit(id).triggers.len() - 1;
-    assert_eq!(b.unit(id).triggers[trigger].next_search, 2215);
+    assert_eq!(b.unit(id).triggers[trigger].ticker.next, 2215);
     fill(&mut b, id);
     let mut well = b.clone();
     run_to(&mut b, 2213);
@@ -1149,9 +1149,11 @@ fn an_attack_that_starts_asks_the_trigger_of_the_skill_at_once() {
     ];
     let seen = rows(&b, hung, 2213);
     assert_eq!(seen, expected);
-    assert_eq!(b.unit(id).triggers[trigger].next_search, 2216);
+    // The forced search leaves the deadline alone: Next does nothing while the ticker is not ready
+    // (29CD694-29CD6CC).
+    assert_eq!(b.unit(id).triggers[trigger].ticker.next, 2215);
 
-    // Without a wounded ally the attack goes on, and the search counts.
+    // Without a wounded ally the attack goes on.
     let allies: Vec<_> = well.operators().map(|(id, _)| id).collect();
     for &ally in &allies {
         well.unit_mut(ally).hp = well.unit(ally).max_hp();
@@ -1160,7 +1162,7 @@ fn an_attack_that_starts_asks_the_trigger_of_the_skill_at_once() {
     assert_eq!(sp(&well, id), 6 << 32);
     let expected = [format!("2213 3 cast {hung} 651 5153960960")];
     assert_eq!(rows(&well, hung, 2213), expected);
-    assert_eq!(well.unit(id).triggers[trigger].next_search, 2216);
+    assert_eq!(well.unit(id).triggers[trigger].ticker.next, 2215);
 }
 
 /// Registered at F2236 (#985605), while his melee lasts to F2243 (#986386).
@@ -1197,10 +1199,10 @@ fn the_cooldown_of_a_replaced_attack_follows_the_attack_speed() {
     let mut b = replaced(1504);
     let id = unit(&b, 607);
     let skill = b.unit(id).abilities.len() - 1;
-    let before = b.unit(id).abilities[skill].cooldown.raw_value();
+    let before = b.unit(id).abilities[skill].cooldown.remaining.raw_value();
     let faster = buff("faster", &[(Attribute::AttackSpeed, Op::Addition, 100.)]);
     b.add_buff(id, None, faster).unwrap();
-    let after = b.unit(id).abilities[skill].cooldown.raw_value();
+    let after = b.unit(id).abilities[skill].cooldown.remaining.raw_value();
     assert!((after - before / 2).abs() <= 2, "{before} {after}");
     // The cast keeps its 26 frames (F1503 to F1529) and now lasts longer than the cooldown.
     run_to(&mut b, 1528);

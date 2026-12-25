@@ -763,7 +763,7 @@ fn a_flag_that_takes_over_finishes_the_buff_before_it() {
         };
         b.start_buff(croissant, None, first, Lists::default());
         b.start_buff(croissant, None, next, Lists::default());
-        b.tick_buffs(croissant);
+        b.tick_buffs(croissant, FIXED_DELTA_TIME_FP);
         assert_eq!(b.unit(croissant).buffs.keyed("stun").len(), 1);
         assert_eq!(b.unit(croissant).buffs.sweep().is_empty(), flagged);
         assert!(b.remove_buff_by_key(croissant, "stun"));
@@ -804,9 +804,12 @@ fn a_death_within_the_walk_over_the_buffs_ends_none_that_came_in_it() {
     };
     assert_eq!(ends(b.clone(), &by_key), 1);
     for _ in 0..30 {
-        b.tick_buffs(croissant);
+        b.tick_buffs(croissant, FIXED_DELTA_TIME_FP);
     }
-    assert_eq!(ends(b, &|b| b.tick_buffs(croissant)), 0);
+    assert_eq!(
+        ends(b, &|b| b.tick_buffs(croissant, FIXED_DELTA_TIME_FP)),
+        0
+    );
 }
 
 /// The buffs of the talents of a mode come by NewBuff too.

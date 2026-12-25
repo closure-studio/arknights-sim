@@ -1,8 +1,6 @@
-use super::Muzzle;
-use super::{BattleSide, Panel};
-use crate::engine::{CoroutineId, FIXED_DELTA_TIME_FP, Fp};
+use super::{BattleSide, Muzzle, Panel, Passive};
+use crate::engine::{CoroutineId, FIXED_DELTA_TIME_FP, Fp, FrameTicker, PeriodicTimer};
 use crate::math::round_int;
-use crate::stage::Passive;
 use std::sync::Arc;
 
 /// What a hit does to the HP of its target, as BattleFormula tells them apart (27350F4-2C).
@@ -159,7 +157,6 @@ pub(crate) struct Motion {
 }
 #[derive(Clone)]
 pub(crate) struct Playback {
-    pub period: Fp,
     pub duration: Fp,
     /// Played by a cast made on entering ATTACK or COMBAT (`firstAttack`), and by any other.
     /// `None` leaves the running clip alone.
@@ -245,7 +242,7 @@ impl Attack {
         else {
             return false;
         };
-        let playback = self.playback(panel);
+        let (_, playback) = self.playback(panel);
         let dt = FIXED_DELTA_TIME_FP.as_float();
         [first, next]
             .into_iter()
@@ -256,18 +253,18 @@ impl Attack {
                 elapsed <= motion.event
             })
     }
-    // Unit attackTime 2735DA4–5E1C.
-    fn playback(&self, panel: Panel) -> Playback {
+    /// The period of the cooldown, and what a cast plays. Unit attackTime 2735DA4–5E1C.
+    fn playback(&self, panel: Panel) -> (Fp, Playback) {
         let rate = Fp::from_raw(panel.0[Panel::ATTACK_SPEED]).clamp(Fp::from(10), Fp::from(600))
             / Fp::from(100);
         let period = Fp::from_raw(panel.0[Panel::BASE_ATTACK_TIME]) / rate;
         match self {
             // The empty key plays nothing (306B2E4, 306B3C0) and leaves the period (306C37C).
-            Self::NoClip | Self::Instant(_) => Playback {
-                period,
-                duration: period,
-                motions: None,
-            },
+            Self::NoClip | Self::Instant(_) => {
+                let duration = period;
+                let motions = None;
+                (period, Playback { duration, motions })
+            }
             // AbstractAnimatedAbility 306C30C–5D8. OnCastStart plays 1/scale (306B3D8–3F0), not
             // the clamped speed that behaviours read.
             &Self::Own {
@@ -283,11 +280,9 @@ impl Attack {
                 };
                 let scale = capped((period.as_float() / clip.duration).max(0.1), cap);
                 let motion = clip.at(1. / scale);
-                Playback {
-                    period,
-                    duration: Fp::from_float(clip.duration * scale),
-                    motions: Some([motion.clone(), motion]),
-                }
+                let duration = Fp::from_float(clip.duration * scale);
+                let motions = Some([motion.clone(), motion]);
+                (period, Playback { duration, motions })
             }
             // No clip answers to the empty key, so 306C37C leaves m_attackTime at the period; the
             // behaviour scales its own clip without the 0.1 floor (31126A8–3112738). It plays the
@@ -299,32 +294,23 @@ impl Attack {
                     let scale = capped(period.as_float() / clip.duration, *cap);
                     clip.at((1. / scale).clamp(0.01, 100.))
                 };
-                Playback {
-                    period,
-                    duration: period,
-                    motions: Some([play(first), play(next)]),
-                }
+                let duration = period;
+                let motions = Some([play(first), play(next)]);
+                (period, Playback { duration, motions })
             }
             Self::Buffs { buffs, lasts } => {
                 let period = lasting(buffs);
-                Playback {
-                    period,
-                    duration: if *lasts { period } else { Fp::from(0) },
-                    motions: None,
-                }
+                let duration = if *lasts { period } else { Fp::from(0) };
+                let motions = None;
+                (period, Playback { duration, motions })
             }
-            Self::Mark { .. } => Playback {
-                // SPECIFIED with a `_cooldown` of 0 (100-p57-t #87726).
-                period: Fp::from(0),
-                duration: Fp::from(0),
-                motions: None,
-            },
-            // Its period comes from its children ([`super::Unit::time_groups`]).
-            Self::Group(_) => Playback {
-                period: Fp::from(0),
-                duration: Fp::from(0),
-                motions: None,
-            },
+            // A mark is SPECIFIED with a `_cooldown` of 0 (100-p57-t #87726). The period of a group
+            // comes from its children ([`super::Unit::time_groups`]).
+            Self::Mark { .. } | Self::Group(_) => {
+                let duration = Fp::from(0);
+                let motions = None;
+                (Fp::from(0), Playback { duration, motions })
+            }
         }
     }
 }
@@ -334,7 +320,7 @@ impl Attack {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct AbilityId(pub usize);
 
-/// What a native ability object owns: PeriodicTimer +70 and its running cast.
+/// What a native ability object owns.
 #[derive(Clone)]
 pub(crate) struct Ability {
     pub attack: Attack,
@@ -344,7 +330,8 @@ pub(crate) struct Ability {
     pub end_anim: bool,
     pub escape: Fp,
     pub at_event: bool,
-    pub cooldown: Fp,
+    /// +70. Its period is that of `attack` at the same attack time.
+    pub cooldown: PeriodicTimer,
     pub cast: Option<Cast>,
     /// Whether its `_OnReceiveEvent` waits in the unit's `onceEventsMap`. A cast registers it
     /// (306ED34) and the event or the end of the wait removes it (306ECD8), but nothing that stops
@@ -399,14 +386,15 @@ impl Playing {
 }
 impl Ability {
     pub fn new(data: AbilityData, panel: Panel) -> Self {
+        let (period, playback) = data.attack.playback(panel);
         Self {
-            playback: data.attack.playback(panel),
+            playback,
             attack: data.attack,
             interrupt_on_detach: data.interrupt_on_detach,
             end_anim: data.end_anim,
             escape: data.escape,
             at_event: data.at_event,
-            cooldown: Fp::from(0),
+            cooldown: PeriodicTimer::new(period),
             cast: None,
             listening: false,
             after: data.after,
@@ -418,16 +406,17 @@ impl Ability {
     /// ActiveBuffAbility is what is left of its effect (303B484).
     pub fn affects(&self) -> bool {
         let buffs = matches!(self.attack, Attack::Buffs { .. });
-        self.cast.is_some() || buffs && !self.cooldown.near(Fp::from(0))
+        self.cast.is_some() || buffs && !self.cooldown.ready()
     }
     /// DoAttach 306B1A8 resets the timer to zero with the current period (268AEE0), which
     /// ResetButKeepPastTime then keeps, and OnAttached 2687904 updates the playback.
     pub fn attach(&mut self, panel: Panel) {
-        self.playback = self.attack.playback(panel);
-        self.cooldown = Fp::from(0);
+        let (period, playback) = self.attack.playback(panel);
+        self.playback = playback;
+        self.cooldown = PeriodicTimer::new(period);
     }
-    /// AbstractAnimatedAbility.OnAttackTimeChanged 306ADD0, casting or not, with
-    /// PeriodicTimer.ResetButKeepProgress 3E6EDCC. Only `_timeMode` FROM_ATTACK_SPEED hears of it.
+    /// AbstractAnimatedAbility.OnAttackTimeChanged 306ADD0, casting or not. Only `_timeMode`
+    /// FROM_ATTACK_SPEED hears of it.
     pub fn retime(&mut self, panel: Panel) {
         if let Attack::Buffs { .. }
         | Attack::Mark { .. }
@@ -436,29 +425,20 @@ impl Ability {
         {
             return;
         }
-        let progress = self.progress();
-        self.playback = self.attack.playback(panel);
-        let period = self.playback.period;
-        self.cooldown = period - progress * period;
-    }
-    /// PeriodicTimer.get_progress 3E6E9F0.
-    fn progress(&self) -> Fp {
-        let (period, one) = (self.playback.period, Fp::from(1));
-        if period == Fp::from(0) {
-            return one;
-        }
-        (one - self.cooldown / period).clamp(Fp::from(0), one)
+        let (period, playback) = self.attack.playback(panel);
+        self.playback = playback;
+        self.cooldown.retime(period);
     }
     /// Whether a cast that ends now plays `_endAnimKey` (OnCastEnd 306B900-BA1C): not if the
     /// cooldown has run out and the cast lasts a period or more, so that the next one can follow.
     pub fn plays_end(&self) -> bool {
-        let p = &self.playback;
-        self.end_anim && (self.progress().below(Fp::from(1)) || p.duration.below(p.period))
+        let (duration, cooldown) = (self.playback.duration, &self.cooldown);
+        self.end_anim && (cooldown.progress().below(Fp::from(1)) || duration.below(cooldown.period))
     }
     /// Entity 27C36B0–3738 skips only the ability whose cast frame is the current one (268AD10).
     pub fn tick(&mut self, frame: u32, dt: Fp) {
         if self.cast.is_none_or(|cast| cast.frame != frame) {
-            self.cooldown = (self.cooldown - dt).max(Fp::from(0));
+            self.cooldown.update(dt);
         }
     }
 }
@@ -556,25 +536,16 @@ pub(crate) struct Selector {
 #[derive(Clone, Copy)]
 pub(crate) struct TriggerId(pub usize);
 
-/// An Attack slot's SelectorTrigger, which owns its search ticker (+48).
+/// An Attack slot's SelectorTrigger.
 #[derive(Clone)]
 pub(crate) struct Trigger {
     pub selector: Selector,
-    pub next_search: u32,
+    /// +48. A search asks it first, and so waits also after one that finds nothing (2B47134).
+    pub ticker: FrameTicker,
 }
 impl Trigger {
-    // SelectorTrigger uses an absolute deadline (29CD504, 29CD690), unlike block polls.
-    pub fn due(&mut self, frame: u32) -> bool {
-        let due = frame >= self.next_search;
-        if due {
-            self.search(frame);
-        }
-        due
-    }
-    /// A search, due or forced, starts the wait for the next (2B47134).
-    pub fn search(&mut self, frame: u32) {
-        self.next_search = frame.wrapping_add(3);
-    }
+    /// 2B46FC0.
+    pub const SEARCH_TARGET_TICK: u32 = 3;
 }
 
 /// The ability that a skill casts in place of an attack, with its own trigger, if it has one.

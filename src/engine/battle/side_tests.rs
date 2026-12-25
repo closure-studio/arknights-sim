@@ -25,7 +25,11 @@ pub(super) static DATA: LazyLock<(GameData, PrefabData)> = LazyLock::new(|| {
 });
 
 /// Admission rejects non-enemy units, so tests change the imported side of a loaded run.
-fn load(squad: &[(&str, GridPosition)], ops: &[(u32, u8, u32)], decoy: BattleSide) -> Run {
+pub(super) fn load(
+    squad: &[(&str, GridPosition)],
+    ops: &[(u32, u8, u32)],
+    decoy: BattleSide,
+) -> Run {
     let input = Input {
         squad: (1..)
             .zip(squad)

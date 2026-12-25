@@ -49,7 +49,7 @@ pub struct RouteNode {
 }
 
 use crate::engine::Fp;
-pub(crate) use crate::entity::Passive;
+use crate::entity::Passive;
 use crate::entity::{AbilityData, Attack};
 use std::sync::Arc;
 

@@ -137,9 +137,11 @@ impl BattleController {
         }
         let (dx, dy) = (a - x, b - y);
         if self.is_enemy(owner) {
-            self.unit_mut(owner).face((dx, dy), false);
+            let (unit, mut tweens) = self.unit_and_tweens(owner);
+            unit.face((dx, dy), false, &mut tweens);
         } else {
-            self.character_mut(owner).face((dx, dy), false);
+            let (character, mut tweens) = self.character_and_tweens(owner);
+            character.face((dx, dy), false, &mut tweens);
         }
     }
     /// `time` is how far the owner's animation has run.
@@ -181,9 +183,8 @@ impl BattleController {
             });
         }
     }
-    pub(super) fn fly(&mut self, id: InstanceId, mut p: Projectile) {
+    pub(super) fn fly(&mut self, id: InstanceId, mut p: Projectile, dt: Fp) {
         let uid = self.instance_uid(id);
-        let dt = self.delta_play_time_fp();
         p.time = p.time + dt;
         let time = p.time.raw_value();
         let target = p.target.lock(self);

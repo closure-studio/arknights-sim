@@ -1,5 +1,5 @@
-use super::{BattleController, Fp, Game, PlayerSide, Reason};
-use crate::engine::{InstanceId, Timer};
+use super::{BattleController, Fp, Game, HALF_FIXED_DELTA_TIME_FP, PlayerSide, Reason};
+use crate::engine::{InstanceId, PeriodicTicker, PrecisePeriodicTimer, UnitTweens};
 use crate::entity::{Action, BattleSide, Character};
 use crate::stage::{
     GridPosition, Member, Run,
@@ -35,19 +35,17 @@ struct Card {
 #[derive(Clone)]
 pub(super) struct Player {
     cost: i32,
-    timer: Timer,
+    timer: PrecisePeriodicTimer,
     cards: Vec<Card>,
     next: usize,
     retry: Vec<Request>,
-    /// BattleController.s_buildCountInOneFrame.
-    pub(super) built: i32,
 }
 
 impl Player {
     pub(super) fn new(run: &Run) -> Self {
         Self {
             cost: run.initial.clamp(0, run.cap),
-            timer: Timer::new(run.period),
+            timer: PrecisePeriodicTimer::new(run.period),
             cards: run
                 .squad
                 .iter()
@@ -59,7 +57,6 @@ impl Player {
                 .collect(),
             next: 0,
             retry: Vec::new(),
-            built: 0,
         }
     }
 }
@@ -156,16 +153,20 @@ impl BattleController {
         self.record(Event::CostMod { uid, delta });
     }
 
-    // BattleCostManager.UpdateCost 2734274; card waits use exact FP.
-    pub(in crate::engine) fn update_player(&mut self) {
-        let dt = self.delta_play_time_fp();
+    /// BattleCostManager.UpdateCost 2734274.
+    pub(in crate::engine) fn update_cost(&mut self, dt: Fp) {
         let g = self.running_game();
-        if g.player.cost < g.run.cap {
-            g.player.timer.update(dt);
-            while self.running_game().player.timer.next() {
-                self.add_cost(1);
-            }
+        if g.cost_lock != 0 || g.player.cost >= g.run.cap {
+            return;
         }
+        g.player.timer.update(dt);
+        while self.running_game().player.timer.next() {
+            self.add_cost(1);
+        }
+    }
+
+    /// Deck.OnFixedUpdate 2789354. The wait of a card compares without a tolerance.
+    pub(in crate::engine) fn update_deck(&mut self, dt: Fp) {
         for i in 0..self.running_game().player.cards.len() {
             let card = &mut self.running_game().player.cards[i];
             if let State::Respawning(t) = &mut card.state {
@@ -177,11 +178,11 @@ impl BattleController {
         }
     }
 
+    /// ReplayController.Tick 270B6FC, whose correction of the time is that of its constructor
+    /// (270B690-270B6DC).
     pub(in crate::engine) fn replay_operations(&mut self) {
-        let now = self.fixed_play_time() + Fp::from_raw(super::FIXED_DELTA_TIME_FP.raw_value() / 2);
+        let now = self.fixed_play_time() + HALF_FIXED_DELTA_TIME_FP;
         let player = &mut self.running_game().player;
-        // OnTick 26D938C.
-        player.built = 0;
         let mut pending = std::mem::take(&mut player.retry);
 
         loop {
@@ -189,8 +190,8 @@ impl BattleController {
             let Some(&req) = g.run.operations.get(g.player.next) else {
                 break;
             };
-            // ReplayController.Tick 270B948.
-            if req.stamp.above(now) {
+            // 270B948.
+            if Fp::from_float(req.stamp).above(now) {
                 break;
             }
             g.player.next += 1;
@@ -217,7 +218,10 @@ impl BattleController {
                 }
             }
         }
-        self.running_game().player.retry = pending;
+        let g = self.running_game();
+        if g.retry_failed_logs {
+            g.player.retry = pending;
+        }
     }
 
     fn execute(&mut self, req: Request) -> bool {
@@ -275,8 +279,8 @@ impl BattleController {
         panel.0[crate::engine::Panel::COST] = Fp::from(cost).raw_value();
         let again = card.finishes > 0;
         let height = if ground { 0. } else { run.highland };
-        g.player.built += 1;
-        let count = g.player.built;
+        self.build_count += 1;
+        let count = self.build_count;
         let preset = tracing.then(|| op.member.character.clone());
         let id = self.allocate(PlayerSide::Default, None);
         let uid = self.instance_uid(id);
@@ -297,14 +301,16 @@ impl BattleController {
             blocked: Vec::new(),
             granted,
             toggled: Vec::new(),
-            search_in: 0,
+            search: PeriodicTicker::new(3),
             blocks: ground.then_some(BattleSide::Enemy),
             height,
             action: Action::Idle,
             stopped: false,
             skill: op.skill.clone(),
         };
-        character.face_born(self.running_game().stage().starts_beside(tile.col));
+        let starts = run.stage.starts_beside(tile.col);
+        let table = &mut self.tweens;
+        character.face_born(starts, &mut UnitTweens { table, unit: id });
         self.born_character(id, character);
         self.reach_born(id);
         for passive in &op.passives {
