@@ -318,11 +318,11 @@ impl BattleController {
         character.face_born(starts, &mut UnitTweens { table, unit: id });
         self.born_character(id, character);
         self.listen_auras(id);
-        self.raise_born(id);
-        for passive in &op.passives {
+        self.raise_born(id, &op.commons);
+        // Its trait comes last (Character.OnBorn 2B699FC-A3C).
+        for passive in &op.own_trait {
             self.new_buff(id, Some(id), passive.clone());
         }
-        self.raise(BuffEvent::OwnerPostBorn, id, Layer::default());
         let c = self.character(id);
         self.record(Event::Deploy {
             uid,

@@ -194,13 +194,17 @@ impl BattleController {
         }
     }
 
-    /// Entity.OnBorn 27BFE2C-48 and BattleController.OnUnitBorn 26E6870. The battle hears of it before
-    /// the common abilities and the trait act (94-p56c #1050670-79).
-    pub(super) fn raise_born(&mut self, id: InstanceId) {
+    /// Unit.OnBorn 2BCF9F0: Entity.OnBorn (27BFE2C-48), the `commons` that its common abilities give
+    /// (2BCFA84), then BattleController.OnUnitBorn 26E6870 and the buffs again (2BCFAC4).
+    pub(super) fn raise_born(&mut self, id: InstanceId, commons: &[Passive]) {
         self.emit(UnitEvent::Born, id, Layer::default());
         self.raise(BuffEvent::OwnerBorn, id, Layer::default());
+        for passive in commons {
+            self.new_buff(id, Some(id), passive.clone());
+        }
         self.emit(BattleEvent::UnitBorn, id, Layer::default());
         self.emit(BattleEvent::UnitPostBorn, id, Layer::default());
+        self.raise(BuffEvent::OwnerPostBorn, id, Layer::default());
     }
 
     /// GlobalAuraAbility.VerityTarget 307F5E4 with a FilterGroupTagTargetValidator 2B4E5F0. For a

@@ -90,8 +90,9 @@ pub(crate) struct Operator {
     pub skill: Option<Skill>,
     /// What its talents do from each deployment on, in this order.
     pub talents: Vec<ActiveTalent>,
-    /// What its common abilities and then its trait put on it, once it is on the field.
-    pub passives: Vec<Passive>,
+    /// What its common abilities put on it, once it is on the field, and then what its trait does.
+    pub commons: Vec<Passive>,
+    pub own_trait: Vec<Passive>,
     /// What its trait puts on it while it blocks anyone.
     pub blocking: Vec<Passive>,
     /// What share of the price it paid a withdrawal gives back.
@@ -416,7 +417,8 @@ impl Loader<'_> {
             born: Fp::from(1),
             skill,
             talents: talents.active,
-            passives: talents.passives,
+            commons: talents.commons,
+            own_trait: talents.own_trait,
             blocking: talents.blocking,
             refund: p.refund(&m.character),
             tags: row.tags,
