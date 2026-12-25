@@ -2,7 +2,7 @@ use super::parameters::{SkillParameters, SkillType};
 use super::prefab::{AttackSkill, Cast, PrefabData, SkillKind, Start};
 use crate::engine::{Blackboard, Fp};
 use crate::entity::{AbilityBuff, BuffData, HitBuff, Rules};
-use crate::parts::buff::{check, number};
+use crate::parts::buff::{Request, check, number};
 use crate::read::Rule::{Data, Skills, Targets};
 use crate::read::{Faults, Result, every};
 use std::sync::Arc;
@@ -105,11 +105,15 @@ pub(super) struct Beside {
     pub hits: Vec<HitBuff>,
 }
 
+/// Finds what a request means, and reports by itself what is wrong with that.
+pub(super) type Resolve<'a> = &'a dyn Fn(&Request) -> Result<Arc<BuffData>>;
+
 impl SkillConfig {
     pub(super) fn read(
         f: &Faults<'_>,
         prefabs: &PrefabData,
         skill: &SkillParameters,
+        data: Resolve<'_>,
     ) -> Result<(Self, Beside)> {
         // Nothing casts it.
         if skill.skill_type == SkillType::Passive {
@@ -132,7 +136,7 @@ impl SkillConfig {
             board: board.clone().into(),
             ..Beside::default()
         };
-        let kind = read_cast(f, skill, key, cast, &mut beside);
+        let kind = read_cast(f, (skill, key, cast), data, &mut beside);
         let sp = SpConfig {
             cost: skill.sp.cost,
             initial: skill.sp.initial.min(skill.sp.cost),
@@ -147,9 +151,8 @@ impl SkillConfig {
 /// What a `cast` of the prefab `key` does, with what is `beside` it.
 fn read_cast(
     f: &Faults<'_>,
-    skill: &SkillParameters,
-    key: &str,
-    cast: &Cast,
+    (skill, key, cast): (&SkillParameters, &str, &Cast),
+    data: Resolve<'_>,
     beside: &mut Beside,
 ) -> Result<SkillCast> {
     let board = &skill.board.blackboard;
@@ -161,9 +164,11 @@ fn read_cast(
             after,
             mark,
         } => {
-            let own = check(f, buff, &buff.join(board));
-            let next = after.as_ref();
-            let next = next.map_or(Ok(()), |after| check(f, after, &after.join(board)));
+            let read = |request| {
+                let data = data(request)?;
+                check(f, &data, &data.join(board)).map(|()| data)
+            };
+            let (own, next) = (read(buff), after.as_ref().map(read).transpose());
             if let Some((rules, buffs)) = mark {
                 // Its selector would read both: a range of its own and 2AB6D48-60.
                 let rule = Targets("require none for a mark");
@@ -172,19 +177,19 @@ fn read_cast(
                 let most = board.number("max_target").is_none();
                 f.check(most, "blackboard[max_target]", rule);
                 beside.mark = Some(rules.clone());
-                beside.hits = hits(f, buffs, &beside.board)?;
+                beside.hits = hits(f, buffs, data, &beside.board)?;
             }
-            own.and(next)?;
-            beside.after.clone_from(after);
+            let own = own?;
+            beside.after = next?;
             beside.lasts = *lasts;
             Ok(SkillCast::Buff(BuffCast {
                 automatic: skill.skill_type == SkillType::Auto,
                 enters_state: *enters_state,
-                buff: Arc::clone(buff),
+                buff: own,
             }))
         }
         SkillKind::Attack(attack) => {
-            let hits = hits(f, &attack.buffs, &beside.board);
+            let hits = hits(f, &attack.buffs, data, &beside.board);
             let cast = SkillCast::attack(f, skill, key, attack);
             beside.hits = hits?;
             cast
@@ -192,11 +197,17 @@ fn read_cast(
     }
 }
 
-fn hits(f: &Faults<'_>, buffs: &[Arc<BuffData>], board: &Arc<Blackboard>) -> Result<Vec<HitBuff>> {
-    every(buffs.iter().map(|data| {
-        check(f, data, &data.join(board))?;
+fn hits(
+    f: &Faults<'_>,
+    buffs: &[Request],
+    data: Resolve<'_>,
+    board: &Arc<Blackboard>,
+) -> Result<Vec<HitBuff>> {
+    every(buffs.iter().map(|request| {
+        let data = data(request)?;
+        check(f, &data, &data.join(board))?;
         let buff = AbilityBuff {
-            data: Arc::clone(data),
+            data,
             board: Arc::clone(board),
         };
         Ok(HitBuff {

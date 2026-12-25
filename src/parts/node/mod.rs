@@ -15,8 +15,8 @@ use super::registry::find;
 use crate::engine::action::{ActionList, ActionNode, BoardRef};
 use crate::engine::context::ActionTargetType;
 use crate::engine::{BattleController, Blackboard, BuffEvent, PUSH_FORCES, PUSH_ZERO_INDEX};
-use crate::entity::{BuffTemplate, FLAGS, Flag};
-use crate::parts::buff::EVENT_PRIORITY;
+use crate::entity::{BuffData, BuffTemplate, Element, ElementBreak, FLAGS, Flag};
+use crate::parts::buff::{BuffTable, EVENT_PRIORITY};
 use crate::read::Rule::{self, Abilities, Data, Enemies};
 use crate::read::{Field, Fields, Log, Object, Result, Topic, Unused, every};
 use serde_json::Value;
@@ -123,19 +123,20 @@ fn optional_key(node: &mut Object<'_>, name: &str) -> Result<Option<String>> {
     Ok(key.filter(|key| !key.is_empty()).map(str::to_owned))
 }
 
-/// The entries by which loading knows which mode and which ability a node means.
+/// The entries by which loading knows which mode, which ability and which element a node means.
 const MODE: &str = "mode";
 const ABILITY: &str = "ability_name";
+const ELEMENT: &str = "element_type";
 
 /// The entry of a board that a node writes, or none for an empty key.
 fn written_key(node: &mut Object<'_>, name: &str) -> Result<Option<String>> {
     let key = optional_key(node, name)?;
     let known = |key: &String| {
-        let mut known = [MODE, ABILITY].into_iter();
+        let mut known = [MODE, ABILITY, ELEMENT].into_iter();
         known.any(|own| own.eq_ignore_ascii_case(key))
     };
     if key.as_ref().is_some_and(known) {
-        let rule = "require an entry that names neither a mode nor an ability";
+        let rule = "require an entry that names no mode, ability or element";
         return Err(node.reject(name, Abilities(rule)));
     }
     Ok(key)
@@ -197,6 +198,10 @@ pub(crate) struct Templates<'a> {
     nodes: &'a [(&'static str, NodeReader)],
     /// By name: every one that the squad needs.
     raw: &'a BTreeMap<String, Value>,
+    /// The entries that a request can ask for.
+    pub buffs: &'a BuffTable,
+    /// What the break of each element brings.
+    rows: &'a BTreeMap<Element, ElementBreak>,
     /// The table of the ranges.
     ranges: &'a Value,
     /// The table with the forces of a push.
@@ -208,18 +213,23 @@ pub(crate) struct Templates<'a> {
     /// By name: every one that was read. The fields alone decide its nodes, so whoever uses one shares
     /// them.
     pub read: BTreeMap<String, BuffTemplate>,
+    /// By key: every buff of a break that a node can bring about.
+    pub breaks: BTreeMap<String, Arc<BuffData>>,
 }
 
 impl<'a> Templates<'a> {
     pub fn new(
         nodes: &'a [(&'static str, NodeReader)],
         raw: &'a BTreeMap<String, Value>,
+        (buffs, rows): (&'a BuffTable, &'a BTreeMap<Element, ElementBreak>),
         ranges: &'a Value,
         data_root: &Path,
     ) -> Self {
         Self {
             nodes,
             raw,
+            buffs,
+            rows,
             ranges,
             constants: data_root.join("excel/gamedata_const.json"),
             own: Own {
@@ -228,6 +238,7 @@ impl<'a> Templates<'a> {
             },
             modes: Vec::new(),
             read: BTreeMap::new(),
+            breaks: BTreeMap::new(),
         }
     }
 
@@ -287,6 +298,34 @@ impl<'a> Templates<'a> {
             priority: priority?,
         };
         self.read.entry(name.to_owned()).or_insert(read);
+        Ok(())
+    }
+
+    /// Reads the buffs that the break of `element` brings, with their nodes, for a node of this `user` that hurts
+    /// it. Without a row it breaks nothing (27C795C).
+    fn read_break(&mut self, element: Element, user: User<'_>) -> Result<()> {
+        let Some(row) = self.rows.get(&element) else {
+            return Ok(());
+        };
+        // On whichever unit has the element.
+        let to = Subject { own: false };
+        let boards = [row.ally, row.other].map(ElementBreak::board);
+        every(row.buffs.iter().map(|key| {
+            if self.breaks.contains_key(key) {
+                return Ok(());
+            }
+            let data = self
+                .buffs
+                .entry(user, key, &Blackboard::default(), |_, _| ())?;
+            self.breaks.insert(key.clone(), Arc::clone(&data));
+            let name = data.template.as_deref().expect("one that is read has it");
+            every(
+                boards
+                    .iter()
+                    .map(|given| self.read(&[(name, to)], &data.join(given), user)),
+            )?;
+            Ok(())
+        }))?;
         Ok(())
     }
 

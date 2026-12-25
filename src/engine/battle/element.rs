@@ -3,10 +3,10 @@
 use super::BattleController;
 use crate::engine::context::Layer;
 use crate::engine::modifier::{CancelReason, Modifier};
-use crate::engine::{
-    Arg, Blackboard, BlackboardValue, BuffEvent, Fp, InstanceId, ObjectPtr, UnitEvent,
+use crate::engine::{Arg, BuffEvent, Fp, InstanceId, ObjectPtr, UnitEvent};
+use crate::entity::{
+    AbilityBuff, Attribute, BattleSide, ELEMENTS, Element, ElementBreak, Flag, Provider,
 };
-use crate::entity::{AbilityBuff, Attribute, BattleSide, ELEMENTS, Element, Flag, Provider};
 use std::sync::Arc;
 
 impl BattleController {
@@ -126,13 +126,11 @@ impl BattleController {
         self.unit_mut(id).ep.element = Some(element);
         self.raise(BuffEvent::BeforeEpBreakStart, id, Layer::default());
         // _CreateBrokenBuff 27C746C: nobody is the source.
-        let mut board = Blackboard::default();
-        board.put("ep_break_duration", BlackboardValue::Number(seconds));
-        let board = Arc::new(board);
+        let board = Arc::new(ElementBreak::board(seconds));
         self.unit_mut(id).ep.buffs.clear();
-        for data in &row.buffs {
+        for key in &row.buffs {
             let given = AbilityBuff {
-                data: Arc::clone(data),
+                data: Arc::clone(&run.breaks[key]),
                 board: Arc::clone(&board),
             };
             let buff = self.new_buff(id, None, &given);

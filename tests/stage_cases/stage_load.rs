@@ -1,7 +1,7 @@
 use crate::common::export::{duplicate_root_component, export, replace, save};
 use crate::common::{
-    self, CUT, DB, ID, LEVEL, LURKER, MIRROR, MISC, PREFABS, Root, SABER, SCRIPTS, SLIME, STAGES,
-    STORIES, STORY, only,
+    self, BREAKS, CUT, DB, ID, LEVEL, LURKER, MIRROR, MISC, PREFABS, Root, SABER, SCRIPTS, SLIME,
+    STAGES, STORIES, STORY, only,
 };
 use arknights_sim::stage::{Failure, GameData, GridPosition, PrefabData, RouteMap, Stage};
 use serde_json::{Value, json};
@@ -58,7 +58,7 @@ fn missing_root_or_table_reports_the_unreadable_path() {
     let root = Root::new();
     let absent = root.0.join("absent");
     check(&absent, &absent);
-    for file in [STAGES, DB, STORIES, MISC, SCRIPTS] {
+    for file in [STAGES, DB, STORIES, MISC, SCRIPTS, BREAKS] {
         let root = Root::write(&CUT);
         let path = root.0.join(file);
         fs::remove_file(&path).unwrap();

@@ -1,14 +1,15 @@
 //! Reading fields, and what is wrong with them. A load goes on after a failure: whoever finds one puts
 //! it into the [`Log`] and gives back [`Reported`], so only what needs the missing value is left out.
 
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Why something does not load.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -435,6 +436,34 @@ impl Faults<'_> {
             self.add(field, *rule);
         }
         Reported(())
+    }
+}
+
+/// A table by key, which is read when something first asks for it. Only what is asked for is parsed.
+pub(crate) struct Table {
+    file: PathBuf,
+    rows: OnceLock<std::result::Result<BTreeMap<String, Box<RawValue>>, LoadError>>,
+}
+
+impl Table {
+    pub fn new(file: PathBuf) -> Self {
+        Self {
+            file,
+            rows: OnceLock::new(),
+        }
+    }
+
+    pub fn get(&self, log: &Log, key: &str) -> Result<Option<Value>> {
+        let rows = self.rows.get_or_init(|| {
+            Log::load(|log| {
+                let table = serde_json::from_str(&log.text(&self.file)?);
+                table.map_err(|source| log.syntax(&self.file, source))
+            })
+        });
+        let report = |error: &LoadError| log.report_all(error.failures().iter().cloned());
+        let row = rows.as_ref().map_err(report)?.get(key);
+        row.map(|row| log.parse(&self.file, row.get().as_bytes()))
+            .transpose()
     }
 }
 

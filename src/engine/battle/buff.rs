@@ -113,7 +113,7 @@ impl BattleController {
             slows: data.is_resistable() && data.template.as_ref() != Some(&run.stage.slowing),
             breaks: {
                 let mut buffs = run.stage.breaks.values().flat_map(|row| &row.buffs);
-                buffs.any(|own| own.key == data.key)
+                buffs.any(|own| *own == data.key)
             },
         };
         let none = BuffTemplate::default();

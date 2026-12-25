@@ -1,4 +1,3 @@
-use super::collect;
 use super::map::{Tile, TileMap};
 use super::parameters::{
     Attributes, EnemyLayer, EnemyLayers, EnemyRow, HIT_RATE_RULE, HIT_RATES, MemberTables,
@@ -7,9 +6,12 @@ use super::prefab::Prefab;
 use super::route::{self, Checkpoint, Route, Tables};
 use super::{GridPosition, LoadError, PrefabData};
 use crate::engine::{Attribute, FIXED_DELTA_TIME_FP, Fp};
-use crate::entity::{Element, ElementBreak, Masks};
+use crate::entity::{ELEMENT_NAMES, Element, ElementBreak, Masks};
+use crate::parts::buff::{BuffTable, in_range};
 use crate::read::Rule::{self, Abilities, Data, Enemies, Levels, Scope, Waves};
-use crate::read::{Dict, Failure, Field, Log, Object, Reported, Result, Unused, every};
+use crate::read::{
+    Dict, Failure, Field, Fields, Log, Object, Reported, Result, Table, Unused, every,
+};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -21,6 +23,7 @@ const ENEMIES: &str = "levels/enemydata/enemy_database.json";
 const STORIES: &str = "excel/story_table.json";
 const MISC: &str = "battle/battle_misc_table.json";
 const SCRIPTS: &str = "battle/level_script_table.json";
+const BREAKS: &str = "battle/ep_breakbuff_table.json";
 
 #[derive(Clone, Copy)]
 enum Neutral {
@@ -109,7 +112,10 @@ pub struct GameData {
     pub(super) enemy_file: PathBuf,
     pub(super) enemies: BTreeMap<String, Value>,
     pub(super) members: MemberTables,
-    pub(super) templates: collect::Templates,
+    /// The buff templates, by name. The file has 31 MB.
+    pub(super) templates: Table,
+    pub(super) buffs: BuffTable,
+    pub(super) breaks: BTreeMap<Element, ElementBreak>,
 }
 
 fn keys(field: Field<'_>) -> Result<BTreeSet<String>> {
@@ -255,6 +261,37 @@ fn misc(log: &Log, root: &Path) -> Result<(BTreeSet<String>, String)> {
     Ok((pairs, slowing?))
 }
 
+/// EPBreakBuffDB (cs 469110).
+fn breaks(log: &Log, root: &Path) -> Result<BTreeMap<Element, ElementBreak>> {
+    let file = root.join(BREAKS);
+    let data = log.json(&file)?;
+    let rows = every(
+        Field::root(log, &file, &data)
+            .members()?
+            .map(|(name, row)| {
+                let element = ELEMENT_NAMES.iter().find(|(known, _)| *known == name);
+                let element = element.ok_or_else(|| row.reject(Data("require an ElementType")));
+                let mut row = row.object()?;
+                let mut seconds = |name| {
+                    let field = row.get(name)?;
+                    let seconds = field.float()?;
+                    let rule = Data("require binary32 within FP range");
+                    field.require(in_range(seconds), rule)?;
+                    Ok(seconds)
+                };
+                let (ally, other) = (
+                    seconds("elementBreakDuration"),
+                    seconds("enemyElementBreakDuration"),
+                );
+                let buffs = Fields::words(&mut row, "elementBuffs");
+                row.close();
+                let (ally, other, buffs) = (ally?, other?, buffs?);
+                Ok((element?.1, ElementBreak { ally, other, buffs }))
+            }),
+    )?;
+    Ok(rows.into_iter().collect())
+}
+
 /// The levels and the enemies that have scripts.
 fn scripts(log: &Log, root: &Path) -> Result<[BTreeSet<String>; 2]> {
     let file = root.join(SCRIPTS);
@@ -305,6 +342,7 @@ impl GameData {
         });
         let misc = misc(log, root);
         let scripts = scripts(log, root);
+        let breaks = breaks(log, root);
         let members = MemberTables::open(log, root);
         let table = table?;
         let [level_scripts, enemy_scripts] = scripts?;
@@ -323,7 +361,9 @@ impl GameData {
             enemy_file,
             enemies: enemies?,
             members: members?,
-            templates: collect::Templates::default(),
+            templates: Table::new(root.join("battle/buff_template_data.json")),
+            buffs: BuffTable::new(root),
+            breaks: breaks?,
         })
     }
 
@@ -485,7 +525,7 @@ pub struct Stage {
     /// `slowDownTemplateKey`: the buff with this template lasts as long as it says on a unit that is slowed
     /// down.
     pub(crate) slowing: String,
-    /// `battle/ep_breakbuff_table.json`. It stays empty as long as every node that hurts an element is refused.
+    /// What the break of each element brings, if it brings anything.
     pub(crate) breaks: BTreeMap<Element, ElementBreak>,
 }
 
@@ -622,7 +662,7 @@ impl Stage {
             map: map?,
             waves: waves?,
             slowing: data.slowing.clone(),
-            breaks: BTreeMap::new(),
+            breaks: data.breaks.clone(),
         })
     }
 }

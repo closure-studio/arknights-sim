@@ -2,11 +2,10 @@ use super::combat::{ATK_SCALE, Basic, Class, Owner, awakes};
 use super::common::{MARK, PARALLEL, mark, parallel, short};
 use super::modes::ModeIndices;
 use super::search::{rules, search};
-use super::talent::untimed;
+use super::talent::{anywhere, untimed};
 use super::*;
 use crate::entity::Rules;
 use crate::read::Rule::{Skills, Targets};
-use std::sync::Arc;
 
 /// What BasicSkill must have, whatever the class of the skill.
 const BASIC_SKILL: &[(&str, i32)] = &[
@@ -68,11 +67,11 @@ pub(in crate::stage) enum SkillKind {
         enters_state: bool,
         /// `_waitForCasting`.
         lasts: bool,
-        buff: Arc<BuffData>,
+        buff: Request,
         /// That of a BuffAfterAffecting.
-        after: Option<Arc<BuffData>>,
+        after: Option<Request>,
         /// Whom the other ability of the group finds with each cast, and what it puts on them.
-        mark: Option<(Rules, Vec<Arc<BuffData>>)>,
+        mark: Option<(Rules, Vec<Request>)>,
     },
     /// A skill whose ability attacks.
     Attack(AttackSkill),
@@ -83,7 +82,7 @@ pub(in crate::stage) struct AttackSkill {
     /// The entry of the board that its hits multiply the attack with.
     pub(in crate::stage) scale: &'static str,
     /// The `_activeBuffs`, which each hit puts on its target in this order.
-    pub(in crate::stage) buffs: Vec<Arc<BuffData>>,
+    pub(in crate::stage) buffs: Vec<Request>,
     pub(in crate::stage) start: Start,
 }
 
@@ -144,7 +143,7 @@ impl SkillPrefab {
     }
 
     /// Every buff that its cast names.
-    pub(super) fn buffs(&self) -> impl Iterator<Item = &Arc<BuffData>> {
+    pub(super) fn buffs(&self) -> impl Iterator<Item = &Request> {
         let (first, after, hits) = match self.cast.as_ref().map(|cast| &cast.kind) {
             Ok(SkillKind::Buff {
                 buff, after, mark, ..
@@ -300,7 +299,7 @@ fn buff_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Check
     let rule = Skills("require 1 in a group");
     own.check(second.is_none() || lasts, "_waitForCasting", rule);
     no_prefix(own, ability);
-    let buff = only_buff(own, ability, |f, d| Ok(buff_data(f, d)?.into()));
+    let buff = only_buff(own, ability);
     ability.close(own);
     let mark = second.map(|second| mark(f, h, second)).transpose();
     let buff = buff?;
@@ -308,7 +307,7 @@ fn buff_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Check
         let f = &f.below("BuffAfterAffecting.");
         let flags = &[("_onlyCheckOnStopAffect", 0)];
         c.data.flags(f, Abilities, flags);
-        let buff = only_buff(f, &c.data, |f, d| Ok(buff_data(f, d)?.into()));
+        let buff = only_buff(f, &c.data);
         c.data.close(f);
         buff
     });
@@ -342,19 +341,15 @@ fn cast_skill(f: &Faults<'_>, d: &Slot<'_, '_>, aimed: bool) -> Checked<bool> {
     flag(f, d, "_switchToState")
 }
 
-/// What `read` makes of the `_buffs` of the component at `path`, which must be one.
-fn only_buff(
-    f: &Faults<'_>,
-    d: &Slot<'_, '_>,
-    read: impl Fn(&Faults<'_>, &Slot<'_, '_>) -> Checked<Arc<BuffData>>,
-) -> Checked<Arc<BuffData>> {
+/// The `_buffs` of a component, which must be one.
+fn only_buff(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Request> {
     let one = || f.reject("_buffs", Skills("require exactly one buff"));
     let buffs = d.get("_buffs").map_err(|_| one())?;
     let mut buffs = buffs.elements().map_err(|_| one())?;
     let (Some(buff), None) = (buffs.next(), buffs.next()) else {
         return Err(one());
     };
-    read(&f.below("_buffs[0]."), &buff)
+    request(&f.below("_buffs[0]."), &buff, anywhere)
 }
 
 const MELEE_ATTACK: &str = "Torappu.Battle.Abilities.MeleeAttack";
@@ -477,7 +472,7 @@ fn attack(
     ability: &Component<'_>,
     class: Class,
     owner: Owner,
-) -> Checked<(Basic, Vec<Arc<BuffData>>)> {
+) -> Checked<(Basic, Vec<Request>)> {
     let d = &ability.data;
     awakes(f, h, ability.owner);
     no_prefix(f, d);
@@ -489,12 +484,12 @@ fn attack(
 }
 
 /// The `_activeBuffs` of the ability `d`.
-pub(super) fn hit_buffs(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Vec<Arc<BuffData>>> {
+pub(super) fn hit_buffs(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Vec<Request>> {
     let name = "_activeBuffs";
     let list = || f.reject(name, Data("require a list of buffs"));
     let buffs = d.get(name).map_err(|_| list())?;
     let buffs = buffs.elements().map_err(|_| list())?.enumerate();
-    every(buffs.map(|(i, buff)| untimed(&f.below(&format!("{name}[{i}].")), &buff)))
+    every(buffs.map(|(i, buff)| request(&f.below(&format!("{name}[{i}].")), &buff, untimed)))
 }
 
 fn attack_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<SkillKind> {

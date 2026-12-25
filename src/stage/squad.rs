@@ -9,8 +9,8 @@ use super::talent::{ActiveTalent, Talents};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage, no_attack};
 use crate::engine::{Attribute, BlackboardValue, Fp, Panel, UnitClass};
 use crate::entity::{
-    ATTRIBUTES, AbilityBuff, AbilityGroup, AbilityId, Attack, AttributeRow, BuffTemplate, Casting,
-    Combat, Grouping, Masks, Reach, Selector, Skill, attack_time,
+    ATTRIBUTES, AbilityBuff, AbilityGroup, AbilityId, Attack, AttributeRow, BuffData, BuffTemplate,
+    Casting, Combat, Grouping, Masks, Reach, Selector, Skill, attack_time,
 };
 use crate::parts::NODES;
 use crate::parts::node::Templates;
@@ -140,6 +140,9 @@ pub struct Run {
     pub(crate) squad: Vec<Operator>,
     /// The nodes of every buff template that a buff of the battle can name, by `templateKey`.
     pub(crate) templates: BTreeMap<String, BuffTemplate>,
+    /// The entries of buff_table.json that the breaks of the elements bring, by key: those of every element that
+    /// a node of the battle can hurt.
+    pub(crate) breaks: BTreeMap<String, Arc<BuffData>>,
     pub(crate) operations: Vec<Request>,
 }
 
@@ -371,7 +374,13 @@ impl Loader<'_> {
             reach.ok_or_else(|| fail("rangeId", Data("require nonempty grids")))
         };
         let parts = row.prefabs;
-        let (mut unit, beside) = Assembly::member(p, m, row.parameters, parts.talent.as_ref());
+        let (mut unit, beside) = Assembly::member(
+            p,
+            self.templates.buffs,
+            m,
+            row.parameters,
+            parts.talent.as_ref(),
+        );
         let unresolved = std::mem::take(&mut unit.unresolved);
         let resolved = match unresolved.is_empty() {
             true => Ok(()),
@@ -441,8 +450,13 @@ impl Loader<'_> {
     }
 }
 
-/// One operator for each member of a squad, and the templates of every buff that they can give.
-type Squad = (Vec<Result<Operator>>, BTreeMap<String, BuffTemplate>);
+/// One operator for each member of a squad, the templates of every buff that they can give, and the buffs of
+/// the breaks that they can bring about.
+type Squad = (
+    Vec<Result<Operator>>,
+    BTreeMap<String, BuffTemplate>,
+    BTreeMap<String, Arc<BuffData>>,
+);
 
 /// Reads the rows of the `members`, collects what they name, and makes each of them.
 fn squad(
@@ -453,7 +467,7 @@ fn squad(
     file: &Path,
 ) -> Result<Squad> {
     if members.is_empty() {
-        return Ok((Vec::new(), BTreeMap::new()));
+        return Ok(Default::default());
     }
     let rows = members.iter().enumerate().map(|(i, m)| {
         let same = |other: &Member| other.card == m.card || other.character == m.character;
@@ -467,9 +481,9 @@ fn squad(
     let known = rows
         .iter()
         .filter_map(|(m, row)| Some((m, row.as_ref().ok()?)));
-    let names =
-        known.flat_map(|(m, row)| prefabs.templates(&m.character, &row.parameters, &row.prefabs));
-    let raw = collect::templates(log, data, names);
+    let requests =
+        known.flat_map(|(m, row)| prefabs.requests(&m.character, &row.parameters, &row.prefabs));
+    let raw = collect::templates(log, data, requests);
     let ranges = log.json(&data.root.join("excel/range_table.json"));
     let favor_file = data.root.join("excel/favor_table.json");
     let favor = log.json(&favor_file);
@@ -483,14 +497,21 @@ fn squad(
         log,
         file,
         prefabs,
-        templates: Templates::new(NODES, &raw, &ranges, &data.root),
+        templates: Templates::new(
+            NODES,
+            &raw,
+            (&data.buffs, &data.breaks),
+            &ranges,
+            &data.root,
+        ),
         ranges: &ranges,
         battle_phases: battle_phases?,
     };
     let operators = rows.into_iter();
     let operators = operators.map(|(m, row)| loader.operator(m, row?));
     let operators = operators.collect();
-    Ok((operators, loader.templates.read))
+    let Templates { read, breaks, .. } = loader.templates;
+    Ok((operators, read, breaks))
 }
 
 /// The command of `op`. Without its operator or the stage, only what does not need them is judged.
@@ -655,7 +676,7 @@ impl Run {
             true => highland(log, data, &level_id)?,
             false => 0.,
         };
-        let (squad, templates) = squad?;
+        let (squad, templates, breaks) = squad?;
         let mut operations = operations.into_iter().collect::<Result<Vec<_>>>()?;
         timed?;
         // ReplayController..ctor 270B604, by the time alone (27D723C).
@@ -673,6 +694,7 @@ impl Run {
             enemies: enemies?,
             squad: squad.into_iter().collect::<Result<_>>()?,
             templates,
+            breaks,
             operations,
         })
     }
