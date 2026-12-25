@@ -251,6 +251,22 @@ fn a_chance_is_compared_with_the_tolerance_of_dice() {
     }
 }
 
+/// 2A78108 and 2689934 copy the board of a talent as it is, and a lookup takes the first entry of its key
+/// (4351C7C-CF0), also where the buff adds none of its own (4350C48).
+#[test]
+fn the_first_of_two_entries_of_a_talent_counts() {
+    let draw = Some((0, FIRST[0]));
+    for (board, expected) in [
+        ([("prob", 0.), ("PROB", 1.)], (None, None)),
+        ([("PROB", 1.), ("prob", 0.)], (Some(2), draw)),
+    ] {
+        let (_root, data) = duel(NCBOW, 10, RANG, &board);
+        let (_export, prefabs) = with_passive(RANG, "rang_t_1", "evade_physical");
+        let hits = hits(&mut begin(&data, &prefabs, &bait(RANG)), OPERATOR, 100);
+        assert_eq!(hits[0], expected, "{board:?}");
+    }
+}
+
 #[test]
 fn an_evaded_hit_gives_sp_and_leaves_the_unit_alone() {
     let (root, _) = duel(NCBOW, 1_000_000, SPOT, &[("prob", 1.)]);

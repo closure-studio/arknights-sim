@@ -16,22 +16,64 @@ impl<T: Default> Clone for Call<T> {
 /// An ability of a unit, which stays the same one after its unit has left.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct AbilityRef {
-    pub owner: InstanceId,
+    /// m_owner, which is no one once the unit is gone (268845C).
+    pub owner: ObjectPtr,
     pub ability: AbilityId,
 }
 
-/// BattleFormula.AttackInfo (cs 273414).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// BattleFormula.AttackInfo (cs 273414). Without an attack its values are zero (2782024).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct AttackInfo {
     pub atk: Fp,
     pub atk_scale: Fp,
 }
 
 /// Modifier: a change of a unit that is not written yet.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum Modification {
+    /// All zero, as without any change (2781F7C): of no one, of the DamageType NONE and of no value, so
+    /// cancelled.
+    #[default]
+    Empty,
     Hp(HpChange),
     ZeroHp(Attempt),
+}
+
+impl Modification {
+    /// The change of the HP of a unit, if it is one.
+    pub fn hit(&self) -> Option<&HpChange> {
+        match self {
+            Self::Hp(hit) => Some(hit),
+            Self::Empty | Self::ZeroHp(_) => None,
+        }
+    }
+    /// `None` is the DamageType NONE, that of an attempt as well (29D258C).
+    pub fn damage(&self) -> Option<DamageType> {
+        self.hit().map(|hit| hit.damage)
+    }
+    pub fn is_cancelled(&self) -> bool {
+        match self {
+            Self::Empty => true,
+            Self::Hp(hit) => hit.is_cancelled(),
+            Self::ZeroHp(attempt) => attempt.is_cancelled(),
+        }
+    }
+    pub fn value(&self) -> Fp {
+        match self {
+            Self::Empty => Fp::from(0),
+            Self::Hp(hit) => hit.value(),
+            Self::ZeroHp(attempt) => attempt.value,
+        }
+    }
+    /// A new `value`, which nodes only make by multiplying the one before: that of [`Self::Empty`] stays
+    /// zero.
+    pub fn set_value(&mut self, value: Fp) {
+        match self {
+            Self::Empty => {}
+            Self::Hp(hit) => hit.set_value(value),
+            Self::ZeroHp(attempt) => attempt.value = value,
+        }
+    }
 }
 
 /// A change of the HP of a unit.
@@ -69,12 +111,35 @@ impl HpChange {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Attempt {
     pub target: InstanceId,
-    /// finalDelta: what it would change the HP by.
-    pub change: Fp,
-    /// isCancelled 29CEE7C, which holds from the start for a `change` within the tolerance.
+    pub value: Fp,
+    /// Whether its deltaType is ADD, which a change that has wrapped brings.
+    pub adds: bool,
+    /// Whether a node has cancelled it.
     pub cancelled: bool,
     /// realDelta: what it changes the HP by if it is cancelled. Only a node sets it (32799F0).
     pub delta: Fp,
+}
+
+impl Attempt {
+    pub fn new(target: InstanceId, change: Fp) -> Self {
+        let adds = change >= Fp::from(0);
+        Self {
+            target,
+            value: if adds { change } else { -change },
+            adds,
+            cancelled: false,
+            delta: Fp::from(0),
+        }
+    }
+    /// isCancelled 29CEE7C, which holds from the start for a change within the tolerance.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled || self.value.near(Fp::from(0))
+    }
+    /// finalDelta 29D0010: what it would change the HP by.
+    pub fn change(&self) -> Fp {
+        let value = self.value.max(Fp::from(0));
+        if self.adds { value } else { -value }
+    }
 }
 
 /// The tops of the ten stacks of Context (cs 388446). Those with a UID there are empty once their object
@@ -85,11 +150,11 @@ pub(crate) struct Layer {
     pub target: Option<ObjectPtr>,
     pub buff: Option<BuffId>,
     pub ability: Option<AbilityRef>,
-    pub modifier: Option<Modification>,
+    pub modifier: Modification,
     pub projectile: Option<ObjectPtr>,
     pub tile: Option<GridPosition>,
     pub main_target: Option<InstanceId>,
-    pub atk_info: Option<AttackInfo>,
+    pub atk_info: AttackInfo,
     pub main_buff: Option<BuffId>,
 }
 
@@ -110,11 +175,11 @@ pub(crate) struct Snapshot {
     pub target: Option<InstanceId>,
     pub buff: Option<BuffId>,
     pub ability: Option<AbilityRef>,
-    pub modifier: Option<Modification>,
+    pub modifier: Modification,
     pub projectile: Option<InstanceId>,
     pub tile: Option<GridPosition>,
     pub main_target: Option<InstanceId>,
-    pub atk_info: Option<AttackInfo>,
+    pub atk_info: AttackInfo,
     pub main_buff: Option<BuffId>,
 }
 
@@ -132,16 +197,6 @@ pub(crate) enum ActionTargetType {
     ProjectileSource,
     ProjectileTraceTarget,
     AbilityOwner,
-}
-
-impl Snapshot {
-    /// The change of HP that is under way.
-    pub fn hit(&self) -> Option<&HpChange> {
-        match &self.modifier {
-            Some(Modification::Hp(hit)) => Some(hit),
-            _ => None,
-        }
-    }
 }
 
 impl BattleController {
@@ -212,16 +267,17 @@ impl BattleController {
             Source => snapshot.source,
             BuffSource => source(snapshot.buff),
             BuffOwner => Some(snapshot.buff?.target),
-            ModifierTarget => snapshot.modifier.map(|modifier| match modifier {
-                Modification::Hp(hit) => hit.target,
-                Modification::ZeroHp(attempt) => attempt.target,
-            }),
-            ModifierSource => snapshot.hit()?.source,
+            ModifierTarget => match snapshot.modifier {
+                Modification::Empty => None,
+                Modification::Hp(hit) => Some(hit.target),
+                Modification::ZeroHp(attempt) => Some(attempt.target),
+            },
+            ModifierSource => snapshot.modifier.hit()?.source,
             MainTarget => snapshot.main_target,
             MainBuffSource => source(snapshot.main_buff),
             ProjectileSource => self.shot_ends(snapshot.projectile?).0.lock(self),
             ProjectileTraceTarget => self.shot_ends(snapshot.projectile?).1.lock(self),
-            AbilityOwner => Some(snapshot.ability?.owner),
+            AbilityOwner => snapshot.ability?.owner.lock(self),
         }
     }
 

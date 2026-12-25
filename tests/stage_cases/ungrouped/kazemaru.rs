@@ -220,11 +220,14 @@ fn the_board_of_a_buff_comes_after_that_of_its_source() {
         *nested(ability, "_buffs.0.blackboard") = half.clone();
         *nested(ability, "_buffs.0.stripBlackboardParamsWithBuffKey") = json!(1);
     });
+    // The entries come one after another where the source has some (4350AF4-BFC).
+    let twice = json!([["atk", "40000000", ""], ["ATK", "3f000000", ""]]);
+    let (_twice, twice) = stand_with("blackboard", twice);
     // The lifetime is still that of the source.
     let mut expected = vec![(100, "on kazema_standin[switch]")];
     expected.extend((114..700).step_by(36).map(|frame| (frame, "469")));
     expected.extend([(701, "off"), (701, "on kazema_switchbegin")]);
-    for prefabs in [joined, stripped] {
+    for prefabs in [joined, stripped, twice] {
         let b = standing(&data, &prefabs, 701);
         assert_eq!(dealt(&b), told(&expected));
     }
@@ -233,9 +236,6 @@ fn the_board_of_a_buff_comes_after_that_of_its_source() {
         let error = beside(&data, prefabs).err().unwrap();
         assert!(error.contains(&format!("blackboard{rule}")), "{error}");
     };
-    let twice = json!([["atk", "3f000000", ""], ["ATK", "3f000000", ""]]);
-    let (_export, prefabs) = stand_with("blackboard", twice);
-    refused(&prefabs, ": require distinct ASCII keys");
     let list = json!([["atk", "7f800000", ""]]);
     let (_export, prefabs) = stand_with("blackboard", list);
     refused(&prefabs, "[0].value: require a finite number");

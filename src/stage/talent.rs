@@ -64,9 +64,11 @@ pub(super) struct Talents {
     pub default_mode: usize,
     /// In the order of the talents, which is that of Character.OnInit 2B6926C.
     pub active: Vec<ActiveTalent>,
-    /// What its common abilities (Unit.InitCommonAbilities 2BCADEC, 94-p56c battle 4, seq
-    /// 2528633-53) and then its trait (Unit.OnBorn, 94-p56c #1531574-78) put on it at each deployment.
-    pub passives: Vec<AbilityBuff>,
+    /// What its common abilities put on it at each deployment (Unit.InitCommonAbilities 2BCADEC,
+    /// 94-p56c battle 4, seq 2528633-53).
+    pub commons: Vec<AbilityBuff>,
+    /// What its trait does, after all that hears of its birth (Character.OnBorn 2B69A3C).
+    pub own_trait: Vec<AbilityBuff>,
     /// What its trait puts on it while it blocks anyone.
     pub blocking: Vec<AbilityBuff>,
     /// What each of its heals puts on the target, in the order in which the talents attach it.
@@ -215,10 +217,9 @@ impl Talents {
                 keep(prefab.map(|_| ()));
                 continue;
             };
-            let mut board = Blackboard::default();
-            for entry in &talent.received {
-                board.put(&entry.key, entry.value.clone());
-            }
+            let received = talent.received.iter();
+            let board = received.map(|entry| (entry.key.clone(), entry.value.clone()));
+            let board = board.collect();
             let origin = Origin::new(log, m, file, candidate.board.source.to_string(), &board);
             let talent = (talent.definition.mode, prefab, candidate);
             keep(talents.talent(&origin, talent, prefabs, attacks, &reach, templates));
@@ -289,7 +290,7 @@ impl Talents {
         let actives =
             actives.map(|active| self.castable(origin, prefabs, active, attacks, templates));
         every(actives)?;
-        self.passives = passives?;
+        self.commons = passives?;
         Ok(())
     }
 
@@ -387,7 +388,7 @@ impl Talents {
         };
         let passives = read(&own.passives, Comes::Own);
         self.blocking = read(&own.blocking, Comes::Given)?;
-        self.passives.extend(passives?);
+        self.own_trait = passives?;
         Ok(())
     }
 

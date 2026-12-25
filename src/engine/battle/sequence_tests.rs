@@ -84,7 +84,7 @@ fn group(first: usize, children: &[AbilityData], always_next: bool) -> AbilityDa
 
 /// Cardigan alone at [`FROM`] with a group of `children`, then `others`, as common abilities. Returns
 /// the first child, which the group follows after the last one.
-fn with_group(
+pub(super) fn with_group(
     children: Vec<AbilityData>,
     always_next: bool,
     others: Vec<AbilityData>,
@@ -877,9 +877,8 @@ fn a_switch_can_start_the_state_again() {
         let unit = b.unit(croissant);
         let mut slots = unit.slots().abilities();
         slots.any(|ability| {
-            unit.abilities[ability.0]
-                .cast
-                .is_some_and(|cast| cast.first)
+            let ability = &unit.abilities[ability.0];
+            ability.cast.is_some() && ability.first
         })
     };
     assert!(casts(&attack));

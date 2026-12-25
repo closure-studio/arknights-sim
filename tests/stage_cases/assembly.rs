@@ -1,7 +1,8 @@
+use crate::common::export::save;
 use crate::common::{
     CHARS, CUT, DB, ID, MIRROR, MODULE_LEVELS, MODULES, PREFABS, Root, SKILLS, SLIME, only,
 };
-use crate::unit_modes::{edited, field, record};
+use crate::unit_modes::{edited, exported, field, read, record};
 use arknights_sim::stage::{
     Assembly, BlackboardValue as V, EnemyLayer, Failure, GameData, GridPosition, Input, Member,
     MemberParameters, Operation, Parameter, Parameters, PrefabData, Run, SkillType, SlotParameters,
@@ -53,8 +54,12 @@ fn assemble(data: &GameData, m: &Member) -> Assembly<'static> {
 }
 
 fn enemy(key: &str) -> Assembly<'static> {
+    enemy_of(&PREFABS, key)
+}
+
+fn enemy_of<'a>(prefabs: &'a PrefabData, key: &str) -> Assembly<'a> {
     let unit = UnitRef::Enemy { key, level: 0 };
-    let unit = MIRROR.assemble(&PREFABS, unit).unwrap();
+    let unit = MIRROR.assemble(prefabs, unit).unwrap();
     let Parameters::Enemy(p) = &unit.parameters else {
         panic!("{key} is an enemy");
     };
@@ -73,6 +78,23 @@ fn enemy(key: &str) -> Assembly<'static> {
         "{errors:?}"
     );
     unit
+}
+
+const ZOMSBR: &str = "enemy_1043_zomsbr_2";
+const ZOMSBR_SPINE: &str = "CAB-af7831b62b401165c3d7571e706b4716_5324220112008395432";
+const ZOMSBR_GAP: &str = "SkeletonAnimation [0,-7520472027467777466].skeletonDataAsset \
+                          [4,5324220112008395432]: require this SkeletonDataAsset";
+
+/// The real export, limited to some enemies, without the spine records `spines`.
+fn without_spines(enemies: &[&str], spines: &[&str]) -> PrefabData {
+    let root = exported(enemies, |_, _| None);
+    let mut manifest = read(root.0.join("manifest.json").to_str().unwrap());
+    let records = manifest["prefabs"].as_array_mut().unwrap();
+    let before = records.len();
+    records.retain(|e| e["kind"] != "spine" || !spines.contains(&e["key"].as_str().unwrap()));
+    assert_eq!(before - records.len(), spines.len());
+    save(&root, &manifest);
+    PrefabData::open(&root.0).unwrap()
 }
 
 fn load(data: &GameData, m: &Member) -> Result<Run, String> {
@@ -380,14 +402,16 @@ fn abilities_outside_the_slots_are_listed_and_keep_the_mode_unsupported() {
 
 #[test]
 fn a_mode_a_squad_run_cannot_execute_says_why() {
-    for (key, reason) in [
-        ("enemy_1031_mrogue", "_combat._damageType: require 1"),
+    let cut = without_spines(&[ZOMSBR], &[ZOMSBR_SPINE]);
+    for (prefabs, key, reason) in [
         (
-            "enemy_1043_zomsbr_2",
-            "SkeletonAnimation [0,-7520472027467777466].skeletonDataAsset [4,5324220112008395432]: require",
+            &*PREFABS,
+            "enemy_1031_mrogue",
+            "_combat._damageType: require 1",
         ),
+        (&cut, ZOMSBR, ZOMSBR_GAP),
     ] {
-        let unit = enemy(key);
+        let unit = enemy_of(prefabs, key);
         let error = unit.modes[0].unsupported.as_ref().unwrap().to_string();
         assert!(error.contains(key) && error.contains(reason), "{error}");
     }
@@ -403,17 +427,36 @@ fn a_mode_a_squad_run_cannot_execute_says_why() {
 
 #[test]
 fn missing_animation_resources_are_named_where_they_are_referred_to() {
-    let skeleton = "SkeletonAnimation [0,-7520472027467777466].skeletonDataAsset \
-                    [4,5324220112008395432]: require this SkeletonDataAsset";
+    const SHIELD: &str = "enemy_1006_shield";
+    // Refers to the skeleton of SHIELD and has no bake record.
+    const DQIELD: &str = "enemy_5034_dqield";
+    const KATAR: &str = "enemy_1032_katar";
     let bake = "BakeMuzzleData: require this bake record";
-    for (key, expected) in [
-        (SLIME, vec![]),
-        ("enemy_1043_zomsbr_2", vec![skeleton]),
-        // Refers to the skeleton of enemy_1006_shield, which has a record.
-        ("enemy_5034_dqield", vec![bake]),
-        ("enemy_1032_katar", vec!["skeletonDataAsset [", bake]),
+    let katar = "SkeletonAnimation [0,-697433300932670858].skeletonDataAsset \
+                 [4,-6436028352690039733]: require this SkeletonDataAsset";
+    let shield = "SkeletonAnimation [0,-5165637122825260044].skeletonDataAsset \
+                  [4,7129946451283936015]: require this SkeletonDataAsset";
+    let dqield = "SkeletonAnimation [0,-8569138616746719119].skeletonDataAsset \
+                  [7,7129946451283936015]: require this SkeletonDataAsset";
+    let cut = without_spines(
+        &[SLIME, ZOMSBR, SHIELD, DQIELD],
+        &[
+            ZOMSBR_SPINE,
+            "CAB-4cdaf31e669f8d5caa552cc11103c0ac_7129946451283936015",
+        ],
+    );
+    for (prefabs, key, expected) in [
+        (&*PREFABS, SLIME, vec![]),
+        (&PREFABS, ZOMSBR, vec![]),
+        (&PREFABS, SHIELD, vec![]),
+        (&PREFABS, DQIELD, vec![bake]),
+        (&PREFABS, KATAR, vec![katar, bake]),
+        (&cut, SLIME, vec![]),
+        (&cut, ZOMSBR, vec![ZOMSBR_GAP]),
+        (&cut, SHIELD, vec![shield]),
+        (&cut, DQIELD, vec![dqield, bake]),
     ] {
-        let gaps = enemy(key).unresolved;
+        let gaps = enemy_of(prefabs, key).unresolved;
         assert_eq!(gaps.len(), expected.len(), "{gaps:?}");
         for (gap, expected) in gaps.iter().zip(expected) {
             let gap = gap.to_string();

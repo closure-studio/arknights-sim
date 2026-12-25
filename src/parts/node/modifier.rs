@@ -2,7 +2,7 @@
 use super::flow::TargetOptions;
 use super::{Site, key, one_of, optional_key, require, target, wants};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
-use crate::engine::context::{ActionTargetType, HpChange, Modification, Snapshot};
+use crate::engine::context::{ActionTargetType, Modification, Snapshot};
 use crate::engine::{BattleController, BlackboardValue, BuffEvent, Fp};
 use crate::entity::{
     Base, Cancel, Content, DamageType, Flag, Limit, Order, Rules, Selector, TargetSide,
@@ -26,12 +26,13 @@ const MASKS: [(&str, u32); 9] = [
 ];
 const MASK: &str = "require a member of DamageTypeMask";
 
-/// Whether the DamageType (cs 426126) of `hit` is in `mask`.
-fn within(mask: u32, hit: &HpChange) -> bool {
-    let bit = match hit.damage {
-        DamageType::Physical => 1,
-        DamageType::Arts => 2,
-        DamageType::Heal => 4,
+/// Whether the DamageType (cs 426126) of a modifier is in `mask`.
+fn within(mask: u32, damage: Option<DamageType>) -> bool {
+    let bit = match damage {
+        None => 0,
+        Some(DamageType::Physical) => 1,
+        Some(DamageType::Arts) => 2,
+        Some(DamageType::Heal) => 4,
     };
     mask & (1 << bit) != 0
 }
@@ -64,11 +65,13 @@ impl ActionNode for Evade {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        let Some(Modification::Hp(mut hit)) = snapshot.modifier else {
+        // One of the DamageType NONE is no damage (31D8F8C).
+        let Modification::Hp(mut hit) = snapshot.modifier else {
             return false;
         };
         // It draws nothing for a hit that is cancelled (31D8CDC) or of another type (31D8CFC).
-        if hit.is_cancelled() || hit.damage == DamageType::Heal || !within(self.mask, &hit) {
+        let heals = hit.damage == DamageType::Heal;
+        if hit.is_cancelled() || heals || !within(self.mask, Some(hit.damage)) {
             return false;
         }
         let share = battle.fp(board, "prob", 0.);
@@ -80,7 +83,7 @@ impl ActionNode for Evade {
         if let Some(target) = snapshot.target {
             battle.raise_hit(BuffEvent::EvadeDamage, target, &mut hit);
         }
-        snapshot.modifier = Some(Modification::Hp(hit));
+        snapshot.modifier = Modification::Hp(hit);
         true
     }
 }
@@ -133,9 +136,10 @@ impl ActionNode for AtkScaleUp {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        let (Some(key), Some(info)) = (&self.key, &mut snapshot.atk_info) else {
+        let Some(key) = &self.key else {
             return false;
         };
+        let info = &mut snapshot.atk_info;
         if self.cancels && info.atk_scale == Fp::from(0) {
             return false;
         }
@@ -205,12 +209,12 @@ impl ActionNode for DamageScale {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        let Some(Modification::Hp(hit)) = &mut snapshot.modifier else {
-            return false;
-        };
-        // 322C1DC-1FC: a heal that is cancelled goes on.
-        let gone = hit.is_cancelled() && hit.damage != DamageType::Heal;
-        if gone || self.mask.is_some_and(|mask| !within(mask, hit)) {
+        let hit = &mut snapshot.modifier;
+        let damage = hit.damage();
+        // 322C1DC-1FC: one that is cancelled goes on if it is no damage (29CF1B4).
+        let damages = matches!(damage, Some(DamageType::Physical | DamageType::Arts));
+        let gone = hit.is_cancelled() && damages;
+        if gone || self.mask.is_some_and(|mask| !within(mask, damage)) {
             return false;
         }
         let own = if self.one_minus { ONE_MINUS } else { SCALE };
@@ -270,16 +274,16 @@ impl ActionNode for ConsumeTrySetHpZeroModifier {
     ) -> bool {
         let owner = battle.action_target(snapshot, ActionTargetType::BuffOwner);
         let undeadable = owner.is_some_and(|id| battle.unit(id).has(Flag::Undeadable));
-        let Some(Modification::ZeroHp(attempt)) = &mut snapshot.modifier else {
+        let Modification::ZeroHp(attempt) = &mut snapshot.modifier else {
             return false;
         };
-        if attempt.cancelled || self.spares && undeadable {
+        if attempt.is_cancelled() || self.spares && undeadable {
             return false;
         }
         attempt.delta = if self.blocks {
             Fp::from(0)
         } else {
-            attempt.change
+            attempt.change()
         };
         attempt.cancelled = true;
         true

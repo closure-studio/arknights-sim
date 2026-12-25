@@ -1,16 +1,18 @@
 //! Chapters 8 and 10 of P5_BATTLE_FRAMEWORK.md: the context, the walks and the entries of the events.
-use super::ability_tests::{MAIN_01_01, captured_battle};
+use super::ability_tests::{MAIN_01_01, SPOT, captured_battle, load};
 use super::buff_tests::{buff, struck, stunning};
 use super::lifecycle::Reason;
 use super::node_tests::{
-    Act, clear_all, cost, create, damage_scale, evade, give, named, new, with,
+    Act, clear_all, cost, create, damage_scale, evade, finish_buff, give, named, new, with,
 };
+use super::side_tests::{advance_until, start};
 use super::talent_tests::{neighbours, passive, uids};
 use super::*;
 use crate::engine::action::{ALL, ActionList, ActionNode, BoardRef, NodeRef, SourceType};
-use crate::engine::context::Snapshot;
+use crate::engine::context::{AbilityRef, ActionTargetType, Snapshot};
 use crate::engine::{InstanceId, Listener, ObjectPtr, UnitEvent};
-use crate::entity::{AbilityBuff, Attribute, BuffData, DamageType, Operation};
+use crate::entity::{AbilityBuff, AbilityId, Attribute, BuffData, DamageType, Operation};
+use crate::stage::ActiveTalent;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
@@ -214,6 +216,24 @@ fn the_other_buffs_hear_of_a_new_one() {
     assert_eq!(give(stun), [1, 2, 10, 20]);
 }
 
+/// 27680D0-2768100: whether a buff acts is asked once, before 36, so that one that ends itself then still
+/// hears of 45.
+#[test]
+fn a_buff_that_ends_itself_at_36_still_hears_of_45() {
+    use BuffEvent::{OtherBuffStart, OtherResistableBuffStart};
+    let (mut b, croissant, _) = neighbours();
+    let events = [
+        (OtherBuffStart, vec![finish_buff()]),
+        (OtherResistableBuffStart, vec![cost(1)]),
+    ];
+    let own = with(buff("own", &[]), &events);
+    b.put(croissant, None, own);
+    let paid = costs(&mut b, |b| {
+        b.add_buff(croissant, None, stunning()).unwrap();
+    });
+    assert_eq!(paid, [1]);
+}
+
 /// The guards give back the context and the walk, also after a panic, and a clone that a callback makes
 /// is in neither.
 #[test]
@@ -286,10 +306,25 @@ fn a_panic_leaves_no_depth_behind() {
 fn a_unit_that_is_recycled_within_a_layer_stays_for_plain_references() {
     let (mut b, _, rangers) = neighbours();
     let own = ObjectPtr::new(&b, rangers);
+    let ability = AbilityRef {
+        owner: own,
+        ability: AbilityId(0),
+    };
     b.within(
-        |top| (top.source, top.main_target) = (Some(own), Some(rangers)),
+        |top| {
+            (top.source, top.main_target) = (Some(own), Some(rangers));
+            top.ability = Some(ability);
+        },
         |b| {
+            let owner = |b: &BattleController| {
+                let snapshot = b.snapshot();
+                assert_eq!(snapshot.ability, Some(ability));
+                b.action_target(&snapshot, ActionTargetType::AbilityOwner)
+            };
+            assert_eq!(owner(b), Some(rangers));
             b.finish_me(rangers, Reason::Withdraw);
+            // It locks its owner at each question (315CD8C, 268845C).
+            assert_eq!(owner(b), None);
             let snapshot = b.snapshot();
             assert_eq!(
                 (snapshot.source, snapshot.main_target),
@@ -457,6 +492,49 @@ fn a_unit_leaves_through_the_buffs_and_the_pools() {
         [1, 12, 3, 14, 4, 14, 15, 106]
     );
     assert_eq!(gone(Reason::Withdraw, None), [3, 14, 4, 14, 15, 106]);
+}
+
+/// Unit.OnBorn 2BCF9F0-FAC4 and Character.OnBorn 2B699FC-A3C (native-2.md, Popukar, #84643-95): 12, the common
+/// abilities, the two events of the battle, 35, and only then the trait.
+#[test]
+fn a_birth_is_heard_of_around_the_common_abilities_and_before_the_trait() {
+    use BuffEvent::{BuffStart, OwnerBorn, OwnerPostBorn};
+    let heard = |by| {
+        [
+            (BuffStart, by),
+            (OwnerBorn, by + 1),
+            (OwnerPostBorn, by + 2),
+        ]
+    };
+    let mut run = load("main_00-01", &[(SPOT, 60, (2, 6), 1)]);
+    let talent = ActiveTalent {
+        mode: None,
+        passives: vec![pays("talent", &heard(10))],
+        aura: None,
+    };
+    let operator = run.squad.iter_mut().next().unwrap();
+    operator.talents = vec![talent];
+    operator.commons = vec![pays("common", &heard(20))];
+    operator.own_trait = vec![pays("trait", &heard(30))];
+    let mut b = start(run);
+    for (event, by) in [(BattleEvent::UnitBorn, 1), (BattleEvent::UnitPostBorn, 2)] {
+        b.events.listen(event, false, &paid(by));
+    }
+    let deployed = |b: &BattleController| b.operators().next().is_some();
+    advance_until(&mut b, |b| b.fixed_frame_cnt() == 59);
+    let before = b.trace().unwrap().len();
+    advance_until(&mut b, deployed);
+    let rows = b.trace().unwrap()[before..].iter();
+    let paid = rows.filter_map(|row| match row.event {
+        Event::CostMod { delta, .. } if delta > 0 => Some(delta),
+        _ => None,
+    });
+    let mut paid: Vec<_> = paid.collect();
+    // An enemy is born with the two of the battle alone.
+    while paid.starts_with(&[1, 2]) {
+        paid.drain(..2);
+    }
+    assert_eq!(paid, [11, 20, 1, 2, 12, 22, 30]);
 }
 
 /// Each unit is born, leaves and, if it is an enemy, is recycled once for the battle.

@@ -206,7 +206,8 @@ fn trigger(d: &mut dyn Fields, rule: crate::read::Rule) -> Result<Option<Trigger
     }))
 }
 
-/// The `blackboard` of a buff. An entry with a `valueStr` is that string.
+/// The `blackboard` of a buff: its entries as they are, also those that share a key. One with a
+/// `valueStr` is that string.
 fn own_board(d: &mut dyn Fields) -> Result<Blackboard> {
     let mut entries = Vec::new();
     d.each("blackboard", &mut |entry| {
@@ -214,15 +215,13 @@ fn own_board(d: &mut dyn Fields) -> Result<Blackboard> {
         entries.push((key, text, entry.real("value")?));
         Ok(())
     })?;
-    let mut board = Blackboard::default();
-    for (key, text, number) in entries {
-        let key = key.filter(|key| key.is_ascii() && !board.has(key));
-        let rule = Data("require distinct ASCII keys");
-        let key = key.ok_or_else(|| d.reject("blackboard", rule))?;
+    let entries = entries.into_iter().map(|(key, text, number)| {
+        let key = key.filter(|key| key.is_ascii());
+        let key = key.ok_or_else(|| d.reject("blackboard", Data("require ASCII keys")))?;
         let value = text.map_or(BlackboardValue::Number(number), BlackboardValue::String);
-        board.put(&key, value);
-    }
-    Ok(board)
+        Ok((key, value))
+    });
+    entries.collect()
 }
 
 fn flags(d: &mut dyn Fields, known: &[Known]) -> Result<Vec<Flag>> {

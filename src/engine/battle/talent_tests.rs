@@ -1070,7 +1070,7 @@ fn a_list_of_nodes_runs_by_the_rules_of_run_actions() {
             }),
             source: Some(croissant),
             target: Some(croissant),
-            modifier: Some(Modification::Hp(hit)),
+            modifier: Modification::Hp(hit),
             ..b.snapshot()
         };
         let result = run_as(&mut b, nodes, source, &mut snapshot);

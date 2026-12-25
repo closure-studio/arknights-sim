@@ -27,6 +27,8 @@ mod buff_tests;
 #[cfg(test)]
 mod buff_time_tests;
 #[cfg(test)]
+mod cast_tests;
+#[cfg(test)]
 mod event_tests;
 #[cfg(test)]
 mod frame_tests;

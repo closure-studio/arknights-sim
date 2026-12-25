@@ -187,15 +187,14 @@ impl BattleController {
                 return true;
             }
         }
-        if let Some(selector) = selector {
-            self.raise_ability(BuffEvent::AbilityStart, id, ability);
-            if let Some(target) = input {
-                self.face_target(id, target);
-            }
+        let cast = if let Some(selector) = selector {
             let input = input.map(|target| ObjectPtr::new(self, target));
-            self.start_cast(id, ability, Aim::AtEvent(selector, input), false, None);
-        } else if !self.cast_directly(id, ability, false, None) {
-            // UseSkill returns what DoCast does (2A63104).
+            self.start_cast(id, ability, Aim::AtEvent(selector, input), false, None)
+        } else {
+            self.cast_directly(id, ability, false, None)
+        };
+        // UseSkill returns what DoCast does (2A63104).
+        if !cast {
             return false;
         }
         self.commit_cast(id);
