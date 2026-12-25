@@ -268,9 +268,8 @@ impl<'a> Templates<'a> {
             let row = BuffEvent::named(name).ok_or_else(|| nodes.reject(rule))?;
             // The start of a buff that comes before its unit is born waits for the first update.
             let waits = to.comes == Comes::Own && row.event == BuffEvent::BuffStart;
-            if let Some(owner) = row.missing.or(waits.then_some("T4")) {
-                return Err(nodes.unwired(name, owner));
-            }
+            let missing = row.missing.or(waits.then_some("T4"));
+            let wired = missing.map_or(Ok(()), |owner| Err(nodes.unwired(name, owner)));
             let event = row.event;
             let mut site = Site {
                 event,
@@ -280,7 +279,8 @@ impl<'a> Templates<'a> {
                 names,
                 t: self,
             };
-            Ok((event, list(nodes, &mut site)?))
+            let list = list(nodes, &mut site);
+            wired.and(list).map(|list| (event, list))
         }));
         Ok(Arc::new(lists?.into_iter().collect()))
     }

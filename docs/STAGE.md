@@ -349,7 +349,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 敌人 | 从等级 0 起依次叠加到所求等级，再叠加关卡 `overwrittenData`（`0x442F718`、`0x442FA2C`）。`talentBlackboard`、`skills` 没有 `m_defined`，空值沿用前一层。黑板按原键删除后追加（`0x4430784`）；同键技能用后者的字段，两张非空黑板合并，移到末尾（`0x4430BD8`）。 |
 | 黑板 | [blackboard.rs](../src/engine/blackboard.rs)。`valueStr` 为空即数值。查找和 `assign` 不分大小写，`assign` 就地替换并采用新键（`0x4350C4C`）。取前缀区分大小写，去掉前缀后键转小写（`0x4352CAC`、`0x4350E5C`）。`attack@` 投影是派生视图，原黑板不变。 |
 
-仅大小写不同的重复键、空键和非可打印 ASCII 键均拒绝。
+空键和非可打印 ASCII 键均拒绝。仅大小写不同的重复键按原次序保留，查找取第一个（`0x4350038`、`0x4350C48`）。
 
 **模组。** `Member.module` 为 `None` 或 `Module { id, level }`，`id` 是 `uniEquipId`，`level` 从 1 计。
 

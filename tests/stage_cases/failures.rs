@@ -242,3 +242,41 @@ fn one_cause_is_reported_once_for_each_user() {
     let expected = [(MissingPart, hers), (MissingPart, its)];
     assert_eq!(told(&cut, &prefabs, &pair()), expected);
 }
+
+/// Native loads the nodes of an event whether or not anything ever brings it (2740734).
+#[test]
+fn an_event_that_nothing_brings_does_not_hide_its_nodes() {
+    let mut cut = FIXTURE.clone();
+    let node =
+        json!([{ "$type": "Torappu.Battle.Action.Nodes+AdvancedApplyDamage, Assembly-CSharp" }]);
+    let list = "/gyuki_e_muso[heal]/eventToActions/ON_BUFF_TRIGGER";
+    set(&mut cut, TEMPLATES, list, node);
+    let list = format!(
+        "{MODULE} template gyuki_e_muso creates gyuki_e_muso[heal].eventToActions.ON_BUFF_TRIGGER"
+    );
+    let expected = [
+        format!("{list}: nothing brings the event ON_BUFF_TRIGGER yet (T4)"),
+        format!("{list}[0].$type: no part is registered for AdvancedApplyDamage"),
+    ];
+    let expected = expected.map(|text| (MissingPart, text));
+    assert_eq!(told(&cut, &PREFABS, &with_module(1)), expected);
+}
+
+/// A time that is no number is told with the rest, and the operations are not sorted by it.
+#[test]
+fn a_time_that_is_no_number_is_told_with_the_rest() {
+    let mut input = pair();
+    input.operations[0].stamp = 0x7fc0_0000;
+    let time = "operation.stamp: require nonnegative FP-representable f32 times";
+    let alone = [(BadData, time.to_owned())];
+    assert_eq!(told(&FIXTURE, &PREFABS, &input), alone);
+    let mut cut = FIXTURE.clone();
+    let row = "/stages/main_00-01/isStoryOnly";
+    set(&mut cut, STAGES, row, json!(true));
+    let both = told(&cut, &PREFABS, &input);
+    let both: Vec<_> = both.iter().map(|(_, text)| &**text).collect();
+    assert_eq!(
+        both,
+        ["stages[main_00-01].isStoryOnly: require false", time]
+    );
+}

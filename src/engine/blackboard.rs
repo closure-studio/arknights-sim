@@ -161,6 +161,13 @@ impl Blackboard {
     }
 }
 
+/// The constructor that takes a list 4350038: the entries as they are, also those that share a key.
+impl FromIterator<(String, BlackboardValue)> for Blackboard {
+    fn from_iter<T: IntoIterator<Item = (String, BlackboardValue)>>(entries: T) -> Self {
+        Self(entries.into_iter().collect())
+    }
+}
+
 /// String.Compare(a, b, ignoreCase): by culture, which for the keys that loading admits is by letter.
 fn same(one: &str, other: &str) -> bool {
     one.eq_ignore_ascii_case(other)
