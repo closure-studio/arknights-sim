@@ -427,6 +427,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
   | `SpShowBuff` | 只影响界面，有目标就为真（`0x31C03B4`；没有别的读者是推断） | |
   | `AOEDamage` | 以本增益的来源为攻击者，对自己周围 `_rangeId` 范围内的每个地面敌人造成一次法术伤害，倍率取黑板中 `_damageScale` 所指的项，没有则为 1（`0x322E594`、`0x322F464`） | 不在干员自己给自己的增益上；其他选项。黑板有 `range_id` 时也拒绝，它会替换范围（`0x322ED98`）。`_modifierKey` 和黑板的 `modifier_custom_key` 是这次修正的键，供 `CheckModifierContainsKey` 询问（`0x322F34C`、`0x322F360`） |
   | `Knockback` | 见「推动」。推力为 0 时返回假（`0x327A750`） | `_useSourceDirection` |
+  | `InstantKill` | 结束目标，`_killSource` 时结束来源，并返回它是否仍存活（`0x322B0C8`）。依次看：`_noReason` 以原因 7 离场；`_markReachExit` 以原因 1 离场，`_switchState` 时先进入 REACH_EXIT，只有这样才继续往前走（`0x2B93DD0`）；否则自杀（`0x27B9380`），增益和 Undeadable 都救不了（`0x27BD5E4`、`0x27BD8C0`），`_noSource` 时原因是 8 | `_skipReborn`（等 T10）；`_withdrawIfRallyPoint`（等 T11） |
+  | `SetDisappear` | 只对敌人（`0x334D858`）：先发 28 或 43，再改标志；消失时进入 DISAPPEAR，出现时强制转向路线（`0x273BBA8`、`0x2B87EFC`）。消失的单位不能被另一方选中、受伤或阻挡，走不动，游标的等待照常计时 | |
+  | `SwitchSide` | 注销，改阵营，再登记到各表末尾（`0x2BCF81C`）。阵营取黑板的 `value`，没有则为 `_sideType`（`0x334B27C`） | 不是单一阵营的值；`_alwaysShowEnemyHp`、`_markEnemyKilled`（等 T13） |
 
 - *节点的执行。* `run_actions`（[action.rs](../src/engine/action.rs)）与 `ActionUtil.RunActions`（`0x3377290`）相同：上一个结果从真开始；节点不允许本次来源（`allowedSource`，`0x33774C0`）或执行条件不满足（`0x33774D4`）时，列表到此为止并返回假；否则执行它，用它的结果取代上一个。所以节点返回假并不结束列表：其后 `AlwaysNext` 总是执行，`IfNot` 只在上一个为假时执行，两者都返回真，其余节点要求上一个为真（`0x33771BC`）。空列表返回真。例如 `Evade`、`IfNot`、`CreateBuff` 只反击没有被闪避的命中。
 - *事件的遍历。* 除 `ON_BUFF_START` 和 `ON_BUFF_FINISH` 外，事件都由 `raise` 发起（`0x27614C8`、`0x2762CA0`、`0x2764230`、`0x2763964`、`0x276B8F8`、`0x276BDF4`）：取增益列表的副本，按 UID 次序，轮到时再查该增益是否生效（`0x27616EC`、`0x2762EC4`、`0x276446C`、`0x2763BAC`、`0x276BB40`、`0x276C038`），所以在遍历中失效的不再收到；倍率、伤害和取消原因依次传给下一个节点和下一个增益，下一次命中重新开始。已失效的增益在遍历之后收尾，没有任何节点时也一样，只有 `ON_POST_TRY_SET_HP_ZERO` 在没有生效的增益有非空列表时不收尾（`0x276BEC4`、`0x273F13C`）。每个增益对每个事件各记一个深度：在自己的节点中再次收到同一事件最多到两层，`ON_TARGET_KILLED` 为十层，再深就跳过它的节点（`0x2741C84`、`0x274B2E8`）；别的增益和别的事件不受影响。
@@ -639,7 +642,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 各对象的位置不影响范围，因此不检查：每次搜索先把范围移到施放者的地图位置，之后还原（2AB0530–548、2AB05B8），技能的根对象在挂到干员时已重置（2B6C90C）。`_useBlackboardRangeId`、`_extendable` 须为 0。这些条件只有静态依据，没有采集过改动后的预制体；准入的单位全部满足。
 
-**目标资格。** 分两层。范围搜索、阻挡、施放效果和伤害都要求目标存活，即状态机在运行且 HP 大于 0（`valid_target`；27AEE6C、2A9A53C、2B802A4、2694700、27AA010）。范围搜索另对异阵营目标查 `isTargetFree`（`located`；2B212A8、2B25648–5C、27B5118），同阵营不查：未落位、已消失，或带 TARGET_FREE、INVINCIBLE、INVISIBLE、TOWER_TARGET_FREE 之一的单位不能选；其中本版只有未落位和 INVINCIBLE 会出现，后者另由触发器对同阵营隐藏，见「免治疗、免阻挡和无敌」。干员在 BORN 状态结束时才落位（2B70F14、2B711B0），敌人出生即落位（2B87538），因此射手看不到入场中的干员，而阻挡和近战不受此限：入场中的干员照样阻挡敌人、被它攻击和受伤。STUNNED 不在上述标志中，眩晕单位仍可被选中和命中。采集的 2,178 个范围候选中，状态有记录的 1,598 个全部符合：13 个处于状态 7 的干员均被拒，其余 1,585 个均通过，其中一个是眩晕的敌人。另 580 个是未记录状态的召唤物和装置，10 次被拒都在同一召唤物出生后的 30 帧内。
+**目标资格。** 分两层。范围搜索、阻挡、施放效果和伤害都要求目标存活，即状态机在运行且 HP 大于 0（`alive`；27AEE6C、2A9A53C、2B802A4、2694700、27AA010）。范围搜索另对异阵营目标查 `isTargetFree`（`located`；2B212A8、2B25648–5C、27B5118），同阵营不查：未落位、已消失，或带 TARGET_FREE、INVINCIBLE、INVISIBLE、TOWER_TARGET_FREE 之一的单位不能选；其中本版只有未落位、已消失和 INVINCIBLE 会出现，后两者另由触发器对同阵营隐藏，见「免治疗、免阻挡和无敌」。干员在 BORN 状态结束时才落位（2B70F14、2B711B0），敌人出生即落位（2B87538），因此射手看不到入场中的干员，而阻挡和近战不受此限：入场中的干员照样阻挡敌人、被它攻击和受伤。STUNNED 不在上述标志中，眩晕单位仍可被选中和命中。采集的 2,178 个范围候选中，状态有记录的 1,598 个全部符合：13 个处于状态 7 的干员均被拒，其余 1,585 个均通过，其中一个是眩晕的敌人。另 580 个是未记录状态的召唤物和装置，10 次被拒都在同一召唤物出生后的 30 帧内。
 
 **阵营资格。** 实际阵营与对象类型、`PlayerSide` 相互独立。搜索只看阵营，不看目标的实现类型（ConvertSideType 2BF7634，表 9ED6DB0）：`_targetSide` 为 2 时，友方选敌方，敌方选友方或中立，中立选敌方；为 1 时只选与施放者相同的阵营，包括施放者自己；近战取阻挡列表时原生不复查此项（2AC5EC0、2B2608C）。阻挡不用选择器的阵营，见「阻挡资格」。中立单位尚不准入。客户端 2.8.01 的 R8-2 原生录制确认了换算表、运行时阵营，以及平民在阻挡范围内被掩码拒绝、不进入干员的索敌候选；近战取阻挡列表不复查阵营只有静态依据。录制中远程敌人会攻击平民；这里的搜索同样会选中中立阵营的敌人对象。它在 30-p50 中优先平民是因为选择器带增益键，不是普通仇恨顺序。
 
@@ -1122,7 +1125,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 预置单位不能撤退由 `builtPredefined` 决定：没有 `_ignoreParentWithdrawable` 时，`_withdrawable` 为 1 也无效（2B5C310、2BB94EC）。
 
-**敌人朝向。** 朝向决定枪口在哪一侧。出生时按游标的下一方向（InitFaceTo 2B87800），之后每次移动按移动方向（2B897E4），进入目标前最后 0.25 格不转（2B897BC–D8）；近乎竖直的移动（|y| > 0.992）改看路线的下一个转向（2B88094、297AF50）。施放时面向目标，距离不超过 0.2 不转（27B67C4）；阻挡本身不转向。SingleSpineAnimator 直接比较传入的向量，不归一化，|x| ≤ 0.05 保持原侧（26B4C28、26F2E00）。在此之前朝向是 FaceSwitcher 的 `_defaultLOrR`：1 为右，其余为左（26A5B90、26A4BFC）。`_dontSetEnemyFaceByCursorWhenBorn`、`_useMoveDirAsFaceDir`、`_isFixedRotation` 非零的敌人不能带阵容运行。`57-refs` 第 1 局录到四次向左射击：两名弩手施放时 `face52` 的新方向 X 均为负，分别在 F2702、F2770、F2843、F2916 发射。
+**敌人朝向。** 朝向决定枪口在哪一侧。出生时按游标的下一方向（InitFaceTo 2B87800），之后每次移动按移动方向（2B897E4），进入目标前最后 0.25 格不转（2B897BC–D8）；近乎竖直的移动（|y| > 0.992）改看路线的下一个转向（2B88094、297AF50）。被眩晕的不转，冻结的只有强制才转（27B634C、2B87E8C）。身体的方向随朝向改变，改变之前发事件 67，之后发 66（27B0660）；`_bodyDirectionPolicy` 为 1 的只分左右（2B87B48）。施放时面向目标，距离不超过 0.2 不转（27B67C4）；阻挡本身不转向。SingleSpineAnimator 直接比较传入的向量，不归一化，|x| ≤ 0.05 保持原侧（26B4C28、26F2E00）。在此之前朝向是 FaceSwitcher 的 `_defaultLOrR`：1 为右，其余为左（26A5B90、26A4BFC）。`_dontSetEnemyFaceByCursorWhenBorn`、`_useMoveDirAsFaceDir`、`_isFixedRotation` 非零的敌人不能带阵容运行。`57-refs` 第 1 局录到四次向左射击：两名弩手施放时 `face52` 的新方向 X 均为负，分别在 F2702、F2770、F2843、F2916 发射。
 
 **干员初始朝向。** 部署方向为右或左时朝该侧。为上或下时，部署方向先加上 0.5 倍的一侧单位向量，归一化后强制转向（`Character.OnBorn` 2B698D0–2B699F0）；这一侧由全部路线的起点列与干员所在列比较得出（`Map.TryGetInitialLOrR` 2969F14–296A064）：
 

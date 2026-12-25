@@ -1,12 +1,15 @@
 use super::Reason;
 use super::ability_tests::{MAIN_01_01, SLIME, SPOT, captured_battle, load};
-use super::side_tests::{start, template};
-use crate::engine::{BattleController, FIXED_DELTA_TIME_FP, InstanceId};
+use super::flag_tests::gives;
+use super::modifier_tests::{Log, does};
+use super::side_tests::{advance_until, start, template};
+use crate::engine::{BattleController, BuffEvent, FIXED_DELTA_TIME_FP, Flag, InstanceId};
 use crate::entity::ModeEntry;
 use crate::math::Vec2;
 
 const LEFT: Vec2 = (-1., 0.);
 const RIGHT: Vec2 = (1., 0.);
+const UP: Vec2 = (0., 1.);
 
 /// 95-p56d battle 2, where Meteor (84) turns from right to left at F1312, with her back shown.
 fn turning(frame: u32) -> (BattleController, InstanceId) {
@@ -39,11 +42,6 @@ fn sides(b: &BattleController, id: InstanceId) -> String {
 fn face(b: &mut BattleController, id: InstanceId, to: Vec2, forced: bool) {
     let (c, mut tweens) = b.character_and_tweens(id);
     c.face(to, forced, &mut tweens);
-}
-/// Turns the unit as an enemy turns.
-fn face_enemy(b: &mut BattleController, id: InstanceId, to: Vec2, forced: bool) {
-    let (unit, mut tweens) = b.unit_and_tweens(id);
-    unit.face(to, forced, &mut tweens);
 }
 fn aim(b: &BattleController, id: InstanceId) -> [f32; 3] {
     let c = b.character(id);
@@ -148,7 +146,7 @@ fn what_forces_a_direction_shows_it_at_once() {
     let pose = b.unit(new).pose();
     assert!(!pose.left && pose.turn.is_none());
     // Its `_switchTime` is 0.1. From below, left is clockwise.
-    face_enemy(&mut b, new, LEFT, false);
+    b.face_enemy(new, LEFT, false);
     assert!(b.unit(new).pose().turn.unwrap().clockwise);
     assert_eq!(sides(&b, new), "RLLllll");
     // It slides to where it is blocked at the same time, in a fifth of a second.
@@ -179,8 +177,8 @@ fn a_mode_switch_ends_the_turn_of_an_enemy_that_looks_sideways() {
         }
     };
     // It moves to the left, turns to the right and still shows the left.
-    face_enemy(&mut b, id, LEFT, true);
-    face_enemy(&mut b, id, RIGHT, false);
+    b.face_enemy(id, LEFT, true);
+    b.face_enemy(id, RIGHT, false);
     b.tick_tweens(FIXED_DELTA_TIME_FP);
     let pose = b.unit(id).pose();
     assert!(pose.left && pose.turn.is_some());
@@ -189,8 +187,54 @@ fn a_mode_switch_ends_the_turn_of_an_enemy_that_looks_sideways() {
     let pose = b.unit(id).pose();
     assert!(!pose.left && pose.turn.is_none());
     // Its animator knows only left and right (26B4D0C): from any other direction the turn goes on.
-    face_enemy(&mut up, id, (0., 1.), false);
+    up.face_enemy(id, (0., 1.), false);
     assert!(up.switch_mode(id, 1).unwrap());
     let pose = up.unit(id).pose();
     assert!(pose.left && pose.turn.is_some());
+}
+
+/// N2, 27B0660: 67 still sees the old direction of the body and 66 the new one, and the same one tells nothing
+/// though it is forced. 27B634C and 2B87E8C: one that is frozen turns only by force, one that is stunned not at
+/// all. 2B87B48: a body can follow the side of its graphic alone.
+#[test]
+fn a_body_tells_of_its_direction_before_and_after_it_turns() {
+    let turns = |sideways, given: Option<Flag>| {
+        let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 1)]);
+        run.stage.enemies.get_mut(SLIME).unwrap().1.sideways = sideways;
+        let mut b = start(run);
+        advance_until(&mut b, |b| b.enemies().next().is_some());
+        let id = b.enemies().next().unwrap().0;
+        b.face_enemy(id, LEFT, true);
+        if let Some(flag) = given {
+            b.put(id, None, gives("held", &[flag]));
+        }
+        let log = Log::default();
+        for (event, number) in [
+            (BuffEvent::BeforeDirectionChange, 67),
+            (BuffEvent::DirectionChanged, 66),
+        ] {
+            let own = log.clone();
+            does(&mut b, id, event, move |b, _| {
+                own.say(format!("{number}:{}", b.unit(id).direction));
+            });
+        }
+        [
+            (false, LEFT),
+            (true, LEFT),
+            (false, UP),
+            (true, UP),
+            (false, RIGHT),
+        ]
+        .map(|(forced, to)| {
+            b.face_enemy(id, to, forced);
+            log.take()
+        })
+    };
+    assert_eq!(turns(false, None), ["", "", "67:3 66:0", "", "67:0 66:1"]);
+    assert_eq!(turns(true, None), ["", "", "", "", "67:3 66:1"]);
+    assert_eq!(
+        turns(false, Some(Flag::Frozen)),
+        ["", "", "", "67:3 66:0", ""]
+    );
+    assert_eq!(turns(false, Some(Flag::Stunned)), [""; 5]);
 }

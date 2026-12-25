@@ -93,7 +93,7 @@ impl BattleController {
                         && self.alive(enemy)
                         // Enemy.hasCombat 2B7BA98, of the current mode.
                         && e.unit.slots().combat.is_some()
-                        && !e.block_free()
+                        && !e.unit.block_free()
                         && e.ground;
                     blockable.then(|| Candidate {
                         uid: self.instance_uid(enemy),

@@ -162,7 +162,7 @@ fn a_push_brings_a_flag_and_takes_it_away() {
     );
     let push = |b: &mut BattleController| b.knock_back(slime, (1., 0.), 450.);
     assert_eq!(costs(&mut b, push), [13, 3]);
-    assert!(b.enemy(slime).block_free());
+    assert!(b.enemy(slime).unit.block_free());
     assert_eq!(costs(&mut b, push), [0; 0], "it is in the state already");
     let mut immune = b.clone();
     let masks = Masks {
@@ -170,11 +170,11 @@ fn a_push_brings_a_flag_and_takes_it_away() {
         ..Masks::default()
     };
     immune.put(slime, None, masked("immune", masks));
-    assert!(!immune.enemy(slime).block_free());
+    assert!(!immune.enemy(slime).unit.block_free());
     let mut dead = b.clone();
     let end = |b: &BattleController| b.enemy(slime).state() != Some(EnemyState::Unbalance);
     assert_eq!(costs(&mut b, |b| advance_until(b, end)), [13, 3, 4]);
-    assert!(!b.enemy(slime).block_free());
+    assert!(!b.enemy(slime).unit.block_free());
     assert_eq!(
         costs(&mut dead, |b| b.finish_me(slime, Reason::HpZero)),
         [13, 3, 4]

@@ -41,6 +41,7 @@ mod element;
 mod element_tests;
 #[cfg(test)]
 mod event_tests;
+mod facing;
 #[cfg(test)]
 mod flag_tests;
 #[cfg(test)]
@@ -295,11 +296,8 @@ impl BattleController {
         self.game.as_ref()
     }
 
-    pub(super) fn stage_objects_and_tweens(
-        &mut self,
-    ) -> Option<(&Stage, &mut ObjectManager, &mut Tweens)> {
-        let stage = self.game.as_ref()?.stage();
-        Some((stage, &mut self.object_manager, &mut self.tweens))
+    pub(super) fn stage_and_objects(&mut self) -> Option<(&Stage, &mut ObjectManager)> {
+        Some((self.game.as_ref()?.stage(), &mut self.object_manager))
     }
 
     pub(super) fn pool_enemy(&mut self, template: usize, hp: Fp) -> SchedulerCounts {

@@ -32,16 +32,17 @@ impl BattleController {
             Limit::Most(most) => most,
             Limit::Blocks => self.unit(id).int(Attribute::BlockCnt).max(1) as usize,
         };
-        // isTargetFree 27B5278 hides an invincible unit from another side, isHiddenToAlly 27B592C
-        // from its own.
-        let invincible = |target: InstanceId| self.unit(target).has(Flag::Invincible);
         // Native takes blocked enemies without re-checking side or range (2AC5EC0, 2B2608C), but
         // skips an invincible one (2ABDF1C). The rest comes from the range (2AC66A4-6794). An enemy
         // holds no one (admission rule 21).
         let mut targets = Vec::new();
         if rules.blocked_first && !self.is_enemy(id) {
             let blocked = self.character(id).blocked.iter().copied();
-            targets.extend(blocked.filter(|&held| !invincible(held)).take(most));
+            targets.extend(
+                blocked
+                    .filter(|&held| !self.unit(held).invincible())
+                    .take(most),
+            );
         }
         if targets.len() == most {
             return targets;
@@ -49,18 +50,25 @@ impl BattleController {
         let source = self.unit(id).side;
         // Only a heal has its own side as the target side.
         let heals = matches!(rules.side, TargetSide::Same);
+        // 2B25648-5C asks isTargetFree of another side only, and isHiddenToAlly 27B5858 lets an operator of
+        // its own be found that is invincible because it sleeps.
+        let hidden = |target: InstanceId| {
+            let unit = self.unit(target);
+            match unit.side == source {
+                true => unit.has(Flag::Invincible) && !unit.has(Flag::Doze),
+                false => self.target_free(target),
+            }
+        };
         let found = self.tables().all().iter().copied().filter(|&target| {
             let unit = self.unit(target);
             rules.side.admits(source, unit.side)
                 && !targets.contains(&target)
                 && self.alive(target)
-                && !invincible(target)
+                && !hidden(target)
                 // 2B25728-50.
                 && !(unit.side == source && unit.has(Flag::AllyTargetFree))
                 // 2B25814-2C.
                 && !(heals && unit.has(Flag::HealFree))
-                // 2B25648-5C asks this of another side only.
-                && (unit.side == source || self.located(target))
                 && (!rules.ground_only || self.on_ground(target))
                 && self.reaches(id, &selector.reach, target)
         });
@@ -90,9 +98,13 @@ impl BattleController {
         targets.extend(found.into_iter().map(|(.., target)| target).take(free));
         targets
     }
-    /// `isTargetFree` 27B5118 hides a unit until OnLocate. Enemies are located at birth (2B87424).
+    /// m_isLocated, from OnLocate on. Enemies are located at birth (2B87424).
     pub(super) fn located(&self, id: InstanceId) -> bool {
         self.is_enemy(id) || self.character(id).located
+    }
+    /// Entity.isTargetFree 27B5118, without the flags of 27B51B8 that wait for T7.
+    pub(crate) fn target_free(&self, id: InstanceId) -> bool {
+        !self.located(id) || self.unit(id).invincible()
     }
     /// An operator's motion mode is WALK.
     pub(crate) fn on_ground(&self, id: InstanceId) -> bool {
@@ -152,7 +164,7 @@ impl BattleController {
             Reach::Circle(reach) => within((x, y), (a, b), reach + radius),
             Reach::Tiles(tiles) => {
                 let (dx, dy) = (a - x, b - y);
-                let (col, row) = match self.character(id).direction {
+                let (col, row) = match self.unit(id).direction {
                     0 => (dy, -dx),
                     1 => (dx, dy),
                     2 => (-dy, dx),

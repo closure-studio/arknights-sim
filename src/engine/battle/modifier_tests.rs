@@ -2,6 +2,7 @@
 use super::buff_tests::{buff, flagged, run_for};
 use super::event_tests::pays;
 use super::flag_tests::masked;
+use super::modifier::HpSwitches;
 use super::node_tests::{act, always_next, area, consume, damage, give, named, new, run_as};
 use super::push_tests::held;
 use super::talent_tests::{keyed, neighbours, passive};
@@ -1000,7 +1001,7 @@ fn a_write_compares_with_the_tolerance() {
             let (log, name) = (log.clone(), format!("T{}", event as u32));
             does(&mut b, target, event, move |_, _| log.say(name.clone()));
         }
-        b.set_hp(target, hp, |_, _| {});
+        b.set_hp(target, hp, HpSwitches::default(), |_, _| {});
         (b.unit(target).hp.raw_value(), log.take())
     };
     assert_eq!(written(Fp::from_raw(42_949)), (0, "T27".into()));

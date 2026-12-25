@@ -242,7 +242,7 @@ impl ActionNode for IfTarget {
         let (walks, flies) = self.motion;
         let moves = if battle.on_ground(id) { walks } else { flies };
         moves
-            && !(self.free && battle.unit(id).has(Flag::Invincible))
+            && !(self.free && battle.target_free(id))
             && (!self.alive || battle.alive(id))
             && self.enemy.is_none_or(|enemy| enemy == battle.is_enemy(id))
     }
@@ -430,11 +430,10 @@ impl TargetOptions {
             flies
         };
         // isTargetFree hides it from another side (2B25650-60), isAllyTargetFree from its own.
-        let hidden = if from == to {
-            Flag::AllyTargetFree
-        } else {
-            Flag::Invincible
+        let hidden = || match from == to {
+            true => battle.unit(target).has(Flag::AllyTargetFree),
+            false => battle.target_free(target),
         };
-        self.side.admits(from, to) && moves && !(self.advanced && battle.unit(target).has(hidden))
+        self.side.admits(from, to) && moves && !(self.advanced && hidden())
     }
 }

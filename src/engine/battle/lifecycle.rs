@@ -1,8 +1,9 @@
 //! The one way in which a unit leaves (chapter 14 of P5_BATTLE_FRAMEWORK.md).
 use super::BattleController;
+use super::modifier::HpSwitches;
 use crate::engine::context::Layer;
-use crate::engine::{BattleEvent, BuffEvent, EnemyState, InstanceId, ObjectPtr};
-use crate::entity::Character;
+use crate::engine::{BattleEvent, BuffEvent, EnemyState, Fp, InstanceId, ObjectPtr, UnitEvent};
+use crate::entity::{BattleSide, Character};
 use crate::math::EPS;
 use crate::trace::Event;
 
@@ -132,12 +133,65 @@ impl BattleController {
         }
     }
 
-    /// Enemy.ReachExit 2B8B394.
-    pub(super) fn reach_exit(&mut self, id: InstanceId) {
-        let (stage, enemy, _) = self.stage_and_enemy(id);
-        enemy.pass_exit(stage);
-        self.request_state(id, EnemyState::ReachExit as i32);
+    /// Enemy.ReachExit 2B8B394, and FinishWithReachExit 2B8B464 and 27B955C, which need not change the state.
+    /// Only an enemy whose state changes moves on.
+    pub(crate) fn reach_exit(&mut self, id: InstanceId, switches: bool) {
+        if switches && self.is_enemy(id) {
+            self.request_state(id, EnemyState::ReachExit as i32);
+        }
         self.finish_me(id, Reason::ReachExit);
+    }
+
+    /// Entity.Suicide 27B9380. Only CheckEntitySuicide reads m_isSuicide.
+    pub(crate) fn suicide(&mut self, id: InstanceId, no_source: bool) {
+        if self.alive(id) {
+            let force = true;
+            let switches = HpSwitches { force, no_source };
+            self.set_hp(id, Fp::from(0), switches, |_, _| {});
+        }
+    }
+
+    /// BObject.SetDisappeared 273BBA8.
+    pub(crate) fn set_disappeared(&mut self, id: InstanceId, on: bool) {
+        if self.instance_uid(id) == 0 || self.unit(id).disappeared == on {
+            return;
+        }
+        // Entity.OnBeforeDisappearChanged 27C0630.
+        self.emit(UnitEvent::BeforeAppearOrDisappear, id, Layer::default());
+        let event = match on {
+            true => BuffEvent::BeforeDisappear,
+            false => BuffEvent::BeforeAppear,
+        };
+        self.raise(event, id, Layer::default());
+        self.unit_mut(id).disappeared = on;
+        if !self.is_enemy(id) {
+            // Character.OnDisappearChanged 2B6A700.
+            self.emit(UnitEvent::AppearOrDisappear, id, Layer::default());
+            if on {
+                self.request_state(id, Character::DISAPPEAR);
+            }
+            return;
+        }
+        // Enemy.OnDisappearChanged 2B87EFC.
+        if on {
+            self.request_state(id, EnemyState::Disappear as i32);
+        } else {
+            let (stage, enemy) = self.stage_and_enemy(id);
+            let direction = enemy.next_direction(stage);
+            let to = enemy.route_facing(stage, direction);
+            self.face_enemy(id, to, true);
+        }
+        self.emit(UnitEvent::AppearOrDisappear, id, Layer::default());
+    }
+
+    /// Unit.SwitchSide 2BCF81C.
+    pub(crate) fn switch_side(&mut self, id: InstanceId, side: BattleSide) {
+        self.unregister_unit(id);
+        // Entity.SwitchSide 27BAF30.
+        self.unit_mut(id).side = side;
+        self.emit(UnitEvent::SideSwitch, id, Layer::default());
+        self.emit(BattleEvent::UnitSwitchSide, id, Layer::default());
+        self.register_unit(id);
     }
 
     /// Enemy.OnFinish 2B8CE8C. A state that has let it neither die nor reach the exit has not released it.

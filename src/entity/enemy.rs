@@ -2,7 +2,8 @@ use super::contact::{Bounds, Capsule, Contacts};
 use super::cursor::DirectionCursor;
 use super::flags::Flags;
 use super::move_controller::MoveController;
-use crate::engine::{Flag, Fp, LegacyRandom, TweenId, UnitTweens};
+use super::unit::parse_direction;
+use crate::engine::{Flag, Fp, LegacyRandom, TweenId};
 use crate::math::{Vec2, is_zero, norm, store, within};
 use crate::stage::map::{EIGHT, TileMap};
 use crate::stage::{GridPosition, Stage};
@@ -21,6 +22,8 @@ pub enum EnemyState {
     /// Pushed: it slides, moves by nothing else and is not blocked. The first update that finds it
     /// slow enough only leaves the state, to `Stun` or `Frozen` if it is that and else to `Move`.
     Unbalance = 9,
+    /// It is not to be found until it appears again. It does not move, but the times of its route run on.
+    Disappear = 11,
     Frozen = 13,
 }
 
@@ -56,6 +59,8 @@ pub struct Enemy {
     pub(crate) die: Option<f32>,
     /// See `Prefab::capsule`.
     capsule: Option<Capsule>,
+    /// See `Prefab::sideways`.
+    sideways: bool,
 }
 
 impl Enemy {
@@ -72,7 +77,6 @@ impl Enemy {
         random: &mut LegacyRandom,
         pooled: bool,
         unit: super::Unit,
-        tweens: &mut UnitTweens,
     ) -> Self {
         let stage = &run.stage;
         let Some(route) = &stage.routes[route_index] else {
@@ -101,6 +105,7 @@ impl Enemy {
             slide: None,
             die: run.enemies[template].die,
             capsule: prefab.capsule,
+            sideways: prefab.sideways,
             prefab_key: key.clone(),
             template,
             position,
@@ -120,11 +125,13 @@ impl Enemy {
         };
         enemy.unit.attributes.flags = Flags::new(&data.immunities);
         enemy.unit.extend_ep(data.extra_ep);
-        // InitFaceTo (0x2B87800) asks the cursor, which may already pass its first node.
-        let locator = enemy.cursor.locator(position);
-        let direction = enemy.cursor.next_direction(stage, locator);
-        enemy.unit.face(direction, false, tweens);
         enemy
+    }
+
+    /// Where its cursor leads next, which may already pass its first node.
+    pub(crate) fn next_direction(&mut self, stage: &Stage) -> Vec2 {
+        let locator = self.cursor.locator(self.position);
+        self.cursor.next_direction(stage, locator)
     }
 
     pub(crate) fn stable_position(&self) -> Vec2 {
@@ -133,15 +140,12 @@ impl Enemy {
     pub(crate) fn slide_to(&mut self, position: Vec2) {
         self.position = store(position);
     }
-    /// Its way after the exit (Enemy.ReachExit 2B8B394).
+    /// Its way after the exit (m_contDirAfterEnd).
     pub(crate) fn pass_exit(&mut self, stage: &Stage) {
         self.cont_dir = self.cursor.direction_after_exit(stage);
     }
-    /// Enemy.KnockBack 2B80F48 along `direction`, which it then faces away from. The speeds add up.
-    pub(crate) fn push(&mut self, direction: Vec2, force: f32, now: Fp, tweens: &mut UnitTweens) {
-        if !is_zero(direction) {
-            self.unit.face((-direction.0, -direction.1), false, tweens);
-        }
+    /// The speed that Enemy.KnockBack 2B80F48 gives it along `direction`. The speeds add up.
+    pub(crate) fn push(&mut self, direction: Vec2, force: f32, now: Fp) {
         // Rigidbody2D.AddForce with Impulse leaves a kinematic body alone (libunity 57EA30).
         if self.capsule.is_some() {
             let impulse = |d: f32| d * force * Self::MOVE_MULTIPLIER * 0.02;
@@ -163,10 +167,6 @@ impl Enemy {
     pub(crate) fn stand(&mut self) {
         self.pushed = (0., 0.);
         self.contacts = Contacts::default();
-    }
-    /// Whether it cannot be blocked: Entity.isBlockFree 27B56C0.
-    pub(crate) fn block_free(&self) -> bool {
-        self.unit.has(Flag::BlockFree)
     }
     /// The state that its flags ask for, in this order in each of its states that asks (2B91CE8, 2B92C54,
     /// 2B9518C, 2B95740, 2B965E8, 2B984AC). It is the same one while it holds.
@@ -206,7 +206,8 @@ impl Enemy {
         }
     }
 
-    pub(crate) fn move_by_cursor(&mut self, stage: &Stage, dt: f32, tweens: &mut UnitTweens) {
+    /// Returns where the move makes it look, if it does.
+    pub(crate) fn move_by_cursor(&mut self, stage: &Stage, dt: f32) -> Option<Vec2> {
         let (x, y) = self.position;
         let grid = GridPosition::from_vector_position(x, y);
         if !stage.map.contains(grid) {
@@ -214,8 +215,7 @@ impl Enemy {
             let (dx, dy) = stage.map.go_back(grid);
             let speed = self.controller.speed;
             self.position = store((x + (dx * speed) * dt, y + (dy * speed) * dt));
-            self.face_route(stage, (dx, dy), tweens);
-            return;
+            return Some(self.route_facing(stage, (dx, dy)));
         }
         let locator = self.cursor.locator(self.position);
         let step = self.controller.speed * dt;
@@ -223,7 +223,7 @@ impl Enemy {
         if reached {
             // SB1: snapping preserves both the last velocity and the obstacle ticker.
             self.position = store(target);
-            return;
+            return None;
         }
         let direction = self.cursor.next_direction(stage, locator);
         let (mut dx, mut dy) = self.move_delta(stage, locator, direction, dt);
@@ -239,22 +239,28 @@ impl Enemy {
         }
         self.position = store((dx + x, dy + y));
         // 2B897BC–D8: no turn in the last quarter tile, which covers every snap above.
-        if !within(target, (x, y), 0.25) {
-            self.face_route(stage, direction, tweens);
-        }
+        (!within(target, (x, y), 0.25)).then(|| self.route_facing(stage, direction))
     }
 
     /// `_CalculateFaceDirection` (0x2B88094): an almost vertical move faces the next turn.
-    fn face_route(&mut self, stage: &Stage, direction: Vec2, tweens: &mut UnitTweens) {
-        let mut facing = direction;
+    pub(crate) fn route_facing(&self, stage: &Stage, direction: Vec2) -> Vec2 {
         if direction.1.abs() > 0.992 {
             let locator = self.cursor.locator(self.position);
             let turn = self.cursor.next_turn(stage, locator, direction);
             if !is_zero(turn) {
-                facing = turn;
+                return turn;
             }
         }
-        self.unit.face(facing, false, tweens);
+        direction
+    }
+    /// SetBodyDirectionWithPolicy 2B87B48, once its graphic looks `to` there.
+    pub(crate) fn body_direction(&self, to: Vec2) -> u8 {
+        match (self.sideways, self.unit.left) {
+            (false, _) => parse_direction(to, 0.),
+            // Unit.faceLOrR 2BC3D18.
+            (true, false) => 1,
+            (true, true) => 3,
+        }
     }
 
     fn move_delta(&mut self, stage: &Stage, locator: Vec2, direction: Vec2, dt: f32) -> Vec2 {
@@ -342,7 +348,7 @@ impl Enemy {
     pub fn state(&self) -> Option<EnemyState> {
         use EnemyState::*;
         let states = [
-            Move, Attack, Combat, Stun, Dead, Born, ReachExit, Unbalance, Frozen,
+            Move, Attack, Combat, Stun, Dead, Born, ReachExit, Unbalance, Disappear, Frozen,
         ];
         let current = self.unit.machine.current();
         states.into_iter().find(|&state| state as i32 == current)

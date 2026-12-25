@@ -23,10 +23,13 @@ pub(crate) enum UnitEvent {
     BuffStart,
     BuffTrigger,
     BuffFinish,
+    AppearOrDisappear,
     BlockeeChanged,
+    BeforeAppearOrDisappear,
     AbnormalFlagDirty,
     EpBreakStart,
     EpBreakFinish,
+    SideSwitch,
 }
 
 /// BattleEvent (cs 270702): what the pool of the battle tells of, as far as something raises it.
@@ -35,6 +38,7 @@ pub(crate) enum BattleEvent {
     UnitPostBorn,
     UnitBorn,
     UnitFinish,
+    UnitSwitchSide,
     EnemyReachedExit,
     EnemyRecycled,
     CharacterLocate,

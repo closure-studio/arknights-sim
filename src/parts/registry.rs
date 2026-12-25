@@ -24,7 +24,8 @@ use super::node::player::{
 };
 use super::node::query::{assign_board, assign_count, check_contains, filter_by_stack};
 use super::node::unit::{
-    clear_sp, interrupt_skill, knockback, reborn, sp_show_buff, switch_mode, trigger_ability,
+    clear_sp, instant_kill, interrupt_skill, knockback, reborn, set_disappear, sp_show_buff,
+    switch_mode, switch_side, trigger_ability,
 };
 
 /// `Torappu.Battle.Action.Nodes+<class>, Assembly-CSharp`.
@@ -60,6 +61,7 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("IfElse", if_else),
     ("IfNot", if_not),
     ("IfTarget", if_target),
+    ("InstantKill", instant_kill),
     ("InterruptCharacterSkill", interrupt_skill),
     ("IsConsumerOfTrySetHpZeroModifier", is_consumer),
     ("Knockback", knockback),
@@ -75,8 +77,10 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("SetBuffLifeTimeAndRemainingTime", set_time),
     ("SetCharacterMaxEs", set_max_es),
     ("SetMaxMinusHpRatio", set_max_minus_hp),
+    ("SetDisappear", set_disappear),
     ("SpShowBuff", sp_show_buff),
     ("SwitchMode", switch_mode),
+    ("SwitchSide", switch_side),
     ("TriggerAbility", trigger_ability),
     ("TriggerBuffsByKeys", trigger_buffs),
     ("UpdateAbnormalResistanceModifier", set_resistance),

@@ -95,15 +95,15 @@ impl BattleController {
     /// Enemy.OnTick after 2B8D5D8.
     fn tick_enemy(&mut self, id: InstanceId, uid: u32, dt: Fp) {
         if self.alive(id) {
-            if self.enemy(id).block_free() {
+            if self.unit(id).block_free() {
                 self.release(id);
             }
-            let (stage, enemy, _) = self.stage_and_enemy(id);
+            let (stage, enemy) = self.stage_and_enemy(id);
             if enemy.tick_cursor(stage, dt) {
-                self.reach_exit(id);
+                self.reach_exit(id, true);
             }
         } else {
-            let (stage, enemy, _) = self.stage_and_enemy(id);
+            let (stage, enemy) = self.stage_and_enemy(id);
             enemy.tick_after_dead(stage, dt);
         }
         let enemy = self.enemy(id);
@@ -685,8 +685,7 @@ impl BattleController {
         // The forced FaceTo of the last direction (2BC78BC).
         let to = self.unit(id).face_to;
         if self.is_enemy(id) {
-            let (unit, mut tweens) = self.unit_and_tweens(id);
-            unit.face(to, true, &mut tweens);
+            self.face_enemy(id, to, true);
         } else {
             let (c, mut tweens) = self.character_and_tweens(id);
             c.face(to, true, &mut tweens);

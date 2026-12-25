@@ -1,6 +1,6 @@
 use super::BattleController;
-use crate::engine::{EnemyState, InstanceId};
-use crate::math::{EPS, Vec2, nds};
+use crate::engine::{EnemyState, Flag, InstanceId};
+use crate::math::{EPS, Vec2, is_zero, nds};
 
 /// `pushForces` of data/excel/gamedata_const.json, and its `pushForceZeroIndex`. Loading a skill that
 /// pushes requires these values there.
@@ -26,13 +26,15 @@ impl BattleController {
 
     /// Enemy.KnockBack 2B80F48.
     pub(super) fn knock_back(&mut self, target: InstanceId, direction: Vec2, force: f32) {
-        // 2B81054. No buff can give the flag UNBALANCE_IMMUNE yet, which 2B81064 asks for.
-        if !self.alive(target) {
+        // 2B81054, 2B81064.
+        if !self.alive(target) || self.unit(target).has(Flag::UnbalanceImmune) {
             return;
         }
+        if !is_zero(direction) {
+            self.face_enemy(target, (-direction.0, -direction.1), false);
+        }
         let now = self.fixed_play_time();
-        let (_, enemy, mut tweens) = self.stage_and_enemy(target);
-        enemy.push(direction, force, now, &mut tweens);
+        self.enemy_mut(target).push(direction, force, now);
         self.request_state(target, EnemyState::Unbalance as i32);
     }
 }

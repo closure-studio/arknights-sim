@@ -186,6 +186,10 @@ impl BattleController {
             Character::STUN | Character::FROZEN | Character::DOZE => {
                 self.request_state(id, abnormal.unwrap_or(StateMachine::DEFAULT));
             }
+            // 2B74EB8.
+            Character::DISAPPEAR if !c.unit.disappeared => {
+                self.request_state(id, StateMachine::DEFAULT);
+            }
             _ => {}
         }
     }
@@ -196,8 +200,8 @@ impl BattleController {
             Some(EnemyState::Attack) => self.enter_attack(id, last),
             // 2B94B38.
             Some(EnemyState::Combat) => self.act(id, true),
-            // 2B96310.
-            Some(EnemyState::Frozen) => self.give_state_flags(id, true),
+            // 2B96310, 2B99970. Its coroutine only fades the graphic.
+            Some(EnemyState::Frozen | EnemyState::Disappear) => self.give_state_flags(id, true),
             // 2B9783C. Its event 276DF94 finishes some for an action only.
             Some(EnemyState::Unbalance) => {
                 self.release(id);
@@ -213,8 +217,12 @@ impl BattleController {
                 let uid = self.instance_uid(id);
                 self.record(Event::Die { uid });
             }
-            // 2B93B18.
-            Some(EnemyState::ReachExit) => self.release(id),
+            // 2B93B18, 2B93DD0.
+            Some(EnemyState::ReachExit) => {
+                self.release(id);
+                let (stage, enemy) = self.stage_and_enemy(id);
+                enemy.pass_exit(stage);
+            }
             _ => {}
         }
     }
@@ -222,8 +230,8 @@ impl BattleController {
         match self.enemy(id).state() {
             // 2B92D10, 2B953A4.
             Some(EnemyState::Attack | EnemyState::Combat) => self.interrupt(id),
-            // 2B96670.
-            Some(EnemyState::Frozen) => self.give_state_flags(id, false),
+            // 2B96670, 2B99B5C.
+            Some(EnemyState::Frozen | EnemyState::Disappear) => self.give_state_flags(id, false),
             // 2B97BEC.
             Some(EnemyState::Unbalance) => {
                 self.touch_highland(id);
@@ -260,8 +268,10 @@ impl BattleController {
             }
             Some(EnemyState::Move) => {
                 if !self.seek(id) {
-                    let (stage, enemy, mut tweens) = self.stage_and_enemy(id);
-                    enemy.move_by_cursor(stage, dt.as_float(), &mut tweens);
+                    let (stage, enemy) = self.stage_and_enemy(id);
+                    if let Some(to) = enemy.move_by_cursor(stage, dt.as_float()) {
+                        self.face_enemy(id, to, false);
+                    }
                 }
             }
             Some(EnemyState::Attack) if !e.casts() => self.request_state(id, StateMachine::DEFAULT),
@@ -274,11 +284,16 @@ impl BattleController {
             // 2B981B8.
             Some(EnemyState::Unbalance) => {
                 let now = self.fixed_play_time();
-                if self.enemy_mut(id).slows_down(now, dt) {
+                let immune = self.unit(id).has(Flag::UnbalanceImmune);
+                if !immune && self.enemy_mut(id).slows_down(now, dt) {
                     self.touch_highland(id);
                 } else {
                     self.request_state(id, next);
                 }
+            }
+            // 2B9A13C.
+            Some(EnemyState::Disappear) if !e.unit.disappeared => {
+                self.request_state(id, StateMachine::DEFAULT);
             }
             _ => {}
         }
@@ -286,18 +301,21 @@ impl BattleController {
     }
     /// 2B98348, 2B97C88: the buffs of an enemy that slides beside a highland tile hear of it (276D82C).
     fn touch_highland(&mut self, id: InstanceId) {
-        let (stage, enemy, _) = self.stage_and_enemy(id);
+        let (stage, enemy) = self.stage_and_enemy(id);
         if enemy.beside_highland(&stage.map) {
             self.raise(BuffEvent::CollideWithHighland, id, Layer::default());
         }
     }
 
     /// The state itself is a modifier of the unit, by its abnormalFlagMask: 2B75784 and 2B74FF4 of an
-    /// operator, 2B96024 and 2B97550 of an enemy.
+    /// operator, 2B96024, 2B97550 and 2B99684 of an enemy.
     fn give_state_flags(&mut self, id: InstanceId, on: bool) {
         let flags: &[Flag] = if self.is_enemy(id) {
             match self.enemy(id).state() {
                 Some(EnemyState::Unbalance) => &[Flag::BlockFree],
+                Some(EnemyState::Disappear) => {
+                    &[Flag::BlockFree, Flag::Invincible, Flag::UnbalanceImmune]
+                }
                 _ => &[Flag::Disarmed],
             }
         } else {

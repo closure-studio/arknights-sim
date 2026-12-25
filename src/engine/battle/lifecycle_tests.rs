@@ -1,25 +1,29 @@
 //! Chapter 14 of P5_BATTLE_FRAMEWORK.md: how a unit leaves.
 use super::ability_tests::{SPOT, load};
-use super::buff_tests::{buff, crowd, keys, strike};
+use super::buff_tests::{buff, crowd, keys, run_for, strike};
 use super::event_tests::{costs, pays};
 use super::flag_tests::{gives, masked};
 use super::lifecycle::Reason;
+use super::modifier::HpSwitches;
 use super::modifier_tests::{Log, does, doing};
-use super::node_tests::{learn, with};
+use super::node_tests::{Act, act, learn, refused, run, run_as, with};
 use super::push_tests::hound;
 use super::side_tests::{advance_until, start};
 use super::talent_tests::neighbours;
 use super::{BattleController, GameResult};
-use crate::engine::context::AttackInfo;
+use crate::engine::action::ALL;
+use crate::engine::context::{AttackInfo, Snapshot};
+use crate::engine::modifier::{CancelReason, Modifier};
 use crate::engine::{
-    BuffEvent, EnemyState, Flag, Fp, InstanceId, Listener, ObjectPtr, Operation, PeriodicTimer,
-    UnitEvent,
+    BattleEvent, BuffEvent, EnemyState, FIXED_DELTA_TIME_FP, Flag, Fp, InstanceId, Listener,
+    ObjectPtr, Operation, PeriodicTimer, UnitEvent,
 };
 use crate::entity::Attribute::{MaxHp, RespawnTime};
 use crate::entity::{AbilityId, BattleSide, Character, DamageType, Masks, Trigger};
 use crate::stage::squad::Request;
 use crate::stage::{ActiveTalent, SpConfig, SpSource};
 use crate::trace::Event;
+use serde_json::json;
 use std::sync::Arc;
 
 /// Has `id` leave while `killer` is on top of the sources.
@@ -118,7 +122,7 @@ fn only_the_first_reason_counts() {
     let (mut b, id) = hound();
     let life = b.game().unwrap().life_point();
     does(&mut b, id, BuffEvent::OwnerFinish, move |b, _| {
-        b.reach_exit(id)
+        b.reach_exit(id, true)
     });
     b.finish_me(id, Reason::HpZero);
     let game = b.game().unwrap();
@@ -145,7 +149,7 @@ fn an_enemy_at_the_exit_is_released_before_its_buffs_leave() {
             own.say(b.character(spot).blocked.contains(&id).to_string());
         });
         let life = b.game().unwrap().life_point();
-        b.reach_exit(id);
+        b.reach_exit(id, true);
         assert_eq!(log.take(), held);
         assert!(!b.character(spot).blocked.contains(&id));
         assert_eq!(b.game().unwrap().life_point(), life - 1);
@@ -185,7 +189,7 @@ fn the_questions_whether_a_unit_lives_differ() {
     };
     let written = |raw| {
         let (mut b, id, _) = neighbours();
-        b.set_hp(id, Fp::from_raw(raw), |_, _| {});
+        b.set_hp(id, Fp::from_raw(raw), HpSwitches::default(), |_, _| {});
         (asked(&b, id), b, id)
     };
     assert_eq!(written(42_951).0, [1, 1, 1, 1, 1]);
@@ -378,7 +382,7 @@ fn the_pool_keeps_the_hp_of_an_enemy() {
     let pooled = |b: &BattleController| b.game().unwrap().pooled[template].clone();
     assert!(pooled(&b).is_empty());
     let left = b.unit(id).hp;
-    b.reach_exit(id);
+    b.reach_exit(id, true);
     advance_until(&mut b, |b| !pooled(b).is_empty());
     assert_eq!((pooled(&b), b.instance_uid(id)), (vec![left], 0));
 }
@@ -412,4 +416,192 @@ fn an_ability_that_ends_its_owner_is_the_last_to_count_down() {
         [first, second].map(|a| b.unit(id).abilities[a.0].cooldown.ready())
     };
     assert_eq!([false, true].map(counted), [[true, true], [true, false]]);
+}
+
+fn instant_kill() -> Act {
+    let fields = json!({
+        "_targetType": "TARGET",
+        "_killSource": false,
+        "_noSource": false,
+        "_withdrawIfRallyPoint": false,
+        "_resultIfInRallyPointMode": false,
+        "_skipReborn": false,
+        "_noReason": false,
+        "_markReachExit": false,
+        "_switchState": false,
+    });
+    act("InstantKill", fields)
+}
+
+/// N3, InstantKill 322B0C8: whom it ends, for which reason, whether 72 is heard and whether the unit moves on
+/// afterwards (2B93DD0). Neither the flag nor a buff that cancels the attempt keeps it alive (27BD5E4,
+/// 27BD8C0).
+#[test]
+fn each_switch_of_a_kill_has_its_own_end() {
+    let (mut b, croissant, _) = neighbours();
+    let enemy = b.enemies().next().unwrap().0;
+    let log = Log::default();
+    for (id, name) in [(croissant, "source"), (enemy, "target")] {
+        b.put(id, None, gives("undeadable", &[Flag::Undeadable]));
+        does(&mut b, id, BuffEvent::BeforeTrySetHpZero, |_, snapshot| {
+            snapshot.modifier.cancel(CancelReason::None);
+        });
+        let own = log.clone();
+        does(&mut b, id, BuffEvent::OwnerBeforeDead, move |_, _| {
+            own.say(name.to_owned());
+        });
+    }
+    let ended = |on: &[&str]| {
+        let mut b = b.clone();
+        let kill = on
+            .iter()
+            .fold(instant_kill(), |kill, field| kill.but(field, json!(true)));
+        let mut snapshot = Snapshot {
+            source: Some(croissant),
+            target: Some(enemy),
+            ..b.snapshot()
+        };
+        assert!(!run_as(&mut b, &[kill], ALL, &mut snapshot));
+        let at = b.enemy(enemy).map_position();
+        let reasons = [croissant, enemy].map(|id| b.any_unit(id).unwrap().finish_reason);
+        b.tick_unit(enemy, FIXED_DELTA_TIME_FP);
+        let moves = b.enemy(enemy).map_position() != at;
+        (reasons, log.take(), moves)
+    };
+    let target = |reason, told: &str, moves| ([None, Some(reason)], told.to_owned(), moves);
+    assert_eq!(ended(&[]), target(Reason::HpZero, "target", false));
+    let source = ([Some(Reason::HpZero), None], "source".to_owned(), true);
+    assert_eq!(ended(&["_killSource"]), source);
+    let nobody = target(Reason::HpZeroWithNoSource, "target", false);
+    assert_eq!(ended(&["_noSource"]), nobody);
+    assert_eq!(ended(&["_noReason"]), target(Reason::Other, "", false));
+    let stays = target(Reason::ReachExit, "", false);
+    assert_eq!(ended(&["_markReachExit"]), stays);
+    let goes = target(Reason::ReachExit, "", true);
+    assert_eq!(ended(&["_markReachExit", "_switchState"]), goes);
+
+    let waits = |field: &str| refused(instant_kill().but(field, json!(true)));
+    let because = |field: &str, why: &str| (field.to_owned(), why.to_owned());
+    let reborn = because("_skipReborn", "require false before T10");
+    assert_eq!(waits("_skipReborn"), reborn);
+    let rally = because("_withdrawIfRallyPoint", "require false before T11");
+    assert_eq!(waits("_withdrawIfRallyPoint"), rally);
+}
+
+/// N1, 273BBA8 and 27C0630: 28 and 43 still see the old value and the old state, and the same value again
+/// tells nothing. Only an enemy listens to the node (334D930).
+#[test]
+fn who_disappears_is_told_before_its_state_changes() {
+    let node = |on: bool| {
+        let fields = json!({ "_targetType": "TARGET", "_isDisappear": on });
+        act("SetDisappear", fields)
+    };
+    let (mut b, croissant, _) = neighbours();
+    let enemy = b.enemies().next().unwrap().0;
+    let log = Log::default();
+    let now = |b: &BattleController, id| {
+        let unit = b.unit(id);
+        format!("{} {}", unit.disappeared, unit.machine.current())
+    };
+    for id in [croissant, enemy] {
+        for (event, number) in [
+            (BuffEvent::BeforeDisappear, 28),
+            (BuffEvent::BeforeAppear, 43),
+        ] {
+            let own = log.clone();
+            does(&mut b, id, event, move |b, _| {
+                own.say(format!("{number}: {}", now(b, id)));
+            });
+        }
+    }
+    let before = b.unit(enemy).machine.current();
+    let away = EnemyState::Disappear as i32;
+    for (on, told, then) in [
+        (true, format!("28: false {before}"), away),
+        (true, String::new(), away),
+        (false, format!("43: true {away}"), away),
+        (false, String::new(), away),
+    ] {
+        assert!(run(&mut b, enemy, 0, &[node(on)]));
+        assert_eq!((log.take(), now(&b, enemy)), (told, format!("{on} {then}")));
+    }
+    // 2B9A13C.
+    b.tick_unit(enemy, FIXED_DELTA_TIME_FP);
+    assert_eq!(now(&b, enemy), "false 1");
+
+    assert!(!run(&mut b, croissant, 0, &[node(true)]));
+    assert_eq!(log.take(), "");
+    let before = b.unit(croissant).machine.current();
+    b.set_disappeared(croissant, true);
+    assert_eq!(log.take(), format!("28: false {before}"));
+    assert_eq!(now(&b, croissant), "true 8");
+    b.set_disappeared(croissant, false);
+    b.tick_unit(croissant, FIXED_DELTA_TIME_FP);
+    assert_eq!(now(&b, croissant), "false 1");
+}
+
+/// 27C461C, 27B5184, 27B56C0 and 2B99684: who has disappeared is not hurt though the damage is forced, is no
+/// target, is not blocked and does not walk.
+#[test]
+fn nobody_finds_who_has_disappeared() {
+    let (mut b, spot) = crowd();
+    let enemy = b.character(spot).blocked[0];
+    let selector = b.unit(spot).triggers[0].selector.clone();
+    assert!(b.select(spot, &selector).contains(&enemy));
+    b.set_disappeared(enemy, true);
+    assert!(!b.select(spot, &selector).contains(&enemy));
+    let (hp, at) = (b.unit(enemy).hp, b.enemy(enemy).map_position());
+    let info = AttackInfo::new(Fp::from(1_000), DamageType::Pure, Fp::from(1));
+    let target = ObjectPtr::new(&b, enemy);
+    let mut modifier = Modifier::damage(Fp::from(1_000), &info, None, target);
+    b.apply_modifier(enemy, &mut modifier, true);
+    assert_eq!(b.unit(enemy).hp, hp);
+    run_for(&mut b, 5);
+    let e = b.enemy(enemy);
+    assert_eq!((e.blocker, e.map_position()), (None, at));
+    b.set_disappeared(enemy, false);
+    b.apply_modifier(
+        enemy,
+        &mut Modifier::damage(Fp::from(1_000), &info, None, target),
+        true,
+    );
+    assert!(b.unit(enemy).hp < hp);
+}
+
+/// 2BCF81C and 334B27C: a unit leaves its tables and comes back at their end, on the side of the entry `value`
+/// if there is one. Its pool and that of the battle hear of it in between.
+#[test]
+fn a_unit_that_changes_its_side_is_registered_anew() {
+    let node = act(
+        "SwitchSide",
+        json!({
+            "_targetType": "TARGET",
+            "_sideType": "ALLY",
+            "_alwaysShowEnemyHp": false,
+            "_markEnemyKilled": false,
+        }),
+    );
+    let (mut b, spot) = crowd();
+    let enemy = b.enemies().next().unwrap().0;
+    let log = Log::default();
+    let listener = |name: &'static str| -> Listener {
+        let own = log.clone();
+        Arc::new(move |b: &mut BattleController, _| {
+            let held = b.tables().all().contains(&enemy);
+            own.say(format!("{name} {:?} {held}", b.unit(enemy).side));
+        })
+    };
+    let own = listener("unit");
+    let all = listener("battle");
+    let pool = &mut b.unit_mut(enemy).events;
+    pool.listen(UnitEvent::SideSwitch, false, &own);
+    b.events.listen(BattleEvent::UnitSwitchSide, false, &all);
+    assert!(run(&mut b, enemy, 0, &[node.clone()]));
+    assert_eq!(log.take(), "unit Ally false battle Ally false");
+    assert_eq!(b.tables().all().last(), Some(&enemy));
+    assert_eq!(b.tables().of_side(BattleSide::Ally), [spot, enemy]);
+    assert!(!b.tables().of_side(BattleSide::Enemy).contains(&enemy));
+    assert!(b.tables().of_type(true).contains(&enemy));
+    assert!(run(&mut b, enemy, 0, &[node.with("value", 4.)]));
+    assert_eq!(b.tables().of_side(BattleSide::Neutral), [enemy]);
 }

@@ -1,7 +1,7 @@
 use super::{BattleController, Game, GameResult, PlayerSide, SchedulerCounts};
 use crate::engine::{
-    BattleEvent, Enemy, EnemyState, InstanceId, Listener, Routine, Step, UnitTweens,
-    wait_for_fixed_seconds, wait_while_fixed,
+    BattleEvent, Enemy, EnemyState, InstanceId, Listener, Routine, Step, wait_for_fixed_seconds,
+    wait_while_fixed,
 };
 use crate::entity::StateMachine;
 use crate::sort::legacy_sort;
@@ -307,10 +307,7 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
     let spec = &battle.running_game().run.enemies[template];
     let (panel, side, combat) = (spec.panel, spec.side, spec.combat.clone());
     let mut unit = battle.new_unit(id, panel, side, combat);
-    let BattleController { game, tweens, .. } = &mut *battle;
-    let game = game
-        .as_mut()
-        .expect("game routines run only after start_game");
+    let game = battle.running_game();
     // SB11: the scheduler runs before the pool, so this frame's recycles are not available yet.
     let pooled = game.pooled[template].pop();
     unit.hp = pooled.unwrap_or(unit.hp);
@@ -321,10 +318,6 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
         &mut game.map_random,
         pooled.is_some(),
         unit,
-        &mut UnitTweens {
-            table: tweens,
-            unit: id,
-        },
     );
     let ((x, y), foot) = (enemy.map_position(), enemy.foot_offset());
     let prefab_key = battle.trace().map(|_| enemy.prefab_key().to_owned());
@@ -337,6 +330,10 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
     battle.born(id, |battle, id| {
         battle.unit_mut(id).machine = StateMachine::new(EnemyState::Born as i32);
         battle.raise_born(id, &[]);
+        // InitFaceTo 2B87800.
+        let (stage, enemy) = battle.stage_and_enemy(id);
+        let to = enemy.next_direction(stage);
+        battle.face_enemy(id, to, true);
     });
     let scheduler = &mut battle.running_game().scheduler;
     scheduler.wave_enemies.push(id);

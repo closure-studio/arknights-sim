@@ -167,7 +167,7 @@ events! {
     25 BuffDisable "ON_BUFF_DISABLE" OWN Owner [] 0 Nothing None;
     26 BeforeAttack "ON_BEFORE_ATTACK" ALWAYS Owner [] 0 Nothing None;
     27 BeforeTrySetHpZero "ON_BEFORE_TRY_SET_HP_ZERO" ALWAYS Owner [Modifier] 2 Modifier None;
-    28 BeforeDisappear "ON_BEFORE_DISAPPEAR" ALWAYS Owner [] 0 Nothing Some("T6");
+    28 BeforeDisappear "ON_BEFORE_DISAPPEAR" ALWAYS Owner [] 0 Nothing None;
     29 OwnerKilledByMainTarget "ON_OWNER_KILLED_BY_MAIN_TARGET" UNASKED Owner [MainTarget] 0 Nothing None;
     30 AbnormalFlagDirty "ON_ABNORMAL_FLAG_DIRTY" ALWAYS Owner [] 0 Nothing None;
     31 AfterCalculateDamage "ON_AFTER_CALCULATE_DAMAGE" ALWAYS Pushed [Target] 2 Nothing None;
@@ -178,11 +178,11 @@ events! {
     36 OtherBuffStart "ON_OTHER_BUFF_START" HEARD Owner [MainBuff] 0 Nothing None;
     37 OwnerBlockeeChanged "ON_OWNER_BLOCKEE_CHANGED" ALWAYS Owner [] 0 Nothing Some("T12");
     38 CollideWithHighland "ON_COLLIDE_WITH_HIGHLAND" ALWAYS Owner [] 0 Nothing Some("T12");
-    39 BeforeExitUnbalancedState "ON_BEFORE_EXIT_UNBALANCED_STATE" ALWAYS Owner [] 0 Nothing Some("T6");
+    39 BeforeExitUnbalancedState "ON_BEFORE_EXIT_UNBALANCED_STATE" ALWAYS Owner [] 0 Nothing None;
     40 CalculateCachedProjectileDamage "ON_CALCULATE_CACHED_PROJECTILE_DAMAGE" ALWAYS Pushed [Target, AtkInfo] 2 AtkInfo None;
     41 ApplyingSkippedModifier "ON_APPLYING_SKIPPED_MODIFIER" HEARD Owner [Modifier] 2 Modifier None;
     42 AbilityInterrupted "ON_ABILITY_INTERRUPTED" HEARD Owner [Ability] 0 Nothing None;
-    43 BeforeAppear "ON_BEFORE_APPEAR" HEARD Owner [] 0 Nothing Some("T6");
+    43 BeforeAppear "ON_BEFORE_APPEAR" HEARD Owner [] 0 Nothing None;
     44 OwnerRootTileChanged "ON_OWNER_ROOT_TILE_CHANGED" HEARD Owner [Tile] 0 Nothing Some("T12");
     45 OtherResistableBuffStart "ON_OTHER_RESISTABLE_BUFF_START" HEARD Owner [MainBuff] 0 Nothing None;
     46 BeforeTrySetEpZero "ON_BEFORE_TRY_SET_EP_ZERO" NEVER Owner [] 2 Nothing None;
@@ -205,8 +205,8 @@ events! {
     63 BeforeExitLevitateState "ON_BEFORE_EXIT_LEVITATE_STATE" HEARD Owner [] 0 Nothing Some("T12");
     64 EntityWillOverlap "ON_ENTITY_WILL_OVERLAP" HEARD Pushed [Target] 0 Nothing Some("T11");
     65 SkillCastSucceed "ON_SKILL_CAST_SUCCEED" HEARD Owner [Ability] 0 Nothing Some("T10");
-    66 DirectionChanged "ON_DIRECTION_CHANGED" HEARD Owner [] 0 Nothing Some("T6");
-    67 BeforeDirectionChange "ON_BEFORE_DIRECTION_CHANGE" HEARD Owner [] 0 Nothing Some("T6");
+    66 DirectionChanged "ON_DIRECTION_CHANGED" HEARD Owner [] 0 Nothing None;
+    67 BeforeDirectionChange "ON_BEFORE_DIRECTION_CHANGE" HEARD Owner [] 0 Nothing None;
     68 TakeEpDamage "ON_TAKE_EP_DAMAGE" HEARD Owner [Modifier] 2 Modifier None;
     69 EpBreakStart "ON_EP_BREAK_START" HEARD Owner [] 2 Nothing None;
     70 EpBreakFinish "ON_EP_BREAK_FINISH" HEARD Owner [] 2 Nothing None;

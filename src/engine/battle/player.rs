@@ -318,7 +318,7 @@ impl BattleController {
             card: op.member.card,
             row: c.tile.row,
             col: c.tile.col,
-            direction: c.direction,
+            direction: c.unit.direction,
         });
         self.modify_cost(Some(id), -cost);
         self.set_card(i, State::Using(id));
@@ -345,6 +345,7 @@ impl BattleController {
         let mut unit = self.new_unit(id, panel, BattleSide::Ally, Some(op.combat.clone()));
         unit.hp = pooled.unwrap_or(unit.hp);
         unit.attributes.flags = Flags::new(&op.immunities);
+        unit.direction = direction;
         unit.time_groups(again);
         if let Some(skill) = &op.skill {
             unit.start_sp(&skill.config);
@@ -355,7 +356,6 @@ impl BattleController {
             built_at: now,
             built_hatred: Character::built_hatred(count, now),
             tile,
-            direction,
             born_remaining: op.born,
             located: false,
             escape: Fp::from(0),

@@ -7,6 +7,15 @@ use crate::stage::SpSource;
 use crate::trace::Event;
 use std::sync::Arc;
 
+/// What a write of the HP (27BD378) leaves out.
+#[derive(Clone, Copy, Default)]
+pub(super) struct HpSwitches {
+    /// Nothing can keep the unit alive, neither a buff nor a flag.
+    pub force: bool,
+    /// Its end tells of no killer (27C0110).
+    pub no_source: bool,
+}
+
 impl BattleController {
     /// A hit on `target`. `source` is `None` for a unit that is no object any more, and `atk` the
     /// attack that it had when it struck or launched.
@@ -176,8 +185,13 @@ impl BattleController {
         mode.on_entity_apply_modifier(self, id, modifier)
     }
 
-    /// OnTakeDamage 27C4568. It goes on for one that something has cancelled.
+    /// OnTakeDamage 27C4568. It goes on for one that something has cancelled, but not for a target that has
+    /// disappeared (27C461C).
     fn take_damage(&mut self, id: InstanceId, modifier: &mut Modifier, force: bool) {
+        if self.unit(id).disappeared {
+            modifier.cancel(CancelReason::None);
+            return;
+        }
         if !force && self.is_unhurtable(id, modifier) {
             modifier.cancel(CancelReason::Unhurtable);
         }
@@ -192,13 +206,13 @@ impl BattleController {
     }
 
     /// IsUnhurtableWithModifier 27C0D44: only one that is invincible can be, but not by its sleep alone if
-    /// the modifier hurts a sleeper.
+    /// the modifier hurts a sleeper. One that has disappeared always is.
     pub(super) fn is_unhurtable(&self, id: InstanceId, modifier: &Modifier) -> bool {
         let unit = self.unit(id);
         // IsStillTargetFreeWithImmuneFlag 27B5530.
-        let hidden = || !self.located(id) || unit.is_target_free_awake();
+        let hidden = || !self.located(id) || unit.disappeared || unit.is_target_free_awake();
         let hurts = modifier.has(Modifier::DAMAGE_CAN_HURT_SLEEPING_ENTITY);
-        unit.has(Flag::Invincible) && (!hurts || hidden())
+        unit.invincible() && (!hurts || hidden())
     }
 
     /// DoApplyModifier 27C2260. Returns whether it is one for a unit that takes it.
@@ -226,7 +240,7 @@ impl BattleController {
                 if modifier.has(Modifier::DAMAGE_IS_UNDEADABLE_THIS_TIME) {
                     hp = hp.max(Fp::from(1));
                 }
-                self.set_hp(id, hp, |_, _| {});
+                self.set_hp(id, hp, HpSwitches::default(), |_, _| {});
                 // With what a buff that has kept it alive has done since (94-p56c #1597980).
                 let unit = self.unit(id);
                 modifier.real_delta = unit.hp - before + unit.es - es;
@@ -377,7 +391,7 @@ impl BattleController {
         self.emit(event, owner, given);
     }
 
-    /// SetHpInternal 27BD378 without its three switches: nothing for a unit that is not alive. An `hp` that
+    /// SetHpInternal 27BD378: nothing for a unit that is not alive, unless `force`. An `hp` that
     /// leaves nothing is an attempt, of which its buffs hear first. One that is cancelled changes the HP of
     /// that moment by its real delta alone and leaves 1 at least (27BD5E8-610, 27BD974). Then a unit without
     /// HP dies. `written` finds the HP before the write.
@@ -385,9 +399,10 @@ impl BattleController {
         &mut self,
         id: InstanceId,
         mut hp: Fp,
+        HpSwitches { force, no_source }: HpSwitches,
         written: impl FnOnce(&mut Self, Fp),
     ) {
-        if !self.alive(id) {
+        if !force && !self.alive(id) {
             return;
         }
         let (zero, one) = (Fp::from(0), Fp::from(1));
@@ -411,20 +426,17 @@ impl BattleController {
                     ..Layer::default()
                 };
                 let raised = self.raise(BuffEvent::BeforeTrySetHpZero, id, given);
-                // A buff has finished it meanwhile.
-                if !self.alive_or_reborn(id) {
-                    return;
-                }
                 consumer = raised.consumer;
-                // It saves nobody who owes too much (27BD790).
-                cancelled = !owes && raised.modifier.is_cancelled();
+                // It saves nobody who owes too much (27BD790), or whom `force` kills (27BD5E4).
+                cancelled = !force && !owes && raised.modifier.is_cancelled();
                 if cancelled {
                     hp = self.unit(id).hp + raised.modifier.real_delta;
                 }
             }
         }
         let unit = self.unit_mut(id);
-        let undying = unit.has(Flag::Undeadable);
+        // 27BD8C0, 27BD964.
+        let undying = !force && unit.has(Flag::Undeadable);
         if owes {
             // 27BD794-950: what it gets pays the debt first.
             if hp.above(unit.hp) {
@@ -436,7 +448,7 @@ impl BattleController {
             unit.minus_hp = unit.minus_hp.min(most).max(zero);
         }
         let before = unit.hp;
-        let least = Fp::from(i32::from(cancelled || undying || owes));
+        let least = Fp::from(i32::from(!force && (cancelled || undying || owes)));
         let max = unit.max_hp();
         unit.hp = hp.min(max).max(least);
         // 27BDA20. It is a comparison of the ratio, for every write.
@@ -454,7 +466,12 @@ impl BattleController {
             self.record(Event::HpZero { uid });
             // Entity.OnHpZero 27C00E8.
             self.raise(BuffEvent::OwnerBeforeDead, id, Layer::default());
-            self.finish_me(id, Reason::HpZero);
+            // 27C00F8.
+            let reason = match no_source {
+                true => Reason::HpZeroWithNoSource,
+                false => Reason::HpZero,
+            };
+            self.finish_me(id, reason);
         }
         // 27BDB24.
         if consumer.is_some() && self.unfinished(id) {
@@ -472,7 +489,7 @@ impl BattleController {
         self.unit_mut(id).recovery.update(dt);
         while self.unit_mut(id).recovery.next() {
             let hp = self.unit(id).hp + Fp::from(1);
-            self.set_hp(id, hp, |_, _| {});
+            self.set_hp(id, hp, HpSwitches::default(), |_, _| {});
         }
         self.record_recovery(id, before);
     }

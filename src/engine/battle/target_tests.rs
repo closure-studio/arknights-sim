@@ -188,7 +188,7 @@ fn a_dead_target_is_passed_over_and_the_next_is_still_hit() {
     // Both are out of the range by then.
     let mut b = base.clone();
     let c = b.character_mut(unit(&base, POPUKAR));
-    c.direction = (c.direction + 2) % 4;
+    c.unit.direction = (c.unit.direction + 2) % 4;
     let expected = ["effect 596", "hit 596", "effect 608", "hit 608"];
     assert_eq!(walk(b), expected);
 }

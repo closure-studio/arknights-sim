@@ -206,17 +206,14 @@ impl BattleController {
         };
         e
     }
-    pub(super) fn stage_and_enemy(
-        &mut self,
-        id: InstanceId,
-    ) -> (&Stage, &mut Enemy, UnitTweens<'_>) {
-        let (stage, objects, table) = self
-            .stage_objects_and_tweens()
+    pub(super) fn stage_and_enemy(&mut self, id: InstanceId) -> (&Stage, &mut Enemy) {
+        let (stage, objects) = self
+            .stage_and_objects()
             .expect("enemies exist only in a game");
         let Payload::Enemy(e) = &mut objects.instances[id.0].payload else {
             unreachable!("expected enemy")
         };
-        (stage, e, UnitTweens { table, unit: id })
+        (stage, e)
     }
     pub(super) fn character_mut(&mut self, id: InstanceId) -> &mut Character {
         let Payload::Character(c) = &mut self.object_manager.instances[id.0].payload else {
@@ -432,7 +429,7 @@ impl BattleController {
 
     /// Physics2D.Simulate and OnAfterPhysicSimulate (0x26D9628–0x26D9724).
     pub(super) fn simulate_physics(&mut self, dt: f32) {
-        let Some((stage, objects, _)) = self.stage_objects_and_tweens() else {
+        let Some((stage, objects)) = self.stage_and_objects() else {
             return;
         };
         objects.simulate(&stage.map, dt);
@@ -440,7 +437,7 @@ impl BattleController {
         self.enter_auras();
         let mut index = 0;
         while let Some(&id) = self.object_manager.physic_objects.get(index) {
-            let (stage, enemy, _) = self.stage_and_enemy(id);
+            let (stage, enemy) = self.stage_and_enemy(id);
             enemy.after_simulate(&stage.map);
             index += 1;
         }

@@ -23,6 +23,8 @@ pub(crate) struct Prefab {
     pub(crate) capsule: Option<Capsule>,
     /// `_useSpecificDeadAnim`: see [`PrefabData::die_time`].
     pub(crate) specific_dead: bool,
+    /// Whether its body only turns left and right with its graphic (`_bodyDirectionPolicy`).
+    pub(crate) sideways: bool,
 }
 
 struct Record<T> {
@@ -628,6 +630,16 @@ impl<'a, 'p> Slot<'a, 'p> {
         u8::try_from(slot.typed("UInt8")?.int()?).map_err(|_| slot.field.shape("UInt8 integer"))
     }
 
+    /// Enemy.BodyDirectionPolicy (cs 476747): four ways or two.
+    fn body_policy(&self) -> Result<bool> {
+        let policy = self.get("_bodyDirectionPolicy")?;
+        match policy.typed("int")?.int()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(policy.field.shape("body direction policy 0 or 1")),
+        }
+    }
+
     // Prefab indices 0/1/2 map to native masks 1/2/4: index 2 is neutral, mask 2 is enemy.
     fn side(&self) -> Result<BattleSide> {
         let side = self.get("_sideTypeIndex")?;
@@ -796,6 +808,7 @@ pub(super) struct Enemy {
     pub cannot_exit: u8,
     pub specific_exit: u8,
     pub specific_dead: u8,
+    pub sideways: bool,
     pub always_check: u8,
     pub spine_height: u8,
     pub height: u32,
@@ -916,6 +929,7 @@ impl<'a> PrefabObject<'a> {
                 cannot_exit: d.flag("_canNotExit")?,
                 specific_exit: d.flag("_useSpecificReachExitAnim")?,
                 specific_dead: d.flag("_useSpecificDeadAnim")?,
+                sideways: d.body_policy()?,
                 always_check: d.flag("_alwaysCheckCurrentPoint")?,
                 spine_height: d.flag("_useSpineLikeHeightUpdate")?,
                 height: d.bits("_height")?,

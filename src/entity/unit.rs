@@ -75,6 +75,19 @@ pub(crate) enum BattleSide {
     Enemy,
     Neutral,
 }
+
+impl BattleSide {
+    /// SideType (cs 1022279).
+    pub fn from_mask(mask: i32) -> Option<Self> {
+        match mask {
+            1 => Some(Self::Ally),
+            2 => Some(Self::Enemy),
+            4 => Some(Self::Neutral),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Unit {
     pub attributes: Attributes,
@@ -132,6 +145,10 @@ pub(crate) struct Unit {
     unturned: bool,
     /// Entity.faceTo +8C, where it was last told to look.
     pub face_to: Vec2,
+    /// Entity.m_direction, that of its body: 0 up, 1 right, 2 down or 3 left.
+    pub direction: u8,
+    /// BObject.isDisappeared.
+    pub disappeared: bool,
     turn: Option<(Turn, TweenId)>,
 }
 
@@ -277,6 +294,14 @@ impl Unit {
     pub fn can_attack(&self) -> bool {
         self.can_use_ability() && !self.disarmed()
     }
+    /// Entity.isInvincible 27B5934.
+    pub fn invincible(&self) -> bool {
+        self.has(Flag::Invincible) || self.disappeared
+    }
+    /// Entity.isBlockFree 27B56C0: it cannot be blocked, and blocks no one.
+    pub fn block_free(&self) -> bool {
+        self.has(Flag::BlockFree) || self.disappeared
+    }
     /// isTargetFreeWithImmuneFlag 27B51B8 for one that does not sleep.
     pub fn is_target_free_awake(&self) -> bool {
         use Flag::{Invincible, Invisible, TargetFree, TowerTargetFree};
@@ -287,7 +312,7 @@ impl Unit {
     }
     /// Whether it holds no enemy: Character.OnTick 2B68DA4-B8, SearchBlockee 2BB1640-64.
     pub fn blocks_none(&self) -> bool {
-        self.has(Flag::BlockFree) || self.stunned()
+        self.block_free() || self.stunned()
     }
     /// The HP that keep their share of the maximum that was read last (27C3B28-78).
     pub fn rescaled_hp(&self) -> Fp {
@@ -403,6 +428,8 @@ impl Unit {
             back: false,
             unturned: true,
             face_to: Default::default(),
+            direction: 0,
+            disappeared: false,
             turn: None,
         }
     }
@@ -626,7 +653,6 @@ pub(crate) struct Character {
     /// Its hatred without taunt, as of when it was built or its taunt level last changed.
     pub built_hatred: Fp,
     pub tile: crate::stage::GridPosition,
-    pub direction: u8,
     /// BornState.m_remainingTime.
     pub born_remaining: Fp,
     /// m_isLocated: set for good as it leaves BORN (2B71248).
@@ -655,7 +681,7 @@ pub(crate) struct Character {
 }
 /// MapUtil.ParseDirection (2BFEB54): 0 up, 1 right, 2 down or 3 left, the first of the nearest.
 /// `sideways` favours right and left.
-fn parse_direction(to: Vec2, sideways: f32) -> u8 {
+pub(super) fn parse_direction(to: Vec2, sideways: f32) -> u8 {
     let (x, y) = norm(to);
     let mut nearest = (y, 0);
     for (dot, direction) in [(sideways + x, 1), (-y, 2), (sideways - x, 3)] {
@@ -674,6 +700,7 @@ impl Character {
     pub(crate) const STUN: i32 = 5;
     pub(crate) const DEAD: i32 = 6;
     pub(crate) const BORN: i32 = 7;
+    pub(crate) const DISAPPEAR: i32 = 8;
     pub(crate) const FROZEN: i32 = 9;
     pub(crate) const DOZE: i32 = 13;
 
@@ -719,7 +746,7 @@ impl Character {
         self.face(self.deployment(), false, tweens);
     }
     fn deployment(&self) -> Vec2 {
-        [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][usize::from(self.direction)]
+        [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][usize::from(self.unit.direction)]
     }
     /// The turn to what a cast looks at, or a `forced` one, which shows at once.
     pub fn face(&mut self, to: Vec2, forced: bool, tweens: &mut UnitTweens) {
