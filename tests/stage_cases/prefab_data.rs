@@ -1,6 +1,8 @@
 use crate::common::export::{duplicate_root_component, export, replace, save};
-use crate::common::{PREFAB_DIR, PREFABS, Root, SABER, SLIME, fnv1a64};
-use arknights_sim::stage::{ADMISSION_RULES, AssetKind, LoadError, PrefabData, ReferenceProblem};
+use crate::common::{PREFAB_DIR, PREFABS, Root, SABER, SLIME, fnv1a64, only};
+use arknights_sim::stage::{
+    ADMISSION_RULES, AssetKind, Failure, LoadError, PrefabData, ReferenceProblem,
+};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
@@ -14,8 +16,13 @@ fn admitted_keys_and_first_failures_match_the_census() {
     for key in keys {
         match PREFABS.admit_enemy(key) {
             Ok(()) => admitted.push(key),
-            Err(LoadError::Admission { rule, .. }) => failures[rule - 1] += 1,
-            Err(e) => panic!("{key}: {e}"),
+            Err(error) => {
+                let rules = error.failures().iter().map(|failure| match failure {
+                    Failure::Admission { rule, .. } => *rule,
+                    other => panic!("{key}: {other}"),
+                });
+                failures[rules.min().unwrap() - 1] += 1;
+            }
         }
     }
     assert_eq!(admitted.len(), 129);
@@ -76,11 +83,14 @@ fn records_preserve_exact_bytes_even_when_rejected() {
 
 #[track_caller]
 fn rejected(data: &PrefabData, dir: &Path, key: &str, column: &str, expected: usize) {
-    match data.admit_enemy(key) {
-        Err(LoadError::Admission { file, path, rule }) => {
-            assert_eq!(file, dir.join(format!("enemy/{key}.json")));
-            assert_eq!(path, format!("enemy {key} {column}"));
-            assert_eq!(rule, expected, "{key} {column}");
+    let error = data.admit_enemy(key).unwrap_err();
+    match &error.failures()[0] {
+        Failure::Admission {
+            file, path, rule, ..
+        } => {
+            assert_eq!(*file, dir.join(format!("enemy/{key}.json")));
+            assert_eq!(*path, format!("enemy {key} {column}"));
+            assert_eq!(*rule, expected, "{key} {column}");
         }
         other => panic!("{key} {column}: expected {expected}, got {other:?}"),
     }
@@ -253,8 +263,8 @@ fn animator_and_skeleton_must_resolve_locally() {
         let mut record = saber();
         record[object][2][field][0] = json!(1);
         let (_root, data) = open_saber(&record);
-        match data.unwrap().admit_enemy(SABER) {
-            Err(LoadError::Reference(e)) => assert_eq!(e.problem, ReferenceProblem::External),
+        match only(data.unwrap().admit_enemy(SABER)) {
+            Failure::Reference(e) => assert_eq!(e.problem, ReferenceProblem::External),
             other => panic!("expected an external reference, got {other:?}"),
         }
         record[object][2][field] = json!([0, 0]);
@@ -415,15 +425,20 @@ fn signed_zero_is_numeric_for_rotation_and_links_but_bitwise_for_delay_and_holde
 
 #[track_caller]
 fn shape(result: Result<PrefabData, LoadError>, expected: &Path, field: &str) -> &'static str {
-    match result.err() {
-        Some(LoadError::Shape {
+    match only(result) {
+        Failure::Shape {
             file,
             path,
             expected: forms,
-        }) => {
+        } => {
             assert_eq!(file, expected);
             assert_eq!(path, field);
             forms
+        }
+        Failure::Unread { file, path } => {
+            assert_eq!(file, expected);
+            assert_eq!(path, field);
+            "known field"
         }
         other => panic!("{expected:?}:{field}: expected Shape, got {other:?}"),
     }
@@ -431,8 +446,8 @@ fn shape(result: Result<PrefabData, LoadError>, expected: &Path, field: &str) ->
 
 fn missing(root: &Root, file: &Path) {
     fs::remove_file(file).unwrap();
-    match PrefabData::open(&root.0).err() {
-        Some(LoadError::Read { path, source }) => {
+    match only(PrefabData::open(&root.0)) {
+        Failure::Read { path, source } => {
             assert_eq!(path, file);
             assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
         }
@@ -462,8 +477,8 @@ fn missing_corrupt_and_rehashed_invalid_json_are_distinct() {
         "prefabs[0].fnv1a64",
     );
     save(&root, &manifest);
-    match PrefabData::open(&root.0).err() {
-        Some(LoadError::Syntax { path, .. }) => assert_eq!(path, record),
+    match only(PrefabData::open(&root.0)) {
+        Failure::Syntax { path, .. } => assert_eq!(path, record),
         other => panic!("expected Syntax, got {other:?}"),
     }
 }
@@ -522,10 +537,16 @@ fn manifest_shape_names_the_bad_field() {
     let mut duplicate = original.clone();
     duplicate["prefabs"][1] = duplicate["prefabs"][0].clone();
     check(&duplicate, "prefabs[1].key");
-    for i in [1, 2] {
+    for (i, late) in [(1, &[1][..]), (2, &[1, 2])] {
         let mut reversed = original.clone();
         reversed["prefabs"].as_array_mut().unwrap().swap(0, i);
-        check(&reversed, "prefabs[1].key");
+        save(&root, &reversed);
+        let error = PrefabData::open(&root.0).err().unwrap();
+        assert_eq!(error.failures().len(), late.len(), "{error}");
+        for (failure, i) in error.failures().iter().zip(late) {
+            let path = format!("prefabs[{i}].key: expected strictly increasing");
+            assert!(failure.to_string().contains(&path), "{failure}");
+        }
     }
 }
 
@@ -706,8 +727,8 @@ fn bake_and_spine_records_check_digest_and_json_syntax_only() {
             "prefabs[0].fnv1a64",
         );
         save(&root, &manifest);
-        match PrefabData::open(&root.0).err() {
-            Some(LoadError::Syntax { path, .. }) => assert_eq!(path, record, "{name}"),
+        match only(PrefabData::open(&root.0)) {
+            Failure::Syntax { path, .. } => assert_eq!(path, record, "{name}"),
             other => panic!("{name}: expected Syntax, got {other:?}"),
         }
         replace(&root, &mut manifest["prefabs"][0], "{}");
@@ -752,11 +773,11 @@ fn broken_hierarchy_links_fail_prefab_kinds_but_not_bake_or_spine() {
                 let error = if kind == AssetKind::Character {
                     let data = result.unwrap();
                     assert_eq!(data.asset_record(kind, key), Some(&text[..]));
-                    data.modes(key).err()
+                    only(data.modes(key))
                 } else {
-                    result.err()
+                    only(result)
                 };
-                let Some(LoadError::Reference(e)) = error else {
+                let Failure::Reference(e) = error else {
                     panic!("{name}: expected a reference error, got {error:?}");
                 };
                 assert_eq!(e.path, path);
@@ -782,11 +803,11 @@ fn module_parts_open_only_with_a_whole_hierarchy() {
     let open = |record: &Value| {
         let (root, manifest) = export_asset("module", key, &record.to_string());
         save(&root, &manifest);
-        PrefabData::open(&root.0).err()
+        PrefabData::open(&root.0)
     };
-    assert!(open(&record).is_none());
+    open(&record).unwrap();
     record[1][2][0] = json!([0, 0]);
-    let Some(LoadError::Reference(e)) = open(&record) else {
+    let Failure::Reference(e) = only(open(&record)) else {
         panic!("a module part without the owner of its Transform opens");
     };
     assert_eq!(e.path, "objects[1].Transform.m_GameObject");

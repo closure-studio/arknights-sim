@@ -1,5 +1,6 @@
 use super::prefab::{Component, Enemy, Hierarchy, Kind, Node, Prefab, Rigidbody};
 use crate::entity::{BattleSide, Capsule};
+use crate::read::Rule::{self, Levels};
 use std::collections::BTreeSet;
 
 // Signed zeros distinguish signatures, unlike the identity checks on transforms.
@@ -57,7 +58,7 @@ const WITNESSED_TILES: [&str; 9] = [
     "tile_empty",
 ];
 
-/// Enemy admission rules in check order. A rejection names its first failing rule by 1-based id.
+/// Enemy admission rules in check order. A rejection names one by its 1-based id.
 pub const ADMISSION_RULES: [&str; 22] = [
     "require Enemy and MoveController only",
     "require CircleCollider2D and Rigidbody2D only",
@@ -88,41 +89,58 @@ pub(super) struct Rejection {
     pub rule: usize,
 }
 
-fn reject(column: &str, rule: usize) -> Rejection {
-    Rejection {
-        column: column.into(),
-        rule,
+/// The rules that an enemy breaks, in check order.
+#[derive(Default)]
+struct Rejections(Vec<Rejection>);
+
+impl Rejections {
+    fn check(&mut self, passes: bool, column: &str, rule: usize) {
+        if !passes {
+            let column = column.into();
+            self.0.push(Rejection { column, rule });
+        }
+    }
+
+    /// Checks that it has a value.
+    fn need<T>(&mut self, value: Option<T>, column: &str, rule: usize) -> Option<T> {
+        self.check(value.is_some(), column, rule);
+        value
     }
 }
 
-pub(super) fn tile(key: &str, h: &Hierarchy<'_>) -> Result<(), &'static str> {
+pub(super) fn tile(key: &str, h: &Hierarchy<'_>) -> Result<(), Rule> {
     let mut others = h.components.values().filter(|c| c.name != "Transform");
     let base = matches!(
         others.next().map(|c| &c.kind),
         Some(Kind::Tile { key: k, height: 0, offset: 0, forced_collider: 0 }) if *k == key
     );
     if h.nodes.len() != 1 || !base || others.next().is_some() {
-        return Err(
-            "require a single base Tile with matching key, zero heights and no forced collider",
-        );
+        let rule =
+            "require a single base Tile with matching key, zero heights and no forced collider";
+        return Err(Levels(rule));
     }
     if !WITNESSED_TILES.contains(&key) {
-        return Err("require a tile key witnessed at runtime");
+        return Err(Levels("require a tile key witnessed at runtime"));
     }
     Ok(())
 }
 
-struct Root<'a> {
+/// The only scripts on the root.
+struct Scripts<'a> {
     unit: &'a Enemy,
     steering: u32,
     force: u32,
     width: u32,
+}
+
+/// The only other components there.
+struct Physics<'a> {
     body: &'a Rigidbody,
     radius: u32,
     trigger: bool,
 }
 
-fn root<'a>(h: &'a Hierarchy<'_>) -> Result<Root<'a>, Rejection> {
+fn root<'a>(h: &'a Hierarchy<'_>) -> (Option<Scripts<'a>>, Option<Physics<'a>>) {
     let (mut scripts, mut native): (Vec<_>, Vec<_>) = h
         .components
         .values()
@@ -130,47 +148,48 @@ fn root<'a>(h: &'a Hierarchy<'_>) -> Result<Root<'a>, Rejection> {
         .filter(|c| c.name != "Transform")
         .partition(|c| c.mono);
     scripts.sort_unstable_by_key(|c| c.name);
-    let [
-        Component {
-            kind: Kind::Enemy(unit),
-            ..
-        },
-        Component {
-            kind:
-                Kind::MoveController {
-                    steering,
-                    force,
-                    width,
-                },
-            ..
-        },
-    ] = scripts.as_slice()
-    else {
-        return Err(reject("rootScripts", 1));
+    let scripts = match scripts.as_slice() {
+        [
+            Component {
+                kind: Kind::Enemy(unit),
+                ..
+            },
+            Component {
+                kind:
+                    Kind::MoveController {
+                        steering,
+                        force,
+                        width,
+                    },
+                ..
+            },
+        ] => Some(Scripts {
+            unit,
+            steering: *steering,
+            force: *force,
+            width: *width,
+        }),
+        _ => None,
     };
     native.sort_unstable_by_key(|c| c.name);
-    let [
-        Component {
-            kind: Kind::CircleCollider2D { radius, trigger },
-            ..
-        },
-        Component {
-            kind: Kind::Rigidbody2D(body),
-            ..
-        },
-    ] = native.as_slice()
-    else {
-        return Err(reject("rootComponents", 2));
+    let physics = match native.as_slice() {
+        [
+            Component {
+                kind: Kind::CircleCollider2D { radius, trigger },
+                ..
+            },
+            Component {
+                kind: Kind::Rigidbody2D(body),
+                ..
+            },
+        ] => Some(Physics {
+            body,
+            radius: *radius,
+            trigger: *trigger,
+        }),
+        _ => None,
     };
-    Ok(Root {
-        unit,
-        steering: *steering,
-        force: *force,
-        width: *width,
-        body,
-        radius: *radius,
-        trigger: *trigger,
-    })
+    (scripts, physics)
 }
 
 const ONE: u32 = 0x3f800000;
@@ -180,29 +199,22 @@ fn rotation([x, y, z, w]: [u32; 4]) -> bool {
     [x, y, z].map(f32::from_bits) == [0.; 3] && w == ONE
 }
 
-fn birth(node: &Node<'_>, unit: &Enemy) -> Result<(), Rejection> {
-    for (passes, column, rule) in [
-        (node.active, "rootActive", 3),
-        (rotation(node.rotation), "rootRotation", 4),
-        (node.scale == [ONE; 3], "rootScale", 5),
-        (unit.delay == 0, "delayToBorn", 6),
+fn birth(unit: &Enemy, found: &mut Rejections) {
+    for (value, column, rule) in [
         (
-            unit.only_delay_on_tile_start == 0,
+            unit.only_delay_on_tile_start,
             "onlyDelayToBornOnTileStart",
             7,
         ),
-        (unit.idle_when_born == 0, "idleWhenBorn", 8),
-        (unit.cannot_exit == 0, "canNotExit", 9),
-        (unit.specific_exit == 0, "useSpecificReachExitAnim", 10),
-        (unit.specific_dead == 0, "useSpecificDeadAnim", 11),
-        (unit.always_check == 0, "alwaysCheckCurrentPoint", 12),
-        (unit.spine_height == 0, "useSpineLikeHeightUpdate", 13),
+        (unit.idle_when_born, "idleWhenBorn", 8),
+        (unit.cannot_exit, "canNotExit", 9),
+        (unit.specific_exit, "useSpecificReachExitAnim", 10),
+        (unit.specific_dead, "useSpecificDeadAnim", 11),
+        (unit.always_check, "alwaysCheckCurrentPoint", 12),
+        (unit.spine_height, "useSpineLikeHeightUpdate", 13),
     ] {
-        if !passes {
-            return Err(reject(column, rule));
-        }
+        found.check(value == 0, column, rule);
     }
-    Ok(())
 }
 
 fn identity(n: &Node<'_>) -> bool {
@@ -222,39 +234,28 @@ fn exact(chain: &[&Node<'_>]) -> bool {
     true
 }
 
-type Mount<'a> = [&'a Node<'a>; 3];
-
-fn mount<'a>(h: &'a Hierarchy<'a>, unit: &Enemy) -> Result<Mount<'a>, Rejection> {
+/// The node that holds the graphic, below the root and above those of the face and of the spine.
+fn mount<'a>(h: &'a Hierarchy<'a>, unit: &Enemy, found: &mut Rejections) -> Option<&'a Node<'a>> {
     let component = |id: Option<usize>| id.and_then(|i| h.components.get(&i));
-    let Some(Component {
-        owner,
-        kind: Kind::SingleSpineAnimator { skeleton },
-        ..
-    }) = component(unit.animator)
-    else {
-        return Err(reject("animator", 14));
+    let animator = component(unit.animator).and_then(|c| match c.kind {
+        Kind::SingleSpineAnimator { skeleton } => Some((c.owner, skeleton)),
+        _ => None,
+    });
+    let (owner, skeleton) = found.need(animator, "animator", 14)?;
+    let chain = || {
+        let spine = component(skeleton)?.owner;
+        let face = h.nodes[spine].parent?;
+        let graphic = h.nodes[face].parent?;
+        let chain = [graphic, face, spine].map(|i| &h.nodes[i]);
+        let named = chain.map(|n| n.name) == ["Graphic", "FaceSwitcher", "Spine"];
+        (chain[0].parent == Some(0) && named && exact(&chain)).then_some((graphic, chain))
     };
-    let missing = || reject("mount", 15);
-    let spine = component(*skeleton).ok_or_else(missing)?.owner;
-    let face = h.nodes[spine].parent.ok_or_else(missing)?;
-    let graphic = h.nodes[face].parent.ok_or_else(missing)?;
-    let chain = [graphic, face, spine].map(|i| &h.nodes[i]);
-    if chain[0].parent != Some(0)
-        || chain.map(|n| n.name) != ["Graphic", "FaceSwitcher", "Spine"]
-        || !exact(&chain)
-    {
-        return Err(missing());
-    }
-    if *owner != graphic {
-        return Err(reject("holder", 16));
-    }
-    if chain[1..]
-        .iter()
-        .any(|n| n.position.map(f32::from_bits) != [0.; 3] || !identity(n))
-    {
-        return Err(reject("belowHolder", 17));
-    }
-    Ok(chain)
+    let (graphic, [holder, below @ ..]) = found.need(chain(), "mount", 15)?;
+    found.check(owner == graphic, "holder", 16);
+    let mut below = below.iter();
+    let plain = below.all(|n| n.position.map(f32::from_bits) == [0.; 3] && identity(n));
+    found.check(plain, "belowHolder", 17);
+    Some(holder)
 }
 
 /// The one solid collider of a dynamic body, a capsule of 0.2 by about 0.4 at the root
@@ -297,67 +298,78 @@ fn capsule(h: &Hierarchy<'_>) -> Option<Capsule> {
     })
 }
 
-fn signature(h: &Hierarchy<'_>, r: &Root<'_>, [x, y, _]: [u32; 3]) -> Result<Prefab, Rejection> {
-    let body = r.body;
-    let signature = [r.steering, r.force, x, y, r.unit.height, body.kind as u32];
-    if r.width != 0x3e4ccccd
-        || r.unit.block != 1
-        || body.mass != ONE
-        || r.radius != 0x3dcccccd
-        || !r.trigger
-        || !REPLAYED_SIGNATURES.contains(&signature)
-    {
-        return Err(reject("signature", 18));
-    }
-    Ok(Prefab {
-        side: r.unit.side,
-        volume: r.unit.block,
-        steering_factor: f32::from_bits(r.steering),
-        max_steering_force: f32::from_bits(r.force),
-        half_body_width: f32::from_bits(r.width),
-        holder: (f32::from_bits(x), f32::from_bits(y)),
-        capsule: capsule(h),
-    })
+fn signature(r: &Scripts<'_>, p: &Physics<'_>, [x, y, _]: [u32; 3]) -> bool {
+    let signature = [r.steering, r.force, x, y, r.unit.height, p.body.kind as u32];
+    r.width == 0x3e4ccccd
+        && r.unit.block == 1
+        && p.body.mass == ONE
+        && p.radius == 0x3dcccccd
+        && p.trigger
+        && REPLAYED_SIGNATURES.contains(&signature)
 }
 
-pub(super) fn enemy(h: &Hierarchy<'_>) -> Result<Prefab, Rejection> {
-    let r = root(h)?;
-    birth(&h.nodes[0], r.unit)?;
-    let chain = mount(h, r.unit)?;
-    let prefab = signature(h, &r, chain[0].position)?;
-    let classes: BTreeSet<_> = h.components.values().map(|c| c.name).collect();
-    if let Some(class) = classes.iter().find(|c| !REPLAYED_CLASSES.contains(c)) {
-        return Err(reject(&format!("components {class}"), 19));
-    }
-    if prefab.side != BattleSide::Enemy {
-        return Err(reject("_sideTypeIndex", 20));
-    }
-    for (passes, column) in [
-        (r.unit.default_block_condition, "_specialBlockCondition"),
-        (r.unit.ignore_block_mode == 0, "_ignoreBlockMode"),
-        (r.unit.specific_block_mask == 0, "_specificBlockMask"),
-    ] {
-        if !passes {
-            return Err(reject(column, 21));
+pub(super) fn enemy(h: &Hierarchy<'_>) -> Result<Prefab, Vec<Rejection>> {
+    let mut found = Rejections::default();
+    let (scripts, physics) = root(h);
+    let scripts = found.need(scripts, "rootScripts", 1);
+    let physics = found.need(physics, "rootComponents", 2);
+    let node = &h.nodes[0];
+    found.check(node.active, "rootActive", 3);
+    found.check(rotation(node.rotation), "rootRotation", 4);
+    found.check(node.scale == [ONE; 3], "rootScale", 5);
+    let holder = scripts.as_ref().and_then(|scripts| {
+        found.check(scripts.unit.delay == 0, "delayToBorn", 6);
+        birth(scripts.unit, &mut found);
+        mount(h, scripts.unit, &mut found)
+    });
+    let capsule = capsule(h);
+    let whole = scripts.as_ref().zip(physics.as_ref()).zip(holder);
+    let prefab = whole.map(|((r, p), holder)| {
+        found.check(signature(r, p, holder.position), "signature", 18);
+        let [x, y, _] = holder.position.map(f32::from_bits);
+        Prefab {
+            side: r.unit.side,
+            volume: r.unit.block,
+            steering_factor: f32::from_bits(r.steering),
+            max_steering_force: f32::from_bits(r.force),
+            half_body_width: f32::from_bits(r.width),
+            holder: (x, y),
+            capsule,
         }
+    });
+    let classes: BTreeSet<_> = h.components.values().map(|c| c.name).collect();
+    for class in classes {
+        let known = REPLAYED_CLASSES.contains(&class);
+        found.check(known, &format!("components {class}"), 19);
+    }
+    if let Some(Scripts { unit, .. }) = scripts {
+        found.check(unit.side == BattleSide::Enemy, "_sideTypeIndex", 20);
+        let block = unit.default_block_condition;
+        found.check(block, "_specialBlockCondition", 21);
+        found.check(unit.ignore_block_mode == 0, "_ignoreBlockMode", 21);
+        found.check(unit.specific_block_mask == 0, "_specificBlockMask", 21);
     }
     // Once pushed, only its velocity moves the body: b2Island::Solve (libunity 58DDCC) applies the
     // drag and the gravity, constraint 4 freezes the rotation, and an interpolated body does not
     // take every stored position (SyncTransforms 560FA8-1014).
-    for (passes, column) in [
-        (r.body.simulated, "m_Simulated"),
-        (!r.body.auto_mass, "m_UseAutoMass"),
-        (r.body.drag == 0, "m_LinearDrag"),
-        (r.body.gravity == 0, "m_GravityScale"),
-        (r.body.interpolate == 0, "m_Interpolate"),
-        (r.body.constraints == 4, "m_Constraints"),
-    ] {
-        if !passes {
-            return Err(reject(column, 22));
+    if let Some(Physics { body, .. }) = physics {
+        for (passes, column) in [
+            (body.simulated, "m_Simulated"),
+            (!body.auto_mass, "m_UseAutoMass"),
+            (body.drag == 0, "m_LinearDrag"),
+            (body.gravity == 0, "m_GravityScale"),
+            (body.interpolate == 0, "m_Interpolate"),
+            (body.constraints == 4, "m_Constraints"),
+            (
+                (body.kind == DYNAMIC) == capsule.is_some(),
+                "CapsuleCollider2D",
+            ),
+        ] {
+            found.check(passes, column, 22);
         }
     }
-    if (r.body.kind == DYNAMIC) != prefab.capsule.is_some() {
-        return Err(reject("CapsuleCollider2D", 22));
+    match prefab {
+        Some(prefab) if found.0.is_empty() => Ok(prefab),
+        _ => Err(found.0),
     }
-    Ok(prefab)
 }

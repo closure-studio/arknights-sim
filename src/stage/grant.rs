@@ -1,6 +1,7 @@
-use super::read::Result;
 use super::squad::Member;
 use crate::entity::{Buff, Group};
+use crate::read::Log;
+use crate::read::Rule::Buffs;
 use std::path::Path;
 
 /// Whom an operator gives a buff.
@@ -98,12 +99,12 @@ pub(super) struct Grants(Vec<(u32, Grant)>);
 impl Grants {
     /// Adds those of `m`. Priorities decide only within a group that every buff in it names: all
     /// others with one key that can meet on a unit must have one priority.
-    pub fn add(&mut self, m: &Member, grants: Vec<Grant>, file: &Path) -> Result<()> {
+    pub fn add(&mut self, log: &Log, m: &Member, grants: Vec<Grant>, file: &Path) {
         for grant in grants {
             if !grant.independent && (grant.key.contains('^') || grant.group.contains('^')) {
                 let field = format!("{} buff {}", grant.source, grant.key);
                 let rule = "require no ^, behind which native puts the card of a source";
-                return Err(m.reject(file, &field, rule));
+                m.reject(log, file, &field, Buffs(rule));
             }
             let meets = |(other, known): &&(u32, Grant)| {
                 let same = *other == m.card;
@@ -143,11 +144,10 @@ impl Grants {
                 };
                 let beside = format!("squad[{other}].{}", known.source);
                 let field = format!("{} beside {beside} buff {}", grant.source, grant.key);
-                return Err(m.reject(file, &field, rule));
+                m.reject(log, file, &field, Buffs(rule));
             }
             self.0.push((m.card, grant));
         }
-        Ok(())
     }
 
     /// Whether the operator with `card`, or an enemy if it is `None`, can get a buff with `key`.

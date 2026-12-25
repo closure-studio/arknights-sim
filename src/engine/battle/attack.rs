@@ -6,9 +6,9 @@ use crate::engine::{
 };
 use crate::entity::{
     Ability, AbilityGroup, AbilityId, Attack, Base, BuffEvent, Cancel, Cast, Character, Content,
-    DamageType, Grouping, Hit, HitBuff, Playback, Playing, Selector, TriggerId, Unit,
+    DamageType, Grouping, Hit, HitBuff, Passive, Playback, Playing, Selector, TriggerId, Unit,
 };
-use crate::stage::{Passive, SpSource};
+use crate::stage::SpSource;
 use crate::trace::Event;
 
 #[derive(Clone, Copy, PartialEq)]

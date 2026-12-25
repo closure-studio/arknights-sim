@@ -1,6 +1,6 @@
 use super::ability::{AbilityId, Content, Selector};
+use super::buff::{Buff, Group};
 use crate::engine::Fp;
-use crate::stage::Passive;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -33,6 +33,15 @@ impl BuffEvent {
             | Self::PostTrySetHpZero => 2,
         }
     }
+}
+
+/// A buff with what its template does.
+#[derive(Clone, Debug)]
+pub(crate) struct Passive {
+    pub buff: Buff,
+    pub lists: Lists,
+    /// `None` acts beside any other.
+    pub group: Option<Group>,
 }
 
 /// `eventToActions` of a template: the nodes of each event in their order.

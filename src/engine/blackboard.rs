@@ -1,4 +1,5 @@
-use super::read::{Field, Result, unsupported};
+use crate::read::Rule::{Data, Nodes};
+use crate::read::{Field, Result, every};
 
 /// Key prefix of the entries a skill or talent addresses to the attack ability
 /// (`ATTACK_BLACKBOARD_PREFIX`).
@@ -25,25 +26,25 @@ impl Blackboard {
     }
 
     /// Blackboard.Assign(IList) (4350A1C): later entries win in place and keep their own key case.
-    pub(super) fn assign(&mut self, other: &Self) {
+    pub(crate) fn assign(&mut self, other: &Self) {
         for (key, value) in &other.0 {
             self.put(key.clone(), value.clone());
         }
     }
 
     /// The entries addressed to the attack ability, without their prefix.
-    pub(super) fn attack(&self) -> Self {
+    pub(crate) fn attack(&self) -> Self {
         self.project(ATTACK)
     }
 
     /// GenerateBlackboardWithPrefix (4352CAC, 4352F00), whose prefix is case-sensitive.
-    pub(super) fn project(&self, prefix: &str) -> Self {
+    pub(crate) fn project(&self, prefix: &str) -> Self {
         self.strip(|key| key.strip_prefix(prefix))
     }
 
     /// The entries of one enemy talent. AssignByPrefix and AssignValueStrByPrefix (43530B8,
     /// 4353410) ignore the case of the prefix.
-    pub(super) fn talent(&self, talent: &str) -> Self {
+    pub(crate) fn talent(&self, talent: &str) -> Self {
         self.strip(|key| addressed(key, talent))
     }
 
@@ -60,7 +61,7 @@ impl Blackboard {
 
     /// The board that a skill scales a talent with (435053C, 43503F8): every number is multiplied as
     /// a float, before the rule of any key reads it.
-    pub(super) fn scaled(&self, scale: f32) -> Self {
+    pub(crate) fn scaled(&self, scale: f32) -> Self {
         let mut scaled = self.clone();
         for (_, value) in &mut scaled.0 {
             if let BlackboardValue::Number(n) = value {
@@ -71,26 +72,27 @@ impl Blackboard {
     }
 
     /// The client copies a table's list verbatim (4350038).
-    pub(super) fn read(field: &Field<'_>) -> Result<Self> {
+    pub(crate) fn read(field: &Field<'_>) -> Result<Self> {
         let board = Self(entries(field)?);
-        board.require_distinct(field)?;
+        board.check_distinct(field);
         Ok(board)
     }
 
     /// EnemyDatabase._ApplyBlackboardData (4430784) removes the exact key, then appends.
-    pub(super) fn overlay(&mut self, delta: &Field<'_>) -> Result<()> {
+    pub(crate) fn overlay(&mut self, delta: &Field<'_>) -> Result<()> {
         for (key, value) in entries(delta)? {
             self.0.retain(|(k, _)| *k != key);
             self.0.push((key, value));
         }
-        self.require_distinct(delta)
+        self.check_distinct(delta);
+        Ok(())
     }
 
     fn position(&self, key: &str) -> Option<usize> {
         self.0.iter().position(|(k, _)| k.eq_ignore_ascii_case(key))
     }
 
-    pub(super) fn put(&mut self, key: String, value: BlackboardValue) {
+    pub(crate) fn put(&mut self, key: String, value: BlackboardValue) {
         match self.position(&key) {
             Some(i) => self.0[i] = (key, value),
             None => self.0.push((key, value)),
@@ -98,55 +100,49 @@ impl Blackboard {
     }
 
     // Raw lists look up the first duplicate and Assign keeps the last, so neither is a safe choice.
-    fn require_distinct(&self, field: &Field<'_>) -> Result<()> {
+    fn check_distinct(&self, field: &Field<'_>) {
         for (i, (key, _)) in self.0.iter().enumerate() {
             if self.position(key) != Some(i) {
-                return Err(unsupported(
-                    field.file,
-                    &format!("{}[{key}]", field.path),
-                    "require blackboard keys distinct ignoring case",
-                ));
+                let path = format!("{}[{key}]", field.path);
+                let rule = Nodes("require blackboard keys distinct ignoring case");
+                field.log.refuse(field.file, path, rule);
             }
         }
-        Ok(())
     }
 }
 
 /// The key an entry has for `talent`, or `None` if it is not addressed to it.
-pub(super) fn addressed<'a>(key: &'a str, talent: &str) -> Option<&'a str> {
+pub(crate) fn addressed<'a>(key: &'a str, talent: &str) -> Option<&'a str> {
     let (head, rest) = key.split_at_checked(talent.len())?;
     let rest = rest.strip_prefix('.')?;
     head.eq_ignore_ascii_case(talent).then_some(rest)
 }
 
 fn entries(field: &Field<'_>) -> Result<Vec<(String, BlackboardValue)>> {
-    field
-        .indexed()?
-        .map(|entry| {
-            let mut pair = entry.object()?;
-            let key = pair.get("key")?;
+    every(field.indexed()?.map(|entry| {
+        let mut pair = entry.object()?;
+        let key = pair.get("key").and_then(|key| {
             let name = key.string()?;
             // The client compares keys by culture, which only agrees with bytes for these.
             key.require(
                 !name.is_empty() && name.bytes().all(|b| matches!(b, b' '..=b'~')),
-                "require a nonempty printable ASCII key",
+                Data("require a nonempty printable ASCII key"),
             )?;
-            let text = match pair.optional("valueStr") {
-                Some(text) => text.nullable_string()?.filter(|s| !s.is_empty()),
-                None => None,
-            };
-            let value = match text {
-                Some(text) => {
-                    if let Some(number) = pair.optional("value") {
-                        number
-                            .require(number.float()? == 0., "require value 0 beside a valueStr")?;
-                    }
-                    BlackboardValue::String(text.into())
+            Ok(name)
+        });
+        let text = pair.optional("valueStr");
+        let text = text.map_or(Ok(None), |text| text.nullable_string());
+        let value = text.and_then(|text| match text.filter(|s| !s.is_empty()) {
+            Some(text) => {
+                if let Some(number) = pair.optional("value") {
+                    let rule = "require value 0 beside a valueStr";
+                    number.check(number.float()? == 0., Nodes(rule));
                 }
-                None => BlackboardValue::Number(pair.get("value")?.float()?),
-            };
-            pair.close()?;
-            Ok((name.into(), value))
-        })
-        .collect()
+                Ok(BlackboardValue::String(text.into()))
+            }
+            None => Ok(BlackboardValue::Number(pair.float("value")?)),
+        });
+        pair.close();
+        Ok((key?.into(), value?))
+    }))
 }

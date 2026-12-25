@@ -21,7 +21,7 @@ const MUSO: &str = "gyuki_e_muso";
 const HORN: &str = "horn_t_1[reborn_effect]";
 const AFTER: &str = "ON_POST_TRY_SET_HP_ZERO";
 
-static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
+pub(super) static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     let read = |file: &str| {
         serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
     };
@@ -50,7 +50,7 @@ fn at(id: &str, (phase, level): (u32, i32), ops: &[(u32, u8, u32)]) -> Input {
     input
 }
 
-fn with_module(level: i32) -> Input {
+pub(super) fn with_module(level: i32) -> Input {
     let mut input = at(MATOIMARU, (2, 70), &[(1, 0, 1)]);
     let id = MODULE.into();
     input.squad[0].module = Some(Module { id, level });
@@ -370,7 +370,7 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
         let list = &mut cut[TEMPLATES][template]["eventToActions"];
         *list.pointer_mut(&format!("/{path}")).unwrap() = value;
         let error = refusal(&cut, input, &PREFABS);
-        let expected = format!("template {template}.eventToActions.{refused}: require");
+        let expected = format!(" {template}.eventToActions.{refused}: ");
         assert!(error.contains(&expected), "{expected}\n{error}");
     }
     for (input, table, pointer, refused) in [
@@ -390,10 +390,7 @@ fn a_template_of_a_trait_that_no_run_executes_is_refused_by_its_field() {
         let mut cut = FIXTURE.clone();
         *cut[table].pointer_mut(pointer).unwrap() = json!(-0.5);
         let error = refusal(&cut, input, &PREFABS);
-        assert!(
-            error.contains(&format!("template {refused}: require")),
-            "{error}"
-        );
+        assert!(error.contains(&format!(" {refused}: require")), "{error}");
     }
 }
 
@@ -526,7 +523,7 @@ fn the_other_exported_module_parts_are_refused_by_their_first_field() {
         ),
         (
             "cement",
-            "resKey cement_equip_1_{}_p1 PassiveBuffAbility._buffs[0].attributeType",
+            "resKey cement_equip_1_{}_p1 PassiveBuffAbility._buffs[0].attributes.attributeModifiers[0].attributeType",
         ),
         (
             "toddi",
@@ -546,7 +543,7 @@ fn the_other_exported_module_parts_are_refused_by_their_first_field() {
             cut[MODULE_LEVELS][MODULE]["phases"][0]["parts"][0] = part.clone();
             let error = refusal(&cut, &with_module(1), &PREFABS);
             let field = field.replace("{}", &level.to_string());
-            let path = format!("{MODULE}.phases[0].parts[0].{field}: require");
+            let path = format!("{MODULE}.phases[0].parts[0].{field}: ");
             assert!(error.contains(&path), "{path}\n{error}");
         }
     }
@@ -571,7 +568,7 @@ fn the_trait_of_a_module_is_the_ability_of_its_root_in_any_order() {
 /// The module of each exported operator that has one, at each level, on a member of phase 2.
 #[test]
 fn every_module_loads_or_is_refused_by_its_first_field() {
-    const TALENT: &str = "template hmau_t_1.eventToActions.ON_OUTPUT_MODIFIER: require";
+    const TALENT: &str = "template hmau_t_1.eventToActions.ON_OUTPUT_MODIFIER: nothing brings";
     const TOGGLE: &str = "Torappu.Battle.Abilities.ToggleablePassiveBuffAbility: require";
     for (operator, top, refusal) in [
         ("126_shotst", 70, ""),

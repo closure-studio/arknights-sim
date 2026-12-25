@@ -1,5 +1,4 @@
 //! The animation resources of a unit: what its animators, spine records and bake record hold.
-use super::combat::Problem;
 use super::*;
 use crate::entity::Track;
 use std::sync::Arc;
@@ -28,7 +27,7 @@ struct Row {
 /// The resources of one animation, judged only when an ability plays it.
 #[derive(Default)]
 pub(super) struct ClipData {
-    invalid: Option<Problem>,
+    invalid: Option<(&'static str, Rule)>,
     pub(super) duration: Option<f32>,
     pub(super) event: Option<f32>,
     /// The faces with events.
@@ -43,7 +42,7 @@ pub(super) struct ClipData {
 fn clips<'a>(file: &'a Path, v: &'a Value) -> impl Iterator<Item = (&'a str, Option<f32>)> {
     let rows = v["animations"].as_array().into_iter().flatten();
     rows.filter_map(move |clip| {
-        let time = Field::root(file, &clip[1]).bits().map(f32::from_bits);
+        let time = plain(file, &clip[1]).bits().map(f32::from_bits);
         let time = time.ok().filter(|t| t.is_finite() && *t > 0.);
         Some((clip[0].as_str()?, time))
     })
@@ -52,7 +51,7 @@ fn clips<'a>(file: &'a Path, v: &'a Value) -> impl Iterator<Item = (&'a str, Opt
 /// The two pairs of one of the `_mixSettings`. A name that cannot be read stands for any.
 fn pairs(entry: &Slot<'_, '_>) -> [[Option<String>; 2]; 2] {
     let text = |name| Some(entry.value(name)?.as_str()?.to_owned());
-    let named = entry.flags(&[("acceptAllSource", 0)]).is_ok();
+    let named = entry.is("acceptAllSource", 0);
     [
         ["sourceAnimName", "targetAnimName"],
         ["illegalSourceAnimName", "illegalTargetAnimName"],
@@ -78,16 +77,13 @@ pub(super) const STATES: [&str; 6] = ["Born", "Default", "Die", "Idle", "Move", 
 
 impl Animations {
     /// A unit that plays `keys` must have no pair of `_mixSettings` among them.
-    pub(super) fn check_mixes<'a>(
-        &self,
-        keys: impl Iterator<Item = &'a str>,
-    ) -> std::result::Result<(), Problem> {
+    pub(super) fn check_mixes<'a>(&self, f: &Faults<'_>, keys: impl Iterator<Item = &'a str>) {
         let name = |key| Some(&self.rows.get(key)?.plays.as_ref()?.0);
         let played: BTreeSet<_> = keys.filter_map(name).collect();
         let plays = |name: &Option<String>| name.as_ref().is_none_or(|n| played.contains(n));
         let mixed = self.mixes.iter().any(|pair| pair.iter().all(plays));
         let rule = "require none between two animations that a unit which attacks plays in a run";
-        (!mixed).then_some(()).ok_or(("_mixSettings", rule))
+        f.check(!mixed, "_mixSettings", Abilities(rule));
     }
     /// The clip that the only row of `key` plays, if it is readable, and whether it does so without
     /// loop at speed 1.
@@ -103,14 +99,10 @@ impl Animations {
     }
     /// An end animation must be able to play. A missing row or clip would leave the attack clip on
     /// (26B89E0), and an event would reach the listener of a cast that was cut.
-    pub(super) fn check_end(
-        &self,
-        field: &'static str,
-        key: &str,
-    ) -> std::result::Result<(), Problem> {
+    pub(super) fn check_end(&self, f: &Faults<'_>, field: &'static str, key: &str) {
         let rule = "require empty or one _animations row whose clip has no events";
         let able = key.is_empty() || self.eventless(key);
-        able.then_some(()).ok_or((field, rule))
+        f.check(able, field, Abilities(rule));
     }
     /// What a new state plays instead of the attack clip must have no event, which would reach the
     /// listener of a cast that was cut:
@@ -122,37 +114,36 @@ impl Animations {
     /// Each comes as what the mode `plays` for it.
     pub(super) fn check_replacements<'a>(
         &self,
+        f: &Faults<'_>,
         operator: bool,
         plays: impl Fn(&'static str) -> &'a str,
-    ) -> std::result::Result<(), Problem> {
+    ) {
         let optional: &[_] = if operator {
             &["Stun"]
         } else {
             &["Move", "Stun"]
         };
         let has = |key: &&&'static str| self.rows.contains_key(plays(key));
-        let mut played = ["Idle", "Die"].iter().chain(optional.iter().filter(has));
+        let played = ["Idle", "Die"].iter().chain(optional.iter().filter(has));
         let rule = "require one _animations row whose clip has no events on a unit that attacks";
-        if let Some(&key) = played.find(|key| !self.eventless(plays(key))) {
-            return Err((key, rule));
+        for &key in played {
+            f.check(self.eventless(plays(key)), key, Abilities(rule));
         }
         // STUN and DEAD turn an operator to the front, which happens only for such a clip.
-        let back = |key: &&&'static str| {
-            let shown = self.plays(plays(key));
-            shown.is_some_and(|(clip, _)| !clip.front())
-        };
-        let turns = ["Die", "Stun"];
-        let bad = turns.iter().find(|key| operator && back(key));
         let rule = "require a clip that only the front of an operator has";
-        bad.map_or(Ok(()), |&key| Err((key, rule)))
+        for key in ["Die", "Stun"] {
+            let shown = self.plays(plays(key));
+            let front = shown.is_none_or(|(clip, _)| clip.front());
+            f.check(!operator || front, key, Abilities(rule));
+        }
     }
     /// An ability without a clip waits for OnAttack while Idle runs (2B94CA8), which is `key` here and
     /// must not have it. The unit needs no such row.
-    pub(super) fn check_idle(&self, key: &str) -> std::result::Result<(), Problem> {
+    pub(super) fn check_idle(&self, f: &Faults<'_>, key: &str) {
         let idle = self.plays(key);
         let silent = idle.is_none_or(|(clip, _)| clip.faces.is_empty());
         let rule = "require no events in its clip on a unit that casts without one";
-        silent.then_some(()).ok_or(("Idle", rule))
+        f.check(silent, "Idle", Abilities(rule));
     }
     /// The muzzle of each face, if the bake record has them all.
     pub(super) fn muzzles(&self, clip: &ClipData) -> Option<Vec<Arc<Track>>> {
@@ -162,30 +153,29 @@ impl Animations {
 
     /// Every run rejects a contradiction in what exists for `key`; only one with a squad needs it
     /// to exist ([`Self::plays`]). A clip that passes has its event if there is a bake record.
-    pub(super) fn check(&self, key: &str) -> std::result::Result<(), (String, &'static str)> {
+    pub(super) fn check(&self, f: &Faults<'_>, key: &str) {
         let Some(row) = self.rows.get(key) else {
-            return Ok(());
+            return;
         };
         let Some((name, _)) = &row.plays else {
-            let rule = "require animName, loop and speed as in the schema";
-            return Err((key.into(), rule));
+            let rule = Data("require animName, loop and speed as in the schema");
+            f.reject(key, rule);
+            return;
         };
         let clip = &self.clips[name];
+        let f = &f.below(&format!("{key}."));
+        if let Some((field, rule)) = clip.invalid {
+            f.reject(field, rule);
+        }
         let incomplete = self.faces.is_some_and(|faces| {
             let faces = if clip.front() { &["Front"] } else { faces };
             clip.faces.len() != faces.len() || !faces.iter().all(|&face| clip.faces.contains(face))
         });
+        let rule = Abilities("require Default or both Front and Back OnAttack");
+        f.check(!incomplete, "events", rule);
         let late = clip.event.zip(clip.duration).is_some_and(|(e, d)| e > d);
-        let (field, rule) = if let Some(problem) = clip.invalid {
-            problem
-        } else if incomplete {
-            ("events", "require Default or both Front and Back OnAttack")
-        } else if late {
-            ("events", "require OnAttack within the clip")
-        } else {
-            return Ok(());
-        };
-        Err((format!("{key}.{field}"), rule))
+        let rule = Data("require OnAttack within the clip");
+        f.check(!late, "events", rule);
     }
 
     pub(super) fn animator(&mut self, animator: &Slot<'_, '_>) -> Result<()> {
@@ -233,8 +223,8 @@ impl Animations {
             if !seen.insert(name)
                 || !time.is_some_and(|t| clip.duration.replace(t).is_none_or(|old| old == t))
             {
-                clip.invalid
-                    .get_or_insert(("duration", "require matching positive finite durations"));
+                let rule = Data("require matching positive finite durations");
+                clip.invalid.get_or_insert(("duration", rule));
             }
         }
     }
@@ -259,7 +249,7 @@ impl Animations {
             if names.is_some_and(|names| names.iter().all(|name| name != "OnAttack")) {
                 continue;
             }
-            let t = Field::root(file, &event[2][0]).bits().map(f32::from_bits);
+            let t = plain(file, &event[2][0]).bits().map(f32::from_bits);
             let [face, name] = [0, 1].map(|i| event[i].as_str().unwrap_or_default());
             let clip = self.clip_mut(name);
             if !clip.faces.insert(face.into())
@@ -269,8 +259,8 @@ impl Animations {
                     t.is_finite() && t > 0. && clip.event.replace(t).is_none_or(|old| old == t)
                 })
             {
-                clip.invalid
-                    .get_or_insert(("events", "require one matching OnAttack per face"));
+                let rule = Abilities("require one matching OnAttack per face");
+                clip.invalid.get_or_insert(("events", rule));
             }
         }
     }
@@ -314,7 +304,7 @@ fn track(file: &Path, m: &Value) -> Option<(i32, Vec<[f32; 3]>)> {
     let interval = i32::try_from(m[3].as_i64()?).ok().filter(|&v| v > 0)?;
     let frames = m[4].as_u64().filter(|&frames| frames > 0)? as usize;
     let read = |i: usize| {
-        let value = Field::root(file, &m[5][i]).bits().map(f32::from_bits);
+        let value = plain(file, &m[5][i]).bits().map(f32::from_bits);
         value.ok().filter(|v| v.is_finite())
     };
     let varies = [read(1)? == 0., read(2)? == 0., read(3)? == 0.];

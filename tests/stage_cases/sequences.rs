@@ -198,7 +198,7 @@ fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
         ("_buffs.0.attributes.abnormalImmunes", json!([5])),
         ("_buffs.0.lifeTimeType", json!(1)),
     ] {
-        let place = path.replace(".0.", "[0].").replace("attributes.", "");
+        let place = path.replace(".0.", "[0].");
         refused(BEGIN, path, value, &format!("{first}.{place}"));
     }
     let last = format!("{group}._abilities[2]");
@@ -298,7 +298,7 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
     let refused = |edit: &dyn Fn(&mut Value), place: &str| {
         let (_tables, data) = tables(|_, templates| edit(templates));
         let error = load(&data, &PREFABS).err().expect(place);
-        let expected = format!("template {place}: require");
+        let expected = format!("template {place}: ");
         assert!(error.contains(&expected), "{expected}\n{error}");
     };
     let (lethal, begin, end) = (

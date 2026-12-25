@@ -39,7 +39,7 @@ awk '
 | 查询和复制 | `Game` 提供 `stage`、`cost`、`life_point`、`counts` 和 `result`。`enemies()` 按登记表 UID 顺序给出实例和敌人，可查 `prefab_key`、`map_position`、`cursor_index`、`state`（见 `src/entity/enemy.rs` 的 `EnemyState`，停机后为 `None`）。克隆共享关卡，局内状态、回收计数、敌人和已有轨迹各自复制。 |
 | 调用错误 | 重复开局、跑过帧才开局、开局后才请求记录、手动 `recycle(id)` 回收单位槽、终局帧后再 `on_tick` 均 panic。`trace()` 返回已记录的 `arknights_sim::trace::Record` 切片，未请求记录时为 `None`。`trace::replay(&reference, &data, &prefabs)` 按参考头开局并比到首差。 |
 
-[调度器](../src/engine/battle/scheduler.rs)是 `engine::battle` 的子模块。`math` 不依赖库内模块。`stage` 使用 `engine` 的定点数与时间步长，并用 `entity` 的战斗模板（`Combat`、`Mode`、`Attack` 等）和经 `engine` 重导出的 `Panel` 构造战斗数据；`entity` 读取 `stage` 的地图与路线，并使用 `engine` 的定点数、随机数和对象标识。两者都不依赖 `trace`。`trace` 的事件只用值类型，`replay` 经 `stage` 开局并驱动 `BattleController`。敌人和干员只改自身，状态变化以 `(from, to)` 值返回；引擎改 `Game`、登记表和轨迹，启动协程，单位状态行只由 `record_state` 写入。阶段 3 先执行敌人更新再回调 `TickEvent::Tick`。
+[调度器](../src/engine/battle/scheduler.rs)是 `engine::battle` 的子模块。`math` 不依赖库内模块。[read.rs](../src/read.rs) 是读字段、记失败的公共层，供各模块使用。[parts](../src/parts/mod.rs) 按类名登记战斗零件并读它们的原始字段，依赖 `engine` 和 `entity`，不认识关卡、阵容和预制体；`stage` 用它构造战斗数据。`stage` 使用 `engine` 的定点数与时间步长，并用 `entity` 的战斗模板（`Combat`、`Mode`、`Attack` 等）和经 `engine` 重导出的 `Panel` 构造战斗数据；`entity` 读取 `stage` 的地图与路线，并使用 `engine` 的定点数、随机数和对象标识。两者都不依赖 `trace`。`trace` 的事件只用值类型，`replay` 经 `stage` 开局并驱动 `BattleController`。敌人和干员只改自身，状态变化以 `(from, to)` 值返回；引擎改 `Game`、登记表和轨迹，启动协程，单位状态行只由 `record_state` 写入。阶段 3 先执行敌人更新再回调 `TickEvent::Tick`。
 
 **只实现确定性模式。** Manual 驱动置 `BattleController.isDeterministic = true`。位置存储和回收时的图形挂点按四位小数舍入；没有非确定性选项。阶段 6 的物理回写不是一次位置存储。干员、敌人和预览游标的玩家归属均为 `PlayerSide.DEFAULT`；标为不活跃会把敌人从主、晚两轮更新名单中排除。此过滤分支只有静态依据，参考局不这样运行（RVA `0x2B8667C`、`0x2C04954`、`0x29D63F4`、`0x29D667C`）。
 
@@ -51,7 +51,7 @@ awk '
 
 **严格加载。** 在上述运行条件下，加载成功就运行到胜或负。不等出怪才决定支持与否，也不接受只跑一段的关卡。即使某个 SPAWN 在预计败北之后，它用的路线、敌人数据和预制体也须通过加载检查（[src/stage/level.rs](../src/stage/level.rs) 的 `Stage::parse`）。
 
-普查使用同级数据仓库 `ArkHost/ArknightsGamedataPure`（由 `data` 链接），逐行输出可加载关卡和准入的敌人预制体键，以及每项准入规则的首错数。记录中有断开引用的敌人不中断普查，另列一行 `broken references`；引用它的关卡计入 `rejected by prefab`。下列数量只对 `eac2158d` 和本版 `prefab_data/` 成立（[examples/support_census.rs](../examples/support_census.rs)）。
+普查使用同级数据仓库 `ArkHost/ArknightsGamedataPure`（由 `data` 链接），不跳过任何条目：每个关卡行、每个敌人预制体，以及 `character_table` 的每名干员（没有预制体的只试一个配置，有的试各阶段、技能等级和模组的组合）都各有一段，写明能加载，或列出全部原因及其类别；随后是各类条目的合计和按原因的汇总（失败数、条目数），最后是能加载的键。同一份数据的输出逐字节相同。下列数量只对 `eac2158d` 和本版 `prefab_data/` 成立（[examples/support_census.rs](../examples/support_census.rs)）。
 
 ```sh
 cargo run --release --locked --offline --example support_census -- data prefab_data
@@ -60,8 +60,8 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 范围 | 结果与依据 |
 |---|---|
 | 关卡行 | 3,720 行，3,378 行有关卡文件。除敌人预制体准入外通过所有检查的称为结构通过，共 26 行。最终可加载 18 行（MAIN 14，DAILY 4）。 |
-| 支持集外 | 其余 3,702 行均在加载时报 `Unsupported`，给出读取顺序中首个不支持的机制所在的字段路径（普查 `shape rejections 0`）。另有 12 个可选成员未分类，只出现在更早被拒的行中；若走到成员检查会报 `Shape`。 |
-| 只差预制体 | 上述拒绝中 8 行只败在规则 19：`main_02-04`、`sub_02-02`、`sub_02-05`、`sub_03-1-1`、`sub_03-1-2`、`sub_03-3-1`、`wk_melee_2`、`wk_melee_3`。涉及 `rogue`、`rogue_2`、`aoemag`、`lurker`、`jshoot`、`jmage` 六个预制体，其类未在参考局中全部出现。 |
+| 支持集外 | 其余 3,702 行均在加载时被拒，普查列出各行的全部原因。其中 273 行有未分类的可选成员（共 12 个成员名），报 `Unread`。 |
+| 只差预制体 | 上述拒绝中 8 行的全部原因都在敌人预制体上（规则 19，以及模式 0 的能力）：`main_02-04`、`sub_02-02`、`sub_02-05`、`sub_03-1-1`、`sub_03-1-2`、`sub_03-3-1`、`wk_melee_2`、`wk_melee_3`。涉及 `rogue`、`rogue_2`、`aoemag`、`lurker`、`jshoot`、`jmage` 六个预制体，其类未在参考局中全部出现。 |
 | 预制体 | 2,245 个敌人键中准入 129 个。18 行列出 23 个键。准入一个键不等于支持一关，还要过其余 79 项。 |
 | 剧情 | 有文件的行合计 613 个 STORY，478 个无对应行，44 个符合下述形式。结构通过行的 11 个均符合。 |
 
@@ -69,11 +69,19 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 `GameData::open` 一次读取 `excel/stage_table.json`、`levels/enemydata/enemy_database.json`、`excel/story_table.json`、`battle/battle_misc_table.json`、`battle/level_script_table.json`、`excel/character_table.json`、`excel/skill_table.json`、`excel/uniequip_table.json`、`excel/battle_equip_table.json`。它们提供关卡身份、等级条目、剧情条件、场景重定向和脚本索引。按需读的关卡文件提供选项、地图、路线、波次、动作、敌人引用和 Map 种子。镜像是第三方提取结果，不含预制体的控制器常量、挂点和地块类，也不给出局内分配前的 UID 计数器。
 
-按读取顺序报首错：先查关卡行和关卡侧表，不读关卡文件；再读文件；最后处理文件内容和引用。各步内部不约定检查先后。必需数据根或公共表缺失、不可读以及其他 I/O 失败为 `LoadError::Read`，JSON 语法错误为 `Syntax`，均保留原因，不跳过也不回退。例外是关卡行的 `levelId` 指向不存在的文件：报关卡表 `stages[<id>].levelId` 的 `Unsupported`。违反支持条件报 `Unsupported { file, path, rule }`；缺必需成员、类型错或关闭对象时仍有未分类成员，报 `Shape { file, path, expected }`。路径的 `[]` 代表任一下标（`src/stage/read.rs` 的 `Object::close`；`src/stage/level.rs` 的 `GameData::read_level`）。
+一次加载报出全部失败，`LoadError::failures` 按读取顺序给出（[src/read.rs](../src/read.rs)）：先是关卡行和关卡侧表，再是关卡文件，最后是阵容、敌人和操作。读不出来的一项只跳过依赖它的部分；文字相同的失败只报一次。每条失败属于三类之一（`Failure::kind`）：
+
+| 类别 | 失败 |
+|---|---|
+| 缺零件 `Kind::MissingPart` | 类没有登记 `Unregistered`，事件没有触发处 `Unwired`，字段没有读取者 `Unread`，敌人准入 `Admission`，以及 `Refused` 中以战斗部分命名的各项 `Rule`（`Nodes`、`Buffs`、`Levels` 等） |
+| 数据错误 `Kind::BadData` | 必需数据根、公共表及其他文件不可读 `Read`，JSON 语法错误 `Syntax`，缺必需成员或类型错 `Shape`，引用不成立 `Reference`，`Refused` 的 `Rule::Data` |
+| 不在范围 `Kind::OutOfScope` | `Refused` 的 `Rule::Scope` |
+
+`levelId` 指向不存在的文件时，在关卡表的 `stages[<id>].levelId` 处报 `Refused`。路径的 `[]` 代表任一下标（`src/read.rs` 的 `Object::close`；`src/stage/level.rs` 的 `GameData::read_level`）。
 
 ### 成员分类
 
-打开一个对象，就逐名处理其成员。**读取**把有类型的值交给加载器；**限定**要求中性值或指定常量；**按名忽略**不看成员的值。未选择的字典行、未生效符文的正文不展开。只有 `EnemyData`（数据库 `enemyData`、关卡 `overwrittenData`）及其 `attributes` 放行无值的未知成员：`null` 或含 `m_defined: false` 的对象。已识别的定义包装读 `m_defined`，为真才读 `m_value`，否则忽略后者（`src/stage/read.rs` 的 `Object::close_enemy`；`src/stage/parameters.rs` 的 `defined`）。
+打开一个对象，就逐名处理其成员。**读取**把有类型的值交给加载器；**限定**要求中性值或指定常量；**按名忽略**不看成员的值，并注明是原版不读还是不影响战斗（`Unused`）。未选择的字典行、未生效符文的正文不展开。只有 `EnemyData`（数据库 `enemyData`、关卡 `overwrittenData`）及其 `attributes` 放行无值的未知成员：`null` 或含 `m_defined: false` 的对象。已识别的定义包装读 `m_defined`，为真才读 `m_value`，否则忽略后者（`src/read.rs` 的 `Object::close_enemy`；`src/stage/parameters.rs` 的 `defined`）。
 
 下表只列 Stage 加载时按名忽略项。Run 另读部署地块的 buildableType；advancedBuildableMask 由 Stage 读取，部署时判断，见「时序」。分类依据是字段用途和取值调查，不是对所有原生读取者的穷举证明（函数除 `EnemyRow::read` 在 `src/stage/parameters.rs` 外，均见 `src/stage/level.rs`）。
 
@@ -93,13 +101,13 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **干员行的读取。** 运行和装配共用 `MemberTables::member`（`src/stage/parameters.rs`）的结果，所读成员缺失报 `Shape`。属性帧中从 epDamageResistance 起的五个成员在 character_table 的 6,013 帧中全部缺省：阶段帧保留构造默认值，信赖帧按增量 0 处理。`stunImmune` 在这些帧中全部为 false，为 true 则按字段名拒绝。
 
-**关卡行的可选成员。** 63 个成员名中已分类 51 个，其中 38 个按名忽略（经济 18、解锁与导航 9、展示 11）。`sixStarStageId` 用于导航（RVA `0x4C64E8C`），`sixStarDisplayRewardList` 用于奖励展示（`0x4C650A4`）。加载器按名忽略两者，加入任一成员都照常加载（[tests/stage_cases/stage_load.rs](../tests/stage_cases/stage_load.rs) 的 `ignored_fields_accept_any_value`）。成员齐全但取值不支持的 45 行报 `Unsupported`：`runes[].difficultyMask` 43 行、`options.maxPlayTime` 和 `optionalRunes` 各 1 行。
+**关卡行的可选成员。** 63 个成员名中已分类 51 个，其中 38 个按名忽略（经济 18、解锁与导航 9、展示 11）。`sixStarStageId` 用于导航（RVA `0x4C64E8C`），`sixStarDisplayRewardList` 用于奖励展示（`0x4C650A4`）。加载器按名忽略两者，加入任一成员都照常加载（[tests/stage_cases/stage_load.rs](../tests/stage_cases/stage_load.rs) 的 `ignored_fields_accept_any_value`）。成员齐全但取值不支持的 45 行报 `Refused`：`runes[].difficultyMask` 43 行、`options.maxPlayTime` 和 `optionalRunes` 各 1 行。
 
 其余 12 个可选成员只出现在已因 `stageType`、`difficulty` 或 `levelId` 被拒的 273 行中：sixStarBaseDesc、advancedRuneIdList1、advancedRuneIdList2、canUseCharm、canUseFirework、canUseTech、canUseTrapTool、canUseBattlePerformance、useSpecialSizeMapPreview、battleFinishLoadingPicId、extraCondition、extraInfo。
 
 ### 逐项加载条件
 
-以下合并同类字段列出支持条件。除标为可缺省或按名忽略的成员外，必须能按给定类型读取。整数读为 `i32`，浮点从 JSON 数经 `f64` 收窄到有限 `f32`。格坐标为 `row,col`，向量为 `x,y`。表中的“空”不把不同类型的空值混用（`src/stage/read.rs` 的 `Field::int`、`Field::float`；`src/stage/level.rs` 的 `Neutral::check`、`grid`、`vector`）。
+以下合并同类字段列出支持条件。除标为可缺省或按名忽略的成员外，必须能按给定类型读取。整数读为 `i32`，浮点从 JSON 数经 `f64` 收窄到有限 `f32`。格坐标为 `row,col`，向量为 `x,y`。表中的“空”不把不同类型的空值混用（`src/read.rs` 的 `Field::int`、`Field::float`；`src/stage/level.rs` 的 `Neutral::check`、`grid`、`vector`）。
 
 | 关卡侧字段 | 通过条件 |
 |---|---|
@@ -172,11 +180,11 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **未读内容。** `unread.json` 共 2,046 项：99 个 AssetBundle 索引对象、1,857 个不在任何预制体层级中的包内资源、25 个 `.resS` 文件、6 个 `m_Script` 为空的 MonoBehaviour（仍保留在所在记录中）、59 个非战斗容器预制体（`non-battle-container`，立绘和基建，只列根 GameObject，层级经同样的链接检查）。已解成 bake、spine 记录的烘焙 TextAsset、SkeletonDataAsset 和 `.skel` 不列入；未被选中的预制体（投射物、技能和模组部件）由固定的包和选取规则即可确定，也不列入。同一路径在索引中属于两个包时导出失败。`absent` 共 4 项：enemy_1043_zomsbr、enemy_1043_zomsbr_2、enemy_1044_zomstr、enemy_1061_zomshd 的 SkeletonDataAsset 在 `refs/arts/enm_art_4.06afa1.ab`（引用它的各包在索引中的依赖求交得出，唯一解；已得的 `enm_art_base_0`、`enm_art_3` 用同法求出并经包内 CAB 名证实）。该包未导出，这 4 个敌人只有烘焙记录、没有 Spine 时长，因此带阵容的运行仍拒绝它们。敌人和地块记录中 807 个 `SerializedState` 字符串按原文保存，是游戏自身带 `$type` 的 JSON，不展开。
 
-**层级。** 读取器只按链接还原层级：根是唯一没有 `m_Father` 的 Transform 所在的 GameObject，节点和组件的顺序取自 `m_Children` 和 `m_Component`。父子、组件与所属对象须互相指向，每行恰好到达一次；重复、成环和孤立的对象报 `Shape` 并给出其位置。指向不存在的对象一律报 `LoadError::Reference`，给出字段、下标和目标 ID。敌人和干员记录中的这种错误（含层级链接）只属于该单位，`open` 不失败，对它的每次查询都报出；皮肤、技能、模组、投射物和地块记录没有所属单位，`open` 直接失败。
+**层级。** 读取器只按链接还原层级：根是唯一没有 `m_Father` 的 Transform 所在的 GameObject，节点和组件的顺序取自 `m_Children` 和 `m_Component`。父子、组件与所属对象须互相指向，每行恰好到达一次；重复、成环和孤立的对象报 `Shape` 并给出其位置。指向不存在的对象一律报 `Failure::Reference`，给出字段、下标和目标 ID。敌人和干员记录中的这种错误（含层级链接）只属于该单位，`open` 不失败，对它的每次查询都报出；皮肤、技能、模组、投射物和地块记录没有所属单位，`open` 直接失败。
 
 **加载。** `PrefabData::open(dir)` 读 manifest，解析前先核对 schema 和每个记录的 FNV-1a64；每个文件只解析一次，解出层级后立即准入，只保留记录原文和判定。`enemy_record`、`tile_record` 返回记录文件原文，准入与否都可查。character、skin、skill、projectile 记录同样解出层级并按类型树核对所读字段；module 记录解出一个特性或一个天赋，用到时才报出其中的错误；character 和 skin 另提取干员出生、撤退参数及皮肤的骨架引用。spine 按 pathID 索引 Start 动画。模式引用、普攻配置、动画时长、烘焙事件和挂点的语义错误保留到使用该单位时报告；除 module 外的六类都由 `asset_record(AssetKind, key)` 返回原文。kind 不在上述九种之内报 `Shape`。文件缺失或不可读报 `Read`，JSON 语法错报 `Syntax`；摘要或 format 不符、层级不成立、所读字段不合类型树（如浮点不是 8 位小写十六进制）报 `Shape`；未读字段只经 FNV-1a64 核对，不按类型树校验。文件为所涉 manifest、`schema.json` 或记录的路径，均在 `open` 时报出（`src/stage/prefab.rs`；[tests/stage_cases/prefab_data.rs](../tests/stage_cases/prefab_data.rs)）。
 
-**模式引用。** `PrefabData::modes(key)` 按 `_modes` 顺序返回敌人或干员的各模式，每个模式给出 `_combat`、`_attack`、`_attackTrigger` 及触发器的选择器（[src/stage/prefab/modes.rs](../src/stage/prefab/modes.rs)）。身份只看有符号 64 位 pathID，同一 ID 共用一个能力定义，定义含类名和 `_metadata.blackboardPrefix`。`[0,0]` 是空槽。其余解析失败报 `LoadError::Reference`，给出记录文件、字段路径、fileID 和 pathID，并区分本地无此对象、外部引用和类型不符（给出期望和实际类型），不找替代组件。当前 2,245 个敌人和 20 名干员的全部模式中没有这三种情况；错误只影响所属单位，`open` 不因此失败。SelectorTrigger 及其子类取自身节点上的选择器（RVA `0x2B49758`），GroupTrigger 只在 `_isOverrideSelector` 时取 `_overrideSelector`（`0x2B45BA8`），其余触发器没有选择器。
+**模式引用。** `PrefabData::modes(key)` 按 `_modes` 顺序返回敌人或干员的各模式，每个模式给出 `_combat`、`_attack`、`_attackTrigger` 及触发器的选择器（[src/stage/prefab/modes.rs](../src/stage/prefab/modes.rs)）。身份只看有符号 64 位 pathID，同一 ID 共用一个能力定义，定义含类名和 `_metadata.blackboardPrefix`。`[0,0]` 是空槽。其余解析失败报 `Failure::Reference`，给出记录文件、字段路径、fileID 和 pathID，并区分本地无此对象、外部引用和类型不符（给出期望和实际类型），不找替代组件。当前 2,245 个敌人和 20 名干员的全部模式中没有这三种情况；错误只影响所属单位，`open` 不因此失败。SelectorTrigger 及其子类取自身节点上的选择器（RVA `0x2B49758`），GroupTrigger 只在 `_isOverrideSelector` 时取 `_overrideSelector`（`0x2B45BA8`），其余触发器没有选择器。
 
 **天赋组件。** 同一次解析按层级顺序读出全部 BasicTalent 子类组件：键（`_overwriteTalentKey`，空则取节点名，`0x2A777EC`）、所在模式（位于某模式节点之下，`0x2BD5C44`；否则为根天赋）和接收其攻击参数的模式。只有 Talent 及其子类提供攻击参数，`_attackBlackboardModeIndex` 为负时不限模式，否则只限该下标和 `_extraAttackBlackboardModeIndices`（`0x2A87044`）。收集顺序按 `GetComponentsInChildren` 推断，被调函数没有符号。
 
@@ -199,7 +207,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 ### 敌人的 22 项准入规则
 
-`PrefabData::open` 对每个敌人记录按下表顺序取首个失败项，`admit_enemy` 和 `Stage::load` 报出该项。末列是普查的**首错**行数，不是各项违规总数（`src/stage/admission.rs` 的 `enemy`）。
+`PrefabData::open` 对每个敌人记录逐项检查下表，`admit_enemy` 和 `Stage::load` 按表中顺序报出全部失败项。末列是首个失败项为该规则的记录数，不是各项违规总数（`src/stage/admission.rs` 的 `enemy`）。
 
 | 规则 | 列 | 通过条件 | 首错 |
 |---:|---|---|---:|
@@ -228,7 +236,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 按 schema 字段名读取 `Torappu.Battle.Enemy._sideTypeIndex`，整数索引 0、1、2 分别表示友方、敌方、中立。缺字段、类型错误或索引越界在导入时报 `Shape`；友方和中立可解析，但不准入。规则 21 的三个字段同样按名读取，缺失或类型错误报 `Shape`；不模拟其阻挡条件。
 
-缺记录报 `Unsupported`，文件为 `<dir>/manifest.json`，路径 `enemy <prefabKey>`，规则为 `SPAWN requires an enemy prefab`。其余拒绝报 `LoadError::Admission { file, path, rule }`：文件为 `<dir>/enemy/<prefabKey>.json`，`rule` 是上表的规则号，文字取自 `stage::ADMISSION_RULES`；规则 1–17 在路径后追加列名，18 追加 `signature`，19 追加 `components <按 ASCII 排序首个未见的类>`，20 追加 `_sideTypeIndex`，21、22 追加上表所列字段中首个不符的字段名（`src/stage/admission.rs` 的 `ADMISSION_RULES`；`src/stage/prefab.rs` 的 `PrefabData::enemy`）。
+缺记录报 `Refused`，文件为 `<dir>/manifest.json`，路径 `enemy <prefabKey>`，规则为 `SPAWN requires an enemy prefab`。其余拒绝报 `Failure::Admission { file, path, rule, text }`：文件为 `<dir>/enemy/<prefabKey>.json`，`rule` 是上表的规则号，`text` 取自 `stage::ADMISSION_RULES`；规则 1–17 在路径后追加列名，18 追加 `signature`，19 按 ASCII 次序对每个未见的类各报一条，追加 `components <类>`，20 追加 `_sideTypeIndex`，21、22 追加上表所列字段中首个不符的字段名（`src/stage/admission.rs` 的 `ADMISSION_RULES`；`src/stage/prefab.rs` 的 `PrefabData::enemy`）。
 
 **两个常量取自实际出怪，不是预制体键白名单。** `src/stage/admission.rs` 的 `signature`、`enemy` 使用它们；[tests/stage_cases/stage_replay.rs](../tests/stage_cases/stage_replay.rs) 的 `admitted_signatures_and_components_are_witnessed_by_native_spawns` 从提交参考的 `spawn` 取键，核对准入和见证。扩大常量集合要有新参考局，在同次改动更新测试。`REPLAYED_SIGNATURES` 的共同列为 halfBodyWidth `3e4ccccd`、blockVolume 1、mass `3f800000`、collider `CircleCollider2D:3dcccccd:1`。其余列如下。
 
@@ -339,7 +347,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 潜能 | 前 `potential` 项依次相加（`0x3B35428`）。只接受最大生命、攻击、防御、法抗、费用、阻挡数、攻速和再部署时间的 ADDITION，没有标志，不取黑板值；其他情形按路径拒绝。CUSTOM（1）本身不加属性，只供 `requiredPotentialRank` 比较。 |
 | 模组 | 见下文「模组」。 |
 | 敌人 | 从等级 0 起依次叠加到所求等级，再叠加关卡 `overwrittenData`（`0x442F718`、`0x442FA2C`）。`talentBlackboard`、`skills` 没有 `m_defined`，空值沿用前一层。黑板按原键删除后追加（`0x4430784`）；同键技能用后者的字段，两张非空黑板合并，移到末尾（`0x4430BD8`）。 |
-| 黑板 | [blackboard.rs](../src/stage/blackboard.rs)。`valueStr` 为空即数值。查找和 `assign` 不分大小写，`assign` 就地替换并采用新键（`0x4350C4C`）。取前缀区分大小写，去掉前缀后键转小写（`0x4352CAC`、`0x4350E5C`）。`attack@` 投影是派生视图，原黑板不变。 |
+| 黑板 | [blackboard.rs](../src/engine/blackboard.rs)。`valueStr` 为空即数值。查找和 `assign` 不分大小写，`assign` 就地替换并采用新键（`0x4350C4C`）。取前缀区分大小写，去掉前缀后键转小写（`0x4352CAC`、`0x4350E5C`）。`attack@` 投影是派生视图，原黑板不变。 |
 
 仅大小写不同的重复键、空键和非可打印 ASCII 键均拒绝。
 
@@ -367,7 +375,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `toddi_equip_1_1_p1`、`toddi_equip_1_2_p1`、`toddi_equip_1_3_p1` | 模板 `toddi_e_002[atk]` 的 `ON_CALCULATE_DAMAGE[0].$type` |
 | `tuye_equip_1_1_p1`、`tuye_equip_1_2_p1`、`tuye_equip_1_3_p1` | 模板 `heal_scale_up[hpratio][LE]` 的事件 `ON_OUTPUT_MODIFIER` |
 
-**单位装配。** `GameData::assemble`（[assembly.rs](../src/stage/assembly.rs)）是唯一入口，接受阵容成员、敌人键加等级，或关卡中的敌人引用，返回参数、按序的模式、启用的天赋组件和 `unresolved`。每个参数带来源；`unresolved` 列出缺失的资源、不支持的设置和没有接收者的参数，各带位置，非空即装配不完整。单位或其默认皮肤引用的 SkeletonDataAsset 没有记录时，按引用它的 SkeletonAnimation 组件逐个列出；单位没有烘焙记录时列出 `BakeMuzzleData`。各模式的 `unsupported` 给出首个不能执行的组件或缺少的资源，只看组件和资源时，它为空与否同带阵容的运行是否准入该模式一致，但两者检查顺序不同，首个原因可以不同；无阵容的运行要求较少，可以加载其中一部分。`unsupported` 只涉及组件和资源，成员的潜能、已解锁天赋和槽位黑板，以及敌人的攻击时间和 `rangeRadius` 由 `Run::load` 判断，因此它为空时仍可能被拒绝。敌人的预制体键取最后定义的 `prefabKey`，未定义时为敌人 id。敌人技能的黑板交给同键 EnemySkill 组件的能力（`0x27AB648`），该组件不解析，逐个列入 `unresolved`。敌人 `talentBlackboard` 的条目若没有以任何天赋组件的键加点开头（不分大小写），也列入 `unresolved`。没有 `prefabKey` 的特性，其黑板经根天赋的 `ProcessTraitBlackboard` 改写后只交给 `_traitAbility`（`0x2B6D520`）；该引用为空则无接收者，不为空则列在 `abilities` 中。
+**单位装配。** `GameData::assemble`（[assembly.rs](../src/stage/assembly.rs)）是唯一入口，接受阵容成员、敌人键加等级，或关卡中的敌人引用，返回参数、按序的模式、启用的天赋组件和 `unresolved`。每个参数带来源；`unresolved` 列出缺失的资源、不支持的设置和没有接收者的参数，各带位置，非空即装配不完整。单位或其默认皮肤引用的 SkeletonDataAsset 没有记录时，按引用它的 SkeletonAnimation 组件逐个列出；单位没有烘焙记录时列出 `BakeMuzzleData`。各模式的 `unsupported` 给出全部不能执行的组件和缺少的资源，只看组件和资源时，它为空与否同带阵容的运行是否准入该模式一致；无阵容的运行要求较少，可以加载其中一部分。`unsupported` 只涉及组件和资源，成员的潜能、已解锁天赋和槽位黑板，以及敌人的攻击时间和 `rangeRadius` 由 `Run::load` 判断，因此它为空时仍可能被拒绝。敌人的预制体键取最后定义的 `prefabKey`，未定义时为敌人 id。敌人技能的黑板交给同键 EnemySkill 组件的能力（`0x27AB648`），该组件不解析，逐个列入 `unresolved`。敌人 `talentBlackboard` 的条目若没有以任何天赋组件的键加点开头（不分大小写），也列入 `unresolved`。没有 `prefabKey` 的特性，其黑板经根天赋的 `ProcessTraitBlackboard` 改写后只交给 `_traitAbility`（`0x2B6D520`）；该引用为空则无接收者，不为空则列在 `abilities` 中。
 
 | 步骤 | 规则 |
 |---|---|
@@ -383,7 +391,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 **天赋。** [talent.rs](../src/stage/talent.rs) 在加载时把每个启用的天赋变成不可变的内容：默认模式、所在的模式、一列自身增益、一个光环，以及治疗附带的增益；[prefab/talent.rs](../src/stage/prefab/talent.rs) 检查组件。运行时只有单位的增益，加上模式天赋已给出的增益的 ID（`Character::granted`）。未达到解锁条件的天赋不在原生的天赋表中（`0x2B6C2C8`），因此不挂增益，也不改默认模式；它的组件不受检查。
 
 - *准入。* 天赋须为 Talent，同一对象（及其下级）上除特效外只有一个能力及其部件：PassiveBuffAbility；PassiveAttachmentAbility 及其 TargetValidator，须在模式之外；AuraAbility 及其范围、刚体和 TargetValidator，须在模式之下；GlobalAuraAbility 及其 FilterGroupTagTargetValidator，须在模式之外；或 ActiveBuffAbility，须在模式之外，等节点来施放，见「共用能力的施放」。除 AuraAbility 外，候选的 `rangeId` 须为空，或带有给模式用的 `talent_override_rangeid_flag`（见「模式范围」）。增益逐项检查：`lifeTimeType` 为 2（无限；模式之下的天赋见下），一层，`priority` 不小于 −1，没有触发次数、间隔和数据库引用，`durationKey` 为空或 `duration`（两者相同，`0x2743928`）。`stripBlackboardParamsWithBuffKey` 为真时只收到以其键为前缀的条目；只有时长例外，这些条目中没有 `duration` 时取整个黑板的（`0x273FC58`–`0x273FE7C`）。增益自带的黑板最后并入，覆盖来源的同名条目（`0x273F7D0`–`0x273F7D8`）；键须互不相同，且不能与 `stripBlackboardParamsWithBuffKey` 同用。干员给自己的增益可以带标志 1、3、5、6、7、15、18 和免疫 `STUNNED`；免疫 `FROZEN`（16）、`STUNNED_NO_AMPLIFY_DAMAGE`（19）和组合 `SLEEPING`（0）也接受，但没有增益能给出它们。给别人的只可以带标志 1。模式之下的天赋在切换当中增减，因此只能修改 ATK；它的增益也可以有时限（`lifeTimeType` 为 1，时长取黑板的 `duration`，没有就拒绝），从加上之后的第一次更新起倒数，20 秒即 601 次（100-p57-k，seq 93763 至 166494），先到期或先离开模式都会收回修改。PassiveAttachmentAbility 的 `_additiveActiveBuffs` 另须有时限（`lifeTimeType` 为 1，时长取黑板的 `duration`，没有就拒绝：原生先放入治疗能力自己的黑板，技能的黑板有自己的 `duration`，普通治疗的没有，两者时长因此不同，`0x268CBD8`、`0x273F790`、`0x273FCAC`）、`disableOverride` 为 0、没有属性修改。两种校验器都须接受地面和空中的友方：附带增益的取全部类别、不开高级选项；光环的只取干员，开高级选项（`enableAdvancedOptions` 1，否则不看任何标志，`0x2B255AC`）而各项过滤都关闭，`ignoreAllyTargetFree` 为 0（为 1 时不看 `AllyTargetFree`，`0x2B25728`）。不支持的类、字段、模板或节点按 `<干员>.talents[i].candidates[j] <字段>` 拒绝，报出第一个；例如 `char_226_hmau` 的模板 `hmau_t_1`。
-- *模板。* 行为来自 `battle/buff_template_data.json` 中 `templateKey` 对应的一项。该文件有 31 MB，只在阵容中有启用的天赋、特性能力、共用能力，或给自己加增益、命中附带增益的技能时读，只留下用到的项；只有模板才提到的名称（`gyuki_e_muso[heal]`）使它再读一次。技能不切换模式的增益和后续增益、命中附带的增益和共用的 PassiveBuffAbility 的增益都用 `empty`，加载时查这一项；这些模板缺少或含有任何事件都按路径拒绝。`CreateBuff` 的增益查它的 `templateKey` 所指的一项，其中的错误报出被创建的模板；没有这一项，或模板直接或经由别的模板创建自己时，在引用它的 `_buff.templateKey` 处拒绝。`_buff.attributes` 须为对象（`0x274DCD8`），其中各列表可以为 `null`。`onEventPriority` 都须为 DEFAULT。一个模板可以没有事件（`empty`），也可以有下表中的几个事件，各在自己的时机执行，与键的次序无关。每个事件的列表由表中的节点按任意次序和数量组成，不按整串识别，另可含 `AlwaysNext` 和 `IfNot`。增益从何而来决定它能有哪些事件（`talent.rs` 的 `Comes::hears` 和 `classes`，准入只在这两处）：天赋和特性的增益没有 `ON_BUFF_START`，给自己的可以有 `ON_BUFF_FINISH`（天赋的增益加上时单位尚未初始化，原生把它的开始推迟到第一次更新，`0x274D6F8`、`0x27446E0`；特性的当场开始。94-p56c 第 3 局 `gyuki_t_1` 在 F831、`gyuki_e_muso` 在 F830，seq 1531685、1531575；这里两者的开始都不执行）；在场时才给出的可以有全部事件，即节点施放的共用能力和天赋能力给出的（见「共用能力的施放」）和默认模式以外的模式天赋的；技能施放的只有开始和收尾；推动的只有 `ON_BUFF_START`；敌人得到的其他增益和上述用 `empty` 的都没有事件。其他事件、节点、字段值以及 `null` 列表和 `null` 节点都拒绝，报出模板、事件、节点下标和字段，例如 `template bubble_t_1.eventToActions.ON_TAKE_DAMAGE[1]._buffOwner`；节点所读的黑板条目写在同一位置之后，例如 `….ON_BUFF_START[0].blackboard[hp_ratio]`：
+- *模板。* 行为来自 `battle/buff_template_data.json` 中 `templateKey` 对应的一项。该文件有 31 MB，只在阵容中有启用的天赋、特性能力、共用能力，或给自己加增益、命中附带增益的技能时读，每个 `GameData` 只读一次；阵容提到的模板和它们再创建的模板（`gyuki_e_muso[heal]`）各解析一次（[collect.rs](../src/stage/collect.rs)）。技能不切换模式的增益和后续增益、命中附带的增益和共用的 PassiveBuffAbility 的增益都用 `empty`，加载时查这一项；这些模板缺少或含有任何事件都按路径拒绝。`CreateBuff` 的增益查它的 `templateKey` 所指的一项，其中的错误报出被创建的模板；没有这一项，或模板直接或经由别的模板创建自己时，在引用它的 `_buff.templateKey` 处拒绝。`_buff.attributes` 须为对象（`0x274DCD8`），其中各列表可以为 `null`。`onEventPriority` 都须为 DEFAULT。一个模板可以没有事件（`empty`），也可以有下表中的几个事件，各在自己的时机执行，与键的次序无关。每个事件的列表由表中的节点按任意次序和数量组成，不按整串识别，另可含 `AlwaysNext` 和 `IfNot`。节点的类由登记表 `NODES` 对到读取函数（[parts/registry.rs](../src/parts/registry.rs)），读取函数读完节点的全部字段，并写明它可以在哪些事件和来源下执行；没有登记的类报缺零件。增益从何而来决定它能有哪些事件（[parts/node/mod.rs](../src/parts/node/mod.rs) 的 `Comes::hears`）：天赋和特性的增益没有 `ON_BUFF_START`，给自己的可以有 `ON_BUFF_FINISH`（天赋的增益加上时单位尚未初始化，原生把它的开始推迟到第一次更新，`0x274D6F8`、`0x27446E0`；特性的当场开始。94-p56c 第 3 局 `gyuki_t_1` 在 F831、`gyuki_e_muso` 在 F830，seq 1531685、1531575；这里两者的开始都不执行）；在场时才给出的可以有全部事件，即节点施放的共用能力和天赋能力给出的（见「共用能力的施放」）和默认模式以外的模式天赋的；技能施放的只有开始和收尾；推动的只有 `ON_BUFF_START`；敌人得到的其他增益和上述用 `empty` 的都没有事件。其他事件、节点、字段值以及 `null` 列表和 `null` 节点都拒绝，报出模板、事件、节点下标和字段，例如 `template bubble_t_1.eventToActions.ON_TAKE_DAMAGE[1]._buffOwner`；节点所读的黑板条目写在同一位置之后，例如 `….ON_BUFF_START[0].blackboard[hp_ratio]`：
 
   | 事件 | 节点 | 作用 |
   |---|---|---|

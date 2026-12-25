@@ -2,7 +2,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::math::EPS;
-use crate::stage::{LoadError, Run, Stage};
+use crate::read::LoadError;
+use crate::stage::{Run, Stage};
 use crate::trace::{Event, Record};
 
 use super::coroutine::CoroutineSimulator;

@@ -18,7 +18,7 @@ pub(crate) use contact::Capsule;
 #[cfg(test)]
 pub(crate) use muzzle::Pose;
 pub(crate) use muzzle::{Graphic, Muzzle, Track};
-pub(crate) use node::{BUFF, BuffEvent, Lists, Node, Receiver, SourceType};
+pub(crate) use node::{BUFF, BuffEvent, Lists, Node, Passive, Receiver, SourceType};
 pub(crate) use skill::{Casting, Skill};
 pub use unit::Panel;
 pub(crate) use unit::{

@@ -1,10 +1,10 @@
 use crate::common::{
-    CUT, DB, ID, LEVEL, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SLIME, export, replay,
+    CUT, DB, ID, LEVEL, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SLIME, export, only, replay,
 };
 use crate::modes::{add, copy, object};
 use arknights_sim::stage::{
-    Ability, GameData, GridPosition, Input, LoadError, Member, Operation, PrefabData,
-    ReferenceError, ReferenceProblem, Run, UnitMode, UnitRef,
+    Ability, Failure, GameData, GridPosition, Input, Member, Operation, PrefabData, ReferenceError,
+    ReferenceProblem, Run, UnitMode, UnitRef,
 };
 use arknights_sim::trace::Event;
 use serde_json::{Value, json};
@@ -263,9 +263,12 @@ fn observed(root: &Root) -> Vec<String> {
 /// Admission walks components and nodes in order too.
 fn seen_admission(data: &PrefabData, key: &str) {
     let text = |data: &PrefabData| {
-        data.admit_enemy(key).map_err(|e| {
-            let text = e.to_string();
-            text[text.find(key).unwrap()..].to_owned()
+        data.admit_enemy(key).map_err(|error| {
+            let failures = error.failures().iter().map(|failure| {
+                let text = failure.to_string();
+                text[text.find(key).unwrap()..].to_owned()
+            });
+            failures.collect::<Vec<_>>()
         })
     };
     assert_eq!(text(data), text(&PREFABS), "{key}");
@@ -322,12 +325,10 @@ fn record_order_changes_neither_the_assembly_nor_the_run() {
 #[track_caller]
 fn broken(key: &str, record: &Value, expected: (&str, i32, i64, ReferenceProblem)) -> String {
     let (root, data) = edited(&[key, SLIME], "enemy", key, record);
-    let Err(error @ LoadError::Reference(_)) = data.modes(key) else {
+    let failure = only(data.modes(key));
+    let message = failure.to_string();
+    let Failure::Reference(e) = failure else {
         panic!("{key}: expected a reference error");
-    };
-    let message = error.to_string();
-    let LoadError::Reference(e) = error else {
-        unreachable!()
     };
     let (path, file_id, path_id, problem) = expected;
     assert_eq!(
@@ -489,7 +490,7 @@ fn a_deleted_record_is_reported_by_the_link_that_names_it() {
     let root = exported(&[SLIME], |kind, key| {
         ((kind, key) == ("skin", "char_284_spot_defaultskin")).then(|| skin.clone())
     });
-    let Err(LoadError::Reference(e)) = PrefabData::open(&root.0) else {
+    let Failure::Reference(e) = only(PrefabData::open(&root.0)) else {
         panic!("expected a reference error");
     };
     assert_eq!(json!(e.path_id), last[0]);

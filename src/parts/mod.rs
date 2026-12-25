@@ -1,0 +1,7 @@
+//! What reads the classes that the data names. A part reads every raw field of its class, and
+//! [`registry`] names it. Nothing here knows a stage, a squad or a prefab.
+
+pub(crate) mod buff;
+pub(crate) mod node;
+mod registry;
+pub(crate) mod target;

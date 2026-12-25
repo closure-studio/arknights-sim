@@ -4,6 +4,7 @@ mod buffs;
 mod capacity;
 mod common;
 mod enemy;
+mod failures;
 mod flags;
 mod global_aura;
 mod heals;

@@ -1,0 +1,47 @@
+//! What reads each class that the data names: a table for each kind of part, with one line for each
+//! part. A class without a line is a missing part.
+use super::node::NodeReader;
+use super::node::buff::{clear_all_buffs, create_buff, finish_buff, finish_derived_buff};
+use super::node::flow::{
+    always_next, check_blocked, if_else, if_not, if_target, is_consumer, verify_target,
+};
+use super::node::modifier::{aoe_damage, atk_scale_up, consume, damage_scale, evade, heal};
+use super::node::unit::{
+    clear_sp, interrupt_skill, knockback, modify_cost, reborn, sp_show_buff, switch_mode,
+    trigger_ability,
+};
+
+/// `Torappu.Battle.Action.Nodes+<class>, Assembly-CSharp`.
+pub(super) const NODES: &[(&str, NodeReader)] = &[
+    ("AOEDamage", aoe_damage),
+    ("AlwaysNext", always_next),
+    ("AtkScaleUp", atk_scale_up),
+    ("CheckBlocked", check_blocked),
+    ("ClearAllBuffs", clear_all_buffs),
+    ("ClearCharacterSp", clear_sp),
+    ("ConsumeTrySetHpZeroModifier", consume),
+    ("CreateBuff", create_buff),
+    ("DamageScale", damage_scale),
+    ("Evade", evade),
+    ("FinishBuff", finish_buff),
+    ("FinishDerivedBuff", finish_derived_buff),
+    ("HealViaMaxHpRatio", heal),
+    ("IfElse", if_else),
+    ("IfNot", if_not),
+    ("IfTarget", if_target),
+    ("InterruptCharacterSkill", interrupt_skill),
+    ("IsConsumerOfTrySetHpZeroModifier", is_consumer),
+    ("Knockback", knockback),
+    ("ModifyCost", modify_cost),
+    ("OnRallyPointLikeReborn", reborn),
+    ("SpShowBuff", sp_show_buff),
+    ("SwitchMode", switch_mode),
+    ("TriggerAbility", trigger_ability),
+    ("VertifyTarget", verify_target),
+];
+
+/// What `table` has for `class`.
+pub(super) fn find<T: Copy>(table: &[(&str, T)], class: &str) -> Option<T> {
+    let line = table.iter().find(|(name, _)| *name == class);
+    line.map(|&(_, part)| part)
+}

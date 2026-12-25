@@ -1,8 +1,11 @@
 use super::admission::{self, Rejection};
-use super::parameters::PartPrefab;
-use super::read::{self, Field, Result, shape, unsupported};
-use super::{LoadError, ReferenceError, ReferenceProblem};
+use super::parameters::{MemberParameters, PartPrefab, PartPrefabs};
 use crate::entity::{BattleSide, Capsule};
+use crate::read::Rule::{Abilities, Cards, Data, Enemies};
+use crate::read::{
+    self, Broken, Failure, Faults, Field, Log, ReferenceError, ReferenceProblem, Rule, Topic,
+    every, shape,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -25,8 +28,16 @@ struct Record<T> {
     verdict: T,
 }
 
-type EnemyVerdict = std::result::Result<Prefab, Rejection>;
-type TileVerdict = std::result::Result<(), &'static str>;
+/// A record that is not what its schema says stops its own reading. Whoever opens it reports that, and
+/// whoever asks for a unit reports the broken reference in it.
+type Result<T> = std::result::Result<T, Failure>;
+/// What a check finds in a record that is what its schema says goes to its [`Log`] or [`Faults`].
+type Checked<T> = read::Result<T>;
+/// What a run reads in a record, or everything in it that no run executes.
+pub(in crate::stage) type Judged<T> = std::result::Result<T, Vec<Broken>>;
+
+type EnemyVerdict = std::result::Result<Prefab, Vec<Rejection>>;
+type TileVerdict = std::result::Result<(), Rule>;
 
 /// Record kinds that `open` verifies (digest, JSON, and for prefab kinds the hierarchy) but does not admit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -67,7 +78,7 @@ pub struct PrefabData {
     shots: BTreeMap<String, combat::Flight>,
     units: BTreeMap<String, std::result::Result<Graph, ReferenceError>>,
     fighters: BTreeMap<String, FighterData>,
-    modules: BTreeMap<String, std::result::Result<ModulePart, Broken>>,
+    modules: BTreeMap<String, Judged<ModulePart>>,
     manifest: PathBuf,
     /// No verdict for a broken reference, which `units` holds.
     enemies: BTreeMap<String, Record<Option<EnemyVerdict>>>,
@@ -78,21 +89,21 @@ pub struct PrefabData {
     starts: BTreeMap<i64, bool>,
 }
 
-fn checked(file: &Path, digest: Field<'_>) -> Result<(String, Value)> {
-    let text = read::text(file)?;
+fn checked(log: &Log, file: &Path, digest: Field<'_>) -> Checked<(String, Value)> {
+    let text = log.text(file)?;
     let hash = text.bytes().fold(0xcbf29ce484222325, |state, byte| {
         (state ^ u64::from(byte)).wrapping_mul(0x100000001b3)
     });
     if digest.string()? != format!("{hash:016x}") {
         return Err(digest.shape("matching FNV-1a64 as 16 lowercase hex digits"));
     }
-    let value = read::parse(file, text.as_bytes())?;
+    let value = log.parse(file, text.as_bytes())?;
     Ok((text, value))
 }
 
 type Entry<'a> = (&'a str, RecordKind, &'a str, Field<'a>);
 
-fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Result<Entry<'a>> {
+fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Checked<Entry<'a>> {
     let mut item = item.object()?;
     let field = item.get("kind")?;
     let kind = field.string()?;
@@ -116,8 +127,8 @@ fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Result<Entry<'a>> {
     }
 
     let digest = item.get("fnv1a64")?;
-    item.ignore(&["bundle"]);
-    item.close()?;
+    item.leave(&["bundle"]);
+    item.close();
     Ok((kind, parsed, key, digest))
 }
 
@@ -130,16 +141,20 @@ mod skill;
 mod talent;
 pub(in crate::stage) use combat::ATK_SCALE;
 use combat::FighterData;
+pub(in crate::stage) use combat::Loaded;
 pub(in crate::stage) use common::{ActiveCast, ActivePrefab};
 pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
 pub(in crate::stage) use skill::{
-    ATTRIBUTES, AttackSkill, Broken, Change, HitPrefab, PUSH, SkillKind, SkillPrefab, Start,
-    Template,
+    AttackSkill, Cast, HitPrefab, PUSH, SkillKind, SkillPrefab, Start, Template,
 };
 pub(in crate::stage) use talent::{Lifetime, ModulePart, PassivePrefab, TalentPrefab, TraitPrefab};
 impl PrefabData {
-    pub fn open(dir: &Path) -> Result<Self> {
+    pub fn open(dir: &Path) -> std::result::Result<Self, read::LoadError> {
+        Log::load(|log| Self::read(log, dir))
+    }
+
+    fn read(log: &Log, dir: &Path) -> Checked<Self> {
         let mut data = Self {
             manifest: dir.join("manifest.json"),
             enemies: BTreeMap::new(),
@@ -154,26 +169,27 @@ impl PrefabData {
             modules: BTreeMap::new(),
         };
         let manifest = data.manifest.clone();
-        let value = read::json(&manifest)?;
-        let mut m = Field::root(&manifest, &value).object()?;
+        let value = log.json(&manifest)?;
+        let mut m = Field::root(log, &manifest, &value).object()?;
         let format = m.get("format")?;
         if format.string()? != "arknights-sim-prefab-data 1" {
             return Err(format.shape("arknights-sim-prefab-data 1"));
         }
         let schema_file = dir.join("schema.json");
-        let (_, types) = checked(&schema_file, m.get("schema")?)?;
-        let schema = schema(Field::root(&schema_file, &types))?;
+        let (_, types) = checked(log, &schema_file, m.get("schema")?)?;
+        let schema = schema(Field::root(log, &schema_file, &types))?;
         let entries = m.get("prefabs")?.items()?;
-        m.ignore(&["resource", "source", "bundles", "unread", "absent"]);
-        m.close()?;
+        // Where the exporter found the records, and which it lacks.
+        m.leave(&["resource", "source", "bundles", "unread", "absent"]);
+        m.close();
         let mut last = ("", "");
-        for (i, mut item) in entries.enumerate() {
+        every(entries.enumerate().map(|(i, mut item)| {
             item.path = format!("prefabs[{i}]");
             let (name, kind, key, digest) = entry(item, last)?;
             last = (name, key);
             let file = dir.join(name).join(format!("{key}.json"));
-            data.record(kind, key, file, digest, &schema)?;
-        }
+            data.record(kind, key, file, digest, &schema)
+        }))?;
         Ok(data)
     }
 
@@ -184,12 +200,14 @@ impl PrefabData {
         file: PathBuf,
         digest: Field<'_>,
         schema: &BTreeMap<&str, Type<'_>>,
-    ) -> Result<()> {
-        let (text, value) = checked(&file, digest)?;
-        let root = Field::root(&file, &value);
+    ) -> Checked<()> {
+        let log = digest.log;
+        let (text, value) = checked(log, &file, digest)?;
+        let h = || hierarchy(&file, &value, schema);
+        let fail = |failure| log.report(failure);
         match kind {
             RecordKind::Enemy => {
-                let h = self.record_unit(key, &file, hierarchy(root, schema), false)?;
+                let h = self.record_unit(key, &file, h(), false).map_err(fail)?;
                 let verdict = h.map(|h| admission::enemy(&h));
                 self.enemies.insert(
                     key.into(),
@@ -201,7 +219,7 @@ impl PrefabData {
                 );
             }
             RecordKind::Tile => {
-                let verdict = admission::tile(key, &hierarchy(root, schema)?);
+                let verdict = admission::tile(key, &h().map_err(fail)?);
                 self.tiles.insert(
                     key.into(),
                     Record {
@@ -212,19 +230,19 @@ impl PrefabData {
                 );
             }
             RecordKind::Prefab(asset) => {
-                let h = hierarchy(root, schema);
                 let h = if asset == AssetKind::Character {
-                    self.record_unit(key, &file, h, true)?
+                    self.record_unit(key, &file, h(), true).map_err(fail)?
                 } else {
-                    Some(h?)
+                    Some(h().map_err(fail)?)
                 };
                 if let Some(h) = h {
-                    self.record_prefab(asset, key, &file, &h)?;
+                    let read = self.record_prefab(asset, key, &file, &h);
+                    read.map_err(fail)?;
                 }
                 self.assets.insert((asset, key.into()), text);
             }
             RecordKind::Module => {
-                let part = ModulePart::read(&hierarchy(root, schema)?)?;
+                let part = h().and_then(|h| ModulePart::read(&h)).map_err(fail)?;
                 self.modules.insert(key.into(), part);
             }
             RecordKind::Data(asset) => {
@@ -251,7 +269,7 @@ impl PrefabData {
                 fighter.unit(&h, &graph, character);
                 (Ok(graph), Some(h))
             }
-            Err(LoadError::Reference(e)) => (Err(e), None),
+            Err(Failure::Reference(e)) => (Err(e), None),
             Err(e) => return Err(e),
         };
         self.units.insert(key.into(), unit);
@@ -314,26 +332,21 @@ impl PrefabData {
         }
     }
 
-    fn check_operator(&self, id: &str, mode: usize) -> Result<&combat::Slots> {
+    /// Whether a run can deploy the operator `id`, whatever its modes.
+    fn check_operator(&self, log: &Log, id: &str) -> Checked<()> {
         let skin = format!("{id}_defaultskin");
-        if !self.fighters.get(id).is_some_and(|f| f.basic) || !self.skins.contains_key(&skin) {
-            return Err(unsupported(
-                &self.manifest,
-                id,
-                "require basic character prefab with normalized birth, refund within the price and default skin",
-            ));
+        let known = |fighter: &FighterData| fighter.basic && self.skins.contains_key(&skin);
+        if !self.fighters.get(id).is_some_and(known) {
+            let rule = "require basic character prefab with normalized birth, refund within the price and default skin";
+            return Err(log.refuse(&self.manifest, id, Cards(rule)));
         }
-        let slots = self.check_combat(id, mode)?;
         match self.skins[&skin].as_slice() {
             [a, b] if a != b && [a, b].iter().all(|id| self.starts.get(id) == Some(&true)) => {
-                Ok(slots)
+                Ok(())
             }
-            _ => Err(self.missing_skeletons(id).next().unwrap_or_else(|| {
-                unsupported(
-                    &self.manifest,
-                    &skin,
-                    "require two distinct local spine faces with unique pathIDs and positive Start clips",
-                )
+            _ => Err(self.missing_skeletons(log, id).unwrap_or_else(|| {
+                let rule = "require two distinct local spine faces with unique pathIDs and positive Start clips";
+                log.refuse(&self.manifest, skin, Abilities(rule))
             })),
         }
     }
@@ -342,24 +355,23 @@ impl PrefabData {
         self.enemies.keys().map(String::as_str)
     }
 
-    pub fn admit_enemy(&self, prefab_key: &str) -> Result<()> {
-        self.enemy(prefab_key).map(|_| ())
+    pub fn admit_enemy(&self, prefab_key: &str) -> std::result::Result<(), read::LoadError> {
+        Log::load(|log| self.enemy(log, prefab_key).map(|_| ()))
     }
 
     /// The modes of an enemy or character prefab, in `_modes` order.
-    pub fn modes(&self, key: &str) -> Result<&[UnitMode]> {
-        self.graph(key).map(|g| &*g.modes)
+    pub fn modes(&self, key: &str) -> std::result::Result<&[UnitMode], read::LoadError> {
+        Log::load(|log| self.graph(log, key).map(|g| &*g.modes))
     }
 
-    pub(super) fn graph(&self, key: &str) -> Result<&Graph> {
+    pub(super) fn graph(&self, log: &Log, key: &str) -> Checked<&Graph> {
         match self.units.get(key) {
             Some(Ok(graph)) => Ok(graph),
-            Some(Err(e)) => Err(LoadError::Reference(e.clone())),
-            None => Err(unsupported(
-                &self.manifest,
-                key,
-                "require an enemy or character prefab",
-            )),
+            Some(Err(e)) => Err(log.report(Failure::Reference(e.clone()))),
+            None => {
+                let rule = Data("require an enemy or character prefab");
+                Err(log.refuse(&self.manifest, key, rule))
+            }
         }
     }
 
@@ -380,10 +392,7 @@ impl PrefabData {
     }
 
     /// What the prefab says of the talents of an operator, in the order of `Graph::talents`.
-    pub(super) fn talents(
-        &self,
-        character: &str,
-    ) -> &[std::result::Result<TalentPrefab, skill::Broken>] {
+    pub(super) fn talents(&self, character: &str) -> &[Judged<TalentPrefab>] {
         let fighter = self.fighters.get(character);
         fighter.map_or(&[], |fighter| &fighter.talents)
     }
@@ -395,43 +404,60 @@ impl PrefabData {
     }
 
     /// The part of a module by its `resKey`.
-    pub(super) fn module_part(&self, part: &PartPrefab) -> Result<&ModulePart> {
+    pub(super) fn module_part(&self, log: &Log, part: &PartPrefab) -> Checked<&ModulePart> {
         let PartPrefab { file, path, key } = part;
         match self.modules.get(key) {
             Some(Ok(part)) => Ok(part),
-            Some(Err((field, rule))) => {
-                Err(unsupported(file, &format!("{path} {key} {field}"), rule))
-            }
-            None => Err(unsupported(file, path, "require this module prefab")),
+            Some(Err(broken)) => Err(log.broken(file, &format!("{path} {key} "), broken)),
+            None => Err(log.refuse(file, path, Data("require this module prefab"))),
         }
     }
 
     /// The talent that this part of the module of a member adds.
     pub(super) fn module_talent(
         &self,
+        log: &Log,
         part: Option<&PartPrefab>,
-    ) -> Result<Option<(&Talent, &TalentPrefab)>> {
+    ) -> Checked<Option<(&Talent, &TalentPrefab)>> {
         let Some(part) = part else {
             return Ok(None);
         };
-        match self.module_part(part)? {
+        match self.module_part(log, part)? {
             ModulePart::Talent(talent, prefab) => Ok(Some((talent, prefab))),
-            ModulePart::Trait(_) => Err(unsupported(&part.file, &part.path, "require a talent")),
+            ModulePart::Trait(_) => {
+                Err(log.refuse(&part.file, &part.path, Data("require a talent")))
+            }
         }
     }
 
-    /// Every template that the export names in a buff of a trait or a talent of `character`, or of
-    /// any module part.
-    pub(super) fn templates(&self, character: &str) -> impl Iterator<Item = &str> {
-        let talents = self.talents(character).iter().flatten();
+    /// The template of every buff that the abilities of `character` name, its trait, the talents that
+    /// these `parameters` unlock and these `parts` of its module.
+    pub(super) fn templates<'a>(
+        &'a self,
+        character: &str,
+        parameters: &MemberParameters,
+        parts: &PartPrefabs,
+    ) -> impl Iterator<Item = &'a str> {
+        let known = self
+            .units
+            .get(character)
+            .and_then(|unit| unit.as_ref().ok());
+        let known = known.into_iter().flat_map(|graph| &graph.talents);
+        let known = known.zip(self.talents(character));
+        let active = known.filter(|(known, _)| parameters.keyed(&known.key).next().is_some());
+        let talents = active.flat_map(|(_, talent)| talent);
         let talents = talents.flat_map(TalentPrefab::buffs);
-        let parts = self.modules.values().flatten().flat_map(ModulePart::buffs);
+        let parts = parts.talent.iter().chain(&parts.trait_ability);
+        let parts = parts.filter_map(|part| self.modules.get(&part.key)?.as_ref().ok());
         let own_trait = self.own_trait(character).into_iter();
         let own_trait = own_trait.flat_map(TraitPrefab::buffs);
-        let actives = self.fighters.get(character).into_iter();
-        let actives = actives.flat_map(|f| f.actives.iter().flat_map(ActivePrefab::buffs));
-        let buffs = talents.chain(own_trait).chain(parts);
-        let buffs = buffs.chain(actives);
+        let commons = self.fighters.get(character).into_iter();
+        let commons = commons.flat_map(|f| {
+            let actives = f.actives.iter().flat_map(ActivePrefab::buffs);
+            f.commons.iter().chain(actives)
+        });
+        let buffs = talents.chain(own_trait).chain(commons);
+        let buffs = buffs.chain(parts.flat_map(ModulePart::buffs));
         buffs.map(|buff| &*buff.template)
     }
 
@@ -451,21 +477,21 @@ impl PrefabData {
         self.tiles.get(key).map(|r| r.verdict)
     }
 
-    pub(super) fn enemy(&self, key: &str) -> Result<Prefab> {
+    pub(super) fn enemy(&self, log: &Log, key: &str) -> Checked<Prefab> {
         let record = self.enemies.get(key).ok_or_else(|| {
-            unsupported(
-                &self.manifest,
-                &format!("enemy {key}"),
-                "SPAWN requires an enemy prefab",
-            )
+            let rule = Enemies("SPAWN requires an enemy prefab");
+            log.refuse(&self.manifest, format!("enemy {key}"), rule)
         })?;
-        self.graph(key)?;
+        self.graph(log, key)?;
         let verdict = record.verdict.as_ref().expect("a resolved unit is judged");
-        verdict.as_ref().copied().map_err(|e| LoadError::Admission {
+        let failure = |e: &Rejection| Failure::Admission {
             file: record.file.clone(),
             path: format!("enemy {key} {}", e.column),
             rule: e.rule,
-        })
+            text: admission::ADMISSION_RULES[e.rule - 1],
+        };
+        let rejected = |rejections: &Vec<_>| log.report_all(rejections.iter().map(failure));
+        verdict.as_ref().copied().map_err(rejected)
     }
 }
 
@@ -474,7 +500,7 @@ struct Type<'a> {
     tree: &'a Value,
 }
 
-fn schema(root: Field<'_>) -> Result<BTreeMap<&str, Type<'_>>> {
+fn schema(root: Field<'_>) -> Checked<BTreeMap<&str, Type<'_>>> {
     let mut types = BTreeMap::new();
     for item in root.items()? {
         let mut o = item.object()?;
@@ -489,11 +515,21 @@ fn schema(root: Field<'_>) -> Result<BTreeMap<&str, Type<'_>>> {
         }
         let mono = o.get("class")?.string()? == "MonoBehaviour";
         let tree = o.get("tree")?.value;
-        o.ignore(&["script", "assembly"]);
-        o.close()?;
+        o.leave(&["script", "assembly"]);
+        o.close();
         types.insert(name, Type { mono, tree });
     }
     Ok(types)
+}
+
+/// A value outside a load, whose caller decides what an error means.
+fn plain<'a>(file: &'a Path, value: &'a Value) -> Field<'a, &'static str, ()> {
+    Field {
+        log: (),
+        file,
+        path: "",
+        value,
+    }
 }
 
 #[derive(Clone)]
@@ -515,7 +551,7 @@ impl std::fmt::Display for ObjectPath<'_> {
 
 #[derive(Clone)]
 struct Slot<'a, 'p> {
-    field: Field<'a, ObjectPath<'p>>,
+    field: Field<'a, ObjectPath<'p>, ()>,
     node: &'a Value,
 }
 
@@ -533,12 +569,17 @@ impl<'a, 'p> Slot<'a, 'p> {
             .get(i)
             .ok_or_else(|| shape(file, path.to_string(), "positional field"))?;
         Ok(Slot {
-            field: Field { path, value, file },
+            field: Field {
+                log: (),
+                path,
+                value,
+                file,
+            },
             node,
         })
     }
 
-    fn typed(&self, ty: &'static str) -> Result<&Field<'a, ObjectPath<'p>>> {
+    fn typed(&self, ty: &'static str) -> Result<&Field<'a, ObjectPath<'p>, ()>> {
         if self.node[0] != ty {
             return Err(self.field.shape(ty));
         }
@@ -617,9 +658,9 @@ impl<'a, 'p> Slot<'a, 'p> {
         ))
     }
 
-    fn broken(&self, problem: ReferenceProblem) -> LoadError {
+    fn broken(&self, problem: ReferenceProblem) -> Failure {
         match self.pointer() {
-            Ok((file_id, path_id)) => LoadError::Reference(ReferenceError {
+            Ok((file_id, path_id)) => Failure::Reference(ReferenceError {
                 file: self.field.file.into(),
                 path: self.field.path.to_string(),
                 file_id,
@@ -830,7 +871,7 @@ struct Objects<'a> {
 }
 
 impl<'a> Objects<'a> {
-    fn read(root: &Field<'a>, schema: &BTreeMap<&str, Type<'a>>) -> Result<Self> {
+    fn read(root: &Field<'a, &'static str, ()>, schema: &BTreeMap<&str, Type<'a>>) -> Result<Self> {
         let items = root.array()?;
         let mut ids = HashMap::with_capacity(items.len());
         let mut list = Vec::with_capacity(items.len());
@@ -840,6 +881,7 @@ impl<'a> Objects<'a> {
                 return Err(error("[pathID,type,value]"));
             };
             let field = |name, value| Field {
+                log: (),
                 path: ObjectPath::Root(i, name),
                 value,
                 file: root.file,
@@ -880,7 +922,7 @@ impl<'a> Objects<'a> {
     }
 
     /// The one Transform without a father.
-    fn root(&self, record: &Field<'a>) -> Result<usize> {
+    fn root(&self, record: &Field<'a, &'static str, ()>) -> Result<usize> {
         let mut root = None;
         let transforms = self.list.iter().enumerate();
         for (i, t) in transforms.filter(|(_, o)| o.name == "Transform") {
@@ -893,7 +935,12 @@ impl<'a> Objects<'a> {
     }
 }
 
-fn hierarchy<'a>(root: Field<'a>, schema: &BTreeMap<&str, Type<'a>>) -> Result<Hierarchy<'a>> {
+fn hierarchy<'a>(
+    file: &'a Path,
+    record: &'a Value,
+    schema: &BTreeMap<&str, Type<'a>>,
+) -> Result<Hierarchy<'a>> {
+    let root = plain(file, record);
     let objects = Objects::read(&root, schema)?;
     let mut ids = HashMap::with_capacity(objects.list.len());
     let mut visit = |object: &PrefabObject<'a>| {
@@ -977,10 +1024,11 @@ fn hierarchy<'a>(root: Field<'a>, schema: &BTreeMap<&str, Type<'a>>) -> Result<H
 
 #[test]
 fn real_enemy_prefabs_decode_initial_side() {
+    let log = &Log::default();
     let dir = Path::new("prefab_data");
     let file = dir.join("schema.json");
-    let types = read::json(&file).unwrap();
-    let schema = schema(Field::root(&file, &types)).unwrap();
+    let types = log.json(&file).unwrap();
+    let schema = schema(Field::root(log, &file, &types)).unwrap();
     for (key, expected) in [
         ("enemy_1007_slime", BattleSide::Enemy),
         ("enemy_3001_upeopl", BattleSide::Neutral),
@@ -988,8 +1036,8 @@ fn real_enemy_prefabs_decode_initial_side() {
         ("enemy_1313_wdfmr", BattleSide::Enemy),
     ] {
         let file = dir.join(format!("enemy/{key}.json"));
-        let record = read::json(&file).unwrap();
-        let h = hierarchy(Field::root(&file, &record), &schema).unwrap();
+        let record = log.json(&file).unwrap();
+        let h = hierarchy(&file, &record, &schema).unwrap();
         let side = h.components.values().find_map(|c| match &c.kind {
             Kind::Enemy(unit) if c.owner == 0 => Some(unit.side),
             _ => None,

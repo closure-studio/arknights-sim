@@ -1,4 +1,4 @@
-use arknights_sim::stage::{GameData, LoadError, PrefabData, Stage};
+use arknights_sim::stage::{Failure, GameData, LoadError, PrefabData, Stage};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -75,6 +75,16 @@ impl Root {
     pub(super) fn load(&self, prefabs: &PrefabData) -> Result<Stage, LoadError> {
         Stage::load(&GameData::open(&self.0)?, ID, prefabs)
     }
+}
+
+/// What a load reports that fails for one reason.
+#[track_caller]
+pub(super) fn only<T>(result: Result<T, LoadError>) -> Failure {
+    let error = result.err().expect("a load that fails");
+    let [failure] = error.failures() else {
+        panic!("more than one failure:\n{error}");
+    };
+    failure.clone()
 }
 
 pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {

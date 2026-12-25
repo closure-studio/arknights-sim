@@ -1,9 +1,9 @@
 use crate::common::export::{duplicate_root_component, export, replace, save};
 use crate::common::{
     self, CUT, DB, ID, LEVEL, LURKER, MIRROR, MISC, PREFABS, Root, SABER, SCRIPTS, SLIME, STAGES,
-    STORIES, STORY,
+    STORIES, STORY, only,
 };
-use arknights_sim::stage::{GameData, GridPosition, LoadError, PrefabData, RouteMap, Stage};
+use arknights_sim::stage::{Failure, GameData, GridPosition, PrefabData, RouteMap, Stage};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -48,12 +48,12 @@ fn exactly_eighteen_stages_load() {
 
 #[test]
 fn missing_root_or_table_reports_the_unreadable_path() {
-    let check = |dir: &Path, expected: &Path| match GameData::open(dir) {
-        Err(LoadError::Read { path, source }) => {
+    let check = |dir: &Path, expected: &Path| match only(GameData::open(dir)) {
+        Failure::Read { path, source } => {
             assert_eq!(path, expected);
             assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
         }
-        other => panic!("{expected:?}: expected Read, got {:?}", other.err()),
+        other => panic!("{expected:?}: expected Read, got {other:?}"),
     };
     let root = Root::new();
     let absent = root.0.join("absent");
@@ -73,17 +73,17 @@ fn reject(cut: &Value, prefabs: &PrefabData, file: &str, path: &str) -> &'static
         .get(path)
         .map_or_else(|| path.to_owned(), |v| format!("{path}={v}"));
     let expected = root.0.join(file);
-    match root.load(prefabs).map(|_| ()) {
-        Err(LoadError::Unsupported {
+    match only(root.load(prefabs)) {
+        Failure::Refused {
             file,
             path: actual,
             rule,
-        }) => {
+        } => {
             assert_eq!(file, expected, "{case}");
             assert_eq!(actual, path, "{case}");
-            rule
+            rule.text()
         }
-        other => panic!("{file}:{case}: expected Unsupported, got {other:?}"),
+        other => panic!("{file}:{case}: expected Refused, got {other:?}"),
     }
 }
 
@@ -119,10 +119,9 @@ fn rejects_unsupported_stage_rows() {
             ("canBattleReplay", json!(false)),
         ],
     );
-    match Stage::load(&MIRROR, "main_15-03", &PREFABS) {
-        Err(LoadError::Unsupported { path, .. }) => assert_eq!(path, "runes[].difficultyMask"),
-        other => panic!("main_15-03: expected Unsupported, got {:?}", other.err()),
-    }
+    let error = Stage::load(&MIRROR, "main_15-03", &PREFABS).err().unwrap();
+    let error = error.to_string();
+    assert!(error.contains(": runes[].difficultyMask: "), "{error}");
 }
 
 #[test]
@@ -281,7 +280,12 @@ fn tiles_require_both_a_plain_prefab_and_a_runtime_witness() {
     ] {
         cut[LEVEL]["mapData"]["tiles"][0]["tileKey"] = json!(key);
         assert_eq!(
-            reject(&cut, &PREFABS, LEVEL, "mapData.tiles[].tileKey"),
+            reject(
+                &cut,
+                &PREFABS,
+                LEVEL,
+                &format!("mapData.tiles[].tileKey {key}")
+            ),
             rule
         );
     }
@@ -488,7 +492,10 @@ fn rejects_unsupported_enemy_data_and_speed_regimes() {
         ENEMY,
         "enemy_1007_slime.value[0].enemyData.",
         &[
-            ("prefabKey", json!({"m_defined":true,"m_value":"other"})),
+            (
+                "prefabKey",
+                json!({"m_defined":true,"m_value":"enemy_1003_ncbow_2"}),
+            ),
             ("prefabKey", json!({"m_defined":false})),
             ("skills", json!([])),
             ("talentBlackboard", json!([])),
@@ -567,15 +574,18 @@ fn resolved_prefabs_must_be_distinct_even_for_unused_aliases() {
 fn spawn_requires_an_admitted_prefab() {
     let mut cut = with_extra_ref(LURKER);
     cut[LEVEL].pointer_mut(SPAWN).unwrap()["key"] = json!(LURKER);
-    match Root::write(&cut).load(&PREFABS).map(|_| ()) {
-        Err(LoadError::Admission { file, path, rule }) => {
+    let error = Root::write(&cut).load(&PREFABS).err().unwrap();
+    match &error.failures()[0] {
+        Failure::Admission {
+            file, path, rule, ..
+        } => {
             let expected = format!("{}/enemy/{LURKER}.json", common::PREFAB_DIR);
             assert_eq!(file, Path::new(&expected));
             assert_eq!(
                 path,
                 "enemy enemy_1009_lurker components Torappu.Battle.Abilities.AdvancedCompoundToggleChecker"
             );
-            assert_eq!(rule, 19);
+            assert_eq!(*rule, 19);
         }
         other => panic!("{LURKER}: expected Admission, got {other:?}"),
     }
@@ -592,6 +602,7 @@ fn spawn_requires_an_admitted_prefab() {
     );
 }
 
+const FORBIDDEN: &str = "mapData.tiles[].tileKey tile_forbidden";
 const PLAIN: &str =
     "require a single base Tile with matching key, zero heights and no forced collider";
 
@@ -637,13 +648,10 @@ fn plain_tile_requires_matching_key_single_node_class_and_zero_heights() {
         (7, json!(1)),
     ] {
         let data = edited("tile_forbidden", |r| r[2][2][slot] = bad);
-        assert_eq!(reject(&CUT, &data, LEVEL, "mapData.tiles[].tileKey"), PLAIN);
+        assert_eq!(reject(&CUT, &data, LEVEL, FORBIDDEN), PLAIN);
     }
     let extra = edited("tile_forbidden", |r| duplicate_root_component(r, 2));
-    assert_eq!(
-        reject(&CUT, &extra, LEVEL, "mapData.tiles[].tileKey"),
-        PLAIN
-    );
+    assert_eq!(reject(&CUT, &extra, LEVEL, FORBIDDEN), PLAIN);
     let data = edited("tile_forbidden", |r| {
         let mut child: Value =
             serde_json::from_str(PREFABS.tile_record("tile_floor").unwrap()).unwrap();
@@ -654,7 +662,7 @@ fn plain_tile_requires_matching_key_single_node_class_and_zero_heights() {
             .unwrap()
             .extend(child.as_array_mut().unwrap().drain(..2));
     });
-    assert_eq!(reject(&CUT, &data, LEVEL, "mapData.tiles[].tileKey"), PLAIN);
+    assert_eq!(reject(&CUT, &data, LEVEL, FORBIDDEN), PLAIN);
 }
 
 fn unknown(file: &str, pointer: &str, parent: &str) {
@@ -673,18 +681,18 @@ fn unknown(file: &str, pointer: &str, parent: &str) {
 #[track_caller]
 fn shape(cut: &Value, file: &str, name: &str, form: &str) {
     let root = Root::write(cut);
-    match root.load(&PREFABS) {
-        Err(LoadError::Shape {
-            file: actual,
+    let (actual, path, expected) = match only(root.load(&PREFABS)) {
+        Failure::Shape {
+            file,
             path,
             expected,
-        }) => {
-            assert_eq!(actual, root.0.join(file), "{name}");
-            assert_eq!(path, name);
-            assert_eq!(expected, form, "{name}");
-        }
-        other => panic!("{file}:{name}: expected Shape, got {:?}", other.err()),
-    }
+        } => (file, path, expected),
+        Failure::Unread { file, path } => (file, path, "known field"),
+        other => panic!("{file}:{name}: expected Shape or Unread, got {other:?}"),
+    };
+    assert_eq!(actual, root.0.join(file), "{name}");
+    assert_eq!(path, name);
+    assert_eq!(expected, form, "{name}");
 }
 
 #[test]
@@ -694,17 +702,12 @@ fn unknown_global_table_members_fail_at_open() {
             let mut cut = CUT.clone();
             cut[file]["future"] = value;
             let root = Root::write(&cut);
-            match GameData::open(&root.0) {
-                Err(LoadError::Shape {
-                    file: actual,
-                    path,
-                    expected,
-                }) => {
+            match only(GameData::open(&root.0)) {
+                Failure::Unread { file: actual, path } => {
                     assert_eq!(actual, root.0.join(file));
                     assert_eq!(path, "future");
-                    assert_eq!(expected, "known field");
                 }
-                other => panic!("{file}: expected Shape at open, got {:?}", other.err()),
+                other => panic!("{file}: expected Unread at open, got {other:?}"),
             }
         }
     }
@@ -831,12 +834,12 @@ fn required_members_reject_absence_and_wrong_types() {
             object.remove(key).unwrap();
         }
         let root = Root::write(&cut);
-        match root.load(&PREFABS) {
-            Err(LoadError::Shape { file, path, .. }) => {
+        match only(root.load(&PREFABS)) {
+            Failure::Shape { file, path, .. } => {
                 assert_eq!(file, root.0.join(LEVEL));
                 assert_eq!(path, expected);
             }
-            other => panic!("{expected}: expected Shape, got {:?}", other.err()),
+            other => panic!("{expected}: expected Shape, got {other:?}"),
         }
     }
 }
@@ -852,16 +855,16 @@ fn unknown_stage_is_unsupported_at_the_stage_key() {
 fn missing_level_is_unsupported_at_the_stage_level_id() {
     let root = Root::write(&CUT);
     fs::remove_file(root.0.join(LEVEL)).unwrap();
-    match root.load(&PREFABS) {
-        Err(LoadError::Unsupported { file, path, rule }) => {
+    match only(root.load(&PREFABS)) {
+        Failure::Refused { file, path, rule } => {
             assert_eq!(file, root.0.join(STAGES));
             assert_eq!(path, "stages[main_00-01].levelId");
             assert_eq!(
-                rule,
+                rule.text(),
                 "require an existing level file at levels/<levelId in lower case>.json"
             );
         }
-        other => panic!("expected Unsupported, got {:?}", other.err()),
+        other => panic!("expected Refused, got {other:?}"),
     }
 }
 
@@ -871,12 +874,12 @@ fn level_io_errors_other_than_not_found_remain_read_errors() {
     let level = root.0.join(LEVEL);
     fs::remove_file(&level).unwrap();
     fs::create_dir(&level).unwrap();
-    match root.load(&PREFABS) {
-        Err(LoadError::Read { path, source }) => {
+    match only(root.load(&PREFABS)) {
+        Failure::Read { path, source } => {
             assert_eq!(path, level);
             assert_eq!(source.kind(), std::io::ErrorKind::IsADirectory);
         }
-        other => panic!("expected Read, got {:?}", other.err()),
+        other => panic!("expected Read, got {other:?}"),
     }
 }
 
@@ -884,12 +887,12 @@ fn level_io_errors_other_than_not_found_remain_read_errors() {
 fn malformed_level_preserves_syntax_error_and_path() {
     let root = Root::write(&CUT);
     fs::write(root.0.join(LEVEL), "{").unwrap();
-    match root.load(&PREFABS) {
-        Err(LoadError::Syntax { path, source }) => {
+    match only(root.load(&PREFABS)) {
+        Failure::Syntax { path, source } => {
             assert_eq!(path, root.0.join(LEVEL));
             assert!(source.is::<serde_json::Error>());
         }
-        other => panic!("expected Syntax, got {:?}", other.err()),
+        other => panic!("expected Syntax, got {other:?}"),
     }
 }
 

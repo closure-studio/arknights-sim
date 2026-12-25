@@ -1,0 +1,767 @@
+//! Reading fields, and what is wrong with them. A load goes on after a failure: whoever finds one puts
+//! it into the [`Log`] and gives back [`Reported`], so only what needs the missing value is left out.
+
+use serde_json::{Map, Value};
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::error::Error;
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// Why something does not load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    /// The data is good, but this simulator lacks what executes it.
+    MissingPart,
+    /// The data contradicts itself or names what does not exist.
+    BadData,
+    /// It belongs to a way of playing that this simulator does not have.
+    OutOfScope,
+}
+
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::MissingPart => "missing part",
+            Self::BadData => "bad data",
+            Self::OutOfScope => "out of scope",
+        })
+    }
+}
+
+/// What a value breaks. All but the first two are missing parts, each named after what has to execute
+/// the value: whoever builds that removes the variant, and the compiler lists what still refuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Rule {
+    Data(&'static str),
+    Scope(&'static str),
+    /// Action nodes, events and the blackboards that they read.
+    Nodes(&'static str),
+    /// How buffs start, stack, share a key and end.
+    Buffs(&'static str),
+    /// Attributes, flags and immunities.
+    Attributes(&'static str),
+    /// Triggers, selectors and ranges.
+    Targets(&'static str),
+    /// Abilities, their animations and the modes that hold them.
+    Abilities(&'static str),
+    Projectiles(&'static str),
+    /// Skills, talents, traits and modules.
+    Skills(&'static str),
+    /// Cards and deployment.
+    Cards(&'static str),
+    /// Enemies and their movement.
+    Enemies(&'static str),
+    /// Waves and their actions.
+    Waves(&'static str),
+    /// Runes, presets, stories, scripts and the options of a level.
+    Levels(&'static str),
+}
+
+impl Rule {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Data(text)
+            | Self::Scope(text)
+            | Self::Nodes(text)
+            | Self::Buffs(text)
+            | Self::Attributes(text)
+            | Self::Targets(text)
+            | Self::Abilities(text)
+            | Self::Projectiles(text)
+            | Self::Skills(text)
+            | Self::Cards(text)
+            | Self::Enemies(text)
+            | Self::Waves(text)
+            | Self::Levels(text) => text,
+        }
+    }
+}
+
+/// A PPtr field that does not lead to a component of its declared class.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReferenceError {
+    pub file: PathBuf,
+    pub path: String,
+    pub file_id: i32,
+    pub path_id: i64,
+    pub problem: ReferenceProblem,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReferenceProblem {
+    /// Local, but the record has no such object.
+    Missing,
+    /// Points into another serialized file.
+    External,
+    Class {
+        expected: &'static str,
+        actual: String,
+    },
+}
+
+impl fmt::Display for ReferenceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (file, path) = (self.file.display(), &self.path);
+        let (file_id, path_id) = (self.file_id, self.path_id);
+        write!(f, "{file}: {path}: reference [{file_id},{path_id}] ")?;
+        match &self.problem {
+            ReferenceProblem::Missing => write!(f, "names no object in this record"),
+            ReferenceProblem::External => {
+                write!(f, "is external; require a local object (file ID 0)")
+            }
+            ReferenceProblem::Class { expected, actual } => {
+                write!(f, "names {actual}; require {expected}")
+            }
+        }
+    }
+}
+
+/// One thing that keeps a load from succeeding. Its path names the place and who uses it.
+#[derive(Clone, Debug)]
+pub enum Failure {
+    /// No table of parts has this class.
+    Unregistered {
+        file: PathBuf,
+        path: String,
+        class: String,
+    },
+    /// Nothing in a battle brings this event.
+    Unwired {
+        file: PathBuf,
+        path: String,
+        event: String,
+    },
+    /// No reader reads this field.
+    Unread {
+        file: PathBuf,
+        path: String,
+    },
+    Refused {
+        file: PathBuf,
+        path: String,
+        rule: Rule,
+    },
+    /// An enemy prefab fails the rule with this number, from 1.
+    Admission {
+        file: PathBuf,
+        path: String,
+        rule: usize,
+        text: &'static str,
+    },
+    Read {
+        path: PathBuf,
+        source: Arc<std::io::Error>,
+    },
+    Syntax {
+        path: PathBuf,
+        source: Arc<dyn Error + Send + Sync>,
+    },
+    Shape {
+        file: PathBuf,
+        path: String,
+        expected: &'static str,
+    },
+    Reference(ReferenceError),
+}
+
+impl Failure {
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::Read { .. }
+            | Self::Syntax { .. }
+            | Self::Shape { .. }
+            | Self::Reference(_)
+            | Self::Refused {
+                rule: Rule::Data(_),
+                ..
+            } => Kind::BadData,
+            Self::Refused {
+                rule: Rule::Scope(_),
+                ..
+            } => Kind::OutOfScope,
+            Self::Unregistered { .. }
+            | Self::Unwired { .. }
+            | Self::Unread { .. }
+            | Self::Refused { .. }
+            | Self::Admission { .. } => Kind::MissingPart,
+        }
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let at = |f: &mut fmt::Formatter<'_>, file: &Path, path: &str| {
+            write!(f, "{}: {path}: ", file.display())
+        };
+        match self {
+            Self::Unregistered { file, path, class } => {
+                at(f, file, path)?;
+                write!(f, "no part is registered for {class}")
+            }
+            Self::Unwired { file, path, event } => {
+                at(f, file, path)?;
+                write!(f, "nothing brings the event {event}")
+            }
+            Self::Unread { file, path } => {
+                at(f, file, path)?;
+                write!(f, "expected known field")
+            }
+            Self::Refused { file, path, rule } => {
+                at(f, file, path)?;
+                f.write_str(rule.text())
+            }
+            Self::Admission {
+                file,
+                path,
+                rule,
+                text,
+            } => {
+                at(f, file, path)?;
+                write!(f, "rule {rule}: {text}")
+            }
+            Self::Read { path, source } => write!(f, "cannot read {}: {source}", path.display()),
+            Self::Syntax { path, source } => {
+                write!(f, "invalid JSON in {}: {source}", path.display())
+            }
+            Self::Shape {
+                file,
+                path,
+                expected,
+            } => {
+                at(f, file, path)?;
+                write!(f, "expected {expected}")
+            }
+            Self::Reference(error) => error.fmt(f),
+        }
+    }
+}
+
+/// Everything that keeps a load from succeeding, in the order in which it reads the data. It has at
+/// least one failure, and none twice.
+#[derive(Clone, Debug)]
+pub struct LoadError(Vec<Failure>);
+
+impl LoadError {
+    pub fn failures(&self) -> &[Failure] {
+        &self.0
+    }
+}
+
+/// One line for each failure.
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (i, failure) in self.0.iter().enumerate() {
+            let end = if i == 0 { "" } else { "\n" };
+            write!(f, "{end}{failure}")?;
+        }
+        Ok(())
+    }
+}
+
+impl Error for LoadError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self.0.first()? {
+            Failure::Read { source, .. } => Some(&**source),
+            Failure::Syntax { source, .. } => Some(&**source),
+            _ => None,
+        }
+    }
+}
+
+/// Stands for a value that is missing because of a failure which is in the log already.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reported(());
+
+pub(crate) type Result<T> = std::result::Result<T, Reported>;
+
+/// The failures of a load.
+#[derive(Default)]
+pub(crate) struct Log(RefCell<(BTreeSet<String>, Vec<Failure>)>);
+
+impl Log {
+    /// What `read` makes, or every failure that it reports, those included after which it went on.
+    pub fn load<T>(read: impl FnOnce(&Self) -> Result<T>) -> std::result::Result<T, LoadError> {
+        let log = Self::default();
+        let value = read(&log);
+        let (_, failures) = log.0.into_inner();
+        match value {
+            Ok(value) if failures.is_empty() => Ok(value),
+            _ => Err(LoadError(failures)),
+        }
+    }
+
+    /// Two failures with one text are one cause at one place.
+    pub fn report(&self, failure: Failure) -> Reported {
+        let (known, failures) = &mut *self.0.borrow_mut();
+        if known.insert(failure.to_string()) {
+            failures.push(failure);
+        }
+        Reported(())
+    }
+
+    /// Reports at least one failure.
+    pub fn report_all(&self, failures: impl Iterator<Item = Failure>) -> Reported {
+        for failure in failures {
+            self.report(failure);
+        }
+        Reported(())
+    }
+
+    pub fn refuse(&self, file: &Path, path: impl Into<String>, rule: Rule) -> Reported {
+        self.report(Failure::Refused {
+            file: file.into(),
+            path: path.into(),
+            rule,
+        })
+    }
+
+    /// Reports what a check found in a record, now that `path` names who uses it.
+    pub fn broken(&self, file: &Path, path: &str, broken: &[Broken]) -> Reported {
+        self.report_all(broken.iter().map(|(field, rule)| Failure::Refused {
+            file: file.into(),
+            path: format!("{path}{field}"),
+            rule: *rule,
+        }))
+    }
+
+    pub fn shape(&self, file: &Path, path: String, expected: &'static str) -> Reported {
+        self.report(shape(file, path, expected))
+    }
+
+    /// The failures so far.
+    pub fn failures(self) -> Vec<Failure> {
+        self.0.into_inner().1
+    }
+
+    pub fn text(&self, path: &Path) -> Result<String> {
+        let bytes = fs::read(path).map_err(|source| {
+            self.report(Failure::Read {
+                path: path.into(),
+                source: Arc::new(source),
+            })
+        })?;
+        String::from_utf8(bytes).map_err(|source| self.syntax(path, source))
+    }
+
+    pub fn parse(&self, path: &Path, bytes: &[u8]) -> Result<Value> {
+        serde_json::from_slice(bytes).map_err(|source| self.syntax(path, source))
+    }
+
+    pub fn json(&self, path: &Path) -> Result<Value> {
+        self.parse(path, self.text(path)?.as_bytes())
+    }
+
+    pub fn syntax(&self, path: &Path, source: impl Error + Send + Sync + 'static) -> Reported {
+        self.report(Failure::Syntax {
+            path: path.into(),
+            source: Arc::new(source),
+        })
+    }
+}
+
+/// Every value, once each was tried.
+pub(crate) fn every<T>(values: impl Iterator<Item = Result<T>>) -> Result<Vec<T>> {
+    let values: Vec<_> = values.collect();
+    values.into_iter().collect()
+}
+
+/// Makes the rule of one task out of its text.
+pub(crate) type Topic = fn(&'static str) -> Rule;
+
+/// A field below a stored record, and the rule that it breaks.
+pub(crate) type Broken = (String, Rule);
+
+/// The [`Log`] of a check whose user is not known yet: what it finds is below `path` in the record.
+pub(crate) struct Faults<'a> {
+    list: &'a RefCell<Vec<Broken>>,
+    path: String,
+}
+
+impl Faults<'_> {
+    /// What `check` makes, or everything that it reports.
+    pub fn read<T>(
+        check: impl FnOnce(&Faults<'_>) -> Result<T>,
+    ) -> std::result::Result<T, Vec<Broken>> {
+        let list = RefCell::default();
+        let value = check(&Faults {
+            list: &list,
+            path: String::new(),
+        });
+        let list = list.into_inner();
+        match value {
+            Ok(value) if list.is_empty() => Ok(value),
+            _ => Err(list),
+        }
+    }
+
+    pub fn below(&self, path: &str) -> Faults<'_> {
+        Faults {
+            list: self.list,
+            path: format!("{}{path}", self.path),
+        }
+    }
+
+    pub fn reject(&self, field: &str, rule: Rule) -> Reported {
+        let broken = (format!("{}{field}", self.path), rule);
+        let mut list = self.list.borrow_mut();
+        if !list.contains(&broken) {
+            list.push(broken);
+        }
+        Reported(())
+    }
+
+    /// Reports a broken rule that nothing after it depends on.
+    pub fn check(&self, ok: bool, field: &str, rule: Rule) {
+        if !ok {
+            self.reject(field, rule);
+        }
+    }
+
+    /// Takes over at least one that another check found.
+    pub fn reject_all(&self, broken: &[Broken]) -> Reported {
+        for (field, rule) in broken {
+            self.reject(field, *rule);
+        }
+        Reported(())
+    }
+}
+
+pub(crate) type Dict = Map<String, Value>;
+
+pub(crate) fn shape(file: &Path, path: String, expected: &'static str) -> Failure {
+    Failure::Shape {
+        file: file.into(),
+        path,
+        expected,
+    }
+}
+
+/// Where a [`Field`] puts a failure.
+pub(crate) trait Sink: Copy {
+    type Error;
+    fn take(self, failure: Failure) -> Self::Error;
+}
+
+impl Sink for &Log {
+    type Error = Reported;
+    fn take(self, failure: Failure) -> Reported {
+        self.report(failure)
+    }
+}
+
+/// The caller gets it.
+impl Sink for () {
+    type Error = Failure;
+    fn take(self, failure: Failure) -> Failure {
+        failure
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Field<'a, P = String, S = &'a Log> {
+    pub log: S,
+    pub file: &'a Path,
+    pub path: P,
+    pub value: &'a Value,
+}
+
+pub(crate) struct Object<'a> {
+    pub field: Field<'a>,
+    fields: &'a Dict,
+    remaining: Vec<&'a str>,
+}
+
+/// Why nobody reads a field.
+#[derive(Clone, Copy)]
+pub(crate) enum Unused {
+    /// Native does not read it here either.
+    Native,
+    /// It changes nothing in a battle: presentation, texts, rewards and the way to a stage.
+    Battle,
+}
+
+impl<'a, P: fmt::Display, S: Sink> Field<'a, P, S> {
+    pub fn shape(&self, expected: &'static str) -> S::Error {
+        let failure = shape(self.file, self.path.to_string(), expected);
+        self.log.take(failure)
+    }
+
+    fn form<T>(
+        &self,
+        value: Option<T>,
+        expected: &'static str,
+    ) -> std::result::Result<T, S::Error> {
+        value.ok_or_else(|| self.shape(expected))
+    }
+
+    pub fn array(&self) -> std::result::Result<&'a [Value], S::Error> {
+        self.form(self.value.as_array().map(Vec::as_slice), "array")
+    }
+
+    pub fn string(&self) -> std::result::Result<&'a str, S::Error> {
+        self.form(self.value.as_str(), "string")
+    }
+
+    pub fn nullable_string(&self) -> std::result::Result<Option<&'a str>, S::Error> {
+        if self.value.is_null() {
+            return Ok(None);
+        }
+        self.string().map(Some)
+    }
+
+    pub fn int(&self) -> std::result::Result<i32, S::Error> {
+        let int = self.value.as_i64().and_then(|v| i32::try_from(v).ok());
+        self.form(int, "32-bit integer")
+    }
+
+    pub fn i64(&self) -> std::result::Result<i64, S::Error> {
+        self.form(self.value.as_i64(), "64-bit integer")
+    }
+
+    pub fn bits(&self) -> std::result::Result<u32, S::Error> {
+        let digit = |c| matches!(c, b'0'..=b'9' | b'a'..=b'f');
+        let text = self.value.as_str();
+        let text = text.filter(|s| s.len() == 8 && s.bytes().all(digit));
+        let bits = text.and_then(|s| u32::from_str_radix(s, 16).ok());
+        self.form(bits, "binary32 as eight lowercase hex digits")
+    }
+
+    pub fn float(&self) -> std::result::Result<f32, S::Error> {
+        let number = self.form(self.value.as_f64(), "number")? as f32;
+        self.form(
+            Some(number).filter(|n| n.is_finite()),
+            "finite binary32 number",
+        )
+    }
+
+    pub fn bool(&self) -> std::result::Result<bool, S::Error> {
+        self.form(self.value.as_bool(), "boolean")
+    }
+
+    pub fn dict(&self) -> std::result::Result<&'a Dict, S::Error> {
+        self.form(self.value.as_object(), "object")
+    }
+}
+
+impl<'a> Field<'a> {
+    pub fn root(log: &'a Log, file: &'a Path, value: &'a Value) -> Self {
+        Self {
+            log,
+            file,
+            path: String::new(),
+            value,
+        }
+    }
+
+    pub fn reject(&self, rule: Rule) -> Reported {
+        self.log.refuse(self.file, &*self.path, rule)
+    }
+
+    /// Reports a broken rule that nothing after it depends on.
+    pub fn check(&self, ok: bool, rule: Rule) {
+        if !ok {
+            self.reject(rule);
+        }
+    }
+
+    /// Reports the rule if what `read` makes of the value is not `ok`.
+    pub fn verify<T>(
+        &self,
+        read: impl FnOnce(&Self) -> Result<T>,
+        ok: impl FnOnce(T) -> bool,
+        rule: Rule,
+    ) {
+        if let Ok(value) = read(self) {
+            self.check(ok(value), rule);
+        }
+    }
+
+    /// For what the reader cannot go on without.
+    pub fn require(&self, ok: bool, rule: Rule) -> Result<()> {
+        if ok { Ok(()) } else { Err(self.reject(rule)) }
+    }
+
+    pub fn object(self) -> Result<Object<'a>> {
+        let fields = self.dict()?;
+        Ok(Object {
+            field: self,
+            fields,
+            remaining: fields.keys().map(String::as_str).collect(),
+        })
+    }
+
+    /// Each member of an object, by name.
+    pub fn members(&self) -> Result<impl Iterator<Item = (&'a str, Field<'a>)> + use<'a>> {
+        let members = self.dict()?.iter();
+        let path = self.path.clone();
+        let (log, file) = (self.log, self.file);
+        Ok(members.map(move |(name, value)| {
+            let path = format!("{path}.{name}");
+            let field = Field {
+                log,
+                file,
+                path,
+                value,
+            };
+            (name.as_str(), field)
+        }))
+    }
+
+    /// Refuses a class that no table of parts has.
+    pub fn unregistered(&self, class: &str) -> Reported {
+        self.log.report(Failure::Unregistered {
+            file: self.file.into(),
+            path: self.path.clone(),
+            class: class.into(),
+        })
+    }
+
+    /// Refuses the actions for an event that nothing brings.
+    pub fn unwired(&self, event: &str) -> Reported {
+        self.log.report(Failure::Unwired {
+            file: self.file.into(),
+            path: self.path.clone(),
+            event: event.into(),
+        })
+    }
+
+    pub fn items(&self) -> Result<impl ExactSizeIterator<Item = Field<'a>> + use<'a>> {
+        let array = self.array()?;
+        let path = format!("{}[]", self.path);
+        let (log, file) = (self.log, self.file);
+        Ok(array.iter().map(move |value| Field {
+            log,
+            file,
+            path: path.clone(),
+            value,
+        }))
+    }
+
+    pub fn indexed(&self) -> Result<impl ExactSizeIterator<Item = Field<'a>> + use<'a>> {
+        let array = self.array()?;
+        let path = self.path.clone();
+        let (log, file) = (self.log, self.file);
+        Ok(array.iter().enumerate().map(move |(i, value)| Field {
+            log,
+            file,
+            path: format!("{path}[{i}]"),
+            value,
+        }))
+    }
+
+    pub fn nonempty(&self) -> Result<impl ExactSizeIterator<Item = Field<'a>> + use<'a>> {
+        let items = self.items()?;
+        self.require(items.len() > 0, Rule::Data("require a non-empty array"))?;
+        Ok(items)
+    }
+}
+
+impl<'a> Object<'a> {
+    pub fn path(&self, key: &str) -> String {
+        if self.field.path.is_empty() {
+            key.into()
+        } else {
+            format!("{}.{key}", self.field.path)
+        }
+    }
+
+    /// Refuses the member `name`.
+    pub fn reject(&self, name: &str, rule: Rule) -> Reported {
+        self.field
+            .log
+            .refuse(self.field.file, self.path(name), rule)
+    }
+
+    /// Reports what `check` finds below this object.
+    pub fn judge<T>(&self, check: impl FnOnce(&Faults<'_>) -> Result<T>) -> Result<T> {
+        let Field { log, file, .. } = self.field;
+        Faults::read(check).map_err(|broken| log.broken(file, &self.path(""), &broken))
+    }
+
+    pub fn optional(&mut self, name: &str) -> Option<Field<'a>> {
+        let index = self.remaining.iter().position(|k| *k == name)?;
+        self.remaining.swap_remove(index);
+        Some(Field {
+            log: self.field.log,
+            file: self.field.file,
+            path: self.path(name),
+            value: &self.fields[name],
+        })
+    }
+
+    pub fn get(&mut self, name: &str) -> Result<Field<'a>> {
+        self.optional(name).ok_or_else(|| {
+            let (file, path) = (self.field.file, self.path(name));
+            self.field.log.shape(file, path, "required member")
+        })
+    }
+
+    /// [`Field::verify`] of a field that nothing else reads.
+    pub fn verify<T>(
+        &mut self,
+        name: &str,
+        read: impl FnOnce(&Field<'a>) -> Result<T>,
+        ok: impl FnOnce(T) -> bool,
+        rule: Rule,
+    ) {
+        if let Ok(field) = self.get(name) {
+            field.verify(read, ok, rule);
+        }
+    }
+
+    pub fn int(&mut self, name: &str) -> Result<i32> {
+        self.get(name)?.int()
+    }
+
+    pub fn float(&mut self, name: &str) -> Result<f32> {
+        self.get(name)?.float()
+    }
+
+    pub fn bool(&mut self, name: &str) -> Result<bool> {
+        self.get(name)?.bool()
+    }
+
+    pub fn string(&mut self, name: &str) -> Result<&'a str> {
+        self.get(name)?.string()
+    }
+
+    /// `None` only for an absent member that is not `required`.
+    pub fn member(&mut self, name: &str, required: bool) -> Result<Option<Field<'a>>> {
+        if required {
+            self.get(name).map(Some)
+        } else {
+            Ok(self.optional(name))
+        }
+    }
+
+    pub fn ignore(&mut self, _: Unused, names: &[&str]) {
+        self.leave(names);
+    }
+
+    /// Leaves these members to another reader of the same record.
+    pub fn leave(&mut self, names: &[&str]) {
+        self.remaining.retain(|name| !names.contains(name));
+    }
+
+    pub fn close_enemy(mut self) {
+        self.remaining.retain(|k| {
+            let v = &self.fields[*k];
+            !v.is_null() && v.get("m_defined") != Some(&Value::Bool(false))
+        });
+        self.close();
+    }
+
+    /// Reports every member that nobody has read.
+    pub fn close(mut self) {
+        self.remaining.sort_unstable();
+        for name in &self.remaining {
+            self.field.log.report(Failure::Unread {
+                file: self.field.file.into(),
+                path: self.path(name),
+            });
+        }
+    }
+}

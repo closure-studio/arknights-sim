@@ -1,9 +1,10 @@
-use super::combat::{Class, Problem, awakes, cap};
+use super::combat::{Class, awakes, cap};
 use super::search::rules;
-use super::skill::{ACTIVE, AFTER, Broken, EFFECTS, HitPrefab, active, at, hit_buffs, no_prefix};
+use super::skill::{ACTIVE, AFTER, EFFECTS, HitPrefab, active, hit_buffs, no_prefix};
 use super::talent::{ABILITY, basic, buffs};
 use super::*;
 use crate::entity::Rules;
+use crate::read::Rule::{Nodes, Skills};
 
 const ACTION: &str = "Torappu.Battle.Abilities.AnimatedActionToOwnerAbility";
 const SEQUENCE: &str = "Torappu.Battle.Abilities.AbilitySequenceGroup";
@@ -133,99 +134,103 @@ impl ActivePrefab {
     /// Adds `ability` to `known`, and after a group its children in their order. It is that of `talent`,
     /// or a common one.
     pub(super) fn read(
+        f: &Faults<'_>,
         h: &Hierarchy<'_>,
         ability: &Component<'_>,
         talent: Option<i64>,
         known: &mut Vec<Self>,
-    ) -> std::result::Result<(), Broken> {
+    ) -> Checked<()> {
         let d = &ability.data;
-        let class = ability.name.rsplit('.').next().expect("a class has a name");
-        let prefix = format!("{class}.");
-        let path = at(&prefix);
+        let class = short(ability.name);
+        let own = &f.below(&format!("{class}."));
         if known.iter().any(|other| other.path_id == ability.id) {
-            let rule = "require each ability once in _commonAbilities and their groups";
-            return Err(path(("m_PathID", rule)));
+            let rule = Skills("require each ability once in _commonAbilities and their groups");
+            return Err(own.reject("m_PathID", rule));
         }
-        awakes(h, ability.owner).map_err(&path)?;
+        awakes(own, h, ability.owner);
         // A group passes over a child that is off (3068CA8).
-        d.flags(&[("m_Enabled", 1)]).map_err(&path)?;
-        no_prefix(d).map_err(&path)?;
+        d.flags(own, Abilities, &[("m_Enabled", 1)]);
+        no_prefix(own, d);
         let selector = d.get("_selector").and_then(|s| s.pointer()).ok();
         let selects = |c: &Component<'_>| {
             ability.name == ACTION && c.name == SELF && selector == Some((0, c.id))
         };
-        let mut beside = h.components.values().filter(|c| c.owner == ability.owner);
-        let other = beside.find(|c| {
-            ![Some(ability.id), talent].contains(&Some(c.id))
+        for other in h.components.values().filter(|c| {
+            c.owner == ability.owner
+                && ![Some(ability.id), talent].contains(&Some(c.id))
                 && !["Transform", EFFECTS].contains(&c.name)
                 && (c.name != AFTER || ability.name == SEQUENCE)
                 && !selects(c)
-        });
-        if let Some(other) = other {
+        }) {
             // Without `_fireCastStartEventWhenCast` a BuffAfterAffecting never hears of a group (3069078).
             let rule = match ability.name {
                 SEQUENCE => "require only effects beside it",
                 _ => "require only a BuffAfterAffecting, effects and its SelfSelector beside it",
             };
-            return Err((format!("{class}.{}", other.name), rule));
+            own.reject(other.name, Abilities(rule));
         }
         let cast = match ability.name {
             ACTIVE => {
-                d.flags(&[("_waitForCasting", 0)]).map_err(&path)?;
-                active(d).map_err(&path)?;
-                ActiveCast::Buffs(buffs(ability, "_buffs", PassivePrefab::given)?)
+                d.flags(own, Abilities, &[("_waitForCasting", 0)]);
+                active(own, d);
+                buffs(f, ability, "_buffs", PassivePrefab::given).map(ActiveCast::Buffs)
             }
             ACTION => {
-                let (animation, cap, instant) = action(h, d, selects).map_err(&path)?;
-                ActiveCast::Action {
-                    animation,
-                    cap,
-                    instant,
-                    buffs: buffs(ability, "_activeBuffs", PassivePrefab::given)?,
-                }
+                let action = action(own, h, d, selects);
+                let buffs = buffs(f, ability, "_activeBuffs", PassivePrefab::given);
+                action.and_then(|(animation, cap, instant)| {
+                    Ok(ActiveCast::Action {
+                        animation,
+                        cap,
+                        instant,
+                        buffs: buffs?,
+                    })
+                })
             }
             _ => {
-                let checked = d.flags(ABILITY).and_then(|()| d.flags(SEQUENCE_GROUP));
-                let checked = checked.and_then(|()| d.unset(&["_selector", "_overrideSignalId"]));
-                checked.map_err(&path)?;
-                ActiveCast::Sequence {
+                d.flags(own, Abilities, ABILITY);
+                d.flags(own, Abilities, SEQUENCE_GROUP);
+                d.unset(own, Abilities, &["_selector", "_overrideSignalId"]);
+                let always_next = d.on(own, Abilities, "_alwaysNext");
+                always_next.map(|always_next| ActiveCast::Sequence {
                     children: Vec::new(),
-                    always_next: d.on("_alwaysNext").map_err(&path)?,
-                }
+                    always_next,
+                })
             }
         };
         let mut followers = h.components.values();
         let after = followers.find(|c| c.owner == ability.owner && c.name == AFTER);
         let after = after.map(|c| {
-            let check = c
-                .data
-                .flags(&[("m_Enabled", 1), ("_onlyCheckOnStopAffect", 0)]);
-            check.map_err(at("BuffAfterAffecting."))?;
-            buffs(c, "_buffs", PassivePrefab::given)
+            let flags = &[("m_Enabled", 1), ("_onlyCheckOnStopAffect", 0)];
+            c.data
+                .flags(&f.below("BuffAfterAffecting."), Abilities, flags);
+            buffs(f, c, "_buffs", PassivePrefab::given)
         });
         let index = known.len();
         known.push(Self {
             path_id: ability.id,
             name: unique_name(h, ability),
-            cast,
+            cast: cast?,
             after: after.transpose()?.unwrap_or_default(),
         });
         if ability.name != SEQUENCE {
             return Ok(());
         }
-        let list = || path(("_abilities", "require a list of at least one ability"));
+        let rule = Skills("require a list of at least one ability");
+        let list = || own.reject("_abilities", rule);
         let slots = d.get("_abilities").map_err(|_| list())?;
-        let mut found = Vec::new();
-        for (i, slot) in slots.elements().map_err(|_| list())?.enumerate() {
-            let below = |(field, rule): Broken| (format!("{class}._abilities[{i}].{field}"), rule);
+        let slots = slots.elements().map_err(|_| list())?.enumerate();
+        let found = every(slots.map(|(i, slot)| {
+            let below = own.below(&format!("_abilities[{i}]."));
             let child = slot.target(&h.ids).ok().flatten();
             let child = child.and_then(|child| h.components.get(&child));
             let child = child.filter(|child| [ACTIVE, ACTION].contains(&child.name));
-            let rule = "require an ActiveBuffAbility or an AnimatedActionToOwnerAbility";
-            let child = child.ok_or_else(|| below(("m_PathID".into(), rule)))?;
-            found.push(known.len());
-            Self::read(h, child, None, known).map_err(below)?;
-        }
+            let rule = Abilities("require an ActiveBuffAbility or an AnimatedActionToOwnerAbility");
+            let child = child.ok_or_else(|| below.reject("m_PathID", rule))?;
+            let place = known.len();
+            Self::read(&below, h, child, None, known)?;
+            Ok(place)
+        }))?;
         if found.is_empty() {
             return Err(list());
         }
@@ -234,6 +239,11 @@ impl ActivePrefab {
         }
         Ok(())
     }
+}
+
+/// The name of a class without its namespace.
+pub(super) fn short(class: &str) -> &str {
+    class.rsplit('.').next().expect("a class has a name")
 }
 
 /// The search name of `ability`: its alias, or the name of its object (2688A3C).
@@ -255,90 +265,92 @@ fn unique_name(h: &Hierarchy<'_>, ability: &Component<'_>) -> Option<String> {
 /// The animation of an AnimatedActionToOwnerAbility, its cap, and whether it waits for no event. Its own
 /// actions are none; its buffs are read apart.
 fn action(
+    f: &Faults<'_>,
     h: &Hierarchy<'_>,
     d: &Slot<'_, '_>,
     selects: impl Fn(&Component<'_>) -> bool,
-) -> std::result::Result<(String, f32, bool), Problem> {
-    animated(d, TO_OWNER)?;
-    if !h.components.values().any(selects) {
-        return Err(("_selector", "require a SelfSelector beside it"));
-    }
+) -> Checked<(String, f32, bool)> {
+    animated(f, d, TO_OWNER);
+    let selected = h.components.values().any(selects);
+    let rule = Abilities("require a SelfSelector beside it");
+    f.check(selected, "_selector", rule);
     let key = d.value("_animKey").and_then(Value::as_str);
     let key = key.filter(|key| !key.is_empty());
-    let key = key.ok_or(("_animKey", "require an animation key"))?;
-    Ok((key.to_owned(), cap(d)?, !d.on("_waitForAttackEvent")?))
+    let key = key.ok_or_else(|| f.reject("_animKey", Data("require an animation key")));
+    let (cap, waits) = (cap(f, d), d.on(f, Abilities, "_waitForAttackEvent"));
+    Ok((key?.to_owned(), cap?, !waits?))
 }
 
 /// What an animated action needs, with those of its class, `own`.
-fn animated(d: &Slot<'_, '_>, own: &[(&'static str, i32)]) -> std::result::Result<(), Problem> {
-    d.flags(ABILITY)?;
-    d.flags(ACTION_ABILITY)?;
-    d.flags(own)?;
-    d.unset(ACTION_UNSET)?;
-    d.zeroes(&["_cooldown", "_preDelay", "_escapeTime"])?;
+fn animated(f: &Faults<'_>, d: &Slot<'_, '_>, own: &[(&'static str, i32)]) {
+    d.flags(f, Abilities, ABILITY);
+    d.flags(f, Abilities, ACTION_ABILITY);
+    d.flags(f, Abilities, own);
+    d.unset(f, Abilities, ACTION_UNSET);
+    let times = &["_cooldown", "_preDelay", "_escapeTime"];
+    d.zeroes(f, Abilities, times);
     let actions = d.get("_actions").ok();
     let actions = actions.as_ref().and_then(|s| s.value("SerializedState"));
-    if !actions.is_some_and(|s| *s == "null" || *s == "[]") {
-        return Err(("_actions.SerializedState", "require no action"));
-    }
-    Ok(())
+    let none = actions.is_some_and(|s| *s == "null" || *s == "[]");
+    let rule = Nodes("require no action");
+    f.check(none, "_actions.SerializedState", rule);
 }
 
 /// How an AnimatedActionToTargetAbility without an animation finds whom it marks, and its
 /// `_activeBuffs`, which it puts on them.
 pub(super) fn mark(
+    f: &Faults<'_>,
     h: &Hierarchy<'_>,
     ability: &Component<'_>,
-) -> std::result::Result<(Rules, Vec<HitPrefab>), Broken> {
-    let name = "AnimatedActionToTargetAbility.";
+) -> Checked<(Rules, Vec<HitPrefab>)> {
+    let f = &f.below("AnimatedActionToTargetAbility.");
     let d = &ability.data;
-    let checked = animated(d, TO_TARGET).and_then(|()| d.unset(&["_animKey"]));
-    let checked = checked.and_then(|()| no_prefix(d));
-    checked.map_err(at(name))?;
+    animated(f, d, TO_TARGET);
+    d.unset(f, Abilities, &["_animKey"]);
+    no_prefix(f, d);
     let class = Class::RangedAttack;
     let selector = d.get("_selector").and_then(|s| s.pointer()).ok();
     let selector = selector.filter(|&(file, _)| file == 0).map(|(_, id)| id);
-    let rules = rules(h, selector, true, class, true);
-    let rules = rules.map_err(at(&format!("{name}_selector.")))?;
-    Ok((rules, hit_buffs(d, class, name)?))
+    let rules = rules(&f.below("_selector."), h, selector, true, class, true);
+    let buffs = hit_buffs(f, d, class);
+    Ok((rules?, buffs?))
 }
 
 /// The children of the AbilityParallelGroup `group`: one of each of these `classes`, as the `rule` says.
 /// `affects` is its `_alsoCheckChildrenAffecting`.
 pub(super) fn parallel<'h, 'a>(
+    f: &Faults<'_>,
     h: &'h Hierarchy<'a>,
     group: &Component<'_>,
     affects: bool,
     classes: [&str; 2],
     rule: &'static str,
-) -> std::result::Result<[&'h Component<'a>; 2], Broken> {
-    let path = at("AbilityParallelGroup.");
+) -> Checked<[&'h Component<'a>; 2]> {
+    let own = &f.below("AbilityParallelGroup.");
     let d = &group.data;
-    let own = [("_alsoCheckChildrenAffecting", i32::from(affects))];
-    let checked = awakes(h, group.owner).and_then(|()| basic(group));
-    let checked = checked.and_then(|()| d.flags(PARALLEL_GROUP));
-    let checked = checked.and_then(|()| d.flags(&own));
-    let checked = checked.and_then(|()| d.unset(&["_mainAbility"]));
-    checked.and_then(|()| no_prefix(d)).map_err(&path)?;
+    awakes(own, h, group.owner);
+    basic(own, group);
+    d.flags(own, Abilities, PARALLEL_GROUP);
+    let affecting = [("_alsoCheckChildrenAffecting", i32::from(affects))];
+    d.flags(own, Abilities, &affecting);
+    d.unset(own, Abilities, &["_mainAbility"]);
+    no_prefix(own, d);
     let slots = d.get("_abilities");
     let slots = slots.as_ref().ok().and_then(|slots| slots.elements().ok());
     let child = |slot: Slot<'_, '_>| h.components.get(&slot.target(&h.ids).ok()??);
     let found: Option<Vec<_>> = slots.and_then(|slots| slots.map(child).collect());
     let children = match found.as_deref() {
         Some(&[first, second]) if [first.name, second.name] == classes => [first, second],
-        _ => return Err(path(("_abilities", rule))),
+        _ => return Err(own.reject("_abilities", Abilities(rule))),
     };
     // The skill or the module takes the one ability of its root (2A52F10, 29FDDA0).
-    if children.iter().any(|child| child.owner == group.owner) {
-        return Err(path((
-            "_abilities",
-            "require them on other objects than its own",
-        )));
-    }
+    let apart = children.iter().all(|child| child.owner != group.owner);
+    let rule = Skills("require them on other objects than its own");
+    own.check(apart, "_abilities", rule);
     for child in children {
-        let class = child.name.rsplit('.').next().expect("a class has a name");
-        let on = awakes(h, child.owner).and_then(|()| child.data.flags(&[("m_Enabled", 1)]));
-        on.map_err(at(&format!("{class}.")))?;
+        let own = &f.below(&format!("{}.", short(child.name)));
+        awakes(own, h, child.owner);
+        child.data.flags(own, Abilities, &[("m_Enabled", 1)]);
     }
     Ok(children)
 }

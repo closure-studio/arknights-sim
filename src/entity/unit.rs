@@ -4,10 +4,11 @@ use super::ability::{
 };
 use super::buff::{Buffs, Flag, Started};
 use super::muzzle::{Graphic, Pose, Turn};
+use super::node::Passive;
 use super::skill::Skill;
 use crate::engine::{BuffId, Fp, InstanceId, ObjectPtr, PlayerSide, Timer};
 use crate::math::{EPS, Vec2, norm};
-use crate::stage::{LoadError, Passive};
+use crate::read::LoadError;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -141,7 +142,7 @@ pub(crate) struct ModeEntry {
 /// Why a run cannot execute a mode.
 #[derive(Clone, Debug)]
 pub(crate) struct Refusal(pub Arc<LoadError>);
-/// It is plain text about the export, without the foreign cause that a [LoadError::Syntax] carries,
+/// It is plain text about the export, without the foreign cause that a `Failure::Syntax` carries,
 /// and nothing changes it, so a panic cannot leave it half-changed.
 impl std::panic::UnwindSafe for Refusal {}
 impl std::panic::RefUnwindSafe for Refusal {}

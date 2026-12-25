@@ -1,13 +1,14 @@
-use super::blackboard::{Blackboard, BlackboardValue, addressed};
 use super::parameters::{
     Board, CandidateParameters, EnemyParameters, EnemySkill, MemberParameters, PartPrefab,
     SkillParameters, Source,
 };
 use super::prefab::{Ability, PrefabData, SkillPrefab, Talent, UnitAbility, UnitMode};
-use super::read::{Result, unsupported};
 use super::skill::Beside;
-use super::{GameData, LoadError, Member, SkillConfig};
-use crate::engine::Fp;
+use super::{GameData, Member, SkillConfig};
+use crate::engine::blackboard::addressed;
+use crate::engine::{Blackboard, BlackboardValue, Fp};
+use crate::read::Rule::{Enemies, Skills};
+use crate::read::{Failure, Faults, LoadError, Log};
 use std::sync::Arc;
 
 /// A true value removes an enemy talent (2B8BB24).
@@ -58,9 +59,8 @@ pub struct AssembledMode<'a> {
     /// The range that the selected skill gives the mode, whether it is active or not, else that of a
     /// talent below it (2B61D00); `None` leaves it the unit's own.
     pub range_id: Option<String>,
-    /// The first component or resource that keeps a run with a squad from executing the mode.
-    /// It covers only the prefab. `Run::load` applies the same rules in another order, so it may name
-    /// another one, and also judges the unit's own settings, such as a member's active
+    /// The components and resources that keep a run with a squad from executing the mode. It covers
+    /// only the prefab: `Run::load` also judges the unit's own settings, such as a member's active
     /// talents and slot boards, or an enemy's attack time.
     pub unsupported: Option<LoadError>,
 }
@@ -87,7 +87,7 @@ pub struct Assembly<'a> {
     /// `_traitAbility` or a common ability of an operator that a run executes.
     pub abilities: &'a [UnitAbility],
     /// Every missing resource, unsupported setting and parameter without a receiver, by location.
-    pub unresolved: Vec<LoadError>,
+    pub unresolved: Vec<Failure>,
 }
 
 /// Merges boards in order. Each entry keeps the source that assigned it last.
@@ -202,15 +202,14 @@ impl<'a> Assembly<'a> {
         p: MemberParameters,
         part: Option<&PartPrefab>,
     ) -> (Self, Beside) {
-        let mut unresolved = Vec::new();
-        let added = prefabs.module_talent(part);
-        let added = added.map_err(|error| unresolved.push(error)).ok().flatten();
+        let log = Log::default();
+        let added = prefabs.module_talent(&log, part).ok().flatten();
         let added = added.map(|(talent, _)| talent);
-        if let Ok(graph) = prefabs.graph(&m.character) {
+        if let Ok(graph) = prefabs.graph(&log, &m.character) {
             if let (Some(talent), Some(part)) = (added, part) {
-                let mut fail = |field: &str, rule| {
+                let fail = |field: &str, rule| {
                     let field = format!("{} {} {field}", part.path, part.key);
-                    unresolved.push(unsupported(&part.file, &field, rule));
+                    log.refuse(&part.file, field, Skills(rule));
                 };
                 let mut own = p.keyed(&talent.key);
                 // With the key of another one the part would take its place (2FDBE6C).
@@ -234,17 +233,15 @@ impl<'a> Assembly<'a> {
                     .chain(&graph.talents)
                     .any(|t| t.key == *key)
                 {
-                    unresolved.push(prefabs.reject(
-                        &m.character,
-                        &format!("{} prefabKey {key}", candidate.board.source),
-                        "require a talent component with this key",
-                    ));
+                    let field = format!("{} prefabKey {key}", candidate.board.source);
+                    let rule = Skills("require a talent component with this key");
+                    prefabs.reject(&log, &m.character, &field, rule);
                 }
             }
             for talent in added.into_iter().chain(&graph.talents) {
-                let mut fail = |field, rule| {
+                let fail = |field, rule| {
                     let field = format!("talent [0,{}].{field}", talent.path_id);
-                    unresolved.push(prefabs.reject(&m.character, &field, rule));
+                    prefabs.reject(&log, &m.character, &field, Skills(rule));
                 };
                 let keyed = p.keyed(&talent.key).count();
                 let skill = p.skill.as_ref().filter(|_| keyed > 0);
@@ -265,74 +262,66 @@ impl<'a> Assembly<'a> {
             }
         }
         let config = p.skill.as_ref();
-        let config = config.map(|s| {
-            SkillConfig::read(prefabs, s).map_err(|(field, rule)| {
-                let field = format!("{} {field}", s.board.source);
-                prefabs.reject(&m.character, &field, rule)
-            })
+        let config = config.and_then(|s| {
+            let config = Faults::read(|f| SkillConfig::read(f, prefabs, s));
+            let path = format!("{} ", s.board.source);
+            let report = |broken: Vec<_>| prefabs.broken(&log, &m.character, &path, &broken);
+            config.map_err(report).ok()
         });
-        let config = config.transpose().map_err(|e| unresolved.push(e));
-        let config = config.unwrap_or(None);
         let (skill, beside) = config.unzip();
         let parameters = Parameters::Member(Box::new(p));
         let unit = Self {
             skill,
-            ..Self::new(prefabs, &m.character, parameters, added, unresolved)
+            ..Self::new(prefabs, &m.character, parameters, added, log)
         };
         (unit, beside.unwrap_or_default())
     }
 
     fn enemy(prefabs: &'a PrefabData, p: EnemyParameters) -> Self {
         let key = p.prefab_key.clone();
+        let log = Log::default();
         // EnemySkill.AssignData (27AB648) passes the row's board to the ability of the component
         // with its key.
-        let component = |skill: &EnemySkill| {
-            let field = format!("skills[{}]", skill.prefab_key);
+        for EnemySkill { prefab_key, .. } in &p.skills {
+            let field = format!("skills[{prefab_key}]");
             let rule = "require its EnemySkill component, which the reader does not resolve";
-            prefabs.reject(&key, &field, rule)
-        };
-        let mut unresolved: Vec<_> = p.skills.iter().map(component).collect();
-        if let Ok(graph) = prefabs.graph(&key) {
+            prefabs.reject(&log, &key, &field, Enemies(rule));
+        }
+        if let Ok(graph) = prefabs.graph(&log, &key) {
             for (entry, _) in p.talent.blackboard.entries() {
                 if !graph
                     .talents
                     .iter()
                     .any(|t| addressed(entry, &t.key).is_some())
                 {
-                    unresolved.push(prefabs.reject(
-                        &key,
-                        &format!("{} key {entry}", p.talent.source),
-                        "require a talent component that receives this entry",
-                    ));
+                    let field = format!("{} key {entry}", p.talent.source);
+                    let rule = Enemies("require a talent component that receives this entry");
+                    prefabs.reject(&log, &key, &field, rule);
                 }
             }
         }
-        Self::new(prefabs, &key, Parameters::Enemy(p), None, unresolved)
+        Self::new(prefabs, &key, Parameters::Enemy(p), None, log)
     }
 
-    /// With the talent that a module has `added`.
+    /// With the talent that a module has `added`, and what the `log` has so far.
     fn new(
         prefabs: &'a PrefabData,
         key: &str,
         parameters: Parameters,
         added: Option<&'a Talent>,
-        mut unresolved: Vec<LoadError>,
+        log: Log,
     ) -> Self {
-        let graph = match prefabs.graph(key) {
-            Ok(graph) => graph,
-            Err(error) => {
-                unresolved.insert(0, error);
-                return Self {
-                    parameters,
-                    skill: None,
-                    modes: Vec::new(),
-                    talents: Vec::new(),
-                    abilities: &[],
-                    unresolved,
-                };
-            }
+        let Ok(graph) = prefabs.graph(&log, key) else {
+            return Self {
+                parameters,
+                skill: None,
+                modes: Vec::new(),
+                talents: Vec::new(),
+                abilities: &[],
+                unresolved: log.failures(),
+            };
         };
-        unresolved.extend(prefabs.missing_animation(key));
+        prefabs.missing_animation(&log, key);
         // That of the module comes first (94-p56c #1050651-58).
         let active: Vec<(&Talent, Board)> = added
             .into_iter()
@@ -340,13 +329,8 @@ impl<'a> Assembly<'a> {
             .filter_map(|t| Some((t, parameters.talent(t)?)))
             .collect();
         // A run rejects an enemy that its stage does not admit, whatever the mode.
-        let unsupported = |mode| match &parameters {
-            Parameters::Member(_) => prefabs.check_mode(key, mode, true).err(),
-            Parameters::Enemy(_) => {
-                let combat = prefabs.check_mode(key, mode, false);
-                combat.and_then(|()| prefabs.admit_enemy(key)).err()
-            }
-        };
+        let character = matches!(parameters, Parameters::Member(_));
+        let unsupported = |mode| prefabs.check_mode(key, mode, character).err();
         let skill = match &parameters {
             Parameters::Member(p) => p.skill.as_ref(),
             Parameters::Enemy(_) => None,
@@ -399,7 +383,7 @@ impl<'a> Assembly<'a> {
             modes,
             talents: talents.collect(),
             abilities: &graph.abilities,
-            unresolved,
+            unresolved: log.failures(),
         }
     }
 }
@@ -408,18 +392,24 @@ impl GameData {
     /// Joins a unit's parameters with the components of its prefab. An error is an invalid input or
     /// a rank or module entry that no run supports; a missing resource leaves the rest readable and
     /// is listed in [Assembly::unresolved].
-    pub fn assemble<'a>(&self, prefabs: &'a PrefabData, unit: UnitRef<'_>) -> Result<Assembly<'a>> {
-        Ok(match unit {
-            UnitRef::Member(m) => {
-                let row = self.members.member(m, &self.members.character_file)?;
-                Assembly::member(prefabs, m, row.parameters, row.prefabs.talent.as_ref()).0
-            }
-            UnitRef::Enemy { key, level } => {
-                Assembly::enemy(prefabs, self.enemy_parameters(key, level)?)
-            }
-            UnitRef::StageEnemy { stage_id, key } => {
-                Assembly::enemy(prefabs, self.stage_enemy_parameters(stage_id, key)?)
-            }
+    pub fn assemble<'a>(
+        &self,
+        prefabs: &'a PrefabData,
+        unit: UnitRef<'_>,
+    ) -> Result<Assembly<'a>, LoadError> {
+        Log::load(|log| {
+            Ok(match unit {
+                UnitRef::Member(m) => {
+                    let row = self.members.member(log, m, &self.members.character_file)?;
+                    Assembly::member(prefabs, m, row.parameters, row.prefabs.talent.as_ref()).0
+                }
+                UnitRef::Enemy { key, level } => {
+                    Assembly::enemy(prefabs, self.enemy_parameters(log, key, level)?)
+                }
+                UnitRef::StageEnemy { stage_id, key } => {
+                    Assembly::enemy(prefabs, self.stage_enemy_parameters(log, stage_id, key)?)
+                }
+            })
         })
     }
 }

@@ -1,19 +1,24 @@
 use super::assembly::{AssembledMode, Assembly};
-use super::blackboard::BlackboardValue;
+use super::collect;
 use super::grant::{Grant, Grants};
 use super::parameters::{
-    Attributes, CharacterRow, HIT_RATE_RULE, HIT_RATES, KeyFrames, MemberTables, add, fp_value,
-    keyframes, write,
+    Attributes, CharacterRow, HIT_RATE_RULE, HIT_RATES, KeyFrames, add, keyframes, write,
 };
-use super::prefab::ATK_SCALE;
-use super::read::{Field, Result, json, unsupported};
+use super::prefab::{ATK_SCALE, Loaded, PUSH};
 use super::skill::Beside;
-use super::talent::{ActiveTalent, Passive, Talents, Templates};
+use super::talent::{ActiveTalent, EMPTY, SWITCH_MODE, Talents};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage, no_attack};
-use crate::engine::{Fp, Panel};
+use crate::engine::{BlackboardValue, Fp, Panel};
 use crate::entity::{
-    AbilityGroup, AbilityId, Attack, Buff, Casting, Combat, Grouping, Lists, Reach, Selector, Skill,
+    AbilityGroup, AbilityId, Attack, Buff, Casting, Combat, Grouping, Lists, Passive, Reach,
+    Selector, Skill,
 };
+use crate::parts::node::Templates;
+use crate::parts::target::tiles;
+use crate::read::Rule::{
+    self, Abilities, Attributes as Attribute, Cards, Data, Levels, Nodes, Skills,
+};
+use crate::read::{Field, LoadError, Log, Reported, Result, every};
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
@@ -62,8 +67,8 @@ impl Member {
         (self.phase as i64, i64::from(self.level))
     }
 
-    pub(super) fn reject(&self, file: &Path, field: &str, rule: &'static str) -> super::LoadError {
-        unsupported(file, &format!("squad[{}].{field}", self.card), rule)
+    pub(super) fn reject(&self, log: &Log, file: &Path, field: &str, rule: Rule) -> Reported {
+        log.refuse(file, format!("squad[{}].{field}", self.card), rule)
     }
 }
 
@@ -138,22 +143,15 @@ fn panel(a: Attributes) -> Panel {
     }))
 }
 
-fn number(v: &Value, file: &Path, name: &str) -> Result<f32> {
-    fp_value(&Field {
+/// The option `name` of a level.
+fn option<'a>(log: &'a Log, file: &'a Path, options: &'a Value, name: &str) -> Field<'a> {
+    Field {
+        log,
         file,
         path: name.into(),
-        value: v,
-    })
-}
-fn integer(v: &Value, file: &Path, name: &str) -> Result<i32> {
-    Field {
-        file,
-        path: name,
-        value: v,
+        value: &options[name],
     }
-    .int()
 }
-
 pub(crate) struct EnemySpec {
     pub side: crate::entity::BattleSide,
     pub panel: Panel,
@@ -184,31 +182,41 @@ fn interpolate(frames: &KeyFrames<Attributes>, level: i32) -> Attributes {
 
 /// What the hits of the `_attack` of a mode multiply the attack with. A run executes only a mode whose
 /// slots receive no more than that.
-fn attack_scale(m: &Member, modes: &[AssembledMode<'_>], index: usize, file: &Path) -> Result<Fp> {
+fn attack_scale(
+    log: &Log,
+    m: &Member,
+    modes: &[AssembledMode<'_>],
+    index: usize,
+    file: &Path,
+) -> Result<Fp> {
     let mode = &modes[index];
     // Of the classes that a slot may hold, the heals read another key.
     let scales = mode.definition.attack.as_ref().is_some_and(|own| {
         let same = |mode: &&AssembledMode<'_>| mode.definition.attack.as_ref() == Some(own);
         own.class.ends_with("Attack") && modes.iter().filter(same).count() == 1
     });
-    let mut scale = Fp::from(1);
+    let mut scale = Ok(Fp::from(1));
     for (slot, parameters) in [("_combat", &mode.combat), ("_attack", &mode.attack)] {
         for p in parameters.iter().flat_map(|p| &p.received) {
             let fail = |rule| {
                 let (unit, key, source) = (&m.character, &p.key, &p.source);
                 let field = format!("{unit}._modes[{index}].{slot}[{key}] from {source}");
-                Err(m.reject(file, &field, rule))
+                Err(m.reject(log, file, &field, rule))
             };
-            if !(scales && slot == "_attack" && p.key.eq_ignore_ascii_case(ATK_SCALE)) {
-                return fail("require only atk_scale, for an attack that no other mode has");
-            }
-            scale = match p.value {
-                BlackboardValue::Number(n) if (0. ..2147483648.).contains(&n) => Fp::from_float(n),
-                _ => return fail("require a nonnegative number within FP range"),
-            };
+            let known = scales && slot == "_attack" && p.key.eq_ignore_ascii_case(ATK_SCALE);
+            scale = scale.and(match p.value {
+                _ if !known => {
+                    let rule = "require only atk_scale, for an attack that no other mode has";
+                    fail(Nodes(rule))
+                }
+                BlackboardValue::Number(n) if (0. ..2147483648.).contains(&n) => {
+                    Ok(Fp::from_float(n))
+                }
+                _ => fail(Data("require a nonnegative number within FP range")),
+            });
         }
     }
-    Ok(scale)
+    scale
 }
 
 // Both interpolations round integer attributes before the addition.
@@ -223,32 +231,45 @@ fn attributes_at(m: &Member, row: &CharacterRow<'_>, battle_phases: &KeyFrames<i
 }
 
 /// Whether a run executes `mode`, which `user` puts the member in.
-fn executes(m: &Member, combat: &Combat, mode: usize, user: &str, file: &Path) -> Result<()> {
-    let refusal = match combat.modes.get(mode).map(|mode| &mode.slots) {
-        Some(Ok(_)) => return Ok(()),
-        Some(Err(refusal)) => refusal.0.to_string(),
-        None => "no such mode".into(),
-    };
-    let field = format!("{user} mode {mode}: {refusal}");
-    Err(m.reject(file, &field, "require a mode that a run executes"))
+fn executes(
+    log: &Log,
+    m: &Member,
+    combat: &Combat,
+    mode: usize,
+    user: &str,
+    file: &Path,
+) -> Result<()> {
+    match combat.modes.get(mode).map(|mode| &mode.slots) {
+        Some(Ok(_)) => Ok(()),
+        Some(Err(refusal)) => {
+            let rule = Abilities("require a mode that a run executes");
+            m.reject(log, file, &format!("{user} mode {mode}"), rule);
+            Err(log.report_all(refusal.0.failures().iter().cloned()))
+        }
+        None => {
+            let field = format!("{user} mode {mode}");
+            Err(m.reject(log, file, &field, Data("require a mode of the operator")))
+        }
+    }
 }
 
 /// `cast` as the member casts it in a battle, with the nodes of its own buff and what is `beside` it:
 /// its mode is one of `combat`, to which its attack is added. `reach` finds the range of the member
 /// without a range of its own.
 fn casting(
+    Loader {
+        log, file, prefabs, ..
+    }: &Loader<'_>,
     m: &Member,
     cast: SkillCast,
     (lists, beside): (Lists, Beside),
-    p: &PrefabData,
     reach: impl Fn(Option<&str>) -> Result<Reach>,
     combat: &mut Combat,
-    file: &Path,
 ) -> Result<Casting> {
     match cast {
         SkillCast::Buff(config) => {
             if let Some(mode) = config.mode {
-                executes(m, combat, mode, "skill", file)?;
+                executes(log, m, combat, mode, "skill", file)?;
             }
             let passive = |buff: Buff, lists| Passive {
                 group: Some(buff.group()),
@@ -291,356 +312,366 @@ fn casting(
             range_id,
         } => {
             let reach = reach(range_id.as_deref())?;
-            p.skill_attack(&m.character, &prefab, scale, beside.hits, reach, combat)
+            let skill = (&*prefab, scale);
+            prefabs.skill_attack(log, &m.character, skill, beside.hits, reach, combat)
         }
     }
 }
 
-/// The range `id` of the table `ranges`, if it has one with grids.
-pub(super) fn tiles(ranges: &Value, id: &str) -> Option<Reach> {
-    let grids = ranges[id]["grids"].as_array();
-    let grids = grids.filter(|grids| !grids.is_empty())?.iter();
-    let tile = |g: &Value| Some((g["col"].as_i64()? as f32, g["row"].as_i64()? as f32));
-    Some(Reach::Tiles(grids.map(tile).collect::<Option<_>>()?))
+/// What every member of a squad is made with.
+pub(super) struct Loader<'a> {
+    pub log: &'a Log,
+    /// Its place in a failure of the squad itself.
+    pub file: &'a Path,
+    pub prefabs: &'a PrefabData,
+    pub templates: Templates<'a>,
+    ranges: &'a Value,
+    battle_phases: KeyFrames<i32>,
 }
 
-/// `m` in a battle, with every buff that it can give there.
-fn operator(
-    m: &Member,
-    tables: &MemberTables,
-    battle_phases: &KeyFrames<i32>,
-    ranges: &Value,
-    p: &PrefabData,
-    templates: &mut Templates<'_>,
-    file: &Path,
-) -> Result<(Operator, Vec<Grant>)> {
-    let fail = |field: &str, rule| m.reject(file, field, rule);
-    let row = tables.member(m, file)?;
-    if !matches!(
-        (row.profession, row.sub_profession),
-        ("CASTER", "corecaster")
-            | ("MEDIC", "physician")
-            | ("PIONEER", "charger")
-            | ("SNIPER", "fastshot" | "siegesniper")
-            | ("SPECIAL", "dollkeeper")
-            | ("TANK", "duelist" | "guardian" | "protector")
-            | ("WARRIOR", "centurion" | "fearless")
-    ) {
-        return Err(fail(
-            "profession",
-            "require centurion, charger, corecaster, dollkeeper, duelist, fastshot, fearless, guardian, physician, protector or siegesniper",
-        ));
-    }
-    let a = attributes_at(m, &row, battle_phases);
-    for (slot, name) in HIT_RATES {
-        if a[slot] != 1. {
-            return Err(fail(name, HIT_RATE_RULE));
+impl Loader<'_> {
+    /// `m` in a battle, with every buff that it can give there.
+    fn operator(&mut self, m: &Member, row: CharacterRow<'_>) -> Result<(Operator, Vec<Grant>)> {
+        let Self {
+            log,
+            file,
+            prefabs: p,
+            ..
+        } = *self;
+        let fail = |field: &str, rule| m.reject(log, file, field, rule);
+        if !matches!(
+            (row.profession, row.sub_profession),
+            ("CASTER", "corecaster")
+                | ("MEDIC", "physician")
+                | ("PIONEER", "charger")
+                | ("SNIPER", "fastshot" | "siegesniper")
+                | ("SPECIAL", "dollkeeper")
+                | ("TANK", "duelist" | "guardian" | "protector")
+                | ("WARRIOR", "centurion" | "fearless")
+        ) {
+            let rule = "require centurion, charger, corecaster, dollkeeper, duelist, fastshot, fearless, guardian, physician, protector or siegesniper";
+            fail("profession", Skills(rule));
         }
-    }
-    // Only a sum of additions gets here. A point of recovery still fits above any other number.
-    if a[Panel::HP] >= 2147483648. {
-        return Err(fail("maxHp", "require binary32 within FP range"));
-    }
-    let own = row
-        .range_id
-        .ok_or_else(|| fail("rangeId", "require a range key"))?;
-    let prefabs = row.prefabs;
-    let (mut unit, mut beside) = Assembly::member(p, m, row.parameters, prefabs.talent.as_ref());
-    unit.unresolved.drain(..).try_for_each(Err)?;
-    if m.favor < 0 {
-        return Err(fail("favor", "require nonnegative trust points"));
-    }
-    let reach = |range: Option<&str>| -> Result<Reach> {
-        let reach = tiles(ranges, range.unwrap_or(own));
-        reach.ok_or_else(|| fail("rangeId", "require nonempty grids"))
-    };
-    let ranges = unit.modes.iter().map(|m| m.range_id.as_deref());
-    let reaches = ranges.map(reach);
-    let reaches = reaches.collect::<Result<Vec<_>>>()?;
-    let mut combat = p.combat(
-        &m.character,
-        true,
-        |mode| Some(reaches[mode].clone()),
-        |mode, _: &_| attack_scale(m, &unit.modes, mode, file),
-    )?;
-    let reached = |id: &str| reach(Some(id));
-    let talents = Talents::read(
-        p,
-        m,
-        (&unit, &mut beside, &prefabs),
-        combat.abilities.len(),
-        reached,
-        templates,
-        file,
-    )?;
-    executes(m, &combat, talents.default_mode, "default", file)?;
-    combat.default_mode = talents.default_mode;
-    for (place, mode) in templates.modes.drain(..) {
-        executes(m, &combat, mode, &place, file)?;
-    }
-    let first = combat.abilities.len();
-    combat.abilities.extend(talents.abilities);
-    combat.commons = (first..combat.abilities.len()).map(AbilityId).collect();
-    let mut panel = panel(a);
-    let skill = unit.skill.map(|SkillConfig { sp, cast }| {
-        let slot = Panel::SP_RECOVERY_PER_SEC;
-        panel.0[slot] = Panel::clamp(slot, sp.rate()).raw_value();
-        let beside = (talents.cast, beside);
-        let cast = casting(m, cast, beside, p, reach, &mut combat, file)?;
-        Ok(Skill::new(sp, cast, &panel))
-    });
-    let skill = skill.transpose()?;
-    let attached = talents.attached.into();
-    let abilities = combat.abilities.iter_mut();
-    abilities.for_each(|ability| ability.attack.attach(&attached));
-    let (buildable, occupies) = p.deployment(&m.character);
-    let operator = Operator {
-        member: m.clone(),
-        panel,
-        combat,
-        // BornState normalizes clip length by its own speed.
-        born: Fp::from(1),
-        skill,
-        talents: talents.active,
-        passives: talents.passives,
-        blocking: talents.blocking,
-        refund: p.refund(&m.character),
-        tags: row.tags,
-        occupies,
-        buildable,
-    };
-    Ok((operator, talents.grants))
-}
-
-fn request(
-    op: &Operation,
-    squad: &[Operator],
-    stage: &Stage,
-    map: &Value,
-    file: &Path,
-    previous: Fp,
-) -> Result<Request> {
-    let index = squad
-        .iter()
-        .position(|o| o.member.card == op.card)
-        .ok_or_else(|| unsupported(file, "operation.card", "require a squad card"))?;
-    let seconds = f32::from_bits(op.stamp);
-    let stamp = Fp::from_float(seconds);
-    if !(0.0..2147483648.).contains(&seconds) || stamp <= previous {
-        return Err(unsupported(
-            file,
-            "operation.stamp",
-            "require strictly increasing positive FP-representable f32 times",
-        ));
-    }
-
-    let tile = op.tile;
-    if !stage.map.contains(tile) || op.direction > 3 {
-        return Err(unsupported(
-            file,
-            "operation.tile/direction",
-            "require a map tile and direction 0..3",
-        ));
-    }
-    let command = match op.op {
-        0 => {
-            let t = map["map"][stage.map.height - 1 - tile.row as usize][tile.col as usize]
-                .as_u64()
-                .unwrap();
-            let build = integer(
-                &map["tiles"][t as usize]["buildableType"],
-                file,
-                "buildableType",
-            )?;
-            if build & squad[index].buildable == 0 {
-                return Err(unsupported(
-                    file,
-                    "operation.tile",
-                    "require a tile that the operator's buildableType allows",
-                ));
+        if m.favor < 0 {
+            fail("favor", Data("require nonnegative trust points"));
+        }
+        let a = attributes_at(m, &row, &self.battle_phases);
+        for (slot, name) in HIT_RATES {
+            if a[slot] != 1. {
+                fail(name, Attribute(HIT_RATE_RULE));
             }
-            let ground = match integer(&map["tiles"][t as usize]["heightType"], file, "heightType")?
-            {
-                0 => true,
-                1 => false,
-                _ => {
-                    return Err(unsupported(
-                        file,
-                        "heightType",
-                        "require ground (0) or highland (1)",
-                    ));
-                }
-            };
-            Command::Spawn {
-                ground,
+        }
+        // Only a sum of additions gets here. A point of recovery still fits above any other number.
+        if a[Panel::HP] >= 2147483648. {
+            fail("maxHp", Data("require binary32 within FP range"));
+        }
+        let own = row.range_id;
+        let own = own.ok_or_else(|| fail("rangeId", Data("require a range key")));
+        let ranges = self.ranges;
+        let reach = |range: Option<&str>| -> Result<Reach> {
+            let reach = tiles(ranges, range.map_or(own, Ok)?);
+            reach.ok_or_else(|| fail("rangeId", Data("require nonempty grids")))
+        };
+        let parts = row.prefabs;
+        let (mut unit, mut beside) = Assembly::member(p, m, row.parameters, parts.talent.as_ref());
+        let unresolved = std::mem::take(&mut unit.unresolved);
+        let resolved = match unresolved.is_empty() {
+            true => Ok(()),
+            false => Err(log.report_all(unresolved.into_iter())),
+        };
+        // Nothing more can be said of one without a prefab.
+        p.graph(log, &m.character)?;
+        let reaches = every(unit.modes.iter().map(|m| reach(m.range_id.as_deref())));
+        let combat = reaches.and_then(|reaches| {
+            p.combat(
+                log,
+                &m.character,
+                true,
+                |mode| Some(reaches[mode].clone()),
+                |log, mode, _: &_| attack_scale(log, m, &unit.modes, mode, file),
+            )
+        });
+        let attacks = combat.as_ref().map_or(0, |combat| combat.abilities.len());
+        let reached = |id: &str| reach(Some(id));
+        let with = (&unit, &mut beside, &parts);
+        let talents = Talents::read(self, m, with, attacks, reached);
+        let modes = std::mem::take(&mut self.templates.modes);
+        let mut combat = combat?;
+        for (place, mode) in &modes {
+            executes(log, m, &combat, *mode, place, file)?;
+        }
+        let talents = talents?;
+        executes(log, m, &combat, talents.default_mode, "default", file)?;
+        combat.default_mode = talents.default_mode;
+        let first = combat.abilities.len();
+        combat.abilities.extend(talents.abilities);
+        combat.commons = (first..combat.abilities.len()).map(AbilityId).collect();
+        let mut panel = panel(a);
+        let skill = unit.skill.map(|SkillConfig { sp, cast }| {
+            let slot = Panel::SP_RECOVERY_PER_SEC;
+            panel.0[slot] = Panel::clamp(slot, sp.rate()).raw_value();
+            let beside = (talents.cast, beside);
+            let cast = casting(self, m, cast, beside, reach, &mut combat)?;
+            Ok(Skill::new(sp, cast, &panel))
+        });
+        let skill = skill.transpose()?;
+        resolved?;
+        let attached = talents.attached.into();
+        let abilities = combat.abilities.iter_mut();
+        abilities.for_each(|ability| ability.attack.attach(&attached));
+        let (buildable, occupies) = p.deployment(&m.character);
+        let operator = Operator {
+            member: m.clone(),
+            panel,
+            combat,
+            // BornState normalizes clip length by its own speed.
+            born: Fp::from(1),
+            skill,
+            talents: talents.active,
+            passives: talents.passives,
+            blocking: talents.blocking,
+            refund: p.refund(&m.character),
+            tags: row.tags,
+            occupies,
+            buildable,
+        };
+        Ok((operator, talents.grants))
+    }
+}
+
+/// One operator for each member of a squad, and every buff that they can give.
+type Squad = (Vec<Result<Operator>>, Grants);
+
+/// Reads the rows of the `members`, collects what they name, and makes each of them.
+fn squad(
+    log: &Log,
+    data: &GameData,
+    prefabs: &PrefabData,
+    members: &[Member],
+    file: &Path,
+) -> Result<Squad> {
+    let mut grants = Grants::default();
+    if members.is_empty() {
+        return Ok((Vec::new(), grants));
+    }
+    let rows = members.iter().enumerate().map(|(i, m)| {
+        let same = |other: &Member| other.card == m.card || other.character == m.character;
+        if m.card == 0 || i >= 12 || members[..i].iter().any(same) {
+            let rule = "require at most 12 distinct operators with unique nonzero cards";
+            return (m, Err(log.refuse(file, "squad", Data(rule))));
+        }
+        (m, data.members.member(log, m, file))
+    });
+    let rows: Vec<_> = rows.collect();
+    let known = rows
+        .iter()
+        .filter_map(|(m, row)| Some((m, row.as_ref().ok()?)));
+    let names = known.flat_map(|(m, row)| {
+        let skill = row.parameters.skill.as_ref();
+        let skill = skill.map(|_| [EMPTY, SWITCH_MODE, PUSH]);
+        let own = prefabs.templates(&m.character, &row.parameters, &row.prefabs);
+        own.chain(skill.into_iter().flatten())
+    });
+    let raw = collect::templates(log, data, names);
+    let ranges = log.json(&data.root.join("excel/range_table.json"));
+    let favor_file = data.root.join("excel/favor_table.json");
+    let favor = log.json(&favor_file);
+    let phase = |data: Field<'_>| data.object()?.get("battlePhase")?.int();
+    let battle_phases = favor.and_then(|favor| {
+        let mut favor = Field::root(log, &favor_file, &favor).object()?;
+        keyframes(&favor.get("favorFrames")?, phase)
+    });
+    let (raw, ranges) = (raw?, ranges?);
+    let mut loader = Loader {
+        log,
+        file,
+        prefabs,
+        templates: Templates::new(&raw, &ranges, &data.root),
+        ranges: &ranges,
+        battle_phases: battle_phases?,
+    };
+    let operators = rows.into_iter().map(|(m, row)| {
+        let (operator, given) = loader.operator(m, row?)?;
+        grants.add(log, m, given, file);
+        Ok(operator)
+    });
+    let operators = operators.collect();
+    Ok((operators, grants))
+}
+
+/// The command of `op`. Without its operator or the stage, only what does not need them is judged.
+fn request(
+    log: &Log,
+    op: &Operation,
+    operator: Result<&Operator>,
+    stage: Result<(&Stage, &Value)>,
+    file: &Path,
+) -> Result<Command> {
+    let reject = |field: &str, rule| log.refuse(file, format!("operation.{field}"), rule);
+    let tile = op.tile;
+    let inside = |stage: &Stage| stage.map.contains(tile) && op.direction <= 3;
+    let placed = stage.and_then(|(stage, map)| {
+        let rule = Data("require a map tile and direction 0..3");
+        let place = inside(stage).then_some((stage, map));
+        place.ok_or_else(|| reject("tile/direction", rule))
+    });
+    match op.op {
+        0 => {
+            let (stage, map) = placed?;
+            let cell = &map["map"][stage.map.height - 1 - tile.row as usize][tile.col as usize];
+            let tiles = &map["tiles"][cell.as_u64().unwrap() as usize];
+            let build = option(log, file, tiles, "buildableType").int();
+            let height = option(log, file, tiles, "heightType");
+            let ground = height.int().and_then(|value| match value {
+                0 => Ok(true),
+                1 => Ok(false),
+                _ => Err(height.reject(Levels("require ground (0) or highland (1)"))),
+            });
+            if build? & operator?.buildable == 0 {
+                let rule = Data("require a tile that the operator's buildableType allows");
+                return Err(reject("tile", rule));
+            }
+            Ok(Command::Spawn {
+                ground: ground?,
                 tile,
                 direction: op.direction,
-            }
+            })
         }
-        1 => Command::Withdraw,
-        2 if matches!(
-            &squad[index].skill,
-            Some(Skill { cast, .. }) if match cast {
-                Casting::Buff { automatic, .. } => !automatic,
-                Casting::Attack(_) => false,
-                Casting::Strike { .. } => true,
-            }
-        ) =>
-        {
-            Command::Skill
-        }
+        1 => placed.map(|_| Command::Withdraw),
         2 => {
-            return Err(unsupported(
-                file,
-                "operation.op",
-                "require a member with a manual skill for SKILL (2)",
-            ));
+            let manual = match &operator?.skill {
+                Some(Skill { cast, .. }) => match cast {
+                    Casting::Buff { automatic, .. } => !automatic,
+                    Casting::Attack(_) => false,
+                    Casting::Strike { .. } => true,
+                },
+                None => false,
+            };
+            if !manual {
+                let rule = Data("require a member with a manual skill for SKILL (2)");
+                return Err(reject("op", rule));
+            }
+            placed.map(|_| Command::Skill)
         }
-        _ => {
-            return Err(unsupported(
-                file,
-                "operation.op",
-                "require SPAWN (0), WITHDRAW (1) or SKILL (2)",
-            ));
-        }
-    };
-    Ok(Request {
-        stamp,
-        index,
-        command,
-    })
+        _ => Err(reject(
+            "op",
+            Data("require SPAWN (0), WITHDRAW (1) or SKILL (2)"),
+        )),
+    }
 }
 
-fn highland(data: &GameData, level_id: &str, operations: &[Request]) -> Result<f32> {
-    if !operations
-        .iter()
-        .any(|r| matches!(r.command, Command::Spawn { ground: false, .. }))
-    {
-        return Ok(0.);
-    }
+/// The height of the highland of a level, which only an operator there needs.
+fn highland(log: &Log, data: &GameData, level_id: &str) -> Result<f32> {
     let path = data.root.join("map_camera_views/summary.json");
+    let summary = log.json(&path)?;
     let highland = Field {
-        file: &path,
         path: format!("{level_id}._debug.highlandHeight"),
-        value: &json(&path)?[level_id]["_debug"]["highlandHeight"],
+        ..Field::root(log, &path, &summary[level_id]["_debug"]["highlandHeight"])
     };
     let height = highland.float()?;
-    highland.require(height >= 0., "require nonnegative highland height")?;
+    highland.check(height >= 0., Data("require nonnegative highland height"));
     Ok(height)
 }
 
+/// The enemies of a `stage`. Without operators none of them has anyone to fight.
+fn enemies(log: &Log, stage: &Stage, prefabs: &PrefabData, fight: bool) -> Result<Vec<EnemySpec>> {
+    every(stage.enemies.iter().map(|(key, (enemy, prefab))| {
+        let panel = panel(enemy.attributes);
+        let combat = fight.then(|| {
+            let admit = |log: &Log, _, mode: &Loaded| prefabs.check_end(log, key, mode, panel);
+            let radius = enemy.range_radius.filter(|&v| v > 0.);
+            prefabs.combat(log, key, false, |_| radius.map(Reach::Circle), admit)
+        });
+        let volume = enemy.block_volume.filter(|&v| v >= 0);
+        Ok(EnemySpec {
+            side: prefab.side,
+            panel,
+            volume: volume.unwrap_or(prefab.volume),
+            combat: combat.transpose()?,
+        })
+    }))
+}
+
 impl Run {
-    pub fn load(data: &GameData, id: &str, prefabs: &PrefabData, input: &Input) -> Result<Self> {
-        let (file, value, level_id) = data.read_level(id)?;
-        let stage = Stage::parse(data, id, prefabs, &file, &value)?;
-        let options = &value["options"];
-        let int = |name: &str| integer(&options[name], &file, name);
-        let initial = int("initialCost")?;
-        let cap = int("maxCost")?;
-        let limit = int("characterLimit")?;
-        let period = Fp::from_float(number(
-            &options["costIncreaseTime"],
-            &file,
-            "costIncreaseTime",
-        )?);
-        if cap < 0 {
-            return Err(unsupported(
-                &file,
-                "options.maxCost",
-                "require nonnegative cost cap",
-            ));
-        }
-        let mut squad: Vec<Operator> = Vec::new();
-        let mut grants = Grants::default();
-        if !input.squad.is_empty() {
-            let favor_file = data.root.join("excel/favor_table.json");
-            let favor = json(&favor_file)?;
-            let frames = Field::root(&favor_file, &favor)
-                .object()?
-                .get("favorFrames")?;
-            let battle_phases =
-                keyframes(&frames, |data| data.object()?.get("battlePhase")?.int())?;
-            let ranges = json(&data.root.join("excel/range_table.json"))?;
-            let mut templates = Templates::new(data, prefabs, &input.squad, &ranges);
-            for m in &input.squad {
-                if m.card == 0
-                    || squad.len() >= 12
-                    || squad
-                        .iter()
-                        .any(|o| o.member.card == m.card || o.member.character == m.character)
-                {
-                    return Err(unsupported(
-                        &file,
-                        "squad",
-                        "require at most 12 distinct operators with unique nonzero cards",
-                    ));
-                }
-                let (operator, given) = operator(
-                    m,
-                    &data.members,
-                    &battle_phases,
-                    &ranges,
-                    prefabs,
-                    &mut templates,
-                    &file,
-                )?;
-                grants.add(m, given, &file)?;
-                squad.push(operator);
+    pub fn load(
+        data: &GameData,
+        id: &str,
+        prefabs: &PrefabData,
+        input: &Input,
+    ) -> std::result::Result<Self, LoadError> {
+        Log::load(|log| Self::read(log, data, id, prefabs, input))
+    }
+
+    fn read(
+        log: &Log,
+        data: &GameData,
+        id: &str,
+        prefabs: &PrefabData,
+        input: &Input,
+    ) -> Result<Self> {
+        let (file, value, level_id) = data.read_level(log, id)?;
+        let stage = Stage::parse(log, data, id, prefabs, &file, &value);
+        let options = |name| option(log, &file, &value["options"], name);
+        let initial = options("initialCost").int();
+        let cap = options("maxCost");
+        let cap = cap.int().inspect(|&most| {
+            let rule = Data("require nonnegative cost cap");
+            if most < 0 {
+                log.refuse(&file, "options.maxCost", rule);
             }
-        }
-        let enemies = stage
-            .enemies
-            .iter()
-            .map(|(key, (enemy, prefab))| {
-                let panel = panel(enemy.attributes);
-                let combat = (!squad.is_empty())
-                    .then(|| {
-                        let admit = |_, mode: &_| prefabs.check_end(key, mode, panel);
-                        let radius = enemy.range_radius.filter(|&v| v > 0.);
-                        prefabs.combat(key, false, |_| radius.map(Reach::Circle), admit)
-                    })
-                    .transpose()?;
-                Ok(EnemySpec {
-                    side: prefab.side,
-                    panel,
-                    volume: enemy
-                        .block_volume
-                        .filter(|&v| v >= 0)
-                        .unwrap_or(prefab.volume),
-                    combat,
-                })
-            })
-            .collect::<Result<_>>()?;
-        let mut operations = Vec::new();
+        });
+        let limit = options("characterLimit").int();
+        let period = options("costIncreaseTime").float();
+        let squad = squad(log, data, prefabs, &input.squad, &file);
+        let level = stage.as_ref().map_err(|&e| e);
+        let enemies = level.and_then(|s| enemies(log, s, prefabs, !input.squad.is_empty()));
         let mut previous = Fp::from(0);
-        let map = &value["mapData"];
-        for op in &input.operations {
-            let req = request(op, &squad, &stage, map, &file, previous)?;
-            previous = req.stamp;
-            operations.push(req);
+        let operations = input.operations.iter().map(|op| {
+            let refuse = |field, rule| log.refuse(&file, field, Data(rule));
+            let index = input.squad.iter().position(|m| m.card == op.card);
+            let index = index.ok_or_else(|| refuse("operation.card", "require a squad card"));
+            let seconds = f32::from_bits(op.stamp);
+            let stamp = Fp::from_float(seconds);
+            if (0.0..2147483648.).contains(&seconds) && stamp > previous {
+                previous = stamp;
+            } else {
+                let rule = "require strictly increasing positive FP-representable f32 times";
+                refuse("operation.stamp", rule);
+            }
+            let operator = index.and_then(|index| {
+                let (operators, _) = squad.as_ref().map_err(|&e| e)?;
+                operators[index].as_ref().map_err(|&e| e)
+            });
+            let level = level.map(|stage| (stage, &value["mapData"]));
+            Ok(Request {
+                stamp,
+                command: request(log, op, operator, level, &file)?,
+                index: index?,
+            })
+        });
+        let operations: Vec<Result<Request>> = operations.collect();
+        let used = |m: &Member| input.operations.iter().any(|op| op.card == m.card);
+        if !input.squad.iter().all(used) {
+            let rule = "unreferenced member: require at least one operation per supplied card";
+            log.refuse(&file, "squad", Cards(rule));
         }
-        if squad
-            .iter()
-            .any(|o| !input.operations.iter().any(|r| r.card == o.member.card))
-        {
-            return Err(unsupported(
-                &file,
-                "squad",
-                "unreferenced member: require at least one operation per supplied card",
-            ));
-        }
-        let highland = highland(data, &level_id, &operations)?;
+        let high = |r: &Request| matches!(r.command, Command::Spawn { ground: false, .. });
+        let highland = match operations.iter().flatten().any(high) {
+            true => highland(log, data, &level_id)?,
+            false => 0.,
+        };
+        let (squad, grants) = squad?;
         Ok(Self {
             highland,
-            stage,
-            initial,
-            cap,
-            limit: limit.clamp(0, 99) as usize,
-            period,
-            enemies,
-            squad,
+            stage: stage?,
+            initial: initial?,
+            cap: cap?,
+            limit: limit?.clamp(0, 99) as usize,
+            period: Fp::from_float(period?),
+            enemies: enemies?,
+            squad: squad.into_iter().collect::<Result<_>>()?,
             grants,
-            operations,
+            operations: operations.into_iter().collect::<Result<_>>()?,
         })
     }
 

@@ -3,5 +3,7 @@
 pub mod engine;
 mod entity;
 mod math;
+mod parts;
+mod read;
 pub mod stage;
 pub mod trace;

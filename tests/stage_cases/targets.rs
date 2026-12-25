@@ -294,7 +294,7 @@ fn a_strike_that_no_battle_executes_is_refused_by_its_field() {
             ranged,
             own("attributes.abnormalFlags"),
             json!([6]),
-            "RangedAttack._activeBuffs[0].abnormalFlags",
+            "RangedAttack._activeBuffs[0].attributes.abnormalFlags",
         ),
     ] {
         let id = format!("skchr_shotst_{}", skill + 1);
@@ -356,11 +356,17 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
         ((file, format!("{start}/0"), path), other.clone())
     };
     let list = "template knockback[relative].eventToActions";
-    let templates = |pointer: &str| (TEMPLATES, pointer.to_owned(), list.to_owned());
     let event = |name: &str| (TEMPLATES, events.to_owned(), format!("{list}.{name}"));
     let constant = |pointer: &str, field: &str| (CONSTANTS, pointer.to_owned(), field.to_owned());
     for ((file, pointer, field), value) in [
-        (templates("/knockback[relative]"), json!(null)),
+        (
+            (
+                TEMPLATES,
+                "/knockback[relative]".into(),
+                "template knockback[relative]".into(),
+            ),
+            json!(null),
+        ),
         (event("ON_BUFF_START"), json!({ "ON_BUFF_START": null })),
         (event("ON_BUFF_FINISH"), json!({ "ON_BUFF_FINISH": [] })),
         (event("ON_TAKE_DAMAGE"), json!({ "ON_TAKE_DAMAGE": [] })),
@@ -466,7 +472,7 @@ fn the_buffs_of_a_cast_a_hit_and_a_common_ability_need_a_template_without_action
         let errors = acting_empty(&root, |data| load(data).map(|e| e.to_string()));
         std::fs::write(&file, original.to_string()).unwrap();
         for (error, field) in errors.iter().zip([
-            ".eventToActions.ON_TAKE_DAMAGE: require no action",
+            ".eventToActions.ON_TAKE_DAMAGE: nothing brings",
             ": require a template of this name",
         ]) {
             let expected = format!("{character}.{source} template empty{field}");
@@ -603,13 +609,13 @@ fn an_attack_with_a_selector_of_its_own_and_a_common_ability_are_refused_by_thei
             "",
             common("templateKey"),
             json!("other"),
-            "_commonAbilities[0].templateKey".into(),
+            "_commonAbilities[0].PassiveBuffAbility._buffs[0].templateKey".into(),
         ),
         (
             "",
             common("attributes.attributeModifiers"),
             json!([change]),
-            "_commonAbilities[0].attributes.attributeModifiers".into(),
+            "_commonAbilities[0].PassiveBuffAbility._buffs[0].attributes.attributeModifiers".into(),
         ),
     ] {
         let mut r = r.clone();

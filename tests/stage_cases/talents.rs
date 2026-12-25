@@ -700,7 +700,8 @@ fn a_talent_prefab_that_no_run_executes_is_refused_by_its_field() {
     let edit = |r: &mut Value| {
         *nested(component(r, PASSIVE), modifier) = json!([[99, 1, "00000000", 1, 0]]);
     };
-    refused(&edit, "PassiveBuffAbility._buffs[0].attributeType");
+    let kind = "attributes.attributeModifiers[0].attributeType";
+    refused(&edit, &format!("PassiveBuffAbility._buffs[0].{kind}"));
     let edit = |r: &mut Value| passive(r, &[("rang_t_1", "no_such_template")]);
     refused(&edit, "template no_such_template");
     // Another component on the object of the talent.
@@ -748,7 +749,7 @@ fn a_buff_template_that_no_run_executes_is_refused_by_its_field() {
             "eventToActions.ON_OUTPUT_DAMAGE[0].$type".into(),
         ),
         (nodes.into(), json!(null), events.into()),
-        (nodes.into(), json!([null]), format!("{events}[0].$type")),
+        (nodes.into(), json!([null]), format!("{events}[0]")),
         (
             nodes.into(),
             json!([evade, { "$type": "Other" }]),
@@ -779,21 +780,19 @@ fn a_buff_template_that_no_run_executes_is_refused_by_its_field() {
         *table.pointer_mut(&path).unwrap() = value;
         std::fs::write(&file, table.to_string()).unwrap();
         let error = refusal(&GameData::open(&root.0).unwrap(), &prefabs);
-        let expected =
-            format!("{RANG}.talents[0].candidates[0] template evade_physical.{field}: require");
+        let expected = format!("{RANG}.talents[0].candidates[0] template evade_physical.{field}: ");
         assert!(error.contains(&expected), "{expected}\n{error}");
     }
 }
 
 #[test]
-fn a_refused_class_names_all_that_its_place_admits() {
+fn a_class_in_another_place_is_refused_by_its_own() {
     let (root, _) = duel(NCBOW, 10, RANG, &[("prob", 1.)]);
     let (_export, prefabs) = with_passive(RANG, "rang_t_1", "evade_physical");
-    let other = json!({ "$type": "Torappu.Battle.Action.Nodes+Evade, Assembly-CSharp" });
+    let other = node("evade_physical", "ON_TAKE_DAMAGE", 0);
     let events = json!({ "ON_BEFORE_TRY_SET_HP_ZERO": [other] }).to_string();
     let error = refusal(&act(&root, "evade_physical", &events), &prefabs);
-    let rule = "ON_BEFORE_TRY_SET_HP_ZERO[0].$type: require ConsumeTrySetHpZeroModifier, \
-                TriggerAbility, CreateBuff, FinishDerivedBuff, IfElse, AlwaysNext or IfNot";
+    let rule = "ON_BEFORE_TRY_SET_HP_ZERO[0].$type: require ON_TAKE_DAMAGE";
     assert!(error.ends_with(rule), "{error}");
 }
 
@@ -834,7 +833,7 @@ fn the_other_exported_talent_is_refused_by_its_first_field() {
     let mut input = input(&[("char_226_hmau", 150, (2, 2), 1)]);
     (input.squad[0].phase, input.squad[0].level) = (1, 1);
     let error = Run::load(&MIRROR, ID, &PREFABS, &input).err().unwrap();
-    let field = "template hmau_t_1.eventToActions.ON_OUTPUT_MODIFIER: require";
+    let field = "template hmau_t_1.eventToActions.ON_OUTPUT_MODIFIER: nothing brings";
     let expected = format!("char_226_hmau.talents[0].candidates[0] {field}");
     let error = error.to_string();
     assert!(error.contains(&expected), "{expected}\n{error}");
@@ -971,8 +970,7 @@ fn a_node_that_no_run_executes_is_refused_by_its_field() {
         *nodes.pointer_mut(&pointer).unwrap() = value;
         std::fs::write(&file, table.to_string()).unwrap();
         let error = refusal(&GameData::open(&root.0).unwrap(), &prefabs);
-        let expected =
-            format!("template {template}.eventToActions.{event}[{node}].{path}: require");
+        let expected = format!("template {template}.eventToActions.{event}[{node}].{path}: ");
         assert!(error.contains(&expected), "{expected}\n{error}");
     }
 }
@@ -1124,7 +1122,7 @@ fn the_buff_of_a_counter_needs_a_template_without_actions() {
     let errors = acting_empty(&root, |data| load(data).map(|e| e.to_string()));
     let source = format!("{BUBBLE}.talents[0].candidates[0] template ");
     for (error, field) in errors.iter().zip([
-        "empty.eventToActions.ON_TAKE_DAMAGE: require no action",
+        "bubble_t_1 creates empty.eventToActions.ON_TAKE_DAMAGE: nothing brings",
         "bubble_t_1.eventToActions.ON_TAKE_DAMAGE[1]._buff.templateKey empty: \
          require a template of this name",
     ]) {

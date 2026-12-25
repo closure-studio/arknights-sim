@@ -1,6 +1,5 @@
-use super::{BuffEvent, Lists, Panel};
+use super::{BuffEvent, Lists, Panel, Passive};
 use crate::engine::Fp;
-use crate::stage::Passive;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 

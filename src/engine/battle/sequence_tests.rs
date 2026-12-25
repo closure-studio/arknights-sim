@@ -7,9 +7,10 @@ use super::*;
 use crate::engine::{Attribute, InstanceId, Operation as Op};
 use crate::entity::{
     AbilityData, AbilityGroup, AbilityId, Attack, BUFF, Base, BuffEvent, Character, Clip, Content,
-    DamageType, Grouping, Hit, Limit, Node, Order, Reach, Replacement, Rules, Selector, TargetSide,
+    DamageType, Grouping, Hit, Limit, Node, Order, Passive, Reach, Replacement, Rules, Selector,
+    TargetSide,
 };
-use crate::stage::{ActiveTalent, Among, Aura, Passive};
+use crate::stage::{ActiveTalent, Among, Aura};
 use crate::trace::Event;
 use std::collections::BTreeMap;
 use std::sync::Arc;

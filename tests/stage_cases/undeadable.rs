@@ -278,11 +278,7 @@ fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
     ] {
         let (_root, prefabs) = prefab_with(GHOST, class, &path, value);
         let class = class.rsplit('.').next().unwrap();
-        let path = match path.strip_prefix("_buffs.0.") {
-            Some(path) if path == modifiers => format!("_buffs[0].{path}"),
-            Some(path) => format!("_buffs[0].{}", path.rsplit('.').next().unwrap()),
-            None => path,
-        };
+        let path = path.replace(".0.", "[0].");
         refused(&data, &prefabs, &m, &format!("{prefab} {class}.{path}"));
     }
 
@@ -324,7 +320,7 @@ fn the_stun_needs_a_template_without_actions() {
     let errors = acting_empty(&root, |data| load(data).map(|e| e.to_string()));
     let source = format!("squad[1].{SPOT}.{GHOST} level 7 template empty");
     for (error, field) in errors.iter().zip([
-        ".eventToActions.ON_TAKE_DAMAGE: require no action",
+        ".eventToActions.ON_TAKE_DAMAGE: nothing brings",
         ": require a template of this name",
     ]) {
         assert!(error.contains(&format!("{source}{field}")), "{error}");

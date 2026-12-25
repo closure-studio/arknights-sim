@@ -3,9 +3,8 @@ use super::buff_tests::stunning;
 use super::side_tests::{advance_until, events, find, start};
 use super::*;
 use crate::engine::{Buff, EnemyState, InstanceId, Panel};
-use crate::entity::{BuffEvent, Node};
+use crate::entity::{BuffEvent, Node, Passive};
 use crate::math::{Vec2, nds, round4};
-use crate::stage::Passive;
 
 const HOUND: &str = "enemy_1000_gopro_2";
 const LEVEL_1: f32 = push::FORCES[4];

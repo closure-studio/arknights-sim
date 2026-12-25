@@ -1,9 +1,9 @@
 use crate::common::{
-    CHARS, CUT, DB, ID, MIRROR, MODULE_LEVELS, MODULES, PREFABS, Root, SKILLS, SLIME,
+    CHARS, CUT, DB, ID, MIRROR, MODULE_LEVELS, MODULES, PREFABS, Root, SKILLS, SLIME, only,
 };
 use crate::unit_modes::{edited, field, record};
 use arknights_sim::stage::{
-    Assembly, BlackboardValue as V, EnemyLayer, GameData, GridPosition, Input, LoadError, Member,
+    Assembly, BlackboardValue as V, EnemyLayer, Failure, GameData, GridPosition, Input, Member,
     MemberParameters, Operation, Parameter, Parameters, PrefabData, Run, SkillType, SlotParameters,
     Source, UnitRef,
 };
@@ -753,8 +753,8 @@ fn an_enemy_uses_the_prefab_its_entry_names() {
         key: "enemy_missing",
         level: 0,
     };
-    let error = MIRROR.assemble(&PREFABS, missing).unwrap_err();
-    assert!(matches!(error, LoadError::Unsupported { .. }));
+    let failure = only(MIRROR.assemble(&PREFABS, missing));
+    assert!(matches!(failure, Failure::Refused { .. }));
 }
 
 #[test]

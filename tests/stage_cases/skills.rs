@@ -309,11 +309,7 @@ fn a_prefab_that_no_battle_executes_is_refused_by_its_field() {
     ] {
         let (_root, prefabs) = skill_with(class, &path, value);
         let class = class.rsplit('.').next().unwrap();
-        // Below the buff the path names the field alone.
-        let path = match path.strip_prefix("_buffs.0.") {
-            Some(path) => format!("_buffs[0].{}", path.rsplit('.').next().unwrap()),
-            None => path,
-        };
+        let path = path.replace(".0.", "[0].");
         let field = format!("{HEAL} level 1 prefab {HEAL} {class}.{path}");
         refused(&MIRROR, &prefabs, &m, &field);
     }
@@ -689,11 +685,7 @@ fn a_template_that_switches_modes_otherwise_is_refused_by_its_field() {
             "ON_BUFF_START[0].$type",
         ),
         ("ON_BUFF_START", json!(null), "ON_BUFF_START"),
-        (
-            "ON_BUFF_START",
-            json!([node, null]),
-            "ON_BUFF_START[1].$type",
-        ),
+        ("ON_BUFF_START", json!([node, null]), "ON_BUFF_START[1]"),
         // That of the start does not restore the default mode.
         (
             "ON_BUFF_FINISH",
@@ -739,15 +731,14 @@ fn a_template_that_switches_modes_otherwise_is_refused_by_its_field() {
         let mut table = original.clone();
         *table.pointer_mut(&format!("{events}/{path}")).unwrap() = value;
         let error = error(&table).unwrap_or_else(|| panic!("{path} is accepted"));
-        let expected =
-            format!("{HEAL} level 1 template switch_mode.eventToActions.{field}: require");
+        let expected = format!("{HEAL} level 1 template switch_mode.eventToActions.{field}: ");
         assert!(error.contains(&expected), "{expected}\n{error}");
     }
     let mut table = original.clone();
     table["switch_mode"]["eventToActions"]["ON_TAKE_DAMAGE"] = json!([node]);
     let found = error(&table).unwrap();
     assert!(
-        found.contains("switch_mode.eventToActions.ON_TAKE_DAMAGE: require"),
+        found.contains("switch_mode.eventToActions.ON_TAKE_DAMAGE: nothing brings"),
         "{found}"
     );
     table.as_object_mut().unwrap().remove("switch_mode");
@@ -835,7 +826,7 @@ fn a_skill_whose_mode_no_run_executes_is_refused() {
     );
     let error = load(&MIRROR, &prefabs, &m).err().unwrap();
     assert!(
-        error.contains("squad[1].skill mode 2: no such mode: require"),
+        error.contains("squad[1].skill mode 2: require a mode of the operator"),
         "{error}"
     );
     // The attack of Bubble's second mode has no animation of its own.

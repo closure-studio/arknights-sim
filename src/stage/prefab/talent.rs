@@ -1,13 +1,15 @@
-use super::combat::{Problem, awakes};
-use super::common::{PARALLEL, parallel};
+use super::combat::awakes;
+use super::common::{PARALLEL, parallel, short};
 use super::modes::lone_talent;
 use super::search::range;
 use super::skill::{
-    ACTIVE, Broken, BuffData, COMBO_IMMUNE, EFFECTS, IMMUNE, Known, PRIORITY, at, gives, no_prefix,
+    ACTIVE, BuffData, COMBO_IMMUNE, EFFECTS, IMMUNE, Known, PRIORITY, gives, no_prefix,
 };
 use super::*;
+use crate::engine::{Blackboard, BlackboardValue};
 use crate::entity::{Attribute, Flag};
-use crate::stage::blackboard::{Blackboard, BlackboardValue};
+use crate::parts::buff::DURATION;
+use crate::read::Rule::{Attributes, Buffs, Nodes, Skills, Targets};
 
 const TALENT: &str = "Torappu.Battle.Talent";
 pub(super) const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
@@ -165,25 +167,26 @@ pub(in crate::stage) enum ModulePart {
 }
 
 impl ModulePart {
-    /// Its inner error names the first thing that no run executes.
-    pub(super) fn read(h: &Hierarchy<'_>) -> Result<std::result::Result<Self, Broken>> {
+    /// Its inner error has everything that no run executes.
+    pub(super) fn read(h: &Hierarchy<'_>) -> Result<Judged<Self>> {
         if let Some((talent, default)) = lone_talent(h)? {
-            // The modes are those of the operator.
-            if default >= 0 {
-                let rule = "require -1 on a module part";
-                return Ok(Err(("Talent._defaultModeIndex".into(), rule)));
-            }
-            let prefab = TalentPrefab::read(h, &talent);
+            let prefab = Faults::read(|f| {
+                // The modes are those of the operator.
+                let rule = Skills("require -1 on a module part");
+                f.check(default < 0, "Talent._defaultModeIndex", rule);
+                TalentPrefab::read(f, h, &talent)
+            });
             return Ok(prefab.map(|prefab| Self::Talent(Box::new(talent), prefab)));
         }
         let shown = |c: &&Component<'_>| ["Transform", EFFECTS].contains(&c.name);
         // GetComponent on the root (29FDDA0).
         let mut root = h.components.values().filter(|c| c.owner == 0);
         let ability = root.find(|c| !shown(c));
-        let ability = ability.ok_or_else(|| (PASSIVE.into(), "require one"));
-        Ok(ability
-            .and_then(|ability| TraitPrefab::read(h, ability))
-            .map(Self::Trait))
+        let own = Faults::read(|f| {
+            let missing = || f.reject(PASSIVE, Skills("require one"));
+            TraitPrefab::read(f, h, ability.ok_or_else(missing)?)
+        });
+        Ok(own.map(Self::Trait))
     }
 
     pub fn buffs(&self) -> Box<dyn Iterator<Item = &PassivePrefab> + '_> {
@@ -212,88 +215,95 @@ impl TraitPrefab {
     /// `ability` is a PassiveBuffAbility, or an AbilityParallelGroup of one and a
     /// ToggleablePassiveBuffAbility.
     pub(super) fn read(
+        f: &Faults<'_>,
         h: &Hierarchy<'_>,
         ability: &Component<'_>,
-    ) -> std::result::Result<Self, Broken> {
+    ) -> Checked<Self> {
         let (passive, toggle) = if ability.name == PARALLEL {
             let rule = "require a PassiveBuffAbility and then a ToggleablePassiveBuffAbility";
-            let [passive, toggle] = parallel(h, ability, false, [PASSIVE, TOGGLE], rule)?;
+            let [passive, toggle] = parallel(f, h, ability, false, [PASSIVE, TOGGLE], rule)?;
             (passive, Some(toggle))
         } else if ability.name == PASSIVE {
             (ability, None)
         } else {
-            return Err((
-                ability.name.into(),
-                "require one PassiveBuffAbility as a trait",
-            ));
+            let rule = Skills("require one PassiveBuffAbility as a trait");
+            return Err(f.reject(ability.name, rule));
         };
         let mut own = vec![ability.id, passive.id];
         own.extend(toggle.map(|toggle| toggle.id));
-        let checker = toggle.map(|toggle| checker(h, toggle)).transpose()?;
-        own.extend(checker);
-        let mut below = h.components.values();
-        let other = below.find(|c| {
-            !own.contains(&c.id)
-                && !["Transform", EFFECTS].contains(&c.name)
-                && h.chain(c.owner).any(|node| node == ability.owner)
-        });
-        if let Some(other) = other {
-            let rule = "require one PassiveBuffAbility with its effects as a trait";
-            return Err((other.name.into(), rule));
+        let checker = toggle.map(|toggle| checker(f, h, toggle));
+        let missing = matches!(checker, Some(Err(_)));
+        own.extend(checker.and_then(Checked::ok));
+        let rule = Skills("require one PassiveBuffAbility with its effects as a trait");
+        for other in below(h, ability.owner) {
+            let known = own.contains(&other.id) || missing && other.name == CHECKER;
+            f.check(known, other.name, rule);
         }
         let read = |ability: &Component<'_>| {
-            let name = ability.name.rsplit('.').next().expect("a class has a name");
-            let checked = awakes(h, ability.owner).and_then(|()| basic(ability));
-            let checked = checked.and_then(|()| no_prefix(&ability.data));
-            checked.map_err(at(&format!("{name}.")))?;
-            buffs(ability, "_buffs", |d| PassivePrefab::passive(d, None))
+            let own = &f.below(&format!("{}.", short(ability.name)));
+            awakes(own, h, ability.owner);
+            basic(own, ability);
+            no_prefix(own, &ability.data);
+            buffs(f, ability, "_buffs", |f, d| {
+                PassivePrefab::passive(f, d, None)
+            })
         };
+        let (passives, blocking) = (read(passive), toggle.map(read).transpose());
         Ok(Self {
-            passives: read(passive)?,
-            blocking: toggle.map(read).transpose()?.unwrap_or_default(),
+            passives: passives?,
+            blocking: blocking?.unwrap_or_default(),
         })
     }
 }
 
 /// The BlockedToggleChecker of the ToggleablePassiveBuffAbility `toggle`, by its path ID.
-fn checker(h: &Hierarchy<'_>, toggle: &Component<'_>) -> std::result::Result<i64, Broken> {
-    let path = at("ToggleablePassiveBuffAbility.");
+fn checker(f: &Faults<'_>, h: &Hierarchy<'_>, toggle: &Component<'_>) -> Checked<i64> {
+    let own = &f.below("ToggleablePassiveBuffAbility.");
     let d = &toggle.data;
-    let checked = d.flags(&[("_setToggleFalseOnDetached", 0), ("_isInverseToggle", 0)]);
+    let flags = &[("_setToggleFalseOnDetached", 0), ("_isInverseToggle", 0)];
+    d.flags(own, Skills, flags);
     let unset = ["_unmanagedBuffsWhenToggleOn", "_buffsWhenToggleOff"];
-    checked.and_then(|()| d.unset(&unset)).map_err(&path)?;
+    d.unset(own, Skills, &unset);
     let checker = d.get("_checker").and_then(|slot| slot.target(&h.ids));
     let checker = checker.ok().flatten();
     let checker = checker.and_then(|index| h.components.get(&index));
     let checker = checker.filter(|c| c.name == CHECKER && c.owner == toggle.owner);
-    let rule = "require a BlockedToggleChecker beside it";
-    let checker = checker.ok_or_else(|| path(("_checker", rule)))?;
+    let rule = Skills("require a BlockedToggleChecker beside it");
+    let checker = checker.ok_or_else(|| own.reject("_checker", rule))?;
     // `_useBlockAsMin` only names the bound that an entry `cnt` of the board replaces (309C5C4).
-    let d = &checker.data;
-    let checked = d.flags(&[("m_Enabled", 1), ("_blockMinCnt", 1), ("_blockMaxCnt", -1)]);
-    let checked = checked.and_then(|()| d.unset(&["_buffsToBlockee"]));
-    checked.map_err(at("BlockedToggleChecker."))?;
+    let f = &f.below("BlockedToggleChecker.");
+    let flags = &[("m_Enabled", 1), ("_blockMinCnt", 1), ("_blockMaxCnt", -1)];
+    checker.data.flags(f, Skills, flags);
+    checker.data.unset(f, Skills, &["_buffsToBlockee"]);
     Ok(checker.id)
 }
 
+/// The components on `node` and below it that a battle acts on.
+fn below<'h, 'a>(h: &'h Hierarchy<'a>, node: usize) -> impl Iterator<Item = &'h Component<'a>> {
+    let acts = |c: &&Component<'_>| !["Transform", EFFECTS].contains(&c.name);
+    let all = h.components.values().filter(acts);
+    all.filter(move |c| h.chain(c.owner).any(|n| n == node))
+}
+
 /// What every ability of a talent or a trait must have.
-pub(super) fn basic(ability: &Component<'_>) -> std::result::Result<(), Problem> {
-    ability.data.flags(ABILITY)?;
-    ability.data.unset(&["_selector", "_overrideSignalId"])
+pub(super) fn basic(f: &Faults<'_>, ability: &Component<'_>) {
+    ability.data.flags(f, Abilities, ABILITY);
+    let unset = &["_selector", "_overrideSignalId"];
+    ability.data.unset(f, Abilities, unset);
 }
 
 /// What `read` makes of each buff in a list of `ability`.
 pub(super) fn buffs(
+    f: &Faults<'_>,
     ability: &Component<'_>,
     field: &'static str,
-    read: impl Fn(&Slot<'_, '_>) -> std::result::Result<PassivePrefab, Problem>,
-) -> std::result::Result<Vec<PassivePrefab>, Broken> {
-    let name = ability.name.rsplit('.').next().expect("a class has a name");
-    let list = || at(&format!("{name}."))((field, "require a list"));
+    read: impl Fn(&Faults<'_>, &Slot<'_, '_>) -> Checked<PassivePrefab>,
+) -> Checked<Vec<PassivePrefab>> {
+    let f = &f.below(&format!("{}.", short(ability.name)));
+    let list = || f.reject(field, Data("require a list"));
     let buffs = ability.data.get(field).map_err(|_| list())?;
     let buffs = buffs.elements().map_err(|_| list())?.enumerate();
-    let buffs = buffs.map(|(i, d)| read(&d).map_err(at(&format!("{name}.{field}[{i}]."))));
-    buffs.collect()
+    every(buffs.map(|(i, d)| read(&f.below(&format!("{field}[{i}].")), &d)))
 }
 
 impl TalentPrefab {
@@ -305,19 +315,19 @@ impl TalentPrefab {
         buffs.chain(aura).chain(active)
     }
 
-    /// An error names the first thing that no run executes.
-    pub(super) fn read(h: &Hierarchy<'_>, talent: &Talent) -> std::result::Result<Self, Broken> {
+    pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>, talent: &Talent) -> Checked<Self> {
         if talent.class != TALENT {
-            return Err((talent.class.clone(), "require Talent"));
+            return Err(f.reject(&talent.class, Skills("require Talent")));
         }
         let ability = talent.ability.as_ref();
-        let ability = ability.ok_or_else(|| (TALENT.into(), "require an ability beside it"))?;
+        let missing = || f.reject(TALENT, Skills("require an ability beside it"));
+        let ability = ability.ok_or_else(missing)?;
         if ![PASSIVE, ATTACHMENT, AURA, GLOBAL_AURA, ACTIVE].contains(&&*ability.class) {
             let rule = "require PassiveBuffAbility, PassiveAttachmentAbility, AuraAbility, \
                         GlobalAuraAbility or ActiveBuffAbility";
-            return Err((ability.class.clone(), rule));
+            return Err(f.reject(&ability.class, Abilities(rule)));
         }
-        let path = at("Talent.");
+        let own = &f.below("Talent.");
         let mode = talent.mode;
         let rule = match (&*ability.class, mode) {
             (ATTACHMENT, Some(_)) => Some("require an attachment outside the objects of the modes"),
@@ -331,7 +341,7 @@ impl TalentPrefab {
             _ => None,
         };
         if let Some(rule) = rule {
-            return Err(path(("mode", rule)));
+            own.reject("mode", Skills(rule));
         }
         let component = |id: i64| &h.components[&h.ids[&id]];
         let (talent, ability) = (component(talent.path_id), component(ability.path_id));
@@ -346,23 +356,18 @@ impl TalentPrefab {
             AURA => &["Rigidbody2D", "Torappu.Battle.AutoLoadBoxRange"],
             _ => &[],
         };
-        let mut below = h.components.values();
-        let other = below.find(|c| {
-            ![talent.id, ability.id].contains(&c.id)
-                && !["Transform", EFFECTS].contains(&c.name)
-                && !parts.contains(&c.name)
-                && !validator(c)
-                && h.chain(c.owner).any(|node| node == talent.owner)
-        });
-        if let Some(other) = other {
-            let rule = "require only its ability with its parts and effects beside the talent";
-            return Err((other.name.into(), rule));
+        let rule = "require only its ability with its parts and effects beside the talent";
+        for other in below(h, talent.owner) {
+            let known = [talent.id, ability.id].contains(&other.id)
+                || parts.contains(&other.name)
+                || validator(&other);
+            f.check(known, other.name, Skills(rule));
         }
-        awakes(h, talent.owner).map_err(&path)?;
-        talent.data.flags(FLAGS).map_err(&path)?;
+        awakes(own, h, talent.owner);
+        talent.data.flags(own, Skills, FLAGS);
         if ability.name == ACTIVE {
             let mut known = Vec::new();
-            ActivePrefab::read(h, ability, Some(talent.id), &mut known)?;
+            ActivePrefab::read(f, h, ability, Some(talent.id), &mut known)?;
             return Ok(Self {
                 passives: Vec::new(),
                 attached: Vec::new(),
@@ -371,198 +376,206 @@ impl TalentPrefab {
             });
         }
 
-        let name = ability.name.rsplit('.').next().expect("a class has a name");
-        let prefix = format!("{name}.");
-        let path = at(&prefix);
+        let own = &f.below(&format!("{}.", short(ability.name)));
         let d = &ability.data;
-        basic(ability).map_err(&path)?;
+        basic(own, ability);
         // The validator, if every ally passes that these options let pass, besides those of ALLIES.
-        let allies = |options, unset| {
+        let allies = |options, unset: &[&'static str]| {
             let validator = h.components.values().find(validator);
-            let rule = "require the validator of its class in this prefab";
-            let missing = || path(("_targetValidator", rule));
+            let rule = Data("require the validator of its class in this prefab");
+            let missing = || own.reject("_targetValidator", rule);
             let validator = &validator.ok_or_else(missing)?.data;
             let data = validator.get("_targetOptions").map_err(|_| missing())?;
-            let checked = data.flags(ALLIES).and_then(|()| data.flags(options));
-            let checked = checked.and_then(|()| data.unset(unset));
-            checked.map_err(at("TargetValidator._targetOptions."))?;
+            let f = &f.below("TargetValidator._targetOptions.");
+            data.flags(f, Targets, ALLIES);
+            data.flags(f, Targets, options);
+            data.unset(f, Targets, unset);
             Ok(validator)
         };
-        let passive = |d: &Slot<'_, '_>| PassivePrefab::passive(d, mode);
-        let (mut attached, mut aura) = (Vec::new(), None);
-        let mut own = "_buffs";
+        let reaching = || buffs(f, ability, "_buffs", PassivePrefab::reaching);
+        let (mut attached, mut aura) = (Ok(Vec::new()), Ok(None));
+        let mut field = "_buffs";
         match ability.name {
             ATTACHMENT => {
-                d.flags(&[("_targetFamilyMask", 15)]).map_err(&path)?;
-                d.unset(&["_probKey"]).map_err(&path)?;
-                allies(HEALED, &[])?;
-                attached = buffs(ability, "_additiveActiveBuffs", PassivePrefab::attached)?;
+                d.flags(own, Skills, &[("_targetFamilyMask", 15)]);
+                d.unset(own, Skills, &["_probKey"]);
+                let valid = allies(HEALED, &[]);
+                attached = buffs(f, ability, "_additiveActiveBuffs", PassivePrefab::attached);
+                valid?;
             }
             AURA => {
-                d.flags(AURA_ABILITY).map_err(&path)?;
-                allies(OPERATORS, &["excludedBuffKeys"])?;
-                range(h, ability.owner, true).map_err(&path)?;
-                aura = Some(AuraPrefab {
-                    tags: None,
-                    buffs: buffs(ability, "_buffs", PassivePrefab::reaching)?,
+                d.flags(own, Skills, AURA_ABILITY);
+                let valid = allies(OPERATORS, &["excludedBuffKeys"]);
+                range(own, h, ability.owner, true);
+                aura = reaching().and_then(|buffs| {
+                    valid?;
+                    Ok(Some(AuraPrefab { tags: None, buffs }))
                 });
-                own = "_passiveBuffs";
+                field = "_passiveBuffs";
             }
             GLOBAL_AURA => {
-                d.flags(GLOBAL_AURA_ABILITY).map_err(&path)?;
-                let validator = allies(OPERATORS, &["excludedBuffKeys"])?;
-                let tags = strings(validator, "_tags");
-                aura = Some(AuraPrefab {
-                    tags: Some(tags.map_err(at("FilterGroupTagTargetValidator."))?),
-                    buffs: buffs(ability, "_buffs", PassivePrefab::reaching)?,
+                d.flags(own, Skills, GLOBAL_AURA_ABILITY);
+                let validator = allies(OPERATORS, &["excludedBuffKeys"]);
+                let f = &f.below("FilterGroupTagTargetValidator.");
+                let tags = validator.and_then(|validator| strings(f, validator, "_tags"));
+                aura = reaching().and_then(|buffs| {
+                    let tags = Some(tags?);
+                    Ok(Some(AuraPrefab { tags, buffs }))
                 });
-                own = "_passiveBuffs";
+                field = "_passiveBuffs";
             }
             _ => {}
         }
+        let passives = buffs(f, ability, field, |f, d| PassivePrefab::passive(f, d, mode));
         Ok(Self {
-            passives: buffs(ability, own, passive)?,
-            attached,
-            aura,
+            passives: passives?,
+            attached: attached?,
+            aura: aura?,
             active: None,
         })
     }
 }
 
-fn strings(d: &Slot<'_, '_>, field: &'static str) -> std::result::Result<Vec<String>, Problem> {
+fn strings(f: &Faults<'_>, d: &Slot<'_, '_>, field: &'static str) -> Checked<Vec<String>> {
     let list = d.value(field).and_then(Value::as_array);
     let strings = list.and_then(|list| list.iter().map(|s| Some(s.as_str()?.into())).collect());
-    strings.ok_or((field, "require a list of strings"))
+    strings.ok_or_else(|| f.reject(field, Data("require a list of strings")))
 }
+
+const MODIFIERS: &str = "attributes.attributeModifiers";
 
 impl PassivePrefab {
     /// Of a talent below `mode`: those come and go within a switch, where only the attack may follow,
     /// and can have a lifetime of their own.
-    pub(super) fn passive(
-        d: &Slot<'_, '_>,
-        mode: Option<usize>,
-    ) -> std::result::Result<Self, Problem> {
-        let limited = mode.is_some() && d.flags(&[("lifeTimeType", 1)]).is_ok();
+    pub(super) fn passive(f: &Faults<'_>, d: &Slot<'_, '_>, mode: Option<usize>) -> Checked<Self> {
+        let limited = mode.is_some() && d.is("lifeTimeType", 1);
         let lifetime = if limited {
             Lifetime::Limited
         } else {
             Lifetime::Endless
         };
-        let this = Self::read(d, lifetime, OWN)?;
+        let this = Self::read(f, d, lifetime, OWN)?;
         let mut changes = this.buff.modifiers.iter();
-        if mode.is_some() && changes.any(|change| change.attribute != Attribute::Atk) {
-            let rule = "require only ATK on a talent below the object of a mode";
-            return Err(("attributes.attributeModifiers", rule));
-        }
+        let attack = changes.all(|change| change.attribute == Attribute::Atk);
+        let rule = "require only ATK on a talent below the object of a mode";
+        f.check(mode.is_none() || attack, MODIFIERS, Attributes(rule));
         Ok(this)
     }
 
     /// Without modifiers, so that none changes the HP or the attack of others in the middle of a tick.
-    fn reaching(d: &Slot<'_, '_>) -> std::result::Result<Self, Problem> {
-        let this = Self::read(d, Lifetime::Endless, STOPPED)?;
-        if !this.buff.modifiers.is_empty() {
-            let rule = "require none on an aura";
-            return Err(("attributes.attributeModifiers", rule));
-        }
+    fn reaching(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Self> {
+        let this = Self::read(f, d, Lifetime::Endless, STOPPED)?;
+        let rule = Attributes("require none on an aura");
+        f.check(this.buff.modifiers.is_empty(), MODIFIERS, rule);
         Ok(this)
     }
 
     /// Without modifiers, so that none changes the HP of a target whose heal is still to come.
-    fn attached(d: &Slot<'_, '_>) -> std::result::Result<Self, Problem> {
-        let this = Self::read(d, Lifetime::Limited, &[])?;
-        d.flags(&[("disableOverride", 0)])?;
-        if !this.buff.modifiers.is_empty() {
-            return Err(("attributes.attributeModifiers", "require none"));
-        }
+    fn attached(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Self> {
+        let this = Self::read(f, d, Lifetime::Limited, &[]);
+        d.flags(f, Buffs, &[("disableOverride", 0)]);
+        let this = this?;
+        let rule = Attributes("require none");
+        f.check(this.buff.modifiers.is_empty(), MODIFIERS, rule);
         Ok(this)
     }
 
     /// Of an ability of `_commonAbilities` that is cast. One without a lifetime never acts, so nothing
     /// that it changes would count.
-    pub(super) fn given(d: &Slot<'_, '_>) -> std::result::Result<Self, Problem> {
-        let instant = d.flags(&[("lifeTimeType", 0)]).is_ok();
+    pub(super) fn given(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Self> {
+        let instant = d.is("lifeTimeType", 0);
         let lifetime = if instant {
             Lifetime::Instant
         } else {
             Lifetime::Endless
         };
-        let this = Self::read(d, lifetime, OWN)?;
+        let this = Self::read(f, d, lifetime, OWN)?;
         let BuffData {
             modifiers, flags, ..
         } = &this.buff;
-        if instant && !(modifiers.is_empty() && flags.is_empty()) {
-            let rule = "require neither flags nor modifiers on a buff without a lifetime";
-            return Err(("attributes", rule));
-        }
+        let none = modifiers.is_empty() && flags.is_empty();
+        let rule = "require neither flags nor modifiers on a buff without a lifetime";
+        f.check(!instant || none, "attributes", Attributes(rule));
         Ok(this)
     }
 
     fn read(
+        f: &Faults<'_>,
         d: &Slot<'_, '_>,
         lifetime: Lifetime,
         known: &[Known],
-    ) -> std::result::Result<Self, Problem> {
+    ) -> Checked<Self> {
         let flags = [
             ("lifeTimeType", lifetime as i32),
             ("overrideOnEventPriority", 0),
         ];
-        let buff = BuffData::read(d, &flags, known)?;
-        let board = own_board(d)?;
+        let buff = BuffData::read(f, d, &flags, known);
+        let board = own_board(f, d);
         // Without a key it is `duration` (2743928).
         let duration = d.value("durationKey").and_then(Value::as_str);
-        if !matches!(duration, Some("" | "duration")) {
-            return Err(("durationKey", "require none or duration"));
-        }
-        let flag = |field| d.flag(field).map_err(|_| (field, "require a flag"));
-        let grouped = flag("disableOverride")? == 0;
-        let addressed = flag("stripBlackboardParamsWithBuffKey")? != 0;
-        if addressed && !board.entries().is_empty() {
-            let rule = "require none with stripBlackboardParamsWithBuffKey";
-            return Err(("blackboard", rule));
+        let known = matches!(duration, Some("" | DURATION));
+        f.check(known, "durationKey", Buffs("require none or duration"));
+        let flag = |name| {
+            let flag = d.flag(name).map(|flag| flag != 0);
+            flag.map_err(|_| f.reject(name, Data("require a flag")))
+        };
+        let alone = flag("disableOverride");
+        let addressed = flag("stripBlackboardParamsWithBuffKey");
+        if let (Ok(true), Ok(board)) = (addressed, &board) {
+            let rule = Nodes("require none with stripBlackboardParamsWithBuffKey");
+            f.check(board.entries().is_empty(), "blackboard", rule);
         }
         let named = d.value("overrideKey").and_then(Value::as_str);
-        let named = named.ok_or(("overrideKey", "require a string"))?;
-        let named = (!named.is_empty()).then(|| named.to_owned());
-        if named.is_some() {
+        let named = named.ok_or_else(|| f.reject("overrideKey", Data("require a string")));
+        let named = named.map(|named| (!named.is_empty()).then(|| named.to_owned()));
+        if let Ok(Some(_)) = named {
             // Its card would come behind that (273FD14, 273FD8C).
-            d.flags(&[("independentCharacterSource", 0), ("disableOverride", 0)])?;
+            let flags = &[("independentCharacterSource", 0), ("disableOverride", 0)];
+            d.flags(f, Buffs, flags);
         }
         let priority = d.value("priority").and_then(Value::as_i64);
         let priority = priority.and_then(|n| i32::try_from(n).ok());
         let priority = priority.filter(|&n| n >= -1);
-        let priority = priority.ok_or(("priority", "require -1 or a nonnegative integer"))?;
+        let rule = Data("require -1 or a nonnegative integer");
+        let priority = priority.ok_or_else(|| f.reject("priority", rule));
+        let sum = strings(f, d, PRIORITY);
         let template = d.value("templateKey").and_then(Value::as_str);
-        let template = template.ok_or(("templateKey", "require a string"))?;
+        let rule = Data("require a string");
+        let template = template.ok_or_else(|| f.reject("templateKey", rule))?;
         Ok(Self {
-            buff,
+            buff: buff?,
             template: template.into(),
             lifetime,
-            addressed,
-            grouped,
-            named,
-            fixed: (priority >= 0).then_some(priority),
-            priority: strings(d, PRIORITY)?,
-            board,
+            addressed: addressed?,
+            grouped: !alone?,
+            named: named?,
+            fixed: priority.map(|n| (n >= 0).then_some(n))?,
+            priority: sum?,
+            board: board?,
         })
     }
 }
 
 /// The `blackboard` of a buff. An entry with a `valueStr` is that string.
-fn own_board(d: &Slot<'_, '_>) -> std::result::Result<Blackboard, Problem> {
-    let broken = ("blackboard", "require a list of numbers and strings");
+fn own_board(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Blackboard> {
+    let rule = Data("require a list of numbers and strings");
+    let broken = || f.reject("blackboard", rule);
     let mut board = Blackboard::default();
-    let entries = d.get("blackboard").map_err(|_| broken)?;
-    for entry in entries.elements().map_err(|_| broken)? {
-        let text = |name| entry.value(name).and_then(Value::as_str).ok_or(broken);
-        let number = f32::from_bits(entry.bits("value").map_err(|_| broken)?);
+    let entries = d.get("blackboard").map_err(|_| broken())?;
+    for entry in entries.elements().map_err(|_| broken())? {
+        let text = |name| {
+            let text = entry.value(name).and_then(Value::as_str);
+            text.ok_or_else(broken)
+        };
+        let number = f32::from_bits(entry.bits("value").map_err(|_| broken())?);
         let (key, string) = (text("key")?, text("valueStr")?);
         let value = match string {
             "" if number.is_finite() => BlackboardValue::Number(number),
             string if number == 0. => BlackboardValue::String(string.into()),
-            _ => return Err(broken),
+            _ => return Err(broken()),
         };
         if key.is_empty() || !key.is_ascii() || board.get(key).is_some() {
-            return Err(("blackboard", "require distinct ASCII keys"));
+            return Err(f.reject("blackboard", Data("require distinct ASCII keys")));
         }
         board.put(key.into(), value);
     }
