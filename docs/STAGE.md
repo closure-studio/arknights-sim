@@ -51,7 +51,7 @@ awk '
 
 **严格加载。** 在上述运行条件下，加载成功就运行到胜或负。不等出怪才决定支持与否，也不接受只跑一段的关卡。即使某个 SPAWN 在预计败北之后，它用的路线、敌人数据和预制体也须通过加载检查（[src/stage/level.rs](../src/stage/level.rs) 的 `Stage::parse`）。
 
-普查使用同级数据仓库 `ArkHost/ArknightsGamedataPure`（由 `data` 链接），不跳过任何条目：每个关卡行、每个敌人预制体，以及 `character_table` 的每名干员（没有预制体的只试一个配置，有的试各阶段、技能等级和模组的组合）都各有一段，写明能加载，或列出全部原因及其类别；随后是各类条目的合计和按原因的汇总（失败数、条目数），最后是能加载的键。同一份数据的输出逐字节相同。下列数量只对 `eac2158d` 和本版 `prefab_data/` 成立（[examples/support_census.rs](../examples/support_census.rs)）。
+普查使用同级数据仓库 `ArkHost/ArknightsGamedataPure`（由 `data` 链接），不跳过任何条目：每个关卡行、每个敌人预制体，以及 `character_table` 的每名干员（没有预制体的只试一个配置，有的试各阶段、技能等级和模组的组合）都各有一段，写明能加载，或列出全部原因及其类别；随后是各类条目的合计和按原因的汇总（失败数、条目数），最后是能加载的键。同一份数据的输出逐字节相同。键的基线在 `tests/baseline/`，由 [tests/stage_cases/keys.rs](../tests/stage_cases/keys.rs) 逐键核对，只能增加。下列数量只对 `eac2158d` 和本版 `prefab_data/` 成立（[examples/support_census.rs](../examples/support_census.rs)）。
 
 ```sh
 cargo run --release --locked --offline --example support_census -- data prefab_data

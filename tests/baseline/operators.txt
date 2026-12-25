@@ -1,0 +1,641 @@
+char_120_hibisc E0 L1 P0 skill 0 1 module None
+char_120_hibisc E0 L1 P0 skill 0 7 module None
+char_120_hibisc E0 L1 P0 skill -1 0 module None
+char_120_hibisc E0 L40 P5 skill 0 1 module None
+char_120_hibisc E0 L40 P5 skill 0 2 module None
+char_120_hibisc E0 L40 P5 skill 0 3 module None
+char_120_hibisc E0 L40 P5 skill 0 4 module None
+char_120_hibisc E0 L40 P5 skill 0 5 module None
+char_120_hibisc E0 L40 P5 skill 0 6 module None
+char_120_hibisc E0 L40 P5 skill 0 7 module None
+char_120_hibisc E0 L40 P5 skill -1 0 module None
+char_120_hibisc E1 L1 P0 skill 0 1 module None
+char_120_hibisc E1 L1 P0 skill 0 7 module None
+char_120_hibisc E1 L1 P0 skill -1 0 module None
+char_120_hibisc E1 L55 P5 skill 0 1 module None
+char_120_hibisc E1 L55 P5 skill 0 2 module None
+char_120_hibisc E1 L55 P5 skill 0 3 module None
+char_120_hibisc E1 L55 P5 skill 0 4 module None
+char_120_hibisc E1 L55 P5 skill 0 5 module None
+char_120_hibisc E1 L55 P5 skill 0 6 module None
+char_120_hibisc E1 L55 P5 skill 0 7 module None
+char_120_hibisc E1 L55 P5 skill -1 0 module None
+char_126_shotst E0 L1 P0 skill 0 1 module None
+char_126_shotst E0 L1 P0 skill 0 7 module None
+char_126_shotst E0 L1 P0 skill -1 0 module None
+char_126_shotst E0 L45 P5 skill 0 1 module None
+char_126_shotst E0 L45 P5 skill 0 1 module Some("uniequip_001_shotst 1")
+char_126_shotst E0 L45 P5 skill 0 2 module None
+char_126_shotst E0 L45 P5 skill 0 3 module None
+char_126_shotst E0 L45 P5 skill 0 4 module None
+char_126_shotst E0 L45 P5 skill 0 5 module None
+char_126_shotst E0 L45 P5 skill 0 6 module None
+char_126_shotst E0 L45 P5 skill 0 7 module None
+char_126_shotst E0 L45 P5 skill 0 7 module Some("uniequip_001_shotst 1")
+char_126_shotst E0 L45 P5 skill -1 0 module None
+char_126_shotst E0 L45 P5 skill -1 0 module Some("uniequip_001_shotst 1")
+char_126_shotst E1 L1 P0 skill 0 1 module None
+char_126_shotst E1 L1 P0 skill 0 7 module None
+char_126_shotst E1 L1 P0 skill -1 0 module None
+char_126_shotst E1 L1 P0 skill 1 1 module None
+char_126_shotst E1 L1 P0 skill 1 7 module None
+char_126_shotst E1 L60 P5 skill 0 1 module None
+char_126_shotst E1 L60 P5 skill 0 1 module Some("uniequip_001_shotst 1")
+char_126_shotst E1 L60 P5 skill 0 2 module None
+char_126_shotst E1 L60 P5 skill 0 3 module None
+char_126_shotst E1 L60 P5 skill 0 4 module None
+char_126_shotst E1 L60 P5 skill 0 5 module None
+char_126_shotst E1 L60 P5 skill 0 6 module None
+char_126_shotst E1 L60 P5 skill 0 7 module None
+char_126_shotst E1 L60 P5 skill 0 7 module Some("uniequip_001_shotst 1")
+char_126_shotst E1 L60 P5 skill -1 0 module None
+char_126_shotst E1 L60 P5 skill -1 0 module Some("uniequip_001_shotst 1")
+char_126_shotst E1 L60 P5 skill 1 1 module None
+char_126_shotst E1 L60 P5 skill 1 1 module Some("uniequip_001_shotst 1")
+char_126_shotst E1 L60 P5 skill 1 2 module None
+char_126_shotst E1 L60 P5 skill 1 3 module None
+char_126_shotst E1 L60 P5 skill 1 4 module None
+char_126_shotst E1 L60 P5 skill 1 5 module None
+char_126_shotst E1 L60 P5 skill 1 6 module None
+char_126_shotst E1 L60 P5 skill 1 7 module None
+char_126_shotst E1 L60 P5 skill 1 7 module Some("uniequip_001_shotst 1")
+char_126_shotst E2 L1 P0 skill 0 1 module None
+char_126_shotst E2 L1 P0 skill 0 7 module None
+char_126_shotst E2 L1 P0 skill 0 9 module None
+char_126_shotst E2 L1 P0 skill -1 0 module None
+char_126_shotst E2 L1 P0 skill 1 1 module None
+char_126_shotst E2 L1 P0 skill 1 7 module None
+char_126_shotst E2 L1 P0 skill 1 9 module None
+char_126_shotst E2 L70 P5 skill 0 10 module None
+char_126_shotst E2 L70 P5 skill 0 10 module Some("uniequip_001_shotst 1")
+char_126_shotst E2 L70 P5 skill 0 10 module Some("uniequip_002_shotst 1")
+char_126_shotst E2 L70 P5 skill 0 10 module Some("uniequip_002_shotst 2")
+char_126_shotst E2 L70 P5 skill 0 10 module Some("uniequip_002_shotst 3")
+char_126_shotst E2 L70 P5 skill 0 1 module None
+char_126_shotst E2 L70 P5 skill 0 1 module Some("uniequip_001_shotst 1")
+char_126_shotst E2 L70 P5 skill 0 1 module Some("uniequip_002_shotst 1")
+char_126_shotst E2 L70 P5 skill 0 1 module Some("uniequip_002_shotst 2")
+char_126_shotst E2 L70 P5 skill 0 1 module Some("uniequip_002_shotst 3")
+char_126_shotst E2 L70 P5 skill 0 2 module None
+char_126_shotst E2 L70 P5 skill 0 3 module None
+char_126_shotst E2 L70 P5 skill 0 4 module None
+char_126_shotst E2 L70 P5 skill 0 5 module None
+char_126_shotst E2 L70 P5 skill 0 6 module None
+char_126_shotst E2 L70 P5 skill 0 7 module None
+char_126_shotst E2 L70 P5 skill 0 7 module Some("uniequip_001_shotst 1")
+char_126_shotst E2 L70 P5 skill 0 7 module Some("uniequip_002_shotst 1")
+char_126_shotst E2 L70 P5 skill 0 7 module Some("uniequip_002_shotst 2")
+char_126_shotst E2 L70 P5 skill 0 7 module Some("uniequip_002_shotst 3")
+char_126_shotst E2 L70 P5 skill 0 8 module None
+char_126_shotst E2 L70 P5 skill 0 9 module None
+char_126_shotst E2 L70 P5 skill -1 0 module None
+char_126_shotst E2 L70 P5 skill -1 0 module Some("uniequip_001_shotst 1")
+char_126_shotst E2 L70 P5 skill -1 0 module Some("uniequip_002_shotst 1")
+char_126_shotst E2 L70 P5 skill -1 0 module Some("uniequip_002_shotst 2")
+char_126_shotst E2 L70 P5 skill -1 0 module Some("uniequip_002_shotst 3")
+char_126_shotst E2 L70 P5 skill 1 10 module None
+char_126_shotst E2 L70 P5 skill 1 10 module Some("uniequip_001_shotst 1")
+char_126_shotst E2 L70 P5 skill 1 10 module Some("uniequip_002_shotst 1")
+char_126_shotst E2 L70 P5 skill 1 10 module Some("uniequip_002_shotst 2")
+char_126_shotst E2 L70 P5 skill 1 10 module Some("uniequip_002_shotst 3")
+char_126_shotst E2 L70 P5 skill 1 1 module None
+char_126_shotst E2 L70 P5 skill 1 1 module Some("uniequip_001_shotst 1")
+char_126_shotst E2 L70 P5 skill 1 1 module Some("uniequip_002_shotst 1")
+char_126_shotst E2 L70 P5 skill 1 1 module Some("uniequip_002_shotst 2")
+char_126_shotst E2 L70 P5 skill 1 1 module Some("uniequip_002_shotst 3")
+char_126_shotst E2 L70 P5 skill 1 2 module None
+char_126_shotst E2 L70 P5 skill 1 3 module None
+char_126_shotst E2 L70 P5 skill 1 4 module None
+char_126_shotst E2 L70 P5 skill 1 5 module None
+char_126_shotst E2 L70 P5 skill 1 6 module None
+char_126_shotst E2 L70 P5 skill 1 7 module None
+char_126_shotst E2 L70 P5 skill 1 7 module Some("uniequip_001_shotst 1")
+char_126_shotst E2 L70 P5 skill 1 7 module Some("uniequip_002_shotst 1")
+char_126_shotst E2 L70 P5 skill 1 7 module Some("uniequip_002_shotst 2")
+char_126_shotst E2 L70 P5 skill 1 7 module Some("uniequip_002_shotst 3")
+char_126_shotst E2 L70 P5 skill 1 8 module None
+char_126_shotst E2 L70 P5 skill 1 9 module None
+char_143_ghost E0 L1 P0 skill 0 1 module None
+char_143_ghost E0 L1 P0 skill 0 7 module None
+char_143_ghost E0 L1 P0 skill -1 0 module None
+char_143_ghost E0 L50 P5 skill 0 1 module None
+char_143_ghost E0 L50 P5 skill 0 1 module Some("uniequip_001_ghost 1")
+char_143_ghost E0 L50 P5 skill 0 2 module None
+char_143_ghost E0 L50 P5 skill 0 3 module None
+char_143_ghost E0 L50 P5 skill 0 4 module None
+char_143_ghost E0 L50 P5 skill 0 5 module None
+char_143_ghost E0 L50 P5 skill 0 6 module None
+char_143_ghost E0 L50 P5 skill 0 7 module None
+char_143_ghost E0 L50 P5 skill 0 7 module Some("uniequip_001_ghost 1")
+char_143_ghost E0 L50 P5 skill -1 0 module None
+char_143_ghost E0 L50 P5 skill -1 0 module Some("uniequip_001_ghost 1")
+char_143_ghost E1 L1 P0 skill 0 1 module None
+char_143_ghost E1 L1 P0 skill 0 7 module None
+char_143_ghost E1 L1 P0 skill -1 0 module None
+char_143_ghost E1 L1 P0 skill 1 1 module None
+char_143_ghost E1 L1 P0 skill 1 7 module None
+char_143_ghost E1 L70 P5 skill 0 1 module None
+char_143_ghost E1 L70 P5 skill 0 1 module Some("uniequip_001_ghost 1")
+char_143_ghost E1 L70 P5 skill 0 2 module None
+char_143_ghost E1 L70 P5 skill 0 3 module None
+char_143_ghost E1 L70 P5 skill 0 4 module None
+char_143_ghost E1 L70 P5 skill 0 5 module None
+char_143_ghost E1 L70 P5 skill 0 6 module None
+char_143_ghost E1 L70 P5 skill 0 7 module None
+char_143_ghost E1 L70 P5 skill 0 7 module Some("uniequip_001_ghost 1")
+char_143_ghost E1 L70 P5 skill -1 0 module None
+char_143_ghost E1 L70 P5 skill -1 0 module Some("uniequip_001_ghost 1")
+char_143_ghost E1 L70 P5 skill 1 1 module None
+char_143_ghost E1 L70 P5 skill 1 1 module Some("uniequip_001_ghost 1")
+char_143_ghost E1 L70 P5 skill 1 2 module None
+char_143_ghost E1 L70 P5 skill 1 3 module None
+char_143_ghost E1 L70 P5 skill 1 4 module None
+char_143_ghost E1 L70 P5 skill 1 5 module None
+char_143_ghost E1 L70 P5 skill 1 6 module None
+char_143_ghost E1 L70 P5 skill 1 7 module None
+char_143_ghost E1 L70 P5 skill 1 7 module Some("uniequip_001_ghost 1")
+char_143_ghost E2 L1 P0 skill 0 1 module None
+char_143_ghost E2 L1 P0 skill 0 7 module None
+char_143_ghost E2 L1 P0 skill 0 9 module None
+char_143_ghost E2 L1 P0 skill -1 0 module None
+char_143_ghost E2 L1 P0 skill 1 1 module None
+char_143_ghost E2 L1 P0 skill 1 7 module None
+char_143_ghost E2 L1 P0 skill 1 9 module None
+char_143_ghost E2 L80 P5 skill 0 10 module None
+char_143_ghost E2 L80 P5 skill 0 10 module Some("uniequip_001_ghost 1")
+char_143_ghost E2 L80 P5 skill 0 10 module Some("uniequip_002_ghost 1")
+char_143_ghost E2 L80 P5 skill 0 10 module Some("uniequip_002_ghost 2")
+char_143_ghost E2 L80 P5 skill 0 10 module Some("uniequip_002_ghost 3")
+char_143_ghost E2 L80 P5 skill 0 1 module None
+char_143_ghost E2 L80 P5 skill 0 1 module Some("uniequip_001_ghost 1")
+char_143_ghost E2 L80 P5 skill 0 1 module Some("uniequip_002_ghost 1")
+char_143_ghost E2 L80 P5 skill 0 1 module Some("uniequip_002_ghost 2")
+char_143_ghost E2 L80 P5 skill 0 1 module Some("uniequip_002_ghost 3")
+char_143_ghost E2 L80 P5 skill 0 2 module None
+char_143_ghost E2 L80 P5 skill 0 3 module None
+char_143_ghost E2 L80 P5 skill 0 4 module None
+char_143_ghost E2 L80 P5 skill 0 5 module None
+char_143_ghost E2 L80 P5 skill 0 6 module None
+char_143_ghost E2 L80 P5 skill 0 7 module None
+char_143_ghost E2 L80 P5 skill 0 7 module Some("uniequip_001_ghost 1")
+char_143_ghost E2 L80 P5 skill 0 7 module Some("uniequip_002_ghost 1")
+char_143_ghost E2 L80 P5 skill 0 7 module Some("uniequip_002_ghost 2")
+char_143_ghost E2 L80 P5 skill 0 7 module Some("uniequip_002_ghost 3")
+char_143_ghost E2 L80 P5 skill 0 8 module None
+char_143_ghost E2 L80 P5 skill 0 9 module None
+char_143_ghost E2 L80 P5 skill -1 0 module None
+char_143_ghost E2 L80 P5 skill -1 0 module Some("uniequip_001_ghost 1")
+char_143_ghost E2 L80 P5 skill -1 0 module Some("uniequip_002_ghost 1")
+char_143_ghost E2 L80 P5 skill -1 0 module Some("uniequip_002_ghost 2")
+char_143_ghost E2 L80 P5 skill -1 0 module Some("uniequip_002_ghost 3")
+char_143_ghost E2 L80 P5 skill 1 10 module None
+char_143_ghost E2 L80 P5 skill 1 10 module Some("uniequip_001_ghost 1")
+char_143_ghost E2 L80 P5 skill 1 10 module Some("uniequip_002_ghost 1")
+char_143_ghost E2 L80 P5 skill 1 10 module Some("uniequip_002_ghost 2")
+char_143_ghost E2 L80 P5 skill 1 10 module Some("uniequip_002_ghost 3")
+char_143_ghost E2 L80 P5 skill 1 1 module None
+char_143_ghost E2 L80 P5 skill 1 1 module Some("uniequip_001_ghost 1")
+char_143_ghost E2 L80 P5 skill 1 1 module Some("uniequip_002_ghost 1")
+char_143_ghost E2 L80 P5 skill 1 1 module Some("uniequip_002_ghost 2")
+char_143_ghost E2 L80 P5 skill 1 1 module Some("uniequip_002_ghost 3")
+char_143_ghost E2 L80 P5 skill 1 2 module None
+char_143_ghost E2 L80 P5 skill 1 3 module None
+char_143_ghost E2 L80 P5 skill 1 4 module None
+char_143_ghost E2 L80 P5 skill 1 5 module None
+char_143_ghost E2 L80 P5 skill 1 6 module None
+char_143_ghost E2 L80 P5 skill 1 7 module None
+char_143_ghost E2 L80 P5 skill 1 7 module Some("uniequip_001_ghost 1")
+char_143_ghost E2 L80 P5 skill 1 7 module Some("uniequip_002_ghost 1")
+char_143_ghost E2 L80 P5 skill 1 7 module Some("uniequip_002_ghost 2")
+char_143_ghost E2 L80 P5 skill 1 7 module Some("uniequip_002_ghost 3")
+char_143_ghost E2 L80 P5 skill 1 8 module None
+char_143_ghost E2 L80 P5 skill 1 9 module None
+char_192_falco E0 L1 P0 skill 0 1 module None
+char_192_falco E0 L1 P0 skill 0 7 module None
+char_192_falco E0 L1 P0 skill -1 0 module None
+char_192_falco E0 L40 P5 skill 0 1 module None
+char_192_falco E0 L40 P5 skill 0 2 module None
+char_192_falco E0 L40 P5 skill 0 3 module None
+char_192_falco E0 L40 P5 skill 0 4 module None
+char_192_falco E0 L40 P5 skill 0 5 module None
+char_192_falco E0 L40 P5 skill 0 6 module None
+char_192_falco E0 L40 P5 skill 0 7 module None
+char_192_falco E0 L40 P5 skill -1 0 module None
+char_192_falco E1 L1 P0 skill 0 1 module None
+char_192_falco E1 L1 P0 skill 0 7 module None
+char_192_falco E1 L1 P0 skill -1 0 module None
+char_192_falco E1 L55 P5 skill 0 1 module None
+char_192_falco E1 L55 P5 skill 0 2 module None
+char_192_falco E1 L55 P5 skill 0 3 module None
+char_192_falco E1 L55 P5 skill 0 4 module None
+char_192_falco E1 L55 P5 skill 0 5 module None
+char_192_falco E1 L55 P5 skill 0 6 module None
+char_192_falco E1 L55 P5 skill 0 7 module None
+char_192_falco E1 L55 P5 skill -1 0 module None
+char_201_moeshd E0 L1 P0 skill 0 1 module None
+char_201_moeshd E0 L1 P0 skill 0 7 module None
+char_201_moeshd E0 L1 P0 skill -1 0 module None
+char_201_moeshd E0 L50 P5 skill 0 1 module None
+char_201_moeshd E0 L50 P5 skill 0 1 module Some("uniequip_001_moeshd 1")
+char_201_moeshd E0 L50 P5 skill 0 2 module None
+char_201_moeshd E0 L50 P5 skill 0 3 module None
+char_201_moeshd E0 L50 P5 skill 0 4 module None
+char_201_moeshd E0 L50 P5 skill 0 5 module None
+char_201_moeshd E0 L50 P5 skill 0 6 module None
+char_201_moeshd E0 L50 P5 skill 0 7 module None
+char_201_moeshd E0 L50 P5 skill 0 7 module Some("uniequip_001_moeshd 1")
+char_201_moeshd E0 L50 P5 skill -1 0 module None
+char_201_moeshd E0 L50 P5 skill -1 0 module Some("uniequip_001_moeshd 1")
+char_201_moeshd E1 L1 P0 skill 0 1 module None
+char_201_moeshd E1 L1 P0 skill 0 7 module None
+char_201_moeshd E1 L1 P0 skill -1 0 module None
+char_201_moeshd E1 L1 P0 skill 1 1 module None
+char_201_moeshd E1 L1 P0 skill 1 7 module None
+char_201_moeshd E1 L70 P5 skill 0 1 module None
+char_201_moeshd E1 L70 P5 skill 0 1 module Some("uniequip_001_moeshd 1")
+char_201_moeshd E1 L70 P5 skill 0 2 module None
+char_201_moeshd E1 L70 P5 skill 0 3 module None
+char_201_moeshd E1 L70 P5 skill 0 4 module None
+char_201_moeshd E1 L70 P5 skill 0 5 module None
+char_201_moeshd E1 L70 P5 skill 0 6 module None
+char_201_moeshd E1 L70 P5 skill 0 7 module None
+char_201_moeshd E1 L70 P5 skill 0 7 module Some("uniequip_001_moeshd 1")
+char_201_moeshd E1 L70 P5 skill -1 0 module None
+char_201_moeshd E1 L70 P5 skill -1 0 module Some("uniequip_001_moeshd 1")
+char_201_moeshd E1 L70 P5 skill 1 1 module None
+char_201_moeshd E1 L70 P5 skill 1 1 module Some("uniequip_001_moeshd 1")
+char_201_moeshd E1 L70 P5 skill 1 2 module None
+char_201_moeshd E1 L70 P5 skill 1 3 module None
+char_201_moeshd E1 L70 P5 skill 1 4 module None
+char_201_moeshd E1 L70 P5 skill 1 5 module None
+char_201_moeshd E1 L70 P5 skill 1 6 module None
+char_201_moeshd E1 L70 P5 skill 1 7 module None
+char_201_moeshd E1 L70 P5 skill 1 7 module Some("uniequip_001_moeshd 1")
+char_201_moeshd E2 L1 P0 skill 0 1 module None
+char_201_moeshd E2 L1 P0 skill 0 7 module None
+char_201_moeshd E2 L1 P0 skill 0 9 module None
+char_201_moeshd E2 L1 P0 skill -1 0 module None
+char_201_moeshd E2 L1 P0 skill 1 1 module None
+char_201_moeshd E2 L1 P0 skill 1 7 module None
+char_201_moeshd E2 L1 P0 skill 1 9 module None
+char_201_moeshd E2 L80 P5 skill 0 10 module None
+char_201_moeshd E2 L80 P5 skill 0 10 module Some("uniequip_001_moeshd 1")
+char_201_moeshd E2 L80 P5 skill 0 10 module Some("uniequip_002_moeshd 1")
+char_201_moeshd E2 L80 P5 skill 0 10 module Some("uniequip_002_moeshd 2")
+char_201_moeshd E2 L80 P5 skill 0 10 module Some("uniequip_002_moeshd 3")
+char_201_moeshd E2 L80 P5 skill 0 1 module None
+char_201_moeshd E2 L80 P5 skill 0 1 module Some("uniequip_001_moeshd 1")
+char_201_moeshd E2 L80 P5 skill 0 1 module Some("uniequip_002_moeshd 1")
+char_201_moeshd E2 L80 P5 skill 0 1 module Some("uniequip_002_moeshd 2")
+char_201_moeshd E2 L80 P5 skill 0 1 module Some("uniequip_002_moeshd 3")
+char_201_moeshd E2 L80 P5 skill 0 2 module None
+char_201_moeshd E2 L80 P5 skill 0 3 module None
+char_201_moeshd E2 L80 P5 skill 0 4 module None
+char_201_moeshd E2 L80 P5 skill 0 5 module None
+char_201_moeshd E2 L80 P5 skill 0 6 module None
+char_201_moeshd E2 L80 P5 skill 0 7 module None
+char_201_moeshd E2 L80 P5 skill 0 7 module Some("uniequip_001_moeshd 1")
+char_201_moeshd E2 L80 P5 skill 0 7 module Some("uniequip_002_moeshd 1")
+char_201_moeshd E2 L80 P5 skill 0 7 module Some("uniequip_002_moeshd 2")
+char_201_moeshd E2 L80 P5 skill 0 7 module Some("uniequip_002_moeshd 3")
+char_201_moeshd E2 L80 P5 skill 0 8 module None
+char_201_moeshd E2 L80 P5 skill 0 9 module None
+char_201_moeshd E2 L80 P5 skill -1 0 module None
+char_201_moeshd E2 L80 P5 skill -1 0 module Some("uniequip_001_moeshd 1")
+char_201_moeshd E2 L80 P5 skill -1 0 module Some("uniequip_002_moeshd 1")
+char_201_moeshd E2 L80 P5 skill -1 0 module Some("uniequip_002_moeshd 2")
+char_201_moeshd E2 L80 P5 skill -1 0 module Some("uniequip_002_moeshd 3")
+char_201_moeshd E2 L80 P5 skill 1 10 module None
+char_201_moeshd E2 L80 P5 skill 1 10 module Some("uniequip_001_moeshd 1")
+char_201_moeshd E2 L80 P5 skill 1 10 module Some("uniequip_002_moeshd 1")
+char_201_moeshd E2 L80 P5 skill 1 10 module Some("uniequip_002_moeshd 2")
+char_201_moeshd E2 L80 P5 skill 1 10 module Some("uniequip_002_moeshd 3")
+char_201_moeshd E2 L80 P5 skill 1 1 module None
+char_201_moeshd E2 L80 P5 skill 1 1 module Some("uniequip_001_moeshd 1")
+char_201_moeshd E2 L80 P5 skill 1 1 module Some("uniequip_002_moeshd 1")
+char_201_moeshd E2 L80 P5 skill 1 1 module Some("uniequip_002_moeshd 2")
+char_201_moeshd E2 L80 P5 skill 1 1 module Some("uniequip_002_moeshd 3")
+char_201_moeshd E2 L80 P5 skill 1 2 module None
+char_201_moeshd E2 L80 P5 skill 1 3 module None
+char_201_moeshd E2 L80 P5 skill 1 4 module None
+char_201_moeshd E2 L80 P5 skill 1 5 module None
+char_201_moeshd E2 L80 P5 skill 1 6 module None
+char_201_moeshd E2 L80 P5 skill 1 7 module None
+char_201_moeshd E2 L80 P5 skill 1 7 module Some("uniequip_001_moeshd 1")
+char_201_moeshd E2 L80 P5 skill 1 7 module Some("uniequip_002_moeshd 1")
+char_201_moeshd E2 L80 P5 skill 1 7 module Some("uniequip_002_moeshd 2")
+char_201_moeshd E2 L80 P5 skill 1 7 module Some("uniequip_002_moeshd 3")
+char_201_moeshd E2 L80 P5 skill 1 8 module None
+char_201_moeshd E2 L80 P5 skill 1 9 module None
+char_209_ardign E0 L1 P0 skill 0 1 module None
+char_209_ardign E0 L1 P0 skill 0 7 module None
+char_209_ardign E0 L1 P0 skill -1 0 module None
+char_209_ardign E0 L40 P5 skill 0 1 module None
+char_209_ardign E0 L40 P5 skill 0 2 module None
+char_209_ardign E0 L40 P5 skill 0 3 module None
+char_209_ardign E0 L40 P5 skill 0 4 module None
+char_209_ardign E0 L40 P5 skill 0 5 module None
+char_209_ardign E0 L40 P5 skill 0 6 module None
+char_209_ardign E0 L40 P5 skill 0 7 module None
+char_209_ardign E0 L40 P5 skill -1 0 module None
+char_209_ardign E1 L1 P0 skill 0 1 module None
+char_209_ardign E1 L1 P0 skill 0 7 module None
+char_209_ardign E1 L1 P0 skill -1 0 module None
+char_209_ardign E1 L55 P5 skill 0 1 module None
+char_209_ardign E1 L55 P5 skill 0 2 module None
+char_209_ardign E1 L55 P5 skill 0 3 module None
+char_209_ardign E1 L55 P5 skill 0 4 module None
+char_209_ardign E1 L55 P5 skill 0 5 module None
+char_209_ardign E1 L55 P5 skill 0 6 module None
+char_209_ardign E1 L55 P5 skill 0 7 module None
+char_209_ardign E1 L55 P5 skill -1 0 module None
+char_210_stward E0 L1 P0 skill 0 1 module None
+char_210_stward E0 L1 P0 skill 0 7 module None
+char_210_stward E0 L1 P0 skill -1 0 module None
+char_210_stward E0 L40 P5 skill 0 1 module None
+char_210_stward E0 L40 P5 skill 0 2 module None
+char_210_stward E0 L40 P5 skill 0 3 module None
+char_210_stward E0 L40 P5 skill 0 4 module None
+char_210_stward E0 L40 P5 skill 0 5 module None
+char_210_stward E0 L40 P5 skill 0 6 module None
+char_210_stward E0 L40 P5 skill 0 7 module None
+char_210_stward E0 L40 P5 skill -1 0 module None
+char_210_stward E1 L1 P0 skill 0 1 module None
+char_210_stward E1 L1 P0 skill 0 7 module None
+char_210_stward E1 L1 P0 skill -1 0 module None
+char_210_stward E1 L55 P5 skill 0 1 module None
+char_210_stward E1 L55 P5 skill 0 2 module None
+char_210_stward E1 L55 P5 skill 0 3 module None
+char_210_stward E1 L55 P5 skill 0 4 module None
+char_210_stward E1 L55 P5 skill 0 5 module None
+char_210_stward E1 L55 P5 skill 0 6 module None
+char_210_stward E1 L55 P5 skill 0 7 module None
+char_210_stward E1 L55 P5 skill -1 0 module None
+char_211_adnach E0 L1 P0 skill 0 1 module None
+char_211_adnach E0 L1 P0 skill 0 7 module None
+char_211_adnach E0 L1 P0 skill -1 0 module None
+char_211_adnach E0 L40 P5 skill 0 1 module None
+char_211_adnach E0 L40 P5 skill 0 2 module None
+char_211_adnach E0 L40 P5 skill 0 3 module None
+char_211_adnach E0 L40 P5 skill 0 4 module None
+char_211_adnach E0 L40 P5 skill 0 5 module None
+char_211_adnach E0 L40 P5 skill 0 6 module None
+char_211_adnach E0 L40 P5 skill 0 7 module None
+char_211_adnach E0 L40 P5 skill -1 0 module None
+char_211_adnach E1 L1 P0 skill 0 1 module None
+char_211_adnach E1 L1 P0 skill 0 7 module None
+char_211_adnach E1 L1 P0 skill -1 0 module None
+char_211_adnach E1 L55 P5 skill 0 1 module None
+char_211_adnach E1 L55 P5 skill 0 2 module None
+char_211_adnach E1 L55 P5 skill 0 3 module None
+char_211_adnach E1 L55 P5 skill 0 4 module None
+char_211_adnach E1 L55 P5 skill 0 5 module None
+char_211_adnach E1 L55 P5 skill 0 6 module None
+char_211_adnach E1 L55 P5 skill 0 7 module None
+char_211_adnach E1 L55 P5 skill -1 0 module None
+char_226_hmau E0 L1 P0 skill 0 1 module None
+char_226_hmau E0 L1 P0 skill 0 7 module None
+char_226_hmau E0 L1 P0 skill -1 0 module None
+char_226_hmau E0 L50 P5 skill 0 1 module None
+char_226_hmau E0 L50 P5 skill 0 1 module Some("uniequip_001_hmau 1")
+char_226_hmau E0 L50 P5 skill 0 2 module None
+char_226_hmau E0 L50 P5 skill 0 3 module None
+char_226_hmau E0 L50 P5 skill 0 4 module None
+char_226_hmau E0 L50 P5 skill 0 5 module None
+char_226_hmau E0 L50 P5 skill 0 6 module None
+char_226_hmau E0 L50 P5 skill 0 7 module None
+char_226_hmau E0 L50 P5 skill 0 7 module Some("uniequip_001_hmau 1")
+char_226_hmau E0 L50 P5 skill -1 0 module None
+char_226_hmau E0 L50 P5 skill -1 0 module Some("uniequip_001_hmau 1")
+char_281_popka E0 L1 P0 skill 0 1 module None
+char_281_popka E0 L1 P0 skill 0 7 module None
+char_281_popka E0 L1 P0 skill -1 0 module None
+char_281_popka E0 L40 P5 skill 0 1 module None
+char_281_popka E0 L40 P5 skill 0 2 module None
+char_281_popka E0 L40 P5 skill 0 3 module None
+char_281_popka E0 L40 P5 skill 0 4 module None
+char_281_popka E0 L40 P5 skill 0 5 module None
+char_281_popka E0 L40 P5 skill 0 6 module None
+char_281_popka E0 L40 P5 skill 0 7 module None
+char_281_popka E0 L40 P5 skill -1 0 module None
+char_281_popka E1 L1 P0 skill 0 1 module None
+char_281_popka E1 L1 P0 skill 0 7 module None
+char_281_popka E1 L1 P0 skill -1 0 module None
+char_281_popka E1 L55 P5 skill 0 1 module None
+char_281_popka E1 L55 P5 skill 0 2 module None
+char_281_popka E1 L55 P5 skill 0 3 module None
+char_281_popka E1 L55 P5 skill 0 4 module None
+char_281_popka E1 L55 P5 skill 0 5 module None
+char_281_popka E1 L55 P5 skill 0 6 module None
+char_281_popka E1 L55 P5 skill 0 7 module None
+char_281_popka E1 L55 P5 skill -1 0 module None
+char_284_spot E0 L1 P0 skill 0 1 module None
+char_284_spot E0 L1 P0 skill 0 7 module None
+char_284_spot E0 L1 P0 skill -1 0 module None
+char_284_spot E0 L40 P5 skill 0 1 module None
+char_284_spot E0 L40 P5 skill 0 2 module None
+char_284_spot E0 L40 P5 skill 0 3 module None
+char_284_spot E0 L40 P5 skill 0 4 module None
+char_284_spot E0 L40 P5 skill 0 5 module None
+char_284_spot E0 L40 P5 skill 0 6 module None
+char_284_spot E0 L40 P5 skill 0 7 module None
+char_284_spot E0 L40 P5 skill -1 0 module None
+char_284_spot E1 L1 P0 skill 0 1 module None
+char_284_spot E1 L1 P0 skill 0 7 module None
+char_284_spot E1 L1 P0 skill -1 0 module None
+char_284_spot E1 L55 P5 skill 0 1 module None
+char_284_spot E1 L55 P5 skill 0 2 module None
+char_284_spot E1 L55 P5 skill 0 3 module None
+char_284_spot E1 L55 P5 skill 0 4 module None
+char_284_spot E1 L55 P5 skill 0 5 module None
+char_284_spot E1 L55 P5 skill 0 6 module None
+char_284_spot E1 L55 P5 skill 0 7 module None
+char_284_spot E1 L55 P5 skill -1 0 module None
+char_289_gyuki E0 L1 P0 skill 0 1 module None
+char_289_gyuki E0 L1 P0 skill 0 7 module None
+char_289_gyuki E0 L1 P0 skill -1 0 module None
+char_289_gyuki E0 L45 P5 skill 0 1 module None
+char_289_gyuki E0 L45 P5 skill 0 1 module Some("uniequip_001_gyuki 1")
+char_289_gyuki E0 L45 P5 skill 0 2 module None
+char_289_gyuki E0 L45 P5 skill 0 3 module None
+char_289_gyuki E0 L45 P5 skill 0 4 module None
+char_289_gyuki E0 L45 P5 skill 0 5 module None
+char_289_gyuki E0 L45 P5 skill 0 6 module None
+char_289_gyuki E0 L45 P5 skill 0 7 module None
+char_289_gyuki E0 L45 P5 skill 0 7 module Some("uniequip_001_gyuki 1")
+char_289_gyuki E0 L45 P5 skill -1 0 module None
+char_289_gyuki E0 L45 P5 skill -1 0 module Some("uniequip_001_gyuki 1")
+char_289_gyuki E1 L1 P0 skill 0 1 module None
+char_289_gyuki E1 L1 P0 skill 0 7 module None
+char_289_gyuki E1 L1 P0 skill -1 0 module None
+char_289_gyuki E1 L1 P0 skill 1 1 module None
+char_289_gyuki E1 L1 P0 skill 1 7 module None
+char_289_gyuki E1 L60 P5 skill 0 1 module None
+char_289_gyuki E1 L60 P5 skill 0 1 module Some("uniequip_001_gyuki 1")
+char_289_gyuki E1 L60 P5 skill 0 2 module None
+char_289_gyuki E1 L60 P5 skill 0 3 module None
+char_289_gyuki E1 L60 P5 skill 0 4 module None
+char_289_gyuki E1 L60 P5 skill 0 5 module None
+char_289_gyuki E1 L60 P5 skill 0 6 module None
+char_289_gyuki E1 L60 P5 skill 0 7 module None
+char_289_gyuki E1 L60 P5 skill 0 7 module Some("uniequip_001_gyuki 1")
+char_289_gyuki E1 L60 P5 skill -1 0 module None
+char_289_gyuki E1 L60 P5 skill -1 0 module Some("uniequip_001_gyuki 1")
+char_289_gyuki E1 L60 P5 skill 1 1 module None
+char_289_gyuki E1 L60 P5 skill 1 1 module Some("uniequip_001_gyuki 1")
+char_289_gyuki E1 L60 P5 skill 1 2 module None
+char_289_gyuki E1 L60 P5 skill 1 3 module None
+char_289_gyuki E1 L60 P5 skill 1 4 module None
+char_289_gyuki E1 L60 P5 skill 1 5 module None
+char_289_gyuki E1 L60 P5 skill 1 6 module None
+char_289_gyuki E1 L60 P5 skill 1 7 module None
+char_289_gyuki E1 L60 P5 skill 1 7 module Some("uniequip_001_gyuki 1")
+char_289_gyuki E2 L1 P0 skill 0 1 module None
+char_289_gyuki E2 L1 P0 skill 0 7 module None
+char_289_gyuki E2 L1 P0 skill 0 9 module None
+char_289_gyuki E2 L1 P0 skill -1 0 module None
+char_289_gyuki E2 L1 P0 skill 1 1 module None
+char_289_gyuki E2 L1 P0 skill 1 7 module None
+char_289_gyuki E2 L1 P0 skill 1 9 module None
+char_289_gyuki E2 L70 P5 skill 0 10 module None
+char_289_gyuki E2 L70 P5 skill 0 10 module Some("uniequip_001_gyuki 1")
+char_289_gyuki E2 L70 P5 skill 0 10 module Some("uniequip_002_gyuki 1")
+char_289_gyuki E2 L70 P5 skill 0 10 module Some("uniequip_002_gyuki 2")
+char_289_gyuki E2 L70 P5 skill 0 10 module Some("uniequip_002_gyuki 3")
+char_289_gyuki E2 L70 P5 skill 0 1 module None
+char_289_gyuki E2 L70 P5 skill 0 1 module Some("uniequip_001_gyuki 1")
+char_289_gyuki E2 L70 P5 skill 0 1 module Some("uniequip_002_gyuki 1")
+char_289_gyuki E2 L70 P5 skill 0 1 module Some("uniequip_002_gyuki 2")
+char_289_gyuki E2 L70 P5 skill 0 1 module Some("uniequip_002_gyuki 3")
+char_289_gyuki E2 L70 P5 skill 0 2 module None
+char_289_gyuki E2 L70 P5 skill 0 3 module None
+char_289_gyuki E2 L70 P5 skill 0 4 module None
+char_289_gyuki E2 L70 P5 skill 0 5 module None
+char_289_gyuki E2 L70 P5 skill 0 6 module None
+char_289_gyuki E2 L70 P5 skill 0 7 module None
+char_289_gyuki E2 L70 P5 skill 0 7 module Some("uniequip_001_gyuki 1")
+char_289_gyuki E2 L70 P5 skill 0 7 module Some("uniequip_002_gyuki 1")
+char_289_gyuki E2 L70 P5 skill 0 7 module Some("uniequip_002_gyuki 2")
+char_289_gyuki E2 L70 P5 skill 0 7 module Some("uniequip_002_gyuki 3")
+char_289_gyuki E2 L70 P5 skill 0 8 module None
+char_289_gyuki E2 L70 P5 skill 0 9 module None
+char_289_gyuki E2 L70 P5 skill -1 0 module None
+char_289_gyuki E2 L70 P5 skill -1 0 module Some("uniequip_001_gyuki 1")
+char_289_gyuki E2 L70 P5 skill -1 0 module Some("uniequip_002_gyuki 1")
+char_289_gyuki E2 L70 P5 skill -1 0 module Some("uniequip_002_gyuki 2")
+char_289_gyuki E2 L70 P5 skill -1 0 module Some("uniequip_002_gyuki 3")
+char_289_gyuki E2 L70 P5 skill 1 10 module None
+char_289_gyuki E2 L70 P5 skill 1 10 module Some("uniequip_001_gyuki 1")
+char_289_gyuki E2 L70 P5 skill 1 10 module Some("uniequip_002_gyuki 1")
+char_289_gyuki E2 L70 P5 skill 1 10 module Some("uniequip_002_gyuki 2")
+char_289_gyuki E2 L70 P5 skill 1 10 module Some("uniequip_002_gyuki 3")
+char_289_gyuki E2 L70 P5 skill 1 1 module None
+char_289_gyuki E2 L70 P5 skill 1 1 module Some("uniequip_001_gyuki 1")
+char_289_gyuki E2 L70 P5 skill 1 1 module Some("uniequip_002_gyuki 1")
+char_289_gyuki E2 L70 P5 skill 1 1 module Some("uniequip_002_gyuki 2")
+char_289_gyuki E2 L70 P5 skill 1 1 module Some("uniequip_002_gyuki 3")
+char_289_gyuki E2 L70 P5 skill 1 2 module None
+char_289_gyuki E2 L70 P5 skill 1 3 module None
+char_289_gyuki E2 L70 P5 skill 1 4 module None
+char_289_gyuki E2 L70 P5 skill 1 5 module None
+char_289_gyuki E2 L70 P5 skill 1 6 module None
+char_289_gyuki E2 L70 P5 skill 1 7 module None
+char_289_gyuki E2 L70 P5 skill 1 7 module Some("uniequip_001_gyuki 1")
+char_289_gyuki E2 L70 P5 skill 1 7 module Some("uniequip_002_gyuki 1")
+char_289_gyuki E2 L70 P5 skill 1 7 module Some("uniequip_002_gyuki 2")
+char_289_gyuki E2 L70 P5 skill 1 7 module Some("uniequip_002_gyuki 3")
+char_289_gyuki E2 L70 P5 skill 1 8 module None
+char_289_gyuki E2 L70 P5 skill 1 9 module None
+char_363_toddi E0 L1 P0 skill 0 1 module None
+char_363_toddi E0 L1 P0 skill 0 7 module None
+char_363_toddi E0 L1 P0 skill -1 0 module None
+char_363_toddi E0 L50 P5 skill 0 1 module None
+char_363_toddi E0 L50 P5 skill 0 1 module Some("uniequip_001_toddi 1")
+char_363_toddi E0 L50 P5 skill 0 2 module None
+char_363_toddi E0 L50 P5 skill 0 3 module None
+char_363_toddi E0 L50 P5 skill 0 4 module None
+char_363_toddi E0 L50 P5 skill 0 5 module None
+char_363_toddi E0 L50 P5 skill 0 6 module None
+char_363_toddi E0 L50 P5 skill 0 7 module None
+char_363_toddi E0 L50 P5 skill 0 7 module Some("uniequip_001_toddi 1")
+char_363_toddi E0 L50 P5 skill -1 0 module None
+char_363_toddi E0 L50 P5 skill -1 0 module Some("uniequip_001_toddi 1")
+char_381_bubble E0 L1 P0 skill 0 1 module None
+char_381_bubble E0 L1 P0 skill 0 7 module None
+char_381_bubble E0 L1 P0 skill -1 0 module None
+char_381_bubble E0 L45 P5 skill 0 1 module None
+char_381_bubble E0 L45 P5 skill 0 1 module Some("uniequip_001_bubble 1")
+char_381_bubble E0 L45 P5 skill 0 2 module None
+char_381_bubble E0 L45 P5 skill 0 3 module None
+char_381_bubble E0 L45 P5 skill 0 4 module None
+char_381_bubble E0 L45 P5 skill 0 5 module None
+char_381_bubble E0 L45 P5 skill 0 6 module None
+char_381_bubble E0 L45 P5 skill 0 7 module None
+char_381_bubble E0 L45 P5 skill 0 7 module Some("uniequip_001_bubble 1")
+char_381_bubble E0 L45 P5 skill -1 0 module None
+char_381_bubble E0 L45 P5 skill -1 0 module Some("uniequip_001_bubble 1")
+char_381_bubble E1 L1 P0 skill 0 1 module None
+char_381_bubble E1 L1 P0 skill 0 7 module None
+char_381_bubble E1 L1 P0 skill -1 0 module None
+char_381_bubble E1 L60 P5 skill 0 1 module None
+char_381_bubble E1 L60 P5 skill 0 1 module Some("uniequip_001_bubble 1")
+char_381_bubble E1 L60 P5 skill 0 2 module None
+char_381_bubble E1 L60 P5 skill 0 3 module None
+char_381_bubble E1 L60 P5 skill 0 4 module None
+char_381_bubble E1 L60 P5 skill 0 5 module None
+char_381_bubble E1 L60 P5 skill 0 6 module None
+char_381_bubble E1 L60 P5 skill 0 7 module None
+char_381_bubble E1 L60 P5 skill 0 7 module Some("uniequip_001_bubble 1")
+char_381_bubble E1 L60 P5 skill -1 0 module None
+char_381_bubble E1 L60 P5 skill -1 0 module Some("uniequip_001_bubble 1")
+char_381_bubble E2 L1 P0 skill 0 1 module None
+char_381_bubble E2 L1 P0 skill 0 7 module None
+char_381_bubble E2 L1 P0 skill 0 9 module None
+char_381_bubble E2 L1 P0 skill -1 0 module None
+char_381_bubble E2 L70 P5 skill 0 10 module None
+char_381_bubble E2 L70 P5 skill 0 10 module Some("uniequip_001_bubble 1")
+char_381_bubble E2 L70 P5 skill 0 1 module None
+char_381_bubble E2 L70 P5 skill 0 1 module Some("uniequip_001_bubble 1")
+char_381_bubble E2 L70 P5 skill 0 2 module None
+char_381_bubble E2 L70 P5 skill 0 3 module None
+char_381_bubble E2 L70 P5 skill 0 4 module None
+char_381_bubble E2 L70 P5 skill 0 5 module None
+char_381_bubble E2 L70 P5 skill 0 6 module None
+char_381_bubble E2 L70 P5 skill 0 7 module None
+char_381_bubble E2 L70 P5 skill 0 7 module Some("uniequip_001_bubble 1")
+char_381_bubble E2 L70 P5 skill 0 8 module None
+char_381_bubble E2 L70 P5 skill 0 9 module None
+char_381_bubble E2 L70 P5 skill -1 0 module None
+char_381_bubble E2 L70 P5 skill -1 0 module Some("uniequip_001_bubble 1")
+char_4016_kazema E0 L1 P0 skill -1 0 module None
+char_4016_kazema E0 L50 P5 skill -1 0 module None
+char_4016_kazema E0 L50 P5 skill -1 0 module Some("uniequip_001_kazema 1")
+char_4016_kazema E1 L1 P0 skill -1 0 module None
+char_4016_kazema E1 L70 P5 skill -1 0 module None
+char_4016_kazema E1 L70 P5 skill -1 0 module Some("uniequip_001_kazema 1")
+char_4016_kazema E2 L1 P0 skill -1 0 module None
+char_4016_kazema E2 L80 P5 skill -1 0 module None
+char_4016_kazema E2 L80 P5 skill -1 0 module Some("uniequip_001_kazema 1")
+char_4016_kazema E2 L80 P5 skill -1 0 module Some("uniequip_002_kazema 1")
+char_4016_kazema E2 L80 P5 skill -1 0 module Some("uniequip_002_kazema 2")
+char_4016_kazema E2 L80 P5 skill -1 0 module Some("uniequip_002_kazema 3")
+char_402_tuye E0 L1 P0 skill -1 0 module None
+char_402_tuye E0 L50 P5 skill -1 0 module None
+char_402_tuye E0 L50 P5 skill -1 0 module Some("uniequip_001_tuye 1")
+char_464_cement E0 L1 P0 skill 0 1 module None
+char_464_cement E0 L1 P0 skill -1 0 module None
+char_464_cement E0 L50 P5 skill 0 1 module None
+char_464_cement E0 L50 P5 skill 0 1 module Some("uniequip_001_cement 1")
+char_464_cement E0 L50 P5 skill 0 2 module None
+char_464_cement E0 L50 P5 skill 0 3 module None
+char_464_cement E0 L50 P5 skill 0 4 module None
+char_464_cement E0 L50 P5 skill 0 5 module None
+char_464_cement E0 L50 P5 skill 0 6 module None
+char_464_cement E0 L50 P5 skill -1 0 module None
+char_464_cement E0 L50 P5 skill -1 0 module Some("uniequip_001_cement 1")
+char_500_noirc E0 L1 P0 skill -1 0 module None
+char_500_noirc E0 L30 P5 skill -1 0 module None
+char_501_durin E0 L1 P0 skill -1 0 module None
+char_501_durin E0 L30 P5 skill -1 0 module None
+char_503_rang E0 L1 P0 skill -1 0 module None
+char_503_rang E0 L30 P5 skill -1 0 module None

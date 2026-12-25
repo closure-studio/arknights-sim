@@ -8,6 +8,7 @@ mod failures;
 mod flags;
 mod global_aura;
 mod heals;
+mod keys;
 mod members;
 mod modes;
 mod operators;
