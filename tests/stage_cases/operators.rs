@@ -6,7 +6,7 @@ use crate::members::CROISSANT;
 use crate::modes::{add, object};
 use crate::sequences::HERS;
 use crate::slots::{BAIT, NCBOW, arena};
-use crate::unit_modes::{YOKAI, edited, field, mode0, record};
+use crate::unit_modes::{YOKAI, edited, exported, field, mode0, read, record};
 use arknights_sim::engine::{BattleController, PlayerSide};
 use arknights_sim::stage::{
     GameData, GridPosition, Input, Member, Operation, PrefabData, Run, UnitRef,
@@ -552,42 +552,9 @@ fn unblocked_attack_stops_movement_until_the_cast_finishes() {
     assert_eq!(ticks[first + duration].0, 1);
 }
 
-const SPINES: [&str; 2] = [
-    "CAB-101e7b2637ef94dc805cfeb0f017b91a_-8240740269301042936",
-    "CAB-101e7b2637ef94dc805cfeb0f017b91a_1189542449334074591",
-];
-
 fn combat_export() -> (Root, Value) {
-    use arknights_sim::stage::AssetKind;
-    use common::{SABER, SLIME, export};
-    let (root, mut manifest) = export::export(
-        &[SABER, SLIME],
-        &[
-            "tile_end",
-            "tile_forbidden",
-            "tile_road",
-            "tile_start",
-            "tile_wall",
-        ],
-    );
-    for (name, kind, key) in [
-        ("character", AssetKind::Character, RANG),
-        ("projectile", AssetKind::Projectile, "projectile_arrow"),
-        ("bake", AssetKind::Bake, SABER),
-        ("bake", AssetKind::Bake, "char_503_rang_defaultskin"),
-        ("spine", AssetKind::Spine, SPINES[0]),
-        ("spine", AssetKind::Spine, SPINES[1]),
-        ("skin", AssetKind::Skin, "char_503_rang_defaultskin"),
-    ] {
-        std::fs::create_dir_all(root.0.join(name)).unwrap();
-        let mut entry = json!({"kind":name,"key":key});
-        export::replace(&root, &mut entry, PREFABS.asset_record(kind, key).unwrap());
-        manifest["prefabs"].as_array_mut().unwrap().push(entry);
-    }
-    manifest["prefabs"]
-        .as_array_mut()
-        .unwrap()
-        .sort_by_key(|e| (e["kind"].to_string(), e["key"].to_string()));
+    let root = exported(&[common::SABER, common::SLIME], |_, _| None);
+    let manifest = read(root.0.join("manifest.json").to_str().unwrap());
     (root, manifest)
 }
 
@@ -595,7 +562,8 @@ fn combat_export() -> (Root, Value) {
 fn a_missing_spine_only_rejects_the_affected_run() {
     let (root, mut manifest) = combat_export();
     let entries = manifest["prefabs"].as_array_mut().unwrap();
-    entries.retain(|e| e["key"] != SPINES[1]);
+    let spine = "CAB-101e7b2637ef94dc805cfeb0f017b91a_1189542449334074591";
+    entries.retain(|e| e["key"] != spine);
     common::export::save(&root, &manifest);
     let p = PrefabData::open(&root.0).unwrap();
     run(&FIXTURE, &Input::default(), &p).unwrap();

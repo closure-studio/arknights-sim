@@ -426,6 +426,42 @@ fn a_mode_a_squad_run_cannot_execute_says_why() {
 }
 
 #[test]
+fn a_skeleton_path_id_does_not_resolve_in_another_bundle() {
+    const SKIN: &str = "char_120_hibisc_defaultskin";
+    let root = exported(&[ZOMSBR], |kind, key| {
+        let pointer = match (kind, key) {
+            // File 4, not 5, contains this asset.
+            ("enemy", ZOMSBR) => json!([5, 5324220112008395432_i64]),
+            // A valid face of another skin is not local to this one.
+            ("skin", SKIN) => json!([0, 1189542449334074591_i64]),
+            _ => return None,
+        };
+        let mut unit = record(kind, key);
+        let face = unit
+            .as_array_mut()?
+            .iter_mut()
+            .find(|c| c[1] == "Spine.Unity.SkeletonAnimation")?;
+        *field(face, "skeletonDataAsset") = pointer;
+        Some(unit)
+    });
+    let data = PrefabData::open(&root.0).unwrap();
+    let hibisc = Member {
+        character: "char_120_hibisc".into(),
+        ..spot(0, 1, 0)
+    };
+    let unit = MIRROR.assemble(&data, UnitRef::Member(&hibisc)).unwrap();
+    for (unit, missing) in [
+        (enemy_of(&data, ZOMSBR), "[5,5324220112008395432]"),
+        (unit, "[0,1189542449334074591]"),
+    ] {
+        let [gap] = &unit.unresolved[..] else {
+            panic!("expected only {missing}, got {:?}", unit.unresolved);
+        };
+        assert!(gap.to_string().contains(missing), "{gap}");
+    }
+}
+
+#[test]
 fn missing_animation_resources_are_named_where_they_are_referred_to() {
     const SHIELD: &str = "enemy_1006_shield";
     // Refers to the skeleton of SHIELD and has no bake record.

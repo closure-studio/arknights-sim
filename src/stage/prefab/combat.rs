@@ -42,8 +42,15 @@ pub(super) struct FighterData {
     holder_tilt: Option<(f32, f32)>,
     facing: Option<Judged<Facing>>,
     pub(super) animations: Animations,
-    /// The path of each `skeletonDataAsset` reference, and the asset it names.
-    skeletons: Vec<(String, i64)>,
+    skeletons: Vec<Skeleton>,
+}
+
+struct Skeleton {
+    path: String,
+    file: i32,
+    asset: i64,
+    /// Whether this face has a valid Start clip; None means the asset is missing.
+    start: Option<bool>,
 }
 /// The slots of one mode; `None` is an empty slot.
 pub(in crate::stage) struct Slots {
@@ -1227,6 +1234,23 @@ impl FighterData {
         });
     }
 
+    // Clip lookup uses the face's SkeletonDataAsset (26B24FC, 26B2510), not the unit name.
+    pub(super) fn bind_skeletons(&mut self, bundle: &str, spines: &Spines<'_>) {
+        for face in &mut self.skeletons {
+            if let Some((file, data)) = spines.get(bundle, face.file, face.asset) {
+                self.animations.spine(file, data);
+                face.start = Some(animation::valid_start(file, data));
+            }
+        }
+    }
+
+    pub(super) fn has_start_faces(&self) -> bool {
+        let [a, b] = self.skeletons.as_slice() else {
+            return false;
+        };
+        a.asset != b.asset && [a, b].iter().all(|s| s.file == 0 && s.start == Some(true))
+    }
+
     fn animators(&mut self, f: &Faults<'_>, h: &Hierarchy<'_>, skin: bool) {
         let one = |c: &Component<'_>, field| c.data.bits(field).ok() == Some(1f32.to_bits());
         for c in h.components.values() {
@@ -1236,7 +1260,12 @@ impl FighterData {
                     "{record}SkeletonAnimation [0,{}].skeletonDataAsset [{file},{asset}]",
                     c.id
                 );
-                self.skeletons.push((path, asset));
+                self.skeletons.push(Skeleton {
+                    path,
+                    file,
+                    asset,
+                    start: None,
+                });
             }
             if ANIMATORS.contains(&c.name) {
                 let scale = "_spineScale";
@@ -1724,8 +1753,8 @@ impl PrefabData {
     pub(super) fn missing_skeletons(&self, log: &Log, key: &str) -> Option<Reported> {
         let rule = Data("require this SkeletonDataAsset");
         let skeletons = self.fighters[key].skeletons.iter();
-        let missing = skeletons.filter(|(_, asset)| !self.starts.contains_key(asset));
-        missing.fold(None, |_, (path, _)| Some(self.reject(log, key, path, rule)))
+        let missing = skeletons.filter(|s| s.start.is_none());
+        missing.fold(None, |_, s| Some(self.reject(log, key, &s.path, rule)))
     }
 
     /// Reports every animation resource the unit refers to that has no record.
