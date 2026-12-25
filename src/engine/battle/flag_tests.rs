@@ -176,7 +176,7 @@ fn a_push_brings_a_flag_and_takes_it_away() {
     assert_eq!(costs(&mut b, |b| advance_until(b, end)), [13, 3, 4]);
     assert!(!b.enemy(slime).block_free());
     assert_eq!(
-        costs(&mut dead, |b| b.finish_me(slime, Reason::Death)),
+        costs(&mut dead, |b| b.finish_me(slime, Reason::HpZero)),
         [13, 3, 4]
     );
 }

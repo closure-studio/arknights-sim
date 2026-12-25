@@ -51,6 +51,8 @@ mod global_modifier_tests;
 #[cfg(test)]
 mod heal_tests;
 mod lifecycle;
+#[cfg(test)]
+mod lifecycle_tests;
 mod modifier;
 #[cfg(test)]
 mod modifier_tests;
@@ -88,7 +90,7 @@ mod trait_tests;
 mod turn_tests;
 pub use buff::{BuffError, BuffId};
 pub(crate) use buff_service::By;
-use lifecycle::Reason;
+pub(crate) use lifecycle::Reason;
 pub(crate) use push::{FORCES, ZERO_INDEX};
 
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.

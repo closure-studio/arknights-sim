@@ -203,7 +203,7 @@ fn a_group_goes_on_through_a_stun() {
 fn a_unit_that_leaves_ends_the_group_and_drops_its_children() {
     let (b, id, _) = toddifons(&[(50, 2)]);
     let uid = b.instance_uid(id);
-    for reason in [Reason::Withdraw, Reason::Death] {
+    for reason in [Reason::Withdraw, Reason::HpZero] {
         // After the spells, with both children and with one.
         for frames in [0, 1, 30] {
             let mut b = b.clone();
@@ -237,7 +237,7 @@ fn a_unit_that_leaves_before_its_spells_or_between_them_marks_no_one() {
     for (scale, leaves, ends, marks) in [
         (0.25, None, &[0, 0, 0][..], 1),
         (0.25, Some(Reason::Withdraw), &[1], 0),
-        (0.25, Some(Reason::Death), &[1], 0),
+        (0.25, Some(Reason::HpZero), &[1], 0),
         (100., None, &[1], 0),
     ] {
         let mut group = None;

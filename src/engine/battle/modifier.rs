@@ -226,8 +226,7 @@ impl BattleController {
                 if modifier.has(Modifier::DAMAGE_IS_UNDEADABLE_THIS_TIME) {
                     hp = hp.max(Fp::from(1));
                 }
-                let killer = modifier.source(self);
-                self.set_hp(id, hp, killer, |_, _| {});
+                self.set_hp(id, hp, |_, _| {});
                 // With what a buff that has kept it alive has done since (94-p56c #1597980).
                 let unit = self.unit(id);
                 modifier.real_delta = unit.hp - before + unit.es - es;
@@ -381,12 +380,11 @@ impl BattleController {
     /// SetHpInternal 27BD378 without its three switches: nothing for a unit that is not alive. An `hp` that
     /// leaves nothing is an attempt, of which its buffs hear first. One that is cancelled changes the HP of
     /// that moment by its real delta alone and leaves 1 at least (27BD5E8-610, 27BD974). Then a unit without
-    /// HP dies, by the hand of `killer` if that is what has done it. `written` finds the HP before the write.
+    /// HP dies. `written` finds the HP before the write.
     pub(super) fn set_hp(
         &mut self,
         id: InstanceId,
         mut hp: Fp,
-        killer: Option<InstanceId>,
         written: impl FnOnce(&mut Self, Fp),
     ) {
         if !self.alive(id) {
@@ -456,10 +454,10 @@ impl BattleController {
             self.record(Event::HpZero { uid });
             // Entity.OnHpZero 27C00E8.
             self.raise(BuffEvent::OwnerBeforeDead, id, Layer::default());
-            self.finish_by(id, Reason::Death, killer);
+            self.finish_me(id, Reason::HpZero);
         }
         // 27BDB24.
-        if consumer.is_some() && self.alive_or_reborn(id) {
+        if consumer.is_some() && self.unfinished(id) {
             let given = Layer {
                 main_buff: consumer,
                 ..Layer::default()
@@ -474,7 +472,7 @@ impl BattleController {
         self.unit_mut(id).recovery.update(dt);
         while self.unit_mut(id).recovery.next() {
             let hp = self.unit(id).hp + Fp::from(1);
-            self.set_hp(id, hp, None, |_, _| {});
+            self.set_hp(id, hp, |_, _| {});
         }
         self.record_recovery(id, before);
     }

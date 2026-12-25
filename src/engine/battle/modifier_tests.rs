@@ -992,7 +992,7 @@ fn a_write_compares_with_the_tolerance() {
             let (log, name) = (log.clone(), format!("T{}", event as u32));
             does(&mut b, target, event, move |_, _| log.say(name.clone()));
         }
-        b.set_hp(target, hp, None, |_, _| {});
+        b.set_hp(target, hp, |_, _| {});
         (b.unit(target).hp.raw_value(), log.take())
     };
     assert_eq!(written(Fp::from_raw(42_949)), (0, "T27".into()));

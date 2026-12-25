@@ -1400,13 +1400,13 @@ fn a_block_that_begins_or_ends_finishes_the_ended_buffs_of_both() {
     let ends = |b: &BattleController, gone: InstanceId, reason| {
         let mut b = b.clone();
         let from = b.trace().unwrap().len();
-        if let Reason::Death = reason {
+        if let Reason::HpZero = reason {
             b.unit_mut(gone).hp = Fp::from(0);
         }
         b.finish_me(gone, reason);
         paid(&b, from, [spot, slime])
     };
-    assert_eq!(ends(&b, slime, Reason::Death), [1, 0]);
+    assert_eq!(ends(&b, slime, Reason::HpZero), [1, 0]);
     assert_eq!(ends(&b, spot, Reason::Withdraw), [0, 1]);
 }
 

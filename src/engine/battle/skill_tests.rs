@@ -940,11 +940,11 @@ fn a_replaced_attack_that_is_cut_is_lost_and_the_next_one_is_plain() {
 /// Static evidence only: 2A511D4 and the interruption of the state machine.
 #[test]
 fn nothing_of_a_replaced_attack_outlives_its_operator() {
-    for reason in [Reason::Death, Reason::Withdraw] {
+    for reason in [Reason::HpZero, Reason::Withdraw] {
         let mut b = replaced(1504);
         let id = unit(&b, 607);
         let paid = sp(&b, id);
-        if let Reason::Death = reason {
+        if let Reason::HpZero = reason {
             struck(&mut b, None, id, Fp::from(1_000_000), DamageType::Physical);
         } else {
             b.finish_me(id, reason);

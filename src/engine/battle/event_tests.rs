@@ -2,6 +2,7 @@
 use super::ability_tests::{MAIN_01_01, SPOT, captured_battle, load};
 use super::buff_tests::{buff, run_for, struck, stunning};
 use super::lifecycle::Reason;
+use super::lifecycle_tests::finish;
 use super::node_tests::{
     Act, clear_all, cost, create, damage_scale, evade, finish_buff, give, named, new, with,
 };
@@ -194,8 +195,8 @@ fn a_leaving_unit_tells_each_buff_everything_at_its_turn() {
         let mut b = base.clone();
         costs(&mut b, |b| b.raise_finish(croissant, reason, killer))
     };
-    assert_eq!(told(Reason::Death, Some(rangers)), [1, 2, 4, 10, 20, 40]);
-    assert_eq!(told(Reason::Death, None), [1, 4, 10, 40]);
+    assert_eq!(told(Reason::HpZero, Some(rangers)), [1, 2, 4, 10, 20, 40]);
+    assert_eq!(told(Reason::HpZero, None), [1, 4, 10, 40]);
     assert_eq!(told(Reason::ReachExit, None), [3, 4, 30, 40]);
     assert_eq!(told(Reason::Withdraw, None), [4, 40]);
     assert_eq!(costs(&mut base, |b| hit(b, croissant)), [50]);
@@ -493,12 +494,12 @@ fn a_unit_leaves_through_the_buffs_and_the_pools() {
     let gone = |reason, killer| {
         let mut b = base.clone();
         // Those of its talents finish as well.
-        let mut told = costs(&mut b, |b| b.finish_by(croissant, reason, killer));
+        let mut told = costs(&mut b, |b| finish(b, croissant, reason, killer));
         told.dedup();
         told
     };
     assert_eq!(
-        gone(Reason::Death, Some(rangers)),
+        gone(Reason::HpZero, Some(rangers)),
         [1, 12, 3, 14, 4, 14, 15, 106]
     );
     assert_eq!(gone(Reason::Withdraw, None), [3, 14, 4, 14, 15, 106]);

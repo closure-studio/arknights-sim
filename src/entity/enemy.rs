@@ -53,6 +53,8 @@ pub struct Enemy {
     pub(crate) life_reduction: i32,
     /// Its way to the place where it is blocked, and that place (m_blockTween).
     pub(crate) slide: Option<(TweenId, Vec2)>,
+    /// See `EnemySpec::die`.
+    pub(crate) die: Option<f32>,
     /// See `Prefab::capsule`.
     capsule: Option<Capsule>,
 }
@@ -98,6 +100,7 @@ impl Enemy {
             ranged: data.ranged,
             tags: data.tags.clone(),
             slide: None,
+            die: run.enemies[template].die,
             capsule: prefab.capsule,
             prefab_key: key.clone(),
             template,

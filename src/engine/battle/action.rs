@@ -75,19 +75,14 @@ impl BattleController {
         reason: Reason,
         killer: Option<InstanceId>,
     ) {
-        use BuffEvent::{OwnerFinish, OwnerKilled, OwnerKilledByMainTarget, OwnerReachExit};
-        let events: &[_] = match (reason, killer) {
-            (Reason::Death, Some(_)) => &[OwnerKilled, OwnerKilledByMainTarget, OwnerFinish],
-            (Reason::Death, None) => &[OwnerKilled, OwnerFinish],
-            (Reason::ReachExit, _) => &[OwnerReachExit, OwnerFinish],
-            (Reason::Withdraw, _) => &[OwnerFinish],
-        };
         self.within(
             |top| top.main_target = killer,
             |battle| {
                 battle.walk(owner, false, |battle, uid| {
-                    for &event in events {
-                        battle.run_buff(event, BuffId { target: owner, uid });
+                    for &event in reason.events() {
+                        if killer.is_some() || event != BuffEvent::OwnerKilledByMainTarget {
+                            battle.run_buff(event, BuffId { target: owner, uid });
+                        }
                     }
                 });
             },

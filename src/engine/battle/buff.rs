@@ -888,15 +888,17 @@ impl BattleController {
         kept
     }
 
-    /// Unit.OnFinish 2BCEC0C, once the state machine has stopped and before the block of a unit that does
-    /// not die ends. Entity.OnFinish 27C0148 comes first: the killer and the pool hear of a death, then
+    /// Unit.OnFinish 2BCEC0C, once the state machine has stopped. Entity.OnFinish 27C0148 comes first: the killer and the pool hear of a death, then
     /// the buffs of the end. In [`Self::clear_buffs`] the finish of one finds what the later ones still
     /// give, and the end of one that held a mode still
     /// switches back, which puts the talents of the default mode on the unit until it is through. The
     /// abilities leave last, those of the operator before those of its mode (94-p56c #1442027-38), and
     /// the auras with them. Then the battle hears of it (26E6AAC).
-    pub(super) fn leave(&mut self, id: InstanceId, reason: Reason, killer: Option<InstanceId>) {
-        if let Reason::Death = reason {
+    pub(super) fn leave(&mut self, id: InstanceId, reason: Reason) {
+        // Whoever is on top (27C0220), whatever the modifier says.
+        let killer = self.context.0.top.source;
+        let killer = killer.and_then(|killer| killer.lock(self));
+        if reason.is_death() {
             if let Some(killer) = killer {
                 let given = Layer {
                     target: Some(ObjectPtr::new(self, id)),

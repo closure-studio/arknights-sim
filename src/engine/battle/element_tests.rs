@@ -178,7 +178,7 @@ fn a_unit_that_leaves_recovers_no_longer() {
     assert!(hurt(&mut b, Some(source), id, 1000, false).0);
     let log = Log::default();
     hears(&mut b, "T", id, &BREAK, &log);
-    b.finish_me(id, Reason::Death);
+    b.finish_me(id, Reason::HpZero);
     assert_eq!(log.take(), "eTfinish");
     let unit = b.unit(id);
     assert!(!unit.ep.recovering && !unit.has(Flag::ElementFreeAll));

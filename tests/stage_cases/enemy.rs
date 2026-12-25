@@ -1,12 +1,13 @@
+use crate::common::export::save;
 use crate::common::{
     ID, SLIME,
     replay::{E2, SEED, advance_to, recorded, stage},
 };
 use crate::slots::{Deploy, NCBOW, RANG, arena, input};
 use crate::stun::{BLOCKER, OPERATOR};
-use crate::unit_modes::{edited, field, mode0, record};
+use crate::unit_modes::{edited, field, mode0, read, record};
 use arknights_sim::engine::{BattleController, Enemy, Phase, SchedulerCounts, TickEvent};
-use arknights_sim::stage::Run;
+use arknights_sim::stage::{PrefabData, Run};
 use arknights_sim::trace::{Event, Record};
 use serde_json::json;
 use std::sync::Arc;
@@ -242,4 +243,63 @@ fn an_enemy_without_combat_walks_through_a_blocker_and_is_shot() {
     let held = |r: &Record| matches!(r.event, Event::Block { .. });
     assert!(!records.iter().any(held));
     assert!(hits(&records, OPERATOR) > 0 && hits(&records, RANGER) > 0);
+}
+
+/// 2B930EC-104: with `_useSpecificDeadAnim` an enemy stays an object for as long as its clip Die runs, half a
+/// second for the slime, and else for one second.
+#[test]
+fn a_death_clip_says_how_long_an_enemy_stays() {
+    let marked = |key: &str, specific: i32| {
+        let mut r = record("enemy", key);
+        let mut objects = r.as_array_mut().unwrap().iter_mut();
+        let enemy = objects.find(|o| o[1] == "Torappu.Battle.Enemy").unwrap();
+        *field(enemy, "_useSpecificDeadAnim") = json!(specific);
+        r
+    };
+    let (_root, data) = arena(SLIME, |enemy| {
+        enemy["attributes"]["maxHp"]["m_value"] = json!(1);
+    });
+    let stays = |specific: i32| {
+        let (_export, prefabs) = edited(&[SLIME], "enemy", SLIME, &marked(SLIME, specific));
+        let input = input(&[BLOCKER, (RANG, 2, (2, 1), 2)]);
+        let run = Run::load(&data, ID, &prefabs, &input).unwrap_or_else(|e| panic!("{e}"));
+        let mut b = recorded(Arc::new(run), 0);
+        let dies = |b: &BattleController| {
+            let mut rows = b.trace().unwrap().iter();
+            rows.any(|r| matches!(r.event, Event::Death { .. }))
+        };
+        while !dies(&b) {
+            b.on_tick(|_, _| {});
+        }
+        let from = b.fixed_frame_cnt();
+        while b.enemies().next().is_some() {
+            b.on_tick(|_, _| {});
+        }
+        b.fixed_frame_cnt() - from
+    };
+    assert_eq!([0, 1].map(stays), [30, 15]);
+
+    // Without abilities nothing but that clip needs the skeleton.
+    const SPINE: &str = "_-8266391204662417824";
+    let (_root, data) = arena(NCBOW, |_| {});
+    let refused = |specific: i32| {
+        let mut r = marked(NCBOW, specific);
+        for slot in ["_combat", "_attack", "_attackTrigger"] {
+            *field(mode0(&mut r), slot) = json!([0, 0]);
+        }
+        let (export, _) = edited(&[NCBOW], "enemy", NCBOW, &r);
+        let mut manifest = read(export.0.join("manifest.json").to_str().unwrap());
+        let records = manifest["prefabs"].as_array_mut().unwrap();
+        let before = records.len();
+        records.retain(|e| e["kind"] != "spine" || !e["key"].as_str().unwrap().ends_with(SPINE));
+        assert_eq!(before - records.len(), 1);
+        save(&export, &manifest);
+        let prefabs = PrefabData::open(&export.0).unwrap();
+        let run = Run::load(&data, ID, &prefabs, &input(&[BLOCKER]));
+        run.err().map(|e| e.to_string())
+    };
+    assert_eq!(refused(0), None);
+    let error = refused(1).unwrap();
+    let missing = "skeletonDataAsset [4,-8266391204662417824]: require this SkeletonDataAsset";
+    assert!(error.contains(missing), "{error}");
 }

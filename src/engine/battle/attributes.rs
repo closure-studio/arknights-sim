@@ -110,7 +110,7 @@ impl BattleController {
                 let hp = self.unit(id).rescaled_hp();
                 // The row of a buff that has just come follows that of the HP, but comes before a death, as
                 // the row of its end needs it.
-                self.set_hp(id, hp, None, |battle, before| {
+                self.set_hp(id, hp, |battle, before| {
                     battle.record_recovery(id, before);
                     if battle.unit(id).hp == Fp::from(0) {
                         by.into_iter().for_each(|by| battle.show_buff(by));

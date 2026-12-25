@@ -121,7 +121,7 @@ fn what_forces_a_direction_shows_it_at_once() {
         let mut dead = b.clone();
         face(&mut dead, id, shown, true);
         face(&mut dead, id, LEFT, false);
-        dead.finish_me(id, Reason::Death);
+        dead.finish_me(id, Reason::HpZero);
         assert_eq!(aim(&dead, id), rest((-0.5, -1.)), "{shown:?}");
     }
     // An animation of the front alone asks for what shows, not for where the turn goes

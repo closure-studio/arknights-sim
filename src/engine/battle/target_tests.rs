@@ -183,7 +183,7 @@ fn a_dead_target_is_passed_over_and_the_next_is_still_hit() {
     assert_eq!(walk(b), expected);
     // It died between the start of the cast and its event.
     let mut b = base.clone();
-    b.finish_me(first, Reason::Death);
+    b.finish_me(first, Reason::HpZero);
     assert_eq!(walk(b), ["effect 608", "hit 608"]);
     // Both are out of the range by then.
     let mut b = base.clone();

@@ -668,7 +668,7 @@ fn a_late_attack_keeps_its_living_target_and_chooses_again_without_it() {
     assert_eq!(cast(hidden.clone()).0, [chosen[0]]);
     // It is dead.
     let mut dead = base.clone();
-    dead.finish_me(decoy, Reason::Death);
+    dead.finish_me(decoy, Reason::HpZero);
     assert_eq!(cast(dead.clone()), (vec![chosen[1]], end));
     // With no one else the cast is lost (2694854-68, 269675C), and the next can follow at once.
     dead.add_buff(enemy, None, flagged("hidden", Flag::Invincible))

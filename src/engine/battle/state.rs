@@ -37,7 +37,7 @@ impl BattleController {
     fn change_state(&mut self, id: InstanceId, next: i32, force: bool) {
         let last = self.unit(id).machine.current();
         let runs = last != StateMachine::STOPPED;
-        if next == last || !force && !(runs && self.lets_out(id, last, next)) {
+        if next == last || !(force || runs && self.lets_out(id, last, next)) {
             return;
         }
         let enemy = self.is_enemy(id);
@@ -207,6 +207,9 @@ impl BattleController {
             // 2B92F24.
             Some(EnemyState::Dead) => {
                 self.release(id);
+                // 2B93104.
+                let e = self.enemy_mut(id);
+                e.unit.recycle_delay = e.die.unwrap_or(e.unit.recycle_delay);
                 let uid = self.instance_uid(id);
                 self.record(Event::Die { uid });
             }

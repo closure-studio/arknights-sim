@@ -1631,6 +1631,17 @@ impl PrefabData {
         plays.map(|(clip, _)| clip).ok_or_else(missing)
     }
 
+    /// How long the clip Die of an enemy with `_useSpecificDeadAnim` runs, which is then how long it stays
+    /// an object. `None` without the animation, which leaves the delay alone (2B93024).
+    pub(in crate::stage) fn die_time(&self, log: &Log, key: &str) -> Checked<Option<f32>> {
+        const DIE: &str = "Die";
+        if !self.fighters[key].animations.has(DIE) {
+            return Ok(None);
+        }
+        let clip = self.played(log, key, DIE)?;
+        self.duration(log, key, DIE, clip).map(Some)
+    }
+
     fn duration(&self, log: &Log, key: &str, animation: &str, clip: &ClipData) -> Checked<f32> {
         clip.duration.ok_or_else(|| {
             let missing = self.missing_skeletons(log, key);

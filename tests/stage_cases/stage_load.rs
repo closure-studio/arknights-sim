@@ -586,7 +586,7 @@ fn spawn_requires_an_admitted_prefab() {
                 path,
                 "enemy enemy_1009_lurker components Torappu.Battle.Abilities.AdvancedCompoundToggleChecker"
             );
-            assert_eq!(*rule, 19);
+            assert_eq!(*rule, 18);
         }
         other => panic!("{LURKER}: expected Admission, got {other:?}"),
     }

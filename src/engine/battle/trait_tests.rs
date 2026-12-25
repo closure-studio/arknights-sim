@@ -2,7 +2,7 @@ use super::ability_tests::{RANG, input};
 use super::buff_tests::{buff, flagged, run_for, struck};
 use super::side_tests::{DATA, advance_until, start};
 use super::*;
-use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op};
+use crate::engine::{Attribute, Buff, Flag, InstanceId, ObjectPtr, Operation as Op};
 use crate::entity::DamageType;
 use crate::stage::{Module, Operation};
 
@@ -327,9 +327,14 @@ fn only_a_kill_of_plume_brings_cost_after_the_end_of_the_enemy() {
     });
     let units: Vec<_> = b.operators().map(|(id, _)| id).collect();
     let enemy = b.enemies().next().unwrap().0;
-    let strike = |b: &mut BattleController, source, atk| {
+    // As an ability does, whose owner is on top of the sources.
+    let strike = |b: &mut BattleController, source: Option<InstanceId>, atk| {
+        let top = source.map(|id| ObjectPtr::new(b, id));
         told(b, |b| {
-            struck(b, source, enemy, Fp::from(atk), DamageType::Physical);
+            b.within(
+                |layer| layer.source = top,
+                |b| struck(b, source, enemy, Fp::from(atk), DamageType::Physical),
+            );
         })
     };
     assert_eq!(strike(&mut b, Some(units[0]), 1).len(), 1);

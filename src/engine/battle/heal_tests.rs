@@ -242,7 +242,7 @@ fn a_target_that_leaves_gets_nothing() {
     // stays for the 1.1 s of _escapeTime, which end between the 33rd and the 34th tick.
     for (after, reason, expected) in [
         (17, Reason::Withdraw, &[(18, "end 3"), (52, "2>1")][..]),
-        (17, Reason::Death, &[(18, "end 3"), (52, "2>1")]),
+        (17, Reason::HpZero, &[(18, "end 3"), (52, "2>1")]),
         (
             18,
             Reason::Withdraw,
@@ -250,14 +250,14 @@ fn a_target_that_leaves_gets_nothing() {
         ),
         (
             18,
-            Reason::Death,
+            Reason::HpZero,
             &[(18, "effect"), (30, "end 0"), (64, "2>1")],
         ),
     ] {
         let (mut b, spot, bubble, frame) = cast_at_bubble();
         run_for(&mut b, after);
         b.unit_mut(bubble).hp = match reason {
-            Reason::Death => Fp::from(0),
+            Reason::HpZero => Fp::from(0),
             _ => b.unit(bubble).hp,
         };
         b.finish_me(bubble, reason);
@@ -412,8 +412,8 @@ fn a_projectile_counts_the_atk_of_its_shooter_at_the_impact_or_at_the_launch() {
         (Some(Some(1)), Nothing, 5, true),
         // Dead, it lies there for a second more, without its buffs (27C03AC-C0). Withdrawn, it is
         // recycled at once (27BE5C0), and another unit in its slot is not the shooter.
-        (Some(None), Leave(Reason::Death), 0, true),
-        (None, Leave(Reason::Death), 0, true),
+        (Some(None), Leave(Reason::HpZero), 0, true),
+        (None, Leave(Reason::HpZero), 0, true),
         (Some(None), Leave(Reason::Withdraw), 5, false),
         (None, Leave(Reason::Withdraw), 0, false),
     ];
@@ -451,7 +451,7 @@ fn a_projectile_counts_the_atk_of_its_shooter_at_the_impact_or_at_the_launch() {
                 Remove => assert!(b.remove_buff_by_key(healer, "atk")),
                 Leave(reason) => {
                     let other = b.character(bubble).clone();
-                    if let Reason::Death = reason {
+                    if let Reason::HpZero = reason {
                         b.unit_mut(healer).hp = Fp::from(0);
                     }
                     b.finish_me(healer, *reason);

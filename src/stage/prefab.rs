@@ -21,6 +21,8 @@ pub(crate) struct Prefab {
     pub(crate) holder: (f32, f32),
     /// The solid collider of a dynamic body. A kinematic body has none here.
     pub(crate) capsule: Option<Capsule>,
+    /// `_useSpecificDeadAnim`: see [`PrefabData::die_time`].
+    pub(crate) specific_dead: bool,
 }
 
 struct Record<T> {

@@ -168,6 +168,8 @@ pub(crate) struct EnemySpec {
     /// `None` without a squad.
     pub combat: Option<Combat>,
     pub volume: i32,
+    /// See [`PrefabData::die_time`]. No enemy dies without a squad.
+    pub die: Option<f32>,
 }
 // FavorDB uses a step lookup.
 fn bracket<T>(frames: &KeyFrames<T>, level: i32) -> (&T, &T, f32) {
@@ -573,11 +575,13 @@ fn enemies(log: &Log, stage: &Stage, prefabs: &PrefabData, fight: bool) -> Resul
             prefabs.combat(log, key, false, |_| radius.map(Reach::Circle), admit)
         });
         let volume = enemy.block_volume.filter(|&v| v >= 0);
+        let die = (fight && prefab.specific_dead).then(|| prefabs.die_time(log, key));
         Ok(EnemySpec {
             side: prefab.side,
             panel,
             volume: volume.unwrap_or(prefab.volume),
             combat: combat.transpose()?,
+            die: die.transpose()?.flatten(),
         })
     }))
 }

@@ -15,7 +15,7 @@ use super::sp::Sp;
 use crate::engine::context::AttackInfo;
 use crate::engine::{
     BattleEvent, BuffId, EventPool, Fp, FrameTicker, InstanceId, Listener, ObjectPtr,
-    PeriodicTicker, PlayerSide, PrecisePeriodicTimer, TweenId, UnitEvent, UnitTweens,
+    PeriodicTicker, PlayerSide, PrecisePeriodicTimer, Reason, TweenId, UnitEvent, UnitTweens,
 };
 use crate::math::{EPS, Vec2, norm};
 use crate::read::LoadError;
@@ -116,6 +116,10 @@ pub(crate) struct Unit {
     pub playing: Option<Playing>,
     /// m_stateMachine.
     pub machine: StateMachine,
+    /// Why it leaves, once it does: Entity.finishReason.
+    pub finish_reason: Option<Reason>,
+    /// m_delayToRecycle: how long it stays an object after that, in seconds.
+    pub recycle_delay: f32,
     /// The ability and the targets that its last search has found for ATTACK, which takes them as it is
     /// entered.
     pub found: Option<(AbilityId, Vec<InstanceId>)>,
@@ -446,6 +450,9 @@ impl Unit {
             events: EventPool::default(),
             playing: None,
             machine: StateMachine::new(StateMachine::STOPPED),
+            finish_reason: None,
+            // 2B87378, 2B69F68.
+            recycle_delay: 1.,
             found: None,
             left,
             back: false,

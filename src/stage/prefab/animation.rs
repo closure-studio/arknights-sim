@@ -85,6 +85,9 @@ impl Animations {
         let rule = "require none between two animations that a unit which attacks plays in a run";
         f.check(!mixed, "_mixSettings", Abilities(rule));
     }
+    pub(super) fn has(&self, key: &str) -> bool {
+        self.rows.contains_key(key)
+    }
     /// The clip that the only row of `key` plays, if it is readable, and whether it does so without
     /// loop at speed 1.
     pub(super) fn plays(&self, key: &str) -> Option<(&ClipData, bool)> {
@@ -123,7 +126,7 @@ impl Animations {
         } else {
             &["Move", "Stun"]
         };
-        let has = |key: &&&'static str| self.rows.contains_key(plays(key));
+        let has = |key: &&&'static str| self.has(plays(key));
         let played = ["Idle", "Die"].iter().chain(optional.iter().filter(has));
         let rule = "require one _animations row whose clip has no events on a unit that attacks";
         for &key in played {

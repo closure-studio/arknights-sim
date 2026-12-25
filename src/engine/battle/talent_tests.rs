@@ -305,9 +305,9 @@ fn a_heal_gives_its_buff_before_it_acts_whatever_it_heals() {
 #[test]
 fn a_heal_whose_operator_has_left_comes_without_the_buff() {
     // 93-p56b battle 0 has the withdrawal (F1696-1699). Both detach the ability (3094C64).
-    for reason in [Reason::Withdraw, Reason::Death] {
+    for reason in [Reason::Withdraw, Reason::HpZero] {
         let (mut b, spot, bubble) = heal_in_flight();
-        if let Reason::Death = reason {
+        if let Reason::HpZero = reason {
             b.unit_mut(spot).hp = Fp::from(0);
         }
         b.finish_me(spot, reason);
@@ -381,7 +381,7 @@ fn bubble_weakens_whoever_hits_her_as_long_as_it_is_an_object() {
 
     // One that has died is still an object, for a second (274D45C asks for nothing else).
     dead.unit_mut(enemy).hp = Fp::from(0);
-    dead.finish_me(enemy, Reason::Death);
+    dead.finish_me(enemy, Reason::HpZero);
     assert!(hit(&mut dead, Some(enemy)));
     assert_eq!(dead.unit(enemy).atk(), weak);
     run_for(&mut dead, 60);
@@ -1322,7 +1322,7 @@ fn a_buff_starts_on_a_dead_enemy_too() {
     let enemy = b.enemies().next().unwrap().0;
     for dead in [false, true] {
         if dead {
-            b.finish_me(enemy, Reason::Death);
+            b.finish_me(enemy, Reason::HpZero);
         }
         let outer = passive("outer", BuffEvent::BuffStart, vec![create("a")]);
         let started = started(&mut b, |b| {

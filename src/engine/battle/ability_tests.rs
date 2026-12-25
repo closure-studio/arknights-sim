@@ -239,7 +239,7 @@ fn a_stunned_operator_that_loses_its_target_goes_idle_and_leaves_its_trigger_alo
     let target = targets(&battle, uid).pop().unwrap();
     let is_target = |&id: &InstanceId| battle.instance_uid(id) == target;
     let target = battle.enemies().map(|(id, _)| id).find(is_target).unwrap();
-    battle.finish_me(target, Reason::Death);
+    battle.finish_me(target, Reason::HpZero);
     advance_until(&mut battle, |b| !b.unit(id).abilities[0].listening);
     let lost = battle.fixed_frame_cnt() + 1;
     // The spell of the next P7 finds no target. The flag is set after the state poll of that tick
@@ -389,7 +389,7 @@ fn an_operator_goes_idle_the_way_it_was_deployed_unless_it_blocks() {
 
     // Once its cast ends with nothing left to hold it turns back.
     for enemy in battle.character(id).blocked.clone() {
-        battle.finish_me(enemy, Reason::Death);
+        battle.finish_me(enemy, Reason::HpZero);
     }
     assert!(!battle.unit(id).left);
     advance_until(&mut battle, |b| b.character(id).state() == Character::IDLE);
@@ -582,7 +582,7 @@ fn a_shooter_that_lies_dead_is_still_an_object() {
             events(b).any(|e| matches!(e, Event::Launch { .. }))
         });
         b.unit_mut(id).hp = Fp::from(0);
-        b.finish_me(id, Reason::Death);
+        b.finish_me(id, Reason::HpZero);
         run_for(&mut b, 20);
         assert_eq!((b.instance_uid(id), b.alive_or_reborn(id)), (uid, false));
         let hits = events(&b).filter_map(|e| match *e {

@@ -1,4 +1,4 @@
-use super::{BattleController, HALF_FIXED_DELTA_TIME_FP, Reason};
+use super::{BattleController, HALF_FIXED_DELTA_TIME_FP};
 use crate::engine::context::{AbilityRef, Layer};
 use crate::engine::{
     BattleEvent, BuffEvent, EnemyState, Fp, InstanceId, ObjectPtr, Routine, Step,
@@ -62,7 +62,7 @@ impl BattleController {
             }
             let (stage, enemy, _) = self.stage_and_enemy(id);
             if enemy.tick_cursor(stage, dt) {
-                self.finish_me(id, Reason::ReachExit);
+                self.reach_exit(id);
             }
         } else {
             let (stage, enemy, _) = self.stage_and_enemy(id);

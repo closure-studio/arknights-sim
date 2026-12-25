@@ -350,7 +350,7 @@ fn a_dead_enemy_slides_no_further() {
     b.knock_back(id, RIGHT, LEVEL_1);
     b.on_tick(|_, _| {});
     let position = b.enemy(id).map_position();
-    b.finish_me(id, Reason::Death);
+    b.finish_me(id, Reason::HpZero);
     b.on_tick(|_, _| {});
     assert_eq!(b.enemy(id).map_position(), position);
 }
@@ -364,7 +364,7 @@ fn pushed_enemies_pass_through_each_other() {
     b.add_buff(ids[1], None, stunning()).unwrap();
     put(&mut b, ids[0], (5.5, 2.));
     let mut alone = b.clone();
-    alone.finish_me(ids[1], Reason::Death);
+    alone.finish_me(ids[1], Reason::HpZero);
     let stands = b.enemy(ids[1]).map_position();
     for b in [&mut b, &mut alone] {
         b.knock_back(ids[0], RIGHT, LEVEL_1);
@@ -386,7 +386,7 @@ fn the_physics_writes_back_in_the_order_of_the_pushes() {
     // The second push of the same slide does not register it again.
     b.knock_back(ids[1], RIGHT, LEVEL_1);
     assert_eq!(registered(&b), [ids[1], ids[0]]);
-    b.finish_me(ids[1], Reason::Death);
+    b.finish_me(ids[1], Reason::HpZero);
     assert_eq!(registered(&b), [ids[0]]);
     slide(&mut b, ids[0]);
     assert_eq!(registered(&b), []);
