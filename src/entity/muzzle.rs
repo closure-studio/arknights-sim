@@ -23,7 +23,7 @@ pub(crate) struct Pose {
 
 /// `v` turned by a quaternion as Transform.GetPosition does it (2D388C, 2D392C-2D3944), whose order
 /// of operations decides the last digits.
-fn rotate([x, y, z, w]: [f32; 4], v: [f32; 3]) -> [f32; 3] {
+pub(crate) fn rotate([x, y, z, w]: [f32; 4], v: [f32; 3]) -> [f32; 3] {
     let a = [
         y * (-2. * y) - z * (2. * z),
         x * (2. * y) - w * (-2. * z),
@@ -121,6 +121,13 @@ impl Track {
             samples,
         }
     }
+    /// The one point that it stays at, if it does.
+    pub fn constant(&self) -> Option<[f32; 3]> {
+        match self.samples[..] {
+            [point] => Some(point),
+            _ => None,
+        }
+    }
 
     /// BakeMuzzleController 2706944–2706C10 and 2706D8C–2706F0C.
     fn at(&self, time: f32) -> [f32; 3] {
@@ -136,13 +143,13 @@ impl Track {
     }
 }
 
-/// Where an animation launches from.
-pub(crate) struct Muzzle {
+/// Where one mount point is during an animation.
+pub(crate) struct MountTrack {
     pub graphic: Graphic,
     /// Front, then Back for a unit that has one.
     pub faces: Vec<Arc<Track>>,
 }
-impl Muzzle {
+impl MountTrack {
     /// The offset from the unit `time` seconds into the animation.
     pub fn point(&self, time: f32, pose: Pose) -> [f32; 3] {
         let point = self.faces[usize::from(pose.back)].at(time);
@@ -193,7 +200,7 @@ fn a_muzzle_launches_from_all_three_axes_of_its_track() {
         height: 0.,
     };
     let track = Track::new(1, vec![[1., 4., -2.], [3., 8., 2.]]);
-    let muzzle = Muzzle {
+    let muzzle = MountTrack {
         graphic,
         faces: vec![Arc::new(track)],
     };

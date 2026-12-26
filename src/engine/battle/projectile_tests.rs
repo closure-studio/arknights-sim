@@ -1,0 +1,341 @@
+//! The rules of chapter 27 and 36 (T9), each on a projectile that is made for it and flies in a battle.
+use super::ability_tests::{MAIN_01_01, captured_battle};
+use super::turn_tests::turning;
+use crate::engine::ability::{BasicAttack, Channel};
+use crate::engine::projectile::{Launch, Origin, ProjectileClass, ProjectilePart, Scaling};
+use crate::engine::{BattleController, InstanceId};
+use crate::entity::{AbilityRef, BaseFields, Controller, MountKind, PartRef, Pose, ProjectileData};
+use crate::math::round4;
+use crate::parts::ability::ranged::{Destination, Lost, Plain, Ranged, Shooting};
+use crate::parts::projectile::class::{Life, LifeType, Simple};
+use crate::parts::projectile::movement::{
+    Advanced, Flight, Heading, Motion, MoveType, Movement, Paracurve, Reset,
+};
+use std::sync::Arc;
+
+pub(super) const OVER: Scaling = Scaling {
+    overwrite: true,
+    once: false,
+};
+pub(super) fn flight() -> Flight {
+    Flight {
+        heading: Heading::StartFace,
+        flat: false,
+        turns: true,
+        reaches_at_end: true,
+        reset_always: false,
+        reset_without_target: false,
+        reset: Reset::Plane,
+        keeps_place: false,
+        checks_when_reached: false,
+        only_in_time: 0.,
+    }
+}
+pub(super) fn advanced(speed: f32) -> Advanced {
+    Advanced {
+        way: MoveType::Trace,
+        speed,
+        speed_key: None,
+        distance: 0.,
+        comes_back: false,
+        back_scale: 0.25,
+        delay_to_start: 0.,
+        delay_after: 0.,
+        untrace: true,
+        once: false,
+        sharp: false,
+        inertia: false,
+        turn_speed: 0.,
+        dynamic: None,
+        force_mount: false,
+        turns_early: false,
+        stops_when_reached: false,
+    }
+}
+pub(super) fn simple(life: f32) -> Simple {
+    Simple {
+        life: Life {
+            kind: LifeType::Limited,
+            time: life,
+            from_board: false,
+        },
+        hits: (LifeType::Limited, 1),
+        hits_key: None,
+        block_limit: None,
+        stops_at_max: true,
+        stops_at_first: false,
+        needs_source: false,
+        forces_at_end: true,
+        forces_on_reach: false,
+        reaches_at_end: false,
+    }
+}
+pub(super) fn base_fields() -> BaseFields {
+    BaseFields {
+        kind: 0,
+        delay: 0.,
+        delay_key: None,
+        keep: -1.,
+        shown: true,
+        fix_left: true,
+        reached_event: false,
+        eliminatable: None,
+        adjustable: None,
+        managed: false,
+        repeat: false,
+        controller: Controller {
+            detach_on_leave: false,
+            detach_on_stop: false,
+            only_trace: false,
+            once: false,
+            no_buffs: false,
+            no_attachments: false,
+            own_board: false,
+            closing: Arc::default(),
+            closing_on_hit: false,
+            closing_on_reach: false,
+            detach_closing: false,
+        },
+    }
+}
+pub(super) fn made(
+    key: &str,
+    class: impl ProjectileClass + 'static,
+    parts: Vec<Arc<dyn ProjectilePart>>,
+) -> ProjectileData {
+    ProjectileData {
+        key: key.into(),
+        class: Arc::new(class),
+        base: base_fields(),
+        parts,
+    }
+}
+pub(super) fn moves(speed: f32) -> Arc<dyn ProjectilePart> {
+    Arc::new(Movement {
+        flight: flight(),
+        kind: advanced(speed),
+    })
+}
+/// As `projectile_arrow`, but straight.
+pub(super) fn arrow(key: &str, speed: f32, life: f32) -> Arc<ProjectileData> {
+    Arc::new(made(key, simple(life), vec![moves(speed)]))
+}
+pub(super) fn shooter(base: BasicAttack, shot: Arc<ProjectileData>) -> Ranged<Plain> {
+    Ranged {
+        base,
+        own: Shooting {
+            shot,
+            mount: MountKind(2),
+            group: None,
+            to: Destination::Target,
+            lost: Lost::Nowhere,
+            cached: Some(true),
+            waits: false,
+            keeps: false,
+            tells_end: false,
+            anim_end: None,
+            tells_start: false,
+        },
+        kind: Plain,
+    }
+}
+pub(super) fn fire(
+    b: &mut BattleController,
+    a: &AbilityRef,
+    data: &Arc<ProjectileData>,
+    target: InstanceId,
+) -> InstanceId {
+    let owner = b.ability(a).owner.lock(b).unwrap();
+    let (start, target) = (
+        b.aim_at(owner, MountKind(2)),
+        b.aim_at(target, MountKind::HIT),
+    );
+    b.launch(Launch {
+        data,
+        from: Origin::Ability(a.clone()),
+        start,
+        target,
+    })
+}
+
+/// 94-p56c battle 3: the 16 molotovs that hit Meteor on (3,3) while she faced right end at
+/// x = 2.97 (impacts 1721818-2133441). To the left her FaceSwitcher moves the other way, as in the
+/// launch of 94-p56c battle 4 (seq 2475249). Her back has the point 2 ulp above that of her front.
+#[test]
+fn the_point_of_a_hit_follows_the_face_and_the_side() {
+    let mut b = captured_battle(include_str!(
+        "../../../tests/references/94-p56c.4.wk_armor_2.trace"
+    ));
+    while b.fixed_frame_cnt() < 1445 {
+        b.on_tick(|_, _| {});
+    }
+    let found = b.operators().find(|&(id, _)| b.instance_uid(id) == 580);
+    let id = found.unwrap().0;
+    let baked = b.unit(id).body.unwrap().mounts[1].unwrap();
+    assert_eq!(
+        baked.map(|[_, y, _]| y.to_bits()),
+        [0x3fd8_2d86, 0x3fd8_2d88]
+    );
+    let (x, _) = b.character(id).tile.center();
+    let at = |b: &mut BattleController, back, left| {
+        let unit = b.unit_mut(id);
+        (unit.back, unit.left) = (back, left);
+        b.mount_point(id, MountKind::HIT)
+    };
+    let [right, left] = [false, true].map(|left| at(&mut b, false, left));
+    assert_eq!([right, left].map(|[at, ..]| round4(at - x)), [-0.03, 0.03]);
+    // Hers alone lies off the plane of the graphic, 0.0963 behind it, which a turn of 180° about y
+    // brings before it (26B0C94-B8). The camera sees it lower by 0.026 then.
+    assert_eq!(
+        [0, 1].map(|i| round4([right, left][i][1] - right[1])),
+        [0., -0.026]
+    );
+    // On her tile those 2 ulp are rounded away, so here the two points lie further apart.
+    b.unit_mut(id).playback = None;
+    b.unit_mut(id).body.as_mut().unwrap().mounts[1] = Some([[0., 1., 0.], [0., 2., 0.]]);
+    let [front, back] = [false, true].map(|back| at(&mut b, back, false));
+    assert!(back[1] > front[1] + 0.1);
+}
+
+fn found(b: &BattleController, uid: u32) -> InstanceId {
+    let mut units = b.units().map(|(id, _)| id);
+    units.find(|&id| b.instance_uid(id) == uid).unwrap()
+}
+
+/// What the shots 91 and, at F1433, 96 aim at (aim56 of 95-p56d battle 2). Specter turns under a
+/// shot too (12, battle 0): her point is in the axis but for the roll of her skin.
+#[test]
+fn a_shot_follows_its_target_through_a_turn() {
+    let (mut b, id) = turning(1311);
+    for (frame, point) in [
+        (1312, [0x407e_147b, 0x400e_09ba, 0xbf03_1812_u32]),
+        (1313, [0x407d_0435, 0x400d_d88a, 0xbf04_6cd8]),
+        (1314, [0x407c_7014, 0x400d_571a, 0xbf07_ed9c]),
+        (1315, [0x4080_20c5, 0x400d_34bc, 0xbf08_dbb9]),
+        (1316, [0x4080_51f4, 0x400c_ac99, 0xbf0c_8ae9]),
+        (1317, [0x4080_d364, 0x400c_6288, 0xbf0e_8c0a]),
+        (1433, [0x4080_f5c3, 0x400c_5fbe, 0xbf0e_9f60]),
+    ] {
+        while b.fixed_frame_cnt() < frame {
+            b.on_tick(|_, _| {});
+        }
+        assert_eq!(
+            b.mount_point(id, MountKind::HIT).map(f32::to_bits),
+            point,
+            "{frame}"
+        );
+    }
+    let mut b = captured_battle(include_str!(
+        "../../../tests/references/95-p56d.0.main_04-02.trace"
+    ));
+    for (frame, z) in [(1391, 0xbe7f_97d0_u32), (1392, 0xbe7f_97d1)] {
+        while b.fixed_frame_cnt() < frame {
+            b.on_tick(|_, _| {});
+        }
+        assert_eq!(
+            b.mount_point(found(&b, 12), MountKind::HIT)[2].to_bits(),
+            z,
+            "{frame}"
+        );
+    }
+}
+
+#[test]
+fn a_muzzle_turns_and_a_point_in_the_axis_stays() {
+    let (mut b, id) = turning(1314);
+    let target = b.enemies().next().unwrap().0;
+    let slot = b.channel(id, Channel::Attack).unwrap();
+    let key = b.anim_key(&slot).unwrap();
+    b.play_ability_clip(&slot, &key, 1.);
+    let playback = b.unit_mut(id).playback.as_mut().unwrap();
+    playback.elapsed = 0.5;
+    let muzzle = playback.clip.mounts[&MountKind(2)].clone();
+    let root = b.root_position(id)[0];
+    // She stands almost edge-on.
+    let pose = b.unit(id).pose();
+    let still = Pose { turn: None, ..pose };
+    let beside = |pose| (muzzle.point(0.5, pose)[0]).abs();
+    assert!(beside(still) > 0.16 && beside(pose) < 0.01);
+    let expected = muzzle.point(0.5, pose)[0] + root;
+    let shot = fire(&mut b, &slot, &arrow("test", 1., 5.), target);
+    assert!((b.shot(shot).position[0] - expected).abs() < 2e-4);
+    // 57-refs battle 0: the slime 155 turns at F3332 under the arrow 166, whose aim it does not
+    // change, for its point is in the axis.
+    let mut b = captured_battle(include_str!(
+        "../../../tests/references/57-refs.0.main_01-01.trace"
+    ));
+    let mut turned = 0;
+    while b.fixed_frame_cnt() < 3340 {
+        b.on_tick(|_, _| {});
+        if b.fixed_frame_cnt() < 3332 {
+            continue;
+        }
+        let id = found(&b, 155);
+        let body = b.unit(id).body.unwrap();
+        let pose = b.unit(id).pose();
+        turned += u32::from(pose.turn.is_some());
+        let still = Pose { turn: None, ..pose };
+        let points = [pose, still].map(|pose| body.graphic.point(body.mounts[1].unwrap()[0], pose));
+        assert_eq!(points[0], points[1]);
+    }
+    assert_eq!(turned, 6);
+}
+
+/// The step of this frame on a copy with the target it had in that frame, before round4 hides low bits.
+fn before_rounding(b: &mut BattleController, frame: u32, uid: u32) -> [u32; 3] {
+    while b.fixed_frame_cnt() < frame - 1 {
+        b.on_tick(|_, _| {});
+    }
+    let mut ids = b.projectile_ids().into_iter();
+    let projectile = ids.find(|&id| b.instance_uid(id) == uid).unwrap();
+    let index = b.shot(projectile).movement.unwrap();
+    let me = PartRef { projectile, index };
+    let mut old = b.clone();
+    b.on_tick(|_, _| {});
+    let target = b.shot_part::<Motion>(me).target;
+    Paracurve::step_to(&mut old, me, target, &flight()).map(f32::to_bits)
+}
+
+#[test]
+fn raised_left_arrow() {
+    let mut b = captured_battle(MAIN_01_01);
+    // 41-p51-b battle 2, F4086 and F4088, UID 479: rise and retimed descent.
+    assert_eq!(
+        before_rounding(&mut b, 4086, 479),
+        [1084899907, 1068829025, 3208876400]
+    );
+    assert_eq!(
+        before_rounding(&mut b, 4088, 479),
+        [1084472800, 1065940993, 3205292191]
+    );
+}
+
+#[test]
+fn short_mocock_shot() {
+    // 41-p51-b battle 2, F2687, UID 397: below the raise threshold, targeting a skin.
+    assert_eq!(
+        before_rounding(&mut captured_battle(MAIN_01_01), 2687, 397),
+        [1084025522, 1079030772, 3197237101]
+    );
+}
+
+#[test]
+fn flipped_muzzle() {
+    // 41-p51-b battle 2, F4595, UID 504: back face, left.
+    assert_eq!(
+        before_rounding(&mut captured_battle(MAIN_01_01), 4595, 504),
+        [1084855828, 1075786062, 3208339801]
+    );
+}
+
+#[test]
+fn skin_roll() {
+    // 19-sB battle 2, F387, UID 282: FaceSwitcher roll changes the launch point.
+    let mut b = captured_battle(include_str!(
+        "../../../tests/references/19-sB.2.main_01-09.trace"
+    ));
+    assert_eq!(
+        before_rounding(&mut b, 387, 282),
+        [1085526252, 1076575917, 3209082410]
+    );
+}

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use super::modifier::Modifier;
 use super::tween::Callback;
-use super::{BattleController, BuffId, InstanceId};
+use super::{BattleController, BuffId, InstanceId, ObjectPtr};
 use crate::entity::{Element, Flag};
 
 /// Entity.Event (cs 490743): what the pool of one unit tells of, as far as something raises it.
@@ -43,6 +43,10 @@ pub(crate) enum UnitEvent {
     SideSwitch,
     /// The state DOZE begins or ends.
     DozeChanged,
+    /// ON_CREATE_PROJECTILE (40).
+    ProjectileCreated,
+    /// ON_PROJECTILE_REACHED (41).
+    ProjectileReached,
 }
 
 /// BattleEvent (cs 270702): what the pool of the battle tells of, as far as something raises it.
@@ -77,6 +81,7 @@ pub(crate) enum Arg {
     Nothing,
     Modifier(Modifier),
     Buff(BuffId),
+    Projectile(ObjectPtr),
     /// Which one has changed (27C3E00).
     Flag(Flag),
     /// The one that breaks (27C6B6C, 27C6BD0).

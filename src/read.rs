@@ -521,7 +521,6 @@ pub(crate) enum Unused {
     /// Native reads it in a battle, and here a later task of P5_BATTLE_FRAMEWORK.md will: whoever does so
     /// deletes the variant. Nothing that exists now would do anything else for its value.
     P6,
-    T9,
     T11,
     T12,
 }

@@ -1,11 +1,13 @@
 //! Heal and RangedHeal (303D69C, 303F1A8).
 use crate::engine::ability::{AbilityClass, Animated, HitList, merge_scale};
 use crate::engine::action::ActionList;
+use crate::engine::projectile::{Launch, Origin, Scaling};
 use crate::engine::{BattleController, Fp, InstanceId};
 use crate::entity::{
-    AbilityEvent, AbilityRef, Assignment, Effects, HitRef, MELEE, RANGED, Shot, States,
+    AbilityEvent, AbilityRef, Assignment, Effects, MELEE, MountKind, ProjectileData, RANGED, States,
 };
 use crate::parts::node::hit::{ElementHit, Heal as HealNode};
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub(crate) struct Heal {
@@ -29,6 +31,21 @@ impl Heal {
             ignore_free: self.ignore_free,
             force_cached: self.force_cached,
         }
+    }
+}
+impl Heal {
+    #[cfg(test)]
+    pub fn main_node(b: &BattleController, a: &AbilityRef) -> Option<crate::entity::HitRef> {
+        Some(
+            b.ability(a)
+                .own
+                .get::<Healing>()
+                .0
+                .as_ref()?
+                .main
+                .state
+                .clone(),
+        )
     }
 }
 impl AbilityClass for Heal {
@@ -75,37 +92,20 @@ impl AbilityClass for Heal {
         b.ability_mut(a).own.get_mut::<Healing>().0 =
             Some(HitList::new(scale, None, main, element));
     }
-    fn heal_node(&self, b: &BattleController, a: &AbilityRef) -> Option<HitRef> {
-        Some(
-            b.ability(a)
-                .own
-                .get::<Healing>()
-                .0
-                .as_ref()?
-                .main
-                .state
-                .clone(),
-        )
-    }
+    /// ApplyHealScale 303DD74. It counts from the scale that its data gave.
     fn scale_shot(
         &self,
         b: &mut BattleController,
         a: &AbilityRef,
         scale: Fp,
-        overwrite: bool,
-    ) -> bool {
-        let Some(list) = &b.ability(a).own.get::<Healing>().0 else {
-            return false;
-        };
-        let node = self.node(b, list.scale(scale, overwrite));
-        b.ability_mut(a)
-            .own
-            .get_mut::<Healing>()
-            .0
-            .as_mut()
-            .expect("assigned heal")
-            .replace(node);
-        true
+        how: Scaling,
+    ) -> Option<Fp> {
+        let list = b.ability(a).own.get::<Healing>().0.as_ref()?;
+        let before = list.original;
+        let node = self.node(b, list.scale(scale, how.overwrite));
+        let own = b.ability_mut(a).own.get_mut::<Healing>();
+        own.0.as_mut().expect("assigned heal").replace(node);
+        Some(before)
     }
     fn event_actions(
         &self,
@@ -130,7 +130,8 @@ impl AbilityClass for Heal {
 #[derive(Debug)]
 pub(crate) struct RangedHeal {
     pub base: Heal,
-    pub shot: Shot,
+    pub shot: Arc<ProjectileData>,
+    pub mount: MountKind,
 }
 impl AbilityClass for RangedHeal {
     fn base(&self) -> Option<&dyn AbilityClass> {
@@ -165,11 +166,20 @@ impl AbilityClass for RangedHeal {
         b: &mut BattleController,
         a: &AbilityRef,
         target: Option<InstanceId>,
-        _: &Effects,
+        effects: &Effects,
     ) {
-        self.base.cast_on_target(b, a, target, &Effects::default());
-        if let Some(id) = target {
-            b.launch_ability(a, id, &self.shot);
+        let direct = Effects {
+            actions: effects.actions.clone(),
+            ..Effects::default()
+        };
+        self.base.cast_on_target(b, a, target, &direct);
+        if let Some(target) = target {
+            b.launch(Launch {
+                data: &self.shot,
+                from: Origin::Ability(a.clone()),
+                start: b.aim_at(b.ability_owner(a), self.mount),
+                target: b.aim_at(target, MountKind::HIT),
+            });
         }
     }
 }

@@ -204,7 +204,8 @@ impl ActionNode for CreateBuff {
             data: Arc::clone(&self.data),
             board: battle.board(board).clone().into(),
         };
-        let new = battle.new_buff(owner, source, &given);
+        let ability = snapshot.buff.and_then(|buff| battle.buff_ability(buff));
+        let new = battle.new_buff(owner, source, &given, ability.as_ref());
         if let (Some(new), Some(parent), Some(ends)) = (new, snapshot.buff, self.derived) {
             battle.derive(new, parent, ends);
         }
@@ -213,7 +214,7 @@ impl ActionNode for CreateBuff {
 }
 
 /// The BuffData `new` that `node` gives this `owner`, with the nodes of its template.
-fn new_buff(
+pub(super) fn new_buff(
     node: &Object<'_>,
     mut new: Object<'_>,
     owner: ActionTargetType,

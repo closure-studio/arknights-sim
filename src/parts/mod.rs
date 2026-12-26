@@ -6,10 +6,12 @@ pub(crate) mod behaviour;
 pub(crate) mod buff;
 pub(crate) mod checker;
 pub(crate) mod node;
+pub(crate) mod projectile;
 mod registry;
 pub(crate) mod target;
 pub(crate) mod unit;
 
+pub(crate) use node::query::COMPARE;
 pub(crate) use registry::{
     NODES, RANGES, SELECTORS, TRIGGERS, VALIDATORS, find, sorts, tile_filters,
 };

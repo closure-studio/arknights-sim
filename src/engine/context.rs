@@ -157,8 +157,8 @@ impl BattleController {
             ModifierOriginalSource => snapshot.modifier.original_source?.lock(self),
             MainTarget => snapshot.main_target,
             MainBuffSource => source(snapshot.main_buff),
-            ProjectileSource => self.shot_ends(snapshot.projectile?).0.lock(self),
-            ProjectileTraceTarget => self.shot_ends(snapshot.projectile?).1.lock(self),
+            ProjectileSource => self.shot_source(snapshot.projectile?),
+            ProjectileTraceTarget => self.shot_target(snapshot.projectile?),
             AbilityOwner => self.ability(snapshot.ability.as_ref()?).owner.lock(self),
         }
     }

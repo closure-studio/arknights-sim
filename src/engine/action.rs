@@ -53,16 +53,34 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 }
 
 /// The nodes of one event, or of one branch of a node.
-#[derive(Clone, Debug)]
-pub(crate) struct ActionList(Arc<[Box<dyn ActionNode>]>);
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ActionList(Arc<[Arc<dyn ActionNode>]>);
 
 impl ActionList {
     pub fn new(nodes: Vec<Box<dyn ActionNode>>) -> Self {
-        Self(nodes.into())
+        Self(nodes.into_iter().map(Arc::from).collect())
+    }
+    /// Its nodes and then those of `more`, the same objects.
+    pub fn joined(&self, more: &Self) -> Self {
+        Self(self.0.iter().chain(more.0.iter()).cloned().collect())
+    }
+    pub fn shared(&self, index: usize) -> Arc<dyn ActionNode> {
+        self.0[index].clone()
+    }
+    /// The same with `new` wherever the very object `old` is.
+    pub fn with(&self, old: &Arc<dyn ActionNode>, new: Arc<dyn ActionNode>) -> Self {
+        let nodes = self.0.iter().map(|node| match Arc::ptr_eq(node, old) {
+            true => new.clone(),
+            false => node.clone(),
+        });
+        Self(nodes.collect())
+    }
+    pub fn len(&self) -> usize {
+        self.0.len()
     }
 
     pub(crate) fn nodes(&self) -> impl Iterator<Item = &dyn ActionNode> {
-        self.0.iter().map(Box::as_ref)
+        self.0.iter().map(Arc::as_ref)
     }
     pub(crate) fn purpose(&self) -> u8 {
         self.nodes().fold(0, |mask, node| mask | node.purpose())
@@ -126,17 +144,33 @@ impl BattleController {
         snapshot: &mut Snapshot,
     ) -> bool {
         let mut previous = true;
-        for (index, node) in list.0.iter().enumerate() {
-            let runs = match node.execute_condition() {
-                ExecuteCondition::Always => true,
-                ExecuteCondition::PreviousSucceed => previous,
-                ExecuteCondition::PreviousFailed => !previous,
-            };
-            if source & !node.allowed_source() != 0 || !runs {
-                return false;
+        for index in 0..list.len() {
+            match self.run_node(list, index, previous, board, source, snapshot) {
+                Some(result) => previous = result,
+                None => return false,
             }
-            previous = list.node(index).execute(self, board, source, snapshot);
         }
         previous
+    }
+    /// The node at `index` after one that returned `previous`, or `None` if it may not run.
+    pub(crate) fn run_node(
+        &mut self,
+        list: &ActionList,
+        index: usize,
+        previous: bool,
+        board: Option<&BoardRef>,
+        source: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> Option<bool> {
+        let node = &list.0[index];
+        let runs = match node.execute_condition() {
+            ExecuteCondition::Always => true,
+            ExecuteCondition::PreviousSucceed => previous,
+            ExecuteCondition::PreviousFailed => !previous,
+        };
+        if source & !node.allowed_source() != 0 || !runs {
+            return None;
+        }
+        Some(list.node(index).execute(self, board, source, snapshot))
     }
 }

@@ -1,12 +1,12 @@
 use std::num::NonZeroU32;
-mod projectile;
 mod tables;
 
 use super::{BattleController, Enemy, Fp, UnitClass, UnitTweens};
-use crate::entity::{BattleSide, Character, ELEMENTS, Kept, Unit};
+use crate::entity::{BattleSide, Character, ELEMENTS, Kept, Projectile, Spare, Unit};
 use crate::stage::map::TileMap;
 use crate::stage::{GridPosition, Stage};
 use crate::trace::Event;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use tables::UnitTables;
 
@@ -31,6 +31,8 @@ pub enum PlayerSide {
 pub struct ObjectPtr(Option<(InstanceId, NonZeroU32)>);
 
 impl ObjectPtr {
+    pub(crate) const NULL: Self = Self(None);
+
     /// ObjectPtr.ctor (RVA 0x7F99164) stores a null pointer for UID 0.
     pub fn new(battle: &BattleController, id: InstanceId) -> Self {
         Self(NonZeroU32::new(battle.instance_uid(id)).map(|uid| (id, uid)))
@@ -56,16 +58,17 @@ impl ObjectPtr {
 }
 
 #[derive(Clone)]
-enum Payload {
-    Plain(PlayerSide),
-    Projectile(projectile::Projectile),
+enum Content {
+    /// The sides that whatever was there last has left (BObject.sideType), if there was anything.
+    Plain(PlayerSide, Option<BattleSide>),
+    Projectile(Box<Projectile>),
     Enemy(Enemy),
     Character(Character),
 }
 
 #[derive(Clone)]
 struct BObject {
-    payload: Payload,
+    content: Content,
     // Only None is reusable: a counter wrap allocates Some(0).
     instance_uid: Option<u32>,
     borned: bool,
@@ -73,11 +76,19 @@ struct BObject {
 
 impl BObject {
     fn player_side(&self) -> PlayerSide {
-        match &self.payload {
-            Payload::Plain(s) => *s,
-            Payload::Projectile(_) => PlayerSide::Default,
-            Payload::Character(c) => c.unit.player_side,
-            Payload::Enemy(e) => e.unit.player_side,
+        match &self.content {
+            Content::Plain(s, _) => *s,
+            Content::Projectile(p) => p.player,
+            Content::Character(c) => c.unit.player_side,
+            Content::Enemy(e) => e.unit.player_side,
+        }
+    }
+    fn side(&self) -> Option<BattleSide> {
+        match &self.content {
+            Content::Plain(_, side) => *side,
+            Content::Projectile(p) => Some(p.side),
+            Content::Character(c) => Some(c.unit.side),
+            Content::Enemy(e) => Some(e.unit.side),
         }
     }
     fn instance_uid(&self) -> u32 {
@@ -98,6 +109,8 @@ pub(super) struct ObjectManager {
     /// Those that were recycled in this frame. Native goes on reading such an object through its plain
     /// references, so each keeps what it was until the frame is over.
     recycled: Vec<InstanceId>,
+    /// The projectiles that have ended, by key; the last one goes first.
+    spares: BTreeMap<Arc<str>, Vec<Spare>>,
 }
 
 impl ObjectManager {
@@ -105,7 +118,7 @@ impl ObjectManager {
     /// registered and updated or not.
     fn simulate(&mut self, map: &TileMap, dt: f32) {
         for object in &mut self.instances {
-            if let Payload::Enemy(enemy) = &mut object.payload {
+            if let Content::Enemy(enemy) = &mut object.content {
                 enemy.simulate(map, dt);
             }
         }
@@ -121,6 +134,7 @@ impl ObjectManager {
             physic_objects: Vec::new(),
             tables: UnitTables::default(),
             recycled: Vec::new(),
+            spares: BTreeMap::new(),
         }
     }
 }
@@ -143,7 +157,7 @@ impl BattleController {
 
         manager.global_counter = manager.global_counter.wrapping_add(1);
         let object = BObject {
-            payload: Payload::Plain(player_side),
+            content: Content::Plain(player_side, None),
             instance_uid: Some(manager.global_counter),
             borned: false,
         };
@@ -203,7 +217,7 @@ impl BattleController {
     }
 
     pub(crate) fn enemy_mut(&mut self, id: InstanceId) -> &mut Enemy {
-        let Payload::Enemy(e) = &mut self.object_manager.instances[id.0].payload else {
+        let Content::Enemy(e) = &mut self.object_manager.instances[id.0].content else {
             unreachable!("expected enemy")
         };
         e
@@ -212,13 +226,13 @@ impl BattleController {
         let (stage, objects) = self
             .stage_and_objects()
             .expect("enemies exist only in a game");
-        let Payload::Enemy(e) = &mut objects.instances[id.0].payload else {
+        let Content::Enemy(e) = &mut objects.instances[id.0].content else {
             unreachable!("expected enemy")
         };
         (stage, e)
     }
     pub(crate) fn character_mut(&mut self, id: InstanceId) -> &mut Character {
-        let Payload::Character(c) = &mut self.object_manager.instances[id.0].payload else {
+        let Content::Character(c) = &mut self.object_manager.instances[id.0].content else {
             unreachable!("expected character")
         };
         c
@@ -228,27 +242,27 @@ impl BattleController {
     }
     /// [`Self::unit_mut`], unless `id` has none any more.
     pub(super) fn any_unit_mut(&mut self, id: InstanceId) -> Option<&mut Unit> {
-        match &mut self.object_manager.instances[id.0].payload {
-            Payload::Character(c) => Some(&mut c.unit),
-            Payload::Enemy(e) => Some(&mut e.unit),
-            Payload::Plain(_) | Payload::Projectile(_) => None,
+        match &mut self.object_manager.instances[id.0].content {
+            Content::Character(c) => Some(&mut c.unit),
+            Content::Enemy(e) => Some(&mut e.unit),
+            Content::Plain(..) | Content::Projectile(_) => None,
         }
     }
     pub(crate) fn character_and_tweens(
         &mut self,
         id: InstanceId,
     ) -> (&mut Character, UnitTweens<'_>) {
-        let Payload::Character(c) = &mut self.object_manager.instances[id.0].payload else {
+        let Content::Character(c) = &mut self.object_manager.instances[id.0].content else {
             unreachable!("expected character")
         };
         let table = &mut self.tweens;
         (c, UnitTweens { table, unit: id })
     }
     pub(super) fn unit_and_tweens(&mut self, id: InstanceId) -> (&mut Unit, UnitTweens<'_>) {
-        let unit = match &mut self.object_manager.instances[id.0].payload {
-            Payload::Character(c) => &mut c.unit,
-            Payload::Enemy(e) => &mut e.unit,
-            Payload::Plain(_) | Payload::Projectile(_) => unreachable!("expected unit"),
+        let unit = match &mut self.object_manager.instances[id.0].content {
+            Content::Character(c) => &mut c.unit,
+            Content::Enemy(e) => &mut e.unit,
+            Content::Plain(..) | Content::Projectile(_) => unreachable!("expected unit"),
         };
         let table = &mut self.tweens;
         (unit, UnitTweens { table, unit: id })
@@ -268,18 +282,18 @@ impl BattleController {
     }
     pub(crate) fn is_enemy(&self, id: InstanceId) -> bool {
         matches!(
-            self.object_manager.instances[id.0].payload,
-            Payload::Enemy(_)
+            self.object_manager.instances[id.0].content,
+            Content::Enemy(_)
         )
     }
     pub(crate) fn enemy(&self, id: InstanceId) -> &Enemy {
-        let Payload::Enemy(e) = &self.object_manager.instances[id.0].payload else {
+        let Content::Enemy(e) = &self.object_manager.instances[id.0].content else {
             unreachable!("exit requires an enemy")
         };
         e
     }
     pub(crate) fn character(&self, id: InstanceId) -> &Character {
-        let Payload::Character(c) = &self.object_manager.instances[id.0].payload else {
+        let Content::Character(c) = &self.object_manager.instances[id.0].content else {
             unreachable!("using card owns a character")
         };
         c
@@ -287,12 +301,17 @@ impl BattleController {
     pub(crate) fn unit(&self, id: InstanceId) -> &Unit {
         self.any_unit(id).expect("expected a unit")
     }
+    /// The sides of a unit, which its object keeps when that is gone.
+    pub(crate) fn sides(&self, ptr: ObjectPtr) -> Option<(PlayerSide, BattleSide)> {
+        let object = &self.object_manager.instances[ptr.0?.0.0];
+        Some((object.player_side(), object.side()?))
+    }
     /// [`Self::unit`], unless `id` has none any more.
     pub(super) fn any_unit(&self, id: InstanceId) -> Option<&Unit> {
-        match &self.object_manager.instances[id.0].payload {
-            Payload::Character(c) => Some(&c.unit),
-            Payload::Enemy(e) => Some(&e.unit),
-            Payload::Plain(_) | Payload::Projectile(_) => None,
+        match &self.object_manager.instances[id.0].content {
+            Content::Character(c) => Some(&c.unit),
+            Content::Enemy(e) => Some(&e.unit),
+            Content::Plain(..) | Content::Projectile(_) => None,
         }
     }
     /// Entity.rootTile: the tile under the unit.
@@ -341,10 +360,42 @@ impl BattleController {
     }
 
     pub(super) fn place_character(&mut self, id: InstanceId, c: Character) {
-        self.object_manager.instances[id.0].payload = Payload::Character(c);
+        self.object_manager.instances[id.0].content = Content::Character(c);
+    }
+    pub(super) fn place_projectile(&mut self, id: InstanceId, shot: Projectile) {
+        self.object_manager.instances[id.0].content = Content::Projectile(Box::new(shot));
+    }
+    pub(crate) fn shot(&self, id: InstanceId) -> &Projectile {
+        let Content::Projectile(p) = &self.object_manager.instances[id.0].content else {
+            unreachable!("expected a projectile")
+        };
+        p
+    }
+    pub(crate) fn shot_mut(&mut self, id: InstanceId) -> &mut Projectile {
+        let Content::Projectile(p) = &mut self.object_manager.instances[id.0].content else {
+            unreachable!("expected a projectile")
+        };
+        p
+    }
+    /// ObjectManager.projectiles, by UID.
+    pub(super) fn projectile_ids(&self) -> Vec<InstanceId> {
+        let manager = &self.object_manager;
+        let ids = manager.objects.iter().copied();
+        ids.filter(|id| matches!(manager.instances[id.0].content, Content::Projectile(_)))
+            .collect()
+    }
+    pub(super) fn take_spare(&mut self, key: &str) -> Option<Spare> {
+        self.object_manager.spares.get_mut(key)?.pop()
+    }
+    pub(super) fn leave_spare(&mut self, key: Arc<str>, spare: Spare) {
+        let spares = &mut self.object_manager.spares;
+        spares.entry(key).or_default().push(spare);
+    }
+    pub(super) fn recycle_projectile(&mut self, id: InstanceId) {
+        self.recycle_slot(id);
     }
     pub(super) fn place_enemy(&mut self, id: InstanceId, enemy: Enemy) {
-        self.object_manager.instances[id.0].payload = Payload::Enemy(enemy);
+        self.object_manager.instances[id.0].content = Content::Enemy(enemy);
     }
 
     /// Every registered unit in UID order, whatever its type and side.
@@ -353,10 +404,10 @@ impl BattleController {
         manager
             .objects
             .iter()
-            .filter_map(|&id| match &manager.instances[id.0].payload {
-                Payload::Plain(_) | Payload::Projectile(_) => None,
-                Payload::Character(c) => Some((id, &c.unit)),
-                Payload::Enemy(e) => Some((id, &e.unit)),
+            .filter_map(|&id| match &manager.instances[id.0].content {
+                Content::Plain(..) | Content::Projectile(_) => None,
+                Content::Character(c) => Some((id, &c.unit)),
+                Content::Enemy(e) => Some((id, &e.unit)),
             })
     }
 
@@ -365,9 +416,9 @@ impl BattleController {
         manager
             .objects
             .iter()
-            .filter_map(|&id| match &manager.instances[id.0].payload {
-                Payload::Plain(_) | Payload::Projectile(_) | Payload::Character(_) => None,
-                Payload::Enemy(enemy) => Some((id, enemy)),
+            .filter_map(|&id| match &manager.instances[id.0].content {
+                Content::Plain(..) | Content::Projectile(_) | Content::Character(_) => None,
+                Content::Enemy(enemy) => Some((id, enemy)),
             })
     }
 
@@ -379,8 +430,8 @@ impl BattleController {
     pub fn recycle(&mut self, id: InstanceId) {
         assert!(
             matches!(
-                self.object_manager.instances[id.0].payload,
-                Payload::Plain(_)
+                self.object_manager.instances[id.0].content,
+                Content::Plain(..)
             ),
             "caller bug: recycle({id:?}) cannot recycle an engine-owned enemy or character"
         );
@@ -408,7 +459,7 @@ impl BattleController {
         for id in std::mem::take(&mut self.object_manager.recycled) {
             let object = &mut self.object_manager.instances[id.0];
             if object.instance_uid.is_none() {
-                object.payload = Payload::Plain(object.player_side());
+                object.content = Content::Plain(object.player_side(), object.side());
             }
         }
     }
@@ -439,7 +490,7 @@ impl BattleController {
         };
         objects.simulate(&stage.map, dt);
         // The contact callbacks come before Physics2D.Simulate returns.
-        self.enter_auras();
+        self.enter_contacts();
         let mut index = 0;
         while let Some(&id) = self.object_manager.physic_objects.get(index) {
             let (stage, enemy) = self.stage_and_enemy(id);
@@ -449,20 +500,20 @@ impl BattleController {
     }
     pub(super) fn late_tick(&mut self, id: InstanceId, dt: f32) {
         if matches!(
-            self.object_manager.instances[id.0].payload,
-            Payload::Plain(_) | Payload::Projectile(_)
+            self.object_manager.instances[id.0].content,
+            Content::Plain(..) | Content::Projectile(_)
         ) {
             return;
         }
         self.tick_animation(id, dt);
     }
-    pub(super) fn tick_payload(&mut self, id: InstanceId, dt: Fp) {
+    pub(super) fn tick_content(&mut self, id: InstanceId, dt: Fp) {
         // One that was recycled since the snapshot is not asked for (29D64B0-650C): a unit finds that it is not
         // alive.
-        match &self.object_manager.instances[id.0].payload {
-            Payload::Projectile(p) if self.instance_uid(id) != 0 => self.fly(id, p.clone(), dt),
-            Payload::Plain(_) | Payload::Projectile(_) => (),
-            Payload::Character(_) | Payload::Enemy(_) => self.tick_unit(id, dt),
+        match &self.object_manager.instances[id.0].content {
+            Content::Projectile(_) if self.instance_uid(id) != 0 => self.tick_shot(id, dt),
+            Content::Plain(..) | Content::Projectile(_) => (),
+            Content::Character(_) | Content::Enemy(_) => self.tick_unit(id, dt),
         }
     }
 

@@ -1,4 +1,5 @@
 //! Ability components of a prefab. References below are hierarchy indices, not array positions or names.
+use super::projectile::Launcher;
 use super::{
     Checked, Component, Faults, Field, Fields, Hierarchy, Raw, Slot, Unused, Value, every, talent,
 };
@@ -10,11 +11,15 @@ use crate::engine::ability::{
 use crate::engine::action::ActionList;
 use crate::engine::{Fp, Validator};
 use crate::entity::{
-    AbilityEvent, AbilitySpec, Clips, ComponentKey, DamageType, ELEMENTS, Metadata, RangeId,
-    Searches, Shot, TargetSource, TargetTiming, TriggerId,
+    AbilityEvent, AbilitySpec, Clips, ComponentKey, DamageType, ELEMENTS, Metadata, MountKind,
+    ProjectileData, RangeId, Searches, TargetSource, TargetTiming, TriggerId,
 };
-use crate::parts::ability::{action, attack, aura, buff, group, heal, passive, toggle};
+use crate::parts::ability::ranged::{self, Destination, Lost, MountGroup, Ranged, Shooting};
+use crate::parts::ability::{
+    action, attack, aura, buff, group, heal, passive, projectile_aura, toggle,
+};
 use crate::parts::behaviour::{animation, buff as hook, counter, scale};
+use crate::parts::buff::Request;
 use crate::parts::checker::{Blocked, Checker};
 use crate::parts::node::{Subject, Templates, User};
 use crate::parts::{VALIDATORS, find};
@@ -42,6 +47,7 @@ const ABILITIES: &[(&str, AbilityReader)] = &[
         Ok(Arc::new(heal::RangedHeal {
             base: r.heal(true)?,
             shot: r.shot()?,
+            mount: r.mount()?,
         }))
     }),
     ("AnimatedActionToOwnerAbility", |r| {
@@ -77,8 +83,21 @@ const ABILITIES: &[(&str, AbilityReader)] = &[
     ("AbilityFirstSucceedGroup", first_succeed),
     ("AbilitySelectableGroup", selectable),
     ("AbilityRandomGroup", random),
+    ("EliminateProjectileAbility", |r| {
+        Ok(Arc::new(projectile_aura::Eliminate(r.animated()?)))
+    }),
+    ("ProjectileAuraAbility", projectiles),
 ];
 const BEHAVIOURS: &[(&str, BehaviourReader)] = &[
+    ("ProjectileMoveScaleBehaviour", |r| {
+        Ok(Arc::new(projectile_aura::MoveScale(r.real("_moveScale")?)))
+    }),
+    ("ProjectileProbElimateBehaviour", |r| {
+        let shown = ["_effectOnEliminatePos", "_audioSignalWhenEliminate"];
+        r.c.data.ignore(Unused::Battle, &shown);
+        let on_enter = r.flag("_eliminateOnEnter")?;
+        Ok(Arc::new(projectile_aura::ProbEliminate { on_enter }))
+    }),
     ("NoPreOneshotAnimation", |r| {
         let cap = r.real("_maxAnimScale")?;
         r.f.check(
@@ -175,7 +194,7 @@ fn missing(c: &Component<'_>, user: User<'_>) -> crate::read::Reported {
     }
     .unregistered(c.name)
 }
-fn reference(
+pub(super) fn reference(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     d: &Slot<'_, '_>,
@@ -184,6 +203,87 @@ fn reference(
     d.get(key)
         .and_then(|s| s.target(&h.ids))
         .map_err(|_| f.reject(key, Data("require a local component reference or null")))
+}
+/// The buffs that the list `field` asks for, with what their templates do.
+pub(super) fn resolved(
+    f: &Faults<'_>,
+    field: &'static str,
+    requests: &[Request],
+    board: &Blackboard,
+    user: User<'_>,
+    templates: Option<&mut Templates<'_>>,
+    own: bool,
+) -> Checked<BuffList> {
+    let Some(t) = templates else {
+        if !requests.is_empty() {
+            let rule = Abilities("require a buff table for these effects");
+            return Err(f.reject(field, rule));
+        }
+        return Ok(Arc::default());
+    };
+    let data = every(requests.iter().map(|request| {
+        let data = t.buffs.resolve(user, request)?;
+        crate::parts::buff::check(f, &data, &data.join(board))?;
+        if let Some(name) = data.template.as_deref() {
+            t.read(&[(name, Subject { own })], &data.join(board), user)?;
+        }
+        Ok(data)
+    }))?;
+    Ok(data.into())
+}
+/// The nodes of the `_actions` of a component.
+pub(super) fn actions(
+    f: &Faults<'_>,
+    data: &Slot<'_, '_>,
+    board: &Blackboard,
+    user: User<'_>,
+    templates: Option<&mut Templates<'_>>,
+) -> Checked<ActionList> {
+    let missing = |_| f.reject("_actions", Data("require an ActionArray"));
+    let d = data.get("_actions").map_err(missing)?;
+    d.unset(f, Abilities, &["SerializedObjectReferences"]);
+    let state = d.get("SerializedState");
+    let state = state
+        .and_then(|s| s.field.string())
+        .map_err(|_| f.reject("_actions.SerializedState", Data("require serialized JSON")))?;
+    let value: Value = serde_json::from_str(state).map_err(|_| {
+        let rule = Data("require a JSON list or null");
+        f.reject("_actions.SerializedState", rule)
+    })?;
+    let field = Field {
+        file: d.field.file,
+        log: user.log,
+        path: format!("{}.SerializedState", d.field.path),
+        value: &value,
+    };
+    let missing = || f.reject("_actions", Abilities("require action templates"));
+    templates
+        .ok_or_else(missing)?
+        .ability_actions(field, board, user)
+}
+/// The validator that the field `key` refers to.
+pub(super) fn validator(
+    f: &Faults<'_>,
+    h: &Hierarchy<'_>,
+    data: &Slot<'_, '_>,
+    key: &'static str,
+    user: User<'_>,
+) -> Checked<Option<Validator>> {
+    let Some(k) = reference(f, h, data, key)? else {
+        return Ok(None);
+    };
+    let missed = || f.reject(key, Data("require a target validator"));
+    let v = h.components.get(&k).ok_or_else(missed)?;
+    let read = find(VALIDATORS, super::common::short(v.name)).ok_or_else(|| missing(v, user))?;
+    let own = f.below(&format!("{key}."));
+    let value = read(&mut Raw(&own, &v.data));
+    v.data.close(&own);
+    value.map(Some)
+}
+fn mount(f: &Faults<'_>, number: i32) -> Checked<MountKind> {
+    let kind = u8::try_from(number).ok().filter(|kind| *kind < 30);
+    let missing = || f.reject("_mountPointType", Data("require a MountPointType"));
+    kind.map(MountKind).ok_or_else(missing)
 }
 impl Components {
     pub(super) fn from_specs(specs: Vec<AbilitySpec>) -> Self {
@@ -363,16 +463,6 @@ impl Row<'_, '_, '_> {
     }
     fn buffs(&mut self, key: &'static str) -> Checked<BuffList> {
         let buffs = talent::buffs(self.f, self.c, key, talent::anywhere)?;
-        let user = self.sources.user;
-        let board = self.sources.board;
-        let Some(t) = self.sources.templates.as_deref_mut() else {
-            if !buffs.is_empty() {
-                return Err(self
-                    .f
-                    .reject(key, Abilities("require a buff table for these effects")));
-            }
-            return Ok(Arc::default());
-        };
         let own = class(self.c) == Some("AnimatedActionToOwnerAbility")
             || matches!(
                 key,
@@ -383,82 +473,53 @@ impl Row<'_, '_, '_> {
                     class(self.c),
                     Some("AuraAbility" | "GlobalAuraAbility" | "AuraAbilityRealCheck")
                 );
-        let data = every(buffs.iter().map(|request| {
-            let data = t.buffs.resolve(user, request)?;
-            crate::parts::buff::check(self.f, &data, &data.join(board))?;
-            if let Some(name) = data.template.as_deref() {
-                t.read(&[(name, Subject { own })], &data.join(board), user)?;
-            }
-            Ok(data)
-        }))?;
-        Ok(data.into())
+        let Sources {
+            board,
+            user,
+            ref mut templates,
+            ..
+        } = *self.sources;
+        resolved(
+            self.f,
+            key,
+            &buffs,
+            board,
+            user,
+            templates.as_deref_mut(),
+            own,
+        )
     }
     fn actions(&mut self) -> Checked<ActionList> {
-        let d = self
-            .c
-            .data
-            .get("_actions")
-            .map_err(|_| self.f.reject("_actions", Data("require an ActionArray")))?;
-        d.unset(self.f, Abilities, &["SerializedObjectReferences"]);
-        let state = d
-            .get("SerializedState")
-            .and_then(|s| s.field.string())
-            .map_err(|_| {
-                self.f
-                    .reject("_actions.SerializedState", Data("require serialized JSON"))
-            })?;
-        let value: Value = serde_json::from_str(state).map_err(|_| {
-            self.f.reject(
-                "_actions.SerializedState",
-                Data("require a JSON list or null"),
-            )
-        })?;
-        let field = Field {
-            file: d.field.file,
-            log: self.sources.user.log,
-            path: format!("{}.SerializedState", d.field.path),
-            value: &value,
-        };
-        let t = self.sources.templates.as_deref_mut().ok_or_else(|| {
-            self.f
-                .reject("_actions", Abilities("require action templates"))
-        })?;
-        t.ability_actions(field, self.sources.board, self.sources.user)
+        let Sources {
+            board,
+            user,
+            ref mut templates,
+            ..
+        } = *self.sources;
+        actions(self.f, &self.c.data, board, user, templates.as_deref_mut())
     }
     fn validator(&self) -> Checked<Option<Validator>> {
         let h = self.sources.hierarchy;
-        let Some(k) = reference(self.f, h, &self.c.data, "_targetValidator")? else {
-            return Ok(None);
-        };
-        let v = h.components.get(&k).ok_or_else(|| {
-            self.f
-                .reject("_targetValidator", Data("require a target validator"))
-        })?;
-        let read = find(VALIDATORS, super::common::short(v.name))
-            .ok_or_else(|| missing(v, self.sources.user))?;
-        let own = self.f.below("_targetValidator.");
-        let value = read(&mut Raw(&own, &v.data));
-        v.data.close(&own);
-        value.map(Some)
+        validator(
+            self.f,
+            h,
+            &self.c.data,
+            "_targetValidator",
+            self.sources.user,
+        )
     }
-    fn shot(&self) -> Checked<Shot> {
+    fn shot(&mut self) -> Checked<Arc<ProjectileData>> {
         let key = self.text("_projectileKey")?;
-        self.c
-            .data
-            .flags(self.f, Projectiles, &[("_mountPointType", 2)]);
-        let shot = self.sources.prefabs.shots.get(&key).ok_or_else(|| {
-            self.f.reject(
-                "_projectileKey",
-                Projectiles("require a supported projectile prefab"),
-            )
-        })?;
-        let &(speed, arc, lifetime) = shot.as_ref().map_err(|why| self.f.reject_all(why))?;
-        Ok(Shot {
-            key: key.into(),
-            speed,
-            arc,
-            lifetime,
-        })
+        let by = Launcher {
+            board: self.sources.board,
+            user: self.sources.user,
+            templates: self.sources.templates.as_deref_mut(),
+        };
+        let prefabs = self.sources.prefabs;
+        prefabs.projectile(&self.f.below("_projectileKey "), &key, by)
+    }
+    fn mount(&self) -> Checked<MountKind> {
+        mount(self.f, self.int("_mountPointType")?)
     }
     fn easy(&self) -> Checked<EasyToStart> {
         let reset = match self.int("_resetCdStrategy")? {
@@ -650,29 +711,53 @@ fn melee(r: &mut Row<'_, '_, '_>) -> Checked<Class> {
     }))
 }
 fn ranged(r: &mut Row<'_, '_, '_>) -> Checked<Class> {
-    // T9 owns projectile validity, destinations, extra shots and their signals.
-    r.c.data.flags(
-        r.f,
-        Projectiles,
-        &[
-            ("_waitForProjectileInvalid", 0),
-            ("_projectileDestination", 0),
-            ("_useMountGroup", 0),
-            ("_fireAttackFinishWhenProjectileInvalid", 0),
-            ("_fireCreateProjectileEvent", 0),
-            ("_notClearProjectileWhenCastEnd", 0),
-            ("_emitToInputPosWhenTargetIsInvalid", 0),
-            ("_emitToInputRootTileWhenTargetIsInvalid", 0),
-        ],
+    // Only the preloading asks for them (303185C).
+    r.c.data.ignore(Unused::Battle, &["_extraProjectileKeys"]);
+    let to = match r.int("_projectileDestination")? {
+        0 => Destination::Target,
+        1 => Destination::Input,
+        2 => Destination::TargetPlace,
+        3 => Destination::TargetTile,
+        4 => Destination::OverTile,
+        _ => {
+            let rule = Data("require a ProjectileDestinationType");
+            return Err(r.f.reject("_projectileDestination", rule));
+        }
+    };
+    let (point, tile) = (
+        r.flag("_emitToInputPosWhenTargetIsInvalid")?,
+        r.flag("_emitToInputRootTileWhenTargetIsInvalid")?,
     );
-    r.c.data.unset(r.f, Projectiles, &["_extraProjectileKeys"]);
-    let cached = r
-        .flag("_useCachedAtkOnly")?
-        .then_some(r.flag("_transferSource")?);
-    Ok(Arc::new(attack::RangedAttack {
-        base: r.basic()?,
-        shot: r.shot()?,
-        cached,
+    // 302DF04 asks for the tile first.
+    let lost = match (tile, point) {
+        (true, _) => Lost::Tile,
+        (_, true) => Lost::Point,
+        _ => Lost::Nowhere,
+    };
+    let (cached, transfers) = (r.flag("_useCachedAtkOnly")?, r.flag("_transferSource")?);
+    let (at_end, least) = (
+        r.flag("_waitForAnimEndWhenProjectileInvalid")?,
+        r.real("_minPostDelayWhenProjectileInvalid")?,
+    );
+    // A missing projectile does not hide what else is refused.
+    let (base, shot) = (r.basic(), r.shot());
+    let own = Shooting {
+        shot: shot?,
+        mount: r.mount()?,
+        group: r.mount_group()?,
+        to,
+        lost,
+        cached: cached.then_some(transfers),
+        waits: r.flag("_waitForProjectileInvalid")?,
+        keeps: r.flag("_notClearProjectileWhenCastEnd")?,
+        tells_end: r.flag("_fireAttackFinishWhenProjectileInvalid")?,
+        anim_end: at_end.then_some(least),
+        tells_start: r.flag("_fireCreateProjectileEvent")?,
+    };
+    Ok(Arc::new(Ranged {
+        base: base?,
+        own,
+        kind: ranged::Plain,
     }))
 }
 fn multi(r: &mut Row<'_, '_, '_>, read: AbilityReader, ranged: bool) -> Checked<Class> {
@@ -809,6 +894,34 @@ fn contact(r: &mut Row<'_, '_, '_>, real_check: bool) -> Checked<Class> {
         fake_death: r.flag("_ignoreOwnerFakeDeath")?,
     }))
 }
+fn projectiles(r: &mut Row<'_, '_, '_>) -> Checked<Class> {
+    let h = r.sources.hierarchy;
+    let range = super::search::range(r.f, h, r.c.owner)?;
+    r.range = Some(r.sources.searches.range(range));
+    r.c.data.ignore(Unused::Battle, &["_effects"]);
+    let key = "_projectileValidator";
+    let check = reference(r.f, h, &r.c.data, key)?;
+    let missing = || r.f.reject(key, Data("require a ProjectileValidator"));
+    let check = check
+        .map(|index| &h.components[&index].data)
+        .ok_or_else(missing)?;
+    let f = &r.f.below(&format!("{key}."));
+    let mut own = Raw(f, check);
+    let (checks, kind) = (
+        own.truth("_verifyProjectileType")?,
+        own.whole("_projectileType")?,
+    );
+    // No projectile only shows (ONLY_GRAPHIC) before T11.
+    check.ignore(Unused::T11, &["_graphicExclude"]);
+    let aura = projectile_aura::ProjectileAura(projectile_aura::Check {
+        side: own.whole("_targetSide")? as u8,
+        kind: checks.then_some(kind as u8),
+        keys: own.words("_projectileKeys")?,
+        own_only: own.truth("_onlySourceIsMe")?,
+    });
+    check.close(f);
+    Ok(Arc::new(aura))
+}
 fn global(r: &mut Row<'_, '_, '_>) -> Checked<Class> {
     let interval = if r.flag("_forceTick")? {
         let period = Fp::from_float(r.real("_interval")?);
@@ -838,6 +951,21 @@ fn global(r: &mut Row<'_, '_, '_>) -> Checked<Class> {
 }
 
 impl Row<'_, '_, '_> {
+    fn mount_group(&self) -> Checked<Option<MountGroup>> {
+        let used = self.flag("_useMountGroup")?;
+        let (field, path) = ("_mountGroup", self.f.below("_mountGroup."));
+        let missing = |_| self.f.reject(field, Data("require a MountPointGroup"));
+        let group = self.c.data.get(field).map_err(missing)?;
+        let random = Raw(&path, &group).whole("loopType")? == 0;
+        let points = group.get("mountPoints").map_err(missing)?;
+        let points = points.elements().map_err(missing)?;
+        let points = every(points.map(|point| mount(&path, point.field.int().map_err(missing)?)));
+        Ok(Some(MountGroup {
+            random,
+            points: points?,
+        })
+        .filter(|_| used))
+    }
     fn index(&self, field: &'static str, n: i32) -> Checked<usize> {
         let i = n as usize;
         (i < self.children.len()).then_some(i).ok_or_else(|| {

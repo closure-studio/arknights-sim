@@ -764,9 +764,9 @@ fn the_mode_of_a_skill_changes_with_the_nodes_of_its_buff_alone() {
     }
 }
 
-/// What decides which buffs a projectile puts on whom it hits, and which it takes back.
+/// What decides which buffs a projectile puts on whom it hits, and which it takes back, is all read.
 #[test]
-fn a_projectile_that_handles_buffs_otherwise_is_refused_by_its_field() {
+fn a_projectile_can_handle_buffs_in_every_way() {
     const ARROW: &str = "projectile_arrow";
     let flags = [
         "_detachBuffsWhenTargetLeave",
@@ -780,13 +780,13 @@ fn a_projectile_that_handles_buffs_otherwise_is_refused_by_its_field() {
         "_addExtraBuffsWhenReached",
         "_detachAllExtraBuffsWhenStopped",
     ];
-    let mut cases = flags.map(|field| (field, json!(1))).to_vec();
-    cases.push(("_extraBuffsInTheEnd", json!([[]])));
+    let mut cases = flags.map(|field| (field, json!(1), true)).to_vec();
+    cases.push(("_extraBuffsInTheEnd", json!([[]]), false));
     let class = "Torappu.Battle.SimpleProjectile";
     let mut whole = record("projectile", ARROW);
     let controller = nested(component(&mut whole, class), "_actionController");
     assert_eq!(controller.as_array().unwrap().len(), cases.len());
-    for (field, value) in cases {
+    for (field, value, loads) in cases {
         let mut r = record("projectile", ARROW);
         *nested(
             component(&mut r, class),
@@ -794,9 +794,7 @@ fn a_projectile_that_handles_buffs_otherwise_is_refused_by_its_field() {
         ) = value;
         let (_root, prefabs) = edited(&[SLIME, SABER], "projectile", ARROW, &r);
         let error = load(&MIRROR, &prefabs, &member(RANG, 0, -1, 0));
-        let error = error.err().unwrap();
-        let expected = format!("{RANG}._modes[0]._attack._actionController.{field}: require");
-        assert!(error.contains(&expected), "{expected}\n{error}");
+        assert_eq!(error.is_ok(), loads, "{field} {:?}", error.err());
     }
 }
 

@@ -5,4 +5,6 @@ pub(crate) mod buff;
 pub(crate) mod group;
 pub(crate) mod heal;
 pub(crate) mod passive;
+pub(crate) mod projectile_aura;
+pub(crate) mod ranged;
 pub(crate) mod toggle;

@@ -69,7 +69,7 @@ pub(crate) trait TriggerClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe 
     }
     /// SelectorTrigger.Validator 2B49858 (slot 16): what it adds to the check of its selector.
     fn validates(&self, battle: &BattleController, owner: InstanceId, id: InstanceId) -> bool {
-        !battle.is_hidden_to(owner, id) && !battle.is_camouflaged_to(owner, id)
+        !battle.is_hidden_to(owner, id) && !battle.is_camouflaged_to(battle.unit(owner).side, id)
     }
 }
 
