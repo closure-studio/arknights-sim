@@ -12,7 +12,7 @@ use crate::unit_modes::{edited, read, record};
 use arknights_sim::engine::BattleController;
 use arknights_sim::stage::{GameData, Input, Operation, PrefabData, Run, UnitRef};
 use arknights_sim::trace::{Event, Record};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::Arc;
 
 const CROISSANT: &str = "char_201_moeshd";
@@ -303,12 +303,8 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
         let path = format!("template knockback[relative].eventToActions.ON_BUFF_START[0].{field}");
         (TEMPLATES, format!("{start}/0/{field}"), path)
     };
-    // What means the operator that has the buff, as a buff of Kazemaru does.
+    // TriggerAbility looks on the recipient at execution (33027EC), not on the giver at load.
     let hers = &HERS["kazema_standin[switch]"]["eventToActions"]["ON_BUFF_FINISH"][0];
-    let other = |other: &Value| {
-        let (file, _, path) = node("$type");
-        ((file, format!("{start}/0"), path), other.clone())
-    };
     let list = "template knockback[relative].eventToActions";
     let event = |name: &str| (TEMPLATES, events.to_owned(), format!("{list}.{name}"));
     let constant = |pointer: &str, field: &str| (CONSTANTS, pointer.to_owned(), field.to_owned());
@@ -330,7 +326,6 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
             constant("/pushForceZeroIndex", "pushForceZeroIndex"),
             json!("3"),
         ),
-        other(hers),
     ] {
         let path = root.0.join(file);
         let original = read(path.to_str().unwrap());
@@ -341,6 +336,11 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
         assert!(error.contains(&format!("{field}: ")), "{field}\n{error}");
         std::fs::write(&path, original.to_string()).unwrap();
     }
+    let path = root.0.join(TEMPLATES);
+    let mut table = read(path.to_str().unwrap());
+    *table.pointer_mut(&format!("{start}/0")).unwrap() = hers.clone();
+    std::fs::write(&path, table.to_string()).unwrap();
+    assert_eq!(load(), None);
 
     let (_root, data) = row_of(S2, |level| {
         let board = level["blackboard"].as_array_mut().unwrap();

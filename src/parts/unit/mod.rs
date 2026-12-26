@@ -116,9 +116,9 @@ pub(crate) const UNITS: &[(&str, UnitKind, UnitReader)] = &[
         MoveBack::read,
     ),
     (
-        "Torappu.Battle.FixedDirectionEnemy",
+        "Torappu.Battle.Danmaku.Act3FunProjectileEnemy",
         UnitKind::Enemy,
-        |_| Ok(Arc::new(followers::Fixed)),
+        |_| Ok(Arc::new(followers::Act3FunProjectile)),
     ),
     ("Torappu.Battle.FollowerEnemy", UnitKind::Enemy, |_| {
         Ok(Arc::new(Follower))

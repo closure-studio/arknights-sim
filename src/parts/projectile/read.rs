@@ -610,20 +610,22 @@ fn summon_fields(r: &mut (impl Fields + ?Sized)) -> Result<Arc<dyn ProjectilePar
     }))
 }
 // [uc]projectiles/projectile_enemy_crgun, component 1958503805336508115 (absent from both small exports).
-#[test]
-fn crgun_summon_component() {
-    let row = serde_json::json!({"_enemyKey":"enemy_10102_crblt", "_motionMode":1, "_unharmful":false, "_alwaysCountAsKilled":false, "_waitTime":0.0, "_spawnOffset":0.0, "_avoidHighland":false});
-    let part = crate::read::Log::load(|log| {
-        let mut o =
-            crate::read::Field::root(log, std::path::Path::new("projectile_enemy_crgun"), &row)
-                .object()?;
+#[cfg(test)]
+pub(crate) fn crgun_summon() -> Arc<dyn ProjectilePart> {
+    assert!(matches!(
+        crate::parts::find(crate::parts::PROJECTILE_PARTS, "SummonEnemyBehaviour"),
+        Some(ShotPart::Acts(_))
+    ));
+    let file =
+        std::path::Path::new("tests/schedule/projectile_enemy_crgun.1958503805336508115.json");
+    crate::read::Log::load(|log| {
+        let row = log.json(file)?;
+        let mut o = crate::read::Field::root(log, file, &row).object()?;
         let part = summon_fields(&mut o)?;
         o.close();
         Ok(part)
     })
-    .unwrap();
-    let debug = format!("{part:?}");
-    assert!(debug.contains("enemy_10102_crblt") && debug.contains("Fly"));
+    .unwrap()
 }
 
 impl ProjectilePart for Summon {

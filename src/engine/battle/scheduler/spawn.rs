@@ -1,4 +1,4 @@
-use super::{ActionRef, B, EnemyItem, I, Sid, Snapshot};
+use super::{ActionRef, B, EnemyItem, I, Sid};
 use crate::engine::{Blackboard, Enemy, heap::Handle};
 use crate::entity::TalentInstance;
 use crate::stage::route::RouteRef;
@@ -10,13 +10,11 @@ use std::sync::Arc;
 pub(crate) struct Options {
     pub always_killed: bool,
     pub dont_count: bool,
-    pub disable_born_tween_color: bool,
     pub serial: u32,
     pub summon: bool,
     pub hidden_group: Option<Arc<str>>,
     pub extra_meta: Option<Handle<Blackboard>>,
     pub action: Option<ActionRef>,
-    pub source_scheduler: Option<Sid>,
     pub valid_count: Option<i32>,
 }
 
@@ -96,7 +94,7 @@ impl B {
     pub(crate) fn spawn_action(&mut self, s: Sid, a: &ActionRef) -> Option<I> {
         let serial = self.next_serial(s);
         let row = self.action_data(a);
-        let key = row.key.clone()?;
+        let key = row.key.clone().unwrap_or_default();
         let extra = row.use_extra_route;
         let wave = !row.dont_block_wave && (!extra || row.force_block_wave_in_branch);
         let summon = extra && row.extra_meta.is_none();
@@ -186,10 +184,7 @@ impl B {
         }
         let mut enemy = Enemy::new(&item.spec, &item.entry, reused, unit);
         options.valid_count = item.valid_count;
-        enemy.snapshot = Snapshot {
-            action_start: 0.,
-            ..snapshot
-        };
+        enemy.snapshot = snapshot;
         enemy.unharmful = harmless;
         if harmless {
             Arc::make_mut(&mut enemy.data).life_reduction = 0;

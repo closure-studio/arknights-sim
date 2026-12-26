@@ -86,6 +86,7 @@ pub struct Operation {
 pub(crate) struct CharacterData {
     pub class: Arc<dyn UnitClass>,
     pub member: Member,
+    pub alias: String,
     pub panel: Panel,
     /// What it is immune to by its data.
     pub immunities: Masks,
@@ -397,6 +398,7 @@ impl Loader<'_> {
             overlap_board,
             replacements,
             member: m.clone(),
+            alias: m.character.clone(),
             panel,
             immunities: *immunities,
             combat,

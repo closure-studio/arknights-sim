@@ -3,7 +3,6 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 use super::scheduler::{
     ActionRef, Completed, Done, Input, MAIN, Preprocess, Sid, WaveHandler, WavePlugin, WaveRef,
 };
-use crate::parts::schedule;
 use crate::stage::{GridPosition, enemy::EnemyEntry};
 use std::sync::Arc;
 
@@ -255,18 +254,18 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     fn sub_schedulers(&self, _: &mut BattleController) -> Vec<Input> {
         vec![]
     }
-    fn preprocessor(&self, _: &mut BattleController) -> Preprocess {
-        schedule::default_preprocessor()
+    fn preprocessor(&self, b: &mut BattleController) -> Preprocess {
+        b.stage().schedule.pre
     }
-    fn sub_preprocessor(&self, _: &mut BattleController, _: Sid) -> Preprocess {
-        schedule::default_preprocessor()
+    fn sub_preprocessor(&self, b: &mut BattleController, _: Sid) -> Preprocess {
+        b.stage().schedule.pre
     }
     fn preprocess_level(&self, _: &mut BattleController, _: &mut Input) {}
-    fn wave_handler(&self, _: &mut BattleController, _: Sid) -> &'static dyn WaveHandler {
-        schedule::default_handler()
+    fn wave_handler(&self, b: &mut BattleController, _: Sid) -> &'static dyn WaveHandler {
+        b.stage().schedule.handler
     }
-    fn wave_plugins(&self, _: &mut BattleController) -> Vec<Arc<dyn WavePlugin>> {
-        schedule::default_plugins()
+    fn wave_plugins(&self, b: &mut BattleController) -> Vec<Arc<dyn WavePlugin>> {
+        b.stage().schedule.plugins.clone()
     }
     fn scheduler_completed(
         &self,

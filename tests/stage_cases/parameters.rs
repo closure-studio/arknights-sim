@@ -252,12 +252,11 @@ fn missing_zero_and_string_values_are_distinct() {
     assert_eq!(b.number("missing"), None);
     assert_eq!(b.number("ZERO"), Some(0.));
     assert_eq!(b.number("empty"), Some(2.));
+    cut[SKILLS]["skchr_spot_1"]["levels"][0]["blackboard"] = json!([{"key": null, "value": 1}]);
+    let b = read(&cut, &m).unwrap().skill.unwrap().board.blackboard;
+    assert_eq!(b.entries(), [("duration".into(), V::Number(15.))]);
     for (entry, text) in [
         (json!({"key": "a"}), "blackboard[0].value: expected"),
-        (
-            json!({"key": null, "value": 1}),
-            "blackboard[0].key: expected",
-        ),
         (
             json!({"key": "a\n", "value": 1}),
             "blackboard[0].key: require",

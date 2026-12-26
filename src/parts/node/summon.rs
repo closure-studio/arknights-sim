@@ -4,7 +4,7 @@ use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::scheduler::{
     MAIN,
-    summon::{Delayed, FixedSpawn, Grant, Path, delayed},
+    summon::{Delayed, FixedSpawn, Grant, Path},
 };
 use crate::engine::{BattleController as B, Fp};
 use crate::entity::BuffData;
@@ -13,6 +13,275 @@ use crate::stage::map::MotionMode;
 use std::sync::Arc;
 
 type Part = Result<Box<dyn ActionNode>>;
+#[derive(Debug)]
+struct Follow {
+    source: ActionTargetType,
+    key: String,
+    count: i32,
+    one: bool,
+    delay: f32,
+    random: Option<f32>,
+    bound: f32,
+    ignore: bool,
+    managed: bool,
+    harmful_only: bool,
+    harmless: Option<bool>,
+    dont_block: bool,
+    stop: bool,
+    mask: u8,
+    skip: bool,
+    origin: Origin,
+    offset: (f32, f32),
+    keys: Option<(String, String)>,
+    each: bool,
+    buff: Option<Arc<BuffData>>,
+    additional: Option<(ActionTargetType, Vec<Arc<BuffData>>)>,
+}
+#[derive(Debug)]
+enum Origin {
+    Map,
+    Target(ActionTargetType),
+    Distance,
+    Root,
+    Nearest(u8, bool),
+}
+pub(in crate::parts) fn follow(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+    with_buff: bool,
+) -> Part {
+    use crate::parts::target::options::MOTIONS;
+    let (enable, field, additional) = if with_buff {
+        let source = target(o, "_buffSource")?;
+        let mut buffs = Vec::new();
+        let rows = o.get("_additionalBuff")?;
+        if !rows.value.is_null() {
+            for row in rows.items()? {
+                buffs.push(super::buff::new_buff(o, row.object()?, source, site)?);
+            }
+        }
+        (
+            "_addNoSourceBuffImmediately",
+            "_noSourceBuff",
+            Some((source, buffs)),
+        )
+    } else {
+        ("_addBuffToEnemy", "_buffToEnemy", None)
+    };
+    let grant = o.get(field)?;
+    let buff = if o.bool(enable)? && !grant.value.is_null() {
+        Some(super::buff::new_buff(
+            o,
+            grant.object()?,
+            ActionTargetType::Source,
+            site,
+        )?)
+    } else {
+        None
+    };
+    let mut offset = o.get("_offset")?.object()?;
+    let xy = (offset.float("x")?, offset.float("y")?);
+    offset.close();
+    let keys = (
+        optional_key(o, "_offsetXKey")?.unwrap_or_default(),
+        optional_key(o, "_offsetYKey")?.unwrap_or_default(),
+    );
+    let dest = target(o, "_targetType")?;
+    let use_target = o.bool("_useTargetPosition")?;
+    let root = o.bool("_spawnOnHostRootTile")?;
+    let pass = o.mask("_passableMask", MOTIONS)? as u8;
+    let outside = o.bool("_trySummonOutsideWhenInObstacle")?;
+    let dist = !with_buff && o.bool("_spawnOnMyRouteWithDistance")?;
+    let origin = if !o.bool("_useMapPosition")? {
+        if root {
+            Origin::Root
+        } else {
+            Origin::Nearest(pass, outside)
+        }
+    } else if use_target {
+        Origin::Target(dest)
+    } else if dist {
+        Origin::Distance
+    } else {
+        Origin::Map
+    };
+    Ok(Box::new(Follow {
+        source: target(o, "_source")?,
+        key: optional_key(o, "_enemyKey")?.unwrap_or_default(),
+        count: o.int("_summonCount")?,
+        one: o.bool("_onlySummonOneInTheSamePlace")?,
+        delay: o.float("_delayTime")?,
+        random: o
+            .bool("_useRandomDelay")?
+            .then_some(o.float("_randomDelayRange")?),
+        bound: o.float("_randomOffsetBound")?,
+        ignore: !with_buff || o.bool("_ignoreOffset")?,
+        managed: o.bool("_managedByScheduler")?,
+        harmful_only: o.bool("_managedBySchedulerIfHarmful")?,
+        harmless: o
+            .bool("_useLocalUnharmfulFlag")?
+            .then_some(o.bool("_unharmful")?),
+        dont_block: o.bool("_dontBlockWave")?,
+        stop: o.bool("_stopSummonIfHostDead")?,
+        mask: o.mask("_checkMotionMode", MOTIONS)? as u8,
+        skip: o.bool("_skipCheckPoint")?,
+        origin,
+        offset: xy,
+        keys: o.bool("_useOffsetInBB")?.then_some(keys),
+        each: o.bool("_useOffsetForEach")?,
+        buff,
+        additional,
+    }))
+}
+
+/// 32AE398 and 32AF100 build the same delayed request, but only the former edits it in the loop.
+impl ActionNode for Follow {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snap: &mut Snapshot,
+    ) -> bool {
+        let Some(host) = b
+            .action_target(snap, self.source)
+            .filter(|&id| b.is_enemy(id))
+        else {
+            return false;
+        };
+        let callback: Option<crate::engine::scheduler::summon::Spawned> =
+            if let Some((source, buffs)) = &self.additional {
+                let Some(source) = b.action_target(snap, *source) else {
+                    return false;
+                };
+                let buffs = buffs.clone();
+                let board = board.cloned();
+                Some(Arc::new(move |b, id| {
+                    for data in &buffs {
+                        let given = crate::entity::AbilityBuff {
+                            data: data.clone(),
+                            board: b.board(board.as_ref()).clone().into(),
+                        };
+                        b.new_buff(id, Some(source), &given, None);
+                    }
+                }))
+            } else {
+                None
+            };
+        let bb = b.board(board);
+        let count = bb.int("cnt").unwrap_or(self.count);
+        let key = bb.text("enemy_key").unwrap_or(&self.key).into();
+        let delay = b.fp(board, "delay", self.delay);
+        let bound = b.fp(board, "offset_bound", self.bound);
+        let harmless = self.harmless.unwrap_or(b.enemy(host).unharmful);
+        let [x, y, z] = b.root_position(host);
+        let mut index = None;
+        let mut pos = (x, y);
+        let mut delta = self.offset;
+        if !self.one {
+            pos = match self.origin {
+                Origin::Map => pos,
+                Origin::Target(t) => {
+                    let Some(id) = b.action_target(snap, t) else {
+                        return false;
+                    };
+                    let [x, y, _] = b.root_position(id);
+                    (x, y)
+                }
+                Origin::Root => {
+                    let Some(p) = b.root_tile(host) else {
+                        return false;
+                    };
+                    p.center()
+                }
+                Origin::Nearest(mask, outside) => {
+                    // 2AAE29C: row order breaks ties; an obstacle incurs a map-sized penalty.
+                    b.all_tiles()
+                        .filter(|&p| mask & !b.tile(p).passable == 0)
+                        .min_by_key(|&p| {
+                            let [a, c, d] = b.tile_point(p);
+                            let sq = (a - x) * (a - x) + (c - y) * (c - y) + (d - z) * (d - z);
+                            (outside && b.tile(p).obstacle_like(0), Fp::from_float(sq))
+                        })
+                        .map_or(pos, |p| p.center())
+                }
+                Origin::Distance => {
+                    if let Some(dist) = bb.number("dist") {
+                        let at = b.main_cursor(host);
+                        let saved = b.cursor(at).index;
+                        let predicted = b.predict_position(at, dist, true, false);
+                        index = Some(b.cursor(at).index);
+                        b.cursor_mut(at).index = saved;
+                        predicted
+                    } else {
+                        pos
+                    }
+                }
+            };
+            if let Some((kx, ky)) = &self.keys {
+                let bb = b.board(board);
+                delta = (
+                    bb.number(kx).unwrap_or(delta.0),
+                    bb.number(ky).unwrap_or(delta.1),
+                );
+            }
+        }
+        let grant = self.buff.as_ref().map(|data| Grant {
+            data: data.clone(),
+            board: board.map(|bb| b.copy_board(bb)),
+        });
+        let mut p = Delayed {
+            host,
+            key,
+            delay,
+            position: (x, y),
+            offset: (!self.ignore).then_some(bound),
+            path: Path::Follow {
+                mask: self.mask,
+                skip: self.skip,
+                index,
+                callback,
+            },
+            stop_on_death: self.stop,
+            harmless,
+            managed: self.managed && !(self.harmful_only && harmless),
+            dont_block_wave: self.dont_block,
+            grant,
+        };
+        if self.one {
+            b.delay_summon(MAIN, p);
+            return true;
+        }
+        let scale = if self.each {
+            -((count.wrapping_add(1) / 2) as f32)
+        } else {
+            1.
+        };
+        pos = (pos.0 + scale * delta.0, pos.1 + scale * delta.1);
+        for _ in 0..count {
+            let delay = self
+                .random
+                .map(|end| Fp::from_float(b.random_imp().range_float(0., end)))
+                .unwrap_or(delay);
+            // 32AF9CC copies the original 104 bytes, including position and delay, even after a draw.
+            if self.additional.is_none() {
+                if self.each {
+                    pos = (pos.0 + delta.0, pos.1 + delta.1);
+                }
+                p.position = pos;
+                p.delay = delay;
+                p.offset = Some(bound);
+            }
+            b.delay_summon(MAIN, p.clone());
+        }
+        true
+    }
+}
+
 #[derive(Debug)]
 struct Fixed {
     source: ActionTargetType,
@@ -187,13 +456,18 @@ impl ActionNode for Tile {
                 dont_block_wave: true,
                 grant: grant.clone(),
             };
-            b.start_battle_coroutine(None, delayed(MAIN, p));
+            b.delay_summon(MAIN, p);
         };
         let trace = || snap.projectile.and_then(|id| b.shot_target(id));
         match self.dest {
             Destination::Runtime(wait) => {
                 let tile = if self.projectile {
-                    trace().map(|id| b.grid(id))
+                    trace().map(|id| b.grid(id)).or_else(|| {
+                        snap.projectile.map(|id| {
+                            let [x, y, _] = b.shot(id).position;
+                            crate::stage::GridPosition::from_vector_position(x, y)
+                        })
+                    })
                 } else {
                     snap.tile
                 };
