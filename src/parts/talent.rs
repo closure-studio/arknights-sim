@@ -186,7 +186,7 @@ impl TalentClass for Probability {
         }
         true
     }
-    fn after(&self, b: &mut Battle, id: Id, i: usize, a: &AbilityRef, _: FinishReason) {
+    fn after(&self, b: &mut Battle, id: Id, i: usize, _: Channel, a: &AbilityRef, _: FinishReason) {
         if !self.replace {
             b.equip_talent(id, i, false);
         } else if b.talent_ability(id, i).as_ref() == Some(a) {

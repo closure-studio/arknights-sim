@@ -257,6 +257,7 @@ fn t10_j8_family_gate_precedes_guaranteed_attachment_and_detaches_after_attack()
             &mut b,
             id,
             index,
+            kind,
             &attack,
             crate::entity::FinishReason::Normal,
         );

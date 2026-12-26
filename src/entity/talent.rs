@@ -36,6 +36,7 @@ pub(crate) trait TalentClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
         _: &mut BattleController,
         _: InstanceId,
         _: usize,
+        _: Channel,
         _: &AbilityRef,
         _: FinishReason,
     ) {

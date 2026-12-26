@@ -19,9 +19,16 @@ impl AttackHook for SkillHook {
     fn before(&self, b: &mut BattleController, id: InstanceId, c: Channel, a: &AbilityRef) -> bool {
         b.skill(id).class.clone().before(b, id, c, a)
     }
-    fn after(&self, b: &mut BattleController, id: InstanceId, a: &AbilityRef, r: FinishReason) {
+    fn after(
+        &self,
+        b: &mut BattleController,
+        id: InstanceId,
+        channel: Channel,
+        a: &AbilityRef,
+        r: FinishReason,
+    ) {
         b.skill_event(id, SkillEvent::AfterAttack);
-        b.skill(id).class.clone().after(b, id, a, r);
+        b.skill(id).class.clone().after(b, id, channel, a, r);
     }
 }
 
@@ -543,7 +550,7 @@ impl BattleController {
     fn after_skill(&mut self, id: InstanceId, a: &AbilityRef, r: FinishReason) {
         if self.skill(id).fields.like_attack {
             for hook in self.unit(id).attack_hooks.talents.clone() {
-                hook.after(self, id, a, r);
+                hook.after(self, id, Channel::Attack, a, r);
             }
         }
     }

@@ -25,7 +25,14 @@ pub(crate) trait AttackHook: Send + Sync + UnwindSafe + RefUnwindSafe {
         channel: Channel,
         a: &AbilityRef,
     ) -> bool;
-    fn after(&self, b: &mut BattleController, id: InstanceId, a: &AbilityRef, reason: FinishReason);
+    fn after(
+        &self,
+        b: &mut BattleController,
+        id: InstanceId,
+        channel: Channel,
+        a: &AbilityRef,
+        reason: FinishReason,
+    );
 }
 #[derive(Clone, Default)]
 pub(crate) struct AttackHooks {
@@ -275,7 +282,14 @@ impl BattleController {
         self.raise(BuffEvent::BeforeAttack, id, Layer::default());
         true
     }
-    fn after_channel(&mut self, id: InstanceId, a: &AbilityRef, reason: FinishReason) {
+    // A replacement may have been removed or switched to another mode before the callback.
+    fn after_channel(
+        &mut self,
+        id: InstanceId,
+        kind: Channel,
+        a: &AbilityRef,
+        reason: FinishReason,
+    ) {
         if let Some(skill) = self
             .unit(id)
             .attack_hooks
@@ -283,10 +297,10 @@ impl BattleController {
             .clone()
             .filter(|_| !self.is_enemy(id))
         {
-            skill.after(self, id, a, reason);
+            skill.after(self, id, kind, a, reason);
         }
         for hook in self.unit(id).attack_hooks.talents.clone() {
-            hook.after(self, id, a, reason);
+            hook.after(self, id, kind, a, reason);
         }
         self.notify_ability(a, BuffEvent::AfterAttack);
     }
@@ -315,7 +329,7 @@ impl BattleController {
             };
             let deadline = b.fixed_play_time() + b.escape_time(a);
             b.unit_mut(id).escape = deadline;
-            b.after_channel(id, a, reason);
+            b.after_channel(id, kind, a, reason);
             if reason == FinishReason::Interrupted || (kind == Channel::Attack && b.is_enemy(id)) {
                 return;
             }
@@ -324,7 +338,7 @@ impl BattleController {
             }
         });
         if !self.cast_on(&a, target, Some(cb), first) {
-            self.after_channel(id, &a, FinishReason::Interrupted);
+            self.after_channel(id, kind, &a, FinishReason::Interrupted);
             return false;
         }
         self.unit_mut(id).last_attack = Some(a.clone());
@@ -520,7 +534,7 @@ impl BattleController {
     pub(crate) fn remove_dynamic(
         &mut self,
         id: InstanceId,
-        matches: impl Fn(&str, Option<&str>) -> bool,
+        matches: impl Fn(&AbilityRef, &str, Option<&str>) -> bool,
     ) {
         let u = self.unit_mut(id);
         let mut removed = Vec::new();
@@ -528,14 +542,14 @@ impl BattleController {
             std::iter::once(&mut u.dynamics).chain(u.modes.iter_mut().map(|m| &mut m.dynamics))
         {
             list.retain(|d| {
-                if !matches(&d.name, d.alias.as_deref()) {
+                if !matches(&d.ability, &d.name, d.alias.as_deref()) {
                     return true;
                 }
                 removed.push(d.ability.clone());
                 false
             });
         }
-        for a in removed {
+        for a in removed.into_iter().rev() {
             self.detach_ability(&a);
             self.activate_ability(&a, false);
         }

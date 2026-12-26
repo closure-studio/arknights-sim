@@ -27,13 +27,20 @@ impl AttackHook for Hook {
                 .clone()
                 .before(b, id, self.0, channel, a)
     }
-    fn after(&self, b: &mut BattleController, id: InstanceId, a: &AbilityRef, r: FinishReason) {
+    fn after(
+        &self,
+        b: &mut BattleController,
+        id: InstanceId,
+        channel: Channel,
+        a: &AbilityRef,
+        r: FinishReason,
+    ) {
         if self.current(b, id) {
             b.unit(id).talents[self.0]
                 .spec
                 .class
                 .clone()
-                .after(b, id, self.0, a, r);
+                .after(b, id, self.0, channel, a, r);
         }
     }
 }

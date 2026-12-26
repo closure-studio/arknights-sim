@@ -156,7 +156,7 @@ impl SkillClass for Next {
         }
         true
     }
-    fn after(&self, b: &mut Battle, id: Id, a: &AbilityRef, _: FinishReason) {
+    fn after(&self, b: &mut Battle, id: Id, _: Channel, a: &AbilityRef, _: FinishReason) {
         let own = b.main_skill(id);
         if a == &own && b.cancel_replacement(id, Registrant::Skill) {
             b.update_recovery(id);
@@ -191,7 +191,7 @@ impl SkillClass for Addition {
         b.attach_main_skill(id);
         true
     }
-    fn after(&self, b: &mut Battle, id: Id, _: &AbilityRef, _: FinishReason) {
+    fn after(&self, b: &mut Battle, id: Id, _: Channel, _: &AbilityRef, _: FinishReason) {
         b.detach_ability(&b.main_skill(id));
         b.update_recovery(id);
     }

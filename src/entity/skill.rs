@@ -32,7 +32,15 @@ pub(crate) trait SkillClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn before(&self, _: &mut BattleController, _: InstanceId, _: Channel, _: &AbilityRef) -> bool {
         true
     }
-    fn after(&self, _: &mut BattleController, _: InstanceId, _: &AbilityRef, _: FinishReason) {}
+    fn after(
+        &self,
+        _: &mut BattleController,
+        _: InstanceId,
+        _: Channel,
+        _: &AbilityRef,
+        _: FinishReason,
+    ) {
+    }
     fn finish(&self, _: &mut BattleController, _: InstanceId) {}
     fn protected(&self, b: &BattleController, id: InstanceId) -> bool {
         b.skill(id).fields.protect && b.ability(&b.main_skill(id)).cast.predelay
