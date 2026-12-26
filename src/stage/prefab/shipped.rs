@@ -867,6 +867,16 @@ fn shipped_card_and_deployment_nodes() {
         ("ForceRechargeToken", "aphris_sk3[token-withdraw]"),
         ("ResetTokenRespawnTime", "aphris_sk3[token-withdraw]"),
         ("ReturnDeployCost", "return_deploy_cost"),
+        ("AddGameFinishBlockerByKey", "trap_bldore_block_game"),
+        ("RemoveGameFinishBlockerByKey", "trap_bldore_block_game"),
+        ("FinishGame", "enemy_lrtsia[wingame]"),
+        ("WinGame", "enemy_lancfd_act3fun_win[on_finish]"),
+        ("FinishCurrentWave", "enemy_amiy[trigger_blink_1]"),
+        ("TrackEnemyInLaterWave", "enemy_amiy[trigger_blink_1]"),
+        ("ReleaseEnemyFromCurrentWave", "enemy_mhrors_sleep_listener"),
+        ("MarkEnemyKilledAndUnharmful", "enemy_nspace[reborn]"),
+        ("SwitchSide", "enemy_trspsb_eating"),
+        ("ModifyLifePoint", "extra_life_point_on_exit"),
     ];
     let own = Shipped::open();
     let file = own.buff_templates();

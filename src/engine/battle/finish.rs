@@ -36,7 +36,7 @@ pub(crate) enum Rank {
 pub(crate) type Module = fn(&mut B, ModuleEvent);
 
 /// Evaluation reads the live values. Neither temporary life nor the two loss statistics decide the rank.
-pub(crate) type Evaluation = (Rank, i32, [i32; 2]);
+pub(crate) type Evaluation = (Rank, i32, [i32; 2], f32, i32);
 
 #[derive(Default, Clone)]
 pub(super) struct Settlement {
@@ -47,12 +47,9 @@ pub(super) struct Settlement {
 }
 
 fn driver(b: &mut B, event: ModuleEvent) {
-    let host = b.running_game().scheduler_host;
     match event {
-        ModuleEvent::Start => {
-            b.start_battle_coroutine(Some(host), scheduler::do_schedule());
-        }
-        ModuleEvent::Over(_) => b.stop_all_battle_coroutines(host),
+        ModuleEvent::Start => b.start_schedulers(),
+        ModuleEvent::Over(_) => b.stop_schedulers(),
         ModuleEvent::Init | ModuleEvent::Ready => {}
     }
 }
@@ -220,7 +217,13 @@ impl B {
             .get(&game.players.resolve(side))
             .copied()
             .unwrap_or_default();
-        (self.mode.complete_rank(self), shown, losses)
+        (
+            self.mode.complete_rank(self),
+            shown,
+            losses,
+            self.mode.complete_progress(self),
+            self.scheduler(scheduler::MAIN).remaining(),
+        )
     }
 
     /// DefaultGameMode.GetBattleCompleteRank 2D906E8: temporary life does not count.

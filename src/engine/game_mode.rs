@@ -1,6 +1,11 @@
 use std::panic::{RefUnwindSafe, UnwindSafe};
 
-use crate::stage::GridPosition;
+use super::scheduler::{
+    ActionRef, Completed, Done, Input, MAIN, Preprocess, Sid, WaveHandler, WavePlugin, WaveRef,
+};
+use crate::parts::schedule;
+use crate::stage::{GridPosition, enemy::EnemyEntry};
+use std::sync::Arc;
 
 use super::battle::finish::{Execute, ModuleEvent, Tail};
 use super::{
@@ -142,8 +147,8 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
 
     /// IgnoreFixedPlayTimeStatistics (0x26D9404): whether this frame does not count as time of the
     /// player. By default it does while no dialog shows, and loading admits none.
-    fn ignore_fixed_play_time_statistics(&self, _battle: &BattleController) -> bool {
-        false
+    fn ignore_fixed_play_time_statistics(&self, battle: &BattleController) -> bool {
+        self.dialog_playing(battle)
     }
 
     /// OnFinalizeEntityDamage (0x2D92F78), which may change the damage that `unit` takes, or cancel it. The
@@ -234,7 +239,110 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     ) {
         execute(b, result, silent);
     }
+    fn on_unit_registered(&self, _: &mut BattleController, _: InstanceId) {}
+    fn on_unit_unregistered(&self, _: &mut BattleController, _: InstanceId) {}
     fn on_any_enemy_die(&self, _: &mut BattleController, _: InstanceId) {}
+    fn sub_schedulers(&self, _: &mut BattleController) -> Vec<Input> {
+        vec![]
+    }
+    fn preprocessor(&self, _: &mut BattleController) -> Preprocess {
+        schedule::default_preprocessor()
+    }
+    fn sub_preprocessor(&self, _: &mut BattleController, _: Sid) -> Preprocess {
+        schedule::default_preprocessor()
+    }
+    fn preprocess_level(&self, _: &mut BattleController, _: &mut Input) {}
+    fn wave_handler(&self, _: &mut BattleController, _: Sid) -> &'static dyn WaveHandler {
+        schedule::default_handler()
+    }
+    fn wave_plugins(&self, _: &mut BattleController) -> Vec<Arc<dyn WavePlugin>> {
+        schedule::default_plugins()
+    }
+    fn scheduler_completed(
+        &self,
+        _: &mut BattleController,
+        _: fn(&mut BattleController, Sid, Tail),
+    ) -> Option<Completed> {
+        None
+    }
+    fn do_default_schedule(&self) -> bool {
+        true
+    }
+    fn hook_get_next_wave(&self, _: &mut BattleController) -> bool {
+        false
+    }
+    fn next_wave(&self, _: &mut BattleController) -> Option<usize> {
+        None
+    }
+    fn on_wave_will_start(&self, _: &mut BattleController, _: &WaveRef) {}
+    fn on_wave_will_finish(&self, _: &mut BattleController, _: &WaveRef) {}
+    fn wave_not_finished(&self, _: &mut BattleController, _: bool) -> Option<bool> {
+        None
+    }
+    fn complete_progress(&self, b: &BattleController) -> f32 {
+        b.scheduler(MAIN).progress()
+    }
+    fn kind(&self) -> i32 {
+        0
+    }
+    /// 334C47C: None for the ordinary rule, false for a protected wave, true for tracking all.
+    fn finish_wave_policy(&self, _: &BattleController) -> Option<bool> {
+        None
+    }
+    fn multi_layer(&self) -> bool {
+        false
+    }
+    // DynamicConfig.useRecycleToFinishScheduler 5C973E0, also true in N1/N2.
+    fn recycle_to_finish(&self) -> bool {
+        true
+    }
+    fn allocate_enemy(&self, b: &mut BattleController, _: &str) -> Option<InstanceId> {
+        Some(b.allocate(PlayerSide::Default, None))
+    }
+    fn rune_enemy(&self, _: &mut BattleController, _: InstanceId, _: &mut EnemyEntry) {}
+    fn preprocess_enemy(&self, _: &mut BattleController, _: InstanceId, _: &mut EnemyEntry) {}
+    fn temporary_tile(
+        &self,
+        _: &BattleController,
+        _: InstanceId,
+        last: Option<GridPosition>,
+    ) -> Option<GridPosition> {
+        last
+    }
+    fn critical_alert(&self, _: &mut BattleController, key: &str) {
+        eprintln!("Enemy spawn failed: {key}");
+    }
+    fn boss_waves(&self, _: &BattleController) -> Option<(i32, &[i32])> {
+        None
+    }
+    fn track_boss_recycle(&self, _: &mut BattleController, _: InstanceId, _: i32) {}
+    fn parse_battle_events(&self, b: &mut BattleController, a: &ActionRef, done: Option<Done>) {
+        if let Some(done) = done {
+            done(b, a.clone());
+        }
+    }
+    fn start_story(&self, _: &mut BattleController, _: &ActionRef, _: Option<Done>) -> bool {
+        false
+    }
+    fn play_opera(&self, _: &mut BattleController, _: &ActionRef) {
+        panic!("opera without a player")
+    }
+    fn enqueue_dialog(&self, _: &mut BattleController, _: &ActionRef) {
+        panic!("dialogue without a player")
+    }
+    fn has_dialog(&self, _: &mut BattleController, _: Sid, _: bool) -> bool {
+        false
+    }
+    fn dialog_playing(&self, _: &BattleController) -> bool {
+        false
+    }
+    fn start_wave_dialog(&self, _: &mut BattleController, _: Sid, _: bool) -> bool {
+        false
+    }
+    fn custom_music(&self, _: &mut BattleController, _: Option<Arc<str>>) {}
+    fn sandbox_presets(&self) -> bool {
+        false
+    }
     fn on_enemy_finished(&self, _: &mut BattleController, _: InstanceId, _: Reason) {}
     fn on_enemy_reach_exit(
         &self,
@@ -263,7 +371,7 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     }
 
     /// FinalSchedule (0x2A3A184), after the last wave.
-    fn final_schedule(&self) -> Routine {
+    fn final_schedule(&self, _: &mut BattleController, _: Sid) -> Routine {
         Routine::new(|_| Step::Done)
     }
 
@@ -274,7 +382,7 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
 
     /// GameNotFinishCondition (0x2A35EC8): what else keeps the battle from being won once no enemy
     /// is left.
-    fn game_not_finish_condition(&self, _battle: &BattleController) -> bool {
+    fn game_not_finish_condition(&self, _battle: &mut BattleController) -> bool {
         false
     }
 }

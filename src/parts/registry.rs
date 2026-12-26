@@ -40,7 +40,7 @@ use super::target::validator::{self, ValidatorReader};
 use super::target::{sort, tile};
 use crate::engine::{BattleController, InstanceId, Reference, Sort, TileFilter, Weights};
 
-use super::node::{card as card_node, card_buff};
+use super::node::{card as card_node, card_buff, schedule};
 use super::{card, skill, talent};
 
 pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
@@ -152,6 +152,14 @@ nodes! {
         "UpdateCharSkillSelectorByBlackboard" => selector,
     }
     ("AOEDamage", aoe_damage),
+    ("AddGameFinishBlockerByKey",|o,_|schedule::block(o,true)),
+    ("RemoveGameFinishBlockerByKey",|o,_|schedule::block(o,false)),
+    ("FinishGame",schedule::finish),
+    ("WinGame",schedule::win),
+    ("FinishCurrentWave",schedule::wave),
+    ("TrackEnemyInLaterWave",schedule::later),
+    ("ReleaseEnemyFromCurrentWave",schedule::release),
+    ("MarkEnemyKilledAndUnharmful",schedule::mark),
     ("AddTempLifePoint", add_temp_life_point),
     ("AlwaysNext", always_next),
     ("ApplyElementHeal", element_heal),

@@ -1,376 +1,595 @@
-use super::{BattleController, Game, GameResult, PlayerSide, RangeOptions, SchedulerCounts};
+//! SchedulerDriver and its independently hosted schedulers (2A41C18, 2A39AB8).
+mod ledger;
+mod preview;
+mod queue;
+mod spawn;
+#[cfg(test)]
+mod tests;
+use super::{BattleController as B, Game, GameResult, SchedulerCounts, finish::Tail};
 use crate::engine::{
-    BattleEvent, Enemy, InstanceId, Listener, ObjectPtr, Routine, Step, wait_for_fixed_seconds,
-    wait_while_fixed,
+    Arg, BattleEvent, CoroutineHost, CoroutineId, Fp, InstanceId as I, Listener, Routine, Step,
+    heap::{Handle, Heap},
+    wait_while_fixed, wait_while_for_fixed_seconds,
 };
-use crate::entity::BlockManager;
-use crate::sort::legacy_sort;
-use crate::stage::Stage;
-use crate::stage::level::{ActionKind, Fragment};
+use crate::parts::schedule;
+use crate::stage::enemy::EnemyEntry;
+use crate::stage::schedule::{Action, Fragment, Wave};
 use crate::trace::Event;
+use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
-const PREVIEW_LEAD: f32 = -3.0;
-const PREVIEW_INTERVAL: f32 = f32::from_bits(0x3e99_999a);
+pub(crate) use preview::Preview;
+pub(crate) use queue::{Done, Execute, execute_queue};
+pub(crate) use spawn::Options;
+pub(crate) type Sid = i32;
+pub(crate) const MAIN: Sid = -1;
+pub(crate) type ActionRef = Handle<Action>;
+pub(crate) type WaveRef = Handle<Wave<ActionRef>>;
+pub(crate) type Preprocess = fn(&mut B, &mut Vec<Wave>, Option<Sid>);
+pub(crate) type Completed = Arc<dyn Fn(&mut B, Sid) + Send + Sync + UnwindSafe + RefUnwindSafe>;
 
-#[derive(Clone, Default)]
-pub(super) struct Scheduler {
-    wave_enemies: Vec<InstanceId>,
-    final_enemies: Vec<InstanceId>,
-    spawned_enemies_cnt: u32,
-    spawned_waves_cnt: u32,
-    finished_enemies_cnt: u32,
+pub(crate) trait WaveHandler: Send + Sync + UnwindSafe + RefUnwindSafe {
+    fn skipping(&self, b: &B, s: Sid) -> bool;
+    fn before(&self, b: &mut B, s: Sid, w: &WaveRef) -> Routine;
+    fn after(&self, b: &mut B, s: Sid, w: &WaveRef) -> Routine;
+    fn execute(&self, b: &mut B, s: Sid) -> Routine;
+}
+pub(crate) trait WavePlugin: Send + Sync + UnwindSafe + RefUnwindSafe {
+    fn has_before(&self, b: &mut B, s: Sid) -> bool;
+    fn has_after(&self, b: &mut B, s: Sid) -> bool;
+    fn before(&self, b: &mut B, s: Sid) -> Routine;
+    fn after(&self, b: &mut B, s: Sid) -> Routine;
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Snapshot {
+    pub wave_start: Fp,
+    pub fragment_start: Fp,
+    pub action_start: f32,
+    pub layer: i32,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum State {
+    #[default]
+    NotStarted,
+    Running,
+    Finished,
+}
+#[derive(Clone, Default)]
+pub(crate) struct Input {
+    pub index: Sid,
+    pub layer: i32,
+    pub necessary: bool,
+    pub waves: Vec<Wave>,
+    pub enable: BTreeSet<Arc<str>>,
+    pub disable: BTreeSet<Arc<str>>,
+    pub immediate_skip: bool,
+}
+#[derive(Clone, Default)]
+pub(super) struct Driver {
+    slots: Vec<Scheduler>,
+    waves: Heap<Wave<ActionRef>>,
+    actions: Heap<Action>,
+    completed: Option<Completed>,
+    pub(super) critical: Option<Arc<str>>,
+}
+#[derive(Clone)]
+pub(crate) struct Scheduler {
+    index: Sid,
+    necessary: bool,
+    state: State,
+    start_frame: u32,
+    host: CoroutineHost,
+    handle: Option<CoroutineId>,
+    handler: &'static dyn WaveHandler,
+    bound: bool,
+    plugins: Vec<Arc<dyn WavePlugin>>,
+    pub waves: Vec<WaveRef>,
+    pub enabled: BTreeSet<Arc<str>>,
+    pub enemies: Vec<EnemyItem>,
+    pub wave_enemies: Vec<I>,
+    pub final_enemies: Vec<I>,
+    pub total: i32,
+    pub completed_waves: i32,
+    pub serial: u32,
+    pub counts: ledger::Counts,
+    reservations: ledger::Reservations,
+    pub snapshot: Snapshot,
+    pub queue: Vec<queue::Item>,
+    pub wave: usize,
+    pub fragment: usize,
+    pub blocking: i32,
+    pub skipping: bool,
+    pub post_delay: bool,
+    pub allow_summon: bool,
+    immediate_skip: bool,
+    pub blockers: BTreeMap<Arc<str>, i32>,
+}
+#[derive(Clone)]
+pub(crate) struct EnemyItem {
+    pub entry: EnemyEntry,
+    pub template: usize,
+    pub delay: f32,
+    pub valid_count: Option<i32>,
+}
+impl Scheduler {
+    fn new(input: &Input, host: CoroutineHost, handler: &'static dyn WaveHandler) -> Self {
+        Self {
+            index: input.index,
+            necessary: input.necessary,
+            host,
+            handler,
+            bound: false,
+            handle: None,
+            state: State::NotStarted,
+            start_frame: 0,
+            plugins: vec![],
+            waves: vec![],
+            enabled: Default::default(),
+            enemies: vec![],
+            wave_enemies: vec![],
+            final_enemies: vec![],
+            total: 0,
+            completed_waves: 0,
+            serial: 0,
+            counts: Default::default(),
+            reservations: Default::default(),
+            snapshot: Snapshot {
+                layer: input.layer,
+                ..Default::default()
+            },
+            queue: vec![],
+            wave: 0,
+            fragment: 0,
+            blocking: 0,
+            skipping: false,
+            post_delay: false,
+            allow_summon: true,
+            immediate_skip: input.immediate_skip,
+            blockers: Default::default(),
+        }
+    }
+    pub fn enabled(&self, a: &Action) -> bool {
+        a.hidden_group
+            .as_ref()
+            .is_none_or(|k| self.enabled.contains(k))
+    }
+    pub fn enemy(&self, key: &str) -> Option<&EnemyItem> {
+        self.enemies
+            .iter()
+            .find(|e| e.entry.level_key.as_ref() == key)
+    }
+    pub fn excluded(&self, a: &Action) -> bool {
+        a.key.as_deref().filter(|k| !k.is_empty()).is_some_and(|k| {
+            a.not_count_in_total
+                || self
+                    .enemy(k)
+                    .is_some_and(|e| e.entry.data.not_count_in_total)
+        })
+    }
+    pub fn remaining(&self) -> i32 {
+        self.total.wrapping_sub(self.counts.finished)
+    }
+    pub fn progress(&self) -> f32 {
+        if self.total == 0 {
+            1.
+        } else {
+            (self.counts.killed as f32 / self.total as f32).clamp(0., 1.)
+        }
+    }
+    pub fn add_total(&mut self, by: i32) {
+        if by > 0 {
+            self.total = self.total.wrapping_add(by);
+        }
+    }
+    pub fn update_waves(&mut self, waves: Vec<WaveRef>) {
+        if !waves.is_empty() {
+            self.waves = waves;
+        }
+    }
+}
 impl Game {
     pub fn counts(&self) -> SchedulerCounts {
-        let s = &self.scheduler;
+        let s = &self.driver.slots[0];
         SchedulerCounts {
             wave_enemies: s.wave_enemies.len(),
             final_enemies: s.final_enemies.len(),
-            spawned_enemies_cnt: s.spawned_enemies_cnt,
-            spawned_waves_cnt: s.spawned_waves_cnt,
-            finished_enemies_cnt: s.finished_enemies_cnt,
+            spawned_enemies_cnt: s.serial,
+            spawned_waves_cnt: s.completed_waves as u32,
+            finished_enemies_cnt: s.counts.finished as u32,
         }
     }
 }
-
-impl BattleController {
-    /// Scheduler.InitOrNot 2A2ED6C.
-    pub(super) fn init_scheduler(&mut self) {
-        let destroyed: Listener =
-            Arc::new(|battle, (id, _)| battle.on_unit_destroyed(id.expect("it has a unit")));
-        let recycled: Listener =
-            Arc::new(|battle, (id, _)| battle.on_enemy_recycled(id.expect("it has a unit")));
-        self.events
-            .listen(BattleEvent::UnitFinish, false, &destroyed);
-        self.events
-            .listen(BattleEvent::EnemyRecycled, false, &recycled);
+impl B {
+    pub(crate) fn scheduler(&self, s: Sid) -> &Scheduler {
+        self.game()
+            .unwrap()
+            .driver
+            .slots
+            .iter()
+            .find(|a| a.index == s)
+            .expect("registered scheduler")
     }
-
-    /// Scheduler._OnUnitDestroyed (0x2A36038). Every admitted enemy counts as finished.
-    fn on_unit_destroyed(&mut self, id: InstanceId) {
-        if !self.is_enemy(id) {
+    pub(crate) fn scheduler_mut(&mut self, s: Sid) -> &mut Scheduler {
+        self.running_game()
+            .driver
+            .slots
+            .iter_mut()
+            .find(|a| a.index == s)
+            .expect("registered scheduler")
+    }
+    pub(crate) fn action_data(&self, a: &ActionRef) -> &Action {
+        self.game().unwrap().driver.actions.get(a)
+    }
+    pub(crate) fn action_mut(&mut self, a: &ActionRef) -> &mut Action {
+        self.running_game().driver.actions.get_mut(a)
+    }
+    pub(crate) fn wave_data(&self, w: &WaveRef) -> &Wave<ActionRef> {
+        self.game().unwrap().driver.waves.get(w)
+    }
+    pub(crate) fn wave_mut(&mut self, w: &WaveRef) -> &mut Wave<ActionRef> {
+        self.running_game().driver.waves.get_mut(w)
+    }
+    pub(crate) fn new_action(&mut self, a: Action) -> ActionRef {
+        self.running_game().driver.actions.insert(a)
+    }
+    fn make_wave(&mut self, w: Wave) -> WaveRef {
+        let fragments = w
+            .fragments
+            .into_iter()
+            .map(|f| Fragment {
+                pre_delay: f.pre_delay,
+                actions: f.actions.into_iter().map(|a| self.new_action(a)).collect(),
+            })
+            .collect();
+        self.running_game().driver.waves.insert(Wave {
+            pre_delay: w.pre_delay,
+            post_delay: w.post_delay,
+            max_time_waiting_for_next_wave: w.max_time_waiting_for_next_wave,
+            advanced_wave_tag: w.advanced_wave_tag,
+            fragments,
+        })
+    }
+    pub(crate) fn is_replay(&self) -> bool {
+        matches!(
+            self.game().unwrap().operations,
+            super::operation::Operations::Replay { .. }
+        )
+    }
+    pub(crate) fn predefined_character(&self, alias: &str) -> Option<I> {
+        self.tables().of_type(false).iter().copied().find(|&id| {
+            let d = self.character_data(id);
+            d.placed.as_ref().is_some_and(|p| {
+                if p.alias.is_empty() {
+                    d.member.character == alias
+                } else {
+                    p.alias == alias
+                }
+            })
+        })
+    }
+    pub(crate) fn reveal_cards(&mut self, alias: Option<&str>) -> bool {
+        let mut changed = false;
+        for side in self.active_sides() {
+            let cards = self
+                .hand(side)
+                .filter(|&c| alias.is_none_or(|key| self.card_data(c).member.character == key))
+                .collect::<Vec<_>>();
+            for c in cards {
+                changed |= self.card_mut(c).reasons.remove("deck_default_hidden");
+            }
+        }
+        changed
+    }
+    pub(crate) fn activate_predefined(&mut self, alias: &str) -> bool {
+        let hidden = self.reveal_cards(Some(alias));
+        let preset = self.predefined(Some(alias), true);
+        if hidden != preset || (!hidden && self.mode.sandbox_presets()) {
+            return true;
+        }
+        eprintln!("Expected exactly one hidden card or preset for {alias}");
+        false
+    }
+    pub(super) fn init_schedulers(&mut self) {
+        let mode = self.mode.clone();
+        let main = Input {
+            index: MAIN,
+            necessary: true,
+            waves: self.stage().waves.clone(),
+            ..Input::default()
+        };
+        let subs = mode.sub_schedulers(self);
+        for input in std::iter::once(main).chain(subs) {
+            let s = input.index;
+            if self
+                .running_game()
+                .driver
+                .slots
+                .iter()
+                .any(|a| a.index == s)
+            {
+                eprintln!("Duplicate scheduler {s}");
+                continue;
+            }
+            let host = self.create_coroutine_host(true);
+            self.running_game().driver.slots.push(Scheduler::new(
+                &input,
+                host,
+                schedule::default_handler(),
+            ));
+            if s == MAIN {
+                self.reset_scheduler(input);
+            } else {
+                let pre = mode.sub_preprocessor(self, s);
+                self.setup_schedule(input, pre);
+            }
+        }
+        let completed = mode.scheduler_completed(self, Self::finish_schedule);
+        self.running_game().driver.completed = completed;
+        for plugin in mode.wave_plugins(self) {
+            self.register_wave_plugin(plugin);
+        }
+    }
+    pub(crate) fn register_wave_plugin(&mut self, p: Arc<dyn WavePlugin>) {
+        for s in &mut self.running_game().driver.slots {
+            s.plugins.push(p.clone());
+        }
+    }
+    pub(crate) fn reset_scheduler(&mut self, input: Input) {
+        let pre = self.mode.clone().preprocessor(self);
+        self.setup_schedule(input, pre);
+    }
+    fn setup_schedule(&mut self, mut input: Input, pre: Preprocess) {
+        let s = input.index;
+        pre(self, &mut input.waves, (s != MAIN).then_some(s));
+        self.mode.clone().preprocess_level(self, &mut input);
+        if !self.scheduler(s).bound {
+            let handler = self.mode.clone().wave_handler(self, s);
+            let sc = self.scheduler_mut(s);
+            sc.handler = handler;
+            sc.bound = true;
+            let destroyed: Listener =
+                Arc::new(move |b, (id, _)| b.on_unit_destroyed(s, id.unwrap()));
+            self.events
+                .listen(BattleEvent::UnitFinish, false, &destroyed);
+            if self.mode.recycle_to_finish() {
+                let recycled: Listener =
+                    Arc::new(move |b, (id, _)| b.on_enemy_recycled(s, id.unwrap()));
+                self.events
+                    .listen(BattleEvent::EnemyRecycled, false, &recycled);
+            }
+        }
+        input.enable.retain(|key| !input.disable.contains(key));
+        self.scheduler_mut(s).enabled = input.enable;
+        self.build_enemy_table(s);
+        let mut total = 0i32;
+        for a in input
+            .waves
+            .iter()
+            .flat_map(|w| &w.fragments)
+            .flat_map(|f| &f.actions)
+        {
+            let scheduler = self.scheduler(s);
+            if a.action_type == 0 && scheduler.enabled(a) && !scheduler.excluded(a) {
+                total = total.wrapping_add(a.count);
+            }
+        }
+        let waves = input.waves.into_iter().map(|w| self.make_wave(w)).collect();
+        let sc = self.scheduler_mut(s);
+        sc.total = total;
+        sc.waves.clear();
+        sc.update_waves(waves);
+        sc.completed_waves = 0;
+        sc.counts = ledger::Counts {
+            killed: sc.counts.killed,
+            ..Default::default()
+        };
+        sc.serial = if s > 0 { (s as u32) << 16 } else { 0 };
+        sc.skipping = false;
+        sc.blockers.clear();
+    }
+    pub(super) fn start_schedulers(&mut self) {
+        if self.mode.do_default_schedule() {
+            self.start_scheduler(MAIN);
+        }
+    }
+    pub(crate) fn start_scheduler(&mut self, s: Sid) {
+        let frame = self.fixed_frame_cnt();
+        let sc = self.scheduler_mut(s);
+        if sc.state != State::NotStarted {
             return;
         }
-        let scheduler = &mut self.running_game().scheduler;
-        scheduler.wave_enemies.retain(|&enemy| enemy != id);
-        scheduler.finished_enemies_cnt += 1;
+        sc.state = State::Running;
+        sc.start_frame = frame;
+        sc.wave_enemies.clear();
+        sc.final_enemies.clear();
+        let host = sc.host;
+        let handle = self.start_battle_coroutine(Some(host), do_schedule(s));
+        self.scheduler_mut(s).handle = Some(handle);
     }
-
-    /// Scheduler._OnEnemyRecycled (0x2A36DDC).
-    fn on_enemy_recycled(&mut self, id: InstanceId) {
-        let scheduler = &mut self.running_game().scheduler;
-        scheduler.final_enemies.retain(|&enemy| enemy != id);
+    pub(crate) fn stop_scheduler(&mut self, s: Sid) {
+        let sc = self.scheduler_mut(s);
+        if s == MAIN {
+            sc.state = State::NotStarted;
+        }
+        sc.handle = None;
+        let host = sc.host;
+        self.stop_all_battle_coroutines(host);
+    }
+    pub(super) fn stop_schedulers(&mut self) {
+        for i in 0..self.running_game().driver.slots.len() {
+            let s = self.running_game().driver.slots[i].index;
+            self.stop_scheduler(s);
+        }
+    }
+    fn schedule_complete(&mut self, s: Sid) {
+        let sc = self.scheduler_mut(s);
+        sc.handle = None;
+        sc.state = State::Finished;
+        let d = &self.running_game().driver;
+        if let Some(callback) = d.completed.clone() {
+            callback(self, s);
+        } else if d
+            .slots
+            .iter()
+            .all(|sc| (!sc.necessary && sc.index != MAIN) || sc.state == State::Finished)
+        {
+            self.finish_game(GameResult::Win, false, None);
+        }
+    }
+    /// Scheduler.DoFinishGame 2A31120, not BattleController.FinishGame.
+    pub(crate) fn finish_schedule(&mut self, s: Sid, tail: Tail) {
+        if let Some(id) = self.scheduler_mut(s).handle.take() {
+            self.stop_battle_coroutine(id);
+        }
+        let mut i = 0;
+        self.start_battle_coroutine(
+            None,
+            Routine::new(move |b| {
+                if let Some(p) = b.scheduler(s).plugins.get(i).cloned() {
+                    i += 1;
+                    return Step::Child(p.after(b, s));
+                }
+                tail(b);
+                Step::Done
+            }),
+        );
     }
 }
 
-/// Scheduler._DoSchedule (0x2A39AB8). Both lists start empty in the new game.
-pub(super) fn do_schedule() -> Routine {
+fn do_schedule(s: Sid) -> Routine {
     #[derive(Clone, Copy)]
-    enum State {
-        Wave(usize),
-        FinalPoll,
-        Finish,
+    enum Next {
+        Before,
+        Waves,
+        Poll,
+        After,
     }
-    let mut state = State::Wave(0);
-    Routine::new(move |battle| match state {
-        State::Wave(i) if i < battle.running_game().stage().waves.len() => {
-            state = State::Wave(i + 1);
-            Step::Child(deal_wave(i))
-        }
-        State::Wave(_) => {
-            state = State::FinalPoll;
-            // That of the default mode completes on first touch, deferring its parent.
-            Step::Child(battle.mode.final_schedule())
-        }
-        State::FinalPoll => {
-            state = State::Finish;
-            // No blockers are registered.
-            // SB8: an already empty final list wins at the first poll, two resumes after post-delay.
-            Step::Child(wait_while_fixed(|battle| {
-                !battle.running_game().scheduler.final_enemies.is_empty()
-                    || battle.mode.game_not_finish_condition(battle)
-            }))
-        }
-        State::Finish => {
-            battle.finish_game(GameResult::Win, false, None);
-            Step::Done
+    let mut next = Next::Before;
+    let mut plugin = 0;
+    let mut wave = 0;
+    let mut hooked = false;
+    Routine::new(move |b| {
+        loop {
+            let mode = b.mode.clone();
+            match next {
+                Next::Before | Next::After => {
+                    while let Some(p) = b.scheduler(s).plugins.get(plugin).cloned() {
+                        plugin += 1;
+                        if matches!(next, Next::Before) {
+                            if p.has_before(b, s) {
+                                return Step::Child(p.before(b, s));
+                            }
+                        } else if p.has_after(b, s) {
+                            return Step::Child(p.after(b, s));
+                        }
+                    }
+                    if matches!(next, Next::After) {
+                        b.schedule_complete(s);
+                        return Step::Done;
+                    }
+                    plugin = 0;
+                    hooked = mode.hook_get_next_wave(b);
+                    next = Next::Waves;
+                }
+                Next::Waves => {
+                    let index = if hooked {
+                        mode.next_wave(b)
+                    } else {
+                        Some(wave)
+                    };
+                    if let Some((i, w)) =
+                        index.and_then(|i| b.scheduler(s).waves.get(i).map(|w| (i, w.clone())))
+                    {
+                        let successor = !hooked && b.scheduler(s).waves.get(i + 1).is_some();
+                        wave += 1;
+                        return Step::Child(deal_wave(s, i, w, successor));
+                    }
+                    next = Next::Poll;
+                    return Step::Child(mode.final_schedule(b, s));
+                }
+                Next::Poll => {
+                    next = Next::After;
+                    return Step::Child(wait_while_fixed(move |b| {
+                        !b.scheduler(s).final_enemies.is_empty()
+                            || b.mode.clone().game_not_finish_condition(b)
+                            || !b.scheduler(s).blockers.is_empty()
+                    }));
+                }
+            }
         }
     })
 }
 
-/// Scheduler._DealWave (0x2A3B09C). The loader admits only zero delays and untimed polls.
-fn deal_wave(wave: usize) -> Routine {
+fn deal_wave(s: Sid, index: usize, w: WaveRef, successor: bool) -> Routine {
     #[derive(Clone, Copy)]
-    enum State {
+    enum Next {
         Start,
-        Fragment(usize),
+        Fragment,
         Release,
         Done,
     }
-    let mut state = State::Start;
-    Routine::new(move |battle| match state {
-        State::Start => {
-            battle.record(Event::Wave {
-                index: wave,
-                start: true,
-            });
-            state = State::Fragment(0);
-            Step::Child(wait_for_fixed_seconds(0.0))
-        }
-        State::Fragment(i) if i < battle.running_game().stage().waves[wave].len() => {
-            state = State::Fragment(i + 1);
-            Step::Child(deal_fragment(wave, i))
-        }
-        State::Fragment(_) => {
-            // SB7: even an empty list waits for the first wave poll, three resumes after the last dispatch.
-            state = State::Release;
-            Step::Child(wait_while_fixed(|battle| {
-                !battle.running_game().scheduler.wave_enemies.is_empty()
-            }))
-        }
-        State::Release => {
-            battle.running_game().scheduler.wave_enemies.clear();
-            battle.record(Event::Wave {
-                index: wave,
-                start: false,
-            });
-            state = State::Done;
-            Step::Child(wait_for_fixed_seconds(0.0))
-        }
-        State::Done => {
-            battle.running_game().scheduler.spawned_waves_cnt += 1;
-            Step::Done
-        }
-    })
-}
-
-/// Scheduler._DealFragment (0x2A3BC80).
-fn deal_fragment(wave: usize, fragment: usize) -> Routine {
-    #[derive(Clone, Copy)]
-    enum State {
-        Build,
-        Poll,
-        Done,
-    }
-    let mut state = State::Build;
-    Routine::new(move |battle| match state {
-        State::Build => {
-            let stage = battle.running_game().stage();
-            let queue = action_queue(stage, &stage.waves[wave][fragment]);
-            state = State::Poll;
-            // The loader requires non-empty actions and SPAWN count >= 1, so Count >= 1.
-            Step::Child(execute_action_queue(wave, fragment, queue))
-        }
-        State::Poll => {
-            state = State::Done;
-            // blockFragment is excluded, but even a false predicate costs a resume.
-            Step::Child(wait_while_fixed(|_| false))
-        }
-        State::Done => Step::Done,
-    })
-}
-
-#[derive(Clone, Copy)]
-enum Item {
-    Spawn { template: usize, route_index: usize },
-    PreviewCursor,
-    Story,
-    DisplayEnemyInfo,
-}
-
-#[derive(Clone, Copy)]
-struct Entry {
-    time: f32,
-    item: Item,
-}
-
-/// Scheduler._DealAction (0x2A31558). SPAWN delayToBorn is +0 for every admitted prefab.
-fn action_queue(stage: &Stage, fragment: &Fragment) -> Vec<Entry> {
-    let mut queue = Vec::new();
-    for action in &fragment.actions {
-        let base = action.pre_delay + fragment.pre_delay;
-        match &action.kind {
-            ActionKind::Spawn {
-                count,
-                interval,
-                auto_preview_route,
-                key,
-                route_index,
-            } => {
-                let Some(template) = stage.enemies.position(key) else {
-                    unreachable!("Stage::load requires a resolved template for each SPAWN")
-                };
-                for i in 0..*count {
-                    queue.push(Entry {
-                        time: base + interval * i as f32,
-                        item: Item::Spawn {
-                            template,
-                            route_index: *route_index,
-                        },
-                    });
-                }
-                if *auto_preview_route {
-                    for i in 0..2 {
-                        queue.push(Entry {
-                            time: (base + PREVIEW_LEAD) + PREVIEW_INTERVAL * i as f32,
-                            item: Item::PreviewCursor,
-                        });
-                    }
-                }
+    let mut next = Next::Start;
+    let mut i = 0;
+    Routine::new(move |b| {
+        let handler = b.scheduler(s).handler;
+        match next {
+            Next::Start => {
+                let now = b.user_fixed_play_time().0;
+                let sc = b.scheduler_mut(s);
+                sc.wave = index;
+                sc.skipping = false;
+                sc.snapshot.wave_start = now;
+                b.merge_reservations(s);
+                b.record(Event::Wave { index, start: true });
+                b.mode.clone().on_wave_will_start(b, &w);
+                let delay = b.wave_mut(&w).pre_delay;
+                b.emit(BattleEvent::WaveWillStart, None, Arg::Delay(delay));
+                next = Next::Fragment;
+                Step::Child(handler.before(b, s, &w))
             }
-            ActionKind::Story => queue.push(Entry {
-                time: base,
-                item: Item::Story,
-            }),
-            ActionKind::DisplayEnemyInfo => queue.push(Entry {
-                time: base,
-                item: Item::DisplayEnemyInfo,
-            }),
-        }
-    }
-    // Swaps of equal times determine spawn and Map draw order.
-    legacy_sort(&mut queue, |a, b| {
-        a.time
-            .partial_cmp(&b.time)
-            .expect("loading rejects non-finite times")
-    });
-    queue
-}
-
-/// ExecuteActionQueue (0x2A39768). A wait is relative to the preceding item's offset.
-fn execute_action_queue(wave: usize, fragment: usize, queue: Vec<Entry>) -> Routine {
-    let mut queue = queue.into_iter().enumerate();
-    let mut previous = 0.0;
-    let mut waiting = None;
-    Routine::new(move |battle| {
-        let (queue_index, entry) = match waiting.take() {
-            Some(pair) => pair,
-            None => {
-                let Some((index, entry)) = queue.next() else {
-                    return Step::Done;
-                };
-                if entry.time > previous {
-                    waiting = Some((index, entry));
-                    return Step::Child(wait_for_fixed_seconds(entry.time - previous));
+            Next::Fragment => {
+                if i < b.wave_data(&w).fragments.len() && !handler.skipping(b, s) {
+                    let f = i;
+                    i += 1;
+                    return Step::Child(queue::fragment(s, w.clone(), f));
                 }
-                (index, entry)
+                next = Next::Release;
+                let waiting = move |b: &mut B| {
+                    let busy = !b.scheduler(s).wave_enemies.is_empty();
+                    b.mode.clone().wave_not_finished(b, busy).unwrap_or(busy)
+                };
+                let limit = b.wave_data(&w).max_time_waiting_for_next_wave;
+                Step::Child(if successor && limit >= -1e-5 {
+                    wait_while_for_fixed_seconds(waiting, limit)
+                } else {
+                    wait_while_fixed(waiting)
+                })
             }
-        };
-        let action_type = match entry.item {
-            Item::Spawn { .. } => 0,
-            Item::PreviewCursor => 1,
-            Item::Story => 2,
-            Item::DisplayEnemyInfo => 5,
-        };
-        battle.record(Event::Action {
-            wave,
-            fragment,
-            queue_index,
-            action_type,
-        });
-        previous = entry.time;
-        Step::Child(executor(entry.item))
-    })
-}
-
-fn executor(item: Item) -> Routine {
-    let mut pending = Some(item);
-    Routine::new(move |battle| {
-        let Some(item) = pending.take() else {
-            return Step::Done;
-        };
-        match item {
-            Item::Spawn {
-                template,
-                route_index,
-            } => spawn(battle, template, route_index),
-            Item::PreviewCursor => {
-                // Only its allocation is observable: the preview never blocks a fragment.
-                let id = battle.allocate(PlayerSide::Default, None);
-                battle.record(Event::Allocate {
-                    uid: battle.instance_uid(id),
+            Next::Release => {
+                let sc = b.scheduler_mut(s);
+                sc.wave_enemies.clear();
+                sc.post_delay = true;
+                b.record(Event::Wave {
+                    index,
+                    start: false,
                 });
-                battle.recycle(id);
+                b.mode.clone().on_wave_will_finish(b, &w);
+                b.emit(
+                    BattleEvent::WaveWillFinish,
+                    None,
+                    Arg::Delay(b.wave_data(&w).post_delay),
+                );
+                next = Next::Done;
+                Step::Child(handler.after(b, s, &w))
             }
-            Item::Story | Item::DisplayEnemyInfo => {}
+            Next::Done => {
+                let sc = b.scheduler_mut(s);
+                sc.post_delay = false;
+                sc.completed_waves += 1;
+                Step::Done
+            }
         }
-        Step::Yield
     })
-}
-
-/// Scheduler._DoSpawn (0x2A3C8AC). Every admitted SPAWN blocks the wave and counts in the total.
-fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
-    battle.running_game().scheduler.spawned_enemies_cnt += 1;
-    let id = battle.allocate(PlayerSide::Default, None);
-    let spec = &battle.running_game().run.enemies[template];
-    let (class, combat) = (Arc::clone(&spec.class), spec.combat.clone());
-    let (panel, side) = (spec.panel, spec.side);
-    let sp = spec.sp;
-    let talents = spec.talents.iter().cloned();
-    let talents = talents.map(crate::entity::TalentInstance::new).collect();
-    // SB11: the scheduler runs before the pool, so this frame's recycles are not available yet.
-    let game = battle.running_game();
-    let entry = &game.stage.enemies.0[template];
-    let (prefab_key, motion) = (Arc::clone(&entry.prefab_key), entry.data.motion);
-    let pooled = game.pooled.get_mut(&prefab_key).and_then(Vec::pop);
-    let reused = pooled.is_some();
-    let kept = pooled.unwrap_or_default();
-    let mut unit = battle.new_unit(id, class, panel, side, combat, kept);
-    unit.talents = talents;
-    if let Some(sp) = &sp {
-        unit.start_sp(sp);
-    }
-    let game = battle.running_game();
-    let route = game.stage.routes.level[route_index].clone();
-    let route = route.expect("Stage::load requires the route of each SPAWN");
-    let (mut enemy, offset) = Enemy::spawn(
-        &game.stage,
-        &game.run.enemies[template],
-        template,
-        &route,
-        &mut game.map_random,
-        reused,
-        unit,
-    );
-    let mode = enemy.motion();
-    enemy.unit.block = BlockManager::new(enemy.prefab.blocks, mode, false);
-    let ((x, y), foot) = (enemy.map_position(), enemy.foot_offset());
-    let locate = enemy.prefab.locate.clone();
-    battle.place_enemy(id, enemy);
-    if let Some(locate) = locate {
-        let range = battle.make_range(locate, ObjectPtr::new(battle, id));
-        let options = RangeOptions {
-            id: None,
-            radius: -1.,
-        };
-        battle.reset_range(&range, &options, &Default::default());
-        battle.enemy_mut(id).locate = Some(range);
-    }
-    battle.init(id, false, None);
-    battle.record(Event::Foot {
-        uid: battle.instance_uid(id),
-        offset: (foot.0.to_bits(), foot.1.to_bits()),
-    });
-    battle.start_route(id, route, offset);
-    battle.init_current_tile(id);
-    // Spawn 2B7E9B4.
-    if battle.enemy(id).path != motion {
-        battle.change_path(id, motion);
-    }
-    battle.born(id, BattleController::bear_unit);
-    let scheduler = &mut battle.running_game().scheduler;
-    scheduler.wave_enemies.push(id);
-    scheduler.final_enemies.push(id);
-    if battle.trace().is_some() {
-        let counts = battle.running_game().counts();
-        battle.record(Event::Spawn {
-            uid: battle.instance_uid(id),
-            prefab_key: prefab_key.to_string(),
-            route_index,
-            position: (x.to_bits(), y.to_bits()),
-            counts,
-        });
-    }
 }

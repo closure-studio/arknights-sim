@@ -62,7 +62,7 @@ pub(super) fn stage(key: &str, edit: impl Fn(&mut Value, &mut Value)) -> (Root, 
         json!([{ "useDb": true, "id": key, "level": 0, "overwrittenData": null }]);
     let action = json!({
         "actionType": 0, "key": key, "routeIndex": 0, "preDelay": i32::from(key == NCBOW),
-        "count": 1, "interval": 1, "autoPreviewRoute": false
+        "count": 1, "interval": 1, "autoPreviewRoute": false,"managedByScheduler":true
     });
     level["waves"] = json!([{
         "preDelay": 0, "postDelay": 0, "maxTimeWaitingForNextWave": -1,

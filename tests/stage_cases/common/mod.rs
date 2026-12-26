@@ -106,6 +106,11 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
             .unwrap();
         rows.push(row.take());
     }
+    let mut handbook = read("excel/enemy_handbook_table.json");
+    handbook["enemyData"]
+        .as_object_mut()
+        .unwrap()
+        .retain(|key, _| [SLIME, SABER, LURKER, DEMON].contains(&key.as_str()));
     let mut templates = read(TEMPLATES);
     let used = [
         "empty",
@@ -129,6 +134,7 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
     json!({
         STAGES: {"stages": {ID: stages["stages"][ID].take()}, "spNormalStageIdFor4StarList": [],
                  "actCustomStageDatas": {}, "stageStartConds": {}, "runeStageGroups": {}},
+        "excel/enemy_handbook_table.json": handbook,
         LEVEL: read(LEVEL), DB: {"enemies": rows}, STORIES: {STORY: stories[STORY]},
         MISC: {"levelScenePairs": {}, "tileTypeDict": {}, "miscConfig": {"slowDownTemplateKey": "slow_down", "defaultDozeAnim": "Idle", "palsyLimitedStackCnt": 2}},
         SCRIPTS: read(SCRIPTS), CHARS: {}, SKILLS: {},
@@ -175,7 +181,7 @@ pub(super) mod replay {
     pub fn slime(route: usize, delay: u32, count: u32, preview: bool) -> Value {
         json!({
             "actionType": 0, "key": SLIME, "routeIndex": route, "preDelay": delay,
-            "count": count, "interval": 1, "autoPreviewRoute": preview
+            "count": count, "interval": 1, "autoPreviewRoute": preview,"managedByScheduler":true
         })
     }
 
@@ -205,6 +211,8 @@ pub(super) mod replay {
             "preDelay": 0, "postDelay": 0, "maxTimeWaitingForNextWave": -1,
             "fragments": [{"preDelay": delay, "actions": actions}]
         }]);
+        // The scenarios specify the counter at StartGame. NONE borrows one enemy per reference (2A2DE40).
+        let before = 100 - cut[LEVEL]["enemyDbRefs"].as_array().unwrap().len() as u32;
         let root = Root::write(&cut);
         recorded(
             Arc::new(
@@ -216,14 +224,14 @@ pub(super) mod replay {
                 )
                 .unwrap(),
             ),
-            100,
+            before,
         )
     }
 
     pub fn demon(delay: f32) -> Value {
         json!({
             "actionType": 0, "key": DEMON, "routeIndex": 2, "preDelay": delay,
-            "count": 1, "interval": 0, "autoPreviewRoute": false
+            "count": 1, "interval": 0, "autoPreviewRoute": false,"managedByScheduler":true
         })
     }
 

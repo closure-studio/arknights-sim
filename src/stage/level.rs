@@ -2,11 +2,12 @@ use super::enemy::EnemyEntries;
 use super::map::{MotionMode, Tile, TileMap};
 use super::parameters::MemberTables;
 use super::route::{CheckpointData, RouteData, Routes};
+use super::schedule::{Wave, waves};
 use super::{GridPosition, LoadError, PrefabData};
 use crate::engine::Fp;
 use crate::entity::{ELEMENT_NAMES, Element, ElementBreak};
 use crate::parts::buff::{BuffTable, in_range};
-use crate::read::Rule::{self, Abilities, Data, Enemies, Levels, Scope, Waves};
+use crate::read::Rule::{self, Abilities, Data, Enemies, Levels, Scope};
 use crate::read::{
     Dict, Failure, Field, Fields, Log, Object, Reported, Result, Table, Unused, every,
 };
@@ -99,6 +100,7 @@ impl Object<'_> {
 pub struct GameData {
     pub(super) root: PathBuf,
     stages: Dict,
+    handbooks: super::schedule::Handbooks,
     quiet_finish: BTreeSet<String>,
     four_star: BTreeSet<String>,
     custom: BTreeSet<String>,
@@ -380,6 +382,7 @@ impl GameData {
             })
         })?;
         let table = stage_table(log, root);
+        let handbooks = super::schedule::handbooks(log, root);
         let enemy_file = root.join(ENEMIES);
         let enemies = enemy_table(log, &enemy_file);
         let file = root.join(STORIES);
@@ -398,6 +401,7 @@ impl GameData {
         Ok(Self {
             root: root.into(),
             stages: table.stages,
+            handbooks: handbooks?,
             quiet_finish: table.quiet_finish,
             four_star: table.four_star,
             custom: table.custom,
@@ -570,7 +574,8 @@ pub struct Stage {
     pub(crate) max_life_point: i32,
     pub(crate) random_seed: i32,
     pub(crate) map: TileMap,
-    pub(crate) waves: Vec<Vec<Fragment>>,
+    pub(crate) handbooks: super::schedule::Handbooks,
+    pub(crate) waves: Vec<Wave>,
     pub(crate) routes: Routes,
     pub(crate) enemies: EnemyEntries,
     /// BattleOptions.MOVE_MULTIPLIER and STEERING_ENABLED (2685334).
@@ -585,31 +590,6 @@ pub struct Stage {
     pub(crate) palsy: (i32, i32),
     /// What the break of each element brings, if it brings anything.
     pub(crate) breaks: BTreeMap<Element, ElementBreak>,
-}
-
-#[derive(Clone)]
-pub(crate) struct Fragment {
-    pub(crate) pre_delay: f32,
-    pub(crate) actions: Vec<Action>,
-}
-
-#[derive(Clone)]
-pub(crate) struct Action {
-    pub(crate) pre_delay: f32,
-    pub(crate) kind: ActionKind,
-}
-
-#[derive(Clone)]
-pub(crate) enum ActionKind {
-    Spawn {
-        key: String,
-        route_index: usize,
-        count: i32,
-        interval: f32,
-        auto_preview_route: bool,
-    },
-    Story,
-    DisplayEnemyInfo,
 }
 
 impl Stage {
@@ -660,13 +640,19 @@ impl Stage {
 
         let mut spawns = BTreeSet::<&str>::new();
         let mut used = BTreeSet::new();
-        for action in waves.iter().flatten().flatten().flat_map(|f| &f.actions) {
-            if let ActionKind::Spawn {
-                key, route_index, ..
-            } = &action.kind
-            {
-                used.insert(*route_index);
-                spawns.insert(key);
+        for action in waves
+            .iter()
+            .flatten()
+            .flat_map(|w| &w.fragments)
+            .flat_map(|f| &f.actions)
+        {
+            if matches!(action.action_type, 0 | 1) {
+                used.insert(action.route_index as usize);
+            }
+            if action.action_type == 0 {
+                if let Some(key) = action.key.as_deref().filter(|k| !k.is_empty()) {
+                    spawns.insert(key);
+                }
             }
         }
         let routes: Result<Vec<_>> = routes.map(|routes| {
@@ -680,9 +666,8 @@ impl Stage {
             let rule = "SPAWN requires an existing WALK or FLY route";
             log.refuse(file, path, Data(rule));
         }
-        let known = |key: &str| spawns.contains(key);
         let enemies = refs.and_then(|refs| {
-            let enemies = data.enemy_entries(prefabs, &refs, own, known)?;
+            let enemies = data.enemy_entries(prefabs, &refs, own)?;
             for key in &spawns {
                 if enemies.position(key).is_none() {
                     let path = "waves[].fragments[].actions[].key";
@@ -717,6 +702,7 @@ impl Stage {
             enemies: enemies?,
             routes: own,
             map,
+            handbooks: data.handbooks.clone(),
             waves: waves?,
             slowing: data.slowing.clone(),
             palsy: (palsy?, data.limited_palsy),
@@ -959,172 +945,9 @@ fn tile_map(
     Ok(TileMap::new(width, height, cells?))
 }
 
-/// Those that can be read, with those of their fragments and actions that can.
-fn waves(f: Field<'_>, data: &GameData, stage_id: &str) -> Result<Vec<Vec<Fragment>>> {
-    let rows = f.nonempty()?;
-    let count = rows.len();
-    let wave = |(i, wave): (usize, Field<'_>)| {
-        let mut wave = wave.object()?;
-        wave.neutral(&["preDelay", "postDelay"], Neutral::Zero, Waves);
-        wave.verify(
-            "maxTimeWaitingForNextWave",
-            Field::float,
-            |time| i + 1 == count || time < -1e-5,
-            Waves("non-final waves require an untimed release (< -1e-5)"),
-        );
-        wave.allow(&["advancedWaveTag"], Neutral::Null, Waves);
-        wave.ignore(Unused::Battle, &["name"]); // Editor label.
-        let rows = wave.get("fragments").and_then(|f| f.nonempty());
-        wave.close();
-        let fragments = rows?.map(|row| fragment(row, data, stage_id));
-        Ok(fragments
-            .collect::<Vec<_>>()
-            .into_iter()
-            .flatten()
-            .collect())
-    };
-    let waves: Vec<Result<_>> = rows.enumerate().map(wave).collect();
-    Ok(waves.into_iter().flatten().collect())
-}
-
-fn fragment(row: Field<'_>, data: &GameData, stage_id: &str) -> Result<Fragment> {
-    let mut row = row.object()?;
-    let pre_delay = row.get("preDelay").and_then(|delay| {
-        let time = delay.float()?;
-        delay.check(time >= 0., Waves("require non-negative fragment delay"));
-        Ok(time)
-    });
-    row.ignore(Unused::Battle, &["name"]); // Editor label.
-    let actions = row.get("actions").and_then(|f| f.nonempty());
-    row.close();
-    let actions = actions?.map(|field| action(field, data, stage_id, pre_delay));
-    let actions: Vec<_> = actions.collect();
-    Ok(Fragment {
-        // Nothing runs what follows a delay that cannot be read.
-        pre_delay: pre_delay.unwrap_or(0.),
-        actions: actions.into_iter().flatten().collect(),
-    })
-}
-
-fn spawn(
-    o: &mut Object<'_>,
-    delay: Result<(Field<'_>, f32)>,
-    fragment_delay: Result<f32>,
-) -> Result<ActionKind> {
-    o.allow(&["autoDisplayEnemyInfo"], Neutral::False, Waves);
-    let route_index = o.get("routeIndex").and_then(|route| {
-        let index = usize::try_from(route.int()?);
-        index.map_err(|_| route.reject(Data("require non-negative route index")))
-    });
-    let key = o.string("key");
-    let count = o.get("count").and_then(|count| {
-        let n = count.int()?;
-        count.check(n >= 1, Waves("require at least one spawn"));
-        Ok(n)
-    });
-    let interval = o.get("interval").and_then(|interval| {
-        let time = interval.float()?;
-        interval.check(time >= 0., Waves("require non-negative spawn interval"));
-        Ok(time)
-    });
-    let auto_preview_route = o.bool("autoPreviewRoute");
-    if let (Ok(true), Ok((delay, time)), Ok(before)) = (auto_preview_route, delay, fragment_delay) {
-        let rule = "preview requires at least three seconds of combined delay";
-        delay.check((time + before) - 3. >= 0., Waves(rule));
-    }
-    Ok(ActionKind::Spawn {
-        key: key?.into(),
-        route_index: route_index?,
-        count: count?,
-        interval: interval?,
-        auto_preview_route: auto_preview_route?,
-    })
-}
-
-fn action(
-    f: Field<'_>,
-    data: &GameData,
-    stage_id: &str,
-    fragment_delay: Result<f32>,
-) -> Result<Action> {
-    let mut o = f.object()?;
-    let delay = o.get("preDelay").and_then(|delay| {
-        let time = delay.float()?;
-        delay.require(time >= 0., Waves("require non-negative action delay"))?;
-        Ok((delay, time))
-    });
-    let pre_delay = delay.as_ref().map(|(_, time)| *time).map_err(|&e| e);
-    let ty = o.get("actionType").and_then(|ty| Ok((ty.int()?, ty)));
-    let kind = ty.and_then(|(number, ty)| match number {
-        0 => spawn(&mut o, delay, fragment_delay),
-        2 => {
-            let key = o.get("key");
-            key.and_then(|key| data.story(key, stage_id))?;
-            Ok(ActionKind::Story)
-        }
-        5 => {
-            o.ignore(Unused::Battle, &["key"]);
-            Ok(ActionKind::DisplayEnemyInfo)
-        }
-        _ => {
-            o.leave(&["key"]);
-            let rule = "require SPAWN (0), STORY (2) or DISPLAY_ENEMY_INFO (5)";
-            Err(ty.reject(Waves(rule)))
-        }
-    });
-    if !matches!(kind, Ok(ActionKind::Spawn { .. })) {
-        // These fields only affect generated SPAWN items.
-        o.ignore(
-            Unused::Native,
-            &[
-                "count",
-                "interval",
-                "routeIndex",
-                "autoPreviewRoute",
-                "autoDisplayEnemyInfo",
-            ],
-        );
-    }
-    o.allow(
-        &[
-            "hiddenGroup",
-            "randomSpawnGroupKey",
-            "randomSpawnGroupPackKey",
-            "extraMeta",
-            "actionId",
-        ],
-        Neutral::Null,
-        Waves,
-    );
-    o.allow(
-        &["randomType", "refreshType", "weight"],
-        Neutral::Zero,
-        Waves,
-    );
-    o.allow(&["managedByScheduler"], Neutral::True, Waves);
-    o.allow(
-        &[
-            "dontBlockWave",
-            "forceBlockWaveInBranch",
-            "notCountInTotal",
-            "isUnharmfulAndAlwaysCountAsKilled",
-            "useExtraRoute",
-            "blockFragment",
-        ],
-        Neutral::False,
-        Waves,
-    );
-    o.ignore(Unused::Native, &["isValid"]); // Recomputed on the client.
-    o.close();
-    Ok(Action {
-        pre_delay: pre_delay?,
-        kind: kind?,
-    })
-}
-
 impl GameData {
     /// The conditions with which a story plays once at its action and changes nothing.
-    fn story(&self, key: Field<'_>, stage_id: &str) -> Result<()> {
+    pub(super) fn story(&self, key: Field<'_>, stage_id: &str) -> Result<()> {
         let name = key.string()?;
         let value = self.stories.get(name).ok_or_else(|| {
             let rule = "require an existing story row; missing rows play unconditionally";
@@ -1274,7 +1097,10 @@ fn checkpoint(item: Field<'_>, map: Option<&TileMap>, used: bool) -> Result<Chec
     let mut cp = item.object()?;
     let kind = cp.get("type").and_then(|ty| {
         let kind = ty.int()?;
-        let rule = "require a checkpoint that reads no wave and no mode";
+        let rule = "require a registered checkpoint";
+        if used && kind == 9 {
+            ty.check(false, Levels("require BossRush wave tracking (T14)"));
+        }
         let known = !used || crate::parts::checkpoint::class(kind).is_some();
         ty.require(known, Enemies(rule))?;
         Ok(kind)
@@ -1295,6 +1121,31 @@ fn checkpoint(item: Field<'_>, map: Option<&TileMap>, used: bool) -> Result<Chec
         random_offset: random_offset?,
         reach_distance: reach_distance?,
     })
+}
+
+/// The same reader as routes. A boss checkpoint is registered even before its mode can load.
+#[test]
+fn shipped_scheduler_checkpoints_select_their_classes() {
+    for (folder, name, r, i, kind) in [
+        ("act53side", "act53side_06", 13, 1, 3),
+        ("act13side", "act13side_ex06", 21, 1, 4),
+        ("act6bossrush", "bossrush6_02", 1, 2, 9),
+    ] {
+        let file = Path::new("data/levels/activities")
+            .join(folder)
+            .join(format!("level_{name}.json"));
+        let point = Log::load(|log| {
+            let data = log.json(&file)?;
+            checkpoint(
+                Field::root(log, &file, &data["routes"][r]["checkpoints"][i]),
+                None,
+                kind != 9,
+            )
+        })
+        .unwrap();
+        assert_eq!(point.kind, kind);
+        assert!(crate::parts::checkpoint::class(kind).is_some());
+    }
 }
 
 /// 2C07F10: DEFAULT is a bit of every tile, also of one that `tileTypeDict` names.

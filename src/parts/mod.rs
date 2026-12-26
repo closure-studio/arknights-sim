@@ -13,6 +13,7 @@ pub(crate) mod enemy;
 pub(crate) mod node;
 pub(crate) mod projectile;
 mod registry;
+pub(crate) mod schedule;
 pub(crate) mod skill;
 pub(crate) mod talent;
 pub(crate) mod target;

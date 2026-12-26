@@ -12,8 +12,8 @@ use arknights_sim::trace::{Event, Record};
 use serde_json::json;
 use std::sync::Arc;
 
-// The main_00-01 and main_00-02 references both start at counter 26.
-const MAIN_COUNTER: u32 = 26;
+// Two template allocations before StartGame (counter 26), five for main_04-02 (29).
+const MAIN_COUNTER: u32 = 24;
 const D1_STAGE: &str = "main_00-02";
 const D1_END: u32 = 3958;
 
@@ -105,7 +105,10 @@ fn assert_same_state(a: &BattleController, b: &BattleController, frame: u32) {
 #[test]
 fn d1_clone_at_frame_1000_preserves_trace_and_continuation() {
     // Check the prefix and the full finish frame.
-    for (id, counter, end) in [(D1_STAGE, MAIN_COUNTER, D1_END), ("main_04-02", 29, 1804)] {
+    for (id, counter, end) in [
+        (D1_STAGE, MAIN_COUNTER, D1_END),
+        ("main_04-02", MAIN_COUNTER, 1804),
+    ] {
         let mut original = recorded(stage(id), counter);
         advance_to(&mut original, 1000);
         let mut copy = original.clone();

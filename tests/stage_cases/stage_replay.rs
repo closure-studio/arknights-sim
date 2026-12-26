@@ -159,7 +159,7 @@ fn a_battle_without_a_result_by_the_last_reference_frame_is_unfinished() {
 
 #[test]
 fn manual_tick_continues_after_the_winning_frame() {
-    let mut battle = recorded(stage("main_00-01"), 26);
+    let mut battle = recorded(stage("main_00-01"), 24); // +2 at template construction
     finish(&mut battle, 2620);
     after_end(&mut battle);
 }
@@ -177,7 +177,7 @@ fn after_end(battle: &mut BattleController) {
 #[test]
 fn lethal_frame_still_reaches_late_update() {
     // The last enemy leaks, so its trace alone cannot show that phase 9 still runs.
-    let mut battle = recorded(stage("main_00-04"), 27);
+    let mut battle = recorded(stage("main_00-04"), 24); // +3 at template construction
     advance_to(&mut battle, 3688);
     let mut late = None;
     battle.on_tick(|b, event| {

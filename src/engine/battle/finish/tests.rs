@@ -80,7 +80,8 @@ fn giving_up_keeps_the_result_unset_and_stops_writes_but_not_manual_ticks() {
     assert_eq!(b.game().unwrap().result(), None);
     assert_eq!(b.game().unwrap().life_point(), 1);
     assert_eq!(b.game().unwrap().player(Side::Default).temp_life_point, 0);
-    assert_eq!(b.evaluate(Side::Default), (Rank::Failed, 1, [0, 0]));
+    let (rank, shown, losses, ..) = b.evaluate(Side::Default);
+    assert_eq!((rank, shown, losses), (Rank::Failed, 1, [0, 0]));
     b.running_game().stage.campaign = true;
     assert_eq!(b.mode.complete_rank(&b), Rank::Pass);
 }
@@ -117,7 +118,8 @@ fn loss_uses_the_raw_side_but_zero_uses_the_written_side() {
     let losses = &b.game().unwrap().players.losses;
     assert_eq!(losses[&Side::Default], [0, 2]);
     assert_eq!(losses[&Side::SideA], [3, 0]);
-    assert_eq!(b.evaluate(Side::Default), (Rank::Failed, 1, [3, 0]));
+    let (rank, shown, losses, ..) = b.evaluate(Side::Default);
+    assert_eq!((rank, shown, losses), (Rank::Failed, 1, [3, 0]));
 }
 
 struct Exit;

@@ -291,12 +291,11 @@ fn a_tile_requires_a_prefab_of_a_known_class() {
 }
 
 #[test]
-fn rejects_empty_or_timed_waves_and_fragments() {
-    reject_fields(LEVEL, "", "", &[("waves", json!([]))]);
-    reject_fields(
+fn reads_empty_or_timed_waves_and_fragments() {
+    load_fields(LEVEL, "", &[("waves", json!([]))]);
+    load_fields(
         LEVEL,
         "/waves/0",
-        "waves[].",
         &[
             ("preDelay", json!(1)),
             ("postDelay", json!(-1)),
@@ -310,11 +309,10 @@ fn rejects_empty_or_timed_waves_and_fragments() {
         .unwrap()
         .push(CUT[LEVEL]["waves"][0].clone());
     cut[LEVEL]["waves"][0]["maxTimeWaitingForNextWave"] = json!(0);
-    reject(&cut, LEVEL, "waves[].maxTimeWaitingForNextWave");
-    reject_fields(
+    loads(&cut, "timed wave");
+    load_fields(
         LEVEL,
         "/waves/0/fragments/0",
-        "waves[].fragments[].",
         &[("actions", json!([])), ("preDelay", json!(-1))],
     );
 }
@@ -323,11 +321,10 @@ const SPAWN: &str = "/waves/0/fragments/1/actions/1";
 const ACTION: &str = "waves[].fragments[].actions[].";
 
 #[test]
-fn rejects_unsupported_actions_and_spawn_parameters() {
-    reject_fields(
+fn reads_action_controls_but_rejects_bad_spawn_references() {
+    load_fields(
         LEVEL,
         SPAWN,
-        ACTION,
         &[
             ("actionType", json!(1)),
             ("hiddenGroup", json!("group")),
@@ -340,6 +337,13 @@ fn rejects_unsupported_actions_and_spawn_parameters() {
             ("interval", json!(-1)),
             ("preDelay", json!(-1)),
             ("preDelay", json!(0.99)),
+        ],
+    );
+    reject_fields(
+        LEVEL,
+        SPAWN,
+        ACTION,
+        &[
             ("routeIndex", json!(0)),
             ("routeIndex", json!(10)),
             ("key", json!("unlisted")),
@@ -474,7 +478,7 @@ fn rejects_unsupported_enemy_data() {
     let mut cut = CUT.clone();
     cut[DB].pointer_mut(ENEMY).unwrap()["notCountInTotal"] =
         json!({"m_defined":true,"m_value":true});
-    reject(&cut, DB, "enemy_1007_slime.notCountInTotal");
+    loads(&cut, "enemy_1007_slime.notCountInTotal");
     load_fields(
         DB,
         ENEMY,

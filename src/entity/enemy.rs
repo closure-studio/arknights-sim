@@ -153,8 +153,11 @@ pub struct Enemy {
     pub(crate) high: f32,
     /// What forces move, with the material that its collider has now.
     pub(crate) body: BodySpec,
-    /// m_hostUid: whom it belongs to, if it is not 0.
+    pub(crate) options: crate::engine::scheduler::Options,
+    pub(crate) snapshot: crate::engine::scheduler::Snapshot,
+    pub(crate) show_hp: bool,
     pub(crate) unharmful: bool,
+    /// m_hostUid: whom it belongs to, if it is not 0.
     pub(crate) host_uid: u32,
     /// m_disableSwitchFaceByMove: it looks no other way as it goes.
     pub(crate) keeps_facing: bool,
@@ -211,14 +214,13 @@ impl Enemy {
     pub(crate) fn spawn(
         stage: &Stage,
         spec: &crate::stage::squad::EnemySpec,
-        template: usize,
+        entry: &crate::stage::enemy::EnemyEntry,
         route: &crate::stage::route::RouteRef,
         random: &mut LegacyRandom,
         pooled: bool,
         unit: super::Unit,
     ) -> (Self, Vec2) {
         let route = &stage.routes.get(route).data;
-        let entry = &stage.enemies.0[template];
         let (data, prefab) = (Arc::clone(&entry.data), Arc::clone(&entry.prefab));
         let holder = if pooled {
             store(prefab.foot)
@@ -250,6 +252,9 @@ impl Enemy {
             height: Height::new(prefab.height, prefab.spine.is_some()),
             high: prefab.height,
             body: prefab.body,
+            options: Default::default(),
+            snapshot: Default::default(),
+            show_hp: false,
             unharmful: false,
             host_uid: 0,
             keeps_facing: false,

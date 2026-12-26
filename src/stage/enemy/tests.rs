@@ -148,8 +148,7 @@ fn enemies_of_one_prefab_keep_their_own_keys() {
     let (file, level, _) = data.read_level(&log, "camp_r_01").unwrap();
     let refs = Field::root(&log, &file, &level["enemyDbRefs"]);
     let ids = ["a", "b", "c"].map(|own| format!("enemy_1105_tyokai_{own}"));
-    let used = |id: &str| ids.iter().any(|own| own == id);
-    let own = data.enemy_entries(prefabs, &refs, None, used).unwrap();
+    let own = data.enemy_entries(prefabs, &refs, None).unwrap();
     let places = ids.each_ref().map(|id| own.position(id).unwrap());
     let keys = places.map(|i| &*own.0[i].prefab_key);
     assert_eq!((places, keys), ([0, 1, 2], ["enemy_1105_tyokai"; 3]));

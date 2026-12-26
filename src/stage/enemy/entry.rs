@@ -1,7 +1,7 @@
 //! The enemies of a level by the keys that its actions use.
 use super::EnemyData;
 use super::data::{EnemyLayers, EnemyRow};
-use crate::read::Rule::{Data, Levels, Waves};
+use crate::read::Rule::{Data, Levels};
 use crate::read::{Field, LoadError, Log, Result, every};
 use crate::stage::level::SCRIPTS;
 use crate::stage::parameters::EnemyLayer;
@@ -69,16 +69,7 @@ impl GameData {
             let rule = Levels("require enemy id and prefab key without scripts");
             log.refuse(&self.root.join(SCRIPTS), "levelScriptDataEnemyDict", rule);
         }
-        if data.not_count_in_total {
-            let rule = Waves("require false or undefined");
-            log.refuse(&self.enemy_file, format!("{id}.notCountInTotal"), rule);
-        }
         let prefab = prefabs.enemy(log, &prefab_key)?;
-        if prefab.delay != 0. {
-            // The clock of the wave has it appear so much earlier (2A2DF5C).
-            let rule = Waves("require an enemy that appears without a delay");
-            prefabs.reject(log, &prefab_key, "_delayToBorn", rule);
-        }
         Ok(EnemyEntry {
             level_key: id.into(),
             prefab: Arc::new(prefab.clone()),
@@ -129,13 +120,12 @@ impl GameData {
     }
 
     /// Scheduler._LoadEnemies 2A2D4BC: the references, then the enemies that the level describes itself, of which
-    /// one is left out whose key is taken. An enemy that `used` does not name is only resolved.
+    /// one is left out whose key is taken. Branches and runtime callers can use any of them.
     pub(in crate::stage) fn enemy_entries(
         &self,
         prefabs: &PrefabData,
         refs: &Field<'_>,
         own: Option<Field<'_>>,
-        used: impl Fn(&str) -> bool,
     ) -> Result<EnemyEntries> {
         let log = refs.log;
         let mut keys = Vec::<&str>::new();
@@ -158,11 +148,10 @@ impl GameData {
                 }
             }
         }
-        let entries = every(rows.iter().filter_map(|(id, layers)| {
-            let entry = || self.entry(log, prefabs, id, layers);
-            // Nothing asks an enemy that no action names for what a run would lack.
-            used(id).then(entry)
-        }))?;
+        let entries = every(
+            rows.iter()
+                .map(|(id, layers)| self.entry(log, prefabs, id, layers)),
+        )?;
         Ok(EnemyEntries(entries))
     }
 

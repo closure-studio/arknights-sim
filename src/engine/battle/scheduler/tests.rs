@@ -1,0 +1,512 @@
+use super::*;
+use crate::engine::battle::side_tests::{DATA, advance_until};
+use crate::engine::{GameMode, PlayerSide, Reason};
+use crate::read::{Field, Log};
+use crate::stage::{Run, schedule::read_action};
+use std::path::Path;
+use std::sync::Mutex;
+
+fn run() -> Run {
+    Run::load(&DATA.0, "main_00-01", &DATA.1, &Default::default()).unwrap()
+}
+fn start(mut r: Run, mode: impl GameMode + 'static) -> B {
+    r.operations.clear();
+    let mut b = B::with_game_mode(Arc::new(mode), 0, 0);
+    b.start_game(Arc::new(r));
+    b
+}
+fn spawn() -> Action {
+    Action {
+        key: Some("enemy_1007_slime".into()),
+        route_index: 2,
+        ..Default::default()
+    }
+}
+fn one(a: Action) -> Run {
+    let mut r = run();
+    r.stage.waves = vec![Wave {
+        fragments: vec![Fragment {
+            pre_delay: 0.,
+            actions: vec![a],
+        }],
+        ..Default::default()
+    }];
+    r
+}
+fn tick(b: &mut B) {
+    b.on_tick(|_, _| {});
+}
+fn read(name: &str, w: usize, f: usize) -> Vec<Action> {
+    let dir = if name == "lt_tr02" {
+        "obt/legion/lttr".into()
+    } else {
+        format!("activities/{}", name.split('_').next().unwrap())
+    };
+    let file = Path::new("data/levels")
+        .join(dir)
+        .join(format!("level_{name}.json"));
+    Log::load(|log| {
+        let level = log.json(&file)?;
+        let actions = &level["waves"][w]["fragments"][f]["actions"];
+        Field::root(log, &file, actions)
+            .items()?
+            .map(read_action)
+            .collect()
+    })
+    .unwrap()
+}
+
+/// Q18: 3 and 12 have no shipped main or branch row. Tutorial uses the story executor.
+#[test]
+fn shipped_action_slots_are_selected_after_unpacking() {
+    for (name, w, f, expected) in [
+        ("act18d3_09", 0, 0, &[0, 1, 5][..]),
+        ("act42side_ex08", 2, 0, &[4, 8]),
+        ("act1enemyduel_02a", 0, 0, &[6]),
+        ("act34side_09", 0, 3, &[7]),
+        ("lt_tr02", 0, 0, &[2, 9]),
+        ("act21mini_01", 0, 0, &[10]),
+        ("act54side_04", 0, 0, &[11]),
+    ] {
+        let actions = read(name, w, f);
+        for &kind in expected {
+            let a = actions.iter().find(|a| a.action_type == kind).unwrap();
+            assert!(
+                a.valid && !a.not_count_in_total && !a.use_extra_route && a.extra_meta.is_none()
+            );
+            assert!(schedule::executor(kind).is_some(), "{name} slot {kind}");
+        }
+    }
+    let empty = read("act1arkhub_solo_1_3", 0, 0).remove(34);
+    assert_eq!(empty.action_type, 13);
+    assert!(schedule::executor(13).is_none());
+    for kind in [3, 12] {
+        assert!(schedule::executor(kind).is_some());
+    }
+}
+
+#[test]
+fn preprocessing_uses_all_four_candidates_and_removes_the_losing_packs() {
+    let actions = read("act1enemyduel_02a", 0, 0);
+    let mut waves = vec![Wave {
+        fragments: vec![Fragment {
+            pre_delay: 0.,
+            actions,
+        }],
+        ..Default::default()
+    }];
+    let mut b = B::new(1); // First draw 45.49 / 124 selects the empty key.
+    let before = b.random_imp().clone().next();
+    schedule::default_preprocessor()(&mut b, &mut waves, None);
+    assert_eq!(b.random_imp().clone().next(), before);
+    let g1 = |a: &&Action| a.random_group.as_deref() == Some("g1");
+    let rows = &waves[0].fragments[0].actions;
+    assert_eq!(
+        rows.iter().filter(g1).map(|a| a.weight).collect::<Vec<_>>(),
+        [100, 8, 8, 8]
+    );
+    let packs = rows
+        .iter()
+        .filter(g1)
+        .skip(1)
+        .filter_map(|a| a.random_pack.clone())
+        .collect::<Vec<_>>();
+    schedule::preprocessor("RandomGroupSchedulerPreprocessor").unwrap()(&mut b, &mut waves, None);
+    let rows = &waves[0].fragments[0].actions;
+    assert!(
+        !rows
+            .iter()
+            .any(|a| g1(&a) || a.random_pack.as_ref().is_some_and(|p| packs.contains(p)))
+    );
+}
+
+struct DriverMode;
+impl GameMode for DriverMode {
+    fn sub_schedulers(&self, _: &mut B) -> Vec<Input> {
+        vec![
+            Input {
+                index: 2,
+                necessary: true,
+                ..Default::default()
+            };
+            2
+        ]
+    }
+    fn sub_preprocessor(&self, _: &mut B, s: Sid) -> Preprocess {
+        assert_eq!(s, 2);
+        |_, waves, s| {
+            assert_eq!(s, Some(2));
+            waves.push(Wave::default());
+        }
+    }
+    fn on_wave_will_start(&self, b: &mut B, w: &WaveRef) {
+        b.wave_mut(w).pre_delay = 0.;
+    }
+    fn on_wave_will_finish(&self, b: &mut B, w: &WaveRef) {
+        b.wave_mut(w).post_delay = 0.;
+    }
+    fn final_schedule(&self, _: &mut B, s: Sid) -> Routine {
+        assert!(matches!(s, MAIN | 2));
+        Routine::new(|_| Step::Done)
+    }
+}
+#[test]
+fn reset_asks_the_main_factory_and_a_necessary_sub_holds_the_win() {
+    let mut r = run();
+    r.stage.waves = vec![Wave::default()];
+    let mut b = start(r, DriverMode);
+    assert_eq!(b.game().unwrap().driver.slots.len(), 2);
+    assert_eq!(b.scheduler(2).waves.len(), 1);
+    let sc = b.scheduler_mut(2);
+    sc.counts = ledger::Counts {
+        finished: 8,
+        killed: 7,
+        valid_finished: 6,
+        valid_killed: 5,
+        missed: 4,
+    };
+    b.reset_scheduler(Input {
+        index: 2,
+        ..Default::default()
+    });
+    let sc = b.scheduler(2);
+    assert!(sc.waves.is_empty());
+    assert_eq!(sc.serial, 131072);
+    assert_eq!(
+        sc.counts,
+        ledger::Counts {
+            killed: 7,
+            ..Default::default()
+        }
+    );
+    for _ in 0..5 {
+        tick(&mut b);
+    }
+    assert_eq!(b.scheduler(MAIN).completed_waves, 1);
+    assert!(b.is_playing());
+    b.start_scheduler(2);
+    tick(&mut b);
+    assert!(b.is_playing());
+    tick(&mut b);
+    assert_eq!(b.game().unwrap().result(), Some(GameResult::Win));
+}
+
+#[test]
+fn invalidation_and_skip_observe_the_counter_not_a_join() {
+    let mut row = spawn();
+    row.auto_preview_route = true;
+    let mut b = start(one(row), DriverMode);
+    let hook: Listener = Arc::new(|b, (_, arg)| {
+        let Arg::Action(a) = arg else { panic!() };
+        if b.fixed_frame_cnt() == 1 {
+            b.action_mut(&a).valid = false;
+        } else {
+            b.action_mut(&a).valid = true;
+            b.action_mut(&a).action_type = 5;
+            b.action_mut(&a).key = Some("enemy_1007_slime".into());
+        }
+    });
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let save = calls.clone();
+    let info: Listener = Arc::new(move |b, _| save.lock().unwrap().push(b.fixed_frame_cnt()));
+    b.events.listen(BattleEvent::BeforeAction, false, &hook);
+    b.events.listen(BattleEvent::EnemyInfo, false, &info);
+    for _ in 0..10 {
+        tick(&mut b);
+    }
+    assert_eq!(*calls.lock().unwrap(), [10]);
+    let action = b.scheduler(MAIN).queue[1].action.clone();
+    b.action_mut(&action).block_fragment = true;
+    b.scheduler_mut(MAIN).skip_current_wave();
+    b.action_done(MAIN, &action);
+    assert_eq!(b.scheduler(MAIN).blocking, -1);
+}
+
+#[test]
+fn queue_compensation_is_once_per_action_and_uses_the_build_snapshot() {
+    let mut a = spawn();
+    a.count = 2;
+    a.interval = 5.;
+    a.block_fragment = true;
+    let mut r = one(a);
+    r.stage.waves[0].fragments[0].pre_delay = 10.;
+    let i = r.stage.enemies.position("enemy_1007_slime").unwrap();
+    let p = Arc::make_mut(&mut r.stage.enemies.0[i].prefab);
+    p.only_on_start = false;
+    p.delay = 0.5;
+    let mut b = start(r, DriverMode);
+    tick(&mut b);
+    let sc = b.scheduler(MAIN);
+    assert_eq!(sc.blocking, 2);
+    assert_eq!(sc.queue[0].action, sc.queue[1].action);
+    assert_eq!((sc.queue[0].time, sc.queue[1].time), (9.5, 14.5));
+    assert_eq!(
+        sc.snapshot.fragment_start,
+        b.user_fixed_play_time().0 + Fp::from(10)
+    );
+}
+
+#[test]
+fn uncounted_and_unmanaged_deaths_have_the_same_empty_lists_but_different_counts() {
+    for (excluded, expected) in [(true, 0), (false, 1)] {
+        let mut a = spawn();
+        a.managed_by_scheduler = excluded;
+        a.not_count_in_total = excluded;
+        let mut b = start(one(a), DriverMode);
+        tick(&mut b);
+        let id = b.enemies().next().unwrap().0;
+        let sc = b.scheduler(MAIN);
+        assert_eq!(sc.total, expected);
+        assert!(sc.wave_enemies.is_empty() && sc.final_enemies.is_empty());
+        b.finish_me(id, Reason::HpZero);
+        let c = b.scheduler(MAIN).counts;
+        assert_eq!(
+            [
+                c.finished,
+                c.killed,
+                c.valid_finished,
+                c.valid_killed,
+                c.missed
+            ],
+            [expected, expected, expected, expected, 0]
+        );
+    }
+}
+#[test]
+fn marks_and_reservations_preserve_order_and_membership_multiplicity() {
+    let mut a = spawn();
+    a.count = 2;
+    let mut b = start(one(a), DriverMode);
+    tick(&mut b);
+    tick(&mut b);
+    let [a, z] = b.scheduler(MAIN).wave_enemies.as_slice() else {
+        panic!()
+    };
+    let (a, z) = (*a, *z);
+    let sc = b.scheduler_mut(MAIN);
+    sc.track_next(a, 1);
+    sc.track_next(z, 2);
+    sc.track_next(a, 3);
+    sc.track_specific(a, 3);
+    sc.track_specific(z, 3);
+    sc.track_specific(a, 3);
+    sc.completed_waves = 3;
+    sc.finish_current_wave(false);
+    b.merge_reservations(MAIN);
+    assert_eq!(b.scheduler(MAIN).wave_enemies, [a, z, z, a]);
+    b.mark_enemy_killed(MAIN, a, false);
+    let sc = b.scheduler(MAIN);
+    assert_eq!(sc.wave_enemies, [z, z, a]);
+    assert_eq!(sc.final_enemies, [a, z]);
+    b.mark_enemy_killed(MAIN, a, true);
+    let sc = b.scheduler_mut(MAIN);
+    assert_eq!(sc.wave_enemies, [z, z]);
+    assert_eq!(sc.final_enemies, [z]);
+    assert_eq!((sc.counts.finished, sc.counts.killed), (1, 1));
+    sc.add_total(-1);
+    sc.add_total(0);
+    sc.add_total(2);
+    assert_eq!(sc.total, 4);
+}
+#[test]
+fn a_disabled_summon_spends_a_serial_and_only_the_executor_has_a_completion() {
+    let mut b = start(one(spawn()), DriverMode);
+    b.scheduler_mut(MAIN).allow_summon = false;
+    let mut row = spawn();
+    row.use_extra_route = true;
+    let a = b.new_action(row);
+    let callback: Done = Arc::new(|b, _| b.scheduler_mut(MAIN).blocking = 41);
+    let work = b.dispatch_action(MAIN, a, Some(callback));
+    b.start_battle_coroutine(None, work);
+    assert_eq!(
+        (b.scheduler(MAIN).serial, b.scheduler(MAIN).blocking),
+        (1, 41)
+    );
+    assert!(b.game().unwrap().driver.critical.is_none());
+}
+#[test]
+fn the_preview_waits_for_recycle_before_finishing_its_block() {
+    let mut row = spawn();
+    row.action_type = 1;
+    row.block_fragment = true;
+    let mut b = start(one(row), DriverMode);
+    tick(&mut b);
+    let sc = b.scheduler(MAIN);
+    assert_eq!(sc.blocking, 2);
+    assert_eq!(sc.queue.len(), 2);
+    assert!(b.enemies().next().is_none());
+    advance_until(&mut b, |b| b.scheduler(MAIN).blocking == 1);
+    assert!(b.fixed_frame_cnt() > 11);
+    advance_until(&mut b, |b| b.scheduler(MAIN).blocking == 0);
+    assert_eq!(b.scheduler(MAIN).serial, 0);
+}
+/// 5B6792C does not use ActionData.ctor's defaults. Both explicit false and a missing
+/// managed field have the same decoded value. The latter is not present in the shipped level set.
+#[test]
+fn a_spawn_can_count_without_ever_blocking_a_wave() {
+    let mut a = spawn();
+    a.managed_by_scheduler = false;
+    let mut b = start(one(a), DriverMode);
+    tick(&mut b);
+    let id = b.enemies().next().unwrap().0;
+    assert!(b.scheduler(MAIN).wave_enemies.is_empty());
+    assert!(b.scheduler(MAIN).final_enemies.is_empty());
+    b.reach_exit(id, false);
+    assert_eq!(b.scheduler(MAIN).counts.finished, 1);
+}
+
+#[test]
+fn an_empty_wave_and_an_empty_fragment_have_distinct_resume_points() {
+    for (waves, first) in [
+        (vec![], 2),
+        (vec![Wave::default()], 5),
+        (
+            vec![Wave {
+                fragments: vec![Fragment {
+                    pre_delay: 10.,
+                    actions: vec![],
+                }],
+                ..Default::default()
+            }],
+            6,
+        ),
+    ] {
+        let mut r = run();
+        r.stage.waves = waves;
+        let mut b = start(r, crate::engine::DefaultGameMode);
+        advance_until(&mut b, |b| !b.is_playing());
+        assert_eq!(b.fixed_frame_cnt(), first);
+    }
+}
+
+#[test]
+fn a_harmless_combination_is_not_a_valid_kill_on_exit() {
+    for combo in [false, true] {
+        let mut a = spawn();
+        a.unharmful_and_killed = combo;
+        let mut b = start(one(a), DriverMode);
+        tick(&mut b);
+        let id = b.enemies().next().unwrap().0;
+        assert_eq!(b.enemy(id).unharmful, combo);
+        b.enemy_mut(id).unharmful = true;
+        let life = b.game().unwrap().life_point();
+        b.reach_exit(id, false);
+        let c = b.scheduler(MAIN).counts;
+        assert_eq!(
+            (c.killed, c.valid_killed, c.missed),
+            (i32::from(combo), 0, 1)
+        );
+        assert_eq!(b.game().unwrap().life_point(), life);
+    }
+    let stage = run();
+    let book = &stage.stage.handbooks["enemy_3001_upeopl"];
+    assert_eq!(book.valid_count("camp_r_03"), Some(-1));
+    assert_eq!(book.valid_count(""), None);
+}
+
+#[test]
+fn waiting_and_boss_checkpoints_observe_frozen_epochs_and_live_progress() {
+    use crate::{
+        entity::cursor::{At, Slot},
+        parts::checkpoint::Point,
+    };
+    struct Boss;
+    impl GameMode for Boss {
+        fn boss_waves(&self, b: &B) -> Option<(i32, &[i32])> {
+            Some((b.scheduler(MAIN).completed_waves, &[3, 5, 7]))
+        }
+        fn track_boss_recycle(&self, b: &mut B, id: I, wave: i32) {
+            assert!(b.enemy(id).options.dont_count);
+            assert_eq!(wave, 7);
+        }
+    }
+    let mut b = start(one(spawn()), Boss);
+    tick(&mut b);
+    let id = b.enemies().next().unwrap().0;
+    let at = At {
+        id,
+        slot: Slot::Main,
+    };
+    let mut data = b.cursor(at).points[0].data;
+    for (kind, time, base) in [(3, 32., 11), (4, 155., 2)] {
+        data.kind = kind;
+        data.time = time;
+        let c = b.cursor_mut(at);
+        c.snapshot.fragment_start = Fp::from(11);
+        c.snapshot.wave_start = Fp::from(2);
+        c.points[0] = Point::new(data);
+        let mut here = b.here(at, 0);
+        let class = here.cursor.points[0].class;
+        here.player_time = Fp::from(base) + Fp::from_float(time) - Fp::from_raw(1);
+        assert!(!class.reached(&here));
+        here.player_time = here.player_time + Fp::from_raw(1);
+        assert!(class.reached(&here));
+    }
+    data.kind = 9;
+    data.time = 5.;
+    b.cursor_mut(at).points[0] = Point::new(data);
+    let class = b.cursor(at).points[0].class;
+    class.begin(&mut b, at, 0);
+    assert!(!b.enemy(id).unharmful);
+    assert_eq!(b.scheduler(MAIN).counts.finished, 1);
+    b.scheduler_mut(MAIN).completed_waves = 2;
+    assert!(!class.reached(&b.here(at, 0)));
+    b.scheduler_mut(MAIN).completed_waves = 3;
+    assert!(class.reached(&b.here(at, 0)));
+}
+
+#[test]
+fn timed_release_polls_even_on_the_last_resume_and_leaves_the_final_list() {
+    struct Poll;
+    impl GameMode for Poll {
+        fn wave_not_finished(&self, b: &mut B, _: bool) -> Option<bool> {
+            b.scheduler_mut(MAIN).add_total(1);
+            None
+        }
+        fn on_wave_will_finish(&self, b: &mut B, w: &WaveRef) {
+            b.wave_mut(w).post_delay = 2.;
+        }
+    }
+    let mut r = one(spawn());
+    r.stage.waves[0].max_time_waiting_for_next_wave = 0.1;
+    r.stage.waves.push(Wave::default());
+    let mut b = start(r, Poll);
+    let finish: Listener = Arc::new(|b, (_, arg)| {
+        assert_eq!(arg, Arg::Delay(2.));
+        assert!(b.scheduler(MAIN).post_delay);
+    });
+    b.events.listen(BattleEvent::WaveWillFinish, false, &finish);
+    advance_until(&mut b, |b| b.scheduler(MAIN).post_delay);
+    let sc = b.scheduler(MAIN);
+    assert_eq!(sc.total, 4);
+    assert_eq!(sc.final_enemies.len(), 1);
+    assert!(sc.wave_enemies.is_empty());
+}
+
+struct Instant;
+impl GameMode for Instant {
+    fn recycle_to_finish(&self) -> bool {
+        false
+    }
+    fn on_unit_registered(&self, b: &mut B, id: I) {
+        if b.is_enemy(id) {
+            let action = b.enemy(id).options.action.clone().unwrap();
+            assert_eq!(action, b.scheduler(MAIN).queue[0].action);
+            b.action_mut(&action).dont_block_wave = true;
+        }
+    }
+}
+#[test]
+fn born_sees_the_action_but_cannot_change_the_cached_wave_decision() {
+    let mut b = start(one(spawn()), Instant);
+    tick(&mut b);
+    let id = b.enemies().next().unwrap().0;
+    assert_eq!(b.scheduler(MAIN).wave_enemies, [id]);
+    b.reach_exit(id, false);
+    assert!(b.scheduler(MAIN).final_enemies.is_empty());
+    assert_eq!(b.scheduler(MAIN).counts.missed, 1);
+    assert_eq!(
+        b.running_game().players.losses[&PlayerSide::Default],
+        [0, 1]
+    );
+}

@@ -25,6 +25,7 @@ pub use crate::math::round4;
 pub(crate) use action::BoardRef;
 pub(crate) use battle::ability;
 pub(crate) use battle::projectile;
+pub(crate) use battle::scheduler;
 #[cfg(test)]
 pub(crate) use battle::talent_tests::edited_neighbours;
 pub(crate) use battle::{

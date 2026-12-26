@@ -7,6 +7,8 @@ use crate::read::LoadError;
 use crate::stage::{Run, Stage};
 use crate::trace::{Event, Record};
 
+#[cfg(test)]
+use super::DefaultGameMode;
 use super::context::{Call, Context, Layer};
 use super::coroutine::CoroutineSimulator;
 use super::event::FixedEvents;
@@ -14,8 +16,8 @@ use super::heap::Heap;
 use super::object::ObjectManager;
 use super::random::{Dice, PrdCounter, PrdKey};
 use super::{
-    BattleEvent, BuffEvent, CoroutineHost, DefaultGameMode, EventPool, Fp, GameMode, InstanceId,
-    LegacyRandom, Phase, PlayerSide, Tweens,
+    BattleEvent, BuffEvent, CoroutineHost, EventPool, Fp, GameMode, InstanceId, LegacyRandom,
+    Phase, PlayerSide, Tweens,
 };
 
 pub(crate) mod ability;
@@ -106,7 +108,7 @@ mod reborn;
 mod reborn_tests;
 #[cfg(test)]
 mod recovery_tests;
-mod scheduler;
+pub(crate) mod scheduler;
 #[cfg(test)]
 mod search_tests;
 #[cfg(test)]
@@ -214,8 +216,7 @@ pub struct Game {
     /// By the key of its prefab, the pooled objects of enemies. The last one to come is the first to go
     /// (49FD008, 49FC54C).
     pooled: BTreeMap<Arc<str>, Vec<Kept>>,
-    scheduler: scheduler::Scheduler,
-    scheduler_host: CoroutineHost,
+    driver: scheduler::Driver,
     // Recycle waits outlive the scheduler host stopped by finish_game.
     pool_host: CoroutineHost,
 }
@@ -290,7 +291,11 @@ impl BattleController {
 
     /// BObject.OnAllocate (RVA 0x273C1C8) continues from the last assigned UID.
     pub fn with_global_counter(random_seed: i32, global_counter: u32) -> Self {
-        Self::with_game_mode(Arc::new(DefaultGameMode), random_seed, global_counter)
+        Self::with_game_mode(
+            crate::parts::schedule::game_mode(0).expect("default game mode"),
+            random_seed,
+            global_counter,
+        )
     }
 
     /// Creates the battle as `mode` has it.
@@ -401,7 +406,6 @@ impl BattleController {
     fn assemble(&mut self, run: Arc<Run>, replay: bool, retry_failed_logs: bool) {
         assert!(self.game.is_none(), "start_game called twice");
         assert_eq!(self.fixed_frame_cnt, 0, "start_game called after a tick");
-        let scheduler_host = self.create_coroutine_host(true);
         let stage = &run.stage;
         let mut map_random = LegacyRandom::new(stage.random_seed);
         self.mode
@@ -411,13 +415,7 @@ impl BattleController {
             on_tiles: OnTiles::default(),
             collisions: BTreeSet::new(),
             belts: BTreeMap::new(),
-            // Loading has recycled one of each without Entity.Init (_CreateEnemyItem 2A2DCA0).
-            pooled: stage
-                .enemies
-                .0
-                .iter()
-                .map(|own| (Arc::clone(&own.prefab_key), vec![Kept::default()]))
-                .collect(),
+            pooled: BTreeMap::new(),
             players: player::Players::new(&run),
             attack_ranges: Vec::new(),
             operations: operation::Operations::new(replay),
@@ -431,13 +429,12 @@ impl BattleController {
             run,
             result: None,
             settlement: Default::default(),
-            scheduler: scheduler::Scheduler::default(),
-            scheduler_host,
+            driver: scheduler::Driver::default(),
             pool_host: self.create_coroutine_host(true),
         });
         self.init_attack_ranges();
         self.build_decks();
-        self.init_scheduler();
+        self.init_schedulers();
         self.init_modules();
         self.empty_slots();
         self.running_game().loading = false;

@@ -124,14 +124,14 @@ impl GameMode for Mode {
     fn on_map_random_reset(&self, _seed: i32, random: &mut LegacyRandom) {
         *random = LegacyRandom::new(77);
     }
-    fn final_schedule(&self) -> Routine {
+    fn final_schedule(&self, _: &mut BattleController, _: i32) -> Routine {
         let mut left = self.resumes;
         Routine::new(move |_| {
             left -= 1;
             if left == 0 { Step::Done } else { Step::Yield }
         })
     }
-    fn game_not_finish_condition(&self, battle: &BattleController) -> bool {
+    fn game_not_finish_condition(&self, battle: &mut BattleController) -> bool {
         battle.fixed_frame_cnt() < self.lasts_until
     }
 }

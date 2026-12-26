@@ -247,7 +247,7 @@ fn heal_in_flight() -> (BattleController, InstanceId, InstanceId) {
     let (data, prefabs) = &*DATA;
     let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
     run.initial = run.cap;
-    run.stage.waves[0][0].pre_delay = 1000.;
+    run.stage.waves[0].fragments[0].pre_delay = 1000.;
     let mut b = start(run);
     advance_until(&mut b, |b| b.operators().count() == 2);
     let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();
