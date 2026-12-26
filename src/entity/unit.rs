@@ -1,3 +1,4 @@
+use super::MountKind;
 use super::Recovery;
 use super::ability::*;
 use super::attributes::{
@@ -26,11 +27,13 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 /// What a unit needs to be found and hit.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Body {
     pub radius: f32,
     /// `None` for an animator that never turns: its mount points are where they are from the holder.
     pub graphic: Option<Graphic>,
+    /// The mount points that hang on another node than the skeleton, each with the nodes above it.
+    pub elsewhere: Vec<(MountKind, Graphic)>,
     /// Half of `_switchTime`, the time a turn takes.
     pub half_turn: Fp,
     /// By MountPointType: the baked mount points that no animation moves, that of the front and then that of
@@ -40,6 +43,12 @@ pub(crate) struct Body {
 impl Body {
     /// FOOT to SPECIAL_1. No bake record has another.
     pub const MOUNTS: usize = 7;
+
+    /// What places a mount point of this kind.
+    pub fn frame(&self, kind: MountKind) -> Option<&Graphic> {
+        let other = self.elsewhere.iter().find(|(own, _)| *own == kind);
+        other.map(|(_, frame)| frame).or(self.graphic.as_ref())
+    }
 }
 /// What the prefab configures for combat.
 #[derive(Clone)]
@@ -169,6 +178,8 @@ pub(crate) struct Unit {
     pub ep: Elements,
     pub sp: Sp,
     pub player_side: PlayerSide,
+    /// BObject.mapLayer of an enemy, that of the tile that it has come onto.
+    pub map_layer: PlayerSide,
     pub side: BattleSide,
     pub body: Option<Body>,
     pub combat: Arc<Combat>,
@@ -385,7 +396,8 @@ impl Unit {
     }
     /// Entity.canUseAbility 27B12D8.
     pub fn can_use_ability(&self) -> bool {
-        !self.stunned() && !self.has(Flag::Frozen) && !self.has(Flag::Doze)
+        let held = [Flag::Frozen, Flag::Levitate, Flag::Palsying, Flag::Doze];
+        !self.stunned() && !held.into_iter().any(|flag| self.has(flag))
     }
     /// Entity.canUseAtkOrCbt 27B167C.
     pub fn can_attack(&self) -> bool {
@@ -430,10 +442,9 @@ impl Unit {
     pub fn start_sp(&mut self, data: &Recovery) {
         self.sp = Sp::new(Some(data), self.sp_period());
     }
-    /// SpController.MarkInvalid: gives it none, and returns what it had.
-    pub fn drop_sp(&mut self) -> Sp {
-        let none = Sp::new(None, self.sp_period());
-        std::mem::replace(&mut self.sp, none)
+    /// SpController.MarkInvalid.
+    pub fn drop_sp(&mut self) {
+        self.sp = Sp::new(None, self.sp_period());
     }
     pub fn sp_period(&self) -> Fp {
         sp_period(|own| self.get(own))
@@ -465,8 +476,9 @@ impl Unit {
             ep: Elements::new(kept.ep, ep_period(get)),
             sp: Sp::new(None, sp_period(get)),
             player_side,
+            map_layer: PlayerSide::Default,
             side,
-            body: Some(combat.body),
+            body: Some(combat.body.clone()),
             parts: kept.parts,
             attached: Vec::new(),
             managed: Vec::new(),
@@ -525,7 +537,8 @@ impl Unit {
         tweens: &mut UnitTweens,
     ) {
         // The sign of its face stays 1 (26F1290, 26A7650).
-        if self.body.is_some_and(|body| body.graphic.is_none()) {
+        let body = self.body.as_ref();
+        if body.is_some_and(|body| body.graphic.is_none()) {
             return;
         }
         let old = (self.left, self.back);
@@ -539,7 +552,7 @@ impl Unit {
             let first_half = self.turn.is_some_and(|(turn, _)| turn.from.is_some());
             self.stop_turn(tweens);
             // Without a body nothing shows it.
-            self.turn = self.body.map(|body| {
+            self.turn = self.body.as_ref().map(|body| {
                 let turn = Turn {
                     from: Some(if first_half { (left, back) } else { old }),
                     clockwise: match to {
@@ -569,7 +582,7 @@ impl Unit {
     /// at rest (26A9284).
     pub fn end_half_turn(&mut self, tweens: &mut UnitTweens) {
         let first = self.turn.take().filter(|(turn, _)| turn.from.is_some());
-        self.turn = first.zip(self.body).map(|((turn, _), body)| {
+        self.turn = first.zip(self.body.as_ref()).map(|((turn, _), body)| {
             let turn = Turn {
                 from: None,
                 part: 0.,
@@ -577,6 +590,10 @@ impl Unit {
             };
             (turn, tweens.start_half_turn(body.half_turn))
         });
+    }
+    /// The radius of its trigger collider.
+    pub(crate) fn body_radius(&self) -> f32 {
+        self.body.as_ref().map_or(0., |body| body.radius)
     }
     /// What its animator shows of it.
     pub fn pose(&self) -> Pose {
@@ -755,12 +772,8 @@ mod tests {
         let combat = Combat {
             body: Body {
                 radius: 0.1,
-                graphic: Some(Graphic {
-                    holder_tilt: None,
-                    offset: [0.; 3],
-                    scale: 1.,
-                    roll: 0.,
-                }),
+                graphic: Some(Graphic::upright([1.; 3])),
+                elsewhere: Vec::new(),
                 half_turn: Fp::from(1),
                 mounts: [None; Body::MOUNTS],
             },

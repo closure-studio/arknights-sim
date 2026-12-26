@@ -120,7 +120,7 @@ pub(super) fn field(shot: Arc<ProjectileData>) -> (BattleController, AbilityRef,
     let a = install(&mut b, id, spec(shooter(pure, shot)));
     let own = b.channel(id, Channel::Attack).unwrap();
     b.activate_ability(&own, false);
-    let mut enemies: Vec<_> = b.unit(id).block.list.to_vec();
+    let mut enemies: Vec<_> = b.blocked_by(id);
     enemies.sort_by_key(|&id| b.instance_uid(id));
     // Until the last one stands where it is blocked.
     run_for(&mut b, 10);
@@ -242,7 +242,7 @@ fn only_a_unit_is_traced_and_hit_by_force() {
     for (aim, traced, placed) in [
         (Aim::Unit(own), true, true),
         (Aim::Mount(own, MountKind::HIT), true, true),
-        (Aim::Tile(b.root_tile(enemy)), false, true),
+        (Aim::Tile(b.grid(enemy)), false, true),
         (Aim::Fixed(place), false, false),
     ] {
         let mut b = b.clone();
@@ -593,6 +593,7 @@ fn the_board_makes_a_loaded_range_larger() {
             class: part(&fields, |f| read(f, own)),
             turns: false,
             reads_board: false,
+            solid: None,
         }
     };
     for (ignores_scale, found) in [(false, 2), (true, 1)] {
@@ -646,25 +647,23 @@ fn a_selection_of_nobody_is_no_event() {
     }
 }
 
-/// 56-b battle 2, `projectile_enemy_dmech_charge` uid 301: it arrives at F172, is there every frame until F773
-/// and hits every 31 frames, 20 times.
-#[test]
-fn a_lasso_holds_its_target_for_its_duration() {
-    let class = Lasso {
-        base: Link {
-            life: Life {
-                kind: LifeType::Infinity,
-                time: 0.,
-                from_board: false,
-            },
-            duration: 20.,
-            times: -1,
-            silenced: false,
-            keeps_hitting: true,
-            spares_invincible: false,
+/// A link of `duration` once it has hit, for as many hits as there are.
+pub(super) fn link(duration: f32, keeps_hitting: bool) -> Link {
+    Link {
+        life: Life {
+            kind: LifeType::Infinity,
+            time: 0.,
+            from_board: false,
         },
-        keeps_after_switch: false,
-    };
+        duration,
+        times: -1,
+        silenced: false,
+        keeps_hitting,
+        spares_invincible: false,
+    }
+}
+/// It is at its target at once, and hits it as it comes there.
+pub(super) fn attached() -> Arc<dyn ProjectilePart> {
     let kind = AttachTo {
         keeps: false,
         mount: Some(MountKind::HIT),
@@ -680,7 +679,18 @@ fn a_lasso_holds_its_target_for_its_duration() {
         looks_from_source: false,
     };
     let flight = flight();
-    let mut data = made("test", class, vec![Arc::new(Movement { flight, kind })]);
+    Arc::new(Movement { flight, kind })
+}
+
+/// 56-b battle 2, `projectile_enemy_dmech_charge` uid 301: it arrives at F172, is there every frame until F773
+/// and hits every 31 frames, 20 times.
+#[test]
+fn a_lasso_holds_its_target_for_its_duration() {
+    let class = Lasso {
+        base: link(20., true),
+        keeps_after_switch: false,
+    };
+    let mut data = made("test", class, vec![attached()]);
     data.base.keep = 1.;
     let shot = Arc::new(data);
     let (mut b, a, [one, ..]) = field(shot.clone());

@@ -139,7 +139,7 @@ fn only_the_first_reason_counts() {
 fn an_enemy_at_the_exit_is_released_before_its_buffs_leave() {
     for (frozen, held) in [(false, "false"), (true, "true")] {
         let (mut b, spot) = crowd();
-        let id = b.unit(spot).block.list[0];
+        let id = b.blocked_by(spot)[0];
         if frozen {
             b.put(id, None, gives("own", &[Flag::Frozen]));
             b.request_state(id, EnemyState::Frozen as i32);
@@ -147,12 +147,12 @@ fn an_enemy_at_the_exit_is_released_before_its_buffs_leave() {
         let log = Log::default();
         let own = log.clone();
         does(&mut b, id, BuffEvent::OwnerFinish, move |b, _| {
-            own.say(b.unit(spot).block.list.contains(&id).to_string());
+            own.say(b.blocked_by(spot).contains(&id).to_string());
         });
         let life = b.game().unwrap().life_point();
         b.reach_exit(id, true);
         assert_eq!(log.take(), held);
-        assert!(!b.unit(spot).block.list.contains(&id));
+        assert!(!b.blocked_by(spot).contains(&id));
         assert_eq!(b.game().unwrap().life_point(), life - 1);
     }
 }
@@ -296,7 +296,7 @@ fn the_last_unit_takes_the_place_of_one_that_is_recycled() {
     assert!(b.tables().of_side(BattleSide::Ally).is_empty());
     let expected = all.iter().map(|&id| b.instance_uid(id).to_string());
     let expected = expected.collect::<Vec<_>>().join(" ");
-    b.finish_game(GameResult::Lose);
+    b.finish_game(GameResult::Lose, false, None);
     assert_eq!(log.take(), expected);
 }
 
@@ -721,7 +721,7 @@ fn who_disappears_is_told_before_its_state_changes() {
 #[test]
 fn nobody_finds_who_has_disappeared() {
     let (mut b, spot) = crowd();
-    let enemy = b.unit(spot).block.list[0];
+    let enemy = b.blocked_by(spot)[0];
     let selector = b.unit(spot).selectors[0].clone();
     let finds = |b: &mut BattleController| {
         let found = b.find_targets(&selector);
@@ -738,7 +738,7 @@ fn nobody_finds_who_has_disappeared() {
     assert_eq!(b.unit(enemy).hp, hp);
     run_for(&mut b, 5);
     let e = b.enemy(enemy);
-    assert_eq!((e.blocker, e.map_position()), (None, at));
+    assert_eq!((b.blocker(enemy), e.map_position()), (None, at));
     b.set_disappeared(enemy, false);
     b.apply_modifier(
         enemy,

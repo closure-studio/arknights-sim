@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct EnemyParameters {
-    /// The last defined `prefabKey`, else the enemy id.
+    /// The last defined `prefabKey`.
     pub prefab_key: String,
     /// Its layers are empty when no layer has entries.
     pub talent: Board,
@@ -115,9 +115,10 @@ impl<'a> EnemyRow<'a> {
     /// notCountInTotal, blockVolume, tauntLevel and the members from epDamageResistance on;
     /// those stay undefined, as in a default Undefinable.
     ///
-    /// The enemies that a level describes itself are `plain`: each member is the value itself.
+    /// The enemies that a level describes itself are `plain`: each member is the value itself. No shipped one has the
+    /// members that came later, which stay undefined as well.
     pub(super) fn read(data: Field<'a>, layer: EnemyLayer, plain: bool) -> Result<Self> {
-        let database = layer != EnemyLayer::Stage || plain;
+        let database = layer != EnemyLayer::Stage;
         let form = Form { plain };
         let mut o = data.clone().object()?;
         let listed = o
@@ -139,6 +140,9 @@ impl<'a> EnemyRow<'a> {
                     Ok((at, form.read(own, |f| f.bool())?))
                 }));
                 a.ignore(Unused::Native, &["spRecoveryPerSec"]);
+                if plain {
+                    a.ignore(Unused::Native, &["maxDeckStackCnt"]);
+                }
                 a.close_enemy();
                 let mut attributes = [None; Panel::LEN];
                 for (slot, value) in values? {
@@ -263,7 +267,7 @@ impl Form {
 
 /// The layers that make one enemy, the later over the earlier: rows of the database up to a level (442F718), then
 /// what a level writes over them (40739F4).
-pub(super) struct EnemyLayers<'a>(Vec<EnemyRow<'a>>);
+pub(super) struct EnemyLayers<'a>(pub(super) Vec<EnemyRow<'a>>);
 
 impl<'a> EnemyLayers<'a> {
     /// An enemy that a level describes itself, or whose reference does not use the database.
@@ -281,11 +285,6 @@ impl<'a> EnemyLayers<'a> {
     /// EnemyDatabase.ApplyDefinedData (442FA2C): the last layer that defines a member sets it.
     fn last<T>(&self, read: impl Fn(&EnemyRow<'a>) -> Option<T>) -> Option<T> {
         self.0.iter().rev().find_map(read)
-    }
-
-    /// The key of the prefab of the enemy `id`.
-    pub(super) fn prefab_key(&self, id: &str) -> String {
-        self.last(|row| row.prefab_key).unwrap_or(id).into()
     }
 
     fn attributes(&self) -> Attributes {
@@ -323,6 +322,9 @@ impl<'a> EnemyLayers<'a> {
         let level = self.last(|row| row.level_type).unwrap_or(0);
         let extra_ep = extra_ep(level);
         let extra_ep = extra_ep.ok_or_else(|| reject("levelType", "require NORMAL, ELITE or BOSS"));
+        // Its own key gives it none (442F7D4, 4073B74).
+        let prefab_key = self.last(|row| row.prefab_key);
+        let prefab_key = prefab_key.ok_or_else(|| reject("prefabKey", "require one"));
         let mut talent = Merged::default();
         let mut skills = Vec::new();
         for row in &self.0 {
@@ -368,7 +370,7 @@ impl<'a> EnemyLayers<'a> {
             tags: self.last(|row| row.tags.clone()).unwrap_or_default(),
             sp: sp?,
             parameters: EnemyParameters {
-                prefab_key: self.prefab_key(id),
+                prefab_key: prefab_key?.into(),
                 talent: Board {
                     source: Source::EnemyTalent {
                         enemy: id.into(),
@@ -446,20 +448,19 @@ impl GameData {
             ..Field::root(log, &self.enemy_file, value)
         };
         let mut layers = EnemyLayers(Vec::new());
-        let mut found = false;
-        for row in rows.indexed()? {
+        // Any row can be the one of the level (442F898), but those from the first higher one on give nothing
+        // (442F814).
+        let (mut found, mut before) = (false, true);
+        for (i, row) in rows.indexed()?.enumerate() {
             let mut row = row.object()?;
             let own = row.int("level")?;
-            if level >= 0 && own > level {
-                break;
-            }
             let data = row.get("enemyData");
             row.close();
-            let layer = EnemyLayer::Database(own);
-            layers.0.push(EnemyRow::read(data?, layer, false)?);
-            found = level < 0 || own == level;
-            if level < 0 {
-                break;
+            found |= level < 0 || own == level;
+            before &= if level < 0 { i == 0 } else { own <= level };
+            if before {
+                let layer = EnemyLayer::Database(own);
+                layers.0.push(EnemyRow::read(data?, layer, false)?);
             }
         }
         if found { Ok(layers) } else { Err(missing()) }

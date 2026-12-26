@@ -25,6 +25,7 @@ pub use crate::math::round4;
 pub(crate) use action::BoardRef;
 pub(crate) use battle::ability;
 pub(crate) use battle::projectile;
+pub(crate) use battle::scheduler;
 #[cfg(test)]
 pub(crate) use battle::talent_tests::edited_neighbours;
 pub(crate) use battle::{
@@ -38,7 +39,7 @@ pub use battle::{
     BattleController, BlinkTime, BuffError, BuffId, CostLockReason, Game, GameResult, Remote,
     SchedulerCounts, UserTime,
 };
-pub(crate) use battle::{CardRef, Spawn, SpawnResult, Written};
+pub(crate) use battle::{CardRef, Direct, Spawn, SpawnResult, Written};
 pub(crate) use blackboard::{Blackboard, BlackboardValue};
 pub(crate) use buff_event::BuffEvent;
 pub(crate) use context::Call;

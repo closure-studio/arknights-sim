@@ -2,13 +2,15 @@
 //! of its own.
 use super::tell;
 use crate::engine::context::Layer;
+use crate::engine::event_pool::Told;
 use crate::engine::{
-    Arg, BattleController, BuffEvent, EnemyState, Fp, InstanceId, ObjectPtr, Routine, Step,
-    UnitEvent, wait_for_fixed_seconds,
+    Arg, BattleController, BuffEvent, CoroutineId, EnemyState, Fp, InstanceId, Listener, ObjectPtr,
+    Routine, Step, UnitEvent, wait_for_fixed_seconds,
 };
 use crate::entity::cursor::{At, Slot};
 use crate::entity::{Flag, Provider, StateMachine};
 use crate::math::EPS;
+use std::sync::Arc;
 
 /// The abnormalFlagMask of a state, which is itself a modifier of the unit (2B96024, 2B969B4, 2B97550, 2B99684,
 /// 2B9ACEC, 2B9D078).
@@ -64,11 +66,10 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
         // 2B90998.
         EnemyState::Born => {
             // get_delayToBorn 2B7CA2C.
-            let at = battle.root_tile(id);
+            let at = battle.grid(id);
             let starts = battle.on_map(at) && battle.tile(at).starts;
-            let prefab = &battle.enemy(id).prefab;
-            let none = prefab.only_on_start && starts || prefab.delay <= EPS;
-            let delay = if none { 0. } else { prefab.delay };
+            let delay = battle.enemy(id).prefab.birth_delay(starts);
+            let delay = if delay <= EPS { 0. } else { delay };
             battle.enemy_mut(id).born_remaining = Fp::from_float(delay);
         }
         // 2B919B4.
@@ -77,6 +78,14 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
                 // 2B9D5D8.
                 battle.give_flags(id, Provider::State, flags(state), true);
                 battle.enemy_mut(id).dialog_left = Fp::from(-1);
+                let ear: Listener = Arc::new(|battle: &mut BattleController, (id, told): Told| {
+                    if let (Some(id), Arg::Bundle(bundle)) = (id, told) {
+                        battle.play_dialog(id, &bundle);
+                    }
+                });
+                let events = &mut battle.unit_mut(id).events;
+                events.listen(UnitEvent::DialogAnim, false, &ear);
+                battle.enemy_mut(id).dialog_ear = Some(ear);
                 battle.remove_resistable_buffs(id);
             }
             let enemy = battle.enemy_mut(id);
@@ -151,10 +160,7 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
         // 2B93B18, 2B93BC4.
         EnemyState::ReachExit => {
             battle.release_block(id);
-            let main = At {
-                id,
-                slot: Slot::Main,
-            };
+            let main = battle.main_cursor(id);
             let to = battle.cursor(main).direction_after_exit(battle.stage());
             let enemy = battle.enemy_mut(id);
             enemy.cont_dir = to;
@@ -167,8 +173,18 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
             battle.reset_physics(id);
             battle.release_block(id);
         }
-        // 2B99970. Its coroutine fades the graphic, and nobody asks whether the object behind it is off.
-        EnemyState::Disappear => battle.give_flags(id, Provider::State, flags(state), true),
+        // 2B99970. Its object is off once the graphic has faded.
+        EnemyState::Disappear => {
+            battle.give_flags(id, Provider::State, flags(state), true);
+            let own = ObjectPtr::new(battle, id);
+            let off = move |battle: &mut BattleController| {
+                if let Some(id) = own.lock(battle) {
+                    battle.show_object(id, false);
+                }
+            };
+            let hiding = battle.invoke_async_fixed_seconds(None, off, 0.3);
+            battle.enemy_mut(id).hiding = hiding;
+        }
         // 2B9AF7C.
         EnemyState::Blink => {
             battle.give_flags(id, Provider::State, flags(state), true);
@@ -202,9 +218,20 @@ pub(super) fn leave(battle: &mut BattleController, id: InstanceId) {
             tell(battle, id, UnitEvent::Frozen(false));
             battle.give_flags(id, Provider::State, flags(state), false);
         }
-        // 2B99B5C, 2B9DAAC.
-        EnemyState::Disappear | EnemyState::Dialog => {
+        // 2B99B5C.
+        EnemyState::Disappear => {
+            let hiding = std::mem::replace(&mut battle.enemy_mut(id).hiding, CoroutineId::NULL);
+            battle.stop_battle_coroutine(hiding);
             battle.give_flags(id, Provider::State, flags(state), false);
+            battle.show_object(id, true);
+        }
+        // 2B9DAAC.
+        EnemyState::Dialog => {
+            battle.give_flags(id, Provider::State, flags(state), false);
+            if let Some(ear) = battle.enemy_mut(id).dialog_ear.take() {
+                let events = &mut battle.unit_mut(id).events;
+                events.forget(UnitEvent::DialogAnim, &ear);
+            }
         }
         // 2B971E8.
         EnemyState::Levitate => {
@@ -223,7 +250,9 @@ pub(super) fn leave(battle: &mut BattleController, id: InstanceId) {
         }
         // 2B9B168.
         EnemyState::Blink => {
-            let running = std::mem::take(&mut battle.enemy_mut(id).blink).running;
+            // What it was asked for stays, and the next one can do without some of it.
+            let blink = &mut battle.enemy_mut(id).blink;
+            let running = std::mem::replace(&mut blink.running, CoroutineId::NULL);
             battle.stop_battle_coroutine(running);
             battle.give_flags(id, Provider::State, flags(state), false);
         }

@@ -13,8 +13,8 @@ use crate::stage::talent::talent;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// _AssignSkill 2B8B54C: the place of each skill that the data have a row for, with the last such row, the most
-/// important first. What is only in the data does nothing.
+/// _AssignSkill 2B8B54C: the place of each skill that the data have a row for, with the last such row, in
+/// the order of the prefab. What is only in the data does nothing.
 pub(super) fn bind<'d>(
     parts: &[EnemySkillPart],
     data: &'d [EnemySkill],
@@ -25,9 +25,7 @@ pub(super) fn bind<'d>(
         .collect();
     let bound = parts.iter().enumerate();
     let bound = bound.filter_map(|(i, part)| Some((i, *rows.get(&part.key.to_lowercase())?)));
-    let mut bound: Vec<_> = bound.collect();
-    legacy_sort(&mut bound, |(_, a), (_, b)| b.priority.cmp(&a.priority));
-    bound
+    bound.collect()
 }
 
 impl Loader<'_> {
@@ -208,6 +206,9 @@ impl Loader<'_> {
                 board: data.board,
             }))
         }))?;
+        // 2B8BAF8, after all of them have their data: the most important first.
+        let mut skills = skills;
+        legacy_sort(&mut skills, |a, b| b.priority.cmp(&a.priority));
         combat.enemy_skills = skills;
         let talents = every(talents.into_iter().map(|(t, prefab, path, data)| {
             let ability = t.def.ability.as_ref();

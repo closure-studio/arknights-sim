@@ -1,7 +1,6 @@
 //! What the tables of enemies read of the shipped prefabs.
-use crate::parts::controller::MOVE_CONTROLLERS;
-use crate::parts::enemy::skill::{ENEMY_SKILL_BEHAVIOURS, ENEMY_SKILLS};
 use crate::parts::unit::{UNITS, UnitKind};
+use crate::parts::{ENEMY_SKILL_BEHAVIOURS, ENEMY_SKILLS, MOVE_CONTROLLERS, STILL_ANIMATORS};
 use crate::read::{Field, Log};
 use crate::stage::map::MotionMode;
 use crate::stage::{GameData, PrefabData};
@@ -25,6 +24,7 @@ fn each_registered_class_of_enemies_is_read_from_a_shipped_prefab() {
         .map(|(name, ..)| name.rsplit('.').next().unwrap())
         .collect();
     of_units.extend(MOVE_CONTROLLERS.iter().map(|(name, _)| *name));
+    of_units.extend(STILL_ANIMATORS.iter().map(|(name, _)| *name));
     of_units.insert("EntityLocateRange");
     let mut of_skills: BTreeSet<&str> = ENEMY_SKILLS.iter().map(|(name, _)| *name).collect();
     of_skills.extend(ENEMY_SKILL_BEHAVIOURS.iter().map(|(name, _)| *name));
@@ -63,7 +63,16 @@ fn each_registered_class_of_enemies_is_read_from_a_shipped_prefab() {
     let all = of_units.iter().chain(&of_skills).chain(&of_talents);
     let none = all.filter(|name| read.get(*name).is_none_or(|row| row.0.is_none()));
     let none: Vec<_> = none.copied().collect();
-    let mut expected = [&WITHOUT_MATERIAL[..], &OF_OTHER_UNITS].concat();
+    // 32B256C is a native call edge but no FixedDirectionEnemy ships in the export.
+    // The shared animator table also serves devices (trap_207_mufrwl, trap_409_xbwood, trap_444_xbexbi).
+    // No enemy declares this class; an enemy that declared it but failed to load would be a regression.
+    assert!(!read.contains_key("MeshChangeableAnimator"));
+    let mut expected = [
+        &WITHOUT_MATERIAL[..],
+        &OF_OTHER_UNITS,
+        &["FixedDirectionEnemy", "MeshChangeableAnimator"],
+    ]
+    .concat();
     expected.sort_unstable();
     let mut none = none;
     none.sort_unstable();
@@ -106,6 +115,26 @@ fn an_enemy_is_made_of_the_rows_up_to_its_level() {
         own.merge(bomber).unwrap().attributes[crate::engine::Attribute::MaxHp as usize]
     };
     assert_ne!(hp(0), hp(1));
+    // 442F898 looks through all rows for the level, and 442F814 lays them up to the first one of a higher one.
+    let mut mixed = GameData::open(Path::new("data")).unwrap();
+    let rows = mixed
+        .enemies
+        .get_mut(bomber)
+        .unwrap()
+        .as_array_mut()
+        .unwrap();
+    let mut second = rows[1].clone();
+    second["level"] = json!(2);
+    rows.insert(1, second);
+    let levels = |level| {
+        let own = mixed.enemy_layers(&log, bomber, level);
+        own.map(|own| own.0.len())
+    };
+    assert_eq!(
+        [0, 1, 2, -1].map(|level| levels(level).unwrap()),
+        [1, 1, 4, 1]
+    );
+    assert!(levels(3).is_err());
 
     let id = "enemy_10134_pycspy";
     let named = |name: &str| {
@@ -137,6 +166,10 @@ fn an_enemy_is_made_of_the_rows_up_to_its_level() {
     let bound = super::spec::bind(&graph.enemy_skills, &rows);
     assert!(bound.iter().any(|(_, row)| row.prefab_key == "LASSO"));
     assert!(bound.iter().all(|(_, row)| row.prefab_key != "Lasso"));
+    // 2B8B8D0: a row for a skill that the prefab does not have gives nothing.
+    let rows = named("nobody");
+    let bound = super::spec::bind(&graph.enemy_skills, &rows);
+    assert!(bound.iter().all(|(_, row)| row.prefab_key != "nobody"));
 }
 
 /// 2A2D4BC: `camp_r_01` has three yokai of its own with one prefab, and an action names each by its own key.
@@ -148,9 +181,9 @@ fn enemies_of_one_prefab_keep_their_own_keys() {
     let (file, level, _) = data.read_level(&log, "camp_r_01").unwrap();
     let refs = Field::root(&log, &file, &level["enemyDbRefs"]);
     let ids = ["a", "b", "c"].map(|own| format!("enemy_1105_tyokai_{own}"));
-    let used = |id: &str| ids.iter().any(|own| own == id);
-    let own = data.enemy_entries(prefabs, &refs, None, used).unwrap();
+    let own = data.enemy_entries(prefabs, &refs, None).unwrap();
     let places = ids.each_ref().map(|id| own.position(id).unwrap());
     let keys = places.map(|i| &*own.0[i].prefab_key);
-    assert_eq!((places, keys), ([0, 1, 2], ["enemy_1105_tyokai"; 3]));
+    // 2A2D4BC retains all thirteen preceding references, including those outside the main waves.
+    assert_eq!((places, keys), ([13, 14, 15], ["enemy_1105_tyokai"; 3]));
 }

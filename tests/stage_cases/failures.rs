@@ -1,7 +1,8 @@
 //! What a load that fails reports: everything that is wrong, each thing once, in the order in which the
 //! data is read, and of which kind it is.
 use crate::common::{
-    CHARS, DB, ID, MODULE_LEVELS, PREFABS, Root, SABER, SLIME, STAGES, TEMPLATES, export, fnv1a64,
+    CHARS, ID, MODULE_LEVELS, PREFABS, Root, SABER, SCRIPTS, SLIME, STAGES, TEMPLATES, export,
+    fnv1a64,
 };
 use crate::operators::{MATOIMARU, PLUME};
 use crate::traits::{FIXTURE, with_module};
@@ -156,13 +157,8 @@ fn a_load_reports_what_is_wrong_with_the_stage_an_enemy_and_two_operators_at_onc
     let mut cut = FIXTURE.clone();
     let row = "/stages/main_00-01/isStoryOnly";
     set(&mut cut, STAGES, row, json!(true));
-    let uncounted = "/enemies/0/value/0/enemyData/notCountInTotal";
-    set(
-        &mut cut,
-        DB,
-        uncounted,
-        json!({"m_defined": true, "m_value": true}),
-    );
+    // 2A36304 implements notCountInTotal; use the still unsupported script on this enemy.
+    cut[SCRIPTS]["levelScriptDataEnemyDict"] = json!({SLIME:{}});
     set(&mut cut, TEMPLATES, &format!("{START}/0/_future"), json!(0));
     let source = "/kill_to_add_cost/eventToActions/ON_TARGET_KILLED/0/_sourceType";
     set(&mut cut, TEMPLATES, source, json!("NOBODY"));
@@ -170,7 +166,7 @@ fn a_load_reports_what_is_wrong_with_the_stage_an_enemy_and_two_operators_at_onc
     let heal = "template gyuki_e_muso creates gyuki_e_muso[heal].eventToActions.ON_BUFF_START[0]";
     let expected = [
         "stages[main_00-01].isStoryOnly: require false".to_owned(),
-        format!("{SLIME}.notCountInTotal: require false or undefined"),
+        "levelScriptDataEnemyDict: require enemy id and prefab key without scripts".to_owned(),
         format!("{MODULE} {heal}._future: expected known field"),
         format!(
             "squad[2].{PLUME}.trait.candidates[0] template kill_to_add_cost.eventToActions.ON_TARGET_KILLED[0]._sourceType: "
@@ -256,13 +252,7 @@ fn an_enemy_that_cannot_be_read_hides_nothing_but_itself() {
     *field(mode0(&mut r), "_combat") = json!([0, 7]);
     let (_export, prefabs) = edited(&[SLIME, SABER], "enemy", SLIME, &r);
     let mut cut = FIXTURE.clone();
-    let uncounted = "/enemies/1/value/0/enemyData/notCountInTotal";
-    set(
-        &mut cut,
-        DB,
-        uncounted,
-        json!({"m_defined": true, "m_value": true}),
-    );
+    cut[SCRIPTS]["levelScriptDataEnemyDict"] = json!({SABER:{}});
     let told = told(&cut, &prefabs, &with_module(1));
     let [(BadData, slime), (MissingPart, saber)] = &told[..] else {
         panic!("{told:#?}");
@@ -270,7 +260,7 @@ fn an_enemy_that_cannot_be_read_hides_nothing_but_itself() {
     assert!(slime.contains("_combat: reference [0,7] names no object"));
     assert_eq!(
         *saber,
-        format!("{SABER}.notCountInTotal: require false or undefined")
+        "levelScriptDataEnemyDict: require enemy id and prefab key without scripts"
     );
 }
 

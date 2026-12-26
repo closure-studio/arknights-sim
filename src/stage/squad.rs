@@ -605,18 +605,31 @@ pub(super) fn fighters(
             rows.push((token, row, side, uid, None, None, *preset, None));
         }
     }
-    let known = rows
-        .iter()
-        .filter_map(|(m, row, ..)| Some((m, row.as_ref().ok()?)));
     // Scheduler._LoadEnemies 2A2D8C4-2A2D910: after those of the level, unless the key is taken.
-    let extra = known
-        .clone()
-        .flat_map(|(m, row)| prefabs.extra_enemies(&m.character, &row.parameters));
-    for id in extra {
+    let extra = rows.iter().filter_map(|(m, row, ..)| {
+        let row = row.as_ref().ok()?;
+        Some(prefabs.extra_enemies(&m.character, &row.parameters))
+    });
+    for id in extra.flatten() {
         if enemies.iter().all(|own| *own.level_key != *id) {
             enemies.push(data.database_enemy(log, prefabs, id, 0)?);
         }
     }
+    let tokens = enemies.iter().filter_map(|own| own.prefab.class.token());
+    for token in tokens {
+        if rows.iter().all(|(m, ..)| m != token) {
+            let conversion = super::parameters::Conversion {
+                token: true,
+                ..Default::default()
+            };
+            let row = data.members.convert(log, token, file, conversion);
+            let m = token.clone();
+            rows.push((m, row, PlayerSide::Default, 0, None, None, false, None));
+        }
+    }
+    let known = rows
+        .iter()
+        .filter_map(|(m, row, ..)| Some((m, row.as_ref().ok()?)));
     let requests = known
         .clone()
         .flat_map(|(m, row)| prefabs.requests(&m.character, &row.parameters, &row.prefabs));
@@ -889,7 +902,7 @@ mod tests {
                 "token_10055_phatm2_mndclv",
                 -1,
                 None,
-                Some("CharSearchBlockeeImmed"),
+                Some("CharSearchBlockeeImmediate"),
             ),
             (
                 "char_003_kalts",

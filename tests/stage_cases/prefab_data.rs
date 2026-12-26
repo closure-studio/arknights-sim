@@ -187,14 +187,15 @@ fn birth_switches_are_read_and_a_turned_root_is_refused() {
         ("/0/2/4", json!(false), "m_IsActive"),
         ("/1/2/1/0", json!("3f000000"), "m_LocalRotation"),
         ("/1/2/3/2", json!("40000000"), "m_LocalRotation"),
-        ("/13/2/3/0", json!("40000000"), "_animator"),
     ] {
         let mut record = saber();
         *record.pointer_mut(pointer).unwrap() = value;
         rejects_edit(&record, path);
     }
-    // A signed zero is no turn.
+    // The skeleton can have a scale of its own. A signed zero is no turn.
     let mut record = saber();
+    record[13][2][3][0] = json!("40000000");
+    admits_edit(&record);
     for x in ["00000000", "80000000"] {
         record[1][2][1] = json!([x, x, x, "3f800000"]);
         for i in [10, 13] {
@@ -223,11 +224,12 @@ fn an_animator_is_a_spine_in_one_place_below_its_graphic() {
     shallow[13][2][5] = json!([0, shallow[7][0]]);
     shallow[8][2][12] = json!([0, 0]);
     shallow.as_array_mut().unwrap().drain(9..12);
-    rejects_edit(&shallow, "_animator");
+    rejects_edit(&shallow, "SingleSpineAnimator._faceSwitcher");
 
+    // Its link is what counts.
     let mut renamed = saber();
     renamed[12][2][2] = json!("WrongSpine");
-    rejects_edit(&renamed, "_animator");
+    admits_edit(&renamed);
 }
 
 #[test]
@@ -275,18 +277,14 @@ fn a_dynamic_body_only_moves_by_forces_along_the_ground() {
         let objects = r.as_array().unwrap();
         objects.iter().position(|o| o[1] == "CapsuleCollider2D")
     };
-    for (slot, bad) in [
+    // Any capsule has a shape, and a trigger stops nothing.
+    for (slot, own) in [
         (7, json!(["00000000", "00000000"])), // m_Offset
         (8, json!(["3e4ccccd", "3f800000"])), // m_Size
-        (9, json!(1)),                        // m_Direction
+        (8, json!(["3f800000", "3f800000"])),
+        (9, json!(1)), // m_Direction
+        (4, json!(true)),
     ] {
-        let mut record = saber();
-        let index = capsule(&record).unwrap();
-        record[index][2][slot] = bad;
-        rejects_edit(&record, "ColliderHolder CapsuleCollider2D.");
-    }
-    // As wide as it is high, it is a circle. A trigger stops nothing.
-    for (slot, own) in [(8, json!(["3f800000", "3f800000"])), (4, json!(true))] {
         let mut record = saber();
         let index = capsule(&record).unwrap();
         record[index][2][slot] = own;

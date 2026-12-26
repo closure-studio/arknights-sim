@@ -31,7 +31,7 @@ pub(super) struct FighterData {
     replacements: std::collections::BTreeMap<String, crate::entity::card::ShotPair>,
     /// What no mode of it can do without.
     invalid: Vec<Broken>,
-    radius: f32,
+    pub(super) radius: f32,
     /// What its prefab says of an enemy.
     pub(super) enemy: Option<Judged<EnemyPrefab>>,
     /// `_clearProjectileWhenDead`.
@@ -218,6 +218,19 @@ struct Facing {
     left: bool,
     half_turn: Fp,
 }
+fn root_enemy(h: &Hierarchy<'_>) -> bool {
+    let mut root = h.components.values().filter(|c| c.owner == 0);
+    root.any(|c| matches!(c.kind, Kind::Enemy(_)))
+}
+/// The animator that turns the unit, and its FaceSwitcher.
+fn turning<'h, 'a>(h: &'h Hierarchy<'a>) -> Option<&'h Component<'a>> {
+    let mut components = h.components.values();
+    components.find(|c| ANIMATORS.contains(&c.name))
+}
+fn switcher<'h, 'a>(h: &'h Hierarchy<'a>) -> Option<&'h Component<'a>> {
+    let own = turning(h)?.data.get("_faceSwitcher").ok()?;
+    h.components.get(&own.target(&h.ids).ok()??)
+}
 fn facing(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Facing> {
     if h.components.values().any(animator::is_still) {
         return Ok(Facing {
@@ -225,15 +238,12 @@ fn facing(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Facing> {
             half_turn: Fp::default(),
         });
     }
-    let mut components = h.components.values();
-    let animator = components.find(|c| ANIMATORS.contains(&c.name));
+    let animator = turning(h);
     if let Some(animator) = animator.filter(|c| c.name == ANIMATORS[0]) {
         let flags = &[("_neverImmediatelyFaceSwitcher", 0)];
         animator.data.flags(f, Abilities, flags);
     }
-    let switcher = animator.and_then(|c| c.data.get("_faceSwitcher").ok()?.target(&h.ids).ok()?);
-    let switcher = switcher.and_then(|switcher| h.components.get(&switcher));
-    if switcher.is_none()
+    if !root_enemy(h)
         && animator.is_some_and(|c| c.name == ANIMATORS[0] && c.data.empty("_faceSwitcher"))
     {
         return Ok(Facing {
@@ -242,7 +252,7 @@ fn facing(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Facing> {
         });
     }
     let missing = || f.reject("_faceSwitcher", Abilities("require a FaceSwitcher"));
-    let switcher = &switcher.ok_or_else(missing)?.data;
+    let switcher = &switcher(h).ok_or_else(missing)?.data;
     let side = switcher.value("_defaultLOrR");
     let side = side.ok_or_else(|| f.reject("_defaultLOrR", Data("require a side")));
     let time = switcher.bits("_switchTime").ok().map(f32::from_bits);
@@ -255,9 +265,10 @@ fn facing(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Facing> {
         half_turn: Fp::from_float(time) / Fp::from(2),
     })
 }
+pub(super) const RESTS: Rule = Abilities("require no rotation, or the known roll about z");
 /// Whether a FaceSwitcher rests in a rotation that [`Graphic`] can turn: none, or the one roll that
 /// the skins have.
-fn rests([x, y, z, w]: [u32; 4]) -> bool {
+pub(super) fn rests([x, y, z, w]: [u32; 4]) -> bool {
     const ROLL: f32 = f32::from_bits(0xb305_3eb1);
     let [x, y, z, w] = [x, y, z, w].map(f32::from_bits);
     [x, y, w] == [0., 0., 1.] && (z == 0. || z == ROLL)
@@ -440,25 +451,20 @@ impl FighterData {
             Kind::BasicCharacter { class, refund } => Some((c, class, *refund)),
             _ => None,
         });
-        let radius = h.components.values().find_map(|c| match c.kind {
-            Kind::CircleCollider2D {
-                radius,
-                trigger: true,
-                ..
-            } if c.owner == 0 => Some(f32::from_bits(radius)),
-            _ => None,
-        });
-        let radius = radius.filter(|v| v.is_finite() && *v > 0.);
-        let rule = Data("require a positive root trigger radius");
-        // Character.OnAwake 2B69138–1EC only caches a radius for a circle.
         let token = basic
             .as_ref()
             .is_some_and(|(_, class, _)| class.token_data().is_some());
-        let radius = if token && radius.is_none() {
-            Ok(0.)
-        } else {
-            radius.ok_or_else(|| f.reject("m_Radius", rule))
+        // Character.OnAwake 2B69150 and Enemy._InitPhysics 2B8C910 both take the first collider,
+        // not the first circle. Only a circle supplies a radius.
+        let mut colliders = h.components.values().filter(|c| c.owner == 0);
+        let collider = colliders.find(|c| c.name.ends_with("Collider2D"));
+        let radius = match collider.map(|c| &c.kind) {
+            Some(Kind::CircleCollider2D { radius, .. }) => Some(f32::from_bits(*radius)),
+            _ => (token || root_enemy(h)).then_some(0.),
         };
+        let radius = radius.filter(|v| v.is_finite() && *v >= 0.);
+        let rule = Data("require a radius of the trigger of its root");
+        let radius = radius.ok_or_else(|| f.reject("m_Radius", rule));
         if let Some((c, class, refund)) = basic {
             (self.class, self.refund) = (Some(Arc::clone(class)), refund);
             let flags = &[("_motionMode", 0)];
@@ -595,26 +601,34 @@ impl FighterData {
                 return;
             }
         }
-        let name = if skin { "FaceSwitcher" } else { "Graphic" };
-        let node = if self.local_graphic {
-            h.components
-                .values()
-                .find(|c| ANIMATORS.contains(&c.name))
-                .map(|c| &h.nodes[c.owner])
-        } else {
-            h.nodes.iter().find(|n| n.name == name)
+        if skin || self.local_graphic {
+            let node = if skin { switcher(h) } else { turning(h) };
+            self.graphic = node.map(|c| {
+                let n = &h.nodes[c.owner];
+                Graphic {
+                    holder_tilt: self.holder_tilt,
+                    offset: n.position.map(f32::from_bits),
+                    scale: n.scale.map(f32::from_bits),
+                    roll: if skin {
+                        f32::from_bits(n.rotation[2])
+                    } else {
+                        0.
+                    },
+                    below: [].into(),
+                }
+            });
+            return;
+        }
+        let Some(own) = turning(h).filter(|c| c.name == ANIMATORS[0]) else {
+            return;
         };
-        self.graphic = node.map(|n| Graphic {
-            holder_tilt: self.holder_tilt,
-            offset: n.position.map(f32::from_bits),
-            scale: f32::from_bits(n.scale[0]),
-            // That of an enemy has none (`enemy::foot`).
-            roll: if skin {
-                f32::from_bits(n.rotation[2])
-            } else {
-                0.
-            },
-        });
+        match Faults::read(|f| animator::spine(f, h, own)) {
+            Ok(spine) => {
+                self.graphic = Some(spine.graphic);
+                self.animations.elsewhere = spine.elsewhere;
+            }
+            Err(broken) => self.invalid.extend(broken),
+        }
     }
 
     // Clip lookup uses the face's SkeletonDataAsset (26B24FC, 26B2510), not the unit name.
@@ -680,11 +694,9 @@ impl FighterData {
                 c.data.close(own);
             }
         }
-        let mut nodes = h.nodes.iter();
-        let switcher = nodes.find(|n| skin && n.name == "FaceSwitcher");
-        let rule = Abilities("require no rotation, or the known roll about z");
-        let rests = switcher.is_none_or(|n| rests(n.rotation));
-        f.check(rests, "FaceSwitcher.m_LocalRotation", rule);
+        let switcher = switcher(h).filter(|_| skin);
+        let rests = switcher.is_none_or(|c| rests(h.nodes[c.owner].rotation));
+        f.check(rests, "FaceSwitcher.m_LocalRotation", RESTS);
     }
 }
 fn read_mode(
@@ -912,7 +924,7 @@ impl PrefabData {
     fn stand(&self, log: &Log, key: &str) -> Checked<(Clips, Body, bool)> {
         let f = &self.fighters[key];
         let there = f.graphic.is_some() || f.animations.still();
-        let graphic = there.then_some(f.graphic).ok_or_else(|| {
+        let graphic = there.then(|| f.graphic.clone()).ok_or_else(|| {
             let rule = Abilities("require this node, or FaceSwitcher in the skin");
             self.reject(log, key, "Graphic", rule)
         });
@@ -925,14 +937,19 @@ impl PrefabData {
         let facing = f.facing.as_ref().expect("read with the graphic");
         let facing = facing.as_ref();
         let facing = facing.map_err(|broken| self.broken(log, key, "", broken))?;
+        let clips = graphic
+            .as_ref()
+            .map_or_else(Clips::default, |graphic| f.animations.runtime(graphic));
+        let elsewhere = f.animations.elsewhere.iter().cloned();
+        let elsewhere = elsewhere.filter_map(|(kind, frame)| Some((kind, frame?)));
         let body = Body {
             radius: f.radius,
             graphic,
+            elsewhere: elsewhere.collect(),
             half_turn: facing.half_turn,
             mounts,
         };
         hit?;
-        let clips = graphic.map_or_else(Clips::default, |graphic| f.animations.runtime(graphic));
         Ok((clips, body, facing.left))
     }
 

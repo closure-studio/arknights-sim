@@ -274,6 +274,17 @@ pub(in crate::stage) use combat::Beside;
 use combat::FighterData;
 pub(in crate::stage) use common::ActivePrefab;
 pub(crate) use enemy::{BlockCondition, EnemyPrefab};
+
+impl EnemyPrefab {
+    /// get_delayToBorn 2B7CA2C, sampled separately by the scheduler and by BORN.
+    pub(crate) fn birth_delay(&self, on_start: bool) -> f32 {
+        if self.only_on_start && on_start {
+            0.
+        } else {
+            self.delay
+        }
+    }
+}
 pub(in crate::stage) use enemy_skill::EnemySkillPrefab;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
 pub(in crate::stage) use modes::{EnemySkillPart, Graph};
@@ -1104,6 +1115,8 @@ pub(super) struct Rigidbody {
     pub gravity: u32,
     pub interpolate: i32,
     pub constraints: i32,
+    /// `m_CollisionDetection`, without which it is discrete.
+    pub continuous: bool,
 }
 
 pub(super) enum Kind<'a> {
@@ -1206,6 +1219,7 @@ impl<'a> PrefabObject<'a> {
                 gravity: d.bits("m_GravityScale")?,
                 interpolate: d.get("m_Interpolate")?.typed("int")?.int()?,
                 constraints: d.get("m_Constraints")?.typed("int")?.int()?,
+                continuous: d.get("m_CollisionDetection")?.typed("int")?.int()? != 0,
             }),
             "CircleCollider2D" => Kind::CircleCollider2D {
                 radius: d.bits("m_Radius")?,

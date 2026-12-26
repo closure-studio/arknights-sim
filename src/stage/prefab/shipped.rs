@@ -216,7 +216,7 @@ impl Shipped {
     }
 }
 
-fn set_field(
+pub(super) fn set_field(
     schema: &BTreeMap<String, Type>,
     record: &mut [Value],
     class: Option<&str>,
@@ -543,7 +543,7 @@ const LATER: [(&str, &[&str]); 18] = [
     ("projectile_portlexi", &["FixedValueDamage"]),
 ];
 
-/// No shipped projectile pulls anybody.
+/// No shipped projectile pulls anybody: see [`the_two_that_pull_are_read_with_the_fields_of_a_link`].
 const PULLS: [&str; 2] = ["NetCatcherProjectile", "PullHitTargetBehaviour"];
 const SHOT: AssetKind = AssetKind::Projectile;
 /// Its lists are empty, for the nodes of P6.
@@ -558,12 +558,126 @@ pub(crate) fn silence(own: &mut Shipped, key: &str) {
     });
 }
 
+/// 2735E20: a level is the place from the zero index on in whatever the table says.
+#[test]
+fn a_force_is_what_the_constants_of_the_battle_say() {
+    let own = Shipped::open();
+    let root = std::env::temp_dir().join(format!("arknights-sim-forces-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("excel")).unwrap();
+    let table = json!({"pushForces": [1., 7.5], "pushForceZeroIndex": 1});
+    std::fs::write(root.join("excel/gamedata_const.json"), table.to_string()).unwrap();
+    let forces = Log::load(|log| {
+        let tables = (&own.data.buffs, &own.data.breaks);
+        let raw = BTreeMap::new();
+        let templates = Templates::new(NODES, &raw, tables, (&root, &own.prefabs));
+        templates.forces(log, "pushForces", "pushForceZeroIndex")
+    });
+    std::fs::remove_dir_all(&root).unwrap();
+    let forces = forces.unwrap();
+    assert_eq!(
+        [-2, -1, 0, 4].map(|level| forces.at(level)),
+        [1., 1., 7.5, 7.5]
+    );
+}
+
+/// No export has their layout, so they get that of a link with their own fields after it.
+#[test]
+fn the_two_that_pull_are_read_with_the_fields_of_a_link() {
+    let key = "projectile_enemy_dmech_charge";
+    let mut own = Shipped::open();
+    let whole = |name: &str| format!("Torappu.Battle.{name}");
+    let add = |own: &mut Shipped, from: &str, to: &str, at, fields: &[(&str, &str, Value)]| {
+        let mut tree = own.prefabs.schema[from].tree.clone();
+        let list = tree[3].as_array_mut().unwrap();
+        list.truncate(at);
+        let more = fields.iter().map(|(kind, name, _)| match *kind {
+            // As any text of the export has it.
+            "string" => {
+                let text = own.prefabs.schema[from].tree[3].as_array().unwrap();
+                let mut text = text.iter().find(|own| own[0] == "string").unwrap().clone();
+                text[1] = json!(name);
+                text
+            }
+            kind => json!([kind, name, 0, []]),
+        });
+        list.extend(more);
+        own.prefabs
+            .schema
+            .insert(to.into(), Type { mono: true, tree });
+    };
+    let real = |v: f32| json!(format!("{:08x}", v.to_bits()));
+    let net = [
+        ("string", "_blackboardPrefix", json!("pull")),
+        ("int", "_pullForceLevel", json!(2)),
+        ("float", "_firstPartTime", real(0.5)),
+        ("UInt8", "_stopAfterFirstPulledBack", json!(0)),
+        ("float", "_secondPartTime", real(1.5)),
+        ("UInt8", "_stopAfterSecondPulledBack", json!(1)),
+        ("UInt8", "_allowInputTargetDead", json!(1)),
+        ("float", "_secondPullSourceOffset", real(0.75)),
+        ("float", "_maxRandomOffset", real(0.25)),
+    ];
+    let lasso = whole("LassoProjectile");
+    // Without the last field, which only a lasso has.
+    let end = own.prefabs.schema[&lasso].tree[3].as_array().unwrap().len() - 1;
+    add(&mut own, &lasso, &whole(PULLS[0]), end, &net);
+    let pulls = [
+        ("float", "_pullSourceOffset", real(0.5)),
+        ("float", "_pullDuration", real(3.)),
+    ];
+    let empty = whole("EmptyAbility");
+    let part = whole(&format!("Projectiles.{}", PULLS[1]));
+    add(&mut own, &empty, &part, 4, &pulls);
+    own.change(SHOT, key, |_, record| {
+        let at = record.iter().position(|part| part[1] == lasso).unwrap();
+        record[at][1] = json!(whole(PULLS[0]));
+        let own = record[at][2].as_array_mut().unwrap();
+        own.truncate(end);
+        own.extend(net.iter().map(|field| field.2.clone()));
+        let (object, id) = (record[at][2][0].clone(), 1);
+        let mut fields = vec![object.clone(), json!(1), json!([0, 0]), json!("")];
+        fields.extend(pulls.iter().map(|field| field.2.clone()));
+        record.push(json!([id, part, fields]));
+        let holder = record.iter_mut().find(|part| part[0] == object[1]).unwrap();
+        holder[2][0].as_array_mut().unwrap().push(json!([[0, id]]));
+    });
+    let data = own.projectile(key).unwrap();
+    // `pullForces` and `pullForceZeroIndex` of gamedata_const.json.
+    let forces = "forces: Forces { levels: [0.0, 2.0, 10.0, 40.0, 42.0, 44.0, 46.0], zero: 3 }";
+    let text = format!("{:?}", data.class);
+    let parts = "level: 2, parts: [Part { time: 0.5, ends: false }, Part { time: 1.5, ends: true }], \
+        keeps_place: true, offset: 0.75, most_random: 0.25";
+    for expected in ["prefix: \"pull\"", "duration: 20.0", parts, forces] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+    let text = format!("{:?}", data.parts);
+    let part = format!("PullsTarget {{ offset: 0.5, duration: 3.0, {forces} }}");
+    assert!(text.contains(&part), "{text}");
+}
+
+#[test]
+fn faust_branch_trigger() {
+    let mut read = false;
+    Shipped::scan(
+        Path::new("prefab_data"),
+        Some("enemy/enemy_1508_faust"),
+        &[],
+        |_, _, h| {
+            Faults::read(|f| super::search::any_trigger(f, h, 1557583414780387690)).unwrap();
+            read = true;
+        },
+    );
+    assert!(read);
+}
+
 /// Every component on the root is in the list, in its order, and every entry of the two tables is among them.
 #[test]
 fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     let entries = PROJECTILES.iter().map(|(name, _)| *name);
     let parts = PROJECTILE_PARTS.iter().map(|(name, _)| *name);
-    let known = |name: &&str| *name != NEW && !PULLS.contains(name);
+    // No enemy projectile in this small export. The shipped crgun component is read separately.
+    let known =
+        |name: &&str| *name != NEW && *name != "SummonEnemyBehaviour" && !PULLS.contains(name);
     let entries: BTreeSet<_> = entries.chain(parts).filter(known).collect();
     let built_entries = BUILT.iter().map(|(name, _)| *name);
     assert_eq!(entries, built_entries.collect());
@@ -867,6 +981,23 @@ fn shipped_card_and_deployment_nodes() {
         ("ForceRechargeToken", "aphris_sk3[token-withdraw]"),
         ("ResetTokenRespawnTime", "aphris_sk3[token-withdraw]"),
         ("ReturnDeployCost", "return_deploy_cost"),
+        ("AddGameFinishBlockerByKey", "trap_bldore_block_game"),
+        ("RemoveGameFinishBlockerByKey", "trap_bldore_block_game"),
+        ("FinishGame", "enemy_lrtsia[wingame]"),
+        ("WinGame", "enemy_lancfd_act3fun_win[on_finish]"),
+        ("MoveNextLevelBranch", "agbmes_t[branch]"),
+        ("PickRandomBranchPhase", "cledub_s4[summon_enemy]"),
+        ("SkipCurrentBranchWave", "enemy_shadvr_hide_ui"),
+        ("ModifyRuntimeRouteUseBranchRoute", "acfnc[insert-cp]"),
+        ("SummonEnemiesFollowBranchRoute", "enemy_dycyue_summon_body"),
+        ("SurvivalSummonEnemiesFollowBranchRoute", "xb2fke[spawn]"),
+        ("SummonEnemiesOnTargetTile", "enemy_dycant_s[summon]"),
+        ("FinishCurrentWave", "enemy_amiy[trigger_blink_1]"),
+        ("TrackEnemyInLaterWave", "enemy_amiy[trigger_blink_1]"),
+        ("ReleaseEnemyFromCurrentWave", "enemy_mhrors_sleep_listener"),
+        ("MarkEnemyKilledAndUnharmful", "enemy_nspace[reborn]"),
+        ("SwitchSide", "enemy_trspsb_eating"),
+        ("ModifyLifePoint", "extra_life_point_on_exit"),
     ];
     let own = Shipped::open();
     let file = own.buff_templates();

@@ -6,16 +6,16 @@ use super::side_tests::{advance_until, four, mixed, start};
 use super::talent_tests::neighbours;
 use super::*;
 use crate::engine::{
-    Attribute, Blackboard, BlackboardValue, Buff, Flag, Given, InstanceId, Operation, OptionsData,
-    RangeData, RangeOptions, SelectorClass, SelectorData, SelectorRef, Shape, TriggerData,
-    TriggerRef, Validator,
+    Attribute, Blackboard, BlackboardValue, Buff, Flag, Given, InstanceId, ObjectPtr, Operation,
+    OptionsData, RangeData, RangeOptions, SelectorClass, SelectorData, SelectorRef, Shape,
+    TriggerData, TriggerRef, Validator,
 };
 use crate::entity::{AttributeModifier, BattleSide, Searches, SelectorId, Targeting, TriggerId};
 use crate::math::Vec2;
 use crate::parts::target::range::Colliders;
 use crate::parts::{RANGES, SELECTORS, TRIGGERS, VALIDATORS, find};
 use crate::read::{Field, Fields, Log, Result};
-use crate::stage::level::{ActionKind, Fragment};
+use crate::stage::schedule::Fragment;
 use crate::stage::{GridPosition, Tile};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -168,6 +168,7 @@ impl Finder {
             class: part(&fields, |f| read(f, colliders)),
             turns: self.turns,
             reads_board: fields["_useBlackboardRangeId"] == true,
+            solid: None,
         };
         let path = -1 - searches.selectors.len() as i64;
         let range = Some(searches.range((path, data)));
@@ -364,15 +365,11 @@ fn a_query_asks_again_only_for_whom_it_has_not_taken() {
 #[test]
 fn a_query_ends_at_128() {
     let mut run = mixed(BattleSide::Enemy);
-    let Fragment { actions, .. } = &mut run.stage.waves[0][0];
+    let Fragment { actions, .. } = &mut run.stage.waves[0].fragments[0];
     actions.truncate(1);
-    let ActionKind::Spawn {
-        count, interval, ..
-    } = &mut actions[0].kind
-    else {
-        panic!("it spawns the decoys");
-    };
-    (*count, *interval) = (130, 0.);
+    assert_eq!(actions[0].action_type, 0, "it spawns the decoys");
+    actions[0].count = 130;
+    actions[0].interval = 0.;
     let mut b = start(run);
     advance_until(&mut b, |b| b.enemies().count() == 130);
     let operator = b.operators().next().unwrap().0;
@@ -660,7 +657,7 @@ fn linked_search_appends_own_geometry_and_checks_relationship_without_side_optio
         "AdvancedSelectorWithHostOrTokenRange",
         json!({"_fetchHost":false,"_onlyBlockedTargets":true,"_withoutSecondaryFilter":true,"_showRangeInDisplay":true,"_onlyHostOrTokenRangeEffectIfExist":true,"_alwaysIncludeMyTile":true,"_maxNum":4,"_postFilter":0}),
     );
-    b.unit_mut(token).block.list = vec![held];
+    b.hold(token, &[held]);
     let s = f.give(&mut b, owner);
     assert_eq!(b.find_targets(&s).unwrap(), [held]);
     b.selector_mut(&s).my_tile = b.selector(&s).range.clone();
@@ -680,7 +677,7 @@ fn linked_search_appends_own_geometry_and_checks_relationship_without_side_optio
 #[test]
 fn frozen_and_turning_ranges_keep_their_own_origins() {
     let (mut b, owner, [e, _]) = field([(0., 0.); 2]);
-    let here = b.root_tile(owner);
+    let here = b.character(owner).tile;
     let s=Finder::all("DemetrGridPositionRange",json!({"_gridPositions":[{"row":0,"col":0}],"_checkOptions":false,"_checkReachability":false,"_checkTileEmptyExceptOwnerAndToken":false,"_locatedRowBBKey":"r","_locatedColBBKey":"c"})).give(&mut b,owner);
     let r = b.selector(&s).range.clone().unwrap();
     b.shared_data(owner)
@@ -1184,8 +1181,8 @@ fn close_combat_gives_a_hidden_enemy_away() {
             b.add_buff(id, None, flagged("hidden", flag)).unwrap();
         }
         assert!(!finds(&b, "ENEMY", first) && !finds(&b, "ALLY", operator));
-        b.enemy_mut(first).blocker = Some(operator);
-        b.unit_mut(operator).block.list = vec![first];
+        b.enemy_mut(first).blocker = ObjectPtr::new(&b, operator);
+        b.hold(operator, &[first]);
         assert!(finds(&b, "ENEMY", first) && !finds(&b, "ALLY", operator));
         b.add_buff(operator, None, flagged("doze", Flag::Doze))
             .unwrap();
@@ -1217,7 +1214,7 @@ fn a_blocker_takes_whom_it_holds_before_the_most_hated() {
     b.unit_mut(hated)
         .overwrite(Attribute::TauntLevel, Fp::from(1));
     assert_eq!(one.found(&b, operator), [hated]);
-    b.unit_mut(operator).block.list = vec![held];
+    b.hold(operator, &[held]);
     assert_eq!(one.found(&b, operator), [held]);
     let with = |flag| {
         let mut b = b.clone();

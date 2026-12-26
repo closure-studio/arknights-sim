@@ -19,6 +19,8 @@ pub(crate) struct SharedData {
 pub(super) struct Players {
     pub current: Side,
     pub by_side: BTreeMap<Side, Player>,
+    /// Unlike life access, accumulation does not remap DEFAULT (26EDA4C).
+    pub losses: BTreeMap<Side, [i32; 2]>,
     pub shared: Vec<SharedData>,
     pub cost_ceil: i32,
     cost_period: f32,
@@ -62,13 +64,15 @@ impl Players {
                 spec.side
             };
             let player = by_side.entry(side).or_insert_with(|| Player::new(run));
-            if spec.placed.is_none() {
+            // Nor has what an enemy puts on tiles a card.
+            if spec.placed.is_none() && spec.member.card != 0 {
                 player.deck.add(i, spec);
             }
         }
         Self {
             current,
             by_side,
+            losses: BTreeMap::new(),
             shared: vec![SharedData::default(); run.squad.len()],
             cost_ceil: run.cost_ceil,
             cost_period: run.period.as_float(),
@@ -232,7 +236,13 @@ impl BattleController {
                 },
             );
         } else {
+            // 2734190–423C: stale entries stay and a miss does not reset a directly scaled timer.
+            let before = rates.len();
             rates.retain(|r| r.source != source || r.source.lock(self).is_none());
+            if rates.len() == before {
+                self.running_game().player_mut(side).rates = rates;
+                return;
+            }
         }
         let g = self.running_game();
         let period = rates

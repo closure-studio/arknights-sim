@@ -57,7 +57,10 @@ impl AbilityClass for Prohibit {
         let Some(id) = b.ability(a).owner.lock(b) else {
             return;
         };
-        let root = b.root_tile(id);
+        // 30967C0: a temporarily unregistered enemy does not move the checkers.
+        let Some(root) = b.root_tile(id) else {
+            return;
+        };
         if b.ability(a).own.get::<ManagedTiles>().root == Some(root) {
             return;
         }

@@ -5,7 +5,7 @@ use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{Arg, BattleController, BattleEvent, Forces, Reason};
 use crate::entity::{BattleSide, parse_direction};
 use crate::math::{DIRECTIONS, EPS, nds};
-use crate::read::Rule::{Abilities, Data, Waves};
+use crate::read::Rule::{Abilities, Data};
 use crate::read::{Object, Result, Unused};
 use crate::stage::map::MotionMode;
 
@@ -623,7 +623,9 @@ impl ActionNode for EnemyFallDown {
             return false;
         }
         // 334BF24: whether it falls does not matter.
-        battle.fall_down(id, battle.root_tile(id), MotionMode::Walk);
+        if let Some(tile) = battle.root_tile(id) {
+            battle.fall_down(id, tile, MotionMode::Walk);
+        }
         true
     }
 }
@@ -640,6 +642,8 @@ const SIDES: [(&str, BattleSide); 3] = [
 /// SwitchSide 334B168.
 #[derive(Debug)]
 struct SwitchSide {
+    show: bool,
+    mark: bool,
     target: ActionTargetType,
     side: BattleSide,
 }
@@ -650,12 +654,8 @@ pub(in crate::parts) fn switch_side(
 ) -> Result<Box<dyn ActionNode>> {
     let target = target(node, "_targetType");
     let side = one_of(node, "_sideType", &SIDES, Data("require one side"));
-    let rule = "require false before T13";
-    for name in ["_alwaysShowEnemyHp", "_markEnemyKilled"] {
-        if let Ok(field) = node.get(name) {
-            field.check(field.value == false, Waves(rule));
-        }
-    }
+    let show = node.bool("_alwaysShowEnemyHp");
+    let mark = node.bool("_markEnemyKilled");
     let written = site.board.int(SIDE);
     if written.is_some_and(|written| BattleSide::from_mask(written).is_none()) {
         return Err(node.reject(
@@ -664,6 +664,8 @@ pub(in crate::parts) fn switch_side(
         ));
     }
     Ok(Box::new(SwitchSide {
+        show: show?,
+        mark: mark?,
         target: target?,
         side: side?,
     }))
@@ -686,6 +688,15 @@ impl ActionNode for SwitchSide {
             let written = battle.board(board).int(SIDE);
             let side = written.and_then(BattleSide::from_mask);
             battle.switch_side(id, side.unwrap_or(self.side));
+            if battle.is_enemy(id) {
+                if self.show {
+                    battle.enemy_mut(id).show_hp = true;
+                }
+                if self.mark {
+                    battle.mark_enemy_killed(crate::engine::scheduler::MAIN, id, false);
+                    battle.enemy_mut(id).unharmful = true;
+                }
+            }
         }
         true
     }

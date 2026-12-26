@@ -18,6 +18,7 @@ const SPECTER: &str = "char_143_ghost";
 const HP: usize = 0;
 const DEF: usize = 2;
 const COST: usize = 4;
+const MOVE_SPEED: usize = 6;
 const BLOCK: usize = 5;
 const RESPAWN: usize = 21;
 
@@ -285,7 +286,22 @@ fn a_module_part_that_no_run_supports_is_refused_by_its_path() {
     let mut cut = FIXTURE.clone();
     let board = &mut cut[MODULE_LEVELS][BOOTS]["phases"][0]["attributeBlackboard"];
     board[1]["key"] = json!("move_speed");
-    load(&cut, &croissant(0, Some((BOOTS, 1))), &[(1, 0)]).unwrap();
+    let more = board[1]["value"].as_f64().unwrap();
+    // It is one more number of the operator, although no operator walks.
+    let slots = |cut: &Value| {
+        let battle = play(cut, &croissant(0, Some((BOOTS, 1))), &[(1, 0)], 1);
+        let mut events = battle.trace().unwrap().iter().map(|r| &r.event);
+        let slots = events.find_map(|e| match e {
+            Event::Init { slots, .. } => Some(slots.0),
+            _ => None,
+        });
+        slots.unwrap()
+    };
+    let changed = slots(&cut)[MOVE_SPEED] - slots(&FIXTURE)[MOVE_SPEED];
+    assert!(
+        (changed as f64 / 4294967296. - more).abs() < 1e-6,
+        "{changed} {more}"
+    );
     let board = &mut cut[MODULE_LEVELS][BOOTS]["phases"][0]["attributeBlackboard"];
     board[1]["key"] = json!("no_such_attribute");
     let path = format!("{level}.attributeBlackboard[no_such_attribute]");

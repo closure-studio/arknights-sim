@@ -40,7 +40,7 @@ impl BattleController {
                     (point.0 - origin.0, point.1 - origin.1),
                     self.range_direction(range),
                 );
-                let radius = self.unit(target).body.map_or(0., |body| body.radius);
+                let radius = self.unit(target).body_radius();
                 let shapes = range.shapes.iter();
                 shapes.filter(|shape| shape.touches(local, radius)).count()
             }

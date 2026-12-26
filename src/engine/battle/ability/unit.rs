@@ -9,12 +9,10 @@ impl BattleController {
         let combat = Arc::clone(&self.unit(id).combat);
         let unit = self.unit_mut(id);
         unit.dummy = dummy;
-        let mut parts = std::mem::take(&mut unit.parts);
-        if parts.is_empty() {
-            parts = self.make_abilities(id, &combat.abilities);
-        } else {
-            self.link_abilities(id, &combat.abilities, &parts);
-        }
+        // An object of the pool has the components of its prefab, whatever the data of its last unit named.
+        let mut spare = std::mem::take(&mut unit.parts);
+        let mut parts = self.take_abilities(id, &combat.abilities, &mut spare);
+        parts.append(&mut spare);
         let get = |key: ComponentKey| parts[key.0].clone();
         let unit = self.unit_mut(id);
         unit.modes = combat

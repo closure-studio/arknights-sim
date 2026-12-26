@@ -37,7 +37,7 @@ impl Blocked {
             return;
         }
         let owner = b.ability_owner(a);
-        let targets = b.blockees(owner).to_vec();
+        let targets = b.blockees(owner);
         let mut old = std::mem::take(&mut b.ability_mut(a).own.get_mut::<Blocking>().given);
         let mut given = Vec::new();
         for id in targets {

@@ -52,7 +52,7 @@ pub(super) fn input(squad: &[(&str, u32, (i32, i32), u8)]) -> Input {
 /// Enemy initialization (2B86B0C, 2B8CB60) uses its own components, even with no cards.
 #[test]
 fn main_06_01_attaches_the_same_enemy_abilities_with_or_without_a_squad() {
-    use crate::stage::level::{Action, ActionKind, Fragment};
+    use crate::stage::schedule::{Action, Fragment, Wave};
 
     let bindings = |mut run: Run| {
         // Spawn one of each before the stage can end or the first card is deployed.
@@ -62,20 +62,17 @@ fn main_06_01_attaches_the_same_enemy_abilities_with_or_without_a_squad() {
             .0
             .iter()
             .map(|own| Action {
-                pre_delay: 0.,
-                kind: ActionKind::Spawn {
-                    key: own.level_key.to_string(),
-                    route_index: 0,
-                    count: 1,
-                    interval: 0.,
-                    auto_preview_route: false,
-                },
+                key: Some(own.level_key.clone()),
+                ..Action::default()
             })
             .collect();
-        run.stage.waves = vec![vec![Fragment {
-            pre_delay: 0.,
-            actions,
-        }]];
+        run.stage.waves = vec![Wave {
+            fragments: vec![Fragment {
+                pre_delay: 0.,
+                actions,
+            }],
+            ..Wave::default()
+        }];
         let mut b = BattleController::with_global_counter(78182649, 136);
         b.start_game(Arc::new(run));
         advance_until(&mut b, |b| b.enemies().count() == 6);
@@ -278,9 +275,9 @@ fn a_released_enemy_finishes_its_cast_before_it_moves() {
     advance_until(&mut battle, |b| slime(b).is_some());
     let id = slime(&battle).unwrap();
     let uid = battle.instance_uid(id);
-    let operator = battle.enemy(id).blocker.unwrap();
+    let operator = battle.blocker(id).unwrap();
     battle.finish_me(operator, Reason::Withdraw);
-    assert!(battle.enemy(id).blocker.is_none());
+    assert!(battle.blocker(id).is_none());
 
     let ended = |b: &BattleController| {
         events(b).any(|e| matches!(e, Event::CastEnd { uid: u, reason: 0, .. } if *u == uid))
@@ -470,23 +467,23 @@ fn an_operator_goes_idle_the_way_it_was_deployed_unless_it_blocks() {
     };
     advance_until(&mut battle, |b| casting(b).is_some());
     let id = casting(&battle).unwrap();
-    assert!(!battle.unit(id).left && !battle.unit(id).block.list.is_empty());
+    assert!(!battle.unit(id).left && !battle.blocked_by(id).is_empty());
 
     // The trigger is not due after the switch, so it goes idle and looks on at what it holds.
     let mut held = battle.clone();
-    let first = held.unit(id).block.list[0];
+    let first = held.blocked_by(id)[0];
     assert!(held.switch_mode(id, 2).unwrap());
     held.on_tick(|_, _| {});
     assert!(held.character(id).state() == Character::IDLE && !held.unit(id).left);
-    assert_eq!(held.unit(id).block.list[0], first);
+    assert_eq!(held.blocked_by(id)[0], first);
 
     // Once its cast ends with nothing left to hold it turns back.
-    for enemy in battle.unit(id).block.list.clone() {
+    for enemy in battle.blocked_by(id) {
         battle.finish_me(enemy, Reason::HpZero);
     }
     assert!(!battle.unit(id).left);
     advance_until(&mut battle, |b| b.character(id).state() == Character::IDLE);
-    assert!(battle.unit(id).block.list.is_empty() && battle.unit(id).left);
+    assert!(battle.blocked_by(id).is_empty() && battle.unit(id).left);
     // Without force (2B67C78), so the right still shows.
     assert!(!battle.unit(id).pose().left);
 }

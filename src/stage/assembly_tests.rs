@@ -11,6 +11,39 @@ fn numbers(values: &[(&str, f32)]) -> Blackboard {
 }
 
 #[test]
+fn a_renamed_module_talent_moves_behind_the_new_one() {
+    let log = Log::default();
+    let tables = MemberTables::open(&log, Path::new("data")).unwrap();
+    let m = Member {
+        card: 1,
+        character: "char_213_mostma".into(),
+        phase: 2,
+        level: 60,
+        favor: 0,
+        potential: 0,
+        skill: -1,
+        skill_level: 0,
+        module: Some(super::Module {
+            id: "uniequip_003_mostma".into(),
+            level: 2,
+        }),
+    };
+    let parameters = tables
+        .convert(&log, &m, &tables.character_file, Conversion::default())
+        .unwrap()
+        .parameters;
+    let failures = log.failures();
+    assert!(failures.is_empty(), "{failures:?}");
+    // 2BD992C removes 1 before appending 1_override. Renaming in place gave 2,1_override,10.
+    let keys: Vec<_> = parameters
+        .talents
+        .iter()
+        .map(|t| t.prefab_key.as_deref().unwrap())
+        .collect();
+    assert_eq!(keys, ["2", "10", "1_override"]);
+}
+
+#[test]
 fn master_copy_is_exact_then_overrides_run_in_input_order() {
     let log = Log::default();
     let tables = MemberTables::open(&log, Path::new("data")).unwrap();

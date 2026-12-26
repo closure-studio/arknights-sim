@@ -125,7 +125,7 @@ impl BattleController {
         let ([x, y, _], (cos, sin)) = (shot.position, shot.facing);
         let [a, b, _] = self.root_position(target);
         let (dx, dy) = (a - x, b - y);
-        let radius = self.unit(target).body.map_or(0., |body| body.radius);
+        let radius = self.unit(target).body_radius();
         let shape = shape.tilted(shot.tilt);
         shape.touches((dx * cos + dy * sin, dy * cos - dx * sin), radius)
     }

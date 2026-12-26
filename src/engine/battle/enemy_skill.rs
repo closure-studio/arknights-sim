@@ -4,7 +4,8 @@ use super::BattleController;
 use super::ability::Channel;
 use crate::engine::{Attribute, EnemyState, Flag, Fp, InstanceId, ObjectPtr, PeriodicTimer};
 use crate::entity::{
-    AbilityRef, EnemySkill, FinishReason, Finished, Masks, Pick, Provider, StateMachine, Targeting,
+    AbilityRef, EnemySkill, EnemySkillBehaviour, FinishReason, Finished, Masks, Pick, Provider,
+    Started, StateMachine, Targeting,
 };
 use crate::trace::Event;
 use std::sync::Arc;
@@ -14,10 +15,33 @@ impl BattleController {
         &self.enemy(id).skills[i]
     }
 
-    /// Whether the objects above it are on. A prefab has all of them on but those of the modes.
+    /// Whether the objects above it are on: that of the enemy, and of the others only those of the modes can be off.
     fn below_active(&self, id: InstanceId, i: usize) -> bool {
+        !self.enemy(id).hidden && self.in_mode(id, i)
+    }
+    fn in_mode(&self, id: InstanceId, i: usize) -> bool {
         let mode = self.enemy_skill(id, i).spec.mode;
         mode.is_none_or(|mode| mode == self.unit(id).mode)
+    }
+
+    /// Enemy.TryFindFirstEnabledEnemySkill 2B8C2E4: the first one of the name `key`, or of those that are on if it
+    /// `asks` for that. Without that it is TryGetFirstAttachedSkill 2B9EC1C too.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "P6 TriggerEnemySkill, which finds its skill by it"
+        )
+    )]
+    pub(crate) fn find_enemy_skill(&self, id: InstanceId, key: &str, asks: bool) -> Option<usize> {
+        self.enemy(id)
+            .skills
+            .iter()
+            .enumerate()
+            .position(|(i, own)| {
+                // activeInHierarchy.
+                (!asks || own.on && self.below_active(id, i)) && *own.spec.key == *key
+            })
     }
 
     /// _AssignSkill 2B8B54C, whose abilities have their data by now.
@@ -32,11 +56,16 @@ impl BattleController {
         let skills: Vec<_> = skills.collect();
         self.enemy_mut(id).skills = skills;
         for i in 0..combat.enemy_skills.len() {
-            let (ability, active) = (
-                self.enemy_skill(id, i).ability.clone(),
-                self.below_active(id, i),
-            );
+            let (ability, active) = (self.enemy_skill(id, i).ability.clone(), self.in_mode(id, i));
             self.activate_ability(&ability, active);
+            // _OnCastStart 27ADE14.
+            let owner = ObjectPtr::new(self, id);
+            let begins: Started = Arc::new(move |battle, _| {
+                if let Some(id) = owner.lock(battle) {
+                    battle.each_skill_part(id, i, |battle, own| own.cast_start(battle, id, i));
+                }
+            });
+            self.ability_mut(&ability).on_start = Some(begins);
         }
     }
 
@@ -79,12 +108,51 @@ impl BattleController {
         self.register_enemy_skill(id, i, false);
     }
 
+    fn each_skill_part(
+        &mut self,
+        id: InstanceId,
+        i: usize,
+        mut act: impl FnMut(&mut Self, &dyn EnemySkillBehaviour),
+    ) {
+        for own in &Arc::clone(&self.enemy_skill(id, i).spec).behaviours {
+            act(self, own.as_ref());
+        }
+    }
+
+    /// SetEnabledInternal 27AA540. Whether that changes what isEnabled says.
+    fn enable_enemy_skill(&mut self, id: InstanceId, i: usize, on: bool) -> bool {
+        let changes = self.is_skill_on(id, i) != on;
+        if changes {
+            self.enemy_mut(id).skills[i].on = on;
+        }
+        let own = self.enemy_skill(id, i);
+        let (ability, on) = (own.ability.clone(), own.on);
+        self.activate_ability(&ability, on && self.in_mode(id, i));
+        changes
+    }
+
     /// Attach 27ABCE0.
     fn attach_enemy_skill(&mut self, id: InstanceId, i: usize) {
-        self.enemy_mut(id).skills[i].on = true;
+        if self.enable_enemy_skill(id, i, true) {
+            self.each_skill_part(id, i, |battle, own| own.attached(battle, id, i));
+        }
         let ability = self.enemy_skill(id, i).ability.clone();
-        self.activate_ability(&ability, self.below_active(id, i));
         self.attach_ability(&ability, id, self.unit(id).dummy);
+    }
+
+    /// Detach 27ABE3C.
+    fn detach_enemy_skill(&mut self, id: InstanceId, i: usize) {
+        let ability = self.enemy_skill(id, i).ability.clone();
+        self.detach_ability(&ability);
+        if self.enable_enemy_skill(id, i, false) {
+            self.each_skill_part(id, i, |battle, own| own.detached(battle, id, i));
+        }
+    }
+    /// The part of Enemy.OnFinish for all of them (2B8D1C4).
+    pub(crate) fn detach_enemy_skills(&mut self, id: InstanceId) {
+        for i in 0..self.enemy(id).skills.len() {
+            self.detach_enemy_skill(id, i);
+        }
     }
 
     /// Enemy.OnSwitchMode 2B882B0, after the abilities of both modes.
@@ -95,23 +163,23 @@ impl BattleController {
             if mode == Some(next) {
                 self.attach_enemy_skill(id, i);
             } else if mode.is_some() && mode == last {
-                // Detach 27ABE3C.
-                let ability = self.enemy_skill(id, i).ability.clone();
-                self.detach_ability(&ability);
-                self.activate_ability(&ability, false);
-                self.enemy_mut(id).skills[i].on = false;
+                self.detach_enemy_skill(id, i);
             }
         }
     }
 
     /// Tick 27ADAFC of each that is on. Those that come during it wait for the next one (2B8D978).
     pub(crate) fn tick_enemy_skills(&mut self, id: InstanceId, dt: Fp) {
-        let dt = dt * self.unit(id).get(Attribute::SlowDown);
         for i in 0..self.enemy(id).skills.len() {
-            let own = self.enemy_skill(id, i);
-            if self.is_skill_on(id, i) && !self.ability(&own.ability).cast.active {
-                self.enemy_mut(id).skills[i].timer.update(dt);
+            if !self.is_skill_on(id, i) {
+                continue;
             }
+            // OnTick 27ADC64.
+            if !self.ability(&self.enemy_skill(id, i).ability).cast.active {
+                let slowed = dt * self.unit(id).get(Attribute::SlowDown);
+                self.enemy_mut(id).skills[i].timer.update(slowed);
+            }
+            self.each_skill_part(id, i, |battle, own| own.tick(battle, id, i, dt));
         }
     }
 
@@ -150,7 +218,7 @@ impl BattleController {
             }
     }
 
-    /// One of `among`, for which even a single one draws (2B9E934, 2B9FE58).
+    /// One of `among` (2B9E934, 2B9FE58). A single one takes nothing from the stream.
     fn draw_skill(&mut self, id: InstanceId, among: &[usize]) -> (usize, AbilityRef) {
         let i = *self
             .random_imp()
@@ -159,9 +227,14 @@ impl BattleController {
         (i, self.enemy_skill(id, i).ability.clone())
     }
 
-    /// Whether the unit can use its `kind` of attack at all, and its own ability for that is ready.
+    /// isValid of the wrapper of `kind` (2B9ED78, 2B9EDAC): whether the unit can use that attack at all; and whether
+    /// its own ability for it is ready.
     fn main_ready(&self, id: InstanceId, kind: Channel) -> Option<AbilityRef> {
-        let main = self.raw_channel(id, kind)?;
+        let has = match kind {
+            Channel::Attack => self.has_channel(id, kind),
+            Channel::Combat => self.has_combat(id),
+        };
+        let main = self.raw_channel(id, kind).filter(|_| has)?;
         (self.unit(id).can_attack() && self.ready(&main)).then_some(main)
     }
 
@@ -237,7 +310,8 @@ impl BattleController {
         let (ability, skill) = if !among.is_empty() {
             let (i, ability) = self.draw_skill(id, &among);
             (ability, Some(i))
-        } else if self.unit(id).has(Flag::DisableCombat) {
+        } else if self.unit(id).has(Flag::DisarmedCombat) {
+            // combatable 2B7BB4C.
             return None;
         } else {
             (main, None)
@@ -251,12 +325,16 @@ impl BattleController {
 
     /// CombatWrapper.GetTarget 2B94D1C: its blocker, or the first that it blocks itself and can strike.
     pub(crate) fn opponent(&self, id: InstanceId) -> Option<InstanceId> {
-        self.enemy(id).blocker.or_else(|| self.first_blockee(id))
+        self.blocker(id).or_else(|| self.first_blockee(id))
     }
     /// TryGetCombatTargetBlockee 2B8E7B4.
     pub(crate) fn first_blockee(&self, id: InstanceId) -> Option<InstanceId> {
-        let mut blocked = self.unit(id).block.list.iter().copied();
-        blocked.find(|&own| self.alive(own) && !self.unit(own).has(Flag::Invincible))
+        if !self.can_block(id) {
+            return None;
+        }
+        // TryGetCombatTarget 2BB2C68.
+        let mut blocked = self.blocked_by(id).into_iter();
+        blocked.find(|&own| self.alive(own) && !self.unit(own).invincible())
     }
 
     /// AttackWrapper.Cast 2B927B4 of what [`Self::pick_attack`] has found.
@@ -461,9 +539,7 @@ impl BattleController {
             self.enemy_mut(id).skills[i].done = None;
         }
         self.register_enemy_skill(id, i, false);
-        for behaviour in &spec.behaviours {
-            behaviour.cast_finish(self, id, i, reason);
-        }
+        self.each_skill_part(id, i, |battle, own| own.cast_finish(battle, id, i, reason));
     }
 
     /// _UpdateRegisterAsModifier 27AB024: an enemy gets no SP while one of its skills is cast (27AB340).

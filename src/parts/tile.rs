@@ -28,6 +28,12 @@ pub(crate) trait TileClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn move_cost(&self, obstacle: bool) -> i32 {
         if obstacle { TileMap::OBSTACLE } else { 1 }
     }
+    /// additionalFriction: what it adds to the friction factor of an enemy that has come onto it.
+    fn friction(&self) -> f32 {
+        0.
+    }
+    /// OnEnemyLeave of the one at `at`, which does not have the enemy any more.
+    fn left(&self, _: &mut BattleController, _at: GridPosition, _enemy: InstanceId) {}
     /// OnEnemyEnter 2988020 of the one at `at`, which has the enemy already.
     fn entered(&self, _: &mut BattleController, _at: GridPosition, _enemy: InstanceId) {}
     /// OnEnemyMotionModeChanged 2991010 of an enemy on it.

@@ -13,6 +13,7 @@ pub(crate) mod enemy;
 pub(crate) mod node;
 pub(crate) mod projectile;
 mod registry;
+pub(crate) mod schedule;
 pub(crate) mod skill;
 pub(crate) mod talent;
 pub(crate) mod target;
@@ -23,6 +24,7 @@ pub(crate) use node::query::COMPARE;
 #[cfg(test)]
 pub(crate) use registry::SKILL_NODE_NAMES;
 pub(crate) use registry::{
-    ABILITIES, BEHAVIOURS, CHECKERS, NODES, PROJECTILE_PARTS, PROJECTILES, RANGES, SELECTORS,
-    SKILL_BEHAVIOURS, SKILLS, TALENTS, TRIGGERS, VALIDATORS, find, sorts, tile_filters,
+    ABILITIES, BEHAVIOURS, CHECKERS, ENEMY_SKILL_BEHAVIOURS, ENEMY_SKILLS, MOVE_CONTROLLERS, NODES,
+    PROJECTILE_PARTS, PROJECTILES, RANGES, SELECTORS, SKILL_BEHAVIOURS, SKILLS, STILL_ANIMATORS,
+    Still, TALENTS, TRIGGERS, VALIDATORS, find, sorts, tile_filters,
 };

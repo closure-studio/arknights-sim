@@ -53,8 +53,12 @@ pub(crate) enum UnitEvent {
     ProjectileCreated,
     /// ON_PROJECTILE_REACHED (41).
     ProjectileReached,
+    /// ON_PLAY_DIALOG_ANIM (39).
+    DialogAnim,
     /// ON_ROOT_TILE_CHANGED.
     RootTileChanged,
+    /// ON_MAP_LAYER_CHANGED.
+    MapLayerChanged,
     /// The enemy slides beside a highland tile, or its friction has slowed it down.
     BesideHighland,
     FrictionUpdated,
@@ -63,6 +67,17 @@ pub(crate) enum UnitEvent {
 /// BattleEvent (cs 270702): what the pool of the battle tells of, as far as something raises it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum BattleEvent {
+    WaveWillStart,
+    WaveWillFinish,
+    BeforeAction,
+    EnemyInfo,
+    PreviewCreated,
+    GameReady,
+    GameStart,
+    Playing,
+    GameOver,
+    StateChanged,
+    GiveUp,
     DeckCreated,
     UnitPostBorn,
     UnitBorn,
@@ -93,6 +108,13 @@ pub(crate) enum BattleEvent {
 /// What an event brings beside its unit.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Arg {
+    Delay(f32),
+    Action(super::scheduler::ActionRef),
+    EnemyInfo(super::scheduler::Sid, usize),
+    State(super::battle::finish::BattleState),
+    GameResult(Option<super::GameResult>),
+    Bgm(Option<Arc<str>>),
+    LifeDelta(super::Fp),
     Ability(crate::entity::AbilityRef),
     Ammo(i32),
     Nothing,
@@ -103,8 +125,20 @@ pub(crate) enum Arg {
     Flag(Flag),
     /// The one that breaks (27C6B6C, 27C6BD0).
     Element(Element),
+    /// What a dialog has an enemy play.
+    #[cfg_attr(not(test), expect(dead_code, reason = "T14, whose dialogs send it"))]
+    Bundle(Arc<AnimBundle>),
     /// What begins or ends (27C06F8, 27C0818).
     On(bool),
+}
+
+/// AnimBundle (cs 490718), without what only the graphic asks.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AnimBundle {
+    pub key: Arc<str>,
+    pub speed: f32,
+    /// SharedConsts.Direction: up, right, down or left.
+    pub direction: u8,
 }
 
 /// The `object arg` of an emission: the unit of the event, unless that belongs to none, and a copy of what it

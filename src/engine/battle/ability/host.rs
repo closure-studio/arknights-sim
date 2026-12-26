@@ -120,6 +120,15 @@ impl BattleController {
             .chain(&mode.attack)
             .fold(0, |ways, a| ways | self.apply_way(a))
     }
+    /// Unit.hasCombat 2BC3F88 and hasAttack 2BC4110: whether its mode has one, whatever stands in for it.
+    pub(crate) fn has_channel(&self, id: InstanceId, channel: Channel) -> bool {
+        let unit = self.unit(id);
+        let mode = &unit.modes[unit.mode];
+        match channel {
+            Channel::Attack => mode.attack.is_some(),
+            Channel::Combat => mode.combat.is_some(),
+        }
+    }
     pub(crate) fn raw_channel(&self, id: InstanceId, channel: Channel) -> Option<AbilityRef> {
         let u = self.unit(id);
         let mode = &u.modes[u.mode];
@@ -205,19 +214,19 @@ impl BattleController {
             self.interrupt_ability(&a);
         }
     }
-    pub(crate) fn blockees(&self, id: InstanceId) -> &[InstanceId] {
+    pub(crate) fn blockees(&self, id: InstanceId) -> Vec<InstanceId> {
         if self.is_enemy(id) {
-            self.enemy(id).blocker.as_slice()
+            self.blocker(id).into_iter().collect()
         } else {
-            &self.unit(id).block.list
+            self.blocked_by(id)
         }
     }
     pub(crate) fn combat_target(&self, id: InstanceId) -> Option<InstanceId> {
         if self.unit(id).has(Flag::DisableCombat) {
             return None;
         }
-        let blocked = &self.unit(id).block.list;
-        blocked.iter().copied().find(|&target| self.alive(target))
+        let blocked = self.blocked_by(id);
+        blocked.into_iter().find(|&target| self.alive(target))
     }
     fn in_channel(&self, id: InstanceId, kind: Channel) -> bool {
         let state = match kind {

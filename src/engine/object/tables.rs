@@ -50,6 +50,7 @@ impl BattleController {
         }
         let aabb = self.unit_box(id);
         self.object_manager.tables.trees[usize::from(enemy)].add(id, aabb);
+        self.mode.clone().on_unit_registered(self, id);
     }
     /// CHAR_COMMON_AABB and ENEMY_COMMON_AABB around the unit in the world (2D92128).
     fn unit_box(&self, id: InstanceId) -> Aabb {
@@ -102,6 +103,9 @@ impl BattleController {
             }
         }
         self.object_manager.tables.trees[usize::from(enemy)].remove(id);
+        if removed {
+            self.mode.clone().on_unit_unregistered(self, id);
+        }
         if removed && !enemy && side == BattleSide::Ally {
             self.change_occupied(id, -1);
         }

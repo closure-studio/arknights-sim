@@ -129,27 +129,27 @@ fn the_protection_holds_until_the_expiry_and_a_stun_follows_each_cast() {
     let (_root, data) = arrange(SLIME, 500, 1);
     let mut b = begin(&data, 7, &[(30, 2), (31, 2)]);
     replay::advance_to(&mut b, 1054);
-    // 279B320/B92C: two previews before the operator takes uid 3; buffs are battle-local.
+    // 2A2DCA0: two deck previews and one enemy template before uid 4; buffs are battle-local.
     let mut expected = vec![
         (26, 3, "block"),
         (30, 5, "skill"),
-        (30, 7, "ghost_s_2 by 3"),
+        (30, 7, "ghost_s_2 by 4"),
         (37, 7, "300 to 1"),
     ];
     // The block goes on, and no hit is cancelled.
     expected.extend((68..=378).step_by(31).map(|frame| (frame, 7, "1 to 1")));
     expected.extend([
         (391, 3, "off 1"),
-        (391, 3, "stun by 3"),
+        (391, 3, "stun by 4"),
         (391, 3, "release"),
         (392, 3, "2>5"),
         // The second operation waits for the end of the stun; the SP has been there since F422.
         (692, 3, "off 2"),
         (692, 5, "skill"),
-        (692, 7, "ghost_s_2 by 3"),
+        (692, 7, "ghost_s_2 by 4"),
         (693, 3, "5>1"),
         (1053, 3, "off 3"),
-        (1053, 3, "stun by 3"),
+        (1053, 3, "stun by 4"),
         (1054, 3, "1>5"),
     ]);
     assert_story(&b, 1, &expected);
@@ -169,7 +169,7 @@ fn a_hit_in_the_frame_of_the_expiry_kills_once() {
         );
         story.retain(|(_, _, word)| word != "release" && !word.contains('>'));
         let words: Vec<_> = story.iter().map(|(_, _, word)| word.as_str()).collect();
-        let expected = ["off 1", "stun by 3", "zero", "finish 2", "off 2", "1 to 0"];
+        let expected = ["off 1", "stun by 4", "zero", "finish 2", "off 2", "1 to 0"];
         assert_eq!(words, expected);
     }
 }
@@ -182,7 +182,7 @@ fn the_stun_follows_the_timer_of_the_skill_and_not_its_buff() {
     let mut b = begin(&data, 1, &[(30, 2), (31, 2)]);
     replay::advance_to(&mut b, 691);
     let expected = [
-        (330, 3, "stun by 3"),
+        (330, 3, "stun by 4"),
         (330, 3, "release"),
         (331, 3, "2>5"),
         (331, 3, "off 1"),
@@ -190,7 +190,7 @@ fn the_stun_follows_the_timer_of_the_skill_and_not_its_buff() {
         (632, 3, "5>1"),
         // The 12 SP come from F331 on, through the stun: 30 steps leave 4096 raw of a second.
         (691, 5, "skill"),
-        (691, 7, "ghost_s_2 by 3"),
+        (691, 7, "ghost_s_2 by 4"),
     ];
     assert_story(&b, 317, &expected);
 
@@ -202,7 +202,7 @@ fn the_stun_follows_the_timer_of_the_skill_and_not_its_buff() {
     replay::advance_to(&mut b, 391);
     let mut story = story(&b, 100);
     story.retain(|(_, _, word)| word.starts_with("off") || word.starts_with("stun"));
-    let expected = [(100, 0, "off 1".into()), (391, 3, "stun by 3".into())];
+    let expected = [(100, 0, "off 1".into()), (391, 3, "stun by 4".into())];
     assert_eq!(story, expected);
 }
 
@@ -215,7 +215,7 @@ fn a_stun_with_the_key_of_the_protection_acts_after_it() {
     let mut b = begin_with((&data, &prefabs), 1, &[(30, 2)]);
     replay::advance_to(&mut b, 640);
     let expected = [
-        (330, 3, "ghost_s_2 by 3"),
+        (330, 3, "ghost_s_2 by 4"),
         (331, 3, "off 1"),
         (331, 3, "release"),
         (332, 3, "2>5"),
@@ -338,7 +338,7 @@ fn what_follows_a_skill_can_change_an_attribute_instead() {
     story.retain(|(_, _, word)| word.contains("to") || word.contains("by") || word.contains('5'));
     let expected = [
         (316, 7, "120 to 100".into()),
-        (330, 3, "stun by 3".into()),
+        (330, 3, "stun by 4".into()),
         (347, 7, "100 to 85".into()),
         (378, 7, "85 to 70".into()),
     ];
@@ -394,7 +394,7 @@ fn a_skill_can_set_the_remaining_time_of_its_buffs() {
     story.retain(|(_, _, word)| word != "release" && word != "block");
     let expected = [
         (30, 5, "skill"),
-        (30, 7, "ghost_s_2 by 3"),
+        (30, 7, "ghost_s_2 by 4"),
         (37, 7, "300 to 1"),
         (61, 3, "off 1"),
         (68, 7, "zero"),

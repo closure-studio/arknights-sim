@@ -96,7 +96,7 @@ impl BattleController {
         self.unit_mut(id).finish_reason = Some(reason);
         self.stop_state(id);
         self.on_finish(id, reason);
-        self.destroy_entity(id, reason);
+        self.mode.clone().destroy_entity(self, id, reason);
     }
 
     pub(crate) fn common_reach_exit(&mut self, id: InstanceId, _: bool) {
@@ -148,10 +148,12 @@ impl BattleController {
     }
 
     /// DestroyEntity 2D8DF58 and BObject.DestroyMe 273C110.
-    fn destroy_entity(&mut self, id: InstanceId, reason: Reason) {
-        let exit = reason == Reason::ReachExit;
+    pub(crate) fn destroy_entity(&mut self, id: InstanceId, reason: Reason) {
+        if !reason.is_death() && reason != Reason::ReachExit {
+            return self.recycle_unit(id);
+        }
         let delay = self.recycle_delay(id);
-        if !self.mode.recycles_later(reason.is_death(), exit) || delay <= EPS {
+        if delay <= EPS {
             return self.recycle_unit(id);
         }
         let allocation = ObjectPtr::new(self, id);

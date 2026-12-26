@@ -302,12 +302,10 @@ impl ActionNode for CheckBlocked {
         let Some(target) = battle.action_target(snapshot, self.target) else {
             return false;
         };
-        // isInCombat 2B7BBE8 and 2B5AB7C. An enemy holds no one.
-        let (blocker, held) = if battle.is_enemy(target) {
-            (battle.enemy(target).blocker, &[][..])
-        } else {
-            (None, &battle.unit(target).block.list[..])
-        };
+        // isInCombat 2B7BBE8 and 2B5AB7C.
+        let enemy = battle.is_enemy(target);
+        let blocker = enemy.then(|| battle.blocker(target)).flatten();
+        let held = battle.blocked_by(target);
         if blocker.is_none() && held.is_empty() {
             return false;
         }
@@ -336,12 +334,12 @@ impl ActionNode for CheckBlocked {
         if !self.counts {
             return true;
         }
-        // 32F0400-0554. Every operator can block (2B5C8C4).
+        // 32F0400-0554, of one that can block (slot 73).
         let count = held.len() as i32;
         let board = battle.board(board);
         let (least, most) = (board.int("min_cnt"), board.int("max_cnt"));
         let within = most.is_none_or(|most| most < 0 || count <= most);
-        !battle.is_enemy(target) && count >= least.unwrap_or(1) && within
+        battle.can_block(target) && count >= least.unwrap_or(1) && within
     }
 }
 

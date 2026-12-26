@@ -9,7 +9,7 @@ mod football;
 mod giant_boss;
 mod move_back;
 mod prop_like_enemy;
-mod ristar;
+pub(crate) mod ristar;
 #[cfg(test)]
 mod tests;
 mod trace_target;
@@ -114,6 +114,11 @@ pub(crate) const UNITS: &[(&str, UnitKind, UnitReader)] = &[
         "Torappu.Battle.TakeDamageMoveBackEnemy",
         UnitKind::Enemy,
         MoveBack::read,
+    ),
+    (
+        "Torappu.Battle.FixedDirectionEnemy",
+        UnitKind::Enemy,
+        |_| Ok(Arc::new(followers::Fixed)),
     ),
     ("Torappu.Battle.FollowerEnemy", UnitKind::Enemy, |_| {
         Ok(Arc::new(Follower))

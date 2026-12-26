@@ -218,6 +218,69 @@ fn twice() -> (BattleController, InstanceId) {
     let id = owner(&b);
     (b, id)
 }
+
+/// 2EB9B78 resolves the current operator by card UID, not the original object or a saved range ID.
+#[test]
+fn a_respawn_aura_uses_the_active_operators_current_tiles() {
+    use crate::engine::{RangeClass, RangeData};
+    use crate::parts::projectile::aura::{AuraHit, Respawn};
+    use crate::parts::projectile::hit::Around;
+    #[derive(Debug)]
+    struct Empty;
+    impl RangeClass for Empty {}
+    let range = RangeData {
+        class: Arc::new(Empty),
+        turns: false,
+        reads_board: false,
+        solid: None,
+    };
+    let aura = Respawn {
+        base: AuraHit {
+            options: enemies(),
+            check: None,
+            around: Around {
+                range: Some(range.clone()),
+                own: vec![],
+            },
+            on_reach: true,
+            harmless: true,
+            ticks: 10,
+        },
+        range: Some(range),
+        direction: "direction".into(),
+        track: true,
+        verify: false,
+        buffs: Arc::default(),
+    };
+    let data = Arc::new(made("respawn", piercing(900.), vec![Arc::new(aura)]));
+    let (mut b, first) = twice();
+    let a = install(&mut b, first, spec(shooter(basic(), data.clone())));
+    let id = fire_at(&mut b, &a, &data, Aim::Fixed([9., 2., 0.]));
+    let r = b.shot(id).ranges[0].1.clone();
+    let covered = |b: &BattleController| {
+        let [x, y, _] = b.shot(id).position;
+        let at = crate::stage::GridPosition::from_vector_position(x, y);
+        b.find_tiles_in_range(&r, at.center())
+    };
+    let original = covered(&b);
+    assert!(!original.is_empty());
+    assert_eq!(original, &*b.attack_range_tiles(first, false));
+    b.finish_me(first, Reason::Withdraw);
+    advance_until(&mut b, |b| b.operators().next().is_none());
+    assert!(covered(&b).is_empty());
+    advance_until(&mut b, |b| b.operators().next().is_some());
+    let next = owner(&b);
+    assert_ne!(ObjectPtr::new(&b, next), b.shot(id).source);
+    let extra = b.all_tiles().find(|g| !original.contains(g)).unwrap();
+    let s = b.mode_selector(next).unwrap();
+    let live = b.selector(&s).range.clone().unwrap();
+    b.replace_range_tiles(&live, next, vec![extra]);
+    let tiles = covered(&b);
+    assert!(tiles.contains(&extra));
+    assert!(!b.attack_range_tiles(next, true).contains(&extra));
+    assert_eq!(tiles, &*b.attack_range_tiles(next, false));
+}
+
 /// 2B5D570: the list of an operator is with the data that all its deployments share, 2B7A4F4: an enemy has its own.
 #[test]
 fn a_managed_projectile_belongs_to_the_next_deployment_too() {

@@ -173,7 +173,7 @@ fn the_point_of_a_hit_follows_the_face_and_the_side() {
     }
     let found = b.operators().find(|&(id, _)| b.instance_uid(id) == 580);
     let id = found.unwrap().0;
-    let baked = b.unit(id).body.unwrap().mounts[1].unwrap();
+    let baked = b.unit(id).body.as_ref().unwrap().mounts[1].unwrap();
     assert_eq!(
         baked.map(|[_, y, _]| y.to_bits()),
         [0x3fd8_2d86, 0x3fd8_2d88]
@@ -273,14 +273,13 @@ fn a_muzzle_turns_and_a_point_in_the_axis_stays() {
             continue;
         }
         let id = found(&b, 155);
-        let body = b.unit(id).body.unwrap();
+        let body = b.unit(id).body.as_ref().unwrap();
         let pose = b.unit(id).pose();
         turned += u32::from(pose.turn.is_some());
         let still = Pose { turn: None, ..pose };
         let points = [pose, still].map(|pose| {
-            body.graphic
-                .unwrap()
-                .point(body.mounts[1].unwrap()[0], pose)
+            let graphic = body.graphic.as_ref();
+            graphic.unwrap().point(body.mounts[1].unwrap()[0], pose)
         });
         assert_eq!(points[0], points[1]);
     }

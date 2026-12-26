@@ -2,17 +2,24 @@
 //! is born. The bars and the avatar beside it are for the eye.
 use super::enemy::EnemyClass;
 use crate::engine::event_pool::Told;
-use crate::engine::{BattleController, BattleEvent, Fp, InstanceId, Listener, Reason, UnitClass};
-use crate::entity::Sp;
+use crate::engine::{
+    BattleController, BattleEvent, Direct, Fp, InstanceId, Listener, Reason, UnitClass,
+};
 use crate::read::Rule::Enemies;
 use crate::read::{Fields, Result, Unused};
+use crate::stage::squad::Member;
 use std::sync::Arc;
 
 #[derive(Debug)]
 pub(super) struct GiantBoss {
     /// `_delayToAppear`.
     delay: f32,
+    /// `_tokenToSpawn`, if it puts that on each tile where it is born.
+    token: Option<Member>,
 }
+
+/// SharedConsts.Direction.LEFT.
+const LEFT: u8 = 3;
 
 /// What is left of its wait.
 #[derive(Clone)]
@@ -23,8 +30,6 @@ struct Wait {
     /// m_delayToWaitOtherFinish.
     others: i32,
     listener: Option<Listener>,
-    /// The SP that it has once it is born.
-    sp: Option<Sp>,
 }
 
 impl GiantBoss {
@@ -43,16 +48,85 @@ impl GiantBoss {
             "_giantBossInfoType",
         ];
         d.ignore(Unused::Battle, shown);
-        // _DoBorn 2BA3584: without the effect it looks at no tile, and puts nothing there.
-        if d.word("_locateTileEffectKey")?.is_some() {
-            let rule = Enemies("require none: what it puts on its tiles is a token of T11");
-            d.reject("_locateTileEffectKey", rule);
-        }
-        d.ignore(Unused::Native, &["_tokenToSpawn"]);
+        // _DoBorn 2BA3584: without the effect it looks at no tile.
+        let token = if d.word("_locateTileEffectKey")?.is_some() {
+            token(d)?
+        } else {
+            d.ignore(Unused::Native, &["_tokenToSpawn"]);
+            None
+        };
         Ok(Arc::new(Self {
             delay: d.real("_delayToAppear")?,
+            token,
         }))
     }
+}
+
+/// An AdvancedCharacterInst, unless it names nobody (get_isValid 4429B6C).
+fn token(d: &mut dyn Fields) -> Result<Option<Member>> {
+    let mut own = None;
+    d.below("_tokenToSpawn", &mut |d| {
+        let mut inst = None;
+        d.below("inst", &mut |d| {
+            let Some(character) = d.word("characterKey")? else {
+                let others = &["level", "phase", "favorBattlePhase", "potentialRank"];
+                d.ignore(Unused::Native, others);
+                return Ok(());
+            };
+            if d.whole("favorBattlePhase")? != 0 {
+                d.reject("favorBattlePhase", Enemies("require a token without trust"));
+            }
+            let mut number = |name| {
+                let rule = Enemies("require a nonnegative number");
+                u32::try_from(d.whole(name)?).map_err(|_| d.reject(name, rule))
+            };
+            let (phase, potential) = (number("phase")?, number("potentialRank")?);
+            inst = Some(Member {
+                card: 0,
+                character,
+                phase: phase as usize,
+                level: d.whole("level")?,
+                favor: 0,
+                potential,
+                skill: -1,
+                skill_level: 0,
+                module: None,
+            });
+            Ok(())
+        })?;
+        d.ignore(Unused::Battle, &["skinId", "showSpIllust"]);
+        let Some(mut inst) = inst else {
+            let others = &[
+                "skillIndex",
+                "mainSkillLvl",
+                "tmplId",
+                "overrideSkillBlackboard",
+                "overrideTalents",
+                "uniEquipIds",
+                "masterInfos",
+            ];
+            d.ignore(Unused::Native, others);
+            return Ok(());
+        };
+        inst.skill = d.whole("skillIndex")?;
+        let level = d.whole("mainSkillLvl")?;
+        inst.skill_level = if inst.skill < 0 { 0 } else { level };
+        let plain = Enemies("require a token as its table has it");
+        if d.word("tmplId")?.is_some() {
+            d.reject("tmplId", plain);
+        }
+        if !d.words("uniEquipIds")?.is_empty() {
+            d.reject("uniEquipIds", plain);
+        }
+        // Its class has no serialized field, so that no prefab can have anything there.
+        d.ignore(Unused::Native, &["overrideSkillBlackboard"]);
+        for list in ["overrideTalents", "masterInfos"] {
+            d.each(list, &mut |d| Err(d.reject("", plain)))?;
+        }
+        own = Some(inst);
+        Ok(())
+    })?;
+    Ok(own)
 }
 
 fn wait(battle: &BattleController, id: InstanceId) -> &Wait {
@@ -62,19 +136,51 @@ fn wait_mut(battle: &mut BattleController, id: InstanceId) -> &mut Wait {
     battle.unit_mut(id).own.get_mut()
 }
 
-/// _DoDelayAppear 2BA3C18.
-fn appear(battle: &mut BattleController, id: InstanceId) {
-    battle.unregister_unit(id);
-    EnemyClass.bear_unit(battle, id);
-    if let Some(mut sp) = wait_mut(battle, id).sp.take() {
-        sp.retime(battle.unit(id).sp_period());
-        battle.unit_mut(id).sp = sp;
+impl GiantBoss {
+    /// _DoBorn 2BA34B4. The effect at each tile is for the eye.
+    fn bear(&self, battle: &mut BattleController, id: InstanceId) {
+        EnemyClass.bear_unit(battle, id);
+        let Some(token) = &self.token else {
+            return;
+        };
+        let squad = &battle.running_game().run.squad;
+        let data = squad.iter().position(|own| own.member == *token);
+        let data = data.expect("a run loads the token of each enemy");
+        for tile in battle.located_tiles(id) {
+            // Whatever has its key can stay.
+            let there = battle
+                .bottom(tile)
+                .map(|own| &battle.character_data(own).member);
+            if there.is_some_and(|own| own.character == token.character) {
+                continue;
+            }
+            battle.clear_characters(tile);
+            let side = battle.unit(id).side;
+            let options = Direct {
+                allegiance: Some(side),
+                ..Default::default()
+            };
+            let player = battle.unit(id).player_side;
+            battle.create_runtime_instance(data, tile, LEFT, player, options);
+        }
+    }
+
+    /// _DoDelayAppear 2BA3C18.
+    fn appear(&self, battle: &mut BattleController, id: InstanceId) {
+        battle.unregister_unit(id);
+        self.bear(battle, id);
+        if let Some(data) = battle.enemy(id).spec.sp {
+            battle.unit_mut(id).start_sp(&data);
+        }
     }
 }
 
 impl UnitClass for GiantBoss {
     fn base(&self) -> Option<&dyn UnitClass> {
         Some(&EnemyClass)
+    }
+    fn token(&self) -> Option<&Member> {
+        self.token.as_ref()
     }
     fn is_giant_boss(&self, _: &BattleController, _: InstanceId) -> bool {
         true
@@ -97,7 +203,6 @@ impl UnitClass for GiantBoss {
             left: zero,
             others: 0,
             listener: None,
-            sp: None,
         };
         battle.unit_mut(id).own.add(none);
         EnemyClass.init_unit(battle, id, dummy);
@@ -118,10 +223,9 @@ impl UnitClass for GiantBoss {
     fn bear_unit(&self, battle: &mut BattleController, id: InstanceId) {
         if wait(battle, id).delay > Fp::from(0) {
             battle.register_unit(id);
-            let sp = battle.unit_mut(id).drop_sp();
-            wait_mut(battle, id).sp = Some(sp);
+            battle.unit_mut(id).drop_sp();
         } else {
-            EnemyClass.bear_unit(battle, id);
+            self.bear(battle, id);
         }
         // _OnOtherUnitDestroyed 2BA396C.
         let listener: Listener =
@@ -156,7 +260,7 @@ impl UnitClass for GiantBoss {
         }
         own.left = own.left - dt;
         if own.left <= zero {
-            appear(battle, id);
+            self.appear(battle, id);
         }
     }
 }

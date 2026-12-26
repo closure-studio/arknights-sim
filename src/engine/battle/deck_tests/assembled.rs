@@ -532,6 +532,41 @@ fn unity_random_is_refused_before_any_draw() {
     assert!(rule.contains("UnityEngine.Random"));
 }
 
+// DealWithFaceDirection 3046970 runs the animated step even with no tile, then applies force to the first tile.
+#[test]
+fn a_tile_faces_after_the_base_step_and_can_force_a_fixed_owner() {
+    use crate::engine::ability::Face;
+    use crate::parts::ability::tile::Tiles;
+    let mut b = start(two());
+    let id = deploy(&mut b, 1, ROAD);
+    b.unit_mut(id).fixed = true;
+    for force in [false, true] {
+        let mut base = animated();
+        base.force_face = force;
+        base.face = Face::Target;
+        let a = install(
+            &mut b,
+            id,
+            spec(Tiles {
+                base,
+                face: Some(force),
+                include: false,
+                root: false,
+            }),
+        );
+        b.unit_mut(id).face_to = (0., -1.);
+        b.ability_mut(&a).cast.point = (4., 3.);
+        b.face(&a);
+        assert_eq!(
+            b.unit(id).face_to,
+            if force { (-1., 0.) } else { (0., -1.) }
+        );
+        b.ability_mut(&a).cast.tiles = vec![WALL, ROAD];
+        b.face(&a);
+        assert_eq!(b.unit(id).face_to, if force { (0., 1.) } else { (0., -1.) });
+    }
+}
+
 #[test]
 fn tile_cast_stops_at_finish_and_cleans_the_list() {
     use crate::entity::{AbilityRef, Effects};
@@ -667,6 +702,89 @@ fn deck_aura_locks_and_revisits_active_sources_only() {
     assert_eq!(b.card_board(c).int("active"), Some(1));
     b.deck_aura(LOCAL, first, false);
     assert_eq!(b.card_board(c).int("active"), None);
+}
+
+#[test]
+fn a_preset_host_dying_does_not_recycle_its_queued_token() {
+    let mut r = linked(Policy::Queued);
+    r.squad[0].preset = true;
+    r.squad[0].placed = Some(crate::stage::squad::Placed {
+        alias: "guard".into(),
+        tile: ROAD,
+        direction: 1,
+        hidden: true,
+    });
+    let mut b = start(r);
+    assert!(b.predefined(Some("guard"), true));
+    let host = b.bottom(ROAD).unwrap();
+    let t = b.token_card(host).unwrap();
+    let token = deploy(&mut b, 2, WALL);
+    assert!(b.available_card(t));
+    assert_eq!((b.card(t).deployed, b.card(t).remaining), (1, None));
+    b.finish_me(host, Reason::HpZero);
+    // OnHostRecycled 279DBB0 only lowers the host flag, not the deployed count.
+    assert!(b.alive(token));
+    assert!(!b.available_card(t));
+    assert_eq!(
+        b.spawn_card(
+            t,
+            ROAD,
+            1,
+            Spawn {
+                free: true,
+                force: true,
+                ..Default::default()
+            }
+        ),
+        SpawnResult::Rejected
+    );
+    assert_eq!((b.card(t).deployed, b.card(t).remaining), (1, None));
+    assert_eq!(b.card(t).state, CardState::Ready);
+}
+
+#[test]
+fn a_cost_timer_retains_its_fraction_and_the_rate_of_a_gone_source() {
+    let mut r = two();
+    r.period = Fp::from(1);
+    let mut b = start(r);
+    let source = deploy(&mut b, 1, ROAD);
+    let other = deploy(&mut b, 2, WALL);
+    b.set_side_cost(LOCAL, 0);
+    b.update_cost(LOCAL, Fp::from_float(0.6));
+    // 2733810, 27339D4: 0.4 of 1.0 becomes 0.2 of 0.5, not a ready timer.
+    for direct in [true, false] {
+        let mut copy = b.clone();
+        if direct {
+            copy.multiply_cost_period(source, 0.5);
+        } else {
+            copy.modify_cost_timer(source, Some((1, 0.5, false)));
+        }
+        assert_eq!(
+            copy.game().unwrap().player(LOCAL).timer.period(),
+            Fp::from_float(0.5)
+        );
+        copy.update_cost(LOCAL, Fp::from_float(0.199));
+        assert_eq!(copy.game().unwrap().cost(), 0);
+        copy.update_cost(LOCAL, Fp::from_float(0.001));
+        assert_eq!(copy.game().unwrap().cost(), 1);
+    }
+    let old = crate::engine::ObjectPtr::new(&b, source);
+    b.modify_cost_timer(source, Some((1, 0.5, true)));
+    b.modify_cost_timer(other, Some((2, 4., false)));
+    b.finish_me(source, Reason::Withdraw);
+    advance_until(&mut b, |b| old.lock(b).is_none());
+    b.modify_cost_timer(other, None);
+    assert_eq!(
+        b.game().unwrap().player(LOCAL).timer.period(),
+        Fp::from_float(0.5)
+    );
+    assert!(b.game().unwrap().players.no_increase);
+    b.multiply_cost_period(other, 3.);
+    b.modify_cost_timer(other, None);
+    assert_eq!(
+        b.game().unwrap().player(LOCAL).timer.period(),
+        Fp::from_float(1.5)
+    );
 }
 
 #[test]

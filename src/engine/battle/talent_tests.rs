@@ -247,7 +247,7 @@ fn heal_in_flight() -> (BattleController, InstanceId, InstanceId) {
     let (data, prefabs) = &*DATA;
     let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
     run.initial = run.cap;
-    run.stage.waves[0][0].pre_delay = 1000.;
+    run.stage.waves[0].fragments[0].pre_delay = 1000.;
     let mut b = start(run);
     advance_until(&mut b, |b| b.operators().count() == 2);
     let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();
@@ -1013,7 +1013,7 @@ fn a_scale_on_the_blocked_counts_for_the_enemies_of_any_blocker() {
     let mut b = start(Run::load(data, "main_01-01", prefabs, &input).unwrap());
     let held = |b: &BattleController| {
         let mut enemies = b.enemies();
-        enemies.find_map(|(id, e)| e.blocker.is_some().then_some(id))
+        enemies.find_map(|(id, _)| b.blocker(id).is_some().then_some(id))
     };
     advance_until(&mut b, |b| {
         b.operators().count() == 2 && b.enemies().count() > 0
@@ -1024,11 +1024,11 @@ fn a_scale_on_the_blocked_counts_for_the_enemies_of_any_blocker() {
     b.put(ids[1], Some(ids[1]), passive);
     let physical = DamageType::Physical;
     let free = b.enemies().next().unwrap().0;
-    assert_eq!(b.enemy(free).blocker, None);
+    assert_eq!(b.blocker(free), None);
     assert!(counts_as(&mut b, (ids[1], free), physical, 100));
     advance_until(&mut b, |b| held(b).is_some());
     let enemy = held(&b).unwrap();
-    assert_eq!(b.enemy(enemy).blocker, Some(ids[0]));
+    assert_eq!(b.blocker(enemy), Some(ids[0]));
     assert!(counts_as(&mut b, (ids[1], enemy), physical, 200));
     assert!(counts_as(&mut b, (ids[1], ids[0]), physical, 200));
     assert!(counts_as(&mut b, (ids[1], ids[1]), physical, 100));

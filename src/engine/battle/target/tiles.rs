@@ -20,10 +20,12 @@ impl OnTiles {
             enemies.push(id);
         }
     }
-    pub(in crate::engine::battle) fn remove(&mut self, tile: GridPosition, id: InstanceId) {
-        if let Some(enemies) = self.0.get_mut(&(tile.row, tile.col)) {
-            enemies.retain(|&other| other != id);
-        }
+    pub(in crate::engine::battle) fn remove(&mut self, tile: GridPosition, id: InstanceId) -> bool {
+        let enemies = self.0.get_mut(&(tile.row, tile.col));
+        enemies.is_some_and(|enemies| {
+            let found = enemies.iter().position(|&other| other == id);
+            found.map(|at| enemies.remove(at)).is_some()
+        })
     }
 }
 
@@ -71,7 +73,7 @@ impl HitRangeProvider for RangeIdHitRange {
         let Some(range) = game.run.ranges.get(&*self.0) else {
             return true;
         };
-        let own = battle.root_tile(id);
+        let own = battle.grid(id);
         let (col, row) = ((from.col - own.col) as f32, (from.row - own.row) as f32);
         let (col, row) = turned_up((col, row), battle.unit(id).direction);
         let tile = GridPosition {

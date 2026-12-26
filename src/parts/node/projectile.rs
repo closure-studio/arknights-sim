@@ -210,7 +210,7 @@ impl Emit {
         }
         if let Some(root) = self.to_tile {
             if let Some(id) = target.filter(|_| root) {
-                return Some(Aim::Tile(b.root_tile(id)));
+                return Some(b.root_tile(id).map_or(Aim::None, Aim::Tile));
             }
             let Some((name, other)) = &self.tile_selector else {
                 return Some(snapshot.tile.map_or(Aim::None, Aim::Tile));
@@ -248,7 +248,7 @@ impl Emit {
         snapshot: &Snapshot,
     ) -> Aim {
         if self.from_tile {
-            return Aim::Tile(b.root_tile(source));
+            return b.root_tile(source).map_or(Aim::None, Aim::Tile);
         }
         if let Some(target) = target.filter(|_| self.from_target) {
             return b.aim_at(target, self.mount);

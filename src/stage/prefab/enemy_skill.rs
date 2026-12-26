@@ -4,8 +4,8 @@ use super::modes::EnemySkillPart;
 use super::search::TriggerPrefab;
 use super::*;
 use crate::entity::{EnemySkillBehaviour, EnemySkillClass};
-use crate::parts::enemy::skill::{ENEMY_SKILL_BEHAVIOURS, ENEMY_SKILLS};
 use crate::parts::find;
+use crate::parts::{ENEMY_SKILL_BEHAVIOURS, ENEMY_SKILLS};
 use crate::read::Rule::Skills;
 
 /// See the fields of [`crate::entity::EnemySkillSpec`].

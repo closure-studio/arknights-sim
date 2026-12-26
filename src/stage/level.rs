@@ -2,11 +2,12 @@ use super::enemy::EnemyEntries;
 use super::map::{MotionMode, Tile, TileMap};
 use super::parameters::MemberTables;
 use super::route::{CheckpointData, RouteData, Routes};
+use super::schedule::{Branches, Wave, branches, waves};
 use super::{GridPosition, LoadError, PrefabData};
-use crate::engine::Fp;
+use crate::engine::{Blackboard, Fp, PlayerSide};
 use crate::entity::{ELEMENT_NAMES, Element, ElementBreak};
 use crate::parts::buff::{BuffTable, in_range};
-use crate::read::Rule::{self, Abilities, Data, Enemies, Levels, Scope, Waves};
+use crate::read::Rule::{self, Abilities, Data, Enemies, Levels, Scope};
 use crate::read::{
     Dict, Failure, Field, Fields, Log, Object, Reported, Result, Table, Unused, every,
 };
@@ -99,6 +100,8 @@ impl Object<'_> {
 pub struct GameData {
     pub(super) root: PathBuf,
     stages: Dict,
+    handbooks: super::schedule::Handbooks,
+    quiet_finish: BTreeSet<String>,
     four_star: BTreeSet<String>,
     custom: BTreeSet<String>,
     conditions: BTreeSet<String>,
@@ -126,6 +129,7 @@ fn keys(field: Field<'_>) -> Result<BTreeSet<String>> {
 /// What the stage table says beside its rows.
 struct StageTable {
     stages: Dict,
+    quiet_finish: BTreeSet<String>,
     four_star: BTreeSet<String>,
     custom: BTreeSet<String>,
     conditions: BTreeSet<String>,
@@ -139,6 +143,17 @@ fn stage_table(log: &Log, root: &Path) -> Result<StageTable> {
     let four_star = table.get("spNormalStageIdFor4StarList");
     let four_star =
         four_star.and_then(|f| every(f.items()?.map(|f| f.string().map(str::to_owned))));
+    let mut quiet_finish = BTreeSet::new();
+    if let Some(entries) = table.optional("specialBattleFinishStageData") {
+        for (id, field) in entries.members()? {
+            let mut item = field.object()?;
+            if item.bool("skipAccomplishPerform")? {
+                quiet_finish.insert(id.to_owned());
+            }
+            item.ignore(Unused::Native, &["stageId"]);
+            item.close();
+        }
+    }
     let custom = table.get("actCustomStageDatas").and_then(keys);
     let conditions = table.get("stageStartConds").and_then(keys);
     table.verify(
@@ -162,7 +177,6 @@ fn stage_table(log: &Log, root: &Path) -> Result<StageTable> {
             "stageFogInfo",
             "diffGroupTable",
             "storyStageShowGroup",
-            "specialBattleFinishStageData",
             "recordRewardData",
             "apProtectZoneInfo",
             "antiSpoilerDict",
@@ -185,6 +199,7 @@ fn stage_table(log: &Log, root: &Path) -> Result<StageTable> {
         unreachable!()
     };
     Ok(StageTable {
+        quiet_finish,
         stages,
         four_star: four_star?.into_iter().collect(),
         custom: custom?,
@@ -367,6 +382,7 @@ impl GameData {
             })
         })?;
         let table = stage_table(log, root);
+        let handbooks = super::schedule::handbooks(log, root);
         let enemy_file = root.join(ENEMIES);
         let enemies = enemy_table(log, &enemy_file);
         let file = root.join(STORIES);
@@ -385,6 +401,8 @@ impl GameData {
         Ok(Self {
             root: root.into(),
             stages: table.stages,
+            handbooks: handbooks?,
+            quiet_finish: table.quiet_finish,
             four_star: table.four_star,
             custom: table.custom,
             conditions: table.conditions,
@@ -550,10 +568,15 @@ impl GameData {
 #[derive(Clone)]
 pub struct Stage {
     stage_id: String,
+    pub(crate) campaign: bool,
+    pub(crate) quiet_finish: bool,
+    pub(crate) bgm: Option<Arc<str>>,
     pub(crate) max_life_point: i32,
     pub(crate) random_seed: i32,
     pub(crate) map: TileMap,
-    pub(crate) waves: Vec<Vec<Fragment>>,
+    pub(crate) handbooks: super::schedule::Handbooks,
+    pub(crate) waves: Vec<Wave>,
+    pub(crate) branches: Branches,
     pub(crate) routes: Routes,
     pub(crate) enemies: EnemyEntries,
     /// BattleOptions.MOVE_MULTIPLIER and STEERING_ENABLED (2685334).
@@ -568,31 +591,6 @@ pub struct Stage {
     pub(crate) palsy: (i32, i32),
     /// What the break of each element brings, if it brings anything.
     pub(crate) breaks: BTreeMap<Element, ElementBreak>,
-}
-
-#[derive(Clone)]
-pub(crate) struct Fragment {
-    pub(crate) pre_delay: f32,
-    pub(crate) actions: Vec<Action>,
-}
-
-#[derive(Clone)]
-pub(crate) struct Action {
-    pub(crate) pre_delay: f32,
-    pub(crate) kind: ActionKind,
-}
-
-#[derive(Clone)]
-pub(crate) enum ActionKind {
-    Spawn {
-        key: String,
-        route_index: usize,
-        count: i32,
-        interval: f32,
-        auto_preview_route: bool,
-    },
-    Story,
-    DisplayEnemyInfo,
 }
 
 impl Stage {
@@ -622,6 +620,9 @@ impl Stage {
         value: &Value,
     ) -> Result<Self> {
         let mut level = Field::root(log, file, value).object()?;
+        let bgm = level
+            .get("bgmEvent")
+            .and_then(|f| f.nullable_string().map(|s| s.map(Arc::from)));
         let options = level.get("options").and_then(options);
         let random_seed = level.get("randomSeed").and_then(|seed| {
             let value = seed.int()?;
@@ -634,19 +635,32 @@ impl Stage {
             .and_then(|f| tile_map(f, prefabs, &data.tile_kinds));
         let waves = level.get("waves").and_then(|f| waves(f, data, stage_id));
         let routes = level.get("routes").and_then(|f| f.items());
+        let branches = branches(level.optional("branches"), data, stage_id);
+        let extra = level
+            .optional("extraRoutes")
+            .filter(|v| !v.value.is_null())
+            .map_or(Ok(Vec::new()), |f| {
+                every(f.items()?.map(|r| read_route(r, map.as_ref().ok(), true)))
+            });
         let refs = level.get("enemyDbRefs");
         let own = level.optional("enemies");
         level.close();
 
         let mut spawns = BTreeSet::<&str>::new();
         let mut used = BTreeSet::new();
-        for action in waves.iter().flatten().flatten().flat_map(|f| &f.actions) {
-            if let ActionKind::Spawn {
-                key, route_index, ..
-            } = &action.kind
-            {
-                used.insert(*route_index);
-                spawns.insert(key);
+        for action in waves
+            .iter()
+            .flatten()
+            .flat_map(|w| &w.fragments)
+            .flat_map(|f| &f.actions)
+        {
+            if matches!(action.action_type, 0 | 1) {
+                used.insert(action.route_index as usize);
+            }
+            if action.action_type == 0 {
+                if let Some(key) = action.key.as_deref().filter(|k| !k.is_empty()) {
+                    spawns.insert(key);
+                }
             }
         }
         let routes: Result<Vec<_>> = routes.map(|routes| {
@@ -660,9 +674,33 @@ impl Stage {
             let rule = "SPAWN requires an existing WALK or FLY route";
             log.refuse(file, path, Data(rule));
         }
-        let known = |key: &str| spawns.contains(key);
+        for a in branches
+            .iter()
+            .flat_map(|v| v.values())
+            .flatten()
+            .flat_map(|p| &p.actions)
+        {
+            if matches!(a.action_type, 0 | 1)
+                && extra.as_ref().is_ok_and(|routes| {
+                    routes
+                        .get(a.route_index as usize)
+                        .is_none_or(Option::is_none)
+                })
+            {
+                log.refuse(
+                    file,
+                    "branches[].phases[].actions[].routeIndex",
+                    Data("require an existing extra route"),
+                );
+            }
+            if a.action_type == 0 {
+                if let Some(key) = a.key.as_deref().filter(|k| !k.is_empty()) {
+                    spawns.insert(key);
+                }
+            }
+        }
         let enemies = refs.and_then(|refs| {
-            let enemies = data.enemy_entries(prefabs, &refs, own, known)?;
+            let enemies = data.enemy_entries(prefabs, &refs, own)?;
             for key in &spawns {
                 if enemies.position(key).is_none() {
                     let path = "waves[].fragments[].actions[].key";
@@ -684,8 +722,15 @@ impl Stage {
             let route = route?.map(|data| own.generate(&map, data));
             own.level.push(route);
         }
+        for route in extra? {
+            let route = route.map(|data| own.generate(&map, data));
+            own.extra.push(route);
+        }
         Ok(Self {
             stage_id: stage_id.into(),
+            campaign: data.stages[stage_id]["stageType"] == "CAMPAIGN",
+            quiet_finish: data.quiet_finish.contains(stage_id),
+            bgm: bgm?,
             max_life_point: options.life,
             move_multiplier: options.multiplier,
             steering: options.steering,
@@ -694,7 +739,9 @@ impl Stage {
             enemies: enemies?,
             routes: own,
             map,
+            handbooks: data.handbooks.clone(),
             waves: waves?,
+            branches: branches?,
             slowing: data.slowing.clone(),
             palsy: (palsy?, data.limited_palsy),
             breaks: data.breaks.clone(),
@@ -773,18 +820,12 @@ fn level_rules(level: &mut Object<'_>) {
         rune.verify("difficultyMask", Field::int, |bits| bits & 1 == 0, rule);
     }
     level.allow(
-        &[
-            "globalBuffs",
-            "extraRoutes",
-            "enemies",
-            "excludeCharIdList",
-            "tilesDisallowToLocate",
-        ],
+        &["globalBuffs", "excludeCharIdList", "tilesDisallowToLocate"],
         Neutral::EmptyArray,
         Levels,
     );
     level.allow(
-        &["optionalRunes", "branches", "runtimeData"],
+        &["optionalRunes", "runtimeData"],
         Neutral::EmptyObject,
         Levels,
     );
@@ -818,7 +859,7 @@ fn level_rules(level: &mut Object<'_>) {
         lists.close();
     }
     // The stage row identifies the level.
-    level.ignore(Unused::Battle, &["levelId", "bgmEvent", "environmentSe"]);
+    level.ignore(Unused::Battle, &["levelId", "environmentSe"]);
 }
 
 fn read_tile(t: Field<'_>, prefabs: &PrefabData, kinds: &BTreeMap<String, i32>) -> Result<Tile> {
@@ -831,7 +872,17 @@ fn read_tile(t: Field<'_>, prefabs: &PrefabData, kinds: &BTreeMap<String, i32>) 
         });
         class.map_err(|broken| tile.broken(&format!("tileKey {name}"), broken))
     });
-    tile.neutral(&["blackboard", "effects"], Neutral::Null, Levels);
+    tile.neutral(&["effects"], Neutral::Null, Levels);
+    let board = tile.optional("blackboard").filter(|f| !f.value.is_null());
+    let blockable = board.map_or(Ok(None), |field| {
+        let board = Blackboard::read(&field)?;
+        // Each other one needs whoever reads it.
+        for (key, _) in board.entries() {
+            let rule = Levels("no reader of this parameter of a tile");
+            field.check(key == "tile_blockable", rule);
+        }
+        Ok(board.truth("tile_blockable"))
+    });
     let players = tile.optional("playerSideMask").map_or(Ok(0), |field| {
         let mask = field.int()?;
         field.require(
@@ -867,8 +918,11 @@ fn read_tile(t: Field<'_>, prefabs: &PrefabData, kinds: &BTreeMap<String, i32>) 
         cost: class.move_cost(false),
         class,
         passable: passable?,
+        goes: [15; 2],
+        layer: PlayerSide::Default,
         overlap_height: None,
         highland: highland?,
+        blockable: blockable?,
         wall: highland?,
         conditions: conditions?,
         players: players?,
@@ -921,187 +975,49 @@ fn tile_map(
         }
     }
     o.allow(
-        &["blockEdges", "tags", "effects", "layerRects"],
+        &["tags", "effects", "layerRects"],
         Neutral::EmptyArray,
         Levels,
     );
+    let edges = o.optional("blockEdges").filter(|f| !f.value.is_null());
+    let edges = edges.map_or(Ok(Vec::new()), |edges| {
+        every(edges.items()?.map(block_edge))
+    });
     o.close();
-    let ((width, rows), tiles) = (grid?, tiles?);
+    let ((width, rows), tiles, edges) = (grid?, tiles?, edges?);
     let height = rows.len();
     let cells = every(rows.into_iter().flatten().map(|cell| {
         let tile = tiles.get(cell.int()? as usize);
         tile.ok_or_else(|| cell.reject(Data("require an index into tiles")))?
             .clone()
     }));
-    Ok(TileMap::new(width, height, cells?))
+    let mut map = TileMap::new(width, height, cells?);
+    for (at, to, modes) in edges {
+        map.close_edge(at, to, modes);
+    }
+    Ok(map)
 }
 
-/// Those that can be read, with those of their fragments and actions that can.
-fn waves(f: Field<'_>, data: &GameData, stage_id: &str) -> Result<Vec<Vec<Fragment>>> {
-    let rows = f.nonempty()?;
-    let count = rows.len();
-    let wave = |(i, wave): (usize, Field<'_>)| {
-        let mut wave = wave.object()?;
-        wave.neutral(&["preDelay", "postDelay"], Neutral::Zero, Waves);
-        wave.verify(
-            "maxTimeWaitingForNextWave",
-            Field::float,
-            |time| i + 1 == count || time < -1e-5,
-            Waves("non-final waves require an untimed release (< -1e-5)"),
-        );
-        wave.allow(&["advancedWaveTag"], Neutral::Null, Waves);
-        wave.ignore(Unused::Battle, &["name"]); // Editor label.
-        let rows = wave.get("fragments").and_then(|f| f.nonempty());
-        wave.close();
-        let fragments = rows?.map(|row| fragment(row, data, stage_id));
-        Ok(fragments
-            .collect::<Vec<_>>()
-            .into_iter()
-            .flatten()
-            .collect())
+/// MapData.Edge: where, in which direction and for whom (blockMask).
+fn block_edge(f: Field<'_>) -> Result<(GridPosition, usize, u8)> {
+    let mut edge = f.object()?;
+    let at = edge.get("pos").and_then(grid);
+    let mut within = |name, most: i32, rule| {
+        edge.get(name).and_then(|f| {
+            let value = f.int()?;
+            f.require((0..=most).contains(&value), Data(rule))?;
+            Ok(value)
+        })
     };
-    let waves: Vec<Result<_>> = rows.enumerate().map(wave).collect();
-    Ok(waves.into_iter().flatten().collect())
-}
-
-fn fragment(row: Field<'_>, data: &GameData, stage_id: &str) -> Result<Fragment> {
-    let mut row = row.object()?;
-    let pre_delay = row.get("preDelay").and_then(|delay| {
-        let time = delay.float()?;
-        delay.check(time >= 0., Waves("require non-negative fragment delay"));
-        Ok(time)
-    });
-    row.ignore(Unused::Battle, &["name"]); // Editor label.
-    let actions = row.get("actions").and_then(|f| f.nonempty());
-    row.close();
-    let actions = actions?.map(|field| action(field, data, stage_id, pre_delay));
-    let actions: Vec<_> = actions.collect();
-    Ok(Fragment {
-        // Nothing runs what follows a delay that cannot be read.
-        pre_delay: pre_delay.unwrap_or(0.),
-        actions: actions.into_iter().flatten().collect(),
-    })
-}
-
-fn spawn(
-    o: &mut Object<'_>,
-    delay: Result<(Field<'_>, f32)>,
-    fragment_delay: Result<f32>,
-) -> Result<ActionKind> {
-    o.allow(&["autoDisplayEnemyInfo"], Neutral::False, Waves);
-    let route_index = o.get("routeIndex").and_then(|route| {
-        let index = usize::try_from(route.int()?);
-        index.map_err(|_| route.reject(Data("require non-negative route index")))
-    });
-    let key = o.string("key");
-    let count = o.get("count").and_then(|count| {
-        let n = count.int()?;
-        count.check(n >= 1, Waves("require at least one spawn"));
-        Ok(n)
-    });
-    let interval = o.get("interval").and_then(|interval| {
-        let time = interval.float()?;
-        interval.check(time >= 0., Waves("require non-negative spawn interval"));
-        Ok(time)
-    });
-    let auto_preview_route = o.bool("autoPreviewRoute");
-    if let (Ok(true), Ok((delay, time)), Ok(before)) = (auto_preview_route, delay, fragment_delay) {
-        let rule = "preview requires at least three seconds of combined delay";
-        delay.check((time + before) - 3. >= 0., Waves(rule));
-    }
-    Ok(ActionKind::Spawn {
-        key: key?.into(),
-        route_index: route_index?,
-        count: count?,
-        interval: interval?,
-        auto_preview_route: auto_preview_route?,
-    })
-}
-
-fn action(
-    f: Field<'_>,
-    data: &GameData,
-    stage_id: &str,
-    fragment_delay: Result<f32>,
-) -> Result<Action> {
-    let mut o = f.object()?;
-    let delay = o.get("preDelay").and_then(|delay| {
-        let time = delay.float()?;
-        delay.require(time >= 0., Waves("require non-negative action delay"))?;
-        Ok((delay, time))
-    });
-    let pre_delay = delay.as_ref().map(|(_, time)| *time).map_err(|&e| e);
-    let ty = o.get("actionType").and_then(|ty| Ok((ty.int()?, ty)));
-    let kind = ty.and_then(|(number, ty)| match number {
-        0 => spawn(&mut o, delay, fragment_delay),
-        2 => {
-            let key = o.get("key");
-            key.and_then(|key| data.story(key, stage_id))?;
-            Ok(ActionKind::Story)
-        }
-        5 => {
-            o.ignore(Unused::Battle, &["key"]);
-            Ok(ActionKind::DisplayEnemyInfo)
-        }
-        _ => {
-            o.leave(&["key"]);
-            let rule = "require SPAWN (0), STORY (2) or DISPLAY_ENEMY_INFO (5)";
-            Err(ty.reject(Waves(rule)))
-        }
-    });
-    if !matches!(kind, Ok(ActionKind::Spawn { .. })) {
-        // These fields only affect generated SPAWN items.
-        o.ignore(
-            Unused::Native,
-            &[
-                "count",
-                "interval",
-                "routeIndex",
-                "autoPreviewRoute",
-                "autoDisplayEnemyInfo",
-            ],
-        );
-    }
-    o.allow(
-        &[
-            "hiddenGroup",
-            "randomSpawnGroupKey",
-            "randomSpawnGroupPackKey",
-            "extraMeta",
-            "actionId",
-        ],
-        Neutral::Null,
-        Waves,
-    );
-    o.allow(
-        &["randomType", "refreshType", "weight"],
-        Neutral::Zero,
-        Waves,
-    );
-    o.allow(&["managedByScheduler"], Neutral::True, Waves);
-    o.allow(
-        &[
-            "dontBlockWave",
-            "forceBlockWaveInBranch",
-            "notCountInTotal",
-            "isUnharmfulAndAlwaysCountAsKilled",
-            "useExtraRoute",
-            "blockFragment",
-        ],
-        Neutral::False,
-        Waves,
-    );
-    o.ignore(Unused::Native, &["isValid"]); // Recomputed on the client.
-    o.close();
-    Ok(Action {
-        pre_delay: pre_delay?,
-        kind: kind?,
-    })
+    let to = within("direction", 3, "require one of four directions");
+    let modes = within("blockMask", 3, "require motion mask 0 through 3");
+    edge.close();
+    Ok((at?, to? as usize, modes? as u8))
 }
 
 impl GameData {
     /// The conditions with which a story plays once at its action and changes nothing.
-    fn story(&self, key: Field<'_>, stage_id: &str) -> Result<()> {
+    pub(super) fn story(&self, key: Field<'_>, stage_id: &str) -> Result<()> {
         let name = key.string()?;
         let value = self.stories.get(name).ok_or_else(|| {
             let rule = "require an existing story row; missing rows play unconditionally";
@@ -1251,7 +1167,10 @@ fn checkpoint(item: Field<'_>, map: Option<&TileMap>, used: bool) -> Result<Chec
     let mut cp = item.object()?;
     let kind = cp.get("type").and_then(|ty| {
         let kind = ty.int()?;
-        let rule = "require a checkpoint that reads no wave and no mode";
+        let rule = "require a registered checkpoint";
+        if used && kind == 9 {
+            ty.check(false, Levels("require BossRush wave tracking (T14)"));
+        }
         let known = !used || crate::parts::checkpoint::class(kind).is_some();
         ty.require(known, Enemies(rule))?;
         Ok(kind)
@@ -1272,6 +1191,31 @@ fn checkpoint(item: Field<'_>, map: Option<&TileMap>, used: bool) -> Result<Chec
         random_offset: random_offset?,
         reach_distance: reach_distance?,
     })
+}
+
+/// The same reader as routes. A boss checkpoint is registered even before its mode can load.
+#[test]
+fn shipped_scheduler_checkpoints_select_their_classes() {
+    for (folder, name, r, i, kind) in [
+        ("act53side", "act53side_06", 13, 1, 3),
+        ("act13side", "act13side_ex06", 21, 1, 4),
+        ("act6bossrush", "bossrush6_02", 1, 2, 9),
+    ] {
+        let file = Path::new("data/levels/activities")
+            .join(folder)
+            .join(format!("level_{name}.json"));
+        let point = Log::load(|log| {
+            let data = log.json(&file)?;
+            checkpoint(
+                Field::root(log, &file, &data["routes"][r]["checkpoints"][i]),
+                None,
+                kind != 9,
+            )
+        })
+        .unwrap();
+        assert_eq!(point.kind, kind);
+        assert!(crate::parts::checkpoint::class(kind).is_some());
+    }
 }
 
 /// 2C07F10: DEFAULT is a bit of every tile, also of one that `tileTypeDict` names.
@@ -1295,4 +1239,56 @@ fn every_tile_is_of_the_default_kind_too() {
     let row = map.height as i32 - 1;
     let kinds = [0, 1, 2].map(|col| map.tile(GridPosition { row, col }).kinds);
     assert_eq!(kinds, [3, 9, 1]);
+}
+
+/// What a level asks of a route is what its enemies walk by.
+#[test]
+fn a_route_is_what_its_level_says() {
+    let data = GameData::open(Path::new("data")).unwrap();
+    let log = Log::default();
+    let (file, level, _) = data.read_level(&log, "main_00-01").unwrap();
+    let mut own = level["routes"][2].clone();
+    let point = |edit: Value| {
+        let mut point = own["checkpoints"][0].clone();
+        let own = point.as_object_mut().unwrap();
+        own.extend(edit.as_object().unwrap().clone());
+        point
+    };
+    let vector = |x: f32, y: f32| serde_json::json!({"x": x, "y": y});
+    let points = serde_json::json!([
+        point(serde_json::json!({"type": 1, "time": 0})),
+        point(serde_json::json!({"type": 2, "time": 1.5})),
+        point(
+            serde_json::json!({"position": {"row": 3, "col": 2}, "reachOffset": vector(1., 0.25),
+            "reachDistance": 1, "randomizeReachOffset": true})
+        ),
+    ]);
+    own["checkpoints"] = points;
+    own["allowDiagonalMove"] = false.into();
+    own["visitEveryTileCenter"] = true.into();
+    own["spawnOffset"] = vector(0., 1.);
+    own["spawnRandomRange"] = vector(-1., 0.5);
+    let route = read_route(Field::root(&log, &file, &own), None, true)
+        .unwrap()
+        .unwrap();
+    assert_eq!((route.diagonal, route.every_tile_center), (false, true));
+    assert_eq!(
+        (route.spawn_offset, route.spawn_random_range),
+        ((0., 1.), (-1., 0.5))
+    );
+    let [first, second, third] = &route.checkpoints[..] else {
+        panic!("three points");
+    };
+    assert_eq!((first.kind, first.time), (1, 0.));
+    assert_eq!((second.kind, second.time), (2, 1.5));
+    assert_eq!(
+        (third.kind, third.position),
+        (0, GridPosition { row: 3, col: 2 })
+    );
+    let reach = (
+        third.random_offset,
+        third.reach_offset,
+        third.reach_distance,
+    );
+    assert_eq!(reach, (true, (1., 0.25), 1.));
 }

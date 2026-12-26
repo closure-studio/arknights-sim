@@ -2,7 +2,6 @@
 use super::{BattleController, BuffEvent, Reason};
 use crate::engine::context::Layer;
 use crate::engine::{Arg, EnemyState, Flag, Fp, InstanceId, ObjectPtr, UnitEvent};
-use crate::entity::cursor::{At, Slot};
 use crate::math::{Vec2, is_zero, norm};
 use crate::stage::GridPosition;
 use crate::stage::map::MotionMode;
@@ -38,7 +37,8 @@ impl BattleController {
             self.face_to(id, direction, false, false);
         }
         let Some(time) = time else {
-            // BlinkWithoutSwitchToBlinkState 2B829FC.
+            // BlinkWithoutSwitchToBlinkState 2B829FC, which asks again which way it goes (2B82AC0).
+            let at = self.move_cursor(id);
             let to = self.predict_position(at, distance, true, skip_disappear);
             self.jump(id, to);
             return true;
@@ -84,11 +84,7 @@ impl BattleController {
         let blink = self.enemy(id).blink;
         let mut to = blink.place;
         if is_zero(to) {
-            let main = At {
-                id,
-                slot: Slot::Main,
-            };
-            to = self.predict_position(main, blink.distance, true, false);
+            to = self.predict_position(self.main_cursor(id), blink.distance, true, false);
         }
         self.jump(
             id,
@@ -152,7 +148,7 @@ impl BattleController {
     }
     /// Whether the mode has the enemy `id` where it is now (2B983D8).
     pub(crate) fn is_place_valid(&self, id: InstanceId) -> bool {
-        self.mode.is_grid_valid(self, self.root_tile(id))
+        self.mode.is_grid_valid(self, self.grid(id))
     }
     /// CheckReadyToFallDown 2B820FC: a pushed one falls only once it lies still or somebody pulls it.
     pub fn ready_to_fall(&self, id: InstanceId) -> bool {
@@ -207,7 +203,9 @@ impl BattleController {
         let now = self.fixed_play_time();
         let enemy = self.enemy_mut(id);
         let (x, y) = enemy.forced.velocity;
-        let friction = enemy.body.mass * GRAVITY * -0.5 * enemy.forced.friction;
+        // frictionFactor 2B7DC7C.
+        let factor = (enemy.forced.friction + enemy.tile_friction).max(0.);
+        let friction = enemy.body.mass * GRAVITY * -0.5 * factor;
         let speed = ((x * x + y * y).sqrt() + friction * dt.as_float()).max(0.);
         let (x, y) = norm((x, y));
         enemy.forced.velocity = (speed * x, speed * y);
@@ -227,7 +225,11 @@ impl BattleController {
         if !self.alive(id) || self.unit(id).has(Flag::UnbalanceImmune) {
             return false;
         }
-        self.enemy_mut(id).forced.pulls.push(source);
+        // m_pullSources is a ListSet: one that pulls already is there once (71C7FF0).
+        let pulls = &mut self.enemy_mut(id).forced.pulls;
+        if !pulls.contains(&source) {
+            pulls.push(source);
+        }
         self.pull(id, direction, force);
         self.protect_unbalance(id);
         self.request_state(id, EnemyState::Unbalance as i32);

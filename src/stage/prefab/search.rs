@@ -4,7 +4,7 @@ use super::*;
 use crate::engine::{
     RangeData, Search, SelectorClass, SelectorData, Shape, TriggerClass, TriggerData,
 };
-use crate::entity::{Searches, SelectorId, TriggerId};
+use crate::entity::{Material, Searches, SelectorId, TriggerId};
 use crate::math::EPS;
 use crate::parts::target::range::Colliders;
 use crate::parts::{RANGES, SELECTORS, TRIGGERS, find};
@@ -206,6 +206,37 @@ fn read_selector(
     })
 }
 
+/// The colliders below the object `owner` of the aura `id`, which it takes itself (3071CE8-D58), as its range has them
+/// if there is one beside it (3071CDC).
+pub(super) fn touched(
+    f: &Faults<'_>,
+    h: &Hierarchy<'_>,
+    owner: usize,
+    id: i64,
+) -> Checked<(i64, RangeData)> {
+    let below = common::subtree(h, owner).filter(|c| enemy::is_solid(c));
+    let mut solids = below.map(|c| (h.nodes[c.owner].layer, c));
+    let solid = solids.next();
+    if let Some((_, c)) = solid {
+        let plain = common::material(f, &c.data)? == Material::default();
+        f.check(plain, "m_Material", Scope("require the default material"));
+    }
+    let solid = solid.map(|(layer, _)| layer);
+    let mut beside = h.components.values().filter(|c| c.owner == owner);
+    if beside.any(|c| modes::is_range(c.name)) {
+        let (id, own) = range(f, h, owner)?;
+        return Ok((id, RangeData { solid, ..own }));
+    }
+    let own = colliders(f, h, owner, true, true)?;
+    let data = RangeData {
+        class: crate::parts::target::range::bare(own),
+        turns: turns(h, owner),
+        reads_board: false,
+        solid,
+    };
+    Ok((id, data))
+}
+
 /// The range on the object `owner`, which a selector (2B18FF4) or an aura (3071C40) takes there.
 pub(super) fn range(f: &Faults<'_>, h: &Hierarchy<'_>, owner: usize) -> Checked<(i64, RangeData)> {
     let mut beside = h.components.values().filter(|c| c.owner == owner);
@@ -229,7 +260,7 @@ fn read_range(
     let reads_board = d.on(own, Scope, "_useBlackboardRangeId");
     // EntityLocateRange.FetchColliders 2AA6068 takes those of the object itself alone.
     let whole = class != "EntityLocateRange";
-    let mut colliders = colliders(own, h, owner, whole)?;
+    let mut colliders = colliders(own, h, owner, whole, false)?;
     for (field, slot) in ["_targetValidator", "_extendValidator"]
         .into_iter()
         .zip(&mut colliders.validators)
@@ -258,6 +289,7 @@ fn read_range(
             class,
             turns: turns(h, owner),
             reads_board: reads_board?,
+            solid: None,
         },
     ))
 }
@@ -306,7 +338,7 @@ fn circle_collider_overlap_fixed_uses_the_offset() {
     let mut h = hierarchy(file, &record, &types, &seen).unwrap();
     let owner = h.components[&90].owner;
     let centre = |h: &Hierarchy<'_>| {
-        let colliders = Faults::read(|f| colliders(f, h, owner, true)).unwrap();
+        let colliders = Faults::read(|f| colliders(f, h, owner, true, false)).unwrap();
         let Shape::Circle { center, .. } = colliders.shapes[0] else {
             panic!("expected a circle");
         };
@@ -318,12 +350,14 @@ fn circle_collider_overlap_fixed_uses_the_offset() {
 }
 
 /// What a range on the object `owner` takes from it and, with `whole`, from those below it
-/// (PhysicsRange.FetchColliders 2AB1124), as it lies for a unit that faces up.
+/// (PhysicsRange.FetchColliders 2AB1124), as it lies for a unit that faces up. In `physics` a circle lies where its
+/// offset says, and not where a query looks for it.
 pub(super) fn colliders(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     owner: usize,
     whole: bool,
+    physics: bool,
 ) -> Checked<Colliders> {
     let near = |n: usize| {
         h.nodes[n].rotation.map(f32::from_bits)[..3]
@@ -352,7 +386,7 @@ pub(super) fn colliders(
         let mut near_by = h.components.values().filter(|o| o.owner == c.owner);
         let fixed = near_by.any(|o| o.name == "Torappu.Battle.CircleColliderOverlapFixed");
         let circle = matches!(c.kind, Kind::CircleCollider2D { .. });
-        let own = c.owner == owner && shapes.is_empty() && circle && !fixed;
+        let own = c.owner == owner && shapes.is_empty() && circle && !fixed && !physics;
         let rule =
             Scope("require neither a scale nor a rotation, but for a circle on the object itself");
         f.check(
@@ -366,7 +400,7 @@ pub(super) fn colliders(
                 if shapes.is_empty() {
                     first = offset.into();
                 }
-                let [x, y] = if fixed { offset } else { [0.; 2] };
+                let [x, y] = if fixed || physics { offset } else { [0.; 2] };
                 Shape::Circle {
                     center: (place(0) + x, place(1) + y),
                     radius: f32::from_bits(radius),

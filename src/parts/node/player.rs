@@ -13,7 +13,7 @@ enum Asset {
         ensures: bool,
     },
     CharacterLimit(bool),
-    LifePoint,
+    LifePoint(bool),
     TempLifePoint,
 }
 
@@ -88,15 +88,14 @@ pub(in crate::parts) fn modify_life_point(
     node: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    // In which of the two totals a loss counts, which only the result of some modes and the interface show.
-    node.ignore(Unused::Battle, &["_isReachExit"]);
+    let exit = node.bool("_isReachExit");
     let (source, key, minus) = (
         target(node, "_sourceType"),
         optional_key(node, "_blackboardKey"),
         node.bool("_isSub"),
     );
     Ok(Box::new(ModifyAsset {
-        asset: Asset::LifePoint,
+        asset: Asset::LifePoint(exit?),
         source: source?,
         key: key?,
         minus: minus?,
@@ -141,7 +140,14 @@ impl ActionNode for ModifyAsset {
             Asset::CharacterLimit(from_source) => {
                 return battle.modify_character_limit(source, change, from_source);
             }
-            Asset::LifePoint => return battle.modify_life_point(source, change),
+            Asset::LifePoint(exit) => {
+                use crate::engine::PlayerSide as Side;
+                if battle.mode.remote_cooperation() {
+                    return battle.modify_life_point(source, amount, Side::SideA, exit)
+                        && battle.modify_life_point(source, amount, Side::SideB, exit);
+                }
+                return battle.modify_life_point(source, change, Side::Default, exit);
+            }
             Asset::TempLifePoint => return battle.add_temp_life_point(source, change),
         }
         true

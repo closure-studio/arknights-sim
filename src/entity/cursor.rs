@@ -40,6 +40,7 @@ pub(crate) struct CursorOptions {
 #[derive(Clone, Debug)]
 pub(crate) struct Cursor {
     pub(crate) class: Arc<dyn CursorClass>,
+    pub(crate) snapshot: crate::engine::scheduler::Snapshot,
     pub(crate) route: RouteRef,
     pub(crate) data: Arc<RouteData>,
     /// m_cursor.
@@ -81,6 +82,7 @@ impl Cursor {
         Self {
             class,
             route,
+            snapshot: Default::default(),
             points: points.map(Point::new).collect(),
             index: 0,
             offset,

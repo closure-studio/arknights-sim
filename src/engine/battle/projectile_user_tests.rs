@@ -100,6 +100,47 @@ fn a_cast_waits_for_its_projectile_and_takes_it_along_if_it_is_cut() {
 }
 
 #[test]
+fn a_tile_cast_interrupts_its_shot_and_waits_for_time_not_animation() {
+    use crate::parts::ability::tile::{Projectile, Tiles};
+    let shot = Arc::new(made("tile", simple(0.5), vec![moves(0.01)]));
+    let (mut b, _, [one, ..]) = field(shot.clone());
+    let owner = b.operators().next().unwrap().0;
+    let mut base = slow(shot);
+    base.own.waits = true;
+    base.own.anim_end = Some(3.);
+    base.own.to = Destination::TargetTile;
+    let a = install(
+        &mut b,
+        owner,
+        spec(Tiles {
+            base: Projectile {
+                base,
+                clear: false,
+                keep: false,
+            },
+            face: None,
+            include: true,
+            root: false,
+        }),
+    );
+    assert!(b.cast_on(&a, Some(one), None, false));
+    run_for(&mut b, 20);
+    assert_eq!(flying(&b, "tile").len(), 1);
+    // 304DF00 clears a waiting projectile even before its natural end.
+    let mut cut = b.clone();
+    cut.interrupt_ability(&a);
+    assert!(!cut.ability(&a).cast.active && flying(&cut, "tile").is_empty());
+    super::side_tests::advance_until(&mut b, |b| flying(b, "tile").is_empty());
+    run_for(&mut b, 10);
+    b.emit(UnitEvent::AnimationEnd, owner, crate::engine::Arg::Nothing);
+    // 305127C: the three-second minimum is fixed even when AnimationEnd arrives early.
+    run_for(&mut b, 77);
+    assert!(b.ability(&a).cast.active);
+    run_for(&mut b, 6);
+    assert!(!b.ability(&a).cast.active);
+}
+
+#[test]
 fn a_projectile_goes_where_its_ability_sends_it() {
     let shot = arrow("slow", 0.01, 5.);
     for (to, traced) in [
@@ -329,6 +370,7 @@ pub(super) fn aura(
         class: Arc::new(Round(1.)),
         turns: false,
         reads_board: false,
+        solid: None,
     };
     let range = b.make_range(data, ObjectPtr::new(b, owner));
     b.ability_mut(&a).collider = Some(range);

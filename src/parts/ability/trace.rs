@@ -126,7 +126,7 @@ impl TraceTarget {
         let at = cursor(b, a);
         let mode = b.enemy(at.id).motion();
         if own(b, a).tile != Some(tile) || b.cursor(at).data.mode != mode {
-            let route = b.trace_route(tile, mode);
+            let route = b.trace_route(tile, mode, false);
             // CheckReachable 2983090 of the tile itself.
             if !self.forced && !b.route_leads(&route, tile) {
                 return false;
@@ -174,11 +174,11 @@ impl TraceTarget {
         if !attacks(b, a, id) {
             let tile = b.root_tile(id);
             return b.raw_channel(owner, Channel::Combat).is_some()
-                && self.register_tile(b, a, tile);
+                && tile.is_some_and(|tile| self.register_tile(b, a, tile));
         }
         if in_reach(b, owner, id) {
             let tile = b.root_tile(owner);
-            if self.register_tile(b, a, tile) {
+            if tile.is_some_and(|tile| self.register_tile(b, a, tile)) {
                 let at = cursor(b, a);
                 b.cursor_mut(at).marked = true;
                 return true;
@@ -230,7 +230,8 @@ impl TraceTarget {
         let owner = b.ability_owner(a);
         let tile = own(b, a).tile.expect("it leads there");
         if !attacks(b, a, id) {
-            return b.raw_channel(owner, Channel::Combat).is_some() && b.root_tile(id) == tile;
+            return b.raw_channel(owner, Channel::Combat).is_some()
+                && b.root_tile(id) == Some(tile);
         }
         let at = cursor(b, a);
         if in_reach(b, owner, id) {
@@ -297,7 +298,9 @@ impl TraceTarget {
         };
         if let Some(prior) = self.prior.filter(|_| has_target(b, a)) {
             let now = target(b, a).expect("it has one");
-            let high = |b: &BattleController, id| b.map().highland(b.root_tile(id));
+            let high = |b: &BattleController, id| {
+                b.root_tile(id).is_some_and(|tile| b.map().highland(tile))
+            };
             if high(b, now) != prior
                 && high(b, id) == prior
                 && b.selector_holds(&selector, id)

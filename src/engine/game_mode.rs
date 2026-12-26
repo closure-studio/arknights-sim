@@ -1,8 +1,17 @@
 use std::panic::{RefUnwindSafe, UnwindSafe};
 
-use crate::stage::GridPosition;
+use super::scheduler::{
+    ActionRef, Completed, Done, Input, MAIN, Preprocess, Sid, WaveHandler, WavePlugin, WaveRef,
+};
+use crate::parts::schedule;
+use crate::stage::{GridPosition, enemy::EnemyEntry};
+use std::sync::Arc;
 
-use super::{BattleController, GameResult, InstanceId, LegacyRandom, Modifier, Routine, Step};
+use super::battle::finish::{Execute, ModuleEvent, Tail};
+use super::{
+    BattleController, GameResult, InstanceId, LegacyRandom, Modifier, PlayerSide, Reason, Routine,
+    Step,
+};
 
 /// IGameMode (cs 598881). What a method does by itself is what DefaultGameMode (cs 543573) does. The
 /// battle and its clones share one mode, so its state belongs in the battle.
@@ -138,8 +147,8 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
 
     /// IgnoreFixedPlayTimeStatistics (0x26D9404): whether this frame does not count as time of the
     /// player. By default it does while no dialog shows, and loading admits none.
-    fn ignore_fixed_play_time_statistics(&self, _battle: &BattleController) -> bool {
-        false
+    fn ignore_fixed_play_time_statistics(&self, battle: &BattleController) -> bool {
+        self.dialog_playing(battle)
     }
 
     /// OnFinalizeEntityDamage (0x2D92F78), which may change the damage that `unit` takes, or cancel it. The
@@ -177,31 +186,222 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
         true
     }
 
+    /// GetPlayerSideOnMap 2D93818: whose an enemy is on `tile`.
+    fn player_side_on_map(
+        &self,
+        battle: &BattleController,
+        _enemy: InstanceId,
+        tile: GridPosition,
+    ) -> super::PlayerSide {
+        battle.tile(tile).layer
+    }
+
     /// Whether FetchValidMapGrids (0x2D9364C) has `tile`, or has no limit at all: where an enemy that is
     /// pushed can be.
     fn is_grid_valid(&self, _battle: &BattleController, _tile: GridPosition) -> bool {
         true
     }
 
+    /// Driver callbacks installed at initialization; the manual driver calls OnTick directly.
+    fn bind_driver(
+        &self,
+        _: &mut BattleController,
+        _: fn(&mut BattleController, bool, bool),
+        _: fn(&mut BattleController),
+        _: fn(&BattleController, PlayerSide) -> super::battle::finish::Evaluation,
+    ) {
+    }
+    fn install_modules(&self, _: &mut BattleController, _: fn(&mut BattleController, Tail)) {}
+    fn common_ready(&self, _: &mut BattleController) {}
+    fn start_game(&self, b: &mut BattleController, start: fn(&mut BattleController)) {
+        start(b);
+    }
+    /// FixedUpdate passes the step to the mode. ManualFrameTick calls the step directly.
+    fn tick(&self, b: &mut BattleController, tick: fn(&mut BattleController)) {
+        if !self.allow_manual_tick(b) {
+            tick(b);
+        }
+    }
+    fn allow_manual_tick(&self, _: &BattleController) -> bool {
+        true
+    }
+    fn tile_event(&self, _: &mut BattleController, _: GridPosition, _: ModuleEvent) {}
+    fn game_over_animation(&self, _: &mut BattleController, _: InstanceId) {}
+    fn log_character(&self, _: &mut BattleController, _: InstanceId) {}
+    fn release_bgm(&self, _: &mut BattleController) {}
+    fn complete_rank(&self, b: &BattleController) -> super::battle::finish::Rank {
+        b.default_rank()
+    }
+    fn always_win(&self, _: &BattleController) -> bool {
+        false
+    }
+    fn hook_finish_audio(&self, _: &mut BattleController) -> bool {
+        false
+    }
+    fn finish_audio(&self, _: &mut BattleController, _: GameResult) {}
+    fn on_game_over(&self, _: &mut BattleController, _: &mut GameResult) {}
+    fn finish_game(
+        &self,
+        b: &mut BattleController,
+        execute: Execute,
+        result: GameResult,
+        silent: bool,
+    ) {
+        execute(b, result, silent);
+    }
+    fn on_unit_registered(&self, _: &mut BattleController, _: InstanceId) {}
+    fn on_unit_unregistered(&self, _: &mut BattleController, _: InstanceId) {}
+    fn on_any_enemy_die(&self, _: &mut BattleController, _: InstanceId) {}
+    fn sub_schedulers(&self, _: &mut BattleController) -> Vec<Input> {
+        vec![]
+    }
+    fn preprocessor(&self, _: &mut BattleController) -> Preprocess {
+        schedule::default_preprocessor()
+    }
+    fn sub_preprocessor(&self, _: &mut BattleController, _: Sid) -> Preprocess {
+        schedule::default_preprocessor()
+    }
+    fn preprocess_level(&self, _: &mut BattleController, _: &mut Input) {}
+    fn wave_handler(&self, _: &mut BattleController, _: Sid) -> &'static dyn WaveHandler {
+        schedule::default_handler()
+    }
+    fn wave_plugins(&self, _: &mut BattleController) -> Vec<Arc<dyn WavePlugin>> {
+        schedule::default_plugins()
+    }
+    fn scheduler_completed(
+        &self,
+        _: &mut BattleController,
+        _: fn(&mut BattleController, Sid, Tail),
+    ) -> Option<Completed> {
+        None
+    }
+    fn do_default_schedule(&self) -> bool {
+        true
+    }
+    fn hook_get_next_wave(&self, _: &mut BattleController) -> bool {
+        false
+    }
+    fn next_wave(&self, _: &mut BattleController) -> Option<usize> {
+        None
+    }
+    fn on_wave_will_start(&self, _: &mut BattleController, _: &WaveRef) {}
+    fn on_wave_will_finish(&self, _: &mut BattleController, _: &WaveRef) {}
+    fn wave_not_finished(&self, _: &mut BattleController, _: bool) -> Option<bool> {
+        None
+    }
+    fn complete_progress(&self, b: &BattleController) -> f32 {
+        b.scheduler(MAIN).progress()
+    }
+    fn kind(&self) -> i32 {
+        0
+    }
+    /// 334C47C: None for the ordinary rule, false for a protected wave, true for tracking all.
+    fn finish_wave_policy(&self, _: &BattleController) -> Option<bool> {
+        None
+    }
+    fn multi_layer(&self) -> bool {
+        false
+    }
+    // DynamicConfig.useRecycleToFinishScheduler 5C973E0, also true in N1/N2.
+    fn recycle_to_finish(&self) -> bool {
+        true
+    }
+    fn allocate_enemy(&self, b: &mut BattleController, _: &str) -> Option<InstanceId> {
+        Some(b.allocate(PlayerSide::Default, None))
+    }
+    fn rune_enemy(&self, _: &mut BattleController, _: InstanceId, _: &mut EnemyEntry) {}
+    fn preprocess_enemy(&self, _: &mut BattleController, _: InstanceId, _: &mut EnemyEntry) {}
+    fn temporary_tile(
+        &self,
+        _: &BattleController,
+        _: InstanceId,
+        last: Option<GridPosition>,
+    ) -> Option<GridPosition> {
+        last
+    }
+    fn critical_alert(&self, _: &mut BattleController, key: &str) {
+        eprintln!("Enemy spawn failed: {key}");
+    }
+    fn boss_waves(&self, _: &BattleController) -> Option<(i32, &[i32])> {
+        None
+    }
+    fn track_boss_recycle(&self, _: &mut BattleController, _: InstanceId, _: i32) {}
+    fn parse_battle_events(&self, b: &mut BattleController, a: &ActionRef, done: Option<Done>) {
+        if let Some(done) = done {
+            done(b, a.clone());
+        }
+    }
+    fn start_story(&self, _: &mut BattleController, _: &ActionRef, _: Option<Done>) -> bool {
+        false
+    }
+    fn play_opera(&self, _: &mut BattleController, _: &ActionRef) {
+        panic!("opera without a player")
+    }
+    fn enqueue_dialog(&self, _: &mut BattleController, _: &ActionRef) {
+        panic!("dialogue without a player")
+    }
+    fn has_dialog(&self, _: &mut BattleController, _: Sid, _: bool) -> bool {
+        false
+    }
+    fn dialog_playing(&self, _: &BattleController) -> bool {
+        false
+    }
+    fn start_wave_dialog(&self, _: &mut BattleController, _: Sid, _: bool) -> bool {
+        false
+    }
+    fn custom_music(&self, _: &mut BattleController, _: Option<Arc<str>>) {}
+    fn sandbox_presets(&self) -> bool {
+        false
+    }
+    fn on_spawn_summoned_enemy(&self, _: &mut BattleController) {}
+    fn on_summoned_enemy_spawned(
+        &self,
+        _: &mut BattleController,
+        _: Option<InstanceId>,
+        _: InstanceId,
+    ) {
+    }
+    fn on_spawn_summoned_enemy_finished(&self, _: &mut BattleController) {}
+    fn on_enemy_finished(&self, _: &mut BattleController, _: InstanceId, _: Reason) {}
+    fn on_enemy_reach_exit(
+        &self,
+        b: &mut BattleController,
+        id: InstanceId,
+        _: Option<GridPosition>,
+    ) {
+        b.modify_life_point(
+            Some(id),
+            -b.enemy(id).data.life_reduction,
+            PlayerSide::Default,
+            true,
+        );
+    }
+    fn hook_exit_audio(&self, _: &mut BattleController, _: InstanceId) -> bool {
+        false
+    }
+    fn exit_audio(&self, _: &mut BattleController, _: InstanceId) {}
+    fn on_modify_life_point(&self, _: &mut BattleController, _: &mut Modifier) {}
+    fn remote_cooperation(&self) -> bool {
+        false
+    }
     /// OnPlayerLifeToZero (0x2D92FF8), at once when no life point is left.
-    fn on_player_life_to_zero(&self, battle: &mut BattleController) {
-        battle.finish_game(GameResult::Lose);
+    fn on_player_life_to_zero(&self, battle: &mut BattleController, _: PlayerSide) {
+        battle.finish_game(GameResult::Lose, false, None);
     }
 
     /// FinalSchedule (0x2A3A184), after the last wave.
-    fn final_schedule(&self) -> Routine {
+    fn final_schedule(&self, _: &mut BattleController, _: Sid) -> Routine {
         Routine::new(|_| Step::Done)
     }
 
-    /// DestroyEntity (0x2D8DF58): whether a unit that has left stays an object for as long as its own delay
-    /// says, by whether its end is a `death` or it has reached its `exit`. Any other one is recycled at once.
-    fn recycles_later(&self, death: bool, exit: bool) -> bool {
-        death || exit
+    /// DestroyEntity 2D8DF58. Overrides may consume the request or change the unit before sampling its delay.
+    fn destroy_entity(&self, b: &mut BattleController, id: InstanceId, reason: Reason) {
+        b.destroy_entity(id, reason);
     }
 
     /// GameNotFinishCondition (0x2A35EC8): what else keeps the battle from being won once no enemy
     /// is left.
-    fn game_not_finish_condition(&self, _battle: &BattleController) -> bool {
+    fn game_not_finish_condition(&self, _battle: &mut BattleController) -> bool {
         false
     }
 }

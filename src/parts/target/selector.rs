@@ -508,9 +508,7 @@ impl SelectorClass for Blocked {
         if let Some(least) = self.least {
             most = most.min(battle.block_cnt(owner).max(least) as usize);
         }
-        // No enemy blocks.
-        let blocks = battle.alive(owner) && !battle.is_enemy(owner);
-        let blocked = blocks.then(|| battle.unit(owner).block.list.clone());
+        let blocked = battle.alive(owner).then(|| battle.blocked_by(owner));
         for id in blocked.unwrap_or_default() {
             if battle.selector(own).taken.len() >= most {
                 break;

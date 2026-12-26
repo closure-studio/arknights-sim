@@ -1,43 +1,75 @@
-//! OnCollisionEnter2D of the units: whose solid colliders have begun to touch (chapter 18 of
-//! P5_BATTLE_FRAMEWORK.md). How the tiles stop an enemy is for `crate::entity::Solid`.
+//! What a pushed enemy runs into besides the map, and OnCollisionEnter2D of the units (chapter 18 of
+//! P5_BATTLE_FRAMEWORK.md). How it stops there is for `crate::entity::Solid`.
 use super::BattleController;
-use crate::engine::InstanceId;
+use crate::engine::{InstanceId, Shape};
+use crate::entity::{Obstacle, ObstacleKey, Toucher};
+use crate::math::Vec2;
 
 impl BattleController {
-    /// The callbacks of Physics2D.Simulate, to both.
-    pub(in crate::engine) fn enter_collisions(&mut self) {
-        let solids: Vec<_> = self
-            .enemies()
-            .filter_map(|(id, enemy)| {
-                Some((
-                    id,
-                    enemy.body.solid?,
-                    enemy.body.dynamic,
-                    enemy.map_position(),
-                ))
+    /// The enabled solid colliders that no force moves: those of the auras whose prefab has no trigger there
+    /// (AuraAbility.Awake 3071C40 leaves that as it is), and those of the units in UNBALANCE with a kinematic body.
+    /// Two that forces move never meet, as no layer of `ColliderHolder` meets another one (`enemy::solid`).
+    pub(in crate::engine) fn obstacles(&self) -> Vec<Obstacle> {
+        let pushed = |other: i32| {
+            let mut enemies = self.enemies();
+            enemies.any(|(_, enemy)| {
+                enemy.body.dynamic && enemy.solid().is_some_and(|solid| solid.meets(other))
             })
-            .collect();
-        let mut pairs = Vec::new();
-        for (i, (one, own, moves, at)) in solids.iter().enumerate() {
-            for (other, solid, dynamic, there) in &solids[i + 1..] {
-                let meets = (*moves || *dynamic) && own.meets(solid.layer);
-                if meets && own.touches(*at, solid, *there) {
-                    pairs.push((*one, *other));
-                }
+        };
+        let anchor = self
+            .game()
+            .map_or((0., 0.), |game| game.stage().map.anchor());
+        let world = |(x, y): Vec2| (x + anchor.0, y + anchor.1);
+        let mut found = Vec::new();
+        for (id, enemy) in self.enemies() {
+            let still = enemy.solid().filter(|_| !enemy.body.dynamic);
+            if let Some(solid) = still.filter(|solid| pushed(solid.layer)) {
+                let key = ObstacleKey::Unit(self.instance_uid(id));
+                found.push(Obstacle::of_unit(key, world(enemy.map_position()), solid));
             }
         }
-        let uids = |battle: &Self, (a, b): (InstanceId, InstanceId)| {
-            (battle.instance_uid(a), battle.instance_uid(b))
-        };
-        let now = pairs.iter().map(|&pair| uids(self, pair)).collect();
-        let before = match self.game() {
-            Some(_) => std::mem::replace(&mut self.running_game().collisions, now),
-            None => return,
-        };
-        pairs.retain(|&pair| !before.contains(&uids(self, pair)));
-        for (one, other) in pairs {
-            self.collision_enter(one, other);
-            self.collision_enter(other, one);
+        for (ability, shapes, layer) in self.solid_auras() {
+            let owner = self.ability(ability).owner.lock(self);
+            let Some(owner) = owner.filter(|_| pushed(layer)) else {
+                continue;
+            };
+            let at = world(self.ability_position(owner));
+            for (i, shape) in shapes.iter().enumerate() {
+                let key =
+                    ObstacleKey::Aura(self.instance_uid(owner), self.ability(ability).path, i);
+                found.push(Obstacle::of_range(key, layer, at, shape));
+            }
+        }
+        found
+    }
+
+    /// The auras that watch for contacts with colliders that are no triggers: these as they lie now, and their layer.
+    fn solid_auras(&self) -> impl Iterator<Item = (&crate::entity::AbilityRef, Vec<Shape>, i32)> {
+        self.contacts.iter().filter_map(|watch| {
+            let Toucher::Aura(ability, range) = &watch.owner else {
+                return None;
+            };
+            let range = self.ranges.get(range);
+            let (layer, direction) = (range.solid()?, self.range_direction(range));
+            let shapes = range.shapes.iter().map(|shape| shape.turned(direction));
+            Some((ability, shapes.collect(), layer))
+        })
+    }
+
+    /// The callbacks of Physics2D.Simulate, to both. The object of a tile or of an ability has no Entity.
+    pub(in crate::engine) fn enter_collisions(&mut self, begun: Vec<(InstanceId, ObstacleKey)>) {
+        for (one, key) in begun {
+            let ObstacleKey::Unit(uid) = key else {
+                continue;
+            };
+            let other = {
+                let mut enemies = self.enemies();
+                enemies.find(|&(id, _)| self.instance_uid(id) == uid)
+            };
+            if let Some(other) = other.map(|(id, _)| id) {
+                self.collision_enter(one, other);
+                self.collision_enter(other, one);
+            }
         }
     }
 }

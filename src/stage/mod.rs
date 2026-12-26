@@ -7,6 +7,7 @@ pub(crate) mod level;
 pub(crate) mod map;
 mod parameters;
 pub(crate) mod prefab;
+pub(crate) mod schedule;
 mod skill;
 pub(crate) mod squad;
 mod talent;

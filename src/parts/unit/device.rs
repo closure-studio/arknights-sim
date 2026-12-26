@@ -294,7 +294,7 @@ impl UnitClass for Prop {
 struct Caged;
 impl HitRangeProvider for Caged {
     fn reaches(&self, b: &B, id: I, source: Option<I>, _: GridPosition) -> bool {
-        source.is_some_and(|source| b.unit(id).block.list.contains(&source))
+        source.is_some_and(|source| b.blocked_by(id).contains(&source))
     }
 }
 /// m_checkedBlock and m_blockCnt.
@@ -332,10 +332,10 @@ impl UnitClass for Cage {
     fn block_cnt(&self, b: &B, id: I) -> i32 {
         match b.unit(id).own.find::<Caught>() {
             Some(own) if !own.checked => own.volume,
-            _ => b.blocked_volume(id),
+            _ => b.unit(id).block.total,
         }
     }
-    /// 2BB79FC: once for all, everybody who can be blocked, in the order in which they have come.
+    /// 2BB79FC: once for all, everybody who can be blocked, by their UID.
     fn search_blockee(&self, b: &mut B, id: I, force: bool) {
         if b.unit(id).own.get::<Caught>().checked && !force {
             return;
@@ -347,11 +347,12 @@ impl UnitClass for Cage {
         }
         let hp = b.unit(id).hp + b.unit(id).max_hp();
         b.set_hp(id, hp, HpSwitches::default(), &mut |_, _| {});
-        let found = b.tables().of_type(true).iter().copied();
-        let mut found: Vec<_> = found.filter(|&enemy| b.takes_blocker(id, enemy)).collect();
-        found.truncate(128);
+        // 2BB7C54 and 2BB8408: those of the side of the enemies, without a weight and without a volume.
+        let found = b.tables().of_side(BattleSide::Enemy).iter().copied();
+        let found = found.filter(|&enemy| b.is_enemy(enemy) && b.takes_blocker(id, enemy));
+        let found = b.filter_by_volume(found, 128, |_| (0., 0));
         for enemy in found {
-            let volume = b.enemy(enemy).volume;
+            let volume = b.enemy(enemy).block_volume();
             b.unit_mut(id).own.get_mut::<Caught>().volume += volume;
             b.add_blockee(id, enemy);
         }
@@ -374,7 +375,7 @@ impl UnitClass for Cage {
             TargetType::Ep => self.0.write_modifier(b, id, m, force),
             TargetType::Hp
                 if m.source(b)
-                    .is_some_and(|s| b.is_enemy(s) && b.unit(id).block.list.contains(&s)) =>
+                    .is_some_and(|s| b.is_enemy(s) && b.blocked_by(id).contains(&s)) =>
             {
                 if m.final_delta() < Fp::default() {
                     lose_one(b, id, m);

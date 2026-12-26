@@ -89,12 +89,11 @@ impl SelectorClass for Linked {
         self.0.post_filter(b, s, found);
         // 2AFA24C: the first limit precedes the blocked check; do not refill it.
         if let Query::Blocked { prefer, limit } = self.1 {
-            found.retain(|&id| b.is_enemy(id) && b.enemy(id).blocker.is_some());
+            found.retain(|&id| b.is_enemy(id) && b.blocker(id).is_some());
             if prefer && b.is_character(owner) {
                 let uid = b.character(owner).card_uid;
                 found.sort_by_key(|&id| {
-                    !b.enemy(id)
-                        .blocker
+                    !b.blocker(id)
                         .is_some_and(|x| b.is_character(x) && b.character_data(x).linked == uid)
                 });
             }
@@ -142,11 +141,8 @@ impl SelectorClass for Linked {
                 for ally in found.into_iter().filter(|&id| b.is_character(id)) {
                     append(
                         &mut enemies,
-                        b.unit(ally)
-                            .block
-                            .list
-                            .iter()
-                            .copied()
+                        b.blocked_by(ally)
+                            .into_iter()
                             .filter(|&id| !b.unit(id).invincible()),
                     );
                 }
@@ -251,7 +247,7 @@ impl SelectorClass for Borrowed {
         let include_own = self.own_tile && !ids.is_empty();
         for id in ids {
             if self.blocked {
-                let blocked = b.unit(id).block.list.clone();
+                let blocked = b.blocked_by(id);
                 append(
                     &mut found,
                     blocked
@@ -266,7 +262,7 @@ impl SelectorClass for Borrowed {
         }
         // _AppendMyTileTargets 2ABCB80 follows the linked search and starts with blocked enemies.
         if include_own {
-            let blocked = b.unit(owner).block.list.clone();
+            let blocked = b.blocked_by(owner);
             append(
                 &mut found,
                 blocked

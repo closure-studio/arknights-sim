@@ -434,8 +434,12 @@ impl BattleController {
         key: &str,
         normalize: bool,
     ) -> Option<f32> {
+        let (seconds, _) = self.clip_time(id, key)?;
+        self.play_at_speed(id, key, if normalize { seconds } else { 1. })
+    }
+    /// PlayAnimation(string, float) 2BC801C. Returns how long that takes, unless there is no such clip.
+    pub(crate) fn play_at_speed(&mut self, id: InstanceId, key: &str, speed: f32) -> Option<f32> {
         let (seconds, rate) = self.clip_time(id, key)?;
-        let speed = if normalize { seconds } else { 1. };
         self.play_clip(id, None, key, speed * rate);
         Some(seconds / speed)
     }

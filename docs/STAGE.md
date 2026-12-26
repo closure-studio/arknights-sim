@@ -123,25 +123,24 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `options` | `maxLifePoint` 为整数且 ≥ 1；`moveMultiplier`、`steeringEnabled` 照读。`maxPlayTime` 可缺省或 ≤ 0，`configBlackBoard` 可缺省或为 `null`。 |
 | `options` 可缺省的数值和开关 | functionDisableMask、enemyTauntLevelPow 为 0；isTrainingLevel、isHardTrainingLevel、isPredefinedCardsSelectable、displayRestTime 为假；reachableCheckIgnoreStartTile 照读。 |
 | `randomSeed`、`runes` | 种子为非负整数。符文为 `null`、空数组或每项 `difficultyMask` 的第 0 位（NORMAL）均为 0。 |
-| 可缺省或为 `null` 的根成员 | 也可为 `[]`：globalBuffs、extraRoutes、excludeCharIdList、tilesDisallowToLocate。也可为 `{}`：optionalRunes、branches、runtimeData。也可为 `""`：mapId、cameraPlugin。operaConfig 只接受缺省或 `null`。 |
+| 可缺省或为 `null` 的根成员 | 也可为 `[]`：globalBuffs、excludeCharIdList、tilesDisallowToLocate。也可为 `{}`：optionalRunes、runtimeData。`extraRoutes`、`branches` 可缺省或为 `null`，有内容就照读。也可为 `""`：mapId、cameraPlugin。operaConfig 只接受缺省或 `null`。 |
 | `predefines`、`hardPredefines` | 可缺省或为 `null`，否则 characterInsts、tokenInsts、characterCards、tokenCards 四个数组均为空。不为空时报数组路径和首个单位的 `inst.characterKey`，如 `predefines.tokenInsts trap_007_ballis`（`main_05-09`）。 |
-| `mapData` | `map` 是非空矩形，元素为合法地块下标。width、height 若给出须与矩形相符。blockEdges、tags、effects、layerRects 可缺省、为 `null` 或 `[]`。 |
-| `mapData.tiles[]` | `tileKey` 通过下述地块检查；blackboard、effects 为 `null`，playerSideMask 为 0 或缺省，passableMask 为 0 至 3，heightType 为 0（低地）或 1（高地）。 |
+| `mapData` | `map` 是非空矩形，元素为合法地块下标。width、height 若给出须与矩形相符。tags、effects、layerRects 可缺省、为 `null` 或 `[]`。`blockEdges` 照读：每条边写明格子、方向和挡住的移动方式，见 [P5_BATTLE_FRAMEWORK.md](../P5_BATTLE_FRAMEWORK.md) 第 18 章。 |
+| `mapData.tiles[]` | `tileKey` 通过下述地块检查；blackboard 只认 `tile_blockable`（`0x2994AA8`），别的键按名拒绝；effects 为 `null`，playerSideMask 为 0 或缺省，passableMask 为 0 至 3，heightType 为 0（低地）或 1（高地）。 |
 
-| 波次与动作（`src/stage/level.rs` 的 `waves`、`action`、`GameData::story`） | 通过条件 |
+| 波次、分支与动作（[src/stage/schedule.rs](../src/stage/schedule.rs)、`GameData::story`） | 通过条件 |
 |---|---|
-| `waves[]` | waves、每波 fragments、每片段 actions 均非空。波的 preDelay、postDelay 均为 0。非末波 `maxTimeWaitingForNextWave < -1e-5`，末波不限值。advancedWaveTag 可缺省或为 `null`。 |
-| 片段和动作 | 两级 `preDelay` 均非负。数据中的 `actionType` 只接受 SPAWN（0）、STORY（2）、DISPLAY_ENEMY_INFO（5）；不接受显式 PREVIEW_CURSOR（1）。 |
-| 动作可缺省的成员 | hiddenGroup、randomSpawnGroupKey、randomSpawnGroupPackKey、extraMeta、actionId 为 `null`；randomType、refreshType、weight 为 0；managedByScheduler 为真；dontBlockWave、forceBlockWaveInBranch、notCountInTotal、isUnharmfulAndAlwaysCountAsKilled、useExtraRoute、blockFragment 为假。 |
-| SPAWN | `count ≥ 1`，`interval ≥ 0`。key 对应 `enemyDbRefs[].id`。routeIndex 指向非空 WALK（0）或 FLY（1）路线，不得是占位（2）。autoDisplayEnemyInfo 为假或缺省；autoPreviewRoute 是布尔量，为真须 `f32(f32(preDelay + fragment.preDelay) - 3) ≥ 0`。 |
+| `waves[]`、`branches{}.phases[]` | 可以有空波、空片段。两级延迟、`maxTimeWaitingForNextWave`、advancedWaveTag 照读。分支动作不能带 randomSpawnGroupKey：原版在那里用 `UnityEngine.Random`，抽值无法确定。 |
+| 动作 | `actionType` 在 `src/parts/schedule.rs` 中有执行器，或是空槽 EMPTY（13）。播放剧情、对话、操作教程、预置和战斗事件的几种等 T14，按名拒绝。成员都可缺省，`managedByScheduler` 缺省为假。文件里的 notCountInTotal、useExtraRoute、extraMeta、isValid、actionId 原版会改写，不读。 |
+| SPAWN | `count` 大于 0 而没有随机组的，key 不能为空，须是关卡里的敌人。主波次的 routeIndex 指向 `routes[]`，分支的指向 `extraRoutes[]`，都不得是占位（2）。 |
 | STORY | key 必须命中剧情行，disabled 为假，repeatable 为真。condition 的 minProgress、maxProgress、minPlayerLevel 依次为 0、−1、1；requiredFlags、excludedFlags 为空数组；requiredStages 只有本 stageId 一项，minState 为 0，maxState 为 1。 |
 
 | 路线和敌人（`src/stage/level.rs` 的 `route`、`checkpoint`；`src/stage/enemy/`） | 通过条件 |
 |---|---|
 | SPAWN 所用 `routes[]` | startPosition、endPosition 和有位置的检查点（0、6、8、10）在图内。allowDiagonalMove、三个 visitEvery 开关、spawnOffset、spawnRandomRange 照读，走不通不是加载错误。 |
-| `checkpoints[]` | 可无检查点，也可以等待开头。种类登记在 [src/parts/checkpoint.rs](../src/parts/checkpoint.rs) 的 `CHECKPOINTS`：0、1、2、5、6、7、8、10。3、4、9 要波次和模式，等 T13。time、reachOffset、reachDistance、randomizeReachOffset 照读。 |
-| 全部 `enemyDbRefs[]` 和 `enemies[]` | ID 两两不同，预制体键可以相同。`useDb` 为真时数据库须有这个 ID 和等级（负数取第 0 行）；为假时 `overwrittenData` 不能为 `null`。`enemies[]` 的键取非空的 `alias`，没有则取 `key`，已有同名引用的略过。没有动作用到的只查到这里。 |
-| 要出场的引用 | 先叠数据库中从 0 到所求等级的各行，再叠 overwrittenData（`GetComputedEnemyData` `0x442F718`、`0x442FA2C`）。预制体键取叠出来的，都没有定义就是 ID 自身。notCountInTotal 为真、`_delayToBorn` 不为 0 的拒绝，等 T13。 |
+| `checkpoints[]` | 可无检查点，也可以等待开头。种类登记在 [src/parts/checkpoint.rs](../src/parts/checkpoint.rs) 的 `CHECKPOINTS`：0 至 10。3、4 比较敌人出生时的片段和波次起点；9 要 BossRush 的波次表，用到它的关卡等 T14。time、reachOffset、reachDistance、randomizeReachOffset 照读。 |
+| 全部 `enemyDbRefs[]` 和 `enemies[]` | ID 两两不同，预制体键可以相同。`useDb` 为真时数据库须有这个 ID 和等级（负数取第 0 行）；为假时 `overwrittenData` 不能为 `null`。`enemies[]` 的键取非空的 `alias`，没有则取 `key`，已有同名引用的略过；它自带整行数据，后来版本才有的成员可以不写。引用和自带的由同一个函数 `enemy_rows` 列出，装配和参数查询共用。分支和召唤可以用其中任何一个，所以没有动作提到的也要能加载。等级取所求等级以内的各行依次叠加，遇到第一个更高的就停（`0x442F898`）。 |
+| 每个敌人的数据 | 先叠数据库中从 0 到所求等级的各行，再叠 overwrittenData（`GetComputedEnemyData` `0x442F718`、`0x442FA2C`）。预制体键取叠出来的，都没有定义则拒绝（`0x442F7D4`）。notCountInTotal 和 `_delayToBorn` 由调度器读，不再拒绝。 |
 | `enemy_database.enemies[]` | key 唯一。lifePointReduce 为非负整数，levelType 为普通（0）、精英（1）、首领（2）或未定义（算普通；首领的元素上限加 1000，`0x26860A8`）。motion、moveSpeed、skills、talentBlackboard、spData、viewRadius 照读。 |
 | 每个 SPAWN 预制体 | `prefab_data/` 中有对应敌人记录，且依次通过下节所有规则。 |
 
@@ -197,10 +196,10 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 | 位置 | 要求 |
 |---|---|
-| 根 | 启用，没有旋转和缩放；单位类登记在 `UNITS`；移动控制器登记在 `MOVE_CONTROLLERS` |
-| `_animator` | 动画器在根下的 Graphic 上，其下依次是 FaceSwitcher 和 Spine，两层都在原点；或是 `ANIMATORS` 中没有骨架的一种（`EmptyAnimator`、`MeshAnimator`），就在根的下一层 |
-| `Rigidbody2D` | 必须有，质量为正。动态且参与模拟的还须：不自动算质量、不受重力、不插值、只锁定旋转 |
-| 碰撞体 | 取刚体的第一个非触发器（`0x2B8CA10`），所在节点相对根无位移、旋转和缩放；圆，或宽 0.2 的三种纵向胶囊之一（`CAPSULES`），或宽高相同的胶囊。材质引用没有导出的按名拒绝 |
+| 根 | 启用，没有旋转和缩放；单位类登记在 `UNITS`；移动控制器登记在 `parts/registry.rs` 的 `MOVE_CONTROLLERS`。根上的脚本也要有读取者，没有的按类名拒绝 |
+| `_animator` | 动画器、FaceSwitcher 和骨架按组件里的引用找，不看节点名；各层的位移、旋转和每个轴的缩放都算进挂点和脚点（`0x26B45C0`、`0x26B0A34`、`0x2B7BED0`）。或是 `STILL_ANIMATORS` 中没有骨架的一种（`EmptyAnimator`、`MeshAnimator`） |
+| `Rigidbody2D` | 必须有，质量为正。连续或离散照读：离散的不算撞击时刻（libunity 58F4B8）。动态且参与模拟的还须：不自动算质量、不受重力、不插值、只锁定旋转 |
+| 碰撞体 | 取刚体的第一个非触发器（`0x2B8CA10`），在第 9、19 或 28 层；圆或任意尺寸、方向的胶囊，形状和质心按客户端的算法由尺寸和所在节点的变换算出（libunity 56E330、57A598、58AF98）。材质引用没有导出的按名拒绝。身体半径只取根上第一个碰撞体，它不是圆就是 0（`0x2B8C910`–`9D8`） |
 | `_ignoreBlockMode` | 0，导出中没有别的 |
 | 其他脚本 | 有人引用的由引用者判断；只供显示和声音的列在 `SHOWN`；其余按类名拒绝 |
 
@@ -211,9 +210,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `Torappu.Battle.Enemy` | 敌人：状态、更新、离场、等级带来的元素上限、身体朝向 |
 | `Torappu.Battle.PropLikeEnemy` | 继承敌人，只换“写入修正”（2BB6AF8）：受到的伤害不论大小都扣 1 点生命，实际变化记 −1；治疗不起作用。`_acceptSpecificDamageType` 为真时只认 `_acceptDamageType` 和真实伤害，别的修正（治疗也算）写入失败；`_hasSp` 为假时技力修正写入失败；`_onlyAffectSpecificModeIndex` 为真时只在 `_specificModeIndex` 模式下如此，别的模式同普通敌人。`_basicEffects` 只是特效 |
 
-| `Torappu.Battle.EnemyGiantBoss` | 延迟登场，等待期间算活着，SP 不动（`0x2BA3364`、`0x2BA3AD0`、`0x2BA3C18`）；阻挡和按格查询逐个比登记的子格 |
+| `Torappu.Battle.EnemyGiantBoss` | 延迟登场，等待期间算活着，SP 不动（`0x2BA3364`、`0x2BA3AD0`、`0x2BA3C18`）；配了 `_locateTileEffectKey` 和有效召唤物的，登场时在身下各格放上它，先清走格上的干员（`0x2BA34B4`、`0x2997B1C`）；阻挡和按格查询逐个比登记的子格 |
 | `Torappu.Battle.FootballEnemy` | 任何伤害和推动都改写力；碰到的对象执行 `_actionsWhenCollide`（`0x2BA5AF4`、`0x2BA6478`、`0x2BA6F1C`） |
-| `Torappu.Battle.EnemyRistar` | 推动写下受击上限，不产生冲量；不能被拉（`0x2BA4918`、`0x2BA4A38`） |
+| `Torappu.Battle.EnemyRistar` | 推动写下受击上限，不产生冲量；不能被拉（`0x2BA4918`、`0x2BA4A38`）；受击计数的模式里，受伤后从计数增益的黑板重读 `hit_count`（`0x2BA4828`、`0x2BA4730`） |
 | `Torappu.Battle.BounceEnemy` | 被拉时清掉碰撞体的共用材质，结束后还回（`0x2B59FE8`、`0x2B5A0C8`） |
 | `Torappu.Battle.TakeDamageMoveBackEnemy` | 受到的伤害按比例化成倒退的路程（`0x2BBD2B0`） |
 | `Torappu.Battle.FollowerEnemy`、`BObjectFollowerEnemy` | 站在宿主处，宿主没了就死（`0x2BA5128`、`0x2B58FA0`） |
@@ -399,7 +398,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
   | `Knockback` | 见「推动」。推力为 0 时返回假（`0x327A750`） | `_useSourceDirection` |
   | `InstantKill` | 结束目标，`_killSource` 时结束来源，并返回它是否仍存活（`0x322B0C8`）。依次看：`_noReason` 以原因 7 离场；`_markReachExit` 以原因 1 离场，`_switchState` 时先进入 REACH_EXIT，只有这样才继续往前走（`0x2B93DD0`）；否则自杀（`0x27B9380`），增益和 Undeadable 都救不了（`0x27BD5E4`、`0x27BD8C0`），`_noSource` 时原因是 8 | `_skipReborn`（等 T10）；`_withdrawIfRallyPoint`（等 T11） |
   | `SetDisappear` | 只对敌人（`0x334D858`）：先发 28 或 43，再改标志；消失时进入 DISAPPEAR，出现时强制转向路线（`0x273BBA8`、`0x2B87EFC`）。消失的单位不能被另一方选中、受伤或阻挡，走不动，游标的等待照常计时 | |
-  | `SwitchSide` | 注销，改阵营，再登记到各表末尾（`0x2BCF81C`）。阵营取黑板的 `value`，没有则为 `_sideType`（`0x334B27C`） | 不是单一阵营的值；`_alwaysShowEnemyHp`、`_markEnemyKilled`（等 T13） |
+  | `SwitchSide` | 注销，改阵营，再登记到各表末尾（`0x2BCF81C`）。阵营取黑板的 `value`，没有则为 `_sideType`（`0x334B27C`） | 不是单一阵营的值 |
 
 - *节点的执行。* `run_actions`（[action.rs](../src/engine/action.rs)）与 `ActionUtil.RunActions`（`0x3377290`）相同：上一个结果从真开始；节点不允许本次来源（`allowedSource`，`0x33774C0`）或执行条件不满足（`0x33774D4`）时，列表到此为止并返回假；否则执行它，用它的结果取代上一个。所以节点返回假并不结束列表：其后 `AlwaysNext` 总是执行，`IfNot` 只在上一个为假时执行，两者都返回真，其余节点要求上一个为真（`0x33771BC`）。空列表返回真。例如 `Evade`、`IfNot`、`CreateBuff` 只反击没有被闪避的命中。
 - *事件的遍历。* 除 `ON_BUFF_START` 和 `ON_BUFF_FINISH` 外，事件都由 `raise` 发起（`0x27614C8`、`0x2762CA0`、`0x2764230`、`0x2763964`、`0x276B8F8`、`0x276BDF4`）：取增益列表的副本，按 UID 次序，轮到时再查该增益是否生效（`0x27616EC`、`0x2762EC4`、`0x276446C`、`0x2763BAC`、`0x276BB40`、`0x276C038`），所以在遍历中失效的不再收到；倍率、伤害和取消原因依次传给下一个节点和下一个增益，下一次命中重新开始。已失效的增益在遍历之后收尾，没有任何节点时也一样，只有 `ON_POST_TRY_SET_HP_ZERO` 在没有生效的增益有非空列表时不收尾（`0x276BEC4`、`0x273F13C`）。每个增益对每个事件各记一个深度：在自己的节点中再次收到同一事件最多到两层，`ON_TARGET_KILLED` 为十层，再深就跳过它的节点（`0x2741C84`、`0x274B2E8`）；别的增益和别的事件不受影响。
@@ -877,9 +876,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - *方向。* 从来源所在格心指向目标，归一化，与来源的朝向无关；目标转向来源（2B80F48）。
 - *进入。* 速度加上 `方向 × 推力 × 0.5 × 0.02`，质量为 1；0.5 是 moveMultiplier。然后以原因 1 结束施放，写状态 9，解除阻挡。失衡中再次被推动，速度相加，0.1 秒的保护重新计时，不重新进入状态（462C414）。运动学刚体不受冲量（libunity 57EA30），仍进入状态。
 - *减速。* 每次状态更新先令速率减去 `f32(9.81 × 0.5 × dt)`，下限为 0，方向不变（2B98500）。速率不大于 0.1 且保护已过，就在这次更新离开：晕眩中进入 STUN，否则进入 MOVE，下一次更新才迈步。
-- *位移。* 物理阶段在世界坐标中以 binary32 计算：根位置加胶囊质心，加 `速度 × dt`，再减质心；减去地图锚点后舍入到四位小数，再作一次往返（2B98950；libunity 58E0A0–BC、58E1F0–228）。质心只影响 y 的末位，三种胶囊各有常量（`src/stage/prefab/enemy.rs` 的 `CAPSULES`）。
-- *失衡中。* 不能被阻挡，不寻路，不搜索。增益照常计时，所以先被推动再晕眩，离开失衡时只剩余下的时间。游标照常更新：滑过检查点但没有到达，就走回去；某次更新时到达终点就离场，只是越过则不算（2B8D4C0）。敌人之间没有接触（ENEMY_COLLIDER 层不与自身碰撞）。死亡后不再滑动。
-- *高地。* 高地地块有 1×1 的 BoxCollider2D（29993A4），与失衡中的胶囊碰撞。[contact.rs](../src/entity/contact.rs) 按原生的运算顺序移植 `b2World::Step`（libunity 58FCFC）中不旋转的胶囊对固定方框的部分：摩擦 0.4，无弹性，速度迭代 8 次，位置迭代 3 次，然后按撞击时刻分步。相邻地块各算各的接触，所以沿地块接缝滑动时会被下一块的角推开。接触只改变位置和速度，何时离开失衡仍由减速一条决定。
+- *位移。* 物理阶段在世界坐标中以 binary32 计算：根位置加胶囊质心，加 `速度 × dt`，再减质心；减去地图锚点后舍入到四位小数，再作一次往返（2B98950；libunity 58E0A0–BC、58E1F0–228）。质心由形状算出（libunity 58A340），只影响 y 的末位。每步位移的长度不超过 100 × dt（58E04C、58E684）。
+- *失衡中。* 不能被阻挡，不寻路，不搜索。增益照常计时，所以先被推动再晕眩，离开失衡时只剩余下的时间。游标照常更新：滑过检查点但没有到达，就走回去；某次更新时到达终点就离场，只是越过则不算（2B8D4C0）。两个动态刚体之间没有接触（第 9、19、28 层互不碰撞）。死亡后不再滑动。
+- *高地。* 高地地块有 1×1 的 BoxCollider2D（29993A4），与失衡中的胶囊碰撞。[contact.rs](../src/entity/contact.rs) 按原生的运算顺序移植 `b2World::Step`（libunity 58FCFC）中一个不旋转的动态形状对静止形状的部分，静止的有高地、被挡的边、失衡中的运动学单位和不是触发器的光环，按图层表 `MEETS` 过滤：默认材质摩擦 0.4，无弹性，速度迭代 8 次，位置迭代 3 次，然后按撞击时刻分步。相邻地块各算各的接触，所以沿地块接缝滑动时会被下一块的角推开。接触只改变位置和速度，何时离开失衡仍由减速一条决定。
 - *高地事件。* 在地面的敌人滑动中，胶囊外框与周围八格的高地地块相距不到 0.005 时，这次更新触发 OnCollideWithHighLand，除非它正要离开失衡（2B98348、2B97D2C）。它只收尾已结束的增益，不移动敌人。
 
 *依据。* 规则读自指令，胶囊、刚体、图层和物理设置读自导出数据。抓取 92-p56a 的 34 次推动逐位相同：冲量、635 次减速、601 次物理更新的位置和速度，其中 102 次有接触。95-p56d 第 3、4 局的 9 次推动也逐位相同，139 次物理更新中 54 次有接触；第 4 局的 UID 199 沿 X 轴正对地块（F1875）。
@@ -1113,7 +1112,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - *不转身。* 第一次得到方向、强制转向立即完成并结束进行中的转身：出生、切换模式（2BC78BC）、DEAD（2B72194，`_disableRotateWhenDead` 为 1 的不转），以及播放只有正面才有的片段。施放、回到 IDLE、移动和被推动都不强制。切换模式时按最后一次的方向强制转向；敌人的动画只认左右，最后一次若近乎竖直就不经过 FaceSwitcher（26B4D0C），进行中的转身继续。
 - *终点。* 与静止时的姿态逐位相同。
 
-加载要求 FaceSwitcher 的 `_switchTime` 为正，皮肤中它的旋转为零或已知的一种绕 Z 微转（`b3053eb1`），敌人的 `_neverImmediatelyFaceSwitcher` 为 0。准入敌人的受击挂点都在转轴上，所以转身不改变它们的受击位置，只改变枪口。
+加载要求 FaceSwitcher 的 `_switchTime` 为正，皮肤中它的旋转为零或已知的一种绕 Z 微转（`b3053eb1`），敌人的 `_neverImmediatelyFaceSwitcher` 为 0。敌人的挂点随它所在的节点转：FaceSwitcher 的 x 取反，骨架绕 y 转 180°。
 
 *依据。* 95-p56d 第 2 局的流星（UID 84）在 F1312 施放时从右转向左，火球 91 每帧的瞄准点都录到了（`aim56`，seq 559351–559980），F1313 至 F1317 逐位相同；第 0 局的幽灵鲨（UID 12）在 F1391、F1392 受击时正在转身，只差 z 的末位（seq 133712）。前五局的 507 行瞄准点全部相同。46 份参考中没有在转身时发射的投射物。中途再转、强制转向（包括切换模式）和 DEAD 只读自指令，没有抓取。
 

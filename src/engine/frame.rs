@@ -119,12 +119,20 @@ impl BattleController {
     /// BattleController.OnTick (RVA 0x26D921C) uses controller-owned snapshot buffers.
     /// Tick and birth callbacks, routine steps, predicates, invokes and event callbacks must not
     /// re-enter `on_tick`, replace the controller or swap it out. A panicking tick cannot be resumed.
-    pub fn on_tick(&mut self, mut callback: impl FnMut(&mut Self, TickEvent)) {
-        assert!(
-            self.game().and_then(|game| game.result()).is_none(),
-            "on_tick called after the game finished at frame {}",
-            self.fixed_frame_cnt()
-        );
+    pub fn on_tick(&mut self, callback: impl FnMut(&mut Self, TickEvent)) {
+        if self.mode.allow_manual_tick(self) {
+            self.step_frame(callback);
+        }
+    }
+
+    /// 26EE304–3E0: the mode, not the driver, owns the decision to call OnTick.
+    pub(crate) fn fixed_update(&mut self, paused: bool, always_move: bool) {
+        if self.is_playing() && (!paused || always_move) {
+            self.mode.clone().tick(self, |b| b.step_frame(|_, _| {}));
+        }
+    }
+
+    fn step_frame(&mut self, mut callback: impl FnMut(&mut Self, TickEvent)) {
         let dt = self.advance_clock();
         for (step, phase) in FrameStep::ALL {
             if let Some(phase) = phase {

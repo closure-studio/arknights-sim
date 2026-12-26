@@ -148,7 +148,10 @@ impl Shooting {
     /// 302C718.
     fn aim(&self, b: &BattleController, a: &AbilityRef, target: InstanceId) -> Aim {
         let place = b.root_position(target);
-        let tile = || b.tile_point(b.root_tile(target));
+        let tile = || {
+            b.root_tile(target)
+                .map_or([0.; 3], |tile| b.tile_point(tile))
+        };
         Aim::Fixed(match self.to {
             Destination::Target => return b.aim_at(target, MountKind::HIT),
             Destination::Input => {

@@ -2,13 +2,16 @@
 //! (chapter 18 of P5_BATTLE_FRAMEWORK.md).
 use super::BattleController;
 use crate::engine::context::Layer;
-use crate::engine::{Arg, BuffEvent, EnemyState, Flag, Fp, InstanceId, UnitEvent};
+use crate::engine::{
+    Arg, BuffEvent, EnemyState, Flag, Fp, InstanceId, ObjectPtr, RangeOptions, UnitEvent,
+};
 use crate::entity::cursor::{At, CursorOptions, Slot};
-use crate::entity::{Heights, obstacle_force};
+use crate::entity::{BlockManager, Heights, obstacle_force};
 use crate::math::{EPS, Vec2, is_zero, norm, store};
 use crate::stage::GridPosition;
 use crate::stage::map::MotionMode;
 use crate::stage::route::{RouteData, RouteRef};
+use crate::trace::Event;
 use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
@@ -54,7 +57,10 @@ impl BattleController {
     /// AddListener and RemoveListener of a tile.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "P6 DoTileS3, whose buff is the only belt")
+        expect(
+            dead_code,
+            reason = "P6 ConveyorEnemyTileListener 3157FB4, the only belt"
+        )
     )]
     pub(crate) fn lay_belt(&mut self, tile: GridPosition, belt: &Arc<dyn Belt>, on: bool) {
         let belts = &mut self.running_game().belts;
@@ -173,8 +179,13 @@ impl BattleController {
         self.face_to(id, to, false, false);
     }
 
-    /// CalculateMoveDelta 29D3C70. A zero direction still steers the old velocity toward zero.
+    /// CalculateMoveDelta of its controller.
     pub(crate) fn move_delta(&mut self, id: InstanceId, direction: Vec2, dt: f32) -> Vec2 {
+        let class = Arc::clone(&self.enemy(id).steering.class);
+        class.delta(self, id, direction, dt)
+    }
+    /// 29D3C70. A zero direction still steers the old velocity toward zero.
+    pub(crate) fn common_move_delta(&mut self, id: InstanceId, direction: Vec2, dt: f32) -> Vec2 {
         let speed = self.enemy(id).speed(self.stage());
         if speed <= EPS || !self.enemy(id).unit.can_move() {
             self.enemy_mut(id).hanging = true;
@@ -184,9 +195,30 @@ impl BattleController {
         let direction = norm(direction);
         let (mut fx, mut fy) = self.steering_force(id, direction, speed);
         self.enemy_mut(id).hanging = is_zero(direction) && is_zero((fx, fy));
-        let (dx, dy) = direction;
-        // _CalculateSteeringForce 29D4180.
-        let own = *self.enemy(id).steering.class.base();
+        let class = Arc::clone(&self.enemy(id).steering.class);
+        (fx, fy) = class.steer(self, id, (fx, fy), direction);
+        let mut x = vx + fx * dt;
+        let mut y = vy + fy * dt;
+        let speed_squared = x * x + y * y;
+        if speed_squared > speed * speed {
+            let length = speed_squared.sqrt();
+            x = (x / length) * speed;
+            y = (y / length) * speed;
+        }
+        self.enemy_mut(id).steering.velocity = (x, y);
+        (x * dt, y * dt)
+    }
+
+    /// _CalculateSteeringForce 29D4180: `force` with what turns it towards the `direction`.
+    pub(crate) fn common_steer(
+        &self,
+        id: InstanceId,
+        (mut fx, mut fy): Vec2,
+        (dx, dy): Vec2,
+    ) -> Vec2 {
+        let enemy = self.enemy(id);
+        let (speed, own) = (enemy.speed(self.stage()), enemy.steering.class.base());
+        let (vx, vy) = enemy.steering.velocity;
         let (factor, most) = match self.stage().steering {
             true => (own.steering_factor, own.max_force),
             false => (100., 100.),
@@ -199,16 +231,7 @@ impl BattleController {
             fx = most * (fx / length);
             fy = most * (fy / length);
         }
-        let mut x = vx + fx * dt;
-        let mut y = vy + fy * dt;
-        let speed_squared = x * x + y * y;
-        if speed_squared > speed * speed {
-            let length = speed_squared.sqrt();
-            x = (x / length) * speed;
-            y = (y / length) * speed;
-        }
-        self.enemy_mut(id).steering.velocity = (x, y);
-        (x * dt, y * dt)
+        (fx, fy)
     }
 
     /// CalculateIsHanging 29D4398: what pushes it aside while it walks.
@@ -246,7 +269,9 @@ impl BattleController {
             return;
         }
         // TryGetConveyorVelocityForEntity 2996660.
-        let tile = self.root_tile(id);
+        let Some(tile) = self.root_tile(id) else {
+            return;
+        };
         let mut velocity = (0., 0.);
         let belts = self.belts(tile).to_vec();
         for belt in belts {
@@ -360,7 +385,7 @@ impl BattleController {
             MotionMode::Walk => 0.,
             MotionMode::Fly => enemy.prefab.bound_offset,
         };
-        let tile = enemy.registered.filter(|&tile| self.on_map(tile));
+        let tile = self.root_tile(id);
         // Tile.height 2993734.
         let height = |tile| {
             let tile = self.map().tile(tile);
@@ -371,8 +396,8 @@ impl BattleController {
 
     /// _GetRootTileDeltaHeight 2B8A830.
     fn tile_rise(&self, id: InstanceId) -> f32 {
-        let tile = self.enemy(id).registered.filter(|&tile| self.on_map(tile));
-        tile.map_or(0., |tile| self.map().tile(tile).rise)
+        self.root_tile(id)
+            .map_or(0., |tile| self.map().tile(tile).rise)
     }
 
     /// SetEnemyLevitateOffset 2BA1A94.
@@ -385,8 +410,38 @@ impl BattleController {
         self.enemy_mut(id).height.levitate = from - offset;
     }
 
+    /// Enemy.Init 2B8649C.
+    pub(super) fn common_init_enemy(&mut self, id: InstanceId, route: RouteRef) {
+        let side = self.side_type(id);
+        let game = self.running_game();
+        let data = Arc::clone(&game.stage.routes.get(&route).data);
+        let anchor = game.stage.map.anchor();
+        let drawn = game.map_random.vector2(data.spawn_random_range);
+        let enemy = self.enemy_mut(id);
+        enemy.unit.side = side;
+        let offset = enemy.set_out(&data, anchor, drawn);
+        enemy.unit.block = BlockManager::new(enemy.prefab.blocks, data.mode, false);
+        let (foot, locate) = (enemy.foot_offset(), enemy.prefab.locate.clone());
+        if let Some(locate) = locate {
+            let range = self.make_range(locate, ObjectPtr::new(self, id));
+            let options = RangeOptions {
+                id: None,
+                radius: -1.,
+            };
+            self.reset_range(&range, &options, &Default::default());
+            self.enemy_mut(id).locate = Some(range);
+        }
+        self.init(id, false, None);
+        self.record(Event::Foot {
+            uid: self.instance_uid(id),
+            offset: (foot.0.to_bits(), foot.1.to_bits()),
+        });
+        self.start_route(id, route, offset);
+        self.init_current_tile(id);
+    }
+
     /// The first cursor of an enemy, along the route by which it comes.
-    pub(crate) fn start_route(&mut self, id: InstanceId, route: RouteRef, offset: Vec2) {
+    fn start_route(&mut self, id: InstanceId, route: RouteRef, offset: Vec2) {
         let at = At {
             id,
             slot: Slot::Main,
@@ -429,45 +484,144 @@ impl BattleController {
         stage.routes.generate(&stage.map, data)
     }
 
+    pub(crate) fn runtime_route(&mut self, serial: u32, data: RouteData) -> RouteRef {
+        let stage = &mut self.running_game().stage;
+        let old = stage.routes.runtime.get(&serial).cloned();
+        let route = stage.routes.rebuild(&stage.map, data, old);
+        stage.routes.runtime.insert(serial, route.clone());
+        route
+    }
+    pub(crate) fn runtime_extra_route(&mut self, start: GridPosition, data: RouteData) -> RouteRef {
+        let stage = &mut self.running_game().stage;
+        let key = (start.row, start.col);
+        let old = stage.routes.runtime_extra.get(&key).cloned();
+        let route = stage.routes.rebuild(&stage.map, data, old);
+        stage.routes.runtime_extra.insert(key, route.clone());
+        route
+    }
+
     /// set_changeableMotionMode 27AFD14 and OnMotionModeChanged 2B81F80.
     pub(crate) fn set_motion(&mut self, id: InstanceId, mode: MotionMode) {
         if std::mem::replace(&mut self.enemy_mut(id).motion, mode) != mode {
             self.raise(BuffEvent::MotionModeChanged, id, Layer::default());
             // 2B820E4.
-            let at = self.root_tile(id);
-            if self.on_map(at) {
-                let class = Arc::clone(&self.tile(at).class);
-                class.motion_changed(self, at, id);
+            self.tell_tile_of_motion(id);
+        }
+    }
+    /// OnEnemyMotionModeChanged of the tile that it has come onto, if any.
+    pub(super) fn tell_tile_of_motion(&mut self, id: InstanceId) {
+        if let Some(at) = self.root_tile(id) {
+            let class = Arc::clone(&self.tile(at).class);
+            class.motion_changed(self, at, id);
+        }
+    }
+    /// ChangeMotionMode 2B8E5EC, or ResetMotionMode 2B8E688 without a `mode`: it goes on along its way otherwise than
+    /// that asks for, and whoever is blocked with it is not any more.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "P6 ChangeMotionMode, the node that calls it")
+    )]
+    pub(crate) fn change_motion(&mut self, id: InstanceId, mode: Option<MotionMode>) {
+        self.set_motion(id, mode.unwrap_or(self.enemy(id).path));
+        self.release_block(id);
+    }
+
+    /// AddPathCostProfile 2B78268 and RemovePathCostProfile 2B7835C: what `profile` makes easier to walk through, until
+    /// nobody asks for it any more.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "P6 SetEnemyPathCostProfile, the node that calls it"
+        )
+    )]
+    pub(crate) fn ask_path_profile(&mut self, id: InstanceId, profile: u8, on: bool) {
+        if profile == 0 {
+            return;
+        }
+        let enemy = self.enemy_mut(id);
+        let count = enemy.profiles.entry(profile).or_default();
+        match (on, *count) {
+            (true, _) => {
+                *count += 1;
+                enemy.profile |= profile;
             }
+            (false, 0 | 1) => {
+                if enemy.profiles.remove(&profile) == Some(1) {
+                    enemy.profile &= !profile;
+                }
+            }
+            (false, _) => *count -= 1,
+        }
+        let profile = enemy.profile;
+        // Each cursor asks its owner (pathCostProfile 2976208).
+        let mut routes = Vec::new();
+        for cursor in enemy.cursors.iter_mut().flatten() {
+            cursor.profile = profile;
+            routes.push(cursor.route.clone());
+        }
+        let stage = &mut self.running_game().stage;
+        for route in routes {
+            stage.routes.profile(&stage.map, &route, profile);
         }
     }
 
     /// Enemy._UpdateCurrentTile 2B7ECF0. The tile that it is on already is left alone unless by `force`, which
     /// puts it behind the others there.
     pub(crate) fn update_current_tile(&mut self, id: InstanceId, force: bool) {
-        let tile = self.root_tile(id);
-        let tile = self.on_map(tile).then_some(tile);
-        if self.enemy(id).registered == tile && !force {
+        let tile = Some(self.grid(id)).filter(|&tile| self.on_map(tile));
+        let old = self.root_tile(id);
+        if old == tile && !force {
             return;
         }
-        let old = std::mem::replace(&mut self.enemy_mut(id).registered, tile);
         if let Some(old) = old {
-            self.running_game().on_tiles.remove(old, id);
+            self.exit_tile(old, id);
         }
+        self.enemy_mut(id).registered = tile;
         if let Some(tile) = tile {
             self.enter_tile(tile, id);
+        }
+        // Whoever hears of any of this can take it off the tile again, so each step asks anew.
+        if let Some(tile) = self.root_tile(id) {
+            let layer = self.unit(id).map_layer;
+            self.update_side_on_map(id, tile);
+            if self.unit(id).map_layer != layer {
+                self.emit(UnitEvent::MapLayerChanged, id, Arg::Nothing);
+            }
+        }
+        if let Some(tile) = self.root_tile(id) {
             self.root_tile_changed(id, tile);
         }
-        let Some(range) = self.enemy(id).locate.clone() else {
-            return;
-        };
-        self.leave_sub_tiles(id);
-        let mut around = self.find_tiles_in_range(&range, self.enemy(id).map_position());
-        around.retain(|&other| Some(other) != tile);
-        for &tile in &around {
-            self.enter_tile(tile, id);
+        if let Some(tile) = self.root_tile(id) {
+            // _UpdateFrictionFactorAdditional 2B7E11C.
+            let friction = self.tile(tile).class.friction();
+            self.enemy_mut(id).tile_friction = friction;
         }
-        self.enemy_mut(id).sub_tiles = around;
+        if self.enemy(id).locate.is_none() {
+            return;
+        }
+        self.leave_sub_tiles(id);
+        for tile in self.located_tiles(id) {
+            if self.root_tile(id) != Some(tile) {
+                self.enter_tile(tile, id);
+                self.enemy_mut(id).sub_tiles.push(tile);
+            }
+        }
+    }
+    /// The tiles beneath the colliders of its `_locateRange` (EntityLocateRange.FindTiles 2AA629C).
+    pub(crate) fn located_tiles(&self, id: InstanceId) -> Vec<GridPosition> {
+        let enemy = self.enemy(id);
+        let range = enemy.locate.as_ref();
+        range.map_or_else(Vec::new, |range| {
+            self.find_tiles_in_range(range, enemy.map_position())
+        })
+    }
+    /// _UpdatePlayerSideAndMapLayer 2B8A1F0.
+    fn update_side_on_map(&mut self, id: InstanceId, tile: GridPosition) {
+        let side = self.mode.player_side_on_map(self, id, tile);
+        let layer = self.tile(tile).layer;
+        let unit = self.unit_mut(id);
+        (unit.map_layer, unit.player_side) = (layer, side);
     }
     /// Tile.AddEnemy 2998D5C.
     fn enter_tile(&mut self, at: GridPosition, id: InstanceId) {
@@ -475,26 +629,38 @@ impl BattleController {
         let class = Arc::clone(&self.tile(at).class);
         class.entered(self, at, id);
     }
+    /// Tile.RemoveEnemy 2998E68. One that has not come onto it leaves it only without the switch.
+    fn exit_tile(&mut self, at: GridPosition, id: InstanceId) {
+        let had = self.running_game().on_tiles.remove(at, id);
+        if had || !self.remote.delay_tile_update {
+            let class = Arc::clone(&self.tile(at).class);
+            class.left(self, at, id);
+        }
+    }
     /// The part of Enemy.Init for its tile. With the switch it only knows it (_InitCurrentTile 2B86C68), and is
     /// one of its enemies once it leaves BORN.
     pub(crate) fn init_current_tile(&mut self, id: InstanceId) {
         if self.remote.delay_tile_update {
-            let tile = self.root_tile(id);
-            self.enemy_mut(id).registered = Some(tile).filter(|&tile| self.on_map(tile));
+            let tile = Some(self.grid(id)).filter(|&tile| self.on_map(tile));
+            self.enemy_mut(id).registered = tile;
+            if let Some(tile) = tile {
+                self.update_side_on_map(id, tile);
+            }
         } else {
             self.update_current_tile(id, false);
         }
     }
     fn leave_sub_tiles(&mut self, id: InstanceId) {
         for tile in std::mem::take(&mut self.enemy_mut(id).sub_tiles) {
-            self.running_game().on_tiles.remove(tile, id);
+            self.exit_tile(tile, id);
         }
     }
 
-    /// The part of Enemy.OnFinish that takes it off its tile (2B8D084, 2B8D134).
-    pub(crate) fn leave_tile(&mut self, id: InstanceId) {
-        if let Some(old) = self.enemy_mut(id).registered.take() {
-            self.running_game().on_tiles.remove(old, id);
+    /// The part of Enemy.OnFinish that takes it off its tiles (2B8D084, 2B8D134). That it was on the first one is
+    /// forgotten only at the end of that.
+    pub(crate) fn leave_tiles(&mut self, id: InstanceId) {
+        if let Some(old) = self.root_tile(id) {
+            self.exit_tile(old, id);
         }
         self.leave_sub_tiles(id);
     }

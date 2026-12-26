@@ -277,7 +277,8 @@ fn the_first_inactive_player_stops_only_the_second_preview() {
     let mut b = BattleController::with_game_mode(Arc::new(End), 0, 0);
     b.mark_player_active(SideA, false);
     b.start_game(Arc::new(run));
-    assert_eq!(b.global_counter(), 2);
+    // 2A2DCA0 still allocates both enemy templates after the first deck pass.
+    assert_eq!(b.global_counter(), 2 + 2);
     assert_eq!(b.game().unwrap().players.deploy_delta, 7);
     assert_eq!(
         b.card(b.find_card(SideB, 2).unwrap()).state,
@@ -498,4 +499,50 @@ fn manual_flags_and_price_are_observed_at_different_steps() {
     );
     assert!(matches!(result, SpawnResult::Succeeded(Some(_))));
     assert_eq!(b.game().unwrap().cost(), 71);
+}
+
+/// 2BB79FC, 2BB7C54, 2BB8408: once, everybody of the side of the enemies whom it can block, by their UID and
+/// whatever their volume. One of them that is on the other side is not there for it.
+#[test]
+fn a_cage_takes_the_side_of_the_enemies_by_their_uid() {
+    let mut run = device("PropLikeStaticBlockToken", json!({}));
+    let level = super::super::ability_tests::load("main_00-01", &[]);
+    (run.stage, run.enemies) = (level.stage, level.enemies);
+    for enemy in &mut run.enemies {
+        enemy.panel.set(Attribute::MoveSpeed, Fp::from_float(0.01));
+    }
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.enemies().count() >= 4);
+    let ids: Vec<_> = b.enemies().map(|(id, _)| id).collect();
+    let uids: Vec<_> = ids.iter().map(|&id| b.instance_uid(id)).collect();
+    assert!(uids.is_sorted());
+    // The last one of the table takes the place of the first.
+    b.suicide(ids[0], false, true);
+    b.switch_side(ids[1], BattleSide::Ally);
+    for &id in &ids[1..] {
+        b.set_position(id, (5.3, 3.));
+        b.update_current_tile(id, false);
+        b.enemy_mut(id).volume = 100;
+    }
+    let found = b.tables().of_side(BattleSide::Enemy).to_vec();
+    assert!(
+        !found.is_sorted_by_key(|&id| b.instance_uid(id)),
+        "{found:?}"
+    );
+    let direct = Direct {
+        force: true,
+        ..Default::default()
+    };
+    let cage = b
+        .create_runtime_instance(1, ROAD, 1, LOCAL, direct)
+        .unwrap();
+    let class = Arc::clone(&b.unit(cage).class);
+    class.search_blockee(&mut b, cage, true);
+    let taken = b.blocked_by(cage);
+    assert_eq!(taken, ids[2..]);
+    assert_eq!((class.block_cnt(&b, cage), b.blocker(ids[1])), (200, None));
+    // Who comes later is not looked for.
+    b.switch_side(ids[1], BattleSide::Enemy);
+    class.search_blockee(&mut b, cage, false);
+    assert_eq!(b.blocked_by(cage), taken);
 }

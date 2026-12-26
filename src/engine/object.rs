@@ -2,7 +2,9 @@ use std::num::NonZeroU32;
 mod tables;
 
 use super::{BattleController, Enemy, Fp, UnitClass, UnitTweens};
-use crate::entity::{BattleSide, Character, ELEMENTS, Kept, Projectile, Spare, Unit};
+use crate::entity::{
+    BattleSide, Character, ELEMENTS, Kept, Obstacle, ObstacleKey, Projectile, Spare, Unit,
+};
 use crate::stage::map::TileMap;
 use crate::stage::{GridPosition, Stage};
 use crate::trace::Event;
@@ -16,9 +18,10 @@ pub struct InstanceId(usize);
 
 /// BObject.playerSide used by ObjectManager.OnFixedUpdate (RVA 0x29D62B0).
 #[repr(i32)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PlayerSide {
     Invalid = -1,
+    #[default]
     Default = 0,
     SideA = 1,
     SideB = 2,
@@ -59,6 +62,7 @@ impl ObjectPtr {
 
 #[derive(Clone)]
 enum Content {
+    Preview(Box<super::scheduler::Preview>),
     /// The sides that whatever was there last has left (BObject.sideType), if there was anything.
     Plain(PlayerSide, Option<BattleSide>),
     Projectile(Box<Projectile>),
@@ -77,6 +81,7 @@ struct BObject {
 impl BObject {
     fn player_side(&self) -> PlayerSide {
         match &self.content {
+            Content::Preview(_) => PlayerSide::Default,
             Content::Plain(s, _) => *s,
             Content::Projectile(p) => p.player,
             Content::Character(c) => c.unit.player_side,
@@ -85,6 +90,7 @@ impl BObject {
     }
     fn side(&self) -> Option<BattleSide> {
         match &self.content {
+            Content::Preview(_) => None,
             Content::Plain(_, side) => *side,
             Content::Projectile(p) => Some(p.side),
             Content::Character(c) => Some(c.unit.side),
@@ -116,12 +122,20 @@ pub(super) struct ObjectManager {
 impl ObjectManager {
     /// The movement of Physics2D.Simulate (0x26D9650), of each allocation once, whether it is
     /// registered and updated or not.
-    fn simulate(&mut self, map: &TileMap, dt: f32) {
-        for object in &mut self.instances {
+    fn simulate(
+        &mut self,
+        map: &TileMap,
+        others: &[Obstacle],
+        dt: f32,
+    ) -> Vec<(InstanceId, ObstacleKey)> {
+        let mut begun = Vec::new();
+        for (index, object) in self.instances.iter_mut().enumerate() {
             if let Content::Enemy(enemy) = &mut object.content {
-                enemy.simulate(map, dt);
+                let touched = enemy.simulate(map, others, dt).into_iter();
+                begun.extend(touched.map(|other| (InstanceId(index), other)));
             }
         }
+        begun
     }
 
     /// ObjectManager.ctor (RVA 0x29D5E18).
@@ -248,7 +262,7 @@ impl BattleController {
         let mut ids = manager.objects.iter().copied();
         ids.find(|&id| {
             let own = match &manager.instances[id.0].content {
-                Content::Plain(..) | Content::Projectile(_) => return false,
+                Content::Preview(_) | Content::Plain(..) | Content::Projectile(_) => return false,
                 Content::Enemy(enemy) => enemy.unit.object,
                 Content::Character(character) => character.unit.object,
             };
@@ -285,7 +299,7 @@ impl BattleController {
         match &mut self.object_manager.instances[id.0].content {
             Content::Character(c) => Some(&mut c.unit),
             Content::Enemy(e) => Some(&mut e.unit),
-            Content::Plain(..) | Content::Projectile(_) => None,
+            Content::Preview(_) | Content::Plain(..) | Content::Projectile(_) => None,
         }
     }
     pub(crate) fn character_and_tweens(
@@ -302,7 +316,9 @@ impl BattleController {
         let unit = match &mut self.object_manager.instances[id.0].content {
             Content::Character(c) => &mut c.unit,
             Content::Enemy(e) => &mut e.unit,
-            Content::Plain(..) | Content::Projectile(_) => unreachable!("expected unit"),
+            Content::Preview(_) | Content::Plain(..) | Content::Projectile(_) => {
+                unreachable!("expected unit")
+            }
         };
         let table = &mut self.tweens;
         (unit, UnitTweens { table, unit: id })
@@ -351,11 +367,20 @@ impl BattleController {
         match &self.object_manager.instances[id.0].content {
             Content::Character(c) => Some(&c.unit),
             Content::Enemy(e) => Some(&e.unit),
-            Content::Plain(..) | Content::Projectile(_) => None,
+            Content::Preview(_) | Content::Plain(..) | Content::Projectile(_) => None,
         }
     }
-    /// Entity.rootTile: the tile under the unit.
-    pub(crate) fn root_tile(&self, id: InstanceId) -> GridPosition {
+    /// Entity.rootTile (slot 52). That of an enemy is the one that it has come onto last (2B7A5E0): not always the
+    /// one under it, and none off the map.
+    pub(crate) fn root_tile(&self, id: InstanceId) -> Option<GridPosition> {
+        if self.is_enemy(id) {
+            self.enemy(id).registered
+        } else {
+            Some(self.character(id).tile)
+        }
+    }
+    /// Entity.gridPosition: the cell under the unit, which can be off the map.
+    pub(crate) fn grid(&self, id: InstanceId) -> GridPosition {
         if self.is_enemy(id) {
             let (x, y) = self.enemy(id).map_position();
             GridPosition::from_vector_position(x, y)
@@ -438,6 +463,24 @@ impl BattleController {
     pub(super) fn recycle_projectile(&mut self, id: InstanceId) {
         self.recycle_slot(id);
     }
+    pub(super) fn place_preview(&mut self, id: InstanceId, preview: super::scheduler::Preview) {
+        self.object_manager.instances[id.0].content = Content::Preview(Box::new(preview));
+    }
+    pub(super) fn route_preview(&self, id: InstanceId) -> &super::scheduler::Preview {
+        let Content::Preview(p) = &self.object_manager.instances[id.0].content else {
+            unreachable!("expected a route preview")
+        };
+        p
+    }
+    pub(super) fn preview_mut(&mut self, id: InstanceId) -> &mut super::scheduler::Preview {
+        let Content::Preview(p) = &mut self.object_manager.instances[id.0].content else {
+            unreachable!("expected a route preview")
+        };
+        p
+    }
+    pub(super) fn recycle_preview(&mut self, id: InstanceId) {
+        self.recycle_slot(id);
+    }
     pub(super) fn place_enemy(&mut self, id: InstanceId, enemy: Enemy) {
         self.object_manager.instances[id.0].content = Content::Enemy(enemy);
     }
@@ -449,7 +492,7 @@ impl BattleController {
             .objects
             .iter()
             .filter_map(|&id| match &manager.instances[id.0].content {
-                Content::Plain(..) | Content::Projectile(_) => None,
+                Content::Preview(_) | Content::Plain(..) | Content::Projectile(_) => None,
                 Content::Character(c) => Some((id, &c.unit)),
                 Content::Enemy(e) => Some((id, &e.unit)),
             })
@@ -461,7 +504,10 @@ impl BattleController {
             .objects
             .iter()
             .filter_map(|&id| match &manager.instances[id.0].content {
-                Content::Plain(..) | Content::Projectile(_) | Content::Character(_) => None,
+                Content::Preview(_)
+                | Content::Plain(..)
+                | Content::Projectile(_)
+                | Content::Character(_) => None,
                 Content::Enemy(enemy) => Some((id, enemy)),
             })
     }
@@ -529,13 +575,14 @@ impl BattleController {
 
     /// Physics2D.Simulate and OnAfterPhysicSimulate (0x26D9628–0x26D9724).
     pub(super) fn simulate_physics(&mut self, dt: f32) {
+        let others = self.obstacles();
         let Some((stage, objects)) = self.stage_and_objects() else {
             return;
         };
-        objects.simulate(&stage.map, dt);
+        let begun = objects.simulate(&stage.map, &others, dt);
         // The contact callbacks come before Physics2D.Simulate returns.
         self.enter_contacts();
-        self.enter_collisions();
+        self.enter_collisions(begun);
         let mut index = 0;
         while let Some(&id) = self.object_manager.physic_objects.get(index) {
             let (stage, enemy) = self.stage_and_enemy(id);
@@ -547,7 +594,7 @@ impl BattleController {
     pub(super) fn late_tick(&mut self, id: InstanceId, dt: f32) {
         if matches!(
             self.object_manager.instances[id.0].content,
-            Content::Plain(..) | Content::Projectile(_)
+            Content::Preview(_) | Content::Plain(..) | Content::Projectile(_)
         ) {
             return;
         }
@@ -557,6 +604,7 @@ impl BattleController {
         // One that was recycled since the snapshot is not asked for (29D64B0-650C): a unit finds that it is not
         // alive.
         match &self.object_manager.instances[id.0].content {
+            Content::Preview(_) => self.tick_preview(id, dt),
             Content::Projectile(_) if self.instance_uid(id) != 0 => self.tick_shot(id, dt),
             Content::Plain(..) | Content::Projectile(_) => (),
             Content::Character(_) | Content::Enemy(_) => self.tick_unit(id, dt),

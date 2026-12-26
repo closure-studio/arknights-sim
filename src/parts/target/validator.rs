@@ -104,7 +104,9 @@ impl ValidatorClass for InToken {
         let Some(owner) = owner.filter(|&o| b.is_character(o)) else {
             return false;
         };
-        let tile = b.root_tile(id);
+        let Some(tile) = b.root_tile(id) else {
+            return false;
+        };
         let linked: Vec<_> = b.token_or_host(owner).collect();
         linked
             .into_iter()

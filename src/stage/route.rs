@@ -46,6 +46,26 @@ pub(crate) struct RouteData {
 }
 
 impl RouteData {
+    pub(crate) fn move_and_wait(&mut self, time: f32) {
+        let point = CheckpointData {
+            kind: CheckpointData::MOVE,
+            time: 0.,
+            position: self.end,
+            reach_offset: (0., 0.),
+            random_offset: false,
+            reach_distance: 0.,
+        };
+        self.checkpoints.push(point);
+        if time > 0. {
+            self.checkpoints.push(CheckpointData {
+                kind: 1,
+                time,
+                position: GridPosition { row: 0, col: 0 },
+                ..point
+            });
+        }
+    }
+
     /// One that the battle makes: its constructor (44350B0) allows diagonals and asks for nothing else.
     pub(crate) fn new(mode: MotionMode, start: GridPosition, end: GridPosition) -> Self {
         Self {
@@ -187,19 +207,40 @@ impl Routes {
         self.all.insert(Route::build(map, data, [0]))
     }
 
-    /// GenerateRuntimeTraceRoute (296E128) without points of its own.
+    /// 296DCF8, 296E34C: a second generation mutates the route, not the cursors' saved data.
+    pub(crate) fn rebuild(
+        &mut self,
+        map: &TileMap,
+        data: RouteData,
+        old: Option<RouteRef>,
+    ) -> RouteRef {
+        if let Some(route) = old {
+            let current = self.all.get_mut(&route);
+            *current = Route::build(map, data, current.maps.keys().copied());
+            route
+        } else {
+            self.generate(map, data)
+        }
+    }
+
+    /// GenerateRuntimeTraceRoute (296E128). The first request alone decides whether to wait.
     pub(crate) fn generate_trace(
         &mut self,
         map: &TileMap,
         to: GridPosition,
         mode: MotionMode,
+        wait: bool,
     ) -> RouteRef {
         let key = (mode, to.row, to.col);
         if let Some(route) = self.trace.get(&key) {
             return route.clone();
         }
         let zero = GridPosition { row: 0, col: 0 };
-        let route = self.generate(map, RouteData::new(mode, zero, to));
+        let mut data = RouteData::new(mode, zero, to);
+        if wait {
+            data.move_and_wait(f32::MAX);
+        }
+        let route = self.generate(map, data);
         self.trace.insert(key, route.clone());
         route
     }
@@ -252,10 +293,34 @@ impl Routes {
 }
 
 impl Stage {
-    /// Map.CheckReachable (29697C8) with `avoidObstacleLike`, whose map leads to `from`.
-    pub(crate) fn reachable(&self, mode: MotionMode, from: GridPosition, to: GridPosition) -> bool {
-        Route::build(&self.map, RouteData::new(mode, to, from), [0])
-            .reachable(&self.map, true, true)
+    /// Map.TryCalculatePathFindingDistance (296E58C) on the map as it is now: how far `start` is from `to` for one
+    /// that asks for the `profile`.
+    pub(crate) fn path_distance(
+        &self,
+        mode: MotionMode,
+        to: GridPosition,
+        start: GridPosition,
+        profile: u8,
+    ) -> Option<i32> {
+        if !self.map.contains(start) {
+            return None;
+        }
+        let nodes = generate(&self.map, to, &RouteData::new(mode, start, to), profile);
+        let node = nodes[self.map.index(start)];
+        node.valid().then_some(node.distance)
+    }
+    /// Map.CheckReachable (29697C8), whose map leads to `from`. With `avoid` nothing between the two is like an
+    /// obstacle; `to` itself can be (297FF14).
+    pub(crate) fn reachable(
+        &self,
+        mode: MotionMode,
+        from: GridPosition,
+        to: GridPosition,
+        avoid: bool,
+    ) -> bool {
+        let distance = self.path_distance(mode, from, to, 0);
+        distance
+            .is_some_and(|distance| !avoid || distance - self.map.tile(to).cost < TileMap::OBSTACLE)
     }
     /// Map.TryGetInitialLOrR (2969F14): the side of `column` on which the routes start, unless they
     /// start on both or all in it.
@@ -334,12 +399,13 @@ fn generate(map: &TileMap, target: GridPosition, data: &RouteData, profile: u8) 
     while let Some(p) = queue.pop_front() {
         let i = map.index(p);
         open[i] = false;
-        for (dr, dc) in FOUR {
+        for (to, (dr, dc)) in FOUR.into_iter().enumerate() {
             let q = GridPosition {
                 row: p.row + dr,
                 col: p.col + dc,
             };
-            if !map.passable(q, mode) {
+            // CheckPassableGoto 297F8BC: from there back to here.
+            if !map.goes(q, mode, (to + 2) % 4) {
                 continue;
             }
             let cost = match mode {
@@ -450,8 +516,7 @@ struct Ray<'a> {
 }
 
 impl Ray<'_> {
-    /// CheckObstacleLikeOrInvalid (2980B3C). No tile closes one of its sides, which loading checks
-    /// (`mapData.blockEdges`), so each valid node lets everyone go in each direction.
+    /// CheckObstacleLikeOrInvalid (2980B3C).
     fn bad(&self, p: GridPosition) -> bool {
         let own = self.map.tile(p);
         !self.nodes[self.map.index(p)].valid()
@@ -493,15 +558,26 @@ impl Ray<'_> {
                 }
             }
         }
+        // Along the longer axis (UP or RIGHT) and across it, as numbers of FOUR.
+        let along = if steep { 0 } else { 1 };
+        let across = (if steep { 1 } else { 0 }) + if step > 0 { 0 } else { 2 };
+        let goes = |p, to| self.map.goes(p, self.mode, to);
         let mut error = -d;
         let mut y = y0;
         for x in x0..=x1 {
-            if self.bad(cell(x, y)) {
+            // 2980598 asks the last one too.
+            if self.bad(cell(x, y)) || !goes(cell(x, y), along) {
                 return false;
             }
             error += 2 * m;
             if error >= 0 && x < x1 {
-                if self.bad(cell(x, y + step)) || self.bad(cell(x + 1, y)) {
+                let (beside, ahead) = (cell(x, y + step), cell(x + 1, y));
+                if self.bad(beside)
+                    || self.bad(ahead)
+                    || !goes(cell(x, y), across)
+                    || !goes(ahead, across)
+                    || !goes(beside, along)
+                {
                     return false;
                 }
                 y += step;
@@ -520,33 +596,9 @@ pub(crate) fn seconds(point: &CheckpointData) -> Fp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stage::map::Tile;
 
     fn at(row: i32, col: i32) -> GridPosition {
         GridPosition { row, col }
-    }
-
-    fn open(height: usize, width: usize) -> TileMap {
-        let tile = Tile {
-            key: "tile_road".into(),
-            class: Arc::new(crate::parts::tile::Plain),
-            passable: 3,
-            overlap_height: None,
-            highland: false,
-            wall: false,
-            buildable: 0,
-            conditions: 0,
-            players: 0,
-            overlap: true,
-            manual_overlap: false,
-            kinds: Tile::DEFAULT,
-            cost: 1,
-            trench: false,
-            starts: false,
-            height: 0.,
-            rise: 0.,
-        };
-        TileMap::new(width, height, vec![tile; width * height])
     }
 
     fn point(kind: i32, position: GridPosition) -> CheckpointData {
@@ -570,7 +622,7 @@ mod tests {
 
     #[test]
     fn a_route_without_diagonals_still_joins_the_cells_of_a_line() {
-        let map = open(3, 3);
+        let map = TileMap::open(3, 3);
         let mut data = RouteData::new(MotionMode::Walk, at(0, 0), at(0, 2));
         data.diagonal = false;
         let node = made(&map, data);
@@ -583,7 +635,7 @@ mod tests {
 
     #[test]
     fn the_points_add_up_and_one_who_appears_goes_on_from_there() {
-        let map = open(1, 9);
+        let map = TileMap::open(1, 9);
         let mut data = RouteData::new(MotionMode::Walk, at(0, 0), at(0, 8));
         data.checkpoints = vec![point(0, at(0, 1)), point(0, at(0, 3))];
         let node = made(&map, data.clone());
@@ -599,7 +651,7 @@ mod tests {
 
     #[test]
     fn a_wall_hides_the_end_and_an_obstacle_only_for_those_who_avoid_it() {
-        let mut map = open(1, 3);
+        let mut map = TileMap::open(1, 3);
         let mut routes = Routes::default();
         let data = |mode| RouteData::new(mode, at(0, 0), at(0, 2));
         let (walk, fly) = (
@@ -630,8 +682,46 @@ mod tests {
         assert!(!routes.get(&walk).reachable(&map, false, false));
         assert!(routes.get(&own).reachable(&map, false, false));
         // One that traces somebody is made once for each cell.
-        let trace = routes.generate_trace(&map, at(0, 2), MotionMode::Walk);
-        assert!(trace == routes.generate_trace(&map, at(0, 2), MotionMode::Walk));
-        assert!(trace != routes.generate_trace(&map, at(0, 2), MotionMode::Fly));
+        let trace = routes.generate_trace(&map, at(0, 2), MotionMode::Walk, false);
+        assert!(trace == routes.generate_trace(&map, at(0, 2), MotionMode::Walk, true));
+        assert!(routes.get(&trace).data.checkpoints.is_empty());
+        let fly = routes.generate_trace(&map, at(0, 2), MotionMode::Fly, true);
+        assert!(trace != fly);
+        assert_eq!(
+            routes.get(&fly).data.checkpoints[1].time.to_bits(),
+            0x7f7fffff
+        );
+    }
+    /// 297189C: an edge stops both ways across it, for its own modes, and the shortcuts past it (2980598).
+    #[test]
+    fn an_edge_is_closed_from_both_sides_for_its_modes() {
+        use MotionMode::{Fly, Walk};
+        let distance = |map: &TileMap, mode, from, to| {
+            let node = made(map, RouteData::new(mode, from, to));
+            let node = node(RouteMap::Target, from);
+            (node.distance, node.next == Some(to))
+        };
+        let (left, right) = (at(0, 0), at(0, 2));
+        let free = TileMap::open(2, 3);
+        assert_eq!(distance(&free, Walk, left, right), (2, true));
+        for (tile, to) in [(at(0, 1), 1), (at(0, 2), 3)] {
+            let mut map = free.clone();
+            map.close_edge(tile, to, Walk.bit());
+            for (from, to) in [(left, right), (right, left)] {
+                assert_eq!(distance(&map, Walk, from, to), (4, false), "{to:?}");
+                assert_eq!(distance(&map, Fly, from, to), (2, true), "{to:?}");
+            }
+            // Nobody looks across the edge from the other row either.
+            let node = made(&map, RouteData::new(Walk, at(1, 0), right));
+            assert_ne!(node(RouteMap::Target, at(1, 0)).next, Some(right));
+            assert_eq!(map.walls().count(), 1);
+        }
+        // Only an edge for those who fly alone has no collider.
+        let mut map = free.clone();
+        map.close_edge(at(0, 1), 1, Fly.bit());
+        assert_eq!(distance(&map, Walk, left, right), (2, true));
+        assert_eq!(map.walls().count(), 0);
+        map.close_edge(at(0, 1), 1, 0);
+        assert_eq!(map.walls().count(), 1);
     }
 }
