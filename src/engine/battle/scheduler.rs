@@ -1,8 +1,10 @@
 //! SchedulerDriver and its independently hosted schedulers (2A41C18, 2A39AB8).
+pub(crate) mod branch;
 mod ledger;
 mod preview;
 mod queue;
 mod spawn;
+pub(crate) mod summon;
 #[cfg(test)]
 mod tests;
 use super::{BattleController as B, Game, GameResult, SchedulerCounts, finish::Tail};
@@ -19,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
+pub(crate) use branch::Pick;
 pub(crate) use preview::Preview;
 pub(crate) use queue::{Done, Execute, execute_queue};
 pub(crate) use spawn::Options;
@@ -31,6 +34,9 @@ pub(crate) type Completed = Arc<dyn Fn(&mut B, Sid) + Send + Sync + UnwindSafe +
 
 pub(crate) trait WaveHandler: Send + Sync + UnwindSafe + RefUnwindSafe {
     fn skipping(&self, b: &B, s: Sid) -> bool;
+    fn skipping_branch(&self, b: &B, s: Sid) -> bool {
+        b.scheduler(s).skip_branch
+    }
     fn before(&self, b: &mut B, s: Sid, w: &WaveRef) -> Routine;
     fn after(&self, b: &mut B, s: Sid, w: &WaveRef) -> Routine;
     fn execute(&self, b: &mut B, s: Sid) -> Routine;
@@ -62,6 +68,7 @@ pub(crate) struct Input {
     pub layer: i32,
     pub necessary: bool,
     pub waves: Vec<Wave>,
+    pub branches: crate::stage::schedule::Branches,
     pub enable: BTreeSet<Arc<str>>,
     pub disable: BTreeSet<Arc<str>>,
     pub immediate_skip: bool,
@@ -101,6 +108,8 @@ pub(crate) struct Scheduler {
     pub fragment: usize,
     pub blocking: i32,
     pub skipping: bool,
+    pub skip_branch: bool,
+    branches: BTreeMap<Arc<str>, branch::Branch>,
     pub post_delay: bool,
     pub allow_summon: bool,
     immediate_skip: bool,
@@ -110,6 +119,7 @@ pub(crate) struct Scheduler {
 pub(crate) struct EnemyItem {
     pub entry: EnemyEntry,
     pub template: usize,
+    pub spec: Arc<crate::stage::squad::EnemySpec>,
     pub delay: f32,
     pub valid_count: Option<i32>,
 }
@@ -144,6 +154,8 @@ impl Scheduler {
             fragment: 0,
             blocking: 0,
             skipping: false,
+            skip_branch: false,
+            branches: BTreeMap::new(),
             post_delay: false,
             allow_summon: true,
             immediate_skip: input.immediate_skip,
@@ -178,6 +190,13 @@ impl Scheduler {
             (self.counts.killed as f32 / self.total as f32).clamp(0., 1.)
         }
     }
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Act1Vase and ArkDexCapture mode calls 2814FC0, 2D1C690"
+        )
+    )]
     pub fn add_total(&mut self, by: i32) {
         if by > 0 {
             self.total = self.total.wrapping_add(by);
@@ -297,6 +316,7 @@ impl B {
             index: MAIN,
             necessary: true,
             waves: self.stage().waves.clone(),
+            branches: self.stage().branches.clone(),
             ..Input::default()
         };
         let subs = mode.sub_schedulers(self);
@@ -376,7 +396,13 @@ impl B {
             }
         }
         let waves = input.waves.into_iter().map(|w| self.make_wave(w)).collect();
+        let branches = input
+            .branches
+            .into_iter()
+            .map(|(key, rows)| (key, self.make_branch(rows)))
+            .collect();
         let sc = self.scheduler_mut(s);
+        sc.branches = branches;
         sc.total = total;
         sc.waves.clear();
         sc.update_waves(waves);

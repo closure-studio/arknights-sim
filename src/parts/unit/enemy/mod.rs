@@ -14,6 +14,16 @@ use crate::trace::Event;
 #[derive(Debug)]
 pub(crate) struct EnemyClass;
 
+impl BattleController {
+    /// InitFaceTo 2B87800, also repeated after moving a summoned enemy.
+    pub(crate) fn init_enemy_face(&mut self, id: InstanceId) {
+        if self.enemy(id).prefab.born_facing {
+            let to = self.next_direction(self.move_cursor(id));
+            self.face_to(id, to, true, false);
+        }
+    }
+}
+
 impl UnitClass for EnemyClass {
     /// 2B7A9E4: with what its level adds (2B7AADC).
     fn max_ep(&self, battle: &BattleController, id: InstanceId) -> Fp {
@@ -68,11 +78,7 @@ impl UnitClass for EnemyClass {
     fn bear_unit(&self, battle: &mut BattleController, id: InstanceId) {
         battle.common_born(id);
         battle.locate_unit(id);
-        // InitFaceTo 2B87800.
-        if battle.enemy(id).prefab.born_facing {
-            let to = battle.next_direction(battle.move_cursor(id));
-            battle.face_to(id, to, true, false);
-        }
+        battle.init_enemy_face(id);
         // 2B87610: the first one of all that it has.
         let mut attached = battle.unit(id).attached.iter();
         let tracer = attached.find(|a| battle.trace_cursor(a).is_some()).cloned();

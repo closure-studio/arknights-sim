@@ -422,9 +422,14 @@ impl BattleController {
         (cursor.marked, cursor.reached_offset) = (false, offset);
     }
     /// Scheduler.GenerateRuntimeTraceRoute.
-    pub(crate) fn trace_route(&mut self, to: GridPosition, mode: MotionMode) -> RouteRef {
+    pub(crate) fn trace_route(
+        &mut self,
+        to: GridPosition,
+        mode: MotionMode,
+        wait: bool,
+    ) -> RouteRef {
         let stage = &mut self.running_game().stage;
-        stage.routes.generate_trace(&stage.map, to, mode)
+        stage.routes.generate_trace(&stage.map, to, mode, wait)
     }
     /// CheckReachable 2983090: whether the route leads on from `from`.
     pub(crate) fn route_leads(&self, route: &RouteRef, from: GridPosition) -> bool {

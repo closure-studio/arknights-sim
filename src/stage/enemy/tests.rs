@@ -63,7 +63,13 @@ fn each_registered_class_of_enemies_is_read_from_a_shipped_prefab() {
     let all = of_units.iter().chain(&of_skills).chain(&of_talents);
     let none = all.filter(|name| read.get(*name).is_none_or(|row| row.0.is_none()));
     let none: Vec<_> = none.copied().collect();
-    let mut expected = [&WITHOUT_MATERIAL[..], &OF_OTHER_UNITS].concat();
+    // 32B256C is a native call edge but no FixedDirectionEnemy ships in the export.
+    let mut expected = [
+        &WITHOUT_MATERIAL[..],
+        &OF_OTHER_UNITS,
+        &["FixedDirectionEnemy"],
+    ]
+    .concat();
     expected.sort_unstable();
     let mut none = none;
     none.sort_unstable();
@@ -151,5 +157,6 @@ fn enemies_of_one_prefab_keep_their_own_keys() {
     let own = data.enemy_entries(prefabs, &refs, None).unwrap();
     let places = ids.each_ref().map(|id| own.position(id).unwrap());
     let keys = places.map(|i| &*own.0[i].prefab_key);
-    assert_eq!((places, keys), ([0, 1, 2], ["enemy_1105_tyokai"; 3]));
+    // 2A2D4BC retains all thirteen preceding references, including those outside the main waves.
+    assert_eq!((places, keys), ([13, 14, 15], ["enemy_1105_tyokai"; 3]));
 }

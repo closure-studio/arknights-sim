@@ -203,9 +203,9 @@ fn public_recycle_rejects_an_enemy_slot() {
 
 #[test]
 fn an_enemy_without_combat_walks_through_a_blocker_and_is_shot() {
-    // 279B320/B92C: two cards, four previews.
-    const OPERATOR: u32 = 5;
-    const RANGER: u32 = 6;
+    // 279B320/B92C and 2A2DCA0: four previews and one enemy template.
+    const OPERATOR: u32 = 6;
+    const RANGER: u32 = 7;
     // The real ones, such as enemy_1008_ghost, have no exported animations.
     let mut r = record("enemy", NCBOW);
     for slot in ["_combat", "_attack", "_attackTrigger"] {

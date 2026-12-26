@@ -40,7 +40,7 @@ use super::target::validator::{self, ValidatorReader};
 use super::target::{sort, tile};
 use crate::engine::{BattleController, InstanceId, Reference, Sort, TileFilter, Weights};
 
-use super::node::{card as card_node, card_buff, schedule};
+use super::node::{card as card_node, card_buff, schedule, summon};
 use super::{card, skill, talent};
 
 pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
@@ -156,6 +156,15 @@ nodes! {
     ("RemoveGameFinishBlockerByKey",|o,_|schedule::block(o,false)),
     ("FinishGame",schedule::finish),
     ("WinGame",schedule::win),
+    ("SummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,false)),
+    ("SurvivalSummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,true)),
+    ("SummonEnemiesOnTargetTile",|o,s| summon::tile(o,s,false)),
+    ("SummonEnemyOnTargetTileWithRuntimeRoute",|o,s| summon::tile(o,s,true)),
+    ("SummonTrackingEnemyWithFixedDirection",summon::fixed),
+    ("MoveNextLevelBranch",schedule::next),
+    ("PickRandomBranchPhase",schedule::random),
+    ("SkipCurrentBranchWave",schedule::skip),
+    ("ModifyRuntimeRouteUseBranchRoute",schedule::route),
     ("FinishCurrentWave",schedule::wave),
     ("TrackEnemyInLaterWave",schedule::later),
     ("ReleaseEnemyFromCurrentWave",schedule::release),
@@ -319,6 +328,7 @@ pub(crate) const TRIGGERS: &[(&str, TriggerReader)] = &[
     ("CardWithProperCountTrigger", trigger::count),
     ("GainCardTrigger", trigger::gain),
     ("DeckCardAddBuffTrigger", trigger::deck_buff),
+    ("LevelBranchTrigger", trigger::branch),
     ("AlwaysTrigger", trigger::always),
     ("GroupTrigger", trigger::group),
     ("NeverTrigger", trigger::never),
@@ -417,6 +427,7 @@ pub(crate) const PROJECTILES: &[(&str, projectile::ClassReader)] = &[
 /// `Torappu.Battle.Projectiles.<class>` of their parts, each with what the others must know of it before it is
 /// read. The others come with P6.
 pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
+    ("SummonEnemyBehaviour", Acts(projectile::summon)),
     ("AdvancedMovement", Acts(projectile::advanced)),
     ("AttachToTarget", Acts(projectile::attach)),
     ("AuraHitBehaviour", Shaped(projectile::aura)),

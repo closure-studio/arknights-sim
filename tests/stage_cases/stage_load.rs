@@ -148,7 +148,7 @@ fn rejects_stage_overrides_and_scripts() {
             ("levelScriptDataCharacterDict", json!({"char": {}})),
         ],
     );
-    // A script is found by the id or by the prefab, and matters to an enemy that appears.
+    // 2A2D4BC reads every reference, not only those named in the main waves.
     let mut cut = with_extra_ref(LURKER);
     cut[DB]["enemies"][2]["value"][0]["enemyData"]["prefabKey"]["m_value"] = json!(DEMON);
     let mut spawned = cut.clone();
@@ -156,7 +156,7 @@ fn rejects_stage_overrides_and_scripts() {
     for key in [LURKER, DEMON] {
         let script = json!({key: {}});
         cut[SCRIPTS]["levelScriptDataEnemyDict"] = script.clone();
-        loads(&cut, key);
+        reject(&cut, SCRIPTS, "levelScriptDataEnemyDict");
         spawned[SCRIPTS]["levelScriptDataEnemyDict"] = script;
         reject(&spawned, SCRIPTS, "levelScriptDataEnemyDict");
     }
@@ -192,9 +192,6 @@ fn rejects_unsupported_options_and_level_mechanics() {
             ("randomSeed", json!(-1)),
             ("optionalRunes", json!([{}])),
             ("globalBuffs", json!([{}])),
-            ("branches", json!({"branch": {}})),
-            ("extraRoutes", json!([{}])),
-            ("enemies", json!([{}])),
             ("operaConfig", json!({"enabled": true})),
             ("runtimeData", json!({"enabled": true})),
             ("excludeCharIdList", json!(["char"])),
@@ -202,6 +199,23 @@ fn rejects_unsupported_options_and_level_mechanics() {
             ("tilesDisallowToLocate", json!([{}])),
             ("cameraPlugin", json!("plugin")),
         ],
+    );
+    // 2A2D4BC reads these rows. Malformed contents now fail at the row rather than the container.
+    let mut cut = CUT.clone();
+    cut[LEVEL]["branches"] = json!({"branch": {}});
+    shape(&cut, LEVEL, "branches.branch.phases", "required member");
+    let mut cut = CUT.clone();
+    cut[LEVEL]["enemies"] = json!([{}]);
+    reject(&cut, LEVEL, "enemies[0]");
+    let mut cut = CUT.clone();
+    cut[LEVEL]["extraRoutes"] = json!([{}]);
+    let error = Root::write(&cut).load(&PREFABS).err().unwrap();
+    assert!(
+        error
+            .failures()
+            .iter()
+            .any(|e| matches!(e, Failure::Shape {path,..} if path == "extraRoutes[].motionMode")),
+        "{error}"
     );
     reject_fields(
         LEVEL,
@@ -226,7 +240,11 @@ fn neutral_members_accept_only_null_or_their_own_empty_type() {
         }
         for value in wrong {
             cut[LEVEL][member] = value;
-            reject(&cut, LEVEL, member);
+            if member == "branches" {
+                shape(&cut, LEVEL, member, "object");
+            } else {
+                reject(&cut, LEVEL, member);
+            }
         }
     }
     let mut cut = CUT.clone();
@@ -388,16 +406,17 @@ fn rejects_unsupported_routes_and_unreachable_legs() {
             ("startPosition", json!({"row":3,"col":2})),
         ],
     );
+    // 29795D4 needs BossRush; the two schedule-clock waits need no special mode.
+    load_fields(
+        LEVEL,
+        "/routes/2/checkpoints/0",
+        &[("type", json!(3)), ("type", json!(4))],
+    );
     reject_fields(
         LEVEL,
         "/routes/2/checkpoints/0",
         "routes[].checkpoints[].",
-        &[
-            ("type", json!(3)),
-            ("type", json!(4)),
-            ("type", json!(9)),
-            ("position", json!({"row":6,"col":0})),
-        ],
+        &[("type", json!(9)), ("position", json!({"row":6,"col":0}))],
     );
     load_fields(
         LEVEL,
@@ -972,14 +991,19 @@ fn valueless_unknown_enemy_members_are_accepted() {
 }
 
 #[test]
-fn an_unused_enemy_is_only_resolved() {
+fn an_unused_enemy_still_needs_a_prefab_for_the_temporary_body() {
     let mut cut = with_extra_ref("unused");
     let overrides = CUT[LEVEL]["enemyDbRefs"][1]["overwrittenData"].clone();
     cut[LEVEL]["enemyDbRefs"][2]["overwrittenData"] = overrides;
     reject(&cut, DB, "unused");
     // By its own data alone it is an enemy without a prefab.
     cut[LEVEL]["enemyDbRefs"][2]["useDb"] = json!(false);
-    loads(&cut, "unused override");
+    // 2A2DCA0 also needs a prefab for a row that no main wave names.
+    let error = Root::write(&cut).load(&PREFABS).err().unwrap();
+    assert!(
+        matches!(error.failures(), [Failure::Refused {path, rule, ..}] if path == "enemy unused" && rule.text() == "SPAWN requires an enemy prefab"),
+        "{error}"
+    );
 }
 
 #[track_caller]

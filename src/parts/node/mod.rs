@@ -17,6 +17,7 @@ pub(super) mod query;
 pub(super) mod respawn;
 pub(super) mod schedule;
 pub(super) mod skill;
+pub(super) mod summon;
 pub(super) mod unit;
 
 use super::registry::find;

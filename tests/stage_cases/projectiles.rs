@@ -16,8 +16,8 @@ const RANGED: &str = "Torappu.Battle.Abilities.RangedAttack";
 const MOVEMENT: &str = "Torappu.Battle.Projectiles.ParacurveMovement";
 /// FIXED_DELTA_TIME_FP. An f32 holds the first multiples of it exactly.
 const TICK: i64 = 143_165_440;
-// 279B320/B92C: each member has been previewed twice before the first tick.
-const METEOR: u32 = 2 * SQUAD.len() as u32 + 3;
+// Two previews per member (279B320/B92C), one enemy template (2A2DCA0).
+const METEOR: u32 = 2 * SQUAD.len() as u32 + 4;
 /// The arrow of the Ranger flies from F49 to F54, in 5 steps, and that of Meteor from F51 to F58.
 const SQUAD: [Deploy<'static>; 2] = [(RANG, 1, (2, 1), 2), ("char_126_shotst", 2, (2, 2), 2)];
 const LAUNCH: u32 = 51;

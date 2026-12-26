@@ -213,6 +213,54 @@ pub(crate) fn read_action(f: Field<'_>) -> Result<Action> {
     })
 }
 
+pub(crate) type Branches = BTreeMap<Arc<str>, Vec<Fragment>>;
+
+pub(super) fn branches(f: Option<Field<'_>>, data: &GameData, id: &str) -> Result<Branches> {
+    let Some(table) = f.filter(|v| !v.value.is_null()) else {
+        return Ok(Branches::new());
+    };
+    let rows = every(table.members()?.map(|(key, row)| {
+        let mut branch = row.object()?;
+        let phases = every(
+            branch
+                .get("phases")?
+                .items()?
+                .map(|p| fragment(p, data, id, true)),
+        )?;
+        branch.close();
+        // 44361CC uses Unity's global stream, not either seeded battle stream.
+        if phases
+            .iter()
+            .flat_map(|p| &p.actions)
+            .any(|a| a.random_group.as_deref().is_some_and(|k| !k.is_empty()))
+        {
+            return Err(table.log.refuse(
+                table.file,
+                format!("{}.{}", table.path, key),
+                Waves("require UnityEngine.Random for branch action groups"),
+            ));
+        }
+        Ok((Arc::from(key), phases))
+    }))?;
+    Ok(rows.into_iter().collect())
+}
+
+#[test]
+fn a_branch_with_unseeded_random_groups_is_refused_by_name() {
+    let data = GameData::open(Path::new("data")).unwrap();
+    let path = Path::new("data/levels/obt/roguelike/ro5/level_rogue5_b-9-c.json");
+    let result = Log::load(|log| {
+        let level = log.json(path)?;
+        let f = Field::root(log, path, &level["branches"]);
+        branches(Some(f), &data, "rogue5_b-9-c")
+    });
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("dysuib_relic_branch") && error.contains("UnityEngine.Random"),
+        "{error}"
+    );
+}
+
 pub(super) fn fragment(
     row: Field<'_>,
     data: &GameData,
@@ -221,7 +269,18 @@ pub(super) fn fragment(
 ) -> Result<Fragment> {
     let mut row = row.object()?;
     let delay = time(&mut row, "preDelay");
-    row.ignore(Unused::Battle, &["name"]);
+    if branch {
+        row.ignore(
+            Unused::Native,
+            &[
+                "m_randomActionGroups",
+                "m_actionWithRandomSpawn",
+                "m_validActionPackKeys",
+            ],
+        );
+    } else {
+        row.ignore(Unused::Battle, &["name"]);
+    }
     let actions = row.get("actions").and_then(|f| {
         every(f.items()?.map(|field| {
             let a = read_action(field.clone())?;

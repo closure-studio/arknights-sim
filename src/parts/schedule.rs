@@ -9,13 +9,17 @@ use crate::engine::{
 use crate::stage::schedule::Wave;
 use std::sync::Arc;
 
+type Factory<T> = fn() -> Arc<T>;
+
 pub(crate) fn game_mode(number: i32) -> Option<Arc<dyn GameMode>> {
-    const MODES: &[(i32, fn() -> Arc<dyn GameMode>)] = &[(0, || Arc::new(DefaultGameMode))];
+    const MODES: &[(i32, Factory<dyn GameMode>)] = &[(0, || Arc::new(DefaultGameMode))];
     MODES.iter().find(|r| r.0 == number).map(|r| r.1())
 }
 const PREPROCESSORS: &[(&str, Preprocess)] = &[
     ("SchedulerPreprocessor", |_, _, _| {}),
-    ("RandomGroupSchedulerPreprocessor", random_groups),
+    ("RandomGroupSchedulerPreprocessor", |b, waves, _| {
+        random_groups(b, waves)
+    }),
 ];
 pub(crate) fn preprocessor(key: &str) -> Option<Preprocess> {
     super::registry::find(PREPROCESSORS, key)
@@ -50,7 +54,7 @@ impl WaveHandler for DefaultWaves {
 }
 
 /// 2A498D8. Only preprocessing uses the battle's weighted draw. A branch does not run this pass.
-fn random_groups(b: &mut B, waves: &mut Vec<Wave>, _: Option<Sid>) {
+fn random_groups(b: &mut B, waves: &mut [Wave]) {
     for f in waves.iter_mut().flat_map(|w| &mut w.fragments) {
         let eligible = |t| matches!(t, 0 | 6 | 13);
         let mut groups = Vec::new();
@@ -140,7 +144,7 @@ fn plugin_dialog(s: Sid, before: bool) -> Routine {
     })
 }
 pub(crate) fn plugin(key: &str) -> Option<Arc<dyn WavePlugin>> {
-    const PLUGINS: &[(&str, fn() -> Arc<dyn WavePlugin>)] =
+    const PLUGINS: &[(&str, Factory<dyn WavePlugin>)] =
         &[("DialogController", || Arc::new(Dialog))];
     super::registry::find(PLUGINS, key).map(|p| p())
 }

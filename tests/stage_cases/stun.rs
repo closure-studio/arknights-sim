@@ -12,9 +12,9 @@ use std::sync::Arc;
 
 /// On (1,1), facing the way the enemy walks.
 pub(super) const BLOCKER: Deploy<'static> = (SPOT, 1, (1, 1), 1);
-/// Two previews (279B320/B92C), then the F1 operator and enemy in that order.
-pub(super) const OPERATOR: u32 = 3;
-pub(super) const ENEMY: u32 = 4;
+/// Two previews (279B320/B92C), one temporary enemy (2A2DCA0), then the F1 operator and enemy.
+pub(super) const OPERATOR: u32 = 4;
+pub(super) const ENEMY: u32 = 5;
 
 fn begin(data: &GameData, squad: &[Deploy<'_>], withdraw: Option<u32>) -> BattleController {
     let mut input = input(squad);
@@ -165,7 +165,7 @@ fn a_cut_shot_still_listens_for_the_next_event_of_its_unit() {
     let blocked = [BAIT, (SPOT, 118, (1, 1), 2)];
     for (squad, end, then) in [(&blocked[..], 150, &strike[..]), (&[BAIT], 196, &shot)] {
         let mut b = begin(&data, squad, None);
-        let enemy = 2 * squad.len() as u32 + 2;
+        let enemy = 2 * squad.len() as u32 + 3;
         stun(&mut b, enemy, 110, 116);
         replay::advance_to(&mut b, end);
         assert_log(&b, enemy, 106, &[&cut, then].concat());
@@ -178,7 +178,8 @@ fn a_stunned_walker_keeps_its_velocity_and_steps_one_tick_after_the_return() {
     // the first step at F805; the velocity never changes in between.
     let (_root, data) = arena(SLIME, |_| {});
     let mut b = begin(&data, &[], None);
-    stun(&mut b, 1, 60, 90);
+    // Empty deck: uid 1 is the temporary body (2A2DCA0), uid 2 the walker.
+    stun(&mut b, 2, 60, 90);
     replay::advance_to(&mut b, 92);
     let ticks: Vec<_> = b
         .trace()
@@ -198,7 +199,7 @@ fn a_stunned_walker_keeps_its_velocity_and_steps_one_tick_after_the_return() {
     assert_eq!(ticks[1..31], [(4, position, velocity); 30]);
     assert_eq!(ticks[31], (1, position, velocity));
     assert!(ticks[32].0 == 1 && ticks[32].1 != position);
-    assert_log(&b, 1, 1, &[(61, "1>4"), (91, "4>1")]);
+    assert_log(&b, 2, 1, &[(61, "1>4"), (91, "4>1")]);
 }
 
 #[test]
@@ -224,7 +225,7 @@ fn a_wait_and_the_move_to_the_block_position_run_on_during_a_stun() {
     replay::advance_to(&mut free, 400);
     let (start, end) = (arrival(&free, 1).unwrap(), arrival(&free, 2).unwrap());
     let mut b = begin(&data, &[], None);
-    stun(&mut b, 1, start + 10, end + 10);
+    stun(&mut b, 2, start + 10, end + 10);
     assert_eq!(arrival(&b, 2), Some(end));
 
     // Blocked at F69 near the centre of the tile, it is moved for 0.2 s.

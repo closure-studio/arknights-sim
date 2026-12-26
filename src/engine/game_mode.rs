@@ -343,6 +343,15 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     fn sandbox_presets(&self) -> bool {
         false
     }
+    fn on_spawn_summoned_enemy(&self, _: &mut BattleController) {}
+    fn on_summoned_enemy_spawned(
+        &self,
+        _: &mut BattleController,
+        _: Option<InstanceId>,
+        _: InstanceId,
+    ) {
+    }
+    fn on_spawn_summoned_enemy_finished(&self, _: &mut BattleController) {}
     fn on_enemy_finished(&self, _: &mut BattleController, _: InstanceId, _: Reason) {}
     fn on_enemy_reach_exit(
         &self,

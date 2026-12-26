@@ -30,6 +30,7 @@ pub(crate) struct Trigger {
     /// m_lastTarget.
     pub last: Option<ObjectPtr>,
     pub limits: (i32, i32),
+    pub branch: Option<Arc<str>>,
     /// m_findTargetTicker.
     pub ticker: FrameTicker,
 }
@@ -102,6 +103,7 @@ impl BattleController {
             children,
             last: None,
             limits: (0, 0),
+            branch: None,
             ticker,
         })
     }

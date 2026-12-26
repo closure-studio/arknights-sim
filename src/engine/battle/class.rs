@@ -39,6 +39,8 @@ macro_rules! steps {
             fn actions(&self) -> Option<&'static str> {
                 None
             }
+            fn follows_object(&self) -> bool { false }
+            fn fixed_direction(&self) -> bool { false }
             /// Whether it is a FootballEnemy.
             fn is_football(&self) -> bool {
                 false

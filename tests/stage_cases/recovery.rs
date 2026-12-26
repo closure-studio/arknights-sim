@@ -243,7 +243,8 @@ fn an_operator_hit_rate_is_read_from_its_own_panel_slot() {
             .iter()
             .find_map(|r| match &r.event {
                 Event::Panel {
-                    uid: crate::stun::OPERATOR,
+                    // Two previews plus the two references of main_00-01 (2A2DCA0).
+                    uid: 5,
                     slots,
                     ..
                 } => Some(&slots.0),

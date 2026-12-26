@@ -1,3 +1,4 @@
+mod branch_cases;
 use super::*;
 use crate::engine::battle::side_tests::{DATA, advance_until};
 use crate::engine::{GameMode, PlayerSide, Reason};

@@ -1,6 +1,6 @@
 use super::{ActionRef, B, EnemyItem, I, Sid, Snapshot};
 use crate::engine::{Blackboard, Enemy, ObjectPtr, RangeOptions, heap::Handle};
-use crate::entity::{BlockManager, Kept, TalentInstance};
+use crate::entity::{BlockManager, TalentInstance};
 use crate::stage::route::RouteRef;
 use crate::trace::Event;
 use std::sync::Arc;
@@ -23,49 +23,59 @@ pub(crate) struct Options {
 impl B {
     /// _CreateEnemyItem 2A2DCA0. A factory allocation without Enemy.Init, so no route, foot or random draws.
     pub(super) fn build_enemy_table(&mut self, s: Sid) {
-        let mode = self.mode.clone();
         let mut items = Vec::new();
         for template in 0..self.stage().enemies.0.len() {
-            let mut entry = self.stage().enemies.0[template].clone();
-            let key = entry.prefab_key.clone();
-            let mut delay = 0.;
-            let mut valid_count = Some(1);
-            if let Some(id) = mode.allocate_enemy(self, &key) {
-                let kept = self
-                    .running_game()
-                    .pooled
-                    .entry(key.clone())
-                    .or_default()
-                    .pop()
-                    .unwrap_or_default();
-                entry.data = Arc::new((*entry.data).clone());
-                mode.rune_enemy(self, id, &mut entry);
-                mode.preprocess_enemy(self, id, &mut entry);
-                let tile = mode.temporary_tile(
-                    self,
-                    id,
-                    kept.last
-                        .map(|(_, p)| crate::stage::GridPosition::from_vector_position(p.0, p.1)),
-                );
-                let starts = tile.is_some_and(|p| self.on_map(p) && self.tile(p).starts);
-                delay = entry.prefab.birth_delay(starts);
-                self.recycle(id);
-                self.running_game().pooled.get_mut(&key).unwrap().push(kept);
-                let stage = self.stage();
-                if let Some(book) = stage.handbooks.get(&entry.data.parameters.prefab_key) {
-                    valid_count = book.valid_count(stage.stage_id());
-                }
-            } else {
-                eprintln!("Cannot allocate temporary enemy {key}");
-            }
-            items.push(EnemyItem {
-                template,
-                entry,
-                delay,
-                valid_count,
-            });
+            let entry = self.stage().enemies.0[template].clone();
+            let spec = self.game().unwrap().run.enemies[template].clone();
+            items.push(self.enemy_item(template, entry, spec));
         }
         self.scheduler_mut(s).enemies = items;
+    }
+    pub(super) fn enemy_item(
+        &mut self,
+        template: usize,
+        mut entry: crate::stage::enemy::EnemyEntry,
+        spec: crate::stage::squad::EnemySpec,
+    ) -> EnemyItem {
+        let mode = self.mode.clone();
+        let key = entry.prefab_key.clone();
+        let mut delay = 0.;
+        let mut valid_count = Some(1);
+        if let Some(id) = mode.allocate_enemy(self, &key) {
+            let kept = self
+                .running_game()
+                .pooled
+                .entry(key.clone())
+                .or_default()
+                .pop()
+                .unwrap_or_default();
+            entry.data = Arc::new((*entry.data).clone());
+            mode.rune_enemy(self, id, &mut entry);
+            mode.preprocess_enemy(self, id, &mut entry);
+            let tile = mode.temporary_tile(
+                self,
+                id,
+                kept.last
+                    .map(|(_, p)| crate::stage::GridPosition::from_vector_position(p.0, p.1)),
+            );
+            let starts = tile.is_some_and(|p| self.on_map(p) && self.tile(p).starts);
+            delay = entry.prefab.birth_delay(starts);
+            self.recycle(id);
+            self.running_game().pooled.get_mut(&key).unwrap().push(kept);
+            let stage = self.stage();
+            if let Some(book) = stage.handbooks.get(&entry.data.parameters.prefab_key) {
+                valid_count = book.valid_count(stage.stage_id());
+            }
+        } else {
+            eprintln!("Cannot allocate temporary enemy {key}");
+        }
+        EnemyItem {
+            template,
+            spec: Arc::new(spec),
+            entry,
+            delay,
+            valid_count,
+        }
     }
     pub(crate) fn next_serial(&mut self, s: Sid) -> u32 {
         let n = &mut self.scheduler_mut(s).serial;
@@ -152,7 +162,7 @@ impl B {
             self.spawn_error(key);
             return None;
         };
-        let spec = &self.game().unwrap().run.enemies[item.template];
+        let spec = &item.spec;
         let (class, combat) = (spec.class.clone(), spec.combat.clone());
         let (panel, side, sp) = (spec.panel, spec.side, spec.sp);
         let talents = spec
@@ -169,14 +179,7 @@ impl B {
             .or_default()
             .pop();
         let reused = pooled.is_some();
-        let mut unit = self.new_unit(
-            id,
-            class,
-            panel,
-            side,
-            combat,
-            pooled.unwrap_or_else(Kept::default),
-        );
+        let mut unit = self.new_unit(id, class, panel, side, combat, pooled.unwrap_or_default());
         unit.talents = talents;
         if let Some(sp) = &sp {
             unit.start_sp(sp);
@@ -184,7 +187,7 @@ impl B {
         let game = self.running_game();
         let (mut enemy, offset) = Enemy::spawn(
             &game.stage,
-            &game.run.enemies[item.template],
+            &item.spec,
             &item.entry,
             &route,
             &mut game.map_random,
@@ -231,7 +234,7 @@ impl B {
         self.born(id, B::bear_unit);
         Some(id)
     }
-    fn spawn_error(&mut self, key: &str) {
+    pub(crate) fn spawn_error(&mut self, key: &str) {
         // 26D8940: the alert requests an exit, not a synchronous loss.
         self.running_game().driver.critical = Some(key.into());
         self.mode.clone().critical_alert(self, key);

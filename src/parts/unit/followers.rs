@@ -60,6 +60,33 @@ impl UnitClass for Follower {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Direction(pub crate::math::Vec2);
+
+#[derive(Debug)]
+pub(super) struct Fixed;
+impl UnitClass for Fixed {
+    fn base(&self) -> Option<&dyn UnitClass> {
+        Some(&EnemyClass)
+    }
+    fn fixed_direction(&self) -> bool {
+        true
+    }
+    /// 2BA4D9C: no pathfinding or steering. Leaving the map is an exit.
+    fn move_by_route(&self, b: &mut BattleController, id: InstanceId, dt: f32) {
+        let e = b.enemy(id);
+        let (x, y) = e.map_position();
+        let speed = e.speed(b.stage());
+        let (dx, dy) = b.unit(id).own.find::<Direction>().map_or((1., 0.), |d| d.0);
+        b.set_position(id, (x + dx * speed * dt, y + dy * speed * dt));
+        b.enemy_mut(id).last_direction = (dx, dy);
+        b.enemy_mut(id).hanging = false;
+        if !b.on_map(b.root_tile(id)) {
+            b.finish_me(id, Reason::ReachExit);
+        }
+    }
+}
+
 /// BObjectType.
 const TYPES: &[(&str, i32)] = &[("PROJECTILE", 0)];
 
@@ -78,6 +105,9 @@ impl ObjectFollower {
 }
 
 impl UnitClass for ObjectFollower {
+    fn follows_object(&self) -> bool {
+        true
+    }
     fn base(&self) -> Option<&dyn UnitClass> {
         Some(&EnemyClass)
     }

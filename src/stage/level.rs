@@ -2,7 +2,7 @@ use super::enemy::EnemyEntries;
 use super::map::{MotionMode, Tile, TileMap};
 use super::parameters::MemberTables;
 use super::route::{CheckpointData, RouteData, Routes};
-use super::schedule::{Wave, waves};
+use super::schedule::{Branches, Wave, branches, waves};
 use super::{GridPosition, LoadError, PrefabData};
 use crate::engine::Fp;
 use crate::entity::{ELEMENT_NAMES, Element, ElementBreak};
@@ -576,6 +576,7 @@ pub struct Stage {
     pub(crate) map: TileMap,
     pub(crate) handbooks: super::schedule::Handbooks,
     pub(crate) waves: Vec<Wave>,
+    pub(crate) branches: Branches,
     pub(crate) routes: Routes,
     pub(crate) enemies: EnemyEntries,
     /// BattleOptions.MOVE_MULTIPLIER and STEERING_ENABLED (2685334).
@@ -634,6 +635,13 @@ impl Stage {
             .and_then(|f| tile_map(f, prefabs, &data.tile_kinds));
         let waves = level.get("waves").and_then(|f| waves(f, data, stage_id));
         let routes = level.get("routes").and_then(|f| f.items());
+        let branches = branches(level.optional("branches"), data, stage_id);
+        let extra = level
+            .optional("extraRoutes")
+            .filter(|v| !v.value.is_null())
+            .map_or(Ok(Vec::new()), |f| {
+                every(f.items()?.map(|r| read_route(r, map.as_ref().ok(), true)))
+            });
         let refs = level.get("enemyDbRefs");
         let own = level.optional("enemies");
         level.close();
@@ -666,6 +674,31 @@ impl Stage {
             let rule = "SPAWN requires an existing WALK or FLY route";
             log.refuse(file, path, Data(rule));
         }
+        for a in branches
+            .iter()
+            .flat_map(|v| v.values())
+            .flatten()
+            .flat_map(|p| &p.actions)
+        {
+            if matches!(a.action_type, 0 | 1)
+                && extra.as_ref().is_ok_and(|routes| {
+                    routes
+                        .get(a.route_index as usize)
+                        .is_none_or(Option::is_none)
+                })
+            {
+                log.refuse(
+                    file,
+                    "branches[].phases[].actions[].routeIndex",
+                    Data("require an existing extra route"),
+                );
+            }
+            if a.action_type == 0 {
+                if let Some(key) = a.key.as_deref().filter(|k| !k.is_empty()) {
+                    spawns.insert(key);
+                }
+            }
+        }
         let enemies = refs.and_then(|refs| {
             let enemies = data.enemy_entries(prefabs, &refs, own)?;
             for key in &spawns {
@@ -689,6 +722,10 @@ impl Stage {
             let route = route?.map(|data| own.generate(&map, data));
             own.level.push(route);
         }
+        for route in extra? {
+            let route = route.map(|data| own.generate(&map, data));
+            own.extra.push(route);
+        }
         Ok(Self {
             stage_id: stage_id.into(),
             campaign: data.stages[stage_id]["stageType"] == "CAMPAIGN",
@@ -704,6 +741,7 @@ impl Stage {
             map,
             handbooks: data.handbooks.clone(),
             waves: waves?,
+            branches: branches?,
             slowing: data.slowing.clone(),
             palsy: (palsy?, data.limited_palsy),
             breaks: data.breaks.clone(),
@@ -782,18 +820,12 @@ fn level_rules(level: &mut Object<'_>) {
         rune.verify("difficultyMask", Field::int, |bits| bits & 1 == 0, rule);
     }
     level.allow(
-        &[
-            "globalBuffs",
-            "extraRoutes",
-            "enemies",
-            "excludeCharIdList",
-            "tilesDisallowToLocate",
-        ],
+        &["globalBuffs", "excludeCharIdList", "tilesDisallowToLocate"],
         Neutral::EmptyArray,
         Levels,
     );
     level.allow(
-        &["optionalRunes", "branches", "runtimeData"],
+        &["optionalRunes", "runtimeData"],
         Neutral::EmptyObject,
         Levels,
     );
