@@ -410,7 +410,7 @@ fn strike_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Che
     );
     let trigger = trigger.map(|own| {
         let f = &cast.below("_trigger.");
-        search::trigger(f, h, Some(&own), true)
+        search::trigger(f, h, Some(&own))
     });
     let trigger = trigger.transpose()?;
     let (enters, searches, needs) = does?;
@@ -458,7 +458,7 @@ fn attack_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Che
         (true, None) => None,
         _ => {
             let f = &own.below("_trigger.");
-            Some(search::trigger(f, h, trigger.as_ref(), true)?)
+            Some(search::trigger(f, h, trigger.as_ref())?)
         }
     };
     Ok(SkillKind::Attack(AttackSkill {

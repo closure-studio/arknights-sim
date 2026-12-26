@@ -34,7 +34,7 @@ macro_rules! hit {
         fn allowed_source(&self) -> SourceType {
             ALL
         }
-        fn prepare_shot(&self, b: &mut BattleController, id: InstanceId) {
+        fn prepare_shot(&self, b: &mut BattleController, id: Option<InstanceId>) {
             b.cache_attack(&self.state, id);
         }
     };

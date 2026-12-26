@@ -207,6 +207,66 @@ fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Checked<Entry<'a>> {
     Ok((kind, parsed, key, bundle, digest))
 }
 
+/// The fields of a component of which its reader needs more than those, by [`Raw`].
+macro_rules! raw_fields {
+    ($row:ty) => {
+        impl Fields for $row {
+            fn reject(&self, name: &'static str, rule: Rule) -> Reported {
+                self.f.reject(name, rule)
+            }
+            fn truth(&mut self, name: &'static str) -> Checked<bool> {
+                self.raw().truth(name)
+            }
+            fn whole(&mut self, name: &'static str) -> Checked<i32> {
+                self.raw().whole(name)
+            }
+            fn real(&mut self, name: &'static str) -> Checked<f32> {
+                self.raw().real(name)
+            }
+            fn word(&mut self, name: &'static str) -> Checked<Option<String>> {
+                self.raw().word(name)
+            }
+            fn words(&mut self, name: &'static str) -> Checked<Vec<String>> {
+                self.raw().words(name)
+            }
+            fn numbers(&mut self, name: &'static str) -> Checked<Vec<i32>> {
+                self.raw().numbers(name)
+            }
+            fn member(
+                &mut self,
+                name: &'static str,
+                names: &[(&str, i32)],
+                rule: Rule,
+            ) -> Checked<i32> {
+                self.raw().member(name, names, rule)
+            }
+            fn number(&mut self, name: &'static str, names: &[(&str, i32)]) -> Checked<i32> {
+                self.raw().number(name, names)
+            }
+            fn members(
+                &mut self,
+                name: &'static str,
+                names: &[(&str, i32)],
+                rule: Rule,
+            ) -> Checked<Vec<i32>> {
+                self.raw().members(name, names, rule)
+            }
+            fn mask(&mut self, name: &'static str, names: &[(&str, i32)]) -> Checked<i32> {
+                self.raw().mask(name, names)
+            }
+            fn below(&mut self, name: &'static str, read: Reader<'_>) -> Checked<()> {
+                self.raw().below(name, read)
+            }
+            fn each(&mut self, name: &'static str, read: Reader<'_>) -> Checked<()> {
+                self.raw().each(name, read)
+            }
+            fn ignore(&mut self, why: Unused, names: &[&'static str]) {
+                self.raw().ignore(why, names);
+            }
+        }
+    };
+}
+
 mod ability;
 mod animation;
 mod combat;
@@ -214,6 +274,8 @@ mod common;
 mod modes;
 mod projectile;
 mod search;
+#[cfg(test)]
+pub(crate) mod shipped;
 mod skill;
 mod talent;
 mod unread;
@@ -584,6 +646,36 @@ impl PrefabData {
         self.tiles.get(key).map(|r| r.text.as_str())
     }
 
+    /// What `record` holds, by the names of the fields.
+    pub(super) fn named(&self, record: &str) -> Value {
+        fn named(node: &Value, value: &Value) -> Value {
+            let fields = node[3].as_array().map_or(&[][..], Vec::as_slice);
+            match value {
+                Value::Array(items) if fields.first().is_some_and(|own| own[0] == "Array") => {
+                    let item = |item| named(&fields[0][3][1], item);
+                    items.iter().map(item).collect()
+                }
+                Value::Array(items) => {
+                    let names = fields
+                        .iter()
+                        .filter_map(|own| Some((own, own[1].as_str()?)));
+                    let pair = |((own, name), item): ((&Value, &str), _)| {
+                        (name.to_owned(), named(own, item))
+                    };
+                    Value::Object(names.zip(items).map(pair).collect())
+                }
+                _ => value.clone(),
+            }
+        }
+        let record: Value = serde_json::from_str(record).expect("opening the data has read it");
+        let objects = record.as_array().into_iter().flatten();
+        let object = |object: &Value| {
+            let class = self.schema.get(object[1].as_str()?)?;
+            Some(named(&class.tree, &object[2]))
+        };
+        objects.filter_map(object).collect()
+    }
+
     pub fn asset_record(&self, kind: AssetKind, key: &str) -> Option<&str> {
         self.assets.get(&(kind, key.into())).map(String::as_str)
     }
@@ -869,6 +961,11 @@ impl Fields for Raw<'_> {
             words.map(|w| w.field.string().map(str::to_owned)).collect()
         })
     }
+    fn numbers(&mut self, name: &'static str) -> Checked<Vec<i32>> {
+        self.take(name, |slot| {
+            slot.elements()?.map(|number| number.field.int()).collect()
+        })
+    }
     fn member(&mut self, name: &'static str, names: &[(&str, i32)], rule: Rule) -> Checked<i32> {
         let number = self.whole(name)?;
         let known = names.iter().any(|&(_, known)| known == number);
@@ -885,9 +982,7 @@ impl Fields for Raw<'_> {
         names: &[(&str, i32)],
         rule: Rule,
     ) -> Checked<Vec<i32>> {
-        let numbers: Vec<_> = self.take(name, |slot| {
-            slot.elements()?.map(|number| number.field.int()).collect()
-        })?;
+        let numbers = self.numbers(name)?;
         let known = |number| names.iter().any(|&(_, known)| known == number);
         let all = numbers.iter().all(|&number| known(number));
         all.then_some(numbers)

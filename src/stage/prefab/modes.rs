@@ -146,7 +146,7 @@ impl<'a> Slot<'a, '_> {
     }
 
     /// The component this PPtr names, or `None` for null.
-    fn component<'h>(
+    pub(super) fn component<'h>(
         &self,
         h: &'h Hierarchy<'a>,
         expected: &'static str,

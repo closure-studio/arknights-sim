@@ -213,7 +213,24 @@ impl BattleController {
         kept: Kept,
     ) -> Unit {
         let player_side = self.object_manager.instances[id.0].player_side();
-        Unit::new(class, panel, player_side, side, combat, kept)
+        let mut unit = Unit::new(class, panel, player_side, side, combat, kept);
+        if unit.object == 0 {
+            unit.object = self.instance_uid(id);
+        }
+        unit
+    }
+    /// The unit that `object` is now.
+    pub(super) fn unit_of(&self, object: u32) -> Option<InstanceId> {
+        let manager = &self.object_manager;
+        let mut ids = manager.objects.iter().copied();
+        ids.find(|&id| {
+            let own = match &manager.instances[id.0].content {
+                Content::Plain(..) | Content::Projectile(_) => return false,
+                Content::Enemy(enemy) => enemy.unit.object,
+                Content::Character(character) => character.unit.object,
+            };
+            own == object && self.instance_uid(id) != 0
+        })
     }
 
     pub(crate) fn enemy_mut(&mut self, id: InstanceId) -> &mut Enemy {

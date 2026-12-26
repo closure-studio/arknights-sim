@@ -131,11 +131,17 @@ pub(crate) struct Kept {
     pub face_to: Vec2,
     pub direction: u8,
     pub parts: Vec<AbilityRef>,
+    /// Which object it is, for whoever still refers to that itself: the UID of the first unit that it was.
+    pub object: u32,
+    /// Its side and where it stood.
+    pub last: Option<(BattleSide, Vec2)>,
 }
 
 #[derive(Clone)]
 pub(crate) struct Unit {
     pub class: Arc<dyn UnitClass>,
+    /// As in [`Kept`].
+    pub object: u32,
     pub attributes: Attributes,
     /// Entity.inited: Entity.Init has written its HP.
     pub inited: bool,
@@ -157,7 +163,7 @@ pub(crate) struct Unit {
     pub combat: Arc<Combat>,
     pub parts: Vec<AbilityRef>,
     pub attached: Vec<AbilityRef>,
-    /// m_managedProjectiles.
+    /// m_managedProjectiles of an enemy. That of an operator is with its card.
     pub managed: Vec<ObjectPtr>,
     pub attachments: Vec<Attachment>,
     pub trait_board: Option<Arc<Blackboard>>,
@@ -215,7 +221,8 @@ pub(crate) struct Unit {
 }
 
 impl Unit {
-    pub fn kept(&self) -> Kept {
+    /// What it leaves in its pool from the place `at`.
+    pub fn kept(&self, at: Vec2) -> Kept {
         Kept {
             hp: self.hp,
             es: self.es,
@@ -224,6 +231,8 @@ impl Unit {
             face_to: self.face_to,
             direction: self.direction,
             parts: self.parts.clone(),
+            object: self.object,
+            last: Some((self.side, at)),
         }
     }
     /// What it has of `attribute` now.
@@ -422,6 +431,7 @@ impl Unit {
         let get = |own| panel.get(own);
         Self {
             class,
+            object: kept.object,
             inited: false,
             hp: kept.hp,
             recovery: PrecisePeriodicTimer::new(hp_period(get)),

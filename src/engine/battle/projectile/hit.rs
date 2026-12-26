@@ -123,6 +123,7 @@ impl BattleController {
         let [a, b, _] = self.root_position(target);
         let (dx, dy) = (a - x, b - y);
         let radius = self.unit(target).body.map_or(0., |body| body.radius);
+        let shape = shape.tilted(shot.tilt);
         shape.touches((dx * cos + dy * sin, dy * cos - dx * sin), radius)
     }
     /// Box2dPhysicsUtil.FindTargets_DISPOSE 2A99E38 of the colliders of a projectile.
@@ -215,7 +216,7 @@ impl BattleController {
         }
     }
 
-    /// _AttachBuffs 29EEDE8.
+    /// _AttachBuffs 29EEDE8. What one of them does can stop the projectile, which then takes back those before it.
     fn give_shot_buffs(&mut self, id: InstanceId, target: InstanceId) {
         let shot = self.shot(id);
         if shot.stopped && shot.data.base.controller.detach_on_stop {
@@ -226,20 +227,12 @@ impl BattleController {
             shot.payload.board.clone(),
             shot.missed,
         );
-        let (by, source) = (shot.ability.clone(), self.shot_source(id));
-        let mut given = Vec::new();
+        let (by, own) = (shot.ability.clone(), ObjectPtr::new(self, target));
         for data in buffs.iter().filter(|data| !missed || !data.damage_missable) {
-            given.extend(self.new_buff_from_boards(
-                target,
-                source,
-                data,
-                &board,
-                None,
-                by.as_ref(),
-            ));
+            let source = self.shot_source(id);
+            let given = self.new_buff_from_boards(target, source, data, &board, None, by.as_ref());
+            note(&mut self.shot_mut(id).payload.given, own, given);
         }
-        let own = ObjectPtr::new(self, target);
-        note(&mut self.shot_mut(id).payload.given, own, given);
     }
 
     /// _AttachExtraBuffWhenStop 29EF6E4 and its two like, once their switches allow it.
@@ -249,20 +242,12 @@ impl BattleController {
         };
         let shot = self.shot(id);
         let (data, board) = (shot.data.clone(), shot.payload.board.clone());
-        let (by, source) = (shot.ability.clone(), self.shot_source(id));
-        let mut given = Vec::new();
+        let (by, own) = (shot.ability.clone(), ObjectPtr::new(self, target));
         for buff in data.base.controller.closing.iter() {
-            given.extend(self.new_buff_from_boards(
-                target,
-                source,
-                buff,
-                &board,
-                None,
-                by.as_ref(),
-            ));
+            let source = self.shot_source(id);
+            let given = self.new_buff_from_boards(target, source, buff, &board, None, by.as_ref());
+            note(&mut self.shot_mut(id).payload.closing, own, given);
         }
-        let own = ObjectPtr::new(self, target);
-        note(&mut self.shot_mut(id).payload.closing, own, given);
     }
     pub(super) fn take_back(&mut self, given: Vec<(ObjectPtr, Vec<BuffId>)>) {
         for (target, buffs) in given {
@@ -344,9 +329,9 @@ impl BattleController {
     }
 }
 
-fn note(all: &mut Vec<(ObjectPtr, Vec<BuffId>)>, target: ObjectPtr, given: Vec<BuffId>) {
+fn note(all: &mut Vec<(ObjectPtr, Vec<BuffId>)>, target: ObjectPtr, given: Option<BuffId>) {
     match all.iter_mut().find(|(ptr, _)| *ptr == target) {
         Some((_, buffs)) => buffs.extend(given),
-        None => all.push((target, given)),
+        None => all.push((target, given.into_iter().collect())),
     }
 }

@@ -5,7 +5,7 @@ use crate::engine::{
 };
 use crate::parts::tile_filters;
 use crate::read::Rule::{Levels, Scope};
-use crate::read::{Fields, Result};
+use crate::read::{Fields, Result, Unused};
 use crate::stage::{GridPosition, Tile};
 use std::sync::Arc;
 
@@ -51,6 +51,10 @@ impl Options {
                 f.whole("moveCostThreshold")?,
             ))
         } else {
+            f.ignore(
+                Unused::Native,
+                &["moveCostCompareType", "moveCostThreshold"],
+            );
             None
         };
         for name in [
@@ -62,6 +66,7 @@ impl Options {
                 return Err(f.reject(name, Levels("require 0: the special tiles come with P6")));
             }
         }
+        f.ignore(Unused::Native, &["modeIndex"]);
         for name in ["allowedTileBlackboardKey", "excludeTileBlackboardKey"] {
             if f.word(name)?.is_some_and(|key| !key.is_empty()) {
                 let rule = Levels("require an empty string: the boards of tiles come with P6");
@@ -181,6 +186,35 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Arc<dyn S
         let rule = Scope("require an empty list: the other kinds of filter come with P6");
         return Err(f.reject("_extraFilterTypeList", rule));
     }
+    // 2B3B3A4: neither the order nor the other kinds of filter ask for these.
+    f.ignore(
+        Unused::Native,
+        &[
+            "_tileOrTokenIdListPreferred",
+            "_tileSortType",
+            "_targetSide",
+            "_targetMotion",
+            "_targetCategory",
+            "_needProfessionMask",
+            "_checkUnitType",
+            "_unitTypeMask",
+            "_excludeAllCharacter",
+            "_randomBeforeShrink",
+            "_fixedDistance",
+            "_blackboardKey",
+            "_chrBuffKey",
+            "_enemyBuffKey",
+            "_distValue",
+            "_distCompareType",
+            "_enemyKeys",
+            "_filterBlackboardKey",
+            "_blackboardKeys",
+            "_excludeCamouflagCharacter",
+            "_checkTileHitRange",
+            "_ownerRespawnSelfBuildCheckParams",
+            "_ownerRespawnSelfIgnoreAdvancedBuildableMask",
+        ],
+    );
     let most = most?;
     Ok(Arc::new(Tiles {
         cover,

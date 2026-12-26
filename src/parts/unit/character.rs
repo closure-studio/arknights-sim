@@ -309,7 +309,8 @@ impl UnitClass for CharacterClass {
     fn recycle_unit(&self, battle: &mut BattleController, id: InstanceId) {
         let uid = battle.instance_uid(id);
         battle.common_recycle(id);
-        battle.pool_character(battle.character(id).card, battle.unit(id).kept());
+        let kept = battle.unit(id).kept(battle.ability_position(id));
+        battle.pool_character(battle.character(id).card, kept);
         battle.record(Event::CharRecycle { uid });
     }
 

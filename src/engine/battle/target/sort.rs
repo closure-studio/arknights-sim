@@ -1,6 +1,8 @@
 //! The service that sorts candidates and takes the first of them (chapter 21 of P5_BATTLE_FRAMEWORK.md).
 use super::super::BattleController;
 use crate::engine::{Fp, InstanceId};
+use crate::entity::BattleSide;
+use crate::math::Vec2;
 use std::cmp::Ordering;
 
 /// What a kind of sort says of one candidate. The lower comes first.
@@ -11,12 +13,21 @@ pub(crate) struct Weights {
     pub weight: Fp,
 }
 
+/// The unit that a search belongs to or sorts by. A projectile outlives its source, and its selector still reads
+/// the object that this was: what the pool has of it, or whichever unit it has become.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reference {
+    pub id: Option<InstanceId>,
+    pub side: BattleSide,
+    pub at: Vec2,
+}
+
 /// One FilterType (cs 511395): how it weighs a candidate against the reference, or that it does not want it.
 /// `parts::registry` has a line for each.
 #[derive(Debug)]
 pub(crate) struct Sort {
     pub number: i32,
-    pub weigh: fn(&mut BattleController, InstanceId, InstanceId) -> Option<Weights>,
+    pub weigh: fn(&mut BattleController, InstanceId, &Reference) -> Option<Weights>,
 }
 
 impl Sort {
@@ -60,7 +71,7 @@ impl BattleController {
         &mut self,
         found: &mut Vec<InstanceId>,
         sort: &Sort,
-        reference: InstanceId,
+        reference: &Reference,
         most: usize,
     ) {
         let most = match sort.number {
@@ -124,7 +135,7 @@ mod tests {
     #[test]
     fn the_step_comes_from_a_list() {
         let gap = |number| {
-            let weigh = |_: &mut BattleController, _, _| None;
+            let weigh = |_: &mut BattleController, _: InstanceId, _: &Reference| None;
             Sort { number, weigh }.gap().raw_value()
         };
         let wide = (0..83).filter(|&number| gap(number) == 429_496_736);

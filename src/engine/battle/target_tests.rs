@@ -352,7 +352,8 @@ fn a_sort_asks_each_living_candidate_once() {
     let rank = |b: &mut BattleController, kind, most, from: &[InstanceId]| {
         let mut found = from.to_vec();
         let before = b.random_imp().clone();
-        b.rank(&mut found, sorts(kind).unwrap(), six[0], most);
+        let owner = b.reference(six[0]);
+        b.rank(&mut found, sorts(kind).unwrap(), &owner, most);
         let draws = (0..).find(|&draws| {
             let mut random = before.clone();
             (0..draws).for_each(|_| _ = random.value());
@@ -380,7 +381,7 @@ fn a_sort_asks_each_living_candidate_once() {
 fn equal_steps_leave_the_order_to_the_uid() {
     let mut b = at(1400);
     let pair = [576, 578].map(|uid| unit(&b, uid));
-    fn weigh(b: &mut BattleController, id: InstanceId, _: InstanceId) -> Option<Weights> {
+    fn weigh(b: &mut BattleController, id: InstanceId, _: &Reference) -> Option<Weights> {
         let near = b.instance_uid(id) == 578;
         let weight = Fp::from_float(if near { 3.13 } else { 3.17 });
         let prior = Fp::from(0);
@@ -388,7 +389,8 @@ fn equal_steps_leave_the_order_to_the_uid() {
     }
     for (number, first) in [(4, 576), (75, 576), (8, 578), (22, 578)] {
         let mut found = pair.to_vec();
-        b.rank(&mut found, &Sort { number, weigh }, pair[0], 1);
+        let owner = b.reference(pair[0]);
+        b.rank(&mut found, &Sort { number, weigh }, &owner, 1);
         assert_eq!(found, [unit(&b, first)], "{number}");
     }
 }

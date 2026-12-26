@@ -24,12 +24,18 @@ impl BattleController {
             dx += holder.0;
             dy += holder.1;
         }
+        self.through_world([dx + x, dy + y, dz + z])
+    }
+    fn through_world(&self, [x, y, z]: [f32; 3]) -> [f32; 3] {
         let (a, b) = self.game().unwrap().stage().map.anchor();
-        [(dx + x) + a - a, (dy + y) + b - b, dz + z]
+        [x + a - a, y + b - b, z]
     }
     /// Unit.GetMountPoint 2BC8BC4: a point that moves with the animation if the one that plays has it, and
-    /// otherwise the one that no animation moves. GROUND is the unit itself (27B6EE0).
+    /// otherwise the one that no animation moves. GROUND is the unit itself, without its graphic (27B6EE0).
     pub(crate) fn mount_point(&self, id: InstanceId, kind: MountKind) -> [f32; 3] {
+        if kind == MountKind::GROUND {
+            return self.through_world(self.root_position(id));
+        }
         let unit = self.unit(id);
         let pose = unit.pose();
         let moving = |track: &MountTrack, elapsed| track.point(elapsed, pose);

@@ -250,6 +250,7 @@ impl<'a> Templates<'a> {
                     board,
                     user,
                     templates,
+                    within: None,
                 },
             )
         });
@@ -374,7 +375,8 @@ fn node(field: Field<'_>, site: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>
     let class = node.get("$type")?;
     let name = class.string()?;
     let short = name.strip_prefix("Torappu.Battle.Action.Nodes+");
-    let short = short.and_then(|name| name.strip_suffix(", Assembly-CSharp"));
+    // Only a table of templates names the assembly.
+    let short = short.map(|name| name.strip_suffix(", Assembly-CSharp").unwrap_or(name));
     let short = short.unwrap_or(name);
     let read = find(site.t.nodes, short).ok_or_else(|| class.unregistered(short))?;
     let read = read(&mut node, site);

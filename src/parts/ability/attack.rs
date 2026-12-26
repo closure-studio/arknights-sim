@@ -63,8 +63,13 @@ pub(crate) struct Several {
     pub last: Option<Arc<ProjectileData>>,
     /// `_mountPointGroup`: one for each of the first spells.
     pub mounts: Vec<MountKind>,
+    /// `_castToFirstRoundTargetLocationsAtProjectileBirth`.
+    pub first_places: bool,
 }
 impl RangedKind for Several {
+    fn first_places(&self) -> bool {
+        self.first_places
+    }
     /// 30314A0. The last of the list goes for all that come after it (303158C).
     fn shot(&self, b: &BattleController, a: &AbilityRef, own: &Shooting) -> Arc<ProjectileData> {
         let own_shot = &own.shot;

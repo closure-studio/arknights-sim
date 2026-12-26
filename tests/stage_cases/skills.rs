@@ -780,13 +780,17 @@ fn a_projectile_can_handle_buffs_in_every_way() {
         "_addExtraBuffsWhenReached",
         "_detachAllExtraBuffsWhenStopped",
     ];
-    let mut cases = flags.map(|field| (field, json!(1), true)).to_vec();
-    cases.push(("_extraBuffsInTheEnd", json!([[]]), false));
+    let mut cases = flags.map(|field| (field, json!(1), "")).to_vec();
+    cases.push((
+        "_extraBuffsInTheEnd",
+        json!([[]]),
+        "[0].buffKey: require a field of its type",
+    ));
     let class = "Torappu.Battle.SimpleProjectile";
     let mut whole = record("projectile", ARROW);
     let controller = nested(component(&mut whole, class), "_actionController");
     assert_eq!(controller.as_array().unwrap().len(), cases.len());
-    for (field, value, loads) in cases {
+    for (field, value, reason) in cases {
         let mut r = record("projectile", ARROW);
         *nested(
             component(&mut r, class),
@@ -794,7 +798,17 @@ fn a_projectile_can_handle_buffs_in_every_way() {
         ) = value;
         let (_root, prefabs) = edited(&[SLIME, SABER], "projectile", ARROW, &r);
         let error = load(&MIRROR, &prefabs, &member(RANG, 0, -1, 0));
-        assert_eq!(error.is_ok(), loads, "{field} {:?}", error.err());
+        if reason.is_empty() {
+            assert!(error.is_ok(), "{field} {:?}", error.err());
+            continue;
+        }
+        let error = error.err().unwrap();
+        let path = format!("{RANG}._modes[0]._attack._projectileKey {ARROW} SimpleProjectile");
+        let end = format!("{path}._actionController.{field}{reason}");
+        assert!(
+            error.lines().any(|line| line.ends_with(&end)),
+            "{end}\n{error}"
+        );
     }
 }
 

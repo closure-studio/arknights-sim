@@ -18,6 +18,7 @@ use crate::entity::{
     AbilityRef, Aim, Attribute, DamageType, MELEE, MountKind, NORMAL, PartRef, ProjectileData,
     ProjectileEvent, TargetSource,
 };
+use crate::math::round4;
 use crate::parts::ability::attack::{MultiAttack, Several};
 use crate::parts::ability::hit::BasicAttack;
 use crate::parts::ability::projectile_aura::{
@@ -31,7 +32,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// Its spell comes half a second after the cast begins, which lasts two.
-fn slow(shot: Arc<ProjectileData>) -> Ranged<Plain> {
+pub(super) fn slow(shot: Arc<ProjectileData>) -> Ranged<Plain> {
     let mut base = BasicAttack {
         kind: DamageType::Pure,
         ..basic()
@@ -42,7 +43,7 @@ fn slow(shot: Arc<ProjectileData>) -> Ranged<Plain> {
     shooter(base, shot)
 }
 /// It only ends by its time or its arrival, and nothing makes up for either.
-fn plain(key: &str, speed: f32, life: f32) -> Arc<ProjectileData> {
+pub(super) fn plain(key: &str, speed: f32, life: f32) -> Arc<ProjectileData> {
     let class = Simple {
         forces_at_end: false,
         forces_on_reach: true,
@@ -56,7 +57,7 @@ fn plain(key: &str, speed: f32, life: f32) -> Arc<ProjectileData> {
     Arc::new(made(key, class, vec![Arc::new(Movement { flight, kind })]))
 }
 /// What flies now, but for the arrows of others.
-fn flying(b: &BattleController, key: &str) -> Vec<InstanceId> {
+pub(super) fn flying(b: &BattleController, key: &str) -> Vec<InstanceId> {
     let shots = b.shots().into_iter().filter_map(|shot| shot.lock(b));
     shots.filter(|&id| *b.shot(id).data.key == *key).collect()
 }
@@ -225,6 +226,7 @@ fn each_spell_of_a_multiple_shot_has_its_own_projectile_and_point() {
         later: vec![shot("second"), shot("third")],
         last: Some(shot("last")),
         mounts: vec![MountKind(5), MountKind(5)],
+        first_places: false,
     };
     let a = install(
         &mut b,
@@ -313,7 +315,7 @@ impl RangeClass for Round {
     }
 }
 /// An aura of Spot for projectiles of his side, one tile wide.
-fn aura(
+pub(super) fn aura(
     b: &mut BattleController,
     check: Check,
     behaviour: impl crate::engine::ability::BehaviourClass + 'static,
@@ -333,7 +335,7 @@ fn aura(
     b.attach_ability(&a, owner, false);
     a
 }
-fn any() -> Check {
+pub(super) fn any() -> Check {
     Check {
         side: 1,
         kind: None,
@@ -454,7 +456,7 @@ fn an_attack_that_no_registration_has_kept_is_gone_with_its_source() {
     }
 }
 
-fn emit(fields: Value) -> super::node_tests::Act {
+pub(super) fn emit(fields: Value) -> super::node_tests::Act {
     let mut all = json!({
         "_mountPoint": "MUZZLE", "_emitOnRootTile": false, "_ev": "ON_HIT_OBJECT", "_actions": [],
         "_overwriteActions": false, "_buffDataList": [], "_overwriteBuffs": false,
@@ -474,7 +476,7 @@ fn emit(fields: Value) -> super::node_tests::Act {
     act("EmitProjectile", all)
 }
 /// Spot with a buff of his ability, and `projectile_arrow` as one that his units manage.
-fn carrier() -> (BattleController, InstanceId, u32, [InstanceId; 3]) {
+pub(super) fn carrier() -> (BattleController, InstanceId, u32, [InstanceId; 3]) {
     let mut data = made("projectile_arrow", simple(9.), vec![moves(0.01)]);
     data.base.managed = true;
     let shot = Arc::new(data);
@@ -494,11 +496,12 @@ fn a_node_launches_with_the_ability_of_its_buff_and_the_given_source() {
     let [id] = known(&b)[..] else { panic!() };
     let me = ObjectPtr::new(&b, owner);
     assert_eq!((b.shot(id).source, b.shot(id).trace), (me, Some(me)));
-    assert_eq!(b.unit(owner).managed, [ObjectPtr::new(&b, id)]);
+    let own_ptr = ObjectPtr::new(&b, id);
+    assert_eq!(*b.managed_shots(owner), [own_ptr]);
     // 29E4B34 does not put it into the list of its source.
     let given = emit(json!({ "_useSourceAsProjectileSource": true }));
     assert!(run(&mut b, owner, own, &[given]));
-    assert_eq!((known(&b).len(), b.unit(owner).managed.len()), (2, 1));
+    assert_eq!((known(&b).len(), b.managed_shots(owner).len()), (2, 1));
     // The board names another place, which has to be on the map if the node says so.
     for (checks, row, found) in [(true, 2, true), (true, 99, false), (false, 99, true)] {
         let mut b = b.clone();
@@ -526,7 +529,7 @@ fn the_nodes_for_managed_projectiles_emit_from_each_and_end_them() {
         assert!(run(&mut b, owner, own, &[node]));
     }
     let first = flying(&b, "projectile_arrow");
-    assert_eq!((first.len(), b.unit(owner).managed.len()), (3, 2));
+    assert_eq!((first.len(), b.managed_shots(owner).len()), (3, 2));
     let each = act(
         "EmitProjectileFromManagedProjectiles",
         json!({ "_targetType": "BUFF_OWNER", "_projectileKey": "projectile_arrow",
@@ -546,7 +549,7 @@ fn the_nodes_for_managed_projectiles_emit_from_each_and_end_them() {
         json!({ "_targetType": "BUFF_OWNER" }),
     );
     assert!(run(&mut b, owner, own, &[ends]));
-    assert!(b.unit(owner).managed.is_empty());
+    assert!(b.managed_shots(owner).is_empty());
     assert_eq!(flying(&b, "projectile_arrow"), [first[2], all[3], all[4]]);
 }
 
@@ -559,25 +562,36 @@ fn a_projectile_emits_another_beside_it() {
         "EmitProjectileFromProjectile",
         json!({ "_projectileKey": "projectile_arrow", "_emitOffsetBbKey": "off" }),
     );
-    let mut snapshot = Snapshot {
+    let snapshot = Snapshot {
         projectile: Some(id),
         ..b.snapshot()
     };
-    let mut draws = b.clone();
-    assert!(run_as(
-        &mut b,
-        &[node.with("off", 0.5)],
-        FROM_PROJECTILE,
-        &mut snapshot
-    ));
-    let child = flying(&b, "projectile_arrow")[1];
-    let ([x, y, _], [cx, cy, _]) = (b.shot(id).position, b.shot(child).position);
-    assert!((((cx - x).powi(2) + (cy - y).powi(2)).sqrt() - 0.5).abs() < 1e-4);
-    // RandomDirectionV2 3B38D10 takes two of randomTrivial.
-    draws.random_trivial().range_float(0., 1.);
-    draws.random_trivial().range_float(0., 1.);
-    let next = |mut b: BattleController| b.random_trivial().range_float(0., 1.);
-    assert_eq!(next(b), next(draws));
+    // RandomDirectionV2 3B38D10 takes two of randomImp, x and then y, and none without an offset (327E544).
+    for offset in [0.5, 0.] {
+        let (mut b, mut draws) = (b.clone(), b.clone());
+        let node = node.clone().with("off", offset);
+        assert!(run_as(
+            &mut b,
+            &[node],
+            FROM_PROJECTILE,
+            &mut snapshot.clone()
+        ));
+        let child = flying(&b, "projectile_arrow")[1];
+        let mut draw = || match offset > 0. {
+            true => 2. * draws.random_imp().value() - 1.,
+            false => 1.,
+        };
+        let [x, y] = [draw(), draw()];
+        let long = (x * x + y * y).sqrt();
+        let [px, py, pz] = b.shot(id).position;
+        let place = [px + x / long * offset, py + y / long * offset, pz];
+        assert_eq!(b.shot(child).position, place.map(round4), "{offset}");
+        let next = |b: &mut BattleController| {
+            let own = b.random_imp().value();
+            (own, b.random_trivial().value())
+        };
+        assert_eq!(next(&mut b), next(&mut draws));
+    }
 }
 
 #[test]

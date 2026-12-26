@@ -16,15 +16,25 @@ use crate::entity::{PartRef, ProjectileData};
 use std::sync::Arc;
 
 impl BattleController {
-    /// Of the run, for a node that names it by its key.
-    pub(crate) fn projectile_data(&self, key: &str) -> Arc<ProjectileData> {
+    /// Of the run, for a node that names it by its key. Loading has read every one that a board of the data
+    /// names, so any other key has no prefab.
+    pub(crate) fn projectile_data(&self, key: &str) -> Option<Arc<ProjectileData>> {
         let run = &self.game().expect("units exist only in a game").run;
-        run.shots[key].clone()
+        run.shots.get(key).cloned()
     }
-    /// GenNextUniqueId (29EE4DC), of which only the order of the parts among each other counts.
-    pub(crate) fn next_part_uid(&mut self) -> u32 {
-        self.part_counter += 1;
-        self.part_counter
+    /// GenNextUniqueId 26897AC.
+    pub(crate) fn next_unique_id(&mut self) -> u32 {
+        self.unique_ids = self.unique_ids.wrapping_add(1);
+        self.unique_ids
+    }
+    /// The list of managed projectiles: an operator has it in the data that all its deployments share (2B5D570),
+    /// an enemy has its own (2B7A4F4).
+    pub(crate) fn managed_shots(&mut self, owner: InstanceId) -> &mut Vec<ObjectPtr> {
+        if self.is_enemy(owner) {
+            return &mut self.unit_mut(owner).managed;
+        }
+        let card = self.character(owner).card;
+        self.running_game().player.managed(card)
     }
     pub(crate) fn shot_part<T: 'static>(&self, me: PartRef) -> &T {
         self.shot(me.projectile).parts[me.index].own.get()

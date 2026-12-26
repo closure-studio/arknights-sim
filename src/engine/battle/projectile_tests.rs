@@ -10,7 +10,7 @@ use crate::parts::ability::hit::BasicAttack;
 use crate::parts::ability::ranged::{Destination, Lost, Plain, Ranged, Shooting};
 use crate::parts::projectile::class::{Life, LifeType, Simple};
 use crate::parts::projectile::movement::{
-    Advanced, Flight, Heading, Motion, MoveType, Movement, Paracurve, Reset,
+    Advanced, Flight, Heading, Motion, MoveType, Movement, Paracurve, Reset, Turn,
 };
 use std::sync::Arc;
 
@@ -22,7 +22,8 @@ pub(super) fn flight() -> Flight {
     Flight {
         heading: Heading::StartFace,
         flat: false,
-        turns: true,
+        keeps_heading: false,
+        turns: Some(Turn::Flat),
         reaches_at_end: true,
         reset_always: false,
         reset_without_target: false,

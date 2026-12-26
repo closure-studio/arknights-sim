@@ -293,7 +293,7 @@ pub(super) fn mark(
     no_prefix(f, d);
     let selector = d.get("_selector").and_then(|s| s.pointer()).ok();
     let selector = selector.filter(|&(file, _)| file == 0).map(|(_, id)| id);
-    let selector = search::selector(&f.below("_selector."), h, selector, true, false);
+    let selector = search::selector(&f.below("_selector."), h, selector, false);
     let buffs = hit_buffs(f, d);
     d.close(f);
     Ok((selector?, buffs?))

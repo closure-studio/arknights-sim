@@ -1,5 +1,6 @@
 //! What reads each class that the data names: a table for each kind of part, with one line for each
 //! part. A class without a line is a missing part.
+use super::ability::read as ability;
 use super::node::NodeReader;
 use super::node::buff::{clear_all_buffs, create_buff, finish_buff, finish_derived_buff};
 use super::node::change::{
@@ -29,14 +30,16 @@ use super::node::unit::{
     clear_sp, instant_kill, interrupt_skill, knockback, reborn, set_disappear, sp_show_buff,
     switch_mode, switch_side, trigger_ability,
 };
+use super::projectile::read::ShotPart::{Acts, Bounces, Shaped, Shown};
+use super::projectile::read::{self as projectile, ShotPart};
 use super::target::range::{self, RangeReader};
 use super::target::selector::{self, SelectorReader};
 use super::target::trigger::{self, TriggerReader};
 use super::target::validator::{self, ValidatorReader};
 use super::target::{sort, tile};
-use crate::engine::{BattleController, InstanceId, Sort, TileFilter, Weights};
+use crate::engine::{BattleController, InstanceId, Reference, Sort, TileFilter, Weights};
 
-/// `Torappu.Battle.Action.Nodes+<class>, Assembly-CSharp`.
+/// `Torappu.Battle.Action.Nodes+<class>`.
 pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("AOEDamage", aoe_damage),
     ("AddTempLifePoint", add_temp_life_point),
@@ -134,6 +137,7 @@ pub(crate) const SELECTORS: &[(&str, SelectorReader)] = &[
     ("GroupSelector", selector::group),
     ("InputTargetOnlySelector", selector::input_only),
     ("LatestDeployedAllyAttackRangeSelector", selector::latest),
+    ("NearestRangeSelector", selector::nearest),
     ("SelfSelector", selector::itself),
     ("TileSelector", tile::tiles),
 ];
@@ -156,6 +160,87 @@ pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
     ("OblvnsAttackRangeValidator", validator::overlap),
     ("TargetValidator", validator::target),
     ("WithCooldownTargetValidator", validator::cooldown),
+];
+
+/// `Torappu.Battle.Abilities.<class>`, and `Torappu.Battle.EmptyAbility`.
+pub(crate) const ABILITIES: &[(&str, ability::AbilityReader)] = &[
+    ("AbilityFirstSucceedGroup", ability::first_succeed),
+    ("AbilityParallelGroup", ability::parallel),
+    ("AbilityRandomGroup", ability::random),
+    ("AbilitySelectableGroup", ability::selectable),
+    ("AbilitySequenceGroup", ability::sequence),
+    ("ActiveBuffAbility", ability::active),
+    ("AnimatedActionToOwnerAbility", ability::to_owner),
+    ("AnimatedActionToTargetAbility", ability::to_target),
+    ("AuraAbility", ability::contacts),
+    ("AuraAbilityRealCheck", ability::real_check),
+    ("EliminateProjectileAbility", ability::eliminate),
+    ("EmptyAbility", ability::empty),
+    ("EmptyAnimatedAbility", ability::empty_animated),
+    ("GlobalAuraAbility", ability::global),
+    ("Heal", ability::heals),
+    ("MeleeAttack", ability::melee),
+    ("MultiMeleeAttack", ability::multi_melee),
+    ("MultiRangedAttack", ability::multi_ranged),
+    ("PassiveAttachmentAbility", ability::attachment),
+    ("PassiveBuffAbility", ability::passive),
+    ("ProjectileAuraAbility", ability::projectiles),
+    ("RangedAttack", ability::ranged),
+    ("RangedHeal", ability::ranged_heal),
+    ("ToggleablePassiveBuffAbility", ability::toggle),
+    ("TriggerWhenTakenDamageAbility", ability::taken_damage),
+];
+
+/// `Torappu.Battle.Abilities.<class>` of what stands beside an ability.
+pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
+    ("AbilityEventCounter", ability::counter),
+    ("BuffAfterAffecting", ability::after_affecting),
+    ("BuffToOwner", ability::owner_buffs),
+    ("BuffToOwnerDuringAbility", ability::during),
+    ("NoPreOneshotAnimation", ability::no_pre),
+    ("ProjectileMoveScaleBehaviour", ability::move_scale),
+    ("ProjectileProbElimateBehaviour", ability::prob_eliminate),
+    ("ThreePartChannelingAnimation", ability::channeling),
+    ("UpdateAtkScaleByTraitData", ability::trait_scale),
+];
+
+/// `Torappu.Battle.Abilities.<class>` of the checkers of a toggle.
+pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] =
+    &[("BlockedToggleChecker", ability::blocked)];
+
+/// `Torappu.Battle.<class>` of the projectiles. The others come with P6.
+pub(crate) const PROJECTILES: &[(&str, projectile::ClassReader)] = &[
+    ("BounceProjectile", projectile::bounce),
+    ("LassoProjectile", projectile::lasso),
+    ("SimpleProjectile", projectile::simple),
+];
+
+/// `Torappu.Battle.Projectiles.<class>` of their parts, each with what the others must know of it before it is
+/// read. The others come with P6.
+pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
+    ("AdvancedMovement", Acts(projectile::advanced)),
+    ("AttachToTarget", Acts(projectile::attach)),
+    ("AuraHitBehaviour", Shaped(projectile::aura)),
+    ("BounceHitBehaviour", Acts(projectile::bounces)),
+    ("BouncedAdvancedMovement", Bounces(projectile::bounced)),
+    ("EffectBehaviour", Shown),
+    ("HarpoonRenderer", Shown),
+    ("HitBehaviour", Shaped(projectile::hit)),
+    ("MultiHitBehaviour", Shaped(projectile::multi)),
+    ("ParacurveMovement", Acts(projectile::paracurve)),
+    ("PositionBasedLineRenderer", Shown),
+    ("ProjectileActionBehaviour", Acts(projectile::adds)),
+    #[cfg(test)]
+    ("Registered", Shaped(projectile::hit)),
+    ("ScaleableHitBehaviour", Shaped(projectile::scaled)),
+    (
+        "ScatteredProjectileHitBehaviour",
+        Acts(projectile::scattered),
+    ),
+    ("SelectorHitBehaviour", Acts(projectile::selects)),
+    ("SequenceEffectBehaviour", Shown),
+    ("TileSelectorHitBehaviour", Acts(projectile::tiles)),
+    ("TriggerAudioSignalBehaviour", Shown),
 ];
 
 /// By the number of the TileSelector.FilterType.
@@ -184,7 +269,7 @@ pub(crate) static SORTS: [Sort; 9] = [
 
 const fn kind(
     number: i32,
-    weigh: fn(&mut BattleController, InstanceId, InstanceId) -> Option<Weights>,
+    weigh: fn(&mut BattleController, InstanceId, &Reference) -> Option<Weights>,
 ) -> Sort {
     Sort { number, weigh }
 }

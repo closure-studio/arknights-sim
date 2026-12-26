@@ -1,5 +1,5 @@
 use super::{BattleController, Fp, Game, HALF_FIXED_DELTA_TIME_FP, PlayerSide, Reason};
-use crate::engine::{InstanceId, PeriodicTicker, PrecisePeriodicTimer};
+use crate::engine::{InstanceId, ObjectPtr, PeriodicTicker, PrecisePeriodicTimer};
 use crate::entity::{Attribute, BattleSide, Character, Flags, Kept, Panel};
 use crate::stage::{
     GridPosition, Member, Run,
@@ -32,6 +32,8 @@ struct Card {
     period: Fp,
     /// As [`Game::pooled`].
     pooled: Vec<Kept>,
+    /// The projectiles that the deployments of the operator manage.
+    managed: Vec<ObjectPtr>,
 }
 
 #[derive(Clone)]
@@ -50,6 +52,12 @@ pub(super) struct Player {
 }
 
 impl Player {
+    pub(super) fn kept(&self) -> impl Iterator<Item = &Kept> {
+        self.cards.iter().flat_map(|card| &card.pooled)
+    }
+    pub(super) fn managed(&mut self, card: usize) -> &mut Vec<ObjectPtr> {
+        &mut self.cards[card].managed
+    }
     pub(super) fn new(run: &Run) -> Self {
         Self {
             cost: run.initial.clamp(0, run.cap),
@@ -66,6 +74,7 @@ impl Player {
                     finishes: 0,
                     period: op.panel.get(Attribute::RespawnTime),
                     pooled: Vec::new(),
+                    managed: Vec::new(),
                 })
                 .collect(),
             next: 0,
@@ -134,9 +143,10 @@ impl BattleController {
             let id = loading.allocate(PlayerSide::Default, None);
             let tile = GridPosition { row: 0, col: 0 };
             loading.init_character(id, i, op.panel, (tile, 0, true), true);
-            let mut kept = loading.unit(id).kept();
-            // Handles allocated by the preload copy do not belong to this battle.
+            let mut kept = loading.unit(id).kept((0., 0.));
+            // Handles and UIDs of the preload copy do not belong to this battle.
             kept.parts.clear();
+            (kept.object, kept.last) = (0, None);
             self.pool_character(i, kept);
         }
     }
