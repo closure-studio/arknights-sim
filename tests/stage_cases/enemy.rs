@@ -4,7 +4,7 @@ use crate::common::{
     replay::{E2, SEED, advance_to, recorded, stage},
 };
 use crate::slots::{Deploy, NCBOW, RANG, arena, input};
-use crate::stun::{BLOCKER, OPERATOR};
+use crate::stun::BLOCKER;
 use crate::unit_modes::{edited, field, mode0, read, record};
 use arknights_sim::engine::{BattleController, Enemy, Phase, SchedulerCounts, TickEvent};
 use arknights_sim::stage::{PrefabData, Run};
@@ -207,7 +207,9 @@ fn public_recycle_rejects_an_enemy_slot() {
 
 #[test]
 fn an_enemy_without_combat_walks_through_a_blocker_and_is_shot() {
-    const RANGER: u32 = 2;
+    // 279B320/B92C: two cards, four previews.
+    const OPERATOR: u32 = 5;
+    const RANGER: u32 = 6;
     // The real ones, such as enemy_1008_ghost, have no exported animations.
     let mut r = record("enemy", NCBOW);
     for slot in ["_combat", "_attack", "_attackTrigger"] {

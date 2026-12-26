@@ -6,7 +6,7 @@ use crate::stage::{GameData, PrefabData};
 use serde_json::json;
 use std::path::Path;
 
-// Neither of these two script types occurs in the offline schema. Use the same serialized
+// These script types do not occur in the offline schema. Use the same serialized
 // field layouts as their exported siblings, not a second reader or a pre-built Rust part.
 fn extra_scripts(p: &mut PrefabData) {
     let fields = |class: &str| p.schema[class].tree[3].clone();
@@ -28,7 +28,11 @@ fn extra_scripts(p: &mut PrefabData) {
         json!(["float", "_defaultValue", 0, []]),
         json!(["UInt8", "_overwrite", 0, []]),
     ]);
+    // sktok_beewax is not exported here. Its host scale behaviour has only the MonoBehaviour header.
+    let mut host = scale.clone();
+    host[3].as_array_mut().unwrap().truncate(4);
     for (name, tree) in [
+        ("SetAtkScaleAsHostBasedFixed", host),
         ("TriggerWhenTakenDamageAbility", damage),
         ("UpdateAtkScaleByTraitData", scale),
     ] {
@@ -119,7 +123,23 @@ fn shipped_component_readers() {
         .chain(BEHAVIOURS.iter().map(|x| x.0))
         .chain(CHECKERS.iter().map(|x| x.0))
         .collect();
+    let mut failures = Vec::new();
     for (name, key, id) in [
+        (
+            "AnimatedActionCastOnTileAbility",
+            "enemy_1573_pyczog",
+            -8224115691563363686,
+        ),
+        (
+            "ProjectileToTileAbility",
+            "enemy_1537_mhrors",
+            -935584263901804391,
+        ),
+        (
+            "SpawnTokenOnTileByIDAbility",
+            "skchr_kazema_2",
+            -5500881763622040931,
+        ),
         ("Heal", "char_120_hibisc", -8250146253422869826),
         (
             "PassiveBuffAbility",
@@ -155,6 +175,11 @@ fn shipped_component_readers() {
         ),
         (
             "BuffAfterAffecting",
+            "char_4016_kazema",
+            -5354781700799494042,
+        ),
+        (
+            "SetAtkScaleAsHostBasedFixed",
             "char_4016_kazema",
             -5354781700799494042,
         ),
@@ -253,13 +278,38 @@ fn shipped_component_readers() {
         ),
     ] {
         assert!(names.remove(name), "{name}");
-        let character = key.starts_with("char_");
-        let dir = if character { "character" } else { "enemy" };
+        let skill = key.starts_with("skchr_");
+        let character = key.starts_with("char_") || skill;
+        let dir = if skill {
+            "skill"
+        } else if character {
+            "character"
+        } else {
+            "enemy"
+        };
         let file = Path::new("prefab_data")
             .join(dir)
             .join(format!("{key}.json"));
         let mut record: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         match name {
+            // Every pyczog tile action references the P6 ForceSetToTilePosition node.
+            "AnimatedActionCastOnTileAbility" => {
+                record
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|r| r[0] == id)
+                    .unwrap()[2][55][0] = json!("[]")
+            }
+            // No projectile_enemy_mhrors_fire_tile record in the local export.
+            "ProjectileToTileAbility" => {
+                record
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|r| r[0] == id)
+                    .unwrap()[2][55] = json!("projectile_arrow")
+            }
             "TriggerWhenTakenDamageAbility" => {
                 record[60][1] = json!(format!("Torappu.Battle.Abilities.{name}"));
                 record[60][2].as_array_mut().unwrap().extend([
@@ -267,6 +317,10 @@ fn shipped_component_readers() {
                     json!([]),
                     json!(1),
                 ]);
+            }
+            "SetAtkScaleAsHostBasedFixed" => {
+                record[78][1] = json!(format!("Torappu.Battle.Abilities.{name}"));
+                record[78][2].as_array_mut().unwrap().truncate(4);
             }
             "UpdateAtkScaleByTraitData" => {
                 record[78][1] = json!(format!("Torappu.Battle.Abilities.{name}"));
@@ -348,7 +402,15 @@ fn shipped_component_readers() {
             let mut graph = Components::default();
             Faults::read(|f| {
                 if find(ABILITIES, name).is_some() {
-                    graph.read(f, &mut src, index)?;
+                    let key = graph.read(f, &mut src, index)?;
+                    if matches!(
+                        name,
+                        "AnimatedActionCastOnTileAbility"
+                            | "ProjectileToTileAbility"
+                            | "SpawnTokenOnTileByIDAbility"
+                    ) {
+                        assert!(graph.specs[key.0].class.targets_tiles(), "{name}");
+                    }
                 } else {
                     let mut row = Row {
                         c,
@@ -360,7 +422,10 @@ fn shipped_component_readers() {
                         range: None,
                     };
                     if let Some(read) = find(BEHAVIOURS, name) {
-                        read(&mut row)?;
+                        let behaviour = read(&mut row)?;
+                        if name == "SetAtkScaleAsHostBasedFixed" {
+                            assert_eq!(format!("{behaviour:?}"), "HostAttack");
+                        }
                     } else {
                         find(CHECKERS, name).unwrap()(&mut row)?;
                     }
@@ -370,7 +435,52 @@ fn shipped_component_readers() {
             })
             .map_err(|why| log.broken(&file, name, &why))
         });
-        result.unwrap_or_else(|e| panic!("{name}: {e}"));
+        if let Err(e) = result {
+            failures.push(format!("{name}: {e}"));
+        }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(names.is_empty(), "missing fixtures: {names:?}");
+}
+
+// The sole exported component is enemy-to-enemy. The original must identify its T12 dependency;
+// toggle the two side fields in memory to load the character version through the same reader.
+#[test]
+fn t11_link_validator_distinguishes_enemy_and_operator_links() {
+    let p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let file = Path::new("prefab_data/enemy/enemy_1369_bmbcar1.json");
+    let mut record: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let id = 913067385264314644_i64;
+    for enemy in [true, false] {
+        if !enemy {
+            let row = record
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|r| r[0] == id)
+                .unwrap();
+            row[2][5] = json!(0);
+            row[2][6] = json!(0);
+        }
+        let seen = Seen::default();
+        let h = hierarchy(file, &record, &p.schema, &seen).unwrap();
+        let v = &h.components[&h.ids[&id]];
+        let path = "TokenOrHostTargetValidator";
+        assert_eq!(super::super::common::short(v.name), path);
+        let loaded = Log::load(|log| {
+            Faults::read(|f| read_validator(f, &h, v, User { log, file, path }, &mut vec![]))
+                .map_err(|why| log.broken(file, path, &why))
+        });
+        if enemy {
+            assert!(
+                loaded
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("enemy host linkage (T12)")
+            );
+        } else {
+            assert_eq!(format!("{:?}", loaded.unwrap().class), "Related(false)");
+        }
+    }
 }

@@ -1,9 +1,9 @@
 //! Nodes that ask for the buffs of a unit, and those that write what they find.
-use super::{BUFF_KEY, BuffKey, Site, one_of, optional_key, require, target, wants};
+use super::{BUFF_KEY, BuffKey, Site, one_of, optional_key, target};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{BattleController, BlackboardValue, BuffId, By};
-use crate::read::Rule::{Cards, Data};
+use crate::read::Rule::Data;
 use crate::read::{Fields, Object, Result, Unused};
 
 /// The source that the buffs must have with the flag `asks`.
@@ -31,6 +31,7 @@ fn known(
 /// CheckContainsBuff 32D6680.
 #[derive(Debug)]
 struct CheckContainsBuff {
+    host: bool,
     target: ActionTargetType,
     /// None for the one that the board names, which is all that counts then (32D67B4).
     keys: Option<Vec<String>>,
@@ -45,12 +46,12 @@ pub(in crate::parts) fn check_contains(
 ) -> Result<Box<dyn ActionNode>> {
     let aim = target(node, "_targetType");
     let source = source(node, "_checkBuffSource", "_buffSourceType");
-    // Only a token and an enemy that another one has summoned have a host (2B618CC, 2B7FF10).
-    if let Ok(Some(_)) = source {
-        require(node, Cards, wants! { "_checkSourceHost": "false" });
+    let host = if let Ok(Some(_)) = source {
+        node.bool("_checkSourceHost")?
     } else {
         node.ignore(Unused::Native, &["_checkSourceHost"]);
-    }
+        false
+    };
     let (keys, all) = if let Ok(true) = node.bool("_loadFromBlackboard") {
         node.ignore(Unused::Native, &["_buffKeys", "isAND"]);
         (Ok(None), Ok(true))
@@ -59,6 +60,7 @@ pub(in crate::parts) fn check_contains(
         (keys.map(Some), node.bool("isAND"))
     };
     Ok(Box::new(CheckContainsBuff {
+        host,
         target: aim?,
         keys: keys?,
         all: all?,
@@ -83,7 +85,14 @@ impl ActionNode for CheckContainsBuff {
         };
         // A source that is gone finds the buffs without one (2754DDC).
         let source = self.source.map(|own| battle.action_target(snapshot, own));
-        let by = source.map_or(By::Anyone, By::Only);
+        let by = if self.host {
+            let Some(host) = source.flatten().and_then(|id| battle.fetch_host(id)) else {
+                return false;
+            };
+            By::Only(Some(host))
+        } else {
+            source.map_or(By::Anyone, By::Only)
+        };
         let has = |key: &str| battle.enabled_buffs(target, key, by).next().is_some();
         match &self.keys {
             None => battle.board(board).text(BUFF_KEY).is_some_and(has),
@@ -118,6 +127,7 @@ enum Counts {
 /// FilterByBuffStackCount 32D8668.
 #[derive(Debug)]
 struct FilterByBuffStackCount {
+    host: bool,
     target: ActionTargetType,
     key: Option<String>,
     counts: Counts,
@@ -137,8 +147,7 @@ pub(in crate::parts) fn filter_by_stack(
     node: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    // As in CheckContainsBuff.
-    require(node, Cards, wants! { "_checkTargetHost": "false" });
+    let host = node.bool("_checkTargetHost")?;
     let (target, key) = (target(node, "_targetType"), optional_key(node, "_buffKey"));
     let source = source(node, "_checkBuffSource", "_sourceType");
     let (count, count_key) = (
@@ -156,6 +165,7 @@ pub(in crate::parts) fn filter_by_stack(
         (false, false) => Counts::Stack,
     };
     Ok(Box::new(FilterByBuffStackCount {
+        host,
         target: target?,
         key: key?,
         counts,
@@ -181,6 +191,11 @@ impl ActionNode for FilterByBuffStackCount {
         snapshot: &mut Snapshot,
     ) -> bool {
         let target = battle.action_target(snapshot, self.target);
+        let target = if self.host {
+            target.and_then(|id| battle.fetch_host(id))
+        } else {
+            target
+        };
         let Some((target, by)) = target.zip(known(battle, snapshot, self.source)) else {
             return false;
         };

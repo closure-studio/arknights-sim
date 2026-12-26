@@ -79,7 +79,7 @@ attributes! {
     14 SpRecovery "sp_recovery_per_sec" "spRecoveryPerSec" false Some(0.), None, None;
     15 RangeForwardExtend "ability_range_forward_extend" "abilityRangeForwardExtend" false
         None, None, None;
-    16 MaxDeployCount "max_deploy_count" "maxDeployCount" true Some(0.), None, waits!(Cards "T11");
+    16 MaxDeployCount "max_deploy_count" "maxDeployCount" true Some(0.), None, None;
     17 DefPenetrate "def_penetrate" "defPenetrate" false Some(0.), Some(1.), None;
     18 ResPenetrate "magic_resist_penetrate" "magicResistPenetrate" false
         Some(0.), Some(1.), None;
@@ -88,8 +88,8 @@ attributes! {
         Some(0.), Some(1.), None;
     /// The taunt level, -2 to 2. Whoever chooses by hatred prefers the higher whole level.
     20 TauntLevel "taunt_level" "tauntLevel" true Some(-2.), Some(2.), None;
-    21 RespawnTime "respawn_time" "respawnTime" true Some(0.), None, waits!(Cards "T11");
-    22 MaxDeckStackCnt "max_deck_stack_cnt" "maxDeckStackCnt" true Some(0.), None, waits!(Cards "T11");
+    21 RespawnTime "respawn_time" "respawnTime" true Some(0.), None, None;
+    22 MaxDeckStackCnt "max_deck_stack_cnt" "maxDeckStackCnt" true Some(0.), None, None;
     /// How much of the force of a push it withstands.
     23 MassLevel "mass_level" "massLevel" true None, None, None;
     /// What it adds to the force of its pushes.

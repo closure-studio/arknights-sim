@@ -29,8 +29,28 @@ fn t10_j2_j3_j4_j24_master_copy_is_exact_then_overrides_run_in_input_order() {
     let first = numbers(&[("x", 1.)]);
     let last = numbers(&[("x", 2.)]);
     let id = "master_radian_6";
+    // 2BD9A10/A38 branch to 2BD9BCC, not the next master. No nearest-level fallback.
+    for key in [(id, 4), ("bad_id", 3), ("", 1)] {
+        let log = Log::default();
+        assert!(
+            tables
+                .convert(
+                    &log,
+                    &m,
+                    &tables.character_file,
+                    Conversion {
+                        masters: &[key],
+                        ..Default::default()
+                    }
+                )
+                .is_err()
+        );
+        assert!(log.failures().iter().any(
+            |e| matches!(e,crate::read::Failure::Refused{path,..} if path.contains("masterInfos"))
+        ));
+    }
     let config = Conversion {
-        masters: &[(id, 1), (id, 4), ("bad_id", 3), (id, 3)],
+        masters: &[(id, 1), (id, 3)],
         skill: Some(&skill),
         talents: &[("master_1", first), ("master_1", last)],
         game_tag: Some("mode"),

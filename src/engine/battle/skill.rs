@@ -148,6 +148,10 @@ impl BattleController {
         }
     }
     pub(crate) fn update_recovery(&mut self, id: InstanceId) {
+        if self.skill(id).class.stop_for_stock(self, id) {
+            self.register_sp_stop(id, true);
+            return;
+        }
         if !self.skill(id).config.recovers_during_effect && !self.used_up(id) {
             self.register_sp_stop(id, self.skill_affecting(id));
         }
@@ -227,20 +231,17 @@ impl BattleController {
         {
             return;
         }
-        let ready = |kind| self.channel(id, kind).is_some_and(|a| self.ready(&a));
-        let attack = ready(Channel::Attack);
-        let combat = ready(Channel::Combat);
-        if !attack && !combat {
+        let ready = |kind| self.channel(id, kind).is_none_or(|a| self.ready(&a));
+        if !ready(Channel::Attack) || !ready(Channel::Combat) {
             return;
         }
         let found = match self.skill_trigger(id) {
             Some(t) => self.search_trigger(&t, true),
             None => {
-                attack
-                    && self
-                        .attack_trigger(id)
-                        .is_some_and(|t| self.search_trigger(&t, true))
-                    || combat && self.combat_target(id).is_some()
+                self.attack_trigger(id)
+                    .is_some_and(|t| self.search_trigger(&t, true))
+                    || self.channel(id, Channel::Combat).is_some()
+                        && self.combat_target(id).is_some()
             }
         };
         if found {
@@ -260,6 +261,7 @@ impl BattleController {
     }
     pub(crate) fn basic_available(&mut self, id: InstanceId) -> bool {
         if self.skill(id).kind == SkillType::Passive
+            || self.skill(id).fields.requires_token && !self.token_or_host_valid(id)
             || !self.enough(id)
             || !self.skill_owner_ready(id)
         {
@@ -399,14 +401,14 @@ impl BattleController {
         ok
     }
     pub(super) fn use_skill(&mut self, id: InstanceId) -> bool {
-        self.op_trig_skill(id, false, false)
+        self.has_skill(id) && !self.skill(id).fields.hidden && self.op_trig_skill(id, false, false)
     }
     pub(crate) fn op_trig_skill(&mut self, id: InstanceId, remote: bool, retrigger: bool) -> bool {
         if !self.alive(id) || !self.has_skill(id) {
             return false;
         }
         let s = self.skill(id);
-        if s.fields.hidden || remote && s.state.manual_only || !remote && s.fields.remote {
+        if remote && (s.fields.hidden || s.state.manual_only) || !remote && s.fields.remote {
             return false;
         }
         if retrigger {

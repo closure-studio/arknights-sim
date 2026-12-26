@@ -8,4 +8,5 @@ pub(crate) mod hit;
 pub(crate) mod passive;
 pub(crate) mod projectile_aura;
 pub(crate) mod ranged;
+pub(crate) mod tile;
 pub(crate) mod toggle;

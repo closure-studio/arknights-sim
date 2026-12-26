@@ -2,6 +2,8 @@
 //! of the board of the buff, and says where a run can execute it.
 
 pub(super) mod buff;
+pub(super) mod card;
+pub(super) mod card_buff;
 pub(super) mod change;
 pub(super) mod element;
 pub(super) mod finish;
@@ -11,6 +13,7 @@ pub(super) mod modifier;
 pub(super) mod player;
 pub(super) mod projectile;
 pub(super) mod query;
+pub(super) mod respawn;
 pub(super) mod skill;
 pub(super) mod unit;
 
@@ -233,7 +236,12 @@ impl<'a> Templates<'a> {
     }
 
     /// Reads the projectile `key` for a node with this `board`. One that launches itself is known by then.
-    fn projectile(&mut self, key: &str, board: &Blackboard, user: User<'_>) -> Result<()> {
+    pub(crate) fn projectile(
+        &mut self,
+        key: &str,
+        board: &Blackboard,
+        user: User<'_>,
+    ) -> Result<()> {
         if self.launching.iter().any(|own| own == key) {
             return Ok(());
         }

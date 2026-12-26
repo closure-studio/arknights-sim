@@ -22,9 +22,9 @@ const METEOR: &str = "char_126_shotst";
 const POPUKAR: &str = "char_281_popka";
 const CHARACTER: &str = "Torappu.Battle.Character";
 /// UID of Croissant and of the two slimes.
-const CASTER: u32 = 1;
-const FIRST: u32 = 2;
-const SECOND: u32 = 3;
+const CASTER: u32 = crate::stun::OPERATOR;
+const FIRST: u32 = crate::stun::ENEMY;
+const SECOND: u32 = FIRST + 1;
 /// The event of its clip comes 23 frames after the cast, and the clip lasts 35 (92-p56a battle 0,
 /// seq 121295-128121).
 const EVENT: u32 = 23;

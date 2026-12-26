@@ -521,7 +521,6 @@ pub(crate) enum Unused {
     /// Native reads it in a battle, and here a later task of P5_BATTLE_FRAMEWORK.md will: whoever does so
     /// deletes the variant. Nothing that exists now would do anything else for its value.
     P6,
-    T11,
     T12,
 }
 
@@ -531,6 +530,7 @@ pub(crate) trait Fields {
     fn reject(&self, name: &'static str, rule: Rule) -> Reported;
     fn truth(&mut self, name: &'static str) -> Result<bool>;
     fn whole(&mut self, name: &'static str) -> Result<i32>;
+    fn wide(&mut self, name: &'static str) -> Result<i64>;
     fn real(&mut self, name: &'static str) -> Result<f32>;
     /// `None` for an empty string or null.
     fn word(&mut self, name: &'static str) -> Result<Option<String>>;
@@ -570,6 +570,9 @@ impl Fields for Object<'_> {
     }
     fn truth(&mut self, name: &'static str) -> Result<bool> {
         self.bool(name)
+    }
+    fn wide(&mut self, name: &'static str) -> Result<i64> {
+        self.get(name)?.i64()
     }
     fn whole(&mut self, name: &'static str) -> Result<i32> {
         self.int(name)

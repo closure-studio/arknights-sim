@@ -247,17 +247,31 @@ fn an_operator_field_that_a_run_does_not_execute_is_refused_by_name() {
         *at(&mut r, path) = value.clone();
         let (_export, prefabs) = edited(&[NCBOW], "character", RANG, &r);
         let input = input(&[(RANG, tile)], &[(1, 0, 1)]);
-        let run = Run::load(&data, ID, &prefabs, &input);
-        run.err().map(|e| e.to_string())
+        Run::load(&data, ID, &prefabs, &input).map_err(|e| e.to_string())
     };
     for (path, value) in [
         ("_motionMode", json!(1)),
         ("_blockMode", json!(1)),
         ("_ignoreBlockMode", json!(1)),
-        ("_useSpecificDeadAnim", json!(1)),
         ("_occupiedRemainingCharacterCnt", json!(2)),
-        ("_buildCondition.buildableType", json!(0)),
         ("_buildCondition.buildableType", json!(4)),
+        (
+            "_buildCondition.extraBuildConditionArray.SerializedState",
+            json!("[{}]"),
+        ),
+    ] {
+        let error = load(SHOT, path, &value)
+            .err()
+            .unwrap_or_else(|| panic!("{path} is not checked"));
+        assert!(
+            error.contains(&format!("{RANG}.{path}: require ")),
+            "{error}"
+        );
+    }
+    // 2BEEE90: these conditions are checked when the request runs, not when it loads.
+    for (path, value) in [
+        ("_useSpecificDeadAnim", json!(1)),
+        ("_buildCondition.buildableType", json!(0)),
         ("_buildCondition.isTryingOverlapCharacater", json!(1)),
         ("_buildCondition.needSpecifyDirection", json!(0)),
         ("_buildCondition.limitByHostAttackRange", json!(1)),
@@ -265,10 +279,6 @@ fn an_operator_field_that_a_run_does_not_execute_is_refused_by_name() {
         ("_buildCondition.canNotBuildInHostAttackRange", json!(1)),
         ("_buildCondition.tileKey", json!("tile_road")),
         ("_buildCondition.ignoreBuildableTypeTileTypes", json!(1)),
-        (
-            "_buildCondition.extraBuildConditionArray.SerializedState",
-            json!("[{}]"),
-        ),
         ("_buildCondition.advancedBuildableMask", json!(3)),
         ("_buildCondition.overlapOptions._verifySourceId", json!(1)),
         (
@@ -291,21 +301,24 @@ fn an_operator_field_that_a_run_does_not_execute_is_refused_by_name() {
         ("_buildCondition._excludeOccupiedByWalkEnemy", json!(1)),
         ("_buildCondition._checkUpdateBuildable", json!(1)),
     ] {
-        let error = load(SHOT, path, &value);
-        let error = error.unwrap_or_else(|| panic!("{path} is not checked"));
-        assert!(
-            error.contains(&format!("{RANG}.{path}: require ")),
-            "{error}"
-        );
+        load(SHOT, path, &value).unwrap_or_else(|e| panic!("{path}: {e}"));
     }
-    assert_eq!(load(SHOT, "_preprocessData", &json!(1)), None);
+    load(SHOT, "_preprocessData", &json!(1)).unwrap();
     // An empty list of conditions is none, as 50 operators have it.
     let list = "_buildCondition.extraBuildConditionArray.SerializedState";
-    assert_eq!(load(SHOT, list, &json!("[]")), None);
+    load(SHOT, list, &json!("[]")).unwrap();
     // The prefab says on which tiles, whatever the profession.
     let tiles = "_buildCondition.buildableType";
     for (value, ground, highland) in [(1, true, false), (2, false, true), (3, true, true)] {
-        let loads = |tile| load(tile, tiles, &json!(value)).is_none();
-        assert_eq!([loads(GROUND), loads(SHOT)], [ground, highland], "{value}");
+        let deployed = |tile| {
+            let mut b = replay::recorded(Arc::new(load(tile, tiles, &json!(value)).unwrap()), 0);
+            replay::advance_to(&mut b, 1);
+            b.operators().next().is_some()
+        };
+        assert_eq!(
+            [deployed(GROUND), deployed(SHOT)],
+            [ground, highland],
+            "{value}"
+        );
     }
 }

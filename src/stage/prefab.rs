@@ -216,6 +216,8 @@ mod modes;
 mod projectile;
 mod search;
 mod skill;
+#[cfg(test)]
+mod t11_tests;
 mod talent;
 mod unread;
 use combat::FighterData;
@@ -437,18 +439,14 @@ impl PrefabData {
         if !self.fighters.get(id).is_some_and(known)
             || self.asset_record(AssetKind::Skin, &skin).is_none()
         {
-            let rule = "require basic character prefab with normalized birth, refund within the price and default skin";
+            let rule = "require a registered character prefab and default skin";
             return Err(log.refuse(&self.manifest, id, Cards(rule)));
         }
-        if !self.fighters[id].animations.starts() {
-            let rule = "require one Born row that plays Start without loop at speed 1";
-            return Err(log.refuse(&self.manifest, skin, Abilities(rule)));
-        }
-        if self.fighters[id].has_start_faces() {
+        if self.fighters[id].has_faces() {
             Ok(())
         } else {
             Err(self.missing_skeletons(log, id).unwrap_or_else(|| {
-                let rule = "require two distinct local spine faces with unique pathIDs and positive Start clips";
+                let rule = "require two distinct local spine faces with unique pathIDs";
                 log.refuse(&self.manifest, skin, Abilities(rule))
             }))
         }
@@ -868,6 +866,9 @@ impl Fields for Raw<'_> {
             _ => Err(self.0.reject(name, Data("require 0 or 1"))),
         }
     }
+    fn wide(&mut self, name: &'static str) -> Checked<i64> {
+        self.take(name, |s| s.field.i64())
+    }
     fn whole(&mut self, name: &'static str) -> Checked<i32> {
         self.take(name, |slot| slot.field.int())
     }
@@ -1134,17 +1135,17 @@ impl<'a> PrefabObject<'a> {
             )
         })?;
         Ok(Some(match kind {
-            UnitKind::Character
-                if d.flag("_useRealBornTimeFromAnim")? == 0
-                    && f32::from_bits(d.bits("m_overrideBornTime")?) <= 0.
-                    && (0. ..=1.)
-                        .contains(&f32::from_bits(d.bits("_withdrawCostRecoverRatio")?))
-                    && d.bits("_maxWithdrawCostRatioOfRawCost")? == 1f32.to_bits() =>
-            {
+            UnitKind::Character => {
                 let refund = f32::from_bits(d.bits("_withdrawCostRecoverRatio")?);
+                if !refund.is_finite() {
+                    return Err(shape(
+                        d.field.file,
+                        "_withdrawCostRecoverRatio".into(),
+                        "require a finite number",
+                    ));
+                }
                 Kind::BasicCharacter { class, refund }
             }
-            UnitKind::Character => Kind::Other,
             UnitKind::Enemy => Kind::Enemy(Enemy {
                 class,
                 side: d.side()?,

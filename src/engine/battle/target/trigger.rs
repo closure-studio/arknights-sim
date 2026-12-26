@@ -29,6 +29,7 @@ pub(crate) struct Trigger {
     pub children: Vec<TriggerRef>,
     /// m_lastTarget.
     pub last: Option<ObjectPtr>,
+    pub limits: (i32, i32),
     /// m_findTargetTicker.
     pub ticker: FrameTicker,
 }
@@ -36,6 +37,11 @@ pub(crate) struct Trigger {
 /// The class of a trigger. `crate::parts::target::trigger` has them.
 pub(crate) trait TriggerClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     /// How many frames there are from one search to the next. One that does not search has none.
+    fn contains(&self, b: &BattleController, t: &Trigger, point: crate::math::Vec2) -> bool {
+        t.selector
+            .as_ref()
+            .is_some_and(|s| b.selector_contains(s, point, false))
+    }
     fn period(&self) -> u32 {
         0
     }
@@ -91,6 +97,7 @@ impl BattleController {
             selector,
             children,
             last: None,
+            limits: (0, 0),
             ticker,
         })
     }
@@ -106,6 +113,38 @@ impl BattleController {
     pub(crate) fn search_trigger(&mut self, trigger: &TriggerRef, force: bool) -> bool {
         let class = Arc::clone(&self.trigger(trigger).class);
         class.search(self, trigger, force)
+    }
+    pub(crate) fn trigger_contains(&self, t: &TriggerRef, point: crate::math::Vec2) -> bool {
+        let own = self.trigger(t);
+        own.class.contains(self, own, point)
+    }
+    pub(crate) fn attack_contains(
+        &self,
+        id: InstanceId,
+        at: crate::math::Vec2,
+        origin: bool,
+    ) -> bool {
+        let u = self.unit(id);
+        let Some(mode) = u.combat.modes.get(u.mode) else {
+            return false;
+        };
+        let inside =
+            |i: crate::entity::SelectorId| self.selector_contains(&u.selectors[i.0], at, origin);
+        if mode.extra_display.iter().copied().any(inside) {
+            return true;
+        }
+        if let Some(key) = mode.display {
+            return inside(key);
+        }
+        if origin {
+            return self
+                .mode_selector(id)
+                .is_some_and(|s| self.selector_contains(&s, at, true));
+        }
+        u.modes[u.mode]
+            .trigger
+            .as_ref()
+            .is_some_and(|t| self.trigger_contains(t, at))
     }
 
     pub(crate) fn trigger_target(&self, trigger: &TriggerRef) -> Option<InstanceId> {

@@ -36,10 +36,11 @@ use super::target::validator::{self, ValidatorReader};
 use super::target::{sort, tile};
 use crate::engine::{BattleController, InstanceId, Sort, TileFilter, Weights};
 
-use super::{skill, talent};
+use super::{card, skill, talent};
 
 pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
     ("CastSkill", skill::cast),
+    ("CastTokenSkill", skill::token),
     ("CastSkillWithCost", skill::cost),
     ("RetriggerableCastSkillWithCost", skill::retrigger),
     ("CastSkillWithLimitTimes", skill::ammo),
@@ -64,6 +65,14 @@ pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
 ];
 pub(crate) const TALENTS: &[(&str, talent::Reader)] = &[
     ("Talent", talent::ordinary),
+    ("DeckTalentToAddMaxCost", card::initial),
+    ("DeckTalentToModifyRespawnMaxMultiplier", card::scale),
+    ("DeckTalentToAddCardCost", card::cost),
+    ("DeckTalentToAddMinCostWithBuff", card::minimum),
+    ("DeckBuffTalent", card::buffs),
+    ("DeckTalentToModifyHealScaleByCost", card::heal),
+    ("DecklikeRuntimeCostTalent", card::runtime),
+    ("DeckMiscTalent", card::misc),
     ("SkillInfluencedTalent", talent::influenced),
     ("TraitTalent", talent::modify_trait),
     ("ConstrainedTalent", talent::ordinary),
@@ -77,7 +86,7 @@ pub(crate) const TALENTS: &[(&str, talent::Reader)] = &[
     ("ManualTriggerRebornTalent", talent::manual),
 ];
 
-use super::node::skill as skill_node;
+use super::node::{card as card_node, card_buff, skill as skill_node};
 /// `Torappu.Battle.Action.Nodes+<class>, Assembly-CSharp`.
 pub(crate) const NODES: &[(&str, NodeReader)] = &[
     (
@@ -148,6 +157,35 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("Knockback", knockback),
     ("ModifyAttributeDataRangeOverride", override_range),
     ("ModifyCharacterLimit", modify_character_limit),
+    ("CreateCardBuff", card_buff::create),
+    ("CreateCardBuffToMyToken", card_buff::token),
+    ("FinishCardBuff", card_buff::finish),
+    ("FinishCardBuffsByKey", card_buff::finish_by_key),
+    ("CheckContainsCardBuff", card_buff::contains),
+    ("AddCostTimerModifier", card_node::add_timer),
+    ("RemoveCostTimerModifier", card_node::remove_timer),
+    ("ModifyCostIncreaseTime", card_node::rate),
+    ("ApplyDeployCostPostDelta", card_node::post),
+    ("ReturnDeployCost", card_node::return_cost),
+    ("SetWithdrawCostRecoverRatio", card_node::ratio),
+    ("CheckBuildCnt", card_node::build_count),
+    ("CheckBuildableType", card_node::buildable),
+    ("CheckBuildableTypeOfCharacterRootTile", card_node::root),
+    ("RespawnCharacter", super::node::respawn::read),
+    ("Withdraw", card_node::withdraw),
+    ("WithdrawTokens", card_node::withdraw_tokens),
+    ("KillTokens", card_node::kill),
+    ("RechargeToken", card_node::recharge),
+    ("ForceRechargeToken", card_node::force),
+    ("ResetTokenRespawnTime", card_node::reset),
+    (
+        "RefreshTokenRespawnTimerUsingCurrentPeriod",
+        card_node::refresh,
+    ),
+    ("RefreshTokenDeployAndStackCnt", card_node::limits),
+    ("SwitchRallyPointCategory", card_node::category),
+    ("RallyPointReborn", card_node::reborn),
+    ("CheckFirstRallyPointMode", card_node::first),
     ("ModifyCost", modify_cost),
     ("ModifyLifePoint", modify_life_point),
     ("ModifyMaxCost", modify_max_cost),
@@ -187,6 +225,9 @@ pub(crate) const RANGES: &[(&str, RangeReader)] = &[
 /// `Torappu.Battle.<class>` of the selectors.
 pub(crate) const SELECTORS: &[(&str, SelectorReader)] = &[
     ("AdvancedProjectileSelector", selector::of_projectiles),
+    ("TokenOrHostSelector", selector::related),
+    ("AdvancedSelectorTokenOrHost", selector::advanced_related),
+    ("AdvancedSelectorWithTagAndBuffKey", selector::tagged),
     ("AdvancedSelector", selector::advanced),
     ("AdvancedSelectorWithinHpRatio", selector::within_hp_ratio),
     (
@@ -208,6 +249,9 @@ pub(crate) const SELECTORS: &[(&str, SelectorReader)] = &[
 
 /// `Torappu.Battle.<class>` of the triggers.
 pub(crate) const TRIGGERS: &[(&str, TriggerReader)] = &[
+    ("CardWithProperCountTrigger", trigger::count),
+    ("GainCardTrigger", trigger::gain),
+    ("DeckCardAddBuffTrigger", trigger::deck_buff),
     ("AlwaysTrigger", trigger::always),
     ("GroupTrigger", trigger::group),
     ("NeverTrigger", trigger::never),
@@ -222,15 +266,24 @@ pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
     ("FilterTargetUnitModeValidator", validator::mode),
     ("MultiTargetValidator", validator::multi),
     ("OblvnsAttackRangeValidator", validator::overlap),
+    ("TokenOrHostTargetValidator", validator::related),
+    ("InTokenAttackRangeValidator", validator::in_token_range),
+    ("OriginCostTargetValidator", validator::cost),
     ("TargetValidator", validator::target),
     ("WithCooldownTargetValidator", validator::cooldown),
 ];
 
 /// By the number of the TileSelector.FilterType.
-static TILE_FILTERS: [TileFilter; 1] = [TileFilter {
-    number: 0,
-    shorten: tile::all,
-}];
+static TILE_FILTERS: [TileFilter; 2] = [
+    TileFilter {
+        number: 0,
+        shorten: tile::all,
+    },
+    TileFilter {
+        number: 7,
+        shorten: tile::enemy_then_nearest,
+    },
+];
 
 /// The kind of filter for tiles `number`.
 pub(crate) fn tile_filters(number: i32) -> Option<&'static TileFilter> {

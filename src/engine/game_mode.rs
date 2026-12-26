@@ -4,7 +4,87 @@ use super::{BattleController, GameResult, InstanceId, LegacyRandom, Modifier, Ro
 
 /// IGameMode (cs 598881). What a method does by itself is what DefaultGameMode (cs 543573) does. The
 /// battle and its clones share one mode, so its state belongs in the battle.
-pub trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
+pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
+    /// HookPlayerOp (2D88050, 2D913B8, 2D91430): true means the mode took over the request.
+    fn hook_spawn(
+        &self,
+        _: &mut BattleController,
+        _: u32,
+        _: crate::stage::GridPosition,
+        _: u8,
+    ) -> bool {
+        false
+    }
+    fn hook_withdraw(&self, _: &mut BattleController, _: InstanceId) -> bool {
+        false
+    }
+    fn hook_trig_skill(
+        &self,
+        _: &mut BattleController,
+        _: InstanceId,
+        _: Option<&super::Blackboard>,
+    ) -> bool {
+        false
+    }
+
+    /// PreprocessCharacterCard (2D91990), while the first preview is still allocated.
+    fn preprocess_character_card(&self, _: &mut BattleController, _: InstanceId) {}
+    fn preprocess_deck_cards(&self, _: &mut BattleController, _: super::PlayerSide) {}
+    fn preprocess_player_deck_list(&self, _: &mut BattleController) {}
+    fn on_card_spawned(&self, _: &mut BattleController, _: InstanceId) {}
+    fn on_card_recycle(&self, _: &mut BattleController, _: super::PlayerSide, _: u32) {}
+    fn on_card_list_changed(&self, _: &mut BattleController, _: super::PlayerSide) {}
+    // 2B2D588 checks the tile alone; 299BCF8 asks about the incoming character too.
+    fn extra_buildable(
+        &self,
+        _: &BattleController,
+        _: crate::stage::GridPosition,
+        _: Option<(super::PlayerSide, u32)>,
+    ) -> bool {
+        true
+    }
+    fn allow_none_buildable_type(
+        &self,
+        _: &BattleController,
+        _: crate::stage::GridPosition,
+    ) -> bool {
+        false
+    }
+    fn bound_tiles(
+        &self,
+        _: &BattleController,
+        _: crate::stage::GridPosition,
+    ) -> Vec<crate::stage::GridPosition> {
+        Vec::new()
+    }
+    fn release_discard_card(&self, _: &mut BattleController, _: &str) -> bool {
+        false
+    }
+    fn resource_stock(&self, _: &BattleController, _: &str) -> Option<i32> {
+        None
+    }
+    fn drop_item(&self, _: &mut BattleController, _: InstanceId) {}
+    fn retry_global_buffs(&self, _: &mut BattleController, _: InstanceId, _: bool) {}
+    fn exclude_from_tile_reset(&self, _: &mut BattleController, _: InstanceId, _: bool) {}
+    fn tile_rally(&self, _: &mut BattleController, _: InstanceId, _: bool) {}
+    fn tile_category_changed(&self, _: &mut BattleController, _: InstanceId) {}
+    fn tile_change(
+        &self,
+        _: &mut BattleController,
+        _: InstanceId,
+        _: crate::stage::GridPosition,
+        _: bool,
+    ) {
+    }
+    fn on_character_respawn_failed(
+        &self,
+        b: &mut BattleController,
+        c: super::CardRef,
+        data: usize,
+    ) {
+        b.respawn_failed(c, data);
+    }
+    fn on_predefined_character_located(&self, _: &mut BattleController, _: InstanceId) {}
     /// Init (0x26D1524), which may change the seed of the battle before anything reads it.
     fn init(&self, _random_seed: &mut i32) {}
 
@@ -74,6 +154,40 @@ pub trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
 }
 
 /// DefaultGameMode (cs 543573).
-pub struct DefaultGameMode;
+pub(crate) struct DefaultGameMode;
 
 impl GameMode for DefaultGameMode {}
+
+#[test]
+fn a_game_mode_decides_the_streams_and_which_time_counts_for_the_player() {
+    use super::{Fp, UserTime};
+    use std::sync::Arc;
+    struct Mode;
+    impl GameMode for Mode {
+        fn init(&self, random_seed: &mut i32) {
+            assert_eq!(*random_seed, 5);
+            *random_seed = 1;
+        }
+        fn on_important_random_reset(&self, seed: i32, random: &mut LegacyRandom) {
+            assert_eq!(seed, 1);
+            *random = LegacyRandom::new(0);
+        }
+        fn ignore_fixed_play_time_statistics(&self, battle: &BattleController) -> bool {
+            matches!(battle.fixed_frame_cnt(), 2 | 3)
+        }
+    }
+    let mut controller = BattleController::with_game_mode(Arc::new(Mode), 5, 0);
+    assert_eq!(controller.random_imp().next(), 1_976_681_210);
+    assert_eq!(
+        controller.random_trivial().next(),
+        LegacyRandom::new(1).next()
+    );
+    let mut times = Vec::new();
+    for _ in 0..4 {
+        controller.on_tick(|_, _| {});
+        times.push(controller.user_fixed_play_time());
+    }
+    let steps = |count| UserTime(controller.delta_play_time_fp() * Fp::from(count));
+    assert_eq!(times, [1, 1, 1, 2].map(steps));
+    assert_eq!(controller.fixed_play_time().raw_value(), 4 * 143_165_440);
+}

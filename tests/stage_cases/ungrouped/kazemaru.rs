@@ -44,7 +44,7 @@ fn beside(data: &GameData, prefabs: &PrefabData) -> Result<BattleController, Str
 fn standing(data: &GameData, prefabs: &PrefabData, end: u32) -> BattleController {
     let mut b = beside(data, prefabs).unwrap();
     replay::advance_to(&mut b, 100);
-    let id = find(&b, 1);
+    let id = find(&b, OPERATOR);
     assert!(b.switch_mode(id, 1).unwrap());
     replay::advance_to(&mut b, end);
     b
@@ -100,10 +100,14 @@ fn entry<'a>(row: &'a mut Value, key: &str) -> &'a mut Value {
 fn dealt(b: &BattleController) -> Vec<(u32, String)> {
     let mut rows = story(b, |event| match event {
         Event::Damage {
-            source: 1, amount, ..
+            source: OPERATOR,
+            amount,
+            ..
         } => Some(format!("{}", amount / SECOND)),
-        Event::BuffOn { uid: 1, key, .. } => Some(format!("on {key}")),
-        Event::BuffOff { uid: 1, .. } => Some("off".into()),
+        Event::BuffOn {
+            uid: OPERATOR, key, ..
+        } => Some(format!("on {key}")),
+        Event::BuffOff { uid: OPERATOR, .. } => Some("off".into()),
         _ => None,
     });
     rows.retain(|row| row.0 >= 100);
@@ -121,7 +125,7 @@ fn a_talent_below_a_mode_can_change_the_attack_for_its_own_time() {
     expected.extend((114..700).step_by(36).map(|frame| (frame, "469")));
     assert_eq!(dealt(&b), told(&expected));
     // It goes with the mode, if it has not ended before.
-    let id = find(&early, 1);
+    let id = find(&early, OPERATOR);
     assert!(early.switch_mode(id, 0).unwrap());
     for (b, end) in [(&mut early, 700), (&mut b, 701)] {
         replay::advance_to(b, 702);
@@ -157,7 +161,7 @@ fn neither_a_hit_nor_a_stun_reaches_her_during_her_switch() {
     let run = Run::load(&data, ID, &prefabs, &input).unwrap_or_else(|e| panic!("{e}"));
     let mut b = replay::recorded(Arc::new(run), 0);
     replay::advance_to(&mut b, 100);
-    let id = find(&b, 1);
+    let id = find(&b, OPERATOR);
     assert!(b.switch_mode(id, 1).unwrap());
     for start in [600, 800] {
         replay::advance_to(&mut b, start);
@@ -172,17 +176,19 @@ fn neither_a_hit_nor_a_stun_reaches_her_during_her_switch() {
     replay::advance_to(&mut b, 840);
     let hits = story(&b, |event| match event {
         Event::Cancel {
-            uid: 1,
+            uid: OPERATOR,
             source,
             reason,
-        } if *source != 1 => Some(*reason),
+        } if *source != OPERATOR => Some(*reason),
         _ => None,
     });
     // Her real switch follows, until F763.
     let kept = |&(frame, reason): &(u32, i32)| frame <= 763 && reason == 1;
     assert!(!hits.is_empty() && hits.iter().all(kept), "{hits:?}");
     let stuns = story(&b, |event| match event {
-        Event::CharState { uid: 1, to, .. } => (*to == 5).then_some(()),
+        Event::CharState {
+            uid: OPERATOR, to, ..
+        } => (*to == 5).then_some(()),
         _ => None,
     });
     assert_eq!(stuns, [(801, ())]);

@@ -12,6 +12,7 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
 /// Who launches it.
+#[derive(Clone)]
 pub(crate) enum Origin {
     /// 29E3B34: the owner of the ability, which gives whether it misses.
     Ability(AbilityRef),
@@ -28,7 +29,73 @@ pub(crate) struct Launch<'a> {
 }
 
 impl BattleController {
+    /// 26DF55C–6D4 allocates both objects before initializing either. A child projectile has no skin hook.
     pub(crate) fn launch(&mut self, shot: Launch<'_>) -> InstanceId {
+        let owner = match &shot.from {
+            Origin::Ability(a) => self.ability(a).owner.lock(self),
+            Origin::Unit(id, _) => Some(*id),
+            Origin::Projectile(_) => None,
+        };
+        let pair = owner.filter(|&id| self.is_character(id)).and_then(|id| {
+            self.character_data(id)
+                .replacements
+                .get(shot.data.key.as_ref())
+                .cloned()
+        });
+        let Some(pair) = pair else {
+            return self.make_shot(shot, false, None);
+        };
+        let logic = self.projectile_data(&pair.logic);
+        let graphic = self.projectile_data(&pair.graphic);
+        let owner = owner.unwrap();
+        let start = match shot.start {
+            Aim::Mount(p, crate::entity::MountKind(2)) if p.lock(self) == Some(owner) => {
+                self.aim_at(owner, pair.muzzle)
+            }
+            other => other,
+        };
+        let player = self.unit(owner).player_side;
+        let first = self.allocate(player, None);
+        let second = self.allocate(player, None);
+        let main = self.make_shot(
+            Launch {
+                data: &logic,
+                from: shot.from.clone(),
+                target: shot.target,
+                start,
+            },
+            false,
+            Some(first),
+        );
+        let visual = self.make_shot(
+            Launch {
+                data: &graphic,
+                ..shot
+            },
+            true,
+            Some(second),
+        );
+        let ptr = ObjectPtr::new(self, visual);
+        self.shot_mut(main).graphic = ptr;
+        if let Some(index) = self.shot(visual).movement {
+            let class = self.shot(visual).parts[index].class.clone();
+            class.logic_attached(
+                self,
+                crate::entity::PartRef {
+                    projectile: visual,
+                    index,
+                },
+                main,
+            );
+        }
+        main
+    }
+    fn make_shot(
+        &mut self,
+        shot: Launch<'_>,
+        only_graphic: bool,
+        allocated: Option<InstanceId>,
+    ) -> InstanceId {
         let Launch {
             data,
             from,
@@ -82,13 +149,16 @@ impl BattleController {
                 (parts.collect(), own)
             }
         };
-        let id = self.allocate(player, None);
+        let id = allocated.unwrap_or_else(|| self.allocate(player, None));
         let uid = self.instance_uid(id);
         self.record(Event::Allocate { uid });
         let zero = Fp::from(0);
         self.place_projectile(
             id,
             Projectile {
+                only_graphic,
+                logic: ObjectPtr::NULL,
+                graphic: ObjectPtr::NULL,
                 data: data.clone(),
                 own,
                 side,
@@ -218,7 +288,10 @@ impl BattleController {
     fn shot_born(&mut self, id: InstanceId) {
         self.born(id, |battle, id| {
             battle.run_shot_actions(id, ProjectileEvent::Born, None);
-            if let Some(source) = battle.shot_source(id) {
+            if let Some(source) = battle
+                .shot_source(id)
+                .filter(|_| !battle.shot(id).only_graphic)
+            {
                 let given = Layer {
                     projectile: Some(ObjectPtr::new(battle, id)),
                     ..Layer::default()

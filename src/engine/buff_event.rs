@@ -194,7 +194,7 @@ events! {
     52 MakeEnemyUnbalanced "ON_MAKE_ENEMY_UNBALANCED" HEARD Pushed [Target] 0 Nothing Some("T12");
     53 EndPulling "ON_END_PULLING" HEARD Pushed [Target] 0 Nothing Some("T12");
     54 BlockDamage "ON_BLOCK_DAMAGE" HEARD Owner [Modifier] 2 Modifier None;
-    55 OwnerOverlapped "ON_OWNER_OVERLAPPED" HEARD Pushed [Target] 0 Nothing Some("T11");
+    55 OwnerOverlapped "ON_OWNER_OVERLAPPED" HEARD Pushed [Target] 0 Nothing None;
     56 BossWaveWillStart "ON_BOSS_WAVE_WILL_START" HEARD Pushed [] 0 Nothing Some("boss rush");
     57 LegionModeDrawCard "ON_LEGION_MODE_DRAW_CARD" HEARD Pushed [] 0 Nothing Some("legion mode");
     58 LegionModeRefreshCard "ON_LEGION_MODE_REFRESH_CARD" HEARD Pushed [] 0 Nothing Some("legion mode");
@@ -203,7 +203,7 @@ events! {
     61 BeforeTargetApplyModifier "ON_BEFORE_TARGET_APPLY_MODIFIER" HEARD Owner [Modifier] 2 Modifier None;
     62 EnterLevitateState "ON_ENTER_LEVITATE_STATE" HEARD Owner [] 0 Nothing Some("T12");
     63 BeforeExitLevitateState "ON_BEFORE_EXIT_LEVITATE_STATE" HEARD Owner [] 0 Nothing Some("T12");
-    64 EntityWillOverlap "ON_ENTITY_WILL_OVERLAP" HEARD Pushed [Target] 0 Nothing Some("T11");
+    64 EntityWillOverlap "ON_ENTITY_WILL_OVERLAP" HEARD Pushed [Target] 0 Nothing None;
     65 SkillCastSucceed "ON_SKILL_CAST_SUCCEED" HEARD Owner [Ability] 0 Nothing None;
     66 DirectionChanged "ON_DIRECTION_CHANGED" HEARD Owner [] 0 Nothing None;
     67 BeforeDirectionChange "ON_BEFORE_DIRECTION_CHANGE" HEARD Owner [] 0 Nothing None;

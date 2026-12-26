@@ -115,8 +115,7 @@ impl BattleController {
         if self.is_enemy(id) {
             return false;
         }
-        let game = self.game().expect("units exist only in a game");
-        let operator = &game.run.squad[self.character(id).card];
+        let operator = self.character_data(id);
         operator.tags.iter().any(|tag| tags.contains(tag))
     }
 }

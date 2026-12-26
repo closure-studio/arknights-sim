@@ -1,11 +1,13 @@
 //! TileSelector: which tiles a trigger asks for, and the kinds of filter that shorten them.
+use super::options::{CATEGORIES, SIDES, UNIT_TYPES, motion};
+use crate::engine::OptionsData;
 use crate::engine::{
     BattleController, BattleEvent, Blackboard, Fp, Given, Listener, Selector, SelectorClass,
     SelectorRef, TileFilter, UnitEvent,
 };
 use crate::parts::tile_filters;
 use crate::read::Rule::{Levels, Scope};
-use crate::read::{Fields, Result};
+use crate::read::{Fields, Result, Unused};
 use crate::stage::{GridPosition, Tile};
 use std::sync::Arc;
 
@@ -17,9 +19,87 @@ const BLACKLIST: [&str; 4] = ["tile_start", "tile_end", "tile_telin", "tile_telo
 /// ALL: it leaves the tiles as they are (2B2EA14).
 pub(in crate::parts) fn all(_: &mut BattleController, _: &SelectorRef, _: &mut Vec<GridPosition>) {}
 
+/// 2B306B4–2B34E88. The nearest pass also runs with an empty first slice.
+pub(in crate::parts) fn enemy_then_nearest(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    tiles.retain(|&t| b.bottom(t).is_none());
+    let selector = b.selector(s);
+    let Some(owner) = selector.owner.lock(b) else {
+        tiles.clear();
+        return;
+    };
+    let k = tiles.len().min(selector.given.most);
+    let mut p = 0;
+    if let Some(options) = &selector.options {
+        let check = selector.class.checks_tile_hit_range();
+        let from = b.root_tile(owner);
+        for i in 0..tiles.len() {
+            if b.units_on(tiles[i]).into_iter().any(|e| {
+                b.is_enemy(e) && options.verify(b, e) && (!check || b.in_tile_hit_range(e, from))
+            }) {
+                tiles.swap(p, i);
+                p += 1;
+            }
+        }
+    }
+    // _CheckHatredEnemyOnTile (2B3CF14) weighs all valid enemies, not just the admitting one.
+    let mut weighed: Vec<_> = tiles[..p]
+        .iter()
+        .filter_map(|&tile| {
+            let weight = b
+                .units_on(tile)
+                .into_iter()
+                .filter(|&id| b.is_enemy(id))
+                .map(|id| -b.hatred(id))
+                .max()?;
+            Some((tile, weight))
+        })
+        .collect();
+    weighed.sort_by_key(|row| row.1);
+    p = weighed.len().min(k);
+    for (i, (tile, _)) in weighed.into_iter().take(p).enumerate() {
+        let at = tiles.iter().position(|t| *t == tile).unwrap();
+        tiles.swap(i, at);
+    }
+    if p < k {
+        for id in b
+            .search_range(s, b.ability_position(owner))
+            .into_iter()
+            .flatten()
+        {
+            let [x, y, z] = b.root_position(id);
+            let distance = |&tile: &GridPosition| {
+                let [a, c, d] = b.tile_point(tile);
+                (a - x) * (a - x) + (c - y) * (c - y) + (d - z) * (d - z)
+            };
+            if let Some((j, _)) = tiles
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, c)| distance(a).total_cmp(&distance(c)))
+                .filter(|&(j, _)| j >= p)
+            {
+                tiles.swap(p, j);
+                p += 1;
+                if p == k {
+                    break;
+                }
+            }
+        }
+    }
+    for i in p..k {
+        let j = b.random_imp().range_int(i as i32, tiles.len() as i32);
+        tiles.swap(i, j as usize);
+    }
+    tiles.truncate(k);
+}
+
 /// TileSelector.Options, as far as a tile here has what they ask for.
 #[derive(Debug)]
 struct Options {
+    extra: bool,
     cost: Option<(i32, i32)>,
     /// `buildableType` and `allowNoneBuildableType`, and the same of the passable mask.
     buildable: (i32, bool),
@@ -51,13 +131,15 @@ impl Options {
                 f.whole("moveCostThreshold")?,
             ))
         } else {
+            f.ignore(
+                Unused::Native,
+                &["moveCostCompareType", "moveCostThreshold"],
+            );
             None
         };
-        for name in [
-            "checkTileMode",
-            "checkExtraBuildableCheckers",
-            "checkTileHidden",
-        ] {
+        let extra = f.truth("checkExtraBuildableCheckers")?;
+        f.ignore(Unused::Native, &["modeIndex"]);
+        for name in ["checkTileMode", "checkTileHidden"] {
             if f.truth(name)? {
                 return Err(f.reject(name, Levels("require 0: the special tiles come with P6")));
             }
@@ -72,6 +154,7 @@ impl Options {
         let (height, kinds) = (height?, (kinds?, except_kinds?));
         Ok(Self {
             cost,
+            extra,
             buildable: (buildable.0?, buildable.1?),
             passable: (passable.0?, passable.1?),
             either: either?,
@@ -120,6 +203,8 @@ struct Tiles {
     /// `_maxNum`, if `_limitTargetNum`, or 256.
     most: i32,
     filter: &'static TileFilter,
+    targets: Option<Arc<OptionsData>>,
+    check_hit: bool,
     /// Unless `_ignoreBlackList`.
     blacklist: bool,
     excludes_own: bool,
@@ -160,7 +245,7 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Arc<dyn S
     })?;
     let (limited, most) = (f.truth("_limitTargetNum"), f.whole("_maxNum"));
     let filter = f.whole("_filterType").and_then(|number| {
-        let rule = "require 0: 7 comes with the summoned unit of T11, the other kinds with P6";
+        let rule = "require 0 or 7: the other kinds come with P6";
         tile_filters(number).ok_or_else(|| f.reject("_filterType", Scope(rule)))
     });
     let blacklist = f.truth("_ignoreBlackList");
@@ -182,11 +267,79 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Arc<dyn S
         return Err(f.reject("_extraFilterTypeList", rule));
     }
     let most = most?;
+    let filter = filter?;
+    // 2B3B3A4: the sort is off and the only admitted filters are ALL and 7.
+    f.ignore(
+        Unused::Native,
+        &[
+            "_tileOrTokenIdListPreferred",
+            "_tileSortType",
+            "_excludeAllCharacter",
+            "_randomBeforeShrink",
+            "_fixedDistance",
+            "_blackboardKey",
+            "_chrBuffKey",
+            "_enemyBuffKey",
+            "_distValue",
+            "_distCompareType",
+            "_enemyKeys",
+            "_filterBlackboardKey",
+            "_blackboardKeys",
+            "_excludeCamouflagCharacter",
+            "_ownerRespawnSelfBuildCheckParams",
+            "_ownerRespawnSelfIgnoreAdvancedBuildableMask",
+        ],
+    );
+    let (targets, check_hit) = if filter.number == 7 {
+        if f.truth("_needProfessionMask")? {
+            return Err(f.reject(
+                "_needProfessionMask",
+                Scope("require a selector with no external profession mask"),
+            ));
+        }
+        let check = f.truth("_checkUnitType")?;
+        let data = OptionsData {
+            side: f.mask("_targetSide", SIDES)? as u8,
+            any_side: false,
+            motion: motion(f, "_targetMotion")?,
+            category: f.mask("_targetCategory", CATEGORIES)?,
+            advanced: true,
+            excluded_buffs: vec![],
+            unit_types: check.then_some(f.mask("_unitTypeMask", UNIT_TYPES)?),
+            ignore_target_free: false,
+            only_some: false,
+            spared: crate::entity::Spared::NONE,
+            ignore_motion: false,
+            ignore_ally_free: false,
+            ignore_heal_free: false,
+            excluded_flag: None,
+            contained_flag: None,
+            professions: 0,
+            purpose: 0,
+        };
+        (Some(Arc::new(data)), f.truth("_checkTileHitRange")?)
+    } else {
+        f.ignore(
+            Unused::Native,
+            &[
+                "_targetSide",
+                "_targetMotion",
+                "_targetCategory",
+                "_needProfessionMask",
+                "_checkUnitType",
+                "_unitTypeMask",
+                "_checkTileHitRange",
+            ],
+        );
+        (None, false)
+    };
     Ok(Arc::new(Tiles {
+        targets,
+        check_hit,
         cover,
         options: options.expect("it has been read"),
         most: if limited? { most } else { MOST },
-        filter: filter?,
+        filter,
         blacklist: !blacklist?,
         excludes_own: excludes_own?,
         shuffles: shuffles?,
@@ -195,12 +348,15 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Arc<dyn S
 }
 
 impl SelectorClass for Tiles {
+    fn checks_tile_hit_range(&self) -> bool {
+        self.check_hit
+    }
     /// Reset 2B2C834 and SetData 2B39D8C.
     fn read_board(&self, board: &Blackboard) -> Given {
         let most = board.int("max_cnt").unwrap_or(self.most);
         Given {
             most: most.max(0) as usize,
-            options: None,
+            options: self.targets.clone(),
             ratios: (
                 self.cover
                     .map(|(_, d)| Fp::from_float(board.number("dist").unwrap_or(d))),
@@ -245,7 +401,9 @@ impl SelectorClass for Tiles {
     fn validates_tile(&self, battle: &BattleController, own: &Selector, at: GridPosition) -> bool {
         let owner = own.owner.lock(battle);
         let near = |owner| self.ignores_hit_range || battle.in_hit_range(owner, at);
-        owner.is_none_or(near) && self.options.verify(battle.tile(at))
+        owner.is_none_or(near)
+            && self.options.verify(battle.tile(at))
+            && (!self.options.extra || battle.extra_buildable(at, None))
     }
     /// OnPostFilter 2B3B3A4. It shuffles only if there are too many.
     fn post_filter_tiles(

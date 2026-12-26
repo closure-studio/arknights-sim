@@ -196,7 +196,7 @@ pub(crate) fn in_range(value: f32) -> bool {
 /// Reads the BuffData of whoever gives a buff. In this `place` an entry is checked later, and its own data by
 /// the caller.
 pub(crate) fn request(d: &mut dyn Fields, place: Place) -> Result<Request> {
-    let (listed, board) = (d.truth("loadFromDB"), own_board(d));
+    let (listed, board) = (d.truth("loadFromDB"), own_board(d, "blackboard"));
     if let Ok(true) = listed {
         let key = key(d);
         d.ignore(Unused::Native, &UNASKED);
@@ -368,16 +368,16 @@ fn trigger(d: &mut dyn Fields, rule: Rule) -> Result<Option<Trigger>> {
 
 /// The `blackboard` of a buff: its entries as they are, also those that share a key. One with a
 /// `valueStr` is that string.
-fn own_board(d: &mut dyn Fields) -> Result<Blackboard> {
+pub(super) fn own_board(d: &mut dyn Fields, field: &'static str) -> Result<Blackboard> {
     let mut entries = Vec::new();
-    d.each("blackboard", &mut |entry| {
+    d.each(field, &mut |entry| {
         let (key, text) = (entry.word("key")?, entry.word("valueStr")?);
         entries.push((key, text, entry.real("value")?));
         Ok(())
     })?;
     let entries = entries.into_iter().map(|(key, text, number)| {
         let key = key.filter(|key| key.is_ascii());
-        let key = key.ok_or_else(|| d.reject("blackboard", Data("require ASCII keys")))?;
+        let key = key.ok_or_else(|| d.reject(field, Data("require ASCII keys")))?;
         let value = text.map_or(BlackboardValue::Number(number), BlackboardValue::String);
         Ok((key, value))
     });

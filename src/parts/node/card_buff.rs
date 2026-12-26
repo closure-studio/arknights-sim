@@ -1,0 +1,278 @@
+//! A card buff outlives the dummy or unit that gave it. Only held and synced buffs require a live BuffId.
+use super::{Site, one_of, optional_key, target};
+use crate::engine::{
+    BattleController as Battle, Blackboard, Fp, ObjectPtr, PlayerSide,
+    action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType},
+    context::{ActionTargetType as Target, Snapshot},
+};
+use crate::entity::card::{CardBuff, Lifetime};
+use crate::read::{Object, Result, Rule::Data, Unused};
+
+type Node = Result<Box<dyn ActionNode>>;
+#[derive(Debug)]
+struct Add {
+    target: Target,
+    linked: bool,
+    inherit: bool,
+    ratio: bool,
+    hand: bool,
+    key: Option<String>,
+    limit: bool,
+    life: i32,
+}
+fn read(v: &mut Object<'_>, linked: bool) -> Node {
+    let (to, inherit) = if linked {
+        (Target::BuffOwner, true)
+    } else {
+        (target(v, "_target")?, !v.bool("_donotInheritBlackboard")?)
+    };
+    let key = if v.bool("_useCardBuffKey")? {
+        Some(v.string("_cardBuffKey")?.into())
+    } else {
+        v.ignore(Unused::Native, &["_cardBuffKey"]);
+        None
+    };
+    let life = one_of(
+        v,
+        "_lifeType",
+        &[
+            ("UNTIL_NEXT_SPAWN", 0),
+            ("HOLD_BY_BUFF", 1),
+            ("ALL_THE_TIME", 2),
+            ("UNTIL_NEXT_SPAWN_SYNC_WITH_BUFF", 3),
+            ("IMMEDIATELY", 4),
+            ("UNTIL_NEXT_SPAWN_DECK_TRIGGER_ONCE", 5),
+            ("LIMITED", 6),
+        ],
+        Data("require a card buff LifeType"),
+    )?;
+    Ok(Box::new(Add {
+        target: to,
+        linked,
+        inherit,
+        ratio: v.bool("_isRatio")?,
+        hand: v.bool("_filterIsInHand")?,
+        key,
+        limit: v.bool("_enableMaxStackCount")?,
+        life,
+    }))
+}
+pub(in crate::parts) fn create(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    read(v, false)
+}
+pub(in crate::parts) fn token(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    read(v, true)
+}
+impl ActionNode for Add {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    /// BaseCreateCardBuff.DoCreateCardBuff 31CA580 uses the source override key for the stack gate.
+    fn execute(
+        &self,
+        b: &mut Battle,
+        _: NodeRef<'_>,
+        given: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(source) = s.buff else {
+            return false;
+        };
+        let Some(c) = b
+            .action_target(s, self.target)
+            .and_then(|id| b.related_card(id, self.linked))
+        else {
+            return false;
+        };
+        let card = b.card(c);
+        if self.hand && !b.in_hand(c) {
+            return true;
+        }
+        let buffs = &b.unit(source.target).buffs;
+        let Some(data) = buffs.data(source.uid) else {
+            return false;
+        };
+        let key = buffs.group(source.uid).unwrap_or(&data.key);
+        if self.limit {
+            let Some(board) = buffs.board(source.uid) else {
+                return true;
+            };
+            let max = b.board(Some(board)).int("max_stack_cnt").unwrap_or(1);
+            if key.is_empty()
+                || card.buffs.iter().filter(|item| item.key == key).count() as i32 >= max
+            {
+                return true;
+            }
+        }
+        let key = self.key.as_deref().unwrap_or(key).to_owned();
+        let board = if self.inherit {
+            b.board(given).clone()
+        } else {
+            Blackboard::default()
+        };
+        let life = match self.life {
+            0 => Lifetime::Next,
+            1 => Lifetime::Source(source),
+            2 => Lifetime::Permanent,
+            3 => Lifetime::Sync(source),
+            4 => Lifetime::Immediate,
+            5 => Lifetime::AllNext,
+            _ => Lifetime::Limited(Fp::from_float(board.number("duration").unwrap_or(0.))),
+        };
+        let owner = ObjectPtr::new(b, source.target);
+        let uid = buffs
+            .source(source.uid)
+            .and_then(|p| p.lock(b))
+            .filter(|&id| b.is_character(id))
+            .map(|id| b.character(id).card_uid);
+        b.add_card_buff(
+            c,
+            CardBuff {
+                key,
+                life,
+                board,
+                owner,
+                uid,
+                source: Some(source),
+                ratio: self.ratio,
+            },
+        );
+        true
+    }
+}
+#[derive(Debug)]
+struct Contains {
+    target: Target,
+    linked: bool,
+    key: String,
+    read: bool,
+    source: Option<Target>,
+}
+pub(in crate::parts) fn contains(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let source = if v.bool("_checkSourceUid")? {
+        Some(target(v, "_sourceType")?)
+    } else {
+        v.ignore(Unused::Native, &["_sourceType"]);
+        None
+    };
+    Ok(Box::new(Contains {
+        target: target(v, "_target")?,
+        linked: v.bool("_selectTargetHostOrToken")?,
+        key: v.string("_key")?.into(),
+        read: v.bool("_readBuffKeyFromBlackboard")?,
+        source,
+    }))
+}
+impl ActionNode for Contains {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut Battle,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b
+            .action_target(s, self.target)
+            .filter(|&id| b.is_character(id))
+        else {
+            return false;
+        };
+        let Some(c) = b.related_card(id, self.linked && b.character_data(id).linked != 0) else {
+            return false;
+        };
+        let key = if self.read {
+            b.board(board).text(&self.key).unwrap_or(&self.key)
+        } else {
+            &self.key
+        };
+        let uid = if let Some(source) = self.source {
+            let Some(source) = b.action_target(s, source).filter(|&id| b.is_character(id)) else {
+                return false;
+            };
+            Some(b.character(source).card_uid)
+        } else {
+            None
+        };
+        b.card(c)
+            .buffs
+            .iter()
+            .any(|item| item.key == key && (uid.is_none() || item.uid == uid))
+    }
+}
+#[derive(Debug)]
+enum Finish {
+    Owner,
+    Key {
+        key: Option<String>,
+        all: bool,
+        uid: bool,
+        ignore: bool,
+        only: bool,
+    },
+}
+pub(in crate::parts) fn finish(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Finish::Owner))
+}
+pub(in crate::parts) fn finish_by_key(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Finish::Key {
+        key: optional_key(v, "_cardBuffKey")?,
+        all: v.bool("_findAllCard")?,
+        uid: v.bool("_useUid")?,
+        ignore: v.bool("_ignoreOwner")?,
+        only: v.bool("_onlyOwner")?,
+    }))
+}
+impl ActionNode for Finish {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        b: &mut Battle,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(own) = s.buff else {
+            return false;
+        };
+        let owner = ObjectPtr::new(b, own.target);
+        let mut sides = vec![];
+        match self {
+            Self::Owner | Self::Key { all: true, .. } => sides.extend(b.active_sides()),
+            Self::Key { ignore: true, .. } => sides.push(PlayerSide::Default),
+            _ => sides.push(b.unit(own.target).player_side),
+        }
+        let mine = b.card_of(own.target);
+        for side in sides {
+            for c in b.hand(side).collect::<Vec<_>>() {
+                let buffs = &mut b.card_mut(c).buffs;
+                let n = buffs.len();
+                buffs.retain(|buff| match self {
+                    Self::Owner => buff.source != Some(own) || buff.owner != owner,
+                    Self::Key {
+                        key,
+                        uid,
+                        ignore,
+                        only,
+                        ..
+                    } => {
+                        (*only && mine != Some(c))
+                            || (!ignore && *uid && buff.owner != owner)
+                            || key.as_ref().is_none_or(|k| k != &buff.key)
+                    }
+                });
+                if buffs.len() != n {
+                    b.recompute_card(c);
+                }
+            }
+        }
+        true
+    }
+}

@@ -237,6 +237,7 @@ pub(super) fn trigger(
         "_overrideSearchTargetTick": -1,
         "_checkType": "ALL",
         "_resetTriggers": true,
+        "_useRealCheckTargetIn": false,
         "_minTileNum": 1,
     });
     for (name, value) in changed.as_object().unwrap() {
@@ -372,7 +373,7 @@ fn a_query_ends_at_128() {
     (*count, *interval) = (130, 0.);
     let mut b = start(run);
     advance_until(&mut b, |b| b.enemies().count() == 130);
-    let operator = b.game().unwrap().deployed().next().unwrap();
+    let operator = b.operators().next().unwrap().0;
     let enemies: Vec<_> = b.enemies().map(|(id, _)| id).collect();
     let all = json!({ "_postFilter": 0, "_limitTargetNum": false });
     let around = Finder::circle(100., all);
@@ -1258,6 +1259,30 @@ fn tiles(options: Value, changed: Value) -> Finder {
     }
 }
 
+// 2B32104, 2B34DAC: no hatred hits still means nearest first, with no random draw for that slot.
+#[test]
+fn t11_filter_seven_refills_only_the_unclaimed_suffix() {
+    let (mut b, op, _) = field([(5., 3.); 2]);
+    let make = |k| {
+        tiles(
+            json!({}),
+            json!({"_filterType":7,"_limitTargetNum":true,"_maxNum":k,"_needProfessionMask":false,"_checkUnitType":false,"_unitTypeMask":"ALL","_targetSide":2,"_targetMotion":3,"_targetCategory":1,"_checkTileHitRange":false}),
+        )
+    };
+    let filter = crate::parts::tile_filters(7).unwrap();
+    let mut rng = b.random_imp().clone();
+    let owner = make(2).give(&mut b, op);
+    let mut cells = vec![tile(3, 2), tile(3, 5), tile(3, 4), tile(3, 3)];
+    (filter.shorten)(&mut b, &owner, &mut cells);
+    let j = rng.range_int(1, 3) as usize;
+    assert_eq!(cells, [tile(3, 4), [tile(3, 4), tile(3, 2), tile(3, 3)][j]]);
+    assert_eq!(b.random_imp().next(), rng.next());
+    let mut cells = vec![tile(3, 4), tile(3, 6)];
+    (filter.shorten)(&mut b, &owner, &mut cells);
+    assert_eq!(cells, [tile(3, 4), tile(3, 6)]);
+    assert_eq!(b.random_imp().next(), rng.next());
+}
+
 /// TileSelector 2B3BA80, 2B2D1E4 and 2B3B3A4: the conditions of a tile, `tileTypeDict` (2C07DB4), the four tiles on
 /// which nothing appears, its own one, and the limit. Only one that has too many shuffles, and then all of them.
 #[test]
@@ -1446,7 +1471,7 @@ fn only_what_lies_below_the_body_turns() {
     let selector = unit.searches.triggers[attack.0].selector.unwrap();
     let attack = unit.searches.selectors[selector.0].range.unwrap();
     let game = b.game().unwrap();
-    let talents = game.run.squad[b.character(croissant).card].talents.iter();
+    let talents = game.run.squad[b.character(croissant).data].talents.iter();
     let aura = talents
         .flat_map(|t| &t.ability)
         .find_map(|k| unit.combat.abilities[k.0].range);

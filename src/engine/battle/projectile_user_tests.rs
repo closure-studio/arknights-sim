@@ -335,6 +335,7 @@ fn aura(
 }
 fn any() -> Check {
     Check {
+        graphic_exclude: false,
         side: 1,
         kind: None,
         keys: Vec::new(),

@@ -126,7 +126,12 @@ impl TargetOptions {
             true => walks,
             false => flies,
         };
-        if !moves || data.category & OptionsData::DEFAULT == 0 {
+        let category = if battle.is_enemy(id) {
+            OptionsData::DEFAULT
+        } else {
+            battle.character(id).category
+        };
+        if !moves || data.category & category == 0 {
             return false;
         }
         if !data.advanced {
@@ -139,6 +144,7 @@ impl TargetOptions {
         };
         let kind = match battle.is_enemy(id) {
             true => 2,
+            false if battle.character_data(id).is_token() => 4,
             false => 1,
         };
         if data.excluded_buffs.iter().any(has) || data.unit_types.is_some_and(|t| t & kind == 0) {

@@ -27,6 +27,28 @@ struct Cast;
 pub(super) fn cast(_: &mut dyn Fields) -> Result<Class> {
     Ok(Arc::new(Cast))
 }
+/// CastTokenSkill.UpdateSpRecovery 2A694C0 queries the card, not the deployed units.
+#[derive(Debug)]
+struct CastToken(bool);
+pub(super) fn token(d: &mut dyn Fields) -> Result<Class> {
+    Ok(Arc::new(CastToken(d.truth("_stopSpWhenTokenIsFull")?)))
+}
+impl SkillClass for CastToken {
+    fn stop_for_stock(&self, b: &Battle, id: Id) -> bool {
+        self.0
+            && b.find_card(b.unit(id).player_side, b.character_data(id).linked)
+                .is_some_and(|c| b.card(c).stock == b.card(c).max_stack)
+    }
+    fn available(&self, b: &mut Battle, id: Id) -> bool {
+        Cast.available(b, id)
+    }
+    fn tick(&self, b: &mut Battle, id: Id, dt: Fp) {
+        Cast.tick(b, id, dt);
+    }
+    fn do_cast(&self, b: &mut Battle, id: Id, state: bool) -> bool {
+        Cast.do_cast(b, id, state)
+    }
+}
 impl SkillClass for Cast {
     fn available(&self, b: &mut Battle, id: Id) -> bool {
         b.cast_available(id)
@@ -780,6 +802,19 @@ struct Progress {
     duration: String,
     respawn: String,
     in_place: String,
+    reset: Blackboard,
+    add: Blackboard,
+    remove: Blackboard,
+}
+impl Progress {
+    // _ResetSharedData 2A5FCF4: the serialized assignments come last, even for the same key.
+    fn reset(&self, b: &mut Battle, id: Id) {
+        let board = b.shared_data(id);
+        for k in [&self.respawn, &self.in_place, &self.progress, &self.inherit] {
+            board.put(k, BlackboardValue::Number(0.));
+        }
+        board.assign(&self.reset);
+    }
 }
 pub(super) fn progress(d: &mut dyn Fields) -> Result<Behaviour> {
     let mut key = |k| d.word(k).map(Option::unwrap_or_default);
@@ -789,16 +824,10 @@ pub(super) fn progress(d: &mut dyn Fields) -> Result<Behaviour> {
         duration: key("_skillDurationBBKey")?,
         respawn: key("_respawnBBKey")?,
         in_place: key("_respawnInPlaceBBKey")?,
+        reset: super::buff::own_board(d, "_resetBlackboard")?,
+        add: super::buff::own_board(d, "_addRespawnBlackboard")?,
+        remove: super::buff::own_board(d, "_removeRespawnBlackboard")?,
     };
-    for k in [
-        "_resetBlackboard",
-        "_addRespawnBlackboard",
-        "_removeRespawnBlackboard",
-    ] {
-        d.each(k, &mut |v| {
-            Err(v.reject("key", Skills("require tile and respawn data (T11)")))
-        })?;
-    }
     Ok(Arc::new(hook))
 }
 impl SkillBehaviour for Progress {
@@ -835,9 +864,7 @@ impl SkillBehaviour for Progress {
                         Some(&crate::entity::AbilityPtr::new(b, &b.main_skill(id))),
                     );
                 }
-                for key in [&self.progress, &self.inherit, &self.respawn, &self.in_place] {
-                    b.shared_data(id).put(key, BlackboardValue::Number(0.));
-                }
+                self.reset(b, id);
                 Fp::from_float(value)
             }
         };
@@ -854,8 +881,18 @@ impl SkillBehaviour for Progress {
                 b.skill_mut(id).state.remaining = b.ability(&b.main_skill(id)).cooldown.remaining;
                 b.skill_mut(id).state.progress_timer = None;
             }
-            SkillEvent::End | SkillEvent::Leave => {
+            SkillEvent::End => b.skill_mut(id).state.progress_timer = None,
+            SkillEvent::Leave => {
                 b.skill_mut(id).state.progress_timer = None;
+                // OnOwnerFinish 2A5FE04: moving in place preserves the tile, not a normal finish.
+                if b.unit(id).finish_reason == Some(crate::engine::Reason::MoveLikeRespawnSelf) {
+                    let add = b.shared_data(id).truth(&self.in_place) == Some(true);
+                    b.shared_data(id)
+                        .assign(if add { &self.add } else { &self.remove });
+                    b.exclude_from_tile_reset(id, add);
+                } else {
+                    self.reset(b, id);
+                }
             }
             SkillEvent::Tick(dt) => {
                 let state = &mut b.skill_mut(id).state;

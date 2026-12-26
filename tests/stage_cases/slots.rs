@@ -367,12 +367,13 @@ fn walking_yokai(seconds: f32) -> (Root, GameData) {
 fn first_cast(data: &GameData, prefabs: &PrefabData, input: &Input) -> (BattleController, u32) {
     let run = Run::load(data, ID, prefabs, input).unwrap_or_else(|e| panic!("{e}"));
     let mut b = replay::recorded(Arc::new(run), 0);
-    while timed(&b, ENEMY, 0).is_empty() {
+    let enemy = 2 * input.squad.len() as u32 + 2;
+    while timed(&b, enemy, 0).is_empty() {
         assert!(b.fixed_frame_cnt() < 300, "it is never blocked");
         b.on_tick(|_, _| {});
     }
     let cast = b.fixed_frame_cnt();
-    assert_timed(&b, ENEMY, 0, &[(cast, 3, "1>3"), (cast, 3, "cast")]);
+    assert_timed(&b, enemy, 0, &[(cast, 3, "1>3"), (cast, 3, "cast")]);
     (b, cast)
 }
 
@@ -488,7 +489,10 @@ fn an_empty_cast_runs_on_without_a_block_but_not_without_its_target_or_into_a_st
 
 #[test]
 fn a_cast_keeps_its_target_when_another_operator_takes_the_block_over() {
-    const TAKER: u32 = 3;
+    // 279B320/B92C: two cards, four previews before the first deployment.
+    const OPERATOR: u32 = 5;
+    const ENEMY: u32 = 6;
+    const TAKER: u32 = 7;
     let n = 69;
     let (_root, data) = walking_yokai(2.3);
     // The enemy that (1,2) holds touches (1,1) as well.
@@ -759,8 +763,8 @@ fn a_shooter_walking_left_launches_from_its_left() {
     battle.record_trace();
     battle.start_game(Arc::new(run));
     replay::advance_to(&mut battle, 2170);
-    // Uid 26, at x 7.0815, walks left; facing right it would launch from 7.4105.
-    assert_eq!(launched_from(battle.trace().unwrap(), 26), 6.7523);
+    // After both previews (279B320/B92C) uid 28 at x 7.0815 walks left; right would launch at 7.4105.
+    assert_eq!(launched_from(battle.trace().unwrap(), 28), 6.7523);
 }
 
 fn operator(records: &[Record]) -> u32 {
@@ -1305,19 +1309,16 @@ fn a_clip_that_replaces_an_attack_must_not_have_events() {
         let expected = format!("{SPOT}.{key}: {EVENTLESS}");
         assert_eq!(error.is_some_and(|e| e.contains(&expected)), rejected);
     }
-    // Without a clip of its birth it would be there at once (2B5E1E8).
-    for (change, refused) in [
-        (&drop("Born") as &dyn Fn(&mut Vec<Value>), true),
-        (&play("Born", "Idle"), true),
-        (&play("Born", "Start"), true),
-        (&|_| {}, false),
+    // 2B5E1E8: a missing Born animation locates immediately; the clip is not an admission gate.
+    for change in [
+        &drop("Born") as &dyn Fn(&mut Vec<Value>),
+        &play("Born", "Idle"),
+        &play("Born", "Start"),
+        &|_| {},
     ] {
         let (_export, data) = edit("skin", &skin, NCBOW, change);
         let (_root, game) = arena(NCBOW, |_| {});
-        let run = Run::load(&game, ID, &data, &input(&[(SPOT, 1, (1, 1), 2)]));
-        let error = run.err().map(|e| e.to_string());
-        let rule = "require one Born row that plays Start without loop at speed 1";
-        assert_eq!(error.is_some_and(|e| e.contains(rule)), refused);
+        Run::load(&game, ID, &data, &input(&[(SPOT, 1, (1, 1), 2)])).unwrap();
     }
 
     // Nor may the clip that the end of a cast plays.

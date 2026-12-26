@@ -310,13 +310,22 @@ impl BattleController {
     }
 
     /// CheckTargetIn (slot 13) of something that is only a point.
-    pub(crate) fn range_holds(&self, range: &RangeRef, at: Vec2) -> bool {
+    /// CheckTargetInOriginRange (2AB0C6C) retains the original shapes across extensions.
+    pub(crate) fn point_in_range(&self, range: &RangeRef, at: Vec2, origin: bool) -> bool {
         let own = self.ranges.get(range);
         let Some(owner) = own.owner.lock(self) else {
             return false;
         };
-        let [x, y, _] = self.root_position(owner);
-        own.data.class.holds(self, own, (x, y), at)
+        let from = self.ability_position(owner);
+        if let (true, Some(shapes)) = (origin, &own.origin) {
+            let direction = self.range_direction(own);
+            let point = turned_up((at.0 - from.0, at.1 - from.1), direction);
+            return shapes.iter().any(|shape| shape.contains(point));
+        }
+        own.data.class.holds(self, own, from, at)
+    }
+    pub(crate) fn range_holds(&self, range: &RangeRef, at: Vec2) -> bool {
+        self.point_in_range(range, at, false)
     }
 
     /// Every tile of the map, in rows from the bottom.

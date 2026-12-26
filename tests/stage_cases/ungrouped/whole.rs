@@ -86,7 +86,9 @@ fn a_mark_goes_where_the_captured_one_did() {
         ],
     };
     let run = Run::load(&crate::common::MIRROR, "main_01-01", &PREFABS, &input).unwrap();
-    let mut b = replay::recorded(Arc::new(run), 12);
+    // The capture starts at counter 12, after both previews of these two cards (279B320/B92C).
+    let mut b = replay::recorded(Arc::new(run), 8);
+    assert_eq!(b.global_counter(), 12);
     replay::advance_to(&mut b, 3781);
     let marks = buffs_of(&b).into_iter();
     let marks: Vec<_> = marks
@@ -122,10 +124,10 @@ fn a_mark_goes_to_the_tag_and_outlasts_its_operator() {
         replay::advance_to(&mut b, 800);
         let over = if leaves { 400 } else { 751 };
         let mut expected = told(&[
-            (150, 1, "+toddi_s_1[switch]"),
-            (150, 5, "+toddi_s_1[mark]"),
-            (over, 1, "-toddi_s_1[switch]"),
-            (751, 5, "-toddi_s_1[mark]"),
+            (150, OPERATOR, "+toddi_s_1[switch]"),
+            (150, 7, "+toddi_s_1[mark]"),
+            (over, OPERATOR, "-toddi_s_1[switch]"),
+            (751, 7, "-toddi_s_1[mark]"),
         ]);
         expected.sort_by_key(|row| row.0);
         assert_eq!(buffs_of(&b), expected);
@@ -150,9 +152,9 @@ fn a_withdrawal_in_the_frame_of_the_cast_lets_no_mark_come() {
         let run = load_with(&data, &PREFABS, own, 1, []).unwrap();
         let mut b = replay::recorded(Arc::new(run), 0);
         replay::advance_to(&mut b, 200);
-        assert_eq!(paid(&b, 1), [150]);
+        assert_eq!(paid(&b, OPERATOR), [150]);
         let left = story(&b, |event| {
-            matches!(event, Event::CharFinish { uid: 1, .. }).then_some(())
+            matches!(event, Event::CharFinish { uid: OPERATOR, .. }).then_some(())
         });
         assert_eq!(left, leaves.then_some((150, ())).as_slice());
         let found = buffs_of(&b).into_iter();
@@ -176,14 +178,14 @@ fn a_block_from_the_first_update_on_lets_the_sp_come_until_she_leaves() {
     let mut b = replay::recorded(Arc::new(run), 0);
     replay::advance_to(&mut b, 420);
     let blocks = story(&b, |event| {
-        matches!(event, Event::Block { uid: 4, .. }).then_some(())
+        matches!(event, Event::Block { uid: 6, .. }).then_some(())
     });
     assert_eq!(blocks, [(201, ())]);
     let expected = told(&[
-        (200, 4, "+sp_recovery_stopped"),
-        (202, 4, "+sp_recovery"),
-        (300, 4, "-sp_recovery_stopped"),
-        (300, 4, "-sp_recovery"),
+        (200, 6, "+sp_recovery_stopped"),
+        (202, 6, "+sp_recovery"),
+        (300, 6, "-sp_recovery_stopped"),
+        (300, 6, "-sp_recovery"),
     ]);
     assert_eq!(buffs_of(&b), expected);
 }
@@ -232,13 +234,17 @@ fn a_child_that_outlives_its_group_holds_the_next_cast_back() {
     let prefabs = PrefabData::open(&export.0).unwrap();
     let mut b = cement((&data, &prefabs), 1, [50, 350]).unwrap();
     replay::advance_to(&mut b, 700);
-    assert_eq!(paid(&b, 1), [50, 351]);
+    assert_eq!(paid(&b, OPERATOR), [50, 351]);
     let ends = story(&b, |event| match *event {
-        Event::CastEnd { uid: 1, reason, .. } => Some(reason),
+        Event::CastEnd {
+            uid: OPERATOR,
+            reason,
+            ..
+        } => Some(reason),
         _ => None,
     });
     let blocked = story(&b, |event| {
-        matches!(event, Event::Block { uid: 1, .. }).then_some(())
+        matches!(event, Event::Block { uid: OPERATOR, .. }).then_some(())
     });
     let stopped = blocked[0].0 + 1;
     assert!(ends.contains(&(stopped, 1)), "{ends:?}");

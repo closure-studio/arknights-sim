@@ -189,6 +189,170 @@ impl SelectorClass for OfProjectiles {
 /// SideType ALLY, which `isAlly` compares with.
 const ALLY: u8 = 1;
 
+/// TokenOrHostSelector 2B42024 limits before the buff test. The advanced class limits after it.
+#[derive(Debug)]
+struct Related {
+    advanced: Option<Advanced>,
+    limit: usize,
+    range: bool,
+    buff: Option<(String, bool)>,
+}
+fn read_related(f: &mut dyn Fields, advanced: Option<Advanced>) -> Result<Arc<dyn SelectorClass>> {
+    let (limit, range) = if advanced.is_some() {
+        (128, f.truth("_checkInRange")?)
+    } else {
+        let n = f.whole("_maxTargetNum")?;
+        (usize::try_from(n).unwrap_or(128), false)
+    };
+    let buff = if f.truth("_checkBuff")? {
+        Some((
+            f.word("_buffKey")?.unwrap_or_default(),
+            f.truth("_isExcluded")?,
+        ))
+    } else {
+        f.ignore(crate::read::Unused::Native, &["_buffKey", "_isExcluded"]);
+        None
+    };
+    Ok(Arc::new(Related {
+        advanced,
+        limit,
+        range,
+        buff,
+    }))
+}
+pub(in crate::parts) fn related(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    read_related(f, None)
+}
+pub(in crate::parts) fn advanced_related(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let base = Advanced::read(f)?;
+    read_related(f, Some(base))
+}
+impl SelectorClass for Related {
+    fn read_board(&self, board: &Blackboard) -> Given {
+        self.advanced.as_ref().map_or(
+            Given {
+                most: self.limit,
+                options: None,
+                ratios: (None, None),
+            },
+            |a| a.given(board),
+        )
+    }
+    fn find_targets(
+        &self,
+        b: &mut BattleController,
+        s: &SelectorRef,
+        _: Vec2,
+    ) -> Option<Vec<InstanceId>> {
+        let selector = b.selector(s);
+        let Some(owner) = selector.owner.lock(b).filter(|&id| b.is_character(id)) else {
+            return Some(vec![]);
+        };
+        let mut found = b
+            .token_or_host(owner)
+            .filter(|&id| {
+                !self.range
+                    || selector
+                        .range
+                        .as_ref()
+                        .is_none_or(|r| b.range_holds(r, b.ability_position(id)))
+            })
+            .take(self.limit)
+            .filter(|&id| {
+                self.buff.as_ref().is_none_or(|(key, excluded)| {
+                    b.enabled_buffs(id, key, By::Anyone).next().is_some() != *excluded
+                })
+            })
+            .collect();
+        if let Some(base) = &self.advanced {
+            base.post_filter(b, s, &mut found);
+        }
+        Some(found)
+    }
+}
+#[derive(Debug)]
+struct Tagged {
+    base: Advanced,
+    tag: Option<String>,
+    tags: Vec<String>,
+    except: bool,
+    key: Option<String>,
+    keys: Vec<String>,
+    exclude: bool,
+    any: bool,
+    from: bool,
+    host: bool,
+}
+pub(in crate::parts) fn tagged(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Tagged {
+        base: Advanced::read(f)?,
+        tag: f.word("_filterTag")?,
+        tags: f.words("_filterTagList")?,
+        except: f.truth("_tagExcluded")?,
+        key: f.word("_buffKey")?,
+        keys: f.words("_buffs")?,
+        exclude: f.truth("_buffKeyExcluded")?,
+        any: f.truth("_checkOrInsteadOfAnd")?,
+        from: f.truth("_filterBuffSource")?,
+        host: f.truth("_filterTokenHost")?,
+    }))
+}
+impl SelectorClass for Tagged {
+    fn read_board(&self, board: &Blackboard) -> Given {
+        self.base.given(board)
+    }
+    fn ignores_hit_range(&self) -> bool {
+        self.base.ignores_hit_range
+    }
+    fn takes_camouflaged(&self) -> bool {
+        self.base.takes_camouflaged
+    }
+    /// ConditionFilter 2AC1358. The OR list has its own source check, not _CheckBuff's host gate.
+    fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
+        let owner = b.selector(s).owner.lock(b);
+        let by = if self.from {
+            By::Only(owner)
+        } else {
+            By::Anyone
+        };
+        found.retain(|&id| {
+            if self
+                .tag
+                .as_ref()
+                .is_some_and(|tag| b.has_group_tag(id, std::slice::from_ref(tag)) == self.except)
+            {
+                return false;
+            }
+            if !self.tags.is_empty() && b.has_group_tag(id, &self.tags) == self.except {
+                return false;
+            }
+            let has = |key: &String| b.enabled_buffs(id, key, by).next().is_some();
+            let check = |key: &String| {
+                if self.host
+                    && !owner.is_some_and(|o| {
+                        b.is_character(o)
+                            && b.is_character(id)
+                            && b.character_data(id).is_token()
+                            && b.character_data(o).is_token()
+                            && b.character_data(id).linked == b.character_data(o).linked
+                    })
+                {
+                    return false;
+                }
+                has(key) != self.exclude
+            };
+            self.key.as_ref().is_none_or(check)
+                && (self.keys.is_empty()
+                    || if self.any {
+                        self.keys.iter().any(has) != self.exclude
+                    } else {
+                        self.keys.iter().all(check)
+                    })
+        });
+        self.base.post_filter(b, s, found);
+    }
+}
+
 /// AdvancedSelector.
 #[derive(Debug)]
 struct Plain(Advanced);

@@ -95,11 +95,7 @@ impl BattleController {
         let game = self.game().expect("units exist only in a game");
         let enemies = game.on_tiles.0.get(&(tile.row, tile.col));
         let mut units = enemies.cloned().unwrap_or_default();
-        let mut operators = self
-            .units()
-            .map(|(id, _)| id)
-            .filter(|&id| !self.is_enemy(id));
-        units.extend(operators.find(|&id| self.character(id).tile == tile));
+        units.extend(self.bottom(tile));
         units
     }
 
@@ -134,5 +130,11 @@ impl BattleController {
         limits
             .iter()
             .all(|(_, limit)| limit.reaches(self, id, from))
+            && self.in_tile_hit_range(id, from)
+    }
+    pub(crate) fn in_tile_hit_range(&self, id: InstanceId, from: GridPosition) -> bool {
+        self.is_enemy(id)
+            || self.hit_range_id(id).is_none()
+            || self.character(id).hit_tiles.contains(&from)
     }
 }

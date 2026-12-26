@@ -1,5 +1,5 @@
 //! Nodes that only decide which nodes run after them.
-use super::{Site, list, one_of, optional_key, require, target, wants};
+use super::{Site, list, one_of, optional_key, target};
 use crate::engine::action::{
     ALL, ActionList, ActionNode, BUFF, BoardRef, ExecuteCondition, NodeRef, SourceType,
 };
@@ -260,6 +260,7 @@ impl ActionNode for IfTarget {
 /// CheckBlocked 32EFBF8.
 #[derive(Debug)]
 struct CheckBlocked {
+    related: Option<ActionTargetType>,
     target: ActionTargetType,
     /// Whom it asks for with `_checkBlockedBySource`.
     source: Option<ActionTargetType>,
@@ -272,18 +273,14 @@ pub(in crate::parts) fn check_blocked(
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
     let (target, source) = (target(node, "_targetType"), target(node, "_sourceType"));
-    // No operator has a token.
-    require(
-        node,
-        Abilities,
-        wants! { "_checkBlockedBySourceToken": "false" },
-    );
+    let related = node.bool("_checkBlockedBySourceToken")?.then_some(source?);
     let counts = node.bool("_checkBlockedCount");
     let source = match node.bool("_checkBlockedBySource")? {
         true => Some(source?),
         false => None,
     };
     Ok(Box::new(CheckBlocked {
+        related,
         target: target?,
         source,
         counts: counts?,
@@ -318,6 +315,21 @@ impl ActionNode for CheckBlocked {
             let source = battle.action_target(snapshot, source);
             let holds = |id| blocker == Some(id) || held.contains(&id);
             if !source.is_some_and(holds) {
+                return false;
+            }
+        }
+        if let Some(source) = self.related {
+            let Some(id) = battle
+                .action_target(snapshot, source)
+                .filter(|&id| battle.is_character(id))
+            else {
+                return false;
+            };
+            if !battle
+                .token_or_host(id)
+                .take(128)
+                .any(|other| blocker == Some(other) || held.contains(&other))
+            {
                 return false;
             }
         }

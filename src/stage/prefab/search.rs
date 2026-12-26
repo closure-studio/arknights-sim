@@ -86,7 +86,6 @@ pub(super) fn any_trigger(
     let mut children = Vec::new();
     if d.declares("_triggers") {
         // Its own selector is that of the ability (2B45BA8), and only the single-point queries ask for more.
-        d.ignore(Unused::T11, &["_useRealCheckTargetIn"]);
         d.ignore(
             Unused::Native,
             &["_isOverrideSelector", "_overrideSelector"],

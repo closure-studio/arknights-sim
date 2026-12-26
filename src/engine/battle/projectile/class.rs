@@ -75,6 +75,7 @@ layered! {
         fn hit(target: InstanceId) = |b, me| ();
         fn attack_time_changed(value: Fp) = |b, me| ();
         /// TryRegisterExtraActionNode, after every change of the scale of a hit (29EAB78).
+        fn logic_attached(logic:InstanceId) = |b,me| ();
         fn register_extra() = |b, me| ();
         /// OnTriggerEnter2D and its like, within the physics step.
         fn touch(what: Touch) = |b, me| ();
@@ -89,6 +90,7 @@ layered! {
             fn follows_logic(&self) -> bool {
                 self.base().is_some_and(|base| base.follows_logic())
             }
+            fn bounces(&self)->bool{self.base().is_some_and(|base|base.bounces())}
             /// ChangeTraceTarget of a movement that bounces, or its end.
             fn retarget(&self, _: &mut BattleController, _: PartRef, _: Option<InstanceId>) {}
             /// The colliders that meet others, in the coordinates of the body.

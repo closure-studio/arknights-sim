@@ -88,7 +88,7 @@ impl BattleController {
                         return None;
                     }
                     let distance = sq(sub(e.map_position(), origin));
-                    let blockable = distance <= f32::from_bits(0x3eff_febd)
+                    let blockable = distance <= self.block_radius_square(id)
                         && self.alive(enemy)
                         // Enemy.hasCombat 2B7BA98, of the current mode.
                         && self.raw_channel(enemy, super::ability::Channel::Combat).is_some()

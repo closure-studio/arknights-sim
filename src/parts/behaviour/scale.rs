@@ -10,6 +10,34 @@ pub(crate) struct TraitAttack {
 }
 #[derive(Clone, Copy, Default)]
 struct Factor(Fp);
+/// SetAtkScaleAsHostBasedFixed 314A798–9C0 only asks for the host at SPELL_ON.
+#[derive(Debug)]
+pub(crate) struct HostAttack;
+impl BehaviourClass for HostAttack {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(Factor::default())
+    }
+    fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let factor = b.fp(Some(&b.ability(a).board), "atk_scale", 1.);
+        b.behaviour_mut::<Factor>(a, i).0 = factor;
+    }
+    fn event(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        i: usize,
+        event: crate::entity::AbilityEvent,
+    ) {
+        if event != crate::entity::AbilityEvent::SpellOn || b.damage_node(a).is_none() {
+            return;
+        }
+        let id = b.ability_owner(a);
+        if let Some(atk) = b.host_attack(id) {
+            let factor = b.behaviour::<Factor>(a, i).0 * atk / b.unit(id).atk();
+            b.scale_attack(a, factor, true);
+        }
+    }
+}
 impl BehaviourClass for TraitAttack {
     fn state(&self) -> Box<dyn PartState> {
         Box::new(Factor::default())

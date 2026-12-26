@@ -89,7 +89,7 @@ impl BattleController {
         cache: bool,
     ) {
         // 29E6B58: also one that would take the place of others.
-        if list.is_empty() {
+        if self.shot(id).only_graphic || list.is_empty() {
             return;
         }
         if cache {

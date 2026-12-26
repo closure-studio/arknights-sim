@@ -109,6 +109,9 @@ pub(crate) trait Moving: Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'sta
     fn stopped(&self, b: &mut BattleController, c: Call<'_>) {
         c.stopped(b);
     }
+    fn follows_logic(&self) -> bool {
+        false
+    }
     /// Whether it is a BouncedAdvancedMovement.
     fn bounces(&self) -> bool {
         false
@@ -146,8 +149,61 @@ impl<K: Moving> ProjectilePart for Movement<K> {
         self.kind.pose(b, c);
         b.shot_mut(me.projectile).movement = Some(me.index);
     }
+    fn bounces(&self) -> bool {
+        self.kind.bounces()
+    }
+    fn follows_logic(&self) -> bool {
+        self.kind.follows_logic()
+    }
+    /// OnLogicProjectileAttached 2ED9160. Both movements must support the bounce protocol.
+    fn logic_attached(&self, b: &mut BattleController, me: PartRef, logic: InstanceId) {
+        if !self.kind.follows_logic() {
+            return;
+        }
+        let Some(index) = b.shot(logic).movement else {
+            return;
+        };
+        if !b.shot(logic).parts[index].class.bounces() {
+            return;
+        }
+        let ptr = ObjectPtr::new(b, logic);
+        let last = b.shot(logic).position;
+        let start = b.shot(me.projectile).position;
+        b.shot_mut(me.projectile).logic = ptr;
+        let state = b.shot_part_mut::<Bounce>(me);
+        state.offset = std::array::from_fn(|i| start[i] - last[i]);
+        state.last = last;
+        state.travelled = 0.;
+        state.weight = 0.;
+        self.sync(b, me, logic);
+    }
     fn tick(&self, b: &mut BattleController, me: PartRef, dt: Fp) {
+        let logic = b.shot(me.projectile).logic;
+        if logic != ObjectPtr::NULL {
+            if logic.lock(b).is_none_or(|id| b.shot(id).stopped) {
+                b.stop_shot(me.projectile);
+            }
+            return;
+        }
         self.kind.tick(b, self.call(me), dt);
+        if !self.kind.bounces() {
+            return;
+        }
+        let graphic = b
+            .shot(me.projectile)
+            .graphic
+            .lock(b)
+            .filter(|&g| b.shot(g).logic.lock(b) == Some(me.projectile));
+        if let Some((graphic, index)) = graphic.and_then(|g| Some((g, b.shot(g).movement?))) {
+            self.sync(
+                b,
+                PartRef {
+                    projectile: graphic,
+                    index,
+                },
+                me.projectile,
+            );
+        }
     }
     /// ChangeTraceTarget 2ED9840 or, without a target, EndBounce 2ED99D4.
     fn retarget(&self, b: &mut BattleController, me: PartRef, target: Option<InstanceId>) {
@@ -1047,21 +1103,73 @@ impl Moving for AttachTo {
     }
 }
 
-/// BouncedAdvancedMovement (cs 287161) of a projectile that is no graphic of another one.
+/// _UpdateLogicPose 2EDA408 fades the spawn offset monotonically with the distance flown.
+impl<K: Moving> Movement<K> {
+    fn sync(&self, b: &mut BattleController, me: PartRef, logic: InstanceId) {
+        let diff = |a: Vec3, b: Vec3| std::array::from_fn(|i| a[i] - b[i]);
+        let at = b.shot(logic).position;
+        let reached = b.shot(logic).reached;
+        let index = b.shot(logic).movement.unwrap();
+        let motion = b.shot_part::<Motion>(PartRef {
+            projectile: logic,
+            index,
+        });
+        let direction = motion.direction;
+        let left = normalized(diff(motion.target, at)).1;
+        let state = b.shot_part_mut::<Bounce>(me);
+        state.travelled += normalized(diff(state.last, at)).1;
+        state.last = at;
+        let total = state.travelled + left;
+        if reached || total <= EPS {
+            state.weight = 1.;
+        } else {
+            state.weight = state.weight.max(state.travelled / total);
+        }
+        let w = state.weight;
+        let pos = std::array::from_fn(|i| at[i] + state.offset[i] * (1. - w));
+        let (step, len) = normalized(diff(pos, b.shot(me.projectile).position));
+        let own = b.shot_part_mut::<Motion>(me);
+        if len > EPS {
+            own.direction = step;
+        }
+        let (heading, len) = normalized(direction);
+        if len > EPS {
+            let (facing, len) = normalized(std::array::from_fn(|i| {
+                own.direction[i] + w * (heading[i] - own.direction[i])
+            }));
+            if len > EPS {
+                own.direction = facing;
+            }
+        }
+        let call = self.call(me);
+        call.place(b, pos);
+        call.turn(b);
+    }
+}
+
+/// BouncedAdvancedMovement (cs 287161).
 #[derive(Clone, Debug)]
 pub(crate) struct Bounced {
+    pub follow: bool,
     pub base: Advanced,
     pub later_speed: f32,
     pub delay: f32,
 }
 #[derive(Clone, Default)]
 struct Bounce {
+    last: Vec3,
+    offset: Vec3,
+    weight: f32,
+    travelled: f32,
     /// m_firstReachFlag, m_checkReachInNextTick.
     first: bool,
     waits: bool,
     delay: f32,
 }
 impl Moving for Bounced {
+    fn follows_logic(&self) -> bool {
+        self.follow
+    }
     fn state(&self, own: &mut States) {
         self.base.state(own);
         own.add(Bounce::default());

@@ -262,7 +262,7 @@ fn rejects_invalid_map_and_tile_fields() {
         &[
             ("blackboard", json!([])),
             ("effects", json!([])),
-            ("playerSideMask", json!(1)),
+            ("playerSideMask", json!(256)),
             ("passableMask", json!(4)),
             ("heightType", json!(2)),
         ],

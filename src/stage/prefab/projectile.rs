@@ -647,9 +647,8 @@ fn bounced(r: &mut Row<'_, '_, '_>) -> Checked<Arc<dyn ProjectilePart>> {
     let base = r.advanced()?;
     let rule = Projectiles("require no way back of one that bounces: P6");
     r.f.check(!base.comes_back, "_comeBack", rule);
-    // Only of a projectile that shows another one (2ED9E08).
-    r.c.data.ignore(Unused::T11, &["_followLogicProjectile"]);
     let kind = Bounced {
+        follow: r.on("_followLogicProjectile")?,
         base,
         later_speed: r.real("_speedAfterFirstReach")?,
         delay: r.real("_delayToBounce")?,

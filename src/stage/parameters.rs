@@ -459,6 +459,8 @@ fn frame(data: Field<'_>, absent: Attributes) -> Result<Frame> {
 
 /// The row of a member's character at the member's phase.
 pub(super) struct CharacterRow<'a> {
+    pub token_key: Option<String>,
+    pub sub_profession: &'a str,
     pub(super) profession: &'a str,
     pub(super) range_id: Option<&'a str>,
     pub(super) frames: KeyFrames<Frame>,
@@ -476,13 +478,13 @@ pub(super) struct CharacterRow<'a> {
 #[derive(Default)]
 struct ModuleLevel {
     additions: Vec<(Attribute, Fp)>,
-    talents: Vec<CandidateParameters>,
+    talents: Vec<Selection>,
     trait_candidate: Option<CandidateParameters>,
     prefabs: PartPrefabs,
 }
 
 /// Supplied by slot conversion, not inferred from a character or stage name.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Conversion<'a> {
     pub masters: &'a [(&'a str, i32)],
     pub skill: Option<&'a Blackboard>,
@@ -633,7 +635,7 @@ impl MemberTables {
             power.close();
         }
         let profession = row.string("profession");
-        let _sub_profession = row.string("subProfessionId")?;
+        let sub_profession = row.string("subProfessionId")?;
         let favor = row.get("favorKeyFrames").and_then(|favor| {
             if favor.value.is_null() {
                 return Ok(None);
@@ -671,11 +673,11 @@ impl MemberTables {
         }
         let mut talents: Vec<_> = talents?.into_iter().flatten().collect();
         // 2BD96D8-9720; a new key only adds a talent, whatever its `talentIndex`.
-        let replaced = |own: &CandidateParameters| {
+        let replaced = |own: &Selection| {
             module
                 .talents
                 .iter()
-                .any(|c| c.prefab_key == own.prefab_key)
+                .any(|c| c.data.prefab_key == own.data.prefab_key)
         };
         let overridden: Vec<_> = module
             .prefabs
@@ -684,13 +686,13 @@ impl MemberTables {
             .filter(|part| {
                 talents
                     .iter()
-                    .any(|c| c.prefab_key.as_ref() == Some(&part.original))
+                    .any(|c| c.data.prefab_key.as_ref() == Some(&part.original))
             })
             .map(|part| part.candidate)
             .collect();
         talents.retain(|own| !replaced(own));
         for i in overridden {
-            if let Some(key) = &mut module.talents[i].prefab_key {
+            if let Some(key) = &mut module.talents[i].data.prefab_key {
                 key.push_str("_override");
             }
         }
@@ -698,7 +700,18 @@ impl MemberTables {
             let path = self.character_file.with_file_name("char_master_table.json");
             let table = log.json(&path)?;
             for &(id, level) in options.masters {
-                let Some(data) = table.get(id) else { continue };
+                // TryGetCharMaster failure branches to the same exception as an empty id (2BD9BCC).
+                let missing = || {
+                    fail(
+                        "masterInfos",
+                        "require a nonempty masterId and an exact candidate level in char_master_table",
+                    )
+                };
+                let data = table
+                    .get(id)
+                    .filter(|_| !id.is_empty())
+                    .ok_or_else(missing)?;
+                let mut found = false;
                 let mut master = Field {
                     path: id.to_owned(),
                     ..Field::root(log, &path, data)
@@ -707,7 +720,8 @@ impl MemberTables {
                 for candidate in master.get("candidates")?.indexed()? {
                     let mut row = candidate.object()?;
                     if row.string("masterId")? == id && row.int("level")? == level {
-                        talents.push(CandidateParameters::read(
+                        found = true;
+                        talents.push(Selection::read(
                             row.get("talentData")?,
                             Source::Master {
                                 id: id.to_owned(),
@@ -719,16 +733,25 @@ impl MemberTables {
                     }
                 }
                 master.close();
+                if !found {
+                    return Err(missing());
+                }
             }
         }
         talents.extend(module.talents);
+        let (skill, override_key) = skill?;
+        // 2BD9B54–94: the last nonempty key survives, unless the skill slot specifies one.
+        let token_key =
+            override_key.or_else(|| talents.iter_mut().rev().find_map(|t| t.token.take()));
         let mut parameters = MemberParameters {
-            skill: skill?,
-            talents,
-            trait_candidate: module.trait_candidate.or(own_trait?),
+            skill,
+            talents: talents.into_iter().map(|t| t.data).collect(),
+            trait_candidate: module.trait_candidate.or(own_trait?.map(|t| t.data)),
         };
         options.override_boards(&mut parameters);
         Ok(CharacterRow {
+            token_key,
+            sub_profession,
             profession: profession?,
             range_id: range_id?,
             frames,
@@ -765,7 +788,7 @@ impl MemberTables {
         .object()?;
         let owner = row.get("tmplId").and_then(|id| id.nullable_string());
         let owner = owner.and_then(|id| id.map_or_else(|| row.string("charId"), Ok));
-        if owner.is_ok_and(|owner| owner != m.character) {
+        if !options.token && owner.is_ok_and(|owner| owner != m.character) {
             return Err(fail("module.id", "require a module of the member"));
         }
         let mut unlock = |name| row.get(name).and_then(|f| nonnegative(&f));
@@ -810,13 +833,13 @@ impl MemberTables {
         c: &mut Object<'_>,
         placed: Result<()>,
         file: &Path,
-    ) -> Result<Option<SkillParameters>> {
+    ) -> Result<(Option<SkillParameters>, Option<String>)> {
         let fail = |field, rule| m.reject(log, file, field, Data(rule));
         if m.skill == -1 {
             if !m.pairs_skill_level() {
                 fail("skill_level", "require 0 when skill is -1");
             }
-            return Ok(None);
+            return Ok((None, None));
         }
         let slot = usize::try_from(m.skill).ok().map(|i| {
             let slots = c.get("skills")?;
@@ -856,9 +879,13 @@ impl MemberTables {
         let prefab = slot
             .get("overridePrefabKey")
             .and_then(|key| key.nullable_string());
-        slot.ignore(Unused::T11, &["overrideTokenKey"]);
+        let token = slot
+            .get("overrideTokenKey")?
+            .nullable_string()?
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         slot.close();
-        self.skill(log, m, id?, prefab, file).map(Some)
+        Ok((Some(self.skill(log, m, id?, prefab, file)?), token))
     }
 
     // The client adds specializeLevel to mainSkillLvl (4238150) and reads levels[sum - 1]
@@ -925,6 +952,27 @@ impl MemberTables {
     }
 }
 
+fn module_attributes(board: Field<'_>) -> Result<Vec<(Attribute, Fp)>> {
+    let entries = Blackboard::read(&board)?;
+    every(entries.entries().iter().map(|(key, value)| {
+        let fail = |rule| {
+            board
+                .log
+                .refuse(board.file, format!("{}[{key}]", board.path), rule)
+        };
+        let row = ATTRIBUTES.iter().find(|r| r.name.eq_ignore_ascii_case(key));
+        match (row, value) {
+            (Some(row), &BlackboardValue::Number(n)) if n.abs() < 2147483648. => {
+                if let Some(rule) = row.missing {
+                    return Err(fail(rule));
+                }
+                Ok((row.attribute, Fp::from_float(n)))
+            }
+            _ => Err(fail(Data("require an AttributeType and a finite FP value"))),
+        }
+    }))
+}
+
 impl ModuleLevel {
     /// `row` is `phases[phase]` of `module`.
     fn read(
@@ -935,37 +983,22 @@ impl ModuleLevel {
         options: &Conversion<'_>,
     ) -> Result<Self> {
         let mut level = Self::default();
-        let additions = row.get("attributeBlackboard").and_then(|board| {
-            let entries = Blackboard::read(&board)?;
-            every(entries.entries().iter().map(|(key, value)| {
-                let slot = ATTRIBUTES
-                    .iter()
-                    .find(|row| row.name.eq_ignore_ascii_case(key));
-                match (slot, value) {
-                    (Some(row), &BlackboardValue::Number(n)) if n.abs() < 2147483648. => {
-                        if let Some(rule) = row
-                            .missing
-                            .filter(|_| row.attribute != Attribute::RespawnTime)
-                        {
-                            return Err(board.log.refuse(
-                                board.file,
-                                format!("{}[{key}]", board.path),
-                                rule,
-                            ));
-                        }
-                        Ok((row.attribute, Fp::from_float(n)))
-                    }
-                    _ => {
-                        let path = format!("{}[{key}]", board.path);
-                        Err(board.log.refuse(
-                            board.file,
-                            path,
-                            Data("require an AttributeType and a finite FP value"),
-                        ))
-                    }
+        let base = row.get("attributeBlackboard");
+        let tokens = row.get("tokenAttributeBlackboard");
+        let additions = if options.token {
+            let tokens = tokens?;
+            if tokens.value.is_null() {
+                Ok(vec![])
+            } else {
+                let mut entries = tokens.object()?;
+                match entries.optional(&m.character) {
+                    Some(board) => module_attributes(board),
+                    None => Ok(vec![]),
                 }
-            }))
-        });
+            }
+        } else {
+            base.and_then(module_attributes)
+        };
         let parts = row.get("parts").and_then(|parts| {
             every(parts.indexed()?.enumerate().map(|(index, part)| {
                 let source = |of_trait, candidate| Source::Module {
@@ -978,7 +1011,6 @@ impl ModuleLevel {
                 level.part(part.object()?, m, placed, source, options)
             }))
         });
-        row.ignore(Unused::T11, &["tokenAttributeBlackboard"]);
         row.close();
         parts?;
         level.additions = additions?;
@@ -1018,7 +1050,7 @@ impl ModuleLevel {
             let data = selected(bundle.clone().object()?, m, |candidate| {
                 source(of_trait, candidate)
             })?;
-            let modes = data.as_ref().and_then(|c| match c.board.source {
+            let modes = data.as_ref().and_then(|c| match c.data.board.source {
                 Source::Module { candidate, .. } => {
                     bundle.value["candidates"][candidate]["validModeIndices"].as_array()
                 }
@@ -1035,7 +1067,8 @@ impl ModuleLevel {
                 .collect::<Result<Vec<_>>>()?;
             Ok((data, modes))
         };
-        let prefab = |data: &CandidateParameters, modes| -> Result<_> {
+        let prefab = |selection: &Selection, modes| -> Result<_> {
+            let data = &selection.data;
             Ok(PartPrefab {
                 file: resource.file.into(),
                 path: resource.path.clone(),
@@ -1054,7 +1087,7 @@ impl ModuleLevel {
                 if let Some(data) = data.as_ref().filter(|_| brings) {
                     self.prefabs.trait_ability = Some(prefab(data, modes)?);
                 }
-                self.trait_candidate = data.or(self.trait_candidate.take());
+                self.trait_candidate = data.map(|t| t.data).or(self.trait_candidate.take());
             }
             // 2FDAB48.
             "TALENT_DATA_ONLY" | "TALENT" => {
@@ -1159,11 +1192,7 @@ fn addition(modifier: Field<'_>) -> Result<Change> {
             .iter()
             .find(|r| r.attribute as i32 == n)
             .ok_or_else(|| ty.reject(Data("require an AttributeType")))?;
-        // RespawnTime is consumed by card setup already; only changing it through a live buff waits for T11.
-        if let Some(rule) = row
-            .missing
-            .filter(|_| row.attribute != Attribute::RespawnTime)
-        {
+        if let Some(rule) = row.missing {
             return Err(ty.reject(rule));
         }
         Ok(row.attribute)
@@ -1216,7 +1245,7 @@ fn selected(
     mut bundle: Object<'_>,
     m: &Member,
     source: impl FnOnce(usize) -> Source,
-) -> Result<Option<CandidateParameters>> {
+) -> Result<Option<Selection>> {
     let list = bundle.get("candidates");
     bundle.close();
     let list = list?;
@@ -1243,11 +1272,15 @@ fn selected(
     }
     let first = unlocked.into_iter().next();
     first
-        .map(|(_, index, row)| CandidateParameters::read(row, source(index)))
+        .map(|(_, index, row)| Selection::read(row, source(index)))
         .transpose()
 }
 
-impl CandidateParameters {
+struct Selection {
+    data: CandidateParameters,
+    token: Option<String>,
+}
+impl Selection {
     fn read(row: Field<'_>, source: Source) -> Result<Self> {
         let mut row = row.object()?;
         if let Some(modes) = row
@@ -1262,7 +1295,13 @@ impl CandidateParameters {
             .get("blackboard")
             .and_then(|board| Blackboard::read(&board));
         row.leave(&["unlockCondition", "requiredPotentialRank"]);
-        row.ignore(Unused::T11, &["tokenKey"]);
+        let token = row
+            .optional("tokenKey")
+            .map(|v| v.nullable_string())
+            .transpose()?
+            .flatten()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         row.ignore(
             Unused::Battle,
             &[
@@ -1278,11 +1317,14 @@ impl CandidateParameters {
         );
         row.close();
         Ok(Self {
-            prefab_key: prefab_key?.map(Into::into),
-            range_id: range_id?.map(Into::into),
-            board: Board {
-                source,
-                blackboard: blackboard?,
+            token,
+            data: CandidateParameters {
+                prefab_key: prefab_key?.map(Into::into),
+                range_id: range_id?.map(Into::into),
+                board: Board {
+                    source,
+                    blackboard: blackboard?,
+                },
             },
         })
     }

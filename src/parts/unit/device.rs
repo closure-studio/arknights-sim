@@ -1,0 +1,338 @@
+//! Direct slot overrides of the character subclasses. The prefab class, not the profession, selects these.
+use super::character::CharacterClass;
+use crate::engine::{
+    BattleController as B, Fp, HpSwitches, InstanceId as I, Modifier, TargetType, UnitClass,
+    Written,
+};
+use crate::entity::{
+    BattleSide,
+    card::{Policy, TokenData},
+};
+use crate::read::{Fields, Result, Rule::Data, Unused};
+use std::sync::Arc;
+
+type Class = Arc<dyn UnitClass>;
+#[derive(Debug)]
+struct Token {
+    base: Class,
+    data: TokenData,
+}
+impl UnitClass for Token {
+    fn base(&self) -> Option<&dyn UnitClass> {
+        Some(self.base.as_ref())
+    }
+    fn token_data(&self) -> Option<&TokenData> {
+        Some(&self.data)
+    }
+    fn bear_unit(&self, b: &mut B, id: I) {
+        b.character_mut(id).category = self.data.category;
+        self.base.bear_unit(b, id);
+    }
+}
+fn token_fields(d: &mut dyn Fields) -> Result<Token> {
+    let side = BattleSide::from_mask(d.whole("_sideType")?)
+        .ok_or_else(|| d.reject("_sideType", Data("require an initial side")))?;
+    let policy = match d.whole("_cardPolicy")? {
+        0 => Policy::Default,
+        1 => Policy::Unique,
+        2 => Policy::Queued,
+        _ => {
+            return Err(d.reject(
+                "_cardPolicy",
+                Data("require DEFAULT (0), UNIQUE (1) or QUEUED (2)"),
+            ));
+        }
+    };
+    let data = TokenData {
+        policy,
+        side,
+        infinite: d.truth("_isInfinity")?,
+        recharge_once: d.truth("_rechargeOnlyOnce")?,
+        hidden: d.truth("_notShowInDeck")?,
+        ignore_excluded: d.truth("_ignoreExcludeFromBattle")?,
+        initial: 1,
+        rally: false,
+        category: d.whole("_category")?,
+        hide_tile: d.truth("_hideTileOptions")?,
+        rewrite: d.truth("_rewriteTileOptions")?,
+        sync_sp: false,
+        resource: false,
+        trap: false,
+        static_block: false,
+    };
+    Ok(Token {
+        base: CharacterClass::read(d)?,
+        data,
+    })
+}
+pub(super) fn token(d: &mut dyn Fields) -> Result<Class> {
+    Ok(Arc::new(token_fields(d)?))
+}
+
+#[derive(Debug)]
+struct Trap {
+    base: Token,
+    withdraw: bool,
+    ignore_parent: bool,
+    hp: Option<f32>,
+    delay: Option<f32>,
+    range: Option<Arc<str>>,
+    radius: f32,
+    free: bool,
+}
+fn trap_fields(d: &mut dyn Fields) -> Result<Trap> {
+    let mut base = token_fields(d)?;
+    base.data.trap = true;
+    base.data.sync_sp = d.truth("_syncSpViaTiles")?;
+    let custom = d.truth("_customInitHpRatio")?;
+    let delay = d.truth("_customRecycleDelay")?;
+    Ok(Trap {
+        base,
+        withdraw: d.truth("_withdrawable")?,
+        ignore_parent: d.truth("_ignoreParentWithdrawable")?,
+        hp: custom.then_some(d.real("_initHpRatio")?),
+        delay: delay.then_some(d.real("_overrideRecycleDelay")?),
+        range: d.word("_hitRangeId")?.map(Arc::from),
+        radius: d.real("_blockRadiusSquare")?,
+        free: d.truth("_alwaysBlockFreeOptimize")?,
+    })
+}
+impl UnitClass for Trap {
+    fn base(&self) -> Option<&dyn UnitClass> {
+        Some(&self.base)
+    }
+    fn withdrawable(&self, b: &B, id: I) -> bool {
+        self.withdraw && (self.ignore_parent || self.base.withdrawable(b, id))
+    }
+    fn init_hp(&self, b: &B, id: I) -> Fp {
+        let max = b.unit(id).max_hp();
+        self.hp
+            .map_or(max, |v| (max * Fp::from_float(v)).clamp(Fp::from(1), max))
+    }
+    fn recycle_delay(&self, b: &B, id: I) -> f32 {
+        self.delay.unwrap_or_else(|| self.base.recycle_delay(b, id))
+    }
+    fn block_radius_square(&self, _: &B, _: I) -> f32 {
+        self.radius
+    }
+    fn hit_range_id(&self, _: &B, _: I) -> Option<Arc<str>> {
+        self.range.clone()
+    }
+    fn init_unit(&self, b: &mut B, id: I, dummy: bool) {
+        self.base.init_unit(b, id, dummy);
+        if self.free {
+            b.character_mut(id).blocks = None;
+        }
+        if !dummy {
+            b.cache_hit_tiles(id);
+            if self.base.data.sync_sp {
+                b.bind_sp(id);
+            }
+        }
+    }
+    fn direction_changed(&self, b: &mut B, id: I) {
+        self.base.direction_changed(b, id);
+        b.cache_hit_tiles(id);
+    }
+    fn set_sp(&self, b: &mut B, id: I, value: Fp) {
+        if let Some(group) = b.character(id).sp_group.filter(|_| self.base.data.sync_sp) {
+            for other in b.bound_characters(group) {
+                self.base.set_sp(b, other, value);
+            }
+        } else {
+            self.base.set_sp(b, id, value);
+        }
+    }
+}
+pub(super) fn trap(d: &mut dyn Fields) -> Result<Class> {
+    Ok(Arc::new(trap_fields(d)?))
+}
+// MapDependentTrap 187 and BossHudTrap 32/131 replace presentation, not the damage rule.
+pub(super) fn map_trap(d: &mut dyn Fields) -> Result<Class> {
+    d.ignore(Unused::Battle, &["_defaultSkin", "_skins"]);
+    trap(d)
+}
+
+#[derive(Debug)]
+struct Giant(Trap);
+impl UnitClass for Giant {
+    fn base(&self) -> Option<&dyn UnitClass> {
+        Some(&self.0)
+    }
+    fn locate_on_tile(&self, b: &mut B, id: I, manual: bool, free: bool) -> bool {
+        b.locate_footprint(id, manual, free)
+    }
+    fn block_radius_square(&self, _: &B, _: I) -> f32 {
+        0.499_990_37
+    }
+}
+pub(super) fn giant(d: &mut dyn Fields) -> Result<Class> {
+    Ok(Arc::new(Giant(trap_fields(d)?)))
+}
+
+#[derive(Debug)]
+struct Rally {
+    base: Trap,
+    kept: Vec<String>,
+}
+pub(super) fn rally(d: &mut dyn Fields) -> Result<Class> {
+    let mut base = trap_fields(d)?;
+    base.base.data.rally = true;
+    d.ignore(Unused::Battle, &["_showFullHpOnBorn"]);
+    Ok(Arc::new(Rally {
+        base,
+        kept: d.words("_retainedBuffsWhenDead")?,
+    }))
+}
+impl UnitClass for Rally {
+    fn base(&self) -> Option<&dyn UnitClass> {
+        Some(&self.base)
+    }
+    fn bear_unit(&self, b: &mut B, id: I) {
+        b.character_mut(id).first_rally = true;
+        self.base.bear_unit(b, id);
+    }
+    fn withdrawable(&self, b: &B, id: I) -> bool {
+        self.base.withdrawable(b, id) && b.character(id).category != 2
+    }
+    fn withdraw(&self, b: &mut B, id: I, dead: bool, force: bool, manual: bool) -> bool {
+        if !b.unfinished(id) || !force && !self.withdrawable(b, id) {
+            return false;
+        }
+        if b.character(id).category == 1 {
+            b.set_hp(id, Fp::default(), HpSwitches::default(), &mut |_, _| {});
+            true
+        } else {
+            self.base.withdraw(b, id, dead, force, manual)
+        }
+    }
+    /// SwitchCategory 2BB9218: both directions clear, only TRAP_OR_ITEM signals fake death.
+    fn switch_category(&self, b: &mut B, id: I, category: i32) {
+        self.base.switch_category(b, id, category);
+        b.character_mut(id).first_rally = false;
+        if !self.kept.is_empty() {
+            b.clear_buffs_but(id, &self.kept, true);
+        }
+        if b.character(id).category == 2 {
+            b.rally_dead(id);
+        }
+    }
+}
+
+fn lose_one(b: &mut B, id: I, m: &mut Modifier) {
+    b.set_hp(
+        id,
+        b.unit(id).hp - Fp::from(1),
+        HpSwitches::default(),
+        &mut |_, _| {},
+    );
+    m.real_delta = Fp::from(-1);
+}
+#[derive(Debug)]
+struct Prop(Trap);
+pub(super) fn prop(d: &mut dyn Fields) -> Result<Class> {
+    Ok(Arc::new(Prop(trap_fields(d)?)))
+}
+impl UnitClass for Prop {
+    fn base(&self) -> Option<&dyn UnitClass> {
+        Some(&self.0)
+    }
+    fn write_modifier(&self, b: &mut B, id: I, m: &mut Modifier, force: bool) -> bool {
+        if m.target_type() == TargetType::Hp && m.final_delta() < Fp::default() {
+            lose_one(b, id, m);
+            true
+        } else {
+            self.0.write_modifier(b, id, m, force)
+        }
+    }
+}
+#[derive(Debug)]
+struct Cage(Token);
+pub(super) fn cage(d: &mut dyn Fields) -> Result<Class> {
+    let mut t = token_fields(d)?;
+    t.data.static_block = true;
+    Ok(Arc::new(Cage(t)))
+}
+impl UnitClass for Cage {
+    fn base(&self) -> Option<&dyn UnitClass> {
+        Some(&self.0)
+    }
+    fn tick_unit(&self, b: &mut B, id: I, dt: Fp) {
+        self.0.tick_unit(b, id, dt);
+        if b.alive(id) && b.character(id).blocked.is_empty() {
+            b.suicide(id, true, true);
+        }
+    }
+    fn block_cnt(&self, b: &B, id: I) -> i32 {
+        b.character(id)
+            .blocked
+            .iter()
+            .map(|&e| b.enemy(e).volume)
+            .sum()
+    }
+    fn write_modifier(&self, b: &mut B, id: I, m: &mut Modifier, force: bool) -> bool {
+        match m.target_type() {
+            TargetType::Ep => self.0.write_modifier(b, id, m, force),
+            TargetType::Hp
+                if m.source(b)
+                    .is_some_and(|s| b.is_enemy(s) && b.character(id).blocked.contains(&s)) =>
+            {
+                if m.final_delta() < Fp::default() {
+                    lose_one(b, id, m);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+}
+#[derive(Debug)]
+struct Resource {
+    base: Trap,
+    per_hit: bool,
+}
+fn resource(d: &mut dyn Fields, per_hit: bool) -> Result<Class> {
+    let mut base = trap_fields(d)?;
+    base.base.data.resource = true;
+    Ok(Arc::new(Resource { base, per_hit }))
+}
+pub(super) fn sandbox(d: &mut dyn Fields) -> Result<Class> {
+    resource(d, false)
+}
+pub(super) fn sandbox_v3(d: &mut dyn Fields) -> Result<Class> {
+    resource(d, true)
+}
+impl UnitClass for Resource {
+    fn base(&self) -> Option<&dyn UnitClass> {
+        Some(&self.base)
+    }
+    fn init_unit(&self, b: &mut B, id: I, dummy: bool) {
+        self.base.init_unit(b, id, dummy);
+        if !self.per_hit {
+            b.initialize_stock(id);
+        }
+    }
+    fn bear_unit(&self, b: &mut B, id: I) {
+        self.base.bear_unit(b, id);
+        if !self.per_hit && b.character(id).stock <= 0 {
+            b.set_hp(id, Fp::from(-1), HpSwitches::default(), &mut |_, _| {});
+        }
+    }
+    fn set_hp(&self, b: &mut B, id: I, mut hp: Fp, switches: HpSwitches, written: Written<'_>) {
+        if hp.at_most(Fp::default()) && b.character(id).stock > 0 {
+            b.drop_stock(id);
+            if b.character(id).stock > 0 {
+                hp = b.unit(id).max_hp();
+            }
+        }
+        self.base.set_hp(b, id, hp, switches, written);
+    }
+    fn write_modifier(&self, b: &mut B, id: I, m: &mut Modifier, force: bool) -> bool {
+        if self.per_hit && m.target_type() == TargetType::Hp && m.final_delta() < Fp::default() {
+            lose_one(b, id, m);
+            true
+        } else {
+            self.base.write_modifier(b, id, m, force)
+        }
+    }
+}

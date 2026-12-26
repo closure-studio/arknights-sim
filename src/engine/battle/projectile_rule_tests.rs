@@ -767,6 +767,7 @@ fn a_bounce_goes_from_one_to_the_next_with_a_scale_of_its_own() {
         let moves = Movement {
             flight,
             kind: Bounced {
+                follow: false,
                 base: advanced(20.),
                 later_speed: 10.,
                 delay: 0.,

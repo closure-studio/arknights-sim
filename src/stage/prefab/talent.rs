@@ -34,11 +34,11 @@ impl ModulePart {
         }))
     }
     pub fn buffs(&self) -> impl Iterator<Item = &Request> {
-        let requests = match self {
-            Self::Trait(t) => &t.requests,
-            Self::Talent(t) => &t.1.requests,
+        let (requests, grants) = match self {
+            Self::Trait(t) => (&t.requests, &[][..]),
+            Self::Talent(t) => (&t.1.requests, t.1.grants.as_slice()),
         };
-        requests.iter()
+        requests.iter().chain(grants.iter().flatten())
     }
 }
 
@@ -74,7 +74,7 @@ pub(super) fn buffs(
 
 impl TalentPrefab {
     pub fn buffs(&self) -> impl Iterator<Item = &Request> {
-        self.requests.iter()
+        self.requests.iter().chain(self.grants.iter().flatten())
     }
     pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>, talent: &Talent) -> Checked<Self> {
         let component = &h.components[&h.ids[&talent.path_id]];
@@ -83,7 +83,7 @@ impl TalentPrefab {
             .ok_or_else(|| f.reject(&talent.class, Skills("no registered talent component")))?;
         let own = f.below(&format!("{}.", short(component.name)));
         let class = read(&mut Raw(&own, d))?;
-        let dummy = Raw(&own, d).truth("_attachInDummy")?;
+        let dummy = d.declares("_attachInDummy") && Raw(&own, d).truth("_attachInDummy")?;
         let mut requests = Vec::new();
         for part in subtree(h, component.owner) {
             requests.extend(common::requests(f, part)?);
@@ -99,6 +99,20 @@ impl TalentPrefab {
             None
         };
         let mut grants = Vec::new();
+        if d.declares("_deckBuffs") {
+            let bad = || own.reject("_deckBuffs", Data("require deck buff rows"));
+            let list = d.get("_deckBuffs").map_err(|_| bad())?;
+            let rows = list.elements().map_err(|_| bad())?;
+            let buffs = every(rows.enumerate().map(|(i, row)| {
+                let slot = row.get("buff").map_err(|_| bad())?;
+                request(
+                    &own.below(&format!("_deckBuffs[{i}].buff.")),
+                    &slot,
+                    anywhere,
+                )
+            }))?;
+            grants.push(buffs);
+        }
         if d.declares("_extraRebornDataPresets") {
             grants.push(buffs(f, component, "_buffs", anywhere)?);
             let bad = || own.reject("_extraRebornDataPresets", Data("require preset buff lists"));

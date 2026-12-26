@@ -37,6 +37,7 @@ pub use battle::{
     BattleController, BuffError, BuffId, CostLockReason, Game, GameResult, SchedulerCounts,
     UserTime,
 };
+pub(crate) use battle::{CardRef, Spawn, SpawnResult, Written};
 pub(crate) use blackboard::{Blackboard, BlackboardValue};
 pub(crate) use buff_event::BuffEvent;
 pub(crate) use context::Call;
@@ -48,7 +49,7 @@ pub use coroutine::{
 pub(crate) use event_pool::{Arg, BattleEvent, EventPool, Listener, UnitEvent};
 pub use fixed::Fp;
 pub use frame::{Phase, TickEvent};
-pub use game_mode::{DefaultGameMode, GameMode};
+pub(crate) use game_mode::{DefaultGameMode, GameMode};
 pub use modifier::{CancelReason, Modifier, TargetType};
 pub use object::{InstanceId, ObjectPtr, PlayerSide};
 pub use random::{Dice, LegacyRandom, PrdCounter, PrdKey};

@@ -1,10 +1,9 @@
 //! Nodes that end the buffs of a unit by their key, their source or what they do.
-use super::{BuffKey, Site, flag, optional_key, require, target, wants};
+use super::{BuffKey, Site, flag, optional_key, target};
 use crate::engine::BattleController;
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::entity::Flag;
-use crate::read::Rule::Cards;
 use crate::read::{Object, Result, Unused};
 
 /// Which buffs with its key a FinishBuffsById ends, and how.
@@ -23,6 +22,7 @@ enum Takes {
 /// FinishBuffsById 31AFA40.
 #[derive(Debug)]
 struct FinishBuffsById {
+    host: bool,
     target: ActionTargetType,
     key: BuffKey,
     takes: Takes,
@@ -36,8 +36,7 @@ pub(in crate::parts) fn finish_buffs(
 ) -> Result<Box<dyn ActionNode>> {
     let key = BuffKey::read(node, "_buffKey", "_loadFromBlackboard");
     let aim = target(node, "_targetType");
-    // Only a token and an enemy that another one has summoned have a host (2B618CC, 2B7FF10).
-    require(node, Cards, wants! { "_finishHostBuff": "false" });
+    let host = node.bool("_finishHostBuff")?;
     let (of, stacks) = (node.bool("_checkBuffSource"), node.bool("_decCntIfStack"));
     let (by_source, by_count) = (
         ["_sourceType", "_alsoClearNullSource"],
@@ -67,6 +66,7 @@ pub(in crate::parts) fn finish_buffs(
     };
     of.and(stacks)?;
     Ok(Box::new(FinishBuffsById {
+        host,
         target: aim?,
         key: key?,
         takes: takes?,
@@ -89,6 +89,14 @@ impl ActionNode for FinishBuffsById {
     ) -> bool {
         let Some(target) = battle.action_target(snapshot, self.target) else {
             return true;
+        };
+        let target = if self.host {
+            let Some(host) = battle.fetch_host(target) else {
+                return false;
+            };
+            host
+        } else {
+            target
         };
         let key = self.key.get(battle, board);
         let except = snapshot.buff.filter(|_| self.spares);
@@ -162,6 +170,7 @@ impl ActionNode for FinishOneBuffById {
 /// FinishBuffsByIdByBuffSource 31B0950.
 #[derive(Debug)]
 struct FinishBuffsByIdByBuffSource {
+    host: bool,
     target: ActionTargetType,
     key: Option<String>,
     source: ActionTargetType,
@@ -181,9 +190,9 @@ pub(in crate::parts) fn finish_buffs_by_source(
         node.bool("_alsoClearNullSource"),
         node.bool("_alsoClearWhenSourceIsNull"),
     );
-    // As in FinishBuffsById.
-    require(node, Cards, wants! { "_useSourceHost": "false" });
+    let host = node.bool("_useSourceHost")?;
     Ok(Box::new(FinishBuffsByIdByBuffSource {
+        host,
         target: aim?,
         key: key?,
         source: source?,
@@ -207,6 +216,11 @@ impl ActionNode for FinishBuffsByIdByBuffSource {
     ) -> bool {
         let target = battle.action_target(snapshot, self.target);
         let source = battle.action_target(snapshot, self.source);
+        let source = if self.host {
+            source.and_then(|id| battle.fetch_host(id))
+        } else {
+            source
+        };
         if let Some(target) = target.filter(|_| self.alone || source.is_some()) {
             battle.remove_buffs_of(target, source, self.key.as_deref(), self.orphans);
         }

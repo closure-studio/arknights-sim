@@ -3,6 +3,7 @@ mod animation;
 mod attributes;
 mod buff;
 mod buff_data;
+pub(crate) mod card;
 mod contact;
 mod contacts;
 mod cursor;

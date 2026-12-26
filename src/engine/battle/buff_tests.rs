@@ -1683,10 +1683,10 @@ fn a_refund_finishes_the_ended_buffs_of_the_operator_before_the_cost_changes() {
     let mut run = load("main_00-01", &[(SPOT, 1, (2, 2), 1)]);
     run.initial = run.cap - 10;
     run.period = Fp::from(1000);
-    run.operations.push(crate::stage::squad::Request {
+    run.operations.push(crate::stage::squad::OpLog {
         stamp: 2.,
-        index: 0,
         command: crate::stage::squad::Command::Withdraw,
+        ..run.operations[0].clone()
     });
     let mut b = start(run);
     run_for(&mut b, 40);

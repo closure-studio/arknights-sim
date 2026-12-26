@@ -263,6 +263,9 @@ pub(in crate::parts) fn global(_: &mut dyn Fields, _: Colliders) -> Result<Arc<d
 }
 
 impl RangeClass for Global {
+    fn holds(&self, _: &BattleController, _: &Range, _: Vec2, _: Vec2) -> bool {
+        true
+    }
     fn find_targets(
         &self,
         battle: &mut BattleController,
@@ -300,6 +303,21 @@ pub(in crate::parts) fn grid(f: &mut dyn Fields, _: Colliders) -> Result<Arc<dyn
 }
 
 impl RangeClass for Grid {
+    fn holds(&self, b: &BattleController, r: &Range, from: Vec2, at: Vec2) -> bool {
+        let root = GridPosition::from_vector_position(from.0, from.1);
+        let target = GridPosition::from_vector_position(at.0, at.1);
+        let (x, y) = crate::engine::turned_up(
+            (
+                (target.col - root.col) as f32,
+                (target.row - root.row) as f32,
+            ),
+            b.range_direction(r),
+        );
+        self.0.contains(&GridPosition {
+            row: y as i32,
+            col: x as i32,
+        })
+    }
     fn find_targets(
         &self,
         battle: &mut BattleController,

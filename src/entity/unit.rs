@@ -586,7 +586,23 @@ impl Unit {
 #[derive(Clone)]
 pub(crate) struct Character {
     pub unit: Unit,
-    pub card: usize,
+    /// Stable index of the converted data, unrelated to the position of a card in the hand.
+    pub data: usize,
+    pub card_uid: u32,
+    pub deploy_cost: i32,
+    pub occupied: Vec<crate::stage::GridPosition>,
+    pub refund: f32,
+    pub raise_refund_cap: bool,
+    pub category: i32,
+    pub first_rally: bool,
+    pub stock: i32,
+    pub hit_tiles: Vec<crate::stage::GridPosition>,
+    pub sp_group: Option<usize>,
+    pub volume: i32,
+    pub manual: bool,
+    pub free: bool,
+    pub predefined: bool,
+    pub born_override: Fp,
     /// The time it was built (Character +3B8).
     pub built_at: Fp,
     /// Its hatred without taunt, as of when it was built or its taunt level last changed.

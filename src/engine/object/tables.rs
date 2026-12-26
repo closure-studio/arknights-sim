@@ -38,6 +38,9 @@ impl BattleController {
     /// common abilities.
     pub(in crate::engine) fn register_unit(&mut self, id: InstanceId) {
         let (side, enemy) = (self.unit(id).side, self.is_enemy(id));
+        if !enemy && side == BattleSide::Ally {
+            self.change_occupied(id, 1);
+        }
         for table in self.object_manager.tables.tables(side, enemy) {
             table.push(id);
         }
@@ -46,10 +49,15 @@ impl BattleController {
     /// UnregisterUnit 2BD467C, as the unit is recycled: one that has only left is still among them.
     pub(in crate::engine) fn unregister_unit(&mut self, id: InstanceId) {
         let (side, enemy) = (self.unit(id).side, self.is_enemy(id));
+        let mut removed = false;
         for table in self.object_manager.tables.tables(side, enemy) {
             if let Some(index) = table.iter().position(|&other| other == id) {
                 table.swap_remove(index);
+                removed = true;
             }
+        }
+        if removed && !enemy && side == BattleSide::Ally {
+            self.change_occupied(id, -1);
         }
     }
 }

@@ -106,12 +106,12 @@ fn an_operation_that_fails_stays_only_with_the_option_to_retry() {
 #[test]
 fn operations_of_one_time_come_as_the_sort_of_the_log_leaves_them() {
     let run = run(&[(1, 0, 1), (1, 0, 2), (1, 1, 1), (1, 1, 2), (1, 0, 1)]);
-    let order = run.operations.iter().map(|request| {
-        let spawns = matches!(request.command, Command::Spawn { .. });
-        (spawns, request.index)
-    });
+    let order = run
+        .operations
+        .iter()
+        .map(|request| (request.command == Command::Spawn, request.uid));
     // The fourth, fifth, third, first and second.
-    let expected = [(false, 1), (true, 0), (false, 0), (true, 0), (true, 1)];
+    let expected = [(false, 2), (true, 1), (false, 1), (true, 1), (true, 2)];
     assert_eq!(order.collect::<Vec<_>>(), expected);
 }
 

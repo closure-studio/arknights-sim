@@ -1,414 +1,237 @@
-use super::{BattleController, Fp, Game, HALF_FIXED_DELTA_TIME_FP, PlayerSide, Reason};
-use crate::engine::{InstanceId, PeriodicTicker, PrecisePeriodicTimer};
-use crate::entity::{Attribute, BattleSide, Character, Flags, Kept, Panel};
-use crate::stage::{
-    GridPosition, Member, Run,
-    squad::{Command, Request},
-};
-use crate::trace::Event;
-use std::sync::Arc;
+//! Player-owned resources. The active set affects ticking and broadcasts, not lookup.
+use super::deck::Deck;
+use super::{BattleController, Fp, Game, InstanceId, PlayerSide as Side, Reason};
+use crate::engine::{Blackboard, ObjectPtr, PrecisePeriodicTimer};
+use crate::stage::{GridPosition, Member, Run, squad::CharacterData};
+use std::collections::BTreeMap;
 
-#[derive(Clone, Copy)]
-enum State {
-    Ready,
-    Using(InstanceId),
-    Respawning(Fp),
-}
-
-impl State {
-    fn code(self) -> u8 {
-        match self {
-            Self::Ready => 1,
-            Self::Using(..) => 2,
-            Self::Respawning(_) => 3,
-        }
-    }
+#[derive(Clone, Default)]
+pub(super) struct SharedData {
+    pub board: Blackboard,
+    pub skill_count: i32,
+    pub build_count: i32,
+    pub death_count: i32,
+    pub last_reason: Option<Reason>,
+    pub origin: Option<GridPosition>,
 }
 
 #[derive(Clone)]
-struct Card {
-    shared: crate::engine::Blackboard,
-    skill_count: i32,
-    state: State,
-    finishes: u32,
-    period: Fp,
-    /// As [`Game::pooled`].
-    pooled: Vec<Kept>,
+pub(super) struct Players {
+    pub current: Side,
+    pub by_side: BTreeMap<Side, Player>,
+    pub shared: Vec<SharedData>,
+    pub cost_ceil: i32,
+    pub no_increase: bool,
+    pub negative_scale: Fp,
 }
 
 #[derive(Clone)]
 pub(super) struct Player {
     pub cost: i32,
-    /// CostStatus.maxCost.
     pub max_cost: i32,
+    pub min_cost: i32,
     pub timer: PrecisePeriodicTimer,
-    /// How many operators there can be (m_characterLimitDict).
     pub limit: i32,
+    pub occupied: i32,
     pub life_point: i32,
     pub temp_life_point: i32,
-    cards: Vec<Card>,
-    next: usize,
-    retry: Vec<Request>,
+    pub deck: Deck,
+    rates: Vec<Rate>,
 }
 
+#[derive(Clone)]
+struct Rate {
+    source: ObjectPtr,
+    priority: i32,
+    factor: f32,
+    locked: bool,
+}
+
+impl Players {
+    pub fn new(run: &Run) -> Self {
+        let current = run.current;
+        let mut by_side = BTreeMap::new();
+        by_side.insert(current, Player::new(run));
+        for (i, spec) in run.squad.iter().enumerate() {
+            let side = if spec.side == Side::Default {
+                current
+            } else {
+                spec.side
+            };
+            let player = by_side.entry(side).or_insert_with(|| Player::new(run));
+            if spec.placed.is_none() {
+                player.deck.add(i, spec, run);
+            }
+        }
+        Self {
+            current,
+            by_side,
+            shared: vec![SharedData::default(); run.squad.len()],
+            cost_ceil: run.cost_ceil,
+            no_increase: false,
+            negative_scale: Fp::from_float(0.5),
+        }
+    }
+    pub fn resolve(&self, side: Side) -> Side {
+        if side == Side::Default {
+            self.current
+        } else {
+            side
+        }
+    }
+}
 impl Player {
-    pub(super) fn new(run: &Run) -> Self {
+    fn new(run: &Run) -> Self {
         Self {
             cost: run.initial.clamp(0, run.cap),
             max_cost: run.cap,
+            min_cost: 0,
+            timer: PrecisePeriodicTimer::new(run.period),
             limit: run.limit as i32,
+            occupied: 0,
             life_point: run.stage.max_life_point,
             temp_life_point: 0,
-            timer: PrecisePeriodicTimer::new(run.period),
-            cards: run
-                .squad
-                .iter()
-                .map(|op| Card {
-                    shared: Default::default(),
-                    skill_count: 0,
-                    state: State::Ready,
-                    finishes: 0,
-                    period: op.panel.get(Attribute::RespawnTime),
-                    pooled: Vec::new(),
-                })
-                .collect(),
-            next: 0,
-            retry: Vec::new(),
+            deck: Deck::default(),
+            rates: Vec::new(),
         }
     }
 }
-
 impl Game {
-    pub(super) fn deployed(&self) -> impl Iterator<Item = InstanceId> + '_ {
-        self.player.cards.iter().filter_map(|c| match c.state {
-            State::Using(id) => Some(id),
-            _ => None,
-        })
+    pub(super) fn player(&self, side: Side) -> &Player {
+        &self.players.by_side[&self.players.resolve(side)]
+    }
+    pub(super) fn player_mut(&mut self, side: Side) -> &mut Player {
+        let side = self.players.resolve(side);
+        self.players
+            .by_side
+            .get_mut(&side)
+            .expect("side of a registered player")
     }
     pub fn cost(&self) -> i32 {
-        self.player.cost
+        self.player(Side::Default).cost
     }
     pub fn life_point(&self) -> i32 {
-        self.player.life_point
-    }
-
-    fn card_event(&self, index: usize, from: u8) -> Event {
-        let op = &self.run.squad[index];
-        let card = &self.player.cards[index];
-        Event::Card {
-            card: op.member.card,
-            from,
-            to: card.state.code(),
-            period: card.period.raw_value(),
-            finishes: card.finishes,
-        }
+        self.player(Side::Default).life_point
     }
 }
-
 impl BattleController {
-    /// Whether the registered characters take all places. UnitManager counts one from its birth
-    /// (2BD4668) to its recycle (2BD48BC), so a dead one keeps its place until then. All are of
-    /// the one player that has a squad.
-    fn full(&self) -> bool {
-        let game = self.game().expect("only a game deploys");
-        let run = &game.run;
-        let allies = self.tables().of_side(BattleSide::Ally).iter();
-        let characters = allies.filter(|&&id| !self.is_enemy(id));
-        let taken = characters.filter(|&&id| run.squad[self.character(id).card].occupies);
-        taken.count() as i32 >= game.player.limit
-    }
-
-    /// The deployed operators with the squad member each came from. An operator leaves the list
-    /// when it dies or withdraws, and a redeployed one has a new ID.
+    /// A player input is ordered independently of the sorted deck (2D91A88).
     pub fn operators(&self) -> impl Iterator<Item = (InstanceId, &Member)> + '_ {
         self.game.iter().flat_map(move |game| {
-            let member = |id| &game.run.squad[self.character(id).card].member;
-            game.deployed().map(move |id| (id, member(id)))
+            game.run
+                .squad
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| !d.is_token() && !d.preset)
+                .flat_map(move |(data, spec)| {
+                    self.tables()
+                        .of_type(false)
+                        .iter()
+                        .copied()
+                        .filter(move |&id| self.character(id).data == data && self.unfinished(id))
+                        .map(move |id| (id, &spec.member))
+                })
         })
     }
-
-    /// Loading makes the operator of each card as a dummy and recycles it (N1, uids 1-2n before F0), so the
-    /// first deployment finds what that one has [`Kept`]. This does it with a copy of the
-    /// battle, whose counters begin after all that.
-    pub(super) fn preload_cards(&mut self) {
-        let run = Arc::clone(&self.running_game().run);
-        for (i, op) in run.squad.iter().enumerate() {
-            let mut loading = self.clone();
-            loading.records = None;
-            let id = loading.allocate(PlayerSide::Default, None);
-            let tile = GridPosition { row: 0, col: 0 };
-            loading.init_character(id, i, op.panel, (tile, 0, true), true);
-            let mut kept = loading.unit(id).kept();
-            // Handles allocated by the preload copy do not belong to this battle.
-            kept.parts.clear();
-            self.pool_character(i, kept);
-        }
+    pub(crate) fn character_data(&self, id: InstanceId) -> &CharacterData {
+        &self.game().expect("character in a game").run.squad[self.character(id).data]
     }
-
-    pub(crate) fn pool_character(&mut self, card: usize, kept: Kept) {
-        self.running_game().player.cards[card].pooled.push(kept);
+    pub(super) fn shared(&self, id: InstanceId) -> &SharedData {
+        &self.game().expect("character in a game").players.shared[self.character(id).data]
     }
-
-    pub(super) fn prepare_cards(&mut self) {
-        for i in 0..self.running_game().player.cards.len() {
-            let event = self.running_game().card_event(i, 0);
-            self.record(event);
-        }
-        let run = &self.running_game().run;
-        let start = Event::Start {
-            cost: run.initial,
-            cap: run.cap,
-            limit: run.limit,
-        };
-        self.record(start);
+    pub(crate) fn shared_data(&mut self, id: InstanceId) -> &mut Blackboard {
+        let data = self.character(id).data;
+        &mut self.running_game().players.shared[data].board
     }
-
-    pub(crate) fn shared_data(&mut self, id: InstanceId) -> &mut crate::engine::Blackboard {
-        let card = self.character(id).card;
-        &mut self.running_game().player.cards[card].shared
+    pub(crate) fn release_discarded(&mut self, key: &str) -> bool {
+        self.mode.clone().release_discard_card(self, key)
+    }
+    pub(crate) fn times_built(&self, id: InstanceId) -> i32 {
+        self.shared(id).build_count
     }
     pub(super) fn skill_count(&self, id: InstanceId) -> i32 {
-        self.player().cards[self.character(id).card].skill_count
+        self.shared(id).skill_count
     }
     pub(super) fn count_skill(&mut self, id: InstanceId) {
-        let card = self.character(id).card;
-        self.running_game().player.cards[card].skill_count += 1;
+        let data = self.character(id).data;
+        self.running_game().players.shared[data].skill_count += 1;
     }
-
-    pub(super) fn player(&self) -> &Player {
-        &self.game().expect("only a game has a player").player
+    pub(crate) fn note_death(&mut self, id: InstanceId) {
+        let data = self.character(id).data;
+        self.running_game().players.shared[data].death_count += 1;
     }
-
-    fn set_card(&mut self, index: usize, state: State) {
-        let game = self.running_game();
-        let card = &mut game.player.cards[index];
-        let from = card.state.code();
-        card.state = state;
-        let event = game.card_event(index, from);
-        self.record(event);
+    pub(super) fn source_side(&self, source: Option<InstanceId>) -> Side {
+        source.map_or(Side::Default, |id| self.unit(id).player_side)
     }
-
-    /// BattleCostManager.UpdateCost 2734274.
-    pub(in crate::engine) fn update_cost(&mut self, dt: Fp) {
+    /// sortedActivePlayers 26CCB9C. Collect the four possible sides before a reentrant update.
+    pub(crate) fn active_sides(&self) -> impl Iterator<Item = Side> + use<> {
+        let players = &self.game().expect("game players").players;
+        let mut sides = [None; 5];
+        for &s in players.by_side.keys() {
+            if !self.inactive_players.contains(&s) {
+                sides[s as usize] = Some(s);
+            }
+        }
+        sides.into_iter().flatten()
+    }
+    /// RegisterUnit / UnregisterUnit (2BD4668 / 2BD48BC) read the volume independently.
+    pub(in crate::engine) fn change_occupied(&mut self, id: InstanceId, sign: i32) {
+        let c = self.character(id);
+        let (side, volume) = (c.unit.player_side, c.volume);
+        self.running_game().player_mut(side).occupied += sign * volume;
+    }
+    pub(super) fn remaining(&self, side: Side) -> i32 {
+        let p = self.game().unwrap().player(side);
+        (p.limit - p.occupied).max(0)
+    }
+    /// 2734040/4274. A negative balance changes the elapsed time, not the period.
+    pub(in crate::engine) fn update_cost(&mut self, side: Side, dt: Fp) {
         let g = self.running_game();
-        if g.cost_lock != 0 || g.player.cost >= g.player.max_cost {
+        if g.cost_lock != 0 {
             return;
         }
-        g.player.timer.update(dt);
-        while self.running_game().player.timer.next() {
-            self.set_cost(self.player().cost + 1);
+        let scale = g.players.negative_scale;
+        let p = g.player_mut(side);
+        if p.cost >= p.max_cost {
+            return;
+        }
+        p.timer.update(if p.cost < 0 { dt * scale } else { dt });
+        while self.running_game().player_mut(side).timer.next() {
+            let value = self.running_game().player(side).cost;
+            self.set_side_cost(side, value + 1);
         }
     }
-
-    /// Deck.OnFixedUpdate 2789354. The wait of a card compares without a tolerance.
-    pub(in crate::engine) fn update_deck(&mut self, dt: Fp) {
-        for i in 0..self.running_game().player.cards.len() {
-            let card = &mut self.running_game().player.cards[i];
-            if let State::Respawning(t) = &mut card.state {
-                *t = *t - dt;
-                if *t <= Fp::from(0) {
-                    self.set_card(i, State::Ready);
-                }
-            }
-        }
+    pub(crate) fn multiply_cost_period(&mut self, id: InstanceId, factor: f32) {
+        let side = self.unit(id).player_side;
+        let timer = &mut self.running_game().player_mut(side).timer;
+        timer.retime(timer.period() * Fp::from_float(factor));
     }
-
-    /// ReplayController.Tick 270B6FC, whose correction of the time is that of its constructor
-    /// (270B690-270B6DC).
-    pub(in crate::engine) fn replay_operations(&mut self) {
-        let now = self.fixed_play_time() + HALF_FIXED_DELTA_TIME_FP;
-        let player = &mut self.running_game().player;
-        let mut pending = std::mem::take(&mut player.retry);
-
-        loop {
-            let g = self.running_game();
-            let Some(&req) = g.run.operations.get(g.player.next) else {
-                break;
-            };
-            // 270B948.
-            if Fp::from_float(req.stamp).above(now) {
-                break;
-            }
-            g.player.next += 1;
-            pending.push(req);
-        }
-        // Retry entries precede newly due logs. A spawn also clears earlier failed
-        // withdrawals for the same signature (ReplayController 270BE48–270BF0C).
-        let mut i = 0;
-        while i < pending.len() {
-            let req = pending[i];
-            if !self.execute(req) {
-                i += 1;
-                continue;
-            }
-            pending.remove(i);
-            if matches!(req.command, Command::Spawn { .. }) {
-                for j in (0..i).rev() {
-                    if pending[j].index == req.index
-                        && matches!(pending[j].command, Command::Withdraw)
-                    {
-                        pending.remove(j);
-                        i -= 1;
-                    }
-                }
-            }
-        }
-        let g = self.running_game();
-        if g.retry_failed_logs {
-            g.player.retry = pending;
-        }
-    }
-
-    fn execute(&mut self, req: Request) -> bool {
-        // Replay withdraws the occupant of the tile before any check, so also for a spawn that is
-        // then refused (270BC8C-BE18).
-        if let Command::Spawn { tile, .. } = req.command {
-            let occupant = self
-                .game()
-                .unwrap()
-                .deployed()
-                .find(|&id| self.character(id).tile == tile && self.alive(id));
-            if let Some(id) = occupant {
-                self.withdraw(id);
-            }
-        }
-        let i = req.index;
-        match (req.command, self.running_game().player.cards[i].state) {
-            // 26DD030.
-            (Command::Withdraw, State::Using(id)) if self.alive_or_dying(id) => {
-                self.withdraw(id);
-                true
-            }
-            (Command::Skill, State::Using(id)) => self.use_skill(id),
-            (
-                Command::Spawn {
-                    tile,
-                    direction,
-                    ground,
+    /// The priority queue inserts before equal entries (2731784, 800E938).
+    pub(crate) fn modify_cost_timer(&mut self, id: InstanceId, rate: Option<(i32, f32, bool)>) {
+        let side = self.unit(id).player_side;
+        let source = ObjectPtr::new(self, id);
+        let mut rates = std::mem::take(&mut self.running_game().player_mut(side).rates);
+        if let Some((priority, factor, locked)) = rate {
+            let i = rates.partition_point(|r| r.priority < priority);
+            rates.insert(
+                i,
+                Rate {
+                    source,
+                    priority,
+                    factor,
+                    locked,
                 },
-                State::Ready,
-            ) => self.deploy(i, tile, direction, ground),
-            _ => false,
+            );
+        } else {
+            rates.retain(|r| r.source != source && r.source.lock(self).is_some());
         }
-    }
-
-    fn deploy(&mut self, i: usize, tile: GridPosition, direction: u8, ground: bool) -> bool {
-        let full = self.full();
         let g = self.running_game();
-        let run = Arc::clone(&g.run);
-        let card = &g.player.cards[i];
-        let op = &run.squad[i];
-        // 279C27C-2B0.
-        if op.occupies && full {
-            return false;
-        }
-        if !g.run.stage.map.admits_operator(tile) {
-            return false;
-        }
-        let mut panel = op.panel;
-        let price =
-            i64::from(panel.int(Attribute::Cost)) * (2 + i64::from(card.finishes.min(2))) / 2;
-        let cost = price.clamp(0, i64::from(run.cap)) as i32;
-        if g.player.cost < cost {
-            return false;
-        }
-        panel.set(Attribute::Cost, Fp::from(cost));
-        self.build_count += 1;
-        let id = self.allocate(PlayerSide::Default, None);
-        let uid = self.instance_uid(id);
-        self.record(Event::Allocate { uid });
-        self.init_character(id, i, panel, (tile, direction, ground), false);
-        self.born(id, Self::bear_unit);
-        let c = self.character(id);
-        self.record(Event::Deploy {
-            uid,
-            card: op.member.card,
-            row: c.tile.row,
-            col: c.tile.col,
-            direction: c.unit.direction,
-        });
-        self.modify_cost(Some(id), -cost);
-        // One that is gone already leaves the card as it was (2787C04).
-        if self.alive_or_dying(id) {
-            self.set_card(i, State::Using(id));
-        }
-        true
-    }
-
-    /// Character.BuildAt 2B5EB20 up to the end of Entity.Init 27BCA6C: `id` becomes the operator of the card
-    /// `i`. Until its state machine starts no request changes its HP (27BD378), which are those that its object
-    /// has kept.
-    fn init_character(
-        &mut self,
-        id: InstanceId,
-        i: usize,
-        panel: Panel,
-        (tile, direction, ground): (GridPosition, u8, bool),
-        dummy: bool,
-    ) {
-        let (now, count) = (self.fixed_play_time(), self.build_count);
-        let game = self.running_game();
-        let run = Arc::clone(&game.run);
-        let op = &run.squad[i];
-        let card = &mut game.player.cards[i];
-        let kept = card.pooled.pop().unwrap_or_default();
-        let combat = op.combat.clone();
-        let class = Arc::clone(&op.class);
-        let mut unit = self.new_unit(id, class, panel, BattleSide::Ally, combat, kept);
-        unit.attributes.flags = Flags::new(&op.immunities);
-        unit.talents = op
-            .talents
+        let period = rates
             .iter()
-            .cloned()
-            .map(crate::entity::TalentInstance::new)
-            .collect();
-        unit.direction = direction;
-        if let Some(skill) = &op.skill {
-            unit.start_sp(&skill.config);
-        }
-        let character = Character {
-            unit,
-            card: i,
-            built_at: now,
-            built_hatred: Character::built_hatred(count, now),
-            tile,
-            born_remaining: Fp::from(0),
-            blocked: Vec::new(),
-            search: PeriodicTicker::new(3),
-            blocks: ground.then_some(BattleSide::Enemy),
-            height: if ground { 0. } else { run.highland },
-            skill: op.skill.clone(),
-        };
-        self.place_character(id, character);
-        let preset = self.trace().map(|_| op.member.character.clone());
-        self.init(id, dummy, preset);
-    }
-
-    fn withdraw(&mut self, id: InstanceId) {
-        let character = self.character(id);
-        let (price, card) = (character.unit.int(Attribute::Cost), character.card);
-        let op = &self.running_game().run.squad[card];
-        // 2B60750-A8C, at most the cost of the first deployment.
-        let refund = (price as f32 * op.refund).floor() as i32;
-        let refund = refund.min(op.panel.int(Attribute::Cost));
-        self.modify_cost(Some(id), refund);
-        self.finish_me(id, Reason::Withdraw);
-    }
-
-    /// Character.UpdateHatred 2B65E74, as of now.
-    pub(crate) fn update_hatred(&mut self, id: InstanceId) {
-        let count = self.build_count;
-        let character = self.character_mut(id);
-        character.built_hatred = Character::built_hatred(count, character.built_at);
-    }
-
-    /// Card.OnRecycle 278F09C. That of an operator which goes while it is built is not in use yet.
-    pub(crate) fn return_card(&mut self, i: usize) {
-        let card = &self.running_game().player.cards[i];
-        if let State::Using(_) = card.state {
-            let period = card.period;
-            self.set_card(i, State::Respawning(period));
-            self.running_game().player.cards[i].finishes += 1;
-        }
+            .fold(g.run.period.as_float(), |p, r| p * r.factor);
+        g.players.no_increase = rates.iter().any(|r| r.locked);
+        let p = g.player_mut(side);
+        p.timer.retime(Fp::from_float(period));
+        p.rates = rates;
     }
 }

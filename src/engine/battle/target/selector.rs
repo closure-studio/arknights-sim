@@ -71,10 +71,19 @@ pub(crate) trait SelectorClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe
     fn bound(&self, _: &mut BattleController, _: &SelectorRef) {}
     fn read_board(&self, board: &Blackboard) -> Given;
     /// Whether it finds tiles instead of units.
+    /// RangeSelector 2B18B9C/C4C checks a point without performing a search.
+    fn contains(&self, b: &BattleController, s: &Selector, point: Vec2, origin: bool) -> bool {
+        s.range
+            .as_ref()
+            .is_some_and(|r| b.point_in_range(r, point, origin))
+    }
     fn finds_tiles(&self) -> bool {
         false
     }
     /// ignoreHitRange (slot 9) and forceIgnoreCamouflage (slot 10).
+    fn checks_tile_hit_range(&self) -> bool {
+        false
+    }
     fn ignores_hit_range(&self) -> bool {
         false
     }
@@ -140,6 +149,10 @@ impl BattleController {
             .class
             .clone()
             .cast_on(self, selector, id);
+    }
+    pub(crate) fn selector_contains(&self, s: &SelectorRef, point: Vec2, origin: bool) -> bool {
+        let own = self.selector(s);
+        own.class.contains(self, own, point, origin)
     }
     pub(crate) fn selector(&self, selector: &SelectorRef) -> &Selector {
         self.selectors.get(selector)

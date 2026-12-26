@@ -111,8 +111,8 @@ flags! {
     23 Cold "COLD" None;
     24 SkillNotActivatable "SKILL_NOT_ACTIVATABLE" None;
     25 Levitate "LEVITATE" waits!(Enemies "T12");
-    26 Durance "DURANCE" waits!(Cards "T11");
-    27 NotWithdrawable "NOT_WITHDRAWABLE" waits!(Cards "T11");
+    26 Durance "DURANCE" None;
+    27 NotWithdrawable "NOT_WITHDRAWABLE" None;
     28 OutOfGround "OUT_OF_GROUND" None;
     /// No modifier changes its SP but one that is forced (27C27A8), so a skill can not be paid for. What
     /// comes by itself, from attacks or from hits, is none.

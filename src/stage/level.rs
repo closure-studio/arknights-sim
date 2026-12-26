@@ -820,12 +820,7 @@ fn options(f: Field<'_>) -> Result<(i32, f32)> {
     }
     o.allow(&["configBlackBoard"], Neutral::Null, Levels);
     o.allow(
-        &[
-            "functionDisableMask",
-            "enemyTauntLevelPow",
-            "deployCostPostDelta",
-            "deployCostPostDeltaMinCost",
-        ],
+        &["functionDisableMask", "enemyTauntLevelPow"],
         Neutral::Zero,
         Levels,
     );
@@ -846,6 +841,8 @@ fn options(f: Field<'_>) -> Result<(i32, f32)> {
         "initialCost",
         "maxCost",
         "costIncreaseTime",
+        "deployCostPostDelta",
+        "deployCostPostDeltaMinCost",
     ]);
     o.close();
     Ok((life?, multiplier?))
@@ -924,7 +921,14 @@ fn read_tile(t: Field<'_>, prefabs: &PrefabData, kinds: &BTreeMap<String, i32>) 
         }
     }
     tile.neutral(&["blackboard", "effects"], Neutral::Null, Levels);
-    tile.allow(&["playerSideMask"], Neutral::Zero, Levels);
+    let players = tile.optional("playerSideMask").map_or(Ok(0), |field| {
+        let mask = field.int()?;
+        field.require(
+            (0..=255).contains(&mask),
+            Data("require player side mask 0 through 255"),
+        )?;
+        Ok(mask)
+    });
     let passable = tile.get("passableMask").and_then(|f| {
         let mask = f.int()?;
         f.require(
@@ -950,6 +954,10 @@ fn read_tile(t: Field<'_>, prefabs: &PrefabData, kinds: &BTreeMap<String, i32>) 
         passable: passable?,
         highland: highland?,
         conditions: conditions?,
+        players: players?,
+        // Tile.ctor 2988BA0–BB4 initializes +E0 after the store with writeback.
+        overlap: true,
+        manual_overlap: false,
         buildable: buildable?,
         kinds: kinds.get(key?).copied().unwrap_or(Tile::DEFAULT),
         key: key?.into(),

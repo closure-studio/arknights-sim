@@ -158,10 +158,10 @@ pub(super) fn mixed(decoy: BattleSide) -> Run {
 
 fn uids(battle: &mut BattleController) -> ([u32; 2], [u32; 2]) {
     advance_until(battle, |b| {
-        find(b, ENEMY).is_some() && b.game().unwrap().deployed().count() == 2
+        find(b, ENEMY).is_some() && b.operators().count() == 2
     });
     let units = [DECOY, ENEMY].map(|key| battle.instance_uid(find(battle, key).unwrap()));
-    let ids: Vec<_> = battle.game().unwrap().deployed().collect();
+    let ids: Vec<_> = battle.operators().map(|(id, _)| id).collect();
     (units, [ids[0], ids[1]].map(|id| battle.instance_uid(id)))
 }
 
@@ -300,7 +300,7 @@ fn an_operator_blocks_enemies_whatever_side_it_attacks() {
     let ([decoy, enemy], [melee, _]) = uids(&mut battle);
     // On the side of the enemies its selector finds the decoy and not them. It takes the side as it is
     // reset (2B2513C).
-    let ids: Vec<_> = battle.game().unwrap().deployed().collect();
+    let ids: Vec<_> = battle.operators().map(|(id, _)| id).collect();
     battle.unit_mut(ids[0]).side = BattleSide::Enemy;
     battle.set_up_searches(ids[0]);
     let unit = battle.unit(ids[0]);
@@ -372,8 +372,10 @@ fn a_moving_unit_attacks_whatever_stands_on_the_opposite_side() {
         let mut battle = start(run);
         advance_until(&mut battle, |b| find(b, ENEMY).is_some());
         let [decoy, enemy] = [DECOY, ENEMY].map(|k| battle.instance_uid(find(&battle, k).unwrap()));
-        let operator = battle.game().unwrap().deployed().next();
-        let operator = operator.map(|id| battle.instance_uid(id));
+        let operator = battle
+            .operators()
+            .next()
+            .map(|(id, _)| battle.instance_uid(id));
         assert_eq!(operator.is_some(), deployed == 1);
         advance_until(&mut battle, |b| leaked(b, decoy) && leaked(b, enemy));
         let seen = |source| {
@@ -433,7 +435,7 @@ pub(super) fn four() -> (BattleController, [InstanceId; 2], [InstanceId; 2]) {
     let mut battle = start(run);
     uids(&mut battle);
     advance_until(&mut battle, |b| b.fixed_frame_cnt() == 40);
-    let ids: Vec<_> = battle.game().unwrap().deployed().collect();
+    let ids: Vec<_> = battle.operators().map(|(id, _)| id).collect();
     let enemies = [DECOY, ENEMY].map(|key| find(&battle, key).unwrap());
     for id in [ids[0], ids[1], enemies[0], enemies[1]] {
         set_taunt(&mut battle, id, 0);
@@ -586,7 +588,7 @@ fn siege() -> (BattleController, InstanceId, [InstanceId; 2]) {
     }
     let mut battle = start(run);
     advance_until(&mut battle, |b| find(b, ENEMY).is_some());
-    let operator = battle.game().unwrap().deployed().next().unwrap();
+    let operator = battle.operators().next().unwrap().0;
     let enemies = [DECOY, ENEMY].map(|key| find(&battle, key).unwrap());
     (battle, operator, enemies)
 }
@@ -742,9 +744,9 @@ fn operators_built_in_one_frame_count_up() {
     let mut run = mixed(BattleSide::Enemy);
     run.operations[1].stamp = run.operations[0].stamp;
     let mut battle = start(run);
-    advance_until(&mut battle, |b| b.game().unwrap().deployed().count() == 2);
+    advance_until(&mut battle, |b| b.operators().count() == 2);
     assert_eq!(battle.fixed_frame_cnt(), 1);
-    let ids = battle.game().unwrap().deployed();
+    let ids = battle.operators().map(|(id, _)| id);
     let hatred: Vec<_> = ids.map(|id| battle.character(id).hatred()).collect();
     assert_eq!(hatred[1] - hatred[0], Fp::from(1));
 }
@@ -825,7 +827,7 @@ fn battle_side_is_independent_and_never_inherited() {
     run.squad[0].panel.set(Attribute::RespawnTime, Fp::from(1));
     let combat = run.enemies[template(&run, DECOY)].combat.clone();
     let mut battle = start(run);
-    let deployed = |b: &BattleController| b.game().unwrap().deployed().next();
+    let deployed = |b: &BattleController| b.operators().next().map(|(id, _)| id);
 
     advance_until(&mut battle, |b| {
         find(b, ENEMY).is_some() && deployed(b).is_some()

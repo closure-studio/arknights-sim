@@ -1,4 +1,4 @@
-use super::{BattleController, Fp, InstanceId, PlayerSide};
+use super::{BattleController, Fp, InstanceId};
 
 /// Trace boundaries in BattleController.OnTick (RVA 0x26D921C).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,13 +146,21 @@ impl BattleController {
     ) {
         match step {
             FrameStep::Tweens => self.tick_tweens(dt),
-            FrameStep::Cost if self.plays() => self.update_cost(dt),
-            FrameStep::Decks if self.plays() => self.update_deck(dt),
+            FrameStep::Cost if self.game().is_some() => {
+                for side in self.active_sides() {
+                    self.update_cost(side, dt);
+                }
+            }
+            FrameStep::Decks if self.game().is_some() => {
+                for side in self.active_sides() {
+                    self.update_deck(side, dt);
+                }
+            }
             FrameStep::Objects => self.dispatch_objects(|battle, id| {
                 battle.tick_content(id, dt);
                 callback(battle, TickEvent::Tick(id));
             }),
-            FrameStep::Operations if self.game().is_some() => self.replay_operations(),
+            FrameStep::Operations if self.game().is_some() => self.execute_operations(),
             FrameStep::RemovedBuffs => self.recycle_buffs(),
             FrameStep::Physics => self.simulate_physics(dt.as_float()),
             FrameStep::Coroutines => self.simulate_tick(),
@@ -174,11 +182,6 @@ impl BattleController {
             | FrameStep::Environment
             | FrameStep::Poses => {}
         }
-    }
-
-    /// Whether m_sortedActivePlayers (0x26D946C, 0x26D950C) has anyone: the one player is Default.
-    fn plays(&self) -> bool {
-        self.game().is_some() && !self.inactive_players.contains(&PlayerSide::Default)
     }
 }
 

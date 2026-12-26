@@ -27,6 +27,8 @@ macro_rules! steps {
             fn base(&self) -> Option<&dyn UnitClass> {
                 None
             }
+            /// Token card data belong to the concrete class, not its profession mask.
+            fn token_data(&self)->Option<&crate::entity::card::TokenData>{self.base().and_then(|b|b.token_data())}
             /// Entity.alive 27AEE6C.
             fn alive(&self, battle: &BattleController, id: InstanceId) -> bool {
                 match self.base() {
@@ -74,6 +76,7 @@ steps! {
         max_es() -> Fp = |_: &BattleController, _| Fp::from(0);
         /// maxEp 27B39F4: the most that there can be of each element.
         max_ep() -> Fp = |battle: &BattleController, id| battle.unit(id).get(Attribute::MaxEp);
+        block_radius_square() -> f32 = |_:&BattleController,_|f32::from_bits(0x3eff_febd);
         /// blockCnt 27B43A4.
         block_cnt() -> i32 = |battle: &BattleController, id| battle.unit(id).int(Attribute::BlockCnt);
         /// initHp 27B54B8.
@@ -83,6 +86,8 @@ steps! {
         /// The range from where alone it can be hit, if it has one (Unit.RangeIdHitRangeProvider 2BD3A90).
         hit_range_id() -> Option<Arc<str>> = |_: &BattleController, _| None;
         reborn_state() -> i32 = |_: &BattleController, _| -1;
+        /// Character.withdrawable (2B5C2A8) is independent of the menu-only flag 27.
+        withdrawable() -> bool = |b:&BattleController,id|!b.is_enemy(id) && !b.character(id).predefined;
         /// initState 27B1A4C.
         first_state() -> i32 = |_: &BattleController, _| 0;
         /// CheckSwitchOut of the state `last`, for a request that is not forced.
@@ -105,6 +110,11 @@ steps! {
         init_unit(dummy: bool) = |_: &mut BattleController, _, _| ();
         /// OnBorn 2BCF9F0.
         bear_unit() = BattleController::common_born;
+        switch_category(category:i32) = BattleController::change_token_category;
+        direction_changed() = |_:&mut BattleController,_|();
+        /// Character.Withdraw and LocateOnTile (slots 233, 234), not OnLocate.
+        withdraw(dead:bool,force:bool,manual:bool) -> bool = BattleController::ordinary_withdraw;
+        locate_on_tile(manual:bool,free:bool) -> bool = BattleController::common_locate_on_tile;
         /// OnLocate 27BFF04: from now on others find it.
         locate_unit() = BattleController::common_locate;
         /// OnTick 27C3530.

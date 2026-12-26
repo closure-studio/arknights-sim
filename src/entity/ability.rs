@@ -266,6 +266,7 @@ pub(crate) struct Cast {
     pub input: Option<ObjectPtr>,
     pub point: Vec2,
     pub targets: Vec<ObjectPtr>,
+    pub tiles: Vec<crate::stage::GridPosition>,
     pub spells: i32,
     pub predelay: bool,
     pub attack_finished: bool,

@@ -4,6 +4,7 @@
 pub(crate) mod ability;
 pub(crate) mod behaviour;
 pub(crate) mod buff;
+pub(crate) mod card;
 pub(crate) mod checker;
 pub(crate) mod node;
 pub(crate) mod projectile;
@@ -11,6 +12,7 @@ mod registry;
 pub(crate) mod skill;
 pub(crate) mod talent;
 pub(crate) mod target;
+pub(crate) mod tile;
 pub(crate) mod unit;
 
 pub(crate) use node::query::COMPARE;

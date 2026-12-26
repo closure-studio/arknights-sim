@@ -4,7 +4,7 @@ use crate::common::{DB, ID, LEVEL, Root, SABER, SKILLS, SLIME, replay};
 use crate::modes::{add, object};
 use crate::skills::{component, nested};
 use crate::slots::{arena, input};
-use crate::stun::find;
+use crate::stun::{ENEMY, OPERATOR, find};
 use crate::unit_modes::{edited, exported, field, mode0, read, record};
 use arknights_sim::engine::{BattleController, Buff, Flag, Fp};
 use arknights_sim::stage::{GameData, Input, Operation, PrefabData, Run};
@@ -499,7 +499,7 @@ fn of_a_group_the_highest_priority_acts_and_of_equal_ones_the_first() {
         let mut b = cement((&data, &prefabs), 1, 30..400).unwrap();
         replay::advance_to(&mut b, 400);
         let expected = if comes { vec![271] } else { vec![] };
-        assert_eq!(paid(&b, 1), expected, "{rows:?}");
+        assert_eq!(paid(&b, OPERATOR), expected, "{rows:?}");
     }
 }
 
@@ -522,10 +522,10 @@ fn stopped_sp_go_on_from_where_they_were() {
         modifiers: vec![],
         flags: vec![Flag::SpRecoverStopped],
     };
-    let own = find(&b, 1);
+    let own = find(&b, OPERATOR);
     b.add_buff(own, None, stop).unwrap();
     replay::advance_to(&mut b, 400);
-    assert_eq!(paid(&b, 1), [271 + 60]);
+    assert_eq!(paid(&b, OPERATOR), [271 + 60]);
 }
 
 /// Null in the table is an empty board, so the buff keeps the value of the prefab.
@@ -542,7 +542,9 @@ fn a_trait_without_data_has_an_empty_board() {
         replay::advance_to(&mut b, 200);
         let hit = story(&b, |event| match *event {
             Event::Damage {
-                source: 1, amount, ..
+                source: OPERATOR,
+                amount,
+                ..
             } => Some(Fp::from_raw(amount)),
             _ => None,
         });
@@ -552,11 +554,20 @@ fn a_trait_without_data_has_an_empty_board() {
 }
 
 fn strike(b: &BattleController, from: u32, to: u32) -> Vec<(u32, String)> {
+    let caster = b
+        .trace()
+        .unwrap()
+        .iter()
+        .find_map(|r| match r.event {
+            Event::Deploy { card: 1, uid, .. } => Some(uid),
+            _ => None,
+        })
+        .unwrap();
     let own = story(b, |event| match *event {
-        Event::CharState { uid: 1, from, to } => Some(format!("{from}>{to}")),
-        Event::Skill { uid: 1, sp } => Some(format!("skill {}", sp / SECOND)),
-        Event::CastEnd { uid: 1, reason, .. } => Some(format!("end {reason}")),
-        Event::Effect { uid: 1, target } => Some(format!("hit {target}")),
+        Event::CharState { uid, from, to } if uid == caster => Some(format!("{from}>{to}")),
+        Event::Skill { uid, sp } if uid == caster => Some(format!("skill {}", sp / SECOND)),
+        Event::CastEnd { uid, reason, .. } if uid == caster => Some(format!("end {reason}")),
+        Event::Effect { uid, target } if uid == caster => Some(format!("hit {target}")),
         _ => None,
     });
     let own = own.into_iter().filter(|row| (from..=to).contains(&row.0));
@@ -583,7 +594,7 @@ fn an_aimed_strike_without_a_target_costs_nothing_and_ends_the_attack() {
         modifiers: vec![],
         flags: vec![Flag::Invincible],
     };
-    let slime = find(&b, 2);
+    let slime = find(&b, ENEMY);
     b.add_buff(slime, None, hidden).unwrap();
     replay::advance_to(&mut b, 240);
     let expected = told(&[
@@ -597,7 +608,7 @@ fn an_aimed_strike_without_a_target_costs_nothing_and_ends_the_attack() {
         (185, "4>1"),
     ]);
     assert_eq!(strike(&b, 0, 197), expected);
-    assert_eq!(paid(&b, 1), [220]);
+    assert_eq!(paid(&b, OPERATOR), [220]);
 }
 
 /// Without `_useTriggerInManualMode` the cast does not search (2A62A7C), and nothing else does before it.
@@ -617,7 +628,7 @@ fn an_aimed_strike_that_does_not_search_finds_no_one() {
         let prefabs = PrefabData::open(&root.0).unwrap();
         let mut b = cement((&data, &prefabs), 1, [600]).unwrap();
         replay::advance_to(&mut b, 660);
-        assert_eq!(paid(&b, 1), expected);
+        assert_eq!(paid(&b, OPERATOR), expected);
     }
 }
 
@@ -631,13 +642,15 @@ fn an_aimed_strike_reaches_every_enemy_at_its_event() {
         let mut b = cement((&data, &prefabs), level, [600]).unwrap();
         replay::advance_to(&mut b, 660);
         let rows = strike(&b, 598, 649);
-        let hits = [(618, "hit 2"), (618, "hit 3"), (618, "hit 4")];
+        let hits = [(618, "hit 4"), (618, "hit 5"), (618, "hit 6")];
         let around = [&[(600, "end 1"), (600, "2>4"), (600, "skill 1")], &hits[..]].concat();
         let around = [&around[..], &[(648, "4>1"), (648, "end 0"), (649, "1>2")]].concat();
         assert_eq!(rows, told(&around));
         let damage = story(&b, |event| match *event {
             Event::Damage {
-                source: 1, amount, ..
+                source: OPERATOR,
+                amount,
+                ..
             } => Some(Fp::from_raw(amount)),
             _ => None,
         });
@@ -669,7 +682,8 @@ fn an_aimed_strike_that_loses_its_target_gives_the_sp_back() {
         (228, "end 3"),
     ];
     assert_eq!(strike(&b, 210, 228), told(&lost));
-    assert_eq!(paid(&b, 1), [210, 300]);
+    // Both members take a uid in each of the two preview passes (279B320/B92C).
+    assert_eq!(paid(&b, 5), [210, 300]);
 }
 
 #[test]

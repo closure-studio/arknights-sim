@@ -38,6 +38,9 @@ pub(crate) struct Tile {
     pub(crate) buildable: i32,
     /// advancedBuildableMask: every bit is a condition that the operator must meet.
     pub(crate) conditions: i32,
+    pub(crate) players: i32,
+    pub(crate) overlap: bool,
+    pub(crate) manual_overlap: bool,
     /// TileTypesMask (2C07DB4).
     pub(crate) kinds: i32,
 }
@@ -103,12 +106,6 @@ impl TileMap {
 
     pub(crate) fn passable(&self, p: GridPosition, mode: i32) -> bool {
         self.contains(p) && self.tiles[self.index(p)].passable & (1 << mode) != 0
-    }
-
-    /// Whether the tile asks an operator for nothing but bit 1, the only one that a loadable
-    /// operator has (2BEF1B0-2BEF1D8).
-    pub(crate) fn admits_operator(&self, p: GridPosition) -> bool {
-        self.tiles[self.index(p)].conditions & !1 == 0
     }
 
     /// The tiles with a BoxCollider2D, of 1 by 1 around their centre (Tile._InitCollider 29993A4).

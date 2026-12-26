@@ -65,12 +65,6 @@ fn pairs(entry: &Slot<'_, '_>) -> [[Option<String>; 2]; 2] {
     .map(|[source, target]| [text(source).filter(|_| named), text(target)])
 }
 
-pub(super) fn valid_start(file: &Path, v: &Value) -> bool {
-    let starts = clips(file, v).filter(|&(name, _)| name == "Start");
-    let mut starts = starts.map(|(_, time)| time);
-    matches!((starts.next(), starts.next()), (Some(Some(_)), None))
-}
-
 impl ClipData {
     /// Whether only the front of an operator has it.
     pub(super) fn front(&self) -> bool {
@@ -100,13 +94,6 @@ impl Animations {
         let row = self.rows.get(key).filter(|row| row.unique)?;
         let (name, plain) = row.plays.as_ref()?;
         Some((&self.clips[name], *plain))
-    }
-    /// Whether the state BORN plays Start, once and at speed 1. An operator without a clip would be located as
-    /// it is born (2B5E1E8).
-    pub(super) fn starts(&self) -> bool {
-        let row = self.rows.get("Born").filter(|row| row.unique);
-        let plays = row.and_then(|row| row.plays.as_ref());
-        plays.is_some_and(|(name, plain)| name == "Start" && *plain)
     }
     /// Whether one readable row answers to `key` and its clip exists without baked events.
     pub(super) fn eventless(&self, key: &str) -> bool {

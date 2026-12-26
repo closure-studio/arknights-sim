@@ -6,7 +6,7 @@ use super::flag_tests::{gives, masked};
 use super::lifecycle::Reason;
 use super::modifier::HpSwitches;
 use super::modifier_tests::{Log, brought, does, doing};
-use super::node_tests::{Act, act, learn, refused, run, run_as, with};
+use super::node_tests::{Act, act, learn, run, run_as, with};
 use super::push_tests::hound;
 use super::side_tests::{advance_until, start};
 use super::talent_tests::neighbours;
@@ -22,7 +22,7 @@ use crate::entity::Attribute::{MaxHp, RespawnTime};
 use crate::entity::Recovery;
 use crate::entity::{BattleSide, Character, DamageType, Element, Masks, Trigger};
 use crate::parts::unit::enemy::EnemyClass;
-use crate::stage::squad::Request;
+use crate::stage::squad::OpLog;
 use crate::trace::Event;
 use serde_json::json;
 use std::sync::Arc;
@@ -323,9 +323,9 @@ fn the_talents_of_an_operator_find_the_hp_of_its_last_object() {
         talent(false, tells),
     ];
     let max = operator.panel.get(MaxHp).as_int();
-    let again = Request {
+    let again = OpLog {
         stamp: 4.,
-        ..run.operations[0]
+        ..run.operations[0].clone()
     };
     run.operations.push(again);
     let mut b = start(run);
@@ -572,14 +572,15 @@ fn each_switch_of_a_kill_has_its_own_end() {
     let goes = target(Reason::ReachExit, "", true);
     assert_eq!(ended(&["_markReachExit", "_switchState"]), goes);
 
-    let waits = |field: &str| refused(instant_kill().but(field, json!(true)));
-    let because = |field: &str, why: &str| (field.to_owned(), why.to_owned());
     assert_eq!(
         ended(&["_skipReborn"]),
         target(Reason::HpZero, "target", false)
     );
-    let rally = because("_withdrawIfRallyPoint", "require false before T11");
-    assert_eq!(waits("_withdrawIfRallyPoint"), rally);
+    // 322B0C8: the switch diverts only a RallyPoint, never this enemy.
+    assert_eq!(
+        ended(&["_withdrawIfRallyPoint"]),
+        target(Reason::HpZero, "target", false)
+    );
 }
 
 /// 27C06F8 and 27C0818: both events of the pool say whether the unit disappears.

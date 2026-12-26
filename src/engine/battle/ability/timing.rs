@@ -428,8 +428,22 @@ impl BattleController {
             .or(clip.faces[0].as_ref())?;
         Some((face.duration / clip.speed, clip.speed))
     }
+    pub(crate) fn play_state_clip(
+        &mut self,
+        id: InstanceId,
+        key: &str,
+        normalize: bool,
+    ) -> Option<f32> {
+        let (seconds, rate) = self.clip_time(id, key)?;
+        let speed = if normalize { seconds } else { 1. };
+        self.play_clip(id, None, key, speed * rate);
+        Some(seconds / speed)
+    }
     pub(crate) fn play_ability_clip(&mut self, a: &AbilityRef, key: &str, speed: f32) {
         let id = self.ability_owner(a);
+        self.play_clip(id, Some(a.clone()), key, speed);
+    }
+    fn play_clip(&mut self, id: InstanceId, by: Option<AbilityRef>, key: &str, speed: f32) {
         let Some(clip) = self.animation(id, key).cloned() else {
             return;
         };
@@ -441,7 +455,7 @@ impl BattleController {
             return;
         };
         self.unit_mut(id).playback = Some(Playback {
-            by: Some(a.clone()),
+            by,
             clip,
             face,
             speed,

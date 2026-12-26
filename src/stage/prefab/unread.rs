@@ -138,26 +138,6 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
         ],
     ),
     (
-        "needSpecifyDirection",
-        Native,
-        &[
-            "abilityName",               // `limitByHostAbilityRange` (2BF0A5C-A94)
-            "allowWalkEnemyInHostRange", // `canNotBuildInHostAttackRange` (2BEF3C4-E0)
-            "manuallyBuildableType",     // `checkManuallyBuildableType` (2BEF178-90)
-        ],
-    ),
-    // Of the `overlapOptions` (2BF0734).
-    (
-        "_verifySourceId",
-        Native,
-        &[
-            "_excludeSourceIds",
-            "_isAllConditionOR",
-            "_verifySourceIds",
-            "_verifySourceProfessions",
-        ],
-    ),
-    (
         "_canNotExit",
         Battle,
         &[

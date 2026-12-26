@@ -158,7 +158,7 @@ impl BattleController {
     }
     pub(crate) fn attach_trait(&mut self, id: InstanceId) {
         let run = Arc::clone(&self.running_game().run);
-        for key in &run.squad[self.character(id).card].own_trait {
+        for key in &run.squad[self.character(id).data].own_trait {
             let a = self.unit(id).parts[key.0].clone();
             self.attach_ability(&a, id, false);
         }
@@ -229,8 +229,7 @@ impl BattleController {
         }
         // 273FB20-FCE8: only a Character has a card.
         let operator = source.filter(|&id| !self.is_enemy(id));
-        let place = operator.map(|id| self.character(id).card);
-        let card = place.map(|place| self.running_game().run.squad[place].member.card);
+        let card = operator.map(|id| self.character(id).card_uid);
         let group = self.unit_mut(target).buffs.group_key(data, card);
         let next = self.reset_buff((target, source), group, data, board, ability);
         if data.is_resistable() && self.unit(target).has(Flag::AntiStatusResistable) {

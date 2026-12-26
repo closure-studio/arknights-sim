@@ -941,7 +941,7 @@ fn a_node_that_no_run_executes_is_refused_by_its_field() {
             "ON_CALCULATE_DAMAGE",
             0,
             "_checkBlockedBySourceToken",
-            json!(true),
+            json!("bad"),
         ),
     ] {
         let (_export, prefabs) = with_passive(RANG, "rang_t_1", template);

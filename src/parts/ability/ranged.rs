@@ -206,7 +206,10 @@ fn next_anim_end(b: &mut BattleController, a: &AbilityRef, limit: Fp) -> Routine
 }
 
 impl<K: RangedKind> Ranged<K> {
-    fn shoot(&self, b: &mut BattleController, a: &AbilityRef, target: Aim) {
+    pub(super) fn forget_shots(&self, b: &mut BattleController, a: &AbilityRef) {
+        flying(b, a).shots.clear();
+    }
+    pub(super) fn shoot(&self, b: &mut BattleController, a: &AbilityRef, target: Aim) {
         let id = self.kind.create(b, a, &self.own, target);
         let shot = ObjectPtr::new(b, id);
         flying(b, a).shots.push(shot);

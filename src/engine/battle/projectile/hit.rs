@@ -14,6 +14,9 @@ use std::sync::Arc;
 impl BattleController {
     /// DealHitTarget 29E23A8. With `force` the most hits do not count.
     pub(crate) fn hit_with(&mut self, id: InstanceId, target: InstanceId, force: bool) -> bool {
+        if self.shot(id).only_graphic {
+            return false;
+        }
         let (uid, target_uid) = (self.instance_uid(id), self.instance_uid(target));
         let result = self.try_hit(id, target, force);
         self.record(Event::Impact {
@@ -244,6 +247,9 @@ impl BattleController {
 
     /// _AttachExtraBuffWhenStop 29EF6E4 and its two like, once their switches allow it.
     pub(super) fn close_with(&mut self, id: InstanceId, target: Option<InstanceId>) {
+        if self.shot(id).only_graphic {
+            return;
+        }
         let Some(target) = target else {
             return;
         };
@@ -301,6 +307,9 @@ impl BattleController {
         event: ProjectileEvent,
         change: impl FnOnce(&mut Layer),
     ) {
+        if self.shot(id).only_graphic {
+            return;
+        }
         let list = |battle: &Self| battle.shot(id).payload.actions[event as usize].clone();
         if list(self).is_empty() {
             return;

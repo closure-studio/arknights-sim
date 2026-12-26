@@ -40,6 +40,8 @@ mod buff_time_tests;
 #[cfg(test)]
 mod cast_tests;
 mod class;
+mod deploy;
+mod device;
 mod element;
 #[cfg(test)]
 mod element_tests;
@@ -69,6 +71,10 @@ mod options_tests;
 #[cfg(test)]
 mod parallel_tests;
 mod player;
+pub(crate) use deck::CardRef;
+pub(crate) use deploy::{Spawn, SpawnResult};
+mod deck;
+mod operation;
 pub(crate) mod projectile;
 #[cfg(test)]
 mod projectile_rule_tests;
@@ -99,6 +105,8 @@ mod state;
 mod state_tests;
 #[cfg(test)]
 mod t10_tests;
+#[cfg(test)]
+mod t11_tests;
 mod talent;
 #[cfg(test)]
 pub(super) mod talent_tests;
@@ -160,7 +168,12 @@ pub struct SchedulerCounts {
 #[derive(Clone)]
 pub struct Game {
     pub(crate) run: Arc<Run>,
-    player: player::Player,
+    players: player::Players,
+    operations: operation::Operations,
+    loading: bool,
+    slots: std::collections::BTreeMap<(i32, i32), Vec<super::ObjectPtr>>,
+    sp_groups: Vec<Vec<super::ObjectPtr>>,
+    character_pool: std::collections::BTreeMap<String, Vec<(InstanceId, Kept)>>,
     /// BattleCostManager.m_costLockReason, one for all players.
     cost_lock: i32,
     /// ReplayController.Options.retryFailedLogs.
@@ -210,6 +223,8 @@ pub struct BattleController {
     pub(super) inactive_players: HashSet<PlayerSide>,
     /// The UID of the last buff, as Buff.OnAllocate 27440F4 counts them.
     buff_counter: u32,
+    // extract::buff_records numbers from the last add54 before StartGame, not the allocator.
+    trace_buff_base: u32,
     /// The last behaviourUniqueId.
     part_counter: u32,
     /// The buffs that have had their finish, each with the frame of it, until they are recycled.
@@ -241,7 +256,7 @@ impl BattleController {
     }
 
     /// Creates the battle as `mode` has it.
-    pub fn with_game_mode(
+    pub(crate) fn with_game_mode(
         mode: Arc<dyn GameMode>,
         mut random_seed: i32,
         global_counter: u32,
@@ -269,6 +284,7 @@ impl BattleController {
             fixed_events: FixedEvents::default(),
             inactive_players: HashSet::new(),
             buff_counter: 0,
+            trace_buff_base: 0,
             part_counter: 0,
             finished_buffs: Vec::new(),
             context: Call::default(),
@@ -294,7 +310,14 @@ impl BattleController {
         self.records.as_deref()
     }
 
-    pub(crate) fn record(&mut self, event: Event) {
+    pub(crate) fn record(&mut self, mut event: Event) {
+        if self.loading() {
+            if let Event::BuffOn { buff, .. } = &event {
+                self.trace_buff_base = *buff;
+            }
+        } else if let Event::BuffOn { buff, .. } | Event::BuffOff { buff, .. } = &mut event {
+            *buff = buff.wrapping_sub(self.trace_buff_base);
+        }
         if let Some(records) = &mut self.records {
             records.push(Record {
                 frame: self.fixed_frame_cnt,
@@ -304,14 +327,34 @@ impl BattleController {
         }
     }
 
-    /// Starts `run` with the operations and options of an automatic replay, which tries an operation
-    /// that failed again in each later frame (Options.DEFAULT, 0x26D2C88).
+    /// Starts a recorded run, or accepts live player operations when there are no logs.
     pub fn start_game(&mut self, run: Arc<Run>) {
-        self.start_replay(run, true);
+        let replay = !run.operations.is_empty();
+        self.assemble(run, replay, true);
+        self.begin_play();
     }
 
-    /// Starts `run`. Without `retry_failed_logs` an operation that fails is gone.
+    /// Starts an automatic replay. Without `retry_failed_logs` a failed operation is discarded.
     pub fn start_replay(&mut self, run: Arc<Run>, retry_failed_logs: bool) {
+        self.assemble(run, true, retry_failed_logs);
+        self.begin_play();
+    }
+
+    pub(crate) fn start_recording_at(&mut self, run: Arc<Run>, counter: u32) -> Result<(), u32> {
+        self.assemble(run, true, true);
+        if self.global_counter() > counter {
+            return Err(self.global_counter());
+        }
+        self.anchor_counter(counter);
+        self.begin_play();
+        Ok(())
+    }
+
+    pub(super) fn loading(&self) -> bool {
+        self.game.as_ref().is_some_and(|g| g.loading)
+    }
+
+    fn assemble(&mut self, run: Arc<Run>, replay: bool, retry_failed_logs: bool) {
         assert!(self.game.is_none(), "start_game called twice");
         assert_eq!(self.fixed_frame_cnt, 0, "start_game called after a tick");
         let scheduler_host = self.create_coroutine_host(true);
@@ -324,7 +367,12 @@ impl BattleController {
             on_tiles: OnTiles::default(),
             // Loading has recycled one of each without Entity.Init (_CreateEnemyItem 2A2DCA0).
             pooled: vec![vec![Kept::default()]; stage.enemies.len()],
-            player: player::Player::new(&run),
+            players: player::Players::new(&run),
+            operations: operation::Operations::new(replay),
+            loading: true,
+            slots: Default::default(),
+            sp_groups: Vec::new(),
+            character_pool: Default::default(),
             cost_lock: 0,
             retry_failed_logs,
             run,
@@ -333,8 +381,14 @@ impl BattleController {
             scheduler_host,
             pool_host: self.create_coroutine_host(true),
         });
-        self.preload_cards();
-        self.prepare_cards();
+        self.build_decks();
+        self.empty_slots();
+        self.running_game().loading = false;
+    }
+
+    fn begin_play(&mut self) {
+        self.predefined(None, true);
+        let scheduler_host = self.running_game().scheduler_host;
         self.init_scheduler();
         self.start_battle_coroutine(Some(scheduler_host), scheduler::do_schedule());
     }

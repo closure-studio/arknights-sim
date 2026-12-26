@@ -7,6 +7,9 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
 pub(crate) trait TalentClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
+    fn deck_modifier(&self) -> Option<&dyn super::card::DeckModifier> {
+        None
+    }
     fn use_incoming(&self) -> bool {
         false
     }

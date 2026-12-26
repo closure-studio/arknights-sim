@@ -1,6 +1,4 @@
-use arknights_sim::engine::{
-    BattleController, Fp, GameMode, LegacyRandom, Phase, TickEvent, Tween, UserTime,
-};
+use arknights_sim::engine::{BattleController, Fp, Phase, TickEvent, Tween};
 use std::sync::{Arc, Mutex};
 
 const STEP_RAW: i64 = 143_165_440;
@@ -251,38 +249,4 @@ fn a_change_of_the_step_comes_with_the_next_frame_but_counts_for_a_new_wait() {
         controller.on_tick(|_, _| {});
     }
     assert_eq!(*resumed.lock().unwrap(), 8);
-}
-
-/// Starts with another seed, takes the stream of the battle away and ignores two frames.
-struct Mode;
-impl GameMode for Mode {
-    fn init(&self, random_seed: &mut i32) {
-        assert_eq!(*random_seed, 5);
-        *random_seed = 1;
-    }
-    fn on_important_random_reset(&self, seed: i32, random: &mut LegacyRandom) {
-        assert_eq!(seed, 1);
-        *random = LegacyRandom::new(0);
-    }
-    fn ignore_fixed_play_time_statistics(&self, battle: &BattleController) -> bool {
-        matches!(battle.fixed_frame_cnt(), 2 | 3)
-    }
-}
-
-#[test]
-fn a_game_mode_decides_the_streams_and_which_time_counts_for_the_player() {
-    let mut controller = BattleController::with_game_mode(Arc::new(Mode), 5, 0);
-    assert_eq!(controller.random_imp().next(), FIRST);
-    assert_eq!(
-        controller.random_trivial().next(),
-        LegacyRandom::new(1).next()
-    );
-    let mut times = Vec::new();
-    for _ in 0..4 {
-        controller.on_tick(|_, _| {});
-        times.push(controller.user_fixed_play_time());
-    }
-    let steps = |count| UserTime(controller.delta_play_time_fp() * Fp::from(count));
-    assert_eq!(times, [1, 1, 1, 2].map(steps));
-    assert_eq!(controller.fixed_play_time().raw_value(), 4 * STEP_RAW);
 }
