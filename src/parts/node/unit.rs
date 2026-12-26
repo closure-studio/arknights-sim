@@ -88,9 +88,8 @@ pub(in crate::parts) fn switch_mode(
         site.stays(node, "_restartFSM");
     }
     let own = index.int()?;
-    if !default {
-        let written = site.board.int(MODE).filter(|_| from_board);
-        if let Ok(mode) = usize::try_from(written.unwrap_or(own)) {
+    if !default && !from_board {
+        if let Ok(mode) = usize::try_from(own) {
             site.t.modes.push((index.path, mode));
         }
     }
@@ -130,7 +129,12 @@ impl ActionNode for SwitchMode {
             usize::try_from(index).ok()
         };
         // Unit.SwitchMode does nothing for an index without a mode (2BC7A1C-30).
-        if let Some(mode) = mode.filter(|&mode| battle.unit(target).other_mode(mode).is_some()) {
+        if let Some((mode, next)) =
+            mode.and_then(|i| battle.unit(target).other_mode(i).map(|spec| (i, spec)))
+        {
+            if next.refusal.is_some() {
+                return false;
+            }
             battle.switch_ability_mode(
                 target,
                 mode,
@@ -145,7 +149,7 @@ impl ActionNode for SwitchMode {
 
 impl Site<'_, '_> {
     fn stays(&self, node: &Object<'_>, field: &str) {
-        if self.t.own.enters_state {
+        if self.t.enters_state {
             let rule = Abilities("require a skill that does not enter SKILL");
             node.reject(field, rule);
         }
@@ -188,22 +192,8 @@ pub(in crate::parts) fn trigger_ability(
         node.bool("_notInterruptAbilityIfCasting"),
     );
     let asks = node.bool("_checkCanUseAblityFlag");
-    let directly = node.get("_castDirectly");
-    let own = node.get("_abilityName")?;
-    let name = own.nullable_string()?;
-    let asked = site.board.text(ABILITY).or(name);
-    let mut abilities = site.t.own.abilities.as_ref().map_err(|&e| e)?.iter();
-    let named = abilities.find(|own| own.name.is_some() && own.name.as_deref() == asked);
-    let rule = Abilities("require the search name of one ability, which a node can cast");
-    // An empty one casts nothing (33027C4).
-    if named.is_none() && asked.is_some_and(|name| !name.is_empty()) {
-        own.reject(rule);
-    }
-    let directly = directly?;
-    let direct = directly.bool()?;
-    let aims = named.is_some_and(|named| !named.buffs) && !direct;
-    let rule = "require true, but for an ActiveBuffAbility";
-    directly.check(!aims, Abilities(rule));
+    let direct = node.bool("_castDirectly")?;
+    let name = node.get("_abilityName")?.nullable_string()?;
     Ok(Box::new(TriggerAbility {
         name: name.map(str::to_owned),
         directly: direct,
@@ -235,7 +225,9 @@ impl ActionNode for TriggerAbility {
         }
         let written = battle.board(board).text(ABILITY);
         let name = written.or(self.name.as_deref());
-        let named = name.and_then(|name| battle.named_ability(owner, name));
+        let named = name
+            .filter(|name| !name.is_empty())
+            .and_then(|name| battle.named_ability(owner, name));
         let Some(ability) = named else {
             return false;
         };

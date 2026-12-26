@@ -1,6 +1,7 @@
 //! TileSelector: which tiles a trigger asks for, and the kinds of filter that shorten them.
 use crate::engine::{
-    BattleController, Blackboard, Given, Selector, SelectorClass, SelectorRef, TileFilter,
+    BattleController, BattleEvent, Blackboard, Fp, Given, Listener, Selector, SelectorClass,
+    SelectorRef, TileFilter, UnitEvent,
 };
 use crate::parts::tile_filters;
 use crate::read::Rule::{Levels, Scope};
@@ -19,6 +20,7 @@ pub(in crate::parts) fn all(_: &mut BattleController, _: &SelectorRef, _: &mut V
 /// TileSelector.Options, as far as a tile here has what they ask for.
 #[derive(Debug)]
 struct Options {
+    cost: Option<(i32, i32)>,
     /// `buildableType` and `allowNoneBuildableType`, and the same of the passable mask.
     buildable: (i32, bool),
     passable: (i32, bool),
@@ -43,10 +45,16 @@ impl Options {
         let (asks_height, height) = (f.truth("checkHeightType"), f.whole("heightType"));
         let (asks_kinds, kinds) = (f.truth("checkTileTypes"), f.whole("tileTypesMask"));
         let except_kinds = f.truth("exceptTileTypes");
-        // A tile has no other place, no price, no board, no checker and does not hide before those tasks.
+        let cost = if f.truth("checkTileMoveCost")? {
+            Some((
+                compare_type(f, "moveCostCompareType")?,
+                f.whole("moveCostThreshold")?,
+            ))
+        } else {
+            None
+        };
         for name in [
             "checkTileMode",
-            "checkTileMoveCost",
             "checkExtraBuildableCheckers",
             "checkTileHidden",
         ] {
@@ -63,6 +71,7 @@ impl Options {
         let (conditions, except) = (conditions?, except?);
         let (height, kinds) = (height?, (kinds?, except_kinds?));
         Ok(Self {
+            cost,
             buildable: (buildable.0?, buildable.1?),
             passable: (passable.0?, passable.1?),
             either: either?,
@@ -86,7 +95,15 @@ impl Options {
         };
         let condition = |(mask, except): (i32, bool)| shares(tile.conditions, mask) != except;
         let kind = |(mask, except): (i32, bool)| (mask & tile.kinds > 0) != except;
+        let cost = if tile.key.as_ref() == "tile_hole" {
+            1_000_000
+        } else {
+            1
+        };
         place
+            && self
+                .cost
+                .is_none_or(|(op, value)| compare(Fp::from(cost), op, Fp::from(value)))
             && self.conditions.is_none_or(condition)
             && self
                 .height
@@ -98,6 +115,7 @@ impl Options {
 /// TileSelector.
 #[derive(Debug)]
 struct Tiles {
+    cover: Option<(i32, f32)>,
     options: Options,
     /// `_maxNum`, if `_limitTargetNum`, or 256.
     most: i32,
@@ -110,7 +128,31 @@ struct Tiles {
     ignores_hit_range: bool,
 }
 
+fn compare_type(f: &mut dyn Fields, name: &'static str) -> Result<i32> {
+    f.member(
+        name,
+        &[("LT", 0), ("LE", 1), ("GT", 2), ("GE", 3), ("EQUALS", 4)],
+        Scope("require a comparison"),
+    )
+}
+fn compare(x: Fp, op: i32, y: Fp) -> bool {
+    match op {
+        0 => x.below(y),
+        1 => !x.above(y),
+        2 => x.above(y),
+        3 => !x.below(y),
+        _ => x.near(y),
+    }
+}
+pub(in crate::parts) fn coverage(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let distance = f.real("_distToOwner")?;
+    let op = compare_type(f, "_distToOwnerCompareType")?;
+    read_tiles(f, Some((op, distance)))
+}
 pub(in crate::parts) fn tiles(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    read_tiles(f, None)
+}
+fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Arc<dyn SelectorClass>> {
     let mut options = None;
     f.below("_options", &mut |f| {
         options = Some(Options::read(f)?);
@@ -141,6 +183,7 @@ pub(in crate::parts) fn tiles(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClas
     }
     let most = most?;
     Ok(Arc::new(Tiles {
+        cover,
         options: options.expect("it has been read"),
         most: if limited? { most } else { MOST },
         filter: filter?,
@@ -158,8 +201,42 @@ impl SelectorClass for Tiles {
         Given {
             most: most.max(0) as usize,
             options: None,
-            ratios: (None, None),
+            ratios: (
+                self.cover
+                    .map(|(_, d)| Fp::from_float(board.number("dist").unwrap_or(d))),
+                None,
+            ),
         }
+    }
+    fn bound(&self, b: &mut BattleController, s: &SelectorRef) {
+        if self.cover.is_none() || b.selector(s).listening {
+            return;
+        }
+        let Some(id) = b.selector(s).owner.lock(b) else {
+            return;
+        };
+        b.selector_mut(s).listening = true;
+        let me = s.clone();
+        let dirty: Listener = Arc::new(move |b, _| b.selector_mut(&me).coverage = None);
+        let events = [
+            BattleEvent::UnitBorn,
+            BattleEvent::UnitFinish,
+            BattleEvent::RangeChanged,
+        ];
+        for event in events {
+            b.events.listen(event, false, &dirty);
+        }
+        let me = s.clone();
+        let finish: Listener = Arc::new(move |b, _| {
+            for event in events {
+                b.events.forget(event, &dirty);
+            }
+            b.selector_mut(&me).listening = false;
+            b.selector_mut(&me).coverage = None;
+        });
+        b.unit_mut(id)
+            .events
+            .listen(UnitEvent::Finish, true, &finish);
     }
     fn finds_tiles(&self) -> bool {
         true
@@ -186,7 +263,45 @@ impl SelectorClass for Tiles {
             let own = battle.root_tile(owner);
             found.retain(|&at| at != own);
         }
-        (self.filter.shorten)(battle, own, found);
+        if let Some((op, _)) = self.cover {
+            if let Some((id, dist)) = owner
+                .zip(battle.selector(own).given.ratios.0)
+                .filter(|(_, d)| d.above(Fp::from(0)))
+            {
+                let (x, y) = battle.ability_position(id);
+                found.retain(|tile| {
+                    let (u, v) = tile.center();
+                    compare(
+                        Fp::from_float(((x - u) * (x - u) + (y - v) * (y - v)).sqrt()),
+                        op,
+                        dist,
+                    )
+                });
+            }
+            if battle.selector(own).coverage.is_none() {
+                let mut covered = Vec::new();
+                for id in battle.aura_units() {
+                    if !battle.is_enemy(id)
+                        && battle.alive(id)
+                        && battle.profession(id) & (127 | 512) != 0
+                    {
+                        covered.extend_from_slice(&battle.attack_range_tiles(id, false));
+                    }
+                }
+                battle.selector_mut(own).coverage = Some(covered);
+            }
+            let covered = battle
+                .selector(own)
+                .coverage
+                .as_ref()
+                .expect("generated cover");
+            let count = |tile: &GridPosition| covered.iter().filter(|v| *v == tile).count();
+            if let Some(min) = found.iter().map(count).min() {
+                found.retain(|t| count(t) == min);
+            }
+        } else {
+            (self.filter.shorten)(battle, own, found);
+        }
         if found.len() > most {
             if self.shuffles {
                 let count = found.len();

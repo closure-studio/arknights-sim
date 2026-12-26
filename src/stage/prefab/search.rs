@@ -14,6 +14,7 @@ pub(in crate::stage) struct SelectorPrefab {
     path_id: i64,
     class: Arc<dyn SelectorClass>,
     range: Option<(i64, RangeData)>,
+    children: Vec<SelectorPrefab>,
 }
 
 /// A trigger of a prefab with its selector, or with the triggers of a group.
@@ -30,7 +31,15 @@ impl SelectorPrefab {
     pub fn set_up(&self, searches: &mut Searches) -> SelectorId {
         let range = self.range.clone().map(|range| searches.range(range));
         let class = self.class.clone();
-        searches.selector(self.path_id, SelectorData { class, range })
+        let children = self.children.iter().map(|v| v.set_up(searches)).collect();
+        searches.selector(
+            self.path_id,
+            SelectorData {
+                class,
+                range,
+                children,
+            },
+        )
     }
 }
 
@@ -128,6 +137,15 @@ pub(super) fn selector(
     _character: bool,
     tiles: bool,
 ) -> Checked<SelectorPrefab> {
+    read_selector(f, h, path_id, tiles, &mut Vec::new())
+}
+fn read_selector(
+    f: &Faults<'_>,
+    h: &Hierarchy<'_>,
+    path_id: Option<i64>,
+    tiles: bool,
+    stack: &mut Vec<i64>,
+) -> Checked<SelectorPrefab> {
     let component = path_id.and_then(|id| h.components.get(h.ids.get(&id)?));
     let component =
         component.ok_or_else(|| f.reject("class", Data("require a selector of this prefab")))?;
@@ -138,18 +156,44 @@ pub(super) fn selector(
     })?;
     awakes(f, h, component.owner);
     let d = &component.data;
-    let class = read(&mut Raw(f, d));
+    let class = read(&mut Raw(f, d))?;
+    let mut children = Vec::new();
+    if d.declares("_rangeSelectorsList") {
+        let missing = || {
+            f.reject(
+                "_rangeSelectorsList",
+                Data("require acyclic local selector references"),
+            )
+        };
+        if stack.contains(&component.id) {
+            return Err(missing());
+        }
+        stack.push(component.id);
+        let list = d.get("_rangeSelectorsList").map_err(|_| missing())?;
+        for slot in list.elements().map_err(|_| missing())? {
+            let Some(k) = slot.target(&h.ids).map_err(|_| missing())? else {
+                continue;
+            };
+            let child = h.components.get(&k).ok_or_else(missing)?;
+            children.push(read_selector(f, h, Some(child.id), false, stack)?);
+        }
+        stack.pop();
+        // The override supplies preview metadata only (2B0CF88).
+        d.get("_overrideSelector")
+            .and_then(|s| s.target(&h.ids))
+            .map_err(|_| missing())?;
+    }
     d.close(f);
-    let class = class?;
     let rule = Data("require a selector of units, or of tiles for a trigger of tiles");
     f.check(class.finds_tiles() == tiles, name, rule);
-    // Awake 2B18FF4. Only a RangeSelector serializes how many it takes.
-    let ranged = d.declares("_limitTargetNum");
+    let ranged = !d.declares("_rangeSelectorsList")
+        && (d.declares("_limitTargetNum") || name == "InputTargetOnlySelector");
     let range = ranged.then(|| range(f, h, component.owner)).transpose()?;
     Ok(SelectorPrefab {
         path_id: component.id,
         class,
         range,
+        children,
     })
 }
 
@@ -212,6 +256,30 @@ fn turns(h: &Hierarchy<'_>, node: usize) -> bool {
 
 /// What a range on the object `owner` takes from it and those below it (PhysicsRange.FetchColliders 2AB1124),
 /// as it lies for a unit that faces up.
+#[test]
+fn circle_collider_overlap_fixed_uses_the_offset() {
+    let log = Log::default();
+    let file = std::path::Path::new("prefab_data/schema.json");
+    let raw = log.json(file).unwrap();
+    let types = schema(Field::root(&log, file, &raw)).unwrap();
+    let file = std::path::Path::new("prefab_data/enemy/enemy_7028_xbscp.json");
+    let mut record = log.json(file).unwrap();
+    record[90][2][7] = serde_json::json!(["3f000000", "bf800000"]);
+    let seen = Seen::default();
+    let mut h = hierarchy(file, &record, &types, &seen).unwrap();
+    let owner = h.components[&90].owner;
+    let centre = |h: &Hierarchy<'_>| {
+        let colliders = Faults::read(|f| colliders(f, h, owner)).unwrap();
+        let Shape::Circle { center, .. } = colliders.shapes[0] else {
+            panic!("expected a circle");
+        };
+        center
+    };
+    assert_eq!(centre(&h), (0., 0.));
+    h.components.get_mut(&89).unwrap().name = "Torappu.Battle.CircleColliderOverlapFixed";
+    assert_eq!(centre(&h), (0.5, -1.));
+}
+
 fn colliders(f: &Faults<'_>, h: &Hierarchy<'_>, owner: usize) -> Checked<Colliders> {
     let near = |n: usize| {
         h.nodes[n].rotation.map(f32::from_bits)[..3]

@@ -172,6 +172,7 @@ impl ActionNode for CheckUnitCurrentMode {
 /// IfTarget 32E4734.
 #[derive(Debug)]
 struct IfTarget {
+    way: u8,
     target: ActionTargetType,
     /// Whether it takes a unit that walks, and one that flies (32E483C).
     motion: (bool, bool),
@@ -201,12 +202,12 @@ pub(in crate::parts) fn if_target(
         node.bool("_checkTargetFree"),
     );
     let motion_free = node.bool("_checkMotionTargetFree");
-    let wants = wants! {
-        // No unit here has an applyWay that a node can ask for.
-        "_checkApplyWay": "false",
+    let way = if node.bool("_checkApplyWay")? {
+        super::modifier::way(node, "_applyWay")?
+    } else {
+        node.ignore(Unused::Native, &["_applyWay"]);
+        0
     };
-    require(node, Abilities, wants);
-    node.ignore(Unused::Native, &["_applyWay"]);
     let units = [("ENEMY", true), ("CHARACTER", false)];
     let unit = one_of(
         node,
@@ -219,6 +220,7 @@ pub(in crate::parts) fn if_target(
         false => None,
     };
     Ok(Box::new(IfTarget {
+        way,
         target: target?,
         motion: motion?,
         free: free?,
@@ -247,6 +249,7 @@ impl ActionNode for IfTarget {
         let moves = if battle.on_ground(id) { walks } else { flies };
         let unit = battle.unit(id);
         moves
+            && self.way & !battle.all_apply_way(id) == 0
             && !(self.free && unit.is_target_free(Spared::NONE))
             && !(self.motion_free && unit.has(Flag::MotionTargetFree))
             && (!self.alive || battle.alive(id))

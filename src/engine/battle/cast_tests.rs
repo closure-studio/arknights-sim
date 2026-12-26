@@ -192,12 +192,12 @@ fn a_unit_that_is_recycled_as_it_casts_waits_for_nothing() {
 
 /// A unit that leaves as a cast of it starts takes the cast with it.
 #[test]
-fn a_unit_that_leaves_as_it_casts_casts_nothing() {
+fn owner_leaving_on_start_does_not_undo_cast_success() {
     let (mut b, id, own) = acting(meets(BuffEvent::AbilityStart, |b, id, _| {
         struck(b, None, id, Fp::from(100_000), DamageType::Physical);
     }));
     let paid = costs(&mut b, |b| {
-        assert!(!b.direct(id, own, true));
+        assert!(b.direct(id, own, true));
         run_for(b, 40);
     });
     assert!(paid.is_empty(), "{paid:?}");

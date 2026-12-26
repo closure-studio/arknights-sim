@@ -65,6 +65,7 @@ impl BattleController {
         }
     }
     pub(crate) fn owner_located(&mut self, id: InstanceId) {
+        self.unit_mut(id).attack_tiles = [None, None];
         for a in self.unit(id).attached.clone() {
             self.located(&a);
         }
@@ -98,6 +99,19 @@ impl BattleController {
             .iter()
             .find(|a| self.ability(a).meta.name.as_ref() == name)
             .cloned()
+    }
+    pub(crate) fn all_apply_way(&self, id: InstanceId) -> u8 {
+        if self.is_enemy(id) {
+            return self.enemy(id).way;
+        }
+        let u = self.unit(id);
+        let Some(mode) = u.modes.get(u.mode) else {
+            return 0;
+        };
+        mode.combat
+            .iter()
+            .chain(&mode.attack)
+            .fold(0, |ways, a| ways | self.apply_way(a))
     }
     pub(crate) fn raw_channel(&self, id: InstanceId, channel: Channel) -> Option<AbilityRef> {
         let u = self.unit(id);

@@ -1,0 +1,265 @@
+//! One pinned load per registered reader. Only replace collaborators outside this export.
+use super::super::{Seen, Type, hierarchy};
+use super::*;
+use crate::read::Log;
+use crate::stage::{GameData, PrefabData};
+use serde_json::json;
+use std::path::Path;
+
+// Neither of these two script types occurs in the offline schema. Use the same serialized
+// field layouts as their exported siblings, not a second reader or a pre-built Rust part.
+fn extra_scripts(p: &mut PrefabData) {
+    let fields = |class: &str| p.schema[class].tree[3].clone();
+    let mut damage = p.schema["Torappu.Battle.EmptyAbility"].tree.clone();
+    let mut scale = p.schema["Torappu.Battle.Abilities.BuffAfterAffecting"]
+        .tree
+        .clone();
+    let mut actions = fields("Torappu.Battle.Abilities.AnimatedActionToOwnerAbility")[40].clone();
+    actions[1] = json!("_actions");
+    let buffs = scale[3][4].clone();
+    damage[3].as_array_mut().unwrap().extend([
+        actions,
+        buffs,
+        json!(["UInt8", "_alwaysIncludeSelf", 0, []]),
+    ]);
+    let fields = scale[3].as_array_mut().unwrap();
+    fields.truncate(4);
+    fields.extend([
+        json!(["float", "_defaultValue", 0, []]),
+        json!(["UInt8", "_overwrite", 0, []]),
+    ]);
+    for (name, tree) in [
+        ("TriggerWhenTakenDamageAbility", damage),
+        ("UpdateAtkScaleByTraitData", scale),
+    ] {
+        let ty = format!("Torappu.Battle.Abilities.{name}");
+        assert!(p.schema.insert(ty, Type { mono: true, tree }).is_none());
+    }
+}
+
+#[test]
+fn shipped_component_readers() {
+    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    extra_scripts(&mut p);
+    let data = GameData::open(Path::new("data")).unwrap();
+    let raw =
+        serde_json::from_slice(&std::fs::read("data/battle/buff_template_data.json").unwrap())
+            .unwrap();
+    let mut names: BTreeSet<_> = ABILITIES
+        .iter()
+        .map(|x| x.0)
+        .chain(BEHAVIOURS.iter().map(|x| x.0))
+        .chain(CHECKERS.iter().map(|x| x.0))
+        .collect();
+    for (name, key, id) in [
+        ("Heal", "char_120_hibisc", -8250146253422869826),
+        (
+            "PassiveBuffAbility",
+            "char_120_hibisc",
+            -5678682346714250562,
+        ),
+        ("RangedAttack", "char_126_shotst", 2408647912278258540),
+        ("MeleeAttack", "char_143_ghost", -4191513391056215697),
+        ("AuraAbility", "char_201_moeshd", -6038215527418810552),
+        ("RangedHeal", "char_226_hmau", 4315002402244877747),
+        (
+            "PassiveAttachmentAbility",
+            "char_284_spot",
+            -6735377907623944374,
+        ),
+        ("AbilityEventCounter", "char_363_toddi", 356072060765503566),
+        ("EmptyAbility", "char_4016_kazema", 2737766979915450470),
+        (
+            "TriggerWhenTakenDamageAbility",
+            "char_4016_kazema",
+            2737766979915450470,
+        ),
+        (
+            "AbilitySequenceGroup",
+            "char_4016_kazema",
+            -5388212664126502810,
+        ),
+        ("ActiveBuffAbility", "char_4016_kazema", 459317470513039462),
+        (
+            "AnimatedActionToOwnerAbility",
+            "char_4016_kazema",
+            -2305547045859915674,
+        ),
+        (
+            "BuffAfterAffecting",
+            "char_4016_kazema",
+            -5354781700799494042,
+        ),
+        (
+            "UpdateAtkScaleByTraitData",
+            "char_4016_kazema",
+            -5354781700799494042,
+        ),
+        (
+            "AbilityParallelGroup",
+            "char_464_cement",
+            -1816065454453034000,
+        ),
+        (
+            "ToggleablePassiveBuffAbility",
+            "char_464_cement",
+            2329956100050646000,
+        ),
+        (
+            "BlockedToggleChecker",
+            "char_464_cement",
+            9037433966920397808,
+        ),
+        (
+            "ThreePartChannelingAnimation",
+            "enemy_10002_trtrsl",
+            -4303995148391469397,
+        ),
+        (
+            "AnimatedActionToTargetAbility",
+            "enemy_10016_sggint",
+            -8665823452478364904,
+        ),
+        ("BuffToOwner", "enemy_10023_vtsnky", -5242150380850898231),
+        (
+            "EmptyAnimatedAbility",
+            "enemy_10025_vtmstr",
+            -3714856342256237814,
+        ),
+        ("MultiMeleeAttack", "enemy_10027_vtsk", 8561928419525538706),
+        ("MultiRangedAttack", "enemy_1586_suiy", -1739935168942716278),
+        (
+            "NoPreOneshotAnimation",
+            "enemy_1010_demon",
+            413111401963979532,
+        ),
+        (
+            "BuffToOwnerDuringAbility",
+            "enemy_10160_mnlaur",
+            -1591560472890437991,
+        ),
+        (
+            "AbilityRandomGroup",
+            "enemy_1254_lypa",
+            -4727514759071582951,
+        ),
+        (
+            "GlobalAuraAbility",
+            "enemy_1547_blord_2",
+            -2688937077829896513,
+        ),
+        (
+            "AbilityFirstSucceedGroup",
+            "enemy_1361_dthrow",
+            -776690748140041368,
+        ),
+        (
+            "AbilitySelectableGroup",
+            "enemy_1589_pppdth",
+            -315499206445237134,
+        ),
+        (
+            "AuraAbilityRealCheck",
+            "enemy_10196_ubba",
+            8672848280956713094,
+        ),
+    ] {
+        assert!(names.remove(name), "{name}");
+        let character = key.starts_with("char_");
+        let dir = if character { "character" } else { "enemy" };
+        let file = Path::new("prefab_data")
+            .join(dir)
+            .join(format!("{key}.json"));
+        let mut record: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        match name {
+            "TriggerWhenTakenDamageAbility" => {
+                record[60][1] = json!(format!("Torappu.Battle.Abilities.{name}"));
+                record[60][2].as_array_mut().unwrap().extend([
+                    json!(["[]", []]),
+                    json!([]),
+                    json!(1),
+                ]);
+            }
+            "UpdateAtkScaleByTraitData" => {
+                record[78][1] = json!(format!("Torappu.Battle.Abilities.{name}"));
+                record[78][2][4] = json!("3f4ccccd");
+                record[78][2][5] = json!(0);
+            }
+            // T9 projectile; P6 selector, BuffTrigger and IfConditions in the grant.
+            "MultiRangedAttack" => record[27][2][47] = json!("projectile_arrow"),
+            "AbilityFirstSucceedGroup" => {
+                for child in [51, 60] {
+                    record[child][2][4] = json!([0, 0]);
+                    record[child][2][47] = json!("projectile_arrow");
+                    record[child][2][57] = json!(0);
+                }
+            }
+            "AbilitySelectableGroup" => {
+                for slot in record[36][2][16].as_array_mut().unwrap() {
+                    slot[0] = json!([0, 7409896551109491826_i64]);
+                    slot[1] = json!([0, 0]);
+                }
+            }
+            "AuraAbilityRealCheck" => {
+                record[73][2][11] = json!([]);
+                record[73][2][12] = json!([]);
+                record[76][1] = json!("Torappu.Battle.TargetValidator");
+                record[76][2].as_array_mut().unwrap().truncate(5);
+            }
+            _ => {}
+        }
+        let seen = Seen::default();
+        let h = hierarchy(&file, &record, &p.schema, &seen).unwrap();
+        let index = h.ids[&id];
+        let c = &h.components[&index];
+        assert_eq!(class(c), Some(name));
+        let result = Log::load(|log| {
+            let mut templates = Templates::new(
+                crate::parts::NODES,
+                &raw,
+                (&data.buffs, &data.breaks),
+                &data.root,
+            );
+            let mut src = Sources {
+                hierarchy: &h,
+                character,
+                searches: &mut Searches::default(),
+                prefabs: &p,
+                board: &Blackboard::default(),
+                user: User {
+                    log,
+                    file: &file,
+                    path: name,
+                },
+                templates: Some(&mut templates),
+                clips: None,
+            };
+            let mut graph = Components::default();
+            Faults::read(|f| {
+                if find(ABILITIES, name).is_some() {
+                    graph.read(f, &mut src, index)?;
+                } else {
+                    let mut row = Row {
+                        c,
+                        f,
+                        sources: &mut src,
+                        graph: &mut graph,
+                        children: Vec::new(),
+                        passive: Arc::default(),
+                        range: None,
+                    };
+                    if let Some(read) = find(BEHAVIOURS, name) {
+                        read(&mut row)?;
+                    } else {
+                        find(CHECKERS, name).unwrap()(&mut row)?;
+                    }
+                    c.data.close(f);
+                }
+                Ok(())
+            })
+            .map_err(|why| log.broken(&file, name, &why))
+        });
+        result.unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+    assert!(names.is_empty(), "missing fixtures: {names:?}");
+}

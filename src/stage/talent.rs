@@ -1,12 +1,12 @@
 //! Unlocked talents attach in prefab order, including a module's extra talent first (2B6926C).
 use super::assembly::{Assembly, Parameters};
 use super::parameters::PartPrefabs;
-use super::prefab::{ActiveCast, ModulePart, SkillPrefab, Start};
+use super::prefab::{ModulePart, SkillPrefab, Start};
 use super::squad::Loader;
 use super::{Member, SkillCast};
 use crate::engine::{Blackboard, RangeOptions};
 use crate::entity::{Assignment, Combat, ComponentKey, Family};
-use crate::parts::node::{Castable, Own, User};
+use crate::parts::node::User;
 use crate::read::{Result, Rule::Data};
 use std::sync::Arc;
 
@@ -78,23 +78,13 @@ impl Talents {
                 ),
             );
         }
-        let commons = prefabs.actives(&m.character).iter();
-        let all = commons.chain(active.iter().flat_map(|(_, p, _)| &p.active));
-        templates.own = Own {
-            abilities: Ok(all
-                .map(|a| Castable {
-                    name: a.name.clone(),
-                    buffs: matches!(a.cast, ActiveCast::Buffs(_)),
-                })
-                .collect()),
-            enters_state: unit.skill.as_ref().is_some_and(|s| match &s.cast {
-                SkillCast::Buff(cast) => cast.enters_state,
-                SkillCast::Attack { prefab, .. } => prefabs
-                    .skill(prefab)
-                    .and_then(SkillPrefab::attack)
-                    .is_some_and(|a| matches!(a.start, Start::Cast { enters: true, .. })),
-            }),
-        };
+        templates.enters_state = unit.skill.as_ref().is_some_and(|s| match &s.cast {
+            SkillCast::Buff(cast) => cast.enters_state,
+            SkillCast::Attack { prefab, .. } => prefabs
+                .skill(prefab)
+                .and_then(SkillPrefab::attack)
+                .is_some_and(|a| matches!(a.start, Start::Cast { enters: true, .. })),
+        });
         // A common passive can already name an ability of an unlocked talent.
         let mut combat = prefabs.combat(
             log,

@@ -26,6 +26,21 @@ impl AbilityClass for PassiveAttachment {
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&Passive)
     }
+    fn affecting(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        b.ability(a).attached
+    }
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        owner: InstanceId,
+        data: &crate::entity::Assignment,
+    ) {
+        Passive.set_data(b, a, owner, data);
+        if let Some(check) = &self.check {
+            b.set_validator(a, check);
+        }
+    }
     /// 3094A78. Registration does not target only the ability active at attach time.
     fn attach(&self, b: &mut BattleController, a: &AbilityRef, id: InstanceId, dummy: bool) {
         Passive.attach(b, a, id, dummy);

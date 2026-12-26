@@ -4,8 +4,8 @@ use crate::engine::{
     BattleController, Blackboard, BlackboardValue, Fp, InstanceId, Routine, SelectorRef,
 };
 use crate::entity::{
-    Ability, AbilityEvent, AbilityRef, Assignment, BuffData, DamageType, Effects, FinishReason,
-    Finished, HitRef, PartState, SpeedTiming, States, TargetSource, TargetTiming,
+    Ability, AbilityEvent, AbilityRef, Assignment, BuffData, Effects, FinishReason, Finished,
+    HitRef, PartState, SpeedTiming, States, TargetSource, TargetTiming,
 };
 use crate::math::Vec2;
 use std::fmt::Debug;
@@ -125,8 +125,7 @@ steps! {
         #[cfg_attr(not(test), expect(dead_code, reason = "T9 projectile heal node lookup"))]
         heal_node() -> Option<HitRef> = |b,a| None;
         anim_key() -> Option<Arc<str>> = |b,a| None;
-        looks_down() -> bool = |b,a| b.ability_looks(a, 2);
-        looks_up() -> bool = |b,a| b.ability_looks(a, 0);
+        cached_damage() -> Option<bool> = |b,a| None;
     }
     does {
         set_data(owner: InstanceId, data: &Assignment) = |b,a| b.common_set_ability_data(a, owner, data);
@@ -174,7 +173,6 @@ steps! {
         clear_shots() = |b,a| ();
         gave_damage_or_heal() = |b,a| b.output_attack_or_heal(a);
         face() = |b,a| ();
-        new_damage_node(kind: DamageType, scale: Fp) -> crate::parts::node::hit::Damage = |b,a| b.damage_action(a, kind, scale, None);
         #[cfg_attr(not(test), expect(dead_code, reason = "T9 projectile scale override, 29EA680"))]
         scale_shot(scale: Fp, overwrite: bool) -> bool = |b,a| false;
         contact(target: InstanceId, entered: bool) = |b,a| ();
@@ -210,6 +208,7 @@ impl BattleController {
             .downcast_mut()
             .expect("behaviour owns its state")
     }
+    #[cfg(test)]
     pub(crate) fn behaviour_index<T: 'static>(&self, a: &AbilityRef) -> Option<usize> {
         self.ability(a)
             .behaviours

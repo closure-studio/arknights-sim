@@ -205,7 +205,7 @@ pub struct BattleController {
     pub(crate) events: EventPool<BattleEvent>,
     abilities: Heap<crate::entity::Ability>,
     ability_serial: u32,
-    hit_states: Heap<ability::HitState>,
+    pub(crate) hit_states: Heap<ability::HitState>,
     contacts: Vec<crate::entity::Contacts>,
     /// The blackboards at run time, which more than one owner can share.
     pub(super) boards: Heap<super::Blackboard>,

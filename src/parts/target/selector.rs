@@ -311,17 +311,7 @@ impl Preference {
     fn takes(&self, battle: &BattleController, owner: InstanceId, id: InstanceId) -> bool {
         match self {
             Self::Flyer => !battle.on_ground(id),
-            // Loading admits it only for those who search for enemies.
-            Self::Way(way) => {
-                let actual = if battle.is_enemy(id) {
-                    battle.enemy(id).way
-                } else {
-                    battle
-                        .channel(id, crate::engine::ability::Channel::Attack)
-                        .map_or(0, |a| battle.apply_way(&a))
-                };
-                actual & way != 0
-            }
+            Self::Way(way) => battle.all_apply_way(id) & way != 0,
             // Enemy.CheckHasFilterTag 2B7F9D0. No operator has one (2B66304).
             Self::Tagged(tag) => battle.is_enemy(id) && battle.enemy(id).tags.contains(tag),
             Self::Buffed {
@@ -507,6 +497,200 @@ impl SelectorClass for WithinHpRatio {
 }
 
 /// SelfSelector: its own unit, without a range.
+#[derive(Debug)]
+struct Latest {
+    base: Advanced,
+    key: Option<String>,
+    owner: bool,
+    latest: bool,
+    distinct: bool,
+    sort_by_ally: bool,
+}
+pub(in crate::parts) fn latest(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    f.truth("_excludeTokens")?; // Only operators are in the character table before token deployment.
+    Ok(Arc::new(Latest {
+        base: Advanced::read(f)?,
+        key: f.word("_enableDualRangeBuffKey")?,
+        owner: f.truth("_includeOwnerRange")?,
+        latest: f.truth("_includeLatestDeployedAllyRange")?,
+        distinct: f.truth("_distinctTargets")?,
+        sort_by_ally: f.truth("_sortLatestAllyRangeByAlly")?,
+    }))
+}
+impl SelectorClass for Latest {
+    fn read_board(&self, board: &Blackboard) -> Given {
+        self.base.given(board)
+    }
+    fn ignores_hit_range(&self) -> bool {
+        self.base.ignores_hit_range
+    }
+    fn takes_camouflaged(&self) -> bool {
+        self.base.takes_camouflaged
+    }
+    fn find_targets(
+        &self,
+        b: &mut BattleController,
+        s: &SelectorRef,
+        at: Vec2,
+    ) -> Option<Vec<InstanceId>> {
+        let owner = b.selector(s).owner.lock(b)?;
+        if b.is_enemy(owner)
+            || self
+                .key
+                .as_ref()
+                .is_none_or(|key| b.enabled_buffs(owner, key, By::Anyone).next().is_none())
+        {
+            let mut found = b.search_range(s, at)?;
+            self.base.post_filter(b, s, &mut found);
+            return Some(found);
+        }
+        let mut latest = None;
+        if self.latest {
+            for id in b.aura_units() {
+                if id != owner
+                    && !b.is_enemy(id)
+                    && b.alive(id)
+                    && b.unit(id).player_side == b.unit(owner).player_side
+                    && latest.is_none_or(|last| b.unit(id).created.above(b.unit(last).created))
+                {
+                    latest = Some(id);
+                }
+            }
+        }
+        let mut result = Vec::new();
+        for id in self.owner.then_some(owner).into_iter().chain(latest) {
+            let Some(from) = b.mode_selector(id) else {
+                continue;
+            };
+            let Some(mut found) = b.search_with_range(s, &from, b.ability_position(id)) else {
+                continue;
+            };
+            let by = if self.sort_by_ally { id } else { owner };
+            if self.base.taunt_last {
+                b.rank(&mut found, self.base.sort, by, MOST as usize);
+                found.sort_by_key(|&id| -b.unit(id).taunt());
+            } else {
+                b.rank(&mut found, self.base.sort, by, 1);
+            }
+            if let Some(first) = found
+                .first()
+                .copied()
+                .filter(|id| !self.distinct || !result.contains(id))
+            {
+                result.push(first);
+            }
+        }
+        Some(result)
+    }
+}
+
+#[derive(Debug)]
+struct InputOnly(Arc<OptionsData>);
+pub(in crate::parts) fn input_only(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    use super::options::{CATEGORIES, SIDES, motion};
+    Ok(Arc::new(InputOnly(Arc::new(OptionsData {
+        side: f.mask("_targetSide", SIDES)? as u8,
+        motion: motion(f, "_targetMotion")?,
+        category: f.mask("_targetCategory", CATEGORIES)?,
+        ignore_target_free: f.truth("_ignoreTargetFree")?,
+        advanced: false,
+        any_side: false,
+        excluded_buffs: Vec::new(),
+        unit_types: None,
+        only_some: false,
+        spared: Default::default(),
+        ignore_motion: false,
+        ignore_ally_free: false,
+        ignore_heal_free: false,
+        excluded_flag: None,
+        contained_flag: None,
+        professions: 0,
+        purpose: 0,
+    }))))
+}
+impl SelectorClass for InputOnly {
+    fn read_board(&self, _: &Blackboard) -> Given {
+        Given {
+            most: 1,
+            options: Some(self.0.clone()),
+            ratios: (None, None),
+        }
+    }
+    fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
+        let own = b.selector(s);
+        let input = own
+            .input
+            .or_else(|| own.ability.as_ref().and_then(|a| b.input_target(a)));
+        found.retain(|&id| Some(id) == input);
+    }
+}
+
+#[derive(Debug)]
+struct Group {
+    limit: Option<(String, i32)>,
+    selectable: bool,
+    distinct: bool,
+}
+pub(in crate::parts) fn group(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let limited = f.truth("_limitTargetNum")?;
+    let key = f.word("_maxNumBlackboardKey")?.unwrap_or_default();
+    let limit = limited.then_some((key, f.whole("_maxNum")?));
+    Ok(Arc::new(Group {
+        limit,
+        selectable: f.truth("_selectable")?,
+        distinct: f.truth("_distinctTargets")?,
+    }))
+}
+impl SelectorClass for Group {
+    fn read_board(&self, board: &Blackboard) -> Given {
+        let most = self
+            .limit
+            .as_ref()
+            .map_or(128, |(key, n)| board.int(key).unwrap_or(*n))
+            .max(0) as usize;
+        Given {
+            most,
+            options: None,
+            ratios: (None, None),
+        }
+    }
+    fn find_targets(
+        &self,
+        b: &mut BattleController,
+        s: &SelectorRef,
+        at: Vec2,
+    ) -> Option<Vec<InstanceId>> {
+        let mut found = Vec::new();
+        let input = b.selector(s).input;
+        for child in b.selector(s).children.clone() {
+            if let Some(list) = b.find_targets_at(&child, at, input) {
+                for id in list {
+                    if !self.distinct || !found.contains(&id) {
+                        found.push(id);
+                    }
+                }
+                if self.selectable && !found.is_empty() {
+                    break;
+                }
+            }
+        }
+        self.verify_target(b, s, &mut found);
+        Some(found)
+    }
+    fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
+        found.truncate(b.selector(s).given.most);
+    }
+    fn verify_target(
+        &self,
+        b: &mut BattleController,
+        s: &SelectorRef,
+        found: &mut Vec<InstanceId>,
+    ) -> bool {
+        self.post_filter(b, s, found);
+        !found.is_empty()
+    }
+}
+
 #[derive(Debug)]
 struct Itself;
 

@@ -83,7 +83,7 @@ pub(super) fn acts(key: &str, event: Option<f32>, keys: &[&str]) -> AbilitySpec 
     )
 }
 pub(super) fn fixture_clips(combat: &mut crate::entity::Combat) {
-    for spec in &combat.abilities {
+    for (i, spec) in combat.abilities.iter_mut().enumerate() {
         let Some(action) = spec.class.concrete().downcast_ref::<action::ToOwner>() else {
             continue;
         };
@@ -91,6 +91,15 @@ pub(super) fn fixture_clips(combat: &mut crate::entity::Combat) {
         let Some(time) = key.strip_prefix("fixture_") else {
             continue;
         };
+        // This fixture grants a per-target buff, so it actually needs a self selector.
+        spec.selector = Some(Arc::make_mut(&mut combat.searches).selector(
+            i64::MIN + i as i64,
+            crate::engine::SelectorData {
+                class: super::search_tests::selector("SelfSelector", serde_json::json!({})),
+                range: None,
+                children: Vec::new(),
+            },
+        ));
         let t = Arc::new(Timeline {
             duration: if action.base.period > 0. {
                 action.base.period

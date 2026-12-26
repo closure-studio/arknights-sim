@@ -35,7 +35,10 @@ impl BattleController {
         for (i, spec) in combat.modes.iter().enumerate() {
             self.assign_mode(id, i, &spec.data);
         }
-        self.assign_commons(id, &combat.modes[combat.default_mode].data);
+        let mut common = combat.modes[combat.default_mode].data.clone();
+        // 2BCAD70: GetModeRangeRadius, not the board-scaled attack reach.
+        common.range.radius = combat.common_radius;
+        self.assign_commons(id, &common);
         for (key, data) in &combat.assigned {
             let a = self.unit(id).parts[key.0].clone();
             self.give_ability(&a, id, data);

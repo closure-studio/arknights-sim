@@ -47,7 +47,7 @@ impl ActionNode for Damage {
         &self,
         b: &mut BattleController,
         _: NodeRef<'_>,
-        _: Option<&BoardRef>,
+        board: Option<&BoardRef>,
         _: SourceType,
         s: &mut Snapshot,
     ) -> bool {
@@ -57,6 +57,7 @@ impl ActionNode for Damage {
         let Some(mut hit) = self.calculate(b, s.source, target, s.main_target) else {
             return false;
         };
+        super::modifier::add_keys(&mut hit, None, b, board);
         b.apply_modifier(target, &mut hit, false)
     }
 }
@@ -88,17 +89,11 @@ impl Damage {
                 source = None;
             }
         }
-        let value = b.calculate_damage(source, target, &mut info, self.cached.is_none());
+        let mut hit = b.damage_by_atk(source, target, info, self.cached.is_none());
         if self.cached.is_none() && source.is_some() {
             let mut bare = AttackInfo::new(atk, self.kind, Fp::from(1));
             b.raise_attack(BuffEvent::BeingCalculateDamage, target, target, &mut bare);
         }
-        let mut hit = Modifier::damage(
-            value,
-            &info,
-            source.map(|id| ObjectPtr::new(b, id)),
-            ObjectPtr::new(b, target),
-        );
         hit.apply_way = self.way;
         hit.attack_type = if !self.dynamic {
             self.attack

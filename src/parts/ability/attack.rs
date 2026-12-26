@@ -1,15 +1,15 @@
 //! Direct, projectile and repeated basic attacks.
-use crate::engine::ability::{AbilityClass, BasicAttack, BuffList};
+use super::hit::BasicAttack;
+use crate::engine::ability::{AbilityClass, BuffList};
 use crate::engine::action::ActionList;
 use crate::engine::{
-    BattleController, Fp, InstanceId, Listener, Routine, Step, UnitEvent,
-    wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
+    BattleController, Fp, InstanceId, Listener, Routine, Step, UnitEvent, wait_for_fixed_seconds,
+    wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
-    AbilityEvent, AbilityRef, Assignment, DamageType, Effects, FinishReason, MELEE, RANGED, Shot,
-    States,
+    AbilityEvent, AbilityRef, Assignment, Effects, FinishReason, MELEE, RANGED, Shot, States,
+    TriggerId,
 };
-use crate::parts::node::hit::Damage;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -57,6 +57,7 @@ impl AbilityClass for MeleeAttack {
 pub(crate) struct RangedAttack {
     pub base: BasicAttack,
     pub shot: Shot,
+    pub later: Vec<Shot>,
     pub cached: Option<bool>,
 }
 impl AbilityClass for RangedAttack {
@@ -66,14 +67,8 @@ impl AbilityClass for RangedAttack {
     fn apply_way(&self, _: &BattleController, _: &AbilityRef) -> u8 {
         RANGED
     }
-    fn new_damage_node(
-        &self,
-        b: &mut BattleController,
-        a: &AbilityRef,
-        kind: DamageType,
-        scale: Fp,
-    ) -> Damage {
-        b.damage_action(a, kind, scale, self.cached)
+    fn cached_damage(&self, _: &BattleController, _: &AbilityRef) -> Option<bool> {
+        self.cached
     }
     fn event_actions(
         &self,
@@ -105,7 +100,14 @@ impl AbilityClass for RangedAttack {
     ) {
         self.base.cast_on_target(b, a, target, &Effects::default());
         if let Some(id) = target {
-            b.launch_ability(a, id, &self.shot);
+            // 303158C: after the first spell, clamp to the final configured projectile.
+            let index = (b.ability(a).cast.spells as usize).min(self.later.len());
+            let shot = if index == 0 {
+                &self.shot
+            } else {
+                &self.later[index - 1]
+            };
+            b.launch_ability(a, id, shot);
         }
     }
     fn cast_end(&self, b: &mut BattleController, a: &AbilityRef, reason: FinishReason) {
@@ -115,7 +117,13 @@ impl AbilityClass for RangedAttack {
 }
 
 #[derive(Debug)]
+pub(crate) enum Refresh {
+    Current,
+    Trigger(TriggerId),
+}
+#[derive(Debug)]
 pub(crate) struct MultiAttack {
+    pub refresh_target: Option<Refresh>,
     pub base: Arc<dyn AbilityClass>,
     pub additional: i32,
     pub delta: f32,
@@ -125,6 +133,8 @@ pub(crate) struct MultiAttack {
     pub last_buffs: bool,
     pub single_after_first: bool,
     pub refresh_times: bool,
+    pub refresh_check: bool,
+    pub wait_attack: bool,
     pub min_post: Fp,
 }
 #[derive(Clone, Default)]
@@ -133,6 +143,7 @@ struct Sequence {
     interval: f32,
     received: i32,
     consumed: i32,
+    fed: bool,
 }
 impl MultiAttack {
     fn read(&self, b: &mut BattleController, a: &AbilityRef) {
@@ -143,6 +154,11 @@ impl MultiAttack {
         let interval = board.number("hit_interval").unwrap_or(self.delta);
         let own = b.ability_mut(a).own.get_mut::<Sequence>();
         (own.extra, own.interval) = (extra, interval);
+    }
+    fn refresh(&self, b: &mut BattleController, a: &AbilityRef) {
+        if let Some(n) = b.board(Some(&b.ability(a).board)).int("times") {
+            b.ability_mut(a).own.get_mut::<Sequence>().extra = n.saturating_sub(1).max(0);
+        }
     }
     /// MultiEventListener 2C04878: a burst before the next resume must not lose events.
     fn next_event(&self, b: &BattleController, a: &AbilityRef) -> Routine {
@@ -185,8 +201,9 @@ impl AbilityClass for MultiAttack {
     }
     fn cast_start(&self, b: &mut BattleController, a: &AbilityRef) {
         if self.refresh_times {
-            self.read(b, a);
+            self.refresh(b, a);
         }
+        b.ability_mut(a).own.get_mut::<Sequence>().fed = false;
         if self.events {
             let id = b.ability_owner(a);
             let state = b.ability_mut(a).own.get_mut::<Sequence>();
@@ -212,24 +229,62 @@ impl AbilityClass for MultiAttack {
         self.base.cast_start(b, a);
     }
     fn wait_predelay(&self, b: &mut BattleController, a: &AbilityRef) -> Routine {
-        if self.events {
-            self.next_event(b, a)
-        } else {
-            self.base.wait_predelay(b, a)
+        let pre = self.base.wait_predelay(b, a);
+        if !self.events || !self.wait_attack {
+            return pre;
         }
+        let me = a.clone();
+        let mut pre = Some(pre);
+        Routine::new(move |b| {
+            if let Some(pre) = pre.take() {
+                return Step::Child(pre);
+            }
+            b.ability_mut(&me).own.get_mut::<Sequence>().consumed += 1;
+            Step::Done
+        })
     }
     fn wait_segment(&self, b: &mut BattleController, a: &AbilityRef) -> Routine {
         if self.events {
             return self.next_event(b, a);
         }
         let dt = b.ability(a).own.get::<Sequence>().interval * b.anim_scale(a);
-        wait_for_fixed_seconds_fp(Fp::from_float(dt))
+        wait_for_fixed_seconds(dt)
     }
     fn post_delay(&self, b: &BattleController, a: &AbilityRef) -> Fp {
         self.base.post_delay(b, a).max(self.min_post)
     }
     fn another_spell(&self, b: &mut BattleController, a: &AbilityRef, count: i32) -> bool {
-        b.ability(a).own.get::<Sequence>().extra >= count
+        if self.refresh_check {
+            self.refresh(b, a);
+        }
+        if let Some(refresh) = &self.refresh_target {
+            let id = b.ability_owner(a);
+            let trigger = match refresh {
+                Refresh::Current => b.attack_trigger(id),
+                Refresh::Trigger(t) => Some(b.unit(id).triggers[t.0].clone()),
+            };
+            if let Some(t) = trigger {
+                b.search_trigger(&t, false);
+                let Some(target) = b.trigger_target(&t) else {
+                    return false;
+                };
+                b.ability_mut(a).cast.input = Some(crate::engine::ObjectPtr::new(b, target));
+                b.ability_mut(a).cast.point = b.ability_position(target);
+            }
+        }
+        if b.ability(a).own.get::<Sequence>().extra < count {
+            return false;
+        }
+        if self.single_after_first && count > 0 {
+            let alive = b.input_target(a).is_some_and(|id| b.alive(id));
+            let cast = &mut b.ability_mut(a).cast;
+            cast.targets.clear();
+            if alive {
+                cast.targets.extend(cast.input);
+            }
+            return alive;
+        }
+        true
     }
     fn active_buffs(&self, b: &BattleController, a: &AbilityRef) -> BuffList {
         let own = b.ability(a);
@@ -246,18 +301,12 @@ impl AbilityClass for MultiAttack {
         a: &AbilityRef,
         event: u8,
     ) -> Option<ActionList> {
-        if self.first_actions && b.ability(a).cast.spells != 0 {
+        if self.first_actions
+            && std::mem::replace(&mut b.ability_mut(a).own.get_mut::<Sequence>().fed, true)
+        {
             return None;
         }
         self.base.shot_actions(b, a, event)
-    }
-    fn cast_on_targets(&self, b: &mut BattleController, a: &AbilityRef, effects: &Effects) -> bool {
-        if self.single_after_first && b.ability(a).cast.spells > 0 {
-            let cast = &mut b.ability_mut(a).cast;
-            cast.targets.clear();
-            cast.targets.extend(cast.input);
-        }
-        self.base.cast_on_targets(b, a, effects)
     }
 }
 

@@ -171,7 +171,14 @@ impl Finder {
         let path = -1 - searches.selectors.len() as i64;
         let range = Some(searches.range((path, data)));
         let class = self.class.clone();
-        let selector = searches.selector(path, SelectorData { class, range });
+        let selector = searches.selector(
+            path,
+            SelectorData {
+                class,
+                range,
+                children: Vec::new(),
+            },
+        );
         let targeting = Targeting {
             ability: None,
             board: Arc::new(self.board.clone()),
@@ -586,6 +593,129 @@ fn a_range_loads_the_boxes_that_its_ability_names() {
     b.reset_selector(&own, &targeting, None);
     let range = b.selector(&own).range.clone().unwrap();
     assert_eq!(b.ranges.get(&range).shapes, x4);
+}
+
+#[test]
+fn group_passes_input_and_verifies_only_the_filtered_head() {
+    let (mut b, owner, [first, second]) = field([(5., 4.), (5., 3.5)]);
+    let mut searches = Searches::clone(&b.unit(owner).searches);
+    let (key, targeting) =
+        Finder::new(selector("InputTargetOnlySelector", json!({})), round(2.)).add(&mut searches);
+    let group = selector(
+        "GroupSelector",
+        json!({"_maxNumBlackboardKey":"max_target","_selectable":false,"_distinctTargets":true}),
+    );
+    let index = searches.selector(
+        -1000,
+        SelectorData {
+            class: group,
+            range: None,
+            children: vec![key, key],
+        },
+    );
+    b.unit_mut(owner).searches = Arc::new(searches);
+    b.set_up_searches(owner);
+    let s = b.unit(owner).selectors[index.0].clone();
+    let child = b.unit(owner).selectors[key.0].clone();
+    b.reset_selector(&s, &targeting, None);
+    let at = b.ability_position(owner);
+    assert_eq!(b.find_targets_at(&s, at, Some(second)).unwrap(), [second]);
+    assert!(b.find_targets_at(&s, at, None).unwrap().is_empty());
+    b.selector_mut(&child).input = Some(first);
+    let mut list = vec![second, first];
+    let class = b.selector(&child).class.clone();
+    assert!(class.verify_target(&mut b, &child, &mut list));
+    assert_eq!(list, [first]);
+}
+
+#[test]
+fn borrowed_geometry_preserves_the_callers_options() {
+    let (mut b, owner, [enemy, _]) = field([(5., 4.), (1., 1.)]);
+    let mut finder = Finder::circle(2., json!({}));
+    finder.class = selector(
+        "LatestDeployedAllyAttackRangeSelector",
+        json!({
+            "_enableDualRangeBuffKey":"echo","_includeOwnerRange":true,"_includeLatestDeployedAllyRange":true,
+            "_distinctTargets":true,"_sortLatestAllyRangeByAlly":true,"_excludeTokens":true
+        }),
+    );
+    let s = finder.give(&mut b, owner);
+    let own = b.mode_selector(owner).unwrap();
+    b.selector_mut(&own).range = b.selector(&s).range.clone();
+    let at = b.ability_position(owner);
+    assert!(b.search_with_range(&s, &own, at).unwrap().contains(&enemy));
+    b.put(owner, Some(owner), super::buff_service_tests::alone("echo"));
+    assert!(b.find_targets(&s).unwrap().contains(&enemy));
+    let first = b.attack_range_tiles(owner, true);
+    assert!(!first.is_empty());
+    assert_eq!(first, b.attack_range_tiles(owner, false));
+    b.set_direction(owner, 1);
+    assert_eq!(b.unit(owner).attack_tiles, [None, None]);
+}
+
+#[test]
+fn operator_talent_and_skill_scale_their_own_circle() {
+    use super::ability_component_tests::{animated, assignment, spec};
+    use crate::entity::Family;
+    let (mut b, owner, _) = field([(0., 0.); 2]);
+    let finder = Finder {
+        fields: json!({"_scaleble":true}),
+        scale: 2.,
+        ..Finder::circle(0.5, json!({}))
+    };
+    let mut searches = Searches::clone(&b.unit(owner).searches);
+    let (s, _) = finder.add(&mut searches);
+    b.unit_mut(owner).searches = Arc::new(searches);
+    b.set_up_searches(owner);
+    for (family, radius, expected) in [(Family::Talent, -1., 1.), (Family::Skill, 3., 3.)] {
+        let mut part = spec(animated());
+        part.selector = Some(s);
+        let a = b.make_abilities(owner, &[part]).pop().unwrap();
+        let mut data = assignment();
+        data.family = family;
+        data.range.radius = radius;
+        b.give_ability(&a, owner, &data);
+        b.attach_ability(&a, owner, false);
+        let range = b
+            .selector(&b.unit(owner).selectors[s.0])
+            .range
+            .as_ref()
+            .unwrap();
+        assert_eq!(b.ranges.get(range).shapes, round(expected));
+        b.detach_ability(&a);
+    }
+}
+
+#[test]
+fn validators_keep_per_assignment_cooldowns_and_delegate_before_options() {
+    use super::ability_component_tests::{animated, assignment, spec};
+    let (mut b, owner, [enemy, _]) = field([(5., 4.), (5., 3.)]);
+    let a = b.make_abilities(owner, &[spec(animated())]).pop().unwrap();
+    let mut data = assignment();
+    Arc::make_mut(&mut data.board).put(
+        "which",
+        crate::engine::BlackboardValue::Number(b.unit(enemy).mode_index() as f32),
+    );
+    b.give_ability(&a, owner, &data);
+    let read = |key: &str, mut fields: Value| {
+        fields["_targetOptions"] = options();
+        part(&fields, find(VALIDATORS, key).unwrap())
+    };
+    let cooldown = read("WithCooldownTargetValidator", json!({"_cooldown":2.0}));
+    let mode = read(
+        "FilterTargetUnitModeValidator",
+        json!({"_targetModeIndex":99,"_loadCurModeBbKey":"which"}),
+    );
+    let mut v = read("MultiTargetValidator", json!({"_isAnd":true}));
+    v.options = validator("TargetValidator", &[], json!({})).options;
+    v.children = vec![(false, mode), (false, cooldown)];
+    b.set_validator(&a, &v);
+    assert!(b.validator_takes(&v, &a, enemy, false));
+    b.tick_validators(&a, Fp::from(1));
+    assert!(!b.validator_takes(&v, &a, enemy, false));
+    b.give_ability(&a, owner, &data);
+    b.set_validator(&a, &v);
+    assert!(b.validator_takes(&v, &a, enemy, false));
 }
 
 /// CircleRange 2A9BA08: a negative radius leaves that of the collider, another one replaces it, or multiplies it
@@ -1112,13 +1242,42 @@ fn tiles(options: Value, changed: Value) -> Finder {
         fields[name] = value.clone();
     }
     Finder {
-        class: part(&fields, find(SELECTORS, "TileSelector").unwrap()),
+        class: part(
+            &fields,
+            find(
+                SELECTORS,
+                if fields.get("_distToOwner").is_some() {
+                    "FilterAttackRangeCoverTileSelector"
+                } else {
+                    "TileSelector"
+                },
+            )
+            .unwrap(),
+        ),
         ..Finder::all("GlobalRange", json!({}))
     }
 }
 
 /// TileSelector 2B3BA80, 2B2D1E4 and 2B3B3A4: the conditions of a tile, `tileTypeDict` (2C07DB4), the four tiles on
 /// which nothing appears, its own one, and the limit. Only one that has too many shuffles, and then all of them.
+#[test]
+fn coverage_rebuilds_after_range_changes_and_unsubscribes_on_finish() {
+    use crate::engine::{Arg, BattleEvent, UnitEvent};
+    let (mut b, owner, _) = field([(0., 0.); 2]);
+    let finder = tiles(
+        json!({}),
+        json!({"_distToOwner":0.,"_distToOwnerCompareType":3}),
+    );
+    let s = finder.give(&mut b, owner);
+    assert!(b.selector(&s).listening);
+    assert!(!b.find_tiles(&s).is_empty());
+    assert!(b.selector(&s).coverage.is_some());
+    b.emit(BattleEvent::RangeChanged, owner, Arg::Nothing);
+    assert!(b.selector(&s).coverage.is_none());
+    b.emit(UnitEvent::Finish, owner, Arg::Nothing);
+    assert!(!b.selector(&s).listening);
+}
+
 #[test]
 fn a_selector_of_tiles_asks_the_map() {
     let (mut b, operator, _) = field([(5., 4.); 2]);
@@ -1252,7 +1411,14 @@ fn a_forward_extension_reaches_the_ranges_that_follow() {
     let (own, _) = finder.add(&mut searches);
     let range = searches.selectors[own.0].range;
     let class = selector("SelfSelector", json!({}));
-    let other = searches.selector(-9, SelectorData { class, range });
+    let other = searches.selector(
+        -9,
+        SelectorData {
+            class,
+            range,
+            children: Vec::new(),
+        },
+    );
     let mut b = b.clone();
     let unit = b.unit_mut(operator);
     unit.searches = Arc::new(searches);

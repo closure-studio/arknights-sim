@@ -4,8 +4,7 @@ use super::{
 };
 use crate::engine::Blackboard;
 use crate::engine::ability::{
-    AbilityClass, Animated, BasicAttack, BehaviourClass, BuffList, Clock, EasyToStart, Face,
-    ResetAt,
+    AbilityClass, Animated, BehaviourClass, BuffList, Clock, EasyToStart, Face, ResetAt,
 };
 use crate::engine::action::ActionList;
 use crate::engine::{Fp, Validator};
@@ -13,6 +12,7 @@ use crate::entity::{
     AbilityEvent, AbilitySpec, Clips, ComponentKey, DamageType, ELEMENTS, Metadata, RangeId,
     Searches, Shot, TargetSource, TargetTiming, TriggerId,
 };
+use crate::parts::ability::hit::BasicAttack;
 use crate::parts::ability::{action, attack, aura, buff, group, heal, passive, toggle};
 use crate::parts::behaviour::{animation, buff as hook, counter, scale};
 use crate::parts::checker::{Blocked, Checker};
@@ -25,6 +25,9 @@ use std::sync::Arc;
 
 type Class = Arc<dyn AbilityClass>;
 type Behaviour = Arc<dyn BehaviourClass>;
+#[cfg(test)]
+mod tests;
+
 type AbilityReader = fn(&mut Row<'_, '_, '_>) -> Checked<Class>;
 type BehaviourReader = fn(&mut Row<'_, '_, '_>) -> Checked<Behaviour>;
 type CheckerReader = fn(&mut Row<'_, '_, '_>) -> Checked<Arc<dyn Checker>>;
@@ -175,6 +178,46 @@ fn missing(c: &Component<'_>, user: User<'_>) -> crate::read::Reported {
     }
     .unregistered(c.name)
 }
+fn read_validator(
+    f: &Faults<'_>,
+    h: &Hierarchy<'_>,
+    v: &Component<'_>,
+    user: User<'_>,
+    path: &mut Vec<i64>,
+) -> Checked<Validator> {
+    if path.contains(&v.id) {
+        return Err(f.reject("_validators", Data("require acyclic validator references")));
+    }
+    let read = find(VALIDATORS, super::common::short(v.name)).ok_or_else(|| missing(v, user))?;
+    let mut validator = read(&mut Raw(f, &v.data))?;
+    if validator.class.combine().is_some() {
+        path.push(v.id);
+        for (key, inverted) in [("_validators", false), ("_invertedValidators", true)] {
+            let missing = || f.reject(key, Data("require local target validators"));
+            for slot in v
+                .data
+                .get(key)
+                .map_err(|_| missing())?
+                .elements()
+                .map_err(|_| missing())?
+            {
+                let child = slot
+                    .target(&h.ids)
+                    .ok()
+                    .flatten()
+                    .and_then(|k| h.components.get(&k))
+                    .ok_or_else(missing)?;
+                validator
+                    .children
+                    .push((inverted, read_validator(f, h, child, user, path)?));
+            }
+        }
+        path.pop();
+    }
+    v.data.close(f);
+    Ok(validator)
+}
+
 fn reference(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
@@ -434,23 +477,26 @@ impl Row<'_, '_, '_> {
             self.f
                 .reject("_targetValidator", Data("require a target validator"))
         })?;
-        let read = find(VALIDATORS, super::common::short(v.name))
-            .ok_or_else(|| missing(v, self.sources.user))?;
-        let own = self.f.below("_targetValidator.");
-        let value = read(&mut Raw(&own, &v.data));
-        v.data.close(&own);
-        value.map(Some)
+        read_validator(
+            &self.f.below("_targetValidator."),
+            h,
+            v,
+            self.sources.user,
+            &mut Vec::new(),
+        )
+        .map(Some)
     }
     fn shot(&self) -> Checked<Shot> {
         let key = self.text("_projectileKey")?;
         self.c
             .data
             .flags(self.f, Projectiles, &[("_mountPointType", 2)]);
+        self.projectile("_projectileKey", key)
+    }
+    fn projectile(&self, field: &'static str, key: String) -> Checked<Shot> {
         let shot = self.sources.prefabs.shots.get(&key).ok_or_else(|| {
-            self.f.reject(
-                "_projectileKey",
-                Projectiles("require a supported projectile prefab"),
-            )
+            self.f
+                .reject(field, Projectiles("require a supported projectile prefab"))
         })?;
         let &(speed, arc, lifetime) = shot.as_ref().map_err(|why| self.f.reject_all(why))?;
         Ok(Shot {
@@ -546,15 +592,9 @@ impl Row<'_, '_, '_> {
                 );
             }
         }
-        self.c.data.flags(
-            self.f,
-            Abilities,
-            &[
-                ("_forceFaceToDirection", 0),
-                ("_checkFaceToFirstCastTargetDownAttack", 0),
-            ],
-        );
         Ok(Animated {
+            force_face: self.flag("_forceFaceToDirection")?,
+            first_down: self.flag("_checkFaceToFirstCastTargetDownAttack")?,
             base,
             source,
             timing,
@@ -669,32 +709,67 @@ fn ranged(r: &mut Row<'_, '_, '_>) -> Checked<Class> {
     let cached = r
         .flag("_useCachedAtkOnly")?
         .then_some(r.flag("_transferSource")?);
+    let shot = r.shot()?;
+    let mut later = Vec::new();
+    if r.c.data.declares("_additionalProjectile") {
+        let multi = r.flag("_useMultiAdditionalProjectiles")?;
+        let key = r.text("_additionalProjectile")?;
+        let list = r.array("_additionalProjectiles")?;
+        let invalid = || {
+            r.f.reject("_additionalProjectiles", Data("require projectile names"))
+        };
+        if multi {
+            for item in list.elements().map_err(|_| invalid())? {
+                let name = item.field.string().map_err(|_| invalid())?;
+                later.push(r.projectile("_additionalProjectiles", name.to_owned())?);
+            }
+        }
+        if later.is_empty() && !key.is_empty() && key != shot.key.as_ref() {
+            later.push(r.projectile("_additionalProjectile", key)?);
+        }
+    }
     Ok(Arc::new(attack::RangedAttack {
         base: r.basic()?,
-        shot: r.shot()?,
+        shot,
+        later,
         cached,
     }))
 }
 fn multi(r: &mut Row<'_, '_, '_>, read: AbilityReader, ranged: bool) -> Checked<Class> {
     r.c.data.flags(r.f, Abilities, &[("_splitDamage", 0)]);
+    let mut refresh_target = None;
     if ranged {
+        r.c.data.unset(
+            r.f,
+            Projectiles,
+            &["_mountPointGroup", "_hookTheLastProjectile"],
+        );
         r.c.data.flags(
             r.f,
             Projectiles,
             &[
-                ("_useMultiAdditionalProjectiles", 0),
                 ("_enableMountPointGroup", 0),
                 ("_castToFirstRoundTargetLocationsAtProjectileBirth", 0),
             ],
         );
-        r.c.data.unset(
-            r.f,
-            Projectiles,
-            &["_additionalProjectile", "_additionalProjectiles"],
-        );
     } else {
-        r.c.data
-            .flags(r.f, Abilities, &[("_refreshInputTargetOnCheckSpell", 0)]);
+        let h = r.sources.hierarchy;
+        let key = "_refreshInputTargetTrigger";
+        let pointer = reference(r.f, h, &r.c.data, key)?;
+        if r.flag("_refreshInputTargetOnCheckSpell")? {
+            refresh_target = Some(match pointer {
+                None => attack::Refresh::Current,
+                Some(k) => {
+                    let component = h
+                        .components
+                        .get(&k)
+                        .ok_or_else(|| r.f.reject(key, Data("require a trigger component")))?;
+                    let trigger =
+                        super::search::any_trigger(r.f, h, component.id, r.sources.character)?;
+                    attack::Refresh::Trigger(trigger.set_up(r.sources.searches))
+                }
+            });
+        }
     }
     Ok(Arc::new(attack::MultiAttack {
         base: read(r)?,
@@ -705,7 +780,10 @@ fn multi(r: &mut Row<'_, '_, '_>, read: AbilityReader, ranged: bool) -> Checked<
         first_buffs: r.flag("_onlyFeedActiveBuffToFirstOne")?,
         last_buffs: r.flag("_onlyFeedActiveBuffToLastOne")?,
         single_after_first: ranged && r.flag("_limitToOneTargetAfterFirstRound")?,
-        refresh_times: ranged && r.flag("_refreshTimesOnCastStart")?,
+        refresh_times: r.flag("_refreshTimesOnCastStart")?,
+        refresh_check: !ranged && r.flag("_refreshTimesOnCheckAnotherSpell")?,
+        wait_attack: r.flag("_waitForAttackEvent")?,
+        refresh_target,
         min_post: if ranged {
             Fp::from(0)
         } else {
@@ -810,8 +888,9 @@ fn contact(r: &mut Row<'_, '_, '_>, real_check: bool) -> Checked<Class> {
     }))
 }
 fn global(r: &mut Row<'_, '_, '_>) -> Checked<Class> {
+    let seconds = r.real("_interval")?;
     let interval = if r.flag("_forceTick")? {
-        let period = Fp::from_float(r.real("_interval")?);
+        let period = Fp::from_float(seconds);
         if period <= Fp::from(0) {
             return Err(r
                 .f
@@ -997,9 +1076,10 @@ fn sequence(r: &mut Row<'_, '_, '_>) -> Checked<Class> {
         let v = reference(r.f, h, &row, "validator")?
             .and_then(|k| h.components.get(&k))
             .ok_or_else(|| r.f.reject("validator", Data("require a loop validator")))?;
-        let read = find(VALIDATORS, super::common::short(v.name))
-            .ok_or_else(|| missing(v, r.sources.user))?;
-        loops.push((index, read(&mut Raw(r.f, &v.data))?));
+        loops.push((
+            index,
+            read_validator(r.f, r.sources.hierarchy, v, r.sources.user, &mut Vec::new())?,
+        ));
     }
     r.group(
         group::Sequence {

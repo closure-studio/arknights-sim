@@ -1,5 +1,5 @@
 //! Nodes that ask for the buffs of a unit, and those that write what they find.
-use super::{BUFF_KEY, BuffKey, Site, one_of, optional_key, require, target, wants, written_key};
+use super::{BUFF_KEY, BuffKey, Site, one_of, optional_key, require, target, wants};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{BattleController, BlackboardValue, BuffId, By};
@@ -226,7 +226,7 @@ pub(in crate::parts) fn assign_count(
 ) -> Result<Box<dyn ActionNode>> {
     let (target, own) = (target(node, "_targetType"), optional_key(node, "_buffKey"));
     let source = source(node, "_checkBuffSource", "_sourceType");
-    let to = written_key(node, "_stackCountKey").and_then(|to| {
+    let to = optional_key(node, "_stackCountKey").and_then(|to| {
         let missing = || node.reject("_stackCountKey", Data("require a key"));
         to.ok_or_else(missing)
     });
@@ -334,7 +334,7 @@ pub(in crate::parts) fn assign_board(
     let target = target(node, "_targetType");
     let source = source(node, "_checkAssignToBuffSource", "_assignToBuffSourceType");
     let (to, value) = (
-        written_key(node, "_blackboardKey"),
+        optional_key(node, "_blackboardKey"),
         optional_key(node, "_valueKey"),
     );
     let from = optional_key(node, "_buffKeyAssignFrom");

@@ -209,6 +209,7 @@ impl BattleController {
         class.init(own, &options, &run.ranges);
         own.extend = Fp::from(0);
         if let Some(owner) = own.owner.lock(self) {
+            self.unit_mut(owner).attack_tiles = [None, None];
             let extend = self.unit(owner).get(Attribute::RangeForwardExtend);
             self.extend_range(range, extend, true);
         }
@@ -224,6 +225,10 @@ impl BattleController {
         let shapes = own.origin.as_deref();
         if let Some(shapes) = shapes.and_then(|shapes| own.data.class.extended(shapes, extend)) {
             (own.shapes, own.extend) = (shapes, extend);
+            let owner = own.owner;
+            if let Some(id) = owner.lock(self) {
+                self.unit_mut(id).attack_tiles = [None, None];
+            }
         }
     }
 
@@ -235,6 +240,50 @@ impl BattleController {
     ) -> Option<Vec<InstanceId>> {
         let own = self.ranges.get(range).clone();
         own.data.class.find_targets(self, &own, at, ask)
+    }
+
+    pub(crate) fn mode_selector(&self, id: InstanceId) -> Option<SelectorRef> {
+        let unit = self.unit(id);
+        let trigger = unit.modes.get(unit.mode)?.trigger.as_ref()?;
+        self.trigger(trigger).selector.clone()
+    }
+    /// 2BC7110 / 2BC7500. A display selector overrides the trigger, not its extra ranges.
+    pub(crate) fn attack_range_tiles(
+        &mut self,
+        id: InstanceId,
+        origin: bool,
+    ) -> Arc<[GridPosition]> {
+        let u = self.unit(id);
+        let index = usize::from(origin);
+        if let Some(cached) = &u.attack_tiles[index] {
+            return cached.clone();
+        }
+        let spec = u.combat.modes.get(u.mode);
+        let display = spec
+            .and_then(|m| m.display)
+            .map(|key| u.selectors[key.0].clone())
+            .or_else(|| self.mode_selector(id));
+        let extras = spec
+            .into_iter()
+            .flat_map(|m| &m.extra_display)
+            .map(|key| u.selectors[key.0].clone());
+        let at = self.ability_position(id);
+        let mut tiles = Vec::new();
+        for selector in display.into_iter().chain(extras) {
+            let Some(range) = &self.selector(&selector).range else {
+                continue;
+            };
+            let mut range = self.ranges.get(range).clone();
+            if origin {
+                if let Some(shapes) = range.origin.take() {
+                    range.shapes = shapes;
+                }
+            }
+            tiles.extend(range.data.class.find_tiles(self, &range, at));
+        }
+        let tiles: Arc<[_]> = tiles.into();
+        self.unit_mut(id).attack_tiles[index] = Some(tiles.clone());
+        tiles
     }
 
     pub(super) fn find_tiles_in_range(&self, range: &RangeRef, at: Vec2) -> Vec<GridPosition> {

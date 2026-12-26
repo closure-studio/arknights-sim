@@ -562,7 +562,12 @@ fn enemies(log: &Log, stage: &Stage, prefabs: &PrefabData) -> Result<Vec<EnemySp
             let radius = mode_radius(own, &board);
             (Arc::clone(&board), RangeOptions { id: None, radius })
         };
-        let combat = prefabs.combat(log, key, false, options, None);
+        let combat = prefabs
+            .combat(log, key, false, options, None)
+            .map(|mut combat| {
+                combat.common_radius = own;
+                combat
+            });
         let volume = enemy.block_volume.filter(|&v| v >= 0);
         let die = if prefab.specific_dead {
             prefabs.die_time(log, key)?
