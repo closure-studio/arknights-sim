@@ -429,7 +429,7 @@ fn of_two_unique_buffs_with_one_key_only_the_first_comes() {
 
 /// Borrow the parts on Matoimaru to isolate their own dependencies.
 #[test]
-fn t10_j1_module_parts_use_the_ability_registry_then_check_their_templates() {
+fn module_parts_use_the_ability_registry_then_check_their_templates() {
     let read = |file: &str| {
         serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
     };
@@ -498,7 +498,7 @@ fn the_trait_of_a_module_is_the_ability_of_its_root_in_any_order() {
 
 /// The module of each exported operator that has one, at each level, on a member of phase 2.
 #[test]
-fn t10_j1_every_module_loads_or_is_refused_by_its_first_field() {
+fn every_module_loads_or_is_refused_by_its_first_field() {
     const TALENT: &str = "template hmau_t_1.eventToActions.ON_OUTPUT_MODIFIER[0].$type: no part is registered for CheckTargetInRange";
     for (operator, top, refusal) in [
         ("126_shotst", 70, ""),

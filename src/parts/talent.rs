@@ -128,24 +128,37 @@ struct Probability {
     key: String,
     from_buff: Option<String>,
     replace: bool,
+    mode: bool,
 }
 pub(super) fn addition(d: &mut dyn Fields) -> Result<Class> {
     Ok(Arc::new(Probability {
         mask: d.whole("_familyMask")? as u32,
-        key: d.word("_probKey")?.unwrap_or_default(),
+        key: d.word("_probKey")?.unwrap_or_else(|| "prob".into()),
         from_buff: None,
         replace: false,
+        mode: false,
     }))
 }
 pub(super) fn replace(d: &mut dyn Fields) -> Result<Class> {
     Ok(Arc::new(Probability {
         mask: d.whole("_familyMask")? as u32,
-        key: d.word("_probKey")?.unwrap_or_default(),
+        key: d.word("_probKey")?.unwrap_or_else(|| "prob".into()),
         from_buff: d.word("_syncProbWithBuffKey")?,
         replace: true,
+        mode: d.truth("_isModeTalent")?,
     }))
 }
 impl TalentClass for Probability {
+    fn probability(&self, board: &Blackboard) -> f32 {
+        board.number(&self.key).unwrap_or(1.)
+    }
+    fn detach(&self, b: &mut Battle, id: Id, i: usize) {
+        if self.mode {
+            b.cancel_replacement(id, Registrant::Talent(i));
+        } else if !self.replace {
+            b.equip_talent(id, i, false);
+        }
+    }
     fn attach(&self, _: &mut Battle, _: Id, _: usize) {}
     fn before(&self, b: &mut Battle, id: Id, i: usize, _: Channel, attack: &AbilityRef) -> bool {
         let Some(a) = b.talent_ability(id, i) else {
@@ -159,10 +172,14 @@ impl TalentClass for Probability {
             .as_ref()
             .and_then(|k| b.enabled_buffs(id, k, By::Anyone).next())
             .and_then(|v| b.unit(id).buffs.board(v.uid));
-        let board = from.map_or(&*b.unit(id).talents[i].spec.data.board, |r| {
-            b.board(Some(r))
-        });
-        let p = board.number(&self.key).unwrap_or(0.);
+        let mut p = b.unit(id).talents[i].probability;
+        if self.from_buff.is_some() {
+            let board = from.map_or(&*b.unit(id).talents[i].spec.data.board, |r| {
+                b.board(Some(r))
+            });
+            p = board.number(&self.key).unwrap_or(p);
+            b.unit_mut(id).talents[i].probability = p;
+        }
         if p < 1. - 1e-5 && !b.dice(p, "talent") {
             return true;
         }

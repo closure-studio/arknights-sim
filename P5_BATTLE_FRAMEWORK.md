@@ -2754,7 +2754,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 弹道的发射配置 `Shot` 和飞行流程 | T8 把里面的内容和攻击力副本换成节点的句柄，并复制“未命中”标志；近战和弹道的命中同时改走节点 | T9 | 副本用的就是 T8 要删的 `Content`，只能一起换；速度、寿命、抛物线和飞行流程在 T9 重写（已改）。多段射击按段换弹道、换挂点、最后一段另换（`0x30314A0`、`0x3030FE4`）在 `parts/ability/attack.rs` 的 `Several`；`_castToFirstRoundTargetLocationsAtProjectileBirth`（5 个预制体，`char_391_rosmon`、`skchr_chyue_3`）仍按字段拒绝，归 T9 第二轮 |
 | 整列目标直接当施放目标 | T7 换掉触发器、选择器和范围 | T8（已改） | `spell.rs` 从输入目标开始，按能力的选择器重新取得名单 |
 | 技能的 `Casting` | T10 已删；`SkillClass`、`SkillBehaviour` 使用 T8 的能力、计时和校验 | T10 | 替换按登记人撤销，出手前后都带通道；动态能力读 `range_radius`，按实例或别名移除，逆序卸下 |
-| 复活 | T10 做状态、参数、计时和两个入口，连同强制写生命和写生命的开关 `skipReborn` | T14 | 入口要问天赋，参数也来自天赋，放在 T6 只会留下没有人调的空函数。T10 还要做：空名单时持久的 Buff 留下，只听 T 100 的那个照样听到（`0x2BCE714`；`enemy_1589_pppdth`）；补间的时长和延迟（`0x2B9C464`–`0x2B9C5A8`；复活 5 秒、比例 0.5 的先等 2.5 秒）；单位公开“是不是在复活状态”，补间写回正数之后 `alive` 和它同时为真（问它的零件：`0x32F4ACC`、`0x307F6FC`、`0x3076798`、`0x309AC10`、`0x303A86C`，随各自的任务）。强制重装模式（T8）、敌人技能和阻挡（T12）、等波次（T13）、重加全局 Buff（T14）齐了，才放开有复活的敌人 |
+| 复活 | T10 做状态、参数、计时和两个入口，连同强制写生命和写生命的开关 `skipReborn` | T14 | 入口要问天赋，参数也来自天赋，放在 T6 只会留下没有人调的空函数。T10 已接：空名单时持久的 Buff 留下，只听 T 100 的那个照样听到（`0x2BCE714`；`enemy_1589_pppdth`）；补间的时长和延迟（`0x2B9C464`–`0x2B9C5A8`；复活 5 秒、比例 0.5 的先等 2.5 秒）；单位公开“是不是在复活状态”，补间写回正数之后 `alive` 和它同时为真（问它的零件：`0x32F4ACC`、`0x307F6FC`、`0x3076798`、`0x309AC10`、`0x303A86C`，随各自的任务）。强制重装模式（T8）、敌人技能和阻挡（T12）、等波次（T13）、重加全局 Buff（T14）齐了，才放开有复活的敌人 |
 | 等波次、等片段的检查点，不计总数的敌人，出生延迟 | T12 先会读 | T13 | 波次和片段的起点、两张名单、出怪队列减去出生延迟，都在 T13 才有，之前继续拒绝 |
 | 初始化之前装上的 Buff（`attach_talents`、`mount`） | T4 已换成运行时的容器：当场入列、入组、启用、登记修正，单位第一次更新时才开始，那时发 0、36、45 | T6（已改） | 装天赋时干员还不在对象表里，启用时的 24 找不到宿主，所以模板里有 24 或 25 的天赋继续拒绝，到 T6 解除；天赋的 Buff 带反制的也拒绝到 T6：它要结束的 Buff 这时没有办法收尾。初始化末尾写生命也在 T6 |
 | `add_buff` 里攻速和结束动画的组合限制 | T4 已删同键和时长的限制 | T8（已改） | 攻击时间变化通知已装上的能力，已经开始的施放保留当时的时长 |
@@ -2764,17 +2764,17 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | Buff 的 `isDamageMissable` | 按字段读取 | T8（已改） | 命中率每次施放抽一次，命中时按增益自己的标志决定是否跳过 |
 | 往黑板写 `mode`、`ability_name`、`element_type` 的节点 | 执行节点时才读取（`0x31D72EC`、`0x33027B8`、`0x3235980`） | T8（已改） | 模式取当前单位的组件；名字按已装顺序查找；元素取运行时写入的枚举 |
 | 节点的宿主选项 `_finishHostBuff`、`_useSourceHost`、`_checkTargetHost`、`_checkSourceHost` | 继续拒绝 | T11 | 现在的单位都没有宿主；召唤物和宿主关联在 T11 |
-| 强制收尾 `ForceRefreshFinishedBuffs` `0x27506F4` | T4 没有建 | T10 | 只有技能类 `CastSkillWithSuspendable` 调用（`0x2A69190`，经 `0x27B8528`），20 名干员有它。收尾函数只对引擎开放，P6 只加零件，做不了 |
-| 事件 110（`0x2BC63C4`） | T3 的表里有，没有人发 | T10 | 发送者只有节点 `TriggerNightmareWake`（`0x31C0A6C`），发事件的函数只对引擎开放。单位上的“待醒”记号（`0x2BC63AC`）只有血条读（`0x2B6F7F8`、`0x2B7A08C`、`0x347682C`、`0x3476E24`），不建 |
+| 强制收尾 `ForceRefreshFinishedBuffs` `0x27506F4` | `CastSkillWithSuspendable` 调用 `finish_buffs` | T10（已改） | `0x2A69190`，经 `0x27B8528`。见 `suspend_gate_checks_the_current_cast_number` |
+| 事件 110（`0x2BC63C4`） | `TriggerNightmareWake` 发给目标的 Buff | T10（已改） | `0x31C0A6C`。单位上的“待醒”记号（`0x2BC63AC`）只有血条读（`0x2B6F7F8`、`0x2B7A08C`、`0x347682C`、`0x3476E24`），不建 |
 | Buff 的 `triggerable` 标志 | T4 没有建 | P6 | 只有节点 `CheckTriggerableBuffsByKeys` 读，随它加上 |
 | 存下 Buff 的属性快照 `m_runtimeAttributesSnapshot`（`0x273DA28`） | T5 只接取快照时的那次读取，和 EXTEND 时把新黑板写进旧黑板（`0x274CB10`） | P6 | 只有节点 `ApplyCacheAtkDamageFromBuff`（`0x3223000`）和 `ApplyCacheAtkDamageByBuffBlackBoardCnt`（`0x32233D4`）读，随它们加上 |
 | `loadFromDB` 为真的 Buff | 按键取 `buff_table.json` 的表项，再合入请求的黑板（`0x2BFBE64`）；没有表项的拒绝 | T5 与 T8 之间（已改） | 内容要用到的零件仍各按自己的任务拒绝。这张表的黑板项没有字符串时不写 `valueStr`，与其他 excel 表相同 |
 | 元素爆发表 `ep_breakbuff_table.json` | 已读入，内容按键从 `buff_table.json` 取；节点 `ApplyFixedElementDamage` 加载时准备表中各元素的爆发 Buff，执行时才选元素 | T8（已改） | 随包的五种爆发都用到节点 `IsCharacterOrTokenOrTrap` 和 `IfTargetSide`，完整表仍需这些 P6 零件 |
 | 归零之后的处理 | T5 已把写生命、归零检查和“消费者”通知收在 `set_hp` 一处，归零后仍当场进入现有的离场流程，凶手由它传入 | T6（已改） | 死亡分流、凶手和离场在 T6 才重写。`hit` 里读旧内容的部分留到 T8 |
-| 写生命的三个开关 `force`、`noSource`、`skipReborn`（`0x27BD484`、`0x27BD598`–`0x27BD62C`、`0x27C00F8`） | T5 没有加，三个都按假写 | `force`、`noSource` T6（已改）；`skipReborn` T10 | 前两个随自杀加上。`InstantKill._skipReborn` 为真的，到 T10 之前拒绝 |
+| 写生命的三个开关 `force`、`noSource`、`skipReborn`（`0x27BD484`、`0x27BD598`–`0x27BD62C`、`0x27C00F8`） | 三个开关独立传到归零检查 | `force`、`noSource` T6（已改）；`skipReborn` T10（已改） | `skip_reborn_is_not_force_or_no_source` |
 | 受击流程的第一句：目标已消失就尝试取消（原因 NONE），并离开整个伤害段；这时还没看 `force`（`0x27C461C`–`0x27C4654`）。跳过的有不可伤、未命中、受击技力、事件 10、游戏模式定值和单位事件，治疗和元素两段照走。带位 7 和位 15 的修正也查一次（`0x27C13B4`），“仍不能被选中”的判断里还有一次（`0x27B55BC`） | T5 没有这一步，代码里也没有空的占位 | T6（已改） | “已消失”这个状态在 T6 才有 |
 | 受击流程的未命中 `_VerifyAbilityDamageMiss`（`0x27C431C`），和它要看的攻击类别 `attackType` | `parts/ability/hit.rs` 读攻击类别和未命中标志 | T8（已改） | 发射时逐发复制标志，近战取能力的标志；物理、法术命中率分开读 |
-| 技能等级表里以 `SpTypeIndex` 的成员命名的黑板键（`0x452BA34`），各添一种回复方式和它自己的增量；同时有几种方式的技能；`spType` 8；`maxChargeTime` 大于 1 | T5 的单位已按位存回复方式，花费和上限分开存；这几种数据仍拒绝加载 | T10 | 随包数据没有这样的键。上限 = 次数 × 花费，要和多次施放一起做 |
+| 技能等级表里以 `SpTypeIndex` 的成员命名的黑板键（`0x452BA34`），各添一种回复方式和它自己的增量；同时有几种方式的技能；`spType` 8；`maxChargeTime` 大于 1 | 按位存回复方式，花费和上限分开存 | T10（已改） | 上限 = 次数 × 花费；见 `initial_capacity_and_all_four_sources` |
 | 修正的原始来源 | T5 建了字段和目标类型 `MODIFIER_ORIGINAL_SOURCE`，没有东西写它，所以总是空 | P6 | 只有节点 `NoSourceDamage` 写（`0x32249F0`），随它加上 |
 | Buff 的护盾标志 `hasShield` 和伤害类型（`0x2740F2C`：事件 10 的列表里第一个 `_showShieldUI` 为真的 `BlockDamage`） | T5 读 `BlockDamage`，但不记这一项 | P6 | 除了血条，只有节点 `FilterByShieldValue` 读（`0x32D1B0C`，经 `0x2775EC0`、`0x27763DC`），随它加上 |
 | 节点 `ModifyAttributeRawDataByEntity`（`0x321B5A0`） | T5 建了改原始值的服务 `overwrite_raw`（`0x26FCA94`）和节点 `UpdateAttributeRawData` | T11 | 目标和来源都要是干员类，随包数据里只有召唤物和陷阱用；`_useCardSnapshot` 从牌组里取来源的卡片属性（`0x321B8C4`–`B970`） |
@@ -2827,6 +2827,8 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | `SwitchToRebornState` 和有复活的敌人 | 节点已接；不据此放开敌人 | 节点 T10，敌人 T14 | 见第 28 章。等波次的预设仍拒绝，T13 接波次进度 |
 | 天赋 `ActiveTalent` | T10 已删；`TalentSpec` 给数，`TalentInstance` 保管宿主、订阅和次数，`TalentClass` 决定装卸 | T10 | 光环仍归 T8，同一步进入的目标按 uid 排序，保留 `REORDERED`（见第 40 章） |
 | 技能跨部署保留的次数和黑板 | T10 存在现有的卡片上 | T11 | 卡片在 T11 才重写。要看召唤物是否有效、要改牌组的技能，T11 接通前继续拒绝 |
+| 动态能力的登记和逆序移除 | `battle/ability/host.rs` 的 `register_dynamic`、`remove_dynamic` 已接模式和范围，现由测试调用 | T11 | 首个生产调用是给卡片数据时的 `AssignDynamicAbility`（`0x2B5FDD4`）。重给数据前先移除旧绑定；新绑定读当前 GENERAL 范围（`0x2BCC558`） |
+| 同一张卡重给天赋数据 | 初次 `Character::init_unit` 传 `None`；`battle/talent.rs::assign_talents` 已实现 `Some(rows)` | T11 | 首个生产调用是卡片数据重赋（`0x2B5FBB0`、`0x2B6DD78`）；按原组件次序提供每一行，缺行传 `None` 使该组件失效，不压缩行号 |
 | 弹道的“触发”（`0x29E6370`，行为的槽 8，动作 TRIGGER） | T9 没有建；动作登记到 `TRIGGER` 的拒绝 | T14 | 唯一的调用者 `WangStoneHitBehaviour` 要环境管理器 `WangStoneTriggerManager`，随它加上 |
 | 登记在弹道上的事件回调（`0x29EA570`） | T9 没有建 | T14 | 唯一的调用者是 `Act56SideChainLinkController` |
 | 弹道在格子上的标记（`ProjectileTileMarkBehaviour`、`EnvTileMarkInRangeBehaviour`） | 按类名拒绝 | T14 | 标记归地块的环境（推断） |
@@ -2878,19 +2880,38 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 
 ### T10 核对索引
 
-下表用章名、冻结编号和用例定位，不按旧版行号定位。`t10_j` 是 `src/stage`、`src/engine/battle` 和 `tests/stage_cases` 的用例前缀。登记只表示有读者，不表示类的所有组合均可运行；还须通过能力、行为、校验器、模板和节点各自的检查。
+`stage/prefab/registered_tests.rs::shipped_skill_components_and_nodes` 遍历登记表，校验运行类、主能力、行为次序、Buff 段和字段关闭结果；节点走动作表。默认读 `tests/skill_prefabs`（全量扫描选出的 30 份原始记录）及数据表的模板。`SKILL_PREFABS` 可指定完整导出的目录。4,742 份记录加模板共检出 7,651 个登记组件和节点；6,921 个通过，730 个由明确规则拒绝，没有因字段无人读而拒绝的。55 项中只有 `UnlockCharacterSkillProgress` 无实例；锁定、解锁、恢复和重部署的数据对见 `progress_hook_locks_unlocks_restores_and_resets_shared_pairs`。组件通过不等于整个单位可部署。
 
-| 审定项 | 复查入口和能区分的输入 |
+| 审定项 | 复查入口和能区分行为的用例（短名是可直接筛选的子串） |
 |---|---|
-| J1–4、J24 | `t10_j1`、`t10_j2_j3_j4_j24`、`a_keyed_trait_reaches_the_slots_as_a_talent`：模组挂点、标签、精确级别、同键覆盖。`a_global_aura_of_a_mode_is_reattached_on_each_switch` 区分根和模式；借来的 `9` 不是根键。 |
-| J5–9、J22 | `t10_j5_j22` 对比普通缩放、白名单和双槽；`t10_j6_j7` 区分失效与卸下；`t10_j8` 分家族；`t10_j9` 对同一目标连加两次仍从 3 加到 5，末项可清范围。 |
-| J10–16、J26–27 | `t10_j10_j13`、`t10_j11_j13`、`t10_j14`、`t10_j16_j27`、`t10_j26`：工作板门槛、等待后复查、过半与发事件分离、5 × 0.5 向上取 3、14/16 初值；`skill_tests` 对账回放帧和首段前退款。 |
-| J17–21、J23 | `t10_j17` 至 `t10_j21` 区分附加与替换、不同登记者、再次现身、丢弃和费用位；`t10_j23`、`t10_v5` 用构造天赋验证两入口、重复请求、严格小于步长、跳问与强制写独立。 |
-| J25、J28 | `t10_j25` 用潜能免疫 9 和 0 区分面板投影；本索引只记录证据位置，不增运行时分支。 |
+| J1–4、J24；R14 | `stage/assembly.rs::mounts` 按层级插入，`parameters.rs::convert` 顺序覆盖；`equipment_keys_and_payloads_are_validated_independently`、`master_copy_is_exact_then_overrides_run_in_input_order`、`every_module_loads_or_is_refused_by_its_first_field`。 |
+| J5、J9、J22；R18 | `AssignmentPlan::talent`、`Blackboard::scale_talent`；`scale_exclusions_and_independent_number_and_string_imports`、`delta_to_one_and_ordinary_scale_are_both_supported`、`two_uses_the_original_target_and_range_is_last_write_even_for_another_kind`。`0x2A516CC` 写正时长且不覆盖 `attack@duration`。 |
+| J6–8；R15 | `battle/talent.rs::assign_talents`、`parts/talent.rs::Probability`；`reassign_invalidates_and_reactivates_only_valid_components`、`empty_probability_keys_keep_the_last_synced_value_and_detach_by_registrar`。`0x2FDBD5C` 只生成 `e` 键、识别 `_root`；换模式先卸后装（`0x2BC7690`、`0x2BCBF48`、`0x2BCBDC4`），见 `a_global_aura_of_a_mode_is_reattached_on_each_switch`。 |
+| J10–16；W20 | `battle/skill.rs` 以 `SkillClass` 代替 `Casting`；`minimum_precedes_free_and_global_counters_are_distinct`、`automatic_request_and_recheck_after_begin_are_separate`、`force_progress_never_sends_overload_synchronously`、`a_stun_protects_only_an_affecting_suspendable_skill`。 |
+| J17–19；K052 | `parts/skill.rs::next_target` 先问 PRE 可用性再查目标，附加不走 PRE；`pre_registration_tests_availability_before_search_and_cancels_only_its_owner`、`addition_pays_then_attaches_without_replacing_the_attack`、`multi_appear_can_be_armed_again_but_ordinary_cannot`、`dummy_attachment_is_opt_in`。替换结束先重置冷却再更新回复（`0x2A704A4`、`0x2A6F1C8`）。 |
+| J20–21；K059 | `parts/skill/ammo.rs`、`parts/skill.rs::Retrigger`；`ammunition_is_latched_capped_discarded_and_reset_by_the_tick`、`retrigger_charges_before_a_target_miss_and_refreshes_for_the_next_cast`、`cost_cast_charges_both_resources_and_shared_bits_are_not_interchangeable`。`0x2A66748` 的有效性仅用于显示，不检查剩余弹量。 |
+| J23；W21；Q04 | `battle/reborn.rs::common_reborn` 在解除阻挡前清四个行程累计值，保留采样节拍、上次位置和对象身份（`0x2B879B8`）；`enemy_rebirth_resets_samples_before_release_and_only_the_final_death_counts` 验波次和终死。不据此放开带技能或等波次的敌人。 |
+| J25；R11 | `parameters.rs::immune`、`parts/buff.rs`；`rank_immunity_only_projects_a_represented_field`、`a_module_can_lower_the_ratio_at_which_sp_come`。 |
+| J26–28；R17 | `stage/prefab/skill.rs`、`battle/skill.rs::update_sp_data`；`initial_capacity_and_all_four_sources`、`cost_node_ceil_no_clamp_and_duration_type_not_inferred`、`replacement_validates_the_trigger_separately_from_skill_type`。本索引不增运行时分支。 |
+| R12；R13 | `parts/node/{skill,unit}.rs`，命名查找和技能中断走宿主；`interrupt_fields_are_read_and_unimplemented_group_nodes_refused` 的运行反例是 `interrupt_resets_an_idle_cooldown_only_when_ignoring_the_effect_gate`、`interrupt_can_leave_the_skill_state_without_an_active_effect`、`a_skill_can_be_interrupted_and_lose_its_sp`。 |
+| R16；K058 | `stage/prefab/modes.rs`、`assembly.rs`；负索引下攻击板全供给（`0x2A87044`），范围只看明列的模式，不据负数切模式（`0x2BC7994`）；`a_mode_and_a_subtalent_resolve_ranges_by_usage_before_projecting_the_board`、`slots_resolve_by_reference_in_mode_order`。 |
+| W10；K062 | `parts/registry.rs`、`stage/prefab/{skill,talent}.rs` 分别登记和装配，实例按阶段处理；`shipped_skill_components_and_nodes`、`automatic_attach_waits_until_the_tick_after_expiry`。敌人技能由 T12 接入。 |
+| K025；K031 | `battle/{modifier,skill}.rs`，技力来源与收费分开；`sp_follow_the_captured_launches_and_hits`、`levels_accept_combined_recovery_charges_and_duration_types`、`initial_capacity_and_all_four_sources`。 |
+| K030；K070 | `battle/{modifier,reborn}.rs`，归零不是离场；`skip_reborn_is_not_force_or_no_source`、`zero_is_not_a_departure_and_completion_is_strict`。 |
+| K045 | `ModeRanges::get` 用途 1/2/4；`0x2BCC558` 在新动态绑定时读 `0x2A594B4` 写的索引；单独特性只收非空 TRAIT 增量（`0x2B6D788`）；`range_switch_affects_new_dynamic_bindings_not_live_ones`、`a_talent_without_its_own_range_uses_the_parent_range`、`a_separate_trait_gets_no_range_from_the_default_mode`。 |
+| K054；K057 | `Unit::kept` 保留能力，不跨部署保留技能施放和天赋实例；`recycled_skill_reuses_the_ability_but_not_its_cast_or_working_board`、`recycled_talent_rebinds_its_owner_and_grants_a_fresh_buff`、`mode_and_replacement_use_the_live_attachment_order_and_clamp_only_the_remainder`。 |
+| K055；K056 | `SkillClass`、`SkillBehaviour` 分开；`0x2A4E76C` 仅问效果，Toggle 的装上不等于停回技力；`toggle_attachment_alone_does_not_stop_recovery`、`during_replaces_its_grants_but_after_leaves_them_to_expire`。 |
+| K060；Q07 | `ability/cast.rs`、`battle/skill.rs::skill_once`；中断也走 AfterSkill 和逃逸计时（`0x2B74914`）；`interrupted_callback_observes_escape_before_the_state_exits`、`a_once_callback_may_recast_after_the_standing_callback`、`active_buffs_outlive_the_cast_and_are_removed_before_the_timer_is_cleared`。 |
+| K061；K063 | `battle/skill.rs` 和 `parts/skill/chant.rs`，动画等待与两段 Buff 计时分开；`chant_buffs_follow_two_independent_timers_and_interrupt_cleanup`、`a_multi_attack_counts_once_and_scales_its_interval_before_rounding`。 |
+| K069；K071；K072 | `parts/unit/{character,enemy}.rs` 分别判状态，公共步骤在 `battle/reborn.rs`；`dying_blocks_use_and_silence_only_interrupts_an_effect`、`an_early_exit_cancels_the_tween_without_granting_completion_hp`、`zero_is_not_a_departure_and_completion_is_strict`。 |
+| Q10；Q12；Q13；Q14 | `engine/random.rs`、`stage/assembly.rs`、`engine/context.rs`、`stage/prefab`；依次见 `a_dice_draws_for_every_chance_above_the_tolerance` 与 `every_way_to_choose_takes_its_own_number_of_draws`、`main_06_01_attaches_the_same_enemy_abilities_with_or_without_a_squad`、`a_clone_within_an_event_has_no_modifier`、`broken_references_name_field_and_target_without_a_substitute`。 |
+| F01；F02；F03；F04；F05 | 仅列本任务：技能事件和中断见 K061；`reborn_tests::Grant` 验证替换天赋实现；类名在 `parts/registry.rs`、能力预览随 `prefab/ability.rs` 的同一登记项；差异反例见下；旧 `Casting`、`ActiveTalent` 已删。字段归属和未登记依赖由 `shipped_skill_components_and_nodes` 和 `exported_operators_load_or_name_the_missing_dependency` 区分。 |
+
+**准入测试的运行反例**：`heals` 的时序见 `a_heal_of_oneself_follows_the_payment_at_once_and_lasts_a_period`、`a_short_animation_can_run_out_of_predelay_before_its_marker`；`skills` 见 `a_skill_that_enters_its_state_cuts_a_running_attack` 和 `a_skill_without_its_state_leaves_a_running_attack_alone`；`operators` 见 `enemy_options_filter_before_the_limit_and_the_trigger_checks_visibility`、`operator_talent_and_skill_scale_their_own_circle`；`capacity` 见 `an_operator_without_the_flag_needs_no_place_and_takes_none`；`ungrouped/whole` 见 `a_group_starts_with_the_children_that_are_ready`、`a_child_that_refuses_is_not_waited_for`、`the_block_checker_uses_the_board_bound_and_changes_which_passives_are_owned`。
 
 **差异反例**：S0 的 `stage/blackboard.rs:63` 会把 `duration` 3 缩成 6（D14）；`stage/assembly.rs:234/244/339` 前插部件（D15），`:180/360` 混用工作板与攻击的原始板（D16）。原 `battle/skill.rs:150` 只在入口判断一次，等待时掉到门槛下仍会施放；现在同一战局克隆后只让一边掉 1 点，该边不施放、不扣费（D59）。D13 的容差比较沿用 T5，不改自然回复的精确上限。
 
-**交接**：T11 传入卡片的 `masterInfos`、预置覆盖、召唤物关系，保留共享次数与黑板，区分每个组件池的旧数据。T12 接敌人技能、位移和复活的里程清理；T13 给等波进度；T14 接全局重挂及玩法标签。未登记的 `BuffTriggerEventCounter` 不是 `AbilityEventCounter`，不能拿后者代替它。`SkillProgressHooker` 需要格子和重部署数据的配置仍拒绝。复活计时和上述构造件的测试不等于验证了完整敌人关卡。
+**交接**：T11 传入卡片的 `masterInfos`、预置覆盖和召唤物关系，重给天赋和动态能力数据，保留共享次数、黑板和 `SkillProgressHooker` 的原地重部署数据对（`0x2A5FF40`）。T12 接敌人技能和阻挡，沿用已有行程采样与复活清零；T13 给等波进度；T14 接全局重挂及玩法标签。未登记的 `BuffTriggerEventCounter` 不是 `AbilityEventCounter`，不能拿后者代替它。构造复活天赋的敌人测试不等于放开完整敌人关卡。
 
 ### 每次合并
 

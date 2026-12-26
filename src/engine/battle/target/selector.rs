@@ -384,7 +384,16 @@ impl BattleController {
             !sees && !own.class.takes_camouflaged() && self.is_camouflaged_to(side, id);
         let extra = own.extra.clone();
         let extra = extra.zip(owner);
-        near && !camouflaged && extra.is_none_or(|(extra, owner)| extra.validates(self, owner, id))
+        near && !camouflaged
+            && extra.is_none_or(|(extra, owner)| {
+                extra.validates(self, owner, id)
+                    || extra.ignores_free()
+                        && own
+                            .given
+                            .options
+                            .as_ref()
+                            .is_some_and(|o| o.ignore_target_free)
+            })
     }
 
     /// 2B26230-54, 2B498F0-4990C: whether `id` is on the other side of `side` now and camouflaged.

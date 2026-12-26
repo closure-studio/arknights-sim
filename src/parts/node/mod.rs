@@ -371,10 +371,13 @@ fn node(field: Field<'_>, site: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>
     let mut node = field.object()?;
     let class = node.get("$type")?;
     let name = class.string()?;
-    let short = name.strip_prefix("Torappu.Battle.Action.Nodes+");
-    let short = short.and_then(|name| name.strip_suffix(", Assembly-CSharp"));
-    let short = short.unwrap_or(name);
-    let read = find(site.t.nodes, short).ok_or_else(|| class.unregistered(short))?;
+    let short = name
+        .strip_prefix("Torappu.Battle.Action.Nodes+")
+        .unwrap_or(name);
+    let short = short.strip_suffix(", Assembly-CSharp").unwrap_or(short);
+    let read = find(site.t.nodes, short)
+        .or_else(|| find(crate::parts::SKILL_NODES, short))
+        .ok_or_else(|| class.unregistered(short))?;
     let read = read(&mut node, site);
     node.close();
     read

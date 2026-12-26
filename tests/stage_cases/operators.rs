@@ -347,7 +347,7 @@ fn run_admission_rejects_unsupported_inputs_with_context() {
 /// Without a skill at level 1 of phase 0, without one fully developed, then with each skill at level 7:
 /// what the refusal names, or an empty text when the member loads.
 #[test]
-fn t10_j24_exported_operators_load_or_name_the_missing_dependency() {
+fn exported_operators_load_or_name_the_missing_dependency() {
     let mut cut = FIXTURE.clone();
     let read = |file: &str| {
         serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()

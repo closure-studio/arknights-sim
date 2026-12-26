@@ -344,6 +344,64 @@ fn the_talents_of_an_operator_find_the_hp_of_its_last_object() {
     assert!(b.unfinished(next) && b.alive(next));
 }
 
+fn recycled_operator() -> (BattleController, InstanceId) {
+    let mut b = super::skill_tests::alone(SPOT, &[(60, 1), (130, 0)], |run| {
+        let op = &mut run.squad[0];
+        op.panel.set(RespawnTime, Fp::from(1));
+        let data = with(buff("kept-talent", &[]), &[]);
+        op.talents = vec![op.combat.passive_talent(None, false, vec![data])];
+    });
+    super::skill_tests::run_to(&mut b, 40);
+    let id = super::skill_tests::only(&b);
+    (b, id)
+}
+
+#[test]
+fn recycled_skill_reuses_the_ability_but_not_its_cast_or_working_board() {
+    let (mut b, id) = recycled_operator();
+    let first = b.main_skill(id);
+    let board = b.ability(&first).board.clone();
+    b.write(
+        Some(&board),
+        "old",
+        crate::engine::BlackboardValue::Number(12.),
+    );
+    super::skill_tests::fill(&mut b, id);
+    assert!(b.use_skill(id));
+    b.skill_mut(id).state.pending_appear = true;
+    super::skill_tests::run_to(&mut b, 150);
+    let next = super::skill_tests::only(&b);
+    assert_ne!(id, next);
+    assert_eq!(first, b.main_skill(next));
+    assert_eq!(b.ability_owner(&first), next);
+    assert!(!b.ability(&first).cast.active && !b.skill(next).state.pending_appear);
+    assert_eq!(b.skill(next).state.count, 0);
+    assert_eq!(b.skill_count(next), 1);
+    assert_eq!(b.board(Some(&b.ability(&first).board)).number("old"), None);
+}
+
+#[test]
+fn recycled_talent_rebinds_its_owner_and_grants_a_fresh_buff() {
+    let (mut b, id) = recycled_operator();
+    let first = b.talent_ability(id, 0).unwrap();
+    let old = super::talent_tests::keyed(&b, id, "kept-talent");
+    assert_eq!(old.len(), 1);
+    let t = &mut b.unit_mut(id).talents[0];
+    t.uses = 3;
+    t.inherited = Some(Fp::from(1));
+    t.probability = 0.;
+    super::skill_tests::run_to(&mut b, 150);
+    let next = super::skill_tests::only(&b);
+    assert_ne!(id, next);
+    assert_eq!(b.talent_ability(next, 0).unwrap(), first);
+    assert_eq!(b.ability_owner(&first), next);
+    let t = &b.unit(next).talents[0];
+    assert_eq!((t.uses, t.inherited, t.probability), (0, None, 1.));
+    let new = super::talent_tests::keyed(&b, next, "kept-talent");
+    assert_eq!(new.len(), 1);
+    assert_ne!(new, old);
+}
+
 /// 274D720 asks nothing of the unit, so the buff of a talent also takes off those of the talents before it, and
 /// both have no start until the operator updates (274D6FC).
 #[test]

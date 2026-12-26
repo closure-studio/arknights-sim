@@ -96,7 +96,7 @@ impl Address {
 }
 
 #[test]
-fn t10_j9_two_uses_the_original_target_and_range_is_last_write_even_for_another_kind() {
+fn two_uses_the_original_target_and_range_is_last_write_even_for_another_kind() {
     use crate::stage::{Board, CandidateParameters, MemberParameters, Source};
     let source = Source::Trait {
         character: "actor".into(),

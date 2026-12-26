@@ -539,6 +539,7 @@ pub(crate) trait Fields {
     fn member(&mut self, name: &'static str, names: &[(&str, i32)], rule: Rule) -> Result<i32>;
     /// The number of an enum, whether or not one of its `names` has it.
     fn number(&mut self, name: &'static str, names: &[(&str, i32)]) -> Result<i32>;
+    /// An empty name table denotes plain integers, not enum values.
     fn members(
         &mut self,
         name: &'static str,
@@ -607,6 +608,9 @@ impl Fields for Object<'_> {
         let list = self.get(name)?;
         if list.value.is_null() {
             return Ok(Vec::new());
+        }
+        if names.is_empty() {
+            return every(list.items()?.map(|field| field.int()));
         }
         // The list is what breaks the rule.
         let member = |field: Field<'_>| {

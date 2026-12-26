@@ -427,20 +427,37 @@ fn a_talent_belongs_below_a_mode_by_its_ability() {
 }
 
 #[test]
-fn t10_j5_a_talent_without_its_own_range_uses_the_parent_range() {
+fn a_talent_without_its_own_range_uses_the_parent_range() {
     let mut characters = read(&format!("data/{CHARS}"));
-    let candidate = &mut characters[CROISSANT]["talents"][0]["candidates"][0];
-    candidate["rangeId"] = Value::Null;
-    let (root, _) = stage(SLIME, |_, _| {});
-    std::fs::write(root.0.join(CHARS), characters.to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
-    let mut input = input(&[(CROISSANT, 150, (3, 5), 1)]);
+    let (root, _) = stage(SLIME, |level, _| {
+        level["options"]["initialCost"] = json!(99);
+        level["waves"][0]["fragments"][0]["actions"][0]["preDelay"] = json!(60);
+    });
+    let mut input = input(&[(CROISSANT, 150, (3, 5), 1), (SPOT, 180, (3, 6), 1)]);
     input.squad[0].phase = 1;
-    Run::load(&data, ID, &PREFABS, &input).unwrap();
+    for (range, adjacent) in [(json!("x-5"), true), (Value::Null, false)] {
+        characters[CROISSANT]["talents"][0]["candidates"][0]["rangeId"] = range;
+        std::fs::write(root.0.join(CHARS), characters.to_string()).unwrap();
+        let data = GameData::open(&root.0).unwrap();
+        let run = Run::load(&data, ID, &PREFABS, &input).unwrap();
+        let mut b = replay::recorded(Arc::new(run), 0);
+        replay::advance_to(&mut b, 220);
+        assert_eq!(b.operators().count(), 2);
+        let buffs = story(&b, &["C", "S"]);
+        assert!(
+            buffs.iter().any(|r| r.ends_with(" C1 t_1[self]")),
+            "{buffs:?}"
+        );
+        assert_eq!(
+            buffs.iter().any(|r| r.ends_with(" S1 t_1[aura]")),
+            adjacent,
+            "{buffs:?}"
+        );
+    }
 }
 
 #[test]
-fn t10_j5_delta_to_one_and_ordinary_scale_are_both_supported() {
+fn delta_to_one_and_ordinary_scale_are_both_supported() {
     let mut skills = read(&format!("data/{SKILLS}"));
     let level = &mut skills["skchr_moeshd_1"]["levels"][0];
     let mut entries = level["blackboard"].as_array_mut().unwrap().iter_mut();
@@ -451,10 +468,25 @@ fn t10_j5_delta_to_one_and_ordinary_scale_are_both_supported() {
     let (root, _) = stage(SLIME, |_, _| {});
     std::fs::write(root.0.join(SKILLS), skills.to_string()).unwrap();
     let data = GameData::open(&root.0).unwrap();
-    for skill in [(0, 1), (0, 2)] {
+    for (skill, expected) in [((0, 1), (0.1_f32 - 1.) * 1.1 + 1.), ((0, 2), 0.1 * 1.2)] {
         let member = croissant((1, 1, 0), skill, None);
         let unit = data.assemble(&PREFABS, UnitRef::Member(&member)).unwrap();
         assert!(unit.unresolved.is_empty(), "{:?}", unit.unresolved);
+        let probability = |mode| {
+            let talent = unit
+                .talents
+                .iter()
+                .find(|t| t.definition.mode == Some(mode))
+                .unwrap();
+            &talent
+                .received
+                .iter()
+                .find(|p| p.key == "moeshd_t_1[self].prob")
+                .unwrap()
+                .value
+        };
+        assert_eq!(probability(0), &BlackboardValue::Number(0.1));
+        assert_eq!(probability(1), &BlackboardValue::Number(expected));
     }
 }
 

@@ -710,7 +710,7 @@ fn an_enemy_without_an_attack_slot_never_attacks_from_move() {
 }
 
 #[test]
-fn t10_j4_talent_switches_in_the_prefab_decide_who_takes_part() {
+fn talent_switches_in_the_prefab_decide_who_takes_part() {
     let mut r = record("character", SPOT);
     let mut objects = r.as_array().unwrap().iter();
     let at = objects

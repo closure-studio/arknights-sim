@@ -1018,6 +1018,41 @@ fn a_group_of_triggers_asks_no_further_than_it_must() {
     );
 }
 
+/// 2ABA9E0 filters before the ordinary limit. Only the ranged trigger can waive its own hidden check.
+#[test]
+fn enemy_options_filter_before_the_limit_and_the_trigger_checks_visibility() {
+    let (mut b, owner, [first, second]) = field([(5., 4.); 2]);
+    b.enemy_mut(first).level_type = 1;
+    b.enemy_mut(second).level_type = 0;
+    b.add_buff(second, None, flagged("hidden", Flag::Hidden))
+        .unwrap();
+    let find = |class, ignore, mask| {
+        let mut b = b.clone();
+        let finder = select(
+            &oldest(1),
+            "AdvancedSelectorWithEnemyOptions",
+            json!({
+                "_ignoreTargetFree":ignore, "_postFilter":11,
+                "_filterByEnemiesKey":false, "_checkReachableToOwner":false,
+                "_checkOwnerCanBlockEnemy":false, "_filterUnbalance":false,
+                "_filterNotInUnbalance":false, "_filterAbnormalImmune":false,
+                "_filterEnemyMassLevel":false, "_enemyLevelMask":mask, "_motionMask":3,
+                "_applyWay":255, "_allowNoneApplyWay":true, "_filterByEnemiesMode":false,
+                "_enemyMode":0, "_filterByEnemiesTag":false, "_enemyTag":"",
+                "_filterBuff":false, "_buffKeyExcluded":false, "_excludeInCombat":false,
+                "_excludeDisappeared":false
+            }),
+        );
+        let t = triggers(&mut b, owner, |s| finder.trigger(s, class, json!({})));
+        b.search_trigger(&t, true);
+        b.trigger_target(&t)
+    };
+    assert_eq!(find("RangedSelectorTrigger", true, 3), Some(first));
+    assert_eq!(find("RangedSelectorTrigger", true, 1), Some(second));
+    assert_eq!(find("RangedSelectorTrigger", false, 1), None);
+    assert_eq!(find("SelectorTrigger", true, 1), None);
+}
+
 /// RangeSelector.Reset 2B15048 replaces the check that a trigger adds. Two abilities can share a selector, whose
 /// last reset decides.
 #[test]

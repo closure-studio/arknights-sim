@@ -61,7 +61,6 @@ pub(super) struct Mounted<'a> {
     pub def: &'a Talent,
     pub asset: String,
     pub mode: Option<usize>,
-    pub key: String,
     pub raw: Board,
     pub working: Blackboard,
     pub range: Option<String>,
@@ -75,6 +74,8 @@ pub(super) struct AssignmentPlan<'a> {
     pub default_mode: usize,
     pub default_range: Option<String>,
     pub trait_board: Blackboard,
+    pub trait_range: Option<String>,
+    pub ranges: crate::entity::ModeRanges,
     pub mode_boards: Vec<Arc<Blackboard>>,
 }
 
@@ -289,45 +290,38 @@ impl<'a> AssignmentPlan<'a> {
                     .put("attack@duration", BlackboardValue::Number(n));
             }
         }
+        if let (Some(row), Some(skill)) = (row, skill) {
+            self.ranges.index = skill.range.index;
+            self.ranges.extra.clone_from(&skill.range.extra);
+            self.ranges.usage = skill.usage;
+            self.ranges.skill.clone_from(&row.range_id);
+        }
+        for mode in 0..graph.modes.len() {
+            let range = all.iter().filter(|t| t.mode == Some(mode)).find_map(|t| {
+                let c = p.keyed(&t.key)?;
+                if !t.def.skills.is_empty() && !t.def.skills.contains(&m.skill) {
+                    return None;
+                }
+                let overrides = c
+                    .board
+                    .blackboard
+                    .number("talent_override_rangeid_flag")
+                    .map_or(t.def.override_parent, |v| v > 0.);
+                c.range_id.clone().filter(|id| overrides && !id.is_empty())
+            });
+            self.ranges
+                .fallback
+                .push(range.or_else(|| self.default_range.clone()));
+        }
         for t in all {
             let d = t.def;
             let Some(c) = p.keyed(&t.key) else { continue };
             if !d.skills.is_empty() && !d.skills.contains(&m.skill) {
                 continue;
             }
-            let raw = &c.board.blackboard;
-            let mut working = raw.clone();
-            if row.is_some()
-                && d.scaled
-                && t.mode
-                    .is_none_or(|i| d.scale_modes.is_empty() || d.scale_modes.contains(&(i as i32)))
-            {
-                working.scale_talent(&self.skill, d.scale_keys.as_deref());
-            }
-            working.import(&self.skill, "talent@", d.numbers, d.strings);
-            let borrow = d.borrow_range
-                && self
-                    .skill
-                    .number("talent_range_flag")
-                    .is_some_and(|v| v > 0.);
-            let range = row
-                .filter(|_| borrow)
-                .and_then(|s| s.range_id.clone())
-                .filter(|s| !s.is_empty())
-                .or_else(|| c.range_id.clone())
-                .filter(|s| !s.is_empty())
-                .or_else(|| self.default_range.clone());
-            if let Some(id) = range.as_ref().filter(|_| d.write_range) {
-                working.put("projectile_range", BlackboardValue::String(id.clone()));
-            }
-            let mut delta = None;
-            for f in &graph.flow {
-                f.apply(p, 0, &t.key, raw, &mut working, &mut delta);
-            }
-            let range = delta.filter(|s| !s.is_empty()).or(range);
+            let (working, range) = self.talent(p, graph, d, &t.key, t.mode, c);
             self.talents.push(Mounted {
                 def: d,
-                key: t.key,
                 asset: t.asset,
                 mode: t.mode,
                 raw: c.board.clone(),
@@ -350,6 +344,52 @@ impl<'a> AssignmentPlan<'a> {
         for f in &graph.flow {
             f.apply(p, 2, "", &raw, &mut self.trait_board, &mut range);
         }
+        self.trait_range = range.filter(|s| !s.is_empty());
+    }
+    pub(super) fn talent(
+        &self,
+        p: &MemberParameters,
+        graph: &Graph,
+        d: &Talent,
+        key: &str,
+        mode: Option<usize>,
+        c: &CandidateParameters,
+    ) -> (Blackboard, Option<String>) {
+        let raw = &c.board.blackboard;
+        let mut working = raw.clone();
+        if p.skill.is_some()
+            && d.scaled
+            && mode.is_none_or(|i| d.scale_modes.is_empty() || d.scale_modes.contains(&(i as i32)))
+        {
+            working.scale_talent(&self.skill, d.scale_keys.as_deref());
+        }
+        working.import(&self.skill, "talent@", d.numbers, d.strings);
+        let borrow = d.borrow_range
+            && self
+                .skill
+                .number("talent_range_flag")
+                .is_some_and(|v| v > 0.);
+        let range = self
+            .ranges
+            .skill
+            .as_deref()
+            .filter(|id| borrow && !id.is_empty())
+            .or_else(|| c.range_id.as_deref().filter(|id| !id.is_empty()))
+            .or_else(|| mode.and_then(|m| self.ranges.get(m, 1)))
+            .or(self.default_range.as_deref());
+        if let Some(id) = range.filter(|_| d.write_range) {
+            working.put("projectile_range", BlackboardValue::String(id.into()));
+        }
+        let mut delta = None;
+        for f in &graph.flow {
+            f.apply(p, 0, key, raw, &mut working, &mut delta);
+        }
+        (
+            working,
+            delta
+                .filter(|id| !id.is_empty())
+                .or_else(|| range.map(str::to_owned)),
+        )
     }
 }
 
@@ -427,7 +467,6 @@ impl<'a> Assembly<'a> {
                 };
                 plan.talents.push(Mounted {
                     def: d,
-                    key: d.key.clone(),
                     asset: key.clone(),
                     mode: d.mode,
                     raw,
@@ -487,31 +526,7 @@ impl<'a> Assembly<'a> {
                 let slot = |a: &Arc<Ability>| SlotParameters {
                     received: receive(&boards, &a.blackboard_prefix),
                 };
-                let range_id = skill
-                    .filter(|(_, d)| d.ranges(i, 2))
-                    .and_then(|(s, _)| s.range_id.clone())
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| {
-                        plan.talents
-                            .iter()
-                            .filter(|t| t.mode == Some(i))
-                            .find_map(|t| {
-                                if !t
-                                    .raw
-                                    .blackboard
-                                    .number("talent_override_rangeid_flag")
-                                    .map_or(t.def.override_parent, |v| v > 0.)
-                                {
-                                    return None;
-                                }
-                                member?
-                                    .keyed(&t.key)?
-                                    .range_id
-                                    .clone()
-                                    .filter(|s| !s.is_empty())
-                            })
-                    })
-                    .or_else(|| plan.default_range.clone());
+                let range_id = plan.ranges.get(i, 2).map(str::to_owned);
                 modes.push(AssembledMode {
                     definition,
                     combat: definition.combat.as_ref().map(slot),

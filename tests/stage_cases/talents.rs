@@ -669,7 +669,7 @@ fn refusal(data: &GameData, prefabs: &PrefabData) -> String {
 }
 
 #[test]
-fn t10_j4_j5_talent_board_and_range_fields_do_not_bypass_ability_validation() {
+fn talent_board_and_range_fields_do_not_bypass_ability_validation() {
     let (_root, data) = duel(NCBOW, 10, RANG, &[("prob", 1.)]);
     let refused = |edit: &dyn Fn(&mut Value), field: &str| {
         let mut r = record("character", RANG);

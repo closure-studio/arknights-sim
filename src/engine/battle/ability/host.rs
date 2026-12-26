@@ -421,6 +421,13 @@ impl BattleController {
         }
         true
     }
+    fn general_range(&self, id: InstanceId, index: usize) -> crate::engine::RangeOptions {
+        let mut range = self.unit(id).modes[index].general_range.clone();
+        if self.has_skill(id) {
+            range.id = self.skill(id).ranges.get(index, 4).map(Arc::from);
+        }
+        range
+    }
     pub(crate) fn assign_mode(&mut self, id: InstanceId, index: usize, given: &Assignment) {
         let mode = self.unit(id).modes[index].clone();
         let mut data = given.clone();
@@ -433,6 +440,7 @@ impl BattleController {
             self.give_ability(a, id, &data);
         }
         data.family = Family::General;
+        data.range = self.general_range(id, index);
         for a in &mode.generals {
             self.give_ability(a, id, &data);
         }
@@ -444,10 +452,11 @@ impl BattleController {
         }
     }
     pub(crate) fn assign_commons(&mut self, id: InstanceId, default: &Assignment) {
-        let data = Assignment {
+        let mut data = Assignment {
             family: Family::General,
             ..default.clone()
         };
+        data.range.id = self.general_range(id, self.unit(id).default_mode).id;
         for a in self.unit(id).commons.clone() {
             self.give_ability(&a, id, &data);
         }
@@ -467,7 +476,7 @@ impl BattleController {
     /// 2BCC71C, 2BCD2C0. `create` constructs an independent component for each registration.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "T10 dynamic ability registration")
+        expect(dead_code, reason = "T11 AssignDynamicAbility on card assignment")
     )]
     pub(crate) fn register_dynamic(
         &mut self,
@@ -502,9 +511,10 @@ impl BattleController {
             if let Some(range) = given.board.text("range_id").filter(|s| !s.is_empty()) {
                 given.range.id = Some(Arc::from(range));
             } else {
-                given.range = self.unit(id).modes[mode.unwrap_or(self.unit(id).default_mode)]
-                    .general_range
-                    .clone();
+                given.range = self.general_range(id, mode.unwrap_or(self.unit(id).default_mode));
+                if root {
+                    given.range.radius = self.unit(id).combat.common_radius;
+                }
             }
             if let Some(radius) = data.board.number("range_radius") {
                 given.range.radius = radius;
@@ -530,7 +540,10 @@ impl BattleController {
         }
     }
     /// 2BCE064: first remove all matches, then allow detach callbacks to change the registrations.
-    #[cfg_attr(not(test), expect(dead_code, reason = "T10 dynamic ability removal"))]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "T11 removal on card data reassignment")
+    )]
     pub(crate) fn remove_dynamic(
         &mut self,
         id: InstanceId,

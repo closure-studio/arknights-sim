@@ -15,6 +15,6 @@ pub(crate) mod unit;
 
 pub(crate) use node::query::COMPARE;
 pub(crate) use registry::{
-    NODES, RANGES, SELECTORS, SKILL_BEHAVIOURS, SKILLS, TALENTS, TRIGGERS, VALIDATORS, find, sorts,
-    tile_filters,
+    NODES, RANGES, SELECTORS, SKILL_BEHAVIOURS, SKILL_NODES, SKILLS, TALENTS, TRIGGERS, VALIDATORS,
+    find, sorts, tile_filters,
 };

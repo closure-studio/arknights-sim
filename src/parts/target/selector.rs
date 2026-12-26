@@ -191,10 +191,70 @@ const ALLY: u8 = 1;
 
 /// AdvancedSelector.
 #[derive(Debug)]
-struct Plain(Advanced);
+struct Plain(Advanced, Option<EnemyOptions>);
+
+#[derive(Debug)]
+struct EnemyOptions {
+    levels: i32,
+    motion: i32,
+    way: i32,
+    none: bool,
+    mode: Option<i32>,
+    tag: Option<String>,
+    buff: Option<(String, bool)>,
+    no_combat: bool,
+    visible: bool,
+}
+
+pub(in crate::parts) fn enemy_options(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let base = Advanced::read(f)?;
+    for key in [
+        "_filterByEnemiesKey",
+        "_checkReachableToOwner",
+        "_checkOwnerCanBlockEnemy",
+        "_filterUnbalance",
+        "_filterNotInUnbalance",
+        "_filterAbnormalImmune",
+        "_filterEnemyMassLevel",
+    ] {
+        if f.truth(key)? {
+            return Err(f.reject(key, Scope("require an additional enemy filter (P6)")));
+        }
+    }
+    f.ignore(
+        crate::read::Unused::Native,
+        &[
+            "_filterEnemyKeyMode",
+            "_enemyKey",
+            "_avoidObstacleLike",
+            "_abnormalFlagImmune",
+            "_massCompareType",
+            "_massLevel",
+        ],
+    );
+    let options = EnemyOptions {
+        levels: f.whole("_enemyLevelMask")?,
+        motion: f.whole("_motionMask")?,
+        way: f.whole("_applyWay")?,
+        none: f.truth("_allowNoneApplyWay")?,
+        mode: f
+            .truth("_filterByEnemiesMode")?
+            .then_some(f.whole("_enemyMode")?),
+        tag: f
+            .truth("_filterByEnemiesTag")?
+            .then_some(f.word("_enemyTag")?.unwrap_or_default()),
+        buff: f.truth("_filterBuff")?.then_some((
+            f.word("_buffKey")?.unwrap_or_default(),
+            f.truth("_buffKeyExcluded")?,
+        )),
+        no_combat: f.truth("_excludeInCombat")?,
+        visible: f.truth("_excludeDisappeared")?,
+    };
+    Ok(Arc::new(Plain(base, Some(options))))
+}
 
 pub(in crate::parts) fn advanced(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
-    Ok(Arc::new(Plain(Advanced::read(f)?)))
+    Ok(Arc::new(Plain(Advanced::read(f)?, None)))
 }
 
 impl SelectorClass for Plain {
@@ -213,6 +273,29 @@ impl SelectorClass for Plain {
         own: &SelectorRef,
         found: &mut Vec<InstanceId>,
     ) {
+        // 2ABA9E0 removes non-enemies and filters before the ordinary sort and limit.
+        if let Some(o) = &self.1 {
+            found.retain(|&id| {
+                if !battle.is_enemy(id) {
+                    return false;
+                }
+                let enemy = battle.enemy(id);
+                o.levels & (1 << enemy.level_type) != 0
+                    && o.motion & if enemy.ground { 1 } else { 2 } != 0
+                    && (o.none && enemy.way == 0 || i32::from(enemy.way) & o.way != 0)
+                    && o.mode.is_none_or(|m| m == battle.unit(id).mode as i32)
+                    && o.tag.as_ref().is_none_or(|tag| enemy.tags.contains(tag))
+                    && (!o.visible || enemy.state() != Some(crate::entity::EnemyState::Disappear))
+                    && o.buff.as_ref().is_none_or(|(k, exclude)| {
+                        battle
+                            .enabled_buffs(id, k, crate::engine::By::Anyone)
+                            .next()
+                            .is_some()
+                            != *exclude
+                    })
+                    && (!o.no_combat || !battle.in_combat(id))
+            });
+        }
         self.0.post_filter(battle, own, found);
     }
 }

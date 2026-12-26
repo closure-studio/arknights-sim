@@ -216,7 +216,7 @@ pub(super) fn animated() -> Animated {
         buffs: Arc::default(),
     }
 }
-fn grant(key: &str, seconds: i32) -> Arc<BuffData> {
+pub(super) fn grant(key: &str, seconds: i32) -> Arc<BuffData> {
     let mut data = buff(key, &[]);
     data.lifetime = Some(Fp::from(seconds));
     Arc::new(data.into())
@@ -665,8 +665,20 @@ fn a_multi_attack_counts_once_and_scales_its_interval_before_rounding() {
         assert_eq!(b.ability(&a).cast.spells, spells);
     }
     assert_eq!(b.behaviour::<Count>(&a, n).used, 1);
-    assert_eq!(b.behaviour::<Count>(&a, n).recover_limit, Some(2));
-    b.behaviour_mut::<Count>(&a, n).reset();
+    let mut data = assignment();
+    Arc::make_mut(&mut data.board).put(
+        "ammo_recover_limit_count",
+        crate::engine::BlackboardValue::Number(1.),
+    );
+    b.give_ability(&a, id, &data);
+    let counter = b.behaviour_mut::<Count>(&a, n);
+    counter.used = 4;
+    assert_eq!(counter.recover(3, false), 1);
+    assert_eq!(counter.recover(3, false), 0);
+    assert_eq!(counter.recover(2, true), 2);
+    counter.discard(false);
+    assert_eq!(counter.recover(1, true), 0);
+    counter.reset();
     assert_eq!(b.behaviour::<Count>(&a, n).progress(), Fp::from(1));
     assert_eq!(*seen.lock().unwrap(), 1);
     assert_eq!(

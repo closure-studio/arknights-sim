@@ -38,58 +38,104 @@ type BehaviourReader = fn(&mut Row<'_, '_, '_>) -> Checked<Behaviour>;
 type CheckerReader = fn(&mut Row<'_, '_, '_>) -> Checked<Arc<dyn Checker>>;
 
 // Registry keys are exact, including the namespace. Unknown neighbours are not presumed cosmetic.
-const ABILITIES: &[(&str, AbilityReader)] = &[
-    ("EmptyAbility", |_| Ok(Arc::new(action::EmptyAbility))),
-    ("EmptyAnimatedAbility", |r| Ok(Arc::new(r.animated()?))),
-    ("MeleeAttack", melee),
-    ("RangedAttack", ranged),
-    ("MultiMeleeAttack", |r| multi(r, melee, false)),
-    ("MultiRangedAttack", |r| multi(r, several, true)),
-    ("Heal", |r| Ok(Arc::new(r.heal(false)?))),
-    ("RangedHeal", |r| {
-        Ok(Arc::new(heal::RangedHeal {
-            base: r.heal(true)?,
-            shot: r.shot()?,
-            mount: r.mount()?,
-        }))
-    }),
-    ("AnimatedActionToOwnerAbility", |r| {
-        Ok(Arc::new(action::ToOwner {
-            base: r.animated()?,
-            actions: r.actions()?,
-        }))
-    }),
-    ("AnimatedActionToTargetAbility", |r| {
-        Ok(Arc::new(action::ToTarget {
-            base: r.animated()?,
-            actions: r.actions()?,
-            attack: r.attack_type()?,
-            dynamic: r.flag("_useDynamicAttackType")?,
-        }))
-    }),
-    ("ActiveBuffAbility", active),
-    ("PassiveBuffAbility", passive),
-    ("ToggleablePassiveBuffAbility", toggle),
-    ("PassiveAttachmentAbility", attachment),
-    ("TriggerWhenTakenDamageAbility", |r| {
-        Ok(Arc::new(passive::TakenDamage {
-            actions: r.actions()?,
-            buffs: r.buffs("_buffs")?,
-            include_self: r.flag("_alwaysIncludeSelf")?,
-        }))
-    }),
-    ("AuraAbility", |r| contact(r, false)),
-    ("AuraAbilityRealCheck", |r| contact(r, true)),
-    ("GlobalAuraAbility", global),
-    ("AbilitySequenceGroup", sequence),
-    ("AbilityParallelGroup", parallel),
-    ("AbilityFirstSucceedGroup", first_succeed),
-    ("AbilitySelectableGroup", selectable),
-    ("AbilityRandomGroup", random),
-    ("EliminateProjectileAbility", |r| {
-        Ok(Arc::new(projectile_aura::Eliminate(r.animated()?)))
-    }),
-    ("ProjectileAuraAbility", projectiles),
+#[derive(Clone, Copy)]
+enum Entry {
+    Plain(AbilityReader),
+    Buff(AbilityReader),
+    Scaled(AbilityReader, &'static str),
+}
+use Entry::{Buff, Plain, Scaled};
+
+pub(super) fn preview(c: &Component<'_>) -> (bool, Option<&'static str>) {
+    match class(c).and_then(|key| find(ABILITIES, key)) {
+        Some(Buff(_)) => (true, None),
+        Some(Scaled(_, key)) => (false, Some(key)),
+        _ => (false, None),
+    }
+}
+const ABILITIES: &[(&str, Entry)] = &[
+    (
+        "EmptyAbility",
+        Plain(|_| Ok(Arc::new(action::EmptyAbility))),
+    ),
+    (
+        "EmptyAnimatedAbility",
+        Plain(|r| Ok(Arc::new(r.animated()?))),
+    ),
+    ("MeleeAttack", Scaled(melee, "atk_scale")),
+    ("RangedAttack", Scaled(ranged, "atk_scale")),
+    (
+        "MultiMeleeAttack",
+        Scaled(|r| multi(r, melee, false), "atk_scale"),
+    ),
+    (
+        "MultiRangedAttack",
+        Scaled(|r| multi(r, several, true), "atk_scale"),
+    ),
+    (
+        "Heal",
+        Scaled(|r| Ok(Arc::new(r.heal(false)?)), "heal_scale"),
+    ),
+    (
+        "RangedHeal",
+        Scaled(
+            |r| {
+                Ok(Arc::new(heal::RangedHeal {
+                    base: r.heal(true)?,
+                    shot: r.shot()?,
+                    mount: r.mount()?,
+                }))
+            },
+            "heal_scale",
+        ),
+    ),
+    (
+        "AnimatedActionToOwnerAbility",
+        Plain(|r| {
+            Ok(Arc::new(action::ToOwner {
+                base: r.animated()?,
+                actions: r.actions()?,
+            }))
+        }),
+    ),
+    (
+        "AnimatedActionToTargetAbility",
+        Plain(|r| {
+            Ok(Arc::new(action::ToTarget {
+                base: r.animated()?,
+                actions: r.actions()?,
+                attack: r.attack_type()?,
+                dynamic: r.flag("_useDynamicAttackType")?,
+            }))
+        }),
+    ),
+    ("ActiveBuffAbility", Buff(active)),
+    ("PassiveBuffAbility", Plain(passive)),
+    ("ToggleablePassiveBuffAbility", Plain(toggle)),
+    ("PassiveAttachmentAbility", Plain(attachment)),
+    (
+        "TriggerWhenTakenDamageAbility",
+        Plain(|r| {
+            Ok(Arc::new(passive::TakenDamage {
+                actions: r.actions()?,
+                buffs: r.buffs("_buffs")?,
+                include_self: r.flag("_alwaysIncludeSelf")?,
+            }))
+        }),
+    ),
+    ("AuraAbility", Plain(|r| contact(r, false))),
+    ("AuraAbilityRealCheck", Plain(|r| contact(r, true))),
+    ("GlobalAuraAbility", Plain(global)),
+    ("AbilitySequenceGroup", Plain(sequence)),
+    ("AbilityParallelGroup", Plain(parallel)),
+    ("AbilityFirstSucceedGroup", Plain(first_succeed)),
+    ("AbilitySelectableGroup", Plain(selectable)),
+    ("AbilityRandomGroup", Plain(random)),
+    (
+        "EliminateProjectileAbility",
+        Plain(|r| Ok(Arc::new(projectile_aura::Eliminate(r.animated()?)))),
+    ),
+    ("ProjectileAuraAbility", Plain(projectiles)),
 ];
 const BEHAVIOURS: &[(&str, BehaviourReader)] = &[
     ("ProjectileMoveScaleBehaviour", |r| {
@@ -197,17 +243,23 @@ fn missing(c: &Component<'_>, user: User<'_>) -> crate::read::Reported {
     }
     .unregistered(c.name)
 }
-fn read_validator(
+pub(super) fn read_validator(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     v: &Component<'_>,
-    user: User<'_>,
+    user: Option<User<'_>>,
     path: &mut Vec<i64>,
 ) -> Checked<Validator> {
     if path.contains(&v.id) {
         return Err(f.reject("_validators", Data("require acyclic validator references")));
     }
-    let read = find(VALIDATORS, super::common::short(v.name)).ok_or_else(|| missing(v, user))?;
+    let read = find(VALIDATORS, super::common::short(v.name)).ok_or_else(|| match user {
+        Some(user) => missing(v, user),
+        None => f.reject(
+            v.name,
+            crate::read::Rule::Skills("no registered skill validator"),
+        ),
+    })?;
     let mut validator = read(&mut Raw(f, &v.data))?;
     if validator.class.combine().is_some() {
         path.push(v.id);
@@ -318,7 +370,7 @@ pub(super) fn validator(
     let missed = || f.reject(key, Data("require a target validator"));
     let v = h.components.get(&k).ok_or_else(missed)?;
     let own = f.below(&format!("{key}."));
-    read_validator(&own, h, v, user, &mut Vec::new()).map(Some)
+    read_validator(&own, h, v, Some(user), &mut Vec::new()).map(Some)
 }
 fn mount(f: &Faults<'_>, number: i32) -> Checked<MountKind> {
     let kind = u8::try_from(number).ok().filter(|kind| *kind < 30);
@@ -364,7 +416,7 @@ impl Components {
             .components
             .get(&index)
             .ok_or_else(|| f.reject("ability", Data("require a component, not a GameObject")))?;
-        let read = class(c)
+        let (Plain(read) | Buff(read) | Scaled(read, _)) = class(c)
             .and_then(|key| find(ABILITIES, key))
             .ok_or_else(|| missing(c, s.user))?;
         super::combat::awakes(f, h, c.owner);
@@ -1219,7 +1271,13 @@ fn sequence(r: &mut Row<'_, '_, '_>) -> Checked<Class> {
             .ok_or_else(|| r.f.reject("validator", Data("require a loop validator")))?;
         loops.push((
             index,
-            read_validator(r.f, r.sources.hierarchy, v, r.sources.user, &mut Vec::new())?,
+            read_validator(
+                r.f,
+                r.sources.hierarchy,
+                v,
+                Some(r.sources.user),
+                &mut Vec::new(),
+            )?,
         ));
     }
     r.group(

@@ -81,6 +81,8 @@ mod push;
 mod push_tests;
 mod reborn;
 #[cfg(test)]
+mod reborn_tests;
+#[cfg(test)]
 mod recovery_tests;
 mod scheduler;
 #[cfg(test)]
@@ -91,15 +93,19 @@ mod sequence_tests;
 mod side_tests;
 mod skill;
 #[cfg(test)]
+mod skill_component_tests;
+#[cfg(test)]
 mod skill_tests;
+#[cfg(test)]
+mod sp_component_tests;
 #[cfg(test)]
 mod sp_tests;
 mod state;
 #[cfg(test)]
 mod state_tests;
-#[cfg(test)]
-mod t10_tests;
 mod talent;
+#[cfg(test)]
+mod talent_component_tests;
 #[cfg(test)]
 pub(super) mod talent_tests;
 mod target;

@@ -63,6 +63,10 @@ pub(crate) trait TriggerClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe 
             battle.reset_selector(&selector, ability, extra);
         }
     }
+    /// RangedSelectorTrigger.Validator can waive the trigger's extra visibility check (2B49568).
+    fn ignores_free(&self) -> bool {
+        false
+    }
     /// SelectorTrigger.Validator 2B49858 (slot 16): what it adds to the check of its selector.
     fn validates(&self, battle: &BattleController, owner: InstanceId, id: InstanceId) -> bool {
         !battle.is_hidden_to(owner, id) && !battle.is_camouflaged_to(battle.unit(owner).side, id)

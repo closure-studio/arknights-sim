@@ -214,6 +214,8 @@ mod common;
 mod flow;
 mod modes;
 mod projectile;
+#[cfg(test)]
+pub(crate) mod registered_tests;
 mod search;
 mod skill;
 mod talent;
@@ -907,7 +909,7 @@ impl Fields for Raw<'_> {
             slot.elements()?.map(|number| number.field.int()).collect()
         })?;
         let known = |number| names.iter().any(|&(_, known)| known == number);
-        let all = numbers.iter().all(|&number| known(number));
+        let all = names.is_empty() || numbers.iter().all(|&number| known(number));
         all.then_some(numbers)
             .ok_or_else(|| self.0.reject(name, rule))
     }

@@ -111,6 +111,7 @@ impl UnitClass for EnemyClass {
                 battle.reach_exit(id, true);
             } else {
                 battle.update_current_tile(id, false);
+                battle.enemy_mut(id).sample_travel(dt);
             }
         } else {
             let (stage, enemy) = battle.stage_and_enemy(id);

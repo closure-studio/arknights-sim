@@ -216,7 +216,7 @@ impl<'a> Slot<'a, '_> {
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::stage) struct ModeIndices {
     pub(in crate::stage) index: i32,
-    extra: Vec<i32>,
+    pub(in crate::stage) extra: Vec<i32>,
 }
 
 impl ModeIndices {
@@ -293,7 +293,7 @@ pub(super) fn sub_talents(h: &Hierarchy<'_>) -> Result<Vec<Talent>> {
         .collect()
 }
 
-fn talent(
+pub(super) fn talent(
     h: &Hierarchy<'_>,
     c: &Component<'_>,
     owners: &[usize],

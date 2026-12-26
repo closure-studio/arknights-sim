@@ -54,13 +54,27 @@ pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
     ("ReplacementSkill", skill::replace),
     ("ReplacementSkillFixed", skill::fixed),
 ];
+use skill::BehaviourReader::{Plain, Singles, Stages};
 pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
-    ("BuffDuringSkill", skill::during),
-    ("BuffAfterSkill", skill::after),
-    ("SkillSubTalents", skill::subtalents),
-    ("SkillProgressHooker", skill::progress),
-    ("ChantBeforeSkill", skill::chant),
-    ("ModifySpDataAfterSkillCast", skill::modify_sp),
+    ("BuffDuringSkill", Plain(skill::during)),
+    ("BuffAfterSkill", Plain(skill::after)),
+    ("SkillSubTalents", Plain(skill::subtalents)),
+    (
+        "SkillProgressHooker",
+        Singles(skill::progress, &["_restoreSkillBuff", "_endSkillBuff"]),
+    ),
+    (
+        "ChantBeforeSkill",
+        Stages(
+            skill::chant,
+            [
+                "_buffsWhenStartChant",
+                "_buffsWhenMainChantEnd",
+                "_buffsWhenExtraChantEnd",
+            ],
+        ),
+    ),
+    ("ModifySpDataAfterSkillCast", Plain(skill::modify_sp)),
 ];
 pub(crate) const TALENTS: &[(&str, talent::Reader)] = &[
     ("Talent", talent::ordinary),
@@ -79,7 +93,13 @@ pub(crate) const TALENTS: &[(&str, talent::Reader)] = &[
 
 use super::node::skill as skill_node;
 /// `Torappu.Battle.Action.Nodes+<class>, Assembly-CSharp`.
-pub(crate) const NODES: &[(&str, NodeReader)] = &[
+pub(crate) const SKILL_NODES: &[(&str, NodeReader)] = &[
+    ("AmmoSkillCountModifier", skill_node::ammo),
+    ("AssignEnemyMoveDistIntoBlackboard", skill_node::distance),
+    (
+        "AssignEnemyMoveSpeedByTotalDistIntoBlackboard",
+        skill_node::speed,
+    ),
     (
         "AssignSkillProgressToSharedBlackboard",
         skill_node::assign_progress,
@@ -106,6 +126,8 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("TriggerSkill", skill_node::trigger),
     ("UnlockCharacterSkillProgress", skill_node::unlock),
     ("UpdateCharSkillSelectorByBlackboard", skill_node::selector),
+];
+pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("AOEDamage", aoe_damage),
     ("AddTempLifePoint", add_temp_life_point),
     ("AlwaysNext", always_next),
@@ -188,6 +210,7 @@ pub(crate) const RANGES: &[(&str, RangeReader)] = &[
 pub(crate) const SELECTORS: &[(&str, SelectorReader)] = &[
     ("AdvancedProjectileSelector", selector::of_projectiles),
     ("AdvancedSelector", selector::advanced),
+    ("AdvancedSelectorWithEnemyOptions", selector::enemy_options),
     ("AdvancedSelectorWithinHpRatio", selector::within_hp_ratio),
     (
         "AdvancedSelectorWithinHpRatioInBb",
@@ -211,6 +234,7 @@ pub(crate) const TRIGGERS: &[(&str, TriggerReader)] = &[
     ("AlwaysTrigger", trigger::always),
     ("GroupTrigger", trigger::group),
     ("NeverTrigger", trigger::never),
+    ("RangedSelectorTrigger", trigger::ranged),
     ("SelectorOrAlwaysTrigger", trigger::selects_or_always),
     ("SelectorTrigger", trigger::selects),
     ("TileTrigger", trigger::tiles),

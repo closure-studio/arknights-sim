@@ -244,7 +244,7 @@ fn a_value_comes_from_the_board_and_otherwise_from_the_prefab() {
 }
 
 #[test]
-fn t10_j26_j27_levels_accept_combined_recovery_charges_and_duration_types() {
+fn levels_accept_combined_recovery_charges_and_duration_types() {
     let m = member(SPOT, 0, 0, 1);
     for (pointer, value, field) in [
         ("/durationType", json!(2), "durationType"),
@@ -298,7 +298,7 @@ fn t10_j26_j27_levels_accept_combined_recovery_charges_and_duration_types() {
 }
 
 #[test]
-fn t10_j10_skill_fields_use_component_readers_and_validate_references() {
+fn skill_fields_use_component_readers_and_validate_references() {
     let m = member(SPOT, 0, 0, 1);
     let r = record("skill", HEAL);
     let mut objects = r.as_array().unwrap().iter();
@@ -365,7 +365,7 @@ fn an_entry_that_neither_the_attack_nor_a_node_reads_changes_nothing() {
 }
 
 #[test]
-fn t10_j18_replacement_validates_the_trigger_separately_from_skill_type() {
+fn replacement_validates_the_trigger_separately_from_skill_type() {
     let entry = |key: &str, value: Value| json!([{"key": key, "value": value}]);
     let row_cases = [
         (STEWARD, SHOT, "/skillType", json!(1), "skillType Manual"),
@@ -515,7 +515,7 @@ fn t10_j18_replacement_validates_the_trigger_separately_from_skill_type() {
 
 /// The ability reads its owner's attack time at runtime.
 #[test]
-fn t10_j12_no_pre_behaviour_can_follow_the_attack_of_an_operator() {
+fn no_pre_behaviour_can_follow_the_attack_of_an_operator() {
     let ends = |record, class| no_pre(record, class, ["Attack", "Attack", "Idle"]);
     let spot = member(SPOT, 0, 0, 1);
     let time = |m: &AttributeModifier| m.attribute == Attribute::BaseAttackTime;
@@ -546,7 +546,7 @@ fn the_scale_of_a_replacement_defaults_to_one() {
 }
 
 #[test]
-fn t10_j20_secondary_skills_are_checked_by_their_ability_graph() {
+fn secondary_skills_are_checked_by_their_ability_graph() {
     for (character, field) in [
         (
             BUBBLE,
@@ -569,7 +569,7 @@ fn t10_j20_secondary_skills_are_checked_by_their_ability_graph() {
 
 /// ReplacementSkillFixed (2A70DBC, 2A70E90) registers ahead otherwise. It has one field more.
 #[test]
-fn t10_j18_fixed_replacement_with_tick_disabled_loads_by_class() {
+fn fixed_replacement_with_tick_disabled_loads_by_class() {
     let class = "Torappu.Battle.ReplacementSkillFixed";
     let mut r = record("skill", SHOT);
     let skill = component(&mut r, REPLACE);
@@ -690,7 +690,7 @@ fn modes_can_share_a_trigger_whatever_their_ranges() {
 
 /// The template that a buff names for its mode, read as those of the talents are.
 #[test]
-fn t10_j15_restart_and_invalid_mode_nodes_are_distinct() {
+fn restart_and_invalid_mode_nodes_are_distinct() {
     let (root, _) = row(|_| {});
     let m = member(SPOT, 0, 0, 1);
     let file = root.0.join(TEMPLATES);

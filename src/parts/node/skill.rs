@@ -2,16 +2,12 @@
 //! not necessarily those of the owner of the skill.
 use super::{Site, one_of, optional_key, target};
 use crate::engine::{
-    BattleController, BlackboardValue as Value, BuffEvent,
+    BattleController, BlackboardValue as Value, BuffEvent, Fp,
     action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType, Layer, Snapshot},
 };
 use crate::entity::ProgressAction;
-use crate::read::{
-    Object, Result,
-    Rule::{Data, Skills},
-    Unused,
-};
+use crate::read::{Object, Result, Rule::Data, Unused};
 
 #[derive(Debug)]
 struct Node(ActionTargetType, Action);
@@ -25,12 +21,14 @@ enum Action {
     Wake,
     Reborn,
     CheckReborn,
+    Distance(String),
+    Speed(String, [String; 3]),
     Mark(bool),
     Duration(Vec<i32>),
     Update(bool),
     Selector(String, bool, i32, Option<String>),
     Trigger(bool),
-    Auto(bool, Option<ActionTargetType>),
+    Auto(bool, Option<(ActionTargetType, bool)>),
     Sp {
         cost: Option<String>,
         ratio: Option<String>,
@@ -38,6 +36,7 @@ enum Action {
         minimum: bool,
         only: bool,
     },
+    Ammo(Box<crate::parts::skill::AmmoChange>),
     Progress(ProgressAction),
     Assign(Option<String>),
 }
@@ -49,6 +48,23 @@ macro_rules! readers {
     )+};
 }
 readers! {
+    ammo(n,"_targetType")=>{
+        let modify = n.bool("_modifyMaxCount")?;
+        let restore = n.bool("_restoreMaxCount")?;
+        let add = optional_key(n,"_addCountBBKey")?.filter(|_| !restore);
+        let maximum = modify.then_some((add,n.int("_addCount")?,n.bool("_addCountUsePercent")?));
+        let enabled = n.bool("_recoverEventCount")?;
+        let key = optional_key(n,"_recoverCountBBKey")?.filter(|_| enabled);
+        let base = n.int("_recoverCount")?;
+        let percent = n.bool("_recoverCountUsePercent")?;
+        let skip = n.bool("_recoverSkipLimitCheck")?;
+        let recover = key.map(|key| (key,base,percent,skip));
+        let consume = n.bool("_consumeEventCount")?;
+        let count = n.int("_consumeCount")?;
+        let consume = optional_key(n,"_consumeCountBBKey")?.filter(|_| consume).map(|key| (key,count));
+        let discard = n.bool("_discardRemainingCount")?.then_some((n.bool("_discardSoft")?,n.bool("_triggerConsumeEvent")?));
+        Action::Ammo(Box::new(crate::parts::skill::AmmoChange{maximum,recover,consume,discard,use_result:n.bool("_useEvtRetAsReturnValue")?}))
+    };
     free(n,"_targetType")=>Action::Free(n.bool("_noSp")?);
     manual(n,"_targetType")=>Action::Manual(n.bool("_value")?);
     range(n,"_targetType")=>Action::Range(n.int("_mode")?);
@@ -63,13 +79,18 @@ readers! {
     wake(n,"_targetType")=>Action::Wake;
     in_reborn(n,"_ownerType")=>Action::CheckReborn;
     reborn(n,"_targetType")=>{n.ignore(Unused::Native,&["_isForce"]);Action::Reborn};
+    distance(n,"_targetType")=>Action::Distance(n.string("_blackboardKey")?.into());
+    speed(n,"_targetType")=>{
+        let key = n.string("_blackboardKey")?;
+        let keys = ["dist","sample_duration","invalid_sample_count"].map(|suffix|format!("enemy_move_speed_state@{key}@{suffix}"));
+        Action::Speed(key.into(),keys)
+    };
     mark(n,"_target")=>Action::Mark(n.bool("_markInBlackboard")?);
     modify_board(n,"_targetType")=>Action::Update(n.bool("_updateSkillAbilitySelector")?);
     trigger(n,"_targetType")=>Action::Trigger(n.bool("_checkBeforeTrigger")?);
     auto(n,"_targetType")=>{
         let input=if n.bool("_useInputTarget")? {
-            if n.bool("_fallbackToProjectileSource")?{return Err(n.reject("_fallbackToProjectileSource",Skills("require projectile source (T9)")));}
-            Some(target(n,"_inputTargetType")?)
+            Some((target(n,"_inputTargetType")?,n.bool("_fallbackToProjectileSource")?))
         }else{n.ignore(Unused::Native,&["_fallbackToProjectileSource","_inputTargetType"]);None};
         Action::Auto(n.bool("_checkBeforeTrigger")?,input)
     };
@@ -82,7 +103,11 @@ readers! {
 }
 impl ActionNode for Node {
     fn allowed_source(&self) -> SourceType {
-        ALL
+        if matches!(self.1, Action::Distance(_)) {
+            crate::engine::action::BUFF
+        } else {
+            ALL
+        }
     }
     fn execute(
         &self,
@@ -100,6 +125,42 @@ impl ActionNode for Node {
                 b.raise(BuffEvent::NightmareWake, id, Layer::default());
             }
             Action::Reborn => return b.try_reborn(id, true),
+            Action::Distance(key) => {
+                if !b.is_enemy(id) {
+                    return false;
+                }
+                b.write(board, key, Value::Number(b.enemy(id).travel.distance));
+            }
+            Action::Speed(key, [dist, time, invalid]) => {
+                if !b.is_enemy(id) || key.is_empty() {
+                    return false;
+                }
+                let sample = b.enemy(id).travel;
+                let data = b.board(board);
+                let distance = Fp::from_float(sample.distance);
+                let mut speed = Fp::from(0);
+                // Similar uses FP.EN2 (99EA174, 99EC80C), not the ordinary comparison tolerance.
+                let similar = |a: Fp, b: Fp| (a - b).raw_value().abs() <= 42_949_673;
+                if let (Some(d), Some(t), Some(n)) =
+                    (data.number(dist), data.number(time), data.int(invalid))
+                {
+                    let (d, t) = (Fp::from_float(d), Fp::from_float(t));
+                    if (!distance.below(d) || similar(distance, d))
+                        && (!sample.sampled.below(t) || similar(sample.sampled, t))
+                    {
+                        if similar(sample.sampled, t) {
+                            return true;
+                        }
+                        if n == sample.invalid {
+                            speed = (distance - d).max(Fp::from(0)) / (sample.sampled - t);
+                        }
+                    }
+                }
+                b.write(board, dist, Value::Number(sample.distance));
+                b.write(board, time, Value::Number(sample.sampled.as_float()));
+                b.write(board, invalid, Value::Number(sample.invalid as f32));
+                b.write(board, key, Value::Number(speed.as_float()));
+            }
             Action::CheckReborn => return b.is_reborning(id),
             Action::Mark(write) => {
                 let hp = b.unit(id).hp / b.unit(id).max_hp();
@@ -112,7 +173,7 @@ impl ActionNode for Node {
             _ if !b.has_skill(id) => return false,
             Action::Duration(types) => return types.contains(&b.skill(id).duration_type),
             Action::Pending => b.skill_mut(id).state.pending_appear = true,
-            Action::Range(mode) => b.skill_mut(id).state.range_mode = *mode,
+            Action::Range(mode) => b.skill_mut(id).ranges.index = *mode,
             Action::Free(value) => b.skill_mut(id).state.free = *value,
             Action::Manual(value) => b.skill_mut(id).state.manual_only = *value,
             Action::Overload => return b.force_overload(id),
@@ -123,8 +184,15 @@ impl ActionNode for Node {
                 if *check && !b.skill_available(id) {
                     return false;
                 }
-                return if let Some(t) = input {
-                    b.use_auto_skill_to_target(id, b.action_target(s, *t))
+                return if let Some((t, fallback)) = input {
+                    let target = b.action_target(s, *t).or_else(|| {
+                        if *fallback {
+                            b.action_target(s, ActionTargetType::ProjectileSource)
+                        } else {
+                            None
+                        }
+                    });
+                    b.use_auto_skill_to_target(id, target)
                 } else {
                     b.automatic_skill(id)
                 };
@@ -178,6 +246,10 @@ impl ActionNode for Node {
                 if *minimum {
                     b.skill_mut(id).state.minimum = config.cost;
                 }
+            }
+            Action::Ammo(change) => {
+                let values = b.board(board).clone();
+                return change.apply(b, id, s.buff, &values);
             }
             Action::Progress(action) => return b.progress_action(id, *action),
             Action::Assign(key) => {

@@ -1075,7 +1075,7 @@ impl ModuleLevel {
 }
 
 #[test]
-fn t10_j25_rank_immunity_only_projects_a_represented_field() {
+fn rank_immunity_only_projects_a_represented_field() {
     let m = Member {
         card: 1,
         character: "actor".into(),

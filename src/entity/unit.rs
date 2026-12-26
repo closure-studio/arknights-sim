@@ -625,6 +625,7 @@ impl Character {
     pub(crate) const STUN: i32 = 5;
     pub(crate) const DEAD: i32 = 6;
     pub(crate) const BORN: i32 = 7;
+    pub(crate) const DYING: i32 = 11;
     pub(crate) const DISAPPEAR: i32 = 8;
     pub(crate) const FROZEN: i32 = 9;
     pub(crate) const REBORN: i32 = 10;

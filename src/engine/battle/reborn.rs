@@ -36,6 +36,8 @@ impl BattleController {
         self.unit_mut(id).rebirth.request = Some(data.clone());
         if state > 0 {
             if self.is_enemy(id) {
+                // 2B879B8 resets the totals, not the ticker or its last sampled position.
+                self.enemy_mut(id).travel = Default::default();
                 self.release(id);
             } else {
                 self.release_all(id);

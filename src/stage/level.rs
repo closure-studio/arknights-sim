@@ -592,6 +592,7 @@ pub(crate) struct EnemyData {
     pub(crate) move_speed: f32,
     pub(crate) life_reduction: i32,
     /// What its level adds to its maximum of each element.
+    pub(crate) level_type: i32,
     pub(crate) extra_ep: i32,
     pub(super) attributes: Attributes,
     pub(super) range_radius: Option<f32>,
@@ -1423,7 +1424,8 @@ fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<Enemy
         row.reject("lifePointReduce", Data(rule))
     });
     // An undefined one is NORMAL.
-    let extra_ep = extra_ep(layers.last(|layer| layer.level_type).unwrap_or(0));
+    let level_type = layers.last(|layer| layer.level_type).unwrap_or(0);
+    let extra_ep = extra_ep(level_type);
     let extra_ep =
         extra_ep.ok_or_else(|| row.reject("levelType", Data("require NORMAL, ELITE or BOSS")));
     if row.not_count_in_total == Some(true) {
@@ -1445,6 +1447,7 @@ fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<Enemy
         motion: motion?,
         move_speed: move_speed?,
         life_reduction: life_reduction?,
+        level_type,
         extra_ep: extra_ep?,
         attributes: layers.attributes(),
         range_radius: layers.last(|layer| layer.range_radius),
