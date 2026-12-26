@@ -1497,7 +1497,9 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ## 22. 能力
 
-能力是预制体上的组件。普通攻击、技能效果、天赋效果、光环、被动 Buff都由能力执行；技能和天赋可以持有能力，另有自己的数据、装卸时机和查询接口。
+能力是预制体上的组件。普通攻击、技能效果、天赋效果、光环、被动 Buff 都由能力执行；技能和天赋可以持有能力，另有自己的数据、装卸时机和查询接口。
+
+**T8 实现。** [读取器](src/stage/prefab/ability.rs) 按组件引用构图。同一预制体的两个模式引用同一组件时，只有一个能力；不同实例不共享战斗状态。`AbilityRef` 指向战斗堆里的组件，`AbilityPtr` 另存赋值时的主人指针（`0x29E4D4C`、`0x2688590`），并不要求主人存活。类的步骤在 [class.rs](src/engine/battle/ability/class.rs)，具体实现和附加行为分别在 [ability](src/parts/ability) 和 [behaviour](src/parts/behaviour)。
 
 用到的计时方式见[“等待和计时”](#等待和计时)：能力冷却用普通计时器；Buff 周期、技力和生命回复用精确计时器；施放中的等待是协程。计时器换周期有三种方式，由调用者选定：重新开始（可选立即就绪或等整周期）；保留**已走时间**（`0x3E6ED00`）；保留**进度比例**（`0x3E6EDCC`）。直接写余量不能超过自己的周期。
 
@@ -1578,6 +1580,10 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 **能力事件**共 9 种。是否执行动作由发起者决定；执行时只设能力和来源，不设目标，还原后再按次序通知行为。ON_SPELL_ON 和 ON_ATTACK_FINISH 只通知行为；后者每次施放只发一次。
 
+### 打击节点与发射
+
+`0x3018DAC` 装配的是动作列表。附加伤害、主伤害、元素伤害之间用 `AlwaysNext` 隔开。倍率合并以原始倍率为底，不在上一次结果上累乘。只有交出弹道动作或登记处要求缓存才做预处理（`0x268BC30`、`0x3030194`）；查询用途不写缓存。普通命中优先读现有来源，强制缓存的节点只读缓存；没有来源也没有缓存（−1）就返回假。已发射的两发若拿着同一个 `HitRef`，都读最后一次写入；替换节点（`0x30181C8`）不改变旧列表。未命中标志则在发射时逐发复制。近战的 `buff_prob` 逐目标判断，不挡伤害。
+
 ### 时间从哪来
 
 原版：`AbstractAnimatedAbility`，cs 21104。
@@ -1616,6 +1622,12 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 - 施放被直接丢弃时，**不通知“施放结束”**，也没有 ON_CAST_END。因卸下而丢弃的，还有 ON_DETACHED；被下一次施放顶掉的，什么都没有。
 - 除钩子外还能做三件事：启动自己的协程、登记宿主事件（宿主是行为，能力丢弃施放时**停不到它们**，要自己收尾）；被技能和节点按类型找到，例如读写弹药计数；向宿主登记查询者，例如受击范围。
 - 行为可以改等待用的事件和播放速度，**会改变命中时刻**，不能当作表现忽略。
+
+### 开关和光环
+
+- 开关被动先装检查器并取初值，强制切换一次（`0x30A6AA8`）。切换时先应用取反，按旧的恢复时刻决定能否加被动，最后才记下一次恢复时刻（`0x30A6100`、`0x30A68AC`）。
+- [接触表](src/engine/battle/ability/contacts.rs) 按光环和目标分配分别记重叠数。物理步内直接派发进入和离开，在推动位置回写之前。进入门槛未过不登记（`0x3071648`）；已登记但校验不通过的，仍重叠时每十个能力更新从后往前重试。普通光环通过后不再检查，`AuraAbilityRealCheck` 继续检查并撤回失效的增益。多碰撞体和同时进入的次序见第 40 章。
+- 全场光环不查重叠表。装上时遍历单位，按配置订阅出生、复活等事件或计时复查；卸下时取消订阅。给出的增益由各自的能力按目标和增益编号记录，不由天赋槽位统一收回。
 
 ### 能力组
 
@@ -2485,19 +2497,19 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | 2 | 事件和收尾里，动作的来源固定写成宿主；只有开始时用真正的来源 | 每次执行都用这个 Buff 自己的来源（`0x2749B90`），可以为空 | `engine/battle/action.rs` `raise`；`engine/battle/buff.rs` `finish_buff` | T3 |
 | 3 | 凶手取修正的来源，或由参数传入 | 凶手是上下文里 `source` 栈的栈顶 | `engine/battle/modifier.rs` `set_hp`；`engine/battle/lifecycle.rs` `finish_by` | T6（已改） |
 | 4 | 只有敌人死亡时才给来源发“击杀” | 任何单位，离场原因算死亡且凶手不空就发 | `engine/battle/lifecycle.rs` `finish_enemy`、`finish_character` | T4（已改）；原因 3、5、8 T6（已改） |
-| 5 | 每发弹道各存一份攻击力和打击内容 | 弹道与能力共用节点；缓存的攻击力是**最后一次**发射时写入的。能力换掉节点后，已飞出的仍用旧节点 | `engine/object/projectile.rs` `launch` | T8 |
+| 5 | 每发弹道各存一份攻击力和打击内容 | 弹道与能力共用节点；缓存的攻击力是**最后一次**发射时写入的。能力换掉节点后，已飞出的仍用旧节点 | `engine/battle/ability/hit.rs`、`engine/object/projectile.rs` `launch` | T8（已改） |
 | 6 | 每次发事件都重新取 Buff 列表 | 同一单位最外层遍历拷贝一次，嵌套的事件共用；途中新加的 Buff 听不到 | `engine/battle/action.rs` `raise` | T3 |
 | 7 | 修正者带标志时，只统一收尾一次 | 按标志、组合、免疫、组合免疫的次序，逐位当场回调，不看有效值有没有变 | `engine/battle/buff.rs` `retouch` | T5（已改） |
 | 8 | 攻击范围前伸不能为负；穿透比例没有上限 | 前伸没有下限；穿透比例上限为 1 | `entity/unit.rs` `clamp` | T5（已改） |
-| 9 | 能力按 技能 → 公共 → 攻击 更新 | 按装上的先后更新：出生时模式能力在前、公共能力在后；换模式后新模式排到最后 | `entity/unit.rs` `attached` | T8 |
-| 10 | 加 Buff 的能力停止生效：先归零冷却，再收回 Buff | 中断 → 收回 Buff → 归零冷却（`0x303B6A8`）。归零只属于这类能力，不是通用规则 | `engine/battle/attack.rs` `stop_affect` | T8 |
-| 11 | 因目标没了而结束，总是清冷却 | 还没有生效过才清，读的是结束那一刻的生效次数 | `engine/battle/attack.rs` `end_cast` | T8 |
-| 12 | 触发器搜到的整列目标直接成为施放目标 | 触发器只留一个“输入目标”；能力绑了选择器就按自己的中心再搜一次，再按开关补上输入目标 | `engine/battle/attack.rs` `find_attack`、`cast` | T8 |
+| 9 | 能力按 技能 → 公共 → 攻击 更新 | 按装上的先后更新：出生时模式能力在前、公共能力在后；换模式后新模式排到最后 | `engine/battle/ability/host.rs` `tick_abilities` | T8（已改） |
+| 10 | 加 Buff 的能力停止生效：先归零冷却，再收回 Buff | 中断 → 收回 Buff → 归零冷却（`0x303B6A8`）。归零只属于这类能力，不是通用规则 | `parts/ability/buff.rs` `stop_affect` | T8（已改） |
+| 11 | 因目标没了而结束，总是清冷却 | 还没有生效过才清，读的是结束那一刻的生效次数 | `engine/battle/ability/cast.rs` `common_finish_cast` | T8（已改） |
+| 12 | 触发器搜到的整列目标直接成为施放目标 | 触发器只留一个“输入目标”；能力绑了选择器就按自己的中心再搜一次，再按开关补上输入目标 | `engine/battle/ability/spell.rs` `standard_targets` | T8（已改） |
 | 13 | 技力够不够施放，与技力回满，用同一个精确比较 | 施放前的检查带容差；自然回复判满仍是精确比较 | `entity/skill.rs` `charged`；`entity/sp.rs` `due` | T5（已改，随 46 一起） |
 | 14 | 天赋缩放乘全部数值 | 默认不乘 `"duration"` 和 `"stun"`；也可以只乘指定的键 | `engine/blackboard.rs` `scaled` | T10 |
 | 15 | 模组带来的天赋总在最前 | 按它在预制体层级里的位置 | `stage/assembly.rs` `new` | T10 |
 | 16 | 天赋给攻击黑板的 `attack@` 键，取自缩放后的表 | 取自天赋数据，不缩放（`0x2A87044`） | `stage/assembly.rs` `new` | T10 |
-| 17 | 光环拒绝过的目标不再询问；每个干员只有一个光环，只影响干员 | 仍在范围里而被拒绝过的，每 10 个 Tick 重试；光环个数和目标类型不限 | `engine/battle/buff.rs` `enter_auras` | T8 |
+| 17 | 光环拒绝过的目标不再询问；每个干员只有一个光环，只影响干员 | 仍在范围里而被拒绝过的，每 10 个 Tick 重试；光环个数和目标类型不限 | `parts/ability/aura.rs` `tick_ability` | T8（已改） |
 | 18 | 敌人走到终点：先清 Buff，再放开阻挡；一律扣生命点 | 进入出口状态时先放开阻挡，再清 Buff；切换状态被拒绝的，由离场那一步放开。此刻是“无害”的不扣 | `engine/battle/lifecycle.rs` `finish_enemy` | T6（已改）；无害 T13 |
 | 19 | 死亡和走到出口固定延迟 1 秒回收，撤退立即 | 延迟还是立即，由游戏模式按原因决定；秒数是单位的虚属性，≤ 0（容差）就当场回收 | `engine/battle/lifecycle.rs` `destroy_entity` | T6（已改） |
 | 20 | 建单位时就写好 HP | 初始化的最后一步才写；此前装上天赋和牌组 Buff 时，HP 还没有写 | `entity/unit.rs` `new` | T6（已改） |
@@ -2516,8 +2528,8 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | 33 | 每次搜索都按宿主当前阵营判断目标阵营 | 重置时换算成掩码存下；换阵营后不自动更新，等选择器下次重置 | `engine/battle/target/` `TargetOptions::bind` | T7（已改） |
 | 34 | 选同阵营目标就当作治疗，排除免治疗的单位 | 看能力的用途，与选哪个阵营无关 | `engine/battle/target/options.rs` | T7（已改） |
 | 35 | 敌人一律算已落位，干员一律算地面单位 | 读目标当前的落位状态和可变的移动方式 | `entity/unit.rs` `is_target_free`；`engine/battle/select.rs` `on_ground` | T7（已改） |
-| 36 | 光环在物理模拟之后统一扫描一遍 | 接触时当场回调，发生在模拟过程中 | `engine/battle/buff.rs` `enter_auras` | T2 开接触入口，T8 接光环 |
-| 37 | 施放协程挂在全局 | 挂在能力自己身上；每次恢复前查它是否激活，停用就终止，不算正常结束 | `engine/battle/attack.rs` `start_cast` | T8 |
+| 36 | 光环在物理模拟之后统一扫描一遍 | 接触时当场回调，发生在模拟过程中 | `engine/object.rs` `simulate_physics`、`engine/battle/ability/contacts.rs` | T2、T8（已改） |
+| 37 | 施放协程挂在全局 | 挂在能力自己身上；每次恢复前查它是否激活，停用就终止，不算正常结束 | `engine/battle/ability/cast.rs`、`engine/coroutine.rs` | T8（已改） |
 | 38 | 失败的操作一律留到下一帧；同一时刻的操作在加载时拒绝 | 只有开了重试选项才留；同一时刻的按 `LegacySort` 排。半个步长用常量是对的，见[“十九步”](#十九步) | `engine/battle/player.rs` `replay_operations` | T2 |
 | 39 | 物理按对象槽位逐个模拟、当场写回 | 先整体模拟一步，再按登记次序逐个写回 | `engine/object.rs` `simulate_physics` | T2 |
 | 40 | 按名字查黑板，取第一个同名项，不看类型 | 取第一个名字和类型都符合的；合并到空表时原样照搬，重复的键也保留 | `stage/blackboard.rs` `get`、`assign` | T3 |
@@ -2533,11 +2545,11 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | 50 | 敌人每次新建，对象池只记每个模板的个数 | 从池里取回旧对象，换 uid，只重置规定的字段 | `engine/object.rs` `allocate` 和两条 `shortcut:`；`engine/battle.rs` `take_recycled` | T6（已改）；对象仍不复用，池里留下重置和初始化都不写的字段，见[“任务”](#37-任务)一章的接线表 |
 | 51 | 同阵营的无敌目标，除沉睡外都选不中 | 目标条件只对不同阵营查“不可选中”；同阵营的由附加校验决定 | `engine/battle/target/options.rs` | T7（已改） |
 | 52 | 先按条件筛完再查范围，没有 128 个的上限；整表排序后截断 | 物理查询收满 128 个就停；排序时逐个插入，超过上限就去掉队尾 | `engine/battle/target/range.rs`、`sort.rs` | T7（已改） |
-| 53 | 施放的首帧只跳过冷却 | 跳过这个能力的整个更新，行为也不调 | `entity/ability.rs` `tick`；`engine/battle/attack.rs` `tick_entity` | T8 |
-| 54 | 攻击回技力，看能力是不是公共能力 | 看能力是不是伤害或治疗能力 | `engine/battle/attack.rs` `spell` | T8 |
-| 55 | 出手前的通知之后，仍用原来的能力和目标 | 重新取当前攻击和目标，再施放 | `engine/battle/attack.rs` `cast` | T8 |
-| 56 | 切换模式：先恢复朝向，再重启状态机 | 重启 → 范围置脏、发 75 → 恢复朝向 | `engine/battle/attack.rs` `change_mode`；`engine/battle/action.rs` `run_node` | T8 |
-| 57 | 替换普通攻击：先装能力，再登记；撤销时余量原样写回 | 清旧替换 → 登记 → 装上；撤销时余量不超过对方的周期，最后卸下替换能力 | `entity/unit.rs` `replace_attack`、`restore_attack` | T8 |
+| 53 | 施放的首帧只跳过冷却 | 跳过这个能力的整个更新，行为也不调 | `engine/battle/ability/host.rs` `tick_abilities` | T8（已改） |
+| 54 | 攻击回技力，看能力是不是公共能力 | 看能力是不是伤害或治疗能力 | `engine/battle/ability/spell.rs` `standard_spell` | T8（已改） |
+| 55 | 出手前的通知之后，仍用原来的能力和目标 | 重新取当前攻击和目标，再施放 | `engine/battle/ability/host.rs` `start_channel` | T8（已改） |
+| 56 | 切换模式：先恢复朝向，再重启状态机 | 重启 → 范围置脏、发 75 → 恢复朝向 | `engine/battle/ability/host.rs` `switch_ability_mode` | T8（已改） |
+| 57 | 替换普通攻击：先装能力，再登记；撤销时余量原样写回 | 清旧替换 → 登记 → 装上；撤销时余量不超过对方的周期，最后卸下替换能力 | `engine/battle/ability/host.rs` `register_replacement`、`unregister_replacement` | T8（已改） |
 | 58 | 弹道更新时把整发复制出来，飞完再写回；命中途中，表里还是旧状态 | 状态只有一份；到达、命中、停止各有入口，停止只生效一次 | `engine/object.rs` `tick_payload`；`engine/object/projectile.rs` `fly` | T9 |
 | 59 | 切入技能状态后，不再复查能不能用 | 起手后再查一次：可用、宿主存活、技力够 | `engine/battle/skill.rs` `use_skill` | T10 |
 | 60 | 部署扣费后，卡片一律改成使用中 | 单位仍 `aliveOrDying` 才改卡片状态 | `engine/battle/player.rs` `deploy` | T6（已改） |
@@ -2702,7 +2714,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | T5 属性、标志、修正 | 38 种属性；标志、免疫、反制、组合；异常抗性；一个 `Modifier`、一个 `apply_modifier`；生命、技力、元素、费用、生命点各自的写入口 | T4 | `HpChange`、`Attempt`；`settle`、`settle_zero` 里分散的检查；属性和标志的名单；`stun_immune`；`reduce_life_point`（漏怪改走全局入口，归零后仍进现有的结束流程） |
 | T6 单位与生命周期 | 对象表和六张单位表；共用的单位流程和状态机；五种存活判断；归零、死亡、离场、回收；单位类的登记表：公共流程的每一步各有一个可按类覆盖的入口，默认实现就是公共代码，没有登记的类照旧拒绝，各个子类由 T11、T12 和 P6 登记 | T5 | `finish_enemy`、`finish_character`、`on_field`；3 种原因的枚举；干员和敌人各写一套的更新；代码里写明等 T6 的拒绝：标志 `FROZEN`、`DOZE`，Buff 事件 28、39、43、66、67，天赋上的反制，落位前就挂上的 Buff 的启停事件列表 |
 | T7 范围与索敌 | 五类候选来源、取单位和取格子（另两个单点查询在 T11）；触发器、选择器、目标条件、排序和取数；格子登记 | T6 | `Selector`、`Rules`、`Reach`、`Order`、`Preference`、`Limit`、`TargetSide`；`SEARCH_TARGET_TICK`（写死的 3 帧） |
-| T8 能力 | 能力接口和标准流程；附加行为；能力组；模式、替换、动态能力；单独结算；不施放的能力，包括光环；有没有干员，敌人都一样装配 | T7 | `Attack`、`Hit`、`Mode`、`Content`、`Base`、`HitBuff`，连同 `Shot` 和 `Projectile` 里的内容、攻击力副本；`no_attack`；`after`、`NoPre`、`escape`；光环的统一扫描；按槽位的类名单 |
+| T8 能力（组件与标准流程已接入） | 能力接口和标准流程；附加行为；能力组；模式、替换、动态能力；单独结算；不施放的能力，包括光环；有没有干员，敌人都一样装配 | T7 | `Attack`、`Hit`、`Mode`、`Content`、`Base`、`HitBuff`，连同 `Shot` 和 `Projectile` 里的内容、攻击力副本；`no_attack`；`after`、`NoPre`、`escape`；光环的统一扫描；按槽位的类名单 |
 | T9 弹道 | 弹道、运动、行为三个接口；可重入的命中和停止；命中走动作列表 | T8 | `Shot` 剩下的发射配置；按弹道名放行的拒绝；`ArcMotion` 与飞行流程的绑定 |
 | T10 技能、天赋、特性、模组 | 干员技能的共同流程；天赋是组件加能力；黑板互相写入；模组按层级插入；复活的状态、参数、计时和两个入口 | T8 | `Casting`、`Replacement`、`ActiveTalent`；分支名单 |
 | T11 干员、卡片、召唤物 | 牌组、卡片、修饰；可部署条件；从卡生成、直接建、预置、再部署；宿主关联；两个单点查询和全体干员的攻击范围表 | T10 | 按坐标找占用；写死的再部署倍率；只有一个玩家、一副牌的写法 |
@@ -2716,19 +2728,19 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 旧东西 | 先做什么 | 留到哪个任务 | 为什么 |
 |---|---|---|---|
 | 范围的两个单点查询 | T7 接取单位和取格子；单点判断不能用取单位代替（`0x2AB07B4`、`0x2AB0C6C`） | T11 | `CheckTargetIn` 随召唤物的宿主范围部署检查（`0x2BF0978`）；`CheckTargetInOriginRange` 随全体干员的攻击范围表（`0x2BC73CC`、`0x29CC968`）和使用它的 `SharedCharacterRangeBehaviour`（`0x314D574`）。T8 没有可用的调用者 |
-| 光环扫描 `enter_auras` | T2 开接触回调的入口 | T8 | 光环是能力，T8 才有装上、卸下和给出 Buff 的登记；先删扫描，光环就不生效 |
-| 打击内容 `Content`、`Base`、`HitBuff` | T5 只换计算和施加，仍从它们取数 | T8 | 能力和飞行中的弹道都存着它们，T5 删掉就编译不过 |
+| 光环扫描 `enter_auras` | T2 开接触回调的入口 | T8（已改） | `simulate_physics` 在移动之后、`after_simulate` 之前派发，拒绝重试和增益编号归光环 |
+| 打击内容 `Content`、`Base`、`HitBuff` | T5 只换计算和施加，仍从它们取数 | T8（已改） | 近战与弹道共用动作节点，见第 22 章 |
 | 弹道的发射配置 `Shot` 和飞行流程 | T8 把里面的内容和攻击力副本换成节点的句柄，并复制“未命中”标志；近战和弹道的命中同时改走节点 | T9 | 副本用的就是 T8 要删的 `Content`，只能一起换；速度、寿命、抛物线和飞行流程到 T9 才重写 |
-| 整列目标直接当施放目标 | T7 换掉触发器、选择器和范围，技能、光环、节点里存的也一起换，取法不变 | T8 | 有录像一次打五个目标；T7 就改成一个，录像会变 |
+| 整列目标直接当施放目标 | T7 换掉触发器、选择器和范围 | T8（已改） | `spell.rs` 从输入目标开始，按能力的选择器重新取得名单 |
 | 技能的 `Casting` | T5 把技力移到单位上，T8 换它用的能力，并删掉单位上的旧替换登记 | T10 | 技能的开启、扣费和退出在 T10 才重写。`Replacement` 在 T8 之后若还有技能在用，留到 T10；没人用就在 T8 删 |
 | 复活 | T10 做状态、参数、计时和两个入口，连同强制写生命和写生命的开关 `skipReborn` | T14 | 入口要问天赋，参数也来自天赋，放在 T6 只会留下没有人调的空函数。T10 还要做：空名单时持久的 Buff 留下，只听 T 100 的那个照样听到（`0x2BCE714`；`enemy_1589_pppdth`）；补间的时长和延迟（`0x2B9C464`–`0x2B9C5A8`；复活 5 秒、比例 0.5 的先等 2.5 秒）；单位公开“是不是在复活状态”，补间写回正数之后 `alive` 和它同时为真（问它的零件：`0x32F4ACC`、`0x307F6FC`、`0x3076798`、`0x309AC10`、`0x303A86C`，随各自的任务）。强制重装模式（T8）、敌人技能和阻挡（T12）、等波次（T13）、重加全局 Buff（T14）齐了，才放开有复活的敌人 |
 | 等波次、等片段的检查点，不计总数的敌人，出生延迟 | T12 先会读 | T13 | 波次和片段的起点、两张名单、出怪队列减去出生延迟，都在 T13 才有，之前继续拒绝 |
 | 初始化之前装上的 Buff（`attach_talents`、`mount`） | T4 已换成运行时的容器：当场入列、入组、启用、登记修正，单位第一次更新时才开始，那时发 0、36、45 | T6（已改） | 装天赋时干员还不在对象表里，启用时的 24 找不到宿主，所以模板里有 24 或 25 的天赋继续拒绝，到 T6 解除；天赋的 Buff 带反制的也拒绝到 T6：它要结束的 Buff 这时没有办法收尾。初始化末尾写生命也在 T6 |
-| `add_buff` 里攻速和结束动画的组合限制 | T4 已删同键和时长的限制 | T8 | 它限制的是动画，不是分组。`UpdateBuffAttributeModifier` 改攻速、攻击间隔也因此拒绝 |
+| `add_buff` 里攻速和结束动画的组合限制 | T4 已删同键和时长的限制 | T8（已改） | 攻击时间变化通知已装上的能力，已经开始的施放保留当时的时长 |
 | Buff 记住的所属能力、来源弹道 | T4 没有建，目前没有人读 | T8、T9 | 随第一个从 Buff 上取它们的节点加上（`0x273E264`、`0x273D284`） |
 | 治疗附带的有限时长 Buff，黑板里没有时长键 | 继续拒绝 | T8 | 原版先读治疗能力自己的黑板（`0x268CBD8`–`FC`、`0x273F790`–`7BC`），T8 才把那一块传进来 |
 | 建立 Buff 时的第二块额外黑板 | T4 只接一块，目前没有传两块的 | T8 | 随第一个传两块的调用者加上，次序和去前缀时共用输出变量的规则见第 11 章“初始化” |
-| Buff 的 `isDamageMissable` | 继续拒绝 | T8 | 命中率由能力每次施放抽一次，抽的规则在 T8 |
+| Buff 的 `isDamageMissable` | 按字段读取 | T8（已改） | 命中率每次施放抽一次，命中时按增益自己的标志决定是否跳过 |
 | 往黑板写 `mode`、`ability_name`、`element_type` 的节点 | 继续拒绝 | T8 | 加载时还靠前两项检查节点指的是哪个模式和能力，靠第三项决定先读哪一种元素的爆发 Buff |
 | 节点的宿主选项 `_finishHostBuff`、`_useSourceHost`、`_checkTargetHost`、`_checkSourceHost` | 继续拒绝 | T11 | 现在的单位都没有宿主；召唤物和宿主关联在 T11 |
 | 强制收尾 `ForceRefreshFinishedBuffs` `0x27506F4` | T4 没有建 | T10 | 只有技能类 `CastSkillWithSuspendable` 调用（`0x2A69190`，经 `0x27B8528`），20 名干员有它。收尾函数只对引擎开放，P6 只加零件，做不了 |
@@ -2740,7 +2752,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 归零之后的处理 | T5 已把写生命、归零检查和“消费者”通知收在 `set_hp` 一处，归零后仍当场进入现有的离场流程，凶手由它传入 | T6（已改） | 死亡分流、凶手和离场在 T6 才重写。`hit` 里读旧内容的部分留到 T8 |
 | 写生命的三个开关 `force`、`noSource`、`skipReborn`（`0x27BD484`、`0x27BD598`–`0x27BD62C`、`0x27C00F8`） | T5 没有加，三个都按假写 | `force`、`noSource` T6（已改）；`skipReborn` T10 | 前两个随自杀加上。`InstantKill._skipReborn` 为真的，到 T10 之前拒绝 |
 | 受击流程的第一句：目标已消失就尝试取消（原因 NONE），并离开整个伤害段；这时还没看 `force`（`0x27C461C`–`0x27C4654`）。跳过的有不可伤、未命中、受击技力、事件 10、游戏模式定值和单位事件，治疗和元素两段照走。带位 7 和位 15 的修正也查一次（`0x27C13B4`），“仍不能被选中”的判断里还有一次（`0x27B55BC`） | T5 没有这一步，代码里也没有空的占位 | T6（已改） | “已消失”这个状态在 T6 才有 |
-| 受击流程的未命中 `_VerifyAbilityDamageMiss`（`0x27C431C`），和它要看的攻击类别 `attackType` | T5 没有这一步 | T8 | 弹道和能力上的“未命中”标志、攻击类别都随 T8 的能力和节点来；命中率小于 1 的数据到那时之前拒绝加载 |
+| 受击流程的未命中 `_VerifyAbilityDamageMiss`（`0x27C431C`），和它要看的攻击类别 `attackType` | `ability/hit.rs` 读攻击类别和未命中标志 | T8（已改） | 发射时逐发复制标志，近战取能力的标志；物理、法术命中率分开读 |
 | 技能等级表里以 `SpTypeIndex` 的成员命名的黑板键（`0x452BA34`），各添一种回复方式和它自己的增量；同时有几种方式的技能；`spType` 8；`maxChargeTime` 大于 1 | T5 的单位已按位存回复方式，花费和上限分开存；这几种数据仍拒绝加载 | T10 | 随包数据没有这样的键。上限 = 次数 × 花费，要和多次施放一起做 |
 | 修正的原始来源 | T5 建了字段和目标类型 `MODIFIER_ORIGINAL_SOURCE`，没有东西写它，所以总是空 | P6 | 只有节点 `NoSourceDamage` 写（`0x32249F0`），随它加上 |
 | Buff 的护盾标志 `hasShield` 和伤害类型（`0x2740F2C`：事件 10 的列表里第一个 `_showShieldUI` 为真的 `BlockDamage`） | T5 读 `BlockDamage`，但不记这一项 | P6 | 除了血条，只有节点 `FilterByShieldValue` 读（`0x32D1B0C`，经 `0x2775EC0`、`0x27763DC`），随它加上 |
@@ -2752,10 +2764,10 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 格子的类别 `tileTypeDict`（`battle_misc_table.json`）：洞、起点、终点、假高台、复活异常；不在表里的是 DEFAULT（`0x2C07DB4`） | 已读进地图，选格子的 `checkTileTypes` 在用 | T7（已改）；T11、T12 接着用 | 类别只来自这张表，和地块的类无关。选格子 `0x2B2D55C`（T7）；部署条件 `0x2BF04B8`、`0x2BF31DC`（T11）；传送带能不能把单位推进走不过去的格子，只看是不是洞（`0x29D5928`、`0x29D5AA4`，T12）；节点 `CheckTileTypesMask` `0x32FA9F0`（P6） |
 | 单点判断 `CheckTargetIn`、`CheckTargetInOriginRange` | T7 没有建；`_useRealCheckTargetIn` 标成 `Unused::T11` | T11 | 到 T11 之前没有调用者。规则见[“攻击范围”](#约定)：没有查询点，各用自己的位置 |
 | 敌我两棵动态树（`TPhysicManager` `0x2C43A6C`） | 没有建；`LiteCircleRange._useTTree`、`AOEDamage._useDynamicTreeForRadius` 为真的拒绝 | T12 | 建立、更新和查询次序见第 20 章。用它取目标的只有 `char_4182_oblvns` 的弹道和 3 个自走棋模板；阻挡搜索走不走树由远程配置 `enableDynamicTree` 定，开工前从录像那次启动的配置里读 |
-| 强制搜索 `Search(force)` | 参数由调用者给；普通攻击、自动技能、开技能已接上 | T8 | 能力组挑子能力时传真（`0x30AB9C4`；不带目标的只在 `_alwaysUseTrigger` 时，`0x30AB8D4`）。`char_1041_angel2`、`char_157_dagda`、`char_4213_skybx`、`char_4226_veen` 的子能力和攻击模式共用一个触发器，不强制就永远搜不到 |
+| 强制搜索 `Search(force)` | 参数由调用者给；普通攻击、技能和能力组已接上 | T8（已改） | 能力组挑子能力时传真（`0x30AB9C4`；不带目标的只在 `_alwaysUseTrigger` 时，`0x30AB8D4`）。`char_1041_angel2`、`char_157_dagda`、`char_4213_skybx`、`char_4226_veen` 的子能力和攻击模式共用一个触发器，不强制就永远搜不到 |
 | 敌人离场时从格子登记表取下（`Enemy.OnFinish` `0x2B8D084`、`0x2B8D134`） | 离场流程第 7 步，`leave_tile` | T7（已改） | T6 时还没有登记表。移动后改登记的入口 `update_current_tile` 由 T12 的移动接着调 |
-| 出手方式 `applyWay` 在选择器里的用处：第二过滤的 1、5，迷彩的 `_attackType` | 只放行“干员搜敌人”的攻击，其余拒绝 | T8 | 出手方式由能力给出（能力槽 23，`0x26893D8`） |
-| 没有当前目标的触发器（`AlwaysTrigger`）用在攻击上 | 已登记；攻击用它的拒绝 | T8 | 不带目标的施放在 T8 |
+| 出手方式 `applyWay` 在选择器里的用处：第二过滤的 1、5，迷彩的 `_attackType` | 从当前能力读取 | T8（已改） | 出手方式由能力给出（能力槽 23，`0x26893D8`） |
+| 没有当前目标的触发器（`AlwaysTrigger`）用在攻击上 | 触发成功与取得输入目标分开判断 | T8（已改） | 由能力决定是否允许无目标 |
 | 留给 P6 的触发器、选择器、校验器、范围要用、现在引擎里还没有的步骤 | 这些类都按类名拒绝 | T8 | 能力给选择器输入目标（`InputTargetOnlySelector`）；选择器带子选择器或借别的范围（`GroupSelector`、`ParallelGroupSelector`、`ChainedSelector`、`TokenOrAdvancedSelector`、`ComposedRange`）；`VerifyTarget`（追踪能力）；校验器自己的状态、黑板、`OnTick`，和不先查自己那份条件（`WithCooldownTargetValidator`、`MultiTargetValidator`、`AttributeTargetValidator`）；部件在全局和单位事件表里登记（`AphrisRange`、`DminonS3Range`、`FilterAttackRangeCoverTileSelector`、`MostCharacterSurroundTileSelector`）；当前和原始攻击范围的格子，带标脏（`InTokenAttackRangeValidator`、`OblvnsAttackRangeValidator`） |
 | 同上 | 同上 | T9 | 按位置找弹道（`AdvancedProjectileSelector`）；在飞的弹道归谁（`BoomberangAttackTrigger`）；受击碰撞体和多边形（`Thorn2PolygonRange`） |
 | 同上 | 同上 | T10 | 运行中换范围编号 `UpdateRangeByOptions`（`AphrisRange`、`DemetrGridPositionRange`、`DminonS3Range`）；按部署取技能和天赋的状态（`AdvancedCharacterValidator`、`FilterSkillDurationTypeTargetValidator`、`SpTrigger`） |
@@ -2771,7 +2783,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 生命点的两类损失累计（`0x26ED9F0`–`0x26EDC18`）和漏怪的标志 512（节点 `_isReachExit`） | T5 没有建 | T13 | 只有 `HalfIdleGameMode`（`0x2D95400`、`0x2D954A0`）和界面读，随那个模式加上 |
 | 费用、上限、生命点按玩家侧分开；`ModifyCharacterLimit._getPlayerSideSource` | T5 收进唯一的玩家，节点不看是哪一侧 | T11 | 现在只有一个玩家；玩家表在 T11 才有 |
 | 自然回费的锁、禁止加费和周期修正，费用为负时的步长倍率（初值 0.5，`BattleCostManager` 的构造函数 `0x273242C`），费用下限（开局取自牌组，`InitCostForSide` `0x27345F8`） | T5 只收拢费用的写入口，下限取 0 | T11 | 之前没有东西能改这些状态 |
-| 修正的出手方式 `applyWay`，`DamageScale` 按自定义键和出手方式的过滤 | T5 只建自定义键 | T8 | 出手方式由能力给出。过滤器遇到没有键的修正会抛异常（`0x322C294`） |
+| 修正的出手方式 `applyWay`，`DamageScale` 按自定义键和出手方式的过滤 | 修正携带出手方式，节点按字段过滤 | T8（已改） | 出手方式由能力给出。过滤器遇到没有键的修正会抛异常（`0x322C294`） |
 | 事件 39 在死亡时也要发 | T5 已随失衡状态的移除一起，在离开失衡的唯一入口发 | T6（已改） | 离场流程的其余次序在 T6 核对，核对后去掉 `buff_event.rs` 里的标记 |
 | 换掉公共步骤的其他单位类 | T6 建了接口和登记表，登记了 `Character`、`Enemy`、`PropLikeEnemy` | 召唤物和装置 T11：`PropLikeStaticBlockToken`、`Trap`、`SandboxResTrap`、`BossHudTrap`、`PropLikeTrap`、`SandboxV3ResTrap`、`GiantTrap`；敌人 T12：`EnemyGiantBoss`、`FootballEnemy`、`EnemyRistar`、`TakeDamageMoveBackEnemy`、`BounceEnemy`；只在某个活动里用的 P6 | 每个类是 `parts/unit/` 里的一个实现加 `UNITS` 的一行，不改 `engine` 和 `entity`。没有登记的按类名拒绝 |
 | 单位类接口里还没有的步骤：撤退（`RallyPoint` `0x2BB95D4`）、换类别（`RallyPoint` `0x2BB9218`）、换阵营（`Trap` `0x2BC30D4`）、身体方向变化（`Trap` `0x2BC3170`）、换模式（`Token` `0x2BAD6DC`、`GiantTrap` `0x2BACED0`、`EnemyRistar` `0x2BA4638`、`Enemy` `0x2B882B0`）、击退（`EnemyRistar` `0x2BA4918`、`FootballEnemy` `0x2BA6478`）、归零（`Character` `0x2B69C24`、`Enemy` `0x2B88480`） | 各是一个函数，还没有分到类；换类别还没有 | 前四个 T11；换模式 T11、T12；击退 T12；归零随复活 T10 | 现在没有登记的类换掉它们。放开第一个换掉它的类时，在 `class.rs` 的表里加一行 |
@@ -2786,7 +2798,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 干员离场时打断自己在飞的弹道 `_clearProjectileWhenDead`（`0x2B65D2C`、`0x2B65E4C`） | 继续拒绝，步骤还没有 | T9 | 打断由远程攻击实现（`0x3035480` → `0x29E6308`），在卸能力之前。`char_4004_pudd` 放出弹道后撤退：弹道当场停，不命中；没开的干员，弹道照样命中 |
 | `EnemyGiantBoss` 延迟登场（`0x2BA3364`、`0x2BA3AD0`、`0x2BA3C18`） | 按类名拒绝；`alive`、出生、更新、离场都已是单位类的步骤 | T12 | 等待期间五种存活判断的答案是 11101（依次为 `isAlive`、`alive`、`aliveOrDying`、`aliveOrReborn`、`unfinished`） |
 | `BObjectFollowerEnemy` 离场时打断宿主弹道（`0x2B58F88`） | 按类名拒绝 | T12 | 打断的入口在 T9；例 `enemy_10102_crblt` |
-| 能力组件自己的状态，和它存下的主人 uid（`0x29E4D4C`、`0x2688590`） | 能力存在单位里，单位的槽位清空就没了 | T8，在 T9 之前 | 弹道的能力是对组件的裸引用：单位离场、组件还没有换数据时，它仍然有效，`instanceUid` 是存下的那个，主人已锁不到。不能用“主人还在不在”或每次给数据的编号代替 |
+| 能力组件自己的状态，和它存下的主人 uid（`0x29E4D4C`、`0x2688590`） | `AbilityRef`、`AbilityPtr` 分别表示组件和带主人校验的引用 | T8（已改） | 弹道的能力是对组件的裸引用：单位离场、组件还没有换数据时，它仍然有效，`instanceUid` 是存下的那个，主人已锁不到。不能用“主人还在不在”或每次给数据的编号代替 |
 | 对象复用：裸引用在对象换了 uid 之后指到新单位；战局状态为 NONE 时取出的对象不登记（`0x26D9EA0`） | T6 不复用槽位，池里只留 `Kept` 的六个字段；加载时造的对象不进战斗，所以现在没有代码碰得到 | 前者 T8、T9，随第一个跨回收保存裸引用的；后者 T14，随预置单位 | 现在的裸引用都到不了下一次取出 |
 | `SwitchSide._alwaysShowEnemyHp`、`_markEnemyKilled` | 为真的拒绝 | T13 | 标记击杀和无害改的是出怪的计数 |
 | `SwitchToRebornState` 和有复活的敌人 | 继续拒绝 | 节点 T10，敌人 T14 | 见上面“复活”一行 |
@@ -2845,7 +2857,8 @@ cargo run --locked --offline --release --example stage_replay -- data prefab_dat
 - 五条命令逐条通过，有一条失败就停。
 - 52 份参考轨迹继续无差异（14 份没有操作，38 份带操作）。它们只覆盖 15 个关卡、19 名干员、19 种敌人；没覆盖到的改动要另写测试，不能只说“录像通过”。
 - 可加载的关卡、敌人、干员不减少。**T1 开工前先存基线**：能加载的 18 个关卡、129 个准入的敌人、能装配的干员和参数、52 份录像的文件名和摘要。以后按键比较，旧的成功项一个都不能少；不能只比总数，也不能用新增的抵消。
-- 基线 18 个可加载关卡中，带干员能进入战斗的原有 17 个；T8 还须通过 `main_06-01` 的空队回放和带干员装配，见[“任务”](#37-任务)一章。
+- 基线 18 个可加载关卡中，带干员能进入战斗的原有 17 个；保留 `main_06-01` 的空队回放和带干员装配，见[“任务”](#37-任务)一章。
+- T8 的两个次序检查在 [ability_component_tests.rs](src/engine/battle/ability_component_tests.rs)。`two_flying_shots_keep_the_last_cache_on_the_retired_node` 先发两弹，再换节点和面板，检查两次实际扣血；`a_contact_sees_simulated_motion_before_the_rounded_writeback` 在光环校验器里读取被推动者的位置，分别与模拟前、回写后的值比较。两者是模拟器回归测试，不是新增实机采集。
 - 参考轨迹出现差异时，先判断是模拟器错误、采集遗漏还是投影差异，**不直接刷新参考文件**。
 
 ### 框架完成
@@ -2930,6 +2943,7 @@ N2（`110-p5x-witness`，# 为全局序号）两局的卡片内部隐藏都按�
 |---|---|---|
 | 未覆盖的特效在哪些条件下、按何次序插入 `randomTrivial` 抽取 | N2 B0 的 `EmitterRandomGroup` 确实抽数（#24803–24807）；另起的 B1 前两轮弹道恰占第 1–6 抽（#986373–996633），六个延迟逐值相符。未录到同局穿插，不能推广到其他内容 | 沿实际调用核对旋转轴、发射器选择及子特效、额外格子和纯图形弹道的抽取。要还原后续延迟，须在原处推进同一条流；缺少会影响战斗的抽取逻辑，加载时按具体部件报“缺零件”，不按组合拒绝（`0x338C158`、`0x338C738`、`0x307A284`、`0x2ED57A8`） |
 | 发射节点登记的 BORN 动作赶不上当场出生的弹道，由次序推断 | 出生延迟为 0 的弹道 | 找一例实测 |
+| 一个目标同时重叠同一光环的多个碰撞体 | 由 `TargetRef.refCnt` 推断只在 0 与非 0 之间切换时发进出；测试覆盖计数，没有实机逐碰撞体记录 | 记录同一目标依次压住两块、离开一块、全部离开时的进入、离开和增益编号 |
 | 同一步内几个目标进入同一光环的次序。原版按 Box2D 报告接触的次序，取决于碰撞体代理编号是推断；模拟器按 uid 升序 | 三份 `tests/contact_order/` 采集里增益编号和记录次序有差异，保留 `REORDERED`；不是旧扫描的补偿 | 对照新接触回调和全场碰撞体代理编号的分配、回收，不能只看部署次序（`docs/STAGE.md`「光环的进入次序」） |
 | 物理查询满 128 个时，同一碰撞体内截掉谁；Unity 变换同步的时刻；碰撞边界；原始重叠次序。动态树的次序已定：先敌人树后角色树，每个节点先访问 child2（`TDynamicTree.QueryEntity`） | 敌人很密集时的目标名单。代码现在留下 uid 最小的 128 个，这是自定的取法，没有录像 | 设备采集：127、128、129、160 个重叠时各返回哪些 |
 | 敌人技能的触发器和能力，谁最后重置选择器，逐个技能不同，只查过两种。18 个可加载关卡的 23 种敌人都没有敌人技能，不受影响 | 换阵营后的目标条件 | 其他关卡：先按组件身份判断两者是否共用一个选择器，再按附着、初始化、切模式、复活的实际次序取最后一次 |
@@ -3110,9 +3124,13 @@ N2（`110-p5x-witness`，# 为全局序号）两局的卡片内部隐藏都按�
 
 **能力**（146 种）：
 
+下列星号仍记 P5.7 的基线。T8 的[组件登记表](src/stage/prefab/ability.rs) 有 22 个能力入口，在星号以外还包括 `MultiMeleeAttack`、`MultiRangedAttack`、`AuraAbilityRealCheck`、`TriggerWhenTakenDamageAbility`、`AbilitySelectableGroup`、`AbilityRandomGroup`、`AbilityFirstSucceedGroup`。登记不代表所有字段或含它的单位都已放行。
+
 `PassiveBuffAbility`＊ 395/1638/352、`MeleeAttack`＊ 240/1338/83/3、`RangedAttack`＊ 203/736/31、`EmptyAbility`＊ 141/440/174、`ActiveBuffAbility`＊ 371/202/5、`AuraAbility`＊ 151/277/90、`EmptyAnimatedAbility`＊ 37/427/38、`ToggleablePassiveBuffAbility`＊ 93/247/5、`AnimatedActionToOwnerAbility`＊ 26/223/13、`GlobalAuraAbility`＊ 114/125/18、`EmptyActiveAbility` 14/211/18、`AnimatedActionToTargetAbility`＊ 43/117/13、`AbilitySequenceGroup`＊ 51/81/6、`Heal`＊ 41/12/79、`EnemyTraceEnemyAbility` 0/117/0、`PassiveAttachmentAbility`＊ 47/54/3、`AbilityParallelGroup`＊ 41/52/6、`MultiMeleeAttack` 47/44/2、`BslimeTalent_1` 0/73/6、`MultiRangedAttack` 36/41/0、`AbilitySelectableGroup` 36/34/0、`ActiveAbilityWrapper` 37/31/1、`ProjectileToTileAbility` 21/32/7、`TraceTargetAbility` 0/41/0、`ToggleablePassiveAbilityGroup` 17/23/0、`RangedHeal`＊ 34/4/0、`AbilityRandomGroup` 19/8/0、`RangedAttackWithExtraActions` 7/13/4、`DurbusAbility` 0/21/1、`SimpleTraceTargetAbility` 0/22/0、`SummonEnemyToTileAbility` 0/22/0、`AbilityFirstSucceedGroup` 11/8/2、`SpawnTokenOnTileAbility` 0/21/0、`RacingColliderAbility` 0/20/0、`EnemyTraceTargetByPriorityAbility` 0/18/0、`SpawnTokenOnTileByIDAbility` 16/0/2、`Act52SideFireSeedAbility` 0/15/0、`AuraAbilityRealCheck` 1/14/0、`KickFootballAbility` 0/14/0、`EnergyBuffAbility` 0/12/0、`StealAttributeAbility` 7/2/2、`ChannelingMeleeAttack` 5/4/1、`CrossRangedAttack` 0/9/0、`DuoRangedAttack` 1/8/0、`GloballUniqueBuffAbility` 1/7/1、`MeleeAttackWithSplashDmg` 4/5/0、`ProjectileToTileWithExtraActionsAbility` 3/5/0、`InstantActionToOwnerAbility` 4/3/0、`MultiChargeRangedAttack` 6/1/0、`NoTargetRangedAttack` 0/6/1、`ActiveOneOfBuffAbility` 6/0/0、`AttachListenerToTileAbility` 4/2/0、`BrownbTalent_1` 2/4/0、`GlobalUniqueBuffToTargetsBySelectorAbility` 1/5/0、`MultiFunnelNormalAttack` 6/0/0、`MultiFunnelTrait` 6/0/0、`PassiveOneOfBuffAbility` 6/0/0、`ProjectileAuraAbility` 6/0/0、`ProjectileToTileOnceAbility` 0/6/0、`AnimatedActionCastOnTileAbility` 0/5/0、`MultiFunnelRemoteAttack` 5/0/0、`RandomAuraAbility` 5/0/0、`SummonEnemyToTargetAbility` 0/5/0、`ToggleableOnlyOncePassiveBuffAbility` 2/3/0、`AroundTargetRangedAttack` 3/1/0、`RangedAttackWithProjectilesRotatingAround` 0/4/0、`ToggleablePassiveWrapperAbility` 3/1/0、`AbilityChargeableGroup` 3/0/0、`BoomberangTrait` 3/0/0、`BurstAttackGroup` 3/0/0、`ChargeRangedAttack` 3/0/0、`MultiAnimActionToOwnerAblity` 0/3/0、`MultiProjectileToTileAbility` 1/2/0、`RangedAttackWithConditionalActions` 1/2/0、`ReloadAnimatedAbility` 3/0/0、`WdslmsStandAbility` 0/3/0、`AbilityExChargeGroup` 2/0/0、`ActiveTraceTileAbility` 0/2/0、`DummyRangeAbility` 2/0/0、`ExChargeRangedAttack` 2/0/0、`GameCityMultiSummonEnemyToTileAbility` 0/2/0、`KingdomZoneAbility` 0/2/0、`LrwzrdRangedAttack` 0/2/0、`MultiRangedAttackWithResetSpellCnt` 2/0/0、`ProjectileToPointAbility` 0/2/0、`AbnormalAccumulateImmuneAbility` 0/1/0、`Act45SideLineAbility` 0/1/0、`Angel2CharacterMenuRelativeAbility` 1/0/0、`AnimatedAbilityWrapper` 0/1/0、`AphrisMeleeAttack` 1/0/0、`ArcbankGlobalAuraAbility` 0/1/0、`ArchookTraitAbility` 0/0/1、`AuraWithHostAsSourceAbility` 0/0/1、`BldskTalent_1` 1/0/0、`BsnakeScreenAttack` 0/1/0、`BsnakeSummonHint` 0/1/0、`BurstRangedAttack` 1/0/0、`CammouTrait` 1/0/0、`CharacterNonPhysicsAuraAbility` 1/0/0、`CharacterSharedTileAuraAbility` 1/0/0、`ColliderControllerAbility` 0/1/0、`ContinuouslyRangedHeal` 1/0/0、`CooledChargeRangedAttack` 0/1/0、`CreepTileLogAbility` 0/0/1、`DistinctFirstFixedCountRangedAttack` 0/1/0、`DsdevrMarkTileAuraAbility` 0/1/0、`EbnhlzS2SpawnTokenAbility` 1/0/0、`EliminateProjectileAbility` 1/0/0、`FoamSpreadAuraAbility` 1/0/0、`FunnelNormalAttack` 1/0/0、`FunnelRemoteAttack` 1/0/0、`FuzeSkill2RangedAttack` 1/0/0、`HoldOutWorldMeshAnimAbility` 0/1/0、`Leizi2Talent1Ability` 1/0/0、`ListenAmmoConsumeAbility` 1/0/0、`LockTargetAbility` 1/0/0、`MainTargetMultiRangedAttack` 0/1/0、`MergeableChargeRangeAttack` 1/0/0、`MultiFunnelExtraActiveCntAbility` 1/0/0、`MultiFunnelsNormalAttack` 1/0/0、`MultiMeleeAttackWithSplashDmg` 1/0/0、`MultiMeleeHeal` 1/0/0、`MultiRangedAttackWithSalvo` 1/0/0、`MultiRangedAttackWithTileSelector` 1/0/0、`NightmSkill_1` 1/0/0、`PausableAuraAbility` 0/1/0、`PoachrRespawnPredefinedAbility` 0/0/1、`ProhibitBuildInRangeAbility` 0/1/0、`PycjmpJumpAbility` 0/1/0、`PyczogMultiRangedAttack` 0/1/0、`RO4DLC2BounceAbility` 0/1/0、`RandomlyRebuildDeckCardsAbility` 0/1/0、`RangedAttackWithControllProjectile` 1/0/0、`RangedAttackWithDoubleConfirm` 1/0/0、`RushAttack` 0/1/0、`SandboxV3GatherTraceTargetAbility` 0/1/0、`Sbell2AttachListenerToTileAbility` 1/0/0、`TargetCenteredAreaMeleeAttack` 1/0/0、`TimedTileLeaseAbility` 1/0/0、`TriggerWhenTakenDamageAbility` 1/0/0、`UlpiaS3Ability` 1/0/0、`VerticalScreenAttack` 0/1/0、`WangVisualStoneCtrlAbility` 1/0/0、`WangVisualStoneMarkAbility` 1/0/0、`Whitw2Skill3FunnelRangedAttack` 1/0/0、`XbcpTalentAbility` 0/0/1
 
 **能力的附加行为**（68 种）：
+
+T8 登记 `NoPreOneshotAnimation`、`BuffAfterAffecting`、`BuffToOwner`、`BuffToOwnerDuringAbility`、`AbilityEventCounter`、`ThreePartChannelingAnimation`、`UpdateAtkScaleByTraitData`。技能侧的弹药恢复和重置交给 T10。
 
 `BuffToOwner` 75/439/16、`ThreePartChannelingAnimation` 83/264/5、`BuffDuringCastingFixed` 45/232/4、`ActionToOwner` 13/124/5、`BuffAfterAffecting`＊ 23/85/8、`ThreePartOneshotAnimation` 51/21/2、`BuffToOwnerDuringAbility` 21/38/0、`ExtraAbilities` 14/20/1、`BuffDuringCasting` 14/11/2、`AbilityEventCounter` 25/0/0、`BuffToCastTargets` 9/14/0、`AnimationEmitBehaviour` 6/10/0、`SetAttributeAsDynamicVar` 8/2/0、`UpdateAtkScaleByTraitData` 10/0/0、`UpdateHealScaleByTraitData` 10/0/0、`AudioOnEventBehaviour` 5/3/0、`ExtraAbilityPreloads` 4/3/1、`ExCludeCastTargetsWhenSucceeded` 1/5/0、`SimpleProjectileEmitter` 4/2/0、`BehaviourLink` 5/0/0、`SharedCharacterRangeBehaviour` 5/0/0、`AirSupportLockEffectBehaviour` 0/4/0、`BuffWhenCastOnSameTarget` 0/4/0、`ChannelingEffectGroupEmitter` 1/3/0、`UpdateAtkScaleByTalentData` 0/4/0、`UpdateAtkScaleFromSourceData` 4/0/0、`AddBuffViaProjectileAuraBehaviour` 3/0/0、`BoomberangBehaviour` 3/0/0、`NoPreOneshotAnimation`＊ 0/3/0、`BossSpHudCtrlRL3` 0/2/0、`BoxRangeSelectorWithDirection` 0/2/0、`BuffTriggerEventCounter` 2/0/0、`DivideValueByCastTargetCount` 0/2/0、`ExtraPassiveBuff` 2/0/0、`SetInputPointToProjectileToPointAbility` 0/2/0、`AbilityBehaviourEventLink` 1/0/0、`ActionPurposeProviderBehaviour` 0/1/0、`AphrisAudioBehaviour` 1/0/0、`CachedBuffToCastTargetsBehaviour` 1/0/0、`CastFinishReasonActionBehaviour` 1/0/0、`ChargeTimeListener` 1/0/0、`ContainsBuffHitRangeProviderBehaviour` 0/1/0、`CycleThreePartAnimation` 1/0/0、`DefaultBlackboardBehaviour` 1/0/0、`DiscardRemainingCount` 1/0/0、`ElimateProjectileByExitRangeTime` 1/0/0、`GlazeTalentAbilityTrigger` 1/0/0、`Headb2AttackHighlandAOE` 1/0/0、`Headb2S3HighlandAOE` 1/0/0、`InputTargetProjectileEmitter` 1/0/0、`LinearDecayBuffToOwnerDuringAbility` 1/0/0、`MultiChargeAbilityEventCounter` 1/0/0、`NoSameTileHitRangeProviderBehaviour` 0/1/0、`PauseEffectDuringCasting` 0/1/0、`PolygonProjectileToTile` 1/0/0、`ProjectileMoveScaleBehaviour` 1/0/0、`ProjectileProbElimateBehaviour` 1/0/0、`PyczogJumpActionBehaviour` 0/1/0、`RacingAddBuffWhenCollision` 0/1/0、`RacingDamageWhenCollision` 0/1/0、`RacingTakeForceModifier` 0/1/0、`SameTargetStackBuffAttachment` 0/1/0、`SetAtkScaleAsHostBasedFixed` 0/0/1、`SharedBlackboardGridRangeBehaviour` 1/0/0、`Svash2DeckAuraBehaviour` 1/0/0、`TileEffectFollowRangeBehaviour` 1/0/0、`TriggerExtraBehaviours` 1/0/0、`UpdateAtkScaleByLastCastTime` 1/0/0
 
