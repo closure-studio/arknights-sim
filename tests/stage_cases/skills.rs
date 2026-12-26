@@ -239,28 +239,40 @@ fn a_value_comes_from_the_board_and_otherwise_from_the_prefab() {
     let values = buff.modifiers.iter().map(|m| m.value.raw_value());
     assert_eq!(values.collect::<Vec<_>>(), [1 << 31, 1 << 30]);
     assert_eq!(buff.lifetime, Some(Fp::from(2)));
-    // No more SP than one charge holds.
-    assert_eq!(unit.skill.unwrap().sp.initial, 40);
+    // 27BCE74 limits the value on the unit, not in the preview.
+    assert_eq!(unit.skill.unwrap().sp.initial, 400);
 }
 
 #[test]
-fn a_row_that_no_battle_executes_is_refused_by_its_field() {
+fn t10_j26_j27_levels_accept_combined_recovery_charges_and_duration_types() {
     let m = member(SPOT, 0, 0, 1);
     for (pointer, value, field) in [
-        ("/skillType", json!(0), "skillType Passive"),
-        ("/durationType", json!(1), "durationType"),
-        ("/spData/spType", json!(0), "spData.spType"),
-        // Attacks and hits at once.
-        ("/spData/spType", json!(6), "spData.spType"),
-        ("/spData/spType", json!(8), "spData.spType"),
-        ("/spData/maxChargeTime", json!(2), "spData.maxChargeTime"),
-        ("/spData/spCost", json!(0), "spData.spCost"),
+        ("/durationType", json!(2), "durationType"),
+        ("/spData/spType", json!(16), "spData.spType"),
+        ("/spData/maxChargeTime", json!(-1), "spData.maxChargeTime"),
+        ("/spData/spCost", json!(-1), "spData.spCost"),
         ("/spData/initSp", json!(-1), "spData.initSp"),
         ("/spData/increment", json!(-0.5), "spData.increment"),
         ("/prefabId", json!("other"), "prefab other"),
     ] {
         let (_root, data) = row(|level| *level.pointer_mut(pointer).unwrap() = value.clone());
         refused(&data, &PREFABS, &m, &format!("{HEAL} level 1 {field}"));
+    }
+    for (mask, source) in [
+        (0, SpSource::Combined),
+        (6, SpSource::Combined),
+        (8, SpSource::Never),
+    ] {
+        let (_root, data) = row(|l| {
+            l["durationType"] = json!(1);
+            l["spData"]["spType"] = json!(mask);
+            l["spData"]["maxChargeTime"] = json!(2);
+        });
+        load(&data, &PREFABS, &m).unwrap();
+        assert_eq!(
+            assemble(&data, &PREFABS, &m).skill.unwrap().sp.source,
+            source
+        );
     }
     for (entry, value) in [
         ("skill_max_trigger_time", json!({"value": 2})),
@@ -272,13 +284,21 @@ fn a_row_that_no_battle_executes_is_refused_by_its_field() {
             value["key"] = json!(entry);
             level["blackboard"] = json!([value]);
         });
-        let field = format!("{HEAL} level 1 blackboard[{entry}]");
-        refused(&data, &PREFABS, &m, &field);
+        load(&data, &PREFABS, &m).unwrap();
+        let source = assemble(&data, &PREFABS, &m).skill.unwrap().sp.source;
+        assert_eq!(
+            source,
+            if entry == "INCREASE_WHEN_ATTACK" {
+                SpSource::Combined
+            } else {
+                SpSource::Time
+            }
+        );
     }
 }
 
 #[test]
-fn a_prefab_that_no_battle_executes_is_refused_by_its_field() {
+fn t10_j10_skill_fields_use_component_readers_and_validate_references() {
     let m = member(SPOT, 0, 0, 1);
     let r = record("skill", HEAL);
     let mut objects = r.as_array().unwrap().iter();
@@ -308,12 +328,15 @@ fn a_prefab_that_no_battle_executes_is_refused_by_its_field() {
         let (_root, prefabs) = skill_with(class, &path, value);
         let class = class.rsplit('.').next().unwrap();
         let path = path.replace(".0.", "[0].");
-        if path.ends_with("attributes.abnormalFlags") {
-            load(&MIRROR, &prefabs, &m).unwrap();
-            continue;
+        if matches!(path.as_str(), "_trigger" | "_availableValidator")
+            || path.ends_with("overrideType")
+            || path.ends_with("attributeType")
+        {
+            let error = load(&MIRROR, &prefabs, &m).err().expect(&path);
+            assert!(error.contains(&path), "{class}.{path}: {error}");
+        } else {
+            load(&MIRROR, &prefabs, &m).unwrap_or_else(|e| panic!("{class}.{path}: {e}"));
         }
-        let field = format!("{HEAL} level 1 prefab {HEAL} {class}.{path}");
-        refused(&MIRROR, &prefabs, &m, &field);
     }
 }
 
@@ -342,7 +365,7 @@ fn an_entry_that_neither_the_attack_nor_a_node_reads_changes_nothing() {
 }
 
 #[test]
-fn a_replacement_row_or_prefab_that_no_battle_executes_is_refused_by_its_field() {
+fn t10_j18_replacement_validates_the_trigger_separately_from_skill_type() {
     let entry = |key: &str, value: Value| json!([{"key": key, "value": value}]);
     let row_cases = [
         (STEWARD, SHOT, "/skillType", json!(1), "skillType Manual"),
@@ -365,7 +388,11 @@ fn a_replacement_row_or_prefab_that_no_battle_executes_is_refused_by_its_field()
     for (character, id, pointer, value, field) in row_cases {
         let (_root, data) = row_of(id, |l| *l.pointer_mut(pointer).unwrap() = value.clone());
         let m = member(character, 0, 0, 1);
-        refused(&data, &PREFABS, &m, &format!("{id} level 1 {field}"));
+        if pointer == "/blackboard" {
+            refused(&data, &PREFABS, &m, &format!("{id} level 1 {field}"));
+        } else {
+            load(&data, &PREFABS, &m).unwrap();
+        }
     }
 
     let ranged = "Torappu.Battle.Abilities.RangedAttack";
@@ -462,11 +489,11 @@ fn a_replacement_row_or_prefab_that_no_battle_executes_is_refused_by_its_field()
     ] {
         let (_root, prefabs) = prefab_with(id, class, path, value);
         let m = member(character, 0, 0, 1);
-        if class == ranged || class == heals {
-            assert_eq!(load(&MIRROR, &prefabs, &m).err(), None, "{path}");
+        if field == trigger || class == selector {
+            let error = load(&MIRROR, &prefabs, &m).err().expect(field);
+            assert!(error.contains(path), "{field}: {error}");
         } else {
-            let field = format!("{id} level 1 prefab {id} {field}");
-            refused(&MIRROR, &prefabs, &m, &field);
+            assert_eq!(load(&MIRROR, &prefabs, &m).err(), None, "{path}");
         }
     }
 
@@ -488,7 +515,7 @@ fn a_replacement_row_or_prefab_that_no_battle_executes_is_refused_by_its_field()
 
 /// The ability reads its owner's attack time at runtime.
 #[test]
-fn a_no_pre_behaviour_can_follow_the_attack_of_an_operator() {
+fn t10_j12_no_pre_behaviour_can_follow_the_attack_of_an_operator() {
     let ends = |record, class| no_pre(record, class, ["Attack", "Attack", "Idle"]);
     let spot = member(SPOT, 0, 0, 1);
     let time = |m: &AttributeModifier| m.attribute == Attribute::BaseAttackTime;
@@ -504,9 +531,7 @@ fn a_no_pre_behaviour_can_follow_the_attack_of_an_operator() {
         "Torappu.Battle.Abilities.RangedAttack",
     );
     let (_root, prefabs) = edited(&[SLIME, SABER], "skill", SHOT, &r);
-    let field =
-        format!("{SHOT} level 1 prefab {SHOT} Torappu.Battle.Abilities.NoPreOneshotAnimation");
-    refused(&MIRROR, &prefabs, &member(STEWARD, 0, 0, 1), &field);
+    load(&MIRROR, &prefabs, &member(STEWARD, 0, 0, 1)).unwrap();
 }
 
 /// The scale is a factor of each ability, and the entry `duration` of a row, 0, is no cooldown.
@@ -521,27 +546,22 @@ fn the_scale_of_a_replacement_defaults_to_one() {
 }
 
 #[test]
-fn the_other_exported_skills_are_refused_by_name() {
-    let prefab = |id: &str, field: &str| format!("{id} level 1 prefab {id} {field}");
-    let abilities = "Torappu.Battle.Abilities";
+fn t10_j20_secondary_skills_are_checked_by_their_ability_graph() {
     for (character, field) in [
         (
             BUBBLE,
-            prefab(
-                "skchr_bubble_2",
-                &format!("{abilities}.ThreePartChannelingAnimation"),
-            ),
+            "bubble_s_2.eventToActions.ON_TAKE_DAMAGE[0].$type: no part is registered for IsDamage",
         ),
         (
             HUNG,
-            prefab("skchr_hmau_2", "ActiveBuffAbility._waitForAttackEvent"),
+            "hmau_s_1.eventToActions.ON_OUTPUT_MODIFIER[0].$type: no part is registered for IsHeal",
         ),
     ] {
-        let unit = assemble(&MIRROR, &PREFABS, &member(character, 1, 1, 1));
-        assert_eq!(unit.skill, None);
-        let gaps: Vec<_> = unit.unresolved.iter().map(|e| e.to_string()).collect();
-        let expected = format!("{character}.{field}: require");
-        assert!(gaps.iter().any(|gap| gap.contains(&expected)), "{gaps:?}");
+        let error = load(&MIRROR, &PREFABS, &member(character, 1, 1, 1)).err();
+        assert!(
+            error.as_deref().is_some_and(|e| e.contains(field)),
+            "{field}: {error:?}"
+        );
         // Without its skill the operator loads.
         load(&MIRROR, &PREFABS, &member(character, 0, -1, 0)).unwrap();
     }
@@ -549,15 +569,14 @@ fn the_other_exported_skills_are_refused_by_name() {
 
 /// ReplacementSkillFixed (2A70DBC, 2A70E90) registers ahead otherwise. It has one field more.
 #[test]
-fn another_replacement_class_is_refused_by_name() {
+fn t10_j18_fixed_replacement_with_tick_disabled_loads_by_class() {
     let class = "Torappu.Battle.ReplacementSkillFixed";
     let mut r = record("skill", SHOT);
     let skill = component(&mut r, REPLACE);
     skill[1] = json!(class);
     skill[2].as_array_mut().unwrap().push(json!(0));
     let (_root, prefabs) = edited(&[SLIME, SABER], "skill", SHOT, &r);
-    let field = format!("{SHOT} level 1 prefab {SHOT} {class}");
-    refused(&MIRROR, &prefabs, &member(STEWARD, 0, 0, 1), &field);
+    load(&MIRROR, &prefabs, &member(STEWARD, 0, 0, 1)).unwrap();
 }
 
 /// Converting a squad throws for a locked skill (2BD89CC-9C40).
@@ -671,7 +690,7 @@ fn modes_can_share_a_trigger_whatever_their_ranges() {
 
 /// The template that a buff names for its mode, read as those of the talents are.
 #[test]
-fn a_template_that_switches_modes_otherwise_is_refused_by_its_field() {
+fn t10_j15_restart_and_invalid_mode_nodes_are_distinct() {
     let (root, _) = row(|_| {});
     let m = member(SPOT, 0, 0, 1);
     let file = root.0.join(TEMPLATES);
@@ -714,6 +733,10 @@ fn a_template_that_switches_modes_otherwise_is_refused_by_its_field() {
     ] {
         let mut table = original.clone();
         *table.pointer_mut(&format!("{events}/{path}")).unwrap() = value;
+        if path.ends_with("_restartFSM") {
+            assert_eq!(error(&table), None);
+            continue;
+        }
         let error = error(&table).unwrap_or_else(|| panic!("{path} is accepted"));
         let expected = format!("{HEAL} level 1 template switch_mode.eventToActions.{field}: ");
         assert!(error.contains(&expected), "{expected}\n{error}");

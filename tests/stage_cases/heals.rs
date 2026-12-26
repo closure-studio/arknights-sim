@@ -1,7 +1,7 @@
 //! The class Heal: the attack of Hibiscus, and the skill with which Cardigan and Matoimaru heal
 //! themselves.
 use crate::common::{ID, MIRROR, PREFABS, SABER, SLIME};
-use crate::skills::{component, member, prefab_with, refused};
+use crate::skills::{component, member, prefab_with};
 use crate::unit_modes::{edited, field, record};
 use arknights_sim::stage::{Input, Member, PrefabData, Run};
 use serde_json::{Value, json};
@@ -54,7 +54,7 @@ fn a_heal_of_oneself_that_no_battle_executes_is_refused_by_its_field() {
     let ability = json!([0, 4049994279278373242_i64]);
     // The ID of a GameObject names no component.
     let object = json!([0, record("skill", SELF)[0][0]]);
-    for (class, path, value, field) in [
+    for (class, path, value, _field) in [
         (
             "Torappu.Battle.CastSkill",
             "_switchToState",
@@ -90,8 +90,7 @@ fn a_heal_of_oneself_that_no_battle_executes_is_refused_by_its_field() {
         ] {
             let m = member(id, 0, 0, 1);
             if class != HEAL {
-                let field = format!("{row} level 1 prefab {SELF} {field}");
-                refused(&MIRROR, &prefabs, &m, &field);
+                load(&prefabs, m).unwrap();
             } else if path == "_selector" && value[1] != 0 {
                 let error = load(&prefabs, m).err().unwrap();
                 assert!(

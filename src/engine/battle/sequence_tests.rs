@@ -20,7 +20,6 @@ use crate::entity::{
 use crate::parts::ability::ranged::{Plain, Ranged};
 use crate::parts::ability::{action, aura, buff as ability_buff, group};
 use crate::parts::behaviour::buff::{AfterAffecting, Armed};
-use crate::stage::ActiveTalent;
 use crate::trace::Event;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -1062,6 +1061,8 @@ fn a_restart_ends_the_attack_of_a_replacement() {
     b.register_replacement(
         croissant,
         Replaced {
+            by: crate::entity::Registrant::Talent(0),
+            cancel_on_miss: false,
             ability: b.unit(croissant).parts[extra.0].clone(),
             trigger: None,
         },
@@ -1129,11 +1130,8 @@ fn a_rally_leaves_and_enters_the_auras() {
         op.combat
             .assigned
             .push((key, super::ability_component_tests::assignment()));
-        op.talents.push(ActiveTalent {
-            mode: None,
-            dummy: true,
-            abilities: vec![key],
-        });
+        op.talents
+            .push(super::ability_component_tests::talent(key, None, true));
     });
     let rallied = |b: &BattleController, id, clear: bool| {
         let mut b = b.clone();
@@ -1178,7 +1176,8 @@ fn a_skill_can_be_interrupted_and_lose_its_sp() {
     assert_eq!(rows, []);
     assert_eq!(b.unit(id).sp.value(), sp);
 
-    assert!(b.use_skill(id));
+    assert!(!b.use_skill(id)); // Croissant's skill is automatic, not a click.
+    assert!(b.automatic_skill(id));
     run_for(&mut b, 5);
     let ability = b.character(id).skill.as_ref().unwrap().ability(b.unit(id));
     let given = b

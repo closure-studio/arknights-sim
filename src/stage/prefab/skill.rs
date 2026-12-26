@@ -1,469 +1,308 @@
-use super::combat::{ATK_SCALE, awakes};
-use super::common::{MARK, PARALLEL, mark, parallel, short};
-use super::modes::{ModeIndices, finds};
-use super::search::{self, SelectorPrefab, TriggerPrefab};
-use super::talent::anywhere;
+//! Skill graph discovery. Abilities, including groups, are built by the regular component reader.
+use super::common::short;
+use super::modes::{ModeIndices, is_ability};
+use super::search::TriggerPrefab;
 use super::*;
+use crate::engine::Validator;
+use crate::entity::{SkillBehaviour, SkillClass, SkillFields};
+use crate::parts::{SKILL_BEHAVIOURS, SKILLS, VALIDATORS, find};
 use crate::read::Rule::Skills;
+use std::ops::Range;
 
-/// What BasicSkill must have, whatever the class of the skill.
-const BASIC_SKILL: &[(&str, i32)] = &[
-    ("_maxTriggerTime", -1),
-    ("_limitGlobalTriggerTime", 0),
-    ("_hidden", 0),
-    ("_canCastWithNoSp", 0),
-    ("_canUseInAbnormalState", 0),
-    ("_defaultModeIndex", -1),
-    ("_attachSignalIds", 0),
-    ("_useEscapeTime", 0),
-    ("_earlySkillFinishAtAttackFinished", 0),
-    ("_stopAffectOnInterrupt", 0),
-    ("_playSkillBeginAnim", 0),
-    ("_canSilenced", 0),
-];
-const BASIC_SKILL_UNSET: &[&str] = &["_extraAbilities", "_availableValidator"];
-const CAST_SKILL: &[(&str, i32)] = &[
-    ("_uninterruptibleOnAbilityPredelay", 0),
-    ("_canSwitchDuringBorn", 1),
-    ("_canCastDuringBorn", 1),
-    ("_shouldCastLikeAttack", 0),
-    ("_isRemoteControlled", 0),
-    ("_resetAbilityCooldownWhenCastEnd", 0),
-    ("_onlyAvailableWhenTokenValid", 0),
-    ("_skipSpCheckInSkillState", 0),
-];
-const REPLACEMENT_SKILL: &[(&str, i32)] = &[
-    ("_cancelIfSearchTargetFailed", 0),
-    ("_recoverSpIfTargetDead", 1),
-];
-
-const ABILITY: &[(&str, i32)] = &[
-    ("_interruptAbilityOnDetach", 0),
-    ("_ignoreIfOwnerDead", 0),
-    ("_forceAsDmgOrHealAbility", 0),
-    ("_interuptIfTargetDead", 0),
-    ("_resetCdStrategy", 1),
-    ("_updateLifetimeWhenSpellStart", 0),
-    ("_checkBuffEarlyFinish", 0),
-    ("_ignoreInfiniteBuffCooldown", 0),
-    ("_enableUpdateCooldown", 0),
-];
-const ABILITY_UNSET: &[&str] = &["_selector", "_overrideSignalId", "_passiveBuffs"];
-
-/// What a skill does.
-pub(in crate::stage) struct Cast {
-    /// `_allowSpRecoveryWhenAffecting`.
-    pub recovers_sp: bool,
-    pub kind: SkillKind,
-}
-
-/// By the class of the skill.
-pub(in crate::stage) enum SkillKind {
-    /// CastSkill with one ActiveBuffAbility, which can stand in an AbilityParallelGroup.
-    Buff {
-        /// `_switchToState`.
-        enters_state: bool,
-        buff: Request,
-        /// That of a BuffAfterAffecting.
-        after: Option<Request>,
-        /// Whom the other ability of the group finds with each cast, and what it puts on them.
-        mark: Option<(SelectorPrefab, Vec<Request>)>,
-    },
-    /// A skill whose ability attacks.
-    Attack(AttackSkill),
-}
-
-pub(in crate::stage) struct AttackSkill {
-    /// The entry of the board that its hits multiply the attack with.
-    pub(in crate::stage) scale: &'static str,
-    /// The `_activeBuffs`, which each hit puts on its target in this order.
-    pub(in crate::stage) buffs: Vec<Request>,
-    pub(in crate::stage) start: Start,
-}
-
-/// What starts the ability of an [`AttackSkill`].
-#[derive(Clone)]
-pub(in crate::stage) enum Start {
-    /// ReplacementSkill: it takes the place of an attack, with its own trigger, if it has one.
-    Replace(Option<TriggerPrefab>),
-    /// CastSkill, an operation: as [`Casting::Strike`].
-    Cast {
-        enters: bool,
-        trigger: Option<TriggerPrefab>,
-        searches: bool,
-        needs: bool,
-    },
-}
-
-/// The skill component of a skill prefab, and what a cast of it does.
 pub(in crate::stage) struct SkillPrefab {
-    /// The modes whose slots receive the attack entries of its board (2A57D78).
     attack: ModeIndices,
-    /// The modes that take the range of its level (2A53FA4), for slots only if `_rangeIdUsageType`
-    /// has ATTACK_OR_COMBAT, which they ask for (2B61E24, 2BCA6F4).
-    range: Option<ModeIndices>,
-    /// `_writeDurationToAttackBlackboard`.
-    pub(in crate::stage) writes_duration: bool,
-    pub(in crate::stage) cast: Judged<Cast>,
+    pub range: ModeIndices,
+    pub sub: Vec<Talent>,
+    usage: u8,
+    pub writes_duration: bool,
+    pub default_mode: Option<usize>,
+    pub part: Judged<SkillPart>,
+}
+
+pub(in crate::stage) struct SkillPart {
+    pub class: Arc<dyn SkillClass>,
+    pub fields: Arc<SkillFields>,
+    pub trigger: Option<TriggerPrefab>,
+    pub main: i64,
+    pub extra: Vec<i64>,
+    pub retrigger: Option<i64>,
+    pub behaviours: Vec<(Arc<dyn SkillBehaviour>, Range<usize>)>,
+    pub requests: Vec<Request>,
+    pub discard: Range<usize>,
+    pub preview_buff: Option<usize>,
+    pub scale: Option<&'static str>,
 }
 
 impl SkillPrefab {
     pub(super) fn read(file: &Path, h: &Hierarchy<'_>) -> Result<Self> {
-        let mut root = h.components.values().filter(|c| c.owner == 0);
-        // Exactly the BasicSkill subclasses serialize it.
-        let skill = root
-            .find(|c| c.data.value("_maxTriggerTime").is_some())
+        let skill = h
+            .components
+            .values()
+            .find(|c| c.owner == 0 && c.data.declares("_maxTriggerTime"))
             .ok_or_else(|| shape(file, "objects[0]".into(), "root skill with _maxTriggerTime"))?;
         let d = &skill.data;
-        const ATTACK_OR_COMBAT: u8 = 2;
-        let range = ModeIndices::read(d, "_rangeIdModeIndex", "_extraRangeIdModeIndices")?;
         Ok(Self {
+            sub: modes::sub_talents(h)?,
             attack: ModeIndices::attack(d)?,
-            range: (d.flag("_rangeIdUsageType")? & ATTACK_OR_COMBAT != 0).then_some(range),
+            range: ModeIndices::read(d, "_rangeIdModeIndex", "_extraRangeIdModeIndices")?,
+            usage: d.flag("_rangeIdUsageType")?,
+            default_mode: usize::try_from(d.get("_defaultModeIndex")?.field.int()?).ok(),
             writes_duration: d.flag("_writeDurationToAttackBlackboard")? != 0,
-            cast: Faults::read(|f| cast(f, h, skill)),
+            part: Faults::read(|f| read(f, h, skill)),
         })
     }
-
-    pub(in crate::stage) fn attack(&self) -> Option<&AttackSkill> {
-        match &self.cast {
-            Ok(Cast {
-                kind: SkillKind::Attack(attack),
-                ..
-            }) => Some(attack),
-            _ => None,
-        }
-    }
-
-    /// Every buff that its cast names.
     pub(super) fn buffs(&self) -> impl Iterator<Item = &Request> {
-        let (first, after, hits) = match self.cast.as_ref().map(|cast| &cast.kind) {
-            Ok(SkillKind::Buff {
-                buff, after, mark, ..
-            }) => {
-                let hits = mark.as_ref().map(|(_, buffs)| buffs);
-                (Some(buff), after.as_ref(), hits)
-            }
-            Ok(SkillKind::Attack(attack)) => (None, None, Some(&attack.buffs)),
-            Err(_) => (None, None, None),
-        };
-        first
-            .into_iter()
-            .chain(after)
-            .chain(hits.into_iter().flatten())
+        self.part.iter().flat_map(|p| &p.requests)
     }
-
     pub(in crate::stage) fn feeds(&self, mode: usize) -> bool {
         self.attack.feeds(mode)
     }
-
-    pub(in crate::stage) fn ranges(&self, mode: usize) -> bool {
-        self.range.as_ref().is_some_and(|range| range.lists(mode))
+    pub(in crate::stage) fn ranges(&self, mode: usize, usage: u8) -> bool {
+        self.usage & usage != 0 && self.range.lists(mode)
     }
 }
 
-pub(super) const EFFECTS: &str = "Torappu.Battle.Abilities.UberEffectEmitter";
-
-fn cast(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Cast> {
-    let read = match skill.name {
-        "Torappu.Battle.CastSkill" if has(h, &[MELEE_ATTACK, RANGED_ATTACK]) => strike_skill,
-        "Torappu.Battle.CastSkill" if has(h, &[HEAL]) => heal_skill,
-        "Torappu.Battle.CastSkill" => buff_skill,
-        "Torappu.Battle.ReplacementSkill" => attack_skill,
-        _ => {
-            let rule = Skills("require CastSkill or ReplacementSkill");
-            return Err(f.reject(skill.name, rule));
-        }
-    };
-    let kind = read(f, h, skill);
-    let recovers = "_allowSpRecoveryWhenAffecting";
-    let recovers = flag(&f.below("BasicSkill."), &skill.data, recovers);
-    let kind = kind?;
-    skill.data.close(&f.below("BasicSkill."));
-    Ok(Cast {
-        recovers_sp: recovers?,
-        kind,
-    })
-}
-
-pub(super) fn flag(f: &Faults<'_>, d: &Slot<'_, '_>, name: &'static str) -> Checked<bool> {
-    let flag = d.flag(name).map(|flag| flag != 0);
-    flag.map_err(|_| f.reject(name, Data("require a flag")))
-}
-
-/// The only component of one of `classes` beside the skill, which must be on the root. None but
-/// `shown` may stand beside it.
-fn only<'h, 'a>(
-    f: &Faults<'_>,
-    h: &'h Hierarchy<'a>,
-    skill: &Component<'_>,
-    classes: &[&str],
-    shown: &[&str],
-    [others, one]: [&'static str; 2],
-) -> Checked<&'h Component<'a>> {
-    for other in h.components.values().filter(|c| c.id != skill.id) {
-        let known = classes.contains(&other.name)
-            || shown.contains(&other.name)
-            || finds(other.name)
-            || ["Transform", EFFECTS].contains(&other.name);
-        f.check(known, other.name, Skills(others));
-    }
-    let mut abilities = h.components.values().filter(|c| classes.contains(&c.name));
-    match (abilities.next(), abilities.next()) {
-        (Some(ability), None) if ability.owner == 0 => Ok(ability),
-        _ => Err(f.reject(&classes.join(" or "), Skills(one))),
-    }
-}
-
-/// The ability must receive the board as it is.
-pub(super) fn no_prefix(f: &Faults<'_>, ability: &Slot<'_, '_>) {
-    match ability.get("_metadata") {
-        Ok(metadata) => {
-            let f = &f.below("_metadata.");
-            metadata.unset(f, Abilities, &["blackboardPrefix"]);
-        }
-        Err(_) => {
-            f.reject("_metadata", Data("require ability metadata"));
-        }
-    }
-}
-
-pub(super) const ACTIVE: &str = "Torappu.Battle.Abilities.ActiveBuffAbility";
-pub(super) const AFTER: &str = "Torappu.Battle.Abilities.BuffAfterAffecting";
-
-/// What an ActiveBuffAbility needs, whatever casts it. Returns whether it has `_waitForCasting`.
-pub(super) fn active(f: &Faults<'_>, d: &Slot<'_, '_>) -> bool {
-    d.flags(f, Abilities, ABILITY);
-    // Without the wait nothing reads the other field (303C8BC-E8).
-    let lasts = d.is("_waitForCasting", 1);
-    let flags = &[
-        ("_waitForAttackEvent", i32::from(!lasts)),
-        ("_waitForCasting", i32::from(lasts)),
-    ];
-    d.flags(f, Abilities, flags);
-    d.unset(f, Abilities, ABILITY_UNSET);
-    d.zeroes(f, Abilities, &["_preDelay", "_escapeTime"]);
-    lasts
-}
-
-fn buff_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<SkillKind> {
-    let rules = [
-        "require only an ActiveBuffAbility, a BuffAfterAffecting and effects beside the skill",
-        "require exactly one, on the root",
-    ];
-    let abilities = if has(h, &[PARALLEL]) {
-        let shown = [ACTIVE, MARK];
-        let beside = [
-            "require only an AbilityParallelGroup, its abilities, their selector and effects beside the skill",
-            rules[1],
-        ];
-        let group = only(f, h, skill, &[PARALLEL], &shown, beside);
-        group.and_then(|group| {
-            let rule = "require an ActiveBuffAbility and then an AnimatedActionToTargetAbility";
-            let [ability, second] = parallel(f, h, group, true, [ACTIVE, MARK], rule)?;
-            let named = [ability.id, second.id];
-            for other in h.components.values() {
-                let known = ![ACTIVE, MARK].contains(&other.name) || named.contains(&other.id);
-                let rule = Skills("require only those that the group names");
-                f.check(known, other.name, rule);
-            }
-            Ok((ability, Some(second)))
-        })
-    } else {
-        let ability = only(f, h, skill, &[ACTIVE], &[AFTER], rules);
-        ability.map(|ability| (ability, None))
-    };
-    let follows = h.components.values().any(|c| c.name == AFTER);
-    let after = follows.then(|| only(f, h, skill, &[AFTER], &[ACTIVE], rules));
-
-    let cast = &f.below("CastSkill.");
-    skill.data.unset(cast, Skills, &["_trigger"]);
-    let enters_state = cast_skill(cast, &skill.data, None).map(|(enters, ..)| enters);
-    let (ability, second) = abilities?;
-    let own = &f.below("ActiveBuffAbility.");
-    let ability = &ability.data;
-    let lasts = active(own, ability);
-    let enters_state = enters_state?;
-    let rule = Skills("require 0 with _waitForCasting");
-    cast.check(!(lasts && enters_state), "_switchToState", rule);
-    let rule = Skills("require 1 in a group");
-    own.check(second.is_none() || lasts, "_waitForCasting", rule);
-    no_prefix(own, ability);
-    let buff = only_buff(own, ability);
-    ability.close(own);
-    let mark = second.map(|second| mark(f, h, second)).transpose();
-    let buff = buff?;
-    let after = after.transpose()?.map(|c| {
-        let f = &f.below("BuffAfterAffecting.");
-        let flags = &[("_onlyCheckOnStopAffect", 0)];
-        c.data.flags(f, Abilities, flags);
-        let buff = only_buff(f, &c.data);
-        c.data.close(f);
-        buff
-    });
-    Ok(SkillKind::Buff {
-        enters_state,
-        after: after.transpose()?,
-        buff,
-        mark: mark?,
-    })
-}
-
-/// What a CastSkill does with its `trigger`: whether it enters SKILL, whether the trigger searches first, and
-/// whether it needs a target.
-fn cast_skill(
-    f: &Faults<'_>,
-    d: &Slot<'_, '_>,
-    trigger: Option<&Trigger>,
-) -> Checked<(bool, bool, bool)> {
-    d.flags(f, Skills, BASIC_SKILL);
-    d.flags(f, Skills, CAST_SKILL);
-    d.unset(f, Skills, BASIC_SKILL_UNSET);
-    let free = flag(f, d, "_allowNoTarget");
-    let checks = flag(f, d, "_checkHasTargetBeforeDoCast");
-    let refunds = flag(f, d, "_recoverSpIfNoTarget");
-    let searches = flag(f, d, "_useTriggerInManualMode");
-    let enters = flag(f, d, "_switchToState");
-    // 2A62B04, 2A62C58.
-    let needs = !free? || checks?;
-    let rule = Skills("require a _trigger, or no need of a target");
-    f.check(trigger.is_some() || !needs, "_allowNoTarget", rule);
-    // The event of a cast on a target that finds none any more gives the SP back.
-    let rule = Skills("require 1 with a _trigger, else 0");
-    f.check(refunds? == trigger.is_some(), "_recoverSpIfNoTarget", rule);
-    Ok((enters?, searches?, needs))
-}
-
-/// The `_buffs` of a component, which must be one.
-fn only_buff(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Request> {
-    let one = || f.reject("_buffs", Skills("require exactly one buff"));
-    let buffs = d.get("_buffs").map_err(|_| one())?;
-    let mut buffs = buffs.elements().map_err(|_| one())?;
-    let (Some(buff), None) = (buffs.next(), buffs.next()) else {
-        return Err(one());
-    };
-    request(&f.below("_buffs[0]."), &buff, anywhere)
-}
-
-const MELEE_ATTACK: &str = "Torappu.Battle.Abilities.MeleeAttack";
-const RANGED_ATTACK: &str = "Torappu.Battle.Abilities.RangedAttack";
-const RANGED_HEAL: &str = "Torappu.Battle.Abilities.RangedHeal";
-
-const HEAL: &str = "Torappu.Battle.Abilities.Heal";
-
-fn has(h: &Hierarchy<'_>, classes: &[&str]) -> bool {
-    h.components.values().any(|c| classes.contains(&c.name))
-}
-
-/// A CastSkill whose ability heals its own operator by a share of the maximum HP.
-fn heal_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<SkillKind> {
-    let cast = &f.below("CastSkill.");
-    skill.data.unset(cast, Skills, &["_trigger"]);
-    if let Ok((enters, ..)) = cast_skill(cast, &skill.data, None) {
-        let rule = Skills("require 0 with a Heal");
-        cast.check(!enters, "_switchToState", rule);
-    }
-    let beside = [
-        "require only a Heal, its effects and its SelfSelector beside the skill",
-        "require exactly one, on the root",
-    ];
-    let ability = only(f, h, skill, &[HEAL], &[], beside)?;
-    let own = &f.below("Heal.");
-    awakes(own, h, ability.owner);
-    no_prefix(own, &ability.data);
-    Ok(SkillKind::Attack(AttackSkill {
-        scale: "heal_scale",
-        buffs: Vec::new(),
-        start: Start::Cast {
-            enters: false,
-            trigger: None,
-            searches: false,
-            needs: false,
-        },
-    }))
-}
-
-/// A CastSkill whose ability is an attack. One with a trigger is aimed.
-fn strike_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<SkillKind> {
-    let cast = &f.below("CastSkill.");
-    let trigger = skill.data.get("_trigger");
-    let trigger = trigger.and_then(|slot| slot.trigger(h));
-    let trigger = trigger.map_err(|_| cast.reject("_trigger", Data("require a trigger")))?;
-    let aimed = trigger.is_some();
-    let does = cast_skill(cast, &skill.data, trigger.as_ref());
-    if let Ok((enters, ..)) = does {
-        let rule = Skills("require 1 with an attack");
-        cast.check(enters, "_switchToState", rule);
-    }
-    let beside = [
-        "require only a MeleeAttack or RangedAttack, its effects and its selector beside the skill",
-        "require exactly one, on the root",
-    ];
-    let ability = only(f, h, skill, &[MELEE_ATTACK, RANGED_ATTACK], &[], beside)?;
-    let own = &f.below(&format!("{}.", short(ability.name)));
-    let buffs = hit_buffs(own, &ability.data)?;
-    let rule = Skills("require 0 with the _trigger of the skill, else 1");
-    own.check(
-        ability.data.is("_allowNoTarget", i32::from(!aimed)),
-        "_allowNoTarget",
-        rule,
-    );
-    let trigger = trigger.map(|own| {
-        let f = &cast.below("_trigger.");
-        search::trigger(f, h, Some(&own), true)
-    });
-    let trigger = trigger.transpose()?;
-    let (enters, searches, needs) = does?;
-    Ok(SkillKind::Attack(AttackSkill {
-        scale: ATK_SCALE,
-        buffs,
-        start: Start::Cast {
-            enters,
-            trigger,
-            searches,
-            needs,
-        },
-    }))
-}
-
-/// The `_activeBuffs` of the ability `d`.
-pub(super) fn hit_buffs(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Vec<Request>> {
-    let name = "_activeBuffs";
-    let list = || f.reject(name, Data("require a list of buffs"));
-    let buffs = d.get(name).map_err(|_| list())?;
-    let buffs = buffs.elements().map_err(|_| list())?.enumerate();
-    every(buffs.map(|(i, buff)| request(&f.below(&format!("{name}[{i}].")), &buff, anywhere)))
-}
-
-fn attack_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<SkillKind> {
-    let own = &f.below("ReplacementSkill.");
+fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<SkillPart> {
+    let name = short(skill.name);
+    let read = find(SKILLS, name)
+        .ok_or_else(|| f.reject(skill.name, Skills("no registered skill component")))?;
+    let own = f.below(&format!("{name}."));
     let d = &skill.data;
-    d.flags(own, Skills, BASIC_SKILL);
-    d.flags(own, Skills, REPLACEMENT_SKILL);
-    d.unset(own, Skills, BASIC_SKILL_UNSET);
-    let trigger = d.get("_trigger").and_then(|slot| slot.trigger(h));
-    let rule = Data("require a trigger of this prefab or null");
-    let trigger = trigger.map_err(|_| own.reject("_trigger", rule))?;
-    let rules = [
-        "require only a RangedAttack or RangedHeal, its effects and its trigger beside the skill",
-        "require exactly one, on the root",
-    ];
-    let classes = &[RANGED_ATTACK, RANGED_HEAL];
-    let ability = only(f, h, skill, classes, &[], rules)?;
-    let below = &f.below(&format!("{}.", short(ability.name)));
-    let attacks = ability.name == RANGED_ATTACK;
-    let scale = if attacks { ATK_SCALE } else { "heal_scale" };
-    let buffs = hit_buffs(below, &ability.data)?;
-    let trigger = match (attacks, &trigger) {
-        (true, None) => None,
-        _ => {
-            let f = &own.below("_trigger.");
-            Some(search::trigger(f, h, trigger.as_ref(), true)?)
+    let mut raw = Raw(&own, d);
+    let class = read(&mut raw)?;
+    let flag = |key| {
+        if d.declares(key) {
+            Raw(&own, d).truth(key)
+        } else {
+            Ok(false)
         }
     };
-    Ok(SkillKind::Attack(AttackSkill {
+    let reference = |key| -> Checked<Option<&Component<'_>>> {
+        if !d.declares(key) {
+            return Ok(None);
+        }
+        let bad = || own.reject(key, Data("require a local component reference or null"));
+        d.get(key)
+            .and_then(|v| v.target(&h.ids))
+            .map_err(|_| bad())?
+            .map(|i| h.components.get(&i).ok_or_else(bad))
+            .transpose()
+    };
+    let validator = |key| -> Checked<Option<Validator>> {
+        let Some(v) = reference(key)? else {
+            return Ok(None);
+        };
+        let reader = find(VALIDATORS, short(v.name)).ok_or_else(|| {
+            own.reject(
+                &format!("{key}.{}", v.name),
+                Skills("no registered skill validator"),
+            )
+        })?;
+        let site = own.below(&format!("{key}."));
+        let value = reader(&mut Raw(&site, &v.data));
+        v.data.close(&site);
+        value.map(Some)
+    };
+    let trigger = d
+        .declares("_trigger")
+        .then(|| {
+            d.get("_trigger")
+                .and_then(|v| v.trigger(h))
+                .map_err(|_| own.reject("_trigger", Data("require a local TargetTrigger or null")))
+        })
+        .transpose()?
+        .flatten();
+    let trigger = trigger
+        .map(|t| search::any_trigger(&own.below("_trigger."), h, t.path_id, true))
+        .transpose()?;
+    let switch = flag("_switchToState")?;
+    let begin = flag("_playSkillBeginAnim")?;
+    let counter = reference("_progressSource")?;
+    if let Some(c) = counter {
+        if c.name != "Torappu.Battle.Abilities.AbilityEventCounter" {
+            return Err(own.reject(
+                &format!("_progressSource.{}", c.name),
+                Skills("no registered progress counter"),
+            ));
+        }
+        let count = h
+            .components
+            .values()
+            .filter(|v| v.owner == skill.owner && v.name == c.name)
+            .count();
+        if c.owner != skill.owner || count != 1 {
+            return Err(own.reject(
+                "_progressSource",
+                Skills("require an unambiguous counter on the main ability"),
+            ));
+        }
+    }
+    let counter_modes = if d.declares("_extraModeIndex") {
+        let indices = d.get("_extraModeIndex").and_then(|v| modes::integers(&v));
+        indices.map_err(|_| own.reject("_extraModeIndex", Data("require mode indices")))?
+    } else {
+        Vec::new()
+    };
+    let fields = SkillFields {
+        counter: counter.is_some(),
+        counter_modes,
+        recover: raw.truth("_allowSpRecoveryWhenAffecting")?,
+        global: raw.truth("_limitGlobalTriggerTime")?,
+        maximum: raw.whole("_maxTriggerTime")?,
+        free: raw.truth("_canCastWithNoSp")?,
+        abnormal: raw.truth("_canUseInAbnormalState")?,
+        silenced: raw.truth("_canSilenced")?,
+        hidden: raw.truth("_hidden")?,
+        early_end: raw.truth("_earlySkillFinishAtAttackFinished")?,
+        early_voice: raw.truth("_earlyVoice")?,
+        stop_on_interrupt: raw.truth("_stopAffectOnInterrupt")?,
+        switch,
+        during_born: if d.declares("_canCastDuringBorn") {
+            let cast = raw.truth("_canCastDuringBorn")?;
+            let enter = raw.truth("_canSwitchDuringBorn")?;
+            if switch { enter } else { cast }
+        } else {
+            true
+        },
+        precheck: flag("_checkHasTargetBeforeDoCast")?,
+        force_search: flag("_useTriggerInManualMode")?,
+        no_target: flag("_allowNoTarget")?,
+        like_attack: flag("_shouldCastLikeAttack")?,
+        remote: flag("_isRemoteControlled")?,
+        skip_sp: flag("_skipSpCheckInSkillState")?,
+        protect: flag("_uninterruptibleOnAbilityPredelay")?,
+        reset: flag("_resetAbilityCooldownWhenCastEnd")?,
+        refund: flag("_recoverSpIfNoTarget")? || flag("_recoverSpIfTargetDead")?,
+        progress_sp: raw.truth("_showSpRatioAsProgress")?,
+        overload: flag("_isOverloadSkill")?,
+        escape: raw.truth("_useEscapeTime")?,
+        force_front: raw.truth("_forceAnimFaceToDefault")?,
+        begin: if begin { raw.word("_beginAnim")? } else { None },
+        begin_down: if begin {
+            raw.word("_beginAnimDown")?
+        } else {
+            None
+        },
+        begin_validator: validator("_beginAnimValidator")?,
+        validator: validator("_availableValidator")?,
+    };
+    if flag("_onlyAvailableWhenTokenValid")? || flag("_stopSpWhenTokenIsFull")? {
+        own.reject(
+            "_onlyAvailableWhenTokenValid",
+            Cards("require token linkage (T11)"),
+        );
+    }
+    let invalid = || own.reject("_extraAbilities", Data("require local abilities"));
+    let mut extra = Vec::new();
+    let links = d.get("_extraAbilities").map_err(|_| invalid())?;
+    for link in links.elements().map_err(|_| invalid())? {
+        let Some(k) = link.target(&h.ids).map_err(|_| invalid())? else {
+            continue;
+        };
+        extra.push(
+            h.components
+                .get(&k)
+                .filter(|c| is_ability(c))
+                .ok_or_else(invalid)?
+                .id,
+        );
+    }
+    let retrigger = reference("_retriggerAbility")?.map(|c| c.id);
+    let mut roots = h
+        .components
+        .values()
+        .filter(|c| c.owner == 0 && is_ability(c));
+    let main = roots
+        .next()
+        .ok_or_else(|| own.reject("ability", Data("require a main ability on the root")))?;
+    if let Some(other) = roots.find(|c| !extra.contains(&c.id) && Some(c.id) != retrigger) {
+        return Err(own.reject(
+            &format!("_abilities.{}", other.name),
+            Data("require one unambiguous main ability"),
+        ));
+    }
+    let mut referenced = std::collections::BTreeSet::new();
+    for c in h
+        .components
+        .values()
+        .filter(|c| is_ability(c) && c.data.declares("_abilities"))
+    {
+        let entries = c.data.get("_abilities").map_err(|_| invalid())?;
+        for entry in entries.elements().map_err(|_| invalid())? {
+            if let Some(k) = entry.target(&h.ids).map_err(|_| invalid())? {
+                referenced.insert(k);
+            }
+        }
+    }
+    for (&k, c) in &h.components {
+        if c.owner != 0
+            && is_ability(c)
+            && !referenced.contains(&k)
+            && !extra.contains(&c.id)
+            && Some(c.id) != retrigger
+            && !h
+                .components
+                .values()
+                .any(|t| t.owner == c.owner && t.data.declares("_overwriteTalentKey"))
+        {
+            return Err(own.reject(
+                &format!("_abilities.{}", c.name),
+                Skills("require an ability referenced by the skill or its group"),
+            ));
+        }
+    }
+    let mut behaviours = Vec::new();
+    let mut requests = Vec::new();
+    let mut preview_buff = None;
+    let mut discard = 0..0;
+    for c in h.components.values() {
+        let start = requests.len();
+        requests.extend(common::requests(f, c)?);
+        if short(c.name) == "SkillProgressHooker" {
+            for k in ["_restoreSkillBuff", "_endSkillBuff"] {
+                let v = c
+                    .data
+                    .get(k)
+                    .map_err(|_| own.reject(k, Data("require buff")))?;
+                requests.push(request(&own.below(k), &v, talent::anywhere)?);
+            }
+        }
+        if c.id == skill.id {
+            discard = start..requests.len();
+        }
+        if short(c.name) == "ActiveBuffAbility" && requests.len() > start {
+            preview_buff.get_or_insert(start);
+        }
+        let class_name = short(c.name);
+        if let Some(reader) = find(SKILL_BEHAVIOURS, class_name).filter(|_| c.owner == 0) {
+            let path = f.below(&format!("{class_name}."));
+            let behaviour = reader(&mut Raw(&path, &c.data))?;
+            behaviours.push((behaviour, start..requests.len()));
+            c.data.close(&path);
+        } else if c.name.starts_with("Torappu.Battle.Skills.") {
+            f.reject(c.name, Skills("no registered skill behaviour"));
+        }
+    }
+    let scale = match short(main.name) {
+        "MeleeAttack" | "RangedAttack" | "MultiMeleeAttack" | "MultiRangedAttack" => {
+            Some("atk_scale")
+        }
+        "RangedHeal" | "Heal" => Some("heal_scale"),
+        _ => None,
+    };
+    d.ignore(Unused::Battle, &["_attachSignalIds"]);
+    d.close(&own);
+    Ok(SkillPart {
+        class,
+        fields: Arc::new(fields),
+        trigger,
+        main: main.id,
+        extra,
+        retrigger,
+        behaviours,
+        requests,
+        discard,
+        preview_buff,
         scale,
-        buffs,
-        start: Start::Replace(trigger),
-    }))
+    })
 }

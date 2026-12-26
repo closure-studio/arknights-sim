@@ -44,7 +44,13 @@ impl UnitClass for EnemyClass {
     }
 
     /// The states that each lets in are by number, also those that nothing enters yet.
+    fn reborn_state(&self, _: &BattleController, _: InstanceId) -> i32 {
+        8
+    }
     fn lets_out(&self, battle: &BattleController, id: InstanceId, _: i32, next: i32) -> bool {
+        if battle.is_reborning(id) {
+            return false;
+        }
         let unit = battle.unit(id);
         match battle.enemy(id).state() {
             // 2B93848, 2B94674.
@@ -127,6 +133,10 @@ impl UnitClass for EnemyClass {
         // What the state plays takes the place of the clip of an attack by one without events, which loading
         // checks (`FighterData::check_replacements`).
         battle.unit_mut(id).playback = None;
+        if battle.is_reborning(id) {
+            battle.enter_reborn(id);
+            return;
+        }
         let state = battle.enemy(id).state();
         match state {
             // 2B9260C.
@@ -170,6 +180,10 @@ impl UnitClass for EnemyClass {
     }
 
     fn leave_state(&self, battle: &mut BattleController, id: InstanceId, _: i32) {
+        if battle.is_reborning(id) {
+            battle.exit_reborn(id);
+            return;
+        }
         let state = battle.enemy(id).state();
         match state {
             // 2B92D10, 2B953A4.
@@ -200,6 +214,10 @@ impl UnitClass for EnemyClass {
 
     /// The OnTick of the state that the enemy is in at first, then that of its machine (2B9081C).
     fn tick_state(&self, battle: &mut BattleController, id: InstanceId, dt: Fp) {
+        if battle.is_reborning(id) {
+            battle.tick_reborn(id, dt);
+            return;
+        }
         let attack = battle.casting_channel(id, crate::engine::ability::Channel::Attack);
         let combat = battle.casting_channel(id, crate::engine::ability::Channel::Combat);
         let e = battle.enemy_mut(id);

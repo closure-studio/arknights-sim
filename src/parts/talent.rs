@@ -1,0 +1,308 @@
+//! BasicTalent subclasses, addressed by the position of their component in the unit graph.
+use crate::engine::{
+    BattleController as Battle, Blackboard, BlackboardValue, By, Flag, Fp, InstanceId as Id,
+    UnitEvent, ability::Channel,
+};
+use crate::entity::{AbilityRef, FinishReason, RebornData, Registrant, Replaced, TalentClass};
+use crate::read::{Fields, Result, Rule::Skills, Unused};
+use std::sync::Arc;
+
+type Class = Arc<dyn TalentClass>;
+pub(crate) type Reader = fn(&mut dyn Fields) -> Result<Class>;
+#[derive(Debug)]
+pub(crate) struct Ordinary;
+impl TalentClass for Ordinary {}
+pub(super) fn ordinary(_: &mut dyn Fields) -> Result<Class> {
+    Ok(Arc::new(Ordinary))
+}
+#[derive(Debug)]
+struct Influenced;
+impl TalentClass for Influenced {
+    fn use_incoming(&self) -> bool {
+        true
+    }
+}
+pub(super) fn influenced(_: &mut dyn Fields) -> Result<Class> {
+    Ok(Arc::new(Influenced))
+}
+
+#[derive(Debug)]
+struct Trait(Vec<(bool, String)>);
+pub(super) fn modify_trait(d: &mut dyn Fields) -> Result<Class> {
+    let mut list = Vec::new();
+    d.each("_modifiers", &mut |m| {
+        let ty = m.member(
+            "type",
+            &[("ADDITION", 0), ("MULTIPLIER", 1)],
+            Skills("require addition or multiplier"),
+        )?;
+        let key = m
+            .word("key")?
+            .ok_or_else(|| m.reject("key", Skills("require an entry name")))?;
+        list.push((ty == 1, key));
+        Ok(())
+    })?;
+    Ok(Arc::new(Trait(list)))
+}
+impl TalentClass for Trait {
+    fn process_trait(&self, own: &Blackboard, board: &mut Blackboard) {
+        for (multiply, k) in &self.0 {
+            let Some(v) = own.number(k) else { continue };
+            let was = board.number(k).unwrap_or(0.);
+            board.put(
+                k,
+                BlackboardValue::Number(if *multiply { was * v } else { was + v }),
+            );
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Synced;
+pub(super) fn synced(_: &mut dyn Fields) -> Result<Class> {
+    Ok(Arc::new(Synced))
+}
+impl TalentClass for Synced {
+    fn attach(&self, b: &mut Battle, id: Id, i: usize) {
+        b.talent_listen(id, i, UnitEvent::SkillStart, |b, id, i| {
+            b.equip_talent(id, i, true)
+        });
+        b.talent_listen(id, i, UnitEvent::SkillEnd, |b, id, i| {
+            b.equip_talent(id, i, false)
+        });
+    }
+}
+#[derive(Debug)]
+struct Appear(UnitEvent);
+pub(super) fn appear(d: &mut dyn Fields) -> Result<Class> {
+    Ok(Arc::new(Appear(if d.truth("_castOnLocate")? {
+        UnitEvent::Locate
+    } else {
+        UnitEvent::Born
+    })))
+}
+impl TalentClass for Appear {
+    fn attach(&self, b: &mut Battle, id: Id, i: usize) {
+        b.equip_talent(id, i, true);
+        b.talent_listen(id, i, self.0, |b, id, i| {
+            if let Some(a) = b.talent_ability(id, i) {
+                b.cast_direct(&a, None, false);
+            }
+        });
+    }
+}
+#[derive(Debug)]
+struct Presence;
+pub(super) fn presence(_: &mut dyn Fields) -> Result<Class> {
+    Ok(Arc::new(Presence))
+}
+impl TalentClass for Presence {
+    fn attach(&self, b: &mut Battle, id: Id, i: usize) {
+        let update = |b: &mut Battle, id: Id, i| b.equip_talent(id, i, !b.unit(id).disappeared);
+        update(b, id, i);
+        b.talent_listen(id, i, UnitEvent::AppearOrDisappear, update);
+    }
+}
+#[derive(Debug)]
+struct Silence(bool);
+pub(super) fn silence(d: &mut dyn Fields) -> Result<Class> {
+    Ok(Arc::new(Silence(d.truth("_isSilenceable")?)))
+}
+impl TalentClass for Silence {
+    fn attach(&self, b: &mut Battle, id: Id, i: usize) {
+        if !self.0 {
+            b.equip_talent(id, i, true);
+            return;
+        }
+        let update = |b: &mut Battle, id: Id, i| {
+            b.equip_talent(id, i, b.unfinished(id) && !b.unit(id).has(Flag::Silenced))
+        };
+        update(b, id, i);
+        b.talent_listen(id, i, UnitEvent::AbnormalFlagDirty, update);
+    }
+}
+
+#[derive(Debug)]
+struct Probability {
+    mask: u32,
+    key: String,
+    from_buff: Option<String>,
+    replace: bool,
+}
+pub(super) fn addition(d: &mut dyn Fields) -> Result<Class> {
+    Ok(Arc::new(Probability {
+        mask: d.whole("_familyMask")? as u32,
+        key: d.word("_probKey")?.unwrap_or_default(),
+        from_buff: None,
+        replace: false,
+    }))
+}
+pub(super) fn replace(d: &mut dyn Fields) -> Result<Class> {
+    Ok(Arc::new(Probability {
+        mask: d.whole("_familyMask")? as u32,
+        key: d.word("_probKey")?.unwrap_or_default(),
+        from_buff: d.word("_syncProbWithBuffKey")?,
+        replace: true,
+    }))
+}
+impl TalentClass for Probability {
+    fn attach(&self, _: &mut Battle, _: Id, _: usize) {}
+    fn before(&self, b: &mut Battle, id: Id, i: usize, _: Channel, attack: &AbilityRef) -> bool {
+        let Some(a) = b.talent_ability(id, i) else {
+            return true;
+        };
+        if self.mask & (1 << b.ability(attack).family as u32) == 0 || self.replace && attack == &a {
+            return true;
+        }
+        let from = self
+            .from_buff
+            .as_ref()
+            .and_then(|k| b.enabled_buffs(id, k, By::Anyone).next())
+            .and_then(|v| b.unit(id).buffs.board(v.uid));
+        let board = from.map_or(&*b.unit(id).talents[i].spec.data.board, |r| {
+            b.board(Some(r))
+        });
+        let p = board.number(&self.key).unwrap_or(0.);
+        if p < 1. - 1e-5 && !b.dice(p, "talent") {
+            return true;
+        }
+        if self.replace {
+            let t = b.unit(id).talents[i]
+                .spec
+                .trigger
+                .map(|k| b.unit(id).triggers[k.0].clone());
+            b.register_replacement(
+                id,
+                Replaced {
+                    by: Registrant::Talent(i),
+                    ability: a.clone(),
+                    trigger: t,
+                    cancel_on_miss: false,
+                },
+            );
+            b.reset_cooldown(&a, false);
+        } else {
+            b.equip_talent(id, i, true);
+        }
+        true
+    }
+    fn after(&self, b: &mut Battle, id: Id, i: usize, _: Channel, a: &AbilityRef, _: FinishReason) {
+        if !self.replace {
+            b.equip_talent(id, i, false);
+        } else if b.talent_ability(id, i).as_ref() == Some(a) {
+            b.cancel_replacement(id, Registrant::Talent(i));
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Grant {
+    manual: bool,
+    limit: i32,
+    requires: Option<String>,
+    base: RebornData,
+    extra: Vec<(RebornData, String, bool)>,
+}
+pub(super) fn reborn(d: &mut dyn Fields) -> Result<Class> {
+    grant(d, false)
+}
+pub(super) fn manual(d: &mut dyn Fields) -> Result<Class> {
+    grant(d, true)
+}
+fn grant(d: &mut dyn Fields, manual: bool) -> Result<Class> {
+    let limit = d.whole("_maxRespawnCnt")?;
+    let requires = d.word("_validWhenContainsBuff")?;
+    let ability = d.word("_abilityName")?;
+    let base = RebornData {
+        mode: d.whole("_modeIndex")?,
+        keep_alive: d.truth("_keepAlive")?,
+        recharge: Fp::from_float(d.real("_hpRechargeRatio")?),
+        retained: d.words("_buffsRetainedWhenReborn")?,
+        handle: ability,
+        detach: d.truth("_detachAbilityWhenReborn")?,
+        finish_handle: d.truth("_finishHandleAbilityAfterReborn")?,
+        ..Default::default()
+    };
+    let mut base = base;
+    if !d.truth("_useAbilityToHandle")? {
+        base.handle = None;
+    }
+    if d.truth("_rebornAfterWave")? {
+        return Err(d.reject("_rebornAfterWave", Skills("require wave progress (T13)")));
+    }
+    d.ignore(Unused::Native, &["_rebornAfterWaveCnt"]);
+    d.ignore(Unused::Battle, &["_effects", "_clearEffectsAfterReborn"]);
+    let mut extra = Vec::new();
+    d.each("_extraRebornDataPresets", &mut |v| {
+        if v.truth("rebornAfterWave")? {
+            return Err(v.reject("rebornAfterWave", Skills("require wave progress (T13)")));
+        }
+        v.ignore(Unused::Native, &["rebornAfterWaveCnt"]);
+        v.ignore(Unused::Battle, &["effects", "clearEffectsAfterReborn"]);
+        let row = RebornData {
+            mode: v.whole("modeIndex")?,
+            keep_alive: v.truth("keepAlive")?,
+            recharge: Fp::from_float(v.real("hpRechargeRatio")?),
+            retained: v.words("buffsRetainedWhenReborn")?,
+            handle: v.word("handleAbilityName")?,
+            ..base.clone()
+        };
+        extra.push((
+            row,
+            v.word("durationKey")?.unwrap_or_default(),
+            v.truth("useMinHpRatio")?,
+        ));
+        Ok(())
+    })?;
+    Ok(Arc::new(Grant {
+        manual,
+        limit,
+        requires,
+        base,
+        extra,
+    }))
+}
+impl TalentClass for Grant {
+    fn grant(&self, b: &Battle, id: Id, i: usize, manual: bool) -> Option<RebornData> {
+        if manual != self.manual
+            || !manual
+                && self
+                    .requires
+                    .as_ref()
+                    .is_some_and(|k| b.enabled_buffs(id, k, By::Anyone).next().is_none())
+        {
+            return None;
+        }
+        let t = &b.unit(id).talents[i];
+        let board = &t.spec.raw;
+        let max = board.int("max_respawn_cnt").unwrap_or(self.limit);
+        if max >= 0 && t.uses >= max {
+            return None;
+        }
+        let index = t.uses as usize;
+        let mut data = self.base.clone();
+        let mut duration = board.number("duration").unwrap_or(1.);
+        let mut ratio = board.number("hp_ratio").unwrap_or(1.);
+        if index <= self.extra.len() {
+            for (row, key, min) in self.extra.iter().take(index) {
+                duration = board.number(key).unwrap_or(duration);
+                if *min {
+                    ratio = board.number("min_hp_ratio").unwrap_or(ratio);
+                }
+                data = row.clone();
+            }
+        }
+        data.grant = Some(i);
+        data.duration = Fp::from_float(duration);
+        data.ratio = t.inherited.unwrap_or_else(|| Fp::from_float(ratio));
+        data.board = board.clone();
+        if let Some(buffs) = t
+            .spec
+            .grants
+            .get(if index <= self.extra.len() { index } else { 0 })
+        {
+            data.buffs = buffs.clone();
+        }
+        Some(data)
+    }
+}

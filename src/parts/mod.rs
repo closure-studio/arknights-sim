@@ -8,10 +8,13 @@ pub(crate) mod checker;
 pub(crate) mod node;
 pub(crate) mod projectile;
 mod registry;
+pub(crate) mod skill;
+pub(crate) mod talent;
 pub(crate) mod target;
 pub(crate) mod unit;
 
 pub(crate) use node::query::COMPARE;
 pub(crate) use registry::{
-    NODES, RANGES, SELECTORS, TRIGGERS, VALIDATORS, find, sorts, tile_filters,
+    NODES, RANGES, SELECTORS, SKILL_BEHAVIOURS, SKILLS, TALENTS, TRIGGERS, VALIDATORS, find, sorts,
+    tile_filters,
 };

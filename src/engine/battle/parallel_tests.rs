@@ -286,10 +286,12 @@ fn a_unit_that_leaves_before_its_spells_or_between_them_marks_no_one() {
                 escape: false,
             });
             parallel.children = children.map(|key| (key, None)).to_vec();
+            // This member has no skill. Its common group must interrupt on detach itself.
+            Arc::make_mut(&mut parallel.meta).interrupt_on_detach = true;
             combat.abilities.extend([buffs(hurts, &[]), mark, parallel]);
-            combat.commons.push(ComponentKey(first + 2));
-            combat.strike = Some(ComponentKey(first + 2));
-            group = combat.strike;
+            let key = ComponentKey(first + 2);
+            combat.commons.push(key);
+            group = Some(key);
         });
         let (uid, from) = (b.instance_uid(croissant), b.trace().unwrap().len());
         b.on_tick(|b, event| match event {

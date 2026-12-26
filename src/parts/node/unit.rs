@@ -4,7 +4,7 @@ use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{Arg, BattleController, BattleEvent, Reason};
 use crate::entity::BattleSide;
-use crate::read::Rule::{Abilities, Cards, Data, Enemies, Skills, Waves};
+use crate::read::Rule::{Abilities, Cards, Data, Enemies, Waves};
 use crate::read::{Object, Result, Unused};
 
 /// The entry that Knockback reads (327A4BC).
@@ -84,9 +84,6 @@ pub(in crate::parts) fn switch_mode(
         let rule = "require a buff on the operator itself";
         return Err(node.reject("$type", Abilities(rule)));
     }
-    if restart {
-        site.stays(node, "_restartFSM");
-    }
     let own = index.int()?;
     if !default && !from_board {
         if let Ok(mode) = usize::try_from(own) {
@@ -144,15 +141,6 @@ impl ActionNode for SwitchMode {
             );
         }
         true
-    }
-}
-
-impl Site<'_, '_> {
-    fn stays(&self, node: &Object<'_>, field: &str) {
-        if self.t.enters_state {
-            let rule = Abilities("require a skill that does not enter SKILL");
-            node.reject(field, rule);
-        }
     }
 }
 
@@ -257,22 +245,23 @@ impl ActionNode for TriggerAbility {
 #[derive(Debug)]
 struct InterruptCharacterSkill {
     from: ActionTargetType,
+    leave: bool,
+    interrupt: bool,
+    reset: bool,
+    always: bool,
 }
 
 pub(in crate::parts) fn interrupt_skill(
     node: &mut Object<'_>,
-    site: &mut Site<'_, '_>,
+    _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    let from = target(node, "_charFrom");
-    let wants = wants! {
-        "_switchOutFromSkillState": "false",
-        "_interruptSkillSelf": "false",
-        "_resetAbilityCooldown": "false",
-        "_resetAbilityCooldownIgnoreAffecting": "false",
-    };
-    require(node, Skills, wants);
-    site.stays(node, "$type");
-    Ok(Box::new(InterruptCharacterSkill { from: from? }))
+    Ok(Box::new(InterruptCharacterSkill {
+        from: target(node, "_charFrom")?,
+        leave: node.bool("_switchOutFromSkillState")?,
+        interrupt: node.bool("_interruptSkillSelf")?,
+        reset: node.bool("_resetAbilityCooldown")?,
+        always: node.bool("_resetAbilityCooldownIgnoreAffecting")?,
+    }))
 }
 
 impl ActionNode for InterruptCharacterSkill {
@@ -290,7 +279,25 @@ impl ActionNode for InterruptCharacterSkill {
         let Some(id) = battle.operator(snapshot, self.from) else {
             return false;
         };
-        battle.interrupt_skill(id);
+        // 31D7F24: ignore-affecting is an independent reset, even after the first one.
+        if battle.has_skill(id) {
+            let a = battle.main_skill(id);
+            if battle.skill_affecting(id) {
+                if self.interrupt {
+                    battle.interrupt_skill(id);
+                }
+                battle.stop_affect(&a);
+                if self.reset {
+                    battle.reset_cooldown(&a, false);
+                }
+            }
+            if self.always {
+                battle.reset_cooldown(&a, false);
+            }
+        }
+        if self.leave && battle.character(id).state() == crate::entity::Character::SKILL {
+            battle.request_state(id, crate::entity::StateMachine::DEFAULT);
+        }
         true
     }
 }
@@ -416,7 +423,7 @@ enum End {
     /// `_markReachExit`, with `_switchState`.
     Exit(bool),
     /// With `_noSource`.
-    Suicide(bool),
+    Suicide(bool, bool),
 }
 
 /// InstantKill 322B0C8.
@@ -454,9 +461,7 @@ pub(in crate::parts) fn instant_kill(
     } else {
         node.ignore(Unused::Native, &["_switchState"]);
         let [no_source, skips] = suicide;
-        let skips = node.get(skips)?;
-        skips.check(!skips.bool()?, Skills("require false before T10"));
-        End::Suicide(node.bool(no_source)?)
+        End::Suicide(node.bool(no_source)?, node.bool(skips)?)
     };
     Ok(Box::new(InstantKill { target, end }))
 }
@@ -484,7 +489,7 @@ impl ActionNode for InstantKill {
         match self.end {
             End::Other => battle.finish_me(id, Reason::Other),
             End::Exit(switches) => battle.reach_exit(id, switches),
-            End::Suicide(no_source) => battle.suicide(id, no_source),
+            End::Suicide(no_source, skip) => battle.suicide(id, no_source, skip),
         }
         battle.alive(id)
     }

@@ -183,7 +183,7 @@ fn a_rank_is_refused_by_the_path_of_what_the_tables_do_not_contain() {
     for (field, value) in [
         ("attributeType", json!(6)),
         ("attributeType", json!(-1)),
-        ("formulaItem", json!(1)),
+        ("formulaItem", json!(4)),
         ("loadFromBlackboard", json!(true)),
         ("fetchBaseValueFromSourceEntity", json!(true)),
     ] {
@@ -270,21 +270,17 @@ fn a_module_part_that_no_run_supports_is_refused_by_its_path() {
         (brings("TRAIT", open.clone()), "parts[0].resKey"),
         (part("TRAIT", Value::Null, open.clone()), "parts[0].resKey"),
         (brings("TRAIT_DATA_ONLY", open), "parts[0].resKey"),
-        (
-            brings("TRAIT", json!([locked])),
-            "parts[0].overrideTraitDataBundle",
-        ),
-        (
-            part("OVERWRITE_BATTLE_DATA", Value::Null, json!([])),
-            "parts[0].target",
-        ),
-        (
-            part("TALENT_DATA_ONLY", json!([modes]), Value::Null),
-            "parts[0].addOrOverrideTalentDataBundle.candidates[0].validModeIndices",
-        ),
+        (part("UNKNOWN", Value::Null, json!([])), "parts[0].target"),
     ] {
         let m = croissant(0, Some((BOOTS, 1)));
         rejected(&with(value), &m, &format!("{level}.{path}"));
+    }
+    for value in [
+        brings("TRAIT", json!([locked])),
+        part("OVERWRITE_BATTLE_DATA", Value::Null, json!([])),
+        part("TALENT_DATA_ONLY", json!([modes]), Value::Null),
+    ] {
+        load(&with(value), &croissant(0, Some((BOOTS, 1))), &[(1, 0)]).unwrap();
     }
     let mut cut = FIXTURE.clone();
     let board = &mut cut[MODULE_LEVELS][BOOTS]["phases"][0]["attributeBlackboard"];

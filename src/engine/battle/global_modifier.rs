@@ -14,11 +14,20 @@ impl BattleController {
 
     /// ModifyCost 26D45A8. A change of zero still comes to the source, and leaves its row.
     pub(crate) fn modify_cost(&mut self, source: Option<InstanceId>, change: i32) {
-        self.modify_global(TargetType::Cost, source, change, 0);
+        self.modify_cost_with(source, change, 0);
+    }
+    pub(crate) fn modify_cost_with(
+        &mut self,
+        source: Option<InstanceId>,
+        change: i32,
+        flags: u32,
+    ) -> bool {
+        let applied = self.modify_global(TargetType::Cost, source, change, flags);
         if self.is_playing() {
             let uid = source.map_or(0, |id| self.instance_uid(id));
             self.record(Event::CostMod { uid, delta: change });
         }
+        applied
     }
 
     /// ModifyMaxCost 26D4DF8. `ensure` writes the cost again, once it is all over.

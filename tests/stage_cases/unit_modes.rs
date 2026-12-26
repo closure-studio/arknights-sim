@@ -710,7 +710,7 @@ fn an_enemy_without_an_attack_slot_never_attacks_from_move() {
 }
 
 #[test]
-fn talent_switches_in_the_prefab_decide_who_takes_part() {
+fn t10_j4_talent_switches_in_the_prefab_decide_who_takes_part() {
     let mut r = record("character", SPOT);
     let mut objects = r.as_array().unwrap().iter();
     let at = objects
@@ -741,16 +741,17 @@ fn talent_switches_in_the_prefab_decide_who_takes_part() {
         (m.skill, m.skill_level) = (0, 1);
         let unit = MIRROR.assemble(&data, UnitRef::Member(&m)).unwrap();
         assert_eq!(unit.talents[0].definition.attack_modes, [1]);
-        let errors: Vec<_> = unit.unresolved.iter().map(|e| e.to_string()).collect();
-        let expected = format!("{switch}: require 0 beside a skill");
-        assert!(errors.iter().any(|e| e.contains(&expected)), "{errors:?}");
+        assert!(
+            unit.unresolved.is_empty(),
+            "{switch}: {:?}",
+            unit.unresolved
+        );
     }
 }
 
 #[test]
-fn a_run_rejects_an_ability_it_would_not_execute() {
+fn common_general_and_trait_slots_use_the_same_registered_ability() {
     let m = squad(SPOT, GROUND, 30);
-    let name = |field: &str| format!("{field} Torappu.Battle.Abilities.RangedHeal [0,");
     let original = record("character", SPOT);
     let heal = original.as_array().unwrap().iter();
     let mut heal = heal.filter(|o| o[1] == "Torappu.Battle.Abilities.RangedHeal");
@@ -766,10 +767,7 @@ fn a_run_rejects_an_ability_it_would_not_execute() {
     let mut objects = own.as_array_mut().unwrap().iter_mut();
     let unit = objects.find(|o| o[1] == "Torappu.Battle.Character");
     *field(unit.unwrap(), "_traitAbility") = heal.clone();
-    let (_root, data) = edited(&[SLIME, SABER], "character", SPOT, &own);
-    let error = Run::load(&MIRROR, ID, &data, &m).err().unwrap().to_string();
-    assert!(error.contains(&name("_traitAbility")), "{error}");
-    for record in [&general, &common] {
+    for record in [&general, &common, &own] {
         let (_root, data) = edited(&[SLIME, SABER], "character", SPOT, record);
         Run::load(&MIRROR, ID, &data, &m).unwrap();
     }

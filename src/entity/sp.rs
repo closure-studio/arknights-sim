@@ -1,61 +1,102 @@
-use crate::engine::{Fp, PrecisePeriodicTimer};
-use crate::stage::{SpConfig, SpSource};
+use crate::engine::{Blackboard, Fp, PrecisePeriodicTimer};
+use crate::stage::{SpData, SpSource};
 
-/// Entity.m_sp and maxSp with the SpController (cs 490560) of the unit.
+/// The four SpTypeIndex slots (452BA34), not four independent timers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Recovery {
+    pub cost: i32,
+    pub charges: i32,
+    pub initial: i32,
+    pub kinds: i32,
+    pub increments: [Fp; 4],
+    pub recovers_during_effect: bool,
+}
+
+impl Recovery {
+    pub fn from_data(row: &SpData, board: &Blackboard, recovers_during_effect: bool) -> Self {
+        let mut kinds = row.sp_type;
+        let mut increments = [Fp::from(1); 4];
+        for (i, key) in Self::KEYS.iter().enumerate() {
+            if let Some(value) = board.number(key) {
+                kinds |= 1 << i;
+                increments[i] = Fp::from_float(value);
+            } else if kinds & (1 << i) != 0 {
+                increments[i] = Fp::from_float(row.increment);
+            }
+        }
+        Self {
+            cost: row.cost,
+            charges: row.max_charge_time,
+            initial: row.initial,
+            kinds,
+            increments,
+            recovers_during_effect,
+        }
+    }
+    pub const KEYS: [&str; 4] = [
+        "INCREASE_WITH_TIME",
+        "INCREASE_WHEN_ATTACK",
+        "INCREASE_WHEN_TAKEN_DAMAGE",
+        "NEVER_USE",
+    ];
+    pub fn max_sp(self) -> i32 {
+        self.cost.wrapping_mul(self.charges)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Sp {
     value: Fp,
-    /// The most there can be.
     pub max: i32,
-    /// m_spType, a set of the bits of SpType: a unit without a skill gets SP from nothing.
     pub kinds: i32,
-    /// m_spCost.
     pub cost: i32,
-    /// m_increments, which has the same for each of the `kinds` (452BB78-D0).
-    pub increment: Fp,
-    /// m_spRecoverTimer: one SP for each expiry, whatever the rate (27C67AC).
+    increments: [Fp; 4],
     timer: PrecisePeriodicTimer,
 }
 
 impl Sp {
-    /// Entity.Init 27BCE74-F70 with SpController.Reset 27C5F5C, for a unit that gets a natural SP in each
-    /// `period`. `None` is SpData.GetDefault 452B990, for want of a skill.
-    pub fn new(data: Option<&SpConfig>, period: Fp) -> Self {
-        // One charge, which loading checks (452BC28).
-        let cost = data.map_or(0, |data| data.cost);
+    /// Entity.Init 27BCE74-F70: clamp only here, and against all charges.
+    pub fn new(data: Option<&Recovery>, period: Fp) -> Self {
+        let max = data.map_or(0, |d| d.max_sp());
         Self {
-            value: Fp::from(data.map_or(0, |data| data.initial)),
-            max: cost,
-            kinds: data.map_or(0, |data| data.source as i32),
-            cost,
-            increment: data.map_or(Fp::from(1), |data| data.increment),
+            value: Fp::from(data.map_or(0, |d| d.initial.min(max))),
+            max,
+            kinds: data.map_or(0, |d| d.kinds),
+            cost: data.map_or(0, |d| d.cost),
+            increments: data.map_or([Fp::from(1); 4], |d| d.increments),
             timer: PrecisePeriodicTimer::new(period),
+        }
+    }
+    /// Entity.UpdateSpData 27BB924, SpController.Update 27C6138: no write to current SP.
+    pub fn update(&mut self, data: Recovery, cost_only: bool, period: Fp) {
+        self.max = data.max_sp();
+        self.cost = data.cost;
+        if !cost_only {
+            self.kinds = data.kinds;
+            self.increments = data.increments;
+            self.retime(period);
         }
     }
     pub fn value(&self) -> Fp {
         self.value
     }
-    /// DoSetSpInternal 27BDD18, for a unit that is alive.
     pub fn set(&mut self, value: Fp) {
         self.value = value.clamp(Fp::from(0), Fp::from(self.max));
     }
-    /// What one event of `source` brings, if it brings any (27C6330, 27C658C).
     pub fn increment(&self, source: SpSource) -> Option<Fp> {
-        (self.kinds & source as i32 != 0).then_some(self.increment)
+        let bit = source as i32;
+        (self.kinds & bit != 0).then(|| self.increments[bit.trailing_zeros() as usize])
     }
-    /// SpController.OnTick 27C67AC for SP that nothing stops: how many have come. While they are full, the
-    /// timer keeps the time that has passed.
+    /// 27C67AC: the clock pauses at capacity. Casting uses a different, tolerant comparison.
     pub fn due(&mut self, dt: Fp) -> i32 {
-        if self.increment(SpSource::Time).is_none() || self.value >= Fp::from(self.max) {
+        if self.kinds & 1 == 0 || self.value >= Fp::from(self.max) {
             return 0;
         }
         self.timer.update_multiple(dt)
     }
-    /// SpController.UpdateSpRecoveryPerSec 27C66F4-C67A4, after what is due at the old rate.
     pub fn retime(&mut self, period: Fp) {
         self.timer.retime(period);
     }
-    /// ResetSpTimer 27C60C0.
     pub fn restart(&mut self) {
         self.timer.restart();
     }

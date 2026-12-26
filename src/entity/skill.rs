@@ -1,61 +1,192 @@
-use super::Unit;
-use super::{AbilityRef, ComponentKey, TriggerId};
+use crate::engine::{
+    BattleController, Blackboard, BuffId, Fp, InstanceId, Listener, ObjectPtr, Validator,
+    ability::Channel,
+};
+use crate::entity::{AbilityRef, BuffData, ComponentKey, FinishReason, Recovery, TriggerId};
+use crate::stage::SkillType;
+use std::fmt::Debug;
+use std::panic::{RefUnwindSafe, UnwindSafe};
+use std::sync::Arc;
 
-#[derive(Clone, Copy)]
-pub(crate) struct Replacement {
-    pub ability: ComponentKey,
-    pub trigger: Option<TriggerId>,
+/// One class per component; mutable data lives on the deployment, never in the definition.
+pub(crate) trait SkillClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
+    fn progress(&self, _: &BattleController, _: InstanceId) -> Option<Fp> {
+        None
+    }
+    fn next_attack(&self) -> bool {
+        false
+    }
+    fn init(&self, b: &mut BattleController, id: InstanceId) {
+        b.attach_main_skill(id);
+    }
+    fn born(&self, _: &mut BattleController, _: InstanceId) {}
+    fn locate(&self, _: &mut BattleController, _: InstanceId) {}
+    fn available(&self, b: &mut BattleController, id: InstanceId) -> bool {
+        b.basic_available(id)
+    }
+    fn use_skill(&self, b: &mut BattleController, id: InstanceId) -> bool {
+        b.begin_skill(id)
+    }
+    fn do_cast(&self, b: &mut BattleController, id: InstanceId, state: bool) -> bool;
+    fn tick(&self, _: &mut BattleController, _: InstanceId, _: Fp) {}
+    fn before(&self, _: &mut BattleController, _: InstanceId, _: Channel, _: &AbilityRef) -> bool {
+        true
+    }
+    fn after(
+        &self,
+        _: &mut BattleController,
+        _: InstanceId,
+        _: Channel,
+        _: &AbilityRef,
+        _: FinishReason,
+    ) {
+    }
+    fn finish(&self, _: &mut BattleController, _: InstanceId) {}
+    fn protected(&self, b: &BattleController, id: InstanceId) -> bool {
+        b.skill(id).fields.protect && b.ability(&b.main_skill(id)).cast.predelay
+    }
+    fn discardable(&self, _: &BattleController, _: InstanceId) -> bool {
+        false
+    }
+    fn retrigger(&self, _: &mut BattleController, _: InstanceId) -> bool {
+        false
+    }
 }
-use crate::engine::Fp;
-use crate::stage::SpConfig;
 
-/// The skill of an operator. Each deployment starts with a copy of the one that loading makes.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SkillFields {
+    pub recover: bool,
+    pub global: bool,
+    pub maximum: i32,
+    pub free: bool,
+    pub abnormal: bool,
+    pub silenced: bool,
+    pub hidden: bool,
+    pub early_end: bool,
+    pub early_voice: bool,
+    pub stop_on_interrupt: bool,
+    pub switch: bool,
+    pub during_born: bool,
+    pub precheck: bool,
+    pub force_search: bool,
+    pub no_target: bool,
+    pub like_attack: bool,
+    pub remote: bool,
+    pub skip_sp: bool,
+    pub protect: bool,
+    pub reset: bool,
+    pub refund: bool,
+    pub counter: bool,
+    pub counter_modes: Vec<i32>,
+    pub progress_sp: bool,
+    pub overload: bool,
+    pub escape: bool,
+    pub force_front: bool,
+    pub begin: Option<String>,
+    pub begin_down: Option<String>,
+    pub begin_validator: Option<Validator>,
+    pub validator: Option<Validator>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SkillEvent {
+    Init,
+    Assign,
+    Succeed,
+    Failed,
+    Postprocess,
+    Start,
+    End,
+    OnInit,
+    Leave,
+    Born,
+    Dummy,
+    Tick(Fp),
+    BeforeAnimation,
+    AfterAttack,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ProgressAction {
+    Lock,
+    Unlock,
+    Restore,
+}
+
+pub(crate) trait SkillBehaviour: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
+    fn owns_subtalents(&self) -> bool {
+        false
+    }
+    fn progress(
+        &self,
+        _: &mut BattleController,
+        _: InstanceId,
+        _: usize,
+        _: ProgressAction,
+    ) -> Option<bool> {
+        None
+    }
+    fn event(&self, b: &mut BattleController, id: InstanceId, index: usize, event: SkillEvent);
+    fn chant(&self, _: &Blackboard) -> Option<(Fp, bool)> {
+        None
+    }
+}
+
+#[derive(Default, Clone)]
+pub(crate) struct BehaviourData {
+    pub buffs: Vec<Arc<BuffData>>,
+    pub given: Vec<BuffId>,
+    pub sub: Vec<ComponentKey>,
+    pub saved: Option<Recovery>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct SkillState {
+    pub count: i32,
+    pub minimum: i32,
+    pub maximum: i32,
+    pub pending: Option<Option<ObjectPtr>>,
+    pub free: bool,
+    pub manual_only: bool,
+    pub waiting_end: bool,
+    pub early: Option<Listener>,
+    pub overloaded: bool,
+    pub pre_registered: bool,
+    pub pending_appear: bool,
+    pub appeared: bool,
+    pub escape: Option<Fp>,
+    pub wait: Option<crate::engine::CoroutineId>,
+    pub reported: bool,
+    pub chanting: bool,
+    pub attached: bool,
+    pub remaining: Fp,
+    pub range_mode: i32,
+    pub progress_timer: Option<crate::engine::PeriodicTimer>,
+    pub locked_progress: Option<Fp>,
+    pub discards: i32,
+    pub retriggers: i32,
+    pub retrigger_pending: bool,
+    pub retrigger_left: Fp,
+}
+
 #[derive(Clone)]
 pub(crate) struct Skill {
-    pub config: SpConfig,
-    pub cast: Casting,
-}
-
-/// The ability of a skill, by the class of the skill.
-#[derive(Clone)]
-pub(crate) enum Casting {
-    /// CastSkill with [`Unit::strike`], which puts buffs on the operator and may mark a target with it.
-    Buff {
-        /// Whether it casts by itself as soon as it can.
-        automatic: bool,
-        /// Whether it enters SKILL.
-        enters: bool,
-    },
-    /// One of the abilities of the unit.
-    Attack(Replacement),
-    /// CastSkill with [`Unit::strike`].
-    Strike {
-        /// Whether it enters SKILL and its selector finds its targets as its event comes. Another one strikes
-        /// its own unit, beside whatever that does.
-        enters: bool,
-        /// `_trigger`, on whose target it is cast. It gives the SP back if its event finds none any more.
-        trigger: Option<TriggerId>,
-        /// `_useTriggerInManualMode`: the trigger searches first, due or not (2A62A7C).
-        searches: bool,
-        /// Without `_allowNoTarget`, or with `_checkHasTargetBeforeDoCast`: it does not start without that
-        /// target (2A62B04, 2A62C58).
-        needs: bool,
-    },
+    pub class: Arc<dyn SkillClass>,
+    pub fields: Arc<SkillFields>,
+    pub kind: SkillType,
+    pub duration_type: i32,
+    pub config: Recovery,
+    pub board: Arc<Blackboard>,
+    pub trigger: Option<TriggerId>,
+    pub extra: Vec<ComponentKey>,
+    pub retrigger: Option<ComponentKey>,
+    pub discard: Vec<Arc<BuffData>>,
+    pub behaviours: Vec<(Arc<dyn SkillBehaviour>, BehaviourData)>,
+    pub state: SkillState,
 }
 
 impl Skill {
-    /// BasicSkill.get_spEnough 2A55FEC, for an operator that has `sp`.
-    pub fn charged(&self, sp: Fp) -> bool {
-        Fp::from(self.config.cost).at_most(sp)
-    }
-    /// BasicSkill.get_ability 2A4EBF8: the one of its `unit` that it casts.
-    pub fn ability(&self, unit: &Unit) -> AbilityRef {
-        let key = match self.cast {
-            Casting::Attack(by) => by.ability,
-            Casting::Buff { .. } | Casting::Strike { .. } => {
-                unit.combat.strike.expect("loaded with its skill")
-            }
-        };
-        unit.parts[key.0].clone()
+    pub fn ability(&self, unit: &super::Unit) -> AbilityRef {
+        unit.parts[unit.combat.strike.expect("assigned main ability").0].clone()
     }
 }

@@ -1,20 +1,18 @@
-use super::assembly::Assembly;
+use super::assembly::{Assembly, Parameters};
 use super::collect;
 use super::parameters::{Attributes, CharacterRow, Frame, KeyFrames, add, keyframes, write};
-use super::prefab::Start;
-use super::skill::Beside;
-use super::talent::{ActiveTalent, Talents};
-use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
+use super::talent::Talents;
+use super::{GameData, GridPosition, PrefabData, SkillType, Stage};
 use crate::engine::{Attribute, Blackboard, Fp, Panel, RangeOptions, RangeTable, UnitClass};
 use crate::entity::{
-    ATTRIBUTES, Assignment, AttributeRow, BuffData, BuffTemplate, Casting, Combat, ComponentKey,
-    Family, Masks, ProjectileData, Replacement, Skill,
+    ATTRIBUTES, AttributeRow, BuffData, BuffTemplate, Combat, ComponentKey, Masks, ProjectileData,
+    Skill, TalentSpec,
 };
 use crate::parts::NODES;
 use crate::parts::node::Templates;
 use crate::parts::target::options::PROFESSIONS;
 use crate::parts::target::ranges;
-use crate::read::Rule::{self, Abilities, Cards, Data, Levels, Skills};
+use crate::read::Rule::{self, Abilities, Cards, Data, Levels};
 use crate::read::{Field, LoadError, Log, Reported, Result, every};
 use crate::sort::legacy_sort;
 use serde_json::Value;
@@ -92,7 +90,7 @@ pub(crate) struct Operator {
     /// As each deployment starts with it. An attack that it casts is among the abilities of `combat`.
     pub skill: Option<Skill>,
     /// What its talents do from each deployment on, in this order.
-    pub talents: Vec<ActiveTalent>,
+    pub talents: Vec<TalentSpec>,
     pub own_trait: Vec<ComponentKey>,
     /// What share of the price it paid a withdrawal gives back.
     pub refund: f32,
@@ -230,71 +228,6 @@ fn executes(log: &Log, combat: &Combat, mode: usize, path: &str, file: &Path) ->
     }
 }
 
-/// `cast` as the member casts it in a battle, with what is `beside` it: its attack is added to `combat`.
-/// `reach` is what it asks a range for: its own one, or that of the member.
-fn casting(
-    loader: &mut Loader<'_>,
-    cast: SkillCast,
-    beside: Beside,
-    reach: impl Fn(Option<&str>, f32) -> Result<RangeOptions>,
-    combat: &mut Combat,
-) -> Result<Casting> {
-    let radius = beside.board.number("ability_range_radius").unwrap_or(-1.);
-    let key = &beside.prefab;
-    let id = match &cast {
-        SkillCast::Buff(_) => &beside.range_id,
-        SkillCast::Attack { range_id, .. } => range_id,
-    };
-    let data = Assignment {
-        family: Family::Skill,
-        board: beside.board,
-        range: reach(id.as_deref(), radius)?,
-        signal: None,
-    };
-    let user = crate::parts::node::User {
-        log: loader.log,
-        file: loader.file,
-        path: &beside.source,
-    };
-    let ability =
-        loader
-            .prefabs
-            .add_ability(user, key, None, data, combat, &mut loader.templates)?;
-    let mut trigger = |own: &Option<super::prefab::TriggerPrefab>| {
-        own.as_ref()
-            .map(|t| t.set_up(Arc::make_mut(&mut combat.searches)))
-    };
-    let cast = match cast {
-        SkillCast::Buff(config) => Casting::Buff {
-            automatic: config.automatic,
-            enters: config.enters_state,
-        },
-        SkillCast::Attack { .. } => {
-            match &loader.prefabs.skill(key).unwrap().attack().unwrap().start {
-                Start::Replace(t) => {
-                    return Ok(Casting::Attack(Replacement {
-                        ability,
-                        trigger: trigger(t),
-                    }));
-                }
-                Start::Cast {
-                    enters,
-                    trigger: t,
-                    searches,
-                    needs,
-                } => Casting::Strike {
-                    enters: *enters,
-                    trigger: trigger(t),
-                    searches: *searches,
-                    needs: *needs,
-                },
-            }
-        }
-    };
-    combat.strike = Some(ability);
-    Ok(cast)
-}
-
 /// What every member of a squad is made with.
 pub(super) struct Loader<'a> {
     pub log: &'a Log,
@@ -316,19 +249,6 @@ impl Loader<'_> {
             ..
         } = *self;
         let fail = |field: &str, rule| m.reject(log, file, field, rule);
-        if !matches!(
-            (row.profession, row.sub_profession),
-            ("CASTER", "corecaster")
-                | ("MEDIC", "physician")
-                | ("PIONEER", "charger")
-                | ("SNIPER", "fastshot" | "siegesniper")
-                | ("SPECIAL", "dollkeeper")
-                | ("TANK", "duelist" | "guardian" | "protector")
-                | ("WARRIOR", "centurion" | "fearless")
-        ) {
-            let rule = "require centurion, charger, corecaster, dollkeeper, duelist, fastshot, fearless, guardian, physician, protector or siegesniper";
-            fail("profession", Skills(rule));
-        }
         let profession = PROFESSIONS.iter().find(|(name, _)| *name == row.profession);
         let profession = profession
             .map(|&(_, bit)| bit)
@@ -355,13 +275,8 @@ impl Loader<'_> {
                 .ok_or_else(|| fail("rangeId", Data("require nonempty grids")))
         };
         let parts = row.prefabs;
-        let (mut unit, mut beside) = Assembly::member(
-            p,
-            self.templates.buffs,
-            m,
-            row.parameters,
-            parts.talent.as_ref(),
-        );
+        let (mut unit, plan) =
+            Assembly::member(p, self.templates.buffs, m, row.parameters, &parts.talents);
         let unresolved = std::mem::take(&mut unit.unresolved);
         let resolved = match unresolved.is_empty() {
             true => Ok(()),
@@ -370,31 +285,27 @@ impl Loader<'_> {
         // Nothing more can be said of one without a prefab.
         p.graph(log, &m.character)?;
         // An operator has no radius of its own (2BCA1DC).
-        let reaches = every(unit.modes.iter().map(|m| {
-            let received = m.attack.iter().flat_map(|slot| &slot.received);
-            let board = received.map(|entry| (entry.key.clone(), entry.value.clone()));
-            let board: Blackboard = board.collect();
-            let options = reach(m.range_id.as_deref(), mode_radius(-1., &board))?;
-            Ok((Arc::new(board), options))
+        let reaches = every(unit.modes.iter().zip(&plan.mode_boards).map(|(m, board)| {
+            let options = reach(m.range_id.as_deref(), mode_radius(-1., board))?;
+            Ok((board.clone(), options))
         }));
         let reaches = reaches?;
         self.templates.modes.clear();
-        let (talents, mut combat) = Talents::read(self, m, &unit, &parts, &reaches, reach)?;
+        let Parameters::Member(parameters) = &unit.parameters else {
+            unreachable!()
+        };
+        let (talents, combat) = Talents::read(self, m, parameters, &plan, &parts, &reaches, reach)?;
         let place = format!("squad[{}].default", m.card);
-        executes(log, &combat, talents.default_mode, &place, file)?;
-        combat.default_mode = talents.default_mode;
+        executes(log, &combat, plan.default_mode, &place, file)?;
         // Lerp 434E990 takes them from the lower frame, and ApplyDelta 434E7C4 none from the trust.
         let ((_, immunities), ..) = bracket(&row.frames, m.level);
         let mut panel = panel(a);
-        let skill = unit.skill.map(|SkillConfig { sp, cast }| {
+        let skill = talents.skill;
+        if let Some(s) = &skill {
             let rate = Attribute::SpRecovery;
-            panel.set(rate, rate.clamp(sp.rate()));
-            beside.source = format!("squad[{}].{}.{}", m.card, m.character, beside.source);
-            let cast = casting(self, cast, beside, reach, &mut combat)?;
-            Ok(Skill { config: sp, cast })
-        });
+            panel.set(rate, rate.clamp(s.config.increments[0]));
+        }
         let modes = std::mem::take(&mut self.templates.modes);
-        let skill = skill.transpose()?;
         for (place, mode) in modes {
             executes(log, &combat, mode, &place, file)?;
         }
@@ -447,7 +358,7 @@ fn squad(
             let rule = "require at most 12 distinct operators with unique nonzero cards";
             return (m, Err(log.refuse(file, "squad", Data(rule))));
         }
-        (m, data.members.member(log, m, file))
+        (m, data.members.convert(log, m, file, Default::default()))
     });
     let rows: Vec<_> = rows.collect();
     let known = rows
@@ -533,14 +444,10 @@ fn request(
         }
         1 => placed.map(|_| Command::Withdraw),
         2 => {
-            let manual = match &operator?.skill {
-                Some(Skill { cast, .. }) => match cast {
-                    Casting::Buff { automatic, .. } => !automatic,
-                    Casting::Attack(_) => false,
-                    Casting::Strike { .. } => true,
-                },
-                None => false,
-            };
+            let manual = operator?
+                .skill
+                .as_ref()
+                .is_some_and(|s| s.kind == SkillType::Manual);
             if !manual {
                 let rule = Data("require a member with a manual skill for SKILL (2)");
                 return Err(reject("op", rule));

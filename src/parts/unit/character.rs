@@ -39,6 +39,10 @@ impl UnitClass for CharacterClass {
         unit.max_hp() * unit.max_es_ratio.max(Fp::from(0))
     }
 
+    fn reborn_state(&self, _: &BattleController, _: InstanceId) -> i32 {
+        Character::REBORN
+    }
+
     /// 2B5D1D8.
     fn first_state(&self, _: &BattleController, _: InstanceId) -> i32 {
         Character::BORN
@@ -49,7 +53,7 @@ impl UnitClass for CharacterClass {
         let unit = battle.unit(id);
         match last {
             // 2B72A24.
-            Character::DEAD => false,
+            Character::DEAD | Character::REBORN => false,
             // 2B74DE8.
             Character::STUN => !unit.stunned() || [6, 10, 11, 13].contains(&next),
             // 2B75E08.
@@ -84,7 +88,7 @@ impl UnitClass for CharacterClass {
 
     /// 2B6926C.
     fn init_unit(&self, battle: &mut BattleController, id: InstanceId, dummy: bool) {
-        battle.attach_talents(id, dummy);
+        battle.assign_talents(id, dummy, None);
     }
 
     /// 2B697B4.
@@ -95,6 +99,7 @@ impl UnitClass for CharacterClass {
         battle.face_to(id, to, true, false);
         battle.common_born(id);
         battle.attach_trait(id);
+        battle.skill_born(id);
     }
 
     /// 2B6A19C.
@@ -102,6 +107,7 @@ impl UnitClass for CharacterClass {
         battle.common_locate(id);
         battle.raise(BuffEvent::OwnerLocate, id, Layer::default());
         battle.emit(BattleEvent::CharacterLocate, id, Arg::Nothing);
+        battle.skill_located(id);
     }
 
     /// 2B68BAC.
@@ -118,7 +124,7 @@ impl UnitClass for CharacterClass {
         if battle.character_mut(id).search.due() {
             battle.search(id);
         }
-        battle.tick_skill(id);
+        battle.tick_skill(id, dt);
     }
 
     fn enter_state(&self, battle: &mut BattleController, id: InstanceId, last: i32) {
@@ -154,6 +160,7 @@ impl UnitClass for CharacterClass {
             }
             // 2B74160.
             Character::SKILL => battle.start_skill(id),
+            Character::REBORN => battle.enter_reborn(id),
             // 2B74A40. Only the front has the clip, which loading checks.
             Character::STUN => {
                 battle.show_front(id);
@@ -197,6 +204,7 @@ impl UnitClass for CharacterClass {
             Character::COMBAT => battle.interrupt_channel(id, Channel::Combat),
             // 2B74540.
             Character::SKILL => battle.stop_skill(id),
+            Character::REBORN => battle.exit_reborn(id),
             // 2B74CEC.
             Character::STUN => battle.emit(UnitEvent::Stunned(false), id, Arg::Nothing),
             // 2B75C8C, 2B7547C.
@@ -263,12 +271,17 @@ impl UnitClass for CharacterClass {
                     battle.next_channel(id, Channel::Combat);
                 }
             }
-            // 2B742E8. Any flag that stops it comes with the next update.
-            Character::SKILL if !c.unit.can_use_ability() => {
-                battle.request_state(id, StateMachine::DEFAULT);
-            }
+            Character::SKILL => battle.tick_skill_state(id, dt),
+            Character::REBORN => battle.tick_reborn(id, dt),
             // 2B74C04, 2B75B88, 2B75378. What holds the state asks for the same one, which changes nothing.
-            Character::STUN | Character::FROZEN | Character::DOZE => battle.request_state(id, next),
+            Character::STUN | Character::FROZEN | Character::DOZE => {
+                battle.ensure_abnormal_skill(id);
+                let next = battle
+                    .character(id)
+                    .abnormal_state()
+                    .unwrap_or(StateMachine::DEFAULT);
+                battle.request_state(id, next);
+            }
             // 2B74EB8.
             Character::DISAPPEAR if !c.unit.disappeared => {
                 battle.request_state(id, StateMachine::DEFAULT);

@@ -1,7 +1,7 @@
 use super::ability::{Components, Sources};
 use super::animation::{Animations, ClipData};
-use super::common::{CAST, short};
-use super::talent::{PASSIVE, TRAIT, TraitPrefab, buffs};
+use super::common::short;
+use super::talent::TraitPrefab;
 use super::*;
 use crate::engine::{Blackboard, Fp, RangeOptions};
 use crate::entity::{
@@ -11,8 +11,6 @@ use crate::parts::node::{Templates, User};
 use crate::read::Rule::{Abilities, Projectiles};
 use crate::read::{LoadError, Reported};
 use std::sync::Arc;
-/// The entry of the board that the hits of an attack multiply the attack with (3018F0C).
-pub(in crate::stage) const ATK_SCALE: &str = "atk_scale";
 
 #[derive(Default)]
 pub(super) struct FighterData {
@@ -29,8 +27,6 @@ pub(super) struct FighterData {
     clears_shots: bool,
     /// One for each talent of the graph; empty for an enemy.
     pub(super) talents: Vec<Judged<TalentPrefab>>,
-    /// The buffs of the `_commonAbilities` of an operator.
-    pub(super) commons: Vec<Request>,
     /// Those of them that a node of a buff casts, each group before its children.
     pub(super) actives: Vec<ActivePrefab>,
     /// Its `_traitAbility`.
@@ -89,12 +85,6 @@ impl Slot<'_, '_> {
             Ok((_, id)) => id == 0,
             Err(_) => *s.field.value == "" || s.field.array().is_ok_and(|list| list.is_empty()),
         })
-    }
-    pub(super) fn zeroes(&self, f: &Faults<'_>, topic: Topic, fields: &[&'static str]) {
-        for &name in fields {
-            let zero = self.bits(name).ok() == Some(0);
-            f.check(zero, name, topic("require zero"));
-        }
     }
     pub(super) fn on(&self, f: &Faults<'_>, topic: Topic, name: &'static str) -> Checked<bool> {
         match self.flag(name) {
@@ -158,23 +148,10 @@ fn shot_mounts(d: &Slot<'_, '_>) -> Vec<MountKind> {
         .collect()
 }
 
-pub(super) fn cap(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<f32> {
-    let cap = d.bits("_maxAnimScale").ok().map(f32::from_bits);
-    let cap = cap.filter(|v| v.is_finite() && *v != 0.);
-    let rule = Data("require finite nonzero cap");
-    cap.ok_or_else(|| f.reject("_maxAnimScale", rule))
-}
-
 pub(super) fn awakes(f: &Faults<'_>, h: &Hierarchy<'_>, node: usize) {
     let awakes = h.chain(node).all(|n| n == 0 || h.nodes[n].active);
     let rule = "require its object and those above it active in the prefab";
     f.check(awakes, "m_IsActive", Abilities(rule));
-}
-
-/// Requests from a common passive for the template discovery pass.
-fn common(f: &Faults<'_>, h: &Hierarchy<'_>, ability: &Component<'_>) -> Checked<Vec<Request>> {
-    awakes(f, h, ability.owner);
-    buffs(f, ability, "_buffs", talent::anywhere)
 }
 
 /// What a body or a collider must have, besides what the check of its unit asks for.
@@ -362,13 +339,11 @@ impl FighterData {
         let component = &h.components[&h.ids[&ability.path_id]];
         let common = character && field.starts_with("_commonAbilities");
         let below = &f.below(&format!("{field}."));
-        if common && CAST.contains(&component.name) {
-            ActivePrefab::read(below, h, component, None, &mut self.actives)?;
-        } else if character && field == "_traitAbility" && TRAIT.contains(&component.name) {
+        if common {
+            self.actives.push(ActivePrefab::read(below, h, component)?);
+        } else if character && field == "_traitAbility" {
             let below = &f.below(&format!("{} ", idle(field, ability)));
             self.own_trait = TraitPrefab::read(below, h, component)?;
-        } else if common && ability.class == PASSIVE {
-            self.commons.extend(self::common(below, h, component)?);
         } else if field.starts_with("_commonAbilities")
             && super::ability::registered(&ability.class)
         {
@@ -404,8 +379,6 @@ impl FighterData {
                 ("_blockMode", 0),
                 ("_ignoreBlockMode", 0),
                 ("_useSpecificDeadAnim", 0),
-                // It lets a UnitDataFlowConfig change the skill row (2B5FD20-6C, 2A56E88).
-                ("_preprocessData", 0),
             ];
             c.data.flags(f, Cards, flags);
             self.clears_shots = c.data.on(f, Projectiles, "_clearProjectileWhenDead")?;
@@ -718,7 +691,7 @@ impl PrefabData {
         }
         self.judge(log, key, "", |f| {
             let mut used = BTreeSet::new();
-            used.extend(fighter.actives.iter().filter_map(ActivePrefab::animation).map(str::to_owned));
+            used.extend(fighter.actives.iter().flat_map(|a|a.animations.iter().cloned()));
             for (i, mode) in modes.iter().enumerate() {
                 let current = i + 1 == modes.len();
                 let own = &h.components[&h.ids[&mode.path_id]].data;
@@ -994,18 +967,22 @@ impl PrefabData {
                     .refuse(user.file, user.path, Data("require an ability prefab"))
             })?;
         let part = self.with_hierarchy(user.log, text, |h| {
-            let root = path
-                .and_then(|id| h.ids.get(&id).copied())
-                .or_else(|| {
-                    h.components
-                        .iter()
-                        .find(|(_, c)| c.owner == 0 && modes::is_ability(c))
-                        .map(|(&i, _)| i)
-                })
-                .ok_or_else(|| {
-                    user.log
-                        .refuse(user.file, user.path, Data("require the ability component"))
-                })?;
+            let root = match path {
+                Some(id) => h
+                    .ids
+                    .get(&id)
+                    .copied()
+                    .filter(|k| h.components.get(k).is_some_and(modes::is_ability)),
+                None => h
+                    .components
+                    .iter()
+                    .find(|(_, c)| c.owner == 0 && modes::is_ability(c))
+                    .map(|(&i, _)| i),
+            }
+            .ok_or_else(|| {
+                user.log
+                    .refuse(user.file, user.path, Data("require the ability component"))
+            })?;
             let mut parts = Components::from_specs(std::mem::take(&mut combat.abilities));
             let mut src = Sources {
                 hierarchy: h,

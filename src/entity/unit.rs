@@ -1,3 +1,4 @@
+use super::Recovery;
 use super::ability::*;
 use super::attributes::{
     Attribute, Attributes, Panel, attack_time, ep_period, hp_period, sp_period,
@@ -18,7 +19,6 @@ use crate::engine::{
 };
 use crate::math::{EPS, Vec2, norm};
 use crate::read::LoadError;
-use crate::stage::SpConfig;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -180,6 +180,8 @@ pub(crate) struct Unit {
     pub replacement: Option<Replaced>,
     pub commons: Vec<AbilityRef>,
     pub dynamics: Vec<Dynamic>,
+    pub talents: Vec<super::TalentInstance>,
+    pub rebirth: super::Rebirth,
     pub attack_hooks: AttackHooks,
     pub attack_override: Option<AbilityRef>,
     pub combat_override: Option<AbilityRef>,
@@ -400,7 +402,7 @@ impl Unit {
         }
     }
     /// Gives it the SP of its skill as it is made, before it has any buff.
-    pub fn start_sp(&mut self, data: &SpConfig) {
+    pub fn start_sp(&mut self, data: &Recovery) {
         self.sp = Sp::new(Some(data), self.sp_period());
     }
     pub fn sp_period(&self) -> Fp {
@@ -457,6 +459,8 @@ impl Unit {
             last_attack: None,
             attack_override: None,
             combat_override: None,
+            talents: Vec::new(),
+            rebirth: Default::default(),
             attack_hooks: AttackHooks::default(),
             clips: Arc::new(combat.clips.clone()),
             playback: None,
@@ -623,6 +627,7 @@ impl Character {
     pub(crate) const BORN: i32 = 7;
     pub(crate) const DISAPPEAR: i32 = 8;
     pub(crate) const FROZEN: i32 = 9;
+    pub(crate) const REBORN: i32 = 10;
     pub(crate) const DOZE: i32 = 13;
 
     /// Character.UpdateHatred 2B65E74, constants 2B6FD9C-CC: a later one has more, and each taunt

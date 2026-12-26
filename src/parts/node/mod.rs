@@ -11,6 +11,7 @@ pub(super) mod modifier;
 pub(super) mod player;
 pub(super) mod projectile;
 pub(super) mod query;
+pub(super) mod skill;
 pub(super) mod unit;
 
 use super::registry::find;
@@ -183,8 +184,6 @@ pub(crate) struct Templates<'a> {
     launching: Vec<String>,
     /// By key: every projectile that a node can launch.
     pub shots: BTreeMap<String, Arc<ProjectileData>>,
-    /// Of the member that is being read.
-    pub enters_state: bool,
     /// Literal switch destinations only. A mutable board is read by the node at execution.
     pub modes: Vec<(String, usize)>,
     /// By name: every one that was read. The fields alone decide its nodes, so whoever uses one shares
@@ -210,7 +209,6 @@ impl<'a> Templates<'a> {
             prefabs,
             launching: Vec::new(),
             shots: BTreeMap::new(),
-            enters_state: false,
             modes: Vec::new(),
             read: BTreeMap::new(),
             breaks: BTreeMap::new(),
