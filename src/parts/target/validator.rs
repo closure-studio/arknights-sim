@@ -33,6 +33,145 @@ pub(in crate::parts) fn target(f: &mut dyn Fields) -> Result<Validator> {
     options(f, Arc::new(Plain))
 }
 
+/// 2B53F34 compares the data link to the owner's card; a same-host check compares both links.
+#[derive(Debug)]
+struct Related(bool);
+pub(in crate::parts) fn related(f: &mut dyn Fields) -> Result<Validator> {
+    let same = f.truth("_checkIsSameHost")?;
+    if f.truth("_isOwnerEnemy")? || f.truth("_isTargetEnemy")? {
+        return Err(f.reject(
+            "_isOwnerEnemy",
+            crate::read::Rule::Enemies("require enemy host linkage (T12)"),
+        ));
+    }
+    options(f, Arc::new(Related(same)))
+}
+impl ValidatorClass for Related {
+    fn check(
+        &self,
+        b: &mut BattleController,
+        _: &mut States,
+        owner: Option<InstanceId>,
+        id: InstanceId,
+    ) -> bool {
+        let Some(owner) = owner.filter(|&o| b.is_character(o)) else {
+            return false;
+        };
+        b.is_character(id)
+            && b.character_data(id).linked
+                == if self.0 {
+                    b.character_data(owner).linked
+                } else {
+                    b.character(owner).card_uid
+                }
+    }
+}
+#[derive(Debug)]
+struct InToken;
+pub(in crate::parts) fn in_token_range(f: &mut dyn Fields) -> Result<Validator> {
+    options(f, Arc::new(InToken))
+}
+impl ValidatorClass for InToken {
+    fn check(
+        &self,
+        b: &mut BattleController,
+        _: &mut States,
+        owner: Option<InstanceId>,
+        id: InstanceId,
+    ) -> bool {
+        let Some(owner) = owner.filter(|&o| b.is_character(o)) else {
+            return false;
+        };
+        let tile = b.root_tile(id);
+        let linked: Vec<_> = b.token_or_host(owner).collect();
+        linked
+            .into_iter()
+            .any(|other| b.attack_range_tiles(other, false).contains(&tile))
+    }
+}
+#[derive(Debug)]
+struct SingleId {
+    key: String,
+    board: bool,
+    reverse: bool,
+}
+pub(in crate::parts) fn single_id(f: &mut dyn Fields) -> Result<Validator> {
+    let key = f.word("_targetId")?.unwrap_or_default();
+    let board = f.truth("_loadFromBlackboard")?;
+    let reverse = f.truth("_reverse")?;
+    options(
+        f,
+        Arc::new(SingleId {
+            key,
+            board,
+            reverse,
+        }),
+    )
+}
+impl ValidatorClass for SingleId {
+    // 2B53358: failed TryGetString retains the component value.
+    fn set_data(&self, b: &Blackboard, s: &mut States) {
+        s.add(
+            b.text("target")
+                .filter(|_| self.board)
+                .unwrap_or(&self.key)
+                .to_owned(),
+        );
+    }
+    fn check(
+        &self,
+        b: &mut BattleController,
+        s: &mut States,
+        _: Option<InstanceId>,
+        id: InstanceId,
+    ) -> bool {
+        let name = if b.is_enemy(id) {
+            b.enemy(id).prefab_key()
+        } else {
+            b.character_data(id).member.character.as_str()
+        };
+        (name == s.get::<String>()) != self.reverse
+    }
+}
+#[derive(Debug)]
+struct Cost(String, i32);
+#[derive(Clone)]
+struct Threshold(i32);
+pub(in crate::parts) fn cost(f: &mut dyn Fields) -> Result<Validator> {
+    let prefix = f.word("_blackboardPrefix")?.unwrap_or_default();
+    let op = f.member(
+        "_compareType",
+        &[("LT", 0), ("LE", 1), ("GT", 2), ("GE", 3), ("EQUALS", 4)],
+        crate::read::Rule::Data("require a CompareType"),
+    )?;
+    options(f, Arc::new(Cost(format!("{prefix}cost"), op)))
+}
+impl ValidatorClass for Cost {
+    fn set_data(&self, board: &Blackboard, state: &mut States) {
+        state.add(Threshold(board.int(&self.0).unwrap_or_default()));
+    }
+    fn check(
+        &self,
+        b: &mut BattleController,
+        state: &mut States,
+        _: Option<InstanceId>,
+        id: InstanceId,
+    ) -> bool {
+        let Some(c) = b.card_of(id) else {
+            return false;
+        };
+        let n = b.card(c).origin_cost;
+        let threshold = state.get::<Threshold>().0;
+        match self.1 {
+            0 => n < threshold,
+            1 => n <= threshold,
+            2 => n > threshold,
+            3 => n >= threshold,
+            _ => n == threshold,
+        }
+    }
+}
+
 /// FilterGroupTagTargetValidator 2B4E5F0: an operator that has one of the `_tags` as its groupTag (307F5E4).
 #[derive(Debug)]
 struct Tagged(Vec<String>);

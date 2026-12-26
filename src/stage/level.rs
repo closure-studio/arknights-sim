@@ -726,12 +726,7 @@ fn options(f: Field<'_>) -> Result<Options> {
     }
     o.allow(&["configBlackBoard"], Neutral::Null, Levels);
     o.allow(
-        &[
-            "functionDisableMask",
-            "enemyTauntLevelPow",
-            "deployCostPostDelta",
-            "deployCostPostDeltaMinCost",
-        ],
+        &["functionDisableMask", "enemyTauntLevelPow"],
         Neutral::Zero,
         Levels,
     );
@@ -751,6 +746,8 @@ fn options(f: Field<'_>) -> Result<Options> {
         "initialCost",
         "maxCost",
         "costIncreaseTime",
+        "deployCostPostDelta",
+        "deployCostPostDeltaMinCost",
     ]);
     o.close();
     Ok(Options {
@@ -827,14 +824,22 @@ fn level_rules(level: &mut Object<'_>) {
 fn read_tile(t: Field<'_>, prefabs: &PrefabData, kinds: &BTreeMap<String, i32>) -> Result<Tile> {
     let mut tile = t.object()?;
     let key = tile.string("tileKey");
-    if let Ok(name) = key {
-        let missing = Err(vec![(String::new(), Some(Data("require a tile prefab")))]);
-        if let Err(broken) = prefabs.tile(name).unwrap_or(&missing) {
-            tile.broken(&format!("tileKey {name}"), broken);
-        }
-    }
+    let class = key.and_then(|name| {
+        let missing = [(String::new(), Some(Data("require a tile prefab")))];
+        let class = prefabs.tile(name).map_or(Err(&missing[..]), |class| {
+            class.as_ref().map_err(Vec::as_slice)
+        });
+        class.map_err(|broken| tile.broken(&format!("tileKey {name}"), broken))
+    });
     tile.neutral(&["blackboard", "effects"], Neutral::Null, Levels);
-    tile.allow(&["playerSideMask"], Neutral::Zero, Levels);
+    let players = tile.optional("playerSideMask").map_or(Ok(0), |field| {
+        let mask = field.int()?;
+        field.require(
+            (0..=255).contains(&mask),
+            Data("require player side mask 0 through 255"),
+        )?;
+        Ok(mask)
+    });
     let passable = tile.get("passableMask").and_then(|f| {
         let mask = f.int()?;
         f.require(
@@ -856,16 +861,24 @@ fn read_tile(t: Field<'_>, prefabs: &PrefabData, kinds: &BTreeMap<String, i32>) 
     let buildable = tile.optional("buildableType");
     let buildable = buildable.map_or(Ok(0), |f| f.int());
     tile.close();
+    let class = Arc::clone(class?);
     Ok(Tile {
+        // No option says that it is an obstacle, which only a token brings (`overrideObstacleLikeMoveCost`).
+        cost: class.move_cost(false),
+        class,
         passable: passable?,
+        overlap_height: None,
         highland: highland?,
+        wall: highland?,
         conditions: conditions?,
+        players: players?,
+        // Tile.ctor 2988BA0–BB4 initializes +E0 after the store with writeback.
+        overlap: true,
+        manual_overlap: false,
         buildable: buildable?,
         // 2C07DB4 starts with the default kind and adds those that the table has.
         kinds: Tile::DEFAULT | kinds.get(key?).copied().unwrap_or(0),
-        // Those of the base Tile (2991114, 2991190).
-        cost: 1,
-        obstacle: false,
+        // pathCostCategory 29959D8 of the classes that are read.
         trench: false,
         starts: matches!(key?, "tile_start" | "tile_flystart"),
         height: 0.,

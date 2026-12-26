@@ -88,7 +88,7 @@ impl Hit {
         if self.checks_range {
             let (x, y) = b.shot(id).source_at;
             let from = crate::stage::GridPosition::from_vector_position(x, y);
-            if !b.in_hit_range(target, from) {
+            if !b.in_hit_range(target, b.shot_source(id), from) {
                 return;
             }
         }
@@ -316,7 +316,7 @@ impl Around {
         let data: &RangeData = self.range.as_ref()?;
         let board = b.shot(me.projectile).payload.board.clone();
         let board = b.board(Some(&board)).clone();
-        let range = made.unwrap_or_else(|| b.make_free_range(data.clone()));
+        let range = b.shot_range(me.projectile, data, made);
         let options = RangeOptions {
             id: None,
             radius: size(&board, ignores_scale),

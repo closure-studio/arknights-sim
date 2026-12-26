@@ -4,7 +4,7 @@ use super::node::User;
 use crate::engine::{Blackboard, BlackboardValue, Fp};
 use crate::entity::{
     ATTRIBUTES, AttributeRow, BuffData, COMBOS, Change, FLAGS, Flag, LifeType, Limits, Masks,
-    Operation, OverrideType, Trigger, flags_in,
+    Operation, OverrideType, Trigger,
 };
 use crate::read::Rule::{self, Data};
 use crate::read::{Faults, Field, Fields, Log, Result, Table, Unused, every};
@@ -391,13 +391,8 @@ fn masks(d: &mut dyn Fields) -> Result<Masks> {
     );
     let brought = mask("abnormalCombos", &combos);
     let combo_immunes = mask("abnormalComboImmunes", &combos);
-    let own = own?;
-    let missing = flags_in(own).find_map(|flag| FLAGS[flag as usize].missing);
-    if let Some(rule) = missing {
-        return Err(d.reject("abnormalFlags", rule));
-    }
     Ok(Masks {
-        flags: own,
+        flags: own?,
         immunes: immunes?,
         antis: antis?,
         combos: brought?,
@@ -420,8 +415,7 @@ fn changes(d: &mut dyn Fields) -> Result<Vec<Change>> {
         let own = own.and_then(|own| {
             let row = ATTRIBUTES.iter().find(|row| number(row) == own);
             let row = row.expect("the names are those of the table");
-            let missing = row.missing.map(|rule| d.reject(field, rule));
-            missing.map_or(Ok(row.attribute), Err)
+            Ok(row.attribute)
         });
         let rule = Data("require one of the four");
         let operation = d.member("formulaItem", &operations, rule);

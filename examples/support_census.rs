@@ -1,16 +1,15 @@
 //! What loads and what does not, with every reason: each stage row, each enemy prefab and each operator.
 use arknights_sim::stage::{
-    AssetKind, Failure, GameData, GridPosition, Input, LoadError, Member, Module, Operation,
-    PrefabData, ReferenceProblem, Run, Stage,
+    AssetKind, Failure, GameData, Input, LoadError, Member, Module, PrefabData, ReferenceProblem,
+    Run, Stage,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::path::Path;
 
-/// The stage on which the operators are placed, and its tiles: two on the ground, two above it.
+/// The ordinary deck used to load a reserve; terrain is checked at deployment (2BEEE90).
 const STAGE: &str = "main_00-01";
-const TILES: [(i32, i32); 4] = [(1, 1), (2, 2), (2, 1), (3, 3)];
 
 #[derive(Default)]
 struct Census {
@@ -118,36 +117,6 @@ fn builds(character: &str, levels: &[i32], skills: i32, modules: &[&str]) -> Vec
     all
 }
 
-/// Loads `member` on the first of the [`TILES`] that it can stand on.
-fn deploy(data: &GameData, prefabs: &PrefabData, member: &Member) -> Result<(), LoadError> {
-    let on = |(row, col)| {
-        let operation = Operation {
-            stamp: 1f32.to_bits(),
-            op: 0,
-            card: member.card,
-            tile: GridPosition { row, col },
-            direction: 1,
-        };
-        let input = Input {
-            squad: vec![member.clone()],
-            operations: vec![operation],
-        };
-        Run::load(data, STAGE, prefabs, &input).map(|_| ())
-    };
-    let misplaced = |error: &LoadError| {
-        let mut failures = error.failures().iter();
-        failures.any(|f| matches!(f, Failure::Refused { path, .. } if path == "operation.tile"))
-    };
-    let mut result = on(TILES[0]);
-    for tile in &TILES[1..] {
-        if !result.as_ref().is_err_and(misplaced) {
-            break;
-        }
-        result = on(*tile);
-    }
-    result
-}
-
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [root, dir] = args.as_slice() else {
@@ -200,7 +169,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 "{character} E{} L{} P{} skill {} {} module {module:?}",
                 member.phase, member.level, member.potential, member.skill, member.skill_level,
             );
-            let result = deploy(&data, &prefabs, &member);
+            let input = Input {
+                squad: vec![member],
+                operations: vec![],
+            };
+            let result = Run::load(&data, STAGE, &prefabs, &input).map(|_| ());
             census.add("operator", &build, build.clone(), result);
         }
     }

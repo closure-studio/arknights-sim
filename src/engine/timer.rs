@@ -55,6 +55,9 @@ pub(crate) struct PrecisePeriodicTimer {
 }
 
 impl PrecisePeriodicTimer {
+    pub fn period(&self) -> Fp {
+        self.period
+    }
     /// Waits a first period (3E6EC4C). With a period not above zero it never expires.
     pub fn new(period: Fp) -> Self {
         Self {
@@ -140,12 +143,16 @@ impl PeriodicTicker {
             count: period,
         }
     }
-    /// Tick 3E6E8AC and, if it is ready then, Next 3E6E8CC.
+    /// Next 3E6E8CC.
+    pub fn restart(&mut self) {
+        self.count = self.period;
+    }
+    /// Tick 3E6E8AC and, if it is ready then, Next.
     pub fn due(&mut self) -> bool {
         self.count = self.count.saturating_sub(1);
         let ready = self.count == 0;
         if ready {
-            self.count = self.period;
+            self.restart();
         }
         ready
     }

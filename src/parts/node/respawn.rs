@@ -1,0 +1,176 @@
+//! RespawnCharacter (33442C4). Its check is not the eventual free spawn.
+use super::{Site, buff::new_buff, optional_key, target};
+use crate::engine::{
+    BattleController, BlackboardValue, Fp, Spawn, SpawnResult,
+    action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
+    context::{ActionTargetType as Target, Snapshot},
+};
+use crate::entity::{AbilityBuff, BuffData};
+use crate::read::{Fields, Object, Result, Unused};
+use crate::stage::GridPosition;
+use std::sync::Arc;
+
+#[derive(Debug)]
+struct Respawn {
+    target: Target,
+    row: String,
+    col: String,
+    shared: bool,
+    same: bool,
+    load_dir: bool,
+    ignore_type: bool,
+    ignore_advanced: bool,
+    in_place: bool,
+    force_place: bool,
+    external: bool,
+    force: bool,
+    record: bool,
+    add: bool,
+    placed: Option<String>,
+    key: Option<String>,
+    progress: Option<String>,
+    clear: Vec<String>,
+    buff: Option<(Target, Arc<BuffData>)>,
+}
+pub(in crate::parts) fn read(
+    v: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let aim = target(v, "_targetType")?;
+    let mut check = v.get("_buildCheckParam")?.object()?;
+    let ignore_type = check.bool("ignoreBuildableType")?;
+    check.close();
+    let progress = if v.bool("_assignSkillProgress")? {
+        optional_key(v, "_skillProgressBBKey")?
+    } else {
+        v.ignore(Unused::Native, &["_skillProgressBBKey"]);
+        None
+    };
+    let buff = if v.bool("_addBuffToRespawnedCharacter")? {
+        let source = target(v, "_buffSourceType")?;
+        let data = v.get("_buff")?.object()?;
+        Some((source, new_buff(v, data, aim, site)?))
+    } else {
+        v.ignore(Unused::Native, &["_buff", "_buffSourceType"]);
+        None
+    };
+    Ok(Box::new(Respawn {
+        target: aim,
+        row: v.string("_rowKey")?.into(),
+        col: v.string("_colKey")?.into(),
+        shared: v.bool("_loadPosFromSharedBlackboard")?,
+        same: v.bool("_respawnInSameTile")?,
+        load_dir: v.bool("_loadDirectionFromBB")?,
+        ignore_type,
+        ignore_advanced: v.bool("_ignoreAdvancedBuildableMask")?,
+        in_place: v.bool("_canRespawnInPlace")?,
+        force_place: v.bool("_forceRespawnInPlace")?,
+        external: v.bool("_useExternalRespawn")?,
+        force: v.bool("_forceSpawn")?,
+        record: v.bool("_recordRespawnToSharedData")?,
+        add: v.bool("_addSharedBlackboardValueIfExists")?,
+        placed: optional_key(v, "_respawnInPlaceBBKey")?,
+        key: optional_key(v, "_respawnBBKey")?,
+        progress,
+        clear: v.words("_respawnBlackboardKeys")?,
+        buff,
+    }))
+}
+impl ActionNode for Respawn {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b
+            .action_target(s, self.target)
+            .filter(|&id| b.is_character(id) && b.alive(id))
+        else {
+            return false;
+        };
+        let Some(c) = b.card_of(id) else {
+            return false;
+        };
+        if self.row.is_empty() || self.col.is_empty() {
+            return false;
+        }
+        let at = b.root_tile(id);
+        let destination = if self.same {
+            at
+        } else {
+            let data = if self.shared {
+                &*b.shared_data(id)
+            } else {
+                b.board(board)
+            };
+            let (Some(row), Some(col)) = (data.int(&self.row), data.int(&self.col)) else {
+                return false;
+            };
+            GridPosition { row, col }
+        };
+        let dir = b.unit(id).direction;
+        let check = Spawn {
+            ignore_advanced: self.ignore_advanced,
+            ..Spawn::default()
+        };
+        let in_place = !b.check_facing(c, destination, dir, check, self.ignore_type);
+        if in_place && (!self.in_place || !self.force_place && at != destination) {
+            return false;
+        }
+        let destination = if in_place { at } else { destination };
+        let dir = if self.load_dir {
+            let n = b.board(board).int("direction").unwrap_or(1);
+            if !(0..4).contains(&n) {
+                return false;
+            }
+            n as u8
+        } else {
+            dir
+        };
+        if self.record {
+            for key in [self.placed.as_ref().filter(|_| in_place), self.key.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                let shared = b.shared_data(id);
+                let value = if self.add {
+                    shared.int(key).unwrap_or(1) + 1
+                } else {
+                    1
+                };
+                shared.put(key, BlackboardValue::Number(value as f32));
+            }
+            if let Some(key) = self.progress.as_ref().filter(|_| b.has_skill(id)) {
+                let done = Fp::from(1) - b.skill_progress(id);
+                b.shared_data(id)
+                    .put(key, BlackboardValue::Number(done.as_float()));
+            }
+        }
+        let extra = self.buff.as_ref().map(|(from, data)| {
+            (
+                b.action_target(s, *from),
+                AbilityBuff {
+                    data: data.clone(),
+                    board: b.board(board).clone().into(),
+                },
+            )
+        });
+        let result = b.move_like_respawn(id, destination, dir, self.external, self.force);
+        if let SpawnResult::Succeeded(rebuilt) = result {
+            if let Some((id, (source, given))) = rebuilt.zip(extra) {
+                b.new_buff(id, source, &given, None);
+            }
+            return true;
+        }
+        for key in &self.clear {
+            b.shared_data(id).remove(key);
+        }
+        false
+    }
+}

@@ -2,6 +2,7 @@ use super::parameters::{MemberParameters, PartPrefab, PartPrefabs};
 use crate::engine::UnitClass;
 use crate::entity::BattleSide;
 use crate::parts::buff::{Place, Request};
+use crate::parts::tile::{TILES, TileClass};
 use crate::parts::unit::{UNITS, UnitKind};
 use crate::read::Rule::{Abilities, Cards, Data, Enemies};
 use crate::read::{
@@ -15,7 +16,7 @@ use std::sync::Arc;
 
 struct TileRecord {
     text: String,
-    verdict: Judged<()>,
+    verdict: Judged<Arc<dyn TileClass>>,
 }
 
 /// A record that is not what its schema says stops its own reading. Whoever opens it reports that, and
@@ -48,9 +49,10 @@ enum RecordKind {
     Data(AssetKind),
 }
 
-const KINDS: [(&str, RecordKind); 9] = [
+const KINDS: [(&str, RecordKind); 10] = [
     ("bake", RecordKind::Data(AssetKind::Bake)),
     ("character", RecordKind::Prefab(AssetKind::Character)),
+    ("token", RecordKind::Prefab(AssetKind::Character)),
     ("enemy", RecordKind::Enemy),
     ("module", RecordKind::Module),
     ("projectile", RecordKind::Prefab(AssetKind::Projectile)),
@@ -59,7 +61,8 @@ const KINDS: [(&str, RecordKind); 9] = [
     ("spine", RecordKind::Data(AssetKind::Spine)),
     ("tile", RecordKind::Tile),
 ];
-const KIND_NAMES: &str = "bake, character, enemy, module, projectile, skill, skin, spine or tile";
+const KIND_NAMES: &str =
+    "bake, character, enemy, module, projectile, skill, skin, spine, tile or token";
 
 pub struct PrefabData {
     schema: BTreeMap<String, Type>,
@@ -193,6 +196,9 @@ macro_rules! raw_fields {
             fn truth(&mut self, name: &'static str) -> Checked<bool> {
                 self.raw().truth(name)
             }
+            fn wide(&mut self, name: &'static str) -> Checked<i64> {
+                self.raw().wide(name)
+            }
             fn whole(&mut self, name: &'static str) -> Checked<i32> {
                 self.raw().whole(name)
             }
@@ -245,6 +251,8 @@ macro_rules! raw_fields {
 
 mod ability;
 mod animation;
+#[cfg(test)]
+mod card_tests;
 mod combat;
 mod common;
 mod enemy;
@@ -496,18 +504,14 @@ impl PrefabData {
         if !self.fighters.get(id).is_some_and(known)
             || self.asset_record(AssetKind::Skin, &skin).is_none()
         {
-            let rule = "require basic character prefab with normalized birth, refund within the price and default skin";
+            let rule = "require a registered character prefab and default skin";
             return Err(log.refuse(&self.manifest, id, Cards(rule)));
         }
-        if !self.fighters[id].animations.starts() {
-            let rule = "require one Born row that plays Start without loop at speed 1";
-            return Err(log.refuse(&self.manifest, skin, Abilities(rule)));
-        }
-        if self.fighters[id].has_start_faces() {
+        if self.fighters[id].has_faces() {
             Ok(())
         } else {
             Err(self.missing_skeletons(log, id).unwrap_or_else(|| {
-                let rule = "require two distinct local spine faces with unique pathIDs and positive Start clips";
+                let rule = "require two distinct local spine faces with unique pathIDs";
                 log.refuse(&self.manifest, skin, Abilities(rule))
             }))
         }
@@ -653,7 +657,12 @@ impl PrefabData {
         let own_trait = self.own_trait(character).into_iter();
         let own_trait = own_trait.flat_map(TraitPrefab::buffs);
         let commons = self.fighters.get(character).into_iter();
-        let commons = commons.flat_map(|f| f.actives.iter().flat_map(ActivePrefab::buffs));
+        let commons = commons.flat_map(|f| {
+            f.actives
+                .iter()
+                .flat_map(ActivePrefab::buffs)
+                .chain(&f.overlap_buffs)
+        });
         let buffs = talents.chain(own_trait).chain(commons);
         let skill = parameters.skill.as_ref();
         let skill = skill.and_then(|skill| self.skill(skill.prefab_key.as_deref()?));
@@ -703,7 +712,7 @@ impl PrefabData {
         self.assets.get(&(kind, key.into())).map(String::as_str)
     }
 
-    pub(super) fn tile(&self, key: &str) -> Option<&Judged<()>> {
+    pub(super) fn tile(&self, key: &str) -> Option<&Judged<Arc<dyn TileClass>>> {
         self.tiles.get(key).map(|r| &r.verdict)
     }
 
@@ -951,6 +960,9 @@ impl Fields for Raw<'_> {
             _ => Err(self.0.reject(name, Data("require 0 or 1"))),
         }
     }
+    fn wide(&mut self, name: &'static str) -> Checked<i64> {
+        self.take(name, |s| s.field.i64())
+    }
     fn whole(&mut self, name: &'static str) -> Checked<i32> {
         self.take(name, |slot| slot.field.int())
     }
@@ -1078,6 +1090,7 @@ pub(super) enum Kind<'a> {
         skeleton: Option<usize>,
     },
     Tile {
+        class: Arc<dyn TileClass>,
         key: &'a str,
         height: u32,
         offset: u32,
@@ -1168,13 +1181,16 @@ impl<'a> PrefabObject<'a> {
             "Torappu.Battle.SingleSpineAnimator" => Kind::SingleSpineAnimator {
                 skeleton: d.get("_skeleton")?.target(ids)?,
             },
-            "Torappu.Battle.Tile" => Kind::Tile {
-                key: d.get("_tileKey")?.typed("string")?.string()?,
-                height: d.bits("_height")?,
-                offset: d.bits("_locateHeightOffset")?,
-                forced_collider: d.flag("_forceBoxCollider")?,
+            name => match TILES.iter().find(|(own, _)| *own == name) {
+                Some((_, class)) => Kind::Tile {
+                    class: class(),
+                    key: d.get("_tileKey")?.typed("string")?.string()?,
+                    height: d.bits("_height")?,
+                    offset: d.bits("_locateHeightOffset")?,
+                    forced_collider: d.flag("_forceBoxCollider")?,
+                },
+                None => Kind::Other,
             },
-            _ => Kind::Other,
         })
     }
 
@@ -1186,22 +1202,22 @@ impl<'a> PrefabObject<'a> {
         };
         let class = Faults::read(|f| read(&mut Raw(f, d)));
         Ok(Some(match kind {
-            UnitKind::Character
-                if d.flag("_useRealBornTimeFromAnim")? == 0
-                    && f32::from_bits(d.bits("m_overrideBornTime")?) <= 0.
-                    && (0. ..=1.)
-                        .contains(&f32::from_bits(d.bits("_withdrawCostRecoverRatio")?))
-                    && d.bits("_maxWithdrawCostRatioOfRawCost")? == 1f32.to_bits() =>
-            {
+            UnitKind::Character => {
                 let refund = f32::from_bits(d.bits("_withdrawCostRecoverRatio")?);
                 let class = class.map_err(|broken| {
                     let (field, rule) = &broken[0];
                     let path = format!("{}.{field}", d.field.path);
                     shape(d.field.file, path, rule.map(Rule::text).unwrap_or_default())
                 })?;
+                if !refund.is_finite() {
+                    return Err(shape(
+                        d.field.file,
+                        "_withdrawCostRecoverRatio".into(),
+                        "require a finite number",
+                    ));
+                }
                 Kind::BasicCharacter { class, refund }
             }
-            UnitKind::Character => Kind::Other,
             UnitKind::Enemy => Kind::Enemy(Enemy {
                 class,
                 side: d.side()?,

@@ -579,6 +579,7 @@ fn the_board_makes_a_loaded_range_larger() {
     let circle = || {
         let fields = json!({ "_scaleble": true, "_extendable": false });
         let own = Colliders {
+            validators: Default::default(),
             shapes: vec![Shape::Circle {
                 center: (0., 0.),
                 radius: 0.6,
@@ -770,6 +771,7 @@ fn a_bounce_goes_from_one_to_the_next_with_a_scale_of_its_own() {
         let moves = Movement {
             flight,
             kind: Bounced {
+                follow: false,
                 base: advanced(20.),
                 later_speed: 10.,
                 delay: 0.,

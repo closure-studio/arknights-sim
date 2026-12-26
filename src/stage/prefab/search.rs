@@ -85,7 +85,6 @@ pub(super) fn any_trigger(
     let mut children = Vec::new();
     if d.declares("_triggers") {
         // Its own selector is that of the ability (2B45BA8), and only the single-point queries ask for more.
-        d.ignore(Unused::T11, &["_useRealCheckTargetIn"]);
         d.ignore(
             Unused::Native,
             &["_isOverrideSelector", "_overrideSelector"],
@@ -203,8 +202,28 @@ pub(super) fn range(f: &Faults<'_>, h: &Hierarchy<'_>, owner: usize) -> Checked<
     let reads_board = d.on(own, Scope, "_useBlackboardRangeId");
     // EntityLocateRange.FetchColliders 2AA6068 takes those of the object itself alone.
     let whole = class != "EntityLocateRange";
-    let colliders = colliders(own, h, owner, whole);
-    let class = read(&mut Raw(own, d), colliders?)?;
+    let mut colliders = colliders(own, h, owner, whole)?;
+    for (field, slot) in ["_targetValidator", "_extendValidator"]
+        .into_iter()
+        .zip(&mut colliders.validators)
+    {
+        if d.declares(field) {
+            if let Some(k) = ability::reference(own, h, d, field)? {
+                let component = h
+                    .components
+                    .get(&k)
+                    .ok_or_else(|| own.reject(field, Data("require a local validator")))?;
+                *slot = Some(ability::read_validator(
+                    own,
+                    h,
+                    component,
+                    None,
+                    &mut Vec::new(),
+                )?);
+            }
+        }
+    }
+    let class = read(&mut Raw(own, d), colliders)?;
     d.close(own);
     Ok((
         range.id,
@@ -347,6 +366,7 @@ pub(super) fn colliders(
     let scale = h.chain(owner).map(|n| f32::from_bits(h.nodes[n].scale[0]));
     let scale = scale.product::<f32>();
     Ok(Colliders {
+        validators: Default::default(),
         shapes,
         scale,
         offset: first,

@@ -14,6 +14,31 @@ pub(in crate::parts) fn all(_: &mut BattleController, _: InstanceId, _: &Referen
     plain(Fp::from(0))
 }
 
+/// CREATED_TIME_DES 2B082D0, including entities born on the same tick.
+pub(in crate::parts) fn newest(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    plain(Fp::default() - b.unit(id).created)
+}
+/// KALSIT_M3_SELECTOR 2B0AA6C: linked, same uid and the id on the trait board all get priority zero.
+pub(in crate::parts) fn linked_hp(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    let mut weights = hp_ratio_not_full_asc(b, id, source)?;
+    let preferred = source
+        .id
+        .filter(|&own| b.is_character(own) && b.is_character(id))
+        .is_some_and(|own| {
+            let uid = b.character(own).card_uid;
+            b.character_data(id).linked == uid
+                || b.character(id).card_uid == uid
+                || b.character_data(own).overlap_board.text("char_id")
+                    == Some(b.character_data(id).member.character.as_str())
+        });
+    weights.prior = Fp::from(i32::from(!preferred));
+    Some(weights)
+}
+
 /// Entity.hpRatio 27B2FE4.
 pub(super) fn hp_ratio(battle: &BattleController, id: InstanceId) -> Fp {
     let unit = battle.unit(id);

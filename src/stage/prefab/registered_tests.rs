@@ -30,7 +30,7 @@ pub(crate) fn talent_part(
     changes: &[(&str, Value)],
 ) -> Arc<dyn crate::entity::TalentClass> {
     record(key, changes, |_, h| {
-        let (talent, _) = modes::lone_talent(h).unwrap().unwrap();
+        let talent = modes::lone_talent(h).unwrap().unwrap();
         Faults::read(|f| TalentPrefab::read(f, h, &talent))
             .unwrap()
             .class
@@ -199,6 +199,14 @@ fn shipped_skill_components_and_nodes() {
         .chain(SKILL_BEHAVIOURS.iter().map(|r| r.0))
         .chain(TALENTS.iter().map(|r| r.0))
         .chain(SKILL_NODE_NAMES.iter().copied())
+        // These rows have their own production-reader census in card_tests.
+        .filter(|name| {
+            !super::shipped::CARD_TALENTS
+                .iter()
+                .chain(super::shipped::CARD_QUERIES)
+                .any(|r| r.0 == *name)
+                && !super::shipped::NO_CARD_RECORD.iter().any(|r| r.0 == *name)
+        })
         .map(|name| (name, Count::default()))
         .collect();
     let mut missed = BTreeSet::new();
@@ -242,6 +250,14 @@ fn shipped_skill_components_and_nodes() {
                 let Some(h) = h else { return };
                 for c in h.components.values() {
                     let name = common::short(c.name);
+                    if super::shipped::CARD_TALENTS
+                        .iter()
+                        .chain(super::shipped::CARD_QUERIES)
+                        .any(|r| r.0 == name)
+                        || super::shipped::NO_CARD_RECORD.iter().any(|r| r.0 == name)
+                    {
+                        continue;
+                    }
                     if find(SKILLS, name).is_some() {
                         let skill = SkillPrefab::read(file, h).unwrap();
                         count(

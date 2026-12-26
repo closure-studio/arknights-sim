@@ -34,6 +34,7 @@ PREFIXES = {
     'enemy': 'dyn/battle/prefabs/enemies/',
     'tile': 'dyn/battle/prefabs/[uc]tiles/',
     'character': 'dyn/battle/prefabs/characters/',
+    'token': 'dyn/battle/prefabs/[uc]tokens/',
     'skin': 'dyn/battle/prefabs/skins/character/',
     'skill': 'dyn/battle/prefabs/[uc]skills/',
     'module': 'dyn/battle/prefabs/[uc]equips/',
@@ -41,7 +42,7 @@ PREFIXES = {
     'bake': 'dyn/gamedata/bakemuzzledata/',
 }
 # The records of a step may select projectiles and skeletons of the later ones.
-STEPS = (('enemy', 'tile', 'character'), ('skin',), ('skill', 'module'), ('projectile',), ('bake',))
+STEPS = (('enemy', 'tile', 'character', 'token'), ('skin',), ('skill', 'module'), ('projectile',), ('bake',))
 KEY = re.compile(r'[\w-][\w.-]*', re.ASCII)
 EXTERNAL = re.compile(r'archive:/(CAB-[0-9a-f]{32})/\1|Library/unity default resources')
 PROJECTILE_FIELD = re.compile(r'\w*[pP]rojec\w*Keys?')  # also FakeProjectileConfig.logicProjecitleKey (sic)

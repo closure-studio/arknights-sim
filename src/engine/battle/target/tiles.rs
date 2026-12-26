@@ -42,7 +42,18 @@ impl Debug for TileFilter {
 /// Who limits from where a unit can be hit (IHitRangeProvider). It is registered on that unit by its name.
 pub(crate) trait HitRangeProvider: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     /// IsInHitRange for one who hits `id` from the tile `from`.
-    fn reaches(&self, battle: &BattleController, id: InstanceId, from: GridPosition) -> bool;
+    /// IsInHitRange: whether `source`, if anybody, can hit it from there.
+    fn reaches(
+        &self,
+        battle: &BattleController,
+        id: InstanceId,
+        source: Option<InstanceId>,
+        from: GridPosition,
+    ) -> bool;
+    /// IsTargetIn: whether it can choose the tile `at` itself. Those of units allow all.
+    fn chooses(&self, _: &BattleController, _: InstanceId, _at: GridPosition) -> bool {
+        true
+    }
 }
 
 /// Unit.RangeIdHitRangeProvider 2BD3A90: only from the tiles of this range of the unit.
@@ -50,7 +61,13 @@ pub(crate) trait HitRangeProvider: Debug + Send + Sync + UnwindSafe + RefUnwindS
 struct RangeIdHitRange(Arc<str>);
 
 impl HitRangeProvider for RangeIdHitRange {
-    fn reaches(&self, battle: &BattleController, id: InstanceId, from: GridPosition) -> bool {
+    fn reaches(
+        &self,
+        battle: &BattleController,
+        id: InstanceId,
+        _: Option<InstanceId>,
+        from: GridPosition,
+    ) -> bool {
         let game = battle.game().expect("units exist only in a game");
         let Some(range) = game.run.ranges.get(&*self.0) else {
             return true;
@@ -77,18 +94,13 @@ impl BattleController {
     /// The enemies on a tile, and then the operator on it (2AA25B4).
     pub(crate) fn units_on(&self, tile: GridPosition) -> Vec<InstanceId> {
         let mut units = self.enemies_on(tile).to_vec();
-        let mut operators = self
-            .units()
-            .map(|(id, _)| id)
-            .filter(|&id| !self.is_enemy(id));
-        units.extend(operators.find(|&id| self.character(id).tile == tile));
+        units.extend(self.bottom(tile));
         units
     }
 
     /// The tile at a place of the map.
     pub(crate) fn tile(&self, at: GridPosition) -> &Tile {
-        let game = self.game().expect("units exist only in a game");
-        game.stage().map.tile(at)
+        self.map().tile(at)
     }
 
     /// Map.CheckGridValid.
@@ -104,17 +116,41 @@ impl BattleController {
         range: Arc<str>,
     ) {
         let provider = Arc::new(RangeIdHitRange(range.clone()));
+        self.limit_hits(id, range, provider);
+    }
+    pub(crate) fn limit_hits(
+        &mut self,
+        id: InstanceId,
+        name: Arc<str>,
+        provider: Arc<dyn HitRangeProvider>,
+    ) {
         let unit = self.unit_mut(id);
-        if unit.hit_ranges.iter().all(|(name, _)| *name != range) {
-            unit.hit_ranges.push((range, provider));
+        if unit.hit_ranges.iter().all(|(own, _)| *own != name) {
+            unit.hit_ranges.push((name, provider));
         }
     }
 
     /// HitRangeManager.IsInHitRange 27C9560: everyone who limits it must agree.
-    pub(crate) fn in_hit_range(&self, id: InstanceId, from: GridPosition) -> bool {
+    pub(crate) fn in_hit_range(
+        &self,
+        id: InstanceId,
+        source: Option<InstanceId>,
+        from: GridPosition,
+    ) -> bool {
         let limits = &self.unit(id).hit_ranges;
         limits
             .iter()
-            .all(|(_, limit)| limit.reaches(self, id, from))
+            .all(|(_, limit)| limit.reaches(self, id, source, from))
+            && self.in_tile_hit_range(id, from)
+    }
+    /// HitRangeManager.IsTargetIn 27C909C: whether its limits let it choose that tile.
+    pub(crate) fn chooses_tile(&self, id: InstanceId, at: GridPosition) -> bool {
+        let limits = &self.unit(id).hit_ranges;
+        limits.iter().all(|(_, limit)| limit.chooses(self, id, at))
+    }
+    pub(crate) fn in_tile_hit_range(&self, id: InstanceId, from: GridPosition) -> bool {
+        self.is_enemy(id)
+            || self.hit_range_id(id).is_none()
+            || self.character(id).hit_tiles.contains(&from)
     }
 }

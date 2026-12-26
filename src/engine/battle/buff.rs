@@ -3,7 +3,7 @@ use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
 use crate::engine::{Arg, BattleEvent, BoardRef, Buff, Flag, Fp, InstanceId, ObjectPtr, UnitEvent};
 use crate::entity::{
-    AbilityBuff, AbilityPtr, BuffData, BuffState, BuffTemplate, Buffs, FLAGS, Given, Joined, Limits,
+    AbilityBuff, AbilityPtr, BuffData, BuffState, BuffTemplate, Buffs, Given, Joined, Limits,
 };
 use crate::trace::{Event, token};
 use std::fmt;
@@ -53,7 +53,6 @@ impl BattleController {
     ///
     /// Nothing changes if
     /// - the key is not one word;
-    /// - it changes an attribute or has a flag that nothing in a battle reads yet;
     /// - it changes the attack speed or the base attack time of a unit whose attack has an end
     ///   animation, which could then start before the event of the attack.
     ///
@@ -68,20 +67,12 @@ impl BattleController {
         buff: Buff,
     ) -> Result<Option<BuffId>, BuffError> {
         self.require_on_field("add_buff", target);
-        let mut unread = buff.modifiers.iter();
-        let unread = unread.find_map(|own| own.attribute.row().missing);
-        let mut flags = buff.flags.iter();
-        let unheard = flags.find_map(|&flag| FLAGS[flag as usize].missing);
-        let refusal = if token(&buff.key).is_none() {
-            Some(("key", "require one word without control characters"))
-        } else if let Some(rule) = unread {
-            Some(("modifiers", rule.text()))
-        } else {
-            unheard.map(|rule| ("flags", rule.text()))
-        };
-        if let Some((field, rule)) = refusal {
-            let key = buff.key;
-            return Err(BuffError { key, field, rule });
+        if token(&buff.key).is_none() {
+            return Err(BuffError {
+                key: buff.key,
+                field: "key",
+                rule: "require one word without control characters",
+            });
         }
         let given = AbilityBuff {
             data: Arc::new(buff.into()),
@@ -158,7 +149,7 @@ impl BattleController {
     }
     pub(crate) fn attach_trait(&mut self, id: InstanceId) {
         let run = Arc::clone(&self.running_game().run);
-        for key in &run.squad[self.character(id).card].own_trait {
+        for key in &run.squad[self.character(id).data].own_trait {
             let a = self.unit(id).parts[key.0].clone();
             self.attach_ability(&a, id, false);
         }
@@ -229,8 +220,7 @@ impl BattleController {
         }
         // 273FB20-FCE8: only a Character has a card.
         let operator = source.filter(|&id| !self.is_enemy(id));
-        let place = operator.map(|id| self.character(id).card);
-        let card = place.map(|place| self.running_game().run.squad[place].member.card);
+        let card = operator.map(|id| self.character(id).card_uid);
         let group = self.unit_mut(target).buffs.group_key(data, card);
         let next = self.reset_buff((target, source), group, data, board, ability);
         if data.is_resistable() && self.unit(target).has(Flag::AntiStatusResistable) {

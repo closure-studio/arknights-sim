@@ -23,6 +23,15 @@ impl CharacterClass {
         Ok(Arc::new(Self { fixed_dead }))
     }
 
+    fn located(battle: &mut BattleController, id: InstanceId) {
+        battle.locate_unit(id);
+        let next = battle
+            .character(id)
+            .abnormal_state()
+            .unwrap_or(StateMachine::DEFAULT);
+        battle.request_state(id, next);
+    }
+
     /// The abnormalFlagMask of a state, which is itself a modifier of the unit (2B75784, 2B74FF4).
     fn flags(state: i32) -> &'static [Flag] {
         match state {
@@ -90,6 +99,9 @@ impl UnitClass for CharacterClass {
     /// 2B6926C.
     fn init_unit(&self, battle: &mut BattleController, id: InstanceId, dummy: bool) {
         battle.assign_talents(id, dummy, None);
+        if !dummy {
+            battle.grant_deck_buffs(id, false);
+        }
     }
 
     /// 2B697B4.
@@ -134,11 +146,18 @@ impl UnitClass for CharacterClass {
             battle.unit_mut(id).playback = None;
         }
         match state {
-            // 2B70D78, for the clip that each has (2B5E158). It takes this time at any length.
+            // 2B70D78. Missing Born calls the continuation synchronously, unlike a short clip.
             Character::BORN => {
-                let card = battle.character(id).card;
-                let born = battle.running_game().run.squad[card].born;
-                battle.character_mut(id).born_remaining = born;
+                if battle.character(id).predefined && battle.fixed_frame_cnt() == 0 {
+                    battle.request_state(id, StateMachine::DEFAULT);
+                    return;
+                }
+                let real = battle.character_data(id).deployment.real_born;
+                if let Some(duration) = battle.play_state_clip(id, "Born", !real) {
+                    battle.character_mut(id).born_remaining = Fp::from_float(duration);
+                } else {
+                    Self::located(battle, id);
+                }
             }
             // 2B712A4.
             Character::IDLE if battle.unit(id).block.list.is_empty() => {
@@ -162,12 +181,16 @@ impl UnitClass for CharacterClass {
             // 2B74A40. Only the front has the clip, which loading checks.
             Character::STUN => {
                 battle.show_front(id);
-                battle.emit(UnitEvent::Stunned(true), id, Arg::Nothing);
+                battle.emit(
+                    UnitEvent::Stunned(battle.unit(id).stunned()),
+                    id,
+                    Arg::Nothing,
+                );
             }
             // 2B7597C, 2B751EC.
             Character::FROZEN | Character::DOZE => {
                 let event = match state {
-                    Character::FROZEN => UnitEvent::Frozen(true),
+                    Character::FROZEN => UnitEvent::Frozen(battle.unit(id).has(Flag::Frozen)),
                     _ => UnitEvent::DozeChanged,
                 };
                 battle.emit(event, id, Arg::Nothing);
@@ -179,6 +202,11 @@ impl UnitClass for CharacterClass {
                 // 2B72174.
                 if !self.fixed_dead {
                     battle.face_front(id, true);
+                }
+                if battle.character_data(id).deployment.specific_die {
+                    if let Some(seconds) = battle.play_state_clip(id, "Die", false) {
+                        battle.unit_mut(id).recycle_delay = seconds;
+                    }
                 }
                 let uid = battle.instance_uid(id);
                 battle.record(Event::Die { uid });
@@ -204,11 +232,15 @@ impl UnitClass for CharacterClass {
             Character::SKILL => battle.stop_skill(id),
             Character::REBORN => battle.exit_reborn(id),
             // 2B74CEC.
-            Character::STUN => battle.emit(UnitEvent::Stunned(false), id, Arg::Nothing),
+            Character::STUN => battle.emit(
+                UnitEvent::Stunned(battle.unit(id).stunned()),
+                id,
+                Arg::Nothing,
+            ),
             // 2B75C8C, 2B7547C.
             Character::FROZEN | Character::DOZE => {
                 let event = match state {
-                    Character::FROZEN => UnitEvent::Frozen(false),
+                    Character::FROZEN => UnitEvent::Frozen(battle.unit(id).has(Flag::Frozen)),
                     _ => UnitEvent::DozeChanged,
                 };
                 battle.emit(event, id, Arg::Nothing);
@@ -225,13 +257,14 @@ impl UnitClass for CharacterClass {
         match c.state() {
             // 2B70F14, _OnLocate 2B71094.
             Character::BORN => {
+                if c.born_override > Fp::default() {
+                    c.born_remaining = std::mem::replace(&mut c.born_override, Fp::from(-1));
+                }
                 c.born_remaining = c.born_remaining - dt;
                 if c.born_remaining > Fp::from(0) {
                     return;
                 }
-                battle.locate_unit(id);
-                let abnormal = battle.character(id).abnormal_state();
-                battle.request_state(id, abnormal.unwrap_or(StateMachine::DEFAULT));
+                Self::located(battle, id);
             }
             // 2B713B0, 2B737E8.
             Character::IDLE | Character::ATTACK | Character::COMBAT if abnormal.is_some() => {
@@ -274,10 +307,14 @@ impl UnitClass for CharacterClass {
             // 2B74C04, 2B75B88, 2B75378. What holds the state asks for the same one, which changes nothing.
             Character::STUN | Character::FROZEN | Character::DOZE => {
                 battle.ensure_abnormal_skill(id);
-                let next = battle
-                    .character(id)
-                    .abnormal_state()
-                    .unwrap_or(StateMachine::DEFAULT);
+                let c = battle.character(id);
+                let mut next = c.abnormal_state().unwrap_or(StateMachine::DEFAULT);
+                if next == c.state() {
+                    if next != Character::STUN {
+                        return;
+                    }
+                    next = StateMachine::DEFAULT;
+                }
                 battle.request_state(id, next);
             }
             // 2B74EB8.
@@ -297,9 +334,13 @@ impl UnitClass for CharacterClass {
             hp: battle.unit(id).hp.raw_value(),
         });
         if reason.is_death() {
+            battle.note_death(id);
             // A mode that goes back here drops its cast (275DE8C).
             if reason.is_hp_zero() {
                 battle.raise(BuffEvent::OwnerDying, id, Layer::default());
+                if battle.character(id).state() == 11 {
+                    return;
+                }
             }
             battle.request_state(id, Character::DEAD);
         }
@@ -308,20 +349,19 @@ impl UnitClass for CharacterClass {
 
     /// 2B6A2D0. Its skill leaves before its buffs do (2A511D4).
     fn on_finish(&self, battle: &mut BattleController, id: InstanceId, reason: Reason) {
+        battle.character_finished(id, reason);
         battle.finish_skill(id);
         battle.leave(id, reason);
+        battle.leave_character_tiles(id);
         battle.clear_blockees(id);
-        if reason.returns_card() {
-            battle.return_card(battle.character(id).card);
-        }
+        battle.return_character_card(id, reason);
     }
 
     /// 2B686B0.
     fn recycle_unit(&self, battle: &mut BattleController, id: InstanceId) {
         let uid = battle.instance_uid(id);
         battle.common_recycle(id);
-        let kept = battle.unit(id).kept(battle.ability_position(id));
-        battle.pool_character(battle.character(id).card, kept);
+        battle.pool_character(id);
         battle.record(Event::CharRecycle { uid });
     }
 

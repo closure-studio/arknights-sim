@@ -4,6 +4,7 @@ mod attributes;
 mod block;
 mod buff;
 mod buff_data;
+pub(crate) mod card;
 mod contact;
 mod contacts;
 pub(crate) mod cursor;

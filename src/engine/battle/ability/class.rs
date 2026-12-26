@@ -73,6 +73,7 @@ macro_rules! steps {
      does { $($(#[$call:meta])* $step:ident($($arg:ident: $ty:ty),*) $(-> $out:ty)? = |$bc:ident,$me:ident| $common:expr;)+ }) => {
         pub(crate) trait AbilityClass: Inspect + Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
             fn base(&self) -> Option<&dyn AbilityClass> { None }
+            fn targets_tiles(&self)->bool{false}
             fn init_state(&self, own: &mut States) {
                 if let Some(base) = self.base() { base.init_state(own); }
             }
@@ -174,6 +175,7 @@ steps! {
         spell() -> bool = |b,a| b.standard_spell(a);
         no_target(effects: &Effects) -> bool = |b,a| b.standard_no_target(a, effects);
         update_targets(refresh: bool) -> bool = |b,a| b.standard_targets(a, refresh);
+        cast_on_tile(at:crate::stage::GridPosition,effects:&Effects) = |b,a| ();
         cast_on_targets(effects: &Effects) -> bool = |b,a| b.standard_targets_hit(a, effects);
         cast_on_target(target: Option<InstanceId>, effects: &Effects) = |b,a| b.standard_target_hit(a, target, effects);
         apply_on_target(target: Option<InstanceId>, effects: &Effects) = |b,a| b.apply_effects(a, target, effects);

@@ -6,7 +6,7 @@ use crate::engine::{BuffEvent, InstanceId};
 use crate::math::{DIRECTIONS, Vec2, within};
 
 impl BattleController {
-    pub(super) fn face_point(&mut self, owner: InstanceId, (a, b): Vec2, forced: bool) {
+    pub(crate) fn face_point(&mut self, owner: InstanceId, (a, b): Vec2, forced: bool) {
         let [x, y, _] = self.root_position(owner);
         // Facing changes at cast, not launch, and never within 0.2 (Entity.FaceToTarget 27B67C4).
         if !within((x, y), (a, b), 0.2) {
@@ -40,6 +40,7 @@ impl BattleController {
         self.unit_mut(id).direction = direction;
         self.unit_mut(id).attack_tiles = [None, None];
         self.raise(BuffEvent::DirectionChanged, id, Layer::default());
+        self.direction_changed(id);
     }
 
     /// PlayAnimationInternal 26A62DC-63F4 for an animation that the back does not have, if that shows

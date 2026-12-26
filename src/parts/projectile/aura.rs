@@ -6,8 +6,215 @@ use crate::engine::{
     BattleController, Checks, Fp, InstanceId, ObjectPtr, OptionsData, RangeRef, Shape,
     TargetOptions, Validator,
 };
+use crate::engine::{BattleEvent::AttackTilesUpdated, Listener, RangeData, RangeOptions};
 use crate::entity::{Aim, PartRef, States};
+use crate::stage::GridPosition as Grid;
 use std::sync::Arc;
+
+fn at(b: &BattleController, me: PartRef) -> Grid {
+    let [x, y, _] = b.shot(me.projectile).position;
+    Grid::from_vector_position(x, y)
+}
+#[derive(Clone, Default)]
+struct Batch {
+    range: Option<RangeRef>,
+    tiles: Arc<[Grid]>,
+    anchor: Option<Grid>,
+    source: Option<ObjectPtr>,
+    uid: u32,
+    listener: Option<Listener>,
+}
+impl Batch {
+    fn init(b: &mut BattleController, me: PartRef, range: Option<&RangeData>) {
+        let old = b.shot_part_mut::<Self>(me).range.take();
+        let range = range.map(|data| {
+            let range = b.shot_range(me.projectile, data, old);
+            let board = b.board(Some(&b.shot(me.projectile).payload.board)).clone();
+            b.reset_range(
+                &range,
+                &RangeOptions {
+                    id: None,
+                    radius: 0.,
+                },
+                &board,
+            );
+            range
+        });
+        *b.shot_part_mut(me) = Self {
+            range,
+            ..Self::default()
+        };
+    }
+    fn rebuild(b: &mut BattleController, me: PartRef, dir: u8) {
+        let own = b.shot_part::<Self>(me);
+        let Some(range) = own.range.clone() else {
+            return;
+        };
+        let tile = at(b, me);
+        let tiles = own.tiles.clone();
+        b.set_shot_tiles(&range, tile, &tiles, dir);
+        b.shot_part_mut::<Self>(me).anchor = Some(tile);
+    }
+    fn stop(b: &mut BattleController, me: PartRef) {
+        let own = b.shot_part_mut::<Self>(me);
+        own.tiles = Arc::default();
+        if let Some(listener) = own.listener.take() {
+            b.events.forget(AttackTilesUpdated, &listener);
+        }
+        Self::rebuild(b, me, 0);
+    }
+}
+/// 2EC49F8: absolute grid positions are sampled once, not when it reaches the target.
+#[derive(Debug)]
+pub(crate) struct Snapshot {
+    pub range: Option<RangeData>,
+    pub reanchor: bool,
+}
+impl ProjectilePart for Snapshot {
+    fn init_state(&self, s: &mut States) {
+        s.add(Batch::default());
+    }
+    fn init(&self, b: &mut BattleController, me: PartRef, _: &Aim, _: &Aim) {
+        Batch::init(b, me, self.range.as_ref());
+        if let Some(id) = b.shot_source(me.projectile) {
+            let tiles = b.attack_range_tiles(id, false);
+            b.shot_part_mut::<Batch>(me).tiles = tiles;
+        }
+    }
+    fn born(&self, b: &mut BattleController, me: PartRef) {
+        Batch::rebuild(b, me, 0);
+    }
+    fn tick(&self, b: &mut BattleController, me: PartRef, _: Fp) {
+        if self.reanchor
+            && b.shot_part::<Batch>(me)
+                .anchor
+                .is_some_and(|tile| tile != at(b, me))
+        {
+            Batch::rebuild(b, me, 0);
+        }
+    }
+    fn stopped(&self, b: &mut BattleController, me: PartRef) {
+        Batch::stop(b, me);
+    }
+}
+
+/// RespawnProjectileAuraBehaviour 2EB8C10. Collision ownership stays with the original part.
+#[derive(Clone, Debug)]
+pub(crate) struct Respawn {
+    pub base: AuraHit,
+    pub range: Option<RangeData>,
+    pub key: String,
+    pub direction: String,
+    pub track: bool,
+    pub verify: bool,
+    pub buffs: crate::engine::ability::BuffList,
+}
+impl Respawn {
+    fn refresh(&self, b: &mut BattleController, me: PartRef, force: bool) {
+        let batch = b.shot_part::<Batch>(me);
+        let source = if batch.uid != 0 {
+            b.attack_ranges()
+                .iter()
+                .map(|r| r.id)
+                .find(|&id| b.character(id).card_uid == batch.uid && b.alive(id))
+        } else {
+            b.shot_source(me.projectile)
+                .filter(|&id| b.is_character(id) && b.alive(id))
+        };
+        let ptr = source.map(|id| ObjectPtr::new(b, id));
+        if !force && ptr == batch.source && batch.anchor == Some(at(b, me)) {
+            return;
+        }
+        let tiles = source
+            .and_then(|id| b.attack_ranges().iter().find(|r| r.id == id))
+            .map(|row| row.current.clone())
+            .unwrap_or_default();
+        let dir = source.map_or(0, |id| {
+            b.shared_data(id)
+                .int(&self.direction)
+                .filter(|v| (0..4).contains(v))
+                .map(|v| v as u8)
+                .unwrap_or(b.unit(id).direction)
+        });
+        let batch = b.shot_part_mut::<Batch>(me);
+        batch.source = ptr;
+        batch.tiles = tiles;
+        Batch::rebuild(b, me, dir);
+    }
+}
+impl ProjectilePart for Respawn {
+    fn base(&self) -> Option<&dyn ProjectilePart> {
+        Some(&self.base)
+    }
+    fn init_state(&self, s: &mut States) {
+        self.base.init_state(s);
+        s.add(Batch::default());
+    }
+    fn init(&self, b: &mut BattleController, me: PartRef, start: &Aim, target: &Aim) {
+        self.base.init(b, me, start, target);
+        Batch::init(b, me, self.range.as_ref());
+        let id = me.projectile;
+        let uid = b
+            .shot_source(id)
+            .filter(|&x| self.track && b.is_character(x))
+            .map_or(0, |x| b.character(x).card_uid);
+        let shot = b.shot(id);
+        // 2EB8EFc resolves this id, but 2EB9B78 takes the geometry from the live table instead.
+        let _range_id = b
+            .board(Some(&shot.payload.board))
+            .text(&self.key)
+            .or_else(|| {
+                shot.ability
+                    .as_ref()?
+                    .lock(b)
+                    .and_then(|a| b.ability(a).range.id.as_deref())
+            });
+        b.shot_part_mut::<Batch>(me).uid = uid;
+        if uid != 0 {
+            let this = self.clone();
+            let listener: Listener = Arc::new(move |b, (unit, _)| {
+                if unit.is_some_and(|x| b.character(x).card_uid == uid) && !b.shot(id).stopped {
+                    this.refresh(b, me, true);
+                }
+            });
+            b.events.listen(AttackTilesUpdated, false, &listener);
+            b.shot_part_mut::<Batch>(me).listener = Some(listener);
+        }
+        self.refresh(b, me, true);
+    }
+    fn register_extra(&self, b: &mut BattleController, me: PartRef) {
+        b.register_buffs(me.projectile, &self.buffs, true);
+    }
+    fn tick(&self, b: &mut BattleController, me: PartRef, dt: Fp) {
+        self.refresh(b, me, false);
+        if self.verify && b.shot_part::<Waiting>(me).ticks + 1 >= self.base.ticks {
+            let targets = b
+                .shot(me.projectile)
+                .payload
+                .given
+                .iter()
+                .filter_map(|(p, _)| p.lock(b))
+                .collect::<Vec<_>>();
+            for id in targets {
+                if !Self::valid(b, me, id) {
+                    self.base.touch(b, me, Touch::Exit(id));
+                    let ptr = ObjectPtr::new(b, id);
+                    b.shot_part_mut::<Waiting>(me).refused.push(ptr);
+                }
+            }
+        }
+        self.base.tick(b, me, dt);
+    }
+    fn stopped(&self, b: &mut BattleController, me: PartRef) {
+        Batch::stop(b, me);
+        self.base.stopped(b, me);
+    }
+}
+impl Respawn {
+    fn valid(b: &BattleController, me: PartRef, id: InstanceId) -> bool {
+        b.alive(id) && AuraHit::options(b, me).verify_any_side(b, id)
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct AuraHit {

@@ -212,13 +212,6 @@ impl Routes {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "T11 try_update_options, which closes and opens tiles"
-    )
-)]
 impl Routes {
     /// AccumulateDirtyRoutes (29691FC).
     pub(crate) fn dirty(&mut self, mask: u8) {
@@ -531,13 +524,18 @@ mod tests {
     fn open(height: usize, width: usize) -> TileMap {
         let tile = Tile {
             key: "tile_road".into(),
+            class: Arc::new(crate::parts::tile::Plain),
             passable: 3,
+            overlap_height: None,
             highland: false,
+            wall: false,
             buildable: 0,
             conditions: 0,
+            players: 0,
+            overlap: true,
+            manual_overlap: false,
             kinds: Tile::DEFAULT,
             cost: 1,
-            obstacle: false,
             trench: false,
             starts: false,
             height: 0.,

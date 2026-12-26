@@ -41,13 +41,19 @@ fn sq(a: Vec2) -> f32 {
 }
 
 // CalculateBlockOffset 2BFB348: push away from other slots only on collision. The place is from `origin`.
-fn slot(origin: Vec2, target: Vec2, others: impl Iterator<Item = Vec2> + Clone) -> Vec2 {
+fn slot(
+    origin: Vec2,
+    target: Vec2,
+    least: f32,
+    others: impl Iterator<Item = Vec2> + Clone,
+) -> Vec2 {
     // Products of the original (2BFB6C8, 2BFB84C, 2BFB8AC), which are more than the literals 0.01 and 0.16.
     const TOUCHES: f32 = 0.1 * 0.1;
     const NEAR: f32 = 0.4 * 0.4;
     let mut base = sub(target, origin);
-    if sq(base) < 0.25 {
-        base = mul(norm(base), 0.5);
+    // ExtendToMinLength 2BFBD78.
+    if sq(base) < least * least {
+        base = mul(norm(base), least);
     }
     let p = add(origin, base);
     if !others.clone().any(|q| sq(sub(p, q)) < TOUCHES) {
@@ -68,7 +74,7 @@ fn slot(origin: Vec2, target: Vec2, others: impl Iterator<Item = Vec2> + Clone) 
 }
 impl BattleController {
     /// m_totalVolume of the ones that it blocks.
-    fn blocked_volume(&self, id: InstanceId) -> i32 {
+    pub(crate) fn blocked_volume(&self, id: InstanceId) -> i32 {
         let blocked = self.unit(id).block.list.iter();
         blocked.map(|&enemy| self.enemy(enemy).volume).sum()
     }
@@ -87,9 +93,9 @@ impl BattleController {
             false => self.unit(id).block.mode,
         }
     }
-    /// blockRadiusSquare (2B5CAD8, 2B8E9EC). The attribute counts for one who blocks in the air alone
-    /// (2BB07F0-D8), and an enemy does not ask for it at all.
-    fn block_reach(&self, id: InstanceId) -> f32 {
+    /// The attribute counts for one who blocks in the air alone (2BB07F0-D8), and an enemy does not ask for it at
+    /// all.
+    pub(crate) fn common_block_radius_square(&self, id: InstanceId) -> f32 {
         const GROUND: f32 = f32::from_bits(0x3eff_febd);
         const AIR: f32 = 0.799_951_4;
         if self.block_mode(id) == MotionMode::Walk {
@@ -102,14 +108,13 @@ impl BattleController {
         let radius = scale.as_float() * 0.8944;
         radius * radius
     }
-    /// CheckInBlockRange (2B67D6C, 2B8EBD0).
-    pub(crate) fn within_block_range(
+    pub(crate) fn common_within_block_range(
         &self,
         owner: InstanceId,
         target: InstanceId,
         shrink: f32,
     ) -> bool {
-        self.block_distance(owner, target) <= self.block_reach(owner) - shrink
+        self.block_distance(owner, target) <= self.block_radius_square(owner) - shrink
     }
     fn block_distance(&self, owner: InstanceId, target: InstanceId) -> f32 {
         let [[a, b, _], [x, y, _]] = [target, owner].map(|id| self.root_position(id));
@@ -144,7 +149,7 @@ impl BattleController {
         }
     }
     /// CheckBlockable 2B80034: also of one that `owner` blocks already, which nobody can block again.
-    fn takes_blocker(&self, owner: InstanceId, enemy: InstanceId) -> bool {
+    pub(crate) fn takes_blocker(&self, owner: InstanceId, enemy: InstanceId) -> bool {
         self.enemy(enemy).blocker.is_none()
             && self.within_block_range(owner, enemy, 0.)
             && self.blockable(owner, enemy)
@@ -162,18 +167,28 @@ impl BattleController {
     /// `_blockMode` of the operator `id`.
     fn running_block(&self, id: InstanceId) -> MotionMode {
         let game = self.game().expect("units exist only in a game");
-        game.run.squad[self.character(id).card].block.0
+        game.run.squad[self.character(id).data].block.0
     }
 
     /// The OnTick of what blocks (2B68D70-E30, 2B8D5F4-684): the flags are asked for, not the state.
     pub(crate) fn tick_block(&mut self, id: InstanceId) {
-        if self.unit_mut(id).block.search.due() {
-            self.search_blockee(id);
+        self.search_blockee(id, false);
+    }
+    /// SearchBlockeeImmediate 2B61BA0.
+    pub(crate) fn search_blockee_at_once(&mut self, id: InstanceId) {
+        if self.alive(id) {
+            self.search_blockee(id, true);
         }
     }
-    /// BlockManager.SearchBlockee 2BB13B8 once its period is over. The candidates are the enemies whether they
+    /// BlockManager.SearchBlockee 2BB13B8 once its period is over, which begins anew when it is forced. The candidates are the enemies whether they
     /// come from their list or from a tree, as those near enough are put in order by distance and UID.
-    pub(crate) fn search_blockee(&mut self, id: InstanceId) {
+    pub(crate) fn common_search_blockee(&mut self, id: InstanceId, force: bool) {
+        let search = &mut self.unit_mut(id).block.search;
+        if force {
+            search.restart();
+        } else if !search.due() {
+            return;
+        }
         let free = self.block_cnt(id) - self.blocked_volume(id);
         // Its search period runs on (2BB14B0).
         let flies = self.block_mode(id) == MotionMode::Fly;
@@ -216,7 +231,9 @@ impl BattleController {
         let others = others
             .iter()
             .map(|&other| self.enemy(other).stable_position());
-        let offset = slot((x, y), self.enemy(enemy).map_position(), others);
+        let (at, least) = (self.enemy(enemy).map_position(), self.block_least(owner));
+        let offset = slot((x, y), at, least, others);
+        let offset = self.block_offset(owner, offset, enemy);
         if self.register_blocker(owner, enemy, offset) && self.alive(enemy) {
             self.unit_mut(owner).block.list.push(enemy);
             self.record(Event::Block {

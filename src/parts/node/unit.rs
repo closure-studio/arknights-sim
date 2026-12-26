@@ -5,7 +5,7 @@ use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{Arg, BattleController, BattleEvent, Forces, Reason};
 use crate::entity::{BattleSide, parse_direction};
 use crate::math::{DIRECTIONS, EPS, nds};
-use crate::read::Rule::{Abilities, Cards, Data, Waves};
+use crate::read::Rule::{Abilities, Data, Waves};
 use crate::read::{Object, Result, Unused};
 use crate::stage::map::MotionMode;
 
@@ -175,6 +175,7 @@ impl ActionNode for SwitchMode {
 /// TriggerAbility 3302554.
 #[derive(Debug)]
 struct TriggerAbility {
+    host: bool,
     /// The search name, unless the board has one (33027B8).
     name: Option<String>,
     /// `_castDirectly`. Without it the cast is one on the owner as its target.
@@ -200,8 +201,8 @@ pub(in crate::parts) fn trigger_ability(
         "_ownerType": "\"BUFF_OWNER\"",
         "_targetType": "\"BUFF_OWNER\"",
         "_useFirstActiveAbility": "false",
-        "_triggerHostAbility": "false",
     };
+    let host = node.bool("_triggerHostAbility")?;
     require(node, Abilities, wants);
     let (counts, waits) = (
         node.bool("_useCastResult"),
@@ -211,6 +212,7 @@ pub(in crate::parts) fn trigger_ability(
     let direct = node.bool("_castDirectly")?;
     let name = node.get("_abilityName")?.nullable_string()?;
     Ok(Box::new(TriggerAbility {
+        host,
         name: name.map(str::to_owned),
         directly: direct,
         counts: counts?,
@@ -236,6 +238,15 @@ impl ActionNode for TriggerAbility {
         let Some(owner) = battle.action_target(snapshot, ActionTargetType::BuffOwner) else {
             return false;
         };
+        let target = owner;
+        let owner = if self.host {
+            let Some(host) = battle.fetch_host(owner) else {
+                return false;
+            };
+            host
+        } else {
+            owner
+        };
         if self.asks && !battle.unit(owner).can_attack() {
             return false;
         }
@@ -253,13 +264,13 @@ impl ActionNode for TriggerAbility {
         let casts = if self.directly {
             battle.cast_direct(&ability, None, true)
         } else {
-            let cast = battle.cast_on(&ability, Some(owner), None, true);
+            let cast = battle.cast_on(&ability, Some(target), None, true);
             if cast {
                 let uid = battle.instance_uid(owner);
                 let cooldown = battle.ability(&ability).cooldown.remaining.raw_value();
                 battle.record(crate::trace::Event::Cast {
                     uid,
-                    target: uid,
+                    target: battle.instance_uid(target),
                     cooldown,
                 });
             }
@@ -460,18 +471,19 @@ struct InstantKill {
     /// None is the source of the list (`_killSource`).
     target: Option<ActionTargetType>,
     end: End,
+    rally: Option<bool>,
 }
 
 pub(in crate::parts) fn instant_kill(
     node: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    // Only a token is a rally point.
-    let rule = "require false before T11";
-    if let Ok(rally) = node.get("_withdrawIfRallyPoint") {
-        rally.check(rally.value == false, Cards(rule));
-    }
-    node.ignore(Unused::Native, &["_resultIfInRallyPointMode"]);
+    let rally = if node.bool("_withdrawIfRallyPoint")? {
+        Some(node.bool("_resultIfInRallyPointMode")?)
+    } else {
+        node.ignore(Unused::Native, &["_resultIfInRallyPointMode"]);
+        None
+    };
     let target = if node.bool("_killSource")? {
         node.ignore(Unused::Native, &["_targetType"]);
         None
@@ -491,7 +503,7 @@ pub(in crate::parts) fn instant_kill(
         let [no_source, skips] = suicide;
         End::Suicide(node.bool(no_source)?, node.bool(skips)?)
     };
-    Ok(Box::new(InstantKill { target, end }))
+    Ok(Box::new(InstantKill { target, end, rally }))
 }
 
 impl ActionNode for InstantKill {
@@ -514,6 +526,13 @@ impl ActionNode for InstantKill {
         let Some(id) = target else {
             return false;
         };
+        if let Some(result) = self.rally.filter(|_| battle.is_rally(id)) {
+            return if battle.character(id).category == 2 {
+                result
+            } else {
+                battle.withdraw(id, false, false, true)
+            };
+        }
         match self.end {
             End::Other => battle.finish_me(id, Reason::Other),
             End::Exit(switches) => battle.reach_exit(id, switches),

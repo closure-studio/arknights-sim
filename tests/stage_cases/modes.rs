@@ -400,6 +400,8 @@ fn a_trigger_keeps_its_deadline_across_switches() {
 
 #[test]
 fn an_ability_of_both_modes_is_detached_and_ready_again() {
+    // Two members, so four previews before the first operator and enemy (279B320/B92C).
+    const ENEMY: u32 = 6;
     let (_root, data) = arena(NCBOW, |_| {});
     // The second mode swaps the slots of the first. The shot that never got its event listens too
     // when the strike gets one, but only once when it is cast again itself.
@@ -790,6 +792,7 @@ fn an_enemy_that_loses_its_combat_ability_as_it_is_caught_enters_combat_and_wait
 
 #[test]
 fn an_enemy_attacks_from_move_beside_an_empty_combat_ability() {
+    const ENEMY: u32 = 6;
     let (_root, data) = arena(NCBOW, |_| {});
     let shot = [
         (106, 3, "1>2"),

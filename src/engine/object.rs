@@ -16,7 +16,7 @@ pub struct InstanceId(usize);
 
 /// BObject.playerSide used by ObjectManager.OnFixedUpdate (RVA 0x29D62B0).
 #[repr(i32)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PlayerSide {
     Invalid = -1,
     Default = 0,
@@ -177,9 +177,11 @@ impl BattleController {
     }
 
     /// BattleController.RegisterBObject (RVA 0x26D9EA0) → ObjectManager.Register (RVA 0x29D5F58) →
-    /// PriorityQueue.Add (RVA 0x800DCF0). Only what loading makes comes before the state that this asks for,
-    /// and that never gets into a battle ([`Self::preload_cards`]).
+    /// PriorityQueue.Add (RVA 0x800DCF0). NONE skips registration, not allocation (26D9F20).
     pub fn register_b_object(&mut self, id: InstanceId) {
+        if self.loading() {
+            return;
+        }
         let uid = self.instance_uid(id);
         let objects = &self.object_manager.objects;
         let index = objects
@@ -191,6 +193,9 @@ impl BattleController {
 
     /// BattleController.UnregisterBObject (RVA 0x26D9F58) → ObjectManager.Unregister (RVA 0x29D6088).
     pub fn unregister_b_object(&mut self, id: InstanceId) {
+        if self.loading() {
+            return;
+        }
         let objects = &mut self.object_manager.objects;
         if let Some(index) = objects.iter().position(|&other| other == id) {
             objects.remove(index);
@@ -201,6 +206,24 @@ impl BattleController {
     pub fn born(&mut self, id: InstanceId, on_born: impl FnOnce(&mut Self, InstanceId)) {
         on_born(self, id);
         self.object_manager.instances[id.0].borned = true;
+    }
+
+    /// The trace header identifies StartGame, after NONE allocations, not the initial counter.
+    pub(in crate::engine) fn anchor_counter(&mut self, counter: u32) {
+        let objects = &mut self.object_manager;
+        assert!(objects.instances.iter().all(|o| o.instance_uid.is_none()));
+        assert!(
+            objects.global_counter <= counter,
+            "StartGame precedes the last loading allocation"
+        );
+        objects.global_counter = counter;
+    }
+
+    pub(crate) fn is_character(&self, id: InstanceId) -> bool {
+        self.object_manager
+            .instances
+            .get(id.0)
+            .is_some_and(|o| o.instance_uid.is_some() && matches!(o.content, Content::Character(_)))
     }
 
     pub(super) fn new_unit(

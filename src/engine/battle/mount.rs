@@ -61,8 +61,22 @@ impl BattleController {
     pub(crate) fn tile_point(&self, tile: GridPosition) -> [f32; 3] {
         let game = self.game().expect("units exist only in a game");
         let (x, y) = tile.center();
-        let high = game.stage().map.highland(tile);
-        [x, y, if high { -game.run.highland } else { 0. }]
+        if !self.on_map(tile) {
+            return [x, y, 0.];
+        }
+        let cell = self.tile(tile);
+        [
+            x,
+            y,
+            cell.overlap_height.map_or(
+                if cell.highland {
+                    -game.run.highland
+                } else {
+                    0.
+                },
+                |h| -h,
+            ),
+        ]
     }
 
     /// ILocatable.mapPositionV3, unless it is of a unit that is gone.

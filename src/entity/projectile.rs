@@ -139,6 +139,11 @@ pub(crate) enum Aim {
 #[derive(Clone)]
 pub(crate) struct Projectile {
     pub data: Arc<ProjectileData>,
+    pub ranges: Vec<(Arc<dyn crate::engine::RangeClass>, crate::engine::RangeRef)>,
+    /// A graphic never resolves the actions of its partner (29E6B3C).
+    pub only_graphic: bool,
+    pub graphic: ObjectPtr,
+    pub logic: ObjectPtr,
     pub own: States,
     pub side: BattleSide,
     pub player: PlayerSide,

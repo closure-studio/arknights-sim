@@ -136,8 +136,19 @@ fn a_node_ends_the_buffs_with_a_key() {
     ] {
         assert_eq!(left(node.clone()), expected, "{node:?}");
     }
-    let refusal = refused(own().but("_finishHostBuff", true.into()));
-    assert_eq!(refusal, ("_finishHostBuff".into(), "require false".into()));
+    // 31AFA40: requesting the host of an ordinary operator does not clear the operator.
+    let Scene {
+        mut b,
+        rangers,
+        own: uids,
+    } = scene();
+    assert!(!run(
+        &mut b,
+        rangers,
+        uids[1],
+        &[own().but("_finishHostBuff", true.into())]
+    ));
+    assert_eq!(keyed(&b, rangers, "own"), uids);
 }
 
 /// 2750AC4 and 31AFCD4: with `_decCntIfStack` each only loses so many of its stack.
@@ -243,9 +254,15 @@ fn a_node_ends_the_buffs_of_a_source() {
             rangers,
             own,
         } = scene();
-        assert!(run(&mut b, rangers, own[0], &[node.clone()]));
-        let host = refused(node.but("_useSourceHost", true.into()));
-        assert_eq!(host.0, "_useSourceHost");
+        // 31B0950: a missing host is a null source, including for the orphan gate.
+        let host = node.clone().but("_useSourceHost", true.into());
+        let mut other = b.clone();
+        assert!(run(&mut other, rangers, own[0], &[host]));
+        assert_eq!(
+            keyed(&other, rangers, "own").len(),
+            if without { 2 } else { 3 }
+        );
+        assert!(run(&mut b, rangers, own[0], &[node]));
         let left = keyed(&b, rangers, "own");
         own.map(|uid| left.contains(&uid))
     };
@@ -398,7 +415,7 @@ fn a_node_asks_whether_a_unit_has_buffs() {
         assert_eq!(has(node.clone()), expected, "{node:?}");
     }
     let host = of("BUFF_SOURCE", "own").but("_checkSourceHost", true.into());
-    assert_eq!(refused(host).0, "_checkSourceHost");
+    assert!(!has(host)); // 32D67B4: the source of this buff is not a token.
     assert!(has(node(&["own"]).but("_checkSourceHost", true.into())));
 }
 
@@ -490,7 +507,7 @@ fn a_node_compares_the_stack_of_a_buff() {
         assert_eq!(holds(node.clone()), expected, "{node:?}");
     }
     let host = node("own", "EQUALS", 1).but("_checkTargetHost", true.into());
-    assert_eq!(refused(host).0, "_checkTargetHost");
+    assert!(!holds(host)); // 32D88C0: no stack comparison without a target host.
 }
 
 /// Changes the cost by the entry `x` of the board.

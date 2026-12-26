@@ -854,33 +854,35 @@ fn a_board_mode_does_not_select_a_component_while_loading() {
 }
 
 #[test]
-fn a_skill_operation_needs_a_member_with_a_manual_skill() {
-    let run = |m: Member, op| {
-        let mut input = squad(&m);
+fn a_skill_operation_checks_the_manual_skill_at_execution() {
+    let run = |m: &Member, op| {
+        let mut input = squad(m);
         let mut cast = input.operations[0];
         (cast.op, cast.stamp) = (op, 20f32.to_bits());
         input.operations.push(cast);
-        let run = Run::load(&MIRROR, ID, &PREFABS, &input);
-        run.map(|_| ()).map_err(|e| e.to_string())
+        Run::load(&MIRROR, ID, &PREFABS, &input).map_err(|e| e.to_string())
     };
-    for character in [SPOT, RANG] {
-        let error = run(member(character, 0, -1, 0), 2).unwrap_err();
-        let expected = "operation.op: require a member with a manual skill for SKILL (2)";
-        assert!(error.contains(expected), "{error}");
-    }
     for character in [SPOT, BUBBLE] {
-        run(member(character, 0, 0, 1), 2).unwrap();
+        run(&member(character, 0, 0, 1), 2).unwrap();
     }
-    let other = run(member(SPOT, 0, 0, 1), 3).unwrap_err();
+    let other = run(&member(SPOT, 0, 0, 1), 3).err().unwrap();
     let expected = "operation.op: require SPAWN (0), WITHDRAW (1) or SKILL (2)";
     assert!(other.contains(expected), "{other}");
-    // Native refuses it for an automatic skill in each tick (2A541AC).
-    for character in [CROISSANT, HUNG] {
-        let auto = run(member(character, 0, 0, 1), 2).unwrap_err();
-        assert!(
-            auto.contains("operation.op: require a member with a manual skill"),
-            "{auto}"
-        );
+    // 2A541AC: a missing or automatic skill rejects the click on each tick, not the run.
+    for m in [
+        member(SPOT, 0, -1, 0),
+        member(RANG, 0, -1, 0),
+        member(CROISSANT, 0, 0, 1),
+        member(HUNG, 0, 0, 1),
+    ] {
+        let play = |run| {
+            let mut b = replay::recorded(Arc::new(run), 0);
+            replay::advance_to(&mut b, 620);
+            b
+        };
+        let clicked = play(run(&m, 2).unwrap());
+        let control = play(load(&MIRROR, &PREFABS, &m).unwrap());
+        assert!(clicked.trace() == control.trace(), "{}", m.character);
     }
 }
 

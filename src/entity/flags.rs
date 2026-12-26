@@ -1,20 +1,9 @@
 //! AbnormalFlag and AbnormalCombo: the states that a unit is in, and what keeps them away (chapter 12 and
 //! appendix C.2 of P5_BATTLE_FRAMEWORK.md).
-use crate::read::Rule;
 use std::collections::BTreeSet;
 
-/// The rule that data break if they need what comes with this task.
-macro_rules! waits {
-    ($topic:ident $task:literal) => {
-        Some(Rule::$topic(concat!(
-            "require another flag, as nothing reads this one before ",
-            $task
-        )))
-    };
-}
-
 macro_rules! flags {
-    ($($(#[$doc:meta])* $number:literal $flag:ident $name:literal $missing:expr;)+) => {
+    ($($(#[$doc:meta])* $number:literal $flag:ident $name:literal;)+) => {
         /// AbnormalFlag (cs 20923): a state that a unit is in while any of its buffs has the flag, and it is
         /// not immune to that, or while it is in a combination that brings it.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -26,7 +15,6 @@ macro_rules! flags {
         pub(crate) static FLAGS: [FlagRow; COUNT] = [$(FlagRow {
             flag: Flag::$flag,
             name: $name,
-            missing: $missing,
         },)+];
     };
 }
@@ -39,9 +27,6 @@ pub(crate) struct FlagRow {
     pub flag: Flag,
     /// Its name in AbnormalFlag.
     pub name: &'static str,
-    /// Why no buff can have it yet: whatever reads it comes with a later task of P5_BATTLE_FRAMEWORK.md.
-    /// Immunities and antis only count, so none of them waits.
-    pub missing: Option<Rule>,
 }
 
 flags! {
@@ -55,90 +40,90 @@ flags! {
     ///   block again. A stunned enemy stays blocked and can be blocked.
     /// - The end of a cast, mostly in `Phase::CoroutineSimulateTick`, does not start another one
     ///   with the flag. A flag that comes after the state poll leaves the hit of that tick alone.
-    0 Stunned "STUNNED" None;
+    0 Stunned "STUNNED";
     /// An operator with it gets no SP by time, by its attacks or by damage that it takes
     /// (27C684C, 27C6484). The time that has passed towards the next point stays, and what a cast
     /// without a target gives back comes all the same (27C270C).
-    1 SpRecoverStopped "SP_RECOVER_STOPPED" None;
+    1 SpRecoverStopped "SP_RECOVER_STOPPED";
     /// No search of another side selects it (2B2565C), nor does one of its own that only makes an exception for
     /// something else.
-    2 TargetFree "TARGET_FREE" None;
+    2 TargetFree "TARGET_FREE";
     /// An enemy with it is not blocked. The first update that finds it blocked releases it, after
     /// its state and the end of its buffs; it stops where it is and moves on once its cast has
     /// ended. An operator with it releases every enemy it holds and blocks none, as with
     /// [`Self::Stunned`].
-    3 BlockFree "BLOCK_FREE" None;
-    4 Hidden "HIDDEN" None;
+    3 BlockFree "BLOCK_FREE";
+    4 Hidden "HIDDEN";
     /// No search selects it, neither for an attack nor for a heal of its own side, not even an
     /// operator that holds it. Whoever has it as a target already goes on: a cast takes effect, and
     /// a held enemy keeps striking its blocker. All damage is then cancelled, while a heal counts.
-    5 Invincible "INVINCIBLE" None;
+    5 Invincible "INVINCIBLE";
     /// Whatever sets its HP leaves at least 1: a hit, a point of recovery or a change of the
     /// maximum. The flag itself sets nothing, so less than 1 stays until then. A hit still counts and
     /// is not cancelled. The flag comes before the modifiers of its own buff and goes before them.
-    6 Undeadable "UNDEADABLE" None;
+    6 Undeadable "UNDEADABLE";
     /// Heals leave it alone: none selects it, and one that reaches it all the same is cancelled. Its
     /// own HP recovery goes on.
-    7 HealFree "HEAL_FREE" None;
-    8 UnbalanceImmune "UNBALANCE_IMMUNE" None;
+    7 HealFree "HEAL_FREE";
+    8 UnbalanceImmune "UNBALANCE_IMMUNE";
     /// As [`Self::TargetFree`] (27B529C).
-    9 Invisible "INVISIBLE" None;
+    9 Invisible "INVISIBLE";
     /// Native has no use for it either.
-    10 UnusedPlaceholder1 "UNUSED_PLACEHOLDER_1" None;
+    10 UnusedPlaceholder1 "UNUSED_PLACEHOLDER_1";
     /// As [`Self::ForceDisarmed`], but not while it is [`Self::Invincible`] (27B1714).
-    11 Disarmed "DISARMED" None;
-    12 Silenced "SILENCED" None;
-    13 Unmovable "UNMOVABLE" None;
+    11 Disarmed "DISARMED";
+    12 Silenced "SILENCED";
+    13 Unmovable "UNMOVABLE";
     /// Native has no use for it either.
-    14 UnusedPlaceholder2 "UNUSED_PLACEHOLDER_2" None;
+    14 UnusedPlaceholder2 "UNUSED_PLACEHOLDER_2";
     /// No search of its own side selects it (2B2573C), and no aura enters it: one that meets it so stays
     /// away also when the flag has gone. An aura that has entered before stays.
-    15 AllyTargetFree "ALLY_TARGET_FREE" None;
+    15 AllyTargetFree "ALLY_TARGET_FREE";
     /// As [`Self::Stunned`], with the state FROZEN, in which nothing of the unit moves. An operator with it
     /// keeps the enemies that it holds and can block more.
-    16 Frozen "FROZEN" None;
-    17 Camouflage "CAMOUFLAGE" None;
+    16 Frozen "FROZEN";
+    17 Camouflage "CAMOUFLAGE";
     /// It starts no attack and no heal of its own (27B167C), while a skill can be used. An operator that
     /// attacks stops in its next update, which cuts the cast (2B738C8, 100-p57-k #87732-87736); the cast
     /// of an enemy goes on.
-    18 ForceDisarmed "FORCE_DISARMED" None;
+    18 ForceDisarmed "FORCE_DISARMED";
     /// It counts as [`Self::Stunned`] wherever that is read (27B1394), with an immunity of its own.
-    19 StunnedNoAmplifyDamage "STUNNED_NO_AMPLIFY_DAMAGE" None;
-    20 DisableCombat "DISABLE_COMBAT" None;
-    21 ElementFreeAll "ELEMENT_FREE_ALL" None;
-    22 UnmovablePrivate "UNMOVABLE_PRIVATE" None;
+    19 StunnedNoAmplifyDamage "STUNNED_NO_AMPLIFY_DAMAGE";
+    20 DisableCombat "DISABLE_COMBAT";
+    21 ElementFreeAll "ELEMENT_FREE_ALL";
+    22 UnmovablePrivate "UNMOVABLE_PRIVATE";
     /// It does nothing by itself: the data slow the unit down with an attribute.
-    23 Cold "COLD" None;
-    24 SkillNotActivatable "SKILL_NOT_ACTIVATABLE" None;
-    25 Levitate "LEVITATE" None;
-    26 Durance "DURANCE" waits!(Cards "T11");
-    27 NotWithdrawable "NOT_WITHDRAWABLE" waits!(Cards "T11");
-    28 OutOfGround "OUT_OF_GROUND" None;
+    23 Cold "COLD";
+    24 SkillNotActivatable "SKILL_NOT_ACTIVATABLE";
+    25 Levitate "LEVITATE";
+    26 Durance "DURANCE";
+    27 NotWithdrawable "NOT_WITHDRAWABLE";
+    28 OutOfGround "OUT_OF_GROUND";
     /// No modifier changes its SP but one that is forced (27C27A8), so a skill can not be paid for. What
     /// comes by itself, from attacks or from hits, is none.
-    29 SpModifyStopped "SP_MODIFY_STOPPED" None;
+    29 SpModifyStopped "SP_MODIFY_STOPPED";
     /// It takes no buff that a status resistance shortens (274E274).
-    30 AntiStatusResistable "ANTI_STATUS_RESISTABLE" None;
-    31 DisarmedCombat "DISARMED_COMBAT" None;
+    30 AntiStatusResistable "ANTI_STATUS_RESISTABLE";
+    31 DisarmedCombat "DISARMED_COMBAT";
     /// As [`Self::TargetFree`] (27B52E0).
-    32 TowerTargetFree "TOWER_TARGET_FREE" None;
-    33 Feared "FEARED" None;
-    34 SkillActivableInAbnormal "SKILL_ACTIVABLE_IN_ABNORMAL" None;
+    32 TowerTargetFree "TOWER_TARGET_FREE";
+    33 Feared "FEARED";
+    34 SkillActivableInAbnormal "SKILL_ACTIVABLE_IN_ABNORMAL";
     /// As [`Self::TargetFree`], but only for a unit that moves in the other way (27B55F0).
-    35 MotionTargetFree "MOTION_TARGET_FREE" None;
-    36 ForceLevitate "FORCE_LEVITATE" None;
+    35 MotionTargetFree "MOTION_TARGET_FREE";
+    36 ForceLevitate "FORCE_LEVITATE";
     /// No unit with [`Self::DefenseBuffAddIfCancelableBuff`] takes a buff from it (274D5BC).
-    37 BuffAddCanBeCanceledIfDefense "BUFF_ADD_CAN_BE_CANCELED_IF_DEFENSE" None;
-    38 DefenseBuffAddIfCancelableBuff "DEFENSE_BUFF_ADD_IF_CANCELABLE_BUFF" None;
-    39 Palsy "PALSY" None;
-    40 Palsying "PALSYING" None;
-    41 Attracted "ATTRACTED" None;
-    42 FearedPrivate "FEARED_PRIVATE" None;
+    37 BuffAddCanBeCanceledIfDefense "BUFF_ADD_CAN_BE_CANCELED_IF_DEFENSE";
+    38 DefenseBuffAddIfCancelableBuff "DEFENSE_BUFF_ADD_IF_CANCELABLE_BUFF";
+    39 Palsy "PALSY";
+    40 Palsying "PALSYING";
+    41 Attracted "ATTRACTED";
+    42 FearedPrivate "FEARED_PRIVATE";
     /// An operator with it sleeps: the state DOZE comes before STUN and FROZEN, blocks no one and is
     /// [`Self::Invincible`]. An enemy has no such state. It only uses no ability (27B12D8).
-    43 Doze "DOZE" None;
-    44 Teleported "TELEPORTED" None;
-    45 GroundBound "GROUND_BOUND" None;
+    43 Doze "DOZE";
+    44 Teleported "TELEPORTED";
+    45 GroundBound "GROUND_BOUND";
 }
 
 impl Flag {

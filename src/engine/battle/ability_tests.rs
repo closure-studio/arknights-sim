@@ -79,7 +79,7 @@ fn main_06_01_attaches_the_same_enemy_abilities_with_or_without_a_squad() {
         let mut b = BattleController::with_global_counter(78182649, 136);
         b.start_game(Arc::new(run));
         advance_until(&mut b, |b| b.enemies().count() == 6);
-        assert!(b.game().unwrap().deployed().next().is_none());
+        assert!(b.operators().next().is_none());
         let bindings = b.enemies().map(|(id, enemy)| {
             let unit = b.unit(id);
             let key = enemy.prefab_key();
@@ -181,9 +181,9 @@ pub(in crate::engine) fn captured_battle(trace: &str) -> BattleController {
     let h = crate::trace::Trace::parse(trace).unwrap().header;
     let (data, prefabs) = &*DATA;
     let run = Run::load(data, &h.stage_id, prefabs, &h.input).unwrap();
-    let mut battle = BattleController::with_global_counter(h.seed, h.counter);
+    let mut battle = BattleController::new(h.seed);
     battle.record_trace();
-    battle.start_game(Arc::new(run));
+    battle.start_recording_at(Arc::new(run), h.counter).unwrap();
     battle
 }
 

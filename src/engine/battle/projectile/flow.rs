@@ -35,9 +35,11 @@ impl BattleController {
             None => Fp::from(1),
         };
         shot.time = shot.time + scale * dt;
-        let follows = shot
-            .movement
-            .is_some_and(|at| shot.parts[at].class.follows_logic());
+        let follows = shot.only_graphic
+            && shot.logic != crate::engine::ObjectPtr::NULL
+            && shot
+                .movement
+                .is_some_and(|at| shot.parts[at].class.follows_logic());
         let over = shot.time >= shot.life && !follows;
         let class = shot.data.class.clone();
         let lost = |battle: &mut Self| {
@@ -100,6 +102,10 @@ impl BattleController {
         }
         let class = self.shot(id).data.class.clone();
         class.stopped(self, id);
+        // Stop the linked graphic while the logic pointer can still lock (29ECBF8).
+        if let Some(graphic) = self.shot(id).graphic.lock(self) {
+            self.stop_shot(graphic);
+        }
         self.recycle_shot(id);
     }
 

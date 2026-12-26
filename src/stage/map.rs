@@ -1,5 +1,6 @@
 use super::GridPosition;
 use crate::math::{Vec2, nds, round_int};
+use crate::parts::tile::TileClass;
 use std::sync::Arc;
 
 pub(super) const FOUR: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
@@ -47,23 +48,30 @@ impl GridPosition {
 #[derive(Clone)]
 pub(crate) struct Tile {
     pub(crate) key: Arc<str>,
+    pub(crate) class: Arc<dyn TileClass>,
     pub(crate) passable: u8,
+    /// m_tokenOverlapHeight.
+    pub(crate) overlap_height: Option<f32>,
     pub(crate) highland: bool,
+    /// Whether it has a BoxCollider2D, of 1 by 1 around its centre. What rewrites `highland` leaves that alone, as
+    /// only the loading makes it (_InitCollider 29993A4).
+    pub(crate) wall: bool,
     /// buildableType.
     pub(crate) buildable: i32,
     /// advancedBuildableMask: every bit is a condition that the operator must meet.
     pub(crate) conditions: i32,
+    pub(crate) players: i32,
+    pub(crate) overlap: bool,
+    pub(crate) manual_overlap: bool,
     /// TileTypesMask (2C07DB4).
     pub(crate) kinds: i32,
-    /// moveCost and isObstacleLike of its class.
+    /// moveCost, which [`TileClass::move_cost`] gives.
     pub(crate) cost: i32,
-    pub(crate) obstacle: bool,
     /// Whether its pathCostCategory is Trench.
     pub(crate) trench: bool,
     /// Whether an enemy that waits only at its start waits here (2B7CB28).
     pub(crate) starts: bool,
-    /// m_baseHeight with m_tokenOverlapHeight, and how far it has risen (dynamicPositionDelta). The prefab
-    /// of an admitted one has neither.
+    /// m_baseHeight, and how far it has risen (dynamicPositionDelta). The prefab of an admitted one has neither.
     pub(crate) height: f32,
     pub(crate) rise: f32,
 }
@@ -83,10 +91,7 @@ impl Tile {
 
     /// IsObstacleLike (29839CC).
     pub(crate) fn obstacle_like(&self, profile: u8) -> bool {
-        match profile {
-            0 => self.obstacle,
-            _ => self.move_cost(profile) >= TileMap::OBSTACLE,
-        }
+        self.move_cost(profile) >= TileMap::OBSTACLE
     }
 }
 
@@ -144,10 +149,6 @@ impl TileMap {
     }
 
     /// What rewrites the options of a tile changes at once who can go there (299A21C).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "T11 try_update_options, which writes them")
-    )]
     pub(crate) fn tile_mut(&mut self, p: GridPosition) -> &mut Tile {
         let index = self.index(p);
         &mut self.tiles[index]
@@ -163,16 +164,13 @@ impl TileMap {
 
     /// CheckObstacleLikeOrUnpassable (2969CD4).
     pub(crate) fn obstructs(&self, p: GridPosition, mode: MotionMode) -> bool {
-        !self.passable(p, mode) || mode == MotionMode::Walk && self.tile(p).obstacle
+        !self.passable(p, mode) || mode == MotionMode::Walk && self.tile(p).obstacle_like(0)
     }
 
-    /// Whether the tile asks an operator for nothing but bit 1, the only one that a loadable
-    /// operator has (2BEF1B0-2BEF1D8).
-    pub(crate) fn admits_operator(&self, p: GridPosition) -> bool {
-        self.tiles[self.index(p)].conditions & !1 == 0
+    /// The tiles that stop whoever slides.
+    pub(crate) fn wall(&self, p: GridPosition) -> bool {
+        self.contains(p) && self.tiles[self.index(p)].wall
     }
-
-    /// The tiles with a BoxCollider2D, of 1 by 1 around their centre (Tile._InitCollider 29993A4).
     pub(crate) fn highland(&self, p: GridPosition) -> bool {
         self.contains(p) && self.tiles[self.index(p)].highland
     }

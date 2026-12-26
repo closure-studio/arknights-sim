@@ -12,7 +12,7 @@ enum Asset {
         /// `_ensureCurCostNotExceedMax`, which only a node that takes something has (31D59E4-FC).
         ensures: bool,
     },
-    CharacterLimit,
+    CharacterLimit(bool),
     LifePoint,
     TempLifePoint,
 }
@@ -69,15 +69,14 @@ pub(in crate::parts) fn modify_character_limit(
     node: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    // Whose limit it is, if there is more than one player.
-    node.ignore(Unused::Battle, &["_getPlayerSideSource"]);
+    let by_source = node.bool("_getPlayerSideSource");
     let (source, key, minus) = (
         target(node, "_sourceType"),
         optional_key(node, "_blackboardKey"),
         node.bool("_isMins"),
     );
     Ok(Box::new(ModifyAsset {
-        asset: Asset::CharacterLimit,
+        asset: Asset::CharacterLimit(by_source?),
         source: source?,
         key: key?,
         minus: minus?,
@@ -138,8 +137,10 @@ impl ActionNode for ModifyAsset {
             Asset::Cost => battle.modify_cost(source, change),
             Asset::MaxCost { ensures } => battle.modify_max_cost(source, change, ensures),
             // 31D5E48.
-            Asset::CharacterLimit if key.is_none() => return false,
-            Asset::CharacterLimit => return battle.modify_character_limit(source, change),
+            Asset::CharacterLimit(_) if key.is_none() => return false,
+            Asset::CharacterLimit(from_source) => {
+                return battle.modify_character_limit(source, change, from_source);
+            }
             Asset::LifePoint => return battle.modify_life_point(source, change),
             Asset::TempLifePoint => return battle.add_temp_life_point(source, change),
         }

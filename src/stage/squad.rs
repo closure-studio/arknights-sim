@@ -4,8 +4,10 @@ use super::enemy::EnemyEntry;
 use super::map::MotionMode;
 use super::parameters::{Attributes, CharacterRow, Frame, KeyFrames, add, keyframes, write};
 use super::talent::Talents;
-use super::{GameData, GridPosition, PrefabData, SkillType, Stage};
+use super::{GameData, GridPosition, PrefabData, Stage};
+use crate::engine::PlayerSide;
 use crate::engine::{Attribute, Blackboard, Fp, Panel, RangeOptions, RangeTable, UnitClass};
+use crate::entity::card::{Deployment, TokenData};
 use crate::entity::{
     ATTRIBUTES, AttributeRow, BuffData, BuffTemplate, Combat, ComponentKey, Masks, ProjectileData,
     Recovery, Skill, TalentSpec,
@@ -14,7 +16,7 @@ use crate::parts::NODES;
 use crate::parts::node::Templates;
 use crate::parts::target::options::PROFESSIONS;
 use crate::parts::target::ranges;
-use crate::read::Rule::{self, Abilities, Cards, Data, Levels};
+use crate::read::Rule::{self, Abilities, Data};
 use crate::read::{Field, LoadError, Log, Reported, Result, every};
 use crate::sort::legacy_sort;
 use serde_json::Value;
@@ -81,13 +83,23 @@ pub struct Operation {
 }
 
 #[derive(Clone)]
-pub(crate) struct Operator {
+pub(crate) struct CharacterData {
     pub class: Arc<dyn UnitClass>,
     pub member: Member,
     pub panel: Panel,
     /// What it is immune to by its data.
     pub immunities: Masks,
-    pub born: Fp,
+    pub side: PlayerSide,
+    pub preset: bool,
+    pub placed: Option<Placed>,
+    pub token: Option<TokenData>,
+    pub linked: u32,
+    pub assignment: Option<Arc<crate::entity::card::CardAssignment>>,
+    pub sub_profession: String,
+    pub replacements: BTreeMap<String, crate::entity::card::ShotPair>,
+    pub deployment: Deployment,
+    pub overlap_buffs: crate::engine::ability::BuffList,
+    pub overlap_board: Blackboard,
     pub combat: Combat,
     /// As each deployment starts with it. An attack that it casts is among the abilities of `combat`.
     pub skill: Option<Skill>,
@@ -102,29 +114,29 @@ pub(crate) struct Operator {
     pub profession: i32,
     /// `_blockMode` and `_ignoreBlockMode`.
     pub block: (MotionMode, bool),
-    /// Whether it takes one of the `characterLimit` places and needs a free one.
-    pub occupies: bool,
-    /// The mask of tiles it can be deployed on.
-    buildable: i32,
+}
+impl CharacterData {
+    pub fn is_token(&self) -> bool {
+        self.token.is_some()
+    }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Command {
-    Spawn {
-        tile: GridPosition,
-        direction: u8,
-        /// Whether the tile is ground, the only height where an operator blocks.
-        ground: bool,
-    },
+    Spawn,
     Withdraw,
     Skill,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Request {
+#[derive(Clone, Debug)]
+pub(crate) struct OpLog {
     pub stamp: f32,
-    pub index: usize,
+    pub uid: u32,
+    pub character: Arc<str>,
+    pub tile: GridPosition,
+    pub direction: u8,
     pub command: Command,
+    pub extra: Option<Blackboard>,
 }
 
 #[derive(Clone)]
@@ -133,10 +145,15 @@ pub struct Run {
     pub(crate) highland: f32,
     pub(crate) initial: i32,
     pub(crate) cap: i32,
+    pub(crate) cost_ceil: i32,
+    pub(crate) deploy_delta: i32,
+    pub(crate) deploy_min: i32,
+    pub(crate) current: PlayerSide,
+    pub(crate) disable_auto_replay_cleanup: bool,
     pub(crate) period: Fp,
     pub(crate) limit: usize,
     pub(crate) enemies: Vec<EnemySpec>,
-    pub(crate) squad: Vec<Operator>,
+    pub(crate) squad: Vec<CharacterData>,
     /// The nodes of every buff template that a buff of the battle can name, by `templateKey`.
     pub(crate) templates: BTreeMap<String, BuffTemplate>,
     /// The entries of buff_table.json that the breaks of the elements bring, by key: those of every element that
@@ -146,7 +163,7 @@ pub struct Run {
     pub(crate) shots: BTreeMap<String, Arc<ProjectileData>>,
     /// Empty without anybody who fights.
     pub(crate) ranges: RangeTable,
-    pub(crate) operations: Vec<Request>,
+    pub(crate) operations: Vec<OpLog>,
 }
 
 /// Attributes.Reset 26FC2E8.
@@ -254,7 +271,7 @@ pub(super) struct Loader<'a> {
 
 impl Loader<'_> {
     /// `m` in a battle, with every buff that it can give there.
-    fn operator(&mut self, m: &Member, row: CharacterRow<'_>) -> Result<Operator> {
+    fn character(&mut self, m: &Member, row: CharacterRow<'_>) -> Result<CharacterData> {
         let Self {
             log,
             file,
@@ -323,14 +340,67 @@ impl Loader<'_> {
             executes(log, &combat, mode, &place, file)?;
         }
         resolved?;
-        let (buildable, occupies) = p.deployment(&m.character);
-        Ok(Operator {
+        let deployment = p.deployment(&m.character);
+        let token = p.token(&m.character);
+        if let Some(t) = &token {
+            if t.resource {
+                return Err(fail(
+                    "resource_stock",
+                    Rule::Cards("require mode stock and drop data (T14)"),
+                ));
+            }
+            if t.sync_sp {
+                return Err(fail(
+                    "_syncSpViaTiles",
+                    Rule::Cards("require tile_bind groups (T14)"),
+                ));
+            }
+        }
+        if deployment
+            .extra_range
+            .as_ref()
+            .is_some_and(|key| !ranges.contains_key(key.as_str()))
+        {
+            return Err(fail(
+                "extraLocateRange",
+                Data("require an existing range key"),
+            ));
+        }
+        let replacements = p.replacements(&m.character);
+        let user = crate::parts::node::User {
+            log,
+            file,
+            path: &m.character,
+        };
+        let overlap_board = parameters
+            .trait_candidate
+            .as_ref()
+            .map(|t| t.board.blackboard.clone())
+            .unwrap_or_default();
+        let overlap_buffs =
+            p.overlap_buffs(&m.character, &overlap_board, user, &mut self.templates)?;
+        for pair in replacements.values() {
+            for key in [&pair.logic, &pair.graphic] {
+                self.templates
+                    .projectile(key, &Blackboard::default(), user)?;
+            }
+        }
+        Ok(CharacterData {
+            overlap_buffs,
+            overlap_board,
+            replacements,
             member: m.clone(),
             panel,
             immunities: *immunities,
             combat,
-            // BornState normalizes clip length by its own speed.
-            born: Fp::from(1),
+            side: PlayerSide::Default,
+            linked: 0,
+            assignment: None,
+            sub_profession: row.sub_profession.into(),
+            preset: false,
+            placed: None,
+            token,
+            deployment,
             skill,
             talents: talents.active,
             own_trait: talents.own_trait,
@@ -338,18 +408,16 @@ impl Loader<'_> {
             refund: p.refund(&m.character),
             tags: row.tags,
             profession: profession?,
-            occupies,
             block: p.block(&m.character),
-            buildable,
         })
     }
 }
 
-/// Who fights: one operator for each member of a squad and one enemy for each that the level has, the templates
-/// of every buff that they can give, the buffs of the breaks that they can bring about, and the ranges.
+/// Who fights: what each slot of a deck and its token become and one enemy for each that the level has, the
+/// templates of every buff that they can give, the buffs of the breaks that they can bring about, and the ranges.
 #[derive(Default)]
 pub(super) struct Fighters {
-    operators: Vec<Result<Operator>>,
+    pub squad: Vec<Result<CharacterData>>,
     pub enemies: Vec<Result<EnemySpec>>,
     templates: BTreeMap<String, BuffTemplate>,
     breaks: BTreeMap<String, Arc<BuffData>>,
@@ -357,30 +425,182 @@ pub(super) struct Fighters {
     ranges: RangeTable,
 }
 
-/// Reads the rows of the `members`, collects what they and the `enemies` name, and makes each of them.
+#[derive(Clone, Debug)]
+pub(crate) struct Placed {
+    pub alias: String,
+    pub tile: GridPosition,
+    pub direction: u8,
+    pub hidden: bool,
+}
+/// Full battle slot, before an optional host and its token are split. Member.card is already final on replay input.
+#[derive(Clone)]
+pub(super) struct Slot<'a> {
+    pub member: &'a Member,
+    pub player_inst: Option<i32>,
+    pub assist: bool,
+    pub side: PlayerSide,
+    pub conversion: super::parameters::Conversion<'a>,
+    pub assignment: Option<Arc<crate::entity::card::CardAssignment>>,
+    pub placed: Option<Placed>,
+    pub initial: Option<i32>,
+}
+/// T14 selects the difficulty's table and training flag. An instance slot is never itself a card.
+#[derive(Default)]
+pub(super) struct DeckInput<'a> {
+    pub members: Vec<Slot<'a>>,
+    pub character_cards: Vec<Slot<'a>>,
+    pub token_cards: Vec<Slot<'a>>,
+    pub instances: Vec<Slot<'a>>,
+    pub training: bool,
+    pub memory: bool,
+    pub selectable_skills: bool,
+    pub selectable_cards: bool,
+}
+impl<'a> DeckInput<'a> {
+    /// GenPredefinedCardsToInject 47339B8, 2BDB214/594/630. Preserve the original index across gaps.
+    fn slots(mut self) -> Vec<(Slot<'a>, bool)> {
+        let recorded = self.memory || self.selectable_skills;
+        let mut slots = Vec::new();
+        if self.training && !recorded {
+            self.members.retain(|s| s.assist);
+        }
+        if !self.selectable_cards {
+            for (i, mut card) in self.character_cards.into_iter().enumerate() {
+                if recorded
+                    && self
+                        .members
+                        .iter()
+                        .any(|s| !s.assist && s.member.character == card.member.character)
+                {
+                    continue;
+                }
+                card.player_inst = Some(0x820000 + i as i32);
+                slots.push((card, true));
+            }
+        }
+        let mut out: Vec<_> = self.members.into_iter().map(|s| (s, false)).collect();
+        out.append(&mut slots);
+        out.extend(
+            self.token_cards
+                .into_iter()
+                .chain(self.instances)
+                .map(|s| (s, true)),
+        );
+        out
+    }
+}
+/// BattleDataConverter._GetUniqueIdByPlayerId 2BDC26C. Only generated ids advance the conversion counter.
+fn unique_id(counter: &mut u32, inst: i32, side: PlayerSide, token: bool, assist: bool) -> u32 {
+    let shift = (side as u32) << 20;
+    if inst <= 0 {
+        *counter = counter.wrapping_add(1);
+        return counter.wrapping_add(shift);
+    }
+    (inst as u32).wrapping_add(shift)
+        | if token {
+            0x4000_0000
+        } else if assist {
+            0x2000_0000
+        } else {
+            0x8000_0000
+        }
+}
+/// Reads the slots, collects the closure of all halves and of the `enemies`, and only then links their combat graphs.
 pub(super) fn fighters(
     log: &Log,
     data: &GameData,
     prefabs: &PrefabData,
-    members: &[Member],
+    input: DeckInput<'_>,
     enemies: &[EnemyEntry],
     file: &Path,
 ) -> Result<Fighters> {
-    if members.is_empty() && enemies.is_empty() {
+    let slots = input.slots();
+    if slots.is_empty() && enemies.is_empty() {
         return Ok(Default::default());
     }
-    let rows = members.iter().enumerate().map(|(i, m)| {
-        let same = |other: &Member| other.card == m.card || other.character == m.character;
-        if m.card == 0 || i >= 12 || members[..i].iter().any(same) {
-            let rule = "require at most 12 distinct operators with unique nonzero cards";
-            return (m, Err(log.refuse(file, "squad", Data(rule))));
+    let mut counter = 0;
+    let mut rows = Vec::new();
+    let mut ids = std::collections::BTreeSet::new();
+    for (i, (slot, preset)) in slots.iter().enumerate() {
+        let mut m = slot.member.clone();
+        let side = slot.side;
+        let mut row = data.members.convert(log, &m, file, slot.conversion);
+        if let Some(inst) = slot.player_inst {
+            let token = row
+                .as_ref()
+                .is_ok_and(|r| matches!(r.profession, "TRAP" | "TOKEN"));
+            m.card = unique_id(&mut counter, inst, side, token, slot.assist);
         }
-        (m, data.members.convert(log, m, file, Default::default()))
-    });
-    let rows: Vec<_> = rows.collect();
+        if slot.placed.is_none()
+            && (m.card == 0
+                || !ids.insert((side, m.card))
+                || slot.player_inst.is_none()
+                    && (i >= 12
+                        || slots[..i]
+                            .iter()
+                            .any(|(s, _)| s.member.character == m.character)))
+        {
+            row = Err(log.refuse(
+                file,
+                "squad",
+                Data("require at most 12 distinct operators with unique nonzero cards"),
+            ));
+        }
+        let key = row.as_ref().ok().and_then(|r| r.token_key.clone());
+        let paired = if let Some(key) = key {
+            let mut token = m.clone();
+            token.character = key;
+            if let Some(inst) = slot.player_inst {
+                token.card = unique_id(&mut counter, inst, side, true, false);
+                if !ids.insert((side, token.card)) {
+                    m.reject(
+                        log,
+                        file,
+                        "playerInstId",
+                        Data("require a unique paired token card"),
+                    );
+                }
+            } else {
+                m.reject(
+                    log,
+                    file,
+                    "playerInstId",
+                    Data("require the original player slot for a linked token uid"),
+                );
+                token.card = 0;
+            }
+            let row = data.members.convert(
+                log,
+                &token,
+                file,
+                super::parameters::Conversion {
+                    token: true,
+                    ..slot.conversion
+                },
+            );
+            Some((token, row))
+        } else {
+            None
+        };
+        let uid = m.card;
+        let linked = paired.as_ref().map_or(0, |(m, _)| m.card);
+        rows.push((
+            m,
+            row,
+            side,
+            linked,
+            slot.placed.clone(),
+            slot.initial,
+            *preset,
+            slot.assignment.clone(),
+        ));
+        if let Some((token, row)) = paired {
+            rows.push((token, row, side, uid, None, None, *preset, None));
+        }
+    }
     let known = rows
         .iter()
-        .filter_map(|(m, row)| Some((m, row.as_ref().ok()?)));
+        .filter_map(|(m, row, ..)| Some((m, row.as_ref().ok()?)));
     let requests = known
         .clone()
         .flat_map(|(m, row)| prefabs.requests(&m.character, &row.parameters, &row.prefabs));
@@ -390,8 +610,20 @@ pub(super) fn fighters(
         .iter()
         .filter_map(|own| prefabs.enemy_record(&own.prefab_key));
     let launchers = launchers.chain(foes);
-    let own = rows.iter().filter_map(|(_, row)| row.as_ref().ok());
-    let boards = own.flat_map(|row| row.parameters.boards());
+    let own = rows.iter().filter_map(|(_, row, ..)| row.as_ref().ok());
+    let assigned = rows
+        .iter()
+        .filter_map(|row| row.7.as_ref())
+        .flat_map(|data| {
+            let talents = data
+                .talents
+                .iter()
+                .flatten()
+                .flatten()
+                .map(|t| t.data.board.as_ref());
+            talents.chain(data.dynamics.iter().map(|a| a.data.board.as_ref()))
+        });
+    let boards = own.flat_map(|row| row.parameters.boards()).chain(assigned);
     let boards = boards.chain(enemies.iter().flat_map(|own| own.data.parameters.boards()));
     let raw = collect::templates(log, data, requests, prefabs, launchers, boards);
     let table = log.json(&data.root.join("excel/range_table.json"));
@@ -416,9 +648,36 @@ pub(super) fn fighters(
         ranges: &ranges,
         battle_phases: battle_phases?,
     };
-    let operators = rows.into_iter();
-    let operators = operators.map(|(m, row)| loader.operator(m, row?));
-    let operators = operators.collect();
+    let squad = rows.into_iter();
+    let squad = squad.map(
+        |(m, row, side, linked, placed, initial, preset, assignment)| {
+            let mut data = loader.character(&m, row?)?;
+            if let Some(rows) = &assignment {
+                if rows
+                    .talents
+                    .as_ref()
+                    .is_some_and(|t| t.len() != data.talents.len())
+                    || rows.dynamics.iter().any(|d| d.root.0 >= d.graph.len())
+                {
+                    return Err(log.refuse(
+                        file,
+                        "assignment",
+                        Data("require one slot per talent and a local dynamic ability root"),
+                    ));
+                }
+            }
+            data.assignment = assignment;
+            data.side = side;
+            data.linked = linked;
+            data.preset = preset;
+            data.placed = placed;
+            if let (Some(n), Some(t)) = (initial, &mut data.token) {
+                t.initial = n;
+            }
+            Ok(data)
+        },
+    );
+    let squad = squad.collect();
     let enemies = enemies.iter().map(|entry| loader.enemy(entry)).collect();
     let Templates {
         read,
@@ -427,7 +686,7 @@ pub(super) fn fighters(
         ..
     } = loader.templates;
     Ok(Fighters {
-        operators,
+        squad,
         enemies,
         templates: read,
         breaks,
@@ -436,56 +695,19 @@ pub(super) fn fighters(
     })
 }
 
-/// The command of `op`. Without its operator or the stage, only what does not need them is judged.
-fn request(
-    log: &Log,
-    op: &Operation,
-    operator: Result<&Operator>,
-    stage: Result<(&Stage, &Value)>,
-    file: &Path,
-) -> Result<Command> {
+/// The replay retains the requested position even for a withdrawal or a skill (26DCE34).
+fn request(log: &Log, op: &Operation, stage: Result<&Stage>, file: &Path) -> Result<Command> {
     let reject = |field: &str, rule| log.refuse(file, format!("operation.{field}"), rule);
-    let tile = op.tile;
-    let inside = |stage: &Stage| stage.map.contains(tile) && op.direction <= 3;
-    let placed = stage.and_then(|(stage, map)| {
-        let rule = Data("require a map tile and direction 0..3");
-        let place = inside(stage).then_some((stage, map));
-        place.ok_or_else(|| reject("tile/direction", rule))
-    });
+    if !stage?.map.contains(op.tile) || op.direction > 3 {
+        return Err(reject(
+            "tile/direction",
+            Data("require a map tile and direction 0..3"),
+        ));
+    }
     match op.op {
-        0 => {
-            let (stage, map) = placed?;
-            let cell = &map["map"][stage.map.height - 1 - tile.row as usize][tile.col as usize];
-            let tiles = &map["tiles"][cell.as_u64().unwrap() as usize];
-            let build = option(log, file, tiles, "buildableType").int();
-            let height = option(log, file, tiles, "heightType");
-            let ground = height.int().and_then(|value| match value {
-                0 => Ok(true),
-                1 => Ok(false),
-                _ => Err(height.reject(Levels("require ground (0) or highland (1)"))),
-            });
-            if build? & operator?.buildable == 0 {
-                let rule = Data("require a tile that the operator's buildableType allows");
-                return Err(reject("tile", rule));
-            }
-            Ok(Command::Spawn {
-                ground: ground?,
-                tile,
-                direction: op.direction,
-            })
-        }
-        1 => placed.map(|_| Command::Withdraw),
-        2 => {
-            let manual = operator?
-                .skill
-                .as_ref()
-                .is_some_and(|s| s.kind == SkillType::Manual);
-            if !manual {
-                let rule = Data("require a member with a manual skill for SKILL (2)");
-                return Err(reject("op", rule));
-            }
-            placed.map(|_| Command::Skill)
-        }
+        0 => Ok(Command::Spawn),
+        1 => Ok(Command::Withdraw),
+        2 => Ok(Command::Skill),
         _ => Err(reject(
             "op",
             Data("require SPAWN (0), WITHDRAW (1) or SKILL (2)"),
@@ -534,11 +756,31 @@ impl Run {
                 log.refuse(&file, "options.maxCost", rule);
             }
         });
+        let deploy_delta = options("deployCostPostDelta").int();
+        let deploy_min = options("deployCostPostDeltaMinCost").int();
         let limit = options("characterLimit").int();
         let period = options("costIncreaseTime").float();
+        let slots: Vec<_> = input
+            .squad
+            .iter()
+            .map(|member| Slot {
+                member,
+                player_inst: None,
+                assist: false,
+                side: PlayerSide::Default,
+                conversion: Default::default(),
+                assignment: None,
+                placed: None,
+                initial: None,
+            })
+            .collect();
+        let deck = DeckInput {
+            members: slots,
+            ..Default::default()
+        };
         let level = stage.as_ref().map_err(|&e| e);
         let foes = level.map_or(&[][..], |stage| &stage.enemies.0);
-        let fighters = fighters(log, data, prefabs, &input.squad, foes, &file);
+        let fighters = fighters(log, data, prefabs, deck, foes, &file);
         let mut timed = Ok(());
         let operations = input.operations.iter().map(|op| {
             let refuse = |field, rule| log.refuse(&file, field, Data(rule));
@@ -549,29 +791,25 @@ impl Run {
                 let rule = "require nonnegative FP-representable f32 times";
                 timed = Err(refuse("operation.stamp", rule));
             }
-            let operator = index.and_then(|index| {
-                let fighters = fighters.as_ref().map_err(|&e| e)?;
-                fighters.operators[index].as_ref().map_err(|&e| e)
-            });
-            let level = level.map(|stage| (stage, &value["mapData"]));
-            Ok(Request {
+            Ok(OpLog {
                 stamp,
-                command: request(log, op, operator, level, &file)?,
-                index: index?,
+                uid: op.card,
+                character: input.squad[index?].character.as_str().into(),
+                tile: op.tile,
+                direction: op.direction,
+                command: request(log, op, level, &file)?,
+                extra: None,
             })
         });
-        let operations: Vec<Result<Request>> = operations.collect();
-        let used = |m: &Member| input.operations.iter().any(|op| op.card == m.card);
-        if !input.squad.iter().all(used) {
-            let rule = "unreferenced member: require at least one operation per supplied card";
-            log.refuse(&file, "squad", Cards(rule));
-        }
-        let high = |r: &Request| matches!(r.command, Command::Spawn { ground: false, .. });
-        let highland = match operations.iter().flatten().any(high) {
-            true => highland(log, data, &level_id)?,
-            false => 0.,
-        };
+        let operations: Vec<Result<OpLog>> = operations.collect();
         let fighters = fighters?;
+        let highland = if fighters.squad.iter().flatten().any(|d| {
+            d.deployment.buildable & 2 != 0 || d.deployment.manual_type.is_some_and(|t| t & 2 != 0)
+        }) {
+            highland(log, data, &level_id)?
+        } else {
+            0.
+        };
         let enemies: Result<_> = fighters.enemies.into_iter().collect();
         let mut operations = operations.into_iter().collect::<Result<Vec<_>>>()?;
         timed?;
@@ -585,10 +823,15 @@ impl Run {
             stage: stage?,
             initial: initial?,
             cap: cap?,
+            cost_ceil: cap?,
+            deploy_delta: deploy_delta?,
+            deploy_min: deploy_min?,
+            current: PlayerSide::Default,
+            disable_auto_replay_cleanup: false,
             limit: limit?.clamp(0, 99) as usize,
             period: Fp::from_float(period?),
             enemies: enemies?,
-            squad: fighters.operators.into_iter().collect::<Result<_>>()?,
+            squad: fighters.squad.into_iter().collect::<Result<_>>()?,
             templates: fighters.templates,
             breaks: fighters.breaks,
             shots: fighters.shots,
@@ -602,6 +845,56 @@ impl Run {
 mod tests {
     use super::*;
 
+    #[test]
+    fn player_uid_flags_and_preset_indices() {
+        use PlayerSide::{Default as D, SideA as A};
+        let mut counter = 0;
+        assert_eq!(unique_id(&mut counter, 3, A, false, false), 0x8010_0003);
+        assert_eq!(unique_id(&mut counter, 3, D, true, true), 0x4000_0003);
+        assert_eq!(unique_id(&mut counter, 3, D, false, true), 0x2000_0003);
+        assert_eq!(unique_id(&mut counter, 0, A, false, false), 0x0010_0001);
+        assert_eq!(unique_id(&mut counter, -1, D, true, true), 2);
+        let member = |key: &str| Member {
+            character: key.into(),
+            card: 1,
+            phase: 0,
+            level: 1,
+            favor: 0,
+            potential: 0,
+            skill: -1,
+            skill_level: 0,
+            module: None,
+        };
+        let own = member("char_500_noirc");
+        let preset = member("char_284_spot");
+        let slot = |member| Slot {
+            member,
+            player_inst: Some(3),
+            side: D,
+            assignment: None,
+            conversion: Default::default(),
+            assist: false,
+            placed: None,
+            initial: None,
+        };
+        let picked = |memory, selectable_cards| {
+            DeckInput {
+                training: true,
+                memory,
+                selectable_cards,
+                members: vec![slot(&own)],
+                character_cards: vec![slot(&own), slot(&preset)],
+                ..Default::default()
+            }
+            .slots()
+            .into_iter()
+            .map(|(s, _)| s.player_inst.unwrap())
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(picked(false, false), [0x820000, 0x820001]);
+        assert_eq!(picked(true, false), [3, 0x820001]);
+        assert_eq!(picked(true, true), [3]);
+    }
     /// 2BCA688-748, for the radius 1.8 of enemy_1011_wizard and for a unit without one.
     #[test]
     fn the_board_of_an_attack_changes_the_radius_of_its_mode() {

@@ -401,10 +401,10 @@ impl BattleController {
         if !initial && restart && self.unit(id).machine.current() != StateMachine::STOPPED {
             self.restart_state(id);
         }
-        self.mode_changed(id, (!initial).then_some(last));
         self.mark_range_dirty(id);
         self.emit(BattleEvent::RangeChanged, id, Arg::Nothing);
         self.raise(BuffEvent::UnitSwitchMode, id, Layer::default());
+        self.mode_changed(id, (!initial).then_some(last));
         if !initial {
             self.face_to(id, to, true, false);
             self.set_direction(id, direction);
@@ -464,10 +464,6 @@ impl BattleController {
         }
     }
     /// 2BCC71C, 2BCD2C0. `create` constructs an independent component for each registration.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "T11 AssignDynamicAbility on card assignment")
-    )]
     pub(crate) fn register_dynamic(
         &mut self,
         id: InstanceId,
@@ -530,10 +526,6 @@ impl BattleController {
         }
     }
     /// 2BCE064: first remove all matches, then allow detach callbacks to change the registrations.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "T11 removal on card data reassignment")
-    )]
     pub(crate) fn remove_dynamic(
         &mut self,
         id: InstanceId,

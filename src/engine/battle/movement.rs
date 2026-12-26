@@ -361,7 +361,10 @@ impl BattleController {
         };
         let tile = enemy.registered.filter(|&tile| self.on_map(tile));
         // Tile.height 2993734.
-        let height = |tile| self.map().tile(tile).rise + self.map().tile(tile).height;
+        let height = |tile| {
+            let tile = self.map().tile(tile);
+            tile.rise + tile.height + tile.overlap_height.unwrap_or(0.)
+        };
         -(tile.map_or(0., height) + offset)
     }
 
@@ -429,6 +432,12 @@ impl BattleController {
     pub(crate) fn set_motion(&mut self, id: InstanceId, mode: MotionMode) {
         if std::mem::replace(&mut self.enemy_mut(id).motion, mode) != mode {
             self.raise(BuffEvent::MotionModeChanged, id, Layer::default());
+            // 2B820E4.
+            let at = self.root_tile(id);
+            if self.on_map(at) {
+                let class = Arc::clone(&self.tile(at).class);
+                class.motion_changed(self, at, id);
+            }
         }
     }
 
@@ -441,12 +450,11 @@ impl BattleController {
             return;
         }
         let old = std::mem::replace(&mut self.enemy_mut(id).registered, tile);
-        let tiles = &mut self.running_game().on_tiles;
         if let Some(old) = old {
-            tiles.remove(old, id);
+            self.running_game().on_tiles.remove(old, id);
         }
         if let Some(tile) = tile {
-            tiles.add(tile, id);
+            self.enter_tile(tile, id);
             self.root_tile_changed(id, tile);
         }
         let Some(range) = self.enemy(id).locate.clone() else {
@@ -456,9 +464,15 @@ impl BattleController {
         let mut around = self.find_tiles_in_range(&range, self.enemy(id).map_position());
         around.retain(|&other| Some(other) != tile);
         for &tile in &around {
-            self.running_game().on_tiles.add(tile, id);
+            self.enter_tile(tile, id);
         }
         self.enemy_mut(id).sub_tiles = around;
+    }
+    /// Tile.AddEnemy 2998D5C.
+    fn enter_tile(&mut self, at: GridPosition, id: InstanceId) {
+        self.running_game().on_tiles.add(at, id);
+        let class = Arc::clone(&self.tile(at).class);
+        class.entered(self, at, id);
     }
     /// The part of Enemy.Init for its tile. With the switch it only knows it (_InitCurrentTile 2B86C68), and is
     /// one of its enemies once it leaves BORN.

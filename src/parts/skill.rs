@@ -37,6 +37,28 @@ struct Cast;
 pub(super) fn cast(_: &mut dyn Fields) -> Result<Class> {
     Ok(Arc::new(Cast))
 }
+/// CastTokenSkill.UpdateSpRecovery 2A694C0 queries the card, not the deployed units.
+#[derive(Debug)]
+struct CastToken(bool);
+pub(super) fn token(d: &mut dyn Fields) -> Result<Class> {
+    Ok(Arc::new(CastToken(d.truth("_stopSpWhenTokenIsFull")?)))
+}
+impl SkillClass for CastToken {
+    fn stop_for_stock(&self, b: &Battle, id: Id) -> bool {
+        self.0
+            && b.related_card(id, true)
+                .is_some_and(|c| b.card(c).stock == b.card(c).max_stack)
+    }
+    fn available(&self, b: &mut Battle, id: Id) -> bool {
+        Cast.available(b, id)
+    }
+    fn tick(&self, b: &mut Battle, id: Id, dt: Fp) {
+        Cast.tick(b, id, dt);
+    }
+    fn do_cast(&self, b: &mut Battle, id: Id, state: bool) -> bool {
+        Cast.do_cast(b, id, state)
+    }
+}
 impl SkillClass for Cast {
     fn available(&self, b: &mut Battle, id: Id) -> bool {
         b.cast_available(id)
@@ -843,6 +865,7 @@ impl SkillBehaviour for Progress {
                         let board = b.shared_data(id);
                         let in_place = board.truth(&self.in_place).unwrap_or(false);
                         board.assign(if in_place { &self.add } else { &self.remove });
+                        b.exclude_from_tile_reset(id, in_place);
                     } else {
                         self.reset(b.shared_data(id));
                     }

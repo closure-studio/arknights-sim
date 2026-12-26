@@ -169,6 +169,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         Vec::new()
     };
     let fields = SkillFields {
+        requires_token: flag("_onlyAvailableWhenTokenValid")?,
         counter: counter.is_some(),
         counter_modes,
         recover: raw.truth("_allowSpRecoveryWhenAffecting")?,
@@ -211,12 +212,6 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         begin_validator: validator("_beginAnimValidator")?,
         validator: validator("_availableValidator")?,
     };
-    if flag("_onlyAvailableWhenTokenValid")? || flag("_stopSpWhenTokenIsFull")? {
-        own.reject(
-            "_onlyAvailableWhenTokenValid",
-            Cards("require token linkage (T11)"),
-        );
-    }
     let invalid = || own.reject("_extraAbilities", Data("require local abilities"));
     let mut extra = Vec::new();
     let links = d.get("_extraAbilities").map_err(|_| invalid())?;

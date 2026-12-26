@@ -43,6 +43,8 @@ macro_rules! steps {
             fn is_football(&self) -> bool {
                 false
             }
+            /// Token card data belong to the concrete class, not its profession mask.
+            fn token_data(&self)->Option<&crate::entity::card::TokenData>{self.base().and_then(|b|b.token_data())}
             /// Entity.alive 27AEE6C.
             fn alive(&self, battle: &BattleController, id: InstanceId) -> bool {
                 match self.base() {
@@ -90,6 +92,12 @@ steps! {
         max_es() -> Fp = |_: &BattleController, _| Fp::from(0);
         /// maxEp 27B39F4: the most that there can be of each element.
         max_ep() -> Fp = |battle: &BattleController, id| battle.unit(id).get(Attribute::MaxEp);
+        /// blockRadiusSquare (2B5CAD8, 2B8E9EC).
+        block_radius_square() -> f32 = BattleController::common_block_radius_square;
+        /// minBlockDistToTarget 2B5CD88: how near to it an enemy stands that it blocks.
+        block_least() -> f32 = |_: &BattleController, _| 0.5;
+        /// CheckInBlockRange (2B67D6C, 2B8EBD0), with a radius square that is `shrink` less.
+        within_block_range(target: InstanceId, shrink: f32) -> bool = BattleController::common_within_block_range;
         /// blockCnt 27B43A4.
         block_cnt() -> i32 = |battle: &BattleController, id| battle.unit(id).int(Attribute::BlockCnt);
         /// initHp 27B54B8.
@@ -111,12 +119,18 @@ steps! {
         move_cursor() -> At = BattleController::common_move_cursor;
         /// usingTraceCursor of an enemy (slot 227).
         uses_trace_cursor() -> bool = BattleController::common_uses_trace_cursor;
+        /// Character.withdrawable (2B5C2A8) is independent of the menu-only flag 27.
+        withdrawable() -> bool = |b:&BattleController,id|!b.is_enemy(id) && !b.character(id).predefined;
         /// initState 27B1A4C.
         first_state() -> i32 = |_: &BattleController, _| 0;
         /// CheckSwitchOut of the state `last`, for a request that is not forced.
         lets_out(last: i32, next: i32) -> bool = |_: &BattleController, _, _, _| true;
     }
     does {
+        /// _SearchBlockee 2B67E88, in each tick, or at once with `force`.
+        search_blockee(force: bool) = BattleController::common_search_blockee;
+        /// BlockeeOffsetPosSet 2B6BA30: what it makes of the place beside it where an enemy is to stand.
+        block_offset(offset: Vec2, enemy: InstanceId) -> Vec2 = |_: &mut BattleController, _, offset, _| offset;
         /// DoApplyModifier 27C2260. Returns whether it is one for a unit that takes it.
         write_modifier(modifier: &mut Modifier, force: bool) -> bool = BattleController::common_write_modifier;
         /// OnTakeDamage 27C4568.
@@ -133,6 +147,11 @@ steps! {
         init_unit(dummy: bool) = |_: &mut BattleController, _, _| ();
         /// OnBorn 2BCF9F0.
         bear_unit() = BattleController::common_born;
+        switch_category(category:i32) = BattleController::change_token_category;
+        direction_changed() = |_:&mut BattleController,_|();
+        /// Character.Withdraw and LocateOnTile (slots 233, 234), not OnLocate.
+        withdraw(dead:bool,force:bool,manual:bool) -> bool = BattleController::ordinary_withdraw;
+        locate_on_tile(manual:bool,free:bool) -> bool = BattleController::common_locate_on_tile;
         /// OnLocate 27BFF04: from now on others find it.
         locate_unit() = BattleController::common_locate;
         /// OnTick 27C3530.

@@ -77,6 +77,7 @@ struct Emit {
     to_projectile: bool,
     /// `_useTileAsTarget`, and whether that of the target comes first.
     to_tile: Option<bool>,
+    tile_selector: Option<(String, Option<ActionTargetType>)>,
     /// `_useSourceAsProjectileSource`.
     by_source: bool,
     snapshot_ability: bool,
@@ -95,21 +96,27 @@ pub(in crate::parts) fn emit(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    let wants = wants! {
-        "_startPosFromBB": "false",
-        "_useAbilityTileSelector": "false",
+    require(node, Projectiles, wants! { "_startPosFromBB": "false", });
+    use crate::read::Unused::Native;
+    node.ignore(Native, &["_startPosRowKey", "_startPosColKey"]);
+    let tile_selector = if node.bool("_useAbilityTileSelector")? {
+        let owner = if node.bool("_useAbilityFromOther")? {
+            Some(target(node, "_abilityOwner")?)
+        } else {
+            node.ignore(Native, &["_abilityOwner"]);
+            None
+        };
+        Some((
+            optional_key(node, "_abilityName")?.unwrap_or_default(),
+            owner,
+        ))
+    } else {
+        node.ignore(
+            Native,
+            &["_abilityName", "_useAbilityFromOther", "_abilityOwner"],
+        );
+        None
     };
-    require(node, Projectiles, wants);
-    node.ignore(
-        crate::read::Unused::Native,
-        &[
-            "_startPosRowKey",
-            "_startPosColKey",
-            "_abilityName",
-            "_useAbilityFromOther",
-            "_abilityOwner",
-        ],
-    );
     let mounts = MOUNTS.map(|name| (name, name));
     let mount = one_of(
         node,
@@ -158,6 +165,7 @@ pub(in crate::parts) fn emit(
         to_place: place.then_some(checked),
         to_projectile: flag("_useProjectileAsTarget")?,
         to_tile: tile.then_some(root),
+        tile_selector,
         by_source: flag("_useSourceAsProjectileSource")?,
         snapshot_ability: flag("_useSnapshotAbilityWhenFromBuff")?,
         event: event?,
@@ -179,8 +187,9 @@ impl Emit {
     /// _TryGetProjectileTarget 327C6BC. None ends the node.
     fn aim(
         &self,
-        b: &BattleController,
+        b: &mut BattleController,
         board: Option<&BoardRef>,
+        source: InstanceId,
         target: Option<InstanceId>,
         snapshot: &Snapshot,
     ) -> Option<Aim> {
@@ -200,8 +209,34 @@ impl Emit {
             aim = shot.map_or(Aim::None, |id| Aim::Shot(ObjectPtr::new(b, id)));
         }
         if let Some(root) = self.to_tile {
-            let own = target.filter(|_| root).map(|id| b.root_tile(id));
-            aim = own.or(snapshot.tile).map_or(Aim::None, Aim::Tile);
+            if let Some(id) = target.filter(|_| root) {
+                return Some(Aim::Tile(b.root_tile(id)));
+            }
+            let Some((name, other)) = &self.tile_selector else {
+                return Some(snapshot.tile.map_or(Aim::None, Aim::Tile));
+            };
+            if name.is_empty() {
+                return None;
+            }
+            let owner = match other {
+                Some(which) => b.action_target(snapshot, *which)?,
+                None => source,
+            };
+            // 327CA78 keeps the previous aim if the ability or selector is absent.
+            let Some(s) = b
+                .named_ability(owner, name)
+                .and_then(|a| b.ability_selector(&a))
+            else {
+                return Some(aim);
+            };
+            if !b.selector(&s).class.finds_tiles() {
+                return None;
+            }
+            let tiles = b.find_tiles(&s);
+            let [tile] = tiles.as_slice() else {
+                return None;
+            };
+            aim = Aim::Tile(*tile);
         }
         Some(aim)
     }
@@ -262,7 +297,7 @@ impl ActionNode for Emit {
             return false;
         };
         let target = b.action_target(snapshot, self.target);
-        let Some(aim) = self.aim(b, board, target, snapshot) else {
+        let Some(aim) = self.aim(b, board, source, target, snapshot) else {
             return false;
         };
         let start = self.start(b, (source, target), snapshot);

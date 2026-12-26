@@ -4,10 +4,12 @@ use super::common::short;
 use super::talent::TraitPrefab;
 use super::*;
 use crate::engine::{Blackboard, Fp, RangeOptions};
+use crate::entity::card::{Deployment, Overlap, TileCondition, TokenData};
 use crate::entity::{
     Assignment, Body, Combat, ComponentKey, Family, Graphic, ModeSpec, MountKind, Refusal, Searches,
 };
 use crate::parts::node::{Templates, User};
+use crate::read::Fields;
 use crate::read::Rule::{Abilities, Projectiles};
 use crate::read::{LoadError, Reported};
 use crate::stage::map::MotionMode;
@@ -21,8 +23,9 @@ pub(super) struct FighterData {
     refund: f32,
     /// `_blockMode` and `_ignoreBlockMode` of an operator.
     block: (MotionMode, bool),
-    /// `buildableType` and `_occupiedRemainingCharacterCnt` of an operator.
-    deployment: (i32, bool),
+    pub(super) overlap_buffs: Vec<crate::parts::buff::Request>,
+    deployment: Deployment,
+    replacements: std::collections::BTreeMap<String, crate::entity::card::ShotPair>,
     /// What no mode of it can do without.
     invalid: Vec<Broken>,
     radius: f32,
@@ -49,8 +52,8 @@ struct Skeleton {
     path: String,
     file: i32,
     asset: i64,
-    /// Whether this face has a valid Start clip; None means the asset is missing.
-    start: Option<bool>,
+    /// Both assets must resolve. The Born animation itself is optional (2B70D78).
+    loaded: bool,
 }
 /// The keys that the `_animatorHooker` of a mode replaces while the mode is current (2BC4B08), each with
 /// what the unit plays in its place, once for each request (26F2320-98). It is empty without one.
@@ -110,10 +113,6 @@ impl Slot<'_, '_> {
         for &name in fields {
             f.check(self.empty(name), name, topic("require none"));
         }
-    }
-    pub(super) fn text(&self, f: &Faults<'_>, name: &'static str, text: &str, rule: Rule) {
-        let same = self.value(name).is_some_and(|v| *v == text);
-        f.check(same, name, rule);
     }
     pub(super) fn flags(&self, f: &Faults<'_>, topic: Topic, fields: &[(&'static str, i32)]) {
         for &(name, v) in fields {
@@ -247,58 +246,101 @@ fn rests([x, y, z, w]: [u32; 4]) -> bool {
     [x, y, w] == [0., 0., 1.] && (z == 0. || z == ROLL)
 }
 
-/// The tiles and the place of an operator (`_buildCondition`, `_occupiedRemainingCharacterCnt`).
-fn deployment(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<(i32, bool)> {
-    let occupies = d.on(f, Cards, "_occupiedRemainingCharacterCnt");
-    let missing = Data("require this record");
-    let own = "_buildCondition";
-    let condition = d.get(own).map_err(|_| f.reject(own, missing))?;
-    let f = &f.below(&format!("{own}."));
-    let flags = &[
-        ("isTryingOverlapCharacater", 0),
-        ("needSpecifyDirection", 1),
-        ("limitByHostAttackRange", 0),
-        ("limitByHostAbilityRange", 0),
-        ("canNotBuildInHostAttackRange", 0),
-        ("ignoreBuildableTypeTileTypes", 0),
-        ("advancedBuildableMask", 1),
-        ("excludeNoTargetTile", 0),
-        ("checkManuallyBuildableType", 0),
-        ("_excludeOccupiedByWalkEnemy", 0),
-        ("_checkUpdateBuildable", 0),
-    ];
-    condition.flags(f, Cards, flags);
-    for name in ["tileKey", "extraLocateRange"] {
-        condition.text(f, name, "", Cards("require an empty string"));
-    }
-    let state = condition.get("extraBuildConditionArray").ok();
-    let state = state.as_ref().and_then(|s| s.value("SerializedState"));
-    // An empty array is skipped like none (2BEFDA8-DD8).
-    let none = state.is_some_and(|s| *s == "null" || *s == "[]");
-    let extra = "extraBuildConditionArray.SerializedState";
-    f.check(none, extra, Cards("require no extra condition"));
-    let options = "overlapOptions";
-    match condition.get(options) {
-        Ok(overlap) => {
-            let flags = &[
-                ("_verifySourceId", 0),
-                ("_verifySourceProfession", 0),
-                ("_overlapPriority", 0),
-                ("_changeTargetGraphicColor", 0),
-                ("_excludeSourceId", 0),
-                ("_verifySourceTargetTokenRelationship", 0),
-            ];
-            overlap.flags(&f.below(&format!("{options}.")), Cards, flags);
+/// BuildCondition is evaluated against the current tile at deployment, not at replay decode.
+fn deployment(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Deployment> {
+    let mut r = Raw(f, d);
+    let mut result = Deployment {
+        occupy: i32::from(d.on(f, Cards, "_occupiedRemainingCharacterCnt")?),
+        fixed: r.truth("_isFixedRotation")?,
+        specific_die: r.truth("_useSpecificDeadAnim")?,
+        real_born: r.truth("_useRealBornTimeFromAnim")?,
+        override_born: Fp::from_float(r.real("m_overrideBornTime")?),
+        refund_cap: r.real("_maxWithdrawCostRatioOfRawCost")?,
+        ..Deployment::default()
+    };
+    r.below("_buildCondition", &mut |q| {
+        result.buildable = q.whole("buildableType")?;
+        if !(0..=3).contains(&result.buildable) {
+            return Err(q.reject(
+                "buildableType",
+                Data("require NONE (0), melee (1), ranged (2) or all (3)"),
+            ));
         }
-        Err(_) => {
-            f.reject(options, missing);
+        result.advanced = q.whole("advancedBuildableMask")?;
+        result.manual_type = q
+            .truth("checkManuallyBuildableType")?
+            .then_some(q.whole("manuallyBuildableType")?);
+        result.ignore_types = q.whole("ignoreBuildableTypeTileTypes")?;
+        result.tile_key = q.word("tileKey")?;
+        result.extra_range = q.word("extraLocateRange")?;
+        result.try_overlap = q.truth("isTryingOverlapCharacater")?;
+        result.needs_target = q.truth("excludeNoTargetTile")?;
+        result.forbid_walk = q.truth("_excludeOccupiedByWalkEnemy")?;
+        result.allow_walk_in_host = q.truth("allowWalkEnemyInHostRange")?;
+        result.in_host = q.truth("limitByHostAttackRange")?;
+        result.outside_host = q.truth("canNotBuildInHostAttackRange")?;
+        let named = q.truth("limitByHostAbilityRange")?;
+        let name = q.word("abilityName")?;
+        if named {
+            result.host_ability = Some(name.unwrap_or_default());
         }
-    }
-    let buildable = condition.value("buildableType").and_then(Value::as_i64);
-    let buildable = buildable.filter(|mask| (1..=3).contains(mask));
-    let rule = Data("require melee (1), ranged (2) or all (3)");
-    let buildable = buildable.ok_or_else(|| f.reject("buildableType", rule))?;
-    Ok((buildable as i32, occupies?))
+        // Both belong to the interactive placement preview, not CheckBuildable (2BEEE90).
+        q.truth("needSpecifyDirection")?;
+        q.truth("_checkUpdateBuildable")?;
+        q.below("overlapOptions", &mut |v| {
+            result.overlap = Overlap {
+                priority: v.whole("_overlapPriority")?,
+                ids: v
+                    .truth("_verifySourceId")?
+                    .then_some(v.words("_verifySourceIds")?),
+                professions: v
+                    .truth("_verifySourceProfession")?
+                    .then_some(v.whole("_verifySourceProfessions")?),
+                linked: v.truth("_verifySourceTargetTokenRelationship")?,
+                any: v.truth("_isAllConditionOR")?,
+                excluded: if v.truth("_excludeSourceId")? {
+                    v.words("_excludeSourceIds")?
+                } else {
+                    v.ignore(Unused::Native, &["_excludeSourceIds"]);
+                    vec![]
+                },
+            };
+            v.ignore(Unused::Battle, &["_changeTargetGraphicColor"]);
+            Ok(())
+        })?;
+        q.below("extraBuildConditionArray", &mut |v| {
+            let key = "SerializedState";
+            let Some(s) = v.word(key)? else {
+                return Ok(());
+            };
+            let invalid = || {
+                v.reject(
+                    key,
+                    Data("require null or a serialized list of build conditions"),
+                )
+            };
+            let entries: Option<Vec<Value>> = serde_json::from_str(&s).map_err(|_| invalid())?;
+            for entry in entries.unwrap_or_default() {
+                let kind = entry["$type"].as_str().ok_or_else(invalid)?;
+                let kind = kind
+                    .split(',')
+                    .next()
+                    .unwrap()
+                    .rsplit(['.', '+'])
+                    .next()
+                    .unwrap();
+                let read = crate::parts::tile::BUILD_CONDITIONS
+                    .iter()
+                    .find(|r| r.0 == kind)
+                    .ok_or_else(|| v.reject(key, Cards("require a registered build condition")))?
+                    .1;
+                let gate: TileCondition = read(&entry).ok_or_else(invalid)?;
+                result.conditions.push(gate);
+            }
+            Ok(())
+        })
+    })?;
+    Ok(result)
 }
 
 impl FighterData {
@@ -393,11 +435,7 @@ impl FighterData {
         let radius = radius.ok_or_else(|| f.reject("m_Radius", rule));
         if let Some((c, class, refund)) = basic {
             (self.class, self.refund) = (Some(Arc::clone(class)), refund);
-            let flags = &[
-                ("_isFixedRotation", 0),
-                ("_motionMode", 0),
-                ("_useSpecificDeadAnim", 0),
-            ];
+            let flags = &[("_motionMode", 0)];
             c.data.flags(f, Cards, flags);
             let mode = Raw(f, &c.data).mask("_blockMode", &[("WALK", 0), ("FLY", 1)])?;
             let mode = if mode == 1 {
@@ -425,6 +463,36 @@ impl FighterData {
             let rule = Abilities("require a character graphic holder");
             f.check(self.holder_tilt.is_some(), "_skinHolder", rule);
             self.deployment = deployment(f, &c.data)?;
+            if c.data.declares("_willBuildOverlapBuffSource") {
+                let mut fields = Raw(f, &c.data);
+                let key = "_willBuildOverlapBuffSource";
+                if let Some(k) = super::ability::reference(f, h, &c.data, key)? {
+                    let source = h
+                        .components
+                        .get(&k)
+                        .ok_or_else(|| f.reject(key, Data("require a local buff ability")))?;
+                    self.overlap_buffs = talent::buffs(f, source, "_buffs", talent::anywhere)?;
+                }
+                self.deployment.overlap_direction =
+                    fields.truth("_assignDirectionToBBWhenTryingOverlap")?;
+                let state = fields.whole("_newCardStateAfterOverlapLikeSpawn")?;
+                if fields.truth("_updateCardStateAfterOverlapLikeSpawn")? {
+                    use crate::entity::card::CardState::*;
+                    self.deployment.overlap_state = Some(match state {
+                        0 => None,
+                        1 => Ready,
+                        2 => Using,
+                        3 => Respawning,
+                        4 => Queuing,
+                        _ => {
+                            return Err(f.reject(
+                                "_newCardStateAfterOverlapLikeSpawn",
+                                Data("require a card state from 0 to 4"),
+                            ));
+                        }
+                    });
+                }
+            }
         }
         self.radius = radius?;
         Ok(())
@@ -432,7 +500,40 @@ impl FighterData {
 
     pub(super) fn graphic(&mut self, h: &Hierarchy<'_>, skin: bool) {
         self.facing = Some(Faults::read(|f| facing(f, h)));
-        self.check(|this, f| this.animators(f, h, skin));
+        self.check(|this, f| {
+            this.animators(f, h, skin);
+            let Some(hook) = h
+                .components
+                .values()
+                .find(|c| c.name == "Torappu.Battle.CharacterSkinHooker")
+            else {
+                return;
+            };
+            let mut raw = Raw(f, &hook.data);
+            if !matches!(raw.truth("_useFakeProjectile"), Ok(true)) {
+                return;
+            }
+            // CharacterSkinHooker.TryHookProjectile 27A01B8 uses the first match, including the spelling of logicProjecitleKey.
+            let _ = raw.each("_fakeProjectileConfigs", &mut |v| {
+                let mut key = |field| {
+                    v.word(field)?
+                        .ok_or_else(|| v.reject(field, Data("require a nonempty projectile key")))
+                };
+                let origin = key("originProjectileKey")?;
+                let logic = key("logicProjecitleKey")?;
+                let graphic = key("graphicProjectileKey")?;
+                let point = v.whole("_fakeMuzzlePoint")?;
+                let muzzle = crate::parts::ability::read::mount(v, "_fakeMuzzlePoint", point)?;
+                this.replacements
+                    .entry(origin)
+                    .or_insert(crate::entity::card::ShotPair {
+                        logic,
+                        graphic,
+                        muzzle,
+                    });
+                Ok(())
+            });
+        });
         let name = if skin { "FaceSwitcher" } else { "Graphic" };
         let node = h.nodes.iter().find(|n| n.name == name);
         self.graphic = node.map(|n| Graphic {
@@ -453,16 +554,16 @@ impl FighterData {
         for (i, face) in self.skeletons.iter_mut().enumerate() {
             if let Some((file, data)) = spines.get(bundle, face.file, face.asset) {
                 self.animations.spine(i, file, data);
-                face.start = Some(animation::valid_start(file, data));
+                face.loaded = true;
             }
         }
     }
 
-    pub(super) fn has_start_faces(&self) -> bool {
+    pub(super) fn has_faces(&self) -> bool {
         let [a, b] = self.skeletons.as_slice() else {
             return false;
         };
-        a.asset != b.asset && [a, b].iter().all(|s| s.file == 0 && s.start == Some(true))
+        a.asset != b.asset && [a, b].iter().all(|s| s.file == 0 && s.loaded)
     }
 
     fn animators(&mut self, f: &Faults<'_>, h: &Hierarchy<'_>, skin: bool) {
@@ -478,7 +579,7 @@ impl FighterData {
                     path,
                     file,
                     asset,
-                    start: None,
+                    loaded: false,
                 });
             }
             if ANIMATORS.contains(&c.name) {
@@ -587,8 +688,40 @@ fn read_mode(
     ] {
         let _ = own.get(key);
     }
+    let tile = if own.declares("_tileOptions") {
+        let mut r = Raw(f, own);
+        let keep_pass = r.truth("_keepCurrentPassableMask")?;
+        let keep_build = r.truth("_keepCurrentBuildableType")?;
+        let advanced = r.truth("_rewriteTileAdvancedBuildMask")?;
+        let height = r.truth("_rewriteTileHeightType")?;
+        let mut tile = crate::entity::card::TileEdit {
+            height: (height && r.truth("_rewriteTileHeight")?).then_some(r.real("_rewriteHeight")?),
+            category_changed: r.truth("_doCategoryChangedOperation")?,
+            ..Default::default()
+        };
+        r.below("_tileOptions", &mut |q| {
+            tile.buildable = (!keep_build).then_some(q.whole("buildableType")?);
+            let bits = q.whole("passableMask")?;
+            if !(0..=3).contains(&bits) {
+                return Err(q.reject(
+                    "passableMask",
+                    Data("require NONE, WALK_ONLY, FLY_ONLY or ALL"),
+                ));
+            }
+            tile.passable = (!keep_pass).then_some(bits as u8);
+            tile.obstacle = q.truth("overrideObstacleLikeMoveCost")?;
+            tile.advanced = advanced.then_some(q.whole("advancedBuildMask")?);
+            tile.highland =
+                (height || q.truth("forceSetHeightType")?).then_some(q.whole("heightType")? == 1);
+            Ok(())
+        })?;
+        Some(tile)
+    } else {
+        None
+    };
     own.close(f);
     Ok(ModeSpec {
+        tile,
         path_id: mode.path_id,
         display: primary,
         extra_display,
@@ -615,10 +748,41 @@ impl PrefabData {
             broken => Err(self.broken(log, key, "", broken)),
         }
     }
-    /// The mask of tiles an operator can be deployed on, and whether it takes a place. Only for one
-    /// that [`Self::combat`] accepts.
-    pub(in crate::stage) fn deployment(&self, key: &str) -> (i32, bool) {
-        self.fighters[key].deployment
+    pub(in crate::stage) fn replacements(
+        &self,
+        key: &str,
+    ) -> std::collections::BTreeMap<String, crate::entity::card::ShotPair> {
+        self.fighters[key].replacements.clone()
+    }
+    pub(in crate::stage) fn overlap_buffs(
+        &self,
+        key: &str,
+        board: &Blackboard,
+        user: User<'_>,
+        templates: &mut Templates<'_>,
+    ) -> Checked<crate::engine::ability::BuffList> {
+        let buffs = &self.fighters[key].overlap_buffs;
+        if buffs.is_empty() {
+            return Ok(Arc::default());
+        }
+        Faults::read(|f| {
+            super::ability::resolved(
+                f,
+                "_willBuildOverlapBuffSource",
+                buffs,
+                board,
+                user,
+                Some(templates),
+                false,
+            )
+        })
+        .map_err(|why| user.log.broken(user.file, user.path, &why))
+    }
+    pub(in crate::stage) fn deployment(&self, key: &str) -> Deployment {
+        self.fighters[key].deployment.clone()
+    }
+    pub(in crate::stage) fn token(&self, key: &str) -> Option<TokenData> {
+        self.class(key).token_data().cloned()
     }
 
     /// `_blockMode` and `_ignoreBlockMode` of an operator.
@@ -906,6 +1070,7 @@ impl PrefabData {
                     read(log)?
                 } else {
                     Log::load(read).unwrap_or_else(|e| ModeSpec {
+                        tile: None,
                         path_id: def.path_id,
                         display: None,
                         extra_display: Vec::new(),
@@ -1091,7 +1256,7 @@ impl PrefabData {
     pub(super) fn missing_skeletons(&self, log: &Log, key: &str) -> Option<Reported> {
         let rule = Data("require this SkeletonDataAsset");
         let skeletons = self.fighters[key].skeletons.iter();
-        let missing = skeletons.filter(|s| s.start.is_none());
+        let missing = skeletons.filter(|s| !s.loaded);
         missing.fold(None, |_, s| Some(self.reject(log, key, &s.path, rule)))
     }
 

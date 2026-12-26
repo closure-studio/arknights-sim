@@ -6,7 +6,7 @@ use super::flag_tests::{gives, masked};
 use super::lifecycle::Reason;
 use super::modifier::HpSwitches;
 use super::modifier_tests::{Log, brought, does, doing};
-use super::node_tests::{Act, act, learn, refused, run, run_as, with};
+use super::node_tests::{Act, act, learn, run, run_as, with};
 use super::push_tests::hound;
 use super::side_tests::{advance_until, start};
 use super::talent_tests::neighbours;
@@ -22,7 +22,7 @@ use crate::entity::Attribute::{MaxHp, RespawnTime};
 use crate::entity::Recovery;
 use crate::entity::{BattleSide, Character, DamageType, Element, Masks, Trigger};
 use crate::parts::unit::enemy::EnemyClass;
-use crate::stage::squad::Request;
+use crate::stage::squad::OpLog;
 use crate::trace::Event;
 use serde_json::json;
 use std::sync::Arc;
@@ -323,9 +323,9 @@ fn the_talents_of_an_operator_find_the_hp_of_its_last_object() {
         talent(false, tells),
     ];
     let max = operator.panel.get(MaxHp).as_int();
-    let again = Request {
+    let again = OpLog {
         stamp: 4.,
-        ..run.operations[0]
+        ..run.operations[0].clone()
     };
     run.operations.push(again);
     let mut b = start(run);
@@ -359,6 +359,7 @@ fn recycled_operator() -> (BattleController, InstanceId) {
 #[test]
 fn recycled_skill_reuses_the_ability_but_not_its_cast_or_working_board() {
     let (mut b, id) = recycled_operator();
+    let allocation = crate::engine::ObjectPtr::new(&b, id);
     let first = b.main_skill(id);
     let board = b.ability(&first).board.clone();
     b.write(
@@ -371,7 +372,10 @@ fn recycled_skill_reuses_the_ability_but_not_its_cast_or_working_board() {
     b.skill_mut(id).state.pending_appear = true;
     super::skill_tests::run_to(&mut b, 150);
     let next = super::skill_tests::only(&b);
-    assert_ne!(id, next);
+    // ObjectPtr.Lock 7F99558: this is the same pool slot but not the old allocation.
+    assert_eq!(id, next);
+    assert_eq!(allocation.lock(&b), None);
+    assert_ne!(allocation, crate::engine::ObjectPtr::new(&b, next));
     assert_eq!(first, b.main_skill(next));
     assert_eq!(b.ability_owner(&first), next);
     assert!(!b.ability(&first).cast.active && !b.skill(next).state.pending_appear);
@@ -383,6 +387,7 @@ fn recycled_skill_reuses_the_ability_but_not_its_cast_or_working_board() {
 #[test]
 fn recycled_talent_rebinds_its_owner_and_grants_a_fresh_buff() {
     let (mut b, id) = recycled_operator();
+    let allocation = crate::engine::ObjectPtr::new(&b, id);
     let first = b.talent_ability(id, 0).unwrap();
     let old = super::talent_tests::keyed(&b, id, "kept-talent");
     assert_eq!(old.len(), 1);
@@ -392,7 +397,9 @@ fn recycled_talent_rebinds_its_owner_and_grants_a_fresh_buff() {
     t.probability = 0.;
     super::skill_tests::run_to(&mut b, 150);
     let next = super::skill_tests::only(&b);
-    assert_ne!(id, next);
+    assert_eq!(id, next);
+    assert_eq!(allocation.lock(&b), None);
+    assert_ne!(allocation, crate::engine::ObjectPtr::new(&b, next));
     assert_eq!(b.talent_ability(next, 0).unwrap(), first);
     assert_eq!(b.ability_owner(&first), next);
     let t = &b.unit(next).talents[0];
@@ -630,14 +637,15 @@ fn each_switch_of_a_kill_has_its_own_end() {
     let goes = target(Reason::ReachExit, "", true);
     assert_eq!(ended(&["_markReachExit", "_switchState"]), goes);
 
-    let waits = |field: &str| refused(instant_kill().but(field, json!(true)));
-    let because = |field: &str, why: &str| (field.to_owned(), why.to_owned());
     assert_eq!(
         ended(&["_skipReborn"]),
         target(Reason::HpZero, "target", false)
     );
-    let rally = because("_withdrawIfRallyPoint", "require false before T11");
-    assert_eq!(waits("_withdrawIfRallyPoint"), rally);
+    // 322B0C8: the switch diverts only a RallyPoint, never this enemy.
+    assert_eq!(
+        ended(&["_withdrawIfRallyPoint"]),
+        target(Reason::HpZero, "target", false)
+    );
 }
 
 /// 27C06F8 and 27C0818: both events of the pool say whether the unit disappears.

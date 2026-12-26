@@ -286,14 +286,181 @@ fn built(part: &dyn std::fmt::Debug) -> String {
         None => word(&text),
     }
 }
+/// Components absent from both exported schemas are exercised in card_tests and deck_tests.
+pub(super) const NO_CARD_RECORD: &[(&str, &str)] = &[
+    ("PropLikeTrap", "not exported: token root"),
+    ("SandboxV3ResTrap", "not exported: token root"),
+    (
+        "DeckTalentToModifyRespawnMaxMultiplier",
+        "not exported: character or module talent",
+    ),
+    (
+        "TokenCardBuffConditionAvailableTalent",
+        "not exported: token talent",
+    ),
+    ("CharacterCard", "not exported: constructed by Deck"),
+    ("TokenCard", "not exported: constructed by Deck"),
+    (
+        "RuntimeCostModifier",
+        "not exported: created from a card buff board",
+    ),
+    (
+        "RuntimeRespawnTimeModifier",
+        "not exported: created from a card buff board",
+    ),
+    (
+        "RemainingRespawnTimeModifier",
+        "not exported: created from a card buff board",
+    ),
+    (
+        "MiscSettingModifier",
+        "not exported: created from a card buff board",
+    ),
+];
+/// These are nested in BuildCondition.SerializedState, not components in the schema.
+pub(super) const BUILD_GATES: &[(&str, &str)] = &[
+    ("FilterByTileOption", "token/trap_494_xbasky"),
+    (
+        "FilterByTileEnemy",
+        "not exported: inline token build condition",
+    ),
+    (
+        "FilterByTileBlackboard",
+        "not exported: inline token build condition",
+    ),
+    (
+        "OverlapCharacterCondition",
+        "not exported: inline token build condition",
+    ),
+    (
+        "CloseToAdvancedMaskTile",
+        "not exported: inline token build condition",
+    ),
+    (
+        "MlyssWtrmanCondition",
+        "not exported: inline token build condition",
+    ),
+    (
+        "Kalts2TokenBuildCondition",
+        "not exported: inline token build condition",
+    ),
+];
+pub(super) const CARD_TALENTS: &[(&str, &str, &str)] = &[
+    (
+        "DeckTalentToAddMaxCost",
+        "character/char_102_texas",
+        "kind: Initial",
+    ),
+    (
+        "DeckTalentToAddCardCost",
+        "module/headbr_equip_1_2_p2",
+        "kind: Cost",
+    ),
+    (
+        "DeckTalentToAddMinCostWithBuff",
+        "character/char_4228_closur",
+        "kind: Minimum",
+    ),
+    (
+        "DeckTalentToModifyHealScaleByCost",
+        "character/char_298_susuro",
+        "kind: Heal",
+    ),
+    (
+        "DeckBuffTalent",
+        "module/amgoat_equip_1_2_p2",
+        "kind: Buffs",
+    ),
+    (
+        "DecklikeRuntimeCostTalent",
+        "module/chiave_equip_1_1_p1",
+        "kind: Runtime",
+    ),
+    ("DeckMiscTalent", "module/doberm_equip_1_1_p1", "kind: Misc"),
+    (
+        "PeriodModifySharedDataBbTalent",
+        "character/char_4141_marcil",
+        "Period {",
+    ),
+];
+pub(super) const CARD_QUERIES: &[(&str, &str, &str)] = &[
+    (
+        "TokenOrAdvancedSelector",
+        "character/char_003_kalts",
+        "Merge {",
+    ),
+    ("TokenOrHostSelector", "skill/skchr_ling_2", "Related {"),
+    (
+        "AdvancedSelectorTokenOrHost",
+        "skill/skchr_morphs_1",
+        "Related {",
+    ),
+    (
+        "AllyBlockedAdvancedSelector",
+        "skill/skchr_morphs_1",
+        "Allies {",
+    ),
+    (
+        "BlockedTargetAdvancedSelector",
+        "character/char_297_hamoni",
+        "Blocked {",
+    ),
+    (
+        "AdvancedSelectorWithHostOrTokenRange",
+        "skill/skchr_ray_1",
+        "Borrowed {",
+    ),
+    (
+        "Kalts2S3TransportCharacterSelector",
+        "character/char_1052_kalts2",
+        "Transport {",
+    ),
+    (
+        "OriginCostTargetValidator",
+        "character/char_237_gravel",
+        "Cost(",
+    ),
+    (
+        "InTokenAttackRangeValidator",
+        "skill/skchr_closur_2",
+        "InToken",
+    ),
+    (
+        "DemetrGridPositionRange",
+        "skill/skchr_demetr_3",
+        "Demetr {",
+    ),
+    (
+        "SingleIdTargetValidator",
+        "skill/skchr_aphris_2",
+        "SingleId",
+    ),
+    ("AphrisRange", "skill/skchr_aphris_2", "Aphris {"),
+    ("CastTokenSkill", "skill/skchr_doroth_1", "Token"),
+];
+pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
+    ("Token", "token/token_10002_kalts_mon3tr"),
+    ("Trap", "token/token_10000_silent_healrb"),
+    ("MapDependentTrap", "token/trap_001_crate"),
+    ("BossHudTrap", "token/trap_058_gunctrl"),
+    ("GiantTrap", "token/trap_444_xbexbi"),
+    ("RallyPoint", "token/token_10014_bstalk_crab"),
+    (
+        "PropLikeStaticBlockToken",
+        "token/token_10055_phatm2_mndclv",
+    ),
+    ("SandboxResTrap", "token/trap_409_xbwood"),
+];
 /// What each entry of the two tables becomes.
-const BUILT: [(&str, &str); 21] = [
+const BUILT: [(&str, &str); 23] = [
     ("BounceProjectile", "Bounce"),
     ("LassoProjectile", "Lasso"),
     ("SimpleProjectile", "Simple"),
     ("AdvancedMovement", "Movement/Advanced"),
     ("AttachToTarget", "Movement/AttachTo"),
     ("AuraHitBehaviour", "AuraHit"),
+    ("SourceRangeSnapshotBehaviour", "Snapshot"),
+    ("RespawnProjectileAuraBehaviour", "Respawn"),
     ("BounceHitBehaviour", "Selected/Bounce"),
     ("BouncedAdvancedMovement", "Movement/Bounced"),
     ("EffectBehaviour", "Shown"),
@@ -312,7 +479,12 @@ const BUILT: [(&str, &str); 21] = [
 ];
 
 /// What the classes of P6 leave out of these: parts, nodes and selectors.
-const LATER: [(&str, &[&str]); 16] = [
+const LATER: [(&str, &[&str]); 18] = [
+    ("projectile_chr_dminon_dead", &["CacheAtkToBBBehaviour"]),
+    (
+        "projectile_chr_aglna2_s3_aura",
+        &["StopOnSourceSkillInactiveBehaviour"],
+    ),
     ("projectile_amgoat_s2", &["AdvancedApplyDamage"]),
     ("projectile_chr_chen2_s2", &["SelectorForceHitBehaviour"]),
     ("projectile_chr_ines_guard_back", &["AdvancedApplyDamage"]),
@@ -396,13 +568,24 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     let keys: Vec<_> = keys.map(|(_, key)| key.clone()).collect();
     let mut left = entries;
     for key in &keys {
+        if key == "projectile_chr_aglna2_s3_aura" {
+            // Its slow is a T12 movement stat. Keep the unmodified failure before isolating the aura.
+            let why = own.projectile(key).unwrap_err();
+            assert!(why.failures().iter().any(|e|matches!(e,Failure::Refused{path,rule:Rule::Enemies(_),..} if path.ends_with("attributeModifiers[0].attributeType"))),"{why}");
+            own.set(
+                SHOT,
+                key,
+                ("RespawnProjectileAuraBehaviour", "_buffs"),
+                json!([]),
+            );
+        }
         let later = LATER.iter().find(|(own, _)| own == key);
         if let Some((_, names)) = later {
             let why = own.projectile(key).unwrap_err();
             let mut found: Vec<_> = why.failures().iter().map(missing).collect();
             found.sort();
             found.dedup();
-            assert_eq!(found, *names, "{key}");
+            assert_eq!(found, *names, "{key}: {why:?}");
             silence(&mut own, key);
             for name in *names {
                 if own.record(key).contains(name) {
@@ -538,7 +721,7 @@ fn the_abilities_for_projectiles_come_out_of_shipped_prefabs() {
             yu,
             "skchr_logos_3",
             "ProjectileAuraAbility",
-            "class: ProjectileAura(Check { side: 2,",
+            "class: ProjectileAura(Check { graphic_exclude: false, side: 2,",
         ),
         (
             yu,
@@ -557,7 +740,7 @@ fn the_abilities_for_projectiles_come_out_of_shipped_prefabs() {
             logos,
             thorn,
             "ProjectileAuraAbility",
-            "class: ProjectileAura(Check { side: 1, kind: Some(1)",
+            "class: ProjectileAura(Check { graphic_exclude: true, side: 1, kind: Some(1)",
         ),
     ] {
         let made = own.ability(kind, key, class);
@@ -605,6 +788,121 @@ fn the_nodes_for_projectiles_come_out_of_shipped_data() {
         "{:?}",
         data.parts
     );
+}
+
+/// Resolve each deck and deployment action in isolation from unrelated siblings in its list.
+#[test]
+fn shipped_card_and_deployment_nodes() {
+    use crate::parts::node::node_name;
+    fn pick<'a>(v: &'a Value, name: &str) -> Option<&'a Value> {
+        match v {
+            Value::Object(m)
+                if m.get("$type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| node_name(s) == name) =>
+            {
+                Some(v)
+            }
+            Value::Object(m) => m.values().find_map(|x| pick(x, name)),
+            Value::Array(a) => a.iter().find_map(|x| pick(x, name)),
+            _ => None,
+        }
+    }
+    let rows = [
+        ("CreateCardBuff", "sleep_withdraw[force]"),
+        ("Withdraw", "sleep_withdraw[force]"),
+        ("RechargeToken", "charge_token[born]"),
+        ("FinishCardBuff", "chiave_t_1[deck]"),
+        ("KillTokens", "die_to_kill_token"),
+        ("CheckBuildableType", "hmau_t_1"),
+        ("SwitchRallyPointCategory", "crab_s_1[listener]"),
+        ("RallyPointReborn", "crab_t_1[start]"),
+        ("CheckFirstRallyPointMode", "bstalk_s_1"),
+        ("CheckBuildCnt", "lava2_t_1"),
+        ("WithdrawTokens", "kalts_t_withdraw_token"),
+        ("CreateCardBuffToMyToken", "free_summon[card]"),
+        ("SetWithdrawCostRecoverRatio", "bpipe_e_trait[gaincost]"),
+        ("CheckContainsCardBuff", "nearl2_t_1[mark]"),
+        ("ModifyAttributeRawDataByEntity", "trap_ftshad_overlapped"),
+        ("CreateDeckBuff", "enemy_mjcdog_char"),
+        ("AssignCardUIDToBlackBoard", "enemy_mjcdog_char"),
+        ("FinishCardBuffsByKey", "enemy_mjcdog_char[mark]"),
+        (
+            "CheckBuildableTypeOfCharacterRootTile",
+            "enemy_xdbird_t[land_trigger]",
+        ),
+        ("RespawnCharacter", "trap_pycfly_s"),
+        (
+            "ApplyDeployCostPostDelta",
+            "common_apply_deploy_cost_post_delta",
+        ),
+        ("ModifyCostIncreaseTime", "bhrjst_t_1[cost_inc]"),
+        ("AddCostTimerModifier", "enemy_mpprme_inreborn"),
+        ("RemoveCostTimerModifier", "enemy_mpprme_inreborn"),
+        (
+            "FinishDeckBuffByKey",
+            "legion_trap_bqmlee_add_max_profession_level",
+        ),
+        (
+            "Svash2RemoveCardOverrideByCardUid",
+            "svash2_s_3[deck_build]",
+        ),
+        ("Svash2LRCardPositionSwap", "svash2_s_3[sort_once]"),
+        (
+            "RefreshTokenRespawnTimerUsingCurrentPeriod",
+            "radian_e_002_t[token_card_buff]",
+        ),
+        (
+            "RefreshTokenDeployAndStackCnt",
+            "radian_e_002_t[token_card_buff]",
+        ),
+        ("ForceRechargeToken", "aphris_sk3[token-withdraw]"),
+        ("ResetTokenRespawnTime", "aphris_sk3[token-withdraw]"),
+        ("ReturnDeployCost", "return_deploy_cost"),
+    ];
+    let own = Shipped::open();
+    let file = own.buff_templates();
+    let raw = Log::load(|log| log.json(&file)).unwrap();
+    let board = Blackboard::default();
+    let requests = rows
+        .iter()
+        .map(|(_, key)| wanted(key))
+        .chain([wanted("empty")])
+        .collect();
+    own.reads_with(requests, &[], &board, |_, user, templates| {
+        let mut errors = Vec::new();
+        for (name, key) in rows {
+            let node = pick(&raw[key], name).unwrap_or_else(|| panic!("{key} {name}"));
+            let mut one = Value::Array(vec![node.clone()]);
+            let mut load = |one: &Value| {
+                Log::load(|log| {
+                    templates.ability_actions(
+                        Field::root(log, &file, one),
+                        &board,
+                        User {
+                            log,
+                            path: name,
+                            ..user
+                        },
+                    )
+                })
+            };
+            if name == "Svash2LRCardPositionSwap" {
+                let why = load(&one).unwrap_err();
+                assert_eq!(
+                    why.failures().iter().map(missing).collect::<Vec<_>>(),
+                    ["AssignValueToBB", "FilterByBlackboardValue"]
+                );
+                one[0]["_deckBuff"]["buff"]["templateKey"] = json!("empty");
+            }
+            if let Err(why) = load(&one) {
+                errors.push((name, why));
+            }
+        }
+        assert!(errors.is_empty(), "{errors:?}");
+        Ok(())
+    })
+    .unwrap();
 }
 
 /// BounceHitBehaviour and ScatteredProjectileHitBehaviour of the two examples ask a NearestRangeSelector.

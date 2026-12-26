@@ -785,7 +785,7 @@ impl Contacts {
         self.padded = Some(padded);
         let grids = (0..map.height as i32)
             .flat_map(|row| (0..map.width as i32).map(move |col| GridPosition { row, col }));
-        for grid in grids.filter(|&grid| map.highland(grid)) {
+        for grid in grids.filter(|&grid| map.wall(grid)) {
             let (x, y) = add(grid.center(), map.anchor());
             let own = Bounds {
                 lower: ((x - 0.5) - SKIN, (y - 0.5) - SKIN),

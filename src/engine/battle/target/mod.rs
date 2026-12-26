@@ -6,6 +6,7 @@ use crate::stage::map::MotionMode;
 use std::sync::Arc;
 
 mod options;
+pub(crate) use range::AttackTiles;
 mod range;
 mod selector;
 mod sort;
@@ -101,8 +102,7 @@ impl BattleController {
     }
     /// CharacterData.profession of an operator.
     pub(crate) fn profession(&self, id: InstanceId) -> i32 {
-        let game = self.game().expect("units exist only in a game");
-        game.run.squad[self.character(id).card].profession
+        self.character_data(id).profession
     }
     /// Entity.hatred: that of an enemy is computed anew (2B7A124), an operator's was with its last change
     /// (2B5AC0C).

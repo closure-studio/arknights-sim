@@ -63,6 +63,7 @@ pub(crate) enum UnitEvent {
 /// BattleEvent (cs 270702): what the pool of the battle tells of, as far as something raises it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum BattleEvent {
+    DeckCreated,
     UnitPostBorn,
     UnitBorn,
     UnitFinish,
@@ -79,6 +80,9 @@ pub(crate) enum BattleEvent {
     SkillCastSucceed,
     SkillBeginVoice,
     RangeChanged,
+    /// BattleAttackRangeController publishes only after comparing both ordered lists.
+    AttackTilesUpdated,
+    BlockAnyRoutes,
     AmmoConsume,
     RallypointDead,
     UnitReborn,

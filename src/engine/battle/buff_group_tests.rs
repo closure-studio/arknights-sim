@@ -422,7 +422,7 @@ fn each_operator_can_have_a_group_of_its_own() {
     };
     let card = |b: &BattleController, id: InstanceId| {
         let run = &b.game().unwrap().run;
-        run.squad[b.character(id).card].member.card
+        run.squad[b.character(id).data].member.card
     };
     let [first, second] = [croissant, rangers].map(|id| format!("own^{}", card(&base, id)));
 

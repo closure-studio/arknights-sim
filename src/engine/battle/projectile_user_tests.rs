@@ -338,6 +338,7 @@ pub(super) fn aura(
 }
 pub(super) fn any() -> Check {
     Check {
+        graphic_exclude: false,
         side: 1,
         kind: None,
         keys: Vec::new(),
@@ -522,6 +523,57 @@ fn a_node_launches_with_the_ability_of_its_buff_and_the_given_source() {
     assert!(!run(&mut b, owner, buff.uid, &[emit(json!({}))]));
 }
 
+/// 26DF3B8 allocates the pair before running Init on either part.
+#[test]
+fn a_skin_launches_the_logic_then_an_independent_graphic() {
+    let (mut b, owner, buff, _) = carrier();
+    let data = b.character(owner).data;
+    let input = Arc::make_mut(&mut b.running_game().run);
+    for key in ["logic", "graphic"] {
+        input.shots.insert(
+            key.into(),
+            Arc::new(made(key, simple(9.), vec![moves(0.01)])),
+        );
+    }
+    input.squad[data].replacements.insert(
+        "projectile_arrow".into(),
+        crate::entity::card::ShotPair {
+            logic: "logic".into(),
+            graphic: "graphic".into(),
+            muzzle: MountKind(2),
+        },
+    );
+    assert!(run(&mut b, owner, buff, &[emit(json!({}))]));
+    let main = flying(&b, "logic")[0];
+    let graphic = flying(&b, "graphic")[0];
+    assert_eq!(b.instance_uid(main) + 1, b.instance_uid(graphic));
+    assert_eq!(b.shot(main).graphic.lock(&b), Some(graphic));
+    assert!(b.shot(graphic).only_graphic && !b.shot(main).only_graphic);
+    assert!(flying(&b, "projectile_arrow").is_empty());
+}
+
+#[test]
+fn an_ability_tile_request_respects_the_root_and_the_previous_aim() {
+    let (mut b, owner, buff, _) = carrier();
+    let tile = emit(json!({"_useTileAsTarget":true,"_useAbilityTileSelector":true}));
+    assert!(!run(&mut b, owner, buff, std::slice::from_ref(&tile)));
+    assert!(run(
+        &mut b,
+        owner,
+        buff,
+        &[tile.clone().but("_useTargetRootTile", true.into())]
+    ));
+    assert!(run(
+        &mut b,
+        owner,
+        buff,
+        &[tile.but("_abilityName", "missing".into())]
+    ));
+    let ids = flying(&b, "projectile_arrow");
+    assert_eq!(ids.len(), 2);
+    assert_eq!(b.shot(ids[1]).trace, Some(ObjectPtr::new(&b, owner)));
+}
+
 #[test]
 fn the_nodes_for_managed_projectiles_emit_from_each_and_end_them() {
     let (mut b, owner, own, _) = carrier();
@@ -633,9 +685,8 @@ fn an_automatic_skill_falls_back_to_the_source_of_a_projectile() {
 
 #[test]
 fn what_nobody_builds_yet_is_refused_by_its_field() {
-    for field in ["_startPosFromBB", "_useAbilityTileSelector"] {
-        assert_eq!(refused(emit(json!({ field: true }))).0, field);
-    }
+    let field = "_startPosFromBB";
+    assert_eq!(refused(emit(json!({ field: true }))).0, field);
     let missing = emit(json!({ "_projectileKey": "projectile_nobody" }));
     assert_eq!(refused(missing).0, "_projectileKey projectile_nobody");
 }

@@ -37,6 +37,7 @@ struct Row<'r, 'a, 't> {
     body: usize,
     key: &'r str,
     prefabs: &'r PrefabData,
+    ranges: &'r std::cell::RefCell<std::collections::BTreeMap<i64, RangeData>>,
     by: &'r mut Launcher<'r, 't>,
 }
 
@@ -101,6 +102,7 @@ fn read(
     let body = body.map_err(|_| path.reject("_bodyTransform", rule));
     let mut broken = body.as_ref().err().copied();
     let body = body.ok().flatten().map_or(0, |body| body.owner);
+    let ranges = Default::default();
     let mut parts: Vec<Arc<dyn ProjectilePart>> = Vec::new();
     for c in h.components.values().filter(|c| c.id != own.id) {
         let Some(part) = part(c) else {
@@ -123,6 +125,7 @@ fn read(
         };
         let path = f.below(&format!("{}[{}].", short(c.name), c.id));
         let part = read(&mut Row {
+            ranges: &ranges,
             f: &path,
             h,
             c,
@@ -140,6 +143,7 @@ fn read(
         }
     }
     let mut row = Row {
+        ranges: &ranges,
         f: &path,
         h,
         c: own,
@@ -378,9 +382,26 @@ impl ShotRow for Row<'_, '_, '_> {
     }
     fn range(&self, name: &'static str) -> Checked<Option<RangeData>> {
         let range = self.beside(self.c, name, "Range", modes::is_range)?;
+        let range = range.or_else(|| {
+            (name == "_targetRange")
+                .then(|| {
+                    self.h.components.values().find(|c| {
+                        short(c.name) == "PhysicsRange"
+                            && (c.owner == self.c.owner
+                                || short(self.c.name) == "RespawnProjectileAuraBehaviour")
+                    })
+                })
+                .flatten()
+        });
         let read = range.map(|range| {
             self.check_place(range.owner);
-            Ok(search::range(self.f, self.h, range.owner)?.1)
+            let mut rows = self.ranges.borrow_mut();
+            if let Some(data) = rows.get(&range.id) {
+                return Ok(data.clone());
+            }
+            let data = search::range(self.f, self.h, range.owner)?.1;
+            rows.insert(range.id, data.clone());
+            Ok(data)
         });
         read.transpose()
     }
@@ -398,6 +419,18 @@ impl ShotRow for Row<'_, '_, '_> {
     }
     fn validator(&self, name: &'static str) -> Checked<Option<Validator>> {
         validator(self.f, self.h, &self.c.data, name, self.by.user)
+    }
+    fn buffs(&mut self) -> Checked<crate::engine::ability::BuffList> {
+        let rows = talent::buffs(self.f, self.c, "_buffs", talent::anywhere)?;
+        resolved(
+            self.f,
+            "_buffs",
+            &rows,
+            self.by.board,
+            self.by.user,
+            self.by.templates.as_deref_mut(),
+            false,
+        )
     }
     fn actions(&mut self) -> Checked<ActionList> {
         let by = &mut *self.by;

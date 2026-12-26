@@ -2,7 +2,9 @@
 //! [`AbilityRow`] for.
 use super::hit::BasicAttack;
 use super::ranged::{self, Destination, Lost, MountGroup, Ranged, Shooting};
-use super::{action, attack, aura, buff, group, heal, passive, projectile_aura, toggle, trace};
+use super::{
+    action, attack, aura, buff, group, heal, passive, projectile_aura, tile, toggle, trace,
+};
 use crate::engine::ability::{
     AbilityClass, Animated, BehaviourClass, BuffList, Clock, EasyToStart, Face, ResetAt,
 };
@@ -46,6 +48,7 @@ pub(crate) trait AbilityRow: Fields {
     fn passive(&mut self, buffs: BuffList);
     /// Gives it the range on its object.
     fn range(&mut self) -> Result<()>;
+    fn target_range(&mut self) -> Result<crate::entity::RangeId>;
     /// Reads the abilities in the list `name` as its children, of which there must be some.
     fn add_children(&mut self, name: &'static str) -> Result<Vec<group::Selection>>;
     fn children(&self) -> usize;
@@ -67,7 +70,11 @@ pub(crate) enum Entry {
 pub(crate) type BehaviourReader = fn(&mut Row<'_>) -> Result<Behaviour>;
 pub(crate) type CheckerReader = fn(&mut Row<'_>) -> Result<Arc<dyn Checker>>;
 
-fn mount(f: &(impl Fields + ?Sized), field: &'static str, number: i32) -> Result<MountKind> {
+pub(crate) fn mount(
+    f: &(impl Fields + ?Sized),
+    field: &'static str,
+    number: i32,
+) -> Result<MountKind> {
     let kind = u8::try_from(number).ok().filter(|kind| *kind < 30);
     let rule = Data("require a MountPointType");
     kind.map(MountKind).ok_or_else(|| f.reject(field, rule))
@@ -209,6 +216,9 @@ impl Row<'_> {
         }
     }
     fn basic(&mut self) -> Result<BasicAttack> {
+        self.attack(false)
+    }
+    fn attack(&mut self, tiles: bool) -> Result<BasicAttack> {
         let element = match self.whole("_elementDamageType")? {
             0 => None,
             n => Some(
@@ -227,12 +237,16 @@ impl Row<'_> {
         Ok(BasicAttack {
             base: self.animated()?,
             kind,
-            extra: self.damage("_extraDamageType")?,
+            extra: if tiles {
+                None
+            } else {
+                self.damage("_extraDamageType")?
+            },
             scale: Fp::from_float(self.real("_atkScale")?),
             key: self.text("_atkScaleKey")?,
             attack: self.attack_type()?,
             dynamic: self.truth("_useDynamicAttackType")?,
-            deliver: self.truth("_deliveryParaWhenReplaceActionNode")?,
+            deliver: !tiles && self.truth("_deliveryParaWhenReplaceActionNode")?,
             element,
             ratio: self.real("_epDamageRatio")?,
         })
@@ -311,6 +325,106 @@ impl Row<'_> {
         let index = self.whole("_coolDownAbilityIndex")?;
         self.index("_coolDownAbilityIndex", index)
     }
+}
+fn tiles<T: AbilityClass + 'static>(r: &mut Row<'_>, base: T) -> Result<Class> {
+    r.ignore(
+        Unused::Battle,
+        &[
+            "_startEffect",
+            "_extraStartEffects",
+            "_tileEffect",
+            "_tileHoldEffect",
+            "_finishStartEffectsOnCastOnTile",
+            "_castTileEffectsOnCastStart",
+            "_finishTileEffectsOnCastOnTile",
+            "_finishTileEffectsOnCastEnd",
+            "_finishTileStartEffectWhenCast",
+            "_finishStartEffectsOnDetached",
+            "_finishTileEffectsOnDetached",
+        ],
+    );
+    Ok(Arc::new(tile::Tiles {
+        base,
+        face: r.truth("_faceToTile")?,
+        include: r.truth("_alwaysIncludeInputTargetRootTile")?,
+        root: r.truth("_useOwnerRootTileAsTargetSource")?,
+    }))
+}
+fn tile_action(r: &mut Row<'_>) -> Result<tile::Action> {
+    r.ignore(Unused::Native, &["_useDynamicAttackType"]);
+    Ok(tile::Action {
+        base: r.animated()?,
+        actions: r.actions()?,
+    })
+}
+pub(in crate::parts) fn tile_actions(r: &mut Row<'_>) -> Result<Class> {
+    let action = tile_action(r)?;
+    tiles(r, action)
+}
+pub(in crate::parts) fn tile_projectile(r: &mut Row<'_>) -> Result<Class> {
+    let attack = r.attack(true);
+    let own = Shooting {
+        shot: r.shot()?,
+        mount: r.mount()?,
+        group: None,
+        to: Destination::TargetTile,
+        lost: Lost::Nowhere,
+        cached: r
+            .truth("_useCachedAtkOnly")?
+            .then_some(r.truth("_transferSource")?),
+        waits: r.truth("_waitForProjectileInvalid")?,
+        keeps: true,
+        tells_end: r.truth("_fireAttackFinishWhenProjectileInvalid")?,
+        anim_end: Some(r.real("_minPostDelayWhenProjectileInvalid")?),
+        tells_start: false,
+    };
+    let base = Ranged {
+        base: attack?,
+        own,
+        kind: ranged::Plain,
+    };
+    let projectile = tile::Projectile {
+        base,
+        keep: r.truth("_notClearProjectileOnCastStart")?,
+        clear: r.truth("_finishProjectileWhenCastStart")?,
+    };
+    tiles(r, projectile)
+}
+pub(in crate::parts) fn tile_token(r: &mut Row<'_>) -> Result<Class> {
+    let base = tile_action(r)?;
+    let overlay = if r.truth("_addBuffsIfOverlay")? {
+        Some(r.buffs("_buffsToExistToken")?)
+    } else {
+        r.ignore(Unused::Native, &["_buffsToExistToken"]);
+        None
+    };
+    let spawned = if r.truth("_addBuffsToSpawnedToken")? {
+        r.buffs("_buffsToToken")?
+    } else {
+        r.ignore(Unused::Native, &["_buffsToToken"]);
+        Arc::default()
+    };
+    let key = r
+        .word("_tokenId")?
+        .ok_or_else(|| r.reject("_tokenId", Data("require a linked token id")))?;
+    let way = u8::try_from(r.whole("_applyWay")?)
+        .map_err(|_| r.reject("_applyWay", Data("require an ApplyWay")))?;
+    let token = tile::ById {
+        base,
+        key,
+        overlay,
+        spawned,
+        way,
+        via_host: r.truth("_useOwnerHost")?,
+        direction: r.truth("_useOwnerDirection")?,
+        max: r.truth("_checkTokenMaxDeployCnt")?,
+        force: r.truth("_forceSpawn")?,
+        refresh: r.truth("_refreshTokenCardCooldown")?,
+    };
+    tiles(r, token)
+}
+pub(in crate::parts) fn host_scale(_: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(scale::HostAttack))
 }
 pub(in crate::parts) fn melee(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(attack::MeleeAttack {
@@ -523,9 +637,8 @@ pub(in crate::parts) fn projectiles(r: &mut Row<'_>) -> Result<Class> {
             own.truth("_verifyProjectileType")?,
             own.whole("_projectileType")?,
         );
-        // No projectile only shows (ONLY_GRAPHIC) before T11.
-        own.ignore(Unused::T11, &["_graphicExclude"]);
         check = Some(projectile_aura::Check {
+            graphic_exclude: own.truth("_graphicExclude")?,
             side: own.whole("_targetSide")? as u8,
             kind: checks.then_some(kind as u8),
             keys: own.words("_projectileKeys")?,
@@ -858,6 +971,21 @@ pub(in crate::parts) fn after_affecting(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(hook::AfterAffecting {
         buffs: r.buffs("_buffs")?,
         stop_only: r.truth("_onlyCheckOnStopAffect")?,
+    }))
+}
+pub(in crate::parts) fn shared_range(r: &mut Row<'_>) -> Result<Behaviour> {
+    let validator = r
+        .validator("_validator")?
+        .ok_or_else(|| r.reject("_validator", Data("require a target validator")))?;
+    Ok(Arc::new(crate::parts::behaviour::shared::Shared {
+        validator,
+        contains: r.validator("_containsCharacterValidator")?,
+        range: r.target_range()?,
+        include: r.truth("_includeSelf")?,
+        only: r.truth("_onlyIncludeSelf")?,
+        origin: r.truth("_updateOriginTile")?,
+        attach: r.truth("_bindOnAttach")?,
+        clear: r.truth("_clearCollidersOnDetach")?,
     }))
 }
 pub(in crate::parts) fn during(r: &mut Row<'_>) -> Result<Behaviour> {

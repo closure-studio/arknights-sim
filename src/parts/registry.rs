@@ -40,10 +40,12 @@ use super::target::validator::{self, ValidatorReader};
 use super::target::{sort, tile};
 use crate::engine::{BattleController, InstanceId, Reference, Sort, TileFilter, Weights};
 
-use super::{skill, talent};
+use super::node::{card as card_node, card_buff};
+use super::{card, skill, talent};
 
 pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
     ("CastSkill", skill::cast),
+    ("CastTokenSkill", skill::token),
     ("CastSkillWithCost", skill::cost),
     ("RetriggerableCastSkillWithCost", skill::retrigger),
     ("CastSkillWithLimitTimes", skill::ammo),
@@ -82,6 +84,19 @@ pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
 ];
 pub(crate) const TALENTS: &[(&str, talent::Reader)] = &[
     ("Talent", talent::ordinary),
+    ("DeckTalentToAddMaxCost", card::initial),
+    ("DeckTalentToModifyRespawnMaxMultiplier", card::scale),
+    ("DeckTalentToAddCardCost", card::cost),
+    ("DeckTalentToAddMinCostWithBuff", card::minimum),
+    ("DeckBuffTalent", card::buffs),
+    ("DeckTalentToModifyHealScaleByCost", card::heal),
+    ("DecklikeRuntimeCostTalent", card::runtime),
+    ("PeriodModifySharedDataBbTalent", card::hold::periodic),
+    (
+        "TokenCardBuffConditionAvailableTalent",
+        card::hold::available,
+    ),
+    ("DeckMiscTalent", card::misc),
     ("SkillInfluencedTalent", talent::influenced),
     ("TraitTalent", talent::modify_trait),
     ("ConstrainedTalent", talent::ordinary),
@@ -178,6 +193,40 @@ nodes! {
     ("Knockback", knockback),
     ("ModifyAttributeDataRangeOverride", override_range),
     ("ModifyCharacterLimit", modify_character_limit),
+    ("AssignCardUIDToBlackBoard", super::node::deck::assign),
+    ("CreateDeckBuff",super::node::deck::create),
+    ("FinishDeckBuffByKey",super::node::deck::finish),
+    ("Svash2LRCardPositionSwap",super::node::deck::swap),
+    ("Svash2RemoveCardOverrideByCardUid",super::node::deck::remove),
+    ("CreateCardBuff", card_buff::create),
+    ("CreateCardBuffToMyToken", card_buff::token),
+    ("FinishCardBuff", card_buff::finish),
+    ("FinishCardBuffsByKey", card_buff::finish_by_key),
+    ("CheckContainsCardBuff", card_buff::contains),
+    ("AddCostTimerModifier", card_node::add_timer),
+    ("RemoveCostTimerModifier", card_node::remove_timer),
+    ("ModifyCostIncreaseTime", card_node::rate),
+    ("ApplyDeployCostPostDelta", card_node::post),
+    ("ReturnDeployCost", card_node::return_cost),
+    ("SetWithdrawCostRecoverRatio", card_node::ratio),
+    ("CheckBuildCnt", card_node::build_count),
+    ("CheckBuildableType", card_node::buildable),
+    ("CheckBuildableTypeOfCharacterRootTile", card_node::root),
+    ("RespawnCharacter", super::node::respawn::read),
+    ("Withdraw", card_node::withdraw),
+    ("WithdrawTokens", card_node::withdraw_tokens),
+    ("KillTokens", card_node::kill),
+    ("RechargeToken", card_node::recharge),
+    ("ForceRechargeToken", card_node::force),
+    ("ResetTokenRespawnTime", card_node::reset),
+    (
+        "RefreshTokenRespawnTimerUsingCurrentPeriod",
+        card_node::refresh,
+    ),
+    ("RefreshTokenDeployAndStackCnt", card_node::limits),
+    ("SwitchRallyPointCategory", card_node::category),
+    ("RallyPointReborn", card_node::reborn),
+    ("CheckFirstRallyPointMode", card_node::first),
     ("ModifyCost", modify_cost),
     ("ModifyLifePoint", modify_life_point),
     ("ModifyMaxCost", modify_max_cost),
@@ -195,6 +244,7 @@ nodes! {
     ("TriggerAbility", trigger_ability),
     ("TriggerBuffsByKeys", trigger_buffs),
     ("UpdateAbnormalResistanceModifier", set_resistance),
+    ("ModifyAttributeRawDataByEntity",super::node::change::copy_raw),
     ("UpdateAttributeRawData", overwrite_raw),
     ("UpdateBuffAttributeModifier", set_modifier),
     ("UpdateBuffPriorityBlackboardValues", set_priority),
@@ -204,6 +254,8 @@ nodes! {
 
 /// `Torappu.Battle.<class>` of a range. The others come with P6.
 pub(crate) const RANGES: &[(&str, RangeReader)] = &[
+    ("AphrisRange", range::aphris),
+    ("DemetrGridPositionRange", range::demetr),
     ("AutoLoadBoxRange", range::boxes),
     ("CircleRange", range::circle),
     ("ConstBoxRange", range::const_boxes),
@@ -218,6 +270,20 @@ pub(crate) const RANGES: &[(&str, RangeReader)] = &[
 /// `Torappu.Battle.<class>` of the selectors.
 pub(crate) const SELECTORS: &[(&str, SelectorReader)] = &[
     ("AdvancedProjectileSelector", selector::of_projectiles),
+    ("TokenOrHostSelector", selector::related),
+    ("AdvancedSelectorTokenOrHost", selector::advanced_related),
+    (
+        "AdvancedSelectorWithHostOrTokenRange",
+        selector::linked::borrowed,
+    ),
+    ("AllyBlockedAdvancedSelector", selector::linked::allies),
+    ("BlockedTargetAdvancedSelector", selector::linked::blocked),
+    ("TokenOrAdvancedSelector", selector::linked::merge),
+    (
+        "Kalts2S3TransportCharacterSelector",
+        selector::linked::transport,
+    ),
+    ("AdvancedSelectorWithTagAndBuffKey", selector::tagged),
     ("AdvancedSelector", selector::advanced),
     ("AdvancedSelectorWithEnemyOptions", selector::enemy_options),
     ("AdvancedSelectorWithinHpRatio", selector::within_hp_ratio),
@@ -241,6 +307,9 @@ pub(crate) const SELECTORS: &[(&str, SelectorReader)] = &[
 
 /// `Torappu.Battle.<class>` of the triggers.
 pub(crate) const TRIGGERS: &[(&str, TriggerReader)] = &[
+    ("CardWithProperCountTrigger", trigger::count),
+    ("GainCardTrigger", trigger::gain),
+    ("DeckCardAddBuffTrigger", trigger::deck_buff),
     ("AlwaysTrigger", trigger::always),
     ("GroupTrigger", trigger::group),
     ("NeverTrigger", trigger::never),
@@ -256,6 +325,10 @@ pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
     ("FilterTargetUnitModeValidator", validator::mode),
     ("MultiTargetValidator", validator::multi),
     ("OblvnsAttackRangeValidator", validator::overlap),
+    ("TokenOrHostTargetValidator", validator::related),
+    ("InTokenAttackRangeValidator", validator::in_token_range),
+    ("SingleIdTargetValidator", validator::single_id),
+    ("OriginCostTargetValidator", validator::cost),
     ("TargetValidator", validator::target),
     ("WithCooldownTargetValidator", validator::cooldown),
 ];
@@ -268,6 +341,12 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("AbilitySelectableGroup", Ability(ability::selectable)),
     ("AbilitySequenceGroup", Ability(ability::sequence)),
     ("ActiveBuffAbility", Buff(ability::active)),
+    (
+        "AnimatedActionCastOnTileAbility",
+        Ability(ability::tile_actions),
+    ),
+    ("ProjectileToTileAbility", Ability(ability::tile_projectile)),
+    ("SpawnTokenOnTileByIDAbility", Ability(ability::tile_token)),
     ("AnimatedActionToOwnerAbility", Ability(ability::to_owner)),
     ("AnimatedActionToTargetAbility", Ability(ability::to_target)),
     ("AuraAbility", Ability(ability::contacts)),
@@ -301,6 +380,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
 
 /// `Torappu.Battle.Abilities.<class>` of what stands beside an ability.
 pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
+    ("SharedCharacterRangeBehaviour", ability::shared_range),
     ("AbilityEventCounter", ability::counter),
     ("BuffAfterAffecting", ability::after_affecting),
     ("BuffToOwner", ability::owner_buffs),
@@ -308,6 +388,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("NoPreOneshotAnimation", ability::no_pre),
     ("ProjectileMoveScaleBehaviour", ability::move_scale),
     ("ProjectileProbElimateBehaviour", ability::prob_eliminate),
+    ("SetAtkScaleAsHostBasedFixed", ability::host_scale),
     ("ThreePartChannelingAnimation", ability::channeling),
     ("UpdateAtkScaleByTraitData", ability::trait_scale),
 ];
@@ -330,6 +411,11 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("AdvancedMovement", Acts(projectile::advanced)),
     ("AttachToTarget", Acts(projectile::attach)),
     ("AuraHitBehaviour", Shaped(projectile::aura)),
+    (
+        "RespawnProjectileAuraBehaviour",
+        Shaped(projectile::respawn),
+    ),
+    ("SourceRangeSnapshotBehaviour", Acts(projectile::snapshot)),
     ("BounceHitBehaviour", Acts(projectile::bounces)),
     ("BouncedAdvancedMovement", Bounces(projectile::bounced)),
     ("EffectBehaviour", Shown),
@@ -354,10 +440,16 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
 ];
 
 /// By the number of the TileSelector.FilterType.
-static TILE_FILTERS: [TileFilter; 1] = [TileFilter {
-    number: 0,
-    shorten: tile::all,
-}];
+static TILE_FILTERS: [TileFilter; 2] = [
+    TileFilter {
+        number: 0,
+        shorten: tile::all,
+    },
+    TileFilter {
+        number: 7,
+        shorten: tile::enemy_then_nearest,
+    },
+];
 
 /// The kind of filter for tiles `number`.
 pub(crate) fn tile_filters(number: i32) -> Option<&'static TileFilter> {
@@ -365,7 +457,7 @@ pub(crate) fn tile_filters(number: i32) -> Option<&'static TileFilter> {
 }
 
 /// By the number of the FilterType, `_postFilter` of a selector. The others come with P6.
-pub(crate) static SORTS: [Sort; 9] = [
+pub(crate) static SORTS: [Sort; 11] = [
     kind(0, sort::all),
     kind(2, sort::hp_ratio_asc),
     kind(3, sort::hp_ratio_not_full_asc),
@@ -375,6 +467,8 @@ pub(crate) static SORTS: [Sort; 9] = [
     kind(11, sort::dist_to_source_asc),
     kind(14, sort::random),
     kind(27, sort::mass_des),
+    kind(34, sort::newest),
+    kind(64, sort::linked_hp),
 ];
 
 const fn kind(

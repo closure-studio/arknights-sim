@@ -97,7 +97,14 @@ impl GameData {
         Log::load(|log| {
             let layers = self.enemy_layers(log, id, level)?;
             let entry = self.entry(log, prefabs, id, &layers)?;
-            let fighters = fighters(log, self, prefabs, &[], &[entry], &self.enemy_file)?;
+            let fighters = fighters(
+                log,
+                self,
+                prefabs,
+                Default::default(),
+                &[entry],
+                &self.enemy_file,
+            )?;
             fighters
                 .enemies
                 .into_iter()

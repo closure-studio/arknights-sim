@@ -98,7 +98,7 @@ fn let_go(b: &mut BattleController, me: InstanceId) {
     let by = ObjectPtr::new(b, me);
     b.end_pull(target, by);
     if let Some(source) = b.shot_source(me).filter(|&source| !b.is_enemy(source)) {
-        b.search_blockee(source);
+        b.search_blockee_at_once(source);
     }
 }
 

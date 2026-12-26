@@ -42,6 +42,7 @@ pub(crate) trait ShotRow: Fields {
     fn search(&self, name: &'static str, tiles: bool) -> Result<Option<Search>>;
     fn validator(&self, name: &'static str) -> Result<Option<Validator>>;
     /// Its `_actions`.
+    fn buffs(&mut self) -> Result<crate::engine::ability::BuffList>;
     fn actions(&mut self) -> Result<ActionList>;
     /// The table with the forces of a pull.
     fn pull_forces(&self) -> Result<Forces>;
@@ -452,9 +453,8 @@ pub(in crate::parts) fn bounced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePar
     let base = r.advanced()?;
     let rule = Projectiles("require no way back of one that bounces: P6");
     r.check(!base.comes_back, "_comeBack", rule);
-    // Only of a projectile that shows another one (2ED9E08).
-    r.ignore(Unused::T11, &["_followLogicProjectile"]);
     let kind = Bounced {
+        follow: r.truth("_followLogicProjectile")?,
         base,
         later_speed: r.real("_speedAfterFirstReach")?,
         delay: r.real("_delayToBounce")?,
@@ -552,6 +552,33 @@ pub(in crate::parts) fn bounces(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePar
     };
     r.selects(kind, false)
 }
+pub(in crate::parts) fn snapshot(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.ignore(
+        Unused::Battle,
+        &["_tileEffectKeyOnBorn", "_tileEffectKeyOnStop"],
+    );
+    Ok(Arc::new(super::aura::Snapshot {
+        range: r.range("_targetRange")?,
+        reanchor: r.truth("_reanchorWhenMoved")?,
+    }))
+}
+pub(in crate::parts) fn respawn(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let range = r.range("_targetRange")?;
+    let key = r.text("_replacedRangeIdKey")?;
+    let direction = r.text("_sharedBlackboardLocatedDirBBKey")?;
+    let track = r.truth("_trackSourceByCardUid")?;
+    let verify = r.truth("_checkVerifyTargetOnTick")?;
+    let buffs = r.buffs()?;
+    Ok(Arc::new(super::aura::Respawn {
+        base: read_aura(r)?,
+        range,
+        key,
+        direction,
+        track,
+        verify,
+        buffs,
+    }))
+}
 pub(in crate::parts) fn aura(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let own = [
         ("_checkVerifyTargetOnTick", 0),
@@ -559,6 +586,9 @@ pub(in crate::parts) fn aura(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>>
     ];
     r.flags(Projectiles, &own);
     r.unset(Projectiles, &["_buffs"]);
+    Ok(Arc::new(read_aura(r)?))
+}
+fn read_aura(r: &mut Row<'_>) -> Result<AuraHit> {
     let (own, ticks) = (r.truth("_manuallyTickInterval")?, r.whole("_tickInterval")?);
     let ticks = u32::try_from(ticks).ok().filter(|ticks| *ticks > 0);
     let ticks = r.known(
@@ -566,14 +596,14 @@ pub(in crate::parts) fn aura(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>>
         ticks,
         Data("require a positive number of ticks"),
     )?;
-    Ok(Arc::new(AuraHit {
+    Ok(AuraHit {
         options: r.options()?,
         check: r.validator("_targetValidator")?,
         around: r.around(true)?,
         on_reach: r.truth("_onlyCheckHitWhenReachTarget")?,
         harmless: r.truth("_hitTargetNoDamage")?,
         ticks: if own { ticks } else { 10 },
-    }))
+    })
 }
 pub(in crate::parts) fn adds(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let event = r.whole("_ev")? as usize;

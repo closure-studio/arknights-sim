@@ -8,9 +8,10 @@ use crate::entity::{
     AbilityEvent, AbilityRef, Assignment, Effects, PartState, States, TargetSource,
 };
 
-/// ProjectileValidator (cs 796120). None of today is only a graphic, which `_graphicExclude` would leave out.
+/// ProjectileValidator (2B52058).
 #[derive(Clone, Debug)]
 pub(crate) struct Check {
+    pub graphic_exclude: bool,
     pub side: u8,
     pub kind: Option<u8>,
     pub keys: Vec<String>,
@@ -32,7 +33,8 @@ impl ProjectileAura {
     fn takes(&self, b: &BattleController, a: &AbilityRef, id: InstanceId) -> bool {
         let (check, shot) = (&self.0, b.shot(id));
         let (side, sides) = (shot.side.bit(), b.ability(a).own.get::<Within>().sides);
-        check.kind.is_none_or(|kind| kind == shot.data.base.kind)
+        !(check.graphic_exclude && shot.only_graphic)
+            && check.kind.is_none_or(|kind| kind == shot.data.base.kind)
             && side & sides == side
             && (check.keys.is_empty() || check.keys.iter().any(|key| **key == *shot.data.key))
             && (!check.own_only || shot.source == b.ability(a).owner)

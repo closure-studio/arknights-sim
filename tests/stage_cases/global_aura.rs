@@ -662,7 +662,11 @@ fn a_template_of_her_module_that_no_run_executes_is_refused_by_its_field() {
         let mut cut = FIXTURE.clone();
         cut[TEMPLATES][template]["eventToActions"][event][node][field] = value;
         let error = operators::run(&cut, &input, &PREFABS).err();
-        if matches!(field, "_filterApplyWay" | "_filterModifierKey") {
+        // CheckBlocked 2B5AB7C also checks the units paired to the source.
+        if matches!(
+            field,
+            "_filterApplyWay" | "_filterModifierKey" | "_checkBlockedBySourceToken"
+        ) {
             assert_eq!(error, None, "{field}");
             continue;
         }

@@ -13,6 +13,9 @@ pub(crate) trait SkillClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn progress(&self, _: &BattleController, _: InstanceId) -> Option<Fp> {
         None
     }
+    fn stop_for_stock(&self, _: &BattleController, _: InstanceId) -> bool {
+        false
+    }
     fn affecting(&self, b: &BattleController, id: InstanceId) -> bool {
         b.affecting(&b.main_skill(id))
     }
@@ -59,6 +62,7 @@ pub(crate) trait SkillClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SkillFields {
+    pub requires_token: bool,
     pub recover: bool,
     pub global: bool,
     pub maximum: i32,

@@ -88,6 +88,9 @@ pub(in crate::parts) fn always(_: &mut dyn Fields) -> Result<Arc<dyn TriggerClas
 }
 
 impl TriggerClass for Always {
+    fn contains(&self, _: &BattleController, _: &Trigger, _: crate::math::Vec2) -> bool {
+        true
+    }
     fn search(&self, _: &mut BattleController, _: &TriggerRef, _: bool) -> bool {
         true
     }
@@ -133,9 +136,88 @@ impl TriggerClass for SelectsOrAlways {
     }
 }
 
+#[derive(Debug)]
+enum Cards {
+    Count(String, i32, i32),
+    Gain(String, bool),
+    Buff(String, bool, bool, bool),
+}
+pub(in crate::parts) fn count(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClass>> {
+    Ok(Arc::new(Cards::Count(
+        f.word("_cardKey")?.unwrap_or_default(),
+        f.whole("_minCardCount")?,
+        f.whole("_maxCardCount")?,
+    )))
+}
+pub(in crate::parts) fn gain(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClass>> {
+    Ok(Arc::new(Cards::Gain(
+        f.word("_cardKey")?.unwrap_or_default(),
+        f.truth("_releaseDiscardIfAllUsedUp")?,
+    )))
+}
+pub(in crate::parts) fn deck_buff(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClass>> {
+    Ok(Arc::new(Cards::Buff(
+        f.word("_deckBuffKey")?.unwrap_or_default(),
+        f.truth("_checkOneWithoutBuff")?,
+        f.truth("_exceptTokenAndTrap")?,
+        f.truth("_filterIsInHand")?,
+    )))
+}
+impl TriggerClass for Cards {
+    fn contains(&self, _: &BattleController, _: &Trigger, _: crate::math::Vec2) -> bool {
+        true
+    }
+    fn reset(&self, b: &mut BattleController, t: &TriggerRef, ability: &Targeting) {
+        if let Self::Count(_, min, max) = self {
+            b.trigger_mut(t).limits = (
+                ability.board.int("min_cnt").unwrap_or(*min),
+                ability.board.int("max_cnt").unwrap_or(*max),
+            );
+        }
+    }
+    /// 2B4304C, 2B4579C, 2B433AC. The first two inspect the default deck only.
+    fn search(&self, b: &mut BattleController, t: &TriggerRef, _: bool) -> bool {
+        let hand = || b.hand(crate::engine::PlayerSide::Default);
+        match self {
+            Self::Count(key, ..) => {
+                let (min, max) = b.trigger(t).limits;
+                let n = hand()
+                    .filter(|&c| b.card_data(c).member.character == *key && b.in_hand(c))
+                    .count() as i32;
+                !key.is_empty() && (min..=max).contains(&n)
+            }
+            Self::Gain(key, release) => {
+                if key.is_empty() {
+                    return false;
+                }
+                if hand().any(|c| {
+                    b.card_data(c).member.character == *key
+                        && !b.in_hand(c)
+                        && b.card(c).state != crate::entity::card::CardState::Using
+                }) {
+                    return true;
+                }
+                *release && b.release_discarded(key)
+            }
+            Self::Buff(key, missing, except, in_hand) => {
+                !key.is_empty()
+                    && b.active_sides().any(|side| {
+                        b.hand(side).any(|c| {
+                            (!in_hand || b.in_hand(c))
+                                && (!except || b.card_data(c).profession & 639 != 0)
+                                && b.card(c).grants.iter().any(|g| g.given.data.key == *key)
+                                    != *missing
+                        })
+                    })
+            }
+        }
+    }
+}
+
 /// GroupTrigger with its `_checkType` and `_resetTriggers`.
 #[derive(Debug)]
 struct Group {
+    real: bool,
     all: bool,
     resets: bool,
 }
@@ -145,12 +227,25 @@ pub(in crate::parts) fn group(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClass
     let kind = f.member("_checkType", types, Data("require a CheckType"));
     let resets = f.truth("_resetTriggers");
     Ok(Arc::new(Group {
+        real: f.truth("_useRealCheckTargetIn")?,
         all: kind? == 0,
         resets: resets?,
     }))
 }
 
 impl TriggerClass for Group {
+    /// 2B45CC8: the non-real path reads readiness and never runs Search again.
+    fn contains(&self, b: &BattleController, t: &Trigger, point: crate::math::Vec2) -> bool {
+        if !self.real {
+            return !t.children.is_empty();
+        }
+        let child = |child| b.trigger_contains(child, point);
+        if self.all {
+            t.children.iter().all(child)
+        } else {
+            t.children.iter().any(child)
+        }
+    }
     /// Search 2B461CC: its target is that of the first child, or of the first one that says yes. The children
     /// before one that says no have searched all the same.
     fn search(&self, battle: &mut BattleController, own: &TriggerRef, force: bool) -> bool {

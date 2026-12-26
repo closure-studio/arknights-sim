@@ -322,6 +322,7 @@ fn bouncing(key: &str, own: Selects, kind: Bounce) -> Arc<ProjectileData> {
         from_board: false,
     };
     let moves = Bounced {
+        follow: false,
         base: advanced(3.),
         later_speed: 3.,
         delay: 0.,

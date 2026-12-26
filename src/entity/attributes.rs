@@ -1,7 +1,6 @@
 use super::buff::{Buffs, Operation};
 use super::flags::{Flags, Masks};
 use crate::engine::Fp;
-use crate::read::Rule;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -18,24 +17,11 @@ pub(crate) struct AttributeRow {
     pub whole: bool,
     /// The AttributeMeta of the field.
     range: (Option<f32>, Option<f32>),
-    /// Why no buff can change it yet: whatever reads it comes with a later task of
-    /// P5_BATTLE_FRAMEWORK.md.
-    pub missing: Option<Rule>,
-}
-
-/// The rule that data break if they need what comes with this task.
-macro_rules! waits {
-    ($topic:ident $task:literal) => {
-        Some(Rule::$topic(concat!(
-            "require another attribute, as nothing reads this one before ",
-            $task
-        )))
-    };
 }
 
 macro_rules! attributes {
     ($($(#[$doc:meta])* $number:literal $attribute:ident $name:literal $field:literal $whole:literal
-       $min:expr, $max:expr, $missing:expr;)+) => {
+       $min:expr, $max:expr;)+) => {
         /// AttributeType (cs 219211). Its numbers 9 to 12 are reserved.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
         pub enum Attribute {
@@ -49,74 +35,73 @@ macro_rules! attributes {
             field: $field,
             whole: $whole,
             range: ($min, $max),
-            missing: $missing,
         },)+];
     };
 }
 
 attributes! {
     /// A change keeps the share of HP that the unit has. A unit dies if that rounds to no HP.
-    0 MaxHp "max_hp" "maxHp" true Some(1.), None, None;
-    1 Atk "atk" "atk" true Some(0.), None, None;
-    2 Def "def" "def" true Some(0.), None, None;
+    0 MaxHp "max_hp" "maxHp" true Some(1.), None;
+    1 Atk "atk" "atk" true Some(0.), None;
+    2 Def "def" "def" true Some(0.), None;
     /// Magic resistance, 0 to 100.
-    3 Res "magic_resistance" "magicResistance" false Some(0.), Some(100.), None;
+    3 Res "magic_resistance" "magicResistance" false Some(0.), Some(100.);
     /// What an operator gives back a share of as it withdraws.
-    4 Cost "cost" "cost" true Some(0.), None, None;
+    4 Cost "cost" "cost" true Some(0.), None;
     /// How much volume of enemies an operator can block. If it falls below what the operator blocks, the
     /// last enemies go at once until the rest fits. None comes back before the operator next searches.
     /// It does nothing on an enemy.
-    5 BlockCnt "block_cnt" "blockCnt" true Some(0.), None, None;
-    6 MoveSpeed "move_speed" "moveSpeed" false Some(0.1), None, None;
+    5 BlockCnt "block_cnt" "blockCnt" true Some(0.), None;
+    6 MoveSpeed "move_speed" "moveSpeed" false Some(0.1), None;
     /// 100 is the normal speed. A change also rescales what is left of a cooldown.
-    7 AttackSpeed "attack_speed" "attackSpeed" false Some(20.), None, None;
+    7 AttackSpeed "attack_speed" "attackSpeed" false Some(20.), None;
     /// Seconds per attack at speed 100. A change also rescales what is left of a cooldown.
-    8 BaseAttackTime "base_attack_time" "baseAttackTime" false Some(0.), None, None;
+    8 BaseAttackTime "base_attack_time" "baseAttackTime" false Some(0.), None;
     /// HP per second. A change keeps the time that has passed since the last point.
-    13 HpRecovery "hp_recovery_per_sec" "hpRecoveryPerSec" false Some(0.), None, None;
+    13 HpRecovery "hp_recovery_per_sec" "hpRecoveryPerSec" false Some(0.), None;
     /// SP per second, before [`Self::SpRecoverRatio`]. A change keeps the time that has passed since the
     /// last point.
-    14 SpRecovery "sp_recovery_per_sec" "spRecoveryPerSec" false Some(0.), None, None;
+    14 SpRecovery "sp_recovery_per_sec" "spRecoveryPerSec" false Some(0.), None;
     15 RangeForwardExtend "ability_range_forward_extend" "abilityRangeForwardExtend" false
-        None, None, None;
-    16 MaxDeployCount "max_deploy_count" "maxDeployCount" true Some(0.), None, waits!(Cards "T11");
-    17 DefPenetrate "def_penetrate" "defPenetrate" false Some(0.), Some(1.), None;
+        None, None;
+    16 MaxDeployCount "max_deploy_count" "maxDeployCount" true Some(0.), None;
+    17 DefPenetrate "def_penetrate" "defPenetrate" false Some(0.), Some(1.);
     18 ResPenetrate "magic_resist_penetrate" "magicResistPenetrate" false
-        Some(0.), Some(1.), None;
+        Some(0.), Some(1.);
     /// The share of the maximum HP that is added to [`Self::HpRecovery`].
     19 HpRecoveryByMaxHp "hp_recovery_per_sec_by_max_hp_ratio" "hpRecoveryPerSecByMaxHpRatio" false
-        Some(0.), Some(1.), None;
+        Some(0.), Some(1.);
     /// The taunt level, -2 to 2. Whoever chooses by hatred prefers the higher whole level.
-    20 TauntLevel "taunt_level" "tauntLevel" true Some(-2.), Some(2.), None;
-    21 RespawnTime "respawn_time" "respawnTime" true Some(0.), None, waits!(Cards "T11");
-    22 MaxDeckStackCnt "max_deck_stack_cnt" "maxDeckStackCnt" true Some(0.), None, waits!(Cards "T11");
+    20 TauntLevel "taunt_level" "tauntLevel" true Some(-2.), Some(2.);
+    21 RespawnTime "respawn_time" "respawnTime" true Some(0.), None;
+    22 MaxDeckStackCnt "max_deck_stack_cnt" "maxDeckStackCnt" true Some(0.), None;
     /// How much of the force of a push it withstands.
-    23 MassLevel "mass_level" "massLevel" true None, None, None;
+    23 MassLevel "mass_level" "massLevel" true None, None;
     /// What it adds to the force of its pushes.
-    24 BaseForceLevel "base_force_level" "baseForceLevel" true None, None, None;
-    25 DefPenetrateFixed "def_penetrate_fixed" "defPenetrateFixed" false Some(0.), None, None;
+    24 BaseForceLevel "base_force_level" "baseForceLevel" true None, None;
+    25 DefPenetrateFixed "def_penetrate_fixed" "defPenetrateFixed" false Some(0.), None;
     /// What the time that a resistable buff has left is multiplied by.
     26 OneMinusStatusResistance "one_minus_status_resistance" "oneMinusStatusResistance" false
-        Some(0.001), Some(1000.), None;
+        Some(0.001), Some(1000.);
     27 ResPenetrateFixed "magic_resist_penetrate_fixed" "magicResistPenetrateFixed" false
-        Some(0.), None, None;
-    28 MaxEp "max_ep" "maxEp" true Some(0.), Some(1000.), None;
+        Some(0.), None;
+    28 MaxEp "max_ep" "maxEp" true Some(0.), Some(1000.);
     /// How many points of each element come back in a second.
-    29 EpRecovery "ep_recovery_per_sec" "epRecoveryPerSec" false Some(0.), None, None;
+    29 EpRecovery "ep_recovery_per_sec" "epRecoveryPerSec" false Some(0.), None;
     /// What [`Self::SpRecovery`] is multiplied by.
-    30 SpRecoverRatio "sp_recover_ratio" "spRecoverRatio" false Some(0.), None, None;
+    30 SpRecoverRatio "sp_recover_ratio" "spRecoverRatio" false Some(0.), None;
     31 EpDamageResistance "ep_damage_resistance" "epDamageResistance" false
-        Some(0.), Some(100.), None;
-    32 EpResistance "ep_resistance" "epResistance" false Some(0.), Some(100.), None;
+        Some(0.), Some(100.);
+    32 EpResistance "ep_resistance" "epResistance" false Some(0.), Some(100.);
     33 HitratePhysical "damage_hitrate_physical" "damageHitratePhysical" false
-        Some(0.), Some(1.), None;
+        Some(0.), Some(1.);
     34 HitrateMagical "damage_hitrate_magical" "damageHitrateMagical" false
-        Some(0.), Some(1.), None;
+        Some(0.), Some(1.);
     /// How fast the unit recovers from the break of an element, and the buffs of that pass.
     35 EpBreakRecoverSpeed "ep_break_recover_speed" "epBreakRecoverSpeed" false
-        Some(0.), None, None;
-    36 SlowDown "slow_down" "slowDown" false Some(0.), Some(1.), None;
-    37 BlockRadiusScale "block_radius_scale" "blockRadiusScale" false Some(0.), None, None;
+        Some(0.), None;
+    36 SlowDown "slow_down" "slowDown" false Some(0.), Some(1.);
+    37 BlockRadiusScale "block_radius_scale" "blockRadiusScale" false Some(0.), None;
 }
 
 /// The lower and the upper end that a value is kept between.

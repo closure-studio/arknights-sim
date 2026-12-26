@@ -691,9 +691,22 @@ pub fn replay(reference: &Trace, data: &GameData, prefabs: &PrefabData) -> Resul
     } = &reference.header;
     let stage = Run::load(data, stage_id, prefabs, input).map_err(ReplayError::Load)?;
     let end = reference.records.last().map_or(0, |r| r.frame);
-    let mut battle = BattleController::with_global_counter(*seed, *counter);
+    let mut battle = BattleController::new(*seed);
     battle.record_trace();
-    battle.start_game(Arc::new(stage));
+    battle
+        .start_recording_at(Arc::new(stage), *counter)
+        .map_err(|actual| {
+            ReplayError::Difference(Difference {
+                ordinal: 1,
+                frame: 0,
+                phase: None,
+                kind: Kind::Start,
+                uid: None,
+                field: "counter",
+                expected: counter.to_string(),
+                actual: actual.to_string(),
+            })
+        })?;
     let finished = |battle: &BattleController| battle.game().and_then(Game::result).is_some();
     while !finished(&battle) && battle.fixed_frame_cnt() < end {
         battle.on_tick(|_, _| {});

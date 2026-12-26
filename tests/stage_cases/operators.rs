@@ -324,12 +324,16 @@ fn run_admission_rejects_unsupported_inputs_with_context() {
             "{error}"
         );
     };
-    let mut i = input(&[RANG], &[(1, 2, 1)]);
+    let mut i = input(&[RANG], &[(1, 3, 1)]);
     reject(i.clone(), "operation.op");
     i.operations[0].op = 0;
     i.squad[0].potential = 6;
     reject(i, "potential");
-    reject(input(&[RANG, BUBBLE], &[(1, 0, 1)]), "unreferenced");
+    // 27850A0: even a reserve with no log participates in both deck previews.
+    run(&FIXTURE, &input(&[RANG, BUBBLE], &[(1, 0, 1)]), &PREFABS).unwrap();
+    let mut missing = input(&[RANG], &[(1, 0, 1)]);
+    missing.operations[0].card = 2;
+    reject(missing, "operation.card");
     let mut invalid = input(&[RANG], &[(1, 0, 1)]);
     invalid.operations[0].stamp = f32::MAX.to_bits();
     reject(invalid, "stamp");
@@ -402,7 +406,7 @@ fn exported_operators_load_or_name_the_missing_dependency() {
                 "",
                 "",
                 "BuffDuringCastingFixed",
-                "no part is registered for KillTokens",
+                "no part is registered for DamageViaCurHpRatio",
             ],
         ),
     ];
@@ -576,7 +580,7 @@ fn invalid_attack_data_is_local_to_its_users() {
         (SABER, "MeleeAttack", "_resetCdStrategy", json!(4)),
         (SABER, "SkeletonAnimation", "timeScale", json!("40000000")),
         (RANG, "Character", "_clearProjectileWhenDead", json!(2)),
-        (RANG, "Character", "_isFixedRotation", json!(1)),
+        (RANG, "Character", "_isFixedRotation", json!(2)),
         (RANG, "RangedAttack", "_atkScale", json!("7fc00000")),
         (RANG, "SelectorTrigger", "_keepTarget", json!(2)),
         (
@@ -871,7 +875,7 @@ fn a_heal_field_without_a_model_is_refused_by_name() {
             ADVANCED,
             "_postFilter",
             json!(9),
-            "require another kind of sort: only 0, 2, 3, 4, 6, 8, 11, 14 and 27 come before P6",
+            "require another kind of sort: only 0, 2, 3, 4, 6, 8, 11, 14, 27, 34 and 64 come before P6",
         ),
     ] {
         let error = why(class, name, &value);

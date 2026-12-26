@@ -262,8 +262,12 @@ impl Components {
                     .components
                     .get(&k)
                     .ok_or_else(|| f.reject("_selector", Data("require a selector component")))?;
-                let selector =
-                    super::search::selector(&f.below("_selector."), h, Some(component.id), false)?;
+                let selector = super::search::selector(
+                    &f.below("_selector."),
+                    h,
+                    Some(component.id),
+                    built.as_ref().is_ok_and(|class| class.targets_tiles()),
+                )?;
                 Ok(selector.set_up(row.sources.searches))
             })
             .transpose()
@@ -490,6 +494,16 @@ impl AbilityRow for Row<'_, '_, '_> {
     }
     fn passive(&mut self, buffs: BuffList) {
         self.passive = buffs;
+    }
+    fn target_range(&mut self) -> Checked<crate::entity::RangeId> {
+        let h = self.sources.hierarchy;
+        let key = "_targetRange";
+        let component = reference(self.f, h, &self.c.data, key)?
+            .and_then(|k| h.components.get(&k))
+            .filter(|c| super::modes::is_range(c.name))
+            .ok_or_else(|| self.f.reject(key, Data("require a local range")))?;
+        let range = super::search::range(self.f, h, component.owner)?;
+        Ok(self.sources.searches.range(range))
     }
     fn range(&mut self) -> Checked<()> {
         let range = super::search::range(self.f, self.sources.hierarchy, self.c.owner)?;

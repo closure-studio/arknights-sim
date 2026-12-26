@@ -154,10 +154,12 @@ pub(super) fn is_selector(class: &str) -> bool {
         && selector_source(class).is_none()
 }
 
-/// Matches exactly the 14 Range subclasses in schema.json.
+/// Range references belong to the battle namespace, not to the behaviours and validators using them.
 pub(super) fn is_range(class: &str) -> bool {
-    class.strip_prefix("Torappu.Battle.").is_some_and(|n| {
-        n.contains("Range") && !n.contains("Selector") && !n.starts_with("Abilities.")
+    class.strip_prefix("Torappu.Battle.").is_some_and(|name| {
+        !name.contains('.')
+            && !name.contains("Selector")
+            && (name.ends_with("Range") || name == "CrossTileRangeWithDist")
     })
 }
 
@@ -276,14 +278,14 @@ pub(super) fn is_ability(c: &Component<'_>) -> bool {
 }
 
 /// The talent of a prefab without modes, if it has one, and its `_defaultModeIndex`.
-pub(super) fn lone_talent(h: &Hierarchy<'_>) -> Result<Option<(Talent, i32)>> {
+pub(super) fn lone_talent(h: &Hierarchy<'_>) -> Result<Option<Talent>> {
     let mut components = h.components.values();
     let found = components.find(|c| c.data.declares("_overwriteTalentKey"));
     let read = |c: &Component<'_>| {
         let mut own = h.components.values().filter(|a| a.owner == c.owner);
         let ability = own.find(|a| is_ability(a)).map(Ability::read).transpose()?;
-        let default = c.data.get("_defaultModeIndex")?.typed("int")?.int()?;
-        Ok((talent(h, c, &[], ability.map(Arc::new))?, default))
+        // Only Talent subclasses declare a default mode. talent() reads it for those.
+        talent(h, c, &[], ability.map(Arc::new))
     };
     found.map(read).transpose()
 }

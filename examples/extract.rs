@@ -519,8 +519,7 @@ struct Spawn {
     position: (u32, u32),
 }
 
-// Only operated members (native squad order) participate in basic battle. The same set
-// selects pre-game card transitions; temporary loading bodies are not live units.
+// Deck generation visits the whole squad twice (27850A0), whether or not a member is deployed.
 fn inputs(case: &Value, task: &Value) -> Result<Input> {
     let mut input = Input::default();
     let troop: Value =
@@ -539,10 +538,10 @@ fn inputs(case: &Value, task: &Value) -> Result<Input> {
     }
     for m in case["squad"].as_array().ok_or("missing squad")? {
         let id: u32 = serde_json::from_value(m["charInstId"].clone())?;
-        let card = id | 0x80000000;
-        if !input.operations.iter().any(|o| o.card == card) {
-            continue;
+        if id == 0 || id >= 0x20000000 {
+            return Err(format!("member {id} needs the original slot conversion").into());
         }
+        let card = id | 0x80000000;
         let ch = &troop["chars"][id.to_string()];
         if ch["instId"] != id
             || ch["level"] != m["level"]
@@ -862,13 +861,10 @@ fn unit_records(
     })?];
     for row in b.rows("card") {
         let card = row.num(5)?;
-        if !input.squad.iter().any(|m| m.card == card) {
-            row.check(
-                row.seq() < start.seq(),
-                "unoperated card changed during battle",
-            )?;
-            continue;
-        }
+        row.check(
+            input.squad.iter().any(|m| m.card == card),
+            "card outside the representable squad",
+        )?;
         let period = row.get(8)?[0]
             .as_str()
             .ok_or_else(|| row.error("expected respawn period"))?

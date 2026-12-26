@@ -2,6 +2,7 @@
 //! it: another one is an implementation here and a line there.
 mod bounce;
 mod character;
+mod device;
 pub(crate) mod enemy;
 pub(crate) mod followers;
 mod football;
@@ -44,6 +45,48 @@ pub(crate) const UNITS: &[(&str, UnitKind, UnitReader)] = &[
         "Torappu.Battle.Character",
         UnitKind::Character,
         CharacterClass::read,
+    ),
+    ("Torappu.Battle.Token", UnitKind::Character, device::token),
+    ("Torappu.Battle.Trap", UnitKind::Character, device::trap),
+    (
+        "Torappu.Battle.MapDependentTrap",
+        UnitKind::Character,
+        device::map_trap,
+    ),
+    (
+        "Torappu.Battle.BossHudTrap",
+        UnitKind::Character,
+        device::trap,
+    ),
+    (
+        "Torappu.Battle.GiantTrap",
+        UnitKind::Character,
+        device::giant,
+    ),
+    (
+        "Torappu.Battle.RallyPoint",
+        UnitKind::Character,
+        device::rally,
+    ),
+    (
+        "Torappu.Battle.PropLikeTrap",
+        UnitKind::Character,
+        device::prop,
+    ),
+    (
+        "Torappu.Battle.PropLikeStaticBlockToken",
+        UnitKind::Character,
+        device::cage,
+    ),
+    (
+        "Torappu.Battle.SandboxResTrap",
+        UnitKind::Character,
+        device::sandbox,
+    ),
+    (
+        "Torappu.Battle.SandboxV3ResTrap",
+        UnitKind::Character,
+        device::sandbox_v3,
     ),
     ("Torappu.Battle.Enemy", UnitKind::Enemy, |_| {
         Ok(Arc::new(EnemyClass))

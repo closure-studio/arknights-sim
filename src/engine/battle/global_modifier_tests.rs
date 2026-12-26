@@ -218,7 +218,7 @@ fn a_change_of_the_cost_goes_by_the_mode_and_its_source() {
     ];
     for (case, sourced, change, edit, expected, by, playing) in cases {
         let (mut b, [first, _], log) = told(edit, true);
-        b.set_cost(10);
+        b.set_side_cost(PlayerSide::Default, 10);
         let from = b.trace().unwrap().len();
         b.modify_cost(sourced.then_some(first), change);
         assert_eq!(log.take(), expected, "{case}");
@@ -251,7 +251,7 @@ fn a_change_of_the_cost_goes_by_the_mode_and_its_source() {
 fn a_source_hears_what_its_change_has_come_to() {
     for (from, change, came) in [(10, 5, 5), (97, 5, 2), (99, 5, 0), (3, -5, -3)] {
         let (mut b, first, _) = neighbours();
-        b.set_cost(from);
+        b.set_side_cost(PlayerSide::Default, from);
         let log = Log::default();
         let hears = log.clone();
         does(
@@ -321,12 +321,12 @@ fn a_node_changes_how_many_operators_there_can_be() {
         (2.9, false, 2),
     ] {
         assert!(run(&mut b, id, 0, &[limit(value, minus)]));
-        assert_eq!(b.player().limit, left);
+        assert_eq!(b.game().unwrap().player(PlayerSide::Default).limit, left);
     }
     // Without a key it does nothing, and says so (31D5E48).
     let none = limit(1., false).but("_blackboardKey", json!(""));
     assert!(!run(&mut b, id, 0, &[none]));
-    assert_eq!(b.player().limit, 2);
+    assert_eq!(b.game().unwrap().player(PlayerSide::Default).limit, 2);
 
     let second = |limit| {
         let squad = [
@@ -339,7 +339,11 @@ fn a_node_changes_how_many_operators_there_can_be() {
         let mut b = super::side_tests::start(run);
         run_to(&mut b, 600);
         assert_eq!(b.operators().count(), 1);
-        b.modify_character_limit(None, limit - b.player().limit);
+        b.modify_character_limit(
+            None,
+            limit - b.game().unwrap().player(PlayerSide::Default).limit,
+            false,
+        );
         run_to(&mut b, 700);
         b.operators().count()
     };
@@ -354,19 +358,20 @@ fn a_node_changes_the_most_that_the_cost_can_be() {
         let (mut b, id, _) = neighbours();
         let cap = b.game().unwrap().run.cap;
         assert_eq!(cap, 99);
-        b.set_cost(95);
+        b.set_side_cost(PlayerSide::Default, 95);
         let log = Log::default();
         let hears = log.clone();
         does(&mut b, id, BuffEvent::AppliedModifier, move |b, _| {
-            let player = b.player();
+            let player = b.game().unwrap().player(PlayerSide::Default);
             hears.say(format!("{}/{}", player.cost, player.max_cost));
         });
         assert!(run(&mut b, id, 0, &[max_cost(10., minus, ensures)]));
         let max = if minus { 89 } else { 99 };
         assert_eq!(log.take(), format!("95/{max}"));
-        assert_eq!((b.player().cost, b.player().max_cost), (cost, max));
+        let p = b.game().unwrap().player(PlayerSide::Default);
+        assert_eq!((p.cost, p.max_cost), (cost, max));
         assert!(run(&mut b, id, 0, &[max_cost(500., false, false)]));
-        assert_eq!(b.player().max_cost, 99);
+        assert_eq!(b.game().unwrap().player(PlayerSide::Default).max_cost, 99);
     }
 }
 
@@ -376,7 +381,7 @@ fn the_cost_comes_up_to_the_maximum_of_the_moment() {
     let mut b = alone("char_284_spot", &[], |_| {});
     run_to(&mut b, 40);
     let id = only(&b);
-    b.set_cost(50);
+    b.set_side_cost(PlayerSide::Default, 50);
     b.modify_max_cost(None, 52 - 99, false);
     run_to(&mut b, 200);
     assert_eq!(b.game().unwrap().cost(), 52);
@@ -403,7 +408,7 @@ fn a_loss_of_life_points_takes_the_temporary_ones_first() {
         (add_temporary(2.), 5, 4, 0, ""),
     ] {
         let (mut b, [id, _], told) = told(nothing, true);
-        let player = &mut b.running_game().player;
+        let player = b.running_game().player_mut(PlayerSide::Default);
         (player.life_point, player.temp_life_point) = (5, 2);
         let real = Log::default();
         let hears = real.clone();
@@ -418,7 +423,7 @@ fn a_loss_of_life_points_takes_the_temporary_ones_first() {
         assert!(run(&mut b, id, 0, std::slice::from_ref(&act)), "{act:?}");
         let expected = format!("{all} {log}");
         assert_eq!(told.take(), expected.trim_end(), "{act:?}");
-        let player = b.player();
+        let player = b.game().unwrap().player(PlayerSide::Default);
         let left = (player.life_point, player.temp_life_point);
         assert_eq!(left, (normal, temporary), "{act:?}");
         assert_eq!(real.take(), came.to_string(), "{act:?}");
@@ -438,7 +443,7 @@ fn a_loss_of_life_points_takes_the_temporary_ones_first() {
 #[test]
 fn too_many_life_points_are_lost() {
     let (mut b, ..) = told(|_, _, _, _| {}, true);
-    b.running_game().player.life_point = 1;
+    b.running_game().player_mut(PlayerSide::Default).life_point = 1;
     for left in [(1 << 30) + 1, 0] {
         assert!(b.modify_life_point(None, 1 << 30));
         assert_eq!(b.game().unwrap().life_point(), left);
