@@ -12,7 +12,7 @@ use crate::engine::{
 };
 use crate::engine::{FIXED_DELTA_TIME_FP, UnitEvent};
 use crate::entity::{BattleSide, BuffData, DamageType, ELEMENTS, Element, ElementBreak, LifeType};
-use crate::stage::level::extra_ep;
+use crate::stage::enemy::extra_ep;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -624,8 +624,8 @@ fn a_unit_comes_with_full_elements() {
             .passive_talent(None, true, vec![with(buff("less", &less), &[])]);
         op.talents.push(talent);
         learn(run);
-        for (data, _) in run.stage.enemies.values_mut() {
-            data.extra_ep = 1000;
+        for own in &mut run.stage.enemies.0 {
+            Arc::make_mut(&mut own.data).extra_ep = 1000;
         }
     });
     assert_eq!(left(&b, rangers), whole([400; 5]));

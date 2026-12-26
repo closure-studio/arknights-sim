@@ -2,6 +2,7 @@
 use super::BattleController;
 use crate::engine::{Flag, Fp, InstanceId, ObjectPtr};
 use crate::entity::Spared;
+use crate::stage::map::MotionMode;
 use std::sync::Arc;
 
 mod options;
@@ -96,7 +97,7 @@ impl BattleController {
     }
     /// Whether Entity.changeableMotionMode is WALK, as that of an operator is.
     pub(crate) fn on_ground(&self, id: InstanceId) -> bool {
-        !self.is_enemy(id) || self.enemy(id).ground
+        !self.is_enemy(id) || self.enemy(id).motion() == MotionMode::Walk
     }
     /// CharacterData.profession of an operator.
     pub(crate) fn profession(&self, id: InstanceId) -> i32 {
@@ -107,8 +108,7 @@ impl BattleController {
     /// (2B5AC0C).
     pub(crate) fn hatred(&self, id: InstanceId) -> Fp {
         if self.is_enemy(id) {
-            let game = self.game().expect("units exist only in a game");
-            self.enemy(id).hatred(game.stage())
+            self.enemy_hatred(id)
         } else {
             self.character(id).hatred()
         }

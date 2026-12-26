@@ -1,5 +1,7 @@
 use std::panic::{RefUnwindSafe, UnwindSafe};
 
+use crate::stage::GridPosition;
+
 use super::{BattleController, GameResult, InstanceId, LegacyRandom, Modifier, Routine, Step};
 
 /// IGameMode (cs 598881). What a method does by itself is what DefaultGameMode (cs 543573) does. The
@@ -48,6 +50,17 @@ pub trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
         _battle: &mut BattleController,
         _modifier: &mut Modifier,
     ) {
+    }
+
+    /// CheckEnemyCanExit (0x2D93558): whether an enemy at the end of its way leaves the battle there.
+    fn can_enemy_exit(&self, _battle: &BattleController, _enemy: InstanceId) -> bool {
+        true
+    }
+
+    /// Whether FetchValidMapGrids (0x2D9364C) has `tile`, or has no limit at all: where an enemy that is
+    /// pushed can be.
+    fn is_grid_valid(&self, _battle: &BattleController, _tile: GridPosition) -> bool {
+        true
     }
 
     /// OnPlayerLifeToZero (0x2D92FF8), at once when no life point is left.

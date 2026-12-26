@@ -1,6 +1,6 @@
 //! Which fields of the components that a run takes nobody has read.
 use super::*;
-use Unused::{Baked, Battle, Native, P6, T12};
+use Unused::{Baked, Battle, Native};
 use std::cell::RefCell;
 use std::collections::HashSet;
 
@@ -175,16 +175,6 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
             "_showSpAsBulletMode",
         ],
     ),
-    ("_canNotExit", Native, &["_spineLikeHeightUpdateRatio"]), // `_useSpineLikeHeightUpdate` (2BA1DB0)
-    ("_canNotExit", P6, &["_locateRange"]), // Of HasCharacterInCertainDirection (333FE54).
-    (
-        "_canNotExit",
-        T12,
-        &[
-            "_allowFalldownWhenReborn",  // 2B81DDC
-            "_groundBoundHeightZOffset", // 2BAFC20
-        ],
-    ),
     (
         "_generalAbilities",
         Battle,
@@ -238,7 +228,7 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
             "_useNewSpineFormat",
         ],
     ),
-    ("_spineScale", T12, &["_flyHitOffset"]), // Of an operator in the air (26A6F60).
+    ("_spineScale", Native, &["_flyHitOffset"]), // Only an operator in the air has it, and none is (26A6F60).
     ("animKey", Native, &["ignoreMissing"]),
     ("mixAnimName", Native, &["mixAnimName"]), // No unit plays a pair that asks for it (26BBA24).
     (
@@ -267,9 +257,10 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
     ),
     ("m_IsTrigger", Native, &["m_Density"]), // `m_UseAutoMass` (libunity 56EB10)
     ("m_BodyType", Native, &["m_AngularDrag"]), // `m_Constraints` 4 stops every rotation.
+    // No body that moves is fast enough to pass a tile in one step, or rests as long as a force acts.
     (
         "m_BodyType",
-        T12,
+        Native,
         &["m_CollisionDetection", "m_SleepingMode"],
     ),
     // A tile.

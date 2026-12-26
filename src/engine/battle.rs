@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use crate::entity::{BattleSide, Kept};
@@ -41,9 +41,14 @@ mod buff_time_tests;
 #[cfg(test)]
 mod cast_tests;
 mod class;
+mod collision;
+mod control;
+mod cursor;
+mod displace;
 mod element;
 #[cfg(test)]
 mod element_tests;
+mod enemy_skill;
 #[cfg(test)]
 mod event_tests;
 mod facing;
@@ -63,6 +68,7 @@ mod modifier;
 #[cfg(test)]
 mod modifier_tests;
 mod mount;
+mod movement;
 #[cfg(test)]
 mod node_tests;
 #[cfg(test)]
@@ -123,9 +129,11 @@ mod turn_tests;
 pub use buff::{BuffError, BuffId};
 pub(crate) use buff_service::By;
 pub(crate) use class::{UnitClass, Written};
+pub use displace::BlinkTime;
 pub(crate) use lifecycle::Reason;
 pub(crate) use modifier::HpSwitches;
-pub(crate) use push::{FORCES, ZERO_INDEX};
+pub use movement::Remote;
+pub(crate) use push::Forces;
 pub(crate) use target::{
     Ask, Checks, Given, HitRangeProvider, MOST, OnTiles, OptionsData, Range, RangeClass, RangeData,
     RangeOptions, RangeRef, RangeRow, RangeTable, Reference, Search, Selector, SelectorClass,
@@ -171,6 +179,8 @@ pub struct SchedulerCounts {
 #[derive(Clone)]
 pub struct Game {
     pub(crate) run: Arc<Run>,
+    /// That of the run, with what the battle has changed in it.
+    stage: Stage,
     player: player::Player,
     /// BattleCostManager.m_costLockReason, one for all players.
     cost_lock: i32,
@@ -179,8 +189,13 @@ pub struct Game {
     result: Option<GameResult>,
     map_random: LegacyRandom,
     on_tiles: OnTiles,
-    /// By enemy template, the pooled objects. The last one to come is the first to go (49FD008, 49FC54C).
-    pooled: Vec<Vec<Kept>>,
+    /// Whose solid colliders touch, by their UIDs.
+    collisions: BTreeSet<(u32, u32)>,
+    /// By their tile.
+    belts: BTreeMap<(i32, i32), Vec<Arc<dyn movement::Belt>>>,
+    /// By the key of its prefab, the pooled objects of enemies. The last one to come is the first to go
+    /// (49FD008, 49FC54C).
+    pooled: BTreeMap<Arc<str>, Vec<Kept>>,
     scheduler: scheduler::Scheduler,
     scheduler_host: CoroutineHost,
     // Recycle waits outlive the scheduler host stopped by finish_game.
@@ -189,7 +204,7 @@ pub struct Game {
 
 impl Game {
     pub fn stage(&self) -> &Stage {
-        &self.run.stage
+        &self.stage
     }
 
     pub fn result(&self) -> Option<GameResult> {
@@ -198,7 +213,7 @@ impl Game {
 
     /// The side and the place of the unit that `object` was last, while it waits in its pool.
     fn last_state(&self, object: u32) -> Option<(BattleSide, Vec2)> {
-        let mut pooled = self.pooled.iter().flatten().chain(self.player.kept());
+        let mut pooled = self.pooled.values().flatten().chain(self.player.kept());
         pooled.find(|kept| kept.object == object)?.last
     }
 }
@@ -207,6 +222,7 @@ impl Game {
 #[derive(Clone)]
 pub struct BattleController {
     mode: Arc<dyn GameMode>,
+    remote: Remote,
     game: Option<Game>,
     records: Option<Vec<Record>>,
     pub(super) phase: Option<Phase>,
@@ -267,6 +283,7 @@ impl BattleController {
         mode.on_important_random_reset(random_seed, &mut random_imp);
         Self {
             mode,
+            remote: Remote::default(),
             game: None,
             records: None,
             phase: None,
@@ -297,6 +314,12 @@ impl BattleController {
             selectors: Heap::default(),
             triggers: Heap::default(),
         }
+    }
+
+    /// What the server has switched on or off, which stays for the whole battle.
+    pub fn set_remote(&mut self, remote: Remote) {
+        assert!(self.game.is_none(), "set_remote called after start_game");
+        self.remote = remote;
     }
 
     /// A trace starts at StartGame, so it must be requested before.
@@ -337,11 +360,19 @@ impl BattleController {
         self.game = Some(Game {
             map_random,
             on_tiles: OnTiles::default(),
+            collisions: BTreeSet::new(),
+            belts: BTreeMap::new(),
             // Loading has recycled one of each without Entity.Init (_CreateEnemyItem 2A2DCA0).
-            pooled: vec![vec![Kept::default()]; stage.enemies.len()],
+            pooled: stage
+                .enemies
+                .0
+                .iter()
+                .map(|own| (Arc::clone(&own.prefab_key), vec![Kept::default()]))
+                .collect(),
             player: player::Player::new(&run),
             cost_lock: 0,
             retry_failed_logs,
+            stage: stage.clone(),
             run,
             result: None,
             scheduler: scheduler::Scheduler::default(),
@@ -362,9 +393,10 @@ impl BattleController {
         Some((self.game.as_ref()?.stage(), &mut self.object_manager))
     }
 
-    pub(crate) fn pool_enemy(&mut self, template: usize, kept: Kept) -> SchedulerCounts {
+    pub(crate) fn pool_enemy(&mut self, prefab_key: &str, kept: Kept) -> SchedulerCounts {
         let game = self.running_game();
-        game.pooled[template].push(kept);
+        let pool = game.pooled.get_mut(prefab_key);
+        pool.expect("its enemy came from it").push(kept);
         game.counts()
     }
 

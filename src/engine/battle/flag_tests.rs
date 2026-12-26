@@ -14,6 +14,7 @@ use crate::engine::{
     Arg, BuffEvent, EnemyState, FIXED_DELTA_TIME_FP, Flag, Fp, InstanceId, UnitEvent,
 };
 use crate::entity::{AbilityBuff, Attribute, Character, FLAGS, Flags, Masks, Provider, Spared};
+use crate::stage::map::MotionMode;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -165,7 +166,7 @@ fn the_unit_is_told_which_flag_has_changed() {
 #[test]
 fn a_push_brings_a_flag_and_takes_it_away() {
     let (mut b, spot) = crowd();
-    let slime = b.character(spot).blocked[0];
+    let slime = b.unit(spot).block.list[0];
     let buffs = [
         (BuffEvent::AbnormalFlagDirty, 3),
         (BuffEvent::BeforeExitUnbalancedState, 4),
@@ -177,7 +178,7 @@ fn a_push_brings_a_flag_and_takes_it_away() {
         &[(UnitEvent::AbnormalFlagDirty, 3)],
         &[],
     );
-    let push = |b: &mut BattleController| b.knock_back(slime, (1., 0.), 450.);
+    let push = |b: &mut BattleController| b.knock_back(slime, (1., 0.), 450., true);
     assert_eq!(costs(&mut b, push), [13, 3]);
     assert!(b.enemy(slime).unit.block_free());
     assert_eq!(costs(&mut b, push), [0; 0], "it is in the state already");
@@ -244,7 +245,7 @@ fn a_buff_does_not_act_in_the_states_that_its_data_name() {
     ];
     for state in states {
         let (mut b, spot) = crowd();
-        let slime = b.character(spot).blocked[0];
+        let slime = b.unit(spot).block.list[0];
         let own = states.map(|state| {
             let mut own = alone("own");
             own.edit().stoppers = state.bit();
@@ -266,7 +267,7 @@ fn a_buff_does_not_act_in_the_states_that_its_data_name() {
 #[test]
 fn a_unit_off_the_ground_can_be_bound_to_it_and_leave_it_again() {
     let (mut b, spot) = crowd();
-    let slime = b.character(spot).blocked[0];
+    let slime = b.unit(spot).block.list[0];
     let (up, down) = (&[Flag::Levitate][..], &[Flag::GroundBound][..]);
     let forced = &[Flag::Levitate, Flag::ForceLevitate][..];
     let put = |b: &mut BattleController, id, flags| b.put(id, None, gives("own", flags));
@@ -295,7 +296,7 @@ fn a_unit_off_the_ground_can_be_bound_to_it_and_leave_it_again() {
     assert_eq!(state(&b), (false, false));
 
     // One that flies by itself.
-    b.enemy_mut(slime).ground = false;
+    b.enemy_mut(slime).motion = MotionMode::Fly;
     assert_eq!(put(&mut b, slime, up), 0);
     let bound = put(&mut b, slime, down);
     assert!(bound != 0 && put(&mut b, slime, up) != 0);
@@ -306,7 +307,7 @@ fn a_unit_off_the_ground_can_be_bound_to_it_and_leave_it_again() {
 #[test]
 fn what_is_spared_does_not_hide() {
     let (b, spot) = crowd();
-    let slime = b.character(spot).blocked[0];
+    let slime = b.unit(spot).block.list[0];
     let hides = |masks: Masks, spared| {
         let mut b = b.clone();
         b.put(slime, None, masked("own", masks));
@@ -345,7 +346,7 @@ fn what_is_spared_does_not_hide() {
 #[test]
 fn a_node_asks_for_everything_that_makes_a_target_free() {
     let (b, spot) = crowd();
-    let slime = b.character(spot).blocked[0];
+    let slime = b.unit(spot).block.list[0];
     let takes = |b: &BattleController, free: bool, motion_free: bool| {
         let fields = json!({
             "_targetType": "TARGET",
@@ -379,7 +380,7 @@ fn a_node_asks_for_everything_that_makes_a_target_free() {
 #[test]
 fn a_heavy_enemy_comes_down_after_half_the_time() {
     let (b, spot) = crowd();
-    let slime = b.character(spot).blocked[0];
+    let slime = b.unit(spot).block.list[0];
     let time = |mass, flag| {
         let mut b = b.clone();
         b.unit_mut(slime)

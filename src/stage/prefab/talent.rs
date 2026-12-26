@@ -83,7 +83,8 @@ impl TalentPrefab {
             .ok_or_else(|| f.reject(&talent.class, Skills("no registered talent component")))?;
         let own = f.below(&format!("{}.", short(component.name)));
         let class = read(&mut Raw(&own, d))?;
-        let dummy = Raw(&own, d).truth("_attachInDummy")?;
+        // Only a Talent attaches buffs, and has the switch.
+        let dummy = d.declares("_attachInDummy") && Raw(&own, d).truth("_attachInDummy")?;
         let mut requests = Vec::new();
         for part in subtree(h, component.owner) {
             requests.extend(common::requests(f, part)?);

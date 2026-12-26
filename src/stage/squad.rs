@@ -1,12 +1,14 @@
 use super::assembly::{Assembly, Parameters};
 use super::collect;
+use super::enemy::EnemyEntry;
+use super::map::MotionMode;
 use super::parameters::{Attributes, CharacterRow, Frame, KeyFrames, add, keyframes, write};
 use super::talent::Talents;
 use super::{GameData, GridPosition, PrefabData, SkillType, Stage};
 use crate::engine::{Attribute, Blackboard, Fp, Panel, RangeOptions, RangeTable, UnitClass};
 use crate::entity::{
     ATTRIBUTES, AttributeRow, BuffData, BuffTemplate, Combat, ComponentKey, Masks, ProjectileData,
-    Skill, TalentSpec,
+    Recovery, Skill, TalentSpec,
 };
 use crate::parts::NODES;
 use crate::parts::node::Templates;
@@ -98,6 +100,8 @@ pub(crate) struct Operator {
     pub tags: Vec<String>,
     /// CharacterData.profession, a ProfessionCategory.
     pub profession: i32,
+    /// `_blockMode` and `_ignoreBlockMode`.
+    pub block: (MotionMode, bool),
     /// Whether it takes one of the `characterLimit` places and needs a free one.
     pub occupies: bool,
     /// The mask of tiles it can be deployed on.
@@ -140,13 +144,13 @@ pub struct Run {
     pub(crate) breaks: BTreeMap<String, Arc<BuffData>>,
     /// The projectiles that a node can launch, by key.
     pub(crate) shots: BTreeMap<String, Arc<ProjectileData>>,
-    /// Empty without a squad, when no one looks for a target.
+    /// Empty without anybody who fights.
     pub(crate) ranges: RangeTable,
     pub(crate) operations: Vec<Request>,
 }
 
 /// Attributes.Reset 26FC2E8.
-fn panel(a: Attributes) -> Panel {
+pub(super) fn panel(a: Attributes) -> Panel {
     let mut panel = Panel([0; Panel::LEN]);
     for &AttributeRow { attribute, .. } in ATTRIBUTES {
         let value = Fp::from_float(a[attribute as usize]);
@@ -171,8 +175,11 @@ pub(crate) struct EnemySpec {
     pub panel: Panel,
     pub combat: Combat,
     pub volume: i32,
-    /// See [`PrefabData::die_time`].
+    /// See [`PrefabData::end_time`].
     pub die: Option<f32>,
+    pub exit: Option<f32>,
+    pub sp: Option<Recovery>,
+    pub talents: Vec<TalentSpec>,
 }
 // FavorDB uses a step lookup.
 fn bracket<T>(frames: &KeyFrames<T>, level: i32) -> (&T, &T, f32) {
@@ -197,7 +204,7 @@ fn interpolate(frames: &KeyFrames<Frame>, level: i32) -> Attributes {
 
 /// UnitMode.OnInit 2BCA688-748: the radius that a mode asks its ranges for, from that of its unit and the board of
 /// its attack.
-fn mode_radius(own: f32, board: &Blackboard) -> f32 {
+pub(super) fn mode_radius(own: f32, board: &Blackboard) -> f32 {
     let scaled = board
         .number("range_scale")
         .map_or(own, |scale| if own < 0. { scale } else { own * scale });
@@ -215,7 +222,13 @@ fn attributes_at(m: &Member, row: &CharacterRow<'_>, battle_phases: &KeyFrames<i
 }
 
 /// Whether a run executes `mode`, which what is at `path` puts its member in.
-fn executes(log: &Log, combat: &Combat, mode: usize, path: &str, file: &Path) -> Result<()> {
+pub(super) fn executes(
+    log: &Log,
+    combat: &Combat,
+    mode: usize,
+    path: &str,
+    file: &Path,
+) -> Result<()> {
     let refuse = |rule| log.refuse(file, format!("{path} mode {mode}"), rule);
     match combat.modes.get(mode).map(|mode| &mode.refusal) {
         Some(None) => Ok(()),
@@ -235,7 +248,7 @@ pub(super) struct Loader<'a> {
     pub file: &'a Path,
     pub prefabs: &'a PrefabData,
     pub templates: Templates<'a>,
-    ranges: &'a RangeTable,
+    pub ranges: &'a RangeTable,
     battle_phases: KeyFrames<i32>,
 }
 
@@ -326,30 +339,34 @@ impl Loader<'_> {
             tags: row.tags,
             profession: profession?,
             occupies,
+            block: p.block(&m.character),
             buildable,
         })
     }
 }
 
-/// One operator for each member of a squad, the templates of every buff that they can give, the buffs of the
-/// breaks that they can bring about, and the ranges.
-type Squad = (
-    Vec<Result<Operator>>,
-    BTreeMap<String, BuffTemplate>,
-    BTreeMap<String, Arc<BuffData>>,
-    BTreeMap<String, Arc<ProjectileData>>,
-    RangeTable,
-);
+/// Who fights: one operator for each member of a squad and one enemy for each that the level has, the templates
+/// of every buff that they can give, the buffs of the breaks that they can bring about, and the ranges.
+#[derive(Default)]
+pub(super) struct Fighters {
+    operators: Vec<Result<Operator>>,
+    pub enemies: Vec<Result<EnemySpec>>,
+    templates: BTreeMap<String, BuffTemplate>,
+    breaks: BTreeMap<String, Arc<BuffData>>,
+    shots: BTreeMap<String, Arc<ProjectileData>>,
+    ranges: RangeTable,
+}
 
-/// Reads the rows of the `members`, collects what they name, and makes each of them.
-fn squad(
+/// Reads the rows of the `members`, collects what they and the `enemies` name, and makes each of them.
+pub(super) fn fighters(
     log: &Log,
     data: &GameData,
     prefabs: &PrefabData,
     members: &[Member],
+    enemies: &[EnemyEntry],
     file: &Path,
-) -> Result<Squad> {
-    if members.is_empty() {
+) -> Result<Fighters> {
+    if members.is_empty() && enemies.is_empty() {
         return Ok(Default::default());
     }
     let rows = members.iter().enumerate().map(|(i, m)| {
@@ -369,8 +386,13 @@ fn squad(
         .flat_map(|(m, row)| prefabs.requests(&m.character, &row.parameters, &row.prefabs));
     let launchers =
         known.flat_map(|(m, row)| prefabs.launchers(&m.character, &row.parameters, &row.prefabs));
+    let foes = enemies
+        .iter()
+        .filter_map(|own| prefabs.enemy_record(&own.prefab_key));
+    let launchers = launchers.chain(foes);
     let own = rows.iter().filter_map(|(_, row)| row.as_ref().ok());
     let boards = own.flat_map(|row| row.parameters.boards());
+    let boards = boards.chain(enemies.iter().flat_map(|own| own.data.parameters.boards()));
     let raw = collect::templates(log, data, requests, prefabs, launchers, boards);
     let table = log.json(&data.root.join("excel/range_table.json"));
     let favor_file = data.root.join("excel/favor_table.json");
@@ -397,13 +419,21 @@ fn squad(
     let operators = rows.into_iter();
     let operators = operators.map(|(m, row)| loader.operator(m, row?));
     let operators = operators.collect();
+    let enemies = enemies.iter().map(|entry| loader.enemy(entry)).collect();
     let Templates {
         read,
         breaks,
         shots,
         ..
     } = loader.templates;
-    Ok((operators, read, breaks, shots, ranges))
+    Ok(Fighters {
+        operators,
+        enemies,
+        templates: read,
+        breaks,
+        shots,
+        ranges,
+    })
 }
 
 /// The command of `op`. Without its operator or the stage, only what does not need them is judged.
@@ -476,40 +506,6 @@ fn highland(log: &Log, data: &GameData, level_id: &str) -> Result<f32> {
     Ok(height)
 }
 
-/// Enemy._AssignData (2B86B0C) sets up its components independently of the player's deck.
-fn enemies(log: &Log, stage: &Stage, prefabs: &PrefabData) -> Result<Vec<EnemySpec>> {
-    every(stage.enemies.iter().map(|(key, (enemy, prefab))| {
-        let panel = panel(enemy.attributes);
-        // 2B7F2F4. A radius of 0 is one. No layer has a board.
-        let own = enemy.range_radius.unwrap_or(-1.);
-        let board = Arc::new(Blackboard::default());
-        let options = |_| {
-            let radius = mode_radius(own, &board);
-            (Arc::clone(&board), RangeOptions { id: None, radius })
-        };
-        let combat = prefabs
-            .combat(log, key, false, options, None)
-            .map(|mut combat| {
-                combat.common_radius = own;
-                combat
-            });
-        let volume = enemy.block_volume.filter(|&v| v >= 0);
-        let die = if prefab.specific_dead {
-            prefabs.die_time(log, key)?
-        } else {
-            None
-        };
-        Ok(EnemySpec {
-            class: Arc::clone(&prefab.class),
-            side: prefab.side,
-            panel,
-            volume: volume.unwrap_or(prefab.volume),
-            combat: combat?,
-            die,
-        })
-    }))
-}
-
 impl Run {
     pub fn load(
         data: &GameData,
@@ -540,9 +536,9 @@ impl Run {
         });
         let limit = options("characterLimit").int();
         let period = options("costIncreaseTime").float();
-        let squad = squad(log, data, prefabs, &input.squad, &file);
         let level = stage.as_ref().map_err(|&e| e);
-        let enemies = level.and_then(|s| enemies(log, s, prefabs));
+        let foes = level.map_or(&[][..], |stage| &stage.enemies.0);
+        let fighters = fighters(log, data, prefabs, &input.squad, foes, &file);
         let mut timed = Ok(());
         let operations = input.operations.iter().map(|op| {
             let refuse = |field, rule| log.refuse(&file, field, Data(rule));
@@ -554,8 +550,8 @@ impl Run {
                 timed = Err(refuse("operation.stamp", rule));
             }
             let operator = index.and_then(|index| {
-                let (operators, ..) = squad.as_ref().map_err(|&e| e)?;
-                operators[index].as_ref().map_err(|&e| e)
+                let fighters = fighters.as_ref().map_err(|&e| e)?;
+                fighters.operators[index].as_ref().map_err(|&e| e)
             });
             let level = level.map(|stage| (stage, &value["mapData"]));
             Ok(Request {
@@ -575,7 +571,8 @@ impl Run {
             true => highland(log, data, &level_id)?,
             false => 0.,
         };
-        let (squad, templates, breaks, shots, ranges) = squad?;
+        let fighters = fighters?;
+        let enemies: Result<_> = fighters.enemies.into_iter().collect();
         let mut operations = operations.into_iter().collect::<Result<Vec<_>>>()?;
         timed?;
         // ReplayController..ctor 270B604, by the time alone (27D723C).
@@ -591,11 +588,11 @@ impl Run {
             limit: limit?.clamp(0, 99) as usize,
             period: Fp::from_float(period?),
             enemies: enemies?,
-            squad: squad.into_iter().collect::<Result<_>>()?,
-            templates,
-            breaks,
-            shots,
-            ranges,
+            squad: fighters.operators.into_iter().collect::<Result<_>>()?,
+            templates: fighters.templates,
+            breaks: fighters.breaks,
+            shots: fighters.shots,
+            ranges: fighters.ranges,
             operations,
         })
     }

@@ -1,7 +1,6 @@
-use super::admission::{self, Rejection};
 use super::parameters::{MemberParameters, PartPrefab, PartPrefabs};
 use crate::engine::UnitClass;
-use crate::entity::{BattleSide, Capsule};
+use crate::entity::BattleSide;
 use crate::parts::buff::{Place, Request};
 use crate::parts::unit::{UNITS, UnitKind};
 use crate::read::Rule::{Abilities, Cards, Data, Enemies};
@@ -14,29 +13,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[derive(Clone)]
-pub(crate) struct Prefab {
-    pub(crate) class: Arc<dyn UnitClass>,
-    pub(crate) side: BattleSide,
-    pub(crate) volume: i32,
-    pub(crate) steering_factor: f32,
-    pub(crate) max_steering_force: f32,
-    pub(crate) half_body_width: f32,
-    pub(crate) holder: (f32, f32),
-    /// The solid collider of a dynamic body. A kinematic body has none here.
-    pub(crate) capsule: Option<Capsule>,
-    /// `_useSpecificDeadAnim`: see [`PrefabData::die_time`].
-    pub(crate) specific_dead: bool,
-    /// Whether its body only turns left and right with its graphic (`_bodyDirectionPolicy`).
-    pub(crate) sideways: bool,
-    /// `_isFixedRotation`.
-    pub(crate) fixed: bool,
-}
-
-struct Record<T> {
-    file: PathBuf,
+struct TileRecord {
     text: String,
-    verdict: T,
+    verdict: Judged<()>,
 }
 
 /// A record that is not what its schema says stops its own reading. Whoever opens it reports that, and
@@ -46,8 +25,6 @@ type Result<T> = std::result::Result<T, Failure>;
 type Checked<T> = read::Result<T>;
 /// What a run reads in a record, or everything in it that no run executes.
 pub(in crate::stage) type Judged<T> = std::result::Result<T, Vec<Broken>>;
-
-type EnemyVerdict = std::result::Result<Prefab, Vec<Rejection>>;
 
 /// Record kinds that `open` verifies (digest, JSON, and for prefab kinds the hierarchy) but does not admit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -91,9 +68,8 @@ pub struct PrefabData {
     fighters: BTreeMap<String, FighterData>,
     modules: BTreeMap<String, Judged<ModulePart>>,
     manifest: PathBuf,
-    /// No verdict for a broken reference, which `units` holds.
-    enemies: BTreeMap<String, Record<Option<EnemyVerdict>>>,
-    tiles: BTreeMap<String, Record<Judged<()>>>,
+    enemies: BTreeMap<String, String>,
+    tiles: BTreeMap<String, TileRecord>,
     assets: BTreeMap<(AssetKind, String), String>,
     skills: BTreeMap<String, SkillPrefab>,
 }
@@ -271,6 +247,8 @@ mod ability;
 mod animation;
 mod combat;
 mod common;
+mod enemy;
+mod enemy_skill;
 mod flow;
 mod modes;
 mod projectile;
@@ -281,11 +259,15 @@ mod search;
 pub(crate) mod shipped;
 mod skill;
 mod talent;
+mod tile;
 mod unread;
+pub(in crate::stage) use combat::Beside;
 use combat::FighterData;
 pub(in crate::stage) use common::ActivePrefab;
-pub(in crate::stage) use modes::Graph;
+pub(crate) use enemy::{BlockCondition, EnemyPrefab};
+pub(in crate::stage) use enemy_skill::EnemySkillPrefab;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
+pub(in crate::stage) use modes::{EnemySkillPart, Graph};
 pub(crate) use projectile::Launcher;
 pub(in crate::stage) use skill::SkillPrefab;
 pub(in crate::stage) use talent::{ModulePart, TalentPrefab, TraitPrefab};
@@ -424,27 +406,12 @@ impl PrefabData {
         let fail = |failure| log.report(failure);
         match kind {
             RecordKind::Enemy => {
-                let h = self.record_unit(key, &file, h(), false).map_err(fail)?;
-                let verdict = h.map(|h| admission::enemy(&h));
-                self.enemies.insert(
-                    key.into(),
-                    Record {
-                        text,
-                        verdict,
-                        file,
-                    },
-                );
+                self.record_unit(key, &file, h(), false).map_err(fail)?;
+                self.enemies.insert(key.into(), text);
             }
             RecordKind::Tile => {
-                let verdict = admission::tile(key, &h().map_err(fail)?);
-                self.tiles.insert(
-                    key.into(),
-                    Record {
-                        text,
-                        verdict,
-                        file,
-                    },
-                );
+                let verdict = tile::read(key, &h().map_err(fail)?);
+                self.tiles.insert(key.into(), TileRecord { text, verdict });
             }
             RecordKind::Prefab(asset) => {
                 let h = if asset == AssetKind::Character {
@@ -554,6 +521,8 @@ impl PrefabData {
         &self.manifest
     }
 
+    /// Whether the enemy itself can be read, without its modes, skills and talents, of which
+    /// [`GameData::load_enemy`](super::GameData::load_enemy) judges all.
     pub fn admit_enemy(&self, prefab_key: &str) -> std::result::Result<(), read::LoadError> {
         Log::load(|log| self.enemy(log, prefab_key).map(|_| ()))
     }
@@ -582,6 +551,12 @@ impl PrefabData {
     pub(super) fn talents(&self, character: &str) -> &[Judged<TalentPrefab>] {
         let fighter = self.fighters.get(character);
         fighter.map_or(&[], |fighter| &fighter.talents)
+    }
+
+    /// What the prefab says of the skills of an enemy, in the order of `Graph::enemy_skills`.
+    pub(super) fn enemy_skills(&self, key: &str) -> &[Judged<EnemySkillPrefab>] {
+        let fighter = self.fighters.get(key);
+        fighter.map_or(&[], |fighter| &fighter.enemy_skills)
     }
 
     /// The `_traitAbility` of an operator.
@@ -687,7 +662,7 @@ impl PrefabData {
     }
 
     pub fn enemy_record(&self, key: &str) -> Option<&str> {
-        self.enemies.get(key).map(|r| r.text.as_str())
+        self.enemies.get(key).map(String::as_str)
     }
 
     pub fn tile_record(&self, key: &str) -> Option<&str> {
@@ -732,21 +707,16 @@ impl PrefabData {
         self.tiles.get(key).map(|r| &r.verdict)
     }
 
-    pub(super) fn enemy(&self, log: &Log, key: &str) -> Checked<Prefab> {
-        let record = self.enemies.get(key).ok_or_else(|| {
+    pub(super) fn enemy(&self, log: &Log, key: &str) -> Checked<&EnemyPrefab> {
+        if !self.enemies.contains_key(key) {
             let rule = Enemies("SPAWN requires an enemy prefab");
-            log.refuse(&self.manifest, format!("enemy {key}"), rule)
-        })?;
+            return Err(log.refuse(&self.manifest, format!("enemy {key}"), rule));
+        }
         self.graph(log, key)?;
-        let verdict = record.verdict.as_ref().expect("a resolved unit is judged");
-        let failure = |e: &Rejection| Failure::Admission {
-            file: record.file.clone(),
-            path: format!("enemy {key} {}", e.column),
-            rule: e.rule,
-            text: admission::ADMISSION_RULES[e.rule - 1],
-        };
-        let rejected = |rejections: &Vec<_>| log.report_all(rejections.iter().map(failure));
-        verdict.as_ref().cloned().map_err(rejected)
+        let own = self.fighters[key].enemy.as_ref();
+        let own = own.expect("a resolved enemy is read");
+        own.as_ref()
+            .map_err(|broken| self.broken(log, key, "", broken))
     }
 }
 
@@ -910,15 +880,6 @@ impl<'a, 'p> Slot<'a, 'p> {
         }
     }
 
-    // Leftover lists count as configured, even with `_type` 0.
-    fn default_block_condition(&self) -> Result<bool> {
-        let condition = self.get("_specialBlockCondition")?;
-        let default_type = condition.get("_type")?.typed("int")?.int()? == 0;
-        let pairs = condition.get("_buffKeyPairs")?.elements()?.count();
-        let tags = condition.get("_filterTags")?.elements()?.count();
-        Ok(default_type && pairs == 0 && tags == 0)
-    }
-
     fn pointer(&self) -> Result<(i32, i64)> {
         if !self.node[0]
             .as_str()
@@ -1070,22 +1031,9 @@ fn request(f: &Faults<'_>, d: &Slot<'_, '_>, place: Place) -> Checked<Request> {
 }
 
 pub(super) struct Enemy {
-    pub class: Arc<dyn UnitClass>,
+    pub class: Judged<Arc<dyn UnitClass>>,
     pub side: BattleSide,
-    pub default_block_condition: bool,
-    pub ignore_block_mode: u8,
-    pub specific_block_mask: i32,
-    pub animator: Option<usize>,
-    pub delay: u32,
-    pub only_delay_on_tile_start: u8,
-    pub idle_when_born: u8,
-    pub cannot_exit: u8,
-    pub specific_exit: u8,
-    pub specific_dead: u8,
     pub sideways: bool,
-    pub fixed: u8,
-    pub always_check: u8,
-    pub spine_height: u8,
     pub height: u32,
     pub block: i32,
 }
@@ -1109,11 +1057,6 @@ pub(super) enum Kind<'a> {
         refund: f32,
     },
     Skeleton(i32, i64),
-    MoveController {
-        steering: u32,
-        force: u32,
-        width: u32,
-    },
     Rigidbody2D(Rigidbody),
     CircleCollider2D {
         radius: u32,
@@ -1121,6 +1064,7 @@ pub(super) enum Kind<'a> {
         trigger: bool,
     },
     BoxCollider2D {
+        trigger: bool,
         offset: [u32; 2],
         size: [u32; 2],
     },
@@ -1151,17 +1095,11 @@ pub(super) struct Component<'a> {
     pub kind: Kind<'a>,
 }
 
-impl Component<'_> {
-    pub fn close_tile(&self, f: &Faults<'_>) {
-        // Everyone is on the same layer (2994848).
-        self.data.flags(f, Rule::Levels, &[("_mapLayer", 0)]);
-        self.data.close(f);
-    }
-}
-
 pub(super) struct Node<'a> {
     pub name: &'a str,
     pub active: bool,
+    /// Of Unity.
+    pub layer: i32,
     pub parent: Option<usize>,
     pub position: [u32; 3],
     pub rotation: [u32; 4],
@@ -1193,7 +1131,7 @@ struct PrefabObject<'a> {
 impl<'a> PrefabObject<'a> {
     fn kind(&self, ids: &HashMap<i64, usize>) -> Result<Kind<'a>> {
         let d = &self.data;
-        if let Some(unit) = self.unit(ids)? {
+        if let Some(unit) = self.unit()? {
             return Ok(unit);
         }
         Ok(match self.name {
@@ -1201,11 +1139,6 @@ impl<'a> PrefabObject<'a> {
                 let (file, id) = d.get("skeletonDataAsset")?.pointer()?;
                 Kind::Skeleton(file, id)
             }
-            "Torappu.Battle.MoveController" => Kind::MoveController {
-                steering: d.bits("_steeringFactor")?,
-                force: d.bits("_maxSteeringForce")?,
-                width: d.bits("_halfBodyWidth")?,
-            },
             "Rigidbody2D" => Kind::Rigidbody2D(Rigidbody {
                 kind: d.get("m_BodyType")?.typed("int")?.int()?,
                 simulated: d.get("m_Simulated")?.typed("bool")?.bool()?,
@@ -1222,6 +1155,7 @@ impl<'a> PrefabObject<'a> {
                 trigger: d.get("m_IsTrigger")?.typed("bool")?.bool()?,
             },
             "BoxCollider2D" => Kind::BoxCollider2D {
+                trigger: d.get("m_IsTrigger")?.typed("bool")?.bool()?,
                 offset: d.get("m_Offset")?.vector(["x", "y"])?,
                 size: d.get("m_Size")?.vector(["x", "y"])?,
             },
@@ -1245,19 +1179,12 @@ impl<'a> PrefabObject<'a> {
     }
 
     /// A class of units, which [`UNITS`] names.
-    fn unit(&self, ids: &HashMap<i64, usize>) -> Result<Option<Kind<'a>>> {
+    fn unit(&self) -> Result<Option<Kind<'a>>> {
         let d = &self.data;
         let Some(&(_, kind, read)) = UNITS.iter().find(|(name, ..)| *name == self.name) else {
             return Ok(None);
         };
-        let class = Faults::read(|f| read(&mut Raw(f, d))).map_err(|broken| {
-            let (field, rule) = &broken[0];
-            shape(
-                d.field.file,
-                format!("{}.{field}", d.field.path),
-                rule.map(Rule::text).unwrap_or_default(),
-            )
-        })?;
+        let class = Faults::read(|f| read(&mut Raw(f, d)));
         Ok(Some(match kind {
             UnitKind::Character
                 if d.flag("_useRealBornTimeFromAnim")? == 0
@@ -1267,26 +1194,18 @@ impl<'a> PrefabObject<'a> {
                     && d.bits("_maxWithdrawCostRatioOfRawCost")? == 1f32.to_bits() =>
             {
                 let refund = f32::from_bits(d.bits("_withdrawCostRecoverRatio")?);
+                let class = class.map_err(|broken| {
+                    let (field, rule) = &broken[0];
+                    let path = format!("{}.{field}", d.field.path);
+                    shape(d.field.file, path, rule.map(Rule::text).unwrap_or_default())
+                })?;
                 Kind::BasicCharacter { class, refund }
             }
             UnitKind::Character => Kind::Other,
             UnitKind::Enemy => Kind::Enemy(Enemy {
                 class,
                 side: d.side()?,
-                default_block_condition: d.default_block_condition()?,
-                ignore_block_mode: d.flag("_ignoreBlockMode")?,
-                specific_block_mask: d.get("_specificBlockMask")?.typed("int")?.int()?,
-                animator: d.get("_animator")?.target(ids)?,
-                delay: d.bits("_delayToBorn")?,
-                only_delay_on_tile_start: d.flag("_onlyDelayToBornOnTileStart")?,
-                idle_when_born: d.flag("_idleWhenBorn")?,
-                cannot_exit: d.flag("_canNotExit")?,
-                specific_exit: d.flag("_useSpecificReachExitAnim")?,
-                specific_dead: d.flag("_useSpecificDeadAnim")?,
                 sideways: d.body_policy()?,
-                fixed: d.flag("_isFixedRotation")?,
-                always_check: d.flag("_alwaysCheckCurrentPoint")?,
-                spine_height: d.flag("_useSpineLikeHeightUpdate")?,
                 height: d.bits("_height")?,
                 block: d.get("_blockVolume")?.typed("int")?.int()?,
             }),
@@ -1426,6 +1345,7 @@ fn hierarchy<'a>(
         nodes.push(Node {
             name: object.data.get("m_Name")?.typed("string")?.string()?,
             active: object.data.get("m_IsActive")?.typed("bool")?.bool()?,
+            layer: object.data.get("m_Layer")?.typed("unsigned int")?.int()?,
             parent,
             position: t.get("m_LocalPosition")?.vector(["x", "y", "z"])?,
             rotation: t.get("m_LocalRotation")?.vector(["x", "y", "z", "w"])?,
@@ -1521,7 +1441,9 @@ fn real_enemy_prefabs_decode_initial_side_and_class() {
         let seen = Seen::default();
         let h = hierarchy(&file, &record, &schema, &seen).unwrap();
         let read = h.components.values().find_map(|c| match &c.kind {
-            Kind::Enemy(unit) if c.owner == 0 => Some((unit.side, format!("{:?}", unit.class))),
+            Kind::Enemy(unit) if c.owner == 0 => {
+                Some((unit.side, format!("{:?}", unit.class.as_ref().unwrap())))
+            }
             _ => None,
         });
         assert_eq!(read, Some((side, class)), "{key}");

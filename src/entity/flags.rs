@@ -80,7 +80,7 @@ flags! {
     /// Heals leave it alone: none selects it, and one that reaches it all the same is cancelled. Its
     /// own HP recovery goes on.
     7 HealFree "HEAL_FREE" None;
-    8 UnbalanceImmune "UNBALANCE_IMMUNE" waits!(Enemies "T12");
+    8 UnbalanceImmune "UNBALANCE_IMMUNE" None;
     /// As [`Self::TargetFree`] (27B529C).
     9 Invisible "INVISIBLE" None;
     /// Native has no use for it either.
@@ -88,7 +88,7 @@ flags! {
     /// As [`Self::ForceDisarmed`], but not while it is [`Self::Invincible`] (27B1714).
     11 Disarmed "DISARMED" None;
     12 Silenced "SILENCED" None;
-    13 Unmovable "UNMOVABLE" waits!(Enemies "T12");
+    13 Unmovable "UNMOVABLE" None;
     /// Native has no use for it either.
     14 UnusedPlaceholder2 "UNUSED_PLACEHOLDER_2" None;
     /// No search of its own side selects it (2B2573C), and no aura enters it: one that meets it so stays
@@ -106,11 +106,11 @@ flags! {
     19 StunnedNoAmplifyDamage "STUNNED_NO_AMPLIFY_DAMAGE" None;
     20 DisableCombat "DISABLE_COMBAT" None;
     21 ElementFreeAll "ELEMENT_FREE_ALL" None;
-    22 UnmovablePrivate "UNMOVABLE_PRIVATE" waits!(Enemies "T12");
+    22 UnmovablePrivate "UNMOVABLE_PRIVATE" None;
     /// It does nothing by itself: the data slow the unit down with an attribute.
     23 Cold "COLD" None;
     24 SkillNotActivatable "SKILL_NOT_ACTIVATABLE" None;
-    25 Levitate "LEVITATE" waits!(Enemies "T12");
+    25 Levitate "LEVITATE" None;
     26 Durance "DURANCE" waits!(Cards "T11");
     27 NotWithdrawable "NOT_WITHDRAWABLE" waits!(Cards "T11");
     28 OutOfGround "OUT_OF_GROUND" None;
@@ -119,26 +119,26 @@ flags! {
     29 SpModifyStopped "SP_MODIFY_STOPPED" None;
     /// It takes no buff that a status resistance shortens (274E274).
     30 AntiStatusResistable "ANTI_STATUS_RESISTABLE" None;
-    31 DisarmedCombat "DISARMED_COMBAT" waits!(Enemies "T12");
+    31 DisarmedCombat "DISARMED_COMBAT" None;
     /// As [`Self::TargetFree`] (27B52E0).
     32 TowerTargetFree "TOWER_TARGET_FREE" None;
-    33 Feared "FEARED" waits!(Enemies "T12");
+    33 Feared "FEARED" None;
     34 SkillActivableInAbnormal "SKILL_ACTIVABLE_IN_ABNORMAL" None;
     /// As [`Self::TargetFree`], but only for a unit that moves in the other way (27B55F0).
     35 MotionTargetFree "MOTION_TARGET_FREE" None;
-    36 ForceLevitate "FORCE_LEVITATE" waits!(Enemies "T12");
+    36 ForceLevitate "FORCE_LEVITATE" None;
     /// No unit with [`Self::DefenseBuffAddIfCancelableBuff`] takes a buff from it (274D5BC).
     37 BuffAddCanBeCanceledIfDefense "BUFF_ADD_CAN_BE_CANCELED_IF_DEFENSE" None;
     38 DefenseBuffAddIfCancelableBuff "DEFENSE_BUFF_ADD_IF_CANCELABLE_BUFF" None;
-    39 Palsy "PALSY" waits!(Enemies "T12");
-    40 Palsying "PALSYING" waits!(Enemies "T12");
-    41 Attracted "ATTRACTED" waits!(Enemies "T12");
-    42 FearedPrivate "FEARED_PRIVATE" waits!(Enemies "T12");
+    39 Palsy "PALSY" None;
+    40 Palsying "PALSYING" None;
+    41 Attracted "ATTRACTED" None;
+    42 FearedPrivate "FEARED_PRIVATE" None;
     /// An operator with it sleeps: the state DOZE comes before STUN and FROZEN, blocks no one and is
     /// [`Self::Invincible`]. An enemy has no such state. It only uses no ability (27B12D8).
     43 Doze "DOZE" None;
-    44 Teleported "TELEPORTED" waits!(Enemies "T12");
-    45 GroundBound "GROUND_BOUND" waits!(Enemies "T12");
+    44 Teleported "TELEPORTED" None;
+    45 GroundBound "GROUND_BOUND" None;
 }
 
 impl Flag {
@@ -261,6 +261,8 @@ pub(crate) enum Provider {
     Buff(u32),
     /// BasicSkill.registeredAsModifier: the skill of the operator.
     Skill,
+    /// EnemySkill.registeredAsModifier: that skill of an enemy.
+    EnemySkill(usize),
     /// The state that it is in, if that has an abnormalFlagMask.
     State,
     /// EPController, as the unit recovers from the break of an element.

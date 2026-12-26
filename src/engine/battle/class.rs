@@ -3,9 +3,12 @@
 use super::BattleController;
 use super::modifier::HpSwitches;
 use super::{BuffId, Reason};
-use crate::engine::{Fp, InstanceId, Modifier};
+use crate::engine::{Fp, InstanceId, Modifier, ObjectPtr};
 use crate::entity::Attribute;
+use crate::entity::cursor::At;
 use crate::math::Vec2;
+use crate::stage::GridPosition;
+use crate::stage::map::MotionMode;
 use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
@@ -26,6 +29,19 @@ macro_rules! steps {
             /// The class that it extends, unless that is Unit.
             fn base(&self) -> Option<&dyn UnitClass> {
                 None
+            }
+            /// The fields of its prefab that refer to an ability of one of its talents or skills, by which it
+            /// finds others ([`crate::entity::Combat::refers`]).
+            fn refers(&self) -> &'static [&'static str] {
+                &[]
+            }
+            /// The ActionArray of its prefab that it runs itself ([`crate::entity::Combat::actions`]).
+            fn actions(&self) -> Option<&'static str> {
+                None
+            }
+            /// Whether it is a FootballEnemy.
+            fn is_football(&self) -> bool {
+                false
             }
             /// Entity.alive 27AEE6C.
             fn alive(&self, battle: &BattleController, id: InstanceId) -> bool {
@@ -83,6 +99,18 @@ steps! {
         /// The range from where alone it can be hit, if it has one (Unit.RangeIdHitRangeProvider 2BD3A90).
         hit_range_id() -> Option<Arc<str>> = |_: &BattleController, _| None;
         reborn_state() -> i32 = |_: &BattleController, _| -1;
+        /// isGiantBoss of an enemy (slot 220).
+        is_giant_boss() -> bool = |_: &BattleController, _| false;
+        /// canNotExit of an enemy (slot 215).
+        cannot_exit() -> bool = |battle: &BattleController, id| battle.enemy(id).cannot_exit;
+        /// hasTargetInRange of an enemy that follows others (IUseEnemyTrace), which nobody then keeps away from.
+        follows_in_range() -> bool = |_: &BattleController, _| false;
+        /// velocity of an enemy (slot 223).
+        velocity() -> Vec2 = |battle: &BattleController, id| battle.enemy(id).steering.velocity;
+        /// moveCursor of an enemy (slot 226).
+        move_cursor() -> At = BattleController::common_move_cursor;
+        /// usingTraceCursor of an enemy (slot 227).
+        uses_trace_cursor() -> bool = BattleController::common_uses_trace_cursor;
         /// initState 27B1A4C.
         first_state() -> i32 = |_: &BattleController, _| 0;
         /// CheckSwitchOut of the state `last`, for a request that is not forced.
@@ -125,6 +153,22 @@ steps! {
         reach_exit(switches: bool) = BattleController::common_reach_exit;
         /// OnDisappearChanged 27C0758.
         disappear_changed(on: bool) = BattleController::common_disappear_changed;
+        /// KnockBack of an enemy (slot 233).
+        knock_back(direction: Vec2, force: f32, turns: bool) = BattleController::common_knock_back;
+        /// BeginPull of an enemy (slot 234). Whether `source` pulls it now.
+        begin_pull(source: ObjectPtr, direction: Vec2, force: f32) -> bool = BattleController::common_begin_pull;
+        /// EndPull of an enemy (slot 235).
+        end_pull(source: ObjectPtr) = BattleController::common_end_pull;
+        /// FallDown of an enemy (slot 236) into the hole at `tile`. Whether it does.
+        fall_down(tile: GridPosition, mode: MotionMode) -> bool = BattleController::common_fall_down;
+        /// _MoveByRoute of an enemy (slot 238).
+        move_by_route(dt: f32) = BattleController::common_move_by_route;
+        /// OnRootTileChanged of an enemy (slot 241), which stands on `tile` now.
+        root_tile_changed(tile: GridPosition) = BattleController::common_root_tile_changed;
+        /// OnSwitchMode 2BCF230: it is in another mode than in `last`, or in its first one.
+        mode_changed(last: Option<usize>) = |_: &mut BattleController, _, _| ();
+        /// OnCollisionEnter2D: its solid collider has begun to touch that of `other`.
+        collision_enter(other: InstanceId) = |_: &mut BattleController, _, _| ();
         /// OnFaceChanged 2BCEF3C. Only the graphic of an operator differs for `idle`.
         face_changed(to: Vec2, forced: bool, idle: bool) = BattleController::common_face_changed;
     }

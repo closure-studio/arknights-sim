@@ -10,9 +10,7 @@ use super::talent_tests::neighbours;
 use super::{BattleController, Reason};
 use crate::engine::{BuffEvent, BuffId, FIXED_DELTA_TIME_FP, Fp, InstanceId};
 use crate::entity::{AbilityBuff, Attribute, Operation, OverrideType};
-use Attribute::{
-    Atk, BlockCnt, Def, DefPenetrate, MassLevel, MaxHp, MoveSpeed, ResPenetrate, RespawnTime,
-};
+use Attribute::{Atk, BlockCnt, Def, DefPenetrate, MassLevel, MaxHp, ResPenetrate, RespawnTime};
 use Operation::{Addition, FinalAddition, FinalScaler, Multiplier};
 use serde_json::json;
 
@@ -489,11 +487,17 @@ fn one_that_is_extended_can_take_the_entries_of_the_next() {
 #[test]
 fn a_buff_changes_no_attribute_that_nothing_reads() {
     let (mut b, _, rangers) = neighbours();
-    let own = buff("own", &[(MaxHp, Addition, 1.), (MoveSpeed, Addition, 1.)]);
+    let own = buff(
+        "own",
+        &[
+            (MaxHp, Addition, 1.),
+            (Attribute::MaxDeployCount, Addition, 1.),
+        ],
+    );
     let error = b.add_buff(rangers, None, own).unwrap_err();
     assert_eq!(
         error.rule,
-        "require another attribute, as nothing reads this one before T12"
+        "require another attribute, as nothing reads this one before T11"
     );
     b.add_buff(rangers, None, buff("own", &[(Atk, Addition, 1.)]))
         .unwrap();

@@ -324,7 +324,7 @@ impl BattleController {
         Some((object.player_side(), object.side()?))
     }
     /// [`Self::unit`], unless `id` has none any more.
-    pub(super) fn any_unit(&self, id: InstanceId) -> Option<&Unit> {
+    pub(crate) fn any_unit(&self, id: InstanceId) -> Option<&Unit> {
         match &self.object_manager.instances[id.0].content {
             Content::Character(c) => Some(&c.unit),
             Content::Enemy(e) => Some(&e.unit),
@@ -393,6 +393,10 @@ impl BattleController {
             unreachable!("expected a projectile")
         };
         p
+    }
+    pub(crate) fn is_projectile(&self, id: InstanceId) -> bool {
+        let content = &self.object_manager.instances[id.0].content;
+        matches!(content, Content::Projectile(_))
     }
     /// ObjectManager.projectiles, by UID.
     pub(super) fn projectile_ids(&self) -> Vec<InstanceId> {
@@ -508,10 +512,12 @@ impl BattleController {
         objects.simulate(&stage.map, dt);
         // The contact callbacks come before Physics2D.Simulate returns.
         self.enter_contacts();
+        self.enter_collisions();
         let mut index = 0;
         while let Some(&id) = self.object_manager.physic_objects.get(index) {
             let (stage, enemy) = self.stage_and_enemy(id);
             enemy.after_simulate(&stage.map);
+            self.follow_position(id);
             index += 1;
         }
     }

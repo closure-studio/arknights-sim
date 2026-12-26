@@ -2,10 +2,12 @@
 use super::{ABILITY, MODE, Site, one_of, require, target, wants};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::{Arg, BattleController, BattleEvent, Reason};
-use crate::entity::BattleSide;
-use crate::read::Rule::{Abilities, Cards, Data, Enemies, Waves};
+use crate::engine::{Arg, BattleController, BattleEvent, Forces, Reason};
+use crate::entity::{BattleSide, parse_direction};
+use crate::math::{DIRECTIONS, EPS, nds};
+use crate::read::Rule::{Abilities, Cards, Data, Waves};
 use crate::read::{Object, Result, Unused};
+use crate::stage::map::MotionMode;
 
 /// The entry that Knockback reads (327A4BC).
 const FORCE: &str = "force";
@@ -15,21 +17,29 @@ const FORCE: &str = "force";
 struct Knockback {
     source: ActionTargetType,
     target: ActionTargetType,
+    /// `_useSourceDirection`, with how much less the level is for a target that is not in that direction.
+    aimed: Option<i32>,
+    forces: Forces,
 }
 
 pub(in crate::parts) fn knockback(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    let forces = site.t.check_forces(site.user.log);
+    let forces = site
+        .t
+        .forces(site.user.log, "pushForces", "pushForceZeroIndex");
     let (source, target) = (target(node, "_source"), target(node, "_target"));
-    require(node, Enemies, wants! { "_useSourceDirection": "false" });
-    // Only with the direction of the source.
-    node.ignore(Unused::Native, &["_decreaseForceLevelWhenNotInDirection"]);
-    forces?;
+    let less = node.int("_decreaseForceLevelWhenNotInDirection");
+    let aimed = node
+        .bool("_useSourceDirection")?
+        .then_some(less)
+        .transpose()?;
     Ok(Box::new(Knockback {
         source: source?,
         target: target?,
+        aimed,
+        forces: forces?,
     }))
 }
 
@@ -52,8 +62,26 @@ impl ActionNode for Knockback {
         let Some((source, target)) = source.zip(target) else {
             return false;
         };
-        let force = battle.board(board).int(FORCE).unwrap_or(0);
-        battle.push(source, target, force)
+        let more = battle.board(board).int(FORCE).unwrap_or(0);
+        let mut level = battle.force_level(source, target, more);
+        // 327A5E4-F8, of any unit.
+        let [from, to] = [source, target].map(|id| battle.root_position(id));
+        let away = (to[0] - from[0], to[1] - from[1]);
+        let own = battle.unit(source).direction;
+        let mut to = nds(away);
+        if let Some(less) = self.aimed {
+            if parse_direction(away, 0.) == own && away.0 * away.0 + away.1 * away.1 > 0.0625 {
+                to = DIRECTIONS[usize::from(own)];
+            } else {
+                level -= less;
+            }
+        }
+        let force = self.forces.at(level);
+        if force <= EPS {
+            return false;
+        }
+        battle.knock_back(target, to, force, true);
+        true
     }
 }
 
@@ -531,6 +559,53 @@ impl ActionNode for SetDisappear {
             return false;
         };
         battle.set_disappeared(id, self.on);
+        true
+    }
+}
+
+/// EnemyFallDown 334BD7C.
+#[derive(Debug)]
+struct EnemyFallDown {
+    target: ActionTargetType,
+    /// `_exceptDisappearedEnemy`.
+    spares: bool,
+}
+
+pub(in crate::parts) fn enemy_fall_down(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let (target, spares) = (
+        target(node, "_target"),
+        node.bool("_exceptDisappearedEnemy"),
+    );
+    Ok(Box::new(EnemyFallDown {
+        target: target?,
+        spares: spares?,
+    }))
+}
+
+impl ActionNode for EnemyFallDown {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let target = battle.action_target(snapshot, self.target);
+        let Some(id) = target.filter(|&id| battle.is_enemy(id)) else {
+            return false;
+        };
+        if self.spares && battle.unit(id).disappeared {
+            return false;
+        }
+        // 334BF24: whether it falls does not matter.
+        battle.fall_down(id, battle.root_tile(id), MotionMode::Walk);
         true
     }
 }

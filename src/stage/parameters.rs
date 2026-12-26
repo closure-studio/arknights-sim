@@ -1,16 +1,15 @@
-use super::{GameData, Member};
+use super::Member;
 use crate::engine::{Attribute, Blackboard, BlackboardValue, Fp, Panel};
 use crate::entity::{ATTRIBUTES, AttributeRow, COMBOS, Change, FLAGS, IMMUNITIES, Masks};
 use crate::math::round_int;
 use crate::read::Fields;
-use crate::read::Rule::{self, Data, Skills};
-use crate::read::{Field, Log, Object, Reported, Result, Unused, every};
+use crate::read::Rule::{Data, Skills};
+use crate::read::{Field, Log, Object, Result, Unused, every};
 use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 const CHARACTERS: &str = "excel/character_table.json";
 const SKILLS: &str = "excel/skill_table.json";
@@ -232,7 +231,22 @@ pub struct SpData {
 }
 
 impl SpData {
-    fn read(field: Field<'_>) -> Result<Self> {
+    /// SpData.CreateFrom 452BE40, of an enemy: one charge.
+    pub(super) fn of_enemy(field: Field<'_>) -> Result<Self> {
+        let mut o = field.object()?;
+        let (sp_type, cost, initial) = (o.int("spType"), o.int("maxSp"), o.int("initSp"));
+        let increment = o.get("increment").and_then(|f| fp_value(&f));
+        o.close();
+        Ok(Self {
+            sp_type: sp_type?,
+            max_charge_time: 1,
+            cost: cost?,
+            initial: initial?,
+            increment: increment?,
+        })
+    }
+
+    pub(super) fn read(field: Field<'_>) -> Result<Self> {
         let mut o = field.object()?;
         let (sp_type, max_charge_time) = (o.int("spType"), o.int("maxChargeTime"));
         let (cost, initial) = (o.int("spCost"), o.int("initSp"));
@@ -272,33 +286,12 @@ pub struct CandidateParameters {
     pub board: Board,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct EnemyParameters {
-    /// The last defined `prefabKey`, else the enemy id.
-    pub prefab_key: String,
-    /// Its layers are empty when no layer has entries.
-    pub talent: Board,
-    pub skills: Vec<EnemySkill>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct EnemySkill {
-    pub prefab_key: String,
-    /// The last layer that lists the skill sets every field except the merged board.
-    pub layer: EnemyLayer,
-    pub priority: i32,
-    pub cooldown: f32,
-    pub init_cooldown: f32,
-    pub sp_cost: i32,
-    pub board: Option<Board>,
-}
-
 /// AttributesData, by the number of the AttributeType.
 pub(super) type Attributes = [f32; Panel::LEN];
 
 /// The attributes that data have. Entity.Init 27BCC18 replaces that of the recovery of SP with the increment
 /// of the SpData, which is 1 without a skill.
-fn attribute_fields() -> impl Iterator<Item = (usize, &'static AttributeRow)> {
+pub(super) fn attribute_fields() -> impl Iterator<Item = (usize, &'static AttributeRow)> {
     let rows = ATTRIBUTES.iter();
     let rows = rows.filter(|row| row.attribute != Attribute::SpRecovery);
     rows.map(|row| (row.attribute as usize, row))
@@ -306,7 +299,7 @@ fn attribute_fields() -> impl Iterator<Item = (usize, &'static AttributeRow)> {
 
 /// Those of them that every row of a character or an enemy lists. That of a character also has its
 /// MaxDeckStackCnt. The constructor of AttributesData gives the others.
-const LISTED: [Attribute; 15] = [
+pub(super) const LISTED: [Attribute; 15] = [
     Attribute::MaxHp,
     Attribute::Atk,
     Attribute::Def,
@@ -323,17 +316,8 @@ const LISTED: [Attribute; 15] = [
     Attribute::BaseForceLevel,
     Attribute::TauntLevel,
 ];
-/// Those that every entry of the enemy database lists beside them.
-const LISTED_OF_ENEMIES: [Attribute; 5] = [
-    Attribute::EpDamageResistance,
-    Attribute::EpResistance,
-    Attribute::HitratePhysical,
-    Attribute::HitrateMagical,
-    Attribute::EpBreakRecoverSpeed,
-];
-
 /// AttributesData constructor (434EC74).
-fn constructed() -> Attributes {
+pub(super) fn constructed() -> Attributes {
     let mut a = [0.; Panel::LEN];
     for (attribute, value) in [
         (Attribute::MaxHp, 100.),
@@ -431,7 +415,7 @@ pub(super) fn keyframes<'a, T>(
 }
 
 /// What the fields of [`IMMUNITIES`] that are true make a unit immune to for good.
-fn immune(has: impl Fn(usize) -> bool) -> Masks {
+pub(super) fn immune(has: impl Fn(usize) -> bool) -> Masks {
     let mut own = Masks::default();
     for (at, (_, masks)) in IMMUNITIES.iter().enumerate() {
         if has(at) {
@@ -1142,7 +1126,12 @@ fn rank_additions(ranks: &Field<'_>, m: &Member) -> Result<Additions> {
         extra.immunes |= bits("abnormalImmunes", &flags)?;
         extra.combo_immunes |= bits("abnormalComboImmunes", &combos)?;
         for name in ["abnormalFlags", "abnormalAntis", "abnormalCombos"] {
-            attributes.verify(name, is_empty, |empty| empty, Skills("require no flags"));
+            attributes.verify(
+                name,
+                super::enemy::is_empty,
+                |empty| empty,
+                Skills("require no flags"),
+            );
         }
         let modifiers = attributes.get("attributeModifiers");
         attributes.close();
@@ -1294,407 +1283,5 @@ impl CandidateParameters {
                 blackboard: blackboard?,
             },
         })
-    }
-}
-
-type Merged = (Vec<EnemyLayer>, Blackboard);
-
-fn overlay(board: &mut Merged, delta: &Field<'_>, layer: EnemyLayer) -> Result<()> {
-    let (layers, blackboard) = board;
-    blackboard.overlay(delta)?;
-    layers.push(layer);
-    Ok(())
-}
-
-fn is_empty(list: &Field<'_>) -> Result<bool> {
-    Ok(list.value.is_null() || list.array()?.is_empty())
-}
-
-/// One database entry or `overwrittenData`. A member that is present but undefined is `None`.
-pub(super) struct EnemyRow<'a> {
-    data: Field<'a>,
-    pub(super) layer: EnemyLayer,
-    pub(super) prefab_key: Option<&'a str>,
-    pub(super) motion: Option<i32>,
-    /// Whether `applyWay` has RANGED.
-    pub(super) way: Option<u8>,
-    pub(super) tags: Option<Arc<[String]>>,
-    pub(super) life_reduction: Option<i32>,
-    pub(super) level_type: Option<i32>,
-    pub(super) not_count_in_total: Option<bool>,
-    pub(super) range_radius: Option<f32>,
-    pub(super) block_volume: Option<i32>,
-    /// Whether it has each of [`IMMUNITIES`].
-    pub(super) immunities: [Option<bool>; IMMUNITIES.len()],
-    pub(super) attributes: [Option<f32>; Panel::LEN],
-    // These have no `m_defined`: an empty one leaves the earlier layer as it is.
-    pub(super) talent: Field<'a>,
-    pub(super) skills: Field<'a>,
-    pub(super) sp_data: Field<'a>,
-}
-
-impl<'a> EnemyRow<'a> {
-    /// Every database entry lists every member. Some `overwrittenData` omit motion,
-    /// notCountInTotal, blockVolume, tauntLevel and the members from epDamageResistance on;
-    /// those stay undefined, as in a default Undefinable.
-    fn read(data: Field<'a>, layer: EnemyLayer) -> Result<Self> {
-        let database = layer != EnemyLayer::Stage;
-        let mut o = data.clone().object()?;
-        let listed = o
-            .get("attributes")
-            .and_then(Field::object)
-            .and_then(|mut a| {
-                let values = every(attribute_fields().map(|(slot, row)| {
-                    let own = row.attribute;
-                    let listed = LISTED.contains(&own) && own != Attribute::TauntLevel;
-                    let listed = listed || database && LISTED.contains(&own);
-                    let listed = listed || database && LISTED_OF_ENEMIES.contains(&own);
-                    let value = defined(a.member(row.field, listed)?, fp_value)?;
-                    Ok((slot, value.map(|v| write(slot, v))))
-                }));
-                let block_volume = a.member("blockVolume", database);
-                let block_volume = block_volume.and_then(|f| defined(f, |f| f.int()));
-                let immunities = every(IMMUNITIES.iter().enumerate().map(|(at, (name, _))| {
-                    let own = a.member(name, *name == "stunImmune")?;
-                    Ok((at, defined(own, |f| f.bool())?))
-                }));
-                a.ignore(Unused::Native, &["spRecoveryPerSec"]);
-                a.close_enemy();
-                let mut attributes = [None; Panel::LEN];
-                for (slot, value) in values? {
-                    attributes[slot] = value;
-                }
-                let mut own = [None; IMMUNITIES.len()];
-                for (at, value) in immunities? {
-                    own[at] = value;
-                }
-                Ok((attributes, block_volume?, own))
-            });
-        let prefab_key = o
-            .get("prefabKey")
-            .and_then(|f| defined(Some(f), |f| f.string()));
-        let motion = o
-            .member("motion", database)
-            .and_then(|f| defined(f, |f| f.int()));
-        let way = o
-            .member("applyWay", database)
-            .and_then(|f| defined(f, apply_way));
-        let tags = o
-            .member("enemyTags", database)
-            .and_then(|f| defined(f, tags));
-        let life_reduction = o.get("lifePointReduce");
-        let life_reduction = life_reduction.and_then(|f| defined(Some(f), |f| f.int()));
-        let level_type = o
-            .member("levelType", database)
-            .and_then(|f| defined(f, |f| f.int()));
-        let not_count = o.member("notCountInTotal", database);
-        let not_count = not_count.and_then(|f| defined(f, |f| f.bool()));
-        let range_radius = o
-            .get("rangeRadius")
-            .and_then(|f| defined(Some(f), fp_value));
-        let (talent, skills) = (o.get("talentBlackboard"), o.get("skills"));
-        let sp_data = o.get("spData");
-        o.ignore(Unused::Battle, &["name", "description", "numOfExtraDrops"]);
-        o.ignore(Unused::T12, &["viewRadius"]);
-        o.close_enemy();
-        let (attributes, block_volume, immunities) = listed?;
-        Ok(Self {
-            data,
-            layer,
-            prefab_key: prefab_key?,
-            motion: motion?,
-            way: way?,
-            tags: tags?,
-            life_reduction: life_reduction?,
-            level_type: level_type?,
-            not_count_in_total: not_count?,
-            range_radius: range_radius?,
-            block_volume,
-            immunities,
-            attributes,
-            talent: talent?,
-            skills: skills?,
-            sp_data: sp_data?,
-        })
-    }
-
-    pub(super) fn reject(&self, member: &str, rule: Rule) -> Reported {
-        let path = format!("{}.{member}", self.data.path);
-        self.data.log.refuse(self.data.file, path, rule)
-    }
-}
-
-/// SourceApplyWay, by bits.
-fn apply_way(way: &Field<'_>) -> Result<u8> {
-    match way.int()? {
-        known @ 0..=3 => Ok(known as u8),
-        _ => Err(way.shape("NONE (0), MELEE (1), RANGED (2) or ALL (3)")),
-    }
-}
-
-/// A defined null has no tag (2B7FA5C).
-fn tags(list: &Field<'_>) -> Result<Arc<[String]>> {
-    if list.value.is_null() {
-        return Ok(Arc::default());
-    }
-    let tag = |tag: Field<'_>| Ok(tag.string()?.to_owned());
-    Ok(every(list.indexed()?.map(tag))?.into())
-}
-
-fn defined<'a, T>(f: Option<Field<'a>>, read: fn(&Field<'a>) -> Result<T>) -> Result<Option<T>> {
-    let Some(f) = f else { return Ok(None) };
-    let mut o = f.object()?;
-    let value = match o.bool("m_defined") {
-        Ok(true) => o.get("m_value").and_then(|f| read(&f)).map(Some),
-        Ok(false) => {
-            o.ignore(Unused::Native, &["m_value"]); // Serialized storage is inactive.
-            Ok(None)
-        }
-        Err(reported) => {
-            o.leave(&["m_value"]);
-            Err(reported)
-        }
-    };
-    o.close();
-    value
-}
-
-/// EnemyDatabase.GetComputedEnemyData (442F718): the database entries up to a level, then the
-/// `overwrittenData` of a stage reference.
-pub(super) struct EnemyLayers<'a>(pub(super) Vec<EnemyRow<'a>>);
-
-impl<'a> EnemyLayers<'a> {
-    pub(super) fn overwrite(&mut self, data: Field<'a>) -> Result<()> {
-        if !data.value.is_null() {
-            self.0.push(EnemyRow::read(data, EnemyLayer::Stage)?);
-        }
-        Ok(())
-    }
-
-    pub(super) fn database(&self, level: i32) -> Option<&EnemyRow<'a>> {
-        let layer = EnemyLayer::Database(level);
-        self.0.iter().find(|row| row.layer == layer)
-    }
-
-    /// EnemyDatabase.ApplyDefinedData (442FA2C): the last layer that defines a member sets it.
-    pub(super) fn last<T>(&self, read: impl Fn(&EnemyRow<'a>) -> Option<T>) -> Option<T> {
-        self.0.iter().rev().find_map(read)
-    }
-
-    pub(super) fn prefab_key(&self, enemy: &str) -> String {
-        self.last(|row| row.prefab_key).unwrap_or(enemy).into()
-    }
-
-    pub(super) fn attributes(&self) -> Attributes {
-        let mut a = constructed();
-        for (slot, value) in a.iter_mut().enumerate() {
-            *value = self.last(|row| row.attributes[slot]).unwrap_or(*value);
-        }
-        a
-    }
-
-    /// What it is immune to for good.
-    pub(super) fn immunities(&self) -> Masks {
-        immune(|at| self.last(|row| row.immunities[at]) == Some(true))
-    }
-
-    fn parameters(&self, enemy: &str) -> Result<EnemyParameters> {
-        let mut talent = Merged::default();
-        let mut skills = Vec::new();
-        for row in &self.0 {
-            if is_empty(&row.talent).is_ok_and(|empty| !empty) {
-                overlay(&mut talent, &row.talent, row.layer).ok();
-            }
-            let listed = Some(&row.skills).filter(|skills| !skills.value.is_null());
-            let listed = listed.and_then(|skills| skills.indexed().ok());
-            for skill in listed.into_iter().flatten() {
-                apply_skill(&mut skills, skill, row.layer).ok();
-            }
-        }
-        let (layers, blackboard) = talent;
-        Ok(EnemyParameters {
-            prefab_key: self.prefab_key(enemy),
-            talent: Board {
-                source: Source::EnemyTalent {
-                    enemy: enemy.into(),
-                    layers,
-                },
-                blackboard,
-            },
-            skills: skills
-                .into_iter()
-                .map(|(skill, board)| EnemySkill {
-                    board: board.map(|(layers, blackboard)| Board {
-                        source: Source::EnemySkill {
-                            enemy: enemy.into(),
-                            skill: skill.prefab_key.clone(),
-                            layers,
-                        },
-                        blackboard,
-                    }),
-                    ..skill
-                })
-                .collect(),
-        })
-    }
-}
-
-// _ApplySkillData (4430BD8): a listed skill replaces the one with its exact key and moves to
-// the end; two nonempty boards merge. A key repeated inside one list follows the same rule.
-fn apply_skill(
-    skills: &mut Vec<(EnemySkill, Option<Merged>)>,
-    row: Field<'_>,
-    layer: EnemyLayer,
-) -> Result<()> {
-    let mut row = row.object()?;
-    let key = row
-        .get("prefabKey")
-        .and_then(|key| Ok((key.string()?, key)));
-    let (priority, sp_cost) = (row.int("priority"), row.int("spCost"));
-    let (cooldown, init_cooldown) = (row.float("cooldown"), row.float("initCooldown"));
-    let delta = row.get("blackboard");
-    row.close();
-    let ((name, key), delta) = (key?, delta?);
-    let skill = EnemySkill {
-        prefab_key: name.into(),
-        layer,
-        priority: priority?,
-        cooldown: cooldown?,
-        init_cooldown: init_cooldown?,
-        sp_cost: sp_cost?,
-        board: None,
-    };
-    let earlier = skills
-        .iter()
-        .position(|(s, _)| s.prefab_key == skill.prefab_key)
-        .map(|i| skills.remove(i).1);
-    let board = match earlier {
-        Some(board) if !is_empty(&delta)? => {
-            let mut board = board
-                .filter(|(_, b)| !b.entries().is_empty())
-                .unwrap_or_default();
-            overlay(&mut board, &delta, layer)?;
-            Some(board)
-        }
-        _ if delta.value.is_null() => None,
-        _ => Some((vec![layer], Blackboard::read(&delta)?)),
-    };
-    // Enemy._AssignSkill (2B8B54C) lowers keys; its result for case variants is not decoded.
-    key.require(
-        !skills
-            .iter()
-            .any(|(s, _)| s.prefab_key.eq_ignore_ascii_case(&skill.prefab_key)),
-        Data("require skill keys that differ in more than case"),
-    )?;
-    skills.push((skill, board));
-    Ok(())
-}
-
-impl GameData {
-    /// The parameters of an enemy database entry.
-    pub(super) fn enemy_parameters(
-        &self,
-        log: &Log,
-        enemy: &str,
-        level: i32,
-    ) -> Result<EnemyParameters> {
-        self.existing_layers(log, enemy, level)?.parameters(enemy)
-    }
-
-    /// The parameters of `enemyDbRefs[]` entry `id`, including its `overwrittenData`.
-    pub(super) fn stage_enemy_parameters(
-        &self,
-        log: &Log,
-        stage_id: &str,
-        id: &str,
-    ) -> Result<EnemyParameters> {
-        let (file, value, _) = self.read_level(log, stage_id)?;
-        let refs = Field {
-            path: "enemyDbRefs".into(),
-            ..Field::root(log, &file, &value["enemyDbRefs"])
-        };
-        let mut matches = refs.indexed()?.filter(|r| r.value["id"] == id);
-        let (Some(reference), None) = (matches.next(), matches.next()) else {
-            let rule = "require exactly one reference with the enemy id";
-            return Err(refs.reject(Data(rule)));
-        };
-        let mut reference = reference.object()?;
-        let overrides = reference.get("overwrittenData")?;
-        let mut layers = if reference.bool("useDb")? {
-            self.existing_layers(log, id, reference.int("level")?)?
-        } else {
-            let rule = "require overwrittenData when useDb is false";
-            overrides.require(!overrides.value.is_null(), Data(rule))?;
-            EnemyLayers(Vec::new())
-        };
-        layers.overwrite(overrides)?;
-        layers.parameters(id)
-    }
-
-    fn existing_layers<'a>(
-        &'a self,
-        log: &'a Log,
-        enemy: &str,
-        level: i32,
-    ) -> Result<EnemyLayers<'a>> {
-        let layers = self.enemy_layers(log, enemy, level)?;
-        if layers.database(level).is_none() {
-            let rule = "require an enemy database id with an entry at the requested level";
-            return Err(log.refuse(&self.enemy_file, enemy, Data(rule)));
-        }
-        Ok(layers)
-    }
-
-    /// The database entries of `enemy` up to `level`; none for an unknown id.
-    pub(super) fn enemy_layers<'a>(
-        &'a self,
-        log: &'a Log,
-        enemy: &str,
-        level: i32,
-    ) -> Result<EnemyLayers<'a>> {
-        let mut layers = EnemyLayers(Vec::new());
-        let Some(value) = self.enemies.get(enemy) else {
-            return Ok(layers);
-        };
-        let rows = Field {
-            path: format!("{enemy}.value"),
-            ..Field::root(log, &self.enemy_file, value)
-        };
-        for row in rows.indexed()? {
-            let mut row = row.object()?;
-            let n = row.int("level")?;
-            if n > level {
-                break;
-            }
-            let data = row.get("enemyData");
-            row.close();
-            layers
-                .0
-                .push(EnemyRow::read(data?, EnemyLayer::Database(n))?);
-        }
-        Ok(layers)
-    }
-}
-
-/// Every immunity that an enemy has by its data counts for the flag or the combination that its field names,
-/// and the last layer that defines it decides. All but `stunImmune` were read and dropped.
-#[test]
-fn each_immunity_of_an_enemy_is_that_of_the_last_layer() {
-    let data = GameData::open(Path::new("data")).unwrap();
-    let log = Log::default();
-    let file = Path::new("enemies");
-    let plain = &data.enemies["enemy_1007_slime"][0]["enemyData"];
-    let with = |name: &str, value: bool| {
-        let mut row = plain.clone();
-        row["attributes"][name] = serde_json::json!({ "m_defined": true, "m_value": value });
-        row
-    };
-    for (name, masks) in IMMUNITIES {
-        let [off, on] = [with(name, false), with(name, true)];
-        for (rows, expected) in [([&off, &on], masks), ([&on, &off], Masks::default())] {
-            let read = |row| EnemyRow::read(Field::root(&log, file, row), EnemyLayer::Stage);
-            let layers = EnemyLayers(rows.map(|row| read(row).unwrap()).into());
-            assert_eq!(layers.immunities(), expected, "{name}");
-        }
     }
 }

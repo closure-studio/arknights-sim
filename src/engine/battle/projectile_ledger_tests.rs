@@ -187,7 +187,7 @@ fn a_bomb_is_ended_by_its_wait_and_not_by_its_clock() {
     assert_eq!(b.shot(id).time, Fp::from_float(0.5) - Fp::from(3));
     assert!(impacts(&b, uid).is_empty());
     // It is where its target is: the third is out of its reach from the old place.
-    b.enemy_mut(one).slide_to((4.5, 2.));
+    b.set_position(one, (4.5, 2.));
     assert_eq!(45 + gone_after(&mut b, id, 60), 89);
     // The three of the field, and the one that has come up behind them meanwhile.
     assert_eq!(log.take(), "STOP HIT HIT HIT HIT");
@@ -561,7 +561,7 @@ fn a_shot_at_a_lost_target_hits_who_stands_there() {
         let shooter = owner(&b);
         b.overwrite_raw(shooter, Attribute::Atk, Fp::from(100), true);
         let a = install(&mut b, shooter, own);
-        b.enemy_mut(two).slide_to((3.5, 2.));
+        b.set_position(two, (3.5, 2.));
         let hp = [two, three].map(|id| b.unit(id).hp);
         assert!(b.cast_on(&a, Some(one), None, false));
         b.finish_me(one, Reason::Withdraw);
@@ -590,8 +590,8 @@ fn a_blast_at_a_place_misses_who_has_walked_away() {
         let id = fire_at(&mut b, &a, &shot, aim);
         let uid = b.instance_uid(id);
         // They change places.
-        b.enemy_mut(one).slide_to((4., 2.));
-        b.enemy_mut(two).slide_to((3., 2.));
+        b.set_position(one, (4., 2.));
+        b.set_position(two, (3., 2.));
         run_for(&mut b, 40);
         let found = found.map(|id| (b.instance_uid(id), 0, 1));
         assert_eq!(impacts(&b, uid), Vec::from_iter(found), "{aim:?}");
@@ -636,7 +636,7 @@ fn a_contact_begins_once_goes_on_and_ends_once() {
     let id = fire_at(&mut b, &a, &shot, Aim::Fixed([9., 2., 0.]));
     // The later one stands nearer.
     for (enemy, x) in [(one, 3.2), (two, 3.), (three, 5.)] {
-        b.enemy_mut(enemy).slide_to((x, 2.));
+        b.set_position(enemy, (x, 2.));
     }
     b.shot_mut(id).position = [3., 2., 0.];
     log.take();
@@ -816,7 +816,7 @@ fn a_shot_that_flies_by_its_lifetime_is_there_just_before_it_ends() {
     let id = fire(&mut b, &a, &shot, one);
     let uid = b.instance_uid(id);
     run_for(&mut b, 14);
-    b.enemy_mut(one).slide_to((8., 2.));
+    b.set_position(one, (8., 2.));
     assert_eq!(gone_after(&mut b, id, 30), 15);
     assert_eq!(impacts(&b, uid)[0].0, b.instance_uid(one));
 }

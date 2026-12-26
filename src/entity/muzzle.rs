@@ -50,7 +50,6 @@ pub(crate) struct Graphic {
     pub scale: f32,
     /// z of the rotation the FaceSwitcher rests in, beside which w is 1.
     pub roll: f32,
-    pub height: f32,
 }
 impl Graphic {
     /// The rotation of the FaceSwitcher.
@@ -103,7 +102,7 @@ impl Graphic {
             rotate([g, 0., 0., h], rotate(tilt, [ox + x, oy + y, oz + z]))
         } else {
             let [x, y, z] = rotate([c, 0., 0., d], scaled(rotate(q, point)));
-            [x, y, z + oz - self.height]
+            [x, y, z + oz]
         }
     }
 }
@@ -166,7 +165,6 @@ fn an_enemy_turns_below_its_scale() {
         offset: [0.; 3],
         scale: f32::from_bits(0x3e8a_3d71),
         roll: 0.,
-        height: 0.,
     };
     let half = Fp::from_float(0.15) / Fp::from(2);
     for (first, steps, point) in [
@@ -197,7 +195,6 @@ fn a_muzzle_launches_from_all_three_axes_of_its_track() {
         offset: [0.; 3],
         scale: 1.,
         roll: 0.,
-        height: 0.,
     };
     let track = Track::new(1, vec![[1., 4., -2.], [3., 8., 2.]]);
     let muzzle = MountTrack {

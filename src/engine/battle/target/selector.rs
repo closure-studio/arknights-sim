@@ -320,6 +320,13 @@ impl BattleController {
         found
     }
 
+    /// CheckTargetIn 2B18B9C, by where the unit stands.
+    pub(crate) fn selector_holds(&self, selector: &SelectorRef, target: InstanceId) -> bool {
+        let [x, y, _] = self.root_position(target);
+        let range = self.selector(selector).range.as_ref();
+        range.is_some_and(|range| self.range_holds(range, (x, y)))
+    }
+
     pub(crate) fn find_projectiles(&self, selector: &SelectorRef) -> Vec<ObjectPtr> {
         let own = self.selector(selector);
         own.class.find_projectiles(self, own)

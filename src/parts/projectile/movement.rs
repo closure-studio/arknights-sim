@@ -5,7 +5,7 @@ use crate::engine::{
     Arg, BattleController, CoroutineId, Fp, InstanceId, Listener, ObjectPtr, UnitEvent,
 };
 use crate::entity::{Aim, MountKind, PartRef, States, rotate};
-use crate::math::EPS;
+use crate::math::{DIRECTIONS, EPS};
 use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
@@ -302,9 +302,8 @@ impl Call<'_> {
         };
         match self.flight.heading {
             Heading::Source(spread) => {
-                let (x, y) = source.map_or((0., 0.), |id| {
-                    [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][usize::from(b.unit(id).direction)]
-                });
+                let (x, y) =
+                    source.map_or((0., 0.), |id| DIRECTIONS[usize::from(b.unit(id).direction)]);
                 match spread {
                     None => [x, y, 0.],
                     Some(spread) => turned([x, y, 0.], self.angle(b, spread)),

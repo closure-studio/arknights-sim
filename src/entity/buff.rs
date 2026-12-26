@@ -705,14 +705,25 @@ impl Buffs {
         enqueue(&mut group.queue, &self.objects, uid);
         Some(key)
     }
-    /// OverrideGroup.SetMaxStackCnt 274CE4C: how many a stack takes from now on. Whatever it has stays.
-    /// Returns whether there is such a group, though only one of stacks has a limit.
-    pub fn set_most(&mut self, group: &str, most: i32) -> bool {
+    /// OverrideGroup.stackCnt 274C434.
+    pub fn group_stack(&self, group: &str) -> i32 {
+        let group = self.groups.get(group);
+        let group = group.filter(|group| group.limits.kind == OverrideType::Stack);
+        let first = group.and_then(|group| self.objects.get(group.queue.first()?));
+        first.map_or(0, |first| first.stack)
+    }
+    /// OverrideGroup.SetMaxStackCnt 274CE4C: how many a stack takes from now on. Whatever it has stays, unless
+    /// this `cuts` it. Returns whether there is such a group, though only one of stacks has a limit.
+    pub fn set_most(&mut self, group: &str, most: i32, cuts: bool) -> bool {
         let Some(group) = self.groups.get_mut(group) else {
             return false;
         };
         if group.limits.kind == OverrideType::Stack {
             group.limits.most = most;
+            let first = group.queue.first().filter(|_| cuts);
+            if let Some(first) = first.and_then(|first| self.objects.get_mut(first)) {
+                first.stack = first.stack.min(most);
+            }
         }
         true
     }

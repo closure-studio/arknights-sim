@@ -10,6 +10,7 @@ use crate::entity::{
 use crate::parts::node::{Templates, User};
 use crate::read::Rule::{Abilities, Projectiles};
 use crate::read::{LoadError, Reported};
+use crate::stage::map::MotionMode;
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -18,15 +19,21 @@ pub(super) struct FighterData {
     pub(super) class: Option<Arc<dyn UnitClass>>,
     /// What share of its price a withdrawal gives back.
     refund: f32,
+    /// `_blockMode` and `_ignoreBlockMode` of an operator.
+    block: (MotionMode, bool),
     /// `buildableType` and `_occupiedRemainingCharacterCnt` of an operator.
     deployment: (i32, bool),
     /// What no mode of it can do without.
     invalid: Vec<Broken>,
     radius: f32,
+    /// What its prefab says of an enemy.
+    pub(super) enemy: Option<Judged<EnemyPrefab>>,
     /// `_clearProjectileWhenDead`.
     clears_shots: bool,
-    /// One for each talent of the graph; empty for an enemy.
+    /// One for each talent of the graph.
     pub(super) talents: Vec<Judged<TalentPrefab>>,
+    /// One for each skill of the graph.
+    pub(super) enemy_skills: Vec<Judged<EnemySkillPrefab>>,
     /// Those of them that a node of a buff casts, each group before its children.
     pub(super) actives: Vec<ActivePrefab>,
     /// Its `_traitAbility`.
@@ -155,8 +162,9 @@ pub(super) fn awakes(f: &Faults<'_>, h: &Hierarchy<'_>, node: usize) {
     f.check(awakes, "m_IsActive", Abilities(rule));
 }
 
-/// What a body or a collider must have, besides what the check of its unit asks for.
-pub(super) fn physical(f: &Faults<'_>, c: &Component<'_>) {
+/// What a body or a collider must have, besides what the check of its unit asks for, which has read the
+/// `solid` one.
+pub(super) fn physical(f: &Faults<'_>, c: &Component<'_>, solid: bool) {
     let own = &f.below(&format!("{}.", c.name));
     let d = &c.data;
     let unset = |name| {
@@ -174,10 +182,19 @@ pub(super) fn physical(f: &Faults<'_>, c: &Component<'_>) {
     if matches!(c.kind, Kind::CircleCollider2D { .. }) {
         let offset = d.get("m_Offset").and_then(|v| v.vector(["x", "y"]));
         let rule = Abilities("require zero offset");
-        own.check(offset.ok() == Some([0; 2]), "m_Offset", rule);
+        own.check(solid || offset.ok() == Some([0; 2]), "m_Offset", rule);
     }
-    d.unset(own, Abilities, &["m_Material"]);
+    if !solid {
+        d.unset(own, Abilities, &["m_Material"]);
+    }
     d.close(own);
+}
+
+/// An ability of the same prefab outside the modes, which a talent or a skill has.
+pub(in crate::stage) struct Beside {
+    pub path_id: i64,
+    pub path: String,
+    pub data: Assignment,
 }
 
 const IDLE: &str = "require no ability outside _combat and _attack; a run would not execute it";
@@ -201,14 +218,7 @@ struct Facing {
 }
 fn facing(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Facing> {
     let mut components = h.components.values();
-    if let Some(unit) = components.find(|c| matches!(c.kind, Kind::Enemy(_))) {
-        let flags = &[
-            ("_dontSetEnemyFaceByCursorWhenBorn", 0),
-            ("_useMoveDirAsFaceDir", 0),
-        ];
-        unit.data.flags(f, Enemies, flags);
-    }
-    let animator = h.components.values().find(|c| ANIMATORS.contains(&c.name));
+    let animator = components.find(|c| ANIMATORS.contains(&c.name));
     if let Some(animator) = animator.filter(|c| c.name == ANIMATORS[0]) {
         let flags = &[("_neverImmediatelyFaceSwitcher", 0)];
         animator.data.flags(f, Abilities, flags);
@@ -293,28 +303,37 @@ fn deployment(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<(i32, bool)> {
 
 impl FighterData {
     pub(super) fn unit(&mut self, h: &Hierarchy<'_>, graph: &Graph, character: bool) {
+        if !character {
+            self.enemy = Some(Faults::read(|f| enemy::read(f, h)));
+        }
         self.check(|this, f| {
             // What this lacks it has reported.
             let _ = this.body(f, h);
             let rule = Data("require at least one mode");
             f.check(!graph.modes.is_empty(), "_modes", rule);
+            let class = this.enemy.as_ref().and_then(|own| own.as_ref().ok());
+            let asked = class.map_or(&[][..], |own| own.class.refers());
             for ability in &graph.abilities {
-                let _ = this.beside_modes(f, h, ability, character);
+                // `Loader::enemy` requires the talent or the skill of one that the class asks itself.
+                if !asked.contains(&&*ability.field) {
+                    let _ = this.beside_modes(f, h, ability, character);
+                }
             }
         });
-        if character {
-            let talents = graph.talents.iter();
-            let talents = talents.map(|talent| Faults::read(|f| TalentPrefab::read(f, h, talent)));
-            self.talents = talents.collect();
-        } else {
+        let talents = graph.talents.iter();
+        let talents = talents.map(|talent| Faults::read(|f| TalentPrefab::read(f, h, talent)));
+        self.talents = talents.collect();
+        let skills = graph.enemy_skills.iter();
+        let skills = skills.map(|part| Faults::read(|f| EnemySkillPrefab::read(f, h, part)));
+        self.enemy_skills = skills.collect();
+        if !character {
             self.graphic(h, false);
         }
         self.check(|_, f| {
             for c in h.components.values() {
                 match c.kind {
                     Kind::Enemy(_) | Kind::BasicCharacter { .. } => c.data.close(f),
-                    Kind::MoveController { .. } => c.data.close(&f.below("MoveController.")),
-                    _ => physical(f, c),
+                    _ => physical(f, c, !character && enemy::is_solid(c)),
                 }
             }
         });
@@ -377,11 +396,16 @@ impl FighterData {
             let flags = &[
                 ("_isFixedRotation", 0),
                 ("_motionMode", 0),
-                ("_blockMode", 0),
-                ("_ignoreBlockMode", 0),
                 ("_useSpecificDeadAnim", 0),
             ];
             c.data.flags(f, Cards, flags);
+            let mode = Raw(f, &c.data).mask("_blockMode", &[("WALK", 0), ("FLY", 1)])?;
+            let mode = if mode == 1 {
+                MotionMode::Fly
+            } else {
+                MotionMode::Walk
+            };
+            self.block = (mode, Raw(f, &c.data).truth("_ignoreBlockMode")?);
             self.clears_shots = c.data.on(f, Projectiles, "_clearProjectileWhenDead")?;
             c.data.unset(f, Cards, &["_animator"]);
             // With it turns the range of a skill (2B6C898, 27B6C30).
@@ -411,25 +435,16 @@ impl FighterData {
         self.check(|this, f| this.animators(f, h, skin));
         let name = if skin { "FaceSwitcher" } else { "Graphic" };
         let node = h.nodes.iter().find(|n| n.name == name);
-        let height = h
-            .components
-            .values()
-            .find_map(|c| match &c.kind {
-                Kind::Enemy(e) => Some(f32::from_bits(e.height)),
-                _ => None,
-            })
-            .unwrap_or(0.);
         self.graphic = node.map(|n| Graphic {
             holder_tilt: self.holder_tilt,
             offset: n.position.map(f32::from_bits),
             scale: f32::from_bits(n.scale[0]),
-            // That of an enemy has none (`admission::mount`).
+            // That of an enemy has none (`enemy::foot`).
             roll: if skin {
                 f32::from_bits(n.rotation[2])
             } else {
                 0.
             },
-            height,
         });
     }
 
@@ -606,12 +621,17 @@ impl PrefabData {
         self.fighters[key].deployment
     }
 
-    /// The share of its price that an operator which [`Self::combat`] accepts gives back.
+    /// `_blockMode` and `_ignoreBlockMode` of an operator.
+    pub(in crate::stage) fn block(&self, key: &str) -> (MotionMode, bool) {
+        self.fighters[key].block
+    }
+
     /// The class of an operator.
     pub(in crate::stage) fn class(&self, key: &str) -> Arc<dyn UnitClass> {
         let class = &self.fighters[key].class;
         Arc::clone(class.as_ref().expect("an operator has a basic prefab"))
     }
+    /// The share of its price that an operator which [`Self::combat`] accepts gives back.
     pub(in crate::stage) fn refund(&self, key: &str) -> f32 {
         self.fighters[key].refund
     }
@@ -843,6 +863,7 @@ impl PrefabData {
         character: bool,
         options: impl Fn(usize) -> (Arc<Blackboard>, RangeOptions),
         mut templates: Option<&mut Templates<'_>>,
+        beside: Vec<Beside>,
     ) -> Checked<Combat> {
         let graph = self.graph(log, key)?;
         if character {
@@ -927,15 +948,63 @@ impl PrefabData {
                 let index = h.ids[&own.ability.path_id];
                 commons.push(self.judge(log, key, &own.field, |f| parts.read(f, &mut src, index))?);
             }
+            let mut assigned = Vec::new();
+            for Beside {
+                path_id,
+                path,
+                data,
+            } in beside
+            {
+                let mut src = Sources {
+                    hierarchy: h,
+                    searches: &mut searches,
+                    prefabs: self,
+                    board: &data.board,
+                    user: User {
+                        log,
+                        file: &self.manifest,
+                        path: &path,
+                    },
+                    templates: templates.as_deref_mut(),
+                    clips: Some(&clips),
+                };
+                let index = h.ids[&path_id];
+                let field = format!("{} ", path.trim_start_matches(key));
+                let part = self.judge(log, key, &field, |f| parts.read(f, &mut src, index))?;
+                assigned.push((part, data));
+            }
+            // The unit is the first component with modes (stage/prefab/enemy.rs).
+            let unit = h
+                .components
+                .values()
+                .find(|c| c.owner == 0 && c.data.declares("_modes"));
+            let own = unit.and_then(|c| match &c.kind {
+                Kind::Enemy(own) => Some((own.class.as_ref().ok()?.actions()?, &c.data)),
+                _ => None,
+            });
+            let actions = own.map(|(name, data)| {
+                let user = User {
+                    log,
+                    file: &self.manifest,
+                    path: key,
+                };
+                let board = Blackboard::default();
+                self.judge(log, key, "", |f| {
+                    super::ability::actions(f, data, name, &board, user, templates)
+                })
+            });
             Ok(Combat {
+                actions: actions.transpose()?.unwrap_or_default(),
+                refers: Vec::new(),
                 abilities: parts.specs,
                 searches: Arc::new(searches),
                 modes,
                 commons,
                 strike: None,
                 default_mode: 0,
-                assigned: Vec::new(),
+                assigned,
                 common_radius: -1.,
+                enemy_skills: Vec::new(),
                 trait_board: None,
                 clips,
                 body,
@@ -1040,15 +1109,20 @@ impl PrefabData {
         plays.map(|(clip, _)| clip).ok_or_else(missing)
     }
 
-    /// How long the clip Die of an enemy with `_useSpecificDeadAnim` runs, which is then how long it stays
-    /// an object. `None` without the animation, which leaves the delay alone (2B93024).
-    pub(in crate::stage) fn die_time(&self, log: &Log, key: &str) -> Checked<Option<f32>> {
-        const DIE: &str = "Die";
-        if !self.fighters[key].animations.has(DIE) {
+    /// How long the clip of an enemy with a switch for that end runs, by which it then stays an object: Die
+    /// with `_useSpecificDeadAnim` and ReachExit with `_useSpecificReachExitAnim`. `None` without the
+    /// animation, which leaves the delay alone (2B93024, 2B93E48).
+    pub(in crate::stage) fn end_time(
+        &self,
+        log: &Log,
+        key: &str,
+        animation: &str,
+    ) -> Checked<Option<f32>> {
+        if !self.fighters[key].animations.has(animation) {
             return Ok(None);
         }
-        let clip = self.played(log, key, DIE)?;
-        self.duration(log, key, DIE, clip).map(Some)
+        let clip = self.played(log, key, animation)?;
+        self.duration(log, key, animation, clip).map(Some)
     }
 
     fn duration(&self, log: &Log, key: &str, animation: &str, clip: &ClipData) -> Checked<f32> {

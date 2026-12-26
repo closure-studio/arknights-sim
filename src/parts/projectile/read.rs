@@ -5,11 +5,12 @@ use super::movement::{
     Advanced, AttachTo, Bounced, Flight, Heading, MoveType, Movement, Moving, Paracurve, Reset,
     Spread, Turn,
 };
+use super::pull::{Net, Part, PullsTarget};
 use super::selector::{self, Scattered, Selected, Selects, Tiles};
 use super::{action::Adds, aura::AuraHit, bounce};
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{ProjectileClass, ProjectilePart};
-use crate::engine::{OptionsData, RangeData, Search, Shape, Validator};
+use crate::engine::{Forces, OptionsData, RangeData, Search, Shape, Validator};
 use crate::entity::{MountKind, ProjectileData, ProjectileEvent};
 use crate::parts::COMPARE;
 use crate::parts::target::options::target_options;
@@ -42,6 +43,8 @@ pub(crate) trait ShotRow: Fields {
     fn validator(&self, name: &'static str) -> Result<Option<Validator>>;
     /// Its `_actions`.
     fn actions(&mut self) -> Result<ActionList>;
+    /// The table with the forces of a pull.
+    fn pull_forces(&self) -> Result<Forces>;
     /// The projectile that it launches by itself.
     fn launched(&mut self, name: &'static str) -> Result<Arc<ProjectileData>>;
 }
@@ -352,20 +355,51 @@ pub(in crate::parts) fn simple(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClas
         reaches_at_end: r.truth("_alwaysReachInTheEnd")?,
     }))
 }
-pub(in crate::parts) fn lasso(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
+fn link(r: &mut Row<'_>) -> Result<Link> {
     let (split, times) = (r.truth("_splitDamage")?, r.whole("_maxHitTimes")?);
     // 29DA640 divides the damage by the number of its hits, of which one without a limit has none.
     let rule = Projectiles("require no division of its damage by a number of hits: P6");
     r.check(!split || times <= 0, "_splitDamage", rule);
+    Ok(Link {
+        life: r.given_life()?,
+        duration: r.time("_linkDuration")?,
+        times,
+        silenced: r.truth("_isSilenceable")?,
+        keeps_hitting: r.truth("_keepHitTarget")?,
+        spares_invincible: r.truth("_dontHitInvincibleTarget")?,
+    })
+}
+pub(in crate::parts) fn net(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
+    Ok(Arc::new(Net {
+        base: link(r)?,
+        prefix: r.text("_blackboardPrefix")?,
+        level: r.whole("_pullForceLevel")?,
+        parts: [
+            Part {
+                time: r.time("_firstPartTime")?,
+                ends: r.truth("_stopAfterFirstPulledBack")?,
+            },
+            Part {
+                time: r.time("_secondPartTime")?,
+                ends: r.truth("_stopAfterSecondPulledBack")?,
+            },
+        ],
+        keeps_place: r.truth("_allowInputTargetDead")?,
+        offset: r.real("_secondPullSourceOffset")?,
+        most_random: r.real("_maxRandomOffset")?,
+        forces: r.pull_forces()?,
+    }))
+}
+pub(in crate::parts) fn pulls(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    Ok(Arc::new(PullsTarget {
+        offset: r.real("_pullSourceOffset")?,
+        duration: r.time("_pullDuration")?,
+        forces: r.pull_forces()?,
+    }))
+}
+pub(in crate::parts) fn lasso(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
     Ok(Arc::new(Lasso {
-        base: Link {
-            life: r.given_life()?,
-            duration: r.time("_linkDuration")?,
-            times,
-            silenced: r.truth("_isSilenceable")?,
-            keeps_hitting: r.truth("_keepHitTarget")?,
-            spares_invincible: r.truth("_dontHitInvincibleTarget")?,
-        },
+        base: link(r)?,
         keeps_after_switch: r.truth("_keepWhenRallyPointLikeSwitch")?,
     }))
 }

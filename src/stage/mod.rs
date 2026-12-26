@@ -1,8 +1,8 @@
-mod admission;
 mod assembly;
 #[cfg(test)]
 mod assembly_tests;
 mod collect;
+pub(crate) mod enemy;
 pub(crate) mod level;
 pub(crate) mod map;
 mod parameters;
@@ -16,14 +16,14 @@ pub(crate) use map::Tile;
 
 pub use crate::engine::blackboard::{Blackboard, BlackboardValue};
 pub use crate::read::{Failure, Kind, LoadError, ReferenceError, ReferenceProblem, Rule};
-pub use admission::ADMISSION_RULES;
 pub use assembly::{
     AssembledMode, AssembledTalent, Assembly, Parameter, Parameters, SlotParameters, UnitRef,
 };
+pub use enemy::{EnemyParameters, EnemySkill};
 pub use level::{GameData, Stage};
 pub use parameters::{
-    Board, CandidateParameters, EnemyLayer, EnemyParameters, EnemySkill, MemberParameters,
-    SkillParameters, SkillType, Source, SpData,
+    Board, CandidateParameters, EnemyLayer, MemberParameters, SkillParameters, SkillType, Source,
+    SpData,
 };
 pub use prefab::{
     Ability, AssetKind, PrefabData, Selector, Talent, Trigger, UnitAbility, UnitMode,

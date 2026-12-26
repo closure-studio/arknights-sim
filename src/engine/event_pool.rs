@@ -53,6 +53,11 @@ pub(crate) enum UnitEvent {
     ProjectileCreated,
     /// ON_PROJECTILE_REACHED (41).
     ProjectileReached,
+    /// ON_ROOT_TILE_CHANGED.
+    RootTileChanged,
+    /// The enemy slides beside a highland tile, or its friction has slowed it down.
+    BesideHighland,
+    FrictionUpdated,
 }
 
 /// BattleEvent (cs 270702): what the pool of the battle tells of, as far as something raises it.

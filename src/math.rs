@@ -1,4 +1,6 @@
 pub(crate) type Vec2 = (f32, f32);
+/// FOUR_WAYS: up, right, down and left.
+pub(crate) const DIRECTIONS: [Vec2; 4] = [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)];
 pub(crate) const EPS: f32 = f32::from_bits(0x3727_c5ac);
 
 pub(crate) fn norm((x, y): Vec2) -> Vec2 {

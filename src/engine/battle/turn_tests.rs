@@ -154,7 +154,7 @@ fn what_forces_a_direction_shows_it_at_once() {
     assert_eq!(sides(&b, new), "RLLllll");
     // It slides to where it is blocked at the same time, in a fifth of a second.
     let ((x, y), mut blocked) = (b.enemy(new).map_position(), b.clone());
-    blocked.hold(new, new, (x + 0.5, y));
+    blocked.slide(new, (x + 0.5, y));
     blocked.tick_tweens(FIXED_DELTA_TIME_FP);
     assert!((blocked.enemy(new).map_position().0 - x - 0.5 / 6.).abs() < 1e-3);
     assert_eq!(sides(&blocked, new), "LLlllll");
@@ -212,7 +212,7 @@ fn an_operator_turns_to_die_after_it_has_let_go() {
         let told = Told::default();
         let own = told.clone();
         let hears: Listener = Arc::new(move |b, _| own.say(b.unit(spot).back.to_string()));
-        let held = b.character(spot).blocked[0];
+        let held = b.unit(spot).block.list[0];
         b.unit_mut(held)
             .events
             .listen(UnitEvent::BlockeeChanged, false, &hears);
@@ -248,7 +248,8 @@ fn a_switch_of_the_mode_leaves_the_direction_of_the_body() {
 fn a_body_tells_of_its_direction_before_and_after_it_turns() {
     let turns = |sideways, given: Option<Flag>| {
         let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 1)]);
-        run.stage.enemies.get_mut(SLIME).unwrap().1.sideways = sideways;
+        let slime = template(&run, SLIME);
+        Arc::make_mut(&mut run.stage.enemies.0[slime].prefab).sideways = sideways;
         let mut b = start(run);
         advance_until(&mut b, |b| b.enemies().next().is_some());
         let id = b.enemies().next().unwrap().0;
@@ -310,11 +311,11 @@ fn only_force_turns_who_cannot_move_or_never_turns() {
         b
     };
     let mut free = b.clone();
-    free.knock_back(enemy, LEFT, 450.);
+    free.knock_back(enemy, LEFT, 450., true);
     assert!(!free.unit(enemy).left);
     for given in [None, Some(Flag::Frozen), Some(Flag::Stunned)] {
         let mut b = held(enemy, given);
-        b.knock_back(enemy, LEFT, 450.);
+        b.knock_back(enemy, LEFT, 450., true);
         let unit = b.unit(enemy);
         assert_eq!((unit.left, unit.face_to), (true, LEFT), "{given:?}");
         b.face_to(enemy, RIGHT, true, false);

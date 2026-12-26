@@ -3,7 +3,7 @@
 use super::BattleController;
 use crate::engine::context::Layer;
 use crate::engine::{BuffEvent, InstanceId};
-use crate::math::{Vec2, within};
+use crate::math::{DIRECTIONS, Vec2, within};
 
 impl BattleController {
     pub(super) fn face_point(&mut self, owner: InstanceId, (a, b): Vec2, forced: bool) {
@@ -55,7 +55,7 @@ impl BattleController {
         self.face_to(id, (side, -1.), forced, false);
     }
     pub(crate) fn face_direction(&mut self, id: InstanceId, forced: bool) {
-        let to = [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][usize::from(self.unit(id).direction)];
+        let to = DIRECTIONS[usize::from(self.unit(id).direction)];
         self.face_to(id, to, forced, false);
     }
 }

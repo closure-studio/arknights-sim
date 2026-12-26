@@ -1,6 +1,6 @@
 use super::{BattleController, Fp, Game, HALF_FIXED_DELTA_TIME_FP, PlayerSide, Reason};
-use crate::engine::{InstanceId, ObjectPtr, PeriodicTicker, PrecisePeriodicTimer};
-use crate::entity::{Attribute, BattleSide, Character, Flags, Kept, Panel};
+use crate::engine::{InstanceId, ObjectPtr, PrecisePeriodicTimer};
+use crate::entity::{Attribute, BattleSide, BlockManager, Character, Flags, Kept, Panel};
 use crate::stage::{
     GridPosition, Member, Run,
     squad::{Command, Request},
@@ -312,7 +312,7 @@ impl BattleController {
         if op.occupies && full {
             return false;
         }
-        if !g.run.stage.map.admits_operator(tile) {
+        if !g.stage.map.admits_operator(tile) {
             return false;
         }
         let mut panel = op.panel;
@@ -373,6 +373,8 @@ impl BattleController {
             .map(crate::entity::TalentInstance::new)
             .collect();
         unit.direction = direction;
+        let (mode, any) = op.block;
+        unit.block = BlockManager::new(BattleSide::Enemy.bit(), mode, any);
         if let Some(skill) = &op.skill {
             unit.start_sp(&skill.config);
         }
@@ -383,9 +385,6 @@ impl BattleController {
             built_hatred: Character::built_hatred(count, now),
             tile,
             born_remaining: Fp::from(0),
-            blocked: Vec::new(),
-            search: PeriodicTicker::new(3),
-            blocks: ground.then_some(BattleSide::Enemy),
             height: if ground { 0. } else { run.highland },
             skill: op.skill.clone(),
         };

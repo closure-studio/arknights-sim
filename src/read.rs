@@ -135,13 +135,6 @@ pub enum Failure {
         path: String,
         rule: Rule,
     },
-    /// An enemy prefab fails the rule with this number, from 1.
-    Admission {
-        file: PathBuf,
-        path: String,
-        rule: usize,
-        text: &'static str,
-    },
     Read {
         path: PathBuf,
         source: Arc<std::io::Error>,
@@ -176,8 +169,7 @@ impl Failure {
             Self::Unregistered { .. }
             | Self::Unwired { .. }
             | Self::Unread { .. }
-            | Self::Refused { .. }
-            | Self::Admission { .. } => Kind::MissingPart,
+            | Self::Refused { .. } => Kind::MissingPart,
         }
     }
 }
@@ -208,15 +200,6 @@ impl fmt::Display for Failure {
             Self::Refused { file, path, rule } => {
                 at(f, file, path)?;
                 f.write_str(rule.text())
-            }
-            Self::Admission {
-                file,
-                path,
-                rule,
-                text,
-            } => {
-                at(f, file, path)?;
-                write!(f, "rule {rule}: {text}")
             }
             Self::Read { path, source } => write!(f, "cannot read {}: {source}", path.display()),
             Self::Syntax { path, source } => {
@@ -522,7 +505,6 @@ pub(crate) enum Unused {
     /// deletes the variant. Nothing that exists now would do anything else for its value.
     P6,
     T11,
-    T12,
 }
 
 /// The fields of one raw object, whichever kind of file has it: a prefab has the numbers of its enums and

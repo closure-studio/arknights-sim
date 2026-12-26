@@ -3,7 +3,7 @@ use crate::engine::{
     Ask, BattleController, Fp, InstanceId, MOST, Range, RangeClass, RangeOptions, RangeTable, Shape,
 };
 use crate::math::{EPS, Vec2, round_int};
-use crate::read::Rule::{Enemies, Scope};
+use crate::read::Rule::Scope;
 use crate::read::{Fields, Result};
 use crate::stage::GridPosition;
 use std::sync::Arc;
@@ -74,6 +74,30 @@ impl RangeClass for Physics {
     }
     fn extended(&self, shapes: &[Shape], extend: Fp) -> Option<Vec<Shape>> {
         self.extendable.then(|| extended(shapes, extend))
+    }
+}
+
+/// EntityLocateRange, whose colliders say on which tiles a big enemy stands. It finds no target and grows for
+/// nobody (2AA616C, 2AA61EC).
+#[derive(Debug)]
+struct Locate(Vec<Shape>);
+
+pub(in crate::parts) fn locate(_: &mut dyn Fields, own: Colliders) -> Result<Arc<dyn RangeClass>> {
+    Ok(Arc::new(Locate(own.shapes)))
+}
+
+impl RangeClass for Locate {
+    fn init(&self, range: &mut Range, _: &RangeOptions, _: &RangeTable) {
+        range.shapes.clone_from(&self.0);
+    }
+    fn find_targets(
+        &self,
+        _: &mut BattleController,
+        _: &Range,
+        _: Vec2,
+        _: &Ask<'_>,
+    ) -> Option<Vec<InstanceId>> {
+        None
     }
 }
 
@@ -190,27 +214,28 @@ impl RangeClass for Circle {
 
 /// LiteCircleRange 2AAAA44: the units in the order of their table, by the distance alone, and without a limit.
 #[derive(Debug)]
-struct LiteCircle(Circle);
+struct LiteCircle {
+    own: Circle,
+    /// `_useTTree`: it looks through the dynamic trees, in whose order it then finds them (2AAB0F4).
+    tree: bool,
+}
 
 pub(in crate::parts) fn lite_circle(
     f: &mut dyn Fields,
     own: Colliders,
 ) -> Result<Arc<dyn RangeClass>> {
-    if f.truth("_useTTree")? {
-        return Err(f.reject(
-            "_useTTree",
-            Enemies("require 0: the dynamic tree comes with T12"),
-        ));
-    }
-    Ok(Arc::new(LiteCircle(Circle::read(f, own)?)))
+    Ok(Arc::new(LiteCircle {
+        tree: f.truth("_useTTree")?,
+        own: Circle::read(f, own)?,
+    }))
 }
 
 impl RangeClass for LiteCircle {
     fn init(&self, range: &mut Range, options: &RangeOptions, _: &RangeTable) {
-        self.0.make(range, options);
+        self.own.make(range, options);
     }
     fn extended(&self, shapes: &[Shape], extend: Fp) -> Option<Vec<Shape>> {
-        self.0.grown(shapes, extend)
+        self.own.grown(shapes, extend)
     }
     fn find_targets(
         &self,
@@ -223,9 +248,12 @@ impl RangeClass for LiteCircle {
             return Some(Vec::new());
         };
         let own = Fp::from_float(radius);
-        let offset = self.0.own.offset;
+        let offset = self.own.own.offset;
         let (x, y) = (at.0 + offset.0, at.1 + offset.1);
-        let mut found = battle.tables().all().to_vec();
+        let mut found = match self.tree {
+            true => battle.query_square((x, y), radius),
+            false => battle.tables().all().to_vec(),
+        };
         found.retain(|&id| {
             let [a, b, _] = battle.root_position(id);
             let body = battle.unit(id).body.as_ref();
@@ -242,7 +270,7 @@ impl RangeClass for LiteCircle {
         let Some(&Shape::Circle { radius, .. }) = range.shapes.first() else {
             return Vec::new();
         };
-        let radius = (radius / self.0.own.scale).max(0.);
+        let radius = (radius / self.own.own.scale).max(0.);
         let mut tiles: Vec<_> = battle.all_tiles().collect();
         tiles.retain(|tile| {
             let (x, y) = tile.center();

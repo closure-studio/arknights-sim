@@ -49,19 +49,23 @@ impl BattleController {
 
     /// The modifier `by`, which only gives these `flags`, comes or goes.
     pub(crate) fn give_flags(&mut self, id: InstanceId, by: Provider, flags: &[Flag], on: bool) {
-        let own = &mut self.unit_mut(id).attributes.flags;
-        if own.holds(by) == on {
-            return;
-        }
         let masks = Masks {
             flags: flags.iter().fold(0, |mask, flag| mask | flag.bit()),
             ..Masks::default()
         };
-        match on {
-            true => own.add(by, &masks),
-            false => own.remove(by, &masks),
+        self.give_masks(id, by, &masks, on);
+    }
+    /// The same for one that also keeps flags away, of which it is heard after those that it gives.
+    pub(super) fn give_masks(&mut self, id: InstanceId, by: Provider, masks: &Masks, on: bool) {
+        let own = &mut self.unit_mut(id).attributes.flags;
+        if own.holds(by) == on {
+            return;
         }
-        for &flag in flags {
+        match on {
+            true => own.add(by, masks),
+            false => own.remove(by, masks),
+        }
+        for flag in flags_in(masks.flags).chain(flags_in(masks.immunes)) {
             self.flag_changed(id, flag);
         }
     }
@@ -83,6 +87,10 @@ impl BattleController {
             );
         }
         self.combo_changed(id);
+        // GroundBoundController.OnAbnormalFlagDirty 2BB02A4, which hears of it last.
+        if self.is_enemy(id) {
+            self.bind_to_ground(id, flag);
+        }
     }
 
     /// Entity._OnAbnormalComboDirty 27C3F1C.

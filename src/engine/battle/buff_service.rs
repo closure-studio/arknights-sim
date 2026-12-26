@@ -235,7 +235,7 @@ impl BattleController {
         let Some(group) = group.map(str::to_owned) else {
             return false;
         };
-        self.unit_mut(id).buffs.set_most(&group, most)
+        self.unit_mut(id).buffs.set_most(&group, most, false)
     }
 
     /// Buff.TryUpdatePriorityBlackboardValue 2742B24: takes these entries over from the board `from`, if that

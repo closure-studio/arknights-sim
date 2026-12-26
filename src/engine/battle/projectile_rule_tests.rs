@@ -120,12 +120,12 @@ pub(super) fn field(shot: Arc<ProjectileData>) -> (BattleController, AbilityRef,
     let a = install(&mut b, id, spec(shooter(pure, shot)));
     let own = b.channel(id, Channel::Attack).unwrap();
     b.activate_ability(&own, false);
-    let mut enemies: Vec<_> = b.character(id).blocked.to_vec();
+    let mut enemies: Vec<_> = b.unit(id).block.list.to_vec();
     enemies.sort_by_key(|&id| b.instance_uid(id));
     // Until the last one stands where it is blocked.
     run_for(&mut b, 10);
     for (i, &enemy) in enemies.iter().enumerate() {
-        b.enemy_mut(enemy).slide_to((3. + i as f32, 2.));
+        b.set_position(enemy, (3. + i as f32, 2.));
         b.update_current_tile(enemy, false);
     }
     (b, a, enemies.try_into().unwrap())

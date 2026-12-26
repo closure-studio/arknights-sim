@@ -278,7 +278,7 @@ impl SelectorClass for Plain {
                 }
                 let enemy = battle.enemy(id);
                 o.levels & (1 << enemy.level_type) != 0
-                    && o.motion & if enemy.ground { 1 } else { 2 } != 0
+                    && o.motion & if battle.on_ground(id) { 1 } else { 2 } != 0
                     && (o.none && enemy.way == 0 || i32::from(enemy.way) & o.way != 0)
                     && o.mode.is_none_or(|m| m == battle.unit(id).mode as i32)
                     && o.tag.as_ref().is_none_or(|tag| enemy.tags.contains(tag))
@@ -344,7 +344,7 @@ impl SelectorClass for Blocked {
         }
         // No enemy blocks.
         let blocks = battle.alive(owner) && !battle.is_enemy(owner);
-        let blocked = blocks.then(|| battle.character(owner).blocked.clone());
+        let blocked = blocks.then(|| battle.unit(owner).block.list.clone());
         for id in blocked.unwrap_or_default() {
             if battle.selector(own).taken.len() >= most {
                 break;

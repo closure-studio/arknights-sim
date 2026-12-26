@@ -9,9 +9,12 @@ use crate::engine::context::Snapshot;
 use crate::engine::{Attribute, Buff, EnemyState, InstanceId};
 
 use crate::math::{Vec2, nds, round4};
+use crate::stage::map::MotionMode;
 
 const HOUND: &str = "enemy_1000_gopro_2";
-const LEVEL_1: f32 = push::FORCES[4];
+const LEVEL_1: f32 = FORCES[4];
+/// `pushForces` of gamedata_const.json.
+pub(super) const FORCES: [f32; 7] = [0., 100., 200., 400., 450., 530., 580.];
 const LEFT: Vec2 = (-1., 0.);
 const RIGHT: Vec2 = (1., 0.);
 const UP: Vec2 = (0., 1.);
@@ -28,11 +31,23 @@ pub(super) fn hound() -> (BattleController, InstanceId) {
 /// Puts an enemy at `to`, as the block displacement does, and lets it go.
 pub(super) fn put(b: &mut BattleController, enemy: InstanceId, to: Vec2) {
     let anyone = b.units().next().unwrap().0;
-    b.hold(enemy, anyone, to);
+    b.enemy_mut(enemy).blocker = Some(anyone);
+    b.slide(enemy, to);
     while rounded(b.enemy(enemy).map_position()) != to {
         b.on_tick(|_, _| {});
     }
-    b.let_go(enemy);
+    b.enemy_mut(enemy).blocker = None;
+    b.release_from_blocker(enemy);
+}
+
+/// A push of `level` by the node.
+pub(super) fn push(b: &mut BattleController, source: InstanceId, target: InstanceId, level: i32) {
+    let mut snapshot = Snapshot {
+        source: Some(source),
+        target: Some(target),
+        ..b.snapshot()
+    };
+    run_as(b, &[knockback(level)], BUFF, &mut snapshot);
 }
 
 /// The positions after each further update in UNBALANCE, and the state that follows.
@@ -55,7 +70,7 @@ fn rounded((x, y): Vec2) -> Vec2 {
 #[test]
 fn a_free_push_slides_by_the_native_path() {
     let (mut b, id) = hound();
-    b.knock_back(id, RIGHT, LEVEL_1);
+    b.knock_back(id, RIGHT, LEVEL_1, true);
     let (path, next) = slide(&mut b, id);
     // In ten-thousandths of a tile.
     let expected = [
@@ -78,7 +93,7 @@ fn a_free_push_slides_by_the_native_path() {
 fn the_body_moves_about_the_centre_of_its_capsule() {
     let (mut b, id) = hound();
     put(&mut b, id, (4., 3.5));
-    b.knock_back(id, UP, LEVEL_1);
+    b.knock_back(id, UP, LEVEL_1, true);
     let (path, _) = slide(&mut b, id);
     // About its feet it would end at 5.4868.
     assert_eq!(rounded(path[25]), (4., 5.4871));
@@ -115,7 +130,7 @@ fn the_force_level_less_the_mass_level_picks_the_force() {
         b.unit_mut(id)
             .overwrite(Attribute::MassLevel, Fp::from(mass));
         b.unit_mut(id).left = false;
-        b.push(spot, id, force);
+        push(&mut b, spot, id, force);
         assert!(b.unit(id).left, "it faces what pushes it");
         let (path, _) = slide(&mut b, id);
         let end = rounded(*path.last().unwrap());
@@ -150,7 +165,7 @@ pub(super) fn held() -> (BattleController, InstanceId, InstanceId) {
 fn a_push_without_force_changes_nothing() {
     let (mut b, spot, id) = held();
     b.unit_mut(id).overwrite(Attribute::MassLevel, Fp::from(4));
-    b.push(spot, id, 1);
+    push(&mut b, spot, id, 1);
     assert_eq!(b.enemy(id).state(), Some(EnemyState::Combat));
     assert_eq!(b.enemy(id).blocker, Some(spot));
     assert!(
@@ -234,7 +249,7 @@ fn the_buff_of_a_push_takes_a_uid_and_does_not_stay() {
 fn a_push_ends_the_cast_and_the_block_until_it_is_over() {
     let (mut b, spot, id) = held();
     // Close to Spot, who keeps it in reach to the end of the push.
-    b.hold(id, spot, (6.1, 2.));
+    b.slide(id, (6.1, 2.));
     while b.enemy(id).map_position() != (6.1, 2.) {
         b.on_tick(|_, _| {});
     }
@@ -244,12 +259,12 @@ fn a_push_ends_the_cast_and_the_block_until_it_is_over() {
             .filter(|e| matches!(e, Event::Damage { source, .. } if *source == uid))
             .count()
     };
-    b.push(spot, id, -1);
+    push(&mut b, spot, id, -1);
     assert!(events(&b).any(|e| matches!(e, Event::CastEnd { uid: u, reason: 1, .. } if *u == uid)),);
     let before = hits(&b);
     let from = b.trace().unwrap().len();
     while b.enemy(id).state() == Some(EnemyState::Unbalance) {
-        assert!(b.enemy(id).blocker.is_none() && b.character(spot).blocked.is_empty());
+        assert!(b.enemy(id).blocker.is_none() && b.unit(spot).block.list.is_empty());
         b.on_tick(|_, _| {});
     }
     // Spot has looked for enemies to block meanwhile.
@@ -285,7 +300,7 @@ fn a_stun_runs_on_during_a_push_and_shows_after_it() {
     let end = free_at(&mut only_stunned);
 
     let mut late = b.clone();
-    b.knock_back(id, RIGHT, LEVEL_1);
+    b.knock_back(id, RIGHT, LEVEL_1, true);
     stun(&mut b);
     let (path, next) = slide(&mut b, id);
     assert_eq!((path.len(), next), (26, Some(EnemyState::Stun)));
@@ -295,7 +310,7 @@ fn a_stun_runs_on_during_a_push_and_shows_after_it() {
     stun(&mut late);
     late.on_tick(|_, _| {});
     assert_eq!(late.enemy(id).state(), Some(EnemyState::Stun));
-    late.knock_back(id, RIGHT, LEVEL_1);
+    late.knock_back(id, RIGHT, LEVEL_1, true);
     let (path, next) = slide(&mut late, id);
     assert_eq!((path.len(), next), (26, Some(EnemyState::Stun)));
 }
@@ -305,9 +320,9 @@ fn a_second_push_adds_its_speed_and_renews_the_protection() {
     let (b, id) = hound();
     let mut faster = b.clone();
     put(&mut faster, id, (2., 3.));
-    faster.knock_back(id, RIGHT, push::FORCES[1]);
+    faster.knock_back(id, RIGHT, FORCES[1], true);
     faster.on_tick(|_, _| {});
-    faster.knock_back(id, RIGHT, push::FORCES[2]);
+    faster.knock_back(id, RIGHT, FORCES[2], true);
     let (path, _) = slide(&mut faster, id);
     assert_eq!(
         (rounded(*path.last().unwrap()), path.len()),
@@ -316,10 +331,10 @@ fn a_second_push_adds_its_speed_and_renews_the_protection() {
 
     // Two that cancel out leave it where it is, for three updates after the second one.
     let mut still = b;
-    still.knock_back(id, RIGHT, LEVEL_1);
-    still.knock_back(id, LEFT, LEVEL_1);
+    still.knock_back(id, RIGHT, LEVEL_1, true);
+    still.knock_back(id, LEFT, LEVEL_1, true);
     still.on_tick(|_, _| {});
-    still.knock_back(id, (0., 0.), LEVEL_1);
+    still.knock_back(id, (0., 0.), LEVEL_1, true);
     let (path, next) = slide(&mut still, id);
     assert_eq!(path, [(0., 3.); 3]);
     assert_eq!(next, Some(EnemyState::Move));
@@ -333,8 +348,8 @@ fn a_push_past_a_checkpoint_is_walked_back() {
     // Beside the checkpoint (3, 3), whose reach is 0.05.
     put(&mut b, id, (3.6, 3.2));
     let next = b.enemy(id).cursor_index();
-    b.knock_back(id, LEFT, push::FORCES[2]);
-    b.knock_back(id, LEFT, push::FORCES[1]);
+    b.knock_back(id, LEFT, FORCES[2], true);
+    b.knock_back(id, LEFT, FORCES[1], true);
     let (path, _) = slide(&mut b, id);
     let (x, _) = *path.last().unwrap();
     assert!(x < 2.8 && b.enemy(id).cursor_index() == next);
@@ -348,7 +363,7 @@ fn a_push_onto_the_exit_leaves_through_it() {
     let (mut b, id) = hound();
     let life = b.game().unwrap().life_point();
     put(&mut b, id, (7., 3.));
-    b.knock_back(id, RIGHT, push::FORCES[3]);
+    b.knock_back(id, RIGHT, FORCES[3], true);
     while b.enemy(id).state().is_some() {
         assert_eq!(b.enemy(id).state(), Some(EnemyState::Unbalance));
         b.on_tick(|_, _| {});
@@ -359,7 +374,7 @@ fn a_push_onto_the_exit_leaves_through_it() {
 #[test]
 fn a_dead_enemy_slides_no_further() {
     let (mut b, id) = hound();
-    b.knock_back(id, RIGHT, LEVEL_1);
+    b.knock_back(id, RIGHT, LEVEL_1, true);
     b.on_tick(|_, _| {});
     let position = b.enemy(id).map_position();
     b.finish_me(id, Reason::HpZero);
@@ -379,7 +394,7 @@ fn pushed_enemies_pass_through_each_other() {
     alone.finish_me(ids[1], Reason::HpZero);
     let stands = b.enemy(ids[1]).map_position();
     for b in [&mut b, &mut alone] {
-        b.knock_back(ids[0], RIGHT, LEVEL_1);
+        b.knock_back(ids[0], RIGHT, LEVEL_1, true);
     }
     let (path, _) = slide(&mut b, ids[0]);
     assert!(path.last().unwrap().0 > 7.);
@@ -393,16 +408,16 @@ fn the_physics_writes_back_in_the_order_of_the_pushes() {
     advance_until(&mut b, |b| b.enemies().count() == 2);
     let ids: Vec<_> = b.enemies().map(|(id, _)| id).collect();
     let registered = |b: &BattleController| b.object_manager.physic_objects.clone();
-    b.knock_back(ids[1], RIGHT, LEVEL_1);
-    b.knock_back(ids[0], RIGHT, LEVEL_1);
+    b.knock_back(ids[1], RIGHT, LEVEL_1, true);
+    b.knock_back(ids[0], RIGHT, LEVEL_1, true);
     // The second push of the same slide does not register it again.
-    b.knock_back(ids[1], RIGHT, LEVEL_1);
+    b.knock_back(ids[1], RIGHT, LEVEL_1, true);
     assert_eq!(registered(&b), [ids[1], ids[0]]);
     b.finish_me(ids[1], Reason::HpZero);
     assert_eq!(registered(&b), [ids[0]]);
     slide(&mut b, ids[0]);
     assert_eq!(registered(&b), []);
-    b.knock_back(ids[0], RIGHT, LEVEL_1);
+    b.knock_back(ids[0], RIGHT, LEVEL_1, true);
     assert_eq!(registered(&b), [ids[0]]);
 }
 
@@ -417,7 +432,7 @@ fn path_of(
     advance_until(&mut b, |b| find(b, enemy).is_some());
     let id = find(&b, enemy).unwrap();
     put(&mut b, id, from);
-    b.knock_back(id, nds(direction), force);
+    b.knock_back(id, nds(direction), force, true);
     let whole = |x: f32| (x * 1e4).round() as i32;
     let (path, next) = slide(&mut b, id);
     assert_eq!(next, Some(EnemyState::Move));
@@ -597,9 +612,15 @@ fn a_push_among_tiles_takes_the_native_path() {
 #[test]
 fn a_kinematic_body_takes_no_impulse() {
     let mut b = start(load("main_00-04", &[]));
-    advance_until(&mut b, |b| b.enemies().any(|(_, e)| !e.ground));
-    let id = b.enemies().find(|(_, e)| !e.ground).unwrap().0;
+    advance_until(&mut b, |b| {
+        b.enemies().any(|(_, e)| e.motion == MotionMode::Fly)
+    });
+    let id = b
+        .enemies()
+        .find(|(_, e)| e.motion == MotionMode::Fly)
+        .unwrap()
+        .0;
     let position = b.enemy(id).map_position();
-    b.knock_back(id, RIGHT, LEVEL_1);
+    b.knock_back(id, RIGHT, LEVEL_1, true);
     assert_eq!(slide(&mut b, id).0, [position; 3]);
 }

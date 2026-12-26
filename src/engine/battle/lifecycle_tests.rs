@@ -139,7 +139,7 @@ fn only_the_first_reason_counts() {
 fn an_enemy_at_the_exit_is_released_before_its_buffs_leave() {
     for (frozen, held) in [(false, "false"), (true, "true")] {
         let (mut b, spot) = crowd();
-        let id = b.character(spot).blocked[0];
+        let id = b.unit(spot).block.list[0];
         if frozen {
             b.put(id, None, gives("own", &[Flag::Frozen]));
             b.request_state(id, EnemyState::Frozen as i32);
@@ -147,12 +147,12 @@ fn an_enemy_at_the_exit_is_released_before_its_buffs_leave() {
         let log = Log::default();
         let own = log.clone();
         does(&mut b, id, BuffEvent::OwnerFinish, move |b, _| {
-            own.say(b.character(spot).blocked.contains(&id).to_string());
+            own.say(b.unit(spot).block.list.contains(&id).to_string());
         });
         let life = b.game().unwrap().life_point();
         b.reach_exit(id, true);
         assert_eq!(log.take(), held);
-        assert!(!b.character(spot).blocked.contains(&id));
+        assert!(!b.unit(spot).block.list.contains(&id));
         assert_eq!(b.game().unwrap().life_point(), life - 1);
     }
 }
@@ -432,8 +432,8 @@ fn the_buff_of_a_talent_takes_off_what_it_is_against() {
 #[test]
 fn the_pool_keeps_the_hp_of_an_enemy() {
     let (mut b, id) = hound();
-    let template = b.enemy(id).template();
-    let pooled = |b: &BattleController| b.game().unwrap().pooled[template].clone();
+    let key = b.enemy(id).prefab_key().to_owned();
+    let pooled = |b: &BattleController| b.game().unwrap().pooled[&*key].clone();
     assert!(pooled(&b).is_empty());
     let left = b.unit(id).hp;
     b.reach_exit(id, true);
@@ -461,7 +461,7 @@ fn an_enemy_from_the_pool_looks_where_the_last_one_did() {
     let next = |b: &mut BattleController| {
         advance_until(b, |b| b.enemies().next().is_some());
         let (id, enemy) = b.enemies().next().unwrap();
-        (id, enemy.template())
+        (id, enemy.prefab_key().to_owned())
     };
     let (first, template) = next(&mut b);
     assert_eq!(log.take(), "35:0 66:3");
@@ -713,7 +713,7 @@ fn who_disappears_is_told_before_its_state_changes() {
 #[test]
 fn nobody_finds_who_has_disappeared() {
     let (mut b, spot) = crowd();
-    let enemy = b.character(spot).blocked[0];
+    let enemy = b.unit(spot).block.list[0];
     let selector = b.unit(spot).selectors[0].clone();
     let finds = |b: &mut BattleController| {
         let found = b.find_targets(&selector);

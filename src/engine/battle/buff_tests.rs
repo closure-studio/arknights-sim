@@ -1,6 +1,6 @@
 use super::ability_tests::{SPOT, load};
 use super::buff_service_tests::alone;
-use super::push_tests::put;
+use super::push_tests::{push, put};
 use super::recovery_tests::{gains, hurt};
 use super::side_tests::{advance_until, start};
 use super::*;
@@ -11,6 +11,7 @@ use crate::engine::{
 };
 use crate::entity::{Character, DamageType};
 use crate::math::nds;
+use crate::stage::map::MotionMode;
 use Attribute::*;
 use Operation::*;
 
@@ -1365,7 +1366,7 @@ fn a_block_that_begins_or_ends_finishes_the_ended_buffs_of_both() {
     advance_until(&mut b, |b| b.operators().next().is_some());
     let (spot, _) = b.operators().next().unwrap();
     let mut ahead = b.clone();
-    let held = |b: &BattleController| b.character(spot).blocked.first().copied();
+    let held = |b: &BattleController| b.unit(spot).block.list.first().copied();
     advance_until(&mut ahead, |b| held(b).is_some());
     let slime = held(&ahead).unwrap();
     let frame = ahead.fixed_frame_cnt();
@@ -1419,7 +1420,7 @@ fn a_block_count_out_of_range_releases_everyone() {
         Fp::from_raw(i64::MAX) - Fp::from(b.unit(spot).int(Attribute::BlockCnt));
     b.add_buff(spot, None, most).unwrap();
     assert!(b.unit(spot).int(Attribute::BlockCnt) < 0);
-    assert!(b.character(spot).blocked.is_empty());
+    assert!(b.unit(spot).block.list.is_empty());
 }
 
 /// Spot in the way of slimes, all with many HP, as he blocks three of them.
@@ -1433,7 +1434,7 @@ pub(super) fn crowd() -> (BattleController, InstanceId) {
     let mut b = start(run);
     advance_until(&mut b, |b| b.operators().next().is_some());
     let (spot, _) = b.operators().next().unwrap();
-    advance_until(&mut b, |b| b.character(spot).blocked.len() == 3);
+    advance_until(&mut b, |b| b.unit(spot).block.list.len() == 3);
     (b, spot)
 }
 
@@ -1458,7 +1459,7 @@ fn acts(b: &BattleController, from: usize, id: InstanceId) -> Vec<(u32, String)>
 #[test]
 fn a_disarmed_unit_starts_no_attack_and_only_an_operator_stops_its_own() {
     let (mut b, spot) = crowd();
-    let slime = b.character(spot).blocked[0];
+    let slime = b.unit(spot).block.list[0];
     let casting = |b: &BattleController, id: InstanceId| {
         let mut abilities = b.unit(id).parts.iter().map(|a| b.ability(a));
         abilities.any(|a| a.cast.active)
@@ -1479,7 +1480,7 @@ fn a_disarmed_unit_starts_no_attack_and_only_an_operator_stops_its_own() {
             let words: Vec<_> = rows.iter().map(|(_, word)| &**word).collect();
             assert_eq!(words, ["effect", "end 0"]);
         }
-        assert_eq!(b.character(spot).blocked.len(), 3);
+        assert_eq!(b.unit(spot).block.list.len(), 3);
         assert!(b.remove_buff(disarm));
         let from = b.trace().unwrap().len();
         run_for(&mut b, 5);
@@ -1500,7 +1501,7 @@ fn an_immunity_hides_a_stun_that_counts_down_all_the_same() {
         run_for(b, 10);
     }
     let stunned = |b: &BattleController| b.character(spot).state() == Character::STUN;
-    assert!(!stunned(&b) && b.character(spot).blocked.len() == 3);
+    assert!(!stunned(&b) && b.unit(spot).block.list.len() == 3);
     // It hides no other flag.
     let free = add(&mut b, spot, flagged("free", Flag::HealFree));
     assert!(b.unit(spot).has(Flag::HealFree) && b.remove_buff(free));
@@ -1518,7 +1519,7 @@ fn an_immunity_hides_a_stun_that_counts_down_all_the_same() {
 #[test]
 fn a_lower_block_count_releases_the_last_enemies_at_once() {
     let (mut b, spot) = crowd();
-    let held = |b: &BattleController| b.character(spot).blocked.clone();
+    let held = |b: &BattleController| b.unit(spot).block.list.clone();
     let all = held(&b);
     let after = |operation, value| {
         let mut b = b.clone();
@@ -1583,7 +1584,7 @@ fn a_push_and_its_end_finish_the_ended_buffs_of_the_enemy() {
     run_for(&mut begins, 20);
     speed_up(&mut begins, id);
     let from = begins.trace().unwrap().len();
-    begins.push(spot, id, 1);
+    push(&mut begins, spot, id, 1);
     assert_eq!(paid(&begins, from, [id]), [1]);
 
     // The ended buffs of the next update finish before the others tick, as at the end of the birth.
@@ -1611,21 +1612,28 @@ fn a_push_and_its_end_finish_the_ended_buffs_of_the_enemy() {
     ] {
         let mut b = b.clone();
         put(&mut b, id, (6.5, y));
-        b.enemy_mut(id).ground = ground;
+        b.change_path(
+            id,
+            if ground {
+                MotionMode::Walk
+            } else {
+                MotionMode::Fly
+            },
+        );
         if push.is_none() {
             b.add_buff(id, None, stunning()).unwrap();
         }
         wound(&mut b);
         run_for(&mut b, 15);
         if let Some(direction) = push {
-            b.knock_back(id, nds(direction), 450.);
+            b.knock_back(id, nds(direction), 450., true);
         }
         run_for(&mut b, 6);
         assert_eq!(halves(&mut b), finishes, "{y} {push:?} {ground}");
         assert_eq!(slides(&b), push.is_some());
     }
     // OnBeforeExitUnbalancedState 276DBE0.
-    b.push(spot, id, 1);
+    push(&mut b, spot, id, 1);
     let mut ahead = b.clone();
     advance_until(&mut ahead, |b| !slides(b));
     let end = ahead.fixed_frame_cnt();

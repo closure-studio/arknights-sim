@@ -1,7 +1,7 @@
 //! Links the prefab graph once per allocation, then assigns it in native slot order.
 use super::Channel;
 use crate::engine::{BattleController, InstanceId};
-use crate::entity::{Character, ComponentKey, Mode};
+use crate::entity::{Character, Combat, ComponentKey, Mode};
 use std::sync::Arc;
 
 impl BattleController {
@@ -33,6 +33,11 @@ impl BattleController {
         unit.commons = combat.commons.iter().copied().map(get).collect();
         unit.parts = parts;
         self.link_talents(id);
+        // The data of an enemy come before those of its base (2B865EC, 2B86694).
+        let enemy = self.is_enemy(id);
+        if enemy {
+            self.assign_beside(id, &combat);
+        }
         for (i, spec) in combat.modes.iter().enumerate() {
             self.assign_mode(id, i, &spec.data);
         }
@@ -40,13 +45,21 @@ impl BattleController {
         // 2BCAD70: GetModeRangeRadius, not the board-scaled attack reach.
         common.range.radius = combat.common_radius;
         self.assign_commons(id, &common);
+        if enemy {
+            self.assign_enemy_skills(id);
+        } else {
+            self.assign_beside(id, &combat);
+        }
+        self.switch_ability_mode(id, combat.default_mode, false, false, true);
+        if !enemy {
+            self.init_skill_ability(id);
+        }
+    }
+    /// The abilities of its talents and its skills.
+    fn assign_beside(&mut self, id: InstanceId, combat: &Combat) {
         for (key, data) in &combat.assigned {
             let a = self.unit(id).parts[key.0].clone();
             self.give_ability(&a, id, data);
-        }
-        self.switch_ability_mode(id, combat.default_mode, false, false, true);
-        if !self.is_enemy(id) {
-            self.init_skill_ability(id);
         }
     }
 

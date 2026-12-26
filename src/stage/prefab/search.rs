@@ -201,7 +201,9 @@ pub(super) fn range(f: &Faults<'_>, h: &Hierarchy<'_>, owner: usize) -> Checked<
     })?;
     let d = &range.data;
     let reads_board = d.on(own, Scope, "_useBlackboardRangeId");
-    let colliders = colliders(own, h, owner);
+    // EntityLocateRange.FetchColliders 2AA6068 takes those of the object itself alone.
+    let whole = class != "EntityLocateRange";
+    let colliders = colliders(own, h, owner, whole);
     let class = read(&mut Raw(own, d), colliders?)?;
     d.close(own);
     Ok((
@@ -258,7 +260,7 @@ fn circle_collider_overlap_fixed_uses_the_offset() {
     let mut h = hierarchy(file, &record, &types, &seen).unwrap();
     let owner = h.components[&90].owner;
     let centre = |h: &Hierarchy<'_>| {
-        let colliders = Faults::read(|f| colliders(f, h, owner)).unwrap();
+        let colliders = Faults::read(|f| colliders(f, h, owner, true)).unwrap();
         let Shape::Circle { center, .. } = colliders.shapes[0] else {
             panic!("expected a circle");
         };
@@ -269,20 +271,26 @@ fn circle_collider_overlap_fixed_uses_the_offset() {
     assert_eq!(centre(&h), (0.5, -1.));
 }
 
-/// What a range on the object `owner` takes from it and those below it (PhysicsRange.FetchColliders 2AB1124),
-/// as it lies for a unit that faces up.
-pub(super) fn colliders(f: &Faults<'_>, h: &Hierarchy<'_>, owner: usize) -> Checked<Colliders> {
+/// What a range on the object `owner` takes from it and, with `whole`, from those below it
+/// (PhysicsRange.FetchColliders 2AB1124), as it lies for a unit that faces up.
+pub(super) fn colliders(
+    f: &Faults<'_>,
+    h: &Hierarchy<'_>,
+    owner: usize,
+    whole: bool,
+) -> Checked<Colliders> {
     let near = |n: usize| {
         h.nodes[n].rotation.map(f32::from_bits)[..3]
             .iter()
             .all(|v| v.abs() <= EPS)
     };
-    let whole = |n: usize| h.nodes[n].scale == [1f32.to_bits(); 3];
-    let plain = h.chain(owner).all(|n| near(n) && whole(n));
+    let unscaled = |n: usize| h.nodes[n].scale == [1f32.to_bits(); 3];
+    let plain = h.chain(owner).all(|n| near(n) && unscaled(n));
     let mut shapes = Vec::new();
     let mut first = (0., 0.);
     for c in h.components.values() {
-        if !c.name.ends_with("Collider2D") || !h.chain(c.owner).any(|n| n == owner) {
+        let mut near_by = h.chain(c.owner).take(if whole { usize::MAX } else { 1 });
+        if !c.name.ends_with("Collider2D") || !near_by.any(|n| n == owner) {
             continue;
         }
         let below = || h.chain(c.owner).take_while(|&n| n != owner);
@@ -302,7 +310,7 @@ pub(super) fn colliders(f: &Faults<'_>, h: &Hierarchy<'_>, owner: usize) -> Chec
         let rule =
             Scope("require neither a scale nor a rotation, but for a circle on the object itself");
         f.check(
-            own || plain && below().all(|n| near(n) && whole(n)),
+            own || plain && below().all(|n| near(n) && unscaled(n)),
             c.name,
             rule,
         );
@@ -318,7 +326,7 @@ pub(super) fn colliders(f: &Faults<'_>, h: &Hierarchy<'_>, owner: usize) -> Chec
                     radius: f32::from_bits(radius),
                 }
             }
-            Kind::BoxCollider2D { offset, size } => {
+            Kind::BoxCollider2D { offset, size, .. } => {
                 let [x, y] = offset.map(f32::from_bits);
                 let [width, height] = size.map(f32::from_bits);
                 Shape::Box {

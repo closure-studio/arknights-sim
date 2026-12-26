@@ -1,8 +1,9 @@
-use super::{BattleController, Game, GameResult, PlayerSide, SchedulerCounts};
+use super::{BattleController, Game, GameResult, PlayerSide, RangeOptions, SchedulerCounts};
 use crate::engine::{
-    BattleEvent, Enemy, InstanceId, Listener, Routine, Step, wait_for_fixed_seconds,
+    BattleEvent, Enemy, InstanceId, Listener, ObjectPtr, Routine, Step, wait_for_fixed_seconds,
     wait_while_fixed,
 };
+use crate::entity::BlockManager;
 use crate::sort::legacy_sort;
 use crate::stage::Stage;
 use crate::stage::level::{ActionKind, Fragment};
@@ -198,7 +199,7 @@ fn action_queue(stage: &Stage, fragment: &Fragment) -> Vec<Entry> {
                 key,
                 route_index,
             } => {
-                let Some(template) = stage.enemies.keys().position(|k| k == key) else {
+                let Some(template) = stage.enemies.position(key) else {
                     unreachable!("Stage::load requires a resolved template for each SPAWN")
                 };
                 for i in 0..*count {
@@ -306,37 +307,67 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
     let spec = &battle.running_game().run.enemies[template];
     let (class, combat) = (Arc::clone(&spec.class), spec.combat.clone());
     let (panel, side) = (spec.panel, spec.side);
+    let sp = spec.sp;
+    let talents = spec.talents.iter().cloned();
+    let talents = talents.map(crate::entity::TalentInstance::new).collect();
     // SB11: the scheduler runs before the pool, so this frame's recycles are not available yet.
-    let pooled = battle.running_game().pooled[template].pop();
+    let game = battle.running_game();
+    let entry = &game.stage.enemies.0[template];
+    let (prefab_key, motion) = (Arc::clone(&entry.prefab_key), entry.data.motion);
+    let pooled = game.pooled.get_mut(&prefab_key).and_then(Vec::pop);
     let reused = pooled.is_some();
     let kept = pooled.unwrap_or_default();
-    let unit = battle.new_unit(id, class, panel, side, combat, kept);
+    let mut unit = battle.new_unit(id, class, panel, side, combat, kept);
+    unit.talents = talents;
+    if let Some(sp) = &sp {
+        unit.start_sp(sp);
+    }
     let game = battle.running_game();
-    let enemy = Enemy::spawn(
-        &game.run,
+    let route = game.stage.routes.level[route_index].clone();
+    let route = route.expect("Stage::load requires the route of each SPAWN");
+    let (mut enemy, offset) = Enemy::spawn(
+        &game.stage,
+        &game.run.enemies[template],
         template,
-        route_index,
+        &route,
         &mut game.map_random,
         reused,
         unit,
     );
+    let mode = enemy.motion();
+    enemy.unit.block = BlockManager::new(enemy.prefab.blocks, mode, false);
     let ((x, y), foot) = (enemy.map_position(), enemy.foot_offset());
-    let prefab_key = battle.trace().map(|_| enemy.prefab_key().to_owned());
+    let locate = enemy.prefab.locate.clone();
     battle.place_enemy(id, enemy);
+    if let Some(locate) = locate {
+        let range = battle.make_range(locate, ObjectPtr::new(battle, id));
+        let options = RangeOptions {
+            id: None,
+            radius: -1.,
+        };
+        battle.reset_range(&range, &options, &Default::default());
+        battle.enemy_mut(id).locate = Some(range);
+    }
     battle.init(id, false, None);
     battle.record(Event::Foot {
         uid: battle.instance_uid(id),
         offset: (foot.0.to_bits(), foot.1.to_bits()),
     });
+    battle.start_route(id, route, offset);
+    battle.init_current_tile(id);
+    // Spawn 2B7E9B4.
+    if battle.enemy(id).path != motion {
+        battle.change_path(id, motion);
+    }
     battle.born(id, BattleController::bear_unit);
     let scheduler = &mut battle.running_game().scheduler;
     scheduler.wave_enemies.push(id);
     scheduler.final_enemies.push(id);
-    if let Some(prefab_key) = prefab_key {
+    if battle.trace().is_some() {
         let counts = battle.running_game().counts();
         battle.record(Event::Spawn {
             uid: battle.instance_uid(id),
-            prefab_key,
+            prefab_key: prefab_key.to_string(),
             route_index,
             position: (x.to_bits(), y.to_bits()),
             counts,

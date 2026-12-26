@@ -38,9 +38,9 @@ impl BattleController {
             if self.is_enemy(id) {
                 // 2B879B8 resets the totals, not the ticker or its last sampled position.
                 self.enemy_mut(id).travel = Default::default();
-                self.release(id);
+                self.release_block(id);
             } else {
-                self.release_all(id);
+                self.clear_blockees(id);
             }
         }
         self.clear_buffs_but(id, &data.retained, false);
@@ -112,6 +112,9 @@ impl BattleController {
         }
         let data = state.current.clone().expect("entered state");
         self.complete_reborn(id, &data);
+        if self.is_enemy(id) {
+            self.reset_enemy_skills(id);
+        }
         self.start_state(id, 0);
     }
     fn complete_reborn(&mut self, id: InstanceId, data: &RebornData) {

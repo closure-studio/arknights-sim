@@ -730,7 +730,7 @@ fn an_area_takes_those_whose_tile_is_in_its_range() {
     let hits = |x: f32, range: Option<&str>| {
         let (mut b, spot, enemy) = held();
         let (col, row) = b.character(spot).tile.center();
-        b.enemy_mut(enemy).slide_to((col + x, row));
+        b.set_position(enemy, (col + x, row));
         let mut node = area(0.25);
         if let Some(range) = range {
             node = node.says("range_id", range);

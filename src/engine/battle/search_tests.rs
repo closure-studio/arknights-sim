@@ -282,7 +282,7 @@ fn field(places: [Vec2; 2]) -> (BattleController, InstanceId, [InstanceId; 2]) {
 }
 
 fn place(b: &mut BattleController, id: InstanceId, at: Vec2) {
-    b.enemy_mut(id).slide_to(at);
+    b.set_position(id, at);
     b.update_current_tile(id, false);
 }
 
@@ -1104,7 +1104,7 @@ fn close_combat_gives_a_hidden_enemy_away() {
         }
         assert!(!finds(&b, "ENEMY", first) && !finds(&b, "ALLY", operator));
         b.enemy_mut(first).blocker = Some(operator);
-        b.character_mut(operator).blocked = vec![first];
+        b.unit_mut(operator).block.list = vec![first];
         assert!(finds(&b, "ENEMY", first) && !finds(&b, "ALLY", operator));
         b.add_buff(operator, None, flagged("doze", Flag::Doze))
             .unwrap();
@@ -1136,7 +1136,7 @@ fn a_blocker_takes_whom_it_holds_before_the_most_hated() {
     b.unit_mut(hated)
         .overwrite(Attribute::TauntLevel, Fp::from(1));
     assert_eq!(one.found(&b, operator), [hated]);
-    b.character_mut(operator).blocked = vec![held];
+    b.unit_mut(operator).block.list = vec![held];
     assert_eq!(one.found(&b, operator), [held]);
     let with = |flag| {
         let mut b = b.clone();

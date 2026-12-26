@@ -179,7 +179,7 @@ impl BattleController {
         });
         true
     }
-    fn change_own_sp(&mut self, id: InstanceId, change: Fp, force: bool) -> bool {
+    pub(crate) fn change_own_sp(&mut self, id: InstanceId, change: Fp, force: bool) -> bool {
         let own = ObjectPtr::new(self, id);
         let mut modifier = Modifier::sp(change, Some(own), own);
         if force && change > Fp::from(0) {

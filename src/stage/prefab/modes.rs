@@ -91,12 +91,23 @@ pub struct Talent {
     pub(in crate::stage) attack_index: Option<ModeIndices>,
 }
 
+/// One EnemySkill below the root of an enemy. Its data name it by the name of its object.
+pub(in crate::stage) struct EnemySkillPart {
+    pub path_id: i64,
+    pub key: String,
+    /// The mode that it lies below (Enemy.OnAwake 2B8C694).
+    pub mode: Option<usize>,
+    pub ability: Arc<Ability>,
+}
+
 /// What a unit prefab configures by reference.
 pub(in crate::stage) struct Graph {
     pub modes: Vec<UnitMode>,
     pub abilities: Vec<UnitAbility>,
     /// In hierarchy order, which is the order of assignment.
     pub talents: Vec<Talent>,
+    /// In hierarchy order too, with those whose object is off.
+    pub enemy_skills: Vec<EnemySkillPart>,
     pub direction: Vec<usize>,
     pub bodies: Vec<Vec<usize>>,
     pub flow: Vec<super::flow::Formula>,
@@ -451,6 +462,24 @@ pub(super) fn resolve(file: &Path, h: &Hierarchy<'_>) -> Result<Graph> {
             talent(h, c, &owners, ability)
         })
         .collect::<Result<_>>()?;
+    let skills = h.components.values();
+    let skills = skills.filter(|c| {
+        c.data.declares("_resetMainAbilityCdWhenCastEnd") && !c.data.declares("_modes")
+    });
+    let enemy_skills = skills
+        .map(|c| {
+            let mut own = h.components.values().filter(|a| a.owner == c.owner);
+            let ability = own.find(|a| is_ability(a)).map(&mut define).transpose()?;
+            let ability = ability.ok_or_else(|| c.data.broken(ReferenceProblem::Missing))?;
+            let mut above = h.chain(c.owner);
+            Ok(EnemySkillPart {
+                path_id: c.id,
+                key: h.nodes[c.owner].name.into(),
+                mode: above.find_map(|node| owners.iter().position(|&owner| owner == node)),
+                ability,
+            })
+        })
+        .collect::<Result<_>>()?;
     let direction = h
         .nodes
         .iter()
@@ -481,6 +510,7 @@ pub(super) fn resolve(file: &Path, h: &Hierarchy<'_>) -> Result<Graph> {
         modes,
         abilities: others,
         talents,
+        enemy_skills,
     })
 }
 

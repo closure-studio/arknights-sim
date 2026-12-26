@@ -14,13 +14,13 @@ pub(crate) struct OnTiles(BTreeMap<(i32, i32), Vec<InstanceId>>);
 
 impl OnTiles {
     /// AddEnemy 2998D5C and RemoveEnemy 2998E68.
-    fn add(&mut self, tile: GridPosition, id: InstanceId) {
+    pub(in crate::engine::battle) fn add(&mut self, tile: GridPosition, id: InstanceId) {
         let enemies = self.0.entry((tile.row, tile.col)).or_default();
         if !enemies.contains(&id) {
             enemies.push(id);
         }
     }
-    fn remove(&mut self, tile: GridPosition, id: InstanceId) {
+    pub(in crate::engine::battle) fn remove(&mut self, tile: GridPosition, id: InstanceId) {
         if let Some(enemies) = self.0.get_mut(&(tile.row, tile.col)) {
             enemies.retain(|&other| other != id);
         }
@@ -67,34 +67,16 @@ impl HitRangeProvider for RangeIdHitRange {
 }
 
 impl BattleController {
-    /// Enemy._UpdateCurrentTile 2B7ECF0. The tile that it is on already is left alone unless by `force`, which
-    /// puts it behind the others there.
-    pub(crate) fn update_current_tile(&mut self, id: InstanceId, force: bool) {
-        let tile = self.root_tile(id);
-        let enemy = self.enemy_mut(id);
-        let old = enemy.registered.replace(tile);
-        if old == Some(tile) && !force {
-            return;
-        }
-        let tiles = &mut self.running_game().on_tiles;
-        if let Some(old) = old {
-            tiles.remove(old, id);
-        }
-        tiles.add(tile, id);
-    }
-
-    /// The part of Enemy.OnFinish that takes it off its tile (2B8D084, 2B8D134).
-    pub(crate) fn leave_tile(&mut self, id: InstanceId) {
-        if let Some(old) = self.enemy_mut(id).registered.take() {
-            self.running_game().on_tiles.remove(old, id);
-        }
-    }
-
-    /// The enemies on a tile as they came, and then the operator on it (2AA25B4).
-    pub(crate) fn units_on(&self, tile: GridPosition) -> Vec<InstanceId> {
+    /// Tile.enemies, as they came.
+    pub(crate) fn enemies_on(&self, tile: GridPosition) -> &[InstanceId] {
         let game = self.game().expect("units exist only in a game");
         let enemies = game.on_tiles.0.get(&(tile.row, tile.col));
-        let mut units = enemies.cloned().unwrap_or_default();
+        enemies.map_or(&[], Vec::as_slice)
+    }
+
+    /// The enemies on a tile, and then the operator on it (2AA25B4).
+    pub(crate) fn units_on(&self, tile: GridPosition) -> Vec<InstanceId> {
+        let mut units = self.enemies_on(tile).to_vec();
         let mut operators = self
             .units()
             .map(|(id, _)| id)

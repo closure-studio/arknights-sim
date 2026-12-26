@@ -78,10 +78,11 @@ impl UnitClass for CharacterClass {
             // Whatever the new level is (2B6A628, 2B6A6BC).
             Attribute::TauntLevel => battle.update_hatred(id),
             Attribute::BlockCnt => {
-                battle.release_excess(id);
+                battle.limit_blockees(id);
                 // 2B6A6F4.
                 battle.raise(BuffEvent::BlockCntChange, id, Layer::default());
             }
+            Attribute::BlockRadiusScale => battle.recheck_blockees(id),
             _ => {}
         }
     }
@@ -93,9 +94,8 @@ impl UnitClass for CharacterClass {
 
     /// 2B697B4.
     fn bear_unit(&self, battle: &mut BattleController, id: InstanceId) {
-        let run = Arc::clone(&battle.running_game().run);
         let character = battle.character(id);
-        let to = character.born_facing(run.stage.starts_beside(character.tile.col));
+        let to = character.born_facing(battle.stage().starts_beside(character.tile.col));
         battle.face_to(id, to, true, false);
         battle.common_born(id);
         battle.attach_trait(id);
@@ -119,11 +119,9 @@ impl UnitClass for CharacterClass {
         }
         // 2B68DA4-CC follow the flags, not the state.
         if battle.unit(id).blocks_none() {
-            battle.release_all(id);
+            battle.clear_blockees(id);
         }
-        if battle.character_mut(id).search.due() {
-            battle.search(id);
-        }
+        battle.tick_block(id);
         battle.tick_skill(id, dt);
     }
 
@@ -143,7 +141,7 @@ impl UnitClass for CharacterClass {
                 battle.character_mut(id).born_remaining = born;
             }
             // 2B712A4.
-            Character::IDLE if battle.character(id).blocked.is_empty() => {
+            Character::IDLE if battle.unit(id).block.list.is_empty() => {
                 // 2B71340, 2B67C44.
                 let to = battle.character(id).deployment();
                 battle.face_to(id, to, false, true);
@@ -177,7 +175,7 @@ impl UnitClass for CharacterClass {
             }
             // 2B7209C.
             Character::DEAD => {
-                battle.release_all(id);
+                battle.clear_blockees(id);
                 // 2B72174.
                 if !self.fixed_dead {
                     battle.face_front(id, true);
@@ -312,7 +310,7 @@ impl UnitClass for CharacterClass {
     fn on_finish(&self, battle: &mut BattleController, id: InstanceId, reason: Reason) {
         battle.finish_skill(id);
         battle.leave(id, reason);
-        battle.release_all(id);
+        battle.clear_blockees(id);
         if reason.returns_card() {
             battle.return_card(battle.character(id).card);
         }

@@ -113,7 +113,7 @@ fn a_blocker_takes_those_it_holds_and_then_the_oldest_in_its_range() {
         let mut b = base.clone();
         b.unit_mut(id)
             .overwrite(Attribute::BlockCnt, Fp::from(blocks));
-        b.character_mut(id).blocked = held.iter().map(|&uid| unit(&b, uid)).collect();
+        b.unit_mut(id).block.list = held.iter().map(|&uid| unit(&b, uid)).collect();
         hide(&mut b, hidden);
         let found = own.found(&b, id).into_iter();
         let found: Vec<_> = found.map(|id| b.instance_uid(id)).collect();
@@ -121,7 +121,7 @@ fn a_blocker_takes_those_it_holds_and_then_the_oldest_in_its_range() {
     }
     // One that finds a single target takes the first of the same list.
     let mut b = base.clone();
-    b.character_mut(id).blocked = vec![unit(&b, 608)];
+    b.unit_mut(id).block.list = vec![unit(&b, 608)];
     let own = Finder {
         class: selector("BlockedOrAdvancedSelector", json!({ "_postFilter": 0 })),
         ..own

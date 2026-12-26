@@ -309,7 +309,7 @@ impl ActionNode for CheckBlocked {
         let (blocker, held) = if battle.is_enemy(target) {
             (battle.enemy(target).blocker, &[][..])
         } else {
-            (None, &battle.character(target).blocked[..])
+            (None, &battle.unit(target).block.list[..])
         };
         if blocker.is_none() && held.is_empty() {
             return false;

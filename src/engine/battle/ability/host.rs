@@ -209,17 +209,15 @@ impl BattleController {
         if self.is_enemy(id) {
             self.enemy(id).blocker.as_slice()
         } else {
-            &self.character(id).blocked
+            &self.unit(id).block.list
         }
     }
     pub(crate) fn combat_target(&self, id: InstanceId) -> Option<InstanceId> {
         if self.unit(id).has(Flag::DisableCombat) {
             return None;
         }
-        self.blockees(id)
-            .iter()
-            .copied()
-            .find(|&target| self.alive(target))
+        let blocked = &self.unit(id).block.list;
+        blocked.iter().copied().find(|&target| self.alive(target))
     }
     fn in_channel(&self, id: InstanceId, kind: Channel) -> bool {
         let state = match kind {
@@ -259,23 +257,20 @@ impl BattleController {
         Some(success)
     }
     pub(crate) fn before_channel(&mut self, id: InstanceId, kind: Channel) -> bool {
-        let enemy = self.is_enemy(id);
-        if !enemy {
-            if let Some(skill) = self.unit(id).attack_hooks.skill.clone() {
-                let Some(a) = self.channel(id, kind) else {
-                    return false;
-                };
-                if !skill.before(self, id, kind, &a) {
-                    return false;
-                }
+        if let Some(skill) = self.unit(id).attack_hooks.skill.clone() {
+            let Some(a) = self.channel(id, kind) else {
+                return false;
+            };
+            if !skill.before(self, id, kind, &a) {
+                return false;
             }
-            self.emit(BattleEvent::CharacterAtkOrCbt, id, Arg::Nothing);
         }
+        self.emit(BattleEvent::CharacterAtkOrCbt, id, Arg::Nothing);
         let Some(a) = self.channel(id, kind) else {
             return false;
         };
         for hook in self.unit(id).attack_hooks.talents.clone() {
-            if !hook.before(self, id, kind, &a) && !enemy {
+            if !hook.before(self, id, kind, &a) {
                 return false;
             }
         }
@@ -290,13 +285,7 @@ impl BattleController {
         a: &AbilityRef,
         reason: FinishReason,
     ) {
-        if let Some(skill) = self
-            .unit(id)
-            .attack_hooks
-            .skill
-            .clone()
-            .filter(|_| !self.is_enemy(id))
-        {
+        if let Some(skill) = self.unit(id).attack_hooks.skill.clone() {
             skill.after(self, id, kind, a, reason);
         }
         for hook in self.unit(id).attack_hooks.talents.clone() {
@@ -330,7 +319,7 @@ impl BattleController {
             let deadline = b.fixed_play_time() + b.escape_time(a);
             b.unit_mut(id).escape = deadline;
             b.after_channel(id, kind, a, reason);
-            if reason == FinishReason::Interrupted || (kind == Channel::Attack && b.is_enemy(id)) {
+            if reason == FinishReason::Interrupted {
                 return;
             }
             if b.in_channel(id, kind) {
@@ -380,7 +369,7 @@ impl BattleController {
         if next >= u.modes.len() || (!initial && !force && next == u.mode) {
             return false;
         }
-        let (to, direction) = (u.face_to, u.direction);
+        let (to, direction, last) = (u.face_to, u.direction, u.mode);
         let dummy = u.dummy;
         if !initial {
             let old = u.modes[u.mode].clone();
@@ -412,6 +401,7 @@ impl BattleController {
         if !initial && restart && self.unit(id).machine.current() != StateMachine::STOPPED {
             self.restart_state(id);
         }
+        self.mode_changed(id, (!initial).then_some(last));
         self.mark_range_dirty(id);
         self.emit(BattleEvent::RangeChanged, id, Arg::Nothing);
         self.raise(BuffEvent::UnitSwitchMode, id, Layer::default());

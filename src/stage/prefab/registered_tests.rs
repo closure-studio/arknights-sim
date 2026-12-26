@@ -63,6 +63,7 @@ fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
         "TraitTalent" => "Trait(",
         "AppearTalent" => "Appear(",
         "AppearSyncedTalent" => "Presence",
+        "FootBallHudPluginTalent" => "Bar",
         "SilenceableTalent" => "Silence(",
         "RebornTalent" | "ManualTriggerRebornTalent" => "Grant ",
         "ProbAdditionNextAtkTalent" | "ProbReplaceNextAtkTalent" => "Probability ",
@@ -296,6 +297,9 @@ fn shipped_skill_components_and_nodes() {
             };
             scan(&file, &raw, None);
             Shipped::scan(&dir, None, &[], |file, value, h| scan(file, value, Some(h)));
+            // The only class that none of those has.
+            let (all, ball) = (Path::new("prefab_data"), Some("enemy/enemy_4015_musucr"));
+            Shipped::scan(all, ball, &[], |file, value, h| scan(file, value, Some(h)));
             Ok(())
         })
         .unwrap();

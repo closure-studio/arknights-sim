@@ -9,7 +9,7 @@ impl BattleController {
     pub(crate) fn root_position(&self, id: InstanceId) -> [f32; 3] {
         if self.is_enemy(id) {
             let (x, y) = self.enemy(id).map_position();
-            [x, y, 0.]
+            [x, y, -self.enemy(id).high]
         } else {
             let c = self.character(id);
             let (x, y) = c.tile.center();
@@ -23,6 +23,9 @@ impl BattleController {
             let holder = self.enemy(id).holder;
             dx += holder.0;
             dy += holder.1;
+            // extraSpineControl, the parent of its graphic, moves all of its points.
+            let spine = self.enemy(id).height.spine;
+            return self.through_world([dx + x + spine[0], dy + y + spine[1], dz + z + spine[2]]);
         }
         self.through_world([dx + x, dy + y, dz + z])
     }

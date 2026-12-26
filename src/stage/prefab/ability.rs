@@ -5,7 +5,8 @@ use crate::engine::ability::BuffList;
 use crate::engine::action::ActionList;
 use crate::engine::{Blackboard, Fp, Validator};
 use crate::entity::{
-    AbilitySpec, Clips, ComponentKey, Metadata, ProjectileData, RangeId, Searches, TriggerId,
+    AbilitySpec, Clips, ComponentKey, Metadata, ProjectileData, RangeId, Searches, SelectorId,
+    TriggerId,
 };
 use crate::parts::ability::group;
 use crate::parts::ability::read::AbilityRow;
@@ -153,24 +154,26 @@ pub(super) fn resolved(
     }))?;
     Ok(data.into())
 }
-/// The nodes of the `_actions` of a component.
+/// The nodes of the ActionArray `name` of a component.
 pub(super) fn actions(
     f: &Faults<'_>,
     data: &Slot<'_, '_>,
+    name: &'static str,
     board: &Blackboard,
     user: User<'_>,
     templates: Option<&mut Templates<'_>>,
 ) -> Checked<ActionList> {
-    let missing = |_| f.reject("_actions", Data("require an ActionArray"));
-    let d = data.get("_actions").map_err(missing)?;
+    let missing = |_| f.reject(name, Data("require an ActionArray"));
+    let d = data.get(name).map_err(missing)?;
     d.unset(f, Abilities, &["SerializedObjectReferences"]);
+    let serialized = format!("{name}.SerializedState");
     let state = d.get("SerializedState");
     let state = state
         .and_then(|s| s.field.string())
-        .map_err(|_| f.reject("_actions.SerializedState", Data("require serialized JSON")))?;
+        .map_err(|_| f.reject(&serialized, Data("require serialized JSON")))?;
     let value: Value = serde_json::from_str(state).map_err(|_| {
         let rule = Data("require a JSON list or null");
-        f.reject("_actions.SerializedState", rule)
+        f.reject(&serialized, rule)
     })?;
     let field = Field {
         file: d.field.file,
@@ -178,7 +181,7 @@ pub(super) fn actions(
         path: format!("{}.SerializedState", d.field.path),
         value: &value,
     };
-    let missing = || f.reject("_actions", Abilities("require action templates"));
+    let missing = || f.reject(name, Abilities("require action templates"));
     templates
         .ok_or_else(missing)?
         .ability_actions(field, board, user)
@@ -402,7 +405,14 @@ impl AbilityRow for Row<'_, '_, '_> {
             ref mut templates,
             ..
         } = *self.sources;
-        actions(self.f, &self.c.data, board, user, templates.as_deref_mut())
+        actions(
+            self.f,
+            &self.c.data,
+            "_actions",
+            board,
+            user,
+            templates.as_deref_mut(),
+        )
     }
     fn validator(&self, name: &'static str) -> Checked<Option<Validator>> {
         let h = self.sources.hierarchy;
@@ -428,6 +438,18 @@ impl AbilityRow for Row<'_, '_, '_> {
             component.ok_or_else(|| self.f.reject(name, Data("require a trigger component")))?;
         let trigger = super::search::any_trigger(self.f, h, component.id)?;
         Ok(Some(trigger.set_up(self.sources.searches)))
+    }
+    fn tiles(&mut self, name: &'static str) -> Checked<Option<SelectorId>> {
+        let h = self.sources.hierarchy;
+        let Some(index) = reference(self.f, h, &self.c.data, name)? else {
+            return Ok(None);
+        };
+        let component = h.components.get(&index);
+        let component =
+            component.ok_or_else(|| self.f.reject(name, Data("require a selector component")))?;
+        let f = &self.f.below(&format!("{name}."));
+        let selector = super::search::selector(f, h, Some(component.id), true)?;
+        Ok(Some(selector.set_up(self.sources.searches)))
     }
     fn checker(&mut self, name: &'static str) -> Checked<Arc<dyn Checker>> {
         let h = self.sources.hierarchy;

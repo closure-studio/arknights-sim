@@ -1095,7 +1095,7 @@ fn a_contact_sees_simulated_motion_before_the_rounded_writeback() {
     let (mut b, id) = owner();
     advance_until(&mut b, |b| b.enemies().any(|(id, _)| b.alive(id)));
     let enemy = b.enemies().find(|(id, _)| b.alive(*id)).unwrap().0;
-    b.knock_back(enemy, (1., 0.), super::push::FORCES[5]);
+    b.knock_back(enemy, (1., 0.), super::push_tests::FORCES[5], true);
     let before = b.enemy(enemy).map_position();
     let seen = Arc::new(Mutex::new(None));
     let mut grants = aura_grants();
@@ -1220,7 +1220,7 @@ fn a_combat_only_operator_waits_for_readiness_and_uses_its_blockee() {
     mode.attack = None;
     mode.trigger = None;
     mode.combat = Some(combat.clone());
-    b.character_mut(id).blocked.push(enemy);
+    b.unit_mut(id).block.list.push(enemy);
     b.reset_cooldown(&combat, true);
     b.tick_state(id, b.delta_play_time_fp());
     assert_eq!(b.character(id).state(), crate::entity::Character::COMBAT);
@@ -1229,7 +1229,7 @@ fn a_combat_only_operator_waits_for_readiness_and_uses_its_blockee() {
     b.tick_state(id, b.delta_play_time_fp());
     assert!(b.ability(&combat).cast.active);
     assert_eq!(b.input_target(&combat), Some(enemy));
-    b.character_mut(id).blocked.clear();
+    b.unit_mut(id).block.list.clear();
     b.interrupt_ability(&combat);
     b.tick_state(id, b.delta_play_time_fp());
     assert_eq!(b.character(id).state(), crate::entity::Character::IDLE);
@@ -1335,7 +1335,7 @@ fn the_block_checker_uses_the_board_bound_and_changes_which_passives_are_owned()
     b.give_ability(&a, id, &data);
     b.attach_ability(&a, id, false);
     assert!(keys(&b, id).contains(&"off"));
-    advance_until(&mut b, |b| !b.character(id).blocked.is_empty());
+    advance_until(&mut b, |b| !b.unit(id).block.list.is_empty());
     b.tick_ability(&a, b.delta_play_time_fp());
     assert!(keys(&b, id).contains(&"on"));
     assert!(!keys(&b, id).contains(&"off"));

@@ -221,7 +221,7 @@ impl BattleController {
     ) -> Option<BuffId> {
         self.finish_buffs(target);
         let unit = self.unit(target);
-        let walks = self.is_enemy(target).then(|| self.enemy(target).ground);
+        let walks = self.is_enemy(target).then(|| self.on_ground(target));
         let giver = source.and_then(|id| self.any_unit(id));
         let masks = data.masks;
         if !unit.takes(&masks, walks, giver) {

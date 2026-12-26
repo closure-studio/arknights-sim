@@ -186,7 +186,7 @@ fn a_shipped_multiple_shot_launches_what_its_fields_name() {
     let rosmon = (AssetKind::Skill, "skchr_rosmon_1");
     own.set(rosmon.0, rosmon.1, class("_activeBuffs"), json!([]));
     let found = launches(&own, "skchr_rosmon_1", |b, one| {
-        b.enemy_mut(one).slide_to((3.5, 2.25));
+        b.set_position(one, (3.5, 2.25));
     });
     let after = "projectile_chr_rosmon_after_shock";
     assert_eq!(
@@ -465,7 +465,7 @@ fn the_way_of_a_shot_turns_its_colliders_and_lengthens_none() {
         let id = fire_at(&mut b, &a, &shot, to);
         b.unit_mut(one).body.as_mut().unwrap().radius = 0.1;
         let [x, y, _] = b.shot(id).position;
-        b.enemy_mut(one).slide_to((x + beside.0, y + beside.1));
+        b.set_position(one, (x + beside.0, y + beside.1));
         b.shot_touches(id, shape, one)
     };
     let (flat, rising) = (Some(Turn::Flat), Some(Turn::Rising));
@@ -546,7 +546,7 @@ fn archetto(key: &str, board: &[(&str, f32)]) -> (Vec<Fp>, Impacts, [u32; 3]) {
         b.assign_ability_board(&a, key, BlackboardValue::Number(value));
     }
     // The first two are as far from the third, whom it flies to. Of those the more hated one comes first.
-    b.enemy_mut(all[2]).slide_to((3.5, 2.));
+    b.set_position(all[2], (3.5, 2.));
     taunts(&mut b, all[1], 1);
     let hp = all.map(|id| b.unit(id).hp);
     let id = fire(&mut b, &a, &shot, all[2]);
@@ -603,7 +603,7 @@ fn a_shot_without_its_shooter_chooses_as_it_did_with_him() {
         let mut before = b.clone();
         while impacts(&b, uid).is_empty() {
             for enemy in all {
-                b.enemy_mut(enemy).slide_to((4., 2.));
+                b.set_position(enemy, (4., 2.));
             }
             before = b.clone();
             run_for(&mut b, 1);

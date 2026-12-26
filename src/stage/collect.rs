@@ -32,7 +32,9 @@ pub(super) fn templates<'a>(
         }
     }
     for record in launchers {
-        shots.launches(&prefabs.named(record));
+        let record = prefabs.named(record);
+        shots.references(log, data, &record, &mut wanted)?;
+        shots.launches(&record);
     }
     for (_, value) in boards.flat_map(Blackboard::entries) {
         if let BlackboardValue::String(text) = value {

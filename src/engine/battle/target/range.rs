@@ -323,7 +323,11 @@ impl BattleController {
         tiles
     }
 
-    pub(super) fn find_tiles_in_range(&self, range: &RangeRef, at: Vec2) -> Vec<GridPosition> {
+    pub(in crate::engine::battle) fn find_tiles_in_range(
+        &self,
+        range: &RangeRef,
+        at: Vec2,
+    ) -> Vec<GridPosition> {
         let own = self.ranges.get(range);
         own.data.class.find_tiles(self, own, at)
     }
@@ -420,7 +424,8 @@ impl BattleController {
 
     /// LitePhysicsUtil.FindTargetsInBox_DISPOSE 2AAB6E4: whose tile is one of those of the range `id` around
     /// `at`, by side and then in the order of their tables. It asks neither whether they are alive nor for a
-    /// limit, and an unknown range has no one. A giant boss (2AABCE0) comes with T12.
+    /// limit, and an unknown range has no one. A giant boss is on its other tiles too (CheckContainsPosition
+    /// 2AABC50).
     pub(crate) fn find_on_tiles(
         &self,
         id: &str,
@@ -432,12 +437,18 @@ impl BattleController {
         let Some(range) = run.ranges.get(id) else {
             return Vec::new();
         };
-        let within = |&id: &InstanceId| {
-            let to = self.root_tile(id);
+        let holds = |to: GridPosition| {
             let to = ((to.col - at.col) as f32, (to.row - at.row) as f32);
             let (col, row) = turned_up(to, direction);
             let (row, col) = (row as i32, col as i32);
-            range.tiles.contains(&GridPosition { row, col }) && options.verify(self, id)
+            range.tiles.contains(&GridPosition { row, col })
+        };
+        let within = |&id: &InstanceId| {
+            let giant = self.is_enemy(id) && self.is_giant_boss(id);
+            let more = giant.then(|| self.enemy(id).sub_tiles.iter());
+            let on =
+                holds(self.root_tile(id)) || more.into_iter().flatten().any(|&tile| holds(tile));
+            on && options.verify(self, id)
         };
         let units = options.sides().flat_map(|side| self.tables().of_side(side));
         units.copied().filter(within).collect()

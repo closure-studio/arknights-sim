@@ -138,7 +138,7 @@ fn an_operator_sleeps_before_it_is_stunned_and_is_stunned_before_it_is_frozen() 
     };
     run_for(&mut b, 1);
     assert_eq!((state(&b, spot), has(&b)), (Character::DOZE, [true; 3]));
-    assert!(b.character(spot).blocked.is_empty());
+    assert!(b.unit(spot).block.list.is_empty());
     let expected = [
         (Character::STUN, [false; 3]),
         (Character::FROZEN, [false, false, true]),
@@ -221,7 +221,7 @@ fn an_enemy_is_stunned_before_it_is_frozen_and_does_not_move_in_either() {
 #[test]
 fn a_frozen_operator_goes_on_blocking() {
     let (mut b, spot) = crowd();
-    let blocked = b.character(spot).blocked.clone();
+    let blocked = b.unit(spot).block.list.clone();
     b.put(spot, None, gives("own", &[Flag::Frozen]));
     run_for(&mut b, 1);
     let casts = |b: &BattleController| {
@@ -232,7 +232,7 @@ fn a_frozen_operator_goes_on_blocking() {
         assert_eq!((state(&b, spot), casts(&b)), (Character::FROZEN, 0));
         run_for(&mut b, 1);
     }
-    assert_eq!(b.character(spot).blocked, blocked);
+    assert_eq!(b.unit(spot).block.list, blocked);
 }
 
 /// A class whose machine starts in what is no state. It says from which it enters one, and whether the battle

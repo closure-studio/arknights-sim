@@ -58,11 +58,6 @@ fn reason(failure: &Failure) -> String {
         Failure::Unwired { event, .. } => format!("nothing brings {event}"),
         Failure::Unread { path, .. } => format!("{}: unread", field(path)),
         Failure::Refused { path, rule, .. } => format!("{}: {rule:?}", field(path)),
-        // Its path is that of the enemy, then the column.
-        Failure::Admission { path, rule, .. } => {
-            let column = path.splitn(3, ' ').nth(2).unwrap_or(path);
-            format!("admission rule {rule}, {column}")
-        }
         Failure::Read { .. } => "file that cannot be read".into(),
         Failure::Syntax { .. } => "invalid JSON".into(),
         Failure::Shape { path, expected, .. } => format!("{}: expected {expected}", field(path)),
@@ -169,6 +164,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     for key in prefabs.enemy_keys() {
         let enemy = prefabs.admit_enemy(key);
         census.add("enemy", key, format!("admitted {key}"), enemy);
+    }
+    for id in data.enemy_ids() {
+        let enemy = data.load_enemy(&prefabs, id, 0);
+        census.add("enemy data", id, format!("loaded {id}"), enemy);
     }
     let characters = table(root, "excel/character_table.json")?;
     let modules = table(root, "excel/uniequip_table.json")?;

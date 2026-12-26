@@ -993,7 +993,7 @@ fn a_node_sets_a_modifier_of_a_buff() {
         b.unit(rangers).get(Attribute::AttackSpeed),
         speed + Fp::from(1)
     );
-    for attribute in ["MOVE_SPEED", "SLOW_DOWN"] {
+    for attribute in ["MAX_DEPLOY_COUNT", "MAX_DECK_STACK_CNT"] {
         let node = node(attribute, "ADDITION", 1., false);
         assert_eq!(refused(node).0, "_attributeType");
     }

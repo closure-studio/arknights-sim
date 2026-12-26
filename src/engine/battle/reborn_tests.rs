@@ -69,7 +69,7 @@ fn enemy_rebirth_resets_samples_before_release_and_only_the_final_death_counts()
     let id = b.enemies().next().unwrap().0;
     let uid = b.instance_uid(id);
     let dt = Fp::from_float(0.1);
-    b.enemy_mut(id).slide_to((12., 12.));
+    b.set_position(id, (12., 12.));
     for _ in 0..5 {
         b.enemy_mut(id).sample_travel(dt);
     }

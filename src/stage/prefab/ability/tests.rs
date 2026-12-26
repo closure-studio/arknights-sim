@@ -156,6 +156,11 @@ fn shipped_component_readers() {
             -776690748140041368,
         ),
         (
+            "TraceTargetAbility",
+            "enemy_1571_mirbst",
+            -5552341675606385867,
+        ),
+        (
             "AbilitySelectableGroup",
             "enemy_1589_pppdth",
             -315499206445237134,
@@ -207,6 +212,11 @@ fn shipped_component_readers() {
                 record[73][2][12] = json!([]);
                 record[76][1] = json!("Torappu.Battle.TargetValidator");
                 record[76][2].as_array_mut().unwrap().truncate(5);
+            }
+            // Every shipped one has a selector of P6: the order by damage and the kind of tiles here.
+            "TraceTargetAbility" => {
+                record[160][2][7] = json!(4);
+                record[164][2][5] = json!(0);
             }
             _ => {}
         }

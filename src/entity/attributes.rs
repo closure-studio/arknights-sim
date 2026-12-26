@@ -67,7 +67,7 @@ attributes! {
     /// last enemies go at once until the rest fits. None comes back before the operator next searches.
     /// It does nothing on an enemy.
     5 BlockCnt "block_cnt" "blockCnt" true Some(0.), None, None;
-    6 MoveSpeed "move_speed" "moveSpeed" false Some(0.1), None, waits!(Enemies "T12");
+    6 MoveSpeed "move_speed" "moveSpeed" false Some(0.1), None, None;
     /// 100 is the normal speed. A change also rescales what is left of a cooldown.
     7 AttackSpeed "attack_speed" "attackSpeed" false Some(20.), None, None;
     /// Seconds per attack at speed 100. A change also rescales what is left of a cooldown.
@@ -115,8 +115,8 @@ attributes! {
     /// How fast the unit recovers from the break of an element, and the buffs of that pass.
     35 EpBreakRecoverSpeed "ep_break_recover_speed" "epBreakRecoverSpeed" false
         Some(0.), None, None;
-    36 SlowDown "slow_down" "slowDown" false Some(0.), Some(1.), waits!(Enemies "T12");
-    37 BlockRadiusScale "block_radius_scale" "blockRadiusScale" false Some(0.), None, waits!(Enemies "T12");
+    36 SlowDown "slow_down" "slowDown" false Some(0.), Some(1.), None;
+    37 BlockRadiusScale "block_radius_scale" "blockRadiusScale" false Some(0.), None, None;
 }
 
 /// The lower and the upper end that a value is kept between.

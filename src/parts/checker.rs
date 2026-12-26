@@ -78,7 +78,12 @@ impl Checker for Blocked {
     }
     fn initial(&self, b: &BattleController, a: &AbilityRef) -> bool {
         let state = b.ability(a).own.get::<Blocking>();
-        let n = b.blockees(b.ability_owner(a)).len() as i32;
+        let owner = b.ability_owner(a);
+        // 309C72C: of an enemy only whether it is in combat.
+        let n = match b.is_enemy(owner) {
+            true => i32::from(b.in_combat(owner)),
+            false => b.blockees(owner).len() as i32,
+        };
         n >= state.min && (state.max < 0 || n <= state.max)
     }
     fn attached(&self, b: &mut BattleController, a: &AbilityRef) {

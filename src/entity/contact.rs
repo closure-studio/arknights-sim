@@ -1,5 +1,5 @@
 //! The contacts of a pushed enemy with the highland tiles: b2World::Step (libunity 58FCFC) of the
-//! Box2D 2.3 in Unity, for one body that does not turn, an upright capsule of mass 1, among fixed
+//! Box2D 2.3 in Unity, for one body that does not turn, an upright capsule or a circle, among fixed
 //! boxes of 1 by 1. The order of the operations is that of the native code, as each one rounds.
 
 use crate::math::Vec2;
@@ -7,33 +7,118 @@ use crate::stage::GridPosition;
 use crate::stage::map::TileMap;
 use std::cmp::Reverse;
 
-/// The capsule of an enemy: the y of its offset, of the centres of its two caps, the lower first,
-/// and of the centre of mass it gives its body. Each x is 0.
-#[derive(Clone, Copy)]
-pub(crate) struct Capsule {
-    pub(crate) offset: f32,
-    pub(crate) ends: [f32; 2],
-    pub(crate) centre: f32,
+/// PhysicsMaterial2D. The default is that of the settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Material {
+    pub(crate) friction: f32,
+    pub(crate) bounce: f32,
+}
+impl Default for Material {
+    fn default() -> Self {
+        // Of two colliders without a material (570094).
+        Self {
+            friction: 0.4,
+            bounce: 0.,
+        }
+    }
 }
 
-impl Capsule {
-    pub(crate) const RADIUS: f32 = 0.1;
+/// The layer of the tiles.
+const TILE: i32 = 8;
+/// The pairs in the matrix of Physics2DSettings of the layers that have solid colliders. ENEMY_COLLIDER (19)
+/// does not meet itself.
+const MEETS: &[(i32, i32)] = &[
+    (TILE, 19),
+    (TILE, 30),
+    (13, 14),
+    (13, 19),
+    (13, 30),
+    (30, 30),
+    (9, 12),
+    (9, 14),
+    (10, 12),
+    (10, 14),
+    (28, 12),
+    (28, 14),
+];
 
-    /// b2CapsuleShape::ComputeAABB 58A2B4.
-    pub(super) fn bounds(&self, at: Vec2) -> Bounds {
-        let [low, high] = self.ends;
-        Bounds {
-            lower: (at.0 - Self::RADIUS, (at.1 + low) - Self::RADIUS),
-            upper: (at.0 + Self::RADIUS, (at.1 + high) + Self::RADIUS),
+/// The solid collider of an enemy in the space of its body: an upright capsule, or a circle, both of whose
+/// ends are its centre.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Solid {
+    pub(crate) offset: Vec2,
+    /// The centres of the two caps, the lower first.
+    pub(crate) ends: [Vec2; 2],
+    pub(crate) round: bool,
+    pub(crate) radius: f32,
+    /// The centre of mass that it gives its body.
+    pub(crate) centre: Vec2,
+    pub(crate) material: Material,
+    pub(crate) layer: i32,
+}
+
+/// What a force does to an enemy.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BodySpec {
+    /// Whether forces move it: Rigidbody2D.AddForce leaves a kinematic body alone (libunity 57EA30), and one
+    /// that is not simulated has no steps.
+    pub(crate) dynamic: bool,
+    pub(crate) mass: f32,
+    pub(crate) drag: f32,
+    pub(crate) solid: Option<Solid>,
+}
+
+impl Solid {
+    pub(crate) fn circle(offset: Vec2, radius: f32, material: Material, layer: i32) -> Self {
+        Self {
+            offset,
+            ends: [offset; 2],
+            round: true,
+            radius,
+            centre: offset,
+            material,
+            layer,
         }
+    }
+
+    /// Whether a collider in the layer `other` stops it.
+    pub(crate) fn meets(&self, other: i32) -> bool {
+        let pair =
+            |&(a, b): &(i32, i32)| (self.layer, other) == (a, b) || (self.layer, other) == (b, a);
+        MEETS.iter().any(pair)
+    }
+    /// Whether it at `from` touches `other` at `to` (b2CollideCircles, of the parts that are nearest).
+    pub(crate) fn touches(&self, from: Vec2, other: &Self, to: Vec2) -> bool {
+        let [low, high] = self.ends.map(|end| add(from, end));
+        let [bottom, top] = other.ends.map(|end| add(to, end));
+        let gap = (
+            low.0 - bottom.0,
+            (low.1 - top.1).max(bottom.1 - high.1).max(0.),
+        );
+        let reach = self.radius + other.radius;
+        dot(gap, gap) <= reach * reach
+    }
+
+    /// b2CapsuleShape::ComputeAABB 58A2B4, and that of a circle.
+    pub(super) fn bounds(&self, at: Vec2) -> Bounds {
+        let [low, high] = self.ends.map(|end| add(at, end));
+        let r = self.radius;
+        Bounds {
+            lower: (low.0 - r, low.1 - r),
+            upper: (high.0 + r, high.1 + r),
+        }
+    }
+
+    /// The skins of a tile and of this together.
+    fn reach(&self) -> f32 {
+        SKIN + self.radius
     }
 }
 
 /// The skin of a box, Physics2D.defaultContactOffset, and of both shapes together.
 const SKIN: f32 = 0.01;
-const REACH: f32 = SKIN + Capsule::RADIUS;
-/// Of two colliders without a material (570094).
-const FRICTION: f32 = 0.4;
+/// Physics2D.velocityThreshold, below which nothing bounces.
+const BOUNCING: f32 = 1.;
 const VELOCITY_ITERATIONS: u32 = 8;
 const POSITION_ITERATIONS: u32 = 3;
 /// b2_linearSlop, b2_maxLinearCorrection, b2_aabbExtension, b2_maxSubSteps.
@@ -189,7 +274,11 @@ fn clip(ends: &[(Vec2, Feature)], normal: Vec2, offset: f32, edge: usize) -> Vec
 impl Manifold {
     /// b2CollidePolygons 586E04, to which Unity gave the corners. The sides of the capsule are never
     /// further from the tile than its own edges are from the capsule, so they give no normal.
-    fn new(tile: &Tile, caps: &Caps, at: Vec2) -> Option<Self> {
+    fn new(tile: &Tile, solid: &Solid, at: Vec2) -> Option<Self> {
+        if solid.round {
+            return Self::circle(tile, solid, at);
+        }
+        let (caps, reach) = (&solid.ends, solid.reach());
         // b2FindMaxSeparation 586BAC.
         let mut nearest = (f32::MIN, 0);
         for (edge, (&corner, &normal)) in tile.iter().zip(&NORMALS).enumerate() {
@@ -200,7 +289,7 @@ impl Manifold {
             }
         }
         let (separation, edge) = nearest;
-        if separation > REACH {
+        if separation > reach {
             return None;
         }
         let (normal, next) = (NORMALS[edge], (edge + 1) % 4);
@@ -230,7 +319,7 @@ impl Manifold {
         };
         if kept.len() == 2 {
             let front = dot(normal, start);
-            kept.retain(|&(p, _)| dot(normal, p) - front <= REACH);
+            kept.retain(|&(p, _)| dot(normal, p) - front <= reach);
             if !kept.is_empty() {
                 return Some(Self {
                     normal: Some(normal),
@@ -245,19 +334,59 @@ impl Manifold {
         };
         let (a, b) = (nearest(start), nearest(end));
         let (corner, (distance, p)) = if a.0 < b.0 { (start, a) } else { (end, b) };
-        (distance <= REACH * REACH).then(|| Self {
+        (distance <= reach * reach).then(|| Self {
             normal: None,
             at: corner,
             points: vec![point(p, None)],
         })
     }
 
+    /// b2CollidePolygonAndCircle: the middle of the edge or the corner that is nearest, with a fixed normal.
+    fn circle(tile: &Tile, solid: &Solid, at: Vec2) -> Option<Self> {
+        let (centre, reach) = (add(at, solid.centre), solid.reach());
+        let mut nearest = (-f32::MAX, 0);
+        for (edge, (&corner, &normal)) in tile.iter().zip(&NORMALS).enumerate() {
+            let gap = dot(normal, sub(centre, corner));
+            if gap > reach {
+                return None;
+            }
+            if gap > nearest.0 {
+                nearest = (gap, edge);
+            }
+        }
+        let (gap, edge) = nearest;
+        let (start, end) = (tile[edge], tile[(edge + 1) % 4]);
+        let corner = |corner: Vec2| {
+            let away = sub(centre, corner);
+            (dot(away, away) <= reach * reach).then(|| (unit(away), corner))
+        };
+        let along = |from: Vec2, to: Vec2| dot(sub(centre, from), sub(to, from));
+        let (normal, middle) = if gap < EPSILON {
+            (NORMALS[edge], scale(0.5, add(start, end)))
+        } else if along(start, end) <= 0. {
+            corner(start)?
+        } else if along(end, start) <= 0. {
+            corner(end)?
+        } else {
+            (NORMALS[edge], scale(0.5, add(start, end)))
+        };
+        Some(Self {
+            normal: Some(normal),
+            at: middle,
+            points: vec![Point {
+                at: solid.centre,
+                feature: None,
+                impulse: (0., 0.),
+            }],
+        })
+    }
+
     /// The normal, away from the tile, and how far the skins are apart at a point
     /// (b2PositionSolverManifold 593514).
-    fn gap(&self, point: &Point, at: Vec2) -> (Vec2, f32) {
+    fn gap(&self, solid: &Solid, point: &Point, at: Vec2) -> (Vec2, f32) {
         let between = sub(add(at, point.at), self.at);
         let normal = self.normal.unwrap_or_else(|| unit(between));
-        (normal, (dot(between, normal) - SKIN) - Capsule::RADIUS)
+        (normal, (dot(between, normal) - SKIN) - solid.radius)
     }
 }
 
@@ -276,9 +405,9 @@ struct Contact {
 
 impl Contact {
     /// b2Contact::Update 591BDC.
-    fn update(&mut self, caps: &Caps, at: Vec2) {
+    fn update(&mut self, solid: &Solid, at: Vec2) {
         let old = self.manifold.take();
-        self.manifold = Manifold::new(&self.tile, caps, at);
+        self.manifold = Manifold::new(&self.tile, solid, at);
         if let (Some(new), Some(old)) = (&mut self.manifold, old) {
             for point in &mut new.points {
                 if let Some(same) = old.points.iter().find(|p| p.feature == point.feature) {
@@ -289,34 +418,55 @@ impl Contact {
     }
 }
 
-/// b2ContactSolver::SolveVelocityConstraints 592C04. With the mass 1 and no rotation, two points of an
-/// edge are one constraint. The tile does not move, and nothing bounces.
-fn solve_velocity(manifolds: Vec<&mut Manifold>, at: Vec2, mut velocity: Vec2, warm: bool) -> Vec2 {
+/// b2ContactSolver::SolveVelocityConstraints 592C04. Without rotation two points of an edge are one
+/// constraint, and against a tile, which does not move, the mass cancels out.
+fn solve_velocity(
+    manifolds: Vec<&mut Manifold>,
+    solid: &Solid,
+    at: Vec2,
+    mut velocity: Vec2,
+    warm: bool,
+) -> Vec2 {
+    let Material { friction, bounce } = solid.material;
+    let default = Material::default().friction;
+    // b2MixFriction and b2MixRestitution with a tile, which has the default material.
+    let friction = if friction == default {
+        default
+    } else {
+        (friction * default).sqrt()
+    };
+    let before = velocity;
     let mut constraints: Vec<_> = manifolds
         .into_iter()
         .map(|manifold| {
-            let (normal, _) = manifold.gap(&manifold.points[0], at);
+            let (normal, _) = manifold.gap(solid, &manifold.points[0], at);
             let point = &mut manifold.points[0];
             let impulse = if warm { point.impulse } else { (0., 0.) };
-            (normal, right(normal), impulse, point)
+            let against = dot(before, normal);
+            let back = if against < -BOUNCING {
+                -bounce * against
+            } else {
+                0.
+            };
+            (normal, right(normal), impulse, back, point)
         })
         .collect();
-    for (normal, tangent, impulse, _) in &constraints {
+    for (normal, tangent, impulse, ..) in &constraints {
         let sum = add(scale(impulse.0, *normal), scale(impulse.1, *tangent));
         velocity = add(velocity, sum);
     }
     for _ in 0..VELOCITY_ITERATIONS {
-        for (normal, tangent, impulse, _) in &mut constraints {
-            let most = FRICTION * impulse.0;
+        for (normal, tangent, impulse, back, _) in &mut constraints {
+            let most = friction * impulse.0;
             let along = (impulse.1 - dot(velocity, *tangent)).min(most).max(-most);
             velocity = add(velocity, scale(along - impulse.1, *tangent));
-            let against = (impulse.0 - dot(velocity, *normal)).max(0.);
+            let against = (impulse.0 - (dot(velocity, *normal) - *back)).max(0.);
             velocity = add(velocity, scale(against - impulse.0, *normal));
             *impulse = (against, along);
         }
     }
     if warm {
-        for (_, _, impulse, point) in constraints {
+        for (_, _, impulse, _, point) in constraints {
             point.impulse = impulse;
         }
     }
@@ -327,7 +477,7 @@ fn solve_velocity(manifolds: Vec<&mut Manifold>, at: Vec2, mut velocity: Vec2, w
 /// mass. Returns whether every point is far enough.
 fn solve_position(
     manifolds: &[&mut Manifold],
-    capsule: &Capsule,
+    solid: &Solid,
     centre: &mut Vec2,
     factor: f32,
     enough: f32,
@@ -335,7 +485,7 @@ fn solve_position(
     let mut least = 0f32;
     for manifold in manifolds {
         for point in &manifold.points {
-            let (normal, distance) = manifold.gap(point, sub(*centre, (0., capsule.centre)));
+            let (normal, distance) = manifold.gap(solid, point, sub(*centre, solid.centre));
             least = least.min(distance);
             let correction = (factor * (distance + SLOP)).clamp(-MAX_CORRECTION, 0.);
             *centre = add(*centre, scale(-correction, normal));
@@ -552,9 +702,10 @@ impl<'a> Axis<'a> {
 }
 
 /// b2TimeOfImpact 588F7C: the part of the way of the body after which it touches the tile, if it does.
-fn impact(tile: &Tile, caps: &Caps, position: impl Fn(f32) -> Vec2) -> Option<f32> {
-    // Closer than REACH: what it hits always has a manifold.
-    let target = SLOP.max((Capsule::RADIUS + SKIN) - 3. * SLOP);
+fn impact(tile: &Tile, solid: &Solid, position: impl Fn(f32) -> Vec2) -> Option<f32> {
+    let caps = &solid.ends;
+    // Closer than the reach of the skins: what it hits always has a manifold.
+    let target = SLOP.max((solid.radius + SKIN) - 3. * SLOP);
     let tolerance = 0.25 * SLOP;
     let mut simplex = Vec::with_capacity(3);
     let mut first = 0.;
@@ -612,7 +763,7 @@ fn impact(tile: &Tile, caps: &Caps, position: impl Fn(f32) -> Vec2) -> Option<f3
 
 /// What the world keeps of a body from one step to the next while its collider is enabled.
 #[derive(Clone, Default)]
-pub(super) struct Contacts {
+pub(crate) struct Contacts {
     padded: Option<Bounds>,
     /// The last one takes the place of one that ends (58CAF0).
     list: Vec<Contact>,
@@ -622,8 +773,11 @@ pub(super) struct Contacts {
 impl Contacts {
     /// b2Body::SynchronizeFixtures 58CA58 and b2ContactManager::FindNewContacts 58D708. The pairs come
     /// in the order of the tiles, which Map._InitTilesAndWidgets 29661F0 creates by row and column.
-    fn synchronize(&mut self, map: &TileMap, capsule: &Capsule, from: Vec2, to: Vec2) {
-        let bounds = capsule.bounds(from).joined(capsule.bounds(to));
+    fn synchronize(&mut self, map: &TileMap, solid: &Solid, from: Vec2, to: Vec2) {
+        if !solid.meets(TILE) {
+            return;
+        }
+        let bounds = solid.bounds(from).joined(solid.bounds(to));
         if self.padded.is_some_and(|padded| padded.contains(&bounds)) {
             return;
         }
@@ -664,23 +818,32 @@ impl Contacts {
         manifolds.flatten().collect()
     }
 
-    /// Moves the body at `position` in world space by `velocity`, and returns both after the step.
+    /// Moves the body at `position` in world space by `velocity` under a steady `force`, and returns both after
+    /// the step.
     pub(super) fn step(
         &mut self,
         map: &TileMap,
-        capsule: &Capsule,
+        body: &BodySpec,
         position: Vec2,
         velocity: Vec2,
+        force: Vec2,
         dt: f32,
     ) -> (Vec2, Vec2) {
-        let caps = capsule.ends.map(|y| (0., y));
-        let local = (0., capsule.centre);
-        self.synchronize(map, capsule, position, position);
+        // b2Island::Solve 58DDCC takes both in before the contacts.
+        let mut velocity = add(velocity, scale(dt * (1. / body.mass), force));
+        if body.drag != 0. {
+            velocity = scale(1. / (1. + dt * body.drag), velocity);
+        }
+        let Some(solid) = &body.solid else {
+            return (add(position, scale(dt, velocity)), velocity);
+        };
+        let local = solid.centre;
+        self.synchronize(map, solid, position, position);
         // b2ContactManager::Collide 58D570.
         let mut i = 0;
         while let Some(contact) = self.list.get_mut(i) {
             if self.padded.is_some_and(|p| p.overlaps(&contact.bounds)) {
-                contact.update(&caps, position);
+                contact.update(solid, position);
                 (contact.impact, contact.sub_steps) = (None, 0);
                 i += 1;
             } else {
@@ -688,18 +851,18 @@ impl Contacts {
             }
         }
 
-        // b2Island::Solve 58DDCC, on the centre of mass.
+        // On the centre of mass.
         let mut start = add(position, local);
         let at = sub(start, local);
-        let mut velocity = solve_velocity(self.touching(None), at, velocity, true);
+        velocity = solve_velocity(self.touching(None), solid, at, velocity, true);
         let mut end = add(start, scale(dt, velocity));
         let touching = self.touching(None);
         for _ in 0..POSITION_ITERATIONS {
-            if solve_position(&touching, capsule, &mut end, 0.2, -3. * SLOP) {
+            if solve_position(&touching, solid, &mut end, 0.2, -3. * SLOP) {
                 break;
             }
         }
-        self.synchronize(map, capsule, at, sub(end, local));
+        self.synchronize(map, solid, at, sub(end, local));
 
         // b2World::SolveTOI 58F30C: goes back to the first impact, and on from there without it.
         let mut done = 0.;
@@ -711,7 +874,7 @@ impl Contacts {
                 }
                 let time = *contact.impact.get_or_insert_with(|| {
                     let at = |t: f32| sub(add(scale(1. - t, start), scale(t, end)), local);
-                    let part = impact(&contact.tile, &caps, at);
+                    let part = impact(&contact.tile, solid, at);
                     part.map_or(1., |part| (done + (1. - done) * part).min(1.))
                 });
                 if time < soonest.0 {
@@ -729,19 +892,19 @@ impl Contacts {
             let part = (time - done) / (1. - done);
             start = add(start, scale(part, sub(end, start)));
             for contact in &mut self.list {
-                contact.update(&caps, sub(start, local));
+                contact.update(solid, sub(start, local));
             }
             // b2Island::SolveTOI 58E448 keeps no impulse.
             let touching = self.touching(first);
             for _ in 0..20 {
-                if solve_position(&touching, capsule, &mut start, 0.75, -1.5 * SLOP) {
+                if solve_position(&touching, solid, &mut start, 0.75, -1.5 * SLOP) {
                     break;
                 }
             }
-            velocity = solve_velocity(touching, sub(start, local), velocity, false);
+            velocity = solve_velocity(touching, solid, sub(start, local), velocity, false);
             end = add(start, scale((1. - time) * dt, velocity));
             done = time;
-            self.synchronize(map, capsule, sub(start, local), sub(end, local));
+            self.synchronize(map, solid, sub(start, local), sub(end, local));
             for contact in &mut self.list {
                 contact.impact = None;
             }

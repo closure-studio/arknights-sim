@@ -410,11 +410,7 @@ impl BattleController {
         let uid = self.ability(a).owner.instance_uid(self);
         self.clean(a);
         self.cast_end(a, reason);
-        if reset {
-            self.reset_cooldown(a, true);
-        } else if reason == FinishReason::TargetDead && self.at_precast(a) {
-            self.reset_cooldown(a, false);
-        }
+        self.end_cooldown(a, reason, reset);
         if let Some(cb) = self.ability(a).on_finish.clone() {
             cb(self, a, reason, reset);
         }
@@ -429,6 +425,14 @@ impl BattleController {
             after,
         });
         true
+    }
+    /// UpdateCooldownWhenFinish 268ABBC.
+    pub(crate) fn end_cooldown(&mut self, a: &AbilityRef, reason: FinishReason, reset: bool) {
+        if reset {
+            self.reset_cooldown(a, true);
+        } else if reason == FinishReason::TargetDead && self.at_precast(a) {
+            self.reset_cooldown(a, false);
+        }
     }
     pub(crate) fn owner_can_spell(&self, a: &AbilityRef) -> bool {
         let own = self.ability(a);

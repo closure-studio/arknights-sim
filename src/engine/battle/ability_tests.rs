@@ -59,11 +59,12 @@ fn main_06_01_attaches_the_same_enemy_abilities_with_or_without_a_squad() {
         let actions = run
             .stage
             .enemies
-            .keys()
-            .map(|key| Action {
+            .0
+            .iter()
+            .map(|own| Action {
                 pre_delay: 0.,
                 kind: ActionKind::Spawn {
-                    key: key.clone(),
+                    key: own.level_key.to_string(),
                     route_index: 0,
                     count: 1,
                     interval: 0.,
@@ -469,23 +470,23 @@ fn an_operator_goes_idle_the_way_it_was_deployed_unless_it_blocks() {
     };
     advance_until(&mut battle, |b| casting(b).is_some());
     let id = casting(&battle).unwrap();
-    assert!(!battle.unit(id).left && !battle.character(id).blocked.is_empty());
+    assert!(!battle.unit(id).left && !battle.unit(id).block.list.is_empty());
 
     // The trigger is not due after the switch, so it goes idle and looks on at what it holds.
     let mut held = battle.clone();
-    let first = held.character(id).blocked[0];
+    let first = held.unit(id).block.list[0];
     assert!(held.switch_mode(id, 2).unwrap());
     held.on_tick(|_, _| {});
     assert!(held.character(id).state() == Character::IDLE && !held.unit(id).left);
-    assert_eq!(held.character(id).blocked[0], first);
+    assert_eq!(held.unit(id).block.list[0], first);
 
     // Once its cast ends with nothing left to hold it turns back.
-    for enemy in battle.character(id).blocked.clone() {
+    for enemy in battle.unit(id).block.list.clone() {
         battle.finish_me(enemy, Reason::HpZero);
     }
     assert!(!battle.unit(id).left);
     advance_until(&mut battle, |b| b.character(id).state() == Character::IDLE);
-    assert!(battle.character(id).blocked.is_empty() && battle.unit(id).left);
+    assert!(battle.unit(id).block.list.is_empty() && battle.unit(id).left);
     // Without force (2B67C78), so the right still shows.
     assert!(!battle.unit(id).pose().left);
 }

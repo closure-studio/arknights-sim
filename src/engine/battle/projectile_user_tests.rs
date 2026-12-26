@@ -111,7 +111,7 @@ fn a_projectile_goes_where_its_ability_sends_it() {
     ] {
         let (mut b, _, [one, ..]) = field(shot.clone());
         let owner = b.operators().next().unwrap().0;
-        b.enemy_mut(one).slide_to((3.25, 2.125));
+        b.set_position(one, (3.25, 2.125));
         let mut own = slow(shot.clone());
         own.own.to = to;
         let a = install(&mut b, owner, spec(own));
@@ -149,7 +149,7 @@ fn a_lost_target_still_draws_a_projectile_to_where_it_was() {
         let shot = arrow("slow", 0.01, 5.);
         let (mut b, _, [one, ..]) = field(shot.clone());
         let owner = b.operators().next().unwrap().0;
-        b.enemy_mut(one).slide_to((3.25, 2.));
+        b.set_position(one, (3.25, 2.));
         let mut own = slow(shot.clone());
         own.own.lost = lost;
         own.base.base.empty = true;

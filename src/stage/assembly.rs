@@ -1,8 +1,7 @@
 //! A preview and a deployment traverse the same ordered components and use the same assignments.
-use super::parameters::{
-    Board, CandidateParameters, EnemyParameters, MemberParameters, PartPrefab, Source,
-};
-use super::prefab::{Ability, Graph, PrefabData, Talent, UnitAbility, UnitMode};
+use super::enemy::EnemyParameters;
+use super::parameters::{Board, CandidateParameters, MemberParameters, PartPrefab, Source};
+use super::prefab::{Ability, EnemySkillPart, Graph, PrefabData, Talent, UnitAbility, UnitMode};
 use super::{GameData, Member, SkillConfig};
 use crate::engine::blackboard::addressed;
 use crate::engine::{Blackboard, BlackboardValue, Fp};
@@ -96,6 +95,44 @@ struct Mount<'a> {
     mode: Option<usize>,
     key: String,
     order: Vec<usize>,
+}
+
+/// Enemy._AssignTalent 2B8BB24: every talent that its board does not switch off, whether that names it or not.
+pub(super) fn enemy_talents<'a>(graph: &'a Graph, key: &str, board: &Board) -> Vec<Mounted<'a>> {
+    let talents = graph.talents.iter().filter_map(|def| {
+        let working = board.blackboard.talent(&def.key);
+        if working.truth("enemy_talent_disabled") == Some(true) {
+            return None;
+        }
+        let raw = Board {
+            blackboard: working.clone(),
+            source: board.source.clone(),
+        };
+        Some(Mounted {
+            def,
+            asset: key.to_owned(),
+            mode: def.mode,
+            raw,
+            range: working.text("range_id").map(str::to_owned),
+            working,
+        })
+    });
+    talents.collect()
+}
+
+/// What the talents give to the attack of the mode `i` (2A87044): the data row, never the copy scaled for the
+/// ability of the talent.
+pub(super) fn attack_boards<'t>(
+    talents: &'t [Mounted<'_>],
+    i: usize,
+) -> impl Iterator<Item = Board> + 't {
+    let feeds = move |t: &&Mounted<'_>| {
+        t.mode.is_none_or(|j| j == i) && t.def.attack_index.as_ref().is_some_and(|m| m.feeds(i))
+    };
+    talents.iter().filter(feeds).map(|t| Board {
+        source: t.raw.source.clone(),
+        blackboard: t.raw.blackboard.attack(),
+    })
 }
 
 /// 2FDB1E4–710: the per-mode name scan has no validModeIndices gate. Only after a miss
@@ -432,14 +469,6 @@ impl<'a> Assembly<'a> {
     fn enemy(prefabs: &'a PrefabData, p: EnemyParameters) -> Self {
         let key = p.prefab_key.clone();
         let log = Log::default();
-        for s in &p.skills {
-            prefabs.reject(
-                &log,
-                &key,
-                &format!("skills[{}]", s.prefab_key),
-                Enemies("require its EnemySkill component, which the reader does not resolve"),
-            );
-        }
         let mut plan = AssignmentPlan::default();
         if let Ok(graph) = prefabs.graph(&log, &key) {
             for (entry, _) in p.talent.blackboard.entries() {
@@ -456,24 +485,18 @@ impl<'a> Assembly<'a> {
                     );
                 }
             }
-            for d in &graph.talents {
-                let working = p.talent.blackboard.talent(&d.key);
-                if working.truth("enemy_talent_disabled") == Some(true) {
-                    continue;
+            for s in &p.skills {
+                let same = |own: &EnemySkillPart| own.key.eq_ignore_ascii_case(&s.prefab_key);
+                if !graph.enemy_skills.iter().any(same) {
+                    prefabs.reject(
+                        &log,
+                        &key,
+                        &format!("skills[{}]", s.prefab_key),
+                        Enemies("require its EnemySkill component"),
+                    );
                 }
-                let raw = Board {
-                    blackboard: working.clone(),
-                    source: p.talent.source.clone(),
-                };
-                plan.talents.push(Mounted {
-                    def: d,
-                    asset: key.clone(),
-                    mode: d.mode,
-                    raw,
-                    range: working.text("range_id").map(str::to_owned),
-                    working,
-                });
             }
+            plan.talents = enemy_talents(graph, &key, &p.talent);
         }
         Self::new(prefabs, &key, Parameters::Enemy(p), &mut plan, log)
     }
@@ -499,19 +522,7 @@ impl<'a> Assembly<'a> {
                 .and_then(|p| p.skill.as_ref())
                 .and_then(|s| Some((s, prefabs.skill(s.prefab_key.as_deref()?)?)));
             for (i, definition) in graph.modes.iter().enumerate() {
-                // 2A87044: feed the data row, never the copy scaled for the talent ability.
-                let mut boards: Vec<_> = plan
-                    .talents
-                    .iter()
-                    .filter(|t| {
-                        t.mode.is_none_or(|j| j == i)
-                            && t.def.attack_index.as_ref().is_some_and(|m| m.feeds(i))
-                    })
-                    .map(|t| Board {
-                        source: t.raw.source.clone(),
-                        blackboard: t.raw.blackboard.attack(),
-                    })
-                    .collect();
+                let mut boards: Vec<_> = attack_boards(&plan.talents, i).collect();
                 if let Some((s, _)) = skill.filter(|(_, d)| d.feeds(i)) {
                     boards.push(Board {
                         source: s.board.source.clone(),
@@ -584,10 +595,12 @@ impl GameData {
                     .0
                 }
                 UnitRef::Enemy { key, level } => {
-                    Assembly::enemy(prefabs, self.enemy_parameters(log, key, level)?)
+                    let own = self.enemy_parameters(log, key, level)?;
+                    Assembly::enemy(prefabs, own.parameters)
                 }
                 UnitRef::StageEnemy { stage_id, key } => {
-                    Assembly::enemy(prefabs, self.stage_enemy_parameters(log, stage_id, key)?)
+                    let own = self.stage_enemy_parameters(log, stage_id, key)?;
+                    Assembly::enemy(prefabs, own.parameters)
                 }
             })
         })

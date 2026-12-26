@@ -135,6 +135,8 @@ steps! {
         damage_node() -> Option<HitRef> = |b,a| None;
         anim_key() -> Option<Arc<str>> = |b,a| None;
         cached_damage() -> Option<bool> = |b,a| None;
+        /// usingTraceCursor of a BaseTraceTargetAbility (v104) while it is on.
+        trace_cursor() -> Option<bool> = |b,a| None;
     }
     does {
         set_data(owner: InstanceId, data: &Assignment) = |b,a| b.common_set_ability_data(a, owner, data);

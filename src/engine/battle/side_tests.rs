@@ -5,6 +5,7 @@ use super::*;
 use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, OptionsData};
 use crate::entity::{BattleSide, Character};
 use crate::stage::level::{Action, ActionKind, Fragment};
+use crate::stage::map::MotionMode;
 use crate::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData};
 use serde_json::json;
 use std::path::Path;
@@ -25,7 +26,7 @@ pub(super) static DATA: LazyLock<(GameData, PrefabData)> = LazyLock::new(|| {
     )
 });
 
-/// Admission rejects non-enemy units, so tests change the imported side of a loaded run.
+/// Loading rejects non-enemy units, so tests change the imported side of a loaded run.
 pub(super) fn load(
     squad: &[(&str, GridPosition)],
     ops: &[(u32, u8, u32)],
@@ -74,8 +75,8 @@ pub(super) fn load(
         pre_delay: 0.,
         actions: vec![spawn(DECOY, 0., 2), spawn(ENEMY, 0.05, 1)],
     }]];
-    for (data, _) in run.stage.enemies.values_mut() {
-        data.move_speed = 1.;
+    for spec in &mut run.enemies {
+        spec.panel.set(Attribute::MoveSpeed, Fp::from(2));
     }
     let decoy_index = template(&run, DECOY);
     let spec = &mut run.enemies[decoy_index];
@@ -85,7 +86,7 @@ pub(super) fn load(
 }
 
 pub(super) fn template(run: &Run, key: &str) -> usize {
-    run.stage.enemies.keys().position(|k| k == key).unwrap()
+    run.stage.enemies.position(key).unwrap()
 }
 
 pub(super) fn start(mut run: Run) -> BattleController {
@@ -186,7 +187,7 @@ fn melee_keeps_a_side_changed_target_only_until_release() {
     advance_until(&mut battle, |b| targets(b, melee).len() > before);
     assert_eq!(targets(&battle, melee)[before], decoy);
 
-    battle.release(id);
+    battle.release_from_blocker(id);
     let counts = operators.map(|op| targets(&battle, op).len());
     advance_until(&mut battle, |b| leaked(b, decoy));
     for (op, count) in operators.into_iter().zip(counts) {
@@ -274,7 +275,11 @@ fn whatever_cannot_be_blocked_uses_no_capacity_even_for_one_search() {
         let mut battle = start(run);
         let ([decoy, enemy], [_, ranged]) = uids(&mut battle);
         let id = find(&battle, DECOY).unwrap();
-        battle.enemy_mut(id).ground = !flies;
+        battle.enemy_mut(id).motion = if flies {
+            MotionMode::Fly
+        } else {
+            MotionMode::Walk
+        };
         advance_until(&mut battle, |b| !blocked(b).is_empty());
         assert_eq!(blocked(&battle), [enemy]);
         assert_eq!(battle.fixed_frame_cnt(), alone.fixed_frame_cnt());
@@ -309,11 +314,10 @@ fn an_operator_blocks_enemies_whatever_side_it_attacks() {
     let attack = unit.modes[unit.mode].attack.clone().unwrap();
     battle.reset_trigger(&trigger, &battle.targeting(&attack));
     battle.unit_mut(ids[0]).modes[0].trigger = Some(trigger);
-    // The ranged one stands on highland; on such a tile the melee one would hold no one either.
-    let highland = battle.character(ids[1]).blocks;
-    assert_eq!(highland, None);
+    // The ranged one stands on highland, where nobody can hold a walking enemy. Without a side to block the
+    // melee one holds no one either.
     let mut other = battle.clone();
-    other.character_mut(ids[0]).blocks = highland;
+    other.unit_mut(ids[0]).block.sides = 0;
     advance_until(&mut other, |b| leaked(b, decoy));
     assert!(blocked(&other).is_empty());
     advance_until(&mut battle, |b| leaked(b, decoy));
@@ -494,7 +498,7 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
         b.unit_mut(id).hp = Fp::from(0);
     }
     assert_eq!(one(&b, enemy, &circle(100.)), Some(decoy));
-    b.enemy_mut(decoy).ground = false;
+    b.enemy_mut(decoy).motion = MotionMode::Fly;
     assert_eq!(one(&b, enemy, &circle(100.)), None);
     let everywhere = json!({ "_targetMotion": "ALL" });
     let all = Finder::circle(100., everywhere.clone());
@@ -563,7 +567,7 @@ fn a_search_leaves_out_who_is_invincible_and_a_heal_who_is_heal_free() {
     };
     let pick = |flag, on: &[InstanceId]| {
         let mut b = with(flag, on);
-        b.character_mut(operator).blocked = vec![decoy, enemy];
+        b.unit_mut(operator).block.list = vec![decoy, enemy];
         one(&b, operator, &held)
     };
     assert_eq!(pick(Flag::HealFree, &[decoy]), Some(decoy));
@@ -580,9 +584,7 @@ fn siege() -> (BattleController, InstanceId, [InstanceId; 2]) {
     );
     for spec in &mut run.enemies {
         spec.panel.set(Attribute::MaxHp, Fp::from(100_000));
-    }
-    for (data, _) in run.stage.enemies.values_mut() {
-        data.move_speed = 0.25;
+        spec.panel.set(Attribute::MoveSpeed, Fp::from_float(0.5));
     }
     let mut battle = start(run);
     advance_until(&mut battle, |b| find(b, ENEMY).is_some());
@@ -770,16 +772,16 @@ fn of_two_enemies_in_one_step_of_distance_the_older_comes_first() {
         .panel
         .set(Attribute::TauntLevel, Fp::from(0));
     // It overtakes the decoy before they reach an operator.
-    run.stage.enemies.get_mut(ENEMY).unwrap().0.move_speed = 1.5;
+    let enemy = template(&run, ENEMY);
+    run.enemies[enemy]
+        .panel
+        .set(Attribute::MoveSpeed, Fp::from(3));
     run.operations.truncate(0);
     let mut battle = start(run);
     advance_until(&mut battle, |b| find(b, ENEMY).is_some());
     let [decoy, enemy] = [DECOY, ENEMY].map(|k| find(&battle, k).unwrap());
     let mut searcher = battle.clone();
-    let distance = |b: &BattleController, id| {
-        let stage = b.game().unwrap().stage();
-        -b.enemy(id).hatred(stage).as_float()
-    };
+    let distance = |b: &BattleController, id| -b.enemy_hatred(id).as_float();
     let mut nearer = Vec::new();
     while nearer.last() != Some(&enemy) {
         battle.on_tick(|_, _| {});

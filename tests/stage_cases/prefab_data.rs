@@ -1,37 +1,14 @@
 use crate::common::export::{duplicate_root_component, export, replace, save};
 use crate::common::{PREFAB_DIR, PREFABS, Root, SABER, SLIME, fnv1a64, only};
-use arknights_sim::stage::{
-    ADMISSION_RULES, AssetKind, Failure, LoadError, PrefabData, ReferenceProblem,
-};
+use arknights_sim::stage::{AssetKind, Failure, LoadError, PrefabData, ReferenceProblem};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 #[test]
-fn admitted_keys_and_first_failures_match_the_census() {
+fn enemy_keys_are_sorted_and_whole() {
     let keys: Vec<_> = PREFABS.enemy_keys().collect();
     assert_eq!(keys.len(), 2245);
     assert!(keys.windows(2).all(|w| w[0] < w[1]));
-    let mut failures = [0; ADMISSION_RULES.len()];
-    let mut admitted = Vec::new();
-    for key in keys {
-        match PREFABS.admit_enemy(key) {
-            Ok(()) => admitted.push(key),
-            Err(error) => {
-                let rules = error.failures().iter().map(|failure| match failure {
-                    Failure::Admission { rule, .. } => *rule,
-                    other => panic!("{key}: {other}"),
-                });
-                failures[rules.min().unwrap() - 1] += 1;
-            }
-        }
-    }
-    assert_eq!(admitted.len(), 129);
-    assert_eq!(
-        failures,
-        [
-            278, 7, 7, 3, 0, 148, 0, 4, 42, 9, 3, 17, 54, 11, 0, 1, 233, 1293, 0, 0, 6
-        ]
-    );
 }
 
 #[test]
@@ -76,35 +53,25 @@ fn records_preserve_exact_bytes_even_when_rejected() {
         let bytes = fs::read(format!("{PREFAB_DIR}/{kind}/{key}.json")).unwrap();
         assert_eq!(text.unwrap().as_bytes(), bytes, "{key}");
     }
-    assert!(PREFABS.admit_enemy("enemy_1334_ristar").is_err());
     assert_eq!(PREFABS.enemy_record("enemy_missing"), None);
     assert_eq!(PREFABS.tile_record("tile_missing"), None);
 }
 
+/// The first reason says where in the file it is.
 #[track_caller]
-fn rejected(data: &PrefabData, dir: &Path, key: &str, column: &str, expected: usize) {
-    let error = data.admit_enemy(key).unwrap_err();
-    match &error.failures()[0] {
-        Failure::Admission {
-            file, path, rule, ..
-        } => {
-            assert_eq!(*file, dir.join(format!("enemy/{key}.json")));
-            assert_eq!(*path, format!("enemy {key} {column}"));
-            assert_eq!(*rule, expected, "{key} {column}");
-        }
-        other => panic!("{key} {column}: expected {expected}, got {other:?}"),
-    }
+fn rejects_edit(record: &Value, path: &str) {
+    let (root, data) = open_saber(record);
+    let error = data.unwrap().admit_enemy(SABER).unwrap_err();
+    let first = error.failures()[0].to_string();
+    let file = root.0.join(format!("enemy/{SABER}.json"));
+    assert!(first.contains(file.to_str().unwrap()), "{first}");
+    assert!(first.contains(path), "{path}: {first}");
 }
 
-const SCRIPTS: usize = 1;
-const ANIMATOR: usize = 13;
-const HOLDER: usize = 15;
-const BELOW: usize = 16;
-const CLASSES: usize = 18;
-const SIGNATURE: usize = 17;
-const BODY: usize = 21;
-const DELAY: usize = 6;
-const MOUNT: usize = 14;
+#[track_caller]
+fn admits_edit(record: &Value) {
+    open_saber(record).1.unwrap().admit_enemy(SABER).unwrap();
+}
 
 fn enemy_field(name: &str) -> usize {
     let schema: Value =
@@ -136,27 +103,28 @@ fn invalid_side_is_a_record_error() {
 }
 
 #[test]
-fn unsupported_side_fails_rule_20() {
+fn an_enemy_may_be_of_each_side() {
     let index = enemy_field("_sideTypeIndex");
     let mut record = saber();
     for side in [0, 2] {
         record[2][2][index] = json!(side);
-        rejects_edit(&record, "_sideTypeIndex", 19);
+        admits_edit(&record);
     }
 }
 
 #[test]
-fn special_block_configuration_fails_rule_21() {
+fn an_enemy_may_ask_more_of_its_blocker_but_no_other_mode() {
     let yin_yang = json!([["buff_yin", "buff_yin"], ["buff_yang", "buff_yang"]]);
     for (field, value) in [
         ("_specificBlockMask", json!(2)),
-        ("_ignoreBlockMode", json!(1)),
         ("_specialBlockCondition", json!([1, yin_yang, []])),
+        ("_specialBlockCondition", json!([2, yin_yang, []])),
         (
             "_specialBlockCondition",
             json!([3, [], ["SANDBOX_FACTORY"]]),
         ),
         ("_specialBlockCondition", json!([1, [], []])),
+        // Left over in the export: a condition of kind 0 asks for nothing.
         ("_specialBlockCondition", json!([0, yin_yang, []])),
         (
             "_specialBlockCondition",
@@ -165,8 +133,11 @@ fn special_block_configuration_fails_rule_21() {
     ] {
         let mut record = saber();
         record[2][2][enemy_field(field)] = value;
-        rejects_edit(&record, field, 20);
+        admits_edit(&record);
     }
+    let mut record = saber();
+    record[2][2][enemy_field("_ignoreBlockMode")] = json!(1);
+    rejects_edit(&record, "_ignoreBlockMode");
 }
 
 #[test]
@@ -195,24 +166,6 @@ fn malformed_block_configuration_is_a_record_error() {
     }
 }
 
-#[test]
-fn real_rejections_name_the_first_failing_column_and_class() {
-    for (key, column, rule) in [
-        ("enemy_1334_ristar", "rootScripts", SCRIPTS),
-        ("enemy_10072_mpprhd", "rootComponents", 2),
-        ("enemy_1013_airdrp_2", "delayToBorn", DELAY),
-        ("enemy_10015_sgbird", "signature", SIGNATURE),
-        (
-            "enemy_1014_rogue",
-            "components Torappu.Battle.Abilities.MultiMeleeAttack",
-            CLASSES,
-        ),
-        ("enemy_1018_aoemag", "components BoxCollider2D", CLASSES),
-    ] {
-        rejected(&PREFABS, Path::new(PREFAB_DIR), key, column, rule);
-    }
-}
-
 fn saber() -> Value {
     serde_json::from_str(PREFABS.enemy_record(SABER).unwrap()).unwrap()
 }
@@ -225,58 +178,74 @@ fn open_saber(record: &Value) -> (Root, Result<PrefabData, LoadError>) {
     (root, data)
 }
 
-#[track_caller]
-fn rejects_edit(record: &Value, column: &str, rule: usize) {
-    let (root, data) = open_saber(record);
-    rejected(&data.unwrap(), &root.0, SABER, column, rule);
-}
-
 #[test]
-fn birth_and_link_edits_report_exact_rules() {
+fn birth_switches_are_read_and_a_turned_root_is_refused() {
     // [object, 2, field, ...] slots from the saber record and schema.json.
-    for (pointer, value, column, rule) in [
-        ("/0/2/4", json!(false), "rootActive", 3),
-        ("/1/2/1/0", json!("3f000000"), "rootRotation", 4),
-        ("/1/2/3/2", json!("40000000"), "rootScale", 5),
-        ("/2/2/37", json!(1), "onlyDelayToBornOnTileStart", 7),
-        ("/2/2/37", json!(2), "onlyDelayToBornOnTileStart", 7),
-        ("/2/2/44", json!(1), "idleWhenBorn", 8),
-        ("/2/2/45", json!(1), "canNotExit", 9),
-        ("/2/2/30", json!(1), "useSpecificReachExitAnim", 10),
-        ("/2/2/48", json!(1), "alwaysCheckCurrentPoint", 11),
-        ("/2/2/34", json!(1), "useSpineLikeHeightUpdate", 12),
-        ("/13/2/3/0", json!("40000000"), "belowHolder", BELOW),
+    for (slot, value) in [
+        (30, json!(1)),          // _useSpecificReachExitAnim
+        (34, json!(1)),          // _useSpineLikeHeightUpdate
+        (36, json!("80000000")), // _delayToBorn
+        (37, json!(1)),          // _onlyDelayToBornOnTileStart
+        (44, json!(1)),          // _idleWhenBorn
+        (45, json!(1)),          // _canNotExit
+        (48, json!(1)),          // _alwaysCheckCurrentPoint
+    ] {
+        let mut record = saber();
+        record[2][2][slot] = value;
+        admits_edit(&record);
+    }
+    for (pointer, value, path) in [
+        ("/2/2/37", json!(2), "_onlyDelayToBornOnTileStart"),
+        ("/0/2/4", json!(false), "m_IsActive"),
+        ("/1/2/1/0", json!("3f000000"), "m_LocalRotation"),
+        ("/1/2/3/2", json!("40000000"), "m_LocalRotation"),
+        ("/13/2/3/0", json!("40000000"), "_animator"),
     ] {
         let mut record = saber();
         *record.pointer_mut(pointer).unwrap() = value;
-        rejects_edit(&record, column, rule);
+        rejects_edit(&record, path);
+    }
+    // A signed zero is no turn.
+    let mut record = saber();
+    for x in ["00000000", "80000000"] {
+        record[1][2][1] = json!([x, x, x, "3f800000"]);
+        for i in [10, 13] {
+            record[i][2][2] = json!([x, x, x]);
+        }
+        admits_edit(&record);
     }
 }
 
 #[test]
-fn animator_and_skeleton_must_resolve_locally() {
+fn an_animator_is_a_spine_in_one_place_below_its_graphic() {
     let mut wrong = saber();
     wrong[2][2][4] = json!([0, wrong[7][0]]);
-    rejects_edit(&wrong, "animator", ANIMATOR);
-    for (object, field, column, rule) in [(2, 4, "animator", ANIMATOR), (8, 11, "mount", MOUNT)] {
-        let mut record = saber();
-        record[object][2][field][0] = json!(1);
-        let (_root, data) = open_saber(&record);
-        match only(data.unwrap().admit_enemy(SABER)) {
-            Failure::Reference(e) => assert_eq!(e.problem, ReferenceProblem::External),
-            other => panic!("expected an external reference, got {other:?}"),
-        }
-        record[object][2][field] = json!([0, 0]);
-        rejects_edit(&record, column, rule);
+    rejects_edit(&wrong, "_animator");
+    let mut record = saber();
+    record[2][2][4][0] = json!(1);
+    let (_root, data) = open_saber(&record);
+    match only(data.unwrap().admit_enemy(SABER)) {
+        Failure::Reference(e) => assert_eq!(e.problem, ReferenceProblem::External),
+        other => panic!("expected an external reference, got {other:?}"),
     }
+    record[2][2][4] = json!([0, 0]);
+    rejects_edit(&record, "_animator");
+
+    let mut shallow = saber();
+    // Remove FaceSwitcher and connect Graphic directly to Spine.
+    shallow[7][2][4] = json!([[0, shallow[13][0]]]);
+    shallow[13][2][5] = json!([0, shallow[7][0]]);
+    shallow[8][2][12] = json!([0, 0]);
+    shallow.as_array_mut().unwrap().drain(9..12);
+    rejects_edit(&shallow, "_animator");
+
+    let mut renamed = saber();
+    renamed[12][2][2] = json!("WrongSpine");
+    rejects_edit(&renamed, "_animator");
 }
 
 #[test]
-fn duplicate_enemy_and_unknown_script_are_not_admitted() {
-    let mut duplicate = saber();
-    duplicate_root_component(&mut duplicate, 2);
-    rejects_edit(&duplicate, "rootScripts", SCRIPTS);
-
+fn a_component_without_a_reader_is_refused_by_name() {
     let mut record = saber();
     // Use the complete unknown script from an exported record, on a non-root node.
     let source: Vec<Value> =
@@ -289,137 +258,54 @@ fn duplicate_enemy_and_unknown_script_are_not_admitted() {
         .unwrap()
         .push(json!([[0, script[0]]]));
     record.as_array_mut().unwrap().push(script);
-    rejects_edit(&record, &format!("components {class}"), CLASSES);
+    rejects_edit(&record, class);
 }
 
 #[test]
-fn mount_requires_exactly_three_nodes_below_root() {
-    let mut shallow = saber();
-    // Remove FaceSwitcher and connect Graphic directly to Spine.
-    shallow[7][2][4] = json!([[0, shallow[13][0]]]);
-    shallow[13][2][5] = json!([0, shallow[7][0]]);
-    shallow[8][2][12] = json!([0, 0]);
-    shallow.as_array_mut().unwrap().drain(9..12);
-    rejects_edit(&shallow, "mount", MOUNT);
-
-    let mut deep = saber();
-    // Reparent Graphic under the otherwise empty Effects sibling, retaining preorder.
-    assert_eq!(deep[36][2][2], "Effects");
-    let effects = deep[1][2][4].as_array_mut().unwrap().remove(3);
-    deep[7][2][5] = effects.clone();
-    deep[37][2][4] = json!([deep[1][2][4][0]]);
-    deep[1][2][4][0] = effects;
-    deep.as_array_mut().unwrap()[6..38].rotate_right(2);
-    rejects_edit(&deep, "mount", MOUNT);
-}
-
-#[test]
-fn nonzero_spine_offset_distinguishes_exact_and_inexact_mounts() {
-    let mut record = saber();
-    // Graphic otherwise rotates/scales the offset before rule 17 can see it.
-    record[7][2][1] = record[10][2][1].clone();
-    record[7][2][3] = record[10][2][3].clone();
-    open_saber(&record).1.unwrap().admit_enemy(SABER).unwrap();
-    record[13][2][2][0] = json!("3dcccccd");
-    rejects_edit(&record, "belowHolder", BELOW);
-    record[10][2][3][0] = json!("40000000");
-    rejects_edit(&record, "mount", MOUNT);
-}
-
-#[test]
-fn animator_holder_must_be_the_same_graphic_not_a_namesake() {
-    let mut record = saber();
-    assert_eq!(record[21][2][2], "Default");
-    record[21][2][2] = json!("Graphic");
-    let link = record[6][2][0].as_array_mut().unwrap().remove(1);
-    record[21][2][0].as_array_mut().unwrap().push(link);
-    record[8][2][0] = json!([0, record[21][0]]);
-    record.as_array_mut().unwrap()[8..24].rotate_left(1);
-    rejects_edit(&record, "holder", HOLDER);
-}
-
-#[test]
-fn signature_requires_each_shared_constant_and_a_witnessed_tuple() {
-    for (object, slot, bad) in [
-        (3, 6, json!("3f000000")), // _halfBodyWidth
-        (2, 41, json!(2)),         // _blockVolume
-        (4, 5, json!("40000000")), // m_Mass
-        (5, 8, json!("3f000000")), // m_Radius
-        (5, 4, json!(false)),      // m_IsTrigger
-        (4, 1, json!(2)),
-        (4, 1, json!(-1)),         // m_BodyType
-        (3, 4, json!("40000000")), // _steeringFactor
-    ] {
-        let mut record = saber();
-        record[object][2][slot] = bad;
-        rejects_edit(&record, "signature", SIGNATURE);
-    }
-}
-
-#[test]
-fn a_body_that_a_push_would_move_otherwise_is_refused_by_field() {
+fn a_dynamic_body_only_moves_by_forces_along_the_ground() {
     for (slot, bad, field) in [
-        (2, json!(false), "m_Simulated"),
         (4, json!(true), "m_UseAutoMass"),
-        (6, json!("3f000000"), "m_LinearDrag"),
         (8, json!("3f800000"), "m_GravityScale"),
         (10, json!(1), "m_Interpolate"),
         (13, json!(0), "m_Constraints"),
+        (5, json!("00000000"), "m_Mass"),
     ] {
         let mut record = saber();
         record[4][2][slot] = bad;
-        rejects_edit(&record, field, BODY);
+        rejects_edit(&record, field);
+    }
+    // Mass and drag are its own, and one that is not simulated takes no force.
+    for (slot, own) in [
+        (2, json!(false)),
+        (5, json!("40000000")),
+        (6, json!("3f000000")),
+        (1, json!(2)),
+    ] {
+        let mut record = saber();
+        record[4][2][slot] = own;
+        admits_edit(&record);
     }
     let capsule = |r: &Value| {
         let objects = r.as_array().unwrap();
         objects.iter().position(|o| o[1] == "CapsuleCollider2D")
     };
     for (slot, bad) in [
-        (4, json!(true)),                     // m_IsTrigger
         (7, json!(["00000000", "00000000"])), // m_Offset
-        (8, json!(["3f800000", "3f800000"])), // m_Size
+        (8, json!(["3e4ccccd", "3f800000"])), // m_Size
         (9, json!(1)),                        // m_Direction
     ] {
         let mut record = saber();
         let index = capsule(&record).unwrap();
         record[index][2][slot] = bad;
-        rejects_edit(&record, "CapsuleCollider2D", BODY);
+        rejects_edit(&record, "CapsuleCollider2D");
     }
-}
-
-#[test]
-fn mount_failure_precedes_wrong_holder() {
-    let mut record = saber();
-    // Move the animator from Graphic to FaceSwitcher, keeping component order and both links valid.
-    let link = record[6][2][0].as_array_mut().unwrap().remove(1);
-    record[9][2][0].as_array_mut().unwrap().push(link);
-    record[8][2][0] = json!([0, record[9][0]]);
-    record.as_array_mut().unwrap()[8..12].rotate_left(1);
-    rejects_edit(&record, "holder", HOLDER);
-    record[12][2][2] = json!("WrongSpine");
-    rejects_edit(&record, "mount", MOUNT);
-}
-
-#[test]
-fn signed_zero_is_numeric_for_rotation_and_links_but_bitwise_for_delay_and_holder() {
-    let mut record = saber();
-    for x in ["00000000", "80000000"] {
-        record[1][2][1] = json!([x, x, x, "3f800000"]);
-        for (i, name) in [(10usize, "FaceSwitcher"), (13, "Spine")] {
-            assert_eq!(record[i][1], "Transform");
-            assert_eq!(record[i - 1][1], "GameObject");
-            assert_eq!(record[i - 1][2][2], name);
-            assert_eq!(record[i][2][0], json!([0, record[i - 1][0]]));
-            record[i][2][2] = json!([x, x, x]);
-        }
-        open_saber(&record).1.unwrap().admit_enemy(SABER).unwrap();
+    // As wide as it is high, it is a circle. A trigger stops nothing.
+    for (slot, own) in [(8, json!(["3f800000", "3f800000"])), (4, json!(true))] {
+        let mut record = saber();
+        let index = capsule(&record).unwrap();
+        record[index][2][slot] = own;
+        admits_edit(&record);
     }
-    let mut birth = saber();
-    birth[2][2][36] = json!("80000000");
-    rejects_edit(&birth, "delayToBorn", DELAY);
-    let mut holder = saber();
-    holder[7][2][2][0] = json!("80000000");
-    rejects_edit(&holder, "signature", SIGNATURE);
 }
 
 #[track_caller]

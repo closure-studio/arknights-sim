@@ -50,11 +50,12 @@ impl Shipped {
             let value = log.json(&manifest)?;
             let root = Field::root(log, &manifest, &value);
             let component = |kind: &str| {
-                matches!(
+                let whole = matches!(
                     kind,
                     "character" | "enemy" | "module" | "skill" | "token" | "dynamic" | "projectile"
-                )
-                .then_some(())
+                );
+                // Beside the one that is asked for there may be records of any kind.
+                (whole || selected.is_some()).then_some(())
             };
             PrefabData::records(
                 dir,
@@ -366,6 +367,8 @@ const LATER: [(&str, &[&str]); 16] = [
     ("projectile_portlexi", &["FixedValueDamage"]),
 ];
 
+/// No shipped projectile pulls anybody.
+const PULLS: [&str; 2] = ["NetCatcherProjectile", "PullHitTargetBehaviour"];
 const SHOT: AssetKind = AssetKind::Projectile;
 /// Its lists are empty, for the nodes of P6.
 pub(crate) fn silence(own: &mut Shipped, key: &str) {
@@ -384,7 +387,8 @@ pub(crate) fn silence(own: &mut Shipped, key: &str) {
 fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     let entries = PROJECTILES.iter().map(|(name, _)| *name);
     let parts = PROJECTILE_PARTS.iter().map(|(name, _)| *name);
-    let entries: BTreeSet<_> = entries.chain(parts.filter(|name| *name != NEW)).collect();
+    let known = |name: &&str| *name != NEW && !PULLS.contains(name);
+    let entries: BTreeSet<_> = entries.chain(parts).filter(known).collect();
     let built_entries = BUILT.iter().map(|(name, _)| *name);
     assert_eq!(entries, built_entries.collect());
     let mut own = Shipped::open();

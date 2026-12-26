@@ -2,15 +2,15 @@
 //! [`AbilityRow`] for.
 use super::hit::BasicAttack;
 use super::ranged::{self, Destination, Lost, MountGroup, Ranged, Shooting};
-use super::{action, attack, aura, buff, group, heal, passive, projectile_aura, toggle};
+use super::{action, attack, aura, buff, group, heal, passive, projectile_aura, toggle, trace};
 use crate::engine::ability::{
     AbilityClass, Animated, BehaviourClass, BuffList, Clock, EasyToStart, Face, ResetAt,
 };
 use crate::engine::action::ActionList;
 use crate::engine::{Fp, Validator};
 use crate::entity::{
-    AbilityEvent, DamageType, ELEMENTS, MountKind, ProjectileData, TargetSource, TargetTiming,
-    TriggerId,
+    AbilityEvent, DamageType, ELEMENTS, MountKind, ProjectileData, SelectorId, TargetSource,
+    TargetTiming, TriggerId,
 };
 use crate::parts::behaviour::{animation, buff as hook, counter, scale};
 use crate::parts::checker::{Blocked, Checker};
@@ -37,6 +37,8 @@ pub(crate) trait AbilityRow: Fields {
     /// The projectile `key`, which the field `name` has.
     fn projectile(&mut self, name: &'static str, key: &str) -> Result<Arc<ProjectileData>>;
     fn trigger(&mut self, name: &'static str) -> Result<Option<TriggerId>>;
+    /// The selector of tiles that `name` refers to.
+    fn tiles(&mut self, name: &'static str) -> Result<Option<SelectorId>>;
     fn checker(&mut self, name: &'static str) -> Result<Arc<dyn Checker>>;
     /// Reads all fields of the component that `name` refers to.
     fn refers(&mut self, name: &'static str, read: Reader<'_>) -> Result<()>;
@@ -419,6 +421,32 @@ pub(in crate::parts) fn active(r: &mut Row<'_>) -> Result<Class> {
         duration: r.truth("_enableUpdateCooldown")?,
         pre: Fp::from_float(r.real("_preDelay")?),
         escape: Fp::from_float(r.real("_escapeTime")?),
+    }))
+}
+pub(in crate::parts) fn trace_target(r: &mut Row<'_>) -> Result<Class> {
+    let mut random = (0., 0.);
+    r.below("_traceRandomOffset", &mut |v| {
+        random = (v.real("x")?, v.real("y")?);
+        Ok(())
+    })?;
+    let prior = r.number(
+        "_priorTraceHeightType",
+        &[("LOWLAND", 0), ("HIGHLAND", 1), ("E_NUM", 2)],
+    )?;
+    Ok(Arc::new(trace::TraceTarget {
+        period: Fp::from_float(r.real("_searchCoolDown")?),
+        targets: r.truth("_enableTraceTarget")?,
+        tiles: r.truth("_enableForceTraceTile")?,
+        random,
+        forced: r.truth("_forceTraceTarget")?,
+        prior: [Some(false), Some(true), None][prior as usize],
+        places: r.tiles("_traceTileSelector")?,
+        by_host: r.truth("_useHostTarget")?,
+        least_target: r.real("_minTargetSeletorRange")?,
+        least_tile: r.real("_minTileSeletorRange")?,
+        enemies: r.truth("_traceEnemy")?,
+        twice: r.truth("_updateTwiceIfTraceTargetIsNull")?,
+        reached: r.buffs("_reachedBuffs")?,
     }))
 }
 pub(in crate::parts) fn passive(r: &mut Row<'_>) -> Result<Class> {

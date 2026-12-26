@@ -1,16 +1,16 @@
 //! Bind an assignment plan to the component instances of a battle. The preview has already
 //! determined ordering, candidate precedence and the working boards.
 use super::Member;
-use super::assembly::AssignmentPlan;
+use super::assembly::{AssignmentPlan, Mounted};
 use super::parameters::{MemberParameters, PartPrefabs};
-use super::prefab::ModulePart;
+use super::prefab::{ModulePart, TalentPrefab};
 use super::squad::Loader;
 use crate::engine::{Blackboard, RangeOptions};
 use crate::entity::{
     Assignment, BehaviourData, Combat, ComponentKey, Family, Recovery, Skill, SkillState,
     TalentSpec,
 };
-use crate::parts::node::{Subject, User};
+use crate::parts::node::{Subject, Templates, User};
 use crate::read::{Result, Rule::Data, every};
 use std::sync::Arc;
 
@@ -66,6 +66,7 @@ impl Talents {
             true,
             |i| reaches[i].clone(),
             Some(templates),
+            Vec::new(),
         )?;
         combat.default_mode = plan.default_mode;
         let mut result = Self::default();
@@ -212,48 +213,13 @@ impl Talents {
                 board: Arc::new(t.working.clone()),
                 range,
             };
-            let ability = t
-                .def
-                .ability
-                .as_ref()
-                .map(|a| {
-                    prefabs.add_ability(
-                        user,
-                        &t.asset,
-                        Some(a.path_id),
-                        data.clone(),
-                        &mut combat,
-                        templates,
-                    )
-                })
-                .transpose()?;
-            let trigger = prefab
-                .trigger
-                .as_ref()
-                .map(|t| t.set_up(Arc::make_mut(&mut combat.searches)));
-            let grants = every(prefab.grants.iter().map(|requests| {
-                every(requests.iter().map(|request| {
-                    let buff = templates.buffs.resolve(user, request)?;
-                    if let Some(name) = buff.template.as_deref() {
-                        templates.read(
-                            &[(name, Subject { own: true })],
-                            &buff.join(&t.raw.blackboard),
-                            user,
-                        )?;
-                    }
-                    Ok(buff)
-                }))
-            }))?;
-            result.active.push(TalentSpec {
-                trigger,
-                grants,
-                mode: t.mode,
-                dummy: prefab.dummy,
-                ability,
-                class: prefab.class.clone(),
-                raw: Arc::new(t.raw.blackboard.clone()),
-                data,
+            let ability = t.def.ability.as_ref().map(|a| {
+                let path = Some(a.path_id);
+                prefabs.add_ability(user, &t.asset, path, data.clone(), &mut combat, templates)
             });
+            let ability = ability.transpose()?;
+            let spec = talent(user, t, prefab, data, ability, &mut combat, templates)?;
+            result.active.push(spec);
         }
         let own = graph.abilities.iter().find(|a| a.field == "_traitAbility");
         let source = if let Some(part) = &parts.trait_ability {
@@ -305,4 +271,43 @@ impl Talents {
         }
         Ok((result, combat))
     }
+}
+
+/// The talent `t` with its `data`, whose `ability` the unit has by now.
+pub(super) fn talent(
+    user: User<'_>,
+    t: &Mounted<'_>,
+    prefab: &TalentPrefab,
+    data: Assignment,
+    ability: Option<ComponentKey>,
+    combat: &mut Combat,
+    templates: &mut Templates<'_>,
+) -> Result<TalentSpec> {
+    let trigger = prefab
+        .trigger
+        .as_ref()
+        .map(|t| t.set_up(Arc::make_mut(&mut combat.searches)));
+    let grants = every(prefab.grants.iter().map(|requests| {
+        every(requests.iter().map(|request| {
+            let buff = templates.buffs.resolve(user, request)?;
+            if let Some(name) = buff.template.as_deref() {
+                templates.read(
+                    &[(name, Subject { own: true })],
+                    &buff.join(&t.raw.blackboard),
+                    user,
+                )?;
+            }
+            Ok(buff)
+        }))
+    }))?;
+    Ok(TalentSpec {
+        trigger,
+        grants,
+        mode: t.mode,
+        dummy: prefab.dummy,
+        ability,
+        class: prefab.class.clone(),
+        raw: Arc::new(t.raw.blackboard.clone()),
+        data,
+    })
 }

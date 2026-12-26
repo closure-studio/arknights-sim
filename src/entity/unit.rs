@@ -3,6 +3,7 @@ use super::ability::*;
 use super::attributes::{
     Attribute, Attributes, Panel, attack_time, ep_period, hp_period, sp_period,
 };
+use super::block::BlockManager;
 use super::buff::Buffs;
 use super::element::{ELEMENTS, Elements};
 use super::flags::{Flag, Masks, Spared, flags_in};
@@ -11,14 +12,16 @@ use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
 use super::sp::Sp;
 use super::{Clips, Playback, Searches, TriggerId};
+use crate::engine::action::ActionList;
 use crate::engine::context::AttackInfo;
 use crate::engine::{Blackboard, ObjectPtr, ability::AttackHooks};
 use crate::engine::{
-    EventPool, Fp, HitRangeProvider, InstanceId, PeriodicTicker, PlayerSide, PrecisePeriodicTimer,
-    RangeRef, Reason, SelectorRef, TriggerRef, TweenId, UnitClass, UnitEvent, UnitTweens,
+    BuffId, EventPool, Fp, HitRangeProvider, PlayerSide, PrecisePeriodicTimer, RangeRef, Reason,
+    SelectorRef, TriggerRef, TweenId, UnitClass, UnitEvent, UnitTweens,
 };
-use crate::math::{EPS, Vec2, norm};
+use crate::math::{DIRECTIONS, EPS, Vec2, norm};
 use crate::read::LoadError;
+use crate::stage::map::MotionMode;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -49,6 +52,12 @@ pub(crate) struct Combat {
     pub common_radius: f32,
     pub commons: Vec<ComponentKey>,
     pub assigned: Vec<(ComponentKey, Assignment)>,
+    /// Those that the data of an enemy have a row for, the most important first (2B8B54C).
+    pub enemy_skills: Vec<Arc<super::EnemySkillSpec>>,
+    /// Those that its class asks itself, one for each of [`UnitClass::refers`] if its prefab names one.
+    pub refers: Vec<Option<ComponentKey>>,
+    /// The nodes that its class runs itself.
+    pub actions: ActionList,
     pub trait_board: Option<Arc<Blackboard>>,
     pub clips: Clips,
     pub left: bool,
@@ -215,6 +224,11 @@ pub(crate) struct Unit {
     pub direction: u8,
     /// `_isFixedRotation`: only a forced turn turns it.
     pub fixed: bool,
+    pub block: BlockManager,
+    /// What its class keeps for itself.
+    pub own: States,
+    /// PalsyController.m_maxStackCntHolder: the buffs that let it have fewer stacks of palsy.
+    pub palsy_limits: Vec<BuffId>,
     /// BObject.isDisappeared.
     pub disappeared: bool,
     /// m_isLocated.
@@ -414,6 +428,11 @@ impl Unit {
     pub fn start_sp(&mut self, data: &Recovery) {
         self.sp = Sp::new(Some(data), self.sp_period());
     }
+    /// SpController.MarkInvalid: gives it none, and returns what it had.
+    pub fn drop_sp(&mut self) -> Sp {
+        let none = Sp::new(None, self.sp_period());
+        std::mem::replace(&mut self.sp, none)
+    }
     pub fn sp_period(&self) -> Fp {
         sp_period(|own| self.get(own))
     }
@@ -488,6 +507,9 @@ impl Unit {
             face_to: kept.face_to,
             direction: kept.direction,
             fixed: false,
+            block: BlockManager::new(0, MotionMode::Walk, false),
+            own: States::default(),
+            palsy_limits: Vec::new(),
             disappeared: false,
             located: false,
             turn: None,
@@ -604,11 +626,6 @@ pub(crate) struct Character {
     pub tile: crate::stage::GridPosition,
     /// BornState.m_remainingTime.
     pub born_remaining: Fp,
-    pub blocked: Vec<InstanceId>,
-    pub search: PeriodicTicker,
-    /// The side it blocks (blockSideMask 2B5C934), whichever it attacks. `None` on a tile where it
-    /// blocks no one.
-    pub blocks: Option<BattleSide>,
     pub height: f32,
     /// `None` for a member without one.
     pub skill: Option<Skill>,
@@ -664,7 +681,7 @@ impl Character {
     }
     /// The direction of its deployment.
     pub fn deployment(&self) -> Vec2 {
-        [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][usize::from(self.unit.direction)]
+        DIRECTIONS[usize::from(self.unit.direction)]
     }
     /// Where Character.OnBorn turns it (2B698D0-2B699F0): up and down lean to the side of `starts`. Without
     /// one the graphic stays on the side it was made with.
@@ -718,7 +735,6 @@ mod tests {
                     offset: [0.; 3],
                     scale: 1.,
                     roll: 0.,
-                    height: 0.,
                 },
                 half_turn: Fp::from(1),
                 mounts: [None; Body::MOUNTS],
@@ -727,6 +743,9 @@ mod tests {
             searches: Arc::default(),
             modes: vec![],
             assigned: vec![],
+            refers: vec![],
+            actions: ActionList::default(),
+            enemy_skills: Vec::new(),
             trait_board: None,
             clips: Clips::default(),
             default_mode: 0,

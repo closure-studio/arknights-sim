@@ -86,17 +86,18 @@ impl States {
     pub fn add<T: PartState>(&mut self, value: T) {
         self.0.push(Box::new(value));
     }
+    pub fn find<T: 'static>(&self) -> Option<&T> {
+        self.0.iter().find_map(|s| (**s).read().downcast_ref())
+    }
     pub fn get<T: 'static>(&self) -> &T {
-        self.0
-            .iter()
-            .find_map(|s| (**s).read().downcast_ref())
-            .expect("class owns this state")
+        self.find().expect("class owns this state")
+    }
+    pub fn find_mut<T: 'static>(&mut self) -> Option<&mut T> {
+        let mut all = self.0.iter_mut();
+        all.find_map(|s| (**s).write().downcast_mut())
     }
     pub fn get_mut<T: 'static>(&mut self) -> &mut T {
-        self.0
-            .iter_mut()
-            .find_map(|s| (**s).write().downcast_mut())
-            .expect("class owns this state")
+        self.find_mut().expect("class owns this state")
     }
 }
 

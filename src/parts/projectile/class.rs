@@ -125,21 +125,34 @@ pub(crate) struct Link {
     pub spares_invincible: bool,
 }
 #[derive(Clone, Default)]
-struct Linked {
+pub(crate) struct Linked {
     /// m_isAttachedToTarget, m_linkTarget.
-    attached: bool,
-    target: Option<ObjectPtr>,
+    pub attached: bool,
+    pub target: Option<ObjectPtr>,
     duration: Fp,
     most: i32,
     count: i32,
     listener: Option<Listener>,
 }
 impl Link {
-    fn own(b: &BattleController, me: InstanceId) -> &Linked {
+    pub fn own(b: &BattleController, me: InstanceId) -> &Linked {
         b.shot(me).own.get()
     }
-    fn own_mut(b: &mut BattleController, me: InstanceId) -> &mut Linked {
+    pub fn own_mut(b: &mut BattleController, me: InstanceId) -> &mut Linked {
         b.shot_mut(me).own.get_mut()
+    }
+    /// OnHitTarget 29D9A54 up to its coroutine: whether that begins.
+    pub fn hits(&self, b: &mut BattleController, me: InstanceId, target: InstanceId) -> bool {
+        let count = Self::own(b, me).count;
+        self.hit(b, me, target);
+        let own = Self::own(b, me);
+        own.count > count && !own.attached && !b.shot(me).stopped
+    }
+    /// The first step of DoLink 29DB334.
+    pub fn attach(b: &mut BattleController, me: InstanceId, target: InstanceId) {
+        let target = ObjectPtr::new(b, target);
+        let own = Self::own_mut(b, me);
+        (own.attached, own.target) = (true, Some(target));
     }
 }
 impl ProjectileClass for Link {
@@ -220,14 +233,10 @@ pub(crate) struct Lasso {
 impl Lasso {
     /// DoLink 29DA640. The link lasts from the next fixed step on, and from then on it hits in each.
     fn link(&self, b: &mut BattleController, me: InstanceId, target: InstanceId) {
-        let own = Link::own_mut(b, me);
-        own.attached = true;
-        let (me, target) = (ObjectPtr::new(b, me), ObjectPtr::new(b, target));
-        if let Some(id) = me.lock(b) {
-            Link::own_mut(b, id).target = Some(target);
-        }
+        Link::attach(b, me, target);
         let again = self.base.keeps_hitting;
-        let host = me.lock(b).map(|id| b.shot(id).host);
+        let host = Some(b.shot(me).host);
+        let (me, target) = (ObjectPtr::new(b, me), ObjectPtr::new(b, target));
         let mut step = 0;
         b.start_battle_coroutine(
             host,
@@ -271,10 +280,7 @@ impl ProjectileClass for Lasso {
     }
     /// 29DA1B4. Each hit listens once more, and the pool keeps one of the same listeners.
     fn hit(&self, b: &mut BattleController, me: InstanceId, target: InstanceId) {
-        let count = Link::own(b, me).count;
-        self.base.hit(b, me, target);
-        let own = Link::own(b, me);
-        if own.count > count && !own.attached && !b.shot(me).stopped {
+        if self.base.hits(b, me, target) {
             self.link(b, me, target);
         }
         if Link::own(b, me).listener.is_some() {

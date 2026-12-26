@@ -1,8 +1,12 @@
-use super::BattleController;
-use crate::engine::BuffEvent;
+//! Who blocks whom (BlockManager, chapter 18 of P5_BATTLE_FRAMEWORK.md). Operators do, and enemies with a side to
+//! block.
+use super::ability::Channel;
+use super::{BattleController, BuffEvent, By};
 use crate::engine::context::Layer;
-use crate::engine::{Arg, Fp, InstanceId, Tween, UnitEvent};
+use crate::engine::{Arg, Attribute, Fp, InstanceId, Tween, UnitEvent};
 use crate::math::{Vec2, norm};
+use crate::stage::map::MotionMode;
+use crate::stage::prefab::BlockCondition;
 use crate::trace::Event;
 
 struct Candidate {
@@ -36,166 +40,303 @@ fn sq(a: Vec2) -> f32 {
     a.0 * a.0 + a.1 * a.1
 }
 
-// CalculateBlockOffset 2BFB348: push away from other slots only on collision.
+// CalculateBlockOffset 2BFB348: push away from other slots only on collision. The place is from `origin`.
 fn slot(origin: Vec2, target: Vec2, others: impl Iterator<Item = Vec2> + Clone) -> Vec2 {
+    // Products of the original (2BFB6C8, 2BFB84C, 2BFB8AC), which are more than the literals 0.01 and 0.16.
+    const TOUCHES: f32 = 0.1 * 0.1;
+    const NEAR: f32 = 0.4 * 0.4;
     let mut base = sub(target, origin);
     if sq(base) < 0.25 {
         base = mul(norm(base), 0.5);
     }
     let p = add(origin, base);
-    if !others.clone().any(|q| sq(sub(p, q)) < 0.01) {
-        return p;
+    if !others.clone().any(|q| sq(sub(p, q)) < TOUCHES) {
+        return base;
     }
     let mut push = (0., 0.);
     for q in others {
         let d = sub(p, q);
         let d2 = sq(d);
-        if d2 < 0.01 {
+        if d2 < TOUCHES {
             let (x, y) = sub(q, origin);
             push = add(push, norm((y, -x)));
-        } else if d2 < 0.16 {
+        } else if d2 < NEAR {
             push = add(push, mul(mul(norm(d), 0.4 - d2.sqrt()), 50.));
         }
     }
-    add(
-        origin,
-        mul(norm(add(base, mul(norm(push), 0.2))), sq(base).sqrt()),
-    )
+    mul(norm(add(base, mul(norm(push), 0.2))), sq(base).sqrt())
 }
 impl BattleController {
-    fn used(&self, id: InstanceId) -> i32 {
-        self.character(id)
-            .blocked
-            .iter()
-            .map(|&e| self.enemy(e).volume)
-            .sum()
+    /// m_totalVolume of the ones that it blocks.
+    fn blocked_volume(&self, id: InstanceId) -> i32 {
+        let blocked = self.unit(id).block.list.iter();
+        blocked.map(|&enemy| self.enemy(enemy).volume).sum()
     }
-    pub(crate) fn search(&mut self, id: InstanceId) {
-        let c = self.character(id);
-        let origin = c.tile.center();
-        let uid = self.instance_uid(id);
-        let mut volume = self.used(id);
-        let free = self.block_cnt(id) - volume;
+    /// CheckBlockVolumeNotExceeded 2BB248C.
+    pub(crate) fn has_block_room(&self, owner: InstanceId, enemy: InstanceId) -> bool {
+        self.enemy(enemy).volume + self.blocked_volume(owner) <= self.block_cnt(owner)
+    }
+    /// canBlockEnemies: every operator (2B5C8C4), and an enemy that has a side to block (2B8DBE4).
+    pub(crate) fn can_block(&self, id: InstanceId) -> bool {
+        self.unit(id).block.sides != 0
+    }
+    /// blockMode (2B536B8, 2B8E970). No tile says one of its own.
+    fn block_mode(&self, id: InstanceId) -> MotionMode {
+        match self.is_enemy(id) {
+            true => self.enemy(id).motion(),
+            false => self.unit(id).block.mode,
+        }
+    }
+    /// blockRadiusSquare (2B5CAD8, 2B8E9EC). The attribute counts for one who blocks in the air alone
+    /// (2BB07F0-D8), and an enemy does not ask for it at all.
+    fn block_reach(&self, id: InstanceId) -> f32 {
+        const GROUND: f32 = f32::from_bits(0x3eff_febd);
+        const AIR: f32 = 0.799_951_4;
+        if self.block_mode(id) == MotionMode::Walk {
+            return GROUND;
+        }
+        let scale = self.unit(id).get(Attribute::BlockRadiusScale);
+        if self.is_enemy(id) || scale.near(Fp::from(1)) {
+            return AIR;
+        }
+        let radius = scale.as_float() * 0.8944;
+        radius * radius
+    }
+    /// CheckInBlockRange (2B67D6C, 2B8EBD0).
+    pub(crate) fn within_block_range(
+        &self,
+        owner: InstanceId,
+        target: InstanceId,
+        shrink: f32,
+    ) -> bool {
+        self.block_distance(owner, target) <= self.block_reach(owner) - shrink
+    }
+    fn block_distance(&self, owner: InstanceId, target: InstanceId) -> f32 {
+        let [[a, b, _], [x, y, _]] = [target, owner].map(|id| self.root_position(id));
+        sq(sub((a, b), (x, y)))
+    }
+    /// CheckBlockableWithoutCheckRange 2B80204.
+    pub(crate) fn blockable(&self, owner: InstanceId, enemy: InstanceId) -> bool {
+        self.alive(enemy)
+            // Enemy.hasCombat 2B7BA98, of the current mode.
+            && self.raw_channel(enemy, Channel::Combat).is_some()
+            && !self.unit(enemy).block_free()
+            // _CheckMotionModeBlockable 2B80320.
+            && (self.unit(owner).block.any
+                || self.enemy(enemy).motion() == self.block_mode(owner))
+            && self.meets_block_condition(owner, enemy)
+    }
+    /// SpecialBlockCondition.CheckBlockable 2BA128C.
+    fn meets_block_condition(&self, owner: InstanceId, enemy: InstanceId) -> bool {
+        // CheckBuff 27B98F4 of what is enabled.
+        let has = |id, key: &String| self.enabled_buffs(id, key, By::Anyone).next().is_some();
+        match &self.enemy(enemy).block_condition {
+            BlockCondition::None => true,
+            BlockCondition::AnyPair(pairs) => {
+                let both = |key: &String, id| key.is_empty() || has(id, key);
+                let mut pairs = pairs.iter().peekable();
+                pairs.peek().is_none() || pairs.any(|[own, by]| both(own, enemy) && both(by, owner))
+            }
+            BlockCondition::SamePairs(pairs) => pairs
+                .iter()
+                .all(|[own, by]| has(enemy, own) == has(owner, by)),
+            BlockCondition::Tag(tags) => self.has_group_tag(owner, tags),
+        }
+    }
+    /// CheckBlockable 2B80034: also of one that `owner` blocks already, which nobody can block again.
+    fn takes_blocker(&self, owner: InstanceId, enemy: InstanceId) -> bool {
+        self.enemy(enemy).blocker.is_none()
+            && self.within_block_range(owner, enemy, 0.)
+            && self.blockable(owner, enemy)
+    }
+
+    /// Character.ChangeBlockMode 2B64810 and ResetBlockMode 2B6496C. A new mode lets go of everybody.
+    pub fn change_block_mode(&mut self, id: InstanceId, mode: Option<MotionMode>) {
+        let own = || self.running_block(id);
+        let mode = mode.unwrap_or_else(own);
+        if std::mem::replace(&mut self.unit_mut(id).block.mode, mode) != mode {
+            self.clear_blockees(id);
+            self.raise(BuffEvent::OwnerBlockModeChanged, id, Layer::default());
+        }
+    }
+    /// `_blockMode` of the operator `id`.
+    fn running_block(&self, id: InstanceId) -> MotionMode {
+        let game = self.game().expect("units exist only in a game");
+        game.run.squad[self.character(id).card].block.0
+    }
+
+    /// The OnTick of what blocks (2B68D70-E30, 2B8D5F4-684): the flags are asked for, not the state.
+    pub(crate) fn tick_block(&mut self, id: InstanceId) {
+        if self.unit_mut(id).block.search.due() {
+            self.search_blockee(id);
+        }
+    }
+    /// BlockManager.SearchBlockee 2BB13B8 once its period is over. The candidates are the enemies whether they
+    /// come from their list or from a tree, as those near enough are put in order by distance and UID.
+    pub(crate) fn search_blockee(&mut self, id: InstanceId) {
+        let free = self.block_cnt(id) - self.blocked_volume(id);
         // Its search period runs on (2BB14B0).
-        if !c.unit.blocks_none() && free > 0 {
-            let blocks = c.blocks;
-            let enemies = self.tables().of_type(true).iter();
-            let mut candidates: Vec<_> = enemies
-                .filter_map(|&enemy| {
-                    let e = self.enemy(enemy);
-                    // In the order of 2BB2744, 2B80034 and 2B80204. An operator's block mode is WALK.
-                    if blocks != Some(e.unit.side) || e.blocker.is_some() {
-                        return None;
-                    }
-                    let distance = sq(sub(e.map_position(), origin));
-                    let blockable = distance <= f32::from_bits(0x3eff_febd)
-                        && self.alive(enemy)
-                        // Enemy.hasCombat 2B7BA98, of the current mode.
-                        && self.raw_channel(enemy, super::ability::Channel::Combat).is_some()
-                        && !e.unit.block_free()
-                        && e.ground;
-                    blockable.then(|| Candidate {
-                        uid: self.instance_uid(enemy),
-                        id: enemy,
-                        distance,
-                        volume: e.volume,
-                    })
-                })
-                .collect();
-            for enemy in select(&mut candidates, free) {
-                let pos = slot(
-                    origin,
-                    self.enemy(enemy).map_position(),
-                    self.character(id)
-                        .blocked
-                        .iter()
-                        .map(|&other| self.enemy(other).stable_position()),
-                );
-                volume += self.enemy(enemy).volume;
-                self.hold(enemy, id, pos);
-                self.character_mut(id).blocked.push(enemy);
-                self.record(Event::Block {
-                    uid,
-                    enemy: self.instance_uid(enemy),
-                    volume,
-                    count: self.character(id).blocked.len(),
-                });
-                self.finish_block(id, enemy);
+        let flies = self.block_mode(id) == MotionMode::Fly;
+        let stands = flies || !self.map().highland(self.root_tile(id)); // isMeleeBlockable 2994AA8
+        if !self.unit(id).blocks_none() && free > 0 && stands {
+            let sides = self.unit(id).block.sides;
+            let enemies = self.tables().of_type(true).iter().copied();
+            // In the order of 2BB2744, 2B80034 and 2B80204.
+            let enemies = enemies.filter(|&enemy| {
+                enemy != id
+                    && self.unit(enemy).side.bit() & sides != 0
+                    && self.takes_blocker(id, enemy)
+            });
+            let candidate = |enemy| Candidate {
+                uid: self.instance_uid(enemy),
+                distance: self.block_distance(id, enemy),
+                volume: self.enemy(enemy).volume,
+                id: enemy,
+            };
+            let mut candidates: Vec<_> = enemies.map(candidate).collect();
+            let found: Vec<_> = select(&mut candidates, free).collect();
+            for enemy in found {
+                self.add_blockee(id, enemy);
             }
         }
         self.record(Event::Search {
-            uid,
-            volume,
-            count: self.character(id).blocked.len(),
+            uid: self.instance_uid(id),
+            volume: self.blocked_volume(id),
+            count: self.unit(id).block.list.len(),
         });
     }
-    /// `owner` blocks `enemy`, which slides to its place `to` (Enemy._MoveToBlockPosition 2B8097C).
-    pub(super) fn hold(&mut self, enemy: InstanceId, owner: InstanceId, to: Vec2) {
+    /// AddBlockee 2BB1FD4, which asks for the room and the conditions once more.
+    pub(crate) fn add_blockee(&mut self, owner: InstanceId, enemy: InstanceId) {
+        let volume = self.blocked_volume(owner) + self.enemy(enemy).volume;
+        if owner == enemy || volume > self.block_cnt(owner) {
+            return;
+        }
+        let [x, y, _] = self.root_position(owner);
+        let others = &self.unit(owner).block.list;
+        let others = others
+            .iter()
+            .map(|&other| self.enemy(other).stable_position());
+        let offset = slot((x, y), self.enemy(enemy).map_position(), others);
+        if self.register_blocker(owner, enemy, offset) && self.alive(enemy) {
+            self.unit_mut(owner).block.list.push(enemy);
+            self.record(Event::Block {
+                uid: self.instance_uid(owner),
+                enemy: self.instance_uid(enemy),
+                volume: self.blocked_volume(owner),
+                count: self.unit(owner).block.list.len(),
+            });
+        }
+        self.blockee_changed(owner);
+    }
+    /// Enemy.RegisterBlocker 2B806EC.
+    fn register_blocker(&mut self, owner: InstanceId, enemy: InstanceId, offset: Vec2) -> bool {
+        if !self.takes_blocker(owner, enemy) {
+            return false;
+        }
+        self.enemy_mut(enemy).blocker = Some(owner);
+        self.blockee_changed(enemy);
+        let [x, y, _] = self.root_position(owner);
+        self.slide(enemy, add((x, y), offset));
+        true
+    }
+    /// Enemy.UnregisterBlocker 2B80D2C.
+    fn unregister_blocker(&mut self, owner: InstanceId, enemy: InstanceId) {
+        if self.enemy(enemy).blocker == Some(owner) {
+            self.enemy_mut(enemy).blocker = None;
+            self.blockee_changed(enemy);
+        }
+    }
+    /// The pool and then the buffs (2B80834-4C, 2B67F28, 2B8ED4C).
+    fn blockee_changed(&mut self, id: InstanceId) {
+        self.emit(UnitEvent::BlockeeChanged, id, Arg::Nothing);
+        self.raise(BuffEvent::OwnerBlockeeChanged, id, Layer::default());
+    }
+    /// Enemy._MoveToBlockPosition 2B8097C. The end of any such way, also of one that another has followed,
+    /// forgets the one in hand (2B8F688).
+    pub(super) fn slide(&mut self, enemy: InstanceId, to: Vec2) {
         let from = self.enemy(enemy).map_position();
         let step = move |battle: &mut Self, part: Fp| {
             let part = part.as_float();
             let at = |from, to| from + (to - from) * part;
-            let position = (at(from.0, to.0), at(from.1, to.1));
-            battle.enemy_mut(enemy).slide_to(position);
+            battle.set_position(enemy, (at(from.0, to.0), at(from.1, to.1)));
         };
         let slide = Tween::new(Fp::from(0), Fp::from(1), Fp::from_float(0.2), step);
         let slide = slide.on_stop(move |battle| battle.enemy_mut(enemy).slide = None);
         let slide = self.start_tween(slide);
-        let enemy = self.enemy_mut(enemy);
-        enemy.slide = Some((slide, to));
-        enemy.blocker = Some(owner);
+        self.enemy_mut(enemy).slide = Some((slide, to));
     }
-    /// Enemy.ReleaseFromBlocker 2B89B80: with or without a blocker, the block displacement is killed
-    /// where it is (2B89CD4-D1C).
-    pub(super) fn let_go(&mut self, enemy: InstanceId) -> Option<InstanceId> {
+
+    /// BlockManager.RemoveBlockee 2BB2630, which tells of it whether it had the enemy or not.
+    pub(crate) fn remove_blockee(&mut self, owner: InstanceId, enemy: InstanceId) {
+        let list = &mut self.unit_mut(owner).block.list;
+        let had = list.len();
+        list.retain(|&other| other != enemy);
+        if list.len() < had {
+            self.record(Event::Unblock {
+                uid: self.instance_uid(owner),
+                enemy: self.instance_uid(enemy),
+                volume: self.blocked_volume(owner),
+            });
+        }
+        self.unregister_blocker(owner, enemy);
+        self.blockee_changed(owner);
+    }
+    /// Enemy.ReleaseFromBlocker 2B89B80: with or without a blocker, the way to its place is killed where it is,
+    /// after everybody has heard (2B89CD4-D1C).
+    pub(crate) fn release_from_blocker(&mut self, enemy: InstanceId) {
+        let blocker = self.enemy(enemy).blocker;
+        if let Some(owner) = blocker.filter(|&owner| self.any_unit(owner).is_some()) {
+            if self.can_block(owner) {
+                self.remove_blockee(owner, enemy);
+            }
+        }
         if let Some((slide, _)) = self.enemy(enemy).slide {
             self.stop_tween(slide);
         }
-        self.enemy_mut(enemy).blocker.take()
     }
-    pub(crate) fn release(&mut self, enemy: InstanceId) {
-        if let Some(id) = self.let_go(enemy) {
-            self.character_mut(id).blocked.retain(|&e| e != enemy);
-            self.record(Event::Unblock {
-                uid: self.instance_uid(id),
-                enemy: self.instance_uid(enemy),
-                volume: self.used(id),
-            });
-            self.finish_block(id, enemy);
+    /// Enemy.ReleaseBlock 2B82954.
+    pub(crate) fn release_block(&mut self, enemy: InstanceId) {
+        self.release_from_blocker(enemy);
+        if self.can_block(enemy) {
+            self.clear_blockees(enemy);
         }
     }
-    /// BlockManager.UpdateBlockees 2BB24D0, which Character.OnAttributeDirty 2B6A588 calls: the last enemy
-    /// goes (2BB10CC) as long as the rest is too much. Nothing searches for others.
-    pub(crate) fn release_excess(&mut self, id: InstanceId) {
+    /// BlockManager.UpdateBlockees 2BB24D0: the last enemy goes (2BB1118) as long as the rest is more than there
+    /// was room for at first. Nothing searches for others.
+    pub(crate) fn limit_blockees(&mut self, id: InstanceId) {
         let most = self.block_cnt(id);
-        while let Some(&last) = self.character(id).blocked.last() {
-            if self.used(id) <= most {
+        while let Some(&last) = self.unit(id).block.list.last() {
+            if self.blocked_volume(id) <= most {
                 break;
             }
-            self.release(last);
+            self.remove_blockee(id, last);
         }
     }
-    /// Register- and UnregisterBlocker (2B80834-4C, 2B80E80-AC), then Character.OnBlockeeChanged
-    /// 2B67F28: the pool and then the buffs of both.
-    fn finish_block(&mut self, blocker: InstanceId, enemy: InstanceId) {
-        for id in [enemy, blocker] {
-            self.emit(UnitEvent::BlockeeChanged, id, Arg::Nothing);
-            self.raise(BuffEvent::OwnerBlockeeChanged, id, Layer::default());
+    /// Character.RevalidateBlockees 2B67FC4. As it asks each whether anybody could block it now, none stays.
+    pub(crate) fn recheck_blockees(&mut self, id: InstanceId) {
+        if self.block_mode(id) == MotionMode::Fly {
+            for enemy in self.unit(id).block.list.clone() {
+                if !self.takes_blocker(id, enemy) {
+                    self.remove_blockee(id, enemy);
+                }
+            }
         }
     }
-    pub(crate) fn release_all(&mut self, id: InstanceId) {
-        let blocked = std::mem::take(&mut self.character_mut(id).blocked);
-        if !blocked.is_empty() && self.trace().is_some() {
-            let enemies = blocked.iter().map(|&e| self.instance_uid(e)).collect();
+    /// BlockManager.ClearAllBlockees 2BB2ACC, which also tells of none.
+    pub(crate) fn clear_blockees(&mut self, id: InstanceId) {
+        let list = self.unit(id).block.list.clone();
+        if !list.is_empty() && self.trace().is_some() {
+            let enemies = list.iter().map(|&e| self.instance_uid(e)).collect();
             self.record(Event::UnblockAll {
                 uid: self.instance_uid(id),
                 enemies,
             });
         }
-        for e in blocked {
-            self.enemy_mut(e).blocker = None;
-            self.finish_block(id, e);
+        for enemy in list.into_iter().rev() {
+            self.unregister_blocker(id, enemy);
         }
+        self.unit_mut(id).block.list.clear();
+        self.blockee_changed(id);
     }
 }
 #[cfg(test)]

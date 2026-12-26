@@ -4,7 +4,7 @@ use super::common::short;
 use super::*;
 use crate::engine::action::ActionList;
 use crate::engine::projectile::ProjectilePart;
-use crate::engine::{Blackboard, RangeData, Search, Shape, Validator};
+use crate::engine::{Blackboard, Forces, RangeData, Search, Shape, Validator};
 use crate::entity::{BaseFields, Controller, ProjectileData};
 use crate::math::EPS;
 use crate::parts::node::{Templates, User};
@@ -330,7 +330,7 @@ impl ShotRow for Row<'_, '_, '_> {
             };
             let mut below = h.components.values().filter(of);
             // Whoever reads the part reports what is wrong with them.
-            let own = Faults::read(|f| search::colliders(f, h, object));
+            let own = Faults::read(|f| search::colliders(f, h, object, true));
             let own = own.map_or(Vec::new(), |mut own| {
                 if let Some(Shape::Circle { center, .. }) = own.shapes.first_mut() {
                     *center = (center.0 + own.offset.0, center.1 + own.offset.1);
@@ -386,7 +386,7 @@ impl ShotRow for Row<'_, '_, '_> {
     }
     fn colliders(&self) -> Checked<Colliders> {
         self.check_place(self.c.owner);
-        search::colliders(self.f, self.h, self.c.owner)
+        search::colliders(self.f, self.h, self.c.owner, true)
     }
     fn search(&self, name: &'static str, tiles: bool) -> Checked<Option<Search>> {
         let found = self.beside(self.c, name, "TargetSelector", modes::is_selector)?;
@@ -402,7 +402,22 @@ impl ShotRow for Row<'_, '_, '_> {
     fn actions(&mut self) -> Checked<ActionList> {
         let by = &mut *self.by;
         let templates = by.templates.as_deref_mut();
-        actions(self.f, &self.c.data, by.board, by.user, templates)
+        actions(
+            self.f,
+            &self.c.data,
+            "_actions",
+            by.board,
+            by.user,
+            templates,
+        )
+    }
+    fn pull_forces(&self) -> Checked<Forces> {
+        let missing = || {
+            let rule = Projectiles("require the constants of the battle");
+            self.f.reject("pullForces", rule)
+        };
+        let templates = self.by.templates.as_ref().ok_or_else(missing)?;
+        templates.forces(self.by.user.log, "pullForces", "pullForceZeroIndex")
     }
     fn launched(&mut self, name: &'static str) -> Checked<Arc<ProjectileData>> {
         let key = self.raw().word(name)?.unwrap_or_default();

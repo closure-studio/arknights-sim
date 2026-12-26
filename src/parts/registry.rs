@@ -28,8 +28,8 @@ use super::node::player::{
 use super::node::projectile::{emit, finish_managed, from_managed, from_projectile};
 use super::node::query::{assign_board, assign_count, check_contains, filter_by_stack};
 use super::node::unit::{
-    clear_sp, instant_kill, interrupt_skill, knockback, reborn, set_disappear, sp_show_buff,
-    switch_mode, switch_side, trigger_ability,
+    clear_sp, enemy_fall_down, instant_kill, interrupt_skill, knockback, reborn, set_disappear,
+    sp_show_buff, switch_mode, switch_side, trigger_ability,
 };
 use super::projectile::read::ShotPart::{Acts, Bounces, Shaped, Shown};
 use super::projectile::read::{self as projectile, ShotPart};
@@ -89,6 +89,7 @@ pub(crate) const TALENTS: &[(&str, talent::Reader)] = &[
     ("AppearTalent", talent::appear),
     ("AppearSyncedTalent", talent::presence),
     ("SilenceableTalent", talent::silence),
+    ("FootBallHudPluginTalent", super::unit::bar),
     ("ProbAdditionNextAtkTalent", talent::addition),
     ("ProbReplaceNextAtkTalent", talent::replace),
     ("RebornTalent", talent::reborn),
@@ -170,6 +171,7 @@ nodes! {
     ("IfElse", if_else),
     ("IfNot", if_not),
     ("IfTarget", if_target),
+    ("EnemyFallDown", enemy_fall_down),
     ("InstantKill", instant_kill),
     ("InterruptCharacterSkill", interrupt_skill),
     ("IsConsumerOfTrySetHpZeroModifier", is_consumer),
@@ -206,6 +208,7 @@ pub(crate) const RANGES: &[(&str, RangeReader)] = &[
     ("CircleRange", range::circle),
     ("ConstBoxRange", range::const_boxes),
     ("EmptyRange", range::empty),
+    ("EntityLocateRange", range::locate),
     ("GlobalRange", range::global),
     ("GridPositionRange", range::grid),
     ("LiteCircleRange", range::lite_circle),
@@ -289,6 +292,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("RangedAttack", Scaled(ability::ranged, "atk_scale")),
     ("RangedHeal", Scaled(ability::ranged_heal, "heal_scale")),
     ("ToggleablePassiveBuffAbility", Ability(ability::toggle)),
+    ("TraceTargetAbility", Ability(ability::trace_target)),
     (
         "TriggerWhenTakenDamageAbility",
         Ability(ability::taken_damage),
@@ -316,6 +320,7 @@ pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] =
 pub(crate) const PROJECTILES: &[(&str, projectile::ClassReader)] = &[
     ("BounceProjectile", projectile::bounce),
     ("LassoProjectile", projectile::lasso),
+    ("NetCatcherProjectile", projectile::net),
     ("SimpleProjectile", projectile::simple),
 ];
 
@@ -334,6 +339,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("ParacurveMovement", Acts(projectile::paracurve)),
     ("PositionBasedLineRenderer", Shown),
     ("ProjectileActionBehaviour", Acts(projectile::adds)),
+    ("PullHitTargetBehaviour", Acts(projectile::pulls)),
     #[cfg(test)]
     ("Registered", Shaped(projectile::hit)),
     ("ScaleableHitBehaviour", Shaped(projectile::scaled)),

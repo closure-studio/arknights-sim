@@ -17,10 +17,10 @@ pub(super) mod unit;
 use super::registry::find;
 use crate::engine::action::{ActionList, ActionNode, BoardRef};
 use crate::engine::context::ActionTargetType;
-use crate::engine::{BattleController, Blackboard, BuffEvent, PUSH_FORCES, PUSH_ZERO_INDEX};
+use crate::engine::{BattleController, Blackboard, BuffEvent, Forces};
 use crate::entity::{BuffData, BuffTemplate, Element, ElementBreak, FLAGS, Flag, ProjectileData};
 use crate::parts::buff::{BuffTable, EVENT_PRIORITY};
-use crate::read::Rule::{self, Data, Enemies};
+use crate::read::Rule::{self, Data};
 use crate::read::{Faults, Field, Fields, Log, Object, Result, Topic, Unused, every};
 use crate::stage::prefab::{Launcher, PrefabData};
 use serde_json::Value;
@@ -345,16 +345,17 @@ impl<'a> Templates<'a> {
         Ok(())
     }
 
-    /// Whether the forces of a push are those that it takes (2735E20).
-    fn check_forces(&self, log: &Log) -> Result<()> {
+    /// The forces of `kind` and the member with the index of the level 0 (2735E20, 2736124).
+    pub(crate) fn forces(&self, log: &Log, kind: &str, zero: &str) -> Result<Forces> {
         let table = log.json(&self.constants)?;
         let mut table = Field::root(log, &self.constants, &table).object()?;
-        let (forces, zero) = (table.get("pushForces")?, table.get("pushForceZeroIndex")?);
-        let found = every(forces.items()?.map(|force| force.float()))?;
-        let rule = Enemies("require [0, 100, 200, 400, 450, 530, 580]");
-        forces.check(found == PUSH_FORCES, rule);
-        zero.check(zero.int()? == PUSH_ZERO_INDEX, Enemies("require 3"));
-        Ok(())
+        let (forces, zero) = (table.get(kind)?, table.get(zero)?);
+        let levels: Vec<f32> = every(forces.items()?.map(|force| force.float()))?;
+        forces.check(!levels.is_empty(), Data("require a force"));
+        Ok(Forces {
+            levels,
+            zero: zero.int()?,
+        })
     }
 }
 
