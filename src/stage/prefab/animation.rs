@@ -19,6 +19,8 @@ pub(super) struct Animations {
     pub(super) faces: Option<&'static [&'static str]>,
     /// By MountPointType: the point that no animation moves, of the front and then of the back.
     pub(super) fixed: [Option<[[f32; 3]; 2]>; Body::MOUNTS],
+    /// The mount points that do not hang on the skeleton, as [`animator::Spine`] has them.
+    pub(super) elsewhere: Vec<(MountKind, Option<Graphic>)>,
 }
 struct Row {
     /// The animation, and whether it runs without loop at speed 1. `None` if the row is malformed,
@@ -157,6 +159,10 @@ impl Animations {
     }
     /// The mount point of each face, if the bake record has them all.
     pub(super) fn mounts(&self, clip: &ClipData, kind: MountKind) -> Option<Vec<Arc<Track>>> {
+        let mut elsewhere = self.elsewhere.iter();
+        if elsewhere.any(|(own, frame)| *own == kind && frame.is_none()) {
+            return None;
+        }
         let faces = self.faces?.iter();
         faces
             .map(|&face| clip.mounts.get(&(kind.0, face.to_owned()))?.clone())
@@ -236,7 +242,7 @@ impl Animations {
         Ok(())
     }
 
-    pub(super) fn runtime(&self, graphic: Graphic) -> Clips {
+    pub(super) fn runtime(&self, skeleton: &Graphic) -> Clips {
         let mut table = Clips::default();
         for (key, row) in &self.rows {
             let Some((name, _)) = &row.plays else {
@@ -264,6 +270,9 @@ impl Animations {
             let mounts = kinds
                 .filter_map(|kind| {
                     let faces = self.mounts(clip, kind)?;
+                    let other = self.elsewhere.iter().find(|(own, _)| *own == kind);
+                    let graphic = other.and_then(|(_, frame)| frame.as_ref());
+                    let graphic = graphic.unwrap_or(skeleton).clone();
                     Some((kind, Arc::new(MountTrack { graphic, faces })))
                 })
                 .collect();

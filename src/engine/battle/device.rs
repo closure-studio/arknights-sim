@@ -67,7 +67,7 @@ impl BattleController {
     }
     // 2BAD6DC and 2BACED0: a mode change does not repeat the original placement.
     pub(crate) fn refresh_token_tiles(&mut self, id: Id) {
-        let root = self.root_tile(id);
+        let root = self.character(id).tile;
         self.write_token_tile(id, root, true);
         let u = self.unit(id);
         if u.combat.modes[u.mode]
@@ -92,13 +92,13 @@ impl BattleController {
     /// Trap 2BC3170, 2BC3048. The provider also checks the live relative displacement.
     pub(crate) fn cache_hit_tiles(&mut self, id: Id) {
         if let Some(key) = self.hit_range_id(id) {
-            let cells = self.footprint(&key, self.root_tile(id), self.unit(id).direction);
+            let cells = self.footprint(&key, self.character(id).tile, self.unit(id).direction);
             self.character_mut(id).hit_tiles = cells;
         }
     }
     /// Trap.OnInit 2BBAC0C–AD84. A later bound cell can replace an earlier list.
     pub(crate) fn bind_sp(&mut self, id: Id) {
-        let at = self.root_tile(id);
+        let at = self.character(id).tile;
         let ptr = ObjectPtr::new(self, id);
         for tile in self.mode.bound_tiles(self, at) {
             if tile == at {

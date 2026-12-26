@@ -79,13 +79,6 @@ impl BattleController {
     fn flag_changed(&mut self, id: InstanceId, flag: Flag) {
         self.unit_mut(id).attributes.flags.rank(flag);
         self.emit(UnitEvent::AbnormalFlagDirty, id, Arg::Flag(flag));
-        if flag == Flag::Levitate {
-            self.emit(
-                UnitEvent::Levitate(self.unit(id).has(flag)),
-                id,
-                Arg::Nothing,
-            );
-        }
         self.combo_changed(id);
         // GroundBoundController.OnAbnormalFlagDirty 2BB02A4, which hears of it last.
         if self.is_enemy(id) {

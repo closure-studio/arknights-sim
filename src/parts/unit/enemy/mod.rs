@@ -14,6 +14,27 @@ use crate::trace::Event;
 #[derive(Debug)]
 pub(crate) struct EnemyClass;
 
+impl EnemyClass {
+    /// OnEnemyReachedExit 26E7B90.
+    fn leave_life_point(battle: &mut BattleController, id: InstanceId) {
+        let enemy = battle.enemy(id);
+        let (x, y) = enemy.map_position();
+        // OnEnemyReachExit 2D930A4.
+        battle.modify_life_point(Some(id), -enemy.data.life_reduction);
+        // 26E7B90.
+        battle.emit(BattleEvent::EnemyReachedExit, id, Arg::Nothing);
+        let uid = battle.instance_uid(id);
+        let g = battle.running_game();
+        let event = Event::Finish {
+            uid,
+            position: (x.to_bits(), y.to_bits()),
+            counts: g.counts(),
+            life: g.life_point(),
+        };
+        battle.record(event);
+    }
+}
+
 impl UnitClass for EnemyClass {
     /// 2B7A9E4: with what its level adds (2B7AADC).
     fn max_ep(&self, battle: &BattleController, id: InstanceId) -> Fp {
@@ -68,6 +89,8 @@ impl UnitClass for EnemyClass {
     fn bear_unit(&self, battle: &mut BattleController, id: InstanceId) {
         battle.common_born(id);
         battle.locate_unit(id);
+        let anchor = battle.map().anchor();
+        battle.enemy_mut(id).begin_moving(anchor);
         // InitFaceTo 2B87800.
         if battle.enemy(id).prefab.born_facing {
             let to = battle.next_direction(battle.move_cursor(id));
@@ -148,26 +171,13 @@ impl UnitClass for EnemyClass {
     /// 2B8CE8C. A state that has let it neither die nor reach the exit has not released it.
     fn on_finish(&self, battle: &mut BattleController, id: InstanceId, reason: Reason) {
         battle.leave(id, reason);
-        battle.leave_tile(id);
+        battle.leave_tiles(id);
         battle.release_block(id);
-        if reason != Reason::ReachExit {
-            return;
+        if reason == Reason::ReachExit {
+            Self::leave_life_point(battle, id);
         }
-        let enemy = battle.enemy(id);
-        let (x, y) = enemy.map_position();
-        // OnEnemyReachExit 2D930A4.
-        battle.modify_life_point(Some(id), -enemy.data.life_reduction);
-        // 26E7B90.
-        battle.emit(BattleEvent::EnemyReachedExit, id, Arg::Nothing);
-        let uid = battle.instance_uid(id);
-        let g = battle.running_game();
-        let event = Event::Finish {
-            uid,
-            position: (x.to_bits(), y.to_bits()),
-            counts: g.counts(),
-            life: g.life_point(),
-        };
-        battle.record(event);
+        battle.detach_enemy_skills(id);
+        battle.enemy_mut(id).registered = None;
     }
 
     /// 2B8D364.
@@ -180,7 +190,6 @@ impl UnitClass for EnemyClass {
         let counts = battle.pool_enemy(&prefab_key, kept);
         battle.record(Event::Recycle { uid, counts });
     }
-
     /// 2B8B464. Only an enemy whose state changes moves on.
     fn reach_exit(&self, battle: &mut BattleController, id: InstanceId, switches: bool) {
         if switches {
@@ -235,10 +244,7 @@ fn tick_alive(battle: &mut BattleController, id: InstanceId, dt: Fp) {
     if battle.can_block(id) {
         battle.tick_block(id);
     }
-    let main = At {
-        id,
-        slot: Slot::Main,
-    };
+    let main = battle.main_cursor(id);
     let own = battle.move_cursor(id);
     battle.tick_cursor(own, dt, battle.checks_reached(id, own.slot));
     if battle.is_at_exit(main) && battle.can_exit(id) {

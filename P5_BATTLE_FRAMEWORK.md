@@ -1182,8 +1182,9 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ### 路线
 
-- 每条路线按移动方式和代价画像，对终点和每个移动检查点各有一张“下一格”表。从目标反推，先进先出，四邻；没访问过或代价**严格更小**才改写，出过队的还能再入队；最后按开关平滑斜走。飞行走固定代价，其他问地块。两个敌人可以因代价画像不同而走不同的下一格。
+- 每条路线按移动方式和代价画像，对终点和每个移动检查点各有一张“下一格”表。从目标反推，先进先出，四邻；没访问过或代价**严格更小**才改写，出过队的还能再入队；最后按开关平滑斜走。飞行走固定代价，其他问地块。两个敌人可以因代价画像不同而走不同的下一格。画像由敌人按持有者计数，加到 1 才有、减到 0 才没有；游标**每次查表时**读它，不在出生时定死（`0x2B78268`、`0x2B7835C`、`0x2976208`）。
 - 地块选项改变时，更新通行表，重建受影响的移动方式的表。批量修改时先记下，结束时再重建。
+- 被挡的边（`blockEdges`）按移动方式的位挡住**两个方向**：离开这一格和从邻格进来都不行（`0x297189C`）；寻路、斜走平滑和可达判断都问它。不是只挡飞行的边还有一个碰撞体，在第 8 层（`0x29864DC`）。
 - 出生偏移写进单位的**逻辑位置**，游标另存反向偏移，查路线时用两者之和。地块登记用单位自己的格坐标。
 - 每个游标各有自己的检查点状态和下标。换点时先问旧点，再让新点开始。每帧推进时最多换一次；**取移动方向时另有一个循环，一帧可以走过多个检查点**。
 - 等待类检查点：相对等待减步长；绝对等待比战斗时间；片段和波次等待用**玩家时间**比“起点 + 指定时间”。到点都含等号。
@@ -1202,6 +1203,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
    - 换到不可通行的格子时，位移镜面反射，速度不改。
 5. 写位置（Manual 下舍入到 4 位小数，正中取偶）→ 判断转脸。
 
+- 所在格只登记一次：进格、离格、阵营、图层、通知和摩擦走同一条路，次序是旧格移除 → 换格 → 新格加入 → 阵营和图层 → 换格通知 → 地块的附加摩擦 → 子格（`0x2B7ECF0`）。离场后所在格为空，问它的规则一律答“没有”。
 - 移速每次现读属性，再乘关卡倍率，不在出生时定死。
 - 默认避障每 3 次**调用**重算一次，不是每 3 帧。分离由扩展的控制器提供，不规定统一周期。
 - “等待”不是状态。敌人留在 MOVE，照常查阻挡和搜目标；没有方向也不保证静止，旧速度可能继续产生位移。
@@ -1215,6 +1217,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ### 强制位移
 
+- 只有失衡中的敌人才开启碰撞体（`0x2B78EAC`）。碰到别的单位的事件来自物理的新接触，不来自两个外框重叠；失衡之前就重叠的，在推动后的第一步算新接触。
 - 失衡由**物理**计算，物理速度与自走速度是两个。第 13 步模拟之后逐个写回位置。
 - 推、拉各查自己的力表[零点 + 力度等级 − 重量等级]，下标夹到有效范围；都要求存活且不免疫。推是一次冲量，拉是持续力。先施力、刷新保护期，再请求失衡状态。
 - 进入失衡：放开双向阻挡 → 加标志 → 登记物理。每帧先查升空和免疫，再按摩擦减速。速度 ≤ 0.1、过了保护期、没有有效拉源，三者都满足才结束；升空、免疫或出界会提前退出。
@@ -1248,12 +1251,12 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 1. **何时**：干员在单位更新之后，查存活 → 更新地块高度 → 处理阻挡方式变化 → 不是始终不可阻挡（`alwaysBlockFree`）的才继续：不可阻挡或晕眩时全放 → 阻挡器计时 → 搜索。所以本帧的攻击判定在阻挡搜索之前。
 2. **周期**：从阻挡者自己的第一次计时起到期，以后每 3 次计时到期一次。到期但不能搜也消耗本轮；没到期的强制搜索不改相位。
 3. **能否搜**：对空的跳过地块限制，否则所在格要允许近战阻挡（地块黑板 `tile_blockable`，没给才按“不是高台”）。剩余容量 = 阻挡数 − 已挡体积，不足 1 不搜。不可阻挡（标志、恐惧、吸引、已消失）和晕眩不搜。
-4. **候选**：正序扫敌人类表（或按阻挡圆查动态树），排除自己 → 阵营在阻挡掩码内 → 敌人自己的检查：没有有效的阻挡者 → 在阻挡者范围内 → 存活 → 有可用的近身通道（不要求冷却就绪）→ 没有不可阻挡 → 移动方式与阻挡方式相同（可以忽略）→ 特殊条件。
+4. **候选**：正序扫敌人类表（动态树开着时按阻挡圆查树，圆的半径不乘半径倍率，`0x2BB16F0`），排除自己 → 阵营在阻挡掩码内 → 敌人自己的检查：没有有效的阻挡者 → 在阻挡者范围内 → 存活 → 有可用的近身通道（不要求冷却就绪）→ 没有不可阻挡 → 移动方式与阻挡方式相同（可以忽略）→ 特殊条件。
 5. **取数**：按距离排序（距离平方以 0.001 为一档，同档按 uid），体积放不下的跳过，剩余不足 1 就停。
 6. **逐个建立**：复查容量 → 算站位 → 敌人侧**重做一遍完整检查** → 写阻挡者指针 → 敌人的事件 → 启动站位补间 → 成功且敌人仍存活，才加体积、进名单 → 通知阻挡者。登记失败也通知阻挡者一次。
 
 - **范围**由阻挡者的接口判断：距离平方 ≤ 半径平方。地面和对空各有一个表值（0.7071、0.8944），对空还乘半径倍率；可以覆盖。
-- **体积**：数据给了非负值就用，否则用预制体的，再加运行时增量。为 0 的可以被挡，但不占数。增量变化时通知阻挡者重算总量并踢人。
+- **体积**：数据给了非负值就用，否则用预制体的，再加运行时增量。为 0 的可以被挡，但不占数。增量变化时通知阻挡者重算总量并踢人（`0x2B7B684`、`0x2BB117C`）。
 - **站位由阻挡者决定**：按已挡名单、它们的稳定站位和阻挡者给的最小间距算，再交给阻挡者改一次。有的阻挡者在这里抽 `randomImp`，所以调用时刻也要对。补间没走完时，稳定站位取补间的终点。
 - 站位由 0.2 秒的补间写，不走移动模型。
 - 阻挡数上升时不立即搜索，等下一个周期。
@@ -2641,8 +2644,8 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | `engine/object/projectile.rs` | 444 | T9 已删。弧线的算法在 `parts/projectile/movement.rs`，挂点在 `engine/battle/mount.rs`，流程在 `engine/battle/projectile/` |
 | `entity/ability.rs` | 600 | 播放速度、冷却换算的公式保留；触发器按组件保存期限、先记下次时刻再搜的做法保留，移到 `engine/battle/target/trigger.rs`（T7 已改）；其余类型全部替换 |
 | `entity/buff.rs` | 561 | 属性槽位、分组次序、遍历的算法保留；`Buff` 拆成定义和状态 |
-| `entity/contact.rs` | 751 | 求解保留；写死的半径、端点、质心改读碰撞体数据（T12 已改），接触通知在 `engine/battle/collision.rs` |
-| `entity/cursor.rs`、`entity/move_controller.rs` | 460 | 算法保留；检查点、合力改成接口；速度现读（T12 已改）：`parts/checkpoint.rs`、`parts/controller`、`entity/steering.rs` |
+| `entity/contact.rs` | 751 | 求解保留；写死的半径、端点、质心改为由碰撞体数据按客户端公式计算，圆、胶囊、方框同一种凸形状（T12 已改），接触通知在 `engine/battle/collision.rs` |
+| `entity/cursor.rs`、`entity/move_controller.rs` | 460 | 算法保留；检查点、合力改成接口；速度现读（T12 已改）：`parts/checkpoint.rs`、`parts/controller`、`entity/steering.rs`；控制器按类名登记在 `parts/registry.rs` |
 | `entity/enemy.rs` | 448 | 滑动、转脸、推动的数值保留；状态机合并到单位（T6 已改） |
 | `entity/muzzle.rs` | 229 | 保留 |
 | `entity/node.rs` | 152 | 替换；`runs_after`、`depth` 的规则进入动作列表和事件表 |
@@ -2798,7 +2801,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 单点判断 `CheckTargetIn`、`CheckTargetInOriginRange` | `GroupTrigger` 读 `_useRealCheckTargetIn`，区分真实单点判断与就绪判断 | T11（已改） | 没有查询点时各用自己的位置（`0x2B45BA0`） |
 | 敌我两棵动态树（`TPhysicManager` `0x2C43A6C`） | `src/engine/tree.rs`；`LiteCircleRange._useTTree` 和 `AOEDamage._useDynamicTreeForRadius` 查它 | T12（已改） | 建立、更新和查询次序见第 20 章。随包的 99 个 `AOEDamage` 里 57 个（54 个模板）用半径，都不走树；两种查法结果相同，见 `an_area_by_its_radius_finds_the_same_with_and_without_the_tree`。`Remote` 收两个远程开关：`enableDynamicTree` 为假，`enableDelayUpdateTileForEnemy` 为真 |
 | 强制搜索 `Search(force)` | 参数由调用者给；普通攻击、技能和能力组已接上 | T8（已改） | 能力组挑子能力时传真（`0x30AB9C4`；不带目标的只在 `_alwaysUseTrigger` 时，`0x30AB8D4`）。`char_1041_angel2`、`char_157_dagda`、`char_4213_skybx`、`char_4226_veen` 的子能力和攻击模式共用一个触发器，不强制就永远搜不到 |
-| 敌人离场时从格子登记表取下（`Enemy.OnFinish` `0x2B8D084`、`0x2B8D134`） | 离场流程第 7 步，`leave_tile` | T7（已改） | T6 时还没有登记表。移动后改登记的入口 `update_current_tile` 由 T12 的移动接着调 |
+| 敌人离场时从格子登记表取下（`Enemy.OnFinish` `0x2B8D084`、`0x2B8D134`） | 离场流程第 7 步，`leave_tile` | T7（已改） | T6 时还没有登记表。移动后改登记的入口 `update_current_tile` 由 T12 的移动接着调；离场走 `leave_tiles`，格子各通知一次 |
 | 出手方式 `applyWay` 在选择器里的用处：第二过滤的 1、5，迷彩的 `_attackType` | 从当前能力读取 | T8（已改） | 出手方式由能力给出（能力槽 23，`0x26893D8`） |
 | 没有当前目标的触发器（`AlwaysTrigger`）用在攻击上 | 触发成功与取得输入目标分开判断 | T8（已改） | 由能力决定是否允许无目标 |
 | 选择器的输入、组合、借用范围和 `VerifyTarget` | `InputTargetOnlySelector` 保留有效输入，`GroupSelector` 按序处理子选择器，`LatestDeployedAllyAttackRangeSelector` 只借当前模式的几何范围 | T8（已改） | 范围选择器先后处理，再验证首个目标及其选项；组只要求后处理后非空（`0x2B18D9C`、`0x2B0DEAC`） |
@@ -2831,7 +2834,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 干员类进入 DEAD 时把回收延迟改成死亡片段的长度（`0x2B722F0`） | `deployment` 读 `_useSpecificDeadAnim`，`parts/unit/character.rs` 在入态时取片段 | T11（已改） | 用它的 41 个都是召唤物和装置。片段 2 秒等 60 次，没有片段的仍是 30 次 |
 | 敌人进入出口状态时把回收延迟改成出口片段长度 × 1.8（`0x2B93EBC`） | `PrefabData::end_time`，`_useSpecificReachExitAnim` 照读 | T12（已改） | 只有 9 个敌人用。片段 1 秒等 54 次，没有片段的仍是 30 次 |
 | 干员离场时打断自己在飞的弹道 `_clearProjectileWhenDead`（`0x2B65D2C`、`0x2B65E4C`） | T9 已读：`drop_casts` 在卸能力之前逐个调 `clear_shots` | T9（已改） | 打断由远程攻击实现（`0x3035480` → `0x29E6308`），在卸能力之前。`char_4004_pudd` 放出弹道后撤退：弹道当场停，不命中；没开的干员，弹道照样命中 |
-| `EnemyGiantBoss` 延迟登场（`0x2BA3364`、`0x2BA3AD0`、`0x2BA3C18`） | `parts/unit/giant_boss.rs` | T12（已改） | 等待期间五种存活判断的答案是 11101（依次为 `isAlive`、`alive`、`aliveOrDying`、`aliveOrReborn`、`unfinished`） |
+| `EnemyGiantBoss` 延迟登场（`0x2BA3364`、`0x2BA3AD0`、`0x2BA3C18`） | `parts/unit/giant_boss.rs` | T12（已改） | 等待期间五种存活判断的答案是 11101（依次为 `isAlive`、`alive`、`aliveOrDying`、`aliveOrReborn`、`unfinished`）。它的召唤物是阵容里 `card` 为 0 的一行，不进任何牌组 |
 | `BObjectFollowerEnemy` 离场时打断宿主弹道（`0x2B58F88`） | `parts/unit/followers.rs` | T12（已改） | 例 `enemy_10102_crblt` |
 | 能力组件自己的状态，和它存下的主人 uid（`0x29E4D4C`、`0x2688590`） | `AbilityRef`、`AbilityPtr` 分别表示组件和带主人校验的引用 | T8（已改） | 弹道的能力是对组件的裸引用：单位离场、组件还没有换数据时，它仍然有效，`instanceUid` 是存下的那个，主人已锁不到。不能用“主人还在不在”或每次给数据的编号代替 |
 | 对象复用：裸引用在对象换了 uid 之后指到新单位；战局状态为 NONE 时取出的对象不登记（`0x26D9EA0`） | 干员可复用池槽；`ObjectPtr` 仍核对分配号。预览耗号但不登记，回放在开始处对齐记录锚点 | 裸引用 T9，预览 T11，加载次序 T14 | 存裸引用的零件用 `reference(id)`、`selector_owner`，不存 `InstanceId` |
@@ -2847,8 +2850,18 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 皮肤换弹道 `projectileReplaceEntries` 和一次发两发的逻辑弹、图形弹（`0x26DF3B8`、槽 26、`ONLY_GRAPHIC`、`_followLogicProjectile`） | 读取皮肤的替换对，`projectile/launch.rs` 先取逻辑弹，再取图形弹 | T11（已改） | 两发各有 uid；图形弹不重复执行命中动作，缺引用按缺件报出 |
 | 朝格子发的能力 `ProjectileToTileAbility`、`EmitProjectile._useAbilityTileSelector`（4 个敌人模板） | `parts/ability/tile.rs` 逐格执行；`parts/node/projectile.rs` 查能力的格子选择器 | T11（已改） | 根格优先；找到选择器时须恰有一个格子（`0x327C6BC`） |
 | `RespawnProjectileAuraBehaviour`、`SourceRangeSnapshotBehaviour` | `parts/projectile` 各自登记 | T11（已改） | 前者按卡号跟随重部署，后者保存来源当时的有序范围（`0x2EB9B78`、`0x2EC4C7C`），不共用活动名单 |
-| 弹道带动单位：`PullHitTargetBehaviour`、`NetCatcherProjectile`、事件 52、53 | `parts/projectile/pull.rs` | T12（已改） | 两个类的预制体都没有导出，`schema.json` 里也没有，用例由代码构造 |
+| 弹道带动单位：`PullHitTargetBehaviour`、`NetCatcherProjectile`、事件 52、53 | `parts/projectile/pull.rs` | T12（已改） | 两个类的预制体都没有导出，`schema.json` 里也没有，用例由代码构造：`src/engine/battle/enemy_tests/pulls.rs` |
 | 追踪目标的能力 `TraceTargetAbility` | `parts/ability/trace.rs`；随包 41 个，都配了 P6 的选择器 | T12（已改） | 选择器登记之后才有能加载的敌人，那时补一个随包的用例 |
+| 出生末尾的关卡脚本事件 `EnemyPtrTest`（`0x2B8762C`–`7704`），和首领登场 `OnBossEnter`（`0x2B8757C`） | 没有调用：还没有脚本服务 | T14 | 都在 `bear_enemy`（`0x2B87424`）里。首领登场在定朝向之后、里程和计时清零之前；脚本事件在选定追踪能力之后，是出生的最后一步，发给自己，参数 `enemy_ptr`。随包关卡脚本没有订阅者 |
+| 敌人出生的两步：`Init`（槽 232，`0x2B8649C`）、`Spawn`（槽 237，`0x2B7E9B4`） | `class.rs` 的 `init_enemy`、`bear_enemy`，默认做法在 `parts/unit/enemy` | T13 | 现有调度各调一次；T13 换调度时调同样两个。`a_class_replaces_how_its_enemy_is_made_and_born` |
+| 敌人播放对话动画（`DialogState._PlayAnim` `0x2B9DC18`） | 监听已接：`UnitEvent::DialogAnim`，参数 `Arg::Bundle` | T14 | 由剧情动作发出。`an_enemy_stands_for_the_clip_of_its_dialog` |
+| 代价画像的加减 `ask_path_profile`（`0x2B78268`、`0x2B7835C`） | `engine/battle/movement.rs`，按持有者计数 | P6 | 节点 `SetEnemyPathCostProfile`（`0x323D7C0`，随包 7 处）和 `DynamicBuffTile`（`0x298C7C0`）。`a_profile_lasts_as_long_as_somebody_asks_for_it` |
+| 格子的传送带监听 `lay_belt`（`0x2996808`） | `engine/battle/movement.rs` | P6 | `ConveyorEnemyTileListener`（`0x3157FB4`）。`a_belt_carries_by_half_tiles_up_to_what_stops_it`、`a_belt_carries_over_the_edge_of_its_tile` |
+| 传送 `transport`（`0x2B83B00`） | `engine/battle/displace.rs` | P6 | 节点 `Transport`（`0x33650A4`）。`another_way_keeps_the_number_of_the_point_but_not_its_time` |
+| 指定施放敌人技能 `trigger_enemy_skill`（`0x2B7FA98`），先按名字找技能 `find_enemy_skill`（`0x2B8C2E4`） | `engine/battle/enemy_skill.rs` | P6 | 节点 `TriggerEnemySkill`（`0x33689F0`、`0x336872C`）。`a_skill_that_is_asked_for_is_cast_in_its_state_or_with_the_next_attack`、`a_skill_is_found_by_its_name_among_those_that_are_on` |
+| 改当前移动方式 `change_motion`（`0x2B8E5EC`、`0x2B8E688`）；阻挡体积的增量 `set_volume_addition`（`0x2B7B684`） | `engine/battle/{movement,block}.rs` | P6 | 节点 `ChangeMotionMode`；节点 `AddEnemyBlockVolume`（`0x32166E4`）。`a_flier_that_is_bound_to_the_ground_over_a_hole_falls`、`an_enemy_that_grows_pushes_the_last_one_out` |
+| 敌人和宿主互查 `hosts_of`、`enemies_of`；寻路距离和可达 `path_distance`、`reachable`（`0x297FA64`、`0x297FCFC`） | `engine/battle/target/mod.rs`、`stage/route.rs` | P6 | `EnemyHostSelector` 等三个、`EnemyTokenSelector` 等五个。`an_enemy_finds_its_host_and_a_host_first_those_on_its_side`、`a_profile_lasts_as_long_as_somebody_asks_for_it` |
+| `trap_055_tileblock` 的预制体 | 按名报缺；登场放置的规则已有 | 导出器 | `prefab_data` 没有召唤物目录，所以 `enemy_1526_sfsui` 整体不能加载。`a_giant_boss_blocks_the_tiles_beneath_it` 用别的召唤物 |
 | 敌人碰撞体的材质 `m_Material` | 文件里有就读，引用没有导出的按名拒绝 | 导出器 | 只有 `enemy_1236_bouncy_3` 引用了材质。设备上读到的是摩擦 0、弹性 1.0，导出后应得这两个数；没有引用的用 Unity 默认值 |
 | `SummonEnemyBehaviour` | 按类名拒绝 | T13 | 要出怪的入口（推断） |
 | 弹道的出生延迟 `_randomDelayToBorn` | 规则和单元测试已有；带延迟的弹道按特效的名字拒绝 | 特效导出之后 | 特效和延迟共用 `randomTrivial`，特效预制体没有导出，不知道它抽几次。随包有 8 种：`heyak_s3`、`logos_t`、`oxi_s_3_heatwave`、`texas2_s3` 和它的剑雨、`sword_rain`、`enemy_bsnake`、`enemy_mcnist_multi` |

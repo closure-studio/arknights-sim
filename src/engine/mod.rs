@@ -38,7 +38,7 @@ pub use battle::{
     BattleController, BlinkTime, BuffError, BuffId, CostLockReason, Game, GameResult, Remote,
     SchedulerCounts, UserTime,
 };
-pub(crate) use battle::{CardRef, Spawn, SpawnResult, Written};
+pub(crate) use battle::{CardRef, Direct, Spawn, SpawnResult, Written};
 pub(crate) use blackboard::{Blackboard, BlackboardValue};
 pub(crate) use buff_event::BuffEvent;
 pub(crate) use context::Call;

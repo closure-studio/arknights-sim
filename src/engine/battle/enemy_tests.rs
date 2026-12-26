@@ -20,7 +20,7 @@ use crate::engine::{
 use crate::entity::cursor::{At, Slot};
 use crate::entity::{AbilitySpec, ComponentKey, DamageType, EnemySkillSpec, EnemyState, Material};
 use crate::math::{Vec2, round4};
-use crate::parts::enemy::skill::ENEMY_SKILLS;
+use crate::parts::ENEMY_SKILLS;
 use crate::parts::unit::UNITS;
 use crate::parts::unit::followers::Host;
 use crate::stage::GridPosition;
@@ -35,6 +35,20 @@ const RIGHT: Vec2 = (1., 0.);
 
 fn at(row: i32, col: i32) -> GridPosition {
     GridPosition { row, col }
+}
+/// How many numbers the battle has taken from its stream from `before` to `now`.
+fn drawn(before: &BattleController, now: &BattleController) -> usize {
+    let next = |b: &BattleController, skipped| {
+        let mut b = b.clone();
+        for _ in 0..skipped {
+            b.random_imp().value();
+        }
+        [0; 3].map(|_| b.random_imp().range_int(0, i32::MAX))
+    };
+    let own = next(now, 0);
+    let mut all = 0..99;
+    all.find(|&n| next(before, n) == own)
+        .expect("the same stream")
 }
 fn main_of(id: InstanceId) -> At {
     let slot = Slot::Main;
@@ -80,9 +94,14 @@ fn fight(edit: impl FnOnce(&mut Run, usize)) -> (BattleController, InstanceId, I
     }
     edit(&mut run, own);
     let mut b = start(run);
-    advance_until(&mut b, |b| b.enemies().any(|(_, e)| e.blocker.is_some()));
-    let (id, enemy) = b.enemies().find(|(_, e)| e.blocker.is_some()).unwrap();
-    let spot = enemy.blocker.unwrap();
+    advance_until(&mut b, |b| {
+        b.enemies().any(|(id, _)| b.blocker(id).is_some())
+    });
+    let (id, _) = b
+        .enemies()
+        .find(|&(id, _)| b.blocker(id).is_some())
+        .unwrap();
+    let spot = b.blocker(id).unwrap();
     (b, spot, id)
 }
 
@@ -164,10 +183,12 @@ fn a_belt_carries_by_half_tiles_up_to_what_stops_it() {
         let tile = GridPosition::from_vector_position(from.0, from.1);
         let belt: Arc<dyn Belt> = Arc::new(Flow(flow));
         b.set_position(id, from);
+        b.update_current_tile(id, false);
         b.lay_belt(tile, &belt, true);
         b.ride_belt(id, Fp::from_float(dt));
         let end = place(&b, id);
         b.set_position(id, from);
+        b.update_current_tile(id, false);
         b.lay_belt(tile, &belt, false);
         b.ride_belt(id, Fp::from_float(dt));
         assert_eq!(place(&b, id), from);
@@ -300,43 +321,51 @@ fn the_first_skill_that_triggers_settles_the_priority() {
     };
     ready(&mut b, 0);
     let picks = |b: &BattleController, melee: bool| {
-        let picks = (0..8).map(|seed| {
+        // What each seed takes, by its first draw from the stream, and how often it draws.
+        [0; 8].map({
             let mut b = b.clone();
-            for _ in 0..seed {
-                b.random_imp().range_int(0, 2);
+            move |_| {
+                let mut now = b.clone();
+                let which = b.random_imp().range_int(0, 2) as usize;
+                let before = now.clone();
+                let pick = if melee {
+                    now.pick_combat(id)
+                } else {
+                    now.pick_attack(id);
+                    now.enemy_mut(id).pick.take()
+                };
+                (which, pick.map(|pick| pick.skill), drawn(&before, &now))
             }
-            let pick = if melee {
-                b.pick_combat(id)
-            } else {
-                b.pick_attack(id);
-                b.enemy_mut(id).pick.take()
-            };
-            pick.map(|pick| pick.skill)
-        });
-        let mut picks: Vec<_> = picks.collect();
-        picks.sort_unstable();
-        picks.dedup();
-        picks
+        })
     };
-    let two = [Some(Some(1)), Some(Some(2))];
-    assert_eq!(
-        (&*picks(&b, true), &*picks(&b, false)),
-        (&two[..], &two[..])
-    );
+    // One draw of the two, in their order. A single one takes nothing from the stream (2B9E934, 2B9FE58).
+    for melee in [true, false] {
+        let all = picks(&b, melee);
+        for (which, pick, draws) in all {
+            assert_eq!((pick, draws), (Some(Some(1 + which)), 1), "{melee}");
+        }
+        assert!(
+            [0, 1]
+                .iter()
+                .all(|which| all.iter().any(|own| own.0 == *which))
+        );
+    }
+    let takes = |b: &BattleController, melee, pick: Option<Option<usize>>| {
+        for own in picks(b, melee) {
+            assert_eq!((own.1, own.2), (pick, 0), "{melee}");
+        }
+    };
     // The last one for the combat alone does not begin an attack.
     b.enemy_mut(id).skills[1].used = 1;
-    assert_eq!(picks(&b, false), [Some(None)]);
+    takes(&b, false, Some(None));
     b.enemy_mut(id).skills[0].trigger = None;
-    let one = [Some(Some(0))];
-    assert_eq!(
-        (&*picks(&b, true), &*picks(&b, false)),
-        (&one[..], &one[..])
-    );
-    b.add_buff(id, None, flagged("weary", Flag::DisableCombat))
+    takes(&b, true, Some(Some(0)));
+    takes(&b, false, Some(Some(0)));
+    b.add_buff(id, None, flagged("weary", Flag::DisarmedCombat))
         .unwrap();
-    assert_eq!(picks(&b, true), one);
+    takes(&b, true, Some(Some(0)));
     ready(&mut b, 1);
-    assert_eq!(picks(&b, true), [None]);
+    takes(&b, true, None);
 }
 
 /// 27AC698: `_ignoreSilence` spares it the stun as well, and nothing spares it the rest.
@@ -788,7 +817,7 @@ fn a_palsied_enemy_that_comes_down_first_walks() {
 #[test]
 fn an_enemy_blinks_only_to_where_it_can_stand() {
     let (b, spot, id) = fight(|_, _| {});
-    let blocker = |b: &BattleController| b.enemy(id).blocker;
+    let blocker = |b: &BattleController| b.blocker(id);
     let mut stays = b.clone();
     assert!(!stays.blink_to_tile(id, at(1, 5), true));
     assert_eq!(blocker(&stays), Some(spot));
@@ -882,8 +911,8 @@ fn a_blocker_lets_go_from_the_last_and_checks_from_the_first() {
     let (mut b, spot, id) = fight(|run, _| {
         run.squad[0].panel.set(Attribute::BlockCnt, Fp::from(3));
     });
-    advance_until(&mut b, |b| b.unit(spot).block.list.len() == 3);
-    let list = b.unit(spot).block.list.clone();
+    advance_until(&mut b, |b| b.blocked_by(spot).len() == 3);
+    let list = b.blocked_by(spot);
     assert_eq!(list[0], id);
     let log = Log::default();
     for (&enemy, name) in list.iter().zip(["a", "b", "c"]) {
@@ -915,7 +944,7 @@ fn a_blocker_lets_go_from_the_last_and_checks_from_the_first() {
     air.recheck_blockees(spot);
     assert_eq!(log.take(), "a spot b spot c spot");
     b.recheck_blockees(spot);
-    assert_eq!(b.unit(spot).block.list, list);
+    assert_eq!(b.blocked_by(spot), list);
     b.remove_blockee(spot, id);
     b.remove_blockee(spot, id);
     assert_eq!(log.take(), "a spot spot");
@@ -941,23 +970,23 @@ fn a_blocker_lets_go_from_the_last_and_checks_from_the_first() {
                 other,
                 BuffEvent::OwnerBlockeeChanged,
                 move |b, _| {
-                    if b.enemy(other).blocker.is_some() {
+                    if b.blocker(other).is_some() {
                         told(b, spot, other);
                     }
                 },
             );
         }
         b.search_blockee_at_once(spot);
-        assert_eq!(b.unit(spot).block.list.len(), expected);
+        assert_eq!(b.blocked_by(spot).len(), expected);
     }
     // One that lets go of itself as it hears that it is blocked is not blocked.
     does(&mut b, id, BuffEvent::OwnerBlockeeChanged, move |b, _| {
-        if b.enemy(id).blocker.is_some() {
+        if b.blocker(id).is_some() {
             b.release_from_blocker(id);
         }
     });
     b.add_blockee(spot, id);
-    assert_eq!(b.enemy(id).blocker, None);
+    assert_eq!(b.blocker(id), None);
 
     let [first, second] = [(6., 2.2), (6.2, 2.)];
     let other = list[1];
@@ -1183,3 +1212,6 @@ fn a_giant_boss_waits_for_others_before_its_own_time_runs() {
     assert_eq!(ticks, 16);
     assert_eq!(b.unit(id).class.max_es(&b, id), b.unit(id).max_hp());
 }
+
+mod pulls;
+mod rules;

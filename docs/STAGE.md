@@ -125,8 +125,8 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `randomSeed`、`runes` | 种子为非负整数。符文为 `null`、空数组或每项 `difficultyMask` 的第 0 位（NORMAL）均为 0。 |
 | 可缺省或为 `null` 的根成员 | 也可为 `[]`：globalBuffs、extraRoutes、excludeCharIdList、tilesDisallowToLocate。也可为 `{}`：optionalRunes、branches、runtimeData。也可为 `""`：mapId、cameraPlugin。operaConfig 只接受缺省或 `null`。 |
 | `predefines`、`hardPredefines` | 可缺省或为 `null`，否则 characterInsts、tokenInsts、characterCards、tokenCards 四个数组均为空。不为空时报数组路径和首个单位的 `inst.characterKey`，如 `predefines.tokenInsts trap_007_ballis`（`main_05-09`）。 |
-| `mapData` | `map` 是非空矩形，元素为合法地块下标。width、height 若给出须与矩形相符。blockEdges、tags、effects、layerRects 可缺省、为 `null` 或 `[]`。 |
-| `mapData.tiles[]` | `tileKey` 通过下述地块检查；blackboard、effects 为 `null`，playerSideMask 为 0 或缺省，passableMask 为 0 至 3，heightType 为 0（低地）或 1（高地）。 |
+| `mapData` | `map` 是非空矩形，元素为合法地块下标。width、height 若给出须与矩形相符。tags、effects、layerRects 可缺省、为 `null` 或 `[]`。`blockEdges` 照读：每条边写明格子、方向和挡住的移动方式，见 [P5_BATTLE_FRAMEWORK.md](../P5_BATTLE_FRAMEWORK.md) 第 18 章。 |
+| `mapData.tiles[]` | `tileKey` 通过下述地块检查；blackboard 只认 `tile_blockable`（`0x2994AA8`），别的键按名拒绝；effects 为 `null`，playerSideMask 为 0 或缺省，passableMask 为 0 至 3，heightType 为 0（低地）或 1（高地）。 |
 
 | 波次与动作（`src/stage/level.rs` 的 `waves`、`action`、`GameData::story`） | 通过条件 |
 |---|---|
@@ -140,7 +140,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 |---|---|
 | SPAWN 所用 `routes[]` | startPosition、endPosition 和有位置的检查点（0、6、8、10）在图内。allowDiagonalMove、三个 visitEvery 开关、spawnOffset、spawnRandomRange 照读，走不通不是加载错误。 |
 | `checkpoints[]` | 可无检查点，也可以等待开头。种类登记在 [src/parts/checkpoint.rs](../src/parts/checkpoint.rs) 的 `CHECKPOINTS`：0、1、2、5、6、7、8、10。3、4、9 要波次和模式，等 T13。time、reachOffset、reachDistance、randomizeReachOffset 照读。 |
-| 全部 `enemyDbRefs[]` 和 `enemies[]` | ID 两两不同，预制体键可以相同。`useDb` 为真时数据库须有这个 ID 和等级（负数取第 0 行）；为假时 `overwrittenData` 不能为 `null`。`enemies[]` 的键取非空的 `alias`，没有则取 `key`，已有同名引用的略过。没有动作用到的只查到这里。 |
+| 全部 `enemyDbRefs[]` 和 `enemies[]` | ID 两两不同，预制体键可以相同。`useDb` 为真时数据库须有这个 ID 和等级（负数取第 0 行）；为假时 `overwrittenData` 不能为 `null`。`enemies[]` 的键取非空的 `alias`，没有则取 `key`，已有同名引用的略过；它自带整行数据，后来版本才有的成员可以不写。引用和自带的由同一个函数 `enemy_rows` 列出，装配和参数查询共用。没有动作用到的只查到这里。等级取所求等级以内的各行依次叠加，遇到第一个更高的就停（`0x442F898`）。 |
 | 要出场的引用 | 先叠数据库中从 0 到所求等级的各行，再叠 overwrittenData（`GetComputedEnemyData` `0x442F718`、`0x442FA2C`）。预制体键取叠出来的，都没有定义就是 ID 自身。notCountInTotal 为真、`_delayToBorn` 不为 0 的拒绝，等 T13。 |
 | `enemy_database.enemies[]` | key 唯一。lifePointReduce 为非负整数，levelType 为普通（0）、精英（1）、首领（2）或未定义（算普通；首领的元素上限加 1000，`0x26860A8`）。motion、moveSpeed、skills、talentBlackboard、spData、viewRadius 照读。 |
 | 每个 SPAWN 预制体 | `prefab_data/` 中有对应敌人记录，且依次通过下节所有规则。 |
@@ -197,10 +197,10 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 | 位置 | 要求 |
 |---|---|
-| 根 | 启用，没有旋转和缩放；单位类登记在 `UNITS`；移动控制器登记在 `MOVE_CONTROLLERS` |
-| `_animator` | 动画器在根下的 Graphic 上，其下依次是 FaceSwitcher 和 Spine，两层都在原点；或是 `ANIMATORS` 中没有骨架的一种（`EmptyAnimator`、`MeshAnimator`），就在根的下一层 |
-| `Rigidbody2D` | 必须有，质量为正。动态且参与模拟的还须：不自动算质量、不受重力、不插值、只锁定旋转 |
-| 碰撞体 | 取刚体的第一个非触发器（`0x2B8CA10`），所在节点相对根无位移、旋转和缩放；圆，或宽 0.2 的三种纵向胶囊之一（`CAPSULES`），或宽高相同的胶囊。材质引用没有导出的按名拒绝 |
+| 根 | 启用，没有旋转和缩放；单位类登记在 `UNITS`；移动控制器登记在 `parts/registry.rs` 的 `MOVE_CONTROLLERS`。根上的脚本也要有读取者，没有的按类名拒绝 |
+| `_animator` | 动画器、FaceSwitcher 和骨架按组件里的引用找，不看节点名；各层的位移、旋转和每个轴的缩放都算进挂点和脚点（`0x26B45C0`、`0x26B0A34`、`0x2B7BED0`）。或是 `STILL_ANIMATORS` 中没有骨架的一种（`EmptyAnimator`、`MeshAnimator`） |
+| `Rigidbody2D` | 必须有，质量为正。连续或离散照读：离散的不算撞击时刻（libunity 58F4B8）。动态且参与模拟的还须：不自动算质量、不受重力、不插值、只锁定旋转 |
+| 碰撞体 | 取刚体的第一个非触发器（`0x2B8CA10`），在第 9、19 或 28 层；圆或任意尺寸、方向的胶囊，形状和质心按客户端的算法由尺寸和所在节点的变换算出（libunity 56E330、57A598、58AF98）。材质引用没有导出的按名拒绝。身体半径只取根上第一个碰撞体，它不是圆就是 0（`0x2B8C910`–`9D8`） |
 | `_ignoreBlockMode` | 0，导出中没有别的 |
 | 其他脚本 | 有人引用的由引用者判断；只供显示和声音的列在 `SHOWN`；其余按类名拒绝 |
 
@@ -211,9 +211,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `Torappu.Battle.Enemy` | 敌人：状态、更新、离场、等级带来的元素上限、身体朝向 |
 | `Torappu.Battle.PropLikeEnemy` | 继承敌人，只换“写入修正”（2BB6AF8）：受到的伤害不论大小都扣 1 点生命，实际变化记 −1；治疗不起作用。`_acceptSpecificDamageType` 为真时只认 `_acceptDamageType` 和真实伤害，别的修正（治疗也算）写入失败；`_hasSp` 为假时技力修正写入失败；`_onlyAffectSpecificModeIndex` 为真时只在 `_specificModeIndex` 模式下如此，别的模式同普通敌人。`_basicEffects` 只是特效 |
 
-| `Torappu.Battle.EnemyGiantBoss` | 延迟登场，等待期间算活着，SP 不动（`0x2BA3364`、`0x2BA3AD0`、`0x2BA3C18`）；阻挡和按格查询逐个比登记的子格 |
+| `Torappu.Battle.EnemyGiantBoss` | 延迟登场，等待期间算活着，SP 不动（`0x2BA3364`、`0x2BA3AD0`、`0x2BA3C18`）；配了 `_locateTileEffectKey` 和有效召唤物的，登场时在身下各格放上它，先清走格上的干员（`0x2BA34B4`、`0x2997B1C`）；阻挡和按格查询逐个比登记的子格 |
 | `Torappu.Battle.FootballEnemy` | 任何伤害和推动都改写力；碰到的对象执行 `_actionsWhenCollide`（`0x2BA5AF4`、`0x2BA6478`、`0x2BA6F1C`） |
-| `Torappu.Battle.EnemyRistar` | 推动写下受击上限，不产生冲量；不能被拉（`0x2BA4918`、`0x2BA4A38`） |
+| `Torappu.Battle.EnemyRistar` | 推动写下受击上限，不产生冲量；不能被拉（`0x2BA4918`、`0x2BA4A38`）；受击计数的模式里，受伤后从计数增益的黑板重读 `hit_count`（`0x2BA4828`、`0x2BA4730`） |
 | `Torappu.Battle.BounceEnemy` | 被拉时清掉碰撞体的共用材质，结束后还回（`0x2B59FE8`、`0x2B5A0C8`） |
 | `Torappu.Battle.TakeDamageMoveBackEnemy` | 受到的伤害按比例化成倒退的路程（`0x2BBD2B0`） |
 | `Torappu.Battle.FollowerEnemy`、`BObjectFollowerEnemy` | 站在宿主处，宿主没了就死（`0x2BA5128`、`0x2B58FA0`） |
@@ -877,9 +877,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - *方向。* 从来源所在格心指向目标，归一化，与来源的朝向无关；目标转向来源（2B80F48）。
 - *进入。* 速度加上 `方向 × 推力 × 0.5 × 0.02`，质量为 1；0.5 是 moveMultiplier。然后以原因 1 结束施放，写状态 9，解除阻挡。失衡中再次被推动，速度相加，0.1 秒的保护重新计时，不重新进入状态（462C414）。运动学刚体不受冲量（libunity 57EA30），仍进入状态。
 - *减速。* 每次状态更新先令速率减去 `f32(9.81 × 0.5 × dt)`，下限为 0，方向不变（2B98500）。速率不大于 0.1 且保护已过，就在这次更新离开：晕眩中进入 STUN，否则进入 MOVE，下一次更新才迈步。
-- *位移。* 物理阶段在世界坐标中以 binary32 计算：根位置加胶囊质心，加 `速度 × dt`，再减质心；减去地图锚点后舍入到四位小数，再作一次往返（2B98950；libunity 58E0A0–BC、58E1F0–228）。质心只影响 y 的末位，三种胶囊各有常量（`src/stage/prefab/enemy.rs` 的 `CAPSULES`）。
-- *失衡中。* 不能被阻挡，不寻路，不搜索。增益照常计时，所以先被推动再晕眩，离开失衡时只剩余下的时间。游标照常更新：滑过检查点但没有到达，就走回去；某次更新时到达终点就离场，只是越过则不算（2B8D4C0）。敌人之间没有接触（ENEMY_COLLIDER 层不与自身碰撞）。死亡后不再滑动。
-- *高地。* 高地地块有 1×1 的 BoxCollider2D（29993A4），与失衡中的胶囊碰撞。[contact.rs](../src/entity/contact.rs) 按原生的运算顺序移植 `b2World::Step`（libunity 58FCFC）中不旋转的胶囊对固定方框的部分：摩擦 0.4，无弹性，速度迭代 8 次，位置迭代 3 次，然后按撞击时刻分步。相邻地块各算各的接触，所以沿地块接缝滑动时会被下一块的角推开。接触只改变位置和速度，何时离开失衡仍由减速一条决定。
+- *位移。* 物理阶段在世界坐标中以 binary32 计算：根位置加胶囊质心，加 `速度 × dt`，再减质心；减去地图锚点后舍入到四位小数，再作一次往返（2B98950；libunity 58E0A0–BC、58E1F0–228）。质心由形状算出（libunity 58A340），只影响 y 的末位。每步位移的长度不超过 100 × dt（58E04C、58E684）。
+- *失衡中。* 不能被阻挡，不寻路，不搜索。增益照常计时，所以先被推动再晕眩，离开失衡时只剩余下的时间。游标照常更新：滑过检查点但没有到达，就走回去；某次更新时到达终点就离场，只是越过则不算（2B8D4C0）。两个动态刚体之间没有接触（第 9、19、28 层互不碰撞）。死亡后不再滑动。
+- *高地。* 高地地块有 1×1 的 BoxCollider2D（29993A4），与失衡中的胶囊碰撞。[contact.rs](../src/entity/contact.rs) 按原生的运算顺序移植 `b2World::Step`（libunity 58FCFC）中一个不旋转的动态形状对静止形状的部分，静止的有高地、被挡的边、失衡中的运动学单位和不是触发器的光环，按图层表 `MEETS` 过滤：默认材质摩擦 0.4，无弹性，速度迭代 8 次，位置迭代 3 次，然后按撞击时刻分步。相邻地块各算各的接触，所以沿地块接缝滑动时会被下一块的角推开。接触只改变位置和速度，何时离开失衡仍由减速一条决定。
 - *高地事件。* 在地面的敌人滑动中，胶囊外框与周围八格的高地地块相距不到 0.005 时，这次更新触发 OnCollideWithHighLand，除非它正要离开失衡（2B98348、2B97D2C）。它只收尾已结束的增益，不移动敌人。
 
 *依据。* 规则读自指令，胶囊、刚体、图层和物理设置读自导出数据。抓取 92-p56a 的 34 次推动逐位相同：冲量、635 次减速、601 次物理更新的位置和速度，其中 102 次有接触。95-p56d 第 3、4 局的 9 次推动也逐位相同，139 次物理更新中 54 次有接触；第 4 局的 UID 199 沿 X 轴正对地块（F1875）。
@@ -1113,7 +1113,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - *不转身。* 第一次得到方向、强制转向立即完成并结束进行中的转身：出生、切换模式（2BC78BC）、DEAD（2B72194，`_disableRotateWhenDead` 为 1 的不转），以及播放只有正面才有的片段。施放、回到 IDLE、移动和被推动都不强制。切换模式时按最后一次的方向强制转向；敌人的动画只认左右，最后一次若近乎竖直就不经过 FaceSwitcher（26B4D0C），进行中的转身继续。
 - *终点。* 与静止时的姿态逐位相同。
 
-加载要求 FaceSwitcher 的 `_switchTime` 为正，皮肤中它的旋转为零或已知的一种绕 Z 微转（`b3053eb1`），敌人的 `_neverImmediatelyFaceSwitcher` 为 0。准入敌人的受击挂点都在转轴上，所以转身不改变它们的受击位置，只改变枪口。
+加载要求 FaceSwitcher 的 `_switchTime` 为正，皮肤中它的旋转为零或已知的一种绕 Z 微转（`b3053eb1`），敌人的 `_neverImmediatelyFaceSwitcher` 为 0。敌人的挂点随它所在的节点转：FaceSwitcher 的 x 取反，骨架绕 y 转 180°。
 
 *依据。* 95-p56d 第 2 局的流星（UID 84）在 F1312 施放时从右转向左，火球 91 每帧的瞄准点都录到了（`aim56`，seq 559351–559980），F1313 至 F1317 逐位相同；第 0 局的幽灵鲨（UID 12）在 F1391、F1392 受击时正在转身，只差 z 的末位（seq 133712）。前五局的 507 行瞄准点全部相同。46 份参考中没有在转身时发射的投射物。中途再转、强制转向（包括切换模式）和 DEAD 只读自指令，没有抓取。
 

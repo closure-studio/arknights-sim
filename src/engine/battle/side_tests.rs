@@ -491,7 +491,7 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
         b.enemy(enemy).map_position(),
         b.character(operator).tile.center(),
     );
-    let gap = (x - c).hypot(y - r) - b.unit(operator).body.unwrap().radius;
+    let gap = (x - c).hypot(y - r) - b.unit(operator).body_radius();
     assert_eq!(one(&b, enemy, &circle(gap + 0.001)), Some(operator));
     assert_eq!(one(&b, enemy, &circle(gap - 0.001)), None);
 
@@ -569,7 +569,7 @@ fn a_search_leaves_out_who_is_invincible_and_a_heal_who_is_heal_free() {
     };
     let pick = |flag, on: &[InstanceId]| {
         let mut b = with(flag, on);
-        b.unit_mut(operator).block.list = vec![decoy, enemy];
+        b.hold(operator, &[decoy, enemy]);
         one(&b, operator, &held)
     };
     assert_eq!(pick(Flag::HealFree, &[decoy]), Some(decoy));

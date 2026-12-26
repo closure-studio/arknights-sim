@@ -49,9 +49,9 @@ fn sides(b: &BattleController, id: InstanceId) -> String {
 }
 fn aim(b: &BattleController, id: InstanceId) -> [f32; 3] {
     let c = b.character(id);
-    let (body, pose) = (c.unit.body.unwrap(), c.unit.pose());
+    let (body, pose) = (c.unit.body.as_ref().unwrap(), c.unit.pose());
     let hit = body.mounts[usize::from(MountKind::HIT.0)].unwrap()[usize::from(pose.back)];
-    body.graphic.unwrap().point(hit, pose)
+    body.graphic.as_ref().unwrap().point(hit, pose)
 }
 
 /// No capture has one; read in 26A87A4, 26A8E30, 26A8FC0 and 26A92AC.
@@ -212,7 +212,7 @@ fn an_operator_turns_to_die_after_it_has_let_go() {
         let told = Told::default();
         let own = told.clone();
         let hears: Listener = Arc::new(move |b, _| own.say(b.unit(spot).back.to_string()));
-        let held = b.unit(spot).block.list[0];
+        let held = b.blocked_by(spot)[0];
         b.unit_mut(held)
             .events
             .listen(UnitEvent::BlockeeChanged, false, &hears);

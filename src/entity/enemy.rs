@@ -1,4 +1,4 @@
-use super::contact::{BodySpec, Bounds, Contacts};
+use super::contact::{BodySpec, Bounds, Contacts, Obstacle, ObstacleKey, Solid};
 use super::cursor::{Cursor, Slot};
 use super::flags::Flags;
 use super::height::Height;
@@ -6,14 +6,16 @@ use super::steering::Steering;
 use super::unit::parse_direction;
 use super::{AbilityRef, EnemySkill, Pick};
 use crate::engine::{
-    Attribute, BlinkTime, BuffId, CoroutineId, Flag, Fp, LegacyRandom, ObjectPtr, PeriodicTicker,
+    Attribute, BlinkTime, BuffId, CoroutineId, Flag, Fp, Listener, ObjectPtr, PeriodicTicker,
     RangeRef, TweenId,
 };
 use crate::math::{Vec2, store};
 use crate::stage::enemy::EnemyData;
 use crate::stage::map::{EIGHT, MotionMode, TileMap};
 use crate::stage::prefab::{BlockCondition, EnemyPrefab};
+use crate::stage::route::RouteData;
 use crate::stage::{GridPosition, Stage};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,6 +133,8 @@ impl Default for Blink {
 pub struct Enemy {
     pub(crate) unit: super::Unit,
     prefab_key: Arc<str>,
+    /// Its place in the enemies of the run.
+    pub(crate) template: usize,
     pub(crate) data: Arc<EnemyData>,
     pub(crate) prefab: Arc<EnemyPrefab>,
     position: Vec2,
@@ -165,9 +169,13 @@ pub struct Enemy {
     pub(crate) motion: MotionMode,
     /// GroundBoundController.m_isActive.
     pub(crate) bound: bool,
-    /// m_pathCostProfile.
+    /// m_frictionFactorAdditional, which its tile gives.
+    pub(crate) tile_friction: f32,
+    /// m_pathCostProfile and m_pathCostProfileRefCounts: who asks for each part of it.
     pub(crate) profile: u8,
-    pub(crate) blocker: Option<crate::engine::InstanceId>,
+    pub(crate) profiles: BTreeMap<u8, u32>,
+    /// m_blocker, which `BattleController::blocker` asks.
+    pub(crate) blocker: ObjectPtr,
     /// specialBlockCondition 2B78524.
     pub(crate) block_condition: BlockCondition,
     /// m_skills.
@@ -186,7 +194,9 @@ pub struct Enemy {
     pub(crate) way: u8,
     /// Enemy.enemyTags 2B7ABC4.
     pub(crate) tags: Arc<[String]>,
+    /// m_originBlockVolume and m_blockVolumeAddition.
     pub(crate) volume: i32,
+    pub(crate) volume_addition: i32,
     /// Its way to the place where it is blocked, and that place (m_blockTween).
     pub(crate) slide: Option<(TweenId, Vec2)>,
     /// See `EnemySpec::die`.
@@ -198,6 +208,11 @@ pub struct Enemy {
     /// isDialogTarget, and m_remainingEscapeTime of that state.
     pub(crate) dialog: bool,
     pub(crate) dialog_left: Fp,
+    /// _PlayAnim of that state, while it hears of what to play.
+    pub(crate) dialog_ear: Option<Listener>,
+    /// Whether its object is off, which is what hides it in the end (m_coroutine of `Disappear`).
+    pub(crate) hidden: bool,
+    pub(crate) hiding: CoroutineId,
     /// m_fearBuffDict and m_attractBuffDict: who leads it away, the last one first, and where to.
     pub(crate) fears: Vec<(BuffId, Vec<GridPosition>)>,
     pub(crate) attractions: Vec<(BuffId, GridPosition)>,
@@ -206,35 +221,26 @@ pub struct Enemy {
 }
 
 impl Enemy {
-    /// Enemy.Init (0x2B8649C) up to its cursor, which `BattleController::start_route` makes.
-    pub(crate) fn spawn(
+    /// The object with its data (_AssignData 2B86780). It is nowhere before [`Self::set_out`].
+    pub(crate) fn new(
         stage: &Stage,
         spec: &crate::stage::squad::EnemySpec,
         template: usize,
-        route: &crate::stage::route::RouteRef,
-        random: &mut LegacyRandom,
         pooled: bool,
         unit: super::Unit,
-    ) -> (Self, Vec2) {
-        let route = &stage.routes.get(route).data;
+    ) -> Self {
         let entry = &stage.enemies.0[template];
         let (data, prefab) = (Arc::clone(&entry.data), Arc::clone(&entry.prefab));
         let holder = if pooled {
-            store(prefab.foot)
+            store(prefab.holder)
         } else {
-            prefab.foot
+            prefab.holder
         };
-        // GetSpawnOffset 29829DC: what is drawn, then what the route always adds.
-        let offset = random.vector2(route.spawn_random_range);
-        let offset = (
-            offset.0 + route.spawn_offset.0,
-            offset.1 + route.spawn_offset.1,
-        );
-        let start = route.start.center();
-        let position = store((start.0 + offset.0, start.1 + offset.1));
+        let (position, mode) = ((0., 0.), MotionMode::Walk);
         let mut enemy = Self {
             unit,
             prefab_key: Arc::clone(&entry.prefab_key),
+            template,
             position,
             last_sample: position,
             sample: PeriodicTicker::waiting(5), // 2B8F288, 2B875F8
@@ -245,7 +251,7 @@ impl Enemy {
             cont_dir: (0., 0.),
             tracer: None,
             cursors: Default::default(),
-            steering: Steering::start(position, holder, stage.map.anchor(), &prefab.controller),
+            steering: Steering::new(&prefab.controller),
             height: Height::new(prefab.height, prefab.spine.is_some()),
             high: prefab.height,
             body: prefab.body,
@@ -253,11 +259,13 @@ impl Enemy {
             keeps_facing: false,
             hanging: false,
             last_direction: (0., 0.),
-            path: route.mode,
-            motion: route.mode,
+            path: mode,
+            motion: mode,
             bound: false,
+            tile_friction: 0.,
             profile: 0,
-            blocker: None,
+            profiles: BTreeMap::new(),
+            blocker: ObjectPtr::NULL,
             block_condition: prefab.block.clone(),
             skills: Vec::new(),
             pick: None,
@@ -269,6 +277,7 @@ impl Enemy {
             way: data.way,
             tags: data.tags.clone(),
             volume: spec.volume,
+            volume_addition: 0,
             slide: None,
             die: spec.die,
             exit: spec.exit,
@@ -276,6 +285,9 @@ impl Enemy {
             cannot_exit: prefab.cannot_exit,
             dialog: false,
             dialog_left: Fp::from(-1),
+            dialog_ear: None,
+            hidden: false,
+            hiding: CoroutineId::NULL,
             fears: Vec::new(),
             attractions: Vec::new(),
             extra_ep: Fp::from(data.extra_ep),
@@ -284,7 +296,29 @@ impl Enemy {
         };
         enemy.unit.attributes.flags = Flags::new(&enemy.data.immunities);
         enemy.unit.fixed = enemy.prefab.fixed;
-        (enemy, offset)
+        enemy
+    }
+
+    /// The part of Enemy.Init 2B8649C that puts it where its `route` begins. Returns GetSpawnOffset 29829DC: what is
+    /// drawn, then what the route always adds.
+    pub(crate) fn set_out(&mut self, route: &RouteData, anchor: Vec2, drawn: Vec2) -> Vec2 {
+        let offset = (
+            drawn.0 + route.spawn_offset.0,
+            drawn.1 + route.spawn_offset.1,
+        );
+        let start = route.start.center();
+        self.place((start.0 + offset.0, start.1 + offset.1));
+        (self.path, self.motion) = (route.mode, route.mode);
+        self.begin_moving(anchor);
+        offset
+    }
+    /// From where it is now: MoveController.OnStart 29D3A34 and the mileage (2B87588-5F8).
+    pub(crate) fn begin_moving(&mut self, anchor: Vec2) {
+        // Enemy.footMapPosition 2B7BED0 is that of its skeleton (26B3588).
+        let ((x, y), (u, v)) = (self.holder, self.prefab.soles[usize::from(self.unit.left)]);
+        self.steering.foot_offset = Steering::foot(self.position, (x + u, y + v), anchor);
+        (self.travel, self.last_sample) = (Travel::default(), self.position);
+        self.sample.restart();
     }
 
     /// 2B8D86C: sample the chord, not the sum of the steps since the last sample.
@@ -302,10 +336,9 @@ impl Enemy {
             self.last_sample = (x, y);
         }
     }
-    /// stableBlockPosition 2B7C060.
-    pub(crate) fn stable_position(&self) -> Vec2 {
-        let slide = self.slide.filter(|_| self.blocker.is_some());
-        slide.map_or(self.position, |(_, end)| end)
+    /// blockVolume 2B7B4FC.
+    pub(crate) fn block_volume(&self) -> i32 {
+        self.volume + self.volume_addition
     }
     /// SetPosition.
     pub(crate) fn place(&mut self, position: Vec2) {
@@ -359,18 +392,34 @@ impl Enemy {
         (self.unit.get(Attribute::MoveSpeed) * stage.move_multiplier).as_float()
     }
 
+    /// Its solid collider while that is enabled, which is in UNBALANCE alone (2B89FE8, 2B97988).
+    pub(crate) fn solid(&self) -> Option<&Solid> {
+        let solid = self.body.solid.as_ref();
+        solid.filter(|_| self.state() == Some(EnemyState::Unbalance))
+    }
+
     /// The body in Physics2D.Simulate, whose world-space round trip the next MOVE reads before any
-    /// deterministic truncation. A pushed one moves by its velocity until a highland tile stops it.
-    pub(crate) fn simulate(&mut self, map: &TileMap, dt: f32) {
+    /// deterministic truncation. A pushed one moves by its velocity until a wall of the map or one of the `others`
+    /// stops it. Returns what has begun to touch it.
+    pub(crate) fn simulate(
+        &mut self,
+        map: &TileMap,
+        others: &[Obstacle],
+        dt: f32,
+    ) -> Vec<ObstacleKey> {
         let anchor = map.anchor();
         let mut world = (self.position.0 + anchor.0, self.position.1 + anchor.1);
         if self.body.dynamic && self.state() == Some(EnemyState::Unbalance) {
             let own = &mut self.forced;
             let force = std::mem::take(&mut own.force);
             let body = &self.body;
-            (world, own.velocity) = own.contacts.step(map, body, world, own.velocity, force, dt);
+            let around = (map, others);
+            (world, own.velocity) = own
+                .contacts
+                .step(around, body, world, own.velocity, force, dt);
         }
         self.position = (world.0 - anchor.0, world.1 - anchor.1);
+        self.forced.contacts.begun()
     }
 
     /// UnbalanceState.OnAfterPhysicSimulate 2B98950 stores what it reads.

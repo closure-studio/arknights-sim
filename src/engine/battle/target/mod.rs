@@ -1,7 +1,7 @@
 //! Whom a unit can target (chapters 20 and 21 of P5_BATTLE_FRAMEWORK.md).
 use super::BattleController;
 use crate::engine::{Flag, Fp, InstanceId, ObjectPtr};
-use crate::entity::Spared;
+use crate::entity::{BattleSide, Spared};
 use crate::stage::map::MotionMode;
 use std::sync::Arc;
 
@@ -99,6 +99,34 @@ impl BattleController {
     /// Whether Entity.changeableMotionMode is WALK, as that of an operator is.
     pub(crate) fn on_ground(&self, id: InstanceId) -> bool {
         !self.is_enemy(id) || self.enemy(id).motion() == MotionMode::Walk
+    }
+    /// EnemyHostSelector 2AFF4F4: among the living enemies on the side of the enemies, whom the enemy `id` belongs to
+    /// (hostUid).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "P6 EnemyHostSelector and its two kin")
+    )]
+    pub(crate) fn hosts_of(&self, id: InstanceId) -> Vec<InstanceId> {
+        let host = self.is_enemy(id).then(|| self.enemy(id).host_uid);
+        let side = self.tables().of_side(BattleSide::Enemy).iter().copied();
+        let own = side.filter(|&other| self.is_enemy(other) && self.alive(other));
+        own.filter(|&other| host == Some(self.instance_uid(other)))
+            .collect()
+    }
+    /// EnemyTokenSelector 2B004DC and 2B0069C: the living enemies that belong to `id`, those on the side of the enemies
+    /// before those on the side of the operators.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "P6 EnemyTokenSelector and its four kin")
+    )]
+    pub(crate) fn enemies_of(&self, id: InstanceId) -> Vec<InstanceId> {
+        let uid = self.instance_uid(id);
+        let sides = [BattleSide::Enemy, BattleSide::Ally];
+        let units = sides.map(|side| self.tables().of_side(side).iter().copied());
+        let own = units.into_iter().flatten().filter(|&other| {
+            self.is_enemy(other) && self.alive(other) && self.enemy(other).host_uid == uid
+        });
+        own.collect()
     }
     /// CharacterData.profession of an operator.
     pub(crate) fn profession(&self, id: InstanceId) -> i32 {

@@ -149,15 +149,17 @@ impl UnitClass for Football {
         let Some(source) = source else {
             return;
         };
-        let (own, from) = (battle.root_tile(id), battle.root_tile(source));
         // _FindSurroundingTiles 2BA62DC.
-        let near = (own.row - from.row).abs() + (own.col - from.col).abs() <= 1;
+        let tiles = battle.root_tile(id).zip(battle.root_tile(source));
+        let near = tiles.is_some_and(|(own, from)| {
+            (own.row - from.row).abs() + (own.col - from.col).abs() <= 1
+        });
         let scale = if near {
             Fp::from(1)
         } else {
             Fp::from_float(WEAKER)
         };
-        let (x, y) = if own == from {
+        let (x, y) = if tiles.is_some_and(|(own, from)| own == from) {
             let [[a, b, _], [x, y, _]] = [id, source].map(|id| battle.root_position(id));
             norm((a - x, b - y))
         } else {

@@ -31,11 +31,11 @@ impl<T: AbilityClass + 'static> AbilityClass for Tiles<T> {
         let point = b.ability(a).cast.point;
         let center = match b.target_source(a) {
             TargetSource::None => return true,
-            TargetSource::Owner => b.ability(a).owner.lock(b).map(|id| {
+            TargetSource::Owner => b.ability(a).owner.lock(b).and_then(|id| {
                 if self.root {
-                    b.root_tile(id).center()
+                    b.root_tile(id).map(Grid::center)
                 } else {
-                    b.ability_position(id)
+                    Some(b.ability_position(id))
                 }
             }),
             TargetSource::Input => input.map(|id| b.ability_position(id)),
@@ -47,8 +47,8 @@ impl<T: AbilityClass + 'static> AbilityClass for Tiles<T> {
         } else {
             Vec::new()
         };
-        if let Some(id) = input.filter(|_| self.include) {
-            let at = b.root_tile(id);
+        let own = input.filter(|_| self.include);
+        if let Some(at) = own.and_then(|id| b.root_tile(id)) {
             if !tiles.contains(&at) {
                 tiles.pop();
                 tiles.push(at);

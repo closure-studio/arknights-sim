@@ -1079,6 +1079,8 @@ pub(super) struct Rigidbody {
     pub gravity: u32,
     pub interpolate: i32,
     pub constraints: i32,
+    /// `m_CollisionDetection`, without which it is discrete.
+    pub continuous: bool,
 }
 
 pub(super) enum Kind<'a> {
@@ -1181,6 +1183,7 @@ impl<'a> PrefabObject<'a> {
                 gravity: d.bits("m_GravityScale")?,
                 interpolate: d.get("m_Interpolate")?.typed("int")?.int()?,
                 constraints: d.get("m_Constraints")?.typed("int")?.int()?,
+                continuous: d.get("m_CollisionDetection")?.typed("int")?.int()? != 0,
             }),
             "CircleCollider2D" => Kind::CircleCollider2D {
                 radius: d.bits("m_Radius")?,

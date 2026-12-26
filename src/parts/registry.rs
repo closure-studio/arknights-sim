@@ -40,8 +40,9 @@ use super::target::validator::{self, ValidatorReader};
 use super::target::{sort, tile};
 use crate::engine::{BattleController, InstanceId, Reference, Sort, TileFilter, Weights};
 
+use super::enemy::skill as enemy;
 use super::node::{card as card_node, card_buff};
-use super::{card, skill, talent};
+use super::{card, controller, skill, talent};
 
 pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
     ("CastSkill", skill::cast),
@@ -395,6 +396,33 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
 ];
 
 /// `Torappu.Battle.Abilities.<class>` of the checkers of a toggle.
+/// `Torappu.Battle.<class>` of what moves an enemy along its way.
+pub(crate) const MOVE_CONTROLLERS: &[(&str, controller::Reader)] = &[
+    ("MoveController", controller::plain),
+    ("SeparateMoveController", controller::separate),
+];
+
+/// `Torappu.Battle.<class>` of the skills of enemies, and of what is beside them. ReadyEnemySkillEffect only shows
+/// that its skill is ready.
+pub(crate) const ENEMY_SKILLS: &[(&str, enemy::ClassReader)] = &[
+    ("EnemySkill", enemy::plain),
+    ("EnemySkillWithCooldownVariable", enemy::variable),
+];
+pub(crate) const ENEMY_SKILL_BEHAVIOURS: &[(&str, enemy::BehaviourReader)] =
+    &[("RecoverSpForEnemySkill", enemy::recover_sp)];
+
+/// `Torappu.Battle.<class>` of the animators of enemies without a skeleton, whose mount points
+/// `stage/prefab/animator.rs` finds.
+pub(crate) const STILL_ANIMATORS: &[(&str, Still)] = &[
+    ("EmptyAnimator", Still::Empty),
+    ("MeshAnimator", Still::Mesh),
+];
+#[derive(Clone, Copy)]
+pub(crate) enum Still {
+    Empty,
+    Mesh,
+}
+
 pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] =
     &[("BlockedToggleChecker", ability::blocked)];
 

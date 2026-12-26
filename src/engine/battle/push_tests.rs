@@ -6,7 +6,7 @@ use super::talent_tests::uids;
 use super::*;
 use crate::engine::action::BUFF;
 use crate::engine::context::Snapshot;
-use crate::engine::{Attribute, Buff, EnemyState, InstanceId};
+use crate::engine::{Attribute, Buff, EnemyState, InstanceId, ObjectPtr};
 
 use crate::math::{Vec2, nds, round4};
 use crate::stage::map::MotionMode;
@@ -31,12 +31,12 @@ pub(super) fn hound() -> (BattleController, InstanceId) {
 /// Puts an enemy at `to`, as the block displacement does, and lets it go.
 pub(super) fn put(b: &mut BattleController, enemy: InstanceId, to: Vec2) {
     let anyone = b.units().next().unwrap().0;
-    b.enemy_mut(enemy).blocker = Some(anyone);
+    b.enemy_mut(enemy).blocker = ObjectPtr::new(b, anyone);
     b.slide(enemy, to);
     while rounded(b.enemy(enemy).map_position()) != to {
         b.on_tick(|_, _| {});
     }
-    b.enemy_mut(enemy).blocker = None;
+    b.enemy_mut(enemy).blocker = ObjectPtr::NULL;
     b.release_from_blocker(enemy);
 }
 
@@ -154,10 +154,13 @@ pub(super) fn held() -> (BattleController, InstanceId, InstanceId) {
     };
     advance_until(&mut b, |b| {
         b.enemies()
-            .any(|(id, e)| e.blocker.is_some() && casts(b, id))
+            .any(|(id, _)| b.blocker(id).is_some() && casts(b, id))
     });
-    let (id, e) = b.enemies().find(|(_, e)| e.blocker.is_some()).unwrap();
-    let spot = e.blocker.unwrap();
+    let (id, _) = b
+        .enemies()
+        .find(|&(id, _)| b.blocker(id).is_some())
+        .unwrap();
+    let spot = b.blocker(id).unwrap();
     (b, spot, id)
 }
 
@@ -167,7 +170,7 @@ fn a_push_without_force_changes_nothing() {
     b.unit_mut(id).overwrite(Attribute::MassLevel, Fp::from(4));
     push(&mut b, spot, id, 1);
     assert_eq!(b.enemy(id).state(), Some(EnemyState::Combat));
-    assert_eq!(b.enemy(id).blocker, Some(spot));
+    assert_eq!(b.blocker(id), Some(spot));
     assert!(
         b.unit(id)
             .parts
@@ -264,7 +267,7 @@ fn a_push_ends_the_cast_and_the_block_until_it_is_over() {
     let before = hits(&b);
     let from = b.trace().unwrap().len();
     while b.enemy(id).state() == Some(EnemyState::Unbalance) {
-        assert!(b.enemy(id).blocker.is_none() && b.unit(spot).block.list.is_empty());
+        assert!(b.blocker(id).is_none() && b.blocked_by(spot).is_empty());
         b.on_tick(|_, _| {});
     }
     // Spot has looked for enemies to block meanwhile.
@@ -274,7 +277,7 @@ fn a_push_ends_the_cast_and_the_block_until_it_is_over() {
         slid.iter()
             .any(|r| matches!(r.event, Event::Search { uid, .. } if uid == operator))
     );
-    advance_until(&mut b, |b| b.enemy(id).blocker.is_some());
+    advance_until(&mut b, |b| b.blocker(id).is_some());
     assert_eq!(hits(&b), before);
 }
 

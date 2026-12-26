@@ -1,10 +1,12 @@
 //! What the prefab of an enemy says of it beside its modes, talents and skills.
+use super::animator::identity;
 use super::common::short;
 use super::*;
 use crate::engine::RangeData;
-use crate::entity::{BodySpec, Solid};
-use crate::parts::controller::{MOVE_CONTROLLERS, MoveControllerClass};
-use crate::parts::enemy::skill::ENEMY_SKILL_BEHAVIOURS;
+use crate::entity::{BodySpec, Frame, Pose, Solid, rotate};
+use crate::math::Vec2;
+use crate::parts::controller::MoveControllerClass;
+use crate::parts::{ENEMY_SKILL_BEHAVIOURS, ENEMY_SKILLS, MOVE_CONTROLLERS, find};
 
 #[derive(Clone)]
 pub(crate) struct EnemyPrefab {
@@ -12,8 +14,10 @@ pub(crate) struct EnemyPrefab {
     pub side: BattleSide,
     pub volume: i32,
     pub controller: Arc<dyn MoveControllerClass>,
-    /// Where its animator is from its root, which is where it stands.
-    pub foot: (f32, f32),
+    /// Where its animator is from its root.
+    pub holder: (f32, f32),
+    /// Where its foot is from there while its graphic looks right, and left.
+    pub soles: [Vec2; 2],
     pub body: BodySpec,
     /// `_delayToBorn` and `_onlyDelayToBornOnTileStart`.
     pub delay: f32,
@@ -83,27 +87,37 @@ const SHOWN: &[&str] = &[
 
 /// SideType (cs 1022279).
 const SIDES: &[(&str, i32)] = &[("ALLY", 1), ("ENEMY", 2), ("NEUTRAL", 4)];
-const ONE: u32 = 0x3f80_0000;
-
-fn identity(n: &Node<'_>) -> bool {
-    let [x, y, z, w] = n.rotation;
-    [x, y, z].map(f32::from_bits) == [0.; 3] && w == ONE && n.scale == [ONE; 3]
-}
 
 fn own<'h, 'a>(h: &'h Hierarchy<'a>, node: usize) -> impl Iterator<Item = &'h Component<'a>> {
     h.components.values().filter(move |c| c.owner == node)
 }
 
-/// The y of the offset and of the size of each capsule that enemies have, all of them 0.2 wide, then those of
-/// the centres of its caps and of the centre of mass it gives its body: CapsuleCollider2D.Create,
-/// b2CapsuleShape::ComputeMass and b2Body::ResetMassData (libunity 57A598, 58A340, 58C800) at the density 1
-/// of a body without automatic mass (56EB10).
-const CAPSULES: [[u32; 5]; 3] = [
-    [0xbdccccd0, 0x3eccccce, 0xbe4cccd0, 0xb2000000, 0xbdccccd0],
-    [0xbdce6450, 0x3ecd988e, 0xbe4e6450, 0xb2000000, 0xbdce6450],
-    [0xbdcccccd, 0x3ecccccd, 0xbe4cccce, 0, 0xbdccccce],
-];
-const WIDTH: u32 = 0x3e4c_cccd;
+/// The layers of a solid collider that an enemy can have: NEUTRAL, ENEMY and ENEMY_COLLIDER. No two of them meet, so
+/// that two enemies never push each other.
+const SOLID: &[i32] = &[9, 19, 28];
+
+/// The object of a collider in the space of the root, whose body it belongs to.
+fn frame(h: &Hierarchy<'_>, node: usize) -> Frame {
+    // Its axes with and without the scales, which leave the scale in the world along them.
+    let (mut axes, mut plain) = ([[1., 0., 0.], [0., 1., 0.]], [[1., 0., 0.], [0., 1., 0.]]);
+    let mut origin = [0.; 3];
+    for n in h.chain(node).take_while(|&n| n != 0) {
+        let own = &h.nodes[n];
+        let rotation = own.rotation.map(f32::from_bits);
+        let [scale, place] = [own.scale, own.position].map(|v| v.map(f32::from_bits));
+        let turned = |v: [f32; 3]| rotate(rotation, [0, 1, 2].map(|i| v[i] * scale[i]));
+        axes = axes.map(turned);
+        plain = plain.map(|v| rotate(rotation, v));
+        let at = turned(origin);
+        origin = [0, 1, 2].map(|i| at[i] + place[i]);
+    }
+    let along = |i: usize| (0..3).map(|k| axes[i][k] * plain[i][k]).sum::<f32>();
+    Frame {
+        axes: axes.map(|[x, y, _]| (x, y)),
+        lossy: [along(0), along(1)],
+        origin: (origin[0], origin[1]),
+    }
+}
 
 pub(super) fn is_solid(c: &Component<'_>) -> bool {
     matches!(
@@ -114,69 +128,43 @@ pub(super) fn is_solid(c: &Component<'_>) -> bool {
     )
 }
 
-/// Enemy._InitPhysics 2B8CA10-44: the first collider of the body that is no trigger, of whatever shape.
+/// Enemy._InitPhysics 2B8CA10-44: the first collider of the body that is no trigger, of whatever shape. The body has
+/// none of an object that is off (GetAttachedColliders).
 fn solid(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Option<Solid>> {
     let body = |n: usize| own(h, n).any(|c| matches!(c.kind, Kind::Rigidbody2D(_)));
     // Another body has the colliders below it.
     let ours = |c: &&Component<'_>| {
         let mut above = h.chain(c.owner);
-        above.find(|&n| body(n)) == Some(0)
+        let mut below = h.chain(c.owner).take_while(|&n| n != 0);
+        above.find(|&n| body(n)) == Some(0) && below.all(|n| h.nodes[n].active)
     };
     let mut solids = h.components.values().filter(|c| is_solid(c)).filter(ours);
     let Some(c) = solids.next() else {
         return Ok(None);
     };
     let below = &f.below(&format!("{} {}.", h.nodes[c.owner].name, short(c.name)));
-    let placed = h.chain(c.owner).take_while(|&n| n != 0).all(|n| {
-        let node = &h.nodes[n];
-        node.active && identity(node) && node.position.map(f32::from_bits) == [0.; 3]
-    });
-    let rule = Enemies("require a collider at the root of its body");
-    below.check(placed, "m_GameObject", rule);
-    let layer = h.nodes[c.owner].layer;
+    let (frame, layer) = (&frame(h, c.owner), h.nodes[c.owner].layer);
+    let rule = Enemies("require a layer on which no two enemies meet");
+    below.check(SOLID.contains(&layer), "m_Layer", rule);
     let material = common::material(below, &c.data)?;
-    let known = match c.kind {
-        Kind::CapsuleCollider2D {
-            offset: [x, y],
-            size: [WIDTH, height],
-            direction: 0,
-            ..
-        } if f32::from_bits(x) == 0. => {
-            let known = CAPSULES.iter().find(|c| c[..2] == [y, height]);
-            known.map(|known| {
-                let [offset, _, low, high, centre] = known.map(f32::from_bits);
-                Solid {
-                    offset: (0., offset),
-                    ends: [(0., low), (0., high)],
-                    round: false,
-                    radius: 0.1,
-                    centre: (0., centre),
-                    material,
-                    layer,
-                }
-            })
-        }
-        // One as wide as it is high has no straight side.
+    let real = |v: [u32; 2]| v.map(f32::from_bits).into();
+    match c.kind {
         Kind::CapsuleCollider2D {
             offset,
-            size: [width, height],
+            size,
+            direction,
             ..
-        } if width == height => Some(Solid::circle(
-            offset.map(f32::from_bits).into(),
-            f32::from_bits(width) / 2.,
-            material,
-            layer,
-        )),
-        Kind::CircleCollider2D { offset, radius, .. } => Some(Solid::circle(
-            offset.map(f32::from_bits).into(),
-            f32::from_bits(radius),
-            material,
-            layer,
-        )),
-        _ => None,
-    };
-    let rule = Enemies("require a circle or a known upright capsule");
-    known.map(Some).ok_or_else(|| below.reject("m_Size", rule))
+        } => {
+            // CapsuleDirection2D: Vertical and Horizontal.
+            let (offset, size, long) = (real(offset), real(size), direction != 0);
+            Ok(Solid::capsule(frame, offset, size, long, material, layer))
+        }
+        Kind::CircleCollider2D { offset, radius, .. } => {
+            let (offset, radius) = (real(offset), f32::from_bits(radius));
+            Ok(Some(Solid::circle(frame, offset, radius, material, layer)))
+        }
+        _ => Err(below.reject("m_Size", Enemies("require a circle or a capsule"))),
+    }
 }
 
 /// What moves it when a force acts on it, which is nothing unless its body is dynamic.
@@ -211,43 +199,43 @@ fn body(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<BodySpec> {
         dynamic,
         mass,
         drag,
+        continuous: body.continuous,
         solid,
     })
 }
 
-/// Where the animator is, below nodes that do not turn or scale it. The graphic that the mount points hang on
-/// is this same object, with FaceSwitcher and Spine below.
-fn foot(f: &Faults<'_>, h: &Hierarchy<'_>, unit: &Component<'_>) -> Checked<(f32, f32)> {
+/// Where its animator is from its root, and where its foot is from there: that of the skeleton while its graphic looks
+/// right, and left, or the foot of an animator without one as far as the prefab tells.
+fn stand(
+    f: &Faults<'_>,
+    h: &Hierarchy<'_>,
+    unit: &Component<'_>,
+) -> Checked<((f32, f32), [Vec2; 2])> {
     let shape = || f.reject("_animator", Enemies("no reader of this animator"));
     let animator = unit.data.get("_animator").and_then(|a| a.target(&h.ids));
     let animator = animator.ok().flatten().and_then(|a| h.components.get(&a));
     let animator = animator.ok_or_else(shape)?;
+    let [x, y, _] = animator::holder(f, h, animator.owner)?;
     if animator::is_still(animator) {
-        let [x, y, _] = h.nodes[animator.owner].position.map(f32::from_bits);
-        let below = h.nodes[animator.owner].parent == Some(0);
-        let rule = Enemies("require it right below the root");
-        return below
-            .then_some((x, y))
-            .ok_or_else(|| f.reject("_animator", rule));
+        let [foot, ..] = animator::still(f, h)?.ok_or_else(shape)?;
+        let [u, v, _] = foot.unwrap_or_default();
+        return Ok(((x, y), [(u, v); 2]));
     }
-    let Kind::SingleSpineAnimator { skeleton } = animator.kind else {
+    let Kind::SingleSpineAnimator { .. } = animator.kind else {
         return Err(shape());
     };
-    let chain = || {
-        let spine = h.components.get(&skeleton?)?.owner;
-        let face = h.nodes[spine].parent?;
-        let graphic = h.nodes[face].parent?;
-        let chain = [graphic, face, spine].map(|i| &h.nodes[i]);
-        let named = chain.map(|n| n.name) == ["Graphic", "FaceSwitcher", "Spine"];
-        let plain = |n: &&Node<'_>| n.position.map(f32::from_bits) == [0.; 3] && identity(n);
-        let whole = named && chain[0].parent == Some(0) && chain[1..].iter().all(plain);
-        (whole && animator.owner == graphic).then_some(chain[0])
-    };
-    let rule =
-        "require it at a Graphic below the root, with FaceSwitcher and Spine in one place below";
-    let holder = chain().ok_or_else(|| f.reject("_animator", Enemies(rule)))?;
-    let [x, y, _] = holder.position.map(f32::from_bits);
-    Ok((x, y))
+    let own = &f.below(&format!("{}.", short(animator.name)));
+    let graphic = animator::spine(own, h, animator)?.graphic;
+    let soles = [false, true].map(|left| {
+        let pose = Pose {
+            left,
+            back: false,
+            turn: None,
+        };
+        let [u, v, _] = graphic.point([0.; 3], pose);
+        (u, v)
+    });
+    Ok(((x, y), soles))
 }
 
 fn block(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<BlockCondition> {
@@ -291,26 +279,27 @@ pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<EnemyPrefab> {
         "m_LocalRotation",
         Enemies("require a root that is neither turned nor scaled"),
     );
+    let controller = self::own(h, 0).find(|c| c.name.ends_with("MoveController"));
     // What a run does with the others depends on who refers to them.
     for c in h.components.values().filter(|c| c.mono) {
         let name = short(c.name);
-        let referred = is_part(c) || c.owner == 0;
+        let main = [Some(unit), controller].into_iter().flatten();
+        let referred = is_part(c) || main.map(|own| own.id).any(|id| id == c.id);
         let known = referred || SHOWN.contains(&name) || c.name.starts_with("Spine.Unity.");
         f.check(known, c.name, Enemies("no reader of this component"));
     }
-    let controller = self::own(h, 0).find(|c| c.name.ends_with("MoveController"));
     let controller =
         controller.ok_or_else(|| f.reject("MoveController", Data("require a move controller")));
     let controller = controller.and_then(|c| {
         let class = short(c.name);
-        let read = crate::parts::find(MOVE_CONTROLLERS, class);
+        let read = find(MOVE_CONTROLLERS, class);
         let read = read.ok_or_else(|| f.reject(class, Enemies("no registered controller")))?;
         let below = &f.below(&format!("{class}."));
         let read = read(&mut Raw(below, &c.data));
         c.data.close(below);
         read
     });
-    let (foot, body) = (foot(f, h, unit), body(f, h));
+    let (stand, body) = (stand(f, h, unit), body(f, h));
     let block = block(f, &unit.data);
     // No export has another. The mode that a blocker is asked for is its own with it (2B800C8).
     unit.data.flags(f, Enemies, &[("_ignoreBlockMode", 0)]);
@@ -337,12 +326,14 @@ pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<EnemyPrefab> {
         let there = unit.data.get(name).is_ok();
         f.check(there, name, Data("require an ActionArray"));
     }
+    let (holder, soles) = stand?;
     Ok(EnemyPrefab {
         class: Arc::clone(class),
         side: own.side,
         volume: own.block,
         controller: controller?,
-        foot: foot?,
+        holder,
+        soles,
         body: body?,
         delay: real("_delayToBorn")?,
         only_on_start: truth("_onlyDelayToBornOnTileStart")?,
@@ -378,6 +369,9 @@ fn is_part(c: &Component<'_>) -> bool {
             .any(|kind| name.ends_with(kind))
         // One that no table has is refused by whoever needs it.
         || c.data.declares("_overwriteTalentKey")
-        || name.starts_with("EnemySkill")
-        || crate::parts::find(ENEMY_SKILL_BEHAVIOURS, name).is_some()
+        || find(ENEMY_SKILLS, name).is_some()
+        || find(ENEMY_SKILL_BEHAVIOURS, name).is_some()
 }
+
+#[cfg(test)]
+mod tests;

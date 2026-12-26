@@ -850,7 +850,7 @@ impl AoeDamage {
             Area::Range(own) => {
                 let own = own.as_deref().unwrap_or_default();
                 let range = battle.board(board).text("range_id").unwrap_or(own);
-                let (at, direction) = (battle.root_tile(around), battle.unit(around).direction);
+                let (at, direction) = (battle.grid(around), battle.unit(around).direction);
                 battle.find_on_tiles(range, at, direction, options)
             }
         }

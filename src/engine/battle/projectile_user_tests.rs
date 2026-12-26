@@ -329,6 +329,7 @@ pub(super) fn aura(
         class: Arc::new(Round(1.)),
         turns: false,
         reads_board: false,
+        solid: None,
     };
     let range = b.make_range(data, ObjectPtr::new(b, owner));
     b.ability_mut(&a).collider = Some(range);

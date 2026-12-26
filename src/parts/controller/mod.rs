@@ -1,4 +1,4 @@
-//! What moves an enemy along its way. [`MOVE_CONTROLLERS`] names each class: another one is an implementation
+//! What moves an enemy along its way. [`super::registry`] names each class: another one is an implementation
 //! here and a line there.
 use crate::engine::{BattleController, InstanceId};
 use crate::math::{Vec2, norm};
@@ -17,6 +17,26 @@ pub(crate) trait MoveControllerClass:
     fn separation_period(&self) -> u8 {
         1
     }
+    /// CalculateMoveDelta: how far the enemy `id` goes in `dt` towards the `direction`.
+    fn delta(
+        &self,
+        battle: &mut BattleController,
+        id: InstanceId,
+        direction: Vec2,
+        dt: f32,
+    ) -> Vec2 {
+        battle.common_move_delta(id, direction, dt)
+    }
+    /// _CalculateSteeringForce: the `force` on it with that which turns it to the normalized `direction`.
+    fn steer(
+        &self,
+        battle: &mut BattleController,
+        id: InstanceId,
+        force: Vec2,
+        direction: Vec2,
+    ) -> Vec2 {
+        battle.common_steer(id, force, direction)
+    }
     /// What CalculateIsHanging adds to the force that keeps the enemy `id` away from obstacles, at the
     /// `speed` that it has at most.
     fn force(&self, _: &mut BattleController, _: InstanceId, _speed: f32) -> Vec2 {
@@ -24,14 +44,14 @@ pub(crate) trait MoveControllerClass:
     }
 }
 
-type ControllerReader = fn(&mut dyn Fields) -> Result<Arc<dyn MoveControllerClass>>;
+pub(in crate::parts) type Reader = fn(&mut dyn Fields) -> Result<Arc<dyn MoveControllerClass>>;
 
-pub(crate) const MOVE_CONTROLLERS: &[(&str, ControllerReader)] = &[
-    ("MoveController", |f| Ok(Arc::new(MoveController::read(f)?))),
-    ("SeparateMoveController", |f| {
-        Ok(Arc::new(Separate::read(f)?))
-    }),
-];
+pub(in crate::parts) fn plain(f: &mut dyn Fields) -> Result<Arc<dyn MoveControllerClass>> {
+    Ok(Arc::new(MoveController::read(f)?))
+}
+pub(in crate::parts) fn separate(f: &mut dyn Fields) -> Result<Arc<dyn MoveControllerClass>> {
+    Ok(Arc::new(Separate::read(f)?))
+}
 
 /// Torappu.Battle.MoveController.
 #[derive(Clone, Copy, Debug)]
@@ -85,8 +105,7 @@ impl Separate {
         let near = if battle.remote().dynamic_tree {
             battle.query_circle((x, y), self.radius, true)
         } else {
-            // GetAdjacentTilesEnemies 2972284.
-            let own = GridPosition::from_vector_position(x, y);
+            // GetAdjacentTilesEnemies 2972284 of its tile (2A4D78C).
             let around = [
                 (0, 0),
                 (0, 1),
@@ -98,11 +117,13 @@ impl Separate {
                 (-1, 0),
                 (-1, 1),
             ];
-            let tiles = around.map(|(row, col)| GridPosition {
-                row: own.row + row,
-                col: own.col + col,
+            let tiles = battle.root_tile(id).into_iter().flat_map(|own| {
+                around.map(|(row, col)| GridPosition {
+                    row: own.row + row,
+                    col: own.col + col,
+                })
             });
-            let units = tiles.iter().flat_map(|&tile| battle.enemies_on(tile));
+            let units = tiles.flat_map(|tile| battle.enemies_on(tile));
             units.copied().collect()
         };
         let mut sum = (0., 0.);

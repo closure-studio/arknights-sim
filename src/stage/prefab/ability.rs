@@ -320,6 +320,7 @@ impl Components {
             return Err(e);
         }
         Ok(AbilitySpec {
+            path: c.id,
             class: built?,
             meta: Arc::new(meta?),
             selector: selector?,
@@ -506,7 +507,8 @@ impl AbilityRow for Row<'_, '_, '_> {
         Ok(self.sources.searches.range(range))
     }
     fn range(&mut self) -> Checked<()> {
-        let range = super::search::range(self.f, self.sources.hierarchy, self.c.owner)?;
+        let h = self.sources.hierarchy;
+        let range = super::search::touched(self.f, h, self.c.owner, self.c.id)?;
         self.range = Some(self.sources.searches.range(range));
         Ok(())
     }

@@ -375,7 +375,9 @@ fn enemy_layers_append_changed_keys_and_merge_skill_boards() {
     };
     let layer = |level: i32, talent: Value, skills: Value| {
         let mut data = CUT[DB]["enemies"][0]["value"][0]["enemyData"].clone();
-        data["prefabKey"] = json!({"m_defined": false, "m_value": null});
+        if level > 0 {
+            data["prefabKey"] = json!({"m_defined": false, "m_value": null});
+        }
         data["talentBlackboard"] = talent;
         data["skills"] = skills;
         json!({"level": level, "enemyData": data})
@@ -494,4 +496,30 @@ fn stage_overrides_are_their_own_layer() {
     let refs = cut[LEVEL]["enemyDbRefs"].as_array_mut().unwrap();
     refs.iter_mut().find(|r| r["id"] == SLIME).unwrap()["useDb"] = json!(false);
     assert_eq!(layers(&cut), [EnemyLayer::Stage]);
+}
+
+/// 2A2D7C8-854: assembly finds an enemy that the level describes itself, as the battle does. It has the data of its
+/// row alone, unless a reference has its key.
+#[test]
+fn an_enemy_of_the_level_itself_has_its_parameters() {
+    let level = std::fs::read("data/levels/activities/act23side/level_act23side_01.json").unwrap();
+    let level: Value = serde_json::from_slice(&level).unwrap();
+    let mut row = level["enemies"][0].clone();
+    row["talentBlackboard"] = json!([{"key": "T.a", "value": 1}]);
+    let mut taken = row.clone();
+    taken["key"] = json!(SLIME);
+    let mut cut = CUT.clone();
+    cut[LEVEL]["enemies"] = json!([row, taken]);
+    let root = Root::write(&cut);
+    let data = GameData::open(&root.0).unwrap();
+    let of = |key| enemy_parameters(&data, UnitRef::StageEnemy { stage_id: ID, key });
+    let own = of("enemy_1297_ymflag").unwrap();
+    assert_eq!(own.prefab_key, "enemy_1297_ymflag");
+    let layers = |own: EnemyParameters| match own.talent.source {
+        Source::EnemyTalent { layers, .. } => layers,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(layers(own), [EnemyLayer::Stage]);
+    assert!(!layers(of(SLIME).unwrap()).contains(&EnemyLayer::Stage));
+    assert!(of("enemy_1298_ymmonk").is_err());
 }

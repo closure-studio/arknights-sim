@@ -177,6 +177,16 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
         true
     }
 
+    /// GetPlayerSideOnMap 2D93818: whose an enemy is on `tile`.
+    fn player_side_on_map(
+        &self,
+        battle: &BattleController,
+        _enemy: InstanceId,
+        tile: GridPosition,
+    ) -> super::PlayerSide {
+        battle.tile(tile).layer
+    }
+
     /// Whether FetchValidMapGrids (0x2D9364C) has `tile`, or has no limit at all: where an enemy that is
     /// pushed can be.
     fn is_grid_valid(&self, _battle: &BattleController, _tile: GridPosition) -> bool {

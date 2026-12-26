@@ -194,7 +194,6 @@ fn rejects_unsupported_options_and_level_mechanics() {
             ("globalBuffs", json!([{}])),
             ("branches", json!({"branch": {}})),
             ("extraRoutes", json!([{}])),
-            ("enemies", json!([{}])),
             ("operaConfig", json!({"enabled": true})),
             ("runtimeData", json!({"enabled": true})),
             ("excludeCharIdList", json!(["char"])),
@@ -255,7 +254,6 @@ fn rejects_invalid_map_and_tile_fields() {
         &[
             ("map", json!([])),
             ("map", json!([[0], [1, 2]])),
-            ("blockEdges", json!([{}])),
             ("width", json!(10)),
             ("height", json!(5)),
         ],
@@ -265,13 +263,72 @@ fn rejects_invalid_map_and_tile_fields() {
         "/mapData/tiles/0",
         "mapData.tiles[].",
         &[
-            ("blackboard", json!([])),
+            ("blackboard", json!([{"key": "other", "value": 1}])),
             ("effects", json!([])),
             ("playerSideMask", json!(256)),
             ("passableMask", json!(4)),
             ("heightType", json!(2)),
         ],
     );
+}
+
+#[test]
+fn an_edge_and_a_tile_can_say_who_passes() {
+    // Below the cell that every walker of route 2 comes from.
+    let edge = |row, direction, mask| {
+        let pos = json!({"row": row, "col": 8});
+        let mut cut = CUT.clone();
+        cut[LEVEL]["mapData"]["blockEdges"] =
+            json!([{"pos": pos, "direction": direction, "blockMask": mask}]);
+        cut
+    };
+    let nodes = |cut: &Value| {
+        let stage = Root::write(cut).load(&PREFABS).unwrap();
+        let cells = (0..6).flat_map(|row| (0..9).map(move |col| GridPosition { row, col }));
+        let nodes = cells.map(|at| stage.route_node(2, RouteMap::Target, at));
+        nodes
+            .map(|own| own.map(|own| own.distance))
+            .collect::<Vec<_>>()
+    };
+    let open = nodes(&CUT);
+    // Nobody but fliers, and nobody: `blockMask` 2 and 0.
+    assert!([0, 2].iter().all(|&mask| nodes(&edge(2, 3, mask)) == open));
+    let left = nodes(&edge(2, 3, 1));
+    assert_ne!(left, open);
+    // The same edge from the cell on its other side.
+    let mut other = edge(2, 1, 1);
+    other[LEVEL]["mapData"]["blockEdges"][0]["pos"]["col"] = json!(7);
+    assert_eq!(nodes(&other), left);
+    for (cut, field) in [(edge(2, 4, 1), "direction"), (edge(2, 3, 4), "blockMask")] {
+        reject(&cut, LEVEL, &format!("mapData.blockEdges[].{field}"));
+    }
+    for board in [json!([]), json!([{"key": "tile_blockable", "value": 0}])] {
+        load_fields(LEVEL, "/mapData/tiles/0", &[("blackboard", board)]);
+    }
+}
+
+/// 2A2D7C8-854: what the level describes itself comes after its references and gives way to them.
+#[test]
+fn a_level_can_describe_its_own_enemies() {
+    let mut cut = CUT.clone();
+    let level = std::fs::read("data/levels/activities/act23side/level_act23side_01.json").unwrap();
+    let level: Value = serde_json::from_slice(&level).unwrap();
+    let own = |key: &str| {
+        let mut row = level["enemies"][0].clone();
+        row["key"] = json!(key);
+        row
+    };
+    cut[LEVEL].pointer_mut(SPAWN).unwrap()["key"] = json!(LURKER);
+    reject(&cut, LEVEL, "waves[].fragments[].actions[].key");
+    cut[LEVEL]["enemies"] = json!([own(LURKER)]);
+    loads(&cut, "an enemy of the level");
+    // One whose key is taken is not even read.
+    let mut taken = own(SLIME);
+    taken["motion"] = json!(9);
+    cut[LEVEL]["enemies"].as_array_mut().unwrap().push(taken);
+    loads(&cut, "one that gives way");
+    cut[LEVEL]["enemies"] = json!([{}]);
+    reject(&cut, LEVEL, "enemies[0]");
 }
 
 #[test]
@@ -471,6 +528,10 @@ fn rejects_unsupported_enemy_data() {
             ("levelType", json!({"m_defined":true,"m_value":3})),
         ],
     );
+    // 442F7D4 and 4073B74: nothing else stands in for it.
+    let mut cut = CUT.clone();
+    cut[DB].pointer_mut(ENEMY).unwrap()["prefabKey"] = json!({"m_defined":false});
+    reject(&cut, DB, "enemy_1007_slime.value[0].enemyData.prefabKey");
     let mut cut = CUT.clone();
     cut[DB].pointer_mut(ENEMY).unwrap()["notCountInTotal"] =
         json!({"m_defined":true,"m_value":true});
@@ -480,7 +541,6 @@ fn rejects_unsupported_enemy_data() {
         ENEMY,
         &[
             ("prefabKey", json!({"m_defined":true,"m_value":DEMON})),
-            ("prefabKey", json!({"m_defined":false})),
             ("skills", json!([])),
             ("talentBlackboard", json!([])),
             ("lifePointReduce", json!({"m_defined":false,"m_value":1})),

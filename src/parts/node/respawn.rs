@@ -100,7 +100,7 @@ impl ActionNode for Respawn {
         if self.row.is_empty() || self.col.is_empty() {
             return false;
         }
-        let at = b.root_tile(id);
+        let at = b.character(id).tile;
         let destination = if self.same {
             at
         } else {

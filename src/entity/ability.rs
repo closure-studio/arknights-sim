@@ -175,6 +175,8 @@ pub(crate) struct Metadata {
 pub(crate) struct ComponentKey(pub usize);
 #[derive(Clone, Debug)]
 pub(crate) struct AbilitySpec {
+    /// Its path ID, by which an object of the pool knows its component again.
+    pub path: i64,
     pub class: Arc<dyn AbilityClass>,
     pub meta: Arc<Metadata>,
     pub behaviours: Vec<Arc<dyn BehaviourClass>>,
@@ -281,6 +283,7 @@ pub(crate) struct Cast {
 
 #[derive(Clone)]
 pub(crate) struct Ability {
+    pub path: i64,
     pub class: Arc<dyn AbilityClass>,
     pub own: States,
     pub meta: Arc<Metadata>,

@@ -21,14 +21,23 @@ pub(crate) trait EnemySkillClass: Debug + Send + Sync + UnwindSafe + RefUnwindSa
 pub(crate) trait EnemySkillBehaviour:
     Debug + Send + Sync + UnwindSafe + RefUnwindSafe
 {
+    /// OnAttach, once the skill `i` is on and before its ability is there.
+    fn attached(&self, _: &mut BattleController, _: InstanceId, _i: usize) {}
+    /// OnDetach, once the skill is off.
+    fn detached(&self, _: &mut BattleController, _: InstanceId, _i: usize) {}
+    /// OnTick while the skill is on, whether it is cast or not.
+    fn tick(&self, _: &mut BattleController, _: InstanceId, _i: usize, _dt: Fp) {}
+    /// OnCastStart, as its ability begins and before that counts.
+    fn cast_start(&self, _: &mut BattleController, _: InstanceId, _i: usize) {}
     /// OnCastFinish, after everything else has ended.
     fn cast_finish(
         &self,
-        battle: &mut BattleController,
-        id: InstanceId,
-        i: usize,
-        reason: FinishReason,
-    );
+        _: &mut BattleController,
+        _: InstanceId,
+        _i: usize,
+        _reason: FinishReason,
+    ) {
+    }
 }
 
 /// A skill that the data of its enemy have a row for, which joins the two. A component without one is off.
@@ -37,13 +46,6 @@ pub(crate) struct EnemySkillSpec {
     pub class: Arc<dyn EnemySkillClass>,
     pub behaviours: Vec<Arc<dyn EnemySkillBehaviour>>,
     /// skillKey 27AA5F8: the name of its object.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "P6 TriggerEnemySkill, which finds the skill by it"
-        )
-    )]
     pub key: Arc<str>,
     pub ability: ComponentKey,
     pub trigger: Option<TriggerId>,

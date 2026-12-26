@@ -237,12 +237,8 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
     ),
     ("m_IsTrigger", Native, &["m_Density"]), // `m_UseAutoMass` (libunity 56EB10)
     ("m_BodyType", Native, &["m_AngularDrag"]), // `m_Constraints` 4 stops every rotation.
-    // No body that moves is fast enough to pass a tile in one step, or rests as long as a force acts.
-    (
-        "m_BodyType",
-        Native,
-        &["m_CollisionDetection", "m_SleepingMode"],
-    ),
+    // No body rests as long as a force acts, and a pushed one leaves UNBALANCE before it could.
+    ("m_BodyType", Native, &["m_SleepingMode"]),
     // A tile.
     (
         "_injectEnvDmgFlagToBlackboard",

@@ -5,6 +5,7 @@ use crate::engine::{Arg, BattleEvent, BoardRef, Buff, Flag, Fp, InstanceId, Obje
 use crate::entity::{
     AbilityBuff, AbilityPtr, BuffData, BuffState, BuffTemplate, Buffs, Given, Joined, Limits,
 };
+use crate::stage::map::MotionMode;
 use crate::trace::{Event, token};
 use std::fmt;
 use std::sync::Arc;
@@ -212,7 +213,9 @@ impl BattleController {
     ) -> Option<BuffId> {
         self.finish_buffs(target);
         let unit = self.unit(target);
-        let walks = self.is_enemy(target).then(|| self.on_ground(target));
+        // 274DFA0 and 274E1B0 ask how it goes by itself, without the flags.
+        let walks = self.is_enemy(target);
+        let walks = walks.then(|| self.enemy(target).motion == MotionMode::Walk);
         let giver = source.and_then(|id| self.any_unit(id));
         let masks = data.masks;
         if !unit.takes(&masks, walks, giver) {

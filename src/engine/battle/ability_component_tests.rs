@@ -161,6 +161,7 @@ pub(super) fn assignment() -> Assignment {
 }
 pub(super) fn spec(class: impl AbilityClass + 'static) -> AbilitySpec {
     AbilitySpec {
+        path: 0,
         class: Arc::new(class),
         meta: Arc::new(Metadata {
             name: "ability".into(),
@@ -1220,7 +1221,7 @@ fn a_combat_only_operator_waits_for_readiness_and_uses_its_blockee() {
     mode.attack = None;
     mode.trigger = None;
     mode.combat = Some(combat.clone());
-    b.unit_mut(id).block.list.push(enemy);
+    b.hold(id, &[enemy]);
     b.reset_cooldown(&combat, true);
     b.tick_state(id, b.delta_play_time_fp());
     assert_eq!(b.character(id).state(), crate::entity::Character::COMBAT);
@@ -1229,7 +1230,7 @@ fn a_combat_only_operator_waits_for_readiness_and_uses_its_blockee() {
     b.tick_state(id, b.delta_play_time_fp());
     assert!(b.ability(&combat).cast.active);
     assert_eq!(b.input_target(&combat), Some(enemy));
-    b.unit_mut(id).block.list.clear();
+    b.hold(id, &[]);
     b.interrupt_ability(&combat);
     b.tick_state(id, b.delta_play_time_fp());
     assert_eq!(b.character(id).state(), crate::entity::Character::IDLE);
@@ -1335,7 +1336,7 @@ fn the_block_checker_uses_the_board_bound_and_changes_which_passives_are_owned()
     b.give_ability(&a, id, &data);
     b.attach_ability(&a, id, false);
     assert!(keys(&b, id).contains(&"off"));
-    advance_until(&mut b, |b| !b.unit(id).block.list.is_empty());
+    advance_until(&mut b, |b| !b.blocked_by(id).is_empty());
     b.tick_ability(&a, b.delta_play_time_fp());
     assert!(keys(&b, id).contains(&"on"));
     assert!(!keys(&b, id).contains(&"off"));

@@ -1,6 +1,17 @@
 use crate::engine::{InstanceId, PeriodicTicker};
 use crate::stage::map::MotionMode;
 
+/// One entry of BlockedEnemyManager. The list has objects: an enemy can come back out of its pool as another one and
+/// is the same one here.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Blockee {
+    pub enemy: InstanceId,
+    /// [`super::Unit::object`].
+    pub object: u32,
+    /// blockVolume when it was read last.
+    pub volume: i32,
+}
+
 /// Torappu.Battle.BlockManager with what its owner says of it.
 #[derive(Clone)]
 pub(crate) struct BlockManager {
@@ -12,8 +23,10 @@ pub(crate) struct BlockManager {
     pub any: bool,
     /// m_findBlockeeTicker, ready at first.
     pub search: PeriodicTicker,
-    /// Whom it blocks, as they came.
-    pub list: Vec<InstanceId>,
+    /// m_blockedEnemies, as they came. `BattleController::blockees` says who they are.
+    pub list: Vec<Blockee>,
+    /// m_totalVolume, which is kept beside the list.
+    pub total: i32,
 }
 
 impl BlockManager {
@@ -24,6 +37,7 @@ impl BlockManager {
             any,
             search: PeriodicTicker::new(3),
             list: Vec::new(),
+            total: 0,
         }
     }
 }

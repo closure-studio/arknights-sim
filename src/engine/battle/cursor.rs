@@ -371,9 +371,7 @@ impl BattleController {
     }
     /// _CheckEnemyCanExit 2B8A3A8.
     pub(crate) fn can_exit(&self, id: InstanceId) -> bool {
-        self.on_map(self.root_tile(id))
-            && !self.cannot_exit(id)
-            && self.mode.can_enemy_exit(self, id)
+        self.root_tile(id).is_some() && !self.cannot_exit(id) && self.mode.can_enemy_exit(self, id)
     }
 
     /// ReassignRoute 2B7E2A0.

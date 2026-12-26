@@ -624,7 +624,9 @@ impl ActionNode for EnemyFallDown {
             return false;
         }
         // 334BF24: whether it falls does not matter.
-        battle.fall_down(id, battle.root_tile(id), MotionMode::Walk);
+        if let Some(tile) = battle.root_tile(id) {
+            battle.fall_down(id, tile, MotionMode::Walk);
+        }
         true
     }
 }

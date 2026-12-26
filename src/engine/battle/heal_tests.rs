@@ -335,7 +335,7 @@ fn an_operator_turns_from_attack_to_heal_and_back_and_blocks_all_along() {
     let (spot, _) = battle.operators().next().unwrap();
     let uid = battle.instance_uid(spot);
     let mut healer = battle.clone();
-    let held = |b: &BattleController| b.unit(spot).block.list.first().copied();
+    let held = |b: &BattleController| b.blocked_by(spot).first().copied();
     let next = |b: &mut BattleController, mode| {
         let count = targets(b, uid).len();
         assert!(b.switch_mode(spot, mode).unwrap());

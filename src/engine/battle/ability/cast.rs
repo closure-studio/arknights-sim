@@ -13,15 +13,38 @@ use crate::trace::Event;
 use std::sync::Arc;
 
 impl BattleController {
-    /// Allocate all components before linking children. SetData, unlike creation, runs again on reuse.
     pub(crate) fn make_abilities(
         &mut self,
         id: InstanceId,
         specs: &[AbilitySpec],
     ) -> Vec<AbilityRef> {
+        self.take_abilities(id, specs, &mut Vec::new())
+    }
+
+    /// Allocate all components before linking children. Those that the object already has are taken from `spare` by
+    /// their path ID. SetData, unlike creation, runs again on reuse.
+    pub(crate) fn take_abilities(
+        &mut self,
+        id: InstanceId,
+        specs: &[AbilitySpec],
+        spare: &mut Vec<AbilityRef>,
+    ) -> Vec<AbilityRef> {
         let owner = ObjectPtr::new(self, id);
         let mut parts = Vec::with_capacity(specs.len());
+        let mut made = Vec::new();
         for spec in specs {
+            let mut had = spare.iter();
+            if let Some(i) = had.position(|a| self.ability(a).path == spec.path) {
+                let a = spare.remove(i);
+                self.activate_ability_owner(&a, true);
+                let own = self.ability_mut(&a);
+                (own.class, own.meta) = (spec.class.clone(), spec.meta.clone());
+                for (behaviour, class) in own.behaviours.iter_mut().zip(&spec.behaviours) {
+                    behaviour.class = class.clone();
+                }
+                parts.push(a);
+                continue;
+            }
             let mut own = States::default();
             spec.class.init_state(&mut own);
             let behaviours = spec
@@ -36,6 +59,7 @@ impl BattleController {
             let host = self.create_coroutine_host(spec.active);
             let board = self.boards.insert(Blackboard::default());
             let part = Ability {
+                path: spec.path,
                 class: spec.class.clone(),
                 own,
                 meta: spec.meta.clone(),
@@ -66,10 +90,12 @@ impl BattleController {
                 on_finish: None,
                 speed: 1.,
             };
-            parts.push(self.abilities.insert(part));
+            let a = self.abilities.insert(part);
+            made.push(a.clone());
+            parts.push(a);
         }
         self.link_abilities(id, specs, &parts);
-        for a in &parts {
+        for a in &made {
             self.behaviours(a, |b, class, i| class.init(b, a, i));
         }
         parts
@@ -106,6 +132,15 @@ impl BattleController {
         for i in 0..self.ability(a).behaviours.len() {
             let host = self.ability(a).behaviours[i].host;
             self.set_coroutine_host_active(host, active);
+        }
+    }
+
+    /// SetActive of the object that it belongs to.
+    pub(crate) fn activate_ability_owner(&mut self, a: &AbilityRef, active: bool) {
+        self.set_coroutine_owner_active(self.ability(a).host, active);
+        for i in 0..self.ability(a).behaviours.len() {
+            let host = self.ability(a).behaviours[i].host;
+            self.set_coroutine_owner_active(host, active);
         }
     }
 

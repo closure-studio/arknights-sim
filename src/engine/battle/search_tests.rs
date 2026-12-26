@@ -6,9 +6,9 @@ use super::side_tests::{advance_until, four, mixed, start};
 use super::talent_tests::neighbours;
 use super::*;
 use crate::engine::{
-    Attribute, Blackboard, BlackboardValue, Buff, Flag, Given, InstanceId, Operation, OptionsData,
-    RangeData, RangeOptions, SelectorClass, SelectorData, SelectorRef, Shape, TriggerData,
-    TriggerRef, Validator,
+    Attribute, Blackboard, BlackboardValue, Buff, Flag, Given, InstanceId, ObjectPtr, Operation,
+    OptionsData, RangeData, RangeOptions, SelectorClass, SelectorData, SelectorRef, Shape,
+    TriggerData, TriggerRef, Validator,
 };
 use crate::entity::{AttributeModifier, BattleSide, Searches, SelectorId, Targeting, TriggerId};
 use crate::math::Vec2;
@@ -168,6 +168,7 @@ impl Finder {
             class: part(&fields, |f| read(f, colliders)),
             turns: self.turns,
             reads_board: fields["_useBlackboardRangeId"] == true,
+            solid: None,
         };
         let path = -1 - searches.selectors.len() as i64;
         let range = Some(searches.range((path, data)));
@@ -1105,8 +1106,8 @@ fn close_combat_gives_a_hidden_enemy_away() {
             b.add_buff(id, None, flagged("hidden", flag)).unwrap();
         }
         assert!(!finds(&b, "ENEMY", first) && !finds(&b, "ALLY", operator));
-        b.enemy_mut(first).blocker = Some(operator);
-        b.unit_mut(operator).block.list = vec![first];
+        b.enemy_mut(first).blocker = ObjectPtr::new(&b, operator);
+        b.hold(operator, &[first]);
         assert!(finds(&b, "ENEMY", first) && !finds(&b, "ALLY", operator));
         b.add_buff(operator, None, flagged("doze", Flag::Doze))
             .unwrap();
@@ -1138,7 +1139,7 @@ fn a_blocker_takes_whom_it_holds_before_the_most_hated() {
     b.unit_mut(hated)
         .overwrite(Attribute::TauntLevel, Fp::from(1));
     assert_eq!(one.found(&b, operator), [hated]);
-    b.unit_mut(operator).block.list = vec![held];
+    b.hold(operator, &[held]);
     assert_eq!(one.found(&b, operator), [held]);
     let with = |flag| {
         let mut b = b.clone();

@@ -510,21 +510,7 @@ impl BattleController {
         if self.mode.clone().exclude_predefined(self, index) {
             return true;
         }
-        if let Some(id) = self.bottom(p.tile).filter(|&id| self.alive(id)) {
-            self.finish_me(id, Reason::Other);
-        }
-        let key = (p.tile.row, p.tile.col);
-        let stack = self
-            .running_game()
-            .slots
-            .get(&key)
-            .cloned()
-            .unwrap_or_default();
-        for ptr in stack {
-            if let Some(id) = ptr.lock(self).filter(|&id| self.unfinished(id)) {
-                self.finish_me(id, Reason::Other);
-            }
-        }
+        self.clear_characters(p.tile);
         let Some(id) = self.create_runtime_instance(
             index,
             p.tile,
@@ -543,6 +529,19 @@ impl BattleController {
         }
         self.mode.clone().on_predefined_character_located(self, id);
         true
+    }
+    /// Tile.ClearCharacterIfExists 2997B1C.
+    pub(crate) fn clear_characters(&mut self, tile: Grid) {
+        if let Some(id) = self.bottom(tile).filter(|&id| self.alive(id)) {
+            self.finish_me(id, Reason::Other);
+        }
+        let slots = &self.running_game().slots;
+        let stack = slots.get(&(tile.row, tile.col)).cloned();
+        for ptr in stack.unwrap_or_default() {
+            if let Some(id) = ptr.lock(self).filter(|&id| self.unfinished(id)) {
+                self.finish_me(id, Reason::Other);
+            }
+        }
     }
     /// 26DEFF4 / 26DE794 do not draw, charge or borrow an unrelated card.
     pub(crate) fn create_runtime_instance(

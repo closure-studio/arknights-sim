@@ -61,7 +61,8 @@ impl Players {
                 spec.side
             };
             let player = by_side.entry(side).or_insert_with(|| Player::new(run));
-            if spec.placed.is_none() {
+            // Nor has what an enemy puts on tiles a card.
+            if spec.placed.is_none() && spec.member.card != 0 {
                 player.deck.add(i, spec);
             }
         }

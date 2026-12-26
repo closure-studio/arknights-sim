@@ -1,7 +1,6 @@
 //! What the tables of enemies read of the shipped prefabs.
-use crate::parts::controller::MOVE_CONTROLLERS;
-use crate::parts::enemy::skill::{ENEMY_SKILL_BEHAVIOURS, ENEMY_SKILLS};
 use crate::parts::unit::{UNITS, UnitKind};
+use crate::parts::{ENEMY_SKILL_BEHAVIOURS, ENEMY_SKILLS, MOVE_CONTROLLERS, STILL_ANIMATORS};
 use crate::read::{Field, Log};
 use crate::stage::map::MotionMode;
 use crate::stage::{GameData, PrefabData};
@@ -25,6 +24,7 @@ fn each_registered_class_of_enemies_is_read_from_a_shipped_prefab() {
         .map(|(name, ..)| name.rsplit('.').next().unwrap())
         .collect();
     of_units.extend(MOVE_CONTROLLERS.iter().map(|(name, _)| *name));
+    of_units.extend(STILL_ANIMATORS.iter().map(|(name, _)| *name));
     of_units.insert("EntityLocateRange");
     let mut of_skills: BTreeSet<&str> = ENEMY_SKILLS.iter().map(|(name, _)| *name).collect();
     of_skills.extend(ENEMY_SKILL_BEHAVIOURS.iter().map(|(name, _)| *name));
@@ -106,6 +106,26 @@ fn an_enemy_is_made_of_the_rows_up_to_its_level() {
         own.merge(bomber).unwrap().attributes[crate::engine::Attribute::MaxHp as usize]
     };
     assert_ne!(hp(0), hp(1));
+    // 442F898 looks through all rows for the level, and 442F814 lays them up to the first one of a higher one.
+    let mut mixed = GameData::open(Path::new("data")).unwrap();
+    let rows = mixed
+        .enemies
+        .get_mut(bomber)
+        .unwrap()
+        .as_array_mut()
+        .unwrap();
+    let mut second = rows[1].clone();
+    second["level"] = json!(2);
+    rows.insert(1, second);
+    let levels = |level| {
+        let own = mixed.enemy_layers(&log, bomber, level);
+        own.map(|own| own.0.len())
+    };
+    assert_eq!(
+        [0, 1, 2, -1].map(|level| levels(level).unwrap()),
+        [1, 1, 4, 1]
+    );
+    assert!(levels(3).is_err());
 
     let id = "enemy_10134_pycspy";
     let named = |name: &str| {
@@ -137,6 +157,10 @@ fn an_enemy_is_made_of_the_rows_up_to_its_level() {
     let bound = super::spec::bind(&graph.enemy_skills, &rows);
     assert!(bound.iter().any(|(_, row)| row.prefab_key == "LASSO"));
     assert!(bound.iter().all(|(_, row)| row.prefab_key != "Lasso"));
+    // 2B8B8D0: a row for a skill that the prefab does not have gives nothing.
+    let rows = named("nobody");
+    let bound = super::spec::bind(&graph.enemy_skills, &rows);
+    assert!(bound.iter().all(|(_, row)| row.prefab_key != "nobody"));
 }
 
 /// 2A2D4BC: `camp_r_01` has three yokai of its own with one prefab, and an action names each by its own key.

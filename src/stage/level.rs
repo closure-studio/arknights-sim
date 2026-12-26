@@ -3,7 +3,7 @@ use super::map::{MotionMode, Tile, TileMap};
 use super::parameters::MemberTables;
 use super::route::{CheckpointData, RouteData, Routes};
 use super::{GridPosition, LoadError, PrefabData};
-use crate::engine::Fp;
+use crate::engine::{Blackboard, Fp, PlayerSide};
 use crate::entity::{ELEMENT_NAMES, Element, ElementBreak};
 use crate::parts::buff::{BuffTable, in_range};
 use crate::read::Rule::{self, Abilities, Data, Enemies, Levels, Scope, Waves};
@@ -776,7 +776,6 @@ fn level_rules(level: &mut Object<'_>) {
         &[
             "globalBuffs",
             "extraRoutes",
-            "enemies",
             "excludeCharIdList",
             "tilesDisallowToLocate",
         ],
@@ -831,7 +830,17 @@ fn read_tile(t: Field<'_>, prefabs: &PrefabData, kinds: &BTreeMap<String, i32>) 
         });
         class.map_err(|broken| tile.broken(&format!("tileKey {name}"), broken))
     });
-    tile.neutral(&["blackboard", "effects"], Neutral::Null, Levels);
+    tile.neutral(&["effects"], Neutral::Null, Levels);
+    let board = tile.optional("blackboard").filter(|f| !f.value.is_null());
+    let blockable = board.map_or(Ok(None), |field| {
+        let board = Blackboard::read(&field)?;
+        // Each other one needs whoever reads it.
+        for (key, _) in board.entries() {
+            let rule = Levels("no reader of this parameter of a tile");
+            field.check(key == "tile_blockable", rule);
+        }
+        Ok(board.truth("tile_blockable"))
+    });
     let players = tile.optional("playerSideMask").map_or(Ok(0), |field| {
         let mask = field.int()?;
         field.require(
@@ -867,8 +876,11 @@ fn read_tile(t: Field<'_>, prefabs: &PrefabData, kinds: &BTreeMap<String, i32>) 
         cost: class.move_cost(false),
         class,
         passable: passable?,
+        goes: [15; 2],
+        layer: PlayerSide::Default,
         overlap_height: None,
         highland: highland?,
+        blockable: blockable?,
         wall: highland?,
         conditions: conditions?,
         players: players?,
@@ -921,19 +933,44 @@ fn tile_map(
         }
     }
     o.allow(
-        &["blockEdges", "tags", "effects", "layerRects"],
+        &["tags", "effects", "layerRects"],
         Neutral::EmptyArray,
         Levels,
     );
+    let edges = o.optional("blockEdges").filter(|f| !f.value.is_null());
+    let edges = edges.map_or(Ok(Vec::new()), |edges| {
+        every(edges.items()?.map(block_edge))
+    });
     o.close();
-    let ((width, rows), tiles) = (grid?, tiles?);
+    let ((width, rows), tiles, edges) = (grid?, tiles?, edges?);
     let height = rows.len();
     let cells = every(rows.into_iter().flatten().map(|cell| {
         let tile = tiles.get(cell.int()? as usize);
         tile.ok_or_else(|| cell.reject(Data("require an index into tiles")))?
             .clone()
     }));
-    Ok(TileMap::new(width, height, cells?))
+    let mut map = TileMap::new(width, height, cells?);
+    for (at, to, modes) in edges {
+        map.close_edge(at, to, modes);
+    }
+    Ok(map)
+}
+
+/// MapData.Edge: where, in which direction and for whom (blockMask).
+fn block_edge(f: Field<'_>) -> Result<(GridPosition, usize, u8)> {
+    let mut edge = f.object()?;
+    let at = edge.get("pos").and_then(grid);
+    let mut within = |name, most: i32, rule| {
+        edge.get(name).and_then(|f| {
+            let value = f.int()?;
+            f.require((0..=most).contains(&value), Data(rule))?;
+            Ok(value)
+        })
+    };
+    let to = within("direction", 3, "require one of four directions");
+    let modes = within("blockMask", 3, "require motion mask 0 through 3");
+    edge.close();
+    Ok((at?, to? as usize, modes? as u8))
 }
 
 /// Those that can be read, with those of their fragments and actions that can.
@@ -1295,4 +1332,56 @@ fn every_tile_is_of_the_default_kind_too() {
     let row = map.height as i32 - 1;
     let kinds = [0, 1, 2].map(|col| map.tile(GridPosition { row, col }).kinds);
     assert_eq!(kinds, [3, 9, 1]);
+}
+
+/// What a level asks of a route is what its enemies walk by.
+#[test]
+fn a_route_is_what_its_level_says() {
+    let data = GameData::open(Path::new("data")).unwrap();
+    let log = Log::default();
+    let (file, level, _) = data.read_level(&log, "main_00-01").unwrap();
+    let mut own = level["routes"][2].clone();
+    let point = |edit: Value| {
+        let mut point = own["checkpoints"][0].clone();
+        let own = point.as_object_mut().unwrap();
+        own.extend(edit.as_object().unwrap().clone());
+        point
+    };
+    let vector = |x: f32, y: f32| serde_json::json!({"x": x, "y": y});
+    let points = serde_json::json!([
+        point(serde_json::json!({"type": 1, "time": 0})),
+        point(serde_json::json!({"type": 2, "time": 1.5})),
+        point(
+            serde_json::json!({"position": {"row": 3, "col": 2}, "reachOffset": vector(1., 0.25),
+            "reachDistance": 1, "randomizeReachOffset": true})
+        ),
+    ]);
+    own["checkpoints"] = points;
+    own["allowDiagonalMove"] = false.into();
+    own["visitEveryTileCenter"] = true.into();
+    own["spawnOffset"] = vector(0., 1.);
+    own["spawnRandomRange"] = vector(-1., 0.5);
+    let route = read_route(Field::root(&log, &file, &own), None, true)
+        .unwrap()
+        .unwrap();
+    assert_eq!((route.diagonal, route.every_tile_center), (false, true));
+    assert_eq!(
+        (route.spawn_offset, route.spawn_random_range),
+        ((0., 1.), (-1., 0.5))
+    );
+    let [first, second, third] = &route.checkpoints[..] else {
+        panic!("three points");
+    };
+    assert_eq!((first.kind, first.time), (1, 0.));
+    assert_eq!((second.kind, second.time), (2, 1.5));
+    assert_eq!(
+        (third.kind, third.position),
+        (0, GridPosition { row: 3, col: 2 })
+    );
+    let reach = (
+        third.random_offset,
+        third.reach_offset,
+        third.reach_distance,
+    );
+    assert_eq!(reach, (true, (1., 0.25), 1.));
 }

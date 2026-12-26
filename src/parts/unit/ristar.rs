@@ -1,7 +1,9 @@
 //! Torappu.Battle.EnemyRistar (cs 488945): what would push it fills the count of its hits instead.
 use super::enemy::EnemyClass;
 use crate::engine::blackboard::BlackboardValue;
-use crate::engine::{BattleController, BuffId, By, InstanceId, ObjectPtr, UnitClass};
+use crate::engine::{
+    BattleController, BoardRef, BuffId, By, InstanceId, Modifier, ObjectPtr, UnitClass,
+};
 use crate::math::Vec2;
 use crate::read::{Fields, Result};
 use std::sync::Arc;
@@ -16,12 +18,14 @@ pub(super) struct Ristar {
 }
 
 #[derive(Clone, Default)]
-struct Hits {
+pub(crate) struct Hits {
     /// m_useHitRange.
     limited: bool,
     /// m_hitCounter, which it looks for once in each mode, and m_maxHitCount, once in its life.
     counter: Option<BuffId>,
     most: Option<i32>,
+    /// m_hitCount, which only the progress beside its SP shows (2BA44BC).
+    pub(crate) count: i32,
 }
 
 impl Ristar {
@@ -31,6 +35,15 @@ impl Ristar {
             range: d.word("_hitRangeId")?.map(Arc::from),
         }))
     }
+}
+
+/// hitCounter 2BA4370, and its board.
+fn counter(battle: &mut BattleController, id: InstanceId) -> Option<BoardRef> {
+    let known = battle.unit(id).own.get::<Hits>().counter;
+    let known = known.or_else(|| battle.enabled_buffs(id, COUNTER, By::Anyone).next());
+    let unit = battle.unit_mut(id);
+    unit.own.get_mut::<Hits>().counter = known;
+    known.and_then(|own| unit.buffs.board(own.uid).cloned())
 }
 
 impl UnitClass for Ristar {
@@ -57,24 +70,36 @@ impl UnitClass for Ristar {
             own.add(Hits::default());
         }
         let own = own.get_mut::<Hits>();
-        (own.limited, own.counter) = (limited, None);
+        (own.limited, own.counter, own.count) = (limited, None, 0);
+    }
+
+    /// 2BA4828, with UpdateHitCount 2BA4730: what counts is the buff.
+    fn take_damage(
+        &self,
+        battle: &mut BattleController,
+        id: InstanceId,
+        modifier: &mut Modifier,
+        force: bool,
+    ) {
+        EnemyClass.take_damage(battle, id, modifier, force);
+        if !self.modes.contains(&(battle.unit(id).mode as i32)) {
+            return;
+        }
+        if let Some(board) = counter(battle, id) {
+            let count = battle.board(Some(&board)).int("hit_count").unwrap_or(0);
+            battle.unit_mut(id).own.get_mut::<Hits>().count = count;
+        }
     }
 
     /// 2BA4918, whoever it is and whatever the force.
     fn knock_back(&self, battle: &mut BattleController, id: InstanceId, _: Vec2, _: f32, _: bool) {
-        // hitCounter 2BA4370 and maxHitCount 2BA42B0.
-        let own = battle.unit(id).own.get::<Hits>().clone();
-        let counter = own
-            .counter
-            .or_else(|| battle.enabled_buffs(id, COUNTER, By::Anyone).next());
-        battle.unit_mut(id).own.get_mut::<Hits>().counter = counter;
-        let board = counter.and_then(|counter| battle.unit(id).buffs.board(counter.uid).cloned());
-        let Some(board) = board else {
+        let Some(board) = counter(battle, id) else {
             return;
         };
-        let most = own
-            .most
-            .unwrap_or_else(|| battle.board(Some(&board)).int("max_hit_count").unwrap_or(1));
+        // maxHitCount 2BA42B0.
+        let most = battle.unit(id).own.get::<Hits>().most;
+        let most =
+            most.unwrap_or_else(|| battle.board(Some(&board)).int("max_hit_count").unwrap_or(1));
         battle.unit_mut(id).own.get_mut::<Hits>().most = Some(most);
         battle.write(
             Some(&board),

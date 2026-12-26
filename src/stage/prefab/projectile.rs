@@ -334,7 +334,7 @@ impl ShotRow for Row<'_, '_, '_> {
             };
             let mut below = h.components.values().filter(of);
             // Whoever reads the part reports what is wrong with them.
-            let own = Faults::read(|f| search::colliders(f, h, object, true));
+            let own = Faults::read(|f| search::colliders(f, h, object, true, false));
             let own = own.map_or(Vec::new(), |mut own| {
                 if let Some(Shape::Circle { center, .. }) = own.shapes.first_mut() {
                     *center = (center.0 + own.offset.0, center.1 + own.offset.1);
@@ -407,7 +407,7 @@ impl ShotRow for Row<'_, '_, '_> {
     }
     fn colliders(&self) -> Checked<Colliders> {
         self.check_place(self.c.owner);
-        search::colliders(self.f, self.h, self.c.owner, true)
+        search::colliders(self.f, self.h, self.c.owner, true, false)
     }
     fn search(&self, name: &'static str, tiles: bool) -> Checked<Option<Search>> {
         let found = self.beside(self.c, name, "TargetSelector", modes::is_selector)?;

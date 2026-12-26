@@ -93,7 +93,7 @@ impl RuntimeHandler {
         self.routines.is_empty()
             || self
                 .host
-                .is_some_and(|host| !battle.coroutine_simulator.host_active[host.0])
+                .is_some_and(|host| !battle.coroutine_host_active(host))
     }
 
     /// RuntimeHandler.MoveNext (RVA 0x26FAACC) defers the parent only on first-touch completion.
@@ -139,7 +139,8 @@ impl RuntimeHandler {
 #[derive(Clone, Default)]
 pub(super) struct CoroutineSimulator {
     uid_counter: u64,
-    host_active: Vec<bool>,
+    /// Whether each is on below the object that it belongs to, and whether that one is.
+    host_active: Vec<[bool; 2]>,
     pending: Vec<CoroutineId>,
     handlers: HashMap<CoroutineId, RuntimeHandler>,
     cached: Vec<CoroutineId>,
@@ -161,7 +162,7 @@ impl BattleController {
     pub fn create_coroutine_host(&mut self, active_in_hierarchy: bool) -> CoroutineHost {
         let hosts = &mut self.coroutine_simulator.host_active;
         let host = CoroutineHost(hosts.len());
-        hosts.push(active_in_hierarchy);
+        hosts.push([active_in_hierarchy, true]);
         host
     }
 
@@ -174,11 +175,16 @@ impl BattleController {
     }
 
     pub(crate) fn coroutine_host_active(&self, host: CoroutineHost) -> bool {
-        self.coroutine_simulator.host_active[host.0]
+        self.coroutine_simulator.host_active[host.0] == [true, true]
     }
 
     pub fn set_coroutine_host_active(&mut self, host: CoroutineHost, active_in_hierarchy: bool) {
-        self.coroutine_simulator.host_active[host.0] = active_in_hierarchy;
+        self.coroutine_simulator.host_active[host.0][0] = active_in_hierarchy;
+    }
+
+    /// The same for the whole object that it belongs to.
+    pub(crate) fn set_coroutine_owner_active(&mut self, host: CoroutineHost, active: bool) {
+        self.coroutine_simulator.host_active[host.0][1] = active;
     }
 
     /// CoroutineSimulator.StartCoroutine (RVA 0x26FAECC) registers after synchronous work. None denotes the global host.

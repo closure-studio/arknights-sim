@@ -165,7 +165,7 @@ impl BattleController {
         let push = |top: &mut Layer| {
             top.buff = Some(buff);
             top.source = source;
-            top.tile = tile.or(top.tile);
+            top.tile = tile.unwrap_or(top.tile);
             if event.row().aims == Aims::Owner {
                 top.target = Some(own);
             }

@@ -4,11 +4,13 @@ use super::BattleController;
 use super::modifier::HpSwitches;
 use super::{BuffId, Reason};
 use crate::engine::{Fp, InstanceId, Modifier, ObjectPtr};
-use crate::entity::Attribute;
-use crate::entity::cursor::At;
+use crate::entity::cursor::{At, Slot};
+use crate::entity::{Attribute, BattleSide};
 use crate::math::Vec2;
 use crate::stage::GridPosition;
 use crate::stage::map::MotionMode;
+use crate::stage::route::RouteRef;
+use crate::stage::squad::Member;
 use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
@@ -34,6 +36,10 @@ macro_rules! steps {
             /// finds others ([`crate::entity::Combat::refers`]).
             fn refers(&self) -> &'static [&'static str] {
                 &[]
+            }
+            /// The token that it puts on tiles itself.
+            fn token(&self) -> Option<&Member> {
+                None
             }
             /// The ActionArray of its prefab that it runs itself ([`crate::entity::Combat::actions`]).
             fn actions(&self) -> Option<&'static str> {
@@ -115,6 +121,13 @@ steps! {
         follows_in_range() -> bool = |_: &BattleController, _| false;
         /// velocity of an enemy (slot 223).
         velocity() -> Vec2 = |battle: &BattleController, id| battle.enemy(id).steering.velocity;
+        /// _sideTypeIndex of an enemy (slot 222): on which side it comes.
+        side_type() -> BattleSide = |battle: &BattleController, id| {
+            let run = &battle.game().expect("units exist only in a game").run;
+            run.enemies[battle.enemy(id).template].side
+        };
+        /// cursor of an enemy (slot 225), along its route.
+        main_cursor() -> At = |_: &BattleController, id| At { id, slot: Slot::Main };
         /// moveCursor of an enemy (slot 226).
         move_cursor() -> At = BattleController::common_move_cursor;
         /// usingTraceCursor of an enemy (slot 227).
@@ -172,6 +185,10 @@ steps! {
         reach_exit(switches: bool) = BattleController::common_reach_exit;
         /// OnDisappearChanged 27C0758.
         disappear_changed(on: bool) = BattleController::common_disappear_changed;
+        /// Init of an enemy (slot 232) that is to come along `route`.
+        init_enemy(route: RouteRef) = BattleController::common_init_enemy;
+        /// Born of an enemy (slot 237).
+        bear_enemy() = |battle: &mut BattleController, id| battle.born(id, BattleController::bear_unit);
         /// KnockBack of an enemy (slot 233).
         knock_back(direction: Vec2, force: f32, turns: bool) = BattleController::common_knock_back;
         /// BeginPull of an enemy (slot 234). Whether `source` pulls it now.

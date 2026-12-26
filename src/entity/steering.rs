@@ -25,10 +25,14 @@ pub(crate) struct Steering {
 }
 
 impl Steering {
-    /// Reset 29D3928 and OnStart 29D3A34.
-    pub fn start(p: Vec2, d: Vec2, o: Vec2, class: &Arc<dyn MoveControllerClass>) -> Self {
+    /// m_footOffset of one at `p` whose foot is `d` away from it, on a map at `o`.
+    pub fn foot(p: Vec2, d: Vec2, o: Vec2) -> Vec2 {
         // Fitted map → world → map round trip. Cancelling the anchor changes the bits.
         let offset = |p: f32, d: f32, o: f32| ((p + d) + o) - o - p;
+        (offset(p.0, d.0, o.0), offset(p.1, d.1, o.1))
+    }
+    /// Reset 29D3928.
+    pub fn new(class: &Arc<dyn MoveControllerClass>) -> Self {
         Self {
             class: Arc::clone(class),
             velocity: (0.0, 0.0),
@@ -36,7 +40,7 @@ impl Steering {
             obstacle_due: PeriodicTicker::new(3),
             separation: (0.0, 0.0),
             separation_due: PeriodicTicker::new(class.separation_period()),
-            foot_offset: (offset(p.0, d.0, o.0), offset(p.1, d.1, o.1)),
+            foot_offset: (0., 0.),
         }
     }
 }

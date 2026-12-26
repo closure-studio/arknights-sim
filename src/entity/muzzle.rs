@@ -42,15 +42,38 @@ pub(crate) fn rotate([x, y, z, w]: [f32; 4], v: [f32; 3]) -> [f32; 3] {
     [0, 1, 2].map(|i| (v[i] + a[i] * v[0]) + (b[i] * v[1] + c[i] * v[2]))
 }
 
-/// The node an animation draws under, which places its baked points.
-#[derive(Clone, Copy)]
+/// A node between the one that faces the camera and a mount point.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Joint {
+    pub part: Hinge,
+    pub at: [f32; 3],
+    pub rotation: [f32; 4],
+    pub scale: [f32; 3],
+}
+/// What of it a turn moves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Hinge {
+    Still,
+    /// The FaceSwitcher.
+    Face,
+    /// The skeleton, whose rotation about y is that of its side.
+    Skeleton,
+}
+
+/// The nodes an animation draws under, which place its baked points.
+#[derive(Clone, Debug)]
 pub(crate) struct Graphic {
     pub holder_tilt: Option<(f32, f32)>,
+    /// Of the FaceSwitcher in a skin, or else of the animator, which faces the camera.
     pub offset: [f32; 3],
-    pub scale: f32,
+    pub scale: [f32; 3],
     /// z of the rotation the FaceSwitcher rests in, beside which w is 1.
     pub roll: f32,
+    /// Those below the animator of an enemy, from the top, down to the one that the points are in the space of.
+    pub below: Arc<[Joint]>,
 }
+/// FlipSkeletonAnimation (26B0CA4): half a turn, whose cosine in f32 is not zero.
+const FLIPPED: [f32; 4] = [0., 1., 0., -4.371139e-8];
 impl Graphic {
     /// The rotation of the FaceSwitcher.
     fn rotation(&self, turn: Option<Turn>) -> [f32; 4] {
@@ -82,26 +105,41 @@ impl Graphic {
     /// Where a point of the shown face lies from the unit.
     pub fn point(&self, point: [f32; 3], pose: Pose) -> [f32; 3] {
         let q = self.rotation(pose.turn);
-        // FlipSkeletonAnimation (26B0CA4): half a turn, whose cosine in f32 is not zero.
-        let point = if pose.left {
-            rotate([0., 1., 0., -4.371139e-8], point)
-        } else {
-            point
-        };
-        let scaled = |v: [f32; 3]| v.map(|v| v * self.scale);
+        let sized = |v: [f32; 3], scale: [f32; 3]| [0, 1, 2].map(|i| v[i] * scale[i]);
         let [ox, oy, oz] = self.offset;
         // 26AF768 → 2779150: camera X = 330°, sin/cos of the f32 half-angle.
         let (c, d) = (0.25881913_f32, -0.9659258_f32);
         // The skin of an operator has the scale at its FaceSwitcher, an enemy above it.
         if let Some((g, h)) = self.holder_tilt {
-            let [x, y, z] = rotate(q, scaled(point));
+            let point = if pose.left {
+                rotate(FLIPPED, point)
+            } else {
+                point
+            };
+            let [x, y, z] = rotate(q, sized(point, self.scale));
             // SpineAnimator.DoUpdateFaceSign (26B0B58-BBC) also mirrors x of the FaceSwitcher.
             let ox = if pose.left { -ox } else { ox };
             // SetupSkin (2B683CC): apply inverse(holder) × camera, then holder separately.
             let tilt = [h * c - g * d, 0., 0., h * d + g * c];
             rotate([g, 0., 0., h], rotate(tilt, [ox + x, oy + y, oz + z]))
         } else {
-            let [x, y, z] = rotate([c, 0., 0., d], scaled(rotate(q, point)));
+            let below = self.below.iter().rev().fold(point, |point, joint| {
+                let [mut x, y, z] = joint.at;
+                let turn = match joint.part {
+                    Hinge::Still => joint.rotation,
+                    // DoUpdateFaceSign 26B0A34 mirrors its x as well.
+                    Hinge::Face => {
+                        x = if pose.left { -x } else { x };
+                        q
+                    }
+                    Hinge::Skeleton if pose.left => FLIPPED,
+                    Hinge::Skeleton => [0., 0., 0., 1.],
+                };
+                let [a, b, c] = rotate(turn, sized(point, joint.scale));
+                [x + a, y + b, z + c]
+            });
+            // What the unit holds adds x and y.
+            let [x, y, z] = rotate([c, 0., 0., d], sized(below, self.scale));
             [x, y, z + oz]
         }
     }
@@ -156,16 +194,31 @@ impl MountTrack {
     }
 }
 
+#[cfg(test)]
+impl Graphic {
+    /// That of an enemy of this scale whose nodes are where most prefabs have them.
+    pub fn upright(scale: [f32; 3]) -> Self {
+        let joint = |part| Joint {
+            part,
+            at: [0.; 3],
+            rotation: [0., 0., 0., 1.],
+            scale: [1.; 3],
+        };
+        Self {
+            holder_tilt: None,
+            offset: [0.; 3],
+            scale,
+            roll: 0.,
+            below: [Hinge::Face, Hinge::Skeleton].map(joint).into(),
+        }
+    }
+}
+
 /// An enemy has its scale above the FaceSwitcher. The quaternions are those of libunity in an
 /// emulator (10C920, 10C818), the points come from its order of operations.
 #[test]
 fn an_enemy_turns_below_its_scale() {
-    let graphic = Graphic {
-        holder_tilt: None,
-        offset: [0.; 3],
-        scale: f32::from_bits(0x3e8a_3d71),
-        roll: 0.,
-    };
+    let graphic = Graphic::upright([f32::from_bits(0x3e8a_3d71); 3]);
     let half = Fp::from_float(0.15) / Fp::from(2);
     for (first, steps, point) in [
         (true, 1, [0x3e54_a1c3, 0x3e17_1487, 0xbe91_a405_u32]),
@@ -190,15 +243,10 @@ fn an_enemy_turns_below_its_scale() {
 /// 2706EE4-F0C interpolates z like x and y. No exported muzzle has one.
 #[test]
 fn a_muzzle_launches_from_all_three_axes_of_its_track() {
-    let graphic = Graphic {
-        holder_tilt: None,
-        offset: [0.; 3],
-        scale: 1.,
-        roll: 0.,
-    };
+    let graphic = Graphic::upright([1.; 3]);
     let track = Track::new(1, vec![[1., 4., -2.], [3., 8., 2.]]);
     let muzzle = MountTrack {
-        graphic,
+        graphic: graphic.clone(),
         faces: vec![Arc::new(track)],
     };
     let pose = Pose {

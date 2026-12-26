@@ -89,12 +89,11 @@ impl SelectorClass for Linked {
         self.0.post_filter(b, s, found);
         // 2AFA24C: the first limit precedes the blocked check; do not refill it.
         if let Query::Blocked { prefer, limit } = self.1 {
-            found.retain(|&id| b.is_enemy(id) && b.enemy(id).blocker.is_some());
+            found.retain(|&id| b.is_enemy(id) && b.blocker(id).is_some());
             if prefer && b.is_character(owner) {
                 let uid = b.character(owner).card_uid;
                 found.sort_by_key(|&id| {
-                    !b.enemy(id)
-                        .blocker
+                    !b.blocker(id)
                         .is_some_and(|x| b.is_character(x) && b.character_data(x).linked == uid)
                 });
             }
@@ -140,7 +139,7 @@ impl SelectorClass for Linked {
             let mut enemies = Vec::new();
             if b.alive(owner) && b.is_character(owner) {
                 for ally in found.into_iter().filter(|&id| b.is_character(id)) {
-                    append(&mut enemies, b.unit(ally).block.list.iter().copied());
+                    append(&mut enemies, b.blocked_by(ally));
                 }
             }
             return Some(enemies);
@@ -237,8 +236,10 @@ impl SelectorClass for Borrowed {
             b.search_range(s, at)?
         };
         let options = b.selector(s).options.clone()?;
-        if self.own_tile && !ids.is_empty() {
-            let tile = b.root_tile(owner);
+        let own = b
+            .root_tile(owner)
+            .filter(|_| self.own_tile && !ids.is_empty());
+        if let Some(tile) = own {
             let targets = b.units_on(tile);
             append(
                 &mut found,
@@ -249,7 +250,7 @@ impl SelectorClass for Borrowed {
         }
         for id in ids {
             if self.blocked {
-                let blocked = b.unit(id).block.list.clone();
+                let blocked = b.blocked_by(id);
                 append(
                     &mut found,
                     blocked

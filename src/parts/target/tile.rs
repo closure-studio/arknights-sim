@@ -38,7 +38,9 @@ pub(in crate::parts) fn enemy_then_nearest(
         let from = b.root_tile(owner);
         for i in 0..tiles.len() {
             if b.units_on(tiles[i]).into_iter().any(|e| {
-                b.is_enemy(e) && options.verify(b, e) && (!check || b.in_tile_hit_range(e, from))
+                b.is_enemy(e)
+                    && options.verify(b, e)
+                    && (!check || from.is_some_and(|from| b.in_tile_hit_range(e, from)))
             }) {
                 tiles.swap(p, i);
                 p += 1;
@@ -420,7 +422,7 @@ impl SelectorClass for Tiles {
         let (most, owner) = (selector.given.most, selector.owner.lock(battle));
         if let Some(owner) = owner.filter(|_| self.excludes_own) {
             let own = battle.root_tile(owner);
-            found.retain(|&at| at != own);
+            found.retain(|&at| Some(at) != own);
         }
         if let Some((op, _)) = self.cover {
             if let Some((id, dist)) = owner

@@ -2,7 +2,9 @@ use std::num::NonZeroU32;
 mod tables;
 
 use super::{BattleController, Enemy, Fp, UnitClass, UnitTweens};
-use crate::entity::{BattleSide, Character, ELEMENTS, Kept, Projectile, Spare, Unit};
+use crate::entity::{
+    BattleSide, Character, ELEMENTS, Kept, Obstacle, ObstacleKey, Projectile, Spare, Unit,
+};
 use crate::stage::map::TileMap;
 use crate::stage::{GridPosition, Stage};
 use crate::trace::Event;
@@ -116,12 +118,20 @@ pub(super) struct ObjectManager {
 impl ObjectManager {
     /// The movement of Physics2D.Simulate (0x26D9650), of each allocation once, whether it is
     /// registered and updated or not.
-    fn simulate(&mut self, map: &TileMap, dt: f32) {
-        for object in &mut self.instances {
+    fn simulate(
+        &mut self,
+        map: &TileMap,
+        others: &[Obstacle],
+        dt: f32,
+    ) -> Vec<(InstanceId, ObstacleKey)> {
+        let mut begun = Vec::new();
+        for (index, object) in self.instances.iter_mut().enumerate() {
             if let Content::Enemy(enemy) = &mut object.content {
-                enemy.simulate(map, dt);
+                let touched = enemy.simulate(map, others, dt).into_iter();
+                begun.extend(touched.map(|other| (InstanceId(index), other)));
             }
         }
+        begun
     }
 
     /// ObjectManager.ctor (RVA 0x29D5E18).
@@ -354,8 +364,17 @@ impl BattleController {
             Content::Plain(..) | Content::Projectile(_) => None,
         }
     }
-    /// Entity.rootTile: the tile under the unit.
-    pub(crate) fn root_tile(&self, id: InstanceId) -> GridPosition {
+    /// Entity.rootTile (slot 52). That of an enemy is the one that it has come onto last (2B7A5E0): not always the
+    /// one under it, and none off the map.
+    pub(crate) fn root_tile(&self, id: InstanceId) -> Option<GridPosition> {
+        if self.is_enemy(id) {
+            self.enemy(id).registered
+        } else {
+            Some(self.character(id).tile)
+        }
+    }
+    /// Entity.gridPosition: the cell under the unit, which can be off the map.
+    pub(crate) fn grid(&self, id: InstanceId) -> GridPosition {
         if self.is_enemy(id) {
             let (x, y) = self.enemy(id).map_position();
             GridPosition::from_vector_position(x, y)
@@ -529,13 +548,14 @@ impl BattleController {
 
     /// Physics2D.Simulate and OnAfterPhysicSimulate (0x26D9628–0x26D9724).
     pub(super) fn simulate_physics(&mut self, dt: f32) {
+        let others = self.obstacles();
         let Some((stage, objects)) = self.stage_and_objects() else {
             return;
         };
-        objects.simulate(&stage.map, dt);
+        let begun = objects.simulate(&stage.map, &others, dt);
         // The contact callbacks come before Physics2D.Simulate returns.
         self.enter_contacts();
-        self.enter_collisions();
+        self.enter_collisions(begun);
         let mut index = 0;
         while let Some(&id) = self.object_manager.physic_objects.get(index) {
             let (stage, enemy) = self.stage_and_enemy(id);

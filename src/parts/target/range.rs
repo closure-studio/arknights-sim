@@ -67,6 +67,14 @@ pub(in crate::parts) fn physics(f: &mut dyn Fields, own: Colliders) -> Result<Ar
     }))
 }
 
+/// The colliders of an aura without a range, which nothing extends (306FD80).
+pub(crate) fn bare(own: Colliders) -> Arc<dyn RangeClass> {
+    Arc::new(Physics {
+        extendable: false,
+        own: own.shapes,
+    })
+}
+
 impl RangeClass for Physics {
     fn init(&self, range: &mut Range, _: &RangeOptions, _: &RangeTable) {
         if range.origin.is_none() {
@@ -376,7 +384,10 @@ impl RangeClass for Demetr {
         let board = &b.shared(id).board;
         let center = match (board.int(&self.row), board.int(&self.col)) {
             (Some(row), Some(col)) if row != -1 && col != -1 => GridPosition { row, col },
-            _ => b.root_tile(id),
+            _ => match b.root_tile(id) {
+                Some(tile) => tile,
+                None => return vec![],
+            },
         };
         let token = (!b.unit(id).dummy)
             .then(|| b.token_or_host(id).next())
@@ -385,7 +396,7 @@ impl RangeClass for Demetr {
         let mut tiles = self.offsets.find_tiles(b, r, center.center());
         tiles.retain(|&g| {
             self.options.as_ref().is_none_or(|o| o.accepts(b, g))
-                && (!self.reachable || b.stage().reachable(MotionMode::Walk, g, center))
+                && (!self.reachable || b.stage().reachable(MotionMode::Walk, g, center, true))
                 && (!self.empty || b.bottom(g).is_none_or(|x| x == id || Some(x) == token))
         });
         tiles
@@ -448,7 +459,9 @@ impl RangeClass for Aphris {
         for v in self.validators.iter().flatten() {
             v.set_data(board, &mut checks);
         }
-        let mut grid = b.root_tile(id);
+        let Some(mut grid) = b.root_tile(id) else {
+            return;
+        };
         let mut dir = b.unit(id).direction;
         let mut tiles = Vec::new();
         while (self.infinite || left > 0) && b.on_map(grid) && !tiles.contains(&grid) {

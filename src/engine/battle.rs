@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use crate::entity::{BattleSide, Kept};
@@ -81,7 +81,7 @@ mod options_tests;
 mod parallel_tests;
 mod player;
 pub(crate) use deck::CardRef;
-pub(crate) use deploy::{Spawn, SpawnResult};
+pub(crate) use deploy::{Direct, Spawn, SpawnResult};
 mod deck;
 #[cfg(test)]
 mod deck_tests;
@@ -205,8 +205,6 @@ pub struct Game {
     result: Option<GameResult>,
     map_random: LegacyRandom,
     on_tiles: OnTiles,
-    /// Whose solid colliders touch, by their UIDs.
-    collisions: BTreeSet<(u32, u32)>,
     /// By their tile.
     belts: BTreeMap<(i32, i32), Vec<Arc<dyn movement::Belt>>>,
     /// By the key of its prefab, the pooled objects of enemies. The last one to come is the first to go
@@ -407,7 +405,6 @@ impl BattleController {
         self.game = Some(Game {
             map_random,
             on_tiles: OnTiles::default(),
-            collisions: BTreeSet::new(),
             belts: BTreeMap::new(),
             // Loading has recycled one of each without Entity.Init (_CreateEnemyItem 2A2DCA0).
             pooled: stage

@@ -5,19 +5,19 @@ use crate::entity::{EnemySkill, EnemySkillBehaviour, EnemySkillClass, FinishReas
 use crate::read::{Fields, Result};
 use std::sync::Arc;
 
-type ClassReader = fn(&mut dyn Fields) -> Result<Arc<dyn EnemySkillClass>>;
-type BehaviourReader = fn(&mut dyn Fields) -> Result<Arc<dyn EnemySkillBehaviour>>;
+pub(in crate::parts) type ClassReader = fn(&mut dyn Fields) -> Result<Arc<dyn EnemySkillClass>>;
+pub(in crate::parts) type BehaviourReader =
+    fn(&mut dyn Fields) -> Result<Arc<dyn EnemySkillBehaviour>>;
 
-pub(crate) const ENEMY_SKILLS: &[(&str, ClassReader)] = &[
-    ("EnemySkill", |_| Ok(Arc::new(Plain))),
-    ("EnemySkillWithCooldownVariable", |_| Ok(Arc::new(Variable))),
-];
-
-/// ReadyEnemySkillEffect only shows that the skill is ready.
-pub(crate) const ENEMY_SKILL_BEHAVIOURS: &[(&str, BehaviourReader)] =
-    &[("RecoverSpForEnemySkill", |f| {
-        Ok(Arc::new(RecoverSp(f.truth("_recoverSpIfNoTarget")?)))
-    })];
+pub(in crate::parts) fn plain(_: &mut dyn Fields) -> Result<Arc<dyn EnemySkillClass>> {
+    Ok(Arc::new(Plain))
+}
+pub(in crate::parts) fn variable(_: &mut dyn Fields) -> Result<Arc<dyn EnemySkillClass>> {
+    Ok(Arc::new(Variable))
+}
+pub(in crate::parts) fn recover_sp(f: &mut dyn Fields) -> Result<Arc<dyn EnemySkillBehaviour>> {
+    Ok(Arc::new(RecoverSp(f.truth("_recoverSpIfNoTarget")?)))
+}
 
 #[derive(Debug)]
 struct Plain;

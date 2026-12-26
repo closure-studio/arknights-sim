@@ -116,10 +116,10 @@ impl GameData {
                 &mut vec![entry],
                 &self.enemy_file,
             )?;
-            fighters
-                .enemies
-                .into_iter()
-                .try_for_each(|own| own.map(|_| ()))
+            // With what it puts on tiles itself.
+            let tokens = fighters.squad.into_iter().map(|own| own.map(|_| ()));
+            let enemies = fighters.enemies.into_iter().map(|own| own.map(|_| ()));
+            tokens.chain(enemies).collect()
         })
     }
 
@@ -129,15 +129,12 @@ impl GameData {
     }
 
     /// Scheduler._LoadEnemies 2A2D4BC: the references, then the enemies that the level describes itself, of which
-    /// one is left out whose key is taken. An enemy that `used` does not name is only resolved.
-    pub(in crate::stage) fn enemy_entries(
-        &self,
-        prefabs: &PrefabData,
-        refs: &Field<'_>,
-        own: Option<Field<'_>>,
-        used: impl Fn(&str) -> bool,
-    ) -> Result<EnemyEntries> {
-        let log = refs.log;
+    /// one is left out whose key is taken.
+    fn enemy_rows<'a>(
+        &'a self,
+        refs: &Field<'a>,
+        own: Option<Field<'a>>,
+    ) -> Result<Vec<(String, EnemyLayers<'a>)>> {
         let mut keys = Vec::<&str>::new();
         let rows = every(refs.indexed()?.map(|at| {
             let (id, layers) = self.resolve(at.clone())?;
@@ -158,8 +155,20 @@ impl GameData {
                 }
             }
         }
+        Ok(rows)
+    }
+
+    /// The enemies of a level. One that `used` does not name is only resolved.
+    pub(in crate::stage) fn enemy_entries(
+        &self,
+        prefabs: &PrefabData,
+        refs: &Field<'_>,
+        own: Option<Field<'_>>,
+        used: impl Fn(&str) -> bool,
+    ) -> Result<EnemyEntries> {
+        let rows = self.enemy_rows(refs, own)?;
         let entries = every(rows.iter().filter_map(|(id, layers)| {
-            let entry = || self.entry(log, prefabs, id, layers);
+            let entry = || self.entry(refs.log, prefabs, id, layers);
             // Nothing asks an enemy that no action names for what a run would lack.
             used(id).then(entry)
         }))?;
@@ -176,7 +185,7 @@ impl GameData {
         self.enemy_layers(log, id, level)?.merge(id)
     }
 
-    /// The parameters of `enemyDbRefs[]` entry `id`, including its `overwrittenData`.
+    /// The parameters of the enemy that the level `stage_id` has under the key `id` (keyInLevel).
     pub(in crate::stage) fn stage_enemy_parameters(
         &self,
         log: &Log,
@@ -184,16 +193,14 @@ impl GameData {
         id: &str,
     ) -> Result<EnemyData> {
         let (file, value, _) = self.read_level(log, stage_id)?;
-        let refs = Field {
-            path: "enemyDbRefs".into(),
-            ..Field::root(log, &file, &value["enemyDbRefs"])
+        let list = |name: &str| Field {
+            path: name.into(),
+            ..Field::root(log, &file, &value[name])
         };
-        let mut matches = refs.indexed()?.filter(|r| r.value["id"] == id);
-        let (Some(reference), None) = (matches.next(), matches.next()) else {
-            let rule = "require exactly one reference with the enemy id";
-            return Err(refs.reject(Data(rule)));
-        };
-        let (id, layers) = self.resolve(reference)?;
-        layers.merge(id)
+        let refs = list("enemyDbRefs");
+        let rows = self.enemy_rows(&refs, Some(list("enemies")))?;
+        let own = rows.iter().find(|(key, _)| key == id);
+        let missing = || refs.reject(Data("require an enemy of the level with this key"));
+        own.ok_or_else(missing)?.1.merge(id)
     }
 }

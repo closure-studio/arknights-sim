@@ -40,6 +40,24 @@ impl Shape {
             }
         }
     }
+    /// It as it lies for a unit that faces `direction`.
+    pub(crate) fn turned(self, direction: u8) -> Self {
+        let place = |at| turned_up(at, (4 - direction) % 4);
+        match self {
+            Self::Circle { center, radius } => Self::Circle {
+                center: place(center),
+                radius,
+            },
+            Self::Box { center, size } => Self::Box {
+                center: place(center),
+                size: if direction % 2 == 0 {
+                    size
+                } else {
+                    (size.1, size.0)
+                },
+            },
+        }
+    }
     /// It on a body whose y axis rises out of the plane, of which this part is left in it.
     pub(crate) fn tilted(self, part: f32) -> Self {
         match self {
@@ -139,6 +157,8 @@ pub(crate) struct RangeData {
     pub turns: bool,
     /// `_useBlackboardRangeId`.
     pub reads_board: bool,
+    /// The layer of its colliders if they are no triggers. A pushed enemy runs into those of an aura.
+    pub solid: Option<i32>,
 }
 
 /// A range in a battle.
@@ -156,6 +176,13 @@ pub(crate) struct Range {
     pub grid_board: Option<Arc<Blackboard>>,
     /// m_currentExtend.
     extend: Fp,
+}
+
+impl Range {
+    /// [`RangeData::solid`].
+    pub(crate) fn solid(&self) -> Option<i32> {
+        self.data.solid
+    }
 }
 
 /// Whom a query takes: first the conditions, then the check of the selector that asks (2A9A578-A594).
@@ -264,7 +291,7 @@ impl BattleController {
         id: InstanceId,
         tiles: Vec<GridPosition>,
     ) {
-        let at = self.root_tile(id);
+        let at = self.grid(id);
         let direction = self.range_direction(self.ranges.get(r));
         let offsets = tiles
             .into_iter()
@@ -629,8 +656,7 @@ impl BattleController {
         let within = |&id: &InstanceId| {
             let giant = self.is_enemy(id) && self.is_giant_boss(id);
             let more = giant.then(|| self.enemy(id).sub_tiles.iter());
-            let on =
-                holds(self.root_tile(id)) || more.into_iter().flatten().any(|&tile| holds(tile));
+            let on = holds(self.grid(id)) || more.into_iter().flatten().any(|&tile| holds(tile));
             on && options.verify(self, id)
         };
         let units = options.sides().flat_map(|side| self.tables().of_side(side));

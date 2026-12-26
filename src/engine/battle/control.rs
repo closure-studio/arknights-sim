@@ -2,10 +2,12 @@
 //! P5_BATTLE_FRAMEWORK.md).
 use super::{BattleController, BuffEvent, BuffId};
 use crate::engine::context::Layer;
-use crate::engine::{EnemyState, Flag, InstanceId};
+use crate::engine::event_pool::AnimBundle;
+use crate::engine::{EnemyState, Flag, Fp, InstanceId};
 use crate::entity::FinishReason;
 use crate::entity::cursor::{At, CursorOptions, Slot};
 use crate::stage::GridPosition;
+use crate::stage::map::EIGHT;
 use crate::stage::route::{CheckpointData, RouteData, RouteRef};
 
 const PALSY: &str = "palsy[stack]";
@@ -115,10 +117,6 @@ impl BattleController {
         self.lead(at, route);
     }
 
-    fn grid(&self, id: InstanceId) -> GridPosition {
-        let (x, y) = self.enemy(id).map_position();
-        GridPosition::from_vector_position(x, y)
-    }
     fn is_under_way(&self, at: At) -> bool {
         self.has_cursor(at) && self.cursor(at).index < self.cursor(at).points.len()
     }
@@ -167,6 +165,24 @@ impl BattleController {
             false => BuffEvent::BeforeExitGroundBoundState,
         };
         self.raise(event, id, Layer::default());
+        // 2BB051C, 2BB0674: a hole takes one that has come down over it.
+        self.tell_tile_of_motion(id);
+    }
+
+    /// SetActive of the object of an enemy: what is below it runs only with it.
+    pub(crate) fn show_object(&mut self, id: InstanceId, on: bool) {
+        self.enemy_mut(id).hidden = !on;
+        for a in self.unit(id).parts.clone() {
+            self.activate_ability_owner(&a, on);
+        }
+    }
+
+    /// _PlayAnim 2B9DC18 of the state DIALOG: it stands as long as the clip of `bundle` takes.
+    pub(crate) fn play_dialog(&mut self, id: InstanceId, bundle: &AnimBundle) {
+        let time = self.play_at_speed(id, &bundle.key, bundle.speed);
+        self.enemy_mut(id).dialog_left = Fp::from_float(time.unwrap_or(0.));
+        let (row, col) = EIGHT[2 * usize::from(bundle.direction)];
+        self.face_to(id, (col as f32, row as f32), false, false);
     }
 
     /// Enemy.OnTriggerPalsy 2B8E020: at once it stops what it does and shakes.

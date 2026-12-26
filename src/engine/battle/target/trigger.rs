@@ -185,7 +185,6 @@ impl BattleController {
 
     /// Unit.isInCombat 2BC43D0 and that of an enemy, which also has a blocker (2B7BBE8).
     pub(crate) fn in_combat(&self, id: InstanceId) -> bool {
-        self.is_enemy(id) && self.enemy(id).blocker.is_some()
-            || !self.unit(id).block.list.is_empty()
+        self.is_enemy(id) && self.blocker(id).is_some() || !self.unit(id).block.list.is_empty()
     }
 }

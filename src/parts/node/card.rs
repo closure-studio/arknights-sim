@@ -265,7 +265,8 @@ impl ActionNode for Command {
                 b.multiply_cost_period(id, if *mul { rate } else { 1. / rate });
             }
             Action::Root(mask, all) => {
-                return (*all || b.is_character(id)) && b.tile(b.root_tile(id)).buildable == *mask;
+                let on = |tile| b.tile(tile).buildable == *mask;
+                return (*all || b.is_character(id)) && b.root_tile(id).is_some_and(on);
             }
             _ if !b.is_character(id) => return false,
             Action::BuildCount(n, compare) => {

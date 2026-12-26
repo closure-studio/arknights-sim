@@ -1366,7 +1366,7 @@ fn a_block_that_begins_or_ends_finishes_the_ended_buffs_of_both() {
     advance_until(&mut b, |b| b.operators().next().is_some());
     let (spot, _) = b.operators().next().unwrap();
     let mut ahead = b.clone();
-    let held = |b: &BattleController| b.unit(spot).block.list.first().copied();
+    let held = |b: &BattleController| b.blocked_by(spot).first().copied();
     advance_until(&mut ahead, |b| held(b).is_some());
     let slime = held(&ahead).unwrap();
     let frame = ahead.fixed_frame_cnt();
@@ -1420,7 +1420,7 @@ fn a_block_count_out_of_range_releases_everyone() {
         Fp::from_raw(i64::MAX) - Fp::from(b.unit(spot).int(Attribute::BlockCnt));
     b.add_buff(spot, None, most).unwrap();
     assert!(b.unit(spot).int(Attribute::BlockCnt) < 0);
-    assert!(b.unit(spot).block.list.is_empty());
+    assert!(b.blocked_by(spot).is_empty());
 }
 
 /// Spot in the way of slimes, all with many HP, as he blocks three of them.
@@ -1434,7 +1434,7 @@ pub(super) fn crowd() -> (BattleController, InstanceId) {
     let mut b = start(run);
     advance_until(&mut b, |b| b.operators().next().is_some());
     let (spot, _) = b.operators().next().unwrap();
-    advance_until(&mut b, |b| b.unit(spot).block.list.len() == 3);
+    advance_until(&mut b, |b| b.blocked_by(spot).len() == 3);
     (b, spot)
 }
 
@@ -1459,7 +1459,7 @@ fn acts(b: &BattleController, from: usize, id: InstanceId) -> Vec<(u32, String)>
 #[test]
 fn a_disarmed_unit_starts_no_attack_and_only_an_operator_stops_its_own() {
     let (mut b, spot) = crowd();
-    let slime = b.unit(spot).block.list[0];
+    let slime = b.blocked_by(spot)[0];
     let casting = |b: &BattleController, id: InstanceId| {
         let mut abilities = b.unit(id).parts.iter().map(|a| b.ability(a));
         abilities.any(|a| a.cast.active)
@@ -1480,7 +1480,7 @@ fn a_disarmed_unit_starts_no_attack_and_only_an_operator_stops_its_own() {
             let words: Vec<_> = rows.iter().map(|(_, word)| &**word).collect();
             assert_eq!(words, ["effect", "end 0"]);
         }
-        assert_eq!(b.unit(spot).block.list.len(), 3);
+        assert_eq!(b.blocked_by(spot).len(), 3);
         assert!(b.remove_buff(disarm));
         let from = b.trace().unwrap().len();
         run_for(&mut b, 5);
@@ -1501,7 +1501,7 @@ fn an_immunity_hides_a_stun_that_counts_down_all_the_same() {
         run_for(b, 10);
     }
     let stunned = |b: &BattleController| b.character(spot).state() == Character::STUN;
-    assert!(!stunned(&b) && b.unit(spot).block.list.len() == 3);
+    assert!(!stunned(&b) && b.blocked_by(spot).len() == 3);
     // It hides no other flag.
     let free = add(&mut b, spot, flagged("free", Flag::HealFree));
     assert!(b.unit(spot).has(Flag::HealFree) && b.remove_buff(free));
@@ -1519,7 +1519,7 @@ fn an_immunity_hides_a_stun_that_counts_down_all_the_same() {
 #[test]
 fn a_lower_block_count_releases_the_last_enemies_at_once() {
     let (mut b, spot) = crowd();
-    let held = |b: &BattleController| b.unit(spot).block.list.clone();
+    let held = |b: &BattleController| b.blocked_by(spot);
     let all = held(&b);
     let after = |operation, value| {
         let mut b = b.clone();
