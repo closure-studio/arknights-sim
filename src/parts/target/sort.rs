@@ -1,0 +1,97 @@
+//! The kinds of sort (FilterType, cs 511395) that the data ask for.
+use crate::engine::{BattleController, Fp, InstanceId, Weights};
+use crate::entity::Attribute;
+
+type Own = Option<Weights>;
+
+fn plain(weight: Fp) -> Own {
+    let prior = Fp::from(0);
+    Some(Weights { prior, weight })
+}
+
+/// ALL 2B03DA8: by the time of creation, which the UIDs follow (2B03E54).
+pub(in crate::parts) fn all(_: &mut BattleController, _: InstanceId, _: InstanceId) -> Own {
+    plain(Fp::from(0))
+}
+
+/// Entity.hpRatio 27B2FE4.
+pub(super) fn hp_ratio(battle: &BattleController, id: InstanceId) -> Fp {
+    let unit = battle.unit(id);
+    (unit.hp / unit.max_hp()).clamp(Fp::from(0), Fp::from(1))
+}
+
+/// HP_RATIO_ASC 2B04164.
+pub(in crate::parts) fn hp_ratio_asc(
+    battle: &mut BattleController,
+    id: InstanceId,
+    _: InstanceId,
+) -> Own {
+    plain(hp_ratio(battle, id))
+}
+
+/// HP_RATIO_NOT_FULL_ASC 2B03E78: no one at full HP.
+pub(in crate::parts) fn hp_ratio_not_full_asc(
+    battle: &mut BattleController,
+    id: InstanceId,
+    _: InstanceId,
+) -> Own {
+    let ratio = hp_ratio(battle, id);
+    ratio.below(Fp::from(1)).then(|| plain(ratio)).flatten()
+}
+
+fn by_hatred(battle: &BattleController, id: InstanceId, prior: Fp) -> Own {
+    let weight = -battle.hatred(id);
+    Some(Weights { prior, weight })
+}
+
+/// HATRED_DES 2B04A04.
+pub(in crate::parts) fn hatred_des(
+    battle: &mut BattleController,
+    id: InstanceId,
+    _: InstanceId,
+) -> Own {
+    by_hatred(battle, id, Fp::from(0))
+}
+
+/// HATRED_DES_FLY_FIRST 2B05058.
+pub(in crate::parts) fn hatred_des_fly_first(
+    battle: &mut BattleController,
+    id: InstanceId,
+    _: InstanceId,
+) -> Own {
+    by_hatred(battle, id, Fp::from(i32::from(battle.on_ground(id))))
+}
+
+/// DEF_DES 2B04DF8, then the hatred.
+pub(in crate::parts) fn def_des(
+    battle: &mut BattleController,
+    id: InstanceId,
+    _: InstanceId,
+) -> Own {
+    by_hatred(battle, id, -battle.unit(id).get(Attribute::Def))
+}
+
+/// DIST_TO_SOURCE_ASC 2B056A8: by the square, which is one of binary32.
+pub(in crate::parts) fn dist_to_source_asc(
+    battle: &mut BattleController,
+    id: InstanceId,
+    source: InstanceId,
+) -> Own {
+    let [x, y, _] = battle.root_position(source);
+    let [a, b, _] = battle.root_position(id);
+    plain(Fp::from_float((x - a) * (x - a) + (y - b) * (y - b)))
+}
+
+/// RANDOM 2B05E18: one draw of `randomImp` for each candidate, be it the only one.
+pub(in crate::parts) fn random(battle: &mut BattleController, _: InstanceId, _: InstanceId) -> Own {
+    plain(Fp::from_float(battle.random_imp().value()))
+}
+
+/// MASS_DES 2B08048, then the hatred.
+pub(in crate::parts) fn mass_des(
+    battle: &mut BattleController,
+    id: InstanceId,
+    _: InstanceId,
+) -> Own {
+    by_hatred(battle, id, -Fp::from(battle.unit(id).mass_level()))
+}

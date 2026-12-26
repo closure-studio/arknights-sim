@@ -653,10 +653,14 @@ fn who_disappears_is_told_before_its_state_changes() {
 fn nobody_finds_who_has_disappeared() {
     let (mut b, spot) = crowd();
     let enemy = b.character(spot).blocked[0];
-    let selector = b.unit(spot).triggers[0].selector.clone();
-    assert!(b.select(spot, &selector).contains(&enemy));
+    let selector = b.unit(spot).selectors[0].clone();
+    let finds = |b: &mut BattleController| {
+        let found = b.find_targets(&selector);
+        found.unwrap_or_default().contains(&enemy)
+    };
+    assert!(finds(&mut b));
     b.set_disappeared(enemy, true);
-    assert!(!b.select(spot, &selector).contains(&enemy));
+    assert!(!finds(&mut b));
     let (hp, at) = (b.unit(enemy).hp, b.enemy(enemy).map_position());
     let info = AttackInfo::new(Fp::from(1_000), DamageType::Pure, Fp::from(1));
     let target = ObjectPtr::new(&b, enemy);

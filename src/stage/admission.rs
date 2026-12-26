@@ -186,7 +186,10 @@ fn root<'a>(h: &'a Hierarchy<'_>) -> (Option<Scripts<'a>>, Option<Physics<'a>>) 
     let physics = match native.as_slice() {
         [
             Component {
-                kind: Kind::CircleCollider2D { radius, trigger },
+                kind:
+                    Kind::CircleCollider2D {
+                        radius, trigger, ..
+                    },
                 ..
             },
             Component {

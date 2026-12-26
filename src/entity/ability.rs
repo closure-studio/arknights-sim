@@ -1,6 +1,7 @@
-use super::{AbilityBuff, BattleSide, Muzzle};
+use super::{AbilityBuff, Muzzle};
 use crate::engine::{
-    BuffId, CoroutineId, FIXED_DELTA_TIME_FP, Fp, FrameTicker, ObjectPtr, PeriodicTimer,
+    Blackboard, BuffId, CoroutineId, FIXED_DELTA_TIME_FP, Fp, ObjectPtr, PeriodicTimer, RangeData,
+    RangeOptions, SelectorData, TriggerData,
 };
 use crate::math::round_int;
 use std::sync::Arc;
@@ -94,6 +95,9 @@ pub(crate) struct AbilityData {
     pub attack: Attack,
     /// `_interruptAbilityOnDetach`: a mode switch ends its cast instead of dropping it.
     pub interrupt_on_detach: bool,
+    /// `_selector`, with what the ability resets it for as it attaches. Without one a cast takes the target
+    /// of the trigger.
+    pub selects: Option<(SelectorId, Arc<Targeting>)>,
     /// Whether it has an `_endAnimKey`, whose clip has no events.
     pub end_anim: bool,
     /// `_escapeTime`: how long after its cast an operator without a target stays in ATTACK.
@@ -155,7 +159,6 @@ pub(crate) enum Attack {
     /// An AnimatedActionToTargetAbility without an animation that puts these on whom it finds as it is
     /// cast. It lasts one update after its spell, also without a target (`_allowNoTarget`).
     Mark {
-        selector: Selector,
         buffs: Arc<[AbilityBuff]>,
     },
     Group(AbilityGroup),
@@ -339,6 +342,7 @@ pub(crate) struct Ability {
     /// What `attack` gives at the attack time of the unit, while the ability is attached.
     pub playback: Playback,
     pub interrupt_on_detach: bool,
+    pub selects: Option<(SelectorId, Arc<Targeting>)>,
     pub end_anim: bool,
     pub escape: Fp,
     pub at_event: bool,
@@ -408,6 +412,7 @@ impl Ability {
             playback,
             attack: data.attack,
             interrupt_on_detach: data.interrupt_on_detach,
+            selects: data.selects,
             end_anim: data.end_anim,
             escape: data.escape,
             at_event: data.at_event,
@@ -463,109 +468,60 @@ impl Ability {
     }
 }
 
-/// `_targetSide`, relative to the side of the unit that searches.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum TargetSide {
-    Same,
-    Opposite,
-}
-impl TargetSide {
-    /// ConvertSideType 2BF7634, table 9ED6DB0.
-    pub fn admits(self, source: BattleSide, target: BattleSide) -> bool {
-        match (self, source) {
-            (Self::Same, _) => target == source,
-            (Self::Opposite, BattleSide::Enemy) => target != BattleSide::Enemy,
-            (Self::Opposite, BattleSide::Ally | BattleSide::Neutral) => target == BattleSide::Enemy,
-        }
-    }
-}
-/// `_postFilter`: which target comes first.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Order {
-    /// The highest hatred.
-    Hatred,
-    /// The highest hatred of the flyers, or without one that of the others (2B05058).
-    FlyerThenHatred,
-    /// The highest defence, then the highest hatred (2B04DF8).
-    DefenceThenHatred,
-    /// The highest mass level, then the highest hatred (2B08048).
-    MassThenHatred,
-    /// The lowest share of its HP, and no one at full HP.
-    LowestHpRatio,
-    /// DEFAULT: the one that was made first (2B03E4C), which is the order of the UIDs.
-    Oldest,
-}
-impl Order {
-    /// Weights in one step of this count as equal (FilterUtil 2B020F0-219C).
-    pub fn gap(self) -> Fp {
-        match self {
-            Self::Hatred | Self::FlyerThenHatred => Fp::from_float(0.1),
-            Self::DefenceThenHatred | Self::MassThenHatred | Self::LowestHpRatio | Self::Oldest => {
-                Fp::EN3
-            }
-        }
-    }
-}
-/// `_secondaryFilter` of SecondaryFilterAdvancedSelector: whoever passes it comes before the others,
-/// whatever the order (2B19B58).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Preference {
-    /// FLY_FIRST.
-    Flyer,
-    /// RANGED_APPLYWAY_FIRST.
-    Ranged,
-    /// SPECIFIED_FILTER_TAG: `_filterTag` is one of the tags of the enemy.
-    Tagged(Arc<str>),
-}
-/// How many targets a search takes at most (AdvancedSelector.get_maxTargetNum 2AB6D28).
+/// Index into [`super::Unit::ranges`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Limit {
-    /// `_maxNum`, or 128 without `_limitTargetNum`.
-    Most(usize),
-    /// `_limitedMaxTargetNumToBlockedCnt`: as many as the unit can block now, held or not, and at
-    /// least one (2AC6010, 2BF911C).
-    Blocks,
-}
-/// What the exported selector itself says about its targets.
-#[derive(Clone, Debug)]
-pub(crate) struct Rules {
-    /// BlockedOrAdvancedSelector takes the blocked list before it searches (2AC5EC0).
-    pub blocked_first: bool,
-    pub side: TargetSide,
-    /// `_targetMotion` 1.
-    pub ground_only: bool,
-    pub first: Option<Preference>,
-    pub order: Order,
-    pub limit: Limit,
-}
-/// Where a target may stand; its body must overlap this.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Reach {
-    /// AutoLoadBoxRange: the `(col, row)` offsets of the operator's range, facing right.
-    Tiles(Arc<[(f32, f32)]>),
-    /// CircleRange: the radius around the enemy.
-    Circle(f32),
-}
-/// How a trigger finds its target. Loading builds it and nothing changes it.
-#[derive(Clone, Debug)]
-pub(crate) struct Selector {
-    pub rules: Rules,
-    pub reach: Reach,
-}
+pub(crate) struct RangeId(pub usize);
+/// Index into [`super::Unit::selectors`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SelectorId(pub usize);
 /// Index into [`super::Unit::triggers`], as [`AbilityId`] is into the abilities.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TriggerId(pub usize);
 
-/// An Attack slot's SelectorTrigger.
-#[derive(Clone)]
-pub(crate) struct Trigger {
-    pub selector: Selector,
-    /// +48. A search asks it first, and so waits also after one that finds nothing (2B47134).
-    pub ticker: FrameTicker,
+/// What an ability gives its selector, and that its range, as they are reset for it.
+#[derive(Clone, Debug)]
+pub(crate) struct Targeting {
+    pub board: Arc<Blackboard>,
+    /// An ActionPurposeMask.
+    pub purpose: u8,
+    pub range: RangeOptions,
 }
-impl Trigger {
-    /// 2B46FC0.
-    pub const SEARCH_TARGET_TICK: u32 = 3;
+
+/// What a unit finds its targets with: each component of its prefabs once, as more than one ability can have
+/// it. Loading builds it and nothing changes it.
+#[derive(Clone, Default)]
+pub(crate) struct Searches {
+    pub ranges: Vec<RangeData>,
+    pub selectors: Vec<SelectorData>,
+    pub triggers: Vec<TriggerData>,
+    /// The triggers in the order in which UnitMode.OnInit resets them (2BCA558). The last one decides.
+    pub resets: Vec<(TriggerId, Arc<Targeting>)>,
+    /// Those that a new forward extension reaches while their mode is off too (2BD6140).
+    pub follows: Vec<TriggerId>,
+    /// Their path IDs.
+    pub paths: (Vec<i64>, Vec<i64>, Vec<i64>),
+}
+
+/// The index of the component `path`, whose data are made if it is a new one.
+fn known<T>(paths: &mut Vec<i64>, values: &mut Vec<T>, path: i64, value: T) -> usize {
+    let known = paths.iter().position(|&known| known == path);
+    known.unwrap_or_else(|| {
+        paths.push(path);
+        values.push(value);
+        values.len() - 1
+    })
+}
+
+impl Searches {
+    pub fn range(&mut self, (path, data): (i64, RangeData)) -> RangeId {
+        RangeId(known(&mut self.paths.0, &mut self.ranges, path, data))
+    }
+    pub fn selector(&mut self, path: i64, data: SelectorData) -> SelectorId {
+        SelectorId(known(&mut self.paths.1, &mut self.selectors, path, data))
+    }
+    pub fn trigger(&mut self, path: i64, data: TriggerData) -> TriggerId {
+        TriggerId(known(&mut self.paths.2, &mut self.triggers, path, data))
+    }
 }
 
 /// The ability that a skill casts in place of an attack, with its own trigger, if it has one.

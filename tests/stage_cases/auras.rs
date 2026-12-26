@@ -2,7 +2,7 @@
 //! skill in the second one.
 use crate::common::{CHARS, ID, MIRROR, PREFABS, SABER, SKILLS, SLIME, replay};
 use crate::members::{BOOTS, CROISSANT};
-use crate::modes::{add, object};
+use crate::modes::object;
 use crate::skills::{component, nested};
 use crate::slots::{RANG, SPOT, input, stage};
 use crate::unit_modes::{edited, field, read, record};
@@ -300,6 +300,8 @@ fn refusal(character: &str, record: &Value, others: &[&str]) -> Option<String> {
     run.err().map(|e| e.to_string())
 }
 
+const BOX: &str = "Torappu.Battle.AutoLoadBoxRange";
+
 #[test]
 fn an_aura_that_no_run_executes_is_refused_by_its_field() {
     let refused = |edit: &dyn Fn(&mut Value), field: &str| {
@@ -319,25 +321,7 @@ fn an_aura_that_no_run_executes_is_refused_by_its_field() {
         (AURA, "_ignoreOwnerFakeDeath", json!(1)),
         (AURA, "_passiveBuffs.0.overrideType", json!(5)),
         (VALIDATOR, "_targetOptions.targetSide", json!(2)),
-        (VALIDATOR, "_targetOptions.targetMotion", json!(1)),
-        (VALIDATOR, "_targetOptions.targetCategory", json!(3)),
-        (VALIDATOR, "_targetOptions.enableAdvancedOptions", json!(0)),
-        (VALIDATOR, "_targetOptions.ignoreAllyTargetFree", json!(1)),
         (VALIDATOR, "_targetOptions.ignoreTargetSide", json!(1)),
-        (VALIDATOR, "_targetOptions.purposeMask", json!(1)),
-        (VALIDATOR, "_targetOptions.professionMask", json!(1)),
-        (
-            VALIDATOR,
-            "_targetOptions.excludeSomeAbnormalFlags",
-            json!(1),
-        ),
-        (
-            VALIDATOR,
-            "_targetOptions.containSomeAbnormalFlags",
-            json!(1),
-        ),
-        (VALIDATOR, "_targetOptions.checkUnitType", json!(1)),
-        (VALIDATOR, "_targetOptions.excludedBuffKeys", json!(["key"])),
     ] {
         let edit = |r: &mut Value| *nested(component(r, class), path) = value.clone();
         let named = path.replace(".0.", "[0].").replace("_targetOptions.", "");
@@ -356,18 +340,18 @@ fn an_aura_that_no_run_executes_is_refused_by_its_field() {
     };
     let modifiers = "AuraAbility._passiveBuffs[0].attributes.attributeModifiers";
     refused(&edit, modifiers);
-    // Another range, and one that is turned.
+    // Another range, and one that is scaled.
     let host = |r: &mut Value| {
         let host = &field(component(r, AURA), "m_GameObject")[1];
         host.as_i64().unwrap()
     };
     let edit = |r: &mut Value| {
         let host = host(r);
-        let mut extra = component(r, "Torappu.Battle.AutoLoadBoxRange").clone();
-        extra[1] = json!("Torappu.Battle.GlobalRange");
-        add(r, extra, 72, host);
+        let mut ranges = r.as_array_mut().unwrap().iter_mut();
+        let own = ranges.find(|o| o[1] == BOX && o[2][0][1] == host);
+        own.unwrap()[1] = json!("Torappu.Battle.InfiniteLineRange");
     };
-    refused(&edit, "Torappu.Battle.GlobalRange");
+    refused(&edit, "InfiniteLineRange");
     let edit = |r: &mut Value| {
         let host = host(r);
         let objects = r.as_array_mut().unwrap().iter_mut();
@@ -375,7 +359,7 @@ fn an_aura_that_no_run_executes_is_refused_by_its_field() {
         let own = transforms.find(|o| o[2][0][1] == host).unwrap();
         *field(own, "m_LocalScale") = json!(["40000000", "40000000", "40000000"]);
     };
-    refused(&edit, "AuraAbility.m_LocalScale");
+    refused(&edit, "AutoLoadBoxRange.m_LocalScale");
     // The object of its mode is off while another one is current, but not in the prefab.
     let edit = |r: &mut Value| {
         let host = host(r);

@@ -2,8 +2,7 @@ use super::ability_tests::{SPOT, input, load};
 use super::buff_tests::{buff, flagged, stunning};
 use super::side_tests::{DATA, advance_until, start, targets};
 use super::*;
-use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation};
-use crate::entity::Reach;
+use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation, Shape};
 use crate::trace::Trace;
 
 const BUBBLE: &str = "char_381_bubble";
@@ -38,10 +37,9 @@ fn a_heal_reaches_the_range_of_the_skill_in_its_mode_only() {
         let max = b.unit(bubble).max_hp();
         b.unit_mut(bubble).hp = Fp::from_raw(max.raw_value() / 2);
         assert_eq!(heal(&b, spot), reached.then_some(bubble), "{tile:?}");
-        let Reach::Tiles(tiles) = &b.unit(spot).triggers[0].selector.reach else {
-            panic!("an operator reaches tiles");
-        };
-        assert_eq!(**tiles, [(0., 0.)]);
+        let shapes = &b.ranges.get(&b.unit(spot).ranges[0]).shapes;
+        let (center, size) = ((0., 0.), (1., 1.));
+        assert_eq!(**shapes, [Shape::Box { center, size }]);
     }
 }
 
@@ -53,9 +51,10 @@ fn set_hp(battle: &mut BattleController, id: InstanceId, hp: Fp, max: i32) {
 }
 
 fn heal(battle: &BattleController, id: InstanceId) -> Option<InstanceId> {
-    let found = battle.select(id, &battle.unit(id).triggers[1].selector);
-    assert!(found.len() <= 1);
-    found.first().copied()
+    let mut battle = battle.clone();
+    let trigger = battle.unit(id).triggers[1].clone();
+    let found = battle.search_trigger(&trigger, true);
+    found.then(|| battle.trigger_target(&trigger)).flatten()
 }
 
 fn run_for(battle: &mut BattleController, frames: u32) {

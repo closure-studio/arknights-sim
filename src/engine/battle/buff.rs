@@ -1,11 +1,13 @@
 use super::{BattleController, Reason};
 use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
-use crate::engine::{Arg, BattleEvent, Buff, Flag, Fp, InstanceId, Listener, ObjectPtr, UnitEvent};
-use crate::entity::{
-    AbilityBuff, BuffState, BuffTemplate, Buffs, FLAGS, Given, Joined, Limits, Reach, Unit,
+use crate::engine::{
+    Arg, BattleEvent, Buff, Flag, Fp, InstanceId, Listener, ObjectPtr, UnitEvent, Validator,
 };
-use crate::stage::{Among, Aura, Run};
+use crate::entity::{
+    AbilityBuff, BuffState, BuffTemplate, Buffs, FLAGS, Given, Joined, Limits, RangeId, Unit,
+};
+use crate::stage::{Among, Aura};
 use crate::trace::{Event, token};
 use std::fmt;
 use std::sync::Arc;
@@ -158,14 +160,14 @@ impl BattleController {
                     self.character_mut(id).granted.push((index, own, buff));
                 }
             }
-            let Some((aura, tags)) = talent.global_aura() else {
+            let Some((aura, validator)) = talent.global_aura() else {
                 continue;
             };
             // 307D898-8F8 reads the length again each time.
             let mut next = 0;
             while let Some(&target) = self.tables().all().get(next) {
                 next += 1;
-                if self.tagged(&run, target, tags) {
+                if self.aura_takes(validator, id, target) {
                     self.grant(id, index, aura, target);
                 }
             }
@@ -210,10 +212,10 @@ impl BattleController {
         let run = Arc::clone(&self.running_game().run);
         let operator = self.character(owner);
         let aura = run.squad[operator.card].talents[talent].global_aura();
-        let (aura, tags) = aura.expect("only a global aura listens");
+        let (aura, validator) = aura.expect("only a global aura listens");
         let mut granted = operator.granted.iter();
         let has = granted.any(|&(by, unit, _)| by == talent && unit.lock(self) == Some(id));
-        if !has && self.tagged(&run, id, tags) {
+        if !has && self.aura_takes(validator, owner, id) {
             self.grant(owner, talent, aura, id);
         }
     }
@@ -240,14 +242,9 @@ impl BattleController {
         }
     }
 
-    /// GlobalAuraAbility.VerityTarget 307F5E4 with a FilterGroupTagTargetValidator 2B4E5F0. For a
-    /// target of its own side that skips isTargetFree (2B25650), but not isAllyTargetFree (2B2573C).
-    fn tagged(&self, run: &Run, id: InstanceId, tags: &[String]) -> bool {
-        if self.is_enemy(id) || !self.alive(id) || self.unit(id).has(Flag::AllyTargetFree) {
-            return false;
-        }
-        let operator = &run.squad[self.character(id).card];
-        operator.tags.iter().any(|tag| tags.contains(tag))
+    /// GlobalAuraAbility.VerityTarget 307F5E4 and AuraAbility 3071588.
+    fn aura_takes(&self, validator: &Validator, owner: InstanceId, id: InstanceId) -> bool {
+        self.alive(id) && self.validator_takes(validator, owner, id)
     }
 
     /// The talents of the mode that a switch has just made current (2BCBDC4, 2A7838C). An aura enters
@@ -258,6 +255,7 @@ impl BattleController {
         }
         let run = Arc::clone(&self.running_game().run);
         let mode = self.unit(id).mode;
+        self.reset_auras(id);
         let talents = run.squad[self.character(id).card].talents.iter();
         for (index, talent) in talents.enumerate().filter(|(_, t)| t.mode == Some(mode)) {
             for passive in &talent.passives {
@@ -330,20 +328,20 @@ impl BattleController {
             let mut talents = run.squad[operator.card].talents.iter().enumerate();
             talents.find_map(|(index, talent)| {
                 let aura = talent.aura.as_ref()?;
-                let Among::Others(reach) = &aura.among else {
+                let Among::Others(range, _) = aura.among else {
                     return None;
                 };
-                (talent.mode == Some(unit.mode)).then_some((id, index, aura, reach))
+                (talent.mode == Some(unit.mode)).then_some((id, index, aura, range))
             })
         };
         let owners: Vec<_> = self.units().filter_map(aura).collect();
-        for (owner, talent, aura, reach) in owners {
+        for (owner, talent, aura, range) in owners {
             let ids = self.units().map(|(id, _)| id);
-            let enters = |&id: &_| self.enters(owner, talent, reach, id);
+            let enters = |&id: &_| self.enters(owner, talent, range, id);
             let entered: Vec<_> = ids.filter(enters).collect();
             for target in entered {
                 self.trig_or_queue_fixed_entity_event(target, |battle, target| {
-                    if battle.unit(target).has(Flag::AllyTargetFree) {
+                    if !battle.aura_takes(&aura.validator, owner, target) {
                         // The contact begins only once, so nothing asks again.
                         let met = (talent, ObjectPtr::new(battle, target), None);
                         battle.character_mut(owner).granted.push(met);
@@ -368,7 +366,7 @@ impl BattleController {
             let talents = &run.squad[self.character(owner).card].talents;
             self.leave_auras(owner, id, |by| {
                 let aura = talents[by].aura.as_ref();
-                aura.is_some_and(|aura| matches!(aura.among, Among::Others(_)))
+                aura.is_some_and(|aura| matches!(aura.among, Among::Others(..)))
             });
         }
     }
@@ -386,9 +384,8 @@ impl BattleController {
         }
     }
 
-    /// The validator 3071588 lets a free ally pass, as in [`Self::tagged`]. What has entered is known
-    /// to the ability alone, and by its allocation (30715B4-162C).
-    fn enters(&self, owner: InstanceId, talent: usize, reach: &Reach, target: InstanceId) -> bool {
+    /// What has entered is known to the ability alone, and by its allocation (30715B4-162C).
+    fn enters(&self, owner: InstanceId, talent: usize, range: RangeId, target: InstanceId) -> bool {
         let mut granted = self.character(owner).granted.iter();
         let entered = |&(by, unit, _): &(usize, ObjectPtr, Option<BuffId>)| {
             by == talent && unit.lock(self) == Some(target)
@@ -398,7 +395,7 @@ impl BattleController {
             && self.alive(owner)
             && self.alive(target)
             && !granted.any(entered)
-            && self.reaches(owner, reach, target)
+            && self.range_touches(&self.unit(owner).ranges[range.0], target)
     }
 
     /// AuraAbility.DealTargetTouched 3070E9C, GlobalAuraAbility.DealTarget 307F2A8.

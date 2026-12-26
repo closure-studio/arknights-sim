@@ -2,12 +2,14 @@
 //! 596 and 608, and Meteor (580) casts S2 in F1440 on five of the six enemies in her range.
 use super::ability_tests::captured_battle;
 use super::buff_tests::{flagged, stunning};
+use super::search_tests::{Finder, selector};
 use super::side_tests::{DATA, start};
 use super::*;
 use crate::engine::{Attribute, Flag, InstanceId};
-use crate::entity::{Limit, Order, Reach};
+use crate::parts::sorts;
 use crate::stage::SpSource;
 use crate::trace::Trace;
+use serde_json::json;
 
 const C4: &str = include_str!("../../../tests/references/94-p56c.4.wk_armor_2.trace");
 const METEOR: u32 = 580;
@@ -86,10 +88,10 @@ fn hide(b: &mut BattleController, uids: &[u32]) {
 fn a_blocker_takes_those_it_holds_and_then_the_oldest_in_its_range() {
     let base = at(1445);
     let id = unit(&base, POPUKAR);
-    let mut selector = base.unit(id).triggers[0].selector.clone();
-    assert!(selector.rules.limit == Limit::Blocks);
-    assert!(matches!(selector.rules.order, Order::Oldest));
-    selector.reach = Reach::Circle(100.);
+    let own = Finder {
+        class: base.unit(id).searches.selectors[0].class.clone(),
+        ..Finder::circle(100., json!({}))
+    };
     let everyone: Vec<_> = base
         .enemies()
         .map(|(id, _)| base.instance_uid(id))
@@ -113,15 +115,18 @@ fn a_blocker_takes_those_it_holds_and_then_the_oldest_in_its_range() {
             .overwrite(Attribute::BlockCnt, Fp::from(blocks));
         b.character_mut(id).blocked = held.iter().map(|&uid| unit(&b, uid)).collect();
         hide(&mut b, hidden);
-        let found = b.select(id, &selector).into_iter();
+        let found = own.found(&b, id).into_iter();
         let found: Vec<_> = found.map(|id| b.instance_uid(id)).collect();
         assert_eq!(found, expected, "{blocks} {held:?} {hidden:?}");
     }
     // One that finds a single target takes the first of the same list.
     let mut b = base.clone();
     b.character_mut(id).blocked = vec![unit(&b, 608)];
-    selector.rules.limit = Limit::Most(1);
-    assert_eq!(b.select(id, &selector), [unit(&b, 608)]);
+    let own = Finder {
+        class: selector("BlockedOrAdvancedSelector", json!({ "_postFilter": 0 })),
+        ..own
+    };
+    assert_eq!(own.found(&b, id), [unit(&b, 608)]);
 }
 
 /// The attack SP come once per cast (2692534-90), however many targets it reaches.
@@ -154,9 +159,12 @@ fn a_cast_on_as_many_as_it_can_block_gives_one_attack_sp() {
     c.unit.sp.kinds = SpSource::Attack as i32;
     c.unit.sp.set(Fp::from(0));
     c.unit.overwrite(Attribute::BlockCnt, Fp::from(3));
-    for trigger in &mut c.unit.triggers {
-        assert!(trigger.selector.rules.limit == Limit::Blocks);
-        trigger.selector.reach = Reach::Circle(100.);
+    let ranges = c.unit.ranges.clone();
+    for range in ranges {
+        b.ranges.get_mut(&range).shapes = vec![Shape::Circle {
+            center: (0., 0.),
+            radius: 100.,
+        }];
     }
     assert!(b.enemies().count() > 3);
     run_to(&mut b, 1474);
@@ -297,8 +305,9 @@ fn the_debuff_of_a_shot_weakens_its_own_target_before_the_damage() {
     let found: Vec<_> = b.enemies().map(|(id, _)| id).take(2).collect();
     other.refund_skill(id);
     assert_eq!(found.len(), 2);
-    let (_, targets) = other.before_attack(id, crate::entity::AbilityId(0), found.clone());
-    assert_eq!(targets, found[..1]);
+    let (ability, target) = other.before_attack(id, crate::entity::AbilityId(0), found[0]);
+    assert_ne!(ability, crate::entity::AbilityId(0));
+    assert_eq!(target, found[0]);
     // 1599960-83: the first attack with 4 SP pays all of them, and launches 17 frames later.
     assert_eq!(before, 4 << 32);
     run_to(&mut b, frame + 60);
@@ -331,4 +340,55 @@ fn the_debuff_of_a_shot_weakens_its_own_target_before_the_damage() {
         "-1563368098304",
     ];
     assert_eq!(hits[..6], expected);
+}
+
+/// 2AFCC58: each candidate that is alive is asked once, in the order in which they come, and goes before the
+/// first that does not precede it. So RANDOM draws for one candidate alone and for those that the limit drops,
+/// and ALL has no limit.
+#[test]
+fn a_sort_asks_each_living_candidate_once() {
+    let mut b = at(1400);
+    let six = SIX.map(|uid| unit(&b, uid));
+    let rank = |b: &mut BattleController, kind, most, from: &[InstanceId]| {
+        let mut found = from.to_vec();
+        let before = b.random_imp().clone();
+        b.rank(&mut found, sorts(kind).unwrap(), six[0], most);
+        let draws = (0..).find(|&draws| {
+            let mut random = before.clone();
+            (0..draws).for_each(|_| _ = random.value());
+            random.value() == b.random_imp().clone().value()
+        });
+        let uids = found.iter().map(|&id| b.instance_uid(id));
+        (uids.collect::<Vec<_>>(), draws.unwrap())
+    };
+    let mut reversed = six;
+    reversed.reverse();
+    assert_eq!(rank(&mut b, 0, 1, &reversed), (SIX.to_vec(), 0));
+    let (all, draws) = rank(&mut b.clone(), 14, 128, &six);
+    assert_eq!((all.len(), draws), (6, 6));
+    let (first, draws) = rank(&mut b.clone(), 14, 2, &six);
+    assert_eq!((&*first, draws), (&all[..2], 6));
+    assert_eq!(rank(&mut b.clone(), 14, 1, &six[..1]).1, 1);
+    // One that is dead is not asked, and the first before itself.
+    b.unit_mut(six[1]).hp = Fp::from(0);
+    assert_eq!(rank(&mut b.clone(), 14, 128, &six).1, 5);
+    assert_eq!(rank(&mut b, 11, 1, &six).0, [SIX[0]]);
+}
+
+/// 2B02084: hatred alone compares in steps of 0.1, but behind the defence in steps of 0.001.
+#[test]
+fn equal_steps_leave_the_order_to_the_uid() {
+    let mut b = at(1400);
+    let pair = [576, 578].map(|uid| unit(&b, uid));
+    fn weigh(b: &mut BattleController, id: InstanceId, _: InstanceId) -> Option<Weights> {
+        let near = b.instance_uid(id) == 578;
+        let weight = Fp::from_float(if near { 3.13 } else { 3.17 });
+        let prior = Fp::from(0);
+        Some(Weights { prior, weight })
+    }
+    for (number, first) in [(4, 576), (75, 576), (8, 578), (22, 578)] {
+        let mut found = pair.to_vec();
+        b.rank(&mut found, &Sort { number, weigh }, pair[0], 1);
+        assert_eq!(found, [unit(&b, first)], "{number}");
+    }
 }

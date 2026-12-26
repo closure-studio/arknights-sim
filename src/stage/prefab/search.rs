@@ -1,240 +1,303 @@
-use super::combat::{Class, awakes};
+use super::combat::awakes;
 use super::common::short;
 use super::*;
-use crate::entity::{Limit, Order, Preference, Rules, TargetSide};
+use crate::engine::{RangeData, SelectorClass, SelectorData, Shape, TriggerClass, TriggerData};
+use crate::entity::{Searches, SelectorId, TriggerId};
 use crate::math::EPS;
-use crate::read::Rule::Targets;
+use crate::parts::target::range::Colliders;
+use crate::parts::{RANGES, SELECTORS, TRIGGERS, find};
+use crate::read::Rule::Scope;
 
-const ADVANCED: &str = "Torappu.Battle.AdvancedSelector";
-const BLOCKED_OR_ADVANCED: &str = "Torappu.Battle.BlockedOrAdvancedSelector";
-const SECONDARY_FILTER: &str = "Torappu.Battle.SecondaryFilterAdvancedSelector";
+/// A selector of a prefab with the range beside it.
+#[derive(Clone)]
+pub(in crate::stage) struct SelectorPrefab {
+    path_id: i64,
+    class: Arc<dyn SelectorClass>,
+    range: Option<(i64, RangeData)>,
+}
 
-/// The trigger and the rules of its selector, which must be the `own` one of an ability that chooses
-/// its targets itself: it searches again as it is cast (2693EAC), and finds the same.
-pub(super) fn search(
+/// A trigger of a prefab with its selector, or with the triggers of a group.
+#[derive(Clone)]
+pub(in crate::stage) struct TriggerPrefab {
+    path_id: i64,
+    class: Arc<dyn TriggerClass>,
+    selector: Option<SelectorPrefab>,
+    children: Vec<TriggerPrefab>,
+}
+
+impl SelectorPrefab {
+    /// It in a unit, which has each component once.
+    pub fn set_up(&self, searches: &mut Searches) -> SelectorId {
+        let range = self.range.clone().map(|range| searches.range(range));
+        let class = self.class.clone();
+        searches.selector(self.path_id, SelectorData { class, range })
+    }
+}
+
+impl TriggerPrefab {
+    pub fn set_up(&self, searches: &mut Searches) -> TriggerId {
+        let selector = self.selector.as_ref().map(|own| own.set_up(searches));
+        let children = self.children.iter().map(|own| own.set_up(searches));
+        let children = children.collect();
+        let data = TriggerData {
+            class: self.class.clone(),
+            selector,
+            children,
+        };
+        searches.trigger(self.path_id, data)
+    }
+}
+
+/// The trigger of an ability that needs a target.
+pub(super) fn trigger(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     trigger: Option<&Trigger>,
     character: bool,
-    class: Class,
-    own: Option<i64>,
-) -> Checked<(i64, Rules)> {
-    let trigger = trigger
-        .filter(|t| t.class == "Torappu.Battle.SelectorTrigger")
-        .ok_or_else(|| f.reject("class", Targets("require SelectorTrigger")))?;
-    let component = |id: i64| &h.components[&h.ids[&id]];
-    // It searches on below the object of a mode that is off, once it has awoken.
-    awakes(f, h, component(trigger.path_id).owner);
-    let flags = &[
-        ("_keepTarget", 0),
-        ("_minTargetNum", 1),
-        ("_overrideSearchTargetTick", -1),
-    ];
-    let d = &component(trigger.path_id).data;
-    d.flags(f, Targets, flags);
-    d.close(f);
-    let selector = trigger.selector.as_ref().map(|s| s.path_id);
-    if own.is_some() && own != selector {
-        let rule = Targets("require the _selector of the ability");
-        return Err(f.reject("selector", rule));
-    }
-    Ok((
-        trigger.path_id,
-        rules(f, h, selector, character, class, own.is_some())?,
-    ))
+) -> Checked<TriggerPrefab> {
+    let trigger = trigger.ok_or_else(|| f.reject("class", Data("require a trigger")))?;
+    let read = any_trigger(f, h, trigger.path_id, character)?;
+    // The attacks that a run executes are cast on a target.
+    let rule = Abilities("require a trigger with a target: an ability without one comes with T8");
+    f.check(read.class.aims(), short(&trigger.class), rule);
+    Ok(read)
 }
 
-/// The rules of the selector `path_id`. Only an ability with a selector of its own takes `many`
-/// targets; another one takes the first (2694688). Native lets any ability have any side and order; here a heal needs those of a heal and an
-/// attack those of an attack.
-pub(super) fn rules(
+fn any_trigger(
+    f: &Faults<'_>,
+    h: &Hierarchy<'_>,
+    path_id: i64,
+    character: bool,
+) -> Checked<TriggerPrefab> {
+    let component = &h.components[&h.ids[&path_id]];
+    let name = short(component.name);
+    let read = find(TRIGGERS, name).ok_or_else(|| {
+        let rule = "require another trigger: this one comes with P6";
+        f.reject(name, Scope(rule))
+    })?;
+    // It searches on below the object of a mode that is off, once it has awoken.
+    awakes(f, h, component.owner);
+    let d = &component.data;
+    let class = read(&mut Raw(f, d));
+    let mut children = Vec::new();
+    if d.declares("_triggers") {
+        // Its own selector is that of the ability (2B45BA8), and only the single-point queries ask for more.
+        d.ignore(Unused::T11, &["_useRealCheckTargetIn"]);
+        d.ignore(
+            Unused::Native,
+            &["_isOverrideSelector", "_overrideSelector"],
+        );
+        let missing = || f.reject("_triggers", Data("require triggers of this prefab"));
+        let list = d.get("_triggers").map_err(|_| missing())?;
+        for slot in list.elements().map_err(|_| missing())? {
+            let child = slot.trigger(h).ok().flatten().ok_or_else(missing)?;
+            children.push(any_trigger(
+                &f.below("_triggers."),
+                h,
+                child.path_id,
+                character,
+            )?);
+        }
+    }
+    d.close(f);
+    let class = class?;
+    // Awake 2B49758 takes that on its own object.
+    let selector = if class.extends() || class.finds_tiles() {
+        let mut beside = h.components.values().filter(|c| c.owner == component.owner);
+        let own = beside.find(|c| modes::is_selector(c.name)).map(|c| c.id);
+        Some(selector(
+            &f.below("selector."),
+            h,
+            own,
+            character,
+            class.finds_tiles(),
+        )?)
+    } else {
+        None
+    };
+    Ok(TriggerPrefab {
+        path_id,
+        class,
+        selector,
+        children,
+    })
+}
+
+/// The selector `path_id`, of `tiles` or of units.
+pub(super) fn selector(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     path_id: Option<i64>,
     character: bool,
-    class: Class,
-    many: bool,
-) -> Checked<Rules> {
-    let classes = [ADVANCED, BLOCKED_OR_ADVANCED, SECONDARY_FILTER];
-    let selector = path_id.and_then(|id| h.components.get(h.ids.get(&id)?));
-    let selector = selector.filter(|s| classes.contains(&s.name));
-    let selector = selector.ok_or_else(|| {
-        let rule = "require AdvancedSelector, BlockedOrAdvancedSelector or SecondaryFilterAdvancedSelector";
-        f.reject("selector", Targets(rule))
+    tiles: bool,
+) -> Checked<SelectorPrefab> {
+    let component = path_id.and_then(|id| h.components.get(h.ids.get(&id)?));
+    let component =
+        component.ok_or_else(|| f.reject("class", Data("require a selector of this prefab")))?;
+    let name = short(component.name);
+    let read = find(SELECTORS, name).ok_or_else(|| {
+        let rule = "require another selector: this one comes with P6";
+        f.reject(name, Scope(rule))
     })?;
-    awakes(f, h, selector.owner);
-    let d = &selector.data;
-    let (side, target_side, order) = if matches!(class, Class::RangedHeal | Class::Heal) {
-        d.flags(f, Targets, &[("_postFilter", 3)]);
-        (TargetSide::Same, 1, Ok(Order::LowestHpRatio))
-    } else {
-        let filter = d.value("_postFilter").and_then(Value::as_i64);
-        let order = match filter {
-            Some(0) if character => Ok(Order::Oldest),
-            Some(6) if character => Ok(Order::FlyerThenHatred),
-            Some(8) if character => Ok(Order::DefenceThenHatred),
-            Some(27) if character => Ok(Order::MassThenHatred),
-            Some(4) => Ok(Order::Hatred),
-            _ => {
-                let rule = "require hatred (4), or on an operator the oldest (0), flyers (6), DEF (8) or mass (27) first";
-                Err(f.reject("_postFilter", Targets(rule)))
-            }
-        };
-        (TargetSide::Opposite, 2, order)
-    };
-    let flags = &[
-        ("_targetSide", target_side),
-        ("_targetCategory", 1),
-        ("_ignoreTargetFree", 0),
-        ("_onlyIgnoreSomeOfTargetFreeCase", 0),
-        ("_ignoreMotionMode", 0),
-        ("_ignoreHitRange", 0),
-        ("_forceIgnoreCamouflage", 0),
-        ("_sortByTauntAtLast", 0),
-        ("_ignoreAllyTargetFree", 0),
-        ("_ignoreHealFree", 0),
-        ("_needProfessionMask", 0),
-        ("_excludeSomeAbnormalFlags", 0),
-        ("_checkUnitType", 0),
-        ("_excludeOwner", 0),
-        ("_abilityInputTargetAsSortSource", 0),
-    ];
-    d.flags(f, Targets, flags);
-    let motion = d.value("_targetMotion");
-    let known = motion.is_some_and(|m| *m == 1 || *m == 3);
-    let rule = Targets("require ground (1) or all (3)");
-    f.check(known, "_targetMotion", rule);
-    // No board has an entry with this key (2AB6D48-60): that of a slot is empty, and that of a skill is
-    // refused with it.
-    let rule = Targets("require max_target");
-    d.text(f, "_maxTargetKey", "max_target", rule);
-    let rule = Targets("require an empty string");
-    d.text(f, "_maxTargetExtraKey", "", rule);
-    let hooked = d.value("_targetOptionHookedKeys").and_then(Value::as_array);
-    let rule = Targets("require an empty list");
-    let unhooked = hooked.is_some_and(Vec::is_empty);
-    f.check(unhooked, "_targetOptionHookedKeys", rule);
-    let blocked_first = selector.name == BLOCKED_OR_ADVANCED;
-    let limited = "_limitedMaxTargetNumToBlockedCnt";
-    if blocked_first {
-        d.flags(f, Targets, &[("_allowZeroBlockCntLimit", 0)]);
-    }
-    let limit = if !many {
-        d.flags(f, Targets, &[("_limitTargetNum", 1), ("_maxNum", 1)]);
-        if blocked_first {
-            d.flags(f, Targets, &[(limited, 0)]);
-        }
-        Ok(Limit::Most(1))
-    } else if blocked_first && !d.is(limited, 0) {
-        // The lower of the two counts.
-        d.flags(f, Targets, &[("_limitTargetNum", 0), (limited, 1)]);
-        d.ignore(Unused::Native, &["_maxNum"]);
-        Ok(Limit::Blocks)
-    } else if d.is("_limitTargetNum", 0) {
-        d.ignore(Unused::Native, &["_maxNum"]);
-        Ok(Limit::Most(128))
-    } else {
-        d.flags(f, Targets, &[("_limitTargetNum", 1)]);
-        let most = d.value("_maxNum").and_then(Value::as_u64);
-        let most = most.filter(|most| (1..=128).contains(most));
-        let missing = || f.reject("_maxNum", Targets("require 1 through 128"));
-        let most = most.ok_or_else(missing);
-        most.map(|most| Limit::Most(most as usize))
-    };
-    let mut first = Ok(None);
-    if selector.name == SECONDARY_FILTER {
-        let enemies = character && target_side == 2;
-        first = match d.value("_secondaryFilter") {
-            Some(filter) if *filter == 0 => Ok(Some(Preference::Flyer)),
-            Some(filter) if *filter == 1 && enemies => Ok(Some(Preference::Ranged)),
-            Some(filter) if *filter == 2 && enemies => {
-                let tag = d.value("_filterTag").and_then(Value::as_str);
-                let tag = tag.filter(|tag| !tag.is_empty());
-                let tag = tag.map(|tag| Some(Preference::Tagged(tag.into())));
-                tag.ok_or_else(|| f.reject("_filterTag", Data("require a tag")))
-            }
-            _ => {
-                let rule = "require flyers (0), or for an attack of an operator ranged units (1) or a tag (2)";
-                Err(f.reject("_secondaryFilter", Targets(rule)))
-            }
-        };
-        let flags = &[("_withoutThisBuff", 0), ("_filterBuffSource", 0)];
-        d.flags(f, Targets, flags);
-        let tile = "_excludeEnemyInRootTileAtFirst";
-        d.text(f, tile, "", Targets("require an empty string"));
-        // Only for the tag (2B19BE4).
-        d.ignore(Unused::Native, &["_filterTag"]);
+    awakes(f, h, component.owner);
+    let d = &component.data;
+    let class = read(&mut Raw(f, d));
+    let ways = d.is("_secondaryFilter", 1) || d.is("_secondaryFilter", 5);
+    if d.declares("_secondaryFilter") && ways {
+        // Enemies alone have an applyWay that is known.
+        let rule = Abilities(
+            "require an attack of an operator on enemies: the applyWay of others comes with T8",
+        );
+        f.check(
+            character && d.is("_targetSide", 2),
+            "_secondaryFilter",
+            rule,
+        );
     }
     d.close(f);
-    range(f, h, selector.owner, character);
-    Ok(Rules {
-        blocked_first,
-        side,
-        ground_only: motion.is_some_and(|m| *m == 1),
-        first: first?,
-        order: order?,
-        limit: limit?,
+    let class = class?;
+    let rule = Data("require a selector of units, or of tiles for a trigger of tiles");
+    f.check(class.finds_tiles() == tiles, name, rule);
+    // Awake 2B18FF4. Only a RangeSelector serializes how many it takes.
+    let ranged = d.declares("_limitTargetNum");
+    let range = ranged.then(|| range(f, h, component.owner)).transpose()?;
+    Ok(SelectorPrefab {
+        path_id: component.id,
+        class,
+        range,
     })
 }
 
-/// The range that a selector binds on its own GameObject (RangeSelector.Awake 2B18FF4), or an aura
-/// (3071C40), must be the one whose size comes from the tables: an operator's from `rangeId`, an
-/// enemy's from `rangeRadius`. The search takes that size as it is, so nothing else may shape it.
-pub(super) fn range(f: &Faults<'_>, h: &Hierarchy<'_>, owner: usize, character: bool) {
-    let (class, rule) = if character {
-        let rule = "require AutoLoadBoxRange and no other range";
-        ("Torappu.Battle.AutoLoadBoxRange", rule)
-    } else {
-        let rule = "require CircleRange and no other range";
-        ("Torappu.Battle.CircleRange", rule)
-    };
-    let components = || h.components.values();
-    let mut ranges = components().filter(|c| c.owner == owner && modes::is_range(c.name));
-    let d = match (ranges.next(), ranges.next()) {
-        (Some(c), None) if c.name == class => &c.data,
-        _ => {
-            f.reject("range", Targets(rule));
-            return;
-        }
-    };
-    let flags = &[("_useBlackboardRangeId", 0), ("_extendable", 0)];
-    d.flags(f, Targets, flags);
-    let factor = d.is("_scaleble", 1);
-    let own = &f.below(&format!("{}.", short(class)));
+/// The range on the object `owner`, which a selector (2B18FF4) or an aura (3071C40) takes there.
+pub(super) fn range(f: &Faults<'_>, h: &Hierarchy<'_>, owner: usize) -> Checked<(i64, RangeData)> {
+    let mut beside = h.components.values().filter(|c| c.owner == owner);
+    let range = beside.find(|c| modes::is_range(c.name));
+    let range = range.ok_or_else(|| f.reject("range", Data("require one on its object")))?;
+    let class = short(range.name);
+    let own = &f.below(&format!("{class}."));
+    let read = find(RANGES, class).ok_or_else(|| {
+        let rule = "require another range: this one comes with P6";
+        f.reject(class, Scope(rule))
+    })?;
+    let d = &range.data;
+    let reads_board = d.on(own, Scope, "_useBlackboardRangeId");
+    let colliders = colliders(own, h, owner);
+    let class = read(&mut Raw(own, d), colliders?)?;
     d.close(own);
-    // The colliders are measured in world space (2A99C1C-CAC, 2A9AB60-ABB0).
-    let own_size = |n: usize| h.nodes[n].scale == [1f32.to_bits(); 3];
-    let rule = Targets("require scale 1 on the object of the range and on those above it");
-    f.check(h.chain(owner).all(own_size), "m_LocalScale", rule);
-    // PhysicsRange.FetchColliders 2AB1124 takes those on the object and below it.
-    let below =
-        |c: &&Component<'_>| c.name.ends_with("Collider2D") && h.chain(c.owner).any(|n| n == owner);
-    let mut colliders = components().filter(below);
-    if character {
-        let rule = Targets("require none on or below AutoLoadBoxRange, which adds its own boxes");
-        f.check(colliders.next().is_none(), "Collider2D", rule);
-        let straight = |n: usize| {
-            let [x, y, z, _] = h.nodes[n].rotation.map(f32::from_bits);
-            [x, y, z].iter().all(|v| v.abs() <= EPS)
-        };
-        let rule = Targets("require no rotation of the object of the range and of those above it");
-        f.check(h.chain(owner).all(straight), "m_LocalRotation", rule);
-        return;
-    }
-    let radius = match (colliders.next(), colliders.next()) {
-        (Some(c), None) if c.owner == owner => match c.kind {
-            Kind::CircleCollider2D { radius, .. } => Some(radius),
-            _ => None,
+    Ok((
+        range.id,
+        RangeData {
+            class,
+            turns: turns(h, owner),
+            reads_board: reads_board?,
         },
-        _ => None,
+    ))
+}
+
+/// Whether the object `node` turns with its unit: below the body of a mode, its own object without another
+/// (2BD0FEC, 27B6B48, 2B66038), or below the `_directionTransform` (27B6C30), as a whole skill is (2B6C8F4).
+fn turns(h: &Hierarchy<'_>, node: usize) -> bool {
+    let below = |object: usize| h.chain(node).any(|n| n == object);
+    let mut unit = false;
+    for c in h.components.values() {
+        for (field, own) in [
+            ("_bodyTransform", Some(c.owner)),
+            ("_directionTransform", None),
+        ] {
+            if !c.data.declares(field) {
+                continue;
+            }
+            unit = true;
+            let object = c
+                .data
+                .get(field)
+                .and_then(|object| object.target(&h.ids))
+                .ok()
+                .flatten();
+            let object = object
+                .and_then(|object| Some(h.components.get(&object)?.owner))
+                .or(own);
+            if object.is_some_and(below) {
+                return true;
+            }
+        }
+    }
+    !unit
+}
+
+/// What a range on the object `owner` takes from it and those below it (PhysicsRange.FetchColliders 2AB1124),
+/// as it lies for a unit that faces up.
+fn colliders(f: &Faults<'_>, h: &Hierarchy<'_>, owner: usize) -> Checked<Colliders> {
+    let near = |n: usize| {
+        h.nodes[n].rotation.map(f32::from_bits)[..3]
+            .iter()
+            .all(|v| v.abs() <= EPS)
     };
-    let Some(radius) = radius else {
-        let rule = "require one on the object of the range and no other collider on or below it";
-        f.reject("CircleCollider2D", Targets(rule));
-        return;
+    let whole = |n: usize| h.nodes[n].scale == [1f32.to_bits(); 3];
+    let plain = h.chain(owner).all(|n| near(n) && whole(n));
+    let mut shapes = Vec::new();
+    let mut first = (0., 0.);
+    for c in h.components.values() {
+        if !c.name.ends_with("Collider2D") || !h.chain(c.owner).any(|n| n == owner) {
+            continue;
+        }
+        let below = || h.chain(c.owner).take_while(|&n| n != owner);
+        // GetComponentsInChildren passes over what is off.
+        if !below().all(|n| h.nodes[n].active) {
+            continue;
+        }
+        let place = |axis: usize| {
+            let own = |n: usize| f32::from_bits(h.nodes[n].position[axis]);
+            below().map(own).sum::<f32>()
+        };
+        // Its centre is the object, whatever its offset, but for one that this moves (2A99E38, 2A9AAAC).
+        let mut near_by = h.components.values().filter(|o| o.owner == c.owner);
+        let fixed = near_by.any(|o| o.name == "Torappu.Battle.CircleColliderOverlapFixed");
+        let circle = matches!(c.kind, Kind::CircleCollider2D { .. });
+        let own = c.owner == owner && shapes.is_empty() && circle && !fixed;
+        let rule =
+            Scope("require neither a scale nor a rotation, but for a circle on the object itself");
+        f.check(
+            own || plain && below().all(|n| near(n) && whole(n)),
+            c.name,
+            rule,
+        );
+        shapes.push(match c.kind {
+            Kind::CircleCollider2D { radius, offset, .. } => {
+                let offset = offset.map(f32::from_bits);
+                if shapes.is_empty() {
+                    first = offset.into();
+                }
+                let [x, y] = if fixed { offset } else { [0.; 2] };
+                Shape::Circle {
+                    center: (place(0) + x, place(1) + y),
+                    radius: f32::from_bits(radius),
+                }
+            }
+            Kind::BoxCollider2D { offset, size } => {
+                let [x, y] = offset.map(f32::from_bits);
+                let [width, height] = size.map(f32::from_bits);
+                Shape::Box {
+                    center: (place(0) + x, place(1) + y),
+                    size: (width, height),
+                }
+            }
+            _ => return Err(f.reject(c.name, Scope("require circles and boxes"))),
+        });
+    }
+    // TransformVector 2A99C44: a tilt about its own x axis leaves the radius as it is.
+    let about_x = |n: usize| {
+        let [_, y, z, _] = h.nodes[n].rotation.map(f32::from_bits);
+        y.abs() <= EPS && z.abs() <= EPS
     };
-    // The flag makes `rangeRadius` a factor of the collider's radius (2A9BBAC-C10).
-    let factor = factor && radius == 1f32.to_bits();
-    let rule = Targets("require 0, or 1 with a collider radius of 1");
-    f.check(factor || d.is("_scaleble", 0), "_scaleble", rule);
+    let rule = Scope("require no rotation but about its x axis");
+    f.check(h.chain(owner).all(about_x), "m_LocalRotation", rule);
+    let scale = h.chain(owner).map(|n| f32::from_bits(h.nodes[n].scale[0]));
+    let scale = scale.product::<f32>();
+    Ok(Colliders {
+        shapes,
+        scale,
+        offset: first,
+        plain,
+    })
 }

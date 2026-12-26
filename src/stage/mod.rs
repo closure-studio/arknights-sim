@@ -10,6 +10,7 @@ pub(crate) mod squad;
 mod talent;
 pub use squad::{Input, Member, Module, Operation, Run};
 pub(crate) mod route;
+pub(crate) use map::Tile;
 #[cfg(test)]
 pub(crate) use talent::ActiveTalent;
 pub(crate) use talent::{Among, Aura};
@@ -61,6 +62,7 @@ fn no_attack(attack: Attack, after: Arc<[AbilityBuff]>) -> AbilityData {
         interrupt_on_detach: false,
         end_anim: false,
         escape: Fp::from(0),
+        selects: None,
         at_event: false,
         after,
     }

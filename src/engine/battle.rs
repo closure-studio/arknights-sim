@@ -62,6 +62,8 @@ mod modifier_tests;
 #[cfg(test)]
 mod node_tests;
 #[cfg(test)]
+mod options_tests;
+#[cfg(test)]
 mod parallel_tests;
 mod player;
 mod push;
@@ -70,7 +72,8 @@ mod push_tests;
 #[cfg(test)]
 mod recovery_tests;
 mod scheduler;
-mod select;
+#[cfg(test)]
+mod search_tests;
 #[cfg(test)]
 mod sequence_tests;
 #[cfg(test)]
@@ -85,6 +88,7 @@ mod state;
 mod state_tests;
 #[cfg(test)]
 pub(super) mod talent_tests;
+mod target;
 #[cfg(test)]
 mod target_tests;
 #[cfg(test)]
@@ -97,6 +101,12 @@ pub(crate) use class::{UnitClass, Written};
 pub(crate) use lifecycle::Reason;
 pub(crate) use modifier::HpSwitches;
 pub(crate) use push::{FORCES, ZERO_INDEX};
+pub(crate) use target::{
+    Ask, Given, HitRangeProvider, MOST, OnTiles, OptionsData, Range, RangeClass, RangeData,
+    RangeOptions, RangeRef, RangeRow, RangeTable, Selector, SelectorClass, SelectorData,
+    SelectorRef, Shape, Sort, TargetOptions, TileFilter, Trigger, TriggerClass, TriggerData,
+    TriggerRef, Validator, ValidatorClass, Weights, turned_up,
+};
 
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.
 pub(crate) const FIXED_DELTA_TIME_FP: Fp = Fp::from_float(f32::from_bits(0x3D08_8880));
@@ -143,6 +153,7 @@ pub struct Game {
     retry_failed_logs: bool,
     result: Option<GameResult>,
     map_random: LegacyRandom,
+    on_tiles: OnTiles,
     /// By enemy template, the pooled objects. The last one to come is the first to go (49FD008, 49FC54C).
     pooled: Vec<Vec<Kept>>,
     scheduler: scheduler::Scheduler,
@@ -192,6 +203,10 @@ pub struct BattleController {
     pub(super) events: EventPool<BattleEvent>,
     /// The blackboards at run time, which more than one owner can share.
     pub(super) boards: Heap<super::Blackboard>,
+    /// More than one selector or aura can share a range.
+    ranges: Heap<Range>,
+    selectors: Heap<Selector>,
+    triggers: Heap<Trigger>,
 }
 
 impl BattleController {
@@ -238,6 +253,9 @@ impl BattleController {
             context: Call::default(),
             events: EventPool::default(),
             boards: Heap::default(),
+            ranges: Heap::default(),
+            selectors: Heap::default(),
+            triggers: Heap::default(),
         }
     }
 
@@ -278,6 +296,7 @@ impl BattleController {
             .on_map_random_reset(stage.random_seed, &mut map_random);
         self.game = Some(Game {
             map_random,
+            on_tiles: OnTiles::default(),
             // Loading has recycled one of each without Entity.Init (_CreateEnemyItem 2A2DCA0).
             pooled: vec![vec![Kept::default()]; stage.enemies.len()],
             player: player::Player::new(&run),

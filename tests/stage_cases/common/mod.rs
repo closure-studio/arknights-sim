@@ -130,7 +130,7 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
         STAGES: {"stages": {ID: stages["stages"][ID].take()}, "spNormalStageIdFor4StarList": [],
                  "actCustomStageDatas": {}, "stageStartConds": {}, "runeStageGroups": {}},
         LEVEL: read(LEVEL), DB: {"enemies": rows}, STORIES: {STORY: stories[STORY]},
-        MISC: {"levelScenePairs": {}, "miscConfig": {"slowDownTemplateKey": "slow_down", "defaultDozeAnim": "Idle"}},
+        MISC: {"levelScenePairs": {}, "tileTypeDict": {}, "miscConfig": {"slowDownTemplateKey": "slow_down", "defaultDozeAnim": "Idle"}},
         SCRIPTS: read(SCRIPTS), CHARS: {}, SKILLS: {},
         MODULES: {"equipDict": {}}, MODULE_LEVELS: {},
         TEMPLATES: templates,

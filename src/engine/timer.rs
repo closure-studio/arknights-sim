@@ -145,7 +145,7 @@ impl PeriodicTicker {
 }
 
 /// PeriodicTickerNoUpdateNeeded (cs 769453): waits for a frame number.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct FrameTicker {
     period: u32,
     pub next: u32,

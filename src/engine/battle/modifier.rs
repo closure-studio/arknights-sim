@@ -2,7 +2,7 @@ use super::{BattleController, Reason, Written};
 use crate::engine::context::{AttackInfo, Layer};
 use crate::engine::modifier::{CancelReason, Modifier, TargetType};
 use crate::engine::{Arg, BattleEvent, BuffEvent, Flag, Fp, InstanceId, ObjectPtr, UnitEvent};
-use crate::entity::{Base, Content, DamageType, HitBuff};
+use crate::entity::{Base, Content, DamageType, HitBuff, Spared};
 use crate::stage::SpSource;
 use crate::trace::Event;
 use std::sync::Arc;
@@ -214,10 +214,8 @@ impl BattleController {
     /// the modifier hurts a sleeper. One that has disappeared always is.
     pub(super) fn is_unhurtable(&self, id: InstanceId, modifier: &Modifier) -> bool {
         let unit = self.unit(id);
-        // IsStillTargetFreeWithImmuneFlag 27B5530.
-        let hidden = || !unit.located || unit.disappeared || unit.is_target_free_awake();
         let hurts = modifier.has(Modifier::DAMAGE_CAN_HURT_SLEEPING_ENTITY);
-        unit.invincible() && (!hurts || hidden())
+        unit.invincible() && (!hurts || unit.is_target_free(Spared::SLEEP))
     }
 
     pub(super) fn common_write_modifier(

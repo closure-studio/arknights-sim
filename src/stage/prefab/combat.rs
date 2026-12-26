@@ -1,16 +1,16 @@
 use super::animation::{Animations, ClipData, STATES};
 use super::common::{CAST, short};
-use super::search::search;
+use super::search::{SelectorPrefab, TriggerPrefab, selector, trigger};
 use super::skill::{EFFECTS, Start};
 use super::talent::{PASSIVE, TRAIT, TraitPrefab, buffs};
 use super::*;
-use crate::engine::Fp;
+use crate::engine::{Blackboard, Fp, OptionsData, RangeOptions};
 use crate::entity::{
     AbilityBuff, AbilityData, AbilityId, Attack, Base, Body, Casting, Clip, Combat, Content,
-    DamageType, Graphic, Hit, HitBuff, Mode, ModeEntry, Muzzle, Parabola, Reach, Refusal,
-    Replacement, Rules, Selector, Shot, TriggerId,
+    DamageType, Graphic, Hit, HitBuff, Mode, ModeEntry, Muzzle, Parabola, Refusal, Replacement,
+    Searches, Shot, Targeting,
 };
-use crate::read::Rule::{Abilities, Projectiles, Skills, Targets};
+use crate::read::Rule::{Abilities, Projectiles, Skills};
 use crate::read::{LoadError, Reported};
 use std::sync::Arc;
 /// The entry of the board that the hits of an attack multiply the attack with (3018F0C).
@@ -56,8 +56,10 @@ struct Skeleton {
 pub(in crate::stage) struct Slots {
     combat: Option<Slotted>,
     attack: Option<Slotted>,
-    /// The path ID of the trigger, and how it finds a target for the Attack slot.
-    search: Option<(i64, Rules)>,
+    /// That of the Attack slot.
+    trigger: Option<TriggerPrefab>,
+    /// `_updateAttackRangeExtendByAttributeDirty`.
+    follows: bool,
     hook: Judged<Hook>,
 }
 /// The keys that the `_animatorHooker` of a mode replaces while the mode is current (2BC4B08), each with
@@ -117,7 +119,6 @@ impl<T> Interned<T> {
 pub(in crate::stage) struct Loaded {
     combat: Option<(i64, AbilityData)>,
     attack: Option<(i64, AbilityData)>,
-    search: Option<(i64, Rules)>,
 }
 /// The ability classes that a slot may hold.
 #[derive(Clone, Copy)]
@@ -154,7 +155,7 @@ pub(super) struct Basic {
     escape: Fp,
     projectile: Option<Launch>,
     /// `_selector`, with which it chooses its targets itself (`_selectTargetSource` FROM_OWNER).
-    pub(super) selector: Option<i64>,
+    selector: Option<SelectorPrefab>,
     /// `_timeMode` FROM_ANIMATION.
     timed: bool,
     /// As [`AbilityData::at_event`].
@@ -503,6 +504,14 @@ fn end_key(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<String> {
 }
 
 impl Basic {
+    /// Its ActionPurposeMask.
+    fn purpose(&self) -> u8 {
+        match self.class {
+            Class::RangedHeal | Class::Heal => OptionsData::HEAL,
+            _ => OptionsData::DAMAGE,
+        }
+    }
+
     pub(super) fn read(
         f: &Faults<'_>,
         h: &Hierarchy<'_>,
@@ -551,16 +560,15 @@ impl Basic {
         if !(attacks && matches!(owner, Owner::Skill | Owner::Cast)) {
             no_active_buffs(f, d);
         }
-        let selector = d.value("_selector").and_then(|s| s[1].as_i64());
+        let own = d.value("_selector").and_then(|s| s[1].as_i64());
         // It searches again for the cast (2694514).
-        let owns = attacks && matches!(owner, Owner::Character | Owner::Cast) || itself;
-        let owns = owns && selector != Some(0);
-        match selector {
-            None => {
-                f.reject("_selector", Data("require a reference"));
-            }
-            Some(id) => f.check(owns || id == 0, "_selector", Targets("require null")),
-        }
+        let owns = own != Some(0) && !matches!(class, Class::EmptyAnimatedAbility);
+        let selector = match own {
+            None => Err(f.reject("_selector", Data("require a reference"))),
+            Some(0) => Ok(None),
+            Some(_) if !owns => Err(f.reject("_selector", Abilities("require null"))),
+            own => selector(&f.below("_selector."), h, own, owner != Owner::Enemy, false).map(Some),
+        };
         let source = if owns { 1 } else { 2 };
         let own_cap = cap(f, d);
         let interrupt_on_detach = d.on(f, Abilities, "_interruptAbilityOnDetach");
@@ -629,7 +637,7 @@ impl Basic {
             end: Faults::read(|f| end_key(f, d)),
             escape: escape?,
             projectile: projectile?,
-            selector: selector.filter(|_| owns),
+            selector: selector?,
             timed,
             at_event,
             aimed,
@@ -863,18 +871,6 @@ fn idle(field: &str, ability: &Ability) -> String {
     format!("{field} {} [0,{}]", ability.class, ability.path_id)
 }
 
-/// The body of a mode, its own object without another (2BD0FEC). As an operator comes, those of all its
-/// modes turn with it, and with them the ranges below them (2B66038, 27B6B48).
-fn body(h: &Hierarchy<'_>, mode: &UnitMode) -> Option<usize> {
-    let mode = &h.components[&h.ids[&mode.path_id]];
-    let body = mode.data.get("_bodyTransform");
-    let body = body.and_then(|body| body.target(&h.ids)).ok()?;
-    Some(match body {
-        Some(body) => h.components.get(&body)?.owner,
-        None => mode.owner,
-    })
-}
-
 impl Slots {
     fn read(
         f: &Faults<'_>,
@@ -931,34 +927,26 @@ impl Slots {
         };
         let combat = read("_combat", &mode.combat);
         let attack = read("_attack", &mode.attack);
-        let search = attack.as_ref().ok().and_then(Option::as_ref).map(|a| {
-            let Basic {
-                class, selector, ..
-            } = a.basic;
+        let attacks = attack.as_ref().is_ok_and(Option::is_some);
+        let trigger = attacks.then(|| {
             let f = &f.below("_attackTrigger.");
-            search(f, h, mode.trigger.as_ref(), character, class, selector)
+            trigger(f, h, mode.trigger.as_ref(), character)
         });
         for ability in &mode.general {
             f.reject(&idle("_generalAbilities", ability), Abilities(IDLE));
         }
         let own = &h.components[&h.ids[&mode.path_id]].data;
-        let flags = &[("_updateAttackRangeExtendByAttributeDirty", 0)];
-        own.flags(f, Targets, flags);
-        let bodies: Vec<_> = modes.iter().filter_map(|mode| body(h, mode)).collect();
-        let turned = |trigger: &Trigger| {
-            let trigger = h.components[&h.ids[&trigger.path_id]].owner;
-            h.chain(trigger).any(|node| bodies.contains(&node))
-        };
-        let turned = !character || mode.trigger.as_ref().is_none_or(turned);
-        let rule = Targets("require the body of a mode above the trigger");
-        f.check(turned, "_bodyTransform", rule);
+        let follows = own.on(f, Abilities, "_updateAttackRangeExtendByAttributeDirty");
         let hook = Hook::read(f, h, own);
+        // It decides what turns with the unit, for which each range asks.
+        let _ = own.get("_bodyTransform");
         own.close(f);
         let rule = Abilities("require null or a SimpleUnitAnimatorHooker that only replaces keys");
         Ok(Self {
             combat: combat?,
             attack: attack?,
-            search: search.transpose()?,
+            trigger: trigger.transpose()?,
+            follows: follows?,
             hook: hook.ok_or_else(|| vec![("_animatorHooker".into(), Some(rule))]),
         })
     }
@@ -1164,6 +1152,7 @@ impl FighterData {
             Kind::CircleCollider2D {
                 radius,
                 trigger: true,
+                ..
             } if c.owner == 0 => Some(f32::from_bits(radius)),
             _ => None,
         });
@@ -1187,7 +1176,7 @@ impl FighterData {
             c.data.unset(f, Cards, &["_animator"]);
             // With it turns the range of a skill (2B6C898, 27B6C30).
             let turned = "_directionTransform";
-            let rule = Targets("require an object that turns with the operator");
+            let rule = Abilities("require an object that turns with the operator");
             f.check(!c.data.empty(turned), turned, rule);
             let holder = c.data.get("_skinHolder");
             let holder = holder
@@ -1426,52 +1415,56 @@ impl PrefabData {
     }
 
     /// All modes as a run executes them. A run starts in mode 0 and rejects the unit
-    /// if it lacks something for it; for a later mode it keeps the reasons. The trigger of a mode
-    /// searches within its `reach`, which an enemy may lack. `admit` judges what depends on the
-    /// unit's own settings, and returns what the hits of the `_attack` multiply the attack with.
+    /// if it lacks something for it; for a later mode it keeps the reasons. The abilities of a mode reset
+    /// their selectors and ranges with this board and these `options`. `admit` judges what depends on
+    /// the unit's own settings, and returns what the hits of the `_attack` multiply the attack with.
     pub(in crate::stage) fn combat(
         &self,
         log: &Log,
         key: &str,
         character: bool,
-        reach: impl Fn(usize) -> Option<Reach>,
+        options: impl Fn(usize) -> (Arc<Blackboard>, RangeOptions),
         admit: impl Fn(&Log, usize, &Loaded) -> Checked<Fp>,
     ) -> Checked<Combat> {
         let modes = &self.graph(log, key)?.modes;
-        let trigger = |i: usize| modes[i].trigger.as_ref().map(|t| t.path_id);
-        let shares = |i, j| trigger(i).is_some() && trigger(i) == trigger(j);
-        for i in 1..modes.len() {
-            // Native would search with the range of the mode that is set up last in all of them.
-            if (0..i).any(|j| shares(i, j) && reach(i) != reach(j)) {
-                let field = format!("_modes[{i}]._attackTrigger");
-                let rule = "require one range for the modes that share a trigger";
-                self.reject(log, key, &field, Abilities(rule));
-            }
-        }
-        let mut abilities = Interned::default();
-        let mut triggers = Interned::default();
-        let mut add = |log: &Log, index, graphic, slots| -> Checked<Mode> {
+        let mut abilities = Interned::<AbilityData>::default();
+        let mut searches = Searches::default();
+        let mut add = |log: &Log, index, graphic, slots: &Slots| -> Checked<Mode> {
             let mode = self.loaded(log, key, index, graphic, slots)?;
             let scale = admit(log, index, &mode);
-            let selector = |(path, rules)| {
-                let rule = Targets("require a positive radius for an _attack");
-                let missing = || self.reject(log, key, "rangeRadius", rule);
-                let reach = reach(index).ok_or_else(missing)?;
-                Ok((path, Selector { rules, reach }))
-            };
-            let trigger = mode.search.map(selector).transpose()?;
             let scale = scale?;
-            let mut ability = |slot| AbilityId(abilities.index(slot));
-            let scaled = |(path, mut data): (_, AbilityData)| {
+            let targeting = |basic: &Basic| {
+                let (board, range) = options(index);
+                Arc::new(Targeting {
+                    board,
+                    purpose: basic.purpose(),
+                    range,
+                })
+            };
+            let mut ability = |own: Option<(i64, AbilityData)>, slot: &Option<Slotted>| {
+                let (own, Slotted { basic, .. }) = own.zip(slot.as_ref())?;
+                let selects = basic.selector.as_ref();
+                let selects = selects.map(|own| (own.set_up(&mut searches), targeting(basic)));
+                let id = abilities.index(own);
+                // UnitMode.OnInit does it for every mode, so that the last one decides (2BCA558).
+                abilities.values[id].selects = selects;
+                Some(AbilityId(id))
+            };
+            let attack = mode.attack.map(|(path, mut data)| {
                 data.attack.scale(scale);
                 (path, data)
-            };
-            let attack = mode.attack.map(scaled).map(&mut ability);
-            let trigger = trigger.map(|selector| TriggerId(triggers.index(selector)));
-            Ok(Mode {
-                combat: mode.combat.map(ability),
-                attack: attack.zip(trigger),
-            })
+            });
+            let attack = ability(attack, &slots.attack);
+            let combat = ability(mode.combat, &slots.combat);
+            let trigger = slots.trigger.as_ref().map(|own| own.set_up(&mut searches));
+            let attack = attack.zip(trigger);
+            if let (Some((_, trigger)), Some(slot)) = (attack, &slots.attack) {
+                searches.resets.push((trigger, targeting(&slot.basic)));
+                if slots.follows && slot.basic.selector.is_none() {
+                    searches.follows.push(trigger);
+                }
+            }
+            Ok(Mode { combat, attack })
         };
         let first = self.slots_of(log, key, 0, character);
         let (graphic, body, left) = self.stand(log, key)?;
@@ -1493,7 +1486,7 @@ impl PrefabData {
                 })
                 .collect(),
             abilities: abilities.values,
-            triggers: triggers.values,
+            searches: Arc::new(searches),
             default_mode: 0,
             strike: None,
             commons: Vec::new(),
@@ -1527,7 +1520,7 @@ impl PrefabData {
             self.reject(log, key, "Graphic", rule)
         });
         let hit = f.animations.hit.ok_or_else(|| {
-            let rule = Targets("require one constant hit mount point in the bake record");
+            let rule = Projectiles("require one constant hit mount point in the bake record");
             self.bake_error(log, key, "mountPoints", rule)
         });
         let graphic = graphic?;
@@ -1608,7 +1601,6 @@ impl PrefabData {
         Ok(Loaded {
             attack: attack?,
             combat: combat?,
-            search: slots.search.clone(),
         })
     }
 
@@ -1663,20 +1655,21 @@ impl PrefabData {
             interrupt_on_detach: basic.interrupt_on_detach,
             end_anim: basic.end.as_ref().is_ok_and(|end| !end.is_empty()),
             escape: basic.escape,
+            selects: None,
             at_event: basic.at_event,
             after: Arc::new([]),
         })
     }
 
     /// Adds the attack of a skill, as the operator `key` casts it, to its `combat`. Its hits put
-    /// `buffs` on their targets, and a selector of its own searches within `reach`.
+    /// `buffs` on their targets, and it resets its selector and its trigger with this board and `range`.
     pub(in crate::stage) fn skill_attack(
         &self,
         log: &Log,
         key: &str,
         (skill, scale): (&str, Fp),
         buffs: Vec<HitBuff>,
-        reach: Reach,
+        (board, range): (Arc<Blackboard>, RangeOptions),
         combat: &mut Combat,
     ) -> Checked<Casting> {
         let attack = self.skill(skill).and_then(SkillPrefab::attack);
@@ -1699,20 +1692,40 @@ impl PrefabData {
             f.animations.check_mixes(faults, keys);
             Ok(())
         })?;
+        let mut data = data?;
+        let searches = Arc::make_mut(&mut combat.searches);
+        let targeting = Arc::new(Targeting {
+            board,
+            purpose: attack.basic.purpose(),
+            range,
+        });
+        let selects = attack.basic.selector.as_ref();
+        data.selects = selects.map(|own| (own.set_up(searches), targeting.clone()));
         let ability = AbilityId(combat.abilities.len());
-        combat.abilities.push(data?);
-        Ok(match attack.start.clone() {
-            Start::Replace(search) => {
-                let trigger = search.map(|rules| {
-                    combat.triggers.push(Selector { rules, reach });
-                    TriggerId(combat.triggers.len() - 1)
-                });
+        combat.abilities.push(data);
+        let mut trigger = |own: &Option<TriggerPrefab>| {
+            let trigger = own.as_ref()?.set_up(searches);
+            searches.resets.push((trigger, targeting.clone()));
+            Some(trigger)
+        };
+        Ok(match &attack.start {
+            Start::Replace(own) => {
+                let trigger = trigger(own);
                 Casting::Attack(Replacement { ability, trigger })
             }
-            Start::Cast { rules, aimed } => {
+            &Start::Cast {
+                enters,
+                trigger: ref own,
+                searches,
+                needs,
+            } => {
                 combat.strike = Some(ability);
-                let selector = rules.map(|rules| Selector { rules, reach });
-                Casting::Strike { selector, aimed }
+                Casting::Strike {
+                    enters,
+                    trigger: trigger(own),
+                    searches,
+                    needs,
+                }
             }
         })
     }

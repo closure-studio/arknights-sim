@@ -75,12 +75,13 @@ impl BattleController {
     /// itself (2B7351C, 2B926E4), and without any target the state ends at once.
     pub(crate) fn enter_attack(&mut self, id: InstanceId, last: i32) {
         let found = if last == StateMachine::STOPPED {
-            self.find_attack(id)
+            let found = self.find_attack(id);
+            found.and_then(|(ability, target)| Some((ability, target?)))
         } else {
             self.unit_mut(id).found.take()
         };
-        match found.filter(|(_, targets)| !targets.is_empty()) {
-            Some((ability, targets)) => self.cast(id, ability, targets, true),
+        match found {
+            Some((ability, target)) => self.cast(id, ability, target, true),
             None => self.request_state(id, StateMachine::DEFAULT),
         }
     }

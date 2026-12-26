@@ -119,7 +119,7 @@ fn selector_source(class: &str) -> Option<SelectorSource> {
 }
 
 /// Matches exactly the 52 TargetSelector subclasses in schema.json.
-fn is_selector(class: &str) -> bool {
+pub(super) fn is_selector(class: &str) -> bool {
     class
         .strip_prefix("Torappu.Battle.")
         .is_some_and(|n| n.contains("Selector") && !n.starts_with("Abilities."))
@@ -131,6 +131,11 @@ pub(super) fn is_range(class: &str) -> bool {
     class.strip_prefix("Torappu.Battle.").is_some_and(|n| {
         n.contains("Range") && !n.contains("Selector") && !n.starts_with("Abilities.")
     })
+}
+
+/// Whether the class is a part of what finds targets: a trigger, a selector or a range.
+pub(super) fn finds(class: &str) -> bool {
+    selector_source(class).is_some() || is_selector(class) || is_range(class)
 }
 
 impl<'a> Slot<'a, '_> {

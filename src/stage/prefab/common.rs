@@ -1,9 +1,8 @@
-use super::combat::{Class, awakes, cap};
-use super::search::rules;
+use super::combat::{awakes, cap};
+use super::search::{self, SelectorPrefab};
 use super::skill::{ACTIVE, AFTER, EFFECTS, active, hit_buffs, no_prefix};
 use super::talent::{ABILITY, basic, buffs};
 use super::*;
-use crate::entity::Rules;
 use crate::read::Rule::{Abilities, Skills};
 
 const ACTION: &str = "Torappu.Battle.Abilities.AnimatedActionToOwnerAbility";
@@ -310,20 +309,19 @@ pub(super) fn mark(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     ability: &Component<'_>,
-) -> Checked<(Rules, Vec<Request>)> {
+) -> Checked<(SelectorPrefab, Vec<Request>)> {
     let f = &f.below("AnimatedActionToTargetAbility.");
     let d = &ability.data;
     animated(f, d, TO_TARGET);
     d.unset(f, Abilities, &["_animKey"]);
     d.ignore(Unused::Native, &["_maxAnimScale"]);
     no_prefix(f, d);
-    let class = Class::RangedAttack;
     let selector = d.get("_selector").and_then(|s| s.pointer()).ok();
     let selector = selector.filter(|&(file, _)| file == 0).map(|(_, id)| id);
-    let rules = rules(&f.below("_selector."), h, selector, true, class, true);
+    let selector = search::selector(&f.below("_selector."), h, selector, true, false);
     let buffs = hit_buffs(f, d);
     d.close(f);
-    Ok((rules?, buffs?))
+    Ok((selector?, buffs?))
 }
 
 /// The children of the AbilityParallelGroup `group`: one of each of these `classes`, as the `rule` says.

@@ -106,6 +106,8 @@ pub struct GameData {
     conditions: BTreeSet<String>,
     scenes: BTreeSet<String>,
     slowing: String,
+    /// The kinds of the tiles by their keys (`tileTypeDict`).
+    tile_kinds: BTreeMap<String, i32>,
     level_scripts: BTreeSet<String>,
     enemy_scripts: BTreeSet<String>,
     stories: Dict,
@@ -221,9 +223,17 @@ fn enemy_table(log: &Log, file: &Path) -> Result<BTreeMap<String, Value>> {
     Ok(enemies)
 }
 
-/// The levels, in lower case, that load the scene of another one, and the template of the buff that slows a unit
-/// down.
-fn misc(log: &Log, root: &Path) -> Result<(BTreeSet<String>, String)> {
+/// Of battle_misc_table.json.
+struct Misc {
+    /// The levels, in lower case, that load the scene of another one.
+    pairs: BTreeSet<String>,
+    /// The template of the buff that slows a unit down.
+    slowing: String,
+    /// The kinds of the tiles by their keys.
+    kinds: BTreeMap<String, i32>,
+}
+
+fn misc(log: &Log, root: &Path) -> Result<Misc> {
     let file = root.join(MISC);
     let data = log.json(&file)?;
     let mut table = Field::root(log, &file, &data).object()?;
@@ -251,14 +261,36 @@ fn misc(log: &Log, root: &Path) -> Result<(BTreeSet<String>, String)> {
         doze?;
         Ok(slowing?.string()?.to_owned())
     });
+    let kinds = table.get("tileTypeDict").and_then(tile_kinds);
     let shown = &["effectBlacklist", "particleEffectManagerConfigs"];
     table.ignore(Unused::Battle, shown);
-    // What kinds a tile is of, whatever its class: a hole, a start, an end (2C07DB4). Selectors ask first
-    // (2B2D55C), then the conditions of a place (2BF04B8, 2BF31DC) and conveyors (29D5A9C).
-    table.ignore(Unused::T7, &["tileTypeDict"]);
     table.close();
     let pairs = pairs?.iter().map(|key| key.to_lowercase()).collect();
-    Ok((pairs, slowing?))
+    Ok(Misc {
+        pairs,
+        slowing: slowing?,
+        kinds: kinds?,
+    })
+}
+
+/// `tileTypeDict`: the TileTypesMask of each key of a tile that is there, whatever its class (2C07DB4).
+fn tile_kinds(table: Field<'_>) -> Result<BTreeMap<String, i32>> {
+    const KINDS: &[(&str, i32)] = &[
+        ("HOLE", 1 << 1),
+        ("END", 1 << 2),
+        ("START", 1 << 3),
+        ("FAKE_HIGHLAND", 1 << 4),
+        ("RESPAWN_ABNORMAL", 1 << 5),
+    ];
+    let mut kinds = BTreeMap::new();
+    for (name, keys) in table.members()? {
+        let kind = KINDS.iter().find(|(known, _)| *known == name);
+        let (_, kind) = kind.ok_or_else(|| keys.reject(Data("require a TileTypesMask")))?;
+        for key in keys.items()? {
+            *kinds.entry(key.string()?.to_owned()).or_default() |= kind;
+        }
+    }
+    Ok(kinds)
 }
 
 /// EPBreakBuffDB (cs 469110).
@@ -346,7 +378,8 @@ impl GameData {
         let members = MemberTables::open(log, root);
         let table = table?;
         let [level_scripts, enemy_scripts] = scripts?;
-        let (scenes, slowing) = misc?;
+        let misc = misc?;
+        let (scenes, slowing) = (misc.pairs, misc.slowing);
         Ok(Self {
             root: root.into(),
             stages: table.stages,
@@ -355,6 +388,7 @@ impl GameData {
             conditions: table.conditions,
             scenes,
             slowing,
+            tile_kinds: misc.kinds,
             level_scripts,
             enemy_scripts,
             stories: stories?,
@@ -566,7 +600,7 @@ pub(crate) struct EnemyData {
     pub(super) block_volume: Option<i32>,
     pub(crate) immunities: Masks,
     /// Whether its apply way has RANGED. An undefined one is NONE.
-    pub(crate) ranged: bool,
+    pub(crate) way: u8,
     pub(crate) tags: Arc<[String]>,
 }
 
@@ -604,7 +638,9 @@ impl Stage {
             Ok(value)
         });
         level_rules(&mut level);
-        let map = level.get("mapData").and_then(|f| tile_map(f, prefabs));
+        let map = level
+            .get("mapData")
+            .and_then(|f| tile_map(f, prefabs, &data.tile_kinds));
         let waves = level.get("waves").and_then(|f| waves(f, data, stage_id));
         let routes = level.get("routes").and_then(|f| f.items());
         let refs = level.get("enemyDbRefs");
@@ -880,9 +916,10 @@ fn level_rules(level: &mut Object<'_>) {
     level.ignore(Unused::Battle, &["levelId", "bgmEvent", "environmentSe"]);
 }
 
-fn read_tile(t: Field<'_>, prefabs: &PrefabData) -> Result<Tile> {
+fn read_tile(t: Field<'_>, prefabs: &PrefabData, kinds: &BTreeMap<String, i32>) -> Result<Tile> {
     let mut tile = t.object()?;
-    if let Ok(name) = tile.string("tileKey") {
+    let key = tile.string("tileKey");
+    if let Ok(name) = key {
         let missing = Err(vec![(String::new(), Some(Data("require a tile prefab")))]);
         if let Err(broken) = prefabs.tile(name).unwrap_or(&missing) {
             tile.broken(&format!("tileKey {name}"), broken);
@@ -908,21 +945,30 @@ fn read_tile(t: Field<'_>, prefabs: &PrefabData) -> Result<Tile> {
     });
     let conditions = tile.optional("advancedBuildableMask");
     let conditions = conditions.map_or(Ok(0), |f| f.int());
-    // A run with a squad reads it for the tiles of its operations.
-    tile.leave(&["buildableType"]);
+    let buildable = tile.optional("buildableType");
+    let buildable = buildable.map_or(Ok(0), |f| f.int());
     tile.close();
     Ok(Tile {
         passable: passable?,
         highland: highland?,
         conditions: conditions?,
+        buildable: buildable?,
+        kinds: kinds.get(key?).copied().unwrap_or(Tile::DEFAULT),
+        key: key?.into(),
     })
 }
 
-fn tile_map(field: Field<'_>, prefabs: &PrefabData) -> Result<TileMap> {
+fn tile_map(
+    field: Field<'_>,
+    prefabs: &PrefabData,
+    kinds: &BTreeMap<String, i32>,
+) -> Result<TileMap> {
     let mut o = field.object()?;
     let tiles = o.get("tiles").and_then(|tiles| {
         let tiles = tiles.items()?;
-        Ok(tiles.map(|t| read_tile(t, prefabs)).collect::<Vec<_>>())
+        Ok(tiles
+            .map(|t| read_tile(t, prefabs, kinds))
+            .collect::<Vec<_>>())
     });
     let grid = o.get("map").and_then(|grid| {
         let rows = every(
@@ -955,7 +1001,8 @@ fn tile_map(field: Field<'_>, prefabs: &PrefabData) -> Result<TileMap> {
     let height = rows.len();
     let cells = every(rows.into_iter().flatten().map(|cell| {
         let tile = tiles.get(cell.int()? as usize);
-        *tile.ok_or_else(|| cell.reject(Data("require an index into tiles")))?
+        tile.ok_or_else(|| cell.reject(Data("require an index into tiles")))?
+            .clone()
     }));
     Ok(TileMap::new(width, height, cells?))
 }
@@ -1420,7 +1467,7 @@ fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<Enemy
         range_radius: layers.last(|layer| layer.range_radius),
         block_volume: layers.last(|layer| layer.block_volume),
         immunities: layers.immunities(),
-        ranged: layers.last(|layer| layer.ranged).unwrap_or(false),
+        way: layers.last(|layer| layer.way).unwrap_or(0),
         tags: layers.last(|layer| layer.tags.clone()).unwrap_or_default(),
     })
 }
